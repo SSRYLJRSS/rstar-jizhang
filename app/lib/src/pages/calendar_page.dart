@@ -218,25 +218,31 @@ class _CalendarPageState extends State<CalendarPage> {
     List<int> missingYears,
     HolidayOverrides base,
   ) async {
-    if (widget.loadMonth != null && widget.loadHolidayOnline == null) return;
-    final online = await isHolidayOnlineEnabled(readConfig: widget.readConfig);
-    if (!online || !mounted || gen != _loadGen) return;
-    final onlineLoader =
-        widget.loadHolidayOnline ??
-        ((int y) =>
-            HolidayService.loadYearData(y, readConfig: widget.readConfig));
-    final merged = <String, bool>{...base};
-    var changed = false;
-    for (final y in missingYears) {
-      final data = await onlineLoader(y);
-      if (!mounted || gen != _loadGen) return;
-      if (data.available) {
-        merged.addAll(data.overrides);
-        changed = true;
+    try {
+      if (widget.loadMonth != null && widget.loadHolidayOnline == null) return;
+      final online = await isHolidayOnlineEnabled(
+        readConfig: widget.readConfig,
+      );
+      if (!online || !mounted || gen != _loadGen) return;
+      final onlineLoader =
+          widget.loadHolidayOnline ??
+          ((int y) =>
+              HolidayService.loadYearData(y, readConfig: widget.readConfig));
+      final merged = <String, bool>{...base};
+      var changed = false;
+      for (final y in missingYears) {
+        final data = await onlineLoader(y);
+        if (!mounted || gen != _loadGen) return;
+        if (data.available) {
+          merged.addAll(data.overrides);
+          changed = true;
+        }
       }
-    }
-    if (changed && mounted && gen == _loadGen) {
-      setState(() => _holidays = merged);
+      if (changed && mounted && gen == _loadGen) {
+        setState(() => _holidays = merged);
+      }
+    } catch (e, st) {
+      debugPrint('[calendar] fetch holidays failed: $e\n$st');
     }
   }
 

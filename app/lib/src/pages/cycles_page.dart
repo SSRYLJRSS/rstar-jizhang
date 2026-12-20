@@ -69,6 +69,11 @@ class CyclesPage extends StatefulWidget {
     this.loadHolidayCached,
     this.loadHolidayOnline,
     this.onExecuteEarly,
+    this.onSaveCycle,
+    this.loadInfo,
+    this.listCyclesOverride,
+    this.runScheduleOverride,
+    this.initialFirstRun,
   });
 
   /// 数据加载器（null = 走 bridge；测试注入合成数据时跳过到期补跑）。
@@ -89,6 +94,25 @@ class CyclesPage extends StatefulWidget {
   /// 提前执行回调（null = bridge `executeCycleEarly`；测试可注入）。
   final Future<void> Function(CycleRowDto cycle, int nowMs, int nextAfterMs)?
   onExecuteEarly;
+
+  /// 表单保存回调（null = bridge `saveCycleV2`；测试可注入以断言提交入参）。
+  final Future<void> Function(CycleSaveInput input)? onSaveCycle;
+
+  /// 应用信息读取（null = `ensureDb`；测试可注入以驱动 `_runDueSchedule`）。
+  final Future<AppInfo> Function()? loadInfo;
+
+  /// 周期列表读取（null = bridge `listCycles`；测试可注入以驱动 `_runDueSchedule`）。
+  final Future<CyclesPageDto> Function(int bookId)? listCyclesOverride;
+
+  /// 周期补跑提交（null = bridge `runCyclesWithSchedule`；测试可注入）。
+  final Future<CycleRunReportDto> Function(
+    List<CycleScheduleDto> items,
+    int nowMs,
+  )?
+  runScheduleOverride;
+
+  /// 新建表单默认首次执行日期（测试可注入以固定跨年场景）。
+  final DateTime? initialFirstRun;
 
   @override
   State<CyclesPage> createState() => _CyclesPageState();
@@ -183,14 +207,17 @@ class _CyclesPageState extends State<CyclesPage> {
     required bool runDue,
     required int gen,
   }) async {
-    final info = await ensureDb();
+    final info = await (widget.loadInfo ?? ensureDb)();
+    final fetch =
+        widget.listCyclesOverride ??
+        ((int bookId) => listCycles(bookId: bookId));
     if (runDue) {
       // RP-05：先用本地日历把到期序列展开，再交 Rust 校验/落库；
       // 时区/DST 只在这一层计算，Rust 不再猜日历。
-      final before = await listCycles(bookId: info.bookId);
+      final before = await fetch(info.bookId);
       await _runDueSchedule(before.rows, gen: gen);
     }
-    return listCycles(bookId: info.bookId);
+    return fetch(info.bookId);
   }
 
   /// 展开并提交到期序列；生成失败不阻断列表展示（下次进页会继续追赶）。
@@ -277,10 +304,11 @@ class _CyclesPageState extends State<CyclesPage> {
     var scheduleFailed = false;
     if (plans.isNotEmpty) {
       try {
-        final report = await runCyclesWithSchedule(
-          items: plans,
-          nowMs: now.millisecondsSinceEpoch,
-        );
+        final runner =
+            widget.runScheduleOverride ??
+            ((List<CycleScheduleDto> items, int nowMs) =>
+                runCyclesWithSchedule(items: items, nowMs: nowMs));
+        final report = await runner(plans, now.millisecondsSinceEpoch);
         generated = report.generated.toInt();
       } catch (e) {
         scheduleFailed = true;
@@ -391,6 +419,9 @@ class _CyclesPageState extends State<CyclesPage> {
         edit: edit,
         accounts: page.accounts,
         loadHolidayOnline: _loadOnlineYear,
+        onSaveCycle: widget.onSaveCycle,
+        loadInfo: widget.loadInfo,
+        initialFirstRun: widget.initialFirstRun,
       ),
     );
     if (saved == true && mounted) await _reload(runDue: true);
@@ -1096,6 +1127,9 @@ class _CycleFormSheet extends StatefulWidget {
     this.edit,
     required this.accounts,
     this.loadHolidayOnline,
+    this.onSaveCycle,
+    this.loadInfo,
+    this.initialFirstRun,
   });
 
   /// 编辑目标（null = 新建；导入历史行不会进入本表单）。
@@ -1106,6 +1140,15 @@ class _CycleFormSheet extends StatefulWidget {
 
   /// 节假日年度数据加载器（默认走 `HolidayService.loadYearData`，遵守隐私开关）。
   final Future<HolidayYearData> Function(int year)? loadHolidayOnline;
+
+  /// 保存回调（null = bridge `saveCycleV2`；测试可注入）。
+  final Future<void> Function(CycleSaveInput input)? onSaveCycle;
+
+  /// 应用信息读取（null = `ensureDb`；测试可注入）。
+  final Future<AppInfo> Function()? loadInfo;
+
+  /// 新建模式默认首次执行日期（测试可注入）。
+  final DateTime? initialFirstRun;
 
   @override
   State<_CycleFormSheet> createState() => _CycleFormSheetState();
@@ -1173,7 +1216,10 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
   int _accountId = 0;
 
   /// 首次执行时间（本地日期 → 当天 00:00）。
-  DateTime _firstRun = DateTime.now();
+  late DateTime _firstRun = () {
+    final init = widget.initialFirstRun ?? DateTime.now();
+    return DateTime(init.year, init.month, init.day);
+  }();
 
   /// 分类选择（一级 / 二级；0 = 未选）。
   int _groupId = 0;
@@ -1256,11 +1302,40 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
     for (final data in _holidayByYear.values) ...data.overrides,
   };
 
+  /// 跨年保存要求目标年与次年节假日缓存均可用（与闪电提前执行/对齐 helper 口径一致）。
   bool get _legalWorkdayReady {
     if (_workday != kCycleWorkdayLegal || _period != kCyclePeriodDay) {
       return true;
     }
-    return _holidayByYear[_firstRun.year]?.available == true;
+    return holidayYearsForAlignment(_firstRun)
+        .every((y) => _holidayByYear[y]?.available == true);
+  }
+
+  /// 当前表单调度输入相对打开表单时的原始周期是否发生变化（B-1）。
+  bool _isScheduleChanged({
+    required int effectiveWorkday,
+    required int effectiveNum,
+    required int effectiveEndMs,
+    required int effectiveExecuteCount,
+    required int effectiveCycleType,
+  }) {
+    final e = widget.edit;
+    if (e == null) return true;
+    final origStartMs = e.startMs.toInt();
+    if (origStartMs <= 0) return true;
+    final origLocal = DateTime.fromMillisecondsSinceEpoch(origStartMs);
+    final sameLocalDate =
+        _firstRun.year == origLocal.year &&
+        _firstRun.month == origLocal.month &&
+        _firstRun.day == origLocal.day;
+    return !sameLocalDate ||
+        _period != e.period.toInt() ||
+        effectiveWorkday != e.workday.toInt() ||
+        effectiveNum != e.num.toInt() ||
+        _endMode != e.endMode.toInt() ||
+        effectiveEndMs != e.endMs.toInt() ||
+        effectiveExecuteCount != e.executeCount.toInt() ||
+        effectiveCycleType != e.cycleType.toInt();
   }
 
   void _onFieldChanged() {
@@ -1328,7 +1403,27 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
       daysErr = s.cycleCustomDaysInvalid;
       bannerErr ??= s.cycleCustomDaysInvalid;
     }
-    if (_period == kCyclePeriodDay &&
+    final e = widget.edit;
+    final effectiveWorkday = _period == kCyclePeriodDay ? _workday : 0;
+    final effectiveNum = _period == kCyclePeriodCustom
+        ? (parsedDays ?? _num)
+        : (e != null && e.num.toInt() >= 1 ? e.num.toInt() : 1);
+    final effectiveEndMs = _endMode == 1
+        ? (_endDate?.millisecondsSinceEpoch ?? 0)
+        : (e?.endMs.toInt() ?? 0);
+    final effectiveExecuteCount = _endMode == 2
+        ? (parsedCount ?? 1)
+        : (e?.executeCount.toInt() ?? 1);
+    final scheduleChanged = _isScheduleChanged(
+      effectiveWorkday: effectiveWorkday,
+      effectiveNum: effectiveNum,
+      effectiveEndMs: effectiveEndMs,
+      effectiveExecuteCount: effectiveExecuteCount,
+      effectiveCycleType: e?.cycleType.toInt() ?? 0,
+    );
+
+    if (scheduleChanged &&
+        _period == kCyclePeriodDay &&
         _workday == kCycleWorkdayLegal &&
         !_legalWorkdayReady) {
       bannerErr ??= s.workdayUnavailable;
@@ -1356,16 +1451,17 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
       return;
     }
 
-    // A10：保存前复用 cycles.dart 对齐 helper 预对齐 first_run_ms（跨年用已加载的双年缓存）。
-    final effectiveWorkday = _period == kCyclePeriodDay ? _workday : 0;
-    final alignedFirst = alignFirstRunForSave(
-      DateTime(_firstRun.year, _firstRun.month, _firstRun.day),
-      period: _period,
-      workday: effectiveWorkday,
-      holidays: _mergedHolidays,
-      holidaysAvailable: _legalWorkdayReady,
-    );
-    final firstMs = alignedFirst.millisecondsSinceEpoch;
+    // B-1：仅新建或调度参数确有变更时才预对齐 first_run_ms；
+    // 编辑存量脏周期仅改名称/备注/金额时原样回传原 startMs，避免触发后端重置 add_count。
+    final firstMs = scheduleChanged
+        ? alignFirstRunForSave(
+            DateTime(_firstRun.year, _firstRun.month, _firstRun.day),
+            period: _period,
+            workday: effectiveWorkday,
+            holidays: _mergedHolidays,
+            holidaysAvailable: _legalWorkdayReady,
+          ).millisecondsSinceEpoch
+        : e!.startMs.toInt();
     setState(() {
       _saving = true;
       _formError = null;
@@ -1374,32 +1470,35 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
       _countError = null;
     });
     try {
-      final e = widget.edit;
-      final bookId = (await ensureDb()).bookId;
-      await saveCycleV2(
-        input: CycleSaveInput(
-          id: e?.id ?? 0,
-          bookId: bookId,
-          name: name,
-          detailType: _detailType,
-          amountCents: amount,
-          period: _period,
-          num: _period == kCyclePeriodCustom ? parsedDays! : 1,
-          firstRunMs: firstMs,
-          accountId: _accountId,
-          groupId: _groupId,
-          categoryId: _categoryId,
-          remark: _remark.text.trim(),
-          workday: effectiveWorkday,
-          cycleType: e?.cycleType ?? 0,
-          endMode: _endMode,
-          endMs: _endMode == 1 ? (_endDate?.millisecondsSinceEpoch ?? 0) : 0,
-          executeCount: _endMode == 2 ? parsedCount! : 1,
-          planId: e?.planId ?? 0,
-          planSeq: e?.planSeq ?? 0,
-          planKind: e?.planKind ?? 0,
-        ),
+      final bookId = (await (widget.loadInfo ?? ensureDb)()).bookId;
+      final input = CycleSaveInput(
+        id: e?.id ?? 0,
+        bookId: bookId,
+        name: name,
+        detailType: _detailType,
+        amountCents: amount,
+        period: _period,
+        num: effectiveNum,
+        firstRunMs: firstMs,
+        accountId: _accountId,
+        groupId: _groupId,
+        categoryId: _categoryId,
+        remark: _remark.text.trim(),
+        workday: effectiveWorkday,
+        cycleType: e?.cycleType ?? 0,
+        endMode: _endMode,
+        endMs: effectiveEndMs,
+        executeCount: effectiveExecuteCount,
+        planId: e?.planId ?? 0,
+        planSeq: e?.planSeq ?? 0,
+        planKind: e?.planKind ?? 0,
       );
+      final saveOverride = widget.onSaveCycle;
+      if (saveOverride != null) {
+        await saveOverride(input);
+      } else {
+        await saveCycleV2(input: input);
+      }
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } catch (err) {

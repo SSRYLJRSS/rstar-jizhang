@@ -678,7 +678,7 @@ class _AddCustomReminderDialogState extends State<_AddCustomReminderDialog> {
           onPressed: () {
             final text = _name.text.trim();
             if (text.isEmpty) {
-              setState(() => _error = s.reminderCustomName);
+              setState(() => _error = s.enterName);
               return;
             }
             Navigator.of(context).pop(

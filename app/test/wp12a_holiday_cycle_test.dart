@@ -346,9 +346,131 @@ void main() {
         DateTime(2026, 1, 2, 9),
       );
     });
+
+    test('A10 预对齐跨年：12/31 放假 → 次年 1/1 工作日', () {
+      final aligned = alignFirstRunForSave(
+        DateTime(2026, 12, 31),
+        period: kCyclePeriodDay,
+        workday: kCycleWorkdayLegal,
+        holidays: const <String, bool>{'2026-12-31': true},
+      );
+      expect(aligned, DateTime(2027, 1, 1));
+    });
+
+    test(
+      'holidayYearsForAlignment 与非错误跨年 requiredHolidayYearsForDueCycles',
+      () {
+        expect(holidayYearsForAlignment(DateTime(2026, 12, 31)), <int>{
+          2026,
+          2027,
+        });
+        final crossYear = _row(
+          id: 11,
+          nextCreateMs: DateTime(2024, 12, 20, 8).millisecondsSinceEpoch,
+        );
+        expect(
+          requiredHolidayYearsForDueCycles(<CycleRowDto>[
+            crossYear,
+          ], DateTime(2026, 1, 5)),
+          <int>{2024, 2025, 2026},
+        );
+      },
+    );
+
+    test('planDirtyCycleAlign / planDirtyCycleAlignments 全分支覆盖', () {
+      // 空列表。
+      expect(
+        planDirtyCycleAlignments(
+          const <CycleRowDto>[],
+          holidayByYear: const <int, HolidayYearData>{},
+        ),
+        isEmpty,
+      );
+
+      // 无脏数据（落在工作日 2026-01-05 周一）。
+      final clean = _row(
+        id: 20,
+        nextCreateMs: DateTime(2026, 1, 5, 8).millisecondsSinceEpoch,
+      );
+      expect(
+        planDirtyCycleAlign(
+          clean,
+          holidays: const <String, bool>{'2026-01-01': true},
+        ),
+        isNull,
+      );
+
+      // isError / imported / isPause / period != day / workday == none。
+      final holidayMs = DateTime(2026, 1, 1, 8).millisecondsSinceEpoch;
+      expect(
+        planDirtyCycleAlign(
+          _row(id: 21, nextCreateMs: holidayMs, isError: true),
+        ),
+        isNull,
+      );
+      expect(
+        planDirtyCycleAlign(
+          _row(id: 22, nextCreateMs: holidayMs, imported: true),
+        ),
+        isNull,
+      );
+      expect(
+        planDirtyCycleAlign(
+          _row(id: 23, nextCreateMs: holidayMs, isPause: true),
+        ),
+        isNull,
+      );
+      expect(
+        planDirtyCycleAlign(
+          _row(id: 24, nextCreateMs: holidayMs, period: kCyclePeriodMonth),
+        ),
+        isNull,
+      );
+      expect(
+        planDirtyCycleAlign(
+          _row(id: 25, nextCreateMs: holidayMs, workday: kCycleWorkdayNone),
+        ),
+        isNull,
+      );
+
+      // 缺缓存（holidaysAvailable=false 或次年不可用）。
+      expect(
+        planDirtyCycleAlign(
+          _row(id: 26, nextCreateMs: holidayMs),
+          holidaysAvailable: false,
+        ),
+        isNull,
+      );
+      expect(
+        planDirtyCycleAlignments(
+          <CycleRowDto>[_row(id: 27, nextCreateMs: holidayMs)],
+          holidayByYear: const <int, HolidayYearData>{
+            2026: HolidayYearData(
+              overrides: <String, bool>{'2026-01-01': true},
+              available: true,
+            ),
+            // 2027 缺失
+          },
+        ),
+        isEmpty,
+      );
+    });
   });
 
   group('ReminderPlanner.sync · 异常策略', () {
+    test('默认参数（不传 rethrowErrors）记录日志且不抛异常（兼容 app_shell）', () async {
+      final logs = <String?>[];
+      final oldPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) => logs.add(message);
+      addTearDown(() => debugPrint = oldPrint);
+
+      await ReminderPlanner.sync(
+        const RstarStringsZh(),
+        loadInfo: () async => throw StateError('default-boom'),
+      );
+      expect(logs.any((m) => m != null && m.contains('default-boom')), isTrue);
+    });
+
     test('rethrowErrors=false 记录日志且不抛异常（兼容 app_shell）', () async {
       final logs = <String?>[];
       final oldPrint = debugPrint;

@@ -438,14 +438,30 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 初始同时显示通知权限与精确闹钟横幅。
+    // 初始同时显示通知权限与精确闹钟横幅，此时尚无 SnackBar。
     expect(find.text('通知权限'), findsOneWidget);
     expect(find.text('精确提醒权限'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.byType(SnackBarAction), findsNothing);
 
-    // 权限被拒时打开每日提醒 → 展示被拒提示与去设置入口。
+    // 权限被拒时打开每日提醒 → 确实弹出带「去设置开启」动作的 SnackBar。
     await tester.tap(find.byType(SwitchListTile).first);
     await tester.pumpAndSettle();
-    expect(find.text('去设置开启'), findsWidgets);
+    expect(find.byType(SnackBar), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(SnackBar),
+        matching: find.text('通知权限已被拒绝，提醒将无法弹出，请前往系统设置开启'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(SnackBarAction),
+        matching: find.text('去设置开启'),
+      ),
+      findsOneWidget,
+    );
 
     // 模拟用户到系统设置授权后回前台 → 自动刷新并隐藏横幅。
     notifGranted = true;
@@ -455,12 +471,13 @@ void main() {
     expect(find.text('通知权限'), findsNothing);
     expect(find.text('精确提醒权限'), findsNothing);
 
-    // 打开新增自定义提醒弹窗：空名称内联报错，输入合法名称后添加。
+    // 打开新增自定义提醒弹窗：空名称显示 s.enterName（非字段标签 reminderCustomName）。
     await tester.tap(find.byTooltip('新增提醒'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, '保存'));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text('请输入名称'), findsOneWidget);
     await tester.enterText(find.byType(TextField), '交房租');
     await tester.tap(find.widgetWithText(FilledButton, '保存'));
     await tester.pumpAndSettle();
@@ -537,5 +554,684 @@ void main() {
       findsOneWidget,
     );
     expect(tester.widget<TextField>(famFields.at(1)).controller?.text, 'abc');
+  });
+
+  testWidgets('CalendarPage：无缓存时开关关闭零联网，开关开启才触发在线加载', (tester) async {
+    _tallView(tester, size: const Size(1080, 2400));
+    Future<MonthDetailDto> loader({
+      required int bookId,
+      required int startMs,
+      required int endMs,
+      required int year,
+      required int month,
+      required int utcOffsetMs,
+    }) async => MonthDetailDto(
+      year: year,
+      month: month,
+      monthStartMs: startMs,
+      monthEndMs: endMs,
+      expenseCents: 0,
+      incomeCents: 0,
+      transferCents: 0,
+      days: const <DayGroupDto>[],
+    );
+
+    // 开关关闭 + 缓存不可用 → 在线加载器必须 0 次调用。
+    var offCalls = 0;
+    await tester.pumpWidget(
+      _app(
+        CalendarPage(
+          key: const ValueKey<String>('cal-off'),
+          initialInfo: _info,
+          now: DateTime(2026, 3, 15, 10),
+          readConfig: (k) async => '0',
+          loadHolidayCached: (y) async => const HolidayYearData(
+            overrides: <String, bool>{},
+            available: false,
+          ),
+          loadHolidayOnline: (y) async {
+            offCalls++;
+            return const HolidayYearData(
+              overrides: <String, bool>{'2026-03-15': true},
+              available: true,
+            );
+          },
+          loadMonth: loader,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(offCalls, 0);
+    expect(find.textContaining(' 休'), findsNothing);
+
+    // 开关开启 + 缓存不可用 → 才触发在线加载并刷新休标。
+    var onCalls = 0;
+    await tester.pumpWidget(
+      _app(
+        CalendarPage(
+          key: const ValueKey<String>('cal-on'),
+          initialInfo: _info,
+          now: DateTime(2026, 3, 15, 10),
+          readConfig: (k) async => '1',
+          loadHolidayCached: (y) async => const HolidayYearData(
+            overrides: <String, bool>{},
+            available: false,
+          ),
+          loadHolidayOnline: (y) async {
+            onCalls++;
+            return const HolidayYearData(
+              overrides: <String, bool>{'2026-03-15': true},
+              available: true,
+            );
+          },
+          loadMonth: loader,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(onCalls, 1);
+    expect(find.textContaining(' 休'), findsOneWidget);
+  });
+
+  testWidgets('CyclesPage B-1：编辑存量脏周期仅改名称/备注原样回传 startMs，不触发预对齐', (
+    tester,
+  ) async {
+    _tallView(tester, size: const Size(420, 1200));
+    final origStartMs = DateTime(2026, 1, 1, 8, 30).millisecondsSinceEpoch;
+    final dirty = CycleRowDto(
+      id: 9,
+      name: '旧名称',
+      detailType: 0,
+      amountCents: 10000,
+      period: 0, // day
+      workday: 2, // legal workday
+      cycleType: 0,
+      sort: 0,
+      isError: false,
+      errorMsg: '',
+      planId: 0,
+      planSeq: 0,
+      planKind: 0,
+      familyTargetCents: 0,
+      familyFromAccountId: 0,
+      num: 1,
+      nextCreateMs: origStartMs,
+      startMs: origStartMs,
+      endMs: 0,
+      isPause: false,
+      imported: false,
+      accountId: 1,
+      groupId: 1,
+      categoryId: 1,
+      remark: '旧备注',
+      endMode: 0,
+      addCount: 8,
+      executeCount: 0,
+    );
+    CycleSaveInput? savedInput;
+    await tester.pumpWidget(
+      _app(
+        CyclesPage(
+          loadPage: () async => CyclesPageDto(
+            rows: <CycleRowDto>[dirty],
+            accounts: const <AccountDto>[
+              AccountDto(id: 1, name: '现金', kind: 0, balanceCents: 10000),
+            ],
+          ),
+          loadInfo: () async => _info,
+          readConfig: (k) async => '0',
+          writeConfig: (k, v) async {},
+          loadHolidayOnline: (y) async => const HolidayYearData(
+            overrides: <String, bool>{'2026-01-01': true},
+            available: true,
+          ),
+          onSaveCycle: (input) async {
+            savedInput = input;
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('编辑'));
+    await tester.pumpAndSettle();
+    final sheetFields = find.descendant(
+      of: find.byType(BottomSheet),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(sheetFields.first, '新名称');
+    await tester.enterText(sheetFields.last, '新备注');
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+
+    expect(savedInput, isNotNull);
+    expect(savedInput!.id, 9);
+    expect(savedInput!.name, '新名称');
+    expect(savedInput!.remark, '新备注');
+    // 非调度编辑：原样回传 startMs 与全部调度字段，saveCycleV2 不会判定 schedule_changed。
+    expect(savedInput!.firstRunMs.toInt(), origStartMs);
+    expect(savedInput!.period, 0);
+    expect(savedInput!.workday, 2);
+    expect(savedInput!.num, 1);
+    expect(savedInput!.endMode, 0);
+    expect(savedInput!.endMs, 0);
+    expect(savedInput!.executeCount, 0);
+    expect(savedInput!.cycleType, 0);
+  });
+
+  testWidgets('CyclesPage B-2：跨年新建缺失次年缓存时阻断保存；双年可用时顺延对齐', (tester) async {
+    _tallView(tester, size: const Size(420, 1200));
+    CycleSaveInput? savedInput;
+    var nextYearAvailable = false;
+
+    await tester.pumpWidget(
+      _app(
+        CyclesPage(
+          loadPage: () async => const CyclesPageDto(
+            rows: <CycleRowDto>[],
+            accounts: <AccountDto>[
+              AccountDto(id: 1, name: '现金', kind: 0, balanceCents: 10000),
+            ],
+          ),
+          loadInfo: () async => _info,
+          initialFirstRun: DateTime(2026, 12, 31),
+          readConfig: (k) async => '1',
+          writeConfig: (k, v) async {},
+          loadHolidayOnline: (y) async {
+            if (y == 2026) {
+              return const HolidayYearData(
+                overrides: <String, bool>{'2026-12-31': true},
+                available: true,
+              );
+            }
+            return HolidayYearData(
+              overrides: nextYearAvailable
+                  ? const <String, bool>{'2027-01-01': true}
+                  : const <String, bool>{},
+              available: nextYearAvailable,
+            );
+          },
+          onSaveCycle: (input) async {
+            savedInput = input;
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+    final nameField = find
+        .descendant(
+          of: find.byType(BottomSheet),
+          matching: find.byType(TextField),
+        )
+        .first;
+    await tester.enterText(nameField, '跨年任务');
+    // 用紧凑键盘输入金额 5
+    await tester.tap(
+      find.descendant(of: find.byType(KeyPad), matching: find.text('5')),
+    );
+    await tester.pump();
+    // 切换周期为「每天」并选择「法定工作日」
+    await tester.tap(find.text('每天'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('法定工作日'));
+    await tester.tap(find.text('法定工作日'));
+    await tester.pumpAndSettle();
+
+    // 次年 2027 缓存缺失 → 阻断保存且不调用 onSaveCycle。
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+    expect(savedInput, isNull);
+    expect(
+      find.byKey(const ValueKey<String>('cycle-form-inline-error')),
+      findsOneWidget,
+    );
+
+    // 恢复次年缓存并重新切到法定工作日触发重拉 → 2026-12-31(休)+2027-01-01(休)+周末 → 2027-01-04(周一)。
+    nextYearAvailable = true;
+    await tester.tap(find.text('不限制'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('法定工作日'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+
+    expect(savedInput, isNotNull);
+    expect(
+      DateTime.fromMillisecondsSinceEpoch(savedInput!.firstRunMs.toInt()),
+      DateTime(2027, 1, 4),
+    );
+  });
+
+  testWidgets('CyclesPage B-2：非 day/非法定工作日不要求次年节假日缓存', (tester) async {
+    _tallView(tester, size: const Size(420, 1200));
+    var onlineCalls = 0;
+    var saves = <CycleSaveInput>[];
+
+    await tester.pumpWidget(
+      _app(
+        CyclesPage(
+          loadPage: () async => const CyclesPageDto(
+            rows: <CycleRowDto>[],
+            accounts: <AccountDto>[
+              AccountDto(id: 1, name: '现金', kind: 0, balanceCents: 10000),
+            ],
+          ),
+          loadInfo: () async => _info,
+          initialFirstRun: DateTime(2026, 12, 31),
+          readConfig: (k) async => '1',
+          writeConfig: (k, v) async {},
+          loadHolidayOnline: (y) async {
+            onlineCalls++;
+            if (y == 2026) {
+              return const HolidayYearData(
+                overrides: <String, bool>{'2026-12-31': true},
+                available: true,
+              );
+            }
+            // 次年缓存缺失：只有 day+法定工作日才应被阻断。
+            return const HolidayYearData(
+              overrides: <String, bool>{},
+              available: false,
+            );
+          },
+          onSaveCycle: (input) async {
+            saves.add(input);
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 默认周期为「每月」：不依赖节假日缓存，可直接保存。
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+    var fields = find.descendant(
+      of: find.byType(BottomSheet),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(fields.first, '月度任务');
+    await tester.tap(
+      find.descendant(of: find.byType(KeyPad), matching: find.text('5')),
+    );
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+    expect(saves, hasLength(1));
+    expect(
+      DateTime.fromMillisecondsSinceEpoch(saves.first.firstRunMs.toInt()),
+      DateTime(2026, 12, 31),
+    );
+    expect(onlineCalls, 0);
+
+    // 「每天 + 普通工作日」同样不要求节假日缓存。
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+    fields = find.descendant(
+      of: find.byType(BottomSheet),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(fields.first, '普通工作日任务');
+    await tester.tap(
+      find.descendant(of: find.byType(KeyPad), matching: find.text('5')),
+    );
+    await tester.pump();
+    await tester.tap(find.text('每天'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('周一至周五'));
+    await tester.tap(find.text('周一至周五'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+    expect(saves, hasLength(2));
+    expect(
+      DateTime.fromMillisecondsSinceEpoch(saves.last.firstRunMs.toInt()),
+      DateTime(2026, 12, 31),
+    );
+    expect(onlineCalls, 0);
+  });
+
+  testWidgets('CyclesPage B-3：真实 _runDueSchedule 缺缓存显横幅、开启恢复补跑后自动清横幅', (
+    tester,
+  ) async {
+    _tallView(tester, size: const Size(420, 1200));
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day, 0, 0);
+    final configs = <String, String>{kHolidayOnlineEnabledKey: '0'};
+    var scheduleCalls = 0;
+
+    final row = CycleRowDto(
+      id: 42,
+      name: '工作日打卡',
+      detailType: 0,
+      amountCents: 1000,
+      period: 0, // day
+      workday: 2, // legal
+      cycleType: 0,
+      sort: 0,
+      isError: false,
+      errorMsg: '',
+      planId: 0,
+      planSeq: 0,
+      planKind: 0,
+      familyTargetCents: 0,
+      familyFromAccountId: 0,
+      num: 1,
+      nextCreateMs: today.millisecondsSinceEpoch,
+      startMs: today.millisecondsSinceEpoch,
+      endMs: 0,
+      isPause: false,
+      imported: false,
+      accountId: 1,
+      groupId: 1,
+      categoryId: 1,
+      remark: '',
+      endMode: 0,
+      addCount: 0,
+      executeCount: 0,
+    );
+
+    await tester.pumpWidget(
+      _app(
+        CyclesPage(
+          loadInfo: () async => _info,
+          listCyclesOverride: (_) async => CyclesPageDto(
+            rows: <CycleRowDto>[row],
+            accounts: const <AccountDto>[
+              AccountDto(id: 1, name: '现金', kind: 0, balanceCents: 10000),
+            ],
+          ),
+          readConfig: (k) async => configs[k] ?? '',
+          writeConfig: (k, v) async => configs[k] = v,
+          loadHolidayCached: (y) async => const HolidayYearData(
+            overrides: <String, bool>{},
+            available: false,
+          ),
+          loadHolidayOnline: (y) async => HolidayYearData(
+            overrides: <String, bool>{formatHolidayDateKey(today): false},
+            available: true,
+          ),
+          runScheduleOverride: (items, nowMs) async {
+            scheduleCalls++;
+            return const CycleRunReportDto(
+              generated: 1,
+              skippedImport: 0,
+              skippedWorkday: 0,
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 开关关闭+缺缓存 → 跳过补跑、写 hint、显横幅。
+    expect(scheduleCalls, 0);
+    expect(configs[kCycleHolidaySkippedHintKey], '${now.year}');
+    expect(
+      find.byKey(const ValueKey<String>('cycle-holiday-skipped-banner')),
+      findsOneWidget,
+    );
+
+    // 点横幅同意开启 → _reload(runDue: true) 拉到缓存并成功补跑 → 自动清 hint 且横幅消失。
+    await tester.tap(find.text('开启或查看'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('同意并开启'));
+    await tester.pumpAndSettle();
+
+    expect(configs[kHolidayOnlineEnabledKey], '1');
+    expect(scheduleCalls, 1);
+    expect(configs[kCycleHolidaySkippedHintKey], '');
+    expect(
+      find.byKey(const ValueKey<String>('cycle-holiday-skipped-banner')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('CyclesPage B-3：无待补跑周期时缓存恢复自动清除旧横幅', (tester) async {
+    _tallView(tester, size: const Size(420, 1200));
+    final configs = <String, String>{
+      kHolidayOnlineEnabledKey: '0',
+      kCycleHolidaySkippedHintKey: '2025',
+    };
+    var clearWrites = 0;
+    var scheduleCalls = 0;
+
+    await tester.pumpWidget(
+      _app(
+        CyclesPage(
+          loadInfo: () async => _info,
+          listCyclesOverride: (_) async => const CyclesPageDto(
+            rows: <CycleRowDto>[],
+            accounts: <AccountDto>[
+              AccountDto(id: 1, name: '现金', kind: 0, balanceCents: 10000),
+            ],
+          ),
+          readConfig: (k) async => configs[k] ?? '',
+          writeConfig: (k, v) async {
+            configs[k] = v;
+            if (k == kCycleHolidaySkippedHintKey && v.isEmpty) clearWrites++;
+          },
+          runScheduleOverride: (items, nowMs) async {
+            scheduleCalls++;
+            return const CycleRunReportDto(
+              generated: 0,
+              skippedImport: 0,
+              skippedWorkday: 0,
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(scheduleCalls, 0);
+    expect(clearWrites, 1);
+    expect(configs[kCycleHolidaySkippedHintKey], '');
+    expect(
+      find.byKey(const ValueKey<String>('cycle-holiday-skipped-banner')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('CyclesPage B-1：编辑存量脏周期修改调度字段时触发预对齐', (tester) async {
+    _tallView(tester, size: const Size(420, 1200));
+    final origStartMs = DateTime(2026, 1, 1, 8, 30).millisecondsSinceEpoch;
+    final dirty = CycleRowDto(
+      id: 10,
+      name: '工作日脏周期',
+      detailType: 0,
+      amountCents: 10000,
+      period: 0, // day
+      workday: 0, // none → 修改为法定工作日应触发预对齐
+      cycleType: 0,
+      sort: 0,
+      isError: false,
+      errorMsg: '',
+      planId: 0,
+      planSeq: 0,
+      planKind: 0,
+      familyTargetCents: 0,
+      familyFromAccountId: 0,
+      num: 1,
+      nextCreateMs: origStartMs,
+      startMs: origStartMs,
+      endMs: 0,
+      isPause: false,
+      imported: false,
+      accountId: 1,
+      groupId: 1,
+      categoryId: 1,
+      remark: '',
+      endMode: 0,
+      addCount: 3,
+      executeCount: 0,
+    );
+    CycleSaveInput? savedInput;
+    await tester.pumpWidget(
+      _app(
+        CyclesPage(
+          loadPage: () async => CyclesPageDto(
+            rows: <CycleRowDto>[dirty],
+            accounts: const <AccountDto>[
+              AccountDto(id: 1, name: '现金', kind: 0, balanceCents: 10000),
+            ],
+          ),
+          loadInfo: () async => _info,
+          readConfig: (k) async => '1',
+          writeConfig: (k, v) async {},
+          loadHolidayOnline: (y) async => HolidayYearData(
+            overrides: y == 2026
+                ? const <String, bool>{'2026-01-01': true}
+                : const <String, bool>{},
+            available: true,
+          ),
+          onSaveCycle: (input) async {
+            savedInput = input;
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('编辑'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('法定工作日'));
+    await tester.tap(find.text('法定工作日'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+
+    expect(savedInput, isNotNull);
+    expect(
+      DateTime.fromMillisecondsSinceEpoch(savedInput!.firstRunMs.toInt()),
+      DateTime(2026, 1, 2),
+    );
+  });
+
+  testWidgets('CyclesPage B-3：周期表单非空非法输入保留并显示对应 errorText', (tester) async {
+    _tallView(tester, size: const Size(420, 1400));
+    await tester.pumpWidget(
+      _app(
+        CyclesPage(
+          loadPage: () async => const CyclesPageDto(
+            rows: <CycleRowDto>[],
+            accounts: <AccountDto>[
+              AccountDto(id: 1, name: '现金', kind: 0, balanceCents: 10000),
+            ],
+          ),
+          readConfig: (k) async => '',
+          writeConfig: (k, v) async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+
+    final sheetFields = find.descendant(
+      of: find.byType(BottomSheet),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(sheetFields.first, '自定义测试');
+    await tester.tap(
+      find.descendant(of: find.byType(KeyPad), matching: find.text('9')),
+    );
+    await tester.pump();
+    // 切换自定义周期，填入非法天数 '0' → 提交后保留 '0' 且显示 errorText。
+    await tester.ensureVisible(find.text('自定义'));
+    await tester.tap(find.text('自定义'));
+    await tester.pumpAndSettle();
+    final customDaysField = sheetFields.at(1);
+    await tester.enterText(customDaysField, '0');
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(customDaysField).controller?.text, '0');
+    expect(
+      tester.widget<TextField>(customDaysField).decoration?.errorText,
+      '间隔天数须为 1 至 3650 的整数',
+    );
+
+    // 切换「按执行次数」，填入非法期数 '0' → 提交后保留 '0' 且显示 errorText。
+    await tester.ensureVisible(find.text('按执行次数'));
+    await tester.tap(find.text('按执行次数'));
+    await tester.pumpAndSettle();
+    final countField = sheetFields.at(2);
+    await tester.enterText(countField, '0');
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(countField).controller?.text, '0');
+    expect(tester.widget<TextField>(countField).decoration?.errorText, '执行次数');
+  });
+
+  testWidgets('CyclesPage B-3：周期表单结束日早于开始日阻断保存并保留日期', (tester) async {
+    _tallView(tester, size: const Size(420, 1200));
+    final startMs = DateTime(2026, 3, 1, 8, 30).millisecondsSinceEpoch;
+    final endMs = DateTime(2026, 1, 1).millisecondsSinceEpoch;
+    final row = CycleRowDto(
+      id: 11,
+      name: '日期倒置周期',
+      detailType: 0,
+      amountCents: 10000,
+      period: 2,
+      workday: 0,
+      cycleType: 0,
+      sort: 0,
+      isError: false,
+      errorMsg: '',
+      planId: 0,
+      planSeq: 0,
+      planKind: 0,
+      familyTargetCents: 0,
+      familyFromAccountId: 0,
+      num: 1,
+      nextCreateMs: startMs,
+      startMs: startMs,
+      endMs: endMs,
+      isPause: false,
+      imported: false,
+      accountId: 1,
+      groupId: 1,
+      categoryId: 1,
+      remark: '',
+      endMode: 1,
+      addCount: 0,
+      executeCount: 0,
+    );
+    CycleSaveInput? savedInput;
+    await tester.pumpWidget(
+      _app(
+        CyclesPage(
+          loadPage: () async => CyclesPageDto(
+            rows: <CycleRowDto>[row],
+            accounts: const <AccountDto>[
+              AccountDto(id: 1, name: '现金', kind: 0, balanceCents: 10000),
+            ],
+          ),
+          loadInfo: () async => _info,
+          readConfig: (k) async => '0',
+          writeConfig: (k, v) async {},
+          onSaveCycle: (input) async {
+            savedInput = input;
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('编辑'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+
+    expect(savedInput, isNull);
+    expect(find.byType(BottomSheet), findsOneWidget);
+    final err = tester.widget<Text>(
+      find.byKey(const ValueKey<String>('cycle-form-inline-error')),
+    );
+    expect(err.data, '结束日期不能早于开始日期');
+    expect(find.text('2026-01-01'), findsOneWidget);
   });
 }
