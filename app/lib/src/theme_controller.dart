@@ -29,8 +29,9 @@ import 'rust/api.dart';
 /// - [amountColorSwap]：`"1"` = 支出绿/收入红（红涨绿跌），`"0"` = 支出红/收入绿
 ///   （bridge `CONFIG_KEY_AMOUNT_COLOR_SWAP`）；
 /// - [detailListStyle]：`card`/`compact`（bridge `CONFIG_KEY_DETAIL_LIST_STYLE`）；
-/// - [fontScaleMode]：`system` 默认跟随系统（clamped 0.85–2.0）/ `fixed_small`（0.9）/
-///   `fixed_large`（1.15）；固定档独立替换 `TextScaler.linear`，绝不与系统缩放相乘；
+/// - [fontScaleMode]：默认 `fixed_m`（1.00）；另有 `fixed_xs`（0.80）/ `fixed_s`（0.90）/
+///   `fixed_l`（1.10）/ `fixed_xl`（1.20）与 `system`（跟随系统，clamped 0.85–2.0）；
+///   固定档独立替换 `TextScaler.linear`，绝不与系统缩放相乘；
 /// - [dynamicTheme]/[amountFont]/[navOrder]/[bottomNavVisible]/[hideSystemBill]：
 ///   bridge 未预置常量，键名按原版字段命名，见各键注释；
 /// - [appLanguage]：`system` 默认跟随系统（不支持语言回退中文）/ `zh` / `en`。
@@ -41,7 +42,7 @@ class ThemeSettings {
     this.dynamicTheme = false,
     this.amountColorSwap = true,
     this.amountFont = ThemeController.amountFontBuiltin,
-    this.fontScaleMode = ThemeController.fontScaleModeSystem,
+    this.fontScaleMode = ThemeController.fontScaleModeFixedM,
     this.navOrder = ThemeController.defaultNavOrder,
     this.bottomNavVisible = true,
     this.detailListStyle = ThemeController.detailStyleCard,
@@ -62,10 +63,12 @@ class ThemeSettings {
   /// 金额字体（当前仅内置一种，见 [ThemeController.amountFontBuiltin]）。
   final String amountFont;
 
-  /// 字体缩放模式（`system` / `fixed_small` / `fixed_large`）。
+  /// 字体缩放模式（`system` 或五档固定：`fixed_xs` / `fixed_s` / `fixed_m` /
+  /// `fixed_l` / `fixed_xl`）。
   ///
   /// 旧键 `font_scale`（`small`/`standard`/`large`）仅在迁移时读取一次，
-  /// 迁移后立即清除，运行时绝不读取旧键。
+  /// 迁移后立即清除，运行时绝不读取旧键；WP-14 遗留的 `fixed_small` /
+  /// `fixed_large` 在读取时规范化并回写。
   final String fontScaleMode;
 
   /// 主页导航顺序（`home,account,report` 的排列）。
@@ -86,14 +89,10 @@ class ThemeSettings {
   /// 应用语言（`system` / `zh` / `en`）。
   final String appLanguage;
 
-  /// 固定档文本缩放比；`null` 表示跟随系统（按系统缩放钳制 0.85–2.0）。
-  double? get fixedFontScale => switch (fontScaleMode) {
-    ThemeController.fontScaleModeFixedSmall =>
-      ThemeController.fontScaleFixedSmall,
-    ThemeController.fontScaleModeFixedLarge =>
-      ThemeController.fontScaleFixedLarge,
-    _ => null,
-  };
+  /// 固定档文本缩放比；`null` 仅表示明确选择跟随系统（按系统缩放钳制
+  /// 0.85–2.0）；缺失/非法值按中档 1.00 处理。
+  double? get fixedFontScale =>
+      ThemeController.fixedFontScaleFor(fontScaleMode);
 
   /// 解析实际生效的 [TextScaler]。
   ///
@@ -175,7 +174,7 @@ class ThemeController {
   /// 金额字体。bridge 未预置常量（WP-22 缺口），沿用原版字段名。
   static const String keyAmountFont = 'amount_font';
 
-  /// 字体缩放模式（`system`/`fixed_small`/`fixed_large`）。
+  /// 字体缩放模式（`system` 或五档固定 `fixed_xs`/`fixed_s`/`fixed_m`/`fixed_l`/`fixed_xl`）。
   static const String keyFontScaleMode = 'font_scale_mode';
 
   /// 旧字体大小键（`small`/`standard`/`large`）：只在迁移时读取一次，
@@ -218,14 +217,41 @@ class ThemeController {
   /// 金额字体：内置（唯一可选值，原版同样只有「内置」）。
   static const String amountFontBuiltin = 'builtin';
 
-  /// 字体缩放模式：跟随系统（默认；系统倍率钳制 0.85–2.0）。
+  /// 字体缩放模式：跟随系统（系统倍率钳制 0.85–2.0；不叠加固定档）。
   static const String fontScaleModeSystem = 'system';
 
-  /// 字体缩放模式：固定小档（独立 0.9，不与系统倍率叠加）。
-  static const String fontScaleModeFixedSmall = 'fixed_small';
+  /// 字体缩放模式：超小固定档（独立 0.80）。
+  static const String fontScaleModeFixedXs = 'fixed_xs';
 
-  /// 字体缩放模式：固定大档（独立 1.15，不与系统倍率叠加）。
-  static const String fontScaleModeFixedLarge = 'fixed_large';
+  /// 字体缩放模式：小固定档（独立 0.90）。
+  static const String fontScaleModeFixedS = 'fixed_s';
+
+  /// 字体缩放模式：中固定档（独立 1.00，默认）。
+  static const String fontScaleModeFixedM = 'fixed_m';
+
+  /// 字体缩放模式：大固定档（独立 1.10）。
+  static const String fontScaleModeFixedL = 'fixed_l';
+
+  /// 字体缩放模式：超大固定档（独立 1.20）。
+  static const String fontScaleModeFixedXl = 'fixed_xl';
+
+  /// 五档固定字号滑块的有序取值。
+  static const List<String> fontScaleFixedModes = <String>[
+    fontScaleModeFixedXs,
+    fontScaleModeFixedS,
+    fontScaleModeFixedM,
+    fontScaleModeFixedL,
+    fontScaleModeFixedXl,
+  ];
+
+  /// 默认字体档位：中（1.00），避免新装/缺失时跟随过大的系统字号。
+  static const String defaultFontScaleMode = fontScaleModeFixedM;
+
+  /// WP-14 已写入 `font_scale_mode` 的遗留固定档值（读取时规范化并回写）。
+  static const String legacyFontScaleModeFixedSmall = 'fixed_small';
+
+  /// WP-14 已写入 `font_scale_mode` 的遗留固定档值（读取时规范化并回写）。
+  static const String legacyFontScaleModeFixedLarge = 'fixed_large';
 
   /// 旧键取值：小 / 标准 / 大（仅迁移读取）。
   static const String legacyFontScaleSmall = 'small';
@@ -242,20 +268,57 @@ class ThemeController {
   /// 系统字体缩放钳制上限。
   static const double fontScaleSystemMax = 2.0;
 
-  /// 固定小档缩放（独立替换，不与系统叠加）。
-  static const double fontScaleFixedSmall = 0.9;
+  /// 固定档缩放比（独立替换，不与系统叠加）。
+  static const double fontScaleFixedXs = 0.80;
 
-  /// 固定大档缩放（独立替换，不与系统叠加）。
-  static const double fontScaleFixedLarge = 1.15;
+  /// 固定档缩放比（独立替换，不与系统叠加）。
+  static const double fontScaleFixedS = 0.90;
 
-  /// 把旧键 `font_scale` 的取值映射为新模式。
+  /// 固定档缩放比（独立替换，不与系统叠加）。
+  static const double fontScaleFixedM = 1.00;
+
+  /// 固定档缩放比（独立替换，不与系统叠加）。
+  static const double fontScaleFixedL = 1.10;
+
+  /// 固定档缩放比（独立替换，不与系统叠加）。
+  static const double fontScaleFixedXl = 1.20;
+
+  /// 把旧键 `font_scale` 的取值映射为新的五档模式。
   ///
-  /// `small` → `fixed_small`、`large` → `fixed_large`；缺失 / `standard` /
-  /// 非法值 → `system`。
+  /// 旧「小」略加大成为中新档 `fixed_m`；旧「大」映射到接近旧 1.15 的
+  /// `fixed_l`；`standard`/非法/缺失均回落默认 `fixed_m`。
   static String migrateLegacyFontScale(String? raw) => switch (raw) {
-    legacyFontScaleSmall => fontScaleModeFixedSmall,
-    legacyFontScaleLarge => fontScaleModeFixedLarge,
-    _ => fontScaleModeSystem,
+    legacyFontScaleLarge => fontScaleModeFixedL,
+    _ => fontScaleModeFixedM,
+  };
+
+  /// 规范化已存储的 `font_scale_mode`：兼容 WP-14 旧值，并在非法/缺失时回落中档。
+  ///
+  /// `system` 保持跟随系统；旧 `fixed_small → fixed_m`、`fixed_large → fixed_l`；
+  /// 五档新值原样返回；其它值回落 `fixed_m`。
+  static String normalizeFontScaleMode(String? raw) => switch (raw) {
+    fontScaleModeSystem => fontScaleModeSystem,
+    fontScaleModeFixedXs => fontScaleModeFixedXs,
+    fontScaleModeFixedS => fontScaleModeFixedS,
+    fontScaleModeFixedM => fontScaleModeFixedM,
+    fontScaleModeFixedL => fontScaleModeFixedL,
+    fontScaleModeFixedXl => fontScaleModeFixedXl,
+    legacyFontScaleModeFixedSmall => fontScaleModeFixedM,
+    legacyFontScaleModeFixedLarge => fontScaleModeFixedL,
+    _ => fontScaleModeFixedM,
+  };
+
+  /// 模式对应的固定缩放比；仅明确的 `system` 返回 null（走系统钳制）。
+  static double? fixedFontScaleFor(String mode) => switch (mode) {
+    fontScaleModeSystem => null,
+    fontScaleModeFixedXs => fontScaleFixedXs,
+    fontScaleModeFixedS => fontScaleFixedS,
+    fontScaleModeFixedM => fontScaleFixedM,
+    fontScaleModeFixedL => fontScaleFixedL,
+    fontScaleModeFixedXl => fontScaleFixedXl,
+    legacyFontScaleModeFixedSmall => fontScaleFixedM,
+    legacyFontScaleModeFixedLarge => fontScaleFixedL,
+    _ => fontScaleFixedM,
   };
 
   /// 明细样式：卡片（默认）。
@@ -354,12 +417,15 @@ class ThemeController {
     (ThemeSettings t) => t.copyWith(amountFont: value),
   );
 
-  /// 字体缩放模式（`system`/`fixed_small`/`fixed_large`）。
-  Future<void> setFontScaleMode(String value) => _persist(
-    keyFontScaleMode,
-    value,
-    (ThemeSettings t) => t.copyWith(fontScaleMode: value),
-  );
+  /// 字体缩放模式（`system` 或五档固定）：写入前规范化为合法新值并落库。
+  Future<void> setFontScaleMode(String value) {
+    final normalized = normalizeFontScaleMode(value);
+    return _persist(
+      keyFontScaleMode,
+      normalized,
+      (ThemeSettings t) => t.copyWith(fontScaleMode: normalized),
+    );
+  }
 
   /// 主页导航顺序。
   Future<void> setNavOrder(String value) => _persist(
@@ -485,24 +551,31 @@ class ThemeController {
       // system 清空覆盖；低版本原生通知跟随系统语言。
       unawaited(PlatformChannel.setApplicationLanguage(appLanguage));
     } catch (error) {
-      // 读失败不阻塞启动：沿用默认值（跟随系统 + 默认展示项），下次进设置页可重试。
+      // 读失败不阻塞启动：沿用默认值（固定中档 + 默认展示项），下次进设置页可重试。
       debugPrint('ThemeController.load failed: $error');
     }
   }
 
   /// 读取字体缩放模式；仅当新键缺失/为空时执行一次旧键迁移。
   ///
-  /// 迁移顺序固定为「写新键 → 立即清空旧键」，并在运行时绝不再读取旧键，
-  /// 避免用户切回 `system` 重启后又被旧 `font_scale` 覆盖。
+  /// 新键已存在时绝不读取旧键；若其值是 WP-14 遗留的 `fixed_small` /
+  /// `fixed_large` 或非法值，先规范化为五档新值并 best-effort 回写，保证
+  /// 重复读取幂等且不会再写回旧值。新键缺失时走旧 `font_scale` 映射：写新键
+  /// 后立即清空旧键，运行时不再读取旧键。
   Future<String> _readFontScaleMode() async {
     final raw = await getConfig(key: keyFontScaleMode);
     if (raw.isNotEmpty) {
-      // 新键已存在：绝不重跑迁移，也不覆盖用户的新选择。
-      return _parseEnum(raw, <String>[
-        fontScaleModeSystem,
-        fontScaleModeFixedSmall,
-        fontScaleModeFixedLarge,
-      ], fontScaleModeSystem);
+      final normalized = normalizeFontScaleMode(raw);
+      if (normalized != raw) {
+        try {
+          await setConfig(key: keyFontScaleMode, value: normalized);
+        } catch (error) {
+          debugPrint(
+            'ThemeController normalize font_scale_mode failed: $error',
+          );
+        }
+      }
+      return normalized;
     }
     final legacy = await getConfig(key: legacyKeyFontScale);
     final migrated = migrateLegacyFontScale(legacy);

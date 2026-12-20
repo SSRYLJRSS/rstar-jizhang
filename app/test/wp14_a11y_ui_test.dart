@@ -71,6 +71,37 @@ void _setView(WidgetTester tester, Size size) {
   addTearDown(tester.view.resetDevicePixelRatio);
 }
 
+void _expectAllCategoriesHeader(WidgetTester tester, RstarStrings s) {
+  final button = find.byKey(const ValueKey<String>('create.allCategories'));
+  expect(button, findsOneWidget);
+  final row = find.ancestor(of: button, matching: find.byType(Row)).first;
+  final rowRect = tester.getRect(row);
+  final buttonRect = tester.getRect(button);
+  expect(buttonRect.width, greaterThanOrEqualTo(Tokens.touchTarget));
+  expect(buttonRect.height, greaterThanOrEqualTo(Tokens.touchTarget));
+  expect(buttonRect.right, closeTo(rowRect.right, 1.0));
+  final rich = find.descendant(of: button, matching: find.byType(RichText));
+  expect(rich, findsOneWidget);
+  final paragraph = tester.renderObject<RenderParagraph>(rich);
+  expect(paragraph.text.toPlainText(), s.allCategories);
+  expect(paragraph.didExceedMaxLines, isFalse);
+  final boxes = paragraph.getBoxesForSelection(
+    TextSelection(
+      baseOffset: 0,
+      extentOffset: paragraph.text.toPlainText().length,
+    ),
+  );
+  expect(boxes, isNotEmpty);
+  expect(boxes.any((b) => b.right > b.left && b.bottom > b.top), isTrue);
+  final textRect = tester.getRect(rich);
+  expect(textRect.width, greaterThan(0));
+  expect(textRect.height, greaterThan(0));
+  expect(textRect.left, greaterThanOrEqualTo(buttonRect.left));
+  expect(textRect.right, lessThanOrEqualTo(buttonRect.right));
+  expect(textRect.top, greaterThanOrEqualTo(buttonRect.top));
+  expect(textRect.bottom, lessThanOrEqualTo(buttonRect.bottom));
+}
+
 Rect _iconButtonRect(WidgetTester tester, String tooltip) {
   final button = find.ancestor(
     of: find.byTooltip(tooltip),
@@ -1530,6 +1561,10 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull, reason: '${testCase.locale}');
+        _expectAllCategoriesHeader(
+          tester,
+          testCase.locale.languageCode == 'en' ? const RstarStringsEn() : zh,
+        );
         for (final name in testCase.names) {
           final label = find.descendant(
             of: find.byType(AnimatedContainer),
@@ -1625,6 +1660,27 @@ void main() {
             );
           }
         }
+      }
+    });
+
+    testWidgets('393dp 1.0x 常用分类标题行按钮贴右且文本完整（中英文）', (tester) async {
+      _setView(tester, const Size(393, 900));
+      for (final locale in <Locale>[const Locale('zh'), const Locale('en')]) {
+        await tester.pumpWidget(
+          _app(
+            CreatePage(
+              key: ValueKey<String>('create-393-${locale.languageCode}'),
+              dataSource: _FakeCreateSource(),
+            ),
+            locale: locale,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: locale.languageCode);
+        _expectAllCategoriesHeader(
+          tester,
+          locale.languageCode == 'en' ? const RstarStringsEn() : zh,
+        );
       }
     });
 
@@ -1726,6 +1782,74 @@ void main() {
           isFalse,
           reason: '$text 被 FAB 遮挡: $rect vs $fabRect',
         );
+      }
+    });
+
+    testWidgets('中文 320dp + 2.0x 首页日期摘要完整可见且不被 FAB 遮挡', (tester) async {
+      _setView(tester, const Size(320, 640));
+      await tester.pumpWidget(
+        _app(
+          Scaffold(
+            body: HomePage(
+              key: UniqueKey(),
+              bookId: 1,
+              loadSnapshot: () async => _homeSnapshotFix2(),
+            ),
+            floatingActionButton: FloatingActionButton(
+              onPressed: () {},
+              child: const Icon(Icons.add),
+            ),
+          ),
+          scaler: const TextScaler.linear(2.0),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final today = find
+          .ancestor(
+            of: find.byIcon(Icons.calendar_month_outlined),
+            matching: find.byType(AppCard),
+          )
+          .first;
+      final fabRect = tester.getRect(find.byType(FloatingActionButton));
+      final scrollable = tester.state<ScrollableState>(
+        find.byType(Scrollable).first,
+      );
+      final cardBefore = tester.getRect(today);
+      final target =
+          (scrollable.position.pixels + cardBefore.bottom - fabRect.bottom)
+              .clamp(0.0, scrollable.position.maxScrollExtent);
+      scrollable.position.jumpTo(target);
+      await tester.pumpAndSettle();
+      final cardRect = tester.getRect(today);
+      expect(cardRect.bottom, greaterThan(fabRect.top));
+      expect(cardRect.top, lessThan(fabRect.bottom));
+      final income = find.descendant(
+        of: today,
+        matching: find.text(zh.incomeShort),
+      );
+      final expense = find.descendant(
+        of: today,
+        matching: find.text(zh.expenseShort),
+      );
+      final amounts = find.descendant(of: today, matching: find.text('0.00'));
+      expect(income, findsOneWidget);
+      expect(expense, findsOneWidget);
+      expect(amounts, findsNWidgets(2));
+      for (final finder in <Finder>[
+        income,
+        expense,
+        amounts.at(0),
+        amounts.at(1),
+      ]) {
+        final rect = tester.getRect(finder);
+        expect(rect.width, greaterThan(0));
+        expect(rect.height, greaterThan(0));
+        expect(rect.left, greaterThanOrEqualTo(cardRect.left));
+        expect(rect.top, greaterThanOrEqualTo(cardRect.top));
+        expect(rect.right, lessThanOrEqualTo(cardRect.right));
+        expect(rect.bottom, lessThanOrEqualTo(cardRect.bottom));
+        expect(rect.overlaps(fabRect), isFalse, reason: '$finder vs $fabRect');
       }
     });
   });

@@ -47,12 +47,23 @@ Color seedDotCheckColor(Color background) {
 }
 
 /// 主题与显示页。
-class ThemeSettingsPage extends StatelessWidget {
+class ThemeSettingsPage extends StatefulWidget {
   /// 创建主题与显示页。
   const ThemeSettingsPage({super.key});
 
+  @override
+  State<ThemeSettingsPage> createState() => _ThemeSettingsPageState();
+}
+
+class _ThemeSettingsPageState extends State<ThemeSettingsPage> {
   /// 全局设置控制器（单例）。
   ThemeController get _ctrl => ThemeController.instance;
+
+  /// 滑块拖动中的临时档位下标；松手持久化成功后清空，失败回滚到快照值。
+  int? _dragFontIndex;
+
+  /// 关闭「跟随系统」时回到的上一固定档（未选过则回到中档）。
+  String _lastFixedFontScaleMode = ThemeController.fontScaleModeFixedM;
 
   @override
   Widget build(BuildContext context) {
@@ -124,15 +135,7 @@ class ThemeSettingsPage extends StatelessWidget {
                     onTap: () =>
                         _pickAmountColor(context, s, settings.amountColorSwap),
                   ),
-                  _valueRow(
-                    icon: Icons.format_size,
-                    iconColor: iconColor,
-                    title: s.themeFontSize,
-                    value: _fontScaleModeLabel(s, settings.fontScaleMode),
-                    valueStyle: valueStyle,
-                    onTap: () =>
-                        _pickFontScaleMode(context, s, settings.fontScaleMode),
-                  ),
+                  _fontSizeControl(context, s, settings, iconColor: iconColor),
                 ]),
 
                 // ---- 首页导航 ----
@@ -264,6 +267,214 @@ class ThemeSettingsPage extends StatelessWidget {
       showChevron: true,
       onTap: onTap,
     );
+  }
+
+  /// 字体大小：五档固定滑块 + 跟随系统开关。
+  ///
+  /// 滑块拖动只更新本地预览标签，松手后才落库；跟随系统开启时滑块禁用，
+  /// 并用当前档位标签明确显示系统档，避免误解两者同时生效。
+  Widget _fontSizeControl(
+    BuildContext context,
+    RstarStrings s,
+    ThemeSettings settings, {
+    required Color iconColor,
+  }) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final modes = ThemeController.fontScaleFixedModes;
+    final isSystem =
+        settings.fontScaleMode == ThemeController.fontScaleModeSystem;
+    final savedIndex = modes.indexOf(settings.fontScaleMode);
+    final fallbackIndex = modes.indexOf(ThemeController.fontScaleModeFixedM);
+    final lastIndex = modes.indexOf(_lastFixedFontScaleMode);
+    final activeIndex = isSystem
+        ? (lastIndex < 0 ? fallbackIndex : lastIndex)
+        : (_dragFontIndex ?? (savedIndex < 0 ? fallbackIndex : savedIndex));
+    final safeIndex = activeIndex < 0 || activeIndex >= modes.length
+        ? fallbackIndex
+        : activeIndex;
+    final activeMode = modes[safeIndex];
+    final activeLabel = _fontScaleModeLabel(s, activeMode);
+    final currentLabel = isSystem ? s.themeFontSizeFollowSystem : activeLabel;
+    final disabledColor = scheme.onSurface.withValues(alpha: 0.38);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            Tokens.s16,
+            Tokens.s12,
+            Tokens.s16,
+            0,
+          ),
+          child: Row(
+            children: <Widget>[
+              Icon(Icons.format_size, size: Tokens.iconLg, color: iconColor),
+              const SizedBox(width: Tokens.s12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      s.themeFontSize,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: Tokens.s4),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          currentLabel,
+                          key: const ValueKey<String>(
+                            'theme-font-size-current-label',
+                          ),
+                          maxLines: 1,
+                          softWrap: false,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: isSystem
+                                ? scheme.onSurfaceVariant
+                                : scheme.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
+          child: Semantics(
+            label: s.themeFontSize,
+            value: currentLabel,
+            child: Tooltip(
+              message: s.themeFontSize,
+              child: SizedBox(
+                height: Tokens.touchTarget,
+                child: Slider(
+                  key: const ValueKey<String>('theme-font-size-slider'),
+                  value: safeIndex.toDouble(),
+                  min: 0,
+                  max: (modes.length - 1).toDouble(),
+                  divisions: modes.length - 1,
+                  label: activeLabel,
+                  semanticFormatterCallback: (double value) {
+                    final raw = value.round();
+                    final index = raw < 0
+                        ? 0
+                        : (raw >= modes.length ? modes.length - 1 : raw);
+                    return _fontScaleModeLabel(s, modes[index]);
+                  },
+                  onChanged: isSystem
+                      ? null
+                      : (double value) =>
+                            setState(() => _dragFontIndex = value.round()),
+                  onChangeEnd: isSystem
+                      ? null
+                      : (double value) => _commitFontIndex(value.round()),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            Tokens.s16,
+            0,
+            Tokens.s16,
+            Tokens.s4,
+          ),
+          child: Row(
+            children: <Widget>[
+              for (var i = 0; i < modes.length; i++)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 1),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        _fontScaleModeLabel(s, modes[i]),
+                        key: ValueKey<String>(
+                          'theme-font-size-tick-${modes[i]}',
+                        ),
+                        maxLines: 1,
+                        softWrap: false,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: Tokens.fontCaption,
+                          fontWeight: !isSystem && i == safeIndex
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                          color: isSystem
+                              ? disabledColor
+                              : (i == safeIndex
+                                    ? scheme.primary
+                                    : scheme.onSurfaceVariant),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        GroupedListTile(
+          icon: Icons.phone_android_outlined,
+          iconColor: iconColor,
+          title: s.themeFontSizeFollowSystem,
+          subtitle: s.themeFontSizeFollowSystemHint,
+          trailing: Semantics(
+            label: s.themeFontSizeFollowSystem,
+            child: Tooltip(
+              message: s.themeFontSizeFollowSystem,
+              child: Switch(
+                key: const ValueKey<String>('theme-font-size-system-switch'),
+                value: isSystem,
+                onChanged: (bool value) => _setSystemFontScale(value),
+              ),
+            ),
+          ),
+          onTap: () => _setSystemFontScale(!isSystem),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _commitFontIndex(int index) async {
+    final modes = ThemeController.fontScaleFixedModes;
+    final safeIndex = index < 0
+        ? 0
+        : (index >= modes.length ? modes.length - 1 : index);
+    final mode = modes[safeIndex];
+    final ok = await _save(context, () => _ctrl.setFontScaleMode(mode));
+    if (!mounted) return;
+    setState(() {
+      _dragFontIndex = null;
+      if (ok) _lastFixedFontScaleMode = mode;
+    });
+  }
+
+  Future<void> _setSystemFontScale(bool enabled) async {
+    final current = _ctrl.settings.value.fontScaleMode;
+    if (enabled && ThemeController.fontScaleFixedModes.contains(current)) {
+      _lastFixedFontScaleMode = current;
+    }
+    final target = enabled
+        ? ThemeController.fontScaleModeSystem
+        : (ThemeController.fontScaleFixedModes.contains(_lastFixedFontScaleMode)
+              ? _lastFixedFontScaleMode
+              : ThemeController.fontScaleModeFixedM);
+    await _save(context, () => _ctrl.setFontScaleMode(target));
+    if (!mounted) return;
+    setState(() => _dragFontIndex = null);
   }
 
   // ---- 选择器 ----
@@ -424,29 +635,6 @@ class ThemeSettingsPage extends StatelessWidget {
     await _save(context, () => _ctrl.setAmountColorSwap(picked));
   }
 
-  /// 字体缩放模式：跟随系统（推荐）/ 固定小 / 固定大。
-  ///
-  /// 固定档独立替换系统缩放，绝不与系统无障碍倍率相乘叠加；随时可一键
-  /// 切回「跟随系统」（l10n 冻结，复用 `themeModeSystem` 文案）。
-  Future<void> _pickFontScaleMode(
-    BuildContext context,
-    RstarStrings s,
-    String current,
-  ) async {
-    final String? picked = await _pick<String>(
-      context,
-      title: s.themeFontSize,
-      current: current,
-      options: <(String, String)>[
-        (ThemeController.fontScaleModeSystem, s.themeModeSystem),
-        (ThemeController.fontScaleModeFixedSmall, s.themeFontSizeSmall),
-        (ThemeController.fontScaleModeFixedLarge, s.themeFontSizeLarge),
-      ],
-    );
-    if (picked == null || !context.mounted) return;
-    await _save(context, () => _ctrl.setFontScaleMode(picked));
-  }
-
   /// 明细列表样式：卡片 / 紧凑。
   Future<void> _pickDetailStyle(
     BuildContext context,
@@ -477,9 +665,15 @@ class ThemeSettingsPage extends StatelessWidget {
 
   /// 字体缩放模式当前值的标签。
   String _fontScaleModeLabel(RstarStrings s, String value) => switch (value) {
-    ThemeController.fontScaleModeFixedSmall => s.themeFontSizeSmall,
-    ThemeController.fontScaleModeFixedLarge => s.themeFontSizeLarge,
-    _ => s.themeModeSystem,
+    ThemeController.fontScaleModeFixedXs => s.themeFontSizeExtraSmall,
+    ThemeController.fontScaleModeFixedS => s.themeFontSizeSmall,
+    ThemeController.fontScaleModeFixedM => s.themeFontSizeMedium,
+    ThemeController.fontScaleModeFixedL => s.themeFontSizeLarge,
+    ThemeController.fontScaleModeFixedXl => s.themeFontSizeExtraLarge,
+    ThemeController.fontScaleModeSystem => s.themeFontSizeFollowSystem,
+    ThemeController.legacyFontScaleModeFixedSmall => s.themeFontSizeMedium,
+    ThemeController.legacyFontScaleModeFixedLarge => s.themeFontSizeLarge,
+    _ => s.themeFontSizeMedium,
   };
 
   /// 明细列表样式当前值的标签。
@@ -491,21 +685,23 @@ class ThemeSettingsPage extends StatelessWidget {
   // ---- 落库 ----
 
   /// 执行一次写入；失败弹 SnackBar 提示（成功的广播由 [ThemeController] 负责）。
-  Future<void> _save(
+  Future<bool> _save(
     BuildContext context,
     Future<void> Function() action,
   ) async {
     try {
       await action();
+      return true;
     } catch (error) {
       debugPrint('ThemeSettingsPage save failed: ${errorText(error)}');
-      if (!context.mounted) return;
+      if (!context.mounted) return false;
       final s = stringsOf(context);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(userError(error, s, fallback: s.settingsSaveFailed)),
         ),
       );
+      return false;
     }
   }
 }

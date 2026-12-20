@@ -39,22 +39,60 @@ void main() {
   });
 
   group('ThemeSettings.resolveTextScaler（B02 字体缩放模式）', () {
-    test('fixed_small / fixed_large 独立替换 0.9 / 1.15，不与系统 2.0x 叠加', () {
+    test('五档固定倍率独立替换 0.80/0.90/1.00/1.10/1.20，不与系统 2.0x 叠加', () {
       const system = TextScaler.linear(2.0);
-      final small = const ThemeSettings(
-        fontScaleMode: ThemeController.fontScaleModeFixedSmall,
-      ).resolveTextScaler(system);
-      final large = const ThemeSettings(
-        fontScaleMode: ThemeController.fontScaleModeFixedLarge,
-      ).resolveTextScaler(system);
-      expect(small.scale(10), closeTo(9.0, 1e-9));
-      expect(large.scale(10), closeTo(11.5, 1e-9));
-      expect(small.scale(10), isNot(closeTo(18.0, 1e-9)));
-      expect(large.scale(10), isNot(closeTo(23.0, 1e-9)));
+      const cases = <String, double>{
+        ThemeController.fontScaleModeFixedXs: 0.80,
+        ThemeController.fontScaleModeFixedS: 0.90,
+        ThemeController.fontScaleModeFixedM: 1.00,
+        ThemeController.fontScaleModeFixedL: 1.10,
+        ThemeController.fontScaleModeFixedXl: 1.20,
+      };
+      for (final entry in cases.entries) {
+        final resolved = ThemeSettings(fontScaleMode: entry.key)
+            .resolveTextScaler(system);
+        expect(
+          resolved.scale(100) / 100,
+          closeTo(entry.value, 1e-9),
+          reason: entry.key,
+        );
+        expect(
+          resolved.scale(100) / 100,
+          isNot(closeTo(entry.value * 2.0, 1e-9)),
+          reason: '${entry.key} 不应叠加系统 2.0x',
+        );
+      }
+    });
+
+    test('默认与非法/旧值均回落中档 1.00，系统 2.0x 下仍为 1.00', () {
+      const system = TextScaler.linear(2.0);
+      expect(
+        (const ThemeSettings()).fontScaleMode,
+        ThemeController.fontScaleModeFixedM,
+      );
+      expect(
+        const ThemeSettings().resolveTextScaler(system).scale(10),
+        closeTo(10.0, 1e-9),
+      );
+      for (final raw in <String>['huge', '', 'fixed_small']) {
+        expect(
+          ThemeSettings(fontScaleMode: raw).resolveTextScaler(system).scale(10),
+          closeTo(10.0, 1e-9),
+          reason: raw,
+        );
+      }
+      expect(
+        const ThemeSettings(fontScaleMode: 'fixed_large')
+            .resolveTextScaler(system)
+            .scale(10),
+        closeTo(11.0, 1e-9),
+      );
     });
 
     test('system 精确钳制到 0.85–2.0', () {
-      const settings = ThemeSettings();
+      const settings = ThemeSettings(
+        fontScaleMode: ThemeController.fontScaleModeSystem,
+      );
       double effective(double system) =>
           settings.resolveTextScaler(TextScaler.linear(system)).scale(10) / 10;
       expect(effective(0.5), closeTo(0.85, 1e-9));
@@ -62,12 +100,6 @@ void main() {
       expect(effective(1.5), closeTo(1.5, 1e-9));
       expect(effective(2.0), closeTo(2.0, 1e-9));
       expect(effective(3.0), closeTo(2.0, 1e-9));
-    });
-
-    test('未知模式回落跟随系统', () {
-      final resolved = const ThemeSettings(fontScaleMode: 'huge')
-          .resolveTextScaler(TextScaler.noScaling);
-      expect(resolved.scale(10), closeTo(10.0, 1e-9));
     });
   });
 

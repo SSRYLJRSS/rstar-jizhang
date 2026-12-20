@@ -1298,9 +1298,14 @@ abstract class RstarStrings {
   String get themeAmountFont; // 金额字体
   String get themeAmountFontBuiltin; // 金额字体选项：内置
   String get themeFontSize; // 字体大小
+  String get themeFontSizeExtraSmall; // 字体大小选项：超小
   String get themeFontSizeSmall; // 字体大小选项：小
   String get themeFontSizeStandard; // 字体大小选项：标准
+  String get themeFontSizeMedium; // 字体大小选项：中
   String get themeFontSizeLarge; // 字体大小选项：大
+  String get themeFontSizeExtraLarge; // 字体大小选项：超大
+  String get themeFontSizeFollowSystem; // 字体大小：跟随系统
+  String get themeFontSizeFollowSystemHint; // 字体大小：跟随系统说明
   String get themeSectionHomeNav; // 主题与显示 → 分组标题：首页导航
   String get themeCustomHome; // 自定义首页
   String get themeNavOrder; // 主页导航顺序
@@ -5884,11 +5889,21 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get themeFontSize => '字体大小';
   @override
+  String get themeFontSizeExtraSmall => '超小';
+  @override
   String get themeFontSizeSmall => '小';
   @override
   String get themeFontSizeStandard => '标准';
   @override
+  String get themeFontSizeMedium => '中';
+  @override
   String get themeFontSizeLarge => '大';
+  @override
+  String get themeFontSizeExtraLarge => '超大';
+  @override
+  String get themeFontSizeFollowSystem => '跟随系统';
+  @override
+  String get themeFontSizeFollowSystemHint => '跟随系统字体大小，固定档滑块不生效';
   @override
   String get themeSectionHomeNav => '首页导航';
   @override
@@ -9845,11 +9860,22 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get themeFontSize => 'Font size';
   @override
+  String get themeFontSizeExtraSmall => 'Extra small';
+  @override
   String get themeFontSizeSmall => 'Small';
   @override
   String get themeFontSizeStandard => 'Standard';
   @override
+  String get themeFontSizeMedium => 'Medium';
+  @override
   String get themeFontSizeLarge => 'Large';
+  @override
+  String get themeFontSizeExtraLarge => 'Extra large';
+  @override
+  String get themeFontSizeFollowSystem => 'Follow system';
+  @override
+  String get themeFontSizeFollowSystemHint =>
+      'Follow the system font size; the fixed preset slider is disabled';
   @override
   String get themeSectionHomeNav => 'Home navigation';
   @override

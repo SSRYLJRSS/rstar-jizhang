@@ -334,9 +334,9 @@ class _RstarAppState extends State<RstarApp> {
           ),
           // 深浅色：来自设置页（跟随系统 / 浅色 / 深色），默认跟随系统
           themeMode: settings.themeMode,
-          // 字体缩放（B02）：跟随系统时用 `MediaQuery.withClampedTextScaling`
-          // 把系统无障碍倍率钳制在 0.85–2.0；旧 `font_scale` 迁移出的固定档
-          // 用独立 `TextScaler.linear` 直接替换，绝不与系统倍率相乘叠加。
+          // 字体缩放（B02）：五档固定字号用独立 `TextScaler.linear` 直接替换，
+          // 绝不与系统倍率相乘叠加；仅明确选择「跟随系统」时用
+          // `MediaQuery.withClampedTextScaling` 把系统无障碍倍率钳制在 0.85–2.0。
           //
           // 为什么放 builder 而不是包住 MaterialApp：builder 是 MaterialApp 内部、Navigator
           // 之上的钩子（WidgetsApp 用 `builder(context, routing)` 包住路由表），因此所有

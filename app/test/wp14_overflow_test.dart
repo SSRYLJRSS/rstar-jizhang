@@ -2314,7 +2314,7 @@ void main() {
       api.config[ThemeController.keyDetailListStyle] =
           ThemeController.detailStyleCompact;
       api.config[ThemeController.keyFontScaleMode] =
-          ThemeController.fontScaleModeFixedSmall;
+          ThemeController.fontScaleModeFixedM;
       await tester.runAsync(() async {
         await ThemeController.instance.reload();
       });
@@ -2381,7 +2381,7 @@ void main() {
       api.config[ThemeController.keyDetailListStyle] =
           ThemeController.detailStyleCompact;
       api.config[ThemeController.keyFontScaleMode] =
-          ThemeController.fontScaleModeFixedSmall;
+          ThemeController.fontScaleModeFixedM;
       await tester.runAsync(() async {
         await ThemeController.instance.reload();
       });

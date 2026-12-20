@@ -31,13 +31,13 @@
 
 实际分组与行（改动先写 configs、成功后由 `ThemeController` 广播，根 `MaterialApp` 即时生效；写失败弹 SnackBar 且不静默丢改动）：
 
-- **主题外观**：动态主题开关；深色模式（跟随系统 / 浅色 / 深色）；主题色（默认品牌蓝 + 令牌调色板）；收支配色（默认「支出红、收入绿」/ 互换「红涨绿跌」）；字体大小（跟随系统 / 小 / 大，默认跟随系统为推荐档）。
+- **主题外观**：动态主题开关；深色模式（跟随系统 / 浅色 / 深色）；主题色（默认品牌蓝 + 令牌调色板）；收支配色（默认「支出红、收入绿」/ 互换「红涨绿跌」）；字体大小（5 档固定字号可拖动滑块：超小 / 小 / 中 / 大 / 超大，默认中；另附「跟随系统」开关，开启时滑块禁用并明确显示跟随系统）。
 - **首页导航**：自定义首页（跳 `/home-settings`，见 §1.9）；主页导航顺序（拖动调整 首页 / 账户 / 报表 顺序）。
 - **数据展示**：明细列表样式（卡片 / 紧凑，列表页实时监听）；隐藏系统明细开关（自动生成的系统行只在明细列表隐藏，不删除、不影响统计）。
 
 > 原版设想中的「金额字体」「底部导航栏开关」当前未在页面提供，不视为已实现入口。
 
-**字体大小口径（B02）**：configs 键为 `font_scale_mode`，取值 `system`（默认，跟随系统，根级 `MediaQuery.withClampedTextScaling` 钳制 0.85–2.0）/ `fixed_small`（独立 `TextScaler.linear(0.9)`）/ `fixed_large`（独立 `TextScaler.linear(1.15)`）。固定档直接替换系统 `textScaler`，绝不与系统无障碍倍率相乘叠加（系统 2.0x 下仍为 0.9x / 1.15x）。旧键 `font_scale`（`small`/`standard`/`large`）仅在新键缺失或为空时迁移一次：`small → fixed_small`、`large → fixed_large`，`standard`/非法/缺失 → `system`；迁移先写新键再立即清空旧键，运行时不再读取旧键，重复迁移不会覆盖已有新键。页面可随时一键切回「跟随系统」。
+**字体大小口径（B02）**：configs 键为 `font_scale_mode`，默认 `fixed_m`（1.00）。五档固定字号为 `fixed_xs`（0.80，超小 / Extra small）/ `fixed_s`（0.90，小 / Small）/ `fixed_m`（1.00，中 / Medium）/ `fixed_l`（1.10，大 / Large）/ `fixed_xl`（1.20，超大 / Extra large），主题与显示页用 5 停止点可拖动滑块（`divisions: 4`）选择；拖动时实时显示档位标签，松手才落库（失败用 `userError` 提示并回滚）。另保留显式 `system`（跟随系统）开关：开启时滑块禁用，根级 `MediaQuery.withClampedTextScaling` 钳制系统倍率 0.85–2.0；关闭回到上一固定档或 `fixed_m`。固定档直接替换系统 `textScaler` 为独立 `TextScaler.linear`，绝不与系统无障碍倍率相乘叠加（系统 2.0x 下仍为对应固定倍率）。迁移与新键规范化为严格幂等、运行时不再读取旧键：旧键 `font_scale` 仅在新键缺失或为空时迁移一次，`small → fixed_m`（旧小字号略加大成为中新档）、`large → fixed_l`、`standard`/非法/缺失 → `fixed_m`，先写新键再立即清空旧键（清旧键失败 best-effort）；已存在的新键绝不重跑旧键迁移，WP-14 遗留值 `fixed_small → fixed_m`、`fixed_large → fixed_l` 读取时规范化并回写（重复读取幂等），`system` 保持 `system`，非法值回落 `fixed_m`。
 
 **应用语言口径（B03）**：设置首屏「通用」分组内「语言」入口打开底部弹层选择 `system`（跟随系统，默认）/ `zh`（简体中文）/ `en`（英文），写入 `configs.app_language` 并由 `ThemeController` 广播根 `MaterialApp` 即时生效，离开再返回或重启后保持；非法配置值回落 `system`。`system` 按系统首选语言解析 `zh` / `en`，不支持语言回退中文。Android 13+（API 33，`Build.VERSION_CODES.TIRAMISU`）经平台通道 `setApplicationLanguage` 调用 `android.app.LocaleManager.setApplicationLocales` 同步原生通知/无障碍资源语言（`system` 清空应用级覆盖）；Android 13 以下不引入 AppCompat，原生侧安全返回 `false`，此时原生通知跟随系统语言，Flutter 界面与 Rust 悬浮面板（WP-07 读取同一 `configs.app_language`）仍跟随此处选择。弹层底部如实说明该版本边界。`app/android/app/src/main/res/values-en/strings.xml` 提供英文原生资源，键集与 `values/strings.xml` 一致。
 
