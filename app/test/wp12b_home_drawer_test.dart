@@ -1,6 +1,8 @@
 // WP-12b 回归：抽屉 /receivable 放开、首页空月「全部明细」、B07 迁移策略与一次性提示、
 // 首页回收站 6 页签总计数（8 内部 tab 求和）、首页快捷满 5/5 置灰/上限提示、统一「今日」导航。
 
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
@@ -207,15 +209,128 @@ void main() {
     expect(visited, <String>['/list']);
   });
 
-  testWidgets('首页 B07 迁移提示卡可关闭并触发持久化', (tester) async {
-    var dismissed = 0;
+  test('B07 生产检测路径：老库缺键+仅历史月流水触发迁移（遍历真实账本 id，禁传 0）', () async {
+    final store = <String, String>{};
+    final queriedBookIds = <int>[];
+    final empty = _emptySnapshot();
+    final show1 = await checkHomeQuickMigrationV2(
+      summary: empty.summary,
+      month: empty.month,
+      readConfig: (k) async => store[k] ?? '',
+      writeConfig: (k, v) async => store[k] = v,
+      listBookIds: () async => <int>[1, 2],
+      hasAnyHistoryDetail: (bookId) async {
+        queriedBookIds.add(bookId);
+        return bookId == 2;
+      },
+    );
+    expect(show1, isTrue);
+    expect(queriedBookIds, <int>[1, 2]);
+    expect(queriedBookIds, isNot(contains(0)));
+    expect(store[kHomeQuickEntriesKey], jsonEncode(kHomeDefaultQuickEntries));
+    expect(store[kHomeQuickMigratedV2Key], 'pending');
+
+    // 未关闭前再次进入：续显提示，不覆盖用户后续改动
+    store[kHomeQuickEntriesKey] = '["/list","/books"]';
+    final showPending = await checkHomeQuickMigrationV2(
+      summary: empty.summary,
+      month: empty.month,
+      readConfig: (k) async => store[k] ?? '',
+      writeConfig: (k, v) async => store[k] = v,
+      listBookIds: () async => <int>[1, 2],
+      hasAnyHistoryDetail: (_) async => true,
+    );
+    expect(showPending, isTrue);
+    expect(store[kHomeQuickEntriesKey], '["/list","/books"]');
+
+    // 模拟点击关闭后再次加载：写 1 且永不再弹
+    store[kHomeQuickMigratedV2Key] = '1';
+    final showAfterClose = await checkHomeQuickMigrationV2(
+      summary: empty.summary,
+      month: empty.month,
+      readConfig: (k) async => store[k] ?? '',
+      writeConfig: (k, v) async => store[k] = v,
+      listBookIds: () async => <int>[1, 2],
+      hasAnyHistoryDetail: (_) async => true,
+    );
+    expect(showAfterClose, isFalse);
+  });
+
+  test('B07 生产检测路径：新装静默置 1、自定义/[] 不动、探测失败不误置 1', () async {
+    final empty = _emptySnapshot();
+
+    // 1. 全新安装：无账单无配置 -> 静默写 1 且不弹提示；后续记账也不再弹
+    final freshStore = <String, String>{};
+    final freshShow = await checkHomeQuickMigrationV2(
+      summary: empty.summary,
+      month: empty.month,
+      readConfig: (k) async => freshStore[k] ?? '',
+      writeConfig: (k, v) async => freshStore[k] = v,
+      listBookIds: () async => <int>[1],
+      hasAnyHistoryDetail: (_) async => false,
+    );
+    expect(freshShow, isFalse);
+    expect(freshStore[kHomeQuickMigratedV2Key], '1');
+    final freshLater = await checkHomeQuickMigrationV2(
+      summary: empty.summary,
+      month: empty.month,
+      readConfig: (k) async => freshStore[k] ?? '',
+      writeConfig: (k, v) async => freshStore[k] = v,
+      listBookIds: () async => <int>[1],
+      hasAnyHistoryDetail: (_) async => true,
+    );
+    expect(freshLater, isFalse);
+
+    // 2. 老用户显式自定义 [] -> 不动、不弹提示
+    final emptyCustomStore = <String, String>{kHomeQuickEntriesKey: '[]'};
+    final emptyCustomShow = await checkHomeQuickMigrationV2(
+      summary: empty.summary,
+      month: empty.month,
+      readConfig: (k) async => emptyCustomStore[k] ?? '',
+      writeConfig: (k, v) async => emptyCustomStore[k] = v,
+      listBookIds: () async => <int>[1],
+      hasAnyHistoryDetail: (_) async => true,
+    );
+    expect(emptyCustomShow, isFalse);
+    expect(emptyCustomStore[kHomeQuickEntriesKey], '[]');
+
+    // 3. 历史探测抛异常 -> 不误置 migrated_v2=1，下次恢复后可正常迁移
+    final failStore = <String, String>{};
+    final failShow = await checkHomeQuickMigrationV2(
+      summary: empty.summary,
+      month: empty.month,
+      readConfig: (k) async => failStore[k] ?? '',
+      writeConfig: (k, v) async => failStore[k] = v,
+      listBookIds: () async => throw StateError('probe failed'),
+      hasAnyHistoryDetail: (_) async => true,
+    );
+    expect(failShow, isFalse);
+    expect(failStore.containsKey(kHomeQuickMigratedV2Key), isFalse);
+  });
+
+  testWidgets('首页 B07 迁移提示卡闭环：关闭写 migrated_v2=1 且再检不再弹', (tester) async {
+    final store = <String, String>{};
+    final empty = _emptySnapshot();
+    final initialShow = await checkHomeQuickMigrationV2(
+      summary: empty.summary,
+      month: empty.month,
+      readConfig: (k) async => store[k] ?? '',
+      writeConfig: (k, v) async => store[k] = v,
+      listBookIds: () async => <int>[1],
+      hasAnyHistoryDetail: (id) async => id == 1,
+    );
+    expect(initialShow, isTrue);
+
     await tester.pumpWidget(
       _host(
         HomePage(
           bookId: 1,
-          loadSnapshot: () async =>
-              _emptySnapshot(recycleCount: 5, showQuickMigratedHint: true),
-          dismissQuickMigratedHint: () async => dismissed++,
+          loadSnapshot: () async => _emptySnapshot(
+            recycleCount: 5,
+            showQuickMigratedHint: initialShow,
+          ),
+          dismissQuickMigratedHint: () async =>
+              store[kHomeQuickMigratedV2Key] = '1',
         ),
       ),
     );
@@ -230,8 +345,18 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(dismissed, 1);
+    expect(store[kHomeQuickMigratedV2Key], '1');
     expect(find.byKey(homeQuickMigratedHintKey), findsNothing);
+
+    final showAgain = await checkHomeQuickMigrationV2(
+      summary: empty.summary,
+      month: empty.month,
+      readConfig: (k) async => store[k] ?? '',
+      writeConfig: (k, v) async => store[k] = v,
+      listBookIds: () async => <int>[1],
+      hasAnyHistoryDetail: (id) async => id == 1,
+    );
+    expect(showAgain, isFalse);
   });
 
   testWidgets('首页设置满 5/5 快捷入口置灰并点击弹上限提示', (tester) async {

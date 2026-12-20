@@ -965,6 +965,9 @@ class _BackupPageState extends State<BackupPage> {
         _toast(s.backupFromFileInvalid);
         return;
       }
+      // 恢复成功后先清理临时副本再刷新列表，避免列表短暂出现已删的 rstar-import-*.db。
+      await cleanupTempBackupFile(importTempPath);
+      importTempPath = null;
       await _refreshAll();
       _toast(_restoreDoneMessage(s, wasCloudConnected));
     } finally {

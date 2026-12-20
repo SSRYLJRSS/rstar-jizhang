@@ -76,6 +76,78 @@ int recycleTotalCount(RecycleDto d) =>
     d.budgets.length +
     d.cycles.length;
 
+/// B07 首次加载检测与持久化（生产与测试共用同一实现）。
+///
+/// 不可向 `searchDetailsPage` 传 `bookId: 0`（SQL 精确匹配 `WHERE d.book_id = ?`，
+/// 不会翻译为全部账本）；必须遍历真实账本 id 探测跨账本/全历史流水。
+@visibleForTesting
+Future<bool> checkHomeQuickMigrationV2({
+  required HomeSummary summary,
+  required MonthDetailDto month,
+  required Future<String> Function(String key) readConfig,
+  required Future<void> Function(String key, String value) writeConfig,
+  required Future<List<int>> Function() listBookIds,
+  required Future<bool> Function(int bookId) hasAnyHistoryDetail,
+}) async {
+  try {
+    final migratedState = await readConfig(kHomeQuickMigratedV2Key);
+    if (migratedState == '1') return false;
+    if (migratedState == 'pending') return true;
+    final rawQuick = await readConfig(kHomeQuickEntriesKey);
+    final customized = await readConfig(kHomeQuickCustomizedKey);
+    final String? rawOrNull = rawQuick.isNotEmpty
+        ? rawQuick
+        : (customized == '1' ? '' : null);
+    var isLegacyDb =
+        rawQuick.isNotEmpty ||
+        customized == '1' ||
+        month.days.isNotEmpty ||
+        summary.monthExpenseCents != 0 ||
+        summary.monthIncomeCents != 0 ||
+        summary.monthTransferCents != 0;
+    if (!isLegacyDb && rawOrNull == null) {
+      var probeFailed = false;
+      try {
+        final bookIds = await listBookIds();
+        for (final bookId in bookIds) {
+          if (bookId <= 0) continue;
+          if (await hasAnyHistoryDetail(bookId)) {
+            isLegacyDb = true;
+            break;
+          }
+        }
+      } catch (_) {
+        // 探测失败不永久置位 migrated_v2=1，留待下次进入重判。
+        probeFailed = true;
+      }
+      if (!isLegacyDb && probeFailed) return false;
+    }
+    final action = evaluateHomeQuickMigrationV2(
+      rawQuickEntries: rawOrNull,
+      isLegacyDb: isLegacyDb,
+      migratedState: migratedState,
+    );
+    switch (action) {
+      case HomeQuickMigrationAction.freshInstallSilent:
+        await writeConfig(kHomeQuickMigratedV2Key, '1');
+        return false;
+      case HomeQuickMigrationAction.migrateAndHint:
+        await writeConfig(
+          kHomeQuickEntriesKey,
+          jsonEncode(kHomeDefaultQuickEntries),
+        );
+        await writeConfig(kHomeQuickMigratedV2Key, 'pending');
+        return true;
+      case HomeQuickMigrationAction.keepHintPending:
+        return true;
+      case HomeQuickMigrationAction.none:
+        return false;
+    }
+  } catch (_) {
+    return false;
+  }
+}
+
 /// 删除首页单条记录（生产走 bridge `softDeleteDetails` 单事务；测试注入记录调用）。
 typedef HomeDetailDelete = Future<void> Function(int id);
 
@@ -286,77 +358,41 @@ class HomePageState extends State<HomePage> {
   Future<bool> _checkQuickMigrationV2({
     required HomeSummary summary,
     required MonthDetailDto month,
-  }) async {
-    try {
-      final migratedState = await getConfig(key: kHomeQuickMigratedV2Key);
-      if (migratedState == '1') return false;
-      if (migratedState == 'pending') return true;
-      final rawQuick = await getConfig(key: kHomeQuickEntriesKey);
-      final customized = await getConfig(key: kHomeQuickCustomizedKey);
-      final String? rawOrNull = rawQuick.isNotEmpty
-          ? rawQuick
-          : (customized == '1' ? '' : null);
-      var isLegacyDb =
-          rawQuick.isNotEmpty ||
-          customized == '1' ||
-          month.days.isNotEmpty ||
-          summary.monthExpenseCents != 0 ||
-          summary.monthIncomeCents != 0 ||
-          summary.monthTransferCents != 0;
-      if (!isLegacyDb && rawOrNull == null) {
-        try {
-          final page = await searchDetailsPage(
-            bookId: 0,
-            keyword: '',
-            filter: const SearchFilterDto(
-              minCents: 0,
-              maxCents: 0,
-              startMs: 0,
-              endMs: 0,
-              groupId: 0,
-              categoryId: 0,
-              accountId: 0,
-              currencyId: -1,
-              bxState: -1,
-              hasPhoto: false,
-              hasRefund: false,
-              hasPreferential: false,
-              notIncludeOnly: false,
-              sortByAmount: 0,
-            ),
-            limit: 1,
-            offset: 0,
-          );
-          isLegacyDb = page.totalCount.toInt() > 0;
-        } catch (_) {
-          // 检测失败不阻塞首页加载；下一次进入再判定。
-        }
-      }
-      final action = evaluateHomeQuickMigrationV2(
-        rawQuickEntries: rawOrNull,
-        isLegacyDb: isLegacyDb,
-        migratedState: migratedState,
+  }) => checkHomeQuickMigrationV2(
+    summary: summary,
+    month: month,
+    readConfig: (key) => getConfig(key: key),
+    writeConfig: (key, value) => setConfig(key: key, value: value),
+    listBookIds: () async {
+      final books = await listBooks();
+      return <int>[for (final b in books) b.id.toInt()];
+    },
+    hasAnyHistoryDetail: (bookId) async {
+      final page = await searchDetailsPage(
+        bookId: bookId,
+        keyword: '',
+        filter: const SearchFilterDto(
+          minCents: 0,
+          maxCents: 0,
+          startMs: 0,
+          endMs: 0,
+          groupId: 0,
+          categoryId: 0,
+          accountId: 0,
+          currencyId: -1,
+          bxState: -1,
+          hasPhoto: false,
+          hasRefund: false,
+          hasPreferential: false,
+          notIncludeOnly: false,
+          sortByAmount: 0,
+        ),
+        limit: 1,
+        offset: 0,
       );
-      switch (action) {
-        case HomeQuickMigrationAction.freshInstallSilent:
-          await setConfig(key: kHomeQuickMigratedV2Key, value: '1');
-          return false;
-        case HomeQuickMigrationAction.migrateAndHint:
-          await setConfig(
-            key: kHomeQuickEntriesKey,
-            value: jsonEncode(kHomeDefaultQuickEntries),
-          );
-          await setConfig(key: kHomeQuickMigratedV2Key, value: 'pending');
-          return true;
-        case HomeQuickMigrationAction.keepHintPending:
-          return true;
-        case HomeQuickMigrationAction.none:
-          return false;
-      }
-    } catch (_) {
-      return false;
-    }
-  }
+      return page.totalCount.toInt() > 0;
+    },
+  );
 
   Future<void> _dismissQuickMigratedHint() async {
     setState(() => _quickMigratedHintDismissed = true);
@@ -520,10 +556,10 @@ class HomePageState extends State<HomePage> {
   }
 
   // ==========================================================================
-  // ② 条件提示卡（回收站有内容 / 未开启自动备份；出现即整宽一行）
+  // ② 条件提示卡（B07 快捷入口迁移 / 回收站有内容 / 未开启自动备份；出现即整宽一行）
   //
-  // 「按需出现」：空账本不提示备份（空态位置保持简洁），有流水后才提醒；
-  // 回收站非空才提示。
+  // 「按需出现」：B07 迁移提示仅老库缺键或旧默认触发一次（关闭即持久化）；
+  // 空账本不提示备份（空态位置保持简洁），有流水后才提醒；回收站非空才提示。
   // ==========================================================================
 
   List<Widget> _hintBlocks(RstarStrings s, HomeSnapshot snapshot) {

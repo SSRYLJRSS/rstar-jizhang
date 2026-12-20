@@ -649,7 +649,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
 
   /// 右列：组头 + 分类行（48dp）；空组显示新建入口。
   ///
-  /// 交互：单击无动作；长按约 300ms = 组内拖动排序（整批 `reorderCategories`）；
+  /// 交互：单击打开编辑；长按约 300ms = 组内拖动排序（整批 `reorderCategories`）；
   /// 行尾 ⋮ 只留「属性 / 删除」，删除前二次确认。
   Widget _itemPane(CategoryGroupTreeDto group, RstarStrings s) {
     return Column(

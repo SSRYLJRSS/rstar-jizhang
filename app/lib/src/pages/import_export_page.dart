@@ -40,6 +40,27 @@ String formatExportLocalDate(int ms) {
   return '$y-$m-$day';
 }
 
+/// 执行导出并在结束（成功 / 取消 / 失败 / 抛异常）后清理临时文件。
+@visibleForTesting
+Future<bool?> runExportWithTempCleanup({
+  required Future<String> Function() exportTempFile,
+  required Future<bool?> Function(String path) saveFile,
+}) async {
+  String? tmpPath;
+  try {
+    tmpPath = await exportTempFile();
+    return await saveFile(tmpPath);
+  } finally {
+    final tmp = tmpPath;
+    if (tmp != null && tmp.isNotEmpty) {
+      try {
+        final f = File(tmp);
+        if (await f.exists()) await f.delete();
+      } catch (_) {}
+    }
+  }
+}
+
 /// 账单导入与导出页。
 class ImportExportPage extends StatefulWidget {
   /// 创建导入导出页。
@@ -163,18 +184,9 @@ class _ImportExportPageState extends State<ImportExportPage> {
       _error = null;
       _retry = null;
     });
-    String? tmpPath;
     try {
       final info = await ensureDb();
       final dir = await BackupService.backupDir();
-      final result = await exportCsv(
-        dir: dir,
-        bookId: info.bookId,
-        startMs: start,
-        endMs: end,
-        utcOffsetMs: _offsetMs,
-      );
-      tmpPath = result.path;
       final rangeLabel = switch (rangeKind) {
         0 => s.exportRangeMonth,
         1 => s.exportRangeYear,
@@ -183,11 +195,25 @@ class _ImportExportPageState extends State<ImportExportPage> {
       };
       final suggested =
           '${s.appName}-$rangeLabel-${DateTime.now().millisecondsSinceEpoch}.csv';
-      final saved = await _saveFileAsDetailed(result.path, suggested);
+      var rows = 0;
+      final saved = await runExportWithTempCleanup(
+        exportTempFile: () async {
+          final result = await exportCsv(
+            dir: dir,
+            bookId: info.bookId,
+            startMs: start,
+            endMs: end,
+            utcOffsetMs: _offsetMs,
+          );
+          rows = result.rows;
+          return result.path;
+        },
+        saveFile: (path) => _saveFileAsDetailed(path, suggested),
+      );
       if (!mounted) return;
       _toast(
         saved == true
-            ? s.exportCsvDone(result.rows)
+            ? s.exportCsvDone(rows)
             : saved == false
             ? s.exportCancelled
             : s.backupSaveFailed,
@@ -200,13 +226,6 @@ class _ImportExportPageState extends State<ImportExportPage> {
       });
       _toast('${s.importExportFailed}：${errorText(e)}');
     } finally {
-      final tmp = tmpPath;
-      if (tmp != null) {
-        try {
-          final f = File(tmp);
-          if (await f.exists()) await f.delete();
-        } catch (_) {}
-      }
       if (mounted) {
         setState(() {
           _busy = false;
@@ -227,25 +246,30 @@ class _ImportExportPageState extends State<ImportExportPage> {
       _error = null;
       _retry = null;
     });
-    String? tmpPath;
     try {
       final info = await ensureDb();
       final dir = await BackupService.backupDir();
-      final result = await exportXlsx(
-        dir: dir,
-        bookId: info.bookId,
-        startMs: start,
-        endMs: end,
-        utcOffsetMs: _offsetMs,
-      );
-      tmpPath = result.path;
       final suggested =
           '${s.appName}-${DateTime.now().millisecondsSinceEpoch}.xlsx';
-      final saved = await _saveFileAsDetailed(result.path, suggested);
+      var rows = 0;
+      final saved = await runExportWithTempCleanup(
+        exportTempFile: () async {
+          final result = await exportXlsx(
+            dir: dir,
+            bookId: info.bookId,
+            startMs: start,
+            endMs: end,
+            utcOffsetMs: _offsetMs,
+          );
+          rows = result.rows;
+          return result.path;
+        },
+        saveFile: (path) => _saveFileAsDetailed(path, suggested),
+      );
       if (!mounted) return;
       _toast(
         saved == true
-            ? s.exportCsvDone(result.rows)
+            ? s.exportCsvDone(rows)
             : saved == false
             ? s.exportCancelled
             : s.backupSaveFailed,
@@ -258,13 +282,6 @@ class _ImportExportPageState extends State<ImportExportPage> {
       });
       _toast('${s.importExportFailed}：${errorText(e)}');
     } finally {
-      final tmp = tmpPath;
-      if (tmp != null) {
-        try {
-          final f = File(tmp);
-          if (await f.exists()) await f.delete();
-        } catch (_) {}
-      }
       if (mounted) {
         setState(() {
           _busy = false;
