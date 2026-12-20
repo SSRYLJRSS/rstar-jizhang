@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static audit for WP-02's 61-entry ledger write-gate matrix in rstar-bridge/src/api.rs.
+"""Static audit for WP-02's 61-entry ledger write-gate matrix in rstar-bridge src.
 
 Checks:
 1. Every entry in the 61-entry write-gate matrix exists in api.rs production code
@@ -20,6 +20,7 @@ import re
 import sys
 
 API_PATH = pathlib.Path("crates/rstar-bridge/src/api.rs")
+API_IMPL_DIR = pathlib.Path("crates/rstar-bridge/src/api_impl")
 
 # Exact 61-entry matrix from the execution plan (8 + 2 + 7 + 11 + 10 + 18 + 5).
 MATRIX_61: dict[str, str] = {
@@ -136,6 +137,7 @@ AUDITED_NON_MATRIX_SQL_FNS: dict[str, str] = {
     "record_explicit_photo_removals": "photo sync tombstone bookkeeping",
     "restore_recycle_detail_in_tx": "recycle tx helper; caller calls ensure_recycle_target_writable / ensure_book_writable",
     "purge_recycle_detail_in_tx": "recycle tx helper; caller calls ensure_recycle_target_writable / ensure_book_writable",
+    "save_combo_parts_insert_on": "combo rebuild helper; only called inside with_checked_tx_value_on transaction",
     "restore_recycle_batch_on": "calls expand_batch_recycle_targets which enforces ensure_recycle_target_writable / ensure_book_writable (exempting RECYCLE_TAB_BOOK)",
     "purge_recycle_batch_on": "calls expand_batch_recycle_targets which enforces ensure_recycle_target_writable / ensure_book_writable (exempting RECYCLE_TAB_BOOK)",
 }
@@ -213,15 +215,45 @@ def has_write_gate(body: str) -> bool:
         "ensure_book_writable" in body
         or "ensure_recycle_target_writable" in body
         or "ensure_book_live" in body
+        or "with_writable_book" in body
+        or "with_checked_tx" in body
+        or "with_checked_gate" in body
     )
+
+
+def parse_all_production_functions() -> tuple[dict[str, tuple[str, int, int, str]], int]:
+    """Parse api.rs thin forwarders plus api_impl implementations.
+
+    Implementations in api_impl take precedence over same-named api.rs forwarders;
+    api.rs keeps the FRB namespace surface while production bodies live in api_impl.
+    """
+    paths = sorted(API_IMPL_DIR.glob("*.rs"))
+    if API_PATH.is_file():
+        paths.append(API_PATH)
+    all_fns: dict[str, tuple[str, int, int, str]] = {}
+    total_lines = 0
+    for path in paths:
+        if path.name == "mod.rs":
+            continue
+        lines = path.read_text(encoding="utf-8").splitlines()
+        fns, prod_end = parse_production_functions(lines)
+        total_lines += prod_end
+        is_impl = API_IMPL_DIR in path.parents
+        for name, (start, end, body) in fns.items():
+            key = name
+            if key in all_fns and not is_impl:
+                continue
+            all_fns[key] = (str(path), start, end, body)
+    return all_fns, total_lines
 
 
 def main() -> int:
     if not API_PATH.is_file():
         print(f"ERROR: missing {API_PATH}", file=sys.stderr)
         return 2
-    lines = API_PATH.read_text(encoding="utf-8").splitlines()
-    fns, prod_end = parse_production_functions(lines)
+    raw_fns, prod_end = parse_all_production_functions()
+    fns = {name: (v[1], v[2], v[3]) for name, v in raw_fns.items()}
+    fn_paths = {name: v[0] for name, v in raw_fns.items()}
 
     assert len(MATRIX_61) == 61, f"expected 61 matrix entries, got {len(MATRIX_61)}"
 
@@ -234,29 +266,29 @@ def main() -> int:
 
     for fn_name, rule in MATRIX_61.items():
         if fn_name not in fns:
-            failures.append(f"MISSING_MATRIX_FN: {fn_name} not found in production api.rs")
+            failures.append(f"MISSING_MATRIX_FN: {fn_name} not found in production api/api_impl")
             continue
         start, end, body = fns[fn_name]
         matrix_hits += 1
         if rule == "direct":
             direct_count += 1
-            if not ("ensure_book_writable" in body or "ensure_recycle_target_writable" in body):
-                failures.append(f"UNGUARDED_MATRIX_FN: {fn_name} ({API_PATH}:{start}-{end}) lacks ensure_book_writable")
+            if not has_write_gate(body):
+                failures.append(f"UNGUARDED_MATRIX_FN: {fn_name} ({fn_paths.get(fn_name, API_PATH)}:{start}-{end}) lacks ensure_book_writable or unified write middleware")
         elif rule.startswith("delegate:"):
             delegate_count += 1
             helper = rule.split(":", 1)[1]
             if helper not in body:
-                failures.append(f"MISSING_DELEGATE: {fn_name} ({API_PATH}:{start}-{end}) does not call {helper}")
-            elif helper not in fns or "ensure_book_writable" not in fns[helper][2]:
+                failures.append(f"MISSING_DELEGATE: {fn_name} ({fn_paths.get(fn_name, API_PATH)}:{start}-{end}) does not call {helper}")
+            elif helper not in fns or not has_write_gate(fns[helper][2]):
                 failures.append(f"UNGUARDED_DELEGATE: helper {helper} for {fn_name} lacks ensure_book_writable")
         elif rule == "recycle":
             recycle_count += 1
             if "ensure_recycle_target_writable" not in body:
-                failures.append(f"BAD_RECYCLE_GATE: {fn_name} ({API_PATH}:{start}-{end}) must call ensure_recycle_target_writable")
+                failures.append(f"BAD_RECYCLE_GATE: {fn_name} ({fn_paths.get(fn_name, API_PATH)}:{start}-{end}) must call ensure_recycle_target_writable")
         elif rule.startswith("exempt:"):
             exempt_count += 1
             if rule == "exempt:book_deleted_only" and "deleted" not in body:
-                failures.append(f"BAD_BOOK_EXEMPT: {fn_name} ({API_PATH}:{start}-{end}) must check deleted")
+                failures.append(f"BAD_BOOK_EXEMPT: {fn_name} ({fn_paths.get(fn_name, API_PATH)}:{start}-{end}) must check deleted")
         else:
             failures.append(f"UNKNOWN_RULE: {fn_name}: {rule}")
 
@@ -316,7 +348,7 @@ def main() -> int:
                 else:
                     dml_unknown.append(f"{API_PATH}:{line_no} in fn {fn_name}: `{m.group(0).strip()}`")
 
-    print(f"api.rs production lines: 1..{prod_end}")
+    print(f"api.rs + api_impl production lines: {prod_end}")
     print(f"parsed production fns:   {len(fns)}")
     print(
         f"matrix 61 hits:          {matrix_hits}/61 "

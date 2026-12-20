@@ -5,13 +5,12 @@ use crate::fx;
 use rstar_core::currency::MAX_RATE_E8;
 use rstar_core::currency::MAX_RATE_X1000;
 use rstar_core::detail_type;
-use rstar_storage::repo::AccountRepo;
 use rstar_storage::repo::Book;
 use rstar_storage::repo::BookRepo;
-use rstar_storage::repo::CategoryRepo;
 use rstar_storage::repo::ConfigRepo;
 use rstar_storage::repo::Currency;
 use rstar_storage::repo::CurrencyRepo;
+use rstar_storage::repo::Detail;
 use rstar_storage::repo::DetailRepo;
 use rstar_storage::seed::DEFAULT_BOOK_ID;
 use rstar_storage::seed::RMB_ID;
@@ -178,15 +177,12 @@ pub(crate) fn list_recent_on(
     const HOME_RECENT_MAX: usize = 50;
     let details = DetailRepo::new(conn).list_by_range(book_id, start_ms, end_ms)?;
     let hide_system = hide_system_bills(conn);
-    let c_repo = CategoryRepo::new(conn);
-    let a_repo = AccountRepo::new(conn);
-    let codes = currency_codes(conn);
-    Ok(details
+    let details: Vec<Detail> = details
         .into_iter()
         .filter(|d| !(hide_system && d.detail_type == detail_type::SYSTEM))
         .take(HOME_RECENT_MAX)
-        .map(|d| detail_dto_of(&d, &c_repo, &a_repo, &codes, conn))
-        .collect())
+        .collect();
+    detail_dtos(conn, &details)
 }
 
 /// 账本列表（含当前账本标记；币种代码在 Rust 侧解析）。

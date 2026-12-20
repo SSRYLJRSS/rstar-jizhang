@@ -1,7 +1,7 @@
 //! `api_impl::backup` — 由 `api.rs` 薄转发调用；公开 DTO/签名见 [`crate::api`]。
 
+use super::core::with_writable_book_resolved_gate;
 use crate::api::*;
-use crate::fx;
 use rstar_storage::open as open_db_file;
 use rstar_storage::seed;
 use rstar_storage::timeutil::civil_from_days;
@@ -1019,19 +1019,21 @@ pub(crate) fn import_csv(
     utc_offset_ms: i64,
     allow_duplicate: Option<bool>,
 ) -> Result<ImportReportDto, BridgeError> {
-    with_conn(|conn| {
-        let book_id = current_book_id(conn);
-        fx::ensure_book_writable(conn, book_id)?;
-        let report = rstar_storage::csvio::import_book_from_path_with(
-            conn,
-            book_id,
-            utc_offset_ms,
-            std::path::Path::new(&path),
-            now_ms,
-            allow_duplicate.unwrap_or(false),
-        )?;
-        Ok(import_report_dto(report))
-    })
+    with_writable_book_resolved_gate(
+        |conn| Ok(current_book_id(conn)),
+        |conn| {
+            let book_id = current_book_id(conn);
+            let report = rstar_storage::csvio::import_book_from_path_with(
+                conn,
+                book_id,
+                utc_offset_ms,
+                std::path::Path::new(&path),
+                now_ms,
+                allow_duplicate.unwrap_or(false),
+            )?;
+            Ok(import_report_dto(report))
+        },
+    )
 }
 
 /// 导入标准 18 列 XLSX（写当前账本；与 [`import_csv`] 共用校验与单事务入库引擎）。
@@ -1044,19 +1046,21 @@ pub(crate) fn import_xlsx(
     utc_offset_ms: i64,
     allow_duplicate: Option<bool>,
 ) -> Result<ImportReportDto, BridgeError> {
-    with_conn(|conn| {
-        let book_id = current_book_id(conn);
-        fx::ensure_book_writable(conn, book_id)?;
-        let report = rstar_storage::xlsx_import::import_xlsx_path(
-            conn,
-            book_id,
-            std::path::Path::new(&path),
-            utc_offset_ms,
-            now_ms,
-            allow_duplicate.unwrap_or(false),
-        )?;
-        Ok(import_report_dto(report))
-    })
+    with_writable_book_resolved_gate(
+        |conn| Ok(current_book_id(conn)),
+        |conn| {
+            let book_id = current_book_id(conn);
+            let report = rstar_storage::xlsx_import::import_xlsx_path(
+                conn,
+                book_id,
+                std::path::Path::new(&path),
+                utc_offset_ms,
+                now_ms,
+                allow_duplicate.unwrap_or(false),
+            )?;
+            Ok(import_report_dto(report))
+        },
+    )
 }
 
 /// 最近导入批次（含已撤销；按时间倒序）。
@@ -1094,12 +1098,14 @@ pub(crate) fn list_import_batches_on(
 
 /// 撤销导入批次（软删该批次明细与派生行，重算余额；返回删除行数）。
 pub(crate) fn undo_import_batch(batch_id: i64) -> Result<i64, BridgeError> {
-    with_conn(|conn| {
-        let book_id = current_book_id(conn);
-        fx::ensure_book_writable(conn, book_id)?;
-        let n = rstar_storage::csvio::undo_import_batch(conn, book_id, batch_id)?;
-        Ok(i64::try_from(n).unwrap_or(0))
-    })
+    with_writable_book_resolved_gate(
+        |conn| Ok(current_book_id(conn)),
+        |conn| {
+            let book_id = current_book_id(conn);
+            let n = rstar_storage::csvio::undo_import_batch(conn, book_id, batch_id)?;
+            Ok(i64::try_from(n).unwrap_or(0))
+        },
+    )
 }
 
 /// 文件名时间戳（本地无关；`YYYYMMDD-HHmmss`，UTC）。

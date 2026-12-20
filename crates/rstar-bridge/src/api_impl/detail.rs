@@ -1,5 +1,6 @@
 //! `api_impl::detail` — 由 `api.rs` 薄转发调用；公开 DTO/签名见 [`crate::api`]。
 
+use super::core::{with_checked_tx_value_on, with_writable_book_on};
 use crate::api::*;
 use crate::fx;
 use rstar_core::detail_type;
@@ -168,8 +169,8 @@ pub(crate) fn set_detail_photos(detail_id: i64, photos_json: String) -> Result<i
 
 /// 连接级 [`set_detail_photos`]。
 ///
-/// 只写 `img_json` 一列，不触碰金额/币种/余额/`last_update_ms`；单条 `UPDATE`
-/// 自身原子，且全局连接已串行化，无需额外事务。只读保护按明细自己的账本判，
+/// 只写 `img_json` 一列，不触碰金额/币种/余额/`last_update_ms`；写入经统一写门
+/// 中间件在单事务内完成，边车删除日志在提交后追加。只读保护按明细自己的账本判，
 /// 因为搜索页可跨账本查询，当前账本未必是明细所属账本。
 pub(crate) fn set_detail_photos_on(
     conn: &Connection,
@@ -207,26 +208,29 @@ pub(crate) fn set_detail_photos_on(
     if deleted != 0 {
         return Ok(0);
     }
-    fx::ensure_book_writable(conn, book_id)?;
-
-    let stored = normalize_photos_json(&photos_json)?;
-    let n = conn.execute(
-        "UPDATE details SET img_json = ?1
+    let mut stored_img: Option<String> = None;
+    let n = with_writable_book_on(conn, book_id, |tx| {
+        let stored = normalize_photos_json(&photos_json)?;
+        stored_img = stored;
+        let n = tx.execute(
+            "UPDATE details SET img_json = ?1
          WHERE id = ?2 AND book_id = ?3 AND deleted = 0",
-        rusqlite::params![&stored, target_id, book_id],
-    )?;
+            rusqlite::params![stored_img.as_deref(), target_id, book_id],
+        )?;
+        Ok(i64::try_from(n).unwrap_or(0))
+    })?;
     if n > 0 {
-        // 单条 UPDATE 已自动提交；这里为显式解绑补删除日志（引用归零才写）。
+        // 提交后补删除日志（引用归零才写）。
         record_explicit_photo_removals(
             conn,
             previous_img.as_deref(),
-            stored.as_deref(),
+            stored_img.as_deref(),
             rstar_storage::photo_sync::DeleteSource::Unbind,
             target_id,
             wall_clock_ms(),
         )?;
     }
-    Ok(i64::try_from(n).unwrap_or(0))
+    Ok(n)
 }
 
 /// 规范化写入口收到的 `photos_json`：空串/空数组 → `None`（落 NULL），
@@ -282,6 +286,16 @@ pub(crate) fn format_cents_for_decimals(cents: i64, decimals: i64) -> String {
 
 /// 行金额方向符号（口径对齐旧 UI `amount_prefix` + `borrow_sign`，见 [`DetailDto::sign`]）。
 pub(crate) fn row_sign(d: &Detail, c_repo: &CategoryRepo) -> String {
+    row_sign_with_name(d, |id| {
+        c_repo
+            .get_category(id)
+            .ok()
+            .map(|c| c.name)
+            .unwrap_or_default()
+    })
+}
+
+fn row_sign_with_name(d: &Detail, category_name: impl FnOnce(i64) -> String) -> String {
     match d.detail_type {
         detail_type::EXPENSE => "-",
         detail_type::INCOME => "+",
@@ -295,11 +309,7 @@ pub(crate) fn row_sign(d: &Detail, c_repo: &CategoryRepo) -> String {
                     _ => "",
                 }
             } else {
-                let name = d
-                    .category_id
-                    .and_then(|id| c_repo.get_category(id).ok())
-                    .map(|c| c.name)
-                    .unwrap_or_default();
+                let name = d.category_id.map(category_name).unwrap_or_default();
                 match name.as_str() {
                     BORROW_IN | COLLECT => "+",
                     LEND_OUT | REPAY => "-",
@@ -335,6 +345,161 @@ pub(crate) fn resolve_category_name(d: &Detail, c_repo: &CategoryRepo) -> String
         }
     }
     String::new()
+}
+
+/// 批量明细 DTO 预加载的名称/对方映射（避免逐行点查）。
+pub(crate) struct DetailLookup {
+    account_names: HashMap<i64, String>,
+    category_names: HashMap<i64, String>,
+    group_names: HashMap<i64, String>,
+    counterparties: HashMap<i64, (i64, String, bool)>,
+}
+
+fn load_id_name_map(conn: &Connection, sql: &str) -> HashMap<i64, String> {
+    let mut map = HashMap::new();
+    let Ok(mut stmt) = conn.prepare(sql) else {
+        return map;
+    };
+    let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))) else {
+        return map;
+    };
+    for row in rows.flatten() {
+        map.insert(row.0, row.1);
+    }
+    map
+}
+
+impl DetailLookup {
+    pub(crate) fn preload(conn: &Connection, details: &[Detail]) -> Self {
+        let account_names = load_id_name_map(conn, "SELECT id, name FROM accounts");
+        let category_names = load_id_name_map(conn, "SELECT id, name FROM categories");
+        let group_names = load_id_name_map(conn, "SELECT id, name FROM type_groups");
+        let mut counterparties = HashMap::new();
+        let mut seen = HashSet::new();
+        let mut ids: Vec<i64> = details
+            .iter()
+            .map(|d| d.id)
+            .filter(|id| seen.insert(*id))
+            .collect();
+        for chunk in ids.chunks_mut(500) {
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql = format!(
+                "SELECT dm.detail_id, m.id, m.name, m.deleted
+                 FROM detail_members dm JOIN members m ON m.id = dm.member_id
+                 WHERE dm.detail_id IN ({placeholders})
+                 ORDER BY dm.detail_id, dm.member_id"
+            );
+            let Ok(mut stmt) = conn.prepare(&sql) else {
+                continue;
+            };
+            let Ok(rows) = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)? != 0,
+                ))
+            }) else {
+                continue;
+            };
+            for row in rows.flatten() {
+                counterparties.entry(row.0).or_insert((row.1, row.2, row.3));
+            }
+        }
+        Self {
+            account_names,
+            category_names,
+            group_names,
+            counterparties,
+        }
+    }
+
+    fn account_name(&self, id: Option<i64>) -> String {
+        id.and_then(|id| self.account_names.get(&id))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn category_name(&self, d: &Detail) -> String {
+        if let Some(id) = d.category_id {
+            if let Some(name) = self.category_names.get(&id) {
+                return name.clone();
+            }
+        }
+        if let Some(gid) = d.group_id {
+            if let Some(name) = self.group_names.get(&gid) {
+                return name.clone();
+            }
+        }
+        String::new()
+    }
+
+    fn row_sign(&self, d: &Detail) -> String {
+        row_sign_with_name(d, |id| {
+            self.category_names.get(&id).cloned().unwrap_or_default()
+        })
+    }
+}
+
+/// 用预加载映射生成 DTO；字段/方向符号/缺失引用回退口径与 [`detail_dto_of`] 一致。
+pub(crate) fn detail_dto_of_with_lookup(
+    d: &Detail,
+    lookup: &DetailLookup,
+    codes: &HashMap<i64, String>,
+) -> DetailDto {
+    let currency_amount = d.currency_amount_cents.unwrap_or(0);
+    let counterparty = lookup.counterparties.get(&d.id);
+    DetailDto {
+        id: d.id,
+        book_id: d.book_id,
+        detail_type: i64::from(d.detail_type),
+        time_ms: d.time_ms,
+        amount_cents: d.amount_cents,
+        sign: lookup.row_sign(d),
+        category_name: lookup.category_name(d),
+        account_name: lookup.account_name(d.account_id),
+        remark: d.remark.clone().unwrap_or_default(),
+        group_id: d.group_id.unwrap_or(0),
+        category_id: d.category_id.unwrap_or(0),
+        account_id: d.account_id.unwrap_or(0),
+        target_account_id: d.target_account_id.unwrap_or(0),
+        target_account_name: lookup.account_name(d.target_account_id),
+        currency_amount_cents: currency_amount,
+        currency_id: d.currency_id,
+        currency_rate_x1000: d.currency_rate_x1000,
+        currency_note: match currency_amount {
+            0 => String::new(),
+            orig => format!(
+                "({}{})",
+                codes.get(&d.currency_id).cloned().unwrap_or_default(),
+                format_cents(orig)
+            ),
+        },
+        from_src: i64::from(d.from_src),
+        bx_state: i64::from(d.bx_state),
+        counterparty_member_id: counterparty.map(|c| c.0).unwrap_or(0),
+        counterparty_member_name: counterparty.map(|c| c.1.clone()).unwrap_or_default(),
+        counterparty_member_deleted: counterparty.map(|c| c.2).unwrap_or(false),
+        // 优惠/手续费（ADR-0045）：只记录与展示，不减余额/统计。
+        preferential_cents: d.preferential_cents,
+        refund_cents: d.refund_amount_cents.unwrap_or(0),
+        combo_group_id: d.combo_group_id.unwrap_or(0),
+        combo_name: d.combo_name.clone().unwrap_or_default(),
+        split_parent_id: d.split_parent_id.unwrap_or(0),
+        merged_into_id: d.merged_into_id.unwrap_or(0),
+        import_batch_id: d.import_batch_id.unwrap_or(0),
+        fee_cents: d.fee_cents,
+        include_in_budget: !d.not_include,
+        budget_exclude: d.budget_exclude,
+        counts_in_regular_stats: d.counts_in_regular_stats(),
+        paid: d.paid.unwrap_or(true),
+        due_date_ms: d.due_date_ms.unwrap_or(0),
+        photo_count: photo_count_of(d.img_json.as_deref()),
+        address: d.address.clone().unwrap_or_default(),
+        link_id: d.link_id.unwrap_or(0),
+        checked: d.checked,
+        img_json: d.img_json.clone().unwrap_or_default(),
+    }
 }
 
 /// 按主键取明细（WP-12 编辑回填：Dart 据此 prefill 记账页）。
@@ -445,107 +610,97 @@ pub(crate) fn update_detail_on_impl(
     ensure_no_target_for_single_leg(kind, target_account_id)?;
     // 先读旧值：余额重算要覆盖旧账户；币种校验需知道原行币种以保留已停用币种。
     let mut d = DetailRepo::new(conn).get(id)?;
-    fx::ensure_book_writable(conn, d.book_id)?;
-    ensure_detail_refs_in_book_keeping(
-        conn,
-        d.book_id,
-        account_id,
-        target_account_id,
-        group_id,
-        category_id,
-        Some(&d),
-    )?;
-    let resolved = fx::resolve_detail_amount_for_edit(
-        conn,
-        d.book_id,
-        currency_id,
-        amount_cents,
-        local_date,
-        d.currency_id,
-    )?;
-    // 借贷对方规则：update_detail 无对方入参，不得切换潜在对方状态。
-    if !defer_counterparty_check {
-        let mrepo = MemberRepo::new(conn);
-        let old_cp = mrepo.get_detail_counterparty(id)?;
-        let was_borrow = d.detail_type == detail_type::BORROW;
-        let live = mrepo.live_members_exist(d.book_id)?;
-        if kind == detail_type::BORROW {
-            if let Some(cp) = old_cp.as_ref() {
-                if cp.deleted {
-                    return Err(member_err("counterparty_deleted", "借贷对方成员已删除"));
+    with_writable_book_on(conn, d.book_id, |tx| {
+        ensure_detail_refs_in_book_keeping(
+            tx,
+            d.book_id,
+            account_id,
+            target_account_id,
+            group_id,
+            category_id,
+            Some(&d),
+        )?;
+        let resolved = fx::resolve_detail_amount_for_edit(
+            tx,
+            d.book_id,
+            currency_id,
+            amount_cents,
+            local_date,
+            d.currency_id,
+        )?;
+        // 借贷对方规则：update_detail 无对方入参，不得切换潜在对方状态。
+        if !defer_counterparty_check {
+            let mrepo = MemberRepo::new(tx);
+            let old_cp = mrepo.get_detail_counterparty(id)?;
+            let was_borrow = d.detail_type == detail_type::BORROW;
+            let live = mrepo.live_members_exist(d.book_id)?;
+            if kind == detail_type::BORROW {
+                if let Some(cp) = old_cp.as_ref() {
+                    if cp.deleted {
+                        return Err(member_err("counterparty_deleted", "借贷对方成员已删除"));
+                    }
+                    if !mrepo
+                        .find(cp.member_id)?
+                        .map(|m| m.book_id == d.book_id)
+                        .unwrap_or(false)
+                    {
+                        return Err(member_err("counterparty_invalid", "借贷对方成员无效"));
+                    }
+                } else if live {
+                    return Err(member_err("counterparty_required", "请选择借贷对方成员"));
                 }
-                if !mrepo
-                    .find(cp.member_id)?
-                    .map(|m| m.book_id == d.book_id)
-                    .unwrap_or(false)
-                {
-                    return Err(member_err("counterparty_invalid", "借贷对方成员无效"));
+            } else {
+                if old_cp.is_some() {
+                    return Err(member_err(
+                        "counterparty_present",
+                        "请先确认清除借贷对方成员",
+                    ));
                 }
-            } else if live {
-                return Err(member_err("counterparty_required", "请选择借贷对方成员"));
-            }
-        } else {
-            if old_cp.is_some() {
-                return Err(member_err(
-                    "counterparty_present",
-                    "请先确认清除借贷对方成员",
-                ));
-            }
-            if was_borrow && live && old_cp.is_none() {
-                // 允许无对方的借贷切出（目标不要求对方）
+                if was_borrow && live && old_cp.is_none() {
+                    // 允许无对方的借贷切出（目标不要求对方）
+                }
             }
         }
-    }
-    let old_account = d.account_id;
-    let old_target = d.target_account_id;
-    if d.detail_type == detail_type::BORROW && kind != detail_type::BORROW {
-        d.loan_role = None;
-        d.due_date_ms = None;
-    }
-    if d.detail_type == detail_type::BORROW
-        && (kind != d.detail_type || d.category_id != (category_id > 0).then_some(category_id))
-    {
-        d.loan_role = None;
-    }
-    d.detail_type = kind;
-    d.time_ms = occurred_at_ms;
-    d.amount_cents = resolved.amount_cents;
-    d.currency_id = resolved.currency_id;
-    d.currency_amount_cents = (resolved.currency_id != 0).then_some(resolved.currency_amount_cents);
-    d.currency_rate_x1000 = resolved.currency_rate_x1000;
-    d.group_id = (group_id > 0).then_some(group_id);
-    d.category_id = (category_id > 0).then_some(category_id);
-    d.account_id = (account_id > 0).then_some(account_id);
-    d.target_account_id = (target_account_id > 0).then_some(target_account_id);
-    d.remark = (!remark.trim().is_empty()).then(|| remark.trim().to_string());
-    d.last_update_ms = now_ms;
-    // 写明细与重算同一事务：余额失败必须回滚明细并向上冒泡，不能返回 Ok
-    // 却留下「金额已改、余额未变」的半成品。
-    let tx = if conn.is_autocommit() {
-        Some(conn.unchecked_transaction()?)
-    } else {
-        None
-    };
-    let c: &Connection = match &tx {
-        Some(t) => t,
-        None => conn,
-    };
-    DetailRepo::new(c).update(&d)?;
-    write_detail_snapshot(c, d.id, &resolved)?;
-    // 余额重算：旧账户 ∪ 新账户（转账双向）
-    recalc_accounts_checked(
-        c,
-        &[
-            old_account.unwrap_or(0),
-            old_target.unwrap_or(0),
-            d.account_id.unwrap_or(0),
-            d.target_account_id.unwrap_or(0),
-        ],
-    )?;
-    if let Some(t) = tx {
-        t.commit()?;
-    }
-    Ok(())
+        let old_account = d.account_id;
+        let old_target = d.target_account_id;
+        if d.detail_type == detail_type::BORROW && kind != detail_type::BORROW {
+            d.loan_role = None;
+            d.due_date_ms = None;
+        }
+        if d.detail_type == detail_type::BORROW
+            && (kind != d.detail_type || d.category_id != (category_id > 0).then_some(category_id))
+        {
+            d.loan_role = None;
+        }
+        d.detail_type = kind;
+        d.time_ms = occurred_at_ms;
+        d.amount_cents = resolved.amount_cents;
+        d.currency_id = resolved.currency_id;
+        d.currency_amount_cents =
+            (resolved.currency_id != 0).then_some(resolved.currency_amount_cents);
+        d.currency_rate_x1000 = resolved.currency_rate_x1000;
+        d.group_id = (group_id > 0).then_some(group_id);
+        d.category_id = (category_id > 0).then_some(category_id);
+        d.account_id = (account_id > 0).then_some(account_id);
+        d.target_account_id = (target_account_id > 0).then_some(target_account_id);
+        d.remark = (!remark.trim().is_empty()).then(|| remark.trim().to_string());
+        d.last_update_ms = now_ms;
+        // 写明细与重算同一事务：余额失败必须回滚明细并向上冒泡，不能返回 Ok
+        // 却留下「金额已改、余额未变」的半成品。
+        DetailRepo::new(tx).update(&d)?;
+        write_detail_snapshot(tx, d.id, &resolved)?;
+        // 余额重算：旧账户 ∪ 新账户（转账双向）
+        recalc_accounts_checked(
+            tx,
+            &[
+                old_account.unwrap_or(0),
+                old_target.unwrap_or(0),
+                d.account_id.unwrap_or(0),
+                d.target_account_id.unwrap_or(0),
+            ],
+        )?;
+        Ok(())
+    })
 }
 
 /// 软删明细（WP-12 行内删除；调用方 UI 负责两击确认）。
@@ -581,20 +736,19 @@ pub(crate) fn soft_delete_detail_on(conn: &Connection, id: i64) -> Result<(), St
     let book_id: i64 = conn.query_row("SELECT book_id FROM details WHERE id = ?1", [id], |r| {
         r.get(0)
     })?;
-    fx::ensure_book_writable(conn, book_id)?;
-    let tx = conn.unchecked_transaction()?;
-    let old = DetailRepo::new(&tx).get(id)?;
-    ensure_deletable_details(&DetailRepo::new(&tx), &[id])?;
-    DetailRepo::new(&tx).soft_delete(id)?;
-    recalc_accounts_checked(
-        &tx,
-        &[
-            old.account_id.unwrap_or(0),
-            old.target_account_id.unwrap_or(0),
-        ],
-    )?;
-    tx.commit()?;
-    Ok(())
+    with_writable_book_on(conn, book_id, |tx| {
+        let old = DetailRepo::new(tx).get(id)?;
+        ensure_deletable_details(&DetailRepo::new(tx), &[id])?;
+        DetailRepo::new(tx).soft_delete(id)?;
+        recalc_accounts_checked(
+            tx,
+            &[
+                old.account_id.unwrap_or(0),
+                old.target_account_id.unwrap_or(0),
+            ],
+        )?;
+        Ok(())
+    })
 }
 
 /// 批量软删明细（F1-04：列表多选的删除改为单事务）。
@@ -611,38 +765,44 @@ pub(crate) fn soft_delete_details_on(conn: &Connection, ids: Vec<i64>) -> Result
     if ids.is_empty() {
         return Err(StorageError::Invalid("未选择要删除的明细".into()));
     }
-    let tx = conn.unchecked_transaction()?;
-    let repo = DetailRepo::new(&tx);
-    // 组合账单选中任一分片 = 整组软删（ADR-0045 D3），避免留下半组。
-    let mut expanded = ids;
-    let mut idx = 0;
-    while idx < expanded.len() {
-        let id = expanded[idx];
-        idx += 1;
-        if let Ok(d) = repo.get(id) {
-            if let Some(group_id) = d.combo_group_id {
-                for m in repo.list_combo_group(group_id)? {
-                    if !expanded.contains(&m.id) {
-                        expanded.push(m.id);
+    with_checked_tx_value_on(
+        conn,
+        |conn| {
+            let repo = DetailRepo::new(conn);
+            // 组合账单选中任一分片 = 整组软删（ADR-0045 D3），避免留下半组。
+            let mut expanded = ids;
+            let mut idx = 0;
+            while idx < expanded.len() {
+                let id = expanded[idx];
+                idx += 1;
+                if let Ok(d) = repo.get(id) {
+                    if let Some(group_id) = d.combo_group_id {
+                        for m in repo.list_combo_group(group_id)? {
+                            if !expanded.contains(&m.id) {
+                                expanded.push(m.id);
+                            }
+                        }
                     }
                 }
             }
-        }
-    }
-    let mut accounts: Vec<i64> = Vec::new();
-    // 先整批校验（含组合展开后的全部成员），任何一笔有退款就整批拒绝，
-    // 不能删掉一部分再报错。
-    ensure_deletable_details(&repo, &expanded)?;
-    for id in &expanded {
-        let d = repo.get(*id)?;
-        fx::ensure_book_writable(&tx, d.book_id)?;
-        accounts.push(d.account_id.unwrap_or(0));
-        accounts.push(d.target_account_id.unwrap_or(0));
-    }
-    repo.soft_delete_many(&expanded)?;
-    recalc_accounts_checked(&tx, &accounts)?;
-    tx.commit()?;
-    Ok(())
+            // 先整批校验（含组合展开后的全部成员），任何一笔有退款就整批拒绝，
+            // 不能删掉一部分再报错。
+            ensure_deletable_details(&repo, &expanded)?;
+            let mut accounts: Vec<i64> = Vec::new();
+            for id in &expanded {
+                let d = repo.get(*id)?;
+                fx::ensure_book_writable(conn, d.book_id)?;
+                accounts.push(d.account_id.unwrap_or(0));
+                accounts.push(d.target_account_id.unwrap_or(0));
+            }
+            Ok((expanded, accounts))
+        },
+        |(expanded, accounts), tx| {
+            DetailRepo::new(tx).soft_delete_many(&expanded)?;
+            recalc_accounts_checked(tx, &accounts)?;
+            Ok(())
+        },
+    )
 }
 
 // ---------- F1-04：批量备注（单事务、全有或全无） ----------
@@ -666,20 +826,28 @@ pub(crate) fn set_details_remark_batch_on(
     }
     let mut seen = std::collections::HashSet::new();
     let ids: Vec<i64> = ids.into_iter().filter(|id| seen.insert(*id)).collect();
-    let tx = conn.unchecked_transaction()?;
-    for id in ids {
-        let detail = DetailRepo::new(&tx).get(id)?;
-        if detail.deleted {
-            return Err(StorageError::Invalid(format!("明细 {id} 已删除")));
-        }
-        fx::ensure_book_writable(&tx, detail.book_id)?;
-        tx.execute(
-            "UPDATE details SET remark = ?1 WHERE id = ?2 AND deleted = 0",
-            rusqlite::params![remark, id],
-        )?;
-    }
-    tx.commit()?;
-    Ok(())
+    with_checked_tx_value_on(
+        conn,
+        |conn| {
+            for id in &ids {
+                let detail = DetailRepo::new(conn).get(*id)?;
+                if detail.deleted {
+                    return Err(StorageError::Invalid(format!("明细 {id} 已删除")));
+                }
+                fx::ensure_book_writable(conn, detail.book_id)?;
+            }
+            Ok(ids)
+        },
+        |ids, tx| {
+            for id in ids {
+                tx.execute(
+                    "UPDATE details SET remark = ?1 WHERE id = ?2 AND deleted = 0",
+                    rusqlite::params![remark, id],
+                )?;
+            }
+            Ok(())
+        },
+    )
 }
 
 /// 列出父账单的有效退款子单（按时间正序）。
@@ -748,8 +916,7 @@ pub(crate) fn save_detail_refund_on(
     if input.difference_cents < 0 {
         return Err(StorageError::Invalid("退款差额不能为负".into()));
     }
-    let tx = conn.unchecked_transaction()?;
-    let repo = DetailRepo::new(&tx);
+    let repo = DetailRepo::new(conn);
     let (parent_id, old_child) = if input.edit_id > 0 {
         let old = repo.get(input.edit_id)?;
         if old.detail_type != detail_type::SYSTEM || old.from_src != source::REFUND {
@@ -778,149 +945,150 @@ pub(crate) fn save_detail_refund_on(
     if parent.is_pre {
         return Err(StorageError::Invalid("待结算账单不能退款".into()));
     }
-    fx::ensure_book_writable(&tx, parent.book_id)?;
-    // 超原额校验：其他有效退款 + 本次 ≤ 父单金额。
-    let mut others = repo.refund_sum(parent_id)?;
-    if let Some(old) = old_child.as_ref() {
-        others -= old.amount_cents.abs();
-    }
-    let total = others
-        .checked_add(input.amount_cents)
-        .ok_or_else(|| StorageError::Invalid("退款金额溢出".into()))?;
-    if total > parent.amount_cents {
-        return Err(StorageError::Invalid(format!(
-            "退款累计 {total} 超过父单金额 {}",
-            parent.amount_cents
-        )));
-    }
-    let account_id = if input.account_id > 0 {
-        input.account_id
-    } else {
-        parent.account_id.unwrap_or(0)
-    };
-    if account_id <= 0 {
-        return Err(StorageError::Invalid("退款缺少入账账户".into()));
-    }
-    ensure_detail_refs_in_book_keeping(
-        &tx,
-        parent.book_id,
-        account_id,
-        0,
-        0,
-        0,
-        old_child.as_ref(),
-    )?;
-    // 方向：支出退款为正、收入退款为负（原 App 同语义）。
-    let signed_amount = if parent.detail_type == detail_type::EXPENSE {
-        input.amount_cents
-    } else {
-        -input.amount_cents
-    };
-    let remark = {
-        let r = input.remark.trim();
-        if r.is_empty() {
-            "退款".to_string()
-        } else {
-            r.to_string()
+    with_writable_book_on(conn, parent.book_id, |tx| {
+        let repo = DetailRepo::new(tx);
+        // 超原额校验：其他有效退款 + 本次 ≤ 父单金额。
+        let mut others = repo.refund_sum(parent_id)?;
+        if let Some(old) = old_child.as_ref() {
+            others -= old.amount_cents.abs();
         }
-    };
-    let old_account = old_child.as_ref().and_then(|d| d.account_id).unwrap_or(0);
-    // 退款子单/补差按账本主币直记（identity 快照）；父单累计使用主币金额。
-    let id = if let Some(mut old) = old_child {
-        old.time_ms = input.time_ms;
-        old.amount_cents = signed_amount;
-        old.account_id = Some(account_id);
-        old.remark = Some(remark);
-        old.currency_id = RMB_ID;
-        old.currency_amount_cents = None;
-        old.currency_rate_x1000 = 1000;
-        old.last_update_ms = input.now_ms;
-        repo.update(&old)?;
-        repo.set_currency_snapshot(old.id, 100_000_000, "", "identity", false)?;
-        old.id
-    } else {
-        let id = repo.insert(&Detail {
-            book_id: parent.book_id,
-            detail_type: detail_type::SYSTEM,
-            from_src: source::REFUND,
-            time_ms: input.time_ms,
-            amount_cents: signed_amount,
-            currency_id: RMB_ID,
-            currency_rate_x1000: 1000,
-            account_id: Some(account_id),
-            remark: Some(remark),
-            refund_parent_id: Some(parent_id),
-            last_update_ms: input.now_ms,
-            ..Default::default()
-        })?;
-        repo.set_currency_snapshot(id, 100_000_000, "", "identity", false)?;
-        id
-    };
-    // 退款差额（v6/v13）：与原单同类型、`from_src=5`、`refund_parent_id=父单`，不进入退款累计。
-    let existing_diff = match tx.query_row(
-        "SELECT id FROM details
-         WHERE refund_parent_id = ?1 AND from_src = 5 AND detail_type = ?2 AND deleted = 0
-         LIMIT 1",
-        rusqlite::params![parent_id, parent.detail_type],
-        |r| r.get::<_, i64>(0),
-    ) {
-        Ok(diff_id) => Some(repo.get(diff_id)?),
-        Err(rusqlite::Error::QueryReturnedNoRows) => None,
-        Err(e) => return Err(e.into()),
-    };
-    let old_diff_account = existing_diff
-        .as_ref()
-        .and_then(|d| d.account_id)
-        .unwrap_or(0);
-    if input.difference_cents > 0 {
-        if let Some(mut diff) = existing_diff {
-            diff.time_ms = input.time_ms;
-            diff.amount_cents = input.difference_cents;
-            diff.account_id = Some(account_id);
-            diff.currency_id = RMB_ID;
-            diff.currency_amount_cents = None;
-            diff.currency_rate_x1000 = 1000;
-            diff.last_update_ms = input.now_ms;
-            repo.update(&diff)?;
-            repo.set_currency_snapshot(diff.id, 100_000_000, "", "identity", false)?;
+        let total = others
+            .checked_add(input.amount_cents)
+            .ok_or_else(|| StorageError::Invalid("退款金额溢出".into()))?;
+        if total > parent.amount_cents {
+            return Err(StorageError::Invalid(format!(
+                "退款累计 {total} 超过父单金额 {}",
+                parent.amount_cents
+            )));
+        }
+        let account_id = if input.account_id > 0 {
+            input.account_id
+        } else {
+            parent.account_id.unwrap_or(0)
+        };
+        if account_id <= 0 {
+            return Err(StorageError::Invalid("退款缺少入账账户".into()));
+        }
+        ensure_detail_refs_in_book_keeping(
+            tx,
+            parent.book_id,
+            account_id,
+            0,
+            0,
+            0,
+            old_child.as_ref(),
+        )?;
+        // 方向：支出退款为正、收入退款为负（原 App 同语义）。
+        let signed_amount = if parent.detail_type == detail_type::EXPENSE {
+            input.amount_cents
+        } else {
+            -input.amount_cents
+        };
+        let remark = {
+            let r = input.remark.trim();
+            if r.is_empty() {
+                "退款".to_string()
+            } else {
+                r.to_string()
+            }
+        };
+        let old_account = old_child.as_ref().and_then(|d| d.account_id).unwrap_or(0);
+        // 退款子单/补差按账本主币直记（identity 快照）；父单累计使用主币金额。
+        let id = if let Some(mut old) = old_child {
+            old.time_ms = input.time_ms;
+            old.amount_cents = signed_amount;
+            old.account_id = Some(account_id);
+            old.remark = Some(remark);
+            old.currency_id = RMB_ID;
+            old.currency_amount_cents = None;
+            old.currency_rate_x1000 = 1000;
+            old.last_update_ms = input.now_ms;
+            repo.update(&old)?;
+            repo.set_currency_snapshot(old.id, 100_000_000, "", "identity", false)?;
+            old.id
         } else {
             let id = repo.insert(&Detail {
                 book_id: parent.book_id,
-                detail_type: parent.detail_type,
+                detail_type: detail_type::SYSTEM,
                 from_src: source::REFUND,
                 time_ms: input.time_ms,
-                amount_cents: input.difference_cents,
+                amount_cents: signed_amount,
                 currency_id: RMB_ID,
                 currency_rate_x1000: 1000,
                 account_id: Some(account_id),
-                remark: Some("退款差额".into()),
+                remark: Some(remark),
                 refund_parent_id: Some(parent_id),
                 last_update_ms: input.now_ms,
                 ..Default::default()
             })?;
             repo.set_currency_snapshot(id, 100_000_000, "", "identity", false)?;
+            id
+        };
+        // 退款差额（v6/v13）：与原单同类型、`from_src=5`、`refund_parent_id=父单`，不进入退款累计。
+        let existing_diff = match tx.query_row(
+            "SELECT id FROM details
+             WHERE refund_parent_id = ?1 AND from_src = 5 AND detail_type = ?2 AND deleted = 0
+             LIMIT 1",
+            rusqlite::params![parent_id, parent.detail_type],
+            |r| r.get::<_, i64>(0),
+        ) {
+            Ok(diff_id) => Some(repo.get(diff_id)?),
+            Err(rusqlite::Error::QueryReturnedNoRows) => None,
+            Err(e) => return Err(e.into()),
+        };
+        let old_diff_account = existing_diff
+            .as_ref()
+            .and_then(|d| d.account_id)
+            .unwrap_or(0);
+        if input.difference_cents > 0 {
+            if let Some(mut diff) = existing_diff {
+                diff.time_ms = input.time_ms;
+                diff.amount_cents = input.difference_cents;
+                diff.account_id = Some(account_id);
+                diff.currency_id = RMB_ID;
+                diff.currency_amount_cents = None;
+                diff.currency_rate_x1000 = 1000;
+                diff.last_update_ms = input.now_ms;
+                repo.update(&diff)?;
+                repo.set_currency_snapshot(diff.id, 100_000_000, "", "identity", false)?;
+            } else {
+                let id = repo.insert(&Detail {
+                    book_id: parent.book_id,
+                    detail_type: parent.detail_type,
+                    from_src: source::REFUND,
+                    time_ms: input.time_ms,
+                    amount_cents: input.difference_cents,
+                    currency_id: RMB_ID,
+                    currency_rate_x1000: 1000,
+                    account_id: Some(account_id),
+                    remark: Some("退款差额".into()),
+                    refund_parent_id: Some(parent_id),
+                    last_update_ms: input.now_ms,
+                    ..Default::default()
+                })?;
+                repo.set_currency_snapshot(id, 100_000_000, "", "identity", false)?;
+            }
+        } else if let Some(diff) = existing_diff {
+            repo.soft_delete(diff.id)?;
         }
-    } else if let Some(diff) = existing_diff {
-        repo.soft_delete(diff.id)?;
-    }
-    // 父单累计 = 全部有效退款子单绝对值之和。
-    let total_refund = repo.refund_sum(parent_id)?;
-    tx.execute(
-        "UPDATE details SET refund_amount_cents = ?1 WHERE id = ?2",
-        rusqlite::params![total_refund, parent_id],
-    )?;
-    recalc_accounts_checked(
-        &tx,
-        &[
-            parent.account_id.unwrap_or(0),
-            parent.target_account_id.unwrap_or(0),
-            old_account,
-            old_diff_account,
-            account_id,
-        ],
-    )?;
-    tx.commit()?;
-    Ok(id)
+        // 父单累计 = 全部有效退款子单绝对值之和。
+        let total_refund = repo.refund_sum(parent_id)?;
+        tx.execute(
+            "UPDATE details SET refund_amount_cents = ?1 WHERE id = ?2",
+            rusqlite::params![total_refund, parent_id],
+        )?;
+        recalc_accounts_checked(
+            tx,
+            &[
+                parent.account_id.unwrap_or(0),
+                parent.target_account_id.unwrap_or(0),
+                old_account,
+                old_diff_account,
+                account_id,
+            ],
+        )?;
+        Ok(id)
+    })
 }
 
 /// 删除退款子单（软删子单 + 重算父单累计/余额）。
@@ -930,9 +1098,7 @@ pub(crate) fn delete_detail_refund(id: i64) -> Result<(), BridgeError> {
 
 /// 连接级 [`delete_detail_refund`]。
 pub(crate) fn delete_detail_refund_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
-    let tx = conn.unchecked_transaction()?;
-    let repo = DetailRepo::new(&tx);
-    let child = repo.get(id)?;
+    let child = DetailRepo::new(conn).get(id)?;
     if child.deleted {
         return Err(StorageError::Invalid("该退款子单已删除".into()));
     }
@@ -942,48 +1108,49 @@ pub(crate) fn delete_detail_refund_on(conn: &Connection, id: i64) -> Result<(), 
     let parent_id = child
         .refund_parent_id
         .ok_or_else(|| StorageError::Invalid("退款子单缺少父账单".into()))?;
-    let parent = repo.get(parent_id)?;
+    let parent = DetailRepo::new(conn).get(parent_id)?;
     if parent.deleted {
         return Err(StorageError::Invalid("父账单已删除".into()));
     }
-    fx::ensure_book_writable(&tx, parent.book_id)?;
-    // 提前收集既有差额行账户，用于重算余额。
-    let mut diff_accounts = Vec::new();
-    {
-        let mut stmt = tx.prepare(
-            "SELECT account_id FROM details
-             WHERE refund_parent_id = ?1 AND from_src = 5 AND detail_type <> 4 AND deleted = 0",
-        )?;
-        let rows = stmt.query_map([parent_id], |r| r.get::<_, Option<i64>>(0))?;
-        for r in rows {
-            if let Some(a) = r? {
-                diff_accounts.push(a);
+    with_writable_book_on(conn, parent.book_id, |tx| {
+        let repo = DetailRepo::new(tx);
+        // 提前收集既有差额行账户，用于重算余额。
+        let mut diff_accounts = Vec::new();
+        {
+            let mut stmt = tx.prepare(
+                "SELECT account_id FROM details
+                 WHERE refund_parent_id = ?1 AND from_src = 5 AND detail_type <> 4 AND deleted = 0",
+            )?;
+            let rows = stmt.query_map([parent_id], |r| r.get::<_, Option<i64>>(0))?;
+            for r in rows {
+                if let Some(a) = r? {
+                    diff_accounts.push(a);
+                }
             }
         }
-    }
-    repo.soft_delete(id)?;
-    let total_refund = repo.refund_sum(parent_id)?;
-    // 只有全部有效退款都被删除时才一并软删共享差额行；仍有其他退款时保留差额行。
-    if total_refund == 0 {
+        repo.soft_delete(id)?;
+        let total_refund = repo.refund_sum(parent_id)?;
+        // 只有全部有效退款都被删除时才一并软删共享差额行；仍有其他退款时保留差额行。
+        if total_refund == 0 {
+            tx.execute(
+                "UPDATE details SET deleted = 1
+                 WHERE refund_parent_id = ?1 AND from_src = 5 AND detail_type <> 4 AND deleted = 0",
+                [parent_id],
+            )?;
+        }
         tx.execute(
-            "UPDATE details SET deleted = 1
-             WHERE refund_parent_id = ?1 AND from_src = 5 AND detail_type <> 4 AND deleted = 0",
-            [parent_id],
+            "UPDATE details SET refund_amount_cents = ?1 WHERE id = ?2",
+            rusqlite::params![total_refund, parent_id],
         )?;
-    }
-    tx.execute(
-        "UPDATE details SET refund_amount_cents = ?1 WHERE id = ?2",
-        rusqlite::params![total_refund, parent_id],
-    )?;
-    let mut affected = vec![
-        parent.account_id.unwrap_or(0),
-        parent.target_account_id.unwrap_or(0),
-        child.account_id.unwrap_or(0),
-    ];
-    affected.extend(diff_accounts);
-    recalc_accounts_checked(&tx, &affected)?;
-    tx.commit()?;
-    Ok(())
+        let mut affected = vec![
+            parent.account_id.unwrap_or(0),
+            parent.target_account_id.unwrap_or(0),
+            child.account_id.unwrap_or(0),
+        ];
+        affected.extend(diff_accounts);
+        recalc_accounts_checked(tx, &affected)?;
+        Ok(())
+    })
 }
 
 /// 月视图明细：`anchor_ms` 落在哪个账单月就取哪个月（账单月起算日 `month_start`
@@ -1048,12 +1215,10 @@ pub(crate) fn day_groups_range_on(
     let summary = DetailRepo::new(conn).month_summary(book_id, start, end)?;
     let details = DetailRepo::new(conn).list_by_range(book_id, start, end)?;
     let hide_system = hide_system_bills(conn);
-    let c_repo = CategoryRepo::new(conn);
-    let a_repo = AccountRepo::new(conn);
-    let codes = currency_codes(conn);
+    let dtos = detail_dtos(conn, &details)?;
     // 输入时间倒序 → 分组段也倒序（同旧 UI：与上一行同日并入，否则开新组）
     let mut days: Vec<DayGroupDto> = Vec::with_capacity(details.len() / 4 + 1);
-    for d in &details {
+    for (d, dto) in details.iter().zip(dtos) {
         // 展示策略：隐藏系统明细时整行不出现（不改任何合计；系统行本就不计收支）。
         if hide_system && d.detail_type == detail_type::SYSTEM {
             continue;
@@ -1068,8 +1233,7 @@ pub(crate) fn day_groups_range_on(
             .last_mut()
             .filter(|g| (g.year, g.month, g.day) == (i64::from(y), i64::from(m), i64::from(dd)))
         {
-            g.rows
-                .push(detail_dto_of(d, &c_repo, &a_repo, &codes, conn));
+            g.rows.push(dto);
             g.expense_cents += exp;
             g.income_cents += inc;
         } else {
@@ -1080,7 +1244,7 @@ pub(crate) fn day_groups_range_on(
                 weekday_index: weekday_index_from_days(local_day),
                 expense_cents: exp,
                 income_cents: inc,
-                rows: vec![detail_dto_of(d, &c_repo, &a_repo, &codes, conn)],
+                rows: vec![dto],
             });
         }
     }
@@ -1260,68 +1424,58 @@ pub(crate) fn insert_manual_on(
     local_date: &str,
     img_json: Option<String>,
 ) -> Result<i64, StorageError> {
-    fx::ensure_book_writable(conn, book_id)?;
-    ensure_detail_refs_in_book(
-        conn,
-        book_id,
-        account_id,
-        target_account_id,
-        group_id,
-        category_id,
-    )?;
-    if amount_cents <= 0 {
-        return Err(StorageError::Invalid("金额必须大于 0".into()));
-    }
-    if kind == detail_type::TRANSFER {
-        if target_account_id <= 0 {
-            return Err(StorageError::Invalid("转账缺少对方账户".into()));
+    with_writable_book_on(conn, book_id, |tx| {
+        ensure_detail_refs_in_book(
+            tx,
+            book_id,
+            account_id,
+            target_account_id,
+            group_id,
+            category_id,
+        )?;
+        if amount_cents <= 0 {
+            return Err(StorageError::Invalid("金额必须大于 0".into()));
         }
-        if target_account_id == account_id {
-            return Err(StorageError::Invalid("转出与转入账户相同".into()));
+        if kind == detail_type::TRANSFER {
+            if target_account_id <= 0 {
+                return Err(StorageError::Invalid("转账缺少对方账户".into()));
+            }
+            if target_account_id == account_id {
+                return Err(StorageError::Invalid("转出与转入账户相同".into()));
+            }
         }
-    }
-    if kind == detail_type::BORROW && category_id <= 0 {
-        // 借贷方向由二级分类名映射（借入/收款 +、借出/还款 −），缺分类则余额零影响，拦截
-        return Err(StorageError::Invalid("借贷必须选择二级分类".into()));
-    }
-    ensure_no_target_for_single_leg(kind, target_account_id)?;
-    let resolved = fx::resolve_detail_amount(conn, book_id, currency_id, amount_cents, local_date)?;
-    let detail = Detail {
-        book_id,
-        detail_type: kind,
-        from_src: source::MANUAL,
-        time_ms: occurred_at_ms,
-        amount_cents: resolved.amount_cents,
-        currency_id: resolved.currency_id,
-        currency_amount_cents: (resolved.currency_id != 0)
-            .then_some(resolved.currency_amount_cents),
-        currency_rate_x1000: resolved.currency_rate_x1000,
-        group_id: (group_id > 0).then_some(group_id),
-        category_id: (category_id > 0).then_some(category_id),
-        account_id: (account_id > 0).then_some(account_id),
-        target_account_id: (target_account_id > 0).then_some(target_account_id),
-        remark: (!remark.trim().is_empty()).then(|| remark.trim().to_string()),
-        img_json,
-        last_update_ms: occurred_at_ms,
-        ..Default::default()
-    };
-    // 入库与重算同一事务：余额失败回滚，避免「界面报成功但账对不上」。
-    let tx = if conn.is_autocommit() {
-        Some(conn.unchecked_transaction()?)
-    } else {
-        None
-    };
-    let c: &Connection = match &tx {
-        Some(t) => t,
-        None => conn,
-    };
-    let id = DetailRepo::new(c).insert(&detail)?;
-    write_detail_snapshot(c, id, &resolved)?;
-    recalc_accounts_checked(c, &[account_id, target_account_id])?;
-    if let Some(t) = tx {
-        t.commit()?;
-    }
-    Ok(id)
+        if kind == detail_type::BORROW && category_id <= 0 {
+            // 借贷方向由二级分类名映射（借入/收款 +、借出/还款 −），缺分类则余额零影响，拦截
+            return Err(StorageError::Invalid("借贷必须选择二级分类".into()));
+        }
+        ensure_no_target_for_single_leg(kind, target_account_id)?;
+        let resolved =
+            fx::resolve_detail_amount(tx, book_id, currency_id, amount_cents, local_date)?;
+        let detail = Detail {
+            book_id,
+            detail_type: kind,
+            from_src: source::MANUAL,
+            time_ms: occurred_at_ms,
+            amount_cents: resolved.amount_cents,
+            currency_id: resolved.currency_id,
+            currency_amount_cents: (resolved.currency_id != 0)
+                .then_some(resolved.currency_amount_cents),
+            currency_rate_x1000: resolved.currency_rate_x1000,
+            group_id: (group_id > 0).then_some(group_id),
+            category_id: (category_id > 0).then_some(category_id),
+            account_id: (account_id > 0).then_some(account_id),
+            target_account_id: (target_account_id > 0).then_some(target_account_id),
+            remark: (!remark.trim().is_empty()).then(|| remark.trim().to_string()),
+            img_json,
+            last_update_ms: occurred_at_ms,
+            ..Default::default()
+        };
+        // 入库与重算同一事务：余额失败回滚，避免「界面报成功但账对不上」。
+        let id = DetailRepo::new(tx).insert(&detail)?;
+        write_detail_snapshot(tx, id, &resolved)?;
+        recalc_accounts_checked(tx, &[account_id, target_account_id])?;
+        Ok(id)
+    })
 }
 
 /// 写入明细汇率快照四列（与明细主行同事务；调用方负责事务边界）。
@@ -1438,154 +1592,155 @@ pub(crate) fn save_detail_full_on(
     } else {
         input.book_id
     };
-    fx::ensure_book_writable(conn, guard_book)?;
-    let tx = conn.unchecked_transaction()?;
-    let mut affected: Vec<i64> = Vec::new();
-    let old_edit = if input.edit_id > 0 {
-        Some(DetailRepo::new(&tx).get(input.edit_id)?)
-    } else {
-        None
-    };
-    ensure_detail_refs_in_book_keeping(
-        &tx,
-        guard_book,
-        input.account_id,
-        input.target_account_id,
-        input.group_id,
-        input.category_id,
-        old_edit.as_ref(),
-    )?;
-    let id = if input.edit_id > 0 {
-        let old = DetailRepo::new(&tx).get(input.edit_id)?;
-        // A08: 编辑分支强制校验账本归属一致
-        if input.book_id != old.book_id {
-            return Err(StorageError::Invalid("不能跨账本编辑明细".into()));
-        }
-        // A09: 禁止用单笔编辑保存组合行
-        if old.combo_group_id.is_some() {
-            return Err(StorageError::Invalid(
-                "组合账单不能通过单笔编辑保存，请使用组合编辑".into(),
-            ));
-        }
-        previous_img = old.img_json.clone();
-        // 旧外币明细按交易日重算；原行已停用的币种允许保留。
-        let resolved = fx::resolve_detail_amount_for_edit(
-            &tx,
-            guard_book,
-            input.currency_id,
-            input.amount_cents,
-            &input.local_date,
-            old.currency_id,
-        )?;
-        let new_base = resolved.amount_cents;
-        // 已发生退款不能被编辑后的金额吞掉，也不允许切换账单类型（F1-02）。
-        if (old.refund_amount_cents.unwrap_or(0) > 0
-            || !DetailRepo::new(&tx).list_refunds(old.id)?.is_empty())
-            && i64::from(old.detail_type) != input.detail_type
-        {
-            return Err(StorageError::Invalid("已有退款的账单不能切换类型".into()));
-        }
-        if new_base < old.refund_amount_cents.unwrap_or(0) {
-            return Err(StorageError::Invalid("账单金额不能小于已退款金额".into()));
-        }
-        affected.extend(old.account_id);
-        affected.extend(old.target_account_id);
-        update_detail_on_impl(
-            &tx,
-            input.edit_id,
-            input.detail_type,
-            input.amount_cents,
-            input.group_id,
-            input.category_id,
-            input.account_id,
-            input.target_account_id,
-            input.occurred_at_ms,
-            input.now_ms,
-            input.remark.clone(),
-            input.currency_id,
-            &input.local_date,
-            true,
-        )?;
-        affected.push(input.account_id);
-        affected.push(input.target_account_id);
-        input.edit_id
-    } else {
-        let kind = i32::try_from(input.detail_type)
-            .map_err(|_| StorageError::Invalid(format!("非法账单类型: {}", input.detail_type)))?;
-        let id = insert_manual_on(
-            &tx,
-            kind,
-            input.book_id,
-            input.amount_cents,
-            input.group_id,
-            input.category_id,
-            input.account_id,
-            input.target_account_id,
-            input.occurred_at_ms,
-            input.remark.clone(),
-            input.currency_id,
-            &input.local_date,
-            None,
-        )?;
-        affected.push(input.account_id);
-        affected.push(input.target_account_id);
-        id
-    };
-    // 选项补丁（not_include / paid / 还款日）：未传 = 保持旧值，传了 = 覆盖。
-    let kind_i32 = i32::try_from(input.detail_type)
-        .map_err(|_| StorageError::Invalid(format!("非法账单类型: {}", input.detail_type)))?;
-    apply_detail_options_on(
-        &tx,
-        id,
-        kind_i32,
-        input.not_include,
-        input.paid,
-        input.due_date_ms,
-    )?;
-    if let Some(budget_exclude) = input.budget_exclude {
-        tx.execute(
-            "UPDATE details SET budget_exclude = ?1 WHERE id = ?2",
-            rusqlite::params![budget_exclude, id],
-        )?;
-    }
-    // B09: 转账新保存/编辑恒置 preferential_cents = 0（历史存量行不动）
-    let effective_pref = if kind_i32 == detail_type::TRANSFER {
-        Some(0)
-    } else {
-        input.preferential_cents
-    };
-    // 优惠/手续费（ADR-0045）：补丁语义，负数拒绝。
-    apply_extra_amounts_on(&tx, id, effective_pref, input.fee_cents, input.fee_included)?;
-    // 借贷对方引用规则（新建/编辑/切换类型统一校验）。
-    apply_counterparty_on(
-        &tx,
-        id,
-        guard_book,
-        old_edit.as_ref(),
-        kind_i32,
-        input.counterparty_member_id,
-    )?;
-    if let Some(state) = input.bx_state {
-        set_bx_state_on(&tx, id, state)?;
-    }
-    if let Some(address) = input.address {
-        let normalized = normalize_address(&address)?;
-        tx.execute(
-            "UPDATE details SET address = ?1 WHERE id = ?2",
-            rusqlite::params![normalized, id],
-        )?;
-    }
     let mut stored_img: Option<String> = None;
-    if let Some(img) = input.img_json {
-        stored_img = normalize_photos_json(&img)?;
-        tx.execute(
-            "UPDATE details SET img_json = ?1 WHERE id = ?2",
-            rusqlite::params![&stored_img, id],
+    let id = with_writable_book_on(conn, guard_book, |tx| {
+        let mut affected: Vec<i64> = Vec::new();
+        let old_edit = if input.edit_id > 0 {
+            Some(DetailRepo::new(tx).get(input.edit_id)?)
+        } else {
+            None
+        };
+        ensure_detail_refs_in_book_keeping(
+            tx,
+            guard_book,
+            input.account_id,
+            input.target_account_id,
+            input.group_id,
+            input.category_id,
+            old_edit.as_ref(),
         )?;
-    }
-    // 余额重算必须冒泡：失败即回滚明细与关系写入
-    recalc_accounts_checked(&tx, &affected)?;
-    tx.commit()?;
+        let id = if input.edit_id > 0 {
+            let old = DetailRepo::new(tx).get(input.edit_id)?;
+            // A08: 编辑分支强制校验账本归属一致
+            if input.book_id != old.book_id {
+                return Err(StorageError::Invalid("不能跨账本编辑明细".into()));
+            }
+            // A09: 禁止用单笔编辑保存组合行
+            if old.combo_group_id.is_some() {
+                return Err(StorageError::Invalid(
+                    "组合账单不能通过单笔编辑保存，请使用组合编辑".into(),
+                ));
+            }
+            previous_img = old.img_json.clone();
+            // 旧外币明细按交易日重算；原行已停用的币种允许保留。
+            let resolved = fx::resolve_detail_amount_for_edit(
+                tx,
+                guard_book,
+                input.currency_id,
+                input.amount_cents,
+                &input.local_date,
+                old.currency_id,
+            )?;
+            let new_base = resolved.amount_cents;
+            // 已发生退款不能被编辑后的金额吞掉，也不允许切换账单类型（F1-02）。
+            if (old.refund_amount_cents.unwrap_or(0) > 0
+                || !DetailRepo::new(tx).list_refunds(old.id)?.is_empty())
+                && i64::from(old.detail_type) != input.detail_type
+            {
+                return Err(StorageError::Invalid("已有退款的账单不能切换类型".into()));
+            }
+            if new_base < old.refund_amount_cents.unwrap_or(0) {
+                return Err(StorageError::Invalid("账单金额不能小于已退款金额".into()));
+            }
+            affected.extend(old.account_id);
+            affected.extend(old.target_account_id);
+            update_detail_on_impl(
+                tx,
+                input.edit_id,
+                input.detail_type,
+                input.amount_cents,
+                input.group_id,
+                input.category_id,
+                input.account_id,
+                input.target_account_id,
+                input.occurred_at_ms,
+                input.now_ms,
+                input.remark.clone(),
+                input.currency_id,
+                &input.local_date,
+                true,
+            )?;
+            affected.push(input.account_id);
+            affected.push(input.target_account_id);
+            input.edit_id
+        } else {
+            let kind = i32::try_from(input.detail_type).map_err(|_| {
+                StorageError::Invalid(format!("非法账单类型: {}", input.detail_type))
+            })?;
+            let id = insert_manual_on(
+                tx,
+                kind,
+                input.book_id,
+                input.amount_cents,
+                input.group_id,
+                input.category_id,
+                input.account_id,
+                input.target_account_id,
+                input.occurred_at_ms,
+                input.remark.clone(),
+                input.currency_id,
+                &input.local_date,
+                None,
+            )?;
+            affected.push(input.account_id);
+            affected.push(input.target_account_id);
+            id
+        };
+        // 选项补丁（not_include / paid / 还款日）：未传 = 保持旧值，传了 = 覆盖。
+        let kind_i32 = i32::try_from(input.detail_type)
+            .map_err(|_| StorageError::Invalid(format!("非法账单类型: {}", input.detail_type)))?;
+        apply_detail_options_on(
+            tx,
+            id,
+            kind_i32,
+            input.not_include,
+            input.paid,
+            input.due_date_ms,
+        )?;
+        if let Some(budget_exclude) = input.budget_exclude {
+            tx.execute(
+                "UPDATE details SET budget_exclude = ?1 WHERE id = ?2",
+                rusqlite::params![budget_exclude, id],
+            )?;
+        }
+        // B09: 转账新保存/编辑恒置 preferential_cents = 0（历史存量行不动）
+        let effective_pref = if kind_i32 == detail_type::TRANSFER {
+            Some(0)
+        } else {
+            input.preferential_cents
+        };
+        // 优惠/手续费（ADR-0045）：补丁语义，负数拒绝。
+        apply_extra_amounts_on(tx, id, effective_pref, input.fee_cents, input.fee_included)?;
+        // 借贷对方引用规则（新建/编辑/切换类型统一校验）。
+        apply_counterparty_on(
+            tx,
+            id,
+            guard_book,
+            old_edit.as_ref(),
+            kind_i32,
+            input.counterparty_member_id,
+        )?;
+        if let Some(state) = input.bx_state {
+            set_bx_state_on(tx, id, state)?;
+        }
+        if let Some(address) = input.address {
+            let normalized = normalize_address(&address)?;
+            tx.execute(
+                "UPDATE details SET address = ?1 WHERE id = ?2",
+                rusqlite::params![normalized, id],
+            )?;
+        }
+        if let Some(img) = input.img_json {
+            stored_img = normalize_photos_json(&img)?;
+            tx.execute(
+                "UPDATE details SET img_json = ?1 WHERE id = ?2",
+                rusqlite::params![&stored_img, id],
+            )?;
+        }
+        // 余额重算必须冒泡：失败即回滚明细与关系写入
+        recalc_accounts_checked(tx, &affected)?;
+        Ok(id)
+    })?;
     if requested_img.is_some() {
         // 提交后再记删除日志：日志失败不回滚账单，但错误要冒泡提示同步可能滞后。
         record_explicit_photo_removals(
@@ -1742,6 +1897,109 @@ pub(crate) fn save_detail_combo(input: ComboSaveInput) -> Result<Vec<i64>, Bridg
 }
 
 /// 连接级 [`save_detail_combo`]。
+fn save_combo_parts_insert_on(
+    tx: &Connection,
+    input: &ComboSaveInput,
+    kind: i32,
+    book_id: i64,
+    mut affected: Vec<i64>,
+    preserved_budget_exclude: Option<bool>,
+) -> Result<Vec<i64>, StorageError> {
+    for p in &input.parts {
+        let target = if kind == detail_type::TRANSFER {
+            input.target_account_id
+        } else {
+            p.target_account_id
+        };
+        ensure_detail_refs_in_book(
+            tx,
+            book_id,
+            p.account_id,
+            target,
+            input.group_id,
+            input.category_id,
+        )?;
+    }
+
+    let mut ids: Vec<i64> = Vec::with_capacity(input.parts.len());
+    for p in &input.parts {
+        let target = if kind == detail_type::TRANSFER {
+            input.target_account_id
+        } else {
+            p.target_account_id
+        };
+        let id = insert_manual_on(
+            tx,
+            kind,
+            book_id,
+            p.amount_cents,
+            input.group_id,
+            input.category_id,
+            p.account_id,
+            target,
+            input.occurred_at_ms,
+            input.remark.clone(),
+            input.currency_id,
+            &input.local_date,
+            None,
+        )?;
+        affected.push(p.account_id);
+        affected.push(target);
+        ids.push(id);
+    }
+    let group_id = ids[0];
+    let combo_name =
+        (!input.combo_name.trim().is_empty()).then(|| input.combo_name.trim().to_string());
+    let address = normalize_address(&input.address)?;
+    for (index, id) in ids.iter().enumerate() {
+        let repo = DetailRepo::new(tx);
+        let mut d = repo.get(*id)?;
+        d.combo_group_id = Some(group_id);
+        d.combo_name = combo_name.clone();
+        if index == 0 {
+            d.address = address.clone();
+            d.img_json =
+                (!input.img_json.trim().is_empty()).then(|| input.img_json.trim().to_string());
+        }
+        repo.update(&d)?;
+    }
+    for id in &ids {
+        apply_detail_options_on(
+            tx,
+            *id,
+            kind,
+            input.not_include,
+            input.paid,
+            input.due_date_ms,
+        )?;
+        if let Some(budget_exclude) = input.budget_exclude.or(preserved_budget_exclude) {
+            tx.execute(
+                "UPDATE details SET budget_exclude = ?1 WHERE id = ?2",
+                rusqlite::params![budget_exclude, *id],
+            )?;
+        }
+        if let Some(state) = input.bx_state {
+            set_bx_state_on(tx, *id, state)?;
+        }
+    }
+    // B09: 转账组合新保存/编辑恒置 preferential_cents = 0
+    let combo_pref = if kind == detail_type::TRANSFER {
+        0
+    } else {
+        input.preferential_cents.max(0)
+    };
+    // 优惠/手续费只记首片（ADR-0045 D3，对齐原版 clone 行为）。
+    apply_extra_amounts_on(
+        tx,
+        group_id,
+        Some(combo_pref),
+        Some(input.fee_cents.max(0)),
+        Some(input.fee_included),
+    )?;
+    recalc_accounts_checked(tx, &affected)?;
+    Ok(ids)
+}
+
 pub(crate) fn save_detail_combo_on(
     conn: &Connection,
     input: ComboSaveInput,
@@ -1750,7 +2008,6 @@ pub(crate) fn save_detail_combo_on(
     // 组合图片只挂在组根首片；旧/新值用于提交后的显式删除日志。
     let new_root_img =
         (!input.img_json.trim().is_empty()).then(|| input.img_json.trim().to_string());
-    let mut previous_root_img: Option<String> = None;
     let kind = u8::try_from(input.detail_type)
         .ok()
         .map(i32::from)
@@ -1791,270 +2048,214 @@ pub(crate) fn save_detail_combo_on(
         )));
     }
 
-    let tx = conn.unchecked_transaction()?;
-    let mut affected: Vec<i64> = Vec::new();
-    let mut book_id = input.book_id;
-    let mut has_refunds = false;
-    let mut preserved_budget_exclude: Option<bool> = None;
-    // 编辑：确认旧组存在；有退款时走「原位更新」，保留退款子单与原 id。
-    if input.edit_group_id > 0 {
-        let anchor = DetailRepo::new(&tx).get(input.edit_group_id)?;
-        // A09: 禁止普通单笔通过组合编辑转为组合
-        if anchor.combo_group_id.is_none() {
-            return Err(StorageError::Invalid("目标不是组合账单".into()));
-        }
-        book_id = anchor.book_id;
-        let group_id = anchor.combo_group_id.unwrap_or(anchor.id);
-        let members = DetailRepo::new(&tx).list_combo_group(group_id)?;
-        if members.len() < 2 {
-            return Err(StorageError::Invalid("目标不是组合账单".into()));
-        }
-        preserved_budget_exclude = members
-            .iter()
-            .find(|m| m.id == group_id)
-            .or_else(|| members.first())
-            .map(|m| m.budget_exclude);
-        previous_root_img = members
-            .iter()
-            .find(|m| m.id == group_id)
-            .and_then(|m| m.img_json.clone());
-        for m in &members {
-            fx::ensure_book_writable(&tx, m.book_id)?;
-            if m.refund_amount_cents.unwrap_or(0) > 0
-                || !DetailRepo::new(&tx).list_refunds(m.id)?.is_empty()
-            {
-                has_refunds = true;
-            }
-            affected.push(m.account_id.unwrap_or(0));
-            affected.push(m.target_account_id.unwrap_or(0));
-        }
-        if has_refunds {
-            // 账户结构必须保持不变：按账户 id 一一对应原位改写金额/分类/状态。
-            if members.len() != input.parts.len() {
-                return Err(StorageError::Invalid(
-                    "组合账单已有退款，不能增删分片账户".into(),
-                ));
-            }
-            let mut members_by_account = std::collections::HashMap::new();
-            for m in &members {
-                members_by_account.insert(m.account_id.unwrap_or(0), m.clone());
-            }
-            for p in &input.parts {
-                if !members_by_account.contains_key(&p.account_id) {
-                    return Err(StorageError::Invalid(
-                        "组合账单已有退款，不能更换分片账户".into(),
-                    ));
+    type ComboEditCtx = (
+        i64,
+        Vec<Detail>,
+        bool,
+        Option<bool>,
+        Option<String>,
+        Vec<i64>,
+    );
+    let (ids, sidecar_target_id, previous_root_img) = with_checked_tx_value_on(
+        conn,
+        |conn| -> Result<(i64, Option<ComboEditCtx>), StorageError> {
+            if input.edit_group_id > 0 {
+                let anchor = DetailRepo::new(conn).get(input.edit_group_id)?;
+                // A09: 禁止普通单笔通过组合编辑转为组合
+                if anchor.combo_group_id.is_none() {
+                    return Err(StorageError::Invalid("目标不是组合账单".into()));
                 }
-            }
-            let mut ids = Vec::with_capacity(input.parts.len());
-            for p in &input.parts {
-                let Some(mut d) = members_by_account.remove(&p.account_id) else {
-                    return Err(StorageError::Invalid("组合分片账户重复".into()));
-                };
-                let target = if kind == detail_type::TRANSFER {
-                    input.target_account_id
-                } else {
-                    p.target_account_id
-                };
-                ensure_detail_refs_in_book_keeping(
-                    &tx,
-                    d.book_id,
-                    p.account_id,
-                    target,
-                    input.group_id,
-                    input.category_id,
-                    Some(&d),
-                )?;
-                if input.category_id > 0 {
-                    let c = CategoryRepo::new(&tx).get_category(input.category_id)?;
-                    d.group_id = Some(c.group_id);
-                    d.category_id = Some(input.category_id);
-                } else {
-                    d.group_id = (input.group_id > 0).then_some(input.group_id);
-                    d.category_id = None;
+                let book_id = anchor.book_id;
+                let group_id = anchor.combo_group_id.unwrap_or(anchor.id);
+                let members = DetailRepo::new(conn).list_combo_group(group_id)?;
+                if members.len() < 2 {
+                    return Err(StorageError::Invalid("目标不是组合账单".into()));
                 }
-                // 与新建分支共用统一 resolver：原币 → 账本主币，原币金额随片保存。
-                // 不能直接把分片金额写进 amount_cents，否则已退款的外币组合
-                // 原位编辑会把「10 美元」写成「10 元」，净额从 196 元掉到 16 元。
-                let resolved = fx::resolve_detail_amount_for_edit(
-                    &tx,
-                    d.book_id,
-                    input.currency_id,
-                    p.amount_cents,
-                    &input.local_date,
-                    d.currency_id,
-                )?;
-                if resolved.amount_cents < d.refund_amount_cents.unwrap_or(0) {
-                    return Err(StorageError::Invalid("分片金额不能小于已退款金额".into()));
+                let preserved_budget_exclude = members
+                    .iter()
+                    .find(|m| m.id == group_id)
+                    .or_else(|| members.first())
+                    .map(|m| m.budget_exclude);
+                let previous_root_img = members
+                    .iter()
+                    .find(|m| m.id == group_id)
+                    .and_then(|m| m.img_json.clone());
+                let mut has_refunds = false;
+                let mut affected: Vec<i64> = Vec::new();
+                for m in &members {
+                    fx::ensure_book_writable(conn, m.book_id)?;
+                    if m.refund_amount_cents.unwrap_or(0) > 0
+                        || !DetailRepo::new(conn).list_refunds(m.id)?.is_empty()
+                    {
+                        has_refunds = true;
+                    }
+                    affected.push(m.account_id.unwrap_or(0));
+                    affected.push(m.target_account_id.unwrap_or(0));
                 }
-                d.amount_cents = resolved.amount_cents;
-                d.currency_amount_cents =
-                    (resolved.currency_id != 0).then_some(resolved.currency_amount_cents);
-                d.currency_id = resolved.currency_id;
-                d.currency_rate_x1000 = resolved.currency_rate_x1000;
-                d.time_ms = input.occurred_at_ms;
-                d.remark =
-                    (!input.remark.trim().is_empty()).then(|| input.remark.trim().to_string());
-                d.combo_name = (!input.combo_name.trim().is_empty())
-                    .then(|| input.combo_name.trim().to_string());
-                if d.id == group_id {
-                    d.address = normalize_address(&input.address)?;
-                    d.img_json = (!input.img_json.trim().is_empty())
-                        .then(|| input.img_json.trim().to_string());
-                }
-                d.target_account_id =
-                    (kind == detail_type::TRANSFER || target > 0).then_some(target);
-                d.last_update_ms = input.now_ms;
-                DetailRepo::new(&tx).update(&d)?;
-                write_detail_snapshot(&tx, d.id, &resolved)?;
-                apply_detail_options_on(
-                    &tx,
-                    d.id,
-                    kind,
-                    input.not_include,
-                    input.paid,
-                    input.due_date_ms,
-                )?;
-                if let Some(budget_exclude) = input.budget_exclude {
-                    tx.execute(
-                        "UPDATE details SET budget_exclude = ?1 WHERE id = ?2",
-                        rusqlite::params![budget_exclude, d.id],
-                    )?;
-                }
-                if let Some(state) = input.bx_state {
-                    set_bx_state_on(&tx, d.id, state)?;
-                }
-                ids.push(d.id);
-            }
-            // B09: 转账组合新保存/编辑恒置 preferential_cents = 0
-            let combo_pref = if kind == detail_type::TRANSFER {
-                0
+                Ok((
+                    book_id,
+                    Some((
+                        group_id,
+                        members,
+                        has_refunds,
+                        preserved_budget_exclude,
+                        previous_root_img,
+                        affected,
+                    )),
+                ))
             } else {
-                input.preferential_cents.max(0)
-            };
-            apply_extra_amounts_on(
-                &tx,
+                fx::ensure_book_writable(conn, input.book_id)?;
+                Ok((input.book_id, None))
+            }
+        },
+        |(book_id, edit_ctx), tx| -> Result<(Vec<i64>, i64, Option<String>), StorageError> {
+            if let Some((
                 group_id,
-                Some(combo_pref),
-                Some(input.fee_cents.max(0)),
-                Some(input.fee_included),
-            )?;
-            recalc_accounts_checked(&tx, &affected)?;
-            tx.commit()?;
-            record_explicit_photo_removals(
-                conn,
-                previous_root_img.as_deref(),
-                new_root_img.as_deref(),
-                rstar_storage::photo_sync::DeleteSource::Unbind,
-                group_id,
-                now_ms,
-            )?;
-            return Ok(ids);
-        }
-        let ids: Vec<i64> = members.iter().map(|m| m.id).collect();
-        DetailRepo::new(&tx).soft_delete_many(&ids)?;
-    }
-
-    fx::ensure_book_writable(&tx, book_id)?;
-    for p in &input.parts {
-        let target = if kind == detail_type::TRANSFER {
-            input.target_account_id
-        } else {
-            p.target_account_id
-        };
-        ensure_detail_refs_in_book(
-            &tx,
-            book_id,
-            p.account_id,
-            target,
-            input.group_id,
-            input.category_id,
-        )?;
-    }
-
-    let mut ids: Vec<i64> = Vec::with_capacity(input.parts.len());
-    for p in &input.parts {
-        let target = if kind == detail_type::TRANSFER {
-            input.target_account_id
-        } else {
-            p.target_account_id
-        };
-        let id = insert_manual_on(
-            &tx,
-            kind,
-            book_id,
-            p.amount_cents,
-            input.group_id,
-            input.category_id,
-            p.account_id,
-            target,
-            input.occurred_at_ms,
-            input.remark.clone(),
-            input.currency_id,
-            &input.local_date,
-            None,
-        )?;
-        affected.push(p.account_id);
-        affected.push(target);
-        ids.push(id);
-    }
-    let group_id = ids[0];
-    let combo_name =
-        (!input.combo_name.trim().is_empty()).then(|| input.combo_name.trim().to_string());
-    let address = normalize_address(&input.address)?;
-    for (index, id) in ids.iter().enumerate() {
-        let repo = DetailRepo::new(&tx);
-        let mut d = repo.get(*id)?;
-        d.combo_group_id = Some(group_id);
-        d.combo_name = combo_name.clone();
-        if index == 0 {
-            d.address = address.clone();
-            d.img_json =
-                (!input.img_json.trim().is_empty()).then(|| input.img_json.trim().to_string());
-        }
-        repo.update(&d)?;
-    }
-    for id in &ids {
-        apply_detail_options_on(
-            &tx,
-            *id,
-            kind,
-            input.not_include,
-            input.paid,
-            input.due_date_ms,
-        )?;
-        if let Some(budget_exclude) = input.budget_exclude.or(preserved_budget_exclude) {
-            tx.execute(
-                "UPDATE details SET budget_exclude = ?1 WHERE id = ?2",
-                rusqlite::params![budget_exclude, *id],
-            )?;
-        }
-        if let Some(state) = input.bx_state {
-            set_bx_state_on(&tx, *id, state)?;
-        }
-    }
-    // B09: 转账组合新保存/编辑恒置 preferential_cents = 0
-    let combo_pref = if kind == detail_type::TRANSFER {
-        0
-    } else {
-        input.preferential_cents.max(0)
-    };
-    // 优惠/手续费只记首片（ADR-0045 D3，对齐原版 clone 行为）。
-    apply_extra_amounts_on(
-        &tx,
-        group_id,
-        Some(combo_pref),
-        Some(input.fee_cents.max(0)),
-        Some(input.fee_included),
+                members,
+                has_refunds,
+                preserved_budget_exclude,
+                previous_root_img,
+                affected,
+            )) = edit_ctx
+            {
+                if has_refunds {
+                    // 账户结构必须保持不变：按账户 id 一一对应原位改写金额/分类/状态。
+                    if members.len() != input.parts.len() {
+                        return Err(StorageError::Invalid(
+                            "组合账单已有退款，不能增删分片账户".into(),
+                        ));
+                    }
+                    let mut members_by_account = std::collections::HashMap::new();
+                    for m in &members {
+                        members_by_account.insert(m.account_id.unwrap_or(0), m.clone());
+                    }
+                    for p in &input.parts {
+                        if !members_by_account.contains_key(&p.account_id) {
+                            return Err(StorageError::Invalid(
+                                "组合账单已有退款，不能更换分片账户".into(),
+                            ));
+                        }
+                    }
+                    let mut ids = Vec::with_capacity(input.parts.len());
+                    for p in &input.parts {
+                        let Some(mut d) = members_by_account.remove(&p.account_id) else {
+                            return Err(StorageError::Invalid("组合分片账户重复".into()));
+                        };
+                        let target = if kind == detail_type::TRANSFER {
+                            input.target_account_id
+                        } else {
+                            p.target_account_id
+                        };
+                        ensure_detail_refs_in_book_keeping(
+                            tx,
+                            d.book_id,
+                            p.account_id,
+                            target,
+                            input.group_id,
+                            input.category_id,
+                            Some(&d),
+                        )?;
+                        if input.category_id > 0 {
+                            let c = CategoryRepo::new(tx).get_category(input.category_id)?;
+                            d.group_id = Some(c.group_id);
+                            d.category_id = Some(input.category_id);
+                        } else {
+                            d.group_id = (input.group_id > 0).then_some(input.group_id);
+                            d.category_id = None;
+                        }
+                        // 与新建分支共用统一 resolver：原币 → 账本主币，原币金额随片保存。
+                        // 不能直接把分片金额写进 amount_cents，否则已退款的外币组合
+                        // 原位编辑会把「10 美元」写成「10 元」，净额从 196 元掉到 16 元。
+                        let resolved = fx::resolve_detail_amount_for_edit(
+                            tx,
+                            d.book_id,
+                            input.currency_id,
+                            p.amount_cents,
+                            &input.local_date,
+                            d.currency_id,
+                        )?;
+                        if resolved.amount_cents < d.refund_amount_cents.unwrap_or(0) {
+                            return Err(StorageError::Invalid("分片金额不能小于已退款金额".into()));
+                        }
+                        d.amount_cents = resolved.amount_cents;
+                        d.currency_amount_cents =
+                            (resolved.currency_id != 0).then_some(resolved.currency_amount_cents);
+                        d.currency_id = resolved.currency_id;
+                        d.currency_rate_x1000 = resolved.currency_rate_x1000;
+                        d.time_ms = input.occurred_at_ms;
+                        d.remark = (!input.remark.trim().is_empty())
+                            .then(|| input.remark.trim().to_string());
+                        d.combo_name = (!input.combo_name.trim().is_empty())
+                            .then(|| input.combo_name.trim().to_string());
+                        if d.id == group_id {
+                            d.address = normalize_address(&input.address)?;
+                            d.img_json = (!input.img_json.trim().is_empty())
+                                .then(|| input.img_json.trim().to_string());
+                        }
+                        d.target_account_id =
+                            (kind == detail_type::TRANSFER || target > 0).then_some(target);
+                        d.last_update_ms = input.now_ms;
+                        DetailRepo::new(tx).update(&d)?;
+                        write_detail_snapshot(tx, d.id, &resolved)?;
+                        apply_detail_options_on(
+                            tx,
+                            d.id,
+                            kind,
+                            input.not_include,
+                            input.paid,
+                            input.due_date_ms,
+                        )?;
+                        if let Some(budget_exclude) = input.budget_exclude {
+                            tx.execute(
+                                "UPDATE details SET budget_exclude = ?1 WHERE id = ?2",
+                                rusqlite::params![budget_exclude, d.id],
+                            )?;
+                        }
+                        if let Some(state) = input.bx_state {
+                            set_bx_state_on(tx, d.id, state)?;
+                        }
+                        ids.push(d.id);
+                    }
+                    // B09: 转账组合新保存/编辑恒置 preferential_cents = 0
+                    let combo_pref = if kind == detail_type::TRANSFER {
+                        0
+                    } else {
+                        input.preferential_cents.max(0)
+                    };
+                    apply_extra_amounts_on(
+                        tx,
+                        group_id,
+                        Some(combo_pref),
+                        Some(input.fee_cents.max(0)),
+                        Some(input.fee_included),
+                    )?;
+                    recalc_accounts_checked(tx, &affected)?;
+                    return Ok((ids, group_id, previous_root_img));
+                }
+                let ids: Vec<i64> = members.iter().map(|m| m.id).collect();
+                DetailRepo::new(tx).soft_delete_many(&ids)?;
+                let new_ids = save_combo_parts_insert_on(
+                    tx,
+                    &input,
+                    kind,
+                    book_id,
+                    affected,
+                    preserved_budget_exclude,
+                )?;
+                let target_id = new_ids.first().copied().unwrap_or(0);
+                return Ok((new_ids, target_id, previous_root_img));
+            }
+            let new_ids = save_combo_parts_insert_on(tx, &input, kind, book_id, Vec::new(), None)?;
+            let target_id = new_ids.first().copied().unwrap_or(0);
+            Ok((new_ids, target_id, None))
+        },
     )?;
-    recalc_accounts_checked(&tx, &affected)?;
-    tx.commit()?;
     record_explicit_photo_removals(
         conn,
         previous_root_img.as_deref(),
         new_root_img.as_deref(),
         rstar_storage::photo_sync::DeleteSource::Unbind,
-        ids.first().copied().unwrap_or(0),
+        sidecar_target_id,
         now_ms,
     )?;
     Ok(ids)
@@ -2086,29 +2287,35 @@ pub(crate) fn soft_delete_combo(group_id: i64) -> Result<(), BridgeError> {
 
 /// 连接级 [`soft_delete_combo`]。
 pub(crate) fn soft_delete_combo_on(conn: &Connection, group_id: i64) -> Result<(), StorageError> {
-    let tx = conn.unchecked_transaction()?;
-    let members = DetailRepo::new(&tx).list_combo_group(group_id)?;
-    if members.len() < 2 {
-        return Err(StorageError::Invalid("目标不是组合账单".into()));
-    }
-    let mut accounts: Vec<i64> = Vec::new();
-    for m in &members {
-        fx::ensure_book_writable(&tx, m.book_id)?;
-        if m.refund_amount_cents.unwrap_or(0) > 0
-            || !DetailRepo::new(&tx).list_refunds(m.id)?.is_empty()
-        {
-            return Err(StorageError::Invalid(
-                "组合账单已有退款，不能整组删除".into(),
-            ));
-        }
-        accounts.push(m.account_id.unwrap_or(0));
-        accounts.push(m.target_account_id.unwrap_or(0));
-    }
-    let ids: Vec<i64> = members.iter().map(|m| m.id).collect();
-    DetailRepo::new(&tx).soft_delete_many(&ids)?;
-    recalc_accounts_checked(&tx, &accounts)?;
-    tx.commit()?;
-    Ok(())
+    with_checked_tx_value_on(
+        conn,
+        |conn| {
+            let members = DetailRepo::new(conn).list_combo_group(group_id)?;
+            if members.len() < 2 {
+                return Err(StorageError::Invalid("目标不是组合账单".into()));
+            }
+            let mut accounts: Vec<i64> = Vec::new();
+            for m in &members {
+                fx::ensure_book_writable(conn, m.book_id)?;
+                if m.refund_amount_cents.unwrap_or(0) > 0
+                    || !DetailRepo::new(conn).list_refunds(m.id)?.is_empty()
+                {
+                    return Err(StorageError::Invalid(
+                        "组合账单已有退款，不能整组删除".into(),
+                    ));
+                }
+                accounts.push(m.account_id.unwrap_or(0));
+                accounts.push(m.target_account_id.unwrap_or(0));
+            }
+            let ids: Vec<i64> = members.iter().map(|m| m.id).collect();
+            Ok((ids, accounts))
+        },
+        |(ids, accounts), tx| {
+            DetailRepo::new(tx).soft_delete_many(&ids)?;
+            recalc_accounts_checked(tx, &accounts)?;
+            Ok(())
+        },
+    )
 }
 
 /// 拆分一条明细（原单软删；子单同账户/币种/类型，标签/图片/地址复刻）。
@@ -2177,70 +2384,69 @@ pub(crate) fn split_detail_on(
             orig.amount_cents
         )));
     }
-    let tx = conn.unchecked_transaction()?;
-    fx::ensure_book_writable(&tx, orig.book_id)?;
-    let d_repo = DetailRepo::new(&tx);
-    let mut ids = Vec::with_capacity(input.parts.len());
-    for p in &input.parts {
-        let (group_id, category_id) = if p.category_id > 0 {
-            let c = CategoryRepo::new(&tx).get_category(p.category_id)?;
-            if c.deleted || c.book_id != orig.book_id || c.detail_type != orig.detail_type {
-                return Err(StorageError::Invalid(
-                    "拆分分类无效或不属于当前账本/类型".into(),
-                ));
-            }
-            (Some(c.group_id), Some(p.category_id))
-        } else if p.group_id > 0 {
-            let g = CategoryRepo::new(&tx).get_group(p.group_id)?;
-            if g.deleted || g.book_id != orig.book_id || g.detail_type != orig.detail_type {
-                return Err(StorageError::Invalid(
-                    "拆分分类组无效或不属于当前账本/类型".into(),
-                ));
-            }
-            (Some(p.group_id), None)
-        } else {
-            (orig.group_id, orig.category_id)
-        };
-        let id = d_repo.insert(&Detail {
-            book_id: orig.book_id,
-            detail_type: orig.detail_type,
-            from_src: orig.from_src,
-            time_ms: orig.time_ms,
-            amount_cents: p.amount_cents,
-            currency_id: RMB_ID,
-            currency_amount_cents: None,
-            currency_rate_x1000: 1000,
-            import_batch_id: orig.import_batch_id,
-            group_id,
-            category_id,
-            account_id: orig.account_id,
-            target_account_id: None,
-            remark: if p.remark.trim().is_empty() {
-                orig.remark.clone()
+    with_writable_book_on(conn, orig.book_id, |tx| {
+        let d_repo = DetailRepo::new(tx);
+        let mut ids = Vec::with_capacity(input.parts.len());
+        for p in &input.parts {
+            let (group_id, category_id) = if p.category_id > 0 {
+                let c = CategoryRepo::new(tx).get_category(p.category_id)?;
+                if c.deleted || c.book_id != orig.book_id || c.detail_type != orig.detail_type {
+                    return Err(StorageError::Invalid(
+                        "拆分分类无效或不属于当前账本/类型".into(),
+                    ));
+                }
+                (Some(c.group_id), Some(p.category_id))
+            } else if p.group_id > 0 {
+                let g = CategoryRepo::new(tx).get_group(p.group_id)?;
+                if g.deleted || g.book_id != orig.book_id || g.detail_type != orig.detail_type {
+                    return Err(StorageError::Invalid(
+                        "拆分分类组无效或不属于当前账本/类型".into(),
+                    ));
+                }
+                (Some(p.group_id), None)
             } else {
-                Some(p.remark.trim().to_string())
-            },
-            img_json: orig.img_json.clone(),
-            address: orig.address.clone(),
-            split_parent_id: Some(orig.id),
-            bx_state: orig.bx_state,
-            is_reimburse: orig.is_reimburse,
-            not_include: orig.not_include,
-            budget_exclude: orig.budget_exclude,
-            paid: orig.paid,
-            due_date_ms: orig.due_date_ms,
-            last_update_ms: orig.last_update_ms,
-            ..Default::default()
-        })?;
-        d_repo.set_currency_snapshot(id, 100_000_000, "", "identity", false)?;
-        ids.push(id);
-    }
-    DetailRepo::new(&tx).soft_delete(orig.id)?;
-    if let Some(account_id) = orig.account_id {
-        recalc_accounts_checked(&tx, &[account_id])?;
-    }
-    tx.commit()?;
-    Ok(ids)
+                (orig.group_id, orig.category_id)
+            };
+            let id = d_repo.insert(&Detail {
+                book_id: orig.book_id,
+                detail_type: orig.detail_type,
+                from_src: orig.from_src,
+                time_ms: orig.time_ms,
+                amount_cents: p.amount_cents,
+                currency_id: RMB_ID,
+                currency_amount_cents: None,
+                currency_rate_x1000: 1000,
+                import_batch_id: orig.import_batch_id,
+                group_id,
+                category_id,
+                account_id: orig.account_id,
+                target_account_id: None,
+                remark: if p.remark.trim().is_empty() {
+                    orig.remark.clone()
+                } else {
+                    Some(p.remark.trim().to_string())
+                },
+                img_json: orig.img_json.clone(),
+                address: orig.address.clone(),
+                split_parent_id: Some(orig.id),
+                bx_state: orig.bx_state,
+                is_reimburse: orig.is_reimburse,
+                not_include: orig.not_include,
+                budget_exclude: orig.budget_exclude,
+                paid: orig.paid,
+                due_date_ms: orig.due_date_ms,
+                last_update_ms: orig.last_update_ms,
+                ..Default::default()
+            })?;
+            d_repo.set_currency_snapshot(id, 100_000_000, "", "identity", false)?;
+            ids.push(id);
+        }
+        DetailRepo::new(tx).soft_delete(orig.id)?;
+        if let Some(account_id) = orig.account_id {
+            recalc_accounts_checked(tx, &[account_id])?;
+        }
+        Ok(ids)
+    })
 }
 
 /// 合并 2..N 条同账户/同币种/同类型明细。
@@ -2381,54 +2587,53 @@ pub(crate) fn merge_details_on(
         .map(|d| d.time_ms)
         .max()
         .unwrap_or(first.time_ms);
-    let tx = conn.unchecked_transaction()?;
-    fx::ensure_book_writable(&tx, first.book_id)?;
-    let new_id = DetailRepo::new(&tx).insert(&Detail {
-        book_id: first.book_id,
-        detail_type: first.detail_type,
-        from_src: first.from_src,
-        time_ms: latest,
-        amount_cents: total,
-        currency_id: first.currency_id,
-        currency_amount_cents,
-        currency_rate_x1000: first.currency_rate_x1000,
-        group_id: first.group_id,
-        category_id: first.category_id,
-        account_id: first.account_id,
-        remark,
-        img_json: first.img_json.clone(),
-        address: first.address.clone(),
-        bx_state: first.bx_state,
-        is_reimburse: first.is_reimburse,
-        not_include: first.not_include,
-        budget_exclude: first.budget_exclude,
-        paid: first.paid,
-        due_date_ms: first.due_date_ms,
-        installment: first.installment,
-        import_batch_id: shared_batch,
-        last_update_ms: first.last_update_ms,
-        ..Default::default()
-    })?;
-    DetailRepo::new(&tx).set_currency_snapshot(
-        new_id,
-        first_snapshot.0,
-        &first_snapshot.1,
-        &first_snapshot.2,
-        first_snapshot.3,
-    )?;
-    let d_repo = DetailRepo::new(&tx);
-    for d in &rows {
-        if !d_repo.mark_merged_into(d.id, new_id)? {
-            return Err(StorageError::Invalid(
-                "合并原单状态已变化，请刷新后重试".into(),
-            ));
+    with_writable_book_on(conn, first.book_id, |tx| {
+        let new_id = DetailRepo::new(tx).insert(&Detail {
+            book_id: first.book_id,
+            detail_type: first.detail_type,
+            from_src: first.from_src,
+            time_ms: latest,
+            amount_cents: total,
+            currency_id: first.currency_id,
+            currency_amount_cents,
+            currency_rate_x1000: first.currency_rate_x1000,
+            group_id: first.group_id,
+            category_id: first.category_id,
+            account_id: first.account_id,
+            remark,
+            img_json: first.img_json.clone(),
+            address: first.address.clone(),
+            bx_state: first.bx_state,
+            is_reimburse: first.is_reimburse,
+            not_include: first.not_include,
+            budget_exclude: first.budget_exclude,
+            paid: first.paid,
+            due_date_ms: first.due_date_ms,
+            installment: first.installment,
+            import_batch_id: shared_batch,
+            last_update_ms: first.last_update_ms,
+            ..Default::default()
+        })?;
+        DetailRepo::new(tx).set_currency_snapshot(
+            new_id,
+            first_snapshot.0,
+            &first_snapshot.1,
+            &first_snapshot.2,
+            first_snapshot.3,
+        )?;
+        let d_repo = DetailRepo::new(tx);
+        for d in &rows {
+            if !d_repo.mark_merged_into(d.id, new_id)? {
+                return Err(StorageError::Invalid(
+                    "合并原单状态已变化，请刷新后重试".into(),
+                ));
+            }
         }
-    }
-    if let Some(account_id) = first.account_id {
-        recalc_accounts_checked(&tx, &[account_id])?;
-    }
-    tx.commit()?;
-    Ok(new_id)
+        if let Some(account_id) = first.account_id {
+            recalc_accounts_checked(tx, &[account_id])?;
+        }
+        Ok(new_id)
+    })
 }
 
 /// 同账本复制明细（新 id、可选新发生时间；标签一并复制）。
@@ -2447,79 +2652,90 @@ pub(crate) fn copy_details_on(
     if ids.is_empty() {
         return Err(StorageError::Invalid("未选择明细".into()));
     }
-    let tx = conn.unchecked_transaction()?;
-    let mut out = Vec::with_capacity(ids.len());
-    let mut accounts = Vec::new();
-    for id in ids {
-        let d = DetailRepo::new(&tx).get(*id)?;
-        if d.deleted {
-            return Err(StorageError::Invalid("不能复制已删除账单".into()));
-        }
-        if d.from_src == source::REFUND || d.detail_type == detail_type::SYSTEM {
-            return Err(StorageError::Invalid("退款或系统账单不能复制".into()));
-        }
-        if d.combo_group_id.is_some()
-            || d.merged_into_id.is_some()
-            || d.refund_amount_cents.unwrap_or(0) > 0
-            || !DetailRepo::new(&tx).list_refunds(d.id)?.is_empty()
-        {
-            return Err(StorageError::Invalid(
-                "组合/合并/有退款的账单请用组合或拆分工具处理".into(),
-            ));
-        }
-        fx::ensure_book_writable(&tx, d.book_id)?;
-        let snapshot = DetailRepo::new(&tx).currency_snapshot(d.id)?;
-        let source_cp = if d.detail_type == detail_type::BORROW {
-            let mrepo = MemberRepo::new(&tx);
-            let cp = mrepo.get_detail_counterparty(d.id)?;
-            if let Some(c) = cp.as_ref() {
-                if c.deleted {
-                    return Err(member_err("counterparty_deleted", "借贷对方成员已删除"));
+    type PreparedCopy = (Detail, (i64, String, String, bool), Option<i64>);
+    with_checked_tx_value_on(
+        conn,
+        |conn| -> Result<(Vec<PreparedCopy>, Vec<i64>), StorageError> {
+            let mut out = Vec::with_capacity(ids.len());
+            let mut accounts = Vec::new();
+            for id in ids {
+                let d = DetailRepo::new(conn).get(*id)?;
+                if d.deleted {
+                    return Err(StorageError::Invalid("不能复制已删除账单".into()));
                 }
-            } else if mrepo.live_members_exist(d.book_id)? {
-                return Err(member_err("counterparty_required", "借贷账单缺少对方成员"));
+                if d.from_src == source::REFUND || d.detail_type == detail_type::SYSTEM {
+                    return Err(StorageError::Invalid("退款或系统账单不能复制".into()));
+                }
+                if d.combo_group_id.is_some()
+                    || d.merged_into_id.is_some()
+                    || d.refund_amount_cents.unwrap_or(0) > 0
+                    || !DetailRepo::new(conn).list_refunds(d.id)?.is_empty()
+                {
+                    return Err(StorageError::Invalid(
+                        "组合/合并/有退款的账单请用组合或拆分工具处理".into(),
+                    ));
+                }
+                fx::ensure_book_writable(conn, d.book_id)?;
+                let snapshot = DetailRepo::new(conn).currency_snapshot(d.id)?;
+                let source_cp = if d.detail_type == detail_type::BORROW {
+                    let mrepo = MemberRepo::new(conn);
+                    let cp = mrepo.get_detail_counterparty(d.id)?;
+                    if let Some(c) = cp.as_ref() {
+                        if c.deleted {
+                            return Err(member_err("counterparty_deleted", "借贷对方成员已删除"));
+                        }
+                    } else if mrepo.live_members_exist(d.book_id)? {
+                        return Err(member_err("counterparty_required", "借贷账单缺少对方成员"));
+                    }
+                    cp.map(|c| c.member_id)
+                } else {
+                    None
+                };
+                let mut copy = d.clone();
+                copy.id = 0;
+                copy.time_ms = if now_ms > 0 { now_ms } else { d.time_ms };
+                copy.last_update_ms = if now_ms > 0 { now_ms } else { d.last_update_ms };
+                copy.combo_group_id = None;
+                copy.combo_name = None;
+                copy.split_parent_id = None;
+                copy.merged_into_id = None;
+                copy.import_batch_id = None;
+                copy.import_row_key = None;
+                copy.link_id = None;
+                copy.checked = false;
+                copy.refund_account_id = None;
+                copy.refund_amount_cents = None;
+                copy.cycle_id = None;
+                copy.refund_parent_id = None;
+                for acc in [d.account_id, d.target_account_id].into_iter().flatten() {
+                    if !accounts.contains(&acc) {
+                        accounts.push(acc);
+                    }
+                }
+                out.push((copy, snapshot, source_cp));
             }
-            cp.map(|c| c.member_id)
-        } else {
-            None
-        };
-        let mut copy = d.clone();
-        copy.id = 0;
-        copy.time_ms = if now_ms > 0 { now_ms } else { d.time_ms };
-        copy.last_update_ms = if now_ms > 0 { now_ms } else { d.last_update_ms };
-        copy.combo_group_id = None;
-        copy.combo_name = None;
-        copy.split_parent_id = None;
-        copy.merged_into_id = None;
-        copy.import_batch_id = None;
-        copy.import_row_key = None;
-        copy.link_id = None;
-        copy.checked = false;
-        copy.refund_account_id = None;
-        copy.refund_amount_cents = None;
-        copy.cycle_id = None;
-        copy.refund_parent_id = None;
-        let new_id = DetailRepo::new(&tx).insert(&copy)?;
-        DetailRepo::new(&tx).set_currency_snapshot(
-            new_id,
-            snapshot.0,
-            &snapshot.1,
-            &snapshot.2,
-            snapshot.3,
-        )?;
-        if let Some(member_id) = source_cp {
-            MemberRepo::new(&tx).set_detail_counterparty(new_id, Some(member_id))?;
-        }
-        for acc in [d.account_id, d.target_account_id].into_iter().flatten() {
-            if !accounts.contains(&acc) {
-                accounts.push(acc);
+            Ok((out, accounts))
+        },
+        |(prepared, accounts), tx| {
+            let mut out = Vec::with_capacity(prepared.len());
+            for (copy, snapshot, source_cp) in prepared {
+                let new_id = DetailRepo::new(tx).insert(&copy)?;
+                DetailRepo::new(tx).set_currency_snapshot(
+                    new_id,
+                    snapshot.0,
+                    &snapshot.1,
+                    &snapshot.2,
+                    snapshot.3,
+                )?;
+                if let Some(member_id) = source_cp {
+                    MemberRepo::new(tx).set_detail_counterparty(new_id, Some(member_id))?;
+                }
+                out.push(new_id);
             }
-        }
-        out.push(new_id);
-    }
-    recalc_accounts_checked(&tx, &accounts)?;
-    tx.commit()?;
-    Ok(out)
+            recalc_accounts_checked(tx, &accounts)?;
+            Ok(out)
+        },
+    )
 }
 
 /// 构造带稳定 `TRANSFER_ERR:<code>:` 前缀的存储层错误。
@@ -2771,254 +2987,247 @@ pub(crate) fn transfer_details_to_book_on(
     if input.target_book_id <= 0 {
         return Err(transfer_err("target_required", "请选择目标账本"));
     }
-    let tx = conn.unchecked_transaction()?;
-
-    let expanded = expand_transfer_rows(&tx, &input.ids)?;
-    let source_book_id = expanded
-        .rows
-        .first()
-        .map(|r| r.detail.book_id)
-        .ok_or_else(|| transfer_err("no_selection", "未选择明细"))?;
-    if source_book_id == input.target_book_id {
-        return Err(transfer_err("same_book", "目标账本不能是当前账本"));
-    }
-    let target_book = fx::ensure_book_writable(&tx, input.target_book_id)
-        .map_err(|e| transfer_err("target_read_only", e.to_string()))?;
-    let target_currency = target_book.currency_id;
-    let source_currency: i64 = if move_source {
-        fx::ensure_book_writable(&tx, source_book_id)
-            .map_err(|e| transfer_err("source_read_only", e.to_string()))?
-            .currency_id
-    } else {
-        tx.query_row(
-            "SELECT currency_id FROM books WHERE id = ?1 AND deleted = 0",
-            [source_book_id],
-            |row| row.get(0),
-        )
-        .map_err(|_| transfer_err("source_missing", "源账本不存在"))?
-    };
-    if source_currency != target_currency {
-        return Err(transfer_err(
-            "currency_mismatch",
-            format!("两个账本位币不同: source={source_currency} target={target_currency}"),
-        ));
-    }
-    if source_currency != RMB_ID || target_currency != RMB_ID {
-        return Err(transfer_err("non_rmb", "仅支持人民币账本之间复制/迁移"));
-    }
-
-    // 结构校验：任一成员命中即整单拒绝（写入前全部完成）。
-    let d_repo = DetailRepo::new(&tx);
-    for row in &expanded.rows {
-        let d = &row.detail;
-        let in_combo = row.combo_group_id.is_some();
-        if d.from_src == source::REFUND {
-            return Err(transfer_err(
-                "unsupported_refund",
-                format!("退款记录不能跨账本搬移: {}", d.id),
-            ));
-        }
-        if d.detail_type == detail_type::SYSTEM {
-            return Err(transfer_err(
-                "unsupported_system",
-                format!("系统记录不能跨账本搬移: {}", d.id),
-            ));
-        }
-        if d.is_pre {
-            return Err(transfer_err(
-                "unsupported_pre",
-                format!("预记记录不能跨账本搬移: {}", d.id),
-            ));
-        }
-        if d.refund_amount_cents.unwrap_or(0) > 0 || !d_repo.list_refunds(d.id)?.is_empty() {
-            let code = if in_combo {
-                "unsupported_combo_refund"
-            } else {
-                "unsupported_refund"
-            };
-            return Err(transfer_err(
-                code,
-                format!("含退款记录不能跨账本搬移: {}", d.id),
-            ));
-        }
-        if d.detail_type == detail_type::BORROW {
-            let mrepo = MemberRepo::new(&tx);
-            let cp = mrepo.get_detail_counterparty(d.id)?;
-            match cp {
-                // 跨账本转移拒绝含对方成员借贷（含 live 与已删），防止丢失成员绑定。
-                Some(_) => {
-                    return Err(transfer_err(
-                        "unsupported_member",
-                        format!("带对方成员的借贷记录不能跨账本搬移: {}", d.id),
-                    ));
-                }
-                None if mrepo.live_members_exist(input.target_book_id)? => {
-                    return Err(transfer_err(
-                        "counterparty_required",
-                        format!("借贷账单缺少对方成员: {}", d.id),
-                    ));
-                }
-                None => {}
-            }
-        }
-        if d.split_parent_id.is_some()
-            || d.merged_into_id.is_some()
-            || !d_repo.list_merge_sources(d.id)?.is_empty()
-        {
-            return Err(transfer_err(
-                "unsupported_split_merge",
-                format!("拆分/合并记录不能跨账本搬移: {}", d.id),
-            ));
-        }
-    }
-
-    let mut maps = TransferTargetMaps::new(&tx, input.target_book_id)?;
     let mut copier = rstar_storage::photo_sync::PhotoCopier::new(photo_root, input.target_book_id)
         .map_err(map_photo_copy_error)?;
-
-    let result = (|| -> Result<Vec<i64>, StorageError> {
-        let d_repo = DetailRepo::new(&tx);
-        let mut out: Vec<i64> = Vec::with_capacity(expanded.rows.len());
-        let mut target_accounts: Vec<i64> = Vec::new();
-        let mut source_accounts: Vec<i64> = Vec::new();
-        let mut new_combo_ids: Vec<Vec<i64>> = vec![Vec::new(); expanded.groups.len()];
-        for row in &expanded.rows {
-            let d = &row.detail;
-            let is_combo = row.combo_group_id.is_some();
-            let is_combo_first = is_combo && row.combo_ordinal == 0;
-            let account_id = match d.account_id {
-                Some(id) => Some(maps.ensure_account(id)?),
-                None => None,
+    let result = with_checked_tx_value_on(
+        conn,
+        |conn| -> Result<ExpandedTransfer, StorageError> {
+            let expanded = expand_transfer_rows(conn, &input.ids)?;
+            let source_book_id = expanded
+                .rows
+                .first()
+                .map(|r| r.detail.book_id)
+                .ok_or_else(|| transfer_err("no_selection", "未选择明细"))?;
+            if source_book_id == input.target_book_id {
+                return Err(transfer_err("same_book", "目标账本不能是当前账本"));
+            }
+            let target_book = fx::ensure_book_writable(conn, input.target_book_id)
+                .map_err(|e| transfer_err("target_read_only", e.to_string()))?;
+            let target_currency = target_book.currency_id;
+            let source_currency: i64 = if move_source {
+                fx::ensure_book_writable(conn, source_book_id)
+                    .map_err(|e| transfer_err("source_read_only", e.to_string()))?
+                    .currency_id
+            } else {
+                conn.query_row(
+                    "SELECT currency_id FROM books WHERE id = ?1 AND deleted = 0",
+                    [source_book_id],
+                    |row| row.get(0),
+                )
+                .map_err(|_| transfer_err("source_missing", "源账本不存在"))?
             };
-            let target_account_id = match d.target_account_id {
-                Some(id) => Some(maps.ensure_account(id)?),
-                None => None,
-            };
-            let (group_id, category_id) = maps.ensure_category(d.group_id, d.category_id)?;
-            let link_id = maps.ensure_link(d.link_id)?;
-            let mapped_counterparty = if d.detail_type == detail_type::BORROW {
-                match MemberRepo::new(&tx).get_detail_counterparty(d.id)? {
-                    Some(cp) => {
-                        let target_member = maps
-                            .member_map
-                            .get(&cp.member_name)
-                            .copied()
-                            .and_then(|(id, deleted)| (!deleted).then_some(id));
-                        Some(target_member.ok_or_else(|| {
-                            transfer_err(
+            if source_currency != target_currency {
+                return Err(transfer_err(
+                    "currency_mismatch",
+                    format!("两个账本位币不同: source={source_currency} target={target_currency}"),
+                ));
+            }
+            if source_currency != RMB_ID || target_currency != RMB_ID {
+                return Err(transfer_err("non_rmb", "仅支持人民币账本之间复制/迁移"));
+            }
+            Ok(expanded)
+        },
+        |expanded, tx| -> Result<Vec<i64>, StorageError> {
+            let d_repo = DetailRepo::new(tx);
+            // 结构校验：任一成员命中即整单拒绝（写入前全部完成）。
+            for row in &expanded.rows {
+                let d = &row.detail;
+                let in_combo = row.combo_group_id.is_some();
+                if d.from_src == source::REFUND {
+                    return Err(transfer_err(
+                        "unsupported_refund",
+                        format!("退款记录不能跨账本搬移: {}", d.id),
+                    ));
+                }
+                if d.detail_type == detail_type::SYSTEM {
+                    return Err(transfer_err(
+                        "unsupported_system",
+                        format!("系统记录不能跨账本搬移: {}", d.id),
+                    ));
+                }
+                if d.is_pre {
+                    return Err(transfer_err(
+                        "unsupported_pre",
+                        format!("预记记录不能跨账本搬移: {}", d.id),
+                    ));
+                }
+                if d.refund_amount_cents.unwrap_or(0) > 0 || !d_repo.list_refunds(d.id)?.is_empty()
+                {
+                    let code = if in_combo {
+                        "unsupported_combo_refund"
+                    } else {
+                        "unsupported_refund"
+                    };
+                    return Err(transfer_err(
+                        code,
+                        format!("含退款记录不能跨账本搬移: {}", d.id),
+                    ));
+                }
+                if d.detail_type == detail_type::BORROW {
+                    let mrepo = MemberRepo::new(tx);
+                    let cp = mrepo.get_detail_counterparty(d.id)?;
+                    match cp {
+                        // 跨账本转移拒绝含对方成员借贷（含 live 与已删），防止丢失成员绑定。
+                        Some(_) => {
+                            return Err(transfer_err(
                                 "unsupported_member",
-                                format!("目标账本缺少同名成员: {}", cp.member_name),
-                            )
-                        })?)
+                                format!("带对方成员的借贷记录不能跨账本搬移: {}", d.id),
+                            ));
+                        }
+                        None if mrepo.live_members_exist(input.target_book_id)? => {
+                            return Err(transfer_err(
+                                "counterparty_required",
+                                format!("借贷账单缺少对方成员: {}", d.id),
+                            ));
+                        }
+                        None => {}
                     }
+                }
+                if d.split_parent_id.is_some()
+                    || d.merged_into_id.is_some()
+                    || !d_repo.list_merge_sources(d.id)?.is_empty()
+                {
+                    return Err(transfer_err(
+                        "unsupported_split_merge",
+                        format!("拆分/合并记录不能跨账本搬移: {}", d.id),
+                    ));
+                }
+            }
+
+            let mut maps = TransferTargetMaps::new(tx, input.target_book_id)?;
+            let d_repo = DetailRepo::new(tx);
+            let mut out: Vec<i64> = Vec::with_capacity(expanded.rows.len());
+            let mut target_accounts: Vec<i64> = Vec::new();
+            let mut source_accounts: Vec<i64> = Vec::new();
+            let mut new_combo_ids: Vec<Vec<i64>> = vec![Vec::new(); expanded.groups.len()];
+            for row in &expanded.rows {
+                let d = &row.detail;
+                let is_combo = row.combo_group_id.is_some();
+                let is_combo_first = is_combo && row.combo_ordinal == 0;
+                let account_id = match d.account_id {
+                    Some(id) => Some(maps.ensure_account(id)?),
                     None => None,
-                }
-            } else {
-                None
-            };
+                };
+                let target_account_id = match d.target_account_id {
+                    Some(id) => Some(maps.ensure_account(id)?),
+                    None => None,
+                };
+                let (group_id, category_id) = maps.ensure_category(d.group_id, d.category_id)?;
+                let link_id = maps.ensure_link(d.link_id)?;
+                let mapped_counterparty = if d.detail_type == detail_type::BORROW {
+                    match MemberRepo::new(tx).get_detail_counterparty(d.id)? {
+                        Some(cp) => {
+                            let target_member = maps
+                                .member_map
+                                .get(&cp.member_name)
+                                .copied()
+                                .and_then(|(id, deleted)| (!deleted).then_some(id));
+                            Some(target_member.ok_or_else(|| {
+                                transfer_err(
+                                    "unsupported_member",
+                                    format!("目标账本缺少同名成员: {}", cp.member_name),
+                                )
+                            })?)
+                        }
+                        None => None,
+                    }
+                } else {
+                    None
+                };
 
-            let mut copy = d.clone();
-            copy.id = 0;
-            copy.book_id = input.target_book_id;
-            copy.time_ms = if input.now_ms > 0 {
-                input.now_ms
-            } else {
-                d.time_ms
-            };
-            copy.last_update_ms = if input.now_ms > 0 {
-                input.now_ms
-            } else {
-                d.last_update_ms
-            };
-            copy.account_id = account_id;
-            copy.target_account_id = target_account_id;
-            copy.group_id = group_id;
-            copy.category_id = category_id;
-            copy.link_id = link_id;
-            copy.split_parent_id = None;
-            copy.merged_into_id = None;
-            copy.import_batch_id = None;
-            copy.import_row_key = None;
-            copy.checked = false;
-            copy.refund_account_id = None;
-            copy.refund_amount_cents = None;
-            copy.cycle_id = None;
-            copy.refund_parent_id = None;
-            if is_combo {
-                // combo_group_id 在整组插入后统一回填为新组首行 id。
-                copy.combo_group_id = None;
-                if !is_combo_first {
-                    copy.address = None;
-                    copy.img_json = None;
-                    copy.preferential_cents = 0;
-                    copy.fee_cents = 0;
-                    copy.fee_included = false;
+                let mut copy = d.clone();
+                copy.id = 0;
+                copy.book_id = input.target_book_id;
+                copy.time_ms = if input.now_ms > 0 {
+                    input.now_ms
+                } else {
+                    d.time_ms
+                };
+                copy.last_update_ms = if input.now_ms > 0 {
+                    input.now_ms
+                } else {
+                    d.last_update_ms
+                };
+                copy.account_id = account_id;
+                copy.target_account_id = target_account_id;
+                copy.group_id = group_id;
+                copy.category_id = category_id;
+                copy.link_id = link_id;
+                copy.split_parent_id = None;
+                copy.merged_into_id = None;
+                copy.import_batch_id = None;
+                copy.import_row_key = None;
+                copy.checked = false;
+                copy.refund_account_id = None;
+                copy.refund_amount_cents = None;
+                copy.cycle_id = None;
+                copy.refund_parent_id = None;
+                if is_combo {
+                    // combo_group_id 在整组插入后统一回填为新组首行 id。
+                    copy.combo_group_id = None;
+                    if !is_combo_first {
+                        copy.address = None;
+                        copy.img_json = None;
+                        copy.preferential_cents = 0;
+                        copy.fee_cents = 0;
+                        copy.fee_included = false;
+                    }
+                } else {
+                    copy.combo_group_id = None;
+                    copy.combo_name = None;
                 }
-            } else {
-                copy.combo_group_id = None;
-                copy.combo_name = None;
+                if !is_combo || is_combo_first {
+                    let rewritten = copier
+                        .rewrite_img_json(copy.img_json.as_deref())
+                        .map_err(map_photo_copy_error)?;
+                    copy.img_json = rewritten;
+                }
+                // 两个账本主币一致（上方已校验同币种）；外币明细的原币→主币快照随行保留。
+                let snapshot = d_repo.currency_snapshot(d.id)?;
+                let new_id = d_repo.insert(&copy)?;
+                d_repo.set_currency_snapshot(
+                    new_id,
+                    snapshot.0,
+                    &snapshot.1,
+                    &snapshot.2,
+                    snapshot.3,
+                )?;
+                if let Some(member_id) = mapped_counterparty {
+                    MemberRepo::new(tx).set_detail_counterparty(new_id, Some(member_id))?;
+                }
+                if let Some(gi) = row.combo_group_index {
+                    new_combo_ids[gi].push(new_id);
+                }
+                target_accounts.push(account_id.unwrap_or(0));
+                target_accounts.push(target_account_id.unwrap_or(0));
+                if move_source {
+                    d_repo.soft_delete(d.id)?;
+                    source_accounts.push(d.account_id.unwrap_or(0));
+                    source_accounts.push(d.target_account_id.unwrap_or(0));
+                }
+                out.push(new_id);
             }
-            if !is_combo || is_combo_first {
-                let rewritten = copier
-                    .rewrite_img_json(copy.img_json.as_deref())
-                    .map_err(map_photo_copy_error)?;
-                copy.img_json = rewritten;
+            for group_new_ids in &new_combo_ids {
+                if let Some(root_id) = group_new_ids.first().copied() {
+                    for new_id in group_new_ids {
+                        tx.execute(
+                            "UPDATE details SET combo_group_id = ?1 WHERE id = ?2",
+                            rusqlite::params![root_id, new_id],
+                        )?;
+                    }
+                }
             }
-            // 两个账本主币一致（上方已校验同币种）；外币明细的原币→主币快照随行保留。
-            let snapshot = d_repo.currency_snapshot(d.id)?;
-            let new_id = d_repo.insert(&copy)?;
-            d_repo.set_currency_snapshot(
-                new_id,
-                snapshot.0,
-                &snapshot.1,
-                &snapshot.2,
-                snapshot.3,
-            )?;
-            if let Some(member_id) = mapped_counterparty {
-                MemberRepo::new(&tx).set_detail_counterparty(new_id, Some(member_id))?;
-            }
-            if let Some(gi) = row.combo_group_index {
-                new_combo_ids[gi].push(new_id);
-            }
-            target_accounts.push(account_id.unwrap_or(0));
-            target_accounts.push(target_account_id.unwrap_or(0));
+            recalc_accounts_checked(tx, &target_accounts)?;
             if move_source {
-                d_repo.soft_delete(d.id)?;
-                source_accounts.push(d.account_id.unwrap_or(0));
-                source_accounts.push(d.target_account_id.unwrap_or(0));
-            }
-            out.push(new_id);
-        }
-        for group_new_ids in &new_combo_ids {
-            if let Some(root_id) = group_new_ids.first().copied() {
-                for new_id in group_new_ids {
-                    tx.execute(
-                        "UPDATE details SET combo_group_id = ?1 WHERE id = ?2",
-                        rusqlite::params![root_id, new_id],
-                    )?;
-                }
-            }
-        }
-        recalc_accounts_checked(&tx, &target_accounts)?;
-        if move_source {
-            recalc_accounts_checked(&tx, &source_accounts)?;
-        }
-        Ok(out)
-    })();
-
-    match result {
-        Ok(out) => {
-            if let Err(e) = tx.commit() {
-                copier.cleanup_created();
-                return Err(e.into());
+                recalc_accounts_checked(tx, &source_accounts)?;
             }
             Ok(out)
-        }
-        Err(e) => {
-            copier.cleanup_created();
-            Err(e)
-        }
+        },
+    );
+    if result.is_err() {
+        copier.cleanup_created();
     }
+    result
 }
 
 /// 批量改分类/账户/日期（单事务，余额冒泡）。
@@ -3046,88 +3255,99 @@ pub(crate) fn update_details_batch_on(
             return Err(StorageError::Invalid("批量日期数组含非法时间值".into()));
         }
     }
-    let tx = conn.unchecked_transaction()?;
-    let d_repo = DetailRepo::new(&tx);
-    // 目标分类/组只取一次；类型必须与每条明细一致，否则会静默把支出记到收入分类。
-    let target_category = if input.category_id > 0 {
-        let c = CategoryRepo::new(&tx).get_category(input.category_id)?;
-        Some((c.group_id, c.detail_type))
-    } else {
-        None
-    };
-    let target_group = if input.category_id == 0 && input.group_id > 0 {
-        Some(
-            CategoryRepo::new(&tx)
-                .get_group(input.group_id)?
-                .detail_type,
-        )
-    } else {
-        None
-    };
-    let mut accounts = Vec::<i64>::new();
-    for (idx, id) in input.ids.iter().enumerate() {
-        let mut d = d_repo.get(*id)?;
-        if d.deleted {
-            return Err(StorageError::Invalid("不能修改已删除账单".into()));
-        }
-        fx::ensure_book_writable(&tx, d.book_id)?;
-        ensure_detail_refs_in_book(
-            &tx,
-            d.book_id,
-            input.account_id,
-            0,
-            input.group_id,
-            input.category_id,
-        )?;
-        if input.account_id > 0 {
-            if matches!(d.detail_type, detail_type::TRANSFER | detail_type::BORROW) {
-                return Err(StorageError::Invalid("转账/借贷请逐笔修改账户".into()));
-            }
-            if let Some(old) = d.account_id {
-                if !accounts.contains(&old) {
-                    accounts.push(old);
+    with_checked_tx_value_on(
+        conn,
+        |conn| -> Result<(Vec<Detail>, Vec<i64>), StorageError> {
+            let d_repo = DetailRepo::new(conn);
+            // 目标分类/组只取一次；类型必须与每条明细一致，否则会静默把支出记到收入分类。
+            let target_category = if input.category_id > 0 {
+                let c = CategoryRepo::new(conn).get_category(input.category_id)?;
+                Some((c.group_id, c.detail_type))
+            } else {
+                None
+            };
+            let target_group = if input.category_id == 0 && input.group_id > 0 {
+                Some(
+                    CategoryRepo::new(conn)
+                        .get_group(input.group_id)?
+                        .detail_type,
+                )
+            } else {
+                None
+            };
+            let mut accounts = Vec::<i64>::new();
+            let mut updates: Vec<Detail> = Vec::with_capacity(input.ids.len());
+            for (idx, id) in input.ids.iter().enumerate() {
+                let mut d = d_repo.get(*id)?;
+                if d.deleted {
+                    return Err(StorageError::Invalid("不能修改已删除账单".into()));
                 }
+                fx::ensure_book_writable(conn, d.book_id)?;
+                ensure_detail_refs_in_book(
+                    conn,
+                    d.book_id,
+                    input.account_id,
+                    0,
+                    input.group_id,
+                    input.category_id,
+                )?;
+                if input.account_id > 0 {
+                    if matches!(d.detail_type, detail_type::TRANSFER | detail_type::BORROW) {
+                        return Err(StorageError::Invalid("转账/借贷请逐笔修改账户".into()));
+                    }
+                    if let Some(old) = d.account_id {
+                        if !accounts.contains(&old) {
+                            accounts.push(old);
+                        }
+                    }
+                    if !accounts.contains(&input.account_id) {
+                        accounts.push(input.account_id);
+                    }
+                    d.account_id = Some(input.account_id);
+                }
+                if (input.category_id > 0 || input.group_id > 0)
+                    && !matches!(d.detail_type, detail_type::EXPENSE | detail_type::INCOME)
+                {
+                    return Err(StorageError::Invalid("转账/借贷请逐笔修改分类".into()));
+                }
+                if let Some((group_id, kind)) = target_category {
+                    if kind != d.detail_type {
+                        return Err(StorageError::Invalid(
+                            "分类类型与选中明细不一致，请分开批量修改".into(),
+                        ));
+                    }
+                    d.group_id = Some(group_id);
+                    d.category_id = Some(input.category_id);
+                } else if let Some(kind) = target_group {
+                    if kind != d.detail_type {
+                        return Err(StorageError::Invalid(
+                            "分类组类型与选中明细不一致，请分开批量修改".into(),
+                        ));
+                    }
+                    d.group_id = Some(input.group_id);
+                    d.category_id = None;
+                }
+                if let Some(ref times) = input.times_ms {
+                    let t = times[idx];
+                    d.time_ms = t;
+                    d.last_update_ms = d.last_update_ms.max(t);
+                } else if input.time_ms > 0 {
+                    d.time_ms = input.time_ms;
+                    d.last_update_ms = d.last_update_ms.max(input.time_ms);
+                }
+                updates.push(d);
             }
-            if !accounts.contains(&input.account_id) {
-                accounts.push(input.account_id);
+            Ok((updates, accounts))
+        },
+        |(updates, accounts), tx| {
+            let d_repo = DetailRepo::new(tx);
+            for d in &updates {
+                d_repo.update(d)?;
             }
-            d.account_id = Some(input.account_id);
-        }
-        if (input.category_id > 0 || input.group_id > 0)
-            && !matches!(d.detail_type, detail_type::EXPENSE | detail_type::INCOME)
-        {
-            return Err(StorageError::Invalid("转账/借贷请逐笔修改分类".into()));
-        }
-        if let Some((group_id, kind)) = target_category {
-            if kind != d.detail_type {
-                return Err(StorageError::Invalid(
-                    "分类类型与选中明细不一致，请分开批量修改".into(),
-                ));
-            }
-            d.group_id = Some(group_id);
-            d.category_id = Some(input.category_id);
-        } else if let Some(kind) = target_group {
-            if kind != d.detail_type {
-                return Err(StorageError::Invalid(
-                    "分类组类型与选中明细不一致，请分开批量修改".into(),
-                ));
-            }
-            d.group_id = Some(input.group_id);
-            d.category_id = None;
-        }
-        if let Some(ref times) = input.times_ms {
-            let t = times[idx];
-            d.time_ms = t;
-            d.last_update_ms = d.last_update_ms.max(t);
-        } else if input.time_ms > 0 {
-            d.time_ms = input.time_ms;
-            d.last_update_ms = d.last_update_ms.max(input.time_ms);
-        }
-        d_repo.update(&d)?;
-    }
-    recalc_accounts_checked(&tx, &accounts)?;
-    tx.commit()?;
-    Ok(())
+            recalc_accounts_checked(tx, &accounts)?;
+            Ok(())
+        },
+    )
 }
 
 // ---------- F2-02：应收应付（预记） ----------
@@ -3177,10 +3397,7 @@ pub(crate) fn confirm_pre_detail_on(
     amount_cents: i64,
     now_ms: i64,
 ) -> Result<i64, StorageError> {
-    let tx = conn.unchecked_transaction()?;
-    let confirmed_id = confirm_pre_detail_inner(&tx, id, amount_cents, now_ms)?;
-    tx.commit()?;
-    Ok(confirmed_id)
+    confirm_pre_detail_inner(conn, id, amount_cents, now_ms)
 }
 
 /// 批量确认多笔应收/应付（每笔全额），单事务；任一笔失败全部回滚。
@@ -3228,17 +3445,20 @@ pub(crate) fn confirm_pre_details_on(
             kind = Some(d.detail_type);
         }
     }
-    let tx = conn.unchecked_transaction()?;
-    let mut confirmed = Vec::with_capacity(unique.len());
-    for id in unique {
-        let amount = DetailRepo::new(&tx).get(id)?.amount_cents;
-        confirmed.push(confirm_pre_detail_inner(&tx, id, amount, now_ms)?);
-    }
-    tx.commit()?;
-    Ok(confirmed)
+    let Some(book_id) = book_id else {
+        return Ok(Vec::new());
+    };
+    with_writable_book_on(conn, book_id, |tx| {
+        let mut confirmed = Vec::with_capacity(unique.len());
+        for id in unique {
+            let amount = DetailRepo::new(tx).get(id)?.amount_cents;
+            confirmed.push(confirm_pre_detail_inner(tx, id, amount, now_ms)?);
+        }
+        Ok(confirmed)
+    })
 }
 
-/// 确认实现（不自建事务；调用方负责提交）。
+/// 确认实现：写门与单事务由统一中间件负责；在调用方事务内时复用外层事务。
 pub(crate) fn confirm_pre_detail_inner(
     conn: &Connection,
     id: i64,
@@ -3262,48 +3482,50 @@ pub(crate) fn confirm_pre_detail_inner(
     if amount_cents > d.amount_cents {
         return Err(StorageError::Invalid("确认金额不能大于待确认金额".into()));
     }
-    fx::ensure_book_writable(conn, d.book_id)?;
-    let snapshot = repo.currency_snapshot(id)?;
-    let affected = [d.account_id.unwrap_or(0), d.target_account_id.unwrap_or(0)];
-    let confirmed_id = if amount_cents == d.amount_cents {
-        let mut full = d.clone();
-        full.is_pre = false;
-        full.paid = Some(true);
-        full.last_update_ms = now_ms;
-        repo.update(&full)?;
-        id
-    } else {
-        // 原行保留剩余待确认金额；确认部分另插入一条普通明细。
-        let mut rest = d.clone();
-        rest.amount_cents = d.amount_cents - amount_cents;
-        if let Some(orig) = d.currency_amount_cents {
-            let part =
-                (i128::from(orig) * i128::from(amount_cents) / i128::from(d.amount_cents)) as i64;
-            rest.currency_amount_cents = Some(orig - part);
-        }
-        rest.is_pre = true;
-        rest.paid = Some(false);
-        rest.last_update_ms = now_ms;
-        repo.update(&rest)?;
-        let mut confirmed = d.clone();
-        confirmed.amount_cents = amount_cents;
-        if let Some(orig) = d.currency_amount_cents {
-            let part =
-                (i128::from(orig) * i128::from(amount_cents) / i128::from(d.amount_cents)) as i64;
-            confirmed.currency_amount_cents = Some(part);
-        }
-        confirmed.is_pre = false;
-        confirmed.paid = Some(true);
-        confirmed.import_row_key = None;
-        confirmed.refund_amount_cents = None;
-        confirmed.refund_account_id = None;
-        confirmed.last_update_ms = now_ms;
-        let new_id = repo.insert(&confirmed)?;
-        repo.set_currency_snapshot(new_id, snapshot.0, &snapshot.1, &snapshot.2, snapshot.3)?;
-        new_id
-    };
-    recalc_accounts_checked(conn, &affected)?;
-    Ok(confirmed_id)
+    with_writable_book_on(conn, d.book_id, |tx| {
+        let repo = DetailRepo::new(tx);
+        let snapshot = repo.currency_snapshot(id)?;
+        let affected = [d.account_id.unwrap_or(0), d.target_account_id.unwrap_or(0)];
+        let confirmed_id = if amount_cents == d.amount_cents {
+            let mut full = d.clone();
+            full.is_pre = false;
+            full.paid = Some(true);
+            full.last_update_ms = now_ms;
+            repo.update(&full)?;
+            id
+        } else {
+            // 原行保留剩余待确认金额；确认部分另插入一条普通明细。
+            let mut rest = d.clone();
+            rest.amount_cents = d.amount_cents - amount_cents;
+            if let Some(orig) = d.currency_amount_cents {
+                let part = (i128::from(orig) * i128::from(amount_cents)
+                    / i128::from(d.amount_cents)) as i64;
+                rest.currency_amount_cents = Some(orig - part);
+            }
+            rest.is_pre = true;
+            rest.paid = Some(false);
+            rest.last_update_ms = now_ms;
+            repo.update(&rest)?;
+            let mut confirmed = d.clone();
+            confirmed.amount_cents = amount_cents;
+            if let Some(orig) = d.currency_amount_cents {
+                let part = (i128::from(orig) * i128::from(amount_cents)
+                    / i128::from(d.amount_cents)) as i64;
+                confirmed.currency_amount_cents = Some(part);
+            }
+            confirmed.is_pre = false;
+            confirmed.paid = Some(true);
+            confirmed.import_row_key = None;
+            confirmed.refund_amount_cents = None;
+            confirmed.refund_account_id = None;
+            confirmed.last_update_ms = now_ms;
+            let new_id = repo.insert(&confirmed)?;
+            repo.set_currency_snapshot(new_id, snapshot.0, &snapshot.1, &snapshot.2, snapshot.3)?;
+            new_id
+        };
+        recalc_accounts_checked(tx, &affected)?;
+        Ok(confirmed_id)
+    })
 }
 
 /// 记一笔收入（WP-12）：语义同 [`create_expense`]，`detail_type=INCOME`。
@@ -3456,12 +3678,11 @@ pub(crate) fn detail_dtos(
     conn: &Connection,
     details: &[Detail],
 ) -> Result<Vec<DetailDto>, StorageError> {
-    let c_repo = CategoryRepo::new(conn);
-    let a_repo = AccountRepo::new(conn);
+    let lookup = DetailLookup::preload(conn, details);
     let codes = currency_codes(conn);
     Ok(details
         .iter()
-        .map(|d| detail_dto_of(d, &c_repo, &a_repo, &codes, conn))
+        .map(|d| detail_dto_of_with_lookup(d, &lookup, &codes))
         .collect())
 }
 
@@ -3473,16 +3694,16 @@ pub(crate) fn set_bx_state(id: i64, state: i64) -> Result<(), BridgeError> {
 
 /// 连接级 [`set_bx_state`]。
 pub(crate) fn set_bx_state_on(conn: &Connection, id: i64, state: i64) -> Result<(), StorageError> {
-    let repo = DetailRepo::new(conn);
-    let mut d = repo.get(id)?;
-    fx::ensure_book_writable(conn, d.book_id)?;
-    let clamped = state.clamp(0, 2) as i32;
-    // 仅支出允许置非 0 报销状态；0 放行以便清空历史收入行的遗留标记。
-    if clamped != 0 && d.detail_type != detail_type::EXPENSE {
-        return Err(StorageError::Invalid("仅支出账单支持设置报销状态".into()));
-    }
-    d.bx_state = clamped;
-    repo.update(&d)
+    let mut d = DetailRepo::new(conn).get(id)?;
+    with_writable_book_on(conn, d.book_id, |tx| {
+        let clamped = state.clamp(0, 2) as i32;
+        // 仅支出允许置非 0 报销状态；0 放行以便清空历史收入行的遗留标记。
+        if clamped != 0 && d.detail_type != detail_type::EXPENSE {
+            return Err(StorageError::Invalid("仅支出账单支持设置报销状态".into()));
+        }
+        d.bx_state = clamped;
+        DetailRepo::new(tx).update(&d)
+    })
 }
 
 /// 报销状态循环切换：无(0) → 待报销(1) → 已报销(2) → 无(0)。

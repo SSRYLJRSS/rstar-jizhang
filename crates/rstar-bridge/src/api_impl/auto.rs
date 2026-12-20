@@ -236,13 +236,7 @@ pub(crate) fn list_auto_details_on(
     limit: i64,
 ) -> Result<Vec<DetailDto>, StorageError> {
     let details = DetailRepo::new(conn).list_by_source(book_id, i64::from(source::AUTO), limit)?;
-    let c_repo = CategoryRepo::new(conn);
-    let a_repo = AccountRepo::new(conn);
-    let codes = currency_codes(conn);
-    Ok(details
-        .into_iter()
-        .map(|d| detail_dto_of(&d, &c_repo, &a_repo, &codes, conn))
-        .collect())
+    detail_dtos(conn, &details)
 }
 
 /// 列出待确认草稿（新→旧）。

@@ -1,7 +1,7 @@
 //! `api_impl::credit_fee` — 由 `api.rs` 薄转发调用；公开 DTO/签名见 [`crate::api`]。
 
+use super::core::with_writable_book_resolved;
 use crate::api::*;
-use crate::fx;
 use rstar_storage::repo::AccountRepo;
 use rstar_storage::repo::CreditFee;
 use rstar_storage::repo::CreditFeeRepo;
@@ -34,41 +34,43 @@ pub(crate) fn save_credit_fee(
     value_cents: i64,
     start_ms: i64,
 ) -> Result<i64, BridgeError> {
-    with_conn(|conn| {
-        let account = AccountRepo::new(conn).get(account_id)?;
-        fx::ensure_book_writable(conn, account.book_id)?;
-        if account.kind != 2 {
-            return Err(StorageError::Invalid("只有信用卡账户可以设置年费".into()));
-        }
-        if !(0..=3).contains(&fee_type) {
-            return Err(StorageError::Invalid("非法年费类型".into()));
-        }
-        if value_count < 0 || value_cents < 0 {
-            return Err(StorageError::Invalid("年费次数/金额不能为负".into()));
-        }
-        match fee_type {
-            0 if value_cents <= 0 => {
-                return Err(StorageError::Invalid("固定年费金额必须大于 0".into()))
+    with_writable_book_resolved(
+        |conn| Ok(AccountRepo::new(conn).get(account_id)?.book_id),
+        |tx| {
+            let account = AccountRepo::new(tx).get(account_id)?;
+            if account.kind != 2 {
+                return Err(StorageError::Invalid("只有信用卡账户可以设置年费".into()));
             }
-            1 | 3 if value_count <= 0 => {
-                return Err(StorageError::Invalid("免年费次数/月数必须大于 0".into()))
+            if !(0..=3).contains(&fee_type) {
+                return Err(StorageError::Invalid("非法年费类型".into()));
             }
-            2 if value_cents <= 0 => {
-                return Err(StorageError::Invalid("累计金额必须大于 0".into()))
+            if value_count < 0 || value_cents < 0 {
+                return Err(StorageError::Invalid("年费次数/金额不能为负".into()));
             }
-            _ => {}
-        }
-        CreditFeeRepo::new(conn).save(&CreditFee {
-            account_id,
-            fee_type: i32::try_from(fee_type)
-                .map_err(|_| StorageError::Invalid("非法年费类型".into()))?,
-            value_count: i32::try_from(value_count)
-                .map_err(|_| StorageError::Invalid("非法免年费次数".into()))?,
-            value_cents,
-            start_ms: (start_ms > 0).then_some(start_ms),
-            ..Default::default()
-        })
-    })
+            match fee_type {
+                0 if value_cents <= 0 => {
+                    return Err(StorageError::Invalid("固定年费金额必须大于 0".into()))
+                }
+                1 | 3 if value_count <= 0 => {
+                    return Err(StorageError::Invalid("免年费次数/月数必须大于 0".into()))
+                }
+                2 if value_cents <= 0 => {
+                    return Err(StorageError::Invalid("累计金额必须大于 0".into()))
+                }
+                _ => {}
+            }
+            CreditFeeRepo::new(tx).save(&CreditFee {
+                account_id,
+                fee_type: i32::try_from(fee_type)
+                    .map_err(|_| StorageError::Invalid("非法年费类型".into()))?,
+                value_count: i32::try_from(value_count)
+                    .map_err(|_| StorageError::Invalid("非法免年费次数".into()))?,
+                value_cents,
+                start_ms: (start_ms > 0).then_some(start_ms),
+                ..Default::default()
+            })
+        },
+    )
 }
 
 /// 计算某账户在窗口内的年费达标进度。
@@ -141,13 +143,14 @@ pub(crate) fn credit_fee_progress_on(
 
 /// 删除账户年费规则（软删当前未删规则）。
 pub(crate) fn delete_credit_fee(account_id: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| {
-        let book_id = AccountRepo::new(conn).get(account_id)?.book_id;
-        fx::ensure_book_writable(conn, book_id)?;
-        let repo = CreditFeeRepo::new(conn);
-        if let Some(f) = repo.find_by_account(account_id)? {
-            repo.soft_delete(f.id)?;
-        }
-        Ok(())
-    })
+    with_writable_book_resolved(
+        |conn| Ok(AccountRepo::new(conn).get(account_id)?.book_id),
+        |tx| {
+            let repo = CreditFeeRepo::new(tx);
+            if let Some(f) = repo.find_by_account(account_id)? {
+                repo.soft_delete(f.id)?;
+            }
+            Ok(())
+        },
+    )
 }

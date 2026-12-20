@@ -1,5 +1,6 @@
 //! `api_impl::account` — 由 `api.rs` 薄转发调用；公开 DTO/签名见 [`crate::api`]。
 
+use super::core::{with_writable_book_on, with_writable_book_value_on};
 use crate::api::*;
 use crate::fx;
 use rstar_storage::repo::Account;
@@ -140,24 +141,25 @@ pub(crate) fn insert_account_on(
     let kind = u8::try_from(kind)
         .map(i32::from)
         .map_err(|_| StorageError::Invalid(format!("非法账户类型: {kind}")))?;
-    fx::ensure_book_writable(conn, book_id)?;
-    let repo = AccountRepo::new(conn);
-    let rows = repo.list_by_book(book_id)?;
-    let sort = rows.last().map_or(0, |a| a.sort + 1);
-    // 币种随当前账本（旧 UI 同法：账户余额一律以账本主币种计）
-    let currency_id = BookRepo::new(conn).get(book_id)?.currency_id;
-    repo.insert(&Account {
-        book_id,
-        kind,
-        name,
-        currency_id,
-        balance_cents: initial_balance_cents,
-        // RP-01：初始余额同时成为期初基线，后续明细重算不会被吞掉。
-        opening_balance_cents: initial_balance_cents,
-        limit_cents: limit_for_kind(kind, limit_cents),
-        include_in_net,
-        sort,
-        ..Default::default()
+    with_writable_book_on(conn, book_id, |conn| {
+        let repo = AccountRepo::new(conn);
+        let rows = repo.list_by_book(book_id)?;
+        let sort = rows.last().map_or(0, |a| a.sort + 1);
+        // 币种随当前账本（旧 UI 同法：账户余额一律以账本主币种计）
+        let currency_id = BookRepo::new(conn).get(book_id)?.currency_id;
+        repo.insert(&Account {
+            book_id,
+            kind,
+            name,
+            currency_id,
+            balance_cents: initial_balance_cents,
+            // RP-01：初始余额同时成为期初基线，后续明细重算不会被吞掉。
+            opening_balance_cents: initial_balance_cents,
+            limit_cents: limit_for_kind(kind, limit_cents),
+            include_in_net,
+            sort,
+            ..Default::default()
+        })
     })
 }
 
@@ -187,15 +189,15 @@ pub(crate) fn update_account_on(
     let kind = u8::try_from(kind)
         .map(i32::from)
         .map_err(|_| StorageError::Invalid(format!("非法账户类型: {kind}")))?;
-    let repo = AccountRepo::new(conn);
     // 先读旧值全量 update：未在表单面的列（卡号/账单日/最近使用等）原样保留
-    let mut a = repo.get(id)?;
-    fx::ensure_book_writable(conn, a.book_id)?;
-    a.name = name;
-    a.kind = kind;
-    a.limit_cents = limit_for_kind(kind, limit_cents);
-    a.include_in_net = include_in_net;
-    repo.update(&a)
+    let mut a = AccountRepo::new(conn).get(id)?;
+    with_writable_book_on(conn, a.book_id, |tx| {
+        a.name = name;
+        a.kind = kind;
+        a.limit_cents = limit_for_kind(kind, limit_cents);
+        a.include_in_net = include_in_net;
+        AccountRepo::new(tx).update(&a)
+    })
 }
 
 /// 账户完整保存（F2-01）：新增/编辑共用；编辑不改余额（余额由明细驱动）。
@@ -285,12 +287,82 @@ pub(crate) fn save_account_full_on(
         Some(v) if v > 0 => Some(v),
         Some(_) => return Err(StorageError::Invalid("到期时间非法".into())),
     };
-    let repo = AccountRepo::new(conn);
     if input.id > 0 {
-        let mut a = repo.get(input.id)?;
-        let book = fx::ensure_book_writable(conn, a.book_id)?;
-        if input.currency_id > 0 {
-            if input.currency_id != book.currency_id {
+        let book_id = AccountRepo::new(conn).get(input.id)?.book_id;
+        with_writable_book_value_on(conn, book_id, |book, tx| {
+            let repo = AccountRepo::new(tx);
+            let mut a = repo.get(input.id)?;
+            if input.currency_id > 0 {
+                if input.currency_id != book.currency_id {
+                    return Err(fx::fx_err(
+                        "currency_invalid",
+                        format!(
+                            "account currency {} must equal book currency {}",
+                            input.currency_id, book.currency_id
+                        ),
+                    ));
+                }
+                if input.currency_id != a.currency_id {
+                    let used: i64 = conn.query_row(
+                        "SELECT COUNT(*) FROM details
+                     WHERE (account_id = ?1 OR target_account_id = ?1) AND deleted = 0",
+                        [input.id],
+                        |row| row.get(0),
+                    )?;
+                    if used > 0 {
+                        return Err(StorageError::Invalid(
+                            "账户已有历史明细，不能更换币种".into(),
+                        ));
+                    }
+                    a.currency_id = input.currency_id;
+                }
+            }
+            a.name = name;
+            a.kind = kind;
+            a.limit_cents = limit_for_kind(kind, input.limit_cents);
+            a.max_limit_cents = (input.max_limit_cents > 0).then_some(input.max_limit_cents);
+            if input.clear_card_num {
+                a.card_num = None;
+            } else if let Some(v) = card_num {
+                a.card_num = Some(v);
+            }
+            if input.clear_icon {
+                a.icon = None;
+            } else if let Some(v) = icon {
+                a.icon = Some(v);
+            }
+            if input.clear_expire_date_ms {
+                a.expire_date = None;
+            } else if let Some(v) = expire_date_ms {
+                a.expire_date = Some(v);
+            }
+            if input.clear_shared_limit_group {
+                a.shared_limit_group = None;
+            } else if let Some(v) = shared_limit_group {
+                a.shared_limit_group = Some(v);
+            }
+            a.billing_day_mode = input.billing_day_mode as i32;
+            if input.sort > 0 {
+                a.sort = input.sort;
+            }
+            a.include_in_net = input.include_in_net;
+            a.billing_date = billing;
+            a.repay_date = repay;
+            a.repay_day_type = Some(input.repay_day_type as i32);
+            a.hide_type = input.hide_type as i32;
+            repo.update(&a)?;
+            Ok(a.id)
+        })
+    } else {
+        with_writable_book_value_on(conn, input.book_id, |book, tx| {
+            let repo = AccountRepo::new(tx);
+            let rows = repo.list_by_book(input.book_id)?;
+            let sort = if input.sort > 0 {
+                input.sort
+            } else {
+                rows.iter().map(|a| a.sort).max().unwrap_or(0) + 1
+            };
+            if input.currency_id > 0 && input.currency_id != book.currency_id {
                 return Err(fx::fx_err(
                     "currency_invalid",
                     format!(
@@ -299,95 +371,29 @@ pub(crate) fn save_account_full_on(
                     ),
                 ));
             }
-            if input.currency_id != a.currency_id {
-                let used: i64 = conn.query_row(
-                    "SELECT COUNT(*) FROM details
-                     WHERE (account_id = ?1 OR target_account_id = ?1) AND deleted = 0",
-                    [input.id],
-                    |row| row.get(0),
-                )?;
-                if used > 0 {
-                    return Err(StorageError::Invalid(
-                        "账户已有历史明细，不能更换币种".into(),
-                    ));
-                }
-                a.currency_id = input.currency_id;
-            }
-        }
-        a.name = name;
-        a.kind = kind;
-        a.limit_cents = limit_for_kind(kind, input.limit_cents);
-        a.max_limit_cents = (input.max_limit_cents > 0).then_some(input.max_limit_cents);
-        if input.clear_card_num {
-            a.card_num = None;
-        } else if let Some(v) = card_num {
-            a.card_num = Some(v);
-        }
-        if input.clear_icon {
-            a.icon = None;
-        } else if let Some(v) = icon {
-            a.icon = Some(v);
-        }
-        if input.clear_expire_date_ms {
-            a.expire_date = None;
-        } else if let Some(v) = expire_date_ms {
-            a.expire_date = Some(v);
-        }
-        if input.clear_shared_limit_group {
-            a.shared_limit_group = None;
-        } else if let Some(v) = shared_limit_group {
-            a.shared_limit_group = Some(v);
-        }
-        a.billing_day_mode = input.billing_day_mode as i32;
-        if input.sort > 0 {
-            a.sort = input.sort;
-        }
-        a.include_in_net = input.include_in_net;
-        a.billing_date = billing;
-        a.repay_date = repay;
-        a.repay_day_type = Some(input.repay_day_type as i32);
-        a.hide_type = input.hide_type as i32;
-        repo.update(&a)?;
-        Ok(a.id)
-    } else {
-        let book = fx::ensure_book_writable(conn, input.book_id)?;
-        let rows = repo.list_by_book(input.book_id)?;
-        let sort = if input.sort > 0 {
-            input.sort
-        } else {
-            rows.iter().map(|a| a.sort).max().unwrap_or(0) + 1
-        };
-        if input.currency_id > 0 && input.currency_id != book.currency_id {
-            return Err(fx::fx_err(
-                "currency_invalid",
-                format!(
-                    "account currency {} must equal book currency {}",
-                    input.currency_id, book.currency_id
-                ),
-            ));
-        }
-        let currency_id = book.currency_id;
-        repo.insert(&Account {
-            book_id: input.book_id,
-            kind,
-            name,
-            currency_id,
-            balance_cents: input.initial_balance_cents,
-            opening_balance_cents: input.initial_balance_cents,
-            limit_cents: limit_for_kind(kind, input.limit_cents),
-            max_limit_cents: (input.max_limit_cents > 0).then_some(input.max_limit_cents),
-            card_num,
-            icon,
-            expire_date: expire_date_ms,
-            shared_limit_group,
-            billing_day_mode: input.billing_day_mode as i32,
-            billing_date: billing,
-            repay_date: repay,
-            repay_day_type: Some(input.repay_day_type as i32),
-            include_in_net: input.include_in_net,
-            hide_type: input.hide_type as i32,
-            sort,
-            ..Default::default()
+            let currency_id = book.currency_id;
+            repo.insert(&Account {
+                book_id: input.book_id,
+                kind,
+                name,
+                currency_id,
+                balance_cents: input.initial_balance_cents,
+                opening_balance_cents: input.initial_balance_cents,
+                limit_cents: limit_for_kind(kind, input.limit_cents),
+                max_limit_cents: (input.max_limit_cents > 0).then_some(input.max_limit_cents),
+                card_num,
+                icon,
+                expire_date: expire_date_ms,
+                shared_limit_group,
+                billing_day_mode: input.billing_day_mode as i32,
+                billing_date: billing,
+                repay_date: repay,
+                repay_day_type: Some(input.repay_day_type as i32),
+                include_in_net: input.include_in_net,
+                hide_type: input.hide_type as i32,
+                sort,
+                ..Default::default()
+            })
         })
     }
 }
@@ -407,7 +413,9 @@ pub(crate) fn reorder_accounts_on(
 ) -> Result<(), StorageError> {
     if let Some(&first_id) = account_ids.first() {
         let book_id = AccountRepo::new(conn).get(first_id)?.book_id;
-        fx::ensure_book_writable(conn, book_id)?;
+        return with_writable_book_on(conn, book_id, |tx| {
+            AccountRepo::new(tx).reorder(&account_ids)
+        });
     }
     AccountRepo::new(conn).reorder(&account_ids)
 }
@@ -420,6 +428,5 @@ pub(crate) fn soft_delete_account(id: i64) -> Result<(), BridgeError> {
 /// 连接级 [`soft_delete_account`]。
 pub(crate) fn soft_delete_account_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
     let book_id = AccountRepo::new(conn).get(id)?.book_id;
-    fx::ensure_book_writable(conn, book_id)?;
-    AccountRepo::new(conn).soft_delete(id)
+    with_writable_book_on(conn, book_id, |conn| AccountRepo::new(conn).soft_delete(id))
 }

@@ -1,7 +1,7 @@
 //! `api_impl::category` — 由 `api.rs` 薄转发调用；公开 DTO/签名见 [`crate::api`]。
 
+use super::core::with_writable_book_on;
 use crate::api::*;
-use crate::fx;
 use rstar_storage::repo::Category;
 use rstar_storage::repo::CategoryGroup;
 use rstar_storage::repo::CategoryRepo;
@@ -96,10 +96,10 @@ pub(crate) fn set_category_style_on(
     if icon.len() > 64 || color.len() > 64 {
         return Err(StorageError::Invalid("图标/颜色标识过长".into()));
     }
-    let repo = CategoryRepo::new(conn);
-    let book_id = repo.get_category(category_id)?.book_id;
-    fx::ensure_book_writable(conn, book_id)?;
-    repo.set_style(category_id, icon.trim(), color.trim())
+    let book_id = CategoryRepo::new(conn).get_category(category_id)?.book_id;
+    with_writable_book_on(conn, book_id, |tx| {
+        CategoryRepo::new(tx).set_style(category_id, icon.trim(), color.trim())
+    })
 }
 
 /// 分类页数据：某账单类型下的一级组 + 各组二级分类（分类页 ExpansionTile 一次取全）。
@@ -166,18 +166,19 @@ pub(crate) fn insert_group_on(
     }
     let dt = i32::try_from(detail_type)
         .map_err(|_| StorageError::Invalid(format!("非法账单类型: {detail_type}")))?;
-    fx::ensure_book_writable(conn, book_id)?;
-    let repo = CategoryRepo::new(conn);
-    if repo.group_name_exists(book_id, dt, &name, None)? {
-        return Err(StorageError::Invalid(CATEGORY_NAME_DUPLICATE.into()));
-    }
-    let sort = repo.next_group_sort(book_id, dt)?;
-    repo.insert_group(&CategoryGroup {
-        book_id,
-        detail_type: dt,
-        name,
-        sort,
-        ..Default::default()
+    with_writable_book_on(conn, book_id, |conn| {
+        let repo = CategoryRepo::new(conn);
+        if repo.group_name_exists(book_id, dt, &name, None)? {
+            return Err(StorageError::Invalid(CATEGORY_NAME_DUPLICATE.into()));
+        }
+        let sort = repo.next_group_sort(book_id, dt)?;
+        repo.insert_group(&CategoryGroup {
+            book_id,
+            detail_type: dt,
+            name,
+            sort,
+            ..Default::default()
+        })
     })
 }
 
@@ -206,24 +207,25 @@ pub(crate) fn insert_category_on(
     if name.is_empty() {
         return Err(StorageError::Invalid(CATEGORY_NAME_EMPTY.into()));
     }
-    let repo = CategoryRepo::new(conn);
-    let parent = repo.get_group(group_id)?;
+    let parent = CategoryRepo::new(conn).get_group(group_id)?;
     if book_id != parent.book_id {
         return Err(StorageError::Invalid("分类组不属于当前账本".into()));
     }
-    fx::ensure_book_writable(conn, parent.book_id)?;
-    if repo.category_name_exists(parent.book_id, parent.detail_type, &name, None)? {
-        return Err(StorageError::Invalid(CATEGORY_NAME_DUPLICATE.into()));
-    }
-    let sort = repo.next_category_sort(group_id)?;
-    repo.insert_category(&Category {
-        book_id,
-        detail_type: parent.detail_type,
-        group_id,
-        name,
-        sort,
-        common_sort: sort,
-        ..Default::default()
+    with_writable_book_on(conn, parent.book_id, |tx| {
+        let repo = CategoryRepo::new(tx);
+        if repo.category_name_exists(parent.book_id, parent.detail_type, &name, None)? {
+            return Err(StorageError::Invalid(CATEGORY_NAME_DUPLICATE.into()));
+        }
+        let sort = repo.next_category_sort(group_id)?;
+        repo.insert_category(&Category {
+            book_id,
+            detail_type: parent.detail_type,
+            group_id,
+            name,
+            sort,
+            common_sort: sort,
+            ..Default::default()
+        })
     })
 }
 
@@ -245,14 +247,15 @@ pub(crate) fn rename_group_on(
     if name.is_empty() {
         return Err(StorageError::Invalid(CATEGORY_NAME_EMPTY.into()));
     }
-    let repo = CategoryRepo::new(conn);
-    let mut g = repo.get_group(id)?;
-    fx::ensure_book_writable(conn, g.book_id)?;
-    if repo.group_name_exists(g.book_id, g.detail_type, &name, Some(id))? {
-        return Err(StorageError::Invalid(CATEGORY_NAME_DUPLICATE.into()));
-    }
-    g.name = name;
-    repo.update_group(&g)
+    let mut g = CategoryRepo::new(conn).get_group(id)?;
+    with_writable_book_on(conn, g.book_id, |tx| {
+        let repo = CategoryRepo::new(tx);
+        if repo.group_name_exists(g.book_id, g.detail_type, &name, Some(id))? {
+            return Err(StorageError::Invalid(CATEGORY_NAME_DUPLICATE.into()));
+        }
+        g.name = name;
+        repo.update_group(&g)
+    })
 }
 
 /// 二级分类改名。
@@ -276,12 +279,14 @@ pub(crate) fn rename_category_on(
     let repo = CategoryRepo::new(conn);
     let mut c = repo.get_category(id)?;
     let parent = repo.get_group(c.group_id)?;
-    fx::ensure_book_writable(conn, parent.book_id)?;
-    if repo.category_name_exists(parent.book_id, parent.detail_type, &name, Some(id))? {
-        return Err(StorageError::Invalid(CATEGORY_NAME_DUPLICATE.into()));
-    }
-    c.name = name;
-    repo.update_category(&c)
+    with_writable_book_on(conn, parent.book_id, |tx| {
+        let repo = CategoryRepo::new(tx);
+        if repo.category_name_exists(parent.book_id, parent.detail_type, &name, Some(id))? {
+            return Err(StorageError::Invalid(CATEGORY_NAME_DUPLICATE.into()));
+        }
+        c.name = name;
+        repo.update_category(&c)
+    })
 }
 
 /// 排序重编号方案：把第 `idx` 项上移/下移一位后，整段按 0..len 连续编号。
@@ -310,27 +315,28 @@ pub(crate) fn move_plan(len: usize, idx: usize, up: bool) -> Option<Vec<(usize, 
 /// 连接级 `move_group`（已移除零调用 FRB 导出，保留内部实现）。
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn move_group_on(conn: &Connection, id: i64, up: bool) -> Result<(), StorageError> {
-    let repo = CategoryRepo::new(conn);
-    let cur = repo.get_group(id)?;
-    fx::ensure_book_writable(conn, cur.book_id)?;
-    let groups = repo.list_groups(cur.book_id, cur.detail_type)?;
-    let Some(idx) = groups.iter().position(|g| g.id == id) else {
-        return Ok(());
-    };
-    let Some(plan) = move_plan(groups.len(), idx, up) else {
-        return Ok(()); // 已在端点：无操作（不报错，同旧 UI）
-    };
-    for (orig, sort) in plan {
-        let Some(mut g) = groups.get(orig).cloned() else {
-            continue;
+    let cur = CategoryRepo::new(conn).get_group(id)?;
+    with_writable_book_on(conn, cur.book_id, |tx| {
+        let repo = CategoryRepo::new(tx);
+        let groups = repo.list_groups(cur.book_id, cur.detail_type)?;
+        let Some(idx) = groups.iter().position(|g| g.id == id) else {
+            return Ok(());
         };
-        if g.sort == sort {
-            continue; // 未变化，跳过写入
+        let Some(plan) = move_plan(groups.len(), idx, up) else {
+            return Ok(()); // 已在端点：无操作（不报错，同旧 UI）
+        };
+        for (orig, sort) in plan {
+            let Some(mut g) = groups.get(orig).cloned() else {
+                continue;
+            };
+            if g.sort == sort {
+                continue; // 未变化，跳过写入
+            }
+            g.sort = sort;
+            repo.update_group(&g)?;
         }
-        g.sort = sort;
-        repo.update_group(&g)?;
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 /// 二级分类上移/下移（`sort` 与 `common_sort` 同步重编号，保证 `ORDER BY common_sort, sort`
@@ -338,28 +344,29 @@ pub(crate) fn move_group_on(conn: &Connection, id: i64, up: bool) -> Result<(), 
 /// 连接级 `move_category`（已移除零调用 FRB 导出，保留内部实现）。
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn move_category_on(conn: &Connection, id: i64, up: bool) -> Result<(), StorageError> {
-    let repo = CategoryRepo::new(conn);
-    let cur = repo.get_category(id)?;
-    fx::ensure_book_writable(conn, cur.book_id)?;
-    let cats = repo.list_categories_by_group(cur.group_id)?;
-    let Some(idx) = cats.iter().position(|c| c.id == id) else {
-        return Ok(());
-    };
-    let Some(plan) = move_plan(cats.len(), idx, up) else {
-        return Ok(());
-    };
-    for (orig, sort) in plan {
-        let Some(mut c) = cats.get(orig).cloned() else {
-            continue;
+    let cur = CategoryRepo::new(conn).get_category(id)?;
+    with_writable_book_on(conn, cur.book_id, |tx| {
+        let repo = CategoryRepo::new(tx);
+        let cats = repo.list_categories_by_group(cur.group_id)?;
+        let Some(idx) = cats.iter().position(|c| c.id == id) else {
+            return Ok(());
         };
-        if c.sort == sort && c.common_sort == sort {
-            continue;
+        let Some(plan) = move_plan(cats.len(), idx, up) else {
+            return Ok(());
+        };
+        for (orig, sort) in plan {
+            let Some(mut c) = cats.get(orig).cloned() else {
+                continue;
+            };
+            if c.sort == sort && c.common_sort == sort {
+                continue;
+            }
+            c.sort = sort;
+            c.common_sort = sort;
+            repo.update_category(&c)?;
         }
-        c.sort = sort;
-        c.common_sort = sort;
-        repo.update_category(&c)?;
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 /// 一级分类整批重排（ADR-0072）：按 `group_ids` 的顺序重写同一
@@ -376,7 +383,9 @@ pub(crate) fn reorder_groups(group_ids: Vec<i64>) -> Result<(), BridgeError> {
 pub(crate) fn reorder_groups_on(conn: &Connection, group_ids: &[i64]) -> Result<(), StorageError> {
     if let Some(&first_id) = group_ids.first() {
         let book_id = CategoryRepo::new(conn).get_group(first_id)?.book_id;
-        fx::ensure_book_writable(conn, book_id)?;
+        return with_writable_book_on(conn, book_id, |tx| {
+            CategoryRepo::new(tx).reorder_groups(group_ids)
+        });
     }
     CategoryRepo::new(conn).reorder_groups(group_ids)
 }
@@ -398,7 +407,9 @@ pub(crate) fn reorder_categories_on(
 ) -> Result<(), StorageError> {
     if let Some(&first_id) = category_ids.first() {
         let book_id = CategoryRepo::new(conn).get_category(first_id)?.book_id;
-        fx::ensure_book_writable(conn, book_id)?;
+        return with_writable_book_on(conn, book_id, |tx| {
+            CategoryRepo::new(tx).reorder_categories(category_ids)
+        });
     }
     CategoryRepo::new(conn).reorder_categories(category_ids)
 }
@@ -411,8 +422,9 @@ pub(crate) fn soft_delete_group(id: i64) -> Result<(), BridgeError> {
 /// 连接级 [`soft_delete_group`]。
 pub(crate) fn soft_delete_group_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
     let book_id = CategoryRepo::new(conn).get_group(id)?.book_id;
-    fx::ensure_book_writable(conn, book_id)?;
-    CategoryRepo::new(conn).soft_delete_group(id)
+    with_writable_book_on(conn, book_id, |conn| {
+        CategoryRepo::new(conn).soft_delete_group(id)
+    })
 }
 
 /// 软删二级分类（调用方 UI 负责两击确认）。
@@ -423,6 +435,7 @@ pub(crate) fn soft_delete_category(id: i64) -> Result<(), BridgeError> {
 /// 连接级 [`soft_delete_category`]。
 pub(crate) fn soft_delete_category_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
     let book_id = CategoryRepo::new(conn).get_category(id)?.book_id;
-    fx::ensure_book_writable(conn, book_id)?;
-    CategoryRepo::new(conn).soft_delete_category(id)
+    with_writable_book_on(conn, book_id, |conn| {
+        CategoryRepo::new(conn).soft_delete_category(id)
+    })
 }

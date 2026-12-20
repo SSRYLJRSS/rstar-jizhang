@@ -1,7 +1,7 @@
 //! `api_impl::budget` — 由 `api.rs` 薄转发调用；公开 DTO/签名见 [`crate::api`]。
 
+use super::core::{with_writable_book_on, with_writable_book_resolved};
 use crate::api::*;
-use crate::fx;
 use rstar_core::detail_type;
 use rstar_storage::repo::Budget;
 use rstar_storage::repo::BudgetGroup;
@@ -178,35 +178,36 @@ pub(crate) fn insert_budget_on(
     class_group_id: i64,
     class_category_id: i64,
 ) -> Result<i64, StorageError> {
-    fx::ensure_book_writable(conn, book_id)?;
-    if limit_cents <= 0 {
-        return Err(StorageError::Invalid("金额必须大于 0".into()));
-    }
-    let kind =
-        i32::try_from(kind).map_err(|_| StorageError::Invalid(format!("非法预算档位: {kind}")))?;
-    // 绑定校验：一级/二级档位必须选中对应分类（同旧 UI）
-    let (group_id, category_id) = match kind {
-        1 if class_group_id <= 0 => {
-            return Err(StorageError::Invalid("请选择一级分类".into()));
+    with_writable_book_on(conn, book_id, |conn| {
+        if limit_cents <= 0 {
+            return Err(StorageError::Invalid("金额必须大于 0".into()));
         }
-        2 if class_category_id <= 0 => {
-            return Err(StorageError::Invalid("请选择二级分类".into()));
-        }
-        _ => (
-            (class_group_id > 0).then_some(class_group_id),
-            (class_category_id > 0).then_some(class_category_id),
-        ),
-    };
-    let month = month_text_of(month_start_ms);
-    insert_budget_in_month_on(
-        conn,
-        book_id,
-        &month,
-        kind,
-        limit_cents,
-        group_id,
-        category_id,
-    )
+        let kind = i32::try_from(kind)
+            .map_err(|_| StorageError::Invalid(format!("非法预算档位: {kind}")))?;
+        // 绑定校验：一级/二级档位必须选中对应分类（同旧 UI）
+        let (group_id, category_id) = match kind {
+            1 if class_group_id <= 0 => {
+                return Err(StorageError::Invalid("请选择一级分类".into()));
+            }
+            2 if class_category_id <= 0 => {
+                return Err(StorageError::Invalid("请选择二级分类".into()));
+            }
+            _ => (
+                (class_group_id > 0).then_some(class_group_id),
+                (class_category_id > 0).then_some(class_category_id),
+            ),
+        };
+        let month = month_text_of(month_start_ms);
+        insert_budget_in_month_on(
+            conn,
+            book_id,
+            &month,
+            kind,
+            limit_cents,
+            group_id,
+            category_id,
+        )
+    })
 }
 
 /// 新建预算（RP-02：显式 `YYYY-MM`，避免 Rust 用 UTC 反推月份）。
@@ -267,21 +268,22 @@ pub(crate) fn insert_budget_in_month_on(
     group_id: Option<i64>,
     category_id: Option<i64>,
 ) -> Result<i64, StorageError> {
-    fx::ensure_book_writable(conn, book_id)?;
-    let repo = BudgetRepo::new(conn);
-    let sort = repo
-        .list_budgets_by_month(book_id, month)?
-        .last()
-        .map_or(0, |b| b.sort + 1);
-    repo.insert_budget(&Budget {
-        book_id,
-        month: month.to_string(),
-        kind,
-        limit_cents,
-        class_group_id: group_id,
-        class_category_id: category_id,
-        sort,
-        ..Default::default()
+    with_writable_book_on(conn, book_id, |conn| {
+        let repo = BudgetRepo::new(conn);
+        let sort = repo
+            .list_budgets_by_month(book_id, month)?
+            .last()
+            .map_or(0, |b| b.sort + 1);
+        repo.insert_budget(&Budget {
+            book_id,
+            month: month.to_string(),
+            kind,
+            limit_cents,
+            class_group_id: group_id,
+            class_category_id: category_id,
+            sort,
+            ..Default::default()
+        })
     })
 }
 
@@ -317,31 +319,32 @@ pub(crate) fn update_budget_on(
     let book_id: i64 = conn.query_row("SELECT book_id FROM budgets WHERE id = ?1", [id], |r| {
         r.get(0)
     })?;
-    fx::ensure_book_writable(conn, book_id)?;
-    if limit_cents <= 0 {
-        return Err(StorageError::Invalid("金额必须大于 0".into()));
-    }
-    let kind =
-        i32::try_from(kind).map_err(|_| StorageError::Invalid(format!("非法预算档位: {kind}")))?;
-    let (group_id, category_id) = match kind {
-        1 if class_group_id <= 0 => {
-            return Err(StorageError::Invalid("请选择一级分类".into()));
+    with_writable_book_on(conn, book_id, |conn| {
+        if limit_cents <= 0 {
+            return Err(StorageError::Invalid("金额必须大于 0".into()));
         }
-        2 if class_category_id <= 0 => {
-            return Err(StorageError::Invalid("请选择二级分类".into()));
-        }
-        _ => (
-            (class_group_id > 0).then_some(class_group_id),
-            (class_category_id > 0).then_some(class_category_id),
-        ),
-    };
-    let repo = BudgetRepo::new(conn);
-    let mut b = repo.get_budget(id)?;
-    b.kind = kind;
-    b.limit_cents = limit_cents;
-    b.class_group_id = group_id;
-    b.class_category_id = category_id;
-    repo.update_budget(&b)
+        let kind = i32::try_from(kind)
+            .map_err(|_| StorageError::Invalid(format!("非法预算档位: {kind}")))?;
+        let (group_id, category_id) = match kind {
+            1 if class_group_id <= 0 => {
+                return Err(StorageError::Invalid("请选择一级分类".into()));
+            }
+            2 if class_category_id <= 0 => {
+                return Err(StorageError::Invalid("请选择二级分类".into()));
+            }
+            _ => (
+                (class_group_id > 0).then_some(class_group_id),
+                (class_category_id > 0).then_some(class_category_id),
+            ),
+        };
+        let repo = BudgetRepo::new(conn);
+        let mut b = repo.get_budget(id)?;
+        b.kind = kind;
+        b.limit_cents = limit_cents;
+        b.class_group_id = group_id;
+        b.class_category_id = category_id;
+        repo.update_budget(&b)
+    })
 }
 
 /// 软删预算（调用方 UI 负责两击确认；回收站预算档可恢复）。
@@ -352,8 +355,9 @@ pub(crate) fn soft_delete_budget(id: i64) -> Result<(), BridgeError> {
 /// 连接级 [`soft_delete_budget`]。
 pub(crate) fn soft_delete_budget_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
     let book_id = BudgetRepo::new(conn).get_budget(id)?.book_id;
-    fx::ensure_book_writable(conn, book_id)?;
-    BudgetRepo::new(conn).soft_delete_budget(id)
+    with_writable_book_on(conn, book_id, |conn| {
+        BudgetRepo::new(conn).soft_delete_budget(id)
+    })
 }
 
 /// 某账本预算分组（按 sort、id）。
@@ -374,125 +378,137 @@ pub(crate) fn list_budget_groups(book_id: i64) -> Result<Vec<BudgetGroupDto>, Br
 
 /// 新建/编辑预算分组（单行，返回 id）。
 pub(crate) fn save_budget_group(input: BudgetGroupSaveInput) -> Result<i64, BridgeError> {
-    with_conn(|conn| {
-        let name = input.name.trim();
-        if name.is_empty() {
-            return Err(StorageError::Invalid("预算分组名不能为空".into()));
-        }
-        let repo = BudgetRepo::new(conn);
-        if input.id > 0 {
-            let mut g = repo.get_group(input.id)?;
-            fx::ensure_book_writable(conn, g.book_id)?;
-            g.name = name.to_string();
-            g.sort = input.sort;
-            repo.update_group(&g)?;
-            Ok(g.id)
-        } else {
-            fx::ensure_book_writable(conn, input.book_id)?;
-            repo.insert_group(&BudgetGroup {
-                book_id: input.book_id,
-                name: name.to_string(),
-                sort: input.sort,
-                ..Default::default()
-            })
-        }
-    })
+    let name = input.name.trim();
+    if name.is_empty() {
+        return Err(StorageError::Invalid("预算分组名不能为空".into()).into());
+    }
+    with_writable_book_resolved(
+        |conn| {
+            if input.id > 0 {
+                Ok(BudgetRepo::new(conn).get_group(input.id)?.book_id)
+            } else {
+                Ok(input.book_id)
+            }
+        },
+        |tx| {
+            let repo = BudgetRepo::new(tx);
+            if input.id > 0 {
+                let mut g = repo.get_group(input.id)?;
+                g.name = name.to_string();
+                g.sort = input.sort;
+                repo.update_group(&g)?;
+                Ok(g.id)
+            } else {
+                repo.insert_group(&BudgetGroup {
+                    book_id: input.book_id,
+                    name: name.to_string(),
+                    sort: input.sort,
+                    ..Default::default()
+                })
+            }
+        },
+    )
 }
 
 /// 软删预算分组（成员 `group_id` 由 purge 或后续编辑处理）。
 pub(crate) fn delete_budget_group(id: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| {
-        let book_id = BudgetRepo::new(conn).get_group(id)?.book_id;
-        fx::ensure_book_writable(conn, book_id)?;
-        BudgetRepo::new(conn).soft_delete_group(id)
-    })
+    with_writable_book_resolved(
+        |conn| Ok(BudgetRepo::new(conn).get_group(id)?.book_id),
+        |tx| BudgetRepo::new(tx).soft_delete_group(id),
+    )
 }
 
 /// 新建/编辑周期预算项（单行，返回 id）。
 pub(crate) fn save_budget_item(input: BudgetItemSaveInput) -> Result<i64, BridgeError> {
-    with_conn(|conn| {
-        let name = input.name.trim();
-        if name.is_empty() {
-            return Err(StorageError::Invalid("预算项名称不能为空".into()));
-        }
-        if !(0..=2).contains(&input.detail_type) {
-            return Err(StorageError::Invalid("预算目标类型必须是 0/1/2".into()));
-        }
-        if !(0..=4).contains(&input.period_type) {
-            return Err(StorageError::Invalid("预算周期类型必须是 0..4".into()));
-        }
-        if input.amount_cents < 0 {
-            return Err(StorageError::Invalid("预算额不能为负".into()));
-        }
-        let period_num = if input.period_type == 4 {
-            i32::try_from(input.period_num)
-                .ok()
-                .filter(|v| *v > 0)
-                .ok_or_else(|| StorageError::Invalid("自定义周期必须大于 0 天".into()))?
-        } else {
-            0
-        };
-        let scope = input.scope_json.trim();
-        if !scope.is_empty() {
-            BudgetScope::parse(Some(scope))?;
-        }
-        let repo = BudgetRepo::new(conn);
-        if input.id > 0 {
-            let mut item = repo.get_item(input.id)?;
-            fx::ensure_book_writable(conn, item.book_id)?;
-            item.group_id = (input.group_id > 0).then_some(input.group_id);
-            item.name = name.to_string();
-            item.icon = (!input.icon.is_empty()).then(|| input.icon.clone());
-            item.amount_cents = input.amount_cents;
-            item.detail_type = input.detail_type as i32;
-            item.period_type = input.period_type as i32;
-            item.period_num = period_num;
-            item.start_ms = (input.start_ms > 0).then_some(input.start_ms);
-            item.end_ms = (input.end_ms > 0).then_some(input.end_ms);
-            item.is_repeat = input.is_repeat;
-            item.is_carry_over = input.is_carry_over;
-            item.next_carry_over_ms =
-                (input.next_carry_over_ms > 0).then_some(input.next_carry_over_ms);
-            item.carry_over_cents = input.carry_over_cents;
-            item.scope_json = (!scope.is_empty()).then(|| scope.to_string());
-            item.sort = input.sort;
-            item.show_home = input.show_home;
-            repo.update_item(&item)?;
-            Ok(item.id)
-        } else {
-            fx::ensure_book_writable(conn, input.book_id)?;
-            repo.insert_item(&BudgetItem {
-                book_id: input.book_id,
-                group_id: (input.group_id > 0).then_some(input.group_id),
-                name: name.to_string(),
-                icon: (!input.icon.is_empty()).then(|| input.icon.clone()),
-                amount_cents: input.amount_cents,
-                detail_type: input.detail_type as i32,
-                period_type: input.period_type as i32,
-                period_num,
-                start_ms: (input.start_ms > 0).then_some(input.start_ms),
-                end_ms: (input.end_ms > 0).then_some(input.end_ms),
-                is_repeat: input.is_repeat,
-                is_carry_over: input.is_carry_over,
-                next_carry_over_ms: (input.next_carry_over_ms > 0)
-                    .then_some(input.next_carry_over_ms),
-                carry_over_cents: input.carry_over_cents,
-                scope_json: (!scope.is_empty()).then(|| scope.to_string()),
-                sort: input.sort,
-                show_home: input.show_home,
-                ..Default::default()
-            })
-        }
-    })
+    let name = input.name.trim();
+    if name.is_empty() {
+        return Err(StorageError::Invalid("预算项名称不能为空".into()).into());
+    }
+    if !(0..=2).contains(&input.detail_type) {
+        return Err(StorageError::Invalid("预算目标类型必须是 0/1/2".into()).into());
+    }
+    if !(0..=4).contains(&input.period_type) {
+        return Err(StorageError::Invalid("预算周期类型必须是 0..4".into()).into());
+    }
+    if input.amount_cents < 0 {
+        return Err(StorageError::Invalid("预算额不能为负".into()).into());
+    }
+    let period_num = if input.period_type == 4 {
+        i32::try_from(input.period_num)
+            .ok()
+            .filter(|v| *v > 0)
+            .ok_or_else(|| StorageError::Invalid("自定义周期必须大于 0 天".into()))?
+    } else {
+        0
+    };
+    let scope = input.scope_json.trim();
+    if !scope.is_empty() {
+        BudgetScope::parse(Some(scope))?;
+    }
+    with_writable_book_resolved(
+        |conn| {
+            if input.id > 0 {
+                Ok(BudgetRepo::new(conn).get_item(input.id)?.book_id)
+            } else {
+                Ok(input.book_id)
+            }
+        },
+        |tx| {
+            let repo = BudgetRepo::new(tx);
+            if input.id > 0 {
+                let mut item = repo.get_item(input.id)?;
+                item.group_id = (input.group_id > 0).then_some(input.group_id);
+                item.name = name.to_string();
+                item.icon = (!input.icon.is_empty()).then(|| input.icon.clone());
+                item.amount_cents = input.amount_cents;
+                item.detail_type = input.detail_type as i32;
+                item.period_type = input.period_type as i32;
+                item.period_num = period_num;
+                item.start_ms = (input.start_ms > 0).then_some(input.start_ms);
+                item.end_ms = (input.end_ms > 0).then_some(input.end_ms);
+                item.is_repeat = input.is_repeat;
+                item.is_carry_over = input.is_carry_over;
+                item.next_carry_over_ms =
+                    (input.next_carry_over_ms > 0).then_some(input.next_carry_over_ms);
+                item.carry_over_cents = input.carry_over_cents;
+                item.scope_json = (!scope.is_empty()).then(|| scope.to_string());
+                item.sort = input.sort;
+                item.show_home = input.show_home;
+                repo.update_item(&item)?;
+                Ok(item.id)
+            } else {
+                repo.insert_item(&BudgetItem {
+                    book_id: input.book_id,
+                    group_id: (input.group_id > 0).then_some(input.group_id),
+                    name: name.to_string(),
+                    icon: (!input.icon.is_empty()).then(|| input.icon.clone()),
+                    amount_cents: input.amount_cents,
+                    detail_type: input.detail_type as i32,
+                    period_type: input.period_type as i32,
+                    period_num,
+                    start_ms: (input.start_ms > 0).then_some(input.start_ms),
+                    end_ms: (input.end_ms > 0).then_some(input.end_ms),
+                    is_repeat: input.is_repeat,
+                    is_carry_over: input.is_carry_over,
+                    next_carry_over_ms: (input.next_carry_over_ms > 0)
+                        .then_some(input.next_carry_over_ms),
+                    carry_over_cents: input.carry_over_cents,
+                    scope_json: (!scope.is_empty()).then(|| scope.to_string()),
+                    sort: input.sort,
+                    show_home: input.show_home,
+                    ..Default::default()
+                })
+            }
+        },
+    )
 }
 
 /// 软删周期预算项。
 pub(crate) fn delete_budget_item(id: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| {
-        let book_id = BudgetRepo::new(conn).get_item(id)?.book_id;
-        fx::ensure_book_writable(conn, book_id)?;
-        BudgetRepo::new(conn).soft_delete_item(id)
-    })
+    with_writable_book_resolved(
+        |conn| Ok(BudgetRepo::new(conn).get_item(id)?.book_id),
+        |tx| BudgetRepo::new(tx).soft_delete_item(id),
+    )
 }
 
 /// 预算项区间统计（按保存的五维范围）。
@@ -525,28 +541,30 @@ pub(crate) fn apply_budget_carry(
     carry_over_cents: i64,
     next_ms: i64,
 ) -> Result<(), BridgeError> {
-    with_conn(|conn| {
-        if next_ms <= 0 {
-            return Err(StorageError::Invalid("下次结转时间必须大于 0".into()));
-        }
-        let repo = BudgetRepo::new(conn);
-        let mut item = repo.get_item(item_id)?;
-        fx::ensure_book_writable(conn, item.book_id)?;
-        let current = item.next_carry_over_ms.unwrap_or(0);
-        if current != expected_next_ms {
-            return Err(StorageError::Invalid(
-                "预算结转已被其他操作更新，请刷新".into(),
-            ));
-        }
-        if item.detail_type != 0 || !item.is_carry_over {
-            return Err(StorageError::Invalid(
-                "只有启用了结转的支出预算可结转".into(),
-            ));
-        }
-        item.carry_over_cents = carry_over_cents;
-        item.next_carry_over_ms = Some(next_ms);
-        repo.update_item(&item)
-    })
+    if next_ms <= 0 {
+        return Err(StorageError::Invalid("下次结转时间必须大于 0".into()).into());
+    }
+    with_writable_book_resolved(
+        |conn| Ok(BudgetRepo::new(conn).get_item(item_id)?.book_id),
+        |tx| {
+            let repo = BudgetRepo::new(tx);
+            let mut item = repo.get_item(item_id)?;
+            let current = item.next_carry_over_ms.unwrap_or(0);
+            if current != expected_next_ms {
+                return Err(StorageError::Invalid(
+                    "预算结转已被其他操作更新，请刷新".into(),
+                ));
+            }
+            if item.detail_type != 0 || !item.is_carry_over {
+                return Err(StorageError::Invalid(
+                    "只有启用了结转的支出预算可结转".into(),
+                ));
+            }
+            item.carry_over_cents = carry_over_cents;
+            item.next_carry_over_ms = Some(next_ms);
+            repo.update_item(&item)
+        },
+    )
 }
 
 /// 某账本下周期预算项。
@@ -616,28 +634,27 @@ pub(crate) fn transfer_budget_on(
     if from.book_id != to.book_id {
         return Err(StorageError::Invalid("预算不属于同一账本".into()));
     }
-    fx::ensure_book_writable(conn, from.book_id)?;
-    let available = from.amount_cents + from.carry_over_cents - from.transfer_amount_cents;
-    if amount_cents > available {
-        return Err(StorageError::Invalid(format!(
-            "转出金额 {amount_cents} 超过可用预算 {available}"
-        )));
-    }
-    let tx = conn.unchecked_transaction()?;
-    tx.execute(
-        "UPDATE budget_items
-         SET transfer_amount_cents = transfer_amount_cents + ?1,
-             transfer_valid_ms = ?2
-         WHERE id = ?3",
-        rusqlite::params![amount_cents, now_ms, from_item_id],
-    )?;
-    tx.execute(
-        "UPDATE budget_items
-         SET transfer_amount_cents = transfer_amount_cents - ?1,
-             transfer_valid_ms = ?2
-         WHERE id = ?3",
-        rusqlite::params![amount_cents, now_ms, to_item_id],
-    )?;
-    tx.commit()?;
-    Ok(())
+    with_writable_book_on(conn, from.book_id, |tx| {
+        let available = from.amount_cents + from.carry_over_cents - from.transfer_amount_cents;
+        if amount_cents > available {
+            return Err(StorageError::Invalid(format!(
+                "转出金额 {amount_cents} 超过可用预算 {available}"
+            )));
+        }
+        tx.execute(
+            "UPDATE budget_items
+             SET transfer_amount_cents = transfer_amount_cents + ?1,
+                 transfer_valid_ms = ?2
+             WHERE id = ?3",
+            rusqlite::params![amount_cents, now_ms, from_item_id],
+        )?;
+        tx.execute(
+            "UPDATE budget_items
+             SET transfer_amount_cents = transfer_amount_cents - ?1,
+                 transfer_valid_ms = ?2
+             WHERE id = ?3",
+            rusqlite::params![amount_cents, now_ms, to_item_id],
+        )?;
+        Ok(())
+    })
 }

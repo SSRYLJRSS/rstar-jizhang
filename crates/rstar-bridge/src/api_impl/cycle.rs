@@ -1,5 +1,6 @@
 //! `api_impl::cycle` — 由 `api.rs` 薄转发调用；公开 DTO/签名见 [`crate::api`]。
 
+use super::core::with_writable_book_on;
 use crate::api::*;
 use crate::fx;
 use rstar_core::detail_type;
@@ -111,30 +112,31 @@ pub(crate) fn insert_cycle_on(
         category_id,
         remark,
     )?;
-    fx::ensure_book_writable(conn, book_id)?;
-    let repo = CycleRepo::new(conn);
-    // 排序接队尾（导入行 sort 可能相同，取 max 更稳——同旧 UI）
-    let sort = repo
-        .list_by_book(book_id)?
-        .iter()
-        .map(|c| c.sort)
-        .max()
-        .unwrap_or(0)
-        + 1;
-    repo.insert(&Cycle {
-        book_id,
-        account_id: Some(account_id),
-        amount_cents,
-        data_json: Some(encode_template(&tmpl)),
-        cycle_type: rstar_storage::repo::cycle::CYCLE_TYPE_NORMAL,
-        start_ms: Some(first_run_ms),
-        next_create_ms: Some(first_run_ms),
-        num: 1,
-        detail_type: dtype,
-        end_mode: END_NEVER,
-        execute_count: 1,
-        sort,
-        ..Default::default()
+    with_writable_book_on(conn, book_id, |conn| {
+        let repo = CycleRepo::new(conn);
+        // 排序接队尾（导入行 sort 可能相同，取 max 更稳——同旧 UI）
+        let sort = repo
+            .list_by_book(book_id)?
+            .iter()
+            .map(|c| c.sort)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        repo.insert(&Cycle {
+            book_id,
+            account_id: Some(account_id),
+            amount_cents,
+            data_json: Some(encode_template(&tmpl)),
+            cycle_type: rstar_storage::repo::cycle::CYCLE_TYPE_NORMAL,
+            start_ms: Some(first_run_ms),
+            next_create_ms: Some(first_run_ms),
+            num: 1,
+            detail_type: dtype,
+            end_mode: END_NEVER,
+            execute_count: 1,
+            sort,
+            ..Default::default()
+        })
     })
 }
 
@@ -236,30 +238,31 @@ pub(crate) fn update_cycle_on(
         category_id,
         remark,
     )?;
-    let repo = CycleRepo::new(conn);
-    let mut c = repo.get(id)?;
-    fx::ensure_book_writable(conn, c.book_id)?;
-    // 导入历史行禁编辑（模板不可解析 = 需重建，同旧 UI）
-    let Some(old_tmpl) = c.data_json.as_deref().and_then(parse_template) else {
-        return Err(StorageError::Invalid("导入历史行需重建，不可编辑".into()));
-    };
-    // 只有调度字段变化才重置游标：旧实现无条件重置，导致「改备注」把已完成
-    // 历史期重新生成一遍（R1b B5）。首次执行时间未变时保留 start/next/add_count。
-    let schedule_changed = c.start_ms != Some(first_run_ms) || i64::from(old_tmpl.period) != period;
-    c.account_id = Some(account_id);
-    c.amount_cents = amount_cents;
-    c.data_json = Some(encode_template(&tmpl));
-    c.cycle_type = rstar_storage::repo::cycle::CYCLE_TYPE_NORMAL;
-    if schedule_changed {
-        c.start_ms = Some(first_run_ms);
-        c.next_create_ms = Some(first_run_ms);
-        c.add_count = 0;
-        c.end_mode = END_NEVER;
-    }
-    c.detail_type = dtype;
-    c.error = false;
-    c.error_msg = None;
-    repo.update(&c)
+    let mut c = CycleRepo::new(conn).get(id)?;
+    with_writable_book_on(conn, c.book_id, |tx| {
+        // 导入历史行禁编辑（模板不可解析 = 需重建，同旧 UI）
+        let Some(old_tmpl) = c.data_json.as_deref().and_then(parse_template) else {
+            return Err(StorageError::Invalid("导入历史行需重建，不可编辑".into()));
+        };
+        // 只有调度字段变化才重置游标：旧实现无条件重置，导致「改备注」把已完成
+        // 历史期重新生成一遍（R1b B5）。首次执行时间未变时保留 start/next/add_count。
+        let schedule_changed =
+            c.start_ms != Some(first_run_ms) || i64::from(old_tmpl.period) != period;
+        c.account_id = Some(account_id);
+        c.amount_cents = amount_cents;
+        c.data_json = Some(encode_template(&tmpl));
+        c.cycle_type = rstar_storage::repo::cycle::CYCLE_TYPE_NORMAL;
+        if schedule_changed {
+            c.start_ms = Some(first_run_ms);
+            c.next_create_ms = Some(first_run_ms);
+            c.add_count = 0;
+            c.end_mode = END_NEVER;
+        }
+        c.detail_type = dtype;
+        c.error = false;
+        c.error_msg = None;
+        CycleRepo::new(tx).update(&c)
+    })
 }
 
 /// 周期账单保存（v2；新建返回新 id，编辑返回原 id）。
@@ -335,69 +338,72 @@ pub(crate) fn save_cycle_v2_on(
     tmpl.plan_seq = if cycle_type == 1 { plan_seq } else { 0 };
     tmpl.plan_kind = if cycle_type == 1 { plan_kind } else { 0 };
 
-    let repo = CycleRepo::new(conn);
     if input.id > 0 {
-        let mut c = repo.get(input.id)?;
+        let mut c = CycleRepo::new(conn).get(input.id)?;
         if c.book_id != input.book_id {
             return Err(StorageError::Invalid("周期账单不属于当前账本".into()));
         }
-        fx::ensure_book_writable(conn, c.book_id)?;
-        let Some(old_tmpl) = c.data_json.as_deref().and_then(parse_template) else {
-            return Err(StorageError::Invalid("导入历史行需重建，不可编辑".into()));
-        };
-        let schedule_changed = c.start_ms != Some(input.first_run_ms)
-            || i64::from(old_tmpl.period) != input.period
-            || old_tmpl.workday != workday
-            || c.num != num
-            || c.end_mode != end_mode
-            || c.end_ms != end_ms
-            || c.execute_count != execute_count
-            || c.cycle_type != cycle_type;
-        c.account_id = Some(input.account_id);
-        c.amount_cents = input.amount_cents;
-        c.data_json = Some(encode_template(&tmpl));
-        c.detail_type = dtype;
-        c.num = num;
-        c.end_mode = end_mode;
-        c.end_ms = end_ms;
-        c.execute_count = execute_count;
-        c.cycle_type = cycle_type;
-        c.error = false;
-        c.error_msg = None;
-        if schedule_changed {
-            c.start_ms = Some(input.first_run_ms);
-            c.next_create_ms = Some(input.first_run_ms);
-            c.add_count = 0;
-        }
-        repo.update(&c)?;
-        Ok(input.id)
+        with_writable_book_on(conn, c.book_id, |tx| {
+            let repo = CycleRepo::new(tx);
+            let Some(old_tmpl) = c.data_json.as_deref().and_then(parse_template) else {
+                return Err(StorageError::Invalid("导入历史行需重建，不可编辑".into()));
+            };
+            let schedule_changed = c.start_ms != Some(input.first_run_ms)
+                || i64::from(old_tmpl.period) != input.period
+                || old_tmpl.workday != workday
+                || c.num != num
+                || c.end_mode != end_mode
+                || c.end_ms != end_ms
+                || c.execute_count != execute_count
+                || c.cycle_type != cycle_type;
+            c.account_id = Some(input.account_id);
+            c.amount_cents = input.amount_cents;
+            c.data_json = Some(encode_template(&tmpl));
+            c.detail_type = dtype;
+            c.num = num;
+            c.end_mode = end_mode;
+            c.end_ms = end_ms;
+            c.execute_count = execute_count;
+            c.cycle_type = cycle_type;
+            c.error = false;
+            c.error_msg = None;
+            if schedule_changed {
+                c.start_ms = Some(input.first_run_ms);
+                c.next_create_ms = Some(input.first_run_ms);
+                c.add_count = 0;
+            }
+            repo.update(&c)?;
+            Ok(input.id)
+        })
     } else {
         if input.book_id <= 0 {
             return Err(StorageError::Invalid("请选择账本".into()));
         }
-        fx::ensure_book_writable(conn, input.book_id)?;
-        let sort = repo
-            .list_by_book(input.book_id)?
-            .iter()
-            .map(|c| c.sort)
-            .max()
-            .unwrap_or(0)
-            + 1;
-        repo.insert(&Cycle {
-            book_id: input.book_id,
-            account_id: Some(input.account_id),
-            amount_cents: input.amount_cents,
-            data_json: Some(encode_template(&tmpl)),
-            cycle_type,
-            start_ms: Some(input.first_run_ms),
-            end_ms,
-            next_create_ms: Some(input.first_run_ms),
-            num,
-            detail_type: dtype,
-            end_mode,
-            execute_count,
-            sort,
-            ..Default::default()
+        with_writable_book_on(conn, input.book_id, |tx| {
+            let repo = CycleRepo::new(tx);
+            let sort = repo
+                .list_by_book(input.book_id)?
+                .iter()
+                .map(|c| c.sort)
+                .max()
+                .unwrap_or(0)
+                + 1;
+            repo.insert(&Cycle {
+                book_id: input.book_id,
+                account_id: Some(input.account_id),
+                amount_cents: input.amount_cents,
+                data_json: Some(encode_template(&tmpl)),
+                cycle_type,
+                start_ms: Some(input.first_run_ms),
+                end_ms,
+                next_create_ms: Some(input.first_run_ms),
+                num,
+                detail_type: dtype,
+                end_mode,
+                execute_count,
+                sort,
+                ..Default::default()
+            })
         })
     }
 }
@@ -412,7 +418,6 @@ pub(crate) fn save_family_cycle_on(
     conn: &Connection,
     input: &FamilyCycleInput,
 ) -> Result<i64, StorageError> {
-    fx::ensure_book_writable(conn, input.book_id)?;
     let name = input.name.trim().to_string();
     if name.is_empty() {
         return Err(StorageError::Invalid("请填写周期名称".into()));
@@ -463,65 +468,67 @@ pub(crate) fn save_family_cycle_on(
         family_from_account_id: Some(input.from_account_id),
         ..Default::default()
     };
-    let repo = CycleRepo::new(conn);
     if input.id > 0 {
-        let mut c = repo.get(input.id)?;
+        let mut c = CycleRepo::new(conn).get(input.id)?;
         if c.book_id != input.book_id || c.cycle_type != 3 {
             return Err(StorageError::Invalid("亲情卡周期不存在".into()));
         }
-        fx::ensure_book_writable(conn, c.book_id)?;
-        let Some(old) = c.data_json.as_deref().and_then(parse_template) else {
-            return Err(StorageError::Invalid("导入历史行需重建，不可编辑".into()));
-        };
-        let schedule_changed = c.start_ms != Some(input.first_run_ms)
-            || i64::from(old.period) != input.period
-            || c.num != num
-            || c.end_mode != end_mode
-            || c.end_ms != end_ms
-            || c.execute_count != execute_count;
-        c.account_id = Some(input.account_id);
-        c.amount_cents = 0;
-        c.data_json = Some(encode_template(&tmpl));
-        c.detail_type = detail_type::TRANSFER;
-        c.num = num;
-        c.end_mode = end_mode;
-        c.end_ms = end_ms;
-        c.execute_count = execute_count;
-        c.error = false;
-        c.error_msg = None;
-        if schedule_changed {
-            c.start_ms = Some(input.first_run_ms);
-            c.next_create_ms = Some(input.first_run_ms);
-            c.add_count = 0;
-        }
-        repo.update(&c)?;
-        Ok(input.id)
+        with_writable_book_on(conn, c.book_id, |tx| {
+            let Some(old) = c.data_json.as_deref().and_then(parse_template) else {
+                return Err(StorageError::Invalid("导入历史行需重建，不可编辑".into()));
+            };
+            let schedule_changed = c.start_ms != Some(input.first_run_ms)
+                || i64::from(old.period) != input.period
+                || c.num != num
+                || c.end_mode != end_mode
+                || c.end_ms != end_ms
+                || c.execute_count != execute_count;
+            c.account_id = Some(input.account_id);
+            c.amount_cents = 0;
+            c.data_json = Some(encode_template(&tmpl));
+            c.detail_type = detail_type::TRANSFER;
+            c.num = num;
+            c.end_mode = end_mode;
+            c.end_ms = end_ms;
+            c.execute_count = execute_count;
+            c.error = false;
+            c.error_msg = None;
+            if schedule_changed {
+                c.start_ms = Some(input.first_run_ms);
+                c.next_create_ms = Some(input.first_run_ms);
+                c.add_count = 0;
+            }
+            CycleRepo::new(tx).update(&c)?;
+            Ok(input.id)
+        })
     } else {
-        fx::ensure_book_writable(conn, input.book_id)?;
-        let sort = repo
-            .list_by_book(input.book_id)?
-            .iter()
-            .map(|c| c.sort)
-            .max()
-            .unwrap_or(0)
-            + 1;
-        let id = repo.insert(&Cycle {
-            book_id: input.book_id,
-            account_id: Some(input.account_id),
-            amount_cents: 0,
-            data_json: Some(encode_template(&tmpl)),
-            cycle_type: 3,
-            start_ms: Some(input.first_run_ms),
-            end_ms,
-            next_create_ms: Some(input.first_run_ms),
-            num,
-            detail_type: detail_type::TRANSFER,
-            end_mode,
-            execute_count,
-            sort,
-            ..Default::default()
-        })?;
-        Ok(id)
+        with_writable_book_on(conn, input.book_id, |tx| {
+            let repo = CycleRepo::new(tx);
+            let sort = repo
+                .list_by_book(input.book_id)?
+                .iter()
+                .map(|c| c.sort)
+                .max()
+                .unwrap_or(0)
+                + 1;
+            let id = repo.insert(&Cycle {
+                book_id: input.book_id,
+                account_id: Some(input.account_id),
+                amount_cents: 0,
+                data_json: Some(encode_template(&tmpl)),
+                cycle_type: 3,
+                start_ms: Some(input.first_run_ms),
+                end_ms,
+                next_create_ms: Some(input.first_run_ms),
+                num,
+                detail_type: detail_type::TRANSFER,
+                end_mode,
+                execute_count,
+                sort,
+                ..Default::default()
+            })?;
+            Ok(id)
+        })
     }
 }
 
@@ -543,8 +550,7 @@ pub(crate) fn run_family_cycle_on(
     now_ms: i64,
     next_after_ms: i64,
 ) -> Result<i64, StorageError> {
-    let repo = CycleRepo::new(conn);
-    let c = repo.get(id)?;
+    let c = CycleRepo::new(conn).get(id)?;
     if c.cycle_type != 3 {
         return Err(StorageError::Invalid("不是亲情卡周期".into()));
     }
@@ -562,61 +568,60 @@ pub(crate) fn run_family_cycle_on(
     if tmpl.family_target_cents <= 0 {
         return Err(StorageError::Invalid("目标余额必须大于 0".into()));
     }
-    let tx = conn.unchecked_transaction()?;
-    // 期次由持久化游标推进：同一期只能执行一次；中断后重入从游标处继续，
-    // 不会因为重复触发把计数加两次。
-    let c = CycleRepo::new(&tx).get(id)?;
-    fx::ensure_book_writable(&tx, c.book_id)?;
-    if now_ms < c.next_create_ms.unwrap_or(i64::MAX) {
-        return Err(StorageError::Invalid("周期已推进，忽略重复执行".into()));
-    }
-    let card = AccountRepo::new(&tx).get(card_id)?;
-    if card.book_id != c.book_id {
-        return Err(StorageError::Invalid("亲情卡不属于当前账本".into()));
-    }
-    if next_after_ms <= now_ms {
-        return Err(StorageError::Invalid("缺少有效的下期时间".into()));
-    }
-    let diff = tmpl.family_target_cents - card.balance_cents;
-    let mut detail_id = 0;
-    if diff != 0 {
-        let (from, to) = if diff > 0 {
-            (from_id, card_id)
-        } else {
-            (card_id, from_id)
-        };
-        let detail = Detail {
-            book_id: c.book_id,
-            detail_type: detail_type::TRANSFER,
-            from_src: rstar_core::source::CYCLE,
-            time_ms: now_ms,
-            amount_cents: diff.abs(),
-            currency_id: RMB_ID,
-            currency_rate_x1000: 1000,
-            account_id: Some(from),
-            target_account_id: Some(to),
-            remark: Some(format!("{}：补足目标余额", tmpl.name)),
-            last_update_ms: now_ms,
-            cycle_id: Some(c.id),
-            ..Default::default()
-        };
-        detail_id = DetailRepo::new(&tx).insert(&detail)?;
-        DetailRepo::new(&tx).set_currency_snapshot(
-            detail_id,
-            100_000_000,
-            "",
-            "identity",
-            false,
-        )?;
-        recalc_accounts_checked(&tx, &[from, to])?;
-    }
-    let mut updated = c.clone();
-    updated.add_count = c.add_count + 1;
-    updated.execute_count = c.execute_count;
-    updated.next_create_ms = Some(next_after_ms);
-    CycleRepo::new(&tx).update(&updated)?;
-    tx.commit()?;
-    Ok(detail_id)
+    with_writable_book_on(conn, c.book_id, |tx| {
+        // 期次由持久化游标推进：同一期只能执行一次；中断后重入从游标处继续，
+        // 不会因为重复触发把计数加两次。
+        let c = CycleRepo::new(tx).get(id)?;
+        if now_ms < c.next_create_ms.unwrap_or(i64::MAX) {
+            return Err(StorageError::Invalid("周期已推进，忽略重复执行".into()));
+        }
+        let card = AccountRepo::new(tx).get(card_id)?;
+        if card.book_id != c.book_id {
+            return Err(StorageError::Invalid("亲情卡不属于当前账本".into()));
+        }
+        if next_after_ms <= now_ms {
+            return Err(StorageError::Invalid("缺少有效的下期时间".into()));
+        }
+        let diff = tmpl.family_target_cents - card.balance_cents;
+        let mut detail_id = 0;
+        if diff != 0 {
+            let (from, to) = if diff > 0 {
+                (from_id, card_id)
+            } else {
+                (card_id, from_id)
+            };
+            let detail = Detail {
+                book_id: c.book_id,
+                detail_type: detail_type::TRANSFER,
+                from_src: rstar_core::source::CYCLE,
+                time_ms: now_ms,
+                amount_cents: diff.abs(),
+                currency_id: RMB_ID,
+                currency_rate_x1000: 1000,
+                account_id: Some(from),
+                target_account_id: Some(to),
+                remark: Some(format!("{}：补足目标余额", tmpl.name)),
+                last_update_ms: now_ms,
+                cycle_id: Some(c.id),
+                ..Default::default()
+            };
+            detail_id = DetailRepo::new(tx).insert(&detail)?;
+            DetailRepo::new(tx).set_currency_snapshot(
+                detail_id,
+                100_000_000,
+                "",
+                "identity",
+                false,
+            )?;
+            recalc_accounts_checked(tx, &[from, to])?;
+        }
+        let mut updated = c.clone();
+        updated.add_count = c.add_count + 1;
+        updated.execute_count = c.execute_count;
+        updated.next_create_ms = Some(next_after_ms);
+        CycleRepo::new(tx).update(&updated)?;
+        Ok(detail_id)
+    })
 }
 
 /// 创建分期计划（拆成 N 个 `cycle_type=1` 的一次性周期行，尾差归最后一期）。
@@ -655,74 +660,74 @@ pub(crate) fn save_installment_plan_on(
     if !(0..=1).contains(&plan_kind) {
         return Err(StorageError::Invalid("分期类型非法".into()));
     }
-    let tx = conn.unchecked_transaction()?;
-    fx::ensure_book_writable(&tx, input.book_id)?;
-    let repo = CycleRepo::new(&tx);
-    let existing = repo.list_by_book(input.book_id)?;
-    let plan_id = existing
-        .iter()
-        .filter_map(|c| c.data_json.as_deref().and_then(parse_template))
-        .filter_map(|t| t.plan_id)
-        .max()
-        .unwrap_or(0)
-        + 1;
-    let first_sort = existing.iter().map(|c| c.sort).max().unwrap_or(0) + 1;
-    // 0 位小数币种（如 JPY）以 100 分（1 元/日元）为步进，避免产生不可展示的分数尾数；
-    // 2 位小数币种按 1 分步进，余数统一归末期。
-    let book_decimals = {
-        let book = BookRepo::new(&tx).get(input.book_id)?;
-        let audit = fx::book_currency_audit(&tx, input.book_id)?;
-        let currencies = fx::currency_map(&tx)?;
-        fx::display_currency_for_book(book.currency_id, audit, &currencies).decimals
-    };
-    let step = if book_decimals == 0 { 100i64 } else { 1i64 };
-    let units = input.total_cents / step;
-    let base = (units / input.periods) * step;
-    let remainder = input.total_cents - base * input.periods;
-    let mut first_id = 0i64;
-    for (sort, (index, due_ms)) in (first_sort..).zip(input.due_ms.iter().enumerate()) {
-        let seq = index as i64 + 1;
-        let amount = if seq == input.periods {
-            base + remainder
-        } else {
-            base
+    with_writable_book_on(conn, input.book_id, |tx| {
+        let repo = CycleRepo::new(tx);
+        let existing = repo.list_by_book(input.book_id)?;
+        let plan_id = existing
+            .iter()
+            .filter_map(|c| c.data_json.as_deref().and_then(parse_template))
+            .filter_map(|t| t.plan_id)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let first_sort = existing.iter().map(|c| c.sort).max().unwrap_or(0) + 1;
+        // 0 位小数币种（如 JPY）以 100 分（1 元/日元）为步进，避免产生不可展示的分数尾数；
+        // 2 位小数币种按 1 分步进，余数统一归末期。
+        let book_decimals = {
+            let book = BookRepo::new(tx).get(input.book_id)?;
+            let audit = fx::book_currency_audit(tx, input.book_id)?;
+            let currencies = fx::currency_map(tx)?;
+            fx::display_currency_for_book(book.currency_id, audit, &currencies).decimals
         };
-        let slice_name = format!("{} {seq}/{}", input.name.trim(), input.periods);
-        let (_, dtype, _period, mut tmpl) = cycle_fields_checked(
-            &tx,
-            slice_name,
-            input.detail_type,
-            amount,
-            input.period,
-            input.account_id,
-            input.group_id,
-            input.category_id,
-            input.remark.clone(),
-        )?;
-        tmpl.plan_id = Some(plan_id);
-        tmpl.plan_seq = i32::try_from(seq).map_err(|_| StorageError::Invalid("期号非法".into()))?;
-        tmpl.plan_kind = plan_kind;
-        let id = repo.insert(&Cycle {
-            book_id: input.book_id,
-            account_id: Some(input.account_id),
-            amount_cents: amount,
-            data_json: Some(encode_template(&tmpl)),
-            cycle_type: 1,
-            start_ms: Some(*due_ms),
-            next_create_ms: Some(*due_ms),
-            num: 1,
-            detail_type: dtype,
-            end_mode: END_COUNT,
-            execute_count: 1,
-            sort,
-            ..Default::default()
-        })?;
-        if first_id == 0 {
-            first_id = id;
+        let step = if book_decimals == 0 { 100i64 } else { 1i64 };
+        let units = input.total_cents / step;
+        let base = (units / input.periods) * step;
+        let remainder = input.total_cents - base * input.periods;
+        let mut first_id = 0i64;
+        for (sort, (index, due_ms)) in (first_sort..).zip(input.due_ms.iter().enumerate()) {
+            let seq = index as i64 + 1;
+            let amount = if seq == input.periods {
+                base + remainder
+            } else {
+                base
+            };
+            let slice_name = format!("{} {seq}/{}", input.name.trim(), input.periods);
+            let (_, dtype, _period, mut tmpl) = cycle_fields_checked(
+                tx,
+                slice_name,
+                input.detail_type,
+                amount,
+                input.period,
+                input.account_id,
+                input.group_id,
+                input.category_id,
+                input.remark.clone(),
+            )?;
+            tmpl.plan_id = Some(plan_id);
+            tmpl.plan_seq =
+                i32::try_from(seq).map_err(|_| StorageError::Invalid("期号非法".into()))?;
+            tmpl.plan_kind = plan_kind;
+            let id = repo.insert(&Cycle {
+                book_id: input.book_id,
+                account_id: Some(input.account_id),
+                amount_cents: amount,
+                data_json: Some(encode_template(&tmpl)),
+                cycle_type: 1,
+                start_ms: Some(*due_ms),
+                next_create_ms: Some(*due_ms),
+                num: 1,
+                detail_type: dtype,
+                end_mode: END_COUNT,
+                execute_count: 1,
+                sort,
+                ..Default::default()
+            })?;
+            if first_id == 0 {
+                first_id = id;
+            }
         }
-    }
-    tx.commit()?;
-    Ok(first_id)
+        Ok(first_id)
+    })
 }
 
 /// 周期账单启用/暂停开关（`is_pause = !enabled`，口径同旧 UI `toggle_cycle`）。
@@ -736,11 +741,11 @@ pub(crate) fn set_cycle_enabled_on(
     id: i64,
     enabled: bool,
 ) -> Result<(), StorageError> {
-    let repo = CycleRepo::new(conn);
-    let mut c = repo.get(id)?;
-    fx::ensure_book_writable(conn, c.book_id)?;
-    c.is_pause = !enabled;
-    repo.update(&c)
+    let mut c = CycleRepo::new(conn).get(id)?;
+    with_writable_book_on(conn, c.book_id, |tx| {
+        c.is_pause = !enabled;
+        CycleRepo::new(tx).update(&c)
+    })
 }
 
 /// 软删周期账单（调用方 UI 负责两击确认；回收站周期档可恢复）。
@@ -748,8 +753,7 @@ pub(crate) fn set_cycle_enabled_on(
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn soft_delete_cycle_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
     let book_id = CycleRepo::new(conn).get(id)?.book_id;
-    fx::ensure_book_writable(conn, book_id)?;
-    CycleRepo::new(conn).soft_delete(id)
+    with_writable_book_on(conn, book_id, |conn| CycleRepo::new(conn).soft_delete(id))
 }
 
 /// 删除周期账单（可选连带软删它生成的明细并重算余额）。
@@ -767,30 +771,30 @@ pub(crate) fn delete_cycle_v2_on(
 ) -> Result<i64, StorageError> {
     use rstar_storage::repo::detail::DetailRepo;
 
-    let tx = conn.unchecked_transaction()?;
-    let cycle = CycleRepo::new(&tx).get(id)?;
-    fx::ensure_book_writable(&tx, cycle.book_id)?;
-    let mut removed = 0i64;
-    if delete_details {
-        let d_repo = DetailRepo::new(&tx);
-        let rows = d_repo.list_by_cycle(id)?;
-        let ids: Vec<i64> = rows.iter().map(|d| d.id).collect();
-        ensure_deletable_details(&d_repo, &ids)?;
-        let mut accounts = Vec::<i64>::new();
-        for d in &rows {
-            for acc in [d.account_id, d.target_account_id].into_iter().flatten() {
-                if !accounts.contains(&acc) {
-                    accounts.push(acc);
+    let book_id = CycleRepo::new(conn).get(id)?.book_id;
+    with_writable_book_on(conn, book_id, |tx| {
+        let cycle = CycleRepo::new(tx).get(id)?;
+        let mut removed = 0i64;
+        if delete_details {
+            let d_repo = DetailRepo::new(tx);
+            let rows = d_repo.list_by_cycle(id)?;
+            let ids: Vec<i64> = rows.iter().map(|d| d.id).collect();
+            ensure_deletable_details(&d_repo, &ids)?;
+            let mut accounts = Vec::<i64>::new();
+            for d in &rows {
+                for acc in [d.account_id, d.target_account_id].into_iter().flatten() {
+                    if !accounts.contains(&acc) {
+                        accounts.push(acc);
+                    }
                 }
+                d_repo.soft_delete(d.id)?;
+                removed += 1;
             }
-            d_repo.soft_delete(d.id)?;
-            removed += 1;
+            recalc_accounts_checked(tx, &accounts)?;
         }
-        recalc_accounts_checked(&tx, &accounts)?;
-    }
-    CycleRepo::new(&tx).soft_delete(cycle.id)?;
-    tx.commit()?;
-    Ok(removed)
+        CycleRepo::new(tx).soft_delete(cycle.id)?;
+        Ok(removed)
+    })
 }
 
 /// 周期任务上移/下移一格（`delta = -1 / +1`；同账本内按 sort 重排）。
@@ -803,27 +807,27 @@ pub(crate) fn move_cycle_on(conn: &Connection, id: i64, delta: i64) -> Result<()
     if delta != -1 && delta != 1 {
         return Err(StorageError::Invalid("排序方向只能是 -1 或 +1".into()));
     }
-    let tx = conn.unchecked_transaction()?;
-    let repo = CycleRepo::new(&tx);
-    let cycle = repo.get(id)?;
-    fx::ensure_book_writable(&tx, cycle.book_id)?;
-    let rows = repo.list_by_book(cycle.book_id)?;
-    let Some(pos) = rows.iter().position(|r| r.id == id) else {
-        return Err(StorageError::Invalid("周期账单不存在".into()));
-    };
-    let target = pos as i64 + delta;
-    if target < 0 || target >= rows.len() as i64 {
-        return Ok(());
-    }
-    let mut order: Vec<i64> = rows.iter().map(|r| r.id).collect();
-    order.swap(pos, target as usize);
-    for (index, row_id) in order.iter().enumerate() {
-        let mut row = repo.get(*row_id)?;
-        row.sort = index as i64 + 1;
-        repo.update(&row)?;
-    }
-    tx.commit()?;
-    Ok(())
+    let book_id = CycleRepo::new(conn).get(id)?.book_id;
+    with_writable_book_on(conn, book_id, |tx| {
+        let repo = CycleRepo::new(tx);
+        let cycle = repo.get(id)?;
+        let rows = repo.list_by_book(cycle.book_id)?;
+        let Some(pos) = rows.iter().position(|r| r.id == id) else {
+            return Err(StorageError::Invalid("周期账单不存在".into()));
+        };
+        let target = pos as i64 + delta;
+        if target < 0 || target >= rows.len() as i64 {
+            return Ok(());
+        }
+        let mut order: Vec<i64> = rows.iter().map(|r| r.id).collect();
+        order.swap(pos, target as usize);
+        for (index, row_id) in order.iter().enumerate() {
+            let mut row = repo.get(*row_id)?;
+            row.sort = index as i64 + 1;
+            repo.update(&row)?;
+        }
+        Ok(())
+    })
 }
 
 /// 清除周期任务的错误标记（执行失败后由用户手动重试）。
@@ -833,12 +837,12 @@ pub(crate) fn retry_cycle(id: i64) -> Result<(), BridgeError> {
 
 /// 连接级 [`retry_cycle`]。
 pub(crate) fn retry_cycle_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
-    let repo = CycleRepo::new(conn);
-    let mut c = repo.get(id)?;
-    fx::ensure_book_writable(conn, c.book_id)?;
-    c.error = false;
-    c.error_msg = None;
-    repo.update(&c)
+    let mut c = CycleRepo::new(conn).get(id)?;
+    with_writable_book_on(conn, c.book_id, |tx| {
+        c.error = false;
+        c.error_msg = None;
+        CycleRepo::new(tx).update(&c)
+    })
 }
 
 /// 提前执行一期（不等到 next_create_ms；下一期由宿主按本地日历给出）。
@@ -867,9 +871,7 @@ pub(crate) fn execute_cycle_early_on(
     if now_ms <= 0 || next_after_ms <= now_ms {
         return Err(StorageError::Invalid("提前执行时间非法".into()));
     }
-    let tx = conn.unchecked_transaction()?;
-    let repo = CycleRepo::new(&tx);
-    let c = repo.get(id)?;
+    let c = CycleRepo::new(conn).get(id)?;
     let Some(tmpl) = c.data_json.as_deref().and_then(parse_template) else {
         return Err(StorageError::Invalid("导入历史行需重建，不可执行".into()));
     };
@@ -882,43 +884,43 @@ pub(crate) fn execute_cycle_early_on(
     let Some(account_id) = c.account_id else {
         return Err(StorageError::Invalid("请选择账户".into()));
     };
-    fx::ensure_book_writable(&tx, c.book_id)?;
-    if c.end_mode == END_COUNT && c.add_count >= c.execute_count {
-        return Err(StorageError::Invalid("周期已达执行次数上限".into()));
-    }
-    if c.end_mode == END_DATE {
-        if let Some(end) = c.end_ms {
-            if now_ms > end {
-                return Err(StorageError::Invalid("已超过周期结束日期".into()));
+    with_writable_book_on(conn, c.book_id, |tx| {
+        if c.end_mode == END_COUNT && c.add_count >= c.execute_count {
+            return Err(StorageError::Invalid("周期已达执行次数上限".into()));
+        }
+        if c.end_mode == END_DATE {
+            if let Some(end) = c.end_ms {
+                if now_ms > end {
+                    return Err(StorageError::Invalid("已超过周期结束日期".into()));
+                }
             }
         }
-    }
-    let detail_id = DetailRepo::new(&tx).insert(&Detail {
-        book_id: c.book_id,
-        detail_type: c.detail_type,
-        from_src: source::CYCLE,
-        time_ms: now_ms,
-        amount_cents: c.amount_cents,
-        currency_id: RMB_ID,
-        currency_rate_x1000: 1000,
-        group_id: tmpl.group_id,
-        category_id: tmpl.category_id,
-        account_id: Some(account_id),
-        remark: tmpl.remark.clone(),
-        last_update_ms: now_ms,
-        cycle_id: Some(c.id),
-        ..Default::default()
-    })?;
-    DetailRepo::new(&tx).set_currency_snapshot(detail_id, 100_000_000, "", "identity", false)?;
-    let mut upd = c.clone();
-    upd.next_create_ms = Some(next_after_ms);
-    upd.add_count += 1;
-    upd.error = false;
-    upd.error_msg = None;
-    repo.update(&upd)?;
-    AccountRepo::new(&tx).recalc_balance(account_id)?;
-    tx.commit()?;
-    Ok(detail_id)
+        let detail_id = DetailRepo::new(tx).insert(&Detail {
+            book_id: c.book_id,
+            detail_type: c.detail_type,
+            from_src: source::CYCLE,
+            time_ms: now_ms,
+            amount_cents: c.amount_cents,
+            currency_id: RMB_ID,
+            currency_rate_x1000: 1000,
+            group_id: tmpl.group_id,
+            category_id: tmpl.category_id,
+            account_id: Some(account_id),
+            remark: tmpl.remark.clone(),
+            last_update_ms: now_ms,
+            cycle_id: Some(c.id),
+            ..Default::default()
+        })?;
+        DetailRepo::new(tx).set_currency_snapshot(detail_id, 100_000_000, "", "identity", false)?;
+        let mut upd = c.clone();
+        upd.next_create_ms = Some(next_after_ms);
+        upd.add_count += 1;
+        upd.error = false;
+        upd.error_msg = None;
+        CycleRepo::new(tx).update(&upd)?;
+        AccountRepo::new(tx).recalc_balance(account_id)?;
+        Ok(detail_id)
+    })
 }
 
 /// 触发周期补跑（storage 引擎，幂等：同一 `next_create_ms` 不重复生成）。

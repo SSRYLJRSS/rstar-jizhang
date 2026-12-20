@@ -10,8 +10,10 @@
 //!    绝不开启嵌套事务；外层失败时一并回滚。
 //!
 //! 需要自定义写门规则的入口（回收站 `RECYCLE_TAB_BOOK` 豁免、跨账本迁移的源/目标
-//! 双写门与错误码映射）使用 [`with_autocommit_tx_on`] + 显式门校验，保持原有错误顺序与
-//! 提交后边车处理语义。
+//! 双写门与错误码映射、多账本批量）使用 [`with_checked_tx_on`] /
+//! [`with_checked_tx_value_on`] / [`with_checked_gate_on`]，把门校验与单事务仍纳入
+//! 同一门链，并保持原有错误顺序与提交后边车处理语义；导入等由存储引擎自持事务的
+//! 入口使用 [`with_writable_book_resolved_gate`]。
 
 use rusqlite::Connection;
 
@@ -90,4 +92,51 @@ pub(crate) fn with_checked_tx_on<T>(
 ) -> Result<T, StorageError> {
     gate(conn)?;
     with_autocommit_tx_on(conn, f)
+}
+
+/// 自定义写门规则的单事务入口，门阶段可产出展开结果供事务闭包复用。
+///
+/// 适用于批量回收站等需要在开事务前完成目标展开与逐项写门校验，再在单事务内
+/// 消费同一份展开结果的入口，避免校验与执行之间重复展开或时序漂移。
+pub(crate) fn with_checked_tx_value_on<G, T>(
+    conn: &Connection,
+    gate: impl FnOnce(&Connection) -> Result<G, StorageError>,
+    f: impl FnOnce(G, &Connection) -> Result<T, StorageError>,
+) -> Result<T, StorageError> {
+    let resolved = gate(conn)?;
+    with_autocommit_tx_on(conn, |tx| f(resolved, tx))
+}
+
+/// 自定义写门仅校验、事务由调用方或存储仓库自持的连接级入口。
+pub(crate) fn with_checked_gate_on<T>(
+    conn: &Connection,
+    gate: impl FnOnce(&Connection) -> Result<(), StorageError>,
+    f: impl FnOnce(&Connection) -> Result<T, StorageError>,
+) -> Result<T, StorageError> {
+    gate(conn)?;
+    f(conn)
+}
+
+/// 写门 + 由存储引擎自持事务的连接级入口。
+///
+/// 导入/撤销批次引擎会无条件开启事务并在内部提交，外层再包事务会触发嵌套
+/// `BEGIN` 错误；本入口仍走统一写门链，仅把事务所有权留给引擎自身。
+pub(crate) fn with_writable_book_gate_on<T>(
+    conn: &Connection,
+    book_id: i64,
+    f: impl FnOnce(&Connection) -> Result<T, StorageError>,
+) -> Result<T, StorageError> {
+    fx::ensure_book_writable(conn, book_id)?;
+    f(conn)
+}
+
+/// 解析所属账本后走写门（存储引擎自持事务版本）。
+pub(crate) fn with_writable_book_resolved_gate<T>(
+    resolve: impl FnOnce(&Connection) -> Result<i64, StorageError>,
+    f: impl FnOnce(&Connection) -> Result<T, StorageError>,
+) -> Result<T, BridgeError> {
+    crate::api::with_conn(|conn| {
+        let book_id = resolve(conn)?;
+        with_writable_book_gate_on(conn, book_id, f)
+    })
 }

@@ -2,7 +2,6 @@
 
 use crate::api::*;
 use rstar_core::detail_type;
-use rstar_storage::repo::CategoryRepo;
 use rstar_storage::repo::Detail;
 use rstar_storage::repo::DetailRepo;
 use rstar_storage::timeutil::civil_from_days;
@@ -10,7 +9,6 @@ use rstar_storage::timeutil::days_from_civil;
 use rstar_storage::timeutil::DAY_MS;
 use rstar_storage::StorageError;
 use rusqlite::Connection;
-use std::collections::HashMap;
 
 /// 图表页数据：区间总览 + 支出分类占比 + 支出趋势（聚合在 Rust 侧，Dart 只渲染）。
 ///
@@ -33,38 +31,108 @@ pub(crate) fn chart_summary_on(
     end_ms: i64,
     utc_offset_ms: i64,
 ) -> Result<ChartDto, StorageError> {
-    let details = DetailRepo::new(conn).list_by_range(book_id, start_ms, end_ms)?;
-    let (expense_cents, income_cents, transfer_cents) = aggregate_summary(&details);
-    // 分类占比：一级分类聚合 → 解析组名（未分类 = 空串，文案由 Dart l10n 渲染）
-    let c_repo = CategoryRepo::new(conn);
-    let mut names: HashMap<i64, String> = HashMap::new();
-    let categories = aggregate_expense_by_group(&details)
+    // 与 Detail::counts_in_regular_stats / regular_stat_delta 同一口径，整段下推
+    // SQL 聚合，避免大窗口把逐笔明细加载进内存。
+    let (expense_cents, income_cents, transfer_cents): (i64, i64, i64) = conn.query_row(
+        "SELECT
+            COALESCE(SUM(CASE WHEN d.detail_type = 0
+                THEN d.amount_cents - COALESCE(d.refund_amount_cents, 0) ELSE 0 END), 0),
+            COALESCE(SUM(CASE WHEN d.detail_type = 1
+                THEN d.amount_cents - COALESCE(d.refund_amount_cents, 0) ELSE 0 END), 0),
+            COALESCE(SUM(CASE WHEN d.detail_type = 2
+                THEN d.amount_cents ELSE 0 END), 0)
+         FROM details d
+         WHERE d.book_id = ?1 AND d.deleted = 0 AND d.time_ms >= ?2 AND d.time_ms < ?3
+           AND d.not_include = 0 AND d.bx_state = 0
+           AND NOT (d.is_pre = 1 AND COALESCE(d.paid, 1) = 0)",
+        rusqlite::params![book_id, start_ms, end_ms],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+
+    // 分类占比：GROUP BY 一级分类（NULL = 未分类）；缺少映射/已删组仍按旧口径保留
+    // group_id，名称查不到则空串。GROUP BY 前过滤净额为 0 的行，与 Rust 侧逐行跳过一致。
+    let mut groups: Vec<(Option<i64>, i64, String)> = {
+        let mut stmt = conn.prepare(
+            "SELECT d.group_id, COALESCE(g.name, ''),
+                    COALESCE(SUM(d.amount_cents - COALESCE(d.refund_amount_cents, 0)), 0)
+             FROM details d
+             LEFT JOIN type_groups g ON g.id = d.group_id
+             WHERE d.book_id = ?1 AND d.detail_type = 0 AND d.deleted = 0
+               AND d.time_ms >= ?2 AND d.time_ms < ?3
+               AND d.not_include = 0 AND d.bx_state = 0
+               AND NOT (d.is_pre = 1 AND COALESCE(d.paid, 1) = 0)
+               AND (d.amount_cents - COALESCE(d.refund_amount_cents, 0)) <> 0
+             GROUP BY d.group_id",
+        )?;
+        let rows = stmt.query_map(rusqlite::params![book_id, start_ms, end_ms], |row| {
+            Ok((
+                row.get::<_, Option<i64>>(0)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, String>(1)?,
+            ))
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    groups.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let categories = groups
         .into_iter()
-        .map(|(group_id, amount_cents)| {
-            let name = group_id
-                .and_then(|id| match names.get(&id) {
-                    Some(n) => Some(n.clone()),
-                    None => c_repo.get_group(id).ok().map(|g| {
-                        names.insert(id, g.name.clone());
-                        g.name
-                    }),
-                })
-                .unwrap_or_default();
-            ChartCategoryDto {
-                name,
-                amount_cents,
-                group_id: group_id.unwrap_or(0),
-                category_id: 0,
-            }
+        .map(|(group_id, amount_cents, name)| ChartCategoryDto {
+            name,
+            amount_cents,
+            group_id: group_id.unwrap_or(0),
+            category_id: 0,
         })
         .collect();
+
     // 趋势桶：窗口 <= 62 天按日（月视图），否则按月（年视图）
     let n_days = (end_ms - start_ms).div_euclid(DAY_MS).max(0);
     let by_month = n_days > 62;
-    let trend = if by_month {
-        aggregate_expense_by_month(&details, start_ms, utc_offset_ms)
+    let trend = if !by_month && n_days == 0 {
+        Vec::new()
     } else {
-        aggregate_expense_by_day(&details, start_ms, n_days, utc_offset_ms)
+        // SQLite 整数除法向零截断，显式换算成向下取整的本地日序号：
+        // floor(x / DAY_MS) = (x - ((x % DAY_MS) + DAY_MS) % DAY_MS) / DAY_MS。
+        // 同一查询按本地日 GROUP BY 后再在 Rust 折叠到日桶或 12 个月桶，
+        // 保持 civil_from_days 对任意时间戳（含负值）的月映射完全一致。
+        let mut stmt = conn.prepare(
+            "SELECT ((d.time_ms + ?4) - ((((d.time_ms + ?4) % ?5) + ?5) % ?5)) / ?5 AS local_day,
+                    COALESCE(SUM(d.amount_cents - COALESCE(d.refund_amount_cents, 0)), 0)
+             FROM details d
+             WHERE d.book_id = ?1 AND d.detail_type = 0 AND d.deleted = 0
+               AND d.time_ms >= ?2 AND d.time_ms < ?3
+               AND d.not_include = 0 AND d.bx_state = 0
+               AND NOT (d.is_pre = 1 AND COALESCE(d.paid, 1) = 0)
+               AND (d.amount_cents - COALESCE(d.refund_amount_cents, 0)) <> 0
+             GROUP BY local_day",
+        )?;
+        let rows = stmt.query_map(
+            rusqlite::params![book_id, start_ms, end_ms, utc_offset_ms, DAY_MS],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+        )?;
+        if by_month {
+            let (sy, sm, _) = civil_from_days((start_ms + utc_offset_ms).div_euclid(DAY_MS));
+            let start_month = i64::from(sy) * 12 + i64::from(sm) - 1;
+            let mut v = vec![0i64; 12];
+            for row in rows {
+                let (local_day, sum) = row?;
+                let (y, m, _) = civil_from_days(local_day);
+                let month_idx = i64::from(y) * 12 + i64::from(m) - 1 - start_month;
+                if (0..12).contains(&month_idx) {
+                    v[month_idx as usize] += sum;
+                }
+            }
+            v
+        } else {
+            let base = (start_ms + utc_offset_ms).div_euclid(DAY_MS);
+            let n = n_days as usize;
+            let mut v = vec![0i64; n];
+            for row in rows {
+                let (local_day, sum) = row?;
+                let idx = local_day.saturating_sub(base).clamp(0, n as i64 - 1);
+                v[idx as usize] += sum;
+            }
+            v
+        }
     };
     Ok(ChartDto {
         expense_cents,

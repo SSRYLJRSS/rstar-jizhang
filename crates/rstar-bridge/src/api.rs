@@ -988,8 +988,8 @@ pub fn set_detail_photos(detail_id: i64, photos_json: String) -> Result<i64, Bri
 
 /// 连接级 [`set_detail_photos`]。
 ///
-/// 只写 `img_json` 一列，不触碰金额/币种/余额/`last_update_ms`；单条 `UPDATE`
-/// 自身原子，且全局连接已串行化，无需额外事务。只读保护按明细自己的账本判，
+/// 只写 `img_json` 一列，不触碰金额/币种/余额/`last_update_ms`；写入经统一写门
+/// 中间件在单事务内完成，边车删除日志在提交后追加。只读保护按明细自己的账本判，
 /// 因为搜索页可跨账本查询，当前账本未必是明细所属账本。
 #[allow(dead_code)]
 pub(crate) fn set_detail_photos_on(
@@ -2489,7 +2489,7 @@ pub(crate) fn confirm_pre_details_on(
     crate::api_impl::detail::confirm_pre_details_on(conn, ids, now_ms)
 }
 
-/// 确认实现（不自建事务；调用方负责提交）。
+/// 确认实现：写门与单事务由统一中间件负责；在调用方事务内时复用外层事务。
 #[allow(dead_code)]
 pub(crate) fn confirm_pre_detail_inner(
     conn: &Connection,
@@ -6931,6 +6931,7 @@ mod tests {
     }
 
     mod wp07_tests;
+    mod wp16_db07_tests;
     mod wp16_tests;
 
     #[test]

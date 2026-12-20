@@ -1,5 +1,6 @@
 //! `api_impl::recycle` — 由 `api.rs` 薄转发调用；公开 DTO/签名见 [`crate::api`]。
 
+use super::core::{with_checked_gate_on, with_checked_tx_on, with_checked_tx_value_on};
 use crate::api::*;
 use crate::fx;
 use rstar_core::detail_type;
@@ -22,8 +23,6 @@ pub(crate) fn list_recycle(book_id: i64) -> Result<RecycleDto, BridgeError> {
 /// 连接级 [`list_recycle`]。
 pub(crate) fn list_recycle_on(conn: &Connection, book_id: i64) -> Result<RecycleDto, StorageError> {
     let c_repo = CategoryRepo::new(conn);
-    let a_repo = AccountRepo::new(conn);
-    let codes = currency_codes(conn);
     // 金额文本按账本有效显示币种小数位预格式化（旧非 RMB 待审计账本仍为 CNY 两位），
     // 与 Dart `moneyTextOf` 的纯数字格式保持一致。
     let book = BookRepo::new(conn).get(book_id)?;
@@ -32,29 +31,28 @@ pub(crate) fn list_recycle_on(conn: &Connection, book_id: i64) -> Result<Recycle
     let display = fx::display_currency_for_book(book.currency_id, audit, &currencies);
     let decimals = display.decimals;
     // 明细：行名 = 分类名（同明细列表口径）、金额带方向符号（符号在 Rust 侧解析）
-    let details = DetailRepo::new(conn)
-        .list_deleted(book_id)?
-        .into_iter()
-        .map(|d| {
-            let dto = detail_dto_of(&d, &c_repo, &a_repo, &codes, conn);
-            RecycleRowDto {
-                tab: RECYCLE_TAB_DETAIL,
-                id: d.id,
-                title: dto.category_name.clone(),
-                amount_text: format!(
-                    "{}{}",
-                    dto.sign,
-                    format_cents_for_decimals(dto.amount_cents.abs(), decimals)
-                ),
-                time_ms: dto.time_ms,
-                detail_type: dto.detail_type,
-                remark: dto.remark.clone(),
-                kind: 0,
-                month_start: 0,
-                is_pause: false,
-                period: 0,
-                imported: false,
-            }
+    let deleted_details = DetailRepo::new(conn).list_deleted(book_id)?;
+    let deleted_dtos = detail_dtos(conn, &deleted_details)?;
+    let details = deleted_details
+        .iter()
+        .zip(deleted_dtos)
+        .map(|(d, dto)| RecycleRowDto {
+            tab: RECYCLE_TAB_DETAIL,
+            id: d.id,
+            title: dto.category_name.clone(),
+            amount_text: format!(
+                "{}{}",
+                dto.sign,
+                format_cents_for_decimals(dto.amount_cents.abs(), decimals)
+            ),
+            time_ms: dto.time_ms,
+            detail_type: dto.detail_type,
+            remark: dto.remark.clone(),
+            kind: 0,
+            month_start: 0,
+            is_pause: false,
+            period: 0,
+            imported: false,
         })
         .collect();
     let accounts = AccountRepo::new(conn)
@@ -671,96 +669,99 @@ pub(crate) fn restore_recycle_batch_on(
     conn: &Connection,
     input: &BatchRecycleInput,
 ) -> Result<BatchRecycleReportDto, StorageError> {
-    let tx = conn.unchecked_transaction()?;
-    let (requested, targets) = expand_batch_recycle_targets(&tx, input, false)?;
-    let explicit_details: std::collections::HashSet<i64> = if input.scope == 0 {
-        input
-            .targets
-            .iter()
-            .filter(|t| t.tab == RECYCLE_TAB_DETAIL)
-            .map(|t| t.id)
-            .collect()
-    } else {
-        targets
-            .iter()
-            .filter(|t| t.tab == RECYCLE_TAB_DETAIL)
-            .map(|t| t.id)
-            .collect()
-    };
-    let mut affected = 0i64;
-    let mut extra_combo_members = 0i64;
-    let mut already_restored_details = std::collections::HashSet::new();
+    with_checked_tx_value_on(
+        conn,
+        |conn| expand_batch_recycle_targets(conn, input, false),
+        |(requested, targets), tx| {
+            let explicit_details: std::collections::HashSet<i64> = if input.scope == 0 {
+                input
+                    .targets
+                    .iter()
+                    .filter(|t| t.tab == RECYCLE_TAB_DETAIL)
+                    .map(|t| t.id)
+                    .collect()
+            } else {
+                targets
+                    .iter()
+                    .filter(|t| t.tab == RECYCLE_TAB_DETAIL)
+                    .map(|t| t.id)
+                    .collect()
+            };
+            let mut affected = 0i64;
+            let mut extra_combo_members = 0i64;
+            let mut already_restored_details = std::collections::HashSet::new();
 
-    for t in targets {
-        #[cfg(test)]
-        {
-            TEST_RESTORE_ORDER_TRACE.with(|v| v.borrow_mut().push(t.tab));
-            if TEST_RESTORE_FAIL_AT_TAB.with(|c| c.get()) == Some(t.tab) {
-                return Err(StorageError::Invalid(format!(
-                    "injected restore failure at tab {}",
-                    t.tab
-                )));
-            }
-        }
-        match t.tab {
-            RECYCLE_TAB_DETAIL => {
-                if already_restored_details.contains(&t.id) {
-                    continue;
-                }
-                let is_combo = DetailRepo::new(&tx).get(t.id)?.combo_group_id.is_some();
-                let (restored_ids, _) = restore_recycle_detail_in_tx(&tx, t.id)?;
-                let mut explicit_hit = 0i64;
-                let mut non_explicit_hit = 0i64;
-                for rid in restored_ids {
-                    already_restored_details.insert(rid);
-                    if explicit_details.contains(&rid) {
-                        explicit_hit += 1;
-                    } else {
-                        non_explicit_hit += 1;
+            for t in targets {
+                #[cfg(test)]
+                {
+                    TEST_RESTORE_ORDER_TRACE.with(|v| v.borrow_mut().push(t.tab));
+                    if TEST_RESTORE_FAIL_AT_TAB.with(|c| c.get()) == Some(t.tab) {
+                        return Err(StorageError::Invalid(format!(
+                            "injected restore failure at tab {}",
+                            t.tab
+                        )));
                     }
                 }
-                affected += explicit_hit;
-                if is_combo {
-                    extra_combo_members += non_explicit_hit;
+                match t.tab {
+                    RECYCLE_TAB_DETAIL => {
+                        if already_restored_details.contains(&t.id) {
+                            continue;
+                        }
+                        let is_combo = DetailRepo::new(tx).get(t.id)?.combo_group_id.is_some();
+                        let (restored_ids, _) = restore_recycle_detail_in_tx(tx, t.id)?;
+                        let mut explicit_hit = 0i64;
+                        let mut non_explicit_hit = 0i64;
+                        for rid in restored_ids {
+                            already_restored_details.insert(rid);
+                            if explicit_details.contains(&rid) {
+                                explicit_hit += 1;
+                            } else {
+                                non_explicit_hit += 1;
+                            }
+                        }
+                        affected += explicit_hit;
+                        if is_combo {
+                            extra_combo_members += non_explicit_hit;
+                        }
+                    }
+                    RECYCLE_TAB_ACCOUNT => {
+                        AccountRepo::new(tx).restore(t.id)?;
+                        affected += 1;
+                    }
+                    RECYCLE_TAB_GROUP => {
+                        CategoryRepo::new(tx).restore_group(t.id)?;
+                        affected += 1;
+                    }
+                    RECYCLE_TAB_CATEGORY => {
+                        CategoryRepo::new(tx).restore_category(t.id)?;
+                        affected += 1;
+                    }
+                    RECYCLE_TAB_BOOK => {
+                        BookRepo::new(tx).restore(t.id)?;
+                        affected += 1;
+                    }
+                    RECYCLE_TAB_BUDGET_GROUP => {
+                        BudgetRepo::new(tx).restore_group(t.id)?;
+                        affected += 1;
+                    }
+                    RECYCLE_TAB_BUDGET => {
+                        BudgetRepo::new(tx).restore_budget(t.id)?;
+                        affected += 1;
+                    }
+                    RECYCLE_TAB_CYCLE => {
+                        CycleRepo::new(tx).restore(t.id)?;
+                        affected += 1;
+                    }
+                    other => return Err(StorageError::Invalid(format!("未知回收站分档: {other}"))),
                 }
             }
-            RECYCLE_TAB_ACCOUNT => {
-                AccountRepo::new(&tx).restore(t.id)?;
-                affected += 1;
-            }
-            RECYCLE_TAB_GROUP => {
-                CategoryRepo::new(&tx).restore_group(t.id)?;
-                affected += 1;
-            }
-            RECYCLE_TAB_CATEGORY => {
-                CategoryRepo::new(&tx).restore_category(t.id)?;
-                affected += 1;
-            }
-            RECYCLE_TAB_BOOK => {
-                BookRepo::new(&tx).restore(t.id)?;
-                affected += 1;
-            }
-            RECYCLE_TAB_BUDGET_GROUP => {
-                BudgetRepo::new(&tx).restore_group(t.id)?;
-                affected += 1;
-            }
-            RECYCLE_TAB_BUDGET => {
-                BudgetRepo::new(&tx).restore_budget(t.id)?;
-                affected += 1;
-            }
-            RECYCLE_TAB_CYCLE => {
-                CycleRepo::new(&tx).restore(t.id)?;
-                affected += 1;
-            }
-            other => return Err(StorageError::Invalid(format!("未知回收站分档: {other}"))),
-        }
-    }
-    tx.commit()?;
-    Ok(BatchRecycleReportDto {
-        requested,
-        affected,
-        extra_combo_members,
-    })
+            Ok(BatchRecycleReportDto {
+                requested,
+                affected,
+                extra_combo_members,
+            })
+        },
+    )
 }
 
 /// 回收站多 scope 严格 All-or-Nothing 批量彻底删除（B10 / ADR-0089 §6）。
@@ -776,78 +777,81 @@ pub(crate) fn purge_recycle_batch_on(
     input: &BatchRecycleInput,
     photo_root: &std::path::Path,
 ) -> Result<BatchRecycleReportDto, StorageError> {
-    let (requested, targets, all_photo_ops, purged_books, affected) = {
-        let tx = conn.unchecked_transaction()?;
-        let (requested, targets) = expand_batch_recycle_targets(&tx, input, true)?;
-        let now = wall_clock_ms();
-        let mut affected = 0i64;
-        let mut all_photo_ops: Vec<rstar_storage::photo_sync::DeleteOp> = Vec::new();
-        let mut purged_books: Vec<i64> = Vec::new();
+    let (requested, targets_len, all_photo_ops, purged_books, affected) = with_checked_tx_value_on(
+        conn,
+        |conn| expand_batch_recycle_targets(conn, input, true),
+        |(requested, targets), tx| {
+            let now = wall_clock_ms();
+            let mut affected = 0i64;
+            let mut all_photo_ops: Vec<rstar_storage::photo_sync::DeleteOp> = Vec::new();
+            let mut purged_books: Vec<i64> = Vec::new();
 
-        for t in &targets {
-            #[cfg(test)]
-            if TEST_PURGE_FAIL_AT_TAB.with(|c| c.get()) == Some(t.tab) {
-                return Err(StorageError::Invalid(format!(
-                    "injected purge failure at tab {}",
-                    t.tab
-                )));
+            for t in &targets {
+                #[cfg(test)]
+                if TEST_PURGE_FAIL_AT_TAB.with(|c| c.get()) == Some(t.tab) {
+                    return Err(StorageError::Invalid(format!(
+                        "injected purge failure at tab {}",
+                        t.tab
+                    )));
+                }
+                match t.tab {
+                    RECYCLE_TAB_DETAIL => {
+                        let prev = purge_recycle_detail_in_tx(tx, t.id)?;
+                        let ops = collect_photo_removal_ops(
+                            tx,
+                            prev.as_deref(),
+                            None,
+                            rstar_storage::photo_sync::DeleteSource::Purge,
+                            t.id,
+                            now,
+                        )?;
+                        all_photo_ops.extend(ops);
+                        affected += 1;
+                    }
+                    RECYCLE_TAB_ACCOUNT => {
+                        AccountRepo::new(tx).purge(t.id)?;
+                        affected += 1;
+                    }
+                    RECYCLE_TAB_GROUP => {
+                        CategoryRepo::new(tx).purge_group(t.id)?;
+                        affected += 1;
+                    }
+                    RECYCLE_TAB_CATEGORY => {
+                        CategoryRepo::new(tx).purge_category(t.id)?;
+                        affected += 1;
+                    }
+                    RECYCLE_TAB_BOOK => {
+                        rstar_storage::repo::book::purge_in_tx(tx, t.id)?;
+                        purged_books.push(t.id);
+                        affected += 1;
+                    }
+                    RECYCLE_TAB_BUDGET_GROUP => {
+                        BudgetRepo::new(tx).purge_group(t.id)?;
+                        affected += 1;
+                    }
+                    RECYCLE_TAB_BUDGET => {
+                        BudgetRepo::new(tx).purge_budget(t.id)?;
+                        affected += 1;
+                    }
+                    RECYCLE_TAB_CYCLE => {
+                        CycleRepo::new(tx).purge(t.id)?;
+                        affected += 1;
+                    }
+                    other => {
+                        return Err(StorageError::Invalid(format!("未知回收站分档: {other}")));
+                    }
+                }
             }
-            match t.tab {
-                RECYCLE_TAB_DETAIL => {
-                    let prev = purge_recycle_detail_in_tx(&tx, t.id)?;
-                    let ops = collect_photo_removal_ops(
-                        &tx,
-                        prev.as_deref(),
-                        None,
-                        rstar_storage::photo_sync::DeleteSource::Purge,
-                        t.id,
-                        now,
-                    )?;
-                    all_photo_ops.extend(ops);
-                    affected += 1;
-                }
-                RECYCLE_TAB_ACCOUNT => {
-                    AccountRepo::new(&tx).purge(t.id)?;
-                    affected += 1;
-                }
-                RECYCLE_TAB_GROUP => {
-                    CategoryRepo::new(&tx).purge_group(t.id)?;
-                    affected += 1;
-                }
-                RECYCLE_TAB_CATEGORY => {
-                    CategoryRepo::new(&tx).purge_category(t.id)?;
-                    affected += 1;
-                }
-                RECYCLE_TAB_BOOK => {
-                    rstar_storage::repo::book::purge_in_tx(&tx, t.id)?;
-                    purged_books.push(t.id);
-                    affected += 1;
-                }
-                RECYCLE_TAB_BUDGET_GROUP => {
-                    BudgetRepo::new(&tx).purge_group(t.id)?;
-                    affected += 1;
-                }
-                RECYCLE_TAB_BUDGET => {
-                    BudgetRepo::new(&tx).purge_budget(t.id)?;
-                    affected += 1;
-                }
-                RECYCLE_TAB_CYCLE => {
-                    CycleRepo::new(&tx).purge(t.id)?;
-                    affected += 1;
-                }
-                other => return Err(StorageError::Invalid(format!("未知回收站分档: {other}"))),
-            }
-        }
-        tx.commit()?;
-        (
-            requested,
-            targets.len(),
-            all_photo_ops,
-            purged_books,
-            affected,
-        )
-    };
-    let _ = targets;
+            Ok((
+                requested,
+                targets.len(),
+                all_photo_ops,
+                purged_books,
+                affected,
+            ))
+        },
+    )?;
+    let _ = targets_len;
     // 边车墓碑文件无法纳入 SQLite 事务：只在 commit 成功后一次性写入；
     // 若边车追加失败，仅记错误日志，绝不把已提交的 DB 彻底删除回报为失败。
     if !all_photo_ops.is_empty() {
@@ -869,23 +873,24 @@ pub(crate) fn purge_recycle_batch_on(
 
 /// 连接级 [`restore_recycle`]。
 pub(crate) fn restore_recycle_on(conn: &Connection, tab: i64, id: i64) -> Result<(), StorageError> {
-    ensure_recycle_target_writable(conn, tab, id)?;
-    match tab {
-        RECYCLE_TAB_DETAIL => {
-            let tx = conn.unchecked_transaction()?;
-            restore_recycle_detail_in_tx(&tx, id)?;
-            tx.commit()?;
-            Ok(())
-        }
-        RECYCLE_TAB_ACCOUNT => AccountRepo::new(conn).restore(id),
-        RECYCLE_TAB_GROUP => CategoryRepo::new(conn).restore_group(id),
-        RECYCLE_TAB_CATEGORY => CategoryRepo::new(conn).restore_category(id),
-        RECYCLE_TAB_BOOK => BookRepo::new(conn).restore(id),
-        RECYCLE_TAB_BUDGET_GROUP => BudgetRepo::new(conn).restore_group(id),
-        RECYCLE_TAB_BUDGET => BudgetRepo::new(conn).restore_budget(id),
-        RECYCLE_TAB_CYCLE => CycleRepo::new(conn).restore(id),
-        other => Err(StorageError::Invalid(format!("未知回收站分档: {other}"))),
-    }
+    with_checked_tx_on(
+        conn,
+        |conn| ensure_recycle_target_writable(conn, tab, id),
+        |tx| match tab {
+            RECYCLE_TAB_DETAIL => {
+                restore_recycle_detail_in_tx(tx, id)?;
+                Ok(())
+            }
+            RECYCLE_TAB_ACCOUNT => AccountRepo::new(tx).restore(id),
+            RECYCLE_TAB_GROUP => CategoryRepo::new(tx).restore_group(id),
+            RECYCLE_TAB_CATEGORY => CategoryRepo::new(tx).restore_category(id),
+            RECYCLE_TAB_BOOK => BookRepo::new(tx).restore(id),
+            RECYCLE_TAB_BUDGET_GROUP => BudgetRepo::new(tx).restore_group(id),
+            RECYCLE_TAB_BUDGET => BudgetRepo::new(tx).restore_budget(id),
+            RECYCLE_TAB_CYCLE => CycleRepo::new(tx).restore(id),
+            other => Err(StorageError::Invalid(format!("未知回收站分档: {other}"))),
+        },
+    )
 }
 
 /// 回收站彻底删除（物理 DELETE；调用方 UI 负责两击确认）。
@@ -904,37 +909,52 @@ pub(crate) fn purge_recycle_on(
     id: i64,
     photo_root: &std::path::Path,
 ) -> Result<(), StorageError> {
-    ensure_recycle_target_writable(conn, tab, id)?;
-    match tab {
-        RECYCLE_TAB_DETAIL => {
-            let tx = conn.unchecked_transaction()?;
-            let previous_img = purge_recycle_detail_in_tx(&tx, id)?;
-            let ops = collect_photo_removal_ops(
-                &tx,
-                previous_img.as_deref(),
-                None,
-                rstar_storage::photo_sync::DeleteSource::Purge,
-                id,
-                wall_clock_ms(),
-            )?;
-            tx.commit()?;
-            // 边车墓碑文件无法纳入 SQLite 事务：提交后失败仅记日志，不回滚/误报失败。
-            if !ops.is_empty() {
-                if let Some(db_path) = photo_sync_db_path() {
-                    if let Err(e) = rstar_storage::photo_sync::append_delete_ops(&db_path, &ops) {
-                        log::error!("彻底删除提交后追加照片墓碑失败 detail_id={id}: {e}");
-                    }
+    if tab == RECYCLE_TAB_BOOK {
+        // 账本 purge 自带事务与提交后的照片清理，外层不再包事务以免改变
+        // 「DB 提交成功后清理照片失败」的既有语义。
+        return with_checked_gate_on(
+            conn,
+            |conn| ensure_recycle_target_writable(conn, tab, id),
+            |conn| BookRepo::new(conn).purge(id, photo_root),
+        );
+    }
+    if tab == RECYCLE_TAB_DETAIL {
+        let ops = with_checked_tx_on(
+            conn,
+            |conn| ensure_recycle_target_writable(conn, tab, id),
+            |tx| {
+                let previous_img = purge_recycle_detail_in_tx(tx, id)?;
+                collect_photo_removal_ops(
+                    tx,
+                    previous_img.as_deref(),
+                    None,
+                    rstar_storage::photo_sync::DeleteSource::Purge,
+                    id,
+                    wall_clock_ms(),
+                )
+            },
+        )?;
+        // 边车墓碑文件无法纳入 SQLite 事务：提交后失败仅记日志，不回滚/误报失败。
+        if !ops.is_empty() {
+            if let Some(db_path) = photo_sync_db_path() {
+                if let Err(e) = rstar_storage::photo_sync::append_delete_ops(&db_path, &ops) {
+                    log::error!("彻底删除提交后追加照片墓碑失败 detail_id={id}: {e}");
                 }
             }
-            Ok(())
         }
-        RECYCLE_TAB_ACCOUNT => AccountRepo::new(conn).purge(id),
-        RECYCLE_TAB_GROUP => CategoryRepo::new(conn).purge_group(id),
-        RECYCLE_TAB_CATEGORY => CategoryRepo::new(conn).purge_category(id),
-        RECYCLE_TAB_BOOK => BookRepo::new(conn).purge(id, photo_root),
-        RECYCLE_TAB_BUDGET_GROUP => BudgetRepo::new(conn).purge_group(id),
-        RECYCLE_TAB_BUDGET => BudgetRepo::new(conn).purge_budget(id),
-        RECYCLE_TAB_CYCLE => CycleRepo::new(conn).purge(id),
-        other => Err(StorageError::Invalid(format!("未知回收站分档: {other}"))),
+        return Ok(());
     }
+    with_checked_tx_on(
+        conn,
+        |conn| ensure_recycle_target_writable(conn, tab, id),
+        |tx| match tab {
+            RECYCLE_TAB_ACCOUNT => AccountRepo::new(tx).purge(id),
+            RECYCLE_TAB_GROUP => CategoryRepo::new(tx).purge_group(id),
+            RECYCLE_TAB_CATEGORY => CategoryRepo::new(tx).purge_category(id),
+            RECYCLE_TAB_BUDGET_GROUP => BudgetRepo::new(tx).purge_group(id),
+            RECYCLE_TAB_BUDGET => BudgetRepo::new(tx).purge_budget(id),
+            RECYCLE_TAB_CYCLE => CycleRepo::new(tx).purge(id),
+            other => Err(StorageError::Invalid(format!("未知回收站分档: {other}"))),
+        },
+    )
 }

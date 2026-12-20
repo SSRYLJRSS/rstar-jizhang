@@ -1,8 +1,6 @@
 //! `api_impl::config` — 由 `api.rs` 薄转发调用；公开 DTO/签名见 [`crate::api`]。
 
 use crate::api::*;
-use rstar_storage::repo::AccountRepo;
-use rstar_storage::repo::CategoryRepo;
 use rstar_storage::repo::ConfigRepo;
 use rstar_storage::repo::SearchFilter;
 use rstar_storage::repo::SearchRepo;
@@ -77,13 +75,7 @@ pub(crate) fn search_details_page_on(
         hide_system_bills(conn),
     )?;
     let (details, totals) = SearchRepo::new(conn).search_page_with_totals(&f)?;
-    let c_repo = CategoryRepo::new(conn);
-    let a_repo = AccountRepo::new(conn);
-    let codes = currency_codes(conn);
-    let rows: Vec<DetailDto> = details
-        .iter()
-        .map(|d| detail_dto_of(d, &c_repo, &a_repo, &codes, conn))
-        .collect();
+    let rows: Vec<DetailDto> = detail_dtos(conn, &details)?;
     let has_more = offset.max(0) + (rows.len() as i64) < totals.total_count;
     Ok(SearchPageDto {
         rows,
