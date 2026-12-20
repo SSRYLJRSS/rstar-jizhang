@@ -10,6 +10,9 @@
 
 pub mod api;
 
+// CT-23：api.rs 生产实现按领域拆分的内部模块（不进入 FRB 导出面）。
+pub(crate) mod api_impl;
+
 // 多币种汇率/换算内部实现（ADR-0077）：DTO 与公开入口在 api.rs。
 pub mod fx;
 

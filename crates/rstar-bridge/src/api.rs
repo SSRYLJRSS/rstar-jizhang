@@ -32,8 +32,10 @@ use rstar_storage::repo::{
     SearchFilter, SearchRepo, SearchSort, Template, TemplateRepo,
 };
 use rstar_storage::seed::{BORROW_IN, COLLECT, DEFAULT_BOOK_ID, LEND_OUT, REPAY, RMB_ID};
+#[cfg(test)]
+use rstar_storage::timeutil::days_from_civil;
 use rstar_storage::timeutil::{
-    billing_month_start_ms, civil_from_days, days_from_civil, next_billing_month_start_ms, DAY_MS,
+    billing_month_start_ms, civil_from_days, next_billing_month_start_ms, DAY_MS,
 };
 use rstar_storage::{open as open_db_file, seed, StorageError};
 use rusqlite::Connection;
@@ -79,7 +81,9 @@ impl From<rusqlite::Error> for BridgeError {
 ///
 /// 先过恢复门读锁：恢复临界区内立即返回错误，绝不阻塞在恢复函数持有的
 /// `CONN` 上，也不会读到换库中途的半套库。
-fn with_conn<T>(f: impl FnOnce(&Connection) -> Result<T, StorageError>) -> Result<T, BridgeError> {
+pub(crate) fn with_conn<T>(
+    f: impl FnOnce(&Connection) -> Result<T, StorageError>,
+) -> Result<T, BridgeError> {
     let _recovery = crate::recovery_gate::try_read()?;
     with_conn_locked(f)
 }
@@ -7711,54 +7715,15 @@ pub fn chart_summary(
 }
 
 /// 连接级 [`chart_summary`]。
-fn chart_summary_on(
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn chart_summary_on(
     conn: &Connection,
     book_id: i64,
     start_ms: i64,
     end_ms: i64,
     utc_offset_ms: i64,
 ) -> Result<ChartDto, StorageError> {
-    let details = DetailRepo::new(conn).list_by_range(book_id, start_ms, end_ms)?;
-    let (expense_cents, income_cents, transfer_cents) = aggregate_summary(&details);
-    // 分类占比：一级分类聚合 → 解析组名（未分类 = 空串，文案由 Dart l10n 渲染）
-    let c_repo = CategoryRepo::new(conn);
-    let mut names: HashMap<i64, String> = HashMap::new();
-    let categories = aggregate_expense_by_group(&details)
-        .into_iter()
-        .map(|(group_id, amount_cents)| {
-            let name = group_id
-                .and_then(|id| match names.get(&id) {
-                    Some(n) => Some(n.clone()),
-                    None => c_repo.get_group(id).ok().map(|g| {
-                        names.insert(id, g.name.clone());
-                        g.name
-                    }),
-                })
-                .unwrap_or_default();
-            ChartCategoryDto {
-                name,
-                amount_cents,
-                group_id: group_id.unwrap_or(0),
-                category_id: 0,
-            }
-        })
-        .collect();
-    // 趋势桶：窗口 <= 62 天按日（月视图），否则按月（年视图）
-    let n_days = (end_ms - start_ms).div_euclid(DAY_MS).max(0);
-    let by_month = n_days > 62;
-    let trend = if by_month {
-        aggregate_expense_by_month(&details, start_ms, utc_offset_ms)
-    } else {
-        aggregate_expense_by_day(&details, start_ms, n_days, utc_offset_ms)
-    };
-    Ok(ChartDto {
-        expense_cents,
-        income_cents,
-        transfer_cents,
-        categories,
-        trend,
-        trend_unit: i64::from(by_month),
-    })
+    crate::api_impl::report::chart_summary_on(conn, book_id, start_ms, end_ms, utc_offset_ms)
 }
 
 /// 按显式窗口数组聚合支出（RP-02/N09：12 个账单月趋势）。
@@ -7770,118 +7735,53 @@ pub fn expense_trend_windows(
     window_starts: Vec<i64>,
     window_ends: Vec<i64>,
 ) -> Result<Vec<i64>, BridgeError> {
-    if window_starts.len() != window_ends.len() {
-        return Err(BridgeError {
-            message: "窗口起止数量不一致".into(),
-        });
-    }
-    with_conn(|conn| expense_trend_windows_on(conn, book_id, &window_starts, &window_ends))
+    crate::api_impl::report::expense_trend_windows(book_id, window_starts, window_ends)
 }
 
 /// 连接级 [`expense_trend_windows`]。
-fn expense_trend_windows_on(
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn expense_trend_windows_on(
     conn: &Connection,
     book_id: i64,
     window_starts: &[i64],
     window_ends: &[i64],
 ) -> Result<Vec<i64>, StorageError> {
-    if window_starts.len() != window_ends.len() {
-        return Err(StorageError::Invalid("窗口起止数量不一致".into()));
-    }
-    let repo = DetailRepo::new(conn);
-    let mut out = Vec::with_capacity(window_starts.len());
-    for (&start, &end) in window_starts.iter().zip(window_ends.iter()) {
-        if start >= end {
-            return Err(StorageError::Invalid("时间窗口必须左闭右开且非空".into()));
-        }
-        out.push(repo.month_summary(book_id, start, end)?.expense_cents);
-    }
-    Ok(out)
+    crate::api_impl::report::expense_trend_windows_on(conn, book_id, window_starts, window_ends)
 }
 
 /// 区间收支总览（口径同 `DetailRepo::month_summary` SQL：`not_include` 剔除，
 /// 转账单独累计、不计收支；借贷/系统不进图表）。
-fn aggregate_summary(details: &[Detail]) -> (i64, i64, i64) {
-    let mut expense = 0;
-    let mut income = 0;
-    let mut transfer = 0;
-    for d in details {
-        if !d.counts_in_regular_stats() {
-            continue;
-        }
-        match d.detail_type {
-            detail_type::EXPENSE | detail_type::INCOME => {
-                let (inc, exp) = d.regular_stat_delta();
-                expense += exp;
-                income += inc;
-            }
-            detail_type::TRANSFER => transfer += d.amount_cents,
-            _ => {}
-        }
-    }
-    (expense, income, transfer)
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn aggregate_summary(details: &[Detail]) -> (i64, i64, i64) {
+    crate::api_impl::report::aggregate_summary(details)
 }
 
 /// 支出一级分类聚合（金额降序，同额按 id 升序保证结果确定；`None` 归未分类桶）。
-fn aggregate_expense_by_group(details: &[Detail]) -> Vec<(Option<i64>, i64)> {
-    let mut map: std::collections::BTreeMap<Option<i64>, i64> = Default::default();
-    for d in details {
-        let (_, exp) = d.regular_stat_delta();
-        if exp == 0 {
-            continue;
-        }
-        *map.entry(d.group_id).or_insert(0) += exp;
-    }
-    let mut v: Vec<(Option<i64>, i64)> = map.into_iter().collect();
-    v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    v
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn aggregate_expense_by_group(details: &[Detail]) -> Vec<(Option<i64>, i64)> {
+    crate::api_impl::report::aggregate_expense_by_group(details)
 }
 
 /// 按本地日支出序列：`n` 个桶（桶 0 = 窗口起点所在的本地日），
 /// 窗口尾部不足一日的明细并入最后一桶（合计不丢）。
-fn aggregate_expense_by_day(
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn aggregate_expense_by_day(
     details: &[Detail],
     start_ms: i64,
     n_days: i64,
     utc_offset_ms: i64,
 ) -> Vec<i64> {
-    let n = n_days.max(0) as usize;
-    if n == 0 {
-        return Vec::new();
-    }
-    let base = (start_ms + utc_offset_ms).div_euclid(DAY_MS);
-    let mut v = vec![0i64; n];
-    for d in details {
-        let (_, exp) = d.regular_stat_delta();
-        if exp == 0 {
-            continue;
-        }
-        let idx = (d.time_ms + utc_offset_ms)
-            .div_euclid(DAY_MS)
-            .saturating_sub(base)
-            .clamp(0, n as i64 - 1);
-        v[idx as usize] += exp;
-    }
-    v
+    crate::api_impl::report::aggregate_expense_by_day(details, start_ms, n_days, utc_offset_ms)
 }
 
 /// 按月支出序列（12 桶，按窗口起点所在本地月份归桶：跨年时环形落到 0..11）。
-fn aggregate_expense_by_month(details: &[Detail], start_ms: i64, utc_offset_ms: i64) -> Vec<i64> {
-    let (sy, sm, _) = civil_from_days((start_ms + utc_offset_ms).div_euclid(DAY_MS));
-    let start_month = i64::from(sy) * 12 + i64::from(sm) - 1;
-    let mut v = vec![0i64; 12];
-    for d in details {
-        let (_, exp) = d.regular_stat_delta();
-        if exp == 0 {
-            continue;
-        }
-        let (y, m, _) = civil_from_days((d.time_ms + utc_offset_ms).div_euclid(DAY_MS));
-        let month_idx = i64::from(y) * 12 + i64::from(m) - 1 - start_month;
-        if (0..12).contains(&month_idx) {
-            v[month_idx as usize] += exp;
-        }
-    }
-    v
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn aggregate_expense_by_month(
+    details: &[Detail],
+    start_ms: i64,
+    utc_offset_ms: i64,
+) -> Vec<i64> {
+    crate::api_impl::report::aggregate_expense_by_month(details, start_ms, utc_offset_ms)
 }
 
 /// 自然年窗口 `[1/1 00:00Z, 次年 1/1 00:00Z)`（已移除零调用 FRB 导出，仅保留单测）。
@@ -7924,9 +7824,8 @@ fn billing_month_window(month_start: i64, anchor_ms: i64) -> Result<(i64, i64), 
 
 /// 账单月文本 `YYYY-MM`（窗口起点所在年月；预算表 `month` 列口径，同旧 UI）。
 #[cfg_attr(not(test), allow(dead_code))]
-fn month_text_of(start_ms: i64) -> String {
-    let (y, m, _) = civil_from_days(start_ms.div_euclid(DAY_MS));
-    format!("{y}-{m:02}")
+pub(crate) fn month_text_of(start_ms: i64) -> String {
+    crate::api_impl::report::month_text_of(start_ms)
 }
 
 /// 账单月窗口起点 → 下一个窗口起点（保持同一「日」，越界夹到目标月月末）。
@@ -7935,12 +7834,8 @@ fn month_text_of(start_ms: i64) -> String {
 /// 窗口起点，不重复传月起算日，故此处按「起点日期 +1 月」直接推进（起点必为该月
 /// 生效日起算日的 00:00，加一月后的夹紧规则与 `timeutil::effective_month_start` 一致）。
 #[cfg_attr(not(test), allow(dead_code))]
-fn next_window_start(start_ms: i64) -> i64 {
-    let days = start_ms.div_euclid(DAY_MS);
-    let (y, m, d) = civil_from_days(days);
-    let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
-    let nd = d.min(rstar_storage::timeutil::days_in_month(ny, nm));
-    days_from_civil(ny, nm, nd) * DAY_MS
+pub(crate) fn next_window_start(start_ms: i64) -> i64 {
+    crate::api_impl::report::next_window_start(start_ms)
 }
 
 /// 元文本 → i64 分（至多两位小数；空/非法/负数 → Err）。
