@@ -84,6 +84,9 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
   /// 当前大图是否处于放大态（>1.0x）；放大时锁住 PageView 防止误翻页。
   bool _zoomed = false;
 
+  /// 大图内容代次：列表/下标/图源换代时递增，强制重建子查看器并释放旧变换矩阵。
+  int _zoomEpoch = 0;
+
   @override
   void initState() {
     super.initState();
@@ -91,13 +94,23 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
     _photos = List<String>.of(widget.photos);
     _index = _clampIndex(widget.initialIndex, _photos.length);
     _controller = PageController(initialPage: _index);
+    photoPathRevision.addListener(_onPhotoPathRevisionChanged);
     _load();
   }
 
   @override
   void dispose() {
+    photoPathRevision.removeListener(_onPhotoPathRevisionChanged);
     _controller.dispose();
     super.dispose();
+  }
+
+  void _onPhotoPathRevisionChanged() {
+    if (!mounted) return;
+    setState(() {
+      _zoomed = false;
+      _zoomEpoch++;
+    });
   }
 
   /// 读最新明细并按组根刷新：组合账单的图片只挂在首片。
@@ -113,12 +126,25 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
       if (!mounted) return;
       final parsed = parsePhotoPaths(root.imgJson);
       final consistent = isPhotoRoundTripConsistent(root);
+      final nextIndex = _clampIndex(_index, parsed.length);
+      final contentChanged =
+          _zoomed ||
+          nextIndex != _index ||
+          parsed.length != _photos.length ||
+          <int>[
+            for (var i = 0; i < parsed.length; i++)
+              if (parsed[i] != _photos[i]) i,
+          ].isNotEmpty;
       setState(() {
         _detail = root;
         _targetId = photoTargetOf(root);
         _writable = consistent;
         _photos = parsed;
-        _index = _clampIndex(_index, _photos.length);
+        _index = nextIndex;
+        if (contentChanged) {
+          _zoomed = false;
+          _zoomEpoch++;
+        }
       });
       _jumpToIndex();
       if (!consistent) {
@@ -198,6 +224,7 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
                           onPageChanged: (value) => setState(() {
                             _index = value;
                             _zoomed = false;
+                            _zoomEpoch++;
                           }),
                           itemBuilder: (context, index) =>
                               _viewerImage(context, index),
@@ -231,7 +258,9 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
       );
     }
     return _ZoomablePhoto(
-      key: ValueKey<String>('photo-viewer-zoom-host-$index'),
+      key: ValueKey<String>(
+        'photo-viewer-zoom-host-$_zoomEpoch-$index-${_photos[index]}-$path',
+      ),
       interactiveKey: photoViewerZoomKey(index),
       onZoomChanged: _setZoomed,
       child: Image.file(
@@ -494,6 +523,8 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
     setState(() {
       _photos = List<String>.of(next);
       _index = _clampIndex(nextIndex, next.length);
+      _zoomed = false;
+      _zoomEpoch++;
       // 写回期间禁用顶栏与拖动；结束时必须再重建一次，否则按钮会一直灰着。
       _saving = true;
     });
@@ -529,6 +560,8 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
     setState(() {
       _photos = List<String>.of(photos);
       _index = _clampIndex(index, photos.length);
+      _zoomed = false;
+      _zoomEpoch++;
     });
     _jumpToIndex();
   }
@@ -553,7 +586,11 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
     final next = PageController(
       initialPage: _clampIndex(_index, _photos.length),
     );
-    setState(() => _controller = next);
+    setState(() {
+      _controller = next;
+      _zoomed = false;
+      _zoomEpoch++;
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
   }
 

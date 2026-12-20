@@ -86,11 +86,18 @@ class PhotoSyncCard extends StatelessWidget {
             icon: Icons.schedule_outlined,
             iconColor: neutral,
             title: s.photoSyncLastAt,
-            trailing: Text(
-              status.lastMs > 0
-                  ? localMmddHhmm(status.lastMs)
-                  : s.photoSyncNever,
-              style: theme.textTheme.bodyMedium?.copyWith(color: neutral),
+            trailing: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 112),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: Text(
+                  status.lastMs > 0
+                      ? localMmddHhmm(status.lastMs)
+                      : s.photoSyncNever,
+                  style: theme.textTheme.bodyMedium?.copyWith(color: neutral),
+                ),
+              ),
             ),
           ),
           if (status.lastError.isNotEmpty) ...<Widget>[

@@ -439,36 +439,52 @@ class AutoBookkeepingView extends StatelessWidget {
         : (paused ? scheme.tertiary : scheme.primary);
     return AppCard(
       padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
-      child: GroupedListTile(
-        icon: Icons.play_circle_outline,
-        title: s.autoStatusTitle,
-        subtitle: s.autoStatusHint,
-        trailingMaxWidthFactor: 0.5,
-        trailing: Wrap(
-          crossAxisAlignment: WrapCrossAlignment.center,
-          alignment: WrapAlignment.end,
-          children: <Widget>[
-            Text(
-              statusText,
-              style: theme.textTheme.bodyMedium?.copyWith(color: statusColor),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          GroupedListTile(
+            icon: Icons.play_circle_outline,
+            title: s.autoStatusTitle,
+            subtitle: s.autoStatusHint,
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s16,
+              0,
+              Tokens.s16,
+              Tokens.s8,
             ),
-            if (enabled)
-              TextButton(
-                style: TextButton.styleFrom(
-                  minimumSize: const Size(0, Tokens.touchTarget),
-                  padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
-                ),
-                onPressed: busy ? null : () => onTogglePaused(!paused),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
+            child: Row(
+              children: <Widget>[
+                Expanded(
                   child: Text(
-                    paused ? s.autoStatusResume : s.autoStatusPause,
-                    style: const TextStyle(fontSize: Tokens.fontLabel),
+                    statusText,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: statusColor,
+                    ),
                   ),
                 ),
-              ),
-          ],
-        ),
+                if (enabled)
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(0, Tokens.touchTarget),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: Tokens.s8,
+                      ),
+                    ),
+                    onPressed: busy ? null : () => onTogglePaused(!paused),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        paused ? s.autoStatusResume : s.autoStatusPause,
+                        style: const TextStyle(fontSize: Tokens.fontLabel),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

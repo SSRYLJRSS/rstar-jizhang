@@ -760,7 +760,7 @@ void main() {
       await tester.pumpWidget(_app(const ImportExportPage()));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.text('Import standard ledger (CSV / XLSX)'), findsOneWidget);
+      expect(find.text('Import standard entries (CSV / XLSX)'), findsOneWidget);
       expect(find.text('Standard columns (18)'), findsOneWidget);
       // 旧格式/外部账单只做说明，没有可点击入口
       expect(find.textContaining('Convert WeChat, Alipay'), findsOneWidget);

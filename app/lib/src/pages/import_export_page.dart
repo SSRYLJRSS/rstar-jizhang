@@ -694,11 +694,35 @@ class _ImportExportPageState extends State<ImportExportPage> {
                                 '${s.importCsvReport(batch.imported, batch.skipped)}'
                                 '$statusNote',
                             trailing: (!legacyReadOnly && batch.status == 1)
-                                ? TextButton(
-                                    onPressed: _busy
-                                        ? null
-                                        : () => _undoBatch(batch),
-                                    child: Text(s.undoImport),
+                                ? ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      maxWidth: 112,
+                                    ),
+                                    child: TextButton(
+                                      style: TextButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: Tokens.s4,
+                                        ),
+                                        minimumSize: const Size(
+                                          0,
+                                          Tokens.touchTarget,
+                                        ),
+                                        tapTargetSize:
+                                            MaterialTapTargetSize.shrinkWrap,
+                                      ),
+                                      onPressed: _busy
+                                          ? null
+                                          : () => _undoBatch(batch),
+                                      child: FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: Text(
+                                          s.undoImport,
+                                          style: const TextStyle(
+                                            fontSize: Tokens.fontLabel,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
                                   )
                                 : null,
                           );

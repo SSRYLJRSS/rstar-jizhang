@@ -656,7 +656,7 @@ void main() {
     expect(zh.singleCurrencyNoticeBody, '虽然现在支持多个货币，但一个账本只能用一个货币');
     expect(
       en.singleCurrencyNoticeBody,
-      'Although multiple currencies are supported, each ledger can use only one currency.',
+      'Although multiple currencies are supported, each book can use only one currency.',
     );
     expect(zh.singleCurrencyNoticeAction, '知道了');
     expect(en.singleCurrencyNoticeAction, 'Got it');
@@ -683,7 +683,7 @@ void main() {
       'Choose books to display each on its own basis (not added across books).',
     );
     expect(zh.importStandardTitle, '导入标准账单（CSV / XLSX）');
-    expect(en.importStandardTitle, 'Import standard ledger (CSV / XLSX)');
+    expect(en.importStandardTitle, 'Import standard entries (CSV / XLSX)');
     expect(zh.importLegacyReadOnlyBatch, '历史归档（只读）');
     expect(en.importLegacyReadOnlyBatch, 'Legacy archive (read-only)');
   });
@@ -823,4 +823,90 @@ void main() {
         .join('\n');
     expect(RegExp(r'[一-鿿]').hasMatch(body), isFalse);
   });
+
+  test(
+    'RstarStringsEn 术语守卫：book/entry/note/Auto bookkeeping/Aliyun Drive 单一口径',
+    () {
+      final source = _l10nSource();
+      final start = source.indexOf('class RstarStringsEn');
+      expect(start, greaterThanOrEqualTo(0));
+      final body = source
+          .substring(start)
+          .split('\n')
+          .where((String line) => !line.trimLeft().startsWith('//'))
+          .map((String line) => line.replaceFirst(RegExp(r'//.*$'), ''))
+          .join('\n');
+      final literal = RegExp(
+        r"'((?:\\.|[^'\\])*)'"
+        r'|"((?:\\.|[^"\\])*)"',
+      );
+      final strings = <String>[
+        for (final match in literal.allMatches(body))
+          if ((match.group(1) ?? match.group(2)) case final String text) text,
+      ];
+      expect(strings.length, greaterThan(100));
+      const allowedPhrases = <String>[
+        'Xiaoxing Ledger',
+        'Remind me to record at a fixed time',
+      ];
+      for (final phrase in allowedPhrases) {
+        expect(
+          strings.any((String text) => text.contains(phrase)),
+          isTrue,
+          reason: phrase,
+        );
+      }
+      final patterns = <String, RegExp>{
+        'ledger': RegExp(r'\bledger\b', caseSensitive: false),
+        'bill': RegExp(r'\bbills?\b', caseSensitive: false),
+        'record': RegExp(r'\brecords?\b', caseSensitive: false),
+        'remark': RegExp(r'\bremarks?\b', caseSensitive: false),
+        'alipan': RegExp(r'\balipan\b', caseSensitive: false),
+        'auto-bookkeeping': RegExp(r'auto-bookkeeping', caseSensitive: false),
+      };
+      final violations = <String>[];
+      for (final text in strings) {
+        var scan = text;
+        for (final phrase in allowedPhrases) {
+          scan = scan.replaceAll(phrase, ' ');
+        }
+        for (final entry in patterns.entries) {
+          if (entry.value.hasMatch(scan)) {
+            violations.add('${entry.key}: $text');
+          }
+        }
+      }
+      expect(violations, isEmpty, reason: violations.join('\n'));
+
+      // 可判别断言：旧混用文案会被上述守卫与以下抽查拦住。
+      expect(
+        en.singleCurrencyNoticeBody,
+        'Although multiple currencies are supported, each book can use only one currency.',
+      );
+      expect(en.photoRestoreTitle, 'Book & photo restore');
+      expect(
+        en.photoRestorePreviewBody('Trip', 2, 1, '1 MB'),
+        contains('This replaces the local book and photos'),
+      );
+      expect(en.autoDraftConfirmed, 'Saved to book');
+      expect(en.noRecentBill, 'No entries this month');
+      expect(en.photoViewerDeleteTitle, 'Remove this photo from the entry?');
+      expect(
+        en.photoSyncDeleteConfirmBody(2, 10, '20%'),
+        contains('other entries are kept'),
+      );
+      expect(en.deleteRefundChildBlocked, contains('refund entry'));
+      expect(
+        en.migrationCleanupKindText('non_borrow_split_records_deleted'),
+        'Legacy member split entries',
+      );
+      expect(en.importStandardTitle, 'Import standard entries (CSV / XLSX)');
+      expect(en.autoSceneWechatBillDetail, 'Transaction details');
+      expect(en.xxjzImportTitle, 'Migrate from Xiaoxing Ledger');
+      expect(en.addRemark, 'Add note');
+      expect(en.commonRemarks, 'Common notes');
+      expect(en.autoRulesTitle, 'Auto bookkeeping rules');
+      expect(en.cloudDbHomeRestoreHint, contains('Aliyun Drive'));
+    },
+  );
 }

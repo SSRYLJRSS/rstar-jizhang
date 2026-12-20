@@ -1558,12 +1558,26 @@ class _BackupPageState extends State<BackupPage> {
           : record.name,
       subtitle: _recordSubtitle(s, record),
       trailing: isLatest
-          ? TextButton(
-              key: const Key('backup-record-restore-latest'),
-              onPressed: _busy || !record.valid
-                  ? null
-                  : () => _restoreRecord(record),
-              child: Text(s.backupRestore),
+          ? ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 112),
+              child: TextButton(
+                key: const Key('backup-record-restore-latest'),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: Tokens.s4),
+                  minimumSize: const Size(0, Tokens.touchTarget),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: _busy || !record.valid
+                    ? null
+                    : () => _restoreRecord(record),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    s.backupRestore,
+                    style: const TextStyle(fontSize: Tokens.fontLabel),
+                  ),
+                ),
+              ),
             )
           : PopupMenuButton<String>(
               enabled: !_busy,
@@ -1596,10 +1610,17 @@ class _BackupPageState extends State<BackupPage> {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        Text(
-          value,
-          style: theme.textTheme.bodyMedium?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 96),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: Text(
+              value,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
           ),
         ),
         const Icon(Icons.chevron_right, size: Tokens.iconSm),

@@ -181,12 +181,28 @@ class PairedRestoreSection extends StatelessWidget {
                   title: candidates[i].ledger.name,
                   subtitle: _subtitle(s, candidates[i]),
                   subtitleMaxLines: 4,
-                  trailing: TextButton(
-                    key: Key('photo-restore-${candidates[i].ledger.fileId}'),
-                    onPressed: actionsEnabled
-                        ? () => onRestore(candidates[i])
-                        : null,
-                    child: Text(s.photoRestoreButton),
+                  trailing: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 112),
+                    child: TextButton(
+                      key: Key('photo-restore-${candidates[i].ledger.fileId}'),
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: Tokens.s4,
+                        ),
+                        minimumSize: const Size(0, Tokens.touchTarget),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed: actionsEnabled
+                          ? () => onRestore(candidates[i])
+                          : null,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          s.photoRestoreButton,
+                          style: const TextStyle(fontSize: Tokens.fontLabel),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
                 if (i < candidates.length - 1) _divider(context),

@@ -511,14 +511,14 @@ void main() {
         'Equivalent to 86.40 CNY',
       );
       expect(zh.importStandardTitle, '导入标准账单（CSV / XLSX）');
-      expect(en.importStandardTitle, 'Import standard ledger (CSV / XLSX)');
+      expect(en.importStandardTitle, 'Import standard entries (CSV / XLSX)');
       // ADR-0083 新 key（中英成对）。
       expect(zh.singleCurrencyNoticeTitle, '提示');
       expect(en.singleCurrencyNoticeTitle, 'Notice');
       expect(zh.singleCurrencyNoticeBody, '虽然现在支持多个货币，但一个账本只能用一个货币');
       expect(
         en.singleCurrencyNoticeBody,
-        'Although multiple currencies are supported, each ledger can use only one currency.',
+        'Although multiple currencies are supported, each book can use only one currency.',
       );
       expect(zh.singleCurrencyNoticeAction, '知道了');
       expect(en.singleCurrencyNoticeAction, 'Got it');

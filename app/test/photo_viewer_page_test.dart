@@ -106,6 +106,20 @@ Future<void> _pump(WidgetTester tester, PhotoViewerPage page) async {
 IconButton _button(WidgetTester tester, Key key) =>
     tester.widget<IconButton>(find.byKey(key));
 
+double _zoomScale(WidgetTester tester, int index) => tester
+    .widget<InteractiveViewer>(find.byKey(photoViewerZoomKey(index)))
+    .transformationController!
+    .value
+    .getMaxScaleOnAxis();
+
+Future<void> _doubleTapZoom(WidgetTester tester, int index) async {
+  final finder = find.byKey(photoViewerZoomKey(index));
+  await tester.tap(finder);
+  await tester.pump(const Duration(milliseconds: 50));
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+}
+
 void main() {
   setUp(resetPhotoPathCacheForTest);
   tearDown(resetPhotoPathCacheForTest);
@@ -237,9 +251,11 @@ void main() {
 
     await tester.tap(find.byKey(photoViewerDeleteKey));
     await tester.pumpAndSettle();
-    expect(find.text('Remove this photo from the bill?'), findsOneWidget);
+    expect(find.text('Remove this photo from the entry?'), findsOneWidget);
     expect(
-      find.text('Only removes it from the bill; the file stays on your phone.'),
+      find.text(
+        'Only removes it from the entry; the file stays on your phone.',
+      ),
       findsOneWidget,
     );
     await tester.tap(find.text('Delete'));
@@ -317,7 +333,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.text('This bill was deleted or is no longer writable'),
+      find.text('This entry was deleted or is no longer writable'),
       findsOneWidget,
     );
     expect(find.text('1 / 2'), findsOneWidget);
@@ -618,6 +634,172 @@ void main() {
       await tester.drag(find.byType(PageView), const Offset(-500, 0));
       await tester.pumpAndSettle();
       expect(find.text('1 / 2'), findsOneWidget);
+    });
+
+    testWidgets('缩放态新增照片：新图 1.0x、解除锁页并可翻页', (tester) async {
+      debugSetPhotoPathCacheForTest('C:/tmp/gen-1', generationName: 'gen-1');
+      final photos = <String>['book_1/a.jpg', 'book_1/b.jpg'];
+      final source = _FakeSource(
+        details: <int, DetailDto>{7: _withPaths(photos)},
+      );
+      await _pump(
+        tester,
+        PhotoViewerPage(
+          detailId: 7,
+          bookId: 1,
+          photos: photos,
+          dataSource: source,
+          pickPhoto: ({required bookId, required camera}) async =>
+              'book_1/new.jpg',
+        ),
+      );
+
+      await _doubleTapZoom(tester, 0);
+      expect(_zoomScale(tester, 0), closeTo(2.5, 0.01));
+      expect(
+        tester.widget<PageView>(find.byType(PageView)).physics,
+        isA<NeverScrollableScrollPhysics>(),
+      );
+
+      await tester.tap(find.byKey(photoViewerAddKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(photoSourceGalleryKey));
+      await tester.pumpAndSettle();
+
+      expect(find.text('3 / 3'), findsOneWidget);
+      expect(_zoomScale(tester, 2), closeTo(1.0, 0.001));
+      expect(tester.widget<PageView>(find.byType(PageView)).physics, isNull);
+      await tester.drag(find.byType(PageView), const Offset(500, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 3'), findsOneWidget);
+    });
+
+    testWidgets('缩放态移除当前照片：复用位置的新图从 1.0x 开始且可翻页', (tester) async {
+      debugSetPhotoPathCacheForTest('C:/tmp/gen-1', generationName: 'gen-1');
+      final photos = <String>['book_1/a.jpg', 'book_1/b.jpg', 'book_1/c.jpg'];
+      final source = _FakeSource(
+        details: <int, DetailDto>{7: _withPaths(photos)},
+      );
+      await _pump(
+        tester,
+        PhotoViewerPage(
+          detailId: 7,
+          bookId: 1,
+          photos: photos,
+          dataSource: source,
+        ),
+      );
+
+      await _doubleTapZoom(tester, 0);
+      expect(_zoomScale(tester, 0), closeTo(2.5, 0.01));
+
+      await tester.tap(find.byKey(photoViewerDeleteKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('1 / 2'), findsOneWidget);
+      expect(_zoomScale(tester, 0), closeTo(1.0, 0.001));
+      expect(tester.widget<PageView>(find.byType(PageView)).physics, isNull);
+      await tester.drag(find.byType(PageView), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 2'), findsOneWidget);
+    });
+
+    testWidgets('缩放态重排照片：当前图换位后 1.0x、解除锁页并可翻页', (tester) async {
+      debugSetPhotoPathCacheForTest('C:/tmp/gen-1', generationName: 'gen-1');
+      final photos = <String>['book_1/a.jpg', 'book_1/b.jpg', 'book_1/c.jpg'];
+      final source = _FakeSource(
+        details: <int, DetailDto>{7: _withPaths(photos)},
+      );
+      await _pump(
+        tester,
+        PhotoViewerPage(
+          detailId: 7,
+          bookId: 1,
+          photos: photos,
+          dataSource: source,
+        ),
+      );
+
+      await _doubleTapZoom(tester, 0);
+      expect(_zoomScale(tester, 0), closeTo(2.5, 0.01));
+
+      tester
+          .widget<ReorderableListView>(find.byType(ReorderableListView))
+          .onReorderItem!(0, 2);
+      await tester.pumpAndSettle();
+
+      expect(find.text('3 / 3'), findsOneWidget);
+      expect(_zoomScale(tester, 2), closeTo(1.0, 0.001));
+      expect(tester.widget<PageView>(find.byType(PageView)).physics, isNull);
+      await tester.drag(find.byType(PageView), const Offset(500, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 3'), findsOneWidget);
+    });
+
+    testWidgets('缩放态图源换代刷新：旧变换释放、解除锁页', (tester) async {
+      debugSetPhotoPathCacheForTest('C:/tmp/gen-1', generationName: 'gen-1');
+      final photos = <String>['book_1/a.jpg', 'book_1/b.jpg'];
+      final source = _FakeSource(
+        details: <int, DetailDto>{7: _withPaths(photos)},
+      );
+      await _pump(
+        tester,
+        PhotoViewerPage(
+          detailId: 7,
+          bookId: 1,
+          photos: photos,
+          dataSource: source,
+        ),
+      );
+
+      await _doubleTapZoom(tester, 0);
+      expect(_zoomScale(tester, 0), closeTo(2.5, 0.01));
+      expect(
+        tester.widget<PageView>(find.byType(PageView)).physics,
+        isA<NeverScrollableScrollPhysics>(),
+      );
+
+      debugSetPhotoPathCacheForTest('C:/tmp/gen-2', generationName: 'gen-2');
+      await tester.pumpAndSettle();
+
+      expect(_zoomScale(tester, 0), closeTo(1.0, 0.001));
+      expect(tester.widget<PageView>(find.byType(PageView)).physics, isNull);
+      await tester.drag(find.byType(PageView), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 2'), findsOneWidget);
+    });
+
+    testWidgets('缩放态缩略条切页：新旧页变换都重置为 1.0x', (tester) async {
+      debugSetPhotoPathCacheForTest('C:/tmp/gen-1', generationName: 'gen-1');
+      final photos = <String>['book_1/a.jpg', 'book_1/b.jpg'];
+      final source = _FakeSource(
+        details: <int, DetailDto>{7: _withPaths(photos)},
+      );
+      await _pump(
+        tester,
+        PhotoViewerPage(
+          detailId: 7,
+          bookId: 1,
+          photos: photos,
+          dataSource: source,
+        ),
+      );
+
+      await _doubleTapZoom(tester, 0);
+      expect(_zoomScale(tester, 0), closeTo(2.5, 0.01));
+
+      await tester.tap(find.byKey(photoViewerThumbKey(1)));
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 2'), findsOneWidget);
+      expect(_zoomScale(tester, 1), closeTo(1.0, 0.001));
+      expect(tester.widget<PageView>(find.byType(PageView)).physics, isNull);
+
+      await tester.tap(find.byKey(photoViewerThumbKey(0)));
+      await tester.pumpAndSettle();
+      expect(find.text('1 / 2'), findsOneWidget);
+      expect(_zoomScale(tester, 0), closeTo(1.0, 0.001));
     });
   });
 }

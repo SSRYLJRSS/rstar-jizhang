@@ -9,7 +9,10 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show Int64List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/backup_service.dart';
 import 'package:rstar_flutter/src/calendar.dart';
+import 'package:rstar_flutter/src/cloud/alipan.dart';
+import 'package:rstar_flutter/src/cloud/backup_password_store.dart';
 import 'package:rstar_flutter/src/currency.dart';
 import 'package:rstar_flutter/src/db.dart';
 import 'package:rstar_flutter/src/design/components/grouped_list_tile.dart';
@@ -29,16 +32,20 @@ import 'package:rstar_flutter/src/pages/charts/report_data.dart';
 import 'package:rstar_flutter/src/pages/charts/report_models.dart';
 import 'package:rstar_flutter/src/pages/charts/report_preferences.dart';
 import 'package:rstar_flutter/src/pages/charts/report_views.dart';
+import 'package:rstar_flutter/src/pages/backup_page.dart';
 import 'package:rstar_flutter/src/pages/charts_page.dart';
+import 'package:rstar_flutter/src/pages/cloud_page.dart';
 import 'package:rstar_flutter/src/pages/categories_page.dart';
 import 'package:rstar_flutter/src/pages/create/create_data_source.dart';
 import 'package:rstar_flutter/src/pages/create_page.dart';
 import 'package:rstar_flutter/src/pages/create_settings_page.dart';
 import 'package:rstar_flutter/src/pages/cycles_page.dart';
 import 'package:rstar_flutter/src/pages/home_page.dart';
+import 'package:rstar_flutter/src/pages/import_export_page.dart';
 import 'package:rstar_flutter/src/pages/home_settings_page.dart';
 import 'package:rstar_flutter/src/pages/list_page.dart';
 import 'package:rstar_flutter/src/pages/receivable_page.dart';
+import 'package:rstar_flutter/src/pages/recycle_page.dart';
 import 'package:rstar_flutter/src/pages/reimburse_page.dart';
 import 'package:rstar_flutter/src/pages/report_custom_page.dart';
 import 'package:rstar_flutter/src/pages/search_filter_page.dart';
@@ -538,11 +545,237 @@ class _FeeApi extends FakeFxApi {
             met: false,
           ),
         );
+      case #crateApiListImportBatches:
+        return Future<List<ImportBatchDto>>.value(const <ImportBatchDto>[
+          ImportBatchDto(
+            id: 1,
+            source: 'csv',
+            fileName:
+                'very-long-import-file-name-for-narrow-english-screen.csv',
+            createdMs: 1764000000000,
+            total: 120,
+            imported: 118,
+            skipped: 2,
+            status: 1,
+          ),
+          ImportBatchDto(
+            id: 2,
+            source: 'xxjz-lch',
+            fileName: '',
+            createdMs: 1764000000000,
+            total: 2,
+            imported: 1,
+            skipped: 1,
+            status: 2,
+          ),
+        ]);
       default:
         return super.noSuchMethod(invocation);
     }
   }
 }
+
+class _OverflowPasswordStore implements BackupPasswordStore {
+  const _OverflowPasswordStore();
+
+  @override
+  Future<BackupPasswordStatus> status() async =>
+      const BackupPasswordStatus(has: false);
+
+  @override
+  Future<bool> setPassword(String password) async => true;
+
+  @override
+  Future<String?> getPassword() async => null;
+
+  @override
+  Future<bool> clearPassword() async => true;
+}
+
+RecycleDto _overflowRecycle() => RecycleDto(
+  details: <RecycleRowDto>[
+    const RecycleRowDto(
+      tab: 0,
+      id: 1,
+      title: 'Very long expense category name for narrow English layout',
+      amountText: '-123,456.78',
+      timeMs: 1764000000000,
+      detailType: 0,
+      remark:
+          'A very long synthetic note used to verify narrow-screen overflow',
+      kind: 0,
+      monthStart: 0,
+      isPause: false,
+      period: 0,
+      imported: false,
+    ),
+  ],
+  accounts: <RecycleRowDto>[
+    const RecycleRowDto(
+      tab: 1,
+      id: 2,
+      title: 'Long deleted account name for overflow verification',
+      amountText: '987,654.32',
+      timeMs: 0,
+      detailType: 0,
+      remark: '',
+      kind: 0,
+      monthStart: 0,
+      isPause: false,
+      period: 0,
+      imported: false,
+    ),
+  ],
+  groups: <RecycleRowDto>[
+    const RecycleRowDto(
+      tab: 2,
+      id: 3,
+      title: 'Long deleted category group name for overflow verification',
+      amountText: '',
+      timeMs: 0,
+      detailType: 0,
+      remark: '',
+      kind: 0,
+      monthStart: 0,
+      isPause: false,
+      period: 0,
+      imported: false,
+    ),
+  ],
+  categories: <RecycleRowDto>[
+    const RecycleRowDto(
+      tab: 3,
+      id: 4,
+      title: 'Long deleted subcategory name for overflow verification',
+      amountText: '',
+      timeMs: 0,
+      detailType: 0,
+      remark: '',
+      kind: 0,
+      monthStart: 0,
+      isPause: false,
+      period: 0,
+      imported: false,
+    ),
+  ],
+  books: <RecycleRowDto>[
+    const RecycleRowDto(
+      tab: 4,
+      id: 5,
+      title: 'Long deleted book name for overflow verification',
+      amountText: '',
+      timeMs: 0,
+      detailType: 0,
+      remark: '',
+      kind: 0,
+      monthStart: 5,
+      isPause: false,
+      period: 0,
+      imported: false,
+    ),
+  ],
+  budgetGroups: <RecycleRowDto>[
+    const RecycleRowDto(
+      tab: 5,
+      id: 6,
+      title: 'Long deleted budget group name for overflow verification',
+      amountText: '',
+      timeMs: 0,
+      detailType: 0,
+      remark: '',
+      kind: 0,
+      monthStart: 0,
+      isPause: false,
+      period: 0,
+      imported: false,
+    ),
+  ],
+  budgets: <RecycleRowDto>[
+    const RecycleRowDto(
+      tab: 6,
+      id: 7,
+      title: '2026-12 long deleted budget name for overflow verification',
+      amountText: '123,456.78',
+      timeMs: 0,
+      detailType: 0,
+      remark: '',
+      kind: 0,
+      monthStart: 0,
+      isPause: false,
+      period: 0,
+      imported: false,
+    ),
+  ],
+  cycles: <RecycleRowDto>[
+    const RecycleRowDto(
+      tab: 7,
+      id: 8,
+      title: 'Long deleted recurring entry name for overflow verification',
+      amountText: '123,456.78',
+      timeMs: 1764000000000,
+      detailType: 0,
+      remark: '',
+      kind: 0,
+      monthStart: 0,
+      isPause: false,
+      period: 0,
+      imported: false,
+    ),
+  ],
+);
+
+BackupFileDto _overflowBackupFile() => const BackupFileDto(
+  path: '/tmp/backups/rstar-2026-11-30-very-long-backup-name.db',
+  name: 'rstar-2026-11-30-very-long-backup-name-for-narrow-screen.db',
+  sizeBytes: 12345678,
+  createdMs: 1764000000000,
+  detailCount: 128,
+  amountSumCents: -123456789,
+  schemaVersion: 1,
+  valid: true,
+  legacy: false,
+);
+
+RstarFileInfo _overflowBundle() => const RstarFileInfo(
+  path: '/tmp/backups/rstar-2026-11-30-very-long-bundle-name.rstar',
+  name: 'rstar-2026-11-30-very-long-bundle-name.rstar',
+  sizeBytes: 3456789,
+  createdMs: 1764000000000,
+  encrypted: true,
+);
+
+BackupSnapshot _overflowBackupSnapshot() => BackupSnapshot(
+  dir: '/tmp/backups',
+  legacyDir: '',
+  files: <BackupFileDto>[_overflowBackupFile()],
+  auto: true,
+  intervalHours: 72,
+  keep: 5,
+  lastMs: 1764000000000,
+  bundles: <RstarFileInfo>[_overflowBundle()],
+  hasPassword: true,
+);
+
+CloudSnapshot _overflowCloudSnapshot() => CloudSnapshot(
+  connected: true,
+  files: <AlipanFile>[
+    AlipanFile(
+      fileId: 'f1',
+      name: 'rstar-2026-11-30-very-long-cloud-backup-name.db',
+      size: 12345678,
+      createdAt: '2026-11-30 10:00',
+    ),
+  ],
+  auto: true,
+  keep: 5,
+  localFiles: <BackupFileDto>[_overflowBackupFile()],
+  localLastMs: 1764000000000,
+  configured: true,
+  uploadMode: kAlipanUploadInstant,
+  bundles: <RstarFileInfo>[_overflowBundle()],
+  hasPassword: true,
+  latestBundleMs: 1764000000000,
+);
 
 AccountRowDto _creditAccount() => const AccountRowDto(
   id: 2,
@@ -2155,6 +2388,70 @@ void main() {
       await tester.pumpWidget(appEn(const ThemeSettingsPage()));
       await tester.pumpAndSettle();
       await _scrollThrough(tester, reason: '英文主题与显示页');
+    });
+
+    testWidgets('320×640 @2.0x 英文回收站页不溢出', (tester) async {
+      _set320(tester);
+      Widget appEn(Widget home) => _app(home, locale: const Locale('en'));
+      await tester.pumpWidget(
+        appEn(RecyclePage(loader: () async => _overflowRecycle())),
+      );
+      await tester.pumpAndSettle();
+      await _scrollThrough(tester, reason: '英文回收站页');
+      for (final key in <String>[
+        'recycle-count-book',
+        'recycle-count-account',
+        'recycle-count-detail',
+        'recycle-count-category',
+        'recycle-count-budget',
+        'recycle-count-cycle',
+      ]) {
+        await tester.tap(find.byKey(ValueKey<String>(key)));
+        await tester.pumpAndSettle();
+        await _scrollThrough(tester, reason: '英文回收站页 $key');
+      }
+    });
+
+    testWidgets('320×640 @2.0x 英文备份页不溢出', (tester) async {
+      _set320(tester);
+      Widget appEn(Widget home) => _app(home, locale: const Locale('en'));
+      await tester.pumpWidget(
+        appEn(
+          BackupPage(
+            loadSnapshot: () async => _overflowBackupSnapshot(),
+            loadCloud: () async => const CloudSummary(),
+            passwordStore: const _OverflowPasswordStore(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _scrollThrough(tester, reason: '英文备份页');
+    });
+
+    testWidgets('320×640 @2.0x 英文云备份页不溢出', (tester) async {
+      _set320(tester);
+      Widget appEn(Widget home) => _app(home, locale: const Locale('en'));
+      await tester.pumpWidget(
+        appEn(CloudPage(loadSnapshot: () async => _overflowCloudSnapshot())),
+      );
+      await tester.pumpAndSettle();
+      await _scrollThrough(tester, reason: '英文云备份页');
+    });
+
+    testWidgets('320×640 @2.0x 英文导入导出页不溢出', (tester) async {
+      _set320(tester);
+      const RstarStringsEn en = RstarStringsEn();
+      Widget appEn(Widget home) => _app(home, locale: const Locale('en'));
+      await tester.pumpWidget(appEn(const ImportExportPage()));
+      await tester.pumpAndSettle();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+      await _scrollThrough(tester, reason: '英文导入导出页（导入）');
+      await tester.tap(find.text(en.ioTabExport));
+      await tester.pumpAndSettle();
+      await _scrollThrough(tester, reason: '英文导入导出页（导出）');
     });
   });
 }

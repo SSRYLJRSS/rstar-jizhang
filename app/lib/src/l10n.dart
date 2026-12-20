@@ -8168,7 +8168,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get recentTitle => 'Recent';
   @override
-  String get noRecentBill => 'No bills this month';
+  String get noRecentBill => 'No entries this month';
   @override
   String get entryDetails => 'Details';
   @override
@@ -8228,7 +8228,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get drawerAutoBookkeeping => 'Auto bookkeeping';
   @override
-  String get drawerCycle => 'Recurring bills';
+  String get drawerCycle => 'Recurring entries';
   @override
   String get drawerReimburse => 'Reimbursement';
   @override
@@ -8414,7 +8414,7 @@ class RstarStringsEn extends RstarStrings {
   String get msgDeleteFailed => 'Delete failed';
   @override
   String get deleteRefundChildBlocked =>
-      'This refund record cannot be deleted here. Undo it in Refund management.';
+      'This refund entry cannot be deleted here. Undo it in Refund management.';
   @override
   String get deleteRefundedParentBlocked =>
       'This expense has a refund. Undo the refund before deleting it.';
@@ -8596,11 +8596,11 @@ class RstarStringsEn extends RstarStrings {
 
   // ---- 周期账单页（WP-14） ----
   @override
-  String get cyclesTitle => 'Recurring bills';
+  String get cyclesTitle => 'Recurring entries';
   @override
-  String get newCycle => 'New recurring bill';
+  String get newCycle => 'New recurring entry';
   @override
-  String get editCycle => 'Edit recurring bill';
+  String get editCycle => 'Edit recurring entry';
   @override
   String get cyclePeriod => 'Period';
   @override
@@ -9065,7 +9065,7 @@ class RstarStringsEn extends RstarStrings {
   String get msgComboAtLeastTwo => 'Choose at least two accounts';
   @override
   String get msgComboSumMismatch =>
-      'Account amounts must add up to the bill amount';
+      'Account amounts must add up to the entry amount';
   @override
   String get saveAsTemplate => 'Save as template';
   @override
@@ -9197,7 +9197,7 @@ class RstarStringsEn extends RstarStrings {
       count == 1 ? '1 entry will be deleted' : '$count entries will be deleted';
   @override
   String get migrationV12DeletedHint =>
-      'Take screenshots or export first if you want to keep them; deletion cannot be undone (legacy member split records are no longer supported; photo files are kept).';
+      'Take screenshots or export first if you want to keep them; deletion cannot be undone (legacy member split entries are no longer supported; photo files are kept).';
   @override
   String get migrationV12CleanupNoDeleteTitle =>
       'Legacy feature links to be cleaned';
@@ -9283,7 +9283,7 @@ class RstarStringsEn extends RstarStrings {
       case 'refund_cascade':
         return migrationV12ReasonRefundCascade;
       default:
-        return 'Legacy record';
+        return 'Legacy entry';
     }
   }
 
@@ -9291,7 +9291,7 @@ class RstarStringsEn extends RstarStrings {
   String migrationCleanupKindText(String kind) {
     switch (kind) {
       case 'non_borrow_split_records_deleted':
-        return 'Legacy member split records';
+        return 'Legacy member split entries';
       case 'loan_counterparties_cleared':
         return migrationV12CleanupLoanCounterparty;
       case 'member_split_links_cleaned':
@@ -9484,7 +9484,7 @@ class RstarStringsEn extends RstarStrings {
   String photoBadge(int count) => '$count photos';
   @override
   String get photoDataBroken =>
-      'This bill\'s photo data is invalid; photo changes are unavailable';
+      'This entry\'s photo data is invalid; photo changes are unavailable';
   @override
   String get photoViewerTitle => 'Photos';
   @override
@@ -9494,10 +9494,10 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get photoViewerDelete => 'Remove photo';
   @override
-  String get photoViewerDeleteTitle => 'Remove this photo from the bill?';
+  String get photoViewerDeleteTitle => 'Remove this photo from the entry?';
   @override
   String get photoViewerDeleteBody =>
-      'Only removes it from the bill; the file stays on your phone.';
+      'Only removes it from the entry; the file stays on your phone.';
   @override
   String get photoViewerReorderHint =>
       'Tap to switch, press and hold to reorder';
@@ -9507,7 +9507,7 @@ class RstarStringsEn extends RstarStrings {
   String get photoSourceGallery => 'Choose from gallery';
   @override
   String get msgPhotoUnavailable =>
-      'This bill was deleted or is no longer writable';
+      'This entry was deleted or is no longer writable';
   @override
   String photoPosition(int index, int total) => 'Photo $index of $total';
 
@@ -9801,10 +9801,10 @@ class RstarStringsEn extends RstarStrings {
   String get aboutPrivacyTitle => 'Privacy & data';
   @override
   String get aboutPrivacyBody =>
-      'Ledger data stays in this app local directory. Backup, import/export '
+      'Book data stays in this app local directory. Backup, import/export '
       'and cloud sync are always started by you. The app queries the latest '
       'version number while it is open (launch, returning to foreground or a '
-      'checkpoint); it does not send ledger contents, accounts, amounts or '
+      'checkpoint); it does not send book contents, accounts, amounts or '
       'device identifiers.';
   @override
   String get settingsSaveFailed => 'Save failed';
@@ -9886,7 +9886,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoServiceHint =>
       'Open Settings → Accessibility → Downloaded apps, find "Rstar" and turn it on. '
-      'Bills are then created automatically after payment.';
+      'Entries are then created automatically after payment.';
   @override
   String get autoAppsTitle => 'Supported apps';
   @override
@@ -9907,7 +9907,7 @@ class RstarStringsEn extends RstarStrings {
   String get autoNotifyTitle => 'Notify after saving';
   @override
   String get autoNotifySubtitle =>
-      'Send a system notification when a bill is saved';
+      'Send a system notification when an entry is saved';
   @override
   String get autoNotifListenerTitle => 'Notification fallback';
   @override
@@ -9918,7 +9918,7 @@ class RstarStringsEn extends RstarStrings {
       'Allowed, waiting for the system to connect';
   @override
   String get autoNotifListenerOn =>
-      'Connected: bills can be captured from payment notifications';
+      'Connected: entries can be captured from payment notifications';
   @override
   String get autoNotifGoEnable => 'Allow';
   @override
@@ -9933,9 +9933,9 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoPrivacyBody =>
       'Auto bookkeeping reads payment page text and payment notification titles/bodies on '
-      'this device and writes to the local ledger only; ledger contents are never uploaded. '
+      'this device and writes to the local book only; book contents are never uploaded. '
       'The app queries the latest version number while it is open (launch, returning '
-      'to foreground or a checkpoint), and does not send ledger contents, accounts, '
+      'to foreground or a checkpoint), and does not send book contents, accounts, '
       'amounts or device identifiers. '
       'Lock-screen notifications hide amounts.';
   @override
@@ -9962,7 +9962,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoDraftDiscard => 'Delete';
   @override
-  String get autoDraftConfirmed => 'Saved to ledger';
+  String get autoDraftConfirmed => 'Saved to book';
   @override
   String get autoPreviewPanel => 'Preview floating panel';
 
@@ -9971,14 +9971,14 @@ class RstarStringsEn extends RstarStrings {
   String get upgradeNoticeTitle => 'Data upgrade notice';
   @override
   String get upgradeNoticeBody =>
-      'This update migrated your ledger data for multi-currency support. Older app versions cannot open backups created after the upgrade, and rolling back to an older version loses writes made after the upgrade. Create a backup on the Backup page before upgrading.';
+      'This update migrated your book data for multi-currency support. Older app versions cannot open backups created after the upgrade, and rolling back to an older version loses writes made after the upgrade. Create a backup on the Backup page before upgrading.';
   @override
   String get upgradeNoticeAction => 'Got it';
   @override
   String get singleCurrencyNoticeTitle => 'Notice';
   @override
   String get singleCurrencyNoticeBody =>
-      'Although multiple currencies are supported, each ledger can use only one currency.';
+      'Although multiple currencies are supported, each book can use only one currency.';
   @override
   String get singleCurrencyNoticeAction => 'Got it';
   @override
@@ -10065,7 +10065,7 @@ class RstarStringsEn extends RstarStrings {
   String get rstarPreviewTitle => 'Restore preview';
   @override
   String get rstarRestoreConfirm =>
-      'Whole-ledger replace: current books and photo generation will be replaced by '
+      'Whole-book replace: current books and photo generation will be replaced by '
       'the bundle contents; a safety copy is created first. Continue?';
   @override
   String get rstarRestoreDone => 'Backup restored. Data reloaded';
@@ -10203,7 +10203,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get cloudRecordCloud => 'Cloud';
   @override
-  String get cloudRecordLedgerOnly => 'Ledger only';
+  String get cloudRecordLedgerOnly => 'Book only';
   @override
   String get cloudRecordEncrypted => 'Encrypted · password required';
   @override
@@ -10214,7 +10214,7 @@ class RstarStringsEn extends RstarStrings {
   String get backupRecordDbSnapshot => 'Database snapshot';
   @override
   String get cloudDbHomeRestoreHint =>
-      'This restores only the ledger (not photos); to restore photos as well, use "Ledger & photo restore" on the Aliyun Drive page.';
+      'This restores only the book (not photos); to restore photos as well, use "Book & photo restore" on the Aliyun Drive page.';
   @override
   String get cloudRestorePasswordHint =>
       'The password is stored only on the original phone; enter it manually '
@@ -10255,7 +10255,7 @@ class RstarStringsEn extends RstarStrings {
       'Current books and entries will be replaced as a whole (no merge). A safety copy is kept first.';
   @override
   String get xxjzTargetEmpty =>
-      'No ledger data yet: confirm to write as a first install.';
+      'No book data yet: confirm to write as a first install.';
   @override
   String get xxjzBlocked => 'Cannot import';
   @override
@@ -10288,7 +10288,7 @@ class RstarStringsEn extends RstarStrings {
   String get pickFileFailed => 'Could not read the selected file';
   @override
   String get xxjzNoPhotos =>
-      'A Xiaoxing .lch contains only the ledger database. Old photo backups are not imported yet; existing Rstar photos are kept.';
+      'A Xiaoxing .lch contains only the book database. Old photo backups are not imported yet; existing Rstar photos are kept.';
   @override
   String get backupAutoTitle => 'Auto backup';
   @override
@@ -10338,7 +10338,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get backupCloudUploadMode => 'Auto upload cadence';
   @override
-  String get backupCloudUploadInstant => 'Instant (after each bill)';
+  String get backupCloudUploadInstant => 'Instant (after each entry)';
   @override
   String get backupCloudUploadDaily => 'Once a day';
   @override
@@ -10382,7 +10382,7 @@ class RstarStringsEn extends RstarStrings {
   String get importCsvUnsupported =>
       'Convert WeChat, Alipay, or legacy exports to the 18-column standard table first';
   @override
-  String get importStandardTitle => 'Import standard ledger (CSV / XLSX)';
+  String get importStandardTitle => 'Import standard entries (CSV / XLSX)';
   @override
   String get importStandardHint =>
       '18-column standard CSV or single-sheet XLSX; validated atomically before saving';
@@ -10999,13 +10999,13 @@ class RstarStringsEn extends RstarStrings {
       'Backup password unavailable. Please set it again.';
   @override
   String backupDbPhotoPrecheck(int referenced, int missing) =>
-      'References $referenced photos, $missing missing; only the ledger is '
+      'References $referenced photos, $missing missing; only the book is '
       'restored and missing photos will not be filled automatically.';
   @override
   String get photoSyncTitle => 'Photo sync';
   @override
   String get photoSyncEnableHint =>
-      'Photos referenced by bills are uploaded incrementally to Aliyun Drive';
+      'Photos referenced by entries are uploaded incrementally to Aliyun Drive';
   @override
   String photoSyncStatusSynced(int count) =>
       count == 1 ? '1 synced' : '$count synced';
@@ -11039,7 +11039,7 @@ class RstarStringsEn extends RstarStrings {
   String get photoSyncFirstTitle => 'Enable photo sync';
   @override
   String get photoSyncFirstBody =>
-      'Photos are uploaded to your Aliyun Drive in plaintext. When you remove or unbind a photo from a bill, the next sync deletes the cloud copy; this app cannot undo that, and older restored ledgers may show missing images. Photos still referenced by other bills are kept.';
+      'Photos are uploaded to your Aliyun Drive in plaintext. When you remove or unbind a photo from an entry, the next sync deletes the cloud copy; this app cannot undo that, and older restored books may show missing images. Photos still referenced by other entries are kept.';
   @override
   String get photoSyncFirstAgree => 'Agree and enable';
   @override
@@ -11048,18 +11048,18 @@ class RstarStringsEn extends RstarStrings {
   String get photoSyncDeleteConfirmTitle => 'Confirm cloud photo deletion';
   @override
   String photoSyncDeleteConfirmBody(int count, int total, String percent) =>
-      'This round will delete $count cloud photos ($percent of $total synced). This app cannot undo it; photos still referenced by other bills are kept.';
+      'This round will delete $count cloud photos ($percent of $total synced). This app cannot undo it; photos still referenced by other entries are kept.';
   @override
   String get photoSyncDeleteConfirm => 'Delete';
   @override
-  String get photoRestoreTitle => 'Ledger & photo restore';
+  String get photoRestoreTitle => 'Book & photo restore';
   @override
   String get photoRestoreHint =>
-      'Restore the whole ledger (all entries) and its photos from the cloud; this replaces this device\'s ledger and photos, and hashes and references are verified first.';
+      'Restore the whole book (all entries) and its photos from the cloud; this replaces this device\'s book and photos, and hashes and references are verified first.';
   @override
-  String get photoRestoreEmpty => 'No restorable ledger in the cloud';
+  String get photoRestoreEmpty => 'No restorable book in the cloud';
   @override
-  String get photoRestoreLoading => 'Loading restorable ledgers…';
+  String get photoRestoreLoading => 'Loading restorable books…';
   @override
   String get photoRestoreMetaMissing => 'No meta: photo status unknown';
   @override
@@ -11073,7 +11073,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get photoRestoreButton => 'Restore';
   @override
-  String get photoRestorePreviewTitle => 'Confirm ledger & photo restore';
+  String get photoRestorePreviewTitle => 'Confirm book & photo restore';
   @override
   String photoRestorePreviewBody(
     String name,
@@ -11081,7 +11081,7 @@ class RstarStringsEn extends RstarStrings {
     int photos,
     String size,
   ) =>
-      'Book "$name"\n$details entries · $photos photos · $size\nThis replaces the local ledger and photos and rebuilds the sync index.';
+      'Book "$name"\n$details entries · $photos photos · $size\nThis replaces the local book and photos and rebuilds the sync index.';
   @override
   String get photoRestoreMissingTitle => 'Photos missing in cloud';
   @override
@@ -11097,16 +11097,16 @@ class RstarStringsEn extends RstarStrings {
     String bytes,
   ) => 'Restoring: $phase $done/$total · $bytes';
   @override
-  String get photoRestoreCommitting => 'Switching ledger and photos…';
+  String get photoRestoreCommitting => 'Switching book and photos…';
   @override
   String get photoRestoreDone => 'Restore complete; sync index rebuilt';
   @override
   String get photoRestoreFailed => 'Restore failed';
   @override
   String get photoRestoreMissingMetaWarning =>
-      'This ledger has no meta, so photo status is unknown; the first sync after restore only uploads and never deletes.';
+      'This book has no meta, so photo status is unknown; the first sync after restore only uploads and never deletes.';
   @override
-  String get photoRestorePhaseLedger => 'Ledger';
+  String get photoRestorePhaseLedger => 'Book';
   @override
   String get photoRestorePhaseMeta => 'Meta';
   @override
@@ -11412,7 +11412,7 @@ class RstarStringsEn extends RstarStrings {
   String get fxConsentTitle => 'Privacy consent';
   @override
   String get fxConsentBody =>
-      'Online rates only send selected currency codes to the rate source; no ledger data, amounts, or personal information is uploaded. Sources: Frankfurter and the European Central Bank (ECB). You can turn it off or on again anytime in Settings → Books.';
+      'Online rates only send selected currency codes to the rate source; no book data, amounts, or personal information is uploaded. Sources: Frankfurter and the European Central Bank (ECB). You can turn it off or on again anytime in Settings → Books.';
   @override
   String get fxConsentAgree => 'Agree and enable';
   @override
@@ -11580,7 +11580,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoSceneWechatTransfer => 'Transfers & withdrawals';
   @override
-  String get autoSceneWechatBillDetail => 'Bill details';
+  String get autoSceneWechatBillDetail => 'Transaction details';
   @override
   String get autoSceneWechatMerchantTransfer => 'Merchant transfer';
   @override
@@ -11588,20 +11588,20 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoSceneAlipayTransfer => 'Transfers & withdrawals';
   @override
-  String get autoSceneAlipayBillDetail => 'Bill details';
+  String get autoSceneAlipayBillDetail => 'Transaction details';
   @override
   String get autoSceneAlipayReceive => 'Payment received';
   @override
   String get autoSceneAlipayOcrDetail =>
-      'Bill details / payment success (screenshot)';
+      'Transaction details / payment success (screenshot)';
   @override
   String get autoSceneJdPaySuccess => 'Payment success';
   @override
-  String get autoSceneJdBillDetail => 'Bill details';
+  String get autoSceneJdBillDetail => 'Transaction details';
   @override
   String get autoSceneJdReceive => 'Payment received';
   @override
-  String get autoSceneMeituanBillDetail => 'Bill details';
+  String get autoSceneMeituanBillDetail => 'Transaction details';
   @override
   String get autoSceneMeituanReceive => 'Payment received';
   @override
@@ -11609,25 +11609,25 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoSceneDouyinPaySuccess => 'Payment success';
   @override
-  String get autoSceneDouyinBillDetail => 'Bill details';
+  String get autoSceneDouyinBillDetail => 'Transaction details';
   @override
   String get autoSceneDouyinReceive => 'Payment received';
   @override
-  String get autoScenePddBillDetail => 'Bill details';
+  String get autoScenePddBillDetail => 'Transaction details';
   @override
   String get autoSceneDcepPaySuccess => 'Payment success';
   @override
-  String get autoSceneDcepBillDetail => 'Bill details';
+  String get autoSceneDcepBillDetail => 'Transaction details';
   @override
   String get autoSceneUnionpayPaySuccess => 'Payment success';
   @override
-  String get autoSceneUnionpayBillDetail => 'Bill details';
+  String get autoSceneUnionpayBillDetail => 'Transaction details';
   @override
   String get autoSceneMybankPaySuccess => 'Payment success';
   @override
   String get autoSceneMybankTransfer => 'Transfers & withdrawals';
   @override
-  String get autoSceneMybankBillDetail => 'Bill details';
+  String get autoSceneMybankBillDetail => 'Transaction details';
   @override
   String get autoSubImportFile => 'Import from file';
   @override
@@ -11793,7 +11793,7 @@ class RstarStringsEn extends RstarStrings {
   String get rescuePageTitle => 'Database rescue';
   @override
   String get rescueSubtitle =>
-      'Startup issue detected; ledger access is paused to protect your data';
+      'Startup issue detected; book access is paused to protect your data';
   @override
   String get rescueReasonCorruptCandidate =>
       'An incomplete database swap or damaged file was detected; verify a safe copy before restoring';
@@ -11881,12 +11881,12 @@ class RstarStringsEn extends RstarStrings {
       'Quarantining original files and restoring safe copy…';
   @override
   String get rescueRestoreDone =>
-      'Safe copy restored; continue to open your ledger';
+      'Safe copy restored; continue to open your book';
   @override
   String get rescueRestoreFailed =>
       'Restore failed; original state was kept where possible';
   @override
-  String get rescueContinueToApp => 'Open ledger';
+  String get rescueContinueToApp => 'Open book';
   @override
   String get rescueCleanupTitle => 'Clean up damaged files';
   @override
@@ -12174,7 +12174,7 @@ class RstarStringsEn extends RstarStrings {
   String get holidayOnlineConsentTitle => 'Enable online holiday data?';
   @override
   String get holidayOnlineConsentBody =>
-      'When enabled, Rstar fetches public yearly holiday schedules from timor.tech (sending only the year, no ledger or personal data) for workday cycles and calendar badges. You can turn this off anytime.';
+      'When enabled, Rstar fetches public yearly holiday schedules from timor.tech (sending only the year, no book or personal data) for workday cycles and calendar badges. You can turn this off anytime.';
   @override
   String get holidayOnlineConsentAgree => 'Agree & enable';
   @override

@@ -1015,16 +1015,24 @@ class _RecyclePageState extends State<RecyclePage> {
                 ),
               ),
               if (!_selecting) ...<Widget>[
-                TextButton(
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
-                    minimumSize: const Size(0, Tokens.touchTarget),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  onPressed: _busy ? null : () => _restoreRow(r),
-                  child: Text(
-                    s.restore,
-                    style: const TextStyle(fontSize: Tokens.fontLabel),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 112),
+                  child: TextButton(
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: Tokens.s8,
+                      ),
+                      minimumSize: const Size(0, Tokens.touchTarget),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: _busy ? null : () => _restoreRow(r),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        s.restore,
+                        style: const TextStyle(fontSize: Tokens.fontLabel),
+                      ),
+                    ),
                   ),
                 ),
                 IconButton(
