@@ -1296,13 +1296,13 @@ class _BackupPageState extends State<BackupPage> {
     final snap = _snap;
     if (_loading && snap == null) {
       return Scaffold(
-        appBar: AppBar(),
+        appBar: AppBar(title: Text(s.drawerBackup)),
         body: const Center(child: CircularProgressIndicator()),
       );
     }
     if (snap == null) {
       return Scaffold(
-        appBar: AppBar(),
+        appBar: AppBar(title: Text(s.drawerBackup)),
         body: _errorBody(s, _error ?? s.loadFailed),
       );
     }
@@ -1314,7 +1314,7 @@ class _BackupPageState extends State<BackupPage> {
               ? s.backupPasswordInvalidHint
               : s.backupPasswordNotSet);
     return Scaffold(
-      appBar: AppBar(),
+      appBar: AppBar(title: Text(s.drawerBackup)),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(
           Tokens.s16,
@@ -1323,10 +1323,6 @@ class _BackupPageState extends State<BackupPage> {
           Tokens.s32,
         ),
         children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(0, Tokens.s8, 0, Tokens.s16),
-            child: Text(s.drawerBackup, style: theme.textTheme.headlineLarge),
-          ),
           // 升级不可逆说明常驻（ADR-0077）：升级前先备份、旧版拒收新备份、回滚丢新写入。
           AppCard(
             key: const Key('backup-upgrade-notice'),

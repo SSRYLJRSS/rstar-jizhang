@@ -4,6 +4,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/design/components/picker_sheet.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/pages/links_page.dart';
@@ -144,6 +145,15 @@ void main() {
     expect(find.text(s.linksIntro), findsOneWidget);
     await tester.tap(find.text('Trip'));
     await tester.pumpAndSettle();
+    final sheetFinder = find.byWidgetPredicate((w) => w is PickerSheet);
+    expect(
+      sheetFinder,
+      findsOneWidget,
+      reason: '_LinkDetailsSheet 必须复用 PickerSheet',
+    );
+    final sheet = tester.widget<PickerSheet>(sheetFinder);
+    expect(sheet.title, 'Trip');
+    expect(sheet.scrollable, isFalse);
     expect(find.byKey(const Key('linkDetailsEmptyGuide')), findsOneWidget);
     expect(find.text(s.linkDetailsEmptyHint), findsOneWidget);
     expect(find.byKey(const Key('linkDetailsGoDetails')), findsOneWidget);

@@ -199,6 +199,40 @@ void main() {
       );
     });
 
+    testWidgets('封面卡在小屏大字号与长文案下撑高超过最小高度且无溢出', (tester) async {
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(320, 640),
+            textScaler: TextScaler.linear(2.0),
+          ),
+          child: MaterialApp(
+            theme: buildLightTheme(),
+            home: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 320,
+                  child: CoverCard(
+                    balanceCents: 123456789,
+                    incomeCents: 500000,
+                    expenseCents: 376544,
+                    balanceLabel: '本月结余与累计结余说明文字',
+                    incomeLabel: '本月收入',
+                    expenseLabel: '本月支出',
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      expect(
+        tester.getSize(find.byType(CoverCard)).height,
+        greaterThan(Tokens.coverHeight),
+      );
+    });
+
     testWidgets('GroupedListTile 默认图标色取 onSurfaceVariant', (tester) async {
       await tester.pumpWidget(
         _host(

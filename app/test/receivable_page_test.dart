@@ -271,5 +271,6 @@ void main() {
     expect(find.widgetWithText(AppBar, '应收应付'), findsOneWidget);
     // 两笔同为 12-02：只保留日分组头一次，不在每行重复月日。
     expect(find.text('12-02'), findsOneWidget);
+    expect(find.text('12-2'), findsNothing);
   });
 }

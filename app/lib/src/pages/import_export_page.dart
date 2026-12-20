@@ -543,7 +543,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
     final neutral = theme.colorScheme.onSurfaceVariant;
     final report = _importReport;
     return Scaffold(
-      appBar: AppBar(),
+      appBar: AppBar(title: Text(s.drawerImportExport)),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(
           Tokens.s16,
@@ -552,13 +552,6 @@ class _ImportExportPageState extends State<ImportExportPage> {
           Tokens.s32,
         ),
         children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(0, Tokens.s8, 0, Tokens.s16),
-            child: Text(
-              s.drawerImportExport,
-              style: theme.textTheme.headlineLarge,
-            ),
-          ),
           if (_busy) _runningCard(s),
           if (_error != null) ...<Widget>[
             _errorCard(s, _error!),

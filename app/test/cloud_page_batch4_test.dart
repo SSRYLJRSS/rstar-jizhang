@@ -13,11 +13,12 @@ import 'package:rstar_flutter/src/cloud/photo_sync.dart';
 import 'package:rstar_flutter/src/cloud/photo_sync_index.dart';
 import 'package:rstar_flutter/src/cloud/photo_sync_service.dart';
 import 'package:rstar_flutter/src/cloud/recovery_coordinator.dart';
+import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/pages/cloud_page.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 
-Widget _app(Widget home) => MaterialApp(
-  locale: const Locale('zh'),
+Widget _app(Widget home, {Locale locale = const Locale('zh')}) => MaterialApp(
+  locale: locale,
   localizationsDelegates: GlobalMaterialLocalizations.delegates,
   supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
   home: home,
@@ -62,6 +63,7 @@ class _FakeSync implements PhotoSyncController {
   int explainedCalls = 0;
   bool invokeConfirm = false;
   bool? confirmResult;
+  bool syncReturnsNull = false;
 
   @override
   ValueListenable<PhotoSyncStatus> get status => _status;
@@ -93,6 +95,7 @@ class _FakeSync implements PhotoSyncController {
         ),
       );
     }
+    if (syncReturnsNull) return null;
     return PhotoSyncResult();
   }
 
@@ -530,5 +533,105 @@ void main() {
     expect(find.textContaining('自动同步已暂停'), findsOneWidget);
     expect(find.text('重新登录'), findsOneWidget);
     expect(find.byKey(const Key('photo-sync-switch')), findsNothing);
+  });
+
+  testWidgets('同步失败直接展示已本地化 lastError，英文不退化', (tester) async {
+    const en = RstarStringsEn();
+    final sync = _FakeSync(
+      ValueNotifier<PhotoSyncStatus>(
+        const PhotoSyncStatus(
+          enabled: true,
+          explained: true,
+          lastError: 'Please sign in to Aliyun Drive again',
+        ),
+      ),
+    )..syncReturnsNull = true;
+    final preview = _preview();
+    final restore = _FakeRestore(
+      candidates: <CloudRestoreCandidate>[],
+      preview: preview,
+      result: _result(preview),
+    );
+    _enlarge(tester);
+    await tester.pumpWidget(
+      _app(
+        CloudPage(
+          loadSnapshot: () async => _connected(),
+          photoSync: sync,
+          photoRestore: restore,
+          afterRestore: () async {},
+        ),
+        locale: const Locale('en'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('photo-sync-now')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.descendant(
+        of: find.byType(SnackBar),
+        matching: find.text(en.alipanNeedsReauth),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(SnackBar),
+        matching: find.text(en.photoSyncFailed),
+      ),
+      findsNothing,
+    );
+  });
+
+  testWidgets('同步失败时旧版机器前缀仍映射为本地化文案', (tester) async {
+    const en = RstarStringsEn();
+    final sync = _FakeSync(
+      ValueNotifier<PhotoSyncStatus>(
+        const PhotoSyncStatus(
+          enabled: true,
+          explained: true,
+          lastError: 'FX_ERR:rate_missing: legacy detail',
+        ),
+      ),
+    )..syncReturnsNull = true;
+    final preview = _preview();
+    final restore = _FakeRestore(
+      candidates: <CloudRestoreCandidate>[],
+      preview: preview,
+      result: _result(preview),
+    );
+    _enlarge(tester);
+    await tester.pumpWidget(
+      _app(
+        CloudPage(
+          loadSnapshot: () async => _connected(),
+          photoSync: sync,
+          photoRestore: restore,
+          afterRestore: () async {},
+        ),
+        locale: const Locale('en'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('photo-sync-now')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.descendant(
+        of: find.byType(SnackBar),
+        matching: find.text(en.fxErrorRateMissing),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(SnackBar),
+        matching: find.textContaining('legacy detail'),
+      ),
+      findsNothing,
+    );
   });
 }

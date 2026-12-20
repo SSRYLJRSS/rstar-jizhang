@@ -193,7 +193,7 @@ String csvErrorText(Object e, RstarStrings s) {
 
 /// XLSX 导入错误 → 本地化文案（`XLSX_ERR:<code>:`）。
 ///
-/// 复用现有导入/存储/UTF-8 文案；没有独立的 XLSX 通用键，未知码回退操作失败。
+/// 复用现有导入/存储/UTF-8 文案；未知码回退操作失败。
 String xlsxErrorText(Object e, RstarStrings s) {
   final code = _stableCode(e, 'XLSX_ERR:');
   return switch (code) {

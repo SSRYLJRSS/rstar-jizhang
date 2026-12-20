@@ -2,7 +2,7 @@
 
 > **当前实现基准（Batch 3 收口）**：本文件描述已落地行为，对应 `app/lib/src/pages/{settings_page,theme_settings_page,reminder_page,books_page,categories_page,links_page,members_page,budgets_page,budget_items_view,cycles_page,calendar_page,reimburse_page,recycle_page,backup_page,import_export_page,auto_bookkeeping_page,home_settings_page}.dart`、`home_prefs.dart`、`holiday_service.dart`、`cycle_runner.dart`、`cycles.dart` 与 `app/test/wp12a_*` / `wp12b_*`。原版设想中未实现的条目已标注，不当作可用功能。首页/明细/账户/报表细节分别见 [03-spec-shell-home.md](03-spec-shell-home.md)、[05-spec-list-search.md](05-spec-list-search.md)、[06-spec-account-report.md](06-spec-account-report.md)。
 
-统一形态：**大标题页**（返回箭头 + 正文大标题）+ 分组标题卡片列表。
+统一形态：一级设置首页保留**大标题页**（返回箭头 + 正文 32sp 大标题）；其余二级子页统一紧凑顶栏（`AppBar(title: ...)`）+ 正文 16dp 外边距 + 分组标题卡片列表。
 行 = 左侧图标 + 主标题 + 副标题 + 右侧值/开关/chevron。设置首屏不再保留原版 8 张固定卡片，而是按当前功能分为「账本与记账 / 报表 / 通用」三组。
 
 ## 1. 设置（`/settings`，抽屉「设置」进入）
@@ -184,7 +184,7 @@
 
 ## 7. 回收站（`/recycle`，P0；WP-11a 扩展）
 
-- **入口**：抽屉「回收站」；首页提示卡在回收站总数 > 0 时显示「回收站有 N 项」（计数 = 明细 + 账户 + 分类一级 + 分类二级 + 账本 + 预算组 + 预算 + 周期的总和，即 6 个 UI 页签 / 8 个内部 tab 总和）。顶部大标题「回收站」+ 六档计数入口（账本 / 账户 / 明细 / 分类 / 预算 / 周期）+ 6 档胶囊页签：**明细 / 账户 / 分类 / 账本 / 预算 / 周期**（分类页签合并一级+二级，预算页签合并预算组+预算）。
+- **入口**：抽屉「回收站」；首页提示卡在回收站总数 > 0 时显示「回收站有 N 项」（计数 = 明细 + 账户 + 分类一级 + 分类二级 + 账本 + 预算组 + 预算 + 周期的总和，即 6 个 UI 页签 / 8 个内部 tab 总和）。紧凑顶栏标题「回收站」+ 六档计数入口（账本 / 账户 / 明细 / 分类 / 预算 / 周期）+ 6 档胶囊页签：**明细 / 账户 / 分类 / 账本 / 预算 / 周期**（分类页签合并一级+二级，预算页签合并预算组+预算）。
 - **数据**：`listRecycle(bookId)` 一次取全，Dart 按 6 档渲染；分类档与预算档在页内分两段（含说明「含一级大类与二级小类」「含预算组与预算项」）；加载失败错误 + 重试；下拉刷新。
 - **单项操作**：恢复走 `_execRestoreBatch(scope=0)` 单目标（无额外确认弹窗，也不出现 `recycleComboRestoreHint`）；成功时若 `extraComboMembers>0` toast `recycleBatchRestored(affected, extra)`，否则 `recycleBatchRestoredSimple(affected)`；失败走 `_showBatchFailureDialog`（整批回滚文案，原因可映射 `recycleRefundParentDeletedHint` 等）。彻底删除确认「确认彻底删除？」明确不可恢复后 `purgeRecycle(tab, id)`；失败同样走 `_showBatchFailureDialog`。
 - **批量（多选态）**：行前勾选/长按进入多选；`PopScope` 返回先退出多选；底栏「已选 N 项 + 批量恢复 + 批量彻底删除」（均为 `scope=0`）；分类/预算页签批量交 `restoreRecycleBatch` / `purgeRecycleBatch`；批量恢复含明细时弹确认，正文带 `recycleComboRestoreHint`「该明细属于组合账单，将整组一并恢复」；成功提示 `recycleBatchRestored(affected, extra)`（含受影响数与连带组合分片数，无额外分片则 `recycleBatchRestoredSimple`）；**严格 All-or-Nothing**：任一项失败整批回滚，弹窗 `recycleBatchFailedAllRolledBack(reason)` 说明未改动任何数据。
@@ -212,7 +212,7 @@
 
 ## 9. 自动记账（`/auto-bookkeeping`，A07 / B10 / WP-12b）
 
-- **入口与结构**：抽屉「自动记账」进入；大标题「自动记账」；加载失败卡 + 重试。顺序（`AutoBookkeepingView`）：目标账本软删横幅（条件）、非人民币只读警告（条件）、开关卡（应用内总开关 / 通知栏总开关 / 自动记账状态与暂停恢复）、通知警告卡（无通知权限或运行渠道关闭）、系统授权与诊断（无障碍服务、通知监听兜底、诊断入口、预览悬浮窗）、自动记账规则管理入口、自动入账统计、记账设置（默认账本 / 默认账户 / 先存草稿 / 记账后通知）、草稿箱、支持的应用、已保存的明细、隐私说明。从系统设置返回自动刷新授权/连接状态。
+- **入口与结构**：抽屉「自动记账」进入；紧凑顶栏标题「自动记账」；加载失败卡 + 重试。顺序（`AutoBookkeepingView`）：目标账本软删横幅（条件）、非人民币只读警告（条件）、开关卡（应用内总开关 / 通知栏总开关 / 自动记账状态与暂停恢复）、通知警告卡（无通知权限或运行渠道关闭）、系统授权与诊断（无障碍服务、通知监听兜底、诊断入口、预览悬浮窗）、自动记账规则管理入口、自动入账统计、记账设置（默认账本 / 默认账户 / 先存草稿 / 记账后通知）、草稿箱、支持的应用、已保存的明细、隐私说明。从系统设置返回自动刷新授权/连接状态。
 - **草稿箱（B10）**：`autoDrafts` 加载；空态「暂无待确认草稿」；非空显示 `N 条待确认`；行显示分类/时间/账户（存在目标账户即 `targetName` 非空时显示 `→ 目标账户`）/备注/金额与三按钮：
   - 「编辑并确认」：打开独立底部表单，可选类型（支出/收入/转账）、金额（校验 >0 内联 `amountMustBePositive`）、账户、转账目标账户（同账户提示 `msgSameAccounts`）、备注；提交走 `autoConfirmDraft`（生产）或注入回调，成功 toast「已入账」；失败提示 `autoActionFailed` 并保留草稿。
   - 「保存」：直接 `confirmDraft` 确认入账，成功 toast「已入账」；失败提示 `autoActionFailed`。

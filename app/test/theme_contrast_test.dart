@@ -32,9 +32,9 @@ Widget _captureContext({
 );
 
 void main() {
-  test('8 个调色板种子色在浅/深主题下 primary/onPrimary 均达到 WCAG AA（≥4.5）', () {
+  test('8 个调色板种子色与默认种子在浅/深主题下 primary/onPrimary 均达到 WCAG AA（≥4.5）', () {
     expect(Tokens.categoryPalette.length, 8);
-    for (final seed in Tokens.categoryPalette) {
+    for (final seed in <Color>[...Tokens.categoryPalette, Tokens.seed]) {
       for (final dark in <bool>[false, true]) {
         final brightness = dark ? Brightness.dark : Brightness.light;
         final theme = dark
@@ -98,6 +98,11 @@ void main() {
       ),
     );
     expect(seedDotColor(darkCtx, 0, null), Tokens.accentDark);
+    expect(
+      seedDotColor(darkCtx, 0, Tokens.categoryPalette.first),
+      Tokens.accentDark,
+      reason: '深色模式默认项也固定品牌蓝常量，不采用传入颜色',
+    );
   });
 
   test('勾选标记按底色亮度在黑白间取对比度更高者（≥4.5）', () {

@@ -203,10 +203,6 @@ class AutoBookkeepingView extends StatelessWidget {
         Tokens.s32,
       ),
       children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(0, Tokens.s8, 0, Tokens.s16),
-          child: Text(s.autoTitle, style: theme.textTheme.headlineLarge),
-        ),
         if (error != null) ...<Widget>[
           _errorCard(context, error!),
           const SizedBox(height: Tokens.s12),

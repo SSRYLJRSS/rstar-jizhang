@@ -662,11 +662,14 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
     final s = stringsOf(context);
     final data = _data;
     if (data == null) {
-      return Scaffold(appBar: AppBar(), body: _loadBody(context, s));
+      return Scaffold(
+        appBar: AppBar(title: Text(s.autoTitle)),
+        body: _loadBody(context, s),
+      );
     }
     final settings = data.settings;
     return Scaffold(
-      appBar: AppBar(),
+      appBar: AppBar(title: Text(s.autoTitle)),
       body: AutoBookkeepingView(
         settings: settings,
         apps: _effectiveApps(data),

@@ -535,9 +535,8 @@ class _RecyclePageState extends State<RecyclePage> {
         if (!didPop && _selecting) _exitSelection();
       },
       child: Scaffold(
-        // 原版 44 为大标题页：顶栏只留返回箭头，标题由正文 32sp 大字承担
         appBar: AppBar(
-          toolbarHeight: Tokens.appBarHeight,
+          title: Text(s.recycleTitle),
           actions: _selecting
               ? <Widget>[
                   TextButton(
@@ -625,23 +624,6 @@ class _RecyclePageState extends State<RecyclePage> {
                     Tokens.s32,
                   ),
                   children: <Widget>[
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(
-                        0,
-                        Tokens.s8,
-                        0,
-                        Tokens.s12,
-                      ),
-                      child: Text(
-                        s.recycleTitle,
-                        style: TextStyle(
-                          fontSize: Tokens.fontHeadline,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: Tokens.letterSnug,
-                          color: theme.colorScheme.onSurface,
-                        ),
-                      ),
-                    ),
                     _entriesCard(d, s),
                     Padding(
                       padding: const EdgeInsets.fromLTRB(

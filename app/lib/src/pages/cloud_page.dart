@@ -592,7 +592,9 @@ class _CloudPageState extends State<CloudPage> {
     if (status.offlineQueued) {
       _toast(s.photoSyncOfflineQueued);
     } else if (status.lastError.isNotEmpty) {
-      _toast(userError(status.lastError, s, fallback: s.photoSyncFailed));
+      // 落盘值已由同步服务本地化；只对仍带机器前缀/旧版原文的旧值再映射一次，
+      // 其余按原样展示，避免英文 locale 被二次兜底成通用失败。
+      _toast(userError(status.lastError, s, fallback: status.lastError));
     } else {
       _toast(s.photoSyncFailed);
     }
@@ -802,20 +804,20 @@ class _CloudPageState extends State<CloudPage> {
     final snap = _snap;
     if (_loading && snap == null) {
       return Scaffold(
-        appBar: AppBar(),
+        appBar: AppBar(title: Text(s.backupCloudTitle)),
         body: const Center(child: CircularProgressIndicator()),
       );
     }
     if (snap == null) {
       return Scaffold(
-        appBar: AppBar(),
+        appBar: AppBar(title: Text(s.backupCloudTitle)),
         body: _errorBody(s, _error ?? s.loadFailed),
       );
     }
     final neutral = theme.colorScheme.onSurfaceVariant;
     final latest = _latestCloudLine(s, snap);
     return Scaffold(
-      appBar: AppBar(),
+      appBar: AppBar(title: Text(s.backupCloudTitle)),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(
           Tokens.s16,
@@ -824,13 +826,6 @@ class _CloudPageState extends State<CloudPage> {
           Tokens.s32,
         ),
         children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(0, Tokens.s8, 0, Tokens.s16),
-            child: Text(
-              s.backupCloudTitle,
-              style: theme.textTheme.headlineLarge,
-            ),
-          ),
           if (_error != null) ...<Widget>[
             _errorCard(s, _error!),
             const SizedBox(height: Tokens.s8),
