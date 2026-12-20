@@ -1283,6 +1283,115 @@ void main() {
     });
   });
 
+  group('R2 回归', () {
+    testWidgets('账户表单 1x 窄金额右缘贴齐内容右缘', (tester) async {
+      _setView(tester, const Size(393, 900));
+      await tester.pumpWidget(
+        _app(
+          Builder(
+            builder: (BuildContext context) => Scaffold(
+              body: Center(
+                child: TextButton(
+                  onPressed: () => showModalBottomSheet<void>(
+                    context: context,
+                    isScrollControlled: true,
+                    useSafeArea: true,
+                    backgroundColor: Tokens.transparent,
+                    builder: (_) => const AccountFormSheet(bookId: 1),
+                  ),
+                  child: const Text('open-account'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open-account'));
+      await tester.pumpAndSettle();
+      final label = find.text(zh.initialBalance);
+      expect(label, findsOneWidget);
+      final row = find.ancestor(of: label, matching: find.byType(Row)).first;
+      final amount = find.descendant(of: row, matching: find.byType(Text)).last;
+      final rowRect = tester.getRect(row);
+      final amountRect = tester.getRect(amount);
+      expect(rowRect.right - amountRect.right, lessThanOrEqualTo(0.5));
+    });
+
+    testWidgets('筛选页 PillChip 命中区 ≥48dp 且视觉胶囊仍为 32dp', (tester) async {
+      _setView(tester, const Size(393, 1200));
+      await tester.pumpWidget(
+        _app(
+          SearchFilterPage(
+            initial: const SearchFilterResult(
+              filter: SearchFilterDto(
+                minCents: 0,
+                maxCents: 0,
+                startMs: 0,
+                endMs: 0,
+                groupId: 0,
+                categoryId: 0,
+                accountId: 0,
+                currencyId: -1,
+                bxState: -1,
+                hasPhoto: false,
+                hasRefund: false,
+                hasPreferential: false,
+                notIncludeOnly: false,
+                sortByAmount: 0,
+              ),
+              bookId: 1,
+              bookName: '合成账本',
+            ),
+            loadData: (int bookId, String bookName) async =>
+                const SearchFilterData(),
+            loadCount: (int bookId, SearchFilterDto filter) async => 123,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text(zh.moreConditions),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text(zh.moreConditions));
+      await tester.pumpAndSettle();
+      expect(find.byType(PillChip), findsWidgets);
+      final chip = find.byType(PillChip).first;
+      final hit = find
+          .descendant(of: chip, matching: find.byType(InkWell))
+          .first;
+      final hitRect = tester.getRect(hit);
+      expect(hitRect.width, greaterThanOrEqualTo(48));
+      expect(hitRect.height, greaterThanOrEqualTo(48));
+      final visual = find
+          .descendant(of: chip, matching: find.byType(AnimatedContainer))
+          .first;
+      expect(tester.getSize(visual).height, Tokens.chipHeight);
+    });
+
+    testWidgets('记一笔常用分类 gridChip 命中区 ≥48dp 且视觉胶囊仍为 32dp', (tester) async {
+      _setView(tester, const Size(393, 900));
+      await tester.pumpWidget(
+        _app(CreatePage(dataSource: _FakeCreateSource())),
+      );
+      await tester.pumpAndSettle();
+      final visual = find
+          .ancestor(
+            of: find.text('午餐'),
+            matching: find.byType(AnimatedContainer),
+          )
+          .first;
+      final hit = find
+          .ancestor(of: visual, matching: find.byType(InkWell))
+          .first;
+      final hitRect = tester.getRect(hit);
+      expect(hitRect.width, greaterThanOrEqualTo(48));
+      expect(hitRect.height, greaterThanOrEqualTo(48));
+      expect(tester.getSize(visual).height, Tokens.chipHeight);
+    });
+  });
+
   group('多账本对比卡收支标注', () {
     testWidgets('对比卡显式显示「支出 / 收入」而非只靠颜色', (tester) async {
       _setView(tester, const Size(800, 4000));

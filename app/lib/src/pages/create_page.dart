@@ -2578,27 +2578,40 @@ class _CreatePageState extends State<CreatePage> {
       child: InkWell(
         onTap: () => _selectCommonCategory(c),
         customBorder: const StadiumBorder(),
-        child: AnimatedContainer(
-          duration: Tokens.chipDuration,
-          curve: Tokens.chipCurve,
-          constraints: const BoxConstraints(minHeight: Tokens.chipHeight),
-          alignment: Alignment.center,
-          padding: const EdgeInsets.symmetric(
-            horizontal: Tokens.s8,
-            vertical: Tokens.s4,
+        // 透明命中区扩到 48×48，视觉胶囊仍按 chipHeight 随字号增高。
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minWidth: Tokens.touchTarget,
+            minHeight: Tokens.touchTarget,
           ),
-          decoration: BoxDecoration(
-            color: selected ? scheme.primary : scheme.surfaceContainerHighest,
-            borderRadius: Tokens.brFull,
-          ),
-          child: Text(
-            c.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: Tokens.fontLabel,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-              color: selected ? scheme.onPrimary : scheme.onSurfaceVariant,
+          child: Align(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: AnimatedContainer(
+              duration: Tokens.chipDuration,
+              curve: Tokens.chipCurve,
+              constraints: const BoxConstraints(minHeight: Tokens.chipHeight),
+              alignment: Alignment.center,
+              padding: const EdgeInsets.symmetric(
+                horizontal: Tokens.s8,
+                vertical: Tokens.s4,
+              ),
+              decoration: BoxDecoration(
+                color: selected
+                    ? scheme.primary
+                    : scheme.surfaceContainerHighest,
+                borderRadius: Tokens.brFull,
+              ),
+              child: Text(
+                c.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: Tokens.fontLabel,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: selected ? scheme.onPrimary : scheme.onSurfaceVariant,
+                ),
+              ),
             ),
           ),
         ),

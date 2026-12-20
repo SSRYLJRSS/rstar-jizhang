@@ -458,16 +458,20 @@ Widget buildScaledAppContent({
   required ThemeSettings settings,
   required Widget child,
 }) {
-  return Builder(
-    builder: (BuildContext context) {
-      final media = MediaQuery.of(context);
-      return MediaQuery(
-        data: media.copyWith(
-          textScaler: settings.resolveTextScaler(media.textScaler),
-        ),
+  final fixedScale = settings.fixedFontScale;
+  if (fixedScale != null) {
+    return Builder(
+      builder: (BuildContext context) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(fixedScale)),
         child: child,
-      );
-    },
+      ),
+    );
+  }
+  return MediaQuery.withClampedTextScaling(
+    minScaleFactor: ThemeController.fontScaleSystemMin,
+    maxScaleFactor: ThemeController.fontScaleSystemMax,
+    child: child,
   );
 }
 

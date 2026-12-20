@@ -3,7 +3,7 @@
 // 形态（§A3「分组列表」）：
 // - 左侧线性图标（默认中性 onSurfaceVariant）、主标题 15sp、副标题 13sp 次要色；
 // - 右侧可放值文本 / Switch / 任意控件，或显示 chevron；
-// - 行高 ≥ 56dp，触控目标 ≥ 44dp（§B4）。
+// - 行高 ≥ 56dp，触控目标 ≥ 48dp。
 library;
 
 import 'package:material_ui/material_ui.dart';

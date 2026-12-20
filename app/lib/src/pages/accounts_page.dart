@@ -2337,36 +2337,44 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
               horizontal: Tokens.s16,
               vertical: Tokens.s8,
             ),
-            child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyMedium,
-                  ),
-                ),
-                const SizedBox(width: Tokens.s8),
-                Flexible(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerRight,
-                    child: Text(
-                      input.isEmpty ? input.emptyDisplay : input.display,
-                      maxLines: 1,
-                      style: TextStyle(
-                        fontSize: Tokens.fontTitle,
-                        fontWeight: FontWeight.w600,
-                        color: active ? scheme.primary : scheme.onSurface,
-                        fontFeatures: const <FontFeature>[
-                          FontFeature.tabularFigures(),
-                        ],
+            child: LayoutBuilder(
+              builder: (BuildContext context, BoxConstraints constraints) {
+                // 金额作为非 Flex 子项按固有宽度贴右；仅当超过可用内容宽的比例上限
+                // 时才在 FittedBox 内收缩，避免与标签平分剩余空间而离开右缘。
+                final maxAmountWidth = constraints.maxWidth * 0.55;
+                return Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyMedium,
                       ),
                     ),
-                  ),
-                ),
-              ],
+                    const SizedBox(width: Tokens.s8),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: maxAmountWidth),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: Text(
+                          input.isEmpty ? input.emptyDisplay : input.display,
+                          maxLines: 1,
+                          style: TextStyle(
+                            fontSize: Tokens.fontTitle,
+                            fontWeight: FontWeight.w600,
+                            color: active ? scheme.primary : scheme.onSurface,
+                            fontFeatures: const <FontFeature>[
+                              FontFeature.tabularFigures(),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         ),
