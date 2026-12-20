@@ -456,8 +456,13 @@ class ThemeController {
     final legacy = await getConfig(key: legacyKeyFontScale);
     final migrated = migrateLegacyFontScale(legacy);
     await setConfig(key: keyFontScaleMode, value: migrated);
-    // 写新键成功后立即清除旧键；运行时不再读取旧键。
-    await setConfig(key: legacyKeyFontScale, value: '');
+    // 写新键成功后立即清除旧键；清旧键失败只记录日志，不丢弃已迁移的新模式
+    // （下次启动会直接读取新键，旧键不会再被读取）。
+    try {
+      await setConfig(key: legacyKeyFontScale, value: '');
+    } catch (error) {
+      debugPrint('ThemeController clear legacy font_scale failed: $error');
+    }
     return migrated;
   }
 

@@ -1892,6 +1892,43 @@ class ChartsPageState extends State<ChartsPage> {
     );
   }
 
+  /// 多账本对比卡的单条标注行：标签固定，金额在剩余宽度内用 FittedBox 缩放。
+  ///
+  /// Wrap 给的是有界 maxWidth，但 Row 对非 Flex 子项传无界主轴约束；
+  /// MoneyText 必须放进 Flexible + FittedBox 才能拿到剩余宽度上限并缩字，
+  /// 否则 2.0x 长金额会撑破行（只能靠颜色之外再标「支出/收入」）。
+  Widget _compareBookLegend(
+    BuildContext context, {
+    required String label,
+    required Color color,
+    required int cents,
+    required MoneyKind kind,
+    required CurrencyInfo? currency,
+  }) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Text(
+          label,
+          style: TextStyle(fontSize: Tokens.fontCaption, color: color),
+        ),
+        const SizedBox(width: Tokens.s4),
+        Flexible(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: MoneyText(
+              cents,
+              kind: kind,
+              size: MoneySize.label,
+              currency: currency,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   /// 多账本对比：每本账本独立一行，只显示账本名与纯数字（不拼代码、绝不求和）。
   ///
   /// 混合判定用有效显示币种身份 `code/decimals`（不能用名义 id：旧
@@ -1938,43 +1975,21 @@ class ChartsPageState extends State<ChartsPage> {
                   runSpacing: Tokens.s4,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: <Widget>[
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Text(
-                          s.kindExpense,
-                          style: TextStyle(
-                            fontSize: Tokens.fontCaption,
-                            color: Tokens.expenseOf(context),
-                          ),
-                        ),
-                        const SizedBox(width: Tokens.s4),
-                        MoneyText(
-                          chart.expenseCents,
-                          kind: MoneyKind.expense,
-                          size: MoneySize.label,
-                          currency: effective,
-                        ),
-                      ],
+                    _compareBookLegend(
+                      context,
+                      label: s.kindExpense,
+                      color: Tokens.expenseOf(context),
+                      cents: chart.expenseCents.toInt(),
+                      kind: MoneyKind.expense,
+                      currency: effective,
                     ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Text(
-                          s.kindIncome,
-                          style: TextStyle(
-                            fontSize: Tokens.fontCaption,
-                            color: Tokens.incomeOf(context),
-                          ),
-                        ),
-                        const SizedBox(width: Tokens.s4),
-                        MoneyText(
-                          chart.incomeCents,
-                          kind: MoneyKind.income,
-                          size: MoneySize.label,
-                          currency: effective,
-                        ),
-                      ],
+                    _compareBookLegend(
+                      context,
+                      label: s.kindIncome,
+                      color: Tokens.incomeOf(context),
+                      cents: chart.incomeCents.toInt(),
+                      kind: MoneyKind.income,
+                      currency: effective,
                     ),
                   ],
                 ),

@@ -35,6 +35,35 @@ Widget _app(Widget home) => MaterialApp(
 double _effectiveScale(ThemeSettings settings, double system) =>
     settings.resolveTextScaler(TextScaler.linear(system)).scale(10) / 10;
 
+class _CountingApi extends FakeFxApi {
+  final Map<String, int> reads = <String, int>{};
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    if (invocation.memberName == #crateApiGetConfig) {
+      final key = invocation.namedArguments[#key] as String;
+      reads[key] = (reads[key] ?? 0) + 1;
+    }
+    return super.noSuchMethod(invocation);
+  }
+}
+
+class _ClearFailApi extends FakeFxApi {
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    if (invocation.memberName == #crateApiSetConfig &&
+        invocation.namedArguments[#key] == 'font_scale') {
+      return Future<void>.error(StateError('clear legacy font_scale failed'));
+    }
+    return super.noSuchMethod(invocation);
+  }
+}
+
+void _useMock(FakeFxApi custom) {
+  RustLib.dispose();
+  RustLib.initMock(api: custom);
+}
+
 void main() {
   setUp(() {
     resetInflightForTest();
@@ -133,6 +162,50 @@ void main() {
       expect(api.config['font_scale_mode'], 'fixed_small');
       // 新键已在时不读取/不重写新键；旧键也不会被当作迁移输入。
       expect(api.config['font_scale'], 'large');
+    });
+
+    test('新键存在但旧键残留：不读取旧键、不改写新键也不清旧键', () async {
+      final counting = _CountingApi()
+        ..config['font_scale_mode'] = 'fixed_small'
+        ..config['font_scale'] = 'large';
+      _useMock(counting);
+      await _reloadTheme();
+      expect(
+        ThemeController.instance.settings.value.fontScaleMode,
+        ThemeController.fontScaleModeFixedSmall,
+      );
+      expect(counting.config['font_scale_mode'], 'fixed_small');
+      expect(counting.config['font_scale'], 'large');
+      expect(counting.reads['font_scale_mode'], 1);
+      expect(counting.reads['font_scale'] ?? 0, 0);
+    });
+
+    test('新键存在但值非法：回落 system 且不读取旧键、不重跑迁移', () async {
+      final counting = _CountingApi()
+        ..config['font_scale_mode'] = 'bogus'
+        ..config['font_scale'] = 'small';
+      _useMock(counting);
+      await _reloadTheme();
+      expect(
+        ThemeController.instance.settings.value.fontScaleMode,
+        ThemeController.fontScaleModeSystem,
+      );
+      expect(counting.config['font_scale_mode'], 'bogus');
+      expect(counting.config['font_scale'], 'small');
+      expect(counting.reads['font_scale'] ?? 0, 0);
+    });
+
+    test('清旧键写入失败 best-effort：保留已迁移模式，不回落 system', () async {
+      final failing = _ClearFailApi()..config['font_scale'] = 'large';
+      _useMock(failing);
+      await _reloadTheme();
+      expect(
+        ThemeController.instance.settings.value.fontScaleMode,
+        ThemeController.fontScaleModeFixedLarge,
+      );
+      expect(failing.config['font_scale_mode'], 'fixed_large');
+      // 清旧键失败只留日志；本次启动仍使用已读到的新模式。
+      expect(failing.config['font_scale'], 'large');
     });
 
     test('迁移纯函数：small/standard/large/非法/缺失', () {

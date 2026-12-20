@@ -16,6 +16,8 @@ import '../tokens.dart';
 /// - [title]：主标题；
 /// - [subtitle]：副标题（可选）；
 /// - [trailing]：右侧控件（值文本 / Switch / 自定义；可选）；
+/// - [trailingMaxWidthFactor]：可选的尾部最大宽度比例（仅单文本等可收缩尾部使用；
+///   多控件行不设，按固有宽度布局）；
 /// - [showChevron]：右侧追加 chevron（与 [trailing] 可共存）；
 /// - [onTap]：点击回调；
 /// - [iconColor]：覆盖图标颜色（默认中性 onSurfaceVariant）；
@@ -29,6 +31,7 @@ class GroupedListTile extends StatelessWidget {
     required this.title,
     this.subtitle,
     this.trailing,
+    this.trailingMaxWidthFactor,
     this.showChevron = false,
     this.onTap,
     this.iconColor,
@@ -51,6 +54,12 @@ class GroupedListTile extends StatelessWidget {
   /// 右侧控件。
   final Widget? trailing;
 
+  /// 尾部最大宽度比例（0..1，按行内可用宽度）；null = 不额外限宽。
+  ///
+  /// 只给「单个可收缩文本」这类尾部使用；多按钮/开关组合不得设置，否则
+  /// 会把 Row 的固有宽度硬压到比例内导致 RenderFlex 溢出。
+  final double? trailingMaxWidthFactor;
+
   /// 是否显示 chevron。
   final bool showChevron;
 
@@ -70,69 +79,76 @@ class GroupedListTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final content = Padding(
-      padding: padding,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: Tokens.touchMin),
-        child: LayoutBuilder(
-          builder: (BuildContext context, BoxConstraints constraints) => Row(
+    final factor = trailingMaxWidthFactor;
+
+    Widget buildRow(double? maxTrailingWidth) => Row(
+      children: <Widget>[
+        Icon(
+          icon,
+          size: Tokens.iconLg,
+          color: iconColor ?? scheme.onSurfaceVariant,
+        ),
+        const SizedBox(width: Tokens.s12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Icon(
-                icon,
-                size: Tokens.iconLg,
-                color: iconColor ?? scheme.onSurfaceVariant,
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleMedium,
               ),
-              const SizedBox(width: Tokens.s12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleMedium,
-                    ),
-                    if (subtitle != null) ...<Widget>[
-                      const SizedBox(height: Tokens.s4),
-                      Text(
-                        subtitle!,
-                        maxLines: subtitleMaxLines,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              if (trailing != null) ...<Widget>[
-                const SizedBox(width: Tokens.s12),
-                // 尾部控件在 Row 中默认拿到无界宽度约束，长文本/大字号会撑破行；
-                // 限到可用宽度的一半内，让内部 Flexible/ellipsis 真正生效。
-                ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: constraints.maxWidth * 0.48,
+              if (subtitle != null) ...<Widget>[
+                const SizedBox(height: Tokens.s4),
+                Text(
+                  subtitle!,
+                  maxLines: subtitleMaxLines,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
                   ),
-                  child: trailing!,
-                ),
-              ],
-              if (showChevron) ...<Widget>[
-                const SizedBox(width: Tokens.s4),
-                Icon(
-                  Icons.chevron_right,
-                  size: Tokens.iconMd,
-                  color: scheme.onSurfaceVariant,
                 ),
               ],
             ],
           ),
         ),
-      ),
+        if (trailing != null) ...<Widget>[
+          const SizedBox(width: Tokens.s12),
+          if (maxTrailingWidth == null)
+            trailing!
+          else
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxTrailingWidth),
+              child: trailing!,
+            ),
+        ],
+        if (showChevron) ...<Widget>[
+          const SizedBox(width: Tokens.s4),
+          Icon(
+            Icons.chevron_right,
+            size: Tokens.iconMd,
+            color: scheme.onSurfaceVariant,
+          ),
+        ],
+      ],
     );
 
+    final content = Padding(
+      padding: padding,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: Tokens.touchMin),
+        // 只有显式声明可收缩尾部的行才测量可用宽度；其余行保持尾部固有宽度，
+        // 多控件 trailing 不套比例约束（否则按钮行会在窄屏 2.0x 下被硬压溢出）。
+        child: trailing != null && factor != null
+            ? LayoutBuilder(
+                builder: (BuildContext context, BoxConstraints constraints) =>
+                    buildRow(constraints.maxWidth * factor.clamp(0.0, 1.0)),
+              )
+            : buildRow(null),
+      ),
+    );
     if (onTap == null) return content;
     return Material(
       type: MaterialType.transparency,

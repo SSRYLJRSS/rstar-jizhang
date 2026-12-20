@@ -686,8 +686,8 @@ class _CategoriesPageState extends State<CategoriesPage> {
 
   /// 右列组头：只留数量；一级组名已在左列，重复展示反而增加噪音。
   Widget _itemHeader(int count, RstarStrings s) {
-    return SizedBox(
-      height: 44,
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 44),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
         child: Align(
@@ -1102,12 +1102,9 @@ class _GroupFormSheetState extends State<_GroupFormSheet> {
                 ),
               ),
             const SizedBox(height: Tokens.s16),
-            SizedBox(
-              height: Tokens.actionMin,
-              child: FilledButton(
-                onPressed: _saving ? null : _save,
-                child: Text(s.save),
-              ),
+            FilledButton(
+              onPressed: _saving ? null : _save,
+              child: Text(s.save),
             ),
           ],
         ),
@@ -1267,10 +1264,7 @@ class _CategoryFormSheetState extends State<_CategoryFormSheet> {
               ),
             ),
             const SizedBox(height: Tokens.s16),
-            SizedBox(
-              height: Tokens.actionMin,
-              child: FilledButton(onPressed: _save, child: Text(s.save)),
-            ),
+            FilledButton(onPressed: _save, child: Text(s.save)),
           ],
         ),
       ),
@@ -1354,24 +1348,30 @@ class _CategoryFormSheetState extends State<_CategoryFormSheet> {
       child: InkWell(
         borderRadius: Tokens.brFull,
         onTap: () => setState(() => _color = index),
-        child: Container(
-          width: Tokens.avatarMd,
-          height: Tokens.avatarMd,
-          decoration: BoxDecoration(
-            color: color,
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: selected ? scheme.onSurface : Tokens.transparent,
-              width: Tokens.borderWidth * 2,
+        child: SizedBox(
+          width: Tokens.touchTarget,
+          height: Tokens.touchTarget,
+          child: Center(
+            child: Container(
+              width: Tokens.avatarMd,
+              height: Tokens.avatarMd,
+              decoration: BoxDecoration(
+                color: color,
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: selected ? scheme.onSurface : Tokens.transparent,
+                  width: Tokens.borderWidth * 2,
+                ),
+              ),
+              child: selected
+                  ? const Icon(
+                      Icons.check,
+                      size: Tokens.iconSm,
+                      color: Tokens.onCover,
+                    )
+                  : null,
             ),
           ),
-          child: selected
-              ? const Icon(
-                  Icons.check,
-                  size: Tokens.iconSm,
-                  color: Tokens.onCover,
-                )
-              : null,
         ),
       ),
     );

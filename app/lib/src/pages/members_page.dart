@@ -367,7 +367,15 @@ class _MembersPageState extends State<MembersPage> {
     Widget tappable(Widget child) => Semantics(
       button: true,
       label: s.changeAvatar,
-      child: GestureDetector(onTap: () => _avatarActions(member), child: child),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _avatarActions(member),
+        child: SizedBox(
+          width: Tokens.touchTarget,
+          height: Tokens.touchTarget,
+          child: Center(child: child),
+        ),
+      ),
     );
     if (member.avatarPath.isEmpty) {
       return tappable(fallback);

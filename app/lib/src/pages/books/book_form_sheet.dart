@@ -524,24 +524,30 @@ class _BookFormSheetState extends State<BookFormSheet> {
       child: InkWell(
         borderRadius: Tokens.brFull,
         onTap: () => setState(() => _cover = index),
-        child: Container(
-          width: Tokens.avatarMd,
-          height: Tokens.avatarMd,
-          decoration: BoxDecoration(
-            color: Tokens.categoryPalette[index],
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: selected ? scheme.onSurface : Tokens.transparent,
-              width: Tokens.borderWidth * 2,
+        child: SizedBox(
+          width: Tokens.touchTarget,
+          height: Tokens.touchTarget,
+          child: Center(
+            child: Container(
+              width: Tokens.avatarMd,
+              height: Tokens.avatarMd,
+              decoration: BoxDecoration(
+                color: Tokens.categoryPalette[index],
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: selected ? scheme.onSurface : Tokens.transparent,
+                  width: Tokens.borderWidth * 2,
+                ),
+              ),
+              child: selected
+                  ? const Icon(
+                      Icons.check,
+                      size: Tokens.iconSm,
+                      color: Tokens.onCover,
+                    )
+                  : null,
             ),
           ),
-          child: selected
-              ? const Icon(
-                  Icons.check,
-                  size: Tokens.iconSm,
-                  color: Tokens.onCover,
-                )
-              : null,
         ),
       ),
     );
@@ -559,24 +565,30 @@ class _BookFormSheetState extends State<BookFormSheet> {
       child: InkWell(
         borderRadius: Tokens.br12,
         onTap: () => setState(() => _icon = icon),
-        child: Container(
-          width: Tokens.touchMin,
-          height: Tokens.touchMin,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            borderRadius: Tokens.br12,
-            border: Border.all(
-              color: selected ? scheme.primary : scheme.outlineVariant,
-              width: selected ? Tokens.borderWidth * 2 : Tokens.borderWidth,
+        child: SizedBox(
+          width: Tokens.touchTarget,
+          height: Tokens.touchTarget,
+          child: Center(
+            child: Container(
+              width: Tokens.touchMin,
+              height: Tokens.touchMin,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                borderRadius: Tokens.br12,
+                border: Border.all(
+                  color: selected ? scheme.primary : scheme.outlineVariant,
+                  width: selected ? Tokens.borderWidth * 2 : Tokens.borderWidth,
+                ),
+              ),
+              child: icon.isEmpty
+                  ? Icon(
+                      Icons.menu_book,
+                      size: Tokens.iconMd,
+                      color: scheme.onSurfaceVariant,
+                    )
+                  : Text(icon, style: const TextStyle(fontSize: Tokens.s20)),
             ),
           ),
-          child: icon.isEmpty
-              ? Icon(
-                  Icons.menu_book,
-                  size: Tokens.iconMd,
-                  color: scheme.onSurfaceVariant,
-                )
-              : Text(icon, style: const TextStyle(fontSize: Tokens.s20)),
         ),
       ),
     );

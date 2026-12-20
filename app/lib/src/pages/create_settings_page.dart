@@ -383,7 +383,13 @@ class _CreateSettingsPageState extends State<CreateSettingsPage> {
                               ? () => _saveCommonCount(_commonCount - 1)
                               : null,
                         ),
-                        Text(s.commonCategoryCountValue(_commonCount)),
+                        Text(
+                          s.commonCategoryCountValue(_commonCount),
+                          style: TextStyle(
+                            fontSize: Tokens.fontLabel,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
                         IconButton(
                           tooltip: s.stepUp,
                           icon: const Icon(Icons.add_circle_outline),

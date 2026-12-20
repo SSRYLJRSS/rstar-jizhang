@@ -257,6 +257,7 @@ class ThemeSettingsPage extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: valueStyle,
             ),
+      trailingMaxWidthFactor: 0.48,
       showChevron: true,
       onTap: onTap,
     );

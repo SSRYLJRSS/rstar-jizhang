@@ -936,8 +936,6 @@ class _RecyclePageState extends State<RecyclePage> {
               if (_selecting)
                 Checkbox(
                   value: selected,
-                  visualDensity: VisualDensity.compact,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   onChanged: _busy ? null : (_) => _toggleSelected(r),
                 )
               else

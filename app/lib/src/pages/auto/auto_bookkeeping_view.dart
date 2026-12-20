@@ -745,6 +745,7 @@ class AutoBookkeepingView extends StatelessWidget {
                 const Icon(Icons.chevron_right, size: Tokens.iconSm),
               ],
             ),
+            trailingMaxWidthFactor: 0.48,
             onTap: busy ? null : onPickBook,
           ),
           GroupedListTile(
@@ -764,6 +765,7 @@ class AutoBookkeepingView extends StatelessWidget {
                 const Icon(Icons.chevron_right, size: Tokens.iconSm),
               ],
             ),
+            trailingMaxWidthFactor: 0.48,
             onTap: busy ? null : onPickAccount,
           ),
           GroupedListTile(

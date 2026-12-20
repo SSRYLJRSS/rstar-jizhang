@@ -3,6 +3,8 @@
 // 全部使用合成数据，不触碰真实账单、数据库或原生库；所有可见滚动区域都会
 // 被逐段滚动到末尾，确保懒加载与屏幕外区块也参与布局。
 
+import 'dart:convert';
+
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show Int64List;
 import 'package:flutter_test/flutter_test.dart';
@@ -10,26 +12,37 @@ import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/calendar.dart';
 import 'package:rstar_flutter/src/currency.dart';
 import 'package:rstar_flutter/src/db.dart';
+import 'package:rstar_flutter/src/design/components/grouped_list_tile.dart';
 import 'package:rstar_flutter/src/design/components/picker_sheet.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
+import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/fx/fx_service.dart';
+import 'package:rstar_flutter/src/home_prefs.dart';
 import 'package:rstar_flutter/src/pages/accounts_page.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_bookkeeping_view.dart';
+import 'package:rstar_flutter/src/pages/books/book_form_sheet.dart';
 import 'package:rstar_flutter/src/pages/books_page.dart';
 import 'package:rstar_flutter/src/pages/budgets_page.dart';
 import 'package:rstar_flutter/src/pages/charts/report_data.dart';
 import 'package:rstar_flutter/src/pages/charts/report_models.dart';
 import 'package:rstar_flutter/src/pages/charts/report_preferences.dart';
+import 'package:rstar_flutter/src/pages/charts/report_views.dart';
 import 'package:rstar_flutter/src/pages/charts_page.dart';
+import 'package:rstar_flutter/src/pages/categories_page.dart';
 import 'package:rstar_flutter/src/pages/create/create_data_source.dart';
 import 'package:rstar_flutter/src/pages/create_page.dart';
+import 'package:rstar_flutter/src/pages/create_settings_page.dart';
 import 'package:rstar_flutter/src/pages/cycles_page.dart';
 import 'package:rstar_flutter/src/pages/home_page.dart';
+import 'package:rstar_flutter/src/pages/home_settings_page.dart';
+import 'package:rstar_flutter/src/pages/report_custom_page.dart';
 import 'package:rstar_flutter/src/pages/search_filter_page.dart';
 import 'package:rstar_flutter/src/pages/search_page.dart';
+import 'package:rstar_flutter/src/pages/theme_settings_page.dart';
 import 'package:rstar_flutter/src/photo_store.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/rust/frb_generated.dart';
+import 'package:rstar_flutter/src/theme_controller.dart';
 import 'package:rstar_flutter/src/widgets/currency_wheel_picker.dart';
 
 import 'support/fx_test_support.dart';
@@ -58,40 +71,94 @@ void _set320(WidgetTester tester) {
   addTearDown(tester.view.resetDevicePixelRatio);
 }
 
+bool _isVertical(ScrollableState state) {
+  final position = state.position;
+  if (!position.hasPixels || !position.hasContentDimensions) return false;
+  return position.axisDirection == AxisDirection.down ||
+      position.axisDirection == AxisDirection.up;
+}
+
+List<ScrollableState> _verticalScrollables() => <ScrollableState>[
+  for (final element in find.byType(Scrollable).evaluate())
+    if (element is StatefulElement &&
+        element.state is ScrollableState &&
+        _isVertical(element.state as ScrollableState))
+      element.state as ScrollableState,
+];
+
 /// 逐段滚动所有纵向 [Scrollable] 并检查每次布局都无异常。
+///
+/// 懒加载列表/嵌套弹层会在滚动到某一屏后才构建出新的纵向滚动区，因此每一轮
+/// 都在滚动前重新发现当前全部纵向 [Scrollable]，直到一整轮没有新滚动区出现；
+/// 结束后把所有滚动区归零，便于后续断言。
 Future<void> _scrollThrough(WidgetTester tester, {String? reason}) async {
   await tester.pumpAndSettle();
   expect(tester.takeException(), isNull, reason: reason);
-  final states = <ScrollableState>[
-    for (final element in find.byType(Scrollable).evaluate())
-      if (element is StatefulElement && element.state is ScrollableState)
-        element.state as ScrollableState,
-  ];
-  for (final state in states) {
-    final position = state.position;
-    if (!position.hasPixels || !position.hasContentDimensions) continue;
-    if (position.axisDirection != AxisDirection.down &&
-        position.axisDirection != AxisDirection.up) {
-      continue;
-    }
-    final max = position.maxScrollExtent;
-    if (!max.isFinite || max <= 0) continue;
-    final step = position.viewportDimension * 0.8;
-    var offset = 0.0;
-    while (offset < max) {
-      offset = (offset + step).clamp(0.0, max);
-      position.jumpTo(offset);
+  final seen = <ScrollableState>{};
+  for (var round = 0; round < 16; round++) {
+    final before = seen.length;
+    final states = _verticalScrollables();
+    for (final state in states) {
+      if (!state.mounted) continue;
+      seen.add(state);
+      final position = state.position;
+      final max = position.maxScrollExtent;
+      if (!max.isFinite || max <= 0) continue;
+      position.jumpTo(0);
       await tester.pump();
-      expect(
-        tester.takeException(),
-        isNull,
-        reason: '${reason ?? ''} 滚动到 $offset/$max 时溢出',
-      );
+      final step = position.viewportDimension * 0.8;
+      var offset = 0.0;
+      while (offset < max) {
+        offset = (offset + step).clamp(0.0, max);
+        position.jumpTo(offset);
+        await tester.pump();
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: '${reason ?? ''} 滚动到 $offset/$max 时溢出',
+        );
+      }
     }
-    position.jumpTo(0);
     await tester.pump();
+    expect(tester.takeException(), isNull, reason: reason);
+    // 上一轮滚动后没有发现新的纵向滚动区，说明懒加载区间已全部覆盖。
+    if (seen.length == before) break;
+  }
+  for (final state in _verticalScrollables()) {
+    if (!state.mounted) continue;
+    final position = state.position;
+    if (position.pixels != 0) {
+      position.jumpTo(0);
+      await tester.pump();
+    }
   }
   expect(tester.takeException(), isNull, reason: reason);
+}
+
+/// 通过按钮打开生产同款全屏高度 bottom sheet，用于 2.0x 表单溢出回归。
+Future<void> _openSheet(WidgetTester tester, WidgetBuilder builder) async {
+  await tester.pumpWidget(
+    _app(
+      Builder(
+        builder: (BuildContext context) => Scaffold(
+          body: Center(
+            child: TextButton(
+              onPressed: () => showModalBottomSheet<void>(
+                context: context,
+                isScrollControlled: true,
+                useSafeArea: true,
+                backgroundColor: Tokens.transparent,
+                builder: builder,
+              ),
+              child: const Text('open-sheet'),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.tap(find.text('open-sheet'));
+  await tester.pumpAndSettle();
 }
 
 DetailDto _detail({
@@ -620,6 +687,209 @@ void main() {
     await _scrollThrough(tester, reason: '记一笔');
   });
 
+  group('设置与表单', () {
+    testWidgets('320×640 @2.0x GroupedListTile 多控件尾部不被 48% 限宽挤压', (
+      tester,
+    ) async {
+      _set320(tester);
+      await tester.pumpWidget(
+        _app(
+          Scaffold(
+            body: ListView(
+              children: <Widget>[
+                GroupedListTile(
+                  key: const Key('multi-trailing'),
+                  icon: Icons.grid_view_outlined,
+                  title: '常用分类数量',
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      IconButton(
+                        tooltip: '减少',
+                        onPressed: () {},
+                        icon: const Icon(Icons.remove_circle_outline),
+                      ),
+                      const Text('50 个'),
+                      IconButton(
+                        tooltip: '增加',
+                        onPressed: () {},
+                        icon: const Icon(Icons.add_circle_outline),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await _scrollThrough(tester, reason: '多控件尾部');
+    });
+
+    testWidgets('320×640 @2.0x 记账设置页（多控件尾部/常用备注）不溢出', (tester) async {
+      _set320(tester);
+      await tester.pumpWidget(
+        _app(
+          CreateSettingsPage(
+            bookId: 1,
+            loadAccounts: (_) async => <AccountRowDto>[_creditAccount()],
+            loadConfig: (String key) async =>
+                key == kCreateCommonCategoryCountKey
+                ? '12'
+                : key == kCreateCommonRemarksKey
+                ? '["超长常用备注文本用于验证窄屏大字号下不溢出","第二条常用备注"]'
+                : '',
+            saveConfig: (_, _) async {},
+          ),
+        ),
+      );
+      await _scrollThrough(tester, reason: '记账设置页');
+    });
+
+    testWidgets('320×640 @2.0x 首页设置页（两位数步进/快捷入口）不溢出', (tester) async {
+      _set320(tester);
+      await tester.pumpWidget(
+        _app(
+          HomeSettingsPage(
+            load: () async => const HomePrefs(recentDays: 5, recentLimit: 50),
+            save: (_) async {},
+          ),
+        ),
+      );
+      await _scrollThrough(tester, reason: '首页设置页');
+    });
+
+    testWidgets('320×640 @2.0x 账户编辑表单（保存/删除按钮）不溢出', (tester) async {
+      _set320(tester);
+      await _openSheet(
+        tester,
+        (_) => AccountFormSheet(
+          bookId: 1,
+          edit: _creditAccount(),
+          save: (_) async {},
+        ),
+      );
+      await _scrollThrough(tester, reason: '账户编辑表单');
+    });
+
+    testWidgets('320×640 @2.0x 分类编辑表单（图标/颜色网格）不溢出', (tester) async {
+      _set320(tester);
+      await tester.pumpWidget(
+        _app(
+          CategoriesPage(
+            load: (_) async => (
+              info: _info,
+              tree: const <CategoryGroupTreeDto>[
+                CategoryGroupTreeDto(
+                  id: 10,
+                  name: '餐饮',
+                  detailType: 0,
+                  categories: <CategoryDto>[
+                    CategoryDto(id: 100, groupId: 10, name: '午餐'),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('午餐'));
+      await tester.pumpAndSettle();
+      await _scrollThrough(tester, reason: '分类编辑表单');
+    });
+
+    testWidgets('320×640 @2.0x 分类组编辑表单不溢出', (tester) async {
+      _set320(tester);
+      await tester.pumpWidget(
+        _app(
+          CategoriesPage(
+            load: (_) async => (
+              info: _info,
+              tree: const <CategoryGroupTreeDto>[
+                CategoryGroupTreeDto(
+                  id: 10,
+                  name: '餐饮',
+                  detailType: 0,
+                  categories: <CategoryDto>[
+                    CategoryDto(id: 100, groupId: 10, name: '午餐'),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('餐饮'));
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tap(find.text('餐饮'));
+      await tester.pumpAndSettle();
+      await _scrollThrough(tester, reason: '分类组编辑表单');
+    });
+
+    testWidgets('320×640 @2.0x 预算表单（分组胶囊/保存按钮）不溢出', (tester) async {
+      _set320(tester);
+      await _openSheet(
+        tester,
+        (_) => buildBudgetFormSheetForTest(
+          initialKind: 1,
+          monthStartMs: DateTime(2026, 3, 1).millisecondsSinceEpoch,
+          monthText: '2026-03',
+          groups: const <CategoryGroupDto>[
+            CategoryGroupDto(
+              id: 10,
+              name: '超长分类分组名称用于验证预算表单窄屏大字号不溢出',
+              detailType: 0,
+            ),
+          ],
+          categories: const <CategoryDto>[],
+        ),
+      );
+      await _scrollThrough(tester, reason: '预算表单');
+    });
+
+    testWidgets('320×640 @2.0x 账本表单（封面/图标/币种）不溢出', (tester) async {
+      _set320(tester);
+      await _openSheet(
+        tester,
+        (_) => BookFormSheet(
+          currencies: <CurrencyDto>[
+            makeCny(),
+            makeCurrency(
+              id: 1,
+              code: 'USD',
+              name: '美元超长名称用于验证账本表单窄屏大字号不溢出',
+              symbol: r'US$',
+              rateE8: 712340000,
+            ),
+          ],
+        ),
+      );
+      await _scrollThrough(tester, reason: '账本表单');
+    });
+
+    testWidgets('320×640 @2.0x 周期表单不溢出', (tester) async {
+      _set320(tester);
+      const page = CyclesPageDto(
+        rows: <CycleRowDto>[],
+        accounts: <AccountDto>[
+          AccountDto(
+            id: 1,
+            name: '超长账户名称用于验证周期表单窄屏大字号不溢出',
+            kind: 0,
+            balanceCents: 0,
+          ),
+        ],
+      );
+      await tester.pumpWidget(_app(CyclesPage(loadPage: () async => page)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      await _scrollThrough(tester, reason: '周期表单');
+    });
+  });
+
   group('报表', () {
     testWidgets('320×640 @2.0x 页内报表（预算底栏/收支对比）不溢出', (tester) async {
       _set320(tester);
@@ -651,6 +921,67 @@ void main() {
       await _scrollThrough(tester, reason: '独立报表');
       expect(find.byType(AppBar), findsOneWidget);
     });
+  });
+
+  testWidgets('320×640 @2.0x 多账本大金额对比卡（已选两本）不溢出', (tester) async {
+    _set320(tester);
+    const book2 = BookDto(
+      id: 2,
+      name: '账本二',
+      currencyId: 0,
+      currencyCode: 'CNY',
+      monthStart: 1,
+      icon: '',
+      isCurrent: false,
+      displayCurrencyCode: 'CNY',
+      displayCurrencySymbol: '¥',
+      displayCurrencyDecimals: 2,
+      currencyAudit: 0,
+      legacyAuditReadOnly: false,
+    );
+    const book3 = BookDto(
+      id: 3,
+      name: '账本三',
+      currencyId: 0,
+      currencyCode: 'CNY',
+      monthStart: 1,
+      icon: '',
+      isCurrent: false,
+      displayCurrencyCode: 'CNY',
+      displayCurrencySymbol: '¥',
+      displayCurrencyDecimals: 2,
+      currencyAudit: 0,
+      legacyAuditReadOnly: false,
+    );
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: ChartsPage(
+            embedded: true,
+            loader: _FakeReportLoader(),
+            prefsSource: _FakePrefs(const ReportPreferences()),
+            booksLoader: () async => const <BookDto>[book2, book3],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('选择账本'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('选择账本'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(book2.name).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(book3.name).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+    expect(find.text(book2.name), findsOneWidget);
+    expect(find.text(book3.name), findsOneWidget);
+    await _scrollThrough(tester, reason: '多账本对比卡');
   });
 
   testWidgets('320×640 @2.0x 账户页不溢出', (tester) async {
@@ -1041,6 +1372,38 @@ void main() {
       await tester.tap(find.text('刷次数免年费'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: '年费 Sheet 切换类型');
+    });
+
+    testWidgets('320×640 @2.0x 自定义报表页（已保存视图行）不溢出', (tester) async {
+      _set320(tester);
+      api.config[kReportViewsKey] = jsonEncode(<Map<String, Object?>>[
+        <String, Object?>{
+          'name': '超长自定义报表视图名称用于验证窄屏大字号溢出一二三四',
+          'prefs': <String, String>{},
+        },
+        <String, Object?>{'name': '月度视图', 'prefs': <String, String>{}},
+      ]);
+      await tester.pumpWidget(
+        _app(ReportCustomPage(source: _FakePrefs(const ReportPreferences()))),
+      );
+      await tester.pumpAndSettle();
+      await _scrollThrough(tester, reason: '自定义报表页');
+    });
+
+    testWidgets('320×640 @2.0x 主题与显示页（值型行尾部）不溢出', (tester) async {
+      _set320(tester);
+      api.config[ThemeController.keyThemeMode] = 'dark';
+      api.config[ThemeController.keyThemeSeed] = '4283215696';
+      api.config[ThemeController.keyDetailListStyle] =
+          ThemeController.detailStyleCompact;
+      api.config[ThemeController.keyFontScaleMode] =
+          ThemeController.fontScaleModeFixedSmall;
+      await tester.runAsync(() async {
+        await ThemeController.instance.reload();
+      });
+      await tester.pumpWidget(_app(const ThemeSettingsPage()));
+      await tester.pumpAndSettle();
+      await _scrollThrough(tester, reason: '主题与显示页');
     });
   });
 }

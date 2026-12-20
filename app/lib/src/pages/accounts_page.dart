@@ -171,7 +171,7 @@ Future<bool> showCreditFeeSheet(
   final s = stringsOf(context);
   final saved = await PickerSheet.show<bool>(
     context: context,
-    title: s.annualFee,
+    title: '${s.annualFee} · ${account.name}',
     child: _CreditFeeSheet(account: account),
   );
   return saved == true;
@@ -2300,22 +2300,13 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          SizedBox(
-            height: Tokens.actionMin,
-            child: FilledButton(
-              onPressed: _saving ? null : _save,
-              child: Text(s.save),
-            ),
-          ),
+          FilledButton(onPressed: _saving ? null : _save, child: Text(s.save)),
           if (_isEdit) ...<Widget>[
             const SizedBox(height: Tokens.s4),
-            SizedBox(
-              height: Tokens.actionMin,
-              child: TextButton(
-                style: TextButton.styleFrom(foregroundColor: scheme.error),
-                onPressed: _saving ? null : _delete,
-                child: Text(s.deleteAccount),
-              ),
+            TextButton(
+              style: TextButton.styleFrom(foregroundColor: scheme.error),
+              onPressed: _saving ? null : _delete,
+              child: Text(s.deleteAccount),
             ),
           ],
         ],
@@ -2357,16 +2348,22 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                   ),
                 ),
                 const SizedBox(width: Tokens.s8),
-                Text(
-                  input.isEmpty ? input.emptyDisplay : input.display,
-                  maxLines: 1,
-                  style: TextStyle(
-                    fontSize: Tokens.fontTitle,
-                    fontWeight: FontWeight.w600,
-                    color: active ? scheme.primary : scheme.onSurface,
-                    fontFeatures: const <FontFeature>[
-                      FontFeature.tabularFigures(),
-                    ],
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      input.isEmpty ? input.emptyDisplay : input.display,
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: Tokens.fontTitle,
+                        fontWeight: FontWeight.w600,
+                        color: active ? scheme.primary : scheme.onSurface,
+                        fontFeatures: const <FontFeature>[
+                          FontFeature.tabularFigures(),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ],
@@ -2543,11 +2540,6 @@ class _CreditFeeSheetState extends State<_CreditFeeSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Text(
-            '${s.annualFee} · ${widget.account.name}',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          const SizedBox(height: Tokens.s12),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: SegmentedButton<int>(

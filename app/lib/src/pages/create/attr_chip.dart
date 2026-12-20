@@ -78,7 +78,14 @@ class AttrChip extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         customBorder: const StadiumBorder(),
-        child: content,
+        // 透明命中区扩到 48×48，视觉胶囊尺寸保持不变（由 Align 居中绘制）。
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minWidth: Tokens.touchTarget,
+            minHeight: Tokens.touchTarget,
+          ),
+          child: Align(widthFactor: 1, heightFactor: 1, child: content),
+        ),
       ),
     );
   }

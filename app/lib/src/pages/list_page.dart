@@ -2412,7 +2412,6 @@ class _ListPageState extends State<ListPage> {
               IconButton(
                 key: const Key('batchDelete'),
                 tooltip: s.delete,
-                visualDensity: VisualDensity.compact,
                 style: IconButton.styleFrom(foregroundColor: scheme.error),
                 icon: const Icon(Icons.delete_outline, size: Tokens.iconMd),
                 onPressed: _selected.isEmpty || _busy ? null : _deleteSelected,
@@ -2420,7 +2419,6 @@ class _ListPageState extends State<ListPage> {
               IconButton(
                 key: const Key('batchMore'),
                 tooltip: s.batchMoreTooltip,
-                visualDensity: VisualDensity.compact,
                 icon: const Icon(Icons.more_horiz, size: Tokens.iconMd),
                 onPressed: _selected.isEmpty || _busy ? null : _openBatchMore,
               ),
@@ -3142,8 +3140,6 @@ class DetailListRow extends StatelessWidget {
             onChanged: onSelectChanged == null
                 ? null
                 : (_) => onSelectChanged!(),
-            visualDensity: VisualDensity.compact,
-            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
           const SizedBox(width: Tokens.s8),
           avatar,
@@ -3359,6 +3355,7 @@ class _MonthCell extends StatelessWidget {
           borderRadius: Tokens.brFull,
           child: Container(
             alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(vertical: Tokens.s8),
             decoration: BoxDecoration(
               color: selected ? scheme.primary : Tokens.transparent,
               borderRadius: Tokens.brFull,

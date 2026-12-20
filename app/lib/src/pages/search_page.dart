@@ -934,7 +934,6 @@ class _SearchPageState extends State<SearchPage> {
               IconButton(
                 key: const Key('searchBatchDelete'),
                 tooltip: s.delete,
-                visualDensity: VisualDensity.compact,
                 style: IconButton.styleFrom(foregroundColor: scheme.error),
                 icon: const Icon(Icons.delete_outline, size: Tokens.iconMd),
                 onPressed: _selected.isEmpty || _busy ? null : _deleteSelected,
@@ -1249,10 +1248,9 @@ class _SearchPageState extends State<SearchPage> {
                     tooltip: s.removeFilterChipTooltip(label),
                     onPressed: onRemove,
                     padding: const EdgeInsets.all(Tokens.s4),
-                    visualDensity: VisualDensity.compact,
                     constraints: const BoxConstraints(
-                      minWidth: 28,
-                      minHeight: 28,
+                      minWidth: Tokens.touchTarget,
+                      minHeight: Tokens.touchTarget,
                     ),
                     icon: Icon(
                       Icons.close,

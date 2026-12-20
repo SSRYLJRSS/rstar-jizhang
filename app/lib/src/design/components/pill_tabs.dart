@@ -86,31 +86,46 @@ class _Pill extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           borderRadius: Tokens.brFull,
-          child: AnimatedContainer(
-            duration: Tokens.chipDuration,
-            curve: Tokens.chipCurve,
-            constraints: const BoxConstraints(minHeight: Tokens.chipHeight),
-            padding: const EdgeInsets.symmetric(
-              horizontal: Tokens.s16,
-              vertical: Tokens.s4,
+          // 透明命中区扩到 48dp 高，视觉胶囊仍按 chipHeight 居中绘制。
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minWidth: Tokens.touchTarget,
+              minHeight: Tokens.touchTarget,
             ),
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: selected ? scheme.primary : Tokens.transparent,
-              borderRadius: Tokens.brFull,
-              border: Border.all(
-                color: selected ? Tokens.transparent : scheme.outlineVariant,
-                width: Tokens.borderWidth,
-              ),
-            ),
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: Tokens.fontLabel,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                color: selected ? scheme.onPrimary : scheme.onSurfaceVariant,
+            child: Align(
+              widthFactor: 1,
+              heightFactor: 1,
+              child: AnimatedContainer(
+                duration: Tokens.chipDuration,
+                curve: Tokens.chipCurve,
+                constraints: const BoxConstraints(minHeight: Tokens.chipHeight),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: Tokens.s16,
+                  vertical: Tokens.s4,
+                ),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: selected ? scheme.primary : Tokens.transparent,
+                  borderRadius: Tokens.brFull,
+                  border: Border.all(
+                    color: selected
+                        ? Tokens.transparent
+                        : scheme.outlineVariant,
+                    width: Tokens.borderWidth,
+                  ),
+                ),
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: Tokens.fontLabel,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    color: selected
+                        ? scheme.onPrimary
+                        : scheme.onSurfaceVariant,
+                  ),
+                ),
               ),
             ),
           ),

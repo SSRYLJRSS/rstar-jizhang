@@ -1983,7 +1983,6 @@ class _BudgetFormSheetState extends State<_BudgetFormSheet> {
               ),
               child: SizedBox(
                 width: double.infinity,
-                height: Tokens.actionMin,
                 child: FilledButton(
                   key: const ValueKey<String>('budget-form-save'),
                   onPressed: _saving ? null : _save,

@@ -31,55 +31,61 @@ class CreateTabs extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return SizedBox(
-      height: Tokens.actionMin,
-      child: Row(
-        children: <Widget>[
-          for (var i = 0; i < labels.length; i++)
-            Expanded(
-              child: Semantics(
-                selected: i == selectedIndex,
-                button: true,
-                child: InkWell(
-                  onTap: () => onChanged(i),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: <Widget>[
-                      Text(
-                        labels[i],
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: Tokens.fontBody,
-                          fontWeight: i == selectedIndex
-                              ? FontWeight.w600
-                              : FontWeight.w400,
-                          color: i == selectedIndex
-                              ? scheme.primary
-                              : scheme.onSurfaceVariant,
+    return Row(
+      children: <Widget>[
+        for (var i = 0; i < labels.length; i++)
+          Expanded(
+            child: Semantics(
+              selected: i == selectedIndex,
+              button: true,
+              child: InkWell(
+                onTap: () => onChanged(i),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minHeight: Tokens.actionMin,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: <Widget>[
+                        Text(
+                          labels[i],
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: Tokens.fontBody,
+                            fontWeight: i == selectedIndex
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                            color: i == selectedIndex
+                                ? scheme.primary
+                                : scheme.onSurfaceVariant,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: Tokens.s4),
-                      // 2dp 下划线（仅选中项着色，宽度收到文字量级）
-                      AnimatedContainer(
-                        duration: Tokens.chipDuration,
-                        curve: Tokens.chipCurve,
-                        height: Tokens.progressMarkerWidth,
-                        width: Tokens.s32,
-                        decoration: BoxDecoration(
-                          color: i == selectedIndex
-                              ? scheme.primary
-                              : Tokens.transparent,
-                          borderRadius: Tokens.brFull,
+                        const SizedBox(height: Tokens.s4),
+                        // 2dp 下划线（仅选中项着色，宽度收到文字量级）
+                        AnimatedContainer(
+                          duration: Tokens.chipDuration,
+                          curve: Tokens.chipCurve,
+                          height: Tokens.progressMarkerWidth,
+                          width: Tokens.s32,
+                          decoration: BoxDecoration(
+                            color: i == selectedIndex
+                                ? scheme.primary
+                                : Tokens.transparent,
+                            borderRadius: Tokens.brFull,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
-        ],
-      ),
+          ),
+      ],
     );
   }
 }
