@@ -239,6 +239,44 @@ void main() {
     await pumpAndSave(BackupSaveResult.saved, '已保存：older.db');
   });
 
+  test('A14 runExportWithTempCleanup 在成功 / 取消 / 异常路径均清理临时文件', () async {
+    final tmpDir = await Directory.systemTemp.createTemp('wp12b-export-');
+    try {
+      // 1. 成功路径
+      final okFile = File('${tmpDir.path}/ok.csv')..writeAsStringSync('a,b');
+      final okResult = await runExportWithTempCleanup(
+        exportTempFile: () async => okFile.path,
+        saveFile: (_) async => true,
+      );
+      expect(okResult, isTrue);
+      expect(await okFile.exists(), isFalse);
+
+      // 2. 取消路径
+      final cancelFile = File('${tmpDir.path}/cancel.xlsx')
+        ..writeAsBytesSync(<int>[1, 2, 3]);
+      final cancelResult = await runExportWithTempCleanup(
+        exportTempFile: () async => cancelFile.path,
+        saveFile: (_) async => false,
+      );
+      expect(cancelResult, isFalse);
+      expect(await cancelFile.exists(), isFalse);
+
+      // 3. 异常路径（异常正常向上抛，临时文件仍被清理）
+      final failFile = File('${tmpDir.path}/fail.csv')
+        ..writeAsStringSync('x,y');
+      await expectLater(
+        runExportWithTempCleanup(
+          exportTempFile: () async => failFile.path,
+          saveFile: (_) async => throw StateError('save failed'),
+        ),
+        throwsStateError,
+      );
+      expect(await failFile.exists(), isFalse);
+    } finally {
+      if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+    }
+  });
+
   test('BackupPage cleanupTempBackupFile 清理 rstar-import-*.db 临时副本', () async {
     final tmpDir = await Directory.systemTemp.createTemp('wp12b-backup-');
     try {

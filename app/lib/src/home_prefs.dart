@@ -152,7 +152,7 @@ Future<HomePrefs> loadHomePrefs() async {
   );
 }
 
-/// 保存首页偏好（一次性写五个键）。
+/// 保存首页偏好（一次性写六个键，含 `home_quick_customized` 区分显式清空与缺键）。
 Future<void> saveHomePrefs(HomePrefs prefs) async {
   await setConfig(key: kHomeShowBudgetKey, value: prefs.showBudget ? '1' : '0');
   await setConfig(key: kHomeRecentDaysKey, value: '${prefs.recentDays}');
