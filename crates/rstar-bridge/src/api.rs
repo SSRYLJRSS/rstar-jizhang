@@ -6931,6 +6931,7 @@ mod tests {
     }
 
     mod wp07_tests;
+    mod wp16_tests;
 
     #[test]
     fn recovery_gate_rejects_second_entry_and_db_calls() {
