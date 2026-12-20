@@ -12,6 +12,19 @@ use rstar_storage::StorageError;
 use rusqlite::Connection;
 use std::collections::HashMap;
 
+/// 图表页数据：区间总览 + 支出分类占比 + 支出趋势（聚合在 Rust 侧，Dart 只渲染）。
+///
+/// 窗口 `[start_ms, end_ms)` 由 Dart 按账单月/自然年划定（同明细页口径）；
+/// `utc_offset_ms` 仅用于趋势桶的本地日对齐（尾部落入最后一桶，保证合计不丢）。
+pub(crate) fn chart_summary(
+    book_id: i64,
+    start_ms: i64,
+    end_ms: i64,
+    utc_offset_ms: i64,
+) -> Result<ChartDto, BridgeError> {
+    with_conn(|conn| chart_summary_on(conn, book_id, start_ms, end_ms, utc_offset_ms))
+}
+
 /// 连接级 [`chart_summary`]。
 pub(crate) fn chart_summary_on(
     conn: &Connection,

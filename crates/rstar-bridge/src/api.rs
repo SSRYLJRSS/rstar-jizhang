@@ -15,38 +15,45 @@
 //! 保持一条连接即可（单 isolate 顺序调用，无并发冲突面）。
 //! 测试绕开全局态：核心逻辑在连接级私有函数（`*_on`），公开函数仅做锁 + 转发。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Mutex;
 
+#[cfg(test)]
 use rstar_core::currency::{MAX_RATE_E8, MAX_RATE_X1000};
+#[cfg(test)]
 use rstar_core::{detail_type, source};
+use rstar_storage::repo::cycle::CycleTemplate;
+#[cfg(test)]
 use rstar_storage::repo::cycle::{
-    encode_template, parse_template, run_cycles_with_schedule as run_schedule_engine,
-    run_due_cycles as run_due_cycles_engine, CycleSchedule, CycleTemplate, END_COUNT, END_DATE,
-    END_NEVER, PERIOD_CUSTOM, PERIOD_DAY,
+    encode_template, parse_template, END_COUNT, END_NEVER, PERIOD_DAY,
 };
 use rstar_storage::repo::{
-    Account, AccountRepo, Book, BookRepo, Budget, BudgetGroup, BudgetItem, BudgetRepo, BudgetScope,
-    Category, CategoryGroup, CategoryRepo, ConfigRepo, CreditFee, CreditFeeRepo, Currency,
-    CurrencyRepo, Cycle, CycleRepo, Detail, DetailLinkRepo, DetailRepo, Member, MemberRepo,
-    SearchFilter, SearchRepo, SearchSort, Template, TemplateRepo,
+    Account, AccountRepo, Book, BookRepo, Budget, Category, CategoryGroup, CategoryRepo, CreditFee,
+    CreditFeeRepo, Currency, Cycle, Detail, DetailLinkRepo, DetailRepo, SearchFilter, Template,
 };
-use rstar_storage::seed::{BORROW_IN, COLLECT, DEFAULT_BOOK_ID, LEND_OUT, REPAY, RMB_ID};
+#[cfg(test)]
+use rstar_storage::repo::{
+    BudgetGroup, BudgetItem, BudgetRepo, ConfigRepo, CurrencyRepo, CycleRepo, Member, MemberRepo,
+    TemplateRepo,
+};
+#[cfg(test)]
+use rstar_storage::seed;
+#[cfg(test)]
+use rstar_storage::seed::{BORROW_IN, DEFAULT_BOOK_ID, LEND_OUT, RMB_ID};
 #[cfg(test)]
 use rstar_storage::timeutil::days_from_civil;
-use rstar_storage::timeutil::{
-    billing_month_start_ms, civil_from_days, next_billing_month_start_ms, DAY_MS,
-};
-use rstar_storage::{open as open_db_file, seed, StorageError};
+#[cfg(test)]
+use rstar_storage::timeutil::{billing_month_start_ms, next_billing_month_start_ms, DAY_MS};
+use rstar_storage::StorageError;
 use rusqlite::Connection;
 
 use crate::fx;
 
 /// 进程内全局数据库连接（由 [`open_db`] 置入；None = 未打开）。
-static CONN: Mutex<Option<Connection>> = Mutex::new(None);
+pub(crate) static CONN: Mutex<Option<Connection>> = Mutex::new(None);
 
 /// 全局数据库文件路径（恢复备份时需要覆盖文件；WP-23b）。
-static DB_PATH: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+pub(crate) static DB_PATH: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
 
 /// FFI 层错误（诊断串，不直接作为 UI 文案）。
 ///
@@ -90,7 +97,7 @@ pub(crate) fn with_conn<T>(
 
 /// 不取恢复门的连接 helper：仅供已持有 `recovery_gate::try_read()` 的
 /// 备份创建等长临界区使用，避免嵌套取门。
-fn with_conn_locked<T>(
+pub(crate) fn with_conn_locked<T>(
     f: impl FnOnce(&Connection) -> Result<T, StorageError>,
 ) -> Result<T, BridgeError> {
     if PENDING_MIGRATION
@@ -123,7 +130,7 @@ fn set_test_photo_sync_db(path: Option<std::path::PathBuf>) {
 }
 
 /// 同步状态目录以主库路径为锚：`<db parent>/rstar-photo-sync`。
-fn photo_sync_db_path() -> Option<std::path::PathBuf> {
+pub(crate) fn photo_sync_db_path() -> Option<std::path::PathBuf> {
     #[cfg(test)]
     {
         if let Some(path) = TEST_PHOTO_SYNC_DB.with(|slot| slot.borrow().clone()) {
@@ -158,7 +165,7 @@ pub(crate) fn wall_clock_ms() -> i64 {
 ///
 /// 收集显式解绑/彻底删除产生、且在 `conn` 上已无任何引用（含软删）的照片墓碑操作。
 /// 调用方若处于事务内，应先收集、待外层提交后再调用 `append_delete_ops`，以免回滚后残留墓碑。
-fn collect_photo_removal_ops(
+pub(crate) fn collect_photo_removal_ops(
     conn: &Connection,
     previous_img_json: Option<&str>,
     current_img_json: Option<&str>,
@@ -190,7 +197,7 @@ fn collect_photo_removal_ops(
 
 /// 只由显式的解绑/彻底删除入口调用。**不得**改成按扫描差异生成墓碑：
 /// 恢复旧库或索引丢失后，扫描差异会把未同步的旧照片误判成删除。
-fn record_explicit_photo_removals(
+pub(crate) fn record_explicit_photo_removals(
     conn: &Connection,
     previous_img_json: Option<&str>,
     current_img_json: Option<&str>,
@@ -514,282 +521,75 @@ pub struct MigrationPreviewDto {
     /// 是否必须弹升级清理公告
     pub announcement_required: bool,
 }
-
-fn preview_dto_from(p: &rstar_storage::legacy_v12::MigrationPreview) -> MigrationPreviewDto {
-    MigrationPreviewDto {
-        source_schema_version: p.source_schema_version,
-        source_digest: p.source_digest.clone(),
-        preview_digest: String::new(),
-        confirm_token: String::new(),
-        deleted_details: p
-            .deleted_details
-            .iter()
-            .map(|d| DeletedDetailDto {
-                id: d.id,
-                book_name: d.book_name.clone(),
-                time_ms: d.time_ms,
-                detail_type: d.detail_type,
-                amount_cents: d.amount_cents,
-                currency_id: d.currency_id,
-                currency_name: d.currency_name.clone(),
-                currency_amount_cents: d.currency_amount_cents,
-                account_name: d.account_name.clone(),
-                target_account_name: d.target_account_name.clone(),
-                group_name: d.group_name.clone(),
-                category_name: d.category_name.clone(),
-                remark: d.remark.clone(),
-                share_summary: d.share_summary.clone(),
-                reason_code: d.reason_code.clone(),
-            })
-            .collect(),
-        deleted_live_count: p.deleted_live_count,
-        deleted_recycle_count: p.deleted_recycle_count,
-        remaining_details_count: p.remaining_details_count,
-        remaining_amount_sum: p.remaining_amount_sum,
-        source_details_count: p.source_details_count,
-        source_amount_sum: p.source_amount_sum,
-        tags_removed_count: p.tags_removed_count,
-        shops_removed_count: p.shops_removed_count,
-        tag_groups_removed_count: p.tag_groups_removed_count,
-        shop_groups_removed_count: p.shop_groups_removed_count,
-        detail_tags_removed_count: p.detail_tags_removed_count,
-        details_with_shop_cleared_count: p.details_with_shop_cleared_count,
-        budget_items_cleaned: p.budget_items_cleaned.clone(),
-        saved_filters_cleaned_count: p.saved_filters_cleaned_count,
-        templates_cleaned_count: p.templates_cleaned_count,
-        auto_maps_removed_count: p.auto_maps_removed_count,
-        loan_counterparties_normalized_count: p.loan_counterparties_normalized_count,
-        loan_counterparties_cleared_count: p.loan_counterparties_cleared_count,
-        single_default_normalized_count: p.single_default_normalized_count,
-        combo_groups_split_cleared_count: p.combo_groups_split_cleared_count,
-        deleted_with_photos_count: p.deleted_with_photos_count,
-        combo_split_details: p
-            .combo_split_details
-            .iter()
-            .map(|d| ComboSplitDetailDto {
-                id: d.id,
-                book_name: d.book_name.clone(),
-                time_ms: d.time_ms,
-                detail_type: d.detail_type,
-                amount_cents: d.amount_cents,
-                currency_id: d.currency_id,
-                currency_name: d.currency_name.clone(),
-                currency_amount_cents: d.currency_amount_cents,
-                account_name: d.account_name.clone(),
-                target_account_name: d.target_account_name.clone(),
-                group_name: d.group_name.clone(),
-                category_name: d.category_name.clone(),
-                remark: d.remark.clone(),
-                combo_group_id: d.combo_group_id,
-                combo_name: d.combo_name.clone(),
-                counterparty_member_id: d.counterparty_member_id,
-                counterparty_member_name: d.counterparty_member_name.clone(),
-                counterparty_member_deleted: d.counterparty_member_deleted,
-            })
-            .collect(),
-        cleanup_items: p
-            .cleanup_items
-            .iter()
-            .map(|i| MigrationCleanupItemDto {
-                kind: i.kind.clone(),
-                count: i.count,
-                amount_cents: i.amount_cents,
-                names: i.names.clone(),
-            })
-            .collect(),
-        has_changes: p.has_changes,
-        announcement_required: p.announcement_required,
-    }
+#[allow(dead_code)]
+pub(crate) fn preview_dto_from(
+    p: &rstar_storage::legacy_v12::MigrationPreview,
+) -> MigrationPreviewDto {
+    crate::api_impl::open::preview_dto_from(p)
 }
 
-fn migration_err(code: &str, msg: &str) -> BridgeError {
-    BridgeError {
-        message: format!("MIGRATION_ERR:{code}: {msg}"),
-    }
+#[allow(dead_code)]
+pub(crate) fn migration_err(code: &str, msg: &str) -> BridgeError {
+    crate::api_impl::open::migration_err(code, msg)
 }
 
 /// 进程内 pending 迁移锁定的主库路径。
-static PENDING_MIGRATION: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+pub(crate) static PENDING_MIGRATION: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
 
 #[derive(Clone, PartialEq, Eq)]
-struct PendingSidecar {
-    expected: rstar_storage::migrate::MigrationExpectation,
-    preview_digest: String,
-    confirm_token: String,
+pub(crate) struct PendingSidecar {
+    pub(crate) expected: rstar_storage::migrate::MigrationExpectation,
+    pub(crate) preview_digest: String,
+    pub(crate) confirm_token: String,
+}
+#[allow(dead_code)]
+pub(crate) fn sidecar_path(db_path: &std::path::Path) -> std::path::PathBuf {
+    crate::api_impl::open::sidecar_path(db_path)
 }
 
-fn sidecar_path(db_path: &std::path::Path) -> std::path::PathBuf {
-    rstar_storage::backup::migration_sidecar_path(db_path)
+#[allow(dead_code)]
+pub(crate) fn sidecar_to_json(sc: &PendingSidecar) -> String {
+    crate::api_impl::open::sidecar_to_json(sc)
 }
 
-fn sidecar_to_json(sc: &PendingSidecar) -> String {
-    use rstar_storage::legacy_v12::Json;
-    Json::Obj(vec![
-        ("version".into(), Json::Int(1)),
-        (
-            "original_schema_version".into(),
-            Json::Int(i64::from(sc.expected.original_schema_version)),
-        ),
-        (
-            "migrated_shape_version".into(),
-            Json::Int(i64::from(sc.expected.migrated_shape_version)),
-        ),
-        (
-            "source_snapshot_digest".into(),
-            Json::Str(sc.expected.source_snapshot_digest.clone()),
-        ),
-        (
-            "logical_state_digest".into(),
-            Json::Str(sc.expected.logical_state_digest.clone()),
-        ),
-        (
-            "expected_deleted_ids".into(),
-            Json::Arr(
-                sc.expected
-                    .expected_deleted_ids
-                    .iter()
-                    .map(|v| Json::Int(*v))
-                    .collect(),
-            ),
-        ),
-        (
-            "preview_digest".into(),
-            Json::Str(sc.preview_digest.clone()),
-        ),
-        ("confirm_token".into(), Json::Str(sc.confirm_token.clone())),
-    ])
-    .to_json_string()
+#[allow(dead_code)]
+pub(crate) fn sidecar_from_json(text: &str) -> Option<PendingSidecar> {
+    crate::api_impl::open::sidecar_from_json(text)
 }
 
-fn sidecar_from_json(text: &str) -> Option<PendingSidecar> {
-    let j = rstar_storage::legacy_v12::parse_json(text)?;
-    let ids = j.get("expected_deleted_ids")?.as_array()?;
-    let mut expected_deleted_ids = Vec::with_capacity(ids.len());
-    for v in ids {
-        expected_deleted_ids.push(v.as_i64()?);
-    }
-    Some(PendingSidecar {
-        expected: rstar_storage::migrate::MigrationExpectation {
-            original_schema_version: i32::try_from(j.get("original_schema_version")?.as_i64()?)
-                .ok()?,
-            migrated_shape_version: i32::try_from(j.get("migrated_shape_version")?.as_i64()?)
-                .ok()?,
-            source_snapshot_digest: j.get("source_snapshot_digest")?.as_str()?.to_string(),
-            logical_state_digest: j.get("logical_state_digest")?.as_str()?.to_string(),
-            expected_deleted_ids,
-        },
-        preview_digest: j.get("preview_digest")?.as_str()?.to_string(),
-        confirm_token: j.get("confirm_token")?.as_str()?.to_string(),
-    })
+#[allow(dead_code)]
+pub(crate) fn read_sidecar(path: &std::path::Path) -> Option<PendingSidecar> {
+    crate::api_impl::open::read_sidecar(path)
 }
 
-fn read_sidecar(path: &std::path::Path) -> Option<PendingSidecar> {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|t| sidecar_from_json(&t))
+#[allow(dead_code)]
+pub(crate) fn write_sidecar(
+    path: &std::path::Path,
+    sc: &PendingSidecar,
+) -> Result<(), BridgeError> {
+    crate::api_impl::open::write_sidecar(path, sc)
 }
 
-fn write_sidecar(path: &std::path::Path, sc: &PendingSidecar) -> Result<(), BridgeError> {
-    let dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
-    std::fs::create_dir_all(dir).map_err(|e| BridgeError {
-        message: format!("创建迁移 sidecar 目录失败: {e}"),
-    })?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, sidecar_to_json(sc)).map_err(|e| BridgeError {
-        message: format!("写入迁移 sidecar 失败: {e}"),
-    })?;
-    std::fs::rename(&tmp, path).map_err(|e| BridgeError {
-        message: format!("替换迁移 sidecar 失败: {e}"),
-    })?;
-    Ok(())
+pub(crate) struct LiveMigrationPreview {
+    pub(crate) preview: rstar_storage::legacy_v12::MigrationPreview,
+    pub(crate) expected: rstar_storage::migrate::MigrationExpectation,
+    pub(crate) preview_digest: String,
+    pub(crate) confirm_token: String,
+}
+#[allow(dead_code)]
+pub(crate) fn live_migration_preview(
+    db_path: &std::path::Path,
+) -> Result<LiveMigrationPreview, BridgeError> {
+    crate::api_impl::open::live_migration_preview(db_path)
 }
 
-struct LiveMigrationPreview {
-    preview: rstar_storage::legacy_v12::MigrationPreview,
-    expected: rstar_storage::migrate::MigrationExpectation,
-    preview_digest: String,
-    confirm_token: String,
-}
-
-fn live_migration_preview(db_path: &std::path::Path) -> Result<LiveMigrationPreview, BridgeError> {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let tmp =
-        std::env::temp_dir().join(format!("rstar-v12-preview-{}-{nanos}", std::process::id()));
-    let result = (|| -> Result<LiveMigrationPreview, StorageError> {
-        let (snap, digest) = rstar_storage::backup::create_preview_snapshot(db_path, &tmp)?;
-        let insp = rstar_storage::backup::inspect_legacy_snapshot(&snap, &tmp.join("sandbox"))?;
-        let mut preview = insp.migration_preview.ok_or_else(|| {
-            StorageError::Invalid("MIGRATION_ERR:not_pending: 数据库无需迁移".into())
-        })?;
-        preview.source_digest = digest.clone();
-        let logical = insp.logical_state_digest.unwrap_or_default();
-        let deleted = insp.expected_deleted_ids;
-        let version = insp.original_schema_version;
-        let target_bind = db_path.to_string_lossy().to_string();
-        let preview_digest = rstar_storage::restore_bundle::preview_digest_for(
-            "live_migration",
-            &digest,
-            version,
-            &logical,
-            &deleted,
-        );
-        let confirm_token = rstar_storage::restore_bundle::confirm_token_for(
-            "live_migration",
-            &digest,
-            version,
-            &logical,
-            &deleted,
-            "",
-            &target_bind,
-        );
-        let expected = if version == 12 {
-            rstar_storage::migrate::MigrationExpectation::new_v12_to_v13(digest, logical)
-        } else {
-            rstar_storage::migrate::MigrationExpectation::new(version, digest, logical, deleted)
-        };
-        Ok(LiveMigrationPreview {
-            preview,
-            expected,
-            preview_digest,
-            confirm_token,
-        })
-    })();
-    let _ = std::fs::remove_dir_all(&tmp);
-    result.map_err(BridgeError::from)
-}
-
-fn migrate_live_db(
+#[allow(dead_code)]
+pub(crate) fn migrate_live_db(
     db_path: &std::path::Path,
     lp: &LiveMigrationPreview,
     now_ms: i64,
 ) -> Result<(), BridgeError> {
-    let dir = db_path.parent().ok_or_else(|| BridgeError {
-        message: "主库路径缺少父目录".into(),
-    })?;
-    let safety = {
-        let conn = Connection::open(db_path).map_err(BridgeError::from)?;
-        if lp.expected.original_schema_version == 12 {
-            rstar_storage::backup::create_v13_safety_copy(&conn, dir, now_ms)
-                .map_err(BridgeError::from)?
-        } else {
-            rstar_storage::backup::create_v12_safety_copy(&conn, dir, now_ms)
-                .map_err(BridgeError::from)?
-        }
-    };
-    let result = (|| -> Result<(), StorageError> {
-        let conn = rstar_storage::open_confirmed_migration(db_path)?;
-        rstar_storage::migrate::migrate_candidate_with_expected(&conn, &lp.expected)?;
-        rstar_storage::backup::validate_open_connection(&conn)?;
-        Ok(())
-    })();
-    if let Err(e) = result {
-        let _ = std::fs::remove_file(&safety);
-        return Err(BridgeError::from(e));
-    }
-    Ok(())
+    crate::api_impl::open::migrate_live_db(db_path, lp, now_ms)
 }
 
 /// 写门内公共复验（v12 静默升级与 1..=11 零变更静默升级共用，ADR-0086）。
@@ -799,109 +599,31 @@ fn migrate_live_db(
 /// 2) 无 `.rollback-incomplete` sidecar；
 /// 3) 无 `rescue_blocked` 状态；
 /// 4) 重新 `peek_version`，返回当前最新 schema 版本号。
-fn recheck_schema_v13_guards(
+#[allow(dead_code)]
+pub(crate) fn recheck_schema_v13_guards(
     db_path: &std::path::Path,
     rules_dir: &std::path::Path,
 ) -> Result<i32, BridgeError> {
-    if rstar_storage::backup::has_pending_db_swap_journal(db_path) {
-        return Err(rescue_err(
-            "corrupt_candidate",
-            "检测到未完成的换库日志，已中止 v13 升级，请先完成恢复/救援",
-        ));
-    }
-    if rstar_storage::restore_bundle::rollback_incomplete_marker_present(rules_dir) {
-        return Err(rescue_err(
-            "rollback_incomplete",
-            "规则回滚不完整，已中止 v13 升级，请使用安全副本救援",
-        ));
-    }
-    if crate::subscription::rescue_blocked() {
-        return Err(rescue_err(
-            "rules_rescue_blocked",
-            "规则状态待救援，已中止 v13 升级，请先完成救援",
-        ));
-    }
-    rstar_storage::peek_version(db_path).map_err(BridgeError::from)
+    crate::api_impl::open::recheck_schema_v13_guards(db_path, rules_dir)
 }
 
 /// 在已持有写门的前提下执行 v12 → v13 单事务结构升级并生成 safety copy。
-fn run_v12_to_v13_upgrade_body(db_path: &std::path::Path, now_ms: i64) -> Result<(), BridgeError> {
-    let dir = db_path.parent().ok_or_else(|| BridgeError {
-        message: "主库路径缺少父目录".into(),
-    })?;
-    let safety = {
-        let conn = Connection::open(db_path).map_err(BridgeError::from)?;
-        rstar_storage::backup::create_v13_safety_copy(&conn, dir, now_ms)
-            .map_err(BridgeError::from)?
-    };
-    let result = (|| -> Result<(), StorageError> {
-        let conn = rstar_storage::open_confirmed_migration(db_path)?;
-        conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
-        let tx_res = (|| -> Result<(), StorageError> {
-            conn.execute_batch("BEGIN IMMEDIATE;")?;
-            let inner = (|| -> Result<(), StorageError> {
-                rstar_storage::migrate::migrate_v13_in_tx(&conn)?;
-                rstar_storage::backup::validate_open_connection(&conn)?;
-                Ok(())
-            })();
-            match inner {
-                Ok(()) => {
-                    if let Err(e) = conn.execute_batch("COMMIT;") {
-                        let _ = conn.execute_batch("ROLLBACK;");
-                        return Err(e.into());
-                    }
-                    Ok(())
-                }
-                Err(e) => {
-                    let _ = conn.execute_batch("ROLLBACK;");
-                    Err(e)
-                }
-            }
-        })();
-        let _ = conn.execute_batch("PRAGMA foreign_keys = ON;");
-        tx_res
-    })();
-    if let Err(e) = result {
-        let _ = std::fs::remove_file(&safety);
-        return Err(BridgeError::from(e));
-    }
-    Ok(())
+#[allow(dead_code)]
+pub(crate) fn run_v12_to_v13_upgrade_body(
+    db_path: &std::path::Path,
+    now_ms: i64,
+) -> Result<(), BridgeError> {
+    crate::api_impl::open::run_v12_to_v13_upgrade_body(db_path, now_ms)
 }
 
 /// 进入写门、二次复验并静默执行 v12 → v13 升级，返回写门守卫供调用方持有至连接安装完成。
-fn silent_upgrade_v12_to_v13_holding_guard(
+#[allow(dead_code)]
+pub(crate) fn silent_upgrade_v12_to_v13_holding_guard(
     db_path: &std::path::Path,
     rules_dir: &std::path::Path,
     now_ms: i64,
 ) -> Result<(crate::recovery_gate::RecoveryGuard, bool), BridgeError> {
-    let write_gate = crate::recovery_gate::enter("schema_v13")?;
-    let version = recheck_schema_v13_guards(db_path, rules_dir)?;
-    match version {
-        13 => return Ok((write_gate, false)),
-        12 => {}
-        1..=11 => {
-            return Err(migration_err(
-                "pending",
-                "数据库待确认迁移，已中止 v13 升级",
-            ));
-        }
-        v if v > rstar_storage::migrate::SCHEMA_VERSION => {
-            return Err(BridgeError {
-                message: format!(
-                    "MIGRATION_ERR:future_version: 数据库版本 {v} 高于当前支持的 {}",
-                    rstar_storage::migrate::SCHEMA_VERSION
-                ),
-            });
-        }
-        v => {
-            return Err(migration_err(
-                "invalid_target",
-                &format!("v13 升级仅接受版本 12，当前 {v}"),
-            ));
-        }
-    }
-    run_v12_to_v13_upgrade_body(db_path, now_ms)?;
-    Ok((write_gate, true))
+    crate::api_impl::open::silent_upgrade_v12_to_v13_holding_guard(db_path, rules_dir, now_ms)
 }
 
 /// 在写门内二次复验并静默执行 v12 → v13 升级（测试及短作用域复用）。
@@ -920,70 +642,28 @@ fn silent_upgrade_v12_to_v13_under_write_gate(
 /// 进入写门、二次复验并静默执行 1..=11 零变更升级（或接续并发到达的 v12 升级）。
 ///
 /// 返回写门守卫供 `open_db` 持有至连接安装与快照重建完成。
-fn silent_upgrade_zero_change_holding_guard(
+#[allow(dead_code)]
+pub(crate) fn silent_upgrade_zero_change_holding_guard(
     db_path: &std::path::Path,
     rules_dir: &std::path::Path,
     now_ms: i64,
 ) -> Result<crate::recovery_gate::RecoveryGuard, BridgeError> {
-    let write_gate = crate::recovery_gate::enter("schema_v13")?;
-    let version = recheck_schema_v13_guards(db_path, rules_dir)?;
-    match version {
-        13 => {}
-        12 => {
-            run_v12_to_v13_upgrade_body(db_path, now_ms)?;
-        }
-        1..=11 => {
-            let lp_now = live_migration_preview(db_path)?;
-            if lp_now.preview.has_changes || lp_now.preview.announcement_required {
-                return Err(migration_err(
-                    "pending",
-                    "数据库在迁移前发生变化，需用户确认后迁移",
-                ));
-            }
-            migrate_live_db(db_path, &lp_now, now_ms)?;
-        }
-        v if v > rstar_storage::migrate::SCHEMA_VERSION => {
-            return Err(BridgeError {
-                message: format!(
-                    "MIGRATION_ERR:future_version: 数据库版本 {v} 高于当前支持的 {}",
-                    rstar_storage::migrate::SCHEMA_VERSION
-                ),
-            });
-        }
-        v => {
-            return Err(migration_err(
-                "invalid_target",
-                &format!("零变更升级仅接受版本 1..=12，当前 {v}"),
-            ));
-        }
-    }
-    Ok(write_gate)
+    crate::api_impl::open::silent_upgrade_zero_change_holding_guard(db_path, rules_dir, now_ms)
 }
 
 /// 供 `rescue` 模块在已持有写门的前提下释放全局连接与路径（A17）。
+#[allow(dead_code)]
 pub(crate) fn close_global_conn_for_rescue() {
-    {
-        let mut guard = CONN.lock().unwrap_or_else(|p| p.into_inner());
-        *guard = None;
-    }
-    {
-        let mut pg = DB_PATH.lock().unwrap_or_else(|p| p.into_inner());
-        *pg = None;
-    }
-    *PENDING_MIGRATION.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    crate::api_impl::open::close_global_conn_for_rescue()
 }
 
 /// 供 `rescue` 模块在换入并验证候选库后安装全局连接（A17）。
+#[allow(dead_code)]
 pub(crate) fn install_rescued_connection(
     path: std::path::PathBuf,
     conn: Connection,
 ) -> Result<AppInfo, BridgeError> {
-    let _ = std::fs::remove_file(sidecar_path(&path));
-    *PENDING_MIGRATION.lock().unwrap_or_else(|p| p.into_inner()) = None;
-    seed_if_empty(&conn).map_err(|e| BridgeError {
-        message: format!("建账种子写入失败: {e}"),
-    })?;
-    install_open_connection(path, conn)
+    crate::api_impl::open::install_rescued_connection(path, conn)
 }
 
 /// 数据库救援候选摘要（脱敏：不含绝对路径、备注或金额；A17 / ADR-0087）。
@@ -1047,7 +727,7 @@ pub struct RescueVerifyDto {
 
 /// 扫描数据库救援候选（A17 / ADR-0087；响应脱敏不含绝对路径）。
 pub fn inspect_db_rescue(dir: String) -> Result<DbRescueInfoDto, BridgeError> {
-    crate::rescue::inspect_db_rescue(dir)
+    crate::api_impl::open::inspect_db_rescue(dir)
 }
 
 /// 只读校验救援候选并签发确认令牌（A17 / ADR-0087）。
@@ -1055,7 +735,7 @@ pub fn verify_rescue_candidate(
     dir: String,
     candidate_id: String,
 ) -> Result<RescueVerifyDto, BridgeError> {
-    crate::rescue::verify_rescue_candidate(dir, candidate_id)
+    crate::api_impl::open::verify_rescue_candidate(dir, candidate_id)
 }
 
 /// 在写门内原子提交数据库救援；失败自动还原损坏原现场（A17 / ADR-0087）。
@@ -1064,309 +744,72 @@ pub fn commit_db_rescue(
     candidate_id: String,
     confirm_token: String,
 ) -> Result<AppInfo, BridgeError> {
-    crate::rescue::commit_db_rescue(dir, candidate_id, confirm_token)
+    crate::api_impl::open::commit_db_rescue(dir, candidate_id, confirm_token)
 }
 
 /// 清理救援现场：仅在成功恢复确认后或显式二次放弃确认时允许（A17 / ADR-0087）。
 pub fn discard_db_rescue_artifacts(dir: String, confirm_token: String) -> Result<(), BridgeError> {
-    crate::rescue::discard_db_rescue_artifacts(dir, confirm_token)
+    crate::api_impl::open::discard_db_rescue_artifacts(dir, confirm_token)
 }
 
-fn rescue_err(code: &str, msg: &str) -> BridgeError {
-    BridgeError {
-        message: format!("RESCUE_ERR:{code}: {msg}"),
-    }
+#[allow(dead_code)]
+pub(crate) fn rescue_err(code: &str, msg: &str) -> BridgeError {
+    crate::api_impl::open::rescue_err(code, msg)
 }
 
 /// 规范化来自 storage 层的救援错误：剥离 `StorageError::Invalid` 的「非法数据: 」
 /// 展示前缀，保证 `BridgeError.message` 始终以稳定 `RESCUE_ERR:<code>:` 开头。
-fn normalize_rescue_storage_error(e: StorageError) -> BridgeError {
-    let raw = e.to_string();
-    let stripped = raw.strip_prefix("非法数据: ").unwrap_or(&raw);
-    if let Some(idx) = stripped.find("RESCUE_ERR:") {
-        return BridgeError {
-            message: stripped[idx..].to_string(),
-        };
-    }
-    BridgeError::from(e)
+#[allow(dead_code)]
+pub(crate) fn normalize_rescue_storage_error(e: StorageError) -> BridgeError {
+    crate::api_impl::open::normalize_rescue_storage_error(e)
 }
 
-fn pending_app_info(db_path: &std::path::Path) -> Result<AppInfo, BridgeError> {
-    let conn = Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(BridgeError::from)?;
-    // 仅查询 v1~v10 稳定列，避免旧库缺少 v11+ 列（如 currency_audit）导致升级门崩溃。
-    let saved_id = conn
-        .query_row(
-            "SELECT value FROM configs WHERE key = ?1",
-            [CONFIG_CURRENT_BOOK],
-            |r| r.get::<_, String>(0),
-        )
-        .ok()
-        .and_then(|s| s.trim().parse::<i64>().ok());
-    let read_book = |id: i64| {
-        conn.query_row(
-            "SELECT id, name, currency_id, month_start FROM books WHERE id = ?1 AND deleted = 0",
-            [id],
-            |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, i64>(2)?,
-                    r.get::<_, i64>(3)?,
-                ))
-            },
-        )
-        .ok()
-    };
-    let book = saved_id
-        .and_then(read_book)
-        .or_else(|| {
-            conn.query_row(
-                "SELECT id, name, currency_id, month_start FROM books WHERE deleted = 0 ORDER BY sort, id LIMIT 1",
-                [],
-                |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, i64>(2)?,
-                        r.get::<_, i64>(3)?,
-                    ))
-                },
-            )
-            .ok()
-        })
-        .unwrap_or((DEFAULT_BOOK_ID, String::new(), 0, 1));
-    Ok(AppInfo {
-        book_id: book.0,
-        book_name: book.1,
-        currency_id: book.2,
-        month_start: book.3.max(1),
-        display_currency_code: "CNY".into(),
-        display_currency_symbol: "¥".into(),
-        display_currency_decimals: 2,
-        currency_audit: 0,
-        legacy_audit_read_only: false,
-        pending_migration: true,
-    })
+#[allow(dead_code)]
+pub(crate) fn pending_app_info(db_path: &std::path::Path) -> Result<AppInfo, BridgeError> {
+    crate::api_impl::open::pending_app_info(db_path)
 }
 
-fn install_open_connection(
+#[allow(dead_code)]
+pub(crate) fn install_open_connection(
     path: std::path::PathBuf,
     conn: Connection,
 ) -> Result<AppInfo, BridgeError> {
-    seed::ensure_preset_currencies(&conn)?;
-    // A15: 幂等迁移旧全局 create_default_account → create_default_account_<book_id>
-    if let Err(e) = crate::auto::migrate_default_account_per_book(&conn) {
-        log::warn!("A15 default account migration skipped: {e}");
-    }
-    {
-        let mut path_guard = DB_PATH.lock().unwrap_or_else(|poisoned| {
-            eprintln!("[rstar] DB_PATH mutex poisoned，恢复路径（上一个持有者 panic）");
-            poisoned.into_inner()
-        });
-        *path_guard = Some(path);
-    }
-    let mut guard = CONN.lock().unwrap_or_else(|poisoned| {
-        eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
-        poisoned.into_inner()
-    });
-    *guard = Some(conn);
-    *PENDING_MIGRATION.lock().unwrap_or_else(|p| p.into_inner()) = None;
-    let info = app_info_of(guard.as_ref().ok_or_else(|| BridgeError {
-        message: "数据库未打开：请先调用 open_db".into(),
-    })?)?;
-    drop(guard);
-    Ok(info)
+    crate::api_impl::open::install_open_connection(path, conn)
 }
 
 /// 查询迁移预览（仅 pending；v13/非 pending 固定 `MIGRATION_ERR:not_pending:`）。
 pub fn get_migration_preview(dir: String) -> Result<MigrationPreviewDto, BridgeError> {
-    let db_path = std::path::Path::new(&dir).join("ledger.db");
-    let version = rstar_storage::peek_version(&db_path).map_err(BridgeError::from)?;
-    if !(1..=12).contains(&version) {
-        return Err(migration_err("not_pending", "当前没有待确认的迁移"));
-    }
-    let lp = live_migration_preview(&db_path)?;
-    let sc = PendingSidecar {
-        expected: lp.expected.clone(),
-        preview_digest: lp.preview_digest.clone(),
-        confirm_token: lp.confirm_token.clone(),
-    };
-    let sp = sidecar_path(&db_path);
-    if read_sidecar(&sp).as_ref() != Some(&sc) {
-        write_sidecar(&sp, &sc)?;
-    }
-    let mut dto = preview_dto_from(&lp.preview);
-    dto.preview_digest = lp.preview_digest;
-    dto.confirm_token = lp.confirm_token;
-    Ok(dto)
+    crate::api_impl::open::get_migration_preview(dir)
 }
 
 /// 确认并执行待确认迁移（服务端 token + 摘要绑定；失败回滚且删除本次 safety）。
 pub fn confirm_migration(dir: String, confirm_token: String) -> Result<AppInfo, BridgeError> {
-    let db_path = std::path::Path::new(&dir).join("ledger.db");
-    let version = rstar_storage::peek_version(&db_path).map_err(BridgeError::from)?;
-    if !(1..=12).contains(&version) {
-        return Err(migration_err("not_pending", "当前没有待确认的迁移"));
-    }
-    let _gate = crate::recovery_gate::enter("migration_confirm")?;
-    let lp = live_migration_preview(&db_path)?;
-    let sp = sidecar_path(&db_path);
-    let sidecar = read_sidecar(&sp);
-    match sidecar {
-        Some(sc) => {
-            let state_changed =
-                sc.expected != lp.expected || sc.preview_digest != lp.preview_digest;
-            if state_changed {
-                if confirm_token == sc.confirm_token {
-                    return Err(BridgeError::from(StorageError::PreviewChanged));
-                }
-                return Err(migration_err(
-                    "preview_changed",
-                    "迁移预览已变化，请重新预览",
-                ));
-            }
-            if confirm_token.trim().is_empty() || confirm_token != sc.confirm_token {
-                return Err(migration_err(
-                    "confirmation_required",
-                    "缺少或无效的确认令牌",
-                ));
-            }
-            if confirm_token != lp.confirm_token {
-                return Err(BridgeError::from(StorageError::PreviewChanged));
-            }
-        }
-        None => {
-            if confirm_token.trim().is_empty() {
-                return Err(migration_err(
-                    "confirmation_required",
-                    "缺少或无效的确认令牌",
-                ));
-            }
-            if confirm_token != lp.confirm_token {
-                return Err(migration_err(
-                    "confirmation_required",
-                    "缺少或无效的确认令牌",
-                ));
-            }
-        }
-    }
-    migrate_live_db(&db_path, &lp, wall_clock_ms())?;
-    let _ = std::fs::remove_file(&sp);
-    let conn = open_db_file(&db_path).map_err(BridgeError::from)?;
-    seed_if_empty(&conn).map_err(|e| BridgeError {
-        message: format!("建账种子写入失败: {e}"),
-    })?;
-    install_open_connection(db_path, conn)
+    crate::api_impl::open::confirm_migration(dir, confirm_token)
 }
 
-fn recover_restore_on_open(
+#[allow(dead_code)]
+pub(crate) fn recover_restore_on_open(
     db_path: &std::path::Path,
     photo_root: &std::path::Path,
     rules_dir: &std::path::Path,
     marker_present_before: bool,
     rules_blocked_before: bool,
 ) -> Result<rstar_storage::restore_bundle::RecoveryOutcome, BridgeError> {
-    let open_for_recovery = |p: &std::path::Path| -> Result<Connection, StorageError> {
-        let version = rstar_storage::peek_version(p)?;
-        if (1..=12).contains(&version) {
-            // 只读校验旧库完整性与外键，不触发迁移确认前的任何写入。
-            let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
-                | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
-            let conn = Connection::open_with_flags(p, flags)?;
-            rstar_storage::apply_pragmas(&conn, false)?;
-            Ok(conn)
-        } else {
-            open_db_file(p)
-        }
-    };
-    match rstar_storage::restore_bundle::recover_pending_restore_status(
+    crate::api_impl::open::recover_restore_on_open(
         db_path,
         photo_root,
-        Some(rules_dir),
-        open_for_recovery,
-    ) {
-        Ok(outcome) => {
-            let marker_now = outcome.rescue_blocked
-                || marker_present_before
-                || rstar_storage::restore_bundle::rollback_incomplete_marker_present(rules_dir);
-            let rules_blocked_now = rules_blocked_before || crate::subscription::rescue_blocked();
-            if marker_now || rules_blocked_now {
-                crate::subscription::mark_rescue_blocked(rules_dir);
-                let code = if marker_now {
-                    "rollback_incomplete"
-                } else {
-                    "rules_rescue_blocked"
-                };
-                return Err(rescue_err(
-                    code,
-                    "规则回滚不完整，请使用安全副本救援并停止写入",
-                ));
-            }
-            Ok(outcome)
-        }
-        Err(e) => {
-            let raw = e.to_string();
-            let stripped = raw.strip_prefix("非法数据: ").unwrap_or(&raw);
-            let marker_related = marker_present_before
-                || rstar_storage::restore_bundle::rollback_incomplete_marker_present(rules_dir)
-                || stripped.contains("rollback_incomplete")
-                || stripped.contains("rules_");
-            let rules_blocked_now = rules_blocked_before || crate::subscription::rescue_blocked();
-            if marker_related || rules_blocked_now {
-                crate::subscription::mark_rescue_blocked(rules_dir);
-                let _ = rstar_storage::restore_bundle::write_rollback_incomplete_marker(
-                    rules_dir,
-                    "open_db",
-                    wall_clock_ms(),
-                );
-                let message = if let Some(idx) = stripped.find("RESCUE_ERR:") {
-                    stripped[idx..].to_string()
-                } else if let Some(idx) = stripped.find("rollback_incomplete") {
-                    format!("RESCUE_ERR:{}", &stripped[idx..])
-                } else if marker_related {
-                    format!("RESCUE_ERR:rollback_incomplete: {stripped}")
-                } else {
-                    format!("RESCUE_ERR:rules_rescue_blocked: {stripped}")
-                };
-                return Err(BridgeError { message });
-            }
-            Err(e.into())
-        }
-    }
+        rules_dir,
+        marker_present_before,
+        rules_blocked_before,
+    )
 }
 
-fn rebuild_snapshot_after_recovery(
+#[allow(dead_code)]
+pub(crate) fn rebuild_snapshot_after_recovery(
     rules_dir: &std::path::Path,
     outcome: rstar_storage::restore_bundle::RulesRestoreOutcome,
 ) -> Result<(), BridgeError> {
-    use rstar_storage::restore_bundle::RulesRestoreOutcome;
-    if !matches!(
-        outcome,
-        RulesRestoreOutcome::Committed | RulesRestoreOutcome::RolledBack
-    ) {
-        return Ok(());
-    }
-    let marker_now = rstar_storage::restore_bundle::rollback_incomplete_marker_present(rules_dir);
-    if marker_now || crate::subscription::rescue_blocked() {
-        crate::subscription::mark_rescue_blocked(rules_dir);
-        let code = if marker_now {
-            "rollback_incomplete"
-        } else {
-            "rules_rescue_blocked"
-        };
-        return Err(rescue_err(
-            code,
-            "规则回滚不完整，请使用安全副本救援并停止写入",
-        ));
-    }
-    if let Err(e) = crate::subscription::reload_subscriptions_locked(rules_dir) {
-        crate::subscription::invalidate_for_recovery(rules_dir, "rebuild");
-        return Err(BridgeError {
-            message: format!("规则重建失败: {e}"),
-        });
-    }
-    Ok(())
+    crate::api_impl::open::rebuild_snapshot_after_recovery(rules_dir, outcome)
 }
 
 /// 打开（或创建）账本库：`dir/ledger.db` + 迁移 + 建账种子（幂等）+ 返回默认账本信息。
@@ -1374,188 +817,7 @@ fn rebuild_snapshot_after_recovery(
 /// `dir` 传 Flutter 应用 files 目录（path_provider）；WP-11 固定打开默认账本 id=1
 /// （多账本切换属 WP-13）。
 pub fn open_db(dir: String) -> Result<AppInfo, BridgeError> {
-    let _recovery = crate::recovery_gate::try_read()?;
-    let dir_path = std::path::PathBuf::from(&dir);
-    let rules_dir = dir_path.join("rules");
-    // ADR-0082：启动时同步待救援标记（只置位；见标记则失效并移出旧快照，不扫描残 live）。
-    crate::subscription::sync_marker_on_open_db(&rules_dir);
-    let marker_present =
-        rstar_storage::restore_bundle::rollback_incomplete_marker_present(&rules_dir);
-    let rules_blocked = crate::subscription::rescue_blocked();
-    let rescue_pending = marker_present || rules_blocked;
-    let path = dir_path.join("ledger.db");
-    let pending_now = PENDING_MIGRATION
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .is_some();
-    // 快路径：同一路径且连接仍在 → 直接返回当前账本信息（仅非 pending、无待救援）。
-    if !pending_now && !rescue_pending {
-        let same_path = DB_PATH
-            .lock()
-            .unwrap_or_else(|poisoned| {
-                eprintln!("[rstar] DB_PATH mutex poisoned，恢复路径（上一个持有者 panic）");
-                poisoned.into_inner()
-            })
-            .as_ref()
-            .is_some_and(|p| p == &path);
-        if same_path {
-            let has_conn = CONN
-                .lock()
-                .unwrap_or_else(|poisoned| {
-                    eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
-                    poisoned.into_inner()
-                })
-                .is_some();
-            if has_conn {
-                return with_conn(|conn| {
-                    seed::ensure_preset_currencies(conn)?;
-                    app_info_of(conn)
-                });
-            }
-        }
-    }
-    // 启动收敛必须先于 peek_version：换库空窗崩溃后主库可能暂时缺席或处于损坏态，
-    // 先收敛再分派版本，避免误走 open_new 覆盖/报错。
-    let swapped = rstar_storage::backup::recover_pending_db_swap(&path)
-        .map_err(normalize_rescue_storage_error)?;
-    let photo_root = dir_path.join("rstar-photos");
-    let recovery = recover_restore_on_open(
-        &path,
-        &photo_root,
-        &rules_dir,
-        marker_present,
-        rules_blocked,
-    )?;
-    let version = rstar_storage::peek_version(&path).map_err(BridgeError::from)?;
-    match version {
-        1..=11 => {
-            let lp = live_migration_preview(&path)?;
-            if !lp.preview.has_changes && !lp.preview.announcement_required {
-                // 先释放入口读门再拿写门并二次复验（绝不自锁；写门持有至连接安装与快照重建完成）。
-                drop(_recovery);
-                let _write_gate =
-                    silent_upgrade_zero_change_holding_guard(&path, &rules_dir, wall_clock_ms())?;
-                let _ = std::fs::remove_file(sidecar_path(&path));
-                *PENDING_MIGRATION.lock().unwrap_or_else(|p| p.into_inner()) = None;
-                if swapped || recovery.recovered {
-                    rstar_storage::photo_sync::bump_db_epoch(
-                        &path,
-                        "startup_recovery",
-                        wall_clock_ms(),
-                    )
-                    .map_err(BridgeError::from)?;
-                }
-                let conn = open_db_file(&path).map_err(BridgeError::from)?;
-                seed_if_empty(&conn).map_err(|e| BridgeError {
-                    message: format!("建账种子写入失败: {e}"),
-                })?;
-                let info = install_open_connection(path, conn)?;
-                rebuild_snapshot_after_recovery(&rules_dir, recovery.rules_outcome)?;
-                return Ok(info);
-            }
-            if swapped || recovery.recovered {
-                rstar_storage::photo_sync::bump_db_epoch(
-                    &path,
-                    "startup_recovery",
-                    wall_clock_ms(),
-                )
-                .map_err(BridgeError::from)?;
-            }
-            let sc = PendingSidecar {
-                expected: lp.expected,
-                preview_digest: lp.preview_digest,
-                confirm_token: lp.confirm_token,
-            };
-            write_sidecar(&sidecar_path(&path), &sc)?;
-            // 关闭现有连接（若有）并进入 pending：业务 API 由 pending 闸门拒绝。
-            {
-                let mut guard = CONN.lock().unwrap_or_else(|poisoned| {
-                    eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
-                    poisoned.into_inner()
-                });
-                *guard = None;
-            }
-            {
-                let mut g = DB_PATH.lock().unwrap_or_else(|poisoned| {
-                    eprintln!("[rstar] DB_PATH mutex poisoned，恢复路径（上一个持有者 panic）");
-                    poisoned.into_inner()
-                });
-                *g = None;
-            }
-            let key = path.canonicalize().unwrap_or_else(|_| path.clone());
-            *PENDING_MIGRATION.lock().unwrap_or_else(|p| p.into_inner()) = Some(key);
-            // 规则快照重建仅读写 rules 目录，不依赖 v12 表；必须在 pending 路径一并执行，
-            // 否则 confirm_migration 之后恢复日志已消失，快照重建会永久丢失。
-            rebuild_snapshot_after_recovery(&rules_dir, recovery.rules_outcome)?;
-            pending_app_info(&path)
-        }
-        v if v > rstar_storage::migrate::SCHEMA_VERSION => Err(BridgeError {
-            message: format!(
-                "MIGRATION_ERR:future_version: 数据库版本 {v} 高于当前支持的 {}",
-                rstar_storage::migrate::SCHEMA_VERSION
-            ),
-        }),
-        12 => {
-            // 先显式释放入口读门，再获取写门并二次复验；写门持有至连接安装与快照重建完成。
-            drop(_recovery);
-            let (_write_gate, _upgraded) =
-                silent_upgrade_v12_to_v13_holding_guard(&path, &rules_dir, wall_clock_ms())?;
-            let _ = std::fs::remove_file(sidecar_path(&path));
-            *PENDING_MIGRATION.lock().unwrap_or_else(|p| p.into_inner()) = None;
-            if swapped || recovery.recovered {
-                rstar_storage::photo_sync::bump_db_epoch(
-                    &path,
-                    "startup_recovery",
-                    wall_clock_ms(),
-                )
-                .map_err(BridgeError::from)?;
-            }
-            let conn = open_db_file(&path).map_err(BridgeError::from)?;
-            seed_if_empty(&conn).map_err(|e| BridgeError {
-                message: format!("建账种子写入失败: {e}"),
-            })?;
-            let info = install_open_connection(path, conn)?;
-            rebuild_snapshot_after_recovery(&rules_dir, recovery.rules_outcome)?;
-            Ok(info)
-        }
-        13 => {
-            // stale sidecar 清理。
-            let _ = std::fs::remove_file(sidecar_path(&path));
-            *PENDING_MIGRATION.lock().unwrap_or_else(|p| p.into_inner()) = None;
-            if swapped || recovery.recovered {
-                rstar_storage::photo_sync::bump_db_epoch(
-                    &path,
-                    "startup_recovery",
-                    wall_clock_ms(),
-                )
-                .map_err(BridgeError::from)?;
-            }
-            let conn = open_db_file(&path).map_err(BridgeError::from)?;
-            seed_if_empty(&conn).map_err(|e| BridgeError {
-                message: format!("建账种子写入失败: {e}"),
-            })?;
-            let info = install_open_connection(path, conn)?;
-            rebuild_snapshot_after_recovery(&rules_dir, recovery.rules_outcome)?;
-            Ok(info)
-        }
-        _ => {
-            if swapped || recovery.recovered {
-                rstar_storage::photo_sync::bump_db_epoch(
-                    &path,
-                    "startup_recovery",
-                    wall_clock_ms(),
-                )
-                .map_err(BridgeError::from)?;
-            }
-            let conn = rstar_storage::open_new(&path).map_err(BridgeError::from)?;
-            seed_if_empty(&conn).map_err(|e| BridgeError {
-                message: format!("建账种子写入失败: {e}"),
-            })?;
-            let info = install_open_connection(path, conn)?;
-            rebuild_snapshot_after_recovery(&rules_dir, recovery.rules_outcome)?;
-            Ok(info)
-        }
-    }
+    crate::api_impl::open::open_db(dir)
 }
 
 /// 只在**空库**写默认种子。
@@ -1563,81 +825,45 @@ pub fn open_db(dir: String) -> Result<AppInfo, BridgeError> {
 /// `seed_default_data` 的旧判据是“id=1 的账本是否存在”：导入/恢复后的库若
 /// 来源没有 id=1（例如小星账本 7/9），下次启动会额外插入「日常账本」和默认
 /// 分类/账户，破坏“整库替换”语义。这里改为按 books 是否为空判断。
-fn seed_if_empty(conn: &Connection) -> Result<(), StorageError> {
-    let books: i64 = conn.query_row("SELECT COUNT(*) FROM books", [], |r| r.get(0))?;
-    if books == 0 {
-        seed::seed_default_data(conn)?;
-    }
-    Ok(())
+#[allow(dead_code)]
+pub(crate) fn seed_if_empty(conn: &Connection) -> Result<(), StorageError> {
+    crate::api_impl::open::seed_if_empty(conn)
 }
 
 /// 当前账本 id 的配置键（`configs` 表；WP-13 多账本切换持久化）。
-const CONFIG_CURRENT_BOOK: &str = "current_book_id";
+pub(crate) const CONFIG_CURRENT_BOOK: &str = "current_book_id";
 
 /// 明细列表「隐藏系统明细」开关（设置页写入；F1-07 接通查询）。
 ///
 /// 只影响展示（明细列表/首页最近/搜索结果）：系统行不参与普通收支与余额，
 /// 隐藏它不会改变任何金额口径。
-const CONFIG_HIDE_SYSTEM_BILLS: &str = "hide_system_bills";
+pub(crate) const CONFIG_HIDE_SYSTEM_BILLS: &str = "hide_system_bills";
 
 /// 读取「隐藏系统明细」开关（`1`/`true` 视为开；缺失/非法按关）。
-fn hide_system_bills(conn: &Connection) -> bool {
-    ConfigRepo::new(conn)
-        .get(CONFIG_HIDE_SYSTEM_BILLS)
-        .ok()
-        .flatten()
-        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+#[allow(dead_code)]
+pub(crate) fn hide_system_bills(conn: &Connection) -> bool {
+    crate::api_impl::open::hide_system_bills(conn)
 }
 
 /// 读取当前账本 id：配置缺失/指向已删账本时取首个未删账本（`sort,id`）。
 ///
 /// 不能固定回落 `DEFAULT_BOOK_ID`：恢复/导入的库可能只有账本 7/9，
 /// 固定按 1 查找会让「换库成功」变成「下次启动报记录不存在」。
+#[allow(dead_code)]
 pub(crate) fn current_book_id(conn: &Connection) -> i64 {
-    let saved = ConfigRepo::new(conn)
-        .get_i64(CONFIG_CURRENT_BOOK)
-        .ok()
-        .flatten();
-    if let Some(id) = saved {
-        if BookRepo::new(conn)
-            .get(id)
-            .map(|b| !b.deleted)
-            .unwrap_or(false)
-        {
-            return id;
-        }
-    }
-    BookRepo::new(conn)
-        .list_all()
-        .ok()
-        .and_then(|books| books.into_iter().next().map(|b| b.id))
-        .unwrap_or(DEFAULT_BOOK_ID)
+    crate::api_impl::book::current_book_id(conn)
 }
 
 /// 账本行 → AppInfo DTO（[`open_db`] / [`switch_book`] 共用）。
-fn app_info_of_book(conn: &Connection, book: Book) -> Result<AppInfo, StorageError> {
-    let audit = fx::book_currency_audit(conn, book.id)?;
-    let currencies = fx::currency_map(conn)?;
-    let display = fx::display_currency_for_book(book.currency_id, audit, &currencies);
-    Ok(AppInfo {
-        book_id: book.id,
-        book_name: book.name,
-        currency_id: book.currency_id,
-        month_start: book.month_start.max(1).into(),
-        display_currency_code: display.code,
-        display_currency_symbol: display.symbol,
-        display_currency_decimals: display.decimals,
-        currency_audit: audit,
-        legacy_audit_read_only: display.legacy_audit_read_only,
-        pending_migration: false,
-    })
+#[allow(dead_code)]
+pub(crate) fn app_info_of_book(conn: &Connection, book: Book) -> Result<AppInfo, StorageError> {
+    crate::api_impl::book::app_info_of_book(conn, book)
 }
 
 /// 读取当前账本信息（连接级；[`open_db`] 转发，测试可直测内存库）。
-fn app_info_of(conn: &Connection) -> Result<AppInfo, StorageError> {
-    let id = current_book_id(conn);
-    let b = BookRepo::new(conn).get(id)?;
-    app_info_of_book(conn, b)
+#[allow(dead_code)]
+pub(crate) fn app_info_of(conn: &Connection) -> Result<AppInfo, StorageError> {
+    crate::api_impl::book::app_info_of(conn)
 }
 
 /// 首页汇总：今日（本地日 0 点起 24h）+ 本账单月。
@@ -1645,29 +871,15 @@ fn app_info_of(conn: &Connection) -> Result<AppInfo, StorageError> {
 /// 时间换算全部在 Rust 侧（`timeutil`）：Dart 只传 `now_ms` 与 `utc_offset_ms`；
 /// `month_start` 为账单月起算日（来自 [`open_db`] 的 `AppInfo.month_start`）。
 /// 连接级 `home_summary`（已移除零调用 FRB 导出，保留内部实现）。
-#[cfg_attr(not(test), allow(dead_code))]
-fn home_summary_on(
+#[allow(dead_code)]
+pub(crate) fn home_summary_on(
     conn: &Connection,
     book_id: i64,
     now_ms: i64,
     utc_offset_ms: i64,
     month_start: i64,
 ) -> Result<HomeSummary, StorageError> {
-    let (day_start, day_end) = today_window(now_ms, utc_offset_ms);
-    let month_a = billing_month_start_ms(now_ms, month_start.max(1) as u32);
-    let month_b = next_billing_month_start_ms(now_ms, month_start.max(1) as u32);
-    let repo = DetailRepo::new(conn);
-    let today = repo.month_summary(book_id, day_start, day_end)?;
-    let month = repo.month_summary(book_id, month_a, month_b)?;
-    Ok(HomeSummary {
-        today_expense_cents: today.expense_cents,
-        today_income_cents: today.income_cents,
-        month_expense_cents: month.expense_cents,
-        month_income_cents: month.income_cents,
-        month_transfer_cents: month.transfer_cents,
-        month_start_ms: month_a,
-        month_end_ms: month_b,
-    })
+    crate::api_impl::book::home_summary_on(conn, book_id, now_ms, utc_offset_ms, month_start)
 }
 
 /// 首页汇总（RP-02，显式本地窗口版）：今日与账单月窗口由 Dart 用设备本地
@@ -1682,20 +894,18 @@ pub fn home_summary_window(
     month_start_ms: i64,
     month_end_ms: i64,
 ) -> Result<HomeSummary, BridgeError> {
-    with_conn(|conn| {
-        home_summary_window_on(
-            conn,
-            book_id,
-            day_start_ms,
-            day_end_ms,
-            month_start_ms,
-            month_end_ms,
-        )
-    })
+    crate::api_impl::book::home_summary_window(
+        book_id,
+        day_start_ms,
+        day_end_ms,
+        month_start_ms,
+        month_end_ms,
+    )
 }
 
 /// 连接级 [`home_summary_window`]。
-fn home_summary_window_on(
+#[allow(dead_code)]
+pub(crate) fn home_summary_window_on(
     conn: &Connection,
     book_id: i64,
     day_start_ms: i64,
@@ -1703,30 +913,23 @@ fn home_summary_window_on(
     month_start_ms: i64,
     month_end_ms: i64,
 ) -> Result<HomeSummary, StorageError> {
-    if day_start_ms >= day_end_ms || month_start_ms >= month_end_ms {
-        return Err(StorageError::Invalid("时间窗口必须左闭右开且非空".into()));
-    }
-    let repo = DetailRepo::new(conn);
-    let today = repo.month_summary(book_id, day_start_ms, day_end_ms)?;
-    let month = repo.month_summary(book_id, month_start_ms, month_end_ms)?;
-    Ok(HomeSummary {
-        today_expense_cents: today.expense_cents,
-        today_income_cents: today.income_cents,
-        month_expense_cents: month.expense_cents,
-        month_income_cents: month.income_cents,
-        month_transfer_cents: month.transfer_cents,
+    crate::api_impl::book::home_summary_window_on(
+        conn,
+        book_id,
+        day_start_ms,
+        day_end_ms,
         month_start_ms,
         month_end_ms,
-    })
+    )
 }
 
 /// 今日窗口 = 本地日的 0 点起 24 小时（UTC 毫秒；先平移时区再按整日下取整）。
 ///
 /// 与旧 UI `reload_home` 的 `LocalFields` 换算等价：`(now + offset) 整除 DAY_MS`
 /// 得本地日序号，再乘回并减去偏移。毫秒偏移无夏令时跳变，整除法恒成立。
-fn today_window(now_ms: i64, utc_offset_ms: i64) -> (i64, i64) {
-    let day_start = (now_ms + utc_offset_ms).div_euclid(DAY_MS) * DAY_MS - utc_offset_ms;
-    (day_start, day_start + DAY_MS)
+#[allow(dead_code)]
+pub(crate) fn today_window(now_ms: i64, utc_offset_ms: i64) -> (i64, i64) {
+    crate::api_impl::book::today_window(now_ms, utc_offset_ms)
 }
 
 /// 首页「最近明细」：本账单月窗口内未删明细，按时间倒序。
@@ -1734,37 +937,20 @@ fn today_window(now_ms: i64, utc_offset_ms: i64) -> (i64, i64) {
 /// 复用 `list_by_range`（无新增 SQL）；WP-11 仅首页展示，Rust 侧截断前 50 条
 /// （完整月列表属 WP-12 明细页），阈值写死于此并注释，Dart 无需感知。
 /// 连接级 `list_recent`（已移除零调用 FRB 导出，保留内部实现）。
-#[cfg_attr(not(test), allow(dead_code))]
-fn list_recent_on(
+#[allow(dead_code)]
+pub(crate) fn list_recent_on(
     conn: &Connection,
     book_id: i64,
     start_ms: i64,
     end_ms: i64,
 ) -> Result<Vec<DetailDto>, StorageError> {
-    /// 首页「最近明细」展示上限（完整月列表由 WP-12 明细页承载）
-    const HOME_RECENT_MAX: usize = 50;
-    let details = DetailRepo::new(conn).list_by_range(book_id, start_ms, end_ms)?;
-    let hide_system = hide_system_bills(conn);
-    let c_repo = CategoryRepo::new(conn);
-    let a_repo = AccountRepo::new(conn);
-    let codes = currency_codes(conn);
-    Ok(details
-        .into_iter()
-        .filter(|d| !(hide_system && d.detail_type == detail_type::SYSTEM))
-        .take(HOME_RECENT_MAX)
-        .map(|d| detail_dto_of(&d, &c_repo, &a_repo, &codes, conn))
-        .collect())
+    crate::api_impl::book::list_recent_on(conn, book_id, start_ms, end_ms)
 }
 
 /// 币种 id → 代码映射（旧 `currency_note` 提示串生成用；加载失败只影响该兼容字段，不影响数据）。
-fn currency_codes(conn: &Connection) -> HashMap<i64, String> {
-    let mut map = HashMap::new();
-    if let Ok(list) = CurrencyRepo::new(conn).list_all() {
-        for c in list {
-            map.insert(c.id, c.code);
-        }
-    }
-    map
+#[allow(dead_code)]
+pub(crate) fn currency_codes(conn: &Connection) -> HashMap<i64, String> {
+    crate::api_impl::detail::currency_codes(conn)
 }
 
 /// `Detail` → 渲染 DTO（名称/方向符号与旧原币提示串在 Rust 侧解析好；只读页按
@@ -1772,122 +958,24 @@ fn currency_codes(conn: &Connection) -> HashMap<i64, String> {
 ///
 /// 可空列 → 0/空串（WP-11 约定）；旧原币提示串口径同旧 UI `reload_list`：
 /// `($代码 + format_cents(原币分))`，基准币行为空串（保留兼容，只读页不再展示）。
-fn detail_dto_of(
+#[allow(dead_code)]
+pub(crate) fn detail_dto_of(
     d: &Detail,
     c_repo: &CategoryRepo,
     a_repo: &AccountRepo,
     codes: &HashMap<i64, String>,
     conn: &Connection,
 ) -> DetailDto {
-    let name_of = |id: Option<i64>| -> String {
-        id.and_then(|id| a_repo.get(id).ok())
-            .map(|a| a.name)
-            .unwrap_or_default()
-    };
-    let currency_amount = d.currency_amount_cents.unwrap_or(0);
-    let counterparty = MemberRepo::new(conn)
-        .get_detail_counterparty(d.id)
-        .ok()
-        .flatten();
-    DetailDto {
-        id: d.id,
-        book_id: d.book_id,
-        detail_type: i64::from(d.detail_type),
-        time_ms: d.time_ms,
-        amount_cents: d.amount_cents,
-        sign: row_sign(d, c_repo),
-        category_name: resolve_category_name(d, c_repo),
-        account_name: name_of(d.account_id),
-        remark: d.remark.clone().unwrap_or_default(),
-        group_id: d.group_id.unwrap_or(0),
-        category_id: d.category_id.unwrap_or(0),
-        account_id: d.account_id.unwrap_or(0),
-        target_account_id: d.target_account_id.unwrap_or(0),
-        target_account_name: name_of(d.target_account_id),
-        currency_amount_cents: currency_amount,
-        currency_id: d.currency_id,
-        currency_rate_x1000: d.currency_rate_x1000,
-        currency_note: match currency_amount {
-            0 => String::new(),
-            orig => format!(
-                "({}{})",
-                codes.get(&d.currency_id).cloned().unwrap_or_default(),
-                format_cents(orig)
-            ),
-        },
-        from_src: i64::from(d.from_src),
-        bx_state: i64::from(d.bx_state),
-        counterparty_member_id: counterparty.as_ref().map(|cp| cp.member_id).unwrap_or(0),
-        counterparty_member_name: counterparty
-            .as_ref()
-            .map(|cp| cp.member_name.clone())
-            .unwrap_or_default(),
-        counterparty_member_deleted: counterparty.as_ref().map(|cp| cp.deleted).unwrap_or(false),
-        // 优惠/手续费（ADR-0045）：只记录与展示，不减余额/统计。
-        preferential_cents: d.preferential_cents,
-        refund_cents: d.refund_amount_cents.unwrap_or(0),
-        combo_group_id: d.combo_group_id.unwrap_or(0),
-        combo_name: d.combo_name.clone().unwrap_or_default(),
-        split_parent_id: d.split_parent_id.unwrap_or(0),
-        merged_into_id: d.merged_into_id.unwrap_or(0),
-        import_batch_id: d.import_batch_id.unwrap_or(0),
-        fee_cents: d.fee_cents,
-        include_in_budget: !d.not_include,
-        budget_exclude: d.budget_exclude,
-        counts_in_regular_stats: d.counts_in_regular_stats(),
-        paid: d.paid.unwrap_or(true),
-        due_date_ms: d.due_date_ms.unwrap_or(0),
-        photo_count: photo_count_of(d.img_json.as_deref()),
-        address: d.address.clone().unwrap_or_default(),
-        link_id: d.link_id.unwrap_or(0),
-        checked: d.checked,
-        img_json: d.img_json.clone().unwrap_or_default(),
-    }
+    crate::api_impl::detail::detail_dto_of(d, c_repo, a_repo, codes, conn)
 }
 
 /// 解析 `img_json`（旧 App `DetailPhotoModel` = `{"s":["path", ...]}`）里的图片张数。
 ///
 /// 轻量扫描：从第一个 `[` 起统计字符串字面量对数（跳过转义），到数组闭合为止；
 /// 非法 JSON / 无数组 → 0。避免为一个展示字段引入 JSON 依赖。
-fn photo_count_of(img_json: Option<&str>) -> i64 {
-    let Some(text) = img_json else {
-        return 0;
-    };
-    let Some(open) = text.find('[') else {
-        return 0;
-    };
-    let mut in_string = false;
-    let mut escaped = false;
-    let mut depth = 0i64;
-    let mut quotes = 0i64;
-    for &b in text.as_bytes().iter().skip(open) {
-        if in_string {
-            if escaped {
-                escaped = false;
-            } else if b == b'\\' {
-                escaped = true;
-            } else if b == b'"' {
-                in_string = false;
-                quotes += 1;
-            }
-            continue;
-        }
-        match b {
-            b'"' => {
-                in_string = true;
-                quotes += 1;
-            }
-            b'[' => depth += 1,
-            b']' => {
-                depth -= 1;
-                if depth == 0 {
-                    break;
-                }
-            }
-            _ => {}
-        }
-    }
-    quotes / 2
+#[allow(dead_code)]
+pub(crate) fn photo_count_of(img_json: Option<&str>) -> i64 {
+    crate::api_impl::detail::photo_count_of(img_json)
 }
 
 /// 只更新一笔明细的图片引用（`details.img_json`）。
@@ -1895,7 +983,7 @@ fn photo_count_of(img_json: Option<&str>) -> i64 {
 /// 组合账单的图片挂组根（首片）；传任一分片 id 都写到组根。
 /// 返回受影响行数：成功 1；目标已软删/回收站/组根不可写 0。
 pub fn set_detail_photos(detail_id: i64, photos_json: String) -> Result<i64, BridgeError> {
-    with_conn(|conn| set_detail_photos_on(conn, detail_id, photos_json))
+    crate::api_impl::detail::set_detail_photos(detail_id, photos_json)
 }
 
 /// 连接级 [`set_detail_photos`]。
@@ -1903,62 +991,13 @@ pub fn set_detail_photos(detail_id: i64, photos_json: String) -> Result<i64, Bri
 /// 只写 `img_json` 一列，不触碰金额/币种/余额/`last_update_ms`；单条 `UPDATE`
 /// 自身原子，且全局连接已串行化，无需额外事务。只读保护按明细自己的账本判，
 /// 因为搜索页可跨账本查询，当前账本未必是明细所属账本。
-fn set_detail_photos_on(
+#[allow(dead_code)]
+pub(crate) fn set_detail_photos_on(
     conn: &Connection,
     detail_id: i64,
     photos_json: String,
 ) -> Result<i64, StorageError> {
-    if detail_id <= 0 {
-        return Err(StorageError::Invalid("明细 id 非法".into()));
-    }
-
-    // 一次查询拿齐：所在账本、删除位、组根 id（组合账单的首片）与组根旧图片。
-    // 旧图片必须在 UPDATE 前读取，供显式删除日志判断哪些键被移除。
-    let (book_id, deleted, target_id, previous_img) = conn
-        .query_row(
-            "SELECT d.book_id, d.deleted, COALESCE(d.combo_group_id, d.id),
-                    (SELECT r.img_json FROM details r
-                     WHERE r.id = COALESCE(d.combo_group_id, d.id))
-             FROM details d WHERE d.id = ?1",
-            [detail_id],
-            |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, i64>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                ))
-            },
-        )
-        .map_err(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => StorageError::NotFound(detail_id, "details"),
-            other => StorageError::Db(other),
-        })?;
-
-    // 回收站行不写、不复活；返回 0 让 UI 提示「账单已删除」。
-    if deleted != 0 {
-        return Ok(0);
-    }
-    fx::ensure_book_writable(conn, book_id)?;
-
-    let stored = normalize_photos_json(&photos_json)?;
-    let n = conn.execute(
-        "UPDATE details SET img_json = ?1
-         WHERE id = ?2 AND book_id = ?3 AND deleted = 0",
-        rusqlite::params![&stored, target_id, book_id],
-    )?;
-    if n > 0 {
-        // 单条 UPDATE 已自动提交；这里为显式解绑补删除日志（引用归零才写）。
-        record_explicit_photo_removals(
-            conn,
-            previous_img.as_deref(),
-            stored.as_deref(),
-            rstar_storage::photo_sync::DeleteSource::Unbind,
-            target_id,
-            wall_clock_ms(),
-        )?;
-    }
-    Ok(i64::try_from(n).unwrap_or(0))
+    crate::api_impl::detail::set_detail_photos_on(conn, detail_id, photos_json)
 }
 
 /// 规范化写入口收到的 `photos_json`：空串/空数组 → `None`（落 NULL），
@@ -1967,120 +1006,49 @@ fn set_detail_photos_on(
 /// 写入方只有 `photo_store.encodePhotoPaths`（固定 `{"s":[...]}` 形状）；
 /// 这里做形状守卫避免坏串落库，沿用 [`photo_count_of`] 的轻量扫描而不引入
 /// JSON 依赖。不校验路径存在性/归属，历史数据允许绝对路径与 `rstar-photos/` 前缀。
-fn normalize_photos_json(raw: &str) -> Result<Option<String>, StorageError> {
-    let text = raw.trim();
-    if text.is_empty() {
-        return Ok(None);
-    }
-    if text.len() > 20_000 {
-        // 与 save_detail_full 的字节上限同口径。
-        return Err(StorageError::Invalid("图片路径过多".into()));
-    }
-    if !text.starts_with("{\"s\":[") || !text.ends_with("]}") {
-        return Err(StorageError::Invalid("图片数据格式非法".into()));
-    }
-    if photo_count_of(Some(text)) <= 0 {
-        // 合法空数组 = 清空图片；其余解析不出条目的串视为坏数据。
-        if text == "{\"s\":[]}" {
-            return Ok(None);
-        }
-        return Err(StorageError::Invalid("图片数据格式非法".into()));
-    }
-    Ok(Some(text.to_string()))
+#[allow(dead_code)]
+pub(crate) fn normalize_photos_json(raw: &str) -> Result<Option<String>, StorageError> {
+    crate::api_impl::detail::normalize_photos_json(raw)
 }
 
 /// 分 → 元文案（固定两位小数）：`12345` → `"123.45"`。
 ///
 /// 整数字符串拼接（ADR-8：展示层无浮点）。
-fn format_cents(cents: i64) -> String {
-    format_cents_for_decimals(cents, 2)
+#[allow(dead_code)]
+pub(crate) fn format_cents(cents: i64) -> String {
+    crate::api_impl::detail::format_cents(cents)
 }
 
 /// 分 → 按显示小数位预格式化的纯数字文本（只读 DTO 用）。
 ///
 /// 0 位按 half-up 输出整数主单位（与 Dart `formatCents`/`moneyTextOf` 对齐），
 /// 其余保持两位小数；`unsigned_abs` 避免 `i64::MIN` 取绝对值溢出。
-fn format_cents_for_decimals(cents: i64, decimals: i64) -> String {
-    let neg = cents < 0;
-    let abs = cents.unsigned_abs();
-    let sign = if neg { "-" } else { "" };
-    if decimals == 0 {
-        let major = abs / 100 + u64::from(abs % 100 >= 50);
-        return format!("{sign}{major}");
-    }
-    let frac = abs % 100;
-    format!("{sign}{}.{frac:02}", abs / 100)
+#[allow(dead_code)]
+pub(crate) fn format_cents_for_decimals(cents: i64, decimals: i64) -> String {
+    crate::api_impl::detail::format_cents_for_decimals(cents, decimals)
 }
 
 /// 行金额方向符号（口径对齐旧 UI `amount_prefix` + `borrow_sign`，见 [`DetailDto::sign`]）。
-fn row_sign(d: &Detail, c_repo: &CategoryRepo) -> String {
-    match d.detail_type {
-        detail_type::EXPENSE => "-",
-        detail_type::INCOME => "+",
-        detail_type::TRANSFER => "⇄",
-        detail_type::BORROW => {
-            // 借贷方向优先读取 loan_role，缺失时再回退到二级分类名（与 recalc_sql 同口径）。
-            if let Some(role) = d.loan_role.as_deref() {
-                match role {
-                    "borrow_in" | "collect" => "+",
-                    "lend_out" | "repay" => "-",
-                    _ => "",
-                }
-            } else {
-                let name = d
-                    .category_id
-                    .and_then(|id| c_repo.get_category(id).ok())
-                    .map(|c| c.name)
-                    .unwrap_or_default();
-                match name.as_str() {
-                    BORROW_IN | COLLECT => "+",
-                    LEND_OUT | REPAY => "-",
-                    _ => "",
-                }
-            }
-        }
-        detail_type::SYSTEM => {
-            // 退款等系统行用带符号金额表达方向（F1-02）；0 不显示符号。
-            if d.amount_cents > 0 {
-                "+"
-            } else if d.amount_cents < 0 {
-                "-"
-            } else {
-                ""
-            }
-        }
-        _ => "",
-    }
-    .to_string()
+#[allow(dead_code)]
+pub(crate) fn row_sign(d: &Detail, c_repo: &CategoryRepo) -> String {
+    crate::api_impl::detail::row_sign(d, c_repo)
 }
 
 /// 分类名解析：二级名优先，缺二级退一级组名；两者皆无 → 空串。
-fn resolve_category_name(d: &Detail, c_repo: &CategoryRepo) -> String {
-    if let Some(id) = d.category_id {
-        if let Ok(c) = c_repo.get_category(id) {
-            return c.name;
-        }
-    }
-    if let Some(gid) = d.group_id {
-        if let Ok(g) = c_repo.get_group(gid) {
-            return g.name;
-        }
-    }
-    String::new()
+#[allow(dead_code)]
+pub(crate) fn resolve_category_name(d: &Detail, c_repo: &CategoryRepo) -> String {
+    crate::api_impl::detail::resolve_category_name(d, c_repo)
 }
 
 /// 按主键取明细（WP-12 编辑回填：Dart 据此 prefill 记账页）。
 pub fn get_detail(id: i64) -> Result<DetailDto, BridgeError> {
-    with_conn(|conn| get_detail_on(conn, id))
+    crate::api_impl::detail::get_detail(id)
 }
 
 /// 连接级 [`get_detail`]。
-fn get_detail_on(conn: &Connection, id: i64) -> Result<DetailDto, StorageError> {
-    let d = DetailRepo::new(conn).get(id)?;
-    let c_repo = CategoryRepo::new(conn);
-    let a_repo = AccountRepo::new(conn);
-    let codes = currency_codes(conn);
-    Ok(detail_dto_of(&d, &c_repo, &a_repo, &codes, conn))
+#[allow(dead_code)]
+pub(crate) fn get_detail_on(conn: &Connection, id: i64) -> Result<DetailDto, StorageError> {
+    crate::api_impl::detail::get_detail_on(conn, id)
 }
 
 /// 更新明细（WP-12 编辑流；支出/收入/转账/借贷可编辑，系统行仍拒绝）。
@@ -2096,8 +1064,8 @@ fn get_detail_on(conn: &Connection, id: i64) -> Result<DetailDto, StorageError> 
 ///
 /// 连接级 `update_detail`（已移除零调用 FRB 导出，保留内部实现）。
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(test), allow(dead_code))]
-fn update_detail_on(
+#[allow(dead_code)]
+pub(crate) fn update_detail_on(
     conn: &Connection,
     id: i64,
     detail_type: i64,
@@ -2112,7 +1080,7 @@ fn update_detail_on(
     currency_id: i64,
     local_date: &str,
 ) -> Result<(), StorageError> {
-    update_detail_on_impl(
+    crate::api_impl::detail::update_detail_on(
         conn,
         id,
         detail_type,
@@ -2126,14 +1094,14 @@ fn update_detail_on(
         remark,
         currency_id,
         local_date,
-        false,
     )
 }
 
 /// [`update_detail_on`] 内核；`defer_counterparty_check` 供 `save_detail_full_on`
 /// 在统一对方校验（`apply_counterparty_on`）之前跳过中间态拒绝。
 #[allow(clippy::too_many_arguments)]
-fn update_detail_on_impl(
+#[allow(dead_code)]
+pub(crate) fn update_detail_on_impl(
     conn: &Connection,
     id: i64,
     detail_type: i64,
@@ -2149,135 +1117,22 @@ fn update_detail_on_impl(
     local_date: &str,
     defer_counterparty_check: bool,
 ) -> Result<(), StorageError> {
-    if amount_cents <= 0 {
-        return Err(StorageError::Invalid("金额必须大于 0".into()));
-    }
-    let kind = i32::try_from(detail_type)
-        .map_err(|_| StorageError::Invalid(format!("非法账单类型: {detail_type}")))?;
-    // 编辑白名单：借贷行可编辑（RP-31 需要保存 paid/还款日）；系统行语义不同仍拦截。
-    if !matches!(
-        kind,
-        detail_type::EXPENSE | detail_type::INCOME | detail_type::TRANSFER | detail_type::BORROW
-    ) {
-        return Err(StorageError::Invalid(format!(
-            "该明细类型不支持编辑 detail_type={kind}"
-        )));
-    }
-    if kind == detail_type::TRANSFER {
-        if target_account_id <= 0 {
-            return Err(StorageError::Invalid("转账缺少对方账户".into()));
-        }
-        if target_account_id == account_id {
-            return Err(StorageError::Invalid("转出与转入账户相同".into()));
-        }
-    }
-    if kind == detail_type::BORROW && category_id <= 0 {
-        return Err(StorageError::Invalid("借贷必须选择二级分类".into()));
-    }
-    ensure_no_target_for_single_leg(kind, target_account_id)?;
-    // 先读旧值：余额重算要覆盖旧账户；币种校验需知道原行币种以保留已停用币种。
-    let mut d = DetailRepo::new(conn).get(id)?;
-    fx::ensure_book_writable(conn, d.book_id)?;
-    ensure_detail_refs_in_book_keeping(
+    crate::api_impl::detail::update_detail_on_impl(
         conn,
-        d.book_id,
-        account_id,
-        target_account_id,
+        id,
+        detail_type,
+        amount_cents,
         group_id,
         category_id,
-        Some(&d),
-    )?;
-    let resolved = fx::resolve_detail_amount_for_edit(
-        conn,
-        d.book_id,
+        account_id,
+        target_account_id,
+        occurred_at_ms,
+        now_ms,
+        remark,
         currency_id,
-        amount_cents,
         local_date,
-        d.currency_id,
-    )?;
-    // 借贷对方规则：update_detail 无对方入参，不得切换潜在对方状态。
-    if !defer_counterparty_check {
-        let mrepo = MemberRepo::new(conn);
-        let old_cp = mrepo.get_detail_counterparty(id)?;
-        let was_borrow = d.detail_type == detail_type::BORROW;
-        let live = mrepo.live_members_exist(d.book_id)?;
-        if kind == detail_type::BORROW {
-            if let Some(cp) = old_cp.as_ref() {
-                if cp.deleted {
-                    return Err(member_err("counterparty_deleted", "借贷对方成员已删除"));
-                }
-                if !mrepo
-                    .find(cp.member_id)?
-                    .map(|m| m.book_id == d.book_id)
-                    .unwrap_or(false)
-                {
-                    return Err(member_err("counterparty_invalid", "借贷对方成员无效"));
-                }
-            } else if live {
-                return Err(member_err("counterparty_required", "请选择借贷对方成员"));
-            }
-        } else {
-            if old_cp.is_some() {
-                return Err(member_err(
-                    "counterparty_present",
-                    "请先确认清除借贷对方成员",
-                ));
-            }
-            if was_borrow && live && old_cp.is_none() {
-                // 允许无对方的借贷切出（目标不要求对方）
-            }
-        }
-    }
-    let old_account = d.account_id;
-    let old_target = d.target_account_id;
-    if d.detail_type == detail_type::BORROW && kind != detail_type::BORROW {
-        d.loan_role = None;
-        d.due_date_ms = None;
-    }
-    if d.detail_type == detail_type::BORROW
-        && (kind != d.detail_type || d.category_id != (category_id > 0).then_some(category_id))
-    {
-        d.loan_role = None;
-    }
-    d.detail_type = kind;
-    d.time_ms = occurred_at_ms;
-    d.amount_cents = resolved.amount_cents;
-    d.currency_id = resolved.currency_id;
-    d.currency_amount_cents = (resolved.currency_id != 0).then_some(resolved.currency_amount_cents);
-    d.currency_rate_x1000 = resolved.currency_rate_x1000;
-    d.group_id = (group_id > 0).then_some(group_id);
-    d.category_id = (category_id > 0).then_some(category_id);
-    d.account_id = (account_id > 0).then_some(account_id);
-    d.target_account_id = (target_account_id > 0).then_some(target_account_id);
-    d.remark = (!remark.trim().is_empty()).then(|| remark.trim().to_string());
-    d.last_update_ms = now_ms;
-    // 写明细与重算同一事务：余额失败必须回滚明细并向上冒泡，不能返回 Ok
-    // 却留下「金额已改、余额未变」的半成品。
-    let tx = if conn.is_autocommit() {
-        Some(conn.unchecked_transaction()?)
-    } else {
-        None
-    };
-    let c: &Connection = match &tx {
-        Some(t) => t,
-        None => conn,
-    };
-    DetailRepo::new(c).update(&d)?;
-    write_detail_snapshot(c, d.id, &resolved)?;
-    // 余额重算：旧账户 ∪ 新账户（转账双向）
-    recalc_accounts_checked(
-        c,
-        &[
-            old_account.unwrap_or(0),
-            old_target.unwrap_or(0),
-            d.account_id.unwrap_or(0),
-            d.target_account_id.unwrap_or(0),
-        ],
-    )?;
-    if let Some(t) = tx {
-        t.commit()?;
-    }
-    Ok(())
+        defer_counterparty_check,
+    )
 }
 
 /// 软删明细（WP-12 行内删除；调用方 UI 负责两击确认）。
@@ -2289,44 +1144,15 @@ fn update_detail_on_impl(
 /// - 有有效退款子单或父单退款字段的支出：拒绝，引导先撤销退款；
 /// - 退款来源记录（`from_src=5`，含退款子单与退款差额行）：拒绝普通删除，
 ///   引导走退款撤销（专有入口会同步父单累计；差额行同样受保护）。
-fn ensure_deletable_details(repo: &DetailRepo, ids: &[i64]) -> Result<(), StorageError> {
-    for id in ids {
-        let d = repo.get(*id)?;
-        if d.deleted {
-            continue;
-        }
-        if d.from_src == source::REFUND {
-            return Err(StorageError::Invalid("退款记录请在退款管理中撤销".into()));
-        }
-        if d.refund_amount_cents.unwrap_or(0) > 0 || !repo.list_refunds(*id)?.is_empty() {
-            return Err(StorageError::Invalid(
-                "这笔支出有退款，请先撤销退款再删除".into(),
-            ));
-        }
-    }
-    Ok(())
+#[allow(dead_code)]
+pub(crate) fn ensure_deletable_details(repo: &DetailRepo, ids: &[i64]) -> Result<(), StorageError> {
+    crate::api_impl::detail::ensure_deletable_details(repo, ids)
 }
 
 /// 连接级 [`soft_delete_detail`]。
-#[cfg_attr(not(test), allow(dead_code))]
-fn soft_delete_detail_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
-    let book_id: i64 = conn.query_row("SELECT book_id FROM details WHERE id = ?1", [id], |r| {
-        r.get(0)
-    })?;
-    fx::ensure_book_writable(conn, book_id)?;
-    let tx = conn.unchecked_transaction()?;
-    let old = DetailRepo::new(&tx).get(id)?;
-    ensure_deletable_details(&DetailRepo::new(&tx), &[id])?;
-    DetailRepo::new(&tx).soft_delete(id)?;
-    recalc_accounts_checked(
-        &tx,
-        &[
-            old.account_id.unwrap_or(0),
-            old.target_account_id.unwrap_or(0),
-        ],
-    )?;
-    tx.commit()?;
-    Ok(())
+#[allow(dead_code)]
+pub(crate) fn soft_delete_detail_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
+    crate::api_impl::detail::soft_delete_detail_on(conn, id)
 }
 
 /// 批量软删明细（F1-04：列表多选的删除改为单事务）。
@@ -2335,83 +1161,30 @@ fn soft_delete_detail_on(conn: &Connection, id: i64) -> Result<(), StorageError>
 /// 任一笔不存在/账本不可写则整体回滚，不会出现「删了几笔、余额只算了一部分」
 /// 的半成品。空集合视为参数错误。
 pub fn soft_delete_details(ids: Vec<i64>) -> Result<(), BridgeError> {
-    with_conn(|conn| soft_delete_details_on(conn, ids))
+    crate::api_impl::detail::soft_delete_details(ids)
 }
 
 /// 连接级 [`soft_delete_details`]。
-fn soft_delete_details_on(conn: &Connection, ids: Vec<i64>) -> Result<(), StorageError> {
-    if ids.is_empty() {
-        return Err(StorageError::Invalid("未选择要删除的明细".into()));
-    }
-    let tx = conn.unchecked_transaction()?;
-    let repo = DetailRepo::new(&tx);
-    // 组合账单选中任一分片 = 整组软删（ADR-0045 D3），避免留下半组。
-    let mut expanded = ids;
-    let mut idx = 0;
-    while idx < expanded.len() {
-        let id = expanded[idx];
-        idx += 1;
-        if let Ok(d) = repo.get(id) {
-            if let Some(group_id) = d.combo_group_id {
-                for m in repo.list_combo_group(group_id)? {
-                    if !expanded.contains(&m.id) {
-                        expanded.push(m.id);
-                    }
-                }
-            }
-        }
-    }
-    let mut accounts: Vec<i64> = Vec::new();
-    // 先整批校验（含组合展开后的全部成员），任何一笔有退款就整批拒绝，
-    // 不能删掉一部分再报错。
-    ensure_deletable_details(&repo, &expanded)?;
-    for id in &expanded {
-        let d = repo.get(*id)?;
-        fx::ensure_book_writable(&tx, d.book_id)?;
-        accounts.push(d.account_id.unwrap_or(0));
-        accounts.push(d.target_account_id.unwrap_or(0));
-    }
-    repo.soft_delete_many(&expanded)?;
-    recalc_accounts_checked(&tx, &accounts)?;
-    tx.commit()?;
-    Ok(())
+#[allow(dead_code)]
+pub(crate) fn soft_delete_details_on(conn: &Connection, ids: Vec<i64>) -> Result<(), StorageError> {
+    crate::api_impl::detail::soft_delete_details_on(conn, ids)
 }
 
 // ---------- F1-04：批量备注（单事务、全有或全无） ----------
 
 /// 批量覆盖备注（空串 = 清空）；不改金额，不重算余额。
 pub fn set_details_remark_batch(ids: Vec<i64>, remark: String) -> Result<(), BridgeError> {
-    with_conn(|conn| set_details_remark_batch_on(conn, ids, remark))
+    crate::api_impl::detail::set_details_remark_batch(ids, remark)
 }
 
 /// 连接级 [`set_details_remark_batch`]。
-fn set_details_remark_batch_on(
+#[allow(dead_code)]
+pub(crate) fn set_details_remark_batch_on(
     conn: &Connection,
     ids: Vec<i64>,
     remark: String,
 ) -> Result<(), StorageError> {
-    if ids.is_empty() {
-        return Err(StorageError::Invalid("未选择要改备注的明细".into()));
-    }
-    if remark.chars().count() > 2000 {
-        return Err(StorageError::Invalid("备注过长".into()));
-    }
-    let mut seen = std::collections::HashSet::new();
-    let ids: Vec<i64> = ids.into_iter().filter(|id| seen.insert(*id)).collect();
-    let tx = conn.unchecked_transaction()?;
-    for id in ids {
-        let detail = DetailRepo::new(&tx).get(id)?;
-        if detail.deleted {
-            return Err(StorageError::Invalid(format!("明细 {id} 已删除")));
-        }
-        fx::ensure_book_writable(&tx, detail.book_id)?;
-        tx.execute(
-            "UPDATE details SET remark = ?1 WHERE id = ?2 AND deleted = 0",
-            rusqlite::params![remark, id],
-        )?;
-    }
-    tx.commit()?;
-    Ok(())
+    crate::api_impl::detail::set_details_remark_batch_on(conn, ids, remark)
 }
 
 // ---------- F1-02：退款（父子系统行） ----------
@@ -2460,46 +1233,22 @@ pub struct RefundSaveInput {
 
 /// 列出父账单的有效退款子单（按时间正序）。
 pub fn list_detail_refunds(parent_id: i64) -> Result<Vec<RefundDto>, BridgeError> {
-    with_conn(|conn| list_detail_refunds_on(conn, parent_id))
+    crate::api_impl::detail::list_detail_refunds(parent_id)
 }
 
 /// 连接级 [`list_detail_refunds`]。
-fn list_detail_refunds_on(
+#[allow(dead_code)]
+pub(crate) fn list_detail_refunds_on(
     conn: &Connection,
     parent_id: i64,
 ) -> Result<Vec<RefundDto>, StorageError> {
-    let a_repo = AccountRepo::new(conn);
-    Ok(DetailRepo::new(conn)
-        .list_refunds(parent_id)?
-        .into_iter()
-        .map(|d| {
-            let account_id = d.account_id.unwrap_or(0);
-            RefundDto {
-                id: d.id,
-                parent_id: d.refund_parent_id.unwrap_or(parent_id),
-                account_id,
-                account_name: a_repo.get(account_id).map(|a| a.name).unwrap_or_default(),
-                amount_cents: d.amount_cents.abs(),
-                difference_cents: refund_difference_of(
-                    conn,
-                    d.refund_parent_id.unwrap_or(parent_id),
-                ),
-                time_ms: d.time_ms,
-                remark: d.remark.unwrap_or_default(),
-            }
-        })
-        .collect())
+    crate::api_impl::detail::list_detail_refunds_on(conn, parent_id)
 }
 
 /// 父单退款差额（v6/v13：同父单、`from_src=5`、`refund_parent_id`、非系统行的补差明细合计）。
-fn refund_difference_of(conn: &Connection, parent_id: i64) -> i64 {
-    conn.query_row(
-        "SELECT COALESCE(SUM(amount_cents), 0) FROM details
-         WHERE refund_parent_id = ?1 AND from_src = 5 AND detail_type <> 4 AND deleted = 0",
-        [parent_id],
-        |r| r.get(0),
-    )
-    .unwrap_or(0)
+#[allow(dead_code)]
+pub(crate) fn refund_difference_of(conn: &Connection, parent_id: i64) -> i64 {
+    crate::api_impl::detail::refund_difference_of(conn, parent_id)
 }
 
 /// 新增 / 编辑退款子单（父单、子单、父单累计与余额同一事务）。
@@ -2510,253 +1259,27 @@ fn refund_difference_of(conn: &Connection, parent_id: i64) -> i64 {
 /// - 父单只累计 `refund_amount_cents`，普通统计用 `amount - refund` 净额；
 /// - 子单不参与普通收支，避免「既冲父单又加子单」的双计。
 pub fn save_detail_refund(input: RefundSaveInput) -> Result<i64, BridgeError> {
-    with_conn(|conn| save_detail_refund_on(conn, input))
+    crate::api_impl::detail::save_detail_refund(input)
 }
 
 /// 连接级 [`save_detail_refund`]。
-fn save_detail_refund_on(conn: &Connection, input: RefundSaveInput) -> Result<i64, StorageError> {
-    if input.amount_cents <= 0 {
-        return Err(StorageError::Invalid("退款金额必须大于 0".into()));
-    }
-    if input.difference_cents < 0 {
-        return Err(StorageError::Invalid("退款差额不能为负".into()));
-    }
-    let tx = conn.unchecked_transaction()?;
-    let repo = DetailRepo::new(&tx);
-    let (parent_id, old_child) = if input.edit_id > 0 {
-        let old = repo.get(input.edit_id)?;
-        if old.detail_type != detail_type::SYSTEM || old.from_src != source::REFUND {
-            return Err(StorageError::Invalid("该明细不是退款子单".into()));
-        }
-        let parent_id = old
-            .refund_parent_id
-            .ok_or_else(|| StorageError::Invalid("退款子单缺少父账单".into()))?;
-        (parent_id, Some(old))
-    } else {
-        if input.parent_id <= 0 {
-            return Err(StorageError::Invalid("缺少父账单".into()));
-        }
-        (input.parent_id, None)
-    };
-    let parent = repo.get(parent_id)?;
-    if parent.deleted {
-        return Err(StorageError::Invalid("父账单已删除".into()));
-    }
-    if !matches!(
-        parent.detail_type,
-        detail_type::EXPENSE | detail_type::INCOME
-    ) {
-        return Err(StorageError::Invalid("只有支出/收入账单可以退款".into()));
-    }
-    if parent.is_pre {
-        return Err(StorageError::Invalid("待结算账单不能退款".into()));
-    }
-    fx::ensure_book_writable(&tx, parent.book_id)?;
-    // 超原额校验：其他有效退款 + 本次 ≤ 父单金额。
-    let mut others = repo.refund_sum(parent_id)?;
-    if let Some(old) = old_child.as_ref() {
-        others -= old.amount_cents.abs();
-    }
-    let total = others
-        .checked_add(input.amount_cents)
-        .ok_or_else(|| StorageError::Invalid("退款金额溢出".into()))?;
-    if total > parent.amount_cents {
-        return Err(StorageError::Invalid(format!(
-            "退款累计 {total} 超过父单金额 {}",
-            parent.amount_cents
-        )));
-    }
-    let account_id = if input.account_id > 0 {
-        input.account_id
-    } else {
-        parent.account_id.unwrap_or(0)
-    };
-    if account_id <= 0 {
-        return Err(StorageError::Invalid("退款缺少入账账户".into()));
-    }
-    ensure_detail_refs_in_book_keeping(
-        &tx,
-        parent.book_id,
-        account_id,
-        0,
-        0,
-        0,
-        old_child.as_ref(),
-    )?;
-    // 方向：支出退款为正、收入退款为负（原 App 同语义）。
-    let signed_amount = if parent.detail_type == detail_type::EXPENSE {
-        input.amount_cents
-    } else {
-        -input.amount_cents
-    };
-    let remark = {
-        let r = input.remark.trim();
-        if r.is_empty() {
-            "退款".to_string()
-        } else {
-            r.to_string()
-        }
-    };
-    let old_account = old_child.as_ref().and_then(|d| d.account_id).unwrap_or(0);
-    // 退款子单/补差按账本主币直记（identity 快照）；父单累计使用主币金额。
-    let id = if let Some(mut old) = old_child {
-        old.time_ms = input.time_ms;
-        old.amount_cents = signed_amount;
-        old.account_id = Some(account_id);
-        old.remark = Some(remark);
-        old.currency_id = RMB_ID;
-        old.currency_amount_cents = None;
-        old.currency_rate_x1000 = 1000;
-        old.last_update_ms = input.now_ms;
-        repo.update(&old)?;
-        repo.set_currency_snapshot(old.id, 100_000_000, "", "identity", false)?;
-        old.id
-    } else {
-        let id = repo.insert(&Detail {
-            book_id: parent.book_id,
-            detail_type: detail_type::SYSTEM,
-            from_src: source::REFUND,
-            time_ms: input.time_ms,
-            amount_cents: signed_amount,
-            currency_id: RMB_ID,
-            currency_rate_x1000: 1000,
-            account_id: Some(account_id),
-            remark: Some(remark),
-            refund_parent_id: Some(parent_id),
-            last_update_ms: input.now_ms,
-            ..Default::default()
-        })?;
-        repo.set_currency_snapshot(id, 100_000_000, "", "identity", false)?;
-        id
-    };
-    // 退款差额（v6/v13）：与原单同类型、`from_src=5`、`refund_parent_id=父单`，不进入退款累计。
-    let existing_diff = match tx.query_row(
-        "SELECT id FROM details
-         WHERE refund_parent_id = ?1 AND from_src = 5 AND detail_type = ?2 AND deleted = 0
-         LIMIT 1",
-        rusqlite::params![parent_id, parent.detail_type],
-        |r| r.get::<_, i64>(0),
-    ) {
-        Ok(diff_id) => Some(repo.get(diff_id)?),
-        Err(rusqlite::Error::QueryReturnedNoRows) => None,
-        Err(e) => return Err(e.into()),
-    };
-    let old_diff_account = existing_diff
-        .as_ref()
-        .and_then(|d| d.account_id)
-        .unwrap_or(0);
-    if input.difference_cents > 0 {
-        if let Some(mut diff) = existing_diff {
-            diff.time_ms = input.time_ms;
-            diff.amount_cents = input.difference_cents;
-            diff.account_id = Some(account_id);
-            diff.currency_id = RMB_ID;
-            diff.currency_amount_cents = None;
-            diff.currency_rate_x1000 = 1000;
-            diff.last_update_ms = input.now_ms;
-            repo.update(&diff)?;
-            repo.set_currency_snapshot(diff.id, 100_000_000, "", "identity", false)?;
-        } else {
-            let id = repo.insert(&Detail {
-                book_id: parent.book_id,
-                detail_type: parent.detail_type,
-                from_src: source::REFUND,
-                time_ms: input.time_ms,
-                amount_cents: input.difference_cents,
-                currency_id: RMB_ID,
-                currency_rate_x1000: 1000,
-                account_id: Some(account_id),
-                remark: Some("退款差额".into()),
-                refund_parent_id: Some(parent_id),
-                last_update_ms: input.now_ms,
-                ..Default::default()
-            })?;
-            repo.set_currency_snapshot(id, 100_000_000, "", "identity", false)?;
-        }
-    } else if let Some(diff) = existing_diff {
-        repo.soft_delete(diff.id)?;
-    }
-    // 父单累计 = 全部有效退款子单绝对值之和。
-    let total_refund = repo.refund_sum(parent_id)?;
-    tx.execute(
-        "UPDATE details SET refund_amount_cents = ?1 WHERE id = ?2",
-        rusqlite::params![total_refund, parent_id],
-    )?;
-    recalc_accounts_checked(
-        &tx,
-        &[
-            parent.account_id.unwrap_or(0),
-            parent.target_account_id.unwrap_or(0),
-            old_account,
-            old_diff_account,
-            account_id,
-        ],
-    )?;
-    tx.commit()?;
-    Ok(id)
+#[allow(dead_code)]
+pub(crate) fn save_detail_refund_on(
+    conn: &Connection,
+    input: RefundSaveInput,
+) -> Result<i64, StorageError> {
+    crate::api_impl::detail::save_detail_refund_on(conn, input)
 }
 
 /// 删除退款子单（软删子单 + 重算父单累计/余额）。
 pub fn delete_detail_refund(id: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| delete_detail_refund_on(conn, id))
+    crate::api_impl::detail::delete_detail_refund(id)
 }
 
 /// 连接级 [`delete_detail_refund`]。
-fn delete_detail_refund_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
-    let tx = conn.unchecked_transaction()?;
-    let repo = DetailRepo::new(&tx);
-    let child = repo.get(id)?;
-    if child.deleted {
-        return Err(StorageError::Invalid("该退款子单已删除".into()));
-    }
-    if child.detail_type != detail_type::SYSTEM || child.from_src != source::REFUND {
-        return Err(StorageError::Invalid("该明细不是退款子单".into()));
-    }
-    let parent_id = child
-        .refund_parent_id
-        .ok_or_else(|| StorageError::Invalid("退款子单缺少父账单".into()))?;
-    let parent = repo.get(parent_id)?;
-    if parent.deleted {
-        return Err(StorageError::Invalid("父账单已删除".into()));
-    }
-    fx::ensure_book_writable(&tx, parent.book_id)?;
-    // 提前收集既有差额行账户，用于重算余额。
-    let mut diff_accounts = Vec::new();
-    {
-        let mut stmt = tx.prepare(
-            "SELECT account_id FROM details
-             WHERE refund_parent_id = ?1 AND from_src = 5 AND detail_type <> 4 AND deleted = 0",
-        )?;
-        let rows = stmt.query_map([parent_id], |r| r.get::<_, Option<i64>>(0))?;
-        for r in rows {
-            if let Some(a) = r? {
-                diff_accounts.push(a);
-            }
-        }
-    }
-    repo.soft_delete(id)?;
-    let total_refund = repo.refund_sum(parent_id)?;
-    // 只有全部有效退款都被删除时才一并软删共享差额行；仍有其他退款时保留差额行。
-    if total_refund == 0 {
-        tx.execute(
-            "UPDATE details SET deleted = 1
-             WHERE refund_parent_id = ?1 AND from_src = 5 AND detail_type <> 4 AND deleted = 0",
-            [parent_id],
-        )?;
-    }
-    tx.execute(
-        "UPDATE details SET refund_amount_cents = ?1 WHERE id = ?2",
-        rusqlite::params![total_refund, parent_id],
-    )?;
-    let mut affected = vec![
-        parent.account_id.unwrap_or(0),
-        parent.target_account_id.unwrap_or(0),
-        child.account_id.unwrap_or(0),
-    ];
-    affected.extend(diff_accounts);
-    recalc_accounts_checked(&tx, &affected)?;
-    tx.commit()?;
-    Ok(())
+#[allow(dead_code)]
+pub(crate) fn delete_detail_refund_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
+    crate::api_impl::detail::delete_detail_refund_on(conn, id)
 }
 
 /// 一级分类组（记账页组选择行；按 `detail_type` 加载）。
@@ -2796,66 +1319,45 @@ pub struct AccountDto {
 
 /// 某账单类型下的一级分类组列表（复用 `CategoryRepo::list_groups`，无新增 SQL）。
 pub fn list_groups(book_id: i64, detail_type: i64) -> Result<Vec<CategoryGroupDto>, BridgeError> {
-    with_conn(|conn| list_groups_on(conn, book_id, detail_type))
+    crate::api_impl::category::list_groups(book_id, detail_type)
 }
 
 /// 连接级 [`list_groups`]。
-fn list_groups_on(
+#[allow(dead_code)]
+pub(crate) fn list_groups_on(
     conn: &Connection,
     book_id: i64,
     detail_type: i64,
 ) -> Result<Vec<CategoryGroupDto>, StorageError> {
-    let dt = i32::try_from(detail_type)
-        .map_err(|_| StorageError::Invalid(format!("非法账单类型: {detail_type}")))?;
-    let groups = CategoryRepo::new(conn).list_groups(book_id, dt)?;
-    Ok(groups
-        .into_iter()
-        .map(|g| CategoryGroupDto {
-            id: g.id,
-            name: g.name,
-            detail_type: i64::from(g.detail_type),
-        })
-        .collect())
+    crate::api_impl::category::list_groups_on(conn, book_id, detail_type)
 }
 
 /// 某一级组下的二级分类列表。
 pub fn list_categories_by_group(group_id: i64) -> Result<Vec<CategoryDto>, BridgeError> {
-    with_conn(|conn| list_categories_by_group_on(conn, group_id))
+    crate::api_impl::category::list_categories_by_group(group_id)
 }
 
 /// 连接级 [`list_categories_by_group`]。
-fn list_categories_by_group_on(
+#[allow(dead_code)]
+pub(crate) fn list_categories_by_group_on(
     conn: &Connection,
     group_id: i64,
 ) -> Result<Vec<CategoryDto>, StorageError> {
-    let cats = CategoryRepo::new(conn).list_categories_by_group(group_id)?;
-    Ok(cats
-        .into_iter()
-        .map(|c: Category| CategoryDto {
-            id: c.id,
-            group_id: c.group_id,
-            name: c.name,
-        })
-        .collect())
+    crate::api_impl::category::list_categories_by_group_on(conn, group_id)
 }
 
 /// 账本下账户列表（未删，按排序；复用 `AccountRepo::list_by_book`）。
 pub fn list_accounts(book_id: i64) -> Result<Vec<AccountDto>, BridgeError> {
-    with_conn(|conn| list_accounts_on(conn, book_id))
+    crate::api_impl::account::list_accounts(book_id)
 }
 
 /// 连接级 [`list_accounts`]。
-fn list_accounts_on(conn: &Connection, book_id: i64) -> Result<Vec<AccountDto>, StorageError> {
-    let accounts: Vec<Account> = AccountRepo::new(conn).list_by_book(book_id)?;
-    Ok(accounts
-        .into_iter()
-        .map(|a| AccountDto {
-            id: a.id,
-            name: a.name,
-            kind: i64::from(a.kind),
-            balance_cents: a.balance_cents,
-        })
-        .collect())
+#[allow(dead_code)]
+pub(crate) fn list_accounts_on(
+    conn: &Connection,
+    book_id: i64,
+) -> Result<Vec<AccountDto>, StorageError> {
+    crate::api_impl::account::list_accounts_on(conn, book_id)
 }
 
 /// 月视图明细（明细列表页一次取全：月窗口/月合计/按本地日分组，分组在 Rust 内完成，
@@ -2919,37 +1421,31 @@ pub fn day_groups_window(
     month: i64,
     utc_offset_ms: i64,
 ) -> Result<MonthDetailDto, BridgeError> {
-    with_conn(|conn| {
-        day_groups_range_on(conn, book_id, start_ms, end_ms, year, month, utc_offset_ms)
-    })
+    crate::api_impl::detail::day_groups_window(
+        book_id,
+        start_ms,
+        end_ms,
+        year,
+        month,
+        utc_offset_ms,
+    )
 }
 
 /// 连接级 [`day_groups`]。
-#[cfg_attr(not(test), allow(dead_code))]
-fn day_groups_on(
+#[allow(dead_code)]
+pub(crate) fn day_groups_on(
     conn: &Connection,
     book_id: i64,
     month_start: i64,
     anchor_ms: i64,
     utc_offset_ms: i64,
 ) -> Result<MonthDetailDto, StorageError> {
-    let ms = month_start.max(1) as u32;
-    let start = billing_month_start_ms(anchor_ms, ms);
-    let end = next_billing_month_start_ms(anchor_ms, ms);
-    let (year, month, _) = civil_from_days(start.div_euclid(DAY_MS));
-    day_groups_range_on(
-        conn,
-        book_id,
-        start,
-        end,
-        i64::from(year),
-        i64::from(month),
-        utc_offset_ms,
-    )
+    crate::api_impl::detail::day_groups_on(conn, book_id, month_start, anchor_ms, utc_offset_ms)
 }
 
 /// [`day_groups`] / [`day_groups_window`] 的共享实现。
-fn day_groups_range_on(
+#[allow(dead_code)]
+pub(crate) fn day_groups_range_on(
     conn: &Connection,
     book_id: i64,
     start: i64,
@@ -2958,63 +1454,21 @@ fn day_groups_range_on(
     month: i64,
     utc_offset_ms: i64,
 ) -> Result<MonthDetailDto, StorageError> {
-    if start >= end {
-        return Err(StorageError::Invalid("时间窗口必须左闭右开且非空".into()));
-    }
-    let summary = DetailRepo::new(conn).month_summary(book_id, start, end)?;
-    let details = DetailRepo::new(conn).list_by_range(book_id, start, end)?;
-    let hide_system = hide_system_bills(conn);
-    let c_repo = CategoryRepo::new(conn);
-    let a_repo = AccountRepo::new(conn);
-    let codes = currency_codes(conn);
-    // 输入时间倒序 → 分组段也倒序（同旧 UI：与上一行同日并入，否则开新组）
-    let mut days: Vec<DayGroupDto> = Vec::with_capacity(details.len() / 4 + 1);
-    for d in &details {
-        // 展示策略：隐藏系统明细时整行不出现（不改任何合计；系统行本就不计收支）。
-        if hide_system && d.detail_type == detail_type::SYSTEM {
-            continue;
-        }
-        // 本地日键：(时间 + 时区偏移) 整除一天 = 本地日序号（与 bridge today_window 同法）
-        let local_day = (d.time_ms + utc_offset_ms).div_euclid(DAY_MS);
-        let (y, m, dd) = civil_from_days(local_day);
-        // 与 month_summary 同一谓词/退款净额（ADR-0039 D3/D5）：日头之和必须
-        // 等于月合计，不能在这里另写一套按类型加原额的口径。
-        let (inc, exp) = d.regular_stat_delta();
-        if let Some(g) = days
-            .last_mut()
-            .filter(|g| (g.year, g.month, g.day) == (i64::from(y), i64::from(m), i64::from(dd)))
-        {
-            g.rows
-                .push(detail_dto_of(d, &c_repo, &a_repo, &codes, conn));
-            g.expense_cents += exp;
-            g.income_cents += inc;
-        } else {
-            days.push(DayGroupDto {
-                year: i64::from(y),
-                month: i64::from(m),
-                day: i64::from(dd),
-                weekday_index: weekday_index_from_days(local_day),
-                expense_cents: exp,
-                income_cents: inc,
-                rows: vec![detail_dto_of(d, &c_repo, &a_repo, &codes, conn)],
-            });
-        }
-    }
-    Ok(MonthDetailDto {
+    crate::api_impl::detail::day_groups_range_on(
+        conn,
+        book_id,
+        start,
+        end,
         year,
         month,
-        month_start_ms: start,
-        month_end_ms: end,
-        expense_cents: summary.expense_cents,
-        income_cents: summary.income_cents,
-        transfer_cents: summary.transfer_cents,
-        days,
-    })
+        utc_offset_ms,
+    )
 }
 
 /// 本地日序号 → 星期索引（0=周一；1970-01-01 为周四 → +3）。
-fn weekday_index_from_days(days: i64) -> i64 {
-    (days + 3).rem_euclid(7)
+#[allow(dead_code)]
+pub(crate) fn weekday_index_from_days(days: i64) -> i64 {
+    crate::api_impl::detail::weekday_index_from_days(days)
 }
 
 /// 记一笔支出（WP-11 既有入口，WP-12 起与 income/transfer/loan 共用入库路径）：
@@ -3027,8 +1481,8 @@ fn weekday_index_from_days(days: i64) -> i64 {
 ///
 /// 连接级 `create_expense`（已移除零调用 FRB 导出，保留内部实现）。
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(test), allow(dead_code))]
-fn create_expense_on(
+#[allow(dead_code)]
+pub(crate) fn create_expense_on(
     conn: &Connection,
     book_id: i64,
     amount_cents: i64,
@@ -3040,20 +1494,17 @@ fn create_expense_on(
     currency_id: i64,
     local_date: &str,
 ) -> Result<i64, StorageError> {
-    insert_manual_on(
+    crate::api_impl::detail::create_expense_on(
         conn,
-        detail_type::EXPENSE,
         book_id,
         amount_cents,
         group_id,
         category_id,
         account_id,
-        0,
         occurred_at_ms,
         remark,
         currency_id,
         local_date,
-        None,
     )
 }
 
@@ -3061,6 +1512,7 @@ fn create_expense_on(
 ///
 /// 跨账本引用会让账户腿串到另一本的余额与报表；批量改账户/分类尤其容易
 /// 把 A 本明细挂到 B 本账户上。`ids <= 0` 视为未设置，跳过。
+#[allow(dead_code)]
 pub(crate) fn ensure_detail_refs_in_book(
     conn: &Connection,
     book_id: i64,
@@ -3069,20 +1521,20 @@ pub(crate) fn ensure_detail_refs_in_book(
     group_id: i64,
     category_id: i64,
 ) -> Result<(), StorageError> {
-    ensure_detail_refs_in_book_keeping(
+    crate::api_impl::detail::ensure_detail_refs_in_book(
         conn,
         book_id,
         account_id,
         target_account_id,
         group_id,
         category_id,
-        None,
     )
 }
 
 /// 同 [`ensure_detail_refs_in_book`]，但校验 `deleted = 0`；编辑时允许保留
 /// 原行既有且未变更的软删引用（`keep`）。
-fn ensure_detail_refs_in_book_keeping(
+#[allow(dead_code)]
+pub(crate) fn ensure_detail_refs_in_book_keeping(
     conn: &Connection,
     book_id: i64,
     account_id: i64,
@@ -3091,62 +1543,25 @@ fn ensure_detail_refs_in_book_keeping(
     category_id: i64,
     keep: Option<&Detail>,
 ) -> Result<(), StorageError> {
-    let check = |sql_live: &str,
-                 sql_keep: &str,
-                 id: i64,
-                 unchanged: bool,
-                 label: &str|
-     -> Result<(), StorageError> {
-        if id <= 0 {
-            return Ok(());
-        }
-        let sql = if unchanged { sql_keep } else { sql_live };
-        let ok: i64 = conn.query_row(sql, rusqlite::params![id, book_id], |r| r.get(0))?;
-        if ok == 0 {
-            return Err(StorageError::Invalid(format!(
-                "{label}不属于当前账本或已删除"
-            )));
-        }
-        Ok(())
-    };
-    check(
-        "SELECT COUNT(*) FROM accounts WHERE id = ?1 AND book_id = ?2 AND deleted = 0",
-        "SELECT COUNT(*) FROM accounts WHERE id = ?1 AND book_id = ?2",
+    crate::api_impl::detail::ensure_detail_refs_in_book_keeping(
+        conn,
+        book_id,
         account_id,
-        keep.is_some_and(|d| d.account_id == Some(account_id)),
-        "账户",
-    )?;
-    check(
-        "SELECT COUNT(*) FROM accounts WHERE id = ?1 AND book_id = ?2 AND deleted = 0",
-        "SELECT COUNT(*) FROM accounts WHERE id = ?1 AND book_id = ?2",
         target_account_id,
-        keep.is_some_and(|d| d.target_account_id == Some(target_account_id)),
-        "对方账户",
-    )?;
-    check(
-        "SELECT COUNT(*) FROM type_groups WHERE id = ?1 AND book_id = ?2 AND deleted = 0",
-        "SELECT COUNT(*) FROM type_groups WHERE id = ?1 AND book_id = ?2",
         group_id,
-        keep.is_some_and(|d| d.group_id == Some(group_id)),
-        "分类组",
-    )?;
-    check(
-        "SELECT COUNT(*) FROM categories WHERE id = ?1 AND book_id = ?2 AND deleted = 0",
-        "SELECT COUNT(*) FROM categories WHERE id = ?1 AND book_id = ?2",
         category_id,
-        keep.is_some_and(|d| d.category_id == Some(category_id)),
-        "分类",
-    )?;
-    Ok(())
+        keep,
+    )
 }
 
 /// 普通收支只有一条账户腿：携带第二端会让余额重算把它当成第二个付款账户
 /// （从转账切回支出时表单可能残留目标账户）。写入前明确拒绝，而不是静默丢弃。
-fn ensure_no_target_for_single_leg(kind: i32, target_account_id: i64) -> Result<(), StorageError> {
-    if matches!(kind, detail_type::EXPENSE | detail_type::INCOME) && target_account_id > 0 {
-        return Err(StorageError::Invalid("收支不能指定对方账户".into()));
-    }
-    Ok(())
+#[allow(dead_code)]
+pub(crate) fn ensure_no_target_for_single_leg(
+    kind: i32,
+    target_account_id: i64,
+) -> Result<(), StorageError> {
+    crate::api_impl::detail::ensure_no_target_for_single_leg(kind, target_account_id)
 }
 
 /// 手动记一笔的公共入库路径（支出/收入/借贷/转账四个 create_* 共用）。
@@ -3158,6 +1573,7 @@ fn ensure_no_target_for_single_leg(kind: i32, target_account_id: i64) -> Result<
 /// 币种（多币种 Stage 1）：`amount_cents` 是所选币种的原币金额，由统一 resolver
 /// 按 `local_date` 解析汇率换算账本主币并写完整快照；`currency_id=0` 为账本主币直记。
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)]
 pub(crate) fn insert_manual_on(
     conn: &Connection,
     kind: i32,
@@ -3173,83 +1589,31 @@ pub(crate) fn insert_manual_on(
     local_date: &str,
     img_json: Option<String>,
 ) -> Result<i64, StorageError> {
-    fx::ensure_book_writable(conn, book_id)?;
-    ensure_detail_refs_in_book(
+    crate::api_impl::detail::insert_manual_on(
         conn,
+        kind,
         book_id,
-        account_id,
-        target_account_id,
+        amount_cents,
         group_id,
         category_id,
-    )?;
-    if amount_cents <= 0 {
-        return Err(StorageError::Invalid("金额必须大于 0".into()));
-    }
-    if kind == detail_type::TRANSFER {
-        if target_account_id <= 0 {
-            return Err(StorageError::Invalid("转账缺少对方账户".into()));
-        }
-        if target_account_id == account_id {
-            return Err(StorageError::Invalid("转出与转入账户相同".into()));
-        }
-    }
-    if kind == detail_type::BORROW && category_id <= 0 {
-        // 借贷方向由二级分类名映射（借入/收款 +、借出/还款 −），缺分类则余额零影响，拦截
-        return Err(StorageError::Invalid("借贷必须选择二级分类".into()));
-    }
-    ensure_no_target_for_single_leg(kind, target_account_id)?;
-    let resolved = fx::resolve_detail_amount(conn, book_id, currency_id, amount_cents, local_date)?;
-    let detail = Detail {
-        book_id,
-        detail_type: kind,
-        from_src: source::MANUAL,
-        time_ms: occurred_at_ms,
-        amount_cents: resolved.amount_cents,
-        currency_id: resolved.currency_id,
-        currency_amount_cents: (resolved.currency_id != 0)
-            .then_some(resolved.currency_amount_cents),
-        currency_rate_x1000: resolved.currency_rate_x1000,
-        group_id: (group_id > 0).then_some(group_id),
-        category_id: (category_id > 0).then_some(category_id),
-        account_id: (account_id > 0).then_some(account_id),
-        target_account_id: (target_account_id > 0).then_some(target_account_id),
-        remark: (!remark.trim().is_empty()).then(|| remark.trim().to_string()),
+        account_id,
+        target_account_id,
+        occurred_at_ms,
+        remark,
+        currency_id,
+        local_date,
         img_json,
-        last_update_ms: occurred_at_ms,
-        ..Default::default()
-    };
-    // 入库与重算同一事务：余额失败回滚，避免「界面报成功但账对不上」。
-    let tx = if conn.is_autocommit() {
-        Some(conn.unchecked_transaction()?)
-    } else {
-        None
-    };
-    let c: &Connection = match &tx {
-        Some(t) => t,
-        None => conn,
-    };
-    let id = DetailRepo::new(c).insert(&detail)?;
-    write_detail_snapshot(c, id, &resolved)?;
-    recalc_accounts_checked(c, &[account_id, target_account_id])?;
-    if let Some(t) = tx {
-        t.commit()?;
-    }
-    Ok(id)
+    )
 }
 
 /// 写入明细汇率快照四列（与明细主行同事务；调用方负责事务边界）。
-fn write_detail_snapshot(
+#[allow(dead_code)]
+pub(crate) fn write_detail_snapshot(
     conn: &Connection,
     detail_id: i64,
     resolved: &fx::ConvertedAmount,
 ) -> Result<(), StorageError> {
-    DetailRepo::new(conn).set_currency_snapshot(
-        detail_id,
-        resolved.currency_rate_e8,
-        &resolved.currency_rate_date,
-        &resolved.currency_rate_source,
-        resolved.currency_rate_est,
-    )
+    crate::api_impl::detail::write_detail_snapshot(conn, detail_id, resolved)
 }
 
 /// 记一笔完整保存输入（RP-11：明细 + 标签 + 成员分摊 + 报销一次事务提交）。
@@ -3310,14 +1674,15 @@ pub struct DetailSaveInput {
 /// 记一笔完整保存（RP-11）：明细、借贷对方、报销与余额重算在同一事务内，
 /// 任一步失败整体回滚，不会留下「界面报失败但账已入」的半成品。
 pub fn save_detail_full(input: DetailSaveInput) -> Result<i64, BridgeError> {
-    with_conn(|conn| save_detail_full_on(conn, input))
+    crate::api_impl::detail::save_detail_full(input)
 }
 
 /// 写入记一笔选项（RP-31，补丁语义）。
 ///
 /// `None` = 不修改；`Some` = 覆盖。`due_date_ms=Some(0)` 表示明确清除。
 /// 类型不适用时拒绝（防止切换类型后把借贷字段误写到支出）。
-fn apply_detail_options_on(
+#[allow(dead_code)]
+pub(crate) fn apply_detail_options_on(
     conn: &Connection,
     id: i64,
     kind: i32,
@@ -3325,252 +1690,46 @@ fn apply_detail_options_on(
     paid: Option<bool>,
     due_date_ms: Option<i64>,
 ) -> Result<(), StorageError> {
-    if paid.is_some()
-        && !matches!(
-            kind,
-            detail_type::EXPENSE | detail_type::INCOME | detail_type::BORROW
-        )
-    {
-        return Err(StorageError::Invalid("该账单类型不支持付款状态".into()));
-    }
-    if due_date_ms.is_some() && kind != detail_type::BORROW {
-        return Err(StorageError::Invalid("只有借贷账单可以设置还款日".into()));
-    }
-    if not_include.is_none() && paid.is_none() && due_date_ms.is_none() {
-        return Ok(());
-    }
-    let mut d = DetailRepo::new(conn).get(id)?;
-    if let Some(v) = not_include {
-        d.not_include = v;
-    }
-    if let Some(v) = paid {
-        d.paid = Some(v);
-        // 支出/收入勾「未付/未收款」= 预记（应收应付）；确认收付后退出预记。
-        // 借贷的 paid 仍只表示结算状态，不进入应收应付页（F2-02）。
-        if matches!(kind, detail_type::EXPENSE | detail_type::INCOME) {
-            d.is_pre = !v;
-        }
-    }
-    if let Some(v) = due_date_ms {
-        d.due_date_ms = (v > 0).then_some(v);
-    }
-    DetailRepo::new(conn).update(&d)?;
-    Ok(())
+    crate::api_impl::detail::apply_detail_options_on(conn, id, kind, not_include, paid, due_date_ms)
 }
 
 /// 写入优惠/手续费（ADR-0045，补丁语义）。
 ///
 /// 只影响展示与筛选，不参与余额/普通收支/预算金额；负数拒绝。
-fn apply_extra_amounts_on(
+#[allow(dead_code)]
+pub(crate) fn apply_extra_amounts_on(
     conn: &Connection,
     id: i64,
     preferential_cents: Option<i64>,
     fee_cents: Option<i64>,
     fee_included: Option<bool>,
 ) -> Result<(), StorageError> {
-    if preferential_cents.is_none() && fee_cents.is_none() && fee_included.is_none() {
-        return Ok(());
-    }
-    if preferential_cents.is_some_and(|v| v < 0) || fee_cents.is_some_and(|v| v < 0) {
-        return Err(StorageError::Invalid("优惠/手续费不能为负".into()));
-    }
-    let repo = DetailRepo::new(conn);
-    let mut d = repo.get(id)?;
-    if let Some(v) = preferential_cents {
-        d.preferential_cents = v;
-    }
-    if let Some(v) = fee_cents {
-        d.fee_cents = v;
-    }
-    if let Some(v) = fee_included {
-        d.fee_included = v;
-    }
-    repo.update(&d)
+    crate::api_impl::detail::apply_extra_amounts_on(
+        conn,
+        id,
+        preferential_cents,
+        fee_cents,
+        fee_included,
+    )
 }
 
 /// 连接级 [`save_detail_full`]。
-fn save_detail_full_on(conn: &Connection, input: DetailSaveInput) -> Result<i64, StorageError> {
-    let now_ms = input.now_ms;
-    // 图片可能在保存中被清空/替换；旧值与新值都要留给显式删除日志对比。
-    let requested_img = input.img_json.clone();
-    let mut previous_img: Option<String> = None;
-    let guard_book = if input.edit_id > 0 {
-        conn.query_row(
-            "SELECT book_id FROM details WHERE id = ?1",
-            [input.edit_id],
-            |r| r.get::<_, i64>(0),
-        )?
-    } else {
-        input.book_id
-    };
-    fx::ensure_book_writable(conn, guard_book)?;
-    let tx = conn.unchecked_transaction()?;
-    let mut affected: Vec<i64> = Vec::new();
-    let old_edit = if input.edit_id > 0 {
-        Some(DetailRepo::new(&tx).get(input.edit_id)?)
-    } else {
-        None
-    };
-    ensure_detail_refs_in_book_keeping(
-        &tx,
-        guard_book,
-        input.account_id,
-        input.target_account_id,
-        input.group_id,
-        input.category_id,
-        old_edit.as_ref(),
-    )?;
-    let id = if input.edit_id > 0 {
-        let old = DetailRepo::new(&tx).get(input.edit_id)?;
-        // A08: 编辑分支强制校验账本归属一致
-        if input.book_id != old.book_id {
-            return Err(StorageError::Invalid("不能跨账本编辑明细".into()));
-        }
-        // A09: 禁止用单笔编辑保存组合行
-        if old.combo_group_id.is_some() {
-            return Err(StorageError::Invalid(
-                "组合账单不能通过单笔编辑保存，请使用组合编辑".into(),
-            ));
-        }
-        previous_img = old.img_json.clone();
-        // 旧外币明细按交易日重算；原行已停用的币种允许保留。
-        let resolved = fx::resolve_detail_amount_for_edit(
-            &tx,
-            guard_book,
-            input.currency_id,
-            input.amount_cents,
-            &input.local_date,
-            old.currency_id,
-        )?;
-        let new_base = resolved.amount_cents;
-        // 已发生退款不能被编辑后的金额吞掉，也不允许切换账单类型（F1-02）。
-        if (old.refund_amount_cents.unwrap_or(0) > 0
-            || !DetailRepo::new(&tx).list_refunds(old.id)?.is_empty())
-            && i64::from(old.detail_type) != input.detail_type
-        {
-            return Err(StorageError::Invalid("已有退款的账单不能切换类型".into()));
-        }
-        if new_base < old.refund_amount_cents.unwrap_or(0) {
-            return Err(StorageError::Invalid("账单金额不能小于已退款金额".into()));
-        }
-        affected.extend(old.account_id);
-        affected.extend(old.target_account_id);
-        update_detail_on_impl(
-            &tx,
-            input.edit_id,
-            input.detail_type,
-            input.amount_cents,
-            input.group_id,
-            input.category_id,
-            input.account_id,
-            input.target_account_id,
-            input.occurred_at_ms,
-            input.now_ms,
-            input.remark.clone(),
-            input.currency_id,
-            &input.local_date,
-            true,
-        )?;
-        affected.push(input.account_id);
-        affected.push(input.target_account_id);
-        input.edit_id
-    } else {
-        let kind = i32::try_from(input.detail_type)
-            .map_err(|_| StorageError::Invalid(format!("非法账单类型: {}", input.detail_type)))?;
-        let id = insert_manual_on(
-            &tx,
-            kind,
-            input.book_id,
-            input.amount_cents,
-            input.group_id,
-            input.category_id,
-            input.account_id,
-            input.target_account_id,
-            input.occurred_at_ms,
-            input.remark.clone(),
-            input.currency_id,
-            &input.local_date,
-            None,
-        )?;
-        affected.push(input.account_id);
-        affected.push(input.target_account_id);
-        id
-    };
-    // 选项补丁（not_include / paid / 还款日）：未传 = 保持旧值，传了 = 覆盖。
-    let kind_i32 = i32::try_from(input.detail_type)
-        .map_err(|_| StorageError::Invalid(format!("非法账单类型: {}", input.detail_type)))?;
-    apply_detail_options_on(
-        &tx,
-        id,
-        kind_i32,
-        input.not_include,
-        input.paid,
-        input.due_date_ms,
-    )?;
-    if let Some(budget_exclude) = input.budget_exclude {
-        tx.execute(
-            "UPDATE details SET budget_exclude = ?1 WHERE id = ?2",
-            rusqlite::params![budget_exclude, id],
-        )?;
-    }
-    // B09: 转账新保存/编辑恒置 preferential_cents = 0（历史存量行不动）
-    let effective_pref = if kind_i32 == detail_type::TRANSFER {
-        Some(0)
-    } else {
-        input.preferential_cents
-    };
-    // 优惠/手续费（ADR-0045）：补丁语义，负数拒绝。
-    apply_extra_amounts_on(&tx, id, effective_pref, input.fee_cents, input.fee_included)?;
-    // 借贷对方引用规则（新建/编辑/切换类型统一校验）。
-    apply_counterparty_on(
-        &tx,
-        id,
-        guard_book,
-        old_edit.as_ref(),
-        kind_i32,
-        input.counterparty_member_id,
-    )?;
-    if let Some(state) = input.bx_state {
-        set_bx_state_on(&tx, id, state)?;
-    }
-    if let Some(address) = input.address {
-        let normalized = normalize_address(&address)?;
-        tx.execute(
-            "UPDATE details SET address = ?1 WHERE id = ?2",
-            rusqlite::params![normalized, id],
-        )?;
-    }
-    let mut stored_img: Option<String> = None;
-    if let Some(img) = input.img_json {
-        stored_img = normalize_photos_json(&img)?;
-        tx.execute(
-            "UPDATE details SET img_json = ?1 WHERE id = ?2",
-            rusqlite::params![&stored_img, id],
-        )?;
-    }
-    // 余额重算必须冒泡：失败即回滚明细与关系写入
-    recalc_accounts_checked(&tx, &affected)?;
-    tx.commit()?;
-    if requested_img.is_some() {
-        // 提交后再记删除日志：日志失败不回滚账单，但错误要冒泡提示同步可能滞后。
-        record_explicit_photo_removals(
-            conn,
-            previous_img.as_deref(),
-            stored_img.as_deref(),
-            rstar_storage::photo_sync::DeleteSource::Unbind,
-            id,
-            now_ms,
-        )?;
-    }
-    Ok(id)
+#[allow(dead_code)]
+pub(crate) fn save_detail_full_on(
+    conn: &Connection,
+    input: DetailSaveInput,
+) -> Result<i64, StorageError> {
+    crate::api_impl::detail::save_detail_full_on(conn, input)
 }
 
-fn member_err(code: &str, detail: impl Into<String>) -> StorageError {
-    StorageError::Invalid(format!("MEMBER_ERR:{code}: {}", detail.into()))
+#[allow(dead_code)]
+pub(crate) fn member_err(code: &str, detail: impl Into<String>) -> StorageError {
+    crate::api_impl::detail::member_err(code, detail)
 }
 
 /// 校验并写入/保留明细的借贷对方引用（事务内）。
-fn apply_counterparty_on(
+#[allow(dead_code)]
+pub(crate) fn apply_counterparty_on(
     conn: &Connection,
     detail_id: i64,
     book_id: i64,
@@ -3578,127 +1737,20 @@ fn apply_counterparty_on(
     new_type: i32,
     requested: Option<i64>,
 ) -> Result<(), StorageError> {
-    let repo = MemberRepo::new(conn);
-    let old_cp = if old.is_some() {
-        repo.get_detail_counterparty(detail_id)?
-    } else {
-        None
-    };
-    let was_borrow = old
-        .map(|d| d.detail_type == detail_type::BORROW)
-        .unwrap_or(false);
-    let live = repo.live_members_exist(book_id)?;
-    let validate_live = |id: i64| -> Result<i64, StorageError> {
-        let Some(m) = repo.find(id)? else {
-            return Err(member_err(
-                "counterparty_invalid",
-                format!("成员不存在: {id}"),
-            ));
-        };
-        if m.book_id != book_id {
-            return Err(member_err("counterparty_invalid", "成员不属于当前账本"));
-        }
-        if m.deleted {
-            return Err(member_err("counterparty_deleted", "成员已删除"));
-        }
-        Ok(m.id)
-    };
-    if new_type == detail_type::BORROW {
-        let target = match requested {
-            Some(0) => {
-                if live {
-                    return Err(member_err("counterparty_required", "请选择借贷对方成员"));
-                }
-                None
-            }
-            Some(id) if id > 0 => {
-                if let Some(cp) = old_cp.as_ref() {
-                    if was_borrow && cp.member_id == id {
-                        Some(id)
-                    } else {
-                        Some(validate_live(id)?)
-                    }
-                } else if live {
-                    Some(validate_live(id)?)
-                } else {
-                    return Err(member_err("counterparty_invalid", "当前账本没有可用成员"));
-                }
-            }
-            _ => {
-                if let Some(cp) = old_cp.as_ref() {
-                    if was_borrow {
-                        Some(cp.member_id)
-                    } else {
-                        let id = validate_live(cp.member_id)?;
-                        Some(id)
-                    }
-                } else if live {
-                    return Err(member_err("counterparty_required", "请选择借贷对方成员"));
-                } else {
-                    None
-                }
-            }
-        };
-        let current = repo.detail_counterparty_id(detail_id)?;
-        if current != target {
-            repo.set_detail_counterparty(detail_id, target)?;
-        }
-        return Ok(());
-    }
-    // 非 BORROW：不允许选择对方；切换出 BORROW 需显式清除或拒绝。
-    if let Some(id) = requested {
-        if id > 0 {
-            return Err(member_err(
-                "counterparty_not_allowed",
-                "只有借贷账单可以设置对方成员",
-            ));
-        }
-        if id == 0 {
-            repo.set_detail_counterparty(detail_id, None)?;
-            return Ok(());
-        }
-    }
-    if let Some(cp) = old_cp.as_ref() {
-        if was_borrow {
-            return Err(member_err(
-                "counterparty_present",
-                "切换账单类型前请确认清除对方成员",
-            ));
-        }
-        return Err(member_err(
-            "counterparty_present",
-            format!("非借贷账单存在对方成员: {}", cp.member_id),
-        ));
-    }
-    Ok(())
+    crate::api_impl::detail::apply_counterparty_on(
+        conn, detail_id, book_id, old, new_type, requested,
+    )
 }
 
-fn normalize_address(address: &str) -> Result<Option<String>, StorageError> {
-    let a = address.trim();
-    if a.is_empty() {
-        return Ok(None);
-    }
-    if a.chars().count() > 200 {
-        return Err(StorageError::Invalid("地址不能超过 200 字".into()));
-    }
-    Ok(Some(a.to_string()))
+#[allow(dead_code)]
+pub(crate) fn normalize_address(address: &str) -> Result<Option<String>, StorageError> {
+    crate::api_impl::detail::normalize_address(address)
 }
 
 /// 严格版余额重算：任一账户失败即返回错误（供事务命令回滚）。
-fn recalc_accounts_checked(conn: &Connection, ids: &[i64]) -> Result<(), StorageError> {
-    let a_repo = AccountRepo::new(conn);
-    let mut seen = Vec::new();
-    for id in ids.iter().copied().filter(|id| *id > 0) {
-        if seen.contains(&id) {
-            continue;
-        }
-        seen.push(id);
-        if let Err(e) = a_repo.recalc_balance(id) {
-            log::error!("账户余额重算失败 id={id}: {e}");
-            return Err(e);
-        }
-    }
-    Ok(())
+#[allow(dead_code)]
+pub(crate) fn recalc_accounts_checked(conn: &Connection, ids: &[i64]) -> Result<(), StorageError> {
+    crate::api_impl::detail::recalc_accounts_checked(conn, ids)
 }
 
 // ---------- F1-03：组合支付/收款/转出/还款（ADR-0045 D3） ----------
@@ -3769,374 +1821,41 @@ pub struct ComboSaveInput {
 
 /// 组合保存：整组插入/替换与余额重算在同一事务内，任一失败整体回滚。
 pub fn save_detail_combo(input: ComboSaveInput) -> Result<Vec<i64>, BridgeError> {
-    with_conn(|conn| save_detail_combo_on(conn, input))
+    crate::api_impl::detail::save_detail_combo(input)
 }
 
 /// 连接级 [`save_detail_combo`]。
-fn save_detail_combo_on(
+#[allow(dead_code)]
+pub(crate) fn save_detail_combo_on(
     conn: &Connection,
     input: ComboSaveInput,
 ) -> Result<Vec<i64>, StorageError> {
-    let now_ms = input.now_ms;
-    // 组合图片只挂在组根首片；旧/新值用于提交后的显式删除日志。
-    let new_root_img =
-        (!input.img_json.trim().is_empty()).then(|| input.img_json.trim().to_string());
-    let mut previous_root_img: Option<String> = None;
-    let kind = u8::try_from(input.detail_type)
-        .ok()
-        .map(i32::from)
-        .filter(|k| (0..=3).contains(k))
-        .ok_or_else(|| StorageError::Invalid(format!("非法账单类型: {}", input.detail_type)))?;
-    if input.parts.len() < 2 {
-        return Err(StorageError::Invalid("组合账户至少需要两个账户".into()));
-    }
-    if kind == detail_type::BORROW {
-        return Err(member_err(
-            "combo_loan_not_allowed",
-            "组合支付不支持借贷账单",
-        ));
-    }
-    if input.total_cents <= 0 {
-        return Err(StorageError::Invalid("组合金额必须大于 0".into()));
-    }
-    let mut seen = std::collections::HashSet::new();
-    let mut sum: i64 = 0;
-    for p in &input.parts {
-        if p.account_id <= 0 {
-            return Err(StorageError::Invalid("组合账户不能为空".into()));
-        }
-        if p.amount_cents <= 0 {
-            return Err(StorageError::Invalid("每个账户的金额必须大于 0".into()));
-        }
-        if !seen.insert(p.account_id) {
-            return Err(StorageError::Invalid("组合账户不能重复".into()));
-        }
-        sum = sum
-            .checked_add(p.amount_cents)
-            .ok_or_else(|| StorageError::Invalid("组合金额溢出".into()))?;
-    }
-    if sum != input.total_cents {
-        return Err(StorageError::Invalid(format!(
-            "组合金额合计 {sum} 与总额 {} 不一致",
-            input.total_cents
-        )));
-    }
-
-    let tx = conn.unchecked_transaction()?;
-    let mut affected: Vec<i64> = Vec::new();
-    let mut book_id = input.book_id;
-    let mut has_refunds = false;
-    let mut preserved_budget_exclude: Option<bool> = None;
-    // 编辑：确认旧组存在；有退款时走「原位更新」，保留退款子单与原 id。
-    if input.edit_group_id > 0 {
-        let anchor = DetailRepo::new(&tx).get(input.edit_group_id)?;
-        // A09: 禁止普通单笔通过组合编辑转为组合
-        if anchor.combo_group_id.is_none() {
-            return Err(StorageError::Invalid("目标不是组合账单".into()));
-        }
-        book_id = anchor.book_id;
-        let group_id = anchor.combo_group_id.unwrap_or(anchor.id);
-        let members = DetailRepo::new(&tx).list_combo_group(group_id)?;
-        if members.len() < 2 {
-            return Err(StorageError::Invalid("目标不是组合账单".into()));
-        }
-        preserved_budget_exclude = members
-            .iter()
-            .find(|m| m.id == group_id)
-            .or_else(|| members.first())
-            .map(|m| m.budget_exclude);
-        previous_root_img = members
-            .iter()
-            .find(|m| m.id == group_id)
-            .and_then(|m| m.img_json.clone());
-        for m in &members {
-            fx::ensure_book_writable(&tx, m.book_id)?;
-            if m.refund_amount_cents.unwrap_or(0) > 0
-                || !DetailRepo::new(&tx).list_refunds(m.id)?.is_empty()
-            {
-                has_refunds = true;
-            }
-            affected.push(m.account_id.unwrap_or(0));
-            affected.push(m.target_account_id.unwrap_or(0));
-        }
-        if has_refunds {
-            // 账户结构必须保持不变：按账户 id 一一对应原位改写金额/分类/状态。
-            if members.len() != input.parts.len() {
-                return Err(StorageError::Invalid(
-                    "组合账单已有退款，不能增删分片账户".into(),
-                ));
-            }
-            let mut members_by_account = std::collections::HashMap::new();
-            for m in &members {
-                members_by_account.insert(m.account_id.unwrap_or(0), m.clone());
-            }
-            for p in &input.parts {
-                if !members_by_account.contains_key(&p.account_id) {
-                    return Err(StorageError::Invalid(
-                        "组合账单已有退款，不能更换分片账户".into(),
-                    ));
-                }
-            }
-            let mut ids = Vec::with_capacity(input.parts.len());
-            for p in &input.parts {
-                let Some(mut d) = members_by_account.remove(&p.account_id) else {
-                    return Err(StorageError::Invalid("组合分片账户重复".into()));
-                };
-                let target = if kind == detail_type::TRANSFER {
-                    input.target_account_id
-                } else {
-                    p.target_account_id
-                };
-                ensure_detail_refs_in_book_keeping(
-                    &tx,
-                    d.book_id,
-                    p.account_id,
-                    target,
-                    input.group_id,
-                    input.category_id,
-                    Some(&d),
-                )?;
-                if input.category_id > 0 {
-                    let c = CategoryRepo::new(&tx).get_category(input.category_id)?;
-                    d.group_id = Some(c.group_id);
-                    d.category_id = Some(input.category_id);
-                } else {
-                    d.group_id = (input.group_id > 0).then_some(input.group_id);
-                    d.category_id = None;
-                }
-                // 与新建分支共用统一 resolver：原币 → 账本主币，原币金额随片保存。
-                // 不能直接把分片金额写进 amount_cents，否则已退款的外币组合
-                // 原位编辑会把「10 美元」写成「10 元」，净额从 196 元掉到 16 元。
-                let resolved = fx::resolve_detail_amount_for_edit(
-                    &tx,
-                    d.book_id,
-                    input.currency_id,
-                    p.amount_cents,
-                    &input.local_date,
-                    d.currency_id,
-                )?;
-                if resolved.amount_cents < d.refund_amount_cents.unwrap_or(0) {
-                    return Err(StorageError::Invalid("分片金额不能小于已退款金额".into()));
-                }
-                d.amount_cents = resolved.amount_cents;
-                d.currency_amount_cents =
-                    (resolved.currency_id != 0).then_some(resolved.currency_amount_cents);
-                d.currency_id = resolved.currency_id;
-                d.currency_rate_x1000 = resolved.currency_rate_x1000;
-                d.time_ms = input.occurred_at_ms;
-                d.remark =
-                    (!input.remark.trim().is_empty()).then(|| input.remark.trim().to_string());
-                d.combo_name = (!input.combo_name.trim().is_empty())
-                    .then(|| input.combo_name.trim().to_string());
-                if d.id == group_id {
-                    d.address = normalize_address(&input.address)?;
-                    d.img_json = (!input.img_json.trim().is_empty())
-                        .then(|| input.img_json.trim().to_string());
-                }
-                d.target_account_id =
-                    (kind == detail_type::TRANSFER || target > 0).then_some(target);
-                d.last_update_ms = input.now_ms;
-                DetailRepo::new(&tx).update(&d)?;
-                write_detail_snapshot(&tx, d.id, &resolved)?;
-                apply_detail_options_on(
-                    &tx,
-                    d.id,
-                    kind,
-                    input.not_include,
-                    input.paid,
-                    input.due_date_ms,
-                )?;
-                if let Some(budget_exclude) = input.budget_exclude {
-                    tx.execute(
-                        "UPDATE details SET budget_exclude = ?1 WHERE id = ?2",
-                        rusqlite::params![budget_exclude, d.id],
-                    )?;
-                }
-                if let Some(state) = input.bx_state {
-                    set_bx_state_on(&tx, d.id, state)?;
-                }
-                ids.push(d.id);
-            }
-            // B09: 转账组合新保存/编辑恒置 preferential_cents = 0
-            let combo_pref = if kind == detail_type::TRANSFER {
-                0
-            } else {
-                input.preferential_cents.max(0)
-            };
-            apply_extra_amounts_on(
-                &tx,
-                group_id,
-                Some(combo_pref),
-                Some(input.fee_cents.max(0)),
-                Some(input.fee_included),
-            )?;
-            recalc_accounts_checked(&tx, &affected)?;
-            tx.commit()?;
-            record_explicit_photo_removals(
-                conn,
-                previous_root_img.as_deref(),
-                new_root_img.as_deref(),
-                rstar_storage::photo_sync::DeleteSource::Unbind,
-                group_id,
-                now_ms,
-            )?;
-            return Ok(ids);
-        }
-        let ids: Vec<i64> = members.iter().map(|m| m.id).collect();
-        DetailRepo::new(&tx).soft_delete_many(&ids)?;
-    }
-
-    fx::ensure_book_writable(&tx, book_id)?;
-    for p in &input.parts {
-        let target = if kind == detail_type::TRANSFER {
-            input.target_account_id
-        } else {
-            p.target_account_id
-        };
-        ensure_detail_refs_in_book(
-            &tx,
-            book_id,
-            p.account_id,
-            target,
-            input.group_id,
-            input.category_id,
-        )?;
-    }
-
-    let mut ids: Vec<i64> = Vec::with_capacity(input.parts.len());
-    for p in &input.parts {
-        let target = if kind == detail_type::TRANSFER {
-            input.target_account_id
-        } else {
-            p.target_account_id
-        };
-        let id = insert_manual_on(
-            &tx,
-            kind,
-            book_id,
-            p.amount_cents,
-            input.group_id,
-            input.category_id,
-            p.account_id,
-            target,
-            input.occurred_at_ms,
-            input.remark.clone(),
-            input.currency_id,
-            &input.local_date,
-            None,
-        )?;
-        affected.push(p.account_id);
-        affected.push(target);
-        ids.push(id);
-    }
-    let group_id = ids[0];
-    let combo_name =
-        (!input.combo_name.trim().is_empty()).then(|| input.combo_name.trim().to_string());
-    let address = normalize_address(&input.address)?;
-    for (index, id) in ids.iter().enumerate() {
-        let repo = DetailRepo::new(&tx);
-        let mut d = repo.get(*id)?;
-        d.combo_group_id = Some(group_id);
-        d.combo_name = combo_name.clone();
-        if index == 0 {
-            d.address = address.clone();
-            d.img_json =
-                (!input.img_json.trim().is_empty()).then(|| input.img_json.trim().to_string());
-        }
-        repo.update(&d)?;
-    }
-    for id in &ids {
-        apply_detail_options_on(
-            &tx,
-            *id,
-            kind,
-            input.not_include,
-            input.paid,
-            input.due_date_ms,
-        )?;
-        if let Some(budget_exclude) = input.budget_exclude.or(preserved_budget_exclude) {
-            tx.execute(
-                "UPDATE details SET budget_exclude = ?1 WHERE id = ?2",
-                rusqlite::params![budget_exclude, *id],
-            )?;
-        }
-        if let Some(state) = input.bx_state {
-            set_bx_state_on(&tx, *id, state)?;
-        }
-    }
-    // B09: 转账组合新保存/编辑恒置 preferential_cents = 0
-    let combo_pref = if kind == detail_type::TRANSFER {
-        0
-    } else {
-        input.preferential_cents.max(0)
-    };
-    // 优惠/手续费只记首片（ADR-0045 D3，对齐原版 clone 行为）。
-    apply_extra_amounts_on(
-        &tx,
-        group_id,
-        Some(combo_pref),
-        Some(input.fee_cents.max(0)),
-        Some(input.fee_included),
-    )?;
-    recalc_accounts_checked(&tx, &affected)?;
-    tx.commit()?;
-    record_explicit_photo_removals(
-        conn,
-        previous_root_img.as_deref(),
-        new_root_img.as_deref(),
-        rstar_storage::photo_sync::DeleteSource::Unbind,
-        ids.first().copied().unwrap_or(0),
-        now_ms,
-    )?;
-    Ok(ids)
+    crate::api_impl::detail::save_detail_combo_on(conn, input)
 }
 
 /// 组合组有效子单（组根或任一行 id 均可；非组合行返回其自身一条）。
 pub fn list_combo_parts(id: i64) -> Result<Vec<DetailDto>, BridgeError> {
-    with_conn(|conn| list_combo_parts_on(conn, id))
+    crate::api_impl::detail::list_combo_parts(id)
 }
 
 /// 连接级 [`list_combo_parts`]。
-fn list_combo_parts_on(conn: &Connection, id: i64) -> Result<Vec<DetailDto>, StorageError> {
-    let d = DetailRepo::new(conn).get(id)?;
-    let group_id = d.combo_group_id.unwrap_or(d.id);
-    let mut rows = DetailRepo::new(conn).list_combo_group(group_id)?;
-    if rows.is_empty() {
-        rows.push(d);
-    }
-    detail_dtos(conn, &rows)
+#[allow(dead_code)]
+pub(crate) fn list_combo_parts_on(
+    conn: &Connection,
+    id: i64,
+) -> Result<Vec<DetailDto>, StorageError> {
+    crate::api_impl::detail::list_combo_parts_on(conn, id)
 }
 
 /// 整组软删（组合支付/收款/转出/还款）；有退款子单时拒绝。
 pub fn soft_delete_combo(group_id: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| soft_delete_combo_on(conn, group_id))
+    crate::api_impl::detail::soft_delete_combo(group_id)
 }
 
 /// 连接级 [`soft_delete_combo`]。
-fn soft_delete_combo_on(conn: &Connection, group_id: i64) -> Result<(), StorageError> {
-    let tx = conn.unchecked_transaction()?;
-    let members = DetailRepo::new(&tx).list_combo_group(group_id)?;
-    if members.len() < 2 {
-        return Err(StorageError::Invalid("目标不是组合账单".into()));
-    }
-    let mut accounts: Vec<i64> = Vec::new();
-    for m in &members {
-        fx::ensure_book_writable(&tx, m.book_id)?;
-        if m.refund_amount_cents.unwrap_or(0) > 0
-            || !DetailRepo::new(&tx).list_refunds(m.id)?.is_empty()
-        {
-            return Err(StorageError::Invalid(
-                "组合账单已有退款，不能整组删除".into(),
-            ));
-        }
-        accounts.push(m.account_id.unwrap_or(0));
-        accounts.push(m.target_account_id.unwrap_or(0));
-    }
-    let ids: Vec<i64> = members.iter().map(|m| m.id).collect();
-    DetailRepo::new(&tx).soft_delete_many(&ids)?;
-    recalc_accounts_checked(&tx, &accounts)?;
-    tx.commit()?;
-    Ok(())
+#[allow(dead_code)]
+pub(crate) fn soft_delete_combo_on(conn: &Connection, group_id: i64) -> Result<(), StorageError> {
+    crate::api_impl::detail::soft_delete_combo_on(conn, group_id)
 }
 
 // ---------- F1-04：拆分 / 合并 / 复制 / 批量 ----------
@@ -4165,131 +1884,16 @@ pub struct SplitDetailInput {
 
 /// 拆分一条明细（原单软删；子单同账户/币种/类型，标签/图片/地址复刻）。
 pub fn split_detail(input: SplitDetailInput) -> Result<Vec<i64>, BridgeError> {
-    with_conn(|conn| split_detail_on(conn, &input))
+    crate::api_impl::detail::split_detail(input)
 }
 
 /// 连接级 [`split_detail`]。
-fn split_detail_on(conn: &Connection, input: &SplitDetailInput) -> Result<Vec<i64>, StorageError> {
-    use rstar_storage::repo::detail::DetailRepo;
-
-    if input.parts.len() < 2 {
-        return Err(StorageError::Invalid("拆分至少需要两片".into()));
-    }
-    let d_repo = DetailRepo::new(conn);
-    let orig = d_repo.get(input.detail_id)?;
-    if orig.deleted {
-        return Err(StorageError::Invalid("原账单已删除".into()));
-    }
-    if !matches!(orig.detail_type, detail_type::EXPENSE | detail_type::INCOME) {
-        return Err(StorageError::Invalid("转账/借贷/退款不能拆分".into()));
-    }
-    if orig.combo_group_id.is_some()
-        || orig.split_parent_id.is_some()
-        || orig.merged_into_id.is_some()
-    {
-        return Err(StorageError::Invalid("组合/拆分/合并账单不能再拆分".into()));
-    }
-    if orig.is_pre
-        || orig.refund_amount_cents.unwrap_or(0) > 0
-        || !d_repo.list_refunds(orig.id)?.is_empty()
-    {
-        return Err(StorageError::Invalid(
-            "有退款/预付/成员分摊的账单不能拆分".into(),
-        ));
-    }
-    if orig.amount_cents <= 0 {
-        return Err(StorageError::Invalid("原账单金额必须大于 0".into()));
-    }
-    // 外币拆分只有基准币分片输入，没有原币尾差分配规则；直接拒绝，
-    // 避免子单丢失原币快照导致金额口径错位。
-    if orig.currency_id != RMB_ID || orig.currency_amount_cents.is_some() {
-        return Err(StorageError::Invalid("外币账单暂不支持拆分".into()));
-    }
-    // 优惠/手续费只记在首行，拆分不复制会静默丢失；先在写入前拒绝。
-    if orig.preferential_cents != 0 || orig.fee_cents != 0 {
-        return Err(StorageError::Invalid(
-            "含优惠/手续费的账单暂不支持拆分".into(),
-        ));
-    }
-    let mut sum = 0i64;
-    for p in &input.parts {
-        if p.amount_cents <= 0 {
-            return Err(StorageError::Invalid("拆分金额必须大于 0".into()));
-        }
-        sum = sum
-            .checked_add(p.amount_cents)
-            .ok_or_else(|| StorageError::Invalid("拆分金额溢出".into()))?;
-    }
-    if sum != orig.amount_cents {
-        return Err(StorageError::Invalid(format!(
-            "拆分金额合计 {sum} 与原单 {} 不一致",
-            orig.amount_cents
-        )));
-    }
-    let tx = conn.unchecked_transaction()?;
-    fx::ensure_book_writable(&tx, orig.book_id)?;
-    let d_repo = DetailRepo::new(&tx);
-    let mut ids = Vec::with_capacity(input.parts.len());
-    for p in &input.parts {
-        let (group_id, category_id) = if p.category_id > 0 {
-            let c = CategoryRepo::new(&tx).get_category(p.category_id)?;
-            if c.deleted || c.book_id != orig.book_id || c.detail_type != orig.detail_type {
-                return Err(StorageError::Invalid(
-                    "拆分分类无效或不属于当前账本/类型".into(),
-                ));
-            }
-            (Some(c.group_id), Some(p.category_id))
-        } else if p.group_id > 0 {
-            let g = CategoryRepo::new(&tx).get_group(p.group_id)?;
-            if g.deleted || g.book_id != orig.book_id || g.detail_type != orig.detail_type {
-                return Err(StorageError::Invalid(
-                    "拆分分类组无效或不属于当前账本/类型".into(),
-                ));
-            }
-            (Some(p.group_id), None)
-        } else {
-            (orig.group_id, orig.category_id)
-        };
-        let id = d_repo.insert(&Detail {
-            book_id: orig.book_id,
-            detail_type: orig.detail_type,
-            from_src: orig.from_src,
-            time_ms: orig.time_ms,
-            amount_cents: p.amount_cents,
-            currency_id: RMB_ID,
-            currency_amount_cents: None,
-            currency_rate_x1000: 1000,
-            import_batch_id: orig.import_batch_id,
-            group_id,
-            category_id,
-            account_id: orig.account_id,
-            target_account_id: None,
-            remark: if p.remark.trim().is_empty() {
-                orig.remark.clone()
-            } else {
-                Some(p.remark.trim().to_string())
-            },
-            img_json: orig.img_json.clone(),
-            address: orig.address.clone(),
-            split_parent_id: Some(orig.id),
-            bx_state: orig.bx_state,
-            is_reimburse: orig.is_reimburse,
-            not_include: orig.not_include,
-            budget_exclude: orig.budget_exclude,
-            paid: orig.paid,
-            due_date_ms: orig.due_date_ms,
-            last_update_ms: orig.last_update_ms,
-            ..Default::default()
-        })?;
-        d_repo.set_currency_snapshot(id, 100_000_000, "", "identity", false)?;
-        ids.push(id);
-    }
-    DetailRepo::new(&tx).soft_delete(orig.id)?;
-    if let Some(account_id) = orig.account_id {
-        recalc_accounts_checked(&tx, &[account_id])?;
-    }
-    tx.commit()?;
-    Ok(ids)
+#[allow(dead_code)]
+pub(crate) fn split_detail_on(
+    conn: &Connection,
+    input: &SplitDetailInput,
+) -> Result<Vec<i64>, StorageError> {
+    crate::api_impl::detail::split_detail_on(conn, input)
 }
 
 /// 合并输入：2..N 条原单软删，生成一条新单（金额求和）。
@@ -4303,299 +1907,49 @@ pub struct MergeDetailsInput {
 
 /// 合并 2..N 条同账户/同币种/同类型明细。
 pub fn merge_details(input: MergeDetailsInput) -> Result<i64, BridgeError> {
-    with_conn(|conn| merge_details_on(conn, &input))
+    crate::api_impl::detail::merge_details(input)
 }
 
 /// 连接级 [`merge_details`]。
-fn merge_details_on(conn: &Connection, input: &MergeDetailsInput) -> Result<i64, StorageError> {
-    use rstar_storage::repo::detail::DetailRepo;
-
-    if input.ids.len() < 2 {
-        return Err(StorageError::Invalid("合并至少需要两条账单".into()));
-    }
-    let mut ids = input.ids.clone();
-    ids.sort_unstable();
-    ids.dedup();
-    if ids.len() < 2 {
-        return Err(StorageError::Invalid("合并账单不能重复".into()));
-    }
-    let d_repo = DetailRepo::new(conn);
-    let mut rows = Vec::with_capacity(ids.len());
-    for id in &ids {
-        let d = d_repo.get(*id)?;
-        if d.deleted {
-            return Err(StorageError::Invalid("不能合并已删除账单".into()));
-        }
-        if !matches!(d.detail_type, detail_type::EXPENSE | detail_type::INCOME) {
-            return Err(StorageError::Invalid("只能合并支出/收入".into()));
-        }
-        if d.combo_group_id.is_some()
-            || d.split_parent_id.is_some()
-            || d.merged_into_id.is_some()
-            || !d_repo.list_merge_sources(d.id)?.is_empty()
-        {
-            return Err(StorageError::Invalid(
-                "组合/拆分/已合并账单不能再合并".into(),
-            ));
-        }
-        if d.is_pre
-            || d.refund_amount_cents.unwrap_or(0) > 0
-            || !d_repo.list_refunds(d.id)?.is_empty()
-        {
-            return Err(StorageError::Invalid(
-                "有退款/预付/成员分摊的账单不能合并".into(),
-            ));
-        }
-        rows.push(d);
-    }
-    let first = &rows[0];
-    let first_snapshot = DetailRepo::new(conn).currency_snapshot(first.id)?;
-    for d in &rows[1..] {
-        // 结果单只保留一份分类/商家/计入/结算/币种与汇率快照字段，混合语义会让统计
-        // 口径随「首行是谁」整体翻转，因此在写入前拒绝，而不是静默取首行。
-        if d.book_id != first.book_id
-            || d.detail_type != first.detail_type
-            || d.account_id != first.account_id
-            || d.currency_id != first.currency_id
-            || d.target_account_id != first.target_account_id
-            || d.currency_rate_x1000 != first.currency_rate_x1000
-            || DetailRepo::new(conn).currency_snapshot(d.id)? != first_snapshot
-            || d.group_id != first.group_id
-            || d.category_id != first.category_id
-            || d.not_include != first.not_include
-            || d.budget_exclude != first.budget_exclude
-            || d.bx_state != first.bx_state
-            || d.is_reimburse != first.is_reimburse
-            || d.paid != first.paid
-            || d.due_date_ms != first.due_date_ms
-            || d.installment != first.installment
-        {
-            return Err(StorageError::Invalid(
-                "只能合并同账本/同账户/同类型且分类、币种、汇率快照、计入与结算状态一致的账单"
-                    .into(),
-            ));
-        }
-    }
-    // 来源只在完全一致且非空时继承到结果；混合来源由撤销时沿
-    // `merged_into_id` 反查来源处理，不靠结果单的批次号猜测。
-    let mut shared_batch = first.import_batch_id;
-    for d in &rows[1..] {
-        if d.import_batch_id != shared_batch {
-            shared_batch = None;
-            break;
-        }
-    }
-    // 优惠/手续费只记在首行，合并成一行会静默丢掉其余行；先行拒绝。
-    if rows
-        .iter()
-        .any(|d| d.preferential_cents != 0 || d.fee_cents != 0)
-    {
-        return Err(StorageError::Invalid(
-            "含优惠/手续费的账单暂不支持合并".into(),
-        ));
-    }
-    let total = rows.iter().try_fold(0i64, |acc, d| {
-        acc.checked_add(d.amount_cents)
-            .ok_or_else(|| StorageError::Invalid("合并金额溢出".into()))
-    })?;
-    // 外币保留原币合计；缺原币金额则拒绝，避免结果单只剩基准币。
-    let currency_amount_cents = if first.currency_id == RMB_ID {
-        None
-    } else {
-        let mut sum = 0i64;
-        for d in &rows {
-            let Some(v) = d.currency_amount_cents else {
-                return Err(StorageError::Invalid(
-                    "外币账单元币金额缺失，无法合并".into(),
-                ));
-            };
-            sum = sum
-                .checked_add(v)
-                .ok_or_else(|| StorageError::Invalid("原币金额溢出".into()))?;
-        }
-        Some(sum)
-    };
-    if total <= 0 {
-        return Err(StorageError::Invalid("合并金额必须大于 0".into()));
-    }
-    let remark = if input.remark.trim().is_empty() {
-        let mut parts: Vec<String> = Vec::new();
-        for d in &rows {
-            if let Some(r) = d.remark.as_deref().map(str::trim) {
-                if !r.is_empty() && !parts.iter().any(|p| p == r) {
-                    parts.push(r.to_string());
-                }
-            }
-        }
-        (!parts.is_empty()).then(|| parts.join(" / "))
-    } else {
-        Some(input.remark.trim().to_string())
-    };
-    let latest = rows
-        .iter()
-        .map(|d| d.time_ms)
-        .max()
-        .unwrap_or(first.time_ms);
-    let tx = conn.unchecked_transaction()?;
-    fx::ensure_book_writable(&tx, first.book_id)?;
-    let new_id = DetailRepo::new(&tx).insert(&Detail {
-        book_id: first.book_id,
-        detail_type: first.detail_type,
-        from_src: first.from_src,
-        time_ms: latest,
-        amount_cents: total,
-        currency_id: first.currency_id,
-        currency_amount_cents,
-        currency_rate_x1000: first.currency_rate_x1000,
-        group_id: first.group_id,
-        category_id: first.category_id,
-        account_id: first.account_id,
-        remark,
-        img_json: first.img_json.clone(),
-        address: first.address.clone(),
-        bx_state: first.bx_state,
-        is_reimburse: first.is_reimburse,
-        not_include: first.not_include,
-        budget_exclude: first.budget_exclude,
-        paid: first.paid,
-        due_date_ms: first.due_date_ms,
-        installment: first.installment,
-        import_batch_id: shared_batch,
-        last_update_ms: first.last_update_ms,
-        ..Default::default()
-    })?;
-    DetailRepo::new(&tx).set_currency_snapshot(
-        new_id,
-        first_snapshot.0,
-        &first_snapshot.1,
-        &first_snapshot.2,
-        first_snapshot.3,
-    )?;
-    let d_repo = DetailRepo::new(&tx);
-    for d in &rows {
-        if !d_repo.mark_merged_into(d.id, new_id)? {
-            return Err(StorageError::Invalid(
-                "合并原单状态已变化，请刷新后重试".into(),
-            ));
-        }
-    }
-    if let Some(account_id) = first.account_id {
-        recalc_accounts_checked(&tx, &[account_id])?;
-    }
-    tx.commit()?;
-    Ok(new_id)
+#[allow(dead_code)]
+pub(crate) fn merge_details_on(
+    conn: &Connection,
+    input: &MergeDetailsInput,
+) -> Result<i64, StorageError> {
+    crate::api_impl::detail::merge_details_on(conn, input)
 }
 
 /// 同账本复制明细（新 id、可选新发生时间；标签一并复制）。
 pub fn copy_details(ids: Vec<i64>, now_ms: i64) -> Result<Vec<i64>, BridgeError> {
-    with_conn(|conn| copy_details_on(conn, &ids, now_ms))
+    crate::api_impl::detail::copy_details(ids, now_ms)
 }
 
 /// 连接级 [`copy_details`]。
-fn copy_details_on(conn: &Connection, ids: &[i64], now_ms: i64) -> Result<Vec<i64>, StorageError> {
-    use rstar_storage::repo::detail::DetailRepo;
-
-    if ids.is_empty() {
-        return Err(StorageError::Invalid("未选择明细".into()));
-    }
-    let tx = conn.unchecked_transaction()?;
-    let mut out = Vec::with_capacity(ids.len());
-    let mut accounts = Vec::new();
-    for id in ids {
-        let d = DetailRepo::new(&tx).get(*id)?;
-        if d.deleted {
-            return Err(StorageError::Invalid("不能复制已删除账单".into()));
-        }
-        if d.from_src == source::REFUND || d.detail_type == detail_type::SYSTEM {
-            return Err(StorageError::Invalid("退款或系统账单不能复制".into()));
-        }
-        if d.combo_group_id.is_some()
-            || d.merged_into_id.is_some()
-            || d.refund_amount_cents.unwrap_or(0) > 0
-            || !DetailRepo::new(&tx).list_refunds(d.id)?.is_empty()
-        {
-            return Err(StorageError::Invalid(
-                "组合/合并/有退款的账单请用组合或拆分工具处理".into(),
-            ));
-        }
-        fx::ensure_book_writable(&tx, d.book_id)?;
-        let snapshot = DetailRepo::new(&tx).currency_snapshot(d.id)?;
-        let source_cp = if d.detail_type == detail_type::BORROW {
-            let mrepo = MemberRepo::new(&tx);
-            let cp = mrepo.get_detail_counterparty(d.id)?;
-            if let Some(c) = cp.as_ref() {
-                if c.deleted {
-                    return Err(member_err("counterparty_deleted", "借贷对方成员已删除"));
-                }
-            } else if mrepo.live_members_exist(d.book_id)? {
-                return Err(member_err("counterparty_required", "借贷账单缺少对方成员"));
-            }
-            cp.map(|c| c.member_id)
-        } else {
-            None
-        };
-        let mut copy = d.clone();
-        copy.id = 0;
-        copy.time_ms = if now_ms > 0 { now_ms } else { d.time_ms };
-        copy.last_update_ms = if now_ms > 0 { now_ms } else { d.last_update_ms };
-        copy.combo_group_id = None;
-        copy.combo_name = None;
-        copy.split_parent_id = None;
-        copy.merged_into_id = None;
-        copy.import_batch_id = None;
-        copy.import_row_key = None;
-        copy.link_id = None;
-        copy.checked = false;
-        copy.refund_account_id = None;
-        copy.refund_amount_cents = None;
-        copy.cycle_id = None;
-        copy.refund_parent_id = None;
-        let new_id = DetailRepo::new(&tx).insert(&copy)?;
-        DetailRepo::new(&tx).set_currency_snapshot(
-            new_id,
-            snapshot.0,
-            &snapshot.1,
-            &snapshot.2,
-            snapshot.3,
-        )?;
-        if let Some(member_id) = source_cp {
-            MemberRepo::new(&tx).set_detail_counterparty(new_id, Some(member_id))?;
-        }
-        for acc in [d.account_id, d.target_account_id].into_iter().flatten() {
-            if !accounts.contains(&acc) {
-                accounts.push(acc);
-            }
-        }
-        out.push(new_id);
-    }
-    recalc_accounts_checked(&tx, &accounts)?;
-    tx.commit()?;
-    Ok(out)
+#[allow(dead_code)]
+pub(crate) fn copy_details_on(
+    conn: &Connection,
+    ids: &[i64],
+    now_ms: i64,
+) -> Result<Vec<i64>, StorageError> {
+    crate::api_impl::detail::copy_details_on(conn, ids, now_ms)
 }
 
 /// 跨账本转移错误的稳定机器前缀；Dart 侧按 `TRANSFER_ERR:<code>:` 解析并映射本地化文案。
-const TRANSFER_ERR_PREFIX: &str = "TRANSFER_ERR:";
+pub(crate) const TRANSFER_ERR_PREFIX: &str = "TRANSFER_ERR:";
 
 /// 构造带稳定 `TRANSFER_ERR:<code>:` 前缀的存储层错误。
-fn transfer_err(code: &str, detail: impl Into<String>) -> StorageError {
-    StorageError::Invalid(format!("{TRANSFER_ERR_PREFIX}{code}: {}", detail.into()))
+#[allow(dead_code)]
+pub(crate) fn transfer_err(code: &str, detail: impl Into<String>) -> StorageError {
+    crate::api_impl::detail::transfer_err(code, detail)
 }
 
 /// 保证公开转移接口返回的 `BridgeError.message` 以 `TRANSFER_ERR:` 开头。
 ///
 /// `StorageError::Invalid` 的 Display 会带「非法数据: 」前缀；这里截取到机器前缀处，
 /// 非转移来源的错误统一归为 `internal`，Dart 侧回退通用本地化文案、不直接展示原文。
-fn ensure_transfer_error_prefix(mut e: BridgeError) -> BridgeError {
-    match e.message.find(TRANSFER_ERR_PREFIX) {
-        Some(0) => e,
-        Some(idx) => {
-            e.message = e.message[idx..].to_string();
-            e
-        }
-        None => BridgeError {
-            message: format!("{TRANSFER_ERR_PREFIX}internal: {}", e.message),
-        },
-    }
+#[allow(dead_code)]
+pub(crate) fn ensure_transfer_error_prefix(e: BridgeError) -> BridgeError {
+    crate::api_impl::detail::ensure_transfer_error_prefix(e)
 }
 
 /// 一组被展开的组合成员（只读预览用）。
@@ -4622,135 +1976,35 @@ pub struct TransferComboExpansionDto {
     pub groups: Vec<TransferComboGroupDto>,
 }
 
-struct ExpandedTransferRow {
-    detail: Detail,
+pub(crate) struct ExpandedTransferRow {
+    pub(crate) detail: Detail,
     /// 有效组合组的源组 id；悬空/单成员组与普通行为 `None`
-    combo_group_id: Option<i64>,
+    pub(crate) combo_group_id: Option<i64>,
     /// 有效组合组内序号（0 = 组根/首片）
-    combo_ordinal: usize,
+    pub(crate) combo_ordinal: usize,
     /// 在 `ExpandedTransfer.groups` 中的下标
-    combo_group_index: Option<usize>,
+    pub(crate) combo_group_index: Option<usize>,
 }
 
-struct ExpandedTransferGroup {
-    group_id: i64,
-    combo_name: String,
-    row_indexes: Vec<usize>,
+pub(crate) struct ExpandedTransferGroup {
+    pub(crate) group_id: i64,
+    pub(crate) combo_name: String,
+    pub(crate) row_indexes: Vec<usize>,
 }
 
-struct ExpandedTransfer {
-    rows: Vec<ExpandedTransferRow>,
-    groups: Vec<ExpandedTransferGroup>,
+pub(crate) struct ExpandedTransfer {
+    pub(crate) rows: Vec<ExpandedTransferRow>,
+    pub(crate) groups: Vec<ExpandedTransferGroup>,
 }
 
 /// 把输入 id 去重后按组合组展开：有效组合（≥2 条有效成员）整组加入，组根优先；
 /// 悬空/单成员组按普通行处理。成员跨账本/已删会被拒绝。
-fn expand_transfer_rows(conn: &Connection, ids: &[i64]) -> Result<ExpandedTransfer, StorageError> {
-    use rstar_storage::repo::detail::DetailRepo;
-
-    let mut unique_ids: Vec<i64> = Vec::with_capacity(ids.len());
-    let mut seen_input = HashSet::new();
-    for id in ids {
-        if seen_input.insert(*id) {
-            unique_ids.push(*id);
-        }
-    }
-    let repo = DetailRepo::new(conn);
-    let mut source_rows: Vec<Detail> = Vec::with_capacity(unique_ids.len());
-    for id in &unique_ids {
-        let d = repo
-            .get(*id)
-            .map_err(|_| transfer_err("source_missing", format!("明细不存在: {id}")))?;
-        if d.deleted {
-            return Err(transfer_err("deleted", format!("明细已删除: {id}")));
-        }
-        source_rows.push(d);
-    }
-    if source_rows.is_empty() {
-        return Ok(ExpandedTransfer {
-            rows: Vec::new(),
-            groups: Vec::new(),
-        });
-    }
-    let source_book = source_rows[0].book_id;
-    if let Some(other) = source_rows.iter().find(|d| d.book_id != source_book) {
-        return Err(transfer_err(
-            "mixed_books",
-            format!("请只选择同一账本的明细（混合账本: {}）", other.id),
-        ));
-    }
-    let mut rows: Vec<ExpandedTransferRow> = Vec::new();
-    let mut groups: Vec<ExpandedTransferGroup> = Vec::new();
-    let mut group_index_by_source: HashMap<i64, usize> = HashMap::new();
-    let mut seen_row_ids: HashSet<i64> = HashSet::new();
-    for d in source_rows {
-        if let Some(gid) = d.combo_group_id {
-            let raw_members = repo.list_combo_group(gid)?;
-            // 组根（id == combo_group_id）优先；组根缺失时其余成员按 id 升序。
-            let mut ordered: Vec<Detail> = Vec::with_capacity(raw_members.len());
-            if let Some(root) = raw_members.iter().find(|m| m.id == gid) {
-                ordered.push(root.clone());
-            }
-            for m in &raw_members {
-                if m.id != gid {
-                    ordered.push(m.clone());
-                }
-            }
-            if ordered.len() >= 2 && ordered.iter().any(|m| m.id == d.id) {
-                for m in &ordered {
-                    if m.deleted {
-                        return Err(transfer_err("deleted", format!("明细已删除: {}", m.id)));
-                    }
-                    if m.book_id != source_book {
-                        return Err(transfer_err(
-                            "mixed_books",
-                            format!("组合成员不属于同一账本: {}", m.id),
-                        ));
-                    }
-                }
-                let group_index = match group_index_by_source.get(&gid).copied() {
-                    Some(idx) => idx,
-                    None => {
-                        let idx = groups.len();
-                        let combo_name = ordered
-                            .iter()
-                            .find_map(|m| m.combo_name.clone())
-                            .unwrap_or_default();
-                        groups.push(ExpandedTransferGroup {
-                            group_id: gid,
-                            combo_name,
-                            row_indexes: Vec::new(),
-                        });
-                        group_index_by_source.insert(gid, idx);
-                        idx
-                    }
-                };
-                for (ordinal, m) in ordered.into_iter().enumerate() {
-                    if !seen_row_ids.insert(m.id) {
-                        continue;
-                    }
-                    let row_idx = rows.len();
-                    rows.push(ExpandedTransferRow {
-                        detail: m,
-                        combo_group_id: Some(gid),
-                        combo_ordinal: ordinal,
-                        combo_group_index: Some(group_index),
-                    });
-                    groups[group_index].row_indexes.push(row_idx);
-                }
-                continue;
-            }
-        }
-        if seen_row_ids.insert(d.id) {
-            rows.push(ExpandedTransferRow {
-                detail: d,
-                combo_group_id: None,
-                combo_ordinal: 0,
-                combo_group_index: None,
-            });
-        }
-    }
-    Ok(ExpandedTransfer { rows, groups })
+#[allow(dead_code)]
+pub(crate) fn expand_transfer_rows(
+    conn: &Connection,
+    ids: &[i64],
+) -> Result<ExpandedTransfer, StorageError> {
+    crate::api_impl::detail::expand_transfer_rows(conn, ids)
 }
 
 /// 只读预览：把选中的明细 id 按组合组展开为完整成员列表。
@@ -4759,77 +2013,35 @@ fn expand_transfer_rows(conn: &Connection, ids: &[i64]) -> Result<ExpandedTransf
 /// 有效组合（≥2 条有效成员）整组展开且组根在前；悬空/单成员组合按普通行处理。
 /// 只读、不改任何数据；组合组名与成员 id 供 Dart 在确认前展示整组范围。
 pub fn expand_transfer_combos(ids: Vec<i64>) -> Result<TransferComboExpansionDto, BridgeError> {
-    let result = with_conn(|conn| {
-        if ids.is_empty() {
-            return Ok(TransferComboExpansionDto {
-                detail_ids: Vec::new(),
-                total_count: 0,
-                groups: Vec::new(),
-            });
-        }
-        let expanded = expand_transfer_rows(conn, &ids)?;
-        let detail_ids: Vec<i64> = expanded.rows.iter().map(|r| r.detail.id).collect();
-        let groups = expanded
-            .groups
-            .iter()
-            .map(|g| {
-                let member_ids: Vec<i64> = g
-                    .row_indexes
-                    .iter()
-                    .map(|i| expanded.rows[*i].detail.id)
-                    .collect();
-                TransferComboGroupDto {
-                    group_id: g.group_id,
-                    combo_name: g.combo_name.clone(),
-                    member_count: i64::try_from(member_ids.len()).unwrap_or(i64::MAX),
-                    member_ids,
-                }
-            })
-            .collect();
-        Ok(TransferComboExpansionDto {
-            total_count: i64::try_from(detail_ids.len()).unwrap_or(i64::MAX),
-            detail_ids,
-            groups,
-        })
-    });
-    result.map_err(ensure_transfer_error_prefix)
+    crate::api_impl::detail::expand_transfer_combos(ids)
 }
 
 /// 目标账本名称映射与按需自动创建（全部在调用方事务内执行）。
-struct TransferTargetMaps<'a> {
-    conn: &'a Connection,
-    target_book_id: i64,
-    account_map: HashMap<String, i64>,
-    next_account_sort: i64,
+pub(crate) struct TransferTargetMaps<'a> {
+    pub(crate) conn: &'a Connection,
+    pub(crate) target_book_id: i64,
+    pub(crate) account_map: HashMap<String, i64>,
+    pub(crate) next_account_sort: i64,
     /// `(detail_type, 一级组名, 二级分类名)` → `(目标组 id, 目标分类 id)`
-    category_map: HashMap<(i32, String, String), (i64, i64)>,
+    pub(crate) category_map: HashMap<(i32, String, String), (i64, i64)>,
     /// 目标 live 一级组 `(detail_type, 名称)` → id 列表（>1 时仅在需要复用/新建时拒绝）
-    category_groups: HashMap<(i32, String), Vec<i64>>,
+    pub(crate) category_groups: HashMap<(i32, String), Vec<i64>>,
     /// 目标 live 关联名 → id 列表
-    link_map: HashMap<String, Vec<i64>>,
+    pub(crate) link_map: HashMap<String, Vec<i64>>,
     /// 目标 live 成员名 → (id, deleted)
-    member_map: HashMap<String, (i64, bool)>,
+    pub(crate) member_map: HashMap<String, (i64, bool)>,
 }
-
-fn unique_target_name_map(
+#[allow(dead_code)]
+pub(crate) fn unique_target_name_map(
     rows: Vec<(String, i64)>,
     code: &str,
     label: &str,
 ) -> Result<HashMap<String, i64>, StorageError> {
-    let mut map = HashMap::new();
-    for (name, id) in rows {
-        if map.insert(name.clone(), id).is_some() {
-            return Err(transfer_err(
-                code,
-                format!("目标账本存在重名{label}：{name}"),
-            ));
-        }
-    }
-    Ok(map)
+    crate::api_impl::detail::unique_target_name_map(rows, code, label)
 }
 
 impl<'a> TransferTargetMaps<'a> {
-    fn new(conn: &'a Connection, target_book_id: i64) -> Result<Self, StorageError> {
+    pub(crate) fn new(conn: &'a Connection, target_book_id: i64) -> Result<Self, StorageError> {
         let account_map = unique_target_name_map(
             AccountRepo::new(conn)
                 .list_by_book(target_book_id)?
@@ -4939,7 +2151,7 @@ impl<'a> TransferTargetMaps<'a> {
     }
 
     /// 解析源账户名到目标账户；目标缺同名 live 账户时按源元数据自动创建并复制年费规则。
-    fn ensure_account(&mut self, src_id: i64) -> Result<i64, StorageError> {
+    pub(crate) fn ensure_account(&mut self, src_id: i64) -> Result<i64, StorageError> {
         let source = AccountRepo::new(self.conn)
             .get(src_id)
             .map_err(|e| match e {
@@ -5010,7 +2222,10 @@ impl<'a> TransferTargetMaps<'a> {
         Ok(new_id)
     }
 
-    fn ensure_category_group(&mut self, source_group: &CategoryGroup) -> Result<i64, StorageError> {
+    pub(crate) fn ensure_category_group(
+        &mut self,
+        source_group: &CategoryGroup,
+    ) -> Result<i64, StorageError> {
         let key = (source_group.detail_type, source_group.name.clone());
         if let Some(ids) = self.category_groups.get(&key) {
             if ids.len() == 1 {
@@ -5041,7 +2256,7 @@ impl<'a> TransferTargetMaps<'a> {
     }
 
     /// 解析源一级/二级分类；目标缺 live 组/分类时按源元数据自动创建（排序恒落目标队尾）。
-    fn ensure_category(
+    pub(crate) fn ensure_category(
         &mut self,
         source_group_id: Option<i64>,
         source_category_id: Option<i64>,
@@ -5098,7 +2313,10 @@ impl<'a> TransferTargetMaps<'a> {
         Ok((Some(target_group_id), None))
     }
 
-    fn ensure_link(&mut self, source_link_id: Option<i64>) -> Result<Option<i64>, StorageError> {
+    pub(crate) fn ensure_link(
+        &mut self,
+        source_link_id: Option<i64>,
+    ) -> Result<Option<i64>, StorageError> {
         let Some(link_id) = source_link_id else {
             return Ok(None);
         };
@@ -5138,18 +2356,9 @@ impl<'a> TransferTargetMaps<'a> {
 }
 
 /// 存储层照片复制错误 → 带稳定 `photo_*` 码的存储层错误。
-fn map_photo_copy_error(e: rstar_storage::photo_sync::PhotoCopyError) -> StorageError {
-    use rstar_storage::photo_sync::PhotoCopyError;
-    match e {
-        PhotoCopyError::NoCurrentGeneration => transfer_err(
-            "photo_generation_missing",
-            "当前照片代不存在或非法，无法复制图片",
-        ),
-        PhotoCopyError::InvalidPath(path) => {
-            transfer_err("photo_invalid_path", format!("图片路径非法: {path}"))
-        }
-        PhotoCopyError::Io(msg) => transfer_err("photo_io", msg),
-    }
+#[allow(dead_code)]
+pub(crate) fn map_photo_copy_error(e: rstar_storage::photo_sync::PhotoCopyError) -> StorageError {
+    crate::api_impl::detail::map_photo_copy_error(e)
 }
 
 /// 跨账本复制/迁移输入。
@@ -5172,287 +2381,25 @@ pub struct BookTransferInput {
 /// 源明细保持不动；返回新插入的明细 id（按展开后的成员顺序）。失败整体回滚并清理
 /// 本次新建的照片文件。错误消息以 `TRANSFER_ERR:<code>:` 开头。
 pub fn copy_details_to_book(input: BookTransferInput) -> Result<Vec<i64>, BridgeError> {
-    let result = (|| {
-        let photo_root = rstar_paths()?.2;
-        with_conn(|conn| transfer_details_to_book_on(conn, &input, false, &photo_root))
-    })();
-    result.map_err(ensure_transfer_error_prefix)
+    crate::api_impl::detail::copy_details_to_book(input)
 }
 
 /// 迁移明细到其他账本（复制成功后软删展开后的全部源成员，单事务）。
 ///
 /// 语义同 [`copy_details_to_book`]；组合只选部分成员时仍整组迁移。
 pub fn move_details_to_book(input: BookTransferInput) -> Result<Vec<i64>, BridgeError> {
-    let result = (|| {
-        let photo_root = rstar_paths()?.2;
-        with_conn(|conn| transfer_details_to_book_on(conn, &input, true, &photo_root))
-    })();
-    result.map_err(ensure_transfer_error_prefix)
+    crate::api_impl::detail::move_details_to_book(input)
 }
 
 /// 连接级复制/迁移实现（`photo_root` 为 `<db parent>/rstar-photos`）。
-fn transfer_details_to_book_on(
+#[allow(dead_code)]
+pub(crate) fn transfer_details_to_book_on(
     conn: &Connection,
     input: &BookTransferInput,
     move_source: bool,
     photo_root: &std::path::Path,
 ) -> Result<Vec<i64>, StorageError> {
-    use rstar_storage::repo::detail::DetailRepo;
-
-    if input.ids.is_empty() {
-        return Err(transfer_err("no_selection", "未选择明细"));
-    }
-    if input.target_book_id <= 0 {
-        return Err(transfer_err("target_required", "请选择目标账本"));
-    }
-    let tx = conn.unchecked_transaction()?;
-
-    let expanded = expand_transfer_rows(&tx, &input.ids)?;
-    let source_book_id = expanded
-        .rows
-        .first()
-        .map(|r| r.detail.book_id)
-        .ok_or_else(|| transfer_err("no_selection", "未选择明细"))?;
-    if source_book_id == input.target_book_id {
-        return Err(transfer_err("same_book", "目标账本不能是当前账本"));
-    }
-    let target_book = fx::ensure_book_writable(&tx, input.target_book_id)
-        .map_err(|e| transfer_err("target_read_only", e.to_string()))?;
-    let target_currency = target_book.currency_id;
-    let source_currency: i64 = if move_source {
-        fx::ensure_book_writable(&tx, source_book_id)
-            .map_err(|e| transfer_err("source_read_only", e.to_string()))?
-            .currency_id
-    } else {
-        tx.query_row(
-            "SELECT currency_id FROM books WHERE id = ?1 AND deleted = 0",
-            [source_book_id],
-            |row| row.get(0),
-        )
-        .map_err(|_| transfer_err("source_missing", "源账本不存在"))?
-    };
-    if source_currency != target_currency {
-        return Err(transfer_err(
-            "currency_mismatch",
-            format!("两个账本位币不同: source={source_currency} target={target_currency}"),
-        ));
-    }
-    if source_currency != RMB_ID || target_currency != RMB_ID {
-        return Err(transfer_err("non_rmb", "仅支持人民币账本之间复制/迁移"));
-    }
-
-    // 结构校验：任一成员命中即整单拒绝（写入前全部完成）。
-    let d_repo = DetailRepo::new(&tx);
-    for row in &expanded.rows {
-        let d = &row.detail;
-        let in_combo = row.combo_group_id.is_some();
-        if d.from_src == source::REFUND {
-            return Err(transfer_err(
-                "unsupported_refund",
-                format!("退款记录不能跨账本搬移: {}", d.id),
-            ));
-        }
-        if d.detail_type == detail_type::SYSTEM {
-            return Err(transfer_err(
-                "unsupported_system",
-                format!("系统记录不能跨账本搬移: {}", d.id),
-            ));
-        }
-        if d.is_pre {
-            return Err(transfer_err(
-                "unsupported_pre",
-                format!("预记记录不能跨账本搬移: {}", d.id),
-            ));
-        }
-        if d.refund_amount_cents.unwrap_or(0) > 0 || !d_repo.list_refunds(d.id)?.is_empty() {
-            let code = if in_combo {
-                "unsupported_combo_refund"
-            } else {
-                "unsupported_refund"
-            };
-            return Err(transfer_err(
-                code,
-                format!("含退款记录不能跨账本搬移: {}", d.id),
-            ));
-        }
-        if d.detail_type == detail_type::BORROW {
-            let mrepo = MemberRepo::new(&tx);
-            let cp = mrepo.get_detail_counterparty(d.id)?;
-            match cp {
-                // 跨账本转移拒绝含对方成员借贷（含 live 与已删），防止丢失成员绑定。
-                Some(_) => {
-                    return Err(transfer_err(
-                        "unsupported_member",
-                        format!("带对方成员的借贷记录不能跨账本搬移: {}", d.id),
-                    ));
-                }
-                None if mrepo.live_members_exist(input.target_book_id)? => {
-                    return Err(transfer_err(
-                        "counterparty_required",
-                        format!("借贷账单缺少对方成员: {}", d.id),
-                    ));
-                }
-                None => {}
-            }
-        }
-        if d.split_parent_id.is_some()
-            || d.merged_into_id.is_some()
-            || !d_repo.list_merge_sources(d.id)?.is_empty()
-        {
-            return Err(transfer_err(
-                "unsupported_split_merge",
-                format!("拆分/合并记录不能跨账本搬移: {}", d.id),
-            ));
-        }
-    }
-
-    let mut maps = TransferTargetMaps::new(&tx, input.target_book_id)?;
-    let mut copier = rstar_storage::photo_sync::PhotoCopier::new(photo_root, input.target_book_id)
-        .map_err(map_photo_copy_error)?;
-
-    let result = (|| -> Result<Vec<i64>, StorageError> {
-        let d_repo = DetailRepo::new(&tx);
-        let mut out: Vec<i64> = Vec::with_capacity(expanded.rows.len());
-        let mut target_accounts: Vec<i64> = Vec::new();
-        let mut source_accounts: Vec<i64> = Vec::new();
-        let mut new_combo_ids: Vec<Vec<i64>> = vec![Vec::new(); expanded.groups.len()];
-        for row in &expanded.rows {
-            let d = &row.detail;
-            let is_combo = row.combo_group_id.is_some();
-            let is_combo_first = is_combo && row.combo_ordinal == 0;
-            let account_id = match d.account_id {
-                Some(id) => Some(maps.ensure_account(id)?),
-                None => None,
-            };
-            let target_account_id = match d.target_account_id {
-                Some(id) => Some(maps.ensure_account(id)?),
-                None => None,
-            };
-            let (group_id, category_id) = maps.ensure_category(d.group_id, d.category_id)?;
-            let link_id = maps.ensure_link(d.link_id)?;
-            let mapped_counterparty = if d.detail_type == detail_type::BORROW {
-                match MemberRepo::new(&tx).get_detail_counterparty(d.id)? {
-                    Some(cp) => {
-                        let target_member = maps
-                            .member_map
-                            .get(&cp.member_name)
-                            .copied()
-                            .and_then(|(id, deleted)| (!deleted).then_some(id));
-                        Some(target_member.ok_or_else(|| {
-                            transfer_err(
-                                "unsupported_member",
-                                format!("目标账本缺少同名成员: {}", cp.member_name),
-                            )
-                        })?)
-                    }
-                    None => None,
-                }
-            } else {
-                None
-            };
-
-            let mut copy = d.clone();
-            copy.id = 0;
-            copy.book_id = input.target_book_id;
-            copy.time_ms = if input.now_ms > 0 {
-                input.now_ms
-            } else {
-                d.time_ms
-            };
-            copy.last_update_ms = if input.now_ms > 0 {
-                input.now_ms
-            } else {
-                d.last_update_ms
-            };
-            copy.account_id = account_id;
-            copy.target_account_id = target_account_id;
-            copy.group_id = group_id;
-            copy.category_id = category_id;
-            copy.link_id = link_id;
-            copy.split_parent_id = None;
-            copy.merged_into_id = None;
-            copy.import_batch_id = None;
-            copy.import_row_key = None;
-            copy.checked = false;
-            copy.refund_account_id = None;
-            copy.refund_amount_cents = None;
-            copy.cycle_id = None;
-            copy.refund_parent_id = None;
-            if is_combo {
-                // combo_group_id 在整组插入后统一回填为新组首行 id。
-                copy.combo_group_id = None;
-                if !is_combo_first {
-                    copy.address = None;
-                    copy.img_json = None;
-                    copy.preferential_cents = 0;
-                    copy.fee_cents = 0;
-                    copy.fee_included = false;
-                }
-            } else {
-                copy.combo_group_id = None;
-                copy.combo_name = None;
-            }
-            if !is_combo || is_combo_first {
-                let rewritten = copier
-                    .rewrite_img_json(copy.img_json.as_deref())
-                    .map_err(map_photo_copy_error)?;
-                copy.img_json = rewritten;
-            }
-            // 两个账本主币一致（上方已校验同币种）；外币明细的原币→主币快照随行保留。
-            let snapshot = d_repo.currency_snapshot(d.id)?;
-            let new_id = d_repo.insert(&copy)?;
-            d_repo.set_currency_snapshot(
-                new_id,
-                snapshot.0,
-                &snapshot.1,
-                &snapshot.2,
-                snapshot.3,
-            )?;
-            if let Some(member_id) = mapped_counterparty {
-                MemberRepo::new(&tx).set_detail_counterparty(new_id, Some(member_id))?;
-            }
-            if let Some(gi) = row.combo_group_index {
-                new_combo_ids[gi].push(new_id);
-            }
-            target_accounts.push(account_id.unwrap_or(0));
-            target_accounts.push(target_account_id.unwrap_or(0));
-            if move_source {
-                d_repo.soft_delete(d.id)?;
-                source_accounts.push(d.account_id.unwrap_or(0));
-                source_accounts.push(d.target_account_id.unwrap_or(0));
-            }
-            out.push(new_id);
-        }
-        for group_new_ids in &new_combo_ids {
-            if let Some(root_id) = group_new_ids.first().copied() {
-                for new_id in group_new_ids {
-                    tx.execute(
-                        "UPDATE details SET combo_group_id = ?1 WHERE id = ?2",
-                        rusqlite::params![root_id, new_id],
-                    )?;
-                }
-            }
-        }
-        recalc_accounts_checked(&tx, &target_accounts)?;
-        if move_source {
-            recalc_accounts_checked(&tx, &source_accounts)?;
-        }
-        Ok(out)
-    })();
-
-    match result {
-        Ok(out) => {
-            if let Err(e) = tx.commit() {
-                copier.cleanup_created();
-                return Err(e.into());
-            }
-            Ok(out)
-        }
-        Err(e) => {
-            copier.cleanup_created();
-            Err(e)
-        }
-    }
+    crate::api_impl::detail::transfer_details_to_book_on(conn, input, move_source, photo_root)
 }
 
 /// 批量修改明细（0/空 = 不修改；分类会同步其一级组）。
@@ -5474,111 +2421,16 @@ pub struct BatchUpdateInput {
 
 /// 批量改分类/账户/日期（单事务，余额冒泡）。
 pub fn update_details_batch(input: BatchUpdateInput) -> Result<(), BridgeError> {
-    with_conn(|conn| update_details_batch_on(conn, &input))
+    crate::api_impl::detail::update_details_batch(input)
 }
 
 /// 连接级 [`update_details_batch`]。
-fn update_details_batch_on(
+#[allow(dead_code)]
+pub(crate) fn update_details_batch_on(
     conn: &Connection,
     input: &BatchUpdateInput,
 ) -> Result<(), StorageError> {
-    use rstar_storage::repo::detail::DetailRepo;
-
-    if input.ids.is_empty() {
-        return Err(StorageError::Invalid("未选择明细".into()));
-    }
-    if let Some(ref times) = input.times_ms {
-        if times.len() != input.ids.len() {
-            return Err(StorageError::Invalid(
-                "批量日期数组长度与选中明细数量不一致".into(),
-            ));
-        }
-        if times.iter().any(|&t| t <= 0) {
-            return Err(StorageError::Invalid("批量日期数组含非法时间值".into()));
-        }
-    }
-    let tx = conn.unchecked_transaction()?;
-    let d_repo = DetailRepo::new(&tx);
-    // 目标分类/组只取一次；类型必须与每条明细一致，否则会静默把支出记到收入分类。
-    let target_category = if input.category_id > 0 {
-        let c = CategoryRepo::new(&tx).get_category(input.category_id)?;
-        Some((c.group_id, c.detail_type))
-    } else {
-        None
-    };
-    let target_group = if input.category_id == 0 && input.group_id > 0 {
-        Some(
-            CategoryRepo::new(&tx)
-                .get_group(input.group_id)?
-                .detail_type,
-        )
-    } else {
-        None
-    };
-    let mut accounts = Vec::<i64>::new();
-    for (idx, id) in input.ids.iter().enumerate() {
-        let mut d = d_repo.get(*id)?;
-        if d.deleted {
-            return Err(StorageError::Invalid("不能修改已删除账单".into()));
-        }
-        fx::ensure_book_writable(&tx, d.book_id)?;
-        ensure_detail_refs_in_book(
-            &tx,
-            d.book_id,
-            input.account_id,
-            0,
-            input.group_id,
-            input.category_id,
-        )?;
-        if input.account_id > 0 {
-            if matches!(d.detail_type, detail_type::TRANSFER | detail_type::BORROW) {
-                return Err(StorageError::Invalid("转账/借贷请逐笔修改账户".into()));
-            }
-            if let Some(old) = d.account_id {
-                if !accounts.contains(&old) {
-                    accounts.push(old);
-                }
-            }
-            if !accounts.contains(&input.account_id) {
-                accounts.push(input.account_id);
-            }
-            d.account_id = Some(input.account_id);
-        }
-        if (input.category_id > 0 || input.group_id > 0)
-            && !matches!(d.detail_type, detail_type::EXPENSE | detail_type::INCOME)
-        {
-            return Err(StorageError::Invalid("转账/借贷请逐笔修改分类".into()));
-        }
-        if let Some((group_id, kind)) = target_category {
-            if kind != d.detail_type {
-                return Err(StorageError::Invalid(
-                    "分类类型与选中明细不一致，请分开批量修改".into(),
-                ));
-            }
-            d.group_id = Some(group_id);
-            d.category_id = Some(input.category_id);
-        } else if let Some(kind) = target_group {
-            if kind != d.detail_type {
-                return Err(StorageError::Invalid(
-                    "分类组类型与选中明细不一致，请分开批量修改".into(),
-                ));
-            }
-            d.group_id = Some(input.group_id);
-            d.category_id = None;
-        }
-        if let Some(ref times) = input.times_ms {
-            let t = times[idx];
-            d.time_ms = t;
-            d.last_update_ms = d.last_update_ms.max(t);
-        } else if input.time_ms > 0 {
-            d.time_ms = input.time_ms;
-            d.last_update_ms = d.last_update_ms.max(input.time_ms);
-        }
-        d_repo.update(&d)?;
-    }
-    recalc_accounts_checked(&tx, &accounts)?;
-    tx.commit()?;
-    Ok(())
+    crate::api_impl::detail::update_details_batch_on(conn, input)
 }
 
 // ---------- F2-02：应收应付（预记） ----------
@@ -5587,22 +2439,17 @@ fn update_details_batch_on(
 ///
 /// `detail_type` 0 = 应付（支出）、1 = 应收（收入）；按发生时间倒序。
 pub fn list_pre_details(book_id: i64, detail_type: i64) -> Result<Vec<DetailDto>, BridgeError> {
-    with_conn(|conn| list_pre_details_on(conn, book_id, detail_type))
+    crate::api_impl::detail::list_pre_details(book_id, detail_type)
 }
 
 /// 连接级 [`list_pre_details`]。
-fn list_pre_details_on(
+#[allow(dead_code)]
+pub(crate) fn list_pre_details_on(
     conn: &Connection,
     book_id: i64,
     detail_type: i64,
 ) -> Result<Vec<DetailDto>, StorageError> {
-    let kind = u8::try_from(detail_type)
-        .ok()
-        .map(i32::from)
-        .filter(|k| matches!(*k, detail_type::EXPENSE | detail_type::INCOME))
-        .ok_or_else(|| StorageError::Invalid(format!("非法应收应付类型: {detail_type}")))?;
-    let rows = DetailRepo::new(conn).list_pending_pre(book_id, kind)?;
-    detail_dtos(conn, &rows)
+    crate::api_impl::detail::list_pre_details_on(conn, book_id, detail_type)
 }
 
 /// 确认一笔应收/应付（F2-02）：全额或部分确认，返回实际入账明细 id。
@@ -5611,150 +2458,53 @@ fn list_pre_details_on(
 /// - 部分：原行金额减去确认额继续待确认，另插一条已确认明细（同字段、同时间）；
 /// - 已确认、超原额、带退款子单的行拒绝。
 pub fn confirm_pre_detail(id: i64, amount_cents: i64, now_ms: i64) -> Result<i64, BridgeError> {
-    with_conn(|conn| confirm_pre_detail_on(conn, id, amount_cents, now_ms))
+    crate::api_impl::detail::confirm_pre_detail(id, amount_cents, now_ms)
 }
 
 /// 连接级 [`confirm_pre_detail`]。
-fn confirm_pre_detail_on(
+#[allow(dead_code)]
+pub(crate) fn confirm_pre_detail_on(
     conn: &Connection,
     id: i64,
     amount_cents: i64,
     now_ms: i64,
 ) -> Result<i64, StorageError> {
-    let tx = conn.unchecked_transaction()?;
-    let confirmed_id = confirm_pre_detail_inner(&tx, id, amount_cents, now_ms)?;
-    tx.commit()?;
-    Ok(confirmed_id)
+    crate::api_impl::detail::confirm_pre_detail_on(conn, id, amount_cents, now_ms)
 }
 
 /// 批量确认多笔应收/应付（每笔全额），单事务；任一笔失败全部回滚。
 ///
 /// 只允许同一账本、同一方向（应收或应付）的待确认行；跨账本/混合方向拒绝。
 pub fn confirm_pre_details(ids: Vec<i64>, now_ms: i64) -> Result<Vec<i64>, BridgeError> {
-    with_conn(|conn| confirm_pre_details_on(conn, ids, now_ms))
+    crate::api_impl::detail::confirm_pre_details(ids, now_ms)
 }
 
 /// 连接级 [`confirm_pre_details`]。
-fn confirm_pre_details_on(
+#[allow(dead_code)]
+pub(crate) fn confirm_pre_details_on(
     conn: &Connection,
     ids: Vec<i64>,
     now_ms: i64,
 ) -> Result<Vec<i64>, StorageError> {
-    if ids.is_empty() {
-        return Err(StorageError::Invalid("请选择要确认的应收应付".into()));
-    }
-    let mut unique = Vec::with_capacity(ids.len());
-    for id in ids {
-        if !unique.contains(&id) {
-            unique.push(id);
-        }
-    }
-    let repo = DetailRepo::new(conn);
-    let mut book_id = None;
-    let mut kind = None;
-    for id in &unique {
-        let d = repo.get(*id)?;
-        if !d.is_pre || d.paid != Some(false) {
-            return Err(StorageError::Invalid("存在非待确认的应收应付".into()));
-        }
-        if let Some(b) = book_id {
-            if b != d.book_id {
-                return Err(StorageError::Invalid("不能跨账本合并确认".into()));
-            }
-        } else {
-            book_id = Some(d.book_id);
-        }
-        if let Some(k) = kind {
-            if k != d.detail_type {
-                return Err(StorageError::Invalid("应收与应付不能混合确认".into()));
-            }
-        } else {
-            kind = Some(d.detail_type);
-        }
-    }
-    let tx = conn.unchecked_transaction()?;
-    let mut confirmed = Vec::with_capacity(unique.len());
-    for id in unique {
-        let amount = DetailRepo::new(&tx).get(id)?.amount_cents;
-        confirmed.push(confirm_pre_detail_inner(&tx, id, amount, now_ms)?);
-    }
-    tx.commit()?;
-    Ok(confirmed)
+    crate::api_impl::detail::confirm_pre_details_on(conn, ids, now_ms)
 }
 
 /// 确认实现（不自建事务；调用方负责提交）。
-fn confirm_pre_detail_inner(
+#[allow(dead_code)]
+pub(crate) fn confirm_pre_detail_inner(
     conn: &Connection,
     id: i64,
     amount_cents: i64,
     now_ms: i64,
 ) -> Result<i64, StorageError> {
-    if amount_cents <= 0 {
-        return Err(StorageError::Invalid("确认金额必须大于 0".into()));
-    }
-    let repo = DetailRepo::new(conn);
-    let d = repo.get(id)?;
-    if d.deleted {
-        return Err(StorageError::Invalid("不能确认已删除的账单".into()));
-    }
-    if !d.is_pre || d.paid != Some(false) {
-        return Err(StorageError::Invalid("该账单不是待确认的应收应付".into()));
-    }
-    if d.refund_amount_cents.unwrap_or(0) > 0 || !repo.list_refunds(id)?.is_empty() {
-        return Err(StorageError::Invalid("该应收应付已有退款，不能确认".into()));
-    }
-    if amount_cents > d.amount_cents {
-        return Err(StorageError::Invalid("确认金额不能大于待确认金额".into()));
-    }
-    fx::ensure_book_writable(conn, d.book_id)?;
-    let snapshot = repo.currency_snapshot(id)?;
-    let affected = [d.account_id.unwrap_or(0), d.target_account_id.unwrap_or(0)];
-    let confirmed_id = if amount_cents == d.amount_cents {
-        let mut full = d.clone();
-        full.is_pre = false;
-        full.paid = Some(true);
-        full.last_update_ms = now_ms;
-        repo.update(&full)?;
-        id
-    } else {
-        // 原行保留剩余待确认金额；确认部分另插入一条普通明细。
-        let mut rest = d.clone();
-        rest.amount_cents = d.amount_cents - amount_cents;
-        if let Some(orig) = d.currency_amount_cents {
-            let part =
-                (i128::from(orig) * i128::from(amount_cents) / i128::from(d.amount_cents)) as i64;
-            rest.currency_amount_cents = Some(orig - part);
-        }
-        rest.is_pre = true;
-        rest.paid = Some(false);
-        rest.last_update_ms = now_ms;
-        repo.update(&rest)?;
-        let mut confirmed = d.clone();
-        confirmed.amount_cents = amount_cents;
-        if let Some(orig) = d.currency_amount_cents {
-            let part =
-                (i128::from(orig) * i128::from(amount_cents) / i128::from(d.amount_cents)) as i64;
-            confirmed.currency_amount_cents = Some(part);
-        }
-        confirmed.is_pre = false;
-        confirmed.paid = Some(true);
-        confirmed.import_row_key = None;
-        confirmed.refund_amount_cents = None;
-        confirmed.refund_account_id = None;
-        confirmed.last_update_ms = now_ms;
-        let new_id = repo.insert(&confirmed)?;
-        repo.set_currency_snapshot(new_id, snapshot.0, &snapshot.1, &snapshot.2, snapshot.3)?;
-        new_id
-    };
-    recalc_accounts_checked(conn, &affected)?;
-    Ok(confirmed_id)
+    crate::api_impl::detail::confirm_pre_detail_inner(conn, id, amount_cents, now_ms)
 }
 
 /// 记一笔收入（WP-12）：语义同 [`create_expense`]，`detail_type=INCOME`。
 /// 连接级 `create_income`（已移除零调用 FRB 导出，保留内部实现）。
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(test), allow(dead_code))]
-fn create_income_on(
+#[allow(dead_code)]
+pub(crate) fn create_income_on(
     conn: &Connection,
     book_id: i64,
     amount_cents: i64,
@@ -5766,20 +2516,17 @@ fn create_income_on(
     currency_id: i64,
     local_date: &str,
 ) -> Result<i64, StorageError> {
-    insert_manual_on(
+    crate::api_impl::detail::create_income_on(
         conn,
-        detail_type::INCOME,
         book_id,
         amount_cents,
         group_id,
         category_id,
         account_id,
-        0,
         occurred_at_ms,
         remark,
         currency_id,
         local_date,
-        None,
     )
 }
 
@@ -5787,8 +2534,8 @@ fn create_income_on(
 /// 不挂分类（口径同旧 UI `build_draft`：转账 group/category 置空）。
 /// 连接级 `create_transfer`（已移除零调用 FRB 导出，保留内部实现）。
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(test), allow(dead_code))]
-fn create_transfer_on(
+#[allow(dead_code)]
+pub(crate) fn create_transfer_on(
     conn: &Connection,
     book_id: i64,
     amount_cents: i64,
@@ -5799,20 +2546,16 @@ fn create_transfer_on(
     currency_id: i64,
     local_date: &str,
 ) -> Result<i64, StorageError> {
-    insert_manual_on(
+    crate::api_impl::detail::create_transfer_on(
         conn,
-        detail_type::TRANSFER,
         book_id,
         amount_cents,
-        0,
-        0,
         account_id,
         target_account_id,
         occurred_at_ms,
         remark,
         currency_id,
         local_date,
-        None,
     )
 }
 
@@ -5820,8 +2563,8 @@ fn create_transfer_on(
 /// （借入/收款 +、借出/还款 −），必须携带二级分类。
 /// 连接级 `create_loan`（已移除零调用 FRB 导出，保留内部实现）。
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(test), allow(dead_code))]
-fn create_loan_on(
+#[allow(dead_code)]
+pub(crate) fn create_loan_on(
     conn: &Connection,
     book_id: i64,
     amount_cents: i64,
@@ -5833,20 +2576,17 @@ fn create_loan_on(
     currency_id: i64,
     local_date: &str,
 ) -> Result<i64, StorageError> {
-    insert_manual_on(
+    crate::api_impl::detail::create_loan_on(
         conn,
-        detail_type::BORROW,
         book_id,
         amount_cents,
         group_id,
         category_id,
         account_id,
-        0,
         occurred_at_ms,
         remark,
         currency_id,
         local_date,
-        None,
     )
 }
 
@@ -6073,96 +2813,44 @@ pub struct ChartDto {
 
 /// 账户页数据（列表 + 净资产合计；复用 `AccountRepo::list_by_book`）。
 pub fn list_accounts_full(book_id: i64) -> Result<AccountsPageDto, BridgeError> {
-    with_conn(|conn| list_accounts_full_on(conn, book_id))
+    crate::api_impl::account::list_accounts_full(book_id)
 }
 
 /// 连接级 [`list_accounts_full`]。
-fn list_accounts_full_on(conn: &Connection, book_id: i64) -> Result<AccountsPageDto, StorageError> {
-    let accounts: Vec<Account> = AccountRepo::new(conn).list_by_book(book_id)?;
-    // 净值合计：仅计入净资产的账户（口径同旧 UI net_total_cents）
-    let net_total_cents = accounts
-        .iter()
-        .filter(|a| a.include_in_net)
-        .map(|a| a.balance_cents)
-        .sum();
-    Ok(AccountsPageDto {
-        accounts: accounts.into_iter().map(account_row_of).collect(),
-        net_total_cents,
-    })
+#[allow(dead_code)]
+pub(crate) fn list_accounts_full_on(
+    conn: &Connection,
+    book_id: i64,
+) -> Result<AccountsPageDto, StorageError> {
+    crate::api_impl::account::list_accounts_full_on(conn, book_id)
 }
 
 /// 共享额度组汇总（按组名聚合；空白组名忽略）。
 pub fn list_shared_limits(book_id: i64) -> Result<Vec<SharedLimitDto>, BridgeError> {
-    with_conn(|conn| list_shared_limits_on(conn, book_id))
+    crate::api_impl::account::list_shared_limits(book_id)
 }
 
 /// 连接级 [`list_shared_limits`]。
-fn list_shared_limits_on(
+#[allow(dead_code)]
+pub(crate) fn list_shared_limits_on(
     conn: &Connection,
     book_id: i64,
 ) -> Result<Vec<SharedLimitDto>, StorageError> {
-    let accounts = AccountRepo::new(conn).list_by_book(book_id)?;
-    let mut groups: std::collections::BTreeMap<String, SharedLimitDto> =
-        std::collections::BTreeMap::new();
-    for a in accounts {
-        let Some(group) = a
-            .shared_limit_group
-            .as_deref()
-            .map(str::trim)
-            .filter(|g| !g.is_empty())
-        else {
-            continue;
-        };
-        let item = groups.entry(group.to_string()).or_insert(SharedLimitDto {
-            group_name: group.to_string(),
-            limit_cents: 0,
-            used_cents: 0,
-            account_count: 0,
-        });
-        item.limit_cents = item.limit_cents.max(
-            a.max_limit_cents
-                .unwrap_or(0)
-                .max(a.limit_cents.unwrap_or(0)),
-        );
-        if a.balance_cents < 0 {
-            item.used_cents += -a.balance_cents;
-        }
-        item.account_count += 1;
-    }
-    Ok(groups.into_values().collect())
+    crate::api_impl::account::list_shared_limits_on(conn, book_id)
 }
 
 /// `Account` → 账户行 DTO（额度 NULL → 0）。
-fn account_row_of(a: Account) -> AccountRowDto {
-    AccountRowDto {
-        id: a.id,
-        name: a.name,
-        kind: i64::from(a.kind),
-        balance_cents: a.balance_cents,
-        limit_cents: a.limit_cents.unwrap_or(0),
-        max_limit_cents: a.max_limit_cents.unwrap_or(0),
-        card_num: a.card_num.clone().unwrap_or_default(),
-        icon: a.icon.clone().unwrap_or_default(),
-        expire_date_ms: a.expire_date.unwrap_or(0),
-        shared_limit_group: a.shared_limit_group.clone().unwrap_or_default(),
-        billing_day_mode: i64::from(a.billing_day_mode),
-        include_in_net: a.include_in_net,
-        billing_date: a.billing_date.map(i64::from).unwrap_or(0),
-        repay_date: a.repay_date.map(i64::from).unwrap_or(0),
-        repay_day_type: a.repay_day_type.map(i64::from).unwrap_or(0),
-        hide_type: i64::from(a.hide_type),
-        sort: a.sort,
-        currency_id: a.currency_id,
-        checked: a.checked,
-    }
+#[allow(dead_code)]
+pub(crate) fn account_row_of(a: Account) -> AccountRowDto {
+    crate::api_impl::account::account_row_of(a)
 }
 
 /// 新建账户（口径同旧 UI `save_account_form` 新建分支）：
 /// 余额取初始余额、排序接到队尾、币种随当前账本；额度仅信用卡且 > 0 才写入。
 /// 连接级 `insert_account`（已移除零调用 FRB 导出，保留内部实现）。
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(test), allow(dead_code))]
-fn insert_account_on(
+#[allow(dead_code)]
+pub(crate) fn insert_account_on(
     conn: &Connection,
     book_id: i64,
     name: String,
@@ -6171,46 +2859,28 @@ fn insert_account_on(
     limit_cents: i64,
     include_in_net: bool,
 ) -> Result<i64, StorageError> {
-    let name = name.trim().to_string();
-    if name.is_empty() {
-        return Err(StorageError::Invalid("账户名不能为空".into()));
-    }
-    let kind = u8::try_from(kind)
-        .map(i32::from)
-        .map_err(|_| StorageError::Invalid(format!("非法账户类型: {kind}")))?;
-    fx::ensure_book_writable(conn, book_id)?;
-    let repo = AccountRepo::new(conn);
-    let rows = repo.list_by_book(book_id)?;
-    let sort = rows.last().map_or(0, |a| a.sort + 1);
-    // 币种随当前账本（旧 UI 同法：账户余额一律以账本主币种计）
-    let currency_id = BookRepo::new(conn).get(book_id)?.currency_id;
-    repo.insert(&Account {
+    crate::api_impl::account::insert_account_on(
+        conn,
         book_id,
-        kind,
         name,
-        currency_id,
-        balance_cents: initial_balance_cents,
-        // RP-01：初始余额同时成为期初基线，后续明细重算不会被吞掉。
-        opening_balance_cents: initial_balance_cents,
-        limit_cents: limit_for_kind(kind, limit_cents),
+        kind,
+        initial_balance_cents,
+        limit_cents,
         include_in_net,
-        sort,
-        ..Default::default()
-    })
+    )
 }
 
 /// 信用卡额度取值：仅信用卡且 > 0 时写入，其余存 NULL（列语义同旧 UI `limit_cents_of`）。
-fn limit_for_kind(kind: i32, limit_cents: i64) -> Option<i64> {
-    /// 信用卡账户类型常量（schema accounts.type）
-    const KIND_CREDIT_CARD: i32 = 2;
-    (kind == KIND_CREDIT_CARD && limit_cents > 0).then_some(limit_cents)
+#[allow(dead_code)]
+pub(crate) fn limit_for_kind(kind: i32, limit_cents: i64) -> Option<i64> {
+    crate::api_impl::account::limit_for_kind(kind, limit_cents)
 }
 
 /// 编辑账户（只改名称/类型/额度/计入净资产；余额保持缓存值且不重算，
 /// 余额由明细驱动——口径同旧 UI `save_account_form` 编辑分支）。
 /// 连接级 `update_account`（已移除零调用 FRB 导出，保留内部实现）。
-#[cfg_attr(not(test), allow(dead_code))]
-fn update_account_on(
+#[allow(dead_code)]
+pub(crate) fn update_account_on(
     conn: &Connection,
     id: i64,
     name: String,
@@ -6218,22 +2888,7 @@ fn update_account_on(
     limit_cents: i64,
     include_in_net: bool,
 ) -> Result<(), StorageError> {
-    let name = name.trim().to_string();
-    if name.is_empty() {
-        return Err(StorageError::Invalid("账户名不能为空".into()));
-    }
-    let kind = u8::try_from(kind)
-        .map(i32::from)
-        .map_err(|_| StorageError::Invalid(format!("非法账户类型: {kind}")))?;
-    let repo = AccountRepo::new(conn);
-    // 先读旧值全量 update：未在表单面的列（卡号/账单日/最近使用等）原样保留
-    let mut a = repo.get(id)?;
-    fx::ensure_book_writable(conn, a.book_id)?;
-    a.name = name;
-    a.kind = kind;
-    a.limit_cents = limit_for_kind(kind, limit_cents);
-    a.include_in_net = include_in_net;
-    repo.update(&a)
+    crate::api_impl::account::update_account_on(conn, id, name, kind, limit_cents, include_in_net)
 }
 
 /// 账户完整保存输入（F2-01；`id = 0` 为新建）。
@@ -6289,193 +2944,16 @@ pub struct AccountSaveInput {
 
 /// 账户完整保存（F2-01）：新增/编辑共用；编辑不改余额（余额由明细驱动）。
 pub fn save_account_full(input: AccountSaveInput) -> Result<i64, BridgeError> {
-    with_conn(|conn| save_account_full_on(conn, input))
+    crate::api_impl::account::save_account_full(input)
 }
 
 /// 连接级 [`save_account_full`]。
-fn save_account_full_on(conn: &Connection, input: AccountSaveInput) -> Result<i64, StorageError> {
-    let name = input.name.trim().to_string();
-    if name.is_empty() {
-        return Err(StorageError::Invalid("账户名不能为空".into()));
-    }
-    let kind = u8::try_from(input.kind)
-        .ok()
-        .filter(|k| *k <= 7)
-        .map(i32::from)
-        .ok_or_else(|| StorageError::Invalid(format!("非法账户类型: {}", input.kind)))?;
-    let day = |v: i64, label: &str| -> Result<Option<i32>, StorageError> {
-        if v == 0 {
-            return Ok(None);
-        }
-        if !(1..=31).contains(&v) {
-            return Err(StorageError::Invalid(format!("{label}必须在 1..31")));
-        }
-        Ok(Some(v as i32))
-    };
-    if !matches!(input.repay_day_type, 0 | 1) {
-        return Err(StorageError::Invalid("非法还款日类型".into()));
-    }
-    if !matches!(input.hide_type, 0 | 1) {
-        return Err(StorageError::Invalid("非法隐藏方式".into()));
-    }
-    let billing = day(input.billing_date, "账单日")?;
-    let repay = day(input.repay_date, "还款日")?;
-    if input.max_limit_cents < 0 {
-        return Err(StorageError::Invalid("最大额度不能为负".into()));
-    }
-    if !matches!(input.billing_day_mode, 0 | 1) {
-        return Err(StorageError::Invalid("非法账单日归属".into()));
-    }
-    // A12: 显式三态互斥校验（编辑/新建一律拒绝 clear && Some）
-    let validate_opt_str = |field: &Option<String>,
-                            clear: bool,
-                            max_chars: usize,
-                            label: &str|
-     -> Result<Option<String>, StorageError> {
-        if clear && field.is_some() {
-            return Err(StorageError::Invalid(format!(
-                "{label}不能同时传更新值与清空标志"
-            )));
-        }
-        match field {
-            None => Ok(None),
-            Some(raw) => {
-                let s = raw.trim().to_string();
-                if s.is_empty() {
-                    return Err(StorageError::Invalid(format!(
-                        "{label}更新值不能为空，请使用清空标志"
-                    )));
-                }
-                if s.chars().count() > max_chars {
-                    return Err(StorageError::Invalid(format!("{label}过长")));
-                }
-                Ok(Some(s))
-            }
-        }
-    };
-    let card_num = validate_opt_str(&input.card_num, input.clear_card_num, 32, "卡号")?;
-    let icon = validate_opt_str(&input.icon, input.clear_icon, 64, "图标名")?;
-    let shared_limit_group = validate_opt_str(
-        &input.shared_limit_group,
-        input.clear_shared_limit_group,
-        64,
-        "共享额度组名",
-    )?;
-    if input.clear_expire_date_ms && input.expire_date_ms.is_some() {
-        return Err(StorageError::Invalid(
-            "到期时间不能同时传更新值与清空标志".into(),
-        ));
-    }
-    let expire_date_ms = match input.expire_date_ms {
-        None => None,
-        Some(v) if v > 0 => Some(v),
-        Some(_) => return Err(StorageError::Invalid("到期时间非法".into())),
-    };
-    let repo = AccountRepo::new(conn);
-    if input.id > 0 {
-        let mut a = repo.get(input.id)?;
-        let book = fx::ensure_book_writable(conn, a.book_id)?;
-        if input.currency_id > 0 {
-            if input.currency_id != book.currency_id {
-                return Err(fx::fx_err(
-                    "currency_invalid",
-                    format!(
-                        "account currency {} must equal book currency {}",
-                        input.currency_id, book.currency_id
-                    ),
-                ));
-            }
-            if input.currency_id != a.currency_id {
-                let used: i64 = conn.query_row(
-                    "SELECT COUNT(*) FROM details
-                     WHERE (account_id = ?1 OR target_account_id = ?1) AND deleted = 0",
-                    [input.id],
-                    |row| row.get(0),
-                )?;
-                if used > 0 {
-                    return Err(StorageError::Invalid(
-                        "账户已有历史明细，不能更换币种".into(),
-                    ));
-                }
-                a.currency_id = input.currency_id;
-            }
-        }
-        a.name = name;
-        a.kind = kind;
-        a.limit_cents = limit_for_kind(kind, input.limit_cents);
-        a.max_limit_cents = (input.max_limit_cents > 0).then_some(input.max_limit_cents);
-        if input.clear_card_num {
-            a.card_num = None;
-        } else if let Some(v) = card_num {
-            a.card_num = Some(v);
-        }
-        if input.clear_icon {
-            a.icon = None;
-        } else if let Some(v) = icon {
-            a.icon = Some(v);
-        }
-        if input.clear_expire_date_ms {
-            a.expire_date = None;
-        } else if let Some(v) = expire_date_ms {
-            a.expire_date = Some(v);
-        }
-        if input.clear_shared_limit_group {
-            a.shared_limit_group = None;
-        } else if let Some(v) = shared_limit_group {
-            a.shared_limit_group = Some(v);
-        }
-        a.billing_day_mode = input.billing_day_mode as i32;
-        if input.sort > 0 {
-            a.sort = input.sort;
-        }
-        a.include_in_net = input.include_in_net;
-        a.billing_date = billing;
-        a.repay_date = repay;
-        a.repay_day_type = Some(input.repay_day_type as i32);
-        a.hide_type = input.hide_type as i32;
-        repo.update(&a)?;
-        Ok(a.id)
-    } else {
-        let book = fx::ensure_book_writable(conn, input.book_id)?;
-        let rows = repo.list_by_book(input.book_id)?;
-        let sort = if input.sort > 0 {
-            input.sort
-        } else {
-            rows.iter().map(|a| a.sort).max().unwrap_or(0) + 1
-        };
-        if input.currency_id > 0 && input.currency_id != book.currency_id {
-            return Err(fx::fx_err(
-                "currency_invalid",
-                format!(
-                    "account currency {} must equal book currency {}",
-                    input.currency_id, book.currency_id
-                ),
-            ));
-        }
-        let currency_id = book.currency_id;
-        repo.insert(&Account {
-            book_id: input.book_id,
-            kind,
-            name,
-            currency_id,
-            balance_cents: input.initial_balance_cents,
-            opening_balance_cents: input.initial_balance_cents,
-            limit_cents: limit_for_kind(kind, input.limit_cents),
-            max_limit_cents: (input.max_limit_cents > 0).then_some(input.max_limit_cents),
-            card_num,
-            icon,
-            expire_date: expire_date_ms,
-            shared_limit_group,
-            billing_day_mode: input.billing_day_mode as i32,
-            billing_date: billing,
-            repay_date: repay,
-            repay_day_type: Some(input.repay_day_type as i32),
-            include_in_net: input.include_in_net,
-            hide_type: input.hide_type as i32,
-            sort,
-            ..Default::default()
-        })
-    }
+#[allow(dead_code)]
+pub(crate) fn save_account_full_on(
+    conn: &Connection,
+    input: AccountSaveInput,
+) -> Result<i64, StorageError> {
+    crate::api_impl::account::save_account_full_on(conn, input)
 }
 
 /// 账户拖动排序（ADR-0071）：按给定 id 顺序重写这一组账户的 `sort`。
@@ -6483,28 +2961,27 @@ fn save_account_full_on(conn: &Connection, input: AccountSaveInput) -> Result<i6
 /// 只动顺序字段，不读取/重算余额。id 必须存在、未删除、同属一个账本且不重复，
 /// 任一不满足即整批拒绝、不部分写入；组外账户的 `sort` 与相对顺序不变。
 pub fn reorder_accounts(account_ids: Vec<i64>) -> Result<(), BridgeError> {
-    with_conn(|conn| reorder_accounts_on(conn, account_ids))
+    crate::api_impl::account::reorder_accounts(account_ids)
 }
 
 /// 连接级 [`reorder_accounts`]。
-fn reorder_accounts_on(conn: &Connection, account_ids: Vec<i64>) -> Result<(), StorageError> {
-    if let Some(&first_id) = account_ids.first() {
-        let book_id = AccountRepo::new(conn).get(first_id)?.book_id;
-        fx::ensure_book_writable(conn, book_id)?;
-    }
-    AccountRepo::new(conn).reorder(&account_ids)
+#[allow(dead_code)]
+pub(crate) fn reorder_accounts_on(
+    conn: &Connection,
+    account_ids: Vec<i64>,
+) -> Result<(), StorageError> {
+    crate::api_impl::account::reorder_accounts_on(conn, account_ids)
 }
 
 /// 软删账户（调用方 UI 负责两击确认；不重算余额，历史明细保留——同旧 UI 语义）。
 pub fn soft_delete_account(id: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| soft_delete_account_on(conn, id))
+    crate::api_impl::account::soft_delete_account(id)
 }
 
 /// 连接级 [`soft_delete_account`]。
-fn soft_delete_account_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
-    let book_id = AccountRepo::new(conn).get(id)?.book_id;
-    fx::ensure_book_writable(conn, book_id)?;
-    AccountRepo::new(conn).soft_delete(id)
+#[allow(dead_code)]
+pub(crate) fn soft_delete_account_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
+    crate::api_impl::account::soft_delete_account_on(conn, id)
 }
 
 /// 分类图标/颜色（F3-04：分类样式真实落库；空串 = 未设置）。
@@ -6520,23 +2997,16 @@ pub struct CategoryStyleDto {
 
 /// 某账本全部未删分类的图标/颜色（一次取全；分类页/记账页共用）。
 pub fn list_category_styles(book_id: i64) -> Result<Vec<CategoryStyleDto>, BridgeError> {
-    with_conn(|conn| list_category_styles_on(conn, book_id))
+    crate::api_impl::category::list_category_styles(book_id)
 }
 
 /// 连接级 [`list_category_styles`]。
-fn list_category_styles_on(
+#[allow(dead_code)]
+pub(crate) fn list_category_styles_on(
     conn: &Connection,
     book_id: i64,
 ) -> Result<Vec<CategoryStyleDto>, StorageError> {
-    Ok(CategoryRepo::new(conn)
-        .list_styles(book_id)?
-        .into_iter()
-        .map(|c| CategoryStyleDto {
-            id: c.id,
-            icon: c.icon.unwrap_or_default(),
-            color: c.color.unwrap_or_default(),
-        })
-        .collect())
+    crate::api_impl::category::list_category_styles_on(conn, book_id)
 }
 
 /// 设置二级分类图标/颜色（只改展示属性；空串表示清空）。
@@ -6545,23 +3015,18 @@ pub fn set_category_style(
     icon: String,
     color: String,
 ) -> Result<(), BridgeError> {
-    with_conn(|conn| set_category_style_on(conn, category_id, icon, color))
+    crate::api_impl::category::set_category_style(category_id, icon, color)
 }
 
 /// 连接级 [`set_category_style`]。
-fn set_category_style_on(
+#[allow(dead_code)]
+pub(crate) fn set_category_style_on(
     conn: &Connection,
     category_id: i64,
     icon: String,
     color: String,
 ) -> Result<(), StorageError> {
-    if icon.len() > 64 || color.len() > 64 {
-        return Err(StorageError::Invalid("图标/颜色标识过长".into()));
-    }
-    let repo = CategoryRepo::new(conn);
-    let book_id = repo.get_category(category_id)?.book_id;
-    fx::ensure_book_writable(conn, book_id)?;
-    repo.set_style(category_id, icon.trim(), color.trim())
+    crate::api_impl::category::set_category_style_on(conn, category_id, icon, color)
 }
 
 /// 分类页数据：某账单类型下的一级组 + 各组二级分类（分类页 ExpansionTile 一次取全）。
@@ -6569,43 +3034,22 @@ pub fn list_category_tree(
     book_id: i64,
     storage_type: i64,
 ) -> Result<Vec<CategoryGroupTreeDto>, BridgeError> {
-    with_conn(|conn| list_category_tree_on(conn, book_id, storage_type))
+    crate::api_impl::category::list_category_tree(book_id, storage_type)
 }
 
 /// 连接级 [`list_category_tree`]。
-fn list_category_tree_on(
+#[allow(dead_code)]
+pub(crate) fn list_category_tree_on(
     conn: &Connection,
     book_id: i64,
     storage_type: i64,
 ) -> Result<Vec<CategoryGroupTreeDto>, StorageError> {
-    let dt = i32::try_from(storage_type)
-        .map_err(|_| StorageError::Invalid(format!("非法账单类型: {storage_type}")))?;
-    let repo = CategoryRepo::new(conn);
-    let groups = repo.list_groups(book_id, dt)?;
-    let mut out = Vec::with_capacity(groups.len());
-    for g in groups {
-        let categories = repo
-            .list_categories_by_group(g.id)?
-            .into_iter()
-            .map(|c| CategoryDto {
-                id: c.id,
-                group_id: c.group_id,
-                name: c.name,
-            })
-            .collect();
-        out.push(CategoryGroupTreeDto {
-            id: g.id,
-            name: g.name,
-            detail_type: i64::from(g.detail_type),
-            categories,
-        });
-    }
-    Ok(out)
+    crate::api_impl::category::list_category_tree_on(conn, book_id, storage_type)
 }
 
 /// 新建一级分类（类型随当前 Tab；排序接到队尾）。
 pub fn insert_group(book_id: i64, detail_type: i64, name: String) -> Result<i64, BridgeError> {
-    with_conn(|conn| insert_group_on(conn, book_id, detail_type, name))
+    crate::api_impl::category::insert_group(book_id, detail_type, name)
 }
 
 /// 新建分类时名称非法的错误文本（ADR-0073：JNI 侧按文本映射结果码）。
@@ -6618,36 +3062,19 @@ pub(crate) const CATEGORY_NAME_DUPLICATE: &str = "已有同名分类";
 ///
 /// 同一 `book_id + detail_type` 下已有同名未删一级分类时拒绝（ADR-0072）；
 /// 导入链路的 find-or-create 走 `CategoryRepo` 而非本函数，不受查重影响。
+#[allow(dead_code)]
 pub(crate) fn insert_group_on(
     conn: &Connection,
     book_id: i64,
     detail_type: i64,
     name: String,
 ) -> Result<i64, StorageError> {
-    let name = name.trim().to_string();
-    if name.is_empty() {
-        return Err(StorageError::Invalid(CATEGORY_NAME_EMPTY.into()));
-    }
-    let dt = i32::try_from(detail_type)
-        .map_err(|_| StorageError::Invalid(format!("非法账单类型: {detail_type}")))?;
-    fx::ensure_book_writable(conn, book_id)?;
-    let repo = CategoryRepo::new(conn);
-    if repo.group_name_exists(book_id, dt, &name, None)? {
-        return Err(StorageError::Invalid(CATEGORY_NAME_DUPLICATE.into()));
-    }
-    let sort = repo.next_group_sort(book_id, dt)?;
-    repo.insert_group(&CategoryGroup {
-        book_id,
-        detail_type: dt,
-        name,
-        sort,
-        ..Default::default()
-    })
+    crate::api_impl::category::insert_group_on(conn, book_id, detail_type, name)
 }
 
 /// 新建二级分类（类型随父组；排序接到该组队尾）。
 pub fn insert_category(book_id: i64, group_id: i64, name: String) -> Result<i64, BridgeError> {
-    with_conn(|conn| insert_category_on(conn, book_id, group_id, name))
+    crate::api_impl::category::insert_category(book_id, group_id, name)
 }
 
 /// 连接级 [`insert_category`]（面板 JNI 复用，ADR-0073）。
@@ -6656,84 +3083,50 @@ pub fn insert_category(book_id: i64, group_id: i64, name: String) -> Result<i64,
 /// 拒绝（ADR-0072）；`sort` 与 `common_sort` 都写队尾值，避免在
 /// `move_category` 重编号过的组里新分类跳到最前。导入链路的 find-or-create 走
 /// `CategoryRepo` 而非本函数，不受查重影响。
+#[allow(dead_code)]
 pub(crate) fn insert_category_on(
     conn: &Connection,
     book_id: i64,
     group_id: i64,
     name: String,
 ) -> Result<i64, StorageError> {
-    let name = name.trim().to_string();
-    if name.is_empty() {
-        return Err(StorageError::Invalid(CATEGORY_NAME_EMPTY.into()));
-    }
-    let repo = CategoryRepo::new(conn);
-    let parent = repo.get_group(group_id)?;
-    if book_id != parent.book_id {
-        return Err(StorageError::Invalid("分类组不属于当前账本".into()));
-    }
-    fx::ensure_book_writable(conn, parent.book_id)?;
-    if repo.category_name_exists(parent.book_id, parent.detail_type, &name, None)? {
-        return Err(StorageError::Invalid(CATEGORY_NAME_DUPLICATE.into()));
-    }
-    let sort = repo.next_category_sort(group_id)?;
-    repo.insert_category(&Category {
-        book_id,
-        detail_type: parent.detail_type,
-        group_id,
-        name,
-        sort,
-        common_sort: sort,
-        ..Default::default()
-    })
+    crate::api_impl::category::insert_category_on(conn, book_id, group_id, name)
 }
 
 /// 一级分类改名。
 pub fn rename_group(id: i64, name: String) -> Result<(), BridgeError> {
-    with_conn(|conn| rename_group_on(conn, id, name))
+    crate::api_impl::category::rename_group(id, name)
 }
 
 /// 连接级 [`rename_group`]。
 ///
 /// 同一 `book_id + detail_type` 下已有同名未删一级分类时拒绝；排除自身，
 /// 因此只调整首尾空白（`trim` 后与原名相同）时仍可保存（ADR-0072）。
-fn rename_group_on(conn: &Connection, id: i64, name: String) -> Result<(), StorageError> {
-    let name = name.trim().to_string();
-    if name.is_empty() {
-        return Err(StorageError::Invalid(CATEGORY_NAME_EMPTY.into()));
-    }
-    let repo = CategoryRepo::new(conn);
-    let mut g = repo.get_group(id)?;
-    fx::ensure_book_writable(conn, g.book_id)?;
-    if repo.group_name_exists(g.book_id, g.detail_type, &name, Some(id))? {
-        return Err(StorageError::Invalid(CATEGORY_NAME_DUPLICATE.into()));
-    }
-    g.name = name;
-    repo.update_group(&g)
+#[allow(dead_code)]
+pub(crate) fn rename_group_on(
+    conn: &Connection,
+    id: i64,
+    name: String,
+) -> Result<(), StorageError> {
+    crate::api_impl::category::rename_group_on(conn, id, name)
 }
 
 /// 二级分类改名。
 pub fn rename_category(id: i64, name: String) -> Result<(), BridgeError> {
-    with_conn(|conn| rename_category_on(conn, id, name))
+    crate::api_impl::category::rename_category(id, name)
 }
 
 /// 连接级 [`rename_category`]。
 ///
 /// 同一 `book_id + detail_type`（可见性以一级组为准）下已有同名未删二级分类时
 /// 拒绝；排除自身（ADR-0072）。
-fn rename_category_on(conn: &Connection, id: i64, name: String) -> Result<(), StorageError> {
-    let name = name.trim().to_string();
-    if name.is_empty() {
-        return Err(StorageError::Invalid(CATEGORY_NAME_EMPTY.into()));
-    }
-    let repo = CategoryRepo::new(conn);
-    let mut c = repo.get_category(id)?;
-    let parent = repo.get_group(c.group_id)?;
-    fx::ensure_book_writable(conn, parent.book_id)?;
-    if repo.category_name_exists(parent.book_id, parent.detail_type, &name, Some(id))? {
-        return Err(StorageError::Invalid(CATEGORY_NAME_DUPLICATE.into()));
-    }
-    c.name = name;
-    repo.update_category(&c)
+#[allow(dead_code)]
+pub(crate) fn rename_category_on(
+    conn: &Connection,
+    id: i64,
+    name: String,
+) -> Result<(), StorageError> {
+    crate::api_impl::category::rename_category_on(conn, id, name)
 }
 
 /// 排序重编号方案：把第 `idx` 项上移/下移一位后，整段按 0..len 连续编号。
@@ -6741,77 +3134,24 @@ fn rename_category_on(conn: &Connection, id: i64, name: String) -> Result<(), St
 /// 返回 `(原下标, 新 sort)` 列表；越界或已在端点返回 None。与旧 UI
 /// `categories::move_plan` 完全同法（整段重编号——种子/导入数据 sort 可能并列，
 /// 只交换两个值未必生效）。
-#[cfg_attr(not(test), allow(dead_code))]
-fn move_plan(len: usize, idx: usize, up: bool) -> Option<Vec<(usize, i64)>> {
-    if idx >= len || (up && idx == 0) || (!up && idx + 1 == len) {
-        return None;
-    }
-    let other = if up { idx - 1 } else { idx + 1 };
-    let mut order: Vec<usize> = (0..len).collect();
-    order.swap(idx, other);
-    Some(
-        order
-            .iter()
-            .enumerate()
-            .map(|(pos, orig)| (*orig, pos as i64))
-            .collect(),
-    )
+#[allow(dead_code)]
+pub(crate) fn move_plan(len: usize, idx: usize, up: bool) -> Option<Vec<(usize, i64)>> {
+    crate::api_impl::category::move_plan(len, idx, up)
 }
 
 /// 一级分类上移/下移（整段重编号后逐项 update；口径同旧 UI `move_group`）。
 /// 连接级 `move_group`（已移除零调用 FRB 导出，保留内部实现）。
-#[cfg_attr(not(test), allow(dead_code))]
-fn move_group_on(conn: &Connection, id: i64, up: bool) -> Result<(), StorageError> {
-    let repo = CategoryRepo::new(conn);
-    let cur = repo.get_group(id)?;
-    fx::ensure_book_writable(conn, cur.book_id)?;
-    let groups = repo.list_groups(cur.book_id, cur.detail_type)?;
-    let Some(idx) = groups.iter().position(|g| g.id == id) else {
-        return Ok(());
-    };
-    let Some(plan) = move_plan(groups.len(), idx, up) else {
-        return Ok(()); // 已在端点：无操作（不报错，同旧 UI）
-    };
-    for (orig, sort) in plan {
-        let Some(mut g) = groups.get(orig).cloned() else {
-            continue;
-        };
-        if g.sort == sort {
-            continue; // 未变化，跳过写入
-        }
-        g.sort = sort;
-        repo.update_group(&g)?;
-    }
-    Ok(())
+#[allow(dead_code)]
+pub(crate) fn move_group_on(conn: &Connection, id: i64, up: bool) -> Result<(), StorageError> {
+    crate::api_impl::category::move_group_on(conn, id, up)
 }
 
 /// 二级分类上移/下移（`sort` 与 `common_sort` 同步重编号，保证 `ORDER BY common_sort, sort`
 /// 下顺序可见、记账页分类网格同步生效——口径同旧 UI `move_category`）。
 /// 连接级 `move_category`（已移除零调用 FRB 导出，保留内部实现）。
-#[cfg_attr(not(test), allow(dead_code))]
-fn move_category_on(conn: &Connection, id: i64, up: bool) -> Result<(), StorageError> {
-    let repo = CategoryRepo::new(conn);
-    let cur = repo.get_category(id)?;
-    fx::ensure_book_writable(conn, cur.book_id)?;
-    let cats = repo.list_categories_by_group(cur.group_id)?;
-    let Some(idx) = cats.iter().position(|c| c.id == id) else {
-        return Ok(());
-    };
-    let Some(plan) = move_plan(cats.len(), idx, up) else {
-        return Ok(());
-    };
-    for (orig, sort) in plan {
-        let Some(mut c) = cats.get(orig).cloned() else {
-            continue;
-        };
-        if c.sort == sort && c.common_sort == sort {
-            continue;
-        }
-        c.sort = sort;
-        c.common_sort = sort;
-        repo.update_category(&c)?;
-    }
-    Ok(())
+#[allow(dead_code)]
+pub(crate) fn move_category_on(conn: &Connection, id: i64, up: bool) -> Result<(), StorageError> {
+    crate::api_impl::category::move_category_on(conn, id, up)
 }
 
 /// 一级分类整批重排（ADR-0072）：按 `group_ids` 的顺序重写同一
@@ -6821,16 +3161,13 @@ fn move_category_on(conn: &Connection, id: i64, up: bool) -> Result<(), StorageE
 /// 跨账本/类型、少传或多传都整批拒绝，不部分写入。只改 `sort`，组外与金额
 /// 明细不动；全部写入同一事务。
 pub fn reorder_groups(group_ids: Vec<i64>) -> Result<(), BridgeError> {
-    with_conn(|conn| reorder_groups_on(conn, &group_ids))
+    crate::api_impl::category::reorder_groups(group_ids)
 }
 
 /// 连接级 [`reorder_groups`]。
-fn reorder_groups_on(conn: &Connection, group_ids: &[i64]) -> Result<(), StorageError> {
-    if let Some(&first_id) = group_ids.first() {
-        let book_id = CategoryRepo::new(conn).get_group(first_id)?.book_id;
-        fx::ensure_book_writable(conn, book_id)?;
-    }
-    CategoryRepo::new(conn).reorder_groups(group_ids)
+#[allow(dead_code)]
+pub(crate) fn reorder_groups_on(conn: &Connection, group_ids: &[i64]) -> Result<(), StorageError> {
+    crate::api_impl::category::reorder_groups_on(conn, group_ids)
 }
 
 /// 二级分类整批重排（ADR-0072）：按 `category_ids` 的顺序重写同一一级组下
@@ -6840,81 +3177,49 @@ fn reorder_groups_on(conn: &Connection, group_ids: &[i64]) -> Result<(), Storage
 /// 跨组、少传或多传都整批拒绝，不部分写入。读取顺序是
 /// `common_sort, sort, id`，两个字段同步重编号 0..N；使用次数与组外顺序不动。
 pub fn reorder_categories(category_ids: Vec<i64>) -> Result<(), BridgeError> {
-    with_conn(|conn| reorder_categories_on(conn, &category_ids))
+    crate::api_impl::category::reorder_categories(category_ids)
 }
 
 /// 连接级 [`reorder_categories`]。
-fn reorder_categories_on(conn: &Connection, category_ids: &[i64]) -> Result<(), StorageError> {
-    if let Some(&first_id) = category_ids.first() {
-        let book_id = CategoryRepo::new(conn).get_category(first_id)?.book_id;
-        fx::ensure_book_writable(conn, book_id)?;
-    }
-    CategoryRepo::new(conn).reorder_categories(category_ids)
+#[allow(dead_code)]
+pub(crate) fn reorder_categories_on(
+    conn: &Connection,
+    category_ids: &[i64],
+) -> Result<(), StorageError> {
+    crate::api_impl::category::reorder_categories_on(conn, category_ids)
 }
 
 /// 软删一级分类（repo 级联软删其下全部二级分类；调用方 UI 负责两击确认）。
 pub fn soft_delete_group(id: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| soft_delete_group_on(conn, id))
+    crate::api_impl::category::soft_delete_group(id)
 }
 
 /// 连接级 [`soft_delete_group`]。
-fn soft_delete_group_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
-    let book_id = CategoryRepo::new(conn).get_group(id)?.book_id;
-    fx::ensure_book_writable(conn, book_id)?;
-    CategoryRepo::new(conn).soft_delete_group(id)
+#[allow(dead_code)]
+pub(crate) fn soft_delete_group_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
+    crate::api_impl::category::soft_delete_group_on(conn, id)
 }
 
 /// 软删二级分类（调用方 UI 负责两击确认）。
 pub fn soft_delete_category(id: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| soft_delete_category_on(conn, id))
+    crate::api_impl::category::soft_delete_category(id)
 }
 
 /// 连接级 [`soft_delete_category`]。
-fn soft_delete_category_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
-    let book_id = CategoryRepo::new(conn).get_category(id)?.book_id;
-    fx::ensure_book_writable(conn, book_id)?;
-    CategoryRepo::new(conn).soft_delete_category(id)
+#[allow(dead_code)]
+pub(crate) fn soft_delete_category_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
+    crate::api_impl::category::soft_delete_category_on(conn, id)
 }
 
 /// 账本列表（含当前账本标记；币种代码在 Rust 侧解析）。
 pub fn list_books() -> Result<Vec<BookDto>, BridgeError> {
-    with_conn(list_books_on)
+    crate::api_impl::book::list_books()
 }
 
 /// 连接级 [`list_books`]。
-fn list_books_on(conn: &Connection) -> Result<Vec<BookDto>, StorageError> {
-    let current = current_book_id(conn);
-    let currencies = fx::currency_map(conn)?;
-    let audits: HashMap<i64, i64> = {
-        let mut stmt = conn.prepare("SELECT id, currency_audit FROM books WHERE deleted = 0")?;
-        let rows = stmt.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?;
-        rows.collect::<Result<HashMap<i64, i64>, _>>()?
-    };
-    Ok(BookRepo::new(conn)
-        .list_all()?
-        .into_iter()
-        .map(|b| {
-            let audit = audits.get(&b.id).copied().unwrap_or(0);
-            let display = fx::display_currency_for_book(b.currency_id, audit, &currencies);
-            BookDto {
-                id: b.id,
-                currency_code: currencies
-                    .get(&b.currency_id)
-                    .map(|c| c.code.clone())
-                    .unwrap_or_else(|| b.currency_id.to_string()),
-                name: b.name,
-                currency_id: b.currency_id,
-                month_start: b.month_start.max(1).into(),
-                icon: b.icon.unwrap_or_default(),
-                is_current: b.id == current,
-                display_currency_code: display.code,
-                display_currency_symbol: display.symbol,
-                display_currency_decimals: display.decimals,
-                currency_audit: audit,
-                legacy_audit_read_only: display.legacy_audit_read_only,
-            }
-        })
-        .collect())
+#[allow(dead_code)]
+pub(crate) fn list_books_on(conn: &Connection) -> Result<Vec<BookDto>, StorageError> {
+    crate::api_impl::book::list_books_on(conn)
 }
 
 /// 切换当前账本：写 `configs.current_book_id` 并返回新账本信息。
@@ -6922,17 +3227,13 @@ fn list_books_on(conn: &Connection) -> Result<Vec<BookDto>, StorageError> {
 /// 账单月起算日变化会改变首页/明细/图表的账单月窗口，Dart 拿到返回的 AppInfo
 /// 后需重载各页（口径同旧 UI `switch_book`）。
 pub fn switch_book(book_id: i64) -> Result<AppInfo, BridgeError> {
-    with_conn(|conn| switch_book_on(conn, book_id))
+    crate::api_impl::book::switch_book(book_id)
 }
 
 /// 连接级 [`switch_book`]。
-fn switch_book_on(conn: &Connection, book_id: i64) -> Result<AppInfo, StorageError> {
-    let b = BookRepo::new(conn).get(book_id)?;
-    if b.deleted {
-        return Err(StorageError::Invalid(format!("账本已删除 id={book_id}")));
-    }
-    ConfigRepo::new(conn).set_i64(CONFIG_CURRENT_BOOK, book_id)?;
-    app_info_of_book(conn, b)
+#[allow(dead_code)]
+pub(crate) fn switch_book_on(conn: &Connection, book_id: i64) -> Result<AppInfo, StorageError> {
+    crate::api_impl::book::switch_book_on(conn, book_id)
 }
 
 /// 新建账本并切换为当前账本（口径同旧 UI `save_book_form` 新建分支：排序接到队尾、
@@ -6942,127 +3243,61 @@ pub fn insert_book(
     month_start: i64,
     currency_id: i64,
 ) -> Result<AppInfo, BridgeError> {
-    with_conn(|conn| insert_book_on(conn, name, month_start, currency_id))
+    crate::api_impl::book::insert_book(name, month_start, currency_id)
 }
 
 /// 连接级 [`insert_book`]。
-fn insert_book_on(
+#[allow(dead_code)]
+pub(crate) fn insert_book_on(
     conn: &Connection,
     name: String,
     month_start: i64,
     currency_id: i64,
 ) -> Result<AppInfo, StorageError> {
-    let name = name.trim().to_string();
-    if name.is_empty() {
-        return Err(StorageError::Invalid("账本名不能为空".into()));
-    }
-    // 新建账本允许 CNY 或启用的合法 0/2 位币种（旧非 RMB 只读门不适用于新账本）。
-    if currency_id != RMB_ID {
-        let currency = CurrencyRepo::new(conn)
-            .get(currency_id)
-            .map_err(|e| match e {
-                StorageError::NotFound(..) => {
-                    fx::fx_err("currency_not_found", format!("currency id={currency_id}"))
-                }
-                other => other,
-            })?;
-        if currency.deleted {
-            return Err(fx::fx_err(
-                "currency_not_found",
-                format!("currency id={currency_id}"),
-            ));
-        }
-        if currency.decimals_unknown || (currency.decimals != 0 && currency.decimals != 2) {
-            return Err(fx::fx_err(
-                "decimals_unsupported",
-                format!("currency {} decimals unsupported", currency.code),
-            ));
-        }
-        if !currency.enabled {
-            return Err(fx::fx_err(
-                "currency_disabled",
-                format!("currency {} is disabled", currency.code),
-            ));
-        }
-    }
-    let month_start = month_start.clamp(1, 31) as i32;
-    let repo = BookRepo::new(conn);
-    let sort = repo.list_all()?.last().map_or(0, |b| b.sort + 1);
-    let id = repo.insert(&Book {
-        name,
-        currency_id,
-        month_start,
-        sort,
-        ..Default::default()
-    })?;
-    switch_book_on(conn, id)
+    crate::api_impl::book::insert_book_on(conn, name, month_start, currency_id)
 }
 
 /// 编辑账本（名称 + 月起算日；币种保持原值——同旧 UI 编辑语义），返回当前账本信息
 /// （编辑的是当前账本时，月起算日变化需由 Dart 重载各页）。
 pub fn update_book(book_id: i64, name: String, month_start: i64) -> Result<AppInfo, BridgeError> {
-    with_conn(|conn| update_book_on(conn, book_id, name, month_start))
+    crate::api_impl::book::update_book(book_id, name, month_start)
 }
 
 /// 连接级 [`update_book`]。
-fn update_book_on(
+#[allow(dead_code)]
+pub(crate) fn update_book_on(
     conn: &Connection,
     book_id: i64,
     name: String,
     month_start: i64,
 ) -> Result<AppInfo, StorageError> {
-    let name = name.trim().to_string();
-    if name.is_empty() {
-        return Err(StorageError::Invalid("账本名不能为空".into()));
-    }
-    let repo = BookRepo::new(conn);
-    let mut b = repo.get(book_id)?;
-    if b.deleted {
-        return Err(fx::fx_err(
-            "book_deleted",
-            format!("book id={book_id} is deleted"),
-        ));
-    }
-    b.name = name;
-    b.month_start = month_start.clamp(1, 31) as i32;
-    repo.update(&b)?;
-    app_info_of(conn)
+    crate::api_impl::book::update_book_on(conn, book_id, name, month_start)
 }
 
 /// 软删账本（当前账本禁删；调用方 UI 负责两击确认，此处双保险再拦一层）。
 pub fn soft_delete_book(book_id: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| soft_delete_book_on(conn, book_id))
+    crate::api_impl::book::soft_delete_book(book_id)
 }
 
 /// 连接级 [`soft_delete_book`]。
-fn soft_delete_book_on(conn: &Connection, book_id: i64) -> Result<(), StorageError> {
-    if book_id == current_book_id(conn) {
-        return Err(StorageError::Invalid("当前账本不可删除".into()));
-    }
-    BookRepo::new(conn).soft_delete(book_id)
+#[allow(dead_code)]
+pub(crate) fn soft_delete_book_on(conn: &Connection, book_id: i64) -> Result<(), StorageError> {
+    crate::api_impl::book::soft_delete_book_on(conn, book_id)
 }
 
 /// 设置账本封面图标（空串 = 清除；最长 64 字符）。
 pub fn update_book_icon(book_id: i64, icon: String) -> Result<(), BridgeError> {
-    with_conn(|conn| update_book_icon_on(conn, book_id, icon))
+    crate::api_impl::book::update_book_icon(book_id, icon)
 }
 
 /// 连接级 [`update_book_icon`]。
-fn update_book_icon_on(conn: &Connection, book_id: i64, icon: String) -> Result<(), StorageError> {
-    let icon = icon.trim();
-    if icon.chars().count() > 64 {
-        return Err(StorageError::Invalid("图标不能超过 64 字".into()));
-    }
-    let repo = BookRepo::new(conn);
-    let mut b = repo.get(book_id)?;
-    if b.deleted {
-        return Err(fx::fx_err(
-            "book_deleted",
-            format!("book id={book_id} is deleted"),
-        ));
-    }
-    b.icon = (!icon.is_empty()).then(|| icon.to_string());
-    repo.update(&b)
+#[allow(dead_code)]
+pub(crate) fn update_book_icon_on(
+    conn: &Connection,
+    book_id: i64,
+    icon: String,
+) -> Result<(), StorageError> {
+    crate::api_impl::book::update_book_icon_on(conn, book_id, icon)
 }
 
 /// 把来源账本的模板复制到目标账本（按「同类型 + 存活 + 名称唯一」映射账户/分类组/二级分类，
@@ -7071,397 +3306,72 @@ pub fn copy_templates_to_book(
     source_book_id: i64,
     target_book_id: i64,
 ) -> Result<i64, BridgeError> {
-    with_conn(|conn| copy_templates_to_book_on(conn, source_book_id, target_book_id))
+    crate::api_impl::member::copy_templates_to_book(source_book_id, target_book_id)
 }
 
 /// 连接级 [`copy_templates_to_book`]。
-fn copy_templates_to_book_on(
+#[allow(dead_code)]
+pub(crate) fn copy_templates_to_book_on(
     conn: &Connection,
     source_book_id: i64,
     target_book_id: i64,
 ) -> Result<i64, StorageError> {
-    if source_book_id == target_book_id {
-        return Ok(0);
-    }
-    let src = BookRepo::new(conn).get(source_book_id)?;
-    if src.deleted {
-        return Err(fx::fx_err(
-            "book_deleted",
-            format!("book id={source_book_id} is deleted"),
-        ));
-    }
-    fx::ensure_book_writable(conn, target_book_id)?;
-    let repo = TemplateRepo::new(conn);
-    let source = repo.list_by_book(source_book_id)?;
-    let start_sort = repo
-        .list_by_book(target_book_id)?
-        .last()
-        .map_or(0, |t| t.sort + 1);
-    // A06: 跨账本复制模板时按「同类型 + 存活 + 名称唯一」映射账户/一级组/二级分类；
-    // 缺失或重名一律置 0，绝不自动新建目标账本维度。
-    let src_accounts = AccountRepo::new(conn).list_by_book(source_book_id)?;
-    let dst_accounts = AccountRepo::new(conn).list_by_book(target_book_id)?;
-    let src_acc_map: std::collections::HashMap<i64, (i32, String)> = src_accounts
-        .into_iter()
-        .map(|a| (a.id, (a.kind, a.name)))
-        .collect();
-    let mut dst_acc_by_key: std::collections::HashMap<(i32, String), Vec<i64>> =
-        std::collections::HashMap::new();
-    for a in dst_accounts {
-        dst_acc_by_key
-            .entry((a.kind, a.name.trim().to_string()))
-            .or_default()
-            .push(a.id);
-    }
-    let map_account = |src_id: i64| -> i64 {
-        if src_id <= 0 {
-            return 0;
-        }
-        let Some((kind, name)) = src_acc_map.get(&src_id) else {
-            return 0;
-        };
-        let key = (*kind, name.trim().to_string());
-        match dst_acc_by_key.get(&key).map(Vec::as_slice) {
-            Some([only]) => *only,
-            _ => 0,
-        }
-    };
-
-    let c_repo = CategoryRepo::new(conn);
-    let mut src_group_map: std::collections::HashMap<i64, (i32, String)> =
-        std::collections::HashMap::new();
-    let mut dst_group_by_key: std::collections::HashMap<(i32, String), Vec<i64>> =
-        std::collections::HashMap::new();
-    let mut src_cat_map: std::collections::HashMap<i64, (i32, i64, String)> =
-        std::collections::HashMap::new();
-    let mut dst_cat_by_key: std::collections::HashMap<(i32, i64, String), Vec<i64>> =
-        std::collections::HashMap::new();
-    for dt in 0..=3 {
-        for g in c_repo.list_groups(source_book_id, dt)? {
-            src_group_map.insert(g.id, (dt, g.name.clone()));
-            for c in c_repo.list_categories_by_group(g.id)? {
-                src_cat_map.insert(c.id, (dt, g.id, c.name));
-            }
-        }
-        for g in c_repo.list_groups(target_book_id, dt)? {
-            dst_group_by_key
-                .entry((dt, g.name.trim().to_string()))
-                .or_default()
-                .push(g.id);
-            for c in c_repo.list_categories_by_group(g.id)? {
-                dst_cat_by_key
-                    .entry((dt, g.id, c.name.trim().to_string()))
-                    .or_default()
-                    .push(c.id);
-            }
-        }
-    }
-    let map_group = |src_gid: i64, expected_dt: i32| -> i64 {
-        if src_gid <= 0 {
-            return 0;
-        }
-        let Some((dt, name)) = src_group_map.get(&src_gid) else {
-            return 0;
-        };
-        if *dt != expected_dt {
-            return 0;
-        }
-        match dst_group_by_key
-            .get(&(*dt, name.trim().to_string()))
-            .map(Vec::as_slice)
-        {
-            Some([only]) => *only,
-            _ => 0,
-        }
-    };
-    let map_category = |src_cid: i64, mapped_gid: i64, expected_dt: i32| -> i64 {
-        if src_cid <= 0 || mapped_gid <= 0 {
-            return 0;
-        }
-        let Some((dt, _orig_gid, name)) = src_cat_map.get(&src_cid) else {
-            return 0;
-        };
-        if *dt != expected_dt {
-            return 0;
-        }
-        match dst_cat_by_key
-            .get(&(*dt, mapped_gid, name.trim().to_string()))
-            .map(Vec::as_slice)
-        {
-            Some([only]) => *only,
-            _ => 0,
-        }
-    };
-
-    let mut copied = 0;
-    for (offset, t) in source.into_iter().enumerate() {
-        let mut f = rstar_storage::repo::fields_from_json(&t.detail_json);
-        let mapped_gid = if f.group_id > 0 {
-            map_group(f.group_id, f.detail_type)
-        } else if f.category_id > 0 {
-            src_cat_map
-                .get(&f.category_id)
-                .map(|(_, gid, _)| map_group(*gid, f.detail_type))
-                .unwrap_or(0)
-        } else {
-            0
-        };
-        let mapped_cid = map_category(f.category_id, mapped_gid, f.detail_type);
-        f.group_id = mapped_gid;
-        f.category_id = mapped_cid;
-        f.account_id = map_account(f.account_id);
-        f.target_account_id = map_account(f.target_account_id);
-        repo.insert(&Template {
-            book_id: target_book_id,
-            name: t.name,
-            detail_json: rstar_storage::repo::fields_to_json(&f),
-            sort: start_sort + i64::try_from(offset).unwrap_or(0),
-            deleted: false,
-            ..Default::default()
-        })?;
-        copied += 1;
-    }
-    Ok(copied)
+    crate::api_impl::member::copy_templates_to_book_on(conn, source_book_id, target_book_id)
 }
 
 /// 币种列表（含人民币基准币；账本页币种区展示 + rate 手填）。
 pub fn list_currencies() -> Result<Vec<CurrencyDto>, BridgeError> {
-    with_conn(list_currencies_on)
+    crate::api_impl::book::list_currencies()
 }
 
 /// 连接级 [`list_currencies`]。
-fn list_currencies_on(conn: &Connection) -> Result<Vec<CurrencyDto>, StorageError> {
-    Ok(CurrencyRepo::new(conn)
-        .list_all()?
-        .into_iter()
-        .map(currency_dto_of)
-        .collect())
+#[allow(dead_code)]
+pub(crate) fn list_currencies_on(conn: &Connection) -> Result<Vec<CurrencyDto>, StorageError> {
+    crate::api_impl::book::list_currencies_on(conn)
 }
 
 /// `Currency` → DTO。
-fn currency_dto_of(c: Currency) -> CurrencyDto {
-    CurrencyDto {
-        is_base: c.id == RMB_ID,
-        id: c.id,
-        code: c.code,
-        name: c.name,
-        rate_x1000: c.rate_x1000,
-        symbol: c.symbol,
-        decimals: c.decimals,
-        decimals_unknown: c.decimals_unknown,
-        enabled: c.enabled,
-        auto: c.auto,
-        custom: c.custom,
-        rate_e8: c.rate_e8,
-        rate_source: c.rate_source,
-        rate_date: c.rate_date,
-        rate_updated_ms: c.rate_updated_ms,
-    }
+#[allow(dead_code)]
+pub(crate) fn currency_dto_of(c: Currency) -> CurrencyDto {
+    crate::api_impl::book::currency_dto_of(c)
 }
 
 /// 设置币种汇率（×1000 整数；人民币基准币不可改，与 `save_currency` 共用写入 helper）。
 /// 连接级 `set_currency_rate`（已移除零调用 FRB 导出，保留内部实现）。
-#[cfg_attr(not(test), allow(dead_code))]
-fn set_currency_rate_on(conn: &Connection, id: i64, rate_x1000: i64) -> Result<(), StorageError> {
-    if id == RMB_ID {
-        return Err(fx::fx_err("currency_read_only", "CNY rate is read-only"));
-    }
-    if !(1..=MAX_RATE_X1000).contains(&rate_x1000) {
-        return Err(fx::fx_err(
-            "rate_invalid",
-            format!("rate_x1000 out of range: {rate_x1000}"),
-        ));
-    }
-    let rate_e8 = rate_x1000
-        .checked_mul(100_000)
-        .filter(|v| (1..=MAX_RATE_E8).contains(v))
-        .ok_or_else(|| fx::fx_err("rate_invalid", "rate_x1000 multiply overflow"))?;
-    fx::write_manual_rate_e8(conn, id, rate_e8)
+#[allow(dead_code)]
+pub(crate) fn set_currency_rate_on(
+    conn: &Connection,
+    id: i64,
+    rate_x1000: i64,
+) -> Result<(), StorageError> {
+    crate::api_impl::book::set_currency_rate_on(conn, id, rate_x1000)
 }
 
 /// 新增/编辑币种（id=0 恒新增；代码忽略大小写唯一；人民币只读）。
 ///
 /// 校验 + 元数据写入 + 手动汇率写入（含镜像 `rate_x1000`）+ sort 保留在同一事务。
 pub fn save_currency(input: CurrencySaveInput) -> Result<i64, BridgeError> {
-    with_conn(|conn| save_currency_on(conn, input)).map_err(fx::ensure_fx_error_prefix)
+    crate::api_impl::book::save_currency(input)
 }
 
 /// 连接级 [`save_currency`]。
-fn save_currency_on(conn: &Connection, input: CurrencySaveInput) -> Result<i64, StorageError> {
-    if input.id < 0 {
-        return Err(fx::fx_err(
-            "currency_not_found",
-            format!("currency id={}", input.id),
-        ));
-    }
-    let code = input.code.trim().to_uppercase();
-    if code.len() != 3 || !code.bytes().all(|b| b.is_ascii_uppercase()) {
-        return Err(fx::fx_err(
-            "currency_invalid",
-            format!("invalid code: {:?}", input.code),
-        ));
-    }
-    let name = input.name.trim().to_string();
-    if name.is_empty() || name.chars().count() > 32 {
-        return Err(fx::fx_err("currency_invalid", "name must be 1..=32 chars"));
-    }
-    if input.symbol.chars().count() > 4 {
-        return Err(fx::fx_err("currency_invalid", "symbol must be <= 4 chars"));
-    }
-    if input.decimals != 0 && input.decimals != 2 {
-        return Err(fx::fx_err(
-            "decimals_unsupported",
-            format!("decimals={}", input.decimals),
-        ));
-    }
-    if input.rate_x1000 < 0 || input.rate_x1000 > MAX_RATE_X1000 {
-        return Err(fx::fx_err(
-            "rate_invalid",
-            format!("rate_x1000 out of range: {}", input.rate_x1000),
-        ));
-    }
-    let rate_e8 = if input.rate_x1000 > 0 {
-        Some(
-            input
-                .rate_x1000
-                .checked_mul(100_000)
-                .filter(|v| (1..=MAX_RATE_E8).contains(v))
-                .ok_or_else(|| fx::fx_err("rate_invalid", "rate_x1000 multiply overflow"))?,
-        )
-    } else {
-        None
-    };
-    // id=0 恒表示新增；CNY 已存在（只读），即使行被软删也按已存在处理。
-    if input.id == 0 && code == "CNY" {
-        return Err(fx::fx_err("currency_exists", "CNY already exists"));
-    }
-    let tx = if conn.is_autocommit() {
-        Some(conn.unchecked_transaction()?)
-    } else {
-        None
-    };
-    let c: &Connection = match &tx {
-        Some(t) => t,
-        None => conn,
-    };
-    let repo = CurrencyRepo::new(c);
-    let saved_id = if input.id > 0 {
-        let mut existing = match repo.get(input.id) {
-            Ok(v) => v,
-            Err(StorageError::NotFound(..)) => {
-                return Err(fx::fx_err(
-                    "currency_not_found",
-                    format!("currency id={}", input.id),
-                ));
-            }
-            Err(e) => return Err(e),
-        };
-        if existing.id == RMB_ID || existing.code.eq_ignore_ascii_case("CNY") {
-            return Err(fx::fx_err("currency_read_only", "CNY is read-only"));
-        }
-        if existing.deleted {
-            return Err(fx::fx_err(
-                "currency_not_found",
-                format!("currency id={} is deleted", input.id),
-            ));
-        }
-        if input.decimals != existing.decimals {
-            return Err(fx::fx_err(
-                "decimals_immutable",
-                format!(
-                    "decimals cannot change from {} to {}",
-                    existing.decimals, input.decimals
-                ),
-            ));
-        }
-        let dup: i64 = c.query_row(
-            "SELECT COUNT(*) FROM currencies WHERE deleted = 0 AND UPPER(code) = ?1 AND id <> ?2",
-            rusqlite::params![code, input.id],
-            |row| row.get(0),
-        )?;
-        if dup > 0 {
-            return Err(fx::fx_err(
-                "currency_exists",
-                format!("currency code exists: {code}"),
-            ));
-        }
-        existing.code = code;
-        existing.name = name;
-        existing.symbol = input.symbol;
-        existing.decimals = input.decimals;
-        existing.enabled = input.enabled;
-        existing.auto = input.auto;
-        if !(input.sort == 0 && existing.sort != 0) {
-            existing.sort = input.sort;
-        }
-        repo.update(&existing)?;
-        if let Some(e8) = rate_e8 {
-            fx::write_manual_rate_e8(c, existing.id, e8)?;
-        }
-        existing.id
-    } else {
-        let dup: i64 = c.query_row(
-            "SELECT COUNT(*) FROM currencies WHERE deleted = 0 AND UPPER(code) = ?1",
-            [&code],
-            |row| row.get(0),
-        )?;
-        if dup > 0 {
-            return Err(fx::fx_err(
-                "currency_exists",
-                format!("currency code exists: {code}"),
-            ));
-        }
-        let id = repo.insert(&Currency {
-            code,
-            name,
-            rate_x1000: 0,
-            enabled: input.enabled,
-            auto: input.auto,
-            custom: true,
-            sort: input.sort,
-            deleted: false,
-            symbol: input.symbol,
-            decimals: input.decimals,
-            decimals_unknown: false,
-            rate_e8: 0,
-            rate_source: String::new(),
-            rate_date: String::new(),
-            rate_updated_ms: 0,
-            id: 0,
-        })?;
-        if let Some(e8) = rate_e8 {
-            fx::write_manual_rate_e8(c, id, e8)?;
-        }
-        id
-    };
-    if let Some(t) = tx {
-        t.commit()?;
-    }
-    Ok(saved_id)
+#[allow(dead_code)]
+pub(crate) fn save_currency_on(
+    conn: &Connection,
+    input: CurrencySaveInput,
+) -> Result<i64, StorageError> {
+    crate::api_impl::book::save_currency_on(conn, input)
 }
 
 /// 软删币种（人民币不可删；被账本/账户/明细引用时拒绝）。
 pub fn delete_currency(id: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| delete_currency_on(conn, id))
+    crate::api_impl::book::delete_currency(id)
 }
 
 /// 连接级 [`delete_currency`]。
-fn delete_currency_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
-    if id == RMB_ID {
-        return Err(StorageError::Invalid("人民币(id=0)不可删除".into()));
-    }
-    let used: i64 = conn.query_row(
-        "SELECT
-            (SELECT COUNT(*) FROM books WHERE currency_id = ?1 AND deleted = 0)
-          + (SELECT COUNT(*) FROM accounts WHERE currency_id = ?1 AND deleted = 0)
-          + (SELECT COUNT(*) FROM details WHERE currency_id = ?1 AND deleted = 0)",
-        [id],
-        |row| row.get(0),
-    )?;
-    if used > 0 {
-        return Err(StorageError::Invalid("币种仍被账本/账户/明细使用".into()));
-    }
-    CurrencyRepo::new(conn).soft_delete(id)
+#[allow(dead_code)]
+pub(crate) fn delete_currency_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
+    crate::api_impl::book::delete_currency_on(conn, id)
 }
 
 // ---------- 多币种换算与汇率（ADR-0077） ----------
@@ -7711,11 +3621,11 @@ pub fn chart_summary(
     end_ms: i64,
     utc_offset_ms: i64,
 ) -> Result<ChartDto, BridgeError> {
-    with_conn(|conn| chart_summary_on(conn, book_id, start_ms, end_ms, utc_offset_ms))
+    crate::api_impl::report::chart_summary(book_id, start_ms, end_ms, utc_offset_ms)
 }
 
 /// 连接级 [`chart_summary`]。
-#[cfg_attr(not(test), allow(dead_code))]
+#[allow(dead_code)]
 pub(crate) fn chart_summary_on(
     conn: &Connection,
     book_id: i64,
@@ -7739,7 +3649,7 @@ pub fn expense_trend_windows(
 }
 
 /// 连接级 [`expense_trend_windows`]。
-#[cfg_attr(not(test), allow(dead_code))]
+#[allow(dead_code)]
 pub(crate) fn expense_trend_windows_on(
     conn: &Connection,
     book_id: i64,
@@ -7751,20 +3661,20 @@ pub(crate) fn expense_trend_windows_on(
 
 /// 区间收支总览（口径同 `DetailRepo::month_summary` SQL：`not_include` 剔除，
 /// 转账单独累计、不计收支；借贷/系统不进图表）。
-#[cfg_attr(not(test), allow(dead_code))]
+#[allow(dead_code)]
 pub(crate) fn aggregate_summary(details: &[Detail]) -> (i64, i64, i64) {
     crate::api_impl::report::aggregate_summary(details)
 }
 
 /// 支出一级分类聚合（金额降序，同额按 id 升序保证结果确定；`None` 归未分类桶）。
-#[cfg_attr(not(test), allow(dead_code))]
+#[allow(dead_code)]
 pub(crate) fn aggregate_expense_by_group(details: &[Detail]) -> Vec<(Option<i64>, i64)> {
     crate::api_impl::report::aggregate_expense_by_group(details)
 }
 
 /// 按本地日支出序列：`n` 个桶（桶 0 = 窗口起点所在的本地日），
 /// 窗口尾部不足一日的明细并入最后一桶（合计不丢）。
-#[cfg_attr(not(test), allow(dead_code))]
+#[allow(dead_code)]
 pub(crate) fn aggregate_expense_by_day(
     details: &[Detail],
     start_ms: i64,
@@ -7775,7 +3685,7 @@ pub(crate) fn aggregate_expense_by_day(
 }
 
 /// 按月支出序列（12 桶，按窗口起点所在本地月份归桶：跨年时环形落到 0..11）。
-#[cfg_attr(not(test), allow(dead_code))]
+#[allow(dead_code)]
 pub(crate) fn aggregate_expense_by_month(
     details: &[Detail],
     start_ms: i64,
@@ -7823,7 +3733,7 @@ fn billing_month_window(month_start: i64, anchor_ms: i64) -> Result<(i64, i64), 
 // ---------------------------------------------------------------------------
 
 /// 账单月文本 `YYYY-MM`（窗口起点所在年月；预算表 `month` 列口径，同旧 UI）。
-#[cfg_attr(not(test), allow(dead_code))]
+#[allow(dead_code)]
 pub(crate) fn month_text_of(start_ms: i64) -> String {
     crate::api_impl::report::month_text_of(start_ms)
 }
@@ -7833,7 +3743,7 @@ pub(crate) fn month_text_of(start_ms: i64) -> String {
 /// 等价于 `next_billing_month_start_ms(start_ms, 该账单月的月起算日)`——但 Dart 只传
 /// 窗口起点，不重复传月起算日，故此处按「起点日期 +1 月」直接推进（起点必为该月
 /// 生效日起算日的 00:00，加一月后的夹紧规则与 `timeutil::effective_month_start` 一致）。
-#[cfg_attr(not(test), allow(dead_code))]
+#[allow(dead_code)]
 pub(crate) fn next_window_start(start_ms: i64) -> i64 {
     crate::api_impl::report::next_window_start(start_ms)
 }
@@ -7971,187 +3881,13 @@ pub const RECYCLE_TAB_CYCLE: i64 = 7;
 
 /// 回收站数据（六档软删对象一次取全；加载失败整页报错，单档失败为空表）。
 pub fn list_recycle(book_id: i64) -> Result<RecycleDto, BridgeError> {
-    with_conn(|conn| list_recycle_on(conn, book_id))
+    crate::api_impl::recycle::list_recycle(book_id)
 }
 
 /// 连接级 [`list_recycle`]。
-fn list_recycle_on(conn: &Connection, book_id: i64) -> Result<RecycleDto, StorageError> {
-    let c_repo = CategoryRepo::new(conn);
-    let a_repo = AccountRepo::new(conn);
-    let codes = currency_codes(conn);
-    // 金额文本按账本有效显示币种小数位预格式化（旧非 RMB 待审计账本仍为 CNY 两位），
-    // 与 Dart `moneyTextOf` 的纯数字格式保持一致。
-    let book = BookRepo::new(conn).get(book_id)?;
-    let audit = fx::book_currency_audit(conn, book_id)?;
-    let currencies = fx::currency_map(conn)?;
-    let display = fx::display_currency_for_book(book.currency_id, audit, &currencies);
-    let decimals = display.decimals;
-    // 明细：行名 = 分类名（同明细列表口径）、金额带方向符号（符号在 Rust 侧解析）
-    let details = DetailRepo::new(conn)
-        .list_deleted(book_id)?
-        .into_iter()
-        .map(|d| {
-            let dto = detail_dto_of(&d, &c_repo, &a_repo, &codes, conn);
-            RecycleRowDto {
-                tab: RECYCLE_TAB_DETAIL,
-                id: d.id,
-                title: dto.category_name.clone(),
-                amount_text: format!(
-                    "{}{}",
-                    dto.sign,
-                    format_cents_for_decimals(dto.amount_cents.abs(), decimals)
-                ),
-                time_ms: dto.time_ms,
-                detail_type: dto.detail_type,
-                remark: dto.remark.clone(),
-                kind: 0,
-                month_start: 0,
-                is_pause: false,
-                period: 0,
-                imported: false,
-            }
-        })
-        .collect();
-    let accounts = AccountRepo::new(conn)
-        .list_deleted(book_id)?
-        .into_iter()
-        .map(|a| RecycleRowDto {
-            tab: RECYCLE_TAB_ACCOUNT,
-            id: a.id,
-            title: a.name,
-            amount_text: format_cents_for_decimals(a.balance_cents, decimals),
-            time_ms: 0,
-            detail_type: 0,
-            remark: String::new(),
-            kind: i64::from(a.kind),
-            month_start: 0,
-            is_pause: false,
-            period: 0,
-            imported: false,
-        })
-        .collect();
-    let groups = c_repo
-        .list_deleted_groups(book_id)?
-        .into_iter()
-        .map(|g| RecycleRowDto {
-            tab: RECYCLE_TAB_GROUP,
-            id: g.id,
-            title: g.name,
-            amount_text: String::new(),
-            time_ms: 0,
-            detail_type: 0,
-            remark: String::new(),
-            kind: 0,
-            month_start: 0,
-            is_pause: false,
-            period: 0,
-            imported: false,
-        })
-        .collect();
-    let categories = c_repo
-        .list_deleted_categories(book_id)?
-        .into_iter()
-        .map(|c| RecycleRowDto {
-            tab: RECYCLE_TAB_CATEGORY,
-            id: c.id,
-            title: c.name,
-            amount_text: String::new(),
-            time_ms: 0,
-            detail_type: 0,
-            remark: String::new(),
-            kind: 0,
-            month_start: 0,
-            is_pause: false,
-            period: 0,
-            imported: false,
-        })
-        .collect();
-    let books = BookRepo::new(conn)
-        .list_deleted()?
-        .into_iter()
-        .map(|b| RecycleRowDto {
-            tab: RECYCLE_TAB_BOOK,
-            id: b.id,
-            title: b.name,
-            amount_text: String::new(),
-            time_ms: 0,
-            detail_type: 0,
-            remark: String::new(),
-            kind: 0,
-            month_start: b.month_start.max(1).into(),
-            is_pause: false,
-            period: 0,
-            imported: false,
-        })
-        .collect();
-    let b_repo = BudgetRepo::new(conn);
-    let budget_groups = b_repo
-        .list_deleted_groups(book_id)?
-        .into_iter()
-        .map(|g| RecycleRowDto {
-            tab: RECYCLE_TAB_BUDGET_GROUP,
-            id: g.id,
-            title: g.name,
-            amount_text: String::new(),
-            time_ms: 0,
-            detail_type: 0,
-            remark: String::new(),
-            kind: 0,
-            month_start: 0,
-            is_pause: false,
-            period: 0,
-            imported: false,
-        })
-        .collect();
-    let budgets = b_repo
-        .list_deleted_budgets(book_id)?
-        .into_iter()
-        .map(|b| RecycleRowDto {
-            tab: RECYCLE_TAB_BUDGET,
-            id: b.id,
-            title: b.month.clone(),
-            amount_text: format_cents_for_decimals(b.limit_cents, decimals),
-            time_ms: 0,
-            detail_type: 0,
-            remark: String::new(),
-            kind: i64::from(b.kind),
-            month_start: 0,
-            is_pause: false,
-            period: 0,
-            imported: false,
-        })
-        .collect();
-    let cycles = CycleRepo::new(conn)
-        .list_deleted(book_id)?
-        .into_iter()
-        .map(|c| {
-            let row = cycle_row_of(c);
-            RecycleRowDto {
-                tab: RECYCLE_TAB_CYCLE,
-                id: row.id,
-                title: row.name,
-                amount_text: format_cents_for_decimals(row.amount_cents, decimals),
-                time_ms: row.next_create_ms,
-                detail_type: row.detail_type,
-                remark: row.remark,
-                kind: 0,
-                month_start: 0,
-                is_pause: row.is_pause,
-                period: row.period,
-                imported: row.imported,
-            }
-        })
-        .collect();
-    Ok(RecycleDto {
-        details,
-        accounts,
-        groups,
-        categories,
-        books,
-        budget_groups,
-        budgets,
-        cycles,
-    })
+#[allow(dead_code)]
+pub(crate) fn list_recycle_on(conn: &Connection, book_id: i64) -> Result<RecycleDto, StorageError> {
+    crate::api_impl::recycle::list_recycle_on(conn, book_id)
 }
 
 /// 回收站恢复（`tab` 见 [`RECYCLE_TAB_DETAIL`] 等常量）。
@@ -8161,28 +3897,17 @@ fn list_recycle_on(conn: &Connection, book_id: i64) -> Result<RecycleDto, Storag
 /// - 分类/预算按「先二级/预算再一级/预算组」的存在性区分（id 空间重叠）；
 /// - 账户/账本/周期直接 restore。
 pub fn restore_recycle(tab: i64, id: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| restore_recycle_on(conn, tab, id))
+    crate::api_impl::recycle::restore_recycle(tab, id)
 }
 
 /// 校验回收站条目所属账本可写（`RECYCLE_TAB_BOOK` 豁免：否则无法恢复/清空已删账本）。
-fn ensure_recycle_target_writable(
+#[allow(dead_code)]
+pub(crate) fn ensure_recycle_target_writable(
     conn: &Connection,
     tab: i64,
     id: i64,
 ) -> Result<(), StorageError> {
-    let book_id = match tab {
-        RECYCLE_TAB_BOOK => return Ok(()),
-        RECYCLE_TAB_DETAIL => DetailRepo::new(conn).get(id)?.book_id,
-        RECYCLE_TAB_ACCOUNT => AccountRepo::new(conn).get(id)?.book_id,
-        RECYCLE_TAB_GROUP => CategoryRepo::new(conn).get_group(id)?.book_id,
-        RECYCLE_TAB_CATEGORY => CategoryRepo::new(conn).get_category(id)?.book_id,
-        RECYCLE_TAB_BUDGET_GROUP => BudgetRepo::new(conn).get_group(id)?.book_id,
-        RECYCLE_TAB_BUDGET => BudgetRepo::new(conn).get_budget(id)?.book_id,
-        RECYCLE_TAB_CYCLE => CycleRepo::new(conn).get(id)?.book_id,
-        other => return Err(StorageError::Invalid(format!("未知回收站分档: {other}"))),
-    };
-    fx::ensure_book_writable(conn, book_id)?;
-    Ok(())
+    crate::api_impl::recycle::ensure_recycle_target_writable(conn, tab, id)
 }
 
 /// 回收站批量目标引用（B10 / ADR-0089 §6）。
@@ -8218,7 +3943,7 @@ pub struct BatchRecycleReportDto {
     pub extra_combo_members: i64,
 }
 
-const RECYCLE_PURGE_ORDER: [i64; 8] = [
+pub(crate) const RECYCLE_PURGE_ORDER: [i64; 8] = [
     RECYCLE_TAB_DETAIL,
     RECYCLE_TAB_BUDGET,
     RECYCLE_TAB_BUDGET_GROUP,
@@ -8229,7 +3954,7 @@ const RECYCLE_PURGE_ORDER: [i64; 8] = [
     RECYCLE_TAB_BOOK,
 ];
 
-const RECYCLE_RESTORE_ORDER: [i64; 8] = [
+pub(crate) const RECYCLE_RESTORE_ORDER: [i64; 8] = [
     RECYCLE_TAB_BOOK,
     RECYCLE_TAB_GROUP,
     RECYCLE_TAB_CATEGORY,
@@ -8239,53 +3964,17 @@ const RECYCLE_RESTORE_ORDER: [i64; 8] = [
     RECYCLE_TAB_BUDGET,
     RECYCLE_TAB_DETAIL,
 ];
-
-fn validate_scope1_internal_tabs(tabs: &[i64]) -> Result<Vec<i64>, StorageError> {
-    if tabs.is_empty() {
-        return Err(StorageError::Invalid("回收站页签集合不能为空".into()));
-    }
-    let mut sorted = tabs.to_vec();
-    sorted.sort_unstable();
-    let mut dedup = sorted.clone();
-    dedup.dedup();
-    if dedup.len() != sorted.len() {
-        return Err(StorageError::Invalid("回收站页签集合含重复项".into()));
-    }
-    let ok = matches!(
-        sorted.as_slice(),
-        [0] | [1] | [2] | [3] | [2, 3] | [4] | [5] | [6] | [5, 6] | [7]
-    );
-    if !ok {
-        return Err(StorageError::Invalid("非法回收站页签集合".into()));
-    }
-    Ok(sorted)
+#[allow(dead_code)]
+pub(crate) fn validate_scope1_internal_tabs(tabs: &[i64]) -> Result<Vec<i64>, StorageError> {
+    crate::api_impl::recycle::validate_scope1_internal_tabs(tabs)
 }
 
-fn check_detail_split_merge_restore_guard(
+#[allow(dead_code)]
+pub(crate) fn check_detail_split_merge_restore_guard(
     tx: &Connection,
     old: &Detail,
 ) -> Result<(), StorageError> {
-    if old.split_parent_id.is_some() {
-        return Err(StorageError::Invalid(
-            "拆分父单不能单独恢复：请先处理其子单".into(),
-        ));
-    }
-    if old.merged_into_id.is_some() {
-        return Err(StorageError::Invalid(
-            "已合并的原单不能恢复：合并后的新单仍占用金额".into(),
-        ));
-    }
-    let active_children: i64 = tx.query_row(
-        "SELECT COUNT(*) FROM details WHERE split_parent_id = ?1 AND deleted = 0",
-        [old.id],
-        |row| row.get(0),
-    )?;
-    if active_children > 0 {
-        return Err(StorageError::Invalid(
-            "该账单已拆分出子单，不能直接恢复（会重复记账）".into(),
-        ));
-    }
-    Ok(())
+    crate::api_impl::recycle::check_detail_split_merge_restore_guard(tx, old)
 }
 
 /// 在调用方事务内恢复单笔明细（A11）：
@@ -8294,599 +3983,99 @@ fn check_detail_split_merge_restore_guard(
 /// - 退款子单：校验父单未删并联动恢复关联差额行，重算父单 `refund_amount_cents` 与余额。
 ///
 /// 返回 `(本次实际恢复的组合分片 id 列表, 额外组合分片数)`。
-fn restore_recycle_detail_in_tx(tx: &Connection, id: i64) -> Result<(Vec<i64>, i64), StorageError> {
-    let repo = DetailRepo::new(tx);
-    let old = repo.get(id)?;
-    if !old.deleted {
-        return Err(StorageError::Invalid("该明细不在回收站中".into()));
-    }
-    // A11: 组合任一分片整组原子恢复
-    if let Some(gid) = old.combo_group_id {
-        let mut stmt =
-            tx.prepare("SELECT id FROM details WHERE combo_group_id = ?1 ORDER BY id")?;
-        let member_ids: Vec<i64> = stmt
-            .query_map([gid], |r| r.get::<_, i64>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut members: Vec<Detail> = Vec::with_capacity(member_ids.len());
-        for mid in member_ids {
-            members.push(repo.get(mid)?);
-        }
-        let deleted_members: Vec<&Detail> = members.iter().filter(|m| m.deleted).collect();
-        let mut accounts = Vec::new();
-        let mut restored_ids = Vec::with_capacity(deleted_members.len());
-        for m in &deleted_members {
-            check_detail_split_merge_restore_guard(tx, m)?;
-        }
-        for m in &deleted_members {
-            repo.restore(m.id)?;
-            restored_ids.push(m.id);
-            accounts.push(m.account_id.unwrap_or(0));
-            accounts.push(m.target_account_id.unwrap_or(0));
-        }
-        recalc_accounts_checked(tx, &accounts)?;
-        let extra = i64::try_from(deleted_members.len().saturating_sub(1)).unwrap_or(0);
-        return Ok((restored_ids, extra));
-    }
-
-    // A11: 退款差额行禁单独恢复
-    if old.from_src == source::REFUND && old.detail_type != detail_type::SYSTEM {
-        return Err(StorageError::Invalid(
-            "退款差额行不能单独恢复，请恢复对应的退款子单".into(),
-        ));
-    }
-
-    check_detail_split_merge_restore_guard(tx, &old)?;
-
-    // A11: 退款子单校验父单 deleted=0 并联动恢复关联差额行 + 重算父单 refund_amount_cents
-    if old.from_src == source::REFUND && old.detail_type == detail_type::SYSTEM {
-        let parent_id = old
-            .refund_parent_id
-            .ok_or_else(|| StorageError::Invalid("退款子单缺少父单引用".into()))?;
-        let mut parent = repo.get(parent_id)?;
-        if parent.book_id != old.book_id {
-            return Err(StorageError::Invalid("退款父单与子单不属于同一账本".into()));
-        }
-        fx::ensure_book_writable(tx, parent.book_id)?;
-        if parent.deleted {
-            return Err(StorageError::Invalid(
-                "退款父单仍在回收站，请先恢复父单".into(),
-            ));
-        }
-        let mut accounts = vec![
-            old.account_id.unwrap_or(0),
-            old.target_account_id.unwrap_or(0),
-            parent.account_id.unwrap_or(0),
-            parent.target_account_id.unwrap_or(0),
-        ];
-        repo.restore(id)?;
-        let mut restored_ids = vec![id];
-        let mut diff_stmt = tx.prepare(
-            "SELECT id, account_id, target_account_id FROM details
-             WHERE from_src = ?1 AND detail_type <> ?2 AND refund_parent_id = ?3 AND deleted = 1",
-        )?;
-        let diffs: Vec<(i64, Option<i64>, Option<i64>)> = diff_stmt
-            .query_map(
-                rusqlite::params![source::REFUND, detail_type::SYSTEM, parent_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )?
-            .collect::<Result<Vec<_>, _>>()?;
-        for (diff_id, acc, target) in diffs {
-            repo.restore(diff_id)?;
-            restored_ids.push(diff_id);
-            accounts.push(acc.unwrap_or(0));
-            accounts.push(target.unwrap_or(0));
-        }
-        // 使用 SUM(ABS(amount_cents))，与 save/delete 同口径（收入退款子单金额为负）
-        let total_refund = repo.refund_sum(parent_id)?;
-        parent.refund_amount_cents = (total_refund > 0).then_some(total_refund);
-        repo.update(&parent)?;
-        recalc_accounts_checked(tx, &accounts)?;
-        return Ok((restored_ids, 0));
-    }
-
-    repo.restore(id)?;
-    recalc_accounts_checked(
-        tx,
-        &[
-            old.account_id.unwrap_or(0),
-            old.target_account_id.unwrap_or(0),
-        ],
-    )?;
-    Ok((vec![id], 0))
+#[allow(dead_code)]
+pub(crate) fn restore_recycle_detail_in_tx(
+    tx: &Connection,
+    id: i64,
+) -> Result<(Vec<i64>, i64), StorageError> {
+    crate::api_impl::recycle::restore_recycle_detail_in_tx(tx, id)
 }
 
 /// 在调用方事务内物理删除单笔明细，返回删前 `img_json` 供外层提交后记墓碑。
-fn purge_recycle_detail_in_tx(tx: &Connection, id: i64) -> Result<Option<String>, StorageError> {
-    let old = DetailRepo::new(tx).get(id)?;
-    if !old.deleted {
-        return Err(StorageError::Invalid("该明细不在回收站中".into()));
-    }
-    let previous_img = old.img_json;
-    let combo_group_id = old.combo_group_id;
-    tx.execute(
-        "UPDATE details SET split_parent_id = NULL WHERE split_parent_id = ?1",
-        [id],
-    )?;
-    tx.execute(
-        "UPDATE details SET merged_into_id = NULL WHERE merged_into_id = ?1",
-        [id],
-    )?;
-    tx.execute(
-        "UPDATE details SET combo_group_id = NULL, combo_name = NULL WHERE combo_group_id = ?1",
-        [id],
-    )?;
-    DetailRepo::new(tx).purge(id)?;
-    if let Some(gid) = combo_group_id.filter(|&g| g != id) {
-        let remaining: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM details WHERE combo_group_id = ?1 AND deleted = 0",
-            [gid],
-            |r| r.get(0),
-        )?;
-        if remaining <= 1 {
-            tx.execute(
-                "UPDATE details SET combo_group_id = NULL, combo_name = NULL WHERE combo_group_id = ?1",
-                [gid],
-            )?;
-        }
-    }
-    Ok(previous_img)
+#[allow(dead_code)]
+pub(crate) fn purge_recycle_detail_in_tx(
+    tx: &Connection,
+    id: i64,
+) -> Result<Option<String>, StorageError> {
+    crate::api_impl::recycle::purge_recycle_detail_in_tx(tx, id)
 }
 
-fn ensure_recycle_row_deleted(conn: &Connection, tab: i64, id: i64) -> Result<(), StorageError> {
-    let deleted: bool = match tab {
-        RECYCLE_TAB_DETAIL => DetailRepo::new(conn).get(id)?.deleted,
-        RECYCLE_TAB_ACCOUNT => AccountRepo::new(conn).get(id)?.deleted,
-        RECYCLE_TAB_GROUP => CategoryRepo::new(conn).get_group(id)?.deleted,
-        RECYCLE_TAB_CATEGORY => CategoryRepo::new(conn).get_category(id)?.deleted,
-        RECYCLE_TAB_BOOK => BookRepo::new(conn).get(id)?.deleted,
-        RECYCLE_TAB_BUDGET_GROUP => BudgetRepo::new(conn).get_group(id)?.deleted,
-        RECYCLE_TAB_BUDGET => BudgetRepo::new(conn).get_budget(id)?.deleted,
-        RECYCLE_TAB_CYCLE => CycleRepo::new(conn).get(id)?.deleted,
-        other => return Err(StorageError::Invalid(format!("未知回收站分档: {other}"))),
-    };
-    if !deleted {
-        return Err(StorageError::Invalid("目标不在回收站中".into()));
-    }
-    Ok(())
+#[allow(dead_code)]
+pub(crate) fn ensure_recycle_row_deleted(
+    conn: &Connection,
+    tab: i64,
+    id: i64,
+) -> Result<(), StorageError> {
+    crate::api_impl::recycle::ensure_recycle_row_deleted(conn, tab, id)
 }
 
-fn recycle_target_book_id(conn: &Connection, tab: i64, id: i64) -> Result<i64, StorageError> {
-    match tab {
-        RECYCLE_TAB_DETAIL => Ok(DetailRepo::new(conn).get(id)?.book_id),
-        RECYCLE_TAB_ACCOUNT => Ok(AccountRepo::new(conn).get(id)?.book_id),
-        RECYCLE_TAB_GROUP => Ok(CategoryRepo::new(conn).get_group(id)?.book_id),
-        RECYCLE_TAB_CATEGORY => Ok(CategoryRepo::new(conn).get_category(id)?.book_id),
-        RECYCLE_TAB_BOOK => Ok(id),
-        RECYCLE_TAB_BUDGET_GROUP => Ok(BudgetRepo::new(conn).get_group(id)?.book_id),
-        RECYCLE_TAB_BUDGET => Ok(BudgetRepo::new(conn).get_budget(id)?.book_id),
-        RECYCLE_TAB_CYCLE => Ok(CycleRepo::new(conn).get(id)?.book_id),
-        other => Err(StorageError::Invalid(format!("未知回收站分档: {other}"))),
-    }
+#[allow(dead_code)]
+pub(crate) fn recycle_target_book_id(
+    conn: &Connection,
+    tab: i64,
+    id: i64,
+) -> Result<i64, StorageError> {
+    crate::api_impl::recycle::recycle_target_book_id(conn, tab, id)
 }
 
-fn list_deleted_ids_for_tab(
+#[allow(dead_code)]
+pub(crate) fn list_deleted_ids_for_tab(
     conn: &Connection,
     book_id: i64,
     tab: i64,
 ) -> Result<Vec<i64>, StorageError> {
-    let (sql, scoped) = match tab {
-        RECYCLE_TAB_DETAIL => (
-            "SELECT id FROM details WHERE book_id = ?1 AND deleted = 1 ORDER BY id",
-            true,
-        ),
-        RECYCLE_TAB_ACCOUNT => (
-            "SELECT id FROM accounts WHERE book_id = ?1 AND deleted = 1 ORDER BY id",
-            true,
-        ),
-        RECYCLE_TAB_GROUP => (
-            "SELECT id FROM type_groups WHERE book_id = ?1 AND deleted = 1 ORDER BY id",
-            true,
-        ),
-        RECYCLE_TAB_CATEGORY => (
-            "SELECT id FROM categories WHERE book_id = ?1 AND deleted = 1 ORDER BY id",
-            true,
-        ),
-        RECYCLE_TAB_BOOK => ("SELECT id FROM books WHERE deleted = 1 ORDER BY id", false),
-        RECYCLE_TAB_BUDGET_GROUP => (
-            "SELECT id FROM budget_groups WHERE book_id = ?1 AND deleted = 1 ORDER BY id",
-            true,
-        ),
-        RECYCLE_TAB_BUDGET => (
-            "SELECT id FROM budgets WHERE book_id = ?1 AND deleted = 1 ORDER BY id",
-            true,
-        ),
-        RECYCLE_TAB_CYCLE => (
-            "SELECT id FROM cycles WHERE book_id = ?1 AND deleted = 1 ORDER BY id",
-            true,
-        ),
-        other => return Err(StorageError::Invalid(format!("未知回收站分档: {other}"))),
-    };
-    let mut stmt = conn.prepare(sql)?;
-    let rows = if scoped {
-        stmt.query_map([book_id], |r| r.get::<_, i64>(0))?
-            .collect::<Result<Vec<_>, _>>()?
-    } else {
-        stmt.query_map([], |r| r.get::<_, i64>(0))?
-            .collect::<Result<Vec<_>, _>>()?
-    };
-    Ok(rows)
+    crate::api_impl::recycle::list_deleted_ids_for_tab(conn, book_id, tab)
 }
 
-fn expand_batch_recycle_targets(
+#[allow(dead_code)]
+pub(crate) fn expand_batch_recycle_targets(
     conn: &Connection,
     input: &BatchRecycleInput,
     is_purge: bool,
 ) -> Result<(i64, Vec<RecycleTargetRef>), StorageError> {
-    match input.scope {
-        0 => {
-            if input.targets.is_empty() {
-                return Err(StorageError::Invalid("未选择回收站条目".into()));
-            }
-            let mut seen = std::collections::HashSet::with_capacity(input.targets.len());
-            for t in &input.targets {
-                if !(0..=7).contains(&t.tab) {
-                    return Err(StorageError::Invalid(format!("未知回收站分档: {}", t.tab)));
-                }
-                if !seen.insert((t.tab, t.id)) {
-                    return Err(StorageError::Invalid("回收站批量目标含重复项".into()));
-                }
-                if t.tab != RECYCLE_TAB_BOOK {
-                    let actual_book = recycle_target_book_id(conn, t.tab, t.id)?;
-                    if actual_book != input.book_id {
-                        return Err(StorageError::Invalid("回收站目标不属于当前账本".into()));
-                    }
-                }
-                ensure_recycle_target_writable(conn, t.tab, t.id)?;
-                ensure_recycle_row_deleted(conn, t.tab, t.id)?;
-            }
-            let requested = i64::try_from(input.targets.len()).unwrap_or(0);
-            let order: &[i64] = if is_purge {
-                &RECYCLE_PURGE_ORDER
-            } else {
-                &RECYCLE_RESTORE_ORDER
-            };
-            let tab_rank = |tab: i64| order.iter().position(|&o| o == tab).unwrap_or(order.len());
-            if is_purge {
-                let mut sorted = input.targets.clone();
-                sorted.sort_by_key(|t| (tab_rank(t.tab), t.id));
-                return Ok((requested, sorted));
-            }
-            // scope=0 恢复：确定性拓扑归一化，消除输入顺序依赖。
-            // 退款差额行同批含对应退款子单时归并由子单联动恢复；单独出现则在展开阶段即拒绝。
-            let d_repo = DetailRepo::new(conn);
-            let mut detail_map = std::collections::HashMap::new();
-            let mut refund_child_parents = std::collections::HashSet::new();
-            for t in &input.targets {
-                if t.tab == RECYCLE_TAB_DETAIL {
-                    let d = d_repo.get(t.id)?;
-                    if d.from_src == source::REFUND && d.detail_type == detail_type::SYSTEM {
-                        if let Some(pid) = d.refund_parent_id {
-                            refund_child_parents.insert(pid);
-                        }
-                    }
-                    detail_map.insert(t.id, d);
-                }
-            }
-            let mut normalized = Vec::with_capacity(input.targets.len());
-            for t in &input.targets {
-                if t.tab == RECYCLE_TAB_DETAIL {
-                    let d = &detail_map[&t.id];
-                    if d.from_src == source::REFUND && d.detail_type != detail_type::SYSTEM {
-                        let linked = d
-                            .refund_parent_id
-                            .is_some_and(|pid| refund_child_parents.contains(&pid));
-                        if !linked {
-                            return Err(StorageError::Invalid(
-                                "退款差额行不能单独恢复，请恢复对应的退款子单".into(),
-                            ));
-                        }
-                        continue;
-                    }
-                }
-                normalized.push(t.clone());
-            }
-            // 明细内非退款/父单/组合行先于退款子单，保证 [child, parent] 与 [parent, child] 一致。
-            normalized.sort_by_key(|t| {
-                let sub_rank = if t.tab == RECYCLE_TAB_DETAIL {
-                    let d = &detail_map[&t.id];
-                    if d.from_src == source::REFUND && d.detail_type == detail_type::SYSTEM {
-                        1usize
-                    } else {
-                        0usize
-                    }
-                } else {
-                    0usize
-                };
-                (tab_rank(t.tab), sub_rank, t.id)
-            });
-            Ok((requested, normalized))
-        }
-        1 => {
-            let valid_tabs = validate_scope1_internal_tabs(&input.internal_tabs)?;
-            let order: &[i64] = if is_purge {
-                &RECYCLE_PURGE_ORDER
-            } else {
-                &RECYCLE_RESTORE_ORDER
-            };
-            let mut out = Vec::new();
-            for &tab in order {
-                if !valid_tabs.contains(&tab) {
-                    continue;
-                }
-                if tab != RECYCLE_TAB_BOOK {
-                    fx::ensure_book_writable(conn, input.book_id)?;
-                }
-                for id in list_deleted_ids_for_tab(conn, input.book_id, tab)? {
-                    out.push(RecycleTargetRef { tab, id });
-                }
-            }
-            let requested = i64::try_from(out.len()).unwrap_or(0);
-            Ok((requested, out))
-        }
-        2 => {
-            let order: &[i64] = if is_purge {
-                &RECYCLE_PURGE_ORDER
-            } else {
-                &RECYCLE_RESTORE_ORDER
-            };
-            let mut out = Vec::new();
-            let mut checked_book_gate = false;
-            for &tab in order {
-                if tab != RECYCLE_TAB_BOOK && !checked_book_gate {
-                    let ids = list_deleted_ids_for_tab(conn, input.book_id, tab)?;
-                    if !ids.is_empty() {
-                        fx::ensure_book_writable(conn, input.book_id)?;
-                        checked_book_gate = true;
-                    }
-                    for id in ids {
-                        out.push(RecycleTargetRef { tab, id });
-                    }
-                } else {
-                    for id in list_deleted_ids_for_tab(conn, input.book_id, tab)? {
-                        out.push(RecycleTargetRef { tab, id });
-                    }
-                }
-            }
-            let requested = i64::try_from(out.len()).unwrap_or(0);
-            Ok((requested, out))
-        }
-        other => Err(StorageError::Invalid(format!(
-            "非法回收站批量范围: {other}"
-        ))),
-    }
+    crate::api_impl::recycle::expand_batch_recycle_targets(conn, input, is_purge)
 }
 
 /// 回收站多 scope 严格 All-or-Nothing 批量恢复（B10 / ADR-0089 §6）。
 pub fn restore_recycle_batch(
     input: BatchRecycleInput,
 ) -> Result<BatchRecycleReportDto, BridgeError> {
-    with_conn(|conn| restore_recycle_batch_on(conn, &input))
+    crate::api_impl::recycle::restore_recycle_batch(input)
 }
 
-fn restore_recycle_batch_on(
+#[allow(dead_code)]
+pub(crate) fn restore_recycle_batch_on(
     conn: &Connection,
     input: &BatchRecycleInput,
 ) -> Result<BatchRecycleReportDto, StorageError> {
-    let tx = conn.unchecked_transaction()?;
-    let (requested, targets) = expand_batch_recycle_targets(&tx, input, false)?;
-    let explicit_details: std::collections::HashSet<i64> = if input.scope == 0 {
-        input
-            .targets
-            .iter()
-            .filter(|t| t.tab == RECYCLE_TAB_DETAIL)
-            .map(|t| t.id)
-            .collect()
-    } else {
-        targets
-            .iter()
-            .filter(|t| t.tab == RECYCLE_TAB_DETAIL)
-            .map(|t| t.id)
-            .collect()
-    };
-    let mut affected = 0i64;
-    let mut extra_combo_members = 0i64;
-    let mut already_restored_details = std::collections::HashSet::new();
-
-    for t in targets {
-        #[cfg(test)]
-        {
-            TEST_RESTORE_ORDER_TRACE.with(|v| v.borrow_mut().push(t.tab));
-            if TEST_RESTORE_FAIL_AT_TAB.with(|c| c.get()) == Some(t.tab) {
-                return Err(StorageError::Invalid(format!(
-                    "injected restore failure at tab {}",
-                    t.tab
-                )));
-            }
-        }
-        match t.tab {
-            RECYCLE_TAB_DETAIL => {
-                if already_restored_details.contains(&t.id) {
-                    continue;
-                }
-                let is_combo = DetailRepo::new(&tx).get(t.id)?.combo_group_id.is_some();
-                let (restored_ids, _) = restore_recycle_detail_in_tx(&tx, t.id)?;
-                let mut explicit_hit = 0i64;
-                let mut non_explicit_hit = 0i64;
-                for rid in restored_ids {
-                    already_restored_details.insert(rid);
-                    if explicit_details.contains(&rid) {
-                        explicit_hit += 1;
-                    } else {
-                        non_explicit_hit += 1;
-                    }
-                }
-                affected += explicit_hit;
-                if is_combo {
-                    extra_combo_members += non_explicit_hit;
-                }
-            }
-            RECYCLE_TAB_ACCOUNT => {
-                AccountRepo::new(&tx).restore(t.id)?;
-                affected += 1;
-            }
-            RECYCLE_TAB_GROUP => {
-                CategoryRepo::new(&tx).restore_group(t.id)?;
-                affected += 1;
-            }
-            RECYCLE_TAB_CATEGORY => {
-                CategoryRepo::new(&tx).restore_category(t.id)?;
-                affected += 1;
-            }
-            RECYCLE_TAB_BOOK => {
-                BookRepo::new(&tx).restore(t.id)?;
-                affected += 1;
-            }
-            RECYCLE_TAB_BUDGET_GROUP => {
-                BudgetRepo::new(&tx).restore_group(t.id)?;
-                affected += 1;
-            }
-            RECYCLE_TAB_BUDGET => {
-                BudgetRepo::new(&tx).restore_budget(t.id)?;
-                affected += 1;
-            }
-            RECYCLE_TAB_CYCLE => {
-                CycleRepo::new(&tx).restore(t.id)?;
-                affected += 1;
-            }
-            other => return Err(StorageError::Invalid(format!("未知回收站分档: {other}"))),
-        }
-    }
-    tx.commit()?;
-    Ok(BatchRecycleReportDto {
-        requested,
-        affected,
-        extra_combo_members,
-    })
+    crate::api_impl::recycle::restore_recycle_batch_on(conn, input)
 }
 
 /// 回收站多 scope 严格 All-or-Nothing 批量彻底删除（B10 / ADR-0089 §6）。
 pub fn purge_recycle_batch(input: BatchRecycleInput) -> Result<BatchRecycleReportDto, BridgeError> {
-    let (_, _, photo_root) = rstar_paths()?;
-    with_conn(|conn| purge_recycle_batch_on(conn, &input, &photo_root))
+    crate::api_impl::recycle::purge_recycle_batch(input)
 }
 
-fn purge_recycle_batch_on(
+#[allow(dead_code)]
+pub(crate) fn purge_recycle_batch_on(
     conn: &Connection,
     input: &BatchRecycleInput,
     photo_root: &std::path::Path,
 ) -> Result<BatchRecycleReportDto, StorageError> {
-    let (requested, targets, all_photo_ops, purged_books, affected) = {
-        let tx = conn.unchecked_transaction()?;
-        let (requested, targets) = expand_batch_recycle_targets(&tx, input, true)?;
-        let now = wall_clock_ms();
-        let mut affected = 0i64;
-        let mut all_photo_ops: Vec<rstar_storage::photo_sync::DeleteOp> = Vec::new();
-        let mut purged_books: Vec<i64> = Vec::new();
-
-        for t in &targets {
-            #[cfg(test)]
-            if TEST_PURGE_FAIL_AT_TAB.with(|c| c.get()) == Some(t.tab) {
-                return Err(StorageError::Invalid(format!(
-                    "injected purge failure at tab {}",
-                    t.tab
-                )));
-            }
-            match t.tab {
-                RECYCLE_TAB_DETAIL => {
-                    let prev = purge_recycle_detail_in_tx(&tx, t.id)?;
-                    let ops = collect_photo_removal_ops(
-                        &tx,
-                        prev.as_deref(),
-                        None,
-                        rstar_storage::photo_sync::DeleteSource::Purge,
-                        t.id,
-                        now,
-                    )?;
-                    all_photo_ops.extend(ops);
-                    affected += 1;
-                }
-                RECYCLE_TAB_ACCOUNT => {
-                    AccountRepo::new(&tx).purge(t.id)?;
-                    affected += 1;
-                }
-                RECYCLE_TAB_GROUP => {
-                    CategoryRepo::new(&tx).purge_group(t.id)?;
-                    affected += 1;
-                }
-                RECYCLE_TAB_CATEGORY => {
-                    CategoryRepo::new(&tx).purge_category(t.id)?;
-                    affected += 1;
-                }
-                RECYCLE_TAB_BOOK => {
-                    rstar_storage::repo::book::purge_in_tx(&tx, t.id)?;
-                    purged_books.push(t.id);
-                    affected += 1;
-                }
-                RECYCLE_TAB_BUDGET_GROUP => {
-                    BudgetRepo::new(&tx).purge_group(t.id)?;
-                    affected += 1;
-                }
-                RECYCLE_TAB_BUDGET => {
-                    BudgetRepo::new(&tx).purge_budget(t.id)?;
-                    affected += 1;
-                }
-                RECYCLE_TAB_CYCLE => {
-                    CycleRepo::new(&tx).purge(t.id)?;
-                    affected += 1;
-                }
-                other => return Err(StorageError::Invalid(format!("未知回收站分档: {other}"))),
-            }
-        }
-        tx.commit()?;
-        (
-            requested,
-            targets.len(),
-            all_photo_ops,
-            purged_books,
-            affected,
-        )
-    };
-    let _ = targets;
-    // 边车墓碑文件无法纳入 SQLite 事务：只在 commit 成功后一次性写入；
-    // 若边车追加失败，仅记错误日志，绝不把已提交的 DB 彻底删除回报为失败。
-    if !all_photo_ops.is_empty() {
-        if let Some(db_path) = photo_sync_db_path() {
-            if let Err(e) = rstar_storage::photo_sync::append_delete_ops(&db_path, &all_photo_ops) {
-                log::error!("批量彻底删除提交后追加照片墓碑失败: {e}");
-            }
-        }
-    }
-    for book_id in purged_books {
-        rstar_storage::photo_sync::remove_unreferenced_book_photos(conn, photo_root, book_id)?;
-    }
-    Ok(BatchRecycleReportDto {
-        requested,
-        affected,
-        extra_combo_members: 0,
-    })
+    crate::api_impl::recycle::purge_recycle_batch_on(conn, input, photo_root)
 }
 
 #[cfg(test)]
 thread_local! {
-    static TEST_PURGE_FAIL_AT_TAB: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
-    static TEST_RESTORE_FAIL_AT_TAB: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
-    static TEST_RESTORE_ORDER_TRACE: std::cell::RefCell<Vec<i64>> = const { std::cell::RefCell::new(Vec::new()) };
+    pub(crate) static TEST_PURGE_FAIL_AT_TAB: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
+    pub(crate) static TEST_RESTORE_FAIL_AT_TAB: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
+    pub(crate) static TEST_RESTORE_ORDER_TRACE: std::cell::RefCell<Vec<i64>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// 连接级 [`restore_recycle`]。
-fn restore_recycle_on(conn: &Connection, tab: i64, id: i64) -> Result<(), StorageError> {
-    ensure_recycle_target_writable(conn, tab, id)?;
-    match tab {
-        RECYCLE_TAB_DETAIL => {
-            let tx = conn.unchecked_transaction()?;
-            restore_recycle_detail_in_tx(&tx, id)?;
-            tx.commit()?;
-            Ok(())
-        }
-        RECYCLE_TAB_ACCOUNT => AccountRepo::new(conn).restore(id),
-        RECYCLE_TAB_GROUP => CategoryRepo::new(conn).restore_group(id),
-        RECYCLE_TAB_CATEGORY => CategoryRepo::new(conn).restore_category(id),
-        RECYCLE_TAB_BOOK => BookRepo::new(conn).restore(id),
-        RECYCLE_TAB_BUDGET_GROUP => BudgetRepo::new(conn).restore_group(id),
-        RECYCLE_TAB_BUDGET => BudgetRepo::new(conn).restore_budget(id),
-        RECYCLE_TAB_CYCLE => CycleRepo::new(conn).restore(id),
-        other => Err(StorageError::Invalid(format!("未知回收站分档: {other}"))),
-    }
+#[allow(dead_code)]
+pub(crate) fn restore_recycle_on(conn: &Connection, tab: i64, id: i64) -> Result<(), StorageError> {
+    crate::api_impl::recycle::restore_recycle_on(conn, tab, id)
 }
 
 /// 回收站彻底删除（物理 DELETE；调用方 UI 负责两击确认）。
@@ -8894,50 +4083,18 @@ fn restore_recycle_on(conn: &Connection, tab: i64, id: i64) -> Result<(), Storag
 /// 口径同旧 `purge_recycle_item`：分类/预算按存在性区分二级/一级、预算/预算组；
 /// 周期 purge 先把 `details.cycle_id` 置 NULL（历史账单保留）。
 pub fn purge_recycle(tab: i64, id: i64) -> Result<(), BridgeError> {
-    let (_, _, photo_root) = rstar_paths()?;
-    with_conn(|conn| purge_recycle_on(conn, tab, id, &photo_root))
+    crate::api_impl::recycle::purge_recycle(tab, id)
 }
 
 /// 连接级 [`purge_recycle`]。
-fn purge_recycle_on(
+#[allow(dead_code)]
+pub(crate) fn purge_recycle_on(
     conn: &Connection,
     tab: i64,
     id: i64,
     photo_root: &std::path::Path,
 ) -> Result<(), StorageError> {
-    ensure_recycle_target_writable(conn, tab, id)?;
-    match tab {
-        RECYCLE_TAB_DETAIL => {
-            let tx = conn.unchecked_transaction()?;
-            let previous_img = purge_recycle_detail_in_tx(&tx, id)?;
-            let ops = collect_photo_removal_ops(
-                &tx,
-                previous_img.as_deref(),
-                None,
-                rstar_storage::photo_sync::DeleteSource::Purge,
-                id,
-                wall_clock_ms(),
-            )?;
-            tx.commit()?;
-            // 边车墓碑文件无法纳入 SQLite 事务：提交后失败仅记日志，不回滚/误报失败。
-            if !ops.is_empty() {
-                if let Some(db_path) = photo_sync_db_path() {
-                    if let Err(e) = rstar_storage::photo_sync::append_delete_ops(&db_path, &ops) {
-                        log::error!("彻底删除提交后追加照片墓碑失败 detail_id={id}: {e}");
-                    }
-                }
-            }
-            Ok(())
-        }
-        RECYCLE_TAB_ACCOUNT => AccountRepo::new(conn).purge(id),
-        RECYCLE_TAB_GROUP => CategoryRepo::new(conn).purge_group(id),
-        RECYCLE_TAB_CATEGORY => CategoryRepo::new(conn).purge_category(id),
-        RECYCLE_TAB_BOOK => BookRepo::new(conn).purge(id, photo_root),
-        RECYCLE_TAB_BUDGET_GROUP => BudgetRepo::new(conn).purge_group(id),
-        RECYCLE_TAB_BUDGET => BudgetRepo::new(conn).purge_budget(id),
-        RECYCLE_TAB_CYCLE => CycleRepo::new(conn).purge(id),
-        other => Err(StorageError::Invalid(format!("未知回收站分档: {other}"))),
-    }
+    crate::api_impl::recycle::purge_recycle_on(conn, tab, id, photo_root)
 }
 
 // ---------- 预算 ----------
@@ -8997,150 +4154,66 @@ pub fn list_budgets_window(
     month_end_ms: i64,
     month_text: String,
 ) -> Result<BudgetsPageDto, BridgeError> {
-    with_conn(|conn| {
-        list_budgets_range_on(conn, book_id, month_start_ms, month_end_ms, &month_text)
-    })
+    crate::api_impl::budget::list_budgets_window(book_id, month_start_ms, month_end_ms, month_text)
 }
 
 /// 连接级 [`list_budgets`]。
 ///
 /// `month_start_ms` 传当前账单月窗口起点（Dart 由 [`billing_month_window`] 取得）；
 /// `utc_offset_ms` 预留（预算已花按窗口聚合，不需本地日换算，保留入参以对齐 WP 规格）。
-#[cfg_attr(not(test), allow(dead_code))]
-fn list_budgets_on(
+#[allow(dead_code)]
+pub(crate) fn list_budgets_on(
     conn: &Connection,
     book_id: i64,
     month_start_ms: i64,
     _utc_offset_ms: i64,
 ) -> Result<BudgetsPageDto, StorageError> {
-    let month = month_text_of(month_start_ms);
-    let month_end = next_window_start(month_start_ms);
-    list_budgets_range_on(conn, book_id, month_start_ms, month_end, &month)
+    crate::api_impl::budget::list_budgets_on(conn, book_id, month_start_ms, _utc_offset_ms)
 }
 
 /// [`list_budgets`] / [`list_budgets_window`] 的共享实现。
-fn list_budgets_range_on(
+#[allow(dead_code)]
+pub(crate) fn list_budgets_range_on(
     conn: &Connection,
     book_id: i64,
     month_start_ms: i64,
     month_end_ms: i64,
     month: &str,
 ) -> Result<BudgetsPageDto, StorageError> {
-    if month_start_ms >= month_end_ms {
-        return Err(StorageError::Invalid("时间窗口必须左闭右开且非空".into()));
-    }
-    let month = month.trim();
-    if month.is_empty() {
-        return Err(StorageError::Invalid("预算月份不能为空".into()));
-    }
-    // 当月全量明细（软删已在 SQL 过滤）→ 每条预算的已花（纯函数聚合，同旧 UI）
-    let details = DetailRepo::new(conn).list_by_range(book_id, month_start_ms, month_end_ms)?;
-    let c_repo = CategoryRepo::new(conn);
-    let mut group_names: HashMap<i64, String> = HashMap::new();
-    let mut cat_names: HashMap<i64, String> = HashMap::new();
-    let budgets = BudgetRepo::new(conn).list_budgets_by_month(book_id, month)?;
-    // RP-32：总预算与本月已支出各聚合一次，避免把嵌套预算行的 spent 相加。
-    let total_limit_cents = budgets
-        .iter()
-        .filter(|b| b.kind == 0)
-        .map(|b| b.limit_cents)
-        .sum();
-    let has_total_budget = budgets.iter().any(|b| b.kind == 0);
-    let month_spent_cents = details.iter().map(Detail::budget_spent_delta).sum();
-    let rows = budgets
-        .into_iter()
-        .map(|b| {
-            let name = match b.kind {
-                1 => b.class_group_id.map_or_else(String::new, |gid| {
-                    group_names
-                        .entry(gid)
-                        .or_insert_with(|| {
-                            c_repo.get_group(gid).map(|g| g.name).unwrap_or_default()
-                        })
-                        .clone()
-                }),
-                2 => b.class_category_id.map_or_else(String::new, |cid| {
-                    cat_names
-                        .entry(cid)
-                        .or_insert_with(|| {
-                            c_repo.get_category(cid).map(|c| c.name).unwrap_or_default()
-                        })
-                        .clone()
-                }),
-                _ => String::new(), // 总预算：名称文案由 Dart l10n 渲染
-            };
-            budget_row_of(&b, name, &details)
-        })
-        .collect();
-    Ok(BudgetsPageDto {
-        month: month.to_string(),
-        rows,
-        total_limit_cents,
-        month_spent_cents,
-        has_total_budget,
-        groups: list_groups_on(conn, book_id, i64::from(detail_type::EXPENSE))?,
-        categories: CategoryRepo::new(conn)
-            .list_categories_by_book(book_id, detail_type::EXPENSE)?
-            .into_iter()
-            .map(|c| CategoryDto {
-                id: c.id,
-                group_id: c.group_id,
-                name: c.name,
-            })
-            .collect(),
-    })
+    crate::api_impl::budget::list_budgets_range_on(
+        conn,
+        book_id,
+        month_start_ms,
+        month_end_ms,
+        month,
+    )
 }
 
 /// `Budget` + 行名 + 当月明细 → 预算行 DTO（已花/剩余/超支在 Rust 侧判定）。
-fn budget_row_of(b: &Budget, name: String, details: &[Detail]) -> BudgetRowDto {
-    let spent = budget_spent_cents(details, b.kind, b.class_group_id, b.class_category_id);
-    BudgetRowDto {
-        id: b.id,
-        month: b.month.clone(),
-        kind: i64::from(b.kind),
-        limit_cents: b.limit_cents,
-        spent_cents: spent,
-        remaining_cents: b.limit_cents - spent,
-        overspent: spent > b.limit_cents,
-        class_group_id: b.class_group_id.unwrap_or(0),
-        class_category_id: b.class_category_id.unwrap_or(0),
-        name,
-    }
+#[allow(dead_code)]
+pub(crate) fn budget_row_of(b: &Budget, name: String, details: &[Detail]) -> BudgetRowDto {
+    crate::api_impl::budget::budget_row_of(b, name, details)
 }
 
 /// 预算当期已花聚合（ADR-0039 D5；I1.3 源 `q.h` 口径）：
 /// 只计支出；**计入 `not_include`**，排软删、未结算 pre、`bx_state != 0`、
 /// `is_reimburse`；按退款净额 `amount - refundAmount`。
 /// kind 0 = 全部支出、1 = 限定一级分类、2 = 限定二级分类。
-fn budget_spent_cents(
+#[allow(dead_code)]
+pub(crate) fn budget_spent_cents(
     details: &[Detail],
     kind: i32,
     class_group_id: Option<i64>,
     class_category_id: Option<i64>,
 ) -> i64 {
-    let mut sum = 0i64;
-    for d in details {
-        let delta = d.budget_spent_delta();
-        if delta == 0 {
-            continue;
-        }
-        let hit = match kind {
-            1 => d.group_id == class_group_id,
-            2 => d.category_id == class_category_id,
-            _ => true,
-        };
-        if hit {
-            sum += delta;
-        }
-    }
-    sum
+    crate::api_impl::budget::budget_spent_cents(details, kind, class_group_id, class_category_id)
 }
 
 /// 新建预算（挂 `month_start_ms` 所在账单月；排序接到队尾——口径同旧 `save_budget_form`）。
 /// 连接级 `insert_budget`（已移除零调用 FRB 导出，保留内部实现）。
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(test), allow(dead_code))]
-fn insert_budget_on(
+#[allow(dead_code)]
+pub(crate) fn insert_budget_on(
     conn: &Connection,
     book_id: i64,
     month_start_ms: i64,
@@ -9149,34 +4222,14 @@ fn insert_budget_on(
     class_group_id: i64,
     class_category_id: i64,
 ) -> Result<i64, StorageError> {
-    fx::ensure_book_writable(conn, book_id)?;
-    if limit_cents <= 0 {
-        return Err(StorageError::Invalid("金额必须大于 0".into()));
-    }
-    let kind =
-        i32::try_from(kind).map_err(|_| StorageError::Invalid(format!("非法预算档位: {kind}")))?;
-    // 绑定校验：一级/二级档位必须选中对应分类（同旧 UI）
-    let (group_id, category_id) = match kind {
-        1 if class_group_id <= 0 => {
-            return Err(StorageError::Invalid("请选择一级分类".into()));
-        }
-        2 if class_category_id <= 0 => {
-            return Err(StorageError::Invalid("请选择二级分类".into()));
-        }
-        _ => (
-            (class_group_id > 0).then_some(class_group_id),
-            (class_category_id > 0).then_some(class_category_id),
-        ),
-    };
-    let month = month_text_of(month_start_ms);
-    insert_budget_in_month_on(
+    crate::api_impl::budget::insert_budget_on(
         conn,
         book_id,
-        &month,
+        month_start_ms,
         kind,
         limit_cents,
-        group_id,
-        category_id,
+        class_group_id,
+        class_category_id,
     )
 }
 
@@ -9189,47 +4242,29 @@ pub fn insert_budget_at(
     class_group_id: i64,
     class_category_id: i64,
 ) -> Result<i64, BridgeError> {
-    with_conn(|conn| {
-        if limit_cents <= 0 {
-            return Err(StorageError::Invalid("金额必须大于 0".into()));
-        }
-        let kind = i32::try_from(kind)
-            .map_err(|_| StorageError::Invalid(format!("非法预算档位: {kind}")))?;
-        let (group_id, category_id) = budget_bindings(kind, class_group_id, class_category_id)?;
-        let month = month_text.trim();
-        if month.is_empty() {
-            return Err(StorageError::Invalid("预算月份不能为空".into()));
-        }
-        insert_budget_in_month_on(
-            conn,
-            book_id,
-            month,
-            kind,
-            limit_cents,
-            group_id,
-            category_id,
-        )
-    })
+    crate::api_impl::budget::insert_budget_at(
+        book_id,
+        month_text,
+        kind,
+        limit_cents,
+        class_group_id,
+        class_category_id,
+    )
 }
 
 /// 预算档位/绑定校验（旧 UI 口径）。
-fn budget_bindings(
+#[allow(dead_code)]
+pub(crate) fn budget_bindings(
     kind: i32,
     class_group_id: i64,
     class_category_id: i64,
 ) -> Result<(Option<i64>, Option<i64>), StorageError> {
-    match kind {
-        1 if class_group_id <= 0 => Err(StorageError::Invalid("请选择一级分类".into())),
-        2 if class_category_id <= 0 => Err(StorageError::Invalid("请选择二级分类".into())),
-        _ => Ok((
-            (class_group_id > 0).then_some(class_group_id),
-            (class_category_id > 0).then_some(class_category_id),
-        )),
-    }
+    crate::api_impl::budget::budget_bindings(kind, class_group_id, class_category_id)
 }
 
 /// [`insert_budget`] / [`insert_budget_at`] 的共享写入。
-fn insert_budget_in_month_on(
+#[allow(dead_code)]
+pub(crate) fn insert_budget_in_month_on(
     conn: &Connection,
     book_id: i64,
     month: &str,
@@ -9238,22 +4273,15 @@ fn insert_budget_in_month_on(
     group_id: Option<i64>,
     category_id: Option<i64>,
 ) -> Result<i64, StorageError> {
-    fx::ensure_book_writable(conn, book_id)?;
-    let repo = BudgetRepo::new(conn);
-    let sort = repo
-        .list_budgets_by_month(book_id, month)?
-        .last()
-        .map_or(0, |b| b.sort + 1);
-    repo.insert_budget(&Budget {
+    crate::api_impl::budget::insert_budget_in_month_on(
+        conn,
         book_id,
-        month: month.to_string(),
+        month,
         kind,
         limit_cents,
-        class_group_id: group_id,
-        class_category_id: category_id,
-        sort,
-        ..Default::default()
-    })
+        group_id,
+        category_id,
+    )
 }
 
 /// 编辑预算（仅覆盖档位/绑定/限额；月份/排序保持原值——口径同旧 UI 编辑分支）。
@@ -9264,20 +4292,12 @@ pub fn update_budget(
     class_group_id: i64,
     class_category_id: i64,
 ) -> Result<(), BridgeError> {
-    with_conn(|conn| {
-        update_budget_on(
-            conn,
-            id,
-            kind,
-            limit_cents,
-            class_group_id,
-            class_category_id,
-        )
-    })
+    crate::api_impl::budget::update_budget(id, kind, limit_cents, class_group_id, class_category_id)
 }
 
 /// 连接级 [`update_budget`]。
-fn update_budget_on(
+#[allow(dead_code)]
+pub(crate) fn update_budget_on(
     conn: &Connection,
     id: i64,
     kind: i64,
@@ -9285,46 +4305,25 @@ fn update_budget_on(
     class_group_id: i64,
     class_category_id: i64,
 ) -> Result<(), StorageError> {
-    let book_id: i64 = conn.query_row("SELECT book_id FROM budgets WHERE id = ?1", [id], |r| {
-        r.get(0)
-    })?;
-    fx::ensure_book_writable(conn, book_id)?;
-    if limit_cents <= 0 {
-        return Err(StorageError::Invalid("金额必须大于 0".into()));
-    }
-    let kind =
-        i32::try_from(kind).map_err(|_| StorageError::Invalid(format!("非法预算档位: {kind}")))?;
-    let (group_id, category_id) = match kind {
-        1 if class_group_id <= 0 => {
-            return Err(StorageError::Invalid("请选择一级分类".into()));
-        }
-        2 if class_category_id <= 0 => {
-            return Err(StorageError::Invalid("请选择二级分类".into()));
-        }
-        _ => (
-            (class_group_id > 0).then_some(class_group_id),
-            (class_category_id > 0).then_some(class_category_id),
-        ),
-    };
-    let repo = BudgetRepo::new(conn);
-    let mut b = repo.get_budget(id)?;
-    b.kind = kind;
-    b.limit_cents = limit_cents;
-    b.class_group_id = group_id;
-    b.class_category_id = category_id;
-    repo.update_budget(&b)
+    crate::api_impl::budget::update_budget_on(
+        conn,
+        id,
+        kind,
+        limit_cents,
+        class_group_id,
+        class_category_id,
+    )
 }
 
 /// 软删预算（调用方 UI 负责两击确认；回收站预算档可恢复）。
 pub fn soft_delete_budget(id: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| soft_delete_budget_on(conn, id))
+    crate::api_impl::budget::soft_delete_budget(id)
 }
 
 /// 连接级 [`soft_delete_budget`]。
-fn soft_delete_budget_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
-    let book_id = BudgetRepo::new(conn).get_budget(id)?.book_id;
-    fx::ensure_book_writable(conn, book_id)?;
-    BudgetRepo::new(conn).soft_delete_budget(id)
+#[allow(dead_code)]
+pub(crate) fn soft_delete_budget_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
+    crate::api_impl::budget::soft_delete_budget_on(conn, id)
 }
 
 // ---------- 周期账单 ----------
@@ -9401,64 +4400,29 @@ pub struct CyclesPageDto {
 
 /// 周期账单页数据（口径同旧 ui/cycles.rs：模板解析失败 = 导入历史行）。
 pub fn list_cycles(book_id: i64) -> Result<CyclesPageDto, BridgeError> {
-    with_conn(|conn| list_cycles_on(conn, book_id))
+    crate::api_impl::cycle::list_cycles(book_id)
 }
 
 /// 连接级 [`list_cycles`]。
-fn list_cycles_on(conn: &Connection, book_id: i64) -> Result<CyclesPageDto, StorageError> {
-    let rows = CycleRepo::new(conn)
-        .list_by_book(book_id)?
-        .into_iter()
-        .map(cycle_row_of)
-        .collect();
-    Ok(CyclesPageDto {
-        rows,
-        accounts: list_accounts_on(conn, book_id)?,
-    })
+#[allow(dead_code)]
+pub(crate) fn list_cycles_on(
+    conn: &Connection,
+    book_id: i64,
+) -> Result<CyclesPageDto, StorageError> {
+    crate::api_impl::cycle::list_cycles_on(conn, book_id)
 }
 
 /// `Cycle` → 行 DTO（模板解析 + 导入历史判定，逐字对齐旧 `CycleRow::imported`）。
-fn cycle_row_of(c: Cycle) -> CycleRowDto {
-    let tmpl = c.data_json.as_deref().and_then(parse_template);
-    let imported = tmpl.is_none() || (c.amount_cents <= 0 && c.cycle_type != 3);
-    let t = tmpl.unwrap_or_default();
-    CycleRowDto {
-        id: c.id,
-        name: t.name,
-        detail_type: i64::from(c.detail_type),
-        amount_cents: c.amount_cents,
-        period: if imported { -1 } else { i64::from(t.period) },
-        workday: i64::from(t.workday),
-        cycle_type: i64::from(c.cycle_type),
-        sort: c.sort,
-        is_error: c.error,
-        error_msg: c.error_msg.clone().unwrap_or_default(),
-        plan_id: t.plan_id.unwrap_or(0),
-        plan_seq: i64::from(t.plan_seq),
-        plan_kind: i64::from(t.plan_kind),
-        family_target_cents: t.family_target_cents,
-        family_from_account_id: t.family_from_account_id.unwrap_or(0),
-        num: i64::from(c.num),
-        next_create_ms: c.next_create_ms.unwrap_or(0),
-        start_ms: c.start_ms.unwrap_or(0),
-        end_ms: c.end_ms.unwrap_or(0),
-        is_pause: c.is_pause,
-        imported,
-        account_id: c.account_id.unwrap_or(0),
-        group_id: t.group_id.unwrap_or(0),
-        category_id: t.category_id.unwrap_or(0),
-        remark: t.remark.unwrap_or_default(),
-        end_mode: i64::from(c.end_mode),
-        add_count: i64::from(c.add_count),
-        execute_count: i64::from(c.execute_count),
-    }
+#[allow(dead_code)]
+pub(crate) fn cycle_row_of(c: Cycle) -> CycleRowDto {
+    crate::api_impl::cycle::cycle_row_of(c)
 }
 
 /// 新建周期账单（模板写 `data_json` v1；`start_ms == next_create_ms`，同旧 UI 构造语义）。
 /// 连接级 `insert_cycle`（已移除零调用 FRB 导出，保留内部实现）。
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(test), allow(dead_code))]
-fn insert_cycle_on(
+#[allow(dead_code)]
+pub(crate) fn insert_cycle_on(
     conn: &Connection,
     book_id: i64,
     name: String,
@@ -9471,49 +4435,27 @@ fn insert_cycle_on(
     category_id: i64,
     remark: String,
 ) -> Result<i64, StorageError> {
-    let (_name, dtype, _period, tmpl) = cycle_fields_checked(
+    crate::api_impl::cycle::insert_cycle_on(
         conn,
+        book_id,
         name,
         detail_type,
         amount_cents,
         period,
+        first_run_ms,
         account_id,
         group_id,
         category_id,
         remark,
-    )?;
-    fx::ensure_book_writable(conn, book_id)?;
-    let repo = CycleRepo::new(conn);
-    // 排序接队尾（导入行 sort 可能相同，取 max 更稳——同旧 UI）
-    let sort = repo
-        .list_by_book(book_id)?
-        .iter()
-        .map(|c| c.sort)
-        .max()
-        .unwrap_or(0)
-        + 1;
-    repo.insert(&Cycle {
-        book_id,
-        account_id: Some(account_id),
-        amount_cents,
-        data_json: Some(encode_template(&tmpl)),
-        cycle_type: rstar_storage::repo::cycle::CYCLE_TYPE_NORMAL,
-        start_ms: Some(first_run_ms),
-        next_create_ms: Some(first_run_ms),
-        num: 1,
-        detail_type: dtype,
-        end_mode: END_NEVER,
-        execute_count: 1,
-        sort,
-        ..Default::default()
-    })
+    )
 }
 
 /// 周期表单字段校验 + 模板构造（新建/编辑共用；逐字对齐旧 `save_cycle_form`）。
 ///
 /// 返回 `(名称, 账单类型, 周期单位, 模板)`；`name` 已 trim。
 #[allow(clippy::too_many_arguments)]
-fn cycle_fields_checked(
+#[allow(dead_code)]
+pub(crate) fn cycle_fields_checked(
     conn: &Connection,
     name: String,
     detail_type: i64,
@@ -9524,66 +4466,25 @@ fn cycle_fields_checked(
     category_id: i64,
     remark: String,
 ) -> Result<(String, i32, i32, CycleTemplate), StorageError> {
-    let name = name.trim().to_string();
-    if name.is_empty() {
-        return Err(StorageError::Invalid("名称不能为空".into()));
-    }
-    if amount_cents <= 0 {
-        return Err(StorageError::Invalid("金额必须大于 0".into()));
-    }
-    if account_id <= 0 {
-        return Err(StorageError::Invalid("请选择账户".into()));
-    }
-    let dtype = i32::try_from(detail_type)
-        .map_err(|_| StorageError::Invalid(format!("非法账单类型: {detail_type}")))?;
-    // 本包只支持支出/收入（转账需对方账户，周期不做——同旧 UI 防御性兜底）
-    if !matches!(dtype, detail_type::EXPENSE | detail_type::INCOME) {
-        return Err(StorageError::Invalid(format!(
-            "周期账单仅支持支出/收入 detail_type={dtype}"
-        )));
-    }
-    let period = i32::try_from(period)
-        .map_err(|_| StorageError::Invalid(format!("非法周期单位: {period}")))?;
-    if !(PERIOD_DAY..=PERIOD_CUSTOM).contains(&period) {
-        return Err(StorageError::Invalid(format!("非法周期单位: {period}")));
-    }
-    // 分类自洽：只选二级分类不选一级组时，按分类反查其所属组补全。
-    //
-    // 周期模板缺 group_id 会让生成的明细也缺组，编辑回填时按 groupId 找不到组、
-    // 落到第一组第一分类（实测：孝敬 行回填成 餐饮/早餐）。旧 egui 版靠「不选组就
-    // 列不出分类」隐式保证，Flutter 版允许先点分类，故在入库口径上兜住。
-    let mut group_id = group_id;
-    if category_id > 0 {
-        let c = CategoryRepo::new(conn).get_category(category_id)?;
-        if group_id > 0 && group_id != c.group_id {
-            return Err(StorageError::Invalid(format!(
-                "分类 {category_id} 不属于分类组 {group_id}"
-            )));
-        }
-        group_id = c.group_id;
-    }
-    let tmpl = CycleTemplate {
-        v: 1,
-        name: name.clone(),
+    crate::api_impl::cycle::cycle_fields_checked(
+        conn,
+        name,
+        detail_type,
+        amount_cents,
         period,
-        workday: 0,
-        plan_id: None,
-        plan_seq: 0,
-        plan_kind: 0,
-        group_id: (group_id > 0).then_some(group_id),
-        category_id: (category_id > 0).then_some(category_id),
-        remark: (!remark.trim().is_empty()).then(|| remark.trim().to_string()),
-        ..Default::default()
-    };
-    Ok((name, dtype, period, tmpl))
+        account_id,
+        group_id,
+        category_id,
+        remark,
+    )
 }
 
 /// 编辑周期账单（模板全量重写；`start/next` 重置为 `first_run_ms`、`add_count` 归零
 /// ——编辑即重置执行进度，同旧 UI）。
 /// 连接级 `update_cycle`（已移除零调用 FRB 导出，保留内部实现）。
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(test), allow(dead_code))]
-fn update_cycle_on(
+#[allow(dead_code)]
+pub(crate) fn update_cycle_on(
     conn: &Connection,
     id: i64,
     name: String,
@@ -9596,41 +4497,19 @@ fn update_cycle_on(
     category_id: i64,
     remark: String,
 ) -> Result<(), StorageError> {
-    let (_name, dtype, _period, tmpl) = cycle_fields_checked(
+    crate::api_impl::cycle::update_cycle_on(
         conn,
+        id,
         name,
         detail_type,
         amount_cents,
         period,
+        first_run_ms,
         account_id,
         group_id,
         category_id,
         remark,
-    )?;
-    let repo = CycleRepo::new(conn);
-    let mut c = repo.get(id)?;
-    fx::ensure_book_writable(conn, c.book_id)?;
-    // 导入历史行禁编辑（模板不可解析 = 需重建，同旧 UI）
-    let Some(old_tmpl) = c.data_json.as_deref().and_then(parse_template) else {
-        return Err(StorageError::Invalid("导入历史行需重建，不可编辑".into()));
-    };
-    // 只有调度字段变化才重置游标：旧实现无条件重置，导致「改备注」把已完成
-    // 历史期重新生成一遍（R1b B5）。首次执行时间未变时保留 start/next/add_count。
-    let schedule_changed = c.start_ms != Some(first_run_ms) || i64::from(old_tmpl.period) != period;
-    c.account_id = Some(account_id);
-    c.amount_cents = amount_cents;
-    c.data_json = Some(encode_template(&tmpl));
-    c.cycle_type = rstar_storage::repo::cycle::CYCLE_TYPE_NORMAL;
-    if schedule_changed {
-        c.start_ms = Some(first_run_ms);
-        c.next_create_ms = Some(first_run_ms);
-        c.add_count = 0;
-        c.end_mode = END_NEVER;
-    }
-    c.detail_type = dtype;
-    c.error = false;
-    c.error_msg = None;
-    repo.update(&c)
+    )
 }
 
 /// 周期账单保存输入（v2：自定义 N/工作日/结束条件/分期元数据）。
@@ -9683,139 +4562,16 @@ pub struct CycleSaveInput {
 
 /// 周期账单保存（v2；新建返回新 id，编辑返回原 id）。
 pub fn save_cycle_v2(input: CycleSaveInput) -> Result<i64, BridgeError> {
-    with_conn(|conn| save_cycle_v2_on(conn, &input))
+    crate::api_impl::cycle::save_cycle_v2(input)
 }
 
 /// 连接级 [`save_cycle_v2`]。
-fn save_cycle_v2_on(conn: &Connection, input: &CycleSaveInput) -> Result<i64, StorageError> {
-    let (_name, dtype, period, mut tmpl) = cycle_fields_checked(
-        conn,
-        input.name.clone(),
-        input.detail_type,
-        input.amount_cents,
-        input.period,
-        input.account_id,
-        input.group_id,
-        input.category_id,
-        input.remark.clone(),
-    )?;
-    let workday = i32::try_from(input.workday)
-        .map_err(|_| StorageError::Invalid(format!("非法工作日规则: {}", input.workday)))?;
-    if !(0..=2).contains(&workday) {
-        return Err(StorageError::Invalid(format!("非法工作日规则: {workday}")));
-    }
-    if workday != 0 && period != PERIOD_DAY {
-        return Err(StorageError::Invalid("仅「每天」支持工作日规则".into()));
-    }
-    let num = i32::try_from(input.num)
-        .map_err(|_| StorageError::Invalid(format!("非法周期天数: {}", input.num)))?;
-    if !(1..=3650).contains(&num) {
-        return Err(StorageError::Invalid(format!("非法周期天数: {num}")));
-    }
-    let cycle_type = i32::try_from(input.cycle_type)
-        .map_err(|_| StorageError::Invalid(format!("非法周期类型: {}", input.cycle_type)))?;
-    if !(0..=1).contains(&cycle_type) {
-        return Err(StorageError::Invalid(format!("非法周期类型: {cycle_type}")));
-    }
-    let end_mode = i32::try_from(input.end_mode)
-        .map_err(|_| StorageError::Invalid(format!("非法结束模式: {}", input.end_mode)))?;
-    if !(END_NEVER..=END_COUNT).contains(&end_mode) {
-        return Err(StorageError::Invalid(format!("非法结束模式: {end_mode}")));
-    }
-    if input.first_run_ms <= 0 {
-        return Err(StorageError::Invalid("请选择首次执行时间".into()));
-    }
-    let end_ms = (input.end_ms > 0).then_some(input.end_ms);
-    let execute_count = i32::try_from(input.execute_count)
-        .map_err(|_| StorageError::Invalid(format!("非法执行次数: {}", input.execute_count)))?;
-    match end_mode {
-        END_DATE => match end_ms {
-            Some(end) if end >= input.first_run_ms => {}
-            _ => return Err(StorageError::Invalid("到期日必须晚于首次执行".into())),
-        },
-        END_COUNT if execute_count < 1 => {
-            return Err(StorageError::Invalid("期数必须大于 0".into()));
-        }
-        _ => {}
-    }
-    let plan_id = (input.plan_id > 0).then_some(input.plan_id);
-    let plan_seq = i32::try_from(input.plan_seq)
-        .map_err(|_| StorageError::Invalid(format!("非法分期期号: {}", input.plan_seq)))?;
-    let plan_kind = i32::try_from(input.plan_kind)
-        .map_err(|_| StorageError::Invalid(format!("非法分期类型: {}", input.plan_kind)))?;
-    if cycle_type == 1 && (plan_id.is_none() || plan_seq < 1 || !(0..=1).contains(&plan_kind)) {
-        return Err(StorageError::Invalid("分期周期缺少计划/期号".into()));
-    }
-    tmpl.workday = workday;
-    tmpl.plan_id = if cycle_type == 1 { plan_id } else { None };
-    tmpl.plan_seq = if cycle_type == 1 { plan_seq } else { 0 };
-    tmpl.plan_kind = if cycle_type == 1 { plan_kind } else { 0 };
-
-    let repo = CycleRepo::new(conn);
-    if input.id > 0 {
-        let mut c = repo.get(input.id)?;
-        if c.book_id != input.book_id {
-            return Err(StorageError::Invalid("周期账单不属于当前账本".into()));
-        }
-        fx::ensure_book_writable(conn, c.book_id)?;
-        let Some(old_tmpl) = c.data_json.as_deref().and_then(parse_template) else {
-            return Err(StorageError::Invalid("导入历史行需重建，不可编辑".into()));
-        };
-        let schedule_changed = c.start_ms != Some(input.first_run_ms)
-            || i64::from(old_tmpl.period) != input.period
-            || old_tmpl.workday != workday
-            || c.num != num
-            || c.end_mode != end_mode
-            || c.end_ms != end_ms
-            || c.execute_count != execute_count
-            || c.cycle_type != cycle_type;
-        c.account_id = Some(input.account_id);
-        c.amount_cents = input.amount_cents;
-        c.data_json = Some(encode_template(&tmpl));
-        c.detail_type = dtype;
-        c.num = num;
-        c.end_mode = end_mode;
-        c.end_ms = end_ms;
-        c.execute_count = execute_count;
-        c.cycle_type = cycle_type;
-        c.error = false;
-        c.error_msg = None;
-        if schedule_changed {
-            c.start_ms = Some(input.first_run_ms);
-            c.next_create_ms = Some(input.first_run_ms);
-            c.add_count = 0;
-        }
-        repo.update(&c)?;
-        Ok(input.id)
-    } else {
-        if input.book_id <= 0 {
-            return Err(StorageError::Invalid("请选择账本".into()));
-        }
-        fx::ensure_book_writable(conn, input.book_id)?;
-        let sort = repo
-            .list_by_book(input.book_id)?
-            .iter()
-            .map(|c| c.sort)
-            .max()
-            .unwrap_or(0)
-            + 1;
-        repo.insert(&Cycle {
-            book_id: input.book_id,
-            account_id: Some(input.account_id),
-            amount_cents: input.amount_cents,
-            data_json: Some(encode_template(&tmpl)),
-            cycle_type,
-            start_ms: Some(input.first_run_ms),
-            end_ms,
-            next_create_ms: Some(input.first_run_ms),
-            num,
-            detail_type: dtype,
-            end_mode,
-            execute_count,
-            sort,
-            ..Default::default()
-        })
-    }
+#[allow(dead_code)]
+pub(crate) fn save_cycle_v2_on(
+    conn: &Connection,
+    input: &CycleSaveInput,
+) -> Result<i64, StorageError> {
+    crate::api_impl::cycle::save_cycle_v2_on(conn, input)
 }
 
 /// 亲情卡周期输入（目标余额 + 补差来源账户；每期只补差额，不生成收入）。
@@ -9849,212 +4605,34 @@ pub struct FamilyCycleInput {
 
 /// 新建/编辑亲情卡补差周期。
 pub fn save_family_cycle(input: FamilyCycleInput) -> Result<i64, BridgeError> {
-    with_conn(|conn| save_family_cycle_on(conn, &input))
+    crate::api_impl::cycle::save_family_cycle(input)
 }
 
 /// 连接级 [`save_family_cycle`]。
-fn save_family_cycle_on(conn: &Connection, input: &FamilyCycleInput) -> Result<i64, StorageError> {
-    fx::ensure_book_writable(conn, input.book_id)?;
-    let name = input.name.trim().to_string();
-    if name.is_empty() {
-        return Err(StorageError::Invalid("请填写周期名称".into()));
-    }
-    if input.target_cents <= 0 {
-        return Err(StorageError::Invalid("目标余额必须大于 0".into()));
-    }
-    if input.account_id == input.from_account_id {
-        return Err(StorageError::Invalid("亲情卡与来源账户不能相同".into()));
-    }
-    let accounts = AccountRepo::new(conn).list_by_book(input.book_id)?;
-    let card = accounts.iter().find(|a| a.id == input.account_id);
-    let from = accounts.iter().find(|a| a.id == input.from_account_id);
-    if card.is_none() || from.is_none() {
-        return Err(StorageError::Invalid("亲情卡或来源账户不存在".into()));
-    }
-    if !(0..=5).contains(&input.period) {
-        return Err(StorageError::Invalid("非法周期单位".into()));
-    }
-    let num = i32::try_from(input.num).map_err(|_| StorageError::Invalid("非法周期天数".into()))?;
-    if !(1..=3650).contains(&num) {
-        return Err(StorageError::Invalid("非法周期天数".into()));
-    }
-    if input.first_run_ms <= 0 {
-        return Err(StorageError::Invalid("请选择首次执行时间".into()));
-    }
-    let end_ms = (input.end_ms > 0).then_some(input.end_ms);
-    let execute_count = i32::try_from(input.execute_count)
-        .map_err(|_| StorageError::Invalid("非法执行次数".into()))?;
-    let end_mode =
-        i32::try_from(input.end_mode).map_err(|_| StorageError::Invalid("非法结束模式".into()))?;
-    match end_mode {
-        END_DATE if end_ms.is_none_or(|end| end < input.first_run_ms) => {
-            return Err(StorageError::Invalid("到期日必须晚于首次执行".into()));
-        }
-        END_COUNT if execute_count < 1 => {
-            return Err(StorageError::Invalid("期数必须大于 0".into()));
-        }
-        END_NEVER | END_DATE | END_COUNT => {}
-        _ => return Err(StorageError::Invalid("非法结束模式".into())),
-    }
-    let tmpl = CycleTemplate {
-        v: 1,
-        name: name.clone(),
-        period: input.period as i32,
-        workday: 0,
-        family_target_cents: input.target_cents,
-        family_from_account_id: Some(input.from_account_id),
-        ..Default::default()
-    };
-    let repo = CycleRepo::new(conn);
-    if input.id > 0 {
-        let mut c = repo.get(input.id)?;
-        if c.book_id != input.book_id || c.cycle_type != 3 {
-            return Err(StorageError::Invalid("亲情卡周期不存在".into()));
-        }
-        fx::ensure_book_writable(conn, c.book_id)?;
-        let Some(old) = c.data_json.as_deref().and_then(parse_template) else {
-            return Err(StorageError::Invalid("导入历史行需重建，不可编辑".into()));
-        };
-        let schedule_changed = c.start_ms != Some(input.first_run_ms)
-            || i64::from(old.period) != input.period
-            || c.num != num
-            || c.end_mode != end_mode
-            || c.end_ms != end_ms
-            || c.execute_count != execute_count;
-        c.account_id = Some(input.account_id);
-        c.amount_cents = 0;
-        c.data_json = Some(encode_template(&tmpl));
-        c.detail_type = detail_type::TRANSFER;
-        c.num = num;
-        c.end_mode = end_mode;
-        c.end_ms = end_ms;
-        c.execute_count = execute_count;
-        c.error = false;
-        c.error_msg = None;
-        if schedule_changed {
-            c.start_ms = Some(input.first_run_ms);
-            c.next_create_ms = Some(input.first_run_ms);
-            c.add_count = 0;
-        }
-        repo.update(&c)?;
-        Ok(input.id)
-    } else {
-        fx::ensure_book_writable(conn, input.book_id)?;
-        let sort = repo
-            .list_by_book(input.book_id)?
-            .iter()
-            .map(|c| c.sort)
-            .max()
-            .unwrap_or(0)
-            + 1;
-        let id = repo.insert(&Cycle {
-            book_id: input.book_id,
-            account_id: Some(input.account_id),
-            amount_cents: 0,
-            data_json: Some(encode_template(&tmpl)),
-            cycle_type: 3,
-            start_ms: Some(input.first_run_ms),
-            end_ms,
-            next_create_ms: Some(input.first_run_ms),
-            num,
-            detail_type: detail_type::TRANSFER,
-            end_mode,
-            execute_count,
-            sort,
-            ..Default::default()
-        })?;
-        Ok(id)
-    }
+#[allow(dead_code)]
+pub(crate) fn save_family_cycle_on(
+    conn: &Connection,
+    input: &FamilyCycleInput,
+) -> Result<i64, StorageError> {
+    crate::api_impl::cycle::save_family_cycle_on(conn, input)
 }
 
 /// 执行一次亲情卡补差：只生成「来源 → 卡」或「卡 → 来源」的差额转账。
 ///
 /// 返回生成的明细 id（0 = 余额已达标，无需转账）；`next_after_ms` 写回游标。
 pub fn run_family_cycle(id: i64, now_ms: i64, next_after_ms: i64) -> Result<i64, BridgeError> {
-    with_conn(|conn| run_family_cycle_on(conn, id, now_ms, next_after_ms))
+    crate::api_impl::cycle::run_family_cycle(id, now_ms, next_after_ms)
 }
 
 /// 连接级 [`run_family_cycle`]。
-fn run_family_cycle_on(
+#[allow(dead_code)]
+pub(crate) fn run_family_cycle_on(
     conn: &Connection,
     id: i64,
     now_ms: i64,
     next_after_ms: i64,
 ) -> Result<i64, StorageError> {
-    let repo = CycleRepo::new(conn);
-    let c = repo.get(id)?;
-    if c.cycle_type != 3 {
-        return Err(StorageError::Invalid("不是亲情卡周期".into()));
-    }
-    let tmpl = c
-        .data_json
-        .as_deref()
-        .and_then(parse_template)
-        .ok_or_else(|| StorageError::Invalid("亲情卡模板不可解析".into()))?;
-    let card_id = c
-        .account_id
-        .ok_or_else(|| StorageError::Invalid("亲情卡账户缺失".into()))?;
-    let from_id = tmpl
-        .family_from_account_id
-        .ok_or_else(|| StorageError::Invalid("补差来源账户缺失".into()))?;
-    if tmpl.family_target_cents <= 0 {
-        return Err(StorageError::Invalid("目标余额必须大于 0".into()));
-    }
-    let tx = conn.unchecked_transaction()?;
-    // 期次由持久化游标推进：同一期只能执行一次；中断后重入从游标处继续，
-    // 不会因为重复触发把计数加两次。
-    let c = CycleRepo::new(&tx).get(id)?;
-    fx::ensure_book_writable(&tx, c.book_id)?;
-    if now_ms < c.next_create_ms.unwrap_or(i64::MAX) {
-        return Err(StorageError::Invalid("周期已推进，忽略重复执行".into()));
-    }
-    let card = AccountRepo::new(&tx).get(card_id)?;
-    if card.book_id != c.book_id {
-        return Err(StorageError::Invalid("亲情卡不属于当前账本".into()));
-    }
-    if next_after_ms <= now_ms {
-        return Err(StorageError::Invalid("缺少有效的下期时间".into()));
-    }
-    let diff = tmpl.family_target_cents - card.balance_cents;
-    let mut detail_id = 0;
-    if diff != 0 {
-        let (from, to) = if diff > 0 {
-            (from_id, card_id)
-        } else {
-            (card_id, from_id)
-        };
-        let detail = Detail {
-            book_id: c.book_id,
-            detail_type: detail_type::TRANSFER,
-            from_src: rstar_core::source::CYCLE,
-            time_ms: now_ms,
-            amount_cents: diff.abs(),
-            currency_id: RMB_ID,
-            currency_rate_x1000: 1000,
-            account_id: Some(from),
-            target_account_id: Some(to),
-            remark: Some(format!("{}：补足目标余额", tmpl.name)),
-            last_update_ms: now_ms,
-            cycle_id: Some(c.id),
-            ..Default::default()
-        };
-        detail_id = DetailRepo::new(&tx).insert(&detail)?;
-        DetailRepo::new(&tx).set_currency_snapshot(
-            detail_id,
-            100_000_000,
-            "",
-            "identity",
-            false,
-        )?;
-        recalc_accounts_checked(&tx, &[from, to])?;
-    }
-    let mut updated = c.clone();
-    updated.add_count = c.add_count + 1;
-    updated.execute_count = c.execute_count;
-    updated.next_create_ms = Some(next_after_ms);
-    CycleRepo::new(&tx).update(&updated)?;
-    tx.commit()?;
-    Ok(detail_id)
+    crate::api_impl::cycle::run_family_cycle_on(conn, id, now_ms, next_after_ms)
 }
 
 /// 分期计划创建输入（每期一个周期行；日期由宿主按本地日历展开）。
@@ -10088,220 +4666,77 @@ pub struct InstallmentPlanInput {
 
 /// 创建分期计划（拆成 N 个 `cycle_type=1` 的一次性周期行，尾差归最后一期）。
 pub fn save_installment_plan(input: InstallmentPlanInput) -> Result<i64, BridgeError> {
-    with_conn(|conn| save_installment_plan_on(conn, &input))
+    crate::api_impl::cycle::save_installment_plan(input)
 }
 
 /// 连接级 [`save_installment_plan`]。
-fn save_installment_plan_on(
+#[allow(dead_code)]
+pub(crate) fn save_installment_plan_on(
     conn: &Connection,
     input: &InstallmentPlanInput,
 ) -> Result<i64, StorageError> {
-    let periods =
-        usize::try_from(input.periods).map_err(|_| StorageError::Invalid("期数非法".into()))?;
-    if !(2..=120).contains(&periods) {
-        return Err(StorageError::Invalid("分期期数必须在 2..120".into()));
-    }
-    if input.total_cents <= 0 {
-        return Err(StorageError::Invalid("分期总额必须大于 0".into()));
-    }
-    if input.due_ms.len() != periods {
-        return Err(StorageError::Invalid("分期日期数量与期数不一致".into()));
-    }
-    let mut last = 0;
-    for (i, ms) in input.due_ms.iter().enumerate() {
-        if *ms <= last {
-            return Err(StorageError::Invalid(format!(
-                "第 {} 期日期必须严格递增",
-                i + 1
-            )));
-        }
-        last = *ms;
-    }
-    let plan_kind =
-        i32::try_from(input.plan_kind).map_err(|_| StorageError::Invalid("分期类型非法".into()))?;
-    if !(0..=1).contains(&plan_kind) {
-        return Err(StorageError::Invalid("分期类型非法".into()));
-    }
-    let tx = conn.unchecked_transaction()?;
-    fx::ensure_book_writable(&tx, input.book_id)?;
-    let repo = CycleRepo::new(&tx);
-    let existing = repo.list_by_book(input.book_id)?;
-    let plan_id = existing
-        .iter()
-        .filter_map(|c| c.data_json.as_deref().and_then(parse_template))
-        .filter_map(|t| t.plan_id)
-        .max()
-        .unwrap_or(0)
-        + 1;
-    let first_sort = existing.iter().map(|c| c.sort).max().unwrap_or(0) + 1;
-    // 0 位小数币种（如 JPY）以 100 分（1 元/日元）为步进，避免产生不可展示的分数尾数；
-    // 2 位小数币种按 1 分步进，余数统一归末期。
-    let book_decimals = {
-        let book = BookRepo::new(&tx).get(input.book_id)?;
-        let audit = fx::book_currency_audit(&tx, input.book_id)?;
-        let currencies = fx::currency_map(&tx)?;
-        fx::display_currency_for_book(book.currency_id, audit, &currencies).decimals
-    };
-    let step = if book_decimals == 0 { 100i64 } else { 1i64 };
-    let units = input.total_cents / step;
-    let base = (units / input.periods) * step;
-    let remainder = input.total_cents - base * input.periods;
-    let mut first_id = 0i64;
-    for (sort, (index, due_ms)) in (first_sort..).zip(input.due_ms.iter().enumerate()) {
-        let seq = index as i64 + 1;
-        let amount = if seq == input.periods {
-            base + remainder
-        } else {
-            base
-        };
-        let slice_name = format!("{} {seq}/{}", input.name.trim(), input.periods);
-        let (_, dtype, _period, mut tmpl) = cycle_fields_checked(
-            &tx,
-            slice_name,
-            input.detail_type,
-            amount,
-            input.period,
-            input.account_id,
-            input.group_id,
-            input.category_id,
-            input.remark.clone(),
-        )?;
-        tmpl.plan_id = Some(plan_id);
-        tmpl.plan_seq = i32::try_from(seq).map_err(|_| StorageError::Invalid("期号非法".into()))?;
-        tmpl.plan_kind = plan_kind;
-        let id = repo.insert(&Cycle {
-            book_id: input.book_id,
-            account_id: Some(input.account_id),
-            amount_cents: amount,
-            data_json: Some(encode_template(&tmpl)),
-            cycle_type: 1,
-            start_ms: Some(*due_ms),
-            next_create_ms: Some(*due_ms),
-            num: 1,
-            detail_type: dtype,
-            end_mode: END_COUNT,
-            execute_count: 1,
-            sort,
-            ..Default::default()
-        })?;
-        if first_id == 0 {
-            first_id = id;
-        }
-    }
-    tx.commit()?;
-    Ok(first_id)
+    crate::api_impl::cycle::save_installment_plan_on(conn, input)
 }
 
 /// 周期账单启用/暂停开关（`is_pause = !enabled`，口径同旧 UI `toggle_cycle`）。
 pub fn set_cycle_enabled(id: i64, enabled: bool) -> Result<(), BridgeError> {
-    with_conn(|conn| set_cycle_enabled_on(conn, id, enabled))
+    crate::api_impl::cycle::set_cycle_enabled(id, enabled)
 }
 
 /// 连接级 [`set_cycle_enabled`]。
-fn set_cycle_enabled_on(conn: &Connection, id: i64, enabled: bool) -> Result<(), StorageError> {
-    let repo = CycleRepo::new(conn);
-    let mut c = repo.get(id)?;
-    fx::ensure_book_writable(conn, c.book_id)?;
-    c.is_pause = !enabled;
-    repo.update(&c)
+#[allow(dead_code)]
+pub(crate) fn set_cycle_enabled_on(
+    conn: &Connection,
+    id: i64,
+    enabled: bool,
+) -> Result<(), StorageError> {
+    crate::api_impl::cycle::set_cycle_enabled_on(conn, id, enabled)
 }
 
 /// 软删周期账单（调用方 UI 负责两击确认；回收站周期档可恢复）。
 /// 连接级 `soft_delete_cycle`（已移除零调用 FRB 导出，保留内部实现）。
-#[cfg_attr(not(test), allow(dead_code))]
-fn soft_delete_cycle_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
-    let book_id = CycleRepo::new(conn).get(id)?.book_id;
-    fx::ensure_book_writable(conn, book_id)?;
-    CycleRepo::new(conn).soft_delete(id)
+#[allow(dead_code)]
+pub(crate) fn soft_delete_cycle_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
+    crate::api_impl::cycle::soft_delete_cycle_on(conn, id)
 }
 
 /// 删除周期账单（可选连带软删它生成的明细并重算余额）。
 ///
 /// 返回被连带软删的明细数。周期本身与明细在同一事务，失败整体回滚。
 pub fn delete_cycle_v2(id: i64, delete_details: bool) -> Result<i64, BridgeError> {
-    with_conn(|conn| delete_cycle_v2_on(conn, id, delete_details))
+    crate::api_impl::cycle::delete_cycle_v2(id, delete_details)
 }
 
 /// 连接级 [`delete_cycle_v2`]。
-fn delete_cycle_v2_on(
+#[allow(dead_code)]
+pub(crate) fn delete_cycle_v2_on(
     conn: &Connection,
     id: i64,
     delete_details: bool,
 ) -> Result<i64, StorageError> {
-    use rstar_storage::repo::detail::DetailRepo;
-
-    let tx = conn.unchecked_transaction()?;
-    let cycle = CycleRepo::new(&tx).get(id)?;
-    fx::ensure_book_writable(&tx, cycle.book_id)?;
-    let mut removed = 0i64;
-    if delete_details {
-        let d_repo = DetailRepo::new(&tx);
-        let rows = d_repo.list_by_cycle(id)?;
-        let ids: Vec<i64> = rows.iter().map(|d| d.id).collect();
-        ensure_deletable_details(&d_repo, &ids)?;
-        let mut accounts = Vec::<i64>::new();
-        for d in &rows {
-            for acc in [d.account_id, d.target_account_id].into_iter().flatten() {
-                if !accounts.contains(&acc) {
-                    accounts.push(acc);
-                }
-            }
-            d_repo.soft_delete(d.id)?;
-            removed += 1;
-        }
-        recalc_accounts_checked(&tx, &accounts)?;
-    }
-    CycleRepo::new(&tx).soft_delete(cycle.id)?;
-    tx.commit()?;
-    Ok(removed)
+    crate::api_impl::cycle::delete_cycle_v2_on(conn, id, delete_details)
 }
 
 /// 周期任务上移/下移一格（`delta = -1 / +1`；同账本内按 sort 重排）。
 pub fn move_cycle(id: i64, delta: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| move_cycle_on(conn, id, delta))
+    crate::api_impl::cycle::move_cycle(id, delta)
 }
 
 /// 连接级 [`move_cycle`]。
-fn move_cycle_on(conn: &Connection, id: i64, delta: i64) -> Result<(), StorageError> {
-    if delta != -1 && delta != 1 {
-        return Err(StorageError::Invalid("排序方向只能是 -1 或 +1".into()));
-    }
-    let tx = conn.unchecked_transaction()?;
-    let repo = CycleRepo::new(&tx);
-    let cycle = repo.get(id)?;
-    fx::ensure_book_writable(&tx, cycle.book_id)?;
-    let rows = repo.list_by_book(cycle.book_id)?;
-    let Some(pos) = rows.iter().position(|r| r.id == id) else {
-        return Err(StorageError::Invalid("周期账单不存在".into()));
-    };
-    let target = pos as i64 + delta;
-    if target < 0 || target >= rows.len() as i64 {
-        return Ok(());
-    }
-    let mut order: Vec<i64> = rows.iter().map(|r| r.id).collect();
-    order.swap(pos, target as usize);
-    for (index, row_id) in order.iter().enumerate() {
-        let mut row = repo.get(*row_id)?;
-        row.sort = index as i64 + 1;
-        repo.update(&row)?;
-    }
-    tx.commit()?;
-    Ok(())
+#[allow(dead_code)]
+pub(crate) fn move_cycle_on(conn: &Connection, id: i64, delta: i64) -> Result<(), StorageError> {
+    crate::api_impl::cycle::move_cycle_on(conn, id, delta)
 }
 
 /// 清除周期任务的错误标记（执行失败后由用户手动重试）。
 pub fn retry_cycle(id: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| retry_cycle_on(conn, id))
+    crate::api_impl::cycle::retry_cycle(id)
 }
 
 /// 连接级 [`retry_cycle`]。
-fn retry_cycle_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
-    let repo = CycleRepo::new(conn);
-    let mut c = repo.get(id)?;
-    fx::ensure_book_writable(conn, c.book_id)?;
-    c.error = false;
-    c.error_msg = None;
-    repo.update(&c)
+#[allow(dead_code)]
+pub(crate) fn retry_cycle_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
+    crate::api_impl::cycle::retry_cycle_on(conn, id)
 }
 
 /// 提前执行一期（不等到 next_create_ms；下一期由宿主按本地日历给出）。
@@ -10309,75 +4744,18 @@ fn retry_cycle_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
 /// 返回新生成的明细 id。只支持支出/收入人民币周期，与自动补跑口径一致；
 /// 结束条件、金额与账户余额在同一事务内校验/写入。
 pub fn execute_cycle_early(id: i64, now_ms: i64, next_after_ms: i64) -> Result<i64, BridgeError> {
-    with_conn(|conn| execute_cycle_early_on(conn, id, now_ms, next_after_ms))
+    crate::api_impl::cycle::execute_cycle_early(id, now_ms, next_after_ms)
 }
 
 /// 连接级 [`execute_cycle_early`]。
-fn execute_cycle_early_on(
+#[allow(dead_code)]
+pub(crate) fn execute_cycle_early_on(
     conn: &Connection,
     id: i64,
     now_ms: i64,
     next_after_ms: i64,
 ) -> Result<i64, StorageError> {
-    use rstar_core::{detail_type, source};
-    use rstar_storage::repo::account::AccountRepo;
-    use rstar_storage::repo::detail::{Detail, DetailRepo};
-
-    if now_ms <= 0 || next_after_ms <= now_ms {
-        return Err(StorageError::Invalid("提前执行时间非法".into()));
-    }
-    let tx = conn.unchecked_transaction()?;
-    let repo = CycleRepo::new(&tx);
-    let c = repo.get(id)?;
-    let Some(tmpl) = c.data_json.as_deref().and_then(parse_template) else {
-        return Err(StorageError::Invalid("导入历史行需重建，不可执行".into()));
-    };
-    if c.amount_cents <= 0 {
-        return Err(StorageError::Invalid("周期金额必须大于 0".into()));
-    }
-    if c.detail_type != detail_type::EXPENSE && c.detail_type != detail_type::INCOME {
-        return Err(StorageError::Invalid("周期只支持支出/收入".into()));
-    }
-    let Some(account_id) = c.account_id else {
-        return Err(StorageError::Invalid("请选择账户".into()));
-    };
-    fx::ensure_book_writable(&tx, c.book_id)?;
-    if c.end_mode == END_COUNT && c.add_count >= c.execute_count {
-        return Err(StorageError::Invalid("周期已达执行次数上限".into()));
-    }
-    if c.end_mode == END_DATE {
-        if let Some(end) = c.end_ms {
-            if now_ms > end {
-                return Err(StorageError::Invalid("已超过周期结束日期".into()));
-            }
-        }
-    }
-    let detail_id = DetailRepo::new(&tx).insert(&Detail {
-        book_id: c.book_id,
-        detail_type: c.detail_type,
-        from_src: source::CYCLE,
-        time_ms: now_ms,
-        amount_cents: c.amount_cents,
-        currency_id: RMB_ID,
-        currency_rate_x1000: 1000,
-        group_id: tmpl.group_id,
-        category_id: tmpl.category_id,
-        account_id: Some(account_id),
-        remark: tmpl.remark.clone(),
-        last_update_ms: now_ms,
-        cycle_id: Some(c.id),
-        ..Default::default()
-    })?;
-    DetailRepo::new(&tx).set_currency_snapshot(detail_id, 100_000_000, "", "identity", false)?;
-    let mut upd = c.clone();
-    upd.next_create_ms = Some(next_after_ms);
-    upd.add_count += 1;
-    upd.error = false;
-    upd.error_msg = None;
-    repo.update(&upd)?;
-    AccountRepo::new(&tx).recalc_balance(account_id)?;
-    tx.commit()?;
-    Ok(detail_id)
+    crate::api_impl::cycle::execute_cycle_early_on(conn, id, now_ms, next_after_ms)
 }
 
 /// 周期补跑结果（UI 可提示「本次生成 N 笔」）。
@@ -10396,16 +4774,12 @@ pub struct CycleRunReportDto {
 /// 口径同旧 `run_due_cycles`：调用方（保存周期后 / 进页时）传当前时间即可；
 /// 引擎在事务内「插账单 + 推进 next + 计数」，中断整体回滚。
 /// 连接级 `run_due_cycles`（已移除零调用 FRB 导出，保留内部实现）。
-#[cfg_attr(not(test), allow(dead_code))]
-fn run_due_cycles_on(conn: &Connection, now_ms: i64) -> Result<CycleRunReportDto, StorageError> {
-    // 已删或旧非 RMB 待审计账本由引擎按账本级 ensure_book_writable 语义跳过，
-    // 不阻断其他可写账本的周期补跑。
-    let r = run_due_cycles_engine(conn, now_ms)?;
-    Ok(CycleRunReportDto {
-        generated: r.generated,
-        skipped_import: r.skipped_import,
-        skipped_workday: r.skipped_workday,
-    })
+#[allow(dead_code)]
+pub(crate) fn run_due_cycles_on(
+    conn: &Connection,
+    now_ms: i64,
+) -> Result<CycleRunReportDto, StorageError> {
+    crate::api_impl::cycle::run_due_cycles_on(conn, now_ms)
 }
 
 /// 宿主展开的周期计划（RP-05）：Flutter 用本地日历算好 occurrence，Rust 校验后落库。
@@ -10428,24 +4802,7 @@ pub fn run_cycles_with_schedule(
     items: Vec<CycleScheduleDto>,
     now_ms: i64,
 ) -> Result<CycleRunReportDto, BridgeError> {
-    let schedules: Vec<CycleSchedule> = items
-        .into_iter()
-        .map(|i| CycleSchedule {
-            cycle_id: i.cycle_id,
-            occurrences: i.occurrence_ms,
-            next_after_ms: i.next_after_ms,
-        })
-        .collect();
-    with_conn(|conn| {
-        // 已删或旧非 RMB 待审计账本由引擎按账本级 ensure_book_writable 语义跳过
-        // 并计入 skipped_import，与 run_due_cycles 报告口径一致。
-        let r = run_schedule_engine(conn, &schedules, now_ms)?;
-        Ok(CycleRunReportDto {
-            generated: r.generated,
-            skipped_import: r.skipped_import,
-            skipped_workday: r.skipped_workday,
-        })
-    })
+    crate::api_impl::cycle::run_cycles_with_schedule(items, now_ms)
 }
 
 // ---------- 报销 ----------
@@ -10465,20 +4822,12 @@ pub struct ReimbursePageDto {
 
 /// 待报销列表（仅支出 + `bx_state=1` + 未删；合计在 Rust 侧对全量求和）。
 /// 连接级 `list_wait_reimburse`（已移除零调用 FRB 导出，保留内部实现）。
-#[cfg_attr(not(test), allow(dead_code))]
-fn list_wait_reimburse_on(
+#[allow(dead_code)]
+pub(crate) fn list_wait_reimburse_on(
     conn: &Connection,
     book_id: i64,
 ) -> Result<ReimbursePageDto, StorageError> {
-    let details = DetailRepo::new(conn).list_wait_reimburse(book_id)?;
-    let total_count = details.len() as i64;
-    let total_cents = details.iter().map(|d| d.amount_cents).sum();
-    Ok(ReimbursePageDto {
-        rows: detail_dtos(conn, &details)?,
-        total_cents,
-        has_more: false,
-        total_count,
-    })
+    crate::api_impl::detail::list_wait_reimburse_on(conn, book_id)
 }
 
 /// 待报销分页（RP-33）：全量合计 + 稳定排序 + offset 翻页。
@@ -10487,63 +4836,46 @@ pub fn list_wait_reimburse_page(
     limit: i64,
     offset: i64,
 ) -> Result<ReimbursePageDto, BridgeError> {
-    with_conn(|conn| list_wait_reimburse_page_on(conn, book_id, limit, offset))
+    crate::api_impl::detail::list_wait_reimburse_page(book_id, limit, offset)
 }
 
 /// 连接级 [`list_wait_reimburse_page`]。
-fn list_wait_reimburse_page_on(
+#[allow(dead_code)]
+pub(crate) fn list_wait_reimburse_page_on(
     conn: &Connection,
     book_id: i64,
     limit: i64,
     offset: i64,
 ) -> Result<ReimbursePageDto, StorageError> {
-    let (details, total_count, total_cents) =
-        DetailRepo::new(conn).list_wait_reimburse_page(book_id, limit, offset)?;
-    let has_more = offset.max(0) + (details.len() as i64) < total_count;
-    Ok(ReimbursePageDto {
-        rows: detail_dtos(conn, &details)?,
-        total_cents,
-        has_more,
-        total_count,
-    })
+    crate::api_impl::detail::list_wait_reimburse_page_on(conn, book_id, limit, offset)
 }
 
 /// 批量把明细行转 DTO（分类/账户/币种名称缓存一次）。
-fn detail_dtos(conn: &Connection, details: &[Detail]) -> Result<Vec<DetailDto>, StorageError> {
-    let c_repo = CategoryRepo::new(conn);
-    let a_repo = AccountRepo::new(conn);
-    let codes = currency_codes(conn);
-    Ok(details
-        .iter()
-        .map(|d| detail_dto_of(d, &c_repo, &a_repo, &codes, conn))
-        .collect())
+#[allow(dead_code)]
+pub(crate) fn detail_dtos(
+    conn: &Connection,
+    details: &[Detail],
+) -> Result<Vec<DetailDto>, StorageError> {
+    crate::api_impl::detail::detail_dtos(conn, details)
 }
 
 /// 设置报销状态（0无/1待报销/2已报销；只改 `bx_state`，**不改余额**——
 /// 报销只是状态流转，口径同旧 `toggle_bx_state`）。`state` 越界夹到 0..=2。
 pub fn set_bx_state(id: i64, state: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| set_bx_state_on(conn, id, state))
+    crate::api_impl::detail::set_bx_state(id, state)
 }
 
 /// 连接级 [`set_bx_state`]。
-fn set_bx_state_on(conn: &Connection, id: i64, state: i64) -> Result<(), StorageError> {
-    let repo = DetailRepo::new(conn);
-    let mut d = repo.get(id)?;
-    fx::ensure_book_writable(conn, d.book_id)?;
-    let clamped = state.clamp(0, 2) as i32;
-    // 仅支出允许置非 0 报销状态；0 放行以便清空历史收入行的遗留标记。
-    if clamped != 0 && d.detail_type != detail_type::EXPENSE {
-        return Err(StorageError::Invalid("仅支出账单支持设置报销状态".into()));
-    }
-    d.bx_state = clamped;
-    repo.update(&d)
+#[allow(dead_code)]
+pub(crate) fn set_bx_state_on(conn: &Connection, id: i64, state: i64) -> Result<(), StorageError> {
+    crate::api_impl::detail::set_bx_state_on(conn, id, state)
 }
 
 /// 报销状态循环切换：无(0) → 待报销(1) → 已报销(2) → 无(0)。
 ///
 /// 纯函数，逐字对齐旧 `reimburse::next_bx_state`（含异常值 `rem_euclid` 防御）。
 pub fn next_bx_state(state: i64) -> i64 {
-    (state + 1).rem_euclid(3)
+    crate::api_impl::detail::next_bx_state(state)
 }
 
 // ---------- WP-22：标签 / 角色 / 商家 / 配置项 / 备注历史 / 搜索 ----------
@@ -10642,107 +4974,74 @@ pub const CONFIG_KEY_DETAIL_LIST_STYLE: &str = "detail_list_style";
 
 /// 列出账本下未删成员（按 id；含 `is_default`）。
 pub fn list_members(book_id: i64) -> Result<Vec<MemberDto>, BridgeError> {
-    with_conn(|conn| list_members_on(conn, book_id))
+    crate::api_impl::member::list_members(book_id)
 }
 
 /// 连接级 [`list_members`]。
-fn list_members_on(conn: &Connection, book_id: i64) -> Result<Vec<MemberDto>, StorageError> {
-    Ok(MemberRepo::new(conn)
-        .list_by_book(book_id)?
-        .into_iter()
-        .map(|m| MemberDto {
-            id: m.id,
-            book_id: m.book_id,
-            name: m.name,
-            is_default: m.is_default,
-            avatar_path: m.avatar_path.unwrap_or_default(),
-            deleted: m.deleted,
-        })
-        .collect())
+#[allow(dead_code)]
+pub(crate) fn list_members_on(
+    conn: &Connection,
+    book_id: i64,
+) -> Result<Vec<MemberDto>, StorageError> {
+    crate::api_impl::member::list_members_on(conn, book_id)
 }
 
 /// 新建成员，返回新 id（`is_default=true` 时自动取消同账本其他默认成员）。
 pub fn insert_member(book_id: i64, name: String, is_default: bool) -> Result<i64, BridgeError> {
-    with_conn(|conn| insert_member_on(conn, book_id, name, is_default))
+    crate::api_impl::member::insert_member(book_id, name, is_default)
 }
 
 /// 连接级 [`insert_member`]。
-fn insert_member_on(
+#[allow(dead_code)]
+pub(crate) fn insert_member_on(
     conn: &Connection,
     book_id: i64,
     name: String,
     is_default: bool,
 ) -> Result<i64, StorageError> {
-    let name = name.trim().to_string();
-    if name.is_empty() {
-        return Err(StorageError::Invalid("成员名不能为空".into()));
-    }
-    fx::ensure_book_writable(conn, book_id)?;
-    MemberRepo::new(conn).insert(&Member {
-        book_id,
-        name,
-        is_default,
-        deleted: false,
-        ..Default::default()
-    })
+    crate::api_impl::member::insert_member_on(conn, book_id, name, is_default)
 }
 
 /// 成员改名 / 改默认标记（`is_default=true` 时取消同账本其他默认成员）。
 pub fn update_member(id: i64, name: String, is_default: bool) -> Result<(), BridgeError> {
-    with_conn(|conn| update_member_on(conn, id, name, is_default))
+    crate::api_impl::member::update_member(id, name, is_default)
 }
 
 /// 连接级 [`update_member`]。
-fn update_member_on(
+#[allow(dead_code)]
+pub(crate) fn update_member_on(
     conn: &Connection,
     id: i64,
     name: String,
     is_default: bool,
 ) -> Result<(), StorageError> {
-    let name = name.trim().to_string();
-    if name.is_empty() {
-        return Err(StorageError::Invalid("成员名不能为空".into()));
-    }
-    let repo = MemberRepo::new(conn);
-    let mut m = repo.get(id)?;
-    fx::ensure_book_writable(conn, m.book_id)?;
-    m.name = name;
-    m.is_default = is_default;
-    repo.update(&m)
+    crate::api_impl::member::update_member_on(conn, id, name, is_default)
 }
 
 /// 设置或清除成员头像（空串 = 清除）。
 pub fn set_member_avatar(id: i64, avatar_path: String) -> Result<(), BridgeError> {
-    with_conn(|conn| set_member_avatar_on(conn, id, avatar_path))
+    crate::api_impl::member::set_member_avatar(id, avatar_path)
 }
 
 /// 连接级 [`set_member_avatar`]。
-fn set_member_avatar_on(
+#[allow(dead_code)]
+pub(crate) fn set_member_avatar_on(
     conn: &Connection,
     id: i64,
     avatar_path: String,
 ) -> Result<(), StorageError> {
-    let repo = MemberRepo::new(conn);
-    let mut m = repo.get(id)?;
-    fx::ensure_book_writable(conn, m.book_id)?;
-    let trimmed = avatar_path.trim();
-    if trimmed.chars().count() > 300 {
-        return Err(StorageError::Invalid("头像路径过长".into()));
-    }
-    m.avatar_path = (!trimmed.is_empty()).then(|| trimmed.to_string());
-    repo.update(&m)
+    crate::api_impl::member::set_member_avatar_on(conn, id, avatar_path)
 }
 
 /// 软删成员。
 pub fn soft_delete_member(id: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| soft_delete_member_on(conn, id))
+    crate::api_impl::member::soft_delete_member(id)
 }
 
 /// 连接级 [`soft_delete_member`]。
-fn soft_delete_member_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
-    let book_id = MemberRepo::new(conn).get(id)?.book_id;
-    fx::ensure_book_writable(conn, book_id)?;
-    MemberRepo::new(conn).soft_delete(id)
+#[allow(dead_code)]
+pub(crate) fn soft_delete_member_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
+    crate::api_impl::member::soft_delete_member_on(conn, id)
 }
 
 /// 模板（记账表单可回填字段；不含退款/支付/报销/来源等已发生状态）。
@@ -10810,130 +5109,37 @@ pub struct TemplateSaveInput {
 }
 
 /// 模板行 → DTO（解析快照 JSON；未知字段忽略）。
-fn template_dto_of(t: &Template) -> TemplateDto {
-    let f = rstar_storage::repo::fields_from_json(&t.detail_json);
-    TemplateDto {
-        id: t.id,
-        book_id: t.book_id,
-        name: t.name.clone(),
-        sort: t.sort,
-        detail_type: i64::from(f.detail_type),
-        amount_cents: f.amount_cents,
-        currency_amount_cents: f.currency_amount_cents.unwrap_or(0),
-        currency_id: f.currency_id,
-        currency_rate_x1000: f.currency_rate_x1000,
-        group_id: f.group_id,
-        category_id: f.category_id,
-        account_id: f.account_id,
-        target_account_id: f.target_account_id,
-        remark: f.remark,
-    }
+#[allow(dead_code)]
+pub(crate) fn template_dto_of(t: &Template) -> TemplateDto {
+    crate::api_impl::member::template_dto_of(t)
 }
 
 /// 列出账本下未删模板（按 sort、id）。
 pub fn list_templates(book_id: i64) -> Result<Vec<TemplateDto>, BridgeError> {
-    with_conn(|conn| list_templates_on(conn, book_id))
+    crate::api_impl::member::list_templates(book_id)
 }
 
 /// 连接级 [`list_templates`]。
-fn list_templates_on(conn: &Connection, book_id: i64) -> Result<Vec<TemplateDto>, StorageError> {
-    Ok(TemplateRepo::new(conn)
-        .list_by_book(book_id)?
-        .iter()
-        .map(template_dto_of)
-        .collect())
+#[allow(dead_code)]
+pub(crate) fn list_templates_on(
+    conn: &Connection,
+    book_id: i64,
+) -> Result<Vec<TemplateDto>, StorageError> {
+    crate::api_impl::member::list_templates_on(conn, book_id)
 }
 
 /// 新建或编辑模板（单行写入；返回模板 id）。
 pub fn save_template(input: TemplateSaveInput) -> Result<i64, BridgeError> {
-    with_conn(|conn| save_template_on(conn, input))
+    crate::api_impl::member::save_template(input)
 }
 
 /// 连接级 [`save_template`]。
-fn save_template_on(conn: &Connection, input: TemplateSaveInput) -> Result<i64, StorageError> {
-    let name = input.name.trim().to_string();
-    if name.is_empty() {
-        return Err(StorageError::Invalid("模板名不能为空".into()));
-    }
-    if !(0..=3).contains(&input.detail_type) {
-        return Err(StorageError::Invalid(format!(
-            "非法模板账单类型: {}",
-            input.detail_type
-        )));
-    }
-    if input.amount_cents < 0 {
-        return Err(StorageError::Invalid("模板金额不能为负".into()));
-    }
-    let repo = TemplateRepo::new(conn);
-    let existing = if input.edit_id > 0 {
-        Some(repo.get(input.edit_id)?)
-    } else {
-        None
-    };
-    let effective_book_id = existing.as_ref().map_or(input.book_id, |t| t.book_id);
-    fx::ensure_book_writable(conn, effective_book_id)?;
-    if input.currency_id != 0 {
-        let currency = CurrencyRepo::new(conn)
-            .get(input.currency_id)
-            .map_err(|e| match e {
-                StorageError::NotFound(..) => fx::fx_err(
-                    "currency_not_found",
-                    format!("currency id={}", input.currency_id),
-                ),
-                other => other,
-            })?;
-        if currency.deleted {
-            return Err(fx::fx_err(
-                "currency_not_found",
-                format!("currency id={}", input.currency_id),
-            ));
-        }
-        if currency.decimals_unknown || (currency.decimals != 0 && currency.decimals != 2) {
-            return Err(fx::fx_err(
-                "decimals_unsupported",
-                format!("currency {} decimals unsupported", currency.code),
-            ));
-        }
-        if !currency.enabled {
-            return Err(fx::fx_err(
-                "currency_disabled",
-                format!("currency {} is disabled", currency.code),
-            ));
-        }
-    }
-    let preserved_budget_exclude = existing
-        .as_ref()
-        .map(|t| rstar_storage::repo::fields_from_json(&t.detail_json).budget_exclude)
-        .unwrap_or(false);
-    let fields = rstar_storage::repo::TemplateFields {
-        detail_type: input.detail_type as i32,
-        // 外部旧调用保存外币模板时保留所选币种原币金额；UI 新模板与提取模板固定
-        // 主币 identity。汇率由明细保存时按交易日重算。
-        amount_cents: input.amount_cents,
-        currency_amount_cents: (input.currency_id != 0).then_some(input.amount_cents),
-        currency_id: input.currency_id,
-        currency_rate_x1000: 1000,
-        group_id: input.group_id,
-        category_id: input.category_id,
-        account_id: input.account_id,
-        target_account_id: input.target_account_id,
-        remark: input.remark,
-        budget_exclude: preserved_budget_exclude,
-    };
-    if let Some(mut t) = existing {
-        // 模板不跨账本移动：编辑只改内容。
-        t.name = name;
-        t.detail_json = rstar_storage::repo::fields_to_json(&fields);
-        repo.update(&t)?;
-        Ok(t.id)
-    } else {
-        repo.insert(&Template {
-            book_id: input.book_id,
-            name,
-            detail_json: rstar_storage::repo::fields_to_json(&fields),
-            ..Default::default()
-        })
-    }
+#[allow(dead_code)]
+pub(crate) fn save_template_on(
+    conn: &Connection,
+    input: TemplateSaveInput,
+) -> Result<i64, StorageError> {
+    crate::api_impl::member::save_template_on(conn, input)
 }
 
 /// 从一笔明细提取模板（只复制白名单字段）。
@@ -10942,77 +5148,63 @@ fn save_template_on(conn: &Connection, input: TemplateSaveInput) -> Result<i64, 
 /// 明确不复制：退款、实际支付/还款日、报销状态、预付/对账状态、来源主键、
 /// 成员分摊（成员是历史归属，不是记账表单的默认值）。
 pub fn insert_template_from_detail(detail_id: i64, name: String) -> Result<i64, BridgeError> {
-    with_conn(|conn| insert_template_from_detail_on(conn, detail_id, name))
+    crate::api_impl::member::insert_template_from_detail(detail_id, name)
 }
 
 /// 连接级 [`insert_template_from_detail`]。
-fn insert_template_from_detail_on(
+#[allow(dead_code)]
+pub(crate) fn insert_template_from_detail_on(
     conn: &Connection,
     detail_id: i64,
     name: String,
 ) -> Result<i64, StorageError> {
-    let d = DetailRepo::new(conn).get(detail_id)?;
-    if d.deleted {
-        return Err(StorageError::Invalid("已删除的明细不能存为模板".into()));
-    }
-    fx::ensure_book_writable(conn, d.book_id)?;
-    let fields = rstar_storage::repo::fields_from_detail(&d);
-    TemplateRepo::new(conn).insert(&Template {
-        book_id: d.book_id,
-        name,
-        detail_json: rstar_storage::repo::fields_to_json(&fields),
-        ..Default::default()
-    })
+    crate::api_impl::member::insert_template_from_detail_on(conn, detail_id, name)
 }
 
 /// 软删模板。
 pub fn soft_delete_template(id: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| {
-        let book_id: i64 = conn
-            .query_row("SELECT book_id FROM templates WHERE id = ?1", [id], |r| {
-                r.get(0)
-            })
-            .map_err(|e| match e {
-                rusqlite::Error::QueryReturnedNoRows => StorageError::NotFound(id, "templates"),
-                other => other.into(),
-            })?;
-        fx::ensure_book_writable(conn, book_id)?;
-        TemplateRepo::new(conn).soft_delete(id)
-    })
+    crate::api_impl::member::soft_delete_template(id)
 }
 
 /// 读取字符串配置；键不存在返回空串。
 pub fn get_config(key: String) -> Result<String, BridgeError> {
-    with_conn(|conn| get_config_on(conn, key))
+    crate::api_impl::config::get_config(key)
 }
 
 /// 连接级 [`get_config`]。
-fn get_config_on(conn: &Connection, key: String) -> Result<String, StorageError> {
-    Ok(ConfigRepo::new(conn).get(&key)?.unwrap_or_default())
+#[allow(dead_code)]
+pub(crate) fn get_config_on(conn: &Connection, key: String) -> Result<String, StorageError> {
+    crate::api_impl::config::get_config_on(conn, key)
 }
 
 /// 写入字符串配置（存在则覆盖）。
 pub fn set_config(key: String, value: String) -> Result<(), BridgeError> {
-    with_conn(|conn| set_config_on(conn, key, value))
+    crate::api_impl::config::set_config(key, value)
 }
 
 /// 连接级 [`set_config`]。
-fn set_config_on(conn: &Connection, key: String, value: String) -> Result<(), StorageError> {
-    ConfigRepo::new(conn).set(&key, &value)
+#[allow(dead_code)]
+pub(crate) fn set_config_on(
+    conn: &Connection,
+    key: String,
+    value: String,
+) -> Result<(), StorageError> {
+    crate::api_impl::config::set_config_on(conn, key, value)
 }
 
 /// 最近使用的备注：非空去重，按最近一次使用时间倒序。
 pub fn recent_remarks(book_id: i64, limit: i64) -> Result<Vec<String>, BridgeError> {
-    with_conn(|conn| recent_remarks_on(conn, book_id, limit))
+    crate::api_impl::config::recent_remarks(book_id, limit)
 }
 
 /// 连接级 [`recent_remarks`]。
-fn recent_remarks_on(
+#[allow(dead_code)]
+pub(crate) fn recent_remarks_on(
     conn: &Connection,
     book_id: i64,
     limit: i64,
 ) -> Result<Vec<String>, StorageError> {
-    SearchRepo::new(conn).recent_remarks(book_id, limit)
+    crate::api_impl::config::recent_remarks_on(conn, book_id, limit)
 }
 
 /// 搜索明细（关键词 + 组合过滤 + 分页）。
@@ -11045,11 +5237,12 @@ pub fn search_details_page(
     limit: i64,
     offset: i64,
 ) -> Result<SearchPageDto, BridgeError> {
-    with_conn(|conn| search_details_page_on(conn, book_id, keyword, filter, limit, offset))
+    crate::api_impl::config::search_details_page(book_id, keyword, filter, limit, offset)
 }
 
 /// 连接级 [`search_details_page`]。
-fn search_details_page_on(
+#[allow(dead_code)]
+pub(crate) fn search_details_page_on(
     conn: &Connection,
     book_id: i64,
     keyword: String,
@@ -11057,35 +5250,12 @@ fn search_details_page_on(
     limit: i64,
     offset: i64,
 ) -> Result<SearchPageDto, StorageError> {
-    let f = search_filter_of(
-        book_id,
-        keyword,
-        &filter,
-        limit,
-        offset,
-        hide_system_bills(conn),
-    )?;
-    let (details, totals) = SearchRepo::new(conn).search_page_with_totals(&f)?;
-    let c_repo = CategoryRepo::new(conn);
-    let a_repo = AccountRepo::new(conn);
-    let codes = currency_codes(conn);
-    let rows: Vec<DetailDto> = details
-        .iter()
-        .map(|d| detail_dto_of(d, &c_repo, &a_repo, &codes, conn))
-        .collect();
-    let has_more = offset.max(0) + (rows.len() as i64) < totals.total_count;
-    Ok(SearchPageDto {
-        rows,
-        has_more,
-        total_count: totals.total_count,
-        expense_cents: totals.expense_cents,
-        income_cents: totals.income_cents,
-        matched_net_cents: totals.matched_net_cents,
-    })
+    crate::api_impl::config::search_details_page_on(conn, book_id, keyword, filter, limit, offset)
 }
 
 /// bridge 过滤器 DTO → storage 搜索条件（哨兵值在这里统一翻译）。
-fn search_filter_of(
+#[allow(dead_code)]
+pub(crate) fn search_filter_of(
     book_id: i64,
     keyword: String,
     filter: &SearchFilterDto,
@@ -11093,39 +5263,7 @@ fn search_filter_of(
     offset: i64,
     hide_system: bool,
 ) -> Result<SearchFilter, StorageError> {
-    let bx_state = if filter.bx_state < 0 {
-        None
-    } else {
-        Some(
-            i32::try_from(filter.bx_state)
-                .map_err(|_| StorageError::Invalid(format!("非法报销状态: {}", filter.bx_state)))?,
-        )
-    };
-    Ok(SearchFilter {
-        book_id,
-        keyword,
-        min_cents: (filter.min_cents > 0).then_some(filter.min_cents),
-        max_cents: (filter.max_cents > 0).then_some(filter.max_cents),
-        start_ms: (filter.start_ms > 0).then_some(filter.start_ms),
-        end_ms: (filter.end_ms > 0).then_some(filter.end_ms),
-        group_id: (filter.group_id > 0).then_some(filter.group_id),
-        category_id: (filter.category_id > 0).then_some(filter.category_id),
-        account_id: (filter.account_id > 0).then_some(filter.account_id),
-        currency_id: (filter.currency_id >= 0).then_some(filter.currency_id),
-        bx_state,
-        has_photo: filter.has_photo,
-        has_refund: filter.has_refund,
-        has_preferential: filter.has_preferential,
-        not_include_only: filter.not_include_only,
-        hide_system,
-        sort: match filter.sort_by_amount {
-            1 => SearchSort::AmountAsc,
-            2 => SearchSort::AmountDesc,
-            _ => SearchSort::TimeDesc,
-        },
-        limit,
-        offset,
-    })
+    crate::api_impl::config::search_filter_of(book_id, keyword, filter, limit, offset, hide_system)
 }
 
 // ===== WP-23a 自动记账设置 =====
@@ -11170,38 +5308,17 @@ pub struct AutoAppDto {
 
 /// 自动记账设置（含今日/本月/累计笔数；时间窗口由 `now_ms` + 时区偏移换算）。
 pub fn auto_settings(now_ms: i64, utc_offset_ms: i64) -> Result<AutoSettingsDto, BridgeError> {
-    with_conn(|conn| auto_settings_on(conn, now_ms, utc_offset_ms))
+    crate::api_impl::auto::auto_settings(now_ms, utc_offset_ms)
 }
 
 /// 连接级 [`auto_settings`]。
-fn auto_settings_on(
+#[allow(dead_code)]
+pub(crate) fn auto_settings_on(
     conn: &Connection,
     now_ms: i64,
     utc_offset_ms: i64,
 ) -> Result<AutoSettingsDto, StorageError> {
-    let cfg = crate::auto::auto_config(conn)?;
-    let repo = DetailRepo::new(conn);
-    let (day_start, day_end) = today_window(now_ms, utc_offset_ms);
-    let book = BookRepo::new(conn).get(cfg.book_id).ok();
-    let target_book_deleted = book.as_ref().map(|b| b.deleted).unwrap_or(true);
-    let target_book_name = book.as_ref().map(|b| b.name.clone()).unwrap_or_default();
-    let month_start = book.as_ref().map(|b| b.month_start).unwrap_or(1).max(1) as u32;
-    let month_a = billing_month_start_ms(now_ms, month_start);
-    let month_b = next_billing_month_start_ms(now_ms, month_start);
-    let src = i64::from(source::AUTO);
-    Ok(AutoSettingsDto {
-        enabled: cfg.enabled,
-        notify: cfg.notify,
-        book_id: cfg.book_id,
-        default_account_id: cfg.default_account_id,
-        disabled_apps: cfg.disabled_apps,
-        today_count: repo.count_by_source_range(cfg.book_id, src, day_start, day_end)?,
-        month_count: repo.count_by_source_range(cfg.book_id, src, month_a, month_b)?,
-        total_count: repo.count_by_source_range(cfg.book_id, src, 0, i64::MAX)?,
-        draft_mode: cfg.draft_mode,
-        target_book_deleted,
-        target_book_name,
-    })
+    crate::api_impl::auto::auto_settings_on(conn, now_ms, utc_offset_ms)
 }
 
 /// 自动记账设置（RP-02，显式本地窗口版）：今日/本月计数按 Dart 算好的窗口统计，
@@ -11212,41 +5329,30 @@ pub fn auto_settings_window(
     month_start_ms: i64,
     month_end_ms: i64,
 ) -> Result<AutoSettingsDto, BridgeError> {
-    with_conn(|conn| {
-        auto_settings_window_on(conn, day_start_ms, day_end_ms, month_start_ms, month_end_ms)
-    })
+    crate::api_impl::auto::auto_settings_window(
+        day_start_ms,
+        day_end_ms,
+        month_start_ms,
+        month_end_ms,
+    )
 }
 
 /// 连接级 [`auto_settings_window`]。
-fn auto_settings_window_on(
+#[allow(dead_code)]
+pub(crate) fn auto_settings_window_on(
     conn: &Connection,
     day_start_ms: i64,
     day_end_ms: i64,
     month_start_ms: i64,
     month_end_ms: i64,
 ) -> Result<AutoSettingsDto, StorageError> {
-    if day_start_ms >= day_end_ms || month_start_ms >= month_end_ms {
-        return Err(StorageError::Invalid("时间窗口必须左闭右开且非空".into()));
-    }
-    let cfg = crate::auto::auto_config(conn)?;
-    let repo = DetailRepo::new(conn);
-    let book = BookRepo::new(conn).get(cfg.book_id).ok();
-    let target_book_deleted = book.as_ref().map(|b| b.deleted).unwrap_or(true);
-    let target_book_name = book.as_ref().map(|b| b.name.clone()).unwrap_or_default();
-    let src = i64::from(source::AUTO);
-    Ok(AutoSettingsDto {
-        enabled: cfg.enabled,
-        notify: cfg.notify,
-        book_id: cfg.book_id,
-        default_account_id: cfg.default_account_id,
-        disabled_apps: cfg.disabled_apps,
-        today_count: repo.count_by_source_range(cfg.book_id, src, day_start_ms, day_end_ms)?,
-        month_count: repo.count_by_source_range(cfg.book_id, src, month_start_ms, month_end_ms)?,
-        total_count: repo.count_by_source_range(cfg.book_id, src, 0, i64::MAX)?,
-        draft_mode: cfg.draft_mode,
-        target_book_deleted,
-        target_book_name,
-    })
+    crate::api_impl::auto::auto_settings_window_on(
+        conn,
+        day_start_ms,
+        day_end_ms,
+        month_start_ms,
+        month_end_ms,
+    )
 }
 
 /// 保存自动记账设置（`book_id`/`default_account_id` 传 0 = 未设置）。
@@ -11259,22 +5365,20 @@ pub fn set_auto_settings(
     disabled_apps: Vec<String>,
     draft_mode: bool,
 ) -> Result<(), BridgeError> {
-    with_conn(|conn| {
-        set_auto_settings_on(
-            conn,
-            enabled,
-            notify,
-            book_id,
-            default_account_id,
-            &disabled_apps,
-            draft_mode,
-        )
-    })
+    crate::api_impl::auto::set_auto_settings(
+        enabled,
+        notify,
+        book_id,
+        default_account_id,
+        disabled_apps,
+        draft_mode,
+    )
 }
 
 /// 连接级 [`set_auto_settings`]。
 #[allow(clippy::too_many_arguments)]
-fn set_auto_settings_on(
+#[allow(dead_code)]
+pub(crate) fn set_auto_settings_on(
     conn: &Connection,
     enabled: bool,
     notify: bool,
@@ -11283,118 +5387,56 @@ fn set_auto_settings_on(
     disabled_apps: &[String],
     draft_mode: bool,
 ) -> Result<(), StorageError> {
-    // 校验：账本/账户必须真实存在（避免把自动账单写进不存在的账本）
-    if book_id > 0 {
-        BookRepo::new(conn).get(book_id)?;
-    }
-    if default_account_id > 0 {
-        let target_book = if book_id > 0 {
-            book_id
-        } else {
-            current_book_id(conn)
-        };
-        let exists = AccountRepo::new(conn)
-            .list_by_book(target_book)?
-            .iter()
-            .any(|a| a.id == default_account_id);
-        if !exists {
-            return Err(StorageError::Invalid("默认账户不属于目标账本".into()));
-        }
-    }
-    let tx = conn.unchecked_transaction()?;
-    let repo = ConfigRepo::new(&tx);
-    repo.set(
-        crate::auto::CONFIG_AUTO_ENABLED,
-        if enabled { "1" } else { "0" },
-    )?;
-    repo.set(
-        crate::auto::CONFIG_AUTO_NOTIFY,
-        if notify { "1" } else { "0" },
-    )?;
-    repo.set_i64(crate::auto::CONFIG_AUTO_BOOK, book_id.max(0))?;
-    repo.set_i64(crate::auto::CONFIG_AUTO_ACCOUNT, default_account_id.max(0))?;
-    // 去空白、去重；不在当前支持列表里的 key 静默丢弃（不落库、不报错）。
-    // 旧版本残留或后来下线的应用 key 不应让整次设置保存失败——用户改其它开关时
-    // 会莫名收到错误，且无从得知是历史配置在作怪。
-    let mut keys: Vec<String> = Vec::new();
-    for k in disabled_apps {
-        let k = k.trim();
-        if k.is_empty()
-            || keys.iter().any(|x| x == k)
-            || !crate::auto::AUTO_APPS.iter().any(|(key, _)| *key == k)
-        {
-            continue;
-        }
-        keys.push(k.to_string());
-    }
-    repo.set(crate::auto::CONFIG_AUTO_DISABLED_APPS, &keys.join(","))?;
-    repo.set(
-        crate::auto::CONFIG_AUTO_MODE,
-        if draft_mode { "draft" } else { "save" },
-    )?;
-    tx.commit()?;
-    Ok(())
+    crate::api_impl::auto::set_auto_settings_on(
+        conn,
+        enabled,
+        notify,
+        book_id,
+        default_account_id,
+        disabled_apps,
+        draft_mode,
+    )
 }
 
 /// 自动记账应用开关列表（内置应用；`enabled` 为开关当前值）。
 pub fn auto_apps() -> Result<Vec<AutoAppDto>, BridgeError> {
-    with_conn(auto_apps_on)
+    crate::api_impl::auto::auto_apps()
 }
 
 /// 连接级 [`auto_apps`]。
-fn auto_apps_on(conn: &Connection) -> Result<Vec<AutoAppDto>, StorageError> {
-    let cfg = crate::auto::auto_config(conn)?;
-    Ok(crate::auto::AUTO_APPS
-        .iter()
-        .map(|(key, pkgs)| AutoAppDto {
-            key: (*key).to_string(),
-            pkgs: pkgs.iter().map(|p| (*p).to_string()).collect(),
-            enabled: !cfg.disabled_apps.iter().any(|k| k == key),
-        })
-        .collect())
+#[allow(dead_code)]
+pub(crate) fn auto_apps_on(conn: &Connection) -> Result<Vec<AutoAppDto>, StorageError> {
+    crate::api_impl::auto::auto_apps_on(conn)
 }
 
 /// 单应用开关（写 `configs.auto_disabled_apps` 的反向集合）。
 pub fn set_auto_app_enabled(key: String, enabled: bool) -> Result<(), BridgeError> {
-    with_conn(|conn| set_auto_app_enabled_on(conn, &key, enabled))
+    crate::api_impl::auto::set_auto_app_enabled(key, enabled)
 }
 
 /// 连接级 [`set_auto_app_enabled`]。
-fn set_auto_app_enabled_on(
+#[allow(dead_code)]
+pub(crate) fn set_auto_app_enabled_on(
     conn: &Connection,
     key: &str,
     enabled: bool,
 ) -> Result<(), StorageError> {
-    if !crate::auto::AUTO_APPS.iter().any(|(k, _)| *k == key) {
-        return Err(StorageError::Invalid(format!("未知的自动记账应用: {key}")));
-    }
-    let cfg = crate::auto::auto_config(conn)?;
-    let mut disabled: Vec<String> = cfg.disabled_apps.into_iter().filter(|k| k != key).collect();
-    if !enabled {
-        disabled.push(key.to_string());
-    }
-    ConfigRepo::new(conn).set(crate::auto::CONFIG_AUTO_DISABLED_APPS, &disabled.join(","))
+    crate::api_impl::auto::set_auto_app_enabled_on(conn, key, enabled)
 }
 
 /// 「已保存的自动记账明细」（按时间倒序，最多 `limit` 条；0/负 = 不限）。
 pub fn list_auto_details(book_id: i64, limit: i64) -> Result<Vec<DetailDto>, BridgeError> {
-    with_conn(|conn| list_auto_details_on(conn, book_id, limit))
+    crate::api_impl::auto::list_auto_details(book_id, limit)
 }
 
 /// 连接级 [`list_auto_details`]。
-fn list_auto_details_on(
+#[allow(dead_code)]
+pub(crate) fn list_auto_details_on(
     conn: &Connection,
     book_id: i64,
     limit: i64,
 ) -> Result<Vec<DetailDto>, StorageError> {
-    let details = DetailRepo::new(conn).list_by_source(book_id, i64::from(source::AUTO), limit)?;
-    let c_repo = CategoryRepo::new(conn);
-    let a_repo = AccountRepo::new(conn);
-    let codes = currency_codes(conn);
-    Ok(details
-        .into_iter()
-        .map(|d| detail_dto_of(&d, &c_repo, &a_repo, &codes, conn))
-        .collect())
+    crate::api_impl::auto::list_auto_details_on(conn, book_id, limit)
 }
 
 // ===== WP-23a2 待确认草稿（悬浮窗 / 草稿箱） =====
@@ -11426,23 +5468,7 @@ pub struct AutoDraftDto {
 
 /// 列出待确认草稿（新→旧）。
 pub fn auto_drafts() -> Result<Vec<AutoDraftDto>, BridgeError> {
-    with_conn(|conn| {
-        Ok(crate::auto::list_drafts(conn)?
-            .into_iter()
-            .map(|d| AutoDraftDto {
-                id: d.id,
-                pkg: d.pkg,
-                kind: i64::from(d.kind),
-                amount_cents: d.amount_cents,
-                time_ms: d.time_ms,
-                account_name: d.account_name,
-                target_name: d.target_name,
-                category_name: d.category_name,
-                note: d.note,
-                created_ms: d.created_ms,
-            })
-            .collect())
-    })
+    crate::api_impl::auto::auto_drafts()
 }
 
 /// 确认草稿入库（草稿箱「保存」；悬浮窗走 JNI 同名逻辑）。
@@ -11458,30 +5484,22 @@ pub fn auto_confirm_draft(
     now_ms: i64,
     lang_tag: String,
 ) -> Result<(), BridgeError> {
-    with_conn(|conn| {
-        let kind = i32::try_from(kind)
-            .map_err(|_| StorageError::Invalid(format!("非法账单类型: {kind}")))?;
-        crate::auto::confirm_draft_on(
-            conn,
-            draft_id,
-            kind,
-            amount_cents,
-            category_id,
-            account_id,
-            target_account_id,
-            &remark,
-            None,
-            now_ms,
-            rstar_core::i18n::Lang::from_tag(&lang_tag),
-        )
-        .map_err(crate::auto::ConfirmDraftError::into_storage_error)?;
-        Ok(())
-    })
+    crate::api_impl::auto::auto_confirm_draft(
+        draft_id,
+        kind,
+        amount_cents,
+        category_id,
+        account_id,
+        target_account_id,
+        remark,
+        now_ms,
+        lang_tag,
+    )
 }
 
 /// 丢弃草稿（草稿箱「删除」）。
 pub fn auto_discard_draft(draft_id: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| crate::auto::delete_draft(conn, draft_id))
+    crate::api_impl::auto::auto_discard_draft(draft_id)
 }
 
 // 已移除零调用 FRB 导出 `auto_panel_json`（ADR-0089 §5；JNI 内部 `auto::panel_json` 保留）
@@ -11491,39 +5509,7 @@ pub fn auto_discard_draft(draft_id: i64) -> Result<(), BridgeError> {
 /// Dart 拿到 id 后经平台通道 `showPreviewPanel(id)` 让无障碍服务弹面板
 /// （面板必须由服务实例绘制，见 AutoPanel）。
 pub fn auto_preview_panel(now_ms: i64) -> Result<i64, BridgeError> {
-    with_conn(|conn| {
-        use crate::auto::{auto_config, save_draft, AutoDraft};
-        let cfg = auto_config(conn)?;
-        let c_repo = CategoryRepo::new(conn);
-        let mut cat_name = String::new();
-        if let Some(g) = c_repo
-            .list_groups(cfg.book_id, detail_type::EXPENSE)?
-            .into_iter()
-            .next()
-        {
-            if let Some(c) = c_repo.list_categories_by_group(g.id)?.into_iter().next() {
-                cat_name = c.name;
-            }
-        }
-        let acc_name = AccountRepo::new(conn)
-            .list_by_book(cfg.book_id)?
-            .first()
-            .map(|a| a.name.clone())
-            .unwrap_or_default();
-        let draft = AutoDraft {
-            id: 0,
-            pkg: "preview".into(),
-            kind: 0,
-            amount_cents: 585,
-            time_ms: now_ms,
-            account_name: acc_name,
-            target_name: String::new(),
-            category_name: cat_name,
-            note: "自动记账悬浮窗预览".into(),
-            created_ms: now_ms,
-        };
-        save_draft(conn, &draft)
-    })
+    crate::api_impl::auto::auto_preview_panel(now_ms)
 }
 
 // ===== WP-23b 本地备份 / CSV 导入导出 =====
@@ -11625,19 +5611,9 @@ pub struct ImportBatchDto {
     /// 1 = 已完成；2 = 已撤销
     pub status: i64,
 }
-
-fn backup_dto(info: rstar_storage::backup::BackupInfo) -> BackupFileDto {
-    BackupFileDto {
-        path: info.path.to_string_lossy().to_string(),
-        name: info.name,
-        size_bytes: info.size_bytes,
-        created_ms: info.created_ms,
-        detail_count: info.detail_count,
-        amount_sum_cents: info.amount_sum_cents,
-        schema_version: info.schema_version,
-        valid: info.valid,
-        legacy: info.legacy,
-    }
+#[allow(dead_code)]
+pub(crate) fn backup_dto(info: rstar_storage::backup::BackupInfo) -> BackupFileDto {
+    crate::api_impl::backup::backup_dto(info)
 }
 
 /// 立即备份到 `dir`（`rstar-<时间戳>.db` + `.json` 清单）。
@@ -11646,50 +5622,25 @@ pub fn create_backup(
     now_ms: i64,
     app_version: String,
 ) -> Result<BackupFileDto, BridgeError> {
-    // 从读库到快照写入完成全程持读门：恢复写门期间被拒，反之亦然。
-    let _recovery = crate::recovery_gate::try_read()?;
-    let dir = std::path::PathBuf::from(dir);
-    with_conn_locked(|conn| {
-        let info = rstar_storage::backup::create_snapshot(conn, &dir, now_ms, &app_version)?;
-        Ok(backup_dto(info))
-    })
+    crate::api_impl::backup::create_backup(dir, now_ms, app_version)
 }
 
 /// 列出 `dir` 内的备份（新→旧）。
 pub fn list_backups(dir: String) -> Result<Vec<BackupFileDto>, BridgeError> {
-    let dir = std::path::PathBuf::from(dir);
-    with_conn(|_| {
-        Ok(rstar_storage::backup::list_snapshots(&dir)?
-            .into_iter()
-            .map(backup_dto)
-            .collect())
-    })
+    crate::api_impl::backup::list_backups(dir)
 }
 
 /// 换库前预写 db-epoch：最多 3 次短退避；全失败则本次不开始恢复。
 ///
 /// 预写在换库之前，所以不存在「库已换、epoch 没更新」的窗口；预写成功后
 /// 提交失败（回滚旧库）只会让下一轮同步多做一次 rebase/只上传，方向安全。
-fn bump_db_epoch_before_restore(
+#[allow(dead_code)]
+pub(crate) fn bump_db_epoch_before_restore(
     db_path: &std::path::Path,
     reason: &str,
     now_ms: i64,
 ) -> Result<i64, BridgeError> {
-    let mut last = String::new();
-    for attempt in 0..3 {
-        match rstar_storage::photo_sync::bump_db_epoch(db_path, reason, now_ms) {
-            Ok(epoch) => return Ok(epoch),
-            Err(e) => {
-                last = e.to_string();
-                if attempt < 2 {
-                    std::thread::sleep(std::time::Duration::from_millis(50));
-                }
-            }
-        }
-    }
-    Err(BridgeError {
-        message: format!("无法更新同步纪元，本次未恢复：{last}"),
-    })
+    crate::api_impl::backup::bump_db_epoch_before_restore(db_path, reason, now_ms)
 }
 
 /// `.db` 旧备份恢复预检结果。
@@ -11723,108 +5674,17 @@ pub struct BackupRestorePreviewDto {
     pub target_book_count: i64,
 }
 
-struct DbRestoreInspect {
-    dto: BackupRestorePreviewDto,
-    expected: Option<rstar_storage::migrate::MigrationExpectation>,
+pub(crate) struct DbRestoreInspect {
+    pub(crate) dto: BackupRestorePreviewDto,
+    pub(crate) expected: Option<rstar_storage::migrate::MigrationExpectation>,
 }
-
-fn inspect_db_candidate(
+#[allow(dead_code)]
+pub(crate) fn inspect_db_candidate(
     roots: &[std::path::PathBuf],
     path: &std::path::Path,
     target: Option<(&str, &str, i64, i64)>,
 ) -> Result<DbRestoreInspect, BridgeError> {
-    let canonical =
-        rstar_storage::backup::ensure_inside_roots(roots, path).map_err(BridgeError::from)?;
-    let source_digest =
-        rstar_storage::backup::file_sha256(&canonical).map_err(BridgeError::from)?;
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let tmp = std::env::temp_dir().join(format!("rstar-db-preview-{}-{nanos}", std::process::id()));
-    let insp = rstar_storage::backup::inspect_legacy_snapshot(&canonical, &tmp.join("sandbox"));
-    let _ = std::fs::remove_dir_all(&tmp);
-    let insp = insp.map_err(BridgeError::from)?;
-    let (target_fp, target_digest, target_detail_count, target_book_count) = match target {
-        Some((fp, d, c, b)) => (fp.to_string(), d.to_string(), c, b),
-        None => (String::new(), String::new(), 0, 0),
-    };
-    let version = insp.original_schema_version;
-    let (migration_required, preview, preview_digest, token, expected) =
-        if version < rstar_storage::migrate::SCHEMA_VERSION {
-            let mut preview = insp.migration_preview.clone().ok_or_else(|| BridgeError {
-                message: "MIGRATION_ERR:not_pending: 无法生成迁移预览".into(),
-            })?;
-            preview.source_digest = source_digest.clone();
-            let logical = insp.logical_state_digest.clone().unwrap_or_default();
-            let deleted = insp.expected_deleted_ids.clone();
-            let preview_digest = rstar_storage::restore_bundle::preview_digest_for(
-                "restore_backup",
-                &source_digest,
-                version,
-                &logical,
-                &deleted,
-            );
-            let token = rstar_storage::restore_bundle::confirm_token_for(
-                "restore_backup",
-                &source_digest,
-                version,
-                &logical,
-                &deleted,
-                &target_fp,
-                &target_digest,
-            );
-            let expected = if version == 12 {
-                rstar_storage::migrate::MigrationExpectation::new_v12_to_v13(
-                    source_digest.clone(),
-                    logical,
-                )
-            } else {
-                rstar_storage::migrate::MigrationExpectation::new(
-                    version,
-                    source_digest.clone(),
-                    logical,
-                    deleted,
-                )
-            };
-            let mut preview_dto = preview_dto_from(&preview);
-            preview_dto.preview_digest = preview_digest.clone();
-            preview_dto.confirm_token = token.clone();
-            (
-                true,
-                Some(preview_dto),
-                preview_digest,
-                Some(token),
-                Some(expected),
-            )
-        } else {
-            let preview_digest = rstar_storage::restore_bundle::preview_digest_for(
-                "restore_backup",
-                &source_digest,
-                version,
-                "",
-                &[],
-            );
-            (false, None, preview_digest, None, None)
-        };
-    Ok(DbRestoreInspect {
-        dto: BackupRestorePreviewDto {
-            migration_required,
-            schema_version: i64::from(version),
-            source_digest,
-            target_digest,
-            preview_digest,
-            confirm_token: token,
-            migration_preview: preview,
-            detail_count: insp.detail_count,
-            amount_sum_cents: insp.amount_sum_cents,
-            book_count: insp.book_count,
-            current_book_id: insp.current_book_id,
-            target_detail_count,
-            target_book_count,
-        },
-        expected,
-    })
+    crate::api_impl::backup::inspect_db_candidate(roots, path, target)
 }
 
 /// 预检旧 `.db` 备份（独立沙箱；不修改原备份，不提前迁移候选）。
@@ -11832,31 +5692,7 @@ pub fn inspect_restore_backup(
     dirs: Vec<String>,
     path: String,
 ) -> Result<BackupRestorePreviewDto, BridgeError> {
-    let roots: Vec<std::path::PathBuf> = dirs
-        .into_iter()
-        .filter(|d| !d.trim().is_empty())
-        .map(std::path::PathBuf::from)
-        .collect();
-    if roots.is_empty() {
-        return Err(BridgeError {
-            message: "未提供备份目录".into(),
-        });
-    }
-    let target = with_conn(|conn| {
-        let (fp, d) = rstar_storage::restore_bundle::target_digests(conn)?;
-        let detail_count: i64 =
-            conn.query_row("SELECT COUNT(*) FROM details WHERE deleted = 0", [], |r| {
-                r.get(0)
-            })?;
-        let book_count: i64 = conn.query_row("SELECT COUNT(*) FROM books", [], |r| r.get(0))?;
-        Ok((fp, d, detail_count, book_count))
-    })?;
-    let insp = inspect_db_candidate(
-        &roots,
-        std::path::Path::new(&path),
-        Some((&target.0, &target.1, target.2, target.3)),
-    )?;
-    Ok(insp.dto)
+    crate::api_impl::backup::inspect_restore_backup(dirs, path)
 }
 
 /// 恢复备份：确认 → 安全副本 → 候选迁移/校验 → 原子替换 → 重开复验。
@@ -11866,178 +5702,7 @@ pub fn restore_backup(
     now_ms: i64,
     confirm_token: Option<String>,
 ) -> Result<AppInfo, BridgeError> {
-    let roots: Vec<std::path::PathBuf> = dirs
-        .into_iter()
-        .filter(|d| !d.trim().is_empty())
-        .map(std::path::PathBuf::from)
-        .collect();
-    if roots.is_empty() {
-        return Err(BridgeError {
-            message: "未提供备份目录".into(),
-        });
-    }
-    if PENDING_MIGRATION
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .is_some()
-    {
-        return Err(migration_err("pending", "数据库待确认迁移"));
-    }
-    // 候选路径/文件校验先于本机连接与迁移产物：不存在/越界/损坏直接失败。
-    {
-        let cand = rstar_storage::backup::ensure_inside_roots(&roots, std::path::Path::new(&path))
-            .map_err(BridgeError::from)?;
-        rstar_storage::backup::validate_snapshot(&cand).map_err(BridgeError::from)?;
-    }
-    let gate = crate::recovery_gate::enter("db_restore")?;
-    let safety_dir = roots[0].clone();
-    let db_path = {
-        let g = DB_PATH.lock().unwrap_or_else(|poisoned| {
-            eprintln!("[rstar] DB_PATH mutex poisoned，恢复路径（上一个持有者 panic）");
-            poisoned.into_inner()
-        });
-        g.clone()
-            .ok_or_else(|| StorageError::Invalid("数据库未打开".into()))?
-    };
-    let version = rstar_storage::peek_version(&db_path).map_err(BridgeError::from)?;
-    if (1..=12).contains(&version) {
-        return Err(migration_err("pending", "主库待确认迁移"));
-    }
-    // 计算当前 source/preview/target 摘要与 token（写锁内，无 DML）。
-    let insp = {
-        let guard = CONN.lock().unwrap_or_else(|poisoned| {
-            eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
-            poisoned.into_inner()
-        });
-        let conn = guard.as_ref().ok_or_else(|| BridgeError {
-            message: "数据库未打开：请先调用 open_db".into(),
-        })?;
-        let (fp, d) =
-            rstar_storage::restore_bundle::target_digests(conn).map_err(BridgeError::from)?;
-        let detail_count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM details WHERE deleted = 0", [], |r| {
-                r.get(0)
-            })
-            .map_err(BridgeError::from)?;
-        let book_count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM books", [], |r| r.get(0))
-            .map_err(BridgeError::from)?;
-        inspect_db_candidate(
-            &roots,
-            std::path::Path::new(&path),
-            Some((&fp, &d, detail_count, book_count)),
-        )?
-    };
-    if insp.dto.migration_required {
-        let expected_token = insp.dto.confirm_token.as_deref().unwrap_or("");
-        match confirm_token.as_deref() {
-            None => {
-                return Err(migration_err(
-                    "confirmation_required",
-                    "旧备份恢复需要迁移确认令牌",
-                ));
-            }
-            Some(t) if t.trim().is_empty() => {
-                return Err(migration_err(
-                    "confirmation_required",
-                    "旧备份恢复需要迁移确认令牌",
-                ));
-            }
-            Some(t) if t != expected_token => {
-                if t.starts_with("restore_backup:") {
-                    return Err(BridgeError::from(StorageError::PreviewChanged));
-                }
-                return Err(migration_err(
-                    "confirmation_required",
-                    "确认令牌无效或已过期",
-                ));
-            }
-            Some(_) => {}
-        }
-    }
-    let candidate = match rstar_storage::backup::prepare_confirmed_candidate(
-        &roots,
-        std::path::Path::new(&path),
-        &db_path,
-    ) {
-        Ok(c) => c,
-        Err(e) => return Err(BridgeError::from(e)),
-    };
-    // 1) 先为原始目标创建 safety（原子 .tmp → 校验 → rename）。
-    let safety = {
-        let guard = CONN.lock().unwrap_or_else(|poisoned| {
-            eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
-            poisoned.into_inner()
-        });
-        let conn = guard.as_ref().ok_or_else(|| BridgeError {
-            message: "数据库未打开：请先调用 open_db".into(),
-        })?;
-        match rstar_storage::backup::create_safety_copy(conn, &safety_dir, now_ms) {
-            Ok(p) => p,
-            Err(e) => {
-                let _ = std::fs::remove_file(&candidate.work);
-                return Err(BridgeError::from(e));
-            }
-        }
-    };
-    // 2) 候选迁移（失败回滚候选原版本并删除本次 safety/临时文件）。
-    let migrate_result = (|| -> Result<(), StorageError> {
-        if let Some(expected) = insp.expected.as_ref() {
-            let conn = Connection::open(&candidate.work)?;
-            rstar_storage::apply_pragmas(&conn, false)?;
-            rstar_storage::migrate::migrate_candidate_with_expected(&conn, expected)?;
-            rstar_storage::backup::validate_open_connection(&conn)?;
-            drop(conn);
-            for suffix in ["-wal", "-shm", "-journal"] {
-                let _ = std::fs::remove_file(format!("{}{suffix}", candidate.work.display()));
-            }
-        } else {
-            let conn = Connection::open(&candidate.work)?;
-            let v = rstar_storage::migrate::current_version(&conn)?;
-            if v != rstar_storage::migrate::SCHEMA_VERSION {
-                return Err(StorageError::Invalid(format!(
-                    "MIGRATION_ERR:invalid_target: 候选未处于 v{}",
-                    rstar_storage::migrate::SCHEMA_VERSION
-                )));
-            }
-            rstar_storage::backup::validate_open_connection(&conn)?;
-        }
-        Ok(())
-    })();
-    if let Err(e) = migrate_result {
-        let _ = std::fs::remove_file(&safety);
-        let _ = std::fs::remove_file(&candidate.work);
-        for suffix in ["-wal", "-shm", "-journal"] {
-            let _ = std::fs::remove_file(format!("{}{suffix}", candidate.work.display()));
-        }
-        return Err(match e {
-            StorageError::PreviewChanged => BridgeError::from(StorageError::PreviewChanged),
-            other => BridgeError::from(other),
-        });
-    }
-    // 3) 迁移/校验通过后、实际换库前写同步 epoch。
-    bump_db_epoch_before_restore(&db_path, "db_restore", now_ms)?;
-    let result = {
-        let mut guard = CONN.lock().unwrap_or_else(|poisoned| {
-            eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
-            poisoned.into_inner()
-        });
-        rstar_storage::backup::restore_prepared_with_safety(
-            &mut guard,
-            &db_path,
-            &candidate.work,
-            &safety,
-            open_db_file,
-        )
-    };
-    if let Err(e) = result {
-        return Err(BridgeError::from(e));
-    }
-    drop(gate);
-    with_conn(|conn| {
-        seed::ensure_preset_currencies(conn)?;
-        app_info_of(conn)
-    })
+    crate::api_impl::backup::restore_backup(dirs, path, now_ms, confirm_token)
 }
 
 /// `.rstar` 规则恢复模式（v3/v4 整组替换；旧 v1/v2 保留本机）。
@@ -12122,250 +5787,67 @@ pub struct RstarRestorePreviewDto {
     /// 规则恢复模式
     pub rules_restore_mode: RstarRulesRestoreMode,
 }
-
-fn rstar_paths() -> Result<(std::path::PathBuf, std::path::PathBuf, std::path::PathBuf), BridgeError>
-{
-    let db_path = {
-        let g = DB_PATH.lock().unwrap_or_else(|poisoned| {
-            eprintln!("[rstar] DB_PATH mutex poisoned，恢复路径（上一个持有者 panic）");
-            poisoned.into_inner()
-        });
-        g.clone()
-            .ok_or_else(|| StorageError::Invalid("数据库未打开".into()))?
-    };
-    let dir = db_path
-        .parent()
-        .ok_or_else(|| StorageError::Invalid("主库路径缺少父目录".into()))?
-        .to_path_buf();
-    Ok((
-        db_path,
-        dir.join("rstar-restore-staging"),
-        dir.join("rstar-photos"),
-    ))
+#[allow(dead_code)]
+pub(crate) fn rstar_paths(
+) -> Result<(std::path::PathBuf, std::path::PathBuf, std::path::PathBuf), BridgeError> {
+    crate::api_impl::backup::rstar_paths()
 }
 
 /// 读取当前照片代的全部文件（无照片子系统时为空）。
-fn current_photos(photo_root: &std::path::Path) -> Result<Vec<(String, Vec<u8>)>, BridgeError> {
-    let current = photo_root.join("CURRENT");
-    if !current.is_file() {
-        return Ok(Vec::new());
-    }
-    let gen = std::fs::read_to_string(&current)
-        .map_err(|e| BridgeError {
-            message: format!("读取照片代失败: {e}"),
-        })?
-        .trim()
-        .to_string();
-    if !rstar_storage::photo_sync::is_strict_generation_name(&gen) {
-        return Err(BridgeError {
-            message: "照片代名非法".into(),
-        });
-    }
-    let dir = photo_root.join(&gen).join("photos");
-    if !dir.is_dir() {
-        return Ok(Vec::new());
-    }
-    let mut out = Vec::new();
-    collect_photo_files(&dir, &dir, &mut out)?;
-    out.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(out)
+#[allow(dead_code)]
+pub(crate) fn current_photos(
+    photo_root: &std::path::Path,
+) -> Result<Vec<(String, Vec<u8>)>, BridgeError> {
+    crate::api_impl::backup::current_photos(photo_root)
 }
 
 /// 递归收集当前照片代下的文件；key 为相对 `photos/` 的路径（`book_1/x.jpg`）。
-fn collect_photo_files(
+#[allow(dead_code)]
+pub(crate) fn collect_photo_files(
     base: &std::path::Path,
     dir: &std::path::Path,
     out: &mut Vec<(String, Vec<u8>)>,
 ) -> Result<(), BridgeError> {
-    let read = std::fs::read_dir(dir).map_err(|e| BridgeError {
-        message: format!("读取照片目录失败: {e}"),
-    })?;
-    for entry in read {
-        let entry = entry.map_err(|e| BridgeError {
-            message: e.to_string(),
-        })?;
-        let ty = entry.file_type().map_err(|e| BridgeError {
-            message: e.to_string(),
-        })?;
-        if ty.is_dir() {
-            collect_photo_files(base, &entry.path(), out)?;
-            continue;
-        }
-        if !ty.is_file() {
-            continue;
-        }
-        let file_name = entry.file_name();
-        let file_name_text = file_name.to_string_lossy();
-        if crate::panel_photo::is_panel_temp_filename(&file_name_text) {
-            // 落盘中途崩溃的 `.panel_*.tmp` 不是照片，不打包进 .rstar 备份。
-            continue;
-        }
-        let key = entry
-            .path()
-            .strip_prefix(base)
-            .map_err(|_| BridgeError {
-                message: "照片路径越界".into(),
-            })?
-            .to_string_lossy()
-            .replace('\\', "/");
-        if key.is_empty() || key.len() > 256 || key.chars().any(|c| c.is_control()) {
-            return Err(BridgeError {
-                message: "照片标识非法".into(),
-            });
-        }
-        let bytes = std::fs::read(entry.path()).map_err(|e| BridgeError {
-            message: format!("读取照片失败: {e}"),
-        })?;
-        out.push((key, bytes));
-    }
-    Ok(())
+    crate::api_impl::backup::collect_photo_files(base, dir, out)
 }
 
-fn normalize_rule_error_message(message: String) -> BridgeError {
-    const CODES: [&str; 5] = [
-        "rules_backup_too_large",
-        "rules_backup_too_many",
-        "rules_backup_entry_invalid",
-        "rules_backup_corrupt",
-        "rules_target_changed",
-    ];
-    for code in CODES {
-        if message.contains(code) {
-            return BridgeError {
-                message: code.to_string(),
-            };
-        }
-    }
-    BridgeError { message }
+#[allow(dead_code)]
+pub(crate) fn normalize_rule_error_message(message: String) -> BridgeError {
+    crate::api_impl::backup::normalize_rule_error_message(message)
 }
 
-fn map_rstar_error(e: rstar_storage::StorageError) -> BridgeError {
-    normalize_rule_error_message(e.to_string())
+#[allow(dead_code)]
+pub(crate) fn map_rstar_error(e: rstar_storage::StorageError) -> BridgeError {
+    crate::api_impl::backup::map_rstar_error(e)
 }
 
-fn map_rstar_bridge_error(e: BridgeError) -> BridgeError {
-    normalize_rule_error_message(e.message)
+#[allow(dead_code)]
+pub(crate) fn map_rstar_bridge_error(e: BridgeError) -> BridgeError {
+    crate::api_impl::backup::map_rstar_bridge_error(e)
 }
 
-struct BackupRules {
-    override_bytes: Option<Vec<u8>>,
-    subscriptions: Vec<(String, Vec<u8>)>,
+pub(crate) struct BackupRules {
+    pub(crate) override_bytes: Option<Vec<u8>>,
+    pub(crate) subscriptions: Vec<(String, Vec<u8>)>,
+}
+#[allow(dead_code)]
+pub(crate) fn rule_slot_error(code: &str) -> BridgeError {
+    crate::api_impl::backup::rule_slot_error(code)
 }
 
-fn rule_slot_error(code: &str) -> BridgeError {
-    BridgeError {
-        message: code.to_string(),
-    }
-}
-
-fn read_managed_file_for_backup(
+#[allow(dead_code)]
+pub(crate) fn read_managed_file_for_backup(
     path: &std::path::Path,
     limit: u64,
 ) -> Result<Option<Vec<u8>>, BridgeError> {
-    let meta = match std::fs::symlink_metadata(path) {
-        Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(rule_slot_error("rules_backup_entry_invalid")),
-    };
-    if meta.file_type().is_symlink() || !meta.is_file() {
-        return Err(rule_slot_error("rules_backup_entry_invalid"));
-    }
-    if meta.len() > limit {
-        return Err(rule_slot_error("rules_backup_too_large"));
-    }
-    let mut f =
-        std::fs::File::open(path).map_err(|_| rule_slot_error("rules_backup_entry_invalid"))?;
-    let before = f
-        .metadata()
-        .map_err(|_| rule_slot_error("rules_backup_entry_invalid"))?;
-    if !before.is_file() {
-        return Err(rule_slot_error("rules_backup_entry_invalid"));
-    }
-    use std::io::Read as _;
-    let mut bytes = Vec::new();
-    (&mut f)
-        .take(limit.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|_| rule_slot_error("rules_backup_entry_invalid"))?;
-    if bytes.len() as u64 > limit {
-        return Err(rule_slot_error("rules_backup_too_large"));
-    }
-    if before.len() != meta.len() || before.len() != bytes.len() as u64 {
-        return Err(rule_slot_error("rules_backup_entry_invalid"));
-    }
-    let after = std::fs::symlink_metadata(path)
-        .map_err(|_| rule_slot_error("rules_backup_entry_invalid"))?;
-    if after.file_type().is_symlink() || !after.is_file() || after.len() != bytes.len() as u64 {
-        return Err(rule_slot_error("rules_backup_entry_invalid"));
-    }
-    Ok(Some(bytes))
+    crate::api_impl::backup::read_managed_file_for_backup(path, limit)
 }
 
-fn collect_rules_for_backup(rules_dir: &std::path::Path) -> Result<BackupRules, BridgeError> {
-    match std::fs::symlink_metadata(rules_dir) {
-        Ok(m) if m.file_type().is_symlink() || !m.is_dir() => {
-            return Err(rule_slot_error("rules_backup_entry_invalid"))
-        }
-        Ok(_) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(BackupRules {
-                override_bytes: None,
-                subscriptions: Vec::new(),
-            })
-        }
-        Err(_) => return Err(rule_slot_error("rules_backup_entry_invalid")),
-    }
-    let override_bytes = read_managed_file_for_backup(
-        &rules_dir.join("auto_overrides.ini"),
-        rstar_storage::backup_package::MAX_RULE_OVERRIDE_BYTES,
-    )?;
-    let mut names: Vec<String> = Vec::new();
-    let subs_dir = rules_dir.join("subscriptions");
-    match std::fs::symlink_metadata(&subs_dir) {
-        Ok(m) if m.file_type().is_symlink() || !m.is_dir() => {
-            return Err(rule_slot_error("rules_backup_entry_invalid"))
-        }
-        Ok(_) => {
-            let entries = std::fs::read_dir(&subs_dir)
-                .map_err(|_| rule_slot_error("rules_backup_entry_invalid"))?;
-            for entry in entries {
-                let entry = entry.map_err(|_| rule_slot_error("rules_backup_entry_invalid"))?;
-                let name_os = entry.file_name();
-                let Some(name) = name_os.to_str() else {
-                    continue;
-                };
-                if rstar_storage::backup_package::is_valid_subscription_file_name(name) {
-                    names.push(name.to_string());
-                }
-            }
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return Err(rule_slot_error("rules_backup_entry_invalid")),
-    }
-    names.sort();
-    if names.len() > rstar_storage::backup_package::MAX_RULE_SUBSCRIPTIONS {
-        return Err(rule_slot_error("rules_backup_too_many"));
-    }
-    let mut subscriptions = Vec::with_capacity(names.len());
-    let mut total = override_bytes.as_ref().map(|b| b.len() as u64).unwrap_or(0);
-    for name in names {
-        let bytes = read_managed_file_for_backup(
-            &subs_dir.join(&name),
-            rstar_storage::backup_package::MAX_RULE_SUB_BYTES,
-        )?
-        .ok_or_else(|| rule_slot_error("rules_backup_entry_invalid"))?;
-        total = total
-            .checked_add(bytes.len() as u64)
-            .ok_or_else(|| rule_slot_error("rules_backup_too_large"))?;
-        if total > rstar_storage::backup_package::MAX_RULES_TOTAL_BYTES {
-            return Err(rule_slot_error("rules_backup_too_large"));
-        }
-        subscriptions.push((name, bytes));
-    }
-    Ok(BackupRules {
-        override_bytes,
-        subscriptions,
-    })
+#[allow(dead_code)]
+pub(crate) fn collect_rules_for_backup(
+    rules_dir: &std::path::Path,
+) -> Result<BackupRules, BridgeError> {
+    crate::api_impl::backup::collect_rules_for_backup(rules_dir)
 }
 
 /// 创建 `.rstar` 备份；`password=None` 生成 v4 明文包，`Some` 生成 v3 AES-256。
@@ -12376,72 +5858,7 @@ pub fn create_rstar_backup(
     password: Option<String>,
     now_ms: i64,
 ) -> Result<RstarBackupDto, BridgeError> {
-    // 整段持读门：恢复写门期间被拒，备份持门期间恢复 enter 失败。
-    let _recovery = crate::recovery_gate::try_read()?;
-    let (db_path, _staging, photo_root) = rstar_paths()?;
-    with_conn_locked(|conn| {
-        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
-        if let Some(files_dir) = photo_root.parent() {
-            let _ = crate::panel_photo::reclaim_orphan_panel_photos(conn, files_dir, now_ms);
-        }
-        Ok(())
-    })?;
-    let photos = current_photos(&photo_root)?;
-    let files_dir = db_path.parent().ok_or_else(|| BridgeError {
-        message: "主库路径缺少父目录".into(),
-    })?;
-    let rules = collect_rules_for_backup(&files_dir.join("rules"))?;
-    let dest_dir = std::path::PathBuf::from(dir);
-    std::fs::create_dir_all(&dest_dir).map_err(|e| BridgeError {
-        message: format!("创建备份目录失败: {e}"),
-    })?;
-    let name = format!("rstar-backup-{}.rstar", now_filename());
-    let dest = dest_dir.join(&name);
-    let inputs: Vec<rstar_storage::backup_package::PhotoInput<'_>> = photos
-        .iter()
-        .map(|(key, bytes)| rstar_storage::backup_package::PhotoInput {
-            key: key.as_str(),
-            bytes: bytes.as_slice(),
-        })
-        .collect();
-    let sub_inputs: Vec<rstar_storage::backup_package::RuleSubscriptionInput<'_>> = rules
-        .subscriptions
-        .iter()
-        .map(
-            |(name, bytes)| rstar_storage::backup_package::RuleSubscriptionInput {
-                file_name: name.as_str(),
-                bytes: bytes.as_slice(),
-            },
-        )
-        .collect();
-    let rule_input = rstar_storage::backup_package::RuleInput {
-        override_bytes: rules.override_bytes.as_deref(),
-        subscriptions: &sub_inputs,
-    };
-    let written = rstar_storage::backup_package::write_package(
-        &db_path,
-        &inputs,
-        &rule_input,
-        &dest,
-        password.as_deref(),
-        now_ms,
-    )
-    .map_err(map_rstar_error)?;
-    let size = std::fs::metadata(&written.path)
-        .map(|m| i64::try_from(m.len()).unwrap_or(0))
-        .unwrap_or(0);
-    Ok(RstarBackupDto {
-        path: written.path.to_string_lossy().to_string(),
-        name,
-        size_bytes: size,
-        created_ms: now_ms,
-        photo_count: i64::try_from(written.manifest.photos.len()).unwrap_or(0),
-        encrypted: written.manifest.encrypted,
-        format_version: written.manifest.version,
-        rule_override_included: written.manifest.rule_override.is_some(),
-        rule_subscription_count: i64::try_from(written.manifest.rule_subscription_count())
-            .unwrap_or(i64::MAX),
-    })
+    crate::api_impl::backup::create_rstar_backup(dir, password, now_ms)
 }
 
 /// 预检 `.rstar`：验证/解密到私有暂存并返回摘要；不写活库。
@@ -12451,70 +5868,17 @@ pub fn inspect_rstar_backup(
     password: Option<String>,
     now_ms: i64,
 ) -> Result<RstarRestorePreviewDto, BridgeError> {
-    let (db_path, staging, _photo_root) = rstar_paths()?;
-    let files_dir = db_path.parent().ok_or_else(|| BridgeError {
-        message: "主库路径缺少父目录".into(),
-    })?;
-    let rules_dir = files_dir.join("rules");
-    let preview = with_conn(|conn| {
-        rstar_storage::restore_bundle::inspect_bundle(
-            std::path::Path::new(&path),
-            password.as_deref(),
-            &staging,
-            Some(conn),
-            Some(&rules_dir),
-            now_ms,
-        )
-    })
-    .map_err(map_rstar_bridge_error)?;
-    Ok(RstarRestorePreviewDto {
-        ticket: preview.ticket,
-        source_digest: preview.source_digest,
-        created_ms: preview.created_ms,
-        schema_version: preview.schema_version,
-        detail_count: preview.detail_count,
-        amount_sum_cents: preview.amount_sum_cents,
-        photo_count: i64::try_from(preview.photo_count).unwrap_or(i64::MAX),
-        book_count: preview.book_count,
-        current_book_id: preview.current_book_id,
-        target_exists: preview.target_exists,
-        target_detail_count: preview.target_detail_count,
-        target_book_count: preview.target_book_count,
-        warnings: preview.warnings,
-        encrypted: preview.encrypted,
-        migration_required: preview.migration_required,
-        migration_preview: preview.migration_preview.as_ref().map(|p| {
-            let mut dto = preview_dto_from(p);
-            dto.confirm_token = preview.confirm_token.clone().unwrap_or_default();
-            dto
-        }),
-        confirm_token: preview.confirm_token,
-        target_digest: preview.target_digest.unwrap_or_default(),
-        format_version: preview.format_version,
-        rules_in_backup: preview.rules_in_backup,
-        rule_override_present: preview.rule_override_present,
-        rule_subscription_count: i64::try_from(preview.rule_subscription_count).unwrap_or(i64::MAX),
-        rules_restore_mode: match preview.rules_restore_mode {
-            rstar_storage::restore_bundle::RuleRestoreMode::Replace => {
-                RstarRulesRestoreMode::Replace
-            }
-            rstar_storage::restore_bundle::RuleRestoreMode::KeepLocalLegacy => {
-                RstarRulesRestoreMode::KeepLocalLegacy
-            }
-        },
-    })
+    crate::api_impl::backup::inspect_rstar_backup(path, password, now_ms)
 }
 
 /// 判断 `.rstar` 包是否加密（只读中央目录/条目头，不解密）。
 pub fn rstar_package_encrypted(path: String) -> Result<bool, BridgeError> {
-    rstar_storage::backup_package::package_is_encrypted(std::path::Path::new(&path))
-        .map_err(BridgeError::from)
+    crate::api_impl::backup::rstar_package_encrypted(path)
 }
 
 /// 确认 `.rstar` 恢复中的 v12 迁移预览（校验 token/暂存摘要）。
 pub fn confirm_rstar_restore(ticket: String, confirm_token: String) -> Result<(), BridgeError> {
-    rstar_storage::restore_bundle::confirm_restore(&ticket, &confirm_token)
-        .map_err(BridgeError::from)
+    crate::api_impl::backup::confirm_rstar_restore(ticket, confirm_token)
 }
 
 /// 提交 `.rstar` 恢复（安全副本 + 整组交换 + 重开复验）；返回恢复后的账本。
@@ -12522,134 +5886,17 @@ pub fn confirm_rstar_restore(ticket: String, confirm_token: String) -> Result<()
 /// 写门内先查票据 `rules_swap`：v3/v4 提交前清缓存、失效 `WatchedState`、删除/改名
 /// 旧快照；按 storage `rules_outcome` 仅在完整旧/新组时内部无门重载并强制升版写快照。
 pub fn commit_rstar_restore(ticket: String, now_ms: i64) -> Result<AppInfo, BridgeError> {
-    use rstar_storage::restore_bundle::RulesRestoreOutcome;
-    let (db_path, _staging, photo_root) = rstar_paths()?;
-    let files_dir = db_path.parent().ok_or_else(|| BridgeError {
-        message: "主库路径缺少父目录".into(),
-    })?;
-    let safety = files_dir.join("rstar-restore-safety");
-    let rules_dir = files_dir.join("rules");
-    // 写锁覆盖整组交换；epoch 在存储层迁移/确认通过后、实际换库前写入。
-    let gate = crate::recovery_gate::enter("rstar_restore")?;
-    let rules_swap = rstar_storage::restore_bundle::ticket_rules_swap(&ticket, now_ms)
-        .map_err(map_rstar_error)?;
-    let marker_before =
-        rstar_storage::restore_bundle::rollback_incomplete_marker_present(&rules_dir);
-    if rules_swap {
-        crate::rules::clear_rules_cache();
-        crate::overrides::clear_overrides_cache();
-        crate::subscription::clear_subscription_caches();
-        crate::subscription::invalidate_for_recovery(&rules_dir, &ticket);
-    }
-    let attempt = {
-        let mut guard = CONN.lock().unwrap_or_else(|poisoned| {
-            eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
-            poisoned.into_inner()
-        });
-        rstar_storage::restore_bundle::commit_restore(
-            &mut guard,
-            &db_path,
-            &photo_root,
-            Some(&rules_dir),
-            &safety,
-            &ticket,
-            now_ms,
-            open_db_file,
-        )
-    };
-    // guard 在块结束释放；后续内部无门重载不取恢复门。
-    match attempt.rules_outcome {
-        RulesRestoreOutcome::NotApplicable => {
-            attempt.result.map_err(map_rstar_error)?;
-        }
-        RulesRestoreOutcome::Committed => {
-            attempt.result.map_err(map_rstar_error)?;
-            if rstar_storage::restore_bundle::rollback_incomplete_marker_present(&rules_dir) {
-                crate::subscription::mark_rescue_blocked(&rules_dir);
-                return Err(BridgeError {
-                    message: "rollback_incomplete: 待救援标记仍存在，规则未置有效".into(),
-                });
-            }
-            crate::subscription::clear_rescue_blocked();
-            if let Err(e) = crate::subscription::reload_subscriptions_locked(&rules_dir) {
-                crate::subscription::invalidate_for_recovery(&rules_dir, &ticket);
-                return Err(BridgeError {
-                    message: format!("规则重建失败: {e}"),
-                });
-            }
-        }
-        RulesRestoreOutcome::NotChanged | RulesRestoreOutcome::RolledBack => {
-            let original = match attempt.result {
-                Ok(_) => None,
-                Err(e) => Some(map_rstar_error(e)),
-            };
-            if marker_before {
-                crate::subscription::mark_rescue_blocked(&rules_dir);
-            }
-            if !marker_before {
-                if let Err(e) = crate::subscription::reload_subscriptions_locked(&rules_dir) {
-                    crate::subscription::invalidate_for_recovery(&rules_dir, &ticket);
-                    if let Some(orig) = original {
-                        return Err(orig);
-                    }
-                    return Err(BridgeError {
-                        message: format!("规则重建失败: {e}"),
-                    });
-                }
-            }
-            if let Some(orig) = original {
-                return Err(orig);
-            }
-            return Err(BridgeError {
-                message: "restore_failed".into(),
-            });
-        }
-        RulesRestoreOutcome::RollbackIncomplete => {
-            // 绝不重载/写快照/置有效；保证失效、旧快照移出、标记与进程内 rescue_blocked。
-            crate::subscription::invalidate_for_recovery(&rules_dir, &ticket);
-            let marker_result = rstar_storage::restore_bundle::write_rollback_incomplete_marker(
-                &rules_dir, &ticket, now_ms,
-            );
-            crate::subscription::mark_rescue_blocked(&rules_dir);
-            let base = match attempt.result {
-                Err(e) => BridgeError {
-                    message: e.to_string(),
-                },
-                Ok(_) => BridgeError {
-                    message: "rollback_incomplete: 规则回滚不完整，请使用安全副本救援并停止写入"
-                        .into(),
-                },
-            };
-            if let Err(marker_err) = marker_result {
-                let _ = marker_err;
-                return Err(BridgeError {
-                    message: if base.message.contains("rollback_incomplete") {
-                        base.message
-                    } else {
-                        format!("rollback_incomplete: 待救援标记写入失败: {}", base.message)
-                    },
-                });
-            }
-            return Err(base);
-        }
-    }
-    drop(gate);
-    with_conn(|conn| {
-        seed::ensure_preset_currencies(conn)?;
-        app_info_of(conn)
-    })
+    crate::api_impl::backup::commit_rstar_restore(ticket, now_ms)
 }
 
 /// 取消 `.rstar` 恢复预检（删除暂存与票据）。
 pub fn cancel_rstar_restore(ticket: String) -> Result<(), BridgeError> {
-    rstar_storage::restore_bundle::cancel_restore(&ticket)?;
-    Ok(())
+    crate::api_impl::backup::cancel_rstar_restore(ticket)
 }
 
 /// 删除备份（`.db` + 同名 `.json`；只允许备份目录内）。
 pub fn delete_backup(dir: String, path: String) -> Result<(), BridgeError> {
-    let dir = std::path::PathBuf::from(dir);
-    with_conn(|_| rstar_storage::backup::delete_snapshot(&dir, std::path::Path::new(&path)))
+    crate::api_impl::backup::delete_backup(dir, path)
 }
 
 /// 导出 CSV 到 `dir`（`start_ms`/`end_ms` 传 0 = 全部），返回临时路径与笔数。
@@ -12660,31 +5907,7 @@ pub fn export_csv(
     end_ms: i64,
     utc_offset_ms: i64,
 ) -> Result<CsvExportDto, BridgeError> {
-    let dir = std::path::PathBuf::from(dir);
-    std::fs::create_dir_all(&dir).map_err(|e| BridgeError {
-        message: format!("创建导出目录失败: {e}"),
-    })?;
-    with_conn(|conn| {
-        let name = format!(
-            "R星记账-{}-{}.csv",
-            if start_ms > 0 { "区间" } else { "全部" },
-            now_filename()
-        );
-        let path = dir.join(name);
-        let (rows, sum) = rstar_storage::csvio::export_book_range_to_path(
-            conn,
-            book_id,
-            start_ms,
-            end_ms,
-            utc_offset_ms,
-            &path,
-        )?;
-        Ok(CsvExportDto {
-            path: path.to_string_lossy().to_string(),
-            rows: i64::try_from(rows).unwrap_or(0),
-            amount_sum_cents: sum,
-        })
-    })
+    crate::api_impl::backup::export_csv(dir, book_id, start_ms, end_ms, utc_offset_ms)
 }
 
 /// 导出文件结果（路径 + 数据行数）。
@@ -12704,52 +5927,13 @@ pub fn export_xlsx(
     end_ms: i64,
     utc_offset_ms: i64,
 ) -> Result<ExportFileDto, BridgeError> {
-    let dir = std::path::PathBuf::from(dir);
-    std::fs::create_dir_all(&dir).map_err(|e| BridgeError {
-        message: format!("创建导出目录失败: {e}"),
-    })?;
-    with_conn(|conn| {
-        let name = format!(
-            "R-star-{}-{}.xlsx",
-            if start_ms > 0 { "range" } else { "all" },
-            now_filename()
-        );
-        let path = dir.join(name);
-        let rows = rstar_storage::xlsx_export::export_book_xlsx(
-            conn,
-            book_id,
-            start_ms,
-            end_ms,
-            utc_offset_ms,
-            &path,
-        )?;
-        Ok(ExportFileDto {
-            path: path.to_string_lossy().to_string(),
-            rows: i64::try_from(rows).unwrap_or(0),
-        })
-    })
+    crate::api_impl::backup::export_xlsx(dir, book_id, start_ms, end_ms, utc_offset_ms)
 }
 
 /// 导入结果（storage → bridge DTO）。
-fn import_report_dto(report: rstar_storage::csvio::ImportReport) -> ImportReportDto {
-    ImportReportDto {
-        total: report.total,
-        imported: report.imported,
-        skipped: report.skipped,
-        batch_id: report.batch_id,
-        issues: report
-            .issues
-            .into_iter()
-            .map(|i| CsvRowIssueDto {
-                line: i.line,
-                code: i.code,
-                reason: i.reason,
-            })
-            .collect(),
-        skipped_member_split_count: 0,
-        dropped_tags_count: 0,
-        dropped_shops_count: 0,
-    }
+#[allow(dead_code)]
+pub(crate) fn import_report_dto(report: rstar_storage::csvio::ImportReport) -> ImportReportDto {
+    crate::api_impl::backup::import_report_dto(report)
 }
 
 /// 导入标准 18 列 CSV（写当前账本；整单原子校验与入库）。
@@ -12762,19 +5946,7 @@ pub fn import_csv(
     utc_offset_ms: i64,
     allow_duplicate: Option<bool>,
 ) -> Result<ImportReportDto, BridgeError> {
-    with_conn(|conn| {
-        let book_id = current_book_id(conn);
-        fx::ensure_book_writable(conn, book_id)?;
-        let report = rstar_storage::csvio::import_book_from_path_with(
-            conn,
-            book_id,
-            utc_offset_ms,
-            std::path::Path::new(&path),
-            now_ms,
-            allow_duplicate.unwrap_or(false),
-        )?;
-        Ok(import_report_dto(report))
-    })
+    crate::api_impl::backup::import_csv(path, now_ms, utc_offset_ms, allow_duplicate)
 }
 
 /// 导入标准 18 列 XLSX（写当前账本；与 [`import_csv`] 共用校验与单事务入库引擎）。
@@ -12787,19 +5959,7 @@ pub fn import_xlsx(
     utc_offset_ms: i64,
     allow_duplicate: Option<bool>,
 ) -> Result<ImportReportDto, BridgeError> {
-    with_conn(|conn| {
-        let book_id = current_book_id(conn);
-        fx::ensure_book_writable(conn, book_id)?;
-        let report = rstar_storage::xlsx_import::import_xlsx_path(
-            conn,
-            book_id,
-            std::path::Path::new(&path),
-            utc_offset_ms,
-            now_ms,
-            allow_duplicate.unwrap_or(false),
-        )?;
-        Ok(import_report_dto(report))
-    })
+    crate::api_impl::backup::import_xlsx(path, now_ms, utc_offset_ms, allow_duplicate)
 }
 
 /// 把某账本照片目录打包为 ZIP（含 manifest.csv）。
@@ -12808,73 +5968,33 @@ pub fn export_photos_zip(
     book_dir: String,
     out_path: String,
 ) -> Result<PhotoZipDto, BridgeError> {
-    let report = rstar_storage::photo_export::export_book_photos_zip(
-        book_id,
-        std::path::Path::new(&book_dir),
-        std::path::Path::new(&out_path),
-    )?;
-    Ok(PhotoZipDto {
-        path: out_path,
-        files: i64::try_from(report.files).unwrap_or(0),
-        bytes: i64::try_from(report.bytes).unwrap_or(0),
-    })
+    crate::api_impl::photo::export_photos_zip(book_id, book_dir, out_path)
 }
 
 /// 最近导入批次（含已撤销；按时间倒序）。
 pub fn list_import_batches(book_id: i64, limit: i64) -> Result<Vec<ImportBatchDto>, BridgeError> {
-    with_conn(|conn| list_import_batches_on(conn, book_id, limit))
+    crate::api_impl::backup::list_import_batches(book_id, limit)
 }
 
 /// 连接级 [`list_import_batches`]。
-fn list_import_batches_on(
+#[allow(dead_code)]
+pub(crate) fn list_import_batches_on(
     conn: &Connection,
     book_id: i64,
     limit: i64,
 ) -> Result<Vec<ImportBatchDto>, StorageError> {
-    let mut stmt = conn.prepare(
-        "SELECT id, source, file_name, created_ms, total, imported, skipped, status
-         FROM import_batches WHERE book_id = ?1 ORDER BY created_ms DESC, id DESC LIMIT ?2",
-    )?;
-    let rows = stmt.query_map(rusqlite::params![book_id, limit.clamp(1, 100)], |row| {
-        Ok(ImportBatchDto {
-            id: row.get(0)?,
-            source: row.get(1)?,
-            file_name: row.get(2)?,
-            created_ms: row.get(3)?,
-            total: row.get(4)?,
-            imported: row.get(5)?,
-            skipped: row.get(6)?,
-            status: row.get(7)?,
-        })
-    })?;
-    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    crate::api_impl::backup::list_import_batches_on(conn, book_id, limit)
 }
 
 /// 撤销导入批次（软删该批次明细与派生行，重算余额；返回删除行数）。
 pub fn undo_import_batch(batch_id: i64) -> Result<i64, BridgeError> {
-    with_conn(|conn| {
-        let book_id = current_book_id(conn);
-        fx::ensure_book_writable(conn, book_id)?;
-        let n = rstar_storage::csvio::undo_import_batch(conn, book_id, batch_id)?;
-        Ok(i64::try_from(n).unwrap_or(0))
-    })
+    crate::api_impl::backup::undo_import_batch(batch_id)
 }
 
 /// 文件名时间戳（本地无关；`YYYYMMDD-HHmmss`，UTC）。
-fn now_filename() -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0);
-    let days = now.div_euclid(DAY_MS);
-    let (y, m, d) = civil_from_days(days);
-    let rem = now.rem_euclid(DAY_MS);
-    format!(
-        "{y:04}{m:02}{d:02}-{:02}{:02}{:02}",
-        rem / 3_600_000,
-        (rem % 3_600_000) / 60_000,
-        (rem % 60_000) / 1_000
-    )
+#[allow(dead_code)]
+pub(crate) fn now_filename() -> String {
+    crate::api_impl::backup::now_filename()
 }
 
 // ---------- v6：明细关联 / 账户核对 / 预算转移 / 信用卡年费 ----------
@@ -12898,147 +6018,72 @@ pub struct DetailLinkDto {
 
 /// 某账本下未删关联（含笔数与收支合计）。
 pub fn list_detail_links(book_id: i64) -> Result<Vec<DetailLinkDto>, BridgeError> {
-    with_conn(|conn| list_detail_links_on(conn, book_id))
+    crate::api_impl::link::list_detail_links(book_id)
 }
 
 /// 连接级 [`list_detail_links`]。
-fn list_detail_links_on(
+#[allow(dead_code)]
+pub(crate) fn list_detail_links_on(
     conn: &Connection,
     book_id: i64,
 ) -> Result<Vec<DetailLinkDto>, StorageError> {
-    let repo = DetailLinkRepo::new(conn);
-    let mut out = Vec::new();
-    for link in repo.list_by_book(book_id)? {
-        let (count, income, expense) = repo.summary(link.id)?;
-        out.push(DetailLinkDto {
-            id: link.id,
-            book_id: link.book_id,
-            name: link.name,
-            detail_count: count,
-            income_cents: income,
-            expense_cents: expense,
-        });
-    }
-    Ok(out)
+    crate::api_impl::link::list_detail_links_on(conn, book_id)
 }
 
 /// 新建关联，返回 id。
 pub fn create_detail_link(book_id: i64, name: String) -> Result<i64, BridgeError> {
-    with_conn(|conn| {
-        fx::ensure_book_writable(conn, book_id)?;
-        DetailLinkRepo::new(conn).insert(book_id, &name)
-    })
+    crate::api_impl::link::create_detail_link(book_id, name)
 }
 
 /// 关联所属账本（不存在 → `NotFound`）。
-fn detail_link_book_id(conn: &Connection, id: i64) -> Result<i64, StorageError> {
-    conn.query_row(
-        "SELECT book_id FROM detail_links WHERE id = ?1",
-        [id],
-        |r| r.get(0),
-    )
-    .map_err(|e| match e {
-        rusqlite::Error::QueryReturnedNoRows => StorageError::NotFound(id, "detail_links"),
-        other => other.into(),
-    })
+#[allow(dead_code)]
+pub(crate) fn detail_link_book_id(conn: &Connection, id: i64) -> Result<i64, StorageError> {
+    crate::api_impl::link::detail_link_book_id(conn, id)
 }
 
 /// 关联改名。
 pub fn rename_detail_link(id: i64, name: String) -> Result<(), BridgeError> {
-    with_conn(|conn| {
-        let book_id = detail_link_book_id(conn, id)?;
-        fx::ensure_book_writable(conn, book_id)?;
-        DetailLinkRepo::new(conn).rename(id, &name)
-    })
+    crate::api_impl::link::rename_detail_link(id, name)
 }
 
 /// 软删关联（成员解绑，明细保留）。
 pub fn delete_detail_link(id: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| {
-        let book_id = detail_link_book_id(conn, id)?;
-        fx::ensure_book_writable(conn, book_id)?;
-        DetailLinkRepo::new(conn).soft_delete(id)
-    })
+    crate::api_impl::link::delete_detail_link(id)
 }
 
 /// 把明细加入关联（单事务）。
 pub fn add_details_to_link(link_id: i64, detail_ids: Vec<i64>) -> Result<(), BridgeError> {
-    with_conn(|conn| {
-        let book_id = detail_link_book_id(conn, link_id)?;
-        fx::ensure_book_writable(conn, book_id)?;
-        DetailLinkRepo::new(conn).add_details(link_id, &detail_ids)
-    })
+    crate::api_impl::link::add_details_to_link(link_id, detail_ids)
 }
 
 /// 从关联移除明细。
 pub fn remove_details_from_link(detail_ids: Vec<i64>) -> Result<(), BridgeError> {
-    with_conn(|conn| {
-        let mut checked_books = std::collections::HashSet::new();
-        for &id in &detail_ids {
-            let book_id = DetailRepo::new(conn).get(id)?.book_id;
-            if checked_books.insert(book_id) {
-                fx::ensure_book_writable(conn, book_id)?;
-            }
-        }
-        DetailLinkRepo::new(conn).remove_details(&detail_ids)
-    })
+    crate::api_impl::link::remove_details_from_link(detail_ids)
 }
 
 /// 关联内明细（渲染 DTO；按时间倒序）。
 pub fn list_link_details(link_id: i64) -> Result<Vec<DetailDto>, BridgeError> {
-    with_conn(|conn| {
-        let details = DetailLinkRepo::new(conn).list_details(link_id)?;
-        detail_dtos(conn, &details)
-    })
+    crate::api_impl::link::list_link_details(link_id)
 }
 
 /// 设置账户「已核对」标记（只改标记，不碰余额）。
 pub fn set_account_checked(account_id: i64, checked: bool) -> Result<(), BridgeError> {
-    with_conn(|conn| {
-        let book_id = AccountRepo::new(conn).get(account_id)?.book_id;
-        fx::ensure_book_writable(conn, book_id)?;
-        AccountRepo::new(conn).set_checked(account_id, checked)
-    })
+    crate::api_impl::link::set_account_checked(account_id, checked)
 }
 
 /// 批量设置明细「已核对」标记（单事务；只改标记，不影响金额与余额）。
 pub fn set_details_checked(detail_ids: Vec<i64>, checked: bool) -> Result<(), BridgeError> {
-    with_conn(|conn| set_details_checked_on(conn, &detail_ids, checked))
+    crate::api_impl::link::set_details_checked(detail_ids, checked)
 }
 
 /// 连接级 [`set_details_checked`]。
-fn set_details_checked_on(
+#[allow(dead_code)]
+pub(crate) fn set_details_checked_on(
     conn: &Connection,
     ids: &[i64],
     checked: bool,
 ) -> Result<(), StorageError> {
-    if ids.is_empty() {
-        return Err(StorageError::Invalid("未选择明细".into()));
-    }
-    let tx = conn.unchecked_transaction()?;
-    let mut target_book: Option<i64> = None;
-    for id in ids {
-        let d = DetailRepo::new(&tx).get(*id)?;
-        if d.deleted {
-            return Err(StorageError::NotFound(*id, "details"));
-        }
-        match target_book {
-            None => {
-                fx::ensure_book_writable(&tx, d.book_id)?;
-                target_book = Some(d.book_id);
-            }
-            Some(b) if b != d.book_id => {
-                return Err(StorageError::Invalid("不能跨账本批量设置核对状态".into()));
-            }
-            Some(_) => {}
-        }
-        tx.execute(
-            "UPDATE details SET checked = ?1 WHERE id = ?2 AND deleted = 0",
-            rusqlite::params![checked, id],
-        )?;
-    }
-    tx.commit()?;
-    Ok(())
+    crate::api_impl::link::set_details_checked_on(conn, ids, checked)
 }
 
 /// 账户对账：把余额校准到实际值，差额落一条系统明细（`from_src=7`）。
@@ -13046,42 +6091,14 @@ fn set_details_checked_on(
 /// 返回差额（实际 − 账面；正 = 少记，负 = 多记）。差额为 0 时不落明细，
 /// 仍会把账户标记为已核对。余额重算与标记在同一事务内。
 /// 连接级 `reconcile_account`（已移除零调用 FRB 导出，保留内部实现）。
-#[cfg_attr(not(test), allow(dead_code))]
-fn reconcile_account_on(
+#[allow(dead_code)]
+pub(crate) fn reconcile_account_on(
     conn: &Connection,
     account_id: i64,
     actual_balance_cents: i64,
     now_ms: i64,
 ) -> Result<i64, StorageError> {
-    let account = AccountRepo::new(conn).get(account_id)?;
-    if account.deleted {
-        return Err(StorageError::Invalid("账户已删除".into()));
-    }
-    fx::ensure_book_writable(conn, account.book_id)?;
-    let tx = conn.unchecked_transaction()?;
-    let current = AccountRepo::new(&tx).recalc_balance(account_id)?;
-    let diff = actual_balance_cents - current;
-    if diff != 0 {
-        let id = DetailRepo::new(&tx).insert(&Detail {
-            book_id: account.book_id,
-            detail_type: detail_type::SYSTEM,
-            from_src: 7, // 原 App「对账差额/漏记款」来源
-            time_ms: now_ms,
-            amount_cents: diff,
-            currency_id: RMB_ID,
-            currency_rate_x1000: 1000,
-            account_id: Some(account_id),
-            remark: Some("对账差额".into()),
-            not_include: true,
-            last_update_ms: now_ms,
-            ..Default::default()
-        })?;
-        DetailRepo::new(&tx).set_currency_snapshot(id, 100_000_000, "", "identity", false)?;
-        AccountRepo::new(&tx).recalc_balance(account_id)?;
-    }
-    AccountRepo::new(&tx).set_checked(account_id, true)?;
-    tx.commit()?;
-    Ok(diff)
+    crate::api_impl::reconcile::reconcile_account_on(conn, account_id, actual_balance_cents, now_ms)
 }
 
 /// 对账 v2：调整最近一条对账差额（`from_src=7`）而不是不断追加新行。
@@ -13092,97 +6109,34 @@ pub fn reconcile_account_v2(
     actual_balance_cents: i64,
     now_ms: i64,
 ) -> Result<i64, BridgeError> {
-    with_conn(|conn| reconcile_account_v2_on(conn, account_id, actual_balance_cents, now_ms))
+    crate::api_impl::reconcile::reconcile_account_v2(account_id, actual_balance_cents, now_ms)
 }
 
 /// 连接级 [`reconcile_account_v2`]。
-fn reconcile_account_v2_on(
+#[allow(dead_code)]
+pub(crate) fn reconcile_account_v2_on(
     conn: &Connection,
     account_id: i64,
     actual_balance_cents: i64,
     now_ms: i64,
 ) -> Result<i64, StorageError> {
-    let account = AccountRepo::new(conn).get(account_id)?;
-    if account.deleted {
-        return Err(StorageError::Invalid("账户已删除".into()));
-    }
-    fx::ensure_book_writable(conn, account.book_id)?;
-    let tx = conn.unchecked_transaction()?;
-    let current = AccountRepo::new(&tx).recalc_balance(account_id)?;
-    let diff = actual_balance_cents - current;
-    let existing: Option<i64> = tx
-        .query_row(
-            "SELECT id FROM details
-             WHERE account_id = ?1 AND from_src = 7 AND deleted = 0
-             ORDER BY time_ms DESC, id DESC LIMIT 1",
-            [account_id],
-            |row| row.get(0),
-        )
-        .ok();
-    match existing {
-        Some(id) if diff != 0 => {
-            let repo = DetailRepo::new(&tx);
-            let mut d = repo.get(id)?;
-            d.amount_cents += diff;
-            d.last_update_ms = now_ms;
-            if d.amount_cents == 0 {
-                repo.soft_delete(id)?;
-            } else {
-                repo.update(&d)?;
-            }
-        }
-        None if diff != 0 => {
-            let id = DetailRepo::new(&tx).insert(&Detail {
-                book_id: account.book_id,
-                detail_type: detail_type::SYSTEM,
-                from_src: 7,
-                time_ms: now_ms,
-                amount_cents: diff,
-                currency_id: RMB_ID,
-                currency_rate_x1000: 1000,
-                account_id: Some(account_id),
-                remark: Some("对账差额".into()),
-                not_include: true,
-                last_update_ms: now_ms,
-                ..Default::default()
-            })?;
-            DetailRepo::new(&tx).set_currency_snapshot(id, 100_000_000, "", "identity", false)?;
-        }
-        _ => {}
-    }
-    AccountRepo::new(&tx).recalc_balance(account_id)?;
-    AccountRepo::new(&tx).set_checked(account_id, true)?;
-    tx.commit()?;
-    Ok(diff)
+    crate::api_impl::reconcile::reconcile_account_v2_on(
+        conn,
+        account_id,
+        actual_balance_cents,
+        now_ms,
+    )
 }
 
 /// 撤销最近一次对账（软删最近的差额行并重算余额）。
 pub fn undo_reconcile(account_id: i64) -> Result<i64, BridgeError> {
-    with_conn(|conn| undo_reconcile_on(conn, account_id))
+    crate::api_impl::reconcile::undo_reconcile(account_id)
 }
 
 /// 连接级 [`undo_reconcile`]。
-fn undo_reconcile_on(conn: &Connection, account_id: i64) -> Result<i64, StorageError> {
-    let tx = conn.unchecked_transaction()?;
-    let book_id = AccountRepo::new(&tx).get(account_id)?.book_id;
-    fx::ensure_book_writable(&tx, book_id)?;
-    let existing: Option<(i64, i64)> = tx
-        .query_row(
-            "SELECT id, amount_cents FROM details
-             WHERE account_id = ?1 AND from_src = 7 AND deleted = 0
-             ORDER BY time_ms DESC, id DESC LIMIT 1",
-            [account_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .ok();
-    let Some((id, amount)) = existing else {
-        return Err(StorageError::Invalid("没有可撤销的对账差额".into()));
-    };
-    DetailRepo::new(&tx).soft_delete(id)?;
-    AccountRepo::new(&tx).recalc_balance(account_id)?;
-    AccountRepo::new(&tx).set_checked(account_id, false)?;
-    tx.commit()?;
-    Ok(amount)
+#[allow(dead_code)]
+pub(crate) fn undo_reconcile_on(conn: &Connection, account_id: i64) -> Result<i64, StorageError> {
+    crate::api_impl::reconcile::undo_reconcile_on(conn, account_id)
 }
 
 /// 预算分组行（v7；预算页分组卡）。
@@ -13267,141 +6221,27 @@ pub struct BudgetStatsDto {
 
 /// 某账本预算分组（按 sort、id）。
 pub fn list_budget_groups(book_id: i64) -> Result<Vec<BudgetGroupDto>, BridgeError> {
-    with_conn(|conn| {
-        Ok(BudgetRepo::new(conn)
-            .list_groups(book_id)?
-            .into_iter()
-            .map(|g| BudgetGroupDto {
-                id: g.id,
-                book_id: g.book_id,
-                name: g.name,
-                sort: g.sort,
-            })
-            .collect())
-    })
+    crate::api_impl::budget::list_budget_groups(book_id)
 }
 
 /// 新建/编辑预算分组（单行，返回 id）。
 pub fn save_budget_group(input: BudgetGroupSaveInput) -> Result<i64, BridgeError> {
-    with_conn(|conn| {
-        let name = input.name.trim();
-        if name.is_empty() {
-            return Err(StorageError::Invalid("预算分组名不能为空".into()));
-        }
-        let repo = BudgetRepo::new(conn);
-        if input.id > 0 {
-            let mut g = repo.get_group(input.id)?;
-            fx::ensure_book_writable(conn, g.book_id)?;
-            g.name = name.to_string();
-            g.sort = input.sort;
-            repo.update_group(&g)?;
-            Ok(g.id)
-        } else {
-            fx::ensure_book_writable(conn, input.book_id)?;
-            repo.insert_group(&BudgetGroup {
-                book_id: input.book_id,
-                name: name.to_string(),
-                sort: input.sort,
-                ..Default::default()
-            })
-        }
-    })
+    crate::api_impl::budget::save_budget_group(input)
 }
 
 /// 软删预算分组（成员 `group_id` 由 purge 或后续编辑处理）。
 pub fn delete_budget_group(id: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| {
-        let book_id = BudgetRepo::new(conn).get_group(id)?.book_id;
-        fx::ensure_book_writable(conn, book_id)?;
-        BudgetRepo::new(conn).soft_delete_group(id)
-    })
+    crate::api_impl::budget::delete_budget_group(id)
 }
 
 /// 新建/编辑周期预算项（单行，返回 id）。
 pub fn save_budget_item(input: BudgetItemSaveInput) -> Result<i64, BridgeError> {
-    with_conn(|conn| {
-        let name = input.name.trim();
-        if name.is_empty() {
-            return Err(StorageError::Invalid("预算项名称不能为空".into()));
-        }
-        if !(0..=2).contains(&input.detail_type) {
-            return Err(StorageError::Invalid("预算目标类型必须是 0/1/2".into()));
-        }
-        if !(0..=4).contains(&input.period_type) {
-            return Err(StorageError::Invalid("预算周期类型必须是 0..4".into()));
-        }
-        if input.amount_cents < 0 {
-            return Err(StorageError::Invalid("预算额不能为负".into()));
-        }
-        let period_num = if input.period_type == 4 {
-            i32::try_from(input.period_num)
-                .ok()
-                .filter(|v| *v > 0)
-                .ok_or_else(|| StorageError::Invalid("自定义周期必须大于 0 天".into()))?
-        } else {
-            0
-        };
-        let scope = input.scope_json.trim();
-        if !scope.is_empty() {
-            BudgetScope::parse(Some(scope))?;
-        }
-        let repo = BudgetRepo::new(conn);
-        if input.id > 0 {
-            let mut item = repo.get_item(input.id)?;
-            fx::ensure_book_writable(conn, item.book_id)?;
-            item.group_id = (input.group_id > 0).then_some(input.group_id);
-            item.name = name.to_string();
-            item.icon = (!input.icon.is_empty()).then(|| input.icon.clone());
-            item.amount_cents = input.amount_cents;
-            item.detail_type = input.detail_type as i32;
-            item.period_type = input.period_type as i32;
-            item.period_num = period_num;
-            item.start_ms = (input.start_ms > 0).then_some(input.start_ms);
-            item.end_ms = (input.end_ms > 0).then_some(input.end_ms);
-            item.is_repeat = input.is_repeat;
-            item.is_carry_over = input.is_carry_over;
-            item.next_carry_over_ms =
-                (input.next_carry_over_ms > 0).then_some(input.next_carry_over_ms);
-            item.carry_over_cents = input.carry_over_cents;
-            item.scope_json = (!scope.is_empty()).then(|| scope.to_string());
-            item.sort = input.sort;
-            item.show_home = input.show_home;
-            repo.update_item(&item)?;
-            Ok(item.id)
-        } else {
-            fx::ensure_book_writable(conn, input.book_id)?;
-            repo.insert_item(&BudgetItem {
-                book_id: input.book_id,
-                group_id: (input.group_id > 0).then_some(input.group_id),
-                name: name.to_string(),
-                icon: (!input.icon.is_empty()).then(|| input.icon.clone()),
-                amount_cents: input.amount_cents,
-                detail_type: input.detail_type as i32,
-                period_type: input.period_type as i32,
-                period_num,
-                start_ms: (input.start_ms > 0).then_some(input.start_ms),
-                end_ms: (input.end_ms > 0).then_some(input.end_ms),
-                is_repeat: input.is_repeat,
-                is_carry_over: input.is_carry_over,
-                next_carry_over_ms: (input.next_carry_over_ms > 0)
-                    .then_some(input.next_carry_over_ms),
-                carry_over_cents: input.carry_over_cents,
-                scope_json: (!scope.is_empty()).then(|| scope.to_string()),
-                sort: input.sort,
-                show_home: input.show_home,
-                ..Default::default()
-            })
-        }
-    })
+    crate::api_impl::budget::save_budget_item(input)
 }
 
 /// 软删周期预算项。
 pub fn delete_budget_item(id: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| {
-        let book_id = BudgetRepo::new(conn).get_item(id)?.book_id;
-        fx::ensure_book_writable(conn, book_id)?;
-        BudgetRepo::new(conn).soft_delete_item(id)
-    })
+    crate::api_impl::budget::delete_budget_item(id)
 }
 
 /// 预算项区间统计（按保存的五维范围）。
@@ -13410,21 +6250,7 @@ pub fn budget_item_stats(
     start_ms: i64,
     end_ms: i64,
 ) -> Result<BudgetStatsDto, BridgeError> {
-    with_conn(|conn| {
-        let repo = BudgetRepo::new(conn);
-        let item = repo.get_item(item_id)?;
-        if item.deleted {
-            return Err(StorageError::Invalid("预算项已删除".into()));
-        }
-        let scope = BudgetScope::parse(item.scope_json.as_deref())?;
-        let s = repo.stats(item.book_id, &scope, start_ms, end_ms)?;
-        Ok(BudgetStatsDto {
-            expense_cents: s.expense_cents,
-            income_cents: s.income_cents,
-            balance_cents: s.balance_cents,
-            detail_count: s.detail_count,
-        })
-    })
+    crate::api_impl::budget::budget_item_stats(item_id, start_ms, end_ms)
 }
 
 /// 结转落库（乐观并发：当前 `next_carry_over_ms` 必须等于期望旧值）。
@@ -13434,28 +6260,12 @@ pub fn apply_budget_carry(
     carry_over_cents: i64,
     next_ms: i64,
 ) -> Result<(), BridgeError> {
-    with_conn(|conn| {
-        if next_ms <= 0 {
-            return Err(StorageError::Invalid("下次结转时间必须大于 0".into()));
-        }
-        let repo = BudgetRepo::new(conn);
-        let mut item = repo.get_item(item_id)?;
-        fx::ensure_book_writable(conn, item.book_id)?;
-        let current = item.next_carry_over_ms.unwrap_or(0);
-        if current != expected_next_ms {
-            return Err(StorageError::Invalid(
-                "预算结转已被其他操作更新，请刷新".into(),
-            ));
-        }
-        if item.detail_type != 0 || !item.is_carry_over {
-            return Err(StorageError::Invalid(
-                "只有启用了结转的支出预算可结转".into(),
-            ));
-        }
-        item.carry_over_cents = carry_over_cents;
-        item.next_carry_over_ms = Some(next_ms);
-        repo.update_item(&item)
-    })
+    crate::api_impl::budget::apply_budget_carry(
+        item_id,
+        expected_next_ms,
+        carry_over_cents,
+        next_ms,
+    )
 }
 
 /// 周期预算项（v7 起含范围/周期/排序；供预算页与转移选择）。
@@ -13503,33 +6313,7 @@ pub struct BudgetItemDto {
 
 /// 某账本下周期预算项。
 pub fn list_budget_items(book_id: i64) -> Result<Vec<BudgetItemDto>, BridgeError> {
-    with_conn(|conn| {
-        Ok(BudgetRepo::new(conn)
-            .list_items_by_book(book_id)?
-            .into_iter()
-            .map(|i| BudgetItemDto {
-                id: i.id,
-                book_id: i.book_id,
-                group_id: i.group_id.unwrap_or(0),
-                name: i.name,
-                icon: i.icon.unwrap_or_default(),
-                amount_cents: i.amount_cents,
-                carry_over_cents: i.carry_over_cents,
-                next_carry_over_ms: i.next_carry_over_ms.unwrap_or(0),
-                transfer_amount_cents: i.transfer_amount_cents,
-                detail_type: i64::from(i.detail_type),
-                period_type: i64::from(i.period_type),
-                period_num: i64::from(i.period_num),
-                start_ms: i.start_ms.unwrap_or(0),
-                end_ms: i.end_ms.unwrap_or(0),
-                is_repeat: i.is_repeat,
-                is_carry_over: i.is_carry_over,
-                scope_json: i.scope_json.unwrap_or_default(),
-                sort: i.sort,
-                show_home: i.show_home,
-            })
-            .collect())
-    })
+    crate::api_impl::budget::list_budget_items(book_id)
 }
 
 /// 预算转移：从 `from_item_id` 转出 `amount_cents` 到 `to_item_id`（单事务）。
@@ -13542,56 +6326,25 @@ pub fn transfer_budget(
     amount_cents: i64,
     now_ms: i64,
 ) -> Result<(), BridgeError> {
-    with_conn(|conn| transfer_budget_on(conn, from_item_id, to_item_id, amount_cents, now_ms))
+    crate::api_impl::budget::transfer_budget(from_item_id, to_item_id, amount_cents, now_ms)
 }
 
 /// 连接级 [`transfer_budget`]。
-fn transfer_budget_on(
+#[allow(dead_code)]
+pub(crate) fn transfer_budget_on(
     conn: &Connection,
     from_item_id: i64,
     to_item_id: i64,
     amount_cents: i64,
     now_ms: i64,
 ) -> Result<(), StorageError> {
-    if amount_cents <= 0 {
-        return Err(StorageError::Invalid("转移金额必须大于 0".into()));
-    }
-    if from_item_id == to_item_id {
-        return Err(StorageError::Invalid("不能转给同一个预算".into()));
-    }
-    let repo = BudgetRepo::new(conn);
-    let from = repo.get_item(from_item_id)?;
-    let to = repo.get_item(to_item_id)?;
-    if from.deleted || to.deleted {
-        return Err(StorageError::Invalid("预算已删除".into()));
-    }
-    if from.book_id != to.book_id {
-        return Err(StorageError::Invalid("预算不属于同一账本".into()));
-    }
-    fx::ensure_book_writable(conn, from.book_id)?;
-    let available = from.amount_cents + from.carry_over_cents - from.transfer_amount_cents;
-    if amount_cents > available {
-        return Err(StorageError::Invalid(format!(
-            "转出金额 {amount_cents} 超过可用预算 {available}"
-        )));
-    }
-    let tx = conn.unchecked_transaction()?;
-    tx.execute(
-        "UPDATE budget_items
-         SET transfer_amount_cents = transfer_amount_cents + ?1,
-             transfer_valid_ms = ?2
-         WHERE id = ?3",
-        rusqlite::params![amount_cents, now_ms, from_item_id],
-    )?;
-    tx.execute(
-        "UPDATE budget_items
-         SET transfer_amount_cents = transfer_amount_cents - ?1,
-             transfer_valid_ms = ?2
-         WHERE id = ?3",
-        rusqlite::params![amount_cents, now_ms, to_item_id],
-    )?;
-    tx.commit()?;
-    Ok(())
+    crate::api_impl::budget::transfer_budget_on(
+        conn,
+        from_item_id,
+        to_item_id,
+        amount_cents,
+        now_ms,
+    )
 }
 
 /// 信用卡年费规则。
@@ -13613,18 +6366,7 @@ pub struct CreditFeeDto {
 
 /// 账户当前年费规则（无 = `None`）。
 pub fn get_credit_fee(account_id: i64) -> Result<Option<CreditFeeDto>, BridgeError> {
-    with_conn(|conn| {
-        Ok(CreditFeeRepo::new(conn)
-            .find_by_account(account_id)?
-            .map(|f| CreditFeeDto {
-                id: f.id,
-                account_id: f.account_id,
-                fee_type: i64::from(f.fee_type),
-                value_count: i64::from(f.value_count),
-                value_cents: f.value_cents,
-                start_ms: f.start_ms.unwrap_or(0),
-            }))
-    })
+    crate::api_impl::credit_fee::get_credit_fee(account_id)
 }
 
 /// 保存年费规则（同账户旧规则自动软删），返回新 id。
@@ -13635,41 +6377,13 @@ pub fn save_credit_fee(
     value_cents: i64,
     start_ms: i64,
 ) -> Result<i64, BridgeError> {
-    with_conn(|conn| {
-        let account = AccountRepo::new(conn).get(account_id)?;
-        fx::ensure_book_writable(conn, account.book_id)?;
-        if account.kind != 2 {
-            return Err(StorageError::Invalid("只有信用卡账户可以设置年费".into()));
-        }
-        if !(0..=3).contains(&fee_type) {
-            return Err(StorageError::Invalid("非法年费类型".into()));
-        }
-        if value_count < 0 || value_cents < 0 {
-            return Err(StorageError::Invalid("年费次数/金额不能为负".into()));
-        }
-        match fee_type {
-            0 if value_cents <= 0 => {
-                return Err(StorageError::Invalid("固定年费金额必须大于 0".into()))
-            }
-            1 | 3 if value_count <= 0 => {
-                return Err(StorageError::Invalid("免年费次数/月数必须大于 0".into()))
-            }
-            2 if value_cents <= 0 => {
-                return Err(StorageError::Invalid("累计金额必须大于 0".into()))
-            }
-            _ => {}
-        }
-        CreditFeeRepo::new(conn).save(&CreditFee {
-            account_id,
-            fee_type: i32::try_from(fee_type)
-                .map_err(|_| StorageError::Invalid("非法年费类型".into()))?,
-            value_count: i32::try_from(value_count)
-                .map_err(|_| StorageError::Invalid("非法免年费次数".into()))?,
-            value_cents,
-            start_ms: (start_ms > 0).then_some(start_ms),
-            ..Default::default()
-        })
-    })
+    crate::api_impl::credit_fee::save_credit_fee(
+        account_id,
+        fee_type,
+        value_count,
+        value_cents,
+        start_ms,
+    )
 }
 
 /// 年费达标进度（F2-01）：次数 / 累计金额 / 交易月数。
@@ -13692,78 +6406,30 @@ pub fn credit_fee_progress(
     end_ms: i64,
     utc_offset_ms: i64,
 ) -> Result<CreditFeeProgressDto, BridgeError> {
-    with_conn(|conn| credit_fee_progress_on(conn, account_id, start_ms, end_ms, utc_offset_ms))
+    crate::api_impl::credit_fee::credit_fee_progress(account_id, start_ms, end_ms, utc_offset_ms)
 }
 
 /// 连接级 [`credit_fee_progress`]。
-fn credit_fee_progress_on(
+#[allow(dead_code)]
+pub(crate) fn credit_fee_progress_on(
     conn: &Connection,
     account_id: i64,
     start_ms: i64,
     end_ms: i64,
     utc_offset_ms: i64,
 ) -> Result<CreditFeeProgressDto, StorageError> {
-    let Some(fee) = CreditFeeRepo::new(conn).find_by_account(account_id)? else {
-        return Ok(CreditFeeProgressDto {
-            fee_type: -1,
-            current: 0,
-            target: 0,
-            met: false,
-        });
-    };
-    let start = if start_ms > 0 { start_ms } else { 0 };
-    let end = if end_ms > start {
-        end_ms
-    } else {
-        start + 366 * DAY_MS
-    };
-    // A03: 固定有效消费谓词（fee_type 1/2/3 统一口径）
-    let mut stmt = conn.prepare(
-        "SELECT time_ms, amount_cents FROM details
-         WHERE deleted = 0 AND detail_type = 0 AND account_id = ?1
-           AND from_src <> 5 AND NOT (is_pre = 1 AND COALESCE(paid, 1) = 0)
-           AND not_include = 0 AND bx_state = 0
-           AND time_ms >= ?2 AND time_ms < ?3",
-    )?;
-    let rows = stmt.query_map(rusqlite::params![account_id, start, end], |r| {
-        Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
-    })?;
-    let mut count = 0i64;
-    let mut amount = 0i64;
-    let mut months = std::collections::HashSet::new();
-    for row in rows {
-        let (time_ms, cents) = row?;
-        count += 1;
-        amount += cents.abs();
-        let local = time_ms + utc_offset_ms;
-        let (y, m, _) = civil_from_days(local.div_euclid(DAY_MS));
-        months.insert(i64::from(y) * 12 + i64::from(m));
-    }
-    let (current, target) = match fee.fee_type {
-        1 => (count, i64::from(fee.value_count)),
-        2 => (amount, fee.value_cents),
-        3 => (months.len() as i64, i64::from(fee.value_count)),
-        _ => (0, fee.value_cents),
-    };
-    Ok(CreditFeeProgressDto {
-        fee_type: i64::from(fee.fee_type),
-        current,
-        target,
-        met: target > 0 && current >= target,
-    })
+    crate::api_impl::credit_fee::credit_fee_progress_on(
+        conn,
+        account_id,
+        start_ms,
+        end_ms,
+        utc_offset_ms,
+    )
 }
 
 /// 删除账户年费规则（软删当前未删规则）。
 pub fn delete_credit_fee(account_id: i64) -> Result<(), BridgeError> {
-    with_conn(|conn| {
-        let book_id = AccountRepo::new(conn).get(account_id)?.book_id;
-        fx::ensure_book_writable(conn, book_id)?;
-        let repo = CreditFeeRepo::new(conn);
-        if let Some(f) = repo.find_by_account(account_id)? {
-            repo.soft_delete(f.id)?;
-        }
-        Ok(())
-    })
+    crate::api_impl::credit_fee::delete_credit_fee(account_id)
 }
 
 // ---------- 云盘照片同步（ADR-0068，批次 1） ----------
@@ -13835,30 +6501,7 @@ pub fn photo_snapshot_scan(
     db_path: String,
     photo_root: String,
 ) -> Result<PhotoScanDto, BridgeError> {
-    // 持有恢复读门贯穿扫描：避免换代期间拿到半旧半新的引用集。
-    let _gate = crate::recovery_gate::try_read()?;
-    let scan = rstar_storage::photo_sync::scan_snapshot(
-        std::path::Path::new(&db_path),
-        std::path::Path::new(&photo_root),
-    )?;
-    Ok(PhotoScanDto {
-        photos: scan
-            .photos
-            .into_iter()
-            .map(|p| PhotoRefDto {
-                key: p.key,
-                ref_count: p.ref_count,
-                path: p.path,
-                sha256: p.sha256,
-                size: p.size,
-                mtime_ms: p.mtime_ms,
-                missing: p.missing,
-            })
-            .collect(),
-        legacy_absolute: scan.legacy_absolute,
-        key_set_sha256: scan.key_set_sha256,
-        generation: scan.generation,
-    })
+    crate::api_impl::photo::photo_snapshot_scan(db_path, photo_root)
 }
 
 /// 对刚生成的 `.db` 快照生成 `meta/<base>.meta.json`。
@@ -13870,24 +6513,7 @@ pub fn create_ledger_meta(
     photo_root: String,
     manifest_version: i64,
 ) -> Result<LedgerMetaDto, BridgeError> {
-    let meta = rstar_storage::photo_sync::create_ledger_meta(
-        std::path::Path::new(&db_path),
-        std::path::Path::new(&photo_root),
-        manifest_version,
-    )?;
-    Ok(LedgerMetaDto {
-        path: meta.path.to_string_lossy().into_owned(),
-        ledger_name: meta.ledger_name,
-        ledger_sha256: meta.ledger_sha256,
-        created_ms: meta.created_ms,
-        schema_version: meta.schema_version,
-        detail_count: meta.detail_count,
-        amount_sum_cents: meta.amount_sum_cents,
-        photo_manifest_version: meta.photo_manifest_version,
-        photo_key_set_sha256: meta.photo_key_set_sha256,
-        photo_count: meta.photo_count,
-        missing_photo_keys: meta.missing_photo_keys,
-    })
+    crate::api_impl::backup::create_ledger_meta(db_path, photo_root, manifest_version)
 }
 
 /// 云端配对恢复预检结果。
@@ -13915,180 +6541,32 @@ pub struct LedgerRestoreInspectDto {
     pub amount_sum_cents: i64,
 }
 
-struct LedgerInspectInternal {
-    dto: LedgerRestoreInspectDto,
-    expected: Option<rstar_storage::migrate::MigrationExpectation>,
-    staging: std::path::PathBuf,
+pub(crate) struct LedgerInspectInternal {
+    pub(crate) dto: LedgerRestoreInspectDto,
+    pub(crate) expected: Option<rstar_storage::migrate::MigrationExpectation>,
+    pub(crate) staging: std::path::PathBuf,
 }
-
-fn validate_ledger_staging(
+#[allow(dead_code)]
+pub(crate) fn validate_ledger_staging(
     staged_db_path: &str,
     staged_photos_dir: &str,
 ) -> Result<(std::path::PathBuf, std::path::PathBuf), BridgeError> {
-    let (_db_path, staging_root, _photo_root) = rstar_paths()?;
-    std::fs::create_dir_all(&staging_root).map_err(|e| BridgeError {
-        message: format!("创建恢复暂存目录失败: {e}"),
-    })?;
-    let root = staging_root.canonicalize().map_err(|_| BridgeError {
-        message: "恢复暂存目录不可用".into(),
-    })?;
-    let staged_db = std::path::Path::new(staged_db_path)
-        .canonicalize()
-        .map_err(|_| BridgeError {
-            message: "配对恢复缺少暂存库 db.sqlite".into(),
-        })?;
-    let staged_photos = std::path::Path::new(staged_photos_dir)
-        .canonicalize()
-        .map_err(|_| BridgeError {
-            message: "配对恢复缺少暂存照片目录".into(),
-        })?;
-    if !staged_db.starts_with(&root) || !staged_photos.starts_with(&root) {
-        return Err(BridgeError {
-            message: "非法暂存路径：必须在恢复暂存目录内".into(),
-        });
-    }
-    let staging = staged_db
-        .parent()
-        .ok_or_else(|| BridgeError {
-            message: "暂存库缺少父目录".into(),
-        })?
-        .to_path_buf();
-    if staged_photos.parent() != Some(staging.as_path()) {
-        return Err(BridgeError {
-            message: "暂存库与照片目录必须在同一暂存目录".into(),
-        });
-    }
-    Ok((staged_db, staging))
+    crate::api_impl::backup::validate_ledger_staging(staged_db_path, staged_photos_dir)
 }
 
-fn inspect_ledger_internal(
+#[allow(dead_code)]
+pub(crate) fn inspect_ledger_internal(
     staged_db_path: &str,
     staged_photos_dir: &str,
     allow_missing: bool,
     target: Option<(&str, &str)>,
 ) -> Result<LedgerInspectInternal, BridgeError> {
-    let (staged_db, staging) = validate_ledger_staging(staged_db_path, staged_photos_dir)?;
-    let missing_photo_keys = {
-        let conn =
-            Connection::open_with_flags(&staged_db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-                .map_err(BridgeError::from)?;
-        let refs = rstar_storage::photo_sync::referenced_keys(&conn).map_err(BridgeError::from)?;
-        let photos_dir = staging.join("photos");
-        refs.keys()
-            .filter(|key| !photos_dir.join(key).is_file())
-            .cloned()
-            .collect::<Vec<_>>()
-    };
-    if !allow_missing && !missing_photo_keys.is_empty() {
-        let preview = missing_photo_keys
-            .iter()
-            .take(5)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(BridgeError {
-            message: format!(
-                "缺少 {} 张照片，未提交：{preview}{}",
-                missing_photo_keys.len(),
-                if missing_photo_keys.len() > 5 {
-                    "…"
-                } else {
-                    ""
-                }
-            ),
-        });
-    }
-    let source_digest =
-        rstar_storage::backup::file_sha256(&staged_db).map_err(BridgeError::from)?;
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let tmp = std::env::temp_dir().join(format!(
-        "rstar-ledger-preview-{}-{nanos}",
-        std::process::id()
-    ));
-    let insp = rstar_storage::backup::inspect_legacy_snapshot(&staged_db, &tmp.join("sandbox"));
-    let _ = std::fs::remove_dir_all(&tmp);
-    let insp = insp.map_err(BridgeError::from)?;
-    let version = insp.original_schema_version;
-    let (target_fp, target_digest) = match target {
-        Some((fp, d)) => (fp.to_string(), d.to_string()),
-        None => (String::new(), String::new()),
-    };
-    let (migration_required, preview, preview_digest, token, expected) =
-        if version < rstar_storage::migrate::SCHEMA_VERSION {
-            let mut preview = insp.migration_preview.clone().ok_or_else(|| BridgeError {
-                message: "MIGRATION_ERR:not_pending: 无法生成迁移预览".into(),
-            })?;
-            preview.source_digest = source_digest.clone();
-            let logical = insp.logical_state_digest.clone().unwrap_or_default();
-            let deleted = insp.expected_deleted_ids.clone();
-            let preview_digest = rstar_storage::restore_bundle::preview_digest_for(
-                "ledger_restore",
-                &source_digest,
-                version,
-                &logical,
-                &deleted,
-            );
-            let token = rstar_storage::restore_bundle::confirm_token_for(
-                "ledger_restore",
-                &source_digest,
-                version,
-                &logical,
-                &deleted,
-                &target_fp,
-                &target_digest,
-            );
-            let expected = if version == 12 {
-                rstar_storage::migrate::MigrationExpectation::new_v12_to_v13(
-                    source_digest.clone(),
-                    logical,
-                )
-            } else {
-                rstar_storage::migrate::MigrationExpectation::new(
-                    version,
-                    source_digest.clone(),
-                    logical,
-                    deleted,
-                )
-            };
-            let mut preview_dto = preview_dto_from(&preview);
-            preview_dto.preview_digest = preview_digest.clone();
-            preview_dto.confirm_token = token.clone();
-            (
-                true,
-                Some(preview_dto),
-                preview_digest,
-                Some(token),
-                Some(expected),
-            )
-        } else {
-            let preview_digest = rstar_storage::restore_bundle::preview_digest_for(
-                "ledger_restore",
-                &source_digest,
-                version,
-                "",
-                &[],
-            );
-            (false, None, preview_digest, None, None)
-        };
-    Ok(LedgerInspectInternal {
-        dto: LedgerRestoreInspectDto {
-            migration_required,
-            schema_version: i64::from(version),
-            migration_preview: preview,
-            confirm_token: token,
-            source_digest,
-            target_digest,
-            preview_digest,
-            missing_photo_keys,
-            detail_count: insp.detail_count,
-            amount_sum_cents: insp.amount_sum_cents,
-        },
-        expected,
-        staging,
-    })
+    crate::api_impl::backup::inspect_ledger_internal(
+        staged_db_path,
+        staged_photos_dir,
+        allow_missing,
+        target,
+    )
 }
 
 /// 预检云端配对恢复的暂存库（沙箱副本，不修改暂存候选）。
@@ -14098,17 +6576,12 @@ pub fn inspect_ledger_restore(
     _now_ms: i64,
     allow_missing: bool,
 ) -> Result<LedgerRestoreInspectDto, BridgeError> {
-    let target = with_conn(|conn| {
-        let (fp, d) = rstar_storage::restore_bundle::target_digests(conn)?;
-        Ok((fp, d))
-    })?;
-    let insp = inspect_ledger_internal(
-        &staged_db_path,
-        &staged_photos_dir,
+    crate::api_impl::backup::inspect_ledger_restore(
+        staged_db_path,
+        staged_photos_dir,
+        _now_ms,
         allow_missing,
-        Some((&target.0, &target.1)),
-    )?;
-    Ok(insp.dto)
+    )
 }
 
 /// 配对恢复（云端账本 + meta/manifest + 照片）的提交结果。
@@ -14141,92 +6614,13 @@ pub fn commit_ledger_restore(
     allow_missing: bool,
     confirm_token: Option<String>,
 ) -> Result<LedgerRestoreDto, BridgeError> {
-    let (db_path, _staging_root, photo_root) = rstar_paths()?;
-    let safety = db_path
-        .parent()
-        .ok_or_else(|| BridgeError {
-            message: "主库路径缺少父目录".into(),
-        })?
-        .join("rstar-restore-safety");
-    // 先拿独占写门，再在写门内读取 target_digests、复验 inspect/token 并提交恢复，
-    // 彻底消除锁外验 token 的 TOCTOU 窗口与嵌套取门风险。
-    let gate = crate::recovery_gate::enter("db_restore")?;
-    let outcome = {
-        let mut guard = CONN.lock().unwrap_or_else(|poisoned| {
-            eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
-            poisoned.into_inner()
-        });
-        let target = {
-            let conn = guard.as_ref().ok_or(BridgeError {
-                message: "数据库未打开：请先调用 open_db".into(),
-            })?;
-            rstar_storage::restore_bundle::target_digests(conn).map_err(BridgeError::from)?
-        };
-        let insp = inspect_ledger_internal(
-            &staged_db_path,
-            &staged_photos_dir,
-            allow_missing,
-            Some((&target.0, &target.1)),
-        )?;
-        if insp.dto.migration_required {
-            let expected_token = insp.dto.confirm_token.as_deref().unwrap_or("");
-            match confirm_token.as_deref() {
-                None => {
-                    return Err(migration_err(
-                        "confirmation_required",
-                        "旧账本恢复需要迁移确认令牌",
-                    ));
-                }
-                Some(t) if t.trim().is_empty() => {
-                    return Err(migration_err(
-                        "confirmation_required",
-                        "旧账本恢复需要迁移确认令牌",
-                    ));
-                }
-                Some(t) if t != expected_token => {
-                    if t.starts_with("ledger_restore:") {
-                        return Err(BridgeError::from(StorageError::PreviewChanged));
-                    }
-                    return Err(migration_err(
-                        "confirmation_required",
-                        "确认令牌无效或已过期",
-                    ));
-                }
-                Some(_) => {}
-            }
-        }
-        let outcome = rstar_storage::restore_bundle::commit_ledger_restore_confirmed(
-            &mut guard,
-            &db_path,
-            &photo_root,
-            &safety,
-            &insp.staging,
-            now_ms,
-            allow_missing,
-            insp.expected.as_ref(),
-            open_db_file,
-        )?;
-        if let Some(conn) = guard.as_ref() {
-            seed::ensure_preset_currencies(conn)?;
-        }
-        outcome
-    };
-    drop(gate);
-    let epoch_info =
-        rstar_storage::photo_sync::read_db_epoch(&db_path).map_err(BridgeError::from)?;
-    let (epoch, at_ms) = epoch_info.map(|e| (e.epoch, e.at_ms)).unwrap_or((0, 0));
-    Ok(LedgerRestoreDto {
-        safety_copy: outcome
-            .restore
-            .safety_copy
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default(),
-        photos_generation: outcome.restore.photos_generation.unwrap_or_default(),
-        missing_photo_keys: outcome.missing_photo_keys,
-        epoch,
-        at_ms,
-        replaced: outcome.restore.replaced,
-    })
+    crate::api_impl::backup::commit_ledger_restore(
+        staged_db_path,
+        staged_photos_dir,
+        now_ms,
+        allow_missing,
+        confirm_token,
+    )
 }
 
 // ===== ADR-0082：规则目录 / 覆盖 / 订阅（M1 冻结 DTO 与 API） =====
@@ -14434,67 +6828,40 @@ pub struct RuleSubscriptionDto {
     /// 规则数。
     pub rule_count: u32,
 }
-
+#[allow(dead_code)]
 pub(crate) fn current_rules_dir() -> Option<std::path::PathBuf> {
-    let guard = DB_PATH.lock().unwrap_or_else(|poisoned| {
-        eprintln!("[rstar] DB_PATH mutex poisoned，恢复路径（上一个持有者 panic）");
-        poisoned.into_inner()
-    });
-    guard
-        .as_ref()
-        .and_then(|p| p.parent().map(|parent| parent.join("rules")))
+    crate::api_impl::rules::current_rules_dir()
 }
 
-fn require_rules_dir() -> Result<std::path::PathBuf, String> {
-    current_rules_dir().ok_or_else(|| "rules_dir_unavailable".to_string())
+#[allow(dead_code)]
+pub(crate) fn require_rules_dir() -> Result<std::path::PathBuf, String> {
+    crate::api_impl::rules::require_rules_dir()
 }
 
 /// 读取规则目录 + 覆盖 + 订阅生效视图（无订阅时仅内置）。
 pub fn rule_catalog() -> RuleCatalogDto {
-    let dir = current_rules_dir();
-    crate::subscription::rule_catalog_at(dir.as_deref())
+    crate::api_impl::rules::rule_catalog()
 }
 
 /// 统一把规则/订阅层错误包装为稳定 `RULE_ERR:` 前缀的 `BridgeError`（A13 / ADR-0089）。
-fn rule_err(msg: String) -> BridgeError {
-    let message = if msg.starts_with("RULE_ERR:") {
-        msg
-    } else {
-        format!("RULE_ERR:{msg}")
-    };
-    BridgeError { message }
+#[allow(dead_code)]
+pub(crate) fn rule_err(msg: String) -> BridgeError {
+    crate::api_impl::rules::rule_err(msg)
 }
 
 /// 清除规则/覆盖/订阅派生缓存，并在同一函数内重算 watch/notice/ocr 集合与快照。
 pub fn invalidate_rule_caches() -> Result<RuleCatalogDto, BridgeError> {
-    let dir = require_rules_dir().map_err(rule_err)?;
-    crate::rules::clear_rules_cache();
-    crate::overrides::clear_overrides_cache();
-    crate::subscription::clear_subscription_caches();
-    crate::subscription::refresh_watched(&dir, false).map_err(rule_err)?;
-    Ok(crate::subscription::rule_catalog_at(Some(&dir)))
+    crate::api_impl::rules::invalidate_rule_caches()
 }
 
 /// 重扫订阅 wrapper、重校验 v1、按启用状态重算三类集合并按内容变化升版写快照。
 pub fn reload_subscriptions() -> Result<SubscriptionsReloadDto, BridgeError> {
-    let dir = require_rules_dir().map_err(rule_err)?;
-    crate::subscription::clear_subscription_caches();
-    crate::overrides::clear_overrides_cache();
-    let refresh = crate::subscription::refresh_watched(&dir, false).map_err(rule_err)?;
-    Ok(SubscriptionsReloadDto {
-        snapshot_version: refresh.version,
-        pack_count: refresh.pack_count,
-        watch: refresh.watch,
-        notice: refresh.notice,
-        ocr: refresh.ocr,
-        warnings: refresh.warnings,
-    })
+    crate::api_impl::rules::reload_subscriptions()
 }
 
 /// 列出全部订阅（有效 + 损坏）。
 pub fn rule_subscriptions() -> Result<Vec<RuleSubscriptionDto>, BridgeError> {
-    let dir = require_rules_dir().map_err(rule_err)?;
-    Ok(crate::subscription::subscription_dtos(&dir))
+    crate::api_impl::rules::rule_subscriptions()
 }
 
 /// 导入订阅包（同 id 需 `force_update` 且 version 严格前进）。
@@ -14506,40 +6873,19 @@ pub fn import_rule_subscription(
     source_file_name: Option<String>,
     force_update: bool,
 ) -> Result<RuleSubscriptionDto, BridgeError> {
-    let dir = require_rules_dir().map_err(rule_err)?;
-    let now = wall_clock_ms();
-    let wrapper = crate::subscription::import_pack(
-        &dir,
-        &pack_bytes,
-        &source_kind,
-        source_url.as_deref(),
-        source_file_name.as_deref(),
-        display_name.as_deref(),
-        now,
+    crate::api_impl::rules::import_rule_subscription(
+        pack_bytes,
+        display_name,
+        source_kind,
+        source_url,
+        source_file_name,
         force_update,
     )
-    .map_err(rule_err)?;
-    crate::rules::clear_rules_cache();
-    crate::overrides::clear_overrides_cache();
-    crate::subscription::refresh_watched(&dir, false).map_err(rule_err)?;
-    crate::subscription::subscription_dtos(&dir)
-        .into_iter()
-        .find(|d| d.id.as_deref() == Some(wrapper.pack.id.as_str()))
-        .ok_or_else(|| rule_err("storage_error".to_string()))
 }
 
 /// 全量更新订阅包（version 必须严格前进）。
 pub fn update_rule_subscription(pack_bytes: Vec<u8>) -> Result<RuleSubscriptionDto, BridgeError> {
-    let dir = require_rules_dir().map_err(rule_err)?;
-    let now = wall_clock_ms();
-    let wrapper = crate::subscription::update_pack(&dir, &pack_bytes, now).map_err(rule_err)?;
-    crate::rules::clear_rules_cache();
-    crate::overrides::clear_overrides_cache();
-    crate::subscription::refresh_watched(&dir, false).map_err(rule_err)?;
-    crate::subscription::subscription_dtos(&dir)
-        .into_iter()
-        .find(|d| d.id.as_deref() == Some(wrapper.pack.id.as_str()))
-        .ok_or_else(|| rule_err("storage_error".to_string()))
+    crate::api_impl::rules::update_rule_subscription(pack_bytes)
 }
 
 /// 重命名订阅（只写 displayName）。
@@ -14547,14 +6893,7 @@ pub fn rename_rule_subscription(
     id: String,
     display_name: String,
 ) -> Result<RuleSubscriptionDto, BridgeError> {
-    let dir = require_rules_dir().map_err(rule_err)?;
-    let wrapper =
-        crate::subscription::rename_subscription(&dir, &id, &display_name).map_err(rule_err)?;
-    crate::subscription::refresh_watched(&dir, false).map_err(rule_err)?;
-    crate::subscription::subscription_dtos(&dir)
-        .into_iter()
-        .find(|d| d.id.as_deref() == Some(wrapper.pack.id.as_str()))
-        .ok_or_else(|| rule_err("storage_error".to_string()))
+    crate::api_impl::rules::rename_rule_subscription(id, display_name)
 }
 
 /// 启用/停用订阅。
@@ -14562,30 +6901,17 @@ pub fn set_rule_subscription_enabled(
     id: String,
     enabled: bool,
 ) -> Result<RuleSubscriptionDto, BridgeError> {
-    let dir = require_rules_dir().map_err(rule_err)?;
-    let wrapper =
-        crate::subscription::set_subscription_enabled(&dir, &id, enabled).map_err(rule_err)?;
-    crate::subscription::refresh_watched(&dir, false).map_err(rule_err)?;
-    crate::subscription::subscription_dtos(&dir)
-        .into_iter()
-        .find(|d| d.id.as_deref() == Some(wrapper.pack.id.as_str()))
-        .ok_or_else(|| rule_err("storage_error".to_string()))
+    crate::api_impl::rules::set_rule_subscription_enabled(id, enabled)
 }
 
 /// 删除订阅（只删 wrapper，不清覆盖文件）。
 pub fn delete_rule_subscription(id: String) -> Result<(), BridgeError> {
-    let dir = require_rules_dir().map_err(rule_err)?;
-    crate::subscription::delete_subscription(&dir, &id).map_err(rule_err)?;
-    crate::subscription::refresh_watched(&dir, false).map_err(rule_err)?;
-    Ok(())
+    crate::api_impl::rules::delete_rule_subscription(id)
 }
 
 /// 删除损坏的订阅文件（按 `file_key` 64 位 hex）。
 pub fn delete_rule_subscription_file(file_key: String) -> Result<(), BridgeError> {
-    let dir = require_rules_dir().map_err(rule_err)?;
-    crate::subscription::delete_subscription_file(&dir, &file_key).map_err(rule_err)?;
-    crate::subscription::refresh_watched(&dir, false).map_err(rule_err)?;
-    Ok(())
+    crate::api_impl::rules::delete_rule_subscription_file(file_key)
 }
 
 #[cfg(test)]
