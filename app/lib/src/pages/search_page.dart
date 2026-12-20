@@ -119,8 +119,9 @@ class _SearchPageState extends State<SearchPage> {
   /// 搜索历史（F1-07；最近在前，最多 20 条）。
   List<String> _history = const <String>[];
 
-  /// 常用筛选方案（F1-07）。
+  /// 常用筛选方案（F1-07）及其所属账本 id（跨账本加载失败时防止旧账本方案错配）。
   List<SavedFilter> _savedFilters = const <SavedFilter>[];
+  int? _savedFiltersBookId;
 
   late final SearchHistoryStore _historyStore =
       widget.historyStore ?? SearchHistoryStore();
@@ -129,8 +130,9 @@ class _SearchPageState extends State<SearchPage> {
 
   List<DetailDto> _results = const <DetailDto>[];
 
-  /// 分类图标/颜色（UI-20；按当前查询账本加载）。
+  /// 分类图标/颜色（UI-20；按当前查询账本加载）及请求代次保护。
   Map<int, CategoryStyle> _catStyles = <int, CategoryStyle>{};
+  int _styleSeq = 0;
 
   /// 全量命中数与净收支（Rust 对全部匹配行计算，复用 regular_stat_delta，不累加当前页）。
   int _totalCount = 0;
@@ -198,6 +200,7 @@ class _SearchPageState extends State<SearchPage> {
         _recent = recent;
         _history = history;
         _savedFilters = savedFilters;
+        _savedFiltersBookId = savedFilterError == null ? info.bookId : null;
         _catStyles = parseCategoryStyles(styles);
         _query = SearchFilterResult(
           filter: _defaultFilter(),
@@ -492,8 +495,9 @@ class _SearchPageState extends State<SearchPage> {
 
   /// 账本切换后同步目标账本的分类样式与常用筛选（CT-07 / UI-20）。
   Future<void> _syncBookContext(int bookId) async {
+    final token = ++_styleSeq;
     final styles = await _loadCategoryStyleList(bookId);
-    if (!mounted) return;
+    if (!mounted || token != _styleSeq) return;
     setState(() => _catStyles = parseCategoryStyles(styles));
     await _reloadSavedFilters(bookId: bookId);
   }
@@ -549,10 +553,20 @@ class _SearchPageState extends State<SearchPage> {
     if (widget.initialInfo != null && widget.savedFilterStore == null) return;
     try {
       final saved = await _savedFilterStore.load(targetBookId);
-      if (mounted) setState(() => _savedFilters = List<SavedFilter>.of(saved));
+      if (!mounted) return;
+      setState(() {
+        _savedFilters = List<SavedFilter>.of(saved);
+        _savedFiltersBookId = targetBookId;
+      });
     } catch (e) {
       if (!mounted) return;
       final s = stringsOf(context);
+      if (_savedFiltersBookId != targetBookId) {
+        setState(() {
+          _savedFilters = const <SavedFilter>[];
+          _savedFiltersBookId = null;
+        });
+      }
       _snack(userError(e, s, fallback: s.savedFilterLoadFailed));
     }
   }
@@ -561,6 +575,10 @@ class _SearchPageState extends State<SearchPage> {
   Future<void> _applySavedFilter(SavedFilter saved) async {
     final query = _query;
     if (query == null) return;
+    if (_savedFiltersBookId != null && _savedFiltersBookId != query.bookId) {
+      _snack(stringsOf(context).savedFilterBookMismatch);
+      return;
+    }
     setState(() {
       _batch = false;
       _selected.clear();

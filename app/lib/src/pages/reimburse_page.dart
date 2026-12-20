@@ -400,7 +400,6 @@ class _ReimbursePageState extends State<ReimbursePage>
           _totalCard(
             key: bxPendingTotalKey,
             label: s.bxTotal,
-            netHint: s.bxPendingNetHint,
             cents: _pendingTotal,
             count: _pendingCount,
             done: false,
@@ -497,11 +496,11 @@ class _ReimbursePageState extends State<ReimbursePage>
     return const SizedBox.shrink();
   }
 
-  /// 合计头卡：流程徽标 + 标签 + 净额口径提示 + 金额大字 + 命中数。
+  /// 合计头卡：流程徽标 + 标签 + 可选口径提示 + 金额大字 + 命中数。
   Widget _totalCard({
     required Key key,
     required String label,
-    required String netHint,
+    String? netHint,
     required int cents,
     required int count,
     required bool done,
@@ -529,13 +528,14 @@ class _ReimbursePageState extends State<ReimbursePage>
                     ReimburseStatusBadge(done: done),
                   ],
                 ),
-                Text(
-                  netHint,
-                  style: TextStyle(
-                    fontSize: Tokens.fontCaption,
-                    color: theme.colorScheme.onSurfaceVariant,
+                if (netHint != null)
+                  Text(
+                    netHint,
+                    style: TextStyle(
+                      fontSize: Tokens.fontCaption,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
                   ),
-                ),
                 if (count > 0)
                   Text(
                     stringsOf(context).searchResultSummary(count),

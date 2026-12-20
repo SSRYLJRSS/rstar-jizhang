@@ -161,10 +161,12 @@ class _BookScopedSavedFilterStore extends SavedFilterStore {
   final List<int> loadedBookIds = <int>[];
   final List<(int, String)> deletedCalls = <(int, String)>[];
   bool failDelete = false;
+  int? failLoadBookId;
 
   @override
   Future<List<SavedFilter>> load(int bookId) async {
     loadedBookIds.add(bookId);
+    if (failLoadBookId == bookId) throw StateError('load_error');
     return List<SavedFilter>.of(byBook[bookId] ?? const <SavedFilter>[]);
   }
 
@@ -539,6 +541,65 @@ void main() {
       expect(seenFilters.last.categoryId.toInt(), 0);
       expect(seenFilters.last.accountId.toInt(), 7);
     });
+
+    testWidgets('换账本后重载分类样式；常用筛选加载失败清空旧账本方案防错配', (tester) async {
+      final store = _BookScopedSavedFilterStore()
+        ..failLoadBookId = 2
+        ..byBook[1] = <SavedFilter>[
+          SavedFilter(
+            id: 'b1-f1',
+            name: 'OldBookFilter',
+            filter: _filter(minCents: 200),
+          ),
+        ];
+      final styleBooks = <int>[];
+
+      await tester.pumpWidget(
+        _app(
+          SearchPage(
+            initialInfo: _info,
+            savedFilterStore: store,
+            loadStyles: (bookId) async {
+              styleBooks.add(bookId);
+              return const <CategoryStyleDto>[];
+            },
+            filterDataLoader: (bookId, bookName) async =>
+                const SearchFilterData(books: <BookDto>[_book1, _book2]),
+            filterCountLoader: (bookId, filter) async => 1,
+            loadPage: (book, keyword, filter, limit, offset) async =>
+                SearchPageDto(
+                  rows: <DetailDto>[_detail(1)],
+                  hasMore: false,
+                  totalCount: 1,
+                  expenseCents: 1000,
+                  incomeCents: 0,
+                  matchedNetCents: 1000,
+                ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(styleBooks, <int>[1]);
+      expect(find.text('OldBookFilter'), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.filter_alt_outlined));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('账本'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('TravelBook').last);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(find.widgetWithText(FilledButton, '查看 1 笔'));
+      await tester.pumpAndSettle();
+
+      // 样式按新账本重载，旧账本常用筛选已清空并提示加载失败。
+      expect(styleBooks, <int>[1, 2]);
+      expect(find.text('加载常用筛选失败，请重试'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('searchFilterChipRemove-book')));
+      await tester.pumpAndSettle();
+      expect(styleBooks.last, 1);
+      expect(find.text('OldBookFilter'), findsOneWidget);
+    });
   });
 
   group('SearchFilterPage · WP-11b', () {
@@ -696,16 +757,19 @@ void main() {
   });
 
   group('ReimbursePage · WP-11b', () {
-    testWidgets('已报销合计严格使用 matchedNetCents（扣退款净额且不为 0）', (tester) async {
+    testWidgets('待报销不宣称已扣退款；已报销合计严格使用 matchedNetCents', (tester) async {
       await tester.pumpWidget(
         _app(
           ReimbursePage(
             initialBookId: 1,
-            loadPending: (book, limit, offset) async => const ReimbursePageDto(
-              rows: <DetailDto>[],
-              totalCents: 0,
+            // 模拟 listWaitReimbursePage：含 30.00 退款的 100.00 待报销记录，合计仍为未扣退款 100.00。
+            loadPending: (book, limit, offset) async => ReimbursePageDto(
+              rows: <DetailDto>[
+                _detail(1, bxState: 1, amountCents: 10000, refundCents: 3000),
+              ],
+              totalCents: 10000,
               hasMore: false,
-              totalCount: 0,
+              totalCount: 1,
             ),
             loadDone: (book, filter, limit, offset) async => SearchPageDto(
               rows: <DetailDto>[
@@ -722,6 +786,31 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+
+      // 待报销合计取 SUM(amount_cents) 未扣退款，不得展示「已扣退款」净额文案。
+      expect(
+        find.descendant(
+          of: find.byKey(bxPendingTotalKey),
+          matching: find.text('待报销合计'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(bxPendingTotalKey),
+          matching: find.text('100.00'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('待报销净额（已扣退款）'), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(bxPendingTotalKey),
+          matching: find.textContaining('已扣退款'),
+        ),
+        findsNothing,
+      );
+
       await tester.tap(find.byType(Tab).at(1));
       await tester.pumpAndSettle();
 
@@ -733,6 +822,53 @@ void main() {
         ),
         findsOneWidget,
       );
+    });
+
+    testWidgets('nextState 与 setStateFn 注入成功路径推进状态并刷新', (tester) async {
+      var pendingCalls = 0;
+      final writes = <(int, int)>[];
+
+      await tester.pumpWidget(
+        _app(
+          ReimbursePage(
+            initialBookId: 1,
+            nextState: (s) async => s == 1 ? 2 : 0,
+            setStateFn: (id, state) async => writes.add((id, state)),
+            loadPending: (book, limit, offset) async {
+              pendingCalls++;
+              return pendingCalls == 1
+                  ? ReimbursePageDto(
+                      rows: <DetailDto>[_detail(9, bxState: 1)],
+                      totalCents: 1000,
+                      hasMore: false,
+                      totalCount: 1,
+                    )
+                  : const ReimbursePageDto(
+                      rows: <DetailDto>[],
+                      totalCents: 0,
+                      hasMore: false,
+                      totalCount: 0,
+                    );
+            },
+            loadDone: (book, filter, limit, offset) async =>
+                const SearchPageDto(
+                  rows: <DetailDto>[],
+                  hasMore: false,
+                  totalCount: 0,
+                  expenseCents: 0,
+                  incomeCents: 0,
+                  matchedNetCents: 0,
+                ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('标记已报销'));
+      await tester.pumpAndSettle();
+
+      expect(writes, <(int, int)>[(9, 2)]);
+      expect(pendingCalls, 2);
+      expect(find.byKey(bxRowKey(9)), findsNothing);
     });
 
     testWidgets('_goCreate 与行点击进编辑返回后均触发刷新，nextBxState 失败有提示', (tester) async {

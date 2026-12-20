@@ -2,7 +2,7 @@
 //
 // 结构（首屏只放时间、金额、分类、账户；其余收进「更多条件」）：
 //   金额区间   最低金额 － 最高金额（点按弹输入 Sheet；min>max 行内报错并禁用应用）
-//   日期区间   起始日期 － 截止日期（Material 日历）
+//   日期区间   起始日期 － 截止日期（Material 日历；起始晚于截止行内红字并禁用应用）
 //   快捷日期   全部 / 今天 / 本周 / 本月 / 上月 / 近三月 / 本年 / 近7天（胶囊）
 //   首屏择项   账本 / 分类 / 账户（PickerSheet）
 //   更多条件   属性 chips + 报销（默认折叠）
@@ -404,6 +404,7 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
       _accountId = 0;
       _categoryName = '';
       _accountName = '';
+      _count = null;
       _loading = true;
     });
     await _load();
