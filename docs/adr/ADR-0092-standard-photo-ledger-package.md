@@ -34,7 +34,7 @@
 5. **限额**：单张 ≤8 MiB；总数 ≤2,000；ZIP ≤64 MiB；`photos/**` 解压总量 ≤128 MiB；ZIP 条目 ≤2,500；`ledger` 沿用标准规范（CSV ≤64 MiB/≤50,000 行；XLSX 单 XML ≤16 MiB、累计 XML ≤48 MiB、文件 ≤64 MiB、条目 ≤256）；拒绝加密 ZIP、符号链接、重复/大小写冲突路径、声明与实测不符、路径穿越。
 6. **压缩比仅约束 `photos/**`**：解压后 >64 KiB 要求 `uncompressed / compressed ≤ 100`，`compressed == 0 && uncompressed > 0` 拒绝；`ledger.xlsx` 的 XML 与文本条目不受 100:1 限制，仍受各自大小/条目/累计限额。
 7. **零图语义**：`photos.csv` 仅表头时 `photos/` 目录条目可缺省；存在且为空与缺省等价接受；不得含任何未引用文件。
-8. **空账本 0 行**：不导出、不产空包。App `photo_export_probe` 返回 `ledger_rows=0` 且其余计数 0（不写盘）；`photo_export_begin` 直调返回 `PHOTO_EXPORT_ERR:no_ledger_rows`，不创建 `.part`、不 spawn；Skill 导出/制作脚本报「没有可转换的账目」、退出非 0、不产出/不保留 ZIP。
+8. **空账本 0 行**：不导出、不产空包。App `photo_export_probe` 返回 `ledger_rows=0` 且其余计数 0（不写盘）；`photo_export_begin` 直调返回 `PHOTO_EXPORT_ERR:no_ledger_rows`，不创建 `.part`、不 spawn；Skill 导出/制作脚本报「没有可转换的账目」、退出非 0、不产出/不保留 ZIP；离线校验器对仅表头/0 行包返回 `PHOTO_PKG_ERR:no_ledger_rows`。
 
 ### 2. `export-manifest.json` 冻结结构与上限
 
@@ -243,8 +243,8 @@ pub fn photo_export_cancel(session_id: i64) -> Result<bool, BridgeError>;
 1. **`source_file_name`**：由 Dart 传入系统文件选择器 `PickedFile.name`（为空回落 `_fileNameOf(path)`），**绝不是 SAF 缓存副本 basename**。Rust 只取 basename（去 `/`、`\`、控制字符、首尾空白；`.`/`..` 置空），按 Unicode 标量上限 200 字符截断，空串存 `""`。`New` 写入 `import_batches.file_name`；`SupplementExisting` 写入 `photo_supplement_ops.source_file_name`；均不从缓存路径推导。
 2. **probe 只读预检**：`photo_import_probe(path)` 只读、与导入完全相同的 ZIP/安全/限额/路径/清单/魔数/SHA-256 校验、同错误码；短暂只读查询当前书活跃批次指纹填 `supplement_target_*`（无则 0/0/""/0）；逐行解析目标批次 `img_json`：`conflict_rows` = 含 ≥1 个有效引用的行数；`conflict_items` 仅列这些行、按 `data_row` 升序最多 200 条；`invalid_img_rows` = 含 ≥1 个非法/损坏引用或结构的行数（可与 `conflict_rows` 重叠）；`NULL`/空串/`{"s":[]}`/无引用不算冲突也不计 M。probe 结果只供确认页与空间预检，begin/worker 必须重新完整解析校验。
 3. **`photo_export_probe`**：必填 `exported_at_ms` 并回显；`book_id` 必须存在且未删（否则 `PHOTO_EXPORT_ERR:book_not_found`）；0 行业务流水返回 `Ok(PhotoExportProbeDto{exported_at_ms, ledger_rows:0, 其余计数 0, included_photo_bytes:0, manifest_bytes:0})`，不写盘；有引用但 `CURRENT`/照片代非法 → `invalid_current_generation`，0 引用无需照片代；与 begin 共用同一最终严格 JSON 序列化函数按同一 `exported_at_ms` 计算 `manifest_bytes`；跳过清单 >5,000 或 manifest >1 MiB 或行/图数/字节/ZIP 限额超限 → 直接 `export_limit_exceeded`（不写盘、不放宽、不截断、不返回实际 N/M）。
-4. **begin 调用线程只读短预检**（不写门/不写文件/不 spawn 前）：参数校验、`available_bytes >= required_photo_bytes`（导入：`total_uncompressed_bytes + 8 MiB + 32 MiB`；导出：`required_export_bytes`；严格小于才失败，等于通过）、单会话并发上限 1（`import_busy` / `export_busy`）、只读短 `with_conn` 预检。导入 `New+allow_duplicate=false` 命中重复直接 `Err(CSV_ERR:duplicate:<batch_id> / XLSX_ERR:duplicate:<batch_id>)`，不 spawn/不写 staging；`SupplementExisting` 命中目标批次写入 session，若 `conflict_rows>0 || invalid_img_rows>0` 直拒 `supplement_target_has_photos`（不 spawn/不写 staging）；无匹配 `supplement_batch_not_found`。导出 begin 0 行直接 `no_ledger_rows`，不建 `.part`/不 spawn；与 probe 的 `exported_at_ms` 不一致由 Dart 在调用前返回 `exported_at_mismatch`（不写盘；bridge 也按传入值重算）。创建会话后 spawn 独立 `std::thread`，立即返回 session id；**调用线程不调用 `with_writable_book_resolved_gate`、不写文件/DB**。
-5. **状态机**：`begin → Running`；导入 worker 锁外 staging 保持 `Running`；进入最终短临界区前切 `Finalizing`；`cancel` 仅 `Running → Canceling`（返回 `Ok(true)`）；worker 在条目/行边界看到取消、尚未进入最终临界区时清理 staging → `Canceled`；`Finalizing` 后取消被忽略（返回 `Ok(false)`，不中断短事务）；成功 `Done`、失败 `Failed`；终态保留 10 分钟（600,000 ms），过期或未知 session 的 poll/cancel 返回 `session_not_found`；二次取消或非 `Running` 返回 `Ok(false)` 且不改状态。
+4. **begin 调用线程只读短预检**（不写门/不写文件/不 spawn 前）：参数校验、`available_bytes >= required_photo_bytes`（导入：`total_uncompressed_bytes + 8 MiB + 32 MiB`；导出：`required_export_bytes`；严格小于才失败，等于通过）、同类型单会话并发上限 1（导入已有活跃会话返回 `import_busy`，导出已有活跃会话返回 `export_busy`）、只读短 `with_conn` 预检。导入 `New+allow_duplicate=false` 命中重复直接 `Err(CSV_ERR:duplicate:<batch_id> / XLSX_ERR:duplicate:<batch_id>)`，不 spawn/不写 staging；`SupplementExisting` 命中目标批次写入 session，若 `conflict_rows>0 || invalid_img_rows>0` 直拒 `supplement_target_has_photos`（不 spawn/不写 staging）；无匹配 `supplement_batch_not_found`。导出 begin 0 行直接 `no_ledger_rows`，不建 `.part`/不 spawn；与 probe 的 `exported_at_ms` 不一致由 Dart 在调用前返回 `exported_at_mismatch`（不写盘；bridge 也按传入值重算）。创建会话后 spawn 独立 `std::thread`，立即返回 session id；**调用线程不调用 `with_writable_book_resolved_gate`、不写文件/DB**。
+5. **状态机与会话表**：`begin → Running`；导入 worker 锁外 staging 保持 `Running`；进入最终短临界区前切 `Finalizing`；`cancel` 仅 `Running → Canceling`（返回 `Ok(true)`）；worker 在条目/行边界看到取消、尚未进入最终临界区时清理 staging → `Canceled`；`Finalizing` 后取消被忽略（返回 `Ok(false)`，不中断短事务）；成功 `Done`、失败 `Failed`；终态保留 10 分钟（600,000 ms），过期或未知 session 的 poll/cancel 返回 `session_not_found`；二次取消或非 `Running` 返回 `Ok(false)` 且不改状态。导入与导出各自维护独立会话表，各自 `session_id` 从 1 起单调递增且永不复用；导出会话不占导入会话槽位，导入与导出可同时存在，只有同类型并发分别受 `import_busy` / `export_busy` 限制。
 6. **取消/收尾统一映射**：`Running` 可取消；`Canceling` 禁用/隐藏取消并显示「正在取消…」；`Finalizing` 禁用并显示「正在完成写入，不能取消」；`cancel()` 返回 false 后立即 poll，按即时状态显示 `Canceling→正在取消…`、`Finalizing→正在完成`、`Done→已完成`、`Failed→失败`、`Canceled→已取消`，只有 `Canceled` 且确认无落位/DB 改动才显示取消成功。
 7. **poll/cancel**：`poll` 只短暂锁会话表拷贝进度，不等待 `CONN`/写门/worker；`Done` 时 `result=Some(...)`；`Failed` 时 `error_code=Some("PHOTO_PKG_ERR:<code>")`（导出为 `PHOTO_EXPORT_ERR:<code>`）；`Canceled` 时 `error_code=Some("...:canceled")`；未终态两者 `None`。worker panic 用 `catch_unwind` 包裹，落 `Failed` + `internal_error`，尽力清理 staging/新文件并释放锁守卫，不卡死会话。
 
@@ -269,33 +269,42 @@ pub fn photo_export_cancel(session_id: i64) -> Result<bool, BridgeError>;
    ```sql
    CREATE TABLE photo_supplement_ops(
      id INTEGER PRIMARY KEY AUTOINCREMENT,
-     batch_id INTEGER NOT NULL,
-     book_id INTEGER NOT NULL,
+     batch_id INTEGER NOT NULL REFERENCES import_batches(id) ON DELETE CASCADE,
+     book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
      created_at_ms INTEGER NOT NULL,
      affected_rows INTEGER NOT NULL DEFAULT 0,
      source_file_name TEXT NOT NULL DEFAULT '',
      undone_at_ms INTEGER
    );
    CREATE TABLE photo_supplement_items(
-     supplement_id INTEGER NOT NULL,
-     detail_id INTEGER NOT NULL,
-     photo_key TEXT NOT NULL
+     supplement_id INTEGER NOT NULL REFERENCES photo_supplement_ops(id) ON DELETE CASCADE,
+     detail_id INTEGER NOT NULL REFERENCES details(id) ON DELETE CASCADE,
+     photo_key TEXT NOT NULL,
+     PRIMARY KEY(supplement_id, detail_id, photo_key)
    );
+   CREATE INDEX idx_photo_supplement_ops_batch
+     ON photo_supplement_ops(batch_id, id);
+   CREATE INDEX idx_photo_supplement_items_supplement
+     ON photo_supplement_items(supplement_id, detail_id, photo_key);
+   CREATE INDEX idx_photo_supplement_items_detail
+     ON photo_supplement_items(detail_id, photo_key, supplement_id);
    ```
 
+   `photo_supplement_items.supplement_id` 关联 ops，`batch_id`/`book_id`/`detail_id` 均声明 FK；软删、补图撤销只更新业务状态/`undone_at_ms`，不触发级联，审计记录保留；仅父行物理删除时按 `ON DELETE CASCADE` 清理从属记录。`idx_photo_supplement_ops_batch` 服务批次列表（含已撤销），两个 items 索引分别服务撤销时按补图取项和跨补图保护性复检。
    每次补图在同一事务记录 ops/items 与 `created_at_ms=now_ms`、清洗后 `source_file_name`，返回 `supplement_id`；`PhotoImportReportDto.affected_rows` 补图等于受影响明细行数（新导入等于 `imported`）。
 5. **撤销**：`undo_photo_supplement(supplement_id, now_ms)` 校验存在/未撤销/同当前书；单事务移除这些明细中仅由该次补图新增的键（保留原键/其他补图），写 `undone_at_ms=now_ms`（审计保留）；提交后删除不再被任何明细（含软删/回收站）引用的本次新增文件；重复撤销 `supplement_already_undone`，不存在 `supplement_not_found`；人工修改导致无法安全撤销时保护性失败不静默覆盖；`list_photo_supplements(batch_id)` 返回该批次全部记录（含已撤销，供长期审计/撤销）。
 
 ### 10. 返回分工、错误码与 l10n
 
-1. **包级错误**：`Err(BridgeError)`，前缀 `PHOTO_PKG_ERR:<code>`（会话执行期通过 `PhotoImportProgressDto.error_code`）；`PHOTO_PKG_ERR` 至少包含：`invalid_zip`、`encrypted_zip`、`unsafe_path`、`duplicate_entry`、`file_too_large`、`too_many_entries`、`package_too_large`、`compression_ratio`、`missing_ledger`、`multiple_ledgers`、`missing_manifest`、`invalid_manifest_header`、`invalid_manifest_row`、`row_out_of_range`、`invalid_order`、`duplicate_mapping`、`missing_photo`、`orphan_photo`、`hash_mismatch`、`unsupported_photo_format`、`too_many_photos`、`photo_too_large`、`invalid_current_generation`、`current_generation_changed`、`photo_storage_error`、`insufficient_space`、`canceled`、`no_current_book`、`supplement_batch_not_found`、`supplement_batch_modified`、`supplement_target_has_photos`、`supplement_not_found`、`supplement_already_undone`、`supplement_cross_book`、`import_busy`、`session_not_found`、`invalid_export_manifest`、`internal_error`。
+1. **包级错误**：`Err(BridgeError)`，前缀 `PHOTO_PKG_ERR:<code>`（会话执行期通过 `PhotoImportProgressDto.error_code`）；`PHOTO_PKG_ERR` 至少包含：`invalid_zip`、`encrypted_zip`、`unsafe_path`、`duplicate_entry`、`file_too_large`、`too_many_entries`、`package_too_large`、`compression_ratio`、`missing_ledger`、`multiple_ledgers`、`missing_manifest`、`invalid_manifest_header`、`invalid_manifest_row`、`row_out_of_range`、`invalid_order`、`duplicate_mapping`、`missing_photo`、`orphan_photo`、`hash_mismatch`、`unsupported_photo_format`、`too_many_photos`、`photo_too_large`、`no_ledger_rows`、`invalid_current_generation`、`current_generation_changed`、`photo_storage_error`、`insufficient_space`、`canceled`、`no_current_book`、`supplement_batch_not_found`、`supplement_batch_modified`、`supplement_target_has_photos`、`supplement_not_found`、`supplement_already_undone`、`supplement_cross_book`、`import_busy`、`session_not_found`、`invalid_export_manifest`、`internal_error`。
 2. **导出稳定码** `PHOTO_EXPORT_ERR:<code>`：`book_not_found`、`invalid_current_generation`、`export_limit_exceeded`、`no_ledger_rows`、`exported_at_mismatch`、`insufficient_space`、`export_busy`、`session_not_found`、`canceled`、`export_write_error`、`internal_error`。
 3. **ledger 行级校验错误**沿用 `Ok(report with issues, imported=0, batch_id=0)`，issue 的 code/消息用 `CSV_ERR`/`XLSX_ERR` 前缀（由 ledger 容器决定），零文件写入。
 4. **Dart l10n（79-C 实现）**：每个 `PHOTO_PKG_ERR:<code>` 与 `PHOTO_EXPORT_ERR:<code>` 一条中英文日常短句 + 未知码脱敏兜底；稳定码/内部字段只进可展开「详情/诊断信息」，主界面不出现原始错误码、`data_row`/`detail_id`/`source_batch_id` 等。`export_limit_exceeded` 固定主文案不显示实际 N/M：「导出内容超过单包上限：清单超过 1 MiB、跳过项超过 5,000，或整包行数/字节超限，没有生成文件。请减少账目或先补回缺失图片后重试；可用 .rstar 备份保存超限账本。」；`exported_at_mismatch`：「导出参数已过期，请重新导出」；`photo_too_large`：「这张图片超过 8 MB，未放入导出包」；`no_ledger_rows`：「无业务流水可导出」；未知码兜底：「导出/导入失败，请稍后重试」。
-5. **§0.1 冻结高风险文案**（photo 相关；参数可加占位，不得改关键事实）：
+5. **§0.1 冻结高风险文案**（photo 与规则同意摘要；参数可加占位，不得改关键事实）：
 
 | l10n key | 中文（zh） | English (en) |
 |---|---|---|
+| `rulesConsentSummary`（v9 基线） | 从 4 个下载服务获取官方记账规则；约每 24 小时检查一次；第三方服务能看到你的 IP 地址、请求时间与固定 App 标识；规则检查不会读取账单、账户或截图，也不会把这些内容发送给上述服务；已下载规则可离线使用；可关闭自动更新、暂停联网或撤回同意。 | Official bookkeeping rules are downloaded from four services, about once every 24 hours. Those services can see your IP address, request time and a fixed app identifier. Rule checks do not read your ledgers, accounts or screenshots or send them to those services. Downloaded rules work offline. You can turn off auto-update, pause networking, or withdraw consent. |
 | `photoSupplementConflict` | 其中 {N} 行已有图片，{M} 行图片记录异常（无法读取图片记录），本包不能用于补图，可取消或作为新账单导入。 | {N} rows already have photos and {M} rows have damaged photo records (photo records could not be read). This package cannot be used to add photos to the existing import. Cancel or import it as a new ledger. |
 | `photoSupplementConflictFallback` | 目标账单已有图片或图片记录异常，本包不能用于补图；可取消或作为新账单导入。 | The target ledger already has photos or damaged photo records, so this package cannot be used to add photos. Cancel or import it as a new ledger. |
 | `photoSupplementInvalidPosition` | 位置未知（图片记录损坏） | Position unknown (photo record damaged) |

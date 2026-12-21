@@ -39,7 +39,7 @@ export-manifest.json          # 导出包固定必含；导入包可选接受（
 1. `ledger.csv` / `ledger.xlsx` 的内容、18 列表头、逐列值域、缺失账户/分类/成员严拒零新建、整单原子、重复指纹语义**完全复用** `standard-ledger-v1`（同目录 `standard-ledger-v1.md`）。不得在图文包中承载 `standard-ledger-v1` 明确不往返的字段。
 2. `ledger.csv` 或 `ledger.xlsx` 必须且只能存在一个，文件名固定；`ledger.xlsx` 优先读取工作表「账单」，不存在时读取首表；旧六表 XLSX 拒绝。
 3. `standard-ledger-v1` 自有限额继续生效：CSV ≤64 MiB、数据行 ≤50,000；XLSX 单 XML 条目 ≤16 MiB、累计 XML ≤48 MiB、文件 ≤64 MiB、条目 ≤256，拒绝外部 DTD/Entity 与路径穿越。
-4. **空账本不产包**：标准账单必须有至少 1 条业务数据行。0 行时 Skill 脚本明确报「没有可转换的账目」并退出非 0，不产出也不保留 ZIP/空包；App 导出侧 0 行冻结为不导出、不产空包（probe 计数为 0，begin 直接返回 `PHOTO_EXPORT_ERR:no_ledger_rows`）。
+4. **空账本不产包**：标准账单必须有至少 1 条业务数据行。0 行时 Skill 制作/导出脚本明确报「没有可转换的账目」并退出非 0，不产出也不保留 ZIP/空包；离线校验器对仅表头/0 行包显式拒绝并返回 `PHOTO_PKG_ERR:no_ledger_rows`；App 导出侧 0 行冻结为不导出、不产空包（probe 计数为 0，begin 直接返回 `PHOTO_EXPORT_ERR:no_ledger_rows`）。
 
 ## 4. `photos.csv`（包内图片清单）
 
@@ -158,8 +158,8 @@ export-manifest.json          # 导出包固定必含；导入包可选接受（
 - 三类跳过合计 `missing_count + unsupported_count + len(invalid_refs) ≤ 5,000`。
 - 每个跳过项固定 7 字段：`data_row`、`source_order`、`source_index`、`detail_id`、`source_batch_id`、`key`、`reason`：
   - `data_row`：`1..ledger_rows` 的导出数据行号（与 `photos.csv`/导入一致）。
-  - `source_order`：`Option<i64>`，原 `img_json` 数组中的引用位置（1 起）；仅审计说明，`photos.csv` 不使用；整行语法损坏时为 `null`。
-  - `source_index`：`Option<i64>`，非法/损坏引用可确定原数组下标时 0 起；整行语法损坏时为 `null`。
+  - `source_order`：`Option<i64>`，原 `img_json` 数组中的引用位置（1 起，整数上界 `I64_MAX`）；仅审计说明，`photos.csv` 不使用；整行语法损坏时为 `null`。
+  - `source_index`：`Option<i64>`，非法/损坏引用可确定原数组下标时 0 起（整数上界 `I64_MAX`）；整行语法损坏时为 `null`。
   - `detail_id` / `source_batch_id`：`Option<i64>`，用户本机数据库标识（`source_batch_id=0` 表示无导入批次）；Skill 侧无 DB 标识时为 `null`。
   - `key`：仅在引用为**合法相对键**时写原相对键（如 `book_1/x.jpg`）；损坏/非法引用一律写空串 `""`，**绝不写原始 `img_json` 内容、绝对路径、设备路径或控制字符**。
   - `reason`：固定枚举 `missing_file`（只在 `missing_photos`）、`unsupported_format` / `photo_too_large` / `read_error`（只在 `unsupported_photos`）、`invalid_img_json`（`invalid_refs`；非法元素的固定原因也可以是 `read_error` / `unsupported_format`）。
@@ -175,7 +175,7 @@ export-manifest.json          # 导出包固定必含；导入包可选接受（
 
 - 业务行 >50,000、随包图片 >2,000、解压总图字节 >128 MiB、ZIP >64 MiB、条目 >2,500、跳过项合计 >5,000 或最终严格 JSON >1 MiB → 统一返回 `PHOTO_EXPORT_ERR:export_limit_exceeded`；**不写半成品、不放宽、不截断**。
 - `photo_export_probe`/`photo_export_begin` 共用同一最终严格 JSON 序列化函数与同一 `exported_at_ms` 计算 `manifest_bytes`；超限在 probe/begin 预检即失败，不返回实际 N/M 计数。单张 >8 MiB 只跳过并记 `photo_too_large`，不触发 `export_limit_exceeded`。
-- **空账本（0 行业务流水）不导出、不产空包**：probe 回显 `exported_at_ms` 且其余计数为 0，不写盘；begin 直接返回 `PHOTO_EXPORT_ERR:no_ledger_rows`，不创建 `.part`、不 spawn；Skill 导出脚本报「没有可转换的账目」并退出非 0，不产出 ZIP。
+- **空账本（0 行业务流水）不导出、不产空包**：probe 回显 `exported_at_ms` 且其余计数为 0，不写盘；begin 直接返回 `PHOTO_EXPORT_ERR:no_ledger_rows`，不创建 `.part`、不 spawn；Skill 导出脚本报「没有可转换的账目」并退出非 0，不产出 ZIP；离线校验器遇到仅表头/0 行 ledger 返回 `PHOTO_PKG_ERR:no_ledger_rows`。
 
 ## 8. 导出契约
 
@@ -240,6 +240,7 @@ ORDER BY d.time_ms ASC, d.id ASC
   - 两计数任一 >0 即拒绝补图；成功/失败计数口径：200 个有效冲突行 → `conflict_rows=200` 且 `conflict_items.len()=200`；201 个 → `conflict_rows=201` 且 `conflict_items.len()=200`。截断提示「仅列前 200 行」仅由 UI 在 `conflict_rows>200` 时显示，恰好 200 不显示。
   - `PhotoImportMode::New` + `allowDuplicate=true` 是“仍然再导入一份（新增重复明细）”，绝不复用为补图。
 - **审计与撤销**：每次补图在同一事务记录 `photo_supplement_ops` / `photo_supplement_items`（批次 id、`book_id`、受影响行数、新增照片键、`created_at_ms=now_ms`、清洗后的 `source_file_name`）；`undo_photo_supplement(supplement_id, now_ms)` 在单次写门闭包内校验同当前书（跨账本 `supplement_cross_book`），仅移除本次补图新增的 `img_json` 键（保留原键/其他补图），标记 `undone_at_ms=now_ms`（审计记录保留），提交后删除不再被任何明细（含软删/回收站）引用的本次新增文件；重复撤销 `supplement_already_undone`，不存在 `supplement_not_found`；人工修改导致无法安全撤销时保护性失败。
+  - 表结构冻结见 ADR-0092 §9.4：`photo_supplement_items.supplement_id` 关联 ops，`batch_id`/`book_id`/`detail_id` 声明 FK 且父行物理删除时 `ON DELETE CASCADE`；软删与撤销保留审计、不触发级联。索引覆盖批次列表（`batch_id, id`）、按补图取项（`supplement_id, detail_id, photo_key`）与跨补图复检（`detail_id, photo_key, supplement_id`）。
 
 ## 10. 公共 API / DTO、错误码与会话边界
 
@@ -248,8 +249,9 @@ ORDER BY d.time_ms ASC, d.id ASC
 - 导入 API：`photo_import_probe`、`photo_import_begin`、`photo_import_poll`、`photo_import_cancel`、`cleanup_photo_import_orphans`、`undo_photo_supplement`、`list_photo_supplements`。
 - 导出 API：`photo_export_probe(book_id, utc_offset_ms, exported_at_ms)`、`photo_export_begin(...)`、`photo_export_poll`、`photo_export_cancel`；新增独立 DTO，不改既有 `export_csv`/`export_xlsx`/`export_photos_zip`。
 - 状态：`PhotoImportStateDto` / `PhotoExportStateDto` 均为 `Running`、`Finalizing`、`Canceling`、`Done`、`Failed`、`Canceled`；`Running` 可取消，`Canceling` 显示「正在取消…」，`Finalizing` 显示「正在完成写入，不能取消」并忽略取消。
+- **会话表**：导入与导出各自独立，各自 `session_id` 从 1 起单调递增且永不复用；导出不占导入槽位，导入与导出可并行，仅同类型并发分别返回 `import_busy` / `export_busy`。
 - **稳定错误码**：
-  - `PHOTO_PKG_ERR:<code>`：`invalid_zip`、`encrypted_zip`、`unsafe_path`、`duplicate_entry`、`file_too_large`、`too_many_entries`、`package_too_large`、`compression_ratio`、`missing_ledger`、`multiple_ledgers`、`missing_manifest`、`invalid_manifest_header`、`invalid_manifest_row`、`row_out_of_range`、`invalid_order`、`duplicate_mapping`、`missing_photo`、`orphan_photo`、`hash_mismatch`、`unsupported_photo_format`、`too_many_photos`、`photo_too_large`、`invalid_current_generation`、`current_generation_changed`、`photo_storage_error`、`insufficient_space`、`canceled`、`no_current_book`、`supplement_batch_not_found`、`supplement_batch_modified`、`supplement_target_has_photos`、`supplement_not_found`、`supplement_already_undone`、`supplement_cross_book`、`import_busy`、`session_not_found`、`invalid_export_manifest`、`internal_error`。
+  - `PHOTO_PKG_ERR:<code>`：`invalid_zip`、`encrypted_zip`、`unsafe_path`、`duplicate_entry`、`file_too_large`、`too_many_entries`、`package_too_large`、`compression_ratio`、`missing_ledger`、`multiple_ledgers`、`missing_manifest`、`invalid_manifest_header`、`invalid_manifest_row`、`row_out_of_range`、`invalid_order`、`duplicate_mapping`、`missing_photo`、`orphan_photo`、`hash_mismatch`、`unsupported_photo_format`、`too_many_photos`、`photo_too_large`、`no_ledger_rows`、`invalid_current_generation`、`current_generation_changed`、`photo_storage_error`、`insufficient_space`、`canceled`、`no_current_book`、`supplement_batch_not_found`、`supplement_batch_modified`、`supplement_target_has_photos`、`supplement_not_found`、`supplement_already_undone`、`supplement_cross_book`、`import_busy`、`session_not_found`、`invalid_export_manifest`、`internal_error`。
   - `PHOTO_EXPORT_ERR:<code>`：`book_not_found`、`invalid_current_generation`、`export_limit_exceeded`、`no_ledger_rows`、`exported_at_mismatch`、`insufficient_space`、`export_busy`、`session_not_found`、`canceled`、`export_write_error`、`internal_error`。
 - 锁顺序固定：`recovery gate → PENDING_MIGRATION → CONN → 写门 → 照片代写锁 → staging 原子落位/短事务`；持有照片代写锁后不得调用任何 `with_conn`/DB 入口。导入 worker 最终短临界区只调用一次 `with_writable_book_resolved_gate`；导出只读无写门、无 DML。
 
@@ -308,8 +310,8 @@ python3 scripts/export_photo_package.py \
 python3 scripts/validate_photo_package.py path/to/package.zip
 ```
 
-- 只读离线校验 ZIP 结构/限额/路径/魔数/哈希/行号/顺序/孤儿/ledger 兼容性；零图时 `photos/` 缺省与空目录同义；兼容导入制作包与导出包。
-- 可选 `export-manifest.json` 存在时强制严格 JSON、≤1 MiB、固定字段/类型、三类跳过项 ≤5,000、空位置/脱敏 `key` 与整行损坏固定向量；不满足报 `PHOTO_PKG_ERR:invalid_export_manifest`。
+- 只读离线校验 ZIP 结构/限额/路径/魔数/哈希/行号/顺序/孤儿/ledger 兼容性；ledger 必须为标准 18 列且至少 1 条数据行，仅表头/0 行返回 `PHOTO_PKG_ERR:no_ledger_rows`；损坏 deflate 等不可读成员返回 `PHOTO_PKG_ERR:invalid_zip`；零图时 `photos/` 缺省与空目录同义；兼容导入制作包与导出包。
+- 可选 `export-manifest.json` 存在时强制严格 JSON、≤1 MiB、固定字段/类型、三类跳过项 ≤5,000、空位置/脱敏 `key` 与整行损坏固定向量；`source_order`/`source_index` 必须满足 i64 上界，深嵌套等解析失败同样按非法 manifest 处理；不满足报 `PHOTO_PKG_ERR:invalid_export_manifest`。
 - 输出 `{"ok": <bool>, "errors": [...]}`；退出码 0 成功、1 数据不合法、2 用法/IO 错误；只读不改输入。
 
 ### 11.5 AI 读图映射与隐私边界
@@ -319,10 +321,11 @@ python3 scripts/validate_photo_package.py path/to/package.zip
 - 示例与教程只用合成数据；真实账单、截图、原库、附件、个人路径、令牌不进提交、文档、对话或第三方服务。
 - 原图导入 App 后会保存在本机；若用户已开启云盘照片同步，会按现有设置上传，可在确认前跳转关闭。导出包不会自动上传；保存到网盘/同步文件夹时由对应服务设置决定是否上传/备份。
 
-## 12. 高风险文案冻结（photo 相关 key）
+## 12. 高风险文案冻结（photo 与规则同意摘要）
 
 | l10n key | 中文（zh） | English (en) |
 |---|---|---|
+| `rulesConsentSummary`（v9 基线） | 从 4 个下载服务获取官方记账规则；约每 24 小时检查一次；第三方服务能看到你的 IP 地址、请求时间与固定 App 标识；规则检查不会读取账单、账户或截图，也不会把这些内容发送给上述服务；已下载规则可离线使用；可关闭自动更新、暂停联网或撤回同意。 | Official bookkeeping rules are downloaded from four services, about once every 24 hours. Those services can see your IP address, request time and a fixed app identifier. Rule checks do not read your ledgers, accounts or screenshots or send them to those services. Downloaded rules work offline. You can turn off auto-update, pause networking, or withdraw consent. |
 | `photoSupplementConflict` | 其中 {N} 行已有图片，{M} 行图片记录异常（无法读取图片记录），本包不能用于补图，可取消或作为新账单导入。 | {N} rows already have photos and {M} rows have damaged photo records (photo records could not be read). This package cannot be used to add photos to the existing import. Cancel or import it as a new ledger. |
 | `photoSupplementConflictFallback` | 目标账单已有图片或图片记录异常，本包不能用于补图；可取消或作为新账单导入。 | The target ledger already has photos or damaged photo records, so this package cannot be used to add photos. Cancel or import it as a new ledger. |
 | `photoSupplementInvalidPosition` | 位置未知（图片记录损坏） | Position unknown (photo record damaged) |

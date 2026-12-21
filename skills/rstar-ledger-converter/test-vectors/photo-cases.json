@@ -762,9 +762,75 @@
       "expect_error_code": "PHOTO_PKG_ERR:invalid_export_manifest"
     },
     {
+      "id": "validate-ledger-zero-rows",
+      "kind": "validate",
+      "base": {
+        "base_kind": "build",
+        "ledger_rows": 1,
+        "photos": {"a.png": "png"},
+        "mapping": [[1, "a.png", 1]]
+      },
+      "mutation": "ledger-zero-rows",
+      "expect_ok": false,
+      "expect_error_code": "PHOTO_PKG_ERR:no_ledger_rows"
+    },
+    {
+      "id": "validate-ledger-bad-deflate",
+      "kind": "validate",
+      "base": {
+        "base_kind": "build",
+        "ledger_rows": 1,
+        "photos": {},
+        "mapping": []
+      },
+      "mutation": "ledger-bad-deflate",
+      "expect_ok": false,
+      "expect_error_code": "PHOTO_PKG_ERR:invalid_zip"
+    },
+    {
+      "id": "validate-manifest-deep-nesting",
+      "kind": "validate",
+      "base": {
+        "base_kind": "export",
+        "ledger_rows": 1,
+        "photos": {},
+        "mapping": []
+      },
+      "mutation": "manifest-deep-nesting",
+      "expect_ok": false,
+      "expect_error_code": "PHOTO_PKG_ERR:invalid_export_manifest"
+    },
+    {
+      "id": "validate-manifest-source-order-over-i64",
+      "kind": "validate",
+      "base": {
+        "base_kind": "export",
+        "ledger_rows": 1,
+        "photos": {},
+        "mapping": [[1, "missing.png", 1]]
+      },
+      "mutation": "manifest-source-order-over-i64",
+      "expect_ok": false,
+      "expect_error_code": "PHOTO_PKG_ERR:invalid_export_manifest"
+    },
+    {
+      "id": "validate-manifest-source-index-over-i64",
+      "kind": "validate",
+      "base": {
+        "base_kind": "export",
+        "ledger_rows": 1,
+        "photos": {},
+        "mapping": [[1, "missing.png", 1]]
+      },
+      "mutation": "manifest-source-index-over-i64",
+      "expect_ok": false,
+      "expect_error_code": "PHOTO_PKG_ERR:invalid_export_manifest"
+    },
+    {
       "id": "supplement-empty-values",
       "kind": "supplement",
       "rows": [null, "", "{\"s\":[]}"],
+      "expect_empty": [true, true, true],
       "expect_conflict_rows": 0,
       "expect_invalid_img_rows": 0
     },
@@ -772,6 +838,7 @@
       "id": "supplement-whitespace-empty",
       "kind": "supplement",
       "rows": ["   "],
+      "expect_empty": [true],
       "expect_conflict_rows": 0,
       "expect_invalid_img_rows": 0
     },
@@ -779,6 +846,7 @@
       "id": "supplement-valid-conflict",
       "kind": "supplement",
       "rows": ["{\"s\":[\"book_1/a.png\"]}"],
+      "expect_empty": [false],
       "expect_conflict_rows": 1,
       "expect_invalid_img_rows": 0
     },
@@ -786,6 +854,7 @@
       "id": "supplement-damaged-record",
       "kind": "supplement",
       "rows": ["not-json"],
+      "expect_empty": [false],
       "expect_conflict_rows": 0,
       "expect_invalid_img_rows": 1
     },
@@ -793,6 +862,7 @@
       "id": "supplement-mixed-valid-invalid",
       "kind": "supplement",
       "rows": ["{\"s\":[\"book_1/a.png\",\"/absolute/path.png\"]}"],
+      "expect_empty": [false],
       "expect_conflict_rows": 1,
       "expect_invalid_img_rows": 1
     },
@@ -800,6 +870,7 @@
       "id": "supplement-invalid-element",
       "kind": "supplement",
       "rows": ["{\"s\":[\"/abs.png\"]}"],
+      "expect_empty": [false],
       "expect_conflict_rows": 0,
       "expect_invalid_img_rows": 1
     },

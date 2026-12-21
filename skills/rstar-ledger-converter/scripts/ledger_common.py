@@ -1374,7 +1374,7 @@ def strict_json_loads_bytes(raw, max_bytes=PHOTO_MAX_MANIFEST_BYTES):
             object_pairs_hook=_pairs,
             parse_constant=_reject_constant,
         )
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         raise ValueError("invalid_json")
 
 
@@ -1432,6 +1432,7 @@ def classify_img_json(raw):
                 continue
         result["has_invalid"] = True
     result["has_valid"] = len(result["valid_keys"]) > 0
+    result["empty"] = not result["has_valid"] and not result["has_invalid"]
     return result
 
 

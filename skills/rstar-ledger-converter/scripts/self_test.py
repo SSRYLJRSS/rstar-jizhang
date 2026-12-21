@@ -973,6 +973,31 @@ def _set_zip_encrypted_flag(path):
         handle.write(bytes(data))
 
 
+def _corrupt_deflate_member(path, member_name):
+    with open(path, "rb") as handle:
+        data = bytearray(handle.read())
+    target = member_name.encode("utf-8")
+    start = 0
+    while True:
+        pos = data.find(b"PK\x03\x04", start)
+        if pos < 0:
+            raise TestFailure("deflate target member missing: " + member_name)
+        name_len = struct.unpack_from("<H", data, pos + 26)[0]
+        extra_len = struct.unpack_from("<H", data, pos + 28)[0]
+        method = struct.unpack_from("<H", data, pos + 8)[0]
+        name_start = pos + 30
+        stored_name = bytes(data[name_start:name_start + name_len])
+        if stored_name == target:
+            if method != zipfile.ZIP_DEFLATED:
+                raise TestFailure("target member is not deflated: " + member_name)
+            data_start = name_start + name_len + extra_len
+            data[data_start] = 0x07
+            with open(path, "wb") as handle:
+                handle.write(bytes(data))
+            return
+        start = pos + 4
+
+
 def _apply_mutation(base_zip, mutation, work_dir):
     out = os.path.join(work_dir, "mutated.zip")
     entries = _zip_entries_raw(base_zip)
@@ -1109,12 +1134,44 @@ def _apply_mutation(base_zip, mutation, work_dir):
         _write_zip_entries_raw(out, entries)
         _set_zip_encrypted_flag(out)
         return out
+    if mutation == "ledger-zero-rows":
+        for entry in entries:
+            if entry["name"] == ledger_common.PHOTO_MANIFEST_FILE:
+                entry["data"] = ledger_common.write_csv_bytes(
+                    ledger_common.PHOTO_PHOTOS_HEADERS,
+                    [],
+                    include_bom=False,
+                )
+            elif entry["name"] == "ledger.csv":
+                entry["data"] = ledger_common.write_csv_bytes(
+                    ledger_common.STANDARD_HEADERS,
+                    [],
+                    include_bom=True,
+                    lineterminator="\r\n",
+                )
+        entries = [
+            entry for entry in entries
+            if not (entry["name"].startswith("photos/") and not entry["name"].endswith("/"))
+        ]
+        _write_zip_entries_raw(out, entries)
+        return out
+    if mutation == "ledger-bad-deflate":
+        for entry in entries:
+            if entry["name"] == "ledger.csv":
+                entry["compress_type"] = zipfile.ZIP_DEFLATED
+                break
+        _write_zip_entries_raw(out, entries)
+        _corrupt_deflate_member(out, "ledger.csv")
+        return out
     manifest_mutations = (
         "manifest-5001",
         "manifest-bad-position",
+        "manifest-source-order-over-i64",
+        "manifest-source-index-over-i64",
         "manifest-missing-field",
         "manifest-extra-field",
         "manifest-nonstrict",
+        "manifest-deep-nesting",
         "manifest-over-1mib",
         "manifest-kind-wrong",
         "manifest-key-absolute",
@@ -1132,6 +1189,14 @@ def _apply_mutation(base_zip, mutation, work_dir):
             def mutate(obj):
                 obj["missing_photos"][0]["source_order"] = "1"
             _mutate_manifest(entries, mutate)
+        elif mutation == "manifest-source-order-over-i64":
+            def mutate(obj):
+                obj["missing_photos"][0]["source_order"] = ledger_common.I64_MAX + 1
+            _mutate_manifest(entries, mutate)
+        elif mutation == "manifest-source-index-over-i64":
+            def mutate(obj):
+                obj["missing_photos"][0]["source_index"] = ledger_common.I64_MAX + 1
+            _mutate_manifest(entries, mutate)
         elif mutation == "manifest-missing-field":
             _mutate_manifest(entries, lambda obj: obj.pop("photo_bytes"))
         elif mutation == "manifest-extra-field":
@@ -1145,6 +1210,16 @@ def _apply_mutation(base_zip, mutation, work_dir):
                     1,
                 ).encode("utf-8")
             _mutate_manifest(entries, None, raw_override=raw_dup)
+        elif mutation == "manifest-deep-nesting":
+            def raw_deep(_data):
+                return (
+                    b'{"format":"photo-package-v1","x":'
+                    + (b"[" * 1100)
+                    + b"0"
+                    + (b"]" * 1100)
+                    + b"}"
+                )
+            _mutate_manifest(entries, None, raw_override=raw_deep)
         elif mutation == "manifest-over-1mib":
             _mutate_manifest(
                 entries,
@@ -1229,12 +1304,22 @@ def _exec_validate_case(case, work_dir):
 def _exec_supplement_case(case, _work_dir):
     conflict_rows = 0
     invalid_rows = 0
-    for raw in case["rows"]:
+    for index, raw in enumerate(case["rows"]):
         info = ledger_common.classify_img_json(raw)
         if info["has_valid"]:
             conflict_rows += 1
         if info["has_invalid"]:
             invalid_rows += 1
+        if "expect_empty" in case:
+            _assert(
+                info["empty"] is case["expect_empty"][index],
+                "vector %s: row %d empty=%s expected %s" % (
+                    case["id"],
+                    index,
+                    info["empty"],
+                    case["expect_empty"][index],
+                ),
+            )
     _assert(conflict_rows == case["expect_conflict_rows"], "vector %s: conflict_rows %s" % (case["id"], conflict_rows))
     _assert(invalid_rows == case["expect_invalid_img_rows"], "vector %s: invalid_img_rows %s" % (case["id"], invalid_rows))
     return 1
@@ -1259,6 +1344,8 @@ def test_photo_vectors(layout):
     with open(vec_path, "r", encoding="utf-8") as handle:
         data = json.load(handle)
     cases = data.get("cases", [])
+    empty_info = ledger_common.classify_img_json('{"s":[]}')
+    _assert(empty_info["empty"] is True, 'classify_img_json must treat {"s":[]} as empty')
     _assert(len(cases) >= 45, "expected >= 45 photo vectors, got %d" % len(cases))
     tmp = tempfile.mkdtemp(prefix="rstar-photo-selftest-")
     try:

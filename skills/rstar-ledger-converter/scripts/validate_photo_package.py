@@ -12,6 +12,7 @@ import os
 import re
 import sys
 import zipfile
+import zlib
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -78,7 +79,7 @@ def _read_member(archive, info, cap):
                     return None
                 digest.update(chunk)
                 chunks.append(chunk)
-    except (zipfile.BadZipFile, RuntimeError, OSError, EOFError):
+    except (zipfile.BadZipFile, zlib.error, RuntimeError, OSError, EOFError):
         return None
     if total != info.file_size:
         return None
@@ -254,12 +255,20 @@ def _validate_skip_item(item, ledger_rows, list_name, errors):
         errors.append("skip item data_row out of range")
     source_order = item.get("source_order")
     if source_order is not None:
-        if not ledger_common.is_strict_int(source_order) or source_order < 1:
-            errors.append("skip item source_order must be a positive integer or null")
+        if (
+            not ledger_common.is_strict_int(source_order)
+            or source_order < 1
+            or source_order > ledger_common.I64_MAX
+        ):
+            errors.append("skip item source_order must be a positive i64 integer or null")
     source_index = item.get("source_index")
     if source_index is not None:
-        if not ledger_common.is_strict_int(source_index) or source_index < 0:
-            errors.append("skip item source_index must be a non-negative integer or null")
+        if (
+            not ledger_common.is_strict_int(source_index)
+            or source_index < 0
+            or source_index > ledger_common.I64_MAX
+        ):
+            errors.append("skip item source_index must be a non-negative i64 integer or null")
     for key in ("detail_id", "source_batch_id"):
         value = item.get(key)
         if value is not None:
@@ -411,9 +420,13 @@ def validate_photo_package_file(path):
             return {"ok": False, "errors": errors}
         ledger_name = "ledger.csv" if csv_present else "ledger.xlsx"
         ledger_cap = ledger_common.MAX_CSV_BYTES if csv_present else ledger_common.MAX_XLSX_ZIP_BYTES
-        ledger_bytes = _read_member(archive, file_entries[ledger_name], ledger_cap)
+        ledger_info = file_entries[ledger_name]
+        ledger_bytes = _read_member(archive, ledger_info, ledger_cap)
         if ledger_bytes is None:
-            _add(errors, "file_too_large", "ledger entry is unreadable or exceeds limit")
+            if ledger_info.file_size > ledger_cap:
+                _add(errors, "file_too_large", "ledger entry exceeds limit")
+            else:
+                _add(errors, "invalid_zip", "ledger entry is unreadable or size does not match ZIP directory")
             return {"ok": False, "errors": errors}
         if xlsx_present:
             try:
@@ -456,14 +469,21 @@ def validate_photo_package_file(path):
                     "detail": "ledger row validation failed (row %s)" % (first.get("row"),),
                 })
         ledger_rows = len(rows)
+        if ledger_rows == 0:
+            _add(errors, "no_ledger_rows", "ledger must contain at least one data row")
+            return {"ok": False, "errors": errors}
 
         if ledger_common.PHOTO_MANIFEST_FILE not in file_entries:
             _add(errors, "missing_manifest", "package must contain photos.csv")
             return {"ok": not errors, "errors": errors}
         manifest_cap = ledger_common.PHOTO_MAX_PACKAGE_ZIP_BYTES
-        photos_csv_bytes = _read_member(archive, file_entries[ledger_common.PHOTO_MANIFEST_FILE], manifest_cap)
+        photos_csv_info = file_entries[ledger_common.PHOTO_MANIFEST_FILE]
+        photos_csv_bytes = _read_member(archive, photos_csv_info, manifest_cap)
         if photos_csv_bytes is None:
-            _add(errors, "invalid_manifest_row", "photos.csv is unreadable or too large")
+            if photos_csv_info.file_size > manifest_cap:
+                _add(errors, "file_too_large", "photos.csv exceeds size limit")
+            else:
+                _add(errors, "invalid_zip", "photos.csv is unreadable or size does not match ZIP directory")
             return {"ok": False, "errors": errors}
         photo_rows = _parse_photos_csv(photos_csv_bytes, ledger_rows, errors)
 
