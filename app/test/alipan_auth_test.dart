@@ -86,6 +86,26 @@ void main() {
     expect(bundle['needs_reauth'], isFalse);
   });
 
+  test('clearAuthSession 两项独立 best-effort：第一项写失败仍清 verifier 并抛出', () async {
+    configs[kAlipanAuthState] = 'st';
+    configs[kAlipanCodeVerifier] = 'ver';
+    final attempts = <String>[];
+    AlipanClient.debugWriteOverride = (key, value) async {
+      attempts.add('$key=$value');
+      if (key == kAlipanAuthState) throw StateError('state write failed');
+      configs[key] = value;
+    };
+
+    await expectLater(
+      AlipanClient.clearAuthSession(),
+      throwsA(isA<StateError>()),
+    );
+
+    expect(attempts, <String>['$kAlipanAuthState=', '$kAlipanCodeVerifier=']);
+    expect(configs[kAlipanAuthState], 'st');
+    expect(configs[kAlipanCodeVerifier], isEmpty);
+  });
+
   test('401 → 刷新一次 → 重试原请求成功', () async {
     configs[kAlipanAccessToken] = 'old';
     configs[kAlipanExpiresMs] = '${now + 3600 * 1000}';

@@ -60,6 +60,7 @@ class _FakeCloudApi implements RustLibApi {
   final List<(String, String)> writes = <(String, String)>[];
   int createBackupCalls = 0;
   void Function(String key)? onGetConfig;
+  void Function(String key)? onSetConfig;
 
   @override
   dynamic noSuchMethod(Invocation invocation) {
@@ -72,6 +73,7 @@ class _FakeCloudApi implements RustLibApi {
     if (name == #crateApiSetConfig) {
       final key = invocation.namedArguments[#key] as String;
       final value = invocation.namedArguments[#value] as String;
+      onSetConfig?.call(key);
       writes.add((key, value));
       values[key] = value;
       return Future<void>.value();
@@ -515,6 +517,24 @@ void main() {
       expect(api.values[kAlipanLastUploadMsKey], isNotEmpty);
     },
   );
+
+  test('BackupService.uploadLatest 成功但 attempt 写入失败：仍返回成功、不覆盖已写结果', () async {
+    useNetworkGateForTest();
+    api.onSetConfig = (key) {
+      if (key == kAlipanLastAttemptMsKey) {
+        throw StateError('attempt write failed');
+      }
+    };
+
+    final outcome = await BackupService.uploadLatest();
+
+    expect(outcome.snapshotName, isNotEmpty);
+    expect(outcome.bundleName, isNull);
+    expect(api.values[kAlipanLastUploadMsKey], isNotEmpty);
+    expect(api.values[kAlipanLastUploadNameKey], outcome.snapshotName);
+    expect(api.values[kAlipanLastErrorKey], isEmpty);
+    expect(api.values.containsKey(kAlipanLastAttemptMsKey), isFalse);
+  });
 
   test('本地自动备份不受总开关影响（云上传静默跳过）', () async {
     useNetworkGateForTest(enabled: false);

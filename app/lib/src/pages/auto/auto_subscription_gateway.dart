@@ -445,9 +445,12 @@ class AutoSubscriptionUpdater {
     try {
       await replacePack(full.bytes);
     } catch (e) {
-      if (rollbackWrapper != null) {
+      // replacePack 失败时旧包未变；初始锚点提升或第二处锚点写入都可能已改
+      // wrapper，两者共用 pre-request 快照作为回滚基线。
+      final rollback = rollbackWrapper ?? preRequestWrapper;
+      if (rollback != null) {
         try {
-          await writeWrapperBytes(entry.fileKey, rollbackWrapper);
+          await writeWrapperBytes(entry.fileKey, rollback);
         } catch (_) {
           // 保留原失败错误。
         }

@@ -454,9 +454,27 @@ class AlipanClient {
   }
 
   /// 清理一次未完成授权留下的 state 与 PKCE verifier。
+  ///
+  /// 两项独立 best-effort：任一项写失败仍继续清理另一项，最后再抛出首个错误。
   static Future<void> clearAuthSession() async {
-    await _set(kAlipanAuthState, '');
-    await _set(kAlipanCodeVerifier, '');
+    Object? firstError;
+    StackTrace? firstStack;
+    try {
+      await _set(kAlipanAuthState, '');
+    } catch (e, st) {
+      firstError = e;
+      firstStack = st;
+    }
+    try {
+      await _set(kAlipanCodeVerifier, '');
+    } catch (e, st) {
+      firstError ??= e;
+      firstStack ??= st;
+    }
+    final error = firstError;
+    if (error != null) {
+      Error.throwWithStackTrace(error, firstStack ?? StackTrace.current);
+    }
   }
 
   /// 生成 n 字节加密随机 hex（state/verifier 通用）。

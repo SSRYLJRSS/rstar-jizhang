@@ -354,7 +354,11 @@ class BackupService {
       await setConfig(key: kAlipanLastUploadMsKey, value: '$now');
       await setConfig(key: kAlipanLastUploadNameKey, value: uploaded.name);
       await setConfig(key: kAlipanLastErrorKey, value: '');
-      await setConfig(key: kAlipanLastAttemptMsKey, value: '$now');
+      try {
+        await setConfig(key: kAlipanLastAttemptMsKey, value: '$now');
+      } catch (_) {
+        // 上传已成功；尝试时间落盘失败不得覆盖成功结果。
+      }
       attemptRecorded = true;
       return CloudUploadOutcome(
         snapshotName: uploaded.name,

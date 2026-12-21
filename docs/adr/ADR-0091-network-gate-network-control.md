@@ -50,6 +50,7 @@
 以下为 owner 于 2026-12-21 明确拍板的选项（原文摘录，不再重开）：
 
 - **Q1-C（`network_enabled` 与备份/恢复）**：**C 随备份但恢复后保留本机关闭、其余采用备份并提示**。原文：「① 提交前捕获（进入 `runRecoveryExclusive` 前或 action 第一步、`commitRstarRestore`/`restoreBackup`/`_photoRestore.commit` 之前）：`NetworkGate.instance.isLoadedForRestore ? (NetworkGate.instance.wasLoadedOff ? off : on) : getConfig(key: 'network_enabled')`（仅此时读恢复前旧库；读异常记 `unreadable`，不抛；旧库读值规则同 gate）；② 提交 + `ensureDb()`；③ 单次 reload（已 attach `reload()`，未 attach `attachStoreAndReload()`；由共享 helper `finishRestoreNetworkPreference(intent)` 在 action 内 `ensureDb()` 后只做一次并返回可空 notice key，`runRecoveryExclusive` 不另 reload）→ 比较 ① 与恢复后值：本机关且恢复后开（含备份缺 key 默认开）→ `NetworkGate.instance.setEnabled(false)`（写 `setConfig(key: 'network_enabled', value: '0')` + 同步 state + notify）并返回/提示 `restoreKeptNetworkOffNotice`；① 为 `unreadable` 且恢复后读取成功 → 不写回并返回/提示 `restoreAdoptedNetworkSettingNotice`（仅此精确分支）；本机开+备份关 → 保守跟随备份关（不主动打开，无提示）；恢复后读取失败 → fail-closed 保持关（`NetworkGate.enabled == false`）、零请求、不写 `network_enabled`，返回/提示 `restoreNetworkReadFailedNotice`；页面在 `_afterRestore`/自定义 `widget.afterRestore`/`_restorePaired` 收到非空 notice key 即显示 SnackBar……代价是每个页面恢复热路径（`.rstar`/`.db`/配对恢复，76d）需额外读写+提示+测试；启动救援/迁移热路径（76a）不做 Q1-C 捕获/回写/提示，只做 attach/reload；救援 attach 读到开时静默按开生效，不显示恢复提示。」
+- **Q1-C 恢复写回失败补充（76d 收口）**：恢复本身已完成但把 `'0'` 保存回配置失败时，页面不得误报「恢复失败」；helper 返回/提示 `restoreNetworkSaveFailedNotice`，并对当前进程调用 `failClosedForRestoreWriteFailure()` 保持内存 fail-closed，直到用户显式保存成功（见 §5 第四结果）。
 - **Q2-A（外链 + WebView 是否一并拦截）**：**A 都拦**。原文：「`openUrl`/WebView 授权启动都算应用发起网络，需平台详细结果与专属提示；不拦会让“之后不再发起新的网络请求”文案不成立；代价是平台 channel 新增详细结果、多处调用方与测试改造；不硬杀已打开 WebView。」`startAlipanAuth` 在 B 下也仍按 A 拦（它进入应用内 WebView 加载远程授权页并继续 `exchangeCode`，不属于系统浏览器外链）；owner 选 A，`openUrl` 与 `startAlipanAuth` 都拦。
 - **Q3（重新开启总开关是否立即补跑）**：**不立即补跑**。原文：「等下一自然触发再执行；自然触发时刻包括：启动后 `kAutoCheckDelay` 冷启动定时器、回前台 `resumed`、前台检查点到点（`_slotTimer`/`nextUpdateCheckpoint`）、系统时间/时区变化 `onSystemTimeChanged`、用户手动点检查更新/汇率更新/云备份/云恢复/照片同步/订阅更新、节假日在页面请求在线数据、打开账本管理页时 FX 自动同步（`books_page.dart:141-143`）、保存后 5 分钟照片去抖（`photo_sync_service.dart:264-271`）、启动/回前台自动备份 tick（`app_shell.dart:288-292,343-347` → `BackupService.maybeAutoBackup`，仅云端上传受 gate，本地备份照常）。」定时器守卫放在到点回调 `maybeAutoCheck`，`_scheduleNextCheckpoint` 同步 void 照常排下一次检查点，保证重开后到下一检查点会自然触发。
 - **Q4（是否硬杀在途 WebView/请求）**：**不做**。原文：「纯 Dart 默认方案；已打开授权网页/在途请求可能继续到结束，文案已如实说明；硬杀需要 Android 原生改动、编译、release 装机验证，且可能打断 OAuth 回调，风险高。若 owner 明确要求，才单独立项。」
@@ -76,7 +77,7 @@
   - `_checkMigrationGate`（`main.dart:160-225`）：`ensureDb()` 成功（无论 pending 与否）调用 `_afterDbReady(info)`；`catch` 现有 rescue/future/other 分类保持；`_retryStartupGate`（250-259）只重置状态并 `await _checkMigrationGate()`。
   - `_onRescueCompleted`（`main.dart:227-248`）：`syncCurrencySession` + `ensureDb()` reopen + 照片路径缓存后调用 `_afterDbReady(reopened)`；若 `reopened.pendingMigration == true`，helper 不 attach/不读/不 start/不 FX 同意，等 `_onMigrationConfirmed` 成功后再走 helper；为 false 时先 attach 完成再发布就绪/start/consent；`catch` 仍走 `_retryStartupGate`。
   - `_onMigrationConfirmed`（`main.dart:261-293`）：迁移确认并 `ensureDb()` 成功后调用同一 `_afterDbReady(info)`，由 helper attach→reload→start 后再 `setState` 发布就绪。
-- **救援/迁移不做 Q1-C**：`_checkMigrationGate`/`_onRescueCompleted`/`_onMigrationConfirmed` 只做 `attachStoreAndReload()`/`reload()`，不读恢复前旧库、不写回、不显示 Q1-C 三键提示；救援 attach 若读到开，直接按开生效并静默。
+- **救援/迁移不做 Q1-C**：`_checkMigrationGate`/`_onRescueCompleted`/`_onMigrationConfirmed` 只做 `attachStoreAndReload()`/`reload()`，不读恢复前旧库、不写回、不显示 Q1-C 恢复提示（四键）；救援 attach 若读到开，直接按开生效并静默。
 - 启动竞态消除：加载完成前不启动更新调度；`getConfig(key: 'network_enabled')` 抛异常时 `_afterDbReady` 仍完成界面切换，effective 关（`_loading=false, _loaded=false`），后续 `guard()` 重试读取成功后恢复。`config=0` 冷启动时更新/FX/节假日/照片/云上传/订阅零请求，不写 `alipan_last_attempt_ms/last_error`、`photo_sync_pending/last_error/last_ms`、`update_state.lastAttemptMs/lastCheckMs`、FX 同步记录、订阅锚点；不弹 FX 同意；不清既有 `pendingPrompt`（内存与磁盘均不变）；`_refreshAutoCheck` 不展示旧 `pendingPromptVersion` 且不清磁盘值。
 - `AppShell._refreshAll`（`app_shell.dart:452-461`）可调用 `reload()` 作补充，但不是唯一挂点；gate notify 只刷 UI，不触发网络动作。
 
@@ -139,6 +140,7 @@ bool get wasLoadedOff => isLoadedForRestore && state == NetworkGateState.disable
 2. **提交 + `ensureDb()`**：执行对应恢复 commit 与 `ensureDb()`（`.db` 另有 `syncCurrencySession`）。
 3. **单次 reload + 比较/回写/提示**：由共享 helper `Future<String?> finishRestoreNetworkPreference(intent)` 在 action 内 `ensureDb()` 后只执行一次刷新——已 attach 调 `reload()`，未 attach 调 `attachStoreAndReload()`（页面恢复路径此时 DB 已确认就绪）；返回可空 notice key 供页面展示 SnackBar：
    - ① 为 `off` 且恢复后 `enabled == true`（含备份缺 key 默认开）→ 调 `NetworkGate.instance.setEnabled(false)`（写 `setConfig(key: 'network_enabled', value: '0')` + 同步 state + notify）并返回 `restoreKeptNetworkOffNotice`；
+   - ① 为 `off`、恢复后开，且上述回写 `'0'` 失败（`setEnabled(false)` 抛错）→ **第四个结果**：恢复已完成、不抛错给页面误报恢复失败；调用 `NetworkGate.instance.failClosedForRestoreWriteFailure()` 让当前进程内存保持 fail-closed（`enabled == false`，后续 `reload()`/`attachStoreAndReload()` 也不能把有效状态翻回开），返回 `restoreNetworkSaveFailedNotice`；该保护持续到用户显式调用 `setEnabled(...)` 成功保存一次（清除标记并按写入值生效），或进程重启后按磁盘值重新加载；
    - ① 为 `unreadable` 且恢复后读取**成功** → 不写回，返回 `restoreAdoptedNetworkSettingNotice`（**仅此精确分支使用该键**）；
    - 本机开 + 备份关 → 保守跟随备份关（不主动打开、无提示，返回 `null`）；本机关 + 备份关 → 保持关、无提示；
    - ③ **恢复后读取失败** → gate fail-closed 保持关（`NetworkGate.enabled == false`）、零请求、不写 `network_enabled`，返回 `restoreNetworkReadFailedNotice`（不与 `restoreAdoptedNetworkSettingNotice` 共用文案）。
@@ -151,9 +153,9 @@ bool get wasLoadedOff => isLoadedForRestore && state == NetworkGateState.disable
 | 本地 `.rstar` 恢复 | `app/lib/src/pages/backup_page.dart:815-831` `_commitRstarFromPath` | 进入 `runRecoveryExclusive` 前捕获（早于 `commitRstarRestore`）→ `commitRstarRestore` + `ensureDb()` → helper 单次 reload/attach → 非空 notice 在恢复成功后展示 SnackBar 再刷新；不依赖 `BackupPage._refreshAll`（450-454）或 pop 后 AppShell `_push`（441-445） |
 | 本地/云端 `.db` 恢复 | `backup_page.dart:903-912` `_commitDbFromPath` | 进入 `runRecoveryExclusive` 前捕获（早于 `restoreBackup`）→ `restoreBackup` + `syncCurrencySession` + `ensureDb()` → 同一 helper；非空 notice 显示 SnackBar；该函数被本地 `.db` 与云端 `.db` 恢复共用 |
 | 云盘恢复/配对恢复 | `app/lib/src/pages/cloud_page.dart:640-644` `_afterRestore`、`:753-756` 配对 commit 后 | 进入 `runRecoveryExclusive` 前（`_photoRestore.commit` 前）捕获 → `_photoRestore.commit` + `_afterRestore` 内 `ensureDb()` → `_afterRestore` 在 `ensureDb()` 后调用 helper 一次，**收到非空 notice key 显示 SnackBar**，再照片缓存/`_reload()`；`_restorePaired` 用默认 `_afterRestore` 时不重复调用，若传入自定义 `widget.afterRestore` 则在其返回后（DB 已就绪）调用 helper 一次并**同样展示非空 notice SnackBar**；UI 监听即时刷新 banner/按钮 |
-| 启动/迁移闸门与救援 | `main.dart:160-225,227-248,261-293` | **不做 Q1-C**：只走 `_afterDbReady` 的 attach/reload；不捕获旧库、不写回、不显示三键提示 |
+| 启动/迁移闸门与救援 | `main.dart:160-225,227-248,261-293` | **不做 Q1-C**：只走 `_afterDbReady` 的 attach/reload；不捕获旧库、不写回、不显示恢复提示（四键） |
 
-**测试要点（76d）**：`.rstar`、本地 `.db`、云端 `.db`、配对恢复、启动救援、迁移确认六类路径分别用 `network_enabled=0/1` 的合成备份/库验证；Q1-C 三组合（本机关+备份开 / 本机关+备份无 key / 本机开+备份关）外加恢复前旧库读不到兜底，均用 mock config 记录调用顺序，断言「① 捕获在 commit 前」（未加载时旧库 `getConfig(key: 'network_enabled')` 早于 `commitRstarRestore`/`restoreBackup`/`_photoRestore.commit`）且「③ 只 reload 一次」（commit 后 config 读取次数为 1、无第二次 reload）；恢复后读取失败分支断言 `NetworkGate.enabled == false`、不写 `network_enabled`、helper 返回并显示 `restoreNetworkReadFailedNotice`；`restoreAdoptedNetworkSettingNotice` 只在「恢复前旧库读不到 + 恢复后读取成功」精确分支出现；云盘 `_afterRestore`/自定义 `widget.afterRestore`/`_restorePaired` 三处均断言非空 notice SnackBar；救援/迁移不出现 Q1-C 读写与提示。
+**测试要点（76d）**：`.rstar`、本地 `.db`、云端 `.db`、配对恢复、启动救援、迁移确认六类路径分别用 `network_enabled=0/1` 的合成备份/库验证；Q1-C 三组合（本机关+备份开 / 本机关+备份无 key / 本机开+备份关）外加恢复前旧库读不到兜底，均用 mock config 记录调用顺序，断言「① 捕获在 commit 前」（未加载时旧库 `getConfig(key: 'network_enabled')` 早于 `commitRstarRestore`/`restoreBackup`/`_photoRestore.commit`）且「③ 只 reload 一次」（commit 后 config 读取次数为 1、无第二次 reload）；恢复后读取失败分支断言 `NetworkGate.enabled == false`、不写 `network_enabled`、helper 返回并显示 `restoreNetworkReadFailedNotice`；回写 `'0'` 失败分支断言不误报恢复失败、helper 返回并显示 `restoreNetworkSaveFailedNotice`、当前进程保持关闭且后续 `reload()` 不翻回开，显式 `setEnabled` 成功保存后才恢复一致；`restoreAdoptedNetworkSettingNotice` 只在「恢复前旧库读不到 + 恢复后读取成功」精确分支出现；云盘 `_afterRestore`/自定义 `widget.afterRestore`/`_restorePaired` 三处均断言非空 notice SnackBar；救援/迁移不出现 Q1-C 读写与提示。
 
 ### 6. 更新与订阅的执行中翻转守卫
 
@@ -168,7 +170,7 @@ bool get wasLoadedOff => isLoadedForRestore && state == NetworkGateState.disable
 **订阅（76e，`auto_rules_fetch.dart`、`auto_subscription_gateway.dart`、`auto_subscription_models.dart`）**：
 
 - `HttpSubscriptionFetcher.fetch`（`auto_rules_fetch.dart:68-87`）顶部 guard，关闭返回 `FetchedBytes(errorCode: 'network_disabled')`（不抛未捕获异常）；`fetchErrorCode`/`errorCodeOf` 原样透传；`fetchLinkPack`（527-536）转 `AutoSubException('network_disabled')`。
-- `AutoSubscriptionUpdater.update`（`auto_subscription_gateway.dart:211-409`）：函数入口、任何锚点确认/写盘（254 之前）先 guard，并显式 `try/catch NetworkDisabledException → return SubscriptionUpdateResult.failed('network_disabled')`；**每次 await fetch 返回后、任何采用结果/返回 upToDate/写第二处锚点（352-363、369-387）/`replacePack`/reload 之前统一 `await NetworkGate.instance.guard()`**，失败走 `restorePreRequest() + failed('network_disabled')`；保留 fetch 返回 `network_disabled` 的二次检查（`fetchErrorCode` 308-312）；关闭/翻转时**不弹锚点确认、不写 wrapper（254-270/369-387）、不改包、恢复 pre-request wrapper**；catch（284-288/301-311）不能吞成 `network_error`；覆盖链接来源、文件来源 anchor 不变、文件来源 anchor 变化、check upToDate 四条路径。
+- `AutoSubscriptionUpdater.update`（`auto_subscription_gateway.dart:211-409`）：函数入口先 guard，并显式 `try/catch NetworkDisabledException → return SubscriptionUpdateResult.failed('network_disabled')`；**每次 await fetch 返回后、任何采用结果/返回 upToDate/任何锚点确认或写盘/`replacePack` 调用之前统一 `await NetworkGate.instance.guard()`**，失败走 `restorePreRequest() + failed('network_disabled')`；`replacePack` 调用前的失败回滚基线统一为 `rollbackWrapper ?? preRequestWrapper`，因此初始锚点提升后 `replacePack` 抛普通错误仍恢复 pre-request wrapper、旧包不变；**B2 例外（本地提交语义）**：`replacePack` 一旦成功即视为本地已提交成功，此后 `reload` 不再 guard、不因总开关翻转回滚 wrapper 或返回 `failed('network_disabled')`，`replacePack`/`reload` 期间翻关仍完成本地 reload 并返回 `updated`；保留 fetch 返回 `network_disabled` 的二次检查（`fetchErrorCode` 308-312）；关闭/翻转发生在 `replacePack` 之前时**不弹锚点确认、不写 wrapper、不改包、恢复 pre-request wrapper**；catch（284-288/301-311）不能吞成 `network_error`；覆盖链接来源、文件来源 anchor 不变、文件来源 anchor 变化、初始锚点提升后 `replacePack` 失败、`replacePack`/`reload` 中翻关、check upToDate 路径。
 - `errorCodeOf`（`auto_subscription_models.dart:11-24`）扩展为先识别 `NetworkDisabledException`（取 code）、`AlipanException.code=='network_disabled'`、`AutoSubException`，再走字符串首段解析（双保险）；`subscriptionErrorText` 映射 `autoSubErrorNetworkDisabled`。
 
 ### 7. 唯一错误码/优先级、平台详细结果与格式归属
@@ -194,12 +196,12 @@ bool get wasLoadedOff => isLoadedForRestore && state == NetworkGateState.disable
 - `subscriptionErrorText`（`auto_subscription_models.dart:27-54`）`network_disabled` → `autoSubErrorNetworkDisabled`，透传不被 `network_error` 覆盖。
 - `updateReasonText` 的 `UpdateUnknownReason.networkDisabled` → `updateReasonNetworkDisabled`；`settings_page.dart` `_aboutSubtitle` 与关于页副标题先查 gate，关闭直接返回 `updateReasonNetworkDisabled`（或中性说明），开启时共用 `updateReasonText` 覆盖全部现有 `UpdateUnknownReason` 与新增 `networkDisabled`。
 - 旧 `UpdateUnknown` 的 `result`/`pendingPrompt` 在总开关关闭时保留，不清空、不覆盖为失败；只有手动检查请求/关闭态提示显示 `updateReasonNetworkDisabled`。
-- 文案表见规划 §2.4.3（中英同步，含 4 个核心专用错误键 `fxErrorNetworkDisabled`/`autoSubErrorNetworkDisabled`/`updateReasonNetworkDisabled`/`alipanErrorNetworkDisabled`，以及 `networkDisabledGeneric`、三个 banner、`externalLinkNetworkDisabled`、`networkDisabledGo`、`holidayNetworkDisabledReason`、`networkFeature*Subtitle`、恢复三键 `restoreKeptNetworkOffNotice`/`restoreAdoptedNetworkSettingNotice`/`restoreNetworkReadFailedNotice` 等）；`l10n.dart` 为跨卡共享路径，需按卡序串行合入。
+- 文案表见规划 §2.4.3（中英同步，含 4 个核心专用错误键 `fxErrorNetworkDisabled`/`autoSubErrorNetworkDisabled`/`updateReasonNetworkDisabled`/`alipanErrorNetworkDisabled`，以及 `networkDisabledGeneric`、三个 banner、`externalLinkNetworkDisabled`、`networkDisabledGo`、`holidayNetworkDisabledReason`、`networkFeature*Subtitle`、恢复四键 `restoreKeptNetworkOffNotice`/`restoreAdoptedNetworkSettingNotice`/`restoreNetworkReadFailedNotice`/`restoreNetworkSaveFailedNotice` 等）；`l10n.dart` 为跨卡共享路径，需按卡序串行合入。
 
 ### 8. 备份语义、`configs` 只清 `alipan_` 前缀的事实与 Q1-C 隐私取向
 
 - **基线事实**：`crates/rstar-storage/src/backup_package.rs` 写 `.rstar`/云备份包前构造干净 DB 副本，在 `:260` 只执行 `DELETE FROM configs WHERE substr(key, 1, 7) = 'alipan_'`（清云凭据 `alipan_` 前缀键），其余 `configs` 键（如 `month_start`、`theme_mode`、`fx_*`、`holiday_online_enabled`）随备份迁移；因此新增 `network_enabled` 也会随 `.rstar`/`.db` 备份携带并可在恢复后写回。
-- **Q1-C 的隐私取向**：本机关闭联网是用户的明确隐私意愿。若恢复备份时直接采用备份值，会出现「本机关、备份开 → 恢复后重新联网（定时器/页面/FX/照片/订阅可能重新发起请求）」的 OFF→ON 静默反转。Q1-C 选择「恢复后保留本机关闭、其余采用备份并提示」：本机关且恢复后开（含备份缺 key 默认开）→ 强制回写 `network_enabled='0'` 并提示 `restoreKeptNetworkOffNotice`；本机开 + 备份关 → 保守跟随关、无提示；本机读不到 → 采用备份值（若恢复后读取成功）并提示 `restoreAdoptedNetworkSettingNotice`；恢复后读取失败 → fail-closed 保持关、不写 `network_enabled`、提示 `restoreNetworkReadFailedNotice`。
+- **Q1-C 的隐私取向**：本机关闭联网是用户的明确隐私意愿。若恢复备份时直接采用备份值，会出现「本机关、备份开 → 恢复后重新联网（定时器/页面/FX/照片/订阅可能重新发起请求）」的 OFF→ON 静默反转。Q1-C 选择「恢复后保留本机关闭、其余采用备份并提示」：本机关且恢复后开（含备份缺 key 默认开）→ 强制回写 `network_enabled='0'` 并提示 `restoreKeptNetworkOffNotice`，若该回写失败则保持当前进程内存 fail-closed 并提示 `restoreNetworkSaveFailedNotice`（直到显式保存成功或重启）；本机开 + 备份关 → 保守跟随关、无提示；本机读不到 → 采用备份值（若恢复后读取成功）并提示 `restoreAdoptedNetworkSettingNotice`；恢复后读取失败 → fail-closed 保持关、不写 `network_enabled`、提示 `restoreNetworkReadFailedNotice`。
 - **代价**：每个页面恢复热路径（`.rstar`/本地 `.db`/云端 `.db`/配对恢复，76d）都需要捕获前状态、单次 reload、比较回写与 SnackBar 提示及对应测试；启动救援/迁移（76a）不做 Q1-C，避免把迁移/救援误当应用内恢复（救援读开时静默按开生效）。不新增本机 support 文件、不改备份格式，也不新增 `refreshForRestore` API。
 - **不做**：不把 `network_enabled` 移出备份（选 A/B 才需要）、不在启动救援/迁移热路径显示恢复提示、不把旧持久化原因字符串迁移（无字段）。
 
@@ -260,7 +262,7 @@ bool get wasLoadedOff => isLoadedForRestore && state == NetworkGateState.disable
 
 **风险与缓解**：
 - 启动顺序错误会导致首次 FX 同意被 `_loading` 跳过或 DB 未开读配置失败 → 固定 `_afterDbReady` 先 attach 再 setState，pending 分支不 attach/不读/不 start/不提示；覆盖冷启动默认开、`config=0`、读失败重试、救援 pending true/false 测试。
-- 读取失败 fail-closed 若被误缓存为已加载会永久断网 → `_loadFailed` 不置 `_loaded`，`guard()` 仅重试一次；写失败保持状态并抛给页面；在途旧读用写世代作废，防止覆盖 `setEnabled` 写值。
+- 读取失败 fail-closed 若被误缓存为已加载会永久断网 → `_loadFailed` 不置 `_loaded`，`guard()` 仅重试一次；普通 `setEnabled` 写失败保持状态并抛给页面，恢复后回写 `'0'` 失败则走 `failClosedForRestoreWriteFailure()` 保持内存 fail-closed 并提示 `restoreNetworkSaveFailedNotice`；在途旧读用写世代作废，防止覆盖 `setEnabled` 写值。
 - 恢复时双重 reload 或捕获晚于 commit 会把本机关闭意愿误判 → 三段顺序写死、`runRecoveryExclusive` 不 reload、mock config 断言调用顺序与单次读取；恢复后读取失败保持关且不写配置。
 - 更新/订阅执行中翻转若未覆盖 `_store.load()`/清盘/`_markFailure`/fetch 抛错路径，会写盘或弹确认 → 快照恢复、`on NetworkDisabledException` 优先捕获、每次 await 后 guard、`restorePreRequest()`。
 - 静态审计白名单若未逐卡收紧会留下漏网调用点 → 76a 初始白名单带原因、每卡移除对应项、76f 断言无业务调用点。
@@ -269,7 +271,7 @@ bool get wasLoadedOff => isLoadedForRestore && state == NetworkGateState.disable
 **回退**：
 - 76-0 仅文档（本 ADR 与索引），回退即撤销该两处文档变更，不影响代码/数据。
 - 代码卡各自可回退：`NetworkGate` 为纯 Dart 新增文件；老库无 `network_enabled` 键时默认开，回退代码后不读该键、不改变既有行为；恢复时写入的 `'0'` 仅是一个普通 `configs` 键，回退后不影响旧版读取；不涉及迁移/数据格式变更。
-- 若 Q1-C 恢复路径需回退，可移除 helper 调用与三键提示，但不得回退为静默覆盖本机关闭（否则需重新经 owner 更新本 ADR）。
+- 若 Q1-C 恢复路径需回退，可移除 helper 调用与四键提示，但不得回退为静默覆盖本机关闭（否则需重新经 owner 更新本 ADR）。
 
 **不做项**：不硬杀在途 WebView/请求（Q4）；不立即补跑（Q3）；不新增功能级子总开关；不做旧持久化 reason 迁移；不改备份格式/schema/CSV/bridge；不新增依赖；不开启 R8；不在启动救援/迁移做 Q1-C；不做 `network_permission_page.dart`（已改名 `network_control_page.dart`）；不走不存在的 `/about` 命名路由（关于页用 `MaterialPageRoute(AboutPage)`）；不使用 `refreshForRestore`。
 

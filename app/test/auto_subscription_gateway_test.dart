@@ -774,6 +774,42 @@ void main() {
     ]);
   });
 
+  test('文件订阅首次更新：初始锚点提升后 replacePack 失败回滚到原无锚点 wrapper 且旧包不变', () async {
+    final entry = _entry(
+      sourceKind: 'file',
+      sourceUrl: null,
+      sourceFileName: 'rules.json',
+      updateUrl: 'https://example.com/rules.json',
+    );
+    final original = _wrapper();
+    final harness = _Harness(
+      entry: entry,
+      wrapperText: original,
+      responses: <String, FetchedBytes>{
+        'https://example.com/rules.json': FetchedBytes(
+          status: 200,
+          bytes: _packBytes(_pack(version: 3)),
+        ),
+      },
+    )..replaceError = const AutoSubException('storage_error');
+
+    final result = await harness.run(entry);
+
+    expect(result.outcome, UpdateOutcome.failed);
+    expect(result.errorCode, 'storage_error');
+    expect(harness.prompts, hasLength(1));
+    expect(harness.prompts.single.initial, isTrue);
+    expect(harness.replaceCalls, 1);
+    expect(harness.replacedPack, isNull, reason: 'replacePack 失败，旧包保持不变');
+    expect(
+      utf8.decode(harness.wrapper),
+      original,
+      reason: '初始提升的锚点必须随 replacePack 失败回滚',
+    );
+    expect(utf8.decode(harness.wrapper), contains('"updateBaseUrl":null'));
+    expect(harness.reloadCalls, 0);
+  });
+
   test('文件订阅已有锚点：更新包换 host 必须再确认；取消保留旧包旧锚点', () async {
     final entry = _entry(
       sourceKind: 'file',
