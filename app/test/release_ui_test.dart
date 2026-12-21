@@ -13,6 +13,7 @@ import 'package:rstar_flutter/src/pages/about_page.dart';
 import 'package:rstar_flutter/src/pages/placeholder_page.dart';
 import 'package:rstar_flutter/src/pages/settings_page.dart';
 import 'package:rstar_flutter/src/platform/channel.dart';
+import 'package:rstar_flutter/src/update/update_checker.dart';
 
 import 'support/network_gate_test_support.dart';
 
@@ -102,5 +103,43 @@ void main() {
     await tester.pump();
     expect(find.text('Version unavailable'), findsOneWidget);
     expect(find.text('—'), findsNWidgets(3));
+  });
+
+  testWidgets('release 设置页有联网控制入口；关于页外链总开关关闭给专属提示（注入 opener）', (tester) async {
+    await tester.pumpWidget(_app(const SettingsPage(showUnfinished: false)));
+    await tester.scrollUntilVisible(find.text('Network controls'), 120);
+    expect(find.text('Network controls'), findsOneWidget);
+    expect(
+      find.text('Manage network features, including holiday data'),
+      findsOneWidget,
+    );
+
+    await tester.pumpWidget(
+      _app(
+        AboutPage(
+          loadVersion: () async => null,
+          checkUpdate: ({required bool manual}) async => const UpdateAvailable(
+            version: '1.2.0',
+            tag: 'v1.2.0',
+            sizeBytes: 1024,
+          ),
+          openUrl: (String url) async => PlatformActionResult.networkDisabled,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Check for updates'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open download page'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        "Network master switch is off, so the link wasn't opened. "
+        'Turn it on in Settings → Network controls.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Cannot open the browser'), findsNothing);
   });
 }

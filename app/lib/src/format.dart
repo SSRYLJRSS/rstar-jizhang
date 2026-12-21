@@ -324,6 +324,7 @@ String fxErrorText(Object e, RstarStrings s) {
     'invalid_url' => s.fxErrorInvalidUrl,
     'consent_required' => s.fxErrorConsentRequired,
     'consent_version' => s.fxErrorConsentVersion,
+    'master_disabled' => s.fxErrorNetworkDisabled,
     'fx_network' => s.fxErrorNetwork,
     'internal' => s.fxErrorGeneric,
     _ => s.fxErrorGeneric,

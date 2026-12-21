@@ -3,6 +3,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
+import 'package:rstar_flutter/src/platform/channel.dart';
 import 'package:rstar_flutter/src/update/update_checker.dart';
 import 'package:rstar_flutter/src/update/update_prompt_host.dart';
 
@@ -17,7 +18,7 @@ Widget _host(
   ValueNotifier<UpdateAvailable?> source, {
   required bool Function(BuildContext) canShow,
   Future<void> Function(String version)? skipVersion,
-  Future<bool> Function(String url)? openReleasePage,
+  Future<PlatformActionResult> Function(String url)? openReleasePage,
   Duration retryInterval = const Duration(seconds: 2),
 }) => MaterialApp(
   theme: buildLightTheme(),
@@ -112,7 +113,7 @@ void main() {
         canShow: (_) => true,
         openReleasePage: (String url) async {
           opened.add(url);
-          return false;
+          return PlatformActionResult.failed;
         },
       ),
     );
@@ -129,6 +130,57 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('点「打开下载页」成功：不弹失败框也不弹提示', (tester) async {
+    final source = ValueNotifier<UpdateAvailable?>(_available);
+    addTearDown(source.dispose);
+    final opened = <String>[];
+
+    await tester.pumpWidget(
+      _host(
+        source,
+        canShow: (_) => true,
+        openReleasePage: (String url) async {
+          opened.add(url);
+          return PlatformActionResult.ok;
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open download page'));
+    await tester.pumpAndSettle();
+
+    expect(opened, <String>[kReleasePageUrl]);
+    expect(find.text('Cannot open the browser'), findsNothing);
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('总开关关闭：打开下载页给专属提示，不弹可复制链接的失败框', (tester) async {
+    final source = ValueNotifier<UpdateAvailable?>(_available);
+    addTearDown(source.dispose);
+
+    await tester.pumpWidget(
+      _host(
+        source,
+        canShow: (_) => true,
+        openReleasePage: (String url) async =>
+            PlatformActionResult.networkDisabled,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open download page'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        "Network master switch is off, so the link wasn't opened. "
+        'Turn it on in Settings → Network controls.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Cannot open the browser'), findsNothing);
+    expect(find.byType(AlertDialog), findsNothing);
   });
 
   testWidgets('没有待展示提示时不弹任何对话框', (tester) async {

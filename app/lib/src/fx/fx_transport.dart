@@ -9,6 +9,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../network_gate.dart';
 import '../rust/api.dart' show FxQuoteInput;
 
 /// 稳定 FX 错误前缀（与 Rust 侧 `FX_ERR:<code>: ` 对齐）。
@@ -69,6 +70,8 @@ class HttpFxTransport implements FxTransport {
     required Map<String, String> headers,
     bool followRedirects = false,
   }) async {
+    // 传输层兜底：服务层/页面层漏检或请求在途时翻转，都不再新建 HttpClient。
+    await NetworkGate.instance.guard();
     final client = HttpClient()..connectionTimeout = kFxRequestTimeout;
     try {
       return await _perform(
@@ -165,6 +168,9 @@ Future<FxHttpResponse> fxHttpGet(
       throw FxException('fx_network', 'http ${response.statusCode}');
     }
     return response;
+  } on NetworkDisabledException {
+    // 总开关关闭不是网络错误：保留原异常交给服务层映射为 master_disabled。
+    rethrow;
   } on FxException {
     rethrow;
   } on SocketException {

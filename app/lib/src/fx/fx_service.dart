@@ -9,6 +9,7 @@ library;
 
 import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
 
+import '../network_gate.dart';
 import '../rust/api.dart';
 import 'ecb_client.dart';
 import 'frankfurter_client.dart';
@@ -29,8 +30,11 @@ enum FxSyncStatus {
   /// 成功写入并记录成功状态。
   success,
 
-  /// 联网汇率未开启（零请求）。
+  /// 联网汇率子开关未开启（零请求）。
   skippedDisabled,
+
+  /// 联网总开关已关闭（零请求；不复用子开关关闭文案）。
+  masterDisabled,
 
   /// 尚未超过 TTL（零请求）。
   skippedNotDue,
@@ -219,42 +223,51 @@ class FxService {
   Future<FxSyncOutcome> autoSync({
     required FxSettingsDto settings,
     required List<CurrencyDto> currencies,
-  }) {
+  }) async {
+    if (!await _masterEnabled()) return _masterDisabledOutcome;
     if (!settings.enabled) {
-      return Future<FxSyncOutcome>.value(
-        const FxSyncOutcome(status: FxSyncStatus.skippedDisabled),
-      );
+      return const FxSyncOutcome(status: FxSyncStatus.skippedDisabled);
     }
     if (!_isForeground()) {
-      return Future<FxSyncOutcome>.value(
-        const FxSyncOutcome(status: FxSyncStatus.skippedBackground),
-      );
+      return const FxSyncOutcome(status: FxSyncStatus.skippedBackground);
     }
     if (!isFxSyncDue(settings: settings, nowMs: _nowMs())) {
-      return Future<FxSyncOutcome>.value(
-        const FxSyncOutcome(status: FxSyncStatus.skippedNotDue),
-      );
+      return const FxSyncOutcome(status: FxSyncStatus.skippedNotDue);
     }
     return _sync(settings: settings, currencies: currencies);
   }
 
-  /// 手动刷新：已开启时忽略 TTL；关闭时零请求。
+  /// 手动刷新：已开启时忽略 TTL；总开关或汇率子开关关闭时零请求。
   Future<FxSyncOutcome> syncNow({
     required FxSettingsDto settings,
     required List<CurrencyDto> currencies,
-  }) {
+  }) async {
+    if (!await _masterEnabled()) return _masterDisabledOutcome;
     if (!settings.enabled) {
-      return Future<FxSyncOutcome>.value(
-        const FxSyncOutcome(status: FxSyncStatus.skippedDisabled),
-      );
+      return const FxSyncOutcome(status: FxSyncStatus.skippedDisabled);
     }
     return _sync(settings: settings, currencies: currencies);
+  }
+
+  static const FxSyncOutcome _masterDisabledOutcome = FxSyncOutcome(
+    status: FxSyncStatus.masterDisabled,
+    error: FxException('master_disabled'),
+  );
+
+  Future<bool> _masterEnabled() async {
+    try {
+      await NetworkGate.instance.guard();
+      return true;
+    } on NetworkDisabledException {
+      return false;
+    }
   }
 
   Future<FxSyncOutcome> _sync({
     required FxSettingsDto settings,
     required List<CurrencyDto> currencies,
   }) async {
+    if (!await _masterEnabled()) return _masterDisabledOutcome;
     if (!settings.enabled) {
       return const FxSyncOutcome(status: FxSyncStatus.skippedDisabled);
     }
@@ -266,6 +279,7 @@ class FxService {
     final nowMs = _nowMs();
     final errors = <String>[];
     for (final source in order) {
+      if (!await _masterEnabled()) return _masterDisabledOutcome;
       try {
         final FxSourceQuotes fetched;
         if (source == 'frankfurter') {
@@ -276,6 +290,8 @@ class FxService {
         } else {
           fetched = await _ecb.fetchQuotes(selfHostUrl: settings.selfHostUrl);
         }
+        // 请求在途翻转：响应到达后也不再采用、不落库、不写同步记录。
+        if (!await _masterEnabled()) return _masterDisabledOutcome;
         if (fetched.quotes.isEmpty) {
           throw const FxException('rate_invalid', 'empty quote list');
         }
@@ -287,6 +303,7 @@ class FxService {
             fetchedMs: nowMs,
           ),
         );
+        if (!await _masterEnabled()) return _masterDisabledOutcome;
         if (stored.stored.toInt() == 0) {
           throw const FxException('rate_invalid', 'no quotes stored');
         }
@@ -309,10 +326,14 @@ class FxService {
           skipped: stored.skipped.toInt(),
           currenciesUpdated: stored.currenciesUpdated.toInt(),
         );
+      } on NetworkDisabledException {
+        // 传输层 guard 发现总开关关闭：按总开关状态返回，不记失败、不写记录。
+        return _masterDisabledOutcome;
       } catch (e) {
         errors.add(_diagnostic(e));
       }
     }
+    if (!await _masterEnabled()) return _masterDisabledOutcome;
     final lastError = errors.isNotEmpty
         ? errors.last
         : '${kFxErrorPrefix}fx_network: no fx source available';
@@ -330,17 +351,32 @@ class FxService {
     return FxSyncOutcome(status: FxSyncStatus.failed, error: lastError);
   }
 
-  /// 同步外部币种目录：关闭联网时返回 null 且零请求；成功交 Rust 合并。
+  /// 同步外部币种目录：汇率子开关关闭时返回 null 且零请求；总开关关闭时抛
+  /// `master_disabled`（与子开关关闭区分）；成功交 Rust 合并。
   Future<FxCatalogMergeDto?> syncCatalog({
     required FxSettingsDto settings,
   }) async {
     if (!settings.enabled) return null;
+    await _requireMasterEnabled();
     final today = formatIsoDate(_now());
-    final entries = await _frankfurter.fetchCatalog(
-      selfHostUrl: settings.selfHostUrl,
-      todayIso: today,
-    );
-    return fxMergeCatalog(input: FxCatalogMergeInput(entries: entries));
+    try {
+      final entries = await _frankfurter.fetchCatalog(
+        selfHostUrl: settings.selfHostUrl,
+        todayIso: today,
+      );
+      await _requireMasterEnabled();
+      return await fxMergeCatalog(input: FxCatalogMergeInput(entries: entries));
+    } on NetworkDisabledException {
+      throw const FxException('master_disabled');
+    }
+  }
+
+  Future<void> _requireMasterEnabled() async {
+    try {
+      await NetworkGate.instance.guard();
+    } on NetworkDisabledException {
+      throw const FxException('master_disabled');
+    }
   }
 
   String _diagnostic(Object e) {

@@ -45,6 +45,14 @@ void main() {
         s.networkDisabledGeneric,
         s.alipanErrorNetworkDisabled,
         s.updateReasonNetworkDisabled,
+        s.fxErrorNetworkDisabled,
+        s.fxNetworkDisabledBanner,
+        s.fxMasterDisabled,
+        s.externalLinkNetworkDisabled,
+        s.networkControlTitle,
+        s.networkControlEntrySubtitle,
+        s.networkDisabledGo,
+        s.holidayNetworkDisabledReason,
       ]) {
         expect(text.trim(), isNotEmpty);
       }
@@ -52,9 +60,15 @@ void main() {
     expect(zh.networkDisabledGeneric, contains('联网控制'));
     expect(zh.alipanErrorNetworkDisabled, contains('阿里云盘'));
     expect(zh.updateReasonNetworkDisabled, contains('联网控制'));
+    expect(zh.fxErrorNetworkDisabled, contains('联网控制'));
+    expect(zh.externalLinkNetworkDisabled, contains('联网控制'));
+    expect(zh.networkControlTitle, '联网控制');
     expect(en.networkDisabledGeneric, contains('Network controls'));
     expect(en.alipanErrorNetworkDisabled, contains('Aliyun Drive'));
     expect(en.updateReasonNetworkDisabled, contains('Network controls'));
+    expect(en.fxErrorNetworkDisabled, contains('Network controls'));
+    expect(en.externalLinkNetworkDisabled, contains('Network controls'));
+    expect(en.networkControlTitle, 'Network controls');
   });
 
   test('fromTag 语言分派（zh* → 中文，其它 → 英文；对齐 i18n.rs Lang::from_tag）', () {

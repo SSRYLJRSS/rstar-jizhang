@@ -16,6 +16,7 @@ library;
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n.dart';
+import '../network_gate.dart';
 import '../rust/api.dart';
 
 /// 隐私同意版本配置键（与 Rust 侧一致）。
@@ -86,6 +87,13 @@ Future<FxSettingsDto?> showFxConsentIfNeeded({
   updateSettings,
   FxSettingsDto? currentSettings,
 }) async {
+  // 联网总开关关闭/未就绪时绝不弹同意、不写 consent/fx_enabled（调用方已在
+  // 入口检查，这里再兜底一次，避免新调用方绕过）。
+  try {
+    await NetworkGate.instance.guard();
+  } on NetworkDisabledException {
+    return null;
+  }
   if (acceptOnly) {
     String consentVersion;
     String fxEnabled;

@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import '../cloud/recovery_coordinator.dart';
+import '../platform/channel.dart';
 import 'update_checker.dart';
 import 'update_dialogs.dart';
 import 'update_flow.dart';
@@ -40,8 +41,8 @@ class UpdatePromptHost extends StatefulWidget {
   /// 忽略版本（null = 全局 [UpdateFlow]）。
   final Future<void> Function(String version)? skipVersion;
 
-  /// 打开下载页（null = 全局 [UpdateFlow]）。
-  final Future<bool> Function(String url)? openReleasePage;
+  /// 打开下载页（null = 全局 [UpdateFlow]；返回详细结果以区分总开关关闭）。
+  final Future<PlatformActionResult> Function(String url)? openReleasePage;
 
   /// 是否允许现在展示（测试可注入；null = 前台 + 无子页/模态 + 无恢复）。
   final bool Function(BuildContext context)? canShow;
@@ -141,12 +142,11 @@ class _UpdatePromptHostState extends State<UpdatePromptHost> {
           );
           break;
         case UpdateAvailableAction.open:
-          final opened =
+          final result =
               await (widget.openReleasePage ??
-                  UpdateFlow.instance.openReleasePage)(kReleasePageUrl);
-          if (!opened && mounted) {
-            await showUpdateOpenFailedDialog(context);
-          }
+                  UpdateFlow.instance.openReleasePageResult)(kReleasePageUrl);
+          if (!mounted) return;
+          await showUpdateOpenResultDialog(context, result);
           break;
         case UpdateAvailableAction.later:
         case null:

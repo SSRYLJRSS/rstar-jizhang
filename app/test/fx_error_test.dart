@@ -27,6 +27,7 @@ void main() {
     'invalid_url': (s) => s.fxErrorInvalidUrl,
     'consent_required': (s) => s.fxErrorConsentRequired,
     'consent_version': (s) => s.fxErrorConsentVersion,
+    'master_disabled': (s) => s.fxErrorNetworkDisabled,
     'fx_network': (s) => s.fxErrorNetwork,
     'internal': (s) => s.fxErrorGeneric,
   };
@@ -84,5 +85,19 @@ void main() {
     expect(formatFxRateE8(0), '0');
     expect(formatFxRateE8(123456789), '1.23456789');
     expect(formatFxRateE8(50000000), '0.5');
+  });
+
+  test('master_disabled 专用文案中英齐全，且不落入“检查网络”或子开关关闭文案', () {
+    for (final s in <RstarStrings>[zh, en]) {
+      final text = fxErrorText(
+        const FxException('master_disabled', 'exchange rates blocked'),
+        s,
+      );
+      expect(text, s.fxErrorNetworkDisabled);
+      expect(text, isNot(s.fxErrorNetwork));
+      expect(text, isNot(s.fxErrorGeneric));
+    }
+    expect(zh.fxErrorNetworkDisabled, contains('联网控制'));
+    expect(en.fxErrorNetworkDisabled, contains('Network controls'));
   });
 }

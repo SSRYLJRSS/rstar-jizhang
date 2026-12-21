@@ -85,6 +85,29 @@ Future<void> switchBookAndRefresh({
   await refresh();
 }
 
+/// 启动一次性提示链：先展示本地升级提示，再在联网总开关已加载且开启时进入
+/// FX 首次同意。
+///
+/// 为什么先查总开关：关闭/加载中/未就绪时既不该弹联网同意，也不能写
+/// `fx_consent_version`/`fx_enabled`；挂载后调用可保证 gate 已结束加载，开启态
+/// 不会被 `_loading` 误跳过。
+@visibleForTesting
+Future<void> showStartupNoticesSequence({
+  required BuildContext context,
+  required Future<void> Function() showUpgradeNotices,
+  required Future<void> Function() showFxConsent,
+  bool Function()? isNetworkEnabled,
+}) async {
+  try {
+    await showUpgradeNotices();
+    if (!context.mounted) return;
+    if (!(isNetworkEnabled?.call() ?? NetworkGate.instance.enabled)) return;
+    await showFxConsent();
+  } catch (_) {
+    // 启动提示失败不阻塞其余启动步骤。
+  }
+}
+
 /// 「记一笔」悬浮球是否显示：仅首页（逻辑 Tab 0）。
 ///
 /// 账户 Tab 顶栏已有「新建账户」，报表 Tab 没有全局记账入口；两页都不再显示
@@ -296,17 +319,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   /// 首次启动依次展示一次性提示（v11 升级提示 → 单币种口径提示 → 联网汇率隐私同意），
   /// 关闭后清除对应标记；串行 await 避免叠弹。
-  Future<void> _showStartupNotices() async {
-    if (!mounted) return;
-    try {
-      await showStartupUpgradeNotices(
+  Future<void> _showStartupNotices() {
+    if (!mounted) return Future<void>.value();
+    return showStartupNoticesSequence(
+      context: context,
+      showUpgradeNotices: () => showStartupUpgradeNotices(
         context: context,
         readConfig: (String key) => getConfig(key: key),
         writeConfig: (String key, String value) =>
             setConfig(key: key, value: value),
-      );
-      if (!mounted) return;
-      await showFxConsentIfNeeded(
+      ),
+      showFxConsent: () => showFxConsentIfNeeded(
         context: context,
         acceptOnly: true,
         readConfig: (String key) => getConfig(key: key),
@@ -326,10 +349,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 sourceOrder: sourceOrder,
               ),
             ),
-      );
-    } catch (_) {
-      // 启动提示失败不阻塞其余启动步骤。
-    }
+      ),
+    );
   }
 
   @override

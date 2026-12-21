@@ -207,6 +207,12 @@ abstract class RstarStrings {
   String get networkFeatureSubscriptionSubtitle; // 规则订阅更新与链接导入
   String get networkDisabledGo; // 去联网控制
   String get holidayNetworkDisabledReason; // 总开关关时暂不能开启节假日联网
+
+  // ---- 联网总开关关闭：汇率更新与外链（76c） ----
+  String get fxErrorNetworkDisabled; // 联网总开关已关闭（汇率专用）
+  String get fxNetworkDisabledBanner; // 账本管理汇率卡关闭横幅
+  String get fxMasterDisabled; // 汇率状态：总开关已关闭
+  String get externalLinkNetworkDisabled; // 联网总开关已关闭，未打开链接
   String get msgSelectCategory; // 请选择分类
 
   // ---- 通用表单（管理页组 WP-13） ----
@@ -4719,6 +4725,16 @@ class RstarStringsZh extends RstarStrings {
   String get networkDisabledGo => '去联网控制';
   @override
   String get holidayNetworkDisabledReason => '联网总开关已关闭，暂不能开启节假日联网。';
+
+  // ---- 联网总开关关闭：汇率更新与外链（76c） ----
+  @override
+  String get fxErrorNetworkDisabled => '联网总开关已关闭，暂不能更新汇率。可在「设置 → 联网控制」开启。';
+  @override
+  String get fxNetworkDisabledBanner => '联网总开关已关闭，汇率暂不会自动更新。';
+  @override
+  String get fxMasterDisabled => '联网总开关已关闭';
+  @override
+  String get externalLinkNetworkDisabled => '联网总开关已关闭，未打开链接。可在「设置 → 联网控制」开启。';
   @override
   String get msgSelectCategory => '请选择分类';
 
@@ -8742,6 +8758,19 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get holidayNetworkDisabledReason =>
       "Network master switch is off, so online holiday data can't be enabled.";
+
+  // ---- Network master switch off: exchange rates and external links (76c) ----
+  @override
+  String get fxErrorNetworkDisabled =>
+      "Network master switch is off, so exchange rates can't be updated. Turn it on in Settings → Network controls.";
+  @override
+  String get fxNetworkDisabledBanner =>
+      "Network master switch is off; exchange rates won't update automatically.";
+  @override
+  String get fxMasterDisabled => 'Network master switch is off';
+  @override
+  String get externalLinkNetworkDisabled =>
+      "Network master switch is off, so the link wasn't opened. Turn it on in Settings → Network controls.";
   @override
   String get msgSelectCategory => 'Select a category';
 

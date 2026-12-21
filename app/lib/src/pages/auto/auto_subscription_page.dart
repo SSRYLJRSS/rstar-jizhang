@@ -96,6 +96,15 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
+  /// 打开订阅支持链接：总开关关闭时给外链专属提示，不当作普通失败。
+  Future<void> _openSupportLink(String uri) async {
+    final result = await openHttpsSupportUri(uri);
+    if (!mounted) return;
+    if (result == PlatformActionResult.networkDisabled) {
+      _toast(stringsOf(context).externalLinkNetworkDisabled);
+    }
+  }
+
   SubscriptionEntry? _findExisting(String id) {
     for (final entry in _entries ?? const <SubscriptionEntry>[]) {
       if (entry.valid && entry.id == id) return entry;
@@ -355,7 +364,7 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
             padding: const EdgeInsets.only(top: Tokens.s4),
             child: clickable
                 ? InkWell(
-                    onTap: () => unawaited(openHttpsSupportUri(supportUri)),
+                    onTap: () => unawaited(_openSupportLink(supportUri)),
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(
                         minHeight: Tokens.touchTarget,

@@ -1,12 +1,16 @@
 // FX 服务测试：失败源回退、前台 12h TTL、关闭零请求、同意引导、48h 过期与目录送参。
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rstar_flutter/src/format.dart';
 import 'package:rstar_flutter/src/fx/fx_service.dart';
 import 'package:rstar_flutter/src/fx/fx_transport.dart';
+import 'package:rstar_flutter/src/l10n.dart';
+import 'package:rstar_flutter/src/network_gate.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/rust/frb_generated.dart';
 
 import 'support/fx_test_support.dart';
+import 'support/network_gate_test_support.dart';
 
 const String _frankfurterRatesJson =
     '[{"date":"2026-12-15","base":"CNY","quote":"USD","rate":7.1234},'
@@ -22,6 +26,7 @@ void main() {
   late FakeFxApi api;
 
   setUp(() {
+    useNetworkGateForTest();
     api = FakeFxApi(
       currencies: <CurrencyDto>[
         makeCny(),
@@ -196,6 +201,88 @@ void main() {
     expect(transport.callCount, 0);
     expect(api.storeQuotesInputs, isEmpty);
     expect(api.recordSyncCalls, isEmpty);
+    expect(api.catalogInputs, isEmpty);
+  });
+
+  test('联网总开关关闭：自动/手动返回 masterDisabled，目录同步抛 master_disabled，零请求零写入', () async {
+    NetworkGate.instance.overrideForTest(enabled: false);
+    final settings = makeFxSettings(enabled: true, consentVersion: 1);
+    final transport = FakeFxTransport((uri, headers) => fxOk(_ecbXml));
+    final service = FxService(
+      transport: transport,
+      now: () => fixedNow,
+      isForeground: () => true,
+    );
+    final auto = await service.autoSync(
+      settings: settings,
+      currencies: api.currencies,
+    );
+    final manual = await service.syncNow(
+      settings: settings,
+      currencies: api.currencies,
+    );
+    expect(auto.status, FxSyncStatus.masterDisabled);
+    expect(manual.status, FxSyncStatus.masterDisabled);
+    expect(auto.status, isNot(FxSyncStatus.skippedDisabled));
+    expect(
+      fxErrorText(auto.error!, const RstarStringsZh()),
+      const RstarStringsZh().fxErrorNetworkDisabled,
+    );
+    await expectLater(
+      service.syncCatalog(settings: settings),
+      throwsA(
+        isA<FxException>().having((e) => e.code, 'code', 'master_disabled'),
+      ),
+    );
+    expect(transport.callCount, 0);
+    expect(api.storeQuotesInputs, isEmpty);
+    expect(api.recordSyncCalls, isEmpty);
+    expect(api.catalogInputs, isEmpty);
+  });
+
+  test('执行中翻转：fetch 返回后总开关关闭则不落库、不写同步记录', () async {
+    final settings = makeFxSettings(
+      enabled: true,
+      consentVersion: 1,
+      sourceOrder: const <String>['ecb'],
+    );
+    final transport = FakeFxTransport((uri, headers) {
+      NetworkGate.instance.overrideForTest(enabled: false);
+      return fxOk(_ecbXml);
+    });
+    final service = FxService(
+      transport: transport,
+      now: () => fixedNow,
+      isForeground: () => true,
+    );
+    final outcome = await service.syncNow(
+      settings: settings,
+      currencies: api.currencies,
+    );
+    expect(outcome.status, FxSyncStatus.masterDisabled);
+    expect(transport.callCount, 1);
+    expect(api.storeQuotesInputs, isEmpty);
+    expect(api.recordSyncCalls, isEmpty);
+  });
+
+  test('执行中翻转：目录 fetch 返回后总开关关闭则抛 master_disabled 且不合并', () async {
+    final settings = makeFxSettings(enabled: true, consentVersion: 1);
+    final transport = FakeFxTransport((uri, headers) {
+      NetworkGate.instance.overrideForTest(enabled: false);
+      return fxOk('[]');
+    });
+    final service = FxService(
+      transport: transport,
+      now: () => fixedNow,
+      isForeground: () => true,
+    );
+    await expectLater(
+      service.syncCatalog(settings: settings),
+      throwsA(
+        isA<FxException>().having((e) => e.code, 'code', 'master_disabled'),
+      ),
+    );
+    expect(transport.callCount, 1);
     expect(api.catalogInputs, isEmpty);
   });
 

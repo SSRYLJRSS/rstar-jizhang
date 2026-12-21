@@ -1,14 +1,18 @@
 // 联网汇率首次隐私同意（ADR-0085）：判定真值表、启动/手动路径与弹窗不可绕过。
 
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/fx/fx_service.dart';
 import 'package:rstar_flutter/src/l10n.dart';
+import 'package:rstar_flutter/src/network_gate.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/rust/frb_generated.dart';
 
 import 'support/fx_test_support.dart';
+import 'support/network_gate_test_support.dart';
 
 Widget _app(Widget home) => MaterialApp(
   theme: buildLightTheme(),
@@ -36,6 +40,7 @@ void main() {
   final fixedNow = DateTime(2026, 12, 15, 12);
 
   setUp(() {
+    useNetworkGateForTest();
     api = FakeFxApi(
       currencies: <CurrencyDto>[
         makeCny(),
@@ -292,5 +297,95 @@ void main() {
     await tester.tap(find.byKey(const ValueKey<String>('fx.consentDecline')));
     await tester.pumpAndSettle();
     await flow;
+  });
+
+  testWidgets('总开关关闭：启动/手动路径都跳过同意，不弹窗、不写 consent/fx_enabled', (tester) async {
+    NetworkGate.instance.overrideForTest(enabled: false);
+    final ctx = await pumpHost(tester);
+
+    final startup = await showFxConsentIfNeeded(
+      context: ctx,
+      acceptOnly: true,
+      readConfig: (String key) => getConfig(key: key),
+      loadSettings: fxGetSettings,
+      acceptConsent: () => fxAcceptConsent(version: kFxConsentVersion),
+      updateSettings: _updateSettings,
+    );
+    final manual = await showFxConsentIfNeeded(
+      context: ctx,
+      acceptOnly: false,
+      readConfig: (String key) => getConfig(key: key),
+      loadSettings: fxGetSettings,
+      acceptConsent: () => fxAcceptConsent(version: kFxConsentVersion),
+      updateSettings: _updateSettings,
+      currentSettings: api.settings,
+    );
+    await tester.pumpAndSettle();
+
+    expect(startup, isNull);
+    expect(manual, isNull);
+    expect(
+      find.byKey(const ValueKey<String>('fx.consentDialog')),
+      findsNothing,
+    );
+    expect(api.acceptConsentVersions, isEmpty);
+    expect(api.setSettingsInputs, isEmpty);
+    expect(api.config.containsKey('fx_consent_version'), isFalse);
+    expect(api.config.containsKey('fx_enabled'), isFalse);
+    expect(api.config.containsKey('network_enabled'), isFalse);
+  });
+
+  testWidgets('真实 gate：未 attach 跳过同意；加载中等待读取完成后再按真实值决定', (tester) async {
+    NetworkGate.instance.resetForTest();
+    final ctx = await pumpHost(tester);
+
+    Future<FxSettingsDto?> startupFlow() => showFxConsentIfNeeded(
+      context: ctx,
+      acceptOnly: true,
+      readConfig: (String key) => getConfig(key: key),
+      loadSettings: fxGetSettings,
+      acceptConsent: () => fxAcceptConsent(version: kFxConsentVersion),
+      updateSettings: _updateSettings,
+    );
+
+    // 未 attach（DB 未就绪/迁移 pending）：guard 立即抛，跳过同意且零写入。
+    expect(await startupFlow(), isNull);
+    expect(
+      find.byKey(const ValueKey<String>('fx.consentDialog')),
+      findsNothing,
+    );
+    expect(api.acceptConsentVersions, isEmpty);
+    expect(api.setSettingsInputs, isEmpty);
+
+    // attach 后加载中：guard 等待在途读取；完成前不弹窗也不写配置。
+    final completer = Completer<String>();
+    NetworkGate.instance.configureForTest(
+      readConfig: (String key) => completer.future,
+    );
+    final attaching = NetworkGate.instance.attachStoreAndReload();
+    expect(NetworkGate.instance.loading, isTrue);
+    final pending = startupFlow();
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('fx.consentDialog')),
+      findsNothing,
+    );
+    expect(api.acceptConsentVersions, isEmpty);
+    expect(api.setSettingsInputs, isEmpty);
+
+    // 加载完成且配置开：等待中的流程继续并弹首次同意（未被 _loading 跳过）。
+    completer.complete('');
+    await attaching;
+    await tester.idle();
+    await tester.pumpAndSettle();
+    expect(NetworkGate.instance.enabled, isTrue);
+    expect(
+      find.byKey(const ValueKey<String>('fx.consentDialog')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey<String>('fx.consentDecline')));
+    await tester.pumpAndSettle();
+    await pending;
+    expect(api.acceptConsentVersions, isEmpty);
   });
 }

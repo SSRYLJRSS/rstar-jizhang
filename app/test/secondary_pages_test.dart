@@ -30,6 +30,8 @@ import 'package:rstar_flutter/src/pages/recycle_page.dart';
 import 'package:rstar_flutter/src/platform/channel.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 
+import 'support/network_gate_test_support.dart';
+
 Widget _app(Widget home) => MaterialApp(
   theme: buildLightTheme(),
   locale: const Locale('en'),
@@ -135,6 +137,7 @@ class _FakePasswordStore implements BackupPasswordStore {
 }
 
 void main() {
+  setUp(useNetworkGateForTest);
   setUp(RecoveryCoordinator.instance.resetForTest);
 
   group('占位页', () {

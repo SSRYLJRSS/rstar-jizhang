@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../design/tokens.dart';
 import '../l10n.dart';
+import '../platform/channel.dart';
 import 'update_checker.dart';
 
 /// 新版本弹窗的动作。
@@ -127,6 +128,31 @@ Future<void> showUpdateOpenFailedDialog(BuildContext context) async {
       ],
     ),
   );
+}
+
+/// 外链打开结果的统一反馈。
+///
+/// 总开关关闭不是“浏览器打不开”：给专属原因提示且不弹可复制链接的失败框；
+/// 只有真正打开失败才走 [showUpdateOpenFailedDialog]。
+Future<void> showUpdateOpenResultDialog(
+  BuildContext context,
+  PlatformActionResult result,
+) async {
+  switch (result) {
+    case PlatformActionResult.ok:
+      return;
+    case PlatformActionResult.networkDisabled:
+      if (!context.mounted) return;
+      final s = stringsOf(context);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(s.externalLinkNetworkDisabled)));
+      return;
+    case PlatformActionResult.failed:
+      if (!context.mounted) return;
+      await showUpdateOpenFailedDialog(context);
+      return;
+  }
 }
 
 /// 安装包大小文案（纯展示换算，不参与金额/账务口径）。

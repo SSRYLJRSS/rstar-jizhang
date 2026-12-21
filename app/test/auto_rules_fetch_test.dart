@@ -1,10 +1,15 @@
 // 订阅 URL 工具与抓取错误映射测试（ADR-0082 §5.2/§5.3）。
 import 'dart:convert';
 
+import 'package:flutter/services.dart' show MethodCall, MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rstar_flutter/src/network_gate.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rules_fetch.dart';
+import 'package:rstar_flutter/src/platform/channel.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   test('仅接受 https 链接，拒绝 http/file/content/空白/超长', () {
     expect(isValidHttpsUrl('https://example.com/rules.json'), isTrue);
     expect(isValidHttpsUrl('  https://example.com/rules.json  '), isTrue);
@@ -208,4 +213,44 @@ void main() {
     );
     expect(safeSourceHostLabel(null, 'fallback'), 'fallback');
   });
+
+  test(
+    'openHttpsSupportUri：总开关关闭返回 networkDisabled 不调原生；开启才走 openUrlResult',
+    () async {
+      const channel = MethodChannel('com.cxincx.rstar_flutter/platform');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var nativeCalls = 0;
+      messenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+        if (call.method == 'openUrl') nativeCalls++;
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      addTearDown(NetworkGate.instance.resetForTest);
+
+      // 非 https：直接 failed，不碰平台通道。
+      expect(
+        await openHttpsSupportUri('http://example.com/support'),
+        PlatformActionResult.failed,
+      );
+      expect(await openHttpsSupportUri(null), PlatformActionResult.failed);
+      expect(nativeCalls, 0);
+
+      // 总开关关闭：专属结果，不调原生。
+      NetworkGate.instance.overrideForTest(enabled: false);
+      expect(
+        await openHttpsSupportUri('https://example.com/support'),
+        PlatformActionResult.networkDisabled,
+      );
+      expect(nativeCalls, 0);
+
+      // 总开关开启：详细结果透传 ok。
+      NetworkGate.instance.overrideForTest(enabled: true);
+      expect(
+        await openHttpsSupportUri('https://example.com/support'),
+        PlatformActionResult.ok,
+      );
+      expect(nativeCalls, 1);
+    },
+  );
 }

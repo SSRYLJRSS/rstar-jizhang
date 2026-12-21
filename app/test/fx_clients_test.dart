@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rstar_flutter/src/fx/ecb_client.dart';
 import 'package:rstar_flutter/src/fx/frankfurter_client.dart';
 import 'package:rstar_flutter/src/fx/fx_transport.dart';
+import 'package:rstar_flutter/src/network_gate.dart';
 
 import 'support/fx_test_support.dart';
 
@@ -15,6 +16,28 @@ void main() {
     await client.fetchCatalog(todayIso: '2026-12-15');
     expect(transport.followRedirectsFlags, <bool>[false]);
   });
+
+  test(
+    '总开关关闭时传输层兜底：HttpFxTransport 与 fxHttpGet 抛 NetworkDisabledException',
+    () async {
+      NetworkGate.instance.overrideForTest(enabled: false);
+      addTearDown(NetworkGate.instance.resetForTest);
+      const httpTransport = HttpFxTransport();
+      final uri = Uri.parse('https://api.frankfurter.dev/v2/rates');
+      await expectLater(
+        httpTransport.get(uri, headers: const <String, String>{}),
+        throwsA(isA<NetworkDisabledException>()),
+      );
+      // fxHttpGet 不得把总开关关闭吞成普通 fx_network。
+      final blocked = FakeFxTransport(
+        (uri, headers) => throw const NetworkDisabledException(),
+      );
+      await expectLater(
+        fxHttpGet(blocked, uri),
+        throwsA(isA<NetworkDisabledException>()),
+      );
+    },
+  );
 
   group('Frankfurter 客户端', () {
     test('报价 URL 精确：base=CNY&quotes=启用非CNY；历史方法附 &date=YYYY-MM-DD', () async {

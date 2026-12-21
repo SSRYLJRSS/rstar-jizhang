@@ -17,11 +17,13 @@ import '../design/components/grouped_list_tile.dart';
 import '../design/components/section_header.dart';
 import '../design/tokens.dart';
 import '../l10n.dart';
+import '../network_gate.dart';
 import '../platform/channel.dart';
 import '../update/update_checker.dart';
 import '../update/update_dialogs.dart';
 import '../update/update_flow.dart';
 import '../design/components/responsive_body.dart';
+import 'network_control_page.dart';
 
 /// 版本信息读取函数（测试可注入）。
 typedef AppVersionLoader = Future<AppVersion?> Function();
@@ -31,8 +33,19 @@ typedef UpdateCheckRunner = Future<UpdateResult?> Function({
   required bool manual,
 });
 
-/// 打开 URL 的函数（测试可注入；null = 系统浏览器）。
-typedef UpdateUrlOpener = Future<bool> Function(String url);
+/// 打开 URL 的函数（测试可注入；null = 系统浏览器；返回详细结果）。
+typedef UpdateUrlOpener = Future<PlatformActionResult> Function(String url);
+
+/// 关于页「检查更新」行 Key。
+const Key aboutCheckUpdateKey = ValueKey<String>('about-check-update');
+
+/// 关闭态「去联网控制」入口 Key。
+const Key aboutNetworkControlGoKey = ValueKey<String>(
+  'about-network-control-go',
+);
+
+/// 「自动检查更新」开关 Key。
+const Key aboutAutoCheckSwitchKey = ValueKey<String>('about-auto-check-switch');
 
 /// 记住跳过版本（测试可注入）。
 typedef UpdateSkipper = Future<void> Function(String version);
@@ -85,7 +98,19 @@ class _AboutPageState extends State<AboutPage> {
   @override
   void initState() {
     super.initState();
+    NetworkGate.instance.addListener(_onGateChanged);
     _load();
+  }
+
+  @override
+  void dispose() {
+    NetworkGate.instance.removeListener(_onGateChanged);
+    super.dispose();
+  }
+
+  void _onGateChanged() {
+    // 总开关翻转只刷新禁用态/原因文案，不触发检查或写配置。
+    if (mounted) setState(() {});
   }
 
   Future<void> _load() async {
@@ -98,12 +123,13 @@ class _AboutPageState extends State<AboutPage> {
     });
   }
 
-  Future<bool> _openReleasePage(String url) =>
-      (widget.openUrl ?? UpdateFlow.instance.openReleasePage)(url);
+  Future<PlatformActionResult> _openReleasePage(String url) =>
+      (widget.openUrl ?? UpdateFlow.instance.openReleasePageResult)(url);
 
   /// 手动检查更新：三种结果分别走弹窗 / 一句话 / 原因弹窗。
   Future<void> _checkForUpdate() async {
     if (_checkingUpdate) return;
+    if (!NetworkGate.instance.enabled) return;
     setState(() => _checkingUpdate = true);
     UpdateResult? checked;
     try {
@@ -135,6 +161,7 @@ class _AboutPageState extends State<AboutPage> {
   }
 
   String _updateSubtitle(RstarStrings s, UpdateResult? result) {
+    if (!NetworkGate.instance.enabled) return s.updateReasonNetworkDisabled;
     if (_checkingUpdate) return s.updateChecking;
     return switch (result) {
       UpdateAvailable(:final version) => s.updateNewVersion('v$version'),
@@ -167,8 +194,8 @@ class _AboutPageState extends State<AboutPage> {
 
   /// 打开下载页；失败时给可复制链接，不假装成功。
   Future<void> _openDownload() async {
-    final opened = await _openReleasePage(kReleasePageUrl);
-    if (!opened && mounted) await showUpdateOpenFailedDialog(context);
+    final result = await _openReleasePage(kReleasePageUrl);
+    if (mounted) await showUpdateOpenResultDialog(context, result);
   }
 
   Future<void> _showUnknown(UpdateUnknown result) async {
@@ -186,10 +213,8 @@ class _AboutPageState extends State<AboutPage> {
           TextButton(
             onPressed: () async {
               Navigator.of(dialogContext).pop();
-              final opened = await _openReleasePage(kReleasePageUrl);
-              if (!opened && mounted) {
-                await showUpdateOpenFailedDialog(context);
-              }
+              final result = await _openReleasePage(kReleasePageUrl);
+              if (mounted) await showUpdateOpenResultDialog(context, result);
             },
             child: Text(s.updateViewRelease),
           ),
@@ -215,6 +240,15 @@ class _AboutPageState extends State<AboutPage> {
     } catch (_) {
       // 开关写失败不弹错：界面按未改变处理（通知器没有变）。
     }
+  }
+
+  /// 关闭态「去联网控制」：真实页面入口，不走命名路由。
+  void _openNetworkControl() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (BuildContext _) => const NetworkControlPage(),
+      ),
+    );
   }
 
   /// 开源许可：Flutter 许可页只列出真实注册的组件许可，不在这里手写清单。
@@ -252,6 +286,7 @@ class _AboutPageState extends State<AboutPage> {
     final s = stringsOf(context);
     final theme = Theme.of(context);
     final version = _version;
+    final networkEnabled = NetworkGate.instance.enabled;
     final neutral = theme.colorScheme.onSurfaceVariant;
     return Scaffold(
       appBar: AppBar(title: Text(s.settingsAboutTitle)),
@@ -323,6 +358,7 @@ class _AboutPageState extends State<AboutPage> {
                       builder:
                           (BuildContext context, UpdateResult? external, _) =>
                               GroupedListTile(
+                                key: aboutCheckUpdateKey,
                                 icon: Icons.system_update_alt,
                                 iconColor: neutral,
                                 title: s.updateCheckTitle,
@@ -331,15 +367,29 @@ class _AboutPageState extends State<AboutPage> {
                                   _lastResult ?? external,
                                 ),
                                 showChevron: true,
-                                onTap: _checkingUpdate ? null : _checkForUpdate,
+                                onTap: networkEnabled && !_checkingUpdate
+                                    ? _checkForUpdate
+                                    : null,
                               ),
                     ),
+                    if (!networkEnabled) ...<Widget>[
+                      _divider(),
+                      GroupedListTile(
+                        key: aboutNetworkControlGoKey,
+                        icon: Icons.wifi_tethering_outlined,
+                        iconColor: neutral,
+                        title: s.networkDisabledGo,
+                        showChevron: true,
+                        onTap: _openNetworkControl,
+                      ),
+                    ],
                     _divider(),
                     SwitchListTile(
+                      key: aboutAutoCheckSwitchKey,
                       title: Text(s.updateAutoCheckTitle),
                       subtitle: Text(s.updateAutoCheckSubtitle),
                       value: enabled,
-                      onChanged: _setAutoCheck,
+                      onChanged: networkEnabled ? _setAutoCheck : null,
                     ),
                   ],
                 ),

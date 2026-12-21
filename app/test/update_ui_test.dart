@@ -7,7 +7,9 @@ import 'package:flutter/services.dart'
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
+import 'package:rstar_flutter/src/network_gate.dart';
 import 'package:rstar_flutter/src/pages/about_page.dart';
+import 'package:rstar_flutter/src/pages/network_control_page.dart';
 import 'package:rstar_flutter/src/pages/settings_page.dart';
 import 'package:rstar_flutter/src/platform/channel.dart';
 import 'package:rstar_flutter/src/update/update_checker.dart';
@@ -38,7 +40,7 @@ void _tallSurface(WidgetTester tester) {
 Future<void> _pumpAbout(
   WidgetTester tester, {
   required Future<UpdateResult?> Function({required bool manual}) check,
-  Future<bool> Function(String url)? opener,
+  Future<PlatformActionResult> Function(String url)? opener,
   Future<void> Function(String version)? skipper,
   ValueListenable<UpdateResult?>? source,
   ValueListenable<bool>? autoCheck,
@@ -86,7 +88,7 @@ void main() {
         ),
         opener: (String url) async {
           opened.add(url);
-          return true;
+          return PlatformActionResult.ok;
         },
       );
 
@@ -115,7 +117,7 @@ void main() {
             const UpdateAvailable(version: '1.2.0', tag: 'v1.2.0'),
         opener: (String url) async {
           opened.add(url);
-          return true;
+          return PlatformActionResult.ok;
         },
       );
 
@@ -154,7 +156,7 @@ void main() {
           tag: 'v1.2.0',
           sizeBytes: 1024,
         ),
-        opener: (String url) async => false,
+        opener: (String url) async => PlatformActionResult.failed,
       );
 
       await tester.tap(find.text('Check for updates'));
@@ -241,7 +243,7 @@ void main() {
             const UpdateUnknown(UpdateUnknownReason.rateLimited),
         opener: (String url) async {
           opened.add(url);
-          return true;
+          return PlatformActionResult.ok;
         },
       );
 
@@ -329,6 +331,100 @@ void main() {
       expect(changes, <bool>[false]);
       expect(enabled.value, isFalse);
     });
+
+    testWidgets('外链三分支：总开关关闭给专属提示，不弹可复制链接失败框', (tester) async {
+      await _pumpAbout(
+        tester,
+        check: ({required bool manual}) async => const UpdateAvailable(
+          version: '1.2.0',
+          tag: 'v1.2.0',
+          sizeBytes: 1024,
+        ),
+        opener: (String url) async => PlatformActionResult.networkDisabled,
+      );
+
+      await tester.tap(find.text('Check for updates'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open download page'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          "Network master switch is off, so the link wasn't opened. "
+          'Turn it on in Settings → Network controls.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Cannot open the browser'), findsNothing);
+    });
+
+    testWidgets('总开关关闭：检查更新禁用并就地说明；自动检查开关保留原值只禁用；去联网控制进入真实页面', (tester) async {
+      NetworkGate.instance.overrideForTest(enabled: false);
+      var checks = 0;
+      final changes = <bool>[];
+      final auto = ValueNotifier<bool>(true);
+      addTearDown(auto.dispose);
+      final source = ValueNotifier<UpdateResult?>(
+        const UpdateUnknown(UpdateUnknownReason.network),
+      );
+      addTearDown(source.dispose);
+      await _pumpAbout(
+        tester,
+        check: ({required bool manual}) async {
+          checks++;
+          return null;
+        },
+        source: source,
+        autoCheck: auto,
+        onAutoCheckChanged: (bool value) async => changes.add(value),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          "Network master switch is off, so updates weren't checked. "
+          'Turn it on in Settings → Network controls.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Last check: Network unavailable'), findsNothing);
+
+      await tester.tap(find.byKey(aboutCheckUpdateKey), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(checks, 0);
+      expect(find.text('New version available'), findsNothing);
+
+      final autoSwitch = tester.widget<SwitchListTile>(
+        find.byKey(aboutAutoCheckSwitchKey),
+      );
+      expect(autoSwitch.value, isTrue, reason: '保持配置原值，不显示成已关');
+      expect(autoSwitch.onChanged, isNull);
+      await tester.tap(
+        find.byKey(aboutAutoCheckSwitchKey),
+        warnIfMissed: false,
+      );
+      await tester.pumpAndSettle();
+      expect(changes, isEmpty);
+      expect(auto.value, isTrue);
+
+      await tester.tap(find.byKey(aboutNetworkControlGoKey));
+      await tester.pumpAndSettle();
+      expect(find.byType(NetworkControlPage), findsOneWidget);
+
+      // 返回关于页，外部重开总开关：按钮与开关即时恢复可用。
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      NetworkGate.instance.overrideForTest(enabled: true);
+      await tester.pumpAndSettle();
+      expect(find.byKey(aboutNetworkControlGoKey), findsNothing);
+      expect(
+        tester
+            .widget<SwitchListTile>(find.byKey(aboutAutoCheckSwitchKey))
+            .onChanged,
+        isNotNull,
+      );
+      expect(find.text('Last check: Network unavailable'), findsOneWidget);
+    });
   });
 
   group('设置页关于入口副标题', () {
@@ -367,6 +463,32 @@ void main() {
       );
 
       expect(find.text('App info and privacy'), findsOneWidget);
+    });
+
+    testWidgets('总开关关闭：副标题优先显示关闭原因，不展示旧更新结果', (tester) async {
+      _tallSurface(tester);
+      NetworkGate.instance.overrideForTest(enabled: false);
+      final source = ValueNotifier<UpdateResult?>(
+        const UpdateAvailable(version: '1.2.0', tag: 'v1.2.0'),
+      );
+      addTearDown(source.dispose);
+      await tester.pumpWidget(
+        _app(SettingsPage(showUnfinished: false, updateResult: source)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          "Network master switch is off, so updates weren't checked. "
+          'Turn it on in Settings → Network controls.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('New version v1.2.0'), findsNothing);
+
+      NetworkGate.instance.overrideForTest(enabled: true);
+      await tester.pumpAndSettle();
+      expect(find.text('New version v1.2.0'), findsOneWidget);
     });
   });
 }

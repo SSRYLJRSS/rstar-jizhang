@@ -10,6 +10,7 @@ import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/upgrade_notice.dart';
 
 import 'support/fx_test_support.dart';
+import 'support/network_gate_test_support.dart';
 
 Widget _host(Widget child) => MaterialApp(
   locale: const Locale('zh'),
@@ -20,6 +21,8 @@ Widget _host(Widget child) => MaterialApp(
 );
 
 void main() {
+  setUp(useNetworkGateForTest);
+
   test('shouldShowSingleCurrencyNotice：仅 0 关闭，缺失/非 0 均展示', () {
     expect(shouldShowSingleCurrencyNotice(null), isTrue);
     expect(shouldShowSingleCurrencyNotice(''), isTrue);

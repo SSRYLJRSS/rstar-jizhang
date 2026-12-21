@@ -7,12 +7,14 @@ import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/fx/fx_service.dart';
 import 'package:rstar_flutter/src/fx/fx_transport.dart';
 import 'package:rstar_flutter/src/l10n.dart';
+import 'package:rstar_flutter/src/network_gate.dart';
 import 'package:rstar_flutter/src/pages/books_page.dart';
 import 'package:rstar_flutter/src/photo_store.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/rust/frb_generated.dart';
 
 import 'support/fx_test_support.dart';
+import 'support/network_gate_test_support.dart';
 
 const s = RstarStringsZh();
 
@@ -34,6 +36,7 @@ void main() {
   final fixedNow = DateTime(2026, 12, 15, 12);
 
   setUp(() {
+    useNetworkGateForTest();
     resetInflightForTest();
     resetPhotoPathCacheForTest();
     previousDirectory = replaceDirectoryProviderForTest(
@@ -805,5 +808,111 @@ void main() {
       find.byKey(const ValueKey<String>('currency.tile-100')),
       findsOneWidget,
     );
+  });
+
+  testWidgets('总开关关闭：汇率卡显示关闭说明、子开关保留原值仅禁用、刷新/目录禁用；重开不自动补跑', (tester) async {
+    api.settings = makeFxSettings(enabled: true, consentVersion: 1);
+    NetworkGate.instance.overrideForTest(enabled: false);
+    await pumpBooks(tester);
+
+    expect(transport.callCount, 0, reason: '总开关关闭时进入页面不自动同步');
+    expect(api.recordSyncCalls, isEmpty);
+    expect(
+      find.byKey(const ValueKey<String>('fx.networkDisabledBanner')),
+      findsOneWidget,
+    );
+    expect(find.text(s.fxNetworkDisabledBanner), findsOneWidget);
+    expect(find.text(s.fxMasterDisabled), findsOneWidget);
+    expect(find.text(s.fxOfflineGuide), findsNothing);
+
+    final fxSwitch = tester.widget<Switch>(
+      find.byKey(const ValueKey<String>('fx.enabledSwitch')),
+    );
+    expect(fxSwitch.value, isTrue, reason: '子开关保留原值，不被总开关改写');
+    expect(fxSwitch.onChanged, isNull);
+    expect(
+      tester
+          .widget<OutlinedButton>(
+            find.byKey(const ValueKey<String>('fx.refreshNow')),
+          )
+          .onPressed,
+      isNull,
+    );
+    expect(
+      tester
+          .widget<OutlinedButton>(
+            find.byKey(const ValueKey<String>('fx.syncCatalog')),
+          )
+          .onPressed,
+      isNull,
+    );
+
+    // 点禁用的子开关：不弹同意、不写设置。
+    await tester.tap(
+      find.byKey(const ValueKey<String>('fx.enabledSwitch')),
+      warnIfMissed: false,
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(api.acceptConsentVersions, isEmpty);
+    expect(api.setSettingsInputs, isEmpty);
+
+    // 外部重开：即时恢复可用；不会立即补跑（Q3），仍零请求。
+    NetworkGate.instance.overrideForTest(enabled: true);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('fx.networkDisabledBanner')),
+      findsNothing,
+    );
+    expect(find.text(s.fxOfflineGuide), findsOneWidget);
+    expect(
+      tester
+          .widget<Switch>(
+            find.byKey(const ValueKey<String>('fx.enabledSwitch')),
+          )
+          .onChanged,
+      isNotNull,
+    );
+    expect(
+      tester
+          .widget<OutlinedButton>(
+            find.byKey(const ValueKey<String>('fx.refreshNow')),
+          )
+          .onPressed,
+      isNotNull,
+    );
+    expect(transport.callCount, 0);
+    expect(api.recordSyncCalls, isEmpty);
+  });
+
+  testWidgets('手动刷新时总开关翻转：显示 master_disabled 专用文案，不写同步记录', (tester) async {
+    api.settings = makeFxSettings(
+      enabled: true,
+      consentVersion: 1,
+      lastSyncMs: fixedNow.millisecondsSinceEpoch,
+      lastSyncOk: true,
+      lastRateDate: '2026-12-15',
+    );
+    transport = FakeFxTransport((uri, headers) {
+      NetworkGate.instance.overrideForTest(enabled: false);
+      return fxOk(
+        "[{\"date\":\"2026-12-15\",\"base\":\"CNY\",\"quote\":\"USD\",\"rate\":7.1}]",
+      );
+    });
+    final service = FxService(
+      transport: transport,
+      now: () => fixedNow,
+      isForeground: () => true,
+    );
+    await pumpBooks(tester, service: service);
+
+    await tester.tap(find.byKey(const ValueKey<String>('fx.refreshNow')));
+    await tester.pumpAndSettle();
+
+    expect(transport.callCount, 1);
+    expect(api.storeQuotesInputs, isEmpty);
+    expect(api.recordSyncCalls, isEmpty);
+    expect(find.text(s.fxErrorNetworkDisabled), findsWidgets);
+    expect(find.text(s.fxDisabled), findsNothing);
   });
 }

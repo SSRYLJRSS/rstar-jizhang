@@ -262,10 +262,13 @@ String safeSourceHostLabel(String? rawUrl, String fallback) {
   return host == null || host.isEmpty ? fallback : host;
 }
 
-/// 便捷别名：由链接打开外部支持页（仅 https；其它返回 false 不解析）。
-Future<bool> openHttpsSupportUri(String? uri) async {
-  if (!isValidHttpsUrl(uri)) return false;
-  return PlatformChannel.openUrl(uri!.trim());
+/// 便捷别名：由链接打开外部支持页（仅 https；其它返回 failed 不解析）。
+///
+/// 返回详细结果：总开关关闭时由 [PlatformChannel.openUrlResult] 返回
+/// networkDisabled，调用方据此给专属提示而非当作打开失败。
+Future<PlatformActionResult> openHttpsSupportUri(String? uri) async {
+  if (!isValidHttpsUrl(uri)) return PlatformActionResult.failed;
+  return PlatformChannel.openUrlResult(uri!.trim());
 }
 
 bool _looksLikeTokenSegment(String segment) {

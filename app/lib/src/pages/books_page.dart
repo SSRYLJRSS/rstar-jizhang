@@ -40,6 +40,7 @@ import '../format.dart';
 import '../fx/fx_service.dart';
 import '../fx/fx_transport.dart' show FxException;
 import '../l10n.dart';
+import '../network_gate.dart';
 import '../rust/api.dart';
 import 'books/book_form_sheet.dart';
 import '../design/components/responsive_body.dart';
@@ -95,11 +96,18 @@ class _BooksPageState extends State<BooksPage> {
   void initState() {
     super.initState();
     _fx = widget.fxService ?? FxService();
+    NetworkGate.instance.addListener(_onGateChanged);
     _reload();
+  }
+
+  void _onGateChanged() {
+    // 总开关翻转只刷新汇率卡禁用态/说明，不触发自动同步（Q3 等自然触发）。
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    NetworkGate.instance.removeListener(_onGateChanged);
     _selfHostCtrl.dispose();
     super.dispose();
   }
@@ -297,7 +305,8 @@ class _BooksPageState extends State<BooksPage> {
   /// 自动同步：关闭/非前台/未到 TTL 时服务端零请求，这里直接返回。
   Future<void> _maybeAutoSync() async {
     final settings = _fxSettings;
-    if (settings == null ||
+    if (!NetworkGate.instance.enabled ||
+        settings == null ||
         !settings.enabled ||
         _fxBusy ||
         _fxSaving ||
@@ -313,6 +322,7 @@ class _BooksPageState extends State<BooksPage> {
       if (!mounted) return;
       switch (outcome.status) {
         case FxSyncStatus.skippedDisabled:
+        case FxSyncStatus.masterDisabled:
         case FxSyncStatus.skippedNotDue:
         case FxSyncStatus.skippedBackground:
         case FxSyncStatus.skippedNoQuotes:
@@ -347,6 +357,10 @@ class _BooksPageState extends State<BooksPage> {
     final current = _fxSettings;
     if (current == null) return;
     final s = stringsOf(context);
+    if (value && !NetworkGate.instance.enabled) {
+      _toast(s.networkDisabledGeneric);
+      return;
+    }
     if (value && current.consentVersion.toInt() != kFxConsentVersion) {
       FxSettingsDto? updated;
       try {
@@ -452,6 +466,10 @@ class _BooksPageState extends State<BooksPage> {
     final settings = _fxSettings;
     if (settings == null) return;
     final s = stringsOf(context);
+    if (!NetworkGate.instance.enabled) {
+      setState(() => _fxError = s.fxErrorNetworkDisabled);
+      return;
+    }
     setState(() {
       _fxBusy = true;
       _fxError = null;
@@ -482,6 +500,9 @@ class _BooksPageState extends State<BooksPage> {
         case FxSyncStatus.skippedDisabled:
           _toast(s.fxDisabled);
           break;
+        case FxSyncStatus.masterDisabled:
+          _toast(s.fxErrorNetworkDisabled);
+          break;
         default:
           break;
       }
@@ -499,6 +520,10 @@ class _BooksPageState extends State<BooksPage> {
     final settings = _fxSettings;
     if (settings == null) return;
     final s = stringsOf(context);
+    if (!NetworkGate.instance.enabled) {
+      setState(() => _fxError = s.fxErrorNetworkDisabled);
+      return;
+    }
     setState(() {
       _fxBusy = true;
       _fxError = null;
@@ -941,6 +966,7 @@ class _BooksPageState extends State<BooksPage> {
     final scheme = theme.colorScheme;
     final settings = _fxSettings;
     final enabled = settings?.enabled ?? false;
+    final networkEnabled = NetworkGate.instance.enabled;
     final busy = _fxBusy || _fxSaving;
     final lastSyncText = settings == null ? '' : _lastSyncText(settings, s);
     final sourceOrderText = settings == null
@@ -976,7 +1002,7 @@ class _BooksPageState extends State<BooksPage> {
                       Text(s.fxEnabled, style: theme.textTheme.bodyMedium),
                       const SizedBox(height: Tokens.s4),
                       Text(
-                        s.fxOfflineGuide,
+                        networkEnabled ? s.fxOfflineGuide : s.fxMasterDisabled,
                         style: TextStyle(
                           fontSize: Tokens.fontCaption,
                           color: scheme.onSurfaceVariant,
@@ -988,13 +1014,30 @@ class _BooksPageState extends State<BooksPage> {
                 Switch(
                   key: const ValueKey<String>('fx.enabledSwitch'),
                   value: enabled,
-                  onChanged: settings == null || busy
+                  onChanged: settings == null || busy || !networkEnabled
                       ? null
                       : _onToggleFxEnabled,
                 ),
               ],
             ),
           ),
+          if (!networkEnabled)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s16,
+                0,
+                Tokens.s16,
+                Tokens.s8,
+              ),
+              child: Text(
+                s.fxNetworkDisabledBanner,
+                key: const ValueKey<String>('fx.networkDisabledBanner'),
+                style: TextStyle(
+                  fontSize: Tokens.fontCaption,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
             child: TextField(
@@ -1091,14 +1134,16 @@ class _BooksPageState extends State<BooksPage> {
               children: <Widget>[
                 OutlinedButton(
                   key: const ValueKey<String>('fx.refreshNow'),
-                  onPressed: settings == null || busy || !enabled
+                  onPressed:
+                      settings == null || busy || !enabled || !networkEnabled
                       ? null
                       : _refreshNow,
                   child: Text(s.fxRefreshNow),
                 ),
                 OutlinedButton(
                   key: const ValueKey<String>('fx.syncCatalog'),
-                  onPressed: settings == null || busy || !enabled
+                  onPressed:
+                      settings == null || busy || !enabled || !networkEnabled
                       ? null
                       : _syncCatalog,
                   child: Text(s.fxSyncCatalog),
