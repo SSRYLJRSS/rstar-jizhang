@@ -117,14 +117,18 @@ DateTimeWheelValue clampInitialWheelValue({
 /// 由所选五列构造本地日历对应 UTC 毫秒。
 ///
 /// 秒与毫秒固定为 0（确认新值归零到分钟）；DST 不存在的时刻交给本地日历构造器归一。
+/// [localDateTime] 仅供测试注入固定时区的墙钟解析器；生产使用设备本地 [DateTime]。
 int buildEpochMs({
   required int year,
   required int month,
   required int day,
   required int hour,
   required int minute,
+  DateTime Function(int year, int month, int day, int hour, int minute)?
+  localDateTime,
 }) {
-  return DateTime(year, month, day, hour, minute).millisecondsSinceEpoch;
+  final local = (localDateTime ?? DateTime.new)(year, month, day, hour, minute);
+  return local.millisecondsSinceEpoch;
 }
 
 /// 日期时间滚轮的固定高度预算与最终行数/行高。

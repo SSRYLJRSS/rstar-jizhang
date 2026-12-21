@@ -66,12 +66,14 @@ Widget _host({
   Locale locale = const Locale('zh'),
   double textScale = 1.0,
   ThemeData? theme,
+  List<NavigatorObserver> navigatorObservers = const <NavigatorObserver>[],
 }) {
   return MaterialApp(
     locale: locale,
     supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
     theme: theme ?? buildLightTheme(),
+    navigatorObservers: navigatorObservers,
     builder: (BuildContext context, Widget? child) => MediaQuery(
       data: MediaQuery.of(context)
           .copyWith(textScaler: TextScaler.linear(textScale)),
@@ -87,11 +89,17 @@ class _PickerHost extends StatefulWidget {
     required this.initialMs,
     this.insetFallback = EdgeInsets.zero,
     this.transparentBarrier = false,
+    this.controllerFactory,
+    this.onClosingAction,
+    this.eventLog,
   });
 
   final int initialMs;
   final EdgeInsets insetFallback;
   final bool transparentBarrier;
+  final DateTimeWheelExitController Function()? controllerFactory;
+  final VoidCallback? onClosingAction;
+  final List<String>? eventLog;
 
   @override
   State<_PickerHost> createState() => _PickerHostState();
@@ -100,6 +108,9 @@ class _PickerHost extends StatefulWidget {
 class _PickerHostState extends State<_PickerHost> {
   final List<DateTimeWheelExitController> controllers =
       <DateTimeWheelExitController>[];
+  final List<String> _fallbackEvents = <String>[];
+
+  List<String> get events => widget.eventLog ?? _fallbackEvents;
 
   DateTimeWheelExitController? get controller =>
       controllers.isEmpty ? null : controllers.last;
@@ -114,7 +125,9 @@ class _PickerHostState extends State<_PickerHost> {
   Future<int?>? openFuture;
 
   Future<int?> open() {
-    final exitController = DateTimeWheelExitController(sessionId: 0);
+    final exitController =
+        widget.controllerFactory?.call() ??
+        DateTimeWheelExitController(sessionId: 0);
     controllers.add(exitController);
     openCount += 1;
     closingCount = 0;
@@ -123,6 +136,7 @@ class _PickerHostState extends State<_PickerHost> {
     completed = false;
     hasOutcome = false;
     outcome = null;
+    events.clear();
     final future = showDateTimeWheelPicker(
       context: context,
       initialMs: widget.initialMs,
@@ -130,7 +144,11 @@ class _PickerHostState extends State<_PickerHost> {
       insetFallback: widget.insetFallback,
       transparentBarrier: widget.transparentBarrier,
       onInteractive: () => interactiveCount += 1,
-      onClosing: () => closingCount += 1,
+      onClosing: () {
+        closingCount += 1;
+        events.add('closing');
+        widget.onClosingAction?.call();
+      },
       onShown: () => shownCount += 1,
     );
     openFuture = future;
@@ -161,6 +179,39 @@ class _PickerHostState extends State<_PickerHost> {
         ),
       ),
     );
+  }
+}
+
+class _PopLogObserver extends NavigatorObserver {
+  _PopLogObserver(this.events);
+
+  final List<String> events;
+  int popCount = 0;
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    popCount += 1;
+    events.add('didPop');
+  }
+}
+
+class _RecordingExitController extends DateTimeWheelExitController {
+  _RecordingExitController({
+    required super.sessionId,
+    required this.onTryRequest,
+    this.onAccepted,
+  });
+
+  final void Function(DateTimeWheelExitReason reason) onTryRequest;
+  final void Function(DateTimeWheelExitReason reason, bool accepted)?
+  onAccepted;
+
+  @override
+  bool tryRequestExit(DateTimeWheelExitReason reason) {
+    onTryRequest(reason);
+    final accepted = super.tryRequestExit(reason);
+    onAccepted?.call(reason, accepted);
+    return accepted;
   }
 }
 
@@ -1027,6 +1078,152 @@ void main() {
     expect(hostKey.currentState!.completed, isTrue);
   });
 
+  testWidgets('首次遮罩不 pop：route 门交 controller，closing 先于唯一 didPop', (
+    tester,
+  ) async {
+    _setSurface(tester, const Size(393, 852));
+    final events = <String>[];
+    final observer = _PopLogObserver(events);
+    final reasons = <DateTimeWheelExitReason>[];
+    final controller = _RecordingExitController(
+      sessionId: 0,
+      onTryRequest: reasons.add,
+    );
+    final hostKey = GlobalKey<_PickerHostState>();
+    await tester.pumpWidget(
+      _host(
+        navigatorObservers: <NavigatorObserver>[observer],
+        home: _PickerHost(
+          key: hostKey,
+          initialMs: _ms(2026, 12, 1, 12, 30),
+          eventLog: events,
+          controllerFactory: () => controller,
+        ),
+      ),
+    );
+    await _open(tester, hostKey);
+    expect(controller.popGate.value, isFalse);
+    expect(observer.popCount, 0);
+
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pump();
+    expect(reasons, <DateTimeWheelExitReason>[DateTimeWheelExitReason.barrier]);
+    expect(hostKey.currentState!.closingCount, 1);
+    expect(controller.closingSent, isTrue);
+    expect(controller.popGate.value, isFalse);
+    expect(observer.popCount, 0);
+    expect(events, <String>['closing']);
+    expect(find.byKey(_sheetKey), findsOneWidget);
+    expect(find.text('base-page'), findsOneWidget);
+
+    await tester.pumpAndSettle();
+    expect(controller.popGate.value, isTrue);
+    expect(hostKey.currentState!.closingCount, 1);
+    expect(observer.popCount, 1);
+    expect(events, <String>['closing', 'didPop']);
+    expect(hostKey.currentState!.outcome, isNull);
+    expect(hostKey.currentState!.completed, isTrue);
+    expect(find.byKey(_sheetKey), findsNothing);
+    expect(find.text('base-page'), findsOneWidget);
+  });
+
+  testWidgets('首次系统 BACK 不 pop：route 门交 controller，closing 先于唯一 didPop', (
+    tester,
+  ) async {
+    _setSurface(tester, const Size(393, 852));
+    final events = <String>[];
+    final observer = _PopLogObserver(events);
+    final reasons = <DateTimeWheelExitReason>[];
+    final controller = _RecordingExitController(
+      sessionId: 0,
+      onTryRequest: reasons.add,
+    );
+    final hostKey = GlobalKey<_PickerHostState>();
+    await tester.pumpWidget(
+      _host(
+        navigatorObservers: <NavigatorObserver>[observer],
+        home: _PickerHost(
+          key: hostKey,
+          initialMs: _ms(2026, 12, 1, 12, 30),
+          eventLog: events,
+          controllerFactory: () => controller,
+        ),
+      ),
+    );
+    await _open(tester, hostKey);
+    expect(controller.popGate.value, isFalse);
+    expect(observer.popCount, 0);
+
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(reasons, <DateTimeWheelExitReason>[DateTimeWheelExitReason.back]);
+    expect(hostKey.currentState!.closingCount, 1);
+    expect(controller.closingSent, isTrue);
+    expect(controller.popGate.value, isFalse);
+    expect(observer.popCount, 0);
+    expect(events, <String>['closing']);
+    expect(find.byKey(_sheetKey), findsOneWidget);
+    expect(find.text('base-page'), findsOneWidget);
+
+    await tester.pumpAndSettle();
+    expect(controller.popGate.value, isTrue);
+    expect(hostKey.currentState!.closingCount, 1);
+    expect(observer.popCount, 1);
+    expect(events, <String>['closing', 'didPop']);
+    expect(hostKey.currentState!.outcome, isNull);
+    expect(find.byKey(_sheetKey), findsNothing);
+    expect(find.text('base-page'), findsOneWidget);
+  });
+
+  testWidgets('反向动画中重复遮罩/BACK/旋转不增信号或 pop，底层路由仍在', (tester) async {
+    _setSurface(tester, const Size(393, 852));
+    final events = <String>[];
+    final observer = _PopLogObserver(events);
+    final hostKey = GlobalKey<_PickerHostState>();
+    await tester.pumpWidget(
+      _host(
+        navigatorObservers: <NavigatorObserver>[observer],
+        home: _PickerHost(
+          key: hostKey,
+          initialMs: _ms(2026, 12, 1, 12, 30),
+          eventLog: events,
+        ),
+      ),
+    );
+    await _open(tester, hostKey);
+    final controller = hostKey.currentState!.controller!;
+    await tester.tap(
+      find.byKey(const ValueKey<String>('dateTimeWheel.confirm')),
+    );
+    await tester.pump();
+    expect(hostKey.currentState!.closingCount, 1);
+    expect(observer.popCount, 0);
+    expect(controller.popGate.value, isFalse);
+
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tapAt(const Offset(10, 10));
+    await tester.binding.handlePopRoute();
+    tester.view.physicalSize = const Size(852, 393);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(hostKey.currentState!.closingCount, 1);
+    expect(observer.popCount, 0);
+    expect(events, <String>['closing']);
+    expect(controller.popGate.value, isFalse);
+    expect(find.byKey(_sheetKey), findsOneWidget);
+    expect(find.text('base-page'), findsOneWidget);
+
+    await tester.pumpAndSettle();
+    expect(hostKey.currentState!.closingCount, 1);
+    expect(observer.popCount, 1);
+    expect(events, <String>['closing', 'didPop']);
+    expect(
+      hostKey.currentState!.outcome,
+      DateTime(2026, 12, 1, 12, 30).millisecondsSinceEpoch,
+    );
+    expect(find.byKey(_sheetKey), findsNothing);
+    expect(find.text('base-page'), findsOneWidget);
+  });
+
   testWidgets('入场 onShown 仅在 animation 首次 completed 时一次；onInteractive 首帧一次', (
     tester,
   ) async {
@@ -1128,6 +1325,50 @@ void main() {
 
     // 退场后再次请求共享同一 Future，不重发 closing、不误 pop。
     unawaited(controller.requestExit(DateTimeWheelExitReason.cancel));
+    expect(hostKey.currentState!.closingCount, 1);
+    expect(find.text('base-page'), findsOneWidget);
+  });
+
+  testWidgets('首帧前旋转在 markReady 前排队，就绪后只退场一次', (tester) async {
+    _setSurface(tester, const Size(393, 852));
+    final attempts = <DateTimeWheelExitReason>[];
+    final queuedBeforeReady = <DateTimeWheelExitReason>[];
+    late _RecordingExitController controller;
+    controller = _RecordingExitController(
+      sessionId: 0,
+      onTryRequest: attempts.add,
+      onAccepted: (DateTimeWheelExitReason reason, bool accepted) {
+        if (accepted && !controller.isReady) {
+          expect(controller.hasPendingExit, isTrue);
+          expect(controller.pendingReason, DateTimeWheelExitReason.rotation);
+          queuedBeforeReady.add(reason);
+        }
+      },
+    );
+    final hostKey = GlobalKey<_PickerHostState>();
+    await tester.pumpWidget(
+      _host(
+        home: _PickerHost(
+          key: hostKey,
+          initialMs: _ms(2026, 12, 1, 12, 30),
+          controllerFactory: () => controller,
+        ),
+      ),
+    );
+    final future = hostKey.currentState!.open();
+    expect(controller.isReady, isFalse);
+    // open() 同步捕获竖屏 launch 快照；首帧构建前已横屏，发现旋转并先排队。
+    tester.view.physicalSize = const Size(852, 393);
+    await tester.pump();
+    expect(controller.isReady, isTrue);
+    expect(attempts.first, DateTimeWheelExitReason.rotation);
+    expect(queuedBeforeReady, <DateTimeWheelExitReason>[
+      DateTimeWheelExitReason.rotation,
+    ]);
+    expect(hostKey.currentState!.closingCount, 1);
+    await tester.pumpAndSettle();
+    expect(await future, isNull);
+    expect(hostKey.currentState!.outcome, isNull);
     expect(hostKey.currentState!.closingCount, 1);
     expect(find.text('base-page'), findsOneWidget);
   });
@@ -1244,6 +1485,247 @@ void main() {
     expect(hostKey.currentState!.outcome, isNull);
     expect(find.text('base-page'), findsOneWidget);
     expect(controller.route, same(sheetRoute));
+  });
+
+  testWidgets('!isCurrent 时确认被拒绝，不提交结果也不 pop 上层 route', (tester) async {
+    _setSurface(tester, const Size(393, 852));
+    final events = <String>[];
+    final observer = _PopLogObserver(events);
+    final hostKey = GlobalKey<_PickerHostState>();
+    await tester.pumpWidget(
+      _host(
+        navigatorObservers: <NavigatorObserver>[observer],
+        home: _PickerHost(
+          key: hostKey,
+          initialMs: _ms(2026, 12, 1, 12, 30),
+          eventLog: events,
+        ),
+      ),
+    );
+    await _open(tester, hostKey);
+    final controller = hostKey.currentState!.controller!;
+    final sheetRoute = controller.route!;
+    BuildContext? dialogContext;
+    final dialogFuture = showDialog<void>(
+      context: tester.element(find.byKey(_sheetKey)),
+      builder: (BuildContext context) {
+        dialogContext = context;
+        return const AlertDialog(content: Text('covered'));
+      },
+    );
+    await tester.pumpAndSettle();
+    expect(sheetRoute.isCurrent, isFalse);
+    final popBefore = observer.popCount;
+
+    final confirm = tester.widget<FilledButton>(
+      find.byKey(const ValueKey<String>('dateTimeWheel.confirm')),
+    );
+    confirm.onPressed!.call();
+    await tester.pump();
+    expect(controller.closingSent, isFalse);
+    expect(hostKey.currentState!.closingCount, 0);
+    expect(observer.popCount, popBefore);
+    expect(find.text('covered'), findsOneWidget);
+    expect(find.byKey(_sheetKey), findsOneWidget);
+
+    Navigator.of(dialogContext!).pop();
+    await dialogFuture;
+    await tester.pumpAndSettle();
+    expect(observer.popCount, popBefore + 1);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('dateTimeWheel.cancel')),
+    );
+    await tester.pumpAndSettle();
+    expect(hostKey.currentState!.outcome, isNull);
+    expect(hostKey.currentState!.closingCount, 1);
+    expect(observer.popCount, popBefore + 2);
+    expect(find.text('base-page'), findsOneWidget);
+  });
+
+  testWidgets('门已置位时确认被拒绝，仍返回原取消结果且不二次 pop', (tester) async {
+    _setSurface(tester, const Size(393, 852));
+    final events = <String>[];
+    final observer = _PopLogObserver(events);
+    final hostKey = GlobalKey<_PickerHostState>();
+    await tester.pumpWidget(
+      _host(
+        navigatorObservers: <NavigatorObserver>[observer],
+        home: _PickerHost(
+          key: hostKey,
+          initialMs: _ms(2026, 12, 1, 12, 30),
+          eventLog: events,
+        ),
+      ),
+    );
+    await _open(tester, hostKey);
+    final controller = hostKey.currentState!.controller!;
+    await tester.tap(
+      find.byKey(const ValueKey<String>('dateTimeWheel.cancel')),
+    );
+    await tester.pump();
+    expect(controller.closingSent, isTrue);
+    expect(observer.popCount, 0);
+
+    _column(tester, 'minute').properties.onIncrease!.call();
+    final confirm = tester.widget<FilledButton>(
+      find.byKey(const ValueKey<String>('dateTimeWheel.confirm')),
+    );
+    confirm.onPressed!.call();
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(hostKey.currentState!.closingCount, 1);
+    expect(observer.popCount, 0);
+    expect(find.byKey(_sheetKey), findsOneWidget);
+
+    await tester.pumpAndSettle();
+    expect(hostKey.currentState!.outcome, isNull);
+    expect(hostKey.currentState!.closingCount, 1);
+    expect(observer.popCount, 1);
+    expect(find.text('base-page'), findsOneWidget);
+  });
+
+  testWidgets('门已置位时二次确认不改写已接受结果且不二次 pop', (tester) async {
+    _setSurface(tester, const Size(393, 852));
+    final events = <String>[];
+    final observer = _PopLogObserver(events);
+    final hostKey = GlobalKey<_PickerHostState>();
+    await tester.pumpWidget(
+      _host(
+        navigatorObservers: <NavigatorObserver>[observer],
+        home: _PickerHost(
+          key: hostKey,
+          initialMs: _ms(2026, 12, 1, 12, 30),
+          eventLog: events,
+        ),
+      ),
+    );
+    await _open(tester, hostKey);
+    final controller = hostKey.currentState!.controller!;
+    await _step(tester, 'minute', 1);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('dateTimeWheel.confirm')),
+    );
+    await tester.pump();
+    expect(controller.closingSent, isTrue);
+    expect(hostKey.currentState!.closingCount, 1);
+    expect(observer.popCount, 0);
+
+    _column(tester, 'minute').properties.onIncrease!.call();
+    tester
+        .widget<FilledButton>(
+          find.byKey(const ValueKey<String>('dateTimeWheel.confirm')),
+        )
+        .onPressed!
+        .call();
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(hostKey.currentState!.closingCount, 1);
+    expect(observer.popCount, 0);
+
+    await tester.pumpAndSettle();
+    expect(
+      hostKey.currentState!.outcome,
+      DateTime(2026, 12, 1, 12, 31).millisecondsSinceEpoch,
+    );
+    expect(hostKey.currentState!.closingCount, 1);
+    expect(observer.popCount, 1);
+    expect(find.text('base-page'), findsOneWidget);
+  });
+
+  testWidgets('onClosing 后 controller 失效则不 pop，外部清理才关闭', (tester) async {
+    _setSurface(tester, const Size(393, 852));
+    final events = <String>[];
+    final observer = _PopLogObserver(events);
+    final hostKey = GlobalKey<_PickerHostState>();
+    await tester.pumpWidget(
+      _host(
+        navigatorObservers: <NavigatorObserver>[observer],
+        home: _PickerHost(
+          key: hostKey,
+          initialMs: _ms(2026, 12, 1, 12, 30),
+          eventLog: events,
+          onClosingAction: () => hostKey.currentState!.controller!.invalidate(),
+        ),
+      ),
+    );
+    await _open(tester, hostKey);
+    final controller = hostKey.currentState!.controller!;
+    await tester.tap(
+      find.byKey(const ValueKey<String>('dateTimeWheel.confirm')),
+    );
+    await tester.pump();
+    expect(controller.isInvalidated, isTrue);
+    expect(controller.closingSent, isTrue);
+    expect(controller.popInFlight, isFalse);
+    expect(controller.popGate.value, isFalse);
+    expect(hostKey.currentState!.closingCount, 1);
+    expect(observer.popCount, 0);
+    expect(events, <String>['closing']);
+    expect(find.byKey(_sheetKey), findsOneWidget);
+    expect(find.text('base-page'), findsOneWidget);
+
+    Navigator.of(tester.element(find.byKey(_sheetKey))).pop();
+    await tester.pumpAndSettle();
+    expect(hostKey.currentState!.closingCount, 1);
+    expect(observer.popCount, 1);
+    expect(find.text('base-page'), findsOneWidget);
+  });
+
+  testWidgets('onClosing 后 sheet 非当前 route 则不 pop，上层与底层 route 都保留', (
+    tester,
+  ) async {
+    _setSurface(tester, const Size(393, 852));
+    final events = <String>[];
+    final observer = _PopLogObserver(events);
+    final hostKey = GlobalKey<_PickerHostState>();
+    BuildContext? dialogContext;
+    late Future<void> dialogFuture;
+    await tester.pumpWidget(
+      _host(
+        navigatorObservers: <NavigatorObserver>[observer],
+        home: _PickerHost(
+          key: hostKey,
+          initialMs: _ms(2026, 12, 1, 12, 30),
+          eventLog: events,
+          onClosingAction: () {
+            if (dialogContext != null) return;
+            dialogFuture = showDialog<void>(
+              context: tester.element(find.byKey(_sheetKey)),
+              builder: (BuildContext context) {
+                dialogContext = context;
+                return const AlertDialog(content: Text('overlay'));
+              },
+            );
+          },
+        ),
+      ),
+    );
+    await _open(tester, hostKey);
+    final controller = hostKey.currentState!.controller!;
+    final popBefore = observer.popCount;
+    await tester.tap(
+      find.byKey(const ValueKey<String>('dateTimeWheel.confirm')),
+    );
+    await tester.pumpAndSettle();
+    expect(controller.route!.isCurrent, isFalse);
+    expect(controller.closingSent, isTrue);
+    expect(controller.popInFlight, isFalse);
+    expect(controller.popGate.value, isFalse);
+    expect(hostKey.currentState!.closingCount, 1);
+    expect(observer.popCount, popBefore);
+    expect(events, <String>['closing']);
+    expect(find.text('overlay'), findsOneWidget);
+    expect(find.byKey(_sheetKey), findsOneWidget);
+    expect(find.text('base-page'), findsOneWidget);
+
+    Navigator.of(dialogContext!).pop();
+    await dialogFuture;
+    await tester.pumpAndSettle();
+    expect(observer.popCount, popBefore + 1);
+    expect(find.byKey(_sheetKey), findsOneWidget);
+    Navigator.of(tester.element(find.byKey(_sheetKey))).pop();
+    await tester.pumpAndSettle();
+    expect(hostKey.currentState!.closingCount, 1);
+    expect(observer.popCount, popBefore + 2);
+    expect(find.text('base-page'), findsOneWidget);
   });
 
   testWidgets('打开中真实 size/方向变化经 controller 取消返回 null；非旋转 metrics 不关闭', (

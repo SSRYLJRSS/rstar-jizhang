@@ -147,17 +147,67 @@ void main() {
       expect(next, DateTime(2027, 1, 1, 0, 0));
     });
 
-    test('本地日历不存在的时刻按 DateTime 归一且仍为分钟整点', () {
-      // 本地时区有 DST 时由构造器前移；无 DST 时原样保留。两者都应与 DateTime 同源。
-      final ms = buildEpochMs(
+    test('固定时区下 DST 空洞归一为已知 epoch 且非假时刻', () {
+      // 固定 America/New_York（EST UTC-5 / EDT UTC-4）墙钟解析器，不依赖测试机器时区；
+      // 2026-03-08 02:00..02:59 不存在，按本地日历前移为 03:xx EDT。
+      DateTime newYork(int year, int month, int day, int hour, int minute) {
+        final wall = DateTime.utc(year, month, day, hour, minute);
+        final dstStart = DateTime.utc(2026, 3, 8, 2);
+        final dstEnd = DateTime.utc(2026, 11, 1, 2);
+        if (year == 2026 && month == 3 && day == 8 && hour == 2) {
+          return DateTime.utc(
+            year,
+            month,
+            day,
+            hour + 1,
+            minute,
+          ).add(const Duration(hours: 4));
+        }
+        final offsetHours = !wall.isBefore(dstStart) && wall.isBefore(dstEnd)
+            ? 4
+            : 5;
+        return wall.add(Duration(hours: offsetHours));
+      }
+
+      final gap = buildEpochMs(
         year: 2026,
         month: 3,
         day: 8,
         hour: 2,
         minute: 30,
+        localDateTime: newYork,
       );
-      expect(ms, DateTime(2026, 3, 8, 2, 30).millisecondsSinceEpoch);
-      expect(ms % 60000, 0);
+      // 不存在的 02:30 归一为 03:30 EDT（UTC-4），即 07:30 UTC。
+      expect(gap, DateTime.utc(2026, 3, 8, 7, 30).millisecondsSinceEpoch);
+      expect(gap % 60000, 0);
+      expect(
+        gap,
+        isNot(DateTime.utc(2026, 3, 8, 2, 30).millisecondsSinceEpoch),
+      );
+
+      // 冬令时与空洞后的正常时刻也落到明确已知 epoch。
+      expect(
+        buildEpochMs(
+          year: 2026,
+          month: 1,
+          day: 15,
+          hour: 9,
+          minute: 5,
+          localDateTime: newYork,
+        ),
+        DateTime.utc(2026, 1, 15, 14, 5).millisecondsSinceEpoch,
+      );
+      expect(
+        buildEpochMs(
+          year: 2026,
+          month: 3,
+          day: 8,
+          hour: 3,
+          minute: 30,
+          localDateTime: newYork,
+        ),
+        DateTime.utc(2026, 3, 8, 7, 30).millisecondsSinceEpoch,
+      );
     });
   });
 

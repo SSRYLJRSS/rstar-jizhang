@@ -24,6 +24,7 @@ import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/pages/create/create_data_source.dart';
 import 'package:rstar_flutter/src/pages/create_page.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
+import 'package:rstar_flutter/src/widgets/date_time_wheel_picker.dart';
 
 // ---------------------------------------------------------------------------
 // 合成数据
@@ -1538,6 +1539,10 @@ void main() {
       find.byKey(const ValueKey<String>('dateTimeWheel.sheet')),
       findsOneWidget,
     );
+    final wheel = tester.widget<DateTimeWheelSheet>(
+      find.byType(DateTimeWheelSheet),
+    );
+    expect(wheel.exitController.sessionId, 0);
     expect(find.text('选择日期时间'), findsOneWidget);
     expect(find.byType(ListWheelScrollView), findsNWidgets(5));
     expect(_wheelColumn(tester, 'year').properties.value, '2026');

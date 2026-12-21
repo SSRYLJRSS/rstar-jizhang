@@ -8,6 +8,7 @@ library;
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import '../design/tokens.dart';
@@ -24,6 +25,7 @@ enum DateTimeWheelExitReason { confirm, cancel, close, barrier, back, rotation }
 /// State 就绪后调 [markReady]。就绪前的 [requestExit] 只排队，就绪后校验本 route
 /// `isCurrent` 并经 `closingSent`/`popInFlight` one-shot 门只发一次 `onClosing`、
 /// 最多一次 `Navigator.maybePop()`；退场 Future 等 `route.completed` 才完成。
+/// 遮罩与系统 BACK 由 route 层 will-pop 门拦截后也走同一道门，不直接 pop。
 class DateTimeWheelExitController {
   /// 创建退场 controller；[sessionId] 为调用方会话标识。
   DateTimeWheelExitController({required this.sessionId});
@@ -32,6 +34,7 @@ class DateTimeWheelExitController {
   final int sessionId;
 
   final Completer<void> _exitCompleter = Completer<void>();
+  final ValueNotifier<bool> _popAllowed = ValueNotifier<bool>(false);
   ModalRoute<dynamic>? _route;
   VoidCallback? _onClosing;
   DateTimeWheelExitReason? _pendingReason;
@@ -64,6 +67,12 @@ class DateTimeWheelExitController {
 
   /// 本 sheet 退场完成（`route.completed`）后完成；只完成一次。
   Future<void> get exitFuture => _exitCompleter.future;
+
+  /// route 层 will-pop 门的放行开关。
+  ///
+  /// 初值 false 让首次遮罩/BACK 停在 route 层；只在 controller 接受退场、
+  /// 退场动画播完并准备唯一一次 `maybePop` 前同步置为 true。
+  ValueListenable<bool> get popGate => _popAllowed;
 
   /// 绑定本 sheet 自己的 `ModalRoute`。
   ///
@@ -107,46 +116,74 @@ class DateTimeWheelExitController {
     _completeExit();
   }
 
+  /// 尝试请求退场，返回本次请求是否被 controller 接受。
+  ///
+  /// 接受包括：就绪前成为唯一待办、或已就绪且本 route 为当前 route 时通过
+  /// one-shot 门；已失效、门已置位、已有待办、`!isCurrent` 一律返回 false 且不 pop。
+  bool tryRequestExit(DateTimeWheelExitReason reason) {
+    if (_invalidated || _exitCompleted) return false;
+    if (_closingSent || _popInFlight) return false;
+    if (!_ready) {
+      if (_pendingReason != null) return false;
+      _pendingReason = reason;
+      return true;
+    }
+    final route = _route;
+    if (route == null || !route.isCurrent) return false;
+    _pendingReason ??= reason;
+    return _startExit(route);
+  }
+
   /// 请求退场；共享同一个 [exitFuture]。
   ///
   /// 未就绪（含 route 尚未绑定、State 尚未首帧）时只保存唯一待办；
   /// 门已置位/重复请求/`!isCurrent`/已失效一律忽略且不 pop。
   Future<void> requestExit(DateTimeWheelExitReason reason) {
-    final future = exitFuture;
-    if (_invalidated || _exitCompleted) return future;
-    if (_closingSent || _popInFlight) return future;
-    if (!_ready) {
-      _pendingReason ??= reason;
-      return future;
-    }
-    final route = _route;
-    if (route == null || !route.isCurrent) return future;
-    _pendingReason ??= reason;
-    _startExit(route);
-    return future;
+    tryRequestExit(reason);
+    return exitFuture;
   }
 
-  void _startExit(ModalRoute<dynamic> route) {
-    if (_invalidated || _closingSent || _popInFlight) return;
-    if (!identical(route, _route) || !route.isCurrent) return;
+  bool _startExit(ModalRoute<dynamic> route) {
+    if (_invalidated || _closingSent || _popInFlight || _exitCompleted) {
+      return false;
+    }
+    if (!identical(route, _route) || !route.isCurrent) return false;
     _closingSent = true;
     _pendingReason = null;
     _notifyClosing();
-    if (_popInFlight) return;
+    // onClosing 回调可能同步让本 controller 失效或让 route 离开栈顶；
+    // 这时不能再 pop，否则可能误关新路由。
+    if (_invalidated || _exitCompleted || _popInFlight) return true;
+    if (!identical(route, _route) || !route.isCurrent) return true;
     _popInFlight = true;
     final navigator = route.navigator;
-    if (navigator != null) {
-      unawaited(navigator.maybePop());
+    if (navigator == null) return true;
+    if (route is _DateTimeWheelRoute) {
+      // 退场动画期间保持本 route 仍为 current：重复 BACK/遮罩继续被 route 层
+      // will-pop 门拦截并忽略，动画播完后再同步开门并只调用一次 maybePop。
+      unawaited(
+        route.reverseForExit().then((_) {
+          if (_invalidated || _exitCompleted) return;
+          if (!identical(route, _route) || !route.isCurrent) return;
+          _popAllowed.value = true;
+          unawaited(navigator.maybePop());
+        }),
+      );
+      return true;
     }
+    _popAllowed.value = true;
+    unawaited(navigator.maybePop());
+    return true;
   }
 
   void _handleRoutePopped(ModalRoute<dynamic> route) {
     if (_invalidated || !identical(route, _route)) return;
     if (!_closingSent) {
-      // 遮罩/系统返回由 Flutter 直接发起 pop，这里补记同一道门并仍只通知一次。
+      // 仅当外部强制 pop（绕过 route 层门）时才走到这里，降级补记门与唯一 closing。
       _closingSent = true;
       _popInFlight = true;
       _pendingReason = null;
+      _popAllowed.value = true;
       _notifyClosing();
     }
     unawaited(route.completed.then((_) => _finishExit(route)));
@@ -181,15 +218,118 @@ class DateTimeWheelExitController {
   }
 }
 
+class _DateTimeWheelPopEntry extends PopEntry<Object?> {
+  _DateTimeWheelPopEntry({
+    required this.canPopNotifier,
+    required this.onPopBlocked,
+  });
+
+  @override
+  final ValueListenable<bool> canPopNotifier;
+
+  final VoidCallback onPopBlocked;
+
+  @override
+  void onPopInvokedWithResult(bool didPop, Object? result) {
+    if (didPop) return;
+    onPopBlocked();
+  }
+}
+
+/// 日期时间滚轮的底部弹层 route。
+///
+/// 遮罩点击与系统 BACK 都必须先经同一 [DateTimeWheelExitController] 的退场门：
+/// route 构造时注册 [PopEntry]，遮罩由显式手势回调转交 controller；首次尝试
+/// 不直接 pop，由 controller 退场动画结束后同步打开 [DateTimeWheelExitController.popGate]
+/// 并只 maybePop 一次。退场动画期间本 route 保持 current，重复遮罩/BACK/旋转被同一道门
+/// 忽略，不会误 pop 底层页面。
+class _DateTimeWheelRoute extends ModalBottomSheetRoute<int> {
+  _DateTimeWheelRoute({
+    required super.builder,
+    required this.exitController,
+    super.capturedThemes,
+    super.barrierLabel,
+    super.barrierOnTapHint,
+    super.backgroundColor,
+    super.constraints,
+    super.modalBarrierColor,
+    super.isDismissible = true,
+    super.enableDrag = false,
+    super.showDragHandle = false,
+    required super.isScrollControlled,
+    super.useSafeArea = false,
+    super.sheetAnimationStyle,
+  }) {
+    registerPopEntry(_popEntry);
+  }
+
+  final DateTimeWheelExitController exitController;
+
+  late final _DateTimeWheelPopEntry _popEntry = _DateTimeWheelPopEntry(
+    canPopNotifier: exitController.popGate,
+    onPopBlocked: () =>
+        unawaited(exitController.requestExit(DateTimeWheelExitReason.back)),
+  );
+
+  /// 把本 route 的退场动画倒放到 dismissed，同时保持 route present/current。
+  ///
+  /// 这样退场动画期间重复 BACK/遮罩仍命中本 route 的 will-pop 门并被 controller 忽略，
+  /// 不会落到下面的页面；动画结束后由 controller 开门并唯一一次 maybePop。
+  Future<void> reverseForExit() {
+    final AnimationController? animationController = controller;
+    if (animationController == null || animationController.isDismissed) {
+      return Future<void>.value();
+    }
+    final Completer<void> dismissed = Completer<void>();
+    void handleStatus(AnimationStatus status) {
+      if (status != AnimationStatus.dismissed) return;
+      animationController.removeStatusListener(handleStatus);
+      if (!dismissed.isCompleted) dismissed.complete();
+    }
+
+    animationController.addStatusListener(handleStatus);
+    unawaited(animationController.reverse());
+    return dismissed.future;
+  }
+
+  @override
+  Widget buildModalBarrier() {
+    final Widget barrier = super.buildModalBarrier();
+    if (!barrierDismissible) return barrier;
+    // 显式接管遮罩点击（含透明遮罩），关闭先过 controller 门而不是让
+    // ModalBarrier 直接 maybePop；遮罩语义仍由内部 ModalBarrier 提供。
+    return Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        barrier,
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          excludeFromSemantics: true,
+          onTap: () => unawaited(
+            exitController.requestExit(DateTimeWheelExitReason.barrier),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  void dispose() {
+    unregisterPopEntry(_popEntry);
+    super.dispose();
+  }
+}
+
 class _DateTimeWheelResult {
   int? value;
 }
 
 /// 打开共享日期时间滚轮。
 ///
-/// 在调用 `showModalBottomSheet` 之前从外层 [context] 捕获完整 `viewPadding` 四边快照，
+/// 在推 route 之前从外层 [context] 捕获完整 `viewPadding` 四边快照、尺寸与方向，
 /// 与 [insetFallback] 在 sheet 内逐边取 max；`useSafeArea` 固定为 false，top/bottom 计入
-/// 90% 总高预算，left/right 只内缩内容不截断物理全宽。
+/// 90% 总高预算，left/right 只内缩内容不截断物理全宽。遮罩点击与系统 BACK 先被 route
+/// 层 will-pop 门拦截并转交 [exitController]；只有 controller 接受退场才唯一一次 maybePop。
 ///
 /// 返回确认的本地日历毫秒（秒/毫秒为 0）；取消/关闭按钮/遮罩/系统返回/旋转取消均返回 null。
 Future<int?> showDateTimeWheelPicker({
@@ -206,38 +346,54 @@ Future<int?> showDateTimeWheelPicker({
   bool transparentBarrier = false,
 }) async {
   assert(firstYear <= lastYear, 'firstYear must not exceed lastYear');
-  // showModalBottomSheet(useSafeArea:false) 会以 removePadding(removeTop:true) 包住
-  // sheet，sheet 内读到的 top 可能被清零，因此外层快照必须在推 route 前捕获。
-  final outerViewPadding = MediaQuery.viewPaddingOf(context);
-  final screenWidth = MediaQuery.sizeOf(context).width;
+  // useSafeArea:false 会以 removePadding(removeTop:true) 包住 sheet，sheet 内读到的
+  // top 可能被清零；尺寸/方向也要取“打开时”的外层值，才能发现首帧前的旋转。
+  final outerMedia = MediaQuery.of(context);
+  final outerViewPadding = outerMedia.viewPadding;
+  final launchSize = outerMedia.size;
+  final launchOrientation = outerMedia.orientation;
+  final localizations = MaterialLocalizations.of(context);
+  final navigator = Navigator.of(context);
   final result = _DateTimeWheelResult();
-  final sheetFuture = showModalBottomSheet<int>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: false,
-    constraints: BoxConstraints(maxWidth: screenWidth),
-    backgroundColor: Tokens.transparent,
-    barrierColor: transparentBarrier ? Tokens.transparent : Tokens.scrim,
-    isDismissible: true,
-    enableDrag: false,
-    showDragHandle: false,
-    sheetAnimationStyle: const AnimationStyle(
-      duration: Tokens.sheetDuration,
-      reverseDuration: Tokens.sheetDuration,
-      curve: Tokens.pageCurve,
-    ),
-    builder: (BuildContext sheetContext) => DateTimeWheelSheet(
-      initialMs: initialMs,
+  final sheetFuture = navigator.push<int>(
+    _DateTimeWheelRoute(
       exitController: exitController,
-      firstYear: firstYear,
-      lastYear: lastYear,
-      title: title,
-      outerViewPadding: outerViewPadding,
-      insetFallback: insetFallback,
-      onInteractive: onInteractive,
-      onClosing: onClosing,
-      onShown: onShown,
-      onPicked: (int value) => result.value = value,
+      builder: (BuildContext sheetContext) => DateTimeWheelSheet(
+        initialMs: initialMs,
+        exitController: exitController,
+        firstYear: firstYear,
+        lastYear: lastYear,
+        title: title,
+        outerViewPadding: outerViewPadding,
+        insetFallback: insetFallback,
+        launchSize: launchSize,
+        launchOrientation: launchOrientation,
+        onInteractive: onInteractive,
+        onClosing: onClosing,
+        onShown: onShown,
+        onPicked: (int value) => result.value = value,
+      ),
+      capturedThemes: InheritedTheme.capture(
+        from: context,
+        to: navigator.context,
+      ),
+      isScrollControlled: true,
+      useSafeArea: false,
+      constraints: BoxConstraints(maxWidth: launchSize.width),
+      backgroundColor: Tokens.transparent,
+      modalBarrierColor: transparentBarrier ? Tokens.transparent : Tokens.scrim,
+      barrierLabel: localizations.scrimLabel,
+      barrierOnTapHint: localizations.scrimOnTapHint(
+        localizations.bottomSheetLabel,
+      ),
+      isDismissible: true,
+      enableDrag: false,
+      showDragHandle: false,
+      sheetAnimationStyle: const AnimationStyle(
+        duration: Tokens.sheetDuration,
+        reverseDuration: Tokens.sheetDuration,
+        curve: Tokens.pageCurve,
+      ),
     ),
   );
   await sheetFuture;
@@ -257,6 +413,8 @@ class DateTimeWheelSheet extends StatefulWidget {
     this.title,
     this.outerViewPadding = EdgeInsets.zero,
     this.insetFallback = EdgeInsets.zero,
+    this.launchSize,
+    this.launchOrientation,
     this.onInteractive,
     this.onClosing,
     this.onShown,
@@ -284,6 +442,12 @@ class DateTimeWheelSheet extends StatefulWidget {
 
   /// 宿主实测内边距 fallback，与 [outerViewPadding] 逐边取 max。
   final EdgeInsets insetFallback;
+
+  /// 推 route 前从外层捕获的尺寸快照；用于发现首帧前已发生的旋转。
+  final Size? launchSize;
+
+  /// 推 route 前从外层捕获的方向快照，与 [launchSize] 配套。
+  final Orientation? launchOrientation;
 
   /// 首个可交互帧 post-frame 触发一次（在 [DateTimeWheelExitController.markReady] 之后）。
   final VoidCallback? onInteractive;
@@ -324,6 +488,7 @@ class _DateTimeWheelSheetState extends State<DateTimeWheelSheet>
   bool _readyMarked = false;
   bool _interactiveFired = false;
   bool _shownFired = false;
+  bool _launchChecked = false;
   Size? _launchSize;
   Orientation? _launchOrientation;
   bool _metricsCheckScheduled = false;
@@ -352,9 +517,17 @@ class _DateTimeWheelSheetState extends State<DateTimeWheelSheet>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final media = MediaQuery.of(context);
-    if (_launchSize == null) {
-      _launchSize = media.size;
-      _launchOrientation = media.orientation;
+    if (!_launchChecked) {
+      _launchChecked = true;
+      _launchSize = widget.launchSize ?? media.size;
+      _launchOrientation = widget.launchOrientation ?? media.orientation;
+      if (_launchSize != media.size ||
+          _launchOrientation != media.orientation) {
+        // route 已推入但首帧未到就已旋转：先在 controller 排队，markReady 后只冲刷一次。
+        unawaited(
+          widget.exitController.requestExit(DateTimeWheelExitReason.rotation),
+        );
+      }
     }
     if (_boundRoute == null) {
       final route = ModalRoute.of(context);
@@ -539,10 +712,14 @@ class _DateTimeWheelSheetState extends State<DateTimeWheelSheet>
       hour: _value.hour,
       minute: _value.minute,
     );
+    // 只有 controller 接受本次 confirm 退场才提交结果；被门忽略的迟到/残留确认
+    // 不得覆盖原退出结果（取消应返回 null，首次确认不应被二次确认改写）。
+    if (!widget.exitController.tryRequestExit(
+      DateTimeWheelExitReason.confirm,
+    )) {
+      return;
+    }
     widget.onPicked?.call(ms);
-    unawaited(
-      widget.exitController.requestExit(DateTimeWheelExitReason.confirm),
-    );
   }
 
   static String _two(int value) => value.toString().padLeft(2, '0');
