@@ -183,6 +183,35 @@ void main() {
     expect(real.cacheCopy, isFalse);
   });
 
+  test('storageFreeBytes 透传路径并返回可用字节，失败收敛为 null', () async {
+    final binaryMessenger = messenger();
+    Map<Object?, Object?>? args;
+    binaryMessenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+      if (call.method != 'storageFreeBytes') return null;
+      args = call.arguments as Map<Object?, Object?>?;
+      final path = args?['path'];
+      if (path == 'boom') throw PlatformException(code: 'stat_failed');
+      if (path == 'null') return null;
+      return 987654321;
+    });
+    addTearDown(() => binaryMessenger.setMockMethodCallHandler(channel, null));
+
+    expect(
+      await PlatformChannel.storageFreeBytes('  /data/user/0/app/files  '),
+      987654321,
+    );
+    expect(args, <Object?, Object?>{'path': '/data/user/0/app/files'});
+    expect(await PlatformChannel.storageFreeBytes('boom'), isNull);
+    expect(await PlatformChannel.storageFreeBytes('null'), isNull);
+    expect(await PlatformChannel.storageFreeBytes('   '), isNull);
+
+    binaryMessenger.setMockMethodCallHandler(channel, null);
+    expect(
+      await PlatformChannel.storageFreeBytes('/data/user/0/app/files'),
+      isNull,
+    );
+  });
+
   test('writeDiagLog 透传单行诊断消息', () async {
     PlatformChannel.debugForceNative = true;
     addTearDown(() => PlatformChannel.debugForceNative = null);

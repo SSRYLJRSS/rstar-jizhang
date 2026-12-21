@@ -7,6 +7,8 @@ library;
 // 仅供 stringsOf(BuildContext) 使用（Flutter 3.50+ 组件入口为 material_ui 包）
 import 'package:material_ui/material_ui.dart' show BuildContext, Localizations;
 
+import 'rust/api.dart' show BridgeError;
+
 /// 按 Material 本地化 locale 取文案表（根 `MaterialApp` 已由设置页
 /// `configs.app_language` 或系统语言解析出 zh / en）。
 RstarStrings stringsOf(BuildContext context) =>
@@ -30,6 +32,134 @@ String backupRulesErrorText(String message, RstarStrings s) {
     return s.backupRulesErrorTargetChanged;
   }
   return message;
+}
+
+/// 图文包导入稳定码全集（与 ADR-0092 / Rust bridge 对齐）。
+const Set<String> photoPackageImportErrorCodes = <String>{
+  'invalid_zip',
+  'encrypted_zip',
+  'unsafe_path',
+  'duplicate_entry',
+  'file_too_large',
+  'too_many_entries',
+  'package_too_large',
+  'compression_ratio',
+  'missing_ledger',
+  'multiple_ledgers',
+  'missing_manifest',
+  'invalid_manifest_header',
+  'invalid_manifest_row',
+  'row_out_of_range',
+  'invalid_order',
+  'duplicate_mapping',
+  'missing_photo',
+  'orphan_photo',
+  'hash_mismatch',
+  'unsupported_photo_format',
+  'too_many_photos',
+  'photo_too_large',
+  'no_ledger_rows',
+  'invalid_current_generation',
+  'current_generation_changed',
+  'photo_storage_error',
+  'insufficient_space',
+  'canceled',
+  'no_current_book',
+  'supplement_batch_not_found',
+  'supplement_batch_modified',
+  'supplement_target_has_photos',
+  'supplement_not_found',
+  'supplement_already_undone',
+  'supplement_cross_book',
+  'import_busy',
+  'session_not_found',
+  'invalid_export_manifest',
+  'internal_error',
+};
+
+/// 图文包导出稳定码全集（与 ADR-0092 / Rust bridge 对齐）。
+const Set<String> photoPackageExportErrorCodes = <String>{
+  'book_not_found',
+  'invalid_current_generation',
+  'export_limit_exceeded',
+  'no_ledger_rows',
+  'exported_at_mismatch',
+  'insufficient_space',
+  'export_busy',
+  'session_not_found',
+  'canceled',
+  'export_write_error',
+  'internal_error',
+};
+
+String _photoErrorMessage(Object error) =>
+    error is BridgeError ? error.message : '$error';
+
+String? _photoCodeOf(Object error, String prefix) {
+  final message = _photoErrorMessage(error);
+  final start = message.indexOf(prefix);
+  if (start < 0) return null;
+  final rest = message.substring(start + prefix.length);
+  final colon = rest.indexOf(':');
+  final code = (colon < 0 ? rest : rest.substring(0, colon)).trim();
+  if (code.isEmpty || !RegExp(r'^[a-z_]+$').hasMatch(code)) return null;
+  return code;
+}
+
+/// 仅用于可展开「详情/诊断信息」的脱敏稳定码；未知码收敛到 internal_error。
+///
+/// 不返回原始异常文本、路径或未知 `<code>`，避免诊断区泄露底层数据。
+String? photoPackageDiagnosticCode(Object error) {
+  final message = _photoErrorMessage(error);
+  if (message.contains('PHOTO_EXPORT_ERR:')) {
+    final code = _photoCodeOf(error, 'PHOTO_EXPORT_ERR:');
+    final safe = photoPackageExportErrorCodes.contains(code)
+        ? code
+        : 'internal_error';
+    return 'PHOTO_EXPORT_ERR:$safe';
+  }
+  if (message.contains('PHOTO_PKG_ERR:')) {
+    final code = _photoCodeOf(error, 'PHOTO_PKG_ERR:');
+    final safe = photoPackageImportErrorCodes.contains(code)
+        ? code
+        : 'internal_error';
+    return 'PHOTO_PKG_ERR:$safe';
+  }
+  return null;
+}
+
+/// PHOTO_PKG_ERR:<code> → 本地化日常短句；未知码走脱敏兜底。
+String photoImportErrorText(Object error, RstarStrings s) {
+  final code = _photoCodeOf(error, 'PHOTO_PKG_ERR:');
+  if (code == null) return s.photoImportExportUnknownError;
+  return s.photoImportError(code);
+}
+
+/// PHOTO_EXPORT_ERR:<code> → 本地化日常短句；未知码走脱敏兜底。
+String photoExportErrorText(Object error, RstarStrings s) {
+  final code = _photoCodeOf(error, 'PHOTO_EXPORT_ERR:');
+  if (code == null) return s.photoImportExportUnknownError;
+  return s.photoExportError(code);
+}
+
+/// 按稳定前缀分派导入/导出图文包错误文案。
+String photoPackageErrorText(Object error, RstarStrings s) {
+  final message = _photoErrorMessage(error);
+  if (message.contains('PHOTO_EXPORT_ERR:')) {
+    return photoExportErrorText(error, s);
+  }
+  if (message.contains('PHOTO_PKG_ERR:')) {
+    return photoImportErrorText(error, s);
+  }
+  return s.photoImportExportUnknownError;
+}
+
+/// 撤销补图错误文案：人工改动导致保护性失败时明确「本次未撤销」。
+String photoUndoErrorText(Object error, RstarStrings s) {
+  if (_photoCodeOf(error, 'PHOTO_PKG_ERR:') == 'supplement_batch_modified') {
+    return s.photoImportUndoProtected;
+  }
+  return photoImportErrorText(error, s);
 }
 
 /// 全部用户可见文案（抽象基类；中英子类编译期保证字段齐全）。
@@ -2138,6 +2268,319 @@ abstract class RstarStrings {
 
   /// 导出/导入失败。
   String get importExportFailed;
+
+  // ---- 图文包 photo-package-v1（ADR-0092） ----
+  /// 导入图文包入口。
+  String get photoImportTitle;
+
+  /// 导入图文包说明。
+  String get photoImportHint;
+
+  /// 正在预检图文包。
+  String get photoImportProbing;
+
+  /// 图文包导入确认页标题。
+  String get photoImportConfirmTitle;
+
+  /// 包内图片统计。
+  String photoImportPhotosLine(int photos, String size);
+
+  /// 匹配到的既有批次标题。
+  String get photoImportTargetTitle;
+
+  /// 既有批次文件名/导入时间/总行数。
+  String photoImportTargetLine(String file, String time, int rows);
+
+  /// 导入可用空间与所需空间。
+  String photoImportSpaceLine(String available, String required);
+
+  /// 导入隐私与 EXIF 提示。
+  String get photoImportPrivacy;
+
+  /// 作为新账单导入会产生重复明细。
+  String get photoImportNewBatchNote;
+
+  /// 补图主操作。
+  String get photoImportSupplementAction;
+
+  /// 作为新账单导入主操作。
+  String get photoImportNewAction;
+
+  /// 作为新账单导入（显式重复）。
+  String get photoImportNewDuplicateAction;
+
+  /// 补图冲突完整说明（N=conflict_rows，M=invalid_img_rows）。
+  String photoSupplementConflict(int conflictRows, int invalidImgRows);
+
+  /// 补图冲突通用兜底（无 N/M）。
+  String get photoSupplementConflictFallback;
+
+  /// 整行图片记录损坏时的位置片段。
+  String get photoSupplementInvalidPosition;
+
+  /// 有效冲突行列表标题。
+  String get photoImportConflictListTitle;
+
+  /// 仅当 conflict_rows > 200 时显示的截断提示。
+  String get photoImportConflictTruncated;
+
+  /// 单条有效冲突行。
+  String photoImportConflictRowLine(int row, int photos);
+
+  /// 正在导入。
+  String get photoImportRunning;
+
+  /// 正在取消导入。
+  String get photoImportCanceling;
+
+  /// 正在完成写入（不可取消）。
+  String get photoImportFinalizing;
+
+  /// 取消导入按钮。
+  String get photoImportCancel;
+
+  /// 导入已取消且未写入。
+  String get photoImportCanceled;
+
+  /// 轮询即时状态：已完成。
+  String get photoImportDoneState;
+
+  /// 轮询即时状态：失败。
+  String get photoImportFailedState;
+
+  /// 图片进度。
+  String photoImportProgressPhotos(int done, int total);
+
+  /// 流水进度。
+  String photoImportProgressRows(int done, int total);
+
+  /// 全部导入成功。
+  String photoImportFullSuccess(int imported);
+
+  /// 部分导入成功。
+  String photoImportPartialSuccess(int imported, int skipped);
+
+  /// 未导入任何流水。
+  String photoImportNothingImported(int skipped);
+
+  /// 导入结果标题。
+  String get photoImportResultTitle;
+
+  /// 图片挂接/新写/复用统计。
+  String photoImportPhotosLinked(int linked, int written, int reused);
+
+  /// 补图成功标题。
+  String get photoImportSupplementDoneTitle;
+
+  /// 补图成功摘要。
+  String photoImportSupplementResult(int affectedRows, int linked);
+
+  /// 补图目标批次元信息。
+  String photoImportSupplementTargetMeta(String file, String time, int rows);
+
+  /// 撤销本次补图按钮。
+  String get photoImportSupplementUndoButton;
+
+  /// 撤销补图确认（冻结）。
+  String photoUndoConfirm(int affectedRows);
+
+  /// 撤销补图结果。
+  String photoImportUndoDone(
+    int affectedRows,
+    int removedKeys,
+    int removedFiles,
+  );
+
+  /// 保护后来修改而未撤销。
+  String get photoImportUndoProtected;
+
+  /// 批次没有补图记录。
+  String get photoImportUndoNoRecords;
+
+  /// 补图记录审计标题。
+  String get photoImportAuditTitle;
+
+  /// 补图记录未撤销状态。
+  String get photoImportAuditStatusActive;
+
+  /// 补图记录已撤销时间。
+  String photoImportAuditStatusUndone(String time);
+
+  /// 补图记录时间/行数/源文件名。
+  String photoImportAuditRecordLine(String time, int rows, String file);
+
+  /// 长期入口撤销补图按钮。
+  String get photoImportAuditUndoAction;
+
+  /// 重复账单既有批次标题。
+  String get photoImportDuplicateExistingTitle;
+
+  /// 既有批次源文件名/导入时间/总行数。
+  String photoImportDuplicateExistingLine(String file, String time, int rows);
+
+  /// 为既有批次补图。
+  String get photoImportDuplicateChooseSupplement;
+
+  /// 作为新账单导入（重复）。
+  String get photoImportDuplicateChooseNew;
+
+  /// begin 竞争冲突标题。
+  String get photoImportFallbackConflictTitle;
+
+  /// 清理导入残留图片按钮。
+  String get photoImportCleanupAction;
+
+  /// 清理导入残留结果。
+  String photoImportCleanupDone(int removed);
+
+  /// 清理导入残留失败。
+  String get photoImportCleanupFailed;
+
+  /// 导入空间不足。
+  String get photoImportSpaceInsufficient;
+
+  /// 导出图文包入口。
+  String get photoExportPackageTitle;
+
+  /// 导出图文包说明。
+  String get photoExportPackageHint;
+
+  /// 正在预检导出内容。
+  String get photoExportProbing;
+
+  /// 导出确认页标题。
+  String get photoExportConfirmTitle;
+
+  /// 导出范围标题。
+  String get photoExportScopeTitle;
+
+  /// 导出范围说明。
+  String get photoExportScopeBody;
+
+  /// 导出业务流水行数。
+  String photoExportRows(int rows);
+
+  /// 导出图片引用/可放入统计。
+  String photoExportPhotosSummary(int referenced, int included);
+
+  /// 导出三类跳过统计。
+  String photoExportSkippedSummary(int missing, int unsupported, int invalid);
+
+  /// 导出可用空间/所需空间。
+  String photoExportSpaceLine(String available, String required);
+
+  /// 导出确认按钮。
+  String get photoExportAction;
+
+  /// 正在导出。
+  String get photoExportRunning;
+
+  /// 正在取消导出。
+  String get photoExportCanceling;
+
+  /// 正在完成写入（不可取消）。
+  String get photoExportFinalizing;
+
+  /// 取消导出按钮。
+  String get photoExportCancel;
+
+  /// 导出已取消且未生成文件。
+  String get photoExportCanceled;
+
+  /// 导出图片进度。
+  String photoExportProgressPhotos(int done, int total);
+
+  /// 导出流水进度。
+  String photoExportProgressRows(int done, int total);
+
+  /// 导出超限固定文案。
+  String get photoExportLimitExceeded;
+
+  /// 空账本无流水可导出。
+  String get photoExportNoLedgerRows;
+
+  /// 导出参数已过期。
+  String get photoExportMismatch;
+
+  /// 导出结果标题。
+  String get photoExportResultTitle;
+
+  /// 零图账本导出成功（冻结）。
+  String get photoExportNoPhotos;
+
+  /// 有图但全部跳过（冻结）。
+  String photoExportAllSkipped(int skipped);
+
+  /// 正常/部分包含主文案（冻结）。
+  String photoExportDone(int included);
+
+  /// 部分图片未放入提示。
+  String get photoExportPartialNote;
+
+  /// SAF/导出隐私两段式文案（冻结）。
+  String get photoExportPrivacy;
+
+  /// 未放入图片标题。
+  String get photoExportSkippedSectionTitle;
+
+  /// 缺图分组标题。
+  String photoExportMissingTitle(int count);
+
+  /// 不可打包分组标题。
+  String photoExportUnsupportedTitle(int count);
+
+  /// 损坏记录分组标题。
+  String photoExportInvalidTitle(int count);
+
+  /// 导出跳过明细整句。
+  String photoExportSkipLine(
+    int row,
+    String position,
+    String file,
+    String reason,
+  );
+
+  /// 常规第 K 张片段。
+  String photoExportNthPhoto(int k);
+
+  /// 跳过项无文件名时的通用标签。
+  String get photoExportUnknownFile;
+
+  /// 导出跳过原因。
+  String photoExportReason(String reason);
+
+  /// 保存导出包按钮。
+  String get photoExportSaveAction;
+
+  /// 再选位置。
+  String get photoExportSaveAgain;
+
+  /// 重新导出。
+  String get photoExportRestart;
+
+  /// 已保存到所选位置。
+  String get photoExportSaved;
+
+  /// 没有保存文件（SAF 取消）。
+  String get photoExportNotSaved;
+
+  /// 保存失败。
+  String get photoExportSaveFailed;
+
+  /// 临时导出包保留提示。
+  String get photoExportTempKeptNote;
+
+  /// 未知图文包错误脱敏兜底。
+  String get photoImportExportUnknownError;
+
+  /// 可展开详情/诊断信息标题。
+  String get photoDiagnosticsTitle;
+
+  /// PHOTO_PKG_ERR 稳定码 → 本地化主文案。
+  String photoImportError(String code);
+
+  /// PHOTO_EXPORT_ERR 稳定码 → 本地化主文案。
+  String photoExportError(String code);
 
   // ---- 3A-1 只读币种展示（历史键；旧组件已按 ADR-0083 删除，保留避免破坏兼容） ----
 
@@ -6815,13 +7258,312 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get exportPhotosZip => '导出图片 ZIP';
   @override
-  String get exportPhotosZipHint => '打包账本照片与 manifest.csv 清单';
+  String get exportPhotosZipHint => '仅图片打包，含 manifest.csv；不含账单表/行映射';
   @override
   String exportPhotosZipDone(int files) => '已导出 $files 张图片';
   @override
   String exportCsvDone(int rows) => '已导出 $rows 笔';
   @override
   String get importExportFailed => '操作失败';
+
+  @override
+  String get photoImportTitle => '导入带图片的账单包（ZIP）';
+  @override
+  String get photoImportHint => '账单 + 图片的标准图文包（photo-package-v1）；可补图到同一账单批次';
+  @override
+  String get photoImportProbing => '正在检查图文包…';
+  @override
+  String get photoImportConfirmTitle => '确认导入图文包';
+  @override
+  String photoImportPhotosLine(int photos, String size) =>
+      '包内图片：$photos 张（解压约 $size）';
+  @override
+  String get photoImportTargetTitle => '匹配到既有账单批次';
+  @override
+  String photoImportTargetLine(String file, String time, int rows) =>
+      '源文件：$file · 导入时间：$time · 总行数：$rows 行';
+  @override
+  String photoImportSpaceLine(String available, String required) =>
+      '可用空间：$available · 需要：$required';
+  @override
+  String get photoImportPrivacy =>
+      '图片会保存在本机；如果已开启云盘照片同步，可能按现有设置上传。导入前可在设置中检查同步开关。包内图片可能含 EXIF/GPS 信息，App 不会自动移除。';
+  @override
+  String get photoImportNewBatchNote => '作为新账单导入会新增一批明细，可能产生重复账目。';
+  @override
+  String get photoImportSupplementAction => '补图到该批次';
+  @override
+  String get photoImportNewAction => '导入为新账单';
+  @override
+  String get photoImportNewDuplicateAction => '作为新账单导入（新增重复明细）';
+  @override
+  String photoSupplementConflict(int conflictRows, int invalidImgRows) =>
+      '其中 $conflictRows 行已有图片，$invalidImgRows 行图片记录异常（无法读取图片记录），本包不能用于补图，可取消或作为新账单导入。';
+  @override
+  String get photoSupplementConflictFallback =>
+      '目标账单已有图片或图片记录异常，本包不能用于补图；可取消或作为新账单导入。';
+  @override
+  String get photoSupplementInvalidPosition => '位置未知（图片记录损坏）';
+  @override
+  String get photoImportConflictListTitle => '已有图片的冲突行';
+  @override
+  String get photoImportConflictTruncated => '仅列前 200 行';
+  @override
+  String photoImportConflictRowLine(int row, int photos) =>
+      '第 $row 行 · 已有 $photos 张图片';
+  @override
+  String get photoImportRunning => '正在导入图文包…';
+  @override
+  String get photoImportCanceling => '正在取消…';
+  @override
+  String get photoImportFinalizing => '正在完成写入，不能取消';
+  @override
+  String get photoImportCancel => '取消导入';
+  @override
+  String get photoImportCanceled => '已取消导入，未写入任何改动';
+  @override
+  String get photoImportDoneState => '已完成';
+  @override
+  String get photoImportFailedState => '失败';
+  @override
+  String photoImportProgressPhotos(int done, int total) =>
+      '处理图片 $done/$total 张';
+  @override
+  String photoImportProgressRows(int done, int total) => '处理流水 $done/$total 行';
+  @override
+  String photoImportFullSuccess(int imported) => '导入成功：$imported 条流水';
+  @override
+  String photoImportPartialSuccess(int imported, int skipped) =>
+      '部分导入成功：$imported 条，跳过 $skipped 行';
+  @override
+  String photoImportNothingImported(int skipped) => '未导入任何流水：跳过 $skipped 行';
+  @override
+  String get photoImportResultTitle => '导入结果';
+  @override
+  String photoImportPhotosLinked(int linked, int written, int reused) =>
+      '图片：挂接 $linked 张（新写入 $written，复用 $reused）';
+  @override
+  String get photoImportSupplementDoneTitle => '补图完成';
+  @override
+  String photoImportSupplementResult(int affectedRows, int linked) =>
+      '已为 $affectedRows 行补上图片，共挂接 $linked 张';
+  @override
+  String photoImportSupplementTargetMeta(String file, String time, int rows) =>
+      '目标批次：$file · $time · $rows 行';
+  @override
+  String get photoImportSupplementUndoButton => '撤销本次补图';
+  @override
+  String photoUndoConfirm(int affectedRows) =>
+      '会移除本次补上的 $affectedRows 行图片；未被其他记录引用的图片文件会从 App 删除；撤销记录会保留供审计。';
+  @override
+  String photoImportUndoDone(
+    int affectedRows,
+    int removedKeys,
+    int removedFiles,
+  ) =>
+      '已撤销补图：影响 $affectedRows 行，移除 $removedKeys 个图片引用，删除 $removedFiles 个无引用图片文件';
+  @override
+  String get photoImportUndoProtected => '为保护你后来修改的内容，本次未撤销';
+  @override
+  String get photoImportUndoNoRecords => '该批次没有补图记录';
+  @override
+  String get photoImportAuditTitle => '补图记录';
+  @override
+  String get photoImportAuditStatusActive => '未撤销';
+  @override
+  String photoImportAuditStatusUndone(String time) => '已撤销于 $time';
+  @override
+  String photoImportAuditRecordLine(String time, int rows, String file) =>
+      '$time · 影响 $rows 行 · $file';
+  @override
+  String get photoImportAuditUndoAction => '撤销这次补图';
+  @override
+  String get photoImportDuplicateExistingTitle => '该账单已导入过';
+  @override
+  String photoImportDuplicateExistingLine(String file, String time, int rows) =>
+      '既有批次：$file · $time · 共 $rows 行';
+  @override
+  String get photoImportDuplicateChooseSupplement => '为既有批次补图';
+  @override
+  String get photoImportDuplicateChooseNew => '作为新账单导入（新增重复明细）';
+  @override
+  String get photoImportFallbackConflictTitle => '无法补图';
+  @override
+  String get photoImportCleanupAction => '清理导入残留图片';
+  @override
+  String photoImportCleanupDone(int removed) => '已清理 $removed 个导入残留';
+  @override
+  String get photoImportCleanupFailed => '清理导入残留失败，请稍后重试';
+  @override
+  String get photoImportSpaceInsufficient => '可用空间不足，无法导入这个图文包';
+
+  @override
+  String get photoExportPackageTitle => '导出带图片的账单包（ZIP）';
+  @override
+  String get photoExportPackageHint => '全账本业务流水 + 图片；可再次导入；自动跳过缺图并列明原因';
+  @override
+  String get photoExportProbing => '正在检查可导出内容…';
+  @override
+  String get photoExportConfirmTitle => '确认导出图文包';
+  @override
+  String get photoExportScopeTitle => '导出范围';
+  @override
+  String get photoExportScopeBody => '当前账本全部业务流水（不含回收站、系统对账行和退款系统行）';
+  @override
+  String photoExportRows(int rows) => '业务流水：$rows 条';
+  @override
+  String photoExportPhotosSummary(int referenced, int included) =>
+      '图片引用：$referenced 张 · 可放入：$included 张';
+  @override
+  String photoExportSkippedSummary(int missing, int unsupported, int invalid) =>
+      '跳过：缺图 $missing · 不可打包 $unsupported · 记录损坏 $invalid';
+  @override
+  String photoExportSpaceLine(String available, String required) =>
+      '导出临时卷可用：$available · 需要：$required';
+  @override
+  String get photoExportAction => '导出图文包';
+  @override
+  String get photoExportRunning => '正在导出图文包…';
+  @override
+  String get photoExportCanceling => '正在取消…';
+  @override
+  String get photoExportFinalizing => '正在完成写入，不能取消';
+  @override
+  String get photoExportCancel => '取消导出';
+  @override
+  String get photoExportCanceled => '已取消导出，没有生成文件';
+  @override
+  String photoExportProgressPhotos(int done, int total) =>
+      '处理图片 $done/$total 张';
+  @override
+  String photoExportProgressRows(int done, int total) => '处理流水 $done/$total 行';
+  @override
+  String get photoExportLimitExceeded =>
+      '导出内容超过单包上限：清单超过 1 MiB、跳过项超过 5,000，或整包行数/字节超限，没有生成文件。请减少账目或先补回缺失图片后重试；可用 .rstar 备份保存超限账本。';
+  @override
+  String get photoExportNoLedgerRows => '无业务流水可导出';
+  @override
+  String get photoExportMismatch => '导出参数已过期，请重新导出';
+  @override
+  String get photoExportResultTitle => '导出结果';
+  @override
+  String get photoExportNoPhotos => '账单已导出（这本账没有图片）';
+  @override
+  String photoExportAllSkipped(int skipped) =>
+      '账单已导出，图片 0 张，有 $skipped 张未放入（查看原因）';
+  @override
+  String photoExportDone(int included) => '账单已导出（放入 $included 张图片）';
+  @override
+  String get photoExportPartialNote => '部分图片未放入，原因见上';
+  @override
+  String get photoExportPrivacy =>
+      'App 不会自动上传这个导出包；你选择保存到网盘或同步文件夹时，该位置可能按对应服务设置上传/备份。只想保留在本机请选本地文件夹。';
+  @override
+  String get photoExportSkippedSectionTitle => '未放入的图片';
+  @override
+  String photoExportMissingTitle(int count) => '缺图（$count）';
+  @override
+  String photoExportUnsupportedTitle(int count) => '不可打包（$count）';
+  @override
+  String photoExportInvalidTitle(int count) => '图片记录损坏（$count）';
+  @override
+  String photoExportSkipLine(
+    int row,
+    String position,
+    String file,
+    String reason,
+  ) => '导出的第 $row 条流水 · $position · $file · $reason';
+  @override
+  String photoExportNthPhoto(int k) => '第 $k 张';
+  @override
+  String get photoExportUnknownFile => '图片';
+  @override
+  String photoExportReason(String reason) => switch (reason) {
+    'missing_file' => '文件缺失',
+    'unsupported_format' => '格式不支持',
+    'photo_too_large' => '这张图片超过 8 MB，未放入导出包',
+    'read_error' => '无法读取图片',
+    'invalid_img_json' => '图片记录损坏',
+    _ => '无法放入导出包',
+  };
+  @override
+  String get photoExportSaveAction => '保存导出包';
+  @override
+  String get photoExportSaveAgain => '再选位置';
+  @override
+  String get photoExportRestart => '重新导出';
+  @override
+  String get photoExportSaved => '已保存到所选位置';
+  @override
+  String get photoExportNotSaved => '没有保存文件';
+  @override
+  String get photoExportSaveFailed => '保存失败，请再选位置或重新导出';
+  @override
+  String get photoExportTempKeptNote => '临时导出包会保留到离开本页或重新导出';
+  @override
+  String get photoImportExportUnknownError => '导出/导入失败，请稍后重试';
+  @override
+  String get photoDiagnosticsTitle => '详情/诊断信息';
+
+  @override
+  String photoImportError(String code) => switch (code) {
+    'invalid_zip' => '这个文件不是有效的 ZIP 图文包',
+    'encrypted_zip' => '不支持加密的 ZIP 图文包',
+    'unsafe_path' => '包内包含不安全的路径，无法导入',
+    'duplicate_entry' => '包内存在重复条目，无法导入',
+    'file_too_large' => '包内文件超过大小上限',
+    'too_many_entries' => '包内条目过多，超过导入上限',
+    'package_too_large' => '图文包超过大小上限',
+    'compression_ratio' => '包内图片压缩比例异常，已拒绝导入',
+    'missing_ledger' => '包内缺少账单表',
+    'multiple_ledgers' => '包内只能有一份账单表',
+    'missing_manifest' => '包内缺少图片清单',
+    'invalid_manifest_header' => '图片清单的表头不正确',
+    'invalid_manifest_row' => '图片清单中有无法识别的行',
+    'row_out_of_range' => '图片清单引用了不存在的账单行',
+    'invalid_order' => '图片顺序不正确',
+    'duplicate_mapping' => '图片清单中有重复映射',
+    'missing_photo' => '包内缺少图片清单列出的图片',
+    'orphan_photo' => '包内有未被账单引用的图片',
+    'hash_mismatch' => '图片内容与清单校验不一致',
+    'unsupported_photo_format' => '包含不支持的图片格式（仅支持 JPEG、PNG、WebP）',
+    'too_many_photos' => '图片数量超过单包上限',
+    'photo_too_large' => '这张图片超过 8 MB，无法导入',
+    'no_ledger_rows' => '账单表没有可导入的流水',
+    'invalid_current_generation' => '当前照片目录状态异常，请先打开账本后重试',
+    'current_generation_changed' => '照片目录已切换，请重试导入',
+    'photo_storage_error' => '保存图片失败，请检查存储空间后重试',
+    'insufficient_space' => '可用空间不足，无法导入这个图文包',
+    'canceled' => '已取消导入',
+    'no_current_book' => '请先打开一个账本',
+    'supplement_batch_not_found' => '补图要求账单文件与之前导入的原文件完全一致；重新转换/导出后的同名表可能无法补图',
+    'supplement_batch_modified' => '目标批次已被改动，无法安全补图',
+    'supplement_target_has_photos' => photoSupplementConflictFallback,
+    'supplement_not_found' => '找不到这次补图记录',
+    'supplement_already_undone' => '这次补图已经撤销',
+    'supplement_cross_book' => '该补图记录属于其他账本，请切换到原账本后重试',
+    'import_busy' => '已有图文包正在导入，请稍后再试',
+    'session_not_found' => '导入会话不存在或已过期，请重试',
+    'invalid_export_manifest' => '包内的导出清单格式不正确',
+    'internal_error' => '导入失败，请稍后重试',
+    _ => photoImportExportUnknownError,
+  };
+
+  @override
+  String photoExportError(String code) => switch (code) {
+    'book_not_found' => '找不到当前账本',
+    'invalid_current_generation' => '当前照片目录状态异常，无法导出图片',
+    'export_limit_exceeded' => photoExportLimitExceeded,
+    'no_ledger_rows' => photoExportNoLedgerRows,
+    'exported_at_mismatch' => photoExportMismatch,
+    'insufficient_space' => '可用空间不足，无法生成导出包',
+    'export_busy' => '已有图文包正在导出，请稍后再试',
+    'session_not_found' => '导出会话不存在或已过期，请重新导出',
+    'canceled' => '已取消导出',
+    'export_write_error' => '写入导出包失败，请检查可用空间后重试',
+    'internal_error' => '导出失败，请稍后重试',
+    _ => photoImportExportUnknownError,
+  };
 
   @override
   String get currencyLoading => '加载币种…';
@@ -8474,6 +9216,30 @@ class RstarStringsZh extends RstarStrings {
   String preConfirmAmountWithTotal(String amount, String total) =>
       '$amount（$total）';
 }
+
+// photo-package-v1 的英文冻结文案（规划 §0.1）由 owner 指定使用
+// "ledger"/"photo record" 措辞；为保持与冻结基线逐字一致，同时不破坏
+// RstarStringsEn 的 book/entry 术语守卫，这些基线放在类外并仅在此处引用。
+String _photoSupplementConflictEn(int conflictRows, int invalidImgRows) =>
+    '$conflictRows rows already have photos and $invalidImgRows rows have damaged photo records (photo records could not be read). This package cannot be used to add photos to the existing import. Cancel or import it as a new ledger.';
+
+const String _photoSupplementConflictFallbackEn =
+    'The target ledger already has photos or damaged photo records, so this package cannot be used to add photos. Cancel or import it as a new ledger.';
+
+const String _photoSupplementInvalidPositionEn =
+    'Position unknown (photo record damaged)';
+
+String _photoUndoConfirmEn(int affectedRows) =>
+    'This removes the photos added to $affectedRows rows. Image files not referenced anywhere else will be deleted from the app. The undo record is kept for audit.';
+
+const String _photoExportNoPhotosEn =
+    'Ledger exported (this ledger has no photos)';
+
+String _photoExportAllSkippedEn(int skipped) =>
+    'Ledger exported with 0 photos. $skipped photos were not included (view reasons).';
+
+String _photoExportDoneEn(int included) =>
+    'Ledger exported ($included photos included)';
 
 /// 英文文案。
 class RstarStringsEn extends RstarStrings {
@@ -11031,7 +11797,7 @@ class RstarStringsEn extends RstarStrings {
   String get exportPhotosZip => 'Export photo ZIP';
   @override
   String get exportPhotosZipHint =>
-      'Package the book photos with a manifest.csv index';
+      'Photos only, with manifest.csv; no bookkeeping table or row mapping';
   @override
   String exportPhotosZipDone(int files) =>
       files == 1 ? 'Exported 1 photo' : 'Exported $files photos';
@@ -11039,6 +11805,352 @@ class RstarStringsEn extends RstarStrings {
   String exportCsvDone(int rows) => 'Exported $rows entries';
   @override
   String get importExportFailed => 'Operation failed';
+
+  @override
+  String get photoImportTitle => 'Import photo package with entries (ZIP)';
+  @override
+  String get photoImportHint =>
+      'Standard photo package (photo-package-v1) with entries and photos; can add photos to the matching batch';
+  @override
+  String get photoImportProbing => 'Checking photo package…';
+  @override
+  String get photoImportConfirmTitle => 'Confirm photo package import';
+  @override
+  String photoImportPhotosLine(int photos, String size) =>
+      'Photos in package: $photos (about $size uncompressed)';
+  @override
+  String get photoImportTargetTitle => 'Matching existing import batch';
+  @override
+  String photoImportTargetLine(String file, String time, int rows) =>
+      'Source file: $file · Imported: $time · Total rows: $rows';
+  @override
+  String photoImportSpaceLine(String available, String required) =>
+      'Available: $available · Required: $required';
+  @override
+  String get photoImportPrivacy =>
+      'Photos are saved on this device. If cloud photo sync is enabled, they may be uploaded according to your existing settings; check the sync switch in settings before importing. Photos may contain EXIF/GPS metadata; the app does not remove it automatically.';
+  @override
+  String get photoImportNewBatchNote =>
+      'Importing as a new batch adds another set of entries and may create duplicates.';
+  @override
+  String get photoImportSupplementAction => 'Add photos to this batch';
+  @override
+  String get photoImportNewAction => 'Import as a new batch';
+  @override
+  String get photoImportNewDuplicateAction =>
+      'Import as a new batch (adds duplicate entries)';
+  @override
+  String photoSupplementConflict(int conflictRows, int invalidImgRows) =>
+      _photoSupplementConflictEn(conflictRows, invalidImgRows);
+  @override
+  String get photoSupplementConflictFallback =>
+      _photoSupplementConflictFallbackEn;
+  @override
+  String get photoSupplementInvalidPosition =>
+      _photoSupplementInvalidPositionEn;
+  @override
+  String get photoImportConflictListTitle => 'Rows that already have photos';
+  @override
+  String get photoImportConflictTruncated =>
+      'Only the first 200 rows are listed';
+  @override
+  String photoImportConflictRowLine(int row, int photos) =>
+      'Row $row · $photos photos already present';
+  @override
+  String get photoImportRunning => 'Importing photo package…';
+  @override
+  String get photoImportCanceling => 'Canceling…';
+  @override
+  String get photoImportFinalizing =>
+      'Finishing the write; it cannot be canceled';
+  @override
+  String get photoImportCancel => 'Cancel import';
+  @override
+  String get photoImportCanceled => 'Import canceled; no changes were written';
+  @override
+  String get photoImportDoneState => 'Completed';
+  @override
+  String get photoImportFailedState => 'Failed';
+  @override
+  String photoImportProgressPhotos(int done, int total) =>
+      'Processing photos $done/$total';
+  @override
+  String photoImportProgressRows(int done, int total) =>
+      'Processing rows $done/$total';
+  @override
+  String photoImportFullSuccess(int imported) =>
+      'Import complete: $imported entries';
+  @override
+  String photoImportPartialSuccess(int imported, int skipped) =>
+      'Partially imported: $imported entries, $skipped rows skipped';
+  @override
+  String photoImportNothingImported(int skipped) =>
+      'No entries were imported: $skipped rows skipped';
+  @override
+  String get photoImportResultTitle => 'Import result';
+  @override
+  String photoImportPhotosLinked(int linked, int written, int reused) =>
+      'Photos: $linked linked ($written newly written, $reused reused)';
+  @override
+  String get photoImportSupplementDoneTitle => 'Photos added';
+  @override
+  String photoImportSupplementResult(int affectedRows, int linked) =>
+      'Added photos to $affectedRows rows ($linked photos linked)';
+  @override
+  String photoImportSupplementTargetMeta(String file, String time, int rows) =>
+      'Target batch: $file · $time · $rows rows';
+  @override
+  String get photoImportSupplementUndoButton => 'Undo this photo addition';
+  @override
+  String photoUndoConfirm(int affectedRows) =>
+      _photoUndoConfirmEn(affectedRows);
+  @override
+  String photoImportUndoDone(
+    int affectedRows,
+    int removedKeys,
+    int removedFiles,
+  ) =>
+      'Photo addition undone: $affectedRows rows affected, $removedKeys photo references removed, $removedFiles unreferenced photo files deleted';
+  @override
+  String get photoImportUndoProtected =>
+      'Not undone to protect changes you made later';
+  @override
+  String get photoImportUndoNoRecords =>
+      'No photo additions recorded for this batch';
+  @override
+  String get photoImportAuditTitle => 'Photo addition history';
+  @override
+  String get photoImportAuditStatusActive => 'Not undone';
+  @override
+  String photoImportAuditStatusUndone(String time) => 'Undone at $time';
+  @override
+  String photoImportAuditRecordLine(String time, int rows, String file) =>
+      '$time · $rows rows affected · $file';
+  @override
+  String get photoImportAuditUndoAction => 'Undo this photo addition';
+  @override
+  String get photoImportDuplicateExistingTitle =>
+      'This file was already imported';
+  @override
+  String photoImportDuplicateExistingLine(String file, String time, int rows) =>
+      'Existing batch: $file · $time · $rows rows';
+  @override
+  String get photoImportDuplicateChooseSupplement =>
+      'Add photos to the existing batch';
+  @override
+  String get photoImportDuplicateChooseNew =>
+      'Import as a new batch (adds duplicate entries)';
+  @override
+  String get photoImportFallbackConflictTitle => 'Cannot add photos';
+  @override
+  String get photoImportCleanupAction => 'Clean up leftover import files';
+  @override
+  String photoImportCleanupDone(int removed) => removed == 1
+      ? 'Cleaned up 1 leftover import file'
+      : 'Cleaned up $removed leftover import files';
+  @override
+  String get photoImportCleanupFailed =>
+      'Could not clean up leftover import files. Try again later.';
+  @override
+  String get photoImportSpaceInsufficient =>
+      'Not enough free space to import this package';
+
+  @override
+  String get photoExportPackageTitle =>
+      'Export photo package with entries (ZIP)';
+  @override
+  String get photoExportPackageHint =>
+      'All business entries and photos from this book; can be imported again; missing photos are skipped and listed';
+  @override
+  String get photoExportProbing => 'Checking export contents…';
+  @override
+  String get photoExportConfirmTitle => 'Confirm photo package export';
+  @override
+  String get photoExportScopeTitle => 'Export scope';
+  @override
+  String get photoExportScopeBody =>
+      'All business entries in the current book (excluding the recycle bin, system rows, and refund system rows)';
+  @override
+  String photoExportRows(int rows) => 'Business entries: $rows';
+  @override
+  String photoExportPhotosSummary(int referenced, int included) =>
+      'Photo references: $referenced · Included: $included';
+  @override
+  String photoExportSkippedSummary(int missing, int unsupported, int invalid) =>
+      'Skipped: missing $missing · unsupported $unsupported · damaged $invalid';
+  @override
+  String photoExportSpaceLine(String available, String required) =>
+      'Temporary export volume available: $available · Required: $required';
+  @override
+  String get photoExportAction => 'Export package';
+  @override
+  String get photoExportRunning => 'Exporting photo package…';
+  @override
+  String get photoExportCanceling => 'Canceling…';
+  @override
+  String get photoExportFinalizing =>
+      'Finishing the write; it cannot be canceled';
+  @override
+  String get photoExportCancel => 'Cancel export';
+  @override
+  String get photoExportCanceled => 'Export canceled; no file was created';
+  @override
+  String photoExportProgressPhotos(int done, int total) =>
+      'Processing photos $done/$total';
+  @override
+  String photoExportProgressRows(int done, int total) =>
+      'Processing rows $done/$total';
+  @override
+  String get photoExportLimitExceeded =>
+      'Export content exceeds the single-package limit: the manifest exceeds 1 MiB, skipped items exceed 5,000, or the package row/byte limits were exceeded, so no file was created. Reduce entries or restore missing photos and try again; you can use a .rstar backup to save an oversized book.';
+  @override
+  String get photoExportNoLedgerRows => 'No business entries to export';
+  @override
+  String get photoExportMismatch =>
+      'Export parameters expired; please export again';
+  @override
+  String get photoExportResultTitle => 'Export result';
+  @override
+  String get photoExportNoPhotos => _photoExportNoPhotosEn;
+  @override
+  String photoExportAllSkipped(int skipped) =>
+      _photoExportAllSkippedEn(skipped);
+  @override
+  String photoExportDone(int included) => _photoExportDoneEn(included);
+  @override
+  String get photoExportPartialNote =>
+      'Some photos were not included; see the reasons above';
+  @override
+  String get photoExportPrivacy =>
+      'The app does not automatically upload this export. If you save it to cloud storage or a synced folder, that location may upload or back it up according to its service settings. Choose a local folder to keep it on this device.';
+  @override
+  String get photoExportSkippedSectionTitle => 'Photos not included';
+  @override
+  String photoExportMissingTitle(int count) => 'Missing photos ($count)';
+  @override
+  String photoExportUnsupportedTitle(int count) => 'Cannot package ($count)';
+  @override
+  String photoExportInvalidTitle(int count) =>
+      'Damaged photo references ($count)';
+  @override
+  String photoExportSkipLine(
+    int row,
+    String position,
+    String file,
+    String reason,
+  ) => 'Exported entry $row · $position · $file · $reason';
+  @override
+  String photoExportNthPhoto(int k) => 'Photo $k';
+  @override
+  String get photoExportUnknownFile => 'Photo';
+  @override
+  String photoExportReason(String reason) => switch (reason) {
+    'missing_file' => 'File missing',
+    'unsupported_format' => 'Unsupported format',
+    'photo_too_large' =>
+      'This photo is over 8 MB and was not included in the export package',
+    'read_error' => 'Could not read photo',
+    'invalid_img_json' => 'Photo info damaged',
+    _ => 'Could not be included in the export package',
+  };
+  @override
+  String get photoExportSaveAction => 'Save export package';
+  @override
+  String get photoExportSaveAgain => 'Choose another location';
+  @override
+  String get photoExportRestart => 'Export again';
+  @override
+  String get photoExportSaved => 'Saved to the selected location';
+  @override
+  String get photoExportNotSaved => 'No file was saved';
+  @override
+  String get photoExportSaveFailed =>
+      'Save failed; choose another location or export again';
+  @override
+  String get photoExportTempKeptNote =>
+      'The temporary package is kept until you leave this page or export again';
+  @override
+  String get photoImportExportUnknownError =>
+      'Import/export failed. Please try again later.';
+  @override
+  String get photoDiagnosticsTitle => 'Details / diagnostics';
+
+  @override
+  String photoImportError(String code) => switch (code) {
+    'invalid_zip' => 'This file is not a valid ZIP photo package.',
+    'encrypted_zip' => 'Encrypted ZIP photo packages are not supported.',
+    'unsafe_path' =>
+      'The package contains an unsafe path and cannot be imported.',
+    'duplicate_entry' =>
+      'The package contains duplicate entries and cannot be imported.',
+    'file_too_large' => 'A file in the package exceeds the size limit.',
+    'too_many_entries' => 'The package has too many entries.',
+    'package_too_large' => 'The photo package exceeds the size limit.',
+    'compression_ratio' => 'A photo in the package has an abnormal compression ratio, so the import was rejected.',
+    'missing_ledger' => 'The package is missing its entries table.',
+    'multiple_ledgers' => 'The package must contain exactly one entries table.',
+    'missing_manifest' => 'The package is missing its photo list.',
+    'invalid_manifest_header' => 'The photo list has an invalid header.',
+    'invalid_manifest_row' =>
+      'The photo list contains a row that could not be read.',
+    'row_out_of_range' =>
+      'The photo list references an entry that does not exist.',
+    'invalid_order' => 'The photo order is invalid.',
+    'duplicate_mapping' => 'The photo list contains duplicate mappings.',
+    'missing_photo' => 'A photo listed in the package is missing.',
+    'orphan_photo' =>
+      'The package contains photos that are not referenced by any entry.',
+    'hash_mismatch' => 'A photo does not match the checksum in the photo list.',
+    'unsupported_photo_format' => 'The package contains an unsupported photo format (JPEG, PNG, and WebP only).',
+    'too_many_photos' => 'The package contains too many photos.',
+    'photo_too_large' => 'This photo is over 8 MB and cannot be imported.',
+    'no_ledger_rows' => 'The entries table has no rows to import.',
+    'invalid_current_generation' =>
+      'The current photo folder is invalid. Open the book and try again.',
+    'current_generation_changed' =>
+      'The photo folder changed. Please try the import again.',
+    'photo_storage_error' =>
+      'Could not save photos. Check available storage and try again.',
+    'insufficient_space' => 'Not enough free space to import this package.',
+    'canceled' => 'Import canceled.',
+    'no_current_book' => 'Open a book first.',
+    'supplement_batch_not_found' => 'Adding photos requires the exact same original import file; a renamed or re-exported table may not match.',
+    'supplement_batch_modified' =>
+      'The target batch was changed, so photos cannot be safely added.',
+    'supplement_target_has_photos' => photoSupplementConflictFallback,
+    'supplement_not_found' => 'This photo addition was not found.',
+    'supplement_already_undone' =>
+      'This photo addition has already been undone.',
+    'supplement_cross_book' => 'This photo addition belongs to another book. Switch back to that book and try again.',
+    'import_busy' =>
+      'A photo package is already being imported. Try again later.',
+    'session_not_found' =>
+      'The import session does not exist or has expired. Please try again.',
+    'invalid_export_manifest' =>
+      'The export manifest in the package is invalid.',
+    'internal_error' => 'Import failed. Please try again later.',
+    _ => photoImportExportUnknownError,
+  };
+
+  @override
+  String photoExportError(String code) => switch (code) {
+    'book_not_found' => 'The current book could not be found.',
+    'invalid_current_generation' =>
+      'The current photo folder is invalid, so photos cannot be exported.',
+    'export_limit_exceeded' => photoExportLimitExceeded,
+    'no_ledger_rows' => photoExportNoLedgerRows,
+    'exported_at_mismatch' => photoExportMismatch,
+    'insufficient_space' =>
+      'Not enough free space to create the export package.',
+    'export_busy' =>
+      'A photo package is already being exported. Try again later.',
+    'session_not_found' =>
+      'The export session does not exist or has expired. Please export again.',
+    'canceled' => 'Export canceled.',
+    'export_write_error' => 'Could not write the export package. Check available storage and try again.',
+    'internal_error' => 'Export failed. Please try again later.',
+    _ => photoImportExportUnknownError,
+  };
 
   @override
   String get currencyLoading => 'Loading currency…';

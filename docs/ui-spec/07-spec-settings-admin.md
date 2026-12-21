@@ -209,11 +209,15 @@
 
 ### 8.2 导入与导出（`/import-export`）
 
-- 顶部 `导入 / 导出` 分段按钮；导入段只有单一入口「导入标准账单（CSV / XLSX）」，严格校验 18 列标准单表（`docs/import/standard-ledger-v1.md`），文件选择支持 `.csv` / `.xlsx`；旧账单与旧导出经离线转换 Skill 转标准表后再导入。缺失账户/分类/成员整单拒绝不自动建项；重复导入被拦截，确认后可按 `allowDuplicate` 重试；导入报告显示总行数/导入/跳过/问题行（行号 + 错误码）；导入批次列表最近 20 条，历史 `xxjz-*` 批次只读不可撤销并标注，普通批次可撤销（确认后 `undoImportBatch`）；选文件缓存副本在 `finally` 清理。
-- **导出**：提供标准 18 列 CSV、单表 XLSX（工作表 `账单`）与照片 ZIP 导出（照片走 `.rstar`/照片导出，不随标准表往返；退款子单/差额行、系统对账行、组合分组、拆分合并血缘、关联组、核对标记、周期绑定等不往返）。导出范围选择弹层：**本月 / 今年 / 全部 / 自定义**：
+- 顶部 `导入 / 导出` 分段按钮；导入段保留「导入标准账单（CSV / XLSX）」入口与「导入带图片的账单包（ZIP）」（`photo-package-v1`，`docs/import/photo-package-v1.md`），已有 Skill 卡等入口不删。标准表严格校验 18 列标准单表（`docs/import/standard-ledger-v1.md`），文件选择支持 `.csv` / `.xlsx`；旧账单与旧导出经离线转换 Skill 转标准表后再导入。缺失账户/分类/成员整单拒绝不自动建项；重复导入被拦截，确认后可按 `allowDuplicate` 重试；导入报告显示总行数/导入/跳过/问题行（行号 + 错误码）；导入批次列表最近 20 条，历史 `xxjz-*` 批次只读不可撤销并标注，普通批次可撤销（确认后 `undoImportBatch`）；选文件缓存副本在 `finally` 清理。
+- **图文包导入**：选 ZIP 后先只读 `photoImportProbe` 并在确认页展示包内图片数/解压总量、照片卷可用空间与所需空间（`total_uncompressed_bytes + 8 MiB + 32 MiB`；跨卷另查缓存卷），以及匹配到的既有批次（源文件名/导入时间/总行数）。`source_file_name` 取 `PickedFile.name`（为空才回落路径 basename），不使用 SAF 缓存副本名。补图冲突（`conflict_rows > 0 || invalid_img_rows > 0`）在确认页先显示冻结文案 `photoSupplementConflict`（N=`conflict_rows`、M=`invalid_img_rows` 总数，两计数可重叠；不展示异常行号/逐行异常），禁用补图主操作并提供取消/作为新账单导入；有效冲突行只列 `conflict_items`（最多 200 条），仅 `conflict_rows > 200` 标「仅列前 200 行」。begin 竞争复检命中冲突时用通用兜底 `photoSupplementConflictFallback`，不伪造 N/M。`New+allowDuplicate=false` 返回重复（`CSV_ERR/XLSX_ERR:duplicate:<id>`）时展示既有批次信息，主操作进入 `SupplementExisting`，保留取消与显式作为新账单导入；`supplement_batch_not_found` 说明补图要求原账单文件字节完全一致。
+- **图文包导入进度/取消/审计**：begin 后每 200ms 轮询 `photoImportPoll` 显示图片/流水进度；`Running` 可取消，`Canceling` 禁用并显示「正在取消…」，`Finalizing` 禁用并显示「正在完成写入，不能取消」；`cancel()` 返回 `false` 后立即 `poll`，按即时状态显示「正在取消…/正在完成/已完成/失败/已取消」，只有 `Canceled` 才显示取消成功且不误报写入。probe 加载可取消，迟到结果不弹确认页也不调 begin；页面退出对活跃导入/导出调用 cancel；缓存副本在终态后清理。结果卡展示导入/跳过/issue（`CSV_ERR:/XLSX_ERR:` 继续走既有映射）与补图目标元信息、受影响行数、图片挂接/新写/复用；补图成功可撤销，确认框写明冻结后果，撤销后展示 affected_rows/removed_keys/removed_files。批次列表每行可打开补图记录审计（`list_photo_supplements`，含已撤销记录的时间/行数/源文件名/状态），支持再次确认后撤销；重复撤销/不存在/跨账本/人工改动保护均走本地化映射。另有「清理导入残留图片」入口调用 `cleanup_photo_import_orphans`。
+- **导出**：保留标准 18 列 CSV、单表 XLSX（工作表 `账单`）、旧「导出图片 ZIP」与新增「导出带图片的账单包（ZIP）」入口。旧照片 ZIP 保持原语义并注明「仅图片打包，含 manifest.csv；不含账单表/行映射」。标准表与图文包导出范围选择弹层：**本月 / 今年 / 全部 / 自定义**：
   - **本月（A14）**：按当前账本 `monthStart` 计算账单月窗口 `exportBillingMonthWindow(now, monthStart)`（不是固定自然月），副标题显示本地起止日「当前账单月：YYYY-MM-DD 至 YYYY-MM-DD」（截止取右开边界 −1ms 的本地日期）。
   - 今年为本地自然年 `[year-01-01, next-year-01-01)`；全部为 0/0；自定为本地日期闭区间转 `[start 0点, end+1天 0点)`。
 - **CSV/XLSX 导出流程**：导出到临时文件 → `runExportWithTempCleanup` 确保成功/取消/异常所有路径都删除临时文件 → 通过 SAF `saveFileAs` 另存；结果三态：`true` → `exportCsvDone(rows)`；`false` → `exportCancelled`「已取消保存」；`null`/平台异常 → `backupSaveFailed`「另存备份失败，请重试」。导出异常在页面显示错误卡（含重试）并 toast「操作失败：…」（`importExportFailed`）。照片 ZIP 同样在 `finally` 清理临时 zip，取消提示 `exportCancelled`。
+- **图文包导出流程**：先 `photoExportProbe(book_id, utc_offset_ms, exported_at_ms)`（`exported_at_ms` 取当前 UTC 毫秒并保存回显值）；0 行业务流水提示「无业务流水可导出」，不确认、不调用 begin、不写文件；超限只显示 `export_limit_exceeded` 固定上限文案，不展示实际 N/M。确认页列出导出范围、行数、引用/可放入图片、三类跳过与空间（`available_bytes = storageFreeBytes(outDir)` 与 `required_export_bytes` 比较，严格小于报 `insufficient_space`，等于通过）及冻结隐私文案；确认后 `photoExportBegin` 必须传同一 `exported_at_ms`，确认页/调用实参/probe 回显不一致时在 begin 前报 `exported_at_mismatch`。导出进度/取消与导入共用状态映射（`Running`/`Canceling`/`Finalizing`/`Done`/`Failed`/`Canceled`；`cancel()==false` 后立即 poll 按即时状态显示，仅 `Canceled` 报取消成功）。
+- **导出结果、缺图报告与 SAF**：三类跳过（缺图/不可打包/记录损坏）先于成功状态展示，明细按「导出的第 N 条流水 · 第 K 张 · 文件名 · 原因」渲染，K 优先 `source_order`、再取 `source_index + 1`；整行 `img_json` 语法损坏时整体替换位置片段为「位置未知（图片记录损坏）」，不拼成「第 位置未知… 张」，不显示原始 key/内部字段/reason 码/稳定码。成功主文案区分空账本不导出、零图「账单已导出（这本账没有图片）」、全跳过「账单已导出，图片 0 张，有 X 张未放入（查看原因）」与正常/部分包含；有跳过时先看原因且不显示纯成功勾。结果通过 SAF `saveFileAs` 另存临时 ZIP，成功、用户取消、保存失败三态分开提示；取消保存不等于导出取消，保留临时 ZIP 供「再选位置/重新导出」，成功保存、离开页面、重新导出或取消/失败时清理临时 ZIP 与 `.part`。确认页与结果页均展示隐私说明（App 不自动上传；选网盘/同步文件夹可能由该服务上传或备份，仅本机请选本地文件夹）。
 
 ## 9. 自动记账（`/auto-bookkeeping`，A07 / B10 / WP-12b）
 
@@ -242,7 +246,7 @@
 | 日历 | ✅ `dayGroupsWindow` 按账单月窗口取数；节假日缓存读写走 configs | 节假日网络请求在 Dart `HolidayService`，不新增 bridge |
 | 报销 | ✅ `listWaitReimbursePage`、`searchDetailsPage(bxState=2)` 的 `matchedNetCents`、`nextBxState`、`setBxState` | 无独立 `bx_confirm` 接口 |
 | 回收站 | ✅ `listRecycle`、`restoreRecycleBatch` / `purgeRecycleBatch`（scope 0/1/2，All-or-Nothing）、`purgeRecycle` | 无 |
-| 备份 / 导入导出 | ✅ `.rstar` 预检/确认/取消/恢复、旧 `.db` 恢复、`exportCsv` / `exportXlsx` / `exportPhotosZip`、`importCsv` / `importXlsx` / `listImportBatches` / `undoImportBatch`；SAF 经平台通道 | 无 |
+| 备份 / 导入导出 | ✅ `.rstar` 预检/确认/取消/恢复、旧 `.db` 恢复、`exportCsv` / `exportXlsx` / `exportPhotosZip`、`importCsv` / `importXlsx` / `listImportBatches` / `undoImportBatch`；图文包 `photoImportProbe/Begin/Poll/Cancel`、`photoExportProbe/Begin/Poll/Cancel`、补图撤销/审计/孤儿清理与 `storageFreeBytes`；SAF 经平台通道 | 无 |
 | 自动记账 | ✅ `autoSettings` / `autoSettingsWindow` / `autoApps` / `autoDrafts` / `listAutoDetails` / `autoConfirmDraft` / 草稿确认/丢弃与规则目录、订阅、原生状态通道 | 无 |
 
 ## 11. 验收（当前关键回归）
@@ -254,7 +258,7 @@
 5. **预算**：月度预算可翻上/下月且按 `month_start` 窗口；预算详情编辑/删除/报表/重试可用；新建预算金额 0 内联报错并保留弹层；周期预算分组头编辑/删除可达、删除组预算项归未分组；自定义周期非法天数内联报错不回退；预算组空名内联。
 6. **分类与账本**：分类顶栏 `⋮` 重命名一级组可打开（空名内联），二级行单击打开编辑；拖动排序失败回滚；切档竞态旧响应不覆盖；加载失败可重试；账本空名内联 `bookNameRequired`；月起算日设置与账本切换生效。
 7. **首页 B07 与回收站**：老库缺键/旧默认仅触发一次迁移提示，关闭写 `migrated_v2=1` 不再弹；全新安装静默；自定义/显式清空不动；探测失败不误置 1；快捷入口 5/5 满时置灰并提示上限；回收站提示计数等于 6 UI 页签（8 内部 tab）总和；首页空月「全部明细」与今日卡跳 `/list`。
-8. **备份与导入导出**：导出「本月」按账本 `monthStart` 计算账单月窗口，副标题起止日期正确（如 `month_start=15` 跨月）；CSV/XLSX 临时文件在成功/取消/异常路径均清理；SAF 成功/取消/失败三态提示正确（取消不误报失败）；恢复文件后的 `rstar-import-*.db` 与 SAF 缓存副本在所有路径清理；导入标准表重复拦截/批次撤销/旧批次只读符合 §8.2。
+8. **备份与导入导出**：导出「本月」按账本 `monthStart` 计算账单月窗口，副标题起止日期正确（如 `month_start=15` 跨月）；CSV/XLSX 临时文件在成功/取消/异常路径均清理；SAF 成功/取消/失败三态提示正确（取消不误报失败）；恢复文件后的 `rstar-import-*.db` 与 SAF 缓存副本在所有路径清理；导入标准表重复拦截/批次撤销/旧批次只读符合 §8.2；图文包确认/冲突 200 与 201 截断、补图撤销审计、导入/导出空间边界、导出 0 行/超限/三类跳过/整行损坏位置、取消即时映射、SAF 隐私与临时文件清理符合 §8.2。
 9. **回收站**：6 档页签计数正确（分类 2+3、预算 5+6）；多选恢复/彻底删除与清空当前页签/全回收站 scope 参数正确；任一失败整批回滚并提示；组合分片提示与退款父单提示正确。
 10. **报销**：待报销合计 = `totalCents` 不标已扣退款；已报销合计 = `matchedNetCents` 且标「已报销净额（已扣退款）」；状态推进失败提示不崩；行点击/空态动作返回后刷新。
 11. **自动记账**：目标账本软删显示横幅并可重选账本（重选后默认账户归 0）；草稿「删除」必弹确认，「编辑并确认」校验金额/同账户并提交，确认/丢弃失败保留草稿；「自动记账规则管理」打开真实规则页（应用/订阅页签）而非占位页；返回后刷新状态。

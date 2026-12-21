@@ -624,6 +624,25 @@ class PlatformChannel {
     }
   }
 
+  /// 查询 [path] 所在卷对 App 可用的字节数；平台不可用/异常返回 null。
+  ///
+  /// Android 侧用 `StatFs.availableBytes`（不新增权限）；[path] 尚未创建时
+  /// 原生会沿父目录找到最近的已存在目录再查询。
+  static Future<int?> storageFreeBytes(String path) async {
+    final trimmed = path.trim();
+    if (trimmed.isEmpty) return null;
+    try {
+      return await _channel.invokeMethod<int>(
+        'storageFreeBytes',
+        <String, Object?>{'path': trimmed},
+      );
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
   /// 原生检测已装应用（ADR-0082 §5.7）。
   ///
   /// [apps] 由 Dart 按当前 `rule_catalog` 生成：`[{key, name, probePackages}]`；

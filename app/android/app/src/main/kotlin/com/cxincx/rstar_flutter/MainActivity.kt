@@ -14,6 +14,7 @@ import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
+import android.os.StatFs
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -293,6 +294,14 @@ class MainActivity : FlutterActivity() {
                             result.error("bad_args", "srcPath/name 为空", null)
                         } else {
                             saveFileAs(src, name, result)
+                        }
+                    }
+                    "storageFreeBytes" -> {
+                        val path = call.argument<String>("path")
+                        if (path.isNullOrEmpty()) {
+                            result.error("bad_args", "path 为空", null)
+                        } else {
+                            result.success(storageFreeBytes(path))
                         }
                     }
                     "showPreviewPanel" -> {
@@ -672,6 +681,25 @@ class MainActivity : FlutterActivity() {
         } catch (e: Exception) {
             pendingSave = null
             result.error("no_saver", e.message, null)
+        }
+    }
+
+    /**
+     * 查询 [path] 所在卷对 App 可用的字节数（不新增权限）。
+     *
+     * [path] 可能尚未创建（如首次导入前的照片根目录），沿父目录找到最近的
+     * 已存在目录再调用 StatFs；无法解析时返回 null，由 Dart 按空间不足拒绝。
+     */
+    private fun storageFreeBytes(path: String): Long? {
+        return try {
+            var existing = File(path)
+            while (!existing.exists() && existing.parentFile != null) {
+                existing = existing.parentFile
+            }
+            if (!existing.exists()) return null
+            StatFs(existing.absolutePath).availableBytes
+        } catch (_: Throwable) {
+            null
         }
     }
 
