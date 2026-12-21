@@ -2124,7 +2124,7 @@ pub fn apply_staged_photo_package(
     };
     // 图片落位准备（去重后的唯一内容文件）。
     let unique_files = unique_photo_files(&staged.inspection);
-    let mut newly_placed: Vec<PathBuf> = Vec::new();
+    let mut newly_placed = PlacedFilesGuard::new();
     let mut photos_written = 0i64;
     let mut photos_reused = 0i64;
     let photos_linked = i64::try_from(staged.inspection.photos.len()).unwrap_or(i64::MAX);
@@ -2207,7 +2207,15 @@ pub fn apply_staged_photo_package(
                 match place_staged_atomic(&staged_path, &photo.sha256, &final_dir, &final_name) {
                     Ok(PlaceOutcome::New) => {
                         photos_written += 1;
-                        newly_placed.push(final_dir.join(final_name));
+                        newly_placed.track(final_dir.join(final_name));
+                        #[cfg(test)]
+                        {
+                            let panic_now =
+                                PANIC_AFTER_FIRST_PLACE.with(|flag| flag.replace(false));
+                            if panic_now {
+                                panic!("forced panic after placing photo before commit");
+                            }
+                        }
                     }
                     Ok(PlaceOutcome::Reused) => {
                         photos_reused += 1;
@@ -2337,6 +2345,7 @@ pub fn apply_staged_photo_package(
             }
         };
         tx.commit()?;
+        newly_placed.disarm();
         Ok(report)
     })();
     match apply_result {
@@ -2347,15 +2356,51 @@ pub fn apply_staged_photo_package(
             Ok(report)
         }
         Err(err) => {
-            // 任何失败：回滚由事务守卫完成（未提交），删除本次新落位文件；复用既有不删。
-            for path in &newly_placed {
-                let _ = std::fs::remove_file(path);
-            }
+            // 任何失败：回滚由事务守卫完成（未提交），RAII 守卫删除本次新落位文件；复用既有不删。
+            drop(newly_placed);
             let _ = std::fs::remove_dir_all(&staged.staging_dir);
             staged.defused = true;
             Err(err)
         }
     }
+}
+
+/// 记录本次新落位的最终照片文件；未提交即失败或 panic 时由 `Drop` 清理。
+struct PlacedFilesGuard {
+    paths: Vec<PathBuf>,
+    armed: bool,
+}
+
+impl PlacedFilesGuard {
+    fn new() -> Self {
+        Self {
+            paths: Vec::new(),
+            armed: true,
+        }
+    }
+
+    fn track(&mut self, path: PathBuf) {
+        self.paths.push(path);
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for PlacedFilesGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            for path in &self.paths {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static PANIC_AFTER_FIRST_PLACE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 // ---------------------------------------------------------------------------
@@ -5164,6 +5209,55 @@ mod tests {
             .join("photos/book_1")
             .join(format!("import_{sha}.jpg"))
             .is_file());
+    }
+
+    #[test]
+    fn panic_after_first_place_cleans_final_files_staging_and_db() {
+        let env = TestEnv::new("panic-after-place");
+        let conn = seeded_conn();
+        let ledger = valid_ledger_csv(1);
+        let first_photo = jpeg(b"panic-first");
+        let second_photo = jpeg(b"panic-second");
+        let pkg = build_package(
+            "ledger.csv",
+            ledger.as_bytes(),
+            &[
+                pkg_photo(1, 1, "photos/r1/1.jpg", first_photo.clone()),
+                pkg_photo(1, 2, "photos/r1/2.jpg", second_photo),
+            ],
+            false,
+            None,
+            &[],
+        );
+        let path = env.write_pkg("panic.zip", &pkg);
+        let opts = opts_for(&env.photo_root, PhotoImportMode::New);
+        let staged = stage_photo_package(&path, &opts, &PhotoImportHooks::default()).unwrap();
+        let staging_dir = staged.staging_dir.clone();
+        let first_final = env
+            .book_dir(1)
+            .join(format!("import_{}.jpg", sha256_hex(&first_photo)));
+        let details_before = detail_count(&conn);
+        let batches_before: i64 = conn
+            .query_row("SELECT COUNT(*) FROM import_batches", [], |row| row.get(0))
+            .unwrap();
+        PANIC_AFTER_FIRST_PLACE.with(|flag| flag.set(true));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            apply_staged_photo_package(&conn, 1, &opts, staged, &PhotoImportHooks::default())
+        }));
+        assert!(result.is_err(), "注入的 panic 应向上传播供 worker 捕获");
+        assert!(
+            !first_final.exists(),
+            "未提交的新落位文件必须被 RAII 守卫清理"
+        );
+        let no_leftover_files = !env.book_dir(1).exists()
+            || std::fs::read_dir(env.book_dir(1)).unwrap().next().is_none();
+        assert!(no_leftover_files, "book 目录不得残留文件");
+        assert!(!staging_dir.exists(), "staging 必须由 Drop 清理");
+        assert_eq!(detail_count(&conn), details_before);
+        let batches_after: i64 = conn
+            .query_row("SELECT COUNT(*) FROM import_batches", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(batches_after, batches_before);
     }
 
     #[test]
