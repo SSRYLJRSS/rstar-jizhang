@@ -10,7 +10,6 @@ import re
 import shutil
 import sys
 import tempfile
-import zipfile
 
 sys.dont_write_bytecode = True
 
@@ -27,7 +26,6 @@ sys.path.insert(0, os.path.join(SKILL_SRC, "scripts"))
 from ledger_common import SPEC_FILENAME, SPEC_SHA_FILENAME, verify_spec_sha  # noqa: E402
 
 TOP_NAME = "rstar-ledger-converter"
-ZIP_DATE = (2020, 1, 1, 0, 0, 0)
 SEMVER_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 
 
@@ -52,18 +50,12 @@ def write_bytes(path, data):
 
 
 def copy_tree_files(src_dir, dst_dir, skip_names=()):
-    if not os.path.isdir(src_dir):
-        raise PackageError("required source directory is missing")
-    copied = 0
-    for name in sorted(os.listdir(src_dir)):
-        if name in skip_names or name == "__pycache__" or name.endswith(".pyc"):
-            continue
-        src = os.path.join(src_dir, name)
-        if not os.path.isfile(src):
-            continue
-        write_bytes(os.path.join(dst_dir, name), read_bytes(src))
-        copied += 1
-    return copied
+    return package_skillhub.copy_tree_files(
+        src_dir,
+        dst_dir,
+        skip_names=skip_names,
+        error_cls=PackageError,
+    )
 
 
 def load_version():
@@ -185,23 +177,7 @@ def build_package(stage_root):
 
 
 def write_zip(root, zip_path):
-    entries = []
-    for dirpath, _dirnames, filenames in os.walk(root):
-        for filename in filenames:
-            full = os.path.join(dirpath, filename)
-            rel = os.path.relpath(full, root).replace(os.sep, "/")
-            entries.append((rel, full))
-    entries.sort(key=lambda item: item[0])
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for rel, full in entries:
-            data = read_bytes(full)
-            info = zipfile.ZipInfo(TOP_NAME + "/" + rel, date_time=ZIP_DATE)
-            info.compress_type = zipfile.ZIP_DEFLATED
-            info.create_system = 3
-            info.external_attr = 0o100644 << 16
-            archive.writestr(info, data)
-    with open(zip_path, "rb") as handle:
-        return hashlib.sha256(handle.read()).hexdigest()
+    return package_skillhub.write_deterministic_zip(root, TOP_NAME, zip_path)
 
 
 def parse_args(argv):

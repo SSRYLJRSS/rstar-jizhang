@@ -12,6 +12,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.parse
+import zipfile
 
 sys.dont_write_bytecode = True
 
@@ -25,6 +27,8 @@ GITHUB_BLOB = "https://github.com/SSRYLJRSS/rstar-jizhang/blob/main/"
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SEMVER_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 MARKDOWN_LINK_RE = re.compile(r"\]\(([^)\s]+)\)")
+REFERENCE_DEF_RE = re.compile(r"^[ \t]{0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]+)>|(\S+))")
+ZIP_DATE = (2020, 1, 1, 0, 0, 0)
 
 SKILLS = {
     "rule-author": {
@@ -48,7 +52,7 @@ PLATFORM_FRONTMATTER_KEYS = (
 )
 
 USAGE = (
-    "usage: package_skillhub.py --skill <rule-author|ledger-converter> [--out <dir>] [--meta <json>]\n"
+    "usage: package_skillhub.py --skill <rule-author|ledger-converter> [--out <dir>] [--zip <zip>] [--meta <json>]\n"
     "       package_skillhub.py --check [--meta <json>]"
 )
 
@@ -272,6 +276,9 @@ def inject_skillhub_frontmatter(text, meta, version):
 def adapt_quickstart(text, skill_key):
     if skill_key not in SKILLS:
         raise SkillHubError("unknown skill key: " + str(skill_key))
+    # Normalize working-tree line endings so Windows/macOS/Linux checkouts
+    # produce identical QUICKSTART.md bytes.
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     own_dir = os.path.basename(SKILLS[skill_key]["skill_dir"])
     is_rule = skill_key == "rule-author"
     is_converter = skill_key == "ledger-converter"
@@ -327,6 +334,49 @@ def adapt_quickstart(text, skill_key):
     )
 
 
+def copy_tree_files(src_dir, dst_dir, transform=None, skip_names=(), error_cls=SkillHubError):
+    # Recursively copy regular files in name order. Symlinks and special files
+    # are rejected so a package can never pull in host-only content silently.
+    if not os.path.isdir(src_dir):
+        raise error_cls("required source directory is missing")
+    copied = 0
+
+    def walk(src, dst, rel_prefix):
+        nonlocal copied
+        for name in sorted(os.listdir(src)):
+            src_path = os.path.join(src, name)
+            rel = rel_prefix + name
+            is_junction = getattr(os.path, "isjunction", None)
+            if os.path.islink(src_path) or (
+                is_junction is not None and is_junction(src_path)
+            ):
+                raise error_cls("symlink/junction not allowed in skill package: " + rel)
+            if os.path.isdir(src_path):
+                if name == "__pycache__" or name in skip_names:
+                    continue
+                walk(src_path, os.path.join(dst, name), rel + "/")
+                continue
+            if not os.path.isfile(src_path):
+                raise error_cls("unsupported file type in skill package: " + rel)
+            if name.endswith(".pyc"):
+                continue
+            try:
+                data = read_bytes(src_path, rel)
+            except SkillHubError as exc:
+                raise error_cls(str(exc))
+            if transform is not None and name.endswith(".md"):
+                try:
+                    text = data.decode("utf-8")
+                except UnicodeDecodeError:
+                    raise error_cls("markdown file is not valid UTF-8: " + rel)
+                data = transform(text, rel).encode("utf-8")
+            write_bytes(os.path.join(dst, name), data)
+            copied += 1
+
+    walk(src_dir, dst_dir, "")
+    return copied
+
+
 def list_package_files(root):
     files = []
     for dirpath, dirnames, filenames in os.walk(root):
@@ -335,6 +385,22 @@ def list_package_files(root):
             full = os.path.join(dirpath, filename)
             files.append(os.path.relpath(full, root).replace(os.sep, "/"))
     return sorted(files)
+
+
+def write_deterministic_zip(root, top_name, zip_path):
+    entries = list_package_files(root)
+    parent = os.path.dirname(zip_path)
+    if parent and not os.path.isdir(parent):
+        os.makedirs(parent)
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for rel in entries:
+            data = read_bytes(os.path.join(root, *rel.split("/")), rel)
+            info = zipfile.ZipInfo(top_name + "/" + rel, date_time=ZIP_DATE)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            archive.writestr(info, data)
+    return hashlib.sha256(read_bytes(zip_path, "zip output")).hexdigest()
 
 
 def recompute_sha256sums(root):
@@ -375,6 +441,60 @@ def verify_sha256sums(root):
     return len(entries)
 
 
+def _inline_link_targets(text):
+    targets = []
+    index = 0
+    length = len(text)
+    while True:
+        pos = text.find("](", index)
+        if pos < 0:
+            break
+        cursor = pos + 2
+        while cursor < length and text[cursor] in " \t":
+            cursor += 1
+        if cursor < length and text[cursor] == "<":
+            end = text.find(">", cursor + 1)
+            if end >= 0:
+                targets.append(text[cursor + 1 : end])
+                index = end + 1
+                continue
+            index = cursor + 1
+            continue
+        start = cursor
+        depth = 0
+        while cursor < length:
+            ch = text[cursor]
+            if ch == "\\" and cursor + 1 < length:
+                cursor += 2
+                continue
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                if depth == 0:
+                    break
+                depth -= 1
+            elif ch in " \t\n\r" and depth == 0:
+                break
+            cursor += 1
+        if cursor > start:
+            targets.append(text[start:cursor])
+        index = max(cursor + 1, pos + 2)
+    return targets
+
+
+def markdown_link_targets(text):
+    # Controlled docs are checked for inline links (including <path with spaces>)
+    # and reference definitions. Raw HTML href, bare autolinks and shortcut
+    # reference uses are outside this validator; external URL schemes are
+    # skipped only when resolving, never treated as package-local files.
+    targets = _inline_link_targets(text)
+    for line in text.splitlines():
+        match = REFERENCE_DEF_RE.match(line)
+        if match:
+            targets.append(match.group(2) or match.group(3))
+    return targets
+
+
 def verify_markdown_links(root):
     root_abs = os.path.abspath(root)
     for dirpath, dirnames, filenames in os.walk(root):
@@ -385,19 +505,17 @@ def verify_markdown_links(root):
             path = os.path.join(dirpath, filename)
             text = read_text(path, "markdown file")
             rel_doc = os.path.relpath(path, root).replace(os.sep, "/")
-            for match in MARKDOWN_LINK_RE.finditer(text):
-                target = match.group(1)
-                if target.startswith(
-                    ("http://", "https://", "mailto:", "tel:", "#")
-                ):
+            for target in markdown_link_targets(text):
+                if target.startswith(("#", "http://", "https://", "mailto:", "tel:", "data:")):
                     continue
                 if target.startswith("/"):
                     raise SkillHubError("absolute markdown link in " + rel_doc)
                 target_path = target.split("#", 1)[0]
                 if not target_path:
                     continue
+                decoded = urllib.parse.unquote(target_path)
                 resolved = os.path.abspath(
-                    os.path.join(os.path.dirname(path), target_path)
+                    os.path.join(os.path.dirname(path), decoded)
                 )
                 if not (
                     resolved == root_abs or resolved.startswith(root_abs + os.sep)
@@ -409,6 +527,45 @@ def verify_markdown_links(root):
                     raise SkillHubError(
                         "broken markdown link in " + rel_doc + ": " + target
                     )
+
+
+def _self_check_markdown_links():
+    stage = tempfile.mkdtemp(prefix="rstar-mdlinks-")
+    try:
+        with open(os.path.join(stage, "a b.md"), "w", encoding="utf-8", newline="\n") as handle:
+            handle.write("# nested\n")
+        good = "\n".join(
+            [
+                "[inline](<a b.md>)",
+                "[encoded](a%20b.md)",
+                "[ref text][ref]",
+                "",
+                "[ref]: a%20b.md",
+            ]
+        )
+        with open(os.path.join(stage, "good.md"), "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(good)
+        verify_markdown_links(stage)
+        bad_cases = [
+            ("reference", "[x][ref]\n\n[ref]: missing.md\n"),
+            ("encoded", "[x](missing%20file.md)\n"),
+            ("angle", "[x](<missing file.md>)\n"),
+        ]
+        for label, text in bad_cases:
+            path = os.path.join(stage, "bad-" + label + ".md")
+            with open(path, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(text)
+            try:
+                verify_markdown_links(stage)
+            except SkillHubError:
+                os.remove(path)
+                continue
+            raise SkillHubError(
+                "markdown link validator accepted broken " + label + " link"
+            )
+        return True
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
 
 
 def run_self_test(root):
@@ -440,7 +597,7 @@ def load_packager(skill_key):
     return module
 
 
-def build_skillhub(skill_key, out_dir=None, meta_path=None):
+def build_skillhub(skill_key, out_dir=None, zip_path=None, meta_path=None):
     if skill_key not in SKILLS:
         raise SkillHubError("unknown skill key: " + str(skill_key))
     distribution = load_distribution(meta_path)
@@ -495,11 +652,27 @@ def build_skillhub(skill_key, out_dir=None, meta_path=None):
         verify_markdown_links(root)
         self_test_line = run_self_test(root)
 
+        explicit_out = out_dir is not None
         if out_dir is None:
             out_dir = os.path.join(REPO_ROOT, "dist", "skillhub", meta["slug"])
         out_dir = os.path.abspath(out_dir)
         if out_dir in (os.path.abspath(REPO_ROOT), os.path.abspath(os.getcwd())):
             raise SkillHubError("refusing to replace repository root or cwd")
+        if zip_path is None:
+            if explicit_out:
+                zip_path = out_dir + ".zip"
+            else:
+                zip_path = os.path.join(
+                    REPO_ROOT,
+                    "dist",
+                    "skillhub",
+                    meta["slug"] + "-skillhub-" + meta["version"] + ".zip",
+                )
+        zip_path = os.path.abspath(zip_path)
+        if zip_path == out_dir or zip_path.startswith(out_dir + os.sep):
+            raise SkillHubError("zip output must be outside the SkillHub directory")
+        if zip_path in (os.path.abspath(REPO_ROOT), os.path.abspath(os.getcwd())):
+            raise SkillHubError("refusing to overwrite repository root or cwd as zip")
         if os.path.exists(out_dir):
             if os.path.isdir(out_dir):
                 shutil.rmtree(out_dir)
@@ -509,11 +682,14 @@ def build_skillhub(skill_key, out_dir=None, meta_path=None):
         if parent and not os.path.isdir(parent):
             os.makedirs(parent)
         shutil.copytree(root, out_dir)
+        zip_sha256 = write_deterministic_zip(root, meta["slug"], zip_path)
         return {
             "skill": skill_key,
             "slug": meta["slug"],
             "version": meta["version"],
             "out": out_dir,
+            "zip": zip_path,
+            "zip_sha256": zip_sha256,
             "files": len(list_package_files(out_dir)),
             "self_test": self_test_line,
         }
@@ -545,11 +721,13 @@ def run_check(meta_path=None):
         lines.append("%s %s (%s)" % (skill_key, version, meta["file"]))
     if not os.path.isfile(LICENSE_SRC):
         raise SkillHubError("LICENSE is missing")
+    _self_check_markdown_links()
+    lines.append("markdown links: inline/angle/reference/percent-encoded ok")
     return lines
 
 
 def parse_args(argv):
-    options = {"skill": None, "out": None, "meta": None}
+    options = {"skill": None, "out": None, "zip": None, "meta": None}
     check = False
     index = 0
     while index < len(argv):
@@ -557,7 +735,7 @@ def parse_args(argv):
         if arg == "--check":
             check = True
             index += 1
-        elif arg in ("--skill", "--out", "--meta"):
+        elif arg in ("--skill", "--out", "--zip", "--meta"):
             if index + 1 >= len(argv):
                 return None, "missing value for " + arg
             name = arg[2:]
@@ -568,8 +746,12 @@ def parse_args(argv):
         else:
             return None, "unknown argument " + arg
     if check:
-        if options["skill"] is not None or options["out"] is not None:
-            return None, "--check cannot be combined with --skill or --out"
+        if (
+            options["skill"] is not None
+            or options["out"] is not None
+            or options["zip"] is not None
+        ):
+            return None, "--check cannot be combined with --skill, --out or --zip"
         return {"check": True, "meta": options["meta"]}, None
     if options["skill"] is None:
         return None, "--skill is required"
@@ -579,6 +761,7 @@ def parse_args(argv):
         "check": False,
         "skill": options["skill"],
         "out": options["out"],
+        "zip": options["zip"],
         "meta": options["meta"],
     }, None
 
@@ -595,23 +778,28 @@ def main(argv):
                 sys.stdout.write("skill metadata: " + line + "\n")
             sys.stdout.write("check: ok\n")
             return 0
-        result = build_skillhub(args["skill"], args["out"], args["meta"])
+        result = build_skillhub(args["skill"], args["out"], args["zip"], args["meta"])
     except SkillHubError as exc:
         sys.stderr.write("error: " + str(exc) + "\n")
         return 1
     except OSError:
         sys.stderr.write("error: cannot write SkillHub package\n")
         return 2
-    rel_out = result["out"]
-    try:
-        rel_out = os.path.relpath(result["out"], REPO_ROOT).replace(os.sep, "/")
-    except ValueError:
-        rel_out = result["out"]
+    def display_path(path):
+        try:
+            return os.path.relpath(path, REPO_ROOT).replace(os.sep, "/")
+        except ValueError:
+            return path
+
+    rel_out = display_path(result["out"])
+    rel_zip = display_path(result["zip"])
     sys.stdout.write("slug: " + result["slug"] + "\n")
     sys.stdout.write("version: " + result["version"] + "\n")
     sys.stdout.write("files: %d\n" % result["files"])
     sys.stdout.write("self_test: " + result["self_test"] + "\n")
     sys.stdout.write("out: " + rel_out + "\n")
+    sys.stdout.write("zip: " + rel_zip + "\n")
+    sys.stdout.write("zip sha256: " + result["zip_sha256"] + "\n")
     return 0
 
 

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # 规则作者 Skill 门禁：
 # 1) 找可执行的 Python 3.8+（python3 / python / py -3，找不到失败）；
-# 2) 静态检查 skills/**/*.md 的相对 Markdown 链接存在；
-# 3) 连续打包两次断言确定性，zip 文件名按 VERSION（SemVer）生成；
-# 4) 解压后断言 zip 顶层仅 rstar-rule-author/、规范 md/sha 逐字节一致且原始字节 sha256 严格匹配
-#    （LF，无 CRLF 规范化）、SHA256SUMS 覆盖且全部匹配、包内 md 链接存在，LICENSE/VERSION/
-#    QUICKSTART.md（源 + 链接改写）与仓库一致；
-# 5) package_skillhub.py 生成 SkillHub 变体：确定性、frontmatter 必填字段/版本一致、负例拒绝；
-# 6) CRLF 规范 md 负例必须被 verify_spec_sha 与 self_test 拒绝；模板可校验；
-# 7) 运行仓库根与解压包内 self_test.py，打印规范 sha256 与各 suite 用例数。
+# 2) 先按固定不可变清单断言 docs/rules/** 全部冻结文件摘要，再做后续 cmp/打包检查；
+# 3) 静态检查 skills/**/*.md 的相对 Markdown 链接（内联/尖括号/引用式定义/URL 编码）；
+# 4) 连续打包两次断言 zip 原始字节确定；用临时嵌套文件/符号链接验证递归复制与拒绝特殊项；
+# 5) 解压后断言 zip 顶层、全量源/包字节对应（仅已知链接改写）、不允许额外文件、SHA256SUMS、
+#    包内链接与规范 sha256（LF，无 CRLF 规范化）、文件集合负例；
+# 6) package_skillhub.py 生成确定性目录与 ZIP：两次 ZIP 原始字节 cmp、解压后校验
+#    frontmatter/必填字段/版本/SHA256SUMS/包内链接/self_test、metadata 负例；
+# 7) CRLF 规范 md 负例必须被 verify_spec_sha 与 self_test 拒绝；模板可校验；运行仓库根与解包内 self_test。
 set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 
@@ -60,12 +60,51 @@ SKILL_VERSION=$(tr -d '\r\n' < "$VERSION_FILE")
 printf '%s\n' "$SKILL_VERSION" | grep -Eqx '(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)' \
   || fail "VERSION 不是 SemVer MAJOR.MINOR.PATCH：$SKILL_VERSION"
 
-# 1) 静态检查 skills/**/*.md 的相对链接。
+# 1) 冻结基线：固定清单不来自可同时改动的工作树文件。
+echo "== frozen baseline (docs/rules/**)"
+"${PY_CMD[@]}" - <<'PY' || fail "docs/rules 冻结基线被改动"
+import hashlib, os, sys
+
+FROZEN = {
+    "CHANGELOG.md": "a62f1162772ce11152e974232e98d9070e2513e73ae805e08425ebae89f85d43",
+    "README.md": "6a60cba0672886839acb536cb07019aefd75f7b3e070d09adb79bb2ee33ddabb",
+    "rule-pack-v1.md": "ba60be4f2a1593efda6061573a6d3264d7d04bcd7ae1d938fe3e3d824c44ec1b",
+    "rule-pack-v1.sha256": "bc5f3743aa88cd745c7c225f707d4419b5f891cd5c6f54b0608cf7ee213976e6",
+    "examples/minimal.json": "955faba14fedb38f14449f9f3076c2e961ad93b20d2862d563e4a5d60906e4b3",
+    "examples/multi-version.json": "d61e0a74deb86f844c4a12efd396f2323720c320e6c335d8a7f6d8f5e5eaf641",
+    "test-vectors/override-cases.json": "adc62389e26edeef134094369cfb8536fd2bdc6a667162721682dcbf0cbd0f59",
+    "test-vectors/simulate-cases.json": "879aa8d06833a5e0f37f6a5bf1998e3cad7d71e72ebdda39d77182eb94a875c3",
+    "test-vectors/validation-cases.json": "53b015dc8679258ccc65cd39f5c92996b8fad7e0786dcbac4ebe742c2838850f",
+}
+
+actual = {}
+for dirpath, dirnames, filenames in os.walk("docs/rules"):
+    dirnames.sort()
+    for name in sorted(filenames):
+        full = os.path.join(dirpath, name)
+        rel = os.path.relpath(full, "docs/rules").replace(os.sep, "/")
+        with open(full, "rb") as handle:
+            actual[rel] = hashlib.sha256(handle.read()).hexdigest()
+if set(actual) != set(FROZEN):
+    extra = sorted(set(actual) - set(FROZEN))
+    missing = sorted(set(FROZEN) - set(actual))
+    print("FAIL: docs/rules 文件集合偏离冻结基线; extra=%s missing=%s" % (extra, missing))
+    sys.exit(1)
+for rel, expected in sorted(FROZEN.items()):
+    if actual[rel] != expected:
+        print("FAIL: docs/rules/" + rel + " 摘要偏离冻结基线")
+        sys.exit(1)
+print("frozen baseline: %d files ok" % len(FROZEN))
+PY
+
+# 2) 静态检查 skills/**/*.md 的相对链接。
 echo "== skill markdown links"
 "${PY_CMD[@]}" - <<'PY' || fail "skills/**/*.md 存在无法解析的相对链接"
-import os, re, sys
+import os, sys, urllib.parse
 
-root = os.getcwd()
+sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
+import package_skillhub
+
 violations = []
 for dirpath, _dirnames, filenames in os.walk("skills"):
     for name in sorted(filenames):
@@ -73,16 +112,15 @@ for dirpath, _dirnames, filenames in os.walk("skills"):
             continue
         path = os.path.join(dirpath, name)
         text = open(path, encoding="utf-8").read()
-        for match in re.finditer(r"\]\(([^)\s]+)\)", text):
-            target = match.group(1)
-            if target.startswith(("http://", "https://", "mailto:", "tel:", "#")):
+        for target in package_skillhub.markdown_link_targets(text):
+            if target.startswith(("#", "http://", "https://", "mailto:", "tel:", "data:")):
                 continue
             if target.startswith("/"):
                 continue
             target_path = target.split("#", 1)[0]
             if not target_path:
                 continue
-            resolved = os.path.normpath(os.path.join(dirpath, target_path))
+            resolved = os.path.normpath(os.path.join(dirpath, urllib.parse.unquote(target_path)))
             if not os.path.exists(resolved):
                 violations.append(path.replace(os.sep, "/") + " -> " + target)
 if violations:
@@ -115,10 +153,91 @@ if actual != expected:
 print("default zip name: " + actual)
 PY
 
-# 3) 解压并校验 zip 结构、SHA256SUMS、包内链接与规范 sha。
+# 3) 递归复制与特殊文件负例（临时副本，不改仓库）。
+echo "== recursive copy and symlink negative"
+"${PY_CMD[@]}" - "$WORK_DIR" <<'PY' || fail "递归复制/符号链接负例失败"
+import hashlib, os, shutil, sys
+
+work_dir = sys.argv[1]
+sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
+import package_rule_skill as packager
+
+tmp_skill = os.path.join(work_dir, "nested-skill-src")
+shutil.copytree("skills/rstar-rule-author", tmp_skill)
+nested_dir = os.path.join(tmp_skill, "templates", "nested", "deep")
+os.makedirs(nested_dir)
+nested_rel = "templates/nested/deep/extra.txt"
+with open(os.path.join(nested_dir, "extra.txt"), "wb") as handle:
+    handle.write(b"nested-rule-fixture\n")
+
+stage = os.path.join(work_dir, "nested-stage")
+os.makedirs(stage)
+original = packager.SKILL_SRC
+try:
+    packager.SKILL_SRC = tmp_skill
+    root, _digest, _count = packager.build_package(stage)
+finally:
+    packager.SKILL_SRC = original
+nested_packaged = os.path.join(root, *nested_rel.split("/"))
+if not os.path.isfile(nested_packaged):
+    print("FAIL: nested file missing from package: " + nested_rel)
+    sys.exit(1)
+if open(nested_packaged, "rb").read() != b"nested-rule-fixture\n":
+    print("FAIL: nested file bytes changed")
+    sys.exit(1)
+sums = open(os.path.join(root, "SHA256SUMS"), encoding="utf-8").read().splitlines()
+expected_line = hashlib.sha256(b"nested-rule-fixture\n").hexdigest() + "  " + nested_rel
+if expected_line not in sums:
+    print("FAIL: nested file missing from SHA256SUMS")
+    sys.exit(1)
+
+link_src = os.path.join(tmp_skill, "templates", "link-probe.txt")
+link_target = os.path.join(tmp_skill, "templates", "minimal.json")
+have_link = False
+try:
+    os.symlink(link_target, link_src)
+    have_link = True
+except (OSError, NotImplementedError):
+    pass
+if not have_link and os.name == "nt":
+    import subprocess
+    junction_src = os.path.join(tmp_skill, "templates", "junction-probe")
+    junction_target = os.path.join(tmp_skill, "templates", "nested")
+    result = subprocess.run(
+        [
+            "cmd",
+            "/c",
+            "mklink",
+            "/J",
+            os.path.normpath(junction_src),
+            os.path.normpath(junction_target),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode == 0:
+        link_src = junction_src
+        have_link = True
+if have_link:
+    dst = os.path.join(work_dir, "symlink-out")
+    try:
+        packager.copy_tree_files(os.path.join(tmp_skill, "templates"), dst)
+    except packager.PackageError as exc:
+        if "not allowed in skill package" not in str(exc):
+            print("FAIL: symlink rejection message is unstable: " + str(exc))
+            sys.exit(1)
+        print("recursive copy: nested file included; symlink/junction rejected")
+    else:
+        print("FAIL: symlink/junction in skill tree was not rejected")
+        sys.exit(1)
+else:
+    print("recursive copy: nested file included; symlink/junction test skipped (not permitted on host)")
+PY
+
+# 4) 解压并校验 zip 结构、SHA256SUMS、包内链接与规范 sha。
 echo "== verify zip"
 "${PY_CMD[@]}" - "$ZIP_FILE" "$UNPACK_DIR" <<'PY' || fail "zip 校验失败"
-import hashlib, os, re, sys, zipfile
+import hashlib, os, re, shutil, sys, zipfile
 
 zip_path, unpack_dir = sys.argv[1], sys.argv[2]
 TOP = "rstar-rule-author"
@@ -186,34 +305,156 @@ for rel in required:
     if not os.path.isfile(os.path.join(pkg_root, *rel.split("/"))):
         fail("missing packaged file " + rel)
 
-if open(os.path.join(pkg_root, "VERSION"), "rb").read() != open("skills/rstar-rule-author/VERSION", "rb").read():
-    fail("packaged VERSION differs from repository VERSION")
-if open(os.path.join(pkg_root, "LICENSE"), "rb").read() != open("LICENSE", "rb").read():
-    fail("packaged LICENSE differs from repository LICENSE")
-
 sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
 import package_skillhub  # noqa: E402
 
-quick_src = open("docs/skills/quick-start.md", encoding="utf-8").read()
-try:
-    expected_quick = package_skillhub.adapt_quickstart(quick_src, "rule-author")
-except package_skillhub.SkillHubError as exc:
-    fail("quick-start link adaptation failed: " + str(exc))
-if open(os.path.join(pkg_root, "QUICKSTART.md"), encoding="utf-8").read() != expected_quick:
-    fail("packaged QUICKSTART.md differs from adapted docs/skills/quick-start.md")
+class PackageMismatch(Exception):
+    pass
 
-for sub in ("examples", "test-vectors"):
-    source_dir = os.path.join("docs", "rules", sub)
-    packed_dir = os.path.join(pkg_root, sub)
-    for name in sorted(os.listdir(source_dir)):
-        source_path = os.path.join(source_dir, name)
-        if not os.path.isfile(source_path):
+def expect(condition, message):
+    if not condition:
+        raise PackageMismatch(message)
+
+def collect_tree(src_dir, dst_prefix, expected, transform=None):
+    for dirpath, dirnames, filenames in os.walk(src_dir):
+        dirnames[:] = sorted(name for name in dirnames if name != "__pycache__")
+        for name in sorted(filenames):
+            if name.endswith(".pyc"):
+                continue
+            full = os.path.join(dirpath, name)
+            rel = os.path.relpath(full, src_dir).replace(os.sep, "/")
+            data = open(full, "rb").read()
+            if transform is not None and name.endswith(".md"):
+                data = transform(data.decode("utf-8"), rel).encode("utf-8")
+            expected[dst_prefix + rel] = data
+
+def expected_rewrite_links(text, package_rel_dir):
+    # Independent implementation of the only allowed markdown mutation:
+    # repo docs/rules links -> package-local relative links. Any other change
+    # (or unsupported docs/rules target) fails the byte comparison.
+    out = []
+    index = 0
+    while True:
+        pos = text.find("](../../", index)
+        if pos < 0:
+            out.append(text[index:])
+            break
+        close = text.find(")", pos + 1)
+        if close < 0:
+            raise PackageMismatch("unterminated markdown link in source")
+        target = text[pos + 2 : close]
+        if target.startswith("../../../docs/rules/"):
+            rest = target[len("../../../docs/rules/") :]
+        elif target.startswith("../../docs/rules/"):
+            rest = target[len("../../docs/rules/") :]
+        else:
+            out.append(text[index : close + 1])
+            index = close + 1
             continue
-        packed_path = os.path.join(packed_dir, name)
-        if not os.path.isfile(packed_path):
-            fail("missing packaged " + sub + "/" + name)
-        if open(source_path, "rb").read() != open(packed_path, "rb").read():
-            fail("packaged " + sub + "/" + name + " differs from docs/rules")
+        fragment = ""
+        if "#" in rest:
+            rest, frag = rest.split("#", 1)
+            fragment = "#" + frag
+        if rest in ("rule-pack-v1.md", "rule-pack-v1.sha256"):
+            prefix = "" if package_rel_dir == "references" else "references/"
+            new_target = prefix + rest + fragment
+        elif rest.startswith("examples/") or rest.startswith("test-vectors/"):
+            prefix = "" if package_rel_dir == "" else "../"
+            new_target = prefix + rest + fragment
+        else:
+            raise PackageMismatch("unsupported docs/rules link target in source: " + rest)
+        out.append(text[index:pos])
+        out.append("](" + new_target + ")")
+        index = close + 1
+    return "".join(out)
+
+def expected_rule_package_files():
+    expected = {}
+    collect_tree(
+        "skills/rstar-rule-author/references",
+        "references/",
+        expected,
+        transform=lambda text, _rel: expected_rewrite_links(text, "references"),
+    )
+    collect_tree("skills/rstar-rule-author/scripts", "scripts/", expected)
+    collect_tree("skills/rstar-rule-author/templates", "templates/", expected)
+    collect_tree("docs/rules/examples", "examples/", expected)
+    collect_tree("docs/rules/test-vectors", "test-vectors/", expected)
+    expected["references/rule-pack-v1.md"] = open("docs/rules/rule-pack-v1.md", "rb").read()
+    expected["references/rule-pack-v1.sha256"] = open("docs/rules/rule-pack-v1.sha256", "rb").read()
+    expected["VERSION"] = open("skills/rstar-rule-author/VERSION", "rb").read()
+    expected["LICENSE"] = open("LICENSE", "rb").read()
+    skill_md = open("skills/rstar-rule-author/SKILL.md", encoding="utf-8").read()
+    expected["SKILL.md"] = expected_rewrite_links(skill_md, "").encode("utf-8")
+    try:
+        quick = package_skillhub.adapt_quickstart(
+            open("docs/skills/quick-start.md", encoding="utf-8").read(), "rule-author"
+        )
+    except package_skillhub.SkillHubError as exc:
+        raise PackageMismatch("quick-start link adaptation failed: " + str(exc))
+    expected["QUICKSTART.md"] = quick.encode("utf-8")
+    return expected
+
+def verify_package_contents(root):
+    expected = expected_rule_package_files()
+    generated = {"README.md", "references/SOURCES.md", "SHA256SUMS"}
+    actual = set()
+    for dirpath, _dirnames, filenames in os.walk(root):
+        for filename in filenames:
+            full = os.path.join(dirpath, filename)
+            actual.add(os.path.relpath(full, root).replace(os.sep, "/"))
+    expected_set = set(expected) | generated
+    extra = sorted(actual - expected_set)
+    missing = sorted(expected_set - actual)
+    expect(
+        not extra and not missing,
+        "packaged file set differs from expected sources: extra=%s missing=%s"
+        % (extra, missing),
+    )
+    for rel, data in sorted(expected.items()):
+        with open(os.path.join(root, *rel.split("/")), "rb") as handle:
+            actual_data = handle.read()
+        if actual_data != data:
+            raise PackageMismatch("packaged file differs from source: " + rel)
+    for rel in sorted(generated):
+        full = os.path.join(root, *rel.split("/"))
+        expect(
+            os.path.isfile(full) and os.path.getsize(full) > 0,
+            "missing or empty generated file: " + rel,
+        )
+
+try:
+    verify_package_contents(pkg_root)
+except (PackageMismatch, package_skillhub.SkillHubError) as exc:
+    fail(str(exc))
+
+neg_root = os.path.join(unpack_dir, "extra-file-negative")
+if os.path.isdir(neg_root):
+    shutil.rmtree(neg_root)
+shutil.copytree(pkg_root, neg_root)
+with open(os.path.join(neg_root, "unexpected-extra.txt"), "wb") as handle:
+    handle.write(b"extra\n")
+os.makedirs(os.path.join(neg_root, "unexpected-dir"))
+with open(os.path.join(neg_root, "unexpected-dir", "extra2.txt"), "wb") as handle:
+    handle.write(b"extra-2\n")
+try:
+    verify_package_contents(neg_root)
+except PackageMismatch:
+    pass
+else:
+    fail("negative extra file in package was not rejected")
+os.remove(os.path.join(neg_root, "unexpected-extra.txt"))
+os.remove(os.path.join(neg_root, "unexpected-dir", "extra2.txt"))
+os.rmdir(os.path.join(neg_root, "unexpected-dir"))
+tampered = os.path.join(neg_root, "templates", "minimal.json")
+with open(tampered, "ab") as handle:
+    handle.write(b" ")
+try:
+    verify_package_contents(neg_root)
+except PackageMismatch:
+    print("negative package content: extra file and modified file rejected")
+else:
+    fail("negative modified file in package was not rejected")
 
 # SHA256SUMS covers every file except itself.
 actual_files = set()
@@ -246,27 +487,10 @@ for rel, digest in entries.items():
         fail("SHA256SUMS digest mismatch for " + rel)
 
 # Package markdown links all resolve inside the package.
-for dirpath, _dirnames, filenames in os.walk(pkg_root):
-    for filename in sorted(filenames):
-        if not filename.endswith(".md"):
-            continue
-        path = os.path.join(dirpath, filename)
-        text = open(path, encoding="utf-8").read()
-        rel_doc = os.path.relpath(path, pkg_root).replace(os.sep, "/")
-        for match in re.finditer(r"\]\(([^)\s]+)\)", text):
-            target = match.group(1)
-            if target.startswith(("http://", "https://", "mailto:", "tel:", "#")):
-                continue
-            if target.startswith("/"):
-                fail("absolute markdown link in " + rel_doc)
-            target_path = target.split("#", 1)[0]
-            if not target_path:
-                continue
-            resolved = os.path.abspath(os.path.join(os.path.dirname(path), target_path))
-            if not (resolved == pkg_root or resolved.startswith(pkg_root + os.sep)):
-                fail("markdown link escapes package in " + rel_doc)
-            if not os.path.exists(resolved):
-                fail("broken markdown link in " + rel_doc + ": " + target)
+try:
+    package_skillhub.verify_markdown_links(pkg_root)
+except package_skillhub.SkillHubError as exc:
+    fail(str(exc))
 
 # Spec checksum verification: raw md bytes must match the sha file exactly.
 sys.path.insert(0, os.path.join(pkg_root, "scripts"))
@@ -350,19 +574,24 @@ echo "== self_test (packed skill root)"
 "${PY_CMD[@]}" "$PACKED_ROOT/scripts/self_test.py" --root "$PACKED_ROOT" \
   || fail "打包后 self_test 失败"
 
-# 7) SkillHub 变体（复用同一打包构建，只改生成副本 frontmatter）。
+# 7) SkillHub 变体（复用同一打包构建，只改生成副本 frontmatter；同时生成确定性 ZIP）。
 echo "== package_skillhub (rule-author)"
 SKILLHUB_DIR="$WORK_DIR/skillhub"
 SKILLHUB_DIR_2="$WORK_DIR/skillhub-check2"
-OUTPUT=$("${PY_CMD[@]}" scripts/package_skillhub.py --skill rule-author --out "$SKILLHUB_DIR") \
+SKILLHUB_ZIP="$WORK_DIR/rstar-rule-author-skillhub.zip"
+SKILLHUB_ZIP_2="$WORK_DIR/rstar-rule-author-skillhub-check2.zip"
+SKILLHUB_UNPACK="$WORK_DIR/skillhub-unpack"
+OUTPUT=$("${PY_CMD[@]}" scripts/package_skillhub.py --skill rule-author --out "$SKILLHUB_DIR" --zip "$SKILLHUB_ZIP") \
   || fail "package_skillhub 失败"
 printf '%s\n' "$OUTPUT"
-"${PY_CMD[@]}" scripts/package_skillhub.py --skill rule-author --out "$SKILLHUB_DIR_2" >/dev/null \
+"${PY_CMD[@]}" scripts/package_skillhub.py --skill rule-author --out "$SKILLHUB_DIR_2" --zip "$SKILLHUB_ZIP_2" >/dev/null \
   || fail "package_skillhub 第 2 次失败"
-"${PY_CMD[@]}" - "$SKILLHUB_DIR" "$SKILLHUB_DIR_2" <<'PY' || fail "SkillHub 变体校验失败"
-import hashlib, os, sys
+cmp -s "$SKILLHUB_ZIP" "$SKILLHUB_ZIP_2" || fail "SkillHub 两次 ZIP 原始字节不一致（非确定性）"
+echo "skillhub zip determinism: ok"
+"${PY_CMD[@]}" - "$SKILLHUB_DIR" "$SKILLHUB_DIR_2" "$SKILLHUB_ZIP" "$SKILLHUB_UNPACK" <<'PY' || fail "SkillHub 变体校验失败"
+import hashlib, os, sys, zipfile
 
-first, second = sys.argv[1], sys.argv[2]
+first, second, zip_path, unpack_dir = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
 import package_skillhub  # noqa: E402
 
@@ -385,12 +614,44 @@ if tree(first) != tree(second):
     print("FAIL: SkillHub 两次输出不一致（非确定性）")
     sys.exit(1)
 
+TOP = "rstar-rule-author"
+with zipfile.ZipFile(zip_path) as archive:
+    names = archive.namelist()
+    top_level = set()
+    for name in names:
+        if "\\" in name or name.startswith("/") or ".." in name.split("/"):
+            print("FAIL: unsafe SkillHub zip path")
+            sys.exit(1)
+        if not name.startswith(TOP + "/"):
+            print("FAIL: SkillHub zip top-level entry is not " + TOP + "/")
+            sys.exit(1)
+        rest = name[len(TOP) + 1 :]
+        if rest == "" or rest.endswith("/"):
+            print("FAIL: unexpected SkillHub zip directory entry")
+            sys.exit(1)
+        top_level.add(name.split("/", 1)[0])
+    if top_level != {TOP}:
+        print("FAIL: SkillHub zip top-level set mismatch")
+        sys.exit(1)
+    contents = dict((name, archive.read(name)) for name in names)
+unpacked_root = os.path.abspath(os.path.join(unpack_dir, TOP))
+os.makedirs(unpacked_root, exist_ok=True)
+for name, data in contents.items():
+    rest = name[len(TOP) + 1 :]
+    dest = os.path.join(unpacked_root, *rest.split("/"))
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with open(dest, "wb") as handle:
+        handle.write(data)
+if tree(first) != tree(unpacked_root):
+    print("FAIL: SkillHub ZIP 解压内容与输出目录不一致")
+    sys.exit(1)
+
 for rel in ("LICENSE", "README.md", "QUICKSTART.md", "references/SOURCES.md", "SHA256SUMS"):
-    if not os.path.isfile(os.path.join(first, *rel.split("/"))):
+    if not os.path.isfile(os.path.join(unpacked_root, *rel.split("/"))):
         print("FAIL: SkillHub 包缺少 " + rel)
         sys.exit(1)
 
-skill_md = open(os.path.join(first, "SKILL.md"), encoding="utf-8").read()
+skill_md = open(os.path.join(unpacked_root, "SKILL.md"), encoding="utf-8").read()
 fields = package_skillhub.parse_frontmatter_fields(skill_md)
 source_md = open(os.path.join("skills", "rstar-rule-author", "SKILL.md"), encoding="utf-8").read()
 source_fields = package_skillhub.parse_frontmatter_fields(source_md)
@@ -417,17 +678,17 @@ for key in package_skillhub.PLATFORM_FRONTMATTER_KEYS:
     if any(line.split(":", 1)[0].strip() == key for line in source_frontmatter.splitlines() if ":" in line):
         print("FAIL: 仓库源 SKILL.md 不应含平台字段 " + key)
         sys.exit(1)
-if open(os.path.join(first, "LICENSE"), "rb").read() != open("LICENSE", "rb").read():
+if open(os.path.join(unpacked_root, "LICENSE"), "rb").read() != open("LICENSE", "rb").read():
     print("FAIL: SkillHub LICENSE 与仓库不一致")
     sys.exit(1)
 expected_quick = package_skillhub.adapt_quickstart(
     open("docs/skills/quick-start.md", encoding="utf-8").read(), "rule-author"
 )
-if open(os.path.join(first, "QUICKSTART.md"), encoding="utf-8").read() != expected_quick:
+if open(os.path.join(unpacked_root, "QUICKSTART.md"), encoding="utf-8").read() != expected_quick:
     print("FAIL: SkillHub QUICKSTART.md 与源+链接改写不一致")
     sys.exit(1)
-package_skillhub.verify_sha256sums(first)
-package_skillhub.verify_markdown_links(first)
+package_skillhub.verify_sha256sums(unpacked_root)
+package_skillhub.verify_markdown_links(unpacked_root)
 
 def expect_reject(label, mutate):
     bad = dict(meta)
@@ -447,8 +708,11 @@ expect_reject("bad version", lambda m: m.update({"version": "1.0"}))
 expect_reject("leading zero version", lambda m: m.update({"version": "01.0.0"}))
 expect_reject("version mismatch", lambda m: m.update({"version": "9.9.9"}))
 expect_reject("empty displayName", lambda m: m.update({"displayName": " "}))
-print("skillhub rule-author: ok (files=%d)" % len(tree(first)))
+print("skillhub rule-author: ok (zip files=%d, dir files=%d)" % (len(names), len(tree(first))))
 PY
+"${PY_CMD[@]}" "$SKILLHUB_UNPACK/rstar-rule-author/scripts/self_test.py" --root "$SKILLHUB_UNPACK/rstar-rule-author" >/dev/null \
+  || fail "SkillHub ZIP 解压后 self_test 失败"
+echo "skillhub unpacked self_test: ok"
 
 echo "check-rule-skill: PASS"
 exit 0

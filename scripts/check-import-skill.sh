@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # 账单转换 Skill（standard-ledger-v1）门禁：
 # 1) 定位可用 Python 3.8+；
-# 2) 检查 docs/import 与 skills/rstar-ledger-converter/references 规范/校验和逐字节一致且为 LF；
-# 3) 静态检查 skills/rstar-ledger-converter/**/*.md 相对链接及全部 Python 脚本语法；
-# 4) 连续打包两次断言确定性，zip 文件名按 VERSION（SemVer）生成；
-# 5) 解压后断言顶层目录、必选文件（含 LICENSE/README/QUICKSTART）、SHA256SUMS、包内链接、
-#    规范 sha256、LICENSE/VERSION/QUICKSTART.md（源 + 链接改写）与仓库一致；
-# 6) package_skillhub.py 生成 SkillHub 变体：确定性、frontmatter 必填字段/版本一致、负例拒绝；
+# 2) 先按固定不可变摘要断言 docs/import/standard-ledger-v1.md/.sha256，再做副本 cmp；
+# 3) 静态检查 skills/rstar-ledger-converter/**/*.md 相对链接（内联/尖括号/引用式定义/URL 编码）及 Python 语法；
+# 4) 连续打包两次断言 zip 原始字节确定；用临时嵌套文件/符号链接验证递归复制与拒绝特殊项；
+# 5) 解压后断言顶层、全量源/包字节对应、不允许额外文件与内容篡改负例、SHA256SUMS、包内链接、规范 sha256；
+# 6) package_skillhub.py 生成确定性目录与 ZIP：两次 ZIP 原始字节 cmp、解压后校验
+#    frontmatter/必填字段/版本/SHA256SUMS/包内链接/self_test、metadata 负例；
 # 7) CRLF 规范 md 负例必须被 verify_spec_sha 与 self_test 拒绝；
 # 8) 校验模板与合成示例；运行仓库根与解压包内 self_test.py。
 set -uo pipefail
@@ -59,7 +59,29 @@ SKILL_VERSION=$(tr -d '\r\n' < "$VERSION_FILE")
 printf '%s\n' "$SKILL_VERSION" | grep -Eqx '(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)' \
   || fail "VERSION 不是 SemVer MAJOR.MINOR.PATCH：$SKILL_VERSION"
 
-# 1) 规范副本逐字节一致 + .gitattributes 固定 LF
+# 1) 冻结基线：固定摘要不来自可同时改动的工作树文件。
+echo "== frozen baseline (docs/import/standard-ledger-v1.*)"
+"${PY_CMD[@]}" - <<'PY' || fail "docs/import 冻结基线被改动"
+import hashlib, sys
+
+FROZEN = {
+    "docs/import/standard-ledger-v1.md": "6776d8b669deb7ba533a8be4fe1dd5de90b055b09524a3097866927e789ef1bc",
+    "docs/import/standard-ledger-v1.sha256": "30cedc764943cc989c3d3b82a3b24296005a2066a097e27ef2be4b5c678edd1b",
+}
+for rel, expected in sorted(FROZEN.items()):
+    try:
+        with open(rel, "rb") as handle:
+            actual = hashlib.sha256(handle.read()).hexdigest()
+    except OSError:
+        print("FAIL: 缺少冻结基线文件 " + rel)
+        sys.exit(1)
+    if actual != expected:
+        print("FAIL: " + rel + " 摘要偏离冻结基线")
+        sys.exit(1)
+print("frozen baseline: 2 files ok")
+PY
+
+# 2) 规范副本逐字节一致 + .gitattributes 固定 LF
 echo "== spec copy cmp and gitattributes"
 tr -d '\r' < .gitattributes | grep -Fxq 'docs/import/** -text' \
   || fail ".gitattributes 缺少 docs/import/** -text"
@@ -69,10 +91,13 @@ cmp -s "docs/import/standard-ledger-v1.sha256" "$SKILL_DIR/references/standard-l
   || fail "references/standard-ledger-v1.sha256 与 docs/import 副本字节不一致"
 echo "spec copy cmp: ok"
 
-# 2) Markdown 相对链接检查 + Python 语法检查
+# 3) Markdown 相对链接检查 + Python 语法检查
 echo "== markdown links and python syntax"
 "${PY_CMD[@]}" - <<'PY' || fail "markdown 链接或 Python 语法检查失败"
-import ast, os, re, sys
+import ast, os, sys, urllib.parse
+
+sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
+import package_skillhub
 
 skill_dir = os.path.join("skills", "rstar-ledger-converter")
 violations = []
@@ -82,9 +107,8 @@ for dirpath, _dirnames, filenames in os.walk(skill_dir):
             continue
         path = os.path.join(dirpath, name)
         text = open(path, encoding="utf-8").read()
-        for match in re.finditer(r"\]\(([^)\s]+)\)", text):
-            target = match.group(1)
-            if target.startswith(("http://", "https://", "mailto:", "tel:", "#")):
+        for target in package_skillhub.markdown_link_targets(text):
+            if target.startswith(("#", "http://", "https://", "mailto:", "tel:", "data:")):
                 continue
             if target.startswith("/"):
                 violations.append(path.replace(os.sep, "/") + " -> " + target)
@@ -92,7 +116,7 @@ for dirpath, _dirnames, filenames in os.walk(skill_dir):
             target_path = target.split("#", 1)[0]
             if not target_path:
                 continue
-            resolved = os.path.normpath(os.path.join(dirpath, target_path))
+            resolved = os.path.normpath(os.path.join(dirpath, urllib.parse.unquote(target_path)))
             if not os.path.exists(resolved):
                 violations.append(path.replace(os.sep, "/") + " -> " + target)
 if violations:
@@ -134,10 +158,91 @@ if actual != expected:
 print("default zip name: " + actual)
 PY
 
-# 4) 解压并校验 zip 结构、SHA256SUMS、包内链接与规范 sha
+# 4) 递归复制与特殊文件负例（临时副本，不改仓库）。
+echo "== recursive copy and symlink negative"
+"${PY_CMD[@]}" - "$WORK_DIR" <<'PY' || fail "递归复制/符号链接负例失败"
+import hashlib, os, shutil, sys
+
+work_dir = sys.argv[1]
+sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
+import package_import_skill as packager
+
+tmp_skill = os.path.join(work_dir, "nested-skill-src")
+shutil.copytree("skills/rstar-ledger-converter", tmp_skill)
+nested_dir = os.path.join(tmp_skill, "templates", "nested", "deep")
+os.makedirs(nested_dir)
+nested_rel = "templates/nested/deep/extra.txt"
+with open(os.path.join(nested_dir, "extra.txt"), "wb") as handle:
+    handle.write(b"nested-converter-fixture\n")
+
+stage = os.path.join(work_dir, "nested-stage")
+os.makedirs(stage)
+original = packager.SKILL_SRC
+try:
+    packager.SKILL_SRC = tmp_skill
+    root, _digest, _count = packager.build_package(stage)
+finally:
+    packager.SKILL_SRC = original
+nested_packaged = os.path.join(root, *nested_rel.split("/"))
+if not os.path.isfile(nested_packaged):
+    print("FAIL: nested file missing from package: " + nested_rel)
+    sys.exit(1)
+if open(nested_packaged, "rb").read() != b"nested-converter-fixture\n":
+    print("FAIL: nested file bytes changed")
+    sys.exit(1)
+sums = open(os.path.join(root, "SHA256SUMS"), encoding="utf-8").read().splitlines()
+expected_line = hashlib.sha256(b"nested-converter-fixture\n").hexdigest() + "  " + nested_rel
+if expected_line not in sums:
+    print("FAIL: nested file missing from SHA256SUMS")
+    sys.exit(1)
+
+link_src = os.path.join(tmp_skill, "templates", "link-probe.txt")
+link_target = os.path.join(tmp_skill, "templates", "standard-ledger-template.csv")
+have_link = False
+try:
+    os.symlink(link_target, link_src)
+    have_link = True
+except (OSError, NotImplementedError):
+    pass
+if not have_link and os.name == "nt":
+    import subprocess
+    junction_src = os.path.join(tmp_skill, "templates", "junction-probe")
+    junction_target = os.path.join(tmp_skill, "templates", "nested")
+    result = subprocess.run(
+        [
+            "cmd",
+            "/c",
+            "mklink",
+            "/J",
+            os.path.normpath(junction_src),
+            os.path.normpath(junction_target),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode == 0:
+        link_src = junction_src
+        have_link = True
+if have_link:
+    dst = os.path.join(work_dir, "symlink-out")
+    try:
+        packager.copy_tree_files(os.path.join(tmp_skill, "templates"), dst)
+    except packager.PackageError as exc:
+        if "not allowed in skill package" not in str(exc):
+            print("FAIL: symlink rejection message is unstable: " + str(exc))
+            sys.exit(1)
+        print("recursive copy: nested file included; symlink/junction rejected")
+    else:
+        print("FAIL: symlink/junction in skill tree was not rejected")
+        sys.exit(1)
+else:
+    print("recursive copy: nested file included; symlink/junction test skipped (not permitted on host)")
+PY
+
+# 5) 解压并校验 zip 结构、SHA256SUMS、包内链接与规范 sha
 echo "== verify zip"
 "${PY_CMD[@]}" - "$ZIP_FILE" "$UNPACK_DIR" <<'PY' || fail "zip 校验失败"
-import hashlib, os, re, sys, zipfile
+import hashlib, os, re, shutil, sys, zipfile
 
 zip_path, unpack_dir = sys.argv[1], sys.argv[2]
 TOP = "rstar-ledger-converter"
@@ -196,32 +301,113 @@ for rel in required:
     if not os.path.isfile(os.path.join(pkg_root, *rel.split("/"))):
         fail("missing packaged file " + rel)
 
-if open(os.path.join(pkg_root, "VERSION"), "rb").read() != open("skills/rstar-ledger-converter/VERSION", "rb").read():
-    fail("packaged VERSION differs from repository VERSION")
-if open(os.path.join(pkg_root, "LICENSE"), "rb").read() != open("LICENSE", "rb").read():
-    fail("packaged LICENSE differs from repository LICENSE")
-
 sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
 import package_skillhub  # noqa: E402
 
-quick_src = open("docs/skills/quick-start.md", encoding="utf-8").read()
+class PackageMismatch(Exception):
+    pass
+
+def expect(condition, message):
+    if not condition:
+        raise PackageMismatch(message)
+
+def collect_tree(src_dir, dst_prefix, expected):
+    for dirpath, dirnames, filenames in os.walk(src_dir):
+        dirnames[:] = sorted(name for name in dirnames if name != "__pycache__")
+        for name in sorted(filenames):
+            if name.endswith(".pyc"):
+                continue
+            full = os.path.join(dirpath, name)
+            rel = os.path.relpath(full, src_dir).replace(os.sep, "/")
+            expected[dst_prefix + rel] = open(full, "rb").read()
+
+def expected_converter_package_files():
+    expected = {}
+    collect_tree("skills/rstar-ledger-converter/references", "references/", expected)
+    collect_tree("skills/rstar-ledger-converter/templates", "templates/", expected)
+    collect_tree("skills/rstar-ledger-converter/examples", "examples/", expected)
+    collect_tree("skills/rstar-ledger-converter/test-vectors", "test-vectors/", expected)
+    collect_tree("skills/rstar-ledger-converter/scripts", "scripts/", expected)
+    expected["references/standard-ledger-v1.md"] = open("docs/import/standard-ledger-v1.md", "rb").read()
+    expected["references/standard-ledger-v1.sha256"] = open("docs/import/standard-ledger-v1.sha256", "rb").read()
+    expected["SKILL.md"] = open("skills/rstar-ledger-converter/SKILL.md", "rb").read()
+    expected["VERSION"] = open("skills/rstar-ledger-converter/VERSION", "rb").read()
+    expected["LICENSE"] = open("LICENSE", "rb").read()
+    try:
+        quick = package_skillhub.adapt_quickstart(
+            open("docs/skills/quick-start.md", encoding="utf-8").read(), "ledger-converter"
+        )
+    except package_skillhub.SkillHubError as exc:
+        raise PackageMismatch("quick-start link adaptation failed: " + str(exc))
+    expected["QUICKSTART.md"] = quick.encode("utf-8")
+    return expected
+
+def verify_package_contents(root):
+    expected = expected_converter_package_files()
+    generated = {"README.md", "references/SOURCES.md", "SHA256SUMS"}
+    actual = set()
+    for dirpath, _dirnames, filenames in os.walk(root):
+        for filename in filenames:
+            full = os.path.join(dirpath, filename)
+            actual.add(os.path.relpath(full, root).replace(os.sep, "/"))
+    expected_set = set(expected) | generated
+    extra = sorted(actual - expected_set)
+    missing = sorted(expected_set - actual)
+    expect(
+        not extra and not missing,
+        "packaged file set differs from expected sources: extra=%s missing=%s"
+        % (extra, missing),
+    )
+    for rel, data in sorted(expected.items()):
+        with open(os.path.join(root, *rel.split("/")), "rb") as handle:
+            actual_data = handle.read()
+        if actual_data != data:
+            raise PackageMismatch("packaged file differs from source: " + rel)
+    for rel in sorted(generated):
+        full = os.path.join(root, *rel.split("/"))
+        expect(
+            os.path.isfile(full) and os.path.getsize(full) > 0,
+            "missing or empty generated file: " + rel,
+        )
+
 try:
-    expected_quick = package_skillhub.adapt_quickstart(quick_src, "ledger-converter")
-except package_skillhub.SkillHubError as exc:
-    fail("quick-start link adaptation failed: " + str(exc))
-if open(os.path.join(pkg_root, "QUICKSTART.md"), encoding="utf-8").read() != expected_quick:
-    fail("packaged QUICKSTART.md differs from adapted docs/skills/quick-start.md")
+    verify_package_contents(pkg_root)
+except (PackageMismatch, package_skillhub.SkillHubError) as exc:
+    fail(str(exc))
+
+neg_root = os.path.join(unpack_dir, "extra-file-negative")
+if os.path.isdir(neg_root):
+    shutil.rmtree(neg_root)
+shutil.copytree(pkg_root, neg_root)
+with open(os.path.join(neg_root, "unexpected-extra.txt"), "wb") as handle:
+    handle.write(b"extra\n")
+os.makedirs(os.path.join(neg_root, "unexpected-dir"))
+with open(os.path.join(neg_root, "unexpected-dir", "extra2.txt"), "wb") as handle:
+    handle.write(b"extra-2\n")
+try:
+    verify_package_contents(neg_root)
+except PackageMismatch:
+    pass
+else:
+    fail("negative extra file in package was not rejected")
+os.remove(os.path.join(neg_root, "unexpected-extra.txt"))
+os.remove(os.path.join(neg_root, "unexpected-dir", "extra2.txt"))
+os.rmdir(os.path.join(neg_root, "unexpected-dir"))
+tampered = os.path.join(neg_root, "templates", "standard-ledger-template.csv")
+with open(tampered, "ab") as handle:
+    handle.write(b"\n")
+try:
+    verify_package_contents(neg_root)
+except PackageMismatch:
+    print("negative package content: extra file and modified file rejected")
+else:
+    fail("negative modified file in package was not rejected")
 
 actual_files = set()
 for dirpath, _dirnames, filenames in os.walk(pkg_root):
     for filename in filenames:
         full = os.path.join(dirpath, filename)
         actual_files.add(os.path.relpath(full, pkg_root).replace(os.sep, "/"))
-
-allowed = set(required)
-unexpected = sorted(actual_files - allowed)
-if unexpected:
-    fail("unexpected extra files in package: " + ", ".join(unexpected))
 
 entries = {}
 with open(os.path.join(pkg_root, "SHA256SUMS"), encoding="utf-8") as handle:
@@ -243,26 +429,10 @@ for rel, digest in entries.items():
         fail("SHA256SUMS mismatch for " + rel)
 
 # Package markdown links resolve strictly inside pkg_root
-for dirpath, _dirnames, filenames in os.walk(pkg_root):
-    for filename in sorted(filenames):
-        if not filename.endswith(".md"):
-            continue
-        path = os.path.join(dirpath, filename)
-        text = open(path, encoding="utf-8").read()
-        for match in re.finditer(r"\]\(([^)\s]+)\)", text):
-            target = match.group(1)
-            if target.startswith(("http://", "https://", "mailto:", "tel:", "#")):
-                continue
-            if target.startswith("/"):
-                fail("absolute markdown link")
-            target_path = target.split("#", 1)[0]
-            if not target_path:
-                continue
-            resolved = os.path.abspath(os.path.join(os.path.dirname(path), target_path))
-            if not (resolved == pkg_root or resolved.startswith(pkg_root + os.sep)):
-                fail("markdown link escapes package")
-            if not os.path.exists(resolved):
-                fail("broken markdown link inside package")
+try:
+    package_skillhub.verify_markdown_links(pkg_root)
+except package_skillhub.SkillHubError as exc:
+    fail(str(exc))
 
 sys.path.insert(0, os.path.join(pkg_root, "scripts"))
 from ledger_common import verify_spec_sha  # noqa: E402
@@ -334,19 +504,24 @@ echo "== self_test (packed skill root)"
 "${PY_CMD[@]}" "$PACKED_ROOT/scripts/self_test.py" --root "$PACKED_ROOT" \
   || fail "打包后 self_test 失败"
 
-# 8) SkillHub 变体（复用同一打包构建，只改生成副本 frontmatter）。
+# 8) SkillHub 变体（复用同一打包构建，只改生成副本 frontmatter；同时生成确定性 ZIP）。
 echo "== package_skillhub (ledger-converter)"
 SKILLHUB_DIR="$WORK_DIR/skillhub"
 SKILLHUB_DIR_2="$WORK_DIR/skillhub-check2"
-OUTPUT=$("${PY_CMD[@]}" scripts/package_skillhub.py --skill ledger-converter --out "$SKILLHUB_DIR") \
+SKILLHUB_ZIP="$WORK_DIR/rstar-ledger-converter-skillhub.zip"
+SKILLHUB_ZIP_2="$WORK_DIR/rstar-ledger-converter-skillhub-check2.zip"
+SKILLHUB_UNPACK="$WORK_DIR/skillhub-unpack"
+OUTPUT=$("${PY_CMD[@]}" scripts/package_skillhub.py --skill ledger-converter --out "$SKILLHUB_DIR" --zip "$SKILLHUB_ZIP") \
   || fail "package_skillhub 失败"
 printf '%s\n' "$OUTPUT"
-"${PY_CMD[@]}" scripts/package_skillhub.py --skill ledger-converter --out "$SKILLHUB_DIR_2" >/dev/null \
+"${PY_CMD[@]}" scripts/package_skillhub.py --skill ledger-converter --out "$SKILLHUB_DIR_2" --zip "$SKILLHUB_ZIP_2" >/dev/null \
   || fail "package_skillhub 第 2 次失败"
-"${PY_CMD[@]}" - "$SKILLHUB_DIR" "$SKILLHUB_DIR_2" <<'PY' || fail "SkillHub 变体校验失败"
-import hashlib, os, sys
+cmp -s "$SKILLHUB_ZIP" "$SKILLHUB_ZIP_2" || fail "SkillHub 两次 ZIP 原始字节不一致（非确定性）"
+echo "skillhub zip determinism: ok"
+"${PY_CMD[@]}" - "$SKILLHUB_DIR" "$SKILLHUB_DIR_2" "$SKILLHUB_ZIP" "$SKILLHUB_UNPACK" <<'PY' || fail "SkillHub 变体校验失败"
+import hashlib, os, sys, zipfile
 
-first, second = sys.argv[1], sys.argv[2]
+first, second, zip_path, unpack_dir = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
 import package_skillhub  # noqa: E402
 
@@ -369,12 +544,44 @@ if tree(first) != tree(second):
     print("FAIL: SkillHub 两次输出不一致（非确定性）")
     sys.exit(1)
 
+TOP = "rstar-ledger-converter"
+with zipfile.ZipFile(zip_path) as archive:
+    names = archive.namelist()
+    top_level = set()
+    for name in names:
+        if "\\" in name or name.startswith("/") or ".." in name.split("/"):
+            print("FAIL: unsafe SkillHub zip path")
+            sys.exit(1)
+        if not name.startswith(TOP + "/"):
+            print("FAIL: SkillHub zip top-level entry is not " + TOP + "/")
+            sys.exit(1)
+        rest = name[len(TOP) + 1 :]
+        if rest == "" or rest.endswith("/"):
+            print("FAIL: unexpected SkillHub zip directory entry")
+            sys.exit(1)
+        top_level.add(name.split("/", 1)[0])
+    if top_level != {TOP}:
+        print("FAIL: SkillHub zip top-level set mismatch")
+        sys.exit(1)
+    contents = dict((name, archive.read(name)) for name in names)
+unpacked_root = os.path.abspath(os.path.join(unpack_dir, TOP))
+os.makedirs(unpacked_root, exist_ok=True)
+for name, data in contents.items():
+    rest = name[len(TOP) + 1 :]
+    dest = os.path.join(unpacked_root, *rest.split("/"))
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with open(dest, "wb") as handle:
+        handle.write(data)
+if tree(first) != tree(unpacked_root):
+    print("FAIL: SkillHub ZIP 解压内容与输出目录不一致")
+    sys.exit(1)
+
 for rel in ("LICENSE", "README.md", "QUICKSTART.md", "references/SOURCES.md", "SHA256SUMS"):
-    if not os.path.isfile(os.path.join(first, *rel.split("/"))):
+    if not os.path.isfile(os.path.join(unpacked_root, *rel.split("/"))):
         print("FAIL: SkillHub 包缺少 " + rel)
         sys.exit(1)
 
-skill_md = open(os.path.join(first, "SKILL.md"), encoding="utf-8").read()
+skill_md = open(os.path.join(unpacked_root, "SKILL.md"), encoding="utf-8").read()
 fields = package_skillhub.parse_frontmatter_fields(skill_md)
 source_md = open(os.path.join("skills", "rstar-ledger-converter", "SKILL.md"), encoding="utf-8").read()
 source_fields = package_skillhub.parse_frontmatter_fields(source_md)
@@ -401,17 +608,17 @@ for key in package_skillhub.PLATFORM_FRONTMATTER_KEYS:
     if any(line.split(":", 1)[0].strip() == key for line in source_frontmatter.splitlines() if ":" in line):
         print("FAIL: 仓库源 SKILL.md 不应含平台字段 " + key)
         sys.exit(1)
-if open(os.path.join(first, "LICENSE"), "rb").read() != open("LICENSE", "rb").read():
+if open(os.path.join(unpacked_root, "LICENSE"), "rb").read() != open("LICENSE", "rb").read():
     print("FAIL: SkillHub LICENSE 与仓库不一致")
     sys.exit(1)
 expected_quick = package_skillhub.adapt_quickstart(
     open("docs/skills/quick-start.md", encoding="utf-8").read(), "ledger-converter"
 )
-if open(os.path.join(first, "QUICKSTART.md"), encoding="utf-8").read() != expected_quick:
+if open(os.path.join(unpacked_root, "QUICKSTART.md"), encoding="utf-8").read() != expected_quick:
     print("FAIL: SkillHub QUICKSTART.md 与源+链接改写不一致")
     sys.exit(1)
-package_skillhub.verify_sha256sums(first)
-package_skillhub.verify_markdown_links(first)
+package_skillhub.verify_sha256sums(unpacked_root)
+package_skillhub.verify_markdown_links(unpacked_root)
 
 def expect_reject(label, mutate):
     bad = dict(meta)
@@ -431,8 +638,11 @@ expect_reject("bad version", lambda m: m.update({"version": "1.0"}))
 expect_reject("leading zero version", lambda m: m.update({"version": "01.0.0"}))
 expect_reject("version mismatch", lambda m: m.update({"version": "9.9.9"}))
 expect_reject("empty displayName", lambda m: m.update({"displayName": " "}))
-print("skillhub ledger-converter: ok (files=%d)" % len(tree(first)))
+print("skillhub ledger-converter: ok (zip files=%d, dir files=%d)" % (len(names), len(tree(first))))
 PY
+"${PY_CMD[@]}" "$SKILLHUB_UNPACK/rstar-ledger-converter/scripts/self_test.py" --root "$SKILLHUB_UNPACK/rstar-ledger-converter" >/dev/null \
+  || fail "SkillHub ZIP 解压后 self_test 失败"
+echo "skillhub unpacked self_test: ok"
 
 echo "check-import-skill: PASS"
 exit 0

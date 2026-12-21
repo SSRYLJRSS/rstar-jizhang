@@ -10,7 +10,6 @@ import re
 import shutil
 import sys
 import tempfile
-import zipfile
 
 sys.dont_write_bytecode = True
 
@@ -28,7 +27,6 @@ sys.path.insert(0, os.path.join(SKILL_SRC, "scripts"))
 from rule_common import verify_spec_sha  # noqa: E402
 
 TOP_NAME = "rstar-rule-author"
-ZIP_DATE = (2020, 1, 1, 0, 0, 0)
 SEMVER_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 
 
@@ -101,28 +99,13 @@ def rewrite_links(text, package_rel_dir):
 
 
 def copy_tree_files(src_dir, dst_dir, transform=None, skip_names=()):
-    if not os.path.isdir(src_dir):
-        raise PackageError("required source directory is missing")
-    names = sorted(os.listdir(src_dir))
-    copied = 0
-    for name in names:
-        if name in skip_names or name == "__pycache__":
-            continue
-        src = os.path.join(src_dir, name)
-        if not os.path.isfile(src):
-            continue
-        if name.endswith(".pyc"):
-            continue
-        dst = os.path.join(dst_dir, name)
-        if not os.path.isdir(dst_dir):
-            os.makedirs(dst_dir)
-        data = read_bytes(src)
-        if transform is not None and name.endswith(".md"):
-            text = data.decode("utf-8")
-            data = transform(text, name).encode("utf-8")
-        write_bytes(dst, data)
-        copied += 1
-    return copied
+    return package_skillhub.copy_tree_files(
+        src_dir,
+        dst_dir,
+        transform=transform,
+        skip_names=skip_names,
+        error_cls=PackageError,
+    )
 
 
 def load_version():
@@ -256,24 +239,7 @@ def build_package(stage_root):
 
 
 def write_zip(root, zip_path):
-    entries = []
-    for dirpath, _dirnames, filenames in os.walk(root):
-        for filename in filenames:
-            full = os.path.join(dirpath, filename)
-            rel = os.path.relpath(full, root).replace(os.sep, "/")
-            entries.append((rel, full))
-    entries.sort(key=lambda item: item[0])
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for rel, full in entries:
-            data = read_bytes(full)
-            info = zipfile.ZipInfo(TOP_NAME + "/" + rel, date_time=ZIP_DATE)
-            info.compress_type = zipfile.ZIP_DEFLATED
-            info.create_system = 3
-            info.external_attr = 0o100644 << 16
-            archive.writestr(info, data)
-    with open(zip_path, "rb") as handle:
-        zip_bytes = handle.read()
-    return hashlib.sha256(zip_bytes).hexdigest()
+    return package_skillhub.write_deterministic_zip(root, TOP_NAME, zip_path)
 
 
 def parse_args(argv):

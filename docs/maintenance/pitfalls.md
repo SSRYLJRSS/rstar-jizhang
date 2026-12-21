@@ -225,8 +225,15 @@ bash scripts/check-rule-skill.sh
   python3 scripts/package_skillhub.py --check
   ```
 
-  `dist/` 被忽略，不提交；`package_skillhub.py` 输出 `dist/skillhub/<slug>/` 目录，供 owner 在 SkillHub
-  账号侧同步/发布使用（不在仓库内发布）。
+  `dist/` 被忽略，不提交；`package_skillhub.py` 默认输出 `dist/skillhub/<slug>/` 目录与确定性 ZIP
+  `dist/skillhub/<slug>-skillhub-<version>.zip`（可用 `--out <dir>` / `--zip <zip>` 覆盖，仅给 `--out`
+  时 ZIP 默认为 `<dir>.zip`），供 owner 在 SkillHub 账号侧同步/发布使用（不在仓库内发布）。三个打包器
+  共用按路径排序、固定时间戳/权限的 ZIP 写入器；源目录按名称排序递归复制，嵌套目录会进包，符号链接或
+  特殊文件直接报错。
 - 解包后验证（在包根执行）：`sha256sum -c SHA256SUMS` 与 `python3 scripts/self_test.py --root .`；Windows 上
   `sha256sum` 用 Git Bash 自带命令。冻结文件（`docs/rules/**`、`docs/import/**`、
-  `skills/rstar-ledger-converter/references/standard-ledger-v1.*`）不得改动，打包只做逐字节复制（`cmp`/sha 兜底）。
+  `skills/rstar-ledger-converter/references/standard-ledger-v1.*`）不得改动；门禁固定在 check 脚本里的
+  不可变摘要清单先断言基线（`docs/rules/**` 全量 + `standard-ledger-v1.md/.sha256`），再做 `cmp`/全量
+  源包字节比较，不能只信同工作树可改的 `.sha256`。链接检查处理内联、尖括号带空格、引用式定义和 URL
+  编码路径；包内链接校验会跳过外部 URL 协议（`http`/`https`/`mailto`/`tel`/`data`）与纯锚点，仍拒绝绝对
+  本地路径、越界路径和缺失文件。
