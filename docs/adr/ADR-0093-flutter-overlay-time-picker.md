@@ -1,12 +1,14 @@
-# ADR-0093：自动记账悬浮窗 Flutter 时间选择器（73B）
+# ADR-0093：自动记账悬浮窗与草稿编辑 Flutter 时间选择器（73B/73C）
 
-- 状态：已批准（owner 2026-12-21 批准 73-1 C 级公共边界；已实施）
+- 状态：已批准（owner 2026-12-21 批准 73-1 / 73-3 C 级公共边界；已实施）
 - 相关：ADR-0020（自动记账悬浮窗）、ADR-0066（快速记账）、ADR-0078（备注/照片）、
   ADR-0083（单币种账本方向）
 - 实施：`DateTimeOverlayHost.kt`、`DateTimeOverlayState.java`、`PanelTime.java`、
   `AutoPanel.kt`、`AutoPanelTheme.kt`、`RstarAccessibilityService.java`、
   `QuickEntry.java`、`date_time_overlay.dart`、`date_time_wheel_picker.dart`、
-  `auto.rs`、`auto_jni.rs`、`api_impl/detail.rs`、`i18n.rs`
+  `api.rs`、`api_impl/auto.rs`、`auto_bookkeeping_page.dart`、
+  `auto_bookkeeping_gateway.dart`、`auto.rs`、`auto_jni.rs`、`api_impl/detail.rs`、
+  `i18n.rs` 及 FRB 生成物
 
 ## 背景
 
@@ -69,20 +71,35 @@ Flutter 视图承载同一 `showDateTimeWheelPicker`，同时不新增窗口、A
    unavailable; try again）；`panel_json`/`quick_panel_json` 增 `labels.time`、
    `labels.autoPanelTimeUnavailable` 与顶层 `lang`。诊断记录硬件加速、phase、
    session、openSent/dartReady、insets、超时与清理原因，不含账单数据。
+7. **应用内草稿编辑与 `auto_confirm_draft` FRB 契约（73C）**：
+   `auto_confirm_draft` 公开签名新增 `occurred_at_ms: i64`（Dart
+   `occurredAtMs`），位置在 `remark` 与 `now_ms` 之间。bridge 层在
+   `occurred_at_ms > 0` 时调用 `confirm_draft_on_at(..., Some(ms), ...)`；
+   `occurred_at_ms <= 0` 时传 `None`（保留草稿原 `time_ms > 0`，否则由 Rust
+   回退正数 `now_ms`），不在 bridge 层产生 `Some(0)`/负数。`_AutoDraftEditSheet`
+   增加时间行，用本地 `DateTimeWheelExitController(sessionId: 0)` 调用同一
+   `showDateTimeWheelPicker`；仅滚轮确认返回的新值按
+   `DateTime(y,m,d,h,min)` 归零到分钟并写回 `AutoDraftEditedValues.timeMs`；
+   未打开/未修改/取消/遮罩/返回保留草稿原毫秒；普通草稿确认传原
+   `draft.timeMs`，普通「存草稿」不写回新时间。
 
 ## 影响
 
-- **已接受后果**：用户经滚轮确认新时间后，`details.time_ms` 写到所选分钟的整点
-  毫秒，历史账单原有的秒/毫秒清零，精度到分钟；未修改、取消、遮罩、系统返回或
-  普通存草稿保留原毫秒。Rust/JNI 合同本身只要求 `ms>0`，不把 `%60000==0` 作为
-  拒绝条件（73C 的 `auto_confirm_draft` FRB 签名变更另按顺序更新 ADR 与生成物）。
-- **公共边界**：新增两个 JNI 参数与 Rust `_at` 内部入口；不改 `api.rs`、FRB 生成
-  物、`api.dart`、`AndroidManifest.xml`、`res`、Gradle、依赖或权限。Rust 改动后
-  必须重编双 ABI `librstar_bridge.so` 并刷新 `scripts/native-artifacts.lock`。
+- **已接受后果**：用户经滚轮确认新时间后（悬浮窗或应用内草稿编辑），
+  `details.time_ms` 写到所选分钟的整点毫秒，历史账单原有的秒/毫秒清零，精度到
+  分钟；未修改、取消、遮罩、系统返回或普通存草稿保留原毫秒。Rust/JNI 合同本身
+  只要求 `ms>0`，不把 `%60000==0` 作为拒绝条件；`occurredAtMs<=0` 映射为
+  `None`，不会把 0/负数写成发生时间。
+- **公共边界**：73B 新增两个 JNI 参数与 Rust `_at` 内部入口；73C 新增公开 FRB
+  `auto_confirm_draft` 的 `occurredAtMs` 参数并重新生成 Rust/Dart 绑定。不改
+  `AndroidManifest.xml`、`res`、Gradle、依赖或权限。Rust 改动后必须重编双 ABI
+  `librstar_bridge.so` 并刷新 `scripts/native-artifacts.lock`。
 - **测试**：`PanelTimeTest`/`DateTimeOverlayStateTest` 手动 `javac/java` 覆盖严格
   日期、语言归一、DST 固定时区已知 epoch、状态机与 `openSent` 限定 abort；
   `date_time_overlay_test.dart` 覆盖通道/generation/abort/旋转/pop 门；
-  `auto.rs` 覆盖 `_at` 时间合同、FX local_date、旧包装与 JSON 增量。
+  `auto.rs` 覆盖 `_at` 时间合同、FX local_date、旧包装与 JSON 增量；`api.rs`
+  覆盖 `auto_confirm_draft` 的分钟值与未修改原毫秒透传；草稿编辑页测试覆盖同一
+  滚轮、本地 controller、取消/遮罩/返回保留原值及确认新值归零到分钟。
 
 ## 备选与否决理由
 

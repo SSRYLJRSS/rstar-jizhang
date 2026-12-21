@@ -5579,6 +5579,9 @@ pub fn auto_drafts() -> Result<Vec<AutoDraftDto>, BridgeError> {
 }
 
 /// 确认草稿入库（草稿箱「保存」；悬浮窗走 JNI 同名逻辑）。
+///
+/// `occurred_at_ms > 0` 覆盖发生时间（滚轮确认的新值为分钟整点，未修改路径保留
+/// 原毫秒）；`<= 0` 交给 Rust 保留草稿原 `time_ms > 0`，否则回退正数 `now_ms`。
 #[allow(clippy::too_many_arguments)]
 pub fn auto_confirm_draft(
     draft_id: i64,
@@ -5588,6 +5591,7 @@ pub fn auto_confirm_draft(
     account_id: i64,
     target_account_id: i64,
     remark: String,
+    occurred_at_ms: i64,
     now_ms: i64,
     lang_tag: String,
 ) -> Result<(), BridgeError> {
@@ -5599,6 +5603,7 @@ pub fn auto_confirm_draft(
         account_id,
         target_account_id,
         remark,
+        occurred_at_ms,
         now_ms,
         lang_tag,
     )
@@ -19471,6 +19476,7 @@ mod tests {
             0,
             0,
             String::new(),
+            1_796_000_000_000,
             1_796_000_005_000,
             "zh".into(),
         )
@@ -19514,6 +19520,142 @@ mod tests {
                 .as_deref(),
             Some(usd_book_id.to_string().as_str())
         );
+    }
+
+    #[test]
+    fn auto_confirm_draft_bridge_maps_minute_value_and_preserves_original_ms() {
+        let dir = unique_temp_dir("item73c-auto-confirm-bridge");
+        let _guard = BridgeGlobalsGuard::new(dir.clone());
+        open_db(dir.to_string_lossy().to_string()).unwrap();
+
+        let save = |time_ms: i64, created_ms: i64, note: &str| -> i64 {
+            let guard = CONN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let conn = guard.as_ref().unwrap();
+            crate::auto::save_draft(
+                conn,
+                &crate::auto::AutoDraft {
+                    id: 0,
+                    pkg: "com.tencent.mm".into(),
+                    kind: 0,
+                    amount_cents: 2345,
+                    time_ms,
+                    account_name: String::new(),
+                    target_name: String::new(),
+                    category_name: String::new(),
+                    note: note.into(),
+                    created_ms,
+                },
+            )
+            .unwrap()
+        };
+        let latest_detail_time = || -> (i64, i64) {
+            let guard = CONN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let conn = guard.as_ref().unwrap();
+            conn.query_row(
+                "SELECT time_ms, last_update_ms FROM details ORDER BY id DESC LIMIT 1",
+                [],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .unwrap()
+        };
+
+        let minute_ms = 1_760_000_040_000_i64;
+        let now_ms = 1_760_000_100_123_i64;
+        let picked_id = save(1_760_000_000_456, 1_760_000_001_000, "picked");
+        auto_confirm_draft(
+            picked_id,
+            0,
+            2345,
+            0,
+            0,
+            0,
+            String::new(),
+            minute_ms,
+            now_ms,
+            "zh".into(),
+        )
+        .unwrap();
+        let (picked_time, picked_audit) = latest_detail_time();
+        assert_eq!(picked_time, minute_ms);
+        assert_eq!(picked_time % 60_000, 0);
+        assert_eq!(picked_audit, now_ms);
+
+        let original_ms = 1_760_000_000_123_i64;
+        let old_id = save(original_ms, 1_760_000_002_000, "old");
+        auto_confirm_draft(
+            old_id,
+            0,
+            2345,
+            0,
+            0,
+            0,
+            String::new(),
+            original_ms,
+            now_ms + 1,
+            "zh".into(),
+        )
+        .unwrap();
+        let (old_time, old_audit) = latest_detail_time();
+        assert_eq!(old_time, original_ms);
+        assert_ne!(old_time % 60_000, 0);
+        assert_eq!(old_audit, now_ms + 1);
+
+        let keep_id = save(original_ms + 789, 1_760_000_003_000, "keep");
+        auto_confirm_draft(
+            keep_id,
+            0,
+            2345,
+            0,
+            0,
+            0,
+            String::new(),
+            0,
+            now_ms + 2,
+            "zh".into(),
+        )
+        .unwrap();
+        let (keep_time, _) = latest_detail_time();
+        assert_eq!(
+            keep_time,
+            original_ms + 789,
+            "occurredAtMs<=0 保留草稿原毫秒"
+        );
+
+        let negative_id = save(original_ms + 999, 1_760_000_004_000, "negative");
+        auto_confirm_draft(
+            negative_id,
+            0,
+            2345,
+            0,
+            0,
+            0,
+            String::new(),
+            -1,
+            now_ms + 3,
+            "zh".into(),
+        )
+        .unwrap();
+        let (negative_time, _) = latest_detail_time();
+        assert_eq!(negative_time, original_ms + 999, "负数同样映射 None");
+
+        let fallback_now = now_ms + 4_567;
+        let zero_id = save(0, 1_760_000_005_000, "zero");
+        auto_confirm_draft(
+            zero_id,
+            0,
+            2345,
+            0,
+            0,
+            0,
+            String::new(),
+            0,
+            fallback_now,
+            "zh".into(),
+        )
+        .unwrap();
+        let (zero_time, zero_audit) = latest_detail_time();
+        assert_eq!(zero_time, fallback_now);
+        assert_eq!(zero_audit, fallback_now);
     }
     // ---- S59-2 / ADR-0081：迁移、恢复与借贷对方契约 ----
 

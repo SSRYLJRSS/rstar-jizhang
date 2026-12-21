@@ -24,8 +24,10 @@ import '../design/components/picker_sheet.dart';
 import '../design/components/pill_tabs.dart';
 import '../design/components/section_header.dart';
 import '../design/tokens.dart';
+import '../format.dart' show two;
 import '../l10n.dart';
 import '../rust/api.dart';
+import '../widgets/date_time_wheel_picker.dart';
 import 'auto/auto_bookkeeping_gateway.dart';
 import 'auto/auto_bookkeeping_view.dart';
 import 'auto/auto_diagnostics_page.dart';
@@ -42,6 +44,7 @@ typedef AutoDraftEditedValues = ({
   int accountId,
   int targetAccountId,
   String remark,
+  int timeMs,
 });
 
 /// 自动记账设置页。
@@ -513,6 +516,7 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
             accountId: edited.accountId,
             targetAccountId: edited.targetAccountId,
             remark: edited.remark,
+            occurredAtMs: edited.timeMs,
             nowMs: DateTime.now().millisecondsSinceEpoch,
             langTag: s is RstarStringsEn ? 'en' : 'zh',
           );
@@ -531,7 +535,7 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
             pkg: draft.pkg,
             kind: edited.kind,
             amountCents: edited.amountCents,
-            timeMs: draft.timeMs,
+            timeMs: edited.timeMs,
             accountName: edited.accountId > 0
                 ? nameOf(edited.accountId)
                 : draft.accountName,
@@ -768,6 +772,7 @@ class _AutoDraftEditSheetState extends State<_AutoDraftEditSheet> {
   late int _kind = widget.draft.kind.toInt().clamp(0, 2);
   late int _accountId = _matchAccountId(widget.draft.accountName);
   late int _targetAccountId = _matchAccountId(widget.draft.targetName);
+  late int _timeMs = widget.draft.timeMs.toInt();
   final int _categoryId = 0;
   final TextEditingController _amount = TextEditingController();
   late final TextEditingController _remark = TextEditingController(
@@ -803,6 +808,26 @@ class _AutoDraftEditSheetState extends State<_AutoDraftEditSheet> {
     super.dispose();
   }
 
+  String _timeLabel() {
+    final t = DateTime.fromMillisecondsSinceEpoch(_timeMs);
+    return '${t.year}-${two(t.month)}-${two(t.day)} '
+        '${two(t.hour)}:${two(t.minute)}';
+  }
+
+  Future<void> _pickTime() async {
+    final s = stringsOf(context);
+    final localExitController = DateTimeWheelExitController(sessionId: 0);
+    final picked = await showDateTimeWheelPicker(
+      context: context,
+      initialMs: _timeMs,
+      exitController: localExitController,
+      title: s.dateTimePickerTitle,
+    );
+    if (picked != null && mounted) {
+      setState(() => _timeMs = picked);
+    }
+  }
+
   void _submit() {
     final s = stringsOf(context);
     final decimals = CurrencyScope.maybeCurrencyOf(context)?.decimals ?? 2;
@@ -825,6 +850,7 @@ class _AutoDraftEditSheetState extends State<_AutoDraftEditSheet> {
       accountId: _accountId,
       targetAccountId: _kind == 2 ? _targetAccountId : 0,
       remark: _remark.text.trim(),
+      timeMs: _timeMs,
     ));
   }
 
@@ -939,6 +965,19 @@ class _AutoDraftEditSheetState extends State<_AutoDraftEditSheet> {
               ),
             ),
           ],
+          const SizedBox(height: Tokens.s12),
+          SectionHeader(s.timeLabel),
+          AppCard(
+            padding: EdgeInsets.zero,
+            child: GroupedListTile(
+              key: const ValueKey<String>('auto_draft_edit_time'),
+              icon: Icons.schedule_outlined,
+              title: s.timeLabel,
+              trailing: Text(_timeLabel()),
+              showChevron: true,
+              onTap: _pickTime,
+            ),
+          ),
           const SizedBox(height: Tokens.s12),
           SectionHeader(s.remarkTitle),
           AppCard(

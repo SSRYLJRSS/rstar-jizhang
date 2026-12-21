@@ -103,6 +103,7 @@ abstract class RustLibApi extends BaseApi {
     required PlatformInt64 accountId,
     required PlatformInt64 targetAccountId,
     required String remark,
+    required PlatformInt64 occurredAtMs,
     required PlatformInt64 nowMs,
     required String langTag,
   });
@@ -1058,6 +1059,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required PlatformInt64 accountId,
     required PlatformInt64 targetAccountId,
     required String remark,
+    required PlatformInt64 occurredAtMs,
     required PlatformInt64 nowMs,
     required String langTag,
   }) {
@@ -1072,6 +1074,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_i_64(accountId, serializer);
           sse_encode_i_64(targetAccountId, serializer);
           sse_encode_String(remark, serializer);
+          sse_encode_i_64(occurredAtMs, serializer);
           sse_encode_i_64(nowMs, serializer);
           sse_encode_String(langTag, serializer);
           pdeCallFfi(
@@ -1094,6 +1097,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           accountId,
           targetAccountId,
           remark,
+          occurredAtMs,
           nowMs,
           langTag,
         ],
@@ -1112,6 +1116,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       "accountId",
       "targetAccountId",
       "remark",
+      "occurredAtMs",
       "nowMs",
       "langTag",
     ],

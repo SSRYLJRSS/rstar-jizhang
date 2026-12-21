@@ -89,7 +89,7 @@
 | [0090](ADR-0090-category-inspection-and-cleanup.md) | 分类检查共享 resolver、`inspect_categories` / `soft_delete_category_items` 契约、问题枚举与重复 key 编码、只读 scope 报告、IMMEDIATE 批量软删与组级联 `deleted=0`、默认种子与复制不变量、分类页检查 Sheet | 已批准 / 生效（owner 2026-12-21 批准 C 级 74-1） |
 | [0091](ADR-0091-network-gate-network-control.md) | 统一联网总开关「联网控制」与 `network_enabled`：`NetworkGate` 三态/fail-closed、`_afterDbReady` 先 attach 再发布就绪、Q1-C 恢复三段（保留本机关闭/采用备份并提示）、更新/订阅执行中翻转守卫、`network_disabled` 唯一错误码、外链与阿里云盘授权都拦、静态审计白名单与 76a–76f / #75 发布列车 | 提议（owner 2026-12-21 已拍板 Q1-C / Q2-A / Q3 不补跑 / Q4 不硬杀 / Q75-1 A；待确认公共边界） |
 | [0092](ADR-0092-standard-photo-ledger-package.md) | 带图片标准账单包 `photo-package-v1` 导入+导出契约：固定包结构/`photos.csv`/导出 manifest 与三类跳过/限额、全部导入与导出 DTO/API、会话/锁/补图撤销/错误码与 l10n 冻结文案 | 已批准 / 生效（owner 2026-12-21 拍板 Q79；79-A 公共 API/DTO 评审通过） |
-| [0093](ADR-0093-flutter-overlay-time-picker.md) | 自动记账悬浮窗接入共享 Flutter 时间滚轮：唯一原生 scrim + 透明 FlutterTextureView、惰性复用 engine、纯 Java 状态机与通道生命周期、route 层唯一退场门与预创建 controller、JNI `_at` 分钟/审计时间契约 | 已批准 / 生效（owner 2026-12-21 批准 73-1 C 级公共边界；已实施） |
+| [0093](ADR-0093-flutter-overlay-time-picker.md) | 自动记账悬浮窗与草稿编辑接入共享 Flutter 时间滚轮：唯一原生 scrim + 透明 FlutterTextureView、惰性复用 engine、纯 Java 状态机与通道生命周期、route 层唯一退场门与预创建 controller、JNI `_at` 分钟/审计时间契约、`auto_confirm_draft` 新 `occurredAtMs` FRB 契约 | 已批准 / 生效（owner 2026-12-21 批准 73-1 / 73-3 C 级公共边界；已实施） |
 
 ## 新增 ADR 的最小格式
 

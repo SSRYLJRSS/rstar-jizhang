@@ -261,6 +261,9 @@ pub(crate) fn auto_drafts() -> Result<Vec<AutoDraftDto>, BridgeError> {
 }
 
 /// 确认草稿入库（草稿箱「保存」；悬浮窗走 JNI 同名逻辑）。
+///
+/// `occurred_at_ms > 0` 透传 `Some(ms)`；`<= 0` 透传 `None`，由 Rust 保留草稿
+/// 原 `time_ms > 0`，否则回退正数 `now_ms`。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn auto_confirm_draft(
     draft_id: i64,
@@ -270,13 +273,15 @@ pub(crate) fn auto_confirm_draft(
     account_id: i64,
     target_account_id: i64,
     remark: String,
+    occurred_at_ms: i64,
     now_ms: i64,
     lang_tag: String,
 ) -> Result<(), BridgeError> {
     with_conn(|conn| {
         let kind = i32::try_from(kind)
             .map_err(|_| StorageError::Invalid(format!("非法账单类型: {kind}")))?;
-        crate::auto::confirm_draft_on(
+        let occurred_at = (occurred_at_ms > 0).then_some(occurred_at_ms);
+        crate::auto::confirm_draft_on_at(
             conn,
             draft_id,
             kind,
@@ -286,6 +291,7 @@ pub(crate) fn auto_confirm_draft(
             target_account_id,
             &remark,
             None,
+            occurred_at,
             now_ms,
             rstar_core::i18n::Lang::from_tag(&lang_tag),
         )

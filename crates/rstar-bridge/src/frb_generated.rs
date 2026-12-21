@@ -215,6 +215,7 @@ fn wire__crate__api__auto_confirm_draft_impl(
             let api_account_id = <i64>::sse_decode(&mut deserializer);
             let api_target_account_id = <i64>::sse_decode(&mut deserializer);
             let api_remark = <String>::sse_decode(&mut deserializer);
+            let api_occurred_at_ms = <i64>::sse_decode(&mut deserializer);
             let api_now_ms = <i64>::sse_decode(&mut deserializer);
             let api_lang_tag = <String>::sse_decode(&mut deserializer);
             deserializer.end();
@@ -228,6 +229,7 @@ fn wire__crate__api__auto_confirm_draft_impl(
                         api_account_id,
                         api_target_account_id,
                         api_remark,
+                        api_occurred_at_ms,
                         api_now_ms,
                         api_lang_tag,
                     )?;

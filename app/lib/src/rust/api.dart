@@ -881,6 +881,9 @@ Future<List<AutoDraftDto>> autoDrafts() =>
     RustLib.instance.api.crateApiAutoDrafts();
 
 /// 确认草稿入库（草稿箱「保存」；悬浮窗走 JNI 同名逻辑）。
+///
+/// `occurred_at_ms > 0` 覆盖发生时间（滚轮确认的新值为分钟整点，未修改路径保留
+/// 原毫秒）；`<= 0` 交给 Rust 保留草稿原 `time_ms > 0`，否则回退正数 `now_ms`。
 Future<void> autoConfirmDraft({
   required PlatformInt64 draftId,
   required PlatformInt64 kind,
@@ -889,6 +892,7 @@ Future<void> autoConfirmDraft({
   required PlatformInt64 accountId,
   required PlatformInt64 targetAccountId,
   required String remark,
+  required PlatformInt64 occurredAtMs,
   required PlatformInt64 nowMs,
   required String langTag,
 }) => RustLib.instance.api.crateApiAutoConfirmDraft(
@@ -899,6 +903,7 @@ Future<void> autoConfirmDraft({
   accountId: accountId,
   targetAccountId: targetAccountId,
   remark: remark,
+  occurredAtMs: occurredAtMs,
   nowMs: nowMs,
   langTag: langTag,
 );

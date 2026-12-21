@@ -231,6 +231,7 @@ class BridgeAutoBookkeepingGateway implements AutoBookkeepingGateway {
     accountId: 0,
     targetAccountId: 0,
     remark: draft.note,
+    occurredAtMs: draft.timeMs,
     nowMs: DateTime.now().millisecondsSinceEpoch,
     langTag: 'zh',
   );

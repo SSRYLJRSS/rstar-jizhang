@@ -17,6 +17,8 @@ import 'package:rstar_flutter/src/pages/auto/auto_rules_gateway.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_subscription_gateway.dart';
 import 'package:rstar_flutter/src/pages/auto_bookkeeping_page.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
+import 'package:rstar_flutter/src/rust/frb_generated.dart';
+import 'package:rstar_flutter/src/widgets/date_time_wheel_picker.dart';
 
 import 'support/auto_rules_fakes.dart';
 
@@ -136,6 +138,7 @@ class _FakeGateway implements AutoBookkeepingGateway {
   int openNotificationSettingsCalls = 0;
   int loadCalls = 0;
   int? mirrorValue;
+  final List<AutoDraftDto> confirmedDrafts = <AutoDraftDto>[];
 
   @override
   Future<bool> isNotificationListenerEnabled() async =>
@@ -232,6 +235,7 @@ class _FakeGateway implements AutoBookkeepingGateway {
 
   @override
   Future<void> confirmDraft(AutoDraftDto draft) async {
+    confirmedDrafts.add(draft);
     data = AutoPageData(
       settings: data.settings,
       apps: data.apps,
@@ -387,6 +391,8 @@ Widget _app(
   AutoRulesGateway? rulesGateway,
   AutoSubscriptionGateway? subscriptionGateway,
   double textScale = 1.0,
+  Future<void> Function(AutoDraftDto draft, AutoDraftEditedValues edited)?
+  onConfirmEditedDraft,
 }) => CurrencyScope(
   currency: CurrencyInfo.cny,
   legacyAuditReadOnly: false,
@@ -403,6 +409,7 @@ Widget _app(
       gateway: gateway,
       rulesGateway: rulesGateway,
       subscriptionGateway: subscriptionGateway,
+      onConfirmEditedDraft: onConfirmEditedDraft,
     ),
   ),
 );
@@ -419,6 +426,50 @@ void _useSmallSurface(WidgetTester tester) {
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+Future<void> _tapVisible(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+}
+
+Semantics _wheelColumn(WidgetTester tester, String name) =>
+    tester.widget<Semantics>(
+      find.byKey(ValueKey<String>('dateTimeWheel.column.$name')),
+    );
+
+Future<void> _stepWheel(WidgetTester tester, String name, int delta) async {
+  final properties = _wheelColumn(tester, name).properties;
+  if (delta > 0) {
+    properties.onIncrease!();
+  } else {
+    properties.onDecrease!();
+  }
+  await tester.pumpAndSettle();
+}
+
+class _RecordingConfirmApi implements RustLibApi {
+  final List<({int draftId, int occurredAtMs, String langTag})> calls =
+      <({int draftId, int occurredAtMs, String langTag})>[];
+
+  int _asInt(Object? value) =>
+      value is int ? value : (value! as BigInt).toInt();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    if (invocation.memberName == #crateApiAutoConfirmDraft) {
+      final named = invocation.namedArguments;
+      calls.add((
+        draftId: _asInt(named[#draftId]),
+        occurredAtMs: _asInt(named[#occurredAtMs]),
+        langTag: named[#langTag]! as String,
+      ));
+      return Future<void>.value();
+    }
+    return super.noSuchMethod(invocation);
+  }
 }
 
 void main() {
@@ -798,4 +849,281 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('草稿编辑时间：未打开时 AutoDraftEditedValues 逐毫秒保留原值', (tester) async {
+    _useTallSurface(tester);
+    final originalMs = DateTime(
+      2026,
+      12,
+      1,
+      12,
+      30,
+      45,
+      678,
+    ).millisecondsSinceEpoch;
+
+    AutoDraftEditedValues? submitted;
+    final hookGateway = _FakeGateway(
+      _data(
+        enabled: true,
+        accessibility: true,
+        drafts: <AutoDraftDto>[_draft(timeMs: originalMs)],
+      ),
+    );
+    await tester.pumpWidget(
+      _app(
+        hookGateway,
+        onConfirmEditedDraft: (_, edited) async => submitted = edited,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('auto_draft_edit_1')),
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_draft_edit_time')),
+      findsOneWidget,
+    );
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('auto_draft_edit_submit')),
+    );
+    expect(submitted?.timeMs, originalMs);
+    expect(submitted!.timeMs % 60000, isNot(0));
+  });
+
+  testWidgets('草稿编辑时间：未修改提交时 gateway 收到原毫秒', (tester) async {
+    _useTallSurface(tester);
+    final originalMs = DateTime(
+      2026,
+      12,
+      1,
+      12,
+      30,
+      45,
+      678,
+    ).millisecondsSinceEpoch;
+    final gateway = _FakeGateway(
+      _data(
+        enabled: true,
+        accessibility: true,
+        drafts: <AutoDraftDto>[_draft(timeMs: originalMs)],
+      ),
+    );
+    await tester.pumpWidget(_app(gateway));
+    await tester.pumpAndSettle();
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('auto_draft_edit_1')),
+    );
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('auto_draft_edit_submit')),
+    );
+    expect(gateway.confirmedDrafts.single.timeMs, originalMs);
+  });
+
+  testWidgets('草稿编辑滚轮：同一 picker、本地 controller，取消/遮罩/返回保留原毫秒', (tester) async {
+    _useTallSurface(tester);
+    final originalMs = DateTime(
+      2026,
+      12,
+      1,
+      12,
+      30,
+      45,
+      678,
+    ).millisecondsSinceEpoch;
+
+    for (final mode in <String>['cancel', 'barrier', 'back']) {
+      AutoDraftEditedValues? submitted;
+      final gateway = _FakeGateway(
+        _data(
+          enabled: true,
+          accessibility: true,
+          drafts: <AutoDraftDto>[_draft(timeMs: originalMs)],
+        ),
+      );
+      await tester.pumpWidget(
+        _app(
+          gateway,
+          onConfirmEditedDraft: (_, edited) async => submitted = edited,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _tapVisible(
+        tester,
+        find.byKey(const ValueKey<String>('auto_draft_edit_1')),
+      );
+      await _tapVisible(
+        tester,
+        find.byKey(const ValueKey<String>('auto_draft_edit_time')),
+      );
+      expect(
+        find.byKey(const ValueKey<String>('dateTimeWheel.sheet')),
+        findsOneWidget,
+      );
+      final wheel = tester.widget<DateTimeWheelSheet>(
+        find.byType(DateTimeWheelSheet),
+      );
+      expect(wheel.exitController.sessionId, 0);
+      expect(wheel.initialMs, originalMs);
+
+      switch (mode) {
+        case 'cancel':
+          await tester.tap(
+            find.byKey(const ValueKey<String>('dateTimeWheel.cancel')),
+          );
+        case 'barrier':
+          await tester.tapAt(const Offset(10, 10));
+        case 'back':
+          await tester.binding.handlePopRoute();
+      }
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey<String>('dateTimeWheel.sheet')),
+        findsNothing,
+      );
+      await _tapVisible(
+        tester,
+        find.byKey(const ValueKey<String>('auto_draft_edit_submit')),
+      );
+      expect(submitted?.timeMs, originalMs, reason: mode);
+    }
+  });
+
+  testWidgets('草稿编辑滚轮确认：写所选分钟整点毫秒，秒/毫秒清零', (tester) async {
+    _useTallSurface(tester);
+    final originalMs = DateTime(
+      2026,
+      12,
+      1,
+      12,
+      30,
+      45,
+      678,
+    ).millisecondsSinceEpoch;
+    final gateway = _FakeGateway(
+      _data(
+        enabled: true,
+        accessibility: true,
+        drafts: <AutoDraftDto>[_draft(timeMs: originalMs)],
+      ),
+    );
+    await tester.pumpWidget(_app(gateway));
+    await tester.pumpAndSettle();
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('auto_draft_edit_1')),
+    );
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('auto_draft_edit_time')),
+    );
+    expect(
+      find.byKey(const ValueKey<String>('dateTimeWheel.sheet')),
+      findsOneWidget,
+    );
+    final wheel = tester.widget<DateTimeWheelSheet>(
+      find.byType(DateTimeWheelSheet),
+    );
+    expect(wheel.exitController.sessionId, 0);
+    await _stepWheel(tester, 'hour', 1);
+    await _stepWheel(tester, 'minute', 1);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('dateTimeWheel.confirm')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('dateTimeWheel.sheet')),
+      findsNothing,
+    );
+    expect(find.text('2026-12-01 13:31'), findsOneWidget);
+
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('auto_draft_edit_submit')),
+    );
+    final received = gateway.confirmedDrafts.single.timeMs;
+    expect(received, DateTime(2026, 12, 1, 13, 31).millisecondsSinceEpoch);
+    expect(received % 60000, 0);
+    expect(received, isNot(originalMs));
+  });
+
+  testWidgets('草稿普通确认不写回编辑弹层新选时间，保留原毫秒', (tester) async {
+    _useTallSurface(tester);
+    final originalMs = DateTime(
+      2026,
+      12,
+      1,
+      12,
+      30,
+      45,
+      678,
+    ).millisecondsSinceEpoch;
+    final gateway = _FakeGateway(
+      _data(
+        enabled: true,
+        accessibility: true,
+        drafts: <AutoDraftDto>[_draft(timeMs: originalMs)],
+      ),
+    );
+    await tester.pumpWidget(_app(gateway));
+    await tester.pumpAndSettle();
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('auto_draft_edit_1')),
+    );
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('auto_draft_edit_time')),
+    );
+    await _stepWheel(tester, 'minute', 1);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('dateTimeWheel.confirm')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('2026-12-01 12:31'), findsOneWidget);
+
+    await _tapVisible(tester, find.text('取消').last);
+    expect(
+      find.byKey(const ValueKey<String>('auto_draft_edit_amount')),
+      findsNothing,
+    );
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('auto_draft_confirm_1')),
+    );
+    expect(gateway.confirmedDrafts.single.timeMs, originalMs);
+  });
+
+  test(
+    'BridgeAutoBookkeepingGateway 将 draft.timeMs 透传为 occurredAtMs（分钟值与历史原毫秒）',
+    () async {
+      final api = _RecordingConfirmApi();
+      RustLib.initMock(api: api);
+      addTearDown(RustLib.dispose);
+      const gateway = BridgeAutoBookkeepingGateway();
+      final minuteMs = DateTime(2026, 12, 1, 13, 31).millisecondsSinceEpoch;
+      final originalMs = DateTime(
+        2026,
+        12,
+        1,
+        12,
+        30,
+        45,
+        678,
+      ).millisecondsSinceEpoch;
+
+      await gateway.confirmDraft(_draft(id: 1, timeMs: minuteMs));
+      await gateway.confirmDraft(_draft(id: 1, timeMs: originalMs));
+
+      expect(api.calls, hasLength(2));
+      expect(api.calls[0].occurredAtMs, minuteMs);
+      expect(api.calls[0].occurredAtMs % 60000, 0);
+      expect(api.calls[1].occurredAtMs, originalMs);
+      expect(api.calls[1].occurredAtMs % 60000, isNot(0));
+    },
+  );
 }

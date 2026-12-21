@@ -394,6 +394,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(submitted?.amountCents, 2550);
     expect(submitted?.remark, '改后备注');
+    expect(submitted?.timeMs, draft.timeMs.toInt());
 
     // 丢弃 → 确认删除
     await tester.tap(
