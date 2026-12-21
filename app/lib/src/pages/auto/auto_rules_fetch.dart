@@ -9,6 +9,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data' show BytesBuilder;
 
+import '../../network_gate.dart';
 import '../../platform/channel.dart';
 import 'strict_json.dart';
 
@@ -66,6 +67,11 @@ class HttpSubscriptionFetcher implements SubscriptionFetcher {
 
   @override
   Future<FetchedBytes> fetch(String url) async {
+    try {
+      await NetworkGate.instance.guard();
+    } on NetworkDisabledException {
+      return const FetchedBytes(errorCode: 'network_disabled');
+    }
     final client = HttpClient()
       ..connectionTimeout = connectTimeout
       ..autoUncompress = true;

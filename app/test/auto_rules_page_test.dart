@@ -4,10 +4,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart' show MethodCall, MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/l10n.dart';
+import 'package:rstar_flutter/src/network_gate.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_app_names.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rule_detail_page.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rules_gateway.dart';
@@ -19,6 +21,7 @@ import 'package:rstar_flutter/src/platform/channel.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 
 import 'support/auto_rules_fakes.dart';
+import 'support/network_gate_test_support.dart';
 
 const zh = RstarStringsZh();
 const en = RstarStringsEn();
@@ -141,6 +144,8 @@ RuleAppDto _alipayApp() => ruleAppDto(
 );
 
 void main() {
+  setUp(useNetworkGateForTest);
+
   testWidgets('默认应用页签、底部两页签可切换、订阅空态', (tester) async {
     _tallSurface(tester);
     final rules = FakeAutoRulesGateway(
@@ -259,6 +264,163 @@ void main() {
       tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
       0,
     );
+  });
+
+  testWidgets('订阅页监听总开关：即时切换 banner、链接导入与更新入口禁用', (tester) async {
+    _tallSurface(tester);
+    NetworkGate.instance.overrideForTest(enabled: false);
+    final subs = FakeAutoSubscriptionGateway()
+      ..entries = <SubscriptionEntry>[
+        subscriptionEntry(
+          fileKey: 'gate-sub',
+          id: 'example.pack',
+          displayName: '总开关订阅',
+        ),
+      ];
+    final rules = FakeAutoRulesGateway(
+      catalog: catalogDto(<RuleAppDto>[_wechatApp()]),
+      match: const InstalledMatchResult(),
+    );
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(
+          rulesGateway: rules,
+          subscriptionGateway: subs,
+          initialTab: 1,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text(zh.autoSubNetworkDisabledBanner), findsOneWidget);
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.byKey(const ValueKey<String>('auto_sub_import_file')),
+          )
+          .onPressed,
+      isNotNull,
+    );
+    expect(
+      tester
+          .widget<OutlinedButton>(
+            find.byKey(const ValueKey<String>('auto_sub_import_link')),
+          )
+          .onPressed,
+      isNull,
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_menu_gate-sub')),
+    );
+    await tester.pumpAndSettle();
+    final checkItem = find.ancestor(
+      of: find.text(zh.autoSubMenuCheckUpdate),
+      matching: find.byWidgetPredicate((Widget widget) {
+        return widget is PopupMenuItem;
+      }),
+    );
+    expect(tester.widget<PopupMenuItem<dynamic>>(checkItem).enabled, isFalse);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+
+    NetworkGate.instance.overrideForTest(enabled: true);
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoSubNetworkDisabledBanner), findsNothing);
+    expect(
+      tester
+          .widget<OutlinedButton>(
+            find.byKey(const ValueKey<String>('auto_sub_import_link')),
+          )
+          .onPressed,
+      isNotNull,
+    );
+
+    NetworkGate.instance.overrideForTest(enabled: false);
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoSubNetworkDisabledBanner), findsOneWidget);
+  });
+
+  testWidgets('订阅页总开关关闭时本地文件导入仍可用', (tester) async {
+    _tallSurface(tester);
+    NetworkGate.instance.overrideForTest(enabled: false);
+    final dir = Directory.systemTemp.createTempSync('rstar-sub-offline-');
+    addTearDown(() {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
+    final file = File('${dir.path}${Platform.pathSeparator}offline.json')
+      ..writeAsBytesSync(syntheticPackBytes(name: '离线订阅'));
+    final subs = FakeAutoSubscriptionGateway()
+      ..picked = PickedFile(path: file.path, name: 'offline.json');
+    final rules = FakeAutoRulesGateway(
+      catalog: catalogDto(<RuleAppDto>[_wechatApp()]),
+      match: const InstalledMatchResult(),
+    );
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(
+          rulesGateway: rules,
+          subscriptionGateway: subs,
+          initialTab: 1,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_import_file')),
+    );
+    await _pumpFileIo(tester);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_file_confirm')),
+    );
+    await tester.pumpAndSettle();
+    expect(subs.imports, hasLength(1));
+    expect(subs.imports.single.kind, 'file');
+    expect(subs.imports.single.fileName, 'offline.json');
+    expect(find.text(zh.autoSubImported), findsOneWidget);
+  });
+
+  testWidgets('订阅支持链接被总开关拦截时显示专属外链提示', (tester) async {
+    _tallSurface(tester);
+    NetworkGate.instance.overrideForTest(enabled: false);
+    const channel = MethodChannel('com.cxincx.rstar_flutter/platform');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var nativeOpenCalls = 0;
+    messenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+      if (call.method == 'openUrl') nativeOpenCalls++;
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    const supportUri = 'https://example.com/support';
+    final subs = FakeAutoSubscriptionGateway()
+      ..entries = <SubscriptionEntry>[
+        subscriptionEntry(
+          fileKey: 'support',
+          id: 'example.pack',
+          meta: const SubscriptionPackMeta(supportUri: supportUri),
+        ),
+      ];
+    final rules = FakeAutoRulesGateway(
+      catalog: catalogDto(<RuleAppDto>[_wechatApp()]),
+      match: const InstalledMatchResult(),
+    );
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(
+          rulesGateway: rules,
+          subscriptionGateway: subs,
+          initialTab: 1,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(zh.autoSubSupport(supportUri)));
+    await tester.pumpAndSettle();
+    expect(find.text(zh.externalLinkNetworkDisabled), findsOneWidget);
+    expect(nativeOpenCalls, 0);
   });
 
   testWidgets('应用页签：可见性/已装未检测分组/原生排序/标签/告警横幅/自动记账关闭后缀', (tester) async {

@@ -11,6 +11,7 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import '../../network_gate.dart';
 import '../../platform/channel.dart';
 import '../../rust/api.dart';
 import 'auto_rules_fetch.dart';
@@ -212,6 +213,11 @@ class AutoSubscriptionUpdater {
     SubscriptionEntry entry, {
     required AnchorConfirm confirmAnchor,
   }) async {
+    try {
+      await NetworkGate.instance.guard();
+    } on NetworkDisabledException {
+      return const SubscriptionUpdateResult.failed('network_disabled');
+    }
     if (!entry.valid || entry.id == null) {
       return const SubscriptionUpdateResult.failed('not_found');
     }
@@ -236,6 +242,16 @@ class AutoSubscriptionUpdater {
       }
     }
 
+    Future<SubscriptionUpdateResult?> requireNetwork() async {
+      try {
+        await NetworkGate.instance.guard();
+      } on NetworkDisabledException {
+        await restorePreRequest();
+        return const SubscriptionUpdateResult.failed('network_disabled');
+      }
+      return null;
+    }
+
     Uri base;
     if (entry.sourceKind == 'link') {
       final raw = entry.sourceUrl;
@@ -252,10 +268,14 @@ class AutoSubscriptionUpdater {
           return const SubscriptionUpdateResult.failed('invalid_update_url');
         }
         final targetHost = hostOfUrl(packUrl) ?? '';
+        final blockedBeforeConfirm = await requireNetwork();
+        if (blockedBeforeConfirm != null) return blockedBeforeConfirm;
         final ok = await confirmAnchor(
           UpdateAnchorPrompt(initial: true, oldHost: '', newHost: targetHost),
         );
         if (!ok) return const SubscriptionUpdateResult.cancelled();
+        final blockedAfterConfirm = await requireNetwork();
+        if (blockedAfterConfirm != null) return blockedAfterConfirm;
         if (wrapperBytes == null) {
           return const SubscriptionUpdateResult.failed('storage_error');
         }
@@ -277,15 +297,23 @@ class AutoSubscriptionUpdater {
       return const SubscriptionUpdateResult.failed('invalid_update_url');
     }
 
+    final blockedBeforeCheck = await requireNetwork();
+    if (blockedBeforeCheck != null) return blockedBeforeCheck;
+
     // 1) 检查更新（地址无效/失败/格式不符/id 不一致 → 跳过检查回退全量）。
     final checkUri = resolveSameHostCheckUrl(meta.checkUpdateUrl, base);
     if (checkUri != null) {
       FetchedBytes? check;
       try {
         check = await fetcher.fetch(checkUri.toString());
+      } on NetworkDisabledException {
+        await restorePreRequest();
+        return const SubscriptionUpdateResult.failed('network_disabled');
       } catch (_) {
         check = null;
       }
+      final blockedAfterCheck = await requireNetwork();
+      if (blockedAfterCheck != null) return blockedAfterCheck;
       if (check != null && check.isOk) {
         final parsedCheck = parseCheckUpdatePayload(check.bytes);
         if (parsedCheck != null &&
@@ -294,17 +322,30 @@ class AutoSubscriptionUpdater {
             parsedCheck.version! <= entry.version) {
           return const SubscriptionUpdateResult.upToDate();
         }
+      } else if (check != null && fetchErrorCode(check) == 'network_disabled') {
+        await restorePreRequest();
+        return const SubscriptionUpdateResult.failed('network_disabled');
       }
     }
+
+    final blockedBeforeFull = await requireNetwork();
+    if (blockedBeforeFull != null) return blockedBeforeFull;
 
     // 2) 全量拉取。
     FetchedBytes full;
     try {
       full = await fetcher.fetch(base.toString());
+    } on NetworkDisabledException {
+      await restorePreRequest();
+      return const SubscriptionUpdateResult.failed('network_disabled');
     } catch (_) {
+      final blockedAfterFetch = await requireNetwork();
+      if (blockedAfterFetch != null) return blockedAfterFetch;
       await restorePreRequest();
       return const SubscriptionUpdateResult.failed('network_error');
     }
+    final blockedAfterFull = await requireNetwork();
+    if (blockedAfterFull != null) return blockedAfterFull;
     final fetchErr = fetchErrorCode(full);
     if (fetchErr != null) {
       await restorePreRequest();
@@ -349,6 +390,10 @@ class AutoSubscriptionUpdater {
         final oldHost = normalizeHostPort(Uri.parse(anchorNow));
         final newHost = normalizeHostPort(Uri.parse(trimmedNew));
         if (newHost != oldHost) {
+          final blockedBeforeAnchorConfirm = await requireNetwork();
+          if (blockedBeforeAnchorConfirm != null) {
+            return blockedBeforeAnchorConfirm;
+          }
           final ok = await confirmAnchor(
             UpdateAnchorPrompt(
               initial: false,
@@ -359,6 +404,10 @@ class AutoSubscriptionUpdater {
           if (!ok) {
             await restorePreRequest();
             return const SubscriptionUpdateResult.cancelled();
+          }
+          final blockedAfterAnchorConfirm = await requireNetwork();
+          if (blockedAfterAnchorConfirm != null) {
+            return blockedAfterAnchorConfirm;
           }
         }
         nextAnchor = trimmedNew;
@@ -374,7 +423,10 @@ class AutoSubscriptionUpdater {
         await restorePreRequest();
         return const SubscriptionUpdateResult.failed('storage_error');
       }
+      final blockedBeforeAnchorWrite = await requireNetwork();
+      if (blockedBeforeAnchorWrite != null) return blockedBeforeAnchorWrite;
       final before = wrapperBytes;
+      preRequestWrapper ??= before;
       final after = setWrapperUpdateBaseUrl(before, nextAnchor);
       try {
         await writeWrapperBytes(entry.fileKey, after);
@@ -383,8 +435,10 @@ class AutoSubscriptionUpdater {
         return const SubscriptionUpdateResult.failed('storage_error');
       }
       wrapperBytes = after;
-      rollbackWrapper = preRequestWrapper ?? before;
+      rollbackWrapper = preRequestWrapper;
     }
+    final blockedBeforeReplace = await requireNetwork();
+    if (blockedBeforeReplace != null) return blockedBeforeReplace;
     try {
       await replacePack(full.bytes);
     } catch (e) {
@@ -397,6 +451,8 @@ class AutoSubscriptionUpdater {
       }
       return SubscriptionUpdateResult.failed(errorCodeOf(e));
     }
+    final blockedBeforeReload = await requireNetwork();
+    if (blockedBeforeReload != null) return blockedBeforeReload;
     try {
       final mutation = await reload();
       return SubscriptionUpdateResult.updated(

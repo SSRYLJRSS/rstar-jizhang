@@ -1,7 +1,9 @@
 // 订阅 UI 视图模型、错误码映射与更新流程结果类型（ADR-0082 §5）。
 library;
 
+import '../../cloud/alipan.dart';
 import '../../l10n.dart';
+import '../../network_gate.dart';
 import '../../rust/api.dart';
 import 'auto_rules_fetch.dart';
 import 'auto_subscription_parser.dart';
@@ -9,6 +11,10 @@ import 'strict_json.dart';
 
 /// 从异常/错误串提取稳定错误码（不把原始长文本当用户文案）。
 String errorCodeOf(Object error) {
+  if (error is NetworkDisabledException) return NetworkDisabledException.code;
+  if (error is AlipanException && error.code == 'network_disabled') {
+    return 'network_disabled';
+  }
   if (error is AutoSubException) return error.code;
   final raw = error is BridgeError
       ? error.message
@@ -30,6 +36,7 @@ String subscriptionErrorText(String? code, RstarStrings s) {
     'file_too_large' => s.autoSubErrorFileTooLarge,
     'too_many_subscriptions' => s.autoSubErrorTooMany,
     'rules_storage_limit' => s.autoSubErrorStorageLimit,
+    'network_disabled' => s.autoSubErrorNetworkDisabled,
     'network_error' => s.autoSubErrorNetwork,
     'timeout' => s.autoSubErrorTimeout,
     'invalid_utf8' => s.autoSubErrorInvalidUtf8,

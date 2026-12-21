@@ -3551,6 +3551,9 @@ abstract class RstarStrings {
   /// 从链接导入按钮。
   String get autoSubImportLink;
 
+  /// 订阅页总开关关闭横幅。
+  String get autoSubNetworkDisabledBanner;
+
   /// 订阅空态标题。
   String get autoSubEmpty;
 
@@ -3694,6 +3697,9 @@ abstract class RstarStrings {
 
   /// 订阅错误：规则/订阅总大小超限。
   String get autoSubErrorStorageLimit;
+
+  /// 订阅错误：联网总开关关闭。
+  String get autoSubErrorNetworkDisabled;
 
   /// 订阅错误：网络。
   String get autoSubErrorNetwork;
@@ -7841,6 +7847,8 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoSubImportLink => '从链接导入';
   @override
+  String get autoSubNetworkDisabledBanner => '联网总开关已关闭，订阅暂不会更新；本地导入仍可用。';
+  @override
   String get autoSubEmpty => '还没有订阅';
   @override
   String get autoSubSectionImported => '已导入订阅';
@@ -7940,6 +7948,8 @@ class RstarStringsZh extends RstarStrings {
   String get autoSubErrorTooMany => '订阅数量已达 64 个上限';
   @override
   String get autoSubErrorStorageLimit => '规则/订阅总大小超过 16 MB 上限';
+  @override
+  String get autoSubErrorNetworkDisabled => '联网总开关已关闭，暂不能更新订阅。可在「设置 → 联网控制」开启。';
   @override
   String get autoSubErrorNetwork => '无法获取订阅，请检查网络或链接';
   @override
@@ -12116,6 +12126,9 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoSubImportLink => 'Import from link';
   @override
+  String get autoSubNetworkDisabledBanner =>
+      "Network master switch is off; subscriptions won't update. Local import still works.";
+  @override
   String get autoSubEmpty => 'No subscriptions yet';
   @override
   String get autoSubSectionImported => 'Imported subscriptions';
@@ -12220,6 +12233,9 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoSubErrorStorageLimit =>
       'Rules and subscriptions exceed the 16 MB limit';
+  @override
+  String get autoSubErrorNetworkDisabled =>
+      "Network master switch is off, so subscriptions can't be updated. Turn it on in Settings → Network controls.";
   @override
   String get autoSubErrorNetwork =>
       'Could not fetch the subscription; check the network or link';

@@ -16,7 +16,9 @@ import '../../design/components/empty_state.dart';
 import '../../design/components/section_header.dart';
 import '../../design/tokens.dart';
 import '../../l10n.dart';
+import '../../network_gate.dart';
 import '../../platform/channel.dart';
+import '../network_control_page.dart';
 import 'auto_rules_fetch.dart';
 import 'auto_subscription_gateway.dart';
 import 'auto_subscription_models.dart';
@@ -57,7 +59,18 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
   @override
   void initState() {
     super.initState();
+    NetworkGate.instance.addListener(_onNetworkGateChanged);
     unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    NetworkGate.instance.removeListener(_onNetworkGateChanged);
+    super.dispose();
+  }
+
+  void _onNetworkGateChanged() {
+    if (mounted) setState(() {});
   }
 
   Future<void> _load({bool silent = false}) async {
@@ -110,6 +123,48 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
       if (entry.valid && entry.id == id) return entry;
     }
     return null;
+  }
+
+  Widget _networkDisabledBanner(BuildContext context, RstarStrings s) {
+    final theme = Theme.of(context);
+    final neutral = theme.colorScheme.onSurfaceVariant;
+    return AppCard(
+      key: const ValueKey<String>('auto_sub_network_banner'),
+      margin: const EdgeInsets.only(bottom: Tokens.s12),
+      padding: const EdgeInsets.all(Tokens.s12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Icon(Icons.wifi_off_outlined, size: Tokens.iconMd, color: neutral),
+          const SizedBox(width: Tokens.s8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  s.autoSubNetworkDisabledBanner,
+                  style: theme.textTheme.bodySmall?.copyWith(color: neutral),
+                ),
+                TextButton(
+                  key: const ValueKey<String>('auto_sub.networkControlGo'),
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(0, Tokens.touchTarget),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (BuildContext _) => const NetworkControlPage(),
+                    ),
+                  ),
+                  child: Text(s.networkDisabledGo),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -166,6 +221,7 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
         ),
         children: <Widget>[
           if (_refreshing) const LinearProgressIndicator(minHeight: 2),
+          if (!NetworkGate.instance.enabled) _networkDisabledBanner(context, s),
           _introCard(s),
           if (_warnings.isNotEmpty) ...<Widget>[
             const SizedBox(height: Tokens.s12),
@@ -205,7 +261,9 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
           ),
           OutlinedButton.icon(
             key: const ValueKey<String>('auto_sub_import_link'),
-            onPressed: () => unawaited(_importFromLink()),
+            onPressed: NetworkGate.instance.enabled
+                ? () => unawaited(_importFromLink())
+                : null,
             icon: const Icon(Icons.link_outlined, size: Tokens.iconMd),
             label: Text(s.autoSubImportLink),
           ),
@@ -495,7 +553,11 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
                     <PopupMenuEntry<_SubMenuAction>>[
                       if (canCheckUpdate)
                         PopupMenuItem<_SubMenuAction>(
+                          key: ValueKey<String>(
+                            'auto_sub_check_update_${entry.fileKey}',
+                          ),
                           value: _SubMenuAction.checkUpdate,
+                          enabled: NetworkGate.instance.enabled,
                           child: Text(s.autoSubMenuCheckUpdate),
                         ),
                       if (!corrupt)
@@ -632,6 +694,10 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
   Future<void> _runUpdate(SubscriptionEntry entry) async {
     if (_busyKeys.contains(entry.fileKey)) return;
     final s = stringsOf(context);
+    if (!NetworkGate.instance.enabled) {
+      _toast(s.autoSubErrorNetworkDisabled);
+      return;
+    }
     setState(() => _busyKeys.add(entry.fileKey));
     try {
       final result = await widget.gateway.updateSubscription(
@@ -654,17 +720,27 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
           widget.onChanged();
           await _load(silent: true);
         case UpdateOutcome.failed:
+          final code = result.errorCode ?? 'storage_error';
           setState(() {
-            _lastErrors[entry.fileKey] = result.errorCode ?? 'storage_error';
+            _lastErrors[entry.fileKey] = code;
           });
-          _toast(s.autoSubUpdateFailed);
+          _toast(
+            code == 'network_disabled'
+                ? s.autoSubErrorNetworkDisabled
+                : s.autoSubUpdateFailed,
+          );
       }
     } catch (e) {
       if (!mounted) return;
+      final code = errorCodeOf(e);
       setState(() {
-        _lastErrors[entry.fileKey] = errorCodeOf(e);
+        _lastErrors[entry.fileKey] = code;
       });
-      _toast(s.autoSubUpdateFailed);
+      _toast(
+        code == 'network_disabled'
+            ? s.autoSubErrorNetworkDisabled
+            : s.autoSubUpdateFailed,
+      );
     } finally {
       if (mounted) setState(() => _busyKeys.remove(entry.fileKey));
     }
@@ -858,6 +934,10 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
 
   Future<void> _importFromLink() async {
     final s = stringsOf(context);
+    if (!NetworkGate.instance.enabled) {
+      _toast(s.autoSubErrorNetworkDisabled);
+      return;
+    }
     final imported = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -874,6 +954,9 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
 
   Future<_ImportSubmit> _submitLinkImport(String rawName, String rawUrl) async {
     final s = stringsOf(context);
+    if (!NetworkGate.instance.enabled) {
+      return _ImportSubmit.error(s.autoSubErrorNetworkDisabled);
+    }
     final url = rawUrl.trim();
     if (!isValidHttpsUrl(url)) {
       return _ImportSubmit.error(s.autoSubInvalidUrl);

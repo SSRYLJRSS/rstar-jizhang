@@ -10,7 +10,6 @@ import 'package:flutter_test/flutter_test.dart';
 const Map<String, String> _initialWhitelist = <String, String>{
   'lib/src/network_gate.dart': '基础设施：NetworkGate 定义本身，不发网络请求',
   'lib/src/platform/channel.dart': '基础设施：平台通道 guard 包装层与旧 bool 兼容签名',
-  'lib/src/pages/auto/auto_rules_fetch.dart': '76e 迁移：订阅抓取 HttpClient 守卫尚未落卡',
   'android/app/src/main/kotlin/com/cxincx/rstar_flutter/AlipanAuthActivity.kt': '平台威胁边界：导出 Activity 的显式 intent 可带 EXTRA_URL/EXTRA_STATE 绕过 Dart gate；正常 startAlipanAuth 启动前由 Dart 守卫，入站 deep-link 不算外联；76d 迁移 cloud_page.dart:364 后留到 76f 仅作说明',
 };
 
@@ -102,6 +101,10 @@ void main() {
     expect(matchedWhitelist.contains('lib/src/fx/fx_transport.dart'), isFalse);
     expect(matchedWhitelist.contains('lib/src/cloud/alipan.dart'), isFalse);
     expect(matchedWhitelist.contains('lib/src/pages/cloud_page.dart'), isFalse);
+    expect(
+      matchedWhitelist.contains('lib/src/pages/auto/auto_rules_fetch.dart'),
+      isFalse,
+    );
   });
 
   test('Android 原生 loadUrl 命中平台边界白名单且有说明', () {

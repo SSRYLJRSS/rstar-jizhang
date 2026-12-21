@@ -1,5 +1,6 @@
 // 订阅 URL 工具与抓取错误映射测试（ADR-0082 §5.2/§5.3）。
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart' show MethodCall, MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
@@ -7,8 +8,11 @@ import 'package:rstar_flutter/src/network_gate.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rules_fetch.dart';
 import 'package:rstar_flutter/src/platform/channel.dart';
 
+import 'support/network_gate_test_support.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(useNetworkGateForTest);
 
   test('仅接受 https 链接，拒绝 http/file/content/空白/超长', () {
     expect(isValidHttpsUrl('https://example.com/rules.json'), isTrue);
@@ -204,6 +208,22 @@ void main() {
     expect(result.errorCode, 'network_error');
     final invalid = await fetcher.fetch('not a url');
     expect(invalid.errorCode, 'network_error');
+  });
+
+  test('HttpSubscriptionFetcher 总开关关闭时零 HTTP 直接返回 network_disabled', () async {
+    NetworkGate.instance.overrideForTest(enabled: false);
+    var clients = 0;
+    final result = await HttpOverrides.runZoned(
+      () => HttpSubscriptionFetcher().fetch('https://example.com/rules.json'),
+      createHttpClient: (SecurityContext? _) {
+        clients++;
+        throw StateError('关闭时不应创建 HttpClient');
+      },
+    );
+    expect(result.errorCode, 'network_disabled');
+    expect(result.status, 0);
+    expect(result.bytes, isEmpty);
+    expect(clients, 0);
   });
 
   test('safeSourceHostLabel 回退', () {

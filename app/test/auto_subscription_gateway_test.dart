@@ -3,11 +3,16 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rstar_flutter/src/cloud/alipan.dart';
+import 'package:rstar_flutter/src/l10n.dart';
+import 'package:rstar_flutter/src/network_gate.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rules_fetch.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_subscription_gateway.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_subscription_models.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_subscription_parser.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
+
+import 'support/network_gate_test_support.dart';
 
 Map<String, dynamic> _pack({
   String id = 'example.pack',
@@ -82,15 +87,17 @@ SubscriptionEntry _entry({
 );
 
 class _FakeFetcher implements SubscriptionFetcher {
-  _FakeFetcher(this.responses, {this.events});
+  _FakeFetcher(this.responses, {this.events, this.onFetch});
   final Map<String, FetchedBytes> responses;
   final List<String>? events;
+  final Future<void> Function(String url)? onFetch;
   final List<String> calls = <String>[];
 
   @override
   Future<FetchedBytes> fetch(String url) async {
     calls.add(url);
     events?.add('fetch:$url');
+    await onFetch?.call(url);
     return responses[url] ?? const FetchedBytes(errorCode: 'network_error');
   }
 }
@@ -109,8 +116,9 @@ class _Harness {
     required SubscriptionEntry entry,
     required String wrapperText,
     required Map<String, FetchedBytes> responses,
+    Future<void> Function(String url)? onFetch,
   }) {
-    fetcher = _FakeFetcher(responses, events: events);
+    fetcher = _FakeFetcher(responses, events: events, onFetch: onFetch);
     wrapper = utf8.encode(wrapperText);
   }
 
@@ -159,6 +167,8 @@ class _Harness {
 }
 
 void main() {
+  setUp(useNetworkGateForTest);
+
   test('setWrapperUpdateBaseUrl 只替换顶层字段，pack 字节不变', () {
     final original = utf8.encode(_wrapper());
     final updated = setWrapperUpdateBaseUrl(
@@ -197,6 +207,216 @@ void main() {
     expect(harness.replaceCalls, 0);
     expect(harness.reloadCalls, 0);
   });
+
+  test('总开关关闭：订阅更新入口直接失败且零确认零写入零请求', () async {
+    NetworkGate.instance.overrideForTest(enabled: false);
+    final entry = _entry(
+      sourceKind: 'file',
+      sourceUrl: null,
+      sourceFileName: 'rules.json',
+      updateUrl: 'https://example.com/rules.json',
+    );
+    final original = _wrapper();
+    final harness = _Harness(
+      entry: entry,
+      wrapperText: original,
+      responses: <String, FetchedBytes>{},
+    );
+    final result = await harness.run(entry);
+    expect(result.outcome, UpdateOutcome.failed);
+    expect(result.errorCode, 'network_disabled');
+    expect(harness.events, isEmpty);
+    expect(harness.fetcher.calls, isEmpty);
+    expect(harness.prompts, isEmpty);
+    expect(harness.replaceCalls, 0);
+    expect(harness.reloadCalls, 0);
+    expect(utf8.decode(harness.wrapper), original);
+  });
+
+  test('更新执行中总开关关闭：链接来源、文件锚点不变/变化、检查已是最新四路径都失败且不写盘', () async {
+    Future<void> closeGate(String _) async {
+      NetworkGate.instance.overrideForTest(enabled: false);
+    }
+
+    final link = _entry();
+    final linkOriginal = _wrapper();
+    final linkHarness = _Harness(
+      entry: link,
+      wrapperText: linkOriginal,
+      responses: <String, FetchedBytes>{
+        'https://example.com/rules.json': FetchedBytes(
+          status: 200,
+          bytes: _packBytes(_pack(version: 3)),
+        ),
+      },
+      onFetch: closeGate,
+    );
+    final linkResult = await linkHarness.run(link);
+    expect(linkResult.outcome, UpdateOutcome.failed);
+    expect(linkResult.errorCode, 'network_disabled');
+    expect(linkHarness.prompts, isEmpty);
+    expect(linkHarness.replaceCalls, 0);
+    expect(linkHarness.reloadCalls, 0);
+    expect(utf8.decode(linkHarness.wrapper), linkOriginal);
+
+    NetworkGate.instance.overrideForTest(enabled: true);
+    final unchanged = _entry(
+      sourceKind: 'file',
+      sourceUrl: null,
+      sourceFileName: 'rules.json',
+      updateBaseUrl: 'https://example.com/rules.json',
+    );
+    final unchangedOriginal = _wrapper(
+      updateBaseUrl: '"https://example.com/rules.json"',
+    );
+    final unchangedHarness = _Harness(
+      entry: unchanged,
+      wrapperText: unchangedOriginal,
+      responses: <String, FetchedBytes>{
+        'https://example.com/rules.json': FetchedBytes(
+          status: 200,
+          bytes: _packBytes(_pack(version: 3)),
+        ),
+      },
+      onFetch: closeGate,
+    );
+    final unchangedResult = await unchangedHarness.run(unchanged);
+    expect(unchangedResult.errorCode, 'network_disabled');
+    expect(unchangedHarness.prompts, isEmpty);
+    expect(unchangedHarness.replaceCalls, 0);
+    expect(utf8.decode(unchangedHarness.wrapper), unchangedOriginal);
+
+    NetworkGate.instance.overrideForTest(enabled: true);
+    final changed = _entry(
+      sourceKind: 'file',
+      sourceUrl: null,
+      sourceFileName: 'rules.json',
+      updateBaseUrl: 'https://example.com/rules.json',
+    );
+    final changedOriginal = _wrapper(
+      updateBaseUrl: '"https://example.com/rules.json"',
+    );
+    final changedHarness = _Harness(
+      entry: changed,
+      wrapperText: changedOriginal,
+      responses: <String, FetchedBytes>{
+        'https://example.com/rules.json': FetchedBytes(
+          status: 200,
+          bytes: _packBytes(
+            _pack(version: 3, updateUrl: 'https://new.example.com/rules.json'),
+          ),
+        ),
+      },
+      onFetch: closeGate,
+    );
+    final changedResult = await changedHarness.run(changed);
+    expect(changedResult.errorCode, 'network_disabled');
+    expect(changedHarness.prompts, isEmpty);
+    expect(changedHarness.replaceCalls, 0);
+    expect(utf8.decode(changedHarness.wrapper), changedOriginal);
+
+    NetworkGate.instance.overrideForTest(enabled: true);
+    final upToDate = _entry(checkUpdateUrl: 'check.json');
+    final upToDateOriginal = _wrapper();
+    final upToDateHarness = _Harness(
+      entry: upToDate,
+      wrapperText: upToDateOriginal,
+      responses: <String, FetchedBytes>{
+        'https://example.com/check.json': FetchedBytes(
+          status: 200,
+          bytes: utf8.encode('{"id":"example.pack","version":2}'),
+        ),
+      },
+      onFetch: closeGate,
+    );
+    final upToDateResult = await upToDateHarness.run(upToDate);
+    expect(upToDateResult.outcome, UpdateOutcome.failed);
+    expect(upToDateResult.errorCode, 'network_disabled');
+    expect(upToDateHarness.fetcher.calls, <String>[
+      'https://example.com/check.json',
+    ]);
+    expect(upToDateHarness.prompts, isEmpty);
+    expect(upToDateHarness.replaceCalls, 0);
+    expect(utf8.decode(upToDateHarness.wrapper), upToDateOriginal);
+  });
+
+  test('抓取结果 network_disabled 原样透传：检查失败不回退全量，全量失败不落 network_error', () async {
+    final checked = _entry(checkUpdateUrl: 'check.json');
+    final checkedHarness = _Harness(
+      entry: checked,
+      wrapperText: _wrapper(),
+      responses: <String, FetchedBytes>{
+        'https://example.com/check.json': const FetchedBytes(
+          errorCode: 'network_disabled',
+        ),
+      },
+    );
+    final checkedResult = await checkedHarness.run(checked);
+    expect(checkedResult.outcome, UpdateOutcome.failed);
+    expect(checkedResult.errorCode, 'network_disabled');
+    expect(checkedHarness.fetcher.calls, <String>[
+      'https://example.com/check.json',
+    ]);
+
+    final full = _entry();
+    final fullHarness = _Harness(
+      entry: full,
+      wrapperText: _wrapper(),
+      responses: <String, FetchedBytes>{
+        'https://example.com/rules.json': const FetchedBytes(
+          errorCode: 'network_disabled',
+        ),
+      },
+    );
+    final fullResult = await fullHarness.run(full);
+    expect(fullResult.outcome, UpdateOutcome.failed);
+    expect(fullResult.errorCode, 'network_disabled');
+    expect(fullHarness.replaceCalls, 0);
+  });
+
+  test('订阅错误码与中英文文案透传 network_disabled', () {
+    expect(errorCodeOf(const NetworkDisabledException()), 'network_disabled');
+    expect(
+      errorCodeOf(AlipanException('联网总开关已关闭', code: 'network_disabled')),
+      'network_disabled',
+    );
+    expect(
+      errorCodeOf(const AutoSubException('network_disabled')),
+      'network_disabled',
+    );
+    expect(errorCodeOf('network_disabled: 联网总开关已关闭'), 'network_disabled');
+    expect(
+      subscriptionErrorText('network_disabled', const RstarStringsZh()),
+      '联网总开关已关闭，暂不能更新订阅。可在「设置 → 联网控制」开启。',
+    );
+    expect(
+      subscriptionErrorText('network_disabled', const RstarStringsEn()),
+      "Network master switch is off, so subscriptions can't be updated. Turn it on in Settings → Network controls.",
+    );
+  });
+
+  test(
+    'BridgeAutoSubscriptionGateway.fetchLinkPack 透传 network_disabled',
+    () async {
+      final gateway = BridgeAutoSubscriptionGateway(
+        fetcher: _FakeFetcher(<String, FetchedBytes>{
+          'https://example.com/rules.json': const FetchedBytes(
+            errorCode: 'network_disabled',
+          ),
+        }),
+      );
+      await expectLater(
+        gateway.fetchLinkPack('https://example.com/rules.json'),
+        throwsA(
+          isA<AutoSubException>().having(
+            (AutoSubException e) => e.code,
+            'code',
+            'network_disabled',
+          ),
+        ),
+      );
+    },
+  );
 
   test('链接订阅：检查失败/id 不符回退全量并成功更新，包内异 host updateUrl 仅信息告警', () async {
     final entry = _entry(checkUpdateUrl: 'check.json');
