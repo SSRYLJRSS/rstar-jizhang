@@ -217,6 +217,7 @@ abstract class RstarStrings {
   // ---- 联网总开关关闭：云盘/备份/恢复（76d） ----
   String get cloudNetworkDisabledBanner; // 云盘/备份页关闭横幅
   String get restoreKeptNetworkOffNotice; // 恢复后保留本机关闭
+  String get restoreNetworkSaveFailedNotice; // 恢复已成功但关闭设置保存失败
   String get restoreAdoptedNetworkSettingNotice; // 恢复前读不到、采用恢复值
   String get restoreNetworkReadFailedNotice; // 恢复后读取失败保持关闭
   String get msgSelectCategory; // 请选择分类
@@ -4756,6 +4757,9 @@ class RstarStringsZh extends RstarStrings {
   String get restoreKeptNetworkOffNotice =>
       '已恢复备份；为保护隐私，联网总开关保持关闭。如需开启请到「设置 → 联网控制」。';
   @override
+  String get restoreNetworkSaveFailedNotice =>
+      '已恢复备份，但未能保存联网关闭设置；本次会继续保持关闭。重启后若联网恢复，请到「设置 → 联网控制」再次关闭。';
+  @override
   String get restoreAdoptedNetworkSettingNotice =>
       '未能读取本机设置，已采用备份中的联网开关状态。可在「设置 → 联网控制」调整。';
   @override
@@ -8809,6 +8813,9 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get restoreKeptNetworkOffNotice =>
       'Backup restored. To protect your privacy, the network master switch stays off. Turn it on in Settings → Network controls if needed.';
+  @override
+  String get restoreNetworkSaveFailedNotice =>
+      "Backup restored, but the off setting couldn't be saved; network stays off for this session. If it turns back on after a restart, turn it off again in Settings → Network controls.";
   @override
   String get restoreAdoptedNetworkSettingNotice =>
       "Couldn't read this device's setting, so the backup's network switch setting was used. Adjust it in Settings → Network controls if needed.";

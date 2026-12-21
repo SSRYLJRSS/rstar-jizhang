@@ -82,6 +82,7 @@ class NetworkGate extends ChangeNotifier {
   int _writeGeneration = 0;
   NetworkGateState _state = NetworkGateState.enabled;
   bool? _override;
+  bool _restoreWriteFailed = false;
 
   /// 有效开关：override 优先；否则必须已 attach、非加载中、已成功加载、
   /// 未失败且状态为开。未加载/加载中/失败/读取关闭一律返回 false。
@@ -158,7 +159,9 @@ class NetworkGate extends ChangeNotifier {
         // 读期间 setEnabled 已成功写回：旧读结果作废，不覆盖写入值。
         return;
       }
-      _state = _parseValue(raw);
+      _state = _restoreWriteFailed
+          ? NetworkGateState.disabled
+          : _parseValue(raw);
       _loaded = true;
       _loadFailed = false;
       _loading = false;
@@ -220,7 +223,23 @@ class NetworkGate extends ChangeNotifier {
     await _writeConfig(kNetworkEnabledKey, value ? '1' : '0');
     _writeGeneration++;
     _inFlight = null;
+    _restoreWriteFailed = false;
     _state = value ? NetworkGateState.enabled : NetworkGateState.disabled;
+    _loaded = true;
+    _loadFailed = false;
+    _loading = false;
+    notifyListeners();
+  }
+
+  /// 恢复后回写 `'0'` 失败时在当前进程保持 fail-closed。
+  ///
+  /// 配置可能仍是恢复值；后续 reload 也不能把有效状态翻回开，直到用户显式
+  /// [setEnabled] 成功写入一次。这样页面返回后的外壳 reload 不会绕过保护。
+  void failClosedForRestoreWriteFailure() {
+    _writeGeneration++;
+    _inFlight = null;
+    _restoreWriteFailed = true;
+    _state = NetworkGateState.disabled;
     _loaded = true;
     _loadFailed = false;
     _loading = false;
@@ -248,6 +267,7 @@ class NetworkGate extends ChangeNotifier {
   @visibleForTesting
   void resetForTest() {
     _override = null;
+    _restoreWriteFailed = false;
     _storeReady = false;
     _loaded = false;
     _loadFailed = false;

@@ -972,6 +972,9 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
       return _ImportSubmit.error(subscriptionErrorText(errorCodeOf(e), s));
     }
     if (!mounted) return const _ImportSubmit.stay();
+    if (!NetworkGate.instance.enabled) {
+      return _ImportSubmit.error(s.autoSubErrorNetworkDisabled);
+    }
     SubscriptionEntry? existing = _findExisting(parsed.id);
     var forceUpdate = false;
     if (existing != null) {
@@ -985,6 +988,9 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
       forceUpdate = true;
     }
     if (!mounted) return const _ImportSubmit.stay();
+    if (!NetworkGate.instance.enabled) {
+      return _ImportSubmit.error(s.autoSubErrorNetworkDisabled);
+    }
     try {
       final result = await widget.gateway.importPack(
         packBytes: parsed.rawBytes,

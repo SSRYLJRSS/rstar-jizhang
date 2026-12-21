@@ -401,11 +401,21 @@ class _CloudPageState extends State<CloudPage> {
         case PlatformActionResult.networkDisabled:
           unawaited(wait.then<void>((_) {}, onError: (Object _) {}));
           PlatformChannel.cancelAuthWait();
+          try {
+            await AlipanClient.clearAuthSession();
+          } catch (_) {
+            // 清理临时授权状态失败不掩盖总开关原因。
+          }
           if (mounted) _toast(s.alipanErrorNetworkDisabled);
           return;
         case PlatformActionResult.failed:
           unawaited(wait.then<void>((_) {}, onError: (Object _) {}));
           PlatformChannel.cancelAuthWait();
+          try {
+            await AlipanClient.clearAuthSession();
+          } catch (_) {
+            // 清理失败仍按启动授权页失败处理。
+          }
           throw AlipanException(s.cloudOpenAuthFailed);
         case PlatformActionResult.ok:
           break;

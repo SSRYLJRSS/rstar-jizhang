@@ -411,6 +411,7 @@ class FakeAutoSubscriptionGateway implements AutoSubscriptionGateway {
   Object? pickError;
   final Map<String, List<int>> linkPacks = <String, List<int>>{};
   Object? fetchError;
+  Future<void> Function(String url)? onFetch;
   Object? importError;
   Object? renameError;
   Object? toggleError;
@@ -462,6 +463,7 @@ class FakeAutoSubscriptionGateway implements AutoSubscriptionGateway {
   Future<ParsedPack> fetchLinkPack(String url) async {
     fetchCalls++;
     if (fetchError != null) throw fetchError!;
+    await onFetch?.call(url);
     final bytes = linkPacks[url];
     if (bytes == null) throw const AutoSubException('network_error');
     return parseSubscriptionPack(bytes);

@@ -124,6 +124,7 @@ class HttpUpdateTransport implements UpdateTransport {
     Map<String, String> headers,
     bool followRedirects,
   ) async {
+    await NetworkGate.instance.guard();
     final request = await client.getUrl(uri);
     request.followRedirects = followRedirects;
     headers.forEach(request.headers.set);
@@ -694,6 +695,7 @@ class UpdateChecker {
     UpdateUnknownReason? lastReason;
     final direct = Uri.parse(kLatestReleaseProbeUrl);
     for (final uri in _githubCandidates(direct)) {
+      await NetworkGate.instance.guard();
       try {
         final response = await _transport.get(
           uri,
@@ -744,6 +746,7 @@ class UpdateChecker {
     UpdateUnknownReason? lastReason;
     final direct = Uri.parse(kLatestReleaseApiUrl);
     for (final uri in _githubCandidates(direct)) {
+      await NetworkGate.instance.guard();
       try {
         final response = await _transport.get(uri, headers: headers);
         final failure = _apiStatusFailure(response);

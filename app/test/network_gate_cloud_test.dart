@@ -456,7 +456,7 @@ void main() {
   });
 
   test(
-    'BackupService.maybeCloudUpload 在途翻转：不写 alipan_last_error/成功时间',
+    'BackupService.maybeCloudUpload 在途翻转：无旧 attempt 时不写时间/错误，重开后不被退避',
     () async {
       useNetworkGateForTest();
       transport.rapid = false;
@@ -468,9 +468,51 @@ void main() {
 
       await BackupService.maybeCloudUpload(instant: true);
 
+      expect(api.values.containsKey(kAlipanLastAttemptMsKey), isFalse);
       expect(api.values.containsKey(kAlipanLastErrorKey), isFalse);
       expect(api.values.containsKey(kAlipanLastUploadMsKey), isFalse);
+      final postsAfterClose = transport.posts.length;
       expect(transport.puts, isEmpty);
+
+      transport.onPost = null;
+      NetworkGate.instance.overrideForTest(enabled: true);
+      await BackupService.maybeCloudUpload(instant: true);
+      expect(transport.posts.length, greaterThan(postsAfterClose));
+      expect(api.values[kAlipanLastAttemptMsKey], isNotEmpty);
+      expect(api.values[kAlipanLastUploadMsKey], isNotEmpty);
+    },
+  );
+
+  test(
+    'BackupService.maybeCloudUpload 在途翻转：保留已有旧 attempt，重开后下一轮不被误退避',
+    () async {
+      useNetworkGateForTest();
+      final oldAttempt = DateTime.now().millisecondsSinceEpoch - 60000;
+      api.values[kAlipanLastAttemptMsKey] = '$oldAttempt';
+      transport.rapid = false;
+      transport.onPost = (path) {
+        if (path.endsWith('/openFile/create')) {
+          NetworkGate.instance.overrideForTest(enabled: false);
+        }
+      };
+
+      await BackupService.maybeCloudUpload(instant: true);
+
+      expect(api.values[kAlipanLastAttemptMsKey], '$oldAttempt');
+      expect(api.values.containsKey(kAlipanLastErrorKey), isFalse);
+      expect(api.values.containsKey(kAlipanLastUploadMsKey), isFalse);
+      final postsAfterClose = transport.posts.length;
+      expect(transport.puts, isEmpty);
+
+      transport.onPost = null;
+      NetworkGate.instance.overrideForTest(enabled: true);
+      await BackupService.maybeCloudUpload(instant: true);
+      expect(transport.posts.length, greaterThan(postsAfterClose));
+      expect(
+        int.parse(api.values[kAlipanLastAttemptMsKey]!),
+        greaterThan(oldAttempt),
+      );
+      expect(api.values[kAlipanLastUploadMsKey], isNotEmpty);
     },
   );
 
@@ -526,6 +568,92 @@ void main() {
 
       // 重开后下一次手动同步可继续执行（未卡在 running）。
       NetworkGate.instance.overrideForTest(enabled: true);
+      final again = await svc.syncNow();
+      expect(again, isNotNull);
+    },
+  );
+
+  test('PhotoSyncService._maybeSync 在 refresh 中翻关：不写 pending，重开后无退避', () async {
+    useNetworkGateForTest();
+    final svc = PhotoSyncService.instance;
+    api.values[kPhotoSyncEnabledKey] = '1';
+    api.values[kPhotoSyncExplainedKey] = '1';
+    AlipanClient.debugConfigs = null;
+    var enabledReads = 0;
+    api.onGetConfig = (key) {
+      if (key == kPhotoSyncEnabledKey && ++enabledReads == 2) {
+        NetworkGate.instance.overrideForTest(enabled: false);
+      }
+    };
+
+    await svc.onStartup();
+
+    expect(api.writes, isEmpty);
+    expect(svc.status.value.running, isFalse);
+    expect(svc.status.value.lastError, isEmpty);
+
+    NetworkGate.instance.overrideForTest(enabled: true);
+    api.onGetConfig = null;
+    AlipanClient.debugConfigs = <String, String>{
+      kAlipanTokenBundle: '{"access":"a","refresh":"r","expires_ms":9999999999999,"needs_reauth":false}',
+    };
+    await svc.onStartup();
+    expect(api.values[kPhotoSyncLastMsKey], isNotEmpty);
+    expect(api.values[kPhotoSyncLastErrorKey], isEmpty);
+  });
+
+  test(
+    'PhotoSyncService._maybeSync 在 connected 返回前翻关：不写 pending，重开后无退避',
+    () async {
+      useNetworkGateForTest();
+      final svc = PhotoSyncService.instance;
+      api.values[kPhotoSyncEnabledKey] = '1';
+      api.values[kPhotoSyncExplainedKey] = '1';
+      AlipanClient.debugConfigs = null;
+      api.onGetConfig = (key) {
+        if (key == kAlipanTokenBundle) {
+          NetworkGate.instance.overrideForTest(enabled: false);
+        }
+      };
+
+      await svc.onStartup();
+
+      expect(api.writes, isEmpty);
+      expect(svc.status.value.running, isFalse);
+
+      NetworkGate.instance.overrideForTest(enabled: true);
+      api.onGetConfig = null;
+      AlipanClient.debugConfigs = <String, String>{
+        kAlipanTokenBundle: '{"access":"a","refresh":"r","expires_ms":9999999999999,"needs_reauth":false}',
+      };
+      await svc.onStartup();
+      expect(api.values[kPhotoSyncLastMsKey], isNotEmpty);
+    },
+  );
+
+  test(
+    'PhotoSyncService.syncNow 在 connected 返回 false 前翻关：不写 pending，重开后无退避',
+    () async {
+      useNetworkGateForTest();
+      final svc = PhotoSyncService.instance;
+      AlipanClient.debugConfigs = null;
+      api.onGetConfig = (key) {
+        if (key == kAlipanTokenBundle) {
+          NetworkGate.instance.overrideForTest(enabled: false);
+        }
+      };
+
+      final result = await svc.syncNow();
+
+      expect(result, isNull);
+      expect(api.writes, isEmpty);
+      expect(svc.status.value.running, isFalse);
+
+      NetworkGate.instance.overrideForTest(enabled: true);
+      api.onGetConfig = null;
+      AlipanClient.debugConfigs = <String, String>{
+        kAlipanTokenBundle: '{"access":"a","refresh":"r","expires_ms":9999999999999,"needs_reauth":false}',
+      };
       final again = await svc.syncNow();
       expect(again, isNotNull);
     },
@@ -681,6 +809,78 @@ void main() {
       findsOneWidget,
     );
     expect(calls, isNot(contains('startAlipanAuth')));
+    expect(api.values[kAlipanAuthState] ?? '', isEmpty);
+    expect(api.values[kAlipanCodeVerifier] ?? '', isEmpty);
+    final authWrites = api.writes
+        .where(
+          ((String, String) write) =>
+              write.$1 == kAlipanAuthState || write.$1 == kAlipanCodeVerifier,
+        )
+        .toList();
+    expect(authWrites.last, (kAlipanCodeVerifier, ''));
+  });
+
+  testWidgets('CloudPage 授权启动失败：清理临时授权状态并提示失败', (tester) async {
+    useNetworkGateForTest();
+    api.values[kAlipanClientId] = 'cid';
+    api.values[kAlipanClientSecret] = '';
+    AlipanClient.debugConfigs = null;
+    final calls = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('com.cxincx.rstar_flutter/platform'),
+          (call) async {
+            calls.add(call.method);
+            if (call.method == 'startAlipanAuth') return false;
+            return null;
+          },
+        );
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('com.cxincx.rstar_flutter/platform'),
+            null,
+          );
+    });
+    await tester.pumpWidget(
+      _app(
+        CloudPage(
+          loadSnapshot: () async => const CloudSnapshot(
+            connected: false,
+            configured: true,
+            files: <AlipanFile>[],
+            auto: false,
+            keep: 5,
+            localFiles: <BackupFileDto>[],
+            localLastMs: 0,
+          ),
+          photoSync: _FakeSync(ValueNotifier(const PhotoSyncStatus())),
+          photoRestore: _FakeRestore(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    const zh = RstarStringsZh();
+    await tester.tap(find.widgetWithText(FilledButton, zh.backupCloudConnect));
+    await tester.pumpAndSettle();
+
+    expect(calls, contains('startAlipanAuth'));
+    expect(find.text(zh.backupCloudFailed), findsOneWidget);
+    expect(api.values[kAlipanAuthState] ?? '', isEmpty);
+    expect(api.values[kAlipanCodeVerifier] ?? '', isEmpty);
+    final authWrites = api.writes
+        .where(
+          ((String, String) write) =>
+              write.$1 == kAlipanAuthState || write.$1 == kAlipanCodeVerifier,
+        )
+        .toList();
+    expect(
+      authWrites.map((w) => w.$1),
+      containsAll(<String>[kAlipanAuthState, kAlipanCodeVerifier]),
+      reason: '授权开始时写入过临时状态，失败后必须清理',
+    );
+    expect(authWrites.last, (kAlipanCodeVerifier, ''));
   });
 
   testWidgets('BackupPage 关闭：banner + 本地恢复照常 + 云端记录恢复禁用', (tester) async {

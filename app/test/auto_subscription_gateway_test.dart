@@ -117,11 +117,19 @@ class _Harness {
     required String wrapperText,
     required Map<String, FetchedBytes> responses,
     Future<void> Function(String url)? onFetch,
+    this.onConfirm,
+    this.onWrite,
+    this.onReplace,
+    this.onReload,
   }) {
     fetcher = _FakeFetcher(responses, events: events, onFetch: onFetch);
     wrapper = utf8.encode(wrapperText);
   }
 
+  final void Function()? onConfirm;
+  final void Function()? onWrite;
+  final void Function()? onReplace;
+  final void Function()? onReload;
   final List<String> events = <String>[];
   late final _FakeFetcher fetcher;
   late List<int> wrapper;
@@ -137,16 +145,19 @@ class _Harness {
     writeWrapperBytes: (String _, List<int> bytes) async {
       events.add('write');
       wrapper = List<int>.of(bytes);
+      onWrite?.call();
     },
     replacePack: (List<int> bytes) async {
       events.add('replace');
       replaceCalls++;
       if (replaceError != null) throw replaceError!;
       replacedPack = bytes;
+      onReplace?.call();
     },
     reload: () async {
       events.add('reload');
       reloadCalls++;
+      onReload?.call();
       return const SubscriptionMutationResult(
         warnings: <String>['file 1: warning'],
         snapshotVersion: 7,
@@ -161,6 +172,7 @@ class _Harness {
         confirmAnchor: (UpdateAnchorPrompt prompt) async {
           prompts.add(prompt);
           events.add(prompt.initial ? 'confirm:initial' : 'confirm:host');
+          onConfirm?.call();
           return confirmResult;
         },
       );
@@ -340,6 +352,122 @@ void main() {
     expect(utf8.decode(upToDateHarness.wrapper), upToDateOriginal);
   });
 
+  test('确认与锚点写入期间翻关：回滚 pre-request wrapper，不请求不替换', () async {
+    void closeGate() {
+      NetworkGate.instance.overrideForTest(enabled: false);
+    }
+
+    final initial = _entry(
+      sourceKind: 'file',
+      sourceUrl: null,
+      sourceFileName: 'rules.json',
+      updateUrl: 'https://example.com/rules.json',
+    );
+    final initialOriginal = _wrapper();
+    final confirmHarness = _Harness(
+      entry: initial,
+      wrapperText: initialOriginal,
+      responses: <String, FetchedBytes>{},
+      onConfirm: closeGate,
+    );
+    final confirmResult = await confirmHarness.run(initial);
+    expect(confirmResult.outcome, UpdateOutcome.failed);
+    expect(confirmResult.errorCode, 'network_disabled');
+    expect(confirmHarness.prompts, hasLength(1));
+    expect(confirmHarness.events, <String>['confirm:initial']);
+    expect(confirmHarness.fetcher.calls, isEmpty);
+    expect(utf8.decode(confirmHarness.wrapper), initialOriginal);
+
+    NetworkGate.instance.overrideForTest(enabled: true);
+    final writeHarness = _Harness(
+      entry: initial,
+      wrapperText: initialOriginal,
+      responses: <String, FetchedBytes>{},
+      onWrite: closeGate,
+    );
+    final writeResult = await writeHarness.run(initial);
+    expect(writeResult.outcome, UpdateOutcome.failed);
+    expect(writeResult.errorCode, 'network_disabled');
+    expect(writeHarness.fetcher.calls, isEmpty);
+    expect(writeHarness.replaceCalls, 0);
+    expect(utf8.decode(writeHarness.wrapper), initialOriginal);
+
+    NetworkGate.instance.overrideForTest(enabled: true);
+    final changed = _entry(
+      sourceKind: 'file',
+      sourceUrl: null,
+      sourceFileName: 'rules.json',
+      updateBaseUrl: 'https://example.com/rules.json',
+    );
+    final changedOriginal = _wrapper(
+      updateBaseUrl: '"https://example.com/rules.json"',
+    );
+    final secondWriteHarness = _Harness(
+      entry: changed,
+      wrapperText: changedOriginal,
+      responses: <String, FetchedBytes>{
+        'https://example.com/rules.json': FetchedBytes(
+          status: 200,
+          bytes: _packBytes(
+            _pack(version: 3, updateUrl: 'https://new.example.com/rules.json'),
+          ),
+        ),
+      },
+      onWrite: closeGate,
+    );
+    final secondWriteResult = await secondWriteHarness.run(changed);
+    expect(secondWriteResult.outcome, UpdateOutcome.failed);
+    expect(secondWriteResult.errorCode, 'network_disabled');
+    expect(secondWriteHarness.replaceCalls, 0);
+    expect(utf8.decode(secondWriteHarness.wrapper), changedOriginal);
+  });
+
+  test('replacePack 或 reload 期间翻关：本地提交保持成功，不回滚 wrapper', () async {
+    void closeGate() {
+      NetworkGate.instance.overrideForTest(enabled: false);
+    }
+
+    final entry = _entry();
+    final bytes = _packBytes(_pack(version: 3));
+    final original = _wrapper();
+    final replaceHarness = _Harness(
+      entry: entry,
+      wrapperText: original,
+      responses: <String, FetchedBytes>{
+        'https://example.com/rules.json': FetchedBytes(
+          status: 200,
+          bytes: bytes,
+        ),
+      },
+      onReplace: closeGate,
+    );
+    final replaceResult = await replaceHarness.run(entry);
+    expect(replaceResult.outcome, UpdateOutcome.updated);
+    expect(replaceResult.errorCode, isNull);
+    expect(replaceHarness.replaceCalls, 1);
+    expect(replaceHarness.replacedPack, bytes);
+    expect(replaceHarness.reloadCalls, 1);
+    expect(utf8.decode(replaceHarness.wrapper), original);
+
+    NetworkGate.instance.overrideForTest(enabled: true);
+    final reloadHarness = _Harness(
+      entry: entry,
+      wrapperText: original,
+      responses: <String, FetchedBytes>{
+        'https://example.com/rules.json': FetchedBytes(
+          status: 200,
+          bytes: bytes,
+        ),
+      },
+      onReload: closeGate,
+    );
+    final reloadResult = await reloadHarness.run(entry);
+    expect(reloadResult.outcome, UpdateOutcome.updated);
+    expect(reloadHarness.replaceCalls, 1);
+    expect(reloadHarness.reloadCalls, 1);
+    expect(utf8.decode(reloadHarness.wrapper), original);
+  });
+
   test('抓取结果 network_disabled 原样透传：检查失败不回退全量，全量失败不落 network_error', () async {
     final checked = _entry(checkUpdateUrl: 'check.json');
     final checkedHarness = _Harness(
@@ -417,6 +545,32 @@ void main() {
       );
     },
   );
+
+  test('BridgeAutoSubscriptionGateway.fetchLinkPack 返回后翻关：不再解析或提交', () async {
+    final gateway = BridgeAutoSubscriptionGateway(
+      fetcher: _FakeFetcher(
+        <String, FetchedBytes>{
+          'https://example.com/rules.json': FetchedBytes(
+            status: 200,
+            bytes: _packBytes(_pack(version: 3)),
+          ),
+        },
+        onFetch: (_) async {
+          NetworkGate.instance.overrideForTest(enabled: false);
+        },
+      ),
+    );
+    await expectLater(
+      gateway.fetchLinkPack('https://example.com/rules.json'),
+      throwsA(
+        isA<AutoSubException>().having(
+          (AutoSubException e) => e.code,
+          'code',
+          'network_disabled',
+        ),
+      ),
+    );
+  });
 
   test('链接订阅：检查失败/id 不符回退全量并成功更新，包内异 host updateUrl 仅信息告警', () async {
     final entry = _entry(checkUpdateUrl: 'check.json');

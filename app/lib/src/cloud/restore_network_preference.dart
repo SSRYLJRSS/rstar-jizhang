@@ -31,6 +31,9 @@ const String kRestoreAdoptedNetworkSettingNotice =
 /// Notice key：恢复后读取失败 → fail-closed 保持关、不写 `network_enabled`。
 const String kRestoreNetworkReadFailedNotice = 'restoreNetworkReadFailedNotice';
 
+/// Notice key：恢复已完成，但回写关闭失败；当前进程继续 fail-closed。
+const String kRestoreNetworkSaveFailedNotice = 'restoreNetworkSaveFailedNotice';
+
 RestoreNetworkIntent _parseIntent(String raw) {
   final value = raw.trim().toLowerCase();
   if (value == '0' || value == 'false') return RestoreNetworkIntent.off;
@@ -77,8 +80,13 @@ Future<String?> finishRestoreNetworkPreference(
   }
   if (intent == RestoreNetworkIntent.off) {
     if (g.state == NetworkGateState.enabled) {
-      await g.setEnabled(false);
-      return kRestoreKeptNetworkOffNotice;
+      try {
+        await g.setEnabled(false);
+        return kRestoreKeptNetworkOffNotice;
+      } catch (_) {
+        g.failClosedForRestoreWriteFailure();
+        return kRestoreNetworkSaveFailedNotice;
+      }
     }
     return null;
   }
@@ -93,6 +101,7 @@ Future<String?> finishRestoreNetworkPreference(
 String? restoreNetworkNoticeText(RstarStrings s, String? noticeKey) {
   return switch (noticeKey) {
     kRestoreKeptNetworkOffNotice => s.restoreKeptNetworkOffNotice,
+    kRestoreNetworkSaveFailedNotice => s.restoreNetworkSaveFailedNotice,
     kRestoreAdoptedNetworkSettingNotice => s.restoreAdoptedNetworkSettingNotice,
     kRestoreNetworkReadFailedNotice => s.restoreNetworkReadFailedNotice,
     _ => null,

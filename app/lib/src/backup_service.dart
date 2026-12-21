@@ -307,12 +307,18 @@ class BackupService {
     // 前置门控必须在写 `alipan_last_attempt_ms` 之前，关闭态零副作用。
     await _guardCloud();
     final now = DateTime.now().millisecondsSinceEpoch;
-    await setConfig(key: kAlipanLastAttemptMsKey, value: '$now');
-    final temp = await getTemporaryDirectory();
-    final work = Directory('${temp.path}/rstar-snap-$now');
-    await work.create(recursive: true);
+    Directory? work;
+    var attemptRecorded = false;
+    var networkDisabled = false;
     try {
-      final snapshot = await createNow(appVersion: appVersion, dir: work.path);
+      final temp = await getTemporaryDirectory();
+      final createdWork = Directory('${temp.path}/rstar-snap-$now');
+      work = createdWork;
+      await createdWork.create(recursive: true);
+      final snapshot = await createNow(
+        appVersion: appVersion,
+        dir: createdWork.path,
+      );
       final uploaded = await uploadRefuse(
         File(snapshot.path),
         snapshot.name,
@@ -348,15 +354,33 @@ class BackupService {
       await setConfig(key: kAlipanLastUploadMsKey, value: '$now');
       await setConfig(key: kAlipanLastUploadNameKey, value: uploaded.name);
       await setConfig(key: kAlipanLastErrorKey, value: '');
+      await setConfig(key: kAlipanLastAttemptMsKey, value: '$now');
+      attemptRecorded = true;
       return CloudUploadOutcome(
         snapshotName: uploaded.name,
         bundleName: bundleName,
       );
+    } on NetworkDisabledException {
+      networkDisabled = true;
+      rethrow;
+    } catch (e) {
+      if (_isNetworkDisabled(e)) networkDisabled = true;
+      rethrow;
     } finally {
-      try {
-        await work.delete(recursive: true);
-      } catch (_) {
-        // 临时目录清理失败不影响上传结果。
+      if (!attemptRecorded && !networkDisabled) {
+        try {
+          await setConfig(key: kAlipanLastAttemptMsKey, value: '$now');
+        } catch (_) {
+          // 尝试时间落盘失败不覆盖本次上传/失败结果。
+        }
+      }
+      final createdWork = work;
+      if (createdWork != null) {
+        try {
+          await createdWork.delete(recursive: true);
+        } catch (_) {
+          // 临时目录清理失败不影响上传结果。
+        }
       }
     }
   }

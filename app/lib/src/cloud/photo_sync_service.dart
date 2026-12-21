@@ -283,15 +283,22 @@ class PhotoSyncService implements PhotoSyncController {
     await _maybeSync();
   }
 
+  Future<bool> _networkAllowed() async {
+    try {
+      await NetworkGate.instance.guard();
+      return true;
+    } on NetworkDisabledException {
+      return false;
+    }
+  }
+
   Future<void> _maybeSync() async {
     if (_running || _restorePaused) return;
     // 总开关关闭：自然触发（启动/回前台/去抖到点）直接跳过，不读/写同步状态。
-    try {
-      await NetworkGate.instance.guard();
-    } on NetworkDisabledException {
-      return;
-    }
+    if (!await _networkAllowed()) return;
     await refresh();
+    // refresh 含多次配置读取；翻转后不继续探测连接或写 pending。
+    if (!await _networkAllowed()) return;
     if (!_status.value.enabled) return;
     final now = DateTime.now().millisecondsSinceEpoch;
     if (now < _nextAttemptMs) return;
@@ -301,6 +308,7 @@ class PhotoSyncService implements PhotoSyncController {
     } catch (_) {
       connected = false;
     }
+    if (!await _networkAllowed()) return;
     if (!connected) {
       var reauth = false;
       try {
@@ -308,6 +316,7 @@ class PhotoSyncService implements PhotoSyncController {
       } catch (_) {
         // 状态不可读时按普通离线处理。
       }
+      if (!await _networkAllowed()) return;
       try {
         await setConfig(key: kPhotoSyncPendingKey, value: '1');
       } catch (_) {}
@@ -346,7 +355,16 @@ class PhotoSyncService implements PhotoSyncController {
       ),
     );
     try {
-      if (!await AlipanClient.connected()) {
+      var connected = false;
+      try {
+        connected = await AlipanClient.connected();
+      } catch (_) {
+        await NetworkGate.instance.guard();
+        rethrow;
+      }
+      // connected 读取期间翻转：先收尾，不写 pending 或进入同步引擎。
+      await NetworkGate.instance.guard();
+      if (!connected) {
         await setConfig(key: kPhotoSyncPendingKey, value: '1');
         _emit(
           _status.value.copyWith(

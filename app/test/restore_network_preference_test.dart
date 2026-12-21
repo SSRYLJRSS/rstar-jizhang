@@ -6,9 +6,10 @@ import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/network_gate.dart';
 
 class _FakeConfig {
-  _FakeConfig({this.read});
+  _FakeConfig({this.read, this.writeError});
 
   Future<String> Function(String key)? read;
+  Object? writeError;
   int reads = 0;
   final List<(String, String)> writes = <(String, String)>[];
 
@@ -19,6 +20,7 @@ class _FakeConfig {
 
   Future<void> writeConfig(String key, String value) async {
     writes.add((key, value));
+    if (writeError != null) throw writeError!;
   }
 }
 
@@ -173,6 +175,31 @@ void main() {
     expect(config.writes, <(String, String)>[(kNetworkEnabledKey, '0')]);
   });
 
+  test('本机关闭回写失败：恢复已完成、当前进程保持 fail-closed，后续 reload 不绕过', () async {
+    final config = _FakeConfig(
+      read: (_) async => '1',
+      writeError: StateError('disk full'),
+    );
+    final gate = _gateWith(config);
+    final notice = await finishRestoreNetworkPreference(
+      RestoreNetworkIntent.off,
+      gate: gate,
+    );
+    expect(notice, kRestoreNetworkSaveFailedNotice);
+    expect(config.writes, <(String, String)>[(kNetworkEnabledKey, '0')]);
+    expect(gate.enabled, isFalse);
+    expect(gate.isLoadedForRestore, isTrue);
+
+    await gate.reload();
+    expect(gate.enabled, isFalse, reason: '配置仍为 1 时 reload 也不能重新联网');
+    expect(config.reads, 2);
+
+    config.writeError = null;
+    await gate.setEnabled(false);
+    expect(gate.enabled, isFalse);
+    expect(config.writes, hasLength(2));
+  });
+
   test('notice key 映射中英文文案，未知 key 返回 null', () {
     const zh = RstarStringsZh();
     const en = RstarStringsEn();
@@ -183,6 +210,10 @@ void main() {
     expect(
       restoreNetworkNoticeText(en, kRestoreAdoptedNetworkSettingNotice),
       en.restoreAdoptedNetworkSettingNotice,
+    );
+    expect(
+      restoreNetworkNoticeText(zh, kRestoreNetworkSaveFailedNotice),
+      zh.restoreNetworkSaveFailedNotice,
     );
     expect(
       restoreNetworkNoticeText(zh, kRestoreNetworkReadFailedNotice),

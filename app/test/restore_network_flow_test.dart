@@ -96,8 +96,10 @@ class _FlowApi implements RustLibApi {
   final Map<String, String> values;
   final List<String> events = <String>[];
   String? restoredNetworkValue;
+  bool clearNetworkOnRestore = false;
   bool failFirstNetworkRead = false;
   bool failNetworkReadAfterFirst = false;
+  bool failNetworkWrite = false;
   int _networkReads = 0;
 
   @override
@@ -120,8 +122,11 @@ class _FlowApi implements RustLibApi {
     if (name == #crateApiSetConfig) {
       final key = invocation.namedArguments[#key] as String;
       final value = invocation.namedArguments[#value] as String;
-      values[key] = value;
       events.add('set:$key=$value');
+      if (key == kNetworkEnabledKey && failNetworkWrite) {
+        throw StateError('network write failed');
+      }
+      values[key] = value;
       return Future<void>.value();
     }
     if (name == #crateApiRstarPackageEncrypted) {
@@ -138,14 +143,22 @@ class _FlowApi implements RustLibApi {
     }
     if (name == #crateApiCommitRstarRestore) {
       events.add('commit:rstar');
-      final next = restoredNetworkValue;
-      if (next != null) values[kNetworkEnabledKey] = next;
+      if (clearNetworkOnRestore) {
+        values.remove(kNetworkEnabledKey);
+      } else {
+        final next = restoredNetworkValue;
+        if (next != null) values[kNetworkEnabledKey] = next;
+      }
       return Future<AppInfo>.value(_appInfo);
     }
     if (name == #crateApiRestoreBackup) {
       events.add('commit:db');
-      final next = restoredNetworkValue;
-      if (next != null) values[kNetworkEnabledKey] = next;
+      if (clearNetworkOnRestore) {
+        values.remove(kNetworkEnabledKey);
+      } else {
+        final next = restoredNetworkValue;
+        if (next != null) values[kNetworkEnabledKey] = next;
+      }
       return Future<AppInfo>.value(_appInfo);
     }
     if (name == #crateApiReloadSubscriptions) {
@@ -390,6 +403,98 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
   }
 
+  const zhStrings = RstarStringsZh();
+
+  Future<void> startLocalRstarRestore(WidgetTester tester) async {
+    await tester.tap(find.byKey(const Key('backup-record-restore-latest')));
+    await _drive(
+      tester,
+      () => find.text(zhStrings.rstarPreviewTitle).evaluate().isNotEmpty,
+    );
+    await tester.tap(
+      find.widgetWithText(FilledButton, zhStrings.backupRestore),
+    );
+  }
+
+  Future<void> startLocalDbRestore(WidgetTester tester) async {
+    await tester.tap(find.byType(PopupMenuButton<String>).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(zhStrings.backupRestore).last);
+    await _drive(
+      tester,
+      () => find.text(zhStrings.backupRestore).evaluate().isNotEmpty,
+    );
+    await tester.tap(
+      find.widgetWithText(FilledButton, zhStrings.backupRestore).last,
+    );
+  }
+
+  Future<void> pumpBackupCloudDb(WidgetTester tester, _FlowApi flowApi) async {
+    RustLib.initMock(api: flowApi);
+    _tall(tester);
+    await tester.pumpWidget(
+      _app(
+        BackupPage(
+          loadSnapshot: () async => const BackupSnapshot(
+            dir: '/tmp/backups',
+            legacyDir: '',
+            files: <BackupFileDto>[],
+            auto: false,
+            intervalHours: 24,
+            keep: 5,
+            lastMs: 0,
+          ),
+          loadCloud: () async => CloudSummary(
+            connected: true,
+            files: <AlipanFile>[
+              AlipanFile(
+                fileId: 'cloud-db',
+                name: 'rstar-cloud-20260103-000000.db',
+                size: 4,
+                createdAt: '',
+              ),
+            ],
+          ),
+          downloadCloud: (fileId, destPath, {expectedSize}) async {
+            File(destPath).writeAsBytesSync(<int>[1, 2, 3, 4]);
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+  }
+
+  Future<void> startCloudDbRestore(WidgetTester tester) async {
+    await tester.tap(find.byKey(const Key('backup-record-restore-latest')));
+    await _drive(
+      tester,
+      () => find.text(zhStrings.backupCloudRestore).evaluate().isNotEmpty,
+    );
+    await tester.tap(
+      find.widgetWithText(FilledButton, zhStrings.backupRestore).last,
+    );
+    // 第一层是云端下载确认（标题 backupCloudRestore），第二层是 .db 缺图预检
+    // 确认（标题 backupRestore）；等第一层关闭且第二层出现后再确认。
+    for (
+      var i = 0;
+      i < 80 &&
+          !(find.byType(AlertDialog).evaluate().isNotEmpty &&
+              find.text(zhStrings.backupCloudRestore).evaluate().isEmpty);
+      i++
+    ) {
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      });
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text(zhStrings.backupCloudRestore), findsNothing);
+    await tester.tap(
+      find.widgetWithText(FilledButton, zhStrings.backupRestore).last,
+    );
+  }
+
   testWidgets(
     '备份页 .rstar：本机关+备份开 → commit 前捕获、commit 后单次刷新并回写 0 + keptOff 提示',
     (tester) async {
@@ -466,6 +571,162 @@ void main() {
       api.events.indexOf('set:network_enabled=0'),
       greaterThan(reads.last),
     );
+  });
+
+  testWidgets('.db：恢复前读不到 + 恢复后读取成功 → adopted 提示、不写回', (tester) async {
+    api = _FlowApi(<String, String>{kNetworkEnabledKey: '0'})
+      ..restoredNetworkValue = '1'
+      ..failFirstNetworkRead = true;
+    RustLib.initMock(api: api);
+    await pumpBackup(tester);
+
+    await startLocalDbRestore(tester);
+    await _drive(
+      tester,
+      () => find
+          .text(zhStrings.restoreAdoptedNetworkSettingNotice)
+          .evaluate()
+          .isNotEmpty,
+    );
+
+    expect(
+      find.text(zhStrings.restoreAdoptedNetworkSettingNotice),
+      findsOneWidget,
+    );
+    expect(api.values[kNetworkEnabledKey], '1');
+    expect(api.events.where((e) => e == 'set:network_enabled=0'), isEmpty);
+  });
+
+  testWidgets('.db：恢复后读取失败 → readFailed 提示、保持关、不写 network_enabled', (
+    tester,
+  ) async {
+    api = _FlowApi(<String, String>{kNetworkEnabledKey: '0'})
+      ..restoredNetworkValue = '1'
+      ..failNetworkReadAfterFirst = true;
+    RustLib.initMock(api: api);
+    await pumpBackup(tester);
+
+    await startLocalDbRestore(tester);
+    await _drive(
+      tester,
+      () => find
+          .text(zhStrings.restoreNetworkReadFailedNotice)
+          .evaluate()
+          .isNotEmpty,
+    );
+
+    expect(find.text(zhStrings.restoreNetworkReadFailedNotice), findsOneWidget);
+    expect(NetworkGate.instance.enabled, isFalse);
+    expect(
+      api.events.where((e) => e.startsWith('set:network_enabled=')),
+      isEmpty,
+    );
+  });
+
+  testWidgets('.db：本机开+备份关 → 跟随关闭、无写回、无提示', (tester) async {
+    api = _FlowApi(<String, String>{kNetworkEnabledKey: '1'})
+      ..restoredNetworkValue = '0';
+    RustLib.initMock(api: api);
+    await pumpBackup(tester);
+
+    await startLocalDbRestore(tester);
+    await _drive(tester, () => false);
+
+    expect(NetworkGate.instance.enabled, isFalse);
+    expect(api.values[kNetworkEnabledKey], '0');
+    expect(
+      api.events.where((e) => e.startsWith('set:network_enabled=')),
+      isEmpty,
+    );
+    expect(find.text(zhStrings.restoreKeptNetworkOffNotice), findsNothing);
+  });
+
+  testWidgets('.db：本机开+备份无 key → 默认开、无写回、无提示', (tester) async {
+    api = _FlowApi(<String, String>{kNetworkEnabledKey: '1'})
+      ..clearNetworkOnRestore = true;
+    RustLib.initMock(api: api);
+    await pumpBackup(tester);
+
+    await startLocalDbRestore(tester);
+    await _drive(tester, () => false);
+
+    expect(NetworkGate.instance.enabled, isTrue);
+    expect(api.values.containsKey(kNetworkEnabledKey), isFalse);
+    expect(
+      api.events.where((e) => e.startsWith('set:network_enabled=')),
+      isEmpty,
+    );
+    expect(
+      find.text(zhStrings.restoreAdoptedNetworkSettingNotice),
+      findsNothing,
+    );
+  });
+
+  testWidgets('.rstar：本机开+备份关 → 跟随关闭、无写回、无提示', (tester) async {
+    api = _FlowApi(<String, String>{kNetworkEnabledKey: '1'})
+      ..restoredNetworkValue = '0';
+    RustLib.initMock(api: api);
+    await pumpBackup(tester);
+
+    await startLocalRstarRestore(tester);
+    await _drive(tester, () => false);
+
+    expect(NetworkGate.instance.enabled, isFalse);
+    expect(api.values[kNetworkEnabledKey], '0');
+    expect(
+      api.events.where((e) => e.startsWith('set:network_enabled=')),
+      isEmpty,
+    );
+    expect(find.text(zhStrings.restoreKeptNetworkOffNotice), findsNothing);
+    expect(
+      find.text(zhStrings.restoreAdoptedNetworkSettingNotice),
+      findsNothing,
+    );
+  });
+
+  testWidgets('.rstar：本机开+备份无 key → 默认开、无写回、无提示', (tester) async {
+    api = _FlowApi(<String, String>{kNetworkEnabledKey: '1'})
+      ..clearNetworkOnRestore = true;
+    RustLib.initMock(api: api);
+    await pumpBackup(tester);
+
+    await startLocalRstarRestore(tester);
+    await _drive(tester, () => false);
+
+    expect(NetworkGate.instance.enabled, isTrue);
+    expect(api.values.containsKey(kNetworkEnabledKey), isFalse);
+    expect(
+      api.events.where((e) => e.startsWith('set:network_enabled=')),
+      isEmpty,
+    );
+    expect(
+      find.text(zhStrings.restoreAdoptedNetworkSettingNotice),
+      findsNothing,
+    );
+  });
+
+  testWidgets('.rstar：恢复成功但关闭回写失败 → 不误报恢复失败、保持 fail-closed', (tester) async {
+    api = _FlowApi(<String, String>{kNetworkEnabledKey: '0'})
+      ..restoredNetworkValue = '1'
+      ..failNetworkWrite = true;
+    RustLib.initMock(api: api);
+    await pumpBackup(tester);
+
+    await startLocalRstarRestore(tester);
+    await _drive(
+      tester,
+      () => find
+          .text(zhStrings.restoreNetworkSaveFailedNotice)
+          .evaluate()
+          .isNotEmpty,
+    );
+
+    expect(find.text(zhStrings.restoreNetworkSaveFailedNotice), findsOneWidget);
+    expect(find.textContaining(zhStrings.rstarRestoreFailed), findsNothing);
+    expect(api.values[kNetworkEnabledKey], '1');
+    expect(NetworkGate.instance.enabled, isFalse);
+    await NetworkGate.instance.reload();
+    expect(NetworkGate.instance.enabled, isFalse);
   });
 
   testWidgets('备份页恢复前读不到 + 恢复后读取成功 → adopted 提示、不写回', (tester) async {
@@ -694,5 +955,279 @@ void main() {
 
     expect(find.text(zh.restoreNetworkReadFailedNotice), findsOneWidget);
     expect(writes, isEmpty);
+  });
+
+  testWidgets('云盘配对恢复：恢复前读不到 + 恢复后读取成功 → adopted 提示', (tester) async {
+    useNetworkGateForTest();
+    var netValue = '0';
+    var reads = 0;
+    final writes = <String>[];
+    NetworkGate.instance.configureForTest(
+      readConfig: (key) async {
+        if (key == kNetworkEnabledKey) {
+          reads++;
+          if (reads == 1) throw StateError('old db unreadable');
+          return netValue;
+        }
+        return '';
+      },
+      writeConfig: (key, value) async {
+        writes.add('$key=$value');
+        if (key == kNetworkEnabledKey) netValue = value;
+      },
+    );
+    await pumpCloud(
+      tester,
+      onCommit: (_) {
+        netValue = '1';
+      },
+    );
+
+    const zh = RstarStringsZh();
+    await tester.tap(find.byKey(const Key('photo-restore-db-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, zh.photoRestoreButton));
+    await _drive(
+      tester,
+      () => find
+          .text(zh.restoreAdoptedNetworkSettingNotice)
+          .evaluate()
+          .isNotEmpty,
+    );
+
+    expect(find.text(zh.restoreAdoptedNetworkSettingNotice), findsOneWidget);
+    expect(netValue, '1');
+    expect(writes, isEmpty);
+  });
+
+  testWidgets('云盘配对恢复：本机开+备份关 → 跟随关闭、无写回、无提示', (tester) async {
+    useNetworkGateForTest();
+    var netValue = '1';
+    final writes = <String>[];
+    NetworkGate.instance.configureForTest(
+      readConfig: (key) async => key == kNetworkEnabledKey ? netValue : '',
+      writeConfig: (key, value) async {
+        writes.add('$key=$value');
+        if (key == kNetworkEnabledKey) netValue = value;
+      },
+    );
+    await pumpCloud(
+      tester,
+      onCommit: (_) {
+        netValue = '0';
+      },
+    );
+
+    const zh = RstarStringsZh();
+    await tester.tap(find.byKey(const Key('photo-restore-db-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, zh.photoRestoreButton));
+    await _drive(tester, () => false);
+
+    expect(NetworkGate.instance.state, NetworkGateState.disabled);
+    expect(netValue, '0');
+    expect(writes, isEmpty);
+    expect(find.text(zh.restoreKeptNetworkOffNotice), findsNothing);
+  });
+
+  testWidgets('云盘配对恢复：本机开+备份无 key → 默认开、无写回、无提示', (tester) async {
+    useNetworkGateForTest();
+    var netValue = '1';
+    final writes = <String>[];
+    NetworkGate.instance.configureForTest(
+      readConfig: (key) async => key == kNetworkEnabledKey ? netValue : '',
+      writeConfig: (key, value) async {
+        writes.add('$key=$value');
+        if (key == kNetworkEnabledKey) netValue = value;
+      },
+    );
+    await pumpCloud(
+      tester,
+      onCommit: (_) {
+        netValue = '';
+      },
+    );
+
+    const zh = RstarStringsZh();
+    await tester.tap(find.byKey(const Key('photo-restore-db-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, zh.photoRestoreButton));
+    await _drive(tester, () => false);
+
+    expect(NetworkGate.instance.state, NetworkGateState.enabled);
+    expect(netValue, isEmpty);
+    expect(writes, isEmpty);
+    expect(find.text(zh.restoreAdoptedNetworkSettingNotice), findsNothing);
+  });
+
+  testWidgets('云盘配对恢复：关闭回写失败 → 不误报照片恢复失败、保持 fail-closed', (tester) async {
+    useNetworkGateForTest();
+    var netValue = '0';
+    var failWrite = false;
+    NetworkGate.instance.configureForTest(
+      readConfig: (key) async => key == kNetworkEnabledKey ? netValue : '',
+      writeConfig: (key, value) async {
+        if (failWrite) throw StateError('network write failed');
+        if (key == kNetworkEnabledKey) netValue = value;
+      },
+    );
+    await pumpCloud(
+      tester,
+      onCommit: (_) {
+        netValue = '1';
+        failWrite = true;
+      },
+    );
+
+    const zh = RstarStringsZh();
+    await tester.tap(find.byKey(const Key('photo-restore-db-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, zh.photoRestoreButton));
+    await _drive(
+      tester,
+      () => find.text(zh.restoreNetworkSaveFailedNotice).evaluate().isNotEmpty,
+    );
+
+    expect(find.text(zh.restoreNetworkSaveFailedNotice), findsOneWidget);
+    expect(find.textContaining(zh.photoRestoreFailed), findsNothing);
+    expect(netValue, '1');
+    expect(NetworkGate.instance.state, NetworkGateState.disabled);
+    await NetworkGate.instance.reload();
+    expect(NetworkGate.instance.state, NetworkGateState.disabled);
+  });
+
+  testWidgets('备份页云端 .db：本机开+备份开 → commit 后单次刷新、无写回、无提示', (tester) async {
+    useNetworkGateForTest();
+    api = _FlowApi(<String, String>{kNetworkEnabledKey: '1'})
+      ..restoredNetworkValue = '1';
+    await pumpBackupCloudDb(tester, api);
+
+    await startCloudDbRestore(tester);
+    await _drive(
+      tester,
+      () =>
+          api.events.contains('commit:db') &&
+          find.byType(AlertDialog).evaluate().isEmpty,
+    );
+
+    final commitIdx = api.events.indexOf('commit:db');
+    final reads = <int>[
+      for (var i = 0; i < api.events.length; i++)
+        if (api.events[i] == 'get:network_enabled') i,
+    ];
+    expect(reads, hasLength(2), reason: '捕获 1 次 + commit 后单次刷新 1 次');
+    expect(reads.first, lessThan(commitIdx));
+    expect(reads.last, greaterThan(commitIdx));
+    expect(
+      api.events.where((e) => e.startsWith('set:network_enabled=')),
+      isEmpty,
+    );
+    expect(NetworkGate.instance.state, NetworkGateState.enabled);
+    expect(find.text(zhStrings.restoreKeptNetworkOffNotice), findsNothing);
+    expect(
+      find.text(zhStrings.restoreAdoptedNetworkSettingNotice),
+      findsNothing,
+    );
+    expect(find.text(zhStrings.restoreNetworkReadFailedNotice), findsNothing);
+  });
+
+  testWidgets('备份页云端 .db：恢复前读不到 + 恢复后读取成功 → adopted 提示、不写回', (tester) async {
+    useNetworkGateForTest();
+    api = _FlowApi(<String, String>{kNetworkEnabledKey: '1'})
+      ..restoredNetworkValue = '1'
+      ..failFirstNetworkRead = true;
+    await pumpBackupCloudDb(tester, api);
+
+    await startCloudDbRestore(tester);
+    await _drive(
+      tester,
+      () => find
+          .text(zhStrings.restoreAdoptedNetworkSettingNotice)
+          .evaluate()
+          .isNotEmpty,
+    );
+
+    expect(
+      find.text(zhStrings.restoreAdoptedNetworkSettingNotice),
+      findsOneWidget,
+    );
+    expect(api.values[kNetworkEnabledKey], '1');
+    expect(
+      api.events.where((e) => e.startsWith('set:network_enabled=')),
+      isEmpty,
+    );
+  });
+
+  testWidgets('备份页云端 .db：恢复后读取失败 → readFailed 提示、保持关、不写回', (tester) async {
+    useNetworkGateForTest();
+    api = _FlowApi(<String, String>{kNetworkEnabledKey: '1'})
+      ..restoredNetworkValue = '1'
+      ..failNetworkReadAfterFirst = true;
+    await pumpBackupCloudDb(tester, api);
+
+    await startCloudDbRestore(tester);
+    await _drive(
+      tester,
+      () => find
+          .text(zhStrings.restoreNetworkReadFailedNotice)
+          .evaluate()
+          .isNotEmpty,
+    );
+
+    expect(find.text(zhStrings.restoreNetworkReadFailedNotice), findsOneWidget);
+    expect(NetworkGate.instance.state, NetworkGateState.disabled);
+    expect(
+      api.events.where((e) => e.startsWith('set:network_enabled=')),
+      isEmpty,
+    );
+  });
+
+  testWidgets('备份页云端 .db：本机开+备份关 → 跟随关闭、无写回、无提示', (tester) async {
+    useNetworkGateForTest();
+    api = _FlowApi(<String, String>{kNetworkEnabledKey: '1'})
+      ..restoredNetworkValue = '0';
+    await pumpBackupCloudDb(tester, api);
+
+    await startCloudDbRestore(tester);
+    await _drive(
+      tester,
+      () =>
+          api.events.contains('commit:db') &&
+          find.byType(AlertDialog).evaluate().isEmpty,
+    );
+
+    expect(NetworkGate.instance.state, NetworkGateState.disabled);
+    expect(api.values[kNetworkEnabledKey], '0');
+    expect(
+      api.events.where((e) => e.startsWith('set:network_enabled=')),
+      isEmpty,
+    );
+    expect(find.text(zhStrings.restoreKeptNetworkOffNotice), findsNothing);
+  });
+
+  testWidgets('备份页云端 .db：本机开+备份无 key → 默认开、无写回、无提示', (tester) async {
+    useNetworkGateForTest();
+    api = _FlowApi(<String, String>{kNetworkEnabledKey: '1'})
+      ..clearNetworkOnRestore = true;
+    await pumpBackupCloudDb(tester, api);
+
+    await startCloudDbRestore(tester);
+    await _drive(
+      tester,
+      () =>
+          api.events.contains('commit:db') &&
+          find.byType(AlertDialog).evaluate().isEmpty,
+    );
+
+    expect(NetworkGate.instance.state, NetworkGateState.enabled);
+    expect(api.values.containsKey(kNetworkEnabledKey), isFalse);
+    expect(
+      api.events.where((e) => e.startsWith('set:network_enabled=')),
+      isEmpty,
+    );
+    expect(
+      find.text(zhStrings.restoreAdoptedNetworkSettingNotice),
+      findsNothing,
+    );
   });
 }

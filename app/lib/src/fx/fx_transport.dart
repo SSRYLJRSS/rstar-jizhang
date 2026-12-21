@@ -91,6 +91,7 @@ class HttpFxTransport implements FxTransport {
     Map<String, String> headers,
     bool followRedirects,
   ) async {
+    await NetworkGate.instance.guard();
     final request = await client.getUrl(uri);
     request.followRedirects = followRedirects;
     headers.forEach(request.headers.set);
@@ -158,6 +159,7 @@ Future<FxHttpResponse> fxHttpGet(
   Uri uri, {
   Map<String, String> headers = const <String, String>{},
 }) async {
+  await NetworkGate.instance.guard();
   try {
     final response = await transport.get(
       uri,

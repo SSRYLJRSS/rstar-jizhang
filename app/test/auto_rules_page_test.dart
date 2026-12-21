@@ -1619,6 +1619,47 @@ void main() {
     );
   });
 
+  testWidgets('链接导入 fetch 返回后翻关：不弹重复确认也不提交导入', (tester) async {
+    _tallSurface(tester);
+    const url = 'https://example.com/new.json';
+    final subs = FakeAutoSubscriptionGateway()
+      ..linkPacks[url] = syntheticPackBytes(name: '链接包', version: 3)
+      ..onFetch = (_) async {
+        NetworkGate.instance.overrideForTest(enabled: false);
+      };
+    final rules = FakeAutoRulesGateway(
+      catalog: catalogDto(<RuleAppDto>[_wechatApp()]),
+      match: const InstalledMatchResult(),
+    );
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(
+          rulesGateway: rules,
+          subscriptionGateway: subs,
+          initialTab: 1,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_import_link')),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('auto_sub_link_url_field')),
+      url,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_link_confirm')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(subs.fetchCalls, 1);
+    expect(subs.imports, isEmpty);
+    expect(find.text(zh.autoSubDuplicateTitle), findsNothing);
+    expect(find.text(zh.autoSubErrorNetworkDisabled), findsOneWidget);
+  });
+
   testWidgets('应用图标：已匹配已装显示 24dp 圆角图标，缺项/未检测/订阅回退现有图标', (tester) async {
     _tallSurface(tester);
     final subApp = ruleAppDto(

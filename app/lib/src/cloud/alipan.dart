@@ -453,6 +453,12 @@ class AlipanClient {
     return AlipanAuthSession(url: url, state: state);
   }
 
+  /// 清理一次未完成授权留下的 state 与 PKCE verifier。
+  static Future<void> clearAuthSession() async {
+    await _set(kAlipanAuthState, '');
+    await _set(kAlipanCodeVerifier, '');
+  }
+
   /// 生成 n 字节加密随机 hex（state/verifier 通用）。
   static String _randomHex(int bytes) {
     final rnd = Random.secure();
@@ -1444,7 +1450,8 @@ class AlipanClient {
     Map<String, dynamic> body, {
     String? token,
     AlipanTransport? transport,
-  }) {
+  }) async {
+    await _guardAlipanNetwork();
     if (transport != null) {
       return transport.postJson(path, body, token: token);
     }

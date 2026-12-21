@@ -208,7 +208,10 @@ class AutoSubscriptionUpdater {
   /// 订阅抓取器。
   final SubscriptionFetcher fetcher;
 
-  /// 执行检查/全量更新；任何失败保留旧包与旧锚点。
+  /// 执行检查/全量更新；replacePack 之前失败保留旧包与旧锚点。
+  ///
+  /// replacePack 成功后包已经是本地已提交状态，之后的本地 reload 不再因总开关
+  /// 翻转而把 wrapper 回滚，否则会出现“报失败但新包已生效”的不一致。
   Future<SubscriptionUpdateResult> update(
     SubscriptionEntry entry, {
     required AnchorConfirm confirmAnchor,
@@ -451,8 +454,6 @@ class AutoSubscriptionUpdater {
       }
       return SubscriptionUpdateResult.failed(errorCodeOf(e));
     }
-    final blockedBeforeReload = await requireNetwork();
-    if (blockedBeforeReload != null) return blockedBeforeReload;
     try {
       final mutation = await reload();
       return SubscriptionUpdateResult.updated(
@@ -581,6 +582,7 @@ class BridgeAutoSubscriptionGateway implements AutoSubscriptionGateway {
 
   @override
   Future<ParsedPack> fetchLinkPack(String url) async {
+    await _guardSubscriptionNetwork();
     final trimmed = url.trim();
     if (!isValidHttpsUrl(trimmed)) {
       throw const AutoSubException('invalid_url');
@@ -588,6 +590,7 @@ class BridgeAutoSubscriptionGateway implements AutoSubscriptionGateway {
     final fetched = await _fetcher.fetch(trimmed);
     final error = fetchErrorCode(fetched);
     if (error != null) throw AutoSubException(error);
+    await _guardSubscriptionNetwork();
     return parseSubscriptionPack(fetched.bytes);
   }
 
@@ -684,6 +687,14 @@ class BridgeAutoSubscriptionGateway implements AutoSubscriptionGateway {
       fetcher: _fetcher,
     );
     return updater.update(entry, confirmAnchor: confirmAnchor);
+  }
+}
+
+Future<void> _guardSubscriptionNetwork() async {
+  try {
+    await NetworkGate.instance.guard();
+  } on NetworkDisabledException {
+    throw const AutoSubException('network_disabled');
   }
 }
 

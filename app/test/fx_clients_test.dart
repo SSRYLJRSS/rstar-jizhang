@@ -7,8 +7,13 @@ import 'package:rstar_flutter/src/fx/fx_transport.dart';
 import 'package:rstar_flutter/src/network_gate.dart';
 
 import 'support/fx_test_support.dart';
+import 'support/network_gate_test_support.dart';
 
 void main() {
+  setUp(() {
+    useNetworkGateForTest();
+  });
+
   test('请求超时常量为 5 秒且传输层不跟随重定向', () async {
     expect(kFxRequestTimeout, const Duration(seconds: 5));
     final transport = FakeFxTransport((uri, headers) => fxOk('[]'));

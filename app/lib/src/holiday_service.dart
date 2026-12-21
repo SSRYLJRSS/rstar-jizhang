@@ -212,6 +212,7 @@ abstract final class HolidayService {
   static Future<String?> fetchForTest(int year) => _fetch(year);
 
   static Future<String?> _fetchWithClient(HttpClient client, int year) async {
+    await NetworkGate.instance.guard();
     final uri = Uri.parse('https://timor.tech/api/holiday/year/$year');
     final ua = await _resolveUserAgent();
     final request = await client.getUrl(uri);

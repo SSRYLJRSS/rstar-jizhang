@@ -77,6 +77,8 @@ class HttpSubscriptionFetcher implements SubscriptionFetcher {
       ..autoUncompress = true;
     try {
       return await _fetchWithTimeout(client, url).timeout(overallTimeout);
+    } on NetworkDisabledException {
+      return const FetchedBytes(errorCode: 'network_disabled');
     } on TimeoutException {
       return const FetchedBytes(errorCode: 'timeout');
     } on SocketException {
@@ -99,6 +101,7 @@ class HttpSubscriptionFetcher implements SubscriptionFetcher {
     }
     var current = parsed;
     for (var hop = 0; hop <= maxRedirects; hop++) {
+      await NetworkGate.instance.guard();
       final request = await client.getUrl(current);
       request.followRedirects = false;
       final response = await request.close();
