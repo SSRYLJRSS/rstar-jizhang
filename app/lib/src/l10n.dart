@@ -1162,6 +1162,18 @@ abstract class RstarStrings {
   /// 分类检查失败兜底文案。
   String get categoryCheckFailed;
 
+  /// 检查结果已变更，需重新检查后重试。
+  String get categoryCheckStale;
+
+  /// 分类页未能取得当前账本信息时的失败提示。
+  String get categoryCheckBookUnavailable;
+
+  /// 勾选行的语义状态：已选中。
+  String get categoryCheckStateSelected;
+
+  /// 勾选行的语义状态：未选中。
+  String get categoryCheckStateUnselected;
+
   /// 当前筛选下没有问题节点。
   String get categoryCheckNoFiltered;
 
@@ -5755,6 +5767,14 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get categoryCheckFailed => '检查失败';
   @override
+  String get categoryCheckStale => '检查结果已变化，请重新检查后重试';
+  @override
+  String get categoryCheckBookUnavailable => '无法获取当前账本，请稍后重试';
+  @override
+  String get categoryCheckStateSelected => '已选中';
+  @override
+  String get categoryCheckStateUnselected => '未选中';
+  @override
   String get categoryCheckNoFiltered => '当前筛选下没有问题项';
   @override
   String categoryCheckGroupCascade(int count) => '连带 $count 个二级分类';
@@ -9798,6 +9818,15 @@ class RstarStringsEn extends RstarStrings {
   String get categoryCheckClean => 'Categories look good. No issues found.';
   @override
   String get categoryCheckFailed => 'Check failed';
+  @override
+  String get categoryCheckStale => 'Results changed. Recheck and try again.';
+  @override
+  String get categoryCheckBookUnavailable =>
+      "Couldn't get the current book. Please try again.";
+  @override
+  String get categoryCheckStateSelected => 'Selected';
+  @override
+  String get categoryCheckStateUnselected => 'Not selected';
   @override
   String get categoryCheckNoFiltered => 'No issues in this filter';
   @override

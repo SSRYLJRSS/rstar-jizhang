@@ -787,75 +787,238 @@ void main() {
     expect(find.text('分类状态良好，未发现问题'), findsOneWidget);
   });
 
-  testWidgets('320dp 英文 2.0x 字体下 Sheet 与确认弹窗不溢出', (tester) async {
+  testWidgets('可重检稳定错误码映射为本地化重试提示且不展示内部码', (tester) async {
+    var cleanupCalls = 0;
     final report = _report(<CategoryCheckNodeDto>[
-      _node(
-        id: 1001,
-        kind: 0,
-        name: 'Duplicate group with a very long display name for wrapping',
-        issues: <int>[1],
-        duplicateGroupKey: 'group:1:0:long',
-        descendantLiveCount: 12,
-        deletable: true,
-      ),
-      _node(
-        id: 1002,
-        name: 'Cross book duplicate category with a very long display name',
-        parentGroupId: 1001,
-        parentGroupName: 'Parent group with a very long display name',
-        issues: <int>[2, 6],
-        duplicateGroupKey: 'cat:1:0:long',
-        deletable: false,
-      ),
-      _node(
-        id: 1003,
-        name: '   ',
-        parentGroupId: 999,
-        issues: <int>[3, 4],
-        parentExists: false,
-        deletable: true,
-      ),
-      _node(
-        id: 1004,
-        name: 'Orphan deleted type mismatch',
-        parentGroupId: 888,
-        parentGroupName: 'Deleted parent group',
-        parentDeleted: true,
-        issues: <int>[5, 7],
-        deletable: true,
-      ),
+      _node(id: 961, name: '待复查项', issues: <int>[4], parentExists: false),
     ]);
     await tester.pumpWidget(
       _host(
-        CategoryCheckSheet(scopeBookId: 1, load: (_) async => report),
-        locale: const Locale('en'),
-        size: const Size(320, 640),
-        textScaler: const TextScaler.linear(2.0),
+        CategoryCheckSheet(
+          scopeBookId: 1,
+          load: (_) async => report,
+          cleanup: (CategoryCleanupRequestDto request) async {
+            cleanupCalls += 1;
+            throw const BridgeError(
+              message:
+                  '非法数据: CATEGORY_CHECK_ERR:stale: 分类检查结果已变更，请重新检查后重试: 改名后已健康',
+            );
+          },
+        ),
       ),
     );
     await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
-    expect(find.text('Check categories'), findsOneWidget);
-    expect(find.text('Current book · All types'), findsOneWidget);
-    expect(find.text('Delete selected (0)'), findsOneWidget);
-
     await tester.tap(
-      find.byKey(const ValueKey<String>('categoryCheck.selectAll')),
+      find.byKey(const ValueKey<String>('categoryCheck.check-1-961')),
     );
     await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
-    expect(find.text('Delete selected (3)'), findsOneWidget);
-
     await tester.tap(
       find.byKey(const ValueKey<String>('categoryCheck.delete')),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Delete selected categories?'), findsOneWidget);
-    expect(tester.takeException(), isNull);
     await tester.tap(
-      find.byKey(const ValueKey<String>('categoryCheck.confirmCancel')),
+      find.byKey(const ValueKey<String>('categoryCheck.confirmDelete')),
     );
     await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
+
+    expect(cleanupCalls, 1);
+    expect(find.text('检查结果已变化，请重新检查后重试'), findsOneWidget);
+    expect(find.textContaining('CATEGORY_CHECK_ERR'), findsNothing);
+    expect(find.textContaining('分类检查结果已变更'), findsNothing);
+    expect(find.text('待复查项'), findsOneWidget);
+    expect(find.text('已选 1 项（按节点去重）'), findsOneWidget);
   });
+
+  testWidgets('勾选行整行合并 Semantics：节点名/问题/选中状态/不可删原因', (tester) async {
+    final handle = tester.ensureSemantics();
+    const String groupKey = 'group:1:0:G';
+    final report = _report(<CategoryCheckNodeDto>[
+      _node(
+        id: 1001,
+        kind: 0,
+        name: '重复组',
+        issues: <int>[1],
+        duplicateGroupKey: groupKey,
+        descendantLiveCount: 2,
+        deletable: true,
+      ),
+      _node(
+        id: 1002,
+        name: '跨本重复类',
+        parentGroupId: 1001,
+        parentGroupName: '重复组',
+        issues: <int>[2, 6],
+        duplicateGroupKey: 'cat:1:0:C',
+        deletable: false,
+      ),
+    ]);
+    await tester.pumpWidget(
+      _host(CategoryCheckSheet(scopeBookId: 1, load: (_) async => report)),
+    );
+    await tester.pumpAndSettle();
+
+    Semantics rowSemantics(int kind, int id) {
+      final row = find.byKey(ValueKey<String>('categoryCheck.node-$kind-$id'));
+      return tester.widget<Semantics>(
+        find.ancestor(of: row, matching: find.byType(Semantics)).first,
+      );
+    }
+
+    final groupRow = rowSemantics(0, 1001);
+    final groupLabel = groupRow.properties.label ?? '';
+    expect(groupLabel, contains('重复组'));
+    expect(groupLabel, contains('一级组重名'));
+    expect(groupLabel, contains('未选中'));
+    expect(groupLabel, isNot(contains('跨账本归属异常')));
+    expect(groupRow.properties.checked, isFalse);
+    expect(groupRow.properties.enabled, isTrue);
+    expect(groupRow.properties.onTap, isNotNull);
+    expect(groupRow.excludeSemantics, isTrue);
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categoryCheck.node-0-1001')),
+    );
+    await tester.pumpAndSettle();
+    final selectedRow = rowSemantics(0, 1001);
+    expect(selectedRow.properties.checked, isTrue);
+    expect(selectedRow.properties.label, contains('已选中'));
+
+    final mismatchRow = rowSemantics(1, 1002);
+    final mismatchLabel = mismatchRow.properties.label ?? '';
+    expect(mismatchLabel, contains('跨本重复类'));
+    expect(mismatchLabel, contains('分类重名'));
+    expect(mismatchLabel, contains('未选中'));
+    expect(mismatchLabel, contains('跨账本归属异常：需手工/专项迁移修复，不在本卡删除'));
+    expect(mismatchRow.properties.checked, isFalse);
+    expect(mismatchRow.properties.enabled, isFalse);
+    expect(mismatchRow.properties.onTap, isNull);
+
+    // 整行只有一个带标签的语义节点（复选框不再拆出无标签焦点）。
+    expect(find.bySemanticsLabel('重复组 连带 2 个二级分类 一级组重名 已选中'), findsOneWidget);
+    handle.dispose();
+  });
+
+  for (final scenario
+      in <
+        ({
+          Locale locale,
+          String title,
+          String scope,
+          String delete0,
+          String delete3,
+          String confirmTitle,
+        })
+      >[
+        (
+          locale: const Locale('zh'),
+          title: '检查分类',
+          scope: '当前账本 · 全部类型',
+          delete0: '删除所选（0）',
+          delete3: '删除所选（3）',
+          confirmTitle: '删除所选分类？',
+        ),
+        (
+          locale: const Locale('en'),
+          title: 'Check categories',
+          scope: 'Current book · All types',
+          delete0: 'Delete selected (0)',
+          delete3: 'Delete selected (3)',
+          confirmTitle: 'Delete selected categories?',
+        ),
+      ]) {
+    testWidgets(
+      '320dp 真实视口 ${scenario.locale.languageCode} 2.0x 字体下 Sheet 与确认弹窗不溢出',
+      (tester) async {
+        tester.view.devicePixelRatio = 2.0;
+        tester.view.physicalSize = const Size(640, 1280);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        expect(
+          tester.view.physicalSize / tester.view.devicePixelRatio,
+          const Size(320, 640),
+          reason: '测试视图必须真实为 320dp 逻辑宽',
+        );
+        final report = _report(<CategoryCheckNodeDto>[
+          _node(
+            id: 1001,
+            kind: 0,
+            name: 'Duplicate group with a very long display name for wrapping',
+            issues: <int>[1],
+            duplicateGroupKey: 'group:1:0:long',
+            descendantLiveCount: 12,
+            deletable: true,
+          ),
+          _node(
+            id: 1002,
+            name: 'Cross book duplicate category with a very long display name',
+            parentGroupId: 1001,
+            parentGroupName: 'Parent group with a very long display name',
+            issues: <int>[2, 6],
+            duplicateGroupKey: 'cat:1:0:long',
+            deletable: false,
+          ),
+          _node(
+            id: 1003,
+            name: '   ',
+            parentGroupId: 999,
+            issues: <int>[3, 4],
+            parentExists: false,
+            deletable: true,
+          ),
+          _node(
+            id: 1004,
+            name: 'Orphan deleted type mismatch',
+            parentGroupId: 888,
+            parentGroupName: 'Deleted parent group',
+            parentDeleted: true,
+            issues: <int>[5, 7],
+            deletable: true,
+          ),
+        ]);
+        await tester.pumpWidget(
+          _host(
+            CategoryCheckSheet(scopeBookId: 1, load: (_) async => report),
+            locale: scenario.locale,
+            size: const Size(320, 640),
+            textScaler: const TextScaler.linear(2.0),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.text(scenario.title), findsOneWidget);
+        expect(find.text(scenario.scope), findsOneWidget);
+        expect(find.text(scenario.delete0), findsOneWidget);
+
+        final selectAll = find.byKey(
+          const ValueKey<String>('categoryCheck.selectAll'),
+        );
+        if (selectAll.evaluate().isEmpty) {
+          await tester.drag(
+            find.byKey(const ValueKey<String>('categoryCheck.list')),
+            const Offset(0, -200),
+          );
+          await tester.pumpAndSettle();
+        } else {
+          await tester.ensureVisible(selectAll);
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(selectAll);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.text(scenario.delete3), findsOneWidget);
+
+        await tester.tap(
+          find.byKey(const ValueKey<String>('categoryCheck.delete')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(scenario.confirmTitle), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.tap(
+          find.byKey(const ValueKey<String>('categoryCheck.confirmCancel')),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 }

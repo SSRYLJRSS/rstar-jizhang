@@ -107,7 +107,7 @@ pub struct CategoryCleanupResultDto {
 
 1. 同一列表内重复 id 先去重；两类列表去重后均为空时直接返回零结果，不报错、不开事务、不调写门。
 2. 先过统一连接/恢复门/待迁移闸门与 `ensure_book_writable(conn, request.scope_book_id)`；scope 账本已删或 legacy-audit 时整批拒绝并保留 `book_deleted`/`legacy_audit_pending` 错误码（Dart 映射为 `categoryCheckStorageReadonly`），零写入。
-3. 在单个 `IMMEDIATE` 事务内二次校验所有显式选中的 live 组/分类及组级联的全部 live 子分类：存在、live、统一 resolver 后 `scope_book_id == request.scope_book_id`，且所有将被改动行的 `stored_book_id == request.scope_book_id`。任一不满足（放错列表、不存在、已删、跨账本/类型、检查后并发改名/换父组/软删/跨账本修改）整批回滚并返回可重检错误，不部分删除。
+3. 在单个 `IMMEDIATE` 事务内用与 `inspect_categories` 同一套规则（同一 resolver 与问题判定函数）重算全部 live 节点当前状态，并二次校验显式选中的 live 组/分类及组级联的全部 live 子分类：选中节点必须仍存在 issue 且 `deletable == true`，统一 resolver 后 `scope_book_id == request.scope_book_id`、未软删，且所有将被改动行的 `stored_book_id == request.scope_book_id`。任一不满足（放错列表、不存在、已删、跨账本/类型、检查后并发改名/换父组/软删/跨账本修改导致当前不再命中问题或不可删）整批回滚并返回稳定可重检错误码 `CATEGORY_CHECK_ERR:stale:`，不部分删除；Dart 按稳定码映射本地化「重新检查」提示，不展示内部码或诊断串。
 4. 一级组软删前先执行固定级联 SQL：`UPDATE categories SET deleted = 1 WHERE group_id = ?1 AND deleted = 0`，只动 live 子分类；不复用既有单条 `soft_delete_group` 的无过滤级联 SQL，不改其语义。已 `deleted=1` 且存储于其它账本 A 的子分类不被读取、校验、触碰或阻塞。
 5. 写入只置 `deleted=1`；不调用 `purge`、不物理删除、不改 `details`/预算/统计口径；组与子分类同时选中时结果去重；所有被删行均存储于 `scope_book_id`，回收站归属当前账本。`restore_group` 既有语义不变（不级联恢复子分类），确认文案明确分别恢复。
 6. 跨存储账本 `book_mismatch` 节点只展示、不可删除：`deletable=false`，UI 固定文案 `categoryCheckBookMismatchManual`；强行提交整批拒绝并回滚。
@@ -120,23 +120,23 @@ pub struct CategoryCleanupResultDto {
 
 ### 5. 分类页 UI 与 l10n
 
-- 顶栏三点菜单保持 `categories.groupMenu`，移除整体 `enabled`，改逐项启用：`检查分类` 始终可用；`重命名大类`/`删除` 仅选中 live 一级组时启用且删除用破坏色。
+- 顶栏三点菜单保持 `categories.groupMenu`，移除整体 `enabled`，改逐项启用：`检查分类` 始终可用；`重命名大类`/`删除` 仅选中 live 一级组时启用且删除用破坏色。「检查分类」在页面初始信息未就绪时先尝试取得当前账本再打开 Sheet，取不到时显示本地化可重试提示，不保留静默空操作。
 - 检查结果 Sheet（`CategoryCheckSheet`，PickerSheet `scrollable:false` 固定底栏）：
   - 顶栏标题「检查分类」+ 重新检查按钮 + 返回关闭；作用域说明「当前账本 · 全部类型」。
   - 按 `effective_detail_type` 筛选并显示节点数；汇总「涉及 N 个节点，共 M 项问题」；支持「全选当前筛选」（只选当前筛选下 `deletable` 节点，跳过不可删项）与「清空」；切换筛选保留全局已选，底部按 `(node_kind,id)` 唯一计数。
-  - 每个节点一行一个 Checkbox；`duplicate_group_key != null` 进入重复聚类卡（按类型 + 名称标题），其余进异常项卡；行内展示全部 issue 标签（含重复数量），孤儿/空白不进重复聚类。
+  - 每个节点一行一个 Checkbox；勾选行以整行合并 Semantics 提供「节点名 + 问题标签 + 选中状态」标签，不可删除时附带原因（跨账本归属异常/含跨本子分类/存储账本只读），整行可点不拆出无标签焦点；`duplicate_group_key != null` 进入重复聚类卡（按类型 + 名称标题），其余进异常项卡；行内展示全部 issue 标签（含重复数量），孤儿/空白不进重复聚类。正文（作用域/筛选/汇总/全选/列表）在同一滚动区内，320dp + 2.0x 中英文不溢出。
   - `scope_writable=false` 顶部显示 `categoryCheckStorageReadonly`（`存储账本只读/已删除` / `Book storage is read-only or deleted`）横幅，全部 Checkbox 禁用/不可勾选，全选、清空、删除按钮禁用，不发起删除请求。
   - `deletable=false` 不提供可勾选 Checkbox；`book_mismatch` 行固定中文「跨账本归属异常：需手工/专项迁移修复，不在本卡删除」/英文 `Cross-book ownership mismatch: repair manually or via a migration task; not deleted here`；含跨存储 live 子分类的一级组显示不可删说明。
   - 删除按钮在已选 0 或只读 scope 时禁用；二次确认标题「删除所选分类？」，正文包含 X 组 / Y 分类 / 其中 Z 个组级联、历史明细保留、同账本回收站分别恢复、孤儿恢复后可能仍不可见、跨账本归属异常不参与本批。
-  - 取消确认不调用 API；失败内联显示并保留选择与列表（`FX_ERR:book_deleted:` / `FX_ERR:legacy_audit_pending:` 映射只读提示）；成功后留在层内刷新报告并提示「已删除 X 个分类，剩余 Y 项问题」，同时通过 `onDeleted` 重载分类页树/样式/选中组。
+  - 取消确认不调用 API；失败内联显示并保留选择与列表（`FX_ERR:book_deleted:` / `FX_ERR:legacy_audit_pending:` 映射只读提示，`CATEGORY_CHECK_ERR:stale:` 映射重新检查提示）；成功后留在层内刷新报告并提示「已删除 X 个分类，剩余 Y 项问题」，同时通过 `onDeleted` 重载分类页树/样式/选中组。
 - l10n 集中 `app/lib/src/l10n.dart`（接口 + 中英实现），新增 `categoryCheck*`、`clearSelection` 等 key；英文不引入术语禁用词。不新增 Rust 依赖或 schema。
 
 ### 6. FRB、双 ABI 与验收
 
 - 重新执行 FRB 2.13.0 codegen，更新 Rust `crates/rstar-bridge/src/frb_generated.*` 与 Dart `app/lib/src/rust/{api,frb_generated,frb_generated.io,frb_generated.web}.dart`；禁止手改生成物。
 - 重新编译 arm64-v8a / x86_64 `librstar_bridge.so`，复制到 `app/android/app/src/main/jniLibs/{arm64-v8a,x86_64}/`，同步刷新 `scripts/native-artifacts.lock` 并通过 `scripts/check-native.sh`。
-- 新增 Rust storage/bridge 合成数据测试覆盖：共享 resolver、种子不变量、空白/全角/NBSP/零宽、孤儿缺失/已删、跨账本/类型不一致、重复聚类 key 编码、只读 scope 报告、单读快照并发、空选择零结果、IMMEDIATE 二次校验与整批回滚、跨账本禁止、组级联只动 `deleted=0`、`details`/预算不变、恢复组不级联恢复。
-- 新增 Dart 测试覆盖：复制分类历史重复/空白不变量、菜单始终可用与逐项禁用、Sheet 加载/空/错误重试、筛选计数/全选/清空/切换保留、多问题单节点、跨账本不可选、只读禁用、取消无写入、确认文案与级联去重、成功刷新与分类页重载、失败保留与只读错误映射、320dp/2.0x 英文无溢出、l10n 中英齐全与固定文案。
+- 新增 Rust storage/bridge 合成数据测试覆盖：共享 resolver、种子不变量、空白/全角/NBSP/零宽、孤儿缺失/已删、跨账本/类型不一致、重复聚类 key 编码、只读 scope 报告、单读快照并发、空选择零结果、IMMEDIATE 事务与二次校验整批回滚（同作用域改名/换父组/软删/跨账本、稳定码 `CATEGORY_CHECK_ERR:stale:`）、跨账本禁止、组级联只动 `deleted=0`、`details`/预算/模板/周期/自动规则/统计接口不变、恢复组不级联恢复。
+- 新增 Dart 测试覆盖：复制分类历史重复/空白不变量、菜单始终可用与逐项禁用、初始加载中/加载失败点击检查分类可重试、Sheet 加载/空/错误重试、筛选计数/全选/清空/切换保留、多问题单节点、跨账本不可选、只读禁用、取消无写入、确认文案与级联去重、成功刷新与分类页重载、失败保留与只读/可重检错误映射、真实 320dp 视口 + 2.0x 中英文及确认弹窗无溢出、勾选行整行 Semantics 标签、l10n 中英齐全与固定文案。
 - 自动化验收：Rust workspace 测试、`flutter analyze`、`flutter test`、`bash scripts/gate.sh` 全绿；结果见提交与门禁日志。真机/模拟器实测未在本卡环境执行，不在此伪造真机结论。
 
 ## 影响（迁移、兼容、测试）

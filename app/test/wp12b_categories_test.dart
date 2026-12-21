@@ -284,4 +284,91 @@ void main() {
     expect(find.text('已删除 1 个分类，剩余 0 项问题'), findsOneWidget);
     expect(find.text('分类状态良好，未发现问题'), findsOneWidget);
   });
+
+  testWidgets('初始加载中点击检查分类不静默：取得账本后打开 Sheet', (tester) async {
+    final completer =
+        Completer<({AppInfo info, List<CategoryGroupTreeDto> tree})>();
+    var loadCalls = 0;
+    await tester.pumpWidget(
+      _host(
+        CategoriesPage(
+          load: (_) {
+            loadCalls += 1;
+            return completer.future;
+          },
+          checkLoader: (_) async => const CategoryCheckReportDto(
+            scopeBookId: 1,
+            scopeWritable: true,
+            nodes: <CategoryCheckNodeDto>[],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categories.groupMenu')),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categories.groupMenu.check')),
+    );
+    await tester.pump();
+    expect(loadCalls, 2, reason: '初始信息未就绪时应主动取得当前账本');
+    expect(find.text('分类状态良好，未发现问题'), findsNothing);
+
+    completer.complete((info: _info, tree: _expenseTree()));
+    await tester.pumpAndSettle();
+    expect(find.text('分类状态良好，未发现问题'), findsOneWidget);
+  });
+
+  testWidgets('初始加载失败点击检查分类提示可重试错误，恢复后可打开 Sheet', (tester) async {
+    var loadCalls = 0;
+    var shouldFail = true;
+    await tester.pumpWidget(
+      _host(
+        CategoriesPage(
+          load: (_) async {
+            loadCalls += 1;
+            if (shouldFail) throw StateError('boom');
+            return (info: _info, tree: _expenseTree());
+          },
+          checkLoader: (_) async => const CategoryCheckReportDto(
+            scopeBookId: 1,
+            scopeWritable: true,
+            nodes: <CategoryCheckNodeDto>[],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('加载失败'), findsOneWidget);
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categories.groupMenu')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categories.groupMenu.check')),
+    );
+    await tester.pumpAndSettle();
+    expect(loadCalls, 2);
+    expect(find.text('无法获取当前账本，请稍后重试'), findsOneWidget);
+    expect(find.text('分类状态良好，未发现问题'), findsNothing);
+
+    // 菜单入口保持可重试：加载恢复后再次点击即可打开 Sheet。
+    shouldFail = false;
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categories.groupMenu')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categories.groupMenu.check')),
+    );
+    await tester.pumpAndSettle();
+    expect(loadCalls, 3);
+    expect(find.text('分类状态良好，未发现问题'), findsOneWidget);
+  });
 }

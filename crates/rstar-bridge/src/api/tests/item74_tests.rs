@@ -496,7 +496,10 @@ fn cleanup_empty_selection_zero_and_dedupe_result() {
     let conn = seeded();
     let book = add_book(&conn, "去重本", false);
     let g = raw_group(&conn, book, 0, "组", false);
+    let _g_dup = raw_group(&conn, book, 0, "组", false);
+    let other_g = raw_group(&conn, book, 0, "其他组", false);
     let c1 = raw_category(&conn, book, 0, g, "一", false);
+    let _c1_dup = raw_category(&conn, book, 0, other_g, "一", false);
     let c2 = raw_category(&conn, book, 0, g, "二", false);
 
     let empty = cleanup(&conn, book, vec![], vec![]).unwrap();
@@ -604,6 +607,7 @@ fn cleanup_rejects_cross_book_readonly_and_cascades_only_live() {
     // 组 B 有 live 子分类在 B + 一个 deleted=1 子分类 stored 在 A：
     // 组级联 SQL 仅 AND deleted=0，A 中已删行不被触碰且不阻塞删除。
     let g_ok = raw_group(&conn, live_book, 1, "可删组", false);
+    let _g_ok_dup = raw_group(&conn, live_book, 1, "可删组", false);
     let live_child = raw_category(&conn, live_book, 1, g_ok, "同本活子", false);
     let deleted_child_in_a = raw_category(&conn, deleted_book, 1, g_ok, "他本已删子", true);
     let before_deleted_child: (i64, i64, i64, String, i64) = conn
@@ -660,6 +664,10 @@ fn cleanup_validation_errors_and_stale_selection_rollback() {
             err.to_string().contains("分类检查结果已变更"),
             "应返回可重检错误: {err}"
         );
+        assert!(
+            err.to_string().contains("CATEGORY_CHECK_ERR:stale:"),
+            "应带稳定可重检错误码: {err}"
+        );
         assert!(!repo.get_group(group).unwrap().deleted);
         assert!(!repo.get_category(c1).unwrap().deleted);
         assert!(!repo.get_category(c2).unwrap().deleted);
@@ -675,6 +683,10 @@ fn cleanup_validation_errors_and_stale_selection_rollback() {
         .unwrap();
     let err = cleanup(&conn, book, vec![], vec![c1, c2]).unwrap_err();
     assert!(err.to_string().contains("分类检查结果已变更"), "{err}");
+    assert!(
+        err.to_string().contains("CATEGORY_CHECK_ERR:stale:"),
+        "{err}"
+    );
     assert!(!repo.get_category(c2).unwrap().deleted);
 
     // 检查后并发修改存储账本：整批失败回滚。
@@ -688,6 +700,10 @@ fn cleanup_validation_errors_and_stale_selection_rollback() {
     .unwrap();
     let err = cleanup(&conn, book, vec![], vec![c3, c4]).unwrap_err();
     assert!(err.to_string().contains("分类检查结果已变更"), "{err}");
+    assert!(
+        err.to_string().contains("CATEGORY_CHECK_ERR:stale:"),
+        "{err}"
+    );
     assert!(!repo.get_category(c4).unwrap().deleted);
 
     // 检查后并发换父组到其它账本组：解析 scope 改变，整批失败回滚。
@@ -700,6 +716,10 @@ fn cleanup_validation_errors_and_stale_selection_rollback() {
     .unwrap();
     let err = cleanup(&conn, book, vec![], vec![c5, c6]).unwrap_err();
     assert!(err.to_string().contains("分类检查结果已变更"), "{err}");
+    assert!(
+        err.to_string().contains("CATEGORY_CHECK_ERR:stale:"),
+        "{err}"
+    );
     assert!(!repo.get_category(c6).unwrap().deleted);
 }
 
@@ -742,11 +762,14 @@ fn cleanup_group_and_children_dedupe_preserves_details_budgets_and_restore() {
     let conn = seeded();
     let book = add_book(&conn, "级联本", false);
     let group = raw_group(&conn, book, 0, "级联组", false);
+    let _group_dup = raw_group(&conn, book, 0, "级联组", false);
+    let other_group = raw_group(&conn, book, 0, "其他组", false);
     let c1 = raw_category(&conn, book, 0, group, "子一", false);
+    let _c1_dup = raw_category(&conn, book, 0, other_group, "子一", false);
     let c2 = raw_category(&conn, book, 0, group, "子二", false);
     let c3_deleted = raw_category(&conn, book, 0, group, "已删子", true);
-    let other_group = raw_group(&conn, book, 0, "其他组", false);
     let c4 = raw_category(&conn, book, 0, other_group, "其他类", false);
+    let _c4_dup = raw_category(&conn, book, 0, other_group, "其他类", false);
 
     // 引用明细与预算：清理只软删，不得解绑/删除/改统计。
     let detail_id = DetailRepo::new(&conn)
@@ -856,6 +879,7 @@ fn cleanup_rolls_back_on_mid_write_error() {
     let conn = seeded();
     let book = add_book(&conn, "回滚本", false);
     let group = raw_group(&conn, book, 0, "组", false);
+    let _group_dup = raw_group(&conn, book, 0, "组", false);
     let child = raw_category(&conn, book, 0, group, "子", false);
     conn.execute_batch(&format!(
         "CREATE TRIGGER item74_block_group_update
@@ -874,4 +898,251 @@ fn cleanup_rolls_back_on_mid_write_error() {
     );
     conn.execute_batch("DROP TRIGGER item74_block_group_update")
         .unwrap();
+}
+
+#[test]
+fn cleanup_rechecks_same_scope_rename_move_and_rolls_back_whole_batch() {
+    let conn = seeded();
+    let book = add_book(&conn, "并发重检本", false);
+    let repo = CategoryRepo::new(&conn);
+
+    // 一级组：同作用域改名后仍与另一组重名，仍可删除。
+    let g_a = raw_group(&conn, book, 0, "原重名组", false);
+    let g_b = raw_group(&conn, book, 0, "原重名组", false);
+    let g_c = raw_group(&conn, book, 0, "新重名组", false);
+    conn.execute(
+        "UPDATE type_groups SET name = ?1 WHERE id = ?2",
+        rusqlite::params!["新重名组", g_a],
+    )
+    .unwrap();
+    let report = inspect_categories_on(&conn, book).unwrap();
+    assert_eq!(
+        node_of(&report, CATEGORY_CHECK_NODE_GROUP, g_a)
+            .unwrap()
+            .issues,
+        vec![CATEGORY_ISSUE_DUP_GROUP]
+    );
+    let stale_b = node_of(&report, CATEGORY_CHECK_NODE_GROUP, g_b);
+    assert!(stale_b.is_none(), "改名后 g_b 变健康，不再是问题节点");
+    let result = cleanup(&conn, book, vec![g_a], vec![]).unwrap();
+    assert_eq!(result.affected_group_ids, vec![g_a]);
+    assert!(repo.get_group(g_a).unwrap().deleted);
+    assert!(!repo.get_group(g_c).unwrap().deleted);
+
+    // 一级组：改名后变健康，与另一个仍合法的组同批提交也必须整批回滚。
+    let g_d = raw_group(&conn, book, 0, "将变健康组", false);
+    let g_e = raw_group(&conn, book, 0, "将变健康组", false);
+    let g_valid = raw_group(&conn, book, 0, "仍重名组", false);
+    let g_valid2 = raw_group(&conn, book, 0, "仍重名组", false);
+    conn.execute(
+        "UPDATE type_groups SET name = '唯一名组' WHERE id = ?1",
+        [g_d],
+    )
+    .unwrap();
+    let err = cleanup(&conn, book, vec![g_d, g_valid], vec![]).unwrap_err();
+    assert!(
+        err.to_string().contains("CATEGORY_CHECK_ERR:stale:"),
+        "{err}"
+    );
+    assert!(!repo.get_group(g_d).unwrap().deleted);
+    assert!(!repo.get_group(g_e).unwrap().deleted);
+    assert!(!repo.get_group(g_valid).unwrap().deleted);
+    assert_eq!(repo.get_group(g_d).unwrap().name, "唯一名组");
+    assert!(!repo.get_group(g_valid2).unwrap().deleted);
+
+    // 二级分类：同作用域改名后仍重名，可删除。
+    let cg = raw_group(&conn, book, 1, "分类组", false);
+    let c_a = raw_category(&conn, book, 1, cg, "旧重名类", false);
+    let _c_b = raw_category(&conn, book, 1, cg, "旧重名类", false);
+    let _c_c = raw_category(&conn, book, 1, cg, "新重名类", false);
+    conn.execute(
+        "UPDATE categories SET name = '新重名类' WHERE id = ?1",
+        [c_a],
+    )
+    .unwrap();
+    let result = cleanup(&conn, book, vec![], vec![c_a]).unwrap();
+    assert_eq!(result.affected_category_ids, vec![c_a]);
+    assert!(repo.get_category(c_a).unwrap().deleted);
+
+    // 二级分类：改名后变健康，与仍合法的重复分类同批提交整批回滚。
+    let c_d = raw_category(&conn, book, 1, cg, "将变唯一", false);
+    let _c_e = raw_category(&conn, book, 1, cg, "将变唯一", false);
+    let c_valid = raw_category(&conn, book, 1, cg, "仍重复类", false);
+    let _c_valid2 = raw_category(&conn, book, 1, cg, "仍重复类", false);
+    conn.execute(
+        "UPDATE categories SET name = '唯一类别' WHERE id = ?1",
+        [c_d],
+    )
+    .unwrap();
+    let err = cleanup(&conn, book, vec![], vec![c_d, c_valid]).unwrap_err();
+    assert!(
+        err.to_string().contains("CATEGORY_CHECK_ERR:stale:"),
+        "{err}"
+    );
+    assert!(!repo.get_category(c_d).unwrap().deleted);
+    assert!(!repo.get_category(c_valid).unwrap().deleted);
+    assert_eq!(repo.get_category(c_d).unwrap().name, "唯一类别");
+
+    // 二级分类：移到同作用域另一个非重复父组后变健康，整批回滚零写入。
+    let parent_src = raw_group(&conn, book, 2, "源父组", false);
+    let parent_dst = raw_group(&conn, book, 3, "目标父组", false);
+    let c_move = raw_category(&conn, book, 2, parent_src, "搬重名", false);
+    let _c_move2 = raw_category(&conn, book, 2, parent_src, "搬重名", false);
+    let c_batch = raw_category(&conn, book, 2, parent_src, "同批合法重复", false);
+    let _c_batch2 = raw_category(&conn, book, 2, parent_src, "同批合法重复", false);
+    conn.execute(
+        "UPDATE categories SET group_id = ?1, detail_type = 3 WHERE id = ?2",
+        rusqlite::params![parent_dst, c_move],
+    )
+    .unwrap();
+    let report = inspect_categories_on(&conn, book).unwrap();
+    assert!(
+        node_of(&report, CATEGORY_CHECK_NODE_CATEGORY, c_move).is_none(),
+        "换到非重复父组后不再命中重复"
+    );
+    let err = cleanup(&conn, book, vec![], vec![c_move, c_batch]).unwrap_err();
+    assert!(
+        err.to_string().contains("CATEGORY_CHECK_ERR:stale:"),
+        "{err}"
+    );
+    let moved = repo.get_category(c_move).unwrap();
+    assert_eq!(moved.group_id, parent_dst);
+    assert_eq!(moved.book_id, book, "同作用域换父组不改存储账本");
+    assert!(!moved.deleted);
+    assert_eq!(moved.name, "搬重名");
+    assert!(!repo.get_category(c_batch).unwrap().deleted);
+}
+
+#[test]
+fn cleanup_preserves_templates_cycles_automaps_and_stats() {
+    use rstar_storage::repo::{AutoMapRepo, BudgetScope, Cycle, CycleRepo, Template, TemplateRepo};
+
+    let conn = seeded();
+    let book = add_book(&conn, "引用不变量本", false);
+    let group = raw_group(&conn, book, 0, "重复组", false);
+    let _group_dup = raw_group(&conn, book, 0, "重复组", false);
+    let c1 = raw_category(&conn, book, 0, group, "重复类", false);
+    let c2 = raw_category(&conn, book, 0, group, "重复类", false);
+    let _detail = DetailRepo::new(&conn)
+        .insert(&Detail {
+            book_id: book,
+            detail_type: 0,
+            time_ms: 1_000,
+            amount_cents: 1_200,
+            currency_id: 0,
+            currency_rate_x1000: 1000,
+            group_id: Some(group),
+            category_id: Some(c1),
+            remark: Some("合成".into()),
+            last_update_ms: 1_000,
+            ..Default::default()
+        })
+        .unwrap();
+
+    let template_repo = TemplateRepo::new(&conn);
+    let template_id = template_repo
+        .insert(&Template {
+            book_id: book,
+            name: "合成模板".into(),
+            detail_json: format!("{{\"groupId\":{group},\"categoryId\":{c1},\"remark\":\"合成\"}}"),
+            sort: 1,
+            deleted: false,
+            ..Default::default()
+        })
+        .unwrap();
+    let cycle_repo = CycleRepo::new(&conn);
+    let cycle_id = cycle_repo
+        .insert(&Cycle {
+            book_id: book,
+            amount_cents: 2_300,
+            data_json: Some(format!("{{\"groupId\":{group},\"categoryId\":{c1}}}")),
+            detail_type: 0,
+            next_create_ms: Some(86_400_000),
+            ..Default::default()
+        })
+        .unwrap();
+    let automap_repo = AutoMapRepo::new(&conn);
+    let automap_id = automap_repo
+        .upsert("category", "com.example.synthetic", "合成文本", c1, 1_000)
+        .unwrap();
+
+    let before_template = template_repo.get(template_id).unwrap();
+    let before_cycle = cycle_repo.get(cycle_id).unwrap();
+    let before_automap = automap_repo.get(automap_id).unwrap();
+    let scope = BudgetScope {
+        groups: vec![group],
+        ..Default::default()
+    };
+    let budget_repo = BudgetRepo::new(&conn);
+    let before_stats = budget_repo.stats(book, &scope, 0, 10_000).unwrap();
+
+    let result = cleanup(&conn, book, vec![group], vec![]).unwrap();
+    assert_eq!(result.affected_group_ids, vec![group]);
+    assert_eq!(result.affected_category_ids, vec![c1, c2]);
+
+    // 软删分类不物理删除、不改引用：模板/周期/自动映射/统计接口读数不变。
+    assert_eq!(template_repo.get(template_id).unwrap(), before_template);
+    assert_eq!(cycle_repo.get(cycle_id).unwrap(), before_cycle);
+    assert_eq!(automap_repo.get(automap_id).unwrap(), before_automap);
+    assert_eq!(
+        budget_repo.stats(book, &scope, 0, 10_000).unwrap(),
+        before_stats
+    );
+    assert_eq!(before_stats.expense_cents, 1_200);
+    assert_eq!(before_stats.detail_count, 1);
+}
+
+#[test]
+fn cleanup_uses_immediate_transaction() {
+    let dir = unique_temp_dir("item74-immediate");
+    let path = dir.join("ledger.db");
+    let conn = rstar_storage::open_new(&path).unwrap();
+    seed::seed_default_data(&conn).unwrap();
+    let book = add_book(&conn, "事务本", false);
+    let group = raw_group(&conn, book, 0, "重复组", false);
+    let c1 = raw_category(&conn, book, 0, group, "重复类", false);
+    let _c2 = raw_category(&conn, book, 0, group, "重复类", false);
+
+    let other = rstar_storage::open(&path).unwrap();
+    other
+        .busy_timeout(std::time::Duration::from_millis(0))
+        .unwrap();
+
+    let request = CategoryCleanupRequestDto {
+        scope_book_id: book,
+        group_ids: Vec::new(),
+        category_ids: vec![c1],
+    };
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let handle = std::thread::spawn(move || {
+        crate::api_impl::category::CATEGORY_CLEANUP_AFTER_BEGIN_HOOK.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || {
+                let _ = entered_tx.send(());
+                let _ = release_rx.recv();
+            }));
+        });
+        soft_delete_category_items_on(&conn, request)
+    });
+
+    entered_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("清理流程应进入已开启的事务");
+    // 第一连接此刻尚未执行任何写入 SQL；若使用 DEFERRED，第二连接仍可
+    // 取得 IMMEDIATE 写锁。只有已取得写锁的 IMMEDIATE 才会立即 BUSY。
+    let lock_result = other.execute_batch("BEGIN IMMEDIATE");
+    let busy = matches!(
+        lock_result,
+        Err(rusqlite::Error::SqliteFailure(ref e, _))
+            if e.code == rusqlite::ErrorCode::DatabaseBusy
+    );
+    if lock_result.is_ok() {
+        let _ = other.execute_batch("ROLLBACK");
+    }
+    release_tx.send(()).unwrap();
+    let result = handle.join().unwrap().unwrap();
+    assert!(busy, "清理事务必须为 IMMEDIATE 并已持有写锁");
+    assert_eq!(result.affected_category_ids, vec![c1]);
+    drop(other);
+    let _ = std::fs::remove_dir_all(&dir);
 }

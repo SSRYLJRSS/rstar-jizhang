@@ -117,6 +117,9 @@ class _CategoriesPageState extends State<CategoriesPage> {
   /// 异步加载代次：切档或快速刷新时丢弃过期响应，避免旧数据覆盖新档位。
   int _loadGen = 0;
 
+  /// 正在获取账本信息/打开检查 Sheet：防止重复点击叠层。
+  bool _checkOpening = false;
+
   int _initialTypeIndex() {
     final type = widget.initialDetailType;
     if (type == null) return 0;
@@ -320,28 +323,50 @@ class _CategoriesPageState extends State<CategoriesPage> {
 
   /// 打开分类检查结果 Sheet；删除成功后重载当前分类树/样式/选中组。
   Future<void> _openCategoryCheck() async {
-    final info = _info;
-    if (info == null) return;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: Tokens.transparent,
-      barrierColor: Tokens.scrim,
-      showDragHandle: false,
-      sheetAnimationStyle: const AnimationStyle(
-        duration: Tokens.sheetDuration,
-        curve: Tokens.pageCurve,
-      ),
-      builder: (_) => CategoryCheckSheet(
-        scopeBookId: info.bookId.toInt(),
-        load: widget.checkLoader,
-        cleanup: widget.checkCleanup,
-        onDeleted: () {
-          if (mounted) _reload();
-        },
-      ),
-    );
+    if (_checkOpening) return;
+    _checkOpening = true;
+    try {
+      var info = _info;
+      if (info == null) {
+        try {
+          final injected = widget.load;
+          info = injected != null
+              ? (await injected(_detailType)).info
+              : await ensureDb();
+        } catch (_) {
+          if (!mounted) return;
+          _toast(stringsOf(context).categoryCheckBookUnavailable);
+          return;
+        }
+        if (!mounted) return;
+        final fetched = info;
+        setState(() => _info = fetched);
+      }
+      if (!mounted) return;
+      final scopeBookId = info.bookId.toInt();
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        backgroundColor: Tokens.transparent,
+        barrierColor: Tokens.scrim,
+        showDragHandle: false,
+        sheetAnimationStyle: const AnimationStyle(
+          duration: Tokens.sheetDuration,
+          curve: Tokens.pageCurve,
+        ),
+        builder: (_) => CategoryCheckSheet(
+          scopeBookId: scopeBookId,
+          load: widget.checkLoader,
+          cleanup: widget.checkCleanup,
+          onDeleted: () {
+            if (mounted) _reload();
+          },
+        ),
+      );
+    } finally {
+      _checkOpening = false;
+    }
   }
 
   /// 新建 / 编辑一级组（同一个 Sheet，保存由 Sheet 自己调 bridge）。

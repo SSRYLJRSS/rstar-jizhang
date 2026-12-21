@@ -925,6 +925,10 @@ void main() {
       'categoryCheckRetry': (s) => s.categoryCheckRetry,
       'categoryCheckClean': (s) => s.categoryCheckClean,
       'categoryCheckFailed': (s) => s.categoryCheckFailed,
+      'categoryCheckStale': (s) => s.categoryCheckStale,
+      'categoryCheckBookUnavailable': (s) => s.categoryCheckBookUnavailable,
+      'categoryCheckStateSelected': (s) => s.categoryCheckStateSelected,
+      'categoryCheckStateUnselected': (s) => s.categoryCheckStateUnselected,
       'categoryCheckNoFiltered': (s) => s.categoryCheckNoFiltered,
       'categoryCheckGroupCrossBook': (s) => s.categoryCheckGroupCrossBook,
       'categoryCheckEmptyName': (s) => s.categoryCheckEmptyName,
@@ -972,5 +976,21 @@ void main() {
     );
     expect(zh.categoryCheckClean, '分类状态良好，未发现问题');
     expect(zh.categoryCheckConfirmTitle, '删除所选分类？');
+    expect(zh.categoryCheckStale, contains('重新检查'));
+    expect(en.categoryCheckStale.toLowerCase(), contains('recheck'));
+    expect(
+      userError(
+        const BridgeError(message: '非法数据: CATEGORY_CHECK_ERR:stale: 分类检查结果已变更'),
+        zh,
+      ),
+      zh.categoryCheckStale,
+    );
+    expect(
+      userError(
+        const BridgeError(message: '非法数据: CATEGORY_CHECK_ERR:stale: 分类检查结果已变更'),
+        en,
+      ),
+      en.categoryCheckStale,
+    );
   });
 }

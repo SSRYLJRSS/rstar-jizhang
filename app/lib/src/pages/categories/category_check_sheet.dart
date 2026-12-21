@@ -208,6 +208,9 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
         message.contains('FX_ERR:legacy_audit_pending:')) {
       return s.categoryCheckStorageReadonly;
     }
+    if (message.contains('CATEGORY_CHECK_ERR:')) {
+      return categoryCheckErrorText(e, s);
+    }
     return userError(e, s, fallback: s.categoryCheckFailed);
   }
 
@@ -506,45 +509,7 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
       return _cleanBody(s);
     }
     final visible = _filteredNodes(report);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            Tokens.s16,
-            Tokens.s12,
-            Tokens.s16,
-            0,
-          ),
-          child: Text(
-            s.categoryCheckScope,
-            style: TextStyle(
-              fontSize: Tokens.fontCaption,
-              color: Tokens.textSecondaryOf(context),
-            ),
-          ),
-        ),
-        _filterRow(s, report),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            Tokens.s16,
-            Tokens.s4,
-            Tokens.s16,
-            Tokens.s4,
-          ),
-          child: Text(
-            s.categoryCheckSummary(visible.length, _issueCount(visible)),
-            style: TextStyle(
-              fontSize: Tokens.fontLabel,
-              fontWeight: FontWeight.w600,
-              color: Theme.of(context).colorScheme.onSurface,
-            ),
-          ),
-        ),
-        _selectControls(s, report, visible),
-        Expanded(child: _list(visible, s)),
-      ],
-    );
+    return _list(report, visible, s);
   }
 
   Widget _cleanBody(RstarStrings s) {
@@ -702,35 +667,99 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
     );
   }
 
-  Widget _list(List<CategoryCheckNodeDto> visible, RstarStrings s) {
-    final clusters = _clusters(visible);
-    final exceptions = _exceptionGroups(visible);
-    if (clusters.isEmpty && exceptions.isEmpty) {
-      return Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(Tokens.s24),
-          child: Text(
-            s.categoryCheckNoFiltered,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: Tokens.fontBody,
-              color: Tokens.textSecondaryOf(context),
-            ),
+  List<Widget> _listHeader(
+    RstarStrings s,
+    CategoryCheckReportDto report,
+    List<CategoryCheckNodeDto> visible,
+  ) {
+    return <Widget>[
+      Padding(
+        padding: const EdgeInsets.fromLTRB(
+          Tokens.s16,
+          Tokens.s12,
+          Tokens.s16,
+          0,
+        ),
+        child: Text(
+          s.categoryCheckScope,
+          style: TextStyle(
+            fontSize: Tokens.fontCaption,
+            color: Tokens.textSecondaryOf(context),
           ),
         ),
+      ),
+      _filterRow(s, report),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(
+          Tokens.s16,
+          Tokens.s4,
+          Tokens.s16,
+          Tokens.s4,
+        ),
+        child: Text(
+          s.categoryCheckSummary(visible.length, _issueCount(visible)),
+          style: TextStyle(
+            fontSize: Tokens.fontLabel,
+            fontWeight: FontWeight.w600,
+            color: Theme.of(context).colorScheme.onSurface,
+          ),
+        ),
+      ),
+      _selectControls(s, report, visible),
+    ];
+  }
+
+  Widget _list(
+    CategoryCheckReportDto report,
+    List<CategoryCheckNodeDto> visible,
+    RstarStrings s,
+  ) {
+    final clusters = _clusters(visible);
+    final exceptions = _exceptionGroups(visible);
+    final header = _listHeader(s, report, visible);
+    if (clusters.isEmpty && exceptions.isEmpty) {
+      return ListView(
+        key: const ValueKey<String>('categoryCheck.list'),
+        padding: EdgeInsets.zero,
+        children: <Widget>[
+          ...header,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s16,
+              Tokens.s24,
+              Tokens.s16,
+              Tokens.s24,
+            ),
+            child: Center(
+              child: Text(
+                s.categoryCheckNoFiltered,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: Tokens.fontBody,
+                  color: Tokens.textSecondaryOf(context),
+                ),
+              ),
+            ),
+          ),
+        ],
       );
     }
     return ListView(
       key: const ValueKey<String>('categoryCheck.list'),
-      padding: const EdgeInsets.fromLTRB(
-        Tokens.s16,
-        Tokens.s4,
-        Tokens.s16,
-        Tokens.s16,
-      ),
+      padding: EdgeInsets.zero,
       children: <Widget>[
-        for (final cluster in clusters) _clusterCard(cluster, s),
-        for (final group in exceptions) _exceptionCard(group, s),
+        ...header,
+        for (final cluster in clusters)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
+            child: _clusterCard(cluster, s),
+          ),
+        for (final group in exceptions)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
+            child: _exceptionCard(group, s),
+          ),
+        const SizedBox(height: Tokens.s16),
       ],
     );
   }
@@ -841,95 +870,124 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
       fontSize: Tokens.fontCaption,
       color: Tokens.textSecondaryOf(context),
     );
-    return Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        key: ValueKey<String>('categoryCheck.node-${node.nodeKind}-${node.id}'),
-        onTap: canSelect ? () => _toggle(node) : null,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Checkbox(
-                key: ValueKey<String>(
-                  'categoryCheck.check-${node.nodeKind}-${node.id}',
-                ),
-                value: selected,
-                onChanged: canSelect ? (_) => _toggle(node) : null,
-              ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.only(
-                    top: Tokens.s8,
-                    bottom: Tokens.s4,
+    final notDeletableReason = hasBookMismatch
+        ? s.categoryCheckBookMismatchManual
+        : groupCrossBook
+        ? s.categoryCheckGroupCrossBook
+        : report != null && !report.scopeWritable
+        ? s.categoryCheckStorageReadonly
+        : null;
+    final semanticsLabel = <String>[
+      displayName,
+      if (node.nodeKind == categoryNodeKindGroup &&
+          node.descendantLiveCount > 0)
+        s.categoryCheckGroupCascade(node.descendantLiveCount.toInt()),
+      if (node.nodeKind == categoryNodeKindCategory &&
+          node.parentGroupName.isNotEmpty)
+        s.categoryCheckParentGroup(node.parentGroupName),
+      ...labels,
+      selected ? s.categoryCheckStateSelected : s.categoryCheckStateUnselected,
+      ?notDeletableReason,
+    ].join(' ');
+    return Semantics(
+      container: true,
+      checked: selected,
+      enabled: canSelect,
+      label: semanticsLabel,
+      onTap: canSelect ? () => _toggle(node) : null,
+      excludeSemantics: true,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          key: ValueKey<String>(
+            'categoryCheck.node-${node.nodeKind}-${node.id}',
+          ),
+          onTap: canSelect ? () => _toggle(node) : null,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Checkbox(
+                  key: ValueKey<String>(
+                    'categoryCheck.check-${node.nodeKind}-${node.id}',
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        displayName,
-                        style: TextStyle(
-                          fontSize: Tokens.fontLabel,
-                          fontWeight: FontWeight.w600,
-                          color: scheme.onSurface,
-                        ),
-                      ),
-                      if (node.nodeKind == categoryNodeKindGroup &&
-                          node.descendantLiveCount > 0)
-                        Padding(
-                          padding: const EdgeInsets.only(top: Tokens.s4),
-                          child: Text(
-                            s.categoryCheckGroupCascade(
-                              node.descendantLiveCount.toInt(),
-                            ),
-                            style: detailStyle,
+                  value: selected,
+                  onChanged: canSelect ? (_) => _toggle(node) : null,
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(
+                      top: Tokens.s8,
+                      bottom: Tokens.s4,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          displayName,
+                          style: TextStyle(
+                            fontSize: Tokens.fontLabel,
+                            fontWeight: FontWeight.w600,
+                            color: scheme.onSurface,
                           ),
                         ),
-                      if (node.nodeKind == categoryNodeKindCategory &&
-                          node.parentGroupName.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: Tokens.s4),
-                          child: Text(
-                            s.categoryCheckParentGroup(node.parentGroupName),
-                            style: detailStyle,
-                          ),
-                        ),
-                      if (labels.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: Tokens.s4),
-                          child: Wrap(
-                            spacing: Tokens.s4,
-                            runSpacing: Tokens.s4,
-                            children: <Widget>[
-                              for (final label in labels) _issueChip(label),
-                            ],
-                          ),
-                        ),
-                      if (groupCrossBook)
-                        Padding(
-                          padding: const EdgeInsets.only(top: Tokens.s4),
-                          child: Text(
-                            s.categoryCheckGroupCrossBook,
-                            style: detailStyle,
-                          ),
-                        ),
-                      if (hasBookMismatch)
-                        Padding(
-                          padding: const EdgeInsets.only(top: Tokens.s4),
-                          child: Text(
-                            s.categoryCheckBookMismatchManual,
-                            style: TextStyle(
-                              fontSize: Tokens.fontCaption,
-                              color: scheme.error,
+                        if (node.nodeKind == categoryNodeKindGroup &&
+                            node.descendantLiveCount > 0)
+                          Padding(
+                            padding: const EdgeInsets.only(top: Tokens.s4),
+                            child: Text(
+                              s.categoryCheckGroupCascade(
+                                node.descendantLiveCount.toInt(),
+                              ),
+                              style: detailStyle,
                             ),
                           ),
-                        ),
-                    ],
+                        if (node.nodeKind == categoryNodeKindCategory &&
+                            node.parentGroupName.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: Tokens.s4),
+                            child: Text(
+                              s.categoryCheckParentGroup(node.parentGroupName),
+                              style: detailStyle,
+                            ),
+                          ),
+                        if (labels.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: Tokens.s4),
+                            child: Wrap(
+                              spacing: Tokens.s4,
+                              runSpacing: Tokens.s4,
+                              children: <Widget>[
+                                for (final label in labels) _issueChip(label),
+                              ],
+                            ),
+                          ),
+                        if (groupCrossBook)
+                          Padding(
+                            padding: const EdgeInsets.only(top: Tokens.s4),
+                            child: Text(
+                              s.categoryCheckGroupCrossBook,
+                              style: detailStyle,
+                            ),
+                          ),
+                        if (hasBookMismatch)
+                          Padding(
+                            padding: const EdgeInsets.only(top: Tokens.s4),
+                            child: Text(
+                              s.categoryCheckBookMismatchManual,
+                              style: TextStyle(
+                                fontSize: Tokens.fontCaption,
+                                color: scheme.error,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

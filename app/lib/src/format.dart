@@ -44,6 +44,9 @@ String userError(Object e, RstarStrings s, {String? fallback}) {
   if (message.contains('FX_ERR:')) return fxErrorText(e, s);
   if (message.contains('RULE_ERR:')) return ruleErrorText(e, s);
   if (message.contains('RESCUE_ERR:')) return rescueErrorText(e, s);
+  if (message.contains('CATEGORY_CHECK_ERR:')) {
+    return categoryCheckErrorText(e, s);
+  }
   // `.rstar` 规则备份/恢复的稳定码没有机器前缀，直接按码映射。
   final backupRules = backupRulesErrorText(message, s);
   if (backupRules != message) return backupRules;
@@ -261,6 +264,18 @@ String rescueErrorText(Object e, RstarStrings s) {
     'rollback_incomplete' => s.rescueErrRollbackIncomplete,
     'rules_rescue_blocked' => s.rescueErrRulesBlocked,
     _ => s.rescueErrGenericIo,
+  };
+}
+
+/// 分类检查/批量清理错误 → 本地化文案（`CATEGORY_CHECK_ERR:<code>:`）。
+///
+/// `stale` 表示检查后分类状态已变化，需重新检查；未知码回退通用失败文案，
+/// 绝不把内部错误码或存储诊断串展示给用户。
+String categoryCheckErrorText(Object e, RstarStrings s) {
+  final code = _stableCode(e, 'CATEGORY_CHECK_ERR:');
+  return switch (code) {
+    'stale' => s.categoryCheckStale,
+    _ => s.categoryCheckFailed,
   };
 }
 

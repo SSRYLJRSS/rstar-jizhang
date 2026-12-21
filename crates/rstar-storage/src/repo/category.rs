@@ -26,6 +26,10 @@ pub const CATEGORY_ISSUE_ORPHAN_DELETED: i64 = 5;
 pub const CATEGORY_ISSUE_BOOK_MISMATCH: i64 = 6;
 /// 分类检查问题枚举（非位掩码）：分类账单类型与父组不一致。
 pub const CATEGORY_ISSUE_TYPE_MISMATCH: i64 = 7;
+/// 分类检查/批量清理的稳定机器错误码前缀（Dart 按 `<前缀><code>:` 映射文案）。
+pub const CATEGORY_CHECK_ERR_PREFIX: &str = "CATEGORY_CHECK_ERR:";
+/// 分类检查结果已变更（需重新检查后重试）的稳定错误码。
+pub const CATEGORY_CHECK_ERR_STALE: &str = "stale";
 
 /// 节点归属与有效账单类型解析结果（检查与批量删除共用同一口径）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -887,11 +891,12 @@ impl<'a> CategoryRepo<'a> {
 
     /// 分类检查结果的批量软删（调用方已开 IMMEDIATE 事务并完成账本写门）。
     ///
-    /// 全部 id 与组级联的 live 子分类在事务内二次校验：存在、live、解析后归属
-    /// 当前作用域账本，且所有将被改动的行 `stored_book_id == scope_book_id`。
-    /// 任一不满足整批返回错误（由外层事务回滚，不写任何行）。只写 `deleted=1`：
-    /// 组级联 SQL 严格带 `AND deleted = 0`，已软删子分类（即使存储在其它账本）
-    /// 不读取、不校验、不修改；不调用 purge，不动明细/预算。
+    /// 事务内按与 [`CategoryRepo::inspect_check`] 同一套规则重新评估全部
+    /// live 节点（同一 resolver 与问题判定），显式选中的组/分类必须仍存在
+    /// issue 且 `deletable == true`（存储账本与作用域均为请求账本、未软删），
+    /// 任一不满足整批返回可重检错误，由外层事务回滚、零写入。级联只处理
+    /// 当前 live 子分类且要求其存储账本与作用域一致；只写 `deleted=1`，
+    /// 组级联 SQL 严格带 `AND deleted = 0`，不调用 purge，不动明细/预算。
     pub fn soft_delete_check_items(
         &self,
         scope_book_id: i64,
@@ -909,24 +914,42 @@ impl<'a> CategoryRepo<'a> {
             all_groups.iter().map(|g| (g.id, g)).collect();
         let all_live_categories = load_all_live_categories(self.conn)?;
 
+        // 写门与事务之间账本可能被并发软删；与检查同一快照重读，删除要求
+        // 目标账本仍 live。
+        let book = crate::repo::BookRepo::new(self.conn)
+            .get(scope_book_id)
+            .map_err(|e| match e {
+                StorageError::NotFound(..) => {
+                    recheck_err(format!("目标账本不存在: {scope_book_id}"))
+                }
+                other => other,
+            })?;
+        if book.deleted {
+            return Err(recheck_err(format!("目标账本已删除: {scope_book_id}")));
+        }
+
+        // 与 inspect_check 共用的唯一问题判定入口：检查后被并发改名/换父组/
+        // 软删/跨账本修改的节点，按其当前状态重新判定。
+        let report =
+            evaluate_category_check(&all_groups, &all_live_categories, scope_book_id, true)?;
+        let issue_nodes: HashMap<(i64, i64), &CategoryCheckNode> = report
+            .nodes
+            .iter()
+            .map(|n| ((n.node_kind, n.id), n))
+            .collect();
+
         let mut cascaded_category_ids: HashSet<i64> = HashSet::new();
         let mut selected_group_ids: Vec<i64> = Vec::with_capacity(group_ids.len());
         for &gid in &group_ids {
+            let Some(node) = issue_nodes.get(&(CATEGORY_CHECK_NODE_GROUP, gid)).copied() else {
+                return Err(recheck_err(format!("一级组当前不在检查问题中: {gid}")));
+            };
+            if node.scope_book_id != scope_book_id || node.stored_book_id != scope_book_id {
+                return Err(recheck_err(format!("一级组不属于当前账本: {gid}")));
+            }
             let Some(group) = groups_by_id.get(&gid).copied() else {
                 return Err(recheck_err(format!("一级组不存在: {gid}")));
             };
-            if group.deleted {
-                return Err(recheck_err(format!("一级组已删除: {gid}")));
-            }
-            let scope = resolve_category_scope(
-                CATEGORY_CHECK_NODE_GROUP,
-                group.book_id,
-                group.detail_type,
-                None,
-            )?;
-            if scope.scope_book_id != scope_book_id || group.book_id != scope_book_id {
-                return Err(recheck_err(format!("一级组不属于当前账本: {gid}")));
-            }
             for child in all_live_categories.iter().filter(|c| c.group_id == gid) {
                 let child_scope = resolve_category_scope(
                     CATEGORY_CHECK_NODE_CATEGORY,
@@ -948,32 +971,30 @@ impl<'a> CategoryRepo<'a> {
                 }
                 cascaded_category_ids.insert(child.id);
             }
+            if !node.deletable {
+                return Err(recheck_err(format!("一级组当前不可删除: {gid}")));
+            }
             selected_group_ids.push(gid);
         }
 
         let mut explicit_category_ids: Vec<i64> = Vec::with_capacity(category_ids.len());
         for &cid in &category_ids {
-            let category = self.get_category(cid).map_err(|e| match e {
-                StorageError::NotFound(..) => recheck_err(format!("二级分类不存在: {cid}")),
-                other => other,
-            })?;
-            if category.deleted {
-                return Err(recheck_err(format!("二级分类已删除: {cid}")));
-            }
-            let parent = groups_by_id.get(&category.group_id).copied();
-            let scope = resolve_category_scope(
-                CATEGORY_CHECK_NODE_CATEGORY,
-                category.book_id,
-                category.detail_type,
-                parent,
-            )?;
-            if scope.scope_book_id != scope_book_id {
+            let Some(node) = issue_nodes
+                .get(&(CATEGORY_CHECK_NODE_CATEGORY, cid))
+                .copied()
+            else {
+                return Err(recheck_err(format!("二级分类当前不在检查问题中: {cid}")));
+            };
+            if node.scope_book_id != scope_book_id {
                 return Err(recheck_err(format!("二级分类不属于当前账本: {cid}")));
             }
-            if category.book_id != scope_book_id {
+            if node.stored_book_id != scope_book_id {
                 return Err(recheck_err(format!(
                     "二级分类存储于其它账本，禁止跨账本删除: {cid}"
                 )));
+            }
+            if !node.deletable {
+                return Err(recheck_err(format!("二级分类当前不可删除: {cid}")));
             }
             explicit_category_ids.push(cid);
         }
@@ -1021,7 +1042,7 @@ impl<'a> CategoryRepo<'a> {
 
 fn recheck_err(detail: impl Into<String>) -> StorageError {
     StorageError::Invalid(format!(
-        "分类检查结果已变更，请重新检查后重试: {}",
+        "{CATEGORY_CHECK_ERR_PREFIX}{CATEGORY_CHECK_ERR_STALE}: 分类检查结果已变更，请重新检查后重试: {}",
         detail.into()
     ))
 }
@@ -1114,8 +1135,23 @@ fn inspect_check_inner(
         }
     });
     let all_categories_live = load_all_live_categories(conn)?;
-    let groups_by_id: HashMap<i64, CategoryGroup> =
-        all_groups.iter().map(|g| (g.id, g.clone())).collect();
+    evaluate_category_check(
+        &all_groups,
+        &all_categories_live,
+        scope_book_id,
+        scope_writable,
+    )
+}
+
+/// 检查规则唯一判定入口：`inspect_check` 与批量删除的二次校验共用同一份
+/// resolver / 问题判定，避免删除侧另写一套口径。
+fn evaluate_category_check(
+    all_groups: &[CategoryGroup],
+    all_categories_live: &[Category],
+    scope_book_id: i64,
+    scope_writable: bool,
+) -> Result<CategoryCheckReport, StorageError> {
+    let groups_by_id: HashMap<i64, &CategoryGroup> = all_groups.iter().map(|g| (g.id, g)).collect();
 
     // 一级组重名计数：同 scope + effective_detail_type + trim(name) 非空。
     let mut group_dup_counts: HashMap<(i64, i32, String), usize> = HashMap::new();
@@ -1132,7 +1168,7 @@ fn inspect_check_inner(
     // 二级分类重名计数：仅 live 父组下的 live 分类（与 category_name_exists /
     // resolve_category 的 g.deleted=0 口径一致）；孤儿不参与判重。
     let mut cat_dup_counts: HashMap<(i64, i32, String), usize> = HashMap::new();
-    for c in &all_categories_live {
+    for c in all_categories_live {
         let Some(parent) = groups_by_id.get(&c.group_id) else {
             continue;
         };
@@ -1149,7 +1185,7 @@ fn inspect_check_inner(
     }
 
     let mut live_children_by_group: HashMap<i64, Vec<&Category>> = HashMap::new();
-    for c in &all_categories_live {
+    for c in all_categories_live {
         live_children_by_group
             .entry(c.group_id)
             .or_default()
@@ -1221,8 +1257,8 @@ fn inspect_check_inner(
         });
     }
 
-    for c in &all_categories_live {
-        let parent = groups_by_id.get(&c.group_id);
+    for c in all_categories_live {
+        let parent = groups_by_id.get(&c.group_id).copied();
         let scope = resolve_category_scope(
             CATEGORY_CHECK_NODE_CATEGORY,
             c.book_id,

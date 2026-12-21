@@ -513,11 +513,21 @@ pub(crate) fn soft_delete_category_items(
     with_conn(|conn| soft_delete_category_items_on(conn, request))
 }
 
+// 测试钩子：在 `IMMEDIATE` 事务已开启、进入仓储二次校验前触发，用于验证
+// 清理调用确实先取得写锁（而不是 DEFERRED 事务）。
+#[cfg(test)]
+thread_local! {
+    pub(crate) static CATEGORY_CLEANUP_AFTER_BEGIN_HOOK:
+        std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
 /// 连接级 [`soft_delete_category_items`]。
 ///
 /// 空选择（同列表去重后两类均为空）直接返回零结果、不开事务也不报错；随后
 /// 先过 `ensure_book_writable(scope_book_id)`，再在 `IMMEDIATE` 事务内二次校验
-/// 并写入；任一校验失败由事务守卫回滚，零写入。不复用 `with_writable_book_on`
+/// （与 `inspect_categories` 同一套检查规则重算选中节点，仍存在 issue 且
+/// `deletable` 才允许删除）并写入；任一校验失败由事务守卫回滚，零写入并
+/// 返回稳定可重检码 `CATEGORY_CHECK_ERR:stale:`。不复用 `with_writable_book_on`
 /// 的 DEFERRED 事务，避免并发写入时升级写锁失败。
 pub(crate) fn soft_delete_category_items_on(
     conn: &Connection,
@@ -537,6 +547,12 @@ pub(crate) fn soft_delete_category_items_on(
     let outcome = if conn.is_autocommit() {
         let tx =
             rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+        #[cfg(test)]
+        CATEGORY_CLEANUP_AFTER_BEGIN_HOOK.with(|slot| {
+            if let Some(hook) = slot.borrow_mut().take() {
+                hook();
+            }
+        });
         let outcome = CategoryRepo::new(&tx).soft_delete_check_items(
             request.scope_book_id,
             &group_ids,
