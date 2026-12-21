@@ -44,6 +44,7 @@ import '../design/components/money_text.dart';
 import '../design/components/picker_sheet.dart';
 import '../design/components/section_header.dart';
 import '../design/components/stat_tile.dart';
+import '../design/components/trailing_amount_column.dart';
 import '../design/tokens.dart';
 import '../format.dart';
 import '../l10n.dart';
@@ -2165,18 +2166,59 @@ class _ListPageState extends State<ListPage> {
   ///
   /// [compact] 为 true 时交给 [DayGroupCard] 的紧凑样式（无卡片、无当日合计、行高降一档），
   /// 行本身仍复用 [DetailListRow]（与全局搜索页同一套渲染）。
+  ///
+  /// 金额槽宽按本组全部行一次算出后，组内所有明细行共用同一个 `A`。
   Widget _dayCard(DayGroupDto group, RstarStrings s, {required bool compact}) {
-    return DayGroupCard(
-      dateLabel:
-          '${dayHeaderText(group.month, group.day)} '
-          '${s.weekday(group.weekdayIndex)}',
-      incomeCents: group.incomeCents,
-      expenseCents: group.expenseCents,
-      compact: compact,
-      children: <Widget>[
-        for (final detail in _sortedRows(group))
-          _detailListRow(detail, compact),
+    final rows = _sortedRows(group);
+    final currency = _effectiveCurrency ?? CurrencyInfo.cny;
+    return AmountColumnLayout(
+      horizontalPadding: Tokens.s16 * 2,
+      leadingFixed: _batch
+          ? Tokens.touchTarget + Tokens.s12
+          : Tokens.avatarMd + Tokens.s12,
+      trailingSlotWidth: 0,
+      amountStrings: <String>[
+        for (final detail in rows) _detailAmountSample(detail, currency),
       ],
+      currency: currency,
+      amountStyle: amountColumnBodyStyle(context),
+      builder:
+          (
+            BuildContext context,
+            double amountColumnWidth,
+            double rowContentWidth,
+          ) => DayGroupCard(
+            dateLabel:
+                '${dayHeaderText(group.month, group.day)} '
+                '${s.weekday(group.weekdayIndex)}',
+            incomeCents: group.incomeCents,
+            expenseCents: group.expenseCents,
+            compact: compact,
+            children: <Widget>[
+              for (final detail in rows)
+                _detailListRow(
+                  detail,
+                  compact,
+                  amountColumnWidth: amountColumnWidth,
+                ),
+            ],
+          ),
+    );
+  }
+
+  /// 单行金额采样文本：与 [DetailListRow] 内 [DetailRow]/[MoneyText] 同口径。
+  String _detailAmountSample(DetailDto detail, CurrencyInfo currency) {
+    final kind = switch (detail.sign) {
+      '-' => MoneyKind.expense,
+      '+' => MoneyKind.income,
+      _ => MoneyKind.neutral,
+    };
+    return detailRowAmountText(
+      detail,
+      amountCents: detail.amountCents,
+      amountKind: kind,
+      signed: kind != MoneyKind.neutral,
+      currency: currency,
     );
   }
 
@@ -2215,27 +2257,54 @@ class _ListPageState extends State<ListPage> {
   }
 
   /// 当前窗口全量扁平大额降序卡片（B06；行内显示 MM-dd HH:mm）。
+  ///
+  /// 全量行共用同一个金额槽宽 `A`（按本卡片全部行一次算出）。
   Widget _flatAmountCard(MonthDetailDto month, {required bool compact}) {
     final rows = _flatAmountRows(month);
-    final children = <Widget>[
-      for (var i = 0; i < rows.length; i++) ...<Widget>[
-        if (i > 0)
-          Divider(
-            height: Tokens.dividerThickness,
-            thickness: Tokens.dividerThickness,
-            indent: Tokens.s16,
-            endIndent: Tokens.s16,
-            color: Tokens.hairlineOf(context),
-          ),
-        _detailListRow(rows[i], compact, showDateInTime: true),
+    final currency = _effectiveCurrency ?? CurrencyInfo.cny;
+    return AmountColumnLayout(
+      horizontalPadding: Tokens.s16 * 2,
+      leadingFixed: _batch
+          ? Tokens.touchTarget + Tokens.s12
+          : Tokens.avatarMd + Tokens.s12,
+      trailingSlotWidth: 0,
+      amountStrings: <String>[
+        for (final detail in rows) _detailAmountSample(detail, currency),
       ],
-    ];
-    if (compact) {
-      return Column(children: children);
-    }
-    return AppCard(
-      padding: EdgeInsets.zero,
-      child: Column(children: children),
+      currency: currency,
+      amountStyle: amountColumnBodyStyle(context),
+      builder:
+          (
+            BuildContext context,
+            double amountColumnWidth,
+            double rowContentWidth,
+          ) {
+            final children = <Widget>[
+              for (var i = 0; i < rows.length; i++) ...<Widget>[
+                if (i > 0)
+                  Divider(
+                    height: Tokens.dividerThickness,
+                    thickness: Tokens.dividerThickness,
+                    indent: Tokens.s16,
+                    endIndent: Tokens.s16,
+                    color: Tokens.hairlineOf(context),
+                  ),
+                _detailListRow(
+                  rows[i],
+                  compact,
+                  showDateInTime: true,
+                  amountColumnWidth: amountColumnWidth,
+                ),
+              ],
+            ];
+            if (compact) {
+              return Column(children: children);
+            }
+            return AppCard(
+              padding: EdgeInsets.zero,
+              child: Column(children: children),
+            );
+          },
     );
   }
 
@@ -2254,6 +2323,7 @@ class _ListPageState extends State<ListPage> {
   Widget _detailListRow(
     DetailDto detail,
     bool compact, {
+    required double amountColumnWidth,
     bool showDateInTime = false,
   }) {
     final photos = parsePhotoPaths(detail.imgJson);
@@ -2279,6 +2349,7 @@ class _ListPageState extends State<ListPage> {
       compact: compact,
       drillAccountId: _drill.accountId,
       showDateInTime: showDateInTime,
+      amountColumnWidth: amountColumnWidth,
     );
   }
 
@@ -2637,16 +2708,6 @@ class _ListPageState extends State<ListPage> {
   }
 }
 
-/// 明细行（明细列表 / 全局搜索共用）：分类圆标 + 三段式文字 + 状态标记。
-///
-/// 对齐规格 §1.1（v5.2 三段式：圆标 / 主副文本 / 金额与账户）：
-/// - 第一行：分类名；
-/// - 第二行：`HH:mm · 备注`（无备注只留时间）；
-/// - 右列：金额（支出红 `-x.xx` / 收入绿 `+x.xx`，等宽数字由 [MoneyText] 保证）+ 账户名；
-/// - 第三行：状态标记（待报销/已报销/退款/组合/不计入收支）；
-/// - 行尾：周期生成图标、图片张数角标；
-/// - [selectable] 为 true 时行首出现 Checkbox（批量态）；
-/// - [compact] 为 true 时行高降一档（明细页「紧凑」样式；搜索页默认卡片样式不变）。
 /// 批量备注对话框：自持控制器，避免路由退出动画期间使用已 dispose 的控制器。
 class _BatchRemarkDialog extends StatefulWidget {
   const _BatchRemarkDialog({
@@ -3033,6 +3094,19 @@ class _BatchAddToLinkDialogState extends State<_BatchAddToLinkDialog> {
   }
 }
 
+/// 明细行（明细列表 / 全局搜索共用）：分类圆标 + 主副文本 + 固定金额槽 + 状态标记。
+///
+/// - 第一行：分类名；
+/// - 第二行：`HH:mm · 账户 · 备注`（账户在备注之前；空项省略）；
+/// - 右列：固定金额槽（只承载金额/掩码，右对齐；不再放账户名）；
+/// - 副行动作 `metaActions`：组合入口（`onComboTap != null` 时 48×48dp 可点）与
+///   周期生成图标（16dp、不可点）；
+/// - 状态标记（待报销/已报销/退款/不计入收支）与只读组合标签 `s.comboAccount`
+///   （仅在 `comboGroupId > 0 && onComboTap == null` 时保留，避免与可点组合按钮重复）；
+/// - [selectable] 为 true 时行首只放 48×48 Checkbox（隐藏分类头像，前导 48+12=60dp）；
+/// - [amountColumnWidth] 为 null 时走 [DetailRow] legacy 48% 兼容布局（仅直接构造/测试）；
+///   生产调用必须传非空（由调用契约测试锁定）；
+/// - [compact] 为 true 时行高降一档（明细页「紧凑」样式；搜索页默认卡片样式不变）。
 class DetailListRow extends StatelessWidget {
   /// 创建明细行。
   const DetailListRow({
@@ -3050,6 +3124,7 @@ class DetailListRow extends StatelessWidget {
     this.compact = false,
     this.drillAccountId = 0,
     this.showDateInTime = false,
+    this.amountColumnWidth,
   });
 
   /// 明细数据（bridge DTO，金额为分、时间为毫秒 UTC）。
@@ -3093,6 +3168,9 @@ class DetailListRow extends StatelessWidget {
   /// 是否在行内时间列显示日期 `MM-dd HH:mm`（全量扁平金额排序模式，B06）。
   final bool showDateInTime;
 
+  /// 金额列固定槽宽；null = legacy 48% 兼容布局（直接构造/测试），生产调用必传非空。
+  final double? amountColumnWidth;
+
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
@@ -3103,13 +3181,12 @@ class DetailListRow extends StatelessWidget {
       _ => MoneyKind.neutral,
     };
 
-    // 第二行：时间 · 备注；账户排在金额下方。
+    // 第二行：时间 · 账户 · 备注（账户在备注之前，长备注不挤掉账户名）。
     final meta = <String>[
       showDateInTime ? localMmddHhmm(detail.timeMs) : localHhmm(detail.timeMs),
     ];
-    if (detail.remark.isNotEmpty) {
-      meta.add(detail.remark);
-    }
+    if (detail.accountName.isNotEmpty) meta.add(accountText(detail));
+    if (detail.remark.isNotEmpty) meta.add(detail.remark);
 
     // 转账转入目标腿方向提示（A04 / B01）。
     final isIncomingTransferLeg =
@@ -3118,36 +3195,35 @@ class DetailListRow extends StatelessWidget {
         detail.targetAccountId == drillAccountId &&
         detail.accountId != drillAccountId;
 
-    // 状态标记（原版 tv_bx / tv_refund / tv_include）
+    // 状态标记（原版 tv_bx / tv_refund / tv_include）；只读组合标签仅在
+    // 没有可点组合按钮（批量态 / 搜索页 onComboTap==null）时保留。
     final marks = <String>[
       if (isIncomingTransferLeg) s.transferIncomingLeg,
       if (detail.bxState == 1) s.bxPending,
       if (detail.bxState == 2) s.bxDone,
       if (detail.refundCents > 0) s.markRefund,
-      if (detail.comboGroupId > 0) s.comboAccount,
+      if (detail.comboGroupId > 0 && onComboTap == null) s.comboAccount,
       if (!detail.includeInBudget) s.markExcludeBudget,
     ];
 
     final colorId = detail.categoryId != 0 ? detail.categoryId : detail.groupId;
     final style = styles[detail.categoryId.toInt()];
-    Widget avatar = CategoryAvatar(
-      icon: categoryIconOf(style, detail.categoryName),
-      color: style?.color ?? Tokens.categoryColor(colorId),
-      size: Tokens.avatarMd,
-    );
+    final Widget avatar;
     if (selectable) {
-      avatar = Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Checkbox(
-            value: selected,
-            onChanged: onSelectChanged == null
-                ? null
-                : (_) => onSelectChanged!(),
-          ),
-          const SizedBox(width: Tokens.s8),
-          avatar,
-        ],
+      // 批量态：行首只放 48×48 Checkbox，不显示分类头像（前导 48+12=60dp）。
+      avatar = SizedBox(
+        width: Tokens.touchTarget,
+        height: Tokens.touchTarget,
+        child: Checkbox(
+          value: selected,
+          onChanged: onSelectChanged == null ? null : (_) => onSelectChanged!(),
+        ),
+      );
+    } else {
+      avatar = CategoryAvatar(
+        icon: categoryIconOf(style, detail.categoryName),
+        color: style?.color ?? Tokens.categoryColor(colorId),
+        size: Tokens.avatarMd,
       );
     }
 
@@ -3163,12 +3239,13 @@ class DetailListRow extends StatelessWidget {
       subtitle: meta.join(' · '),
       tags: const <String>[],
       marks: marks,
+      metaActions: _metaActions(s, scheme),
       amountCents: detail.amountCents,
       amountKind: kind,
       signed: kind != MoneyKind.neutral,
       detail: detail,
-      amountMeta: detail.accountName.isEmpty ? null : accountText(detail),
-      trailing: _trailing(s, scheme),
+      amountColumnWidth: amountColumnWidth,
+      trailingSlotWidth: 0,
       // 原版 img_mask：不计入收支的明细整行置灰（借贷/系统行只靠 onTap=null 不可点）
       enabled: detail.includeInBudget,
       dense: compact,
@@ -3188,23 +3265,28 @@ class DetailListRow extends StatelessWidget {
     return row;
   }
 
-  /// 行尾附加：周期生成图标（图片数量改由行下方缩略条外显）。
-  Widget? _trailing(RstarStrings s, ColorScheme scheme) {
-    final items = <Widget>[
+  /// 副行动作：组合入口（仅 [onComboTap] 非空时渲染，48×48dp 热区、语义标签
+  /// `s.comboAccountTitle`）与周期生成图标（[detail.fromSrc] == 3，16dp 不可点）。
+  List<Widget> _metaActions(RstarStrings s, ColorScheme scheme) {
+    return <Widget>[
       if (onComboTap != null)
         Tooltip(
           message: s.comboAccountTitle,
-          child: SizedBox(
-            width: Tokens.touchTarget,
-            height: Tokens.touchTarget,
-            child: InkWell(
-              onTap: onComboTap,
-              borderRadius: Tokens.brFull,
-              child: Center(
-                child: Icon(
-                  Icons.account_tree_outlined,
-                  size: Tokens.iconSm,
-                  color: scheme.primary,
+          child: Semantics(
+            button: true,
+            label: s.comboAccountTitle,
+            child: SizedBox(
+              width: Tokens.touchTarget,
+              height: Tokens.touchTarget,
+              child: InkWell(
+                onTap: onComboTap,
+                borderRadius: Tokens.brFull,
+                child: Center(
+                  child: Icon(
+                    Icons.account_tree_outlined,
+                    size: Tokens.iconSm,
+                    color: scheme.primary,
+                  ),
                 ),
               ),
             ),
@@ -3213,23 +3295,21 @@ class DetailListRow extends StatelessWidget {
       if (detail.fromSrc == 3)
         Tooltip(
           message: s.markCycle,
-          child: Icon(
-            Icons.autorenew,
-            size: Tokens.iconSm,
-            color: scheme.primary,
+          child: Semantics(
+            label: s.markCycle,
+            child: SizedBox(
+              width: Tokens.iconSm,
+              child: Center(
+                child: Icon(
+                  Icons.autorenew,
+                  size: Tokens.iconSm,
+                  color: scheme.primary,
+                ),
+              ),
+            ),
           ),
         ),
     ];
-    if (items.isEmpty) return null;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        for (var i = 0; i < items.length; i++) ...<Widget>[
-          if (i > 0) const SizedBox(width: Tokens.s8),
-          items[i],
-        ],
-      ],
-    );
   }
 }
 

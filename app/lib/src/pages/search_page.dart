@@ -27,9 +27,11 @@ import '../category_style.dart';
 import '../currency.dart';
 import '../db.dart';
 import '../design/components/card_input.dart';
+import '../design/components/detail_row.dart';
 import '../design/components/empty_state.dart';
 import '../design/components/money_text.dart';
 import '../design/components/section_header.dart';
+import '../design/components/trailing_amount_column.dart';
 import '../design/tokens.dart';
 import '../format.dart';
 import '../l10n.dart';
@@ -1392,57 +1394,97 @@ class _SearchPageState extends State<SearchPage> {
         MoneyText(cents, size: MoneySize.label, kind: kind, currency: currency),
       ],
     );
-    return CustomScrollView(
-      controller: _scroll,
-      slivers: <Widget>[
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(
-            Tokens.s16,
-            Tokens.s8,
-            Tokens.s16,
-            0,
-          ),
-          sliver: SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: Tokens.s8),
-              child: Wrap(
-                key: const Key('searchSummaryHeader'),
-                spacing: Tokens.s12,
-                runSpacing: Tokens.s4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: <Widget>[
-                  Text(s.searchResultSummary(_totalCount), style: labelStyle),
-                  statItem(
-                    s.searchCountedExpense,
-                    _expenseCents,
-                    MoneyKind.expense,
-                    const Key('searchCountedExpenseStat'),
-                  ),
-                  statItem(
-                    s.searchCountedIncome,
-                    _incomeCents,
-                    MoneyKind.income,
-                    const Key('searchCountedIncomeStat'),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-        SliverPadding(
-          padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
-          sliver: SliverList.builder(
-            itemCount: _results.length,
-            itemBuilder: (context, index) => _resultRow(index),
-          ),
-        ),
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.only(bottom: Tokens.s32),
-            child: _resultFooter(s),
-          ),
-        ),
+    // 行内容宽 W = 视口宽 − SliverPadding s16×2 − DetailRow s16×2（320dp 屏为 256）。
+    return AmountColumnLayout(
+      horizontalPadding: Tokens.s16 * 4,
+      leadingFixed: _batch
+          ? Tokens.touchTarget + Tokens.s12
+          : Tokens.avatarMd + Tokens.s12,
+      trailingSlotWidth: 0,
+      amountStrings: <String>[
+        for (final detail in _results) _resultAmountSample(detail, currency),
       ],
+      currency: currency,
+      amountStyle: amountColumnBodyStyle(context),
+      builder:
+          (
+            BuildContext context,
+            double amountColumnWidth,
+            double rowContentWidth,
+          ) {
+            return CustomScrollView(
+              controller: _scroll,
+              slivers: <Widget>[
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(
+                    Tokens.s16,
+                    Tokens.s8,
+                    Tokens.s16,
+                    0,
+                  ),
+                  sliver: SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: Tokens.s8),
+                      child: Wrap(
+                        key: const Key('searchSummaryHeader'),
+                        spacing: Tokens.s12,
+                        runSpacing: Tokens.s4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: <Widget>[
+                          Text(
+                            s.searchResultSummary(_totalCount),
+                            style: labelStyle,
+                          ),
+                          statItem(
+                            s.searchCountedExpense,
+                            _expenseCents,
+                            MoneyKind.expense,
+                            const Key('searchCountedExpenseStat'),
+                          ),
+                          statItem(
+                            s.searchCountedIncome,
+                            _incomeCents,
+                            MoneyKind.income,
+                            const Key('searchCountedIncomeStat'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
+                  sliver: SliverList.builder(
+                    itemCount: _results.length,
+                    itemBuilder: (context, index) =>
+                        _resultRow(index, amountColumnWidth: amountColumnWidth),
+                  ),
+                ),
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: Tokens.s32),
+                    child: _resultFooter(s),
+                  ),
+                ),
+              ],
+            );
+          },
+    );
+  }
+
+  /// 结果行金额采样文本：与 [DetailListRow] 内 [DetailRow]/[MoneyText] 同口径。
+  String _resultAmountSample(DetailDto detail, CurrencyInfo currency) {
+    final kind = switch (detail.sign) {
+      '-' => MoneyKind.expense,
+      '+' => MoneyKind.income,
+      _ => MoneyKind.neutral,
+    };
+    return detailRowAmountText(
+      detail,
+      amountCents: detail.amountCents,
+      amountKind: kind,
+      signed: kind != MoneyKind.neutral,
+      currency: currency,
     );
   }
 
@@ -1451,7 +1493,7 @@ class _SearchPageState extends State<SearchPage> {
   /// sliver 无法让外层 `AppCard` 跨行绘制，所以把卡片外观下沉到每一行：首行上圆角、
   /// 末行下圆角，左右各 1px 发丝线，分隔线随行绘制。阴影也按行平铺——行间部分被
   /// 相邻行的不透明表面盖住，只在外轮廓露出；深色主题的阴影列表为空。
-  Widget _resultRow(int index) {
+  Widget _resultRow(int index, {required double amountColumnWidth}) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final detail = _results[index];
@@ -1495,6 +1537,7 @@ class _SearchPageState extends State<SearchPage> {
                   ? () => _openDetail(detail.id)
                   : null),
         onLongPress: _batch ? null : () => _enterBatch(detail),
+        amountColumnWidth: amountColumnWidth,
       ),
     );
     if (!isLast) {

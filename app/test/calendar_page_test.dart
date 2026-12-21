@@ -3,10 +3,16 @@
 // - 日格展示支出并作为热力强度来源；
 // - 点某天只展示该日明细；默认选中今天（窗口内）。
 
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/components/category_avatar.dart';
+import 'package:rstar_flutter/src/design/components/detail_row.dart';
+import 'package:rstar_flutter/src/design/components/trailing_amount_column.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
+import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/pages/calendar_page.dart';
 import 'package:rstar_flutter/src/pages/create/category_icon.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
@@ -114,6 +120,45 @@ Widget _app(Widget home) => MaterialApp(
   theme: buildLightTheme(),
   home: home,
 );
+
+var _robotoLoaded = false;
+
+Future<void> _ensureRoboto() async {
+  if (_robotoLoaded) return;
+  final artifacts = File(Platform.resolvedExecutable).parent.parent.parent.path;
+  final sep = Platform.pathSeparator;
+  final loader = FontLoader('Roboto');
+  for (final name in const <String>[
+    'roboto-regular.ttf',
+    'roboto-medium.ttf',
+    'roboto-bold.ttf',
+  ]) {
+    final bytes = File('$artifacts${sep}material_fonts$sep$name')
+        .readAsBytesSync();
+    loader.addFont(Future<ByteData>.value(ByteData.view(bytes.buffer)));
+  }
+  await loader.load();
+  _robotoLoaded = true;
+}
+
+List<({double width, Rect rect})> _amountSlots(
+  WidgetTester tester,
+  Finder scope,
+) {
+  final slots = find.descendant(
+    of: scope,
+    matching: find.byType(TrailingAmountColumn),
+  );
+  final out = <({double width, Rect rect})>[];
+  for (var i = 0; i < slots.evaluate().length; i++) {
+    final slot = slots.at(i);
+    final width = tester.widget<TrailingAmountColumn>(slot).width;
+    final rich = find.descendant(of: slot, matching: find.byType(RichText));
+    expect(rich, findsOneWidget);
+    out.add((width: width, rect: tester.getRect(rich)));
+  }
+  return out;
+}
 
 void main() {
   /// 日历网格 + 明细较长，测试视口加高避免懒加载未构建。
@@ -259,5 +304,51 @@ void main() {
     expect(find.text('Retry'), findsNothing);
     final avatar = tester.widget<CategoryAvatar>(find.byType(CategoryAvatar));
     expect(avatar.icon, Icons.rice_bowl_outlined);
+  });
+
+  group('日历 · 金额列固定槽（Item 72B）', () {
+    setUpAll(_ensureRoboto);
+
+    testWidgets('日历 320dp：选中日明细走对齐固定金额槽且右缘对齐', (tester) async {
+      tester.view.physicalSize = const Size(320, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        _app(
+          CalendarPage(
+            initialInfo: _info,
+            now: DateTime(2026, 3, 15, 10),
+            loadMonth: ({
+              required int bookId,
+              required int startMs,
+              required int endMs,
+              required int year,
+              required int month,
+              required int utcOffsetMs,
+            }) async => _march(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final rows = tester
+          .widgetList<DetailRow>(find.byType(DetailRow))
+          .toList();
+      expect(rows, isNotEmpty);
+      for (final row in rows) {
+        expect(row.amountColumnWidth, isNotNull);
+        expect(row.amountColumnWidth, inInclusiveRange(88, 100));
+      }
+      final slots = _amountSlots(tester, find.byType(CalendarPage));
+      expect(slots, isNotEmpty);
+      for (final slot in slots) {
+        expect(slot.width, closeTo(rows.first.amountColumnWidth!, 0.001));
+        expect(slot.rect.right, closeTo(slots.first.rect.right, 0.5));
+      }
+      final rowRect = tester.getRect(find.byType(DetailRow).first);
+      final slotRect = tester.getRect(find.byType(TrailingAmountColumn).first);
+      expect(slotRect.right, closeTo(rowRect.right - Tokens.s16, 0.5));
+    });
   });
 }

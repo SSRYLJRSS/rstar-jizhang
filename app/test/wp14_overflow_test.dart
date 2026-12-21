@@ -18,6 +18,7 @@ import 'package:rstar_flutter/src/db.dart';
 import 'package:rstar_flutter/src/design/components/grouped_list_tile.dart';
 import 'package:rstar_flutter/src/design/components/key_pad.dart';
 import 'package:rstar_flutter/src/design/components/picker_sheet.dart';
+import 'package:rstar_flutter/src/design/components/trailing_amount_column.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/fx/fx_service.dart';
@@ -1337,6 +1338,13 @@ void main() {
       ),
     );
     await _scrollThrough(tester, reason: '账户页');
+    final accountSlots = tester
+        .widgetList<TrailingAmountColumn>(find.byType(TrailingAmountColumn))
+        .toList();
+    expect(accountSlots, isNotEmpty);
+    for (final slot in accountSlots) {
+      expect(slot.width, inInclusiveRange(88, 100));
+    }
   });
 
   testWidgets('320×640 @2.0x 筛选页（日期行/限额行/PillChip）不溢出', (tester) async {
@@ -1410,6 +1418,21 @@ void main() {
     await tester.enterText(find.byType(TextField).first, '关键字');
     await tester.pump(const Duration(milliseconds: 300));
     await _scrollThrough(tester, reason: '搜索页');
+    final searchRows = tester
+        .widgetList<DetailListRow>(find.byType(DetailListRow))
+        .toList();
+    expect(searchRows, isNotEmpty);
+    for (final row in searchRows) {
+      expect(row.amountColumnWidth, isNotNull);
+      expect(row.amountColumnWidth, inInclusiveRange(88, 100));
+    }
+    final searchSlots = tester
+        .widgetList<TrailingAmountColumn>(find.byType(TrailingAmountColumn))
+        .toList();
+    expect(searchSlots, isNotEmpty);
+    for (final slot in searchSlots) {
+      expect(slot.width, closeTo(searchRows.first.amountColumnWidth!, 0.001));
+    }
   });
 
   testWidgets('320×640 @2.0x 预算页不溢出', (tester) async {
@@ -2116,6 +2139,21 @@ void main() {
         ),
       );
       await _scrollThrough(tester, reason: '英文明细页');
+      final listRows = tester
+          .widgetList<DetailListRow>(find.byType(DetailListRow))
+          .toList();
+      expect(listRows, isNotEmpty);
+      for (final row in listRows) {
+        expect(row.amountColumnWidth, isNotNull);
+        expect(row.amountColumnWidth, inInclusiveRange(88, 100));
+      }
+      final listSlots = tester
+          .widgetList<TrailingAmountColumn>(find.byType(TrailingAmountColumn))
+          .toList();
+      expect(listSlots, isNotEmpty);
+      for (final slot in listSlots) {
+        expect(slot.width, closeTo(listRows.first.amountColumnWidth!, 0.001));
+      }
 
       await tester.pumpWidget(
         appEn(

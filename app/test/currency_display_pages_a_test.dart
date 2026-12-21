@@ -12,9 +12,11 @@ import 'package:rstar_flutter/src/currency.dart';
 import 'package:rstar_flutter/src/design/components/app_card.dart';
 import 'package:rstar_flutter/src/design/components/currency_pill.dart';
 import 'package:rstar_flutter/src/design/components/day_group_card.dart';
+import 'package:rstar_flutter/src/design/components/detail_row.dart';
 import 'package:rstar_flutter/src/design/components/money_text.dart';
 import 'package:rstar_flutter/src/design/components/section_header.dart';
 import 'package:rstar_flutter/src/design/components/stat_tile.dart';
+import 'package:rstar_flutter/src/design/components/trailing_amount_column.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/pages/calendar_page.dart';
 import 'package:rstar_flutter/src/pages/home_page.dart';
@@ -545,6 +547,22 @@ void main() {
       expect(find.text('124'), findsNothing);
       expect(find.textContaining('≈'), findsNothing);
 
+      // Item 72B：结果明细走对齐固定金额槽，组内共用同一 A。
+      final listRows = tester
+          .widgetList<DetailListRow>(find.byType(DetailListRow))
+          .toList();
+      expect(listRows, hasLength(3));
+      for (final row in listRows) {
+        expect(row.amountColumnWidth, isNotNull);
+      }
+      final listSlots = tester
+          .widgetList<TrailingAmountColumn>(find.byType(TrailingAmountColumn))
+          .toList();
+      expect(listSlots, hasLength(3));
+      for (final slot in listSlots) {
+        expect(slot.width, closeTo(listRows.first.amountColumnWidth!, 0.001));
+      }
+
       final headerCard = find.ancestor(
         of: find.byType(StatTile).first,
         matching: find.byType(AppCard),
@@ -804,6 +822,20 @@ void main() {
       _expectNoUnitSymbols(tester);
       expect(find.byType(CurrencyPill), findsNothing);
       expect(find.text('1,234,567,890.12'), findsOneWidget);
+      final searchRows = tester
+          .widgetList<DetailListRow>(find.byType(DetailListRow))
+          .toList();
+      expect(searchRows, isNotEmpty);
+      for (final row in searchRows) {
+        expect(row.amountColumnWidth, isNotNull);
+      }
+      final searchSlots = tester
+          .widgetList<TrailingAmountColumn>(find.byType(TrailingAmountColumn))
+          .toList();
+      expect(searchSlots, isNotEmpty);
+      for (final slot in searchSlots) {
+        expect(slot.width, closeTo(searchRows.first.amountColumnWidth!, 0.001));
+      }
 
       await tester.pumpWidget(
         _app(
@@ -977,6 +1009,23 @@ void main() {
         find.text('03-15'),
       );
       expect(titleParagraph.didExceedMaxLines, isFalse);
+      final calendarRows = tester
+          .widgetList<DetailRow>(find.byType(DetailRow))
+          .toList();
+      expect(calendarRows, isNotEmpty);
+      for (final row in calendarRows) {
+        expect(row.amountColumnWidth, isNotNull);
+      }
+      final calendarSlots = tester
+          .widgetList<TrailingAmountColumn>(find.byType(TrailingAmountColumn))
+          .toList();
+      expect(calendarSlots, isNotEmpty);
+      for (final slot in calendarSlots) {
+        expect(
+          slot.width,
+          closeTo(calendarRows.first.amountColumnWidth!, 0.001),
+        );
+      }
     });
   });
 }

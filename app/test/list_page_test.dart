@@ -8,15 +8,21 @@
 //
 // 页面依赖的 loader 与展示已分离注入合成数据，不触碰真实账单与原生库。
 
+import 'dart:io';
+
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show Int64List;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/currency.dart';
+import 'package:rstar_flutter/src/design/components/category_avatar.dart';
 import 'package:rstar_flutter/src/design/components/currency_pill.dart';
 import 'package:rstar_flutter/src/design/components/grouped_list_tile.dart';
+import 'package:rstar_flutter/src/design/components/trailing_amount_column.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
+import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/pages/list_page.dart';
 import 'package:rstar_flutter/src/photo/photo_thumb_strip.dart';
 import 'package:rstar_flutter/src/photo_store.dart';
@@ -249,6 +255,45 @@ Future<void> _tapBatchAction(WidgetTester tester, String action) async {
 Future<void> _dismissSheet(WidgetTester tester) async {
   await tester.tapAt(const Offset(4, 4));
   await tester.pumpAndSettle();
+}
+
+var _robotoLoaded = false;
+
+Future<void> _ensureRoboto() async {
+  if (_robotoLoaded) return;
+  final artifacts = File(Platform.resolvedExecutable).parent.parent.parent.path;
+  final sep = Platform.pathSeparator;
+  final loader = FontLoader('Roboto');
+  for (final name in const <String>[
+    'roboto-regular.ttf',
+    'roboto-medium.ttf',
+    'roboto-bold.ttf',
+  ]) {
+    final bytes = File('$artifacts${sep}material_fonts$sep$name')
+        .readAsBytesSync();
+    loader.addFont(Future<ByteData>.value(ByteData.view(bytes.buffer)));
+  }
+  await loader.load();
+  _robotoLoaded = true;
+}
+
+List<({double width, Rect rect})> _amountSlots(
+  WidgetTester tester,
+  Finder scope,
+) {
+  final slots = find.descendant(
+    of: scope,
+    matching: find.byType(TrailingAmountColumn),
+  );
+  final out = <({double width, Rect rect})>[];
+  for (var i = 0; i < slots.evaluate().length; i++) {
+    final slot = slots.at(i);
+    final width = tester.widget<TrailingAmountColumn>(slot).width;
+    final rich = find.descendant(of: slot, matching: find.byType(RichText));
+    expect(rich, findsOneWidget);
+    out.add((width: width, rect: tester.getRect(rich)));
+  }
+  return out;
 }
 
 void main() {
@@ -2161,5 +2206,233 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, 'Save').last);
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
+  });
+
+  group('明细列表 · 金额列固定槽（Item 72B）', () {
+    setUpAll(_ensureRoboto);
+
+    testWidgets('320dp：各行共用同一 A、右缘对齐、账户在副行不入金额槽', (tester) async {
+      tester.view.physicalSize = const Size(320, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        _listHost(
+          locale: const Locale('en'),
+          loadMonth: _monthLoader(<DetailDto>[
+            _detail(
+              id: 1,
+              amountCents: 1234,
+              categoryName: 'Food',
+              accountName: 'Cash',
+              remark: 'Lunch',
+            ),
+            _detail(
+              id: 2,
+              amountCents: 1234567,
+              categoryName: 'A very long category name for narrow screens',
+              accountName: 'Credit card',
+              remark: '',
+            ),
+          ]),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final rows = tester
+          .widgetList<DetailListRow>(find.byType(DetailListRow))
+          .toList();
+      expect(rows, hasLength(2));
+      for (final row in rows) {
+        expect(row.amountColumnWidth, isNotNull);
+        expect(row.amountColumnWidth, inInclusiveRange(88, 100));
+      }
+      expect(rows[0].amountColumnWidth, rows[1].amountColumnWidth);
+      final slots = _amountSlots(tester, find.byType(ListPage));
+      expect(slots, hasLength(2));
+      for (final slot in slots) {
+        expect(slot.width, closeTo(rows.first.amountColumnWidth!, 0.001));
+        expect(slot.rect.right, closeTo(slots.first.rect.right, 0.5));
+      }
+      final rowRect = tester.getRect(find.byType(DetailListRow).first);
+      final slotRect = tester.getRect(find.byType(TrailingAmountColumn).first);
+      expect(slotRect.right, closeTo(rowRect.right - Tokens.s16, 0.5));
+      final slotFinder = find.byType(TrailingAmountColumn);
+      expect(
+        find.descendant(of: slotFinder, matching: find.textContaining('Cash')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: slotFinder,
+          matching: find.textContaining('Credit card'),
+        ),
+        findsNothing,
+      );
+      expect(find.textContaining('Cash · Lunch'), findsOneWidget);
+      final longTitle = tester.widget<Text>(
+        find.text('A very long category name for narrow screens'),
+      );
+      expect(longTitle.maxLines, 1);
+      expect(longTitle.overflow, TextOverflow.ellipsis);
+    });
+
+    testWidgets('正常态：组合入口 48×48 可点一次、周期 16dp 不可点、无重复组合 mark', (tester) async {
+      const s = RstarStringsEn();
+      tester.view.physicalSize = const Size(320, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      var comboPartsCalls = 0;
+      await tester.pumpWidget(
+        _listHost(
+          locale: const Locale('en'),
+          loadMonth: _monthLoader(<DetailDto>[
+            _detail(
+              id: 1,
+              amountCents: 1234,
+              categoryName: 'Food',
+              accountName: 'Cash',
+              remark: 'Lunch',
+              comboGroupId: 7,
+              fromSrc: 3,
+            ),
+          ]),
+          loadComboParts: (int detailId) async {
+            comboPartsCalls++;
+            return <DetailDto>[
+              _detail(
+                id: 1,
+                amountCents: 1234,
+                categoryName: 'Food',
+                accountName: 'Cash',
+                comboGroupId: 7,
+              ),
+            ];
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      final comboIcon = find.byIcon(Icons.account_tree_outlined);
+      expect(comboIcon, findsOneWidget);
+      final comboTooltip = find.byWidgetPredicate(
+        (Widget w) => w is Tooltip && w.message == s.comboAccountTitle,
+      );
+      expect(comboTooltip, findsOneWidget);
+      final comboInk = find.descendant(
+        of: comboTooltip,
+        matching: find.byType(InkWell),
+      );
+      expect(comboInk, findsOneWidget);
+      final comboRect = tester.getRect(comboInk);
+      expect(comboRect.width, greaterThanOrEqualTo(48));
+      expect(comboRect.height, greaterThanOrEqualTo(48));
+      final semantics = tester.ensureSemantics();
+      expect(find.bySemanticsLabel(s.comboAccountTitle), findsOneWidget);
+      semantics.dispose();
+      expect(find.text(s.comboAccount), findsNothing);
+
+      final cycleIcon = find.byIcon(Icons.autorenew);
+      expect(cycleIcon, findsOneWidget);
+      expect(tester.getSize(cycleIcon), const Size(16, 16));
+      final cycleTooltip = find.byWidgetPredicate(
+        (Widget w) => w is Tooltip && w.message == s.markCycle,
+      );
+      expect(cycleTooltip, findsOneWidget);
+      expect(
+        find.descendant(of: cycleTooltip, matching: find.byType(InkWell)),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(TrailingAmountColumn),
+          matching: cycleIcon,
+        ),
+        findsNothing,
+      );
+
+      await tester.tap(comboIcon);
+      await tester.pumpAndSettle();
+      expect(comboPartsCalls, 1);
+    });
+
+    testWidgets('批量态 320dp 1x/2x：Checkbox-only 前导、无组合按钮、只读组合 mark、A∈[88,92]', (
+      tester,
+    ) async {
+      const s = RstarStringsEn();
+      tester.view.physicalSize = const Size(320, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      for (final scale in const <double>[1.0, 2.0]) {
+        await tester.pumpWidget(
+          _listHost(
+            key: UniqueKey(),
+            locale: const Locale('en'),
+            textScaler: TextScaler.linear(scale),
+            loadMonth: _monthLoader(<DetailDto>[
+              _detail(
+                id: 1,
+                amountCents: 1234,
+                categoryName:
+                    'An extremely long category name that should be ellipsized',
+                accountName: 'Cash',
+                remark: 'Lunch',
+                comboGroupId: 9,
+                fromSrc: 3,
+              ),
+            ]),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.longPress(find.byType(DetailListRow).first);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: 'scale=$scale');
+        expect(find.byKey(const Key('batchBar')), findsOneWidget);
+
+        final checkbox = find.byType(Checkbox);
+        expect(checkbox, findsOneWidget);
+        expect(tester.getSize(checkbox).width, greaterThanOrEqualTo(48));
+        expect(tester.getSize(checkbox).height, greaterThanOrEqualTo(48));
+        expect(find.byType(CategoryAvatar), findsNothing);
+        expect(find.byIcon(Icons.account_tree_outlined), findsNothing);
+        expect(find.text(s.comboAccount), findsOneWidget);
+        final cycle = find.byIcon(Icons.autorenew);
+        expect(cycle, findsOneWidget);
+        expect(tester.getSize(cycle), const Size(16, 16));
+
+        final rows = tester
+            .widgetList<DetailListRow>(find.byType(DetailListRow))
+            .toList();
+        expect(rows, isNotEmpty);
+        for (final row in rows) {
+          expect(row.selectable, isTrue);
+          expect(row.amountColumnWidth, isNotNull);
+          expect(row.amountColumnWidth, inInclusiveRange(88, 92));
+        }
+        final slots = _amountSlots(tester, find.byType(ListPage));
+        expect(slots, isNotEmpty);
+        for (final slot in slots) {
+          expect(slot.width, closeTo(rows.first.amountColumnWidth!, 0.001));
+          expect(slot.rect.right, closeTo(slots.first.rect.right, 0.5));
+        }
+        final titleFinder = find.text(
+          'An extremely long category name that should be ellipsized',
+        );
+        final title = tester.widget<Text>(titleFinder);
+        expect(title.maxLines, 1);
+        expect(title.overflow, TextOverflow.ellipsis);
+        expect(tester.getSize(titleFinder).width, greaterThanOrEqualTo(96));
+        expect(
+          find.descendant(
+            of: find.byType(TrailingAmountColumn),
+            matching: find.textContaining('Cash'),
+          ),
+          findsNothing,
+        );
+      }
+    });
   });
 }

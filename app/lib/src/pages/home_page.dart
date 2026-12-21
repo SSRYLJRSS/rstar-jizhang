@@ -30,6 +30,7 @@ import '../design/components/detail_row.dart';
 import '../design/components/empty_state.dart';
 import '../design/components/money_text.dart';
 import '../design/components/section_header.dart';
+import '../design/components/trailing_amount_column.dart';
 import '../design/tokens.dart';
 import '../format.dart';
 import '../home_prefs.dart';
@@ -883,42 +884,78 @@ class HomePageState extends State<HomePage> {
   }
 
   /// 单个日分组卡（日期头 + 明细行；日期头点击进本月明细）。
+  ///
+  /// 本组最近明细行共用一次算出的固定金额槽宽 `A`（只下传，不重构 Hero/今日卡/日头）。
   Widget _dayCard(DayGroupDto group, RstarStrings s, {int hiddenCount = 0}) {
-    return DayGroupCard(
-      dateLabel:
-          '${dayHeaderText(group.month, group.day)} '
-          '${s.weekday(group.weekdayIndex)}',
-      incomeCents: group.incomeCents,
-      expenseCents: group.expenseCents,
-      onHeaderTap: () => _open('/list'),
-      children: <Widget>[
-        for (final detail in group.rows) _detailRow(detail, s),
-        if (hiddenCount > 0)
-          InkWell(
-            key: ValueKey<String>(
-              'home-day-more-${group.year}-${group.month}-${group.day}',
-            ),
-            onTap: () => _open('/list'),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: Tokens.s16,
-                vertical: Tokens.s12,
-              ),
-              child: Text(
-                s.homeDayMoreEntries(hiddenCount),
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+    final currency = CurrencyScope.currencyOf(context);
+    return AmountColumnLayout(
+      horizontalPadding: Tokens.s16 * 2,
+      leadingFixed: Tokens.avatarMd + Tokens.s12,
+      trailingSlotWidth: 0,
+      amountStrings: <String>[
+        for (final detail in group.rows) _detailAmountSample(detail, currency),
+      ],
+      currency: currency,
+      amountStyle: amountColumnBodyStyle(context),
+      builder: (BuildContext context, double amountColumnWidth, double _) {
+        return DayGroupCard(
+          dateLabel:
+              '${dayHeaderText(group.month, group.day)} '
+              '${s.weekday(group.weekdayIndex)}',
+          incomeCents: group.incomeCents,
+          expenseCents: group.expenseCents,
+          onHeaderTap: () => _open('/list'),
+          children: <Widget>[
+            for (final detail in group.rows)
+              _detailRow(detail, s, amountColumnWidth: amountColumnWidth),
+            if (hiddenCount > 0)
+              InkWell(
+                key: ValueKey<String>(
+                  'home-day-more-${group.year}-${group.month}-${group.day}',
+                ),
+                onTap: () => _open('/list'),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: Tokens.s16,
+                    vertical: Tokens.s12,
+                  ),
+                  child: Text(
+                    s.homeDayMoreEntries(hiddenCount),
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ),
-      ],
+          ],
+        );
+      },
+    );
+  }
+
+  /// 明细行金额采样文本：与 [DetailRow] 内 [MoneyText] 同口径。
+  String _detailAmountSample(DetailDto detail, CurrencyInfo currency) {
+    final kind = switch (detail.sign) {
+      '-' => MoneyKind.expense,
+      '+' => MoneyKind.income,
+      _ => MoneyKind.neutral,
+    };
+    return detailRowAmountText(
+      detail,
+      amountCents: detail.amountCents,
+      amountKind: kind,
+      signed: kind != MoneyKind.neutral,
+      currency: currency,
     );
   }
 
   /// 明细行：圆标 + 分类名 + 金额；副行「时间 · 备注 · 账户」。
-  Widget _detailRow(DetailDto detail, RstarStrings s) {
+  Widget _detailRow(
+    DetailDto detail,
+    RstarStrings s, {
+    required double amountColumnWidth,
+  }) {
     final kind = switch (detail.sign) {
       '-' => MoneyKind.expense,
       '+' => MoneyKind.income,
@@ -950,6 +987,7 @@ class HomePageState extends State<HomePage> {
       amountKind: kind,
       signed: kind != MoneyKind.neutral,
       detail: detail,
+      amountColumnWidth: amountColumnWidth,
       photos: photos,
       onPhotoTap: photos.isEmpty
           ? null

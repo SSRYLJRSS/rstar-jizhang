@@ -10,12 +10,16 @@
 //
 // 测试直接注入合成 AccountsPageDto（展示层与 bridge 加载已分离），不触碰真实账单。
 
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/currency.dart';
 import 'package:rstar_flutter/src/design/components/delayed_drag_start_listener.dart';
 import 'package:rstar_flutter/src/design/components/empty_state.dart';
 import 'package:rstar_flutter/src/design/components/key_pad.dart';
+import 'package:rstar_flutter/src/design/components/trailing_amount_column.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/pages/accounts_page.dart';
@@ -164,6 +168,45 @@ Future<void> _pumpSheet(
   );
   await tester.tap(find.text('open-sheet'));
   await tester.pumpAndSettle();
+}
+
+var _robotoLoaded = false;
+
+Future<void> _ensureRoboto() async {
+  if (_robotoLoaded) return;
+  final artifacts = File(Platform.resolvedExecutable).parent.parent.parent.path;
+  final sep = Platform.pathSeparator;
+  final loader = FontLoader('Roboto');
+  for (final name in const <String>[
+    'roboto-regular.ttf',
+    'roboto-medium.ttf',
+    'roboto-bold.ttf',
+  ]) {
+    final bytes = File('$artifacts${sep}material_fonts$sep$name')
+        .readAsBytesSync();
+    loader.addFont(Future<ByteData>.value(ByteData.view(bytes.buffer)));
+  }
+  await loader.load();
+  _robotoLoaded = true;
+}
+
+List<({double width, Rect rect})> _amountSlots(
+  WidgetTester tester,
+  Finder scope,
+) {
+  final slots = find.descendant(
+    of: scope,
+    matching: find.byType(TrailingAmountColumn),
+  );
+  final out = <({double width, Rect rect})>[];
+  for (var i = 0; i < slots.evaluate().length; i++) {
+    final slot = slots.at(i);
+    final width = tester.widget<TrailingAmountColumn>(slot).width;
+    final rich = find.descendant(of: slot, matching: find.byType(RichText));
+    expect(rich, findsOneWidget);
+    out.add((width: width, rect: tester.getRect(rich)));
+  }
+  return out;
 }
 
 void main() {
@@ -800,6 +843,120 @@ void main() {
       await tester.tap(find.byKey(accountGroupHeaderKey(2)));
       await tester.pumpAndSettle();
       expect(writes['account_collapsed_kinds'], '2');
+    });
+  });
+
+  group('账户页 · 金额列固定槽（Item 72B）', () {
+    setUpAll(_ensureRoboto);
+
+    testWidgets('320dp：组头合计与账户余额共用同一 A、右缘对齐、组头箭头在左', (tester) async {
+      await _pump(
+        tester,
+        _ViewHarness(page: _twoGroupsPage()),
+        size: const Size(320, 800),
+      );
+      expect(tester.takeException(), isNull);
+
+      for (final index in const <int>[0, 2]) {
+        final card = find.byKey(accountGroupCardKey(index));
+        expect(card, findsOneWidget);
+        final cardRect = tester.getRect(card);
+        final slots = _amountSlots(tester, card);
+        expect(slots.length, 2, reason: '组头合计 + 1 行余额');
+        final a = slots.first.width;
+        expect(a, inInclusiveRange(88, 100));
+        for (final s in slots) {
+          expect(s.width, closeTo(a, 0.001));
+          expect(s.rect.right, closeTo(slots.first.rect.right, 0.5));
+          expect(s.rect.right, closeTo(cardRect.right - Tokens.s16, 0.5));
+        }
+        // 组头箭头在标题左侧（组头首项），不再贴金额右侧。
+        final header = find.byKey(accountGroupHeaderKey(index));
+        final arrow = find.descendant(
+          of: header,
+          matching: find.byIcon(Icons.expand_more),
+        );
+        expect(arrow, findsOneWidget);
+        final title = find.descendant(of: header, matching: find.byType(Text));
+        expect(title, findsWidgets);
+        final arrowRect = tester.getRect(arrow);
+        final titleRect = tester.getRect(title.first);
+        expect(arrowRect.right, lessThanOrEqualTo(titleRect.left + 0.01));
+        expect(arrowRect.left, closeTo(cardRect.left + Tokens.s16, 0.5));
+      }
+    });
+
+    testWidgets('320dp 隐藏金额：组头与账户行掩码仍共用同一 A 且右缘不变', (tester) async {
+      await _pump(
+        tester,
+        _ViewHarness(page: _twoGroupsPage()),
+        size: const Size(320, 800),
+      );
+      expect(tester.takeException(), isNull);
+      final before = <int, List<({double width, Rect rect})>>{
+        for (final index in const <int>[0, 2])
+          index: _amountSlots(tester, find.byKey(accountGroupCardKey(index))),
+      };
+      await tester.tap(find.byIcon(Icons.visibility_outlined));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      for (final index in const <int>[0, 2]) {
+        final after = _amountSlots(
+          tester,
+          find.byKey(accountGroupCardKey(index)),
+        );
+        expect(after.length, before[index]!.length);
+        for (var i = 0; i < after.length; i++) {
+          expect(after[i].width, closeTo(before[index]![i].width, 0.001));
+          expect(
+            after[i].rect.right,
+            closeTo(before[index]![i].rect.right, 0.5),
+          );
+        }
+        expect(
+          find.descendant(
+            of: find.byKey(accountGroupCardKey(index)),
+            matching: find.text('••••'),
+          ),
+          findsNWidgets(2),
+        );
+      }
+    });
+
+    testWidgets('320dp 2.0x 长账户名不溢出且金额槽右缘对齐', (tester) async {
+      final longName = 'A very long savings account name for narrow screens';
+      await _pump(
+        tester,
+        Builder(
+          builder: (BuildContext context) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: const TextScaler.linear(2.0)),
+            child: _ViewHarness(
+              page: AccountsPageDto(
+                accounts: <AccountRowDto>[
+                  _account(
+                    id: 1,
+                    name: longName,
+                    kind: 1,
+                    balanceCents: 123456789,
+                  ),
+                ],
+                netTotalCents: 123456789,
+              ),
+            ),
+          ),
+        ),
+        size: const Size(320, 800),
+      );
+      expect(tester.takeException(), isNull);
+      final nameText = tester.widget<Text>(find.text(longName));
+      expect(nameText.maxLines, 1);
+      expect(nameText.overflow, TextOverflow.ellipsis);
+      final slots = _amountSlots(tester, find.byKey(accountGroupCardKey(1)));
+      expect(slots.length, 2);
+      expect(slots.first.width, inInclusiveRange(88, 100));
+      expect(slots[1].width, closeTo(slots.first.width, 0.001));
+      expect(slots[1].rect.right, closeTo(slots.first.rect.right, 0.5));
     });
   });
 }

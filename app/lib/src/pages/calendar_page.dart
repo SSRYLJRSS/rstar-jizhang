@@ -24,6 +24,7 @@ import '../design/components/category_avatar.dart';
 import '../design/components/detail_row.dart';
 import '../design/components/money_text.dart';
 import '../design/components/section_header.dart';
+import '../design/components/trailing_amount_column.dart';
 import '../design/tokens.dart';
 import '../format.dart';
 import '../holiday_service.dart';
@@ -590,27 +591,69 @@ class _CalendarPageState extends State<CalendarPage> {
             ),
           )
         else
-          AppCard(
-            padding: EdgeInsets.zero,
-            child: Column(
-              children: <Widget>[
-                for (var i = 0; i < selectedGroup.rows.length; i++) ...<Widget>[
-                  if (i > 0)
-                    Divider(
-                      height: Tokens.dividerThickness,
-                      thickness: Tokens.dividerThickness,
-                      color: Tokens.hairlineOf(context),
+          AmountColumnLayout(
+            horizontalPadding: Tokens.s16 * 2,
+            leadingFixed: Tokens.avatarMd + Tokens.s12,
+            trailingSlotWidth: 0,
+            amountStrings: <String>[
+              for (final detail in selectedGroup.rows)
+                _detailAmountSample(detail, currency),
+            ],
+            currency: currency,
+            amountStyle: amountColumnBodyStyle(context),
+            builder:
+                (BuildContext context, double amountColumnWidth, double _) {
+                  return AppCard(
+                    padding: EdgeInsets.zero,
+                    child: Column(
+                      children: <Widget>[
+                        for (
+                          var i = 0;
+                          i < selectedGroup.rows.length;
+                          i++
+                        ) ...<Widget>[
+                          if (i > 0)
+                            Divider(
+                              height: Tokens.dividerThickness,
+                              thickness: Tokens.dividerThickness,
+                              color: Tokens.hairlineOf(context),
+                            ),
+                          _detailRow(
+                            selectedGroup.rows[i],
+                            s,
+                            amountColumnWidth: amountColumnWidth,
+                          ),
+                        ],
+                      ],
                     ),
-                  _detailRow(selectedGroup.rows[i], s),
-                ],
-              ],
-            ),
+                  );
+                },
           ),
       ],
     );
   }
 
-  Widget _detailRow(DetailDto detail, RstarStrings s) {
+  /// 日明细金额采样文本：与 [DetailRow] 内 [MoneyText] 同口径。
+  String _detailAmountSample(DetailDto detail, CurrencyInfo currency) {
+    final kind = switch (detail.sign) {
+      '-' => MoneyKind.expense,
+      '+' => MoneyKind.income,
+      _ => MoneyKind.neutral,
+    };
+    return detailRowAmountText(
+      detail,
+      amountCents: detail.amountCents,
+      amountKind: kind,
+      signed: kind != MoneyKind.neutral,
+      currency: currency,
+    );
+  }
+
+  Widget _detailRow(
+    DetailDto detail,
+    RstarStrings s, {
+    required double amountColumnWidth,
+  }) {
     final kind = switch (detail.sign) {
       '-' => MoneyKind.expense,
       '+' => MoneyKind.income,
@@ -636,6 +679,7 @@ class _CalendarPageState extends State<CalendarPage> {
       amountKind: kind,
       signed: kind != MoneyKind.neutral,
       detail: detail,
+      amountColumnWidth: amountColumnWidth,
       photos: photos,
       onTap: () => _openDetailEdit(detail),
       onPhotoTap: photos.isEmpty

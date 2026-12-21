@@ -7,14 +7,19 @@
 // - 筛选页最低金额高于最高金额时行内报错并禁用应用，主按钮显示真实「查看 N 笔」。
 
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/design/components/category_avatar.dart';
 import 'package:rstar_flutter/src/design/components/category_group_tile.dart';
 import 'package:rstar_flutter/src/design/components/dual_pane_picker.dart';
 import 'package:rstar_flutter/src/design/components/empty_state.dart';
+import 'package:rstar_flutter/src/design/components/trailing_amount_column.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/design/tokens.dart';
+import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/pages/list_page.dart' show DetailListRow;
 import 'package:rstar_flutter/src/pages/search_filter_page.dart';
 import 'package:rstar_flutter/src/pages/search_page.dart';
@@ -44,18 +49,21 @@ DetailDto _detail(
   String name = 'row',
   int photoCount = 0,
   String imgJson = '',
+  int comboGroupId = 0,
+  String accountName = 'cash',
+  String remark = '',
 }) => DetailDto(
   bookId: 1,
   budgetExclude: false,
-  comboGroupId: 0,
+  comboGroupId: comboGroupId,
   id: id,
   detailType: 0,
   timeMs: 1_000 + id,
   amountCents: amountCents,
   sign: '-',
   categoryName: name,
-  accountName: 'cash',
-  remark: '',
+  accountName: accountName,
+  remark: remark,
   groupId: 1,
   categoryId: 1,
   accountId: 1,
@@ -121,6 +129,45 @@ Future<void> _searchFor(WidgetTester tester, String keyword) async {
   await tester.enterText(find.byType(TextField), keyword);
   await tester.pump(const Duration(milliseconds: 300));
   await tester.pump();
+}
+
+var _robotoLoaded = false;
+
+Future<void> _ensureRoboto() async {
+  if (_robotoLoaded) return;
+  final artifacts = File(Platform.resolvedExecutable).parent.parent.parent.path;
+  final sep = Platform.pathSeparator;
+  final loader = FontLoader('Roboto');
+  for (final name in const <String>[
+    'roboto-regular.ttf',
+    'roboto-medium.ttf',
+    'roboto-bold.ttf',
+  ]) {
+    final bytes = File('$artifacts${sep}material_fonts$sep$name')
+        .readAsBytesSync();
+    loader.addFont(Future<ByteData>.value(ByteData.view(bytes.buffer)));
+  }
+  await loader.load();
+  _robotoLoaded = true;
+}
+
+List<({double width, Rect rect})> _amountSlots(
+  WidgetTester tester,
+  Finder scope,
+) {
+  final slots = find.descendant(
+    of: scope,
+    matching: find.byType(TrailingAmountColumn),
+  );
+  final out = <({double width, Rect rect})>[];
+  for (var i = 0; i < slots.evaluate().length; i++) {
+    final slot = slots.at(i);
+    final width = tester.widget<TrailingAmountColumn>(slot).width;
+    final rich = find.descendant(of: slot, matching: find.byType(RichText));
+    expect(rich, findsOneWidget);
+    out.add((width: width, rect: tester.getRect(rich)));
+  }
+  return out;
 }
 
 /// 内存搜索历史（不触碰 config/DB）。
@@ -941,5 +988,187 @@ void main() {
     expect(find.textContaining('¥'), findsNothing);
     expect(find.textContaining('JPY'), findsNothing);
     expect(find.textContaining('CNY'), findsNothing);
+  });
+
+  group('搜索 · 金额列固定槽（Item 72B）', () {
+    setUpAll(_ensureRoboto);
+
+    testWidgets('320dp：结果行共用同一 A、右缘对齐、组合只读 mark 无按钮、账户在副行', (tester) async {
+      const s = RstarStringsEn();
+      tester.view.physicalSize = const Size(320, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        _app(
+          SearchPage(
+            initialInfo: _info,
+            pageSize: 20,
+            loadPage: (book, keyword, filter, limit, offset) async =>
+                SearchPageDto(
+                  rows: <DetailDto>[
+                    _detail(
+                      1,
+                      amountCents: 1234,
+                      name: 'Food',
+                      accountName: 'Cash',
+                      remark: 'Lunch',
+                      comboGroupId: 5,
+                    ),
+                    _detail(
+                      2,
+                      amountCents: 123456,
+                      name: 'A very long category name for narrow screens',
+                      accountName: 'Credit card',
+                      remark: '',
+                    ),
+                  ],
+                  hasMore: false,
+                  totalCount: 2,
+                  expenseCents: 1234 + 123456,
+                  incomeCents: 0,
+                  matchedNetCents: 1234 + 123456,
+                ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await _searchFor(tester, 'x');
+      expect(tester.takeException(), isNull);
+      final rows = tester
+          .widgetList<DetailListRow>(find.byType(DetailListRow))
+          .toList();
+      expect(rows, hasLength(2));
+      for (final row in rows) {
+        expect(row.amountColumnWidth, isNotNull);
+        expect(row.amountColumnWidth, inInclusiveRange(88, 100));
+      }
+      expect(rows[0].amountColumnWidth, rows[1].amountColumnWidth);
+      final slots = _amountSlots(tester, find.byType(SearchPage));
+      expect(slots, hasLength(2));
+      for (final slot in slots) {
+        expect(slot.width, closeTo(rows.first.amountColumnWidth!, 0.001));
+        expect(slot.rect.right, closeTo(slots.first.rect.right, 0.5));
+      }
+      final rowRect = tester.getRect(find.byType(DetailListRow).first);
+      final slotRect = tester.getRect(find.byType(TrailingAmountColumn).first);
+      expect(slotRect.right, closeTo(rowRect.right - Tokens.s16, 0.5));
+      // 搜索页组合仅只读 mark，无组合按钮；周期无图标。
+      expect(find.byIcon(Icons.account_tree_outlined), findsNothing);
+      expect(find.text(s.comboAccount), findsOneWidget);
+      expect(find.byIcon(Icons.autorenew), findsNothing);
+      final slotFinder = find.byType(TrailingAmountColumn);
+      expect(
+        find.descendant(of: slotFinder, matching: find.textContaining('Cash')),
+        findsNothing,
+      );
+      expect(find.textContaining('Cash'), findsOneWidget);
+      final longTitle = tester.widget<Text>(
+        find.text('A very long category name for narrow screens'),
+      );
+      expect(longTitle.maxLines, 1);
+      expect(longTitle.overflow, TextOverflow.ellipsis);
+    });
+
+    testWidgets(
+      '批量态 320dp 1x/2x：Checkbox-only、无分类头像/组合按钮、只读组合 mark、A∈[88,92]',
+      (tester) async {
+        const s = RstarStringsEn();
+        tester.view.physicalSize = const Size(320, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        for (final scale in const <double>[1.0, 2.0]) {
+          await tester.pumpWidget(
+            _app(
+              Builder(
+                builder: (BuildContext context) => MediaQuery(
+                  data: MediaQuery.of(context)
+                      .copyWith(textScaler: TextScaler.linear(scale)),
+                  child: SearchPage(
+                    key: UniqueKey(),
+                    initialInfo: _info,
+                    pageSize: 20,
+                    loadPage: (book, keyword, filter, limit, offset) async =>
+                        SearchPageDto(
+                          rows: <DetailDto>[
+                            _detail(
+                              1,
+                              amountCents: 1234,
+                              name: 'An extremely long category name that should be ellipsized',
+                              accountName: 'Cash',
+                              remark: 'Lunch',
+                              comboGroupId: 9,
+                            ),
+                            _detail(
+                              2,
+                              amountCents: 4321,
+                              name: 'Food',
+                              accountName: 'Card',
+                              remark: '',
+                            ),
+                          ],
+                          hasMore: false,
+                          totalCount: 2,
+                          expenseCents: 5555,
+                          incomeCents: 0,
+                          matchedNetCents: 5555,
+                        ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+          await _searchFor(tester, 'x');
+          await tester.longPress(find.byType(DetailListRow).first);
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull, reason: 'scale=$scale');
+
+          final checkboxes = find.byType(Checkbox);
+          expect(checkboxes, findsNWidgets(2));
+          for (var i = 0; i < 2; i++) {
+            final size = tester.getSize(checkboxes.at(i));
+            expect(size.width, greaterThanOrEqualTo(48));
+            expect(size.height, greaterThanOrEqualTo(48));
+          }
+          expect(find.byType(CategoryAvatar), findsNothing);
+          expect(find.byIcon(Icons.account_tree_outlined), findsNothing);
+          expect(find.text(s.comboAccount), findsOneWidget);
+          expect(find.byIcon(Icons.autorenew), findsNothing);
+
+          final rows = tester
+              .widgetList<DetailListRow>(find.byType(DetailListRow))
+              .toList();
+          expect(rows, hasLength(2));
+          for (final row in rows) {
+            expect(row.selectable, isTrue);
+            expect(row.amountColumnWidth, isNotNull);
+            expect(row.amountColumnWidth, inInclusiveRange(88, 92));
+          }
+          expect(rows[0].amountColumnWidth, rows[1].amountColumnWidth);
+          final slots = _amountSlots(tester, find.byType(SearchPage));
+          expect(slots, hasLength(2));
+          for (final slot in slots) {
+            expect(slot.width, closeTo(rows.first.amountColumnWidth!, 0.001));
+            expect(slot.rect.right, closeTo(slots.first.rect.right, 0.5));
+          }
+          final titleFinder = find.text(
+            'An extremely long category name that should be ellipsized',
+          );
+          final title = tester.widget<Text>(titleFinder);
+          expect(title.maxLines, 1);
+          expect(title.overflow, TextOverflow.ellipsis);
+          expect(tester.getSize(titleFinder).width, greaterThanOrEqualTo(96));
+          expect(
+            find.descendant(
+              of: find.byType(TrailingAmountColumn),
+              matching: find.textContaining('Cash'),
+            ),
+            findsNothing,
+          );
+        }
+      },
+    );
   });
 }

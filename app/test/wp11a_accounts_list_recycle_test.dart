@@ -247,9 +247,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 命中目标腿并展示 Incoming 方向标识。
+      // 命中目标腿并展示 Incoming 方向标识；账户名移入副行后与时间同串。
       expect(find.text('Incoming'), findsOneWidget);
-      expect(find.text('Bank →Visa'), findsOneWidget);
+      expect(find.textContaining('Bank →Visa'), findsOneWidget);
 
       // 默认本月（startMs > 0），切全部后 startMs == 0。
       expect(calls.first.$1, greaterThan(0));
@@ -743,9 +743,9 @@ void main() {
         find.text('Sorted by amount (descending) across the current window'),
         findsOneWidget,
       );
-      expect(find.text('03-01 08:15'), findsOneWidget);
-      expect(find.text('03-02 19:45'), findsOneWidget);
-      expect(find.text('03-03 12:00'), findsOneWidget);
+      expect(find.textContaining('03-01 08:15'), findsOneWidget);
+      expect(find.textContaining('03-02 19:45'), findsOneWidget);
+      expect(find.textContaining('03-03 12:00'), findsOneWidget);
 
       final bigY = tester.getTopLeft(find.text('Big')).dy;
       final midY = tester.getTopLeft(find.text('Mid')).dy;

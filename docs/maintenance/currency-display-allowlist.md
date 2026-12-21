@@ -42,8 +42,8 @@
 
 | 文件 | 行 | 规则 | 原因 |
 |---|---|---|---|
-| `app/lib/src/pages/home_page.dart` | 521 | 2 | `Hero 唯一胶囊` |
-| `app/lib/src/pages/home_page.dart` | 523 | 4 | `Hero 显示有效币种代码` |
+| `app/lib/src/pages/home_page.dart` | 522 | 2 | `Hero 唯一胶囊` |
+| `app/lib/src/pages/home_page.dart` | 524 | 4 | `Hero 显示有效币种代码` |
 | `app/lib/src/design/design_gallery_page.dart` | 153 | 2 | `debug 陈列示例` |
 | `app/lib/src/design/design_gallery_page.dart` | 161 | 2 | `debug 陈列示例` |
 | `app/lib/src/pages/books/book_form_sheet.dart` | 207 | 6 | `CNY 基准判断` |

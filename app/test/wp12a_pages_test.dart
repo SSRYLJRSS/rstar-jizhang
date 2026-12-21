@@ -11,7 +11,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/design/components/detail_row.dart';
 import 'package:rstar_flutter/src/design/components/key_pad.dart';
+import 'package:rstar_flutter/src/design/components/trailing_amount_column.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/holiday_service.dart';
 import 'package:rstar_flutter/src/pages/calendar_page.dart';
@@ -261,6 +263,34 @@ void main() {
 
     // 多条明细间有 Divider。
     expect(find.byType(Divider), findsOneWidget);
+
+    // Item 72B：选中日明细走对齐固定金额槽，组内共用同一 A 且右缘一致。
+    final detailRows = tester
+        .widgetList<DetailRow>(find.byType(DetailRow))
+        .toList();
+    expect(detailRows, hasLength(2));
+    for (final row in detailRows) {
+      expect(row.amountColumnWidth, isNotNull);
+    }
+    final amountSlots = find.byType(TrailingAmountColumn);
+    expect(amountSlots, findsNWidgets(2));
+    final widths = tester
+        .widgetList<TrailingAmountColumn>(amountSlots)
+        .map((TrailingAmountColumn slot) => slot.width)
+        .toSet();
+    expect(widths, hasLength(1));
+    final rights = <double>[
+      for (var i = 0; i < 2; i++)
+        tester
+            .getRect(
+              find.descendant(
+                of: amountSlots.at(i),
+                matching: find.byType(RichText),
+              ),
+            )
+            .right,
+    ];
+    expect(rights[1], closeTo(rights[0], 0.5));
 
     // 点击明细触发编辑回调。
     await tester.tap(find.text('A'));

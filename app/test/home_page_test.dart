@@ -10,10 +10,14 @@
 // 测试注入合成 HomeSnapshot（展示层与 bridge 加载已分离），不触碰真实账单。
 
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/components/day_group_card.dart';
+import 'package:rstar_flutter/src/design/components/detail_row.dart';
+import 'package:rstar_flutter/src/design/components/trailing_amount_column.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/home_prefs.dart';
 import 'package:rstar_flutter/src/pages/home_page.dart';
@@ -28,6 +32,9 @@ DetailDto _detail({
   String category = '餐饮',
   int photoCount = 0,
   String imgJson = '',
+  int amountCents = 1234,
+  String account = '现金',
+  String remark = '',
 }) => DetailDto(
   bookId: 1,
   budgetExclude: false,
@@ -35,11 +42,11 @@ DetailDto _detail({
   id: id,
   detailType: 0,
   timeMs: DateTime(2026, 11, 28, 12, 30).millisecondsSinceEpoch,
-  amountCents: 1234,
+  amountCents: amountCents,
   sign: '-',
   categoryName: category,
-  accountName: '现金',
-  remark: '',
+  accountName: account,
+  remark: remark,
   groupId: 1,
   categoryId: 2,
   accountId: 1,
@@ -160,6 +167,45 @@ Future<void> _pump(
     ),
   );
   await tester.pumpAndSettle();
+}
+
+var _robotoLoaded = false;
+
+Future<void> _ensureRoboto() async {
+  if (_robotoLoaded) return;
+  final artifacts = File(Platform.resolvedExecutable).parent.parent.parent.path;
+  final sep = Platform.pathSeparator;
+  final loader = FontLoader('Roboto');
+  for (final name in const <String>[
+    'roboto-regular.ttf',
+    'roboto-medium.ttf',
+    'roboto-bold.ttf',
+  ]) {
+    final bytes = File('$artifacts${sep}material_fonts$sep$name')
+        .readAsBytesSync();
+    loader.addFont(Future<ByteData>.value(ByteData.view(bytes.buffer)));
+  }
+  await loader.load();
+  _robotoLoaded = true;
+}
+
+List<({double width, Rect rect})> _amountSlots(
+  WidgetTester tester,
+  Finder scope,
+) {
+  final slots = find.descendant(
+    of: scope,
+    matching: find.byType(TrailingAmountColumn),
+  );
+  final out = <({double width, Rect rect})>[];
+  for (var i = 0; i < slots.evaluate().length; i++) {
+    final slot = slots.at(i);
+    final width = tester.widget<TrailingAmountColumn>(slot).width;
+    final rich = find.descendant(of: slot, matching: find.byType(RichText));
+    expect(rich, findsOneWidget);
+    out.add((width: width, rect: tester.getRect(rich)));
+  }
+  return out;
 }
 
 void main() {
@@ -420,6 +466,150 @@ void main() {
       await _pump(tester, () async => _snapshot(days: <DayGroupDto>[_day(28)]));
 
       expect(find.byType(PhotoThumbStrip), findsNothing);
+    });
+  });
+
+  group('首页 · 明细金额列固定槽（Item 72B）', () {
+    setUpAll(_ensureRoboto);
+
+    DayGroupDto twoRowDay() => DayGroupDto(
+      year: 2026,
+      month: 11,
+      day: 28,
+      weekdayIndex: 0,
+      expenseCents: 1234,
+      incomeCents: 0,
+      rows: <DetailDto>[
+        _detail(
+          id: 1,
+          category: 'Food',
+          amountCents: 1234,
+          account: 'Cash',
+          remark: 'Lunch',
+        ),
+        _detail(
+          id: 2,
+          category: 'A very long category name for narrow screens',
+          amountCents: 1234567,
+          account: 'Credit card',
+          remark: 'Dinner with a long note',
+        ),
+      ],
+    );
+
+    testWidgets('320dp：日分组明细共用同一 A、右缘对齐且 amountColumnWidth 非空', (tester) async {
+      tester.view.physicalSize = const Size(320, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        _host(
+          HomePage(
+            key: UniqueKey(),
+            bookId: 1,
+            loadSnapshot: () async =>
+                _snapshot(expense: 1234, days: <DayGroupDto>[twoRowDay()]),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      final rows = tester
+          .widgetList<DetailRow>(find.byType(DetailRow))
+          .toList();
+      expect(rows, hasLength(2));
+      for (final row in rows) {
+        expect(row.amountColumnWidth, isNotNull);
+      }
+      final slots = _amountSlots(tester, find.byType(DayGroupCard));
+      expect(slots, hasLength(2));
+      final a = slots.first.width;
+      expect(a, inInclusiveRange(88, 100));
+      for (final s in slots) {
+        expect(s.width, closeTo(a, 0.001));
+        expect(s.rect.right, closeTo(slots.first.rect.right, 0.5));
+      }
+      // 账户名在副行，不进入金额槽。
+      final slot = find.byType(TrailingAmountColumn);
+      expect(
+        find.descendant(of: slot, matching: find.textContaining('Cash')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: slot, matching: find.textContaining('Credit card')),
+        findsNothing,
+      );
+      expect(find.textContaining('Lunch'), findsOneWidget);
+      expect(
+        tester.widget<TrailingAmountColumn>(slot.at(0)).width,
+        closeTo(rows.first.amountColumnWidth!, 0.001),
+      );
+      // 长标题省略不溢出。
+      final longTitle = tester.widget<Text>(
+        find.text('A very long category name for narrow screens'),
+      );
+      expect(longTitle.maxLines, 1);
+      expect(longTitle.overflow, TextOverflow.ellipsis);
+    });
+
+    testWidgets('320dp 2.0x：日分组明细不溢出且金额槽右缘对齐', (tester) async {
+      tester.view.physicalSize = const Size(320, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final day = DayGroupDto(
+        year: 2026,
+        month: 11,
+        day: 28,
+        weekdayIndex: 0,
+        expenseCents: 1234,
+        incomeCents: 0,
+        rows: <DetailDto>[
+          _detail(
+            id: 1,
+            category: 'A very long category name for narrow screens',
+            amountCents: 987654321098,
+            account: 'Cash',
+            remark: 'Lunch',
+          ),
+          _detail(
+            id: 2,
+            category: 'Food',
+            amountCents: 1234,
+            account: 'Credit card',
+            remark: '',
+          ),
+        ],
+      );
+      await tester.pumpWidget(
+        _host(
+          Builder(
+            builder: (BuildContext context) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: const TextScaler.linear(2.0)),
+              child: HomePage(
+                key: UniqueKey(),
+                bookId: 1,
+                loadSnapshot: () async =>
+                    _snapshot(expense: 1234, days: <DayGroupDto>[day]),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final slots = _amountSlots(tester, find.byType(DayGroupCard));
+      expect(slots, hasLength(2));
+      expect(slots.first.width, inInclusiveRange(88, 100));
+      for (final s in slots) {
+        expect(
+          s.rect.right,
+          closeTo(slots.first.rect.right, 0.5),
+          reason: '2.0x 金额槽右缘必须对齐',
+        );
+      }
     });
   });
 }

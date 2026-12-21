@@ -40,6 +40,7 @@ import '../design/components/money_text.dart';
 import '../design/components/picker_sheet.dart';
 import '../design/components/pill_tabs.dart';
 import '../design/components/section_header.dart';
+import '../design/components/trailing_amount_column.dart';
 import '../design/tokens.dart';
 import '../format.dart';
 import '../l10n.dart';
@@ -1001,25 +1002,58 @@ class _GroupCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
-    return AppCard(
-      padding: EdgeInsets.zero,
-      child: Column(
-        children: <Widget>[
-          _header(context, s),
-          if (!collapsed) _body(context, s),
-        ],
+    final currency = CurrencyScope.currencyOf(context);
+    // 组头合计 + 全部账户余额 + 隐藏掩码一起采样，组头与账户行共用同一槽宽 A。
+    final amountStrings = <String>[
+      moneyNumberTextOf(
+        group.totalCents,
+        currency: currency,
+        kind: group.totalCents < 0 ? MoneyKind.expense : MoneyKind.neutral,
       ),
+      for (final account in group.accounts)
+        moneyNumberTextOf(
+          account.balanceCents,
+          currency: currency,
+          kind: account.balanceCents < 0
+              ? MoneyKind.expense
+              : MoneyKind.neutral,
+        ),
+      _maskedAmount,
+    ];
+    return AmountColumnLayout(
+      horizontalPadding: Tokens.s16 * 2,
+      leadingFixed: Tokens.avatarMd + Tokens.s12,
+      trailingSlotWidth: 0,
+      amountStrings: amountStrings,
+      currency: currency,
+      amountStyle: amountColumnBodyStyle(context),
+      builder: (BuildContext context, double amountColumnWidth, double _) {
+        return AppCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: <Widget>[
+              _header(context, s, amountColumnWidth),
+              if (!collapsed) _body(context, s, amountColumnWidth),
+            ],
+          ),
+        );
+      },
     );
   }
 
   /// 账户行区域：可拖动时用可重排列表，否则保持普通列（测试/无回调用）。
-  Widget _body(BuildContext context, RstarStrings s) {
+  Widget _body(BuildContext context, RstarStrings s, double amountColumnWidth) {
     if (onReorderAccounts == null) {
       return Column(
         children: <Widget>[
           for (var i = 0; i < group.accounts.length; i++) ...<Widget>[
             if (i > 0) _divider(context),
-            _row(context, s, group.accounts[i]),
+            _row(
+              context,
+              s,
+              group.accounts[i],
+              amountColumnWidth: amountColumnWidth,
+            ),
           ],
         ],
       );
@@ -1030,7 +1064,7 @@ class _GroupCard extends StatelessWidget {
       padding: EdgeInsets.zero,
       buildDefaultDragHandles: false,
       itemCount: group.accounts.length,
-      itemBuilder: (context, i) => _item(context, s, i),
+      itemBuilder: (context, i) => _item(context, s, i, amountColumnWidth),
       // `onReorderItem` 的 newIndex 已按「移除后插入」调整，不要再减 1。
       onReorderItem: _onReorder,
     );
@@ -1045,14 +1079,25 @@ class _GroupCard extends StatelessWidget {
   );
 
   /// 可重排列表项：分隔线随行移动，行本身保留原点击 / 长按行为。
-  Widget _item(BuildContext context, RstarStrings s, int index) {
+  Widget _item(
+    BuildContext context,
+    RstarStrings s,
+    int index,
+    double amountColumnWidth,
+  ) {
     final a = group.accounts[index];
     return Column(
       key: ValueKey<String>('account-reorder-item-${a.id}'),
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         if (index > 0) _divider(context),
-        _row(context, s, a, dragIndex: index),
+        _row(
+          context,
+          s,
+          a,
+          amountColumnWidth: amountColumnWidth,
+          dragIndex: index,
+        ),
       ],
     );
   }
@@ -1069,8 +1114,12 @@ class _GroupCard extends StatelessWidget {
     callback(ids);
   }
 
-  /// 组头：左名称、右合计（整行可点，折叠箭头只是折叠状态的指示）。
-  Widget _header(BuildContext context, RstarStrings s) {
+  /// 组头：左箭头 + 名称、右固定金额槽（整行可点，箭头只是折叠状态的指示）。
+  Widget _header(
+    BuildContext context,
+    RstarStrings s,
+    double amountColumnWidth,
+  ) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     return Material(
@@ -1084,6 +1133,17 @@ class _GroupCard extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
             child: Row(
               children: <Widget>[
+                AnimatedRotation(
+                  turns: collapsed ? -0.25 : 0,
+                  duration: Tokens.chipDuration,
+                  curve: Tokens.chipCurve,
+                  child: Icon(
+                    Icons.expand_more,
+                    size: Tokens.iconMd,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(width: Tokens.s4),
                 Expanded(
                   child: Text(
                     s.accountGroupName(group.index),
@@ -1095,11 +1155,10 @@ class _GroupCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: Tokens.s8),
-                Flexible(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerRight,
+                if (amountColumnWidth > 0) ...<Widget>[
+                  const SizedBox(width: Tokens.s8),
+                  TrailingAmountColumn(
+                    width: amountColumnWidth,
                     child: hideAmount
                         ? _maskText(
                             fontSize: Tokens.fontBody,
@@ -1115,18 +1174,7 @@ class _GroupCard extends StatelessWidget {
                             textAlign: TextAlign.right,
                           ),
                   ),
-                ),
-                const SizedBox(width: Tokens.s4),
-                AnimatedRotation(
-                  turns: collapsed ? -0.25 : 0,
-                  duration: Tokens.chipDuration,
-                  curve: Tokens.chipCurve,
-                  child: Icon(
-                    Icons.expand_more,
-                    size: Tokens.iconMd,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
+                ],
               ],
             ),
           ),
@@ -1143,6 +1191,7 @@ class _GroupCard extends StatelessWidget {
     BuildContext context,
     RstarStrings s,
     AccountRowDto a, {
+    required double amountColumnWidth,
     int? dragIndex,
   }) {
     final theme = Theme.of(context);
@@ -1191,11 +1240,10 @@ class _GroupCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                const SizedBox(width: Tokens.s8),
-                Flexible(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerRight,
+                if (amountColumnWidth > 0) ...<Widget>[
+                  const SizedBox(width: Tokens.s8),
+                  TrailingAmountColumn(
+                    width: amountColumnWidth,
                     child: hideAmount
                         ? _maskText(
                             fontSize: Tokens.fontBody,
@@ -1211,7 +1259,7 @@ class _GroupCard extends StatelessWidget {
                             textAlign: TextAlign.right,
                           ),
                   ),
-                ),
+                ],
               ],
             ),
           ),
