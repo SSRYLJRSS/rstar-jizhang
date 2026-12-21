@@ -68,6 +68,14 @@ check_skill_metadata() {
   "${PY_CMD[@]}" scripts/package_skillhub.py --check
 }
 
+check_write_gates() {
+  if [ "${#PY_CMD[@]}" -eq 0 ]; then
+    echo "FAIL: 未找到可用的 Python 3.8+（尝试 python3 / python / py -3）"
+    return 1
+  fi
+  "${PY_CMD[@]}" scripts/check-write-gates.py
+}
+
 check_photo_package() {
   if [ "${#PY_CMD[@]}" -eq 0 ]; then
     echo "FAIL: 未找到可用的 Python 3.8+（尝试 python3 / python / py -3）"
@@ -148,6 +156,10 @@ step "test floor" \
 step "check-source" \
   "bash scripts/check-source.sh" \
   bash scripts/check-source.sh
+
+step "check-write-gates" \
+  "python scripts/check-write-gates.py" \
+  check_write_gates
 
 step "check-source selftest" \
   "bash scripts/check-source-selftest.sh" \
