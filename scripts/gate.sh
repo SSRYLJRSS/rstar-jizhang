@@ -149,6 +149,10 @@ step "check-source" \
   "bash scripts/check-source.sh" \
   bash scripts/check-source.sh
 
+step "check-source selftest" \
+  "bash scripts/check-source-selftest.sh" \
+  bash scripts/check-source-selftest.sh
+
 step "flutter pub get" \
   "cd app && $FLUTTER_CMD pub get（会按镜像改写 pubspec.lock，门禁脚本随即恢复）" \
   run_pub_get

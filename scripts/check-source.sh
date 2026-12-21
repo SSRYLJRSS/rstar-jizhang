@@ -50,7 +50,7 @@ fail=0
 # 文档引述规范句（如「不加 #[ignore]」）不构成降门槛；PII（真实路径、令牌）对全部
 # 文件生效，文档泄漏同样要拦。门禁脚本自身含判据字面量，仍跳过 scripts/ 与 .github/。
 src_added=$(added_lines | awk -F'\t' '$1 ~ /\.(rs|dart|kt|java)$/')
-red_src=$(printf '%s\n' "$src_added" | grep -E '#\[ignore\]|xit\(|@Ignore|assert!\(true\)|amount_cents=' || true)
+red_src=$(printf '%s\n' "$src_added" | grep -E '#\[ignore\]|(^|[^A-Za-z0-9_$])xit\(|@Ignore|assert!\(true\)|amount_cents=' || true)
 red_pii=$(added_lines | awk -F'\t' '$1 !~ /^(scripts|\.github)\//' | grep -E 'C:\\+Users|eyJ[A-Za-z0-9]{20,}' || true)
 red=$(printf '%s\n%s\n' "$red_src" "$red_pii" | grep -v '^$' || true)
 if [ -n "$red" ]; then
