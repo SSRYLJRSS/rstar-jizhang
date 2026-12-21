@@ -6,6 +6,7 @@
 
 import hashlib
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -18,12 +19,16 @@ REPO_ROOT = os.path.dirname(SCRIPT_DIR)
 SKILL_SRC = os.path.join(REPO_ROOT, "skills", "rstar-ledger-converter")
 DOCS_IMPORT = os.path.join(REPO_ROOT, "docs", "import")
 
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+import package_skillhub  # noqa: E402
+
 sys.path.insert(0, os.path.join(SKILL_SRC, "scripts"))
 from ledger_common import SPEC_FILENAME, SPEC_SHA_FILENAME, verify_spec_sha  # noqa: E402
 
 TOP_NAME = "rstar-ledger-converter"
-DEFAULT_OUT = os.path.join("dist", "rstar-ledger-converter-skill-v1.zip")
 ZIP_DATE = (2020, 1, 1, 0, 0, 0)
+SEMVER_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 
 
 class PackageError(Exception):
@@ -67,18 +72,48 @@ def load_version():
         text = data.decode("utf-8").strip()
     except UnicodeDecodeError:
         raise PackageError("VERSION is not valid UTF-8")
-    if not text or text.split(".")[0] != "1":
+    if not text or not SEMVER_RE.match(text):
+        raise PackageError("VERSION must be SemVer MAJOR.MINOR.PATCH")
+    if text.split(".")[0] != "1":
         raise PackageError("VERSION major must be 1 for the v1 skill package")
     return text, data
+
+
+def default_out_rel(version=None):
+    if version is None:
+        version, _version_bytes = load_version()
+    return os.path.join("dist", TOP_NAME + "-skill-" + version + ".zip")
 
 
 def build_package(stage_root):
     root = os.path.join(stage_root, TOP_NAME)
     os.makedirs(root)
 
-    _version, version_bytes = load_version()
+    version, version_bytes = load_version()
     write_bytes(os.path.join(root, "VERSION"), version_bytes)
     write_bytes(os.path.join(root, "SKILL.md"), read_bytes(os.path.join(SKILL_SRC, "SKILL.md")))
+
+    write_bytes(os.path.join(root, "LICENSE"), read_bytes(os.path.join(REPO_ROOT, "LICENSE")))
+    quickstart_text = read_bytes(
+        os.path.join(REPO_ROOT, "docs", "skills", "quick-start.md")
+    ).decode("utf-8")
+    try:
+        quickstart_text = package_skillhub.adapt_quickstart(
+            quickstart_text, "ledger-converter"
+        )
+    except package_skillhub.SkillHubError as exc:
+        raise PackageError(str(exc))
+    write_bytes(os.path.join(root, "QUICKSTART.md"), quickstart_text.encode("utf-8"))
+    readme = (
+        "# rstar-ledger-converter\n\n"
+        "R星账单转换 Skill（版本 " + version + "）。\n\n"
+        "- 快速上手：[QUICKSTART.md](QUICKSTART.md)\n"
+        "- Skill 说明：[SKILL.md](SKILL.md)\n"
+        "- 来源与校验和：[references/SOURCES.md](references/SOURCES.md)\n"
+        "- 文件校验：[SHA256SUMS](SHA256SUMS)\n\n"
+        "本包脚本只在本地运行、不联网；示例全部为合成数据，不要把真实账单、截图或令牌交给云端模型。\n"
+    )
+    write_bytes(os.path.join(root, "README.md"), readme.encode("utf-8"))
 
     copy_tree_files(os.path.join(SKILL_SRC, "references"), os.path.join(root, "references"))
     copy_tree_files(os.path.join(SKILL_SRC, "templates"), os.path.join(root, "templates"))
@@ -118,6 +153,9 @@ def build_package(stage_root):
         "- `scripts/` ← `skills/rstar-ledger-converter/scripts/`（Python 3.8+ 纯标准库，零联网）",
         "- `SKILL.md` ← `skills/rstar-ledger-converter/SKILL.md`",
         "- `VERSION` ← `skills/rstar-ledger-converter/VERSION`",
+        "- `LICENSE` ← 仓库根 `LICENSE`（逐字节原样复制，MIT）",
+        "- `QUICKSTART.md` ← `docs/skills/quick-start.md`（仅改写相对链接为包内路径或仓库地址）",
+        "- `README.md`（由打包器生成的包内导航）",
         "",
         "`SHA256SUMS` 覆盖包内除自身外的全部文件（格式 `<sha256>  <path>`）；可在包根运行 `sha256sum -c SHA256SUMS` 校验。",
         "",
@@ -189,8 +227,14 @@ def main(argv):
         sys.stderr.write("error: " + usage_error + "\n")
         sys.stderr.write("usage: package_import_skill.py [--out <zip>]\n")
         return 2
+    try:
+        version, _version_bytes = load_version()
+    except PackageError as exc:
+        sys.stderr.write("error: " + str(exc) + "\n")
+        return 1
+    default_out = default_out_rel(version)
     if out_arg is None:
-        out_path = os.path.join(REPO_ROOT, DEFAULT_OUT)
+        out_path = os.path.join(REPO_ROOT, default_out)
     elif os.path.isabs(out_arg):
         out_path = out_arg
     else:
@@ -224,7 +268,7 @@ def main(argv):
         sys.stdout.write("files: %d\n" % file_count)
         sys.stdout.write("zip sha256: " + zip_digest + "\n")
         if out_arg is None:
-            sys.stdout.write("wrote: " + DEFAULT_OUT.replace(os.sep, "/") + "\n")
+            sys.stdout.write("wrote: " + default_out.replace(os.sep, "/") + "\n")
         return 0
     finally:
         shutil.rmtree(stage, ignore_errors=True)

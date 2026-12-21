@@ -190,7 +190,7 @@ python3 skills/rstar-rule-author/scripts/self_test.py --root .
 bash scripts/check-rule-skill.sh
 ```
 
-- 打包默认输出 `dist/rstar-rule-author-skill-v1.zip`（零依赖、不联网；`dist/` 被忽略，不提交）；解压后可运行
+- 打包默认输出 `dist/rstar-rule-author-skill-<version>.zip`（版本取自 `VERSION`，零依赖、不联网；`dist/` 被忽略，不提交；新命名与 SkillHub 变体见第 8 节）；解压后可运行
   `python <解压>/rstar-rule-author/scripts/self_test.py --root <解压>/rstar-rule-author` 复核。对外分发前先获
   owner 明确请求。
 - 根 `.gitattributes` 已固定 `docs/rules/** -text` 与 `skills/** -text`，冻结规范、sha 与 Skill 源在 Windows
@@ -201,3 +201,32 @@ bash scripts/check-rule-skill.sh
 - 工具错误（退出码 1/2）只打印稳定错误码、字段路径与简短 detail，不输出绝对路径、输入原文、完整 URL 或
   token；`--json` 为固定键序紧凑输出。测试只用合成数据与测试设备，取证后按
   `skills/rstar-rule-author/references/evidence-collection.md` 清理 `/sdcard/window.xml` 与本地临时文件。
+
+## 8. Skill 打包、SemVer 与 SkillHub 变体（item 78）
+
+- 版本唯一源：`skills/rstar-rule-author/VERSION` 与 `skills/rstar-ledger-converter/VERSION`（SemVer
+  `X.Y.Z`，单行 + LF）。升版本时同步改 `scripts/skill-distribution.json` 的 `version` 与 `file`；
+  转换 Skill 在 item 78-A 是未发布的基线 `1.0.0`，由 item 79-A 升 `1.1.0` 后与规则 `1.0.0` 一次发布。
+- SkillHub frontmatter（`slug`/`version`/`displayName`/`summary`/`license`/`homepage`/`tags`）只在
+  `scripts/package_skillhub.py` 生成的副本里注入；**不要写回仓库源 `skills/**/SKILL.md`**。
+  `python3 scripts/package_skillhub.py --check` 会校验两个 Skill 的元数据、`VERSION` 一致与源 frontmatter
+  不含平台字段；`check-rule-skill.sh`/`check-import-skill.sh` 另有非法 slug、非法 SemVer、版本不一致等负例。
+- 快速上手页唯一源是 `docs/skills/quick-start.md`；两个打包器把它复制为包内 `QUICKSTART.md`，并只改写
+  相对链接（本 Skill 文件改为包内路径，另一个 Skill 或仓库其他文档改为 GitHub 地址）。新增/修改快速上手
+  里的相对链接时，要确认 `package_skillhub.adapt_quickstart` 能处理；未适配的相对链接会让打包与门禁失败。
+  `check-docs.sh` 校验仓库内链接，包内链接由打包校验兜底。
+- 常用命令（仓库根；Python 3.8+ 标准库、零联网；Windows 上 `python3` 不可用换 `python` 或 `py -3`）：
+
+  ```sh
+  python3 scripts/package_rule_skill.py     # dist/rstar-rule-author-skill-<version>.zip
+  python3 scripts/package_import_skill.py   # dist/rstar-ledger-converter-skill-<version>.zip
+  python3 scripts/package_skillhub.py --skill rule-author
+  python3 scripts/package_skillhub.py --skill ledger-converter
+  python3 scripts/package_skillhub.py --check
+  ```
+
+  `dist/` 被忽略，不提交；`package_skillhub.py` 输出 `dist/skillhub/<slug>/` 目录，供 owner 在 SkillHub
+  账号侧同步/发布使用（不在仓库内发布）。
+- 解包后验证（在包根执行）：`sha256sum -c SHA256SUMS` 与 `python3 scripts/self_test.py --root .`；Windows 上
+  `sha256sum` 用 Git Bash 自带命令。冻结文件（`docs/rules/**`、`docs/import/**`、
+  `skills/rstar-ledger-converter/references/standard-ledger-v1.*`）不得改动，打包只做逐字节复制（`cmp`/sha 兜底）。

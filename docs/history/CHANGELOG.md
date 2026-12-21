@@ -197,3 +197,10 @@ JPEG 85 白底、不承诺与记账页逐字节一致；崩溃瞬间孤儿按阈
 - 删除前会弹出确认，说明将删除的一级组和二级分类数量（含连带删除的子分类），并提醒：一级组会连带软删名下分类，历史明细保留但分类不再可选，同账本回收站中组和其子分类需要分别恢复；孤儿分类恢复后若所属组仍未恢复，可能仍不可见并再次被检查出。
 - 确认后整批生效或全部不改；如果期间数据发生变化会提示重新检查，并保留当前选择；成功后留在结果页刷新并提示已删除多少分类、还剩多少问题。
 - 旧库已有重复不会被自动清理；复制分类仍会跳过已存在的同名项，不会清理目标库已有重复，也不会再新增重复。
+
+## 2026-12-21 两个 Skill 的发布准备（item 78-A；不发布）
+
+- 新增面向普通用户的 5 步快速上手页 [`docs/skills/quick-start.md`](../skills/quick-start.md)：区分能执行本地脚本的 Agent 与纯聊天云端助手、两类加载方式、两段可复制首条提示词与纯聊天限制、准备文件与合成示例试用、会/不会做什么、本地与云端隐私对比；同步加入 `docs/README.md` 索引，并作为 `QUICKSTART.md` 打进两个 Skill 包。
+- 两个 Skill 的 `VERSION` 改为 SemVer（规则 `1.0.0`；转换 `1.0.0` 为基线、**不发布**，item 79-A 随图文包升 `1.1.0`）；新增 `scripts/skill-distribution.json` 记录 `slug`/`displayName`/`version`/`license`/`homepage`/`tags`/`summary`/`skillDir`/`entry`/`file`（`version` 必须与 `VERSION` 逐字符相等）。
+- `scripts/package_rule_skill.py`/`scripts/package_import_skill.py` 输出 SemVer 文件名（如 `rstar-rule-author-skill-1.0.0.zip`），包内新增 `LICENSE`、`README.md`、`QUICKSTART.md`（链接适配），保持确定性 ZIP、冻结规范/向量逐字节复制与 `SHA256SUMS`；`scripts/package_skillhub.py` 复用两打包器生成 SkillHub 变体（只改生成副本的 frontmatter，不写回源 `SKILL.md`），重算 `SHA256SUMS`、跑自测与链接检查，输出 `dist/skillhub/<slug>/`。
+- `scripts/check-rule-skill.sh`/`scripts/check-import-skill.sh` 增加确定性、版本/元数据一致、`LICENSE`/`QUICKSTART.md` 一致、包内容与 SkillHub 变体/负例校验；`scripts/gate.sh` 新增 `check-skill-metadata` 步骤。`docs/maintenance/release.md` 写明 GitHub 先发 + owner SkillHub 同步/回链流程（未执行任何发布动作），`docs/maintenance/pitfalls.md` 补充打包/版本/链接适配排错，规则作者 Skill 文档同步新文件名与包内容。仅 Skill/脚本/文档改动，不改 App/Rust/原生代码、不发布。

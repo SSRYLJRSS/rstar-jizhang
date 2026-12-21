@@ -105,12 +105,17 @@ OCR 币种非法或与账本主币不一致时分别得到 `ocr_invalid_currency
 仓库内打包（零依赖、不联网）：
 
 ```sh
-python scripts/package_rule_skill.py --out dist/rstar-rule-author-skill-v1.zip
+python scripts/package_rule_skill.py
+# 默认按 VERSION 输出 dist/rstar-rule-author-skill-<version>.zip（例如 1.0.0）
+# 也可用 --out 指定输出路径
 ```
 
 打包器在临时目录构造顶层 `rstar-rule-author/`，逐字节复制冻结规范 md 与 sha 文件到 `references/`，
-复制 `examples/`、`test-vectors/`、`scripts/`、`templates/`、`references/`、`SKILL.md`、`VERSION`，
+复制 `examples/`、`test-vectors/`、`scripts/`、`templates/`、`references/`、`SKILL.md`、`VERSION`、
+`LICENSE`、`README.md`、`QUICKSTART.md`（快速上手页，链接改写为包内路径或仓库地址），
 生成 `references/SOURCES.md` 与 `SHA256SUMS`，并校验规范 md 的 SHA-256 与 sha 文件一致。`dist/` 不提交。
+发布包版本来自 `VERSION`（SemVer）；SkillHub 变体由 `scripts/package_skillhub.py` 生成，不把平台
+frontmatter 字段写回本文件。
 
 安装：把 zip 解压出的 `rstar-rule-author/` 目录整体复制到你的 agent harness 的 skills 目录即可使用。
 也可以直接运行仓库内自测：

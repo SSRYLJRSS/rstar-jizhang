@@ -57,18 +57,20 @@
 
   ```sh
   python scripts/package_rule_skill.py
-  # 默认输出 dist/rstar-rule-author-skill-v1.zip；可用 --out 指定
+  # 默认按 VERSION 输出 dist/rstar-rule-author-skill-<version>.zip；可用 --out 指定
   ```
 
   产物顶层固定 `rstar-rule-author/`；`references/rule-pack-v1.md` 与 `.sha256` 逐字节复制且无头注；
   `examples/`、`test-vectors/`、`scripts/`、`templates/`、`references/`（含教程、`SOURCES.md`）、`SKILL.md`
-  （仅把 `../../docs/rules/` 链接改为包内本地相对链接）、`VERSION`、`SHA256SUMS` 一并入包。打包前会校验
+  （仅把 `../../docs/rules/` 链接改为包内本地相对链接）、`VERSION`、`LICENSE`、`README.md`、`QUICKSTART.md`
+  （快速上手页）、`SHA256SUMS` 一并入包。打包前会校验
   规范 md 的 SHA-256 与 sha 文件一致；`dist/` 已在忽略列表，不提交 zip。
 - 安装：解压 zip，把 `rstar-rule-author/` 目录整体复制到 agent harness 的 skills 目录即可；也可直接运行
   解压目录内 `scripts/self_test.py --root <解压目录>/rstar-rule-author` 复核。
 - 仓库门禁：`bash scripts/check-rule-skill.sh` 会静态检查 `skills/**/*.md` 相对链接、打包到临时目录并解压，
-  断言 zip 顶层、规范 md 与 sha 文件字节一致（`cmp`）、`SHA256SUMS` 全部匹配、包内 md 链接存在，并运行
-  解压包内自测；`bash scripts/gate.sh` 已包含该步骤。
+  断言确定性、zip 顶层、规范 md 与 sha 文件字节一致（`cmp`）、`SHA256SUMS` 全部匹配、包内 md 链接存在、
+  `LICENSE`/`QUICKSTART.md` 与仓库一致，并运行解压包内自测与 SkillHub 变体校验；`bash scripts/gate.sh`
+  已包含该步骤。
 - 对外分发（GitHub Release 资产、博客附件、群文件等）必须先获得仓库 owner 的明确请求；默认只在仓库内
   与本地验证，不自动发布、不推送 zip 到第三方服务。
 

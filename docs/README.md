@@ -17,6 +17,7 @@
 | [`maintenance/`](maintenance/) | 审计报告等一次性维护记录 | 按文件名取用 |
 | [`adr/`](adr/) | 架构决策记录 + 索引（含已批准生效的 ADR-0086～0089 体检重构决策） | 想改结构/依赖/schema 时 |
 | [`rules/`](rules/) | 规则包 v1 冻结规范、校验和、合成示例与作者校验/模拟工具入口 | 编写、校验或模拟规则包时 |
+| [`skills/quick-start.md`](skills/quick-start.md) | 两个 AI 助手 Skill（规则作者 / 账单转换）的快速上手：助手类型、加载方式、首条提示词、合成示例试用与隐私边界 | 第一次使用 Skill 时 |
 | [`ui-spec/`](ui-spec/) | 页面结构、设计语言、逐页规格、差距表 | 改 UI 前 |
 | [`research/`](research/) | 原 App 的功能/数据模型/自动记账规则调研 | 需要"原版怎么做"时 |
 | [`backlog/`](backlog/) | 未完成的事项与新工作包 | 领任务时 |

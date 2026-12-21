@@ -2,11 +2,15 @@
 # 规则作者 Skill 门禁：
 # 1) 找可执行的 Python 3.8+（python3 / python / py -3，找不到失败）；
 # 2) 静态检查 skills/**/*.md 的相对 Markdown 链接存在；
-# 3) 打包到临时目录并解压，断言 zip 顶层仅 rstar-rule-author/、规范 md/sha 文件逐字节一致且
-#    原始字节 sha256 严格匹配（LF，无 CRLF 规范化）、SHA256SUMS 覆盖且全部匹配、包内 md 链接存在；
-# 4) CRLF 规范 md 负例必须被 verify_spec_sha 与 self_test 拒绝；模板可校验；
-# 5) 运行仓库根与解压包内 self_test.py，打印规范 sha256 与各 suite 用例数。
+# 3) 连续打包两次断言确定性，zip 文件名按 VERSION（SemVer）生成；
+# 4) 解压后断言 zip 顶层仅 rstar-rule-author/、规范 md/sha 逐字节一致且原始字节 sha256 严格匹配
+#    （LF，无 CRLF 规范化）、SHA256SUMS 覆盖且全部匹配、包内 md 链接存在，LICENSE/VERSION/
+#    QUICKSTART.md（源 + 链接改写）与仓库一致；
+# 5) package_skillhub.py 生成 SkillHub 变体：确定性、frontmatter 必填字段/版本一致、负例拒绝；
+# 6) CRLF 规范 md 负例必须被 verify_spec_sha 与 self_test 拒绝；模板可校验；
+# 7) 运行仓库根与解压包内 self_test.py，打印规范 sha256 与各 suite 用例数。
 set -uo pipefail
+export PYTHONDONTWRITEBYTECODE=1
 
 cd "$(git rev-parse --show-toplevel 2>/dev/null)" || {
   echo "check-rule-skill: 不在 git 仓库里"
@@ -49,6 +53,13 @@ fail() {
   exit 1
 }
 
+SKILL_DIR="skills/rstar-rule-author"
+VERSION_FILE="$SKILL_DIR/VERSION"
+[ -f "$VERSION_FILE" ] || fail "缺少 $VERSION_FILE"
+SKILL_VERSION=$(tr -d '\r\n' < "$VERSION_FILE")
+printf '%s\n' "$SKILL_VERSION" | grep -Eqx '(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)' \
+  || fail "VERSION 不是 SemVer MAJOR.MINOR.PATCH：$SKILL_VERSION"
+
 # 1) 静态检查 skills/**/*.md 的相对链接。
 echo "== skill markdown links"
 "${PY_CMD[@]}" - <<'PY' || fail "skills/**/*.md 存在无法解析的相对链接"
@@ -81,12 +92,28 @@ if violations:
 print("skills markdown links: ok")
 PY
 
-# 2) 打包到临时目录。
-ZIP_FILE="$WORK_DIR/rstar-rule-author-skill-v1.zip"
+# 2) 打包到临时目录（连续两次验证确定性）。
+ZIP_FILE="$WORK_DIR/rstar-rule-author-skill-$SKILL_VERSION.zip"
+ZIP_FILE_2="$WORK_DIR/rstar-rule-author-skill-$SKILL_VERSION-check2.zip"
 UNPACK_DIR="$WORK_DIR/unpack"
-echo "== package rule skill"
+echo "== package rule skill (determinism check)"
 OUTPUT=$("${PY_CMD[@]}" scripts/package_rule_skill.py --out "$ZIP_FILE") || fail "打包失败"
 printf '%s\n' "$OUTPUT"
+"${PY_CMD[@]}" scripts/package_rule_skill.py --out "$ZIP_FILE_2" >/dev/null || fail "打包失败（第 2 次）"
+cmp -s "$ZIP_FILE" "$ZIP_FILE_2" || fail "两次打包产物字节不一致（非确定性）"
+echo "package determinism: ok"
+"${PY_CMD[@]}" - "$SKILL_VERSION" <<'PY' || fail "默认 zip 文件名未按 VERSION 生成"
+import os, sys
+sys.path.insert(0, "scripts")
+import package_rule_skill
+
+expected = "dist/rstar-rule-author-skill-" + sys.argv[1] + ".zip"
+actual = package_rule_skill.default_out_rel(sys.argv[1]).replace(os.sep, "/")
+if actual != expected:
+    print("FAIL: " + actual + " != " + expected)
+    sys.exit(1)
+print("default zip name: " + actual)
+PY
 
 # 3) 解压并校验 zip 结构、SHA256SUMS、包内链接与规范 sha。
 echo "== verify zip"
@@ -130,6 +157,9 @@ for name in names:
 required = [
     "SKILL.md",
     "VERSION",
+    "LICENSE",
+    "README.md",
+    "QUICKSTART.md",
     "SHA256SUMS",
     "references/rule-pack-v1.md",
     "references/rule-pack-v1.sha256",
@@ -155,6 +185,35 @@ required = [
 for rel in required:
     if not os.path.isfile(os.path.join(pkg_root, *rel.split("/"))):
         fail("missing packaged file " + rel)
+
+if open(os.path.join(pkg_root, "VERSION"), "rb").read() != open("skills/rstar-rule-author/VERSION", "rb").read():
+    fail("packaged VERSION differs from repository VERSION")
+if open(os.path.join(pkg_root, "LICENSE"), "rb").read() != open("LICENSE", "rb").read():
+    fail("packaged LICENSE differs from repository LICENSE")
+
+sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
+import package_skillhub  # noqa: E402
+
+quick_src = open("docs/skills/quick-start.md", encoding="utf-8").read()
+try:
+    expected_quick = package_skillhub.adapt_quickstart(quick_src, "rule-author")
+except package_skillhub.SkillHubError as exc:
+    fail("quick-start link adaptation failed: " + str(exc))
+if open(os.path.join(pkg_root, "QUICKSTART.md"), encoding="utf-8").read() != expected_quick:
+    fail("packaged QUICKSTART.md differs from adapted docs/skills/quick-start.md")
+
+for sub in ("examples", "test-vectors"):
+    source_dir = os.path.join("docs", "rules", sub)
+    packed_dir = os.path.join(pkg_root, sub)
+    for name in sorted(os.listdir(source_dir)):
+        source_path = os.path.join(source_dir, name)
+        if not os.path.isfile(source_path):
+            continue
+        packed_path = os.path.join(packed_dir, name)
+        if not os.path.isfile(packed_path):
+            fail("missing packaged " + sub + "/" + name)
+        if open(source_path, "rb").read() != open(packed_path, "rb").read():
+            fail("packaged " + sub + "/" + name + " differs from docs/rules")
 
 # SHA256SUMS covers every file except itself.
 actual_files = set()
@@ -290,6 +349,106 @@ echo "== self_test (repo root)"
 echo "== self_test (packed skill root)"
 "${PY_CMD[@]}" "$PACKED_ROOT/scripts/self_test.py" --root "$PACKED_ROOT" \
   || fail "打包后 self_test 失败"
+
+# 7) SkillHub 变体（复用同一打包构建，只改生成副本 frontmatter）。
+echo "== package_skillhub (rule-author)"
+SKILLHUB_DIR="$WORK_DIR/skillhub"
+SKILLHUB_DIR_2="$WORK_DIR/skillhub-check2"
+OUTPUT=$("${PY_CMD[@]}" scripts/package_skillhub.py --skill rule-author --out "$SKILLHUB_DIR") \
+  || fail "package_skillhub 失败"
+printf '%s\n' "$OUTPUT"
+"${PY_CMD[@]}" scripts/package_skillhub.py --skill rule-author --out "$SKILLHUB_DIR_2" >/dev/null \
+  || fail "package_skillhub 第 2 次失败"
+"${PY_CMD[@]}" - "$SKILLHUB_DIR" "$SKILLHUB_DIR_2" <<'PY' || fail "SkillHub 变体校验失败"
+import hashlib, os, sys
+
+first, second = sys.argv[1], sys.argv[2]
+sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
+import package_skillhub  # noqa: E402
+
+meta = package_skillhub.metadata_for(package_skillhub.load_distribution(), "rule-author")
+version = package_skillhub.read_version_exact("rule-author")
+package_skillhub.validate_metadata("rule-author", meta, version)
+
+def tree(root):
+    out = {}
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        for name in sorted(filenames):
+            full = os.path.join(dirpath, name)
+            rel = os.path.relpath(full, root).replace(os.sep, "/")
+            with open(full, "rb") as handle:
+                out[rel] = hashlib.sha256(handle.read()).hexdigest()
+    return out
+
+if tree(first) != tree(second):
+    print("FAIL: SkillHub 两次输出不一致（非确定性）")
+    sys.exit(1)
+
+for rel in ("LICENSE", "README.md", "QUICKSTART.md", "references/SOURCES.md", "SHA256SUMS"):
+    if not os.path.isfile(os.path.join(first, *rel.split("/"))):
+        print("FAIL: SkillHub 包缺少 " + rel)
+        sys.exit(1)
+
+skill_md = open(os.path.join(first, "SKILL.md"), encoding="utf-8").read()
+fields = package_skillhub.parse_frontmatter_fields(skill_md)
+source_md = open(os.path.join("skills", "rstar-rule-author", "SKILL.md"), encoding="utf-8").read()
+source_fields = package_skillhub.parse_frontmatter_fields(source_md)
+for key in ("slug", "version", "displayName"):
+    if not isinstance(fields.get(key), str) or not fields[key].strip():
+        print("FAIL: SkillHub frontmatter 缺少 " + key)
+        sys.exit(1)
+if fields["slug"] != meta["slug"] or fields["version"] != version or fields["displayName"] != meta["displayName"]:
+    print("FAIL: SkillHub frontmatter 与 skill-distribution.json/VERSION 不一致")
+    sys.exit(1)
+if not package_skillhub.is_valid_slug(fields["slug"]) or not package_skillhub.is_valid_semver(fields["version"]):
+    print("FAIL: SkillHub frontmatter slug/version 格式非法")
+    sys.exit(1)
+for key in ("name", "description"):
+    if fields.get(key) != source_fields.get(key):
+        print("FAIL: SkillHub frontmatter 改写了源 " + key)
+        sys.exit(1)
+for key in ("tags", "license", "homepage"):
+    if fields.get(key) != meta[key]:
+        print("FAIL: SkillHub frontmatter 可选字段不一致：" + key)
+        sys.exit(1)
+source_frontmatter = source_md.split("---", 2)[1]
+for key in package_skillhub.PLATFORM_FRONTMATTER_KEYS:
+    if any(line.split(":", 1)[0].strip() == key for line in source_frontmatter.splitlines() if ":" in line):
+        print("FAIL: 仓库源 SKILL.md 不应含平台字段 " + key)
+        sys.exit(1)
+if open(os.path.join(first, "LICENSE"), "rb").read() != open("LICENSE", "rb").read():
+    print("FAIL: SkillHub LICENSE 与仓库不一致")
+    sys.exit(1)
+expected_quick = package_skillhub.adapt_quickstart(
+    open("docs/skills/quick-start.md", encoding="utf-8").read(), "rule-author"
+)
+if open(os.path.join(first, "QUICKSTART.md"), encoding="utf-8").read() != expected_quick:
+    print("FAIL: SkillHub QUICKSTART.md 与源+链接改写不一致")
+    sys.exit(1)
+package_skillhub.verify_sha256sums(first)
+package_skillhub.verify_markdown_links(first)
+
+def expect_reject(label, mutate):
+    bad = dict(meta)
+    mutate(bad)
+    try:
+        package_skillhub.validate_metadata("rule-author", bad, version)
+    except package_skillhub.SkillHubError:
+        return
+    print("FAIL: metadata 校验错误接受负例：" + label)
+    sys.exit(1)
+
+expect_reject("bad slug", lambda m: m.update({"slug": "Bad_Slug"}))
+expect_reject("short slug", lambda m: m.update({"slug": "a"}))
+expect_reject("long slug", lambda m: m.update({"slug": "a" * 129}))
+expect_reject("slug mismatch", lambda m: m.update({"slug": "other-skill"}))
+expect_reject("bad version", lambda m: m.update({"version": "1.0"}))
+expect_reject("leading zero version", lambda m: m.update({"version": "01.0.0"}))
+expect_reject("version mismatch", lambda m: m.update({"version": "9.9.9"}))
+expect_reject("empty displayName", lambda m: m.update({"displayName": " "}))
+print("skillhub rule-author: ok (files=%d)" % len(tree(first)))
+PY
 
 echo "check-rule-skill: PASS"
 exit 0

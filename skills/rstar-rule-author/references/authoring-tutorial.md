@@ -262,7 +262,8 @@ CLI 契约：
 在仓库根执行（零依赖、不联网）：
 
 ```sh
-python scripts/package_rule_skill.py --out dist/rstar-rule-author-skill-v1.zip
+python scripts/package_rule_skill.py
+# 默认输出 dist/rstar-rule-author-skill-<version>.zip（版本取自 VERSION，例如 1.0.0）
 ```
 
 或直接运行门禁检查（会打包到临时目录、解压、逐项断言并运行包内自测）：
@@ -275,9 +276,11 @@ bash scripts/gate.sh
 打包器行为：临时目录顶层固定 `rstar-rule-author/`；逐字节复制 `docs/rules/rule-pack-v1.md` →
 `references/rule-pack-v1.md` 与 `rule-pack-v1.sha256` → `references/rule-pack-v1.sha256`（无头注、无改写），
 复制 `examples/`、`test-vectors/`、`scripts/`、`templates/`、`references/`、`SKILL.md`（仓库 `../../docs/rules/`
-链接改为包内本地相对链接，其他内容不改）、`VERSION`；生成 `references/SOURCES.md` 与覆盖全部文件（除自身外）
-的 `SHA256SUMS`（可通过 `sha256sum -c SHA256SUMS` 在包根校验）；打包前校验规范 md 的 SHA-256 与 sha 文件一致。
-默认输出 `dist/rstar-rule-author-skill-v1.zip`；`dist/` 不提交。冻结规范 md 与 `.sha256` 必须保持 LF（根
+链接改为包内本地相对链接，其他内容不改）、`VERSION`、`LICENSE`、`README.md`、`QUICKSTART.md`（快速上手页，
+相对链接改写为包内路径或仓库地址）；生成 `references/SOURCES.md` 与覆盖全部文件（除自身外）的 `SHA256SUMS`
+（可通过 `sha256sum -c SHA256SUMS` 在包根校验）；打包前校验规范 md 的 SHA-256 与 sha 文件一致。
+默认输出 `dist/rstar-rule-author-skill-<version>.zip`（版本取自 `VERSION`，例如 `1.0.0` → `-1.0.0.zip`）；
+`dist/` 不提交。冻结规范 md 与 `.sha256` 必须保持 LF（根
 `.gitattributes` 固定 `docs/rules/** -text` 与 `skills/** -text`，禁用 Windows autocrlf）；打包前只接受原始字节
 `sha256(rule-pack-v1.md)` 与 sha 文件记录严格相等，不做 CRLF→LF 规范化，工作树为 CRLF 时会失败。
 

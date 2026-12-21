@@ -6,6 +6,7 @@
 
 import hashlib
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -19,12 +20,16 @@ SKILL_SRC = os.path.join(REPO_ROOT, "skills", "rstar-rule-author")
 DOCS_RULES = os.path.join(REPO_ROOT, "docs", "rules")
 SCRIPT_SRC_REL = "skills/rstar-rule-author/scripts"
 
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+import package_skillhub  # noqa: E402
+
 sys.path.insert(0, os.path.join(SKILL_SRC, "scripts"))
 from rule_common import verify_spec_sha  # noqa: E402
 
 TOP_NAME = "rstar-rule-author"
-DEFAULT_OUT = os.path.join("dist", "rstar-rule-author-skill-v1.zip")
 ZIP_DATE = (2020, 1, 1, 0, 0, 0)
+SEMVER_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 
 
 class PackageError(Exception):
@@ -126,9 +131,17 @@ def load_version():
         text = data.decode("utf-8").strip()
     except UnicodeDecodeError:
         raise PackageError("VERSION is not valid UTF-8")
-    if not text or text.split(".")[0] != "1":
+    if not text or not SEMVER_RE.match(text):
+        raise PackageError("VERSION must be SemVer MAJOR.MINOR.PATCH")
+    if text.split(".")[0] != "1":
         raise PackageError("VERSION major must be 1 for the v1 skill package")
     return text, data
+
+
+def default_out_rel(version=None):
+    if version is None:
+        version, _version_bytes = load_version()
+    return os.path.join("dist", TOP_NAME + "-skill-" + version + ".zip")
 
 
 def build_package(stage_root):
@@ -136,12 +149,32 @@ def build_package(stage_root):
     os.makedirs(root)
 
     # Skill source files.
-    _version, version_bytes = load_version()
+    version, version_bytes = load_version()
     write_bytes(os.path.join(root, "VERSION"), version_bytes)
 
     skill_md = read_bytes(os.path.join(SKILL_SRC, "SKILL.md")).decode("utf-8")
     skill_md = rewrite_links(skill_md, "")
     write_bytes(os.path.join(root, "SKILL.md"), skill_md.encode("utf-8"))
+
+    write_bytes(os.path.join(root, "LICENSE"), read_bytes(os.path.join(REPO_ROOT, "LICENSE")))
+    quickstart_text = read_bytes(
+        os.path.join(REPO_ROOT, "docs", "skills", "quick-start.md")
+    ).decode("utf-8")
+    try:
+        quickstart_text = package_skillhub.adapt_quickstart(quickstart_text, "rule-author")
+    except package_skillhub.SkillHubError as exc:
+        raise PackageError(str(exc))
+    write_bytes(os.path.join(root, "QUICKSTART.md"), quickstart_text.encode("utf-8"))
+    readme = (
+        "# rstar-rule-author\n\n"
+        "R星规则作者 Skill（版本 " + version + "）。\n\n"
+        "- 快速上手：[QUICKSTART.md](QUICKSTART.md)\n"
+        "- Skill 说明：[SKILL.md](SKILL.md)\n"
+        "- 来源与校验和：[references/SOURCES.md](references/SOURCES.md)\n"
+        "- 文件校验：[SHA256SUMS](SHA256SUMS)\n\n"
+        "只用合成数据与测试设备；不要把真实账单、截图、商户、账户或令牌写入规则、示例或对话。\n"
+    )
+    write_bytes(os.path.join(root, "README.md"), readme.encode("utf-8"))
 
     refs_src = os.path.join(SKILL_SRC, "references")
     refs_dst = os.path.join(root, "references")
@@ -189,6 +222,9 @@ def build_package(stage_root):
     sources.append("- `references/` 教程等 ← `skills/rstar-rule-author/references/`（仅改写指向 `docs/rules/` 的链接为包内本地相对路径）")
     sources.append("- `SKILL.md` ← `skills/rstar-rule-author/SKILL.md`（仅改写指向 `docs/rules/` 的链接为包内本地相对路径）")
     sources.append("- `VERSION` ← `skills/rstar-rule-author/VERSION`")
+    sources.append("- `LICENSE` ← 仓库根 `LICENSE`（逐字节原样复制，MIT）")
+    sources.append("- `QUICKSTART.md` ← `docs/skills/quick-start.md`（仅改写相对链接为包内路径或仓库地址）")
+    sources.append("- `README.md`（由打包器生成的包内导航，不复制仓库其他 README）")
     sources.append("")
     sources.append(
         "`SHA256SUMS` 覆盖包内除自身外的全部文件（路径相对 `rstar-rule-author/` 根目录，格式为 `<sha256>  <path>`）；"
@@ -263,8 +299,14 @@ def main(argv):
         sys.stderr.write("error: " + usage_error + "\n")
         sys.stderr.write("usage: package_rule_skill.py [--out <zip>]\n")
         return 2
+    try:
+        version, _version_bytes = load_version()
+    except PackageError as exc:
+        sys.stderr.write("error: " + str(exc) + "\n")
+        return 1
+    default_out = default_out_rel(version)
     if out_arg is None:
-        out_path = os.path.join(REPO_ROOT, DEFAULT_OUT)
+        out_path = os.path.join(REPO_ROOT, default_out)
     elif os.path.isabs(out_arg):
         out_path = out_arg
     else:
@@ -298,7 +340,7 @@ def main(argv):
         sys.stdout.write("files: %d\n" % file_count)
         sys.stdout.write("zip sha256: " + zip_digest + "\n")
         if out_arg is None:
-            sys.stdout.write("wrote: " + DEFAULT_OUT.replace(os.sep, "/") + "\n")
+            sys.stdout.write("wrote: " + default_out.replace(os.sep, "/") + "\n")
         return 0
     finally:
         shutil.rmtree(stage, ignore_errors=True)

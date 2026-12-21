@@ -5,6 +5,7 @@
 # git.exe，包装脚本报 StandardOutputEncoding 并退出。这里直接调用
 # flutter_tools.snapshot，并把 SDK 自带的 mingit 放到 PATH 前面。
 set -uo pipefail
+export PYTHONDONTWRITEBYTECODE=1
 
 cd "$(git rev-parse --show-toplevel 2>/dev/null)" || {
   echo "FAIL → 重跑：cd <repo-root> && bash scripts/gate.sh（当前目录不在 git 仓库）"
@@ -43,6 +44,29 @@ SNAPSHOT_RUN=$(to_native "$FLUTTER_SNAPSHOT")
 PKGS_RUN=$(to_native "$FLUTTER_PKGS")
 
 FLUTTER_CMD="PATH=\"$FLUTTER_PATH\" \"$DART_RUN\" --disable-dart-dev --packages=\"$PKGS_RUN\" \"$SNAPSHOT_RUN\""
+
+PY_CMD=()
+for cand in "python3" "python" "py -3"; do
+  if [ "$cand" = "py -3" ]; then
+    if command -v py >/dev/null 2>&1 && py -3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 8) else 1)' >/dev/null 2>&1; then
+      PY_CMD=(py -3)
+      break
+    fi
+  else
+    if command -v "$cand" >/dev/null 2>&1 && "$cand" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 8) else 1)' >/dev/null 2>&1; then
+      PY_CMD=("$cand")
+      break
+    fi
+  fi
+done
+
+check_skill_metadata() {
+  if [ "${#PY_CMD[@]}" -eq 0 ]; then
+    echo "FAIL: 未找到可用的 Python 3.8+（尝试 python3 / python / py -3）"
+    return 1
+  fi
+  "${PY_CMD[@]}" scripts/package_skillhub.py --check
+}
 
 fail=0
 step() { # <名称> <可复制执行的重跑命令> <实际命令...>
@@ -144,6 +168,10 @@ fi
 step "check-docs" \
   "bash scripts/check-docs.sh" \
   bash scripts/check-docs.sh
+
+step "check-skill-metadata" \
+  "python scripts/package_skillhub.py --check" \
+  check_skill_metadata
 
 step "check-rule-skill" \
   "bash scripts/check-rule-skill.sh" \
