@@ -1482,7 +1482,7 @@ pub(crate) enum PlaceOutcome {
     Reused,
 }
 
-/// 把 staging 文件原子落位到最终内容寻址路径（同卷 rename）。
+/// 把 staging 文件原子落位到最终内容寻址路径（优先同卷 hard_link，失败时回退 rename）。
 ///
 /// - 目标已存在且 SHA-256 相同 → 复用，不覆盖；同名异内容 → `photo_storage_error`；
 /// - 最终路径从不直接打开写入（写入只发生在 staging 的 `.part`）。
@@ -1516,6 +1516,19 @@ pub(crate) fn place_staged_atomic(
     if let Some(outcome) = check_existing()? {
         let _ = std::fs::remove_file(staged_path);
         return Ok(outcome);
+    }
+    match std::fs::hard_link(staged_path, &final_path) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(staged_path);
+            return Ok(PlaceOutcome::New);
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            if let Some(outcome) = check_existing()? {
+                let _ = std::fs::remove_file(staged_path);
+                return Ok(outcome);
+            }
+        }
+        Err(_) => {}
     }
     match std::fs::rename(staged_path, &final_path) {
         Ok(()) => Ok(PlaceOutcome::New),

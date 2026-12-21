@@ -437,8 +437,9 @@ fn set_foreign_keys(conn: &Connection, on: bool) {
 
 /// 仅用于临时副本、旧备份/恢复沙箱、新库初始化与测试夹具：把库迁移到最新 v13。
 ///
-/// v13 外层 no-op（不开事务、不碰数据/TEMP/FK）；未来版本拒绝；
-/// `<= 11` 先前缀到 11 再 v12→v13；`== 12` 直接 v12→v13；finally 恢复 FK ON。
+/// v13 外层不升版本、不开事务、不碰既有数据/TEMP/FK，仅幂等补齐补图审计表；
+/// 未来版本拒绝；`<= 11` 先前缀到 11 再 v12→v13；`== 12` 直接 v12→v13；
+/// finally 恢复 FK ON。
 pub fn migrate(conn: &Connection) -> Result<(), StorageError> {
     let from = current_version(conn)?;
     if from == SCHEMA_VERSION {

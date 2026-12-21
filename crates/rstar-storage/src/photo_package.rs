@@ -52,8 +52,8 @@ pub const MAX_ZIP_ENTRIES: usize = 2_500;
 pub const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 /// 三类跳过清单合计上限。
 pub const MAX_SKIP_ITEMS: usize = 5_000;
-/// `photos.csv` 解析字节防护上限（与包体上限同口径）。
-pub const MAX_PHOTOS_CSV_BYTES: u64 = MAX_ZIP_BYTES;
+/// `photos.csv` 解析字节防护上限（2,000 行清单的余量上限）。
+pub const MAX_PHOTOS_CSV_BYTES: u64 = 8 * 1024 * 1024;
 /// 补图冲突摘要最多返回的行数。
 pub const MAX_CONFLICT_ITEMS: usize = 200;
 /// 空间预检固定预留：8 MiB + 32 MiB。
@@ -1414,11 +1414,35 @@ fn validate_package(
             return Err(pkg_err("orphan_photo", "photos/ 下存在未被清单引用的文件"));
         }
     }
+    let total_photos = i64::try_from(mappings.len()).unwrap_or(i64::MAX);
+    // 3) export-manifest.json（可选）严格校验；在流式校验/写 staging 前拦截坏清单。
+    if let Some(index) = manifest_index {
+        let declared_photo_bytes = mappings
+            .iter()
+            .filter_map(|mapping| photo_file_entries.get(&mapping.zip_path))
+            .fold(0u64, |total, entry_index| {
+                total.saturating_add(entries[*entry_index].size)
+            });
+        let bytes = read_entry_bytes(
+            &mut archive,
+            index,
+            entries[index].size,
+            MAX_MANIFEST_BYTES,
+            "invalid_export_manifest",
+        )
+        .map_err(|_| pkg_err("invalid_export_manifest", "export-manifest.json 不符合规范"))?;
+        validate_export_manifest(
+            &bytes,
+            ledger_kind,
+            ledger_rows,
+            total_photos,
+            i64::try_from(declared_photo_bytes).unwrap_or(i64::MAX),
+        )?;
+    }
     mappings.sort_by_key(|m| (m.data_row, m.order));
     // 4) 逐张流式校验魔数/大小/压缩比/哈希（导入时同步写 staging）。
     let mut total_photo_bytes = 0u64;
     let mut photos: Vec<PackagePhotoRef> = Vec::with_capacity(mappings.len());
-    let total_photos = i64::try_from(mappings.len()).unwrap_or(i64::MAX);
     let mut processed_rows = 0i64;
     for (processed_index, mapping) in mappings.into_iter().enumerate() {
         if hooks.canceled() {
@@ -1462,24 +1486,6 @@ fn validate_package(
             ext: ext.to_string(),
             size: entry.size,
         });
-    }
-    // 3) export-manifest.json（可选）严格校验；统计须与实际包内容一致。
-    if let Some(index) = manifest_index {
-        let bytes = read_entry_bytes(
-            &mut archive,
-            index,
-            entries[index].size,
-            MAX_MANIFEST_BYTES,
-            "invalid_export_manifest",
-        )
-        .map_err(|_| pkg_err("invalid_export_manifest", "export-manifest.json 不符合规范"))?;
-        validate_export_manifest(
-            &bytes,
-            ledger_kind,
-            ledger_rows,
-            total_photos,
-            i64::try_from(total_photo_bytes).unwrap_or(i64::MAX),
-        )?;
     }
     Ok(PhotoPackageInspection {
         ledger_kind,
@@ -2193,7 +2199,7 @@ pub fn undo_photo_supplement(
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
-    let Some((_batch_id, book_id, undone_at_ms)) = op else {
+    let Some((batch_id, book_id, undone_at_ms)) = op else {
         return Err(pkg_err("supplement_not_found", "补图记录不存在"));
     };
     if book_id != current_book_id {
@@ -2238,14 +2244,14 @@ pub fn undo_photo_supplement(
         out
     };
     for (detail_id, keys) in &keys_by_detail {
-        let detail: Option<(i64, Option<String>)> = tx
+        let detail: Option<(i64, Option<String>, Option<i64>)> = tx
             .query_row(
-                "SELECT book_id, img_json FROM details WHERE id = ?1",
+                "SELECT book_id, img_json, import_batch_id FROM details WHERE id = ?1",
                 [detail_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?;
-        let Some((detail_book_id, img_json)) = detail else {
+        let Some((detail_book_id, img_json, detail_batch_id)) = detail else {
             return Err(pkg_err(
                 "supplement_batch_modified",
                 "明细已不存在，无法安全撤销",
@@ -2253,6 +2259,12 @@ pub fn undo_photo_supplement(
         };
         if detail_book_id != book_id {
             return Err(pkg_err("supplement_cross_book", "明细属于其他账本"));
+        }
+        if detail_batch_id != Some(batch_id) {
+            return Err(pkg_err(
+                "supplement_batch_modified",
+                "明细已不属于该补图批次，无法安全撤销",
+            ));
         }
         let Some(text) = img_json.as_deref() else {
             return Err(pkg_err(
@@ -2632,6 +2644,26 @@ mod tests {
         panic!("central directory entry not found: {target_name}");
     }
 
+    fn patch_central_uncompressed_size(bytes: &mut [u8], target_name: &str, new_size: u32) {
+        let mut i = 0usize;
+        while i + 46 <= bytes.len() {
+            if &bytes[i..i + 4] == b"PK\x01\x02" {
+                let name_len = usize::from(u16::from_le_bytes([bytes[i + 28], bytes[i + 29]]));
+                let extra_len = usize::from(u16::from_le_bytes([bytes[i + 30], bytes[i + 31]]));
+                let comment_len = usize::from(u16::from_le_bytes([bytes[i + 32], bytes[i + 33]]));
+                let name = std::str::from_utf8(&bytes[i + 46..i + 46 + name_len]).unwrap_or("");
+                if name == target_name {
+                    bytes[i + 24..i + 28].copy_from_slice(&new_size.to_le_bytes());
+                    return;
+                }
+                i += 46 + name_len + extra_len + comment_len;
+            } else {
+                i += 1;
+            }
+        }
+        panic!("central directory entry not found: {target_name}");
+    }
+
     fn detail_count(conn: &Connection) -> i64 {
         conn.query_row("SELECT COUNT(*) FROM details", [], |row| row.get(0))
             .unwrap()
@@ -2775,6 +2807,71 @@ mod tests {
         assert_eq!(
             crate::photo_sync::parse_photo_refs(jsons[1].as_deref()),
             vec![format!("book_1/import_{}.jpg", sha256_hex(&photo))]
+        );
+    }
+
+    #[test]
+    fn xlsx_high_compression_xml_is_not_rejected() {
+        let env = TestEnv::new("xlsx-high-ratio");
+        let src = seeded_conn();
+        let ledger = valid_ledger_csv(2);
+        import_book_from_str(&src, 1, TZ_CN, &ledger, NOW_MS).unwrap();
+        let xlsx_path = env.base.join("ledger.xlsx");
+        export_book_xlsx(&src, 1, 0, 0, TZ_CN, &xlsx_path).unwrap();
+        let original = std::fs::read(&xlsx_path).unwrap();
+
+        // 保留真实工作簿全部条目，并以 Deflated 重打包，另加一个 >100:1 的合成 XML 条目。
+        let mut archive = ZipArchive::new(Cursor::new(original)).unwrap();
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i).unwrap();
+            let name = entry.name().to_string();
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes).unwrap();
+            writer
+                .start_file(
+                    name,
+                    SimpleFileOptions::default().compression_method(CompressionMethod::Deflated),
+                )
+                .unwrap();
+            writer.write_all(&bytes).unwrap();
+        }
+        let synthetic_xml = format!("<root>{}</root>", " ".repeat(200 * 1024));
+        writer
+            .start_file(
+                "xl/high-ratio.xml",
+                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated),
+            )
+            .unwrap();
+        writer.write_all(synthetic_xml.as_bytes()).unwrap();
+        let xlsx_bytes = writer.finish().unwrap().into_inner();
+        {
+            let mut check = ZipArchive::new(Cursor::new(&xlsx_bytes)).unwrap();
+            let entry = check.by_name("xl/high-ratio.xml").unwrap();
+            assert!(entry.size() > 64 * 1024);
+            assert!(entry.compressed_size() > 0);
+            assert!(entry.size() > entry.compressed_size() * 100);
+        }
+
+        let photo = jpeg(b"xlsx-high-ratio-photo");
+        let pkg = build_package(
+            "ledger.xlsx",
+            &xlsx_bytes,
+            &[pkg_photo(1, 1, "photos/r1/1.jpg", photo.clone())],
+            false,
+            None,
+            &[],
+        );
+        let path = env.write_pkg("xlsx-high-ratio.zip", &pkg);
+        let conn = seeded_conn();
+        let opts = opts_for(&env.photo_root, PhotoImportMode::New);
+        let report = run_import(&conn, 1, &path, &opts).unwrap();
+        assert_eq!(report.imported, 2);
+        assert_eq!(report.photos_linked, 1);
+        let expected_json = format!(r#"{{"s":["book_1/import_{}.jpg"]}}"#, sha256_hex(&photo));
+        assert_eq!(
+            all_detail_jsons(&conn)[0].as_deref(),
+            Some(expected_json.as_str())
         );
     }
 
@@ -2928,7 +3025,8 @@ mod tests {
             "invalid_manifest_row",
         ));
         // 行号/顺序/重复映射。
-        let mapping_cases: [(&str, &str, &str); 5] = [
+        let mapping_cases: [(&str, &str, &str); 6] = [
+            ("row-zero", "0,1,photos/r1/1.jpg,{sha}", "row_out_of_range"),
             (
                 "row-out-of-range",
                 "4,1,photos/r1/1.jpg,{sha}",
@@ -3069,6 +3167,33 @@ mod tests {
             ),
             "unsupported_photo_format",
         ));
+        let mut heic = vec![0x00, 0x00, 0x00, 0x18];
+        heic.extend_from_slice(b"ftypheic");
+        heic.extend_from_slice(&[0x00; 16]);
+        cases.push((
+            "heic-rejected".into(),
+            build_package(
+                "ledger.csv",
+                ledger.as_bytes(),
+                &[pkg_photo(1, 1, "photos/r1/1.heic", heic.clone())],
+                false,
+                None,
+                &[],
+            ),
+            "unsupported_photo_format",
+        ));
+        cases.push((
+            "heic-magic-as-jpg".into(),
+            build_package(
+                "ledger.csv",
+                ledger.as_bytes(),
+                &[pkg_photo(1, 1, "photos/r1/1.jpg", heic)],
+                false,
+                None,
+                &[],
+            ),
+            "unsupported_photo_format",
+        ));
         // 顶层白名单/重复/大小写冲突。
         cases.push((
             "extra-top-level".into(),
@@ -3093,6 +3218,43 @@ mod tests {
             ("photos/r1/a.jpg".into(), good_a.clone(), CompressionMethod::Stored),
         ]);
         cases.push(("case-conflict".into(), dup_zip, "duplicate_entry"));
+        let too_many_entries: Vec<(String, Vec<u8>, CompressionMethod)> = (0..=MAX_ZIP_ENTRIES)
+            .map(|i| {
+                (
+                    format!("photos/f{i}.jpg"),
+                    Vec::new(),
+                    CompressionMethod::Stored,
+                )
+            })
+            .collect();
+        cases.push((
+            "too-many-entries".into(),
+            build_zip(&too_many_entries),
+            "too_many_entries",
+        ));
+        let ledger_2001 = valid_ledger_csv(MAX_PHOTOS + 1);
+        let photos_2001: Vec<PkgPhoto> = (1..=MAX_PHOTOS + 1)
+            .map(|i| {
+                pkg_photo(
+                    1,
+                    i64::try_from(i).unwrap(),
+                    &format!("photos/r1/{i}.jpg"),
+                    jpeg(format!("p{i}").as_bytes()),
+                )
+            })
+            .collect();
+        cases.push((
+            "too-many-photos".into(),
+            build_package(
+                "ledger.csv",
+                ledger_2001.as_bytes(),
+                &photos_2001,
+                false,
+                None,
+                &[],
+            ),
+            "too_many_photos",
+        ));
         // 单张超过 8 MiB。
         let mut huge = png(b"huge");
         huge.resize(usize::try_from(MAX_PHOTO_BYTES).unwrap() + 1, 0);
@@ -3185,6 +3347,75 @@ mod tests {
                         .replace("\"export\"", "\"import\"")
                         .as_bytes(),
                 ),
+                &[],
+            ),
+            "invalid_export_manifest",
+        ));
+        cases.push((
+            "manifest-bad-format".into(),
+            build_package(
+                "ledger.csv",
+                ledger.as_bytes(),
+                &[],
+                false,
+                Some(
+                    base_manifest("")
+                        .replace("\"photo-package-v1\"", "\"photo-package-v2\"")
+                        .as_bytes(),
+                ),
+                &[],
+            ),
+            "invalid_export_manifest",
+        ));
+        let mut oversized_manifest = base_manifest("").into_bytes();
+        oversized_manifest.resize(usize::try_from(MAX_MANIFEST_BYTES).unwrap() + 1, b' ');
+        cases.push((
+            "manifest-too-large".into(),
+            build_package(
+                "ledger.csv",
+                ledger.as_bytes(),
+                &[],
+                false,
+                Some(&oversized_manifest),
+                &[],
+            ),
+            "invalid_export_manifest",
+        ));
+        let manifest_item_missing_reason = r#"{"format":"photo-package-v1","kind":"export","exported_at_ms":1,"ledger_file":"ledger.csv","ledger_rows":3,"photos_included":0,"photo_bytes":0,"missing_count":1,"unsupported_count":0,"missing_photos":[{"data_row":1,"source_order":1,"source_index":null,"detail_id":null,"source_batch_id":null,"key":"book_1/x.jpg"}],"unsupported_photos":[],"invalid_refs":[]}"#;
+        cases.push((
+            "manifest-item-missing-field".into(),
+            build_package(
+                "ledger.csv",
+                ledger.as_bytes(),
+                &[],
+                false,
+                Some(manifest_item_missing_reason.as_bytes()),
+                &[],
+            ),
+            "invalid_export_manifest",
+        ));
+        let manifest_item_extra_field = r#"{"format":"photo-package-v1","kind":"export","exported_at_ms":1,"ledger_file":"ledger.csv","ledger_rows":3,"photos_included":0,"photo_bytes":0,"missing_count":1,"unsupported_count":0,"missing_photos":[{"data_row":1,"source_order":1,"source_index":null,"detail_id":null,"source_batch_id":null,"key":"book_1/x.jpg","reason":"missing_file","extra":1}],"unsupported_photos":[],"invalid_refs":[]}"#;
+        cases.push((
+            "manifest-item-extra-field".into(),
+            build_package(
+                "ledger.csv",
+                ledger.as_bytes(),
+                &[],
+                false,
+                Some(manifest_item_extra_field.as_bytes()),
+                &[],
+            ),
+            "invalid_export_manifest",
+        ));
+        let manifest_item_non_object = r#"{"format":"photo-package-v1","kind":"export","exported_at_ms":1,"ledger_file":"ledger.csv","ledger_rows":3,"photos_included":0,"photo_bytes":0,"missing_count":1,"unsupported_count":0,"missing_photos":["x"],"unsupported_photos":[],"invalid_refs":[]}"#;
+        cases.push((
+            "manifest-item-non-object".into(),
+            build_package(
+                "ledger.csv",
+                ledger.as_bytes(),
+                &[],
+                false,
+                Some(manifest_item_non_object.as_bytes()),
                 &[],
             ),
             "invalid_export_manifest",
@@ -3296,6 +3527,18 @@ mod tests {
                 (entry.into(), good_a.clone(), CompressionMethod::Stored),
             ])
         };
+        let mut declared_mismatch =
+            build_package("ledger.csv", ledger.as_bytes(), &[], false, None, &[]);
+        patch_central_uncompressed_size(
+            &mut declared_mismatch,
+            "ledger.csv",
+            u32::try_from(ledger.len()).unwrap() + 1,
+        );
+        cases.push((
+            "declared-size-mismatch".into(),
+            declared_mismatch,
+            "invalid_zip",
+        ));
         cases.push((
             "backslash-entry".into(),
             zip_level("photos\\r1\\1.jpg"),
@@ -3334,6 +3577,74 @@ mod tests {
             assert!(!env.staging_dir(1).exists(), "case={name} 零 staging 残留");
             assert!(!env.book_dir(1).exists(), "case={name} 零最终文件");
         }
+    }
+
+    #[test]
+    fn zip_size_and_uncompressed_photo_total_limits() {
+        let env = TestEnv::new("size-limits");
+        let conn = seeded_conn();
+        let opts = opts_for(&env.photo_root, PhotoImportMode::New);
+
+        // 稀疏文件模拟 ZIP > 64 MiB；只按文件元数据拒绝，不解析内容。
+        let oversized_zip = env.base.join("oversized.zip");
+        let file = std::fs::File::create(&oversized_zip).unwrap();
+        file.set_len(MAX_ZIP_BYTES + 1).unwrap();
+        drop(file);
+        let err = inspect_photo_package(&oversized_zip).unwrap_err();
+        assert!(
+            err.to_string().contains("PHOTO_PKG_ERR:package_too_large"),
+            "err={err}"
+        );
+        let err = run_import(&conn, 1, &oversized_zip, &opts).unwrap_err();
+        assert!(
+            err.to_string().contains("PHOTO_PKG_ERR:package_too_large"),
+            "err={err}"
+        );
+        assert!(!env.staging_dir(1).exists());
+        assert!(!env.book_dir(1).exists());
+
+        // 17 × 8 MiB 图片（压缩后 ZIP 仍 ≤64 MiB）触发解压总量 >128 MiB。
+        let mut photo = vec![0xFF, 0xD8, 0xFF];
+        let mut state: u64 = 0x1234_5678_9abc_def0;
+        for _ in 0..(1024 * 1024) {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            photo.push((state >> 33) as u8);
+        }
+        photo.resize(usize::try_from(MAX_PHOTO_BYTES).unwrap(), 0);
+        let sha = sha256_hex(&photo);
+        let ledger = valid_ledger_csv(1);
+        let mut photos_csv = String::from("数据行号,图片顺序,图片路径,SHA256\r\n");
+        for i in 1..=17 {
+            photos_csv.push_str(&format!("1,{i},photos/r1/{i}.jpg,{sha}\r\n"));
+        }
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        let stored = || SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        let deflated =
+            || SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        writer.start_file("ledger.csv", stored()).unwrap();
+        writer.write_all(ledger.as_bytes()).unwrap();
+        writer.start_file("photos.csv", stored()).unwrap();
+        writer.write_all(photos_csv.as_bytes()).unwrap();
+        for i in 1..=17 {
+            writer
+                .start_file(format!("photos/r1/{i}.jpg"), deflated())
+                .unwrap();
+            writer.write_all(&photo).unwrap();
+        }
+        let bytes = writer.finish().unwrap().into_inner();
+        assert!(
+            bytes.len() as u64 <= MAX_ZIP_BYTES,
+            "测试夹具压缩后须落在 ZIP 上限内: {}",
+            bytes.len()
+        );
+        let path = env.write_pkg("photos-total-too-large.zip", &bytes);
+        let err = inspect_photo_package(&path).unwrap_err();
+        assert!(
+            err.to_string().contains("PHOTO_PKG_ERR:package_too_large"),
+            "err={err}"
+        );
     }
 
     #[test]
@@ -3650,6 +3961,33 @@ mod tests {
                 .contains("PHOTO_PKG_ERR:invalid_export_manifest"),
             "err={err}"
         );
+    }
+
+    #[test]
+    fn manifest_exactly_5000_skip_items_passes() {
+        let env = TestEnv::new("manifest-5000");
+        let ledger = valid_ledger_csv(1);
+        let item = r#"{"data_row":1,"source_order":null,"source_index":null,"detail_id":null,"source_batch_id":null,"key":"book_1/x.jpg","reason":"missing_file"}"#;
+        let items = vec![item; MAX_SKIP_ITEMS].join(",");
+        let manifest = format!(
+            r#"{{"format":"photo-package-v1","kind":"export","exported_at_ms":1,"ledger_file":"ledger.csv","ledger_rows":1,"photos_included":0,"photo_bytes":0,"missing_count":{MAX_SKIP_ITEMS},"unsupported_count":0,"missing_photos":[{items}],"unsupported_photos":[],"invalid_refs":[]}}"#
+        );
+        assert!(manifest.len() as u64 <= MAX_MANIFEST_BYTES);
+        let pkg = build_package(
+            "ledger.csv",
+            ledger.as_bytes(),
+            &[],
+            false,
+            Some(manifest.as_bytes()),
+            &[],
+        );
+        let path = env.write_pkg("manifest-5000.zip", &pkg);
+        inspect_photo_package(&path).unwrap();
+        let conn = seeded_conn();
+        let opts = opts_for(&env.photo_root, PhotoImportMode::New);
+        let report = run_import(&conn, 1, &path, &opts).unwrap();
+        assert_eq!(report.imported, 1);
+        assert_eq!(report.photos_linked, 0);
     }
 
     #[test]
@@ -3999,6 +4337,63 @@ mod tests {
             err.to_string().contains("supplement_cross_book"),
             "err={err}"
         );
+    }
+
+    #[test]
+    fn undo_rejects_detail_reassigned_to_other_batch() {
+        let env = TestEnv::new("supplement-batch-reassign");
+        let conn = seeded_conn();
+        let (ledger, base_batch) = setup_supplementable(&conn, 1);
+        let photo = jpeg(b"reassign-1");
+        let sha = sha256_hex(&photo);
+        let pkg = build_package(
+            "ledger.csv",
+            ledger.as_bytes(),
+            &[pkg_photo(1, 1, "photos/r1/1.jpg", photo)],
+            false,
+            None,
+            &[],
+        );
+        let path = env.write_pkg("reassign.zip", &pkg);
+        let opts = opts_for(&env.photo_root, PhotoImportMode::SupplementExisting);
+        let report = run_import(&conn, 1, &path, &opts).unwrap();
+        let detail_id: i64 = conn
+            .query_row(
+                "SELECT id FROM details WHERE import_batch_id = ?1",
+                [base_batch],
+                |row| row.get(0),
+            )
+            .unwrap();
+        conn.execute(
+            "INSERT INTO import_batches(book_id, source, file_name, created_ms, total, imported, skipped, status, deleted)
+             VALUES (1, 'test', 'other.csv', ?1, 1, 1, 0, 0, 0)",
+            [NOW_MS],
+        )
+        .unwrap();
+        let other_batch = conn.last_insert_rowid();
+        conn.execute(
+            "UPDATE details SET import_batch_id = ?1 WHERE id = ?2",
+            rusqlite::params![other_batch, detail_id],
+        )
+        .unwrap();
+
+        let err =
+            undo_photo_supplement(&conn, 1, &env.photo_root, report.supplement_id, NOW_MS + 1)
+                .unwrap_err();
+        assert!(
+            err.to_string().contains("supplement_batch_modified"),
+            "err={err}"
+        );
+        let undone: Option<i64> = conn
+            .query_row(
+                "SELECT undone_at_ms FROM photo_supplement_ops WHERE id = ?1",
+                [report.supplement_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(undone, None);
+        assert!(all_detail_jsons(&conn)[0].is_some());
+        assert!(env.book_dir(1).join(format!("import_{sha}.jpg")).is_file());
     }
 
     #[test]
