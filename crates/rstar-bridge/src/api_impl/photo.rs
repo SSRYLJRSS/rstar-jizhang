@@ -9,6 +9,11 @@ use rusqlite::Connection;
 
 use crate::api::*;
 use crate::api_impl::core::with_writable_book_resolved_gate;
+use rstar_storage::photo_export_package::{
+    build_photo_export_snapshot, probe_photo_export_snapshot, run_photo_export,
+    scan_photo_export_snapshot, PhotoExportHooks, PhotoExportOptions, PhotoExportProgress,
+    PhotoExportReport, PhotoExportSnapshot,
+};
 use rstar_storage::photo_package::{
     apply_staged_photo_package, preinspect_photo_package, probe_package_summary,
     probe_preinspection_summary, stage_photo_package, PhotoImportHooks, PhotoImportMode,
@@ -21,6 +26,8 @@ use rstar_storage::StorageError;
 
 const PHOTO_PKG_ERR_PREFIX: &str = "PHOTO_PKG_ERR:";
 const IMPORT_SESSION_TTL: Duration = Duration::from_millis(600_000);
+const PHOTO_EXPORT_ERR_PREFIX: &str = "PHOTO_EXPORT_ERR:";
+const EXPORT_SESSION_TTL: Duration = Duration::from_millis(600_000);
 
 fn photo_pkg_err(code: &str, detail: &str) -> StorageError {
     StorageError::Invalid(format!("{PHOTO_PKG_ERR_PREFIX}{code}: {detail}"))
@@ -701,6 +708,553 @@ pub(crate) fn export_photos_zip(
     })
 }
 
+// ---------------------------------------------------------------------------
+// 图文包导出（ADR-0092）：只读预检 + 独立会话表 + 无锁 worker
+// ---------------------------------------------------------------------------
+
+fn photo_export_bridge_err(code: &str, detail: &str) -> BridgeError {
+    BridgeError {
+        message: format!("{PHOTO_EXPORT_ERR_PREFIX}{code}: {detail}"),
+    }
+}
+
+fn photo_export_error_code_from_message(message: &str) -> String {
+    if let Some(pos) = message.find(PHOTO_EXPORT_ERR_PREFIX) {
+        let rest = &message[pos + PHOTO_EXPORT_ERR_PREFIX.len()..];
+        let code = rest.split(':').next().unwrap_or("").trim();
+        if !code.is_empty() && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+            return format!("{PHOTO_EXPORT_ERR_PREFIX}{code}");
+        }
+    }
+    format!("{PHOTO_EXPORT_ERR_PREFIX}internal_error")
+}
+
+/// 公开导出入口的统一错误归一化：稳定码消息必须以 `PHOTO_EXPORT_ERR:<code>` 开头。
+fn normalize_photo_export_bridge_error(err: BridgeError) -> BridgeError {
+    let message = err.message;
+    if let Some(pos) = message.find(PHOTO_EXPORT_ERR_PREFIX) {
+        let rest = &message[pos + PHOTO_EXPORT_ERR_PREFIX.len()..];
+        let (code, detail) = match rest.split_once(':') {
+            Some((code, detail)) => (code.trim(), detail.trim()),
+            None => (rest.trim(), ""),
+        };
+        if !code.is_empty() && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+            let message = if detail.is_empty() {
+                format!("{PHOTO_EXPORT_ERR_PREFIX}{code}")
+            } else {
+                format!("{PHOTO_EXPORT_ERR_PREFIX}{code}: {detail}")
+            };
+            return BridgeError { message };
+        }
+    }
+    let fallback = if message.contains("文件 IO 错误") {
+        "export_write_error"
+    } else {
+        "internal_error"
+    };
+    BridgeError {
+        message: format!("{PHOTO_EXPORT_ERR_PREFIX}{fallback}: {message}"),
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ExportSession {
+    state: PhotoExportStateDto,
+    processed_photos: i64,
+    total_photos: i64,
+    processed_rows: i64,
+    total_rows: i64,
+    result: Option<PhotoExportReportDto>,
+    error_code: Option<String>,
+    terminal_at: Option<Instant>,
+}
+
+impl ExportSession {
+    fn new(total_photos: i64, total_rows: i64) -> Self {
+        Self {
+            state: PhotoExportStateDto::Running,
+            processed_photos: 0,
+            total_photos,
+            processed_rows: 0,
+            total_rows,
+            result: None,
+            error_code: None,
+            terminal_at: None,
+        }
+    }
+
+    fn is_active(&self) -> bool {
+        matches!(
+            self.state,
+            PhotoExportStateDto::Running
+                | PhotoExportStateDto::Canceling
+                | PhotoExportStateDto::Finalizing
+        )
+    }
+}
+
+#[derive(Debug)]
+struct ExportSessionTable {
+    next_id: i64,
+    sessions: HashMap<i64, ExportSession>,
+}
+
+impl ExportSessionTable {
+    fn new() -> Self {
+        Self {
+            next_id: 1,
+            sessions: HashMap::new(),
+        }
+    }
+
+    fn prune_expired(&mut self, now: Instant) {
+        self.sessions.retain(|_, session| {
+            !session
+                .terminal_at
+                .is_some_and(|at| now.saturating_duration_since(at) >= EXPORT_SESSION_TTL)
+        });
+    }
+
+    fn has_active(&self) -> bool {
+        self.sessions.values().any(ExportSession::is_active)
+    }
+
+    fn allocate_id(&mut self) -> i64 {
+        let id = self.next_id.max(1);
+        self.next_id = id.saturating_add(1);
+        id
+    }
+}
+
+static PHOTO_EXPORT_SESSIONS: OnceLock<Mutex<ExportSessionTable>> = OnceLock::new();
+
+fn export_sessions() -> &'static Mutex<ExportSessionTable> {
+    PHOTO_EXPORT_SESSIONS.get_or_init(|| Mutex::new(ExportSessionTable::new()))
+}
+
+fn lock_export_sessions() -> std::sync::MutexGuard<'static, ExportSessionTable> {
+    export_sessions()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn photo_export_skip_dto(
+    item: rstar_storage::photo_export_package::PhotoExportSkipItem,
+) -> PhotoExportSkippedPhotoDto {
+    PhotoExportSkippedPhotoDto {
+        data_row: item.data_row,
+        source_order: item.source_order,
+        source_index: item.source_index,
+        detail_id: item.detail_id,
+        source_batch_id: item.source_batch_id,
+        key: item.key,
+        reason: item.reason,
+    }
+}
+
+fn photo_export_report_dto(report: PhotoExportReport) -> PhotoExportReportDto {
+    PhotoExportReportDto {
+        path: report.path,
+        ledger_rows: report.ledger_rows,
+        photos_included: report.photos_included,
+        photos_skipped_missing: report.photos_skipped_missing,
+        photos_skipped_unsupported: report.photos_skipped_unsupported,
+        photos_skipped_invalid: report.photos_skipped_invalid,
+        photo_bytes: report.photo_bytes,
+        missing_photos: report
+            .missing_photos
+            .into_iter()
+            .map(photo_export_skip_dto)
+            .collect(),
+        unsupported_photos: report
+            .unsupported_photos
+            .into_iter()
+            .map(photo_export_skip_dto)
+            .collect(),
+        invalid_refs: report
+            .invalid_refs
+            .into_iter()
+            .map(photo_export_skip_dto)
+            .collect(),
+    }
+}
+
+fn photo_export_probe_dto(
+    probe: rstar_storage::photo_export_package::PhotoExportProbe,
+) -> PhotoExportProbeDto {
+    PhotoExportProbeDto {
+        exported_at_ms: probe.exported_at_ms,
+        ledger_rows: probe.ledger_rows,
+        referenced_photos: probe.referenced_photos,
+        included_photos: probe.included_photos,
+        missing_photos: probe.missing_photos,
+        unsupported_photos: probe.unsupported_photos,
+        invalid_refs: probe.invalid_refs,
+        included_photo_bytes: probe.included_photo_bytes,
+        ledger_csv_bytes: probe.ledger_csv_bytes,
+        required_export_bytes: probe.required_export_bytes,
+        manifest_bytes: probe.manifest_bytes,
+    }
+}
+
+/// 校验 `out_path` 位于 App 临时目录（系统临时目录或 Android 应用 cache/code_cache），
+/// 且不是照片根目录下的路径。
+fn validate_export_out_path(
+    out_path: &Path,
+    photo_root: &Path,
+    db_path: &Path,
+) -> Result<(), BridgeError> {
+    let invalid = || photo_export_bridge_err("export_write_error", "输出路径必须位于 App 临时目录");
+    let raw = out_path.to_string_lossy();
+    if raw.is_empty()
+        || raw.chars().any(|ch| (ch as u32) < 0x20 || ch == '\u{7f}')
+        || !out_path.is_absolute()
+    {
+        return Err(invalid());
+    }
+    if out_path
+        .components()
+        .any(|component| matches!(component, std::path::Component::ParentDir))
+    {
+        return Err(invalid());
+    }
+    let Some(file_name) = out_path.file_name().and_then(|name| name.to_str()) else {
+        return Err(invalid());
+    };
+    let lower_name = file_name.to_ascii_lowercase();
+    if lower_name.len() <= 4 || !lower_name.ends_with(".zip") {
+        return Err(invalid());
+    }
+    let Some(parent) = out_path.parent() else {
+        return Err(invalid());
+    };
+    let Ok(parent_canonical) = std::fs::canonicalize(parent) else {
+        return Err(invalid());
+    };
+    if !parent_canonical.is_dir() {
+        return Err(invalid());
+    }
+    if let Ok(photo_canonical) = std::fs::canonicalize(photo_root) {
+        if parent_canonical.starts_with(&photo_canonical) {
+            return Err(invalid());
+        }
+    }
+    let mut allowed_roots: Vec<PathBuf> = Vec::new();
+    if let Ok(temp_root) = std::fs::canonicalize(std::env::temp_dir()) {
+        allowed_roots.push(temp_root);
+    }
+    if let Some(app_data) = db_path.parent().and_then(|parent| parent.parent()) {
+        for name in ["cache", "code_cache"] {
+            if let Ok(root) = std::fs::canonicalize(app_data.join(name)) {
+                allowed_roots.push(root);
+            }
+        }
+    }
+    if allowed_roots
+        .iter()
+        .any(|root| parent_canonical.starts_with(root))
+    {
+        Ok(())
+    } else {
+        Err(invalid())
+    }
+}
+
+pub(crate) fn photo_export_probe(
+    book_id: i64,
+    utc_offset_ms: i64,
+    exported_at_ms: i64,
+) -> Result<PhotoExportProbeDto, BridgeError> {
+    let result: Result<PhotoExportProbeDto, BridgeError> = (|| {
+        let (_, _, photo_root) = crate::api_impl::backup::rstar_paths()?;
+        let snapshot = crate::api::with_conn(|conn| {
+            build_photo_export_snapshot(
+                conn,
+                PhotoExportOptions {
+                    book_id,
+                    utc_offset_ms,
+                    exported_at_ms,
+                    photo_root,
+                    out_path: PathBuf::new(),
+                    available_bytes: 0,
+                },
+            )
+        })?;
+        let probe = probe_photo_export_snapshot(&snapshot)?;
+        Ok(photo_export_probe_dto(probe))
+    })();
+    result.map_err(normalize_photo_export_bridge_error)
+}
+
+pub(crate) fn photo_export_begin(
+    book_id: i64,
+    utc_offset_ms: i64,
+    exported_at_ms: i64,
+    photo_root: String,
+    out_path: String,
+    available_bytes: i64,
+) -> Result<PhotoExportSessionDto, BridgeError> {
+    let result: Result<PhotoExportSessionDto, BridgeError> = (|| {
+        let photo_root_path = PathBuf::from(&photo_root);
+        let out_path_path = PathBuf::from(&out_path);
+        if photo_root_path.as_os_str().is_empty() || !photo_root_path.is_absolute() {
+            return Err(photo_export_bridge_err(
+                "export_write_error",
+                "照片根目录无效",
+            ));
+        }
+        let (db_path, _, _) = crate::api_impl::backup::rstar_paths()?;
+        validate_export_out_path(&out_path_path, &photo_root_path, &db_path)?;
+        {
+            let mut table = lock_export_sessions();
+            table.prune_expired(Instant::now());
+            if table.has_active() {
+                return Err(photo_export_bridge_err("export_busy", "已有导出会话进行中"));
+            }
+        }
+        let opts = PhotoExportOptions {
+            book_id,
+            utc_offset_ms,
+            exported_at_ms,
+            photo_root: photo_root_path,
+            out_path: out_path_path,
+            available_bytes,
+        };
+        let snapshot = crate::api::with_conn(|conn| build_photo_export_snapshot(conn, opts))?;
+        if snapshot.rows.is_empty() {
+            return Err(photo_export_bridge_err(
+                "no_ledger_rows",
+                "无业务流水可导出",
+            ));
+        }
+        // DB 锁已释放；照片扫描、限额与空间预检都在锁外。
+        let scan = scan_photo_export_snapshot(&snapshot)?;
+        if available_bytes < scan.required_export_bytes {
+            return Err(photo_export_bridge_err(
+                "insufficient_space",
+                "可用空间不足",
+            ));
+        }
+        let session_id = {
+            let mut table = lock_export_sessions();
+            table.prune_expired(Instant::now());
+            if table.has_active() {
+                return Err(photo_export_bridge_err("export_busy", "已有导出会话进行中"));
+            }
+            let id = table.allocate_id();
+            table.sessions.insert(
+                id,
+                ExportSession::new(
+                    i64::try_from(scan.included_photos).unwrap_or(i64::MAX),
+                    scan.ledger_rows,
+                ),
+            );
+            id
+        };
+        let spawn = std::thread::Builder::new()
+            .name(format!("photo-export-{session_id}"))
+            .spawn(move || photo_export_worker_entry(session_id, snapshot));
+        if spawn.is_err() {
+            lock_export_sessions().sessions.remove(&session_id);
+            return Err(photo_export_bridge_err(
+                "internal_error",
+                "启动导出线程失败",
+            ));
+        }
+        Ok(PhotoExportSessionDto { session_id })
+    })();
+    result.map_err(normalize_photo_export_bridge_error)
+}
+
+pub(crate) fn photo_export_poll(session_id: i64) -> Result<PhotoExportProgressDto, BridgeError> {
+    let result: Result<PhotoExportProgressDto, BridgeError> = (|| {
+        let mut table = lock_export_sessions();
+        table.prune_expired(Instant::now());
+        let Some(session) = table.sessions.get(&session_id) else {
+            return Err(photo_export_bridge_err(
+                "session_not_found",
+                "导出会话不存在或已过期",
+            ));
+        };
+        Ok(PhotoExportProgressDto {
+            state: session.state,
+            processed_photos: session.processed_photos,
+            total_photos: session.total_photos,
+            processed_rows: session.processed_rows,
+            total_rows: session.total_rows,
+            result: session.result.clone(),
+            error_code: session.error_code.clone(),
+        })
+    })();
+    result.map_err(normalize_photo_export_bridge_error)
+}
+
+pub(crate) fn photo_export_cancel(session_id: i64) -> Result<bool, BridgeError> {
+    let result: Result<bool, BridgeError> = (|| {
+        let mut table = lock_export_sessions();
+        table.prune_expired(Instant::now());
+        let Some(session) = table.sessions.get_mut(&session_id) else {
+            return Err(photo_export_bridge_err(
+                "session_not_found",
+                "导出会话不存在或已过期",
+            ));
+        };
+        if session.state == PhotoExportStateDto::Running {
+            session.state = PhotoExportStateDto::Canceling;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    })();
+    result.map_err(normalize_photo_export_bridge_error)
+}
+
+fn photo_export_is_canceled(session_id: i64) -> bool {
+    lock_export_sessions()
+        .sessions
+        .get(&session_id)
+        .is_some_and(|session| session.state == PhotoExportStateDto::Canceling)
+}
+
+fn photo_export_update_progress(session_id: i64, progress: &PhotoExportProgress) {
+    let mut table = lock_export_sessions();
+    if let Some(session) = table.sessions.get_mut(&session_id) {
+        if session.is_active() {
+            session.processed_photos = progress.processed_photos;
+            session.processed_rows = progress.processed_rows;
+            if progress.total_photos > 0 {
+                session.total_photos = progress.total_photos;
+            }
+            if progress.total_rows > 0 {
+                session.total_rows = progress.total_rows;
+            }
+        }
+    }
+}
+
+/// 所有条目写完后切 `Finalizing`；若已 `Canceling` 则转 `Canceled` 并返回 false。
+fn enter_export_finalizing(session_id: i64) -> bool {
+    let mut table = lock_export_sessions();
+    match table.sessions.get_mut(&session_id) {
+        Some(session)
+            if session.state == PhotoExportStateDto::Running
+                || session.state == PhotoExportStateDto::Finalizing =>
+        {
+            session.state = PhotoExportStateDto::Finalizing;
+            true
+        }
+        Some(session) if session.state == PhotoExportStateDto::Canceling => {
+            session.state = PhotoExportStateDto::Canceled;
+            session.result = None;
+            session.error_code = Some(format!("{PHOTO_EXPORT_ERR_PREFIX}canceled"));
+            session.terminal_at = Some(Instant::now());
+            false
+        }
+        _ => false,
+    }
+}
+
+fn finish_export_session_done(session_id: i64, report: PhotoExportReport) {
+    let dto = photo_export_report_dto(report);
+    let mut table = lock_export_sessions();
+    if let Some(session) = table.sessions.get_mut(&session_id) {
+        let total_photos = dto.photos_included.max(session.total_photos);
+        let total_rows = dto.ledger_rows.max(session.total_rows);
+        session.state = PhotoExportStateDto::Done;
+        session.processed_photos = total_photos;
+        session.total_photos = total_photos;
+        session.processed_rows = total_rows;
+        session.total_rows = total_rows;
+        session.result = Some(dto);
+        session.error_code = None;
+        session.terminal_at = Some(Instant::now());
+    }
+}
+
+fn finish_export_session_failed(session_id: i64, code: &str) {
+    let mut table = lock_export_sessions();
+    if let Some(session) = table.sessions.get_mut(&session_id) {
+        if session.is_active() {
+            session.state = PhotoExportStateDto::Failed;
+            session.result = None;
+            session.error_code = Some(code.to_string());
+            session.terminal_at = Some(Instant::now());
+        }
+    }
+}
+
+fn finish_export_session_canceled(session_id: i64) {
+    let mut table = lock_export_sessions();
+    if let Some(session) = table.sessions.get_mut(&session_id) {
+        if session.is_active() {
+            session.state = PhotoExportStateDto::Canceled;
+            session.result = None;
+            session.error_code = Some(format!("{PHOTO_EXPORT_ERR_PREFIX}canceled"));
+            session.terminal_at = Some(Instant::now());
+        }
+    }
+}
+
+fn export_part_path(out_path: &Path) -> PathBuf {
+    let mut os = out_path.as_os_str().to_os_string();
+    os.push(".part");
+    PathBuf::from(os)
+}
+
+fn cleanup_export_part(out_path: &Path) {
+    let _ = std::fs::remove_file(export_part_path(out_path));
+}
+
+#[cfg(test)]
+static FORCE_EXPORT_WORKER_PANIC: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+fn photo_export_worker_entry(session_id: i64, snapshot: PhotoExportSnapshot) {
+    let out_path = snapshot.opts.out_path.clone();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_export_worker(session_id, &snapshot)
+    }));
+    match result {
+        Ok(Ok(report)) => finish_export_session_done(session_id, report),
+        Ok(Err(err)) => {
+            let code = photo_export_error_code_from_message(&err.message);
+            if code == format!("{PHOTO_EXPORT_ERR_PREFIX}canceled") {
+                finish_export_session_canceled(session_id);
+            } else {
+                finish_export_session_failed(session_id, &code);
+            }
+            cleanup_export_part(&out_path);
+        }
+        Err(_) => {
+            cleanup_export_part(&out_path);
+            finish_export_session_failed(
+                session_id,
+                &format!("{PHOTO_EXPORT_ERR_PREFIX}internal_error"),
+            );
+        }
+    }
+}
+
+fn run_export_worker(
+    session_id: i64,
+    snapshot: &PhotoExportSnapshot,
+) -> Result<PhotoExportReport, BridgeError> {
+    #[cfg(test)]
+    if FORCE_EXPORT_WORKER_PANIC.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        panic!("forced photo export worker panic");
+    }
+    let is_canceled = || photo_export_is_canceled(session_id);
+    let on_progress =
+        |progress: &PhotoExportProgress| photo_export_update_progress(session_id, progress);
+    let enter_finalizing = || enter_export_finalizing(session_id);
+    let hooks = PhotoExportHooks {
+        is_canceled: Some(&is_canceled),
+        on_progress: Some(&on_progress),
+        enter_finalizing: Some(&enter_finalizing),
+    };
+    run_photo_export(snapshot, &hooks).map_err(BridgeError::from)
+}
+
 /// 只读扫描照片快照：引用键、引用数、本地路径与内容哈希。
 ///
 /// `db_path` 必须是**快照文件**（Dart 刚生成的 `.db`），不是活库；
@@ -754,6 +1308,10 @@ mod tests {
         *lock_import_sessions() = ImportSessionTable::new();
     }
 
+    fn reset_export_sessions_for_test() {
+        *lock_export_sessions() = ExportSessionTable::new();
+    }
+
     struct PhotoTestGuard {
         dir: PathBuf,
         photo_root: PathBuf,
@@ -766,7 +1324,9 @@ mod tests {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             reset_import_sessions_for_test();
+            reset_export_sessions_for_test();
             FORCE_WORKER_PANIC.store(false, Ordering::SeqCst);
+            FORCE_EXPORT_WORKER_PANIC.store(false, Ordering::SeqCst);
             let unique = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -827,7 +1387,9 @@ mod tests {
     impl Drop for PhotoTestGuard {
         fn drop(&mut self) {
             reset_import_sessions_for_test();
+            reset_export_sessions_for_test();
             FORCE_WORKER_PANIC.store(false, Ordering::SeqCst);
+            FORCE_EXPORT_WORKER_PANIC.store(false, Ordering::SeqCst);
             *crate::api::CONN
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
@@ -1972,5 +2534,511 @@ mod tests {
             "写门内重新取活跃集合，新会话 staging 必须保留"
         );
         assert!(active_part.exists());
+    }
+
+    const EXPORT_AT_MS: i64 = 1_766_300_000_000;
+
+    fn png(tag: &[u8]) -> Vec<u8> {
+        let mut out = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        out.extend_from_slice(tag);
+        out
+    }
+
+    fn export_photo_bytes(guard: &PhotoTestGuard, key: &str, bytes: &[u8]) -> PathBuf {
+        let path = guard.book_dir(1).join(key);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    fn set_detail_img_json(detail_id: i64, img_json: &str) {
+        crate::api::with_conn(|conn| {
+            conn.execute(
+                "UPDATE details SET img_json = ?1 WHERE id = ?2",
+                rusqlite::params![img_json, detail_id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn detail_ids() -> Vec<i64> {
+        crate::api::with_conn(|conn| {
+            let mut stmt = conn.prepare("SELECT id FROM details ORDER BY id ASC")?;
+            let rows = stmt.query_map([], |row| row.get::<_, i64>(0))?;
+            let mut ids = Vec::new();
+            for row in rows {
+                ids.push(row?);
+            }
+            Ok(ids)
+        })
+        .unwrap()
+    }
+
+    fn export_out_path(guard: &PhotoTestGuard, name: &str) -> String {
+        guard.dir.join(name).to_string_lossy().into_owned()
+    }
+
+    fn begin_export(
+        guard: &PhotoTestGuard,
+        out_name: &str,
+        exported_at_ms: i64,
+        available_bytes: i64,
+    ) -> Result<PhotoExportSessionDto, BridgeError> {
+        photo_export_begin(
+            1,
+            TEST_TZ_CN,
+            exported_at_ms,
+            guard.photo_root_string(),
+            export_out_path(guard, out_name),
+            available_bytes,
+        )
+    }
+
+    fn wait_export_terminal(session_id: i64) -> PhotoExportProgressDto {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let progress = photo_export_poll(session_id).unwrap();
+            if !matches!(
+                progress.state,
+                PhotoExportStateDto::Running
+                    | PhotoExportStateDto::Canceling
+                    | PhotoExportStateDto::Finalizing
+            ) {
+                return progress;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "export session timed out: {progress:?}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn assert_export_error<T: std::fmt::Debug>(result: Result<T, BridgeError>, code: &str) {
+        let error = result.expect_err("expected export error");
+        let prefix = format!("PHOTO_EXPORT_ERR:{code}");
+        assert!(
+            error.message.starts_with(&prefix),
+            "expected message starting with {prefix}, got {}",
+            error.message
+        );
+    }
+
+    fn set_detail_rows_for_export(guard: &PhotoTestGuard) -> (Vec<u8>, Vec<u8>, i64) {
+        let a = jpeg(b"export-bridge-a");
+        let b = png(b"export-bridge-b");
+        export_photo_bytes(guard, "e1.jpg", &a);
+        export_photo_bytes(guard, "e2.png", &b);
+        let batch_id = import_standard_csv(guard, "export-ledger.csv", &ledger_csv(2));
+        let ids = detail_ids();
+        assert_eq!(ids.len(), 2);
+        set_detail_img_json(ids[0], r#"{"s":["book_1/e1.jpg","book_1/missing.jpg"]}"#);
+        set_detail_img_json(ids[1], r#"{"s":["book_1/e2.png"]}"#);
+        (a, b, batch_id)
+    }
+
+    #[test]
+    fn export_probe_begin_poll_roundtrip_and_error_prefix() {
+        let guard = PhotoTestGuard::new("export-happy");
+        let (a, b, batch_id) = set_detail_rows_for_export(&guard);
+        let ids = detail_ids();
+
+        let probe = photo_export_probe(1, TEST_TZ_CN, EXPORT_AT_MS).unwrap();
+        assert_eq!(probe.exported_at_ms, EXPORT_AT_MS);
+        assert_eq!(probe.ledger_rows, 2);
+        assert_eq!(probe.referenced_photos, 3);
+        assert_eq!(probe.included_photos, 2);
+        assert_eq!(probe.missing_photos, 1);
+        assert_eq!(probe.unsupported_photos, 0);
+        assert_eq!(probe.invalid_refs, 0);
+        assert_eq!(
+            probe.included_photo_bytes,
+            i64::try_from(a.len() + b.len()).unwrap()
+        );
+        assert!(probe.ledger_csv_bytes > 0);
+        assert!(probe.manifest_bytes > 0);
+        assert_eq!(
+            probe.required_export_bytes,
+            probe.ledger_csv_bytes + probe.included_photo_bytes + 8 * 1024 * 1024
+        );
+        // 同一 exported_at_ms 下 probe 的 manifest_bytes 可复现。
+        let probe_again = photo_export_probe(1, TEST_TZ_CN, EXPORT_AT_MS).unwrap();
+        assert_eq!(probe_again.manifest_bytes, probe.manifest_bytes);
+        assert_ne!(
+            photo_export_probe(1, TEST_TZ_CN, 7).unwrap().manifest_bytes,
+            probe.manifest_bytes
+        );
+
+        // available_bytes 等于 required_export_bytes 通过。
+        let session = begin_export(
+            &guard,
+            "export-happy.zip",
+            EXPORT_AT_MS,
+            probe.required_export_bytes,
+        )
+        .unwrap();
+        assert_eq!(session.session_id, 1);
+        let done = wait_export_terminal(session.session_id);
+        assert_eq!(done.state, PhotoExportStateDto::Done);
+        assert_eq!(
+            done.state,
+            PhotoExportStateDto::Done,
+            "terminal state: {:?}",
+            done
+        );
+        assert!(done.error_code.is_none());
+        assert_eq!(done.processed_rows, 2);
+        assert_eq!(done.total_rows, 2);
+        assert_eq!(done.processed_photos, 2);
+        assert_eq!(done.total_photos, 2);
+        let report = done.result.clone().unwrap();
+        let out_path = export_out_path(&guard, "export-happy.zip");
+        assert_eq!(report.path, out_path);
+        assert_eq!(report.ledger_rows, 2);
+        assert_eq!(report.photos_included, 2);
+        assert_eq!(report.photos_skipped_missing, 1);
+        assert_eq!(report.photos_skipped_unsupported, 0);
+        assert_eq!(report.photos_skipped_invalid, 0);
+        assert_eq!(
+            report.photo_bytes,
+            i64::try_from(a.len() + b.len()).unwrap()
+        );
+        assert_eq!(report.missing_photos.len(), 1);
+        let missing = &report.missing_photos[0];
+        assert_eq!(missing.data_row, 1);
+        assert_eq!(missing.source_order, Some(2));
+        assert_eq!(missing.source_index, None);
+        assert_eq!(missing.detail_id, ids[0]);
+        assert_eq!(missing.source_batch_id, batch_id);
+        assert_eq!(missing.key, "book_1/missing.jpg");
+        assert_eq!(missing.reason, "missing_file");
+        assert!(std::path::Path::new(&out_path).is_file());
+        assert!(!std::path::Path::new(&format!("{out_path}.part")).exists());
+        assert!(!photo_export_cancel(session.session_id).unwrap());
+
+        // 导出包可被现有图文包校验/导入预检接受（App 侧往返基础）。
+        let import_probe = photo_import_probe(out_path.clone()).unwrap();
+        assert_eq!(import_probe.total_photos, 2);
+        assert_eq!(
+            import_probe.total_uncompressed_bytes,
+            i64::try_from(a.len() + b.len()).unwrap()
+        );
+    }
+
+    #[test]
+    fn export_space_busy_temp_path_and_independent_sessions() {
+        let guard = PhotoTestGuard::new("export-space");
+        let a = jpeg(b"export-space-photo");
+        export_photo_bytes(&guard, "s.jpg", &a);
+        import_standard_csv(&guard, "space.csv", &ledger_csv(1));
+        let ids = detail_ids();
+        set_detail_img_json(ids[0], r#"{"s":["book_1/s.jpg"]}"#);
+        let probe = photo_export_probe(1, TEST_TZ_CN, EXPORT_AT_MS).unwrap();
+        assert_eq!(probe.included_photos, 1);
+
+        // 少 1 字节 → insufficient_space，且不分配会话、不建 .part。
+        assert_export_error(
+            begin_export(
+                &guard,
+                "space.zip",
+                EXPORT_AT_MS,
+                probe.required_export_bytes - 1,
+            ),
+            "insufficient_space",
+        );
+        assert_export_error(photo_export_poll(1), "session_not_found");
+        assert!(!guard.dir.join("space.zip.part").exists());
+        assert!(!guard.dir.join("space.zip").exists());
+
+        // 活跃导出会话占用唯一导出槽位 → export_busy。
+        {
+            let mut table = lock_export_sessions();
+            table.sessions.insert(50, ExportSession::new(0, 0));
+        }
+        assert_export_error(
+            begin_export(
+                &guard,
+                "space.zip",
+                EXPORT_AT_MS,
+                probe.required_export_bytes,
+            ),
+            "export_busy",
+        );
+        reset_export_sessions_for_test();
+
+        // 导入会话表独立：存在活跃导入会话时仍可开始导出。
+        {
+            let mut table = lock_import_sessions();
+            table.sessions.insert(1, ImportSession::new(1));
+        }
+        let session = begin_export(
+            &guard,
+            "space.zip",
+            EXPORT_AT_MS,
+            probe.required_export_bytes,
+        )
+        .unwrap();
+        assert_eq!(session.session_id, 1);
+        let done = wait_export_terminal(session.session_id);
+        assert_eq!(done.state, PhotoExportStateDto::Done);
+        assert!(!photo_export_is_canceled(0));
+        reset_import_sessions_for_test();
+
+        // out_path 必须在 App 临时目录且不能落入照片根目录。
+        let photo_root_out = guard
+            .photo_root
+            .join("evil.zip")
+            .to_string_lossy()
+            .into_owned();
+        assert_export_error(
+            photo_export_begin(
+                1,
+                TEST_TZ_CN,
+                EXPORT_AT_MS,
+                guard.photo_root_string(),
+                photo_root_out,
+                i64::MAX,
+            ),
+            "export_write_error",
+        );
+        for bad_out in ["relative.zip", "not-a-zip.txt"] {
+            assert_export_error(
+                photo_export_begin(
+                    1,
+                    TEST_TZ_CN,
+                    EXPORT_AT_MS,
+                    guard.photo_root_string(),
+                    bad_out.to_string(),
+                    i64::MAX,
+                ),
+                "export_write_error",
+            );
+        }
+        let nested_missing = guard
+            .dir
+            .join("missing-dir")
+            .join("out.zip")
+            .to_string_lossy()
+            .into_owned();
+        assert_export_error(
+            photo_export_begin(
+                1,
+                TEST_TZ_CN,
+                EXPORT_AT_MS,
+                guard.photo_root_string(),
+                nested_missing,
+                i64::MAX,
+            ),
+            "export_write_error",
+        );
+        assert!(!guard.photo_root.join("evil.zip").exists());
+        assert!(!guard.dir.join("missing-dir").exists());
+
+        // 账本不存在/已删 → book_not_found。
+        assert_export_error(
+            photo_export_probe(999, TEST_TZ_CN, EXPORT_AT_MS),
+            "book_not_found",
+        );
+        assert_export_error(
+            photo_export_begin(
+                999,
+                TEST_TZ_CN,
+                EXPORT_AT_MS,
+                guard.photo_root_string(),
+                export_out_path(&guard, "missing-book.zip"),
+                i64::MAX,
+            ),
+            "book_not_found",
+        );
+    }
+
+    #[test]
+    fn export_empty_book_zero_rows_and_zero_photo_package() {
+        let guard = PhotoTestGuard::new("export-empty");
+        let probe = photo_export_probe(1, TEST_TZ_CN, EXPORT_AT_MS).unwrap();
+        assert_eq!(
+            probe,
+            PhotoExportProbeDto {
+                exported_at_ms: EXPORT_AT_MS,
+                ledger_rows: 0,
+                referenced_photos: 0,
+                included_photos: 0,
+                missing_photos: 0,
+                unsupported_photos: 0,
+                invalid_refs: 0,
+                included_photo_bytes: 0,
+                ledger_csv_bytes: 0,
+                required_export_bytes: 0,
+                manifest_bytes: 0,
+            }
+        );
+        assert_export_error(
+            begin_export(&guard, "empty.zip", EXPORT_AT_MS, i64::MAX),
+            "no_ledger_rows",
+        );
+        assert!(!guard.dir.join("empty.zip").exists());
+        assert!(!guard.dir.join("empty.zip.part").exists());
+        assert_export_error(photo_export_poll(1), "session_not_found");
+
+        // 有账无图 → 合法零图包。
+        import_standard_csv(&guard, "zero.csv", &ledger_csv(1));
+        let probe = photo_export_probe(1, TEST_TZ_CN, EXPORT_AT_MS).unwrap();
+        assert_eq!(probe.ledger_rows, 1);
+        assert_eq!(probe.referenced_photos, 0);
+        assert!(probe.ledger_csv_bytes > 0);
+        assert!(probe.manifest_bytes > 0);
+        let session = begin_export(
+            &guard,
+            "zero.zip",
+            EXPORT_AT_MS,
+            probe.required_export_bytes,
+        )
+        .unwrap();
+        let done = wait_export_terminal(session.session_id);
+        assert_eq!(done.state, PhotoExportStateDto::Done);
+        let report = done.result.unwrap();
+        assert_eq!(report.photos_included, 0);
+        assert_eq!(report.ledger_rows, 1);
+        let import_probe = photo_import_probe(export_out_path(&guard, "zero.zip")).unwrap();
+        assert_eq!(import_probe.total_photos, 0);
+
+        // 生成物可被当前导入路径校验：零图包也满足 18 列账单 + 仅表头 photos.csv。
+        assert!(guard.dir.join("zero.zip").is_file());
+    }
+
+    #[test]
+    fn export_cancel_states_panic_expiry_and_limit_errors() {
+        let guard = PhotoTestGuard::new("export-states");
+        let a = jpeg(b"export-state-photo");
+        export_photo_bytes(&guard, "st.jpg", &a);
+        import_standard_csv(&guard, "state.csv", &ledger_csv(1));
+        let ids = detail_ids();
+        set_detail_img_json(ids[0], r#"{"s":["book_1/st.jpg"]}"#);
+
+        let snapshot = crate::api::with_conn(|conn| {
+            build_photo_export_snapshot(
+                conn,
+                PhotoExportOptions {
+                    book_id: 1,
+                    utc_offset_ms: TEST_TZ_CN,
+                    exported_at_ms: EXPORT_AT_MS,
+                    photo_root: guard.photo_root.clone(),
+                    out_path: guard.dir.join("states.zip"),
+                    available_bytes: i64::MAX,
+                },
+            )
+        })
+        .unwrap();
+
+        // Running → Canceling 返回 true；重复取消 false；worker 清理后 Canceled。
+        {
+            let mut table = lock_export_sessions();
+            table.sessions.insert(100, ExportSession::new(1, 1));
+        }
+        assert!(photo_export_cancel(100).unwrap());
+        assert_eq!(
+            photo_export_poll(100).unwrap().state,
+            PhotoExportStateDto::Canceling
+        );
+        assert!(!photo_export_cancel(100).unwrap());
+        photo_export_worker_entry(100, snapshot.clone());
+        let canceled = photo_export_poll(100).unwrap();
+        assert_eq!(canceled.state, PhotoExportStateDto::Canceled);
+        assert_eq!(
+            canceled.error_code.as_deref(),
+            Some("PHOTO_EXPORT_ERR:canceled")
+        );
+        assert!(canceled.result.is_none());
+        assert!(!guard.dir.join("states.zip").exists());
+        assert!(!guard.dir.join("states.zip.part").exists());
+
+        // Finalizing 取消返回 false 且不中断，worker 正常 Done。
+        reset_export_sessions_for_test();
+        {
+            let mut table = lock_export_sessions();
+            let mut session = ExportSession::new(1, 1);
+            session.state = PhotoExportStateDto::Finalizing;
+            table.sessions.insert(200, session);
+        }
+        assert!(!photo_export_cancel(200).unwrap());
+        photo_export_worker_entry(200, snapshot.clone());
+        let done = photo_export_poll(200).unwrap();
+        assert_eq!(done.state, PhotoExportStateDto::Done);
+        assert_eq!(done.result.as_ref().map(|r| r.photos_included), Some(1));
+        assert!(!photo_export_cancel(200).unwrap());
+        assert!(guard.dir.join("states.zip").is_file());
+
+        // worker panic → Failed + internal_error，清理 .part。
+        reset_export_sessions_for_test();
+        FORCE_EXPORT_WORKER_PANIC.store(true, Ordering::SeqCst);
+        let session = begin_export(&guard, "panic-export.zip", EXPORT_AT_MS, i64::MAX).unwrap();
+        let failed = wait_export_terminal(session.session_id);
+        assert_eq!(failed.state, PhotoExportStateDto::Failed);
+        assert_eq!(
+            failed.error_code.as_deref(),
+            Some("PHOTO_EXPORT_ERR:internal_error")
+        );
+        assert!(failed.result.is_none());
+        assert!(!guard.dir.join("panic-export.zip").exists());
+        assert!(!guard.dir.join("panic-export.zip.part").exists());
+
+        // 终态 10 分钟回收边界。
+        let now = Instant::now();
+        let mut table = ExportSessionTable::new();
+        let mut kept = ExportSession::new(0, 0);
+        kept.state = PhotoExportStateDto::Done;
+        kept.terminal_at = Some(now - Duration::from_millis(599_999));
+        table.sessions.insert(1, kept);
+        let mut expired = ExportSession::new(0, 0);
+        expired.state = PhotoExportStateDto::Done;
+        expired.terminal_at = Some(now - Duration::from_millis(600_000));
+        table.sessions.insert(2, expired);
+        table.prune_expired(now);
+        assert!(table.sessions.contains_key(&1));
+        assert!(!table.sessions.contains_key(&2));
+
+        reset_export_sessions_for_test();
+        {
+            let mut table = lock_export_sessions();
+            let mut session = ExportSession::new(0, 0);
+            session.state = PhotoExportStateDto::Done;
+            session.terminal_at = Some(Instant::now() - Duration::from_millis(600_001));
+            table.sessions.insert(300, session);
+        }
+        assert_export_error(photo_export_poll(300), "session_not_found");
+        assert_export_error(photo_export_cancel(300), "session_not_found");
+        assert_export_error(photo_export_poll(99_999), "session_not_found");
+        assert_export_error(photo_export_cancel(99_999), "session_not_found");
+
+        // 限额/照片代非法同样以 PHOTO_EXPORT_ERR 前缀开头。
+        let refs_2001: Vec<&str> = vec!["\"book_1/st.jpg\""; 2001];
+        let json_2001 = format!("{{\"s\":[{}]}}", refs_2001.join(","));
+        set_detail_img_json(ids[0], &json_2001);
+        assert_export_error(
+            photo_export_probe(1, TEST_TZ_CN, EXPORT_AT_MS),
+            "export_limit_exceeded",
+        );
+        assert_export_error(
+            begin_export(&guard, "too-many.zip", EXPORT_AT_MS, i64::MAX),
+            "export_limit_exceeded",
+        );
+        assert!(!guard.dir.join("too-many.zip").exists());
+        assert!(!guard.dir.join("too-many.zip.part").exists());
+
+        set_detail_img_json(ids[0], r#"{"s":["book_1/st.jpg"]}"#);
+        std::fs::write(guard.photo_root.join("CURRENT"), "../evil").unwrap();
+        assert_export_error(
+            photo_export_probe(1, TEST_TZ_CN, EXPORT_AT_MS),
+            "invalid_current_generation",
+        );
+        assert_export_error(
+            begin_export(&guard, "bad-gen.zip", EXPORT_AT_MS, i64::MAX),
+            "invalid_current_generation",
+        );
+        assert!(!guard.dir.join("bad-gen.zip").exists());
+        assert!(!guard.dir.join("bad-gen.zip.part").exists());
     }
 }

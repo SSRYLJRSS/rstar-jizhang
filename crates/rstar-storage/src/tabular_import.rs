@@ -1163,6 +1163,19 @@ pub fn commit_rows(
     apply_prepared_commit(conn, book_id, prepared, opts)
 }
 
+/// 单条标准导出业务行：18 列格式化值与图文包导出所需的明细元数据。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StandardExportRow {
+    /// 18 列标准值（与标准 CSV/XLSX 导出同序列化）。
+    pub cells: [String; STANDARD_COLUMN_COUNT],
+    /// 明细主键（图文包导出清单审计用）。
+    pub detail_id: i64,
+    /// 导入批次 id；无批次为 0。
+    pub import_batch_id: i64,
+    /// 原始 `img_json`；无图为 `None`。
+    pub img_json: Option<String>,
+}
+
 /// 查询标准 18 列导出行（CSV 与 XLSX 100% 同构）。
 ///
 /// 严格遵循 `docs/import/standard-ledger-v1.md` §6：
@@ -1175,6 +1188,33 @@ pub(crate) fn query_standard_export_rows(
     end_ms: Option<i64>,
     utc_offset_ms: i64,
 ) -> Result<(Vec<[String; STANDARD_COLUMN_COUNT]>, i64), StorageError> {
+    let (rows, sum) =
+        query_standard_export_rows_inner(conn, book_id, start_ms, end_ms, utc_offset_ms)?;
+    Ok((rows.into_iter().map(|row| row.cells).collect(), sum))
+}
+
+/// 查询标准导出业务行并保留 `detail_id`/`import_batch_id`/`img_json`。
+///
+/// 范围与排序与 [`query_standard_export_rows`] 完全一致，供图文包导出复用同一口径。
+pub(crate) fn query_standard_export_rows_with_meta(
+    conn: &Connection,
+    book_id: i64,
+    start_ms: Option<i64>,
+    end_ms: Option<i64>,
+    utc_offset_ms: i64,
+) -> Result<Vec<StandardExportRow>, StorageError> {
+    let (rows, _sum) =
+        query_standard_export_rows_inner(conn, book_id, start_ms, end_ms, utc_offset_ms)?;
+    Ok(rows)
+}
+
+fn query_standard_export_rows_inner(
+    conn: &Connection,
+    book_id: i64,
+    start_ms: Option<i64>,
+    end_ms: Option<i64>,
+    utc_offset_ms: i64,
+) -> Result<(Vec<StandardExportRow>, i64), StorageError> {
     let book_currency_id: i64 = conn
         .query_row(
             "SELECT currency_id FROM books WHERE id = ?1",
@@ -1207,7 +1247,8 @@ pub(crate) fn query_standard_export_rows(
                 COALESCE(d.remark, ''),
                 d.currency_id, COALESCE(cur.code, ''), COALESCE(cur.decimals, 2),
                 d.currency_amount_cents, d.currency_rate_x1000,
-                d.preferential_cents, d.fee_cents
+                d.preferential_cents, d.fee_cents,
+                d.id, COALESCE(d.import_batch_id, 0), d.img_json
          FROM details d
          LEFT JOIN type_groups g ON g.id = d.group_id
          LEFT JOIN categories c  ON c.id = d.category_id
@@ -1250,6 +1291,9 @@ pub(crate) fn query_standard_export_rows(
             r.get::<_, i64>(18)?,
             r.get::<_, i64>(19)?,
             r.get::<_, i64>(20)?,
+            r.get::<_, i64>(21)?,
+            r.get::<_, i64>(22)?,
+            r.get::<_, Option<String>>(23)?,
         ))
     })?;
 
@@ -1276,6 +1320,9 @@ pub(crate) fn query_standard_export_rows(
             cur_rate_x1000,
             preferential_cents,
             fee_cents,
+            detail_id,
+            import_batch_id,
+            img_json,
         ) = row?;
 
         sum = sum.saturating_add(amount_cents);
@@ -1355,26 +1402,31 @@ pub(crate) fn query_standard_export_rows(
             String::new()
         };
 
-        out.push([
-            type_str.to_string(),
-            format_datetime_local(time_ms, utc_offset_ms),
-            out_group,
-            out_cat,
-            format_amount_by_decimals(amount_cents, base_decimals),
-            acc_name,
-            out_target,
-            bx_str.to_string(),
-            if not_include { "是" } else { "" }.to_string(),
-            if budget_exclude { "是" } else { "" }.to_string(),
-            paid_str.to_string(),
-            member_str,
-            remark,
-            out_cur,
-            pref_str,
-            fee_str,
-            out_orig,
-            out_rate,
-        ]);
+        out.push(StandardExportRow {
+            cells: [
+                type_str.to_string(),
+                format_datetime_local(time_ms, utc_offset_ms),
+                out_group,
+                out_cat,
+                format_amount_by_decimals(amount_cents, base_decimals),
+                acc_name,
+                out_target,
+                bx_str.to_string(),
+                if not_include { "是" } else { "" }.to_string(),
+                if budget_exclude { "是" } else { "" }.to_string(),
+                paid_str.to_string(),
+                member_str,
+                remark,
+                out_cur,
+                pref_str,
+                fee_str,
+                out_orig,
+                out_rate,
+            ],
+            detail_id,
+            import_batch_id,
+            img_json,
+        });
     }
     Ok((out, sum))
 }

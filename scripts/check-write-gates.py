@@ -173,6 +173,17 @@ PHOTO_IMPORT_READONLY_APIS = (
 )
 PHOTO_IMPORT_GATE_CALL = "with_writable_book_resolved_gate"
 PHOTO_IMPORT_DEPRECATED_NAMES = ("import_ledger_photo_package",)
+
+# 79-E frozen photo-export API surface (ADR-0092). Export is strictly read-only:
+# no write gate and no SQL DML on any bridge-side export function; the streaming
+# ZIP writer runs on a detached worker thread and never touches the database.
+PHOTO_EXPORT_FROZEN_APIS = (
+    "photo_export_probe",
+    "photo_export_begin",
+    "photo_export_poll",
+    "photo_export_cancel",
+)
+PHOTO_EXPORT_WORKER_ENTRY = "photo_export_worker_entry"
 WRITE_GATE_MARKERS = (
     "with_writable_book_resolved_gate",
     "with_writable_book_gate",
@@ -399,6 +410,180 @@ def audit_photo_import_gates(fns: dict[str, tuple[int, int, str]]) -> list[str]:
     return failures
 
 
+def audit_photo_export_gates(fns: dict[str, tuple[int, int, str]]) -> list[str]:
+    """Static assertions for the 79-E read-only photo-export API surface."""
+    failures: list[str] = []
+    for name in PHOTO_EXPORT_FROZEN_APIS:
+        if name not in fns:
+            failures.append(
+                f"MISSING_PHOTO_EXPORT_API: {name} not found in production api/api_impl"
+            )
+
+    for name, (start, end, body) in fns.items():
+        if not (name.startswith("photo_export_") or name == PHOTO_EXPORT_WORKER_ENTRY):
+            continue
+        for marker in WRITE_GATE_MARKERS:
+            if marker in body:
+                failures.append(
+                    f"BAD_PHOTO_EXPORT_GATE: {name} ({start}-{end}) must not call {marker}"
+                )
+        if has_sql_dml(body):
+            failures.append(
+                f"BAD_PHOTO_EXPORT_DML: {name} ({start}-{end}) must not perform SQL DML"
+            )
+
+    probe = fns.get("photo_export_probe")
+    if probe is not None:
+        start, end, body = probe
+        if "with_conn" not in body:
+            failures.append(
+                f"BAD_PHOTO_EXPORT_PROBE: photo_export_probe ({start}-{end}) must read through with_conn"
+            )
+        if "build_photo_export_snapshot" not in body:
+            failures.append(
+                f"BAD_PHOTO_EXPORT_PROBE: photo_export_probe ({start}-{end}) must build the read-only snapshot"
+            )
+        if ".spawn(" in body:
+            failures.append(
+                f"BAD_PHOTO_EXPORT_PROBE: photo_export_probe ({start}-{end}) must not spawn a worker"
+            )
+
+    begin = fns.get("photo_export_begin")
+    if begin is not None:
+        start, end, body = begin
+        if "with_conn" not in body:
+            failures.append(
+                f"BAD_PHOTO_EXPORT_BEGIN: photo_export_begin ({start}-{end}) must read through with_conn"
+            )
+        if "build_photo_export_snapshot" not in body:
+            failures.append(
+                f"BAD_PHOTO_EXPORT_BEGIN_SNAPSHOT: photo_export_begin ({start}-{end}) must build the short read-only snapshot"
+            )
+        if "scan_photo_export_snapshot" not in body:
+            failures.append(
+                f"BAD_PHOTO_EXPORT_BEGIN_LIMITS: photo_export_begin ({start}-{end}) must re-run scan/limit prechecks before spawning"
+            )
+        if PHOTO_EXPORT_WORKER_ENTRY not in body or ".spawn(" not in body:
+            failures.append(
+                f"BAD_PHOTO_EXPORT_BEGIN_SPAWN: photo_export_begin ({start}-{end}) must spawn {PHOTO_EXPORT_WORKER_ENTRY}"
+            )
+
+    entry = fns.get(PHOTO_EXPORT_WORKER_ENTRY)
+    if entry is not None:
+        body = entry[2]
+        if "catch_unwind" not in body:
+            failures.append(
+                "BAD_PHOTO_EXPORT_PANIC: photo_export_worker_entry lacks catch_unwind"
+            )
+        if "run_export_worker" not in body:
+            failures.append(
+                "BAD_PHOTO_EXPORT_WORKER: photo_export_worker_entry must call run_export_worker"
+            )
+        if "cleanup_export_part" not in body:
+            failures.append(
+                "BAD_PHOTO_EXPORT_PANIC_CLEANUP: photo_export_worker_entry must clean .part on failure/panic"
+            )
+
+    worker = fns.get("run_export_worker")
+    if worker is not None and "run_photo_export" not in worker[2]:
+        failures.append(
+            "BAD_PHOTO_EXPORT_WORKER: run_export_worker must delegate ZIP writing to storage run_photo_export"
+        )
+    return failures
+
+
+def self_test_photo_export_audit() -> None:
+    """Guard the export audit's positive and negative cases."""
+    good = {
+        "photo_export_probe": (
+            1,
+            1,
+            "with_conn(|conn| build_photo_export_snapshot(conn, opts)); probe_photo_export_snapshot(&snapshot)",
+        ),
+        "photo_export_begin": (
+            1,
+            1,
+            "with_conn(|conn| build_photo_export_snapshot(conn, opts)); "
+            "scan_photo_export_snapshot(&snapshot); "
+            "std::thread::Builder::new().spawn(move || photo_export_worker_entry());",
+        ),
+        "photo_export_poll": (1, 1, "lock_export_sessions()"),
+        "photo_export_cancel": (1, 1, "lock_export_sessions()"),
+        "photo_export_worker_entry": (
+            1,
+            1,
+            "catch_unwind(|| run_export_worker()); cleanup_export_part();",
+        ),
+        "run_export_worker": (1, 1, "run_photo_export(&snapshot, &hooks)"),
+    }
+    good_failures = audit_photo_export_gates(good)
+    assert not good_failures, f"photo export audit self-test false positive: {good_failures}"
+
+    def _drop_cancel(fns: dict[str, tuple[int, int, str]]) -> None:
+        del fns["photo_export_cancel"]
+
+    cases = [
+        (
+            "probe write gate",
+            {
+                "photo_export_probe": (
+                    1,
+                    1,
+                    "with_conn(f); build_photo_export_snapshot(); with_writable_book_resolved_gate(r, f)",
+                )
+            },
+        ),
+        (
+            "poll SQL DML",
+            {
+                "photo_export_poll": (
+                    1,
+                    1,
+                    "lock_export_sessions(); conn.execute(\"UPDATE details SET img_json = NULL\", [])",
+                )
+            },
+        ),
+        (
+            "begin missing scan precheck",
+            {
+                "photo_export_begin": (
+                    1,
+                    1,
+                    "with_conn(|c| build_photo_export_snapshot(c)); "
+                    "std::thread::Builder::new().spawn(photo_export_worker_entry);",
+                )
+            },
+        ),
+        (
+            "begin missing worker spawn",
+            {
+                "photo_export_begin": (
+                    1,
+                    1,
+                    "with_conn(|c| build_photo_export_snapshot(c)); scan_photo_export_snapshot(&s);",
+                )
+            },
+        ),
+        (
+            "worker missing panic catch",
+            {"photo_export_worker_entry": (1, 1, "run_export_worker(); cleanup_export_part();")},
+        ),
+        (
+            "missing frozen export API",
+            {"__mutate__": _drop_cancel},
+        ),
+    ]
+    for label, override in cases:
+        broken = dict(good)
+        mutate = override.get("__mutate__")
+        if mutate is not None:
+            mutate(broken)
+        else:
+            broken.update(override)
+        if not audit_photo_export_gates(broken):
+            raise AssertionError(f"photo export audit self-test missed case: {label}")
+
+
 def self_test_photo_import_audit() -> None:
     """Guard the audit's positive and negative cases without external fixtures."""
     good = {
@@ -507,6 +692,7 @@ def main() -> int:
 
     assert len(MATRIX_61) == 61, f"expected 61 matrix entries, got {len(MATRIX_61)}"
     self_test_photo_import_audit()
+    self_test_photo_export_audit()
 
     failures: list[str] = []
     matrix_hits = 0
@@ -547,6 +733,8 @@ def main() -> int:
     # finalizer, and absence of the superseded import API name.
     photo_failures = audit_photo_import_gates(fns)
     failures.extend(photo_failures)
+    export_failures = audit_photo_export_gates(fns)
+    failures.extend(export_failures)
     for source_path in sorted([API_PATH, *API_IMPL_DIR.glob("*.rs")]):
         source_text = source_path.read_text(encoding="utf-8")
         for old_name in PHOTO_IMPORT_DEPRECATED_NAMES:
@@ -558,6 +746,10 @@ def main() -> int:
         f"photo import audit:       {len(PHOTO_IMPORT_FROZEN_APIS)} frozen APIs "
         f"({len(PHOTO_IMPORT_GATED_FNS)} gated + {len(PHOTO_IMPORT_READONLY_APIS)} read-only), "
         f"{len(photo_failures)} failures"
+    )
+    print(
+        f"photo export audit:       {len(PHOTO_EXPORT_FROZEN_APIS)} read-only APIs, "
+        f"{len(export_failures)} failures"
     )
 
     # Verify B10 batch recycle handlers delegate expansion & write-gating to expand_batch_recycle_targets.

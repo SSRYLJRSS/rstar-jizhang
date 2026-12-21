@@ -5843,6 +5843,120 @@ pub struct PhotoImportUndoReportDto {
     pub removed_files: i64,
 }
 
+/// 图文包导出会话状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhotoExportStateDto {
+    /// 锁外扫描与流式写包。
+    Running,
+    /// 已请求取消，等待 worker 清理 `.part`。
+    Canceling,
+    /// 进入最终刷盘与原子落位，取消不再生效。
+    Finalizing,
+    /// 已完成。
+    Done,
+    /// 已失败。
+    Failed,
+    /// 已取消且未落位最终文件。
+    Canceled,
+}
+
+/// 图文包导出只读预检结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhotoExportProbeDto {
+    /// 回显入参 `exported_at_ms`。
+    pub exported_at_ms: i64,
+    /// 业务流水行数。
+    pub ledger_rows: i64,
+    /// 有效图片引用数（含缺图/不可打包，不含损坏/非法引用）。
+    pub referenced_photos: i64,
+    /// 可随包图片数。
+    pub included_photos: i64,
+    /// 缺图跳过数。
+    pub missing_photos: i64,
+    /// 不可打包跳过数。
+    pub unsupported_photos: i64,
+    /// 损坏/非法 `img_json` 跳过条目数。
+    pub invalid_refs: i64,
+    /// 最终写入 ZIP 的全部图片条目原始字节总和（含重复条目）。
+    pub included_photo_bytes: i64,
+    /// `ledger.csv` 字节数。
+    pub ledger_csv_bytes: i64,
+    /// `ledger_csv_bytes + included_photo_bytes + 8 MiB`。
+    pub required_export_bytes: i64,
+    /// 与 begin 同一序列化函数按同一 `exported_at_ms` 计算的 manifest 字节数。
+    pub manifest_bytes: i64,
+}
+
+/// 导出跳过项（缺图/不可打包/损坏引用共用结构）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhotoExportSkippedPhotoDto {
+    /// 导出数据行号（1 起）。
+    pub data_row: i64,
+    /// 原 `img_json` 数组引用位置（1 起）；整行语法损坏为 None。
+    pub source_order: Option<i64>,
+    /// 损坏/非法引用的原数组下标（0 起）；其余为 None。
+    pub source_index: Option<i64>,
+    /// 明细主键。
+    pub detail_id: i64,
+    /// 来源导入批次 id；无批次为 0。
+    pub source_batch_id: i64,
+    /// 合法相对键；损坏/非法引用固定空串。
+    pub key: String,
+    /// missing_file | unsupported_format | photo_too_large | read_error | invalid_img_json
+    pub reason: String,
+}
+
+/// 图文包导出成功报告。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhotoExportReportDto {
+    /// 最终 ZIP 路径。
+    pub path: String,
+    /// 业务流水行数。
+    pub ledger_rows: i64,
+    /// 随包图片数。
+    pub photos_included: i64,
+    /// 缺图跳过数。
+    pub photos_skipped_missing: i64,
+    /// 不可打包跳过数。
+    pub photos_skipped_unsupported: i64,
+    /// 损坏/非法引用跳过数。
+    pub photos_skipped_invalid: i64,
+    /// 最终写入 ZIP 的全部图片条目原始字节总和（含重复条目）。
+    pub photo_bytes: i64,
+    /// 缺图清单。
+    pub missing_photos: Vec<PhotoExportSkippedPhotoDto>,
+    /// 不可打包清单。
+    pub unsupported_photos: Vec<PhotoExportSkippedPhotoDto>,
+    /// 损坏/非法引用清单。
+    pub invalid_refs: Vec<PhotoExportSkippedPhotoDto>,
+}
+
+/// 图文包导出会话信息。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhotoExportSessionDto {
+    /// 会话编号（单调递增、永不复用）。
+    pub session_id: i64,
+}
+
+/// 图文包导出进度快照。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhotoExportProgressDto {
+    /// 当前会话状态。
+    pub state: PhotoExportStateDto,
+    /// 已处理图片数。
+    pub processed_photos: i64,
+    /// 随包图片总数。
+    pub total_photos: i64,
+    /// 已处理账单数据行数。
+    pub processed_rows: i64,
+    /// 账单数据行总数。
+    pub total_rows: i64,
+    /// 完成时的导出报告。
+    pub result: Option<PhotoExportReportDto>,
+    /// 失败/取消时的稳定错误码。
+    pub error_code: Option<String>,
+}
+
 /// 图片 ZIP 导出结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhotoZipDto {
@@ -6280,6 +6394,44 @@ pub fn undo_photo_supplement(
 /// 列出某批次全部补图记录（含已撤销）。
 pub fn list_photo_supplements(batch_id: i64) -> Result<Vec<PhotoSupplementDto>, BridgeError> {
     crate::api_impl::photo::list_photo_supplements(batch_id)
+}
+
+/// 只读预检图文包导出（不写文件/不 spawn/不取写门）。
+pub fn photo_export_probe(
+    book_id: i64,
+    utc_offset_ms: i64,
+    exported_at_ms: i64,
+) -> Result<PhotoExportProbeDto, BridgeError> {
+    crate::api_impl::photo::photo_export_probe(book_id, utc_offset_ms, exported_at_ms)
+}
+
+/// 开始图文包导出会话（锁外写 `out_path.part`，完成后原子落位）。
+pub fn photo_export_begin(
+    book_id: i64,
+    utc_offset_ms: i64,
+    exported_at_ms: i64,
+    photo_root: String,
+    out_path: String,
+    available_bytes: i64,
+) -> Result<PhotoExportSessionDto, BridgeError> {
+    crate::api_impl::photo::photo_export_begin(
+        book_id,
+        utc_offset_ms,
+        exported_at_ms,
+        photo_root,
+        out_path,
+        available_bytes,
+    )
+}
+
+/// 查询图文包导出会话进度与结果（不等待 worker/DB/锁）。
+pub fn photo_export_poll(session_id: i64) -> Result<PhotoExportProgressDto, BridgeError> {
+    crate::api_impl::photo::photo_export_poll(session_id)
+}
+
+/// 请求取消图文包导出会话（非阻塞，仅 Running→Canceling）。
+pub fn photo_export_cancel(session_id: i64) -> Result<bool, BridgeError> {
+    crate::api_impl::photo::photo_export_cancel(session_id)
 }
 
 /// 把某账本照片目录打包为 ZIP（含 manifest.csv）。

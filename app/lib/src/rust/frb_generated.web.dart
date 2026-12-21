@@ -148,6 +148,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MigrationPreviewDto dco_decode_box_autoadd_migration_preview_dto(dynamic raw);
 
   @protected
+  PhotoExportReportDto dco_decode_box_autoadd_photo_export_report_dto(
+    dynamic raw,
+  );
+
+  @protected
   PhotoImportReportDto dco_decode_box_autoadd_photo_import_report_dto(
     dynamic raw,
   );
@@ -460,6 +465,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<PhotoExportSkippedPhotoDto>
+  dco_decode_list_photo_export_skipped_photo_dto(dynamic raw);
+
+  @protected
   List<PhotoImportConflictRowDto> dco_decode_list_photo_import_conflict_row_dto(
     dynamic raw,
   );
@@ -556,6 +565,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PhotoExportReportDto? dco_decode_opt_box_autoadd_photo_export_report_dto(
+    dynamic raw,
+  );
+
+  @protected
   PhotoImportReportDto? dco_decode_opt_box_autoadd_photo_import_report_dto(
     dynamic raw,
   );
@@ -565,6 +579,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OverridesStatusDto dco_decode_overrides_status_dto(dynamic raw);
+
+  @protected
+  PhotoExportProbeDto dco_decode_photo_export_probe_dto(dynamic raw);
+
+  @protected
+  PhotoExportProgressDto dco_decode_photo_export_progress_dto(dynamic raw);
+
+  @protected
+  PhotoExportReportDto dco_decode_photo_export_report_dto(dynamic raw);
+
+  @protected
+  PhotoExportSessionDto dco_decode_photo_export_session_dto(dynamic raw);
+
+  @protected
+  PhotoExportSkippedPhotoDto dco_decode_photo_export_skipped_photo_dto(
+    dynamic raw,
+  );
+
+  @protected
+  PhotoExportStateDto dco_decode_photo_export_state_dto(dynamic raw);
 
   @protected
   PhotoImportConflictRowDto dco_decode_photo_import_conflict_row_dto(
@@ -859,6 +893,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MigrationPreviewDto sse_decode_box_autoadd_migration_preview_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PhotoExportReportDto sse_decode_box_autoadd_photo_export_report_dto(
     SseDeserializer deserializer,
   );
 
@@ -1259,6 +1298,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<PhotoExportSkippedPhotoDto>
+  sse_decode_list_photo_export_skipped_photo_dto(SseDeserializer deserializer);
+
+  @protected
   List<PhotoImportConflictRowDto> sse_decode_list_photo_import_conflict_row_dto(
     SseDeserializer deserializer,
   );
@@ -1383,6 +1426,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PhotoExportReportDto? sse_decode_opt_box_autoadd_photo_export_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PhotoImportReportDto? sse_decode_opt_box_autoadd_photo_import_report_dto(
     SseDeserializer deserializer,
   );
@@ -1392,6 +1440,36 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OverridesStatusDto sse_decode_overrides_status_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PhotoExportProbeDto sse_decode_photo_export_probe_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PhotoExportProgressDto sse_decode_photo_export_progress_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PhotoExportReportDto sse_decode_photo_export_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PhotoExportSessionDto sse_decode_photo_export_session_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PhotoExportSkippedPhotoDto sse_decode_photo_export_skipped_photo_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PhotoExportStateDto sse_decode_photo_export_state_dto(
     SseDeserializer deserializer,
   );
 
@@ -1756,6 +1834,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_migration_preview_dto(
     MigrationPreviewDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_photo_export_report_dto(
+    PhotoExportReportDto self,
     SseSerializer serializer,
   );
 
@@ -2288,6 +2372,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_photo_export_skipped_photo_dto(
+    List<PhotoExportSkippedPhotoDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_photo_import_conflict_row_dto(
     List<PhotoImportConflictRowDto> self,
     SseSerializer serializer,
@@ -2456,6 +2546,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_photo_export_report_dto(
+    PhotoExportReportDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_photo_import_report_dto(
     PhotoImportReportDto? self,
     SseSerializer serializer,
@@ -2470,6 +2566,42 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_overrides_status_dto(
     OverridesStatusDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_photo_export_probe_dto(
+    PhotoExportProbeDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_photo_export_progress_dto(
+    PhotoExportProgressDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_photo_export_report_dto(
+    PhotoExportReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_photo_export_session_dto(
+    PhotoExportSessionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_photo_export_skipped_photo_dto(
+    PhotoExportSkippedPhotoDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_photo_export_state_dto(
+    PhotoExportStateDto self,
     SseSerializer serializer,
   );
 

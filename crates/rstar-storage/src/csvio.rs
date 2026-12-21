@@ -43,19 +43,32 @@ pub fn export_book_to_string(
     utc_offset_ms: i64,
 ) -> Result<(String, usize), StorageError> {
     let (rows, _) = query_standard_export_rows(conn, book_id, None, None, utc_offset_ms)?;
+    let mut out = standard_csv_prefix();
+    for r in &rows {
+        out.push_str(&standard_csv_row(r));
+    }
+    Ok((out, rows.len()))
+}
+
+/// 标准 18 列 CSV 文本前缀（UTF-8 BOM + 表头 + CRLF）。
+///
+/// 图文包导出的 `ledger.csv` 与标准 CSV 导出共用同一序列化口径。
+pub(crate) fn standard_csv_prefix() -> String {
     let mut out = String::from(BOM);
     out.push_str(HEADER);
     out.push_str(LINE_END);
-    for r in &rows {
-        out.push_str(
-            &r.iter()
-                .map(|f| csv_escape(f))
-                .collect::<Vec<_>>()
-                .join(","),
-        );
-        out.push_str(LINE_END);
-    }
-    Ok((out, rows.len()))
+    out
+}
+
+/// 序列化一条标准 18 列 CSV 数据行（RFC 4180 转义 + CRLF）。
+pub(crate) fn standard_csv_row(fields: &[String]) -> String {
+    let mut out = fields
+        .iter()
+        .map(|f| csv_escape(f))
+        .collect::<Vec<_>>()
+        .join(",");
+    out.push_str(LINE_END);
+    out
 }
 
 /// 导出到文件（UTF-8 带 BOM；返回数据行数）。
@@ -300,7 +313,7 @@ fn parse_csv_records(input: &str) -> Result<Vec<(i64, Vec<String>)>, StorageErro
     Ok(records)
 }
 
-fn csv_escape(field: &str) -> String {
+pub(crate) fn csv_escape(field: &str) -> String {
     if field.contains([',', '"', '\n', '\r']) {
         let mut out = String::with_capacity(field.len() + 2);
         out.push('"');
