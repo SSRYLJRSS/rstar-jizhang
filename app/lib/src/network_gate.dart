@@ -110,6 +110,10 @@ class NetworkGate extends ChangeNotifier {
   /// 是否正在读取配置（加载中按未加载处理）。
   bool get loading => _loading;
 
+  /// 直接读取一条原始配置（不经状态机）；恢复前旧库意图捕获用，与注入的
+  /// config reader 保持一致。
+  Future<String> readConfigValue(String key) => _readConfig(key);
+
   NetworkGateState _parseValue(String raw) {
     final value = raw.trim().toLowerCase();
     if (value == '0' || value == 'false') return NetworkGateState.disabled;

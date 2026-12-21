@@ -213,6 +213,12 @@ abstract class RstarStrings {
   String get fxNetworkDisabledBanner; // 账本管理汇率卡关闭横幅
   String get fxMasterDisabled; // 汇率状态：总开关已关闭
   String get externalLinkNetworkDisabled; // 联网总开关已关闭，未打开链接
+
+  // ---- 联网总开关关闭：云盘/备份/恢复（76d） ----
+  String get cloudNetworkDisabledBanner; // 云盘/备份页关闭横幅
+  String get restoreKeptNetworkOffNotice; // 恢复后保留本机关闭
+  String get restoreAdoptedNetworkSettingNotice; // 恢复前读不到、采用恢复值
+  String get restoreNetworkReadFailedNotice; // 恢复后读取失败保持关闭
   String get msgSelectCategory; // 请选择分类
 
   // ---- 通用表单（管理页组 WP-13） ----
@@ -4735,6 +4741,20 @@ class RstarStringsZh extends RstarStrings {
   String get fxMasterDisabled => '联网总开关已关闭';
   @override
   String get externalLinkNetworkDisabled => '联网总开关已关闭，未打开链接。可在「设置 → 联网控制」开启。';
+
+  // ---- 联网总开关关闭：云盘/备份/恢复（76d） ----
+  @override
+  String get cloudNetworkDisabledBanner =>
+      '联网总开关已关闭，云备份与照片同步暂不可用；本地备份、本地恢复与导入导出仍可用。';
+  @override
+  String get restoreKeptNetworkOffNotice =>
+      '已恢复备份；为保护隐私，联网总开关保持关闭。如需开启请到「设置 → 联网控制」。';
+  @override
+  String get restoreAdoptedNetworkSettingNotice =>
+      '未能读取本机设置，已采用备份中的联网开关状态。可在「设置 → 联网控制」调整。';
+  @override
+  String get restoreNetworkReadFailedNotice =>
+      '未能确认联网设置，已保持关闭；可在「设置 → 联网控制」调整。';
   @override
   String get msgSelectCategory => '请选择分类';
 
@@ -8771,6 +8791,20 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get externalLinkNetworkDisabled =>
       "Network master switch is off, so the link wasn't opened. Turn it on in Settings → Network controls.";
+
+  // ---- Network master switch off: cloud, backup, and restore (76d) ----
+  @override
+  String get cloudNetworkDisabledBanner =>
+      'Network master switch is off; cloud backup and photo sync are unavailable. Local backup, local restore, and import/export still work.';
+  @override
+  String get restoreKeptNetworkOffNotice =>
+      'Backup restored. To protect your privacy, the network master switch stays off. Turn it on in Settings → Network controls if needed.';
+  @override
+  String get restoreAdoptedNetworkSettingNotice =>
+      "Couldn't read this device's setting, so the backup's network switch setting was used. Adjust it in Settings → Network controls if needed.";
+  @override
+  String get restoreNetworkReadFailedNotice =>
+      "Couldn't confirm the network setting, so it stays off. Adjust it in Settings → Network controls if needed.";
   @override
   String get msgSelectCategory => 'Select a category';
 

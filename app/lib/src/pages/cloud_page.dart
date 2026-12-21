@@ -23,6 +23,7 @@ import '../cloud/photo_restore_service.dart';
 import '../cloud/photo_sync.dart';
 import '../cloud/photo_sync_service.dart';
 import '../cloud/recovery_coordinator.dart';
+import '../cloud/restore_network_preference.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/grouped_list_tile.dart';
@@ -32,8 +33,10 @@ import '../design/tokens.dart';
 import '../format.dart';
 import '../l10n.dart';
 import '../migration_preview_dialog.dart';
+import '../network_gate.dart';
 import '../photo_store.dart';
 import '../platform/channel.dart';
+import 'network_control_page.dart';
 import 'widgets/cloud_account_section.dart';
 import 'widgets/paired_restore_section.dart';
 import 'widgets/photo_sync_card.dart';
@@ -202,18 +205,32 @@ class _CloudPageState extends State<CloudPage> {
     super.initState();
     _syncStatus = _photoSync.status.value;
     _photoSync.status.addListener(_onSyncStatus);
+    NetworkGate.instance.addListener(_onGateChanged);
     _reload();
   }
 
   @override
   void dispose() {
     _photoSync.status.removeListener(_onSyncStatus);
+    NetworkGate.instance.removeListener(_onGateChanged);
     super.dispose();
   }
 
   void _onSyncStatus() {
     if (!mounted) return;
     setState(() => _syncStatus = _photoSync.status.value);
+  }
+
+  void _onGateChanged() {
+    // 总开关翻转只刷新禁用态/banner 与清空云端候选，不触发任何网络动作。
+    if (!mounted) return;
+    setState(() {
+      if (!NetworkGate.instance.enabled) {
+        _restoreCandidates = const <CloudRestoreCandidate>[];
+        _restoreLoading = false;
+        _restoreError = '';
+      }
+    });
   }
 
   void _toast(String message) {
@@ -258,7 +275,8 @@ class _CloudPageState extends State<CloudPage> {
     }
     var files = <AlipanFile>[];
     var cloudListError = '';
-    if (connected) {
+    // 总开关关闭：跳过自动 listFiles（零请求）；其余本地状态照常读取。
+    if (connected && NetworkGate.instance.enabled) {
       // 已连接但列表失败：保留连接状态，只把云端区域标为失败。
       try {
         files = await AlipanClient.listFiles();
@@ -312,7 +330,9 @@ class _CloudPageState extends State<CloudPage> {
       });
       if (snap.connected) {
         unawaited(_loadPhotoSync());
-        unawaited(_loadRestoreCandidates());
+        if (NetworkGate.instance.enabled) {
+          unawaited(_loadRestoreCandidates());
+        }
       }
     } catch (e) {
       if (!mounted) return;
@@ -333,6 +353,14 @@ class _CloudPageState extends State<CloudPage> {
 
   Future<void> _loadRestoreCandidates() async {
     if (!mounted) return;
+    if (!NetworkGate.instance.enabled) {
+      setState(() {
+        _restoreCandidates = const <CloudRestoreCandidate>[];
+        _restoreLoading = false;
+        _restoreError = '';
+      });
+      return;
+    }
     setState(() {
       _restoreLoading = true;
       _restoreError = '';
@@ -351,6 +379,10 @@ class _CloudPageState extends State<CloudPage> {
 
   Future<void> _connect() async {
     final s = stringsOf(context);
+    if (!NetworkGate.instance.enabled) {
+      _toast(s.alipanErrorNetworkDisabled);
+      return;
+    }
     if (!await AlipanClient.configured()) {
       _toast(s.backupCloudNotConfiguredHint);
       return;
@@ -361,11 +393,22 @@ class _CloudPageState extends State<CloudPage> {
       // 先注册回调，再打开授权页；凭据为应用内置，用户只看登录/授权页
       final wait = PlatformChannel.waitAuthCode();
       final session = await AlipanClient.beginAuth();
-      if (!await PlatformChannel.startAlipanAuth(
+      final started = await PlatformChannel.startAlipanAuthResult(
         session.url,
         state: session.state,
-      )) {
-        throw AlipanException(s.cloudOpenAuthFailed);
+      );
+      switch (started) {
+        case PlatformActionResult.networkDisabled:
+          unawaited(wait.then<void>((_) {}, onError: (Object _) {}));
+          PlatformChannel.cancelAuthWait();
+          if (mounted) _toast(s.alipanErrorNetworkDisabled);
+          return;
+        case PlatformActionResult.failed:
+          unawaited(wait.then<void>((_) {}, onError: (Object _) {}));
+          PlatformChannel.cancelAuthWait();
+          throw AlipanException(s.cloudOpenAuthFailed);
+        case PlatformActionResult.ok:
+          break;
       }
       if (mounted) _toast(s.backupCloudWaitingAuth);
       final callback = await wait;
@@ -386,6 +429,10 @@ class _CloudPageState extends State<CloudPage> {
   Future<void> _uploadLatest() async {
     final s = stringsOf(context);
     if (_busy) return;
+    if (!NetworkGate.instance.enabled) {
+      _toast(s.alipanErrorNetworkDisabled);
+      return;
+    }
     setState(() => _busy = true);
     try {
       await BackupService.uploadLatest();
@@ -563,6 +610,10 @@ class _CloudPageState extends State<CloudPage> {
   Future<void> _togglePhotoSync(bool enabled) async {
     final s = stringsOf(context);
     if (enabled) {
+      if (!NetworkGate.instance.enabled) {
+        _toast(s.alipanErrorNetworkDisabled);
+        return;
+      }
       if (!(_snap?.connected ?? false)) {
         _toast(s.photoSyncNeedConnect);
         return;
@@ -581,6 +632,10 @@ class _CloudPageState extends State<CloudPage> {
 
   Future<void> _syncPhotosNow() async {
     final s = stringsOf(context);
+    if (!NetworkGate.instance.enabled) {
+      _toast(s.alipanErrorNetworkDisabled);
+      return;
+    }
     final result = await _photoSync.syncNow(
       confirmDeletes: _confirmPhotoDelete,
     );
@@ -637,14 +692,22 @@ class _CloudPageState extends State<CloudPage> {
   }
 
   /// 恢复提交后的默认刷新：库已换，必须重新打开并刷新照片代缓存。
-  Future<void> _afterRestore() async {
+  ///
+  /// Q1-C：`ensureDb()` 后只经共享 helper 刷新 gate 一次，返回可空 notice key。
+  Future<String?> _afterRestore(RestoreNetworkIntent intent) async {
     await ensureDb();
+    final noticeKey = await finishRestoreNetworkPreference(intent);
     await refreshPhotoPathCacheFromPlatform();
     await _reload();
+    return noticeKey;
   }
 
   Future<void> _restorePaired(CloudRestoreCandidate candidate) async {
     final s = stringsOf(context);
+    if (!NetworkGate.instance.enabled) {
+      _toast(s.alipanErrorNetworkDisabled);
+      return;
+    }
     final warning = candidate.metaMissing
         ? '\n\n${s.photoRestoreMissingMetaWarning}'
         : '';
@@ -750,14 +813,23 @@ class _CloudPageState extends State<CloudPage> {
         ),
       );
       final prepared = preview;
-      await runRecoveryExclusive(() async {
+      final intent = await captureRestoreNetworkIntent();
+      final customAfterRestore = widget.afterRestore;
+      final noticeKey = await runRecoveryExclusive<String?>(() async {
         await _photoRestore.commit(prepared, allowMissing: allowMissing);
-        await (widget.afterRestore ?? _afterRestore)();
+        if (customAfterRestore != null) {
+          await customAfterRestore();
+          // 自定义 afterRestore 返回时 DB 已就绪：仍只经 helper 刷新 gate 一次。
+          return finishRestoreNetworkPreference(intent);
+        }
+        return _afterRestore(intent);
       });
+      final noticeText = restoreNetworkNoticeText(s, noticeKey);
       _toast(
-        wasCloudConnected
-            ? s.backupRestoreCloudKept
-            : s.backupRestoreCloudRelogin,
+        noticeText ??
+            (wasCloudConnected
+                ? s.backupRestoreCloudKept
+                : s.backupRestoreCloudRelogin),
       );
     } catch (e) {
       if (preview != null) {
@@ -819,6 +891,7 @@ class _CloudPageState extends State<CloudPage> {
     }
     final neutral = theme.colorScheme.onSurfaceVariant;
     final latest = _latestCloudLine(s, snap);
+    final networkEnabled = NetworkGate.instance.enabled;
     return Scaffold(
       appBar: AppBar(title: Text(s.backupCloudTitle)),
       body: ResponsiveBody(
@@ -834,12 +907,17 @@ class _CloudPageState extends State<CloudPage> {
               _errorCard(s, _error!),
               const SizedBox(height: Tokens.s8),
             ],
+            if (!networkEnabled) ...<Widget>[
+              _networkDisabledBanner(s),
+              const SizedBox(height: Tokens.s8),
+            ],
             SectionHeader(s.cloudAccountTitle),
             CloudAccountCard(
               connected: snap.connected,
               configured: snap.configured,
               needsReauth: snap.needsReauth,
               busy: _busy,
+              enabled: networkEnabled,
               onConnect: _connect,
             ),
             if (snap.connected) ...<Widget>[
@@ -887,7 +965,9 @@ class _CloudPageState extends State<CloudPage> {
                     ],
                     const SizedBox(height: Tokens.s12),
                     FilledButton.tonal(
-                      onPressed: _busy ? null : _uploadLatest,
+                      onPressed: _busy || !networkEnabled
+                          ? null
+                          : _uploadLatest,
                       child: Text(s.cloudUploadLatest),
                     ),
                     const SizedBox(height: Tokens.s8),
@@ -917,7 +997,7 @@ class _CloudPageState extends State<CloudPage> {
               SectionHeader(s.photoSyncTitle),
               PhotoSyncCard(
                 status: _syncStatus,
-                actionsEnabled: !_busy && !_restoring,
+                actionsEnabled: !_busy && !_restoring && networkEnabled,
                 onToggle: _togglePhotoSync,
                 onSyncNow: _syncPhotosNow,
               ),
@@ -929,7 +1009,7 @@ class _CloudPageState extends State<CloudPage> {
                 loading: _restoreLoading,
                 error: _restoreError,
                 candidates: _restoreCandidates,
-                actionsEnabled: !_busy && !_restoring,
+                actionsEnabled: !_busy && !_restoring && networkEnabled,
                 onRestore: _restorePaired,
                 onRetry: _loadRestoreCandidates,
               ),
@@ -943,6 +1023,48 @@ class _CloudPageState extends State<CloudPage> {
               ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// 联网总开关关闭横幅 + 真实「去联网控制」跳转。
+  Widget _networkDisabledBanner(RstarStrings s) {
+    final theme = Theme.of(context);
+    final neutral = theme.colorScheme.onSurfaceVariant;
+    return AppCard(
+      key: const ValueKey<String>('cloud.networkDisabledBanner'),
+      padding: const EdgeInsets.all(Tokens.s16),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Icon(Icons.wifi_off_outlined, size: Tokens.iconMd, color: neutral),
+          const SizedBox(width: Tokens.s8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  s.cloudNetworkDisabledBanner,
+                  style: theme.textTheme.bodySmall?.copyWith(color: neutral),
+                ),
+                TextButton(
+                  key: const ValueKey<String>('cloud.networkControlGo'),
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(0, Tokens.touchTarget),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (BuildContext _) => const NetworkControlPage(),
+                    ),
+                  ),
+                  child: Text(s.networkDisabledGo),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

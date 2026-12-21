@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rstar_flutter/src/cloud/alipan.dart';
 import 'package:rstar_flutter/src/cloud/cloud_restore.dart';
 import 'package:rstar_flutter/src/cloud/photo_sync.dart';
 import 'package:rstar_flutter/src/cloud/photo_sync_index.dart';
@@ -163,6 +164,40 @@ class _FakeBridge implements LedgerRestoreBridge {
     lastNowMs = nowMs;
     return commitResult;
   }
+}
+
+/// 下载一律抛 network_disabled：验证恢复下载循环不重试。
+class _NetworkDisabledSource implements CloudRestoreSource {
+  _NetworkDisabledSource(this.inner);
+
+  final CloudRestoreSource inner;
+  int downloadCalls = 0;
+
+  @override
+  Future<void> download(
+    CloudFile file,
+    String destPath, {
+    int startAt = 0,
+  }) async {
+    downloadCalls++;
+    throw AlipanException('联网总开关已关闭', code: 'network_disabled');
+  }
+
+  @override
+  Future<CloudFile?> findMeta(String ledgerBaseName) =>
+      inner.findMeta(ledgerBaseName);
+
+  @override
+  Future<List<CloudFile>> listBackupFiles() => inner.listBackupFiles();
+
+  @override
+  Future<List<CloudFile>> listManifestFiles() => inner.listManifestFiles();
+
+  @override
+  Future<List<CloudFile>> listPhotoFiles() => inner.listPhotoFiles();
+
+  @override
+  Future<String?> readCloudText(CloudFile file) => inner.readCloudText(file);
 }
 
 void main() {
@@ -492,6 +527,30 @@ void main() {
         ),
       ),
     );
+    expect(bridge.commitCalls, 0);
+  });
+
+  test('下载抛 network_disabled：不重试、不提交', () async {
+    final failing = _NetworkDisabledSource(source);
+    final svc = LedgerRestoreService(
+      source: failing,
+      bridge: bridge,
+      store: store,
+      stagingRoot: Directory('${temp.path}/staging-nd'),
+      wait: (_) async {},
+    );
+
+    await expectLater(
+      svc.prepare(source.get('rstar-2026.db')!),
+      throwsA(
+        isA<AlipanException>().having(
+          (e) => e.code,
+          'code',
+          'network_disabled',
+        ),
+      ),
+    );
+    expect(failing.downloadCalls, 1, reason: '总开关关闭不是瞬时故障，不重试');
     expect(bridge.commitCalls, 0);
   });
 }

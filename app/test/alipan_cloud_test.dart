@@ -6,6 +6,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rstar_flutter/src/cloud/alipan.dart';
 
+import 'support/network_gate_test_support.dart';
+
 typedef _PostHandler = Future<Map<String, dynamic>> Function(
   String path,
   Map<String, dynamic> body,
@@ -59,6 +61,7 @@ void main() {
   late Directory temp;
 
   setUp(() async {
+    useNetworkGateForTest();
     temp = await Directory.systemTemp.createTemp('alipan_test_');
   });
 

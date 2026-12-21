@@ -14,8 +14,11 @@ import 'package:rstar_flutter/src/cloud/photo_sync_index.dart';
 import 'package:rstar_flutter/src/cloud/photo_sync_service.dart';
 import 'package:rstar_flutter/src/cloud/recovery_coordinator.dart';
 import 'package:rstar_flutter/src/l10n.dart';
+import 'package:rstar_flutter/src/network_gate.dart';
 import 'package:rstar_flutter/src/pages/cloud_page.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
+
+import 'support/network_gate_test_support.dart';
 
 Widget _app(Widget home, {Locale locale = const Locale('zh')}) => MaterialApp(
   locale: locale,
@@ -216,6 +219,12 @@ CloudRestoreCandidate _candidate() => const CloudRestoreCandidate(
 
 void main() {
   setUp(() {
+    useNetworkGateForTest();
+    // 恢复流程 Q1-C 会经 gate 的 config reader 读 network_enabled：给合成开值。
+    NetworkGate.instance.configureForTest(
+      readConfig: (_) async => '1',
+      writeConfig: (_, _) async {},
+    );
     // 恢复门与真实照片同步是进程级单例；用例之间清空，避免跨用例排队。
     RecoveryCoordinator.instance.resetForTest();
     PhotoSyncService.instance.resetForTest();

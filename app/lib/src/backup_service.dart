@@ -25,6 +25,7 @@ import 'cloud/recovery_coordinator.dart';
 import 'db.dart';
 import 'format.dart';
 import 'l10n.dart';
+import 'network_gate.dart';
 import 'rust/api.dart';
 
 /// 自动备份配置键。
@@ -210,6 +211,28 @@ class BackupService {
   /// 是否有上传正在执行（页面可据此禁用按钮）。
   static bool get isUploading => _uploading;
 
+  /// 云上传守卫：总开关关闭时抛阿里云盘专用可读异常（供页面映射专有文案）。
+  static Future<void> _guardCloud() async {
+    try {
+      await NetworkGate.instance.guard();
+    } on NetworkDisabledException {
+      throw AlipanException('联网总开关已关闭', code: NetworkDisabledException.code);
+    }
+  }
+
+  static bool _isNetworkDisabled(Object e) =>
+      e is NetworkDisabledException ||
+      (e is AlipanException && e.code == NetworkDisabledException.code);
+
+  static Future<bool> _networkAllowed() async {
+    try {
+      await NetworkGate.instance.guard();
+      return true;
+    } on NetworkDisabledException {
+      return false;
+    }
+  }
+
   /// 自动云上传统一入口：按 `alipan_upload_mode` 决定节奏。
   ///
   /// - `instant`：每笔账后调用，成功 5 秒 / 失败 30 秒短退避；
@@ -220,8 +243,11 @@ class BackupService {
     if (_uploading) return;
     // 恢复期间不生成快照/不写云端。
     if (RecoveryCoordinator.instance.inProgress) return;
+    if (!await _networkAllowed()) return;
     try {
       if (await getConfig(key: kAlipanAuto) != '1') return;
+      // 在途翻转：读配置后、写任何错误/时间键前再确认一次总开关。
+      if (!await _networkAllowed()) return;
       final s = _strings();
       if (await AlipanClient.needsReauth()) {
         await _setCloudError(s.alipanNeedsReauth);
@@ -256,7 +282,11 @@ class BackupService {
       }
       _uploading = true;
       await uploadLatest();
+    } on NetworkDisabledException {
+      // 总开关在途关闭：保持 alipan_* 状态不变，静默跳过本轮。
+      return;
     } catch (e) {
+      if (_isNetworkDisabled(e)) return;
       try {
         final s = _strings();
         await _setCloudError(userError(e, s));
@@ -274,6 +304,8 @@ class BackupService {
   static Future<CloudUploadOutcome> uploadLatest({
     String appVersion = '1.0.0',
   }) async {
+    // 前置门控必须在写 `alipan_last_attempt_ms` 之前，关闭态零副作用。
+    await _guardCloud();
     final now = DateTime.now().millisecondsSinceEpoch;
     await setConfig(key: kAlipanLastAttemptMsKey, value: '$now');
     final temp = await getTemporaryDirectory();
@@ -286,6 +318,7 @@ class BackupService {
         snapshot.name,
         '.db',
       );
+      await _guardCloud();
       String? bundleName;
       // 「包含加密备份包」只传加密包（新版即 v3）；不自动上传明文 v4。
       if (await getConfig(key: kCloudIncludeBundleKey) == '1') {
@@ -300,6 +333,7 @@ class BackupService {
               latest.name,
               '.rstar',
             );
+            await _guardCloud();
             bundleName = bundle.name;
             await setConfig(key: kCloudLastBundleNameKey, value: bundle.name);
           } else {
@@ -308,7 +342,9 @@ class BackupService {
         }
       }
       final keep = int.tryParse(await getConfig(key: kAlipanKeep)) ?? 5;
+      await _guardCloud();
       await AlipanClient.prune(keep);
+      await _guardCloud();
       await setConfig(key: kAlipanLastUploadMsKey, value: '$now');
       await setConfig(key: kAlipanLastUploadNameKey, value: uploaded.name);
       await setConfig(key: kAlipanLastErrorKey, value: '');

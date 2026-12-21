@@ -37,9 +37,12 @@ import '../design/tokens.dart';
 import '../format.dart';
 import '../l10n.dart';
 import '../migration_preview_dialog.dart';
+import '../network_gate.dart';
 import '../photo_store.dart';
 import '../platform/channel.dart';
+import 'network_control_page.dart';
 import '../rust/api.dart';
+import '../cloud/restore_network_preference.dart';
 import '../design/components/responsive_body.dart';
 
 String _restoreErrorText(Object e, RstarStrings s) => userError(e, s);
@@ -290,6 +293,11 @@ class BackupPage extends StatefulWidget {
   State<BackupPage> createState() => _BackupPageState();
 }
 
+/// 恢复提交结果：`ok=false` 表示未提交；`noticeKey` 为 Q1-C 可空提示键。
+typedef _RestoreCommitResult = ({bool ok, String? noticeKey});
+
+const _RestoreCommitResult _restoreNotCommitted = (ok: false, noticeKey: null);
+
 class _BackupPageState extends State<BackupPage> {
   BackupSnapshot? _snap;
   CloudSummary? _cloud;
@@ -305,8 +313,20 @@ class _BackupPageState extends State<BackupPage> {
   @override
   void initState() {
     super.initState();
+    NetworkGate.instance.addListener(_onGateChanged);
     _reload();
     unawaited(_loadCloud());
+  }
+
+  @override
+  void dispose() {
+    NetworkGate.instance.removeListener(_onGateChanged);
+    super.dispose();
+  }
+
+  void _onGateChanged() {
+    // 总开关翻转只刷新 banner/禁用态，不触发任何自动网络动作。
+    if (mounted) setState(() {});
   }
 
   Future<BackupSnapshot> _loadFromBridge() async {
@@ -371,7 +391,8 @@ class _BackupPageState extends State<BackupPage> {
     final lastError = await getConfig(key: kAlipanLastErrorKey);
     var files = <AlipanFile>[];
     var error = '';
-    if (connected) {
+    // 总开关关闭：跳过自动 listFiles（零请求）；本地备份/恢复不受影响。
+    if (connected && NetworkGate.instance.enabled) {
       try {
         files = await AlipanClient.listFiles();
       } catch (e) {
@@ -474,6 +495,58 @@ class _BackupPageState extends State<BackupPage> {
       wasCloudConnected
       ? s.backupRestoreCloudKept
       : s.backupRestoreCloudRelogin;
+
+  /// 恢复成功后的提示：Q1-C 非空 notice 优先（文案自包含），否则用登录态提示。
+  void _showRestoreResult(
+    RstarStrings s,
+    bool wasCloudConnected,
+    String? noticeKey,
+  ) {
+    final notice = restoreNetworkNoticeText(s, noticeKey);
+    _toast(notice ?? _restoreDoneMessage(s, wasCloudConnected));
+  }
+
+  /// 联网总开关关闭横幅 + 真实「去联网控制」跳转。
+  Widget _networkDisabledBanner(RstarStrings s) {
+    final theme = Theme.of(context);
+    final neutral = theme.colorScheme.onSurfaceVariant;
+    return AppCard(
+      key: const ValueKey<String>('backup.networkDisabledBanner'),
+      padding: const EdgeInsets.all(Tokens.s16),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Icon(Icons.wifi_off_outlined, size: Tokens.iconMd, color: neutral),
+          const SizedBox(width: Tokens.s8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  s.cloudNetworkDisabledBanner,
+                  style: theme.textTheme.bodySmall?.copyWith(color: neutral),
+                ),
+                TextButton(
+                  key: const ValueKey<String>('backup.networkControlGo'),
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(0, Tokens.touchTarget),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (BuildContext _) => const NetworkControlPage(),
+                    ),
+                  ),
+                  child: Text(s.networkDisabledGo),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   // ---- 备份密码 ----
 
@@ -691,10 +764,10 @@ class _BackupPageState extends State<BackupPage> {
 
   // ---- 恢复 ----
 
-  /// `.rstar` 预检 + 确认 + 提交换库；返回是否已提交。
+  /// `.rstar` 预检 + 确认 + 提交换库；返回是否已提交与 Q1-C 可空 notice key。
   ///
   /// 预检/确认在恢复门外（不阻塞照片同步）；只有提交进入恢复临界区。
-  Future<bool> _commitRstarFromPath({
+  Future<_RestoreCommitResult> _commitRstarFromPath({
     required String path,
     required String name,
     bool? encryptedHint,
@@ -706,16 +779,16 @@ class _BackupPageState extends State<BackupPage> {
       encrypted = encryptedHint ?? await rstarPackageEncrypted(path: path);
     } catch (e) {
       _toast('${s.rstarRestoreFailed}：${userError(e, s)}');
-      return false;
+      return _restoreNotCommitted;
     }
     String? password;
     if (encrypted) {
-      if (!mounted) return false;
+      if (!mounted) return _restoreNotCommitted;
       password = await showDialog<String>(
         context: context,
         builder: (_) => _PasswordDialog(cloudHint: cloudPasswordHint),
       );
-      if (password == null || !mounted) return false;
+      if (password == null || !mounted) return _restoreNotCommitted;
     }
     var ticket = '';
     try {
@@ -728,7 +801,7 @@ class _BackupPageState extends State<BackupPage> {
       if (!mounted) {
         await cancelRstarRestore(ticket: ticket);
         ticket = '';
-        return false;
+        return _restoreNotCommitted;
       }
       final migrationPreview = preview.migrationPreview;
       if (preview.migrationRequired && migrationPreview != null) {
@@ -745,7 +818,7 @@ class _BackupPageState extends State<BackupPage> {
         if (!migrated || !mounted) {
           await cancelRstarRestore(ticket: ticket);
           ticket = '';
-          return false;
+          return _restoreNotCommitted;
         }
       }
       final ok = await showDialog<bool>(
@@ -808,17 +881,21 @@ class _BackupPageState extends State<BackupPage> {
       if (ok != true || !mounted) {
         await cancelRstarRestore(ticket: ticket);
         ticket = '';
-        return false;
+        return _restoreNotCommitted;
       }
       final pending = ticket;
       ticket = '';
-      await runRecoveryExclusive(() async {
+      // Q1-C ①：提交前捕获本机联网意图（早于 commitRstarRestore 换库）。
+      final intent = await captureRestoreNetworkIntent();
+      final noticeKey = await runRecoveryExclusive<String?>(() async {
         final info = await commitRstarRestore(
           ticket: pending,
           nowMs: DateTime.now().millisecondsSinceEpoch,
         );
         syncCurrencySession(info);
         await ensureDb();
+        // Q1-C ③：ensureDb() 后只经共享 helper 刷新/比较/回写一次。
+        final notice = await finishRestoreNetworkPreference(intent);
         // 恢复提交切了照片代；并发 ensureDb 可能复用恢复前发起的请求，
         // 这里再显式刷新一次，保证缓存指向新代。
         await refreshPhotoPathCacheFromPlatform();
@@ -828,8 +905,9 @@ class _BackupPageState extends State<BackupPage> {
         } catch (e) {
           debugPrint('[backup] reload subscriptions after restore failed: $e');
         }
+        return notice;
       });
-      return true;
+      return (ok: true, noticeKey: noticeKey);
     } catch (e) {
       if (ticket.isNotEmpty) {
         try {
@@ -837,12 +915,12 @@ class _BackupPageState extends State<BackupPage> {
         } catch (_) {}
       }
       _toast('${s.rstarRestoreFailed}：${_restoreErrorText(e, s)}');
-      return false;
+      return _restoreNotCommitted;
     }
   }
 
-  /// `.db` 缺图预检 + 确认 + 提交恢复；返回是否已提交。
-  Future<bool> _commitDbFromPath({
+  /// `.db` 缺图预检 + 确认 + 提交恢复；返回是否已提交与 Q1-C 可空 notice key。
+  Future<_RestoreCommitResult> _commitDbFromPath({
     required String path,
     required String name,
     required List<String> dirs,
@@ -855,25 +933,25 @@ class _BackupPageState extends State<BackupPage> {
         final inspected = await inspectRestoreBackup(dirs: dirs, path: path);
         final migrationPreview = inspected.migrationPreview;
         if (inspected.migrationRequired && migrationPreview != null) {
-          if (!mounted) return false;
+          if (!mounted) return _restoreNotCommitted;
           final migrated = await showMigrationPreviewDialog(
             context,
             preview: migrationPreview,
           );
-          if (!migrated || !mounted) return false;
+          if (!migrated || !mounted) return _restoreNotCommitted;
           confirmToken = inspected.confirmToken;
         }
       } catch (e) {
-        if (!mounted) return false;
+        if (!mounted) return _restoreNotCommitted;
         _toast('${s.backupRestoreFailed}：${_restoreErrorText(e, s)}');
-        return false;
+        return _restoreNotCommitted;
       }
       // `.db` 不含照片：恢复前预检引用/缺失，缺失不阻断但必须提示「仅账本」。
       final check = await precheckSnapshotPhotos(
         dbPath: path,
         photoRoot: '${support.path}/$photoRootName',
       );
-      if (!mounted) return false;
+      if (!mounted) return _restoreNotCommitted;
       final photoOk = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -899,8 +977,10 @@ class _BackupPageState extends State<BackupPage> {
           ],
         ),
       );
-      if (photoOk != true || !mounted) return false;
-      await runRecoveryExclusive(() async {
+      if (photoOk != true || !mounted) return _restoreNotCommitted;
+      // Q1-C ①：提交前捕获本机联网意图（早于 restoreBackup 换库）。
+      final intent = await captureRestoreNetworkIntent();
+      final noticeKey = await runRecoveryExclusive<String?>(() async {
         final info = await restoreBackup(
           dirs: dirs,
           path: path,
@@ -909,11 +989,13 @@ class _BackupPageState extends State<BackupPage> {
         );
         syncCurrencySession(info);
         await ensureDb();
+        // Q1-C ③：ensureDb() 后只经共享 helper 刷新/比较/回写一次。
+        return finishRestoreNetworkPreference(intent);
       });
-      return true;
+      return (ok: true, noticeKey: noticeKey);
     } catch (e) {
       _toast('${s.backupRestoreFailed}：${_restoreErrorText(e, s)}');
-      return false;
+      return _restoreNotCommitted;
     }
   }
 
@@ -941,9 +1023,11 @@ class _BackupPageState extends State<BackupPage> {
     final wasCloudConnected = await _cloudConnectedBeforeRestore();
     String? importTempPath;
     try {
+      String? noticeKey;
       if (kind == PickedBackupKind.rstar) {
-        final done = await _commitRstarFromPath(path: path, name: name);
-        if (!done) return;
+        final result = await _commitRstarFromPath(path: path, name: name);
+        if (!result.ok) return;
+        noticeKey = result.noticeKey;
       } else if (kind == PickedBackupKind.db) {
         // restore_backup 只接受备份根目录内的文件：先复制进私有备份目录
         final importName =
@@ -951,12 +1035,13 @@ class _BackupPageState extends State<BackupPage> {
         final dest = '${snap.dir}${Platform.pathSeparator}$importName';
         importTempPath = dest;
         await File(path).copy(dest);
-        final done = await _commitDbFromPath(
+        final result = await _commitDbFromPath(
           path: dest,
           name: name,
           dirs: <String>[snap.dir],
         );
-        if (!done) return;
+        if (!result.ok) return;
+        noticeKey = result.noticeKey;
       } else {
         _toast(s.backupFromFileInvalid);
         return;
@@ -965,7 +1050,7 @@ class _BackupPageState extends State<BackupPage> {
       await cleanupTempBackupFile(importTempPath);
       importTempPath = null;
       await _refreshAll();
-      _toast(_restoreDoneMessage(s, wasCloudConnected));
+      _showRestoreResult(s, wasCloudConnected, noticeKey);
     } finally {
       // 取消、失败或完成后均清理私有备份目录里的 rstar-import-*.db 临时副本。
       await cleanupTempBackupFile(importTempPath);
@@ -986,20 +1071,28 @@ class _BackupPageState extends State<BackupPage> {
     final snap = _snap;
     if (snap == null || _busy) return;
     final s = stringsOf(context);
+    if (record.isCloud && !NetworkGate.instance.enabled) {
+      _toast(s.alipanErrorNetworkDisabled);
+      return;
+    }
     setState(() => _busy = true);
     final wasCloudConnected = await _cloudConnectedBeforeRestore();
     try {
+      String? noticeKey;
       if (record.isCloud) {
-        if (!await _restoreCloud(record)) return;
+        final result = await _restoreCloud(record);
+        if (!result.ok) return;
+        noticeKey = result.noticeKey;
       } else if (record.isRstar) {
-        final done = await _commitRstarFromPath(
+        final result = await _commitRstarFromPath(
           path: record.path,
           name: record.name,
           encryptedHint: record.encrypted,
         );
-        if (!done) return;
+        if (!result.ok) return;
+        noticeKey = result.noticeKey;
       } else {
-        final done = await _commitDbFromPath(
+        final result = await _commitDbFromPath(
           path: record.path,
           name: record.name,
           dirs: <String>[
@@ -1007,10 +1100,11 @@ class _BackupPageState extends State<BackupPage> {
             if (snap.legacyDir.isNotEmpty) snap.legacyDir,
           ],
         );
-        if (!done) return;
+        if (!result.ok) return;
+        noticeKey = result.noticeKey;
       }
       await _refreshAll();
-      _toast(_restoreDoneMessage(s, wasCloudConnected));
+      _showRestoreResult(s, wasCloudConnected, noticeKey);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -1020,8 +1114,12 @@ class _BackupPageState extends State<BackupPage> {
   ///
   /// `.rstar` 不弹通用预确认：下载后统一走 `_commitRstarFromPath` 的规则感知确认；
   /// `.db` 仍保留通用确认。
-  Future<bool> _restoreCloud(BackupRecord record) async {
+  Future<_RestoreCommitResult> _restoreCloud(BackupRecord record) async {
     final s = stringsOf(context);
+    if (!NetworkGate.instance.enabled) {
+      _toast(s.alipanErrorNetworkDisabled);
+      return _restoreNotCommitted;
+    }
     if (!record.isRstar) {
       final ok = await showDialog<bool>(
         context: context,
@@ -1043,7 +1141,7 @@ class _BackupPageState extends State<BackupPage> {
           ],
         ),
       );
-      if (ok != true || !mounted) return false;
+      if (ok != true || !mounted) return _restoreNotCommitted;
     }
     final temp = await CloudRestoreTemp.directory();
     final dest = await CloudRestoreTemp.allocate(
@@ -1059,7 +1157,7 @@ class _BackupPageState extends State<BackupPage> {
         dest,
         expectedSize: record.sizeBytes > 0 ? record.sizeBytes : null,
       );
-      if (!mounted) return false;
+      if (!mounted) return _restoreNotCommitted;
       if (record.isRstar) {
         return await _commitRstarFromPath(
           path: dest,
@@ -1078,7 +1176,7 @@ class _BackupPageState extends State<BackupPage> {
       if (mounted) {
         _toast('${s.backupRestoreFailed}：${_restoreErrorText(e, s)}');
       }
-      return false;
+      return _restoreNotCommitted;
     } finally {
       try {
         final file = File(dest);
@@ -1311,6 +1409,7 @@ class _BackupPageState extends State<BackupPage> {
     }
     final neutral = theme.colorScheme.onSurfaceVariant;
     final records = _records(snap);
+    final networkEnabled = NetworkGate.instance.enabled;
     final passwordSubtitle = snap.hasPassword
         ? s.backupPasswordSetOnDevice
         : (snap.passwordError.isNotEmpty
@@ -1348,6 +1447,10 @@ class _BackupPageState extends State<BackupPage> {
               ),
             ),
             const SizedBox(height: Tokens.s8),
+            if (!networkEnabled) ...<Widget>[
+              _networkDisabledBanner(s),
+              const SizedBox(height: Tokens.s8),
+            ],
             // 刷新失败但已有数据：保留旧数据，失败原因单独标出并可重试
             if (_error != null) ...<Widget>[
               _errorBanner(s, _error!),
@@ -1550,6 +1653,7 @@ class _BackupPageState extends State<BackupPage> {
     required bool isLatest,
   }) {
     final neutral = Theme.of(context).colorScheme.onSurfaceVariant;
+    final cloudBlocked = record.isCloud && !NetworkGate.instance.enabled;
     return GroupedListTile(
       icon: record.isCloud ? Icons.cloud_outlined : Icons.save_outlined,
       iconColor: neutral,
@@ -1567,7 +1671,7 @@ class _BackupPageState extends State<BackupPage> {
                   minimumSize: const Size(0, Tokens.touchTarget),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
-                onPressed: _busy || !record.valid
+                onPressed: _busy || !record.valid || cloudBlocked
                     ? null
                     : () => _restoreRecord(record),
                 child: FittedBox(
@@ -1589,7 +1693,7 @@ class _BackupPageState extends State<BackupPage> {
               itemBuilder: (ctx) => <PopupMenuEntry<String>>[
                 PopupMenuItem<String>(
                   value: 'restore',
-                  enabled: record.valid,
+                  enabled: record.valid && !cloudBlocked,
                   child: Text(s.backupRestore),
                 ),
                 if (!record.isCloud)

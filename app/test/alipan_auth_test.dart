@@ -7,6 +7,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rstar_flutter/src/cloud/alipan.dart';
 
+import 'support/network_gate_test_support.dart';
+
 class _FakeTransport implements AlipanTransport {
   _FakeTransport(this.onPost);
 
@@ -50,6 +52,7 @@ void main() {
   };
 
   setUp(() {
+    useNetworkGateForTest();
     AlipanClient.resetAuthDebugForTest();
     configs = <String, String>{
       kAlipanClientId: 'cid',

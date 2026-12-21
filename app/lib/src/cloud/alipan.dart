@@ -19,6 +19,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 
+import '../network_gate.dart';
 import '../platform/channel.dart';
 import '../rust/api.dart';
 
@@ -97,6 +98,20 @@ class AlipanException implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// 联网总开关关闭时的阿里云盘异常（可读 message + 稳定 code）。
+Never _throwNetworkDisabled() {
+  throw AlipanException('联网总开关已关闭', code: NetworkDisabledException.code);
+}
+
+/// 发起任何云盘网络动作前的统一守卫；把 gate 异常转成可读的 [AlipanException]。
+Future<void> _guardAlipanNetwork() async {
+  try {
+    await NetworkGate.instance.guard();
+  } on NetworkDisabledException {
+    _throwNetworkDisabled();
+  }
 }
 
 /// 云端文件。
@@ -465,6 +480,7 @@ class AlipanClient {
   /// [state] 为原生回调带回的会话 state；必须与 [beginAuth] 保存的一次性
   /// 值一致，否则拒绝，防止伪造/重放回调（RP-42）。
   static Future<void> exchangeCode(String input, {String? state}) async {
+    await _guardAlipanNetwork();
     final code = extractCode(input);
     if (code.isEmpty) throw AlipanException('未识别到授权码');
     if (state == null || !await _consumeAuthState(state)) {
@@ -592,6 +608,7 @@ class AlipanClient {
   }
 
   static Future<String> _doRefreshAccessToken() async {
+    await _guardAlipanNetwork();
     final tokens = await _readTokens();
     if (tokens.refresh.isEmpty) {
       await _markNeedsReauth();
@@ -1011,6 +1028,7 @@ class AlipanClient {
     required String fileName,
     String checkNameMode = 'auto_rename',
   }) async {
+    await _guardAlipanNetwork();
     final size = await file.length();
     final plans = planUploadParts(size);
     final created = await transport.postJson(
@@ -1067,6 +1085,7 @@ class AlipanClient {
       );
     }
     for (final part in plans) {
+      await _guardAlipanNetwork();
       final url = urls[part.partNumber];
       if (url == null) throw AlipanException('缺少分片 ${part.partNumber} 的上传地址');
       // 任一分片失败直接抛出：不调用 complete，界面可安全重试。
@@ -1138,6 +1157,7 @@ class AlipanClient {
     int? expectedSize,
     AlipanTransport? transport,
   }) async {
+    await _guardAlipanNetwork();
     final token = await _token();
     final drive = await driveId(transport: transport);
     final json = await _post(
@@ -1157,6 +1177,8 @@ class AlipanClient {
     final tmp = File(
       '$destPath.tmp-$pid-${DateTime.now().microsecondsSinceEpoch}',
     );
+    // 在途翻转：拿到下载地址后、真正建连前再查一次。
+    await _guardAlipanNetwork();
     final client = HttpClient()..connectionTimeout = _timeout;
     try {
       final req = await client.getUrl(Uri.parse(url));
@@ -1200,6 +1222,7 @@ class AlipanClient {
     String? token,
     String? drive,
   }) async {
+    await _guardAlipanNetwork();
     final t = token ?? await _token();
     final d = drive ?? await driveId(transport: transport);
     final json = await _post(
@@ -1221,6 +1244,8 @@ class AlipanClient {
     }
     if (expected > 0 && offset == expected && await dest.exists()) return;
 
+    // 在途翻转：拿到下载地址/准备目录后、真正建连前再查一次。
+    await _guardAlipanNetwork();
     final client = HttpClient()..connectionTimeout = _timeout;
     try {
       final req = await client.getUrl(Uri.parse(url));
@@ -1289,10 +1314,12 @@ class AlipanClient {
     bool includeFolders = false,
     int maxPages = kAlipanMaxListPages,
   }) async {
+    await _guardAlipanNetwork();
     final out = <AlipanFile>[];
     final seenMarkers = <String>{};
     var marker = '';
     for (var page = 0; page < maxPages; page++) {
+      await _guardAlipanNetwork();
       final json = await transport.postJson(
         '/adrive/v1.0/openFile/list',
         <String, dynamic>{
@@ -1399,6 +1426,7 @@ class AlipanClient {
     bool auth = true,
     AlipanTransport? transport,
   }) async {
+    await _guardAlipanNetwork();
     final t = auth ? (token ?? await _token()) : token;
     final tr = transport ?? debugTransport;
     try {
@@ -1429,6 +1457,7 @@ class AlipanClient {
     Map<String, dynamic>? body,
     String? token,
   }) async {
+    await _guardAlipanNetwork();
     final client = HttpClient()..connectionTimeout = _timeout;
     try {
       final uri = Uri.parse(path.startsWith('http') ? path : '$base$path');
@@ -1481,6 +1510,7 @@ class AlipanClient {
     int start,
     int length,
   ) async {
+    await _guardAlipanNetwork();
     final client = HttpClient()..connectionTimeout = _timeout;
     try {
       final req = await client.putUrl(Uri.parse(url));

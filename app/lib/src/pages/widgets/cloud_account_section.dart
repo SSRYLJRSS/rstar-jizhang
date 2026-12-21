@@ -19,6 +19,7 @@ class CloudAccountCard extends StatelessWidget {
     required this.configured,
     required this.needsReauth,
     required this.busy,
+    this.enabled = true,
     required this.onConnect,
   });
 
@@ -33,6 +34,9 @@ class CloudAccountCard extends StatelessWidget {
 
   /// 是否忙。
   final bool busy;
+
+  /// 是否允许联网连接（总开关关闭时为 false）。
+  final bool enabled;
 
   /// 连接/重新登录。
   final VoidCallback onConnect;
@@ -78,7 +82,7 @@ class CloudAccountCard extends StatelessWidget {
           if (configured) ...<Widget>[
             const SizedBox(height: Tokens.s16),
             FilledButton(
-              onPressed: busy ? null : onConnect,
+              onPressed: busy || !enabled ? null : onConnect,
               child: Text(
                 needsReauth ? s.alipanReconnect : s.backupCloudConnect,
               ),

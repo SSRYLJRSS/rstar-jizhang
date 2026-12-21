@@ -13,6 +13,7 @@ import 'package:path_provider/path_provider.dart';
 import '../db.dart';
 import '../format.dart';
 import '../l10n.dart';
+import '../network_gate.dart';
 import '../photo_store.dart';
 import '../rust/api.dart';
 import 'alipan.dart';
@@ -284,6 +285,12 @@ class PhotoSyncService implements PhotoSyncController {
 
   Future<void> _maybeSync() async {
     if (_running || _restorePaused) return;
+    // 总开关关闭：自然触发（启动/回前台/去抖到点）直接跳过，不读/写同步状态。
+    try {
+      await NetworkGate.instance.guard();
+    } on NetworkDisabledException {
+      return;
+    }
     await refresh();
     if (!_status.value.enabled) return;
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -324,6 +331,12 @@ class PhotoSyncService implements PhotoSyncController {
   Future<PhotoSyncResult?> syncNow({PhotoDeleteConfirm? confirmDeletes}) async {
     // 恢复中不启动新一轮：换库/换代期间的快照与索引会互相覆盖。
     if (_running || _restorePaused) return null;
+    // 总开关关闭：返回 null，不置锁、不 emit、不写 last_error/last_ms/退避。
+    try {
+      await NetworkGate.instance.guard();
+    } on NetworkDisabledException {
+      return null;
+    }
     _running = true;
     _emit(
       _status.value.copyWith(
@@ -344,6 +357,8 @@ class PhotoSyncService implements PhotoSyncController {
         );
         return null;
       }
+      // 在途翻转：确认连接后、进入扫描/同步引擎前再查一次。
+      await NetworkGate.instance.guard();
       await ensureDb();
       final support = await getApplicationSupportDirectory();
       final store = PhotoSyncStore.forSupportDir(support);
@@ -360,7 +375,7 @@ class PhotoSyncService implements PhotoSyncController {
         store: store,
         cloud: AlipanCloud(),
         config: const PhotoSyncConfig(),
-        shouldAbort: () => _restorePaused,
+        shouldAbort: () => _restorePaused || !NetworkGate.instance.enabled,
       );
       final result = await engine.run(
         snapshot: snapshot,
@@ -370,6 +385,8 @@ class PhotoSyncService implements PhotoSyncController {
           _emit(_status.value.copyWith(progress: progress));
         },
       );
+      // 在途翻转：引擎结束后、任何成功状态落盘前再查一次。
+      await NetworkGate.instance.guard();
       final now = DateTime.now().millisecondsSinceEpoch;
       await setConfig(key: kPhotoSyncLastMsKey, value: '$now');
       await setConfig(key: kPhotoSyncLastErrorKey, value: '');
@@ -379,7 +396,12 @@ class PhotoSyncService implements PhotoSyncController {
       await refresh();
       _emit(_status.value.copyWith(running: false, clearProgress: true));
       return result;
+    } on NetworkDisabledException {
+      return _abortNetworkDisabled();
     } catch (e) {
+      if (e is AlipanException && e.code == NetworkDisabledException.code) {
+        return _abortNetworkDisabled();
+      }
       final s = RstarStrings.fromTag(
         PlatformDispatcher.instance.locale.languageCode,
       );
@@ -413,6 +435,12 @@ class PhotoSyncService implements PhotoSyncController {
     } finally {
       _running = false;
     }
+  }
+
+  /// 在途翻转为关闭：只收尾运行态，不写 last_error/last_ms/pending/退避。
+  PhotoSyncResult? _abortNetworkDisabled() {
+    _emit(_status.value.copyWith(running: false, clearProgress: true));
+    return null;
   }
 
   bool _looksOffline(Object error) {

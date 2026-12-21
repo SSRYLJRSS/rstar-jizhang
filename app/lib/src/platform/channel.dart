@@ -993,6 +993,17 @@ class PlatformChannel {
     );
   }
 
+  /// 取消尚未到达的授权等待（例如授权页启动前总开关关闭/启动失败）。
+  ///
+  /// 不触发原生调用；内部完成等待并清理定时器，调用方应先挂好错误处理。
+  static void cancelAuthWait() {
+    final wait = _authWait;
+    _authWait = null;
+    if (wait != null && !wait.isCompleted) {
+      wait.completeError(StateError('authorization cancelled'));
+    }
+  }
+
   /// 进程被杀后重启时取走落地的授权回调（无则 null）。
   static Future<AuthCallback?> takePendingAuthCode() async {
     try {

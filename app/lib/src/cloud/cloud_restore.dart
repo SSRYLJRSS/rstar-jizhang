@@ -23,7 +23,8 @@ import '../rust/api.dart'
         createLedgerMeta,
         inspectLedgerRestore,
         photoSnapshotScan;
-import 'alipan.dart' show AlipanClient;
+import '../network_gate.dart' show NetworkDisabledException;
+import 'alipan.dart' show AlipanClient, AlipanException;
 import 'photo_sync.dart';
 import 'photo_sync_index.dart';
 
@@ -853,6 +854,11 @@ class LedgerRestoreService {
         }
         return;
       } catch (e) {
+        // 总开关关闭不是瞬时网络故障：不重试、不写任何状态，直接上抛。
+        if (e is NetworkDisabledException ||
+            (e is AlipanException && e.code == NetworkDisabledException.code)) {
+          rethrow;
+        }
         attempt++;
         if (attempt >= maxDownloadAttempts) rethrow;
         await _wait(_backoff(attempt));

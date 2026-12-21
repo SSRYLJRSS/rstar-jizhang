@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rstar_flutter/src/cloud/photo_sync.dart';
 import 'package:rstar_flutter/src/cloud/photo_sync_index.dart';
 import 'package:rstar_flutter/src/cloud/recovery_coordinator.dart';
+import 'package:rstar_flutter/src/network_gate.dart';
 
 import 'support/photo_cloud_fake.dart';
 import 'support/photo_sync_fixture.dart';
@@ -62,6 +63,28 @@ void main() {
     expect(await after, 7);
     expect(coordinator.inProgress, isFalse);
   });
+
+  test(
+    'runRecoveryExclusive 自身不 reload/attach gate（刷新只由行动内 helper 做一次）',
+    () async {
+      NetworkGate.instance.resetForTest();
+      var reads = 0;
+      NetworkGate.instance.configureForTest(
+        readConfig: (_) async {
+          reads++;
+          return '1';
+        },
+        writeConfig: (_, _) async {},
+      );
+      addTearDown(NetworkGate.instance.resetForTest);
+
+      final value = await runRecoveryExclusive(() async => 42);
+
+      expect(value, 42);
+      expect(reads, 0);
+      expect(NetworkGate.instance.isLoadedForRestore, isFalse);
+    },
+  );
 
   test('恢复信号在文件之间中止本轮：不写 manifest、不删除', () async {
     final temp = await Directory.systemTemp.createTemp('rstar-recovery-gate-');

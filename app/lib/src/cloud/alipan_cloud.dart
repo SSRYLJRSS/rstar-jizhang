@@ -17,9 +17,19 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../network_gate.dart';
 import 'alipan.dart';
 import 'cloud_restore.dart' show CloudRestoreSource;
 import 'photo_sync.dart';
+
+/// 发起云盘适配层网络动作前的守卫；统一转成可读的 [AlipanException]。
+Future<void> _guardCloudNetwork() async {
+  try {
+    await NetworkGate.instance.guard();
+  } on NetworkDisabledException {
+    throw AlipanException('联网总开关已关闭', code: NetworkDisabledException.code);
+  }
+}
 
 /// 生产 `PhotoCloud` + `CloudRestoreSource`。
 class AlipanCloud implements PhotoCloud, CloudRestoreSource {
@@ -55,6 +65,7 @@ class AlipanCloud implements PhotoCloud, CloudRestoreSource {
   String? _photosFolderId;
 
   Future<String> _root() async {
+    await _guardCloudNetwork();
     return _rootFolderId ??= await AlipanClient.ensureFolder(
       transport: _transport,
     );
@@ -64,6 +75,7 @@ class AlipanCloud implements PhotoCloud, CloudRestoreSource {
   Future<String> ensurePhotosFolder() async {
     final cached = _photosFolderId;
     if (cached != null) return cached;
+    await _guardCloudNetwork();
     final root = await _root();
     final path = '/$kAlipanFolderName/$photoCloudFolderName';
     final got = await AlipanClient.getByPath(
@@ -85,6 +97,7 @@ class AlipanCloud implements PhotoCloud, CloudRestoreSource {
 
   @override
   Future<List<CloudFile>> listFolder(String folderId) async {
+    await _guardCloudNetwork();
     try {
       final items = await AlipanClient.listFolderById(
         folderId,
@@ -107,6 +120,7 @@ class AlipanCloud implements PhotoCloud, CloudRestoreSource {
     required String name,
     required File file,
   }) async {
+    await _guardCloudNetwork();
     try {
       final uploaded = await AlipanClient.uploadToFolder(
         folderId: folderId,
@@ -140,6 +154,7 @@ class AlipanCloud implements PhotoCloud, CloudRestoreSource {
     required String name,
     required String content,
   }) async {
+    await _guardCloudNetwork();
     final dir = await Directory.systemTemp.createTemp('rstar-cloud-write-');
     final tmp = File('${dir.path}/payload');
     try {
@@ -159,6 +174,7 @@ class AlipanCloud implements PhotoCloud, CloudRestoreSource {
     required String folderId,
     required String name,
   }) async {
+    await _guardCloudNetwork();
     try {
       final items = await AlipanClient.listFolderById(
         folderId,
@@ -192,6 +208,7 @@ class AlipanCloud implements PhotoCloud, CloudRestoreSource {
 
   @override
   Future<String?> readCloudText(CloudFile file) async {
+    await _guardCloudNetwork();
     final dir = await Directory.systemTemp.createTemp('rstar-cloud-read-');
     final tmp = File('${dir.path}/payload');
     try {
@@ -210,6 +227,7 @@ class AlipanCloud implements PhotoCloud, CloudRestoreSource {
 
   @override
   Future<void> deleteFile(String fileId) async {
+    await _guardCloudNetwork();
     try {
       await AlipanClient.delete(
         fileId,
@@ -228,6 +246,7 @@ class AlipanCloud implements PhotoCloud, CloudRestoreSource {
 
   @override
   Future<List<CloudFile>> listBackupFiles() async {
+    await _guardCloudNetwork();
     try {
       // 生产走 `listFiles`（合并旧品牌目录）；测试注入根目录时按 id 列。
       final files = _rootInjected
@@ -258,6 +277,7 @@ class AlipanCloud implements PhotoCloud, CloudRestoreSource {
   @override
   Future<CloudFile?> findMeta(String ledgerBaseName) async {
     final name = '$ledgerBaseName.meta.json';
+    await _guardCloudNetwork();
     try {
       final path = '/$kAlipanFolderName/meta/$name';
       final got = await AlipanClient.getByPath(
@@ -294,6 +314,7 @@ class AlipanCloud implements PhotoCloud, CloudRestoreSource {
 
   @override
   Future<List<CloudFile>> listManifestFiles() async {
+    await _guardCloudNetwork();
     final folder = await ensurePhotosFolder();
     final files = await listFolder(folder);
     return <CloudFile>[
@@ -306,6 +327,7 @@ class AlipanCloud implements PhotoCloud, CloudRestoreSource {
 
   @override
   Future<List<CloudFile>> listPhotoFiles() async {
+    await _guardCloudNetwork();
     final folder = await ensurePhotosFolder();
     final files = await listFolder(folder);
     return <CloudFile>[
@@ -320,6 +342,7 @@ class AlipanCloud implements PhotoCloud, CloudRestoreSource {
     String destPath, {
     int startAt = 0,
   }) async {
+    await _guardCloudNetwork();
     try {
       await AlipanClient.downloadRange(
         file.fileId,

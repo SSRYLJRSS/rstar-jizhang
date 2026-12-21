@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rstar_flutter/src/cloud/alipan.dart';
 import 'package:rstar_flutter/src/rust/frb_generated.dart';
 
+import 'support/network_gate_test_support.dart';
+
 class _FakeConfigApi implements RustLibApi {
   _FakeConfigApi(this.values);
 
@@ -74,6 +76,7 @@ void main() {
   late _RecordingTransport transport;
 
   setUp(() {
+    useNetworkGateForTest();
     configs = <String, String>{
       kAlipanDriveId: 'drive',
       kAlipanFolderId: 'folder',

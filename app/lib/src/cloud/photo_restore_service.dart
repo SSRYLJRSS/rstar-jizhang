@@ -11,10 +11,21 @@ import 'package:path_provider/path_provider.dart';
 
 import '../format.dart';
 import '../l10n.dart';
+import '../network_gate.dart';
+import 'alipan.dart';
 import 'alipan_cloud.dart';
 import 'cloud_restore.dart';
 import 'photo_sync.dart';
 import 'photo_sync_index.dart';
+
+/// 云恢复列表/下载前的统一守卫（转成阿里云盘专用可读异常）。
+Future<void> _guardRestoreNetwork() async {
+  try {
+    await NetworkGate.instance.guard();
+  } on NetworkDisabledException {
+    throw AlipanException('联网总开关已关闭', code: NetworkDisabledException.code);
+  }
+}
 
 /// 云端可配对恢复的账本。
 class CloudRestoreCandidate {
@@ -95,6 +106,7 @@ class PhotoRestoreService implements PhotoRestoreController {
 
   @override
   Future<List<CloudRestoreCandidate>> listCandidates() async {
+    await _guardRestoreNetwork();
     final s = RstarStrings.fromTag(
       PlatformDispatcher.instance.locale.languageCode,
     );
@@ -161,7 +173,10 @@ class PhotoRestoreService implements PhotoRestoreController {
   Future<LedgerRestorePreview> prepare(
     CloudFile ledger, {
     PhotoRestoreProgressCallback? onProgress,
-  }) async => (await _restore()).prepare(ledger, onProgress: onProgress);
+  }) async {
+    await _guardRestoreNetwork();
+    return (await _restore()).prepare(ledger, onProgress: onProgress);
+  }
 
   @override
   Future<LedgerRestoreResult> commit(

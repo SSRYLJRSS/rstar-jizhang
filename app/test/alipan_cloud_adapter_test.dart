@@ -9,6 +9,8 @@ import 'package:rstar_flutter/src/cloud/alipan.dart';
 import 'package:rstar_flutter/src/cloud/alipan_cloud.dart';
 import 'package:rstar_flutter/src/cloud/photo_sync.dart';
 
+import 'support/network_gate_test_support.dart';
+
 typedef _PostHandler = Future<Map<String, dynamic>> Function(
   String path,
   Map<String, dynamic> body,
@@ -56,6 +58,7 @@ void main() {
   };
 
   setUp(() async {
+    useNetworkGateForTest();
     temp = await Directory.systemTemp.createTemp('alipan_cloud_adapter_');
     transport = _FakeTransport((path, body) async {
       if (path.endsWith('/openFile/get_by_path')) {

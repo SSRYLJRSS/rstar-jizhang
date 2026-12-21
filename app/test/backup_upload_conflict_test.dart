@@ -8,6 +8,8 @@ import 'package:rstar_flutter/src/backup_service.dart';
 import 'package:rstar_flutter/src/cloud/alipan.dart';
 import 'package:rstar_flutter/src/rust/frb_generated.dart';
 
+import 'support/network_gate_test_support.dart';
+
 class _FakeConfigApi implements RustLibApi {
   _FakeConfigApi(this.values);
 
@@ -97,6 +99,7 @@ void main() {
   late File file;
 
   setUp(() async {
+    useNetworkGateForTest();
     temp = await Directory.systemTemp.createTemp('rstar-upload-conflict-');
     file = File('${temp.path}/rstar-20260101-000000.db');
     await file.writeAsBytes(<int>[1, 2, 3, 4, 5], flush: true);

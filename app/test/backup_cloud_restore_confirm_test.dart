@@ -13,6 +13,8 @@ import 'package:rstar_flutter/src/pages/backup_page.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/rust/frb_generated.dart';
 
+import 'support/network_gate_test_support.dart';
+
 const MethodChannel _pathProviderChannel = MethodChannel(
   'plugins.flutter.io/path_provider',
 );
@@ -160,6 +162,7 @@ void main() {
   });
 
   setUp(() {
+    useNetworkGateForTest();
     previousOpener = replaceOpenerForTest((_) async => _appInfo);
     previousDirProvider = replaceDirectoryProviderForTest(
       () async => root.path,
