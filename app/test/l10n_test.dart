@@ -23,6 +23,14 @@ String _l10nSource() {
   throw StateError('l10n.dart not found from ${Directory.current.path}');
 }
 
+String _sourceText(String relative) {
+  for (final path in <String>[relative, '../app/$relative']) {
+    final file = File(path);
+    if (file.existsSync()) return file.readAsStringSync();
+  }
+  throw StateError('$relative not found from ${Directory.current.path}');
+}
+
 void main() {
   test('中英两套均非空且互不相同', () {
     // 抽查关键字段（编译期已保证字段齐全：两个 const 实现少一个 getter 都过不了编译）
@@ -77,6 +85,52 @@ void main() {
     expect(RstarStrings.fromTag('ZH'), isA<RstarStringsZh>());
     expect(RstarStrings.fromTag('en'), isA<RstarStringsEn>());
     expect(RstarStrings.fromTag(''), isA<RstarStringsZh>()); // 空 → 默认中文
+    // 未知标记 → 英文（与修正后的 fromTag 注释一致）。
+    expect(RstarStrings.fromTag('fr'), isA<RstarStringsEn>());
+    expect(RstarStrings.fromTag('xx-YY'), isA<RstarStringsEn>());
+  });
+
+  test('Item 73 日期时间滚轮标题与五列单位中英精确值、复用 ok/cancel 且不借图表/预算 key', () {
+    expect(zh.dateTimePickerTitle, '选择日期时间');
+    expect(en.dateTimePickerTitle, 'Select date & time');
+    expect(zh.dateTimeYearUnit, '年');
+    expect(en.dateTimeYearUnit, 'Year');
+    expect(zh.dateTimeMonthUnit, '月');
+    expect(en.dateTimeMonthUnit, 'Month');
+    expect(zh.dateTimeDayUnit, '日');
+    expect(en.dateTimeDayUnit, 'Day');
+    expect(zh.dateTimeHourUnit, '时');
+    expect(en.dateTimeHourUnit, 'Hour');
+    expect(zh.dateTimeMinuteUnit, '分');
+    expect(en.dateTimeMinuteUnit, 'Minute');
+
+    // 按钮复用既有 ok / cancel，不新增 dateTimeConfirm。
+    expect(zh.cancel, '取消');
+    expect(zh.ok, '确定');
+    expect(en.cancel, 'Cancel');
+    expect(en.ok, 'OK');
+    expect(_l10nSource().contains('dateTimeConfirm'), isFalse);
+
+    // 滚轮只用独立 key，不借用图表页签/月份/预算周期或通用日期时间标签。
+    final pickerSource = _sourceText(
+      'lib/src/widgets/date_time_wheel_picker.dart',
+    );
+    for (final forbidden in <String>[
+      'chartYearTab',
+      'chartMonthTab',
+      'monthUnit',
+      'budgetPeriodYear',
+      'budgetPeriodMonth',
+      'budgetPeriodDay',
+      'dateLabel',
+      'timeLabel',
+    ]) {
+      expect(
+        pickerSource.contains(forbidden),
+        isFalse,
+        reason: '滚轮不应借用 $forbidden',
+      );
+    }
   });
 
   test('联网汇率同意文案中英非空并限定只发送币种代码', () {

@@ -153,6 +153,12 @@ abstract class RstarStrings {
   String get toAccount; // 转入账户
   String get dateLabel; // 日期
   String get timeLabel; // 时间
+  String get dateTimePickerTitle; // 选择日期时间
+  String get dateTimeYearUnit; // 年
+  String get dateTimeMonthUnit; // 月
+  String get dateTimeDayUnit; // 日
+  String get dateTimeHourUnit; // 时
+  String get dateTimeMinuteUnit; // 分
   String get remarkHint; // 备注（选填）
   String get keySign; // ±
   String get keyBackspace; // ⌫
@@ -982,8 +988,8 @@ abstract class RstarStrings {
     _ => weekday7,
   };
 
-  /// 从 BCP-47 语言标记分派（"zh*" → 中文，其它 → 英文；对齐 Rust `Lang::from_tag`：
-  /// 空串/未知标记按默认中文处理）。
+  /// 从 BCP-47 语言标记分派（空串 → 中文默认，`zh*` → 中文，其它（含未知标记）→ 英文；
+  /// 对齐 Rust `Lang::from_tag`）。
   static RstarStrings fromTag(String tag) {
     final t = tag.trim();
     if (t.isEmpty) return const RstarStringsZh();
@@ -4638,6 +4644,18 @@ class RstarStringsZh extends RstarStrings {
   String get dateLabel => '日期';
   @override
   String get timeLabel => '时间';
+  @override
+  String get dateTimePickerTitle => '选择日期时间';
+  @override
+  String get dateTimeYearUnit => '年';
+  @override
+  String get dateTimeMonthUnit => '月';
+  @override
+  String get dateTimeDayUnit => '日';
+  @override
+  String get dateTimeHourUnit => '时';
+  @override
+  String get dateTimeMinuteUnit => '分';
   @override
   String get remarkHint => '备注（选填）';
   @override
@@ -8681,6 +8699,18 @@ class RstarStringsEn extends RstarStrings {
   String get dateLabel => 'Date';
   @override
   String get timeLabel => 'Time';
+  @override
+  String get dateTimePickerTitle => 'Select date & time';
+  @override
+  String get dateTimeYearUnit => 'Year';
+  @override
+  String get dateTimeMonthUnit => 'Month';
+  @override
+  String get dateTimeDayUnit => 'Day';
+  @override
+  String get dateTimeHourUnit => 'Hour';
+  @override
+  String get dateTimeMinuteUnit => 'Minute';
   @override
   String get remarkHint => 'Note (optional)';
   @override

@@ -34,6 +34,7 @@ import '../photo/photo_source_sheet.dart';
 import '../photo_store.dart';
 import '../platform/channel.dart';
 import '../rust/api.dart';
+import '../widgets/date_time_wheel_picker.dart';
 import 'create/account_picker.dart';
 import 'create_settings_page.dart'
     show
@@ -1254,90 +1255,6 @@ class _CreatePageState extends State<CreatePage> {
     if (cents == null || cents <= 0 || !mounted) return;
     prefillCents(_amount, cents);
     setState(() => _amountError = null);
-  }
-
-  /// 时间行：先弹日期/时间二选一菜单，再用页面 context 打开对应选择器。
-  ///
-  /// 选择器必须用页面自身 context，避免菜单路由 context 关闭后归属错位。
-  Future<void> _pickOccurred(BuildContext anchorContext) async {
-    final choice = await _showDateTimeMenu(anchorContext);
-    if (choice == null || !mounted) return;
-    if (choice == 'date') {
-      await _pickDate();
-    } else if (choice == 'time') {
-      await _pickTime();
-    }
-  }
-
-  Future<String?> _showDateTimeMenu(BuildContext anchorContext) async {
-    final s = stringsOf(context);
-    final box = anchorContext.findRenderObject();
-    final overlay = Overlay.maybeOf(context)?.context.findRenderObject();
-    if (box is! RenderBox || !box.hasSize || overlay is! RenderBox) return null;
-    final topLeft = box.localToGlobal(Offset.zero, ancestor: overlay);
-    final bottomLeft = box.localToGlobal(
-      box.size.bottomLeft(Offset.zero),
-      ancestor: overlay,
-    );
-    return showMenu<String>(
-      context: context,
-      position: RelativeRect.fromRect(
-        Rect.fromLTWH(topLeft.dx, bottomLeft.dy, box.size.width, 0),
-        Offset.zero & overlay.size,
-      ),
-      items: <PopupMenuEntry<String>>[
-        PopupMenuItem<String>(
-          key: const ValueKey<String>('create.timeMenu.date'),
-          value: 'date',
-          child: Text(s.dateLabel),
-        ),
-        PopupMenuItem<String>(
-          key: const ValueKey<String>('create.timeMenu.time'),
-          value: 'time',
-          child: Text(s.timeLabel),
-        ),
-      ],
-    );
-  }
-
-  /// 日期选择（Material 日历；保留原时间）。
-  Future<void> _pickDate() async {
-    final old = DateTime.fromMillisecondsSinceEpoch(_occurredMs);
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: old,
-      firstDate: DateTime(2000),
-      lastDate: DateTime(2100),
-    );
-    if (picked == null || !mounted) return;
-    setState(() {
-      _occurredMs = DateTime(
-        picked.year,
-        picked.month,
-        picked.day,
-        old.hour,
-        old.minute,
-      ).millisecondsSinceEpoch;
-    });
-  }
-
-  /// 时间选择（Material 时钟；保留原日期）。
-  Future<void> _pickTime() async {
-    final old = DateTime.fromMillisecondsSinceEpoch(_occurredMs);
-    final picked = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay.fromDateTime(old),
-    );
-    if (picked == null || !mounted) return;
-    setState(() {
-      _occurredMs = DateTime(
-        old.year,
-        old.month,
-        old.day,
-        picked.hour,
-        picked.minute,
-      ).millisecondsSinceEpoch;
-    });
   }
 
   /// 还款日（借贷；`dueDateMs` 已全链路保存，0/null 表示未设置）。
@@ -3557,58 +3474,67 @@ class _CreatePageState extends State<CreatePage> {
     );
   }
 
-  /// 时间行：合并显示原日期与时间值；点开日期/时间二选一菜单。
+  /// 时间行：合并显示原日期与时间值；点开共享日期时间滚轮。
   ///
   /// 值用 FittedBox 缩放兜底，窄屏/大字体下也不省略时间。
   Widget _timeRow(RstarStrings s) {
     final scheme = Theme.of(context).colorScheme;
     return Material(
       type: MaterialType.transparency,
-      child: Builder(
-        builder: (BuildContext rowContext) => InkWell(
-          key: const ValueKey<String>('create.timeRow'),
-          onTap: () => _withSheet(() => _pickOccurred(rowContext)),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: Tokens.s16,
-                vertical: Tokens.s8,
-              ),
-              child: Row(
-                children: <Widget>[
-                  Text(
-                    s.timeLabel,
-                    style: TextStyle(
-                      fontSize: Tokens.fontBody,
-                      color: scheme.onSurface,
-                    ),
+      child: InkWell(
+        key: const ValueKey<String>('create.timeRow'),
+        onTap: () => _withSheet(() async {
+          final localExitController = DateTimeWheelExitController(sessionId: 0);
+          final picked = await showDateTimeWheelPicker(
+            context: context,
+            initialMs: _occurredMs,
+            exitController: localExitController,
+            title: s.dateTimePickerTitle,
+          );
+          if (picked != null && mounted) {
+            setState(() => _occurredMs = picked);
+          }
+        }),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: Tokens.s16,
+              vertical: Tokens.s8,
+            ),
+            child: Row(
+              children: <Widget>[
+                Text(
+                  s.timeLabel,
+                  style: TextStyle(
+                    fontSize: Tokens.fontBody,
+                    color: scheme.onSurface,
                   ),
-                  const SizedBox(width: Tokens.s8),
-                  Expanded(
-                    child: Align(
+                ),
+                const SizedBox(width: Tokens.s8),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
                       alignment: Alignment.centerRight,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerRight,
-                        child: Text(
-                          _occurredLabel(s),
-                          maxLines: 1,
-                          style: TextStyle(
-                            fontSize: Tokens.fontBody,
-                            color: scheme.onSurface,
-                          ),
+                      child: Text(
+                        _occurredLabel(s),
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: Tokens.fontBody,
+                          color: scheme.onSurface,
                         ),
                       ),
                     ),
                   ),
-                  Icon(
-                    Icons.chevron_right,
-                    size: Tokens.iconMd,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ],
-              ),
+                ),
+                Icon(
+                  Icons.chevron_right,
+                  size: Tokens.iconMd,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ],
             ),
           ),
         ),

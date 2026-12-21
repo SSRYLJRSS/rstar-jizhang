@@ -998,6 +998,36 @@ void main() {
     await _scrollThrough(tester, reason: '记一笔');
   });
 
+  testWidgets('320×640 @2.0x 记一笔页日期时间滚轮不溢出、按钮可点', (tester) async {
+    _set320(tester);
+    await tester.pumpWidget(_app(CreatePage(dataSource: _FakeCreateSource())));
+    await tester.pumpAndSettle();
+    const RstarStringsZh zh = RstarStringsZh();
+    final timeLabel = find.text(zh.timeLabel);
+    await tester.ensureVisible(timeLabel);
+    await tester.pumpAndSettle();
+    await tester.tap(timeLabel);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('dateTimeWheel.sheet')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+    expect(
+      find.byKey(const ValueKey<String>('dateTimeWheel.cancel')).hitTestable(),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('dateTimeWheel.confirm')).hitTestable(),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('dateTimeWheel.cancel')),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
   group('设置与表单', () {
     testWidgets('320×640 @2.0x GroupedListTile 多控件尾部不被 48% 限宽挤压', (
       tester,
@@ -1644,6 +1674,36 @@ void main() {
       );
       expect(find.text(en.confirm), findsWidgets);
       expect(find.text(en.keyAgain), findsWidgets);
+    });
+
+    testWidgets('320×640 @2.0x 记一笔页日期时间滚轮（英文）不溢出、无 AM/PM', (tester) async {
+      _set320(tester);
+      await tester.pumpWidget(
+        appEn(CreatePage(dataSource: _FakeCreateSource())),
+      );
+      await tester.pumpAndSettle();
+      final timeLabel = find.text(en.timeLabel);
+      await tester.ensureVisible(timeLabel);
+      await tester.pumpAndSettle();
+      await tester.tap(timeLabel);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey<String>('dateTimeWheel.sheet')),
+        findsOneWidget,
+      );
+      expect(find.textContaining(RegExp(r'AM|PM|上午|下午')), findsNothing);
+      expect(tester.takeException(), isNull);
+      expect(
+        find
+            .byKey(const ValueKey<String>('dateTimeWheel.confirm'))
+            .hitTestable(),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey<String>('dateTimeWheel.cancel')),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('320×640 @2.0x 键盘长英文标签（Save and add another）缩放不溢出', (

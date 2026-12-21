@@ -179,13 +179,14 @@ DetailDto _editDetail({
   int comboGroupId = 0,
   int preferentialCents = 0,
   int feeCents = 0,
+  int? timeMs,
 }) => DetailDto(
   bookId: 1,
   budgetExclude: false,
   comboGroupId: comboGroupId,
   id: 5,
   detailType: 0,
-  timeMs: DateTime(2026, 12, 1, 12, 30).millisecondsSinceEpoch,
+  timeMs: timeMs ?? DateTime(2026, 12, 1, 12, 30).millisecondsSinceEpoch,
   amountCents: amountCents,
   sign: '-',
   categoryName: '早餐',
@@ -603,6 +604,21 @@ Future<void> _tapVisible(WidgetTester tester, Finder finder) async {
   await tester.ensureVisible(finder);
   await tester.pumpAndSettle();
   await tester.tap(finder);
+  await tester.pumpAndSettle();
+}
+
+Semantics _wheelColumn(WidgetTester tester, String name) =>
+    tester.widget<Semantics>(
+      find.byKey(ValueKey<String>('dateTimeWheel.column.$name')),
+    );
+
+Future<void> _stepWheel(WidgetTester tester, String name, int delta) async {
+  final properties = _wheelColumn(tester, name).properties;
+  if (delta > 0) {
+    properties.onIncrease!();
+  } else {
+    properties.onDecrease!();
+  }
   await tester.pumpAndSettle();
 }
 
@@ -1486,89 +1502,195 @@ void main() {
     expect(source.lastSave?.preferentialCents, 0);
   });
 
-  testWidgets('时间行显示原日期时间值，日期/时间菜单分别打开选择器并保存', (tester) async {
-    final source = _FakeCreateDataSource(editDetail: _editDetail());
+  testWidgets('时间行直接打开日期时间滚轮；取消/遮罩/返回逐毫秒保留原值，键盘让位', (tester) async {
+    final originalMs = DateTime(
+      2026,
+      12,
+      1,
+      12,
+      30,
+      45,
+      678,
+    ).millisecondsSinceEpoch;
+    final source = _FakeCreateDataSource(
+      editDetail: _editDetail(timeMs: originalMs),
+    );
     await _pumpPage(tester, source, editId: 5);
 
     expect(find.text('时间'), findsOneWidget);
     expect(find.text('12-01 周二 12:30'), findsOneWidget);
-
-    // 点行弹日期/时间二选一菜单；弹层打开期间自绘键盘让位。
-    await _tapVisible(tester, find.text('时间'));
-    expect(find.byType(KeyPad), findsNothing);
-    expect(
-      find.byKey(const ValueKey<String>('create.timeMenu.date')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey<String>('create.timeMenu.time')),
-      findsOneWidget,
-    );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('create.timeMenu.date')),
-    );
-    await tester.pumpAndSettle();
-    expect(find.byType(DatePickerDialog), findsOneWidget);
-    expect(find.byType(KeyPad), findsNothing);
-    await tester.tap(find.text('15'));
-    await tester.pump();
-    await tester.tap(find.text('确定'));
-    await tester.pumpAndSettle();
-    expect(find.text('12-15 周二 12:30'), findsOneWidget);
     expect(find.byType(KeyPad), findsOneWidget);
 
-    // 再走「时间」入口，用文本输入模式改为上午 11:45。
     await _tapVisible(tester, find.text('时间'));
-    await tester.tap(
+    // 不再有日期/时间二选一菜单与 Material 全屏日历/时钟；直接是两行五列滚轮。
+    expect(find.byType(KeyPad), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('create.timeMenu.date')),
+      findsNothing,
+    );
+    expect(
       find.byKey(const ValueKey<String>('create.timeMenu.time')),
+      findsNothing,
+    );
+    expect(find.byType(DatePickerDialog), findsNothing);
+    expect(find.byType(TimePickerDialog), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('dateTimeWheel.sheet')),
+      findsOneWidget,
+    );
+    expect(find.text('选择日期时间'), findsOneWidget);
+    expect(find.byType(ListWheelScrollView), findsNWidgets(5));
+    expect(_wheelColumn(tester, 'year').properties.value, '2026');
+    expect(_wheelColumn(tester, 'month').properties.value, '12');
+    expect(_wheelColumn(tester, 'day').properties.value, '01');
+    expect(_wheelColumn(tester, 'hour').properties.value, '12');
+    expect(_wheelColumn(tester, 'minute').properties.value, '30');
+
+    // 取消：原值逐毫秒保留（含秒/毫秒），自绘键盘恢复。
+    await tester.tap(
+      find.byKey(const ValueKey<String>('dateTimeWheel.cancel')),
     );
     await tester.pumpAndSettle();
-    expect(find.byType(TimePickerDialog), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.keyboard_outlined));
-    await tester.pumpAndSettle();
-    final fields = find.descendant(
-      of: find.byType(TimePickerDialog),
-      matching: find.byType(TextField),
+    expect(
+      find.byKey(const ValueKey<String>('dateTimeWheel.sheet')),
+      findsNothing,
     );
-    expect(fields, findsNWidgets(2));
-    await tester.enterText(fields.at(0), '11');
-    await tester.enterText(fields.at(1), '45');
-    await tester.tap(find.text('上午'), warnIfMissed: false);
-    await tester.tap(find.text('确定'));
+    expect(find.byType(KeyPad), findsOneWidget);
+    expect(find.text('12-01 周二 12:30'), findsOneWidget);
+
+    // 遮罩关闭：不改值，键盘恢复。
+    await _tapVisible(tester, find.text('时间'));
+    expect(find.byType(KeyPad), findsNothing);
+    await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();
-    expect(find.text('12-15 周二 11:45'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('dateTimeWheel.sheet')),
+      findsNothing,
+    );
+    expect(find.byType(KeyPad), findsOneWidget);
+
+    // 系统返回：不改值，键盘恢复。
+    await _tapVisible(tester, find.text('时间'));
+    expect(find.byType(KeyPad), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('dateTimeWheel.sheet')),
+      findsNothing,
+    );
+    expect(find.byType(KeyPad), findsOneWidget);
 
     await _tapVisible(tester, find.text('确认'));
-    expect(
-      source.lastSave?.occurredAtMs,
-      DateTime(2026, 12, 15, 11, 45).millisecondsSinceEpoch,
-    );
+    expect(source.lastSave!.occurredAtMs.toInt(), originalMs);
   });
 
-  testWidgets('新建态时间行默认今天并通过时间菜单改时分保存', (tester) async {
+  testWidgets('滚轮确认写所选分钟整点毫秒（秒/毫秒清零），历史精度到分钟', (tester) async {
+    final originalMs = DateTime(
+      2026,
+      12,
+      1,
+      12,
+      30,
+      45,
+      678,
+    ).millisecondsSinceEpoch;
+    final source = _FakeCreateDataSource(
+      editDetail: _editDetail(timeMs: originalMs),
+    );
+    await _pumpPage(tester, source, editId: 5);
+
+    await _tapVisible(tester, find.text('时间'));
+    expect(
+      find.byKey(const ValueKey<String>('dateTimeWheel.sheet')),
+      findsOneWidget,
+    );
+    expect(find.byType(KeyPad), findsNothing);
+
+    await _stepWheel(tester, 'hour', 1); // 12 → 13
+    await _stepWheel(tester, 'minute', 1); // 30 → 31
+    expect(_wheelColumn(tester, 'hour').properties.value, '13');
+    expect(_wheelColumn(tester, 'minute').properties.value, '31');
+    expect(find.textContaining('2026-12-01 周二 13:31'), findsOneWidget);
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('dateTimeWheel.confirm')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('dateTimeWheel.sheet')),
+      findsNothing,
+    );
+    expect(find.byType(KeyPad), findsOneWidget);
+    expect(find.text('12-01 周二 13:31'), findsOneWidget);
+
+    await _tapVisible(tester, find.text('确认'));
+    final saved = source.lastSave!.occurredAtMs.toInt();
+    expect(saved, DateTime(2026, 12, 1, 13, 31).millisecondsSinceEpoch);
+    expect(saved % 60000, 0);
+    expect(saved, isNot(originalMs));
+  });
+
+  testWidgets('滚轮未改动直接确认同样归零到分钟（已接受历史秒精度丢失）', (tester) async {
+    final originalMs = DateTime(
+      2026,
+      12,
+      1,
+      12,
+      30,
+      45,
+      678,
+    ).millisecondsSinceEpoch;
+    final source = _FakeCreateDataSource(
+      editDetail: _editDetail(timeMs: originalMs),
+    );
+    await _pumpPage(tester, source, editId: 5);
+
+    await _tapVisible(tester, find.text('时间'));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('dateTimeWheel.confirm')),
+    );
+    await tester.pumpAndSettle();
+    await _tapVisible(tester, find.text('确认'));
+    final saved = source.lastSave!.occurredAtMs.toInt();
+    expect(saved, DateTime(2026, 12, 1, 12, 30).millisecondsSinceEpoch);
+    expect(saved % 60000, 0);
+  });
+
+  testWidgets('新建态时间行默认今天并直接滚轮改时分保存', (tester) async {
     final source = _FakeCreateDataSource();
     await _pumpPage(tester, source);
+    final now = DateTime.now();
 
     await _enterAmount(tester, '12');
     await _tapVisible(tester, find.text('时间'));
-    await tester.tap(
-      find.byKey(const ValueKey<String>('create.timeMenu.time')),
+    expect(
+      find.byKey(const ValueKey<String>('dateTimeWheel.sheet')),
+      findsOneWidget,
     );
-    await tester.pumpAndSettle();
-    expect(find.byType(TimePickerDialog), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.keyboard_outlined));
-    await tester.pumpAndSettle();
-    final fields = find.descendant(
-      of: find.byType(TimePickerDialog),
-      matching: find.byType(TextField),
+    expect(_wheelColumn(tester, 'year').properties.value, now.year.toString());
+    expect(
+      _wheelColumn(tester, 'month').properties.value,
+      now.month.toString().padLeft(2, '0'),
     );
-    await tester.enterText(fields.at(0), '09');
-    await tester.enterText(fields.at(1), '05');
-    await tester.tap(find.text('上午'), warnIfMissed: false);
-    await tester.tap(find.text('确定'));
-    await tester.pumpAndSettle();
+    expect(
+      _wheelColumn(tester, 'day').properties.value,
+      now.day.toString().padLeft(2, '0'),
+    );
+    expect(
+      _wheelColumn(tester, 'hour').properties.value,
+      now.hour.toString().padLeft(2, '0'),
+    );
+    expect(
+      _wheelColumn(tester, 'minute').properties.value,
+      now.minute.toString().padLeft(2, '0'),
+    );
 
-    final now = DateTime.now();
+    final hourDelta = now.hour < 23 ? 1 : -1;
+    final minuteDelta = now.minute < 59 ? 1 : -1;
+    await _stepWheel(tester, 'hour', hourDelta);
+    await _stepWheel(tester, 'minute', minuteDelta);
+    final expectedHour = now.hour + hourDelta;
+    final expectedMinute = now.minute + minuteDelta;
     final weekday = const <String>[
       '周一',
       '周二',
@@ -1578,17 +1700,60 @@ void main() {
       '周六',
       '周日',
     ][now.weekday - 1];
-    expect(find.text('今天 $weekday 09:05'), findsOneWidget);
+    final expectedTime =
+        '${expectedHour.toString().padLeft(2, '0')}:'
+        '${expectedMinute.toString().padLeft(2, '0')}';
+    expect(
+      find.textContaining(
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-'
+        '${now.day.toString().padLeft(2, '0')} $weekday $expectedTime',
+      ),
+      findsOneWidget,
+    );
 
+    await tester.tap(
+      find.byKey(const ValueKey<String>('dateTimeWheel.confirm')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('今天 $weekday $expectedTime'), findsOneWidget);
     await _tapVisible(tester, find.text('确认'));
     final saved = source.lastSave;
     expect(saved, isNotNull);
-    final dt = DateTime.fromMillisecondsSinceEpoch(saved!.occurredAtMs);
-    expect(dt.hour, 9);
-    expect(dt.minute, 5);
+    final savedMs = saved!.occurredAtMs.toInt();
+    final dt = DateTime.fromMillisecondsSinceEpoch(savedMs);
+    expect(dt.hour, expectedHour);
+    expect(dt.minute, expectedMinute);
+    expect(dt.second, 0);
+    expect(dt.millisecond, 0);
+    expect(savedMs % 60000, 0);
     expect(dt.year, now.year);
     expect(dt.month, now.month);
     expect(dt.day, now.day);
+  });
+
+  testWidgets('编辑态复制在 copy_save_time=1 时逐毫秒保留原时间', (tester) async {
+    final originalMs = DateTime(
+      2026,
+      12,
+      1,
+      12,
+      30,
+      45,
+      678,
+    ).millisecondsSinceEpoch;
+    final source = _FakeCreateDataSource(
+      editDetail: _editDetail(timeMs: originalMs),
+    );
+    source.configs['copy_save_time'] = '1';
+    await _pumpPage(tester, source, editId: 5);
+
+    await tester.tap(find.text('复制'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    await _tapVisible(tester, find.text('确认'));
+    expect(source.lastSave!.occurredAtMs.toInt(), originalMs);
   });
 
   testWidgets('四档属性可见性矩阵与「更多」展开/再记折叠', (tester) async {
