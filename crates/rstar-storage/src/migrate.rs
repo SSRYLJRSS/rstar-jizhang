@@ -18,6 +18,40 @@ pub use crate::migrate_v13::{
 /// 当前 schema 版本（v13 `details.refund_parent_id` 物理拆列，ADR-0086）。
 pub const SCHEMA_VERSION: i32 = 13;
 
+/// 带图片账单包补图/撤销审计表（ADR-0092，幂等增量，不改变 `user_version`）。
+///
+/// 只在既有 v13 形状上追加两张表与三个索引；已有数据库在首次补图/撤销（或
+/// 重新迁移）时幂等补齐，不改任何既有表结构与数据。
+const PHOTO_SUPPLEMENT_SCHEMA_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS photo_supplement_ops(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  batch_id INTEGER NOT NULL REFERENCES import_batches(id) ON DELETE CASCADE,
+  book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  created_at_ms INTEGER NOT NULL,
+  affected_rows INTEGER NOT NULL DEFAULT 0,
+  source_file_name TEXT NOT NULL DEFAULT '',
+  undone_at_ms INTEGER
+);
+CREATE TABLE IF NOT EXISTS photo_supplement_items(
+  supplement_id INTEGER NOT NULL REFERENCES photo_supplement_ops(id) ON DELETE CASCADE,
+  detail_id INTEGER NOT NULL REFERENCES details(id) ON DELETE CASCADE,
+  photo_key TEXT NOT NULL,
+  PRIMARY KEY(supplement_id, detail_id, photo_key)
+);
+CREATE INDEX IF NOT EXISTS idx_photo_supplement_ops_batch
+  ON photo_supplement_ops(batch_id, id);
+CREATE INDEX IF NOT EXISTS idx_photo_supplement_items_supplement
+  ON photo_supplement_items(supplement_id, detail_id, photo_key);
+CREATE INDEX IF NOT EXISTS idx_photo_supplement_items_detail
+  ON photo_supplement_items(detail_id, photo_key, supplement_id);
+"#;
+
+/// 幂等确保补图审计表/索引存在（v13 增量；不推进 `user_version`，不触碰既有表）。
+pub fn ensure_photo_supplement_schema(conn: &Connection) -> Result<(), StorageError> {
+    conn.execute_batch(PHOTO_SUPPLEMENT_SCHEMA_SQL)?;
+    Ok(())
+}
+
 /// 迁移清单：下标 i 的迁移把库从 `user_version = i` 升到 `i + 1`。
 ///
 /// v2（RP-01 / ADR-0026）：新增 `accounts.opening_balance_cents` 作为期初基线，
@@ -408,6 +442,8 @@ fn set_foreign_keys(conn: &Connection, on: bool) {
 pub fn migrate(conn: &Connection) -> Result<(), StorageError> {
     let from = current_version(conn)?;
     if from == SCHEMA_VERSION {
+        // 增量表不推进 user_version：已处于 v13 的库也幂等补齐（ADR-0092）。
+        ensure_photo_supplement_schema(conn)?;
         return Ok(());
     }
     if from > SCHEMA_VERSION {
@@ -431,6 +467,7 @@ pub fn migrate(conn: &Connection) -> Result<(), StorageError> {
                 migrate_v12_in_tx(conn, None)?;
             }
             migrate_v13_in_tx(conn)?;
+            ensure_photo_supplement_schema(conn)?;
             Ok(())
         })();
         match inner {
@@ -2367,5 +2404,145 @@ mod tests {
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
         }
+    }
+
+    #[test]
+    fn photo_supplement_schema_is_idempotent_with_fks_and_indexes() {
+        let conn = crate::open_memory().unwrap();
+        crate::seed::seed_default_data(&conn).unwrap();
+        migrate(&conn).unwrap();
+        assert_eq!(current_version(&conn).unwrap(), SCHEMA_VERSION);
+
+        let tables: Vec<String> = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'
+                     AND name IN ('photo_supplement_ops', 'photo_supplement_items')
+                     ORDER BY name",
+                )
+                .unwrap();
+            stmt.query_map([], |row| row.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        assert_eq!(
+            tables,
+            vec!["photo_supplement_items", "photo_supplement_ops"]
+        );
+        let indexes: Vec<String> = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT name FROM sqlite_master WHERE type = 'index'
+                     AND name LIKE 'idx_photo_supplement_%' ORDER BY name",
+                )
+                .unwrap();
+            stmt.query_map([], |row| row.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        assert_eq!(
+            indexes,
+            vec![
+                "idx_photo_supplement_items_detail",
+                "idx_photo_supplement_items_supplement",
+                "idx_photo_supplement_ops_batch",
+            ]
+        );
+        // 幂等重跑不推进版本、不报错。
+        migrate(&conn).unwrap();
+        ensure_photo_supplement_schema(&conn).unwrap();
+        assert_eq!(current_version(&conn).unwrap(), 13);
+
+        // 外键声明与 ON DELETE CASCADE。
+        let fk_rows = |table: &str| -> Vec<(String, String)> {
+            let sql = format!(
+                "SELECT \"table\", on_delete FROM pragma_foreign_key_list('{table}') ORDER BY seq"
+            );
+            let mut stmt = conn.prepare(&sql).unwrap();
+            stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        let mut ops_fks = fk_rows("photo_supplement_ops");
+        ops_fks.sort();
+        assert_eq!(
+            ops_fks,
+            vec![
+                ("books".to_string(), "CASCADE".to_string()),
+                ("import_batches".to_string(), "CASCADE".to_string()),
+            ]
+        );
+        let mut item_fks = fk_rows("photo_supplement_items");
+        item_fks.sort();
+        assert_eq!(
+            item_fks,
+            vec![
+                ("details".to_string(), "CASCADE".to_string()),
+                ("photo_supplement_ops".to_string(), "CASCADE".to_string()),
+            ]
+        );
+
+        // 父行物理删除级联清理从属记录；软删/撤销不触发级联（由业务只改业务列）。
+        assert_eq!(scalar_i64(&conn, "PRAGMA foreign_keys"), 1);
+        conn.execute(
+            "INSERT INTO import_batches(book_id, source, file_name, created_ms, total, imported, skipped, status, deleted)
+             VALUES (1, 'csv', 'base.csv', 1, 1, 1, 0, 1, 0)",
+            [],
+        )
+        .unwrap();
+        let batch_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO details(book_id, detail_type, from_src, time_ms, amount_cents, currency_id, currency_rate_x1000, last_update_ms)
+             VALUES (1, 0, 4, 1, 100, 0, 1000, 1)",
+            [],
+        )
+        .unwrap();
+        let detail_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO photo_supplement_ops(batch_id, book_id, created_at_ms, affected_rows, source_file_name)
+             VALUES (?1, 1, 1000, 1, 'x.zip')",
+            [batch_id],
+        )
+        .unwrap();
+        let op_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO photo_supplement_items(supplement_id, detail_id, photo_key)
+             VALUES (?1, ?2, 'book_1/import_a.jpg')",
+            rusqlite::params![op_id, detail_id],
+        )
+        .unwrap();
+        conn.execute("DELETE FROM photo_supplement_ops WHERE id = ?1", [op_id])
+            .unwrap();
+        assert_eq!(
+            scalar_i64(&conn, "SELECT COUNT(*) FROM photo_supplement_items"),
+            0
+        );
+
+        // 已在 v13 的旧库：缺表时 migrate() 也幂等补齐且不推进版本。
+        conn.execute_batch(
+            "DROP TABLE photo_supplement_items;
+             DROP TABLE photo_supplement_ops;",
+        )
+        .unwrap();
+        assert_eq!(
+            scalar_i64(
+                &conn,
+                "SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'photo_supplement_%'"
+            ),
+            0
+        );
+        migrate(&conn).unwrap();
+        assert_eq!(current_version(&conn).unwrap(), 13);
+        assert_eq!(
+            scalar_i64(
+                &conn,
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'
+                 AND name IN ('photo_supplement_ops', 'photo_supplement_items')"
+            ),
+            2
+        );
     }
 }

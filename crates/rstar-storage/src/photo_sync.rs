@@ -1253,6 +1253,422 @@ fn json_i64(text: &str, key: &str) -> Option<i64> {
     digits.parse().ok()
 }
 
+/// `.import-staging/` 目录名（位于 `<photo_root>` 下，与 `CURRENT` 同卷）。
+pub(crate) const IMPORT_STAGING_DIR: &str = ".import-staging";
+/// 导入残留（孤儿文件/过期 staging）的最小回收年龄：1 小时。
+pub(crate) const IMPORT_ORPHAN_MIN_AGE_MS: i64 = 3_600_000;
+/// 单张图片字节上限（8 MiB，photo-package-v1 冻结）。
+pub(crate) const MAX_IMPORT_PHOTO_BYTES: u64 = 8 * 1024 * 1024;
+
+/// 照片代写锁守卫：与 `ensure_current_photos_dir`/`publish`/`settle` 共用
+/// [`CURRENT_PUBLISH_LOCK`]。持有该守卫时**禁止**进入任何 `with_conn`/DB 入口，
+/// 也不得再次调用 `ensure_current_photos_dir`（会重复加锁）。
+pub(crate) fn lock_current_generation() -> std::sync::MutexGuard<'static, ()> {
+    CURRENT_PUBLISH_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// 只读读取当前严格合法的照片代名（不加锁；调用方需要一致性时先持有
+/// [`lock_current_generation`]）。
+pub(crate) fn current_generation_name(photo_root: &Path) -> Option<String> {
+    current_generation(photo_root)
+}
+
+/// 当前照片代状态（用于导入预检区分「缺失可新建」与「存在但非法」）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CurrentGenerationState {
+    /// `CURRENT` 文件不存在。
+    Missing,
+    /// `CURRENT` 为空（旧版/崩溃残留，由 `ensure_current_photos_dir` 的既有规则恢复）。
+    Empty,
+    /// 严格合法代名。
+    Valid(String),
+    /// 存在但内容非法（不得覆盖）。
+    Invalid,
+}
+
+/// 只读读取 `CURRENT` 状态（不加锁）。
+pub(crate) fn current_generation_state(photo_root: &Path) -> CurrentGenerationState {
+    match std::fs::read_to_string(photo_root.join(CURRENT_FILE)) {
+        Ok(text) => {
+            let generation = text.trim();
+            if is_strict_generation_name(generation) {
+                CurrentGenerationState::Valid(generation.to_string())
+            } else if generation.is_empty() {
+                CurrentGenerationState::Empty
+            } else {
+                CurrentGenerationState::Invalid
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            CurrentGenerationState::Missing
+        }
+        Err(_) => CurrentGenerationState::Invalid,
+    }
+}
+
+/// 把 `img_json` 的某个原始引用规范化成相对键；非法/历史绝对路径返回 `None`。
+pub(crate) fn photo_key_of(raw: &str) -> Option<String> {
+    match normalize_ref(raw) {
+        Normalized::Key(key) => Some(key),
+        _ => None,
+    }
+}
+
+/// 全表引用（明细 `img_json` + 成员头像，含软删行）。
+pub(crate) fn all_referenced_keys(
+    conn: &Connection,
+) -> Result<(BTreeMap<String, i64>, BTreeSet<String>), StorageError> {
+    collect_all_refs(conn)
+}
+
+/// 活跃导入会话的保护集合：清理孤儿时既不删活跃会话已落位的文件，也不删
+/// 正在写入的 staging 目录。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImportOrphanProtection {
+    /// 活跃会话已落位/即将提交的相对键（如 `book_1/import_<64hex>.jpg`）。
+    pub active_created_keys: BTreeSet<String>,
+    /// 活跃会话的 staging 目录编号（`.import-staging/<session_id>/`）。
+    pub active_staging_sessions: BTreeSet<i64>,
+}
+
+fn photo_storage_err(detail: &str) -> StorageError {
+    StorageError::Invalid(format!("PHOTO_PKG_ERR:photo_storage_error: {detail}"))
+}
+
+/// staging 内已完成校验的图片文件（位于 `<photo_root>/.import-staging/<session>/`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StagedPhotoFile {
+    /// 原始字节 SHA-256（小写十六进制）。
+    pub sha256: String,
+    /// 规范扩展名（`jpg`/`png`/`webp`）。
+    pub ext: String,
+    /// staging 内最终路径 `<sha256>.<ext>`。
+    pub path: PathBuf,
+}
+
+/// 把一张图片流式写入 staging：`<sha>.<ext>.part` → flush/sync → rename 为
+/// staging 内容名 `<sha>.<ext>`。校验字节数与 SHA-256 后才改名，任何失败清理 `.part`。
+///
+/// 只写 staging（锁外），绝不直接写最终照片路径。
+pub(crate) fn stage_photo_from_reader<R: Read>(
+    staging_dir: &Path,
+    expected_sha256: &str,
+    ext: &str,
+    reader: &mut R,
+    declared_size: u64,
+) -> Result<StagedPhotoFile, StorageError> {
+    if declared_size > MAX_IMPORT_PHOTO_BYTES {
+        return Err(StorageError::Invalid(
+            "PHOTO_PKG_ERR:photo_too_large: 单张图片超过 8 MiB".into(),
+        ));
+    }
+    std::fs::create_dir_all(staging_dir).map_err(|_| photo_storage_err("创建 staging 目录失败"))?;
+    let final_name = format!("{expected_sha256}.{ext}");
+    let final_path = staging_dir.join(&final_name);
+    if final_path.is_file() && hash_file(&final_path)? == expected_sha256 {
+        // 同内容已在 staging（同包多路径同内容只写一份），仍消费并校验本轮字节，
+        // 避免跳过对压缩包内容的真实性校验。
+        let mut hasher = Sha256::new();
+        let mut total = 0u64;
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = reader.read(&mut buf).map_err(|_| {
+                StorageError::Invalid("PHOTO_PKG_ERR:invalid_zip: 读取压缩包图片条目失败".into())
+            })?;
+            if n == 0 {
+                break;
+            }
+            total = total.saturating_add(n as u64);
+            if total > declared_size {
+                return Err(StorageError::Invalid(
+                    "PHOTO_PKG_ERR:invalid_zip: 图片实际字节超过声明大小".into(),
+                ));
+            }
+            hasher.update(&buf[..n]);
+        }
+        if total != declared_size {
+            return Err(StorageError::Invalid(
+                "PHOTO_PKG_ERR:invalid_zip: 图片实际字节与声明大小不符".into(),
+            ));
+        }
+        if hex(&hasher.finalize()) != expected_sha256 {
+            return Err(StorageError::Invalid(
+                "PHOTO_PKG_ERR:hash_mismatch: 图片 SHA-256 不匹配".into(),
+            ));
+        }
+        return Ok(StagedPhotoFile {
+            sha256: expected_sha256.to_string(),
+            ext: ext.to_string(),
+            path: final_path,
+        });
+    }
+    let part_name = format!("{final_name}.part");
+    let part_path = staging_dir.join(&part_name);
+    let _ = std::fs::remove_file(&part_path);
+    let mut hasher = Sha256::new();
+    let mut total = 0u64;
+    let mut buf = [0u8; 64 * 1024];
+    let mut file = match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&part_path)
+    {
+        Ok(f) => f,
+        Err(_) => return Err(photo_storage_err("创建 staging 临时文件失败")),
+    };
+    let staged: Result<(), StorageError> = (|| {
+        loop {
+            let n = reader.read(&mut buf).map_err(|_| {
+                StorageError::Invalid("PHOTO_PKG_ERR:invalid_zip: 读取压缩包图片条目失败".into())
+            })?;
+            if n == 0 {
+                break;
+            }
+            total = total.saturating_add(n as u64);
+            if total > declared_size {
+                return Err(StorageError::Invalid(
+                    "PHOTO_PKG_ERR:invalid_zip: 图片实际字节超过声明大小".into(),
+                ));
+            }
+            hasher.update(&buf[..n]);
+            file.write_all(&buf[..n])
+                .map_err(|_| photo_storage_err("写入 staging 临时文件失败"))?;
+        }
+        if total != declared_size {
+            return Err(StorageError::Invalid(
+                "PHOTO_PKG_ERR:invalid_zip: 图片实际字节与声明大小不符".into(),
+            ));
+        }
+        if hex(&hasher.finalize()) != expected_sha256 {
+            return Err(StorageError::Invalid(
+                "PHOTO_PKG_ERR:hash_mismatch: 图片 SHA-256 不匹配".into(),
+            ));
+        }
+        file.flush()
+            .map_err(|_| photo_storage_err("刷新 staging 临时文件失败"))?;
+        file.sync_all()
+            .map_err(|_| photo_storage_err("同步 staging 临时文件失败"))?;
+        Ok(())
+    })();
+    drop(file);
+    if let Err(err) = staged {
+        let _ = std::fs::remove_file(&part_path);
+        return Err(err);
+    }
+    if std::fs::rename(&part_path, &final_path).is_err() {
+        // 同名内容已存在（例如同包并发 staging）：内容寻址名相同，可复用。
+        if final_path.is_file() && hash_file(&final_path)? == expected_sha256 {
+            let _ = std::fs::remove_file(&part_path);
+        } else {
+            let _ = std::fs::remove_file(&part_path);
+            return Err(photo_storage_err("staging 内容名已存在且内容不一致"));
+        }
+    }
+    Ok(StagedPhotoFile {
+        sha256: expected_sha256.to_string(),
+        ext: ext.to_string(),
+        path: final_path,
+    })
+}
+
+/// staging 文件原子落位的结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PlaceOutcome {
+    /// 本次新落位（失败需回删）。
+    New,
+    /// 已存在同名同内容文件，复用既有文件。
+    Reused,
+}
+
+/// 把 staging 文件原子落位到最终内容寻址路径（同卷 rename）。
+///
+/// - 目标已存在且 SHA-256 相同 → 复用，不覆盖；同名异内容 → `photo_storage_error`；
+/// - 最终路径从不直接打开写入（写入只发生在 staging 的 `.part`）。
+pub(crate) fn place_staged_atomic(
+    staged_path: &Path,
+    expected_sha256: &str,
+    final_dir: &Path,
+    final_name: &str,
+) -> Result<PlaceOutcome, StorageError> {
+    std::fs::create_dir_all(final_dir)
+        .map_err(|e| photo_storage_err(&format!("创建照片目录失败: {}", e.kind())))?;
+    let final_path = final_dir.join(final_name);
+    let check_existing = || -> Result<Option<PlaceOutcome>, StorageError> {
+        match std::fs::symlink_metadata(&final_path) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() || !meta.is_file() {
+                    return Err(photo_storage_err("最终路径不是普通文件"));
+                }
+                let existing =
+                    hash_file(&final_path).map_err(|_| photo_storage_err("读取既有照片失败"))?;
+                if existing == expected_sha256 {
+                    Ok(Some(PlaceOutcome::Reused))
+                } else {
+                    Err(photo_storage_err("同名照片内容不一致，拒绝覆盖"))
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(_) => Err(photo_storage_err("检查既有照片失败")),
+        }
+    };
+    if let Some(outcome) = check_existing()? {
+        let _ = std::fs::remove_file(staged_path);
+        return Ok(outcome);
+    }
+    match std::fs::rename(staged_path, &final_path) {
+        Ok(()) => Ok(PlaceOutcome::New),
+        Err(_) => {
+            // 竞态：目标刚被其他写入者创建（Windows rename 遇已存在失败）。
+            if let Some(outcome) = check_existing()? {
+                let _ = std::fs::remove_file(staged_path);
+                return Ok(outcome);
+            }
+            Err(photo_storage_err("照片原子落位失败"))
+        }
+    }
+}
+
+/// 是否为内容寻址导入文件名 `import_<64 lowercase hex>.<jpg|png|webp>`。
+fn is_import_content_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("import_") else {
+        return false;
+    };
+    let Some((stem, ext)) = rest.rsplit_once('.') else {
+        return false;
+    };
+    matches!(ext, "jpg" | "png" | "webp")
+        && stem.len() == 64
+        && stem
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn mtime_ms_of(meta: &std::fs::Metadata) -> Option<i64> {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// 收集目录（不跟随符号链接）内所有普通文件路径。
+fn collect_regular_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), StorageError> {
+    let read = match std::fs::read_dir(dir) {
+        Ok(read) => read,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    for entry in read {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            collect_regular_files(&entry.path(), out)?;
+        } else if file_type.is_file() {
+            out.push(entry.path());
+        }
+    }
+    Ok(())
+}
+
+/// 清理导入残留（ADR-0092）：只删当前书当前代
+/// `photos/book_<book_id>/import_<64hex>.<ext>` 中未被任何明细/头像（含软删/回收站）
+/// 引用、不在活跃会话 `created_files`、且 mtime 早于 `now_ms - 1h` 的文件；同时清理
+/// 超龄且非活跃的 `.import-staging/<session_id>/` 目录。
+///
+/// 调用方须已持写门/连接锁（或正在执行只读恢复）；函数内部只取照片代写锁，不做 DB 写入。
+pub fn prune_import_orphans(
+    conn: &Connection,
+    photo_root: &Path,
+    book_id: i64,
+    now_ms: i64,
+    protection: &ImportOrphanProtection,
+) -> Result<usize, StorageError> {
+    let cutoff = now_ms.saturating_sub(IMPORT_ORPHAN_MIN_AGE_MS);
+    let mut removed = 0usize;
+    // 先取 DB 引用快照，再拿照片代写锁做纯文件操作：保持「DB → 照片代写锁」的
+    // 全局锁顺序，避免在持照片锁时访问 DB。
+    let (refs, legacy) = collect_all_refs(conn)?;
+    let _generation = lock_current_generation();
+    if let Some(photos_dir) = current_photos_dir(photo_root) {
+        let dir = photos_dir.join(format!("book_{book_id}"));
+        if dir.is_dir() {
+            let read = std::fs::read_dir(&dir)?;
+            for entry in read {
+                let entry = entry?;
+                let file_type = entry.file_type()?;
+                if !file_type.is_file() {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if !is_import_content_name(&name) {
+                    continue;
+                }
+                let key = format!("book_{book_id}/{name}");
+                if refs.contains_key(&key) || protection.active_created_keys.contains(&key) {
+                    continue;
+                }
+                let path = entry.path();
+                if legacy.iter().any(|raw| Path::new(raw) == path) {
+                    continue;
+                }
+                let meta = entry.metadata()?;
+                let Some(mtime) = mtime_ms_of(&meta) else {
+                    continue;
+                };
+                if mtime >= cutoff {
+                    continue;
+                }
+                match std::fs::remove_file(&path) {
+                    Ok(()) => removed = removed.saturating_add(1),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        }
+    }
+    let staging_root = photo_root.join(IMPORT_STAGING_DIR);
+    if staging_root.is_dir() {
+        let read = std::fs::read_dir(&staging_root)?;
+        for entry in read {
+            let entry = entry?;
+            let file_type = entry.file_type()?;
+            if !file_type.is_dir() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Ok(session_id) = name.parse::<i64>() else {
+                continue;
+            };
+            if protection.active_staging_sessions.contains(&session_id) {
+                continue;
+            }
+            let dir = entry.path();
+            let mut files = Vec::new();
+            collect_regular_files(&dir, &mut files)?;
+            // 有文件时以文件最新 mtime 判断（目录 mtime 在某些平台不可写/可能被读取更新）；
+            // 空目录才回落到目录自身 mtime。
+            let newest = if files.is_empty() {
+                mtime_ms_of(&entry.metadata()?).unwrap_or(i64::MIN)
+            } else {
+                files
+                    .iter()
+                    .filter_map(|path| std::fs::metadata(path).ok())
+                    .filter_map(|meta| mtime_ms_of(&meta))
+                    .max()
+                    .unwrap_or(i64::MIN)
+            };
+            if newest >= cutoff {
+                continue;
+            }
+            let file_count = files.len();
+            std::fs::remove_dir_all(&dir)?;
+            removed = removed.saturating_add(file_count);
+        }
+    }
+    Ok(removed)
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -2118,6 +2534,183 @@ mod tests {
         }
         stop.store(true, AtomicOrdering::Relaxed);
         reader.join().unwrap();
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    fn set_mtime(path: &Path, ms: i64) {
+        let when = std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms.max(0) as u64);
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(when)
+            .unwrap();
+    }
+
+    fn fake_import_name(ch: char) -> String {
+        format!("import_{}.jpg", ch.to_string().repeat(64))
+    }
+
+    #[test]
+    fn prune_import_orphans_only_removes_stale_unreferenced_current_book_files() {
+        let conn = crate::testutil::seeded_conn();
+        let (root, photos) = setup_photo_root("prune-import");
+        let book = insert_book(&conn, "A");
+        let other_book = insert_book(&conn, "B");
+        let dir = photos.join(format!("book_{book}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = 1_786_761_000_000i64;
+        let old = now - 2 * IMPORT_ORPHAN_MIN_AGE_MS;
+        let fresh = now - 10 * 60 * 1000;
+        let boundary = now - IMPORT_ORPHAN_MIN_AGE_MS;
+
+        let orphan = write_photo(&dir, &fake_import_name('a'));
+        let referenced = write_photo(&dir, &fake_import_name('b'));
+        let active = write_photo(&dir, &fake_import_name('c'));
+        let fresh_file = write_photo(&dir, &fake_import_name('d'));
+        let boundary_file = write_photo(&dir, &fake_import_name('e'));
+        let normal = write_photo(&dir, "normal.jpg");
+        let other_dir = photos.join(format!("book_{other_book}"));
+        let other = write_photo(&other_dir, &fake_import_name('f'));
+        for path in [
+            &orphan,
+            &referenced,
+            &active,
+            &boundary_file,
+            &normal,
+            &other,
+        ] {
+            set_mtime(path, old);
+        }
+        set_mtime(&boundary_file, boundary);
+        set_mtime(&fresh_file, fresh);
+
+        let detail_id = insert_detail_with_photos(
+            &conn,
+            book,
+            &format!(r#"{{"s":["book_{book}/{}"]}}"#, fake_import_name('b')),
+        );
+        // 软删/回收站引用也必须保护文件。
+        conn.execute("UPDATE details SET deleted = 1 WHERE id = ?1", [detail_id])
+            .unwrap();
+
+        // staging：1=超龄非活跃（清）、2=超龄活跃（留）、3=未超龄（留）。
+        let staging = root.join(IMPORT_STAGING_DIR);
+        let mut staged_files = Vec::new();
+        for (session, mtime) in [(1, old), (2, old), (3, fresh)] {
+            let sdir = staging.join(session.to_string());
+            std::fs::create_dir_all(&sdir).unwrap();
+            let file = sdir.join("aa.part");
+            std::fs::write(&file, b"part").unwrap();
+            set_mtime(&file, mtime);
+            staged_files.push(file);
+        }
+
+        let protection = ImportOrphanProtection {
+            active_created_keys: [format!("book_{book}/{}", fake_import_name('c'))]
+                .into_iter()
+                .collect(),
+            active_staging_sessions: [2].into_iter().collect(),
+        };
+        let removed = prune_import_orphans(&conn, &root, book, now, &protection).unwrap();
+        assert_eq!(
+            removed, 2,
+            "仅删 1 个超龄孤儿 + 1 个超龄非活跃 staging 文件"
+        );
+        assert!(!orphan.exists(), "超龄无引用 import_* 孤儿应删");
+        assert!(referenced.is_file(), "软删行引用保护");
+        assert!(active.is_file(), "活跃会话 created_files 保护");
+        assert!(fresh_file.is_file(), "过新文件不删");
+        assert!(boundary_file.is_file(), "mtime == cutoff 不删");
+        assert!(normal.is_file(), "非 import_ 内容寻址文件不删");
+        assert!(other.is_file(), "他书文件不删");
+        assert!(!staged_files[0].exists(), "超龄非活跃 staging 清理");
+        assert!(staged_files[1].exists(), "活跃 staging 不删");
+        assert!(staged_files[2].exists(), "未超龄 staging 不删");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn stage_photo_and_place_staged_atomic_contract() {
+        let root = temp_root("stage-place");
+        let staging = root.join("staging");
+        let bytes = b"\xFF\xD8\xFFstage-photo-bytes".to_vec();
+        let sha = crate::tabular_import::sha256_hex(&bytes);
+        let mut reader = std::io::Cursor::new(bytes.clone());
+        let staged = stage_photo_from_reader(
+            &staging,
+            &sha,
+            "jpg",
+            &mut reader,
+            u64::try_from(bytes.len()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(staged.path, staging.join(format!("{sha}.jpg")));
+        assert!(staged.path.is_file());
+        assert!(!staging.join(format!("{sha}.jpg.part")).exists());
+        assert_eq!(std::fs::read(&staged.path).unwrap(), bytes);
+
+        // 哈希不匹配：清理 .part，不产生 staging 内容名。
+        let wrong = "0".repeat(64);
+        let mut reader = std::io::Cursor::new(b"other".to_vec());
+        let err = stage_photo_from_reader(&staging, &wrong, "jpg", &mut reader, 5).unwrap_err();
+        assert!(
+            err.to_string().contains("PHOTO_PKG_ERR:hash_mismatch"),
+            "err={err}"
+        );
+        assert!(!staging.join(format!("{wrong}.jpg")).exists());
+        assert!(!staging.join(format!("{wrong}.jpg.part")).exists());
+
+        // 首次落位为 New，再次同内容落位为 Reused。
+        let final_dir = root.join("final");
+        let name = format!("import_{sha}.jpg");
+        assert_eq!(
+            place_staged_atomic(&staged.path, &sha, &final_dir, &name).unwrap(),
+            PlaceOutcome::New
+        );
+        assert!(!staged.path.exists());
+        assert_eq!(std::fs::read(final_dir.join(&name)).unwrap(), bytes);
+
+        let mut reader = std::io::Cursor::new(bytes.clone());
+        let staged2 = stage_photo_from_reader(
+            &staging,
+            &sha,
+            "jpg",
+            &mut reader,
+            u64::try_from(bytes.len()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            place_staged_atomic(&staged2.path, &sha, &final_dir, &name).unwrap(),
+            PlaceOutcome::Reused
+        );
+        assert!(final_dir.join(&name).is_file());
+
+        // 同名异内容：拒绝覆盖并返回 photo_storage_error。
+        let other = b"\xFF\xD8\xFFdifferent".to_vec();
+        let other_sha = crate::tabular_import::sha256_hex(&other);
+        let other_len = u64::try_from(other.len()).unwrap();
+        let mut reader = std::io::Cursor::new(other);
+        let staged3 =
+            stage_photo_from_reader(&staging, &other_sha, "jpg", &mut reader, other_len).unwrap();
+        let conflict_dir = root.join("conflict");
+        std::fs::create_dir_all(&conflict_dir).unwrap();
+        std::fs::write(conflict_dir.join("same.jpg"), b"existing-different").unwrap();
+        let err =
+            place_staged_atomic(&staged3.path, &other_sha, &conflict_dir, "same.jpg").unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("PHOTO_PKG_ERR:photo_storage_error"),
+            "err={err}"
+        );
+        assert_eq!(
+            std::fs::read(conflict_dir.join("same.jpg")).unwrap(),
+            b"existing-different"
+        );
+        assert!(
+            staged3.path.is_file(),
+            "失败不删除 staging（由调用方统一清理）"
+        );
         std::fs::remove_dir_all(&root).ok();
     }
 }

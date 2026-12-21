@@ -17,6 +17,8 @@ pub mod migrate_v12;
 pub mod migrate_v13;
 /// F3-02：账单图片 ZIP 导出（含 manifest.csv）。
 pub mod photo_export;
+/// `photo-package-v1` 带图片账单包导入引擎（ADR-0092，仅导入）。
+pub mod photo_package;
 /// 云盘照片增量备份（ADR-0067）：引用扫描、meta、db-epoch 与显式删除日志。
 pub mod photo_sync;
 pub mod repo;

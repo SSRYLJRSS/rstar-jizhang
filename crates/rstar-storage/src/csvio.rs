@@ -202,6 +202,14 @@ pub fn parse_standard_csv_text(text: &str) -> Result<ParsedTable, StorageError> 
     Ok((header, rows))
 }
 
+/// 按 RFC 4180 解析全部记录（容忍开头 UTF-8 BOM），返回 `(起始行号, 列值)`。
+///
+/// 不校验表头/列数，供 `photos.csv` 等非 18 列清单复用同一 CSV 语义。
+pub fn parse_csv_records_raw(text: &str) -> Result<Vec<(i64, Vec<String>)>, StorageError> {
+    let body = text.strip_prefix(BOM).unwrap_or(text);
+    parse_csv_records(body)
+}
+
 fn parse_csv_records(input: &str) -> Result<Vec<(i64, Vec<String>)>, StorageError> {
     let mut records: Vec<(i64, Vec<String>)> = Vec::new();
     let mut current_row: Vec<String> = Vec::new();

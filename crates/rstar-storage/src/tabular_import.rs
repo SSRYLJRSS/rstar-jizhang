@@ -906,7 +906,7 @@ fn validate_fx_snapshot(
 
 /// 仅当指纹指向本账本仍存活（`deleted = 0 AND status = 1`）的批次时才视为重复（ADR-0049）。
 /// 若历史指纹指向已撤销/已删除/不存在的批次，则忽略 stale 记录并允许重导。
-fn find_active_import_batch(
+pub(crate) fn find_active_import_batch(
     conn: &Connection,
     book_id: i64,
     fp_key: &str,
@@ -928,14 +928,65 @@ fn find_active_import_batch(
     Ok(active)
 }
 
-/// 标准 CSV / XLSX 共用入库引擎：全单先校验 → 零错后单事务入库 + 余额重算 + 指纹。
-pub fn commit_rows(
+/// 预校验后的导入：行级校验、账户/分类映射与重复指纹结果在连接锁/写门内生成一次，
+/// 随后可在同一短事务内直接应用，避免校验与应用之间映射/指纹变化（TOCTOU）。
+pub struct PreparedImport {
+    total: i64,
+    prepared_rows: Vec<PreparedRow>,
+    issues: Vec<RowIssue>,
+    error_count: usize,
+    fingerprint_key: String,
+}
+
+impl PreparedImport {
+    /// 数据区总行数。
+    pub fn total(&self) -> i64 {
+        self.total
+    }
+
+    /// 是否存在行级错误（有错时整单拒绝、零写入）。
+    pub fn has_errors(&self) -> bool {
+        self.error_count > 0
+    }
+
+    /// 行级错误总数。
+    pub fn error_count(&self) -> usize {
+        self.error_count
+    }
+
+    /// 行级错误明细（最多 200 条）。
+    pub fn issues(&self) -> &[RowIssue] {
+        &self.issues
+    }
+
+    /// 仅表头/空数据行。
+    pub fn is_empty(&self) -> bool {
+        self.total == 0
+    }
+
+    /// 全单拒绝时的统一报告（零写入，batch_id=0）。
+    pub fn rejected_report(&self) -> ImportReport {
+        ImportReport {
+            total: self.total,
+            imported: 0,
+            skipped: self.error_count as i64,
+            batch_id: 0,
+            issues: self.issues.clone(),
+        }
+    }
+}
+
+/// 标准 CSV / XLSX 共用入库的第一段：纯校验与映射解析（不写库）。
+///
+/// 重复指纹在 `allow_duplicate=false` 时优先拦截；随后加载名称映射并逐行
+/// [`validate_row`]，生成同一份 [`PreparedImport`]。
+pub fn prepare_commit(
     conn: &Connection,
     book_id: i64,
     source_bytes: &[u8],
     rows: Vec<(i64, Vec<String>)>,
     opts: &TabularImportOptions,
-) -> Result<ImportReport, StorageError> {
+) -> Result<PreparedImport, StorageError> {
     if rows.len() > MAX_DATA_ROWS {
         return Err(StorageError::Invalid(format!(
             "{}too_many_rows: 数据行数超过上限 {MAX_DATA_ROWS}",
@@ -945,12 +996,12 @@ pub fn commit_rows(
 
     // 空数据行（仅表头）：不写入空批次与指纹，避免产生无法撤销的空批次。
     if rows.is_empty() {
-        return Ok(ImportReport {
+        return Ok(PreparedImport {
             total: 0,
-            imported: 0,
-            skipped: 0,
-            batch_id: 0,
+            prepared_rows: Vec::new(),
             issues: Vec::new(),
+            error_count: 0,
+            fingerprint_key: String::new(),
         });
     }
 
@@ -980,19 +1031,41 @@ pub fn commit_rows(
         }
     }
 
-    // All-or-Nothing：任一行校验错误即整文件拒绝、零写入数据库。
-    if error_count > 0 {
+    Ok(PreparedImport {
+        total,
+        prepared_rows: prepared,
+        issues,
+        error_count,
+        fingerprint_key: fp_key,
+    })
+}
+
+/// 在调用方已开启的事务内应用预校验结果（不提交、不开启新事务）。
+///
+/// `img_jsons` 可选：与数据行一一对应时写入新明细的 `img_json`（图文包挂图用）；
+/// 标准 CSV/XLSX 传 `None`。任一行级错误或空数据行时不写任何数据，返回拒绝报告。
+pub(crate) fn apply_prepared_commit_in_tx(
+    conn: &Connection,
+    book_id: i64,
+    prepared: PreparedImport,
+    opts: &TabularImportOptions,
+    img_jsons: Option<&[Option<String>]>,
+) -> Result<ImportReport, StorageError> {
+    let total = prepared.total;
+    if total == 0 {
         return Ok(ImportReport {
-            total,
+            total: 0,
             imported: 0,
-            skipped: error_count as i64,
+            skipped: 0,
             batch_id: 0,
-            issues,
+            issues: Vec::new(),
         });
     }
-
-    let tx = conn.unchecked_transaction()?;
-    tx.execute(
+    // All-or-Nothing：任一行校验错误即整文件拒绝、零写入数据库。
+    if prepared.error_count > 0 {
+        return Ok(prepared.rejected_report());
+    }
+    conn.execute(
         "INSERT INTO import_batches(book_id, source, file_name, created_ms, total, imported, skipped, status, deleted)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 1, 0)",
         rusqlite::params![
@@ -1004,14 +1077,20 @@ pub fn commit_rows(
             total
         ],
     )?;
-    let batch_id = tx.last_insert_rowid();
+    let batch_id = conn.last_insert_rowid();
 
-    let d_repo = DetailRepo::new(&tx);
-    let m_repo = MemberRepo::new(&tx);
+    let d_repo = DetailRepo::new(conn);
+    let m_repo = MemberRepo::new(conn);
     let mut affected_accounts = BTreeSet::new();
+    let fp_key = prepared.fingerprint_key;
 
-    for mut item in prepared {
+    for (index, mut item) in prepared.prepared_rows.into_iter().enumerate() {
         item.detail.import_batch_id = Some(batch_id);
+        if let Some(jsons) = img_jsons {
+            if let Some(Some(json)) = jsons.get(index) {
+                item.detail.img_json = Some(json.clone());
+            }
+        }
         if let Some(a) = item.detail.account_id {
             affected_accounts.insert(a);
         }
@@ -1031,13 +1110,12 @@ pub fn commit_rows(
         }
     }
 
-    let a_repo = AccountRepo::new(&tx);
+    let a_repo = AccountRepo::new(conn);
     for acc_id in affected_accounts {
         a_repo.recalc_balance(acc_id)?;
     }
 
-    ConfigRepo::new(&tx).set(&fp_key, &batch_id.to_string())?;
-    tx.commit()?;
+    ConfigRepo::new(conn).set(&fp_key, &batch_id.to_string())?;
 
     Ok(ImportReport {
         total,
@@ -1046,6 +1124,43 @@ pub fn commit_rows(
         batch_id,
         issues: Vec::new(),
     })
+}
+
+/// 标准 CSV / XLSX 共用入库的第二段：零错后单事务入库 + 余额重算 + 指纹。
+pub fn apply_prepared_commit(
+    conn: &Connection,
+    book_id: i64,
+    prepared: PreparedImport,
+    opts: &TabularImportOptions,
+) -> Result<ImportReport, StorageError> {
+    if prepared.total() == 0 || prepared.has_errors() {
+        if prepared.total() == 0 {
+            return Ok(ImportReport {
+                total: 0,
+                imported: 0,
+                skipped: 0,
+                batch_id: 0,
+                issues: Vec::new(),
+            });
+        }
+        return Ok(prepared.rejected_report());
+    }
+    let tx = conn.unchecked_transaction()?;
+    let report = apply_prepared_commit_in_tx(&tx, book_id, prepared, opts, None)?;
+    tx.commit()?;
+    Ok(report)
+}
+
+/// 标准 CSV / XLSX 共用入库引擎：全单先校验 → 零错后单事务入库 + 余额重算 + 指纹。
+pub fn commit_rows(
+    conn: &Connection,
+    book_id: i64,
+    source_bytes: &[u8],
+    rows: Vec<(i64, Vec<String>)>,
+    opts: &TabularImportOptions,
+) -> Result<ImportReport, StorageError> {
+    let prepared = prepare_commit(conn, book_id, source_bytes, rows, opts)?;
+    apply_prepared_commit(conn, book_id, prepared, opts)
 }
 
 /// 查询标准 18 列导出行（CSV 与 XLSX 100% 同构）。
@@ -1262,4 +1377,125 @@ pub(crate) fn query_standard_export_rows(
         ]);
     }
     Ok((out, sum))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::testutil::seeded_conn;
+
+    fn valid_csv(rows: usize) -> String {
+        let mut out = format!("{STANDARD_HEADER_LINE}\r\n");
+        for i in 0..rows {
+            let day = (i % 28) + 1;
+            out.push_str(&format!(
+                "支出,2026-11-{day:02} 08:00:00,餐饮,早餐,{}.00,现金,,,,,,,,CNY,,,,\r\n",
+                i + 1
+            ));
+        }
+        out
+    }
+
+    fn parse_rows(csv: &str) -> Vec<(i64, Vec<String>)> {
+        let (header, rows) = crate::csvio::parse_standard_csv_text(csv).unwrap();
+        validate_header(&header, ERR_PREFIX_CSV).unwrap();
+        rows
+    }
+
+    fn opts() -> TabularImportOptions {
+        TabularImportOptions {
+            source: "csv",
+            err_prefix: ERR_PREFIX_CSV,
+            file_name: "a.csv".to_string(),
+            utc_offset_ms: 0,
+            now_ms: 1_000,
+            allow_duplicate: false,
+        }
+    }
+
+    #[test]
+    fn prepare_validate_twice_apply_stays_commit_rows_equivalent() {
+        let conn = seeded_conn();
+        let csv = valid_csv(2);
+        let rows = parse_rows(&csv);
+        let prepared = prepare_commit(&conn, 1, csv.as_bytes(), rows.clone(), &opts()).unwrap();
+        assert!(!prepared.has_errors());
+        assert_eq!(prepared.total(), 2);
+        let report = apply_prepared_commit(&conn, 1, prepared, &opts()).unwrap();
+        assert_eq!((report.total, report.imported, report.skipped), (2, 2, 0));
+        assert!(report.batch_id > 0);
+        assert_eq!(
+            conn.query_row("SELECT COUNT(*) FROM details", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
+        // 重复指纹在 prepare 阶段拦截（apply 未开启事务）。
+        let dup = prepare_commit(&conn, 1, csv.as_bytes(), rows.clone(), &opts())
+            .err()
+            .unwrap();
+        assert!(dup.to_string().contains("CSV_ERR:duplicate:"), "err={dup}");
+        assert_eq!(
+            conn.query_row("SELECT COUNT(*) FROM details", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
+    }
+
+    #[test]
+    fn prepare_reports_issues_and_apply_rejects_with_zero_writes() {
+        let conn = seeded_conn();
+        let csv = format!(
+            "{STANDARD_HEADER_LINE}\r\n\
+             支出,2026-11-01 08:00:00,餐饮,早餐,10.00,不存在账户,,,,,,,,CNY,,,,\r\n"
+        );
+        let rows = parse_rows(&csv);
+        let prepared = prepare_commit(&conn, 1, csv.as_bytes(), rows, &opts()).unwrap();
+        assert!(prepared.has_errors());
+        assert_eq!(prepared.error_count(), 1);
+        assert_eq!(prepared.issues().len(), 1);
+        assert_eq!(prepared.issues()[0].code, "account_not_found");
+        let report = apply_prepared_commit(&conn, 1, prepared, &opts()).unwrap();
+        assert_eq!(report.imported, 0);
+        assert_eq!(report.skipped, 1);
+        assert_eq!(report.batch_id, 0);
+        assert_eq!(
+            conn.query_row("SELECT COUNT(*) FROM details", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            conn.query_row("SELECT COUNT(*) FROM import_batches", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn apply_in_tx_attaches_img_json_without_second_validation() {
+        let conn = seeded_conn();
+        let csv = valid_csv(2);
+        let rows = parse_rows(&csv);
+        let prepared = prepare_commit(&conn, 1, csv.as_bytes(), rows, &opts()).unwrap();
+        let img_jsons = vec![Some("{\"s\":[\"book_1/import_x.jpg\"]}".to_string()), None];
+        let tx = conn.unchecked_transaction().unwrap();
+        let report =
+            apply_prepared_commit_in_tx(&tx, 1, prepared, &opts(), Some(&img_jsons)).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(report.imported, 2);
+        let mut stmt = conn
+            .prepare("SELECT img_json FROM details ORDER BY id ASC")
+            .unwrap();
+        let jsons: Vec<Option<String>> = stmt
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(
+            jsons[0].as_deref(),
+            Some("{\"s\":[\"book_1/import_x.jpg\"]}")
+        );
+        assert_eq!(jsons[1], None);
+    }
 }
