@@ -87,6 +87,7 @@
 | [0088](ADR-0088-standard-tabular-import-and-legacy-removal.md) | 删除旧导入器并统一为 18 列标准单表 CSV/XLSX 导入导出契约（Q1 方案 A、`ImportReportDto.total`、历史 `xxjz-*` 只读保留、`test-floor` 例外、Conversion Skill 隐私边界） | 已批准 / 生效（owner 2026-12-19，待 Batch 1 实现） |
 | [0089](ADR-0089-bridge-contract-cleanup-and-batch-apis.md) | Bridge 契约清理、错误前缀注册表（8 前缀）、`AccountSaveInput` 显式三态、29 个零调用 API 删除、9 规则 API `BridgeError`、回收站多 scope All-or-Nothing 批量 API | 已批准 / 生效（owner 2026-12-19，待 Batch 2 实现） |
 | [0090](ADR-0090-category-inspection-and-cleanup.md) | 分类检查共享 resolver、`inspect_categories` / `soft_delete_category_items` 契约、问题枚举与重复 key 编码、只读 scope 报告、IMMEDIATE 批量软删与组级联 `deleted=0`、默认种子与复制不变量、分类页检查 Sheet | 已批准 / 生效（owner 2026-12-21 批准 C 级 74-1） |
+| [0091](ADR-0091-network-gate-network-control.md) | 统一联网总开关「联网控制」与 `network_enabled`：`NetworkGate` 三态/fail-closed、`_afterDbReady` 先 attach 再发布就绪、Q1-C 恢复三段（保留本机关闭/采用备份并提示）、更新/订阅执行中翻转守卫、`network_disabled` 唯一错误码、外链与阿里云盘授权都拦、静态审计白名单与 76a–76f / #75 发布列车 | 提议（owner 2026-12-21 已拍板 Q1-C / Q2-A / Q3 不补跑 / Q4 不硬杀 / Q75-1 A；待确认公共边界） |
 
 ## 新增 ADR 的最小格式
 
