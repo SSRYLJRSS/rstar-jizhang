@@ -16,14 +16,14 @@
     "ledger-converter": {
       "slug": "rstar-ledger-converter",
       "displayName": "R星账单转换",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "license": "MIT",
       "homepage": "https://github.com/SSRYLJRSS/rstar-jizhang",
       "tags": ["rstar", "ledger", "csv", "xlsx", "agent-skill"],
       "summary": "把第三方账单和旧版 R星导出转换并校验为 18 列标准账单 CSV/XLSX；脚本本地运行、不联网。",
       "skillDir": "skills/rstar-ledger-converter",
       "entry": "SKILL.md",
-      "file": "rstar-ledger-converter-skill-1.0.0.zip"
+      "file": "rstar-ledger-converter-skill-1.1.0.zip"
     }
   }
 }

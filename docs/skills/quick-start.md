@@ -3,7 +3,7 @@
 R星记账提供两个可选装的 AI 助手 Skill（技能包）：
 
 - **规则作者 Skill**（`rstar-rule-author`）：让 AI 助手按规则包 v1 规范帮你编写、校验、模拟并发布 R星记账的自动记账规则。
-- **账单转换 Skill**（`rstar-ledger-converter`）：把第三方账单或旧版 R星导出整理成 R星记账可导入的 18 列标准账单 CSV/XLSX，并在本机校验。
+- **账单转换 Skill**（`rstar-ledger-converter`）：把第三方账单或旧版 R星导出整理成 R星记账可导入的 18 列标准账单 CSV/XLSX，并在本机校验；1.1.0 起还可在本机制作、导出和校验带图片的账单包（`photo-package-v1`）。
 
 > 隐私底线：只用合成示例试用。不要把真实账单、真实截图、收款码、商户、订单号、账户、个人路径或令牌发给云端 AI 模型。
 > Privacy: try the bundled synthetic examples first; never paste real bills, screenshots, payment QR codes, merchant/order/account details or tokens into a cloud model.
@@ -71,7 +71,7 @@ sha256sum -c SHA256SUMS
 
 ### 需要准备什么
 
-- **账单转换 Skill**：要转换的源账单文件（CSV / XLSX 或你自行导出的明文账单）、目标账本的账户/分类/成员/币种清单（可写成脱敏 JSON 上下文，格式见包内 `examples/sample-ledger-context.json`）。带图片的账单包（1.1.0 起）还需要图片目录和映射模板。
+- **账单转换 Skill**：要转换的源账单文件（CSV / XLSX 或你自行导出的明文账单）、目标账本的账户/分类/成员/币种清单（可写成脱敏 JSON 上下文，格式见包内 `examples/sample-ledger-context.json`）。带图片的账单包（1.1.0 起）还需要图片目录和固定 3 列映射模板（`templates/photo-mapping-template.csv`：`数据行号,图片路径,顺序`）；详见 [账单转换 Skill 图文包流程](../../skills/rstar-ledger-converter/references/photo-workflow.md) 与 [photo-package-v1 规范](../import/photo-package-v1.md)。
 - **规则作者 Skill**：在测试设备上采集的合成证据（包名、页面文本顺序、activity、versionName/versionCode、通知文本或 OCR 行）；不要采集真实账单或截图。
 
 ### 用包内合成示例试用（不用自己的数据）
@@ -82,6 +82,23 @@ sha256sum -c SHA256SUMS
 # 账单转换：校验自带合成示例（预期退出码 0，输出 ok:true）
 python3 scripts/validate_ledger_table.py examples/sample-ledger.csv \
   --ledger-context examples/sample-ledger-context.json --json
+
+# 账单转换：校验自带图文包合成示例，并用示例图片重新生成导入包（预期退出码 0）
+python3 scripts/validate_photo_package.py examples/photo-package-sample.zip
+python3 scripts/build_photo_package.py \
+  --ledger examples/sample-ledger.csv \
+  --mapping examples/photo-mapping-sample.csv \
+  --photos-dir examples/photos-sample \
+  --out build/photo-package-sample.zip
+
+# 账单转换：从同一合成账单和图片导出 photo-package-v1 导出包并校验
+python3 scripts/export_photo_package.py \
+  --ledger examples/sample-ledger.csv \
+  --photos-dir examples/photos-sample \
+  --mapping examples/photo-mapping-sample.csv \
+  --out build/photo-export-sample.zip \
+  --exported-at-ms 1766300000000
+python3 scripts/validate_photo_package.py build/photo-export-sample.zip
 
 # 规则作者：校验自带合成模板（预期退出码 0，输出 {"ok":true,"warnings":[]}）
 python3 scripts/validate_rule_pack.py templates/minimal.json --lint
@@ -118,5 +135,7 @@ python3 scripts/self_test.py --root .
 - [规则包 v1 冻结规范](../rules/rule-pack-v1.md)
 - [规则作者 Skill 详细教程](../../skills/rstar-rule-author/references/authoring-tutorial.md)
 - [标准账单 v1 冻结规范](../import/standard-ledger-v1.md)
+- [带图片账单包 photo-package-v1 规范（导入 + 导出）](../import/photo-package-v1.md)
+- [账单转换 Skill 图文包小白流程](../../skills/rstar-ledger-converter/references/photo-workflow.md)
 - [账单转换 Skill 说明](../../skills/rstar-ledger-converter/SKILL.md)
 - [规则包文档索引](../rules/README.md)

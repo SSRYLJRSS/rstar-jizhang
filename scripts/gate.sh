@@ -68,6 +68,15 @@ check_skill_metadata() {
   "${PY_CMD[@]}" scripts/package_skillhub.py --check
 }
 
+check_photo_package() {
+  if [ "${#PY_CMD[@]}" -eq 0 ]; then
+    echo "FAIL: 未找到可用的 Python 3.8+（尝试 python3 / python / py -3）"
+    return 1
+  fi
+  "${PY_CMD[@]}" skills/rstar-ledger-converter/scripts/validate_photo_package.py \
+    skills/rstar-ledger-converter/examples/photo-package-sample.zip
+}
+
 fail=0
 step() { # <名称> <可复制执行的重跑命令> <实际命令...>
   local name=$1 rerun=$2
@@ -180,6 +189,10 @@ step "check-rule-skill" \
 step "check-import-skill" \
   "bash scripts/check-import-skill.sh" \
   bash scripts/check-import-skill.sh
+
+step "check-photo-package" \
+  "python skills/rstar-ledger-converter/scripts/validate_photo_package.py skills/rstar-ledger-converter/examples/photo-package-sample.zip" \
+  check_photo_package
 
 restore_lock
 

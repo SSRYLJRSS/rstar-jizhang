@@ -84,10 +84,11 @@
 | [0085](ADR-0085-fx-default-on-consent.md) | 联网汇率默认开启与首次隐私同意：`enabled` 复合语义（已同意且未显式关闭）、启动同意/拒绝落盘与保留 URL/顺序、设置页手动开启写回、共享不可绕过弹窗（修订 ADR-0077 §10.4） | 已接受（owner 2026-12-19 确认 Q1 与推荐口径） |
 | [0086](ADR-0086-schema-v13-refund-parent-id.md) | schema v13 物理拆列 `details.refund_parent_id`（无自引用 FK、孤儿保留、`MigrationExpectation` v12→v13、全仓版本门与读门→写门锁序） | 已批准 / 生效（owner 2026-12-19，待 Batch 1 实现） |
 | [0087](ADR-0087-db-rescue-contract.md) | 数据库损坏候选与恢复阻塞人工救援契约（真实 `.ledger.db.rollback-*`、排除 `.restore-rollback-*`、`RESCUE_ERR:`、4 救援 API 与失败回滚） | 已批准 / 生效（owner 2026-12-19，待 Batch 2/3 实现） |
-| [0088](ADR-0088-standard-tabular-import-and-legacy-removal.md) | 删除旧导入器并统一为 18 列标准单表 CSV/XLSX 导入导出契约（Q1 方案 A、`ImportReportDto.total`、历史 `xxjz-*` 只读保留、`test-floor` 例外、Conversion Skill 隐私边界） | 已批准 / 生效（owner 2026-12-19，待 Batch 1 实现） |
+| [0088](ADR-0088-standard-tabular-import-and-legacy-removal.md) | 删除旧导入器并统一为 18 列标准单表 CSV/XLSX 导入导出契约（Q1 方案 A、`ImportReportDto.total`、历史 `xxjz-*` 只读保留、`test-floor` 例外、Conversion Skill 隐私边界） | 已落地（owner 2026-12-19 批准） |
 | [0089](ADR-0089-bridge-contract-cleanup-and-batch-apis.md) | Bridge 契约清理、错误前缀注册表（8 前缀）、`AccountSaveInput` 显式三态、29 个零调用 API 删除、9 规则 API `BridgeError`、回收站多 scope All-or-Nothing 批量 API | 已批准 / 生效（owner 2026-12-19，待 Batch 2 实现） |
 | [0090](ADR-0090-category-inspection-and-cleanup.md) | 分类检查共享 resolver、`inspect_categories` / `soft_delete_category_items` 契约、问题枚举与重复 key 编码、只读 scope 报告、IMMEDIATE 批量软删与组级联 `deleted=0`、默认种子与复制不变量、分类页检查 Sheet | 已批准 / 生效（owner 2026-12-21 批准 C 级 74-1） |
 | [0091](ADR-0091-network-gate-network-control.md) | 统一联网总开关「联网控制」与 `network_enabled`：`NetworkGate` 三态/fail-closed、`_afterDbReady` 先 attach 再发布就绪、Q1-C 恢复三段（保留本机关闭/采用备份并提示）、更新/订阅执行中翻转守卫、`network_disabled` 唯一错误码、外链与阿里云盘授权都拦、静态审计白名单与 76a–76f / #75 发布列车 | 提议（owner 2026-12-21 已拍板 Q1-C / Q2-A / Q3 不补跑 / Q4 不硬杀 / Q75-1 A；待确认公共边界） |
+| [0092](ADR-0092-standard-photo-ledger-package.md) | 带图片标准账单包 `photo-package-v1` 导入+导出契约：固定包结构/`photos.csv`/导出 manifest 与三类跳过/限额、全部导入与导出 DTO/API、会话/锁/补图撤销/错误码与 l10n 冻结文案 | 已批准 / 生效（owner 2026-12-21 拍板 Q79；79-A 公共 API/DTO 评审通过） |
 
 ## 新增 ADR 的最小格式
 

@@ -23,7 +23,14 @@ if SCRIPT_DIR not in sys.path:
 import package_skillhub  # noqa: E402
 
 sys.path.insert(0, os.path.join(SKILL_SRC, "scripts"))
-from ledger_common import SPEC_FILENAME, SPEC_SHA_FILENAME, verify_spec_sha  # noqa: E402
+from ledger_common import (  # noqa: E402
+    PHOTO_SPEC_FILENAME,
+    PHOTO_SPEC_SHA_FILENAME,
+    SPEC_FILENAME,
+    SPEC_SHA_FILENAME,
+    verify_photo_spec_sha,
+    verify_spec_sha,
+)
 
 TOP_NAME = "rstar-ledger-converter"
 SEMVER_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
@@ -131,6 +138,23 @@ def build_package(stage_root):
     write_bytes(os.path.join(root, "references", SPEC_FILENAME), md_bytes)
     write_bytes(os.path.join(root, "references", SPEC_SHA_FILENAME), sha_bytes)
 
+    photo_md_bytes = read_bytes(os.path.join(DOCS_IMPORT, PHOTO_SPEC_FILENAME))
+    photo_sha_bytes = read_bytes(os.path.join(DOCS_IMPORT, PHOTO_SPEC_SHA_FILENAME))
+    photo_ref_md_bytes = read_bytes(os.path.join(SKILL_SRC, "references", PHOTO_SPEC_FILENAME))
+    photo_ref_sha_bytes = read_bytes(os.path.join(SKILL_SRC, "references", PHOTO_SPEC_SHA_FILENAME))
+    if photo_ref_md_bytes != photo_md_bytes or photo_ref_sha_bytes != photo_sha_bytes:
+        raise PackageError("skills/rstar-ledger-converter/references photo spec copy differs from docs/import")
+    try:
+        photo_sha_text = photo_sha_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        raise PackageError(PHOTO_SPEC_SHA_FILENAME + " is not valid UTF-8")
+    photo_digest = verify_photo_spec_sha(photo_md_bytes, photo_sha_text)
+    if photo_digest is None:
+        raise PackageError(PHOTO_SPEC_FILENAME + " SHA-256 verification failed (or CRLF detected)")
+
+    write_bytes(os.path.join(root, "references", PHOTO_SPEC_FILENAME), photo_md_bytes)
+    write_bytes(os.path.join(root, "references", PHOTO_SPEC_SHA_FILENAME), photo_sha_bytes)
+
     sources = [
         "# 来源与校验和（SOURCES）",
         "",
@@ -138,7 +162,10 @@ def build_package(stage_root):
         "",
         "- `references/standard-ledger-v1.md` ← `docs/import/standard-ledger-v1.md`（逐字节一致，固定 LF）",
         "- `references/standard-ledger-v1.sha256` ← `docs/import/standard-ledger-v1.sha256`（SHA-256 `" + digest + "`）",
+        "- `references/photo-package-v1.md` ← `docs/import/photo-package-v1.md`（逐字节一致，固定 LF）",
+        "- `references/photo-package-v1.sha256` ← `docs/import/photo-package-v1.sha256`（SHA-256 `" + photo_digest + "`）",
         "- `references/source-mappings.md` ← `skills/rstar-ledger-converter/references/source-mappings.md`",
+        "- `references/photo-workflow.md` ← `skills/rstar-ledger-converter/references/photo-workflow.md`",
         "- `examples/` ← `skills/rstar-ledger-converter/examples/`（100% 合成数据）",
         "- `templates/` ← `skills/rstar-ledger-converter/templates/`（100% 合成数据）",
         "- `test-vectors/` ← `skills/rstar-ledger-converter/test-vectors/`（100% 合成数据）",
@@ -245,6 +272,10 @@ def main(argv):
         sys.stdout.write("zip sha256: " + zip_digest + "\n")
         if out_arg is None:
             sys.stdout.write("wrote: " + default_out.replace(os.sep, "/") + "\n")
+        photo_digest = hashlib.sha256(
+            read_bytes(os.path.join(DOCS_IMPORT, PHOTO_SPEC_FILENAME))
+        ).hexdigest()
+        sys.stdout.write("photo-package-v1.md sha256: " + photo_digest + "\n")
         return 0
     finally:
         shutil.rmtree(stage, ignore_errors=True)

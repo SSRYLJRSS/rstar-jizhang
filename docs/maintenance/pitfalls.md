@@ -206,7 +206,8 @@ bash scripts/check-rule-skill.sh
 
 - 版本唯一源：`skills/rstar-rule-author/VERSION` 与 `skills/rstar-ledger-converter/VERSION`（SemVer
   `X.Y.Z`，单行 + LF）。升版本时同步改 `scripts/skill-distribution.json` 的 `version` 与 `file`；
-  转换 Skill 在 item 78-A 是未发布的基线 `1.0.0`，由 item 79-A 升 `1.1.0` 后与规则 `1.0.0` 一次发布。
+  转换 Skill 已由 item 79-A 升为 `1.1.0`（含 `photo-package-v1` 图文包导入+导出），与规则 `1.0.0`
+  一次发布（**79-A 不发布、不建 tag/Release**）。
 - SkillHub frontmatter（`slug`/`version`/`displayName`/`summary`/`license`/`homepage`/`tags`）只在
   `scripts/package_skillhub.py` 生成的副本里注入；**不要写回仓库源 `skills/**/SKILL.md`**。
   `python3 scripts/package_skillhub.py --check` 会校验两个 Skill 的元数据、`VERSION` 一致与源 frontmatter
@@ -240,3 +241,33 @@ bash scripts/check-rule-skill.sh
   源包字节比较，不能只信同工作树可改的 `.sha256`。链接检查处理内联、尖括号带空格、引用式定义和 URL
   编码路径；包内链接校验会跳过外部 URL 协议（`http`/`https`/`mailto`/`tel`/`data`）与纯锚点，仍拒绝绝对
   本地路径、越界路径和缺失文件。
+
+## 9. 带图片账单包 photo-package-v1 工具（item 79-A）
+
+- 规范唯一源是 `docs/import/photo-package-v1.md`（导入 + 导出同一契约），`photo-package-v1.sha256` 记录原始 LF 字节摘要；`skills/rstar-ledger-converter/references/` 下的两份副本必须逐字节一致。`check-import-skill.sh` 先断言 `standard-ledger-v1` 固定基线，再对两份规范做副本 `cmp`、SHA-256 验证（含 CRLF 负例）与包内复核；`gate.sh` 另有 `check-photo-package` 步骤校验示例包。
+- Skill 内三个工具（Python 3.8+ 标准库、零联网、只读输入、写输出 ZIP）：
+
+  ```sh
+  # 导入制作（3 列映射：数据行号,图片路径,顺序；可选 --strip-metadata）
+  python3 skills/rstar-ledger-converter/scripts/build_photo_package.py \
+    --ledger <标准18列.csv|.xlsx> --mapping <mapping.csv> --photos-dir <dir> \
+    --out <photo-package.zip> [--strip-metadata]
+
+  # 导出制作（固定 ledger.csv + photos.csv + photos/r<行>/<序>_<sha>.<ext> + export-manifest.json）
+  python3 skills/rstar-ledger-converter/scripts/export_photo_package.py \
+    --ledger <标准18列.csv|.xlsx> --photos-dir <dir> --mapping <mapping.csv> \
+    --out <export-package.zip> [--exported-at-ms <i64>]
+
+  # 统一离线校验（导入包/导出包；输出 {"ok":...,"errors":[...]}）
+  python3 skills/rstar-ledger-converter/scripts/validate_photo_package.py <package.zip>
+  ```
+
+- 常见坑：
+  - **0 行不产包**：账单必须有至少 1 条数据行；脚本报「没有可转换的账目」并退出非 0，不留 ZIP/空包。
+  - **单张 >8 MiB 不是整包失败**：导出时跳过并记入 `unsupported_photos`（`photo_too_large`），继续导出其余图片；只有跳过也解决不了的行/图数/字节/ZIP/manifest/5,000 条限额才报 `export_limit_exceeded`。
+  - **manifest 两侧同限**：`missing_photos+unsupported_photos+invalid_refs` 合计 ≤5,000、最终严格 JSON ≤1 MiB；导出超限报 `export_limit_exceeded`，任何导入/校验超限或字段/类型/位置错误一律 `PHOTO_PKG_ERR:invalid_export_manifest`。整行 `img_json` 损坏固定 1 条 `invalid_refs`（`key=""`、两个位置 `null`、`reason="invalid_img_json"`）。
+  - **`photos/` 零图两形态**：零图包 `photos.csv` 仅表头；`photos/` 目录缺省或存在且为空都合法，不得有文件。
+  - **压缩比只查 `photos/**`**：解压 >64 KiB 要求 ≤100:1；合法 `ledger.xlsx` 的 XML 条目压缩比 >100:1 必须通过（自测有夹具）。
+  - **去 EXIF/GPS 只是副本**：`--strip-metadata` 不改原图，移除 JPEG APP1 EXIF/XMP、PNG `eXIf`、WebP EXIF/XMP 后按新字节重算 SHA-256；无法安全解析则拒绝。去元数据不等于画面脱敏。
+  - **示例包可复现**：`skills/rstar-ledger-converter/examples/photo-package-sample.zip` 必须能由 `examples/sample-ledger.csv` + `examples/photo-mapping-sample.csv` + `examples/photos-sample/` 确定性重建；改动任一示例输入后要重新生成并提交，`self_test.py` 会逐字节比对。
+  - **不要使用真实截图做测试/示例**；云端 AI 读图需用户明确同意，脚本本身零联网。

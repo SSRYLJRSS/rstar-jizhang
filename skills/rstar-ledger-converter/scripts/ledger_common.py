@@ -11,14 +11,19 @@ import decimal
 from decimal import Decimal
 import hashlib
 import io
+import json
 import os
 import posixpath
 import re
+import struct
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 
 SPEC_FILENAME = "standard-ledger-v1.md"
 SPEC_SHA_FILENAME = "standard-ledger-v1.sha256"
+PHOTO_SPEC_FILENAME = "photo-package-v1.md"
+PHOTO_SPEC_SHA_FILENAME = "photo-package-v1.sha256"
 
 STANDARD_HEADERS = (
     "类型",
@@ -78,6 +83,59 @@ MAX_XLSX_ZIP_BYTES = 64 * 1024 * 1024  # 64 MiB compressed XLSX file cap
 MAX_DATA_ROWS = 50_000
 MAX_COLS_SCAN = 256
 MAX_ROW_NUM = 1_000_000
+
+PHOTO_PACKAGE_FORMAT = "photo-package-v1"
+PHOTO_PACKAGE_LEDGER_FILES = ("ledger.csv", "ledger.xlsx")
+PHOTO_MANIFEST_FILE = "photos.csv"
+PHOTO_EXPORT_MANIFEST_FILE = "export-manifest.json"
+PHOTO_BINDING_HEADERS = ("数据行号", "图片路径", "顺序")
+PHOTO_PHOTOS_HEADERS = ("数据行号", "图片顺序", "图片路径", "SHA256")
+PHOTO_MAX_BYTES = 8 * 1024 * 1024
+PHOTO_MAX_COUNT = 2_000
+PHOTO_MAX_PACKAGE_ZIP_BYTES = 64 * 1024 * 1024
+PHOTO_MAX_UNCOMPRESSED_BYTES = 128 * 1024 * 1024
+PHOTO_MAX_ZIP_ENTRIES = 2_500
+PHOTO_MAX_SKIPPED = 5_000
+PHOTO_MAX_MANIFEST_BYTES = 1024 * 1024
+PHOTO_MAX_PATH_CHARS = 200
+PHOTO_MAX_PATH_DEPTH = 6
+PHOTO_RATIO_MIN_UNCOMPRESSED = 64 * 1024
+PHOTO_MAX_COMPRESSION_RATIO = 100
+PHOTO_LEDGER_XLSX_MAX_XML_BYTES = 48 * 1024 * 1024
+PHOTO_LEDGER_XLSX_MAX_ENTRIES = 256
+PHOTO_ALLOWED_EXTENSIONS = {"jpg": "jpg", "jpeg": "jpg", "png": "png", "webp": "webp"}
+PHOTO_REASONS = frozenset((
+    "missing_file",
+    "unsupported_format",
+    "photo_too_large",
+    "read_error",
+    "invalid_img_json",
+))
+PHOTO_EXPORT_MANIFEST_KEYS = (
+    "format",
+    "kind",
+    "exported_at_ms",
+    "ledger_file",
+    "ledger_rows",
+    "photos_included",
+    "photo_bytes",
+    "missing_count",
+    "unsupported_count",
+    "missing_photos",
+    "unsupported_photos",
+    "invalid_refs",
+)
+PHOTO_SKIP_ITEM_KEYS = (
+    "data_row",
+    "source_order",
+    "source_index",
+    "detail_id",
+    "source_batch_id",
+    "key",
+    "reason",
+)
+I64_MIN = -(1 << 63)
+I64_MAX = (1 << 63) - 1
 
 VALID_TYPES = {
     "支出": (0, False),
@@ -198,11 +256,8 @@ def make_issue(code, row, column, detail):
     }
 
 
-def verify_spec_sha(md_bytes, sha_text):
-    """Verify raw LF-only spec bytes against '<64-hex>  standard-ledger-v1.md'.
-
-    Never normalizes CRLF to LF; returns the verified hex digest or None.
-    """
+def verify_named_spec_sha(md_bytes, sha_text, filename):
+    """Verify raw LF-only spec bytes against '<64-hex>  <filename>'."""
     if b"\r" in md_bytes:
         return None
     if "\r" in sha_text:
@@ -213,13 +268,26 @@ def verify_spec_sha(md_bytes, sha_text):
     match = re.match(r"^([0-9a-f]{64})  (.+)$", lines[0])
     if not match:
         return None
-    expected, filename = match.group(1), match.group(2)
-    if filename != SPEC_FILENAME:
+    expected, recorded_name = match.group(1), match.group(2)
+    if recorded_name != filename:
         return None
     actual = hashlib.sha256(md_bytes).hexdigest()
     if actual != expected:
         return None
     return actual
+
+
+def verify_spec_sha(md_bytes, sha_text):
+    """Verify raw LF-only standard-ledger-v1 spec bytes.
+
+    Never normalizes CRLF to LF; returns the verified hex digest or None.
+    """
+    return verify_named_spec_sha(md_bytes, sha_text, SPEC_FILENAME)
+
+
+def verify_photo_spec_sha(md_bytes, sha_text):
+    """Verify raw LF-only photo-package-v1 spec bytes."""
+    return verify_named_spec_sha(md_bytes, sha_text, PHOTO_SPEC_FILENAME)
 
 
 # ---------------------------------------------------------------------------
@@ -503,10 +571,16 @@ def read_csv_bytes(data):
     return header, rows
 
 
-def write_csv_bytes(header, rows, include_bom=True):
-    """Serialize rows to RFC 4180 UTF-8 CSV bytes with LF line endings."""
+def write_csv_bytes(header, rows, include_bom=True, lineterminator="\n"):
+    """Serialize rows to RFC 4180 UTF-8 CSV bytes (LF by default)."""
     buf = io.StringIO(newline="")
-    writer = csv.writer(buf, delimiter=",", quotechar='"', quoting=csv.QUOTE_MINIMAL, lineterminator="\n")
+    writer = csv.writer(
+        buf,
+        delimiter=",",
+        quotechar='"',
+        quoting=csv.QUOTE_MINIMAL,
+        lineterminator=lineterminator,
+    )
     writer.writerow(header)
     for row in rows:
         for cell in row:
@@ -1213,3 +1287,327 @@ def read_tabular_file(path):
         return "csv", header, rows, False
     _sheet_name, header, rows, legacy_flag = read_xlsx_bytes(data)
     return "xlsx", header, rows, legacy_flag
+
+
+# ---------------------------------------------------------------------------
+# photo-package-v1 Shared Helpers
+# ---------------------------------------------------------------------------
+
+
+def validate_photo_relpath(raw, require_photos_prefix=False):
+    """Validate a photo-package relative path; never echoes the raw value."""
+    if not isinstance(raw, str):
+        return False, "path must be a string"
+    if raw == "" or len(raw) > PHOTO_MAX_PATH_CHARS:
+        return False, "path is empty or exceeds 200 characters"
+    for ch in raw:
+        code = ord(ch)
+        if code < 32 or code == 127 or ch == "\\":
+            return False, "path contains forbidden characters"
+    if raw.startswith("/"):
+        return False, "path must be relative"
+    if len(raw) >= 2 and raw[1] == ":" and (("a" <= raw[0].lower() <= "z")):
+        return False, "path must not contain a drive prefix"
+    parts = raw.split("/")
+    if len(parts) > PHOTO_MAX_PATH_DEPTH:
+        return False, "path exceeds maximum depth"
+    for seg in parts:
+        if seg == "" or seg == "." or seg == "..":
+            return False, "path contains an empty or dot segment"
+    if require_photos_prefix and (parts[0] != "photos" or len(parts) < 2):
+        return False, "path must be under photos/"
+    return True, ""
+
+
+def detect_photo_magic(data):
+    """Detect JPEG/PNG/WebP by magic bytes; returns jpg/png/webp or None."""
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if len(data) >= 12 and data[0:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
+def photo_ext_from_name(path):
+    """Return the allowed canonical extension from a path, or None."""
+    name = path.rsplit("/", 1)[-1]
+    if "." not in name:
+        return None
+    suffix = name.rsplit(".", 1)[1].lower()
+    return PHOTO_ALLOWED_EXTENSIONS.get(suffix)
+
+
+def match_photo_format(path, data):
+    """Require matching allowed extension and magic; returns canonical ext or None."""
+    ext = photo_ext_from_name(path)
+    magic = detect_photo_magic(data)
+    if ext is None or magic is None or ext != magic:
+        return None
+    return ext
+
+
+def strict_json_loads_bytes(raw, max_bytes=PHOTO_MAX_MANIFEST_BYTES):
+    """Parse strict UTF-8 JSON: bounded, no duplicate keys, no NaN/Infinity."""
+    if len(raw) > max_bytes:
+        raise ValueError("json_too_large")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError("invalid_utf8")
+
+    def _pairs(items):
+        obj = {}
+        for key, value in items:
+            if key in obj:
+                raise ValueError("duplicate_key")
+            obj[key] = value
+        return obj
+
+    def _reject_constant(_token):
+        raise ValueError("invalid_constant")
+
+    try:
+        return json.loads(
+            text,
+            object_pairs_hook=_pairs,
+            parse_constant=_reject_constant,
+        )
+    except (ValueError, TypeError):
+        raise ValueError("invalid_json")
+
+
+def is_strict_int(value):
+    """True for JSON/Python integers excluding bool."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def classify_img_json(raw):
+    """Classify a details.img_json value using the frozen photo-package rules.
+
+    NULL/empty/''/no refs/{"s":[]} mean no photo. Valid relative keys count as
+    existing photos; malformed JSON or a bad element marks the record invalid.
+    """
+    result = {
+        "empty": True,
+        "valid_keys": [],
+        "has_valid": False,
+        "has_invalid": False,
+        "whole_corrupt": False,
+    }
+    if raw is None:
+        return result
+    if isinstance(raw, bytes):
+        try:
+            raw = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            result["empty"] = False
+            result["has_invalid"] = True
+            result["whole_corrupt"] = True
+            return result
+    if not isinstance(raw, str):
+        result["empty"] = False
+        result["has_invalid"] = True
+        result["whole_corrupt"] = True
+        return result
+    if raw.strip() == "":
+        return result
+    result["empty"] = False
+    try:
+        obj = json.loads(raw)
+    except (ValueError, TypeError):
+        result["has_invalid"] = True
+        result["whole_corrupt"] = True
+        return result
+    if not isinstance(obj, dict) or not isinstance(obj.get("s"), list):
+        result["has_invalid"] = True
+        result["whole_corrupt"] = True
+        return result
+    for item in obj.get("s"):
+        if isinstance(item, str):
+            ok, _detail = validate_photo_relpath(item, require_photos_prefix=False)
+            if ok:
+                result["valid_keys"].append(item)
+                continue
+        result["has_invalid"] = True
+    result["has_valid"] = len(result["valid_keys"]) > 0
+    return result
+
+
+def _strip_jpeg_metadata(data):
+    if len(data) < 4 or not data.startswith(b"\xff\xd8"):
+        raise LedgerIOError("strip_metadata_failed", "JPEG structure cannot be parsed safely")
+    out = bytearray(data[:2])
+    index = 2
+    length = len(data)
+    while index < length:
+        if data[index] != 0xFF:
+            raise LedgerIOError("strip_metadata_failed", "JPEG segment marker is malformed")
+        while index < length and data[index] == 0xFF:
+            index += 1
+        if index >= length:
+            raise LedgerIOError("strip_metadata_failed", "JPEG segment is truncated")
+        marker = data[index]
+        index += 1
+        if marker == 0xD9:
+            out.extend((0xFF, marker))
+            return bytes(out)
+        if marker == 0xD8 or marker == 0x01 or (0xD0 <= marker <= 0xD7):
+            out.extend((0xFF, marker))
+            continue
+        if index + 2 > length:
+            raise LedgerIOError("strip_metadata_failed", "JPEG segment length is missing")
+        seg_len = (data[index] << 8) | data[index + 1]
+        if seg_len < 2 or index + seg_len > length:
+            raise LedgerIOError("strip_metadata_failed", "JPEG segment length is invalid")
+        payload_start = index + 2
+        payload_end = index + seg_len
+        payload = data[payload_start:payload_end]
+        if marker == 0xE1 and (
+            payload.startswith(b"Exif\x00\x00")
+            or payload.startswith(b"http://ns.adobe.com/xap/1.0/\x00")
+        ):
+            index = payload_end
+            continue
+        out.append(0xFF)
+        out.append(marker)
+        out.extend(data[index:payload_end])
+        index = payload_end
+        if marker == 0xDA:
+            out.extend(data[index:])
+            return bytes(out)
+    raise LedgerIOError("strip_metadata_failed", "JPEG has no end marker")
+
+
+def _strip_png_metadata(data):
+    signature = b"\x89PNG\r\n\x1a\n"
+    if not data.startswith(signature):
+        raise LedgerIOError("strip_metadata_failed", "PNG structure cannot be parsed safely")
+    out = bytearray(signature)
+    index = len(signature)
+    length = len(data)
+    seen_end = False
+    while index < length:
+        if index + 12 > length:
+            raise LedgerIOError("strip_metadata_failed", "PNG chunk is truncated")
+        chunk_len = struct.unpack(">I", data[index:index + 4])[0]
+        chunk_end = index + 12 + chunk_len
+        if chunk_end > length:
+            raise LedgerIOError("strip_metadata_failed", "PNG chunk length is invalid")
+        chunk_type = data[index + 4:index + 8]
+        payload = data[index + 8:index + 8 + chunk_len]
+        stored_crc = data[index + 8 + chunk_len:chunk_end]
+        expected_crc = struct.pack(">I", zlib.crc32(chunk_type + payload) & 0xFFFFFFFF)
+        if stored_crc != expected_crc:
+            raise LedgerIOError("strip_metadata_failed", "PNG chunk CRC mismatch")
+        raw_chunk = data[index:chunk_end]
+        index = chunk_end
+        if chunk_type != b"eXIf":
+            out.extend(raw_chunk)
+        if chunk_type == b"IEND":
+            seen_end = True
+            break
+    if not seen_end:
+        raise LedgerIOError("strip_metadata_failed", "PNG has no IEND chunk")
+    return bytes(out)
+
+
+def _strip_webp_metadata(data):
+    if len(data) < 12 or data[0:4] != b"RIFF" or data[8:12] != b"WEBP":
+        raise LedgerIOError("strip_metadata_failed", "WebP structure cannot be parsed safely")
+    chunks = []
+    index = 12
+    length = len(data)
+    while index < length:
+        if index + 8 > length:
+            raise LedgerIOError("strip_metadata_failed", "WebP chunk is truncated")
+        fourcc = data[index:index + 4]
+        chunk_len = struct.unpack("<I", data[index + 4:index + 8])[0]
+        padded_len = chunk_len + (chunk_len & 1)
+        chunk_end = index + 8 + padded_len
+        if chunk_end > length:
+            raise LedgerIOError("strip_metadata_failed", "WebP chunk length is invalid")
+        payload = bytearray(data[index + 8:index + 8 + chunk_len])
+        index = chunk_end
+        if fourcc == b"VP8X" and len(payload) >= 1:
+            payload[0] = payload[0] & 0xF3
+        if fourcc in (b"EXIF", b"XMP "):
+            continue
+        chunks.append((fourcc, bytes(payload)))
+    body = bytearray(b"WEBP")
+    for fourcc, payload in chunks:
+        body.extend(fourcc)
+        body.extend(struct.pack("<I", len(payload)))
+        body.extend(payload)
+        if len(payload) & 1:
+            body.append(0)
+    return b"RIFF" + struct.pack("<I", len(body)) + bytes(body)
+
+
+def strip_photo_metadata(data, fmt):
+    """Return a copy with JPEG EXIF/XMP, PNG eXIf, WebP EXIF/XMP removed."""
+    if fmt == "jpg":
+        return _strip_jpeg_metadata(data)
+    if fmt == "png":
+        return _strip_png_metadata(data)
+    if fmt == "webp":
+        return _strip_webp_metadata(data)
+    raise LedgerIOError("unsupported_photo_format", "metadata stripping supports JPEG/PNG/WebP only")
+
+
+def write_photo_zip_entries(zip_path, entries):
+    """Write deterministic ZIP entries: (name, bytes, is_photo) tuples."""
+    with zipfile.ZipFile(zip_path, "w") as archive:
+        for name, data, is_photo in entries:
+            info = zipfile.ZipInfo(name, date_time=_ZIP_DATE)
+            info.compress_type = zipfile.ZIP_STORED if is_photo else zipfile.ZIP_DEFLATED
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            archive.writestr(info, data)
+
+
+def read_photo_mapping_bytes(data):
+    """Read the fixed 3-column mapping CSV; returns rows as 3-cell string lists."""
+    if len(data) > MAX_CSV_BYTES:
+        raise LedgerIOError("file_too_large", "mapping CSV exceeds maximum size limit")
+    if b"\x00" in data:
+        raise LedgerIOError("invalid_char", "mapping CSV contains forbidden NUL byte")
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise LedgerIOError("invalid_utf8", "mapping CSV is not valid UTF-8")
+    reader = csv.reader(io.StringIO(text, newline=""), delimiter=",", quotechar='"', strict=True)
+    header = None
+    rows = []
+    try:
+        for cells in reader:
+            if not cells or all(cell == "" for cell in cells):
+                continue
+            if header is None:
+                header = tuple(cells)
+                if header != PHOTO_BINDING_HEADERS:
+                    raise LedgerIOError("invalid_header", "mapping header must be 数据行号,图片路径,顺序")
+                continue
+            if len(cells) != 3:
+                raise LedgerIOError("invalid_row", "mapping row must have exactly 3 columns")
+            rows.append(list(cells))
+            if len(rows) > MAX_DATA_ROWS:
+                raise LedgerIOError("too_many_rows", "mapping CSV exceeds 50000 rows")
+    except csv.Error:
+        raise LedgerIOError("invalid_csv", "mapping CSV has malformed quoting or structure")
+    if header is None:
+        raise LedgerIOError("empty_file", "mapping CSV has no header row")
+    return rows
+
+
+def read_photo_mapping_file(path):
+    """Read a mapping CSV file strictly read-only (bounded)."""
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read(MAX_CSV_BYTES + 1)
+    except OSError:
+        raise LedgerIOError("file_unreadable", "mapping CSV cannot be read")
+    if len(data) > MAX_CSV_BYTES:
+        raise LedgerIOError("file_too_large", "mapping CSV exceeds maximum size limit")
+    return read_photo_mapping_bytes(data)
