@@ -7,8 +7,10 @@
 
 import 'dart:io';
 
+import 'package:flutter/services.dart' show MethodCall, MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/network_gate.dart';
 import 'package:rstar_flutter/src/pages/about_page.dart';
 import 'package:rstar_flutter/src/pages/placeholder_page.dart';
 import 'package:rstar_flutter/src/pages/settings_page.dart';
@@ -105,7 +107,17 @@ void main() {
     expect(find.text('—'), findsNWidgets(3));
   });
 
-  testWidgets('release 设置页有联网控制入口；关于页外链总开关关闭给专属提示（注入 opener）', (tester) async {
+  testWidgets('release 设置页有联网控制入口；关于页外链在总开关翻关后不调原生并给专属提示', (tester) async {
+    const channel = MethodChannel('com.cxincx.rstar_flutter/platform');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var nativeOpenCalls = 0;
+    messenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+      if (call.method == 'openUrl') nativeOpenCalls++;
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
     await tester.pumpWidget(_app(const SettingsPage(showUnfinished: false)));
     await tester.scrollUntilVisible(find.text('Network controls'), 120);
     expect(find.text('Network controls'), findsOneWidget);
@@ -123,12 +135,13 @@ void main() {
             tag: 'v1.2.0',
             sizeBytes: 1024,
           ),
-          openUrl: (String url) async => PlatformActionResult.networkDisabled,
         ),
       ),
     );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Check for updates'));
+    await tester.pumpAndSettle();
+    NetworkGate.instance.overrideForTest(enabled: false);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Open download page'));
     await tester.pumpAndSettle();
@@ -141,5 +154,6 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Cannot open the browser'), findsNothing);
+    expect(nativeOpenCalls, 0);
   });
 }

@@ -5,6 +5,8 @@
 // - A10 预对齐与存量脏周期保历史对齐计划（纯计算，不动 addCount 与历史）；
 // - ReminderPlanner.sync rethrowErrors true/false 与异常记录。
 
+import 'dart:io';
+
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rstar_flutter/src/cycle_runner.dart';
@@ -196,6 +198,22 @@ void main() {
       expect(res.overrides, <String, bool>{'2026-01-01': true});
       expect(fetchCalls, 0);
       expect(writes, isEmpty);
+    });
+
+    test('HolidayService._fetch 第二层守卫：总开关关闭时不创建 HttpClient', () async {
+      NetworkGate.instance.overrideForTest(enabled: false);
+      var clients = 0;
+      await expectLater(
+        HttpOverrides.runZoned(
+          () => HolidayService.fetchForTest(2026),
+          createHttpClient: (SecurityContext? _) {
+            clients++;
+            throw StateError('关闭时不应创建 HttpClient');
+          },
+        ),
+        throwsA(isA<NetworkDisabledException>()),
+      );
+      expect(clients, 0);
     });
   });
 

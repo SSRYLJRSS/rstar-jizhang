@@ -204,3 +204,12 @@ JPEG 85 白底、不承诺与记账页逐字节一致；崩溃瞬间孤儿按阈
 - 两个 Skill 的 `VERSION` 改为 SemVer（规则 `1.0.0`；转换 `1.0.0` 为基线、**不发布**，item 79-A 随图文包升 `1.1.0`）；新增 `scripts/skill-distribution.json` 记录 `slug`/`displayName`/`version`/`license`/`homepage`/`tags`/`summary`/`skillDir`/`entry`/`file`（`version` 必须与 `VERSION` 逐字符相等）。
 - `scripts/package_rule_skill.py`/`scripts/package_import_skill.py` 输出 SemVer 文件名（如 `rstar-rule-author-skill-1.0.0.zip`），包内新增 `LICENSE`、`README.md`、`QUICKSTART.md`（链接适配），按名称排序递归复制全部源目录（嵌套目录纳入、拒绝符号链接/junction/其他 reparse point/特殊文件；Windows 上用 `os.lstat` 的 `FILE_ATTRIBUTE_REPARSE_POINT` 识别 junction，兼容 Python 3.8–3.11），保持确定性 ZIP、冻结规范/向量逐字节复制与 `SHA256SUMS`；规则包按每个 Markdown 在包内的实际目录用 `posixpath.relpath` 改写指向 `docs/rules/` 的链接，嵌套教程不会错层；`scripts/package_skillhub.py` 复用两打包器生成 SkillHub 变体（只改生成副本的 frontmatter，不写回源 `SKILL.md`），重算 `SHA256SUMS`、跑自测与链接检查，输出 `dist/skillhub/<slug>/` 与确定性 ZIP `dist/skillhub/<slug>-skillhub-<version>.zip`（三个打包器共用同一固定时间戳/权限、按路径排序的 ZIP 写入器）。
 - `scripts/check-rule-skill.sh`/`scripts/check-import-skill.sh` 增加固定不可变冻结基线摘要（`docs/rules/**` 全量清单与 `docs/import/standard-ledger-v1.*`，先断言基线再 cmp）、版本/元数据一致、`LICENSE`/`QUICKSTART.md` 一致、全量源/包逐字节比较（Markdown 仅允许已知链接改写）、不允许额外文件/内容篡改/嵌套文件/符号链接/junction/reparse 负例（junction 负例模拟移除 `os.path.isjunction` 以覆盖 Python 3.8–3.11，并强制走 `lstat` 属性分支，不因主机限制 skip 漏过）、深层嵌套 Markdown 链接改写正负例、引用式/带空格/URL 编码链接解析，以及 SkillHub 目录与 ZIP 原始字节两次 `cmp`、解压后 frontmatter/SHA256SUMS/包内链接/self_test 校验；`scripts/gate.sh` 新增 `check-skill-metadata` 步骤。`docs/maintenance/release.md` 写明 GitHub 先发 + owner SkillHub 同步/回链流程（未执行任何发布动作），`docs/maintenance/pitfalls.md` 补充打包/版本/链接适配排错，规则作者 Skill 文档同步新文件名与包内容。仅 Skill/脚本/文档改动，不改 App/Rust/原生代码、不发布。
+
+## 2026-12-21 统一联网总开关
+
+设置里新增「联网控制」，用一个总开关统一管理应用会访问网络的功能。关闭后，之后不再发起新的网络请求；已经开始的请求或已经打开的授权页面可能继续到结束。
+
+- 更新检查、汇率更新、节假日在线数据、阿里云盘、云备份、照片同步和规则订阅都会遵守总开关；相关页面会立即显示关闭原因，并可从关闭提示直接进入联网控制。
+- 本地记账、本地备份与恢复、导入导出、本地订阅文件导入、缓存中的节假日数据仍可正常使用；各功能原来的子开关不会被总开关改写。
+- 从备份或旧数据库恢复时，如果本机原本关闭联网，恢复后仍会保持关闭并给出提示；无法确认设置时也会先保持关闭，不会静默重新联网。
+- 关闭前已经发出的请求不会被强行中断；重新开启后也不会立即补跑，只会等待该功能下一次正常检查或操作。

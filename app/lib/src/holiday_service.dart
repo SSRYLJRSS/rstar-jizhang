@@ -207,6 +207,10 @@ abstract final class HolidayService {
     }
   }
 
+  /// 测试专用入口：直接验证 [_fetch] 的第二层联网总开关守卫。
+  @visibleForTesting
+  static Future<String?> fetchForTest(int year) => _fetch(year);
+
   static Future<String?> _fetchWithClient(HttpClient client, int year) async {
     final uri = Uri.parse('https://timor.tech/api/holiday/year/$year');
     final ua = await _resolveUserAgent();

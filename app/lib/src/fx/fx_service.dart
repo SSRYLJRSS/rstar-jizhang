@@ -356,8 +356,8 @@ class FxService {
   Future<FxCatalogMergeDto?> syncCatalog({
     required FxSettingsDto settings,
   }) async {
-    if (!settings.enabled) return null;
     await _requireMasterEnabled();
+    if (!settings.enabled) return null;
     final today = formatIsoDate(_now());
     try {
       final entries = await _frankfurter.fetchCatalog(

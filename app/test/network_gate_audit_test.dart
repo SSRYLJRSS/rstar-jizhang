@@ -1,16 +1,16 @@
 // 联网总开关静态审计（ADR-0091）：所有网络调用点必须在 NetworkGate 守卫之后，
-// 或命中显式白名单并带原因。76a 带初始白名单落地，76b/76c/76d/76e 逐卡收紧，
-// 76f 收敛为无业务调用点白名单。
+// 或命中显式白名单并带原因。业务调用点已逐卡迁移，最终白名单只保留基础设施
+// 定义与 Android 入站页的平台威胁边界说明。
 
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-/// 初始白名单（路径相对 app/；原因是为什么此刻暂不迁移/为何属基础设施）。
-const Map<String, String> _initialWhitelist = <String, String>{
+/// 最终白名单（路径相对 app/；不得再包含业务调用点）。
+const Map<String, String> _finalInfrastructureWhitelist = <String, String>{
   'lib/src/network_gate.dart': '基础设施：NetworkGate 定义本身，不发网络请求',
   'lib/src/platform/channel.dart': '基础设施：平台通道 guard 包装层与旧 bool 兼容签名',
-  'android/app/src/main/kotlin/com/cxincx/rstar_flutter/AlipanAuthActivity.kt': '平台威胁边界：导出 Activity 的显式 intent 可带 EXTRA_URL/EXTRA_STATE 绕过 Dart gate；正常 startAlipanAuth 启动前由 Dart 守卫，入站 deep-link 不算外联；76d 迁移 cloud_page.dart:364 后留到 76f 仅作说明',
+  'android/app/src/main/kotlin/com/cxincx/rstar_flutter/AlipanAuthActivity.kt': '平台威胁边界：33-90 行的导出 Activity 显式 intent 可带 EXTRA_URL/EXTRA_STATE 绕过 Dart gate；正常 startAlipanAuth 启动前由 Dart 守卫，入站 deep-link 不算外联',
 };
 
 final List<RegExp> _patterns = <RegExp>[
@@ -66,7 +66,7 @@ void main() {
             final prefix = source.substring(0, absolute);
             final guarded = prefix.contains('NetworkGate.instance.guard()');
             if (guarded) continue;
-            final reason = _initialWhitelist[rel];
+            final reason = _finalInfrastructureWhitelist[rel];
             if (reason != null) {
               matchedWhitelist.add(rel);
               continue;
@@ -80,9 +80,9 @@ void main() {
     expect(
       violations,
       isEmpty,
-      reason: '未守卫且不在初始白名单的网络调用点：\n${violations.join('\n')}',
+      reason: '未守卫且不在基础设施白名单的网络调用点：\n${violations.join('\n')}',
     );
-    for (final path in _initialWhitelist.keys) {
+    for (final path in _finalInfrastructureWhitelist.keys) {
       if (path.startsWith('lib/')) {
         expect(
           File('${appRoot.path}/$path').existsSync(),
@@ -90,9 +90,13 @@ void main() {
           reason: '白名单路径必须存在：$path',
         );
       }
-      expect(_initialWhitelist[path]!.trim(), isNotEmpty, reason: path);
+      expect(
+        _finalInfrastructureWhitelist[path]!.trim(),
+        isNotEmpty,
+        reason: path,
+      );
     }
-    // 76a/76b/76c 已迁移的传输层与外链不靠白名单。
+    // 已迁移的传输层与外链不靠白名单。
     expect(
       matchedWhitelist.contains('lib/src/update/update_checker.dart'),
       isFalse,
@@ -105,6 +109,17 @@ void main() {
       matchedWhitelist.contains('lib/src/pages/auto/auto_rules_fetch.dart'),
       isFalse,
     );
+  });
+
+  test('最终白名单仅含基础设施与原生平台边界说明', () {
+    expect(_finalInfrastructureWhitelist.keys.toSet(), <String>{
+      'lib/src/network_gate.dart',
+      'lib/src/platform/channel.dart',
+      'android/app/src/main/kotlin/com/cxincx/rstar_flutter/AlipanAuthActivity.kt',
+    });
+    final androidReason = _finalInfrastructureWhitelist.values.last;
+    expect(androidReason, contains('33-90'));
+    expect(androidReason, contains('平台威胁边界'));
   });
 
   test('Android 原生 loadUrl 命中平台边界白名单且有说明', () {
@@ -124,13 +139,13 @@ void main() {
       for (var i = 0; i < lines.length; i++) {
         final code = _stripLineComment(lines[i]);
         if (_androidLoadUrl.hasMatch(code) &&
-            !_initialWhitelist.containsKey(appRel)) {
+            !_finalInfrastructureWhitelist.containsKey(appRel)) {
           violations.add('$appRel:${i + 1}: ${lines[i].trim()}');
         }
       }
     }
     expect(violations, isEmpty, reason: violations.join('\n'));
-    expect(_initialWhitelist[rel], contains('平台威胁边界'));
+    expect(_finalInfrastructureWhitelist[rel], contains('平台威胁边界'));
   });
 
   test('不引入 package:http/dio/WebView 新导入，不新增直接网络依赖', () {

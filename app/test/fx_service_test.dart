@@ -240,6 +240,25 @@ void main() {
     expect(api.catalogInputs, isEmpty);
   });
 
+  test('总开关与汇率子开关都关闭：目录同步优先报 master_disabled', () async {
+    NetworkGate.instance.overrideForTest(enabled: false);
+    final settings = makeFxSettings(enabled: false);
+    final transport = FakeFxTransport((uri, headers) => fxOk(_ecbXml));
+    final service = FxService(
+      transport: transport,
+      now: () => fixedNow,
+      isForeground: () => true,
+    );
+    await expectLater(
+      service.syncCatalog(settings: settings),
+      throwsA(
+        isA<FxException>().having((e) => e.code, 'code', 'master_disabled'),
+      ),
+    );
+    expect(transport.callCount, 0);
+    expect(api.catalogInputs, isEmpty);
+  });
+
   test('执行中翻转：fetch 返回后总开关关闭则不落库、不写同步记录', () async {
     final settings = makeFxSettings(
       enabled: true,

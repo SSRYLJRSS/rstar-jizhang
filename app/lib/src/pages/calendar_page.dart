@@ -128,6 +128,8 @@ class _CalendarPageState extends State<CalendarPage> {
   @override
   void initState() {
     super.initState();
+    // 总开关只在离线缓存缺失时决定是否补齐；关闭后不立即补跑，也没有常驻
+    // 联网控件可切换，因此这里有意不监听 gate，避免翻转时触发网络重载。
     _reload();
   }
 
