@@ -674,13 +674,43 @@ fn app_roundtrip_preserves_rows_photo_mapping_and_skips() {
     assert_eq!(ledger_lines.next(), Some(HEADER));
     let data_lines: Vec<&str> = ledger_lines.filter(|line| !line.is_empty()).collect();
     assert_eq!(data_lines.len(), 7);
-    for line in &data_lines {
-        assert_eq!(
-            line.split(',').count(),
-            18,
-            "expected 18 ledger columns: {line}"
-        );
+    let ledger_cells: Vec<Vec<&str>> = data_lines
+        .iter()
+        .map(|line| line.split(',').collect())
+        .collect();
+    for cells in &ledger_cells {
+        assert_eq!(cells.len(), 18, "expected 18 ledger columns: {cells:?}");
     }
+    let expense = &ledger_cells[0];
+    assert_eq!(expense[0], "支出");
+    assert_eq!(expense[2], "餐饮");
+    assert_eq!(expense[3], "午餐");
+    assert_eq!(expense[4], "71.23");
+    assert_eq!(expense[5], "现金");
+    assert_eq!(expense[7], "待报销");
+    assert_eq!(expense[8], "是");
+    assert_eq!(expense[9], "是");
+    assert_eq!(expense[12], "合成互导一");
+    assert_eq!(expense[13], "CNY");
+    assert_eq!(expense[14], "1.00");
+    assert_eq!(expense[15], "0.50");
+    let transfer = &ledger_cells[3];
+    assert_eq!(transfer[0], "转账");
+    assert_eq!(transfer[2], "");
+    assert_eq!(transfer[3], "");
+    assert_eq!(transfer[4], "500.00");
+    assert_eq!(transfer[5], "现金");
+    assert_eq!(transfer[6], "互导账户");
+    assert_eq!(transfer[12], "合成转账");
+    assert_eq!(transfer[15], "2.00");
+    let borrow = &ledger_cells[4];
+    assert_eq!(borrow[0], "借贷");
+    assert_eq!(borrow[2], "借贷");
+    assert_eq!(borrow[3], "借出");
+    assert_eq!(borrow[4], "200.00");
+    assert_eq!(borrow[5], "现金");
+    assert_eq!(borrow[11], "合成对方");
+    assert_eq!(borrow[12], "合成借贷");
     for photo in &expected_photos {
         assert_eq!(
             sha256_hex(&zip_entry(&first_path, &photo.path)),
@@ -875,6 +905,13 @@ fn short_missing_json(count: usize) -> String {
     format!(r#"{{"s":[{}]}}"#, refs.join(","))
 }
 
+fn mixed_missing_gif_json(missing: usize, unsupported: usize) -> String {
+    let mut refs: Vec<&str> = Vec::with_capacity(missing + unsupported);
+    refs.extend(std::iter::repeat_n("\"book_1/m.png\"", missing));
+    refs.extend(std::iter::repeat_n("\"book_1/anim.gif\"", unsupported));
+    format!(r#"{{"s":[{}]}}"#, refs.join(","))
+}
+
 fn long_missing_json(count: usize) -> (String, String) {
     let long_name = format!("{}.png", "m".repeat(185));
     let refs: Vec<String> = (0..count)
@@ -1048,6 +1085,56 @@ fn limit_boundaries_match_between_app_and_skill() {
     assert!(!output_manifest.status.success());
     assert!(text_manifest.contains("export_limit_exceeded"));
     assert_no_output_or_parts(&skill_manifest_limit);
+}
+
+#[test]
+fn app_mixed_missing_and_unsupported_skip_boundary() {
+    let temp = TempDir::new("mixed-limits");
+    let photo_root = source_photo_root(temp.path());
+    write_source_photo(&photo_root, "book_1/anim.gif", b"GIF89a-not-supported");
+    let (conn, _account2, _member) = seeded_db();
+    single_row_refs(&conn, &mixed_missing_gif_json(2_500, 2_500));
+
+    let probe_5000 = photo_export_probe(&conn, &photo_root, BOOK_ID, TZ_CN, EXPORTED_AT).unwrap();
+    assert_eq!(probe_5000.missing_photos, 2_500);
+    assert_eq!(probe_5000.unsupported_photos, 2_500);
+    assert_eq!(probe_5000.invalid_refs, 0);
+    assert_eq!(probe_5000.included_photos, 0);
+    assert!(usize::try_from(probe_5000.manifest_bytes).unwrap() <= MAX_MANIFEST_BYTES);
+
+    let app_5000 = temp.path().join("mixed-5000.zip");
+    let report_5000 = export_package(&conn, &photo_root, &app_5000, EXPORTED_AT);
+    assert_eq!(report_5000.photos_included, 0);
+    assert_eq!(report_5000.photos_skipped_missing, 2_500);
+    assert_eq!(report_5000.photos_skipped_unsupported, 2_500);
+    assert_eq!(report_5000.photos_skipped_invalid, 0);
+    assert_eq!(report_5000.missing_photos.len(), 2_500);
+    assert_eq!(report_5000.unsupported_photos.len(), 2_500);
+    inspect_photo_package(&app_5000).unwrap();
+    assert_skill_valid(&app_5000);
+
+    conn.execute(
+        "UPDATE details SET img_json = ?1 WHERE book_id = ?2",
+        rusqlite::params![mixed_missing_gif_json(2_500, 2_501), BOOK_ID],
+    )
+    .unwrap();
+    assert_error_contains(
+        photo_export_probe(&conn, &photo_root, BOOK_ID, TZ_CN, EXPORTED_AT),
+        "PHOTO_EXPORT_ERR:export_limit_exceeded",
+    );
+    let app_5001 = temp.path().join("mixed-5001.zip");
+    let snapshot_5001 =
+        build_photo_export_snapshot(&conn, export_options(&photo_root, &app_5001, EXPORTED_AT))
+            .unwrap();
+    assert_error_contains(
+        scan_photo_export_snapshot(&snapshot_5001),
+        "PHOTO_EXPORT_ERR:export_limit_exceeded",
+    );
+    assert_error_contains(
+        run_photo_export(&snapshot_5001, &PhotoExportHooks::default()),
+        "PHOTO_EXPORT_ERR:export_limit_exceeded",
+    );
+    assert_no_output_or_parts(&app_5001);
 }
 
 #[test]

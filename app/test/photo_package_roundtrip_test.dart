@@ -350,7 +350,8 @@ void main() {
     expect(find.text(zh.photoImportConflictRowLine(201, 1)), findsNothing);
   });
 
-  testWidgets('混合有效+非法行 N/M 各加一，空引用不计数，异常只给总数', (tester) async {
+  // UI 层只消费 storage probe 已算好的 DTO 计数；原始 img_json 的混合/空引用解析由 storage 回归覆盖。
+  testWidgets('UI 层：混合行 DTO 计数 N/M 各加一，空引用不计数且只给异常总数', (tester) async {
     final dir = Directory.systemTemp.createTempSync('rstar-photo-mixed-');
     addTearDown(() => dir.deleteSync(recursive: true));
     final file = File('${dir.path}/picked.zip')..writeAsStringSync('zip');
