@@ -303,6 +303,40 @@
       "expect_error": "没有可转换的账目"
     },
     {
+      "id": "export-5000-mixed-skip-pass",
+      "kind": "export",
+      "ledger_rows": 1,
+      "photos": {"anim.gif": "gif"},
+      "mapping": [],
+      "repeat_groups": [
+        {"count": 2500, "row": 1, "path": "@short_missing", "order_null": true},
+        {"count": 2500, "row": 1, "path": "anim.gif", "order_null": true}
+      ],
+      "expect_ok": true,
+      "expect_counts": {"photos_included": 0, "missing_count": 2500, "unsupported_count": 2500, "invalid_count": 0},
+      "expect_no_photos_entries": true
+    },
+    {
+      "id": "export-5001-mixed-skip-fail",
+      "kind": "export",
+      "ledger_rows": 1,
+      "photos": {"anim.gif": "gif"},
+      "mapping": [],
+      "repeat_groups": [
+        {"count": 2500, "row": 1, "path": "@short_missing", "order_null": true},
+        {"count": 2501, "row": 1, "path": "anim.gif", "order_null": true}
+      ],
+      "expect_ok": false,
+      "expect_error": "export_limit_exceeded"
+    },
+    {
+      "id": "interop-skill-export-fixture",
+      "kind": "fixture",
+      "path": "examples/photo-package-export-sample.zip",
+      "exported_at_ms": 1766300000000,
+      "expect_counts": {"photos_included": 4, "missing_count": 0, "unsupported_count": 0, "invalid_count": 0}
+    },
+    {
       "id": "export-duplicate-content-byte-count",
       "kind": "export",
       "ledger_rows": 2,
@@ -884,6 +918,18 @@
       "position_en": "Position unknown (photo record damaged)",
       "zh_template": "导出的第 {n} 条流水 · {position} · {filename} · {reason}",
       "expect_zh": "导出的第 3 条流水 · 位置未知（图片记录损坏） · 未知图片 · 缺少文件",
+      "forbid_zh": "第 位置未知"
+    },
+    {
+      "id": "display-whole-row-invalid-zh-final",
+      "kind": "display",
+      "n": 7,
+      "filename": "图片",
+      "reason_label": "图片记录损坏",
+      "position_zh": "位置未知（图片记录损坏）",
+      "position_en": "Position unknown (photo record damaged)",
+      "zh_template": "导出的第 {n} 条流水 · {position} · {filename} · {reason}",
+      "expect_zh": "导出的第 7 条流水 · 位置未知（图片记录损坏） · 图片 · 图片记录损坏",
       "forbid_zh": "第 位置未知"
     }
   ]

@@ -280,6 +280,30 @@ v12 起是不可逆的清理式迁移，旧版 App 完全不能打开 v12 库或
 - **owner 回传与核验**：owner 回传两个 SkillHub 页面与教程页链接（形如 `https://skillhub.cn/skills/<owner_handle>/<slug>`，不猜 handle）。worker 实测 HTTP 200、页面包含快速上手/教程内容、slug/版本/链接与 GitHub Release 一致；`pending_review`、被拒或不可达时保持 App 按钮隐藏并记录原因。
 - **回填 App（item 78-B 执行）**：核验通过后把最终 SkillHub 页面 URL 与教程页 URL 写入 `app/lib/src/skill_links.dart` 常量，并完成入口/真机复验。未回链前对应按钮为 `null` 隐藏，不显示占位/假 URL；GitHub 仓库渲染页 `https://github.com/SSRYLJRSS/rstar-jizhang/blob/main/docs/skills/quick-start.md` 仅作教程源或已实测 200 的早期兜底，不指向 `tree/main/skills/...` 源码目录；GitHub Release ZIP 资产只在实测 200 后显示。
 
+### 5.9 79-D 验收后的一次发布准备与交接（未执行）
+
+> 本节只记录 79-D 完成后的发布准备与交接顺序，不代表已经发布。GitHub release/tag、SkillHub 账号操作和 App 常量回填都必须等 79-D 全绿、合入 main，并由 owner 明确要求后再执行。
+
+- **发布版本固定**：规则作者 Skill `1.0.0`，转换 Skill `1.1.0`（含 `photo-package-v1` 导入制作、导出制作与统一校验）；不发布转换 Skill 的 `1.0.0` 基线，不创建 `rstar-ledger-converter-v1.0.0` tag/Release，也不使用 `latest` 代替版本 tag。版本唯一源仍是两个 `VERSION`，并与 `scripts/skill-distribution.json` 的 `version`/`file` 逐字符一致。
+- **79-D 发布前检查**：仓库根运行以下命令，全部退出 0 后才算具备发布交接条件：
+
+  ```sh
+  bash scripts/gate.sh
+  python3 scripts/package_rule_skill.py
+  python3 scripts/package_import_skill.py
+  python3 scripts/package_skillhub.py --skill rule-author
+  python3 scripts/package_skillhub.py --skill ledger-converter
+  python3 scripts/package_skillhub.py --check
+  ```
+
+  其中 `gate.sh` 已包含 `check-rule-skill`、`check-import-skill`、`check-skill-metadata`、`check-photo-package` 与 Android/Rust/Flutter 检查；再对两个 GitHub ZIP 与两个 SkillHub ZIP 分别解压，核对 `VERSION`、包内 `QUICKSTART.md`/`LICENSE`/`README.md`/`SHA256SUMS`，运行包根 `self_test.py --root .`。转换 Skill 的仓库自测应覆盖 `photo_vectors`（含固定 3 图缺 1、整行损坏、5,000/5,001 混合边界与导出夹具），并输出 `photo-package-v1.md sha256` 与 `standard-ledger-v1.md sha256`。
+- **确定性证据**：`package_import_skill.py`、`package_rule_skill.py` 与 `package_skillhub.py` 都使用排序条目与固定 ZIP 时间戳/权限。发布前用 `check-import-skill.sh`/`check-rule-skill.sh` 的两次打包 `cmp` 证据或自行重复打包再 `sha256sum` 比对，留存 ZIP 的 SHA-256；两次产物字节不一致、或包内 `SHA256SUMS` 不匹配，停止交接。
+- **GitHub 先发（owner 明确授权后）**：一次创建两个版本资产，文件名分别是 `rstar-rule-author-skill-1.0.0.zip` 与 `rstar-ledger-converter-skill-1.1.0.zip`，tag 分别是 `rstar-rule-author-v1.0.0` 与 `rstar-ledger-converter-v1.1.0`。每个 Release 上传对应 ZIP 与记录该 ZIP 摘要的 `SHA256SUMS`；下载回来后核对三者 SHA-256 一致，并实测资产 URL 返回 200，记录两个 Release 的最终资产 URL。
+- **通知 owner 同步 SkillHub**：GitHub 资产实测 200 后通知 owner，由 owner 用其已注册的 SkillHub 账号/页面/同步入口或已授权 CLI 发布上述两个版本，并回传 SkillHub 页面与教程页链接。worker 不接触账号、不代填凭据，`skh_...` 不得出现在命令行、脚本、仓库、文档或对话中。
+- **回链核验后才回填 App**：owner 回传链接后逐一实测 HTTP 200、页面可读且内容包含快速上手/教程、slug/版本/链接与 GitHub Release 一致。只有全部核验通过后，才把 SkillHub 页面/教程 URL 写入 `app/lib/src/skill_links.dart`，随后重新运行 `flutter test`、`flutter analyze` 与 `bash scripts/gate.sh`，并在 App 真机确认按钮打开的是已核验链接。
+- **回链前的兜底与红线**：未收到链接、审核中、被拒、超时或实测非 200 时，对应入口保持 `null` 隐藏，不显示占位页、假按钮或「即将上线」。可先使用已实测 200 的 GitHub 文档/Release 页面作为兜底；只有同样实测 200 的链接才可展示。不得在页面、文档或发布说明中把 SkillHub 写成已上线或已实测 200，也不得把本卡工作中的本地打包结果当成已发布。
+- **交接记录**：发布执行者留证 commit SHA、两个 tag/Release 资产 URL 与 ZIP SHA-256、包内自测/确定性检查结果、SkillHub 回传链接与 HTTP 状态、App 常量改动 commit 及复验结果。任何一步失败都停止后续步骤；未发布时保持本节「未执行」状态。
+
 ## 6. 回滚
 
 分支保护用 classic API 设置，只开了禁 force-push 与禁删除，直推仍允许。删除保护：

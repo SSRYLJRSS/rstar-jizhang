@@ -278,3 +278,13 @@ JPEG 85 白底、不承诺与记账页逐字节一致；崩溃瞬间孤儿按阈
 - 导出页保留旧「导出图片 ZIP」入口并注明「仅图片打包，含 manifest.csv；不含账单表/行映射」，新增「导出带图片的账单包（ZIP）」：`photoExportProbe` 保存回显 `exported_at_ms` 并在 begin 前校验一致；0 行提示「无业务流水可导出」，不确认/不调 begin/不写文件；超限只显示 `export_limit_exceeded` 固定上限文案；确认页展示范围/行数/图片/三类跳过/空间与冻结隐私文案，`storageFreeBytes(outDir)` 严格小于 `required_export_bytes` 拒绝、等于通过。SAF 保存区分成功/用户取消/保存失败，取消保存不等于导出取消，临时包保留供再选位置/重新导出并在成功、离开页面、重新导出或取消/失败时清理（含 `.part`）。结果先列缺图/不可打包/记录损坏三类明细再显示成功状态，K 优先 `source_order` 再取 `source_index + 1`，整行 `img_json` 损坏整体显示「位置未知（图片记录损坏）」，不显示原始 key/内部字段/reason 码；主文案区分零图、全跳过、正常/部分包含，部分成功不显示纯成功勾。
 - `l10n.dart` 枚举全部 `PHOTO_PKG_ERR:<code>`/`PHOTO_EXPORT_ERR:<code>` 中英文日常短句与脱敏未知兜底，主界面不显示稳定码/内部字段/原始 key/reason 码，诊断区仅显示脱敏码；owner 冻结英文文案保留在 `RstarStringsEn` 内并纳入术语守卫扫描，`app/test/l10n_test.dart` 只对完整冻结句做精确白名单豁免，其他 ledger/record 扫描照旧；同时补齐 §0.1 规则联网 5 个冻结 key（`rulesConsentSummary`/`rulesStopSemantics`/`rulesWithdrawInFlight`/`rulesReagreeKeepSwitches`/`rulesNetworkPaused`）中英文逐字基线。`PlatformChannel.storageFreeBytes` 与 `MainActivity` 的 `StatFs` 最小胶水不新增权限。测试新增 `app/test/photo_package_test.dart` 并扩展 `import_export_page_test.dart`/`platform_channel_test.dart`，覆盖 l10n、导入 probe/确认/冲突 200 与 201/纯损坏冲突/重复/竞争/空间/取消即时映射/撤销审计、导出 probe/0 行/超限/时间戳（含 begin 实参不一致）/空间边界/三类跳过/整行损坏/SAF 三态/导出中退出清理与临时文件清理；仅改 App UI/l10n/平台通道胶水/测试与文档，不改 Rust/bridge/FRB/生成物/`.so`/无障碍/Manifest/权限/Gradle/依赖。
 - 验收状态：定向测试（含 `l10n_test`）与 `flutter analyze` 通过；完整 `bash scripts/gate.sh` 通过（`GATE_EXIT=0`）；Android debug APK 构建成功（`flutter build apk --debug --no-pub` → `√ Built build\app\outputs\flutter-apk\app-debug.apk`）。未发布；未做 release 同签名真机导入/导出/补图撤销冒烟（遵守不覆盖用户数据：设备可连但未安装、未清数据、未改库），该项待 owner 明确确认后在专用测试数据环境补验。
+
+## 2026-12-22 带图片账单包导入、导出、补图与撤销（item 79；Skill 1.1.0 准备，未发布）
+
+现在可以把带图片的账单打成一个 ZIP 包，换设备或留备份时一起带走，也可以从这样的包把账目和图片重新导入 R星记账。
+
+- 导入时先只读检查手机空间和包内图片，再让你确认；符合条件的标准账单可以导入为新账单，之前导入过的同一份账单还可以补上图片。补图后可在成功卡片或导入批次里看到并撤销这次补图：只移除这次补上的图片引用，没有其他记录使用的图片文件会从手机里删掉，人工改过的记录不会被悄悄覆盖，撤销记录会保留。
+- 导出时可以选择时间范围，把当前账本的业务流水和能打包的图片放进同一个 ZIP；已删除、系统对账和退款系统行不会导出。缺图、格式不支持（含大于 8 MiB 的单张图片）或图片记录损坏的条目不会拖垮整包，而是逐条列明原因，再次导入时不会凭空生成图片。
+- 图片在包内按实际放入的顺序重新编号，原位置和缺图等信息保留在导出清单里。缺图、不可打包和记录损坏三类合计最多 5,000 条，清单最多 1 MiB；导入和导出用同一套上限。没有业务流水时不会生成空包（手机会提示「无业务流水可导出」）。
+- 保存和隐私：导出包只保存在你选择的位置，App 不会自动上传；如果保存到网盘或同步文件夹，是否上传由该服务设置决定。导入后原图保存在本机，若已开启云盘照片同步会按现有设置上传。图片里的 EXIF/GPS 信息不会自动清除，分享前请留意。
+- 转换 Skill 1.1.0 已准备好在本机制作、导出和校验带图片账单包，并通过与 App 的双向互导和往返自测；规则作者 Skill 保持 1.0.0。**两个版本目前都还没有发布到 GitHub 或 SkillHub**，等验收完成后由仓库 owner 按发布流程统一发布并核验下载链接。

@@ -699,6 +699,16 @@ def _expand_case_mapping(case):
             path = expand_path(base_path)
             order = None if order_null else order_start + i
             rows.append([data_row, path, order])
+    for repeat in case.get("repeat_groups", []):
+        count = repeat["count"]
+        data_row = repeat.get("row", 1)
+        base_path = repeat.get("path", "@short_missing")
+        order_null = repeat.get("order_null", False)
+        order_start = repeat.get("order_start", 1)
+        for i in range(count):
+            path = expand_path(base_path)
+            order = None if order_null else order_start + i
+            rows.append([data_row, path, order])
     return rows
 
 
@@ -1338,6 +1348,36 @@ def _exec_display_case(case, _work_dir):
     return 1
 
 
+def _exec_fixture_case(case, layout, _work_dir):
+    path = os.path.join(layout["skill_dir"], *case["path"].split("/"))
+    _assert(os.path.isfile(path), "vector %s: missing fixture %s" % (case["id"], case["path"]))
+    result = validate_photo_package.validate_photo_package_file(path)
+    _assert(result["ok"], "vector %s: fixture invalid: %s" % (case["id"], result["errors"]))
+    entries, _infos = _read_zip_dict(path)
+    manifest = json.loads(entries["export-manifest.json"].decode("utf-8"))
+    if "exported_at_ms" in case:
+        _assert(
+            manifest["exported_at_ms"] == case["exported_at_ms"],
+            "vector %s: fixture exported_at_ms mismatch" % case["id"],
+        )
+    counts = case.get("expect_counts")
+    if counts:
+        actual_counts = {
+            "photos_included": manifest["photos_included"],
+            "missing_count": manifest["missing_count"],
+            "unsupported_count": manifest["unsupported_count"],
+            "invalid_count": len(manifest["invalid_refs"]),
+        }
+        for key, expected in counts.items():
+            _assert(
+                actual_counts.get(key) == expected,
+                "vector %s: count %s=%s expected %s" % (
+                    case["id"], key, actual_counts.get(key), expected,
+                ),
+            )
+    return 1
+
+
 def test_photo_vectors(layout):
     vec_path = os.path.join(layout["skill_dir"], "test-vectors", "photo-cases.json")
     _assert(os.path.isfile(vec_path), "missing test-vectors/photo-cases.json")
@@ -1363,6 +1403,8 @@ def test_photo_vectors(layout):
                 _exec_supplement_case(case, work_dir)
             elif kind == "display":
                 _exec_display_case(case, work_dir)
+            elif kind == "fixture":
+                _exec_fixture_case(case, layout, work_dir)
             else:
                 raise TestFailure("unknown vector kind: " + str(kind))
     finally:
@@ -1377,7 +1419,8 @@ def test_photo_examples(layout):
     photos_dir = os.path.join(skill_dir, "examples", "photos-sample")
     ledger = os.path.join(skill_dir, "examples", "sample-ledger.csv")
     sample_zip = os.path.join(skill_dir, "examples", "photo-package-sample.zip")
-    for path in (template, mapping, sample_zip):
+    export_sample_zip = os.path.join(skill_dir, "examples", "photo-package-export-sample.zip")
+    for path in (template, mapping, sample_zip, export_sample_zip):
         _assert(os.path.isfile(path), "missing photo example file: " + os.path.basename(path))
     for name in ("receipt-1.png", "receipt-2.jpg", "receipt-3.webp"):
         _assert(os.path.isfile(os.path.join(photos_dir, name)), "missing synthetic example image: " + name)
@@ -1412,14 +1455,108 @@ def test_photo_examples(layout):
         _assert(rc == 0, "sample export failed: %s" % (out + err))
         result = validate_photo_package.validate_photo_package_file(exported)
         _assert(result["ok"], "sample export invalid: %s" % (result["errors"],))
+        with open(export_sample_zip, "rb") as expected_handle, open(exported, "rb") as actual_handle:
+            _assert(
+                expected_handle.read() == actual_handle.read(),
+                "examples/photo-package-export-sample.zip is not reproducible from sources",
+            )
         entries, _infos = _read_zip_dict(exported)
         manifest = json.loads(entries["export-manifest.json"].decode("utf-8"))
         _assert(manifest["kind"] == "export" and manifest["exported_at_ms"] == 1766300000000, "sample export manifest fields wrong")
         _assert(manifest["photos_included"] == 4, "sample export should include four photo entries")
         _assert(manifest["photo_bytes"] == 69 + 69 + 160 + 42, "sample export photo_bytes should count repeated entries")
+
+        interop_dir = os.path.join(tmp, "interop-fixture")
+        os.makedirs(interop_dir)
+        built_interop = _build_interop_fixture(interop_dir)
+        interop_result = validate_photo_package.validate_photo_package_file(built_interop)
+        _assert(interop_result["ok"], "interop fixture invalid: %s" % (interop_result["errors"],))
+        if layout["mode"] == "repo":
+            repo_root = os.path.dirname(os.path.dirname(skill_dir))
+            committed_fixture = os.path.join(
+                repo_root,
+                "crates",
+                "rstar-storage",
+                "tests",
+                "fixtures",
+                "photo-package-skill-export-v1.zip",
+            )
+            _assert(
+                os.path.isfile(committed_fixture),
+                "missing committed interop fixture: crates/rstar-storage/tests/fixtures/photo-package-skill-export-v1.zip",
+            )
+            with open(committed_fixture, "rb") as expected_handle, open(built_interop, "rb") as actual_handle:
+                _assert(
+                    expected_handle.read() == actual_handle.read(),
+                    "committed interop fixture differs from deterministic Skill export",
+                )
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    return 3
+    return 5
+
+
+def _build_interop_fixture(work_dir):
+    photos_dir = os.path.join(work_dir, "photos")
+    os.makedirs(photos_dir)
+    for rel, token in (("second.png", "png"), ("third.webp", "webp")):
+        with open(os.path.join(photos_dir, rel), "wb") as handle:
+            handle.write(_image_bytes(token, rel))
+    rows = [
+        [
+            "支出", "2026-08-15 10:30:00", "餐饮", "午餐", "12.34", "现金",
+            "", "", "", "", "", "", "合成互导一", "CNY", "", "", "", "",
+        ],
+        [
+            "支出", "2026-08-15 11:00:00", "餐饮", "早餐", "5.67", "现金",
+            "", "", "", "", "", "", "合成互导二", "CNY", "", "", "", "",
+        ],
+    ]
+    ledger_path = os.path.join(work_dir, "ledger.csv")
+    with open(ledger_path, "wb") as handle:
+        handle.write(
+            ledger_common.write_csv_bytes(
+                ledger_common.STANDARD_HEADERS,
+                rows,
+                include_bom=True,
+            )
+        )
+    mapping_path = os.path.join(work_dir, "mapping.csv")
+    _write_synthetic_mapping(mapping_path, [
+        [1, "missing.png", 1],
+        [1, "second.png", 2],
+        [1, "third.webp", 3],
+        [2, "", 1],
+    ])
+    out_path = os.path.join(work_dir, "photo-package-skill-export-v1.zip")
+    rc, out, err = _run_cli(export_photo_package.main, [
+        "--ledger", ledger_path,
+        "--photos-dir", photos_dir,
+        "--mapping", mapping_path,
+        "--out", out_path,
+        "--exported-at-ms", "1766300000000",
+    ])
+    _assert(rc == 0, "interop fixture export failed: %s" % (out + err))
+    entries, _infos = _read_zip_dict(out_path)
+    manifest = json.loads(entries["export-manifest.json"].decode("utf-8"))
+    _assert(manifest["photos_included"] == 2, "interop fixture photo count mismatch")
+    _assert(manifest["missing_count"] == 1, "interop fixture missing count mismatch")
+    _assert(manifest["unsupported_count"] == 0, "interop fixture unsupported count mismatch")
+    _assert(len(manifest["invalid_refs"]) == 1, "interop fixture invalid count mismatch")
+    _assert(
+        manifest["missing_photos"][0]["data_row"] == 1
+        and manifest["missing_photos"][0]["source_order"] == 1,
+        "interop fixture missing source_order mismatch",
+    )
+    invalid = manifest["invalid_refs"][0]
+    _assert(
+        invalid["data_row"] == 2
+        and invalid["source_order"] is None
+        and invalid["source_index"] is None
+        and invalid["key"] == ""
+        and invalid["reason"] == "invalid_img_json",
+        "interop fixture whole-row invalid vector mismatch",
+    )
+    return out_path
 
 
 def main(argv):
