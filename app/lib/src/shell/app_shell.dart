@@ -31,6 +31,7 @@ import '../format.dart';
 import '../fx/fx_consent.dart';
 import '../fx/fx_service.dart' show kFxConsentVersion;
 import '../l10n.dart';
+import '../network_gate.dart';
 import '../reminder_planner.dart';
 import '../pages/accounts_page.dart';
 import '../pages/books/book_form_sheet.dart';
@@ -452,6 +453,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Future<void> _refreshAll() async {
     final previousBookId = _currentBookId;
     await _loadShellState();
+    // 子页返回（含库切换/恢复）补读总开关；不是恢复热路径的唯一挂点。
+    await NetworkGate.instance.reload();
     await _syncAutoMirror();
     if (_currentBookId == previousBookId) {
       await _homeKey.currentState?.reload();

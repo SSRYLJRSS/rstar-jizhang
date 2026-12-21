@@ -4,9 +4,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rstar_flutter/src/update/update_schedule.dart';
 import 'package:rstar_flutter/src/update/update_state.dart';
 
+import 'support/network_gate_test_support.dart';
+
 int _ms(DateTime local) => local.millisecondsSinceEpoch;
 
 void main() {
+  setUp(() {
+    useNetworkGateForTest();
+  });
+
   group('最近检查点', () {
     final cases = <String, (DateTime, DateTime)>{
       '08:59 → 前一天 16:00': (

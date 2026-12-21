@@ -6,6 +6,7 @@ library;
 
 import 'cloud/alipan.dart' show AlipanException;
 import 'l10n.dart';
+import 'network_gate.dart' show NetworkDisabledException;
 import 'rust/api.dart' show BridgeError, DetailDto;
 
 // 分 → 元文案随本文件一并导出（页面只需 import format.dart）
@@ -34,6 +35,20 @@ String diagErrorSummary(Object e, {int maxChars = 500}) {
 /// [fallback] 用于调用点已有更具体语境（如「保存失败」「加载失败」）时替代通用文案。
 String userError(Object e, RstarStrings s, {String? fallback}) {
   final message = e is BridgeError ? e.message : '$e';
+  // 联网总开关关闭的文案优先级（ADR-0091）：
+  // 1) 阿里云盘异常且 code=network_disabled → 阿里云盘专用键；
+  // 2) 其余 network_disabled（NetworkDisabledException / AutoSubException /
+  //    字符串首段 / Bridge 错误码）→ 通用键；
+  // 3) 之后才走既有 AlipanException 其他分支、稳定前缀与关键词猜测。
+  // 任何 network_disabled 都不得落入“检查网络” errNetwork。
+  if (e is AlipanException &&
+      (e.code ?? '').trim().toLowerCase() == 'network_disabled') {
+    return s.alipanErrorNetworkDisabled;
+  }
+  if (e is NetworkDisabledException ||
+      _networkDisabledCodePattern.hasMatch(message)) {
+    return s.networkDisabledGeneric;
+  }
   // 公开边界注册的稳定机器前缀：按错误码映射，未知码回退各自通用文案，
   // 任何前缀都不进入下面的关键词猜测或 fallback（避免泄露存储层细节）。
   if (message.contains('TRANSFER_ERR:')) return transferErrorText(e, s);
@@ -329,6 +344,10 @@ String formatFxRateE8(int rateE8) {
 }
 
 bool _containsAny(String text, List<String> hints) => hints.any(text.contains);
+
+final RegExp _networkDisabledCodePattern = RegExp(
+  r'(^|[:：\s])network_disabled(?![A-Za-z0-9_])',
+);
 
 // 分类关键词只用来决定展示哪条通用文案，不改变错误本身。
 const _networkHints = <String>[

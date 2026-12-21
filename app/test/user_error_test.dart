@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rstar_flutter/src/cloud/alipan.dart';
 import 'package:rstar_flutter/src/format.dart';
 import 'package:rstar_flutter/src/l10n.dart';
+import 'package:rstar_flutter/src/network_gate.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 
 const zh = RstarStringsZh();
@@ -175,6 +176,62 @@ void main() {
       expect(
         userError(e, zh, fallback: zh.backupCloudFailed),
         isNot(contains(e.message)),
+      );
+    }
+  });
+
+  test('联网总开关关闭优先映射专用文案且不落入「检查网络」', () {
+    const disabled = NetworkDisabledException();
+    expect(NetworkDisabledException.code, 'network_disabled');
+    expect(disabled.toString(), startsWith('network_disabled'));
+    expect(disabled.toString(), isNot(contains('NetworkDisabledException')));
+
+    for (final s in <RstarStrings>[zh, en]) {
+      expect(userError(disabled, s), s.networkDisabledGeneric);
+      expect(
+        userError(const NetworkDisabledException('raw detail'), s),
+        s.networkDisabledGeneric,
+      );
+      expect(
+        userError(Exception('network_disabled: raw detail'), s),
+        s.networkDisabledGeneric,
+      );
+      expect(
+        userError(
+          const BridgeError(message: '网络错误: network_disabled: raw detail'),
+          s,
+        ),
+        s.networkDisabledGeneric,
+      );
+      expect(
+        userError(const BridgeError(message: 'network_disabled'), s),
+        s.networkDisabledGeneric,
+      );
+      expect(
+        userError(disabled, s, fallback: s.msgSaveFailed),
+        s.networkDisabledGeneric,
+      );
+      final alipanDisabled = userError(
+        AlipanException('联网总开关已关闭', code: 'network_disabled'),
+        s,
+        fallback: s.msgSaveFailed,
+      );
+      expect(alipanDisabled, s.alipanErrorNetworkDisabled);
+      expect(alipanDisabled, isNot(s.errNetwork));
+      expect(
+        userError(
+          AlipanException('network_disabled', code: ' NETWORK_DISABLED '),
+          s,
+        ),
+        s.alipanErrorNetworkDisabled,
+      );
+      // code 优先于 401/429 等既有分类，不误报需重新登录或网络失败。
+      expect(
+        userError(
+          AlipanException('opaque', statusCode: 401, code: 'network_disabled'),
+          s,
+        ),
+        s.alipanErrorNetworkDisabled,
       );
     }
   });

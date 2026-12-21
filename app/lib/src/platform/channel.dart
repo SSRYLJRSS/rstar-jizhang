@@ -10,6 +10,20 @@ import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, kIsWeb, visibleForTesting;
 import 'package:flutter/services.dart';
 
+import '../network_gate.dart';
+
+/// 平台动作详细结果（ADR-0091 Q2-A）：区分总开关拦截与真正打开失败。
+enum PlatformActionResult {
+  /// 动作已成功执行（已交给系统浏览器/已启动授权页）。
+  ok,
+
+  /// 总开关开启但系统侧失败/超时/平台不可用。
+  failed,
+
+  /// 联网总开关关闭或未就绪，未调用原生。
+  networkDisabled,
+}
+
 /// SAF 选文件结果：`path != null` 成功；`cancelled` 用户取消；否则带错误码。
 class PickedFile {
   /// 创建结果。
@@ -551,23 +565,41 @@ class PlatformChannel {
   /// 可复制链接比让按钮一直无响应更可靠。
   static const Duration kOpenUrlTimeout = Duration(seconds: 5);
 
-  /// 用系统浏览器打开 URL（更新页 Release 页等外部链接）。
-  static Future<bool> openUrl(
+  /// 用系统浏览器打开 URL（详细结果；总开关关闭时返回 [PlatformActionResult.networkDisabled]）。
+  static Future<PlatformActionResult> openUrlResult(
     String url, {
     Duration timeout = kOpenUrlTimeout,
   }) async {
     try {
-      return await _channel
+      await NetworkGate.instance.guard();
+    } on NetworkDisabledException {
+      return PlatformActionResult.networkDisabled;
+    }
+    try {
+      final opened =
+          await _channel
               .invokeMethod<bool>('openUrl', <String, Object?>{'url': url})
               .timeout(timeout) ??
           false;
+      return opened ? PlatformActionResult.ok : PlatformActionResult.failed;
     } on TimeoutException {
-      return false;
+      return PlatformActionResult.failed;
     } on PlatformException {
-      return false;
+      return PlatformActionResult.failed;
     } on MissingPluginException {
-      return false;
+      return PlatformActionResult.failed;
     }
+  }
+
+  /// 用系统浏览器打开 URL（更新页 Release 页等外部链接）。
+  ///
+  /// 保留旧 bool 签名兼容既有调用方/测试；内部走 [openUrlResult]。
+  static Future<bool> openUrl(
+    String url, {
+    Duration timeout = kOpenUrlTimeout,
+  }) async {
+    final result = await openUrlResult(url, timeout: timeout);
+    return result == PlatformActionResult.ok;
   }
 
   /// 让用户选一个文件（SAF），带限额复制到 cache。
@@ -853,6 +885,33 @@ class PlatformChannel {
     }
   }
 
+  /// 打开应用内阿里云盘网页授权页（详细结果；总开关关闭时不调原生）。
+  ///
+  /// [state] 为本次授权会话的一次性随机值，原生侧用它校验回调。
+  static Future<PlatformActionResult> startAlipanAuthResult(
+    String url, {
+    required String state,
+  }) async {
+    try {
+      await NetworkGate.instance.guard();
+    } on NetworkDisabledException {
+      return PlatformActionResult.networkDisabled;
+    }
+    try {
+      final started =
+          await _channel.invokeMethod<bool>(
+            'startAlipanAuth',
+            <String, Object?>{'url': url, 'state': state},
+          ) ??
+          false;
+      return started ? PlatformActionResult.ok : PlatformActionResult.failed;
+    } on PlatformException {
+      return PlatformActionResult.failed;
+    } on MissingPluginException {
+      return PlatformActionResult.failed;
+    }
+  }
+
   /// 打开应用内阿里云盘网页授权页（WebView，自动提取 code）。
   ///
   /// [state] 为本次授权会话的一次性随机值，原生侧用它校验回调。
@@ -860,17 +919,8 @@ class PlatformChannel {
     String url, {
     required String state,
   }) async {
-    try {
-      return await _channel.invokeMethod<bool>(
-            'startAlipanAuth',
-            <String, Object?>{'url': url, 'state': state},
-          ) ??
-          false;
-    } on PlatformException {
-      return false;
-    } on MissingPluginException {
-      return false;
-    }
+    final result = await startAlipanAuthResult(url, state: state);
+    return result == PlatformActionResult.ok;
   }
 
   /// 指定包名是否已安装（保留：后续移动应用一键授权用）。

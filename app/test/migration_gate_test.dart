@@ -8,10 +8,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/main.dart';
 import 'package:rstar_flutter/src/db.dart';
 import 'package:rstar_flutter/src/l10n.dart';
+import 'package:rstar_flutter/src/network_gate.dart';
 import 'package:rstar_flutter/src/photo_store.dart';
 import 'package:rstar_flutter/src/platform/channel.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/rust/frb_generated.dart';
+import 'package:rstar_flutter/src/shell/app_shell.dart';
+import 'package:rstar_flutter/src/update/update_flow.dart';
 
 import 'support/l10n_test_harness.dart';
 
@@ -28,6 +31,8 @@ class _GateApi implements RustLibApi {
   int openDbCalls = 0;
   int previewCalls = 0;
   int confirmCalls = 0;
+  int networkEnabledReads = 0;
+  String getConfigValue = '';
 
   @override
   dynamic noSuchMethod(Invocation invocation) {
@@ -44,7 +49,9 @@ class _GateApi implements RustLibApi {
         final token = invocation.namedArguments[#confirmToken] as String;
         return onConfirm(dir, token);
       case #crateApiGetConfig:
-        return Future<String>.value('');
+        final key = invocation.namedArguments[#key] as String?;
+        if (key == kNetworkEnabledKey) networkEnabledReads++;
+        return Future<String>.value(getConfigValue);
       case #crateApiListBooks:
         return Future<List<BookDto>>.value(const <BookDto>[]);
       case #crateApiListCurrencies:
@@ -167,9 +174,23 @@ void main() {
     }
   }
 
+  // addTearDown 必须在 testWidgets 回调体内注册：它晚于 binding.postTest 注册，
+  // 因而先于不变量校验执行，能取消 UpdateFlow 启动调度留下的 Timer。
+  void cleanupGateAndUpdateFlow() {
+    addTearDown(() {
+      UpdateFlow.instance.resetForTest();
+      NetworkGate.instance.resetForTest();
+    });
+  }
+
+  Future<void> pumpRstarApp(WidgetTester tester) async {
+    cleanupGateAndUpdateFlow();
+    await tester.pumpWidget(const RstarApp());
+  }
+
   Future<void> pumpGate(WidgetTester tester, _GateApi api) async {
     RustLib.initMock(api: api);
-    await tester.pumpWidget(const RstarApp());
+    await pumpRstarApp(tester);
     await pumpUntil(
       tester,
       () => find
@@ -290,6 +311,9 @@ void main() {
     );
     await pumpGate(tester, api);
     expect(find.byKey(const Key('migration-preview-dialog')), findsOneWidget);
+    expect(NetworkGate.instance.storeReady, isFalse);
+    expect(NetworkGate.instance.isLoadedForRestore, isFalse);
+    expect(api.networkEnabledReads, 0);
 
     await tester.tap(find.byKey(const Key('migration-preview-confirm')));
     await pumpUntil(
@@ -302,7 +326,43 @@ void main() {
     expect(api.confirmCalls, 1);
     expect(find.byKey(const Key('migration-preview-dialog')), findsNothing);
     expect(find.byType(MaterialApp), findsOneWidget);
+    expect(NetworkGate.instance.storeReady, isTrue);
+    expect(NetworkGate.instance.isLoadedForRestore, isTrue);
+    expect(NetworkGate.instance.enabled, isTrue);
+    expect(api.networkEnabledReads, greaterThanOrEqualTo(1));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('正常打开数据库：先 attach/reload 完成再发布 AppShell', (tester) async {
+    final api = _GateApi(
+      preview: _preview(),
+      openDb: (dir, call) => _appInfo(pending: false),
+      onConfirm: (dir, token) async => _appInfo(pending: false),
+    );
+    RustLib.initMock(api: api);
+    await pumpRstarApp(tester);
+    await pumpUntil(tester, () => find.byType(AppShell).evaluate().isNotEmpty);
+    expect(NetworkGate.instance.storeReady, isTrue);
+    expect(NetworkGate.instance.isLoadedForRestore, isTrue);
+    expect(NetworkGate.instance.enabled, isTrue);
+    expect(api.networkEnabledReads, greaterThanOrEqualTo(1));
+    expect(find.byKey(const Key('migration-preview-dialog')), findsNothing);
+  });
+
+  testWidgets('正常打开数据库且 config=0：发布 AppShell 时 gate 已加载关闭', (tester) async {
+    final api = _GateApi(
+      preview: _preview(),
+      openDb: (dir, call) => _appInfo(pending: false),
+      onConfirm: (dir, token) async => _appInfo(pending: false),
+    )..getConfigValue = '0';
+    RustLib.initMock(api: api);
+    await pumpRstarApp(tester);
+    await pumpUntil(tester, () => find.byType(AppShell).evaluate().isNotEmpty);
+    expect(NetworkGate.instance.storeReady, isTrue);
+    expect(NetworkGate.instance.isLoadedForRestore, isTrue);
+    expect(NetworkGate.instance.enabled, isFalse);
+    expect(NetworkGate.instance.wasLoadedOff, isTrue);
+    expect(api.networkEnabledReads, greaterThanOrEqualTo(1));
   });
 
   testWidgets('确认直接透传首屏 token，preview_changed 后刷新预览需二次确认', (tester) async {
@@ -358,7 +418,7 @@ void main() {
       onConfirm: (dir, token) async => _appInfo(pending: false),
     );
     RustLib.initMock(api: api);
-    await tester.pumpWidget(const RstarApp());
+    await pumpRstarApp(tester);
     await pumpUntil(
       tester,
       () => find
@@ -387,7 +447,7 @@ void main() {
       onConfirm: (dir, token) async => _appInfo(pending: false),
     );
     RustLib.initMock(api: api);
-    await tester.pumpWidget(const RstarApp());
+    await pumpRstarApp(tester);
     await pumpUntil(
       tester,
       () => find
@@ -407,7 +467,7 @@ void main() {
       onConfirm: (dir, token) async => _appInfo(pending: false),
     );
     RustLib.initMock(api: api);
-    await tester.pumpWidget(const RstarApp());
+    await pumpRstarApp(tester);
     await pumpUntil(
       tester,
       () => find
@@ -431,7 +491,7 @@ void main() {
       onConfirm: (dir, token) async => _appInfo(pending: false),
     );
     RustLib.initMock(api: api);
-    await tester.pumpWidget(const RstarApp());
+    await pumpRstarApp(tester);
     await pumpUntil(
       tester,
       () => find

@@ -189,6 +189,8 @@ abstract class RstarStrings {
   String get errPermission; // 权限不足
   String get errStorage; // 存储异常
   String get errGeneric; // 通用操作失败
+  String get networkDisabledGeneric; // 联网总开关已关闭（通用）
+  String get alipanErrorNetworkDisabled; // 联网总开关已关闭（阿里云盘专用）
   String get msgSelectCategory; // 请选择分类
 
   // ---- 通用表单（管理页组 WP-13） ----
@@ -2999,6 +3001,9 @@ abstract class RstarStrings {
   /// 原因：无法识别当前版本。
   String get updateReasonVersionUnknown;
 
+  /// 原因：联网总开关已关闭，未检查更新。
+  String get updateReasonNetworkDisabled;
+
   // ---- 记一笔（UI-04） ----
   /// 常用分类分组标题。
   String get commonCategories;
@@ -4662,6 +4667,11 @@ class RstarStringsZh extends RstarStrings {
   String get errStorage => '存储异常，请重试';
   @override
   String get errGeneric => '操作失败，请重试';
+  @override
+  String get networkDisabledGeneric => '联网总开关已关闭。如需联网，请到「设置 → 联网控制」开启。';
+  @override
+  String get alipanErrorNetworkDisabled =>
+      '联网总开关已关闭，暂不能连接阿里云盘。可在「设置 → 联网控制」开启。';
   @override
   String get msgSelectCategory => '请选择分类';
 
@@ -7357,6 +7367,8 @@ class RstarStringsZh extends RstarStrings {
   String get updateReasonBadResponse => '响应异常（可能需要登录 Wi-Fi）';
   @override
   String get updateReasonVersionUnknown => '无法识别当前版本';
+  @override
+  String get updateReasonNetworkDisabled => '联网总开关已关闭，未检查更新。可在「设置 → 联网控制」开启。';
 
   @override
   String get commonCategories => '常用分类';
@@ -8639,6 +8651,12 @@ class RstarStringsEn extends RstarStrings {
   String get errStorage => 'Storage error. Please try again.';
   @override
   String get errGeneric => 'Operation failed. Please try again.';
+  @override
+  String get networkDisabledGeneric =>
+      'Network master switch is off. To use network features, turn it on in Settings → Network controls.';
+  @override
+  String get alipanErrorNetworkDisabled =>
+      "Network master switch is off, so Aliyun Drive can't be reached. Turn it on in Settings → Network controls.";
   @override
   String get msgSelectCategory => 'Select a category';
 
@@ -11524,6 +11542,9 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get updateReasonVersionUnknown =>
       'Current version cannot be recognized';
+  @override
+  String get updateReasonNetworkDisabled =>
+      "Network master switch is off, so updates weren't checked. Turn it on in Settings → Network controls.";
 
   @override
   String get commonCategories => 'Common categories';

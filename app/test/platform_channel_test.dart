@@ -8,11 +8,18 @@ import 'package:flutter/services.dart'
     show MethodCall, MethodChannel, PlatformException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rstar_flutter/src/format.dart';
+import 'package:rstar_flutter/src/network_gate.dart';
 import 'package:rstar_flutter/src/platform/channel.dart';
 import 'package:rstar_flutter/src/rust/api.dart' show BridgeError;
 
+import 'support/network_gate_test_support.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() {
+    useNetworkGateForTest();
+  });
 
   const channel = MethodChannel('com.cxincx.rstar_flutter/platform');
 
@@ -44,6 +51,106 @@ void main() {
     addTearDown(() => binaryMessenger.setMockMethodCallHandler(channel, null));
 
     expect(await PlatformChannel.openUrl('https://example.com/'), isTrue);
+  });
+
+  test('openUrlResult 区分 ok/failed/networkDisabled，关闭时不调原生', () async {
+    final binaryMessenger = messenger();
+    var calls = 0;
+    Object? nextResult = true;
+    binaryMessenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+      if (call.method != 'openUrl') return null;
+      calls++;
+      final value = nextResult;
+      if (value is Exception) throw value;
+      return value;
+    });
+    addTearDown(() => binaryMessenger.setMockMethodCallHandler(channel, null));
+
+    expect(
+      await PlatformChannel.openUrlResult('https://example.com/'),
+      PlatformActionResult.ok,
+    );
+    nextResult = false;
+    expect(
+      await PlatformChannel.openUrlResult('https://example.com/'),
+      PlatformActionResult.failed,
+    );
+    nextResult = PlatformException(code: 'no_browser');
+    expect(
+      await PlatformChannel.openUrlResult('https://example.com/'),
+      PlatformActionResult.failed,
+    );
+    expect(calls, 3);
+
+    NetworkGate.instance.overrideForTest(enabled: false);
+    expect(
+      await PlatformChannel.openUrlResult('https://example.com/'),
+      PlatformActionResult.networkDisabled,
+    );
+    expect(await PlatformChannel.openUrl('https://example.com/'), isFalse);
+    expect(calls, 3);
+  });
+
+  test('startAlipanAuthResult 区分 ok/failed/networkDisabled，关闭时不调原生', () async {
+    final binaryMessenger = messenger();
+    var calls = 0;
+    Object? nextResult = true;
+    Map<Object?, Object?>? lastArgs;
+    binaryMessenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+      if (call.method != 'startAlipanAuth') return null;
+      calls++;
+      lastArgs = call.arguments as Map<Object?, Object?>?;
+      final value = nextResult;
+      if (value is Exception) throw value;
+      return value;
+    });
+    addTearDown(() => binaryMessenger.setMockMethodCallHandler(channel, null));
+
+    expect(
+      await PlatformChannel.startAlipanAuthResult(
+        'https://example.com/auth',
+        state: 's1',
+      ),
+      PlatformActionResult.ok,
+    );
+    expect(lastArgs, <Object?, Object?>{
+      'url': 'https://example.com/auth',
+      'state': 's1',
+    });
+    nextResult = false;
+    expect(
+      await PlatformChannel.startAlipanAuthResult(
+        'https://example.com/auth',
+        state: 's2',
+      ),
+      PlatformActionResult.failed,
+    );
+    nextResult = PlatformException(code: 'auth_unavailable');
+    expect(
+      await PlatformChannel.startAlipanAuthResult(
+        'https://example.com/auth',
+        state: 's2',
+      ),
+      PlatformActionResult.failed,
+    );
+    expect(calls, 3);
+
+    NetworkGate.instance.overrideForTest(enabled: false);
+    expect(
+      await PlatformChannel.startAlipanAuthResult(
+        'https://example.com/auth',
+        state: 's3',
+      ),
+      PlatformActionResult.networkDisabled,
+    );
+    expect(
+      await PlatformChannel.startAlipanAuth(
+        'https://example.com/auth',
+        state: 's3',
+      ),
+      isFalse,
+    );
+    expect(calls, 3);
   });
 
   test('pickFile 透传 cache 副本标记与显示名', () async {

@@ -16,6 +16,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../network_gate.dart';
 import '../platform/channel.dart';
 import 'update_schedule.dart';
 import 'update_state.dart';
@@ -102,6 +103,7 @@ class HttpUpdateTransport implements UpdateTransport {
     required Map<String, String> headers,
     bool followRedirects = true,
   }) async {
+    await NetworkGate.instance.guard();
     final client = HttpClient()..connectionTimeout = kUpdateConnectTimeout;
     try {
       // 整体超时覆盖 getUrl、close 与读完 body；超时后 finally 关连接中止请求。
@@ -227,6 +229,9 @@ enum UpdateUnknownReason {
 
   /// 本地版本名无法解析成 `X.Y.Z`。
   versionUnknown,
+
+  /// 联网总开关已关闭或执行中关闭（ADR-0091）。
+  networkDisabled,
 }
 
 // 版本号按「点分数字段」解析，段数不固定（`1.50`、`1.2.1`、`1.2.3.4` 都合法）。
@@ -463,21 +468,26 @@ class UpdateChecker {
   Future<UpdateResult?> check({bool manual = false}) {
     final pending = _inflight;
     if (pending != null) return pending;
+    late final Future<UpdateResult?> run;
+    run = _guardThenRunCheck(manual).whenComplete(() {
+      if (identical(_inflight, run)) _inflight = null;
+    });
+    _inflight = run;
+    return run;
+  }
+
+  Future<UpdateResult?> _guardThenRunCheck(bool manual) async {
+    await NetworkGate.instance.guard();
     final now = _now();
     final nowMs = now.millisecondsSinceEpoch;
     if (manual) {
       final delta = nowMs - _lastManualStartMs;
       if (delta >= 0 && delta < kManualCheckDebounce.inMilliseconds) {
-        return Future<UpdateResult?>.value();
+        return null;
       }
       _lastManualStartMs = nowMs;
     }
-    late final Future<UpdateResult?> run;
-    run = _runCheck(manual, now, nowMs).whenComplete(() {
-      if (identical(_inflight, run)) _inflight = null;
-    });
-    _inflight = run;
-    return run;
+    return _runCheck(manual, now, nowMs);
   }
 
   /// 读取当前本地状态（自动开关、待投递提示等 UI 需要）。
@@ -510,114 +520,155 @@ class UpdateChecker {
   }
 
   Future<UpdateResult?> _runCheck(bool manual, DateTime now, int nowMs) async {
-    var state = await _store.load();
-    if (!manual) {
-      if (!isUpdateCheckDue(state, now.toLocal(), nowMs)) return null;
-      if (_within(nowMs, state.lastAttemptMs, kAutoRetryBlock)) return null;
-    } else if (state.pendingPromptVersion.isNotEmpty) {
-      // 手动检查由关于页自己展示结果，旧的自动待投递提示不应再冒出来。
-      state = state.copyWith(pendingPromptVersion: '');
-      await _store.save(state);
-    }
-
-    final local = parseVersion(await _safeLocalVersion());
-    if (local == null) {
-      // 本地版本不可解析时不能判「已是最新」：宁可说无法确定。
-      await _markFailure(state, nowMs);
-      return const UpdateUnknown(UpdateUnknownReason.versionUnknown);
-    }
-
+    UpdateState? loadedState;
+    String? pendingSnapshot;
+    var clearedPending = false;
     try {
-      final tag = await _probeTag();
-      final remote = parseTagVersion(tag);
-      if (remote == null) {
-        await _markFailure(state, nowMs);
-        return const UpdateUnknown(UpdateUnknownReason.badResponse);
-      }
-      final versionText = remote.display;
-      final ignored = versionText == state.skippedVersion;
-      if (compareVersions(remote, local) <= 0 || ignored) {
-        // 已是最新（含用户忽略的版本）：清掉旧的新版本缓存，避免下次 304
-        // 拿旧版本信息误导 UI。保留被忽略的版本号，让手动检查能说清楚原因。
-        await _markSuccess(
-          state,
-          nowMs,
-          replaceKnownAvailable: true,
-          pendingPromptVersion: '',
-        );
-        return UpToDate(skippedVersion: ignored ? versionText : null);
+      await NetworkGate.instance.guard();
+      var state = await _store.load();
+      loadedState = state;
+      pendingSnapshot = state.pendingPromptVersion;
+      await NetworkGate.instance.guard();
+      if (!manual) {
+        if (!isUpdateCheckDue(state, now.toLocal(), nowMs)) return null;
+        if (_within(nowMs, state.lastAttemptMs, kAutoRetryBlock)) return null;
+      } else if (state.pendingPromptVersion.isNotEmpty) {
+        // 手动检查先记快照再清盘；执行中翻转时恢复该快照。
+        clearedPending = true;
+        state = state.copyWith(pendingPromptVersion: '');
+        await _store.save(state);
+        await NetworkGate.instance.guard();
       }
 
-      // 探针已确认远端 tag 高于本地。详情请求只负责补齐大小与说明；网络或
-      // API 失败时不能把已确认的新版本降级成 Unknown（国内常见探针可用、
-      // 详情 API 被墙），按「有新版本、详情未知」返回，仍可打开 Release 页。
-      _ReleaseDetails? details;
-      try {
-        details = await _fetchRelease(tag, state);
-      } catch (error) {
-        if (_transportFailureReason(error) == null) rethrow;
-        details = null;
+      final localRaw = await _safeLocalVersion();
+      await NetworkGate.instance.guard();
+      final local = parseVersion(localRaw);
+      if (local == null) {
+        // 本地版本不可解析时不能判「已是最新」：宁可说无法确定。
+        await _markFailure(state, nowMs);
+        await NetworkGate.instance.guard();
+        return const UpdateUnknown(UpdateUnknownReason.versionUnknown);
       }
-      final pendingPrompt = manual ? '' : versionText;
-      if (details == null) {
-        // 304 只代表 API 内容没变，不代表本地已是最新：探针已确认远端 tag
-        // 高于本地，必须沿用已知的新版本结论，不能降级成 UpToDate。
-        // 详情请求失败同样落到这里：有同 tag 缓存就沿用，没有就只报版本号。
-        final cached = state.knownAvailableTag == tag;
+
+      try {
+        final tag = await _probeTag();
+        await NetworkGate.instance.guard();
+        final remote = parseTagVersion(tag);
+        if (remote == null) {
+          await _markFailure(state, nowMs);
+          await NetworkGate.instance.guard();
+          return const UpdateUnknown(UpdateUnknownReason.badResponse);
+        }
+        final versionText = remote.display;
+        final ignored = versionText == state.skippedVersion;
+        if (compareVersions(remote, local) <= 0 || ignored) {
+          // 已是最新（含用户忽略的版本）：清掉旧的新版本缓存，避免下次 304
+          // 拿旧版本信息误导 UI。保留被忽略的版本号，让手动检查能说清楚原因。
+          await _markSuccess(
+            state,
+            nowMs,
+            replaceKnownAvailable: true,
+            pendingPromptVersion: '',
+          );
+          await NetworkGate.instance.guard();
+          return UpToDate(skippedVersion: ignored ? versionText : null);
+        }
+
+        // 探针已确认远端 tag 高于本地。详情请求只负责补齐大小与说明；网络或
+        // API 失败时不能把已确认的新版本降级成 Unknown（国内常见探针可用、
+        // 详情 API 被墙），按「有新版本、详情未知」返回，仍可打开 Release 页。
+        _ReleaseDetails? details;
+        try {
+          details = await _fetchRelease(tag, state);
+        } on NetworkDisabledException {
+          rethrow;
+        } catch (error) {
+          if (_transportFailureReason(error) == null) rethrow;
+          details = null;
+        }
+        await NetworkGate.instance.guard();
+        final pendingPrompt = manual ? '' : versionText;
+        if (details == null) {
+          // 304 只代表 API 内容没变，不代表本地已是最新：探针已确认远端 tag
+          // 高于本地，必须沿用已知的新版本结论，不能降级成 UpToDate。
+          // 详情请求失败同样落到这里：有同 tag 缓存就沿用，没有就只报版本号。
+          final cached = state.knownAvailableTag == tag;
+          await _markSuccess(
+            state,
+            nowMs,
+            replaceKnownAvailable: true,
+            knownAvailableTag: tag,
+            knownAvailableSizeBytes: cached
+                ? state.knownAvailableSizeBytes
+                : null,
+            knownAvailableNotes: cached ? state.knownAvailableNotes : null,
+            pendingPromptVersion: pendingPrompt,
+          );
+          await NetworkGate.instance.guard();
+          return UpdateAvailable(
+            version: versionText,
+            tag: tag,
+            sizeBytes: cached ? state.knownAvailableSizeBytes : null,
+            notes: cached ? state.knownAvailableNotes : null,
+            url: kReleasePageUrl,
+          );
+        }
         await _markSuccess(
           state,
           nowMs,
+          etag: details.etag ?? state.etag,
           replaceKnownAvailable: true,
           knownAvailableTag: tag,
-          knownAvailableSizeBytes: cached
-              ? state.knownAvailableSizeBytes
-              : null,
-          knownAvailableNotes: cached ? state.knownAvailableNotes : null,
+          knownAvailableSizeBytes: details.sizeBytes,
+          knownAvailableNotes: details.notes,
           pendingPromptVersion: pendingPrompt,
         );
+        await NetworkGate.instance.guard();
         return UpdateAvailable(
           version: versionText,
           tag: tag,
-          sizeBytes: cached ? state.knownAvailableSizeBytes : null,
-          notes: cached ? state.knownAvailableNotes : null,
+          sizeBytes: details.sizeBytes,
+          notes: details.notes,
           url: kReleasePageUrl,
         );
+      } on NetworkDisabledException {
+        rethrow;
+      } on UpdateTransportException catch (error) {
+        await _markFailure(state, nowMs);
+        await NetworkGate.instance.guard();
+        return UpdateUnknown(error.reason);
+      } on SocketException {
+        await _markFailure(state, nowMs);
+        await NetworkGate.instance.guard();
+        return const UpdateUnknown(UpdateUnknownReason.network);
+      } on HandshakeException {
+        await _markFailure(state, nowMs);
+        await NetworkGate.instance.guard();
+        return const UpdateUnknown(UpdateUnknownReason.network);
+      } on HttpException {
+        await _markFailure(state, nowMs);
+        await NetworkGate.instance.guard();
+        return const UpdateUnknown(UpdateUnknownReason.network);
+      } on TimeoutException {
+        await _markFailure(state, nowMs);
+        await NetworkGate.instance.guard();
+        return const UpdateUnknown(UpdateUnknownReason.network);
+      } on FormatException {
+        await _markFailure(state, nowMs);
+        await NetworkGate.instance.guard();
+        return const UpdateUnknown(UpdateUnknownReason.badResponse);
       }
-      await _markSuccess(
-        state,
-        nowMs,
-        etag: details.etag ?? state.etag,
-        replaceKnownAvailable: true,
-        knownAvailableTag: tag,
-        knownAvailableSizeBytes: details.sizeBytes,
-        knownAvailableNotes: details.notes,
-        pendingPromptVersion: pendingPrompt,
-      );
-      return UpdateAvailable(
-        version: versionText,
-        tag: tag,
-        sizeBytes: details.sizeBytes,
-        notes: details.notes,
-        url: kReleasePageUrl,
-      );
-    } on UpdateTransportException catch (error) {
-      await _markFailure(state, nowMs);
-      return UpdateUnknown(error.reason);
-    } on SocketException {
-      await _markFailure(state, nowMs);
-      return const UpdateUnknown(UpdateUnknownReason.network);
-    } on HandshakeException {
-      await _markFailure(state, nowMs);
-      return const UpdateUnknown(UpdateUnknownReason.network);
-    } on HttpException {
-      await _markFailure(state, nowMs);
-      return const UpdateUnknown(UpdateUnknownReason.network);
-    } on TimeoutException {
-      await _markFailure(state, nowMs);
-      return const UpdateUnknown(UpdateUnknownReason.network);
-    } on FormatException {
-      await _markFailure(state, nowMs);
-      return const UpdateUnknown(UpdateUnknownReason.badResponse);
+    } on NetworkDisabledException {
+      if (clearedPending && loadedState != null && pendingSnapshot != null) {
+        try {
+          await _store.save(
+            loadedState.copyWith(pendingPromptVersion: pendingSnapshot),
+          );
+        } catch (_) {
+          // 快照恢复失败不改变 networkDisabled 结论。
+        }
+      }
+      return const UpdateUnknown(UpdateUnknownReason.networkDisabled);
     }
   }
 
@@ -791,20 +842,25 @@ class UpdateChecker {
     int? knownAvailableSizeBytes,
     String? knownAvailableNotes,
     required String pendingPromptVersion,
-  }) => _store.save(
-    state.copyWith(
-      lastCheckMs: nowMs,
-      etag: etag,
-      knownAvailableTag: knownAvailableTag,
-      knownAvailableSizeBytes: knownAvailableSizeBytes,
-      knownAvailableNotes: knownAvailableNotes,
-      resetKnownAvailable: replaceKnownAvailable,
-      pendingPromptVersion: pendingPromptVersion,
-    ),
-  );
+  }) async {
+    await NetworkGate.instance.guard();
+    await _store.save(
+      state.copyWith(
+        lastCheckMs: nowMs,
+        etag: etag,
+        knownAvailableTag: knownAvailableTag,
+        knownAvailableSizeBytes: knownAvailableSizeBytes,
+        knownAvailableNotes: knownAvailableNotes,
+        resetKnownAvailable: replaceKnownAvailable,
+        pendingPromptVersion: pendingPromptVersion,
+      ),
+    );
+  }
 
-  Future<void> _markFailure(UpdateState state, int nowMs) =>
-      _store.save(state.copyWith(lastAttemptMs: nowMs));
+  Future<void> _markFailure(UpdateState state, int nowMs) async {
+    await NetworkGate.instance.guard();
+    await _store.save(state.copyWith(lastAttemptMs: nowMs));
+  }
 
   static bool _within(int nowMs, int lastMs, Duration window) {
     if (lastMs <= 0) return false;

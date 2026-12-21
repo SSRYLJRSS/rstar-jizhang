@@ -14,6 +14,8 @@ import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/shell/app_shell.dart';
 
+import 'support/network_gate_test_support.dart';
+
 BookDto _book(int id, String name, {bool current = false}) => BookDto(
   id: id,
   name: name,
@@ -38,6 +40,10 @@ Widget _host(Widget child) => MaterialApp(
 );
 
 void main() {
+  setUp(() {
+    useNetworkGateForTest();
+  });
+
   group('首页账名下拉', () {
     testWidgets('显示当前账本 check、管理账本与新增账本，触控高度 ≥ 48dp', (tester) async {
       await tester.pumpWidget(

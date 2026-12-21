@@ -39,6 +39,24 @@ void main() {
     expect(en.weekday(5), 'Sat');
   });
 
+  test('ADR-0091 联网总开关文案 key 中英齐全且非空', () {
+    for (final s in <RstarStrings>[zh, en]) {
+      for (final text in <String>[
+        s.networkDisabledGeneric,
+        s.alipanErrorNetworkDisabled,
+        s.updateReasonNetworkDisabled,
+      ]) {
+        expect(text.trim(), isNotEmpty);
+      }
+    }
+    expect(zh.networkDisabledGeneric, contains('联网控制'));
+    expect(zh.alipanErrorNetworkDisabled, contains('阿里云盘'));
+    expect(zh.updateReasonNetworkDisabled, contains('联网控制'));
+    expect(en.networkDisabledGeneric, contains('Network controls'));
+    expect(en.alipanErrorNetworkDisabled, contains('Aliyun Drive'));
+    expect(en.updateReasonNetworkDisabled, contains('Network controls'));
+  });
+
   test('fromTag 语言分派（zh* → 中文，其它 → 英文；对齐 i18n.rs Lang::from_tag）', () {
     expect(RstarStrings.fromTag('zh'), isA<RstarStringsZh>());
     expect(RstarStrings.fromTag('zh-CN'), isA<RstarStringsZh>());

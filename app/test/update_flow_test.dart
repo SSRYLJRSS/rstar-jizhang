@@ -3,10 +3,22 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart' show MethodCall, MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rstar_flutter/src/network_gate.dart';
+import 'package:rstar_flutter/src/platform/channel.dart'
+    show PlatformActionResult;
 import 'package:rstar_flutter/src/update/update_checker.dart';
 import 'package:rstar_flutter/src/update/update_flow.dart';
 import 'package:rstar_flutter/src/update/update_state.dart';
+
+import 'support/network_gate_test_support.dart';
+
+class _ThrowingChecker extends UpdateChecker {
+  @override
+  Future<UpdateResult?> check({bool manual = false}) async =>
+      throw const NetworkDisabledException();
+}
 
 const String _tag = 'v1.2.0';
 const String _tagPath = '/SSRYLJRSS/rstar-jizhang/releases/tag/$_tag';
@@ -62,6 +74,7 @@ void main() {
   late UpdateStateStore store;
 
   setUp(() async {
+    useNetworkGateForTest();
     tempDir = await Directory.systemTemp.createTemp('rstar-update-flow-');
     store = UpdateStateStore(directoryProvider: () async => tempDir);
   });
@@ -119,5 +132,155 @@ void main() {
     await flow.maybeAutoCheck();
     expect(transport.calls, 0);
     expect(flow.pendingPrompt.value, isNull);
+  });
+
+  test('总开关关闭：maybeAutoCheck 静默返回，不动 pendingPrompt/result、不联网', () async {
+    final transport = _happy();
+    final flow = flowFor(transport);
+    NetworkGate.instance.overrideForTest(enabled: false);
+    const pending = UpdateAvailable(version: '1.2.0', tag: 'v1.2.0');
+    const existing = UpToDate();
+    flow.pendingPrompt.value = pending;
+    flow.result.value = existing;
+
+    await expectLater(flow.maybeAutoCheck(), completes);
+    expect(transport.calls, 0);
+    expect(flow.pendingPrompt.value, same(pending));
+    expect(flow.result.value, same(existing));
+  });
+
+  test(
+    '总开关关闭：UpdateFlow.check 返回 networkDisabled，不清 pendingPrompt/result/磁盘',
+    () async {
+      await store.save(
+        const UpdateState(
+          pendingPromptVersion: '1.2.0',
+          lastCheckMs: 111,
+          lastAttemptMs: 0,
+        ),
+      );
+      final transport = _happy();
+      final flow = flowFor(transport);
+      NetworkGate.instance.overrideForTest(enabled: false);
+      const pending = UpdateAvailable(version: '1.2.0', tag: 'v1.2.0');
+      const existing = UpToDate();
+      flow.pendingPrompt.value = pending;
+      flow.result.value = existing;
+
+      final outcome = await flow.check(manual: true);
+      expect(
+        (outcome! as UpdateUnknown).reason,
+        UpdateUnknownReason.networkDisabled,
+      );
+      expect(transport.calls, 0);
+      expect(flow.pendingPrompt.value, same(pending));
+      expect(flow.result.value, same(existing));
+      final state = await store.load();
+      expect(state.pendingPromptVersion, '1.2.0');
+      expect(state.lastCheckMs, 111);
+      expect(state.lastAttemptMs, 0);
+    },
+  );
+
+  test('执行中翻转：不把 networkDisabled 写入 result，pendingPrompt 快照恢复', () async {
+    final transport = _FakeTransport((Uri uri) async {
+      NetworkGate.instance.overrideForTest(enabled: false);
+      return _isProbe(uri)
+          ? const UpdateHttpResponse(
+              statusCode: 302,
+              headers: <String, String>{
+                'location': 'https://github.com$_tagPath',
+              },
+            )
+          : _apiOk();
+    });
+    final flow = flowFor(transport);
+    const pending = UpdateAvailable(version: '1.2.0', tag: 'v1.2.0');
+    const existing = UpToDate();
+    flow.pendingPrompt.value = pending;
+    flow.result.value = existing;
+
+    await flow.maybeAutoCheck();
+    expect(
+      flow.result.value,
+      same(existing),
+      reason: 'networkDisabled 不能覆盖旧 result',
+    );
+    expect(flow.pendingPrompt.value, same(pending));
+  });
+
+  test('UpdateFlow.check 捕获 UpdateChecker.check 顶部 guard 异常', () async {
+    final flow = UpdateFlow(
+      checker: _ThrowingChecker(),
+      now: () => DateTime(2026, 12, 14, 10),
+    );
+    addTearDown(flow.resetForTest);
+    const pending = UpdateAvailable(version: '1.2.0', tag: 'v1.2.0');
+    const existing = UpToDate();
+    flow.pendingPrompt.value = pending;
+    flow.result.value = existing;
+
+    final outcome = await flow.check(manual: true);
+    expect(
+      (outcome! as UpdateUnknown).reason,
+      UpdateUnknownReason.networkDisabled,
+    );
+    expect(flow.result.value, same(existing));
+    expect(flow.pendingPrompt.value, same(pending));
+  });
+
+  test('启动 config=0：不展示旧 pendingPromptVersion、不清磁盘值、自动检查静默', () async {
+    await store.save(
+      const UpdateState(
+        pendingPromptVersion: '1.2.0',
+        lastCheckMs: 0,
+        lastAttemptMs: 0,
+      ),
+    );
+    final transport = _happy();
+    final flow = flowFor(transport);
+    NetworkGate.instance.overrideForTest(enabled: false);
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(flow.pendingPrompt.value, isNull);
+    expect((await store.load()).pendingPromptVersion, '1.2.0');
+    await flow.maybeAutoCheck();
+    expect(transport.calls, 0);
+    expect(flow.pendingPrompt.value, isNull);
+    expect((await store.load()).pendingPromptVersion, '1.2.0');
+  });
+
+  test('启动 auto_check=false：读本地状态停自动检查，不展示旧 pendingPrompt', () async {
+    await store.save(
+      const UpdateState(autoCheck: false, pendingPromptVersion: '1.2.0'),
+    );
+    final transport = _happy();
+    final flow = flowFor(transport);
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(flow.autoCheck.value, isFalse);
+    expect(flow.pendingPrompt.value, isNull);
+    expect((await store.load()).pendingPromptVersion, '1.2.0');
+  });
+
+  test('openReleasePage 兼容 bool 包装保留；openReleasePageResult 返回详细结果', () async {
+    const channel = MethodChannel('com.cxincx.rstar_flutter/platform');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      channel,
+      (MethodCall call) async => call.method == 'openUrl',
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    expect(await UpdateFlow.instance.openReleasePage(), isTrue);
+    expect(
+      await UpdateFlow.instance.openReleasePageResult(),
+      PlatformActionResult.ok,
+    );
+    NetworkGate.instance.overrideForTest(enabled: false);
+    expect(await UpdateFlow.instance.openReleasePage(), isFalse);
+    expect(
+      await UpdateFlow.instance.openReleasePageResult(),
+      PlatformActionResult.networkDisabled,
+    );
   });
 }

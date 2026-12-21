@@ -21,6 +21,7 @@ import 'src/db.dart';
 import 'src/format.dart';
 import 'src/l10n.dart';
 import 'src/migration_preview_dialog.dart';
+import 'src/network_gate.dart';
 import 'src/rust/api.dart'
     show
         AppInfo,
@@ -91,9 +92,6 @@ Future<void> main() async {
   // 预热照片路径缓存：缩略图首帧即可同步解析；失败不阻塞启动。
   await refreshPhotoPathCacheFromPlatform();
   runApp(const RstarApp());
-  // 自动检查更新：启动、回前台与前台检查点触发；有新版本时由根级宿主弹提示，
-  // 失败静默（只在应用打开时检查，见 update_flow.dart 顶部说明）。
-  UpdateFlow.instance.start();
 }
 
 /// 应用根：Material 3 + 深浅色跟随系统（对照 FlClash 观感，ADR-0016）。
@@ -156,21 +154,39 @@ class _RstarAppState extends State<RstarApp> {
     _checkMigrationGate();
   }
 
+  /// DB 就绪后的统一收尾：先加载联网总开关并启动更新调度，再发布主界面就绪。
+  ///
+  /// 为什么必须先 await 再 setState：AppShell 挂载后立即跑启动提示（含首次
+  /// FX 同意），若 gate 仍在 `_loading`，`enabled` 为 false 会把首次同意跳过。
+  /// pendingMigration 时 DB 尚未就绪，不能 attach/读配置/启动调度。
+  Future<void> _afterDbReady(AppInfo info) async {
+    if (!mounted) return;
+    final pending = info.pendingMigration;
+    // 先记录分支字段但不发布就绪/不切主界面。
+    _pendingMigration = pending;
+    if (!pending) {
+      // attach 内部吞读异常：读失败仍正常进应用、effective 关。
+      await NetworkGate.instance.attachStoreAndReload();
+      UpdateFlow.instance.start();
+    }
+    if (!mounted) return;
+    final pendingCurrency = displayCurrencyForAppInfo(info);
+    setState(() {
+      _gateChecked = true;
+      _pendingMigration = pending;
+      _gateError = _GateErrorKind.none;
+      _rescueRollbackHint = false;
+      _rescueRulesBlockedHint = false;
+      _dbDir = currentDbDir;
+      _pendingCurrency = pending ? pendingCurrency : null;
+    });
+  }
+
   /// 启动前先打开数据库（或确认为 pending）：pending/错误态均不构建 AppShell。
   Future<void> _checkMigrationGate() async {
     try {
       final info = await ensureDb();
-      if (!mounted) return;
-      final pendingCurrency = displayCurrencyForAppInfo(info);
-      setState(() {
-        _gateChecked = true;
-        _pendingMigration = info.pendingMigration;
-        _gateError = _GateErrorKind.none;
-        _rescueRollbackHint = false;
-        _rescueRulesBlockedHint = false;
-        _dbDir = currentDbDir;
-        _pendingCurrency = info.pendingMigration ? pendingCurrency : null;
-      });
+      await _afterDbReady(info);
     } catch (e) {
       unawaited(
         PlatformChannel.writeDiagLog('startup_gate err=${diagErrorSummary(e)}'),
@@ -229,18 +245,7 @@ class _RstarAppState extends State<RstarApp> {
     try {
       final reopened = await ensureDb();
       await refreshPhotoPathCacheFromPlatform();
-      if (!mounted) return;
-      setState(() {
-        _gateChecked = true;
-        _pendingMigration = reopened.pendingMigration;
-        _gateError = _GateErrorKind.none;
-        _rescueRollbackHint = false;
-        _rescueRulesBlockedHint = false;
-        _dbDir = currentDbDir;
-        _pendingCurrency = reopened.pendingMigration
-            ? displayCurrencyForAppInfo(reopened)
-            : null;
-      });
+      await _afterDbReady(reopened);
     } catch (_) {
       if (!mounted) return;
       await _retryStartupGate();
@@ -272,10 +277,11 @@ class _RstarAppState extends State<RstarApp> {
         'MIGRATION_ERR:confirmation_required: missing confirm token',
       );
     }
+    late final AppInfo reopened;
     try {
       final info = await confirmMigration(dir: dir, confirmToken: token);
       syncCurrencySession(info);
-      await ensureDb();
+      reopened = await ensureDb();
       await refreshPhotoPathCacheFromPlatform();
     } catch (e) {
       unawaited(
@@ -285,11 +291,7 @@ class _RstarAppState extends State<RstarApp> {
       );
       rethrow;
     }
-    if (!mounted) return;
-    setState(() {
-      _pendingMigration = false;
-      _gateError = _GateErrorKind.none;
-    });
+    await _afterDbReady(reopened);
   }
 
   @override

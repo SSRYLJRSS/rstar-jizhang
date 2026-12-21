@@ -7,11 +7,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/main.dart';
 import 'package:rstar_flutter/src/db.dart';
 import 'package:rstar_flutter/src/l10n.dart';
+import 'package:rstar_flutter/src/network_gate.dart';
 import 'package:rstar_flutter/src/pages/db_rescue_page.dart';
 import 'package:rstar_flutter/src/platform/channel.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/rust/frb_generated.dart';
 import 'package:rstar_flutter/src/shell/app_shell.dart';
+import 'package:rstar_flutter/src/update/update_flow.dart';
 
 import 'support/l10n_test_harness.dart';
 
@@ -87,6 +89,7 @@ RescueVerifyDto _verifyResult({
 class _DelegatingApi implements RustLibApi {
   Future<AppInfo> Function(String dir)? onOpenDb;
   Future<DbRescueInfoDto> Function(String dir)? onInspect;
+  String getConfigValue = '';
 
   @override
   dynamic noSuchMethod(Invocation invocation) {
@@ -104,7 +107,7 @@ class _DelegatingApi implements RustLibApi {
           ),
         );
       case #crateApiGetConfig:
-        return Future<String>.value('');
+        return Future<String>.value(getConfigValue);
       case #crateApiListBooks:
         return Future<List<BookDto>>.value(const <BookDto>[]);
       case #crateApiListCurrencies:
@@ -208,6 +211,7 @@ void main() {
     setTestPlatformLocale(kTestLocaleZh);
     mockApi.onOpenDb = (_) async => _appInfo();
     mockApi.onInspect = null;
+    mockApi.getConfigValue = '';
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
           platformChannel,
@@ -220,6 +224,16 @@ void main() {
     resetInflightForTest();
     PlatformChannel.onSystemDateChanged = null;
   });
+
+  // addTearDown 必须在 testWidgets 回调体内注册：它晚于 binding.postTest 注册，
+  // 因而先于不变量校验执行，能取消 UpdateFlow 启动调度留下的 Timer。
+  Future<void> pumpRstarApp(WidgetTester tester) async {
+    addTearDown(() {
+      UpdateFlow.instance.resetForTest();
+      NetworkGate.instance.resetForTest();
+    });
+    await tester.pumpWidget(const RstarApp());
+  }
 
   tearDown(() {
     clearTestPlatformLocale();
@@ -276,7 +290,7 @@ void main() {
         hasPendingJournal: true,
         candidates: <DbRescueCandidateDto>[_candidate()],
       );
-      await tester.pumpWidget(const RstarApp());
+      await pumpRstarApp(tester);
       await _pumpUntil(
         tester,
         () => find.text(zh.rescueJournalPendingNotice).evaluate().isNotEmpty,
@@ -294,7 +308,7 @@ void main() {
           throw Exception('marker .rollback-incomplete detected');
       mockApi.onInspect = (_) async =>
           _rescueInfo(reason: 'rollback_incomplete', rollbackIncomplete: true);
-      await tester.pumpWidget(const RstarApp());
+      await pumpRstarApp(tester);
       await _pumpUntil(
         tester,
         () =>
@@ -310,7 +324,7 @@ void main() {
           throw Exception('subscription::rescue_blocked()');
       mockApi.onInspect = (_) async =>
           _rescueInfo(reason: 'rules_rescue_blocked', rulesRescueBlocked: true);
-      await tester.pumpWidget(const RstarApp());
+      await pumpRstarApp(tester);
       await _pumpUntil(
         tester,
         () => find.text(zh.rescueRulesGuideTitle).evaluate().isNotEmpty,
@@ -323,7 +337,7 @@ void main() {
 
     testWidgets('普通 IO 错误保持既有可重试错误页，不进救援页也不进 AppShell', (tester) async {
       mockApi.onOpenDb = (_) async => throw Exception('io disk error');
-      await tester.pumpWidget(const RstarApp());
+      await pumpRstarApp(tester);
       await _pumpUntil(
         tester,
         () => find
@@ -339,13 +353,30 @@ void main() {
 
     testWidgets('正常打开数据库放行进入 AppShell', (tester) async {
       mockApi.onOpenDb = (_) async => _appInfo();
-      await tester.pumpWidget(const RstarApp());
+      await pumpRstarApp(tester);
       await _pumpUntil(
         tester,
         () => find.byType(AppShell).evaluate().isNotEmpty,
       );
       expect(find.byType(AppShell), findsOneWidget);
       expect(find.byType(DbRescuePage), findsNothing);
+      expect(NetworkGate.instance.storeReady, isTrue);
+      expect(NetworkGate.instance.isLoadedForRestore, isTrue);
+      expect(NetworkGate.instance.enabled, isTrue);
+    });
+
+    testWidgets('正常打开数据库且 config=0：放行 AppShell 时 gate 已加载关闭', (tester) async {
+      // 注入 config=0，验证发布 AppShell 前已完成 attach/reload。
+      mockApi.getConfigValue = '0';
+      await pumpRstarApp(tester);
+      await _pumpUntil(
+        tester,
+        () => find.byType(AppShell).evaluate().isNotEmpty,
+      );
+      expect(NetworkGate.instance.storeReady, isTrue);
+      expect(NetworkGate.instance.isLoadedForRestore, isTrue);
+      expect(NetworkGate.instance.enabled, isFalse);
+      expect(NetworkGate.instance.wasLoadedOff, isTrue);
     });
   });
 

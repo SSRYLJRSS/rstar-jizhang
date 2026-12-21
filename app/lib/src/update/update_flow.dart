@@ -19,6 +19,7 @@ import 'package:material_ui/material_ui.dart'
         WidgetsBindingObserver;
 
 import '../l10n.dart';
+import '../network_gate.dart';
 import '../platform/channel.dart';
 import 'update_checker.dart';
 import 'update_schedule.dart';
@@ -103,6 +104,13 @@ class UpdateFlow with WidgetsBindingObserver {
   /// 拿到结果后更新提示状态。
   Future<void> maybeAutoCheck() async {
     if (!_started || !_resumed || _manualInFlight) return;
+    try {
+      await NetworkGate.instance.guard();
+    } on NetworkDisabledException {
+      // 总开关关闭/未就绪：静默跳过，不调用 check、不改 pendingPrompt/result。
+      return;
+    }
+    if (!_started || !_resumed || _manualInFlight) return;
     final outcome = await check(manual: false);
     // 共享到的是同时进行的手动检查结果时，由关于页负责展示，不转成自动提示。
     if (!_started || _manualInFlight) return;
@@ -112,6 +120,10 @@ class UpdateFlow with WidgetsBindingObserver {
     } else if (outcome is UpToDate) {
       pendingPrompt.value = null;
     } else if (outcome is UpdateUnknown) {
+      if (outcome.reason == UpdateUnknownReason.networkDisabled) {
+        // 执行中翻转：保持原待投递提示，不当作失败清掉。
+        return;
+      }
       // 失败静默，也不展示旧缓存；待下发状态保留，等下一次成功再决定。
       pendingPrompt.value = null;
     } else {
@@ -122,8 +134,16 @@ class UpdateFlow with WidgetsBindingObserver {
 
   /// 执行检查；[manual] 为 true 时绕过节流。
   ///
-  /// 返回 null 表示被节流跳过，此时不更新 [result]。
+  /// 返回 null 表示被节流跳过，此时不更新 [result]。总开关关闭时返回
+  /// `UpdateUnknown(networkDisabled)` 且不改 result / 不清盘；执行中翻转
+  /// 恢复检查前的 pendingPrompt 快照，不把 networkDisabled 写入 result。
   Future<UpdateResult?> check({required bool manual}) async {
+    try {
+      await NetworkGate.instance.guard();
+    } on NetworkDisabledException {
+      return const UpdateUnknown(UpdateUnknownReason.networkDisabled);
+    }
+    final pendingSnapshot = pendingPrompt.value;
     if (manual) {
       // 手动结果由关于页自己展示，自动待投递提示不应再冒出来。
       pendingPrompt.value = null;
@@ -131,7 +151,18 @@ class UpdateFlow with WidgetsBindingObserver {
     }
     checking.value = true;
     try {
-      final outcome = await checker.check(manual: manual);
+      final UpdateResult? outcome;
+      try {
+        outcome = await checker.check(manual: manual);
+      } on NetworkDisabledException {
+        pendingPrompt.value = pendingSnapshot;
+        return const UpdateUnknown(UpdateUnknownReason.networkDisabled);
+      }
+      if (outcome is UpdateUnknown &&
+          outcome.reason == UpdateUnknownReason.networkDisabled) {
+        pendingPrompt.value = pendingSnapshot;
+        return outcome;
+      }
       if (outcome != null) result.value = outcome;
       return outcome;
     } finally {
@@ -171,7 +202,14 @@ class UpdateFlow with WidgetsBindingObserver {
   /// [url] 参与 [UpdateUrlOpener] 签名：默认实现可直接当带参回调传入，
   /// 避免调用方把 URL 传进来时落到零参闭包上。
   Future<bool> openReleasePage([String url = kReleasePageUrl]) =>
-      PlatformChannel.openUrl(url);
+      openReleasePageResult(url).then(
+        (PlatformActionResult result) => result == PlatformActionResult.ok,
+      );
+
+  /// 用系统浏览器打开 Release 页并返回详细结果（区分总开关关闭与打开失败）。
+  Future<PlatformActionResult> openReleasePageResult([
+    String url = kReleasePageUrl,
+  ]) => PlatformChannel.openUrlResult(url);
 
   /// 记住「忽略此版本」，并把当前结果 / 待投递提示清空（该版本不再提示）。
   Future<void> skipVersion(String version) async {
@@ -181,7 +219,13 @@ class UpdateFlow with WidgetsBindingObserver {
   }
 
   Future<void> _refreshAutoCheck() async {
-    final state = await checker.readState();
+    final UpdateState state;
+    try {
+      state = await checker.readState();
+    } catch (_) {
+      // 本地状态读取失败不影响启动；autoCheck 保持默认值。
+      return;
+    }
     if (!_started) return;
     autoCheck.value = state.autoCheck;
     if (!state.autoCheck) {
@@ -256,4 +300,5 @@ String updateReasonText(RstarStrings s, UpdateUnknownReason reason) =>
       UpdateUnknownReason.rateLimited => s.updateReasonRateLimited,
       UpdateUnknownReason.badResponse => s.updateReasonBadResponse,
       UpdateUnknownReason.versionUnknown => s.updateReasonVersionUnknown,
+      UpdateUnknownReason.networkDisabled => s.updateReasonNetworkDisabled,
     };

@@ -6,8 +6,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rstar_flutter/src/network_gate.dart';
 import 'package:rstar_flutter/src/update/update_checker.dart';
 import 'package:rstar_flutter/src/update/update_state.dart';
+
+import 'support/network_gate_test_support.dart';
 
 class _FakeTransport implements UpdateTransport {
   _FakeTransport(this.onGet);
@@ -33,6 +36,54 @@ class _FakeTransport implements UpdateTransport {
     followRedirectFlags.add(followRedirects);
     lastHeaders = headers;
     return onGet(uri, headers, followRedirects);
+  }
+}
+
+class _ThrowingLoadStore extends UpdateStateStore {
+  _ThrowingLoadStore(String dir)
+    : super(directoryProvider: () async => Directory(dir));
+
+  int saves = 0;
+
+  @override
+  Future<UpdateState> load() async => throw const NetworkDisabledException();
+
+  @override
+  Future<void> save(UpdateState state) async {
+    saves++;
+  }
+}
+
+class _FlakySaveStore extends UpdateStateStore {
+  _FlakySaveStore(String dir, {required this.failOnSave})
+    : super(directoryProvider: () async => Directory(dir));
+
+  final int failOnSave;
+  int saves = 0;
+
+  @override
+  Future<void> save(UpdateState state) async {
+    saves++;
+    if (saves == failOnSave) {
+      throw const NetworkDisabledException();
+    }
+    await super.save(state);
+  }
+}
+
+class _FlippingSaveStore extends UpdateStateStore {
+  _FlippingSaveStore(String dir)
+    : super(directoryProvider: () async => Directory(dir));
+
+  bool _flipped = false;
+
+  @override
+  Future<void> save(UpdateState state) async {
+    if (!_flipped) {
+      _flipped = true;
+      NetworkGate.instance.overrideForTest(enabled: false);
+    }
+    await super.save(state);
   }
 }
 
@@ -104,6 +155,7 @@ void main() {
   late UpdateStateStore store;
 
   setUp(() async {
+    useNetworkGateForTest();
     tempDir = await Directory.systemTemp.createTemp('rstar-update-test-');
     store = UpdateStateStore(directoryProvider: () async => tempDir);
   });
@@ -973,6 +1025,157 @@ void main() {
       final results = await Future.wait(<Future<UpdateResult?>>[first, second]);
       expect(identical(results[0], results[1]), isTrue);
       expect(transport.calls, 2);
+    });
+  });
+
+  group('联网总开关翻转与快照恢复（ADR-0091）', () {
+    test('入口关闭：check 顶部 guard 抛 NetworkDisabledException，零请求/零写入', () async {
+      await store.save(
+        const UpdateState(lastCheckMs: 111, pendingPromptVersion: '1.2.0'),
+      );
+      NetworkGate.instance.overrideForTest(enabled: false);
+      final transport = _happy();
+      await expectLater(
+        checkerFor(transport).check(),
+        throwsA(isA<NetworkDisabledException>()),
+      );
+      expect(transport.calls, 0);
+      final state = await store.load();
+      expect(state.lastCheckMs, 111);
+      expect(state.pendingPromptVersion, '1.2.0');
+    });
+
+    test('transport 返回后翻转：返回 networkDisabled，不写状态/不推进 lastCheckMs', () async {
+      await store.save(
+        const UpdateState(lastCheckMs: 111, pendingPromptVersion: '1.2.0'),
+      );
+      final transport = _FakeTransport((Uri uri, _, _) async {
+        NetworkGate.instance.overrideForTest(enabled: false);
+        return _redirect('https://github.com$_tagPath');
+      });
+      final result = await checkerFor(transport).check();
+      expect(
+        (result! as UpdateUnknown).reason,
+        UpdateUnknownReason.networkDisabled,
+      );
+      final state = await store.load();
+      expect(state.lastCheckMs, 111);
+      expect(state.lastAttemptMs, 0);
+      expect(state.pendingPromptVersion, '1.2.0');
+    });
+
+    test('本地版本读取期间翻转：返回 networkDisabled 且不写盘', () async {
+      await store.save(const UpdateState(lastCheckMs: 111));
+      final transport = _happy();
+      final checker = UpdateChecker(
+        transport: transport,
+        stateStore: store,
+        localVersionName: () async {
+          NetworkGate.instance.overrideForTest(enabled: false);
+          return '1.1.0';
+        },
+        now: () => DateTime.fromMillisecondsSinceEpoch(_baseMs),
+      );
+      final result = await checker.check();
+      expect(
+        (result! as UpdateUnknown).reason,
+        UpdateUnknownReason.networkDisabled,
+      );
+      expect(transport.calls, 0);
+      final state = await store.load();
+      expect(state.lastCheckMs, 111);
+      expect(state.lastAttemptMs, 0);
+    });
+
+    test(
+      'fetch 抛 NetworkDisabledException：返回 networkDisabled，不写 lastAttemptMs',
+      () async {
+        await store.save(
+          const UpdateState(lastCheckMs: 111, pendingPromptVersion: '1.2.0'),
+        );
+        final transport = _FakeTransport(
+          (Uri uri, _, _) async => throw const NetworkDisabledException(),
+        );
+        final result = await checkerFor(transport).check();
+        expect(
+          (result! as UpdateUnknown).reason,
+          UpdateUnknownReason.networkDisabled,
+        );
+        final state = await store.load();
+        expect(state.lastCheckMs, 111);
+        expect(state.lastAttemptMs, 0);
+        expect(state.pendingPromptVersion, '1.2.0');
+      },
+    );
+
+    test(
+      'store.load 抛 NetworkDisabledException：返回 networkDisabled，无保存',
+      () async {
+        final throwing = _ThrowingLoadStore(tempDir.path);
+        final transport = _happy();
+        final checker = UpdateChecker(
+          transport: transport,
+          stateStore: throwing,
+          localVersionName: () async => '1.1.0',
+        );
+        final result = await checker.check(manual: true);
+        expect(
+          (result! as UpdateUnknown).reason,
+          UpdateUnknownReason.networkDisabled,
+        );
+        expect(transport.calls, 0);
+        expect(throwing.saves, 0);
+      },
+    );
+
+    test(
+      '手动清盘 save 抛 NetworkDisabledException：恢复 pendingPromptVersion 快照',
+      () async {
+        await store.save(
+          const UpdateState(lastCheckMs: 111, pendingPromptVersion: '1.2.0'),
+        );
+        final flaky = _FlakySaveStore(tempDir.path, failOnSave: 1);
+        final transport = _happy();
+        final checker = UpdateChecker(
+          transport: transport,
+          stateStore: flaky,
+          localVersionName: () async => '1.1.0',
+        );
+        final result = await checker.check(manual: true);
+        expect(
+          (result! as UpdateUnknown).reason,
+          UpdateUnknownReason.networkDisabled,
+        );
+        expect(flaky.saves, 2);
+        final restored = await store.load();
+        expect(restored.pendingPromptVersion, '1.2.0');
+        expect(restored.lastCheckMs, 111);
+        expect(restored.lastAttemptMs, 0);
+        expect(transport.calls, 0);
+      },
+    );
+
+    test('手动清盘后翻转：恢复 pendingPromptVersion 快照且不写 lastCheckMs', () async {
+      await store.save(
+        const UpdateState(lastCheckMs: 111, pendingPromptVersion: '1.2.0'),
+      );
+      final flipping = _FlippingSaveStore(tempDir.path);
+      final transport = _happy();
+      final checker = UpdateChecker(
+        transport: transport,
+        stateStore: flipping,
+        localVersionName: () async => '1.1.0',
+      );
+      final result = await checker.check(manual: true);
+      expect(
+        (result! as UpdateUnknown).reason,
+        UpdateUnknownReason.networkDisabled,
+      );
+      final restored = await store.load();
+      expect(restored.pendingPromptVersion, '1.2.0');
+      expect(restored.lastCheckMs, 111);
+      expect(restored.lastAttemptMs, 0);
+      expect(transport.calls, 0);
     });
   });
 

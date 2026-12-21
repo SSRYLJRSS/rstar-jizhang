@@ -12,6 +12,8 @@ import 'package:rstar_flutter/src/pages/settings_page.dart';
 import 'package:rstar_flutter/src/platform/channel.dart';
 import 'package:rstar_flutter/src/update/update_checker.dart';
 
+import 'support/network_gate_test_support.dart';
+
 Widget _app(Widget home) => MaterialApp(
   theme: buildLightTheme(),
   locale: const Locale('en'),
@@ -60,6 +62,10 @@ Future<void> _pumpAbout(
 }
 
 void main() {
+  setUp(() {
+    useNetworkGateForTest();
+  });
+
   group('关于页更新检查', () {
     testWidgets('初始态显示检查入口而不是结果', (tester) async {
       await _pumpAbout(tester, check: ({required bool manual}) async => null);

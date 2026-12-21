@@ -11,6 +11,8 @@ import 'package:rstar_flutter/src/db.dart';
 import 'package:rstar_flutter/src/photo_store.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 
+import 'support/network_gate_test_support.dart';
+
 AppInfo _info(int bookId) => AppInfo(
   bookId: bookId,
   bookName: '合成账本$bookId',
@@ -29,6 +31,7 @@ void main() {
   Future<AppInfo> Function(String dir)? previousOpener;
 
   setUp(() {
+    useNetworkGateForTest();
     resetInflightForTest();
     resetPhotoPathCacheForTest();
     previousDirectory = replaceDirectoryProviderForTest(

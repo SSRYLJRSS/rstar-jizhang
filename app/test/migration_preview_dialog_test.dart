@@ -13,6 +13,8 @@ import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/migration_preview_dialog.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 
+import 'support/network_gate_test_support.dart';
+
 MigrationPreviewDto _preview({
   List<DeletedDetailDto> deleted = const <DeletedDetailDto>[],
   List<MigrationCleanupItemDto> cleanup = const <MigrationCleanupItemDto>[],
@@ -155,6 +157,10 @@ Future<void> _saveShot(WidgetTester tester, GlobalKey key, String name) async {
 }
 
 void main() {
+  setUp(() {
+    useNetworkGateForTest();
+  });
+
   testWidgets('仅标签清理的用户也弹公告，只显示标签商家分区', (tester) async {
     final preview = _preview(
       cleanup: const <MigrationCleanupItemDto>[
