@@ -1146,3 +1146,77 @@ fn cleanup_uses_immediate_transaction() {
     drop(other);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cleanup_rechecks_full_write_gate_inside_immediate_transaction() {
+    let dir = unique_temp_dir("item74-gate-race");
+    let path = dir.join("ledger.db");
+    let conn = rstar_storage::open_new(&path).unwrap();
+    seed::seed_default_data(&conn).unwrap();
+    conn.execute(
+        "INSERT INTO currencies(id, code, name, rate_x1000) VALUES (9, 'USD', '美元', 7000)",
+        [],
+    )
+    .unwrap();
+    let book = add_book(&conn, "写门竞态本", false);
+    let group = raw_group(&conn, book, 0, "重复组", false);
+    let c1 = raw_category(&conn, book, 0, group, "重复类", false);
+    let c2 = raw_category(&conn, book, 0, group, "重复类", false);
+
+    let other = rstar_storage::open(&path).unwrap();
+    let request = CategoryCleanupRequestDto {
+        scope_book_id: book,
+        group_ids: vec![group],
+        category_ids: vec![c1],
+    };
+    let (reached_gate_tx, reached_gate_rx) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let handle = std::thread::spawn(move || {
+        crate::api_impl::category::CATEGORY_CLEANUP_BEFORE_IMMEDIATE_HOOK.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || {
+                let _ = reached_gate_tx.send(());
+                let _ = release_rx.recv();
+            }));
+        });
+        soft_delete_category_items_on(&conn, request)
+    });
+
+    reached_gate_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("清理流程应先通过事务外写门并到达取得写锁前的窗口");
+    // 第二连接在事务外写门通过后、第一连接取得 IMMEDIATE 前提交只读态变更。
+    other
+        .execute(
+            "UPDATE books SET currency_id = 9, currency_audit = 1 WHERE id = ?1",
+            [book],
+        )
+        .unwrap();
+    release_tx.send(()).unwrap();
+    let err = handle.join().unwrap().unwrap_err();
+    let message = err.to_string();
+    assert!(
+        message.contains("FX_ERR:legacy_audit_pending:"),
+        "应返回写门稳定错误码: {message}"
+    );
+    assert!(!CategoryRepo::new(&other).get_group(group).unwrap().deleted);
+    assert!(!CategoryRepo::new(&other).get_category(c1).unwrap().deleted);
+    assert!(!CategoryRepo::new(&other).get_category(c2).unwrap().deleted);
+    let deleted_groups: i64 = other
+        .query_row(
+            "SELECT COUNT(*) FROM type_groups WHERE book_id = ?1 AND deleted = 1",
+            [book],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let deleted_categories: i64 = other
+        .query_row(
+            "SELECT COUNT(*) FROM categories WHERE book_id = ?1 AND deleted = 1",
+            [book],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(deleted_groups, 0, "写门竞态失败必须零写入");
+    assert_eq!(deleted_categories, 0, "写门竞态失败必须零写入");
+    drop(other);
+    let _ = std::fs::remove_dir_all(&dir);
+}

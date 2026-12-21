@@ -521,14 +521,24 @@ thread_local! {
         std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
 }
 
+// 测试钩子：在事务外写门通过后、`IMMEDIATE` 写锁取得前触发，用于模拟
+// 第二连接把账本改为只读态后再由本次清理事务重新校验写门。
+#[cfg(test)]
+thread_local! {
+    pub(crate) static CATEGORY_CLEANUP_BEFORE_IMMEDIATE_HOOK:
+        std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
 /// 连接级 [`soft_delete_category_items`]。
 ///
 /// 空选择（同列表去重后两类均为空）直接返回零结果、不开事务也不报错；随后
 /// 先过 `ensure_book_writable(scope_book_id)`，再在 `IMMEDIATE` 事务内二次校验
-/// （与 `inspect_categories` 同一套检查规则重算选中节点，仍存在 issue 且
+/// （先在同一事务内重新执行完整写门，再把实际 `scope_writable` 传给
+/// `inspect_categories` 同一套检查规则重算选中节点，仍存在 issue 且
 /// `deletable` 才允许删除）并写入；任一校验失败由事务守卫回滚，零写入并
-/// 返回稳定可重检码 `CATEGORY_CHECK_ERR:stale:`。不复用 `with_writable_book_on`
-/// 的 DEFERRED 事务，避免并发写入时升级写锁失败。
+/// 返回稳定错误（写门变化保留 `FX_ERR:*` 稳定码，问题变化返回可重检码
+/// `CATEGORY_CHECK_ERR:stale:`）。不复用 `with_writable_book_on` 的 DEFERRED
+/// 事务，避免并发写入时升级写锁失败。
 pub(crate) fn soft_delete_category_items_on(
     conn: &Connection,
     request: CategoryCleanupRequestDto,
@@ -543,8 +553,17 @@ pub(crate) fn soft_delete_category_items_on(
             affected_categories: 0,
         });
     }
-    fx::ensure_book_writable(conn, request.scope_book_id)?;
+    let outer_scope_writable = match fx::ensure_book_writable(conn, request.scope_book_id) {
+        Ok(_) => true,
+        Err(e) => return Err(e),
+    };
     let outcome = if conn.is_autocommit() {
+        #[cfg(test)]
+        CATEGORY_CLEANUP_BEFORE_IMMEDIATE_HOOK.with(|slot| {
+            if let Some(hook) = slot.borrow_mut().take() {
+                hook();
+            }
+        });
         let tx =
             rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
         #[cfg(test)]
@@ -553,8 +572,13 @@ pub(crate) fn soft_delete_category_items_on(
                 hook();
             }
         });
+        let scope_writable = match fx::ensure_book_writable(&tx, request.scope_book_id) {
+            Ok(_) => true,
+            Err(e) => return Err(e),
+        };
         let outcome = CategoryRepo::new(&tx).soft_delete_check_items(
             request.scope_book_id,
+            scope_writable,
             &group_ids,
             &category_ids,
         )?;
@@ -563,6 +587,7 @@ pub(crate) fn soft_delete_category_items_on(
     } else {
         CategoryRepo::new(conn).soft_delete_check_items(
             request.scope_book_id,
+            outer_scope_writable,
             &group_ids,
             &category_ids,
         )?

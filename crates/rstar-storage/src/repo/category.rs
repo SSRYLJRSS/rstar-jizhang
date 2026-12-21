@@ -889,17 +889,20 @@ impl<'a> CategoryRepo<'a> {
         Ok(report)
     }
 
-    /// 分类检查结果的批量软删（调用方已开 IMMEDIATE 事务并完成账本写门）。
+    /// 分类检查结果的批量软删（调用方已开 IMMEDIATE 事务并在同一事务内完成
+    /// 完整账本写门）。
     ///
     /// 事务内按与 [`CategoryRepo::inspect_check`] 同一套规则重新评估全部
-    /// live 节点（同一 resolver 与问题判定），显式选中的组/分类必须仍存在
-    /// issue 且 `deletable == true`（存储账本与作用域均为请求账本、未软删），
-    /// 任一不满足整批返回可重检错误，由外层事务回滚、零写入。级联只处理
-    /// 当前 live 子分类且要求其存储账本与作用域一致；只写 `deleted=1`，
-    /// 组级联 SQL 严格带 `AND deleted = 0`，不调用 purge，不动明细/预算。
+    /// live 节点（同一 resolver 与问题判定，并使用调用方传入的实际
+    /// `scope_writable`），显式选中的组/分类必须仍存在 issue 且
+    /// `deletable == true`（存储账本与作用域均为请求账本、未软删），任一
+    /// 不满足整批返回可重检错误，由外层事务回滚、零写入。级联只处理当前
+    /// live 子分类且要求其存储账本与作用域一致；只写 `deleted=1`，组级联
+    /// SQL 严格带 `AND deleted = 0`，不调用 purge，不动明细/预算。
     pub fn soft_delete_check_items(
         &self,
         scope_book_id: i64,
+        scope_writable: bool,
         group_ids: &[i64],
         category_ids: &[i64],
     ) -> Result<CategoryCleanupOutcome, StorageError> {
@@ -930,8 +933,12 @@ impl<'a> CategoryRepo<'a> {
 
         // 与 inspect_check 共用的唯一问题判定入口：检查后被并发改名/换父组/
         // 软删/跨账本修改的节点，按其当前状态重新判定。
-        let report =
-            evaluate_category_check(&all_groups, &all_live_categories, scope_book_id, true)?;
+        let report = evaluate_category_check(
+            &all_groups,
+            &all_live_categories,
+            scope_book_id,
+            scope_writable,
+        )?;
         let issue_nodes: HashMap<(i64, i64), &CategoryCheckNode> = report
             .nodes
             .iter()
