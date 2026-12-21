@@ -2,6 +2,7 @@
 
 import 'dart:async';
 
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
@@ -127,5 +128,160 @@ void main() {
 
     expect(find.textContaining('加载失败'), findsOneWidget);
     expect(find.text('重试'), findsOneWidget);
+  });
+
+  testWidgets('未选一级组时菜单检查分类仍可用，重命名/删除逐项禁用', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        CategoriesPage(
+          load: (_) async =>
+              (info: _info, tree: const <CategoryGroupTreeDto>[]),
+          checkLoader: (_) async => const CategoryCheckReportDto(
+            scopeBookId: 1,
+            scopeWritable: true,
+            nodes: <CategoryCheckNodeDto>[],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categories.groupMenu')),
+    );
+    await tester.pumpAndSettle();
+
+    final checkItem = tester.widget<PopupMenuItem<String>>(
+      find.byKey(const ValueKey<String>('categories.groupMenu.check')),
+    );
+    final renameItem = tester.widget<PopupMenuItem<String>>(
+      find.byKey(const ValueKey<String>('categories.groupMenu.rename')),
+    );
+    final deleteItem = tester.widget<PopupMenuItem<String>>(
+      find.byKey(const ValueKey<String>('categories.groupMenu.delete')),
+    );
+    expect(checkItem.enabled, isTrue);
+    expect(renameItem.enabled, isFalse);
+    expect(deleteItem.enabled, isFalse);
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categories.groupMenu.check')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('分类状态良好，未发现问题'), findsOneWidget);
+  });
+
+  testWidgets('选中一级组时重命名/删除也启用', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        CategoriesPage(load: (_) async => (info: _info, tree: _expenseTree())),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categories.groupMenu')),
+    );
+    await tester.pumpAndSettle();
+
+    final checkItem = tester.widget<PopupMenuItem<String>>(
+      find.byKey(const ValueKey<String>('categories.groupMenu.check')),
+    );
+    final renameItem = tester.widget<PopupMenuItem<String>>(
+      find.byKey(const ValueKey<String>('categories.groupMenu.rename')),
+    );
+    final deleteItem = tester.widget<PopupMenuItem<String>>(
+      find.byKey(const ValueKey<String>('categories.groupMenu.delete')),
+    );
+    expect(checkItem.enabled, isTrue);
+    expect(renameItem.enabled, isTrue);
+    expect(deleteItem.enabled, isTrue);
+  });
+
+  testWidgets('检查分类删除成功后重载分类树', (tester) async {
+    var loadCount = 0;
+    var checkLoadCount = 0;
+    var cleanupCalls = 0;
+    final dirtyReport = CategoryCheckReportDto(
+      scopeBookId: 1,
+      scopeWritable: true,
+      nodes: <CategoryCheckNodeDto>[
+        CategoryCheckNodeDto(
+          nodeKind: 1,
+          id: 101,
+          name: '重复',
+          storedBookId: 1,
+          storedDetailType: 0,
+          scopeBookId: 1,
+          effectiveDetailType: 0,
+          parentGroupId: 10,
+          parentGroupName: '餐饮',
+          parentExists: true,
+          parentDeleted: false,
+          issues: Int64List.fromList(<int>[2]),
+          duplicateGroupKey: 'cat:1:0:%E9%87%8D%E5%A4%8D',
+          descendantLiveCount: 0,
+          deletable: true,
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      _host(
+        CategoriesPage(
+          load: (_) async {
+            loadCount += 1;
+            return (info: _info, tree: _expenseTree());
+          },
+          checkLoader: (_) async {
+            checkLoadCount += 1;
+            return checkLoadCount == 1
+                ? dirtyReport
+                : const CategoryCheckReportDto(
+                    scopeBookId: 1,
+                    scopeWritable: true,
+                    nodes: <CategoryCheckNodeDto>[],
+                  );
+          },
+          checkCleanup: (request) async {
+            cleanupCalls += 1;
+            return CategoryCleanupResultDto(
+              affectedGroupIds: Int64List.fromList(const <int>[]),
+              affectedCategoryIds: Int64List.fromList(<int>[101]),
+              affectedGroups: 0,
+              affectedCategories: 1,
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(loadCount, 1);
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categories.groupMenu')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categories.groupMenu.check')),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categoryCheck.check-1-101')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categoryCheck.delete')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categoryCheck.confirmDelete')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(cleanupCalls, 1);
+    expect(loadCount, 2, reason: 'onDeleted 应触发分类页重载树/样式/选中组');
+    expect(find.text('已删除 1 个分类，剩余 0 项问题'), findsOneWidget);
+    expect(find.text('分类状态良好，未发现问题'), findsOneWidget);
   });
 }

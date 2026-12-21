@@ -1304,6 +1304,77 @@ pub struct CategoryDto {
     pub name: String,
 }
 
+/// 分类检查报告（当前账本全部类型的异常 live 节点）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CategoryCheckReportDto {
+    /// 本次检查的账本 id
+    pub scope_book_id: i64,
+    /// 该账本当前是否可写（已删/旧非 RMB 待审计为 false，仍返回只读报告）
+    pub scope_writable: bool,
+    /// 只含 issues 非空的 live 节点（健康节点不返回）
+    pub nodes: Vec<CategoryCheckNodeDto>,
+}
+
+/// 分类检查问题节点（每个节点一条，多问题合并在 issues 枚举集合）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CategoryCheckNodeDto {
+    /// 节点种类：0=一级组，1=二级分类
+    pub node_kind: i64,
+    /// 节点主键
+    pub id: i64,
+    /// 节点原始名称
+    pub name: String,
+    /// 节点自身存储账本 id
+    pub stored_book_id: i64,
+    /// 节点自身存储账单类型
+    pub stored_detail_type: i64,
+    /// 解析后的作用域账本 id
+    pub scope_book_id: i64,
+    /// 解析后的有效账单类型
+    pub effective_detail_type: i64,
+    /// 父组 id（一级组为 0）
+    pub parent_group_id: i64,
+    /// 父组名称（无父组为空串）
+    pub parent_group_name: String,
+    /// 父组行是否存在
+    pub parent_exists: bool,
+    /// 父组行是否已软删
+    pub parent_deleted: bool,
+    /// 问题枚举集合（升序且不重复）：1=dup_group, 2=dup_category, 3=blank_like,
+    /// 4=orphan_missing, 5=orphan_deleted, 6=book_mismatch, 7=type_mismatch
+    pub issues: Vec<i64>,
+    /// 重复聚类 key（仅 live 父组下的重名项且非空白时非空）
+    pub duplicate_group_key: Option<String>,
+    /// 一级组：其下 live 二级分类数；二级分类为 0
+    pub descendant_live_count: i64,
+    /// 当前作用域下是否可被批量删除
+    pub deletable: bool,
+}
+
+/// 批量软删分类检查项的请求。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CategoryCleanupRequestDto {
+    /// 检查/删除作用域账本 id
+    pub scope_book_id: i64,
+    /// 选中的一级组 id（同列表重复自动去重）
+    pub group_ids: Vec<i64>,
+    /// 选中的二级分类 id（同列表重复自动去重）
+    pub category_ids: Vec<i64>,
+}
+
+/// 批量软删分类检查项的结果（ID 升序去重，只计实际由 live→deleted 的行）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CategoryCleanupResultDto {
+    /// 实际软删的一级组 id
+    pub affected_group_ids: Vec<i64>,
+    /// 实际软删的二级分类 id（含组级联）
+    pub affected_category_ids: Vec<i64>,
+    /// 实际软删的一级组数
+    pub affected_groups: i64,
+    /// 实际软删的二级分类数（含组级联）
+    pub affected_categories: i64,
+}
+
 /// 账户（记账页账户 chips；余额供后续页展示）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountDto {
@@ -3209,6 +3280,38 @@ pub fn soft_delete_category(id: i64) -> Result<(), BridgeError> {
 #[allow(dead_code)]
 pub(crate) fn soft_delete_category_on(conn: &Connection, id: i64) -> Result<(), StorageError> {
     crate::api_impl::category::soft_delete_category_on(conn, id)
+}
+
+/// 检查当前账本全部类型的分类问题（只读一致快照；仅 `book_not_found` 报错，
+/// 已删/旧非 RMB 待审计账本返回只读报告且全部节点 `deletable=false`）。
+pub fn inspect_categories(scope_book_id: i64) -> Result<CategoryCheckReportDto, BridgeError> {
+    crate::api_impl::category::inspect_categories(scope_book_id)
+}
+
+/// 连接级 [`inspect_categories`]。
+#[allow(dead_code)]
+pub(crate) fn inspect_categories_on(
+    conn: &Connection,
+    scope_book_id: i64,
+) -> Result<CategoryCheckReportDto, StorageError> {
+    crate::api_impl::category::inspect_categories_on(conn, scope_book_id)
+}
+
+/// 批量软删分类检查项（IMMEDIATE 单事务；空选择零结果；事务内二次校验，
+/// 跨存储账本/失效/已删任一命中整批回滚；不调用 purge、不动明细/预算）。
+pub fn soft_delete_category_items(
+    request: CategoryCleanupRequestDto,
+) -> Result<CategoryCleanupResultDto, BridgeError> {
+    crate::api_impl::category::soft_delete_category_items(request)
+}
+
+/// 连接级 [`soft_delete_category_items`]。
+#[allow(dead_code)]
+pub(crate) fn soft_delete_category_items_on(
+    conn: &Connection,
+    request: CategoryCleanupRequestDto,
+) -> Result<CategoryCleanupResultDto, StorageError> {
+    crate::api_impl::category::soft_delete_category_items_on(conn, request)
 }
 
 /// 账本列表（含当前账本标记；币种代码在 Rust 侧解析）。
@@ -6930,6 +7033,7 @@ mod tests {
         conn
     }
 
+    mod item74_tests;
     mod wp07_tests;
     mod wp16_db07_tests;
     mod wp16_tests;

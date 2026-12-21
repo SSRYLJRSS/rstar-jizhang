@@ -7,9 +7,9 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `account_row_of`, `aggregate_expense_by_day`, `aggregate_expense_by_group`, `aggregate_expense_by_month`, `aggregate_summary`, `app_info_of_book`, `app_info_of`, `apply_counterparty_on`, `apply_detail_options_on`, `apply_extra_amounts_on`, `auto_apps_on`, `auto_settings_on`, `auto_settings_window_on`, `backup_dto`, `budget_bindings`, `budget_row_of`, `budget_spent_cents`, `bump_db_epoch_before_restore`, `chart_summary_on`, `check_detail_split_merge_restore_guard`, `close_global_conn_for_rescue`, `collect_photo_files`, `collect_photo_removal_ops`, `collect_rules_for_backup`, `confirm_pre_detail_inner`, `confirm_pre_detail_on`, `confirm_pre_details_on`, `copy_details_on`, `copy_templates_to_book_on`, `create_expense_on`, `create_income_on`, `create_loan_on`, `create_transfer_on`, `credit_fee_progress_on`, `currency_codes`, `currency_dto_of`, `current_book_id`, `current_photos`, `current_rules_dir`, `cycle_fields_checked`, `cycle_row_of`, `day_groups_on`, `day_groups_range_on`, `delete_currency_on`, `delete_cycle_v2_on`, `delete_detail_refund_on`, `detail_dto_of`, `detail_dtos`, `detail_link_book_id`, `ensure_account`, `ensure_category_group`, `ensure_category`, `ensure_deletable_details`, `ensure_detail_refs_in_book_keeping`, `ensure_detail_refs_in_book`, `ensure_link`, `ensure_no_target_for_single_leg`, `ensure_recycle_row_deleted`, `ensure_recycle_target_writable`, `ensure_transfer_error_prefix`, `execute_cycle_early_on`, `expand_batch_recycle_targets`, `expand_transfer_rows`, `expense_trend_windows_on`, `format_cents_for_decimals`, `format_cents`, `get_config_on`, `get_detail_on`, `hide_system_bills`, `home_summary_on`, `home_summary_window_on`, `import_report_dto`, `insert_account_on`, `insert_book_on`, `insert_budget_in_month_on`, `insert_budget_on`, `insert_category_on`, `insert_cycle_on`, `insert_group_on`, `insert_manual_on`, `insert_member_on`, `insert_template_from_detail_on`, `inspect_db_candidate`, `inspect_ledger_internal`, `install_open_connection`, `install_rescued_connection`, `limit_for_kind`, `list_accounts_full_on`, `list_accounts_on`, `list_auto_details_on`, `list_books_on`, `list_budgets_on`, `list_budgets_range_on`, `list_categories_by_group_on`, `list_category_styles_on`, `list_category_tree_on`, `list_combo_parts_on`, `list_currencies_on`, `list_cycles_on`, `list_deleted_ids_for_tab`, `list_detail_links_on`, `list_detail_refunds_on`, `list_groups_on`, `list_import_batches_on`, `list_members_on`, `list_pre_details_on`, `list_recent_on`, `list_recycle_on`, `list_shared_limits_on`, `list_templates_on`, `list_wait_reimburse_on`, `list_wait_reimburse_page_on`, `live_migration_preview`, `map_photo_copy_error`, `map_rstar_bridge_error`, `map_rstar_error`, `member_err`, `merge_details_on`, `migrate_live_db`, `migration_err`, `month_text_of`, `move_category_on`, `move_cycle_on`, `move_group_on`, `move_plan`, `new`, `next_window_start`, `normalize_address`, `normalize_photos_json`, `normalize_rescue_storage_error`, `normalize_rule_error_message`, `now_filename`, `pending_app_info`, `photo_count_of`, `photo_sync_db_path`, `preview_dto_from`, `purge_recycle_batch_on`, `purge_recycle_detail_in_tx`, `purge_recycle_on`, `read_managed_file_for_backup`, `read_sidecar`, `rebuild_snapshot_after_recovery`, `recalc_accounts_checked`, `recent_remarks_on`, `recheck_schema_v13_guards`, `reconcile_account_on`, `reconcile_account_v2_on`, `record_explicit_photo_removals`, `recover_restore_on_open`, `recycle_target_book_id`, `refund_difference_of`, `rename_category_on`, `rename_group_on`, `reorder_accounts_on`, `reorder_categories_on`, `reorder_groups_on`, `require_rules_dir`, `rescue_err`, `resolve_category_name`, `restore_recycle_batch_on`, `restore_recycle_detail_in_tx`, `restore_recycle_on`, `retry_cycle_on`, `row_sign`, `rstar_paths`, `rule_err`, `rule_slot_error`, `run_due_cycles_on`, `run_family_cycle_on`, `run_v12_to_v13_upgrade_body`, `save_account_full_on`, `save_currency_on`, `save_cycle_v2_on`, `save_detail_combo_on`, `save_detail_full_on`, `save_detail_refund_on`, `save_family_cycle_on`, `save_installment_plan_on`, `save_template_on`, `search_details_page_on`, `search_filter_of`, `seed_if_empty`, `set_auto_app_enabled_on`, `set_auto_settings_on`, `set_bx_state_on`, `set_category_style_on`, `set_config_on`, `set_currency_rate_on`, `set_cycle_enabled_on`, `set_detail_photos_on`, `set_details_checked_on`, `set_details_remark_batch_on`, `set_member_avatar_on`, `sidecar_from_json`, `sidecar_path`, `sidecar_to_json`, `silent_upgrade_v12_to_v13_holding_guard`, `silent_upgrade_zero_change_holding_guard`, `soft_delete_account_on`, `soft_delete_book_on`, `soft_delete_budget_on`, `soft_delete_category_on`, `soft_delete_combo_on`, `soft_delete_cycle_on`, `soft_delete_detail_on`, `soft_delete_details_on`, `soft_delete_group_on`, `soft_delete_member_on`, `split_detail_on`, `switch_book_on`, `template_dto_of`, `today_window`, `transfer_budget_on`, `transfer_details_to_book_on`, `transfer_err`, `undo_reconcile_on`, `unique_target_name_map`, `update_account_on`, `update_book_icon_on`, `update_book_on`, `update_budget_on`, `update_cycle_on`, `update_detail_on_impl`, `update_detail_on`, `update_details_batch_on`, `update_member_on`, `validate_ledger_staging`, `validate_scope1_internal_tabs`, `wall_clock_ms`, `weekday_index_from_days`, `with_conn_locked`, `with_conn`, `write_detail_snapshot`, `write_sidecar`
+// These functions are ignored because they are not marked as `pub`: `account_row_of`, `aggregate_expense_by_day`, `aggregate_expense_by_group`, `aggregate_expense_by_month`, `aggregate_summary`, `app_info_of_book`, `app_info_of`, `apply_counterparty_on`, `apply_detail_options_on`, `apply_extra_amounts_on`, `auto_apps_on`, `auto_settings_on`, `auto_settings_window_on`, `backup_dto`, `budget_bindings`, `budget_row_of`, `budget_spent_cents`, `bump_db_epoch_before_restore`, `chart_summary_on`, `check_detail_split_merge_restore_guard`, `close_global_conn_for_rescue`, `collect_photo_files`, `collect_photo_removal_ops`, `collect_rules_for_backup`, `confirm_pre_detail_inner`, `confirm_pre_detail_on`, `confirm_pre_details_on`, `copy_details_on`, `copy_templates_to_book_on`, `create_expense_on`, `create_income_on`, `create_loan_on`, `create_transfer_on`, `credit_fee_progress_on`, `currency_codes`, `currency_dto_of`, `current_book_id`, `current_photos`, `current_rules_dir`, `cycle_fields_checked`, `cycle_row_of`, `day_groups_on`, `day_groups_range_on`, `delete_currency_on`, `delete_cycle_v2_on`, `delete_detail_refund_on`, `detail_dto_of`, `detail_dtos`, `detail_link_book_id`, `ensure_account`, `ensure_category_group`, `ensure_category`, `ensure_deletable_details`, `ensure_detail_refs_in_book_keeping`, `ensure_detail_refs_in_book`, `ensure_link`, `ensure_no_target_for_single_leg`, `ensure_recycle_row_deleted`, `ensure_recycle_target_writable`, `ensure_transfer_error_prefix`, `execute_cycle_early_on`, `expand_batch_recycle_targets`, `expand_transfer_rows`, `expense_trend_windows_on`, `format_cents_for_decimals`, `format_cents`, `get_config_on`, `get_detail_on`, `hide_system_bills`, `home_summary_on`, `home_summary_window_on`, `import_report_dto`, `insert_account_on`, `insert_book_on`, `insert_budget_in_month_on`, `insert_budget_on`, `insert_category_on`, `insert_cycle_on`, `insert_group_on`, `insert_manual_on`, `insert_member_on`, `insert_template_from_detail_on`, `inspect_categories_on`, `inspect_db_candidate`, `inspect_ledger_internal`, `install_open_connection`, `install_rescued_connection`, `limit_for_kind`, `list_accounts_full_on`, `list_accounts_on`, `list_auto_details_on`, `list_books_on`, `list_budgets_on`, `list_budgets_range_on`, `list_categories_by_group_on`, `list_category_styles_on`, `list_category_tree_on`, `list_combo_parts_on`, `list_currencies_on`, `list_cycles_on`, `list_deleted_ids_for_tab`, `list_detail_links_on`, `list_detail_refunds_on`, `list_groups_on`, `list_import_batches_on`, `list_members_on`, `list_pre_details_on`, `list_recent_on`, `list_recycle_on`, `list_shared_limits_on`, `list_templates_on`, `list_wait_reimburse_on`, `list_wait_reimburse_page_on`, `live_migration_preview`, `map_photo_copy_error`, `map_rstar_bridge_error`, `map_rstar_error`, `member_err`, `merge_details_on`, `migrate_live_db`, `migration_err`, `month_text_of`, `move_category_on`, `move_cycle_on`, `move_group_on`, `move_plan`, `new`, `next_window_start`, `normalize_address`, `normalize_photos_json`, `normalize_rescue_storage_error`, `normalize_rule_error_message`, `now_filename`, `pending_app_info`, `photo_count_of`, `photo_sync_db_path`, `preview_dto_from`, `purge_recycle_batch_on`, `purge_recycle_detail_in_tx`, `purge_recycle_on`, `read_managed_file_for_backup`, `read_sidecar`, `rebuild_snapshot_after_recovery`, `recalc_accounts_checked`, `recent_remarks_on`, `recheck_schema_v13_guards`, `reconcile_account_on`, `reconcile_account_v2_on`, `record_explicit_photo_removals`, `recover_restore_on_open`, `recycle_target_book_id`, `refund_difference_of`, `rename_category_on`, `rename_group_on`, `reorder_accounts_on`, `reorder_categories_on`, `reorder_groups_on`, `require_rules_dir`, `rescue_err`, `resolve_category_name`, `restore_recycle_batch_on`, `restore_recycle_detail_in_tx`, `restore_recycle_on`, `retry_cycle_on`, `row_sign`, `rstar_paths`, `rule_err`, `rule_slot_error`, `run_due_cycles_on`, `run_family_cycle_on`, `run_v12_to_v13_upgrade_body`, `save_account_full_on`, `save_currency_on`, `save_cycle_v2_on`, `save_detail_combo_on`, `save_detail_full_on`, `save_detail_refund_on`, `save_family_cycle_on`, `save_installment_plan_on`, `save_template_on`, `search_details_page_on`, `search_filter_of`, `seed_if_empty`, `set_auto_app_enabled_on`, `set_auto_settings_on`, `set_bx_state_on`, `set_category_style_on`, `set_config_on`, `set_currency_rate_on`, `set_cycle_enabled_on`, `set_detail_photos_on`, `set_details_checked_on`, `set_details_remark_batch_on`, `set_member_avatar_on`, `sidecar_from_json`, `sidecar_path`, `sidecar_to_json`, `silent_upgrade_v12_to_v13_holding_guard`, `silent_upgrade_zero_change_holding_guard`, `soft_delete_account_on`, `soft_delete_book_on`, `soft_delete_budget_on`, `soft_delete_category_items_on`, `soft_delete_category_on`, `soft_delete_combo_on`, `soft_delete_cycle_on`, `soft_delete_detail_on`, `soft_delete_details_on`, `soft_delete_group_on`, `soft_delete_member_on`, `split_detail_on`, `switch_book_on`, `template_dto_of`, `today_window`, `transfer_budget_on`, `transfer_details_to_book_on`, `transfer_err`, `undo_reconcile_on`, `unique_target_name_map`, `update_account_on`, `update_book_icon_on`, `update_book_on`, `update_budget_on`, `update_cycle_on`, `update_detail_on_impl`, `update_detail_on`, `update_details_batch_on`, `update_member_on`, `validate_ledger_staging`, `validate_scope1_internal_tabs`, `wall_clock_ms`, `weekday_index_from_days`, `with_conn_locked`, `with_conn`, `write_detail_snapshot`, `write_sidecar`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BackupRules`, `DbRestoreInspect`, `ExpandedTransferGroup`, `ExpandedTransferRow`, `ExpandedTransfer`, `LedgerInspectInternal`, `LiveMigrationPreview`, `PendingSidecar`, `TransferTargetMaps`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 /// 扫描数据库救援候选（A17 / ADR-0087；响应脱敏不含绝对路径）。
 Future<DbRescueInfoDto> inspectDbRescue({required String dir}) =>
@@ -374,6 +374,18 @@ Future<void> softDeleteGroup({required PlatformInt64 id}) =>
 /// 软删二级分类（调用方 UI 负责两击确认）。
 Future<void> softDeleteCategory({required PlatformInt64 id}) =>
     RustLib.instance.api.crateApiSoftDeleteCategory(id: id);
+
+/// 检查当前账本全部类型的分类问题（只读一致快照；仅 `book_not_found` 报错，
+/// 已删/旧非 RMB 待审计账本返回只读报告且全部节点 `deletable=false`）。
+Future<CategoryCheckReportDto> inspectCategories({
+  required PlatformInt64 scopeBookId,
+}) => RustLib.instance.api.crateApiInspectCategories(scopeBookId: scopeBookId);
+
+/// 批量软删分类检查项（IMMEDIATE 单事务；空选择零结果；事务内二次校验，
+/// 跨存储账本/失效/已删任一命中整批回滚；不调用 purge、不动明细/预算）。
+Future<CategoryCleanupResultDto> softDeleteCategoryItems({
+  required CategoryCleanupRequestDto request,
+}) => RustLib.instance.api.crateApiSoftDeleteCategoryItems(request: request);
 
 /// 账本列表（含当前账本标记；币种代码在 Rust 侧解析）。
 Future<List<BookDto>> listBooks() => RustLib.instance.api.crateApiListBooks();
@@ -2902,6 +2914,213 @@ class BudgetsPageDto {
           hasTotalBudget == other.hasTotalBudget &&
           groups == other.groups &&
           categories == other.categories;
+}
+
+/// 分类检查问题节点（每个节点一条，多问题合并在 issues 枚举集合）。
+class CategoryCheckNodeDto {
+  /// 节点种类：0=一级组，1=二级分类
+  final PlatformInt64 nodeKind;
+
+  /// 节点主键
+  final PlatformInt64 id;
+
+  /// 节点原始名称
+  final String name;
+
+  /// 节点自身存储账本 id
+  final PlatformInt64 storedBookId;
+
+  /// 节点自身存储账单类型
+  final PlatformInt64 storedDetailType;
+
+  /// 解析后的作用域账本 id
+  final PlatformInt64 scopeBookId;
+
+  /// 解析后的有效账单类型
+  final PlatformInt64 effectiveDetailType;
+
+  /// 父组 id（一级组为 0）
+  final PlatformInt64 parentGroupId;
+
+  /// 父组名称（无父组为空串）
+  final String parentGroupName;
+
+  /// 父组行是否存在
+  final bool parentExists;
+
+  /// 父组行是否已软删
+  final bool parentDeleted;
+
+  /// 问题枚举集合（升序且不重复）：1=dup_group, 2=dup_category, 3=blank_like,
+  /// 4=orphan_missing, 5=orphan_deleted, 6=book_mismatch, 7=type_mismatch
+  final Int64List issues;
+
+  /// 重复聚类 key（仅 live 父组下的重名项且非空白时非空）
+  final String? duplicateGroupKey;
+
+  /// 一级组：其下 live 二级分类数；二级分类为 0
+  final PlatformInt64 descendantLiveCount;
+
+  /// 当前作用域下是否可被批量删除
+  final bool deletable;
+
+  const CategoryCheckNodeDto({
+    required this.nodeKind,
+    required this.id,
+    required this.name,
+    required this.storedBookId,
+    required this.storedDetailType,
+    required this.scopeBookId,
+    required this.effectiveDetailType,
+    required this.parentGroupId,
+    required this.parentGroupName,
+    required this.parentExists,
+    required this.parentDeleted,
+    required this.issues,
+    this.duplicateGroupKey,
+    required this.descendantLiveCount,
+    required this.deletable,
+  });
+
+  @override
+  int get hashCode =>
+      nodeKind.hashCode ^
+      id.hashCode ^
+      name.hashCode ^
+      storedBookId.hashCode ^
+      storedDetailType.hashCode ^
+      scopeBookId.hashCode ^
+      effectiveDetailType.hashCode ^
+      parentGroupId.hashCode ^
+      parentGroupName.hashCode ^
+      parentExists.hashCode ^
+      parentDeleted.hashCode ^
+      issues.hashCode ^
+      duplicateGroupKey.hashCode ^
+      descendantLiveCount.hashCode ^
+      deletable.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CategoryCheckNodeDto &&
+          runtimeType == other.runtimeType &&
+          nodeKind == other.nodeKind &&
+          id == other.id &&
+          name == other.name &&
+          storedBookId == other.storedBookId &&
+          storedDetailType == other.storedDetailType &&
+          scopeBookId == other.scopeBookId &&
+          effectiveDetailType == other.effectiveDetailType &&
+          parentGroupId == other.parentGroupId &&
+          parentGroupName == other.parentGroupName &&
+          parentExists == other.parentExists &&
+          parentDeleted == other.parentDeleted &&
+          issues == other.issues &&
+          duplicateGroupKey == other.duplicateGroupKey &&
+          descendantLiveCount == other.descendantLiveCount &&
+          deletable == other.deletable;
+}
+
+/// 分类检查报告（当前账本全部类型的异常 live 节点）。
+class CategoryCheckReportDto {
+  /// 本次检查的账本 id
+  final PlatformInt64 scopeBookId;
+
+  /// 该账本当前是否可写（已删/旧非 RMB 待审计为 false，仍返回只读报告）
+  final bool scopeWritable;
+
+  /// 只含 issues 非空的 live 节点（健康节点不返回）
+  final List<CategoryCheckNodeDto> nodes;
+
+  const CategoryCheckReportDto({
+    required this.scopeBookId,
+    required this.scopeWritable,
+    required this.nodes,
+  });
+
+  @override
+  int get hashCode =>
+      scopeBookId.hashCode ^ scopeWritable.hashCode ^ nodes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CategoryCheckReportDto &&
+          runtimeType == other.runtimeType &&
+          scopeBookId == other.scopeBookId &&
+          scopeWritable == other.scopeWritable &&
+          nodes == other.nodes;
+}
+
+/// 批量软删分类检查项的请求。
+class CategoryCleanupRequestDto {
+  /// 检查/删除作用域账本 id
+  final PlatformInt64 scopeBookId;
+
+  /// 选中的一级组 id（同列表重复自动去重）
+  final Int64List groupIds;
+
+  /// 选中的二级分类 id（同列表重复自动去重）
+  final Int64List categoryIds;
+
+  const CategoryCleanupRequestDto({
+    required this.scopeBookId,
+    required this.groupIds,
+    required this.categoryIds,
+  });
+
+  @override
+  int get hashCode =>
+      scopeBookId.hashCode ^ groupIds.hashCode ^ categoryIds.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CategoryCleanupRequestDto &&
+          runtimeType == other.runtimeType &&
+          scopeBookId == other.scopeBookId &&
+          groupIds == other.groupIds &&
+          categoryIds == other.categoryIds;
+}
+
+/// 批量软删分类检查项的结果（ID 升序去重，只计实际由 live→deleted 的行）。
+class CategoryCleanupResultDto {
+  /// 实际软删的一级组 id
+  final Int64List affectedGroupIds;
+
+  /// 实际软删的二级分类 id（含组级联）
+  final Int64List affectedCategoryIds;
+
+  /// 实际软删的一级组数
+  final PlatformInt64 affectedGroups;
+
+  /// 实际软删的二级分类数（含组级联）
+  final PlatformInt64 affectedCategories;
+
+  const CategoryCleanupResultDto({
+    required this.affectedGroupIds,
+    required this.affectedCategoryIds,
+    required this.affectedGroups,
+    required this.affectedCategories,
+  });
+
+  @override
+  int get hashCode =>
+      affectedGroupIds.hashCode ^
+      affectedCategoryIds.hashCode ^
+      affectedGroups.hashCode ^
+      affectedCategories.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CategoryCleanupResultDto &&
+          runtimeType == other.runtimeType &&
+          affectedGroupIds == other.affectedGroupIds &&
+          affectedCategoryIds == other.affectedCategoryIds &&
+          affectedGroups == other.affectedGroups &&
+          affectedCategories == other.affectedCategories;
 }
 
 /// 二级分类（记账页 ChoiceChip 网格）。

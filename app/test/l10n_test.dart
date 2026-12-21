@@ -909,4 +909,68 @@ void main() {
       expect(en.cloudDbHomeRestoreHint, contains('Aliyun Drive'));
     },
   );
+
+  test('Item 74 分类检查中英文 key 齐全、固定文案与动态占位', () {
+    final getters = <String, String Function(RstarStrings)>{
+      'categoryCheck': (s) => s.categoryCheck,
+      'categoryCheckTitle': (s) => s.categoryCheckTitle,
+      'categoryCheckRecheck': (s) => s.categoryCheckRecheck,
+      'categoryCheckScope': (s) => s.categoryCheckScope,
+      'categoryCheckSelectAllFiltered': (s) => s.categoryCheckSelectAllFiltered,
+      'clearSelection': (s) => s.clearSelection,
+      'categoryCheckConfirmTitle': (s) => s.categoryCheckConfirmTitle,
+      'categoryCheckStorageReadonly': (s) => s.categoryCheckStorageReadonly,
+      'categoryCheckBookMismatchManual': (s) =>
+          s.categoryCheckBookMismatchManual,
+      'categoryCheckRetry': (s) => s.categoryCheckRetry,
+      'categoryCheckClean': (s) => s.categoryCheckClean,
+      'categoryCheckFailed': (s) => s.categoryCheckFailed,
+      'categoryCheckNoFiltered': (s) => s.categoryCheckNoFiltered,
+      'categoryCheckGroupCrossBook': (s) => s.categoryCheckGroupCrossBook,
+      'categoryCheckEmptyName': (s) => s.categoryCheckEmptyName,
+      'categoryCheckExceptionCard': (s) => s.categoryCheckExceptionCard,
+      'categoryCheckIssueDupGroup': (s) => s.categoryCheckIssueDupGroup,
+      'categoryCheckIssueDupCategory': (s) => s.categoryCheckIssueDupCategory,
+      'categoryCheckIssueBlankLike': (s) => s.categoryCheckIssueBlankLike,
+      'categoryCheckIssueOrphanMissing': (s) =>
+          s.categoryCheckIssueOrphanMissing,
+      'categoryCheckIssueOrphanDeleted': (s) =>
+          s.categoryCheckIssueOrphanDeleted,
+      'categoryCheckIssueBookMismatch': (s) => s.categoryCheckIssueBookMismatch,
+      'categoryCheckIssueTypeMismatch': (s) => s.categoryCheckIssueTypeMismatch,
+    };
+    for (final entry in getters.entries) {
+      for (final s in <RstarStrings>[zh, en]) {
+        expect(
+          entry.value(s).trim(),
+          isNotEmpty,
+          reason: '${entry.key} / ${s.runtimeType}',
+        );
+      }
+    }
+    for (final s in <RstarStrings>[zh, en]) {
+      expect(s.categoryCheckSummary(4, 6), contains('4'));
+      expect(s.categoryCheckSummary(4, 6), contains('6'));
+      expect(s.categoryCheckDeleteSelected(3), contains('3'));
+      expect(s.categoryCheckSelected(2), contains('2'));
+      expect(s.categoryCheckConfirmBody(1, 3, 2), contains('1'));
+      expect(s.categoryCheckConfirmBody(1, 3, 2), contains('3'));
+      expect(s.categoryCheckConfirmBody(1, 3, 2), contains('2'));
+      expect(s.categoryCheckDeleted(5, 2), contains('5'));
+      expect(s.categoryCheckDeleted(5, 2), contains('2'));
+      expect(s.categoryCheckGroupCascade(3), contains('3'));
+      expect(s.categoryCheckParentGroup('GroupA'), contains('GroupA'));
+      expect(s.categoryCheckDupGroupCard('DupA'), contains('DupA'));
+      expect(s.categoryCheckDupCategoryCard('DupC'), contains('DupC'));
+      expect(s.categoryCheckDupWith(2), contains('2'));
+    }
+    expect(zh.categoryCheckStorageReadonly, '存储账本只读/已删除');
+    expect(zh.categoryCheckBookMismatchManual, '跨账本归属异常：需手工/专项迁移修复，不在本卡删除');
+    expect(
+      en.categoryCheckBookMismatchManual,
+      'Cross-book ownership mismatch: repair manually or via a migration task; not deleted here',
+    );
+    expect(zh.categoryCheckClean, '分类状态良好，未发现问题');
+    expect(zh.categoryCheckConfirmTitle, '删除所选分类？');
+  });
 }

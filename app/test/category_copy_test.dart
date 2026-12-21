@@ -296,4 +296,59 @@ void main() {
       expect(tree.single.categories, hasLength(1), reason: 'type=$type 应有分类');
     }
   });
+
+  test('目标已有历史重复只跳过不新增也不自动清理', () async {
+    final ledger = _FakeLedger();
+    // 目标历史脏数据：两个同名分类分别落在两个旧组。
+    ledger.seedGroup(1, 0, '旧组A', <String>['重复项']);
+    ledger.seedGroup(1, 0, '旧组B', <String>['重复项']);
+    // 来源含同名重复项与缺失的新项。
+    ledger.seedGroup(2, 0, '来源组', <String>['重复项', '新项']);
+
+    final result = await ledger.copy(
+      fromBookId: 2,
+      toBookId: 1,
+      detailTypes: const <int>[0],
+    );
+
+    expect(result.groups, 1, reason: '只新建缺失的来源组');
+    expect(result.categories, 1, reason: '只补充新项');
+    expect(result.skipped, 1, reason: '目标已有重复项跳过，不再新增第三份');
+    expect(ledger.addedCategories.map((e) => e.$2), <String>['新项']);
+    final targetNames = <String>[
+      for (final g in ledger.loadTree(1, 0))
+        for (final c in g.categories) c.name.trim(),
+    ];
+    expect(
+      targetNames.where((n) => n == '重复项').length,
+      2,
+      reason: '目标历史重复原样保留，不自动清理也不新增',
+    );
+    expect(targetNames.where((n) => n == '新项').length, 1);
+  });
+
+  test('全角空格/NBSP/ASCII 空白名称跳过，空白组本身不计 skipped', () async {
+    final ledger = _FakeLedger();
+    // 全角空格组名带 1 个子分类：只计子分类 1，组本身不计 1。
+    ledger.seedGroup(2, 0, '\u3000', <String>['全角幽灵']);
+    // NBSP 组名且无子分类：整组跳过但 skipped 不增加。
+    ledger.seedGroup(2, 0, '\u00A0', <String>[]);
+    // 正常组下的空白/全角/NBSP 分类名跳过。
+    ledger.seedGroup(2, 0, '餐饮', <String>['\u3000', '\u00A0', '  ', '午餐']);
+
+    final result = await ledger.copy(
+      fromBookId: 2,
+      toBookId: 1,
+      detailTypes: const <int>[0],
+    );
+
+    expect(result.groups, 1, reason: '只新建餐饮组');
+    expect(result.categories, 1, reason: '只写入午餐');
+    expect(result.skipped, 4, reason: '空白组内 1 子项 + 餐饮组下 3 空白名');
+    expect(ledger.addedGroups, <(int, int, String)>[(1, 0, '餐饮')]);
+    expect(ledger.addedCategories.map((e) => e.$2), <String>['午餐']);
+    final target = ledger.loadTree(1, 0);
+    expect(target, hasLength(1));
+    expect(target.single.categories.map((c) => c.name), <String>['午餐']);
+  });
 }

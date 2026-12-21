@@ -100,6 +100,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  CategoryCleanupRequestDto dco_decode_box_autoadd_category_cleanup_request_dto(
+    dynamic raw,
+  );
+
+  @protected
   ComboSaveInput dco_decode_box_autoadd_combo_save_input(dynamic raw);
 
   @protected
@@ -177,6 +182,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BudgetsPageDto dco_decode_budgets_page_dto(dynamic raw);
+
+  @protected
+  CategoryCheckNodeDto dco_decode_category_check_node_dto(dynamic raw);
+
+  @protected
+  CategoryCheckReportDto dco_decode_category_check_report_dto(dynamic raw);
+
+  @protected
+  CategoryCleanupRequestDto dco_decode_category_cleanup_request_dto(
+    dynamic raw,
+  );
+
+  @protected
+  CategoryCleanupResultDto dco_decode_category_cleanup_result_dto(dynamic raw);
 
   @protected
   CategoryDto dco_decode_category_dto(dynamic raw);
@@ -357,6 +376,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<BudgetRowDto> dco_decode_list_budget_row_dto(dynamic raw);
+
+  @protected
+  List<CategoryCheckNodeDto> dco_decode_list_category_check_node_dto(
+    dynamic raw,
+  );
 
   @protected
   List<CategoryDto> dco_decode_list_category_dto(dynamic raw);
@@ -724,6 +748,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  CategoryCleanupRequestDto sse_decode_box_autoadd_category_cleanup_request_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ComboSaveInput sse_decode_box_autoadd_combo_save_input(
     SseDeserializer deserializer,
   );
@@ -833,6 +862,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BudgetsPageDto sse_decode_budgets_page_dto(SseDeserializer deserializer);
+
+  @protected
+  CategoryCheckNodeDto sse_decode_category_check_node_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CategoryCheckReportDto sse_decode_category_check_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CategoryCleanupRequestDto sse_decode_category_cleanup_request_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CategoryCleanupResultDto sse_decode_category_cleanup_result_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   CategoryDto sse_decode_category_dto(SseDeserializer deserializer);
@@ -1051,6 +1100,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<BudgetRowDto> sse_decode_list_budget_row_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<CategoryCheckNodeDto> sse_decode_list_category_check_node_dto(
     SseDeserializer deserializer,
   );
 
@@ -1510,6 +1564,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_category_cleanup_request_dto(
+    CategoryCleanupRequestDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_combo_save_input(
     ComboSaveInput self,
     SseSerializer serializer,
@@ -1647,6 +1707,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_budgets_page_dto(
     BudgetsPageDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_category_check_node_dto(
+    CategoryCheckNodeDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_category_check_report_dto(
+    CategoryCheckReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_category_cleanup_request_dto(
+    CategoryCleanupRequestDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_category_cleanup_result_dto(
+    CategoryCleanupResultDto self,
     SseSerializer serializer,
   );
 
@@ -1944,6 +2028,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_budget_row_dto(
     List<BudgetRowDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_category_check_node_dto(
+    List<CategoryCheckNodeDto> self,
     SseSerializer serializer,
   );
 

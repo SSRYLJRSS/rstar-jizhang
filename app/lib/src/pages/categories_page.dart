@@ -44,6 +44,7 @@ import '../design/tokens.dart';
 import '../format.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
+import 'categories/category_check_sheet.dart';
 import 'create/category_icon.dart';
 import '../design/components/responsive_body.dart';
 
@@ -65,13 +66,25 @@ class CategoriesPage extends StatefulWidget {
   ///
   /// [initialDetailType] 由记账页传入（0 支出 / 1 收入 / 2 转账 / 3 借贷 / 4 系统）；
   /// 只影响这一次进入的落点，不改变默认 tab。
-  const CategoriesPage({super.key, this.initialDetailType, this.load});
+  const CategoriesPage({
+    super.key,
+    this.initialDetailType,
+    this.load,
+    this.checkLoader,
+    this.checkCleanup,
+  });
 
   /// 进入时定位的账单类型（null = 支出）。
   final int? initialDetailType;
 
   /// 数据加载器（null = 走 bridge；测试注入合成树，不触碰真实库）。
   final CategoriesPageLoader? load;
+
+  /// 分类检查加载器（null = 走 bridge；测试注入合成报告）。
+  final CategoryCheckLoader? checkLoader;
+
+  /// 分类检查批量软删执行器（null = 走 bridge；测试注入桩）。
+  final CategoryCheckCleanup? checkCleanup;
 
   @override
   State<CategoriesPage> createState() => _CategoriesPageState();
@@ -305,6 +318,32 @@ class _CategoriesPageState extends State<CategoriesPage> {
     await _run(action);
   }
 
+  /// 打开分类检查结果 Sheet；删除成功后重载当前分类树/样式/选中组。
+  Future<void> _openCategoryCheck() async {
+    final info = _info;
+    if (info == null) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Tokens.transparent,
+      barrierColor: Tokens.scrim,
+      showDragHandle: false,
+      sheetAnimationStyle: const AnimationStyle(
+        duration: Tokens.sheetDuration,
+        curve: Tokens.pageCurve,
+      ),
+      builder: (_) => CategoryCheckSheet(
+        scopeBookId: info.bookId.toInt(),
+        load: widget.checkLoader,
+        cleanup: widget.checkCleanup,
+        onDeleted: () {
+          if (mounted) _reload();
+        },
+      ),
+    );
+  }
+
   /// 新建 / 编辑一级组（同一个 Sheet，保存由 Sheet 自己调 bridge）。
   Future<void> _openGroupForm({CategoryGroupTreeDto? edit}) async {
     final info = _info;
@@ -392,13 +431,17 @@ class _CategoriesPageState extends State<CategoriesPage> {
         title: Text(s.categoryManage),
         actions: <Widget>[
           // 右列组头只显示数量（一级组名在左列，避免重复）。
-          // 顶栏 ⋮ 提供当前一级组的重命名与删除，补齐双眼可见的入口。
+          // 顶栏 ⋮ 提供分类检查（始终可用）与当前一级组的重命名/删除，
+          // 后两项仅选中 live 一级组时可用（逐项 enabled，不再整体禁用菜单）。
           PopupMenuButton<String>(
             key: const ValueKey<String>('categories.groupMenu'),
             icon: const Icon(Icons.more_vert),
             tooltip: s.properties,
-            enabled: _selectedGroup != null,
             onSelected: (value) {
+              if (value == 'check') {
+                _openCategoryCheck();
+                return;
+              }
               final group = _selectedGroup;
               if (group == null) return;
               if (value == 'rename') {
@@ -411,13 +454,33 @@ class _CategoriesPageState extends State<CategoriesPage> {
                 );
               }
             },
-            itemBuilder: (_) => <PopupMenuEntry<String>>[
-              PopupMenuItem<String>(
-                value: 'rename',
-                child: Text(s.categoryGroupRename),
-              ),
-              PopupMenuItem<String>(value: 'delete', child: Text(s.delete)),
-            ],
+            itemBuilder: (_) {
+              final group = _selectedGroup;
+              final errorColor = Theme.of(context).colorScheme.error;
+              return <PopupMenuEntry<String>>[
+                PopupMenuItem<String>(
+                  key: const ValueKey<String>('categories.groupMenu.check'),
+                  value: 'check',
+                  child: Text(s.categoryCheck),
+                ),
+                const PopupMenuDivider(),
+                PopupMenuItem<String>(
+                  key: const ValueKey<String>('categories.groupMenu.rename'),
+                  value: 'rename',
+                  enabled: group != null,
+                  child: Text(s.categoryGroupRename),
+                ),
+                PopupMenuItem<String>(
+                  key: const ValueKey<String>('categories.groupMenu.delete'),
+                  value: 'delete',
+                  enabled: group != null,
+                  child: Text(
+                    s.delete,
+                    style: group == null ? null : TextStyle(color: errorColor),
+                  ),
+                ),
+              ];
+            },
           ),
         ],
       ),

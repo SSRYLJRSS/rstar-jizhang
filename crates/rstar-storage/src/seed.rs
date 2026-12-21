@@ -1312,6 +1312,86 @@ mod tests {
     }
 
     #[test]
+    fn seed_names_are_unique_and_non_blank_within_type() {
+        let conn = seeded_conn();
+        for table in ["type_groups", "categories"] {
+            let mut stmt = conn
+                .prepare(&format!("SELECT detail_type, name FROM {table}"))
+                .unwrap();
+            let rows: Vec<(i32, String)> = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect();
+            assert!(!rows.is_empty(), "{table} 应有种子数据");
+            let mut seen = std::collections::HashSet::new();
+            for (detail_type, name) in &rows {
+                assert_eq!(
+                    name.trim(),
+                    name.as_str(),
+                    "{table} 名称不应带首尾空白: {name:?}"
+                );
+                assert!(
+                    !name.trim().is_empty(),
+                    "{table} 名称不能为空白: detail_type={detail_type}"
+                );
+                assert!(
+                    seen.insert((*detail_type, name.trim().to_string())),
+                    "{table} detail_type={detail_type} 存在重复名称: {name:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn seed_cross_type_duplicate_names_are_legal_and_exact() {
+        let conn = seeded_conn();
+        let mut stmt = conn
+            .prepare(
+                "SELECT name, COUNT(*), COUNT(DISTINCT detail_type)
+                 FROM categories
+                 GROUP BY name
+                 HAVING COUNT(DISTINCT detail_type) > 1
+                 ORDER BY name",
+            )
+            .unwrap();
+        let rows: Vec<(String, i64, i64)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        let names: Vec<&str> = rows.iter().map(|(name, _, _)| name.as_str()).collect();
+        assert_eq!(names, vec!["保险", "基金", "漏记款", "股票"]);
+        for (name, total, types) in &rows {
+            assert_eq!(*total, 2, "{name} 应恰好出现两次");
+            assert_eq!(*types, 2, "{name} 应跨两个账单类型");
+            let mut stmt = conn
+                .prepare(
+                    "SELECT DISTINCT detail_type FROM categories WHERE name = ?1 ORDER BY detail_type",
+                )
+                .unwrap();
+            let dts: Vec<i32> = stmt
+                .query_map([name], |r| r.get(0))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect();
+            assert_eq!(dts, vec![0, 1], "{name} 同名应位于支出与收入");
+        }
+        // 一级组跨类型同名不在种子中（4 对同名仅二级分类）。
+        let cross_groups: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM (
+                     SELECT name FROM type_groups GROUP BY name
+                     HAVING COUNT(DISTINCT detail_type) > 1
+                 )",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(cross_groups, 0);
+    }
+
+    #[test]
     fn seed_defaults_present() {
         let conn = seeded_conn();
         // 人民币 id=0，CNY，rate×1000=1000

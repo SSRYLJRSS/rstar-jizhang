@@ -86,6 +86,7 @@
 | [0087](ADR-0087-db-rescue-contract.md) | 数据库损坏候选与恢复阻塞人工救援契约（真实 `.ledger.db.rollback-*`、排除 `.restore-rollback-*`、`RESCUE_ERR:`、4 救援 API 与失败回滚） | 已批准 / 生效（owner 2026-12-19，待 Batch 2/3 实现） |
 | [0088](ADR-0088-standard-tabular-import-and-legacy-removal.md) | 删除旧导入器并统一为 18 列标准单表 CSV/XLSX 导入导出契约（Q1 方案 A、`ImportReportDto.total`、历史 `xxjz-*` 只读保留、`test-floor` 例外、Conversion Skill 隐私边界） | 已批准 / 生效（owner 2026-12-19，待 Batch 1 实现） |
 | [0089](ADR-0089-bridge-contract-cleanup-and-batch-apis.md) | Bridge 契约清理、错误前缀注册表（8 前缀）、`AccountSaveInput` 显式三态、29 个零调用 API 删除、9 规则 API `BridgeError`、回收站多 scope All-or-Nothing 批量 API | 已批准 / 生效（owner 2026-12-19，待 Batch 2 实现） |
+| [0090](ADR-0090-category-inspection-and-cleanup.md) | 分类检查共享 resolver、`inspect_categories` / `soft_delete_category_items` 契约、问题枚举与重复 key 编码、只读 scope 报告、IMMEDIATE 批量软删与组级联 `deleted=0`、默认种子与复制不变量、分类页检查 Sheet | 已批准 / 生效（owner 2026-12-21 批准 C 级 74-1） |
 
 ## 新增 ADR 的最小格式
 

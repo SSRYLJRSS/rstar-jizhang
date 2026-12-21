@@ -2,6 +2,7 @@
 
 use super::core::with_writable_book_on;
 use crate::api::*;
+use crate::fx;
 use rstar_storage::repo::Category;
 use rstar_storage::repo::CategoryGroup;
 use rstar_storage::repo::CategoryRepo;
@@ -437,5 +438,123 @@ pub(crate) fn soft_delete_category_on(conn: &Connection, id: i64) -> Result<(), 
     let book_id = CategoryRepo::new(conn).get_category(id)?.book_id;
     with_writable_book_on(conn, book_id, |conn| {
         CategoryRepo::new(conn).soft_delete_category(id)
+    })
+}
+
+/// 写门只读错误（已删/旧非 RMB 待审计账本）：检查返回只读报告，删除整批拒绝。
+fn is_readonly_scope_error(e: &StorageError) -> bool {
+    let message = e.to_string();
+    message.contains("FX_ERR:book_deleted:") || message.contains("FX_ERR:legacy_audit_pending:")
+}
+
+/// 检查当前账本全部类型的分类问题（统一连接/恢复门/待迁移闸门）。
+pub(crate) fn inspect_categories(
+    scope_book_id: i64,
+) -> Result<CategoryCheckReportDto, BridgeError> {
+    with_conn(|conn| inspect_categories_on(conn, scope_book_id))
+}
+
+/// 连接级 [`inspect_categories`]。
+///
+/// 写门仅用来判定 `scope_writable`：已删/旧非 RMB 待审计账本不报错而返回只读
+/// 报告；只有 `book_not_found` 等门禁错误才向上返回。
+pub(crate) fn inspect_categories_on(
+    conn: &Connection,
+    scope_book_id: i64,
+) -> Result<CategoryCheckReportDto, StorageError> {
+    let scope_writable = match fx::ensure_book_writable(conn, scope_book_id) {
+        Ok(_) => true,
+        Err(e) if is_readonly_scope_error(&e) => false,
+        Err(e) => return Err(e),
+    };
+    let report = CategoryRepo::new(conn).inspect_check(scope_book_id, scope_writable)?;
+    Ok(CategoryCheckReportDto {
+        scope_book_id: report.scope_book_id,
+        scope_writable: report.scope_writable,
+        nodes: report
+            .nodes
+            .into_iter()
+            .map(|n| CategoryCheckNodeDto {
+                node_kind: n.node_kind,
+                id: n.id,
+                name: n.name,
+                stored_book_id: n.stored_book_id,
+                stored_detail_type: i64::from(n.stored_detail_type),
+                scope_book_id: n.scope_book_id,
+                effective_detail_type: i64::from(n.effective_detail_type),
+                parent_group_id: n.parent_group_id,
+                parent_group_name: n.parent_group_name,
+                parent_exists: n.parent_exists,
+                parent_deleted: n.parent_deleted,
+                issues: n.issues,
+                duplicate_group_key: n.duplicate_group_key,
+                descendant_live_count: n.descendant_live_count,
+                deletable: n.deletable,
+            })
+            .collect(),
+    })
+}
+
+fn dedupe_ids(ids: &[i64]) -> Vec<i64> {
+    let mut seen = std::collections::HashSet::with_capacity(ids.len());
+    let mut out = Vec::with_capacity(ids.len());
+    for &id in ids {
+        if seen.insert(id) {
+            out.push(id);
+        }
+    }
+    out
+}
+
+/// 批量软删分类检查项（统一连接/恢复门/待迁移闸门 + 写门 + IMMEDIATE 单事务）。
+pub(crate) fn soft_delete_category_items(
+    request: CategoryCleanupRequestDto,
+) -> Result<CategoryCleanupResultDto, BridgeError> {
+    with_conn(|conn| soft_delete_category_items_on(conn, request))
+}
+
+/// 连接级 [`soft_delete_category_items`]。
+///
+/// 空选择（同列表去重后两类均为空）直接返回零结果、不开事务也不报错；随后
+/// 先过 `ensure_book_writable(scope_book_id)`，再在 `IMMEDIATE` 事务内二次校验
+/// 并写入；任一校验失败由事务守卫回滚，零写入。不复用 `with_writable_book_on`
+/// 的 DEFERRED 事务，避免并发写入时升级写锁失败。
+pub(crate) fn soft_delete_category_items_on(
+    conn: &Connection,
+    request: CategoryCleanupRequestDto,
+) -> Result<CategoryCleanupResultDto, StorageError> {
+    let group_ids = dedupe_ids(&request.group_ids);
+    let category_ids = dedupe_ids(&request.category_ids);
+    if group_ids.is_empty() && category_ids.is_empty() {
+        return Ok(CategoryCleanupResultDto {
+            affected_group_ids: Vec::new(),
+            affected_category_ids: Vec::new(),
+            affected_groups: 0,
+            affected_categories: 0,
+        });
+    }
+    fx::ensure_book_writable(conn, request.scope_book_id)?;
+    let outcome = if conn.is_autocommit() {
+        let tx =
+            rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+        let outcome = CategoryRepo::new(&tx).soft_delete_check_items(
+            request.scope_book_id,
+            &group_ids,
+            &category_ids,
+        )?;
+        tx.commit()?;
+        outcome
+    } else {
+        CategoryRepo::new(conn).soft_delete_check_items(
+            request.scope_book_id,
+            &group_ids,
+            &category_ids,
+        )?
+    };
+    Ok(CategoryCleanupResultDto {
+        affected_groups: outcome.affected_group_ids.len() as i64,
+        affected_categories: outcome.affected_category_ids.len() as i64,
+        affected_group_ids: outcome.affected_group_ids,
+        affected_category_ids: outcome.affected_category_ids,
     })
 }

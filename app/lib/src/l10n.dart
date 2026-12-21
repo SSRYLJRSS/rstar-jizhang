@@ -1111,6 +1111,105 @@ abstract class RstarStrings {
   /// 删除二级分类的确认说明（提示影响历史明细 + 可回收站恢复）。
   String get msgDeleteCategoryWarn;
 
+  /// 三点菜单入口：检查当前账本全部分类的数据问题（无选中组也可用）。
+  String get categoryCheck;
+
+  /// 分类检查结果 Sheet 标题。
+  String get categoryCheckTitle;
+
+  /// 结果 Sheet 顶栏重新检查动作提示。
+  String get categoryCheckRecheck;
+
+  /// 结果 Sheet 作用域说明：当前账本全部类型。
+  String get categoryCheckScope;
+
+  /// 分类检查汇总：涉及节点数、总问题项数。
+  String categoryCheckSummary(int nodeCount, int issueCount);
+
+  /// 全选当前类型筛选下的可删除节点（跳过不可删除项）。
+  String get categoryCheckSelectAllFiltered;
+
+  /// 清空所有已选节点。
+  String get clearSelection;
+
+  /// 底部删除按钮（含全局去重后的已选节点数）。
+  String categoryCheckDeleteSelected(int count);
+
+  /// 底部已选计数说明（按节点去重）。
+  String categoryCheckSelected(int count);
+
+  /// 批量删除二次确认标题。
+  String get categoryCheckConfirmTitle;
+
+  /// 批量删除二次确认正文（组数、分类数、其中组级联子分类数）。
+  String categoryCheckConfirmBody(int groups, int categories, int cascaded);
+
+  /// 只读/已删除账本提示（只读横幅与删除拒绝提示共用）。
+  String get categoryCheckStorageReadonly;
+
+  /// 跨账本归属异常项的固定说明（只展示不可删除）。
+  String get categoryCheckBookMismatchManual;
+
+  /// 删除成功提示（实际影响行数、剩余问题项数）。
+  String categoryCheckDeleted(int affected, int remaining);
+
+  /// 分类检查内联重试按钮。
+  String get categoryCheckRetry;
+
+  /// 分类检查无问题空态文案。
+  String get categoryCheckClean;
+
+  /// 分类检查失败兜底文案。
+  String get categoryCheckFailed;
+
+  /// 当前筛选下没有问题节点。
+  String get categoryCheckNoFiltered;
+
+  /// 一级组行：连带软删的 live 子分类数。
+  String categoryCheckGroupCascade(int count);
+
+  /// 含其它存储账本 live 子分类的一级组不可删除说明。
+  String get categoryCheckGroupCrossBook;
+
+  /// 二级分类行的父组名展示。
+  String categoryCheckParentGroup(String name);
+
+  /// 视觉空白/空名称占位。
+  String get categoryCheckEmptyName;
+
+  /// 重复聚类卡标题（一级组重名）。
+  String categoryCheckDupGroupCard(String name);
+
+  /// 重复聚类卡标题（二级分类重名）。
+  String categoryCheckDupCategoryCard(String name);
+
+  /// 异常项卡标题（非重复聚类的异常节点）。
+  String get categoryCheckExceptionCard;
+
+  /// 重复节点与聚类内其它项重名的数量说明。
+  String categoryCheckDupWith(int count);
+
+  /// 问题 1：一级组重名。
+  String get categoryCheckIssueDupGroup;
+
+  /// 问题 2：二级分类重名。
+  String get categoryCheckIssueDupCategory;
+
+  /// 问题 3：空白/视觉空白名称。
+  String get categoryCheckIssueBlankLike;
+
+  /// 问题 4：父组行不存在（孤儿）。
+  String get categoryCheckIssueOrphanMissing;
+
+  /// 问题 5：父组已软删（孤儿）。
+  String get categoryCheckIssueOrphanDeleted;
+
+  /// 问题 6：跨存储账本归属异常。
+  String get categoryCheckIssueBookMismatch;
+
+  /// 问题 7：分类与父组账单类型不一致。
+  String get categoryCheckIssueTypeMismatch;
+
   /// 分类编辑 Sheet 的图标字段标签。
   String get categoryIcon;
 
@@ -5615,6 +5714,79 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get msgDeleteCategoryWarn => '删除后该分类将不再出现在记账页；历史明细仍保留，可在回收站恢复';
   @override
+  String get categoryCheck => '检查分类';
+  @override
+  String get categoryCheckTitle => '检查分类';
+  @override
+  String get categoryCheckRecheck => '重新检查';
+  @override
+  String get categoryCheckScope => '当前账本 · 全部类型';
+  @override
+  String categoryCheckSummary(int nodeCount, int issueCount) =>
+      '涉及 $nodeCount 个节点，共 $issueCount 项问题';
+  @override
+  String get categoryCheckSelectAllFiltered => '全选当前筛选';
+  @override
+  String get clearSelection => '清空';
+  @override
+  String categoryCheckSelected(int count) => '已选 $count 项（按节点去重）';
+  @override
+  String categoryCheckDeleteSelected(int count) => '删除所选（$count）';
+  @override
+  String get categoryCheckConfirmTitle => '删除所选分类？';
+  @override
+  String categoryCheckConfirmBody(int groups, int categories, int cascaded) =>
+      '将删除 $groups 个一级组、$categories 个二级分类（其中 $cascaded 个为组级联子分类）。'
+      '一级组会连带软删名下子分类；历史明细保留，分类不再可选；'
+      '本次删除行均存储于当前账本，回收站中组与其子分类需分别恢复。'
+      '孤儿分类恢复后若父组仍已删除或不存在，仍可能不可见并再次被检查出；'
+      '归属异常且存储于其它账本的项不支持在此删除，不参与本批操作。';
+  @override
+  String get categoryCheckStorageReadonly => '存储账本只读/已删除';
+  @override
+  String get categoryCheckBookMismatchManual => '跨账本归属异常：需手工/专项迁移修复，不在本卡删除';
+  @override
+  String categoryCheckDeleted(int affected, int remaining) =>
+      '已删除 $affected 个分类，剩余 $remaining 项问题';
+  @override
+  String get categoryCheckRetry => '重试';
+  @override
+  String get categoryCheckClean => '分类状态良好，未发现问题';
+  @override
+  String get categoryCheckFailed => '检查失败';
+  @override
+  String get categoryCheckNoFiltered => '当前筛选下没有问题项';
+  @override
+  String categoryCheckGroupCascade(int count) => '连带 $count 个二级分类';
+  @override
+  String get categoryCheckGroupCrossBook => '含其它存储账本子分类，不可删除';
+  @override
+  String categoryCheckParentGroup(String name) => '所属组：$name';
+  @override
+  String get categoryCheckEmptyName => '（空名称）';
+  @override
+  String categoryCheckDupGroupCard(String name) => '重复一级组「$name」';
+  @override
+  String categoryCheckDupCategoryCard(String name) => '重复分类「$name」';
+  @override
+  String get categoryCheckExceptionCard => '异常项';
+  @override
+  String categoryCheckDupWith(int count) => '与另 $count 项重名';
+  @override
+  String get categoryCheckIssueDupGroup => '一级组重名';
+  @override
+  String get categoryCheckIssueDupCategory => '分类重名';
+  @override
+  String get categoryCheckIssueBlankLike => '空白名称';
+  @override
+  String get categoryCheckIssueOrphanMissing => '父组不存在';
+  @override
+  String get categoryCheckIssueOrphanDeleted => '父组已删除';
+  @override
+  String get categoryCheckIssueBookMismatch => '跨账本归属异常';
+  @override
+  String get categoryCheckIssueTypeMismatch => '类型不一致';
+  @override
   String get categoryIcon => '图标';
   @override
   String get categoryColor => '颜色';
@@ -9578,6 +9750,89 @@ class RstarStringsEn extends RstarStrings {
   String get msgDeleteCategoryWarn =>
       'The category will no longer appear when recording. '
       'Existing entries are kept and can be restored from the recycle bin';
+  @override
+  String get categoryCheck => 'Check categories';
+  @override
+  String get categoryCheckTitle => 'Check categories';
+  @override
+  String get categoryCheckRecheck => 'Recheck';
+  @override
+  String get categoryCheckScope => 'Current book · All types';
+  @override
+  String categoryCheckSummary(int nodeCount, int issueCount) =>
+      '$nodeCount nodes involved, $issueCount issues in total';
+  @override
+  String get categoryCheckSelectAllFiltered => 'Select all in filter';
+  @override
+  String get clearSelection => 'Clear';
+  @override
+  String categoryCheckSelected(int count) =>
+      '$count selected (deduplicated by node)';
+  @override
+  String categoryCheckDeleteSelected(int count) => 'Delete selected ($count)';
+  @override
+  String get categoryCheckConfirmTitle => 'Delete selected categories?';
+  @override
+  String categoryCheckConfirmBody(int groups, int categories, int cascaded) =>
+      'This will delete $groups groups and $categories categories '
+      '($cascaded of the categories are removed through group cascade). '
+      'Deleting a group also soft-deletes its subcategories; historical entries are kept, '
+      'and the categories can no longer be selected; all deleted rows are stored in the current book, '
+      'so groups and their subcategories must be restored separately from the recycle bin. '
+      'If a parent group is still deleted or missing after restoring an orphan category, '
+      'it may remain hidden and be flagged again; '
+      'items with cross-book ownership mismatches stored in another book cannot be deleted here '
+      'and are excluded from this batch.';
+  @override
+  String get categoryCheckStorageReadonly =>
+      'Book storage is read-only or deleted';
+  @override
+  String get categoryCheckBookMismatchManual =>
+      'Cross-book ownership mismatch: repair manually or via a migration task; not deleted here';
+  @override
+  String categoryCheckDeleted(int affected, int remaining) =>
+      'Deleted $affected categories, $remaining issues remaining';
+  @override
+  String get categoryCheckRetry => 'Retry';
+  @override
+  String get categoryCheckClean => 'Categories look good. No issues found.';
+  @override
+  String get categoryCheckFailed => 'Check failed';
+  @override
+  String get categoryCheckNoFiltered => 'No issues in this filter';
+  @override
+  String categoryCheckGroupCascade(int count) =>
+      'Also deletes $count subcategories';
+  @override
+  String get categoryCheckGroupCrossBook =>
+      'Contains subcategories stored in another book; cannot delete';
+  @override
+  String categoryCheckParentGroup(String name) => 'Group: $name';
+  @override
+  String get categoryCheckEmptyName => '(blank name)';
+  @override
+  String categoryCheckDupGroupCard(String name) => 'Duplicate group "$name"';
+  @override
+  String categoryCheckDupCategoryCard(String name) =>
+      'Duplicate category "$name"';
+  @override
+  String get categoryCheckExceptionCard => 'Issues';
+  @override
+  String categoryCheckDupWith(int count) => 'Same name as $count other(s)';
+  @override
+  String get categoryCheckIssueDupGroup => 'Duplicate group';
+  @override
+  String get categoryCheckIssueDupCategory => 'Duplicate category';
+  @override
+  String get categoryCheckIssueBlankLike => 'Blank name';
+  @override
+  String get categoryCheckIssueOrphanMissing => 'Parent group missing';
+  @override
+  String get categoryCheckIssueOrphanDeleted => 'Parent group deleted';
+  @override
+  String get categoryCheckIssueBookMismatch => 'Cross-book ownership mismatch';
+  @override
+  String get categoryCheckIssueTypeMismatch => 'Type mismatch';
   @override
   String get categoryIcon => 'Icon';
   @override

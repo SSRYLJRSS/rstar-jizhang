@@ -1,11 +1,150 @@
 //! 分类仓储：一级分类（原 TypeEntity）+ 二级分类（原 ItemTypeEntity）。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::Connection;
 
 use crate::repo::{map_no_row, not_found};
 use crate::StorageError;
+
+/// 分类检查节点种类：一级组。
+pub const CATEGORY_CHECK_NODE_GROUP: i64 = 0;
+/// 分类检查节点种类：二级分类。
+pub const CATEGORY_CHECK_NODE_CATEGORY: i64 = 1;
+
+/// 分类检查问题枚举（非位掩码）：一级组重名。
+pub const CATEGORY_ISSUE_DUP_GROUP: i64 = 1;
+/// 分类检查问题枚举（非位掩码）：二级分类重名。
+pub const CATEGORY_ISSUE_DUP_CATEGORY: i64 = 2;
+/// 分类检查问题枚举（非位掩码）：空白或仅零宽不可见字符名称。
+pub const CATEGORY_ISSUE_BLANK_LIKE: i64 = 3;
+/// 分类检查问题枚举（非位掩码）：父组行不存在（孤儿）。
+pub const CATEGORY_ISSUE_ORPHAN_MISSING: i64 = 4;
+/// 分类检查问题枚举（非位掩码）：父组已软删（孤儿）。
+pub const CATEGORY_ISSUE_ORPHAN_DELETED: i64 = 5;
+/// 分类检查问题枚举（非位掩码）：分类存储账本与父组归属不一致。
+pub const CATEGORY_ISSUE_BOOK_MISMATCH: i64 = 6;
+/// 分类检查问题枚举（非位掩码）：分类账单类型与父组不一致。
+pub const CATEGORY_ISSUE_TYPE_MISMATCH: i64 = 7;
+
+/// 节点归属与有效账单类型解析结果（检查与批量删除共用同一口径）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CategoryNodeScope {
+    /// 节点种类：0=一级组，1=二级分类
+    pub node_kind: i64,
+    /// 节点自身存储账本 id
+    pub stored_book_id: i64,
+    /// 节点自身存储账单类型
+    pub stored_detail_type: i32,
+    /// 解析后的检查/删除作用域账本 id
+    pub scope_book_id: i64,
+    /// 解析后的有效账单类型
+    pub effective_detail_type: i32,
+    /// 父组行是否存在（一级组恒为 false）
+    pub parent_exists: bool,
+    /// 父组行是否已软删（一级组/父组不存在时恒为 false）
+    pub parent_deleted: bool,
+}
+
+/// 共享 resolver：一级组取自身存储归属与类型；二级分类在父组行存在（无论
+/// live 还是软删）时取父组 `book_id + detail_type`，父组行不存在（FK 关闭/手工库）
+/// 时回退分类自身存储值。
+///
+/// 检查与批量软删必须共用本函数，避免「检查归父组、删除按自身」的错位。
+pub fn resolve_category_scope(
+    node_kind: i64,
+    stored_book_id: i64,
+    stored_detail_type: i32,
+    parent: Option<&CategoryGroup>,
+) -> Result<CategoryNodeScope, StorageError> {
+    match node_kind {
+        CATEGORY_CHECK_NODE_GROUP => Ok(CategoryNodeScope {
+            node_kind,
+            stored_book_id,
+            stored_detail_type,
+            scope_book_id: stored_book_id,
+            effective_detail_type: stored_detail_type,
+            parent_exists: false,
+            parent_deleted: false,
+        }),
+        CATEGORY_CHECK_NODE_CATEGORY => match parent {
+            Some(parent) => Ok(CategoryNodeScope {
+                node_kind,
+                stored_book_id,
+                stored_detail_type,
+                scope_book_id: parent.book_id,
+                effective_detail_type: parent.detail_type,
+                parent_exists: true,
+                parent_deleted: parent.deleted,
+            }),
+            None => Ok(CategoryNodeScope {
+                node_kind,
+                stored_book_id,
+                stored_detail_type,
+                scope_book_id: stored_book_id,
+                effective_detail_type: stored_detail_type,
+                parent_exists: false,
+                parent_deleted: false,
+            }),
+        },
+        other => Err(StorageError::Invalid(format!("未知分类节点类型: {other}"))),
+    }
+}
+
+/// 分类检查报告中的一个问题节点（每个 live 节点至多一条，多问题合并在 issues）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CategoryCheckNode {
+    /// 0=一级组，1=二级分类
+    pub node_kind: i64,
+    /// 节点主键
+    pub id: i64,
+    /// 原始名称
+    pub name: String,
+    /// 节点自身存储账本 id
+    pub stored_book_id: i64,
+    /// 节点自身存储账单类型
+    pub stored_detail_type: i32,
+    /// 解析后的作用域账本 id
+    pub scope_book_id: i64,
+    /// 解析后的有效账单类型
+    pub effective_detail_type: i32,
+    /// 父组 id（一级组为 0）
+    pub parent_group_id: i64,
+    /// 父组名称（无父组为空串）
+    pub parent_group_name: String,
+    /// 父组行是否存在
+    pub parent_exists: bool,
+    /// 父组行是否已软删
+    pub parent_deleted: bool,
+    /// 问题枚举集合（升序且不重复）
+    pub issues: Vec<i64>,
+    /// 重复聚类 key（仅 live 父组下的重名项且非空白时非空）
+    pub duplicate_group_key: Option<String>,
+    /// 一级组：其下 live 二级分类数；二级分类为 0
+    pub descendant_live_count: i64,
+    /// 当前作用域下是否可被批量删除
+    pub deletable: bool,
+}
+
+/// 分类检查报告。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CategoryCheckReport {
+    /// 本次检查的账本 id
+    pub scope_book_id: i64,
+    /// 该账本当前是否可写
+    pub scope_writable: bool,
+    /// 只含 issues 非空的 live 节点
+    pub nodes: Vec<CategoryCheckNode>,
+}
+
+/// 批量软删结果（ID 升序去重，只含实际由 live→deleted 的行）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CategoryCleanupOutcome {
+    /// 实际软删的一级组 id
+    pub affected_group_ids: Vec<i64>,
+    /// 实际软删的二级分类 id（含组级联）
+    pub affected_category_ids: Vec<i64>,
+}
 
 /// 一级分类（原 TypeEntity）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -716,6 +855,464 @@ impl<'a> CategoryRepo<'a> {
             Err(e) => Err(e.into()),
         }
     }
+
+    /// 检查某账本全部类型的分类问题（只读一致快照）。
+    ///
+    /// 只返回 issues 非空的 live 节点；`scope_writable` 由调用方按账本写门判定，
+    /// 这里只据此计算每个节点的 `deletable`。多条 SELECT 在单个读事务内完成，
+    /// 其他连接并发写入时不会读到分类/父组半态。
+    pub fn inspect_check(
+        &self,
+        scope_book_id: i64,
+        scope_writable: bool,
+    ) -> Result<CategoryCheckReport, StorageError> {
+        let tx = if self.conn.is_autocommit() {
+            Some(rusqlite::Transaction::new_unchecked(
+                self.conn,
+                rusqlite::TransactionBehavior::Deferred,
+            )?)
+        } else {
+            None
+        };
+        let conn: &Connection = match &tx {
+            Some(t) => t,
+            None => self.conn,
+        };
+        let report = inspect_check_inner(conn, scope_book_id, scope_writable)?;
+        if let Some(t) = tx {
+            t.commit()?;
+        }
+        Ok(report)
+    }
+
+    /// 分类检查结果的批量软删（调用方已开 IMMEDIATE 事务并完成账本写门）。
+    ///
+    /// 全部 id 与组级联的 live 子分类在事务内二次校验：存在、live、解析后归属
+    /// 当前作用域账本，且所有将被改动的行 `stored_book_id == scope_book_id`。
+    /// 任一不满足整批返回错误（由外层事务回滚，不写任何行）。只写 `deleted=1`：
+    /// 组级联 SQL 严格带 `AND deleted = 0`，已软删子分类（即使存储在其它账本）
+    /// 不读取、不校验、不修改；不调用 purge，不动明细/预算。
+    pub fn soft_delete_check_items(
+        &self,
+        scope_book_id: i64,
+        group_ids: &[i64],
+        category_ids: &[i64],
+    ) -> Result<CategoryCleanupOutcome, StorageError> {
+        let group_ids = dedupe_i64(group_ids);
+        let category_ids = dedupe_i64(category_ids);
+        if group_ids.is_empty() && category_ids.is_empty() {
+            return Ok(CategoryCleanupOutcome::default());
+        }
+
+        let all_groups = load_all_groups(self.conn)?;
+        let groups_by_id: HashMap<i64, &CategoryGroup> =
+            all_groups.iter().map(|g| (g.id, g)).collect();
+        let all_live_categories = load_all_live_categories(self.conn)?;
+
+        let mut cascaded_category_ids: HashSet<i64> = HashSet::new();
+        let mut selected_group_ids: Vec<i64> = Vec::with_capacity(group_ids.len());
+        for &gid in &group_ids {
+            let Some(group) = groups_by_id.get(&gid).copied() else {
+                return Err(recheck_err(format!("一级组不存在: {gid}")));
+            };
+            if group.deleted {
+                return Err(recheck_err(format!("一级组已删除: {gid}")));
+            }
+            let scope = resolve_category_scope(
+                CATEGORY_CHECK_NODE_GROUP,
+                group.book_id,
+                group.detail_type,
+                None,
+            )?;
+            if scope.scope_book_id != scope_book_id || group.book_id != scope_book_id {
+                return Err(recheck_err(format!("一级组不属于当前账本: {gid}")));
+            }
+            for child in all_live_categories.iter().filter(|c| c.group_id == gid) {
+                let child_scope = resolve_category_scope(
+                    CATEGORY_CHECK_NODE_CATEGORY,
+                    child.book_id,
+                    child.detail_type,
+                    Some(group),
+                )?;
+                if child_scope.scope_book_id != scope_book_id {
+                    return Err(recheck_err(format!(
+                        "级联子分类不属于当前账本: {gid}/{}",
+                        child.id
+                    )));
+                }
+                if child.book_id != scope_book_id {
+                    return Err(recheck_err(format!(
+                        "一级组含其它存储账本子分类: group={gid} category={}",
+                        child.id
+                    )));
+                }
+                cascaded_category_ids.insert(child.id);
+            }
+            selected_group_ids.push(gid);
+        }
+
+        let mut explicit_category_ids: Vec<i64> = Vec::with_capacity(category_ids.len());
+        for &cid in &category_ids {
+            let category = self.get_category(cid).map_err(|e| match e {
+                StorageError::NotFound(..) => recheck_err(format!("二级分类不存在: {cid}")),
+                other => other,
+            })?;
+            if category.deleted {
+                return Err(recheck_err(format!("二级分类已删除: {cid}")));
+            }
+            let parent = groups_by_id.get(&category.group_id).copied();
+            let scope = resolve_category_scope(
+                CATEGORY_CHECK_NODE_CATEGORY,
+                category.book_id,
+                category.detail_type,
+                parent,
+            )?;
+            if scope.scope_book_id != scope_book_id {
+                return Err(recheck_err(format!("二级分类不属于当前账本: {cid}")));
+            }
+            if category.book_id != scope_book_id {
+                return Err(recheck_err(format!(
+                    "二级分类存储于其它账本，禁止跨账本删除: {cid}"
+                )));
+            }
+            explicit_category_ids.push(cid);
+        }
+
+        let mut affected_group_ids = selected_group_ids;
+        affected_group_ids.sort_unstable();
+        for &gid in &affected_group_ids {
+            // 只动 live 子分类，避免误改已软删且存储于其它账本的子分类行；
+            // 该口径独立于既有单删 `soft_delete_group`，不改后者语义。
+            self.conn.execute(
+                "UPDATE categories SET deleted = 1 WHERE group_id = ?1 AND deleted = 0",
+                [gid],
+            )?;
+            let changed = self.conn.execute(
+                "UPDATE type_groups SET deleted = 1 WHERE id = ?1 AND deleted = 0",
+                [gid],
+            )?;
+            if changed == 0 {
+                return Err(recheck_err(format!("一级组状态已变更: {gid}")));
+            }
+        }
+
+        let mut affected_categories: HashSet<i64> = cascaded_category_ids;
+        for &cid in &explicit_category_ids {
+            if affected_categories.contains(&cid) {
+                continue;
+            }
+            let changed = self.conn.execute(
+                "UPDATE categories SET deleted = 1 WHERE id = ?1 AND deleted = 0",
+                [cid],
+            )?;
+            if changed == 0 {
+                return Err(recheck_err(format!("二级分类状态已变更: {cid}")));
+            }
+            affected_categories.insert(cid);
+        }
+        let mut affected_category_ids: Vec<i64> = affected_categories.into_iter().collect();
+        affected_category_ids.sort_unstable();
+        Ok(CategoryCleanupOutcome {
+            affected_group_ids,
+            affected_category_ids,
+        })
+    }
+}
+
+fn recheck_err(detail: impl Into<String>) -> StorageError {
+    StorageError::Invalid(format!(
+        "分类检查结果已变更，请重新检查后重试: {}",
+        detail.into()
+    ))
+}
+
+fn dedupe_i64(ids: &[i64]) -> Vec<i64> {
+    let mut seen = HashSet::with_capacity(ids.len());
+    let mut out = Vec::with_capacity(ids.len());
+    for &id in ids {
+        if seen.insert(id) {
+            out.push(id);
+        }
+    }
+    out
+}
+
+fn load_all_groups(conn: &Connection) -> Result<Vec<CategoryGroup>, StorageError> {
+    let mut stmt = conn.prepare("SELECT * FROM type_groups ORDER BY id")?;
+    let rows = stmt.query_map([], CategoryRepo::map_group)?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+fn load_all_live_categories(conn: &Connection) -> Result<Vec<Category>, StorageError> {
+    let mut stmt = conn.prepare("SELECT * FROM categories WHERE deleted = 0 ORDER BY id")?;
+    let rows = stmt.query_map([], CategoryRepo::map_category)?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+fn is_blank_like(name: &str) -> bool {
+    name.chars().all(|c| {
+        c.is_whitespace() || matches!(c, '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}')
+    })
+}
+
+/// 等价 Dart `Uri.encodeComponent`：仅保留 unreserved `A-Za-z0-9-_.!~*'()`,
+/// 其余 UTF-8 字节按 `%XX` 大写编码；用于重复聚类 key 的整串等值比较。
+fn encode_uri_component(input: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(input.len());
+    for &byte in input.as_bytes() {
+        let keep = byte.is_ascii_alphanumeric()
+            || matches!(
+                byte,
+                b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')'
+            );
+        if keep {
+            out.push(char::from(byte));
+        } else {
+            out.push('%');
+            out.push(char::from(HEX[usize::from(byte >> 4)]));
+            out.push(char::from(HEX[usize::from(byte & 0x0F)]));
+        }
+    }
+    out
+}
+
+fn duplicate_key(
+    prefix: &str,
+    scope_book_id: i64,
+    effective_detail_type: i32,
+    name: &str,
+) -> String {
+    format!(
+        "{prefix}:{scope_book_id}:{effective_detail_type}:{}",
+        encode_uri_component(name.trim())
+    )
+}
+
+#[cfg(test)]
+thread_local! {
+    /// 检查/解析单测钩子：在快照内完成首个 SELECT 后、读取其余表前触发，
+    /// 用于验证第二连接提交写入时报告仍基于同一只读快照。
+    pub(crate) static CATEGORY_INSPECT_TEST_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn inspect_check_inner(
+    conn: &Connection,
+    scope_book_id: i64,
+    scope_writable: bool,
+) -> Result<CategoryCheckReport, StorageError> {
+    // 账本必须存在（调用方通常已先过 ensure_book_writable）。
+    crate::repo::BookRepo::new(conn).get(scope_book_id)?;
+    // 先读一级组，再触发测试钩子（若有），最后读二级分类：同一事务内两次读
+    // 共享固定快照，第二连接并发提交也不会读到半态。
+    let all_groups = load_all_groups(conn)?;
+    #[cfg(test)]
+    CATEGORY_INSPECT_TEST_HOOK.with(|slot| {
+        if let Some(hook) = slot.borrow_mut().take() {
+            hook();
+        }
+    });
+    let all_categories_live = load_all_live_categories(conn)?;
+    let groups_by_id: HashMap<i64, CategoryGroup> =
+        all_groups.iter().map(|g| (g.id, g.clone())).collect();
+
+    // 一级组重名计数：同 scope + effective_detail_type + trim(name) 非空。
+    let mut group_dup_counts: HashMap<(i64, i32, String), usize> = HashMap::new();
+    for g in all_groups.iter().filter(|g| !g.deleted) {
+        let trimmed = g.name.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        *group_dup_counts
+            .entry((g.book_id, g.detail_type, trimmed.to_string()))
+            .or_insert(0) += 1;
+    }
+
+    // 二级分类重名计数：仅 live 父组下的 live 分类（与 category_name_exists /
+    // resolve_category 的 g.deleted=0 口径一致）；孤儿不参与判重。
+    let mut cat_dup_counts: HashMap<(i64, i32, String), usize> = HashMap::new();
+    for c in &all_categories_live {
+        let Some(parent) = groups_by_id.get(&c.group_id) else {
+            continue;
+        };
+        if parent.deleted {
+            continue;
+        }
+        let trimmed = c.name.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        *cat_dup_counts
+            .entry((parent.book_id, parent.detail_type, trimmed.to_string()))
+            .or_insert(0) += 1;
+    }
+
+    let mut live_children_by_group: HashMap<i64, Vec<&Category>> = HashMap::new();
+    for c in &all_categories_live {
+        live_children_by_group
+            .entry(c.group_id)
+            .or_default()
+            .push(c);
+    }
+
+    let mut nodes: Vec<CategoryCheckNode> = Vec::new();
+
+    for g in all_groups
+        .iter()
+        .filter(|g| !g.deleted && g.book_id == scope_book_id)
+    {
+        let scope =
+            resolve_category_scope(CATEGORY_CHECK_NODE_GROUP, g.book_id, g.detail_type, None)?;
+        let trimmed = g.name.trim();
+        let blank_like = is_blank_like(&g.name);
+        let duplicate = !trimmed.is_empty()
+            && group_dup_counts
+                .get(&(
+                    scope.scope_book_id,
+                    scope.effective_detail_type,
+                    trimmed.to_string(),
+                ))
+                .copied()
+                .unwrap_or(0)
+                > 1;
+        let mut issues = Vec::new();
+        if duplicate {
+            issues.push(CATEGORY_ISSUE_DUP_GROUP);
+        }
+        if blank_like {
+            issues.push(CATEGORY_ISSUE_BLANK_LIKE);
+        }
+        if issues.is_empty() {
+            continue;
+        }
+        let children = live_children_by_group.get(&g.id);
+        let descendant_live_count = children.map_or(0, |v| v.len() as i64);
+        let children_all_same_book = children
+            .map(|v| v.iter().all(|c| c.book_id == scope_book_id))
+            .unwrap_or(true);
+        let deletable = scope_writable && g.book_id == scope_book_id && children_all_same_book;
+        let duplicate_group_key = if duplicate && !blank_like {
+            Some(duplicate_key(
+                "group",
+                scope.scope_book_id,
+                scope.effective_detail_type,
+                &g.name,
+            ))
+        } else {
+            None
+        };
+        nodes.push(CategoryCheckNode {
+            node_kind: CATEGORY_CHECK_NODE_GROUP,
+            id: g.id,
+            name: g.name.clone(),
+            stored_book_id: scope.stored_book_id,
+            stored_detail_type: scope.stored_detail_type,
+            scope_book_id: scope.scope_book_id,
+            effective_detail_type: scope.effective_detail_type,
+            parent_group_id: 0,
+            parent_group_name: String::new(),
+            parent_exists: scope.parent_exists,
+            parent_deleted: scope.parent_deleted,
+            issues,
+            duplicate_group_key,
+            descendant_live_count,
+            deletable,
+        });
+    }
+
+    for c in &all_categories_live {
+        let parent = groups_by_id.get(&c.group_id);
+        let scope = resolve_category_scope(
+            CATEGORY_CHECK_NODE_CATEGORY,
+            c.book_id,
+            c.detail_type,
+            parent,
+        )?;
+        if scope.scope_book_id != scope_book_id {
+            continue;
+        }
+        let trimmed = c.name.trim();
+        let blank_like = is_blank_like(&c.name);
+        let parent_live = scope.parent_exists && !scope.parent_deleted;
+        let duplicate = parent_live
+            && !trimmed.is_empty()
+            && cat_dup_counts
+                .get(&(
+                    scope.scope_book_id,
+                    scope.effective_detail_type,
+                    trimmed.to_string(),
+                ))
+                .copied()
+                .unwrap_or(0)
+                > 1;
+        let mut issues = Vec::new();
+        if duplicate {
+            issues.push(CATEGORY_ISSUE_DUP_CATEGORY);
+        }
+        if blank_like {
+            issues.push(CATEGORY_ISSUE_BLANK_LIKE);
+        }
+        if !scope.parent_exists {
+            issues.push(CATEGORY_ISSUE_ORPHAN_MISSING);
+        } else if scope.parent_deleted {
+            issues.push(CATEGORY_ISSUE_ORPHAN_DELETED);
+        }
+        if let Some(parent) = parent {
+            if c.book_id != parent.book_id {
+                issues.push(CATEGORY_ISSUE_BOOK_MISMATCH);
+            }
+            if c.detail_type != parent.detail_type {
+                issues.push(CATEGORY_ISSUE_TYPE_MISMATCH);
+            }
+        }
+        if issues.is_empty() {
+            continue;
+        }
+        let deletable = scope_writable && c.book_id == scope_book_id;
+        let duplicate_group_key = if duplicate && !blank_like {
+            Some(duplicate_key(
+                "cat",
+                scope.scope_book_id,
+                scope.effective_detail_type,
+                &c.name,
+            ))
+        } else {
+            None
+        };
+        nodes.push(CategoryCheckNode {
+            node_kind: CATEGORY_CHECK_NODE_CATEGORY,
+            id: c.id,
+            name: c.name.clone(),
+            stored_book_id: scope.stored_book_id,
+            stored_detail_type: scope.stored_detail_type,
+            scope_book_id: scope.scope_book_id,
+            effective_detail_type: scope.effective_detail_type,
+            parent_group_id: c.group_id,
+            parent_group_name: parent.map(|p| p.name.clone()).unwrap_or_default(),
+            parent_exists: scope.parent_exists,
+            parent_deleted: scope.parent_deleted,
+            issues,
+            duplicate_group_key,
+            descendant_live_count: 0,
+            deletable,
+        });
+    }
+
+    nodes.sort_by(|a, b| {
+        (a.effective_detail_type, a.node_kind, a.name.trim(), a.id).cmp(&(
+            b.effective_detail_type,
+            b.node_kind,
+            b.name.trim(),
+            b.id,
+        ))
+    });
+
+    Ok(CategoryCheckReport {
+        scope_book_id,
+        scope_writable,
+        nodes,
+    })
 }
 
 /// `ids` 是否与 `existing` 恰好是同一集合（重排批次必须覆盖父下全部未删子项）。
@@ -1332,5 +1929,116 @@ mod tests {
         CategoryRepo::new(&tx).soft_delete_group(gid).unwrap();
         tx.commit().unwrap();
         assert!(CategoryRepo::new(&conn).get_group(gid).unwrap().deleted);
+    }
+
+    #[test]
+    fn resolve_category_scope_matches_contract() {
+        let conn = seeded_conn();
+        let repo = CategoryRepo::new(&conn);
+        let gid = repo.list_groups(crate::seed::DEFAULT_BOOK_ID, 0).unwrap()[0].id;
+        let group = repo.get_group(gid).unwrap();
+        let group_scope = resolve_category_scope(CATEGORY_CHECK_NODE_GROUP, 1, 0, None).unwrap();
+        assert_eq!(group_scope.scope_book_id, 1);
+        assert_eq!(group_scope.effective_detail_type, 0);
+        assert!(!group_scope.parent_exists);
+        assert!(!group_scope.parent_deleted);
+
+        let live_scope =
+            resolve_category_scope(CATEGORY_CHECK_NODE_CATEGORY, 99, 3, Some(&group)).unwrap();
+        assert_eq!(live_scope.scope_book_id, group.book_id);
+        assert_eq!(live_scope.effective_detail_type, group.detail_type);
+        assert_eq!(live_scope.stored_book_id, 99);
+        assert_eq!(live_scope.stored_detail_type, 3);
+        assert!(live_scope.parent_exists);
+        assert!(!live_scope.parent_deleted);
+
+        let mut deleted_group = group.clone();
+        deleted_group.deleted = true;
+        let deleted_scope =
+            resolve_category_scope(CATEGORY_CHECK_NODE_CATEGORY, 1, 0, Some(&deleted_group))
+                .unwrap();
+        assert_eq!(deleted_scope.scope_book_id, group.book_id);
+        assert!(deleted_scope.parent_exists);
+        assert!(deleted_scope.parent_deleted);
+
+        let orphan_scope =
+            resolve_category_scope(CATEGORY_CHECK_NODE_CATEGORY, 7, 2, None).unwrap();
+        assert_eq!(orphan_scope.scope_book_id, 7);
+        assert_eq!(orphan_scope.effective_detail_type, 2);
+        assert!(!orphan_scope.parent_exists);
+        assert!(!orphan_scope.parent_deleted);
+        assert!(resolve_category_scope(9, 1, 0, None).is_err());
+    }
+
+    #[test]
+    fn inspect_check_clean_seeded_book_has_no_issue_nodes() {
+        let conn = seeded_conn();
+        let report = CategoryRepo::new(&conn).inspect_check(1, true).unwrap();
+        assert_eq!(report.scope_book_id, 1);
+        assert!(report.scope_writable);
+        assert!(report.nodes.is_empty(), "{:?}", report.nodes);
+    }
+
+    #[test]
+    fn inspect_check_read_snapshot_isolated_from_concurrent_writer() {
+        let dir = std::env::temp_dir().join(format!(
+            "rstar-cat-snapshot-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ledger.db");
+        let conn = crate::open_new(&path).unwrap();
+        crate::seed::seed_default_data(&conn).unwrap();
+        let gid = CategoryRepo::new(&conn)
+            .insert_group(&CategoryGroup {
+                book_id: 1,
+                detail_type: 0,
+                name: "并发组".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        CategoryRepo::new(&conn)
+            .insert_category(&Category {
+                book_id: 1,
+                detail_type: 0,
+                group_id: gid,
+                name: "重名项".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let writer_path = path.clone();
+        CATEGORY_INSPECT_TEST_HOOK.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || {
+                let writer = crate::open(&writer_path).unwrap();
+                CategoryRepo::new(&writer)
+                    .insert_category(&Category {
+                        book_id: 1,
+                        detail_type: 0,
+                        group_id: gid,
+                        name: "重名项".into(),
+                        ..Default::default()
+                    })
+                    .unwrap();
+            }));
+        });
+        let report = CategoryRepo::new(&conn).inspect_check(1, true).unwrap();
+        assert!(
+            report.nodes.is_empty(),
+            "单读快照不得看到钩子中提交的新重名: {:?}",
+            report.nodes
+        );
+        // 钩子内提交的写入已落盘，下一次检查能看到重名问题。
+        let after = CategoryRepo::new(&conn).inspect_check(1, true).unwrap();
+        assert_eq!(after.nodes.len(), 2, "{:?}", after.nodes);
+        assert!(after
+            .nodes
+            .iter()
+            .all(|n| n.issues == vec![CATEGORY_ISSUE_DUP_CATEGORY]));
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
