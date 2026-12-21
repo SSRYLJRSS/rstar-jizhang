@@ -344,6 +344,22 @@ abstract class RstarStrings {
   String get networkDisabledGo; // 去联网控制
   String get holidayNetworkDisabledReason; // 总开关关时暂不能开启节假日联网
 
+  // ---- 规则联网同意与停止语义（77-A；§0.1 冻结，77 合入须保持同文） ----
+  /// 规则联网同意摘要（四服务/24h/不读取账单/离线/停止方式）。
+  String get rulesConsentSummary;
+
+  /// 自动更新/联网总开关/撤回同意的三态停止语义。
+  String get rulesStopSemantics;
+
+  /// 撤回后不发起新请求且不采用在途响应。
+  String get rulesWithdrawInFlight;
+
+  /// 重新同意只恢复规则联网同意，不改总开关/自动更新。
+  String get rulesReagreeKeepSwitches;
+
+  /// 联网总开关关闭时的规则检查暂停提示。
+  String get rulesNetworkPaused;
+
   // ---- 联网总开关关闭：汇率更新与外链（76c） ----
   String get fxErrorNetworkDisabled; // 联网总开关已关闭（汇率专用）
   String get fxNetworkDisabledBanner; // 账本管理汇率卡关闭横幅
@@ -5200,6 +5216,21 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get holidayNetworkDisabledReason => '联网总开关已关闭，暂不能开启节假日联网。';
 
+  // ---- 规则联网同意与停止语义（77-A；§0.1 冻结） ----
+  @override
+  String get rulesConsentSummary =>
+      '从 4 个下载服务获取官方记账规则；约每 24 小时检查一次；第三方服务能看到你的 IP 地址、请求时间与固定 App 标识；规则检查不会读取账单、账户或截图，也不会把这些内容发送给上述服务；已下载规则可离线使用；可关闭自动更新、暂停联网或撤回同意。';
+  @override
+  String get rulesStopSemantics =>
+      '关闭自动更新只停止定时检查；关闭「联网控制」会暂停全部联网，但不算撤回同意，可再打开；撤回规则联网同意后停止一切规则联网，已下载规则仍可离线使用。';
+  @override
+  String get rulesWithdrawInFlight => '撤回后不再发起新请求；已发出的响应不会被采用。';
+  @override
+  String get rulesReagreeKeepSwitches =>
+      '重新同意只恢复规则联网同意；不会自动打开联网总开关，也不会自动打开自动更新开关。';
+  @override
+  String get rulesNetworkPaused => '联网总开关已关闭，规则检查已暂停，不会发起请求或推进重试。';
+
   // ---- 联网总开关关闭：汇率更新与外链（76c） ----
   @override
   String get fxErrorNetworkDisabled => '联网总开关已关闭，暂不能更新汇率。可在「设置 → 联网控制」开启。';
@@ -9217,30 +9248,6 @@ class RstarStringsZh extends RstarStrings {
       '$amount（$total）';
 }
 
-// photo-package-v1 的英文冻结文案（规划 §0.1）由 owner 指定使用
-// "ledger"/"photo record" 措辞；为保持与冻结基线逐字一致，同时不破坏
-// RstarStringsEn 的 book/entry 术语守卫，这些基线放在类外并仅在此处引用。
-String _photoSupplementConflictEn(int conflictRows, int invalidImgRows) =>
-    '$conflictRows rows already have photos and $invalidImgRows rows have damaged photo records (photo records could not be read). This package cannot be used to add photos to the existing import. Cancel or import it as a new ledger.';
-
-const String _photoSupplementConflictFallbackEn =
-    'The target ledger already has photos or damaged photo records, so this package cannot be used to add photos. Cancel or import it as a new ledger.';
-
-const String _photoSupplementInvalidPositionEn =
-    'Position unknown (photo record damaged)';
-
-String _photoUndoConfirmEn(int affectedRows) =>
-    'This removes the photos added to $affectedRows rows. Image files not referenced anywhere else will be deleted from the app. The undo record is kept for audit.';
-
-const String _photoExportNoPhotosEn =
-    'Ledger exported (this ledger has no photos)';
-
-String _photoExportAllSkippedEn(int skipped) =>
-    'Ledger exported with 0 photos. $skipped photos were not included (view reasons).';
-
-String _photoExportDoneEn(int included) =>
-    'Ledger exported ($included photos included)';
-
 /// 英文文案。
 class RstarStringsEn extends RstarStrings {
   const RstarStringsEn();
@@ -9588,6 +9595,23 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get holidayNetworkDisabledReason =>
       "Network master switch is off, so online holiday data can't be enabled.";
+
+  // ---- Rule-network consent and stop semantics (77-A; §0.1 frozen) ----
+  @override
+  String get rulesConsentSummary =>
+      'Official bookkeeping rules are downloaded from four services, about once every 24 hours. Those services can see your IP address, request time and a fixed app identifier. Rule checks do not read your ledgers, accounts or screenshots or send them to those services. Downloaded rules work offline. You can turn off auto-update, pause networking, or withdraw consent.';
+  @override
+  String get rulesStopSemantics =>
+      'Turning off auto-update only stops scheduled checks. Turning off Network control pauses all networking without withdrawing consent, and can be turned back on. Withdrawing rule-network consent stops all rule networking; downloaded rules still work offline.';
+  @override
+  String get rulesWithdrawInFlight =>
+      'After withdrawal, no new requests are sent. Responses already in flight will not be used.';
+  @override
+  String get rulesReagreeKeepSwitches =>
+      'Giving consent again only restores rule-network consent. It does not turn on the main Network switch or any auto-update switch.';
+  @override
+  String get rulesNetworkPaused =>
+      'The main Network switch is off. Rule checks are paused and will not send requests or advance retries.';
 
   // ---- Network master switch off: exchange rates and external links (76c) ----
   @override
@@ -11841,13 +11865,13 @@ class RstarStringsEn extends RstarStrings {
       'Import as a new batch (adds duplicate entries)';
   @override
   String photoSupplementConflict(int conflictRows, int invalidImgRows) =>
-      _photoSupplementConflictEn(conflictRows, invalidImgRows);
+      '$conflictRows rows already have photos and $invalidImgRows rows have damaged photo records (photo records could not be read). This package cannot be used to add photos to the existing import. Cancel or import it as a new ledger.';
   @override
   String get photoSupplementConflictFallback =>
-      _photoSupplementConflictFallbackEn;
+      'The target ledger already has photos or damaged photo records, so this package cannot be used to add photos. Cancel or import it as a new ledger.';
   @override
   String get photoSupplementInvalidPosition =>
-      _photoSupplementInvalidPositionEn;
+      'Position unknown (photo record damaged)';
   @override
   String get photoImportConflictListTitle => 'Rows that already have photos';
   @override
@@ -11903,7 +11927,7 @@ class RstarStringsEn extends RstarStrings {
   String get photoImportSupplementUndoButton => 'Undo this photo addition';
   @override
   String photoUndoConfirm(int affectedRows) =>
-      _photoUndoConfirmEn(affectedRows);
+      'This removes the photos added to $affectedRows rows. Image files not referenced anywhere else will be deleted from the app. The undo record is kept for audit.';
   @override
   String photoImportUndoDone(
     int affectedRows,
@@ -12011,12 +12035,14 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get photoExportResultTitle => 'Export result';
   @override
-  String get photoExportNoPhotos => _photoExportNoPhotosEn;
+  String get photoExportNoPhotos =>
+      'Ledger exported (this ledger has no photos)';
   @override
   String photoExportAllSkipped(int skipped) =>
-      _photoExportAllSkippedEn(skipped);
+      'Ledger exported with 0 photos. $skipped photos were not included (view reasons).';
   @override
-  String photoExportDone(int included) => _photoExportDoneEn(included);
+  String photoExportDone(int included) =>
+      'Ledger exported ($included photos included)';
   @override
   String get photoExportPartialNote =>
       'Some photos were not included; see the reasons above';

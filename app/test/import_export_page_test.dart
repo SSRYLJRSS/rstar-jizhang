@@ -677,6 +677,70 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('纯图片记录损坏冲突展示 N=0/M 总数、不列有效冲突行且禁用补图', (tester) async {
+    const s = RstarStringsEn();
+    final dir = Directory.systemTemp.createTempSync(
+      'rstar-photo-invalid-only-',
+    );
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/picked.zip')..writeAsStringSync('zip');
+    _mockPickFile(path: file.path, name: '损坏记录包.zip');
+    var beginCalls = 0;
+    final gateway = _gateway(
+      tempDir: dir.path,
+      importProbe: (path) async => _importProbe(
+        totalPhotos: 2,
+        targetBatchId: 7,
+        targetRowCount: 3,
+        targetFileName: '原账单.csv',
+        targetImportedAtMs: _fixedNow,
+        conflictRows: 0,
+        conflictItems: const <PhotoImportConflictRowDto>[],
+        invalidImgRows: 2,
+      ),
+      importBegin:
+          ({
+            required path,
+            required sourceFileName,
+            required photoRoot,
+            required nowMs,
+            required utcOffsetMs,
+            required allowDuplicate,
+            required mode,
+            required availableBytes,
+          }) async {
+            beginCalls++;
+            return _importSession();
+          },
+    );
+    await _pumpPage(tester, gateway);
+    await _scrollTo(tester, find.text(s.photoImportTitle));
+    await tester.tap(find.text(s.photoImportTitle));
+    await tester.pumpAndSettle();
+
+    expect(find.text(s.photoSupplementConflict(0, 2)), findsOneWidget);
+    expect(find.text(s.photoSupplementConflictFallback), findsNothing);
+    expect(find.text(s.photoImportConflictTruncated), findsNothing);
+    expect(find.text(s.photoImportConflictListTitle), findsNothing);
+    expect(find.text(s.photoImportConflictRowLine(1, 1)), findsNothing);
+    expect(
+      find.widgetWithText(FilledButton, s.photoImportNewDuplicateAction),
+      findsOneWidget,
+    );
+    expect(find.widgetWithText(TextButton, s.cancel), findsOneWidget);
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, s.photoImportSupplementAction),
+          )
+          .onPressed,
+      isNull,
+    );
+    await tester.tap(find.widgetWithText(TextButton, s.cancel));
+    await tester.pumpAndSettle();
+    expect(beginCalls, 0);
+  });
+
   testWidgets('probe 加载可取消，迟到结果不会弹确认页或调用 begin', (tester) async {
     const s = RstarStringsEn();
     final dir = Directory.systemTemp.createTempSync('rstar-photo-probe-');
@@ -1286,6 +1350,14 @@ void main() {
       ),
       isNull,
     );
+    expect(
+      photoExportTimestampMismatch(
+        capturedExportedAtMs: _fixedNow,
+        probe: _exportProbe(exportedAtMs: _fixedNow),
+        beginExportedAtMs: _fixedNow + 1,
+      ),
+      'PHOTO_EXPORT_ERR:exported_at_mismatch',
+    );
     await _pumpPage(tester, gateway);
     await tester.tap(find.text(s.ioTabExport));
     await tester.pumpAndSettle();
@@ -1775,5 +1847,72 @@ void main() {
     await _flushIo(tester);
     expect(find.text(s.photoExportCanceled), findsOneWidget);
     expect(File(outPath).existsSync(), isFalse);
+  });
+
+  testWidgets('导出进行中退出页面调用 exportCancel 并在终态后清理临时输出与 .part', (tester) async {
+    const s = RstarStringsEn();
+    final dir = Directory.systemTemp.createTempSync('rstar-photo-export-exit-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final outPath =
+        '${dir.path}${Platform.pathSeparator}rstar-photo-package-1-$_fixedNow.zip';
+    var cancelCalls = 0;
+    var pollCalls = 0;
+    final gateway = _gateway(
+      tempDir: dir.path,
+      exportProbe: ({
+        required bookId,
+        required utcOffsetMs,
+        required exportedAtMs,
+      }) async => _exportProbe(exportedAtMs: exportedAtMs),
+      exportBegin:
+          ({
+            required bookId,
+            required utcOffsetMs,
+            required exportedAtMs,
+            required photoRoot,
+            required outPath,
+            required availableBytes,
+          }) async {
+            File(outPath).writeAsStringSync('zip');
+            File('$outPath.part').writeAsStringSync('part');
+            return const PhotoExportSessionDto(sessionId: 1);
+          },
+      exportPoll: (id) async {
+        pollCalls++;
+        if (pollCalls == 1) {
+          return _exportProgress(PhotoExportStateDto.running);
+        }
+        return _exportProgress(
+          PhotoExportStateDto.canceled,
+          errorCode: 'PHOTO_EXPORT_ERR:canceled',
+        );
+      },
+      exportCancel: (id) async {
+        cancelCalls++;
+        return true;
+      },
+    );
+    await _pumpPage(tester, gateway);
+    await tester.tap(find.text(s.ioTabExport));
+    await tester.pumpAndSettle();
+    await _scrollTo(tester, find.text(s.photoExportPackageTitle));
+    await tester.tap(find.text(s.photoExportPackageTitle));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, s.photoExportAction));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.text(s.photoExportRunning), findsOneWidget);
+    expect(File(outPath).existsSync(), isTrue);
+    expect(File('$outPath.part').existsSync(), isTrue);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    expect(cancelCalls, 1);
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump();
+    await _flushIo(tester);
+    expect(pollCalls, greaterThanOrEqualTo(2));
+    expect(File(outPath).existsSync(), isFalse);
+    expect(File('$outPath.part').existsSync(), isFalse);
   });
 }

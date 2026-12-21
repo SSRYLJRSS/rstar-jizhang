@@ -698,7 +698,7 @@ class MainActivity : FlutterActivity() {
             }
             if (!existing.exists()) return null
             StatFs(existing.absolutePath).availableBytes
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             null
         }
     }

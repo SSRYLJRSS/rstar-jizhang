@@ -79,6 +79,56 @@ void main() {
 
   test('§0.1 冻结文案关键事实（中英文）', () {
     expect(
+      zh.rulesConsentSummary,
+      '从 4 个下载服务获取官方记账规则；约每 24 小时检查一次；第三方服务能看到你的 IP 地址、请求时间与固定 App 标识；规则检查不会读取账单、账户或截图，也不会把这些内容发送给上述服务；已下载规则可离线使用；可关闭自动更新、暂停联网或撤回同意。',
+    );
+    expect(
+      en.rulesConsentSummary,
+      'Official bookkeeping rules are downloaded from four services, about once every 24 hours. Those services can see your IP address, request time and a fixed app identifier. Rule checks do not read your ledgers, accounts or screenshots or send them to those services. Downloaded rules work offline. You can turn off auto-update, pause networking, or withdraw consent.',
+    );
+    expect(zh.rulesConsentSummary, contains('4 个下载服务'));
+    expect(zh.rulesConsentSummary, contains('约每 24 小时'));
+    expect(zh.rulesConsentSummary, contains('不会读取账单、账户或截图'));
+    expect(zh.rulesConsentSummary, contains('已下载规则可离线使用'));
+    expect(en.rulesConsentSummary, contains('four services'));
+    expect(en.rulesConsentSummary, contains('24 hours'));
+    expect(en.rulesConsentSummary, contains('IP address'));
+    expect(en.rulesConsentSummary, contains('request time'));
+    expect(en.rulesConsentSummary, contains('fixed app identifier'));
+    expect(
+      en.rulesConsentSummary,
+      contains('do not read your ledgers, accounts or screenshots'),
+    );
+    expect(en.rulesConsentSummary, contains('work offline'));
+    expect(en.rulesConsentSummary, contains('withdraw consent'));
+    expect(
+      zh.rulesStopSemantics,
+      '关闭自动更新只停止定时检查；关闭「联网控制」会暂停全部联网，但不算撤回同意，可再打开；撤回规则联网同意后停止一切规则联网，已下载规则仍可离线使用。',
+    );
+    expect(
+      en.rulesStopSemantics,
+      'Turning off auto-update only stops scheduled checks. Turning off Network control pauses all networking without withdrawing consent, and can be turned back on. Withdrawing rule-network consent stops all rule networking; downloaded rules still work offline.',
+    );
+    expect(zh.rulesWithdrawInFlight, '撤回后不再发起新请求；已发出的响应不会被采用。');
+    expect(
+      en.rulesWithdrawInFlight,
+      'After withdrawal, no new requests are sent. Responses already in flight will not be used.',
+    );
+    expect(
+      zh.rulesReagreeKeepSwitches,
+      '重新同意只恢复规则联网同意；不会自动打开联网总开关，也不会自动打开自动更新开关。',
+    );
+    expect(
+      en.rulesReagreeKeepSwitches,
+      'Giving consent again only restores rule-network consent. It does not turn on the main Network switch or any auto-update switch.',
+    );
+    expect(zh.rulesNetworkPaused, '联网总开关已关闭，规则检查已暂停，不会发起请求或推进重试。');
+    expect(
+      en.rulesNetworkPaused,
+      'The main Network switch is off. Rule checks are paused and will not send requests or advance retries.',
+    );
+
+    expect(
       zh.photoSupplementConflict(3, 2),
       '其中 3 行已有图片，2 行图片记录异常（无法读取图片记录），本包不能用于补图，可取消或作为新账单导入。',
     );

@@ -942,6 +942,24 @@ void main() {
           reason: phrase,
         );
       }
+      // owner 冻结的完整英文句（规划 §0.1 / photo-package-v1）。只对整句
+      // 精确匹配豁免；其他任何 ledger/record 用法仍按下面的规则扫描。
+      const frozenPhotoSentences = <String>{
+        r'$conflictRows rows already have photos and $invalidImgRows rows have damaged photo records (photo records could not be read). This package cannot be used to add photos to the existing import. Cancel or import it as a new ledger.',
+        'The target ledger already has photos or damaged photo records, so this package cannot be used to add photos. Cancel or import it as a new ledger.',
+        'Position unknown (photo record damaged)',
+        r'This removes the photos added to $affectedRows rows. Image files not referenced anywhere else will be deleted from the app. The undo record is kept for audit.',
+        'Ledger exported (this ledger has no photos)',
+        r'Ledger exported with 0 photos. $skipped photos were not included (view reasons).',
+        r'Ledger exported ($included photos included)',
+      };
+      for (final frozen in frozenPhotoSentences) {
+        expect(
+          strings,
+          contains(frozen),
+          reason: 'frozen sentence must stay in RstarStringsEn: $frozen',
+        );
+      }
       final patterns = <String, RegExp>{
         'ledger': RegExp(r'\bledger\b', caseSensitive: false),
         'bill': RegExp(r'\bbills?\b', caseSensitive: false),
@@ -952,6 +970,7 @@ void main() {
       };
       final violations = <String>[];
       for (final text in strings) {
+        if (frozenPhotoSentences.contains(text)) continue;
         var scan = text;
         for (final phrase in allowedPhrases) {
           scan = scan.replaceAll(phrase, ' ');
