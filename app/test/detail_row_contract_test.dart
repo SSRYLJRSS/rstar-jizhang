@@ -3,7 +3,6 @@
 
 import 'dart:io';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/components/category_avatar.dart';
@@ -15,6 +14,8 @@ import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/pages/list_page.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
+
+import 'support/material_fonts.dart';
 
 const RstarStringsEn _s = RstarStringsEn();
 
@@ -76,22 +77,6 @@ DetailDto _detail({
   counterpartyMemberDeleted: false,
 );
 
-Future<void> _loadRoboto() async {
-  final artifacts = File(Platform.resolvedExecutable).parent.parent.parent.path;
-  final sep = Platform.pathSeparator;
-  final loader = FontLoader('Roboto');
-  for (final name in const <String>[
-    'roboto-regular.ttf',
-    'roboto-medium.ttf',
-    'roboto-bold.ttf',
-  ]) {
-    final bytes = File('$artifacts${sep}material_fonts$sep$name')
-        .readAsBytesSync();
-    loader.addFont(Future<ByteData>.value(ByteData.view(bytes.buffer)));
-  }
-  await loader.load();
-}
-
 Widget _host(
   Widget child, {
   double width = 320,
@@ -125,7 +110,7 @@ bool _hasLegacyRightMax(WidgetTester tester, Finder amountRoot, double max) {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(_loadRoboto);
+  setUpAll(loadCachedRoboto);
 
   group('DetailRow · legacy/null 与对齐/非空契约', () {
     testWidgets('null 走 legacy 48% 右列：amountMeta 在金额下方、trailing 紧跟右列', (

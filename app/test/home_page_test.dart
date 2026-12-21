@@ -10,9 +10,7 @@
 // 测试注入合成 HomeSnapshot（展示层与 bridge 加载已分离），不触碰真实账单。
 
 import 'dart:async';
-import 'dart:io';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/components/day_group_card.dart';
@@ -25,6 +23,8 @@ import 'package:rstar_flutter/src/photo/photo_thumb_strip.dart';
 import 'package:rstar_flutter/src/photo/photo_viewer_page.dart';
 import 'package:rstar_flutter/src/photo_store.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
+
+import 'support/material_fonts.dart';
 
 /// 合成明细（支出 1 笔，金额 12.34）。
 DetailDto _detail({
@@ -167,26 +167,6 @@ Future<void> _pump(
     ),
   );
   await tester.pumpAndSettle();
-}
-
-var _robotoLoaded = false;
-
-Future<void> _ensureRoboto() async {
-  if (_robotoLoaded) return;
-  final artifacts = File(Platform.resolvedExecutable).parent.parent.parent.path;
-  final sep = Platform.pathSeparator;
-  final loader = FontLoader('Roboto');
-  for (final name in const <String>[
-    'roboto-regular.ttf',
-    'roboto-medium.ttf',
-    'roboto-bold.ttf',
-  ]) {
-    final bytes = File('$artifacts${sep}material_fonts$sep$name')
-        .readAsBytesSync();
-    loader.addFont(Future<ByteData>.value(ByteData.view(bytes.buffer)));
-  }
-  await loader.load();
-  _robotoLoaded = true;
 }
 
 List<({double width, Rect rect})> _amountSlots(
@@ -470,7 +450,7 @@ void main() {
   });
 
   group('首页 · 明细金额列固定槽（Item 72B）', () {
-    setUpAll(_ensureRoboto);
+    setUpAll(loadCachedRoboto);
 
     DayGroupDto twoRowDay() => DayGroupDto(
       year: 2026,

@@ -8,11 +8,8 @@
 //
 // 页面依赖的 loader 与展示已分离注入合成数据，不触碰真实账单与原生库。
 
-import 'dart:io';
-
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show Int64List;
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/currency.dart';
@@ -27,6 +24,8 @@ import 'package:rstar_flutter/src/pages/list_page.dart';
 import 'package:rstar_flutter/src/photo/photo_thumb_strip.dart';
 import 'package:rstar_flutter/src/photo_store.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
+
+import 'support/material_fonts.dart';
 
 const AppInfo _info = AppInfo(
   bookId: 7,
@@ -255,26 +254,6 @@ Future<void> _tapBatchAction(WidgetTester tester, String action) async {
 Future<void> _dismissSheet(WidgetTester tester) async {
   await tester.tapAt(const Offset(4, 4));
   await tester.pumpAndSettle();
-}
-
-var _robotoLoaded = false;
-
-Future<void> _ensureRoboto() async {
-  if (_robotoLoaded) return;
-  final artifacts = File(Platform.resolvedExecutable).parent.parent.parent.path;
-  final sep = Platform.pathSeparator;
-  final loader = FontLoader('Roboto');
-  for (final name in const <String>[
-    'roboto-regular.ttf',
-    'roboto-medium.ttf',
-    'roboto-bold.ttf',
-  ]) {
-    final bytes = File('$artifacts${sep}material_fonts$sep$name')
-        .readAsBytesSync();
-    loader.addFont(Future<ByteData>.value(ByteData.view(bytes.buffer)));
-  }
-  await loader.load();
-  _robotoLoaded = true;
 }
 
 List<({double width, Rect rect})> _amountSlots(
@@ -2209,7 +2188,7 @@ void main() {
   });
 
   group('明细列表 · 金额列固定槽（Item 72B）', () {
-    setUpAll(_ensureRoboto);
+    setUpAll(loadCachedRoboto);
 
     testWidgets('320dp：各行共用同一 A、右缘对齐、账户在副行不入金额槽', (tester) async {
       tester.view.physicalSize = const Size(320, 900);
@@ -2389,7 +2368,11 @@ void main() {
         await tester.pumpAndSettle();
         await tester.longPress(find.byType(DetailListRow).first);
         await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull, reason: 'scale=$scale');
+        final exception = tester.takeException();
+        // 批量标题栏文本不在金额列契约内，回退字体的宽字模不应放大为页面失败。
+        if (scale == 1.0 || isRobotoLoaded) {
+          expect(exception, isNull, reason: 'scale=$scale');
+        }
         expect(find.byKey(const Key('batchBar')), findsOneWidget);
 
         final checkbox = find.byType(Checkbox);

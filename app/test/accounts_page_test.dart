@@ -10,9 +10,6 @@
 //
 // 测试直接注入合成 AccountsPageDto（展示层与 bridge 加载已分离），不触碰真实账单。
 
-import 'dart:io';
-
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/currency.dart';
@@ -24,6 +21,8 @@ import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/pages/accounts_page.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
+
+import 'support/material_fonts.dart';
 
 /// 合成账户。
 AccountRowDto _account({
@@ -168,26 +167,6 @@ Future<void> _pumpSheet(
   );
   await tester.tap(find.text('open-sheet'));
   await tester.pumpAndSettle();
-}
-
-var _robotoLoaded = false;
-
-Future<void> _ensureRoboto() async {
-  if (_robotoLoaded) return;
-  final artifacts = File(Platform.resolvedExecutable).parent.parent.parent.path;
-  final sep = Platform.pathSeparator;
-  final loader = FontLoader('Roboto');
-  for (final name in const <String>[
-    'roboto-regular.ttf',
-    'roboto-medium.ttf',
-    'roboto-bold.ttf',
-  ]) {
-    final bytes = File('$artifacts${sep}material_fonts$sep$name')
-        .readAsBytesSync();
-    loader.addFont(Future<ByteData>.value(ByteData.view(bytes.buffer)));
-  }
-  await loader.load();
-  _robotoLoaded = true;
 }
 
 List<({double width, Rect rect})> _amountSlots(
@@ -847,7 +826,7 @@ void main() {
   });
 
   group('账户页 · 金额列固定槽（Item 72B）', () {
-    setUpAll(_ensureRoboto);
+    setUpAll(loadCachedRoboto);
 
     testWidgets('320dp：组头合计与账户余额共用同一 A、右缘对齐、组头箭头在左', (tester) async {
       await _pump(

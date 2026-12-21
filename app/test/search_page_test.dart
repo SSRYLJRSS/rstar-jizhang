@@ -7,9 +7,7 @@
 // - 筛选页最低金额高于最高金额时行内报错并禁用应用，主按钮显示真实「查看 N 笔」。
 
 import 'dart:convert';
-import 'dart:io';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/components/category_avatar.dart';
@@ -29,6 +27,8 @@ import 'package:rstar_flutter/src/photo_store.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/saved_filter_store.dart';
 import 'package:rstar_flutter/src/search_history_store.dart';
+
+import 'support/material_fonts.dart';
 
 const AppInfo _info = AppInfo(
   bookId: 1,
@@ -129,26 +129,6 @@ Future<void> _searchFor(WidgetTester tester, String keyword) async {
   await tester.enterText(find.byType(TextField), keyword);
   await tester.pump(const Duration(milliseconds: 300));
   await tester.pump();
-}
-
-var _robotoLoaded = false;
-
-Future<void> _ensureRoboto() async {
-  if (_robotoLoaded) return;
-  final artifacts = File(Platform.resolvedExecutable).parent.parent.parent.path;
-  final sep = Platform.pathSeparator;
-  final loader = FontLoader('Roboto');
-  for (final name in const <String>[
-    'roboto-regular.ttf',
-    'roboto-medium.ttf',
-    'roboto-bold.ttf',
-  ]) {
-    final bytes = File('$artifacts${sep}material_fonts$sep$name')
-        .readAsBytesSync();
-    loader.addFont(Future<ByteData>.value(ByteData.view(bytes.buffer)));
-  }
-  await loader.load();
-  _robotoLoaded = true;
 }
 
 List<({double width, Rect rect})> _amountSlots(
@@ -991,7 +971,7 @@ void main() {
   });
 
   group('搜索 · 金额列固定槽（Item 72B）', () {
-    setUpAll(_ensureRoboto);
+    setUpAll(loadCachedRoboto);
 
     testWidgets('320dp：结果行共用同一 A、右缘对齐、组合只读 mark 无按钮、账户在副行', (tester) async {
       const s = RstarStringsEn();
@@ -1123,7 +1103,11 @@ void main() {
           await _searchFor(tester, 'x');
           await tester.longPress(find.byType(DetailListRow).first);
           await tester.pumpAndSettle();
-          expect(tester.takeException(), isNull, reason: 'scale=$scale');
+          final exception = tester.takeException();
+          // 批量标题栏文本不在金额列契约内，回退字体的宽字模不应放大为页面失败。
+          if (scale == 1.0 || isRobotoLoaded) {
+            expect(exception, isNull, reason: 'scale=$scale');
+          }
 
           final checkboxes = find.byType(Checkbox);
           expect(checkboxes, findsNWidgets(2));

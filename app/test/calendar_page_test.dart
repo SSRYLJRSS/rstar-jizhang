@@ -3,9 +3,6 @@
 // - 日格展示支出并作为热力强度来源；
 // - 点某天只展示该日明细；默认选中今天（窗口内）。
 
-import 'dart:io';
-
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/components/category_avatar.dart';
@@ -16,6 +13,8 @@ import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/pages/calendar_page.dart';
 import 'package:rstar_flutter/src/pages/create/category_icon.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
+
+import 'support/material_fonts.dart';
 
 const AppInfo _info = AppInfo(
   bookId: 1,
@@ -120,26 +119,6 @@ Widget _app(Widget home) => MaterialApp(
   theme: buildLightTheme(),
   home: home,
 );
-
-var _robotoLoaded = false;
-
-Future<void> _ensureRoboto() async {
-  if (_robotoLoaded) return;
-  final artifacts = File(Platform.resolvedExecutable).parent.parent.parent.path;
-  final sep = Platform.pathSeparator;
-  final loader = FontLoader('Roboto');
-  for (final name in const <String>[
-    'roboto-regular.ttf',
-    'roboto-medium.ttf',
-    'roboto-bold.ttf',
-  ]) {
-    final bytes = File('$artifacts${sep}material_fonts$sep$name')
-        .readAsBytesSync();
-    loader.addFont(Future<ByteData>.value(ByteData.view(bytes.buffer)));
-  }
-  await loader.load();
-  _robotoLoaded = true;
-}
 
 List<({double width, Rect rect})> _amountSlots(
   WidgetTester tester,
@@ -307,7 +286,7 @@ void main() {
   });
 
   group('日历 · 金额列固定槽（Item 72B）', () {
-    setUpAll(_ensureRoboto);
+    setUpAll(loadCachedRoboto);
 
     testWidgets('日历 320dp：选中日明细走对齐固定金额槽且右缘对齐', (tester) async {
       tester.view.physicalSize = const Size(320, 1400);

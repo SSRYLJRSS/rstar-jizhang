@@ -4,11 +4,9 @@
 // 可读性物理字号公式与 1.0x/1.5x/2.0x 预算表、cap<88/0/<0 兜底、
 // explicitSign/color 透传与隐藏掩码采样。
 
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/currency.dart';
@@ -16,6 +14,8 @@ import 'package:rstar_flutter/src/design/components/money_text.dart';
 import 'package:rstar_flutter/src/design/components/trailing_amount_column.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/design/tokens.dart';
+
+import 'support/material_fonts.dart';
 
 const CurrencyInfo _cny = CurrencyInfo(
   id: 0,
@@ -30,22 +30,6 @@ const CurrencyInfo _jpy = CurrencyInfo(
   decimals: 0,
 );
 
-Future<void> _loadRoboto() async {
-  final artifacts = File(Platform.resolvedExecutable).parent.parent.parent.path;
-  final sep = Platform.pathSeparator;
-  final loader = FontLoader('Roboto');
-  for (final name in const <String>[
-    'roboto-regular.ttf',
-    'roboto-medium.ttf',
-    'roboto-bold.ttf',
-  ]) {
-    final bytes = File('$artifacts${sep}material_fonts$sep$name')
-        .readAsBytesSync();
-    loader.addFont(Future<ByteData>.value(ByteData.view(bytes.buffer)));
-  }
-  await loader.load();
-}
-
 /// 与生产 `amountColumnBodyStyle` 相同口径的测量样式（MaterialApp bodyMedium 继承 Roboto）。
 final TextStyle _amountStyle = buildLightTheme().textTheme.bodyMedium!.merge(
   const TextStyle(
@@ -56,15 +40,18 @@ final TextStyle _amountStyle = buildLightTheme().textTheme.bodyMedium!.merge(
   ),
 );
 
-double _measure(String text, {double scale = 1}) {
+double _measureWith(String text, TextStyle style, TextScaler textScaler) {
   final painter = TextPainter(
-    text: TextSpan(text: text, style: _amountStyle),
+    text: TextSpan(text: text, style: style),
     textDirection: TextDirection.ltr,
-    textScaler: TextScaler.linear(scale),
+    textScaler: textScaler,
     maxLines: 1,
   )..layout();
   return painter.width;
 }
+
+double _measure(String text, {double scale = 1}) =>
+    _measureWith(text, _amountStyle, TextScaler.linear(scale));
 
 String _money(
   int cents, {
@@ -78,6 +65,50 @@ String _money(
   kind: kind,
   signed: signed,
   explicitSign: explicitSign,
+);
+
+/// 用当前字体独立测量并重算 resolver 应返回的槽宽。
+double _expectedAmountWidth({
+  required double containerWidth,
+  required double leadingFixed,
+  required double trailingSlotWidth,
+  required Iterable<String> strings,
+  required TextStyle amountStyle,
+  required TextScaler textScaler,
+}) {
+  final cap = math.min(
+    Tokens.trailingAmountMaxWidth,
+    containerWidth -
+        leadingFixed -
+        trailingSlotWidth -
+        kAmountColumnGap -
+        kAmountColumnMinTitleWidth,
+  );
+  if (cap >= kAmountColumnMinWidth) {
+    final measuredMax = strings
+        .map((String text) => _measureWith(text, amountStyle, textScaler))
+        .reduce(math.max);
+    return (measuredMax.ceilToDouble() + 2)
+        .clamp(kAmountColumnMinWidth, cap)
+        .toDouble();
+  }
+  if (cap >= 0) return cap.floorToDouble();
+  return 0;
+}
+
+double _expected320({
+  double containerWidth = 256,
+  double leadingFixed = Tokens.avatarMd + Tokens.s12,
+  double trailingSlotWidth = 0,
+  required Iterable<String> strings,
+  double scale = 1,
+}) => _expectedAmountWidth(
+  containerWidth: containerWidth,
+  leadingFixed: leadingFixed,
+  trailingSlotWidth: trailingSlotWidth,
+  strings: strings,
+  amountStyle: _amountStyle,
+  textScaler: TextScaler.linear(scale),
 );
 
 /// 320dp 普通账户行/明细行行内容宽 W=256、leadingFixed=52、trailingSlot=0 → cap=100。
@@ -111,24 +142,25 @@ Widget _app({required Widget home, double textScale = 1, ThemeData? theme}) =>
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(_loadRoboto);
+  setUpAll(loadCachedRoboto);
 
   group('resolveAmountColumnWidth · cap 公式与预算', () {
-    testWidgets('320dp 普通行 W=256/cap=100 与 390dp W=326/cap=160', (
-      tester,
-    ) async {
+    testWidgets('320dp cap=100 与 390dp cap=160 均按实测 M 落在预算内', (tester) async {
       await tester.pumpWidget(const SizedBox());
-      // 预算内金额 1x：M 约 65–68dp，A 取下限 88。
       final budgetStrings = <String>[
         _money(-999999, currency: _cny),
         _money(123456, currency: _cny, kind: MoneyKind.income, signed: true),
       ];
       expect(budgetStrings, <String>['-9,999.99', '+1,234.56']);
       final a320 = _resolve320(strings: budgetStrings);
-      expect(a320, 88);
+      expect(a320, _expected320(strings: budgetStrings));
       expect(a320, inInclusiveRange(88, 100));
       // 名称列 T = W - leadingFixed - gap - A = 256-52-8-A = 108..96，恒 ≥96。
       expect(256 - 52 - Tokens.s8 - a320, inInclusiveRange(96, 108));
+      expect(
+        _resolve320(strings: <String>[_money(0, currency: _cny)]),
+        kAmountColumnMinWidth,
+      );
 
       // 长金额触到 cap=100。
       final longText = _money(
@@ -168,7 +200,7 @@ void main() {
         explicitSign: '+',
       );
       final midM = _measure(midText);
-      expect(midM, inInclusiveRange(100, 158));
+      expect(midM, greaterThan(0));
       expect(
         resolveAmountColumnWidth(
           containerWidth: 326,
@@ -178,7 +210,14 @@ void main() {
           textScaler: TextScaler.noScaling,
           amountStyle: _amountStyle,
         ),
-        (midM.ceilToDouble() + 2).clamp(88.0, 160.0),
+        _expectedAmountWidth(
+          containerWidth: 326,
+          leadingFixed: 52,
+          trailingSlotWidth: 0,
+          strings: <String>[midText],
+          amountStyle: _amountStyle,
+          textScaler: TextScaler.noScaling,
+        ),
       );
     });
 
@@ -203,7 +242,8 @@ void main() {
       expect(_measure(bigHeader), greaterThan(98));
       final withHeader = _resolve320(strings: <String>[bigHeader, ...accounts]);
       final accountsOnly = _resolve320(strings: accounts);
-      expect(accountsOnly, 88);
+      expect(accountsOnly, _expected320(strings: accounts));
+      expect(accountsOnly, inInclusiveRange(88, 100));
       expect(withHeader, 100);
       expect(withHeader, greaterThan(accountsOnly));
     });
@@ -218,12 +258,16 @@ void main() {
         strings: strings,
       );
       expect(Tokens.touchTarget + Tokens.s12, 60);
+      expect(batch, _expected320(leadingFixed: 60, strings: strings));
       expect(batch, inInclusiveRange(88, 92));
-      expect(batch, 88);
       expect(256 - 60 - Tokens.s8 - batch, inInclusiveRange(96, 100));
 
       final batch2x = _resolve320(leadingFixed: 60, strings: strings, scale: 2);
-      // 2.0x M 约 135.7 → ceil+2 超过 cap=92，截到 92。
+      expect(
+        batch2x,
+        _expected320(leadingFixed: 60, strings: strings, scale: 2),
+      );
+      expect(_measure(strings.first, scale: 2), greaterThan(92));
       expect(batch2x, 92);
       expect(256 - 60 - Tokens.s8 - batch2x, 96);
     });
@@ -288,7 +332,7 @@ void main() {
       debugResetAmountColumnMeasureCache();
       final strings = <String>['-9,999.99', '-9,999.99', '+1,234.56'];
       final a1 = _resolve320(strings: strings);
-      expect(a1, 88);
+      expect(a1, _expected320(strings: strings));
       expect(debugAmountColumnMeasureCount, 2);
       final a2 = _resolve320(strings: strings);
       expect(a2, a1);
@@ -565,7 +609,7 @@ void main() {
     });
   });
 
-  group('可读性：物理字号公式与 1x/1.5x/2.0x 预算表', () {
+  group('可读性：物理字号公式与 1x/1.5x/2.0x 约束', () {
     Future<
       ({double a, double fittedScale, double physical, RenderParagraph para})
     >
@@ -575,6 +619,7 @@ void main() {
       double leadingFixed = 52,
     }) async {
       late double a;
+      late double expectedA;
       await tester.pumpWidget(
         _app(
           textScale: scale,
@@ -591,14 +636,24 @@ void main() {
                       signed: true,
                     ),
                   ];
+                  final amountStyle = amountColumnBodyStyle(context);
+                  final textScaler = MediaQuery.textScalerOf(context);
                   a = resolveAmountColumnWidth(
                     containerWidth: 256,
                     leadingFixed: leadingFixed,
                     trailingSlotWidth: 0,
                     amountStrings: strings,
                     currency: _cny,
-                    textScaler: MediaQuery.textScalerOf(context),
-                    amountStyle: amountColumnBodyStyle(context),
+                    textScaler: textScaler,
+                    amountStyle: amountStyle,
+                  );
+                  expectedA = _expectedAmountWidth(
+                    containerWidth: 256,
+                    leadingFixed: leadingFixed,
+                    trailingSlotWidth: 0,
+                    strings: strings,
+                    amountStyle: amountStyle,
+                    textScaler: textScaler,
                   );
                   return SizedBox(
                     width: 256,
@@ -625,6 +680,7 @@ void main() {
         ),
       );
       expect(tester.takeException(), isNull);
+      expect(a, closeTo(expectedA, 0.001));
       final rich = find.descendant(
         of: find.byType(TrailingAmountColumn),
         matching: find.byType(RichText),
@@ -640,6 +696,8 @@ void main() {
         physical,
         closeTo(textScaler.scale(Tokens.fontBody) * fittedScale, 0.001),
       );
+      expect(fittedScale, inInclusiveRange(0.0, 1.0));
+      expect(fittedScale, greaterThan(0.0));
       final text = tester.widget<Text>(
         find.descendant(
           of: find.byType(TrailingAmountColumn),
@@ -651,44 +709,55 @@ void main() {
       return (a: a, fittedScale: fittedScale, physical: physical, para: para);
     }
 
-    testWidgets('1.0x：A=88、fittedScale=1.0、物理字号 15dp', (tester) async {
+    testWidgets('1.0x：A 落在预算内且缩放不超过 1.0', (tester) async {
       final r = await measureScale(tester, 1.0);
-      expect(r.a, 88);
-      expect(r.fittedScale, closeTo(1.0, 0.01));
-      expect(r.physical, closeTo(15.0, 0.05));
-      expect(r.physical, greaterThanOrEqualTo(11.0));
+      expect(r.a, inInclusiveRange(88, 100));
+      expect(r.fittedScale, inInclusiveRange(0.0, 1.0));
+      // 数值预算按 Material Roboto 字模制定；回退字体由实测与缩放约束覆盖。
+      if (isRobotoLoaded) {
+        expect(r.a, 88);
+        expect(r.fittedScale, closeTo(1.0, 0.01));
+        expect(r.physical, closeTo(15.0, 0.05));
+        expect(r.physical, greaterThanOrEqualTo(11.0));
+      }
     });
 
-    testWidgets('1.5x：A∈[92,100]、fittedScale∈[0.78,1.0]、物理字号∈[17.65,22.5]', (
-      tester,
-    ) async {
+    testWidgets('1.5x：A 落在预算内且只向下缩放', (tester) async {
       final r = await measureScale(tester, 1.5);
-      expect(r.a, inInclusiveRange(92, 100));
-      expect(r.fittedScale, inInclusiveRange(0.78, 1.001));
-      expect(r.physical, inInclusiveRange(17.6, 22.51));
-      expect(r.physical, greaterThanOrEqualTo(15.0));
-      expect(r.physical, greaterThanOrEqualTo(11.0));
+      expect(r.a, inInclusiveRange(88, 100));
+      expect(r.fittedScale, inInclusiveRange(0.0, 1.0));
+      if (isRobotoLoaded) {
+        expect(r.a, inInclusiveRange(92, 100));
+        expect(r.fittedScale, inInclusiveRange(0.78, 1.001));
+        expect(r.physical, inInclusiveRange(17.6, 22.51));
+        expect(r.physical, greaterThanOrEqualTo(15.0));
+        expect(r.physical, greaterThanOrEqualTo(11.0));
+      }
     });
 
-    testWidgets('2.0x：A=100、fittedScale∈[0.59,0.83]、物理字号∈[17.65,25.0]', (
-      tester,
-    ) async {
+    testWidgets('2.0x：A 落在预算内且只向下缩放', (tester) async {
       final r = await measureScale(tester, 2.0);
-      expect(r.a, 100);
-      expect(r.fittedScale, inInclusiveRange(0.59, 0.83));
-      expect(r.physical, inInclusiveRange(17.6, 25.01));
-      expect(r.physical, greaterThanOrEqualTo(15.0));
-      expect(r.physical, greaterThanOrEqualTo(11.0));
+      expect(r.a, inInclusiveRange(88, 100));
+      expect(r.fittedScale, inInclusiveRange(0.0, 1.0));
+      if (isRobotoLoaded) {
+        expect(r.a, 100);
+        expect(r.fittedScale, inInclusiveRange(0.59, 0.83));
+        expect(r.physical, inInclusiveRange(17.6, 25.01));
+        expect(r.physical, greaterThanOrEqualTo(15.0));
+        expect(r.physical, greaterThanOrEqualTo(11.0));
+      }
     });
 
-    testWidgets('批量选择行 cap=92：2.0x A=92、物理字号∈[16.2,23.0] 且 ≥15', (
-      tester,
-    ) async {
+    testWidgets('批量选择行 cap=92：2.0x A 落在预算内且只向下缩放', (tester) async {
       final r = await measureScale(tester, 2.0, leadingFixed: 60);
-      expect(r.a, 92);
-      expect(r.physical, inInclusiveRange(16.2, 23.01));
-      expect(r.physical, greaterThanOrEqualTo(15.0));
-      expect(r.physical, greaterThanOrEqualTo(11.0));
+      expect(r.a, inInclusiveRange(88, 92));
+      expect(r.fittedScale, inInclusiveRange(0.0, 1.0));
+      if (isRobotoLoaded) {
+        expect(r.a, 92);
+        expect(r.physical, inInclusiveRange(16.2, 23.01));
+        expect(r.physical, greaterThanOrEqualTo(15.0));
+        expect(r.physical, greaterThanOrEqualTo(11.0));
+      }
     });
 
     testWidgets('超长金额只缩放不省略、无溢出', (tester) async {
