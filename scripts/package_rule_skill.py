@@ -6,6 +6,7 @@
 
 import hashlib
 import os
+import posixpath
 import re
 import shutil
 import sys
@@ -50,8 +51,16 @@ def write_bytes(path, data):
         handle.write(data)
 
 
-def rewrite_links(text, package_rel_dir):
-    """Rewrite repo docs/rules links to package-local relative links."""
+def rewrite_links(text, package_rel_path):
+    """Rewrite repo docs/rules links to package-local relative links.
+
+    package_rel_path is the markdown file's path relative to the package root
+    (for example "SKILL.md" or "references/sub/guide.md"). Relative targets are
+    resolved against that file's actual package directory so nested docs keep
+    working after the package layout no longer mirrors the repository.
+    """
+    package_rel_path = package_rel_path.replace(os.sep, "/")
+    package_rel_dir = posixpath.dirname(package_rel_path)
     out = []
     index = 0
     while True:
@@ -63,35 +72,29 @@ def rewrite_links(text, package_rel_dir):
         if close < 0:
             raise PackageError("unterminated markdown link in skill docs")
         target_full = text[pos + 2 : close]
-        # Only rewrite links aimed at docs/rules/ (../../docs/rules/ or ../../../docs/rules/).
-        if not (
-            target_full.startswith("../../docs/rules/")
-            or target_full.startswith("../../../docs/rules/")
-        ):
+        # Only rewrite links aimed at repo-root docs/rules/, regardless of how
+        # many "../" segments the source file needs to get there.
+        probe = 0
+        while target_full[probe : probe + 3] == "../":
+            probe += 3
+        if probe == 0 or not target_full[probe:].startswith("docs/rules/"):
             out.append(text[index : close + 1])
             index = close + 1
             continue
-        if target_full.startswith("../../../docs/rules/"):
-            rest = target_full[len("../../../docs/rules/") :]
-        else:
-            rest = target_full[len("../../docs/rules/") :]
+        rest = target_full[probe + len("docs/rules/") :]
         fragment = ""
         if "#" in rest:
             rest, frag = rest.split("#", 1)
             fragment = "#" + frag
         if rest in ("rule-pack-v1.md", "rule-pack-v1.sha256"):
-            prefix = "" if package_rel_dir == "references" else "references/"
-            new_target = prefix + rest + fragment
-        elif rest.startswith("examples/"):
-            prefix = "" if package_rel_dir == "" else "../"
-            new_target = prefix + rest + fragment
-        elif rest.startswith("test-vectors/"):
-            prefix = "" if package_rel_dir == "" else "../"
-            new_target = prefix + rest + fragment
+            dest = "references/" + rest
+        elif rest.startswith("examples/") or rest.startswith("test-vectors/"):
+            dest = rest
         else:
             raise PackageError(
                 "unsupported docs/rules link target in skill markdown: " + rest
             )
+        new_target = posixpath.relpath(dest, package_rel_dir or ".") + fragment
         out.append(text[index:pos])
         out.append("](" + new_target + ")")
         index = close + 1
@@ -136,7 +139,7 @@ def build_package(stage_root):
     write_bytes(os.path.join(root, "VERSION"), version_bytes)
 
     skill_md = read_bytes(os.path.join(SKILL_SRC, "SKILL.md")).decode("utf-8")
-    skill_md = rewrite_links(skill_md, "")
+    skill_md = rewrite_links(skill_md, "SKILL.md")
     write_bytes(os.path.join(root, "SKILL.md"), skill_md.encode("utf-8"))
 
     write_bytes(os.path.join(root, "LICENSE"), read_bytes(os.path.join(REPO_ROOT, "LICENSE")))
@@ -164,7 +167,7 @@ def build_package(stage_root):
     copy_tree_files(
         refs_src,
         refs_dst,
-        transform=lambda text, _name: rewrite_links(text, "references"),
+        transform=lambda text, rel: rewrite_links(text, "references/" + rel),
     )
 
     copy_tree_files(os.path.join(SKILL_SRC, "templates"), os.path.join(root, "templates"))

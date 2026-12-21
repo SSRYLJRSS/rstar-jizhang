@@ -229,7 +229,10 @@ bash scripts/check-rule-skill.sh
   `dist/skillhub/<slug>-skillhub-<version>.zip`（可用 `--out <dir>` / `--zip <zip>` 覆盖，仅给 `--out`
   时 ZIP 默认为 `<dir>.zip`），供 owner 在 SkillHub 账号侧同步/发布使用（不在仓库内发布）。三个打包器
   共用按路径排序、固定时间戳/权限的 ZIP 写入器；源目录按名称排序递归复制，嵌套目录会进包，符号链接或
-  特殊文件直接报错。
+  特殊文件直接报错。Windows junction 通过 `os.lstat` 的 `FILE_ATTRIBUTE_REPARSE_POINT` 识别（Python 3.8+
+  可用，不依赖 3.12+ 才有的 `os.path.isjunction`），符号链接/junction/其他 reparse point 一律拒绝。
+  规则包改写 Markdown 里指向 `docs/rules/` 的链接时，按每个文件在包内的实际目录（如 `references/sub/deep`）
+  计算相对路径，深层教程链接不会错层。
 - 解包后验证（在包根执行）：`sha256sum -c SHA256SUMS` 与 `python3 scripts/self_test.py --root .`；Windows 上
   `sha256sum` 用 Git Bash 自带命令。冻结文件（`docs/rules/**`、`docs/import/**`、
   `skills/rstar-ledger-converter/references/standard-ledger-v1.*`）不得改动；门禁固定在 check 脚本里的

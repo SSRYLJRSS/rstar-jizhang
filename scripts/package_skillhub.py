@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -335,28 +336,40 @@ def adapt_quickstart(text, skill_key):
 
 
 def copy_tree_files(src_dir, dst_dir, transform=None, skip_names=(), error_cls=SkillHubError):
-    # Recursively copy regular files in name order. Symlinks and special files
-    # are rejected so a package can never pull in host-only content silently.
+    # Recursively copy regular files in name order. Symlinks, junctions and
+    # other reparse points or special files are rejected so a package can never
+    # pull in host-only content silently. Junction detection cannot rely on
+    # os.path.isjunction because that API only exists on Python 3.12+; lstat
+    # file attributes are available on Windows for Python 3.8+.
     if not os.path.isdir(src_dir):
         raise error_cls("required source directory is missing")
     copied = 0
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    is_junction = getattr(os.path, "isjunction", None)
 
     def walk(src, dst, rel_prefix):
         nonlocal copied
         for name in sorted(os.listdir(src)):
             src_path = os.path.join(src, name)
             rel = rel_prefix + name
-            is_junction = getattr(os.path, "isjunction", None)
-            if os.path.islink(src_path) or (
-                is_junction is not None and is_junction(src_path)
+            try:
+                entry_stat = os.lstat(src_path)
+            except OSError:
+                raise error_cls("cannot inspect skill package entry: " + rel)
+            file_attributes = getattr(entry_stat, "st_file_attributes", 0)
+            if (
+                stat.S_ISLNK(entry_stat.st_mode)
+                or os.path.islink(src_path)
+                or (reparse_flag and file_attributes & reparse_flag)
+                or (is_junction is not None and is_junction(src_path))
             ):
                 raise error_cls("symlink/junction not allowed in skill package: " + rel)
-            if os.path.isdir(src_path):
+            if stat.S_ISDIR(entry_stat.st_mode):
                 if name == "__pycache__" or name in skip_names:
                     continue
                 walk(src_path, os.path.join(dst, name), rel + "/")
                 continue
-            if not os.path.isfile(src_path):
+            if not stat.S_ISREG(entry_stat.st_mode):
                 raise error_cls("unsupported file type in skill package: " + rel)
             if name.endswith(".pyc"):
                 continue

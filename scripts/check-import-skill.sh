@@ -161,7 +161,7 @@ PY
 # 4) 递归复制与特殊文件负例（临时副本，不改仓库）。
 echo "== recursive copy and symlink negative"
 "${PY_CMD[@]}" - "$WORK_DIR" <<'PY' || fail "递归复制/符号链接负例失败"
-import hashlib, os, shutil, sys
+import hashlib, os, shutil, stat, sys
 
 work_dir = sys.argv[1]
 sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
@@ -199,6 +199,7 @@ if expected_line not in sums:
 link_src = os.path.join(tmp_skill, "templates", "link-probe.txt")
 link_target = os.path.join(tmp_skill, "templates", "standard-ledger-template.csv")
 have_link = False
+junction_created = False
 try:
     os.symlink(link_target, link_src)
     have_link = True
@@ -223,20 +224,67 @@ if not have_link and os.name == "nt":
     if result.returncode == 0:
         link_src = junction_src
         have_link = True
+        junction_created = True
 if have_link:
     dst = os.path.join(work_dir, "symlink-out")
+    saved_isjunction = getattr(os.path, "isjunction", None)
+    if junction_created and saved_isjunction is not None:
+        # Simulate Python 3.8-3.11, where os.path.isjunction does not exist:
+        # the lstat reparse-attribute check alone must reject the junction.
+        del os.path.isjunction
     try:
-        packager.copy_tree_files(os.path.join(tmp_skill, "templates"), dst)
-    except packager.PackageError as exc:
-        if "not allowed in skill package" not in str(exc):
-            print("FAIL: symlink rejection message is unstable: " + str(exc))
+        try:
+            packager.copy_tree_files(os.path.join(tmp_skill, "templates"), dst)
+        except packager.PackageError as exc:
+            if "not allowed in skill package" not in str(exc):
+                print("FAIL: symlink rejection message is unstable: " + str(exc))
+                sys.exit(1)
+            print("recursive copy: nested file included; symlink/junction rejected")
+        else:
+            print("FAIL: symlink/junction in skill tree was not rejected")
             sys.exit(1)
-        print("recursive copy: nested file included; symlink/junction rejected")
-    else:
-        print("FAIL: symlink/junction in skill tree was not rejected")
-        sys.exit(1)
+    finally:
+        if junction_created and saved_isjunction is not None:
+            os.path.isjunction = saved_isjunction
 else:
     print("recursive copy: nested file included; symlink/junction test skipped (not permitted on host)")
+
+# Always exercise the lstat reparse-attribute branch, even when the host
+# cannot create symlinks/junctions: force lstat to report a reparse point.
+probe_root = os.path.join(work_dir, "reparse-source")
+os.makedirs(os.path.join(probe_root, "reparse-probe"))
+real_lstat = os.lstat
+had_reparse_attr = hasattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT")
+
+class ReparseStat(object):
+    def __init__(self, inner):
+        self.st_mode = inner.st_mode
+        self.st_file_attributes = getattr(inner, "st_file_attributes", 0) | 0x400
+
+def fake_lstat(path, *args, **kwargs):
+    inner = real_lstat(path, *args, **kwargs)
+    if os.path.basename(os.path.normpath(path)) == "reparse-probe":
+        return ReparseStat(inner)
+    return inner
+
+if not had_reparse_attr:
+    stat.FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+os.lstat = fake_lstat
+try:
+    try:
+        packager.copy_tree_files(probe_root, os.path.join(work_dir, "reparse-out"))
+    except packager.PackageError as exc:
+        if "not allowed in skill package" not in str(exc):
+            print("FAIL: reparse rejection message is unstable: " + str(exc))
+            sys.exit(1)
+        print("recursive copy: reparse point rejected via lstat attributes")
+    else:
+        print("FAIL: reparse point was not rejected via lstat")
+        sys.exit(1)
+finally:
+    os.lstat = real_lstat
+    if not had_reparse_attr and hasattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT"):
+        del stat.FILE_ATTRIBUTE_REPARSE_POINT
 PY
 
 # 5) 解压并校验 zip 结构、SHA256SUMS、包内链接与规范 sha

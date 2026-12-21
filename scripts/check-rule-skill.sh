@@ -156,11 +156,12 @@ PY
 # 3) 递归复制与特殊文件负例（临时副本，不改仓库）。
 echo "== recursive copy and symlink negative"
 "${PY_CMD[@]}" - "$WORK_DIR" <<'PY' || fail "递归复制/符号链接负例失败"
-import hashlib, os, shutil, sys
+import hashlib, os, shutil, stat, sys
 
 work_dir = sys.argv[1]
 sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
 import package_rule_skill as packager
+import package_skillhub
 
 tmp_skill = os.path.join(work_dir, "nested-skill-src")
 shutil.copytree("skills/rstar-rule-author", tmp_skill)
@@ -169,6 +170,27 @@ os.makedirs(nested_dir)
 nested_rel = "templates/nested/deep/extra.txt"
 with open(os.path.join(nested_dir, "extra.txt"), "wb") as handle:
     handle.write(b"nested-rule-fixture\n")
+
+# Deep markdown links must be rewritten relative to the file's own package
+# directory (references/sub/deep), not the references/ root.
+deep_md = os.path.join(tmp_skill, "references", "sub", "deep", "guide.md")
+os.makedirs(os.path.dirname(deep_md))
+deep_source = (
+    "# Deep guide\n\n"
+    "- spec: [rule-pack](../../../../../docs/rules/rule-pack-v1.md#rules)\n"
+    "- sha: [checksum](../../../../../docs/rules/rule-pack-v1.sha256)\n"
+    "- example: [minimal](../../../../../docs/rules/examples/minimal.json)\n"
+    "- vector: [validation](../../../../../docs/rules/test-vectors/validation-cases.json)\n"
+)
+deep_expected = (
+    "# Deep guide\n\n"
+    "- spec: [rule-pack](../../rule-pack-v1.md#rules)\n"
+    "- sha: [checksum](../../rule-pack-v1.sha256)\n"
+    "- example: [minimal](../../../examples/minimal.json)\n"
+    "- vector: [validation](../../../test-vectors/validation-cases.json)\n"
+)
+with open(deep_md, "w", encoding="utf-8", newline="\n") as handle:
+    handle.write(deep_source)
 
 stage = os.path.join(work_dir, "nested-stage")
 os.makedirs(stage)
@@ -191,9 +213,54 @@ if expected_line not in sums:
     print("FAIL: nested file missing from SHA256SUMS")
     sys.exit(1)
 
+deep_packaged = os.path.join(root, "references", "sub", "deep", "guide.md")
+if not os.path.isfile(deep_packaged):
+    print("FAIL: nested markdown missing from package")
+    sys.exit(1)
+with open(deep_packaged, encoding="utf-8") as handle:
+    deep_actual = handle.read()
+if deep_actual != deep_expected:
+    print("FAIL: nested markdown links were not rewritten against its package directory")
+    print(deep_actual)
+    sys.exit(1)
+package_skillhub.verify_markdown_links(root)
+
+# Negative: the pre-fix rewrite (targets relative to references/ root) must be
+# rejected when the file actually lives in references/sub/deep.
+bad_root = os.path.join(work_dir, "nested-md-broken")
+shutil.copytree(root, bad_root)
+bad_md = os.path.join(bad_root, "references", "sub", "deep", "guide.md")
+with open(bad_md, "w", encoding="utf-8", newline="\n") as handle:
+    handle.write(
+        deep_source.replace(
+            "../../../../../docs/rules/rule-pack-v1.md#rules",
+            "rule-pack-v1.md#rules",
+        )
+    )
+try:
+    package_skillhub.verify_markdown_links(bad_root)
+except package_skillhub.SkillHubError:
+    pass
+else:
+    print("FAIL: broken nested markdown link was not rejected")
+    sys.exit(1)
+
+# Negative: unsupported docs/rules targets in nested markdown are rejected.
+try:
+    packager.rewrite_links(
+        "[x](../../../../../docs/rules/unknown.md)", "references/sub/deep/guide.md"
+    )
+except packager.PackageError:
+    pass
+else:
+    print("FAIL: unsupported nested docs/rules target was not rejected")
+    sys.exit(1)
+print("nested markdown: links rewritten by package directory; broken/unsupported rejected")
+
 link_src = os.path.join(tmp_skill, "templates", "link-probe.txt")
 link_target = os.path.join(tmp_skill, "templates", "minimal.json")
 have_link = False
+junction_created = False
 try:
     os.symlink(link_target, link_src)
     have_link = True
@@ -218,26 +285,73 @@ if not have_link and os.name == "nt":
     if result.returncode == 0:
         link_src = junction_src
         have_link = True
+        junction_created = True
 if have_link:
     dst = os.path.join(work_dir, "symlink-out")
+    saved_isjunction = getattr(os.path, "isjunction", None)
+    if junction_created and saved_isjunction is not None:
+        # Simulate Python 3.8-3.11, where os.path.isjunction does not exist:
+        # the lstat reparse-attribute check alone must reject the junction.
+        del os.path.isjunction
     try:
-        packager.copy_tree_files(os.path.join(tmp_skill, "templates"), dst)
-    except packager.PackageError as exc:
-        if "not allowed in skill package" not in str(exc):
-            print("FAIL: symlink rejection message is unstable: " + str(exc))
+        try:
+            packager.copy_tree_files(os.path.join(tmp_skill, "templates"), dst)
+        except packager.PackageError as exc:
+            if "not allowed in skill package" not in str(exc):
+                print("FAIL: symlink rejection message is unstable: " + str(exc))
+                sys.exit(1)
+            print("recursive copy: nested file included; symlink/junction rejected")
+        else:
+            print("FAIL: symlink/junction in skill tree was not rejected")
             sys.exit(1)
-        print("recursive copy: nested file included; symlink/junction rejected")
-    else:
-        print("FAIL: symlink/junction in skill tree was not rejected")
-        sys.exit(1)
+    finally:
+        if junction_created and saved_isjunction is not None:
+            os.path.isjunction = saved_isjunction
 else:
     print("recursive copy: nested file included; symlink/junction test skipped (not permitted on host)")
+
+# Always exercise the lstat reparse-attribute branch, even when the host
+# cannot create symlinks/junctions: force lstat to report a reparse point.
+probe_root = os.path.join(work_dir, "reparse-source")
+os.makedirs(os.path.join(probe_root, "reparse-probe"))
+real_lstat = os.lstat
+had_reparse_attr = hasattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT")
+
+class ReparseStat(object):
+    def __init__(self, inner):
+        self.st_mode = inner.st_mode
+        self.st_file_attributes = getattr(inner, "st_file_attributes", 0) | 0x400
+
+def fake_lstat(path, *args, **kwargs):
+    inner = real_lstat(path, *args, **kwargs)
+    if os.path.basename(os.path.normpath(path)) == "reparse-probe":
+        return ReparseStat(inner)
+    return inner
+
+if not had_reparse_attr:
+    stat.FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+os.lstat = fake_lstat
+try:
+    try:
+        packager.copy_tree_files(probe_root, os.path.join(work_dir, "reparse-out"))
+    except packager.PackageError as exc:
+        if "not allowed in skill package" not in str(exc):
+            print("FAIL: reparse rejection message is unstable: " + str(exc))
+            sys.exit(1)
+        print("recursive copy: reparse point rejected via lstat attributes")
+    else:
+        print("FAIL: reparse point was not rejected via lstat")
+        sys.exit(1)
+finally:
+    os.lstat = real_lstat
+    if not had_reparse_attr and hasattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT"):
+        del stat.FILE_ATTRIBUTE_REPARSE_POINT
 PY
 
 # 4) 解压并校验 zip 结构、SHA256SUMS、包内链接与规范 sha。
 echo "== verify zip"
 "${PY_CMD[@]}" - "$ZIP_FILE" "$UNPACK_DIR" <<'PY' || fail "zip 校验失败"
-import hashlib, os, re, shutil, sys, zipfile
+import hashlib, os, posixpath, re, shutil, sys, zipfile
 
 zip_path, unpack_dir = sys.argv[1], sys.argv[2]
 TOP = "rstar-rule-author"
@@ -328,10 +442,13 @@ def collect_tree(src_dir, dst_prefix, expected, transform=None):
                 data = transform(data.decode("utf-8"), rel).encode("utf-8")
             expected[dst_prefix + rel] = data
 
-def expected_rewrite_links(text, package_rel_dir):
+def expected_rewrite_links(text, package_rel_path):
     # Independent implementation of the only allowed markdown mutation:
-    # repo docs/rules links -> package-local relative links. Any other change
-    # (or unsupported docs/rules target) fails the byte comparison.
+    # repo docs/rules links -> package-local relative links. Targets are
+    # computed from the output file's own package directory so nested
+    # markdown gets the right depth. Any other change (or unsupported
+    # docs/rules target) fails the byte comparison.
+    md_dir = posixpath.dirname(package_rel_path.replace(os.sep, "/"))
     out = []
     index = 0
     while True:
@@ -343,26 +460,25 @@ def expected_rewrite_links(text, package_rel_dir):
         if close < 0:
             raise PackageMismatch("unterminated markdown link in source")
         target = text[pos + 2 : close]
-        if target.startswith("../../../docs/rules/"):
-            rest = target[len("../../../docs/rules/") :]
-        elif target.startswith("../../docs/rules/"):
-            rest = target[len("../../docs/rules/") :]
-        else:
+        probe = 0
+        while target[probe : probe + 3] == "../":
+            probe += 3
+        if probe == 0 or not target[probe:].startswith("docs/rules/"):
             out.append(text[index : close + 1])
             index = close + 1
             continue
+        rest = target[probe + len("docs/rules/") :]
         fragment = ""
         if "#" in rest:
             rest, frag = rest.split("#", 1)
             fragment = "#" + frag
         if rest in ("rule-pack-v1.md", "rule-pack-v1.sha256"):
-            prefix = "" if package_rel_dir == "references" else "references/"
-            new_target = prefix + rest + fragment
+            dest = "references/" + rest
         elif rest.startswith("examples/") or rest.startswith("test-vectors/"):
-            prefix = "" if package_rel_dir == "" else "../"
-            new_target = prefix + rest + fragment
+            dest = rest
         else:
             raise PackageMismatch("unsupported docs/rules link target in source: " + rest)
+        new_target = posixpath.relpath(dest, md_dir or ".") + fragment
         out.append(text[index:pos])
         out.append("](" + new_target + ")")
         index = close + 1
@@ -374,7 +490,7 @@ def expected_rule_package_files():
         "skills/rstar-rule-author/references",
         "references/",
         expected,
-        transform=lambda text, _rel: expected_rewrite_links(text, "references"),
+        transform=lambda text, rel: expected_rewrite_links(text, "references/" + rel),
     )
     collect_tree("skills/rstar-rule-author/scripts", "scripts/", expected)
     collect_tree("skills/rstar-rule-author/templates", "templates/", expected)
@@ -385,7 +501,7 @@ def expected_rule_package_files():
     expected["VERSION"] = open("skills/rstar-rule-author/VERSION", "rb").read()
     expected["LICENSE"] = open("LICENSE", "rb").read()
     skill_md = open("skills/rstar-rule-author/SKILL.md", encoding="utf-8").read()
-    expected["SKILL.md"] = expected_rewrite_links(skill_md, "").encode("utf-8")
+    expected["SKILL.md"] = expected_rewrite_links(skill_md, "SKILL.md").encode("utf-8")
     try:
         quick = package_skillhub.adapt_quickstart(
             open("docs/skills/quick-start.md", encoding="utf-8").read(), "rule-author"
