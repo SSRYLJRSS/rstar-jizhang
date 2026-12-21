@@ -14,6 +14,8 @@ import 'package:rstar_flutter/src/pages/placeholder_page.dart';
 import 'package:rstar_flutter/src/pages/settings_page.dart';
 import 'package:rstar_flutter/src/platform/channel.dart';
 
+import 'support/network_gate_test_support.dart';
+
 Widget _app(Widget home) => MaterialApp(locale: const Locale('en'), home: home);
 
 ({String name, int code}) _pubspecVersion() {
@@ -27,6 +29,10 @@ Widget _app(Widget home) => MaterialApp(locale: const Locale('en'), home: home);
 }
 
 void main() {
+  setUp(() {
+    useNetworkGateForTest();
+  });
+
   testWidgets('release 设置页不含占位入口，关于页为真实页面', (tester) async {
     await tester.pumpWidget(_app(const SettingsPage(showUnfinished: false)));
     expect(find.text('Books'), findsOneWidget);

@@ -29,6 +29,7 @@ import '../design/tokens.dart';
 import '../format.dart';
 import '../holiday_service.dart';
 import '../l10n.dart';
+import '../network_gate.dart';
 import '../photo/photo_viewer_page.dart';
 import '../photo_store.dart';
 import '../rust/api.dart';
@@ -221,6 +222,8 @@ class _CalendarPageState extends State<CalendarPage> {
     HolidayOverrides base,
   ) async {
     try {
+      // 总开关关闭时不拉取在线数据，也不在重开后自动补跑（Q3 等自然触发）。
+      if (!NetworkGate.instance.enabled) return;
       if (widget.loadMonth != null && widget.loadHolidayOnline == null) return;
       final online = await isHolidayOnlineEnabled(
         readConfig: widget.readConfig,

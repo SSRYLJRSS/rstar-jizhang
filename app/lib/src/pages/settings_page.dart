@@ -1,4 +1,4 @@
-// 设置首屏（WP-21a / WP-12a）：大标题「设置」+ 入口卡片 + 节假日联网开关（A16）。
+// 设置首屏（WP-21a / WP-12a / #76）：大标题「设置」+ 入口卡片（含联网控制入口）。
 //
 // 对照 `build-cache/orig-ui/28-settings.png` / `.txt`（bounds 以 .txt 为准）：
 // 顺序、图标、主标题、副标题逐条照抄；卡片各自独立（原版为 8 张 cardView）。
@@ -20,13 +20,13 @@ import '../design/components/section_header.dart';
 import '../design/tokens.dart';
 import '../feature_flags.dart';
 import '../format.dart';
-import '../holiday_service.dart';
 import '../l10n.dart';
-import '../rust/api.dart' show setConfig;
+import '../network_gate.dart';
 import '../theme_controller.dart';
 import '../update/update_checker.dart';
 import '../update/update_flow.dart';
 import 'about_page.dart';
+import 'network_control_page.dart';
 import 'placeholder_page.dart';
 import 'theme_settings_page.dart';
 import '../design/components/responsive_body.dart';
@@ -34,6 +34,11 @@ import '../design/components/responsive_body.dart';
 /// 设置页「语言」入口 Key（WP-15 B03）。
 const Key settingsLanguageEntryKey = ValueKey<String>(
   'settings-language-entry',
+);
+
+/// 设置页「联网控制」入口 Key。
+const Key settingsNetworkControlEntryKey = ValueKey<String>(
+  'settings-network-control-entry',
 );
 
 /// 语言选择项 Key（`system` / `zh` / `en`）。
@@ -47,8 +52,6 @@ class SettingsPage extends StatefulWidget {
     super.key,
     this.showUnfinished = kShowUnfinishedEntries,
     this.updateResult,
-    this.readHolidayOnline,
-    this.writeHolidayOnline,
   });
 
   /// 是否显示尚未实装的入口（release 默认 false）。
@@ -57,79 +60,11 @@ class SettingsPage extends StatefulWidget {
   /// 更新检查结果通知源（null = 全局 [UpdateFlow]）。
   final ValueListenable<UpdateResult?>? updateResult;
 
-  /// 节假日联网开关读取（null = 读配置 `holiday_online_enabled`；测试可注入）。
-  final HolidayConfigReader? readHolidayOnline;
-
-  /// 节假日联网开关写入（null = 写配置 `holiday_online_enabled`；测试可注入）。
-  final HolidayConfigWriter? writeHolidayOnline;
-
   @override
   State<SettingsPage> createState() => _SettingsPageState();
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  bool _holidayOnline = false;
-  bool _holidayBusy = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadHolidayOnline();
-  }
-
-  Future<void> _loadHolidayOnline() async {
-    final enabled = await isHolidayOnlineEnabled(
-      readConfig: widget.readHolidayOnline,
-    );
-    if (!mounted) return;
-    setState(() => _holidayOnline = enabled);
-  }
-
-  Future<void> _toggleHolidayOnline(bool next) async {
-    final s = stringsOf(context);
-    if (next) {
-      final agreed = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(s.holidayOnlineConsentTitle),
-          content: Text(s.holidayOnlineConsentBody),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: Text(s.cancel),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: Text(s.holidayOnlineConsentAgree),
-            ),
-          ],
-        ),
-      );
-      if (agreed != true || !mounted) return;
-    }
-    setState(() => _holidayBusy = true);
-    try {
-      await (widget.writeHolidayOnline ??
-          ((String k, String v) => setConfig(key: k, value: v)))(
-        kHolidayOnlineEnabledKey,
-        next ? '1' : '0',
-      );
-      if (!mounted) return;
-      setState(() {
-        _holidayOnline = next;
-        _holidayBusy = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _holidayBusy = false);
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text(userError(e, s, fallback: s.msgSaveFailed))),
-        );
-    }
-  }
-
   /// 应用语言选择（B03）：写 `configs.app_language`、广播根 MaterialApp，
   /// 并由 ThemeController 同步 Android 13+ 原生语言（低版本如实降级）。
   Future<void> _pickLanguage(RstarStrings s, String current) async {
@@ -298,20 +233,16 @@ class _SettingsPageState extends State<SettingsPage> {
               subtitle: s.settingsNotifySubtitle,
               onTap: () => Navigator.of(context).pushNamed('/reminder'),
             ),
-            AppCard(
-              padding: EdgeInsets.zero,
-              margin: const EdgeInsets.only(bottom: Tokens.s8),
-              child: SwitchListTile(
-                key: const ValueKey<String>('holiday-online-switch'),
-                secondary: Icon(Icons.event_note_outlined, color: iconColor),
-                title: Text(s.holidayOnlineTitle),
-                subtitle: Text(
-                  _holidayOnline
-                      ? s.holidayOnlineSubtitle
-                      : s.holidayOnlineOffHint,
+            _entry(
+              key: settingsNetworkControlEntryKey,
+              icon: Icons.wifi_tethering_outlined,
+              iconColor: iconColor,
+              title: s.networkControlTitle,
+              subtitle: s.networkControlEntrySubtitle,
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (BuildContext _) => const NetworkControlPage(),
                 ),
-                value: _holidayOnline,
-                onChanged: _holidayBusy ? null : _toggleHolidayOnline,
               ),
             ),
             if (widget.showUnfinished) ...<Widget>[
@@ -330,20 +261,24 @@ class _SettingsPageState extends State<SettingsPage> {
                 onTap: () => _openPlaceholder(context, s.settingsMoreTitle),
               ),
             ],
-            ValueListenableBuilder<UpdateResult?>(
-              valueListenable:
-                  widget.updateResult ?? UpdateFlow.instance.result,
-              builder: (BuildContext context, UpdateResult? result, _) =>
-                  _entry(
-                    icon: Icons.info_outline,
-                    iconColor: iconColor,
-                    title: s.settingsAboutTitle,
-                    subtitle: _aboutSubtitle(s, result),
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (BuildContext _) => const AboutPage(),
-                      ),
-                    ),
+            ListenableBuilder(
+              listenable: NetworkGate.instance,
+              builder: (BuildContext context, _) =>
+                  ValueListenableBuilder<UpdateResult?>(
+                    valueListenable:
+                        widget.updateResult ?? UpdateFlow.instance.result,
+                    builder: (BuildContext context, UpdateResult? result, _) =>
+                        _entry(
+                          icon: Icons.info_outline,
+                          iconColor: iconColor,
+                          title: s.settingsAboutTitle,
+                          subtitle: _aboutSubtitle(s, result),
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (BuildContext _) => const AboutPage(),
+                            ),
+                          ),
+                        ),
                   ),
             ),
           ],
@@ -376,15 +311,18 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  /// 关于入口副标题：有新版本/无法确定时给出摘要，其余保持原文案。
-  String _aboutSubtitle(RstarStrings s, UpdateResult? result) =>
-      switch (result) {
-        UpdateAvailable(:final version) => s.updateNewVersion('v$version'),
-        UpdateUnknown(:final reason) => s.updateLastCheck(
-          updateReasonText(s, reason),
-        ),
-        _ => s.settingsAboutSubtitle,
-      };
+  /// 关于入口副标题：总开关关闭优先显示关闭原因（不显示旧更新失败原因），
+  /// 开启时有新版本/无法确定时给出摘要，其余保持原文案。
+  String _aboutSubtitle(RstarStrings s, UpdateResult? result) {
+    if (!NetworkGate.instance.enabled) return s.updateReasonNetworkDisabled;
+    return switch (result) {
+      UpdateAvailable(:final version) => s.updateNewVersion('v$version'),
+      UpdateUnknown(:final reason) => s.updateLastCheck(
+        updateReasonText(s, reason),
+      ),
+      _ => s.settingsAboutSubtitle,
+    };
+  }
 
   /// 未实装二级页统一落占位页（标题用设置项文案，不新增 PageKey）。
   void _openPlaceholder(BuildContext context, String title) {

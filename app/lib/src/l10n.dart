@@ -191,6 +191,22 @@ abstract class RstarStrings {
   String get errGeneric; // 通用操作失败
   String get networkDisabledGeneric; // 联网总开关已关闭（通用）
   String get alipanErrorNetworkDisabled; // 联网总开关已关闭（阿里云盘专用）
+
+  // ---- 联网控制页与功能状态（76b） ----
+  String get networkControlTitle; // 联网控制（页面标题/设置入口）
+  String get networkControlEntrySubtitle; // 设置页入口副标题
+  String get networkMasterTitle; // 联网总开关
+  String get networkMasterSubtitleOn; // 开关开启时说明
+  String get networkMasterSubtitleOff; // 开关关闭时主说明
+  String get networkMasterNote; // 关闭时在途请求/网页说明
+  String get networkFeaturesSection; // 各功能联网状态分区标题
+  String get networkFeatureFxSubtitle; // 汇率自动更新
+  String get networkFeatureHolidaySubtitle; // 节假日在线数据
+  String get networkFeatureUpdateSubtitle; // 检查更新与 Release 链接
+  String get networkFeatureCloudSubtitle; // 阿里云盘、云备份、云恢复与照片同步
+  String get networkFeatureSubscriptionSubtitle; // 规则订阅更新与链接导入
+  String get networkDisabledGo; // 去联网控制
+  String get holidayNetworkDisabledReason; // 总开关关时暂不能开启节假日联网
   String get msgSelectCategory; // 请选择分类
 
   // ---- 通用表单（管理页组 WP-13） ----
@@ -4672,6 +4688,37 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get alipanErrorNetworkDisabled =>
       '联网总开关已关闭，暂不能连接阿里云盘。可在「设置 → 联网控制」开启。';
+
+  // ---- 联网控制页与功能状态（76b） ----
+  @override
+  String get networkControlTitle => '联网控制';
+  @override
+  String get networkControlEntrySubtitle => '统一管理联网功能（含节假日数据联网）';
+  @override
+  String get networkMasterTitle => '联网总开关';
+  @override
+  String get networkMasterSubtitleOn =>
+      '应用会按各功能设置访问网络。本地记账、本地备份、本地恢复与导入导出不受影响。';
+  @override
+  String get networkMasterSubtitleOff => '之后不再发起新的网络请求。';
+  @override
+  String get networkMasterNote => '已经发出的请求或已打开的授权网页可能继续到结束。';
+  @override
+  String get networkFeaturesSection => '各功能联网状态';
+  @override
+  String get networkFeatureFxSubtitle => '汇率自动更新';
+  @override
+  String get networkFeatureHolidaySubtitle => '节假日在线数据（含同意弹窗）';
+  @override
+  String get networkFeatureUpdateSubtitle => '检查更新与 Release 链接';
+  @override
+  String get networkFeatureCloudSubtitle => '阿里云盘、云备份、云恢复与照片同步';
+  @override
+  String get networkFeatureSubscriptionSubtitle => '规则订阅更新与链接导入';
+  @override
+  String get networkDisabledGo => '去联网控制';
+  @override
+  String get holidayNetworkDisabledReason => '联网总开关已关闭，暂不能开启节假日联网。';
   @override
   String get msgSelectCategory => '请选择分类';
 
@@ -8657,6 +8704,44 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get alipanErrorNetworkDisabled =>
       "Network master switch is off, so Aliyun Drive can't be reached. Turn it on in Settings → Network controls.";
+
+  // ---- Network control page & feature statuses (76b) ----
+  @override
+  String get networkControlTitle => 'Network controls';
+  @override
+  String get networkControlEntrySubtitle =>
+      'Manage network features, including holiday data';
+  @override
+  String get networkMasterTitle => 'Network master switch';
+  @override
+  String get networkMasterSubtitleOn =>
+      'The app accesses the network as configured. Local bookkeeping, local backup, local restore, and import/export are unaffected.';
+  @override
+  String get networkMasterSubtitleOff =>
+      'No new network requests will be made.';
+  @override
+  String get networkMasterNote =>
+      'Requests or authorization pages already opened may still finish.';
+  @override
+  String get networkFeaturesSection => 'Network status by feature';
+  @override
+  String get networkFeatureFxSubtitle => 'Automatic exchange-rate updates';
+  @override
+  String get networkFeatureHolidaySubtitle =>
+      'Online holiday data (with consent dialog)';
+  @override
+  String get networkFeatureUpdateSubtitle => 'Update checks and release links';
+  @override
+  String get networkFeatureCloudSubtitle =>
+      'Aliyun Drive, cloud backup, cloud restore, and photo sync';
+  @override
+  String get networkFeatureSubscriptionSubtitle =>
+      'Rule subscription updates and link import';
+  @override
+  String get networkDisabledGo => 'Open Network controls';
+  @override
+  String get holidayNetworkDisabledReason =>
+      "Network master switch is off, so online holiday data can't be enabled.";
   @override
   String get msgSelectCategory => 'Select a category';
 

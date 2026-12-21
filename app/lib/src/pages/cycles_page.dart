@@ -35,6 +35,7 @@ import '../design/tokens.dart';
 import '../format.dart';
 import '../holiday_service.dart';
 import '../l10n.dart';
+import '../network_gate.dart';
 import '../rust/api.dart';
 import '../design/components/responsive_body.dart';
 
@@ -145,23 +146,44 @@ class _CyclesPageState extends State<CyclesPage> {
       ((int y) =>
           HolidayService.loadYearDataCached(y, readConfig: _reader)))(year);
 
-  Future<HolidayYearData> _loadOnlineYear(int year) =>
-      (widget.loadHolidayOnline ??
-      ((int y) => HolidayService.loadYearData(
-        y,
-        readConfig: _reader,
-        writeConfig: _writer,
-      )))(year);
+  Future<HolidayYearData> _loadOnlineYear(int year) async {
+    if (!NetworkGate.instance.enabled) {
+      return const HolidayYearData(
+        overrides: <String, bool>{},
+        available: false,
+      );
+    }
+    final loader =
+        widget.loadHolidayOnline ??
+        ((int y) => HolidayService.loadYearData(
+          y,
+          readConfig: _reader,
+          writeConfig: _writer,
+        ));
+    return loader(year);
+  }
+
+  void _onGateChanged() {
+    // gate 通知只刷新横幅/按钮文案，不触发补跑或网络请求（Q3）。
+    if (mounted) setState(() {});
+  }
 
   @override
   void initState() {
     super.initState();
+    NetworkGate.instance.addListener(_onGateChanged);
     // 先出列表（一次读取），再在后台补跑到期序列；避免首帧被补跑/节假日请求卡住。
     if (widget.loadPage != null) {
       _reload();
     } else {
       unawaited(_reloadThenRunDue());
     }
+  }
+
+  @override
+  void dispose() {
+    NetworkGate.instance.removeListener(_onGateChanged);
+    super.dispose();
   }
 
   Future<void> _reloadThenRunDue() async {
@@ -350,6 +372,11 @@ class _CyclesPageState extends State<CyclesPage> {
   /// 横幅点击「开启或查看」：弹 A16 同意框，开启后立即重跑补齐缓存。
   Future<void> _onSkippedBannerAction() async {
     final s = stringsOf(context);
+    if (!NetworkGate.instance.enabled) {
+      // 总开关关闭：只给原因，不弹同意、不写配置、不发请求。
+      _toast(s.holidayNetworkDisabledReason);
+      return;
+    }
     final online = await isHolidayOnlineEnabled(readConfig: _reader);
     if (!mounted) return;
     if (online) {
@@ -570,6 +597,7 @@ class _CyclesPageState extends State<CyclesPage> {
       s.cycleTypeFamily,
     ];
     final selected = _tab < tabs.length ? _tab : _tabAll;
+    final networkOff = !NetworkGate.instance.enabled;
     return Scaffold(
       appBar: AppBar(title: Text(s.cyclesTitle)),
       floatingActionButton: page == null
@@ -621,7 +649,11 @@ class _CyclesPageState extends State<CyclesPage> {
                         children: <Widget>[
                           Expanded(
                             child: Text(
-                              s.cycleHolidaySkippedBanner(_skippedHolidayYears),
+                              networkOff
+                                  ? s.holidayNetworkDisabledReason
+                                  : s.cycleHolidaySkippedBanner(
+                                      _skippedHolidayYears,
+                                    ),
                               style: TextStyle(
                                 fontSize: Tokens.fontCaption,
                                 color: Tokens.warnOf(context),

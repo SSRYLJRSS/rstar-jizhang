@@ -12,6 +12,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 
+import 'network_gate.dart';
 import 'platform/channel.dart';
 import 'rust/api.dart';
 
@@ -122,8 +123,9 @@ abstract final class HolidayService {
 
   /// 读取某年覆盖表并返回可用性。
   ///
-  /// 优先读缓存（无论开关开/关均零联网）；缓存缺失时检查 `holiday_online_enabled`，
-  /// **默认关闭时直接返回不可用且绝不发起网络请求**。
+  /// 优先读缓存（无论开关开/关均零联网）；缓存缺失时先查联网总开关（关闭直接
+  /// 返回不可用且绝不请求/不改写子开关），再检查 `holiday_online_enabled`（默认
+  /// 关闭时同样直接返回不可用且绝不发起网络请求）。
   static Future<HolidayYearData> loadYearData(
     int year, {
     HolidayConfigReader? readConfig,
@@ -143,6 +145,15 @@ abstract final class HolidayService {
       if (parsed != null) {
         return HolidayYearData(overrides: parsed, available: true);
       }
+    }
+    // 联网总开关关闭/未就绪：在线能力按不可用处理，不请求也不改写子开关。
+    try {
+      await NetworkGate.instance.guard();
+    } on NetworkDisabledException {
+      return const HolidayYearData(
+        overrides: <String, bool>{},
+        available: false,
+      );
     }
     final online = await isHolidayOnlineEnabled(readConfig: reader);
     if (!online) {
@@ -183,6 +194,7 @@ abstract final class HolidayService {
 
   /// 全流程总超时（8s 覆盖 getUrl + close + body.join）。
   static Future<String?> _fetch(int year) async {
+    await NetworkGate.instance.guard();
     final client = HttpClient();
     client.connectionTimeout = kHolidayFetchTimeout;
     try {

@@ -196,6 +196,71 @@ void main() {
     );
   });
 
+  testWidgets('initialTab=1 直达订阅页签；越界值钳到 0..1', (tester) async {
+    _tallSurface(tester);
+    final rules = FakeAutoRulesGateway(
+      catalog: catalogDto(<RuleAppDto>[_wechatApp()]),
+      match: const InstalledMatchResult(
+        order: <String>['wechat'],
+        apps: <String, InstalledAppStatus>{
+          'wechat': InstalledAppStatus(key: 'wechat', installed: true),
+        },
+      ),
+    );
+    final subs = FakeAutoSubscriptionGateway();
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(
+          rulesGateway: rules,
+          subscriptionGateway: subs,
+          initialTab: 1,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+      1,
+    );
+    expect(find.text(zh.autoSubEmpty), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_import_file')),
+      findsOneWidget,
+    );
+
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(
+          key: const ValueKey<String>('clamp-high'),
+          rulesGateway: rules,
+          subscriptionGateway: subs,
+          initialTab: 9,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+      1,
+    );
+
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(
+          key: const ValueKey<String>('clamp-low'),
+          rulesGateway: rules,
+          subscriptionGateway: subs,
+          initialTab: -3,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+      0,
+    );
+  });
+
   testWidgets('应用页签：可见性/已装未检测分组/原生排序/标签/告警横幅/自动记账关闭后缀', (tester) async {
     _tallSurface(tester);
     final rules = FakeAutoRulesGateway(

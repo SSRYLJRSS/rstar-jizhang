@@ -27,13 +27,22 @@ class AutoRulesPage extends StatefulWidget {
   /// 创建规则管理页。
   ///
   /// [rulesGateway]/[subscriptionGateway] 仅供测试注入；null 用真实实现。
-  const AutoRulesPage({super.key, this.rulesGateway, this.subscriptionGateway});
+  /// [initialTab] 为初始页签（0 应用 / 1 订阅；越界钳到 0..1）。
+  const AutoRulesPage({
+    super.key,
+    this.rulesGateway,
+    this.subscriptionGateway,
+    this.initialTab = 0,
+  });
 
   /// 规则目录/覆盖/已装检测网关。
   final AutoRulesGateway? rulesGateway;
 
   /// 订阅页签网关。
   final AutoSubscriptionGateway? subscriptionGateway;
+
+  /// 初始页签（0 = 应用，1 = 订阅）。
+  final int initialTab;
 
   @override
   State<AutoRulesPage> createState() => _AutoRulesPageState();
@@ -60,6 +69,7 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
   @override
   void initState() {
     super.initState();
+    _tab = widget.initialTab.clamp(0, 1).toInt();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_load(forceRefresh: true));
     });

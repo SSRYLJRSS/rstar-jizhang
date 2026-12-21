@@ -11,8 +11,11 @@ import 'package:rstar_flutter/src/cycle_runner.dart';
 import 'package:rstar_flutter/src/cycles.dart';
 import 'package:rstar_flutter/src/holiday_service.dart';
 import 'package:rstar_flutter/src/l10n.dart';
+import 'package:rstar_flutter/src/network_gate.dart';
 import 'package:rstar_flutter/src/reminder_planner.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
+
+import 'support/network_gate_test_support.dart';
 
 const AppInfo _testInfo = AppInfo(
   bookId: 1,
@@ -69,6 +72,10 @@ CycleRowDto _row({
 );
 
 void main() {
+  setUp(() {
+    useNetworkGateForTest();
+  });
+
   group('HolidayService · A16 隐私与归一化', () {
     test('诚实 User-Agent 不含伪造浏览器标识', () {
       final ua = HolidayService.formatUserAgent('1.91.0');
@@ -140,6 +147,55 @@ void main() {
       );
       expect(fail.available, isFalse);
       expect(fail.overrides, isEmpty);
+    });
+
+    test('联网总开关关闭：子开关开启且无缓存也零请求、不写配置', () async {
+      NetworkGate.instance.overrideForTest(enabled: false);
+      final configs = <String, String>{kHolidayOnlineEnabledKey: '1'};
+      final writes = <String>[];
+      var fetchCalls = 0;
+      final res = await HolidayService.loadYearData(
+        2026,
+        readConfig: (k) async => configs[k] ?? '',
+        writeConfig: (k, v) async {
+          writes.add('$k=$v');
+          configs[k] = v;
+        },
+        fetchRaw: (y) async {
+          fetchCalls++;
+          return '{"holiday":{"05-01":{"holiday":true}}}';
+        },
+      );
+      expect(res.available, isFalse);
+      expect(res.overrides, isEmpty);
+      expect(fetchCalls, 0);
+      expect(writes, isEmpty);
+      expect(configs[kHolidayOnlineEnabledKey], '1');
+      expect(configs.containsKey('holiday_2026'), isFalse);
+    });
+
+    test('联网总开关关闭但本地有缓存仍可读，零请求且不改配置', () async {
+      NetworkGate.instance.overrideForTest(enabled: false);
+      final configs = <String, String>{
+        kHolidayOnlineEnabledKey: '0',
+        'holiday_2026':
+            '{"holiday":{"01-01":{"holiday":true,"date":"2026-01-01"}}}',
+      };
+      var fetchCalls = 0;
+      final writes = <String>[];
+      final res = await HolidayService.loadYearData(
+        2026,
+        readConfig: (k) async => configs[k] ?? '',
+        writeConfig: (k, v) async => writes.add('$k=$v'),
+        fetchRaw: (y) async {
+          fetchCalls++;
+          return null;
+        },
+      );
+      expect(res.available, isTrue);
+      expect(res.overrides, <String, bool>{'2026-01-01': true});
+      expect(fetchCalls, 0);
+      expect(writes, isEmpty);
     });
   });
 

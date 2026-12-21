@@ -11,7 +11,6 @@ const Map<String, String> _initialWhitelist = <String, String>{
   'lib/src/network_gate.dart': '基础设施：NetworkGate 定义本身，不发网络请求',
   'lib/src/platform/channel.dart': '基础设施：平台通道 guard 包装层与旧 bool 兼容签名',
   'lib/src/fx/fx_transport.dart': '76c 迁移：FX 传输层守卫尚未落卡',
-  'lib/src/holiday_service.dart': '76b 迁移：节假日在线请求守卫尚未落卡',
   'lib/src/cloud/alipan.dart': '76d 迁移：阿里云盘 HttpClient 守卫尚未落卡',
   'lib/src/pages/auto/auto_rules_fetch.dart':
       '76c 迁移 openHttpsSupportUri 外链详细结果；76e 迁移订阅 HttpClient 守卫',
@@ -98,11 +97,12 @@ void main() {
       }
       expect(_initialWhitelist[path]!.trim(), isNotEmpty, reason: path);
     }
-    // 76a 已迁移的 update_checker 传输层不靠白名单，要求确实被守卫命中。
+    // 76a 已迁移的 update_checker 传输层与 76b 已迁移的 holiday_service 不靠白名单。
     expect(
       matchedWhitelist.contains('lib/src/update/update_checker.dart'),
       isFalse,
     );
+    expect(matchedWhitelist.contains('lib/src/holiday_service.dart'), isFalse);
   });
 
   test('Android 原生 loadUrl 命中平台边界白名单且有说明', () {

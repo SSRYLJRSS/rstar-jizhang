@@ -20,6 +20,7 @@ import 'package:rstar_flutter/src/theme_controller.dart';
 
 import 'support/fx_test_support.dart';
 import 'support/l10n_test_harness.dart';
+import 'support/network_gate_test_support.dart';
 
 const MethodChannel _platformChannel = MethodChannel(
   'com.cxincx.rstar_flutter/platform',
@@ -61,11 +62,7 @@ Widget _harness({Key? key}) => ValueListenableBuilder<ThemeSettings>(
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
         theme: buildLightTheme(),
-        home: SettingsPage(
-          showUnfinished: false,
-          readHolidayOnline: (String _) async => '',
-          writeHolidayOnline: (String _, String _) async {},
-        ),
+        home: const SettingsPage(showUnfinished: false),
       ),
 );
 
@@ -94,6 +91,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() async {
+    useNetworkGateForTest();
     resetInflightForTest();
     resetPhotoPathCacheForTest();
     channelCalls.clear();

@@ -8,6 +8,8 @@ import 'package:rstar_flutter/src/pages/charts/report_preferences.dart';
 import 'package:rstar_flutter/src/pages/report_custom_page.dart';
 import 'package:rstar_flutter/src/pages/settings_page.dart';
 
+import 'support/network_gate_test_support.dart';
+
 /// 内存偏好源：可注入读取/写入失败。
 class _FakeSource implements ReportPreferencesSource {
   _FakeSource(this.prefs);
@@ -47,6 +49,10 @@ Widget _app(Widget home, {ReportPreferencesSource? customSource}) =>
     );
 
 void main() {
+  setUp(() {
+    useNetworkGateForTest();
+  });
+
   testWidgets('设置页含自定义报表入口并进入真实页面', (tester) async {
     await tester.pumpWidget(_app(const SettingsPage(showUnfinished: false)));
     // 入口在首屏之下，先滚到可见（ListView 惰性构建，不能直接断言）。

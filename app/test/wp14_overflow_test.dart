@@ -24,6 +24,7 @@ import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/fx/fx_service.dart';
 import 'package:rstar_flutter/src/home_prefs.dart';
 import 'package:rstar_flutter/src/l10n.dart';
+import 'package:rstar_flutter/src/network_gate.dart';
 import 'package:rstar_flutter/src/pages/accounts_page.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_bookkeeping_view.dart';
 import 'package:rstar_flutter/src/pages/books/book_form_sheet.dart';
@@ -45,6 +46,7 @@ import 'package:rstar_flutter/src/pages/home_page.dart';
 import 'package:rstar_flutter/src/pages/import_export_page.dart';
 import 'package:rstar_flutter/src/pages/home_settings_page.dart';
 import 'package:rstar_flutter/src/pages/list_page.dart';
+import 'package:rstar_flutter/src/pages/network_control_page.dart';
 import 'package:rstar_flutter/src/pages/receivable_page.dart';
 import 'package:rstar_flutter/src/pages/recycle_page.dart';
 import 'package:rstar_flutter/src/pages/reimburse_page.dart';
@@ -60,6 +62,7 @@ import 'package:rstar_flutter/src/theme_controller.dart';
 import 'package:rstar_flutter/src/widgets/currency_wheel_picker.dart';
 
 import 'support/fx_test_support.dart';
+import 'support/network_gate_test_support.dart';
 
 Widget _app(Widget home, {Locale locale = const Locale('zh')}) => CurrencyScope(
   currency: CurrencyInfo.cny,
@@ -865,6 +868,10 @@ HomeSnapshot _homeSnapshot({bool empty = false}) {
 }
 
 void main() {
+  setUp(() {
+    useNetworkGateForTest();
+  });
+
   group('首页', () {
     testWidgets('320×640 @2.0x 首页（预算超支/快捷入口/最近记录）不溢出', (tester) async {
       _set320(tester);
@@ -1676,15 +1683,7 @@ void main() {
 
     testWidgets('320×640 @2.0x 设置页与语言弹层（英文）不溢出', (tester) async {
       _set320(tester);
-      await tester.pumpWidget(
-        appEn(
-          SettingsPage(
-            showUnfinished: false,
-            readHolidayOnline: (String _) async => '',
-            writeHolidayOnline: (String _, String _) async {},
-          ),
-        ),
-      );
+      await tester.pumpWidget(appEn(const SettingsPage(showUnfinished: false)));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: '英文设置页');
       await tester.scrollUntilVisible(
@@ -1701,6 +1700,36 @@ void main() {
       expect(find.text('English'), findsOneWidget);
       expect(find.textContaining('Android 13'), findsOneWidget);
       await _scrollThrough(tester, reason: '英文语言弹层');
+    });
+
+    testWidgets('320×640 @2.0x 联网控制页（中英，开/关态）不溢出', (tester) async {
+      _set320(tester);
+      Widget pageZh() => _app(
+        NetworkControlPage(
+          readHolidayOnline: (String _) async => '1',
+          writeHolidayOnline: (String _, String _) async {},
+        ),
+      );
+      Widget pageEn() => appEn(
+        NetworkControlPage(
+          readHolidayOnline: (String _) async => '1',
+          writeHolidayOnline: (String _, String _) async {},
+        ),
+      );
+
+      await tester.pumpWidget(pageZh());
+      await _scrollThrough(tester, reason: '联网控制中文开');
+      await tester.pumpWidget(pageEn());
+      await _scrollThrough(tester, reason: '联网控制英文开');
+
+      // 关态有补充说明与原因提示，文字更长，也要零溢出。
+      NetworkGate.instance.overrideForTest(enabled: false);
+      await tester.pump();
+      await _scrollThrough(tester, reason: '联网控制英文关');
+      await tester.pumpWidget(pageZh());
+      await _scrollThrough(tester, reason: '联网控制中文关');
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('320×640 @2.0x 记账设置页/首页设置页（英文）不溢出', (tester) async {

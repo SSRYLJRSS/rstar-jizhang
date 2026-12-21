@@ -15,6 +15,7 @@ import 'package:rstar_flutter/src/pages/create/category_icon.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 
 import 'support/material_fonts.dart';
+import 'support/network_gate_test_support.dart';
 
 const AppInfo _info = AppInfo(
   bookId: 1,
@@ -140,6 +141,10 @@ List<({double width, Rect rect})> _amountSlots(
 }
 
 void main() {
+  setUp(() {
+    useNetworkGateForTest();
+  });
+
   /// 日历网格 + 明细较长，测试视口加高避免懒加载未构建。
   void tallView(WidgetTester tester) {
     tester.view.physicalSize = const Size(1080, 2400);

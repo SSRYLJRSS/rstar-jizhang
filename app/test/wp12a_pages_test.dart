@@ -1,5 +1,5 @@
 // WP-12a 页面回归：
-// - SettingsPage：节假日联网开关默认关、同意弹窗披露 timor.tech、切换写配置；
+// - 设置页联网控制入口进入联网控制页（节假日开关已迁移）；
 // - CalendarPage：休/班键无硬编码中文、Divider、点击编辑、补记 FAB、
 //   高热力休/班高对比度、_loadGen 竞态保护、默认关闭不发起联网；
 // - CyclesPage：缺节假日缓存横幅、闪电提前执行确认、3 表单内联报错、
@@ -16,12 +16,17 @@ import 'package:rstar_flutter/src/design/components/key_pad.dart';
 import 'package:rstar_flutter/src/design/components/trailing_amount_column.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/holiday_service.dart';
+import 'package:rstar_flutter/src/l10n.dart';
+import 'package:rstar_flutter/src/network_gate.dart';
 import 'package:rstar_flutter/src/pages/calendar_page.dart';
 import 'package:rstar_flutter/src/pages/cycles_page.dart';
+import 'package:rstar_flutter/src/pages/network_control_page.dart';
 import 'package:rstar_flutter/src/pages/reminder_page.dart';
 import 'package:rstar_flutter/src/pages/settings_page.dart';
 import 'package:rstar_flutter/src/platform/channel.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
+
+import 'support/network_gate_test_support.dart';
 
 const AppInfo _info = AppInfo(
   bookId: 1,
@@ -128,54 +133,41 @@ void _tallView(WidgetTester tester, {Size size = const Size(480, 1200)}) {
 }
 
 void main() {
+  setUp(() {
+    useNetworkGateForTest();
+  });
+
   test('calendar_page 不含硬编码 休/班 后缀', () {
     final source = File('lib/src/pages/calendar_page.dart').readAsStringSync();
     expect(source.contains("' 休'"), isFalse);
     expect(source.contains("' 班'"), isFalse);
   });
 
-  testWidgets('SettingsPage：节假日开关默认关、同意弹窗披露 timor.tech、切换写配置', (tester) async {
+  testWidgets('SettingsPage：联网控制入口进入联网控制页，旧节假日开关已迁出', (tester) async {
     _tallView(tester, size: const Size(420, 1400));
-    final configs = <String, String>{};
-    await tester.pumpWidget(
-      _app(
-        SettingsPage(
-          showUnfinished: false,
-          readHolidayOnline: (k) async => configs[k] ?? '',
-          writeHolidayOnline: (k, v) async => configs[k] = v,
-        ),
-      ),
+    await tester.pumpWidget(_app(const SettingsPage(showUnfinished: false)));
+    await tester.pumpAndSettle();
+
+    // 设置页不再含旧节假日子开关；联网控制入口可滚动可见。
+    expect(
+      find.byKey(const ValueKey<String>('holiday-online-switch')),
+      findsNothing,
     );
-    await tester.pumpAndSettle();
-
-    final swFinder = find.byKey(
-      const ValueKey<String>('holiday-online-switch'),
+    final entry = find.byKey(settingsNetworkControlEntryKey);
+    await tester.scrollUntilVisible(
+      entry,
+      200,
+      scrollable: find.byType(Scrollable).first,
     );
-    await tester.scrollUntilVisible(swFinder, 200);
-    expect(tester.widget<SwitchListTile>(swFinder).value, isFalse);
-
-    // 点开 → 同意弹窗含 timor.tech；点取消保持关闭且不写 '1'。
-    await tester.tap(swFinder);
+    expect(entry, findsOneWidget);
+    await tester.tap(entry);
     await tester.pumpAndSettle();
-    expect(find.textContaining('timor.tech'), findsOneWidget);
-    await tester.tap(find.text('取消'));
-    await tester.pumpAndSettle();
-    expect(tester.widget<SwitchListTile>(swFinder).value, isFalse);
-    expect(configs[kHolidayOnlineEnabledKey], isNull);
-
-    // 再次点开 → 同意并开启。
-    await tester.tap(swFinder);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('同意并开启'));
-    await tester.pumpAndSettle();
-    expect(tester.widget<SwitchListTile>(swFinder).value, isTrue);
-    expect(configs[kHolidayOnlineEnabledKey], '1');
-
-    // 关闭无需弹窗，直接落 '0'。
-    await tester.tap(swFinder);
-    await tester.pumpAndSettle();
-    expect(tester.widget<SwitchListTile>(swFinder).value, isFalse);
-    expect(configs[kHolidayOnlineEnabledKey], '0');
+    expect(find.byType(NetworkControlPage), findsOneWidget);
+    expect(find.byKey(networkMasterSwitchKey), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('holiday-online-switch')),
+      findsOneWidget,
+    );
   });
 
   testWidgets('CalendarPage：Divider、点击编辑、补记 FAB、高热力休班对比度与零外联', (tester) async {
@@ -440,6 +432,67 @@ void main() {
     );
   });
 
+  testWidgets('CyclesPage：总开关关闭时横幅改为原因说明，点击只提示且零写配置/零请求', (tester) async {
+    _tallView(tester, size: const Size(420, 1200));
+    NetworkGate.instance.overrideForTest(enabled: false);
+    final s = const RstarStringsZh();
+    final configs = <String, String>{
+      kHolidayOnlineEnabledKey: '0',
+      kCycleHolidaySkippedHintKey: '2026',
+    };
+    final writes = <String>[];
+    var onlineCalls = 0;
+
+    await tester.pumpWidget(
+      _app(
+        CyclesPage(
+          loadPage: () async => CyclesPageDto(
+            rows: <CycleRowDto>[_cycleRow(1, name: '房租', workday: 2)],
+            accounts: const <AccountDto>[
+              AccountDto(id: 1, name: '现金', kind: 0, balanceCents: 10000),
+            ],
+          ),
+          readConfig: (k) async => configs[k] ?? '',
+          writeConfig: (k, v) async {
+            writes.add('$k=$v');
+            configs[k] = v;
+          },
+          loadHolidayOnline: (y) async {
+            onlineCalls++;
+            return const HolidayYearData(
+              overrides: <String, bool>{},
+              available: true,
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey<String>('cycle-holiday-skipped-banner')),
+      findsOneWidget,
+    );
+    expect(find.text(s.holidayNetworkDisabledReason), findsOneWidget);
+    expect(find.textContaining('法定工作日周期'), findsNothing);
+
+    // 点横幅按钮：只 toast 原因，不弹同意框、不写配置、不请求。
+    await tester.tap(find.text(s.cycleHolidaySkippedAction));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text(s.holidayNetworkDisabledReason), findsNWidgets(2));
+    expect(writes, isEmpty);
+    expect(configs[kHolidayOnlineEnabledKey], '0');
+    expect(onlineCalls, 0);
+
+    // 总开关重开：即时恢复原缺失横幅，仍不自动补跑/请求（Q3）。
+    NetworkGate.instance.overrideForTest(enabled: true);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('法定工作日周期'), findsOneWidget);
+    expect(onlineCalls, 0);
+    expect(writes, isEmpty);
+  });
+
   testWidgets('ReminderPage：回前台刷新权限、拒绝提示、自定义删除确认与弹窗校验', (tester) async {
     _tallView(tester, size: const Size(420, 1000));
     final configs = <String, String>{};
@@ -661,6 +714,39 @@ void main() {
     await tester.pumpAndSettle();
     expect(onCalls, 1);
     expect(find.textContaining(' 休'), findsOneWidget);
+
+    // 总开关关闭：即使节假日子开关开启且缓存缺失，也零在线加载；重开不自动补拉。
+    NetworkGate.instance.overrideForTest(enabled: false);
+    var blockedCalls = 0;
+    await tester.pumpWidget(
+      _app(
+        CalendarPage(
+          key: const ValueKey<String>('cal-master-off'),
+          initialInfo: _info,
+          now: DateTime(2026, 3, 15, 10),
+          readConfig: (k) async => '1',
+          loadHolidayCached: (y) async => const HolidayYearData(
+            overrides: <String, bool>{},
+            available: false,
+          ),
+          loadHolidayOnline: (y) async {
+            blockedCalls++;
+            return const HolidayYearData(
+              overrides: <String, bool>{'2026-03-15': true},
+              available: true,
+            );
+          },
+          loadMonth: loader,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(blockedCalls, 0);
+    expect(find.textContaining(' 休'), findsNothing);
+    // 重开总开关只通知/刷新，不自动触发在线加载（Q3）。
+    NetworkGate.instance.overrideForTest(enabled: true);
+    await tester.pumpAndSettle();
+    expect(blockedCalls, 0);
   });
 
   testWidgets('CyclesPage B-1：编辑存量脏周期仅改名称/备注原样回传 startMs，不触发预对齐', (

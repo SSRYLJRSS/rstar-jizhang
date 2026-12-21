@@ -18,6 +18,8 @@ import 'package:rstar_flutter/src/format.dart';
 import 'package:rstar_flutter/src/pages/cycles_page.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 
+import 'support/network_gate_test_support.dart';
+
 /// 合成周期行。
 CycleRowDto _cycle({
   required int id,
@@ -91,6 +93,10 @@ Future<void> _pumpPage(
 }
 
 void main() {
+  setUp(() {
+    useNetworkGateForTest();
+  });
+
   final nextMs = DateTime(2026, 3, 15, 9).millisecondsSinceEpoch;
 
   group('周期 · 状态与信息', () {

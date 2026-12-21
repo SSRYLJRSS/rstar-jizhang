@@ -21,6 +21,7 @@ import 'package:rstar_flutter/src/theme_controller.dart';
 
 import 'support/fx_test_support.dart';
 import 'support/l10n_test_harness.dart';
+import 'support/network_gate_test_support.dart';
 
 Future<String> Function()? previousDirectory;
 Future<AppInfo> Function(String dir)? previousOpener;
@@ -79,6 +80,7 @@ HomeSnapshot _emptySnapshot() {
 
 void main() {
   setUp(() {
+    useNetworkGateForTest();
     resetInflightForTest();
     resetPhotoPathCacheForTest();
     final api = FakeFxApi();
@@ -161,11 +163,7 @@ void main() {
 
   group('核心页宽屏版心（C04）', () {
     testWidgets('SettingsPage：内容区 640 居中，AppBar 保持全宽；680 边界生效', (tester) async {
-      Widget page() => SettingsPage(
-        showUnfinished: false,
-        readHolidayOnline: (String _) async => '',
-        writeHolidayOnline: (String _, String _) async {},
-      );
+      Widget page() => const SettingsPage(showUnfinished: false);
 
       _setView(tester, 679);
       await tester.pumpWidget(_app(page()));
