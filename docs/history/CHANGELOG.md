@@ -239,3 +239,26 @@ JPEG 85 白底、不承诺与记账页逐字节一致；崩溃瞬间孤儿按阈
 - Bridge 公开 photo 入口统一错误归一化：`photo_import_probe/begin/poll/cancel/cleanup_photo_import_orphans/undo_photo_supplement/list_photo_supplements` 的消息从 storage 的 `非法数据: PHOTO_PKG_ERR:<code>` 重建为以 `PHOTO_PKG_ERR:<code>` 开头；无稳定码的 `文件 IO 错误` 映射 `PHOTO_PKG_ERR:photo_storage_error`，其他异常映射 `PHOTO_PKG_ERR:internal_error`；`CSV_ERR:/XLSX_ERR:duplicate:` 账本重复错误保留并归一到自身前缀。新增 `normalize_photo_bridge_error_maps_storage_prefixes`、`public_photo_errors_start_with_stable_code`、`xlsx_ledger_duplicate_reports_xlsx_err` 回归，已有 probe/begin/cleanup/undo/list 断言改为 `starts_with`。
 - Storage 最终落位改为 RAII `PlacedFilesGuard`：仅 `tx.commit()` 成功后 disarm，正常失败或落位后提交前 panic 时由 `Drop` 删除本次新落位的 `import_<64hex>.<ext>` 文件（staging 仍由 `StagedPhotoPackage::Drop` 清理、事务由 rusqlite 守卫回滚）；新增 `panic_after_first_place_cleans_final_files_staging_and_db` 断言 DB/staging/最终文件零残留。
 - 孤儿清理在写门内、与 `begin` 新会话登记共享 `IMPORT_SESSION_REGISTRATION_LOCK` 后重新取活跃会话集合，消除清理快照与新建会话的竞态；新增 `cleanup_protects_session_started_before_gate_entry` 并发回归。另补 `undo_delete_failure_reports_photo_storage_error`（提交后删文件失败返回以 `PHOTO_PKG_ERR:photo_storage_error` 开头的错误，审计保留 `undone_at_ms`，残留由 cleanup 回收）；未改 `scripts/gate.sh` 的既有写门审计接线缺口。
+
+## 2026-12-22 记账时间改用两行滚轮选择（Item 73A）
+
+记账页点时间后不再先弹「日期 / 时间」二选一菜单，而是直接打开两行五列的滚轮：上排拨年、月、日，下排拨时、分（24 小时制）。打开滚轮时自绘金额键盘先收起，取消或关闭后恢复；取消、点遮罩或按系统返回都保留原来的时间，只有按确认才把新时间写成所选分钟的整点（秒和毫秒清零）。英文界面列头为 Year / Month / Day / Hour / Minute，不显示 AM/PM 或上午/下午。
+
+- 记账页、悬浮窗与草稿编辑页共用同一套 `showDateTimeWheelPicker`；调用方在打开前必须创建并传入 `DateTimeWheelExitController`，遮罩、系统返回、取消、旋转和确认都经同一道退场门，只发一次关闭信号、最多 pop 一次，不误关底层页面。
+- 滚轮按调用时外层安全区计算布局，窄屏/大字体下五列和按钮可达；确认产生的新值按本地日历归零到分钟整点。
+
+## 2026-12-22 自动记账悬浮窗可在面板里直接改时间（Item 73B）
+
+自动记账悬浮窗（无障碍服务里的记账面板与快速记账入口）现在可以直接点时间行改时间：弹出的是和记账页同一套 Flutter 滚轮，确认退场后面板里的时间才更新；取消、点遮罩或系统返回不改变时间，也不会关掉面板。新打开的面板默认取当前分钟整点（`panelOpenMs`），已有草稿里带秒/毫秒的历史时间默认原样保留；面板「存草稿」不写回新选时间，确认保存时才按最终时间入账。
+
+- 不新增窗口、Activity、权限、资源或依赖：在既有无障碍悬浮窗内放一个透明 Flutter 视图（`FlutterTextureView` 设透明），原生侧只保留一层 32% 遮罩且从打开到清理全程不撤，Dart 侧只画透明触摸拦截层，不叠加第二层暗色。
+- 悬浮窗面板状态交给纯 Java 的 `DateTimeOverlayState`：首次按需启动 Flutter 引擎，收到 `overlayReady` 后只执行一次次入口；暖会话复用引擎，坏引擎下次销毁重建；`open` 发出后收到 `interactive` 即取消 5 秒启动超时，关闭从 `closing` 起算 3 秒超时，超时与终态先到先清一次。宿主直接清理（加载层点击/超时/release/dismiss/detach）仅在已发过 `open` 时先发 `abort` 再移除视图，冷启动未发 `open` 不碰 Dart 通道。
+- 系统 BACK 分三段收口：路由未推入时在 Dart 侧失效会话并直接取消；路由已推入但滚轮未首帧/就绪时只排队；可交互后经同一个 `DateTimeWheelExitController` 只发一次关闭信号并最多 pop 一次，关闭阶段重复 BACK 立即返回、不转发也不重复 pop。旋转只在启动/可交互阶段且真实尺寸或方向变化时按取消关闭，关闭中/空闲中旋转不影响终态，重开时按新方向重算安全区（`root.rootWindowInsets` 按 API 30+ / 28–29 / 24–27 分支）。
+- 时间写入统一走 `confirm_draft_on_at` / `quick_entry_on_at` 时间契约：草稿原有正数时间逐毫秒保留，没有有效时间才回退正数当前时间；快速记账拒绝非正数时间并校验本地日期，明细时间、汇率日期与审计更新时间的口径相互分离。设计与公开边界记录在 [ADR-0093](../adr/ADR-0093-flutter-overlay-time-picker.md)。改完桥接层后重新生成 FRB 绑定、重编双 ABI `librstar_bridge.so` 并刷新 `scripts/native-artifacts.lock`。
+
+## 2026-12-22 草稿箱编辑弹层可直接改时间（Item 73C）
+
+在自动记账页草稿箱点「编辑并确认」后，弹层新增「时间」一行，点开是同一套日期时间滚轮。确认改时间并保存后，明细时间写成所选分钟整点（原秒/毫秒清零）；没有打开滚轮、只改金额/备注、取消、点遮罩、按系统返回或普通确认，都保留草稿原时间、逐毫秒不变；普通「存草稿」仍不写回新选时间。
+
+- `auto_confirm_draft` 公开调用新增 `occurredAtMs`：正值作为新发生时间交给底层 `confirm_draft_on_at(..., Some(ms))`，`<=0` 交给 Rust 保留草稿原时间或回退当前时间；未修改的历史原值（含秒/毫秒）走原毫秒路径，不按分钟归零。
+- 先更新 ADR 记录新契约与「确认新时间会清零历史秒/毫秒、精度到分钟」的已接受后果，再重新生成 Rust/Dart FRB 绑定、重编双 ABI `.so`/刷新 lock；与其它桥接改动并发合并时，以合并后的源码重新生成全部生成物，不手改生成文件。

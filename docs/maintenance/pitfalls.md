@@ -94,6 +94,24 @@ cp target/x86_64-linux-android/release/librstar_bridge.so \
 > 签名不变，只要改了 bridge 侧 Rust 实现就要重编双 ABI（参见
 > [`release-checklist.md`](release-checklist.md) §1.1）。
 
+> **多卡并发改 bridge 的生成物顺序（2026-12-22 校准，73C 与 79-B2）**：两个分支
+> 分别改了 `api.rs`、`frb_generated.*`、`.so` 与 `native-artifacts.lock` 时，
+> rebase/合并冲突**不要手改生成文件或二进制**。先把冲突解决到合并后的 Rust 源码并
+> 核对双方公开签名/内置测试都在，再按上面 ①②③ 重跑 `flutter_rust_bridge_codegen`
+> 2.13.0、`cargo ndk` 双 ABI 与 `sha256sum` 刷新 lock，最后 `bash scripts/check-native.sh`；
+> 并在生成物里确认双方新符号同时存在（如 `auto_confirm_draft` 的 `occurredAtMs` 与
+> `photo_import_probe`）。`scripts/check-write-gates.py` 与 `scripts/check-photo-package`
+> 已接入 `scripts/gate.sh`，改 storage/bridge 写入口或图文包后直接跑完整
+> `bash scripts/gate.sh`，不要只跑 cargo。
+
+> **`StorageError` 的 Display 前缀会污染公开错误码（79-B2 经验）**：storage 返回
+> `StorageError::Invalid("PHOTO_PKG_ERR:...")` 时，Display 会变成
+> `非法数据: PHOTO_PKG_ERR:...`；bridge 若直接上抛，公开 API 的错误就不再以稳定码
+> `PHOTO_PKG_ERR:` 开头。photo 公开入口在 bridge 重建错误消息（无稳定码的 IO 映射
+> `PHOTO_PKG_ERR:photo_storage_error`，其他异常映射 `PHOTO_PKG_ERR:internal_error`），
+> 保留 `CSV_ERR:/XLSX_ERR:duplicate:` 自身前缀；测试用 `starts_with` 断言，不要改
+> storage 的 Display 或让前端靠字符串包含猜错误。
+
 > **显示层守护（ADR-0083）**：改金额展示/输入控件或新增页面后，除旧
 > `currency_ui_guard_test.dart` 外还要跑
 > `app/test/currency_display_guard_test.dart`；新增白名单必须同步
@@ -271,3 +289,58 @@ bash scripts/check-rule-skill.sh
   - **去 EXIF/GPS 只是副本**：`--strip-metadata` 不改原图，移除 JPEG APP1 EXIF/XMP、PNG `eXIf`、WebP EXIF/XMP 后按新字节重算 SHA-256；无法安全解析则拒绝。去元数据不等于画面脱敏。
   - **示例包可复现**：`skills/rstar-ledger-converter/examples/photo-package-sample.zip` 必须能由 `examples/sample-ledger.csv` + `examples/photo-mapping-sample.csv` + `examples/photos-sample/` 确定性重建；改动任一示例输入后要重新生成并提交，`self_test.py` 会逐字节比对。
   - **不要使用真实截图做测试/示例**；云端 AI 读图需用户明确同意，脚本本身零联网。
+
+## 10. 记账页 / 悬浮窗时间滚轮与草稿改时间（Item 73）
+
+- **共享滚轮与退场门**：记账页、悬浮窗、草稿编辑都用同一个 `showDateTimeWheelPicker`；
+  调用方必须在推 route 前创建 `DateTimeWheelExitController`（悬浮窗用当前 `sessionId`，
+  记账页/草稿本地用 0）并作为必填参数传入。遮罩与系统 BACK 由 route 层 will-pop 门
+  拦截，首次不 pop，转交同一 controller 的 `requestExit`；只有 controller 接受退场才
+  同步打开放行门并执行唯一一次 `maybePop()`，`onClosing` 恰一次先于 pop，`picked`/
+  `cancelled` 等反向动画 `route.completed` 后才回传。反向动画中重复点遮罩/BACK/旋转
+  不再增信号或 pop；`!isCurrent`、门已置位或旧 session 直接忽略，不误 pop 底层页。
+- **Service 内 FlutterEngine**：悬浮窗只做 Android side effects，状态转换全部委托纯 Java
+  `DateTimeOverlayState`（不写平行 Kotlin 状态机）。引擎惰性创建
+  （`FlutterEngine(applicationContext, null, false)`）；首次装好通道 handler 后
+  `executeDartEntrypoint` 恰好一次，暖会话复用；`execute` 抛错或 5 秒内未收到
+  `overlayReady` 且 `dartStarted && !dartReady` 视为坏引擎，下次 open 前销毁重建。
+  `overlayReady` 每个 engine 只发一次；`open` 携带 `{sessionId, initialMs, lang,
+  swapAmountColors, dark, insetsDp}`，Dart 零参次入口不初始化 Rust/DB。
+- **透明 TextureView 与唯一原生遮罩**：窗口需要 `FLAG_HARDWARE_ACCELERATED` 并检查
+  `root.isHardwareAccelerated`；透明 Flutter 视图用 `FlutterTextureView`
+  `setOpaque(false)`。硬件加速不可用时按 73-6 走失败兜底并记诊断，不要拿软件渲染/假选择器
+  冒充。原生只保留唯一一层 32% 遮罩，位于透明 FlutterView 下方，从 open 到 cleanup
+  全程不撤；Dart 侧不得再画满屏遮罩（`barrierColor` 透明、只拦触摸，加载触摸拦截层不
+  绘制颜色），`interactive/shown/closing` 都不产生撤遮罩命令。
+- **首帧、超时与清理顺序**：启动超时 5 秒只到 `interactive` 为止，收到 `interactive`
+  后停留再久也不超时；关闭超时 3 秒从 `closing` 起算，与 `picked/cancelled` 先到先清
+  一次。宿主直接清理（加载层点击/启动或关闭超时/`release`/`dismiss`/`detach`）只在
+  `openSent == true` 时先发 `abort{sessionId}` 再移除 view；冷启动 `overlayReady` 前
+  `openSent == false` 不调用 Dart 通道，只做本地清理。`CLOSING` 中 `dispatchBack`
+  立即返回，不转发 `back`、不重复 pop。Dart 用 `currentSessionId`/`phase`/`generation`/
+  `pendingToken` 校验所有 post-frame、route Future 与通道回调，迟到消息不串新会话。
+- **旋转与安全区**：仅在 `launching`/`interactive` 且打开时记录的 `size`/方向真实变化
+  时经同一 controller 按取消退场；`closing`/`idle` 忽略并保持原终态（确认后反向动画中
+  旋转不重复 pop，最终只回一次 `picked`/`cancelled`）；非旋转 metrics 变化不关闭。
+  重开时重新捕获外层 `viewPadding` 与宿主 `insetsDp`，不要复用旧快照。宿主安全区读
+  `root.rootWindowInsets` 并判空，按 API 30+（`systemBars()`/`displayCutout()`）、
+  API 28–29（`systemWindowInsets` 与 `safeInset*` 逐边 max）、API 24–27
+  （`systemWindowInsets` / 真实屏幕差集 fallback）分支；不要用不可编译的 `View.windowInsets`。
+- **`RstarAccessibilityService.java` 行数上限**：整文件只减不增，上限 209 行（门禁
+  `check-native.sh` 硬检查）。新增/修改逻辑放到 `AutoPanel.kt`、`DateTimeOverlayHost.kt`
+  或纯 Java 状态/格式化类；`onDestroy` 末尾调用 `DateTimeOverlayHost.release()`，
+  用 `@JvmStatic` 暴露释放入口，保持服务文件不膨胀。
+- **分钟整点与历史原值边界**：`panelOpenMs = now - floorMod(now, 60000)`，永远是最新
+  打开时的分钟整点；面板已有草稿 `time_ms > 0` 保留原毫秒（含秒/毫秒），`<=0` 回退
+  `panelOpenMs`，快速面板初值同 `panelOpenMs`。滚轮确认的新值按
+  `DateTime(y,m,d,h,min)` 写分钟整点，**会清零原秒/毫秒（已接受的分钟精度后果）**；
+  未打开/未修改/取消/遮罩/返回/普通存草稿保留原毫秒。Rust/JNI 契约只校验 `ms > 0`，
+  不能把 `% 60000 == 0` 当拒绝条件（否则保留历史原毫秒会失败）；bridge 层
+  `occurredAtMs <= 0` 映射 `None`（草稿保留或回退 `now_ms`），快速 JNI `<=0` 返回
+  PARAM。去/重开时按新方向重捕获安全区，保存与汇率 `localDate` 用同一时区快照。
+- **焦点恢复与诊断**：时间行与按钮需满足 `isAttachedToWindow && isShown && isFocusable`
+  后按 `requestFocus() → AccessibilityEvent.TYPE_VIEW_FOCUSED →
+  AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS`（检查返回值）恢复焦点，`announce`
+  仅补充；取消/遮罩/返回/超时失败也恢复，`dismiss` 后不回调。诊断只记固定状态、耗时、
+  `isHardwareAccelerated`、insets、phase/session/`openSent`/`abort`/cleanup 原因，
+  不含金额或商户数据。
