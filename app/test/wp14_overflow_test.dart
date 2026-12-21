@@ -1345,6 +1345,13 @@ void main() {
       ),
     );
     await _scrollThrough(tester, reason: '账户页');
+    // 账户组在 CustomScrollView 的懒加载 sliver 里；_scrollThrough 会回到顶部，
+    // 320×640 @2.0x 下组卡此时不在视口内会被回收，滚到组卡后再断言槽宽。
+    final scrollable = tester.state<ScrollableState>(
+      find.byType(Scrollable).first,
+    );
+    scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
+    await tester.pump();
     final accountSlots = tester
         .widgetList<TrailingAmountColumn>(find.byType(TrailingAmountColumn))
         .toList();
