@@ -62,7 +62,9 @@ final class QuickEntry {
             long accountId,
             long targetAccountId,
             String remark,
-            String photosJson);
+            String photosJson,
+            long occurredAtMs,
+            String localDate);
 
     /**
      * 面板内新建一级分类（ADR-0073）。

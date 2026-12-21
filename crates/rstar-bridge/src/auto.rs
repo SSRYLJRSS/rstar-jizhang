@@ -28,7 +28,7 @@ use rstar_storage::repo::{
 };
 use rstar_storage::{seed, StorageError};
 
-use crate::api::{current_book_id, ensure_detail_refs_in_book, insert_manual_on};
+use crate::api::{current_book_id, ensure_detail_refs_in_book};
 use rusqlite::{Connection, OptionalExtension};
 
 /// 进程级去重状态（原 AutoService.g/f 语义：只记「上次成功处理」的事件）。
@@ -2508,12 +2508,53 @@ pub fn confirm_draft_on(
     now_ms: TimestampMs,
     lang: Lang,
 ) -> Result<StoreResult, ConfirmDraftError> {
+    confirm_draft_on_at(
+        conn,
+        draft_id,
+        kind,
+        amount_cents,
+        category_id,
+        account_id,
+        target_account_id,
+        remark,
+        photos_img_json,
+        None,
+        now_ms,
+        lang,
+    )
+}
+
+/// 连接级 [`confirm_draft_on`]，可显式指定确认时间（分钟整点或保留历史毫秒）。
+///
+/// `Some(ms)` 只校验 `ms > 0`，不要求分钟整除；`None` 保留草稿原 `time_ms > 0`，
+/// 否则回退 `now_ms`（并要求 `now_ms > 0`）。校验失败在 claim/写入前拒绝，
+/// 或回滚事务，不残留 claim。
+#[allow(clippy::too_many_arguments)]
+pub fn confirm_draft_on_at(
+    conn: &Connection,
+    draft_id: i64,
+    kind: i32,
+    amount_cents: i64,
+    category_id: i64,
+    account_id: i64,
+    target_account_id: i64,
+    remark: &str,
+    photos_img_json: Option<&str>,
+    occurred_at_ms: Option<i64>,
+    now_ms: TimestampMs,
+    lang: Lang,
+) -> Result<StoreResult, ConfirmDraftError> {
     if amount_cents <= 0 {
         return Err(StorageError::Invalid("金额必须大于 0".into()).into());
     }
     if !(0..=2).contains(&kind) {
         return Err(StorageError::Invalid(format!("非法账单类型: {kind}")).into());
     }
+    let requested_time_ms = match occurred_at_ms {
+        Some(ms) if ms > 0 => Some(ms),
+        Some(_) => return Err(StorageError::Invalid("草稿时间无效".into()).into()),
+        None => None,
+    };
     // 与 store_once 一致用 IMMEDIATE：并发确认（悬浮窗短连接 + Flutter 连接）
     // 若在 DEFERRED 下先读后写，后写者会直接 SQLITE_BUSY_SNAPSHOT。
     let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
@@ -2570,6 +2611,17 @@ pub fn confirm_draft_on(
     }
     let Some(draft) = get_draft(&tx, draft_id)? else {
         return Err(StorageError::Invalid(format!("草稿不存在: {draft_id}")).into());
+    };
+    let detail_time_ms = match requested_time_ms {
+        Some(ms) => ms,
+        None if draft.time_ms > 0 => draft.time_ms,
+        None => {
+            if now_ms <= 0 {
+                tx.rollback()?;
+                return Err(StorageError::Invalid("草稿时间无效".into()).into());
+            }
+            now_ms
+        }
     };
     let accounts = AccountRepo::new(&tx).list_by_book(cfg.book_id)?;
     // 账户必须属于当前账本：面板回传的 id 可能已过期/来自其它账本（2026-12-09 审查）。
@@ -2632,7 +2684,7 @@ pub fn confirm_draft_on(
         book_id: cfg.book_id,
         detail_type: kind,
         from_src: source::AUTO,
-        time_ms: draft.time_ms,
+        time_ms: detail_time_ms,
         amount_cents,
         currency_id: seed::RMB_ID,
         currency_rate_x1000: 1000,
@@ -2944,6 +2996,7 @@ pub(crate) fn validate_quick_book(conn: &Connection, book_id: i64) -> Result<(),
 }
 
 /// UTC 日期 `YYYY-MM-DD`（自动记账直记 identity 只用它满足日期格式校验）。
+#[allow(dead_code)]
 fn utc_date_string(ms: i64) -> String {
     let (y, m, d) = rstar_storage::timeutil::civil_from_days(ms.div_euclid(86_400_000));
     format!("{y:04}-{m:02}-{d:02}")
@@ -2957,7 +3010,7 @@ fn utc_date_string(ms: i64) -> String {
 ///
 /// 校验顺序与 [`crate::api::save_detail_full_on`] 一致：账本 → 引用归属 → 分类类型 →
 /// 照片/备注参数 → 手工入库（内部同事务重算余额）。
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[allow(dead_code)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn quick_entry_on(
     conn: &Connection,
@@ -2971,6 +3024,52 @@ pub(crate) fn quick_entry_on(
     photos_img_json: Option<&str>,
     now_ms: TimestampMs,
 ) -> Result<i64, QuickEntryError> {
+    quick_entry_on_at(
+        conn,
+        book_id,
+        kind,
+        amount_cents,
+        category_id,
+        account_id,
+        target_account_id,
+        remark,
+        photos_img_json,
+        now_ms,
+        &utc_date_string(now_ms),
+        now_ms,
+    )
+}
+
+/// 快速记账（显式发生时间与本地日期）：详情写入 `occurred_at_ms`，汇率解析用
+/// 调用方传入的本地日历日 `local_date`，审计 `last_update_ms` 用 `now_ms`。
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn quick_entry_on_at(
+    conn: &Connection,
+    book_id: i64,
+    kind: i32,
+    amount_cents: i64,
+    category_id: i64,
+    account_id: i64,
+    target_account_id: i64,
+    remark: &str,
+    photos_img_json: Option<&str>,
+    occurred_at_ms: i64,
+    local_date: &str,
+    now_ms: TimestampMs,
+) -> Result<i64, QuickEntryError> {
+    if occurred_at_ms <= 0 {
+        return Err(QuickEntryError::new(
+            quick_result::PARAM,
+            "invalid occurred_at_ms",
+        ));
+    }
+    if !crate::fx::is_valid_local_date(local_date) {
+        return Err(QuickEntryError::new(
+            quick_result::PARAM,
+            "invalid local_date",
+        ));
+    }
     validate_quick_book(conn, book_id)?;
     if !(0..=2).contains(&kind) {
         return Err(QuickEntryError::new(
@@ -3035,7 +3134,7 @@ pub(crate) fn quick_entry_on(
             }
         },
     )?;
-    insert_manual_on(
+    crate::api_impl::detail::insert_manual_on_at(
         conn,
         kind,
         book_id,
@@ -3044,10 +3143,11 @@ pub(crate) fn quick_entry_on(
         category_id,
         account_id,
         target_account_id,
+        occurred_at_ms,
         now_ms,
         remark.to_string(),
         seed::RMB_ID,
-        &utc_date_string(now_ms),
+        local_date,
         photos,
     )
     .map_err(|e| QuickEntryError::storage(quick_result::STORAGE, e))
@@ -3068,6 +3168,13 @@ fn quick_default_account(conn: &Connection, book_id: i64, accounts: &[Account]) 
 ///
 /// 与自动草稿面板共用同一套 JSON 结构，Java 侧只按 `"quick": true` 分支出快速语义；
 /// 不读 `auto_config`（通知「+」必须记到用户当前正在看的账本，而不是自动记账配置本）。
+fn lang_tag(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Zh => "zh",
+        Lang::En => "en",
+    }
+}
+
 fn quick_panel_json(conn: &Connection, lang: Lang) -> Result<String, StorageError> {
     let book_id = current_book_id(conn);
     let book = BookRepo::new(conn).get(book_id)?;
@@ -3131,7 +3238,8 @@ fn quick_panel_json(conn: &Connection, lang: Lang) -> Result<String, StorageErro
           \"remarkHint\":\"{}\",\"photos\":\"{}\",\"photoAdd\":\"{}\",\"photoCamera\":\"{}\",\
           \"photoGallery\":\"{}\",\"photoDelete\":\"{}\",\"photoLimit\":\"{}\",\
           \"photoUnavailable\":\"{}\",\"photoEmpty\":\"{}\",\"photoTooLarge\":\"{}\",\
-          \"photoFailed\":\"{}\",\"photoBusy\":\"{}\",\"draftDropConfirm\":\"{}\"}}}}",
+          \"photoFailed\":\"{}\",\"photoBusy\":\"{}\",\"draftDropConfirm\":\"{}\",\
+          \"time\":\"{}\",\"autoPanelTimeUnavailable\":\"{}\"}},\"lang\":\"{}\"}}",
         book_id,
         json_escape(&book.name),
         account_id,
@@ -3168,6 +3276,9 @@ fn quick_panel_json(conn: &Connection, lang: Lang) -> Result<String, StorageErro
         json_escape(s.auto_panel_photo_failed),
         json_escape(s.auto_panel_photo_busy),
         json_escape(s.auto_draft_drop_confirm),
+        json_escape(s.auto_panel_time),
+        json_escape(s.auto_panel_time_unavailable),
+        lang_tag(lang),
     ))
 }
 
@@ -3261,7 +3372,8 @@ pub fn panel_json(conn: &Connection, draft_id: i64, lang: Lang) -> Result<String
           \"remarkHint\":\"{}\",\"photos\":\"{}\",\"photoAdd\":\"{}\",\"photoCamera\":\"{}\",\
           \"photoGallery\":\"{}\",\"photoDelete\":\"{}\",\"photoLimit\":\"{}\",\
           \"photoUnavailable\":\"{}\",\"photoEmpty\":\"{}\",\"photoTooLarge\":\"{}\",\
-          \"photoFailed\":\"{}\",\"photoBusy\":\"{}\",\"draftDropConfirm\":\"{}\"}}}}",
+          \"photoFailed\":\"{}\",\"photoBusy\":\"{}\",\"draftDropConfirm\":\"{}\",\
+          \"time\":\"{}\",\"autoPanelTimeUnavailable\":\"{}\"}},\"lang\":\"{}\"}}",
         draft.id,
         json_escape(&book.name),
         draft.kind,
@@ -3304,6 +3416,9 @@ pub fn panel_json(conn: &Connection, draft_id: i64, lang: Lang) -> Result<String
         json_escape(s.auto_panel_photo_failed),
         json_escape(s.auto_panel_photo_busy),
         json_escape(s.auto_draft_drop_confirm),
+        json_escape(s.auto_panel_time),
+        json_escape(s.auto_panel_time_unavailable),
+        lang_tag(lang),
     ))
 }
 
@@ -7578,6 +7693,525 @@ mod tests {
         assert_eq!(app_language_from_conn(&conn, Lang::En), Lang::En);
         cfg.set(CONFIG_APP_LANGUAGE, "fr").unwrap();
         assert_eq!(app_language_from_conn(&conn, Lang::Zh), Lang::Zh);
+    }
+
+    fn draft_with_time(conn: &Connection, time_ms: TimestampMs, note: &str) -> i64 {
+        static NEXT_CREATED_MS: std::sync::atomic::AtomicI64 =
+            std::sync::atomic::AtomicI64::new(1_760_000_000_000);
+        let created_ms = NEXT_CREATED_MS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        save_draft(
+            conn,
+            &AutoDraft {
+                id: 0,
+                pkg: "com.tencent.mm".into(),
+                kind: 0,
+                amount_cents: 2345,
+                time_ms,
+                account_name: String::new(),
+                target_name: String::new(),
+                category_name: String::new(),
+                note: note.into(),
+                created_ms,
+            },
+        )
+        .unwrap()
+    }
+
+    /// 73B：confirm_draft_on_at 的时间合同——Some 只校验 >0（不拒绝非分钟整点）、
+    /// None 保留草稿原 time_ms 或回退 now_ms、now<=0 拒绝且不残留 claim、幂等不改时间。
+    #[test]
+    fn confirm_draft_on_at_covers_some_none_and_idempotency() {
+        let conn = seeded();
+        let now = 1_760_000_200_000_i64;
+        let chosen = 1_760_000_123_456_i64;
+        let detail_count = |conn: &Connection| -> i64 {
+            conn.query_row("SELECT COUNT(*) FROM details", [], |r| r.get(0))
+                .unwrap()
+        };
+
+        // Some(ms>0) 原样写入（含秒/毫秒，不强制 %60000==0），审计用 now_ms。
+        let some_id = draft_with_time(&conn, 1_760_000_000_456, "some");
+        let StoreResult::Stored { detail_id, .. } = confirm_draft_on_at(
+            &conn,
+            some_id,
+            0,
+            2345,
+            0,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "",
+            None,
+            Some(chosen),
+            now,
+            Lang::Zh,
+        )
+        .unwrap() else {
+            panic!("Some(ms>0) 应保存成功");
+        };
+        let d = DetailRepo::new(&conn).get(detail_id).unwrap();
+        assert_eq!(d.time_ms, chosen);
+        assert_eq!(d.last_update_ms, now);
+        // 幂等命中不改原时间；即使第二次传了不同的 Some。
+        let replay = confirm_draft_on_at(
+            &conn,
+            some_id,
+            0,
+            2345,
+            0,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "",
+            None,
+            Some(chosen + 60_000),
+            now + 999,
+            Lang::Zh,
+        )
+        .unwrap();
+        let StoreResult::Stored {
+            detail_id: replay_id,
+            ..
+        } = replay
+        else {
+            panic!("幂等确认应返回 Stored");
+        };
+        assert_eq!(replay_id, detail_id);
+        let after_replay = DetailRepo::new(&conn).get(detail_id).unwrap();
+        assert_eq!(after_replay.time_ms, chosen);
+        assert_eq!(after_replay.last_update_ms, now);
+
+        // None + draft.time_ms>0：逐毫秒保留原值。
+        let keep_id = draft_with_time(&conn, 1_760_000_000_789, "keep");
+        let StoreResult::Stored {
+            detail_id: keep_detail,
+            ..
+        } = confirm_draft_on_at(
+            &conn,
+            keep_id,
+            0,
+            2345,
+            0,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "",
+            None,
+            None,
+            now,
+            Lang::Zh,
+        )
+        .unwrap()
+        else {
+            panic!("None 保留草稿时间应成功");
+        };
+        let kept = DetailRepo::new(&conn).get(keep_detail).unwrap();
+        assert_eq!(kept.time_ms, 1_760_000_000_789);
+        assert_eq!(kept.last_update_ms, now);
+
+        // None + draft.time_ms<=0：回退 now_ms（正数）。
+        let fallback_now = 1_760_000_600_123_i64;
+        let zero_id = draft_with_time(&conn, 0, "zero");
+        let StoreResult::Stored {
+            detail_id: zero_detail,
+            ..
+        } = confirm_draft_on_at(
+            &conn,
+            zero_id,
+            0,
+            2345,
+            0,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "",
+            None,
+            None,
+            fallback_now,
+            Lang::Zh,
+        )
+        .unwrap()
+        else {
+            panic!("time_ms=0 应回退 now_ms");
+        };
+        let zero = DetailRepo::new(&conn).get(zero_detail).unwrap();
+        assert_eq!(zero.time_ms, fallback_now);
+        assert_eq!(zero.last_update_ms, fallback_now);
+
+        let neg_id = draft_with_time(&conn, -7, "neg");
+        let StoreResult::Stored {
+            detail_id: neg_detail,
+            ..
+        } = confirm_draft_on_at(
+            &conn,
+            neg_id,
+            0,
+            2345,
+            0,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "",
+            None,
+            None,
+            fallback_now + 1,
+            Lang::Zh,
+        )
+        .unwrap()
+        else {
+            panic!("time_ms<0 应回退 now_ms");
+        };
+        let neg = DetailRepo::new(&conn).get(neg_detail).unwrap();
+        assert_eq!(neg.time_ms, fallback_now + 1);
+
+        // Some(0)/负数拒绝，且不写明细、不残留 claim、草稿保留。
+        let invalid_id = draft_with_time(&conn, 1_760_000_000_999, "invalid_some");
+        let before = detail_count(&conn);
+        for bad in [0_i64, -1, i64::MIN] {
+            let err = confirm_draft_on_at(
+                &conn,
+                invalid_id,
+                0,
+                2345,
+                0,
+                seed::DEFAULT_ACCOUNT_ID,
+                0,
+                "",
+                None,
+                Some(bad),
+                now,
+                Lang::Zh,
+            )
+            .unwrap_err();
+            assert!(err.to_string().contains("草稿时间无效"), "{err}");
+            assert!(ConfigRepo::new(&conn)
+                .get(&format!("{CLAIM_PREFIX}{invalid_id}"))
+                .unwrap()
+                .is_none());
+        }
+        assert_eq!(detail_count(&conn), before);
+        assert!(get_draft(&conn, invalid_id).unwrap().is_some());
+
+        // None + 草稿 time<=0 + now<=0：拒绝并回滚，不残留 claim。
+        let zero_now_id = draft_with_time(&conn, 0, "zero_now");
+        for bad_now in [0_i64, -10] {
+            let err = confirm_draft_on_at(
+                &conn,
+                zero_now_id,
+                0,
+                2345,
+                0,
+                seed::DEFAULT_ACCOUNT_ID,
+                0,
+                "",
+                None,
+                None,
+                bad_now,
+                Lang::Zh,
+            )
+            .unwrap_err();
+            assert!(err.to_string().contains("草稿时间无效"), "{err}");
+            assert!(ConfigRepo::new(&conn)
+                .get(&format!("{CLAIM_PREFIX}{zero_now_id}"))
+                .unwrap()
+                .is_none());
+        }
+        assert_eq!(detail_count(&conn), before);
+        assert!(get_draft(&conn, zero_now_id).unwrap().is_some());
+    }
+
+    /// 73B：旧 confirm_draft_on 包装等价于 None + draft.time_ms>0 保留原毫秒。
+    #[test]
+    fn confirm_draft_on_legacy_wrapper_preserves_draft_time() {
+        let conn = seeded();
+        let draft_time = 1_760_000_000_321_i64;
+        let id = draft_with_time(&conn, draft_time, "legacy");
+        let now = 1_760_000_444_000_i64;
+        let StoreResult::Stored { detail_id, .. } = confirm_draft_on(
+            &conn,
+            id,
+            0,
+            2345,
+            0,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "",
+            None,
+            now,
+            Lang::Zh,
+        )
+        .unwrap() else {
+            panic!("旧包装应成功");
+        };
+        let d = DetailRepo::new(&conn).get(detail_id).unwrap();
+        assert_eq!(d.time_ms, draft_time);
+        assert_eq!(d.last_update_ms, now);
+    }
+
+    /// 73B：quick_entry_on_at 校验 occurred_at_ms>0 与严格 local_date，明细/审计分离；
+    /// 旧 quick_entry_on 包装保持 time_ms=last_update_ms=now_ms。
+    #[test]
+    fn quick_entry_on_at_validates_time_and_local_date() {
+        let conn = seeded();
+        let cat = first_category(&conn, detail_type::EXPENSE);
+        let occurred = 1_760_000_000_123_i64;
+        let now = occurred + 55_000;
+        let id = quick_entry_on_at(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            detail_type::EXPENSE,
+            1234,
+            cat,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "  备注  ",
+            None,
+            occurred,
+            "2025-10-09",
+            now,
+        )
+        .unwrap();
+        let d = DetailRepo::new(&conn).get(id).unwrap();
+        assert_eq!(d.time_ms, occurred);
+        assert_eq!(d.last_update_ms, now);
+        assert_eq!(d.amount_cents, 1234);
+        assert_eq!(d.remark.as_deref(), Some("备注"));
+
+        let count = |conn: &Connection| -> i64 {
+            conn.query_row("SELECT COUNT(*) FROM details", [], |r| r.get(0))
+                .unwrap()
+        };
+        let before = count(&conn);
+        for bad in [0_i64, -1, i64::MIN] {
+            let err = quick_entry_on_at(
+                &conn,
+                seed::DEFAULT_BOOK_ID,
+                detail_type::EXPENSE,
+                1234,
+                cat,
+                seed::DEFAULT_ACCOUNT_ID,
+                0,
+                "",
+                None,
+                bad,
+                "2025-10-09",
+                now,
+            )
+            .unwrap_err();
+            assert_eq!(err.code, quick_result::PARAM);
+        }
+        for bad_date in [
+            "",
+            "2025-02-30",
+            "2025-02-29",
+            "2024-02-30",
+            "2025-13-01",
+            "2025-00-10",
+            "2025-1-09",
+            "2025-10-09x",
+            "0000-01-01",
+        ] {
+            let err = quick_entry_on_at(
+                &conn,
+                seed::DEFAULT_BOOK_ID,
+                detail_type::EXPENSE,
+                1234,
+                cat,
+                seed::DEFAULT_ACCOUNT_ID,
+                0,
+                "",
+                None,
+                occurred,
+                bad_date,
+                now,
+            )
+            .unwrap_err();
+            assert_eq!(err.code, quick_result::PARAM, "日期应被拒绝: {bad_date}");
+        }
+        assert_eq!(count(&conn), before, "拒绝路径不得写库");
+
+        // 闰年 2/29 合法；新值仍只校验 >0（不强制 %60000==0）。
+        let leap = quick_entry_on_at(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            detail_type::EXPENSE,
+            100,
+            cat,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "",
+            None,
+            1_709_164_801_234,
+            "2024-02-29",
+            now,
+        )
+        .unwrap();
+        assert_eq!(
+            DetailRepo::new(&conn).get(leap).unwrap().time_ms,
+            1_709_164_801_234
+        );
+
+        // 旧包装：time_ms 与 last_update_ms 都用 now_ms。
+        let legacy_now = 1_760_000_777_000_i64;
+        let legacy = quick_entry_on(
+            &conn,
+            seed::DEFAULT_BOOK_ID,
+            detail_type::EXPENSE,
+            1234,
+            cat,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "",
+            None,
+            legacy_now,
+        )
+        .unwrap();
+        let legacy_detail = DetailRepo::new(&conn).get(legacy).unwrap();
+        assert_eq!(legacy_detail.time_ms, legacy_now);
+        assert_eq!(legacy_detail.last_update_ms, legacy_now);
+    }
+
+    /// 73B：insert_manual_on_at 分离发生时间与审计时间，旧包装保持相等；
+    /// 外币明细按传入的 local_date 解析汇率快照。
+    #[test]
+    fn insert_manual_on_at_separates_time_and_audit_and_uses_local_date_for_fx() {
+        use rstar_storage::repo::{ExchangeRate, ExchangeRateRepo};
+
+        let conn = seeded();
+        let cat = first_category(&conn, detail_type::EXPENSE);
+        let occurred = 1_760_000_000_123_i64;
+        let last_update = 1_760_000_999_456_i64;
+        let id = crate::api_impl::detail::insert_manual_on_at(
+            &conn,
+            detail_type::EXPENSE,
+            seed::DEFAULT_BOOK_ID,
+            5000,
+            0,
+            cat,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            occurred,
+            last_update,
+            "remark".into(),
+            seed::RMB_ID,
+            "2025-10-09",
+            None,
+        )
+        .unwrap();
+        let d = DetailRepo::new(&conn).get(id).unwrap();
+        assert_eq!(d.time_ms, occurred);
+        assert_eq!(d.last_update_ms, last_update);
+        assert_eq!(d.amount_cents, 5000);
+
+        let legacy = crate::api_impl::detail::insert_manual_on(
+            &conn,
+            detail_type::EXPENSE,
+            seed::DEFAULT_BOOK_ID,
+            5000,
+            0,
+            cat,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            occurred,
+            "legacy".into(),
+            seed::RMB_ID,
+            "2025-10-09",
+            None,
+        )
+        .unwrap();
+        let legacy_detail = DetailRepo::new(&conn).get(legacy).unwrap();
+        assert_eq!(legacy_detail.time_ms, occurred);
+        assert_eq!(legacy_detail.last_update_ms, occurred);
+
+        let usd_id: i64 = 9;
+        conn.execute(
+            "INSERT INTO currencies(id, code, name, decimals, decimals_unknown, use,
+                 rate_e8, rate_source, custom)
+             VALUES (?1, 'USD', '美元', 2, 0, 1, 0, '', 0)",
+            [usd_id],
+        )
+        .unwrap();
+        let rates = ExchangeRateRepo::new(&conn);
+        for (date, rate_e8) in [
+            ("2025-10-08", 700_000_000_i64),
+            ("2025-10-09", 800_000_000_i64),
+        ] {
+            rates
+                .upsert(&ExchangeRate {
+                    rate_date: date.into(),
+                    base_code: "CNY".into(),
+                    quote_code: "USD".into(),
+                    rate_e8,
+                    source: "frankfurter".into(),
+                    fetched_ms: occurred,
+                })
+                .unwrap();
+        }
+        let fx_1 = crate::api_impl::detail::insert_manual_on_at(
+            &conn,
+            detail_type::EXPENSE,
+            seed::DEFAULT_BOOK_ID,
+            10_000,
+            0,
+            cat,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            occurred,
+            last_update,
+            String::new(),
+            usd_id,
+            "2025-10-08",
+            None,
+        )
+        .unwrap();
+        let fx_2 = crate::api_impl::detail::insert_manual_on_at(
+            &conn,
+            detail_type::EXPENSE,
+            seed::DEFAULT_BOOK_ID,
+            10_000,
+            0,
+            cat,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            occurred,
+            last_update,
+            String::new(),
+            usd_id,
+            "2025-10-09",
+            None,
+        )
+        .unwrap();
+        let snap_1 = DetailRepo::new(&conn).currency_snapshot(fx_1).unwrap();
+        let snap_2 = DetailRepo::new(&conn).currency_snapshot(fx_2).unwrap();
+        assert_eq!(snap_1.1, "2025-10-08");
+        assert_eq!(snap_2.1, "2025-10-09");
+        assert_ne!(snap_1.0, snap_2.0, "local_date 应命中不同汇率日");
+    }
+
+    /// 73B：panel_json/quick_panel_json 增补 labels.time/autoPanelTimeUnavailable 与顶层 lang，
+    /// 中英文精确值一致，既有键与取值不变。
+    #[test]
+    fn panel_json_exposes_time_labels_and_lang_for_zh_en() {
+        let conn = seeded();
+        let draft_id = draft_with_time(&conn, 1_760_000_000_123, "json");
+        let cases = [
+            (Lang::Zh, "zh", "时间", "时间选择器暂时不可用，请重试"),
+            (Lang::En, "en", "Time", "Time picker unavailable; try again"),
+        ];
+        for (lang, tag, time, unavailable) in cases {
+            let quick = panel_json(&conn, 0, lang).unwrap();
+            let draft = panel_json(&conn, draft_id, lang).unwrap();
+            for json in [&quick, &draft] {
+                assert!(json.contains(&format!("\"lang\":\"{tag}\"")), "{json}");
+                assert!(json.contains(&format!("\"time\":\"{time}\"")), "{json}");
+                assert!(
+                    json.contains(&format!("\"autoPanelTimeUnavailable\":\"{unavailable}\"")),
+                    "{json}"
+                );
+                assert!(json.contains("\"swapAmountColors\":true"), "{json}");
+                assert!(json.contains("\"accounts\":["), "{json}");
+                assert!(json.contains("\"labels\":{"), "{json}");
+            }
+            assert!(quick.contains("\"quick\":true"), "{quick}");
+            assert!(quick.contains("\"timeMs\":0"), "{quick}");
+            assert!(draft.contains("\"timeMs\":1760000000123"), "{draft}");
+            assert!(draft.contains("\"draftId\":"), "{draft}");
+        }
     }
 }
 

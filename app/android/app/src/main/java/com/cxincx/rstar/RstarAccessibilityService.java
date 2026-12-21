@@ -115,7 +115,7 @@ public class RstarAccessibilityService extends AccessibilityService {
         } catch (RuntimeException e) {
             // 未成功 startForeground 时忽略
         }
-        dismissPanel(); AutoOcr.clearFeedback();
+        dismissPanel(); AutoOcr.clearFeedback(); DateTimeOverlayHost.release();
         mPanelIo.shutdownNow();
         if (mPipeline != null) {
             mPipeline.shutdown();
@@ -139,7 +139,7 @@ public class RstarAccessibilityService extends AccessibilityService {
 
     /** 悬浮窗「保存」：确认草稿入库（Rust 负责映射/余额/通知；photosJson 为 staging 清单，空串=无照片）。 */
     native int nativeConfirmDraft(long draftId, int kind, long amountCents,
-            long categoryId, long accountId, long targetAccountId, String remark, String photosJson);
+            long categoryId, long accountId, long targetAccountId, String remark, String photosJson, long occurredAtMs);
 
     /** 悬浮窗「取消」：删除草稿。 */
     native void nativeDiscardDraft(long draftId);

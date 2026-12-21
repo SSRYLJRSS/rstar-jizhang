@@ -1028,6 +1028,7 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeCon
     target_account_id: jlong,
     remark: JString<'local>,
     photos_json: JString<'local>,
+    occurred_at_ms: jlong,
 ) -> jint {
     let Some(path) = service_db_path(&mut env, &thiz) else {
         return crate::ocr_result::confirm_early_failure_code();
@@ -1037,6 +1038,7 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeCon
     };
     let remark = jstring_to_string(&mut env, &remark);
     let photos_json = jstring_to_string(&mut env, &photos_json);
+    let occurred_at = (occurred_at_ms > 0).then_some(occurred_at_ms);
     let lang = service_lang(&mut env, &thiz);
     let now = wall_clock_ms();
     let _gate = match crate::recovery_gate::try_read() {
@@ -1066,7 +1068,7 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeCon
                 &photos_json,
                 now,
                 |photos| {
-                    crate::auto::confirm_draft_on(
+                    crate::auto::confirm_draft_on_at(
                         &conn,
                         draft_id,
                         kind,
@@ -1076,6 +1078,7 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeCon
                         target_account_id,
                         &remark,
                         photos,
+                        occurred_at,
                         now,
                         lang,
                     )
@@ -1122,14 +1125,21 @@ pub extern "system" fn Java_com_cxincx_rstar_QuickEntry_nativeQuickConfirm<'loca
     target_account_id: jlong,
     remark: JString<'local>,
     photos_json: JString<'local>,
+    occurred_at_ms: jlong,
+    local_date: JString<'local>,
 ) -> jint {
     let path = jstring_to_string(&mut env, &db_path);
     if path.is_empty() {
         log::error!("快速记账缺少账本路径");
         return crate::auto::quick_result::STORAGE;
     }
+    if occurred_at_ms <= 0 {
+        log::error!("快速记账 occurred_at_ms 非法: {occurred_at_ms}");
+        return crate::auto::quick_result::PARAM;
+    }
     let remark = jstring_to_string(&mut env, &remark);
     let photos_json = jstring_to_string(&mut env, &photos_json);
+    let local_date = jstring_to_string(&mut env, &local_date);
     let now = wall_clock_ms();
     let _gate = match crate::recovery_gate::try_read() {
         Ok(guard) => guard,
@@ -1157,7 +1167,7 @@ pub extern "system" fn Java_com_cxincx_rstar_QuickEntry_nativeQuickConfirm<'loca
                 &photos_json,
                 now,
                 |photos| {
-                    crate::auto::quick_entry_on(
+                    crate::auto::quick_entry_on_at(
                         &conn,
                         book_id,
                         kind,
@@ -1167,6 +1177,8 @@ pub extern "system" fn Java_com_cxincx_rstar_QuickEntry_nativeQuickConfirm<'loca
                         target_account_id,
                         &remark,
                         photos,
+                        occurred_at_ms,
+                        &local_date,
                         now,
                     )
                 },

@@ -330,6 +330,10 @@ pub struct Strings {
     pub auto_panel_photo_failed: &'static str,
     /// 正在处理照片…
     pub auto_panel_photo_busy: &'static str,
+    /// 悬浮窗：时间行标签
+    pub auto_panel_time: &'static str,
+    /// 悬浮窗：时间选择器不可用
+    pub auto_panel_time_unavailable: &'static str,
     /// 存草稿丢弃面板备注/照片确认
     pub auto_draft_drop_confirm: &'static str,
     // ---- 回收站（WP-10a）----
@@ -539,6 +543,8 @@ pub const ZH: Strings = Strings {
     auto_panel_photo_too_large: "照片过大",
     auto_panel_photo_failed: "照片处理失败，请重试",
     auto_panel_photo_busy: "正在处理照片…",
+    auto_panel_time: "时间",
+    auto_panel_time_unavailable: "时间选择器暂时不可用，请重试",
     auto_draft_drop_confirm: "备注与照片不会随草稿保存，仍要存入草稿吗？",
     // 回收站（WP-10a）
     recycle: "回收站",
@@ -710,6 +716,8 @@ pub const EN: Strings = Strings {
     auto_panel_photo_too_large: "Photo is too large",
     auto_panel_photo_failed: "Couldn't process photo; try again",
     auto_panel_photo_busy: "Processing photos…",
+    auto_panel_time: "Time",
+    auto_panel_time_unavailable: "Time picker unavailable; try again",
     auto_draft_drop_confirm: "Notes and photos won't be saved with the draft. Save draft anyway?",
     // Recycle bin (WP-10a)
     recycle: "Recycle bin",
@@ -937,5 +945,21 @@ mod tests {
     #[test]
     fn msg_texts_differ_between_langs() {
         assert_ne!(Msg::EnterAmount.tr(Lang::Zh), Msg::EnterAmount.tr(Lang::En));
+    }
+
+    #[test]
+    fn auto_panel_time_texts_are_exact() {
+        let zh = strings(Lang::Zh);
+        let en = strings(Lang::En);
+        assert_eq!(zh.auto_panel_time, "时间");
+        assert_eq!(en.auto_panel_time, "Time");
+        assert_eq!(
+            zh.auto_panel_time_unavailable,
+            "时间选择器暂时不可用，请重试"
+        );
+        assert_eq!(
+            en.auto_panel_time_unavailable,
+            "Time picker unavailable; try again"
+        );
     }
 }

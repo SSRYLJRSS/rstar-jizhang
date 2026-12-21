@@ -25,7 +25,7 @@ internal class AutoPanelTheme(
     swapAmountColors: Boolean = true,
 ) {
 
-    private val dark: Boolean =
+    internal val dark: Boolean =
         (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
 

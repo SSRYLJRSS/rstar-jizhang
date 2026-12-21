@@ -1424,6 +1424,42 @@ pub(crate) fn insert_manual_on(
     local_date: &str,
     img_json: Option<String>,
 ) -> Result<i64, StorageError> {
+    insert_manual_on_at(
+        conn,
+        kind,
+        book_id,
+        amount_cents,
+        group_id,
+        category_id,
+        account_id,
+        target_account_id,
+        occurred_at_ms,
+        occurred_at_ms,
+        remark,
+        currency_id,
+        local_date,
+        img_json,
+    )
+}
+
+/// 手动记一笔入库，显式区分发生时间 `occurred_at_ms` 与审计 `last_update_ms`。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn insert_manual_on_at(
+    conn: &Connection,
+    kind: i32,
+    book_id: i64,
+    amount_cents: i64,
+    group_id: i64,
+    category_id: i64,
+    account_id: i64,
+    target_account_id: i64,
+    occurred_at_ms: i64,
+    last_update_ms: i64,
+    remark: String,
+    currency_id: i64,
+    local_date: &str,
+    img_json: Option<String>,
+) -> Result<i64, StorageError> {
     with_writable_book_on(conn, book_id, |tx| {
         ensure_detail_refs_in_book(
             tx,
@@ -1467,7 +1503,7 @@ pub(crate) fn insert_manual_on(
             target_account_id: (target_account_id > 0).then_some(target_account_id),
             remark: (!remark.trim().is_empty()).then(|| remark.trim().to_string()),
             img_json,
-            last_update_ms: occurred_at_ms,
+            last_update_ms,
             ..Default::default()
         };
         // 入库与重算同一事务：余额失败回滚，避免「界面报成功但账对不上」。

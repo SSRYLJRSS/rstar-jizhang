@@ -1,10 +1,15 @@
 package com.cxincx.rstar
 
 import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.ComponentCallbacks
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.Configuration
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
@@ -15,6 +20,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.GridLayout
@@ -30,6 +37,7 @@ import org.json.JSONObject
 import java.io.File
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.util.TimeZone
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
@@ -156,6 +164,49 @@ class AutoPanel private constructor(
     private val accounts = data.optJSONArray("accounts") ?: org.json.JSONArray()
     private val categories = data.optJSONObject("categories") ?: JSONObject()
 
+    /** 面板打开时刻（截断到分钟）；草稿 timeMs<=0 与快速面板以它为初值。 */
+    private val openedAtMs: Long = System.currentTimeMillis()
+    private val panelOpenMs: Long = openedAtMs - Math.floorMod(openedAtMs, 60_000L)
+    private var occurredMs: Long =
+        data.optLong("timeMs", 0L).takeIf { it > 0L } ?: panelOpenMs
+    private var timeRow: TextView? = null
+    private var timeZoneReceiver: BroadcastReceiver? = null
+    private var timeRefreshRegistered = false
+    private var overlayCallbackSessionId = 0L
+    private var awaitingOverlayCallback = false
+    private val configCallbacks =
+        object : ComponentCallbacks {
+            override fun onConfigurationChanged(newConfig: Configuration) {
+                refreshTimeRow()
+            }
+
+            override fun onLowMemory() {}
+        }
+    private val timeOverlayCallback =
+        object : DateTimeOverlayHost.Callback {
+            override fun onPicked(sessionId: Long, occurredMs: Long) {
+                if (!acceptOverlayCallback(sessionId)) return
+                if (occurredMs > 0L) this@AutoPanel.occurredMs = occurredMs
+                refreshTimeRow()
+                refreshControls()
+                restoreTimeRowA11yFocus()
+            }
+
+            override fun onCancelled(sessionId: Long) {
+                if (!acceptOverlayCallback(sessionId)) return
+                refreshControls()
+                restoreTimeRowA11yFocus()
+            }
+
+            override fun onFailed(sessionId: Long) {
+                if (!acceptOverlayCallback(sessionId)) return
+                refreshControls()
+                val message = labels.optString("autoPanelTimeUnavailable")
+                if (message.isNotEmpty()) toast(message)
+                restoreTimeRowA11yFocus()
+            }
+        }
+
     /** 面板偏好：用户把哪些分类放进「常用」（CSV id，按最近使用排序）。 */
     private val prefs by lazy {
         service.getSharedPreferences("auto_panel", Context.MODE_PRIVATE)
@@ -178,7 +229,8 @@ class AutoPanel private constructor(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             // 可获取焦点（备注输入需要 IME）；不拦截按键以外的系统手势
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             android.graphics.PixelFormat.TRANSLUCENT,
         )
         params.gravity = Gravity.BOTTOM
@@ -195,6 +247,11 @@ class AutoPanel private constructor(
         }
         wm.addView(root, params)
         overlayAttached = true
+        registerTimeRefresh()
+        root.post {
+            val hw = root.isHardwareAccelerated
+            DiagLog.line(service, "panel shown hw=$hw")
+        }
         return this
     }
 
@@ -217,6 +274,10 @@ class AutoPanel private constructor(
         confirmDialog = null
         closePicker()
         hideIme()
+        overlayCallbackSessionId = 0L
+        awaitingOverlayCallback = false
+        unregisterTimeRefresh()
+        DateTimeOverlayHost.close(root)
         try {
             if (overlayAttached || root.isAttachedToWindow) {
                 wm.removeView(root)
@@ -266,6 +327,9 @@ class AutoPanel private constructor(
 
     private fun detachOverlay() {
         if (!overlayAttached) return
+        overlayCallbackSessionId = 0L
+        awaitingOverlayCallback = false
+        DateTimeOverlayHost.close(root)
         try {
             if (root.isAttachedToWindow) wm.removeView(root)
         } catch (_: Exception) {
@@ -281,6 +345,126 @@ class AutoPanel private constructor(
             overlayAttached = true
         } catch (_: Exception) {
             // 加窗失败：保持面板关闭，由用户重新唤起
+        }
+    }
+
+    /** 注册时区广播与配置变化；面板存活期间时间行随系统时区即时刷新，epoch 不变。 */
+    private fun registerTimeRefresh() {
+        if (timeRefreshRegistered) return
+        timeRefreshRegistered = true
+        val receiver =
+            object : BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    if (intent?.action == Intent.ACTION_TIMEZONE_CHANGED) refreshTimeRow()
+                }
+            }
+        timeZoneReceiver = receiver
+        try {
+            val filter = IntentFilter(Intent.ACTION_TIMEZONE_CHANGED)
+            if (Build.VERSION.SDK_INT >= 33) {
+                service.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                service.registerReceiver(receiver, filter)
+            }
+        } catch (_: Exception) {
+            timeZoneReceiver = null
+        }
+        try {
+            service.registerComponentCallbacks(configCallbacks)
+        } catch (_: Exception) {
+            // 配置回调注册失败不影响时间行初始显示
+        }
+    }
+
+    private fun unregisterTimeRefresh() {
+        if (!timeRefreshRegistered) return
+        timeRefreshRegistered = false
+        try {
+            timeZoneReceiver?.let { service.unregisterReceiver(it) }
+        } catch (_: Exception) {
+            // 尚未注册或已注销
+        }
+        timeZoneReceiver = null
+        try {
+            service.unregisterComponentCallbacks(configCallbacks)
+        } catch (_: Exception) {
+            // 未注册
+        }
+    }
+
+    private fun refreshTimeRow() {
+        val row = timeRow ?: return
+        val formatted = PanelTime.formatDateTime(occurredMs, TimeZone.getDefault())
+        row.text = formatted
+        row.contentDescription = "${labels.optString("time")} $formatted".trim()
+    }
+
+    private fun openDateTimeOverlay() {
+        if (dismissed || saving || photoBusy || pendingPhotoRequest != null) return
+        if (DateTimeOverlayHost.isShowing(root)) return
+        hideIme()
+        val lang = PanelTime.normalizeLang(data.optString("lang"))
+        overlayCallbackSessionId = 0L
+        awaitingOverlayCallback = true
+        val sessionId = DateTimeOverlayHost.open(
+            root,
+            occurredMs,
+            lang,
+            data.optBoolean("swapAmountColors", true),
+            theme.dark,
+            theme.scrim,
+            timeOverlayCallback,
+        )
+        if (awaitingOverlayCallback) {
+            overlayCallbackSessionId = sessionId
+            awaitingOverlayCallback = false
+        }
+        refreshControls()
+    }
+
+    /** 只接受当前打开会话的终态回调；宿主同步失败（session=0）也走同一条校验。 */
+    private fun acceptOverlayCallback(sessionId: Long): Boolean {
+        if (dismissed) return false
+        if (awaitingOverlayCallback) {
+            awaitingOverlayCallback = false
+            overlayCallbackSessionId = sessionId
+            return true
+        }
+        if (sessionId != overlayCallbackSessionId) return false
+        overlayCallbackSessionId = 0L
+        return true
+    }
+
+    /** 关闭 overlay 后按固定成功条件把无障碍焦点还给时间行；announce 只作补充。 */
+    private fun restoreTimeRowA11yFocus() {
+        uiHandler.post {
+            if (dismissed) return@post
+            val row = timeRow ?: return@post
+            val attached = row.isAttachedToWindow
+            val shown = row.isShown
+            val focusable = row.isFocusable
+            if (!attached || !shown || !focusable) {
+                DiagLog.line(
+                    service,
+                    "time row a11y focus unavailable attached=$attached shown=$shown focusable=$focusable",
+                )
+                return@post
+            }
+            val requested = row.requestFocus()
+            row.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_FOCUSED)
+            val a11yFocused =
+                row.performAccessibilityAction(
+                    AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS,
+                    null,
+                )
+            if (!requested || !a11yFocused) {
+                DiagLog.line(
+                    service,
+                    "time row a11y focus incomplete request=$requested a11y=$a11yFocused",
+                )
+                return@post
+            }
+            row.announceForAccessibility(labels.optString("time"))
         }
     }
 
@@ -489,6 +673,32 @@ class AutoPanel private constructor(
         body.addView(
             transferSection,
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) },
+        )
+
+        // 时间：单一可点语义节点，TalkBack 读「时间 + 日期时间」，点击进入同一滚轮。
+        val row =
+            TextView(service).apply {
+                minHeight = theme.dp(48)
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(theme.dp(12), theme.dp(10), theme.dp(12), theme.dp(10))
+                background = theme.rounded(theme.fill, 12)
+                setTextColor(theme.textPrimary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                isClickable = true
+                isFocusable = true
+                isFocusableInTouchMode = true
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                setOnClickListener { openDateTimeOverlay() }
+            }
+        timeRow = row
+        refreshTimeRow()
+        body.addView(
+            sectionLabel(labels.optString("time")),
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) },
+        )
+        body.addView(
+            row,
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(4) },
         )
 
         // 备注：快速与草稿两端都显示（ADR-0078 恢复快速面板备注）；三档类型都保留。
@@ -1163,6 +1373,13 @@ class AutoPanel private constructor(
         }
         if (this::remarkInput.isInitialized) remarkInput.isEnabled = !saving
         if (this::amountInput.isInitialized) amountInput.isEnabled = !saving
+        timeRow?.let { row ->
+            val enabled =
+                !saving && !photoBusy && pendingPhotoRequest == null &&
+                    !dismissed && !DateTimeOverlayHost.isShowing(root)
+            row.isEnabled = enabled
+            row.alpha = if (enabled) 1f else 0.55f
+        }
         if (this::photoAddButton.isInitialized) {
             val full = photos.size >= PanelPhotoStore.MAX_PANEL_PHOTOS
             val canAdd = !saving && !photoBusy && pendingPhotoRequest == null && !full
@@ -1220,6 +1437,7 @@ class AutoPanel private constructor(
         val targetNow = if (kind == 2) targetId else 0L
         val remarkNow = remarkInput.text.toString()
         val photosJsonSnap = buildStageManifest()
+        val occurredNow = occurredMs
         try {
             io.execute {
                 val code = try {
@@ -1232,6 +1450,7 @@ class AutoPanel private constructor(
                         targetNow,
                         remarkNow,
                         photosJsonSnap,
+                        occurredNow,
                     )
                 } catch (_: Throwable) {
                     ConfirmDraftCode.FAILED
@@ -1275,6 +1494,9 @@ class AutoPanel private constructor(
         val targetNow = if (kind == 2) targetId else 0L
         val remarkNow = remarkInput.text.toString()
         val photosJsonSnap = buildStageManifest()
+        val occurredNow = occurredMs
+        val zoneNow = TimeZone.getDefault()
+        val localDateNow = PanelTime.localDate(occurredNow, zoneNow)
         val dbPath = File(service.filesDir, "ledger.db").absolutePath
         try {
             io.execute {
@@ -1289,6 +1511,8 @@ class AutoPanel private constructor(
                         targetNow,
                         remarkNow,
                         photosJsonSnap,
+                        occurredNow,
+                        localDateNow,
                     )
                 } catch (_: Throwable) {
                     QuickEntry.ERR_STORAGE
@@ -1465,6 +1689,7 @@ class AutoPanel private constructor(
             if (event.keyCode == KeyEvent.KEYCODE_BACK) {
                 if (event.action == KeyEvent.ACTION_UP) {
                     when {
+                        DateTimeOverlayHost.dispatchBack(root) -> Unit
                         hideIme() -> Unit // 先收起输入法，保留面板与输入
                         confirmDialog != null -> {
                             val dialog = confirmDialog
