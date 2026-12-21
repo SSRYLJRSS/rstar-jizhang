@@ -1,6 +1,621 @@
 //! `api_impl::photo` — 由 `api.rs` 薄转发调用；公开 DTO/签名见 [`crate::api`]。
 
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use rusqlite::Connection;
+
 use crate::api::*;
+use crate::api_impl::core::with_writable_book_resolved_gate;
+use rstar_storage::photo_package::{
+    apply_staged_photo_package, preinspect_photo_package, probe_package_summary,
+    probe_preinspection_summary, stage_photo_package, PhotoImportHooks, PhotoImportMode,
+    PhotoImportOptions, PhotoImportProgress, PhotoImportReport, StagedPhotoPackage,
+    SPACE_RESERVED_BYTES,
+};
+use rstar_storage::photo_sync::ImportOrphanProtection;
+use rstar_storage::repo::{BookRepo, ConfigRepo};
+use rstar_storage::StorageError;
+
+const PHOTO_PKG_ERR_PREFIX: &str = "PHOTO_PKG_ERR:";
+const IMPORT_SESSION_TTL: Duration = Duration::from_millis(600_000);
+
+fn photo_pkg_err(code: &str, detail: &str) -> StorageError {
+    StorageError::Invalid(format!("{PHOTO_PKG_ERR_PREFIX}{code}: {detail}"))
+}
+
+fn photo_pkg_bridge_err(code: &str, detail: &str) -> BridgeError {
+    BridgeError {
+        message: format!("{PHOTO_PKG_ERR_PREFIX}{code}: {detail}"),
+    }
+}
+
+fn photo_error_code_from_message(message: &str) -> String {
+    if let Some(pos) = message.find(PHOTO_PKG_ERR_PREFIX) {
+        let rest = &message[pos + PHOTO_PKG_ERR_PREFIX.len()..];
+        let code = rest.split(':').next().unwrap_or("").trim();
+        if !code.is_empty() && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+            return format!("{PHOTO_PKG_ERR_PREFIX}{code}");
+        }
+    }
+    format!("{PHOTO_PKG_ERR_PREFIX}internal_error")
+}
+
+#[derive(Debug, Clone)]
+struct ImportSession {
+    state: PhotoImportStateDto,
+    processed_photos: i64,
+    total_photos: i64,
+    processed_rows: i64,
+    total_rows: i64,
+    result: Option<PhotoImportReportDto>,
+    error_code: Option<String>,
+    terminal_at: Option<Instant>,
+}
+
+impl ImportSession {
+    fn new(total_photos: i64) -> Self {
+        Self {
+            state: PhotoImportStateDto::Running,
+            processed_photos: 0,
+            total_photos,
+            processed_rows: 0,
+            total_rows: 0,
+            result: None,
+            error_code: None,
+            terminal_at: None,
+        }
+    }
+
+    fn is_active(&self) -> bool {
+        matches!(
+            self.state,
+            PhotoImportStateDto::Running
+                | PhotoImportStateDto::Finalizing
+                | PhotoImportStateDto::Canceling
+        )
+    }
+}
+
+#[derive(Debug)]
+struct ImportSessionTable {
+    next_id: i64,
+    sessions: HashMap<i64, ImportSession>,
+}
+
+impl ImportSessionTable {
+    fn new() -> Self {
+        Self {
+            next_id: 1,
+            sessions: HashMap::new(),
+        }
+    }
+
+    fn prune_expired(&mut self, now: Instant) {
+        self.sessions.retain(|_, session| {
+            !session
+                .terminal_at
+                .is_some_and(|at| now.saturating_duration_since(at) >= IMPORT_SESSION_TTL)
+        });
+    }
+
+    fn has_active(&self) -> bool {
+        self.sessions.values().any(ImportSession::is_active)
+    }
+
+    fn allocate_id(&mut self) -> i64 {
+        let id = self.next_id.max(1);
+        self.next_id = id.saturating_add(1);
+        id
+    }
+}
+
+static PHOTO_IMPORT_SESSIONS: OnceLock<Mutex<ImportSessionTable>> = OnceLock::new();
+
+fn import_sessions() -> &'static Mutex<ImportSessionTable> {
+    PHOTO_IMPORT_SESSIONS.get_or_init(|| Mutex::new(ImportSessionTable::new()))
+}
+
+fn lock_import_sessions() -> std::sync::MutexGuard<'static, ImportSessionTable> {
+    import_sessions()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+struct BeginTarget {
+    batch_id: i64,
+    row_count: i64,
+    file_name: String,
+    imported_at_ms: i64,
+}
+
+fn current_live_book_id(conn: &Connection) -> Result<Option<i64>, StorageError> {
+    if let Some(saved) = ConfigRepo::new(conn).get_i64(crate::api::CONFIG_CURRENT_BOOK)? {
+        if BookRepo::new(conn)
+            .get(saved)
+            .is_ok_and(|book| !book.deleted)
+        {
+            return Ok(Some(saved));
+        }
+    }
+    Ok(BookRepo::new(conn)
+        .list_all()?
+        .into_iter()
+        .next()
+        .map(|book| book.id))
+}
+
+fn current_live_book_for_write(conn: &Connection) -> Result<i64, StorageError> {
+    current_live_book_id(conn)?
+        .ok_or_else(|| photo_pkg_err("no_current_book", "当前没有未删除账本"))
+}
+
+fn photo_import_report_dto(report: PhotoImportReport) -> PhotoImportReportDto {
+    PhotoImportReportDto {
+        total: report.total,
+        imported: report.imported,
+        skipped: report.skipped,
+        batch_id: report.batch_id,
+        issues: report
+            .issues
+            .into_iter()
+            .map(|issue| CsvRowIssueDto {
+                line: issue.line,
+                code: issue.code,
+                reason: issue.reason,
+            })
+            .collect(),
+        photos_linked: report.photos_linked,
+        photos_written: report.photos_written,
+        photos_reused: report.photos_reused,
+        mode: match report.mode {
+            PhotoImportMode::New => PhotoImportModeDto::New,
+            PhotoImportMode::SupplementExisting => PhotoImportModeDto::SupplementExisting,
+        },
+        affected_rows: report.affected_rows,
+        supplemented_batch_id: report.supplemented_batch_id,
+        supplement_id: report.supplement_id,
+    }
+}
+
+fn photo_import_probe_dto(
+    probe: rstar_storage::photo_package::PhotoImportProbe,
+) -> PhotoImportProbeDto {
+    PhotoImportProbeDto {
+        total_photos: probe.total_photos,
+        total_uncompressed_bytes: probe.total_uncompressed_bytes,
+        supplement_target_batch_id: probe.supplement_target_batch_id,
+        supplement_target_row_count: probe.supplement_target_row_count,
+        supplement_target_file_name: probe.supplement_target_file_name,
+        supplement_target_imported_at_ms: probe.supplement_target_imported_at_ms,
+        conflict_rows: probe.conflict_rows,
+        conflict_items: probe
+            .conflict_items
+            .into_iter()
+            .map(|item| PhotoImportConflictRowDto {
+                data_row: item.data_row,
+                existing_photo_count: item.existing_photo_count,
+            })
+            .collect(),
+        invalid_img_rows: probe.invalid_img_rows,
+    }
+}
+
+fn photo_supplement_dto(
+    record: rstar_storage::photo_package::PhotoSupplementRecord,
+) -> PhotoSupplementDto {
+    PhotoSupplementDto {
+        supplement_id: record.supplement_id,
+        batch_id: record.batch_id,
+        created_at_ms: record.created_at_ms,
+        affected_rows: record.affected_rows,
+        source_file_name: record.source_file_name,
+        undone_at_ms: record.undone_at_ms,
+    }
+}
+
+pub(crate) fn photo_import_probe(path: String) -> Result<PhotoImportProbeDto, BridgeError> {
+    let package_path = PathBuf::from(path);
+    let inspection = rstar_storage::photo_package::inspect_photo_package(&package_path)?;
+    let probe = crate::api::with_conn(|conn| {
+        let Some(book_id) = current_live_book_id(conn)? else {
+            return Ok(rstar_storage::photo_package::PhotoImportProbe {
+                total_photos: inspection.total_photos,
+                total_uncompressed_bytes: inspection.total_photo_bytes,
+                ..Default::default()
+            });
+        };
+        probe_package_summary(conn, book_id, &inspection)
+    })?;
+    Ok(photo_import_probe_dto(probe))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn photo_import_begin(
+    path: String,
+    source_file_name: String,
+    photo_root: String,
+    now_ms: i64,
+    utc_offset_ms: i64,
+    allow_duplicate: bool,
+    mode: PhotoImportModeDto,
+    available_bytes: i64,
+) -> Result<PhotoImportSessionDto, BridgeError> {
+    let package_path = PathBuf::from(&path);
+    let photo_root_path = PathBuf::from(&photo_root);
+    let pre = preinspect_photo_package(&package_path)?;
+    let required = pre
+        .total_uncompressed_bytes
+        .saturating_add(SPACE_RESERVED_BYTES);
+    if available_bytes < required {
+        return Err(photo_pkg_bridge_err("insufficient_space", "可用空间不足"));
+    }
+    {
+        let mut table = lock_import_sessions();
+        table.prune_expired(Instant::now());
+        if table.has_active() {
+            return Err(photo_pkg_bridge_err("import_busy", "已有导入会话进行中"));
+        }
+    }
+    let storage_mode = match mode {
+        PhotoImportModeDto::New => PhotoImportMode::New,
+        PhotoImportModeDto::SupplementExisting => PhotoImportMode::SupplementExisting,
+    };
+    let target = crate::api::with_conn(|conn| {
+        let book_id = current_live_book_for_write(conn)?;
+        let probe = probe_preinspection_summary(conn, book_id, &pre)?;
+        match storage_mode {
+            PhotoImportMode::New => {
+                if !allow_duplicate && probe.supplement_target_batch_id != 0 {
+                    return Err(StorageError::Invalid(format!(
+                        "{}duplicate: 文件已于批次 #{} 导入，如需重复导入请允许重复",
+                        pre.ledger_kind.err_prefix(),
+                        probe.supplement_target_batch_id
+                    )));
+                }
+                Ok(BeginTarget {
+                    batch_id: 0,
+                    row_count: 0,
+                    file_name: String::new(),
+                    imported_at_ms: 0,
+                })
+            }
+            PhotoImportMode::SupplementExisting => {
+                if probe.supplement_target_batch_id == 0 {
+                    return Err(photo_pkg_err(
+                        "supplement_batch_not_found",
+                        "未找到来源一致的既有导入批次",
+                    ));
+                }
+                if probe.conflict_rows > 0 || probe.invalid_img_rows > 0 {
+                    return Err(photo_pkg_err(
+                        "supplement_target_has_photos",
+                        "目标账单已有图片或图片记录异常，不能补图",
+                    ));
+                }
+                Ok(BeginTarget {
+                    batch_id: probe.supplement_target_batch_id,
+                    row_count: probe.supplement_target_row_count,
+                    file_name: probe.supplement_target_file_name,
+                    imported_at_ms: probe.supplement_target_imported_at_ms,
+                })
+            }
+        }
+    })?;
+    let session_id = {
+        let mut table = lock_import_sessions();
+        table.prune_expired(Instant::now());
+        if table.has_active() {
+            return Err(photo_pkg_bridge_err("import_busy", "已有导入会话进行中"));
+        }
+        let id = table.allocate_id();
+        table
+            .sessions
+            .insert(id, ImportSession::new(pre.total_photos));
+        id
+    };
+    let opts = PhotoImportOptions {
+        source_file_name,
+        photo_root: photo_root_path,
+        session_id,
+        now_ms,
+        utc_offset_ms,
+        allow_duplicate,
+        mode: storage_mode,
+        available_bytes,
+    };
+    let spawn = std::thread::Builder::new()
+        .name(format!("photo-import-{session_id}"))
+        .spawn(move || photo_import_worker_entry(session_id, package_path, opts));
+    if spawn.is_err() {
+        lock_import_sessions().sessions.remove(&session_id);
+        return Err(photo_pkg_bridge_err("internal_error", "启动导入线程失败"));
+    }
+    Ok(PhotoImportSessionDto {
+        session_id,
+        supplement_target_batch_id: target.batch_id,
+        supplement_target_row_count: target.row_count,
+        supplement_target_file_name: target.file_name,
+        supplement_target_imported_at_ms: target.imported_at_ms,
+    })
+}
+
+pub(crate) fn photo_import_poll(session_id: i64) -> Result<PhotoImportProgressDto, BridgeError> {
+    let mut table = lock_import_sessions();
+    table.prune_expired(Instant::now());
+    let Some(session) = table.sessions.get(&session_id) else {
+        return Err(photo_pkg_bridge_err(
+            "session_not_found",
+            "导入会话不存在或已过期",
+        ));
+    };
+    Ok(PhotoImportProgressDto {
+        state: session.state,
+        processed_photos: session.processed_photos,
+        total_photos: session.total_photos,
+        processed_rows: session.processed_rows,
+        total_rows: session.total_rows,
+        result: session.result.clone(),
+        error_code: session.error_code.clone(),
+    })
+}
+
+pub(crate) fn photo_import_cancel(session_id: i64) -> Result<bool, BridgeError> {
+    let mut table = lock_import_sessions();
+    table.prune_expired(Instant::now());
+    let Some(session) = table.sessions.get_mut(&session_id) else {
+        return Err(photo_pkg_bridge_err(
+            "session_not_found",
+            "导入会话不存在或已过期",
+        ));
+    };
+    if session.state == PhotoImportStateDto::Running {
+        session.state = PhotoImportStateDto::Canceling;
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+fn photo_import_is_canceled(session_id: i64) -> bool {
+    lock_import_sessions()
+        .sessions
+        .get(&session_id)
+        .is_some_and(|session| session.state == PhotoImportStateDto::Canceling)
+}
+
+fn photo_import_update_progress(session_id: i64, progress: &PhotoImportProgress) {
+    let mut table = lock_import_sessions();
+    if let Some(session) = table.sessions.get_mut(&session_id) {
+        if session.is_active() {
+            session.processed_photos = progress.processed_photos;
+            session.total_photos = progress.total_photos;
+            session.processed_rows = progress.processed_rows;
+            session.total_rows = progress.total_rows;
+        }
+    }
+}
+
+fn cleanup_import_staging(photo_root: &Path, session_id: i64) {
+    let _ = std::fs::remove_dir_all(
+        photo_root
+            .join(".import-staging")
+            .join(session_id.to_string()),
+    );
+}
+
+fn finish_import_session_done(session_id: i64, report: PhotoImportReport) {
+    let dto = photo_import_report_dto(report);
+    let mut table = lock_import_sessions();
+    if let Some(session) = table.sessions.get_mut(&session_id) {
+        let total_photos = dto.photos_linked.max(session.total_photos);
+        let total_rows = dto.total.max(session.total_rows);
+        session.state = PhotoImportStateDto::Done;
+        session.processed_photos = total_photos;
+        session.total_photos = total_photos;
+        session.processed_rows = total_rows;
+        session.total_rows = total_rows;
+        session.result = Some(dto);
+        session.error_code = None;
+        session.terminal_at = Some(Instant::now());
+    }
+}
+
+fn finish_import_session_failed(session_id: i64, message: &str, photo_root: &Path) {
+    let code = photo_error_code_from_message(message);
+    let mut table = lock_import_sessions();
+    if let Some(session) = table.sessions.get_mut(&session_id) {
+        if session.is_active() {
+            session.state = PhotoImportStateDto::Failed;
+            session.result = None;
+            session.error_code = Some(code);
+            session.terminal_at = Some(Instant::now());
+        }
+    }
+    drop(table);
+    cleanup_import_staging(photo_root, session_id);
+}
+
+fn finish_import_session_canceled(session_id: i64, photo_root: &Path) {
+    let mut table = lock_import_sessions();
+    if let Some(session) = table.sessions.get_mut(&session_id) {
+        if session.is_active() {
+            session.state = PhotoImportStateDto::Canceled;
+            session.result = None;
+            session.error_code = Some(format!("{PHOTO_PKG_ERR_PREFIX}canceled"));
+            session.terminal_at = Some(Instant::now());
+        }
+    }
+    drop(table);
+    cleanup_import_staging(photo_root, session_id);
+}
+
+#[cfg(test)]
+static FORCE_WORKER_PANIC: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+fn photo_import_worker_entry(session_id: i64, package_path: PathBuf, opts: PhotoImportOptions) {
+    let photo_root = opts.photo_root.clone();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_import_worker(session_id, &package_path, &opts)
+    }));
+    if result.is_err() {
+        let mut table = lock_import_sessions();
+        if let Some(session) = table.sessions.get_mut(&session_id) {
+            if session.is_active() {
+                session.state = PhotoImportStateDto::Failed;
+                session.result = None;
+                session.error_code = Some(format!("{PHOTO_PKG_ERR_PREFIX}internal_error"));
+                session.terminal_at = Some(Instant::now());
+            }
+        }
+        drop(table);
+        cleanup_import_staging(&photo_root, session_id);
+    }
+}
+
+fn run_import_worker(session_id: i64, package_path: &Path, opts: &PhotoImportOptions) {
+    #[cfg(test)]
+    if FORCE_WORKER_PANIC.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        panic!("forced photo import worker panic");
+    }
+    let is_canceled = || photo_import_is_canceled(session_id);
+    let on_progress = |progress: &PhotoImportProgress| {
+        photo_import_update_progress(session_id, progress);
+    };
+    let hooks = PhotoImportHooks {
+        is_canceled: Some(&is_canceled),
+        on_progress: Some(&on_progress),
+    };
+    let staged = match stage_photo_package(package_path, opts, &hooks) {
+        Ok(staged) => staged,
+        Err(err) => {
+            let message = err.to_string();
+            let canceled = photo_error_code_from_message(&message)
+                == format!("{PHOTO_PKG_ERR_PREFIX}canceled");
+            let state = {
+                let table = lock_import_sessions();
+                table.sessions.get(&session_id).map(|session| session.state)
+            };
+            if canceled || state == Some(PhotoImportStateDto::Canceling) {
+                finish_import_session_canceled(session_id, &opts.photo_root);
+            } else {
+                finish_import_session_failed(session_id, &message, &opts.photo_root);
+            }
+            return;
+        }
+    };
+    let proceed = {
+        let mut table = lock_import_sessions();
+        match table.sessions.get_mut(&session_id) {
+            Some(session) if session.state == PhotoImportStateDto::Canceling => {
+                session.state = PhotoImportStateDto::Canceled;
+                session.result = None;
+                session.error_code = Some(format!("{PHOTO_PKG_ERR_PREFIX}canceled"));
+                session.terminal_at = Some(Instant::now());
+                false
+            }
+            Some(session)
+                if session.state == PhotoImportStateDto::Running
+                    || session.state == PhotoImportStateDto::Finalizing =>
+            {
+                session.state = PhotoImportStateDto::Finalizing;
+                true
+            }
+            _ => false,
+        }
+    };
+    if !proceed {
+        drop(staged);
+        cleanup_import_staging(&opts.photo_root, session_id);
+        return;
+    }
+    match photo_import_finalize_on(session_id, opts, staged, &hooks) {
+        Ok(report) => finish_import_session_done(session_id, report),
+        Err(err) => finish_import_session_failed(session_id, &err.message, &opts.photo_root),
+    }
+}
+
+/// worker 最终短临界区：只调用一次写门，内部完成复检、落位与提交。
+fn photo_import_finalize_on(
+    _session_id: i64,
+    opts: &PhotoImportOptions,
+    staged: StagedPhotoPackage,
+    hooks: &PhotoImportHooks<'_>,
+) -> Result<PhotoImportReport, BridgeError> {
+    with_writable_book_resolved_gate(current_live_book_for_write, |conn| {
+        let book_id = current_live_book_for_write(conn)?;
+        apply_staged_photo_package(conn, book_id, opts, staged, hooks)
+    })
+}
+
+pub(crate) fn cleanup_photo_import_orphans(
+    photo_root: String,
+    now_ms: i64,
+) -> Result<i64, BridgeError> {
+    let active_staging_sessions: BTreeSet<i64> = {
+        let mut table = lock_import_sessions();
+        table.prune_expired(Instant::now());
+        table
+            .sessions
+            .iter()
+            .filter(|(_, session)| session.is_active())
+            .map(|(id, _)| *id)
+            .collect()
+    };
+    let photo_root = PathBuf::from(photo_root);
+    with_writable_book_resolved_gate(current_live_book_for_write, |conn| {
+        let book_id = current_live_book_for_write(conn)?;
+        let protection = ImportOrphanProtection {
+            active_created_keys: BTreeSet::new(),
+            active_staging_sessions: active_staging_sessions.clone(),
+        };
+        let removed = rstar_storage::photo_sync::prune_import_orphans(
+            conn,
+            &photo_root,
+            book_id,
+            now_ms,
+            &protection,
+        )?;
+        Ok(i64::try_from(removed).unwrap_or(i64::MAX))
+    })
+}
+
+pub(crate) fn undo_photo_supplement(
+    supplement_id: i64,
+    now_ms: i64,
+) -> Result<PhotoImportUndoReportDto, BridgeError> {
+    let photo_root = crate::api_impl::backup::rstar_paths()?.2;
+    let report = with_writable_book_resolved_gate(current_live_book_for_write, |conn| {
+        let book_id = current_live_book_for_write(conn)?;
+        rstar_storage::photo_package::undo_photo_supplement(
+            conn,
+            book_id,
+            &photo_root,
+            supplement_id,
+            now_ms,
+        )
+    })?;
+    Ok(PhotoImportUndoReportDto {
+        supplement_id: report.supplement_id,
+        affected_rows: report.affected_rows,
+        removed_keys: report.removed_keys,
+        removed_files: report.removed_files,
+    })
+}
+
+pub(crate) fn list_photo_supplements(
+    batch_id: i64,
+) -> Result<Vec<PhotoSupplementDto>, BridgeError> {
+    crate::api::with_conn(|conn| {
+        let book_id = current_live_book_for_write(conn)?;
+        let records =
+            rstar_storage::photo_package::list_photo_supplements(conn, book_id, batch_id)?;
+        Ok(records.into_iter().map(photo_supplement_dto).collect())
+    })
+}
 
 /// 把某账本照片目录打包为 ZIP（含 manifest.csv）。
 pub(crate) fn export_photos_zip(
@@ -52,4 +667,945 @@ pub(crate) fn photo_snapshot_scan(
         key_set_sha256: scan.key_set_sha256,
         generation: scan.generation,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+    use rusqlite::OptionalExtension;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    const TEST_NOW_MS: i64 = 1_786_761_000_000;
+    const TEST_TZ_CN: i64 = 8 * 3_600_000;
+    const OLD_MTIME_MS: u64 = 1_700_000_000_000;
+
+    static TEST_SEQ: AtomicUsize = AtomicUsize::new(0);
+
+    fn reset_import_sessions_for_test() {
+        *lock_import_sessions() = ImportSessionTable::new();
+    }
+
+    struct PhotoTestGuard {
+        dir: PathBuf,
+        photo_root: PathBuf,
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl PhotoTestGuard {
+        fn new(tag: &str) -> Self {
+            let lock = crate::api::BRIDGE_TEST_GLOBALS_LOCK
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            reset_import_sessions_for_test();
+            FORCE_WORKER_PANIC.store(false, Ordering::SeqCst);
+            let unique = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let dir = std::env::temp_dir().join(format!(
+                "rstar-photo-bridge-{tag}-{}-{}-{unique}",
+                std::process::id(),
+                TEST_SEQ.fetch_add(1, Ordering::Relaxed)
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let photo_root = dir.join("rstar-photos");
+            std::fs::create_dir_all(photo_root.join("gen-test").join("photos")).unwrap();
+            std::fs::write(photo_root.join("CURRENT"), "gen-test").unwrap();
+            let db_path = dir.join("ledger.db");
+            let conn = rstar_storage::open_new(&db_path).unwrap();
+            rstar_storage::seed::seed_default_data(&conn).unwrap();
+            *crate::api::CONN
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(conn);
+            *crate::api::DB_PATH
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(db_path);
+            *crate::api::PENDING_MIGRATION
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+            Self {
+                dir,
+                photo_root,
+                _lock: lock,
+            }
+        }
+
+        fn package(&self, name: &str, bytes: &[u8]) -> PathBuf {
+            let path = self.dir.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        }
+
+        fn photo_root_string(&self) -> String {
+            self.photo_root.to_string_lossy().into_owned()
+        }
+
+        fn book_dir(&self, book_id: i64) -> PathBuf {
+            self.photo_root
+                .join("gen-test")
+                .join("photos")
+                .join(format!("book_{book_id}"))
+        }
+
+        fn staging_dir(&self, session_id: i64) -> PathBuf {
+            self.photo_root
+                .join(".import-staging")
+                .join(session_id.to_string())
+        }
+    }
+
+    impl Drop for PhotoTestGuard {
+        fn drop(&mut self) {
+            reset_import_sessions_for_test();
+            FORCE_WORKER_PANIC.store(false, Ordering::SeqCst);
+            *crate::api::CONN
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+            *crate::api::DB_PATH
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+            *crate::api::PENDING_MIGRATION
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = 0xFFFF_FFFFu32;
+        for &byte in data {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+
+    fn build_stored_zip(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
+        let mut data = Vec::new();
+        let mut central = Vec::new();
+        for (name, bytes) in entries {
+            let name_bytes = name.as_bytes();
+            let crc = crc32(bytes);
+            let size = u32::try_from(bytes.len()).unwrap();
+            let name_len = u16::try_from(name_bytes.len()).unwrap();
+            let offset = u32::try_from(data.len()).unwrap();
+            data.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+            data.extend_from_slice(&20u16.to_le_bytes());
+            data.extend_from_slice(&0x0800u16.to_le_bytes());
+            data.extend_from_slice(&0u16.to_le_bytes());
+            data.extend_from_slice(&0u16.to_le_bytes());
+            data.extend_from_slice(&0x0021u16.to_le_bytes());
+            data.extend_from_slice(&crc.to_le_bytes());
+            data.extend_from_slice(&size.to_le_bytes());
+            data.extend_from_slice(&size.to_le_bytes());
+            data.extend_from_slice(&name_len.to_le_bytes());
+            data.extend_from_slice(&0u16.to_le_bytes());
+            data.extend_from_slice(name_bytes);
+            data.extend_from_slice(bytes);
+
+            central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+            central.extend_from_slice(&20u16.to_le_bytes());
+            central.extend_from_slice(&20u16.to_le_bytes());
+            central.extend_from_slice(&0x0800u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0x0021u16.to_le_bytes());
+            central.extend_from_slice(&crc.to_le_bytes());
+            central.extend_from_slice(&size.to_le_bytes());
+            central.extend_from_slice(&size.to_le_bytes());
+            central.extend_from_slice(&name_len.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u32.to_le_bytes());
+            central.extend_from_slice(&offset.to_le_bytes());
+            central.extend_from_slice(name_bytes);
+        }
+        let cd_offset = u32::try_from(data.len()).unwrap();
+        let cd_size = u32::try_from(central.len()).unwrap();
+        let entry_count = u16::try_from(entries.len()).unwrap();
+        data.extend_from_slice(&central);
+        data.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        data.extend_from_slice(&0u16.to_le_bytes());
+        data.extend_from_slice(&0u16.to_le_bytes());
+        data.extend_from_slice(&entry_count.to_le_bytes());
+        data.extend_from_slice(&entry_count.to_le_bytes());
+        data.extend_from_slice(&cd_size.to_le_bytes());
+        data.extend_from_slice(&cd_offset.to_le_bytes());
+        data.extend_from_slice(&0u16.to_le_bytes());
+        data
+    }
+
+    fn jpeg(tag: &[u8]) -> Vec<u8> {
+        let mut out = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10];
+        out.extend_from_slice(b"JFIF\0\x01");
+        out.extend_from_slice(tag);
+        out
+    }
+
+    fn ledger_csv(rows: usize) -> String {
+        let mut out = format!("{}\r\n", rstar_storage::csvio::HEADER);
+        for i in 0..rows {
+            let day = (i % 28) + 1;
+            out.push_str(&format!(
+                "支出,2026-11-{day:02} 08:00:00,餐饮,早餐,{}.00,现金,,,,,,,,CNY,,,,\r\n",
+                i + 1
+            ));
+        }
+        out
+    }
+
+    fn build_photo_package(ledger: &str, photos: &[(i64, i64, &str, Vec<u8>)]) -> Vec<u8> {
+        let mut photos_csv = String::from("数据行号,图片顺序,图片路径,SHA256\r\n");
+        let mut entries = vec![
+            ("ledger.csv".to_string(), ledger.as_bytes().to_vec()),
+            ("photos.csv".to_string(), Vec::new()),
+        ];
+        for (data_row, order, path, bytes) in photos {
+            photos_csv.push_str(&format!(
+                "{data_row},{order},{path},{}\r\n",
+                rstar_storage::tabular_import::sha256_hex(bytes)
+            ));
+            entries.push(((*path).to_string(), bytes.clone()));
+        }
+        entries[1].1 = photos_csv.into_bytes();
+        build_stored_zip(&entries)
+    }
+
+    fn import_standard_csv(guard: &PhotoTestGuard, name: &str, ledger: &str) -> i64 {
+        let path = guard.dir.join(name);
+        std::fs::write(&path, ledger).unwrap();
+        let report = crate::api::import_csv(
+            path.to_string_lossy().into_owned(),
+            TEST_NOW_MS,
+            TEST_TZ_CN,
+            Some(false),
+        )
+        .unwrap();
+        report.batch_id
+    }
+
+    fn begin_import(
+        guard: &PhotoTestGuard,
+        path: &Path,
+        source_file_name: &str,
+        mode: PhotoImportModeDto,
+        allow_duplicate: bool,
+        available_bytes: i64,
+    ) -> Result<PhotoImportSessionDto, BridgeError> {
+        photo_import_begin(
+            path.to_string_lossy().into_owned(),
+            source_file_name.to_string(),
+            guard.photo_root_string(),
+            TEST_NOW_MS,
+            TEST_TZ_CN,
+            allow_duplicate,
+            mode,
+            available_bytes,
+        )
+    }
+
+    fn wait_terminal(session_id: i64) -> PhotoImportProgressDto {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let progress = photo_import_poll(session_id).unwrap();
+            if !progress.state.is_active() {
+                return progress;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "import session timed out: {:?}",
+                progress
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn set_all_details_img_json(value: Option<&str>) {
+        crate::api::with_conn(|conn| {
+            conn.execute("UPDATE details SET img_json = ?1", [value])?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn detail_img_json_row(offset: usize) -> Option<String> {
+        crate::api::with_conn(|conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT img_json FROM details ORDER BY id ASC LIMIT 1 OFFSET ?1",
+                    [i64::try_from(offset).unwrap()],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .optional()?)
+        })
+        .unwrap()
+        .flatten()
+    }
+
+    fn count_files(dir: &Path) -> usize {
+        if !dir.is_dir() {
+            return 0;
+        }
+        std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+            .count()
+    }
+
+    fn set_current_book(book_id: i64) {
+        crate::api::with_conn(|conn| {
+            ConfigRepo::new(conn)
+                .set_i64(crate::api::CONFIG_CURRENT_BOOK, book_id)
+                .map(|_| ())
+        })
+        .unwrap();
+    }
+
+    fn set_mtime_ms(path: &Path, mtime_ms: u64) {
+        let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(UNIX_EPOCH + Duration::from_millis(mtime_ms))
+            .unwrap();
+    }
+
+    trait StateActive {
+        fn is_active(&self) -> bool;
+    }
+
+    impl StateActive for PhotoImportStateDto {
+        fn is_active(&self) -> bool {
+            matches!(
+                self,
+                PhotoImportStateDto::Running
+                    | PhotoImportStateDto::Finalizing
+                    | PhotoImportStateDto::Canceling
+            )
+        }
+    }
+
+    #[test]
+    fn probe_conflict_counts_and_begin_rejection() {
+        let guard = PhotoTestGuard::new("probe-conflict");
+        let ledger = ledger_csv(4);
+        let base_batch = import_standard_csv(&guard, "base.csv", &ledger);
+        crate::api::with_conn(|conn| {
+            conn.execute(
+                "UPDATE details SET img_json = '{\"s\":[]}' WHERE id = (SELECT id FROM details ORDER BY id LIMIT 1 OFFSET 0)",
+                [],
+            )?;
+            conn.execute(
+                "UPDATE details SET img_json = '{\"s\":[\"book_1/valid.jpg\",\"/absolute/path\"]}' WHERE id = (SELECT id FROM details ORDER BY id LIMIT 1 OFFSET 1)",
+                [],
+            )?;
+            conn.execute(
+                "UPDATE details SET img_json = '{bad' WHERE id = (SELECT id FROM details ORDER BY id LIMIT 1 OFFSET 2)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let package = build_photo_package(&ledger, &[]);
+        let path = guard.package("probe.zip", &package);
+
+        let probe = photo_import_probe(path.to_string_lossy().into_owned()).unwrap();
+        assert_eq!(probe.supplement_target_batch_id, base_batch);
+        assert_eq!(probe.conflict_rows, 1);
+        assert_eq!(probe.conflict_items.len(), 1);
+        assert_eq!(probe.conflict_items[0].data_row, 2);
+        assert_eq!(probe.conflict_items[0].existing_photo_count, 1);
+        assert_eq!(probe.invalid_img_rows, 2);
+
+        let err = begin_import(
+            &guard,
+            &path,
+            "probe.zip",
+            PhotoImportModeDto::SupplementExisting,
+            false,
+            i64::MAX,
+        )
+        .unwrap_err();
+        assert!(
+            err.message
+                .contains("PHOTO_PKG_ERR:supplement_target_has_photos"),
+            "err={}",
+            err.message
+        );
+        assert!(lock_import_sessions().sessions.is_empty());
+
+        // 清空所有图片记录后，{"s":[]} 与 NULL 不构成补图冲突，begin 可正常完成。
+        set_all_details_img_json(None);
+        crate::api::with_conn(|conn| {
+            conn.execute(
+                "UPDATE details SET img_json = '{\"s\":[]}' WHERE id = (SELECT id FROM details ORDER BY id LIMIT 1)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let probe = photo_import_probe(path.to_string_lossy().into_owned()).unwrap();
+        assert_eq!(probe.conflict_rows, 0);
+        assert!(probe.conflict_items.is_empty());
+        assert_eq!(probe.invalid_img_rows, 0);
+        // probe 之后目标行被写入图片：begin 必须按当前库重新复检并拒绝。
+        crate::api::with_conn(|conn| {
+            conn.execute(
+                "UPDATE details SET img_json = '{\"s\":[\"book_1/raced.jpg\"]}' WHERE id = (SELECT id FROM details ORDER BY id LIMIT 1)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let err = begin_import(
+            &guard,
+            &path,
+            "probe.zip",
+            PhotoImportModeDto::SupplementExisting,
+            false,
+            i64::MAX,
+        )
+        .unwrap_err();
+        assert!(
+            err.message
+                .contains("PHOTO_PKG_ERR:supplement_target_has_photos"),
+            "err={}",
+            err.message
+        );
+        assert!(lock_import_sessions().sessions.is_empty());
+        set_all_details_img_json(None);
+        let session = begin_import(
+            &guard,
+            &path,
+            "probe.zip",
+            PhotoImportModeDto::SupplementExisting,
+            false,
+            i64::MAX,
+        )
+        .unwrap();
+        let done = wait_terminal(session.session_id);
+        assert_eq!(done.state, PhotoImportStateDto::Done);
+        assert_eq!(
+            done.result.as_ref().map(|r| r.mode),
+            Some(PhotoImportModeDto::SupplementExisting)
+        );
+    }
+
+    #[test]
+    fn probe_conflict_items_are_capped_at_200_for_201_and_200_rows() {
+        for rows in [200usize, 201usize] {
+            let guard = PhotoTestGuard::new("probe-cap");
+            let ledger = ledger_csv(rows);
+            import_standard_csv(&guard, "base.csv", &ledger);
+            set_all_details_img_json(Some(r#"{"s":["book_1/x.jpg"]}"#));
+            let path = guard.package("cap.zip", &build_photo_package(&ledger, &[]));
+            let probe = photo_import_probe(path.to_string_lossy().into_owned()).unwrap();
+            assert_eq!(probe.conflict_rows, i64::try_from(rows).unwrap());
+            assert_eq!(probe.conflict_items.len(), 200);
+            assert_eq!(probe.invalid_img_rows, 0);
+            assert_eq!(probe.conflict_items.first().unwrap().data_row, 1);
+            assert_eq!(probe.conflict_items.last().unwrap().data_row, 200);
+        }
+    }
+
+    #[test]
+    fn supplement_flow_audit_undo_and_source_name_sanitization() {
+        let guard = PhotoTestGuard::new("supplement-flow");
+        let ledger = ledger_csv(1);
+        let base_batch = import_standard_csv(&guard, "base.csv", &ledger);
+        let photo = jpeg(b"bridge-supplement");
+        let photo_sha = rstar_storage::tabular_import::sha256_hex(&photo);
+        let package = build_photo_package(&ledger, &[(1, 1, "photos/r1/1.jpg", photo.clone())]);
+        let path = guard.package("supplement.zip", &package);
+        let long_name = format!("C:\\fake\\dir\\{}.zip", "a".repeat(220));
+        let session = begin_import(
+            &guard,
+            &path,
+            &long_name,
+            PhotoImportModeDto::SupplementExisting,
+            false,
+            i64::MAX,
+        )
+        .unwrap();
+        assert_eq!(session.supplement_target_batch_id, base_batch);
+        assert_eq!(session.supplement_target_row_count, 1);
+        let done = wait_terminal(session.session_id);
+        assert_eq!(done.state, PhotoImportStateDto::Done);
+        let report = done.result.unwrap();
+        assert_eq!(report.mode, PhotoImportModeDto::SupplementExisting);
+        assert_eq!(report.supplemented_batch_id, base_batch);
+        assert!(report.supplement_id > 0);
+        assert_eq!(report.affected_rows, 1);
+        assert_eq!(report.photos_linked, 1);
+        assert_eq!(report.photos_written, 1);
+        let expected_name = "a".repeat(200);
+        let stored_name: String = crate::api::with_conn(|conn| {
+            Ok(conn.query_row(
+                "SELECT source_file_name FROM photo_supplement_ops WHERE id = ?1",
+                [report.supplement_id],
+                |row| row.get(0),
+            )?)
+        })
+        .unwrap();
+        assert_eq!(stored_name, expected_name);
+        assert!(guard
+            .book_dir(1)
+            .join(format!("import_{photo_sha}.jpg"))
+            .is_file());
+
+        let list = photo_import_list_for_test(base_batch);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].supplement_id, report.supplement_id);
+        assert_eq!(list[0].source_file_name, expected_name);
+        assert_eq!(list[0].undone_at_ms, None);
+
+        let undo = undo_photo_supplement(report.supplement_id, TEST_NOW_MS + 1).unwrap();
+        assert_eq!(undo.supplement_id, report.supplement_id);
+        assert_eq!(undo.affected_rows, 1);
+        assert_eq!(undo.removed_keys, 1);
+        assert_eq!(undo.removed_files, 1);
+        assert!(!guard
+            .book_dir(1)
+            .join(format!("import_{photo_sha}.jpg"))
+            .exists());
+        let detail_count: i64 = crate::api::with_conn(|conn| {
+            Ok(conn.query_row("SELECT COUNT(*) FROM details", [], |row| row.get(0))?)
+        })
+        .unwrap();
+        assert_eq!(detail_count, 1);
+        assert_eq!(detail_img_json_row(0), None);
+        let list = photo_import_list_for_test(base_batch);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].undone_at_ms, Some(TEST_NOW_MS + 1));
+    }
+
+    fn photo_import_list_for_test(batch_id: i64) -> Vec<PhotoSupplementDto> {
+        list_photo_supplements(batch_id).unwrap()
+    }
+
+    #[test]
+    fn new_import_duplicate_allow_duplicate_and_source_name() {
+        let guard = PhotoTestGuard::new("new-dup");
+        let ledger = ledger_csv(1);
+        let base_batch = import_standard_csv(&guard, "base.csv", &ledger);
+        let photo = jpeg(b"bridge-new");
+        let package = build_photo_package(&ledger, &[(1, 1, "photos/r1/1.jpg", photo.clone())]);
+        let path = guard.package("new.zip", &package);
+
+        let err = begin_import(
+            &guard,
+            &path,
+            "new.zip",
+            PhotoImportModeDto::New,
+            false,
+            i64::MAX,
+        )
+        .unwrap_err();
+        assert!(
+            err.message.contains("CSV_ERR:duplicate:")
+                && err.message.contains(&format!("#{base_batch}")),
+            "err={}",
+            err.message
+        );
+
+        let source_name = "C:\\fake\\dir\\Picked Name.zip";
+        let session = begin_import(
+            &guard,
+            &path,
+            source_name,
+            PhotoImportModeDto::New,
+            true,
+            i64::MAX,
+        )
+        .unwrap();
+        assert_eq!(session.supplement_target_batch_id, 0);
+        let done = wait_terminal(session.session_id);
+        assert_eq!(done.state, PhotoImportStateDto::Done);
+        let report = done.result.unwrap();
+        assert_eq!(report.mode, PhotoImportModeDto::New);
+        assert_ne!(report.batch_id, base_batch);
+        assert_eq!(report.supplemented_batch_id, 0);
+        assert_eq!(report.supplement_id, 0);
+        assert_eq!(report.affected_rows, report.imported);
+        let (source, file_name): (String, String) = crate::api::with_conn(|conn| {
+            Ok(conn.query_row(
+                "SELECT source, file_name FROM import_batches WHERE id = ?1",
+                [report.batch_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?)
+        })
+        .unwrap();
+        assert_eq!(source, "photo_csv");
+        assert_eq!(file_name, "Picked Name.zip");
+        assert!(photo_import_list_for_test(base_batch).is_empty());
+    }
+
+    #[test]
+    fn ledger_row_error_completes_with_issues_and_no_files() {
+        let guard = PhotoTestGuard::new("row-error");
+        let ledger = ledger_csv(1).replace(",1.00,", ",abc,");
+        let photo = jpeg(b"row-error-photo");
+        let package = build_photo_package(&ledger, &[(1, 1, "photos/r1/1.jpg", photo)]);
+        let path = guard.package("row-error.zip", &package);
+        let session = begin_import(
+            &guard,
+            &path,
+            "row-error.zip",
+            PhotoImportModeDto::New,
+            false,
+            i64::MAX,
+        )
+        .unwrap();
+        let done = wait_terminal(session.session_id);
+        assert_eq!(done.state, PhotoImportStateDto::Done);
+        let report = done.result.unwrap();
+        assert_eq!(report.imported, 0);
+        assert_eq!(report.batch_id, 0);
+        assert!(!report.issues.is_empty());
+        assert_eq!(report.issues[0].code, "csv_amount_overflow");
+        assert_eq!(report.photos_written, 0);
+        assert_eq!(count_files(&guard.book_dir(1)), 0);
+        assert!(!guard.staging_dir(session.session_id).exists());
+    }
+
+    #[test]
+    fn insufficient_space_uses_exact_boundary() {
+        let guard = PhotoTestGuard::new("space");
+        let ledger = ledger_csv(1);
+        let photo = jpeg(b"space-photo");
+        let total_uncompressed = i64::try_from(photo.len()).unwrap();
+        let required = total_uncompressed + SPACE_RESERVED_BYTES;
+        let package = build_photo_package(&ledger, &[(1, 1, "photos/r1/1.jpg", photo)]);
+        let path = guard.package("space.zip", &package);
+        let err = begin_import(
+            &guard,
+            &path,
+            "space.zip",
+            PhotoImportModeDto::New,
+            false,
+            required - 1,
+        )
+        .unwrap_err();
+        assert!(
+            err.message.contains("PHOTO_PKG_ERR:insufficient_space"),
+            "err={}",
+            err.message
+        );
+        assert!(lock_import_sessions().sessions.is_empty());
+
+        let session = begin_import(
+            &guard,
+            &path,
+            "space.zip",
+            PhotoImportModeDto::New,
+            false,
+            required,
+        )
+        .unwrap();
+        let done = wait_terminal(session.session_id);
+        assert_eq!(done.state, PhotoImportStateDto::Done);
+    }
+
+    #[test]
+    fn cancel_before_finalize_is_zero_write_and_finalizing_ignores_cancel() {
+        let guard = PhotoTestGuard::new("cancel-state");
+        let ledger = ledger_csv(1);
+        let photo = jpeg(b"cancel-photo");
+        let package = build_photo_package(&ledger, &[(1, 1, "photos/r1/1.jpg", photo)]);
+        let path = guard.package("cancel.zip", &package);
+        let staging = guard.staging_dir(100);
+        std::fs::create_dir_all(&staging).unwrap();
+        std::fs::write(staging.join("junk.part"), b"partial").unwrap();
+        {
+            let mut table = lock_import_sessions();
+            table.next_id = 101;
+            table.sessions.insert(100, ImportSession::new(1));
+        }
+        assert!(photo_import_cancel(100).unwrap());
+        assert_eq!(
+            photo_import_poll(100).unwrap().state,
+            PhotoImportStateDto::Canceling
+        );
+        assert!(!photo_import_cancel(100).unwrap(), "二次取消幂等返回 false");
+        let opts = PhotoImportOptions {
+            source_file_name: "cancel.zip".into(),
+            photo_root: guard.photo_root.clone(),
+            session_id: 100,
+            now_ms: TEST_NOW_MS,
+            utc_offset_ms: TEST_TZ_CN,
+            allow_duplicate: false,
+            mode: PhotoImportMode::New,
+            available_bytes: i64::MAX,
+        };
+        run_import_worker(100, &path, &opts);
+        let canceled = photo_import_poll(100).unwrap();
+        assert_eq!(canceled.state, PhotoImportStateDto::Canceled);
+        assert_eq!(
+            canceled.error_code.as_deref(),
+            Some("PHOTO_PKG_ERR:canceled")
+        );
+        assert!(!staging.exists());
+        assert_eq!(count_files(&guard.book_dir(1)), 0);
+        assert_eq!(detail_img_json_row(0), None);
+
+        reset_import_sessions_for_test();
+        {
+            let mut table = lock_import_sessions();
+            table.next_id = 201;
+            let mut session = ImportSession::new(1);
+            session.state = PhotoImportStateDto::Finalizing;
+            table.sessions.insert(200, session);
+        }
+        assert!(!photo_import_cancel(200).unwrap());
+        let opts = PhotoImportOptions {
+            session_id: 200,
+            ..opts
+        };
+        run_import_worker(200, &path, &opts);
+        let done = photo_import_poll(200).unwrap();
+        assert_eq!(done.state, PhotoImportStateDto::Done);
+        assert_eq!(done.result.as_ref().map(|r| r.imported), Some(1));
+        assert!(!photo_import_cancel(200).unwrap());
+    }
+
+    #[test]
+    fn session_expiry_boundary_and_unknown_session() {
+        let now = Instant::now();
+        let mut table = ImportSessionTable::new();
+        let mut session = ImportSession::new(0);
+        session.state = PhotoImportStateDto::Done;
+        session.terminal_at = Some(now - Duration::from_millis(599_999));
+        table.sessions.insert(1, session);
+        table.prune_expired(now);
+        assert!(table.sessions.contains_key(&1));
+
+        let mut session = ImportSession::new(0);
+        session.state = PhotoImportStateDto::Done;
+        session.terminal_at = Some(now - Duration::from_millis(600_000));
+        table.sessions.insert(2, session);
+        table.prune_expired(now);
+        assert!(!table.sessions.contains_key(&2));
+
+        let _guard = PhotoTestGuard::new("session-expiry");
+        let mut table = lock_import_sessions();
+        table.next_id = 3;
+        let mut session = ImportSession::new(0);
+        session.state = PhotoImportStateDto::Done;
+        session.terminal_at = Some(Instant::now() - Duration::from_millis(600_001));
+        table.sessions.insert(3, session);
+        drop(table);
+        let err = photo_import_poll(3).unwrap_err();
+        assert!(err.message.contains("PHOTO_PKG_ERR:session_not_found"));
+        let err = photo_import_cancel(99_999).unwrap_err();
+        assert!(err.message.contains("PHOTO_PKG_ERR:session_not_found"));
+    }
+
+    #[test]
+    fn import_busy_and_worker_panic_map_to_contract_errors() {
+        let guard = PhotoTestGuard::new("busy-panic");
+        let ledger = ledger_csv(1);
+        let photo = jpeg(b"busy-photo");
+        let package = build_photo_package(&ledger, &[(1, 1, "photos/r1/1.jpg", photo)]);
+        let path = guard.package("busy.zip", &package);
+        {
+            let mut table = lock_import_sessions();
+            let mut session = ImportSession::new(1);
+            session.state = PhotoImportStateDto::Finalizing;
+            table.sessions.insert(1, session);
+        }
+        let err = begin_import(
+            &guard,
+            &path,
+            "busy.zip",
+            PhotoImportModeDto::New,
+            false,
+            i64::MAX,
+        )
+        .unwrap_err();
+        assert!(
+            err.message.contains("PHOTO_PKG_ERR:import_busy"),
+            "err={}",
+            err.message
+        );
+        reset_import_sessions_for_test();
+
+        FORCE_WORKER_PANIC.store(true, Ordering::SeqCst);
+        let session = begin_import(
+            &guard,
+            &path,
+            "panic.zip",
+            PhotoImportModeDto::New,
+            false,
+            i64::MAX,
+        )
+        .unwrap();
+        let failed = wait_terminal(session.session_id);
+        assert_eq!(failed.state, PhotoImportStateDto::Failed);
+        assert_eq!(
+            failed.error_code.as_deref(),
+            Some("PHOTO_PKG_ERR:internal_error")
+        );
+        assert!(failed.result.is_none());
+        assert!(!guard.staging_dir(session.session_id).exists());
+        assert_eq!(count_files(&guard.book_dir(1)), 0);
+    }
+
+    #[test]
+    fn worker_package_error_maps_to_stable_error_code() {
+        let guard = PhotoTestGuard::new("worker-error-code");
+        let ledger = ledger_csv(1);
+        let good = jpeg(b"expected-photo");
+        let tampered = jpeg(b"tampered-photo");
+        let good_sha = rstar_storage::tabular_import::sha256_hex(&good);
+        let photos_csv =
+            format!("数据行号,图片顺序,图片路径,SHA256\r\n1,1,photos/r1/1.jpg,{good_sha}\r\n");
+        let package = build_stored_zip(&[
+            ("ledger.csv".to_string(), ledger.as_bytes().to_vec()),
+            ("photos.csv".to_string(), photos_csv.into_bytes()),
+            ("photos/r1/1.jpg".to_string(), tampered),
+        ]);
+        let path = guard.package("worker-error.zip", &package);
+        let session = begin_import(
+            &guard,
+            &path,
+            "worker-error.zip",
+            PhotoImportModeDto::New,
+            false,
+            i64::MAX,
+        )
+        .unwrap();
+        let failed = wait_terminal(session.session_id);
+        assert_eq!(failed.state, PhotoImportStateDto::Failed);
+        assert_eq!(
+            failed.error_code.as_deref(),
+            Some("PHOTO_PKG_ERR:hash_mismatch")
+        );
+        assert!(failed.result.is_none());
+        assert!(!guard.staging_dir(session.session_id).exists());
+        assert_eq!(count_files(&guard.book_dir(1)), 0);
+        let batch_count: i64 = crate::api::with_conn(|conn| {
+            Ok(conn.query_row("SELECT COUNT(*) FROM import_batches", [], |row| row.get(0))?)
+        })
+        .unwrap();
+        assert_eq!(batch_count, 0);
+    }
+
+    #[test]
+    fn cleanup_scope_no_current_book_and_cross_book_undo() {
+        let guard = PhotoTestGuard::new("cleanup-undo");
+        let photo_root = guard.photo_root_string();
+        let old_book1 = guard
+            .book_dir(1)
+            .join(format!("import_{}.jpg", "a".repeat(64)));
+        let old_book2 = guard
+            .book_dir(2)
+            .join(format!("import_{}.jpg", "b".repeat(64)));
+        let normal_book2 = guard.book_dir(2).join("normal.jpg");
+        std::fs::create_dir_all(old_book1.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(old_book2.parent().unwrap()).unwrap();
+        std::fs::write(&old_book1, b"book1").unwrap();
+        std::fs::write(&old_book2, b"book2").unwrap();
+        std::fs::write(&normal_book2, b"normal").unwrap();
+        let staging = guard.photo_root.join(".import-staging").join("9000");
+        std::fs::create_dir_all(&staging).unwrap();
+        std::fs::write(staging.join("stale.part"), b"stale").unwrap();
+        for path in [
+            &old_book1,
+            &old_book2,
+            &normal_book2,
+            &staging.join("stale.part"),
+        ] {
+            set_mtime_ms(path, OLD_MTIME_MS);
+        }
+
+        crate::api::with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO books(id, name, currency_id, sort, deleted) VALUES (2, '二账本', 0, 2, 0)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        set_current_book(2);
+        let removed = cleanup_photo_import_orphans(photo_root.clone(), TEST_NOW_MS).unwrap();
+        assert!(removed >= 2, "removed={removed}");
+        assert!(old_book1.is_file(), "不得清理其他账本孤儿");
+        assert!(!old_book2.exists());
+        assert!(normal_book2.is_file(), "不得清理非导入文件");
+        assert!(!staging.exists());
+
+        set_current_book(1);
+        let _ = cleanup_photo_import_orphans(photo_root.clone(), TEST_NOW_MS).unwrap();
+        assert!(!old_book1.exists());
+
+        // 跨账本补图撤销：补图在书 1，当前书切到书 2 后拒绝且零修改。
+        let ledger = ledger_csv(1);
+        let base_batch = import_standard_csv(&guard, "base.csv", &ledger);
+        let photo = jpeg(b"cross-book");
+        let photo_sha = rstar_storage::tabular_import::sha256_hex(&photo);
+        let package = build_photo_package(&ledger, &[(1, 1, "photos/r1/1.jpg", photo)]);
+        let path = guard.package("cross.zip", &package);
+        let session = begin_import(
+            &guard,
+            &path,
+            "cross.zip",
+            PhotoImportModeDto::SupplementExisting,
+            false,
+            i64::MAX,
+        )
+        .unwrap();
+        let done = wait_terminal(session.session_id);
+        assert_eq!(done.state, PhotoImportStateDto::Done);
+        let supplement_id = done.result.unwrap().supplement_id;
+        set_current_book(2);
+        let err = undo_photo_supplement(supplement_id, TEST_NOW_MS + 5).unwrap_err();
+        assert!(
+            err.message.contains("PHOTO_PKG_ERR:supplement_cross_book"),
+            "err={}",
+            err.message
+        );
+        assert!(guard
+            .book_dir(1)
+            .join(format!("import_{photo_sha}.jpg"))
+            .is_file());
+        let undone: Option<i64> = crate::api::with_conn(|conn| {
+            Ok(conn.query_row(
+                "SELECT undone_at_ms FROM photo_supplement_ops WHERE id = ?1",
+                [supplement_id],
+                |row| row.get(0),
+            )?)
+        })
+        .unwrap();
+        assert_eq!(undone, None);
+
+        // 无未删除账本时 cleanup/undo/list 全部返回 no_current_book 且不删文件。
+        crate::api::with_conn(|conn| {
+            conn.execute("UPDATE books SET deleted = 1", [])?;
+            Ok(())
+        })
+        .unwrap();
+        let orphan = guard
+            .book_dir(2)
+            .join(format!("import_{}.jpg", "c".repeat(64)));
+        std::fs::write(&orphan, b"orphan").unwrap();
+        set_mtime_ms(&orphan, OLD_MTIME_MS);
+        let err = cleanup_photo_import_orphans(photo_root, TEST_NOW_MS).unwrap_err();
+        assert!(err.message.contains("PHOTO_PKG_ERR:no_current_book"));
+        assert!(orphan.is_file());
+        let list_err = list_photo_supplements(base_batch).unwrap_err();
+        assert!(list_err.message.contains("PHOTO_PKG_ERR:no_current_book"));
+        let undo_err = undo_photo_supplement(supplement_id, TEST_NOW_MS + 6).unwrap_err();
+        assert!(undo_err.message.contains("PHOTO_PKG_ERR:no_current_book"));
+        assert!(orphan.is_file());
+    }
 }

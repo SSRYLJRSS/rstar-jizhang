@@ -55,6 +55,10 @@ pub(crate) static CONN: Mutex<Option<Connection>> = Mutex::new(None);
 /// 全局数据库文件路径（恢复备份时需要覆盖文件；WP-23b）。
 pub(crate) static DB_PATH: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
 
+/// 测试共享锁：所有会改写全局 CONN/DB_PATH 的用例串行执行。
+#[cfg(test)]
+pub(crate) static BRIDGE_TEST_GLOBALS_LOCK: Mutex<()> = Mutex::new(());
+
 /// FFI 层错误（诊断串，不直接作为 UI 文案）。
 ///
 /// 跨账本转移接口的错误消息以 `TRANSFER_ERR:<code>: ` 开头，Dart 侧按稳定错误码映射
@@ -5683,6 +5687,157 @@ pub struct CsvRowIssueDto {
     pub reason: String,
 }
 
+/// 图文包导入模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhotoImportModeDto {
+    /// 作为新批次导入。
+    New,
+    /// 为同账本来源指纹相同的既有批次补图。
+    SupplementExisting,
+}
+
+/// 图文包导入会话状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhotoImportStateDto {
+    /// 锁外解析、校验、哈希与 staging。
+    Running,
+    /// 进入最终短临界区，取消不再生效。
+    Finalizing,
+    /// 已请求取消，等待 worker 收尾。
+    Canceling,
+    /// 已完成。
+    Done,
+    /// 已失败。
+    Failed,
+    /// 已取消且未进入最终写入。
+    Canceled,
+}
+
+/// 图文包导入报告。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhotoImportReportDto {
+    /// 数据区总行数。
+    pub total: i64,
+    /// 新导入成功入库笔数（补图为 0）。
+    pub imported: i64,
+    /// 行级拒绝行数。
+    pub skipped: i64,
+    /// 新建批次 id（补图为 0）。
+    pub batch_id: i64,
+    /// 行级校验问题。
+    pub issues: Vec<CsvRowIssueDto>,
+    /// 成功挂到明细的图片引用数（含复用）。
+    pub photos_linked: i64,
+    /// 本次新写入文件数。
+    pub photos_written: i64,
+    /// 本次命中既有同内容文件数。
+    pub photos_reused: i64,
+    /// 导入模式。
+    pub mode: PhotoImportModeDto,
+    /// 新导入等于 imported；补图等于受影响明细行数。
+    pub affected_rows: i64,
+    /// 仅补图模式为既有批次 id，否则 0。
+    pub supplemented_batch_id: i64,
+    /// 仅补图模式为新补图操作 id，否则 0。
+    pub supplement_id: i64,
+}
+
+/// 补图有效引用冲突行摘要（不含账单文本）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhotoImportConflictRowDto {
+    /// 目标批次内数据行号。
+    pub data_row: i64,
+    /// 该行解析后的有效图片引用张数。
+    pub existing_photo_count: i64,
+}
+
+/// 图文包只读预检结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhotoImportProbeDto {
+    /// 随包图片总数。
+    pub total_photos: i64,
+    /// 仅 `photos/**` 图片条目解压字节合计。
+    pub total_uncompressed_bytes: i64,
+    /// 当前书活跃既有批次指纹命中 id；无则 0。
+    pub supplement_target_batch_id: i64,
+    /// 命中批次可补图明细行数；无则 0。
+    pub supplement_target_row_count: i64,
+    /// 命中批次的源文件名；无则空串。
+    pub supplement_target_file_name: String,
+    /// 命中批次的导入时间；无则 0。
+    pub supplement_target_imported_at_ms: i64,
+    /// 目标批次中至少含 1 个有效图片引用的行数。
+    pub conflict_rows: i64,
+    /// 仅有效引用冲突行摘要，按 data_row 升序至多前 200 条。
+    pub conflict_items: Vec<PhotoImportConflictRowDto>,
+    /// 含非法/损坏引用或结构的行数（可与 conflict_rows 重叠）。
+    pub invalid_img_rows: i64,
+}
+
+/// 图文包导入会话信息。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhotoImportSessionDto {
+    /// 会话编号（单调递增）。
+    pub session_id: i64,
+    /// New=0；补图=预检确认的目标批次 id。
+    pub supplement_target_batch_id: i64,
+    /// New=0；补图=目标批次总行数。
+    pub supplement_target_row_count: i64,
+    /// New 为空串；补图=目标批次源文件名。
+    pub supplement_target_file_name: String,
+    /// New=0；补图=目标批次导入时间。
+    pub supplement_target_imported_at_ms: i64,
+}
+
+/// 某批次补图审计记录。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhotoSupplementDto {
+    /// 补图操作 id。
+    pub supplement_id: i64,
+    /// 目标批次 id。
+    pub batch_id: i64,
+    /// 补图时间。
+    pub created_at_ms: i64,
+    /// 受影响明细行数。
+    pub affected_rows: i64,
+    /// 清洗后的源文件名。
+    pub source_file_name: String,
+    /// 撤销时间；None=未撤销。
+    pub undone_at_ms: Option<i64>,
+}
+
+/// 图文包导入进度快照。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhotoImportProgressDto {
+    /// 当前会话状态。
+    pub state: PhotoImportStateDto,
+    /// 已处理图片数。
+    pub processed_photos: i64,
+    /// 随包图片总数。
+    pub total_photos: i64,
+    /// 已处理账单数据行数。
+    pub processed_rows: i64,
+    /// 账单数据行总数。
+    pub total_rows: i64,
+    /// 完成时的导入报告。
+    pub result: Option<PhotoImportReportDto>,
+    /// 失败/取消时的稳定错误码。
+    pub error_code: Option<String>,
+}
+
+/// 补图撤销报告。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhotoImportUndoReportDto {
+    /// 被撤销的补图操作 id。
+    pub supplement_id: i64,
+    /// 实际移除图片引用的明细行数。
+    pub affected_rows: i64,
+    /// 从明细 `img_json` 移除的键数。
+    pub removed_keys: i64,
+    /// 提交后删除的无引用照片文件数。
+    pub removed_files: i64,
+}
+
 /// 图片 ZIP 导出结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhotoZipDto {
@@ -6063,6 +6218,63 @@ pub fn import_xlsx(
     allow_duplicate: Option<bool>,
 ) -> Result<ImportReportDto, BridgeError> {
     crate::api_impl::backup::import_xlsx(path, now_ms, utc_offset_ms, allow_duplicate)
+}
+
+/// 只读预检图文包：校验包并返回补图目标摘要。
+pub fn photo_import_probe(path: String) -> Result<PhotoImportProbeDto, BridgeError> {
+    crate::api_impl::photo::photo_import_probe(path)
+}
+
+/// 开始图文包导入或补图会话。
+#[allow(clippy::too_many_arguments)]
+pub fn photo_import_begin(
+    path: String,
+    source_file_name: String,
+    photo_root: String,
+    now_ms: i64,
+    utc_offset_ms: i64,
+    allow_duplicate: bool,
+    mode: PhotoImportModeDto,
+    available_bytes: i64,
+) -> Result<PhotoImportSessionDto, BridgeError> {
+    crate::api_impl::photo::photo_import_begin(
+        path,
+        source_file_name,
+        photo_root,
+        now_ms,
+        utc_offset_ms,
+        allow_duplicate,
+        mode,
+        available_bytes,
+    )
+}
+
+/// 查询图文包导入会话进度与结果。
+pub fn photo_import_poll(session_id: i64) -> Result<PhotoImportProgressDto, BridgeError> {
+    crate::api_impl::photo::photo_import_poll(session_id)
+}
+
+/// 请求取消图文包导入会话（非阻塞）。
+pub fn photo_import_cancel(session_id: i64) -> Result<bool, BridgeError> {
+    crate::api_impl::photo::photo_import_cancel(session_id)
+}
+
+/// 清理当前书当前代的导入孤儿与超龄 staging。
+pub fn cleanup_photo_import_orphans(photo_root: String, now_ms: i64) -> Result<i64, BridgeError> {
+    crate::api_impl::photo::cleanup_photo_import_orphans(photo_root, now_ms)
+}
+
+/// 撤销一次补图并删除不再被引用的新增照片文件。
+pub fn undo_photo_supplement(
+    supplement_id: i64,
+    now_ms: i64,
+) -> Result<PhotoImportUndoReportDto, BridgeError> {
+    crate::api_impl::photo::undo_photo_supplement(supplement_id, now_ms)
+}
+
+/// 列出某批次全部补图记录（含已撤销）。
+pub fn list_photo_supplements(batch_id: i64) -> Result<Vec<PhotoSupplementDto>, BridgeError> {
+    crate::api_impl::photo::list_photo_supplements(batch_id)
 }
 
 /// 把某账本照片目录打包为 ZIP（含 manifest.csv）。
@@ -16945,9 +17157,6 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
     }
 
-    // ---------------------------------------------------------------
-    static BRIDGE_GLOBALS_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     struct BridgeGlobalsGuard {
         dir: std::path::PathBuf,
         _lock: std::sync::MutexGuard<'static, ()>,
@@ -16955,7 +17164,7 @@ mod tests {
 
     impl BridgeGlobalsGuard {
         fn new(dir: std::path::PathBuf) -> Self {
-            let lock = BRIDGE_GLOBALS_TEST_LOCK
+            let lock = BRIDGE_TEST_GLOBALS_LOCK
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             Self { dir, _lock: lock }

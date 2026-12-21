@@ -287,6 +287,19 @@ pub struct PhotoPackageInspection {
     photos: Vec<PackagePhotoRef>,
 }
 
+/// 轻量预检摘要：只读 ZIP 中央目录与唯一 ledger，不解压或哈希图片。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhotoPackagePreinspection {
+    /// 内嵌账单类型。
+    pub ledger_kind: PhotoLedgerKind,
+    /// `ledger.*` 原始字节 SHA-256（重复指纹与补图匹配键）。
+    pub ledger_sha256: String,
+    /// `photos/**` 文件条目数（来自中央目录）。
+    pub total_photos: i64,
+    /// `photos/**` 声明解压字节合计（不含 ledger/photos.csv/manifest）。
+    pub total_uncompressed_bytes: i64,
+}
+
 impl PhotoPackageInspection {
     /// 随包图片映射（按 `(data_row, order)` 升序）。
     pub fn photos(&self) -> &[PackagePhotoRef] {
@@ -1503,6 +1516,218 @@ fn validate_package(
 // 只读预检
 // ---------------------------------------------------------------------------
 
+/// 轻量预检：只读 ZIP 中央目录、检查可由元数据判定的安全/限额，并流式哈希唯一 ledger。
+///
+/// 不解压或哈希图片、不写 staging/DB；图片格式/魔数/哈希/映射等需解压校验的部分交给完整导入。
+pub fn preinspect_photo_package(path: &Path) -> Result<PhotoPackagePreinspection, StorageError> {
+    let meta = std::fs::metadata(path).map_err(|_| pkg_err("invalid_zip", "无法读取 ZIP 文件"))?;
+    if !meta.is_file() {
+        return Err(pkg_err("invalid_zip", "导入包不是普通文件"));
+    }
+    if meta.len() > MAX_ZIP_BYTES {
+        return Err(pkg_err("package_too_large", "ZIP 文件超过 64 MiB"));
+    }
+    let file = File::open(path).map_err(|_| pkg_err("invalid_zip", "无法打开 ZIP 文件"))?;
+    let mut archive = ZipArchive::new(BufReader::new(file))
+        .map_err(|_| pkg_err("invalid_zip", "不是有效的 ZIP 文件"))?;
+    if archive.len() > MAX_ZIP_ENTRIES {
+        return Err(pkg_err("too_many_entries", "ZIP 条目数超过上限"));
+    }
+    let entry_count = archive.len();
+    let mut entries: Vec<EntryInfo> = Vec::with_capacity(entry_count);
+    for index in 0..entry_count {
+        let entry = archive
+            .by_index_raw(index)
+            .map_err(|_| pkg_err("invalid_zip", "读取 ZIP 条目元数据失败"))?;
+        if entry.encrypted() {
+            return Err(pkg_err("encrypted_zip", "不支持加密 ZIP"));
+        }
+        if let Some(mode) = entry.unix_mode() {
+            if mode & 0o170000 == 0o120000 {
+                return Err(pkg_err("unsafe_path", "ZIP 含符号链接条目"));
+            }
+        }
+        let name = entry.name().to_string();
+        let is_dir = entry.is_dir() || name.ends_with('/');
+        entries.push(EntryInfo {
+            name,
+            is_dir,
+            size: entry.size(),
+            compressed_size: entry.compressed_size(),
+        });
+    }
+    let mut seen_lower: HashMap<String, bool> = HashMap::new();
+    let mut file_paths_lower: BTreeSet<String> = BTreeSet::new();
+    let mut dir_paths_lower: BTreeSet<String> = BTreeSet::new();
+    let mut ledger_entries: Vec<(PhotoLedgerKind, usize)> = Vec::new();
+    let mut photos_csv_index: Option<usize> = None;
+    let mut manifest_index: Option<usize> = None;
+    let mut photo_files: Vec<usize> = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
+        if !validate_entry_path(&entry.name) {
+            return Err(pkg_err("unsafe_path", "ZIP 条目路径不安全"));
+        }
+        let trimmed = entry.name.trim_end_matches('/');
+        let lower = trimmed.to_lowercase();
+        if seen_lower.contains_key(&lower) {
+            return Err(pkg_err("duplicate_entry", "ZIP 存在重复或大小写冲突条目"));
+        }
+        seen_lower.insert(lower.clone(), entry.is_dir);
+        if entry.is_dir {
+            dir_paths_lower.insert(lower.clone());
+        } else {
+            file_paths_lower.insert(lower.clone());
+        }
+        let parts: Vec<&str> = trimmed.split('/').collect();
+        if parts.len() > 1 {
+            if parts[0] != "photos" {
+                return Err(pkg_err(
+                    "unsafe_path",
+                    "顶层只允许白名单文件与 photos/ 目录",
+                ));
+            }
+            if entry.is_dir {
+                if trimmed.chars().count() > MAX_PHOTO_PATH_CHARS
+                    || parts.len() > MAX_PHOTO_PATH_SEGMENTS
+                {
+                    return Err(pkg_err("unsafe_path", "photos/ 目录层级超限"));
+                }
+            } else {
+                if !validate_photo_path(&entry.name) {
+                    return Err(pkg_err("unsafe_path", "photos/ 下路径不安全"));
+                }
+                photo_files.push(index);
+            }
+            continue;
+        }
+        match trimmed {
+            "photos" => {
+                if !entry.is_dir {
+                    return Err(pkg_err("unsafe_path", "photos 必须是目录"));
+                }
+            }
+            "ledger.csv" => {
+                if entry.is_dir {
+                    return Err(pkg_err("unsafe_path", "ledger.csv 必须是文件"));
+                }
+                ledger_entries.push((PhotoLedgerKind::Csv, index));
+            }
+            "ledger.xlsx" => {
+                if entry.is_dir {
+                    return Err(pkg_err("unsafe_path", "ledger.xlsx 必须是文件"));
+                }
+                ledger_entries.push((PhotoLedgerKind::Xlsx, index));
+            }
+            "photos.csv" => {
+                if entry.is_dir {
+                    return Err(pkg_err("unsafe_path", "photos.csv 必须是文件"));
+                }
+                photos_csv_index = Some(index);
+            }
+            "export-manifest.json" => {
+                if entry.is_dir {
+                    return Err(pkg_err("unsafe_path", "export-manifest.json 必须是文件"));
+                }
+                manifest_index = Some(index);
+            }
+            _ => return Err(pkg_err("unsafe_path", "顶层包含白名单之外的文件或目录")),
+        }
+    }
+    for dir_lower in &dir_paths_lower {
+        if file_paths_lower.contains(dir_lower) {
+            return Err(pkg_err("duplicate_entry", "ZIP 存在文件与目录路径冲突"));
+        }
+    }
+    for file_lower in &file_paths_lower {
+        let mut cursor = file_lower.as_str();
+        while let Some((parent, _)) = cursor.rsplit_once('/') {
+            if file_paths_lower.contains(parent) {
+                return Err(pkg_err("duplicate_entry", "ZIP 存在文件与目录路径冲突"));
+            }
+            if seen_lower.get(parent).is_some_and(|is_dir| !*is_dir) {
+                return Err(pkg_err("duplicate_entry", "ZIP 存在文件与目录路径冲突"));
+            }
+            cursor = parent;
+        }
+    }
+    if ledger_entries.len() > 1 {
+        return Err(pkg_err(
+            "multiple_ledgers",
+            "不能同时包含 ledger.csv 与 ledger.xlsx",
+        ));
+    }
+    let Some((ledger_kind, ledger_index)) = ledger_entries.first().copied() else {
+        return Err(pkg_err("missing_ledger", "缺少 ledger.csv 或 ledger.xlsx"));
+    };
+    let Some(photos_csv_index) = photos_csv_index else {
+        return Err(pkg_err("missing_manifest", "缺少 photos.csv"));
+    };
+    if entries[ledger_index].size > MAX_LEDGER_BYTES {
+        return Err(pkg_err("file_too_large", "ledger 条目超过大小上限"));
+    }
+    if entries[photos_csv_index].size > MAX_PHOTOS_CSV_BYTES {
+        return Err(pkg_err("file_too_large", "photos.csv 条目超过大小上限"));
+    }
+    if let Some(index) = manifest_index {
+        if entries[index].size > MAX_MANIFEST_BYTES {
+            return Err(pkg_err(
+                "invalid_export_manifest",
+                "export-manifest.json 超过大小上限",
+            ));
+        }
+    }
+    if photo_files.len() > MAX_PHOTOS {
+        return Err(pkg_err("too_many_photos", "随包图片数超过 2000"));
+    }
+    let mut total_uncompressed_bytes = 0u64;
+    for index in &photo_files {
+        let entry = &entries[*index];
+        if entry.size > MAX_PHOTO_BYTES {
+            return Err(pkg_err("photo_too_large", "单张图片超过 8 MiB"));
+        }
+        total_uncompressed_bytes = total_uncompressed_bytes.saturating_add(entry.size);
+        if total_uncompressed_bytes > MAX_PHOTOS_TOTAL_BYTES {
+            return Err(pkg_err("package_too_large", "图片解压总字节超过 128 MiB"));
+        }
+        check_photo_ratio(entry.size, entry.compressed_size)?;
+    }
+    let declared_ledger_size = entries[ledger_index].size;
+    let mut ledger = archive
+        .by_index(ledger_index)
+        .map_err(|_| pkg_err("invalid_zip", "无法读取 ZIP 条目"))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    let mut ledger_bytes = 0u64;
+    loop {
+        let n = ledger
+            .read(&mut buf)
+            .map_err(|_| pkg_err("invalid_zip", "解压条目失败"))?;
+        if n == 0 {
+            break;
+        }
+        ledger_bytes = ledger_bytes.saturating_add(n as u64);
+        if ledger_bytes > MAX_LEDGER_BYTES {
+            return Err(pkg_err("file_too_large", "ledger 条目超过大小上限"));
+        }
+        hasher.update(&buf[..n]);
+    }
+    if ledger_bytes != declared_ledger_size {
+        return Err(pkg_err("invalid_zip", "条目声明大小与实际字节不符"));
+    }
+    let digest = hasher.finalize();
+    let mut ledger_sha256 = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut ledger_sha256, "{b:02x}");
+    }
+    Ok(PhotoPackagePreinspection {
+        ledger_kind,
+        ledger_sha256,
+        total_photos: i64::try_from(photo_files.len()).unwrap_or(i64::MAX),
+        total_uncompressed_bytes: i64::try_from(total_uncompressed_bytes).unwrap_or(i64::MAX),
+    })
+}
+
 /// 只读校验图文包（不写文件/不触碰 DB），返回摘要。
 pub fn inspect_photo_package(path: &Path) -> Result<PhotoPackageInspection, StorageError> {
     validate_package(path, None, &PhotoImportHooks::default())
@@ -1524,12 +1749,27 @@ pub fn probe_package_summary(
     book_id: i64,
     inspection: &PhotoPackageInspection,
 ) -> Result<PhotoImportProbe, StorageError> {
-    let mut probe = PhotoImportProbe {
+    let pre = PhotoPackagePreinspection {
+        ledger_kind: inspection.ledger_kind,
+        ledger_sha256: inspection.ledger_sha256.clone(),
         total_photos: inspection.total_photos,
         total_uncompressed_bytes: inspection.total_photo_bytes,
+    };
+    probe_preinspection_summary(conn, book_id, &pre)
+}
+
+/// 由轻量预检摘要计算补图冲突摘要（只读；供 begin 短预检复用）。
+pub fn probe_preinspection_summary(
+    conn: &Connection,
+    book_id: i64,
+    pre: &PhotoPackagePreinspection,
+) -> Result<PhotoImportProbe, StorageError> {
+    let mut probe = PhotoImportProbe {
+        total_photos: pre.total_photos,
+        total_uncompressed_bytes: pre.total_uncompressed_bytes,
         ..Default::default()
     };
-    let fp_key = fingerprint_key(book_id, &inspection.ledger_sha256);
+    let fp_key = fingerprint_key(book_id, &pre.ledger_sha256);
     let Some(batch_id) = find_active_import_batch(conn, book_id, &fp_key)? else {
         return Ok(probe);
     };
@@ -3988,6 +4228,185 @@ mod tests {
         let report = run_import(&conn, 1, &path, &opts).unwrap();
         assert_eq!(report.imported, 1);
         assert_eq!(report.photos_linked, 0);
+    }
+
+    #[test]
+    fn preinspect_reports_ledger_sha_and_photo_totals_only() {
+        let env = TestEnv::new("preinspect-good");
+        let ledger = valid_ledger_csv(2);
+        let p1 = jpeg(b"preinspect-1");
+        let p2 = png(b"preinspect-2");
+        let pkg = build_package(
+            "ledger.csv",
+            ledger.as_bytes(),
+            &[
+                pkg_photo(1, 1, "photos/r1/1.jpg", p1.clone()),
+                pkg_photo(2, 1, "photos/r2/1.png", p2.clone()),
+            ],
+            false,
+            None,
+            &[],
+        );
+        let path = env.write_pkg("preinspect-good.zip", &pkg);
+        let pre = preinspect_photo_package(&path).unwrap();
+        assert_eq!(pre.ledger_kind, PhotoLedgerKind::Csv);
+        assert_eq!(pre.ledger_sha256, sha256_hex(ledger.as_bytes()));
+        assert_eq!(pre.total_photos, 2);
+        assert_eq!(
+            pre.total_uncompressed_bytes,
+            i64::try_from(p1.len() + p2.len()).unwrap()
+        );
+    }
+
+    #[test]
+    fn preinspect_rejects_unsafe_path_encryption_and_central_directory_limits() {
+        let env = TestEnv::new("preinspect-negative");
+        let ledger = valid_ledger_csv(1);
+        let photos_header = "数据行号,图片顺序,图片路径,SHA256\r\n";
+
+        let unsafe_pkg = build_zip(&[
+            (
+                "../escape.txt".into(),
+                b"x".to_vec(),
+                CompressionMethod::Stored,
+            ),
+            (
+                "ledger.csv".into(),
+                ledger.as_bytes().to_vec(),
+                CompressionMethod::Stored,
+            ),
+            (
+                "photos.csv".into(),
+                photos_header.as_bytes().to_vec(),
+                CompressionMethod::Stored,
+            ),
+        ]);
+        let path = env.write_pkg("preinspect-unsafe.zip", &unsafe_pkg);
+        let err = preinspect_photo_package(&path).unwrap_err();
+        assert!(
+            err.to_string().contains("PHOTO_PKG_ERR:unsafe_path"),
+            "err={err}"
+        );
+
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        let plain = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        writer.start_file("ledger.csv", plain).unwrap();
+        writer.write_all(ledger.as_bytes()).unwrap();
+        writer
+            .start_file(
+                "photos.csv",
+                SimpleFileOptions::default().with_aes_encryption(zip::AesMode::Aes256, "pw"),
+            )
+            .unwrap();
+        writer.write_all(photos_header.as_bytes()).unwrap();
+        let encrypted = writer.finish().unwrap().into_inner();
+        let path = env.write_pkg("preinspect-encrypted.zip", &encrypted);
+        let err = preinspect_photo_package(&path).unwrap_err();
+        assert!(
+            err.to_string().contains("PHOTO_PKG_ERR:encrypted_zip"),
+            "err={err}"
+        );
+
+        let too_many_entries: Vec<(String, Vec<u8>, CompressionMethod)> = (0..=MAX_ZIP_ENTRIES)
+            .map(|i| {
+                (
+                    format!("photos/f{i}.jpg"),
+                    Vec::new(),
+                    CompressionMethod::Stored,
+                )
+            })
+            .collect();
+        let path = env.write_pkg("preinspect-entries.zip", &build_zip(&too_many_entries));
+        let err = preinspect_photo_package(&path).unwrap_err();
+        assert!(
+            err.to_string().contains("PHOTO_PKG_ERR:too_many_entries"),
+            "err={err}"
+        );
+
+        let mut too_many_photos_entries = vec![
+            (
+                "ledger.csv".to_string(),
+                ledger.as_bytes().to_vec(),
+                CompressionMethod::Stored,
+            ),
+            (
+                "photos.csv".to_string(),
+                photos_header.as_bytes().to_vec(),
+                CompressionMethod::Stored,
+            ),
+        ];
+        too_many_photos_entries.extend((0..=MAX_PHOTOS).map(|i| {
+            (
+                format!("photos/f{i}.jpg"),
+                Vec::new(),
+                CompressionMethod::Stored,
+            )
+        }));
+        let path = env.write_pkg(
+            "preinspect-photos.zip",
+            &build_zip(&too_many_photos_entries),
+        );
+        let err = preinspect_photo_package(&path).unwrap_err();
+        assert!(
+            err.to_string().contains("PHOTO_PKG_ERR:too_many_photos"),
+            "err={err}"
+        );
+
+        let mut huge_photo = vec![0u8; usize::try_from(MAX_PHOTO_BYTES).unwrap() + 1];
+        huge_photo[..3].copy_from_slice(&[0xFF, 0xD8, 0xFF]);
+        let huge_pkg = build_zip(&[
+            (
+                "ledger.csv".into(),
+                ledger.as_bytes().to_vec(),
+                CompressionMethod::Stored,
+            ),
+            (
+                "photos.csv".into(),
+                photos_header.as_bytes().to_vec(),
+                CompressionMethod::Stored,
+            ),
+            (
+                "photos/r1/1.jpg".into(),
+                huge_photo,
+                CompressionMethod::Stored,
+            ),
+        ]);
+        let path = env.write_pkg("preinspect-huge-photo.zip", &huge_pkg);
+        let err = preinspect_photo_package(&path).unwrap_err();
+        assert!(
+            err.to_string().contains("PHOTO_PKG_ERR:photo_too_large"),
+            "err={err}"
+        );
+
+        let mut ratio_writer = ZipWriter::new(Cursor::new(Vec::new()));
+        ratio_writer.start_file("ledger.csv", plain).unwrap();
+        ratio_writer.write_all(ledger.as_bytes()).unwrap();
+        ratio_writer.start_file("photos.csv", plain).unwrap();
+        ratio_writer.write_all(photos_header.as_bytes()).unwrap();
+        ratio_writer
+            .start_file(
+                "photos/r1/1.jpg",
+                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated),
+            )
+            .unwrap();
+        ratio_writer.write_all(&vec![0u8; 1024 * 1024]).unwrap();
+        let ratio_pkg = ratio_writer.finish().unwrap().into_inner();
+        let path = env.write_pkg("preinspect-ratio.zip", &ratio_pkg);
+        let err = preinspect_photo_package(&path).unwrap_err();
+        assert!(
+            err.to_string().contains("PHOTO_PKG_ERR:compression_ratio"),
+            "err={err}"
+        );
+
+        let oversized_zip = env.base.join("preinspect-oversized.zip");
+        let file = std::fs::File::create(&oversized_zip).unwrap();
+        file.set_len(MAX_ZIP_BYTES + 1).unwrap();
+        drop(file);
+        let err = preinspect_photo_package(&oversized_zip).unwrap_err();
+        assert!(
+            err.to_string().contains("PHOTO_PKG_ERR:package_too_large"),
+            "err={err}"
+        );
     }
 
     #[test]

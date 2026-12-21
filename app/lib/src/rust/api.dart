@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `account_row_of`, `aggregate_expense_by_day`, `aggregate_expense_by_group`, `aggregate_expense_by_month`, `aggregate_summary`, `app_info_of_book`, `app_info_of`, `apply_counterparty_on`, `apply_detail_options_on`, `apply_extra_amounts_on`, `auto_apps_on`, `auto_settings_on`, `auto_settings_window_on`, `backup_dto`, `budget_bindings`, `budget_row_of`, `budget_spent_cents`, `bump_db_epoch_before_restore`, `chart_summary_on`, `check_detail_split_merge_restore_guard`, `close_global_conn_for_rescue`, `collect_photo_files`, `collect_photo_removal_ops`, `collect_rules_for_backup`, `confirm_pre_detail_inner`, `confirm_pre_detail_on`, `confirm_pre_details_on`, `copy_details_on`, `copy_templates_to_book_on`, `create_expense_on`, `create_income_on`, `create_loan_on`, `create_transfer_on`, `credit_fee_progress_on`, `currency_codes`, `currency_dto_of`, `current_book_id`, `current_photos`, `current_rules_dir`, `cycle_fields_checked`, `cycle_row_of`, `day_groups_on`, `day_groups_range_on`, `delete_currency_on`, `delete_cycle_v2_on`, `delete_detail_refund_on`, `detail_dto_of`, `detail_dtos`, `detail_link_book_id`, `ensure_account`, `ensure_category_group`, `ensure_category`, `ensure_deletable_details`, `ensure_detail_refs_in_book_keeping`, `ensure_detail_refs_in_book`, `ensure_link`, `ensure_no_target_for_single_leg`, `ensure_recycle_row_deleted`, `ensure_recycle_target_writable`, `ensure_transfer_error_prefix`, `execute_cycle_early_on`, `expand_batch_recycle_targets`, `expand_transfer_rows`, `expense_trend_windows_on`, `format_cents_for_decimals`, `format_cents`, `get_config_on`, `get_detail_on`, `hide_system_bills`, `home_summary_on`, `home_summary_window_on`, `import_report_dto`, `insert_account_on`, `insert_book_on`, `insert_budget_in_month_on`, `insert_budget_on`, `insert_category_on`, `insert_cycle_on`, `insert_group_on`, `insert_manual_on`, `insert_member_on`, `insert_template_from_detail_on`, `inspect_categories_on`, `inspect_db_candidate`, `inspect_ledger_internal`, `install_open_connection`, `install_rescued_connection`, `limit_for_kind`, `list_accounts_full_on`, `list_accounts_on`, `list_auto_details_on`, `list_books_on`, `list_budgets_on`, `list_budgets_range_on`, `list_categories_by_group_on`, `list_category_styles_on`, `list_category_tree_on`, `list_combo_parts_on`, `list_currencies_on`, `list_cycles_on`, `list_deleted_ids_for_tab`, `list_detail_links_on`, `list_detail_refunds_on`, `list_groups_on`, `list_import_batches_on`, `list_members_on`, `list_pre_details_on`, `list_recent_on`, `list_recycle_on`, `list_shared_limits_on`, `list_templates_on`, `list_wait_reimburse_on`, `list_wait_reimburse_page_on`, `live_migration_preview`, `map_photo_copy_error`, `map_rstar_bridge_error`, `map_rstar_error`, `member_err`, `merge_details_on`, `migrate_live_db`, `migration_err`, `month_text_of`, `move_category_on`, `move_cycle_on`, `move_group_on`, `move_plan`, `new`, `next_window_start`, `normalize_address`, `normalize_photos_json`, `normalize_rescue_storage_error`, `normalize_rule_error_message`, `now_filename`, `pending_app_info`, `photo_count_of`, `photo_sync_db_path`, `preview_dto_from`, `purge_recycle_batch_on`, `purge_recycle_detail_in_tx`, `purge_recycle_on`, `read_managed_file_for_backup`, `read_sidecar`, `rebuild_snapshot_after_recovery`, `recalc_accounts_checked`, `recent_remarks_on`, `recheck_schema_v13_guards`, `reconcile_account_on`, `reconcile_account_v2_on`, `record_explicit_photo_removals`, `recover_restore_on_open`, `recycle_target_book_id`, `refund_difference_of`, `rename_category_on`, `rename_group_on`, `reorder_accounts_on`, `reorder_categories_on`, `reorder_groups_on`, `require_rules_dir`, `rescue_err`, `resolve_category_name`, `restore_recycle_batch_on`, `restore_recycle_detail_in_tx`, `restore_recycle_on`, `retry_cycle_on`, `row_sign`, `rstar_paths`, `rule_err`, `rule_slot_error`, `run_due_cycles_on`, `run_family_cycle_on`, `run_v12_to_v13_upgrade_body`, `save_account_full_on`, `save_currency_on`, `save_cycle_v2_on`, `save_detail_combo_on`, `save_detail_full_on`, `save_detail_refund_on`, `save_family_cycle_on`, `save_installment_plan_on`, `save_template_on`, `search_details_page_on`, `search_filter_of`, `seed_if_empty`, `set_auto_app_enabled_on`, `set_auto_settings_on`, `set_bx_state_on`, `set_category_style_on`, `set_config_on`, `set_currency_rate_on`, `set_cycle_enabled_on`, `set_detail_photos_on`, `set_details_checked_on`, `set_details_remark_batch_on`, `set_member_avatar_on`, `sidecar_from_json`, `sidecar_path`, `sidecar_to_json`, `silent_upgrade_v12_to_v13_holding_guard`, `silent_upgrade_zero_change_holding_guard`, `soft_delete_account_on`, `soft_delete_book_on`, `soft_delete_budget_on`, `soft_delete_category_items_on`, `soft_delete_category_on`, `soft_delete_combo_on`, `soft_delete_cycle_on`, `soft_delete_detail_on`, `soft_delete_details_on`, `soft_delete_group_on`, `soft_delete_member_on`, `split_detail_on`, `switch_book_on`, `template_dto_of`, `today_window`, `transfer_budget_on`, `transfer_details_to_book_on`, `transfer_err`, `undo_reconcile_on`, `unique_target_name_map`, `update_account_on`, `update_book_icon_on`, `update_book_on`, `update_budget_on`, `update_cycle_on`, `update_detail_on_impl`, `update_detail_on`, `update_details_batch_on`, `update_member_on`, `validate_ledger_staging`, `validate_scope1_internal_tabs`, `wall_clock_ms`, `weekday_index_from_days`, `with_conn_locked`, `with_conn`, `write_detail_snapshot`, `write_sidecar`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BackupRules`, `DbRestoreInspect`, `ExpandedTransferGroup`, `ExpandedTransferRow`, `ExpandedTransfer`, `LedgerInspectInternal`, `LiveMigrationPreview`, `PendingSidecar`, `TransferTargetMaps`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 /// 扫描数据库救援候选（A17 / ADR-0087；响应脱敏不含绝对路径）。
 Future<DbRescueInfoDto> inspectDbRescue({required String dir}) =>
@@ -1067,6 +1067,63 @@ Future<ImportReportDto> importXlsx({
   utcOffsetMs: utcOffsetMs,
   allowDuplicate: allowDuplicate,
 );
+
+/// 只读预检图文包：校验包并返回补图目标摘要。
+Future<PhotoImportProbeDto> photoImportProbe({required String path}) =>
+    RustLib.instance.api.crateApiPhotoImportProbe(path: path);
+
+/// 开始图文包导入或补图会话。
+Future<PhotoImportSessionDto> photoImportBegin({
+  required String path,
+  required String sourceFileName,
+  required String photoRoot,
+  required PlatformInt64 nowMs,
+  required PlatformInt64 utcOffsetMs,
+  required bool allowDuplicate,
+  required PhotoImportModeDto mode,
+  required PlatformInt64 availableBytes,
+}) => RustLib.instance.api.crateApiPhotoImportBegin(
+  path: path,
+  sourceFileName: sourceFileName,
+  photoRoot: photoRoot,
+  nowMs: nowMs,
+  utcOffsetMs: utcOffsetMs,
+  allowDuplicate: allowDuplicate,
+  mode: mode,
+  availableBytes: availableBytes,
+);
+
+/// 查询图文包导入会话进度与结果。
+Future<PhotoImportProgressDto> photoImportPoll({
+  required PlatformInt64 sessionId,
+}) => RustLib.instance.api.crateApiPhotoImportPoll(sessionId: sessionId);
+
+/// 请求取消图文包导入会话（非阻塞）。
+Future<bool> photoImportCancel({required PlatformInt64 sessionId}) =>
+    RustLib.instance.api.crateApiPhotoImportCancel(sessionId: sessionId);
+
+/// 清理当前书当前代的导入孤儿与超龄 staging。
+Future<PlatformInt64> cleanupPhotoImportOrphans({
+  required String photoRoot,
+  required PlatformInt64 nowMs,
+}) => RustLib.instance.api.crateApiCleanupPhotoImportOrphans(
+  photoRoot: photoRoot,
+  nowMs: nowMs,
+);
+
+/// 撤销一次补图并删除不再被引用的新增照片文件。
+Future<PhotoImportUndoReportDto> undoPhotoSupplement({
+  required PlatformInt64 supplementId,
+  required PlatformInt64 nowMs,
+}) => RustLib.instance.api.crateApiUndoPhotoSupplement(
+  supplementId: supplementId,
+  nowMs: nowMs,
+);
+
+/// 列出某批次全部补图记录（含已撤销）。
+Future<List<PhotoSupplementDto>> listPhotoSupplements({
+  required PlatformInt64 batchId,
+}) => RustLib.instance.api.crateApiListPhotoSupplements(batchId: batchId);
 
 /// 把某账本照片目录打包为 ZIP（含 manifest.csv）。
 Future<PhotoZipDto> exportPhotosZip({
@@ -6682,6 +6739,358 @@ class OverridesStatusDto {
           warning == other.warning;
 }
 
+/// 补图有效引用冲突行摘要（不含账单文本）。
+class PhotoImportConflictRowDto {
+  /// 目标批次内数据行号。
+  final PlatformInt64 dataRow;
+
+  /// 该行解析后的有效图片引用张数。
+  final PlatformInt64 existingPhotoCount;
+
+  const PhotoImportConflictRowDto({
+    required this.dataRow,
+    required this.existingPhotoCount,
+  });
+
+  @override
+  int get hashCode => dataRow.hashCode ^ existingPhotoCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PhotoImportConflictRowDto &&
+          runtimeType == other.runtimeType &&
+          dataRow == other.dataRow &&
+          existingPhotoCount == other.existingPhotoCount;
+}
+
+/// 图文包导入模式。
+enum PhotoImportModeDto {
+  /// 作为新批次导入。
+  new_,
+
+  /// 为同账本来源指纹相同的既有批次补图。
+  supplementExisting,
+}
+
+/// 图文包只读预检结果。
+class PhotoImportProbeDto {
+  /// 随包图片总数。
+  final PlatformInt64 totalPhotos;
+
+  /// 仅 `photos/**` 图片条目解压字节合计。
+  final PlatformInt64 totalUncompressedBytes;
+
+  /// 当前书活跃既有批次指纹命中 id；无则 0。
+  final PlatformInt64 supplementTargetBatchId;
+
+  /// 命中批次可补图明细行数；无则 0。
+  final PlatformInt64 supplementTargetRowCount;
+
+  /// 命中批次的源文件名；无则空串。
+  final String supplementTargetFileName;
+
+  /// 命中批次的导入时间；无则 0。
+  final PlatformInt64 supplementTargetImportedAtMs;
+
+  /// 目标批次中至少含 1 个有效图片引用的行数。
+  final PlatformInt64 conflictRows;
+
+  /// 仅有效引用冲突行摘要，按 data_row 升序至多前 200 条。
+  final List<PhotoImportConflictRowDto> conflictItems;
+
+  /// 含非法/损坏引用或结构的行数（可与 conflict_rows 重叠）。
+  final PlatformInt64 invalidImgRows;
+
+  const PhotoImportProbeDto({
+    required this.totalPhotos,
+    required this.totalUncompressedBytes,
+    required this.supplementTargetBatchId,
+    required this.supplementTargetRowCount,
+    required this.supplementTargetFileName,
+    required this.supplementTargetImportedAtMs,
+    required this.conflictRows,
+    required this.conflictItems,
+    required this.invalidImgRows,
+  });
+
+  @override
+  int get hashCode =>
+      totalPhotos.hashCode ^
+      totalUncompressedBytes.hashCode ^
+      supplementTargetBatchId.hashCode ^
+      supplementTargetRowCount.hashCode ^
+      supplementTargetFileName.hashCode ^
+      supplementTargetImportedAtMs.hashCode ^
+      conflictRows.hashCode ^
+      conflictItems.hashCode ^
+      invalidImgRows.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PhotoImportProbeDto &&
+          runtimeType == other.runtimeType &&
+          totalPhotos == other.totalPhotos &&
+          totalUncompressedBytes == other.totalUncompressedBytes &&
+          supplementTargetBatchId == other.supplementTargetBatchId &&
+          supplementTargetRowCount == other.supplementTargetRowCount &&
+          supplementTargetFileName == other.supplementTargetFileName &&
+          supplementTargetImportedAtMs == other.supplementTargetImportedAtMs &&
+          conflictRows == other.conflictRows &&
+          conflictItems == other.conflictItems &&
+          invalidImgRows == other.invalidImgRows;
+}
+
+/// 图文包导入进度快照。
+class PhotoImportProgressDto {
+  /// 当前会话状态。
+  final PhotoImportStateDto state;
+
+  /// 已处理图片数。
+  final PlatformInt64 processedPhotos;
+
+  /// 随包图片总数。
+  final PlatformInt64 totalPhotos;
+
+  /// 已处理账单数据行数。
+  final PlatformInt64 processedRows;
+
+  /// 账单数据行总数。
+  final PlatformInt64 totalRows;
+
+  /// 完成时的导入报告。
+  final PhotoImportReportDto? result;
+
+  /// 失败/取消时的稳定错误码。
+  final String? errorCode;
+
+  const PhotoImportProgressDto({
+    required this.state,
+    required this.processedPhotos,
+    required this.totalPhotos,
+    required this.processedRows,
+    required this.totalRows,
+    this.result,
+    this.errorCode,
+  });
+
+  @override
+  int get hashCode =>
+      state.hashCode ^
+      processedPhotos.hashCode ^
+      totalPhotos.hashCode ^
+      processedRows.hashCode ^
+      totalRows.hashCode ^
+      result.hashCode ^
+      errorCode.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PhotoImportProgressDto &&
+          runtimeType == other.runtimeType &&
+          state == other.state &&
+          processedPhotos == other.processedPhotos &&
+          totalPhotos == other.totalPhotos &&
+          processedRows == other.processedRows &&
+          totalRows == other.totalRows &&
+          result == other.result &&
+          errorCode == other.errorCode;
+}
+
+/// 图文包导入报告。
+class PhotoImportReportDto {
+  /// 数据区总行数。
+  final PlatformInt64 total;
+
+  /// 新导入成功入库笔数（补图为 0）。
+  final PlatformInt64 imported;
+
+  /// 行级拒绝行数。
+  final PlatformInt64 skipped;
+
+  /// 新建批次 id（补图为 0）。
+  final PlatformInt64 batchId;
+
+  /// 行级校验问题。
+  final List<CsvRowIssueDto> issues;
+
+  /// 成功挂到明细的图片引用数（含复用）。
+  final PlatformInt64 photosLinked;
+
+  /// 本次新写入文件数。
+  final PlatformInt64 photosWritten;
+
+  /// 本次命中既有同内容文件数。
+  final PlatformInt64 photosReused;
+
+  /// 导入模式。
+  final PhotoImportModeDto mode;
+
+  /// 新导入等于 imported；补图等于受影响明细行数。
+  final PlatformInt64 affectedRows;
+
+  /// 仅补图模式为既有批次 id，否则 0。
+  final PlatformInt64 supplementedBatchId;
+
+  /// 仅补图模式为新补图操作 id，否则 0。
+  final PlatformInt64 supplementId;
+
+  const PhotoImportReportDto({
+    required this.total,
+    required this.imported,
+    required this.skipped,
+    required this.batchId,
+    required this.issues,
+    required this.photosLinked,
+    required this.photosWritten,
+    required this.photosReused,
+    required this.mode,
+    required this.affectedRows,
+    required this.supplementedBatchId,
+    required this.supplementId,
+  });
+
+  @override
+  int get hashCode =>
+      total.hashCode ^
+      imported.hashCode ^
+      skipped.hashCode ^
+      batchId.hashCode ^
+      issues.hashCode ^
+      photosLinked.hashCode ^
+      photosWritten.hashCode ^
+      photosReused.hashCode ^
+      mode.hashCode ^
+      affectedRows.hashCode ^
+      supplementedBatchId.hashCode ^
+      supplementId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PhotoImportReportDto &&
+          runtimeType == other.runtimeType &&
+          total == other.total &&
+          imported == other.imported &&
+          skipped == other.skipped &&
+          batchId == other.batchId &&
+          issues == other.issues &&
+          photosLinked == other.photosLinked &&
+          photosWritten == other.photosWritten &&
+          photosReused == other.photosReused &&
+          mode == other.mode &&
+          affectedRows == other.affectedRows &&
+          supplementedBatchId == other.supplementedBatchId &&
+          supplementId == other.supplementId;
+}
+
+/// 图文包导入会话信息。
+class PhotoImportSessionDto {
+  /// 会话编号（单调递增）。
+  final PlatformInt64 sessionId;
+
+  /// New=0；补图=预检确认的目标批次 id。
+  final PlatformInt64 supplementTargetBatchId;
+
+  /// New=0；补图=目标批次总行数。
+  final PlatformInt64 supplementTargetRowCount;
+
+  /// New 为空串；补图=目标批次源文件名。
+  final String supplementTargetFileName;
+
+  /// New=0；补图=目标批次导入时间。
+  final PlatformInt64 supplementTargetImportedAtMs;
+
+  const PhotoImportSessionDto({
+    required this.sessionId,
+    required this.supplementTargetBatchId,
+    required this.supplementTargetRowCount,
+    required this.supplementTargetFileName,
+    required this.supplementTargetImportedAtMs,
+  });
+
+  @override
+  int get hashCode =>
+      sessionId.hashCode ^
+      supplementTargetBatchId.hashCode ^
+      supplementTargetRowCount.hashCode ^
+      supplementTargetFileName.hashCode ^
+      supplementTargetImportedAtMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PhotoImportSessionDto &&
+          runtimeType == other.runtimeType &&
+          sessionId == other.sessionId &&
+          supplementTargetBatchId == other.supplementTargetBatchId &&
+          supplementTargetRowCount == other.supplementTargetRowCount &&
+          supplementTargetFileName == other.supplementTargetFileName &&
+          supplementTargetImportedAtMs == other.supplementTargetImportedAtMs;
+}
+
+/// 图文包导入会话状态。
+enum PhotoImportStateDto {
+  /// 锁外解析、校验、哈希与 staging。
+  running,
+
+  /// 进入最终短临界区，取消不再生效。
+  finalizing,
+
+  /// 已请求取消，等待 worker 收尾。
+  canceling,
+
+  /// 已完成。
+  done,
+
+  /// 已失败。
+  failed,
+
+  /// 已取消且未进入最终写入。
+  canceled,
+}
+
+/// 补图撤销报告。
+class PhotoImportUndoReportDto {
+  /// 被撤销的补图操作 id。
+  final PlatformInt64 supplementId;
+
+  /// 实际移除图片引用的明细行数。
+  final PlatformInt64 affectedRows;
+
+  /// 从明细 `img_json` 移除的键数。
+  final PlatformInt64 removedKeys;
+
+  /// 提交后删除的无引用照片文件数。
+  final PlatformInt64 removedFiles;
+
+  const PhotoImportUndoReportDto({
+    required this.supplementId,
+    required this.affectedRows,
+    required this.removedKeys,
+    required this.removedFiles,
+  });
+
+  @override
+  int get hashCode =>
+      supplementId.hashCode ^
+      affectedRows.hashCode ^
+      removedKeys.hashCode ^
+      removedFiles.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PhotoImportUndoReportDto &&
+          runtimeType == other.runtimeType &&
+          supplementId == other.supplementId &&
+          affectedRows == other.affectedRows &&
+          removedKeys == other.removedKeys &&
+          removedFiles == other.removedFiles;
+}
+
 /// 一张被账本引用的照片（只读快照扫描结果）。
 class PhotoRefDto {
   /// 规范化键 `book_<id>/<name>`（已剥 `rstar-photos/` 前缀）
@@ -6776,6 +7185,57 @@ class PhotoScanDto {
           legacyAbsolute == other.legacyAbsolute &&
           keySetSha256 == other.keySetSha256 &&
           generation == other.generation;
+}
+
+/// 某批次补图审计记录。
+class PhotoSupplementDto {
+  /// 补图操作 id。
+  final PlatformInt64 supplementId;
+
+  /// 目标批次 id。
+  final PlatformInt64 batchId;
+
+  /// 补图时间。
+  final PlatformInt64 createdAtMs;
+
+  /// 受影响明细行数。
+  final PlatformInt64 affectedRows;
+
+  /// 清洗后的源文件名。
+  final String sourceFileName;
+
+  /// 撤销时间；None=未撤销。
+  final PlatformInt64? undoneAtMs;
+
+  const PhotoSupplementDto({
+    required this.supplementId,
+    required this.batchId,
+    required this.createdAtMs,
+    required this.affectedRows,
+    required this.sourceFileName,
+    this.undoneAtMs,
+  });
+
+  @override
+  int get hashCode =>
+      supplementId.hashCode ^
+      batchId.hashCode ^
+      createdAtMs.hashCode ^
+      affectedRows.hashCode ^
+      sourceFileName.hashCode ^
+      undoneAtMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PhotoSupplementDto &&
+          runtimeType == other.runtimeType &&
+          supplementId == other.supplementId &&
+          batchId == other.batchId &&
+          createdAtMs == other.createdAtMs &&
+          affectedRows == other.affectedRows &&
+          sourceFileName == other.sourceFileName &&
+          undoneAtMs == other.undoneAtMs;
 }
 
 /// 图片 ZIP 导出结果。

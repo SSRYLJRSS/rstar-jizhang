@@ -146,6 +146,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MigrationPreviewDto dco_decode_box_autoadd_migration_preview_dto(dynamic raw);
 
   @protected
+  PhotoImportReportDto dco_decode_box_autoadd_photo_import_report_dto(
+    dynamic raw,
+  );
+
+  @protected
   RefundSaveInput dco_decode_box_autoadd_refund_save_input(dynamic raw);
 
   @protected
@@ -453,7 +458,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<PhotoImportConflictRowDto> dco_decode_list_photo_import_conflict_row_dto(
+    dynamic raw,
+  );
+
+  @protected
   List<PhotoRefDto> dco_decode_list_photo_ref_dto(dynamic raw);
+
+  @protected
+  List<PhotoSupplementDto> dco_decode_list_photo_supplement_dto(dynamic raw);
 
   @protected
   Int64List dco_decode_list_prim_i_64_strict(dynamic raw);
@@ -541,16 +554,50 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PhotoImportReportDto? dco_decode_opt_box_autoadd_photo_import_report_dto(
+    dynamic raw,
+  );
+
+  @protected
   Int64List? dco_decode_opt_list_prim_i_64_strict(dynamic raw);
 
   @protected
   OverridesStatusDto dco_decode_overrides_status_dto(dynamic raw);
 
   @protected
+  PhotoImportConflictRowDto dco_decode_photo_import_conflict_row_dto(
+    dynamic raw,
+  );
+
+  @protected
+  PhotoImportModeDto dco_decode_photo_import_mode_dto(dynamic raw);
+
+  @protected
+  PhotoImportProbeDto dco_decode_photo_import_probe_dto(dynamic raw);
+
+  @protected
+  PhotoImportProgressDto dco_decode_photo_import_progress_dto(dynamic raw);
+
+  @protected
+  PhotoImportReportDto dco_decode_photo_import_report_dto(dynamic raw);
+
+  @protected
+  PhotoImportSessionDto dco_decode_photo_import_session_dto(dynamic raw);
+
+  @protected
+  PhotoImportStateDto dco_decode_photo_import_state_dto(dynamic raw);
+
+  @protected
+  PhotoImportUndoReportDto dco_decode_photo_import_undo_report_dto(dynamic raw);
+
+  @protected
   PhotoRefDto dco_decode_photo_ref_dto(dynamic raw);
 
   @protected
   PhotoScanDto dco_decode_photo_scan_dto(dynamic raw);
+
+  @protected
+  PhotoSupplementDto dco_decode_photo_supplement_dto(dynamic raw);
 
   @protected
   PhotoZipDto dco_decode_photo_zip_dto(dynamic raw);
@@ -810,6 +857,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MigrationPreviewDto sse_decode_box_autoadd_migration_preview_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PhotoImportReportDto sse_decode_box_autoadd_photo_import_report_dto(
     SseDeserializer deserializer,
   );
 
@@ -1205,7 +1257,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<PhotoImportConflictRowDto> sse_decode_list_photo_import_conflict_row_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<PhotoRefDto> sse_decode_list_photo_ref_dto(SseDeserializer deserializer);
+
+  @protected
+  List<PhotoSupplementDto> sse_decode_list_photo_supplement_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   Int64List sse_decode_list_prim_i_64_strict(SseDeserializer deserializer);
@@ -1319,6 +1381,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PhotoImportReportDto? sse_decode_opt_box_autoadd_photo_import_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Int64List? sse_decode_opt_list_prim_i_64_strict(SseDeserializer deserializer);
 
   @protected
@@ -1327,10 +1394,55 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PhotoImportConflictRowDto sse_decode_photo_import_conflict_row_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PhotoImportModeDto sse_decode_photo_import_mode_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PhotoImportProbeDto sse_decode_photo_import_probe_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PhotoImportProgressDto sse_decode_photo_import_progress_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PhotoImportReportDto sse_decode_photo_import_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PhotoImportSessionDto sse_decode_photo_import_session_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PhotoImportStateDto sse_decode_photo_import_state_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PhotoImportUndoReportDto sse_decode_photo_import_undo_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PhotoRefDto sse_decode_photo_ref_dto(SseDeserializer deserializer);
 
   @protected
   PhotoScanDto sse_decode_photo_scan_dto(SseDeserializer deserializer);
+
+  @protected
+  PhotoSupplementDto sse_decode_photo_supplement_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   PhotoZipDto sse_decode_photo_zip_dto(SseDeserializer deserializer);
@@ -1642,6 +1754,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_migration_preview_dto(
     MigrationPreviewDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_photo_import_report_dto(
+    PhotoImportReportDto self,
     SseSerializer serializer,
   );
 
@@ -2168,8 +2286,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_photo_import_conflict_row_dto(
+    List<PhotoImportConflictRowDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_photo_ref_dto(
     List<PhotoRefDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_photo_supplement_dto(
+    List<PhotoSupplementDto> self,
     SseSerializer serializer,
   );
 
@@ -2324,6 +2454,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_photo_import_report_dto(
+    PhotoImportReportDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_list_prim_i_64_strict(
     Int64List? self,
     SseSerializer serializer,
@@ -2336,10 +2472,64 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_photo_import_conflict_row_dto(
+    PhotoImportConflictRowDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_photo_import_mode_dto(
+    PhotoImportModeDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_photo_import_probe_dto(
+    PhotoImportProbeDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_photo_import_progress_dto(
+    PhotoImportProgressDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_photo_import_report_dto(
+    PhotoImportReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_photo_import_session_dto(
+    PhotoImportSessionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_photo_import_state_dto(
+    PhotoImportStateDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_photo_import_undo_report_dto(
+    PhotoImportUndoReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_photo_ref_dto(PhotoRefDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_photo_scan_dto(PhotoScanDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_photo_supplement_dto(
+    PhotoSupplementDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_photo_zip_dto(PhotoZipDto self, SseSerializer serializer);

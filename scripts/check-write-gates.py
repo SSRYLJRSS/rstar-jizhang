@@ -148,6 +148,40 @@ DML_RE = re.compile(
     re.IGNORECASE,
 )
 
+# 79-B2 frozen photo-import API surface (ADR-0092). The worker thread's DB/file
+# write is isolated in `photo_import_finalize_on` so the static audit can see
+# the single write gate even though `std::thread::spawn` is not followed.
+PHOTO_IMPORT_FROZEN_APIS = (
+    "photo_import_probe",
+    "photo_import_begin",
+    "photo_import_poll",
+    "photo_import_cancel",
+    "cleanup_photo_import_orphans",
+    "undo_photo_supplement",
+    "list_photo_supplements",
+)
+PHOTO_IMPORT_GATED_FNS = (
+    "photo_import_finalize_on",
+    "cleanup_photo_import_orphans",
+    "undo_photo_supplement",
+)
+PHOTO_IMPORT_READONLY_APIS = (
+    "photo_import_probe",
+    "photo_import_poll",
+    "photo_import_cancel",
+    "list_photo_supplements",
+)
+PHOTO_IMPORT_GATE_CALL = "with_writable_book_resolved_gate"
+PHOTO_IMPORT_DEPRECATED_NAMES = ("import_ledger_photo_package",)
+WRITE_GATE_MARKERS = (
+    "with_writable_book_resolved_gate",
+    "with_writable_book_gate",
+    "with_writable_book",
+    "ensure_book_writable",
+    "ensure_book_live",
+    "ensure_recycle_target_writable",
+)
+
 
 def strip_line_comment(line: str) -> str:
     in_str = False
@@ -247,6 +281,222 @@ def parse_all_production_functions() -> tuple[dict[str, tuple[str, int, int, str
     return all_fns, total_lines
 
 
+def strip_comments_for_dml(body: str) -> str:
+    return "\n".join(strip_line_comment(line) for line in body.splitlines())
+
+
+def has_sql_dml(body: str) -> bool:
+    return DML_RE.search(strip_comments_for_dml(body)) is not None
+
+
+def audit_photo_import_gates(fns: dict[str, tuple[int, int, str]]) -> list[str]:
+    """Static assertions for the 79-B2 photo-import write-gate boundaries."""
+    failures: list[str] = []
+    for name in PHOTO_IMPORT_FROZEN_APIS:
+        if name not in fns:
+            failures.append(
+                f"MISSING_PHOTO_IMPORT_API: {name} not found in production api/api_impl"
+            )
+
+    for name in PHOTO_IMPORT_GATED_FNS:
+        if name not in fns:
+            continue
+        start, end, body = fns[name]
+        gate_calls = body.count(PHOTO_IMPORT_GATE_CALL)
+        if gate_calls == 0:
+            failures.append(
+                f"UNGUARDED_PHOTO_IMPORT_FN: {name} ({start}-{end}) lacks {PHOTO_IMPORT_GATE_CALL}"
+            )
+        elif gate_calls > 1:
+            failures.append(
+                f"NESTED_PHOTO_IMPORT_GATE: {name} ({start}-{end}) calls "
+                f"{PHOTO_IMPORT_GATE_CALL} {gate_calls} times"
+            )
+        if "with_conn" in body:
+            failures.append(
+                f"NESTED_WITH_CONN: {name} ({start}-{end}) must not call with_conn inside the gate"
+            )
+
+    finalize = fns.get("photo_import_finalize_on")
+    if finalize is not None and "apply_staged_photo_package" not in finalize[2]:
+        failures.append(
+            "BAD_PHOTO_IMPORT_FINALIZE: photo_import_finalize_on must call "
+            "apply_staged_photo_package inside the single write gate"
+        )
+
+    begin = fns.get("photo_import_begin")
+    if begin is not None:
+        start, end, body = begin
+        if PHOTO_IMPORT_GATE_CALL in body or "with_writable_book" in body:
+            failures.append(
+                f"BAD_PHOTO_IMPORT_BEGIN_GATE: photo_import_begin ({start}-{end}) "
+                "must not take the write gate on the calling thread"
+            )
+        if "ensure_book_writable" in body:
+            failures.append(
+                f"BAD_PHOTO_IMPORT_BEGIN_GATE: photo_import_begin ({start}-{end}) "
+                "must not call ensure_book_writable on the calling thread"
+            )
+        if "preinspect_photo_package" not in body:
+            failures.append(
+                f"BAD_PHOTO_IMPORT_BEGIN_PRECHECK: photo_import_begin ({start}-{end}) "
+                "must run the short preinspection before spawning the worker"
+            )
+        if "photo_import_worker_entry" not in body or ".spawn(" not in body:
+            failures.append(
+                f"BAD_PHOTO_IMPORT_WORKER_SPAWN: photo_import_begin ({start}-{end}) "
+                "must spawn photo_import_worker_entry"
+            )
+        if has_sql_dml(body):
+            failures.append(
+                f"BAD_PHOTO_IMPORT_BEGIN_DML: photo_import_begin ({start}-{end}) "
+                "must not perform SQL DML on the calling thread"
+            )
+
+    entry = fns.get("photo_import_worker_entry")
+    if entry is not None:
+        body = entry[2]
+        if "catch_unwind" not in body:
+            failures.append("BAD_PHOTO_IMPORT_PANIC: photo_import_worker_entry lacks catch_unwind")
+        if "run_import_worker" not in body:
+            failures.append("BAD_PHOTO_IMPORT_WORKER: photo_import_worker_entry must call run_import_worker")
+        if "cleanup_import_staging" not in body:
+            failures.append(
+                "BAD_PHOTO_IMPORT_PANIC_CLEANUP: photo_import_worker_entry must clean staging on panic"
+            )
+
+    worker = fns.get("run_import_worker")
+    if worker is not None and "photo_import_finalize_on" not in worker[2]:
+        failures.append(
+            "BAD_PHOTO_IMPORT_WORKER: run_import_worker must delegate writes to photo_import_finalize_on"
+        )
+
+    for name in PHOTO_IMPORT_READONLY_APIS:
+        if name not in fns:
+            continue
+        start, end, body = fns[name]
+        for marker in WRITE_GATE_MARKERS:
+            if marker in body:
+                failures.append(
+                    f"BAD_PHOTO_IMPORT_READONLY_GATE: {name} ({start}-{end}) "
+                    f"must not call {marker}"
+                )
+        if has_sql_dml(body):
+            failures.append(
+                f"BAD_PHOTO_IMPORT_READONLY_DML: {name} ({start}-{end}) must not perform SQL DML"
+            )
+
+    for name in ("photo_import_probe", "list_photo_supplements"):
+        if name in fns and "with_conn" not in fns[name][2]:
+            failures.append(
+                f"BAD_PHOTO_IMPORT_READONLY_CONN: {name} must read through with_conn"
+            )
+    if "photo_import_probe" in fns and "inspect_photo_package" not in fns["photo_import_probe"][2]:
+        failures.append(
+            "BAD_PHOTO_IMPORT_PROBE: photo_import_probe must run the full package inspection"
+        )
+
+    return failures
+
+
+def self_test_photo_import_audit() -> None:
+    """Guard the audit's positive and negative cases without external fixtures."""
+    good = {
+        "photo_import_probe": (1, 1, "inspect_photo_package(path); with_conn(f)"),
+        "photo_import_begin": (
+            1,
+            1,
+            "preinspect_photo_package(p); with_conn(f); "
+            "std::thread::Builder::new().spawn(move || photo_import_worker_entry());",
+        ),
+        "photo_import_poll": (1, 1, "lock_sessions()"),
+        "photo_import_cancel": (1, 1, "lock_sessions()"),
+        "cleanup_photo_import_orphans": (
+            1,
+            1,
+            "with_writable_book_resolved_gate(current_live_book_for_write, |conn| f(conn))",
+        ),
+        "undo_photo_supplement": (
+            1,
+            1,
+            "with_writable_book_resolved_gate(current_live_book_for_write, |conn| f(conn))",
+        ),
+        "list_photo_supplements": (1, 1, "with_conn(|conn| list(conn))"),
+        "photo_import_finalize_on": (
+            1,
+            1,
+            "with_writable_book_resolved_gate(r, |conn| apply_staged_photo_package(conn))",
+        ),
+        "photo_import_worker_entry": (
+            1,
+            1,
+            "catch_unwind(|| run_import_worker()); cleanup_import_staging();",
+        ),
+        "run_import_worker": (1, 1, "photo_import_finalize_on();"),
+    }
+    good_failures = audit_photo_import_gates(good)
+    assert not good_failures, f"photo import audit self-test false positive: {good_failures}"
+
+    cases = [
+        (
+            "missing finalize gate",
+            {"photo_import_finalize_on": (1, 1, "apply_staged_photo_package(conn)")},
+        ),
+        (
+            "double finalize gate",
+            {
+                "photo_import_finalize_on": (
+                    1,
+                    1,
+                    "with_writable_book_resolved_gate(r, f); "
+                    "with_writable_book_resolved_gate(r, f); apply_staged_photo_package(conn)",
+                )
+            },
+        ),
+        (
+            "nested with_conn",
+            {
+                "undo_photo_supplement": (
+                    1,
+                    1,
+                    "with_writable_book_resolved_gate(r, |conn| with_conn(f))",
+                )
+            },
+        ),
+        (
+            "begin write gate",
+            {
+                "photo_import_begin": (
+                    1,
+                    1,
+                    "preinspect_photo_package(p); with_writable_book_resolved_gate(r, f); "
+                    "std::thread::Builder::new().spawn(photo_import_worker_entry);",
+                )
+            },
+        ),
+        (
+            "list dml or gate",
+            {
+                "list_photo_supplements": (
+                    1,
+                    1,
+                    "with_conn(|conn| conn.execute(\"UPDATE details SET x=1\", []));"
+                    "with_writable_book_resolved_gate(r, f)",
+                )
+            },
+        ),
+        (
+            "missing panic catch",
+            {"photo_import_worker_entry": (1, 1, "run_import_worker(); cleanup_import_staging();")},
+        ),
+    ]
+    for label, override in cases:
+        broken = dict(good)
+        broken.update(override)
+        if not audit_photo_import_gates(broken):
+            raise AssertionError(f"photo import audit self-test missed case: {label}")
+
+
 def main() -> int:
     if not API_PATH.is_file():
         print(f"ERROR: missing {API_PATH}", file=sys.stderr)
@@ -256,6 +506,7 @@ def main() -> int:
     fn_paths = {name: v[0] for name, v in raw_fns.items()}
 
     assert len(MATRIX_61) == 61, f"expected 61 matrix entries, got {len(MATRIX_61)}"
+    self_test_photo_import_audit()
 
     failures: list[str] = []
     matrix_hits = 0
@@ -291,6 +542,23 @@ def main() -> int:
                 failures.append(f"BAD_BOOK_EXEMPT: {fn_name} ({fn_paths.get(fn_name, API_PATH)}:{start}-{end}) must check deleted")
         else:
             failures.append(f"UNKNOWN_RULE: {fn_name}: {rule}")
+
+    # 79-B2 photo import: frozen read-only/gated API names, single-gate worker
+    # finalizer, and absence of the superseded import API name.
+    photo_failures = audit_photo_import_gates(fns)
+    failures.extend(photo_failures)
+    for source_path in sorted([API_PATH, *API_IMPL_DIR.glob("*.rs")]):
+        source_text = source_path.read_text(encoding="utf-8")
+        for old_name in PHOTO_IMPORT_DEPRECATED_NAMES:
+            if old_name in source_text:
+                failures.append(
+                    f"DEPRECATED_PHOTO_IMPORT_API: {source_path} still contains {old_name}"
+                )
+    print(
+        f"photo import audit:       {len(PHOTO_IMPORT_FROZEN_APIS)} frozen APIs "
+        f"({len(PHOTO_IMPORT_GATED_FNS)} gated + {len(PHOTO_IMPORT_READONLY_APIS)} read-only), "
+        f"{len(photo_failures)} failures"
+    )
 
     # Verify B10 batch recycle handlers delegate expansion & write-gating to expand_batch_recycle_targets.
     for batch_fn in ("restore_recycle_batch_on", "purge_recycle_batch_on"):
