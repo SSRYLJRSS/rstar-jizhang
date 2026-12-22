@@ -477,9 +477,15 @@ required = [
     "scripts/evidence_lab.py",
     "templates/minimal.json",
     "templates/multi-version.json",
+    "fixtures/android-rstar-skill-lab/README.md",
     "fixtures/android-rstar-skill-lab/scenarios.v1.json",
     "fixtures/android-rstar-skill-lab/rules/lab-pack.json",
     "fixtures/android-rstar-skill-lab/build_apk.py",
+    "fixtures/android-rstar-skill-lab/lab-debug.keystore",
+    "fixtures/android-rstar-skill-lab/app/src/main/AndroidManifest.xml",
+    "fixtures/android-rstar-skill-lab/app/src/main/java/com/rstar/skillfixture/PaySuccessActivity.java",
+    "fixtures/android-rstar-skill-lab/app/src/main/java/com/rstar/skillfixture/NoticeDemoActivity.java",
+    "fixtures/android-rstar-skill-lab/app/src/main/java/com/rstar/skillfixture/OcrDemoActivity.java",
 ]
 for rel in required:
     if not os.path.isfile(os.path.join(pkg_root, *rel.split("/"))):
