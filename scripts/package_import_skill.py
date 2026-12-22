@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # Package the Rstar ledger-converter skill as a self-contained deterministic zip (stdlib only).
-# Copies the frozen spec md/sha bytes verbatim from docs/import/ (requiring byte-identity
+# Copies the frozen/v2 spec md/sha bytes verbatim from docs/import/ (requiring byte-identity
 # with skills/rstar-ledger-converter/references/), generates references/SOURCES.md and
-# SHA256SUMS, and verifies sha256(standard-ledger-v1.md) before packaging.
+# SHA256SUMS, and verifies spec SHA-256 checksums (v1, photo v1, v2) before packaging.
 
 import hashlib
 import os
@@ -28,8 +28,11 @@ from ledger_common import (  # noqa: E402
     PHOTO_SPEC_SHA_FILENAME,
     SPEC_FILENAME,
     SPEC_SHA_FILENAME,
+    SPEC_V2_FILENAME,
+    SPEC_V2_SHA_FILENAME,
     verify_photo_spec_sha,
     verify_spec_sha,
+    verify_v2_spec_sha,
 )
 
 TOP_NAME = "rstar-ledger-converter"
@@ -155,6 +158,23 @@ def build_package(stage_root):
     write_bytes(os.path.join(root, "references", PHOTO_SPEC_FILENAME), photo_md_bytes)
     write_bytes(os.path.join(root, "references", PHOTO_SPEC_SHA_FILENAME), photo_sha_bytes)
 
+    v2_md_bytes = read_bytes(os.path.join(DOCS_IMPORT, SPEC_V2_FILENAME))
+    v2_sha_bytes = read_bytes(os.path.join(DOCS_IMPORT, SPEC_V2_SHA_FILENAME))
+    v2_ref_md_bytes = read_bytes(os.path.join(SKILL_SRC, "references", SPEC_V2_FILENAME))
+    v2_ref_sha_bytes = read_bytes(os.path.join(SKILL_SRC, "references", SPEC_V2_SHA_FILENAME))
+    if v2_ref_md_bytes != v2_md_bytes or v2_ref_sha_bytes != v2_sha_bytes:
+        raise PackageError("skills/rstar-ledger-converter/references v2 spec copy differs from docs/import")
+    try:
+        v2_sha_text = v2_sha_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        raise PackageError(SPEC_V2_SHA_FILENAME + " is not valid UTF-8")
+    v2_digest = verify_v2_spec_sha(v2_md_bytes, v2_sha_text)
+    if v2_digest is None:
+        raise PackageError(SPEC_V2_FILENAME + " SHA-256 verification failed (or CRLF detected)")
+
+    write_bytes(os.path.join(root, "references", SPEC_V2_FILENAME), v2_md_bytes)
+    write_bytes(os.path.join(root, "references", SPEC_V2_SHA_FILENAME), v2_sha_bytes)
+
     sources = [
         "# 来源与校验和（SOURCES）",
         "",
@@ -164,6 +184,8 @@ def build_package(stage_root):
         "- `references/standard-ledger-v1.sha256` ← `docs/import/standard-ledger-v1.sha256`（SHA-256 `" + digest + "`）",
         "- `references/photo-package-v1.md` ← `docs/import/photo-package-v1.md`（逐字节一致，固定 LF）",
         "- `references/photo-package-v1.sha256` ← `docs/import/photo-package-v1.sha256`（SHA-256 `" + photo_digest + "`）",
+        "- `references/standard-ledger-v2.md` ← `docs/import/standard-ledger-v2.md`（逐字节一致，固定 LF）",
+        "- `references/standard-ledger-v2.sha256` ← `docs/import/standard-ledger-v2.sha256`（SHA-256 `" + v2_digest + "`）",
         "- `references/source-mappings.md` ← `skills/rstar-ledger-converter/references/source-mappings.md`",
         "- `references/photo-workflow.md` ← `skills/rstar-ledger-converter/references/photo-workflow.md`",
         "- `references/book-context-v1.md` ← `skills/rstar-ledger-converter/references/book-context-v1.md`",
@@ -172,8 +194,8 @@ def build_package(stage_root):
         "- `references/third-party-headers/` ← `skills/rstar-ledger-converter/references/third-party-headers/`（9 类第三方逐表头说明）",
         "- `examples/` ← `skills/rstar-ledger-converter/examples/`（100% 合成数据；含 `legacy-fixtures/` 与 `third-party-synthetic/`）",
         "- `templates/` ← `skills/rstar-ledger-converter/templates/`（100% 合成数据；含 `book-context.v1.json`）",
-        "- `test-vectors/` ← `skills/rstar-ledger-converter/test-vectors/`（100% 合成数据；含 legacy/mapping/third-party 向量）",
-        "- `scripts/` ← `skills/rstar-ledger-converter/scripts/`（Python 3.8+ 纯标准库，零联网；含固定 legacy 适配器、严格 context 向导与 safe_convert）",
+        "- `test-vectors/` ← `skills/rstar-ledger-converter/test-vectors/`（100% 合成数据；含 v1/v2、legacy/mapping/third-party 向量）",
+        "- `scripts/` ← `skills/rstar-ledger-converter/scripts/`（Python 3.8+ 纯标准库，零联网；含 v1/v2 校验、h1 导入键助手、固定 legacy 适配器、严格 context 向导与 safe_convert）",
         "- `SKILL.md` ← `skills/rstar-ledger-converter/SKILL.md`",
         "- `VERSION` ← `skills/rstar-ledger-converter/VERSION`",
         "- `LICENSE` ← 仓库根 `LICENSE`（逐字节原样复制，MIT）",
@@ -280,6 +302,10 @@ def main(argv):
             read_bytes(os.path.join(DOCS_IMPORT, PHOTO_SPEC_FILENAME))
         ).hexdigest()
         sys.stdout.write("photo-package-v1.md sha256: " + photo_digest + "\n")
+        v2_digest = hashlib.sha256(
+            read_bytes(os.path.join(DOCS_IMPORT, SPEC_V2_FILENAME))
+        ).hexdigest()
+        sys.stdout.write("standard-ledger-v2.md sha256: " + v2_digest + "\n")
         return 0
     finally:
         shutil.rmtree(stage, ignore_errors=True)

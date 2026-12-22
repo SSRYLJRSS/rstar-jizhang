@@ -36,6 +36,7 @@ import safe_convert  # noqa: E402
 import convert_legacy_common  # noqa: E402
 import convert_rstar_legacy_csv  # noqa: E402
 import convert_rstar_legacy_xlsx  # noqa: E402
+import import_key  # noqa: E402
 
 FORBIDDEN_IMPORTS = frozenset((
     "urllib",
@@ -78,6 +79,10 @@ def _detect_layout(root):
             "spec_sha": os.path.join(root, "docs", "import", "standard-ledger-v1.sha256"),
             "ref_md": os.path.join(skill_dir, "references", "standard-ledger-v1.md"),
             "ref_sha": os.path.join(skill_dir, "references", "standard-ledger-v1.sha256"),
+            "v2_spec_md": os.path.join(root, "docs", "import", "standard-ledger-v2.md"),
+            "v2_spec_sha": os.path.join(root, "docs", "import", "standard-ledger-v2.sha256"),
+            "v2_ref_md": os.path.join(skill_dir, "references", "standard-ledger-v2.md"),
+            "v2_ref_sha": os.path.join(skill_dir, "references", "standard-ledger-v2.sha256"),
             "photo_spec_md": os.path.join(root, "docs", "import", "photo-package-v1.md"),
             "photo_spec_sha": os.path.join(root, "docs", "import", "photo-package-v1.sha256"),
             "photo_ref_md": os.path.join(skill_dir, "references", "photo-package-v1.md"),
@@ -92,6 +97,10 @@ def _detect_layout(root):
             "spec_sha": os.path.join(root, "references", "standard-ledger-v1.sha256"),
             "ref_md": packed_spec,
             "ref_sha": os.path.join(root, "references", "standard-ledger-v1.sha256"),
+            "v2_spec_md": os.path.join(root, "references", "standard-ledger-v2.md"),
+            "v2_spec_sha": os.path.join(root, "references", "standard-ledger-v2.sha256"),
+            "v2_ref_md": os.path.join(root, "references", "standard-ledger-v2.md"),
+            "v2_ref_sha": os.path.join(root, "references", "standard-ledger-v2.sha256"),
             "photo_spec_md": os.path.join(root, "references", "photo-package-v1.md"),
             "photo_spec_sha": os.path.join(root, "references", "photo-package-v1.sha256"),
             "photo_ref_md": os.path.join(root, "references", "photo-package-v1.md"),
@@ -196,7 +205,29 @@ def test_spec_checksum(layout):
             photo_ref_sha = h.read()
         _assert(photo_ref_md == photo_md, "references/photo-package-v1.md differs from docs/import")
         _assert(photo_ref_sha == photo_sha, "references/photo-package-v1.sha256 differs from docs/import")
-    return digest, photo_digest
+
+    with open(layout["v2_spec_md"], "rb") as h:
+        v2_md = h.read()
+    with open(layout["v2_spec_sha"], "rb") as h:
+        v2_sha = h.read()
+    _assert(b"\r" not in v2_md, "v2 spec markdown must use LF line endings")
+    _assert(b"\r" not in v2_sha, "v2 spec sha256 file must use LF line endings")
+    v2_sha_text = v2_sha.decode("utf-8")
+    v2_digest = ledger_common.verify_v2_spec_sha(v2_md, v2_sha_text)
+    _assert(v2_digest is not None, "v2 spec markdown sha256 mismatch")
+    v2_crlf = v2_md.replace(b"\n", b"\r\n")
+    _assert(
+        ledger_common.verify_v2_spec_sha(v2_crlf, v2_sha_text) is None,
+        "verify_v2_spec_sha must reject CRLF spec markdown",
+    )
+    if layout["mode"] == "repo":
+        with open(layout["v2_ref_md"], "rb") as h:
+            v2_ref_md = h.read()
+        with open(layout["v2_ref_sha"], "rb") as h:
+            v2_ref_sha = h.read()
+        _assert(v2_ref_md == v2_md, "references/standard-ledger-v2.md differs from docs/import")
+        _assert(v2_ref_sha == v2_sha, "references/standard-ledger-v2.sha256 differs from docs/import")
+    return digest, photo_digest, v2_digest
 
 
 def test_ast_purity(layout):
@@ -244,11 +275,15 @@ def test_templates_and_examples(layout):
         os.path.join("templates", "standard-ledger-template.csv"): (6, "csv"),
         os.path.join("examples", "sample-ledger.csv"): (9, "csv"),
         os.path.join("examples", "sample-ledger.xlsx"): (9, "xlsx"),
+        os.path.join("examples", "sample-ledger-v2.csv"): (7, "csv"),
+        os.path.join("examples", "sample-ledger-v2.xlsx"): (7, "xlsx"),
     }
     for rel in (
         os.path.join("templates", "standard-ledger-template.csv"),
         os.path.join("examples", "sample-ledger.csv"),
         os.path.join("examples", "sample-ledger.xlsx"),
+        os.path.join("examples", "sample-ledger-v2.csv"),
+        os.path.join("examples", "sample-ledger-v2.xlsx"),
     ):
         full = os.path.join(skill_dir, rel)
         _assert(os.path.isfile(full), "missing file: " + rel)
@@ -266,15 +301,19 @@ def test_templates_and_examples(layout):
         count += 1
 
     # Assert sample CSV and sample XLSX contain identical headers and rows.
-    csv_path = os.path.join(skill_dir, "examples", "sample-ledger.csv")
-    xlsx_path = os.path.join(skill_dir, "examples", "sample-ledger.xlsx")
-    _cfmt, chdr, crows, _cleg = ledger_common.read_tabular_file(csv_path)
-    _xfmt, xhdr, xrows, _xleg = ledger_common.read_tabular_file(xlsx_path)
-    _assert(chdr == xhdr, "sample CSV and XLSX headers differ")
-    _assert(
-        [cells for _rn, cells in crows] == [cells for _rn, cells in xrows],
-        "sample CSV and XLSX row contents differ",
-    )
+    for csv_rel, xlsx_rel in (
+        (("examples", "sample-ledger.csv"), ("examples", "sample-ledger.xlsx")),
+        (("examples", "sample-ledger-v2.csv"), ("examples", "sample-ledger-v2.xlsx")),
+    ):
+        csv_path = os.path.join(skill_dir, *csv_rel)
+        xlsx_path = os.path.join(skill_dir, *xlsx_rel)
+        _cfmt, chdr, crows, _cleg = ledger_common.read_tabular_file(csv_path)
+        _xfmt, xhdr, xrows, _xleg = ledger_common.read_tabular_file(xlsx_path)
+        _assert(chdr == xhdr, "sample CSV and XLSX headers differ")
+        _assert(
+            [cells for _rn, cells in crows] == [cells for _rn, cells in xrows],
+            "sample CSV and XLSX row contents differ",
+        )
     return count
 
 
@@ -321,6 +360,272 @@ def test_vectors(layout):
                 "vector %s: expected exact codes %s, got %s" % (cid, sorted(expected_codes), actual_codes),
             )
     return len(cases)
+
+
+def test_v2_vectors(layout):
+    vec_path = os.path.join(layout["skill_dir"], "test-vectors", "v2-cases.json")
+    _assert(os.path.isfile(vec_path), "missing test-vectors/v2-cases.json")
+    with open(vec_path, "r", encoding="utf-8") as h:
+        data = json.load(h)
+    cases = data.get("cases", [])
+    normalization_cases = data.get("normalization_cases", [])
+    _assert(len(cases) >= 45, "expected >= 45 v2 vectors, got %d" % len(cases))
+    _assert(len(normalization_cases) >= 4, "expected v2 normalization cases")
+    ctx = ledger_common.normalize_ledger_context(None)
+    seen = set()
+    for case in cases:
+        cid = case["id"]
+        _assert(cid not in seen, "duplicate v2 vector id: " + cid)
+        seen.add(cid)
+        rows = [(idx + 3, list(r)) for idx, r in enumerate(case["rows"])]
+        res = ledger_common.validate_table(
+            ledger_common.STANDARD_HEADERS_V2, rows, ctx
+        )
+        expect_ok = bool(case["expect_ok"])
+        _assert(
+            res["ok"] == expect_ok,
+            "v2 vector %s: expected ok=%s, got ok=%s errors=%s"
+            % (cid, expect_ok, res["ok"], res["errors"]),
+        )
+        if case.get("expect_codes") is not None:
+            actual_codes = sorted(e["code"] for e in res["errors"])
+            _assert(
+                actual_codes == sorted(case["expect_codes"]),
+                "v2 vector %s: expected codes %s, got %s"
+                % (cid, sorted(case["expect_codes"]), actual_codes),
+            )
+        for idx, expected_fields in enumerate(case.get("normalize", [])):
+            if expected_fields is None:
+                continue
+            parsed = ledger_common.normalize_v2_row(
+                rows[idx][1], base_decimals=ctx["base_decimals"]
+            )
+            for key, expected_value in expected_fields.items():
+                _assert(
+                    parsed.get(key) == expected_value,
+                    "v2 vector %s normalize[%d].%s expected %r got %r"
+                    % (cid, idx, key, expected_value, parsed.get(key)),
+                )
+
+    for case in normalization_cases:
+        cid = case["id"]
+        detail_type = case["detail_type"]
+        bx_token = case["bx_state_token"]
+        ir_token = case["is_reimburse_token"]
+        if detail_type == 2:
+            cells = [
+                "转账", "2026-08-18 08:30:00", "", "", "100.00", "示例银行卡",
+                "示例现金", bx_token, "", "", "", "", "合成残余转账", "", "", "", "", "",
+            ]
+        elif detail_type == 3:
+            cells = [
+                "借贷", "2026-08-19 14:20:00", "借出", "", "100.00", "示例现金",
+                "", bx_token, "", "", "", "示例联系人", "合成残余借贷", "", "", "", "", "",
+            ]
+        else:
+            cells = [
+                "支出", "2026-08-15 10:30:00", "餐饮", "咖啡", "100.00", "示例银行卡",
+                "", bx_token, "", "", "", "", "合成报销", "CNY", "", "", "", "",
+            ]
+        cells += ["普通", ledger_common.make_h2_row_key("b" * 64, 1), "", "", "", "", "", "", "", "", ir_token]
+        parsed = ledger_common.normalize_v2_row(cells, base_decimals=2)
+        _assert(parsed["bx_state"] == case["expect_bx_state"], "residual bx_state parse: " + cid)
+        _assert(
+            parsed["bx_state_normalized"] == case["expect_bx_state_normalized"],
+            "residual bx_state normalization: " + cid,
+        )
+        _assert(
+            parsed["exported_bx_state"] == case["expect_exported_bx_state"],
+            "residual exported_bx_state: " + cid,
+        )
+        _assert(parsed["is_reimburse"] == case["expect_is_reimburse"], "residual is_reimburse: " + cid)
+        _assert(
+            parsed["is_reimburse_triggered"] == case["expect_triggered"],
+            "residual trigger semantics: " + cid,
+        )
+        _assert(
+            ledger_common.v2_is_reimburse_triggered(
+                detail_type,
+                case["expect_bx_state"],
+                case["expect_is_reimburse"],
+            )
+            == case["expect_triggered"],
+            "v2_is_reimburse_triggered helper: " + cid,
+        )
+    return len(cases) + len(normalization_cases)
+
+
+def test_v2_security_and_cli(layout):
+    checks = 0
+    skill_dir = layout["skill_dir"]
+    ctx_path = os.path.join(skill_dir, "examples", "sample-ledger-context.json")
+    v2_csv = os.path.join(skill_dir, "examples", "sample-ledger-v2.csv")
+    v1_csv = os.path.join(skill_dir, "examples", "sample-ledger.csv")
+    tmp = tempfile.mkdtemp(prefix="rstar-v2-selftest-")
+    try:
+        unknown_csv = os.path.join(tmp, "unknown-v3.csv")
+        with open(unknown_csv, "wb") as h:
+            h.write(b"#rstar-standard-ledger-v3\n" + ",".join(ledger_common.STANDARD_HEADERS).encode("utf-8") + b"\n")
+        try:
+            ledger_common.read_csv_bytes(open(unknown_csv, "rb").read())
+            _assert(False, "unknown version CSV marker was not rejected")
+        except ledger_common.LedgerIOError as exc:
+            _assert(exc.code == "standard_ledger_version_unsupported", "unknown version CSV code mismatch")
+        checks += 1
+
+        unknown_xlsx = ledger_common.write_xlsx_bytes(
+            ledger_common.STANDARD_HEADERS,
+            [],
+            leading_rows=(("#rstar-standard-ledger-v3",),),
+        )
+        try:
+            ledger_common.read_xlsx_bytes(unknown_xlsx)
+            _assert(False, "unknown version XLSX marker was not rejected")
+        except ledger_common.LedgerIOError as exc:
+            _assert(exc.code == "standard_ledger_version_unsupported", "unknown version XLSX code mismatch")
+        checks += 1
+
+        marker_wrong_header = os.path.join(tmp, "marker-wrong-header.csv")
+        with open(marker_wrong_header, "wb") as h:
+            h.write(("#rstar-standard-ledger-v2\n" + ",".join(ledger_common.STANDARD_HEADERS) + "\n").encode("utf-8"))
+        try:
+            ledger_common.read_tabular_file(marker_wrong_header)
+            _assert(False, "v2 marker with 18-column header was not rejected")
+        except ledger_common.LedgerIOError as exc:
+            _assert(exc.code == "invalid_header", "v2 marker wrong header code mismatch")
+        checks += 1
+
+        header_no_marker = os.path.join(tmp, "header-no-marker.csv")
+        with open(header_no_marker, "wb") as h:
+            h.write((",".join(ledger_common.STANDARD_HEADERS_V2) + "\n").encode("utf-8"))
+        try:
+            ledger_common.read_tabular_file(header_no_marker)
+            _assert(False, "29-column header without v2 marker was not rejected")
+        except ledger_common.LedgerIOError as exc:
+            _assert(exc.code == "invalid_header", "29-column header without marker code mismatch")
+        checks += 1
+
+        rc, out, err = _run_cli(
+            validate_ledger_table.main,
+            [unknown_csv, "--ledger-context", ctx_path, "--json"],
+        )
+        payload = json.loads(out)
+        _assert(rc == 1 and payload["errors"][0]["code"] == "standard_ledger_version_unsupported", "unknown version CLI rejection mismatch")
+        checks += 1
+
+        expected_v2 = '{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":7,"total_errors":0,"truncated":false,"errors":[]}\n'
+        rc, out, err = _run_cli(
+            validate_ledger_table.main, [v2_csv, "--ledger-context", ctx_path, "--json"]
+        )
+        _assert(rc == 0 and out == expected_v2, "v2 sample CSV strict CLI output mismatch: %r %r" % (out, err))
+        checks += 1
+
+        rc, out, err = _run_cli(validate_ledger_table.main, [v2_csv, "--json"])
+        _assert(
+            rc == 2
+            and out
+            == '{"ok":false,"mode":"strict_context","deliverable":false,"errors":[{"code":"context_required","detail":"missing required --ledger-context"}]}\n',
+            "v2 missing context rejection mismatch",
+        )
+        checks += 1
+
+        round_xlsx = os.path.join(tmp, "v2-round.xlsx")
+        round_csv = os.path.join(tmp, "v2-round.csv")
+        rc, out, err = _run_cli(csv_xlsx_convert.main, ["--in", v2_csv, "--out", round_xlsx])
+        _assert(rc == 0, "v2 csv->xlsx conversion failed: %s %s" % (out, err))
+        rc, out, err = _run_cli(csv_xlsx_convert.main, ["--in", round_xlsx, "--out", round_csv, "--no-bom"])
+        _assert(rc == 0, "v2 xlsx->csv conversion failed: %s %s" % (out, err))
+        with open(round_csv, "rb") as h:
+            round_bytes = h.read()
+        _assert(round_bytes.startswith(("#rstar-standard-ledger-v2\n").encode("utf-8")), "v2 roundtrip lost marker row")
+        _fmt, version, hdr, rows, legacy = ledger_common.read_tabular_file_ex(round_csv)
+        _assert(version == "v2" and hdr == ledger_common.STANDARD_HEADERS_V2 and not legacy, "v2 roundtrip header mismatch")
+        _orig_version, _orig_hdr, orig_rows = ledger_common.read_csv_bytes_ex(open(v2_csv, "rb").read())
+        _assert(
+            [cells for _rn, cells in rows] == [cells for _rn, cells in orig_rows],
+            "v2 CSV/XLSX roundtrip changed rows or import keys",
+        )
+        rc, out, err = _run_cli(
+            validate_ledger_table.main, [round_xlsx, "--ledger-context", ctx_path, "--json"]
+        )
+        _assert(rc == 0 and '"rows":7' in out and '"total_errors":0' in out, "v2 roundtrip validation failed")
+        checks += 1
+
+        v1_xlsx = os.path.join(tmp, "v1-round.xlsx")
+        v1_csv_out = os.path.join(tmp, "v1-round.csv")
+        rc, _out, _err = _run_cli(csv_xlsx_convert.main, ["--in", v1_csv, "--out", v1_xlsx])
+        _assert(rc == 0, "v1 csv->xlsx conversion failed")
+        rc, _out, _err = _run_cli(csv_xlsx_convert.main, ["--in", v1_xlsx, "--out", v1_csv_out, "--no-bom"])
+        _assert(rc == 0, "v1 xlsx->csv conversion failed")
+        v1_round_bytes = open(v1_csv_out, "rb").read()
+        v1_hdr, _v1_rows = ledger_common.read_csv_bytes(v1_round_bytes)
+        _assert(v1_hdr == ledger_common.STANDARD_HEADERS, "v1 conversion header changed")
+        _assert(b"h1:" not in v1_round_bytes and "行角色".encode("utf-8") not in v1_round_bytes, "v1 output must not contain h1 or v2 columns")
+        checks += 1
+
+        normalized = ledger_common.normalize_order_id('  "Ab-001"  ')
+        _assert(normalized == "Ab-001", "order id normalization changed case or quotes")
+        _assert(ledger_common.normalize_order_id('  ""  ') is None, "empty normalized order id must not fabricate a key")
+        _assert(len(ledger_common.V2_IMPORT_KEY_SOURCES) >= 12, "fixed source_kind enum incomplete")
+        expected_key = "h1:" + hashlib.sha256(("wechat\x00Ab-001").encode("utf-8")).hexdigest()
+        _assert(ledger_common.make_h1_import_key("wechat", '  "Ab-001"  ') == expected_key, "h1 algorithm mismatch")
+        rc, out, err = _run_cli(
+            import_key.main, ["make", "--source-kind", "wechat", "--order-id", '  "Ab-001"  ', "--json"]
+        )
+        payload = json.loads(out)
+        _assert(rc == 0 and payload["key"] == expected_key and "Ab-001" not in out, "import_key make CLI mismatch")
+        rc, out, err = _run_cli(import_key.main, ["make", "--source-kind", "wechat", "--order-id", "   ", "--json"])
+        _assert(rc == 0 and json.loads(out)["key"] is None, "empty order id must yield null key")
+        rc, _out, _err = _run_cli(import_key.main, ["make", "--source-kind", "UPPER", "--order-id", "x", "--json"])
+        _assert(rc == 2, "invalid source_kind must be rejected")
+        rc, out, _err = _run_cli(import_key.main, ["validate", "--value", expected_key, "--json"])
+        _assert(rc == 0 and json.loads(out)["valid"] is True, "import_key validate valid failed")
+        rc, out, _err = _run_cli(import_key.main, ["validate", "--value", "app_key:SYNTH", "--json"])
+        _assert(rc == 1 and json.loads(out)["valid"] is False, "import_key validate plaintext failed")
+        checks += 1
+
+        rc, out, err = _run_cli(import_key.main, ["report", "--ledger", v2_csv])
+        _assert(rc == 0 and json.loads(out)["issues"] == [], "import_key report clean file mismatch")
+        dup_csv = os.path.join(tmp, "v2-dup-import-key.csv")
+        _ver, _hdr, orig = ledger_common.read_csv_bytes_ex(open(v2_csv, "rb").read())
+        dup_rows = [orig[0][1], list(orig[1][1])]
+        dup_rows[1][27] = dup_rows[0][27]
+        with open(dup_csv, "wb") as h:
+            h.write(
+                ledger_common.write_csv_bytes(
+                    ledger_common.STANDARD_HEADERS_V2,
+                    dup_rows,
+                    include_bom=False,
+                    leading_rows=((ledger_common.STANDARD_LEDGER_V2_MARKER,),),
+                )
+            )
+        rc, out, err = _run_cli(import_key.main, ["report", "--ledger", dup_csv])
+        dup_payload = json.loads(out)
+        _assert(rc == 1 and dup_payload["ok"] is False and dup_payload["duplicate_import_key_groups"] == 1, "import_key report duplicate mismatch")
+        _assert(
+            any(item["code"] == "v2_import_key_duplicate" for item in dup_payload["issues"]),
+            "import_key report missing v2_import_key_duplicate",
+        )
+        _assert(dup_rows[0][27] not in out and "SYNTH-ORDER-1" not in out, "import_key report leaked key or order id")
+        checks += 1
+
+        h2_expected = "h2:" + hashlib.sha256(
+            ("rstar-ledger-v2-skill-row\x00" + "a" * 64 + ":7").encode("utf-8")
+        ).hexdigest()
+        _assert(ledger_common.make_h2_row_key("a" * 64, 7) == h2_expected, "h2 deterministic key mismatch")
+        c2_key = ledger_common.make_c2_combo_key("synthetic-combo")
+        _assert(c2_key.startswith("c2:") and len(c2_key) == 67, "c2 combo key shape mismatch")
+        checks += 1
+
+        try:
+            build_photo_package._load_standard_ledger(v2_csv, _strict_context_fixture())
+            _assert(False, "photo-package-v1 build path accepted v2 ledger")
+        except ledger_common.LedgerIOError as exc:
+            _assert(exc.code == "invalid_header", "photo-package-v1 v2 rejection code mismatch")
+        checks += 1
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return checks
 
 
 def _make_xlsx_with_entries(entries):
@@ -5642,14 +5947,15 @@ def main(argv):
         return 2
 
     try:
-        digest, photo_digest = test_spec_checksum(layout)
+        digest, photo_digest, v2_digest = test_spec_checksum(layout)
         n_scripts = test_ast_purity(layout)
         n_samples = test_templates_and_examples(layout)
-        n_vectors = test_vectors(layout)
+        n_vectors = test_vectors(layout) + test_v2_vectors(layout)
         n_security = (
             test_xlsx_security_and_legacy()
             + test_import_source_normalization(layout)
             + test_import_vectors_extra(layout)
+            + test_v2_security_and_cli(layout)
         )
         n_rt = test_roundtrip_and_desensitization()
         n_strict = test_strict_context_enforcement(layout)
@@ -5673,6 +5979,7 @@ def main(argv):
 
     sys.stdout.write("standard-ledger-v1.md sha256: %s\n" % digest)
     sys.stdout.write("photo-package-v1.md sha256: %s\n" % photo_digest)
+    sys.stdout.write("standard-ledger-v2.md sha256: %s\n" % v2_digest)
     sys.stdout.write(
         "self_test (%s): PASS (scripts=%d, samples=%d, vectors=%d, security=%d, roundtrip_privacy=%d, strict_context=%d, wizard=%d, safe_convert=%d, legacy_adapters=%d, photo_examples=%d, photo_vectors=%d)\n"
         % (

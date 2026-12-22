@@ -1,6 +1,6 @@
 # 排障：rstar-ledger-converter 常见错误与恢复
 
-本页按「症状/错误码 → 原因 → 修复 → 重跑」组织，配合 [onboarding.md](onboarding.md) 的首次使用步骤阅读；严格上下文规则见 [book-context-v1.md](book-context-v1.md)，第三方 9 类表头与问用户话术见 [third-party-headers/README.md](third-party-headers/README.md)，图文包流程见 [photo-workflow.md](photo-workflow.md)，导入边界、Phase 1 规范化与隐私口径见 [import-phase1-semantics.md](import-phase1-semantics.md)。
+本页按「症状/错误码 → 原因 → 修复 → 重跑」组织，配合 [onboarding.md](onboarding.md) 的首次使用步骤阅读；严格上下文规则见 [book-context-v1.md](book-context-v1.md)，v2 版本识别、29 列与 `h1:` 规则见 [standard-ledger-v2.md](standard-ledger-v2.md)，第三方 9 类表头与问用户话术见 [third-party-headers/README.md](third-party-headers/README.md)，图文包流程见 [photo-workflow.md](photo-workflow.md)，导入边界、Phase 1 规范化与隐私口径见 [import-phase1-semantics.md](import-phase1-semantics.md)。
 
 ## 先确认终端与 Python
 
@@ -52,7 +52,12 @@
 
 | 症状 / 错误码 | 原因 | 修复与重跑 |
 |---|---|---|
-| `invalid_header` | 输入不是标准 18 列；或试图用已删除的 `--allow-nonstandard-header` | 该参数已删除（传入报 `error: unknown option` 退出 `2`）；按 [source-mappings.md](source-mappings.md) 与 [third-party-headers/README.md](third-party-headers/README.md) 走确认 mapping 或固定适配器生成标准表，再用 `validate_ledger_table.py ... --ledger-context ... --json` 重跑 |
+| `invalid_header` | 输入不是标准 18 列 v1 表头，或 v2 标记后不是精确 29 列表头、无标记的 29 列表头；或试图用已删除的 `--allow-nonstandard-header` | 该参数已删除（传入报 `error: unknown option` 退出 `2`）；按 [source-mappings.md](source-mappings.md) 与 [third-party-headers/README.md](third-party-headers/README.md) 走确认 mapping 或固定适配器生成标准表，再用 `validate_ledger_table.py ... --ledger-context ... --json` 重跑；v2 文件按 [standard-ledger-v2.md](standard-ledger-v2.md) 写标记与 29 列表头 |
+| `standard_ledger_version_unsupported` | 首条非空记录以 `#rstar-standard-ledger-` 开头但不是 v1 18 列表头或 v2 标记 `#rstar-standard-ledger-v2`（如 v3） | 此文件需新版 Rstar；不要按 v1/v2 猜测或部分读取，升级 App/Skill 或由导出方重新导出支持的版本 |
+| `v2_row_role_invalid` / `v2_row_key_invalid` / `v2_row_key_duplicate` / `v2_parent_key_invalid` / `v2_refund_parent_mismatch` / `v2_combo_invalid` | v2 行角色非法、`h2:` 行键格式/唯一性/父行键错误、退款父子类型不符、组合组键/组名非法，或退款父单/退款行填写组合字段（文件结构错误） | 按 [standard-ledger-v2.md](standard-ledger-v2.md) 第 2–3 节修正行角色、行键与组合/退款结构后整文件重跑；`v2_combo_invalid` 管文件结构，DB 重叠由 App 导出预检 `export_refund_combo_overlap` 拦截（Skill 不实现导出） |
+| `v2_refund_sign_invalid` / `v2_refund_duplicate_diff` / `v2_refund_over_amount` / `v2_refund_field_not_allowed` | 退款子单符号错误、同父单重复差额、退款累计超过父单金额，或退款行填写禁止字段 | 按 v2 规范修正退款行字段/金额/父子关系；整单稳定拒绝、零写入，不进入坏行跳过 |
+| `v2_loan_role_invalid` / `v2_target_amount_not_allowed` / `v2_due_date_not_allowed` / `v2_fee_included_invalid` / `v2_is_reimburse_invalid` | 非借贷填写借贷方向、非转账/借贷填写对方金额、非借贷填写到期还款日、手续费含金额非法、非普通行填写是否报销或值非法 | 按列定义清空不允许的列或修正枚举/格式；余额与报销语义见 v2 规范第 2–3 节 |
+| `v2_import_key_invalid` / `v2_import_key_duplicate` | v2 导入键不是空或 `h1:[0-9a-f]{64}`（不接受 `app_key:order_id` 明文），或同文件内重复非空导入键 | 用 `import_key.py make` 重新生成并只读运行 `import_key.py report --ledger <v2文件>` 定位重复行；默认整单拒绝、无跳过/独立行/覆盖，不回显键值或订单号 |
 | `context_required` | 四个表格/图文命令漏带 `--ledger-context`，或 `safe_convert.py` 漏带 `--context` | 用 `make_book_context.py` 准备严格 context；四个命令加 `--ledger-context <ctx.json>`，`safe_convert.py` 加 `--context <ctx.json>` 后重跑；不存在无 context 通过路径 |
 | `context_unreadable` | context 文件不存在或不可读 | 确认路径存在且为 UTF-8 文件；重新生成或修正路径后重跑 |
 | `context_invalid_json` | context 不是严格 JSON（注释、尾逗号、重复键、`NaN` 等） | 用向导重写或改严格 JSON；不要往 JSON 里写注释 |
@@ -70,7 +75,7 @@
 | `rate_mismatch` / `rate_required` / `rate_invalid` / `orig_amount_required` | 历史外币快照缺少原币金额/汇率、汇率非法或不符合容差 | 由用户确认汇率与主币金额后再生成；不按浮点换算、不联网查汇率 |
 | `invalid_date` | 日期格式不符合 `YYYY-MM-DD HH:MM[:SS]`，`auto`/`strptime` 策略无法识别，或带时间/非歧义格式的日历/时间非法（如 `2026-02-30 10:00`、`2026-08-15 24:00`、`2026-08-15 10:60`）；仅日期（如 `2026-08-15`、`2026-02-30`、`2024-02-29`）在 `auto` 下先按缺时间报 `needs_user_confirmation`，不算 `invalid_date`；带时间的合法闰日 `2024-02-29 10:00` 可用。XLSX 日期样式数值日期由 Skill 按工作簿 1900/1904 规则转换，1900 假闰日序列 60、负值或越界报 `invalid_date`；非日期样式数值保持原十进制文本，作为日期列再经日期校验得到 `invalid_date`；小数秒精确 half-up 到秒、按本地墙上时间不做时区换算 | 修正源/`date_strategy`；`auto` 识别常见无歧义文本日期（含全角数字/标点），但不猜缺时间/日序（歧义报 `needs_user_confirmation`）；补 `00:00:00` 等默认必须经用户确认；数值日期仅 Skill 侧支持，App 不解析数值日期，遇数值日期提示「日期列需为文本」，请先离线转为文本日期 |
 | `needs_user_confirmation`（mapping/适配器） | `date_strategy.mode=auto` 遇到仅日期或日序不明确文本（如 `2026-08-15`、`15-08-2026`），或旧格式适配器遇到日期缺时间/负金额符号/确认取消等 | 让用户确认具体日期时间、本地时间假设与金额方向/类型后修正源或 mapping 并重跑；不猜默认时间、不猜正负号；generic mapping 的歧义金额列入 `ambiguities` 并逐项确认后才可 `run`/`verify` |
-| `schema` 无效/`mapping_invalid`（`date_strategy`/`amount_strategy`） | `date_strategy.mode` 不是 `standard`/`strptime`/`auto`，或 `amount_strategy`/清洗字段类型不对 | 按 [source-mappings.md](source-mappings.md) 的 `rstar-mapping.v1` schema 修正；`strip_symbols`/`strip_thousands` 只写用户明确确认的清洗规则，输出 v1 18 列不含 `h1:` |
+| `schema` 无效/`mapping_invalid`（`date_strategy`/`amount_strategy`） | `date_strategy.mode` 不是 `standard`/`strptime`/`auto`，或 `amount_strategy`/清洗字段类型不对 | 按 [source-mappings.md](source-mappings.md) 的 `rstar-mapping.v1` schema 修正；`strip_symbols`/`strip_thousands` 只写用户明确确认的清洗规则，固定适配器与 `safe_convert.py` 输出 v1 18 列不含 `h1:`；v2 `h1:` 由 `import_key.py` 生成/校验 |
 | `mapping_not_draft` / `mapping_not_confirmed` | 把已确认文件当草案，或直接拿未确认 `draft` 去 `run`/`verify` | 先 `preview`，再让用户本地运行 `confirm` 生成 `work/receipts/mapping.confirmed.json`，然后 `run` + `verify` |
 | `mapping_confirmation_mismatch` | 确认后改了 mapping、源、表头或 context；或确认记录哈希不符 | 不要手改确认文件；按用户确认内容重做草案→`preview`→`confirm`→`run`/`verify` |
 | `mapping_ambiguity_unconfirmed` / `mapping_ambiguity_requires_new_draft` | 歧义项未逐项确认，或用户选的候选与 `draft_choice` 不同 | 按用户选择修订草案（实现对应规则并更新 `draft_choice`）后重新 `preview`/`confirm`；未确认前保持 `draft` |
@@ -88,7 +93,7 @@
 ## Phase 1 边界、缺失项与隐私
 
 - **Q1 边界**：App 只接收标准 18 列 CSV/XLSX 与 `photo-package-v1` 图文包，不做第三方/旧账单直导，也不自动建账户/分类/成员；第三方 9 类与旧 Rstar 导出只在转换 Skill 内离线转换。小星记账暂非固定适配器，`.xls` 不支持；不要声称支持尚未内置的适配器。
-- **缺失项清单**：`safe_convert.py missing-items --source <源> --mapping <draft-or-confirmed.json> --context <严格 ctx> [--out <本地 json>]` 只读输出确定性 `rstar-missing-items.v1` 本地 JSON（最多 200 项），列账户/大类/小类/成员/币种缺项、歧义候选 `ambiguous:true`/`candidates` 与跨父组同名冲突；行级判定与严格校验对齐，坏日期/金额/快照/汇率/不支持币种等整行跳过；借贷行带 `借贷对方` 而 strict context 缺 `members` 键报 `context_incomplete`。不自动建项、不写 App 数据库/账本；Phase 1 不生成 `h1:` 导入键或重复/冲突报告。
+- **缺失项清单**：`safe_convert.py missing-items --source <源> --mapping <draft-or-confirmed.json> --context <严格 ctx> [--out <本地 json>]` 只读输出确定性 `rstar-missing-items.v1` 本地 JSON（最多 200 项），列账户/大类/小类/成员/币种缺项、歧义候选 `ambiguous:true`/`candidates` 与跨父组同名冲突；行级判定与严格校验对齐，坏日期/金额/快照/汇率/不支持币种等整行跳过；借贷行带 `借贷对方` 而 strict context 缺 `members` 键报 `context_incomplete`。不自动建项、不写 App 数据库/账本；固定适配器、`safe_convert.py`、`missing-items` 与 v1 输出不承载 `h1:` 或重复/冲突报告。v2 文件校验与 `import_key.py make/validate/report` 提供 `h1:` 生成/校验/文件内重复报告，只读文件、不导出 App 账本、不写 App 数据库、不实现 App 导出前预检或 `photo-package-v2`；重复/冲突默认整单拒绝、无跳过/覆盖。
 - **公式样文本**：以 `= + - @` 开头的正常文本字段按普通文本保存/校验，XLSX 写文本单元格而非 `<f>` 公式，可安全往返；公式单元格 `<f>` 本身仍报 `formula_not_allowed`。
 - **隐私**：错误、报告与缺失项摘要不回显源原文、备注、逐行金额、账户/卡号、订单号、名称、个人/绝对路径或损坏 `img_json`；receipt 不回显源原文/备注/逐行金额/账户卡号/订单号/名称/绝对路径，但按设计含行数、排除计数与 `total_amount_cents` 总金额等聚合摘要，分享前请脱敏。缺项名称只写入显式本地 JSON，不进入错误 JSON、receipt 或日志。脚本本地离线、零联网、零上传；模型只提草案与问题，真实数据先取得明确同意并脱敏，用户本地确认后才由脚本重放。
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-# Lossless converter between Rstar standard-ledger-v1 CSV and XLSX (pure stdlib).
+# Lossless converter between Rstar standard-ledger-v1 or v2 CSV and XLSX (pure stdlib).
 # Read-only input: never modifies the source file and refuses to overwrite input.
+# v2 input keeps the version marker row, exact 29-column header, and import keys.
 # Exit codes: 0 success, 1 invalid input format/content, 2 usage/IO error.
 
 import os
@@ -12,10 +13,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from ledger_common import (  # noqa: E402
     STANDARD_HEADERS,
+    STANDARD_HEADERS_V2,
+    STANDARD_LEDGER_V2_MARKER,
     STANDARD_SHEET_NAME,
     LedgerIOError,
     detect_format,
-    read_tabular_file,
+    read_tabular_file_ex,
     write_csv_bytes,
     write_xlsx_bytes,
 )
@@ -89,7 +92,7 @@ def main(argv):
         return 2
 
     try:
-        _fmt, header, rows, legacy_flag = read_tabular_file(in_path)
+        _fmt, version, header, rows, legacy_flag = read_tabular_file_ex(in_path)
     except LedgerIOError as exc:
         code = 2 if exc.code in ("unsupported_extension", "file_not_found", "file_unreadable") else 1
         sys.stderr.write("error: %s: %s\n" % (exc.code, exc.detail))
@@ -99,9 +102,16 @@ def main(argv):
         sys.stderr.write("error: legacy_xlsx_six_sheets: cannot convert legacy 6-sheet XLSX directly\n")
         return 1
 
-    if header != STANDARD_HEADERS:
-        sys.stderr.write("error: invalid_header: input header must match the 18 standard columns\n")
-        return 1
+    if version == "v2":
+        if header != STANDARD_HEADERS_V2:
+            sys.stderr.write("error: invalid_header: input header must match the exact 29 standard-v2 columns\n")
+            return 1
+        leading_rows = (("#rstar-standard-ledger-v2",),)
+    else:
+        if header != STANDARD_HEADERS:
+            sys.stderr.write("error: invalid_header: input header must match the 18 standard columns\n")
+            return 1
+        leading_rows = ()
 
     normalized_rows = []
     width = len(header)
@@ -114,9 +124,19 @@ def main(argv):
     tmp_path = None
     try:
         if out_fmt == "xlsx":
-            payload = write_xlsx_bytes(header, normalized_rows, sheet_name=STANDARD_SHEET_NAME)
+            payload = write_xlsx_bytes(
+                header,
+                normalized_rows,
+                sheet_name=STANDARD_SHEET_NAME,
+                leading_rows=leading_rows,
+            )
         else:
-            payload = write_csv_bytes(header, normalized_rows, include_bom=not opts["no_bom"])
+            payload = write_csv_bytes(
+                header,
+                normalized_rows,
+                include_bom=not opts["no_bom"],
+                leading_rows=leading_rows,
+            )
         parent = os.path.dirname(os.path.abspath(out_path)) or "."
         if parent and not os.path.isdir(parent):
             os.makedirs(parent)

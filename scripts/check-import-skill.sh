@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# 账单转换 Skill（standard-ledger-v1 + photo-package-v1）门禁：
+# 账单转换 Skill（standard-ledger-v1/v2 + photo-package-v1）门禁：
 # 1) 定位可用 Python 3.8+；
-# 2) 先按固定不可变摘要断言 docs/import/standard-ledger-v1.md/.sha256，再做两份规范副本 cmp 与校验和验证；
+# 2) 先按固定不可变摘要断言 docs/import/standard-ledger-v1.md/.sha256 与 standard-ledger-v2.md/.sha256，再做三份规范副本 cmp 与校验和验证；
 # 3) 静态检查 skills/rstar-ledger-converter/**/*.md 相对链接（内联/尖括号/引用式定义/URL 编码）及 Python 语法；
 # 4) 连续打包两次断言 zip 原始字节确定；用临时嵌套文件/符号链接验证递归复制与拒绝特殊项；
 # 5) 解压后断言顶层、全量源/包字节对应、不允许额外文件与内容篡改负例、SHA256SUMS、包内链接、规范 sha256；
 # 6) package_skillhub.py 生成确定性目录与 ZIP：两次 ZIP 原始字节 cmp、解压后校验
 #    frontmatter/必填字段/版本/SHA256SUMS/包内链接/self_test、metadata 负例；
-# 7) CRLF 规范 md 负例必须被 verify_spec_sha 与 self_test 拒绝；
-# 8) 校验模板与合成示例；运行仓库根与解压包内 self_test.py。
+# 7) CRLF 规范 md 负例必须被 verify_spec_sha / verify_v2_spec_sha / verify_photo_spec_sha 与 self_test 拒绝；
+# 8) 校验模板、v1/v2 合成示例与 import_key.py；运行仓库根与解压包内 self_test.py。
 set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 
@@ -67,6 +67,8 @@ import hashlib, sys
 FROZEN = {
     "docs/import/standard-ledger-v1.md": "6776d8b669deb7ba533a8be4fe1dd5de90b055b09524a3097866927e789ef1bc",
     "docs/import/standard-ledger-v1.sha256": "30cedc764943cc989c3d3b82a3b24296005a2066a097e27ef2be4b5c678edd1b",
+    "docs/import/standard-ledger-v2.md": "7c670a42f3cf19b95528a648ffdd3d66a580cb328bf51a274ab97618c6820263",
+    "docs/import/standard-ledger-v2.sha256": "073487645da81c523231c3002dfbfac07d0b6805e4088d1ff3b77c609c02691a",
 }
 for rel, expected in sorted(FROZEN.items()):
     try:
@@ -78,7 +80,7 @@ for rel, expected in sorted(FROZEN.items()):
     if actual != expected:
         print("FAIL: " + rel + " 摘要偏离冻结基线")
         sys.exit(1)
-print("frozen baseline: 2 files ok")
+print("frozen baseline: 4 files ok")
 PY
 
 # 2) 规范副本逐字节一致 + .gitattributes 固定 LF
@@ -93,6 +95,10 @@ cmp -s "docs/import/photo-package-v1.md" "$SKILL_DIR/references/photo-package-v1
   || fail "references/photo-package-v1.md 与 docs/import 副本字节不一致"
 cmp -s "docs/import/photo-package-v1.sha256" "$SKILL_DIR/references/photo-package-v1.sha256" \
   || fail "references/photo-package-v1.sha256 与 docs/import 副本字节不一致"
+cmp -s "docs/import/standard-ledger-v2.md" "$SKILL_DIR/references/standard-ledger-v2.md" \
+  || fail "references/standard-ledger-v2.md 与 docs/import 副本字节不一致"
+cmp -s "docs/import/standard-ledger-v2.sha256" "$SKILL_DIR/references/standard-ledger-v2.sha256" \
+  || fail "references/standard-ledger-v2.sha256 与 docs/import 副本字节不一致"
 "${PY_CMD[@]}" - <<'PY' || fail "photo-package-v1 规范校验和验证失败"
 import os, sys
 sys.path.insert(0, os.path.join(os.getcwd(), "skills", "rstar-ledger-converter", "scripts"))
@@ -105,6 +111,19 @@ if digest is None:
     print("FAIL: docs/import/photo-package-v1.md 校验和不匹配或包含 CRLF")
     sys.exit(1)
 print("photo-package-v1.md sha256: " + digest)
+PY
+"${PY_CMD[@]}" - <<'PY' || fail "standard-ledger-v2 规范校验和验证失败"
+import os, sys
+sys.path.insert(0, os.path.join(os.getcwd(), "skills", "rstar-ledger-converter", "scripts"))
+from ledger_common import verify_v2_spec_sha
+
+md = open("docs/import/standard-ledger-v2.md", "rb").read()
+sha_text = open("docs/import/standard-ledger-v2.sha256", "r", encoding="utf-8").read()
+digest = verify_v2_spec_sha(md, sha_text)
+if digest is None:
+    print("FAIL: docs/import/standard-ledger-v2.md 校验和不匹配或包含 CRLF")
+    sys.exit(1)
+print("standard-ledger-v2.md sha256: " + digest)
 PY
 echo "spec copy cmp: ok"
 
@@ -186,7 +205,15 @@ for snippet in (
     "--ledger-context",
     "--context",
     "9 类",
+    "standard-ledger-v2.md",
+    "sample-ledger-v2.csv",
+    "import_key.py",
+    "standard_ledger_version_unsupported",
+    "v2_import_key_duplicate",
+    "v2_combo_invalid",
+    "standard-ledger-v2.md sha256: 7c670a42f3cf19b95528a648ffdd3d66a580cb328bf51a274ab97618c6820263",
     '{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}',
+    '{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":7,"total_errors":0,"truncated":false,"errors":[]}',
     '{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}',
     '{"ok":true,"mode":"strict_context","deliverable":true,"command":"build","photos":4}',
     '{"ok":true,"mode":"strict_context","deliverable":true,"command":"export","included":4,"missing":0,"unsupported":0,"invalid":0}',
@@ -207,14 +234,23 @@ for snippet in (
     "xlsx_too_many_entries",
     "too_many_columns",
     "field_too_large",
+    "standard_ledger_version_unsupported",
+    "v2_combo_invalid",
+    "v2_import_key_duplicate",
+    "v2_refund_sign_invalid",
+    "v2_row_role_invalid",
+    "import_key.py",
 ):
     require(snippet in troubleshooting, "troubleshooting.md missing: " + snippet)
 source_mappings = open("skills/rstar-ledger-converter/references/source-mappings.md", encoding="utf-8").read()
-for snippet in ('"mode":"auto"', "rstar-missing-items.v1", "unsupported_encoding", "external_link_forbidden", "too_many_columns", "ambiguous:true"):
+for snippet in ('"mode":"auto"', "rstar-missing-items.v1", "unsupported_encoding", "external_link_forbidden", "too_many_columns", "ambiguous:true", "standard-ledger-v2.md", "import_key.py", "standard_ledger_version_unsupported"):
     require(snippet in source_mappings, "source-mappings.md missing: " + snippet)
 for snippet in (
     '{"ok":true,"warnings":[]}',
     '{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}',
+    '{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":7,"total_errors":0,"truncated":false,"errors":[]}',
+    "standard-ledger-v2",
+    "import_key.py",
     '{"ok":true,"mode":"strict_context","deliverable":true,"command":"build","photos":4}',
     '{"ok":true,"mode":"strict_context","deliverable":true,"command":"export","included":4,"missing":0,"unsupported":0,"invalid":0}',
 ):
@@ -432,6 +468,8 @@ required = [
     "SHA256SUMS",
     "references/standard-ledger-v1.md",
     "references/standard-ledger-v1.sha256",
+    "references/standard-ledger-v2.md",
+    "references/standard-ledger-v2.sha256",
     "references/photo-package-v1.md",
     "references/photo-package-v1.sha256",
     "references/photo-workflow.md",
@@ -455,6 +493,8 @@ required = [
     "templates/photo-mapping-template.csv",
     "examples/sample-ledger.csv",
     "examples/sample-ledger.xlsx",
+    "examples/sample-ledger-v2.csv",
+    "examples/sample-ledger-v2.xlsx",
     "examples/sample-ledger-context.json",
     "examples/photo-mapping-sample.csv",
     "examples/photo-package-sample.zip",
@@ -472,6 +512,7 @@ required = [
     "examples/third-party-synthetic/qianji.mapping.draft.json",
     "test-vectors/validation-cases.json",
     "test-vectors/photo-cases.json",
+    "test-vectors/v2-cases.json",
     "test-vectors/legacy-adapter-cases.json",
     "test-vectors/third-party-header-cases.json",
     "test-vectors/mapping-cases.json",
@@ -479,6 +520,7 @@ required = [
     "scripts/ledger_common.py",
     "scripts/validate_ledger_table.py",
     "scripts/csv_xlsx_convert.py",
+    "scripts/import_key.py",
     "scripts/make_book_context.py",
     "scripts/safe_convert.py",
     "scripts/convert_legacy_common.py",
@@ -524,6 +566,8 @@ def expected_converter_package_files():
     expected["references/standard-ledger-v1.sha256"] = open("docs/import/standard-ledger-v1.sha256", "rb").read()
     expected["references/photo-package-v1.md"] = open("docs/import/photo-package-v1.md", "rb").read()
     expected["references/photo-package-v1.sha256"] = open("docs/import/photo-package-v1.sha256", "rb").read()
+    expected["references/standard-ledger-v2.md"] = open("docs/import/standard-ledger-v2.md", "rb").read()
+    expected["references/standard-ledger-v2.sha256"] = open("docs/import/standard-ledger-v2.sha256", "rb").read()
     expected["SKILL.md"] = open("skills/rstar-ledger-converter/SKILL.md", "rb").read()
     expected["VERSION"] = open("skills/rstar-ledger-converter/VERSION", "rb").read()
     expected["LICENSE"] = open("LICENSE", "rb").read()
@@ -629,7 +673,7 @@ except package_skillhub.SkillHubError as exc:
     fail(str(exc))
 
 sys.path.insert(0, os.path.join(pkg_root, "scripts"))
-from ledger_common import verify_photo_spec_sha, verify_spec_sha  # noqa: E402
+from ledger_common import verify_photo_spec_sha, verify_spec_sha, verify_v2_spec_sha  # noqa: E402
 
 md_bytes = open(os.path.join(pkg_root, "references", "standard-ledger-v1.md"), "rb").read()
 sha_bytes = open(os.path.join(pkg_root, "references", "standard-ledger-v1.sha256"), "rb").read()
@@ -645,7 +689,14 @@ if b"\r" in photo_md_bytes or b"\r" in photo_sha_bytes:
 photo_digest = verify_photo_spec_sha(photo_md_bytes, photo_sha_bytes.decode("utf-8"))
 if photo_digest is None:
     fail("packaged photo spec sha256 mismatch")
-print("verify zip: ok (files=%d, spec_sha=%s, photo_spec_sha=%s)" % (len(names), digest, photo_digest))
+v2_md_bytes = open(os.path.join(pkg_root, "references", "standard-ledger-v2.md"), "rb").read()
+v2_sha_bytes = open(os.path.join(pkg_root, "references", "standard-ledger-v2.sha256"), "rb").read()
+if b"\r" in v2_md_bytes or b"\r" in v2_sha_bytes:
+    fail("packaged v2 spec must use LF line endings")
+v2_digest = verify_v2_spec_sha(v2_md_bytes, v2_sha_bytes.decode("utf-8"))
+if v2_digest is None:
+    fail("packaged v2 spec sha256 mismatch")
+print("verify zip: ok (files=%d, spec_sha=%s, photo_spec_sha=%s, v2_spec_sha=%s)" % (len(names), digest, photo_digest, v2_digest))
 PY
 
 PACKED_ROOT="$UNPACK_DIR/rstar-ledger-converter"
@@ -657,6 +708,10 @@ cmp -s "$PACKED_ROOT/references/photo-package-v1.md" "docs/import/photo-package-
   || fail "包内 photo-package-v1.md 与 docs/import/photo-package-v1.md 字节不一致"
 cmp -s "$PACKED_ROOT/references/photo-package-v1.sha256" "docs/import/photo-package-v1.sha256" \
   || fail "包内 photo-package-v1.sha256 与 docs/import/photo-package-v1.sha256 字节不一致"
+cmp -s "$PACKED_ROOT/references/standard-ledger-v2.md" "docs/import/standard-ledger-v2.md" \
+  || fail "包内 standard-ledger-v2.md 与 docs/import/standard-ledger-v2.md 字节不一致"
+cmp -s "$PACKED_ROOT/references/standard-ledger-v2.sha256" "docs/import/standard-ledger-v2.sha256" \
+  || fail "包内 standard-ledger-v2.sha256 与 docs/import/standard-ledger-v2.sha256 字节不一致"
 
 # 5) CRLF 负例拒绝
 echo "== crlf negative check"
@@ -680,6 +735,9 @@ os.makedirs(os.path.join(crlf_root, "references"), exist_ok=True)
 os.makedirs(os.path.join(crlf_root, "scripts"), exist_ok=True)
 open(os.path.join(crlf_root, "references", "standard-ledger-v1.md"), "wb").write(crlf)
 open(os.path.join(crlf_root, "references", "standard-ledger-v1.sha256"), "wb").write(sha_bytes)
+for _name in ("photo-package-v1.md", "photo-package-v1.sha256", "standard-ledger-v2.md", "standard-ledger-v2.sha256"):
+    _data = open(os.path.join("docs", "import", _name), "rb").read()
+    open(os.path.join(crlf_root, "references", _name), "wb").write(_data)
 PY
 CRLF_OUT=$("${PY_CMD[@]}" "$PACKED_ROOT/scripts/self_test.py" --root "$WORK_DIR/crlf-root" 2>&1) && \
   fail "CRLF 规范 md 的 self_test 负例意外通过"
@@ -698,6 +756,19 @@ if verify_photo_spec_sha(md.replace(b"\n", b"\r\n"), sha_text) is not None:
     print("FAIL: verify_photo_spec_sha accepted CRLF spec md")
     sys.exit(1)
 print("photo crlf negative: rejected")
+PY
+
+"${PY_CMD[@]}" - <<'PY' || fail "standard-ledger-v2 CRLF 负例未被拒绝"
+import os, sys
+sys.path.insert(0, os.path.join("skills", "rstar-ledger-converter", "scripts"))
+from ledger_common import verify_v2_spec_sha
+
+md = open(os.path.join("docs", "import", "standard-ledger-v2.md"), "rb").read()
+sha_text = open(os.path.join("docs", "import", "standard-ledger-v2.sha256"), "r", encoding="utf-8").read()
+if verify_v2_spec_sha(md.replace(b"\n", b"\r\n"), sha_text) is not None:
+    print("FAIL: verify_v2_spec_sha accepted CRLF spec md")
+    sys.exit(1)
+print("v2 crlf negative: rejected")
 PY
 
 # 6) 模板与示例校验
@@ -721,6 +792,58 @@ for sample in "$SKILL_DIR/examples/sample-ledger.csv" "$SKILL_DIR/examples/sampl
   [ "$SAMPLE_JSON" = "$EXPECT_SAMPLE_JSON" ] \
     || fail "示例校验输出不符（$sample）：$SAMPLE_JSON"
 done
+for sample in "$SKILL_DIR/examples/sample-ledger-v2.csv" "$SKILL_DIR/examples/sample-ledger-v2.xlsx"; do
+  [ -f "$sample" ] || fail "缺少 v2 示例 $sample"
+  SAMPLE_JSON=$("${PY_CMD[@]}" "$SKILL_DIR/scripts/validate_ledger_table.py" \
+    "$sample" --ledger-context "$CONTEXT" --json) \
+    || fail "v2 示例校验失败：$sample"
+  EXPECT_SAMPLE_JSON='{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":7,"total_errors":0,"truncated":false,"errors":[]}'
+  case "$sample" in
+    *.xlsx) EXPECT_SAMPLE_JSON=${EXPECT_SAMPLE_JSON/\"format\":\"csv\"/\"format\":\"xlsx\"} ;;
+  esac
+  [ "$SAMPLE_JSON" = "$EXPECT_SAMPLE_JSON" ] \
+    || fail "v2 示例校验输出不符（$sample）：$SAMPLE_JSON"
+done
+IMPORT_REPORT_JSON=$("${PY_CMD[@]}" "$SKILL_DIR/scripts/import_key.py" report --ledger "$SKILL_DIR/examples/sample-ledger-v2.csv") \
+  || fail "v2 示例 import_key report 失败"
+EXPECT_IMPORT_REPORT_JSON='{"ok":true,"duplicate_import_key_groups":0,"duplicate_row_key_groups":0,"issues":[],"truncated":false}'
+[ "$IMPORT_REPORT_JSON" = "$EXPECT_IMPORT_REPORT_JSON" ] \
+  || fail "import_key report 输出不符：$IMPORT_REPORT_JSON"
+"${PY_CMD[@]}" - "$SKILL_DIR" <<'PY' || fail "import_key make/validate 行为不符"
+import hashlib, io, json, os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "scripts"))
+import import_key
+
+def run(args):
+    out = io.StringIO()
+    old = sys.stdout
+    sys.stdout = out
+    try:
+        rc = import_key.main(args)
+    finally:
+        sys.stdout = old
+    return rc, out.getvalue()
+
+expected = "h1:" + hashlib.sha256(("wechat\x00Ab-001").encode("utf-8")).hexdigest()
+rc, out = run(["make", "--source-kind", "wechat", "--order-id", '  "Ab-001"  ', "--json"])
+payload = json.loads(out)
+if rc != 0 or payload.get("key") != expected or "Ab-001" in out:
+    print("FAIL: import_key make output mismatch")
+    sys.exit(1)
+rc, out = run(["make", "--source-kind", "wechat", "--order-id", "   ", "--json"])
+if rc != 0 or json.loads(out).get("key") is not None:
+    print("FAIL: empty order id must yield null key")
+    sys.exit(1)
+rc, out = run(["validate", "--value", expected, "--json"])
+if rc != 0 or json.loads(out).get("valid") is not True:
+    print("FAIL: import_key validate valid failed")
+    sys.exit(1)
+rc, out = run(["validate", "--value", "app_key:SYNTH", "--json"])
+if rc != 1 or json.loads(out).get("valid") is not False:
+    print("FAIL: import_key validate plaintext failed")
+    sys.exit(1)
+print("import_key make/validate/report: ok")
+PY
 PHOTO_JSON=$("${PY_CMD[@]}" "$SKILL_DIR/scripts/validate_photo_package.py" \
   "$SKILL_DIR/examples/photo-package-sample.zip" --ledger-context "$CONTEXT") \
   || fail "photo-package 示例校验失败"

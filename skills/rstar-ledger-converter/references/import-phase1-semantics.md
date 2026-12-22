@@ -1,10 +1,10 @@
 # 导入边界、Phase 1 规范化与隐私口径（Skill 侧）
 
-本页说明账单转换 Skill（`rstar-ledger-converter`）在 Phase 1 的导入边界与规范化口径：App 接收什么、哪些来源只能在 Skill 离线转换、编码/金额/日期/限额/恶意表格如何处理、缺失项清单承诺到哪里，以及错误、收据、报告与模型的隐私规则。规范语义仍以 [standard-ledger-v1.md](standard-ledger-v1.md)、[photo-package-v1.md](photo-package-v1.md) 为准；严格上下文见 [book-context-v1.md](book-context-v1.md)，表头与 mapping 字段见 [source-mappings.md](source-mappings.md)，首次使用见 [onboarding.md](onboarding.md)，错误恢复见 [troubleshooting.md](troubleshooting.md)。本页只描述 Phase 1 已实现口径，不构成任何 Phase 2 合同承诺。
+本页说明账单转换 Skill（`rstar-ledger-converter`）在 Phase 1 的导入边界与规范化口径：App 接收什么、哪些来源只能在 Skill 离线转换、编码/金额/日期/限额/恶意表格如何处理、缺失项清单承诺到哪里，以及错误、收据、报告与模型的隐私规则。规范语义以 [standard-ledger-v1.md](standard-ledger-v1.md)、[standard-ledger-v2.md](standard-ledger-v2.md)、[photo-package-v1.md](photo-package-v1.md) 为准；严格上下文见 [book-context-v1.md](book-context-v1.md)，表头与 mapping 字段见 [source-mappings.md](source-mappings.md)，首次使用见 [onboarding.md](onboarding.md)，错误恢复见 [troubleshooting.md](troubleshooting.md)。本页描述 `standard-ledger-v1` 与 Phase 1 转换口径；v2 校验与 `h1:` 导入键是 Skill 侧文件级能力（见 v2 规范），不表示 App 已支持 v2 导入导出，App 侧 v2 与导出前预检由后续卡实现。
 
 ## Q1 边界：App 只收标准数据，第三方与旧账单只在 Skill 离线转换
 
-- **App 只接收**：标准 18 列 `standard-ledger-v1` CSV/XLSX，以及 `photo-package-v1` 带图片账单包（ZIP）。App 内不做任何第三方/旧账单直导，不解析微信、支付宝、银行、旧 Rstar 等源格式，也不自动创建账户、分类或成员；导入前必须由用户在本地把来源整理为上述标准格式。
+- **App 只接收**：当前 App 接收标准 18 列 `standard-ledger-v1` CSV/XLSX，以及 `photo-package-v1` 带图片账单包（ZIP，仅接受 v1 账单）。App 内不做任何第三方/旧账单直导，不解析微信、支付宝、银行、旧 Rstar 等源格式，也不自动创建账户、分类或成员；导入前必须由用户在本地把来源整理为上述标准格式。新版 App 的 v2 读取与导出前预检由后续卡实现，本 Skill 不虚称当前 App 已支持 v2。
 - **固定适配器（有版本与合成夹具）**：只覆盖旧 Rstar CSV（v4/v1/v2/v3）与旧 6 表 XLSX，脚本为 `convert_rstar_legacy_csv.py` / `convert_rstar_legacy_xlsx.py`；同样走 `preview` → 用户本地 `confirm` 输入 `CONFIRM` → `run` → `verify`，不接受 `--yes` 或自动确认。
 - **9 类第三方来源**：微信支付、支付宝、美团、京东、银行对账单、小星记账、钱迹、鲨鱼记账、随手记。全部只在转换 Skill 离线处理：先读 [third-party-headers/README.md](third-party-headers/README.md) 与 [source-mappings.md](source-mappings.md) 的逐表头说明，模型只提 `mapping.draft.json` 草案与待确认项，用户本地 `preview` 逐项 `confirm` 生成 `mapping.confirmed.json`，再由 `safe_convert.py run/verify` 确定性重放；App 不做第三方直导。
 - **不虚称支持**：小星记账当前未纳入固定适配器（缺当前基线依据与合成 xlsx 夹具），不得编造其 adapter 命令/参数；二进制 `.xls` 不支持（报 `adapter_unsupported_xls` / `unsupported_extension`，请先另存为 `.xlsx`）。不要在文档、提示或对话中声称已支持未内置来源；9 类第三方并不等于自动解析所有导出变体。
@@ -42,7 +42,8 @@
 - **命令与输出**：`safe_convert.py missing-items --source <源> --mapping <draft-or-confirmed.json> --context <严格 ctx> [--out <本地 json>]` 只读输出确定性 `rstar-missing-items.v1` 本地 JSON（最多 200 项，超出 `missing_items_truncated` 标记）；字段含 `kind`（`account`/`group`/`category`/`member`/`currency`）、`name`、`detail_type`、`parent_group_name`、`ambiguous`、`candidates`、`name_conflict`、`conflicting_parent_groups`、`suggested_actions`、`create_defaults`、`reference_count`、`referenced_rows`。
 - **行级过滤**：与 `validate_table` 一致，只对没有其他行级错误的有效行计算缺项；缺账户/大类/小类/成员与受支持但未在 context 配置（或已删）的币种列入清单。坏日期/坏金额/未知枚举、外币快照缺原币金额或汇率、汇率不合法或不匹配、停用/小数位不支持币种、未知非 ISO 币种（如 `ZZZ`）整行跳过，不列其缺项。
 - **歧义与上下文**：context 中重名引用标 `ambiguous:true`，并按 context 出现次数列出 `candidates`（context 仅携带名称，无实体 id）；跨父组同名小类标 `name_conflict` 与 `conflicting_parent_groups`；借贷行带 `借贷对方` 而 strict context 缺 `members` 键时报 `context_incomplete`；币种只建议 `map_existing`。
-- **不承诺 `h1:` 与自动建项**：Phase 1 只输出清单/请求用户确认，不自动建项、不写 App 数据库/实体、不改 App 账本；**不承诺 Phase 1 生成 `h1:` 导入键或重复/冲突报告**（相关能力归后续阶段另行批准）。所有 v1 输出固定 18 列，不含 `h1:`；也不把缺失项名称写进错误 JSON、receipt 或日志。`--out` 时 stdout 只输出 `ok`/`mode`/`deliverable`/`command`/`total_errors`/`missing_item_count`/`missing_items_truncated`/`output_sha256` 等状态与计数摘要（不含缺项名称/路径），缺项名称只存在显式本地 JSON 中。
+- **清单与自动建项边界**：Phase 1 只输出清单/请求用户确认，不自动建项、不写 App 数据库/实体、不改 App 账本；固定适配器、`safe_convert.py`（含 `missing-items`）与所有 v1 输出固定 18 列，不承载 `h1:` 导入键或重复/冲突报告；也不把缺失项名称写进错误 JSON、receipt 或日志。`--out` 时 stdout 只输出 `ok`/`mode`/`deliverable`/`command`/`total_errors`/`missing_item_count`/`missing_items_truncated`/`output_sha256` 等状态与计数摘要（不含缺项名称/路径），缺项名称只存在显式本地 JSON 中。
+- **v2 与 `h1:`（Skill 侧文件级）**：`validate_ledger_table.py` 按版本识别 v1（18 列）/v2（`#rstar-standard-ledger-v2` + 29 列），未知 `#rstar-standard-ledger-` 版本报 `standard_ledger_version_unsupported`；v2 校验要求完整严格 `--ledger-context`，失败按稳定码、行号、列名脱敏返回；`scripts/import_key.py make/validate/report` 提供 `h1:` 生成、校验与文件内重复报告，重复/冲突默认整单拒绝且无跳过/独立行/覆盖，不回显订单号或键值；`csv_xlsx_convert.py` 对 v2 无损互转保留标记、29 列与 `h1:`，v1 输出绝不含 `h1:` 或新列；`photo-package-v1` 遇到 v2 明确拒绝。Skill 不导出 App 账本、不写 App DB、不做 App 导出前预检或 `photo-package-v2`。
 
 ## 隐私规则
 

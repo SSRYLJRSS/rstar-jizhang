@@ -22,6 +22,8 @@ import zlib
 
 SPEC_FILENAME = "standard-ledger-v1.md"
 SPEC_SHA_FILENAME = "standard-ledger-v1.sha256"
+SPEC_V2_FILENAME = "standard-ledger-v2.md"
+SPEC_V2_SHA_FILENAME = "standard-ledger-v2.sha256"
 PHOTO_SPEC_FILENAME = "photo-package-v1.md"
 PHOTO_SPEC_SHA_FILENAME = "photo-package-v1.sha256"
 
@@ -45,6 +47,47 @@ STANDARD_HEADERS = (
     "原币金额",
     "汇率x1000",
 )
+
+STANDARD_LEDGER_V2_MARKER = "#rstar-standard-ledger-v2"
+STANDARD_LEDGER_VERSION_PREFIX = "#rstar-standard-ledger-"
+STANDARD_HEADERS_V2 = STANDARD_HEADERS + (
+    "行角色",
+    "行键",
+    "父行键",
+    "组合组键",
+    "组合组名",
+    "借贷方向",
+    "对方金额",
+    "到期还款日",
+    "手续费含金额",
+    "导入键",
+    "是否报销",
+)
+V2_ROW_ROLES = ("普通", "退款子单", "退款差额")
+V2_LOAN_ROLES = ("借入", "收款", "借出", "还款")
+V2_IMPORT_KEY_SOURCES = (
+    "legacy_rstar_csv",
+    "legacy_xlsx6",
+    "wechat",
+    "alipay",
+    "meituan",
+    "jd",
+    "bank",
+    "xiaoxing",
+    "qianji",
+    "shayu",
+    "shouji",
+    "rstar_v2",
+)
+V2_ROW_KEY_RE = re.compile(r"^h2:[0-9a-f]{64}$", re.ASCII)
+V2_COMBO_KEY_RE = re.compile(r"^c2:[0-9a-f]{64}$", re.ASCII)
+V2_IMPORT_KEY_RE = re.compile(r"^h1:[0-9a-f]{64}$", re.ASCII)
+V2_FULL_DATETIME_RE = re.compile(
+    r"^([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})$",
+    re.ASCII,
+)
+V2_BOOL_TOKENS = ("", "是", "否")
+V2_REFUND_ROLES = ("退款子单", "退款差额")
 
 STANDARD_SHEET_NAME = "账单"
 
@@ -358,6 +401,11 @@ def verify_photo_spec_sha(md_bytes, sha_text):
     return verify_named_spec_sha(md_bytes, sha_text, PHOTO_SPEC_FILENAME)
 
 
+def verify_v2_spec_sha(md_bytes, sha_text):
+    """Verify raw LF-only standard-ledger-v2 spec bytes."""
+    return verify_named_spec_sha(md_bytes, sha_text, SPEC_V2_FILENAME)
+
+
 # ---------------------------------------------------------------------------
 # Strict Decimal & Date Parsing
 # ---------------------------------------------------------------------------
@@ -396,6 +444,90 @@ def parse_decimal_cents(raw, decimals):
     if cents < 0 or cents > MAX_CONVERT_AMOUNT_CENTS:
         return None, "amount_overflow"
     return cents, None
+
+
+def parse_signed_decimal_cents(raw, decimals):
+    """Parse a signed decimal string strictly into integer x100 minor units.
+
+    Only an optional leading ASCII '-' is accepted; '+' is rejected. Returns
+    (cents, None) or (None, error_code). Never uses binary float.
+    """
+    text = raw.strip()
+    if text == "":
+        return None, "amount_empty"
+    negative = False
+    if text.startswith("-"):
+        negative = True
+        text = text[1:]
+    if text == "" or text.startswith(("+", "-")):
+        return None, "amount_invalid"
+    cents, error_code = parse_decimal_cents(text, decimals)
+    if error_code is not None:
+        return None, error_code
+    if negative and cents != 0:
+        return -cents, None
+    return cents, None
+
+
+def normalize_order_id(raw):
+    """Trim surrounding whitespace and matching wrapping quotes from an order id.
+
+    Case and business characters are preserved. Returns None when nothing
+    remains so callers never fabricate an import key.
+    """
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    quote_pairs = (('"', '"'), ("'", "'"), ("“", "”"), ("‘", "’"))
+    changed = True
+    while changed and len(text) >= 2:
+        changed = False
+        for left, right in quote_pairs:
+            if text.startswith(left) and text.endswith(right):
+                text = text[1:-1].strip()
+                changed = True
+                break
+    if text == "":
+        return None
+    return text
+
+
+def make_h1_import_key(source_kind, order_id):
+    """Build h1:<sha256> from a fixed source kind and normalized order id.
+
+    Returns None when the normalized order id is empty. Never accepts raw
+    plaintext keys such as app_key:order_id.
+    """
+    if source_kind not in V2_IMPORT_KEY_SOURCES:
+        raise ValueError("unsupported source_kind")
+    normalized = normalize_order_id(order_id)
+    if normalized is None:
+        return None
+    material = source_kind + "\x00" + normalized
+    return "h1:" + hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+def is_valid_h1_import_key(value):
+    """Return True when value is exactly h1:<64 lowercase hex>."""
+    return isinstance(value, str) and V2_IMPORT_KEY_RE.match(value) is not None
+
+
+def make_h2_row_key(source_sha256, source_row_number):
+    """Build h2:<sha256> deterministically for a source file data row."""
+    if not isinstance(source_sha256, str) or re.match(r"^[0-9a-f]{64}$", source_sha256, re.ASCII) is None:
+        raise ValueError("source_sha256 must be 64 lowercase hex")
+    if not isinstance(source_row_number, int) or isinstance(source_row_number, bool) or source_row_number <= 0:
+        raise ValueError("source_row_number must be a positive integer")
+    material = "rstar-ledger-v2-skill-row\x00" + source_sha256 + ":" + str(source_row_number)
+    return "h2:" + hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+def make_c2_combo_key(seed_text):
+    """Build c2:<sha256> deterministically for a synthetic combo group seed."""
+    if not isinstance(seed_text, str) or seed_text == "":
+        raise ValueError("combo seed must be non-empty")
+    material = "rstar-ledger-v2-skill-combo\x00" + seed_text
+    return "c2:" + hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
 def parse_rate_x1000(raw):
@@ -798,10 +930,12 @@ def load_strict_context(path):
 
 def strict_context_needs_members(header, rows):
     """Return True when any loan row carries a non-empty counterparty member."""
-    if tuple(header) != STANDARD_HEADERS:
+    header_tuple = tuple(header)
+    if header_tuple not in (STANDARD_HEADERS, STANDARD_HEADERS_V2):
         return False
+    width = len(header_tuple)
     for _row_num, cells in rows:
-        if len(cells) != len(STANDARD_HEADERS):
+        if len(cells) != width or width <= 11:
             continue
         if cells[0].strip() == "借贷" and cells[11].strip() != "":
             return True
@@ -1041,19 +1175,21 @@ def _validate_raw_csv_records(text):
             record_commas = 0
 
 
-def read_csv_bytes(data):
-    """Read standard/third-party CSV bytes into (headers_tuple, rows).
+def read_csv_bytes_ex(data):
+    """Read standard/third-party CSV bytes into (version, headers_tuple, rows).
 
-    Accepts only UTF-8 (with/without BOM) or GB18030/GBK with strict decoding.
-    Enforces 64 MiB file, 1 MiB field, 4 MiB raw record, 256 column, and 50,000
-    data row limits.
+    version is "v1" or "v2". The v2 marker must be the first non-empty record
+    followed by the exact 29-column header; unknown #rstar-standard-ledger-
+    version markers are rejected with standard_ledger_version_unsupported.
     """
     if len(data) > MAX_CSV_BYTES:
         raise LedgerIOError("file_too_large", "CSV exceeds maximum size limit")
     text = decode_csv_source_bytes(data)
     _validate_raw_csv_records(text)
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=",", quotechar='"', strict=True)
+    version = "v1"
     header = None
+    awaiting_v2_header = False
     rows = []
     record_num = 0
     old_limit = csv.field_size_limit()
@@ -1066,8 +1202,33 @@ def read_csv_bytes(data):
             _check_field_and_row_limits(row)
             if not row or all(cell == "" for cell in row):
                 continue
-            if header is None:
-                header = tuple(cell.strip() for cell in row)
+            if header is None and not awaiting_v2_header:
+                if len(row) == 1 and row[0] == STANDARD_LEDGER_V2_MARKER:
+                    version = "v2"
+                    awaiting_v2_header = True
+                    continue
+                if row and row[0].strip().startswith(STANDARD_LEDGER_VERSION_PREFIX):
+                    raise LedgerIOError(
+                        "standard_ledger_version_unsupported",
+                        "unsupported standard ledger version marker; this file needs a newer Rstar",
+                    )
+                candidate = tuple(cell.strip() for cell in row)
+                if candidate == STANDARD_HEADERS_V2:
+                    raise LedgerIOError(
+                        "invalid_header",
+                        "standard-ledger-v2 header requires the leading version marker row",
+                    )
+                header = candidate
+                continue
+            if awaiting_v2_header:
+                candidate = tuple(cell.strip() for cell in row)
+                if candidate != STANDARD_HEADERS_V2:
+                    raise LedgerIOError(
+                        "invalid_header",
+                        "v2 marker must be followed by the exact 29-column header",
+                    )
+                header = candidate
+                awaiting_v2_header = False
                 continue
             rows.append((record_num, list(row)))
             if len(rows) > MAX_DATA_ROWS:
@@ -1079,11 +1240,19 @@ def read_csv_bytes(data):
     finally:
         csv.field_size_limit(old_limit)
     if header is None:
+        if awaiting_v2_header:
+            raise LedgerIOError("invalid_header", "v2 marker must be followed by the exact 29-column header")
         raise LedgerIOError("empty_file", "CSV has no header row")
+    return version, header, rows
+
+
+def read_csv_bytes(data):
+    """Read standard/third-party CSV bytes into (headers_tuple, rows)."""
+    _version, header, rows = read_csv_bytes_ex(data)
     return header, rows
 
 
-def write_csv_bytes(header, rows, include_bom=True, lineterminator="\n"):
+def write_csv_bytes(header, rows, include_bom=True, lineterminator="\n", leading_rows=()):
     """Serialize rows to RFC 4180 UTF-8 CSV bytes (LF by default)."""
     buf = io.StringIO(newline="")
     writer = csv.writer(
@@ -1093,6 +1262,11 @@ def write_csv_bytes(header, rows, include_bom=True, lineterminator="\n"):
         quoting=csv.QUOTE_MINIMAL,
         lineterminator=lineterminator,
     )
+    for leading in leading_rows:
+        for cell in leading:
+            if "\x00" in cell:
+                raise LedgerIOError("invalid_char", "cell contains forbidden NUL byte")
+        writer.writerow(leading)
     writer.writerow(header)
     for row in rows:
         for cell in row:
@@ -1397,12 +1571,14 @@ def _scan_all_relationships(archive, budget):
                 _reject_external_relationship(elem)
 
 
-def read_xlsx_bytes(data):
-    """Read standard XLSX bytes into (sheet_name, headers_tuple, rows, legacy_flag).
+def read_xlsx_bytes_ex(data):
+    """Read standard XLSX bytes into (sheet_name, version, headers, rows, legacy_flag).
 
-    legacy_flag is True when workbook looks like legacy 6-sheet export without '账单'.
-    Rejects encrypted/password files, ZIP paths traversal/symlinks/duplicates,
-    excessive entries/XML/rows/fields, DTD/ENTITY, formulas and external links.
+    version is "v1" or "v2" (v2 requires marker row followed by exact 29-col
+    header). legacy_flag is True when workbook looks like legacy 6-sheet export
+    without '账单'. Rejects encrypted/password files, ZIP paths traversal,
+    symlinks/duplicates, excessive entries/XML/rows/fields, DTD/ENTITY,
+    formulas and external links.
     """
     if len(data) > MAX_XLSX_ZIP_BYTES:
         raise LedgerIOError("file_too_large", "XLSX file exceeds maximum size limit")
@@ -1451,7 +1627,7 @@ def read_xlsx_bytes(data):
                     len(name_set) >= 2
                     and (name_set.issubset(LEGACY_SIX_SHEET_NAMES) or name_set.issubset(LEGACY_XXJZ_SHEET_NAMES))
                 ):
-                    return sheet_names[0], (), [], True
+                    return sheet_names[0], "v1", (), [], True
                 chosen = sheets[0]
 
             shared_strings = _load_shared_strings(archive, budget)
@@ -1464,7 +1640,9 @@ def read_xlsx_bytes(data):
             styles_root = _read_zip_xml_bounded(archive, "xl/styles.xml", budget)
             date_styles = _parse_styles_root(styles_root) if styles_root is not None else None
 
+            version = "v1"
             header = None
+            awaiting_v2_header = False
             rows = []
             last_row_num = 0
             for elem in sheet_root.iter():
@@ -1519,21 +1697,54 @@ def read_xlsx_bytes(data):
                 cells = [row_map.get(i, "") for i in range(row_width)]
                 if all(cell == "" for cell in cells):
                     continue
-                if header is None:
-                    header = tuple(cell.strip() for cell in cells)
+                if header is None and not awaiting_v2_header:
+                    if len(cells) == 1 and cells[0] == STANDARD_LEDGER_V2_MARKER:
+                        version = "v2"
+                        awaiting_v2_header = True
+                        continue
+                    if cells and cells[0].strip().startswith(STANDARD_LEDGER_VERSION_PREFIX):
+                        raise LedgerIOError(
+                            "standard_ledger_version_unsupported",
+                            "unsupported standard ledger version marker; this file needs a newer Rstar",
+                        )
+                    candidate = tuple(cell.strip() for cell in cells)
+                    if candidate == STANDARD_HEADERS_V2:
+                        raise LedgerIOError(
+                            "invalid_header",
+                            "standard-ledger-v2 header requires the leading version marker row",
+                        )
+                    header = candidate
+                    continue
+                if awaiting_v2_header:
+                    candidate = tuple(cell.strip() for cell in cells)
+                    if candidate != STANDARD_HEADERS_V2:
+                        raise LedgerIOError(
+                            "invalid_header",
+                            "v2 marker must be followed by the exact 29-column header",
+                        )
+                    header = candidate
+                    awaiting_v2_header = False
                     continue
                 rows.append((row_num, cells))
                 if len(rows) > MAX_DATA_ROWS:
                     raise LedgerIOError("too_many_rows", "XLSX exceeds 50000 data row limit")
 
             if header is None:
+                if awaiting_v2_header:
+                    raise LedgerIOError("invalid_header", "v2 marker must be followed by the exact 29-column header")
                 raise LedgerIOError("empty_file", "XLSX worksheet has no header row")
-            return chosen[0], header, rows, False
+            return chosen[0], version, header, rows, False
     except LedgerIOError:
         raise
     except (zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError, NotImplementedError,
             KeyError, ValueError, zlib.error, EOFError, OSError):
         raise LedgerIOError("invalid_xlsx", "XLSX archive cannot be read safely")
+
+
+def read_xlsx_bytes(data):
+    """Read standard XLSX bytes into (sheet_name, headers_tuple, rows, legacy_flag)."""
+    sheet_name, _version, header, rows, legacy_flag = read_xlsx_bytes_ex(data)
+    return sheet_name, header, rows, legacy_flag
 
 
 def _xml_escape_text(value):
@@ -1555,7 +1766,7 @@ def _inline_cell_xml(col_idx, row_num, value):
     )
 
 
-def write_xlsx_bytes(header, rows, sheet_name=STANDARD_SHEET_NAME):
+def write_xlsx_bytes(header, rows, sheet_name=STANDARD_SHEET_NAME, leading_rows=()):
     """Write minimal valid OOXML XLSX bytes using inlineStr for lossless round-trip."""
     if len(rows) > MAX_DATA_ROWS:
         raise LedgerIOError("too_many_rows", "XLSX exceeds 50000 data row limit")
@@ -1563,19 +1774,29 @@ def write_xlsx_bytes(header, rows, sheet_name=STANDARD_SHEET_NAME):
     sheet_parts = [
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
         '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>',
-        '<row r="1">',
     ]
+    current_row = 1
+    for leading in leading_rows:
+        sheet_parts.append('<row r="%d">' % current_row)
+        for ci, value in enumerate(leading):
+            if value != "":
+                sheet_parts.append(_inline_cell_xml(ci, current_row, value))
+        sheet_parts.append("</row>")
+        current_row += 1
+    sheet_parts.append('<row r="%d">' % current_row)
     for ci, h in enumerate(header):
-        sheet_parts.append(_inline_cell_xml(ci, 1, h))
+        sheet_parts.append(_inline_cell_xml(ci, current_row, h))
     sheet_parts.append("</row>")
+    current_row += 1
 
-    for ri, row in enumerate(rows):
-        rnum = ri + 2
+    for row in rows:
+        rnum = current_row
         sheet_parts.append('<row r="%d">' % rnum)
         for ci, value in enumerate(row):
             if value != "":
                 sheet_parts.append(_inline_cell_xml(ci, rnum, value))
         sheet_parts.append("</row>")
+        current_row += 1
     sheet_parts.append("</sheetData></worksheet>")
     sheet_xml = "".join(sheet_parts).encode("utf-8")
 
@@ -1914,6 +2135,466 @@ def build_missing_items(header, rows, ledger_ctx):
     }
 
 
+def _parse_v2_bx_state(raw):
+    if raw == "":
+        return 0
+    if raw == "待报销":
+        return 1
+    if raw == "已报销":
+        return 2
+    return None
+
+
+def _valid_v2_full_datetime(raw):
+    match = V2_FULL_DATETIME_RE.match(raw)
+    if match is None:
+        return False
+    return validate_local_datetime(raw)
+
+
+def v2_is_reimburse_triggered(detail_type, bx_state, is_reimburse):
+    """Return True when v1 export cannot preserve is_reimburse/bx_state.
+
+    Matches ADR-0095: is_reimburse != (exported_bx_state != 0) OR
+    (detail_type in transfer/loan AND bx_state != 0).
+    """
+    if detail_type in (2, 3):
+        exported_bx_state = 0
+    else:
+        exported_bx_state = 1 if bx_state else 0
+    if bool(is_reimburse) != (exported_bx_state != 0):
+        return True
+    return detail_type in (2, 3) and bool(bx_state)
+
+
+def normalize_v2_row(raw_cells, base_decimals=2):
+    """Parse a 29-column v2 row into normalized fields without writing any DB.
+
+    Transfer/loan ordinary rows keep is_reimburse from column 29 (or derive it
+    when empty) while their historical residual bx_state is normalized to 0.
+    """
+    if len(raw_cells) != len(STANDARD_HEADERS_V2):
+        raise ValueError("v2 row must contain exactly 29 cells")
+    cells = [c if i == 12 else c.strip() for i, c in enumerate(raw_cells)]
+    row_type = cells[0]
+    detail_type = VALID_TYPES.get(row_type, (None, False))[0]
+    role = cells[18]
+    bx_state = _parse_v2_bx_state(cells[7])
+    if bx_state is None:
+        bx_state = 0
+    normalized_bx_state = 0 if detail_type in (2, 3) else bx_state
+    exported_bx_state = 0 if detail_type in (2, 3) else bx_state
+    explicit_token = cells[28]
+    if explicit_token == "是":
+        explicit = True
+    elif explicit_token == "否":
+        explicit = False
+    else:
+        explicit = None
+    if explicit is not None:
+        is_reimburse = explicit
+    else:
+        is_reimburse = normalized_bx_state != 0
+    if role == "退款子单":
+        amount_cents, _err = parse_signed_decimal_cents(cells[4], base_decimals)
+    else:
+        amount_cents, _err = parse_decimal_cents(cells[4], base_decimals)
+    target_cents = None
+    if cells[24] != "":
+        target_cents, _err = parse_decimal_cents(cells[24], base_decimals)
+    return {
+        "type": row_type,
+        "detail_type": detail_type,
+        "row_role": role,
+        "row_key": cells[19],
+        "parent_key": cells[20],
+        "combo_key": cells[21],
+        "combo_name": cells[22],
+        "loan_role": cells[23],
+        "target_amount_cents": target_cents,
+        "due_date": cells[25],
+        "due_date_ms": cells[25] if cells[25] != "" else None,
+        "fee_included": cells[26] == "是",
+        "fee_included_token": cells[26],
+        "import_key": cells[27],
+        "is_reimburse": is_reimburse,
+        "is_reimburse_explicit": explicit,
+        "bx_state": bx_state,
+        "bx_state_normalized": normalized_bx_state,
+        "exported_bx_state": exported_bx_state,
+        "is_reimburse_triggered": v2_is_reimburse_triggered(
+            detail_type, bx_state, is_reimburse
+        ),
+        "amount_cents": amount_cents,
+        "combo_group_id_seed": cells[21],
+        "cells": cells,
+    }
+
+
+def parse_v2_rows(rows, base_decimals=2):
+    """Parse all 29-column v2 rows into normalized dicts (including row_num)."""
+    out = []
+    for row_num, raw_cells in rows:
+        item = normalize_v2_row(raw_cells, base_decimals=base_decimals)
+        item["row_num"] = row_num
+        out.append(item)
+    return out
+
+
+def validate_v2_table(header, rows, ledger_ctx, max_errors=DEFAULT_MAX_ERRORS):
+    """Validate parsed 29-column standard-ledger-v2 rows against strict context."""
+    errors = []
+
+    def add_err(code, row_num, col_name, detail):
+        errors.append(make_issue(code, row_num, col_name, detail))
+
+    if tuple(header) != STANDARD_HEADERS_V2:
+        add_err("invalid_header", 1, None, "header must match the exact 29 standard-v2 columns")
+        return {
+            "ok": False,
+            "rows": len(rows),
+            "total_errors": 1,
+            "truncated": False,
+            "errors": errors,
+        }
+
+    base_code = ledger_ctx["base_code"]
+    base_decimals = ledger_ctx["base_decimals"]
+    strict_refs = ledger_ctx["strict_refs"]
+
+    records = []
+    for row_num, raw_cells in rows:
+        rec = {"row_num": row_num, "raw_cells": list(raw_cells), "width_error": False}
+        if len(raw_cells) != len(STANDARD_HEADERS_V2):
+            rec["width_error"] = True
+            records.append(rec)
+            continue
+        cells = [c if i == 12 else c.strip() for i, c in enumerate(raw_cells)]
+        rec["cells"] = cells
+        rec["role"] = cells[18]
+        rec["row_key"] = cells[19]
+        rec["parent_key"] = cells[20]
+        rec["combo_key"] = cells[21]
+        rec["combo_name"] = cells[22]
+        rec["type_token"] = cells[0]
+        type_info = VALID_TYPES.get(cells[0])
+        rec["detail_type"] = type_info[0] if type_info is not None else None
+        rec["is_pre"] = type_info[1] if type_info is not None else False
+        rec["key_valid"] = V2_ROW_KEY_RE.match(cells[19]) is not None
+        rec["key_first"] = None
+        rec["import_key"] = cells[27]
+        records.append(rec)
+
+    key_occurrences = {}
+    import_occurrences = {}
+    for rec in records:
+        if rec["width_error"]:
+            continue
+        if rec["key_valid"]:
+            key_occurrences.setdefault(rec["row_key"], []).append(rec)
+        if rec["import_key"] != "" and is_valid_h1_import_key(rec["import_key"]):
+            import_occurrences.setdefault(rec["import_key"], []).append(rec)
+    for occurrences in key_occurrences.values():
+        for idx, rec in enumerate(occurrences):
+            if idx > 0:
+                rec["key_first"] = False
+            elif rec["key_first"] is None:
+                rec["key_first"] = True
+    for occurrences in import_occurrences.values():
+        for idx, rec in enumerate(occurrences):
+            rec["import_duplicate"] = idx > 0
+
+    key_map = {}
+    for key, occurrences in key_occurrences.items():
+        if len(occurrences) == 1:
+            key_map[key] = occurrences[0]
+
+    refund_parent_keys = set()
+    for rec in records:
+        if rec["width_error"] or rec.get("role") not in V2_REFUND_ROLES:
+            continue
+        parent = key_map.get(rec.get("parent_key", ""))
+        if parent is not None and parent.get("role") == "普通":
+            refund_parent_keys.add(parent["row_key"])
+
+    combo_names_by_key = {}
+    combo_first_name = {}
+    for rec in records:
+        if rec["width_error"] or rec.get("role") != "普通":
+            continue
+        combo_key = rec.get("combo_key", "")
+        combo_name = rec.get("combo_name", "")
+        if V2_COMBO_KEY_RE.match(combo_key) is None:
+            continue
+        if combo_name != "":
+            combo_names_by_key.setdefault(combo_key, set()).add(combo_name)
+            if combo_key not in combo_first_name:
+                combo_first_name[combo_key] = combo_name
+
+    ordinary_rows = []
+    for rec in records:
+        if not rec["width_error"] and rec.get("role") == "普通":
+            ordinary_rows.append((rec["row_num"], rec["raw_cells"][:18]))
+    v1_errors_by_row = {}
+    if ordinary_rows:
+        v1_result = validate_table(STANDARD_HEADERS, ordinary_rows, ledger_ctx, max_errors=0)
+        for item in v1_result["errors"]:
+            v1_errors_by_row.setdefault(item["row"], []).append(item)
+
+    diff_count_by_parent = {}
+    child_abs_by_parent = {}
+    parent_cents_by_key = {}
+    for rec in records:
+        if rec["width_error"] or rec.get("role") != "普通":
+            continue
+        parent_cents, parent_err = parse_decimal_cents(rec["cells"][4], base_decimals)
+        if parent_err is None and rec.get("detail_type") in (0, 1):
+            parent_cents_by_key[rec["row_key"]] = parent_cents
+
+    for rec in records:
+        if rec["width_error"] or rec.get("role") not in V2_REFUND_ROLES:
+            continue
+        parent = key_map.get(rec.get("parent_key", ""))
+        if parent is None or parent.get("role") != "普通":
+            continue
+        if parent.get("detail_type") not in (0, 1):
+            continue
+        if rec.get("detail_type") not in (0, 1) or rec.get("detail_type") != parent.get("detail_type"):
+            continue
+        if rec.get("role") == "退款差额":
+            diff_count_by_parent[parent["row_key"]] = diff_count_by_parent.get(parent["row_key"], 0) + 1
+        elif rec.get("role") == "退款子单":
+            raw_amount = rec["cells"][4]
+            cents, err = parse_signed_decimal_cents(raw_amount, base_decimals)
+            if err is not None:
+                continue
+            if parent.get("detail_type") == 0 and cents <= 0:
+                continue
+            if parent.get("detail_type") == 1 and cents >= 0:
+                continue
+            child_abs_by_parent[parent["row_key"]] = (
+                child_abs_by_parent.get(parent["row_key"], 0) + abs(cents)
+            )
+
+    seen_diff_by_parent = {}
+    for rec in records:
+        row_num = rec["row_num"]
+        if rec["width_error"]:
+            add_err(
+                "column_count_mismatch",
+                row_num,
+                None,
+                "expected 29 columns, got %d" % len(rec["raw_cells"]),
+            )
+            continue
+
+        cells = rec["cells"]
+        role = rec["role"]
+        if not rec["key_valid"]:
+            add_err("v2_row_key_invalid", row_num, "行键", "row key must be h2: followed by 64 lowercase hex")
+        elif rec.get("key_first") is False:
+            add_err("v2_row_key_duplicate", row_num, "行键", "row key is duplicated within this file")
+
+        if role not in V2_ROW_ROLES:
+            add_err("v2_row_role_invalid", row_num, "行角色", "row role must be ordinary, refund child, or refund diff")
+            continue
+
+        import_key = rec["import_key"]
+        if import_key != "":
+            if not is_valid_h1_import_key(import_key):
+                add_err("v2_import_key_invalid", row_num, "导入键", "import key must be empty or h1: followed by 64 lowercase hex")
+            elif rec.get("import_duplicate"):
+                add_err("v2_import_key_duplicate", row_num, "导入键", "import key is duplicated within this file")
+
+        type_info = VALID_TYPES.get(cells[0])
+        detail_type = type_info[0] if type_info is not None else None
+        is_pre = type_info[1] if type_info is not None else False
+
+        if role == "普通":
+            for item in v1_errors_by_row.get(row_num, []):
+                errors.append(item)
+            if cells[20] != "":
+                add_err("v2_parent_key_invalid", row_num, "父行键", "ordinary row must leave parent key empty")
+        else:
+            # Refund child/diff base columns; forbidden snapshot/category fields are cleared.
+            if type_info is None:
+                add_err("invalid_type", row_num, "类型", "unsupported transaction type token")
+            elif detail_type not in (0, 1):
+                add_err("v2_refund_parent_mismatch", row_num, "类型", "refund row type must be expense or income")
+            if not validate_local_datetime(cells[1]):
+                add_err("invalid_date", row_num, "日期", "expected valid YYYY-MM-DD HH:MM(:SS)")
+
+            amount_cents = None
+            amount_err = None
+            if role == "退款子单":
+                amount_cents, amount_err = parse_signed_decimal_cents(cells[4], base_decimals)
+            else:
+                amount_cents, amount_err = parse_decimal_cents(cells[4], base_decimals)
+            if amount_err is not None:
+                add_err(amount_err, row_num, "金额", "invalid or out-of-range refund amount")
+            elif role == "退款子单" and detail_type in (0, 1):
+                if detail_type == 0 and amount_cents <= 0:
+                    add_err("v2_refund_sign_invalid", row_num, "金额", "expense refund amount must be positive")
+                elif detail_type == 1 and amount_cents >= 0:
+                    add_err("v2_refund_sign_invalid", row_num, "金额", "income refund amount must be negative")
+
+            account_name = cells[5]
+            if account_name == "":
+                add_err("account_required", row_num, "账户", "account is required")
+            elif strict_refs and ledger_ctx.get("has_accounts"):
+                acnt = ledger_ctx["accounts"].get(account_name, 0)
+                if acnt == 0:
+                    add_err("account_missing", row_num, "账户", "account does not exist in target book")
+                elif acnt > 1:
+                    add_err("account_ambiguous", row_num, "账户", "account name is duplicated in target book")
+
+            bx_str = cells[7]
+            if bx_str not in VALID_REIMBURSE:
+                add_err("invalid_reimburse", row_num, "报销", "expected empty, pending, or done token")
+            elif bx_str != "" and detail_type in (2, 3):
+                add_err("reimburse_not_allowed", row_num, "报销", "transfer and loan rows cannot set reimburse state")
+            if cells[8] not in VALID_BOOL_YES:
+                add_err("invalid_flag", row_num, "不计收支", "expected empty or yes token")
+            if cells[9] not in VALID_BOOL_YES:
+                add_err("invalid_flag", row_num, "不计预算", "expected empty or yes token")
+            if cells[10] not in VALID_PAID:
+                add_err("invalid_paid_state", row_num, "收付状态", "expected empty, unpaid, or paid token")
+            elif cells[10] != "" and not is_pre:
+                add_err("paid_state_not_allowed", row_num, "收付状态", "paid state is only allowed on payable/receivable rows")
+            if "\x00" in cells[12]:
+                add_err("invalid_char", row_num, "备注", "remark contains forbidden NUL character")
+
+            for idx, col_name in (
+                (2, "大类"),
+                (3, "小类"),
+                (6, "对方账户"),
+                (11, "借贷对方"),
+                (13, "币种"),
+                (14, "优惠"),
+                (15, "手续费"),
+                (16, "原币金额"),
+                (17, "汇率x1000"),
+            ):
+                if cells[idx] != "":
+                    add_err("v2_refund_field_not_allowed", row_num, col_name, "refund rows must leave this field empty")
+
+            if rec["combo_key"] != "" or rec["combo_name"] != "":
+                col_name = "组合组键" if rec["combo_key"] != "" else "组合组名"
+                add_err("v2_combo_invalid", row_num, col_name, "refund rows cannot belong to a combo group")
+
+            parent_key = rec["parent_key"]
+            if parent_key == "" or V2_ROW_KEY_RE.match(parent_key) is None:
+                add_err("v2_parent_key_invalid", row_num, "父行键", "refund row requires an existing ordinary parent row key")
+            else:
+                parent = key_map.get(parent_key)
+                if parent is None or parent.get("role") != "普通" or parent.get("detail_type") not in (0, 1):
+                    add_err("v2_parent_key_invalid", row_num, "父行键", "parent key must reference one ordinary expense or income row")
+                elif detail_type in (0, 1) and detail_type != parent.get("detail_type"):
+                    add_err("v2_refund_parent_mismatch", row_num, "类型", "refund row type must match its parent row")
+                if (
+                    parent is not None
+                    and parent.get("role") == "普通"
+                    and parent.get("detail_type") in (0, 1)
+                    and detail_type in (0, 1)
+                    and detail_type == parent.get("detail_type")
+                    and role == "退款差额"
+                ):
+                    count = seen_diff_by_parent.get(parent_key, 0) + 1
+                    seen_diff_by_parent[parent_key] = count
+                    if count > 1:
+                        add_err("v2_refund_duplicate_diff", row_num, "行角色", "each parent allows at most one refund diff row")
+
+        # Combo rules for ordinary rows and cross-row checks.
+        if role == "普通":
+            combo_key = rec["combo_key"]
+            combo_name = rec["combo_name"]
+            is_refund_parent = rec["row_key"] in refund_parent_keys
+            combo_reported = False
+            if combo_key != "":
+                if V2_COMBO_KEY_RE.match(combo_key) is None:
+                    add_err("v2_combo_invalid", row_num, "组合组键", "combo key must be c2: followed by 64 lowercase hex")
+                    combo_reported = True
+                elif is_refund_parent:
+                    add_err("v2_combo_invalid", row_num, "组合组键", "refund parent must not also be a combo group member")
+                    combo_reported = True
+            if combo_name != "":
+                if combo_key == "":
+                    add_err("v2_combo_invalid", row_num, "组合组名", "combo name requires a combo key")
+                    combo_reported = True
+                elif V2_COMBO_KEY_RE.match(combo_key) is not None and combo_key in combo_names_by_key:
+                    if len(combo_names_by_key[combo_key]) > 1 and combo_name != combo_first_name.get(combo_key):
+                        add_err("v2_combo_invalid", row_num, "组合组名", "combo group names must be consistent for the same combo key")
+                        combo_reported = True
+            elif is_refund_parent and combo_key != "" and not combo_reported:
+                add_err("v2_combo_invalid", row_num, "组合组键", "refund parent must not also be a combo group member")
+
+        # Shared v2 columns.
+        loan_role = cells[23]
+        if loan_role != "":
+            if role != "普通" or detail_type != 3 or loan_role not in V2_LOAN_ROLES:
+                add_err("v2_loan_role_invalid", row_num, "借贷方向", "loan direction is only allowed on ordinary loan rows with a standard token")
+
+        target_raw = cells[24]
+        if target_raw != "":
+            if role != "普通" or detail_type not in (2, 3):
+                add_err("v2_target_amount_not_allowed", row_num, "对方金额", "target amount is only allowed on ordinary transfer or loan rows")
+            else:
+                _target_cents, target_err = parse_decimal_cents(target_raw, base_decimals)
+                if target_err is not None:
+                    add_err(target_err, row_num, "对方金额", "invalid or out-of-range target amount")
+
+        due_raw = cells[25]
+        if due_raw != "":
+            if role != "普通" or detail_type != 3:
+                add_err("v2_due_date_not_allowed", row_num, "到期还款日", "due date is only allowed on ordinary loan rows")
+            elif not _valid_v2_full_datetime(due_raw):
+                add_err("invalid_date", row_num, "到期还款日", "due date must be a valid local YYYY-MM-DD HH:MM:SS timestamp")
+
+        fee_included_token = cells[26]
+        if fee_included_token not in ("", "是"):
+            add_err("v2_fee_included_invalid", row_num, "手续费含金额", "expected empty or yes token")
+        elif role != "普通" and fee_included_token != "":
+            add_err("v2_fee_included_invalid", row_num, "手续费含金额", "refund rows must leave fee included empty")
+
+        is_reimburse_token = cells[28]
+        if role == "普通":
+            if is_reimburse_token not in V2_BOOL_TOKENS:
+                add_err("v2_is_reimburse_invalid", row_num, "是否报销", "expected empty, yes, or no token")
+        else:
+            if is_reimburse_token != "":
+                add_err("v2_is_reimburse_invalid", row_num, "是否报销", "refund rows must leave is_reimburse empty")
+
+    for parent_key, total_abs in child_abs_by_parent.items():
+        parent = key_map.get(parent_key)
+        if parent is None or parent_key not in parent_cents_by_key:
+            continue
+        if total_abs > parent_cents_by_key[parent_key]:
+            add_err(
+                "v2_refund_over_amount",
+                parent["row_num"],
+                "金额",
+                "total refund child amount exceeds parent amount",
+            )
+
+    indexed = list(enumerate(errors))
+    indexed.sort(key=lambda pair: (
+        1 if pair[1].get("row") is None else 0,
+        pair[1].get("row") if isinstance(pair[1].get("row"), int) else 0,
+        pair[0],
+    ))
+    ordered_errors = [item for _idx, item in indexed]
+    total_errors = len(ordered_errors)
+    truncated = max_errors > 0 and total_errors > max_errors
+    out_errors = ordered_errors[:max_errors] if truncated else ordered_errors
+    return {
+        "ok": total_errors == 0,
+        "rows": len(rows),
+        "total_errors": total_errors,
+        "truncated": truncated,
+        "errors": out_errors,
+    }
+
+
 def validate_table(header, rows, ledger_ctx, max_errors=DEFAULT_MAX_ERRORS):
     """Validate parsed header + rows against standard-ledger-v1.
 
@@ -1923,6 +2604,9 @@ def validate_table(header, rows, ledger_ctx, max_errors=DEFAULT_MAX_ERRORS):
 
     def add_err(code, row_num, col_name, detail):
         errors.append(make_issue(code, row_num, col_name, detail))
+
+    if tuple(header) == STANDARD_HEADERS_V2:
+        return validate_v2_table(header, rows, ledger_ctx, max_errors=max_errors)
 
     if header != STANDARD_HEADERS:
         legacy_code, legacy_detail = _detect_legacy_header(header)
@@ -2213,8 +2897,8 @@ def detect_format(path):
     return None
 
 
-def read_tabular_file(path):
-    """Read a CSV or XLSX file strictly read-only into (fmt, header, rows, legacy_flag)."""
+def read_tabular_file_ex(path):
+    """Read a CSV or XLSX file read-only into (fmt, version, header, rows, legacy_flag)."""
     fmt = detect_format(path)
     if fmt is None:
         raise LedgerIOError("unsupported_extension", "input must be a .csv or .xlsx file")
@@ -2229,10 +2913,16 @@ def read_tabular_file(path):
     if len(data) > cap:
         raise LedgerIOError("file_too_large", "input file exceeds maximum size limit")
     if fmt == "csv":
-        header, rows = read_csv_bytes(data)
-        return "csv", header, rows, False
-    _sheet_name, header, rows, legacy_flag = read_xlsx_bytes(data)
-    return "xlsx", header, rows, legacy_flag
+        version, header, rows = read_csv_bytes_ex(data)
+        return "csv", version, header, rows, False
+    _sheet_name, version, header, rows, legacy_flag = read_xlsx_bytes_ex(data)
+    return "xlsx", version, header, rows, legacy_flag
+
+
+def read_tabular_file(path):
+    """Read a CSV or XLSX file strictly read-only into (fmt, header, rows, legacy_flag)."""
+    fmt, _version, header, rows, legacy_flag = read_tabular_file_ex(path)
+    return fmt, header, rows, legacy_flag
 
 
 # ---------------------------------------------------------------------------

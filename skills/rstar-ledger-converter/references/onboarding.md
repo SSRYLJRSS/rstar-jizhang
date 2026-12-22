@@ -2,14 +2,14 @@
 
 本文件是 `rstar-ledger-converter` 的首启文字入口与完整教程，不依赖 Bash、不含截图（截图按 owner 决定等界面定稿后另做）。安装包顶层另有 `QUICKSTART.md`（由仓库 `docs/skills/quick-start.md` 适配复制进安装包）；源树中没有 `QUICKSTART.md` 文件，所以本页只以文字说明，不建立指向它的相对链接。
 
-规范语义以 [standard-ledger-v1.md](standard-ledger-v1.md)、[photo-package-v1.md](photo-package-v1.md) 为准；严格上下文见 [book-context-v1.md](book-context-v1.md)；源格式与第三方表头见 [source-mappings.md](source-mappings.md) 和 [third-party-headers/README.md](third-party-headers/README.md)；图文包流程见 [photo-workflow.md](photo-workflow.md)；导入边界、Phase 1 规范化与隐私口径见 [import-phase1-semantics.md](import-phase1-semantics.md)；错误恢复见 [troubleshooting.md](troubleshooting.md)。
+规范语义以 [standard-ledger-v1.md](standard-ledger-v1.md)、[standard-ledger-v2.md](standard-ledger-v2.md)（v2 需新版 Rstar，App 侧 v2 导入导出由后续卡落地）、[photo-package-v1.md](photo-package-v1.md) 为准；严格上下文见 [book-context-v1.md](book-context-v1.md)；源格式与第三方表头见 [source-mappings.md](source-mappings.md) 和 [third-party-headers/README.md](third-party-headers/README.md)；图文包流程见 [photo-workflow.md](photo-workflow.md)；导入边界、Phase 1 规范化与隐私口径见 [import-phase1-semantics.md](import-phase1-semantics.md)；错误恢复见 [troubleshooting.md](troubleshooting.md)。
 
 隐私底线：教程与示例全部是 100% 合成数据；不要把真实账单、真实截图、账户/卡号、商户、订单号、个人路径或令牌写进仓库、示例、草稿、对话或提交。需要云端模型处理真实数据前先取得数据主人明确同意并脱敏；优先本地离线模型与本地脚本。脚本零联网、零第三方依赖、零子进程、只读输入。错误、报告与缺失项摘要不回显源原文、备注、逐行金额、账户/卡号、订单号、名称、个人/绝对路径或损坏 `img_json`；缺失项名称只写入显式本地 JSON。receipt 不回显源原文/备注/逐行金额/账户卡号/订单号/名称/绝对路径，但按设计含行数、排除计数与 `total_amount_cents` 总金额等聚合摘要，分享前请脱敏。
 
 ## 导入边界与 Phase 1 口径（必读）
 
-- **Q1 边界**：App 只接收 18 列 `standard-ledger-v1` CSV/XLSX 与 `photo-package-v1` 图文包，**不做第三方/旧账单直导**，不自动建账户/分类/成员；第三方 9 类与旧 Rstar CSV/旧 6 表 XLSX 一律由转换 Skill 在本机离线转换，小星记账暂不是固定适配器，`.xls` 不支持。
-- **规范化与缺失项**：编码白名单（UTF-8/BOM/GB18030/GBK）严格解码不替换；金额按用户确认规则清洗，歧义列入 mapping 待确认项（旧格式适配器报 `needs_user_confirmation`）、非法报 `amount_invalid`；日期规范化为本地墙上时间，XLSX 数值日期只在 Skill 侧按 1900/1904 规则转换（App 不解析数值日期，遇数值日期提示「日期列需为文本」）；解析限额与加密/DTD/公式/外链等稳定拒绝；`missing-items` 只读输出本地 `rstar-missing-items.v1` JSON，不建项、不写 App 库，Phase 1 不生成 `h1:` 导入键或重复/冲突报告。完整口径见 [import-phase1-semantics.md](import-phase1-semantics.md)。
+- **Q1 边界**：App 只接收 18 列 `standard-ledger-v1` CSV/XLSX 与 `photo-package-v1` 图文包，**不做第三方/旧账单直导**，不自动建账户/分类/成员；第三方 9 类与旧 Rstar CSV/旧 6 表 XLSX 一律由转换 Skill 在本机离线转换，小星记账暂不是固定适配器，`.xls` 不支持。App 侧 v2 导入导出由后续卡落地，本 Skill 不虚称当前 App 已支持 v2；`photo-package-v1` 只接受 v1 账单，遇到 v2 明确拒绝。
+- **规范化与缺失项**：编码白名单（UTF-8/BOM/GB18030/GBK）严格解码不替换；金额按用户确认规则清洗，歧义列入 mapping 待确认项（旧格式适配器报 `needs_user_confirmation`）、非法报 `amount_invalid`；日期规范化为本地墙上时间，XLSX 数值日期只在 Skill 侧按 1900/1904 规则转换（App 不解析数值日期，遇数值日期提示「日期列需为文本」）；解析限额与加密/DTD/公式/外链等稳定拒绝；`missing-items` 只读输出本地 `rstar-missing-items.v1` JSON，不建项、不写 App 库；固定适配器、`safe_convert.py`、`missing-items` 与 v1 输出不承载 `h1:` 或重复/冲突报告。v2 校验与 `scripts/import_key.py` 提供 `h1:` 生成/校验/文件内重复报告（仅文件校验，不导出 App 账本、不写 App 数据库、不实现 App 导出前预检或 `photo-package-v2`）。完整口径见 [import-phase1-semantics.md](import-phase1-semantics.md) 与 [standard-ledger-v2.md](standard-ledger-v2.md)。
 
 ## 第 0 步：Python 与终端自检（不自动安装）
 
@@ -69,7 +69,8 @@ python3 scripts/validate_photo_package.py examples/photo-package-sample.zip --le
    ```text
    standard-ledger-v1.md sha256: 6776d8b669deb7ba533a8be4fe1dd5de90b055b09524a3097866927e789ef1bc
    photo-package-v1.md sha256: 86531657fa95d7fc62b98f65890a256d9b3d5a796602037d2a796d041ebfa4d7
-   self_test (packed): PASS (scripts=12, samples=3, vectors=42, security=164, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=82)
+   standard-ledger-v2.md sha256: 7c670a42f3cf19b95528a648ffdd3d66a580cb328bf51a274ab97618c6820263
+   self_test (packed): PASS (scripts=13, samples=5, vectors=99, security=177, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=82)
    ```
 
    仓库根（repo）：
@@ -77,7 +78,8 @@ python3 scripts/validate_photo_package.py examples/photo-package-sample.zip --le
    ```text
    standard-ledger-v1.md sha256: 6776d8b669deb7ba533a8be4fe1dd5de90b055b09524a3097866927e789ef1bc
    photo-package-v1.md sha256: 86531657fa95d7fc62b98f65890a256d9b3d5a796602037d2a796d041ebfa4d7
-   self_test (repo): PASS (scripts=12, samples=3, vectors=42, security=164, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=82)
+   standard-ledger-v2.md sha256: 7c670a42f3cf19b95528a648ffdd3d66a580cb328bf51a274ab97618c6820263
+   self_test (repo): PASS (scripts=13, samples=5, vectors=99, security=177, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=82)
    ```
 
 2. `validate_ledger_table.py ... --json` 退出码 `0` 且精确输出（`format` 随输入为 `"csv"` 或 `"xlsx"`，`rows` 随数据变化）：
@@ -85,6 +87,8 @@ python3 scripts/validate_photo_package.py examples/photo-package-sample.zip --le
    ```json
    {"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}
    ```
+
+   v2 合成示例 `examples/sample-ledger-v2.csv` / `.xlsx` 用同一命令（带 `--ledger-context examples/sample-ledger-context.json --json`）退出 `0` 且精确输出 `{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":7,"total_errors":0,"truncated":false,"errors":[]}`（XLSX 时 `"format":"xlsx"`）；版本识别规则见 [standard-ledger-v2.md](standard-ledger-v2.md) 第 1 节（v1 18 列表头、v2 标记 `#rstar-standard-ledger-v2` + 29 列、其他 `#rstar-standard-ledger-` 未知版本报 `standard_ledger_version_unsupported`、其它 `invalid_header`）。
 
 3. `validate_photo_package.py ...` 退出码 `0` 且精确输出：
 
@@ -364,6 +368,16 @@ python3 scripts/validate_ledger_table.py work/output/standard.csv --ledger-conte
 
 需要 XLSX 时用 `csv_xlsx_convert.py --in work\output\standard.csv --out work\output\standard.xlsx`（macOS/Linux 用 `/` 路径）做标准 18 列 CSV↔XLSX 无损互转；它不校验账本引用，也不解析第三方/旧格式，最终交付仍须过 `validate_ledger_table.py --ledger-context` 与 `safe_convert.py verify`。已删除的 `--allow-nonstandard-header` 现在报 `error: unknown option`（退出 `2`）；非标准表头报 `error: invalid_header: input header must match the 18 standard columns`（退出 `1`）。
 
+v2 文件（29 列）走同一 `validate_ledger_table.py ... --ledger-context ... --json`，`csv_xlsx_convert.py` 对 v2 无损互转时保留首行 `#rstar-standard-ledger-v2` 标记、29 列表头与全部新列/`h1:` 导入键；v1 输出仍只有 18 列且不含 `h1:` 或 v2 新列。`h1:` 导入键生成、校验与文件内重复报告用只读脚本（命令为单行，Windows 用 `py -3 scripts\import_key.py`）：
+
+```sh
+python3 scripts/import_key.py make --source-kind wechat --order-id '<原始订单号>' --json
+python3 scripts/import_key.py validate --value '$h1_from_make' --json
+python3 scripts/import_key.py report --ledger work/output/ledger-v2.csv
+```
+
+`make` 输出 `h1:` + sha256 或 `null`（空单号不造键），`validate` 只读判断格式，`report` 只读列文件内重复的非空导入键（稳定码 `v2_import_key_duplicate`）与涉及行号，均不回显原始订单号或键值；重复/冲突默认整单拒绝，无跳过/独立行/覆盖入口。`source_kind` 固定枚举见 [standard-ledger-v2.md](standard-ledger-v2.md) 第 4 节。
+
 行数与金额核对口径：`input_data_rows = output_data_rows + excluded_count`，由脚本从解析结果重新计算；金额一律是 JSON 整数分（i64），脚本用整数/十进制定点汇总，不手改最终金额。receipt 只作本地核对（含行数/金额摘要，分享前自行脱敏），不进 App 导入 CSV/XLSX，也不写进图文包 ZIP。
 
 ## 第 5 步：图文包（可选）与严格 context
@@ -442,6 +456,7 @@ python3 scripts/validate_photo_package.py work/photo-export.zip --ledger-context
 | `mapping_header_hash_mismatch` / `mapping_unbound_column` / `mapping_context_mismatch` | 源表头/源文件/context 已变，或数据作用列未绑定 | 按 9 类表头说明重新识别、预览并让用户逐项确认 mapping；固定适配器表头不匹配时不改 adapter，重新导出源 |
 | `mapping_not_confirmed` / receipt 校验失败 | 用了未经用户确认的草案，或 receipt/依赖被改 | 本地向导逐项确认生成 confirmed mapping，再 `run` + `verify`；不要手写 receipt |
 | `unsafe_path` / `hash_mismatch` / `invalid_export_manifest` | 图片路径越界、图片/ZIP 被改或导出清单非法 | 从原图与确认 mapping 重新生成；不要手改 ZIP 或 `photos.csv` |
+| `standard_ledger_version_unsupported` / `v2_combo_invalid` / `v2_import_key_duplicate` | 文件以 `#rstar-standard-ledger-` 开头但版本不是 v1/v2；v2 组合与退款组重叠或组合字段不合法；同文件重复非空 `h1:` 导入键 | 按 [standard-ledger-v2.md](standard-ledger-v2.md) 修正版本/行角色/组合与导入键后重跑 `validate_ledger_table.py` 或 `import_key.py report`；重复/冲突默认整单拒绝，无跳过/覆盖，不手改键值 |
 
 ## 清理与隐私
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Validate a Rstar standard-ledger-v1 CSV or XLSX file against a strict
-# rstar-book-context.v1 JSON file (pure stdlib, offline).
+# Validate a Rstar standard-ledger-v1 or standard-ledger-v2 CSV/XLSX file
+# against a strict rstar-book-context.v1 JSON file (pure stdlib, offline).
 # Exit codes: 0 valid, 1 validation/content error, 2 usage/context/IO error.
 # Error output is strictly desensitized: never echoes remarks, amounts, names, or paths.
 
@@ -16,7 +16,7 @@ from ledger_common import (  # noqa: E402
     LedgerIOError,
     ensure_strict_context_members,
     load_strict_context,
-    read_tabular_file,
+    read_tabular_file_ex,
     validate_table,
 )
 
@@ -160,7 +160,7 @@ def main(argv):
         return 2
 
     try:
-        fmt, header, rows, legacy_flag = read_tabular_file(opts["input"])
+        fmt, _version, header, rows, legacy_flag = read_tabular_file_ex(opts["input"])
     except LedgerIOError as exc:
         exit_code = 2 if exc.code in ("unsupported_extension", "file_not_found", "file_unreadable") else 1
         payload = _failure([{"code": exc.code, "detail": exc.detail}])
