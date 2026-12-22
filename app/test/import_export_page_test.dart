@@ -6,10 +6,12 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/design/components/grouped_list_tile.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/pages/import_export_page.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
+import 'package:rstar_flutter/src/skill_links.dart';
 
 const _platformChannel = MethodChannel('com.cxincx.rstar_flutter/platform');
 const int _fixedNow = 1766300000000;
@@ -398,7 +400,7 @@ Future<void> _scrollToTop(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('导入页仅保留单一标准账单入口与 18 列说明', (tester) async {
+  testWidgets('导入页精简为短说明，18 列清单与往返限制可展开查看', (tester) async {
     const s = RstarStringsEn();
     const zh = RstarStringsZh();
     await tester.pumpWidget(
@@ -408,7 +410,9 @@ void main() {
 
     expect(find.text(s.importStandardTitle), findsOneWidget);
     expect(find.text(s.importStandardColumnsTitle), findsOneWidget);
-    expect(find.text(s.importStandardNotRoundTrippedBody), findsOneWidget);
+    expect(find.text(s.importStandardColumnsBody), findsNothing);
+    expect(find.text(s.importStandardNotRoundTrippedBody), findsNothing);
+    expect(find.textContaining('photo-package-v1'), findsNothing);
     expect(find.text('Import Alipay bill'), findsNothing);
     expect(find.text('Field mapping'), findsNothing);
     expect(find.text('Import from Xiaoxing'), findsNothing);
@@ -417,21 +421,104 @@ void main() {
     expect(find.text('从小星导入'), findsNothing);
     expect(zh.importStandardTitle, '导入标准账单（CSV / XLSX）');
     expect(zh.importStandardColumnsTitle, '标准表列（18 列）');
+    expect(zh.importStandardHint, '18 列 CSV / XLSX，可重新导入');
+    expect(find.text(s.importCsvUnsupported), findsOneWidget);
+
+    await tester.tap(find.text(s.importStandardColumnsTitle));
+    await tester.pumpAndSettle();
+    expect(find.text(s.importStandardColumnsBody), findsOneWidget);
+    expect(find.text(s.importStandardNotRoundTrippedBody), findsOneWidget);
   });
 
-  testWidgets('导出标签展示标准 18 列 XLSX 文案，不含旧六表描述', (tester) async {
+  testWidgets('导入导出入口副标题均为单行，导出保留 18 列 XLSX 说明', (tester) async {
     const s = RstarStringsEn();
     await tester.pumpWidget(
       MaterialApp(theme: buildLightTheme(), home: const ImportExportPage()),
     );
     await tester.pump();
 
+    for (final tile in tester.widgetList<GroupedListTile>(
+      find.byType(GroupedListTile),
+    )) {
+      if (tile.subtitle != null) {
+        expect(tile.subtitleMaxLines, 1, reason: tile.title);
+      }
+    }
+
     await tester.tap(find.text(s.ioTabExport));
     await tester.pumpAndSettle();
 
+    expect(find.text(s.exportOptionsTitle), findsOneWidget);
     expect(find.text(s.exportXlsxTitle), findsOneWidget);
     expect(find.text(s.exportXlsxHint), findsOneWidget);
     expect(find.textContaining('six sheets'), findsNothing);
+    for (final tile in tester.widgetList<GroupedListTile>(
+      find.byType(GroupedListTile),
+    )) {
+      if (tile.subtitle != null) {
+        expect(tile.subtitleMaxLines, 1, reason: tile.title);
+      }
+    }
+  });
+
+  testWidgets('导入页预留两个 Skill 入口，URL 为空时四个来源按钮均不可点', (tester) async {
+    const s = RstarStringsEn();
+    const links = <SkillDownloadLink>[
+      SkillDownloadLink(
+        kind: SkillKind.ruleAuthor,
+        version: '1.0.0',
+        githubUrl: null,
+        skillHubUrl: null,
+      ),
+      SkillDownloadLink(
+        kind: SkillKind.ledgerConverter,
+        version: '1.1.0',
+        githubUrl: null,
+        skillHubUrl: null,
+      ),
+    ];
+    final dir = Directory.systemTemp.createTempSync('rstar-skill-placeholder-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    var copyCalls = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildLightTheme(),
+        home: ImportExportPage(
+          gateway: _gateway(tempDir: dir.path),
+          skillLinks: links,
+          copySkillLink: (url) async {
+            copyCalls++;
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+    await _scrollTo(tester, find.text(s.skillDownloadTitle));
+
+    expect(find.text(s.skillRuleAuthorTitle), findsOneWidget);
+    expect(find.text(s.skillLedgerConverterTitle), findsOneWidget);
+    expect(find.text('v1.0.0'), findsOneWidget);
+    expect(find.text('v1.1.0'), findsOneWidget);
+    expect(
+      find.textContaining(s.skillSourcePreparing('GitHub')),
+      findsNWidgets(2),
+    );
+    expect(
+      find.textContaining(s.skillSourcePreparing('SkillHub')),
+      findsNWidgets(2),
+    );
+    for (final key in <String>[
+      'skill_link_ruleAuthor_github',
+      'skill_link_ruleAuthor_skillhub',
+      'skill_link_ledgerConverter_github',
+      'skill_link_ledgerConverter_skillhub',
+    ]) {
+      final button = tester.widget<OutlinedButton>(
+        find.byKey(ValueKey<String>(key)),
+      );
+      expect(button.onPressed, isNull, reason: key);
+    }
+    expect(copyCalls, 0);
   });
 
   testWidgets('pickFile cacheCopy=false 不删除用户原文件，cacheCopy=true 删除缓存副本', (
@@ -1226,11 +1313,10 @@ void main() {
     await tester.tap(find.text(s.ioTabExport));
     await tester.pumpAndSettle();
     expect(find.text(s.exportPhotosZip), findsOneWidget);
+    expect(find.text(s.exportPhotosZipHint), findsOneWidget);
     expect(
-      find.text(
-        'Photos only, with manifest.csv; no bookkeeping table or row mapping',
-      ),
-      findsOneWidget,
+      s.exportPhotosZipHint,
+      'Photos and manifest only; no entries or mapping',
     );
     await _scrollTo(tester, find.text(s.photoExportPackageTitle));
     expect(find.text(s.photoExportPackageTitle), findsOneWidget);

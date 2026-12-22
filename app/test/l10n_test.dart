@@ -830,11 +830,55 @@ void main() {
     }
     expect(zh.exportXlsxTitle, contains('标准'));
     expect(zh.exportXlsxHint, contains('18 列'));
-    expect(zh.exportXlsxHint, contains('账单'));
     expect(en.exportXlsxHint, contains('18-column'));
     expect(zh.helpImportBody, contains('18 列'));
     expect(zh.helpImportBody, contains('账单'));
     expect(en.helpImportBody, contains('18-column'));
+  });
+
+  test('导入导出短说明与 Skill 链接占位文案中英成对', () {
+    const zh = RstarStringsZh();
+    const en = RstarStringsEn();
+    expect(zh.importStandardHint, '18 列 CSV / XLSX，可重新导入');
+    expect(en.importStandardHint, '18-column CSV/XLSX; re-importable');
+    expect(zh.importCsvUnsupported, '微信、支付宝、旧版账单请先转换');
+    expect(
+      en.importCsvUnsupported,
+      'Convert WeChat, Alipay, or legacy exports first',
+    );
+    expect(zh.importFormatDetailsSubtitle, '字段清单与不随表导出的内容');
+    expect(en.importFormatDetailsSubtitle, 'Fields and items not included');
+    expect(zh.photoImportHint, isNot(contains('photo-package-v1')));
+    expect(en.photoImportHint, isNot(contains('photo-package-v1')));
+    expect(zh.exportPhotosZipHint, '仅图片和清单，不含账单或行对应关系');
+    expect(
+      en.exportPhotosZipHint,
+      'Photos and manifest only; no entries or mapping',
+    );
+    expect(zh.photoExportPackageHint, '账单和图片，可再次导入');
+    expect(en.photoExportPackageHint, 'Entries and photos; can be re-imported');
+
+    expect(zh.skillDownloadTitle, 'Skill 下载 / 使用');
+    expect(en.skillDownloadTitle, 'Skill downloads & usage');
+    expect(zh.skillRuleAuthorTitle, '自动记账规则 Skill');
+    expect(en.skillRuleAuthorTitle, 'Auto bookkeeping rule Skill');
+    expect(zh.skillRuleAuthorHint, '编写和检查自动记账规则');
+    expect(en.skillRuleAuthorHint, 'Author and check auto bookkeeping rules');
+    expect(zh.skillLedgerConverterTitle, '账单转换 Skill');
+    expect(en.skillLedgerConverterTitle, 'Bookkeeping conversion Skill');
+    expect(zh.skillLedgerConverterHint, '转换旧账单，处理带图片账单包');
+    expect(
+      en.skillLedgerConverterHint,
+      'Convert legacy exports and photo packages',
+    );
+    expect(zh.skillSourcePreparing('SkillHub'), 'SkillHub 链接准备中');
+    expect(en.skillSourcePreparing('SkillHub'), 'SkillHub link coming soon');
+    expect(zh.skillCopySource('GitHub'), '复制 GitHub 链接');
+    expect(en.skillCopySource('GitHub'), 'Copy GitHub link');
+    expect(zh.skillLinkCopied, '链接已复制');
+    expect(en.skillLinkCopied, 'Link copied');
+    expect(zh.skillLinkCopyFailed, '复制失败，请重试');
+    expect(en.skillLinkCopyFailed, 'Could not copy. Please try again.');
   });
 
   test('WP-15 B03 语言选择与英文审校文案成对、占位一致', () {
@@ -893,7 +937,6 @@ void main() {
       'Other link cleanup (no entries deleted)',
     );
     expect(en.exportXlsxHint, contains('18-column'));
-    expect(en.exportXlsxHint, contains('fixed Chinese sheet name'));
     expect(en.helpImportBody, contains('18-column'));
   });
 

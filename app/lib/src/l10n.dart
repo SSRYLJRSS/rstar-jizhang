@@ -2203,6 +2203,7 @@ abstract class RstarStrings {
   /// 导出 CSV。
   String get exportCsvTitle;
   String get exportCsvHint;
+  String get exportOptionsTitle;
 
   /// 范围：本月。
   String get exportRangeMonth;
@@ -2251,6 +2252,9 @@ abstract class RstarStrings {
 
   /// 18 列标准字段标题。
   String get importStandardColumnsTitle;
+
+  /// 可展开格式详情的一行副标题。
+  String get importFormatDetailsSubtitle;
 
   /// 18 列标准字段清单。
   String get importStandardColumnsBody;
@@ -2585,6 +2589,33 @@ abstract class RstarStrings {
 
   /// 临时导出包保留提示。
   String get photoExportTempKeptNote;
+
+  /// 导入导出页 Skill 分组标题。
+  String get skillDownloadTitle;
+
+  /// 自动记账规则 Skill 标题。
+  String get skillRuleAuthorTitle;
+
+  /// 自动记账规则 Skill 用途说明。
+  String get skillRuleAuthorHint;
+
+  /// 账单转换 Skill 标题。
+  String get skillLedgerConverterTitle;
+
+  /// 账单转换 Skill 用途说明。
+  String get skillLedgerConverterHint;
+
+  /// 指定来源的链接尚未配置。
+  String skillSourcePreparing(String source);
+
+  /// 指定来源按钮的可访问文案。
+  String skillCopySource(String source);
+
+  /// Skill 链接复制成功提示。
+  String get skillLinkCopied;
+
+  /// Skill 链接复制失败提示。
+  String get skillLinkCopyFailed;
 
   /// 未知图文包错误脱敏兜底。
   String get photoImportExportUnknownError;
@@ -5660,7 +5691,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get exportXlsxTitle => '导出标准 XLSX';
   @override
-  String get exportXlsxHint => '18 列标准单表（工作表：账单），可直接重新导入或用 Excel 打开';
+  String get exportXlsxHint => '18 列标准表，可重新导入';
   @override
   String get helpTitle => '帮助';
   @override
@@ -7138,6 +7169,8 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get exportCsvHint => '导出为 CSV 文件，可保存到手机任意位置';
   @override
+  String get exportOptionsTitle => '导出内容';
+  @override
   String get exportRangeMonth => '本月';
   @override
   String get exportRangeYear => '今年';
@@ -7167,19 +7200,21 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get batchUndone => '已撤销';
   @override
-  String get importCsvUnsupported => '微信、支付宝、旧版导出等文件请先用转换工具转为 18 列标准单表';
+  String get importCsvUnsupported => '微信、支付宝、旧版账单请先转换';
   @override
   String get importStandardTitle => '导入标准账单（CSV / XLSX）';
   @override
-  String get importStandardHint => '支持 18 列标准单表 CSV 或 XLSX（工作表「账单」）；整单校验通过后入库';
+  String get importStandardHint => '18 列 CSV / XLSX，可重新导入';
   @override
   String get importStandardColumnsTitle => '标准表列（18 列）';
+  @override
+  String get importFormatDetailsSubtitle => '字段清单与不随表导出的内容';
   @override
   String get importStandardColumnsBody =>
       '类型、日期、大类、小类、金额、账户、对方账户、报销、不计收支、不计预算、收付状态、借贷对方、备注、币种、优惠、手续费、原币金额、汇率x1000';
   @override
   String get importStandardNotRoundTrippedBody =>
-      '不随标准表往返：照片附件（请走 .rstar 备份/图片导出）、退款子单与差额行、系统对账行、组合分组、拆分/合并血缘、明细关联组、核对标记、周期绑定及借贷双币种异额。';
+      '照片、退款子单、系统对账和拆分/合并关系不随标准表往返；保存这些内容请用 .rstar 备份或图文包。';
   @override
   String get importLegacyReadOnlyBatch => '历史归档（只读）';
   @override
@@ -7289,7 +7324,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get exportPhotosZip => '导出图片 ZIP';
   @override
-  String get exportPhotosZipHint => '仅图片打包，含 manifest.csv；不含账单表/行映射';
+  String get exportPhotosZipHint => '仅图片和清单，不含账单或行对应关系';
   @override
   String exportPhotosZipDone(int files) => '已导出 $files 张图片';
   @override
@@ -7300,7 +7335,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get photoImportTitle => '导入带图片的账单包（ZIP）';
   @override
-  String get photoImportHint => '账单 + 图片的标准图文包（photo-package-v1）；可补图到同一账单批次';
+  String get photoImportHint => '账单和图片，可补图到已有账单';
   @override
   String get photoImportProbing => '正在检查图文包…';
   @override
@@ -7431,7 +7466,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get photoExportPackageTitle => '导出带图片的账单包（ZIP）';
   @override
-  String get photoExportPackageHint => '全账本业务流水 + 图片；可再次导入；自动跳过缺图并列明原因';
+  String get photoExportPackageHint => '账单和图片，可再次导入';
   @override
   String get photoExportProbing => '正在检查可导出内容…';
   @override
@@ -7531,6 +7566,24 @@ class RstarStringsZh extends RstarStrings {
   String get photoExportSaveFailed => '保存失败，请再选位置或重新导出';
   @override
   String get photoExportTempKeptNote => '临时导出包会保留到离开本页或重新导出';
+  @override
+  String get skillDownloadTitle => 'Skill 下载 / 使用';
+  @override
+  String get skillRuleAuthorTitle => '自动记账规则 Skill';
+  @override
+  String get skillRuleAuthorHint => '编写和检查自动记账规则';
+  @override
+  String get skillLedgerConverterTitle => '账单转换 Skill';
+  @override
+  String get skillLedgerConverterHint => '转换旧账单，处理带图片账单包';
+  @override
+  String skillSourcePreparing(String source) => '$source 链接准备中';
+  @override
+  String skillCopySource(String source) => '复制 $source 链接';
+  @override
+  String get skillLinkCopied => '链接已复制';
+  @override
+  String get skillLinkCopyFailed => '复制失败，请重试';
   @override
   String get photoImportExportUnknownError => '导出/导入失败，请稍后重试';
   @override
@@ -10068,8 +10121,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get exportXlsxTitle => 'Export standard XLSX';
   @override
-  String get exportXlsxHint =>
-      '18-column single-sheet standard workbook (fixed Chinese sheet name; keep it unchanged)';
+  String get exportXlsxHint => '18-column standard workbook; re-importable';
   @override
   String get helpTitle => 'Help';
   @override
@@ -11666,6 +11718,8 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get exportCsvHint => 'Export a CSV file to any location on your phone';
   @override
+  String get exportOptionsTitle => 'Export options';
+  @override
   String get exportRangeMonth => 'This month';
   @override
   String get exportRangeYear => 'This year';
@@ -11697,20 +11751,21 @@ class RstarStringsEn extends RstarStrings {
   String get batchUndone => 'Undone';
   @override
   String get importCsvUnsupported =>
-      'Convert WeChat, Alipay, or legacy exports to the 18-column standard table first';
+      'Convert WeChat, Alipay, or legacy exports first';
   @override
   String get importStandardTitle => 'Import standard entries (CSV / XLSX)';
   @override
-  String get importStandardHint =>
-      '18-column standard CSV or single-sheet XLSX; validated atomically before saving';
+  String get importStandardHint => '18-column CSV/XLSX; re-importable';
   @override
   String get importStandardColumnsTitle => 'Standard columns (18)';
+  @override
+  String get importFormatDetailsSubtitle => 'Fields and items not included';
   @override
   String get importStandardColumnsBody =>
       'Type, date, group, category, amount, account, target account, reimbursement, exclude from stats, exclude from budget, payment status, loan counterparty, note, currency, discount, fee, original amount, rate x1000';
   @override
   String get importStandardNotRoundTrippedBody =>
-      'Not round-tripped via standard tables: photo attachments (use .rstar backup / photo ZIP), refund child/difference rows, system adjustment rows, combo grouping, split/merge lineage, detail links, checked flag, cycle binding, and dual-currency loan target amount.';
+      'Photos, refund child rows, system adjustments, and split/merge links do not round-trip via standard tables; use .rstar backup or a photo package.';
   @override
   String get importLegacyReadOnlyBatch => 'Legacy archive (read-only)';
   @override
@@ -11821,7 +11876,7 @@ class RstarStringsEn extends RstarStrings {
   String get exportPhotosZip => 'Export photo ZIP';
   @override
   String get exportPhotosZipHint =>
-      'Photos only, with manifest.csv; no bookkeeping table or row mapping';
+      'Photos and manifest only; no entries or mapping';
   @override
   String exportPhotosZipDone(int files) =>
       files == 1 ? 'Exported 1 photo' : 'Exported $files photos';
@@ -11833,8 +11888,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get photoImportTitle => 'Import photo package with entries (ZIP)';
   @override
-  String get photoImportHint =>
-      'Standard photo package (photo-package-v1) with entries and photos; can add photos to the matching batch';
+  String get photoImportHint => 'Entries and photos; can add photos later';
   @override
   String get photoImportProbing => 'Checking photo package…';
   @override
@@ -11983,8 +12037,7 @@ class RstarStringsEn extends RstarStrings {
   String get photoExportPackageTitle =>
       'Export photo package with entries (ZIP)';
   @override
-  String get photoExportPackageHint =>
-      'All business entries and photos from this book; can be imported again; missing photos are skipped and listed';
+  String get photoExportPackageHint => 'Entries and photos; can be re-imported';
   @override
   String get photoExportProbing => 'Checking export contents…';
   @override
@@ -12095,6 +12148,25 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get photoExportTempKeptNote =>
       'The temporary package is kept until you leave this page or export again';
+  @override
+  String get skillDownloadTitle => 'Skill downloads & usage';
+  @override
+  String get skillRuleAuthorTitle => 'Auto bookkeeping rule Skill';
+  @override
+  String get skillRuleAuthorHint => 'Author and check auto bookkeeping rules';
+  @override
+  String get skillLedgerConverterTitle => 'Bookkeeping conversion Skill';
+  @override
+  String get skillLedgerConverterHint =>
+      'Convert legacy exports and photo packages';
+  @override
+  String skillSourcePreparing(String source) => '$source link coming soon';
+  @override
+  String skillCopySource(String source) => 'Copy $source link';
+  @override
+  String get skillLinkCopied => 'Link copied';
+  @override
+  String get skillLinkCopyFailed => 'Could not copy. Please try again.';
   @override
   String get photoImportExportUnknownError =>
       'Import/export failed. Please try again later.';

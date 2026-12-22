@@ -27,6 +27,7 @@ import '../l10n.dart';
 import '../photo_store.dart';
 import '../platform/channel.dart';
 import '../rust/api.dart';
+import '../skill_links.dart';
 import '../design/components/responsive_body.dart';
 
 /// A14 导出「本月」账单月窗口（显式按账本 `monthStart` 计算）。
@@ -407,10 +408,21 @@ class PhotoPackageGateway {
 /// 账单导入与导出页。
 class ImportExportPage extends StatefulWidget {
   /// 创建导入导出页。
-  const ImportExportPage({super.key, this.gateway});
+  const ImportExportPage({
+    super.key,
+    this.gateway,
+    this.skillLinks = kSkillDownloadLinks,
+    this.copySkillLink,
+  });
 
   /// 测试/特殊环境可替换的图文包依赖；null 时使用生产 bridge 与平台通道。
   final PhotoPackageGateway? gateway;
+
+  /// Skill 入口链接；生产使用集中常量，测试可注入空置或已填链接。
+  final List<SkillDownloadLink> skillLinks;
+
+  /// 测试可替换的剪贴板写入；null 时使用系统剪贴板。
+  final SkillLinkCopier? copySkillLink;
 
   @override
   State<ImportExportPage> createState() => _ImportExportPageState();
@@ -1786,43 +1798,46 @@ class _ImportExportPageState extends State<ImportExportPage> {
                       iconColor: neutral,
                       title: s.importStandardTitle,
                       subtitle: s.importStandardHint,
+                      subtitleMaxLines: 1,
                       showChevron: true,
                       onTap: _busy ? null : _importStandard,
                     ),
-                    _divider(),
-                    GroupedListTile(
-                      icon: Icons.info_outline,
-                      iconColor: neutral,
-                      title: s.importCsvUnsupported,
-                      onTap: null,
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        Tokens.s48,
+                        0,
+                        Tokens.s16,
+                        Tokens.s12,
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Icon(
+                            Icons.info_outline,
+                            size: Tokens.iconSm,
+                            color: neutral,
+                          ),
+                          const SizedBox(width: Tokens.s8),
+                          Expanded(
+                            child: Text(
+                              s.importCsvUnsupported,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: neutral,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ],
-                ),
-              ),
-              SectionHeader(s.importStandardColumnsTitle),
-              AppCard(
-                child: Text(
-                  s.importStandardColumnsBody,
-                  style: theme.textTheme.bodyMedium?.copyWith(color: neutral),
-                ),
-              ),
-              const SizedBox(height: Tokens.s8),
-              AppCard(
-                child: Text(
-                  s.importStandardNotRoundTrippedBody,
-                  style: theme.textTheme.bodySmall?.copyWith(color: neutral),
-                ),
-              ),
-              const SizedBox(height: Tokens.s8),
-              AppCard(
-                padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
-                child: Column(
-                  children: <Widget>[
+                    _divider(),
                     GroupedListTile(
                       icon: Icons.photo_library_outlined,
                       iconColor: neutral,
                       title: s.photoImportTitle,
                       subtitle: s.photoImportHint,
+                      subtitleMaxLines: 1,
                       showChevron: true,
                       onTap: _busy ? null : _importPhotoPackage,
                     ),
@@ -1836,6 +1851,8 @@ class _ImportExportPageState extends State<ImportExportPage> {
                   ],
                 ),
               ),
+              const SizedBox(height: Tokens.s8),
+              _importFormatDetails(s),
               if (_photoImportProbing) ...<Widget>[
                 const SizedBox(height: Tokens.s8),
                 _photoLoadingCard(
@@ -1856,9 +1873,14 @@ class _ImportExportPageState extends State<ImportExportPage> {
                 const SizedBox(height: Tokens.s8),
                 _photoImportResultCard(s, _photoImportReport!),
               ],
+              SectionHeader(s.skillDownloadTitle),
+              SkillLinksCard(
+                links: widget.skillLinks,
+                copyText: widget.copySkillLink,
+              ),
             ],
             if (_showExport) ...<Widget>[
-              SectionHeader(s.exportCsvTitle),
+              SectionHeader(s.exportOptionsTitle),
               AppCard(
                 padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
                 child: Column(
@@ -1868,6 +1890,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
                       iconColor: neutral,
                       title: s.exportCsvTitle,
                       subtitle: s.exportCsvHint,
+                      subtitleMaxLines: 1,
                       showChevron: true,
                       onTap: _busy ? null : _exportCsv,
                     ),
@@ -1877,6 +1900,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
                       iconColor: neutral,
                       title: s.exportXlsxTitle,
                       subtitle: s.exportXlsxHint,
+                      subtitleMaxLines: 1,
                       showChevron: true,
                       onTap: _busy ? null : _exportXlsx,
                     ),
@@ -1886,6 +1910,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
                       iconColor: neutral,
                       title: s.exportPhotosZip,
                       subtitle: s.exportPhotosZipHint,
+                      subtitleMaxLines: 1,
                       showChevron: true,
                       onTap: _busy ? null : _exportPhotos,
                     ),
@@ -1895,6 +1920,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
                       iconColor: neutral,
                       title: s.photoExportPackageTitle,
                       subtitle: s.photoExportPackageHint,
+                      subtitleMaxLines: 1,
                       showChevron: true,
                       onTap: _busy ? null : _exportPhotoPackage,
                     ),
@@ -1991,6 +2017,56 @@ class _ImportExportPageState extends State<ImportExportPage> {
                 ),
               ),
             ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _importFormatDetails(RstarStrings s) {
+    final theme = Theme.of(context);
+    final neutral = theme.colorScheme.onSurfaceVariant;
+    return AppCard(
+      padding: EdgeInsets.zero,
+      child: Theme(
+        data: theme.copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          key: const ValueKey<String>('import_format_details'),
+          tilePadding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
+          childrenPadding: const EdgeInsets.fromLTRB(
+            Tokens.s16,
+            0,
+            Tokens.s16,
+            Tokens.s16,
+          ),
+          iconColor: neutral,
+          collapsedIconColor: neutral,
+          title: Text(
+            s.importStandardColumnsTitle,
+            style: theme.textTheme.titleSmall,
+          ),
+          subtitle: Text(
+            s.importFormatDetailsSubtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall?.copyWith(color: neutral),
+          ),
+          children: <Widget>[
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                s.importStandardColumnsBody,
+                style: theme.textTheme.bodyMedium?.copyWith(color: neutral),
+              ),
+            ),
+            const SizedBox(height: Tokens.s12),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                s.importStandardNotRoundTrippedBody,
+                style: theme.textTheme.bodySmall?.copyWith(color: neutral),
+              ),
+            ),
           ],
         ),
       ),
