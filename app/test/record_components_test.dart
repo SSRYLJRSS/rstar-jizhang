@@ -27,6 +27,7 @@ import 'package:rstar_flutter/src/record/widgets/record_focus.dart';
 import 'package:rstar_flutter/src/record/widgets/record_keypad.dart';
 import 'package:rstar_flutter/src/record/widgets/record_media_section.dart';
 import 'package:rstar_flutter/src/record/widgets/record_remark_row.dart';
+import 'package:rstar_flutter/src/record/widgets/record_time_row.dart';
 
 const RstarStringsZh _zh = RstarStringsZh();
 const RstarStringsEn _en = RstarStringsEn();
@@ -793,5 +794,179 @@ void main() {
         reason: '面板不应出现首页键 $key',
       );
     }
+  });
+
+  testWidgets('RecordAmountBlock 默认展示，传入 controller 时内联输入并保留错误 liveRegion', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    final controller = TextEditingController(text: '12.34');
+    addTearDown(controller.dispose);
+    final changes = <String>[];
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: Column(
+            children: <Widget>[
+              RecordAmountBlock(kind: EntryKind.expense, amount: AmountInput()),
+              RecordAmountBlock(
+                kind: EntryKind.income,
+                controller: controller,
+                inputKey: const ValueKey<String>('test.amountInput'),
+                onChanged: changes.add,
+                error: '请输入金额',
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byType(TextField), findsOneWidget);
+    final field = find.byKey(const ValueKey<String>('test.amountInput'));
+    expect(controller.text, '12.34');
+    await tester.enterText(field, '56.78');
+    expect(changes, <String>['56.78']);
+    expect(controller.text, '56.78');
+
+    final errorNode = tester.getSemantics(find.bySemanticsLabel('请输入金额'));
+    expect(errorNode.label, '请输入金额');
+    expect(errorNode.getSemanticsData().flagsCollection.isLiveRegion, isTrue);
+    handle.dispose();
+  });
+
+  testWidgets('RecordRemarkRow 内联输入走系统文本输入，默认点击入口保持', (tester) async {
+    final controller = TextEditingController(text: '原备注');
+    addTearDown(controller.dispose);
+    final changes = <String>[];
+    var tapped = 0;
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: Column(
+            children: <Widget>[
+              RecordRemarkRow(
+                remark: controller.text,
+                placeholder: _zh.remarkHint,
+                inputKey: const ValueKey<String>('test.remarkInput'),
+                controller: controller,
+                onChanged: changes.add,
+              ),
+              RecordRemarkRow(
+                remark: '',
+                placeholder: _zh.remarkEllipsis,
+                onTap: () => tapped++,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    final input = find.byKey(const ValueKey<String>('test.remarkInput'));
+    expect(find.byType(TextField), findsOneWidget);
+    await tester.enterText(input, '新备注');
+    expect(changes, <String>['新备注']);
+    expect(controller.text, '新备注');
+    final editable = tester.widget<EditableText>(
+      find.descendant(of: input, matching: find.byType(EditableText)),
+    );
+    expect(editable.focusNode.hasFocus, isTrue);
+
+    await tester.tap(find.text(_zh.remarkEllipsis));
+    expect(tapped, 1);
+  });
+
+  testWidgets('RecordTimeRow 默认共享文案与自定义 labelBuilder 均可用', (tester) async {
+    final fixed = DateTime(2026, 12, 1, 12, 30, 45, 678).millisecondsSinceEpoch;
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: Column(
+            children: <Widget>[
+              RecordTimeRow(
+                occurredMs: fixed,
+                onChanged: (_) {},
+                valueKey: const ValueKey<String>('test.timeDefault'),
+              ),
+              RecordTimeRow(
+                occurredMs: fixed,
+                onChanged: (_) {},
+                valueKey: const ValueKey<String>('test.timeCustom'),
+                labelBuilder: (ms, _) => '自定义 $ms',
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    expect(
+      tester
+          .widget<Text>(find.byKey(const ValueKey<String>('test.timeDefault')))
+          .data,
+      recordOccurredLabel(fixed, _zh),
+    );
+    expect(
+      tester
+          .widget<Text>(find.byKey(const ValueKey<String>('test.timeCustom')))
+          .data,
+      '自定义 $fixed',
+    );
+  });
+
+  testWidgets('AccountPickerSheet noneLabel 展示可选占位并回传空账户，默认不显示', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    final hostKey = GlobalKey<_FocusHostState>();
+    String? noneLabel = _zh.autoAccountNone;
+    const accounts = <RecordAccount>[
+      RecordAccount(id: 1, name: 'Wallet', kind: 0, balanceCents: 10000),
+    ];
+    await tester.pumpWidget(
+      _app(
+        _FocusHost(
+          key: hostKey,
+          open: (context, focusNode) => AccountPickerSheet.show(
+            context: context,
+            accounts: accounts,
+            selectedId: 1,
+            title: '账户',
+            noneLabel: noneLabel,
+            returnFocus: focusNode,
+          ),
+        ),
+      ),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('record.focusHost.open')),
+    );
+    await tester.pumpAndSettle();
+    final noneFinder = find.byKey(const ValueKey<String>('accountPicker.none'));
+    expect(noneFinder, findsOneWidget);
+    final noneNode = tester.getSemantics(noneFinder);
+    expect(noneNode.label, _zh.autoAccountNone);
+    final noneData = noneNode.getSemanticsData();
+    expect(noneData.flagsCollection.isButton, isTrue);
+    expect(noneData.flagsCollection.isSelected, Tristate.isFalse);
+    expect(noneData.hasAction(SemanticsAction.tap), isTrue);
+    await tester.tap(noneFinder);
+    await tester.pumpAndSettle();
+    final pick = hostKey.currentState!.result! as AccountPick;
+    expect(pick.combo, isFalse);
+    expect(pick.account, isNull);
+    expect(hostKey.currentState!.focusNode.hasFocus, isTrue);
+
+    noneLabel = null;
+    await tester.tap(
+      find.byKey(const ValueKey<String>('record.focusHost.open')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('accountPicker.none')),
+      findsNothing,
+    );
+    handle.dispose();
   });
 }

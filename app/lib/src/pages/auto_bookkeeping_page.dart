@@ -17,23 +17,29 @@ import 'package:material_ui/material_ui.dart';
 import '../amount.dart' show tryParseAmountText;
 import '../currency.dart';
 import '../design/components/app_card.dart';
-import '../design/components/card_input.dart';
 import '../design/components/grouped_list_tile.dart';
 import '../design/components/money_text.dart';
 import '../design/components/picker_sheet.dart';
-import '../design/components/pill_tabs.dart';
 import '../design/components/section_header.dart';
 import '../design/tokens.dart';
 import '../format.dart' show two;
 import '../l10n.dart';
+import '../record/model/record_kind.dart';
+import '../record/pickers/account_picker.dart';
+import '../record/widgets/record_account_row.dart';
+import '../record/widgets/record_amount_block.dart';
+import '../record/widgets/record_field_feedback.dart';
+import '../record/widgets/record_remark_row.dart';
+import '../record/widgets/record_time_row.dart';
 import '../rust/api.dart';
-import '../widgets/date_time_wheel_picker.dart';
 import 'auto/auto_bookkeeping_gateway.dart';
 import 'auto/auto_bookkeeping_view.dart';
 import 'auto/auto_diagnostics_page.dart';
 import 'auto/auto_rules_gateway.dart';
 import 'auto/auto_rules_page.dart';
 import 'auto/auto_subscription_gateway.dart';
+import 'create/create_tabs.dart';
+import 'create/record_model_adapters.dart';
 import '../design/components/responsive_body.dart';
 
 /// 编辑并确认草稿后的结果。
@@ -768,6 +774,12 @@ class _AutoDraftEditSheet extends StatefulWidget {
   State<_AutoDraftEditSheet> createState() => _AutoDraftEditSheetState();
 }
 
+String _draftTimeLabel(int timeMs) {
+  final t = DateTime.fromMillisecondsSinceEpoch(timeMs);
+  return '${t.year}-${two(t.month)}-${two(t.day)} '
+      '${two(t.hour)}:${two(t.minute)}';
+}
+
 class _AutoDraftEditSheetState extends State<_AutoDraftEditSheet> {
   late int _kind = widget.draft.kind.toInt().clamp(0, 2);
   late int _accountId = _matchAccountId(widget.draft.accountName);
@@ -778,8 +790,22 @@ class _AutoDraftEditSheetState extends State<_AutoDraftEditSheet> {
   late final TextEditingController _remark = TextEditingController(
     text: widget.draft.note,
   );
+  late final List<RecordAccount> _accounts = recordAccountsFromDto(
+    widget.accounts,
+  );
+  final FocusNode _accountFocus = FocusNode();
+  final FocusNode _transferFromFocus = FocusNode();
+  final FocusNode _transferToFocus = FocusNode();
+  final FocusNode _timeFocus = FocusNode();
+  final FocusNode _remarkFocus = FocusNode();
   bool _prefilled = false;
   String? _error;
+
+  EntryKind get _entryKind => switch (_kind) {
+    1 => EntryKind.income,
+    2 => EntryKind.transfer,
+    _ => EntryKind.expense,
+  };
 
   int _matchAccountId(String name) {
     final trimmed = name.trim();
@@ -788,6 +814,14 @@ class _AutoDraftEditSheetState extends State<_AutoDraftEditSheet> {
       if (a.name.trim() == trimmed) return a.id.toInt();
     }
     return 0;
+  }
+
+  RecordAccount? _accountById(int id) {
+    if (id == 0) return null;
+    for (final a in _accounts) {
+      if (a.id == id) return a;
+    }
+    return null;
   }
 
   @override
@@ -805,27 +839,49 @@ class _AutoDraftEditSheetState extends State<_AutoDraftEditSheet> {
   void dispose() {
     _amount.dispose();
     _remark.dispose();
+    _accountFocus.dispose();
+    _transferFromFocus.dispose();
+    _transferToFocus.dispose();
+    _timeFocus.dispose();
+    _remarkFocus.dispose();
     super.dispose();
   }
 
-  String _timeLabel() {
-    final t = DateTime.fromMillisecondsSinceEpoch(_timeMs);
-    return '${t.year}-${two(t.month)}-${two(t.day)} '
-        '${two(t.hour)}:${two(t.minute)}';
+  Future<void> _pickAccount({
+    required String title,
+    required bool allowNone,
+    required FocusNode returnFocus,
+  }) async {
+    final s = stringsOf(context);
+    final picked = await AccountPickerSheet.show(
+      context: context,
+      accounts: _accounts,
+      selectedId: _accountId,
+      title: title,
+      noneLabel: allowNone ? s.autoAccountNone : null,
+      returnFocus: returnFocus,
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _accountId = picked.account?.id ?? 0;
+      _error = null;
+    });
   }
 
-  Future<void> _pickTime() async {
+  Future<void> _pickTargetAccount() async {
     final s = stringsOf(context);
-    final localExitController = DateTimeWheelExitController(sessionId: 0);
-    final picked = await showDateTimeWheelPicker(
+    final picked = await AccountPickerSheet.show(
       context: context,
-      initialMs: _timeMs,
-      exitController: localExitController,
-      title: s.dateTimePickerTitle,
+      accounts: _accounts,
+      selectedId: _targetAccountId,
+      title: s.toAccount,
+      returnFocus: _transferToFocus,
     );
-    if (picked != null && mounted) {
-      setState(() => _timeMs = picked);
-    }
+    if (picked == null || !mounted) return;
+    setState(() {
+      _targetAccountId = picked.account?.id ?? 0;
+      _error = null;
+    });
   }
 
   void _submit() {
@@ -852,6 +908,41 @@ class _AutoDraftEditSheetState extends State<_AutoDraftEditSheet> {
       remark: _remark.text.trim(),
       timeMs: _timeMs,
     ));
+  }
+
+  Widget _accountRow(RstarStrings s) {
+    if (_kind == 2) {
+      return RecordTransferAccountRow(
+        rowKey: const ValueKey<String>('auto_draft_edit_transfer'),
+        fromAccount: _accountById(_accountId),
+        toAccount: _accountById(_targetAccountId),
+        unselectedLabel: s.autoAccountNone,
+        fromKey: const ValueKey<String>('auto_draft_edit_transfer_from'),
+        toKey: const ValueKey<String>('auto_draft_edit_transfer_to'),
+        fromFocusNode: _transferFromFocus,
+        toFocusNode: _transferToFocus,
+        onPickFrom: () => _pickAccount(
+          title: s.fromAccount,
+          allowNone: true,
+          returnFocus: _transferFromFocus,
+        ),
+        onPickTo: _pickTargetAccount,
+      );
+    }
+    final label = _kind == 0 ? s.payAccount : s.receiveAccount;
+    return RecordAccountRow(
+      rowKey: const ValueKey<String>('auto_draft_edit_account'),
+      label: label,
+      account: _accountById(_accountId),
+      unselectedLabel: s.autoAccountNone,
+      valueKey: const ValueKey<String>('auto_draft_edit_account_value'),
+      focusNode: _accountFocus,
+      onTap: () => _pickAccount(
+        title: label,
+        allowNone: true,
+        returnFocus: _accountFocus,
+      ),
+    );
   }
 
   @override
@@ -883,8 +974,8 @@ class _AutoDraftEditSheetState extends State<_AutoDraftEditSheet> {
         children: <Widget>[
           SectionHeader(s.budgetTarget),
           AppCard(
-            child: PillTabs(
-              items: <String>[s.kindExpense, s.kindIncome, s.kindTransfer],
+            child: CreateTabs(
+              labels: <String>[s.kindExpense, s.kindIncome, s.kindTransfer],
               selectedIndex: _kind,
               onChanged: (i) => setState(() {
                 _kind = i;
@@ -895,16 +986,15 @@ class _AutoDraftEditSheetState extends State<_AutoDraftEditSheet> {
           const SizedBox(height: Tokens.s12),
           SectionHeader(s.sortByAmount),
           AppCard(
-            child: TextField(
-              key: const ValueKey<String>('auto_draft_edit_amount'),
+            padding: EdgeInsets.zero,
+            child: RecordAmountBlock(
+              kind: _entryKind,
               controller: _amount,
+              inputKey: const ValueKey<String>('auto_draft_edit_amount'),
               keyboardType: TextInputType.numberWithOptions(
                 decimal: decimals == 2,
               ),
-              decoration: cardInputDecoration(
-                label: s.sortByAmount,
-                hint: decimals == 0 ? '0' : '0.00',
-              ),
+              hintText: decimals == 0 ? '0' : '0.00',
               onChanged: (_) {
                 if (_error != null) setState(() => _error = null);
               },
@@ -912,87 +1002,42 @@ class _AutoDraftEditSheetState extends State<_AutoDraftEditSheet> {
           ),
           if (widget.accounts.isNotEmpty) ...<Widget>[
             const SizedBox(height: Tokens.s12),
-            SectionHeader(s.accountLabel),
-            AppCard(
-              padding: EdgeInsets.zero,
-              child: Column(
-                children: <Widget>[
-                  GroupedListTile(
-                    icon: Icons.block_outlined,
-                    title: s.autoAccountNone,
-                    trailing: _accountId == 0 ? const Icon(Icons.check) : null,
-                    onTap: () => setState(() {
-                      _accountId = 0;
-                      _error = null;
-                    }),
-                  ),
-                  for (final a in widget.accounts)
-                    GroupedListTile(
-                      icon: Icons.account_balance_wallet_outlined,
-                      title: a.name,
-                      trailing: _accountId == a.id.toInt()
-                          ? const Icon(Icons.check)
-                          : null,
-                      onTap: () => setState(() {
-                        _accountId = a.id.toInt();
-                        _error = null;
-                      }),
-                    ),
-                ],
-              ),
-            ),
-          ],
-          if (_kind == 2 && widget.accounts.isNotEmpty) ...<Widget>[
-            const SizedBox(height: Tokens.s12),
-            SectionHeader(s.toAccount),
-            AppCard(
-              padding: EdgeInsets.zero,
-              child: Column(
-                children: <Widget>[
-                  for (final a in widget.accounts)
-                    GroupedListTile(
-                      icon: Icons.account_balance_wallet_outlined,
-                      title: a.name,
-                      trailing: _targetAccountId == a.id.toInt()
-                          ? const Icon(Icons.check)
-                          : null,
-                      onTap: () => setState(() {
-                        _targetAccountId = a.id.toInt();
-                        _error = null;
-                      }),
-                    ),
-                ],
-              ),
-            ),
+            AppCard(padding: EdgeInsets.zero, child: _accountRow(s)),
           ],
           const SizedBox(height: Tokens.s12),
-          SectionHeader(s.timeLabel),
           AppCard(
             padding: EdgeInsets.zero,
-            child: GroupedListTile(
-              key: const ValueKey<String>('auto_draft_edit_time'),
-              icon: Icons.schedule_outlined,
-              title: s.timeLabel,
-              trailing: Text(_timeLabel()),
-              showChevron: true,
-              onTap: _pickTime,
+            child: RecordTimeRow(
+              occurredMs: _timeMs,
+              onChanged: (ms) => setState(() => _timeMs = ms),
+              rowKey: const ValueKey<String>('auto_draft_edit_time'),
+              valueKey: const ValueKey<String>('auto_draft_edit_time_value'),
+              focusNode: _timeFocus,
+              labelBuilder: (ms, _) => _draftTimeLabel(ms),
             ),
           ),
           const SizedBox(height: Tokens.s12),
           SectionHeader(s.remarkTitle),
           AppCard(
-            child: TextField(
-              key: const ValueKey<String>('auto_draft_edit_remark'),
+            padding: EdgeInsets.zero,
+            child: RecordRemarkRow(
+              remark: _remark.text,
+              placeholder: s.remarkHint,
+              rowKey: const ValueKey<String>('auto_draft_edit_remark_row'),
               controller: _remark,
-              decoration: cardInputDecoration(label: s.remarkTitle),
+              inputKey: const ValueKey<String>('auto_draft_edit_remark'),
+              focusNode: _remarkFocus,
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
             ),
           ),
           if (_error != null) ...<Widget>[
             const SizedBox(height: Tokens.s12),
-            Text(
-              _error!,
+            RecordFieldError(
               key: const ValueKey<String>('auto_draft_edit_error'),
-              style: TextStyle(color: scheme.error),
+              message: _error!,
+              color: scheme.error,
             ),
           ],
         ],

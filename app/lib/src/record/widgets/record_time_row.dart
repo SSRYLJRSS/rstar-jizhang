@@ -58,6 +58,7 @@ class RecordTimeRow extends StatelessWidget {
     this.valueKey,
     this.trailingKey,
     this.focusNode,
+    this.labelBuilder,
     this.withSheet,
   });
 
@@ -82,6 +83,9 @@ class RecordTimeRow extends StatelessWidget {
   /// 触发控件焦点节点。
   final FocusNode? focusNode;
 
+  /// 自定义时间展示文案；缺省按共享的今天/跨年格式。
+  final String Function(int occurredMs, RstarStrings s)? labelBuilder;
+
   /// 弹层统一包装（首页用于临时隐藏自绘键盘）。
   final RecordSheetRunner? withSheet;
 
@@ -98,6 +102,8 @@ class RecordTimeRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
+    final label =
+        labelBuilder?.call(occurredMs, s) ?? recordOccurredLabel(occurredMs, s);
     return CreateFieldRow(
       key: rowKey,
       label: s.timeLabel,
@@ -106,7 +112,7 @@ class RecordTimeRow extends StatelessWidget {
         fit: BoxFit.scaleDown,
         alignment: Alignment.centerRight,
         child: Text(
-          recordOccurredLabel(occurredMs, s),
+          label,
           key: valueKey,
           maxLines: 1,
           style: TextStyle(

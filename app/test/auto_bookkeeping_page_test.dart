@@ -11,11 +11,21 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/currency.dart';
+import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_bookkeeping_gateway.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_bookkeeping_view.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rules_gateway.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_subscription_gateway.dart';
 import 'package:rstar_flutter/src/pages/auto_bookkeeping_page.dart';
+import 'package:rstar_flutter/src/pages/create/create_tabs.dart';
+import 'package:rstar_flutter/src/record/widgets/record_account_row.dart';
+import 'package:rstar_flutter/src/record/widgets/record_amount_block.dart';
+import 'package:rstar_flutter/src/record/widgets/record_category_section.dart';
+import 'package:rstar_flutter/src/record/widgets/record_chip.dart';
+import 'package:rstar_flutter/src/record/widgets/record_field_feedback.dart';
+import 'package:rstar_flutter/src/record/widgets/record_media_section.dart';
+import 'package:rstar_flutter/src/record/widgets/record_remark_row.dart';
+import 'package:rstar_flutter/src/record/widgets/record_time_row.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/rust/frb_generated.dart';
 import 'package:rstar_flutter/src/widgets/date_time_wheel_picker.dart';
@@ -56,6 +66,9 @@ AutoPageData _data({
   int month = 27,
   int total = 99,
   List<AutoDraftDto> drafts = const <AutoDraftDto>[],
+  List<AccountDto> accounts = const <AccountDto>[
+    AccountDto(id: 2, name: '现金', kind: 0, balanceCents: 0),
+  ],
 }) => AutoPageData(
   settings: AutoSettingsDto(
     targetBookDeleted: false,
@@ -89,9 +102,7 @@ AutoPageData _data({
       legacyAuditReadOnly: false,
     ),
   ],
-  accounts: const <AccountDto>[
-    AccountDto(id: 2, name: '现金', kind: 0, balanceCents: 0),
-  ],
+  accounts: accounts,
   accessibilityEnabled: accessibility,
   notificationListenerEnabled: notifEnabled,
   notificationListenerConnected: notifConnected,
@@ -1096,6 +1107,275 @@ void main() {
       find.byKey(const ValueKey<String>('auto_draft_confirm_1')),
     );
     expect(gateway.confirmedDrafts.single.timeMs, originalMs);
+  });
+
+  testWidgets('草稿编辑复用共享记录组件且不渲染首页专有字段', (tester) async {
+    _useTallSurface(tester);
+    final gateway = _FakeGateway(
+      _data(
+        enabled: true,
+        accessibility: true,
+        drafts: <AutoDraftDto>[_draft()],
+      ),
+    );
+    await tester.pumpWidget(_app(gateway));
+    await tester.pumpAndSettle();
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('auto_draft_edit_1')),
+    );
+
+    expect(find.byType(RecordAmountBlock), findsOneWidget);
+    expect(find.byType(RecordAccountRow), findsOneWidget);
+    expect(find.byType(RecordTimeRow), findsOneWidget);
+    expect(find.byType(RecordRemarkRow), findsOneWidget);
+    expect(find.byType(CreateTabs), findsOneWidget);
+    expect(find.byType(RecordCategoryRow), findsNothing);
+    expect(find.byType(RecordMediaSection), findsNothing);
+    expect(find.byType(AttrChip), findsNothing);
+    expect(find.textContaining('CNY'), findsNothing);
+    expect(find.textContaining('¥'), findsNothing);
+    expect(find.text('报销'), findsNothing);
+    expect(find.text('计入预算'), findsNothing);
+
+    await tester.tap(
+      find.descendant(of: find.byType(CreateTabs), matching: find.text('转账')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(RecordTransferAccountRow), findsOneWidget);
+    expect(find.byType(RecordAccountRow), findsNothing);
+  });
+
+  testWidgets('草稿编辑错误 liveRegion，金额/备注系统输入后提交保留字段范围', (tester) async {
+    _useTallSurface(tester);
+    final handle = tester.ensureSemantics();
+    const zh = RstarStringsZh();
+    final originalMs = DateTime(
+      2026,
+      12,
+      1,
+      12,
+      30,
+      45,
+      678,
+    ).millisecondsSinceEpoch;
+    AutoDraftEditedValues? submitted;
+    final gateway = _FakeGateway(
+      _data(
+        enabled: true,
+        accessibility: true,
+        drafts: <AutoDraftDto>[_draft(timeMs: originalMs)],
+      ),
+    );
+    await tester.pumpWidget(
+      _app(
+        gateway,
+        onConfirmEditedDraft: (_, edited) async => submitted = edited,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('auto_draft_edit_1')),
+    );
+
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('auto_draft_edit_amount')),
+      '0',
+    );
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('auto_draft_edit_submit')),
+    );
+    final errorFinder = find.byKey(
+      const ValueKey<String>('auto_draft_edit_error'),
+    );
+    expect(errorFinder, findsOneWidget);
+    expect(find.byType(RecordFieldError), findsOneWidget);
+    final errorNode = tester.getSemantics(
+      find.bySemanticsLabel(zh.amountMustBePositive),
+    );
+    expect(errorNode.label, zh.amountMustBePositive);
+    expect(errorNode.getSemanticsData().flagsCollection.isLiveRegion, isTrue);
+
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('auto_draft_edit_amount')),
+      '25.50',
+    );
+    await tester.pumpAndSettle();
+    expect(errorFinder, findsNothing);
+
+    final remarkFinder = find.byKey(
+      const ValueKey<String>('auto_draft_edit_remark'),
+    );
+    await tester.tap(remarkFinder);
+    await tester.enterText(remarkFinder, '改后备注');
+    final remarkEditable = tester.widget<EditableText>(
+      find.descendant(of: remarkFinder, matching: find.byType(EditableText)),
+    );
+    expect(remarkEditable.focusNode.hasFocus, isTrue);
+
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('auto_draft_edit_submit')),
+    );
+    expect(submitted?.kind, 0);
+    expect(submitted?.amountCents, 2550);
+    expect(submitted?.categoryId, 0);
+    expect(submitted?.accountId, 2);
+    expect(submitted?.targetAccountId, 0);
+    expect(submitted?.remark, '改后备注');
+    expect(submitted?.timeMs, originalMs);
+    handle.dispose();
+  });
+
+  testWidgets('草稿编辑账户行复用共享选择器：选择/清空、语义与焦点返回', (tester) async {
+    _useTallSurface(tester);
+    final handle = tester.ensureSemantics();
+    const zh = RstarStringsZh();
+    AutoDraftEditedValues? submitted;
+    final gateway = _FakeGateway(
+      _data(
+        enabled: true,
+        accessibility: true,
+        accounts: const <AccountDto>[
+          AccountDto(id: 2, name: '现金', kind: 0, balanceCents: 0),
+          AccountDto(id: 3, name: '储蓄卡', kind: 1, balanceCents: 5000),
+        ],
+        drafts: <AutoDraftDto>[_draft()],
+      ),
+    );
+    await tester.pumpWidget(
+      _app(
+        gateway,
+        onConfirmEditedDraft: (_, edited) async => submitted = edited,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('auto_draft_edit_1')),
+    );
+    final row = find.byKey(const ValueKey<String>('auto_draft_edit_account'));
+    expect(find.descendant(of: row, matching: find.text('现金')), findsOneWidget);
+
+    await _tapVisible(tester, row);
+    final noneFinder = find.byKey(const ValueKey<String>('accountPicker.none'));
+    expect(noneFinder, findsOneWidget);
+    final noneNode = tester.getSemantics(noneFinder);
+    expect(noneNode.label, zh.autoAccountNone);
+    expect(noneNode.getSemanticsData().flagsCollection.isButton, isTrue);
+    await _tapVisible(tester, find.text('储蓄卡').last);
+    expect(
+      find.descendant(of: row, matching: find.text('储蓄卡')),
+      findsOneWidget,
+    );
+    final ink = tester.widget<InkWell>(
+      find.descendant(of: row, matching: find.byType(InkWell)).first,
+    );
+    expect(ink.focusNode?.hasFocus, isTrue);
+
+    await _tapVisible(tester, row);
+    await _tapVisible(tester, noneFinder);
+    expect(
+      find.descendant(of: row, matching: find.text(zh.autoAccountNone)),
+      findsOneWidget,
+    );
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('auto_draft_edit_submit')),
+    );
+    expect(submitted?.accountId, 0);
+    handle.dispose();
+  });
+
+  testWidgets('草稿编辑时间滚轮旋转取消 route 并保留原毫秒', (tester) async {
+    _useTallSurface(tester);
+    final originalMs = DateTime(
+      2026,
+      12,
+      1,
+      12,
+      30,
+      45,
+      678,
+    ).millisecondsSinceEpoch;
+    AutoDraftEditedValues? submitted;
+    final gateway = _FakeGateway(
+      _data(
+        enabled: true,
+        accessibility: true,
+        drafts: <AutoDraftDto>[_draft(timeMs: originalMs)],
+      ),
+    );
+    await tester.pumpWidget(
+      _app(
+        gateway,
+        onConfirmEditedDraft: (_, edited) async => submitted = edited,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('auto_draft_edit_1')),
+    );
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('auto_draft_edit_time')),
+    );
+    expect(
+      find.byKey(const ValueKey<String>('dateTimeWheel.sheet')),
+      findsOneWidget,
+    );
+
+    tester.view.physicalSize = const Size(4000, 1000);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('dateTimeWheel.sheet')),
+      findsNothing,
+    );
+    expect(find.text('2026-12-01 12:30'), findsOneWidget);
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('auto_draft_edit_submit')),
+    );
+    expect(submitted?.timeMs, originalMs);
+  });
+
+  testWidgets('草稿编辑保存失败保留草稿并显示失败文案', (tester) async {
+    _useTallSurface(tester);
+    const zh = RstarStringsZh();
+    final gateway = _FakeGateway(
+      _data(
+        enabled: true,
+        accessibility: true,
+        drafts: <AutoDraftDto>[_draft()],
+      ),
+    );
+    await tester.pumpWidget(
+      _app(
+        gateway,
+        onConfirmEditedDraft: (_, _) async => throw StateError('save failed'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('auto_draft_edit_1')),
+    );
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('auto_draft_edit_submit')),
+    );
+    expect(find.text(zh.autoActionFailed), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('auto_draft_edit_1')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_draft_edit_amount')),
+      findsNothing,
+    );
   });
 
   test(

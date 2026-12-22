@@ -23,8 +23,8 @@ import '../widgets/record_focus.dart';
 
 /// 账户选择结果：单选账户，或用户请求切换到组合账户。
 class AccountPick {
-  /// 单选结果。
-  const AccountPick.single(RecordAccount this.account) : combo = false;
+  /// 单选结果；[account] 为空表示选择「不使用账户」占位项。
+  const AccountPick.single(this.account) : combo = false;
 
   /// 组合切换结果。
   const AccountPick.combo() : account = null, combo = true;
@@ -43,6 +43,7 @@ abstract final class AccountPickerSheet {
   /// [allowCombo] = true 时「组合」段控可用：点选后立即返回
   /// [AccountPick.combo]，由调用方打开分账户金额编辑器（本 Sheet 不持有总额）。
   /// [comboDisabledHint] 非空且组合不可用时在段控下方说明原因（如借贷禁止组合）。
+  /// [noneLabel] 非空时在列表顶部提供可选占位项，返回空账户的单选结果。
   static Future<AccountPick?> show({
     required BuildContext context,
     required List<RecordAccount> accounts,
@@ -50,6 +51,7 @@ abstract final class AccountPickerSheet {
     required String title,
     bool allowCombo = false,
     String? comboDisabledHint,
+    String? noneLabel,
     FocusNode? returnFocus,
   }) {
     final future = PickerSheet.show<AccountPick>(
@@ -60,6 +62,7 @@ abstract final class AccountPickerSheet {
         selectedId: selectedId,
         allowCombo: allowCombo,
         comboDisabledHint: comboDisabledHint,
+        noneLabel: noneLabel,
       ),
     );
     return withRecordFocusReturn(future, returnFocus);
@@ -73,12 +76,14 @@ class _AccountPickerBody extends StatefulWidget {
     required this.selectedId,
     required this.allowCombo,
     this.comboDisabledHint,
+    this.noneLabel,
   });
 
   final List<RecordAccount> accounts;
   final int selectedId;
   final bool allowCombo;
   final String? comboDisabledHint;
+  final String? noneLabel;
 
   @override
   State<_AccountPickerBody> createState() => _AccountPickerBodyState();
@@ -149,6 +154,7 @@ class _AccountPickerBodyState extends State<_AccountPickerBody> {
               ),
             ),
           ),
+        if (widget.noneLabel != null) _noneRow(context),
         if (widget.accounts.isEmpty)
           Padding(
             padding: const EdgeInsets.all(Tokens.s24),
@@ -164,6 +170,67 @@ class _AccountPickerBodyState extends State<_AccountPickerBody> {
         for (final entry in groups.entries)
           _groupSection(context, entry.key, entry.value),
       ],
+    );
+  }
+
+  /// 「不使用账户」占位行：与账户行同一命中区、选中语义。
+  Widget _noneRow(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final label = widget.noneLabel!;
+    final selected = widget.selectedId == 0;
+    void select() => Navigator.of(context).pop(const AccountPick.single(null));
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      onTap: select,
+      excludeSemantics: true,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          key: const ValueKey<String>('accountPicker.none'),
+          onTap: select,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: Tokens.s16,
+                vertical: Tokens.s8,
+              ),
+              child: Row(
+                children: <Widget>[
+                  Icon(
+                    Icons.block_outlined,
+                    size: Tokens.iconLg,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: Tokens.s12),
+                  Expanded(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: Tokens.fontBody,
+                        fontWeight: selected
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                  ),
+                  if (selected)
+                    Icon(
+                      Icons.check,
+                      size: Tokens.iconMd,
+                      color: scheme.primary,
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
