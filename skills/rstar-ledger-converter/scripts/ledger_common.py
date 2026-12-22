@@ -1,4 +1,4 @@
-# Shared validation, CSV/XLSX IO, and spec-checksum logic for Rstar standard-ledger-v1.
+# Shared validation, CSV/XLSX IO, and spec-checksum logic for Rstar standard-ledger-v1/v2.
 #
 # Pure Python 3.8+ standard library. Zero network, zero subprocess, zero float.
 # All monetary amounts and exchange rates use exact Decimal / integer math.
@@ -79,11 +79,11 @@ V2_IMPORT_KEY_SOURCES = (
     "shouji",
     "rstar_v2",
 )
-V2_ROW_KEY_RE = re.compile(r"^h2:[0-9a-f]{64}$", re.ASCII)
-V2_COMBO_KEY_RE = re.compile(r"^c2:[0-9a-f]{64}$", re.ASCII)
-V2_IMPORT_KEY_RE = re.compile(r"^h1:[0-9a-f]{64}$", re.ASCII)
+V2_ROW_KEY_RE = re.compile(r"^h2:[0-9a-f]{64}\Z", re.ASCII)
+V2_COMBO_KEY_RE = re.compile(r"^c2:[0-9a-f]{64}\Z", re.ASCII)
+V2_IMPORT_KEY_RE = re.compile(r"^h1:[0-9a-f]{64}\Z", re.ASCII)
 V2_FULL_DATETIME_RE = re.compile(
-    r"^([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})$",
+    r"^([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})\Z",
     re.ASCII,
 )
 V2_BOOL_TOKENS = ("", "是", "否")
@@ -192,9 +192,15 @@ VALID_TYPES = {
     "转账": (2, False),
     "借贷": (3, False),
 }
+V2_REFUND_PARENT_TYPES = ("支出", "收入")
 VALID_REIMBURSE = ("", "待报销", "已报销")
 VALID_BOOL_YES = ("", "是")
 VALID_PAID = ("", "未付", "已付")
+
+
+def is_expense_income_type_token(token):
+    """Return True only for the refund-eligible 支出/收入 type tokens."""
+    return token in V2_REFUND_PARENT_TYPES
 
 # Internal row-level regression fallback used by normalize_ledger_context.
 # Every CLI entry requires a strict rstar-book-context.v1 file.
@@ -514,7 +520,7 @@ def is_valid_h1_import_key(value):
 
 def make_h2_row_key(source_sha256, source_row_number):
     """Build h2:<sha256> deterministically for a source file data row."""
-    if not isinstance(source_sha256, str) or re.match(r"^[0-9a-f]{64}$", source_sha256, re.ASCII) is None:
+    if not isinstance(source_sha256, str) or re.match(r"^[0-9a-f]{64}\Z", source_sha256, re.ASCII) is None:
         raise ValueError("source_sha256 must be 64 lowercase hex")
     if not isinstance(source_row_number, int) or isinstance(source_row_number, bool) or source_row_number <= 0:
         raise ValueError("source_row_number must be a positive integer")
@@ -1698,11 +1704,14 @@ def read_xlsx_bytes_ex(data):
                 if all(cell == "" for cell in cells):
                     continue
                 if header is None and not awaiting_v2_header:
-                    if len(cells) == 1 and cells[0] == STANDARD_LEDGER_V2_MARKER:
+                    marker_cells = list(cells)
+                    while marker_cells and marker_cells[-1] == "":
+                        marker_cells.pop()
+                    if len(marker_cells) == 1 and marker_cells[0] == STANDARD_LEDGER_V2_MARKER:
                         version = "v2"
                         awaiting_v2_header = True
                         continue
-                    if cells and cells[0].strip().startswith(STANDARD_LEDGER_VERSION_PREFIX):
+                    if marker_cells and marker_cells[0].strip().startswith(STANDARD_LEDGER_VERSION_PREFIX):
                         raise LedgerIOError(
                             "standard_ledger_version_unsupported",
                             "unsupported standard ledger version marker; this file needs a newer Rstar",
@@ -2348,7 +2357,7 @@ def validate_v2_table(header, rows, ledger_ctx, max_errors=DEFAULT_MAX_ERRORS):
         if rec["width_error"] or rec.get("role") != "普通":
             continue
         parent_cents, parent_err = parse_decimal_cents(rec["cells"][4], base_decimals)
-        if parent_err is None and rec.get("detail_type") in (0, 1):
+        if parent_err is None and is_expense_income_type_token(rec.get("type_token")):
             parent_cents_by_key[rec["row_key"]] = parent_cents
 
     for rec in records:
@@ -2357,9 +2366,11 @@ def validate_v2_table(header, rows, ledger_ctx, max_errors=DEFAULT_MAX_ERRORS):
         parent = key_map.get(rec.get("parent_key", ""))
         if parent is None or parent.get("role") != "普通":
             continue
-        if parent.get("detail_type") not in (0, 1):
+        if not is_expense_income_type_token(parent.get("type_token")):
             continue
-        if rec.get("detail_type") not in (0, 1) or rec.get("detail_type") != parent.get("detail_type"):
+        if not is_expense_income_type_token(rec.get("type_token")):
+            continue
+        if rec.get("detail_type") != parent.get("detail_type"):
             continue
         if rec.get("role") == "退款差额":
             diff_count_by_parent[parent["row_key"]] = diff_count_by_parent.get(parent["row_key"], 0) + 1
@@ -2408,7 +2419,6 @@ def validate_v2_table(header, rows, ledger_ctx, max_errors=DEFAULT_MAX_ERRORS):
 
         type_info = VALID_TYPES.get(cells[0])
         detail_type = type_info[0] if type_info is not None else None
-        is_pre = type_info[1] if type_info is not None else False
 
         if role == "普通":
             for item in v1_errors_by_row.get(row_num, []):
@@ -2419,7 +2429,7 @@ def validate_v2_table(header, rows, ledger_ctx, max_errors=DEFAULT_MAX_ERRORS):
             # Refund child/diff base columns; forbidden snapshot/category fields are cleared.
             if type_info is None:
                 add_err("invalid_type", row_num, "类型", "unsupported transaction type token")
-            elif detail_type not in (0, 1):
+            elif not is_expense_income_type_token(cells[0]):
                 add_err("v2_refund_parent_mismatch", row_num, "类型", "refund row type must be expense or income")
             if not validate_local_datetime(cells[1]):
                 add_err("invalid_date", row_num, "日期", "expected valid YYYY-MM-DD HH:MM(:SS)")
@@ -2432,7 +2442,7 @@ def validate_v2_table(header, rows, ledger_ctx, max_errors=DEFAULT_MAX_ERRORS):
                 amount_cents, amount_err = parse_decimal_cents(cells[4], base_decimals)
             if amount_err is not None:
                 add_err(amount_err, row_num, "金额", "invalid or out-of-range refund amount")
-            elif role == "退款子单" and detail_type in (0, 1):
+            elif role == "退款子单" and is_expense_income_type_token(cells[0]):
                 if detail_type == 0 and amount_cents <= 0:
                     add_err("v2_refund_sign_invalid", row_num, "金额", "expense refund amount must be positive")
                 elif detail_type == 1 and amount_cents >= 0:
@@ -2459,8 +2469,8 @@ def validate_v2_table(header, rows, ledger_ctx, max_errors=DEFAULT_MAX_ERRORS):
                 add_err("invalid_flag", row_num, "不计预算", "expected empty or yes token")
             if cells[10] not in VALID_PAID:
                 add_err("invalid_paid_state", row_num, "收付状态", "expected empty, unpaid, or paid token")
-            elif cells[10] != "" and not is_pre:
-                add_err("paid_state_not_allowed", row_num, "收付状态", "paid state is only allowed on payable/receivable rows")
+            elif cells[10] != "":
+                add_err("paid_state_not_allowed", row_num, "收付状态", "refund rows must leave paid state empty")
             if "\x00" in cells[12]:
                 add_err("invalid_char", row_num, "备注", "remark contains forbidden NUL character")
 
@@ -2487,15 +2497,15 @@ def validate_v2_table(header, rows, ledger_ctx, max_errors=DEFAULT_MAX_ERRORS):
                 add_err("v2_parent_key_invalid", row_num, "父行键", "refund row requires an existing ordinary parent row key")
             else:
                 parent = key_map.get(parent_key)
-                if parent is None or parent.get("role") != "普通" or parent.get("detail_type") not in (0, 1):
+                if parent is None or parent.get("role") != "普通" or not is_expense_income_type_token(parent.get("type_token")):
                     add_err("v2_parent_key_invalid", row_num, "父行键", "parent key must reference one ordinary expense or income row")
-                elif detail_type in (0, 1) and detail_type != parent.get("detail_type"):
+                elif is_expense_income_type_token(cells[0]) and detail_type != parent.get("detail_type"):
                     add_err("v2_refund_parent_mismatch", row_num, "类型", "refund row type must match its parent row")
                 if (
                     parent is not None
                     and parent.get("role") == "普通"
-                    and parent.get("detail_type") in (0, 1)
-                    and detail_type in (0, 1)
+                    and is_expense_income_type_token(parent.get("type_token"))
+                    and is_expense_income_type_token(cells[0])
                     and detail_type == parent.get("detail_type")
                     and role == "退款差额"
                 ):

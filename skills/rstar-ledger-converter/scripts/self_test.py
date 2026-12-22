@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Self-test for the Rstar standard-ledger-v1 conversion skill.
+# Self-test for the Rstar standard-ledger-v1/v2 conversion skill.
 # Supports both repository root and packaged skill root layouts.
 # Pure Python 3.8+ standard library. Zero network, zero third-party deps.
 # Exit codes: 0 pass, 1 test failure, 2 usage/environment error.
@@ -503,6 +503,48 @@ def test_v2_security_and_cli(layout):
             _assert(False, "29-column header without v2 marker was not rejected")
         except ledger_common.LedgerIOError as exc:
             _assert(exc.code == "invalid_header", "29-column header without marker code mismatch")
+        checks += 1
+
+        _assert(
+            not ledger_common.is_valid_h1_import_key("h1:" + "a" * 64 + "\n"),
+            "h1 key regex must reject trailing newline",
+        )
+        _assert(
+            ledger_common.V2_ROW_KEY_RE.match("h2:" + "a" * 64 + "\n") is None,
+            "row key regex must reject trailing newline",
+        )
+        _assert(
+            ledger_common.V2_COMBO_KEY_RE.match("c2:" + "a" * 64 + "\n") is None,
+            "combo key regex must reject trailing newline",
+        )
+        _assert(
+            not ledger_common._valid_v2_full_datetime("2026-08-15 10:30:00\n"),
+            "v2 datetime regex must reject trailing newline",
+        )
+        try:
+            ledger_common.make_h2_row_key("a" * 64 + "\n", 1)
+            _assert(False, "row key helper accepted trailing newline source hash")
+        except ValueError:
+            pass
+        checks += 1
+
+        v2_marker_xlsx = ledger_common.write_xlsx_bytes(
+            ledger_common.STANDARD_HEADERS_V2,
+            [],
+            leading_rows=((ledger_common.STANDARD_LEDGER_V2_MARKER,),),
+        )
+        patched_xlsx = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(v2_marker_xlsx), "r") as zin, zipfile.ZipFile(patched_xlsx, "w") as zout:
+            for info in zin.infolist():
+                raw = zin.read(info.filename)
+                if info.filename == "xl/worksheets/sheet1.xml":
+                    raw = raw.replace(b"</row>", b'<c r="B1"/></row>', 1)
+                zout.writestr(info, raw)
+        _sheet, marker_version, marker_header, _marker_rows, marker_legacy = ledger_common.read_xlsx_bytes_ex(patched_xlsx.getvalue())
+        _assert(
+            marker_version == "v2" and marker_header == ledger_common.STANDARD_HEADERS_V2 and not marker_legacy,
+            "XLSX v2 marker with trailing empty cell was misclassified",
+        )
         checks += 1
 
         rc, out, err = _run_cli(

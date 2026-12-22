@@ -67,8 +67,8 @@ import hashlib, sys
 FROZEN = {
     "docs/import/standard-ledger-v1.md": "6776d8b669deb7ba533a8be4fe1dd5de90b055b09524a3097866927e789ef1bc",
     "docs/import/standard-ledger-v1.sha256": "30cedc764943cc989c3d3b82a3b24296005a2066a097e27ef2be4b5c678edd1b",
-    "docs/import/standard-ledger-v2.md": "7c670a42f3cf19b95528a648ffdd3d66a580cb328bf51a274ab97618c6820263",
-    "docs/import/standard-ledger-v2.sha256": "073487645da81c523231c3002dfbfac07d0b6805e4088d1ff3b77c609c02691a",
+    "docs/import/standard-ledger-v2.md": "1ed8930ea0682a9993068479d77de53548f69adf10ee7559b1ec2d09e117d900",
+    "docs/import/standard-ledger-v2.sha256": "baa37f7e90422a9f104741ee86b3a0fb5499342c765c1497afb2daab80f3b4dd",
 }
 for rel, expected in sorted(FROZEN.items()):
     try:
@@ -211,7 +211,7 @@ for snippet in (
     "standard_ledger_version_unsupported",
     "v2_import_key_duplicate",
     "v2_combo_invalid",
-    "standard-ledger-v2.md sha256: 7c670a42f3cf19b95528a648ffdd3d66a580cb328bf51a274ab97618c6820263",
+    "standard-ledger-v2.md sha256: 1ed8930ea0682a9993068479d77de53548f69adf10ee7559b1ec2d09e117d900",
     '{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}',
     '{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":7,"total_errors":0,"truncated":false,"errors":[]}',
     '{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}',
