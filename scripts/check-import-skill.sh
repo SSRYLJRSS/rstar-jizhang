@@ -353,9 +353,11 @@ required = [
     "references/photo-package-v1.md",
     "references/photo-package-v1.sha256",
     "references/photo-workflow.md",
+    "references/book-context-v1.md",
     "references/source-mappings.md",
     "references/SOURCES.md",
     "templates/standard-ledger-template.csv",
+    "templates/book-context.v1.json",
     "templates/photo-mapping-template.csv",
     "examples/sample-ledger.csv",
     "examples/sample-ledger.xlsx",
@@ -370,6 +372,8 @@ required = [
     "scripts/ledger_common.py",
     "scripts/validate_ledger_table.py",
     "scripts/csv_xlsx_convert.py",
+    "scripts/make_book_context.py",
+    "scripts/safe_convert.py",
     "scripts/build_photo_package.py",
     "scripts/export_photo_package.py",
     "scripts/validate_photo_package.py",
@@ -588,18 +592,31 @@ PY
 
 # 6) 模板与示例校验
 echo "== validate templates and examples"
-"${PY_CMD[@]}" "$SKILL_DIR/scripts/validate_ledger_table.py" \
-  "$SKILL_DIR/templates/standard-ledger-template.csv" --json >/dev/null \
+CONTEXT="$SKILL_DIR/examples/sample-ledger-context.json"
+TEMPLATE_JSON=$("${PY_CMD[@]}" "$SKILL_DIR/scripts/validate_ledger_table.py" \
+  "$SKILL_DIR/templates/standard-ledger-template.csv" --ledger-context "$CONTEXT" --json) \
   || fail "模板校验失败"
+EXPECT_TEMPLATE_JSON='{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":6,"total_errors":0,"truncated":false,"errors":[]}'
+[ "$TEMPLATE_JSON" = "$EXPECT_TEMPLATE_JSON" ] \
+  || fail "模板校验输出不符：$TEMPLATE_JSON"
 for sample in "$SKILL_DIR/examples/sample-ledger.csv" "$SKILL_DIR/examples/sample-ledger.xlsx"; do
   [ -f "$sample" ] || fail "缺少示例 $sample"
-  "${PY_CMD[@]}" "$SKILL_DIR/scripts/validate_ledger_table.py" \
-    "$sample" --ledger-context "$SKILL_DIR/examples/sample-ledger-context.json" --json >/dev/null \
+  SAMPLE_JSON=$("${PY_CMD[@]}" "$SKILL_DIR/scripts/validate_ledger_table.py" \
+    "$sample" --ledger-context "$CONTEXT" --json) \
     || fail "示例校验失败：$sample"
+  EXPECT_SAMPLE_JSON='{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}'
+  case "$sample" in
+    *.xlsx) EXPECT_SAMPLE_JSON=${EXPECT_SAMPLE_JSON/\"format\":\"csv\"/\"format\":\"xlsx\"} ;;
+  esac
+  [ "$SAMPLE_JSON" = "$EXPECT_SAMPLE_JSON" ] \
+    || fail "示例校验输出不符（$sample）：$SAMPLE_JSON"
 done
-"${PY_CMD[@]}" "$SKILL_DIR/scripts/validate_photo_package.py" \
-  "$SKILL_DIR/examples/photo-package-sample.zip" >/dev/null \
+PHOTO_JSON=$("${PY_CMD[@]}" "$SKILL_DIR/scripts/validate_photo_package.py" \
+  "$SKILL_DIR/examples/photo-package-sample.zip" --ledger-context "$CONTEXT") \
   || fail "photo-package 示例校验失败"
+EXPECT_PHOTO_JSON='{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}'
+[ "$PHOTO_JSON" = "$EXPECT_PHOTO_JSON" ] \
+  || fail "photo-package 示例校验输出不符：$PHOTO_JSON"
 echo "templates and examples: ok"
 
 # 7) 自测（仓库根 + 解压包根）

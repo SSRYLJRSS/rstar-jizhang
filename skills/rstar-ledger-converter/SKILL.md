@@ -28,15 +28,18 @@ compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；在本�
 - 冻结规范：[references/standard-ledger-v1.md](references/standard-ledger-v1.md)
 - 图文包规范（导入 + 导出）：[references/photo-package-v1.md](references/photo-package-v1.md)
 - 图文包小白流程：[references/photo-workflow.md](references/photo-workflow.md)
+- 严格账本上下文 `rstar-book-context.v1`：[references/book-context-v1.md](references/book-context-v1.md)
 - 源格式映射：[references/source-mappings.md](references/source-mappings.md)（旧 Rstar CSV / 旧 6 表 XLSX 固定适配器；9 类第三方来源逐表头说明、mapping 草案、用户确认与脚本重放；App 不做第三方直导）
 - 第三方 9 类逐表头说明：[references/third-party-headers/README.md](references/third-party-headers/README.md)（导出形态、逐表头含义/别名/单元格格式/约束、不确定时问用户话术、mapping 草案示例、合成夹具与向量索引）
-- 模板：[templates/standard-ledger-template.csv](templates/standard-ledger-template.csv)
+- 模板：[templates/standard-ledger-template.csv](templates/standard-ledger-template.csv)、[templates/book-context.v1.json](templates/book-context.v1.json)
 - 图文包映射模板：[templates/photo-mapping-template.csv](templates/photo-mapping-template.csv)
 - 合成示例：[examples/sample-ledger.csv](examples/sample-ledger.csv)、[examples/sample-ledger.xlsx](examples/sample-ledger.xlsx)、[examples/sample-ledger-context.json](examples/sample-ledger-context.json)、[examples/photo-mapping-sample.csv](examples/photo-mapping-sample.csv)、[examples/photo-package-sample.zip](examples/photo-package-sample.zip)（示例图片在 `examples/photos-sample/`）
 - 校验向量：[test-vectors/validation-cases.json](test-vectors/validation-cases.json)、[test-vectors/photo-cases.json](test-vectors/photo-cases.json)
 - 工具脚本（Python 3.8+ 纯标准库）：
   - [scripts/validate_ledger_table.py](scripts/validate_ledger_table.py)
   - [scripts/csv_xlsx_convert.py](scripts/csv_xlsx_convert.py)
+  - [scripts/make_book_context.py](scripts/make_book_context.py)（严格 context 本地向导）
+  - [scripts/safe_convert.py](scripts/safe_convert.py)（用户确认 mapping 的确定性重放与重算验收）
   - [scripts/build_photo_package.py](scripts/build_photo_package.py)（图文包导入制作）
   - [scripts/export_photo_package.py](scripts/export_photo_package.py)（图文包导出制作）
   - [scripts/validate_photo_package.py](scripts/validate_photo_package.py)（导入/导出统一离线校验）
@@ -67,15 +70,23 @@ compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；在本�
 
 Rstar 导入器**严拒缺失项且零自动新建**：目标账本中不存在或重名的 `账户`、`对方账户`、`大类`、`小类` 或 `借贷对方` 会导致整文件被拒（All-or-Nothing）。
 
-向用户确认并收集一份脱敏的目标账本映射上下文（严格 JSON `--ledger-context` 必填，格式参考 [examples/sample-ledger-context.json](examples/sample-ledger-context.json)）：
+向用户确认并收集一份脱敏的目标账本映射上下文（严格 JSON `--ledger-context` 必填，格式见 [references/book-context-v1.md](references/book-context-v1.md)、可解析模板 [templates/book-context.v1.json](templates/book-context.v1.json)、合成示例 [examples/sample-ledger-context.json](examples/sample-ledger-context.json)）：
 
-1. 目标账本主币 ISO 代码（如 `CNY`、`USD`、`JPY`）与小数位（仅支持 `0` 或 `2`）。
-2. 目标账本已有的存活账户名列表（区分借记卡、信用卡、现金、电子钱包等）。
-3. 目标账本各类型下已有的一级大类与二级小类（注意：大类按 `支出`/`收入`/`借贷` 区分，转账留空）。
-4. 若含 `借贷` 记录且需记录对方，收集目标账本已有的存活成员名列表。
-5. 若无法确定某笔流水的对应账户或分类，在输出前请用户明确指定或先在 Rstar 内创建对应项。
+1. `schema` 必须为 `"rstar-book-context.v1"`；顶层只允许 `schema`/`base_currency`/`currencies`/`accounts`/`members`/`groups`，未知键拒绝。
+2. 目标账本主币 3 位 ISO 代码（如 `CNY`、`USD`、`JPY`）与可用小数位（仅支持 `0` 或 `2`）。
+3. `currencies` 必须非空并列出账本币种（每项含 `code`/`name`/`decimals`/`enabled`/`deleted`/`decimals_unknown`）；允许列出停用、已删、3 位小数或未知小数位币种，只有输出行实际引用时才报 `currency_disabled`/`currency_unknown`/`currency_decimals_unsupported`。
+4. 目标账本已有的存活账户名列表（非空、去重、无空白名称）。
+5. 目标账本各类型下已有的一级大类与二级小类（`groups` 非空对象，按 `支出`/`收入`/`应付款`/`应收款`/`转账`/`借贷` 分组；转账不填大类）。
+6. `members` 仅当借贷行 `借贷对方` 非空时才需要校验：此时必须显式给出（可为 `[]`）；没有非空 `借贷对方` 时可省略。
+7. 若无法确定某笔流水的对应账户或分类，在输出前请用户明确指定或先在 Rstar 内创建对应项。
 
-所有表格/photo 校验命令都必须带完整严格 `--ledger-context`；缺 context 直接失败（退出码非 0、`context_required`）。
+推荐用本地向导生成 `work/book-context.v1.json`（不手抄注释 JSON，写出前调用同一严格校验）：
+
+```sh
+python3 scripts/make_book_context.py --out work/book-context.v1.json
+```
+
+所有表格/photo 校验命令（`validate_ledger_table.py`、`build_photo_package.py`、`export_photo_package.py`、`validate_photo_package.py`）都必须带完整严格 `--ledger-context`，`safe_convert.py` 的 `run`/`verify`/`confirm` 必须带严格 `--context`；缺 context 直接失败（退出码 2、`context_required`），不输出 `ok:true`，也不保留 `--book-base` 替代路径。
 
 ### 第 3 步：按用户确认的 mapping 生成精确 18 列标准单表（CSV 或 XLSX）
 
@@ -111,21 +122,29 @@ python3 skills/rstar-ledger-converter/scripts/validate_ledger_table.py path/to/o
   --ledger-context path/to/book-context.json --json
 
 # 2) 按需在标准 CSV 与标准 XLSX（工作表名「账单」）之间无损互转
-#    注意：本脚本仅处理已符合 18 列标准表的 CSV/XLSX；旧 Rstar CSV/旧 6 表由固定适配器转换，
-#    9 类第三方来源走表头说明+mapping 草案+用户确认+脚本重放，本脚本不解析第三方格式。
+#    注意：本脚本仅处理已符合 18 列标准表的 CSV/XLSX；
+#    旧 Rstar CSV/旧 6 表由固定适配器转换，9 类第三方来源走表头说明+mapping 草案+用户确认+脚本重放。
 python3 skills/rstar-ledger-converter/scripts/csv_xlsx_convert.py --in path/to/output.csv --out path/to/output.xlsx
 python3 skills/rstar-ledger-converter/scripts/validate_ledger_table.py path/to/output.xlsx \
   --ledger-context path/to/book-context.json --json
+
+# 3) 用户确认的 mapping 重放与最终重算验收（receipt 只放 work/receipts/）
+python3 skills/rstar-ledger-converter/scripts/safe_convert.py run \
+  --source work/input.csv --mapping work/receipts/mapping.confirmed.json \
+  --context work/book-context.v1.json --out work/output/standard.csv --receipt-dir work/receipts
+python3 skills/rstar-ledger-converter/scripts/safe_convert.py verify \
+  --source work/input.csv --mapping work/receipts/mapping.confirmed.json \
+  --context work/book-context.v1.json --artifact work/output/standard.csv --receipt-dir work/receipts
 ```
 
-退出码：`0` 通过、`1` 内容校验失败、`2` 参数/IO 错。缺 `--ledger-context` 必须失败且不输出 ok。根据脱敏错误码、`row` 与 `column` 逐项修正并重跑，直到 `ok: true`（0 错）。
+退出码：`0` 通过、`1` 内容校验失败、`2` 参数/context/IO 错。`validate_ledger_table.py --json` 成功精确输出 `{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}`（`format` 随输入为 `csv`/`xlsx`，`rows` 随数据变化）；缺 `--ledger-context` 退出 2 并输出 `{"ok":false,"mode":"strict_context","deliverable":false,"errors":[{"code":"context_required","detail":"missing required --ledger-context"}]}`（不带 `--json` 时 stderr 输出 `error: context_required: missing required --ledger-context` 与 usage）。根据脱敏错误码、`row` 与 `column` 逐项修正并重跑，直到 `ok: true`（0 错）。
 
 ## 图文包 5 步流程（photo-package-v1）
 
 小白向逐步说明见 [references/photo-workflow.md](references/photo-workflow.md)。核心命令如下：
 
 ```sh
-# 1) 导入制作：标准账单 + 3 列映射 + 图片目录 -> 可导入 App 的图文包
+# 1) 导入制作：标准账单 + 3 列映射 + 图片目录 -> 可导入 App 的图文包（成功输出严格 JSON，如 photos=4）
 python3 scripts/build_photo_package.py \
   --ledger path/to/standard-ledger.csv \
   --mapping path/to/photo-mapping.csv \
@@ -147,6 +166,8 @@ python3 scripts/export_photo_package.py \
 python3 scripts/validate_photo_package.py path/to/photo-package.zip \
   --ledger-context path/to/book-context.json
 ```
+
+三个图文包命令成功均输出单行紧凑 JSON（退出码 0）：build 为 `{"ok":true,"mode":"strict_context","deliverable":true,"command":"build","photos":4}`；export 为 `{"ok":true,"mode":"strict_context","deliverable":true,"command":"export","included":4,"missing":0,"unsupported":0,"invalid":0}`；validate 为 `{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}`。缺 `--ledger-context` 均退出 2 并输出 `context_required` 紧凑 JSON，不留下 ZIP/半成品。
 
 关键规则（完整语义以 [references/photo-package-v1.md](references/photo-package-v1.md) 为准）：
 

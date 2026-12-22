@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # Export a Rstar photo-package-v1 package from a standard ledger, a 3-column
-# source mapping, and a local photo directory.
-# Pure Python 3.8+ standard library, zero network, read-only inputs.
-# Exit codes: 0 success, 1 content/validation error, 2 usage/IO error.
+# source mapping, a strict rstar-book-context.v1 JSON file, and a local photo
+# directory (pure Python 3.8+ standard library, zero network, read-only inputs).
+# Exit codes: 0 success, 1 content/validation error, 2 usage/context/IO error.
 
 import hashlib
 import json
@@ -23,8 +23,8 @@ UINT_RE = re.compile(r"^[0-9]+$", re.ASCII)
 def _print_usage(stream):
     stream.write(
         "usage: export_photo_package.py --ledger <standard.csv|standard.xlsx> "
-        "--photos-dir <dir> --mapping <mapping.csv> --out <package.zip> "
-        "[--exported-at-ms <i64>]\n"
+        "--photos-dir <dir> --mapping <mapping.csv> --ledger-context <ctx.json> "
+        "--out <package.zip> [--exported-at-ms <i64>] [--receipt-dir <dir>]\n"
     )
 
 
@@ -33,7 +33,9 @@ def _parse_args(argv):
         "ledger": None,
         "photos_dir": None,
         "mapping": None,
+        "ledger_context": None,
         "out": None,
+        "receipt_dir": None,
         "exported_at_ms": 0,
         "exported_at_set": False,
     }
@@ -42,7 +44,15 @@ def _parse_args(argv):
         arg = argv[index]
         if arg in ("-h", "--help"):
             return "HELP", None
-        elif arg in ("--ledger", "--photos-dir", "--mapping", "--out", "--exported-at-ms"):
+        elif arg in (
+            "--ledger",
+            "--photos-dir",
+            "--mapping",
+            "--ledger-context",
+            "--out",
+            "--receipt-dir",
+            "--exported-at-ms",
+        ):
             if index + 1 >= len(argv):
                 return None, "missing value for " + arg
             if arg == "--exported-at-ms":
@@ -62,10 +72,20 @@ def _parse_args(argv):
             index += 2
         else:
             return None, "unknown or unexpected argument"
-    for key in ("ledger", "mapping", "photos_dir", "out"):
-        if not opts[key]:
-            return None, "missing required option --" + key.replace("_", "-")
     return opts, None
+
+
+def _json_line(payload):
+    sys.stdout.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
+
+
+def _failure_errors(errors):
+    return {
+        "ok": False,
+        "mode": "strict_context",
+        "deliverable": False,
+        "errors": errors,
+    }
 
 
 def _same_file(left, right):
@@ -77,7 +97,7 @@ def _same_file(left, right):
     return os.path.normcase(os.path.realpath(left)) == os.path.normcase(os.path.realpath(right))
 
 
-def _load_ledger(path):
+def _load_ledger(path, ledger_ctx):
     fmt = lc.detect_format(path)
     if fmt is None:
         raise lc.LedgerIOError("unsupported_extension", "ledger must be .csv or .xlsx")
@@ -86,7 +106,8 @@ def _load_ledger(path):
         raise lc.LedgerIOError("legacy_xlsx_six_sheets", "legacy 6-sheet XLSX is not accepted")
     if header != lc.STANDARD_HEADERS:
         raise lc.LedgerIOError("invalid_header", "ledger header must match the 18 standard columns")
-    result = lc.validate_table(header, rows, lc.normalize_ledger_context(None))
+    lc.ensure_strict_context_members(ledger_ctx, header, rows)
+    result = lc.validate_table(header, rows, ledger_ctx)
     if not result.get("ok"):
         first = result.get("errors", [{}])[0]
         raise lc.LedgerIOError(str(first.get("code", "invalid_row")), "ledger row validation failed")
@@ -254,12 +275,13 @@ def build_export_package(
     photos_dir,
     mapping_path,
     out_path,
+    ledger_ctx,
     exported_at_ms=0,
 ):
     """Build and atomically write a photo-package-v1 export ZIP."""
     if not os.path.isdir(photos_dir):
         raise lc.LedgerIOError("photos_dir_missing", "photo directory does not exist")
-    rows = _load_ledger(ledger_path)
+    rows = _load_ledger(ledger_path, ledger_ctx)
     if len(rows) == 0:
         raise lc.LedgerIOError("no_ledger_rows", "没有可转换的账目")
     mapping_rows = lc.read_photo_mapping_file(mapping_path)
@@ -309,7 +331,7 @@ def build_export_package(
         lc.write_photo_zip_entries(tmp_path, entries)
         if os.path.getsize(tmp_path) > lc.PHOTO_MAX_PACKAGE_ZIP_BYTES:
             raise lc.LedgerIOError("export_limit_exceeded", "ZIP file exceeds 64 MiB")
-        result = validate_photo_package.validate_photo_package_file(tmp_path)
+        result = validate_photo_package.validate_photo_package_file(tmp_path, ledger_ctx)
         if not result.get("ok"):
             first = result.get("errors", [{}])[0]
             raise lc.LedgerIOError(
@@ -341,12 +363,34 @@ def main(argv):
         sys.stderr.write("error: " + error + "\n")
         _print_usage(sys.stderr)
         return 2
+    if not opts["ledger_context"]:
+        _json_line(_failure_errors([{
+            "code": "context_required",
+            "detail": "missing required --ledger-context",
+        }]))
+        return 2
+    for key in ("ledger", "mapping", "photos_dir", "out"):
+        if not opts[key]:
+            sys.stderr.write("error: missing required option --" + key.replace("_", "-") + "\n")
+            _print_usage(sys.stderr)
+            return 2
+    try:
+        ledger_ctx = lc.load_strict_context(opts["ledger_context"])
+    except lc.LedgerIOError as exc:
+        _json_line(_failure_errors([{"code": exc.code, "detail": exc.detail}]))
+        return 2
     for input_path in (opts["ledger"], opts["mapping"]):
         if not os.path.isfile(input_path):
-            sys.stderr.write("error: input file not found or unreadable\n")
+            _json_line(_failure_errors([{
+                "code": "input_not_found",
+                "detail": "input file not found or unreadable",
+            }]))
             return 2
     if _same_file(opts["out"], opts["ledger"]) or _same_file(opts["out"], opts["mapping"]):
-        sys.stderr.write("error: output path must differ from input paths\n")
+        _json_line(_failure_errors([{
+            "code": "output_path_conflict",
+            "detail": "output path must differ from input paths",
+        }]))
         return 2
     try:
         summary = build_export_package(
@@ -354,29 +398,45 @@ def main(argv):
             opts["photos_dir"],
             opts["mapping"],
             opts["out"],
+            ledger_ctx,
             exported_at_ms=opts["exported_at_ms"],
         )
+        if opts["receipt_dir"]:
+            lc.write_sidecar_receipt(
+                opts["receipt_dir"],
+                "export",
+                opts["out"],
+                extra_fields=(
+                    ("included", summary["photos_included"]),
+                    ("missing", summary["missing"]),
+                    ("unsupported", summary["unsupported"]),
+                    ("invalid", summary["invalid"]),
+                ),
+            )
     except lc.LedgerIOError as exc:
-        if exc.code == "no_ledger_rows":
-            sys.stderr.write("ERROR: 没有可转换的账目\n")
-        elif exc.code == "export_limit_exceeded":
-            sys.stderr.write("ERROR: export_limit_exceeded\n")
-        else:
-            sys.stderr.write("ERROR " + exc.code + ": " + exc.detail + "\n")
-        exit_code = 2 if exc.code in ("file_unreadable", "output_dir_missing") else 1
+        detail = "没有可转换的账目" if exc.code == "no_ledger_rows" else exc.detail
+        _json_line(_failure_errors([{"code": exc.code, "detail": detail}]))
+        exit_code = 2 if (
+            exc.code in ("file_unreadable", "output_dir_missing")
+            or exc.code.startswith("context_")
+        ) else 1
         return exit_code
     except OSError:
-        sys.stderr.write("ERROR export_write_error: cannot write output package\n")
+        _json_line(_failure_errors([{
+            "code": "export_write_error",
+            "detail": "cannot write output package",
+        }]))
         return 2
-    sys.stdout.write(
-        "OK: photo-package-v1 export (included=%d missing=%d unsupported=%d invalid=%d)\n"
-        % (
-            summary["photos_included"],
-            summary["missing"],
-            summary["unsupported"],
-            summary["invalid"],
-        )
-    )
+    _json_line({
+        "ok": True,
+        "mode": "strict_context",
+        "deliverable": True,
+        "command": "export",
+        "included": summary["photos_included"],
+        "missing": summary["missing"],
+        "unsupported": summary["unsupported"],
+        "invalid": summary["invalid"],
+    })
     return 0
 
 

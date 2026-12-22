@@ -149,8 +149,8 @@ VALID_REIMBURSE = ("", "待报销", "已报销")
 VALID_BOOL_YES = ("", "是")
 VALID_PAID = ("", "未付", "已付")
 
-# Built-in ISO currency decimals for standalone validation without --ledger-context.
-# Mirrors supported 0/2-decimal currencies; 3-decimal currencies are explicitly rejected.
+# Internal row-level regression fallback used by normalize_ledger_context.
+# Every CLI entry requires a strict rstar-book-context.v1 file.
 SUPPORTED_ISO_DECIMALS = {
     "CNY": 2,
     "USD": 2,
@@ -224,6 +224,48 @@ ISO_NAME_ALIASES = {
     "韩元": "KRW",
     "越南盾": "VND",
 }
+
+RECEIPTS_README_TEXT = (
+    "Rstar Skill local work receipts\n"
+    "\n"
+    "- Receipts contain amount and row-count summaries for local verification only.\n"
+    "- Do not put receipts in App imports; desensitize before sharing.\n"
+    "- Cleanup rules (run/verify): remove unpublished staging directories, orphan .part\n"
+    "  files and incomplete receipt directories under this receipt directory. User source\n"
+    "  files and published output artifacts are never deleted by this cleanup.\n"
+    "- Verify the artifact with the original source, confirmed mapping and strict context;\n"
+    "  missing or mismatched receipts are treated as incomplete delivery.\n"
+)
+
+BOOK_CONTEXT_SCHEMA = "rstar-book-context.v1"
+BOOK_CONTEXT_ALLOWED_KEYS = frozenset((
+    "schema",
+    "base_currency",
+    "currencies",
+    "accounts",
+    "members",
+    "groups",
+))
+BOOK_CONTEXT_REQUIRED_KEYS = ("schema", "base_currency", "currencies", "accounts", "groups")
+BOOK_CONTEXT_CURRENCY_KEYS = frozenset((
+    "code",
+    "name",
+    "decimals",
+    "enabled",
+    "deleted",
+    "decimals_unknown",
+))
+BOOK_CONTEXT_MAX_BYTES = 4 * 1024 * 1024
+EXCLUDE_REASONS = frozenset((
+    "closed_order",
+    "failed_order",
+    "system_row",
+    "refund",
+    "neutral",
+    "duplicate",
+    "user_excluded",
+))
+_ISO_CODE_RE = re.compile(r"^[A-Z]{3}$", re.ASCII)
 
 UNSUPPORTED_3_DECIMAL_ISO = frozenset(
     ("KWD", "BHD", "OMR", "JOD", "TND", "LYD", "IQD")
@@ -396,8 +438,6 @@ def _resolve_currency(raw, ledger_ctx):
     if entry is None:
         entry = nmap.get(token)
     if entry is None or entry.get("deleted", False):
-        if upper in UNSUPPORTED_3_DECIMAL_ISO:
-            return None, "currency_decimals_unsupported"
         return None, "currency_unknown"
     if not entry.get("enabled", True):
         return None, "currency_disabled"
@@ -406,6 +446,202 @@ def _resolve_currency(raw, ledger_ctx):
     if entry.get("decimals") not in (0, 2):
         return None, "currency_decimals_unsupported"
     return entry, None
+
+
+def canonical_header_sha256(header):
+    """Hash a header tuple/row as UTF-8 unit-separator joined canonical text."""
+    return hashlib.sha256("\x1f".join(str(cell) for cell in header).encode("utf-8")).hexdigest()
+
+
+def validate_strict_context(data):
+    """Validate and normalize a parsed rstar-book-context.v1 object."""
+    if not isinstance(data, dict):
+        raise LedgerIOError("context_incomplete", "ledger context must be a JSON object")
+    for key in data:
+        if key not in BOOK_CONTEXT_ALLOWED_KEYS:
+            raise LedgerIOError("context_unknown_field", "unknown ledger context field: " + str(key))
+    for key in BOOK_CONTEXT_REQUIRED_KEYS:
+        if key not in data:
+            raise LedgerIOError("context_incomplete", "missing required field: " + key)
+    if data.get("schema") != BOOK_CONTEXT_SCHEMA:
+        raise LedgerIOError("context_schema_unsupported", "schema must be " + BOOK_CONTEXT_SCHEMA)
+
+    base_raw = data.get("base_currency")
+    if not isinstance(base_raw, str):
+        raise LedgerIOError("context_incomplete", "base_currency must be a 3-letter ISO currency code")
+    base_code = base_raw.strip().upper()
+    if not _ISO_CODE_RE.match(base_code):
+        raise LedgerIOError("context_incomplete", "base_currency must be a 3-letter ISO currency code")
+
+    raw_currencies = data.get("currencies")
+    if not isinstance(raw_currencies, list) or len(raw_currencies) == 0:
+        raise LedgerIOError("context_incomplete", "currencies must be a non-empty array")
+    currencies_by_code = {}
+    currencies_by_name = {}
+    for item in raw_currencies:
+        if not isinstance(item, dict):
+            raise LedgerIOError("context_incomplete", "currency entry must be an object")
+        for key in item:
+            if key not in BOOK_CONTEXT_CURRENCY_KEYS:
+                raise LedgerIOError("context_unknown_field", "unknown currency field: " + str(key))
+        for key in ("code", "name", "decimals", "enabled", "deleted", "decimals_unknown"):
+            if key not in item:
+                raise LedgerIOError("context_incomplete", "currency entry missing required field: " + key)
+        code_raw = item.get("code")
+        if not isinstance(code_raw, str):
+            raise LedgerIOError("context_incomplete", "currency code must be a string")
+        code = code_raw.strip().upper()
+        if not _ISO_CODE_RE.match(code):
+            raise LedgerIOError("context_incomplete", "currency code must be a 3-letter ISO code")
+        if code in currencies_by_code:
+            raise LedgerIOError("context_incomplete", "currencies contains duplicate code: " + code)
+        name_raw = item.get("name")
+        if not isinstance(name_raw, str) or not name_raw.strip():
+            raise LedgerIOError("context_incomplete", "currency name must be a non-empty string")
+        decimals = item.get("decimals")
+        if not is_strict_int(decimals) or decimals < 0:
+            raise LedgerIOError("context_incomplete", "currency decimals must be a non-negative integer")
+        for flag in ("enabled", "deleted", "decimals_unknown"):
+            if not isinstance(item.get(flag), bool):
+                raise LedgerIOError("context_incomplete", "currency " + flag + " must be a boolean")
+        entry = {
+            "code": code,
+            "name": name_raw.strip(),
+            "decimals": decimals,
+            "enabled": item["enabled"],
+            "deleted": item["deleted"],
+            "decimals_unknown": item["decimals_unknown"],
+        }
+        currencies_by_code[code] = entry
+        currencies_by_name[entry["name"]] = entry
+
+    base_entry = currencies_by_code.get(base_code)
+    if base_entry is None or base_entry.get("deleted", False):
+        raise LedgerIOError("currency_unknown", "base_currency must be listed and not deleted in currencies")
+    if not base_entry.get("enabled", True):
+        raise LedgerIOError("currency_disabled", "base_currency must be enabled in currencies")
+    if base_entry.get("decimals_unknown", False) or base_entry.get("decimals") not in (0, 2):
+        raise LedgerIOError("currency_decimals_unsupported", "base_currency decimals unsupported")
+    base_decimals = base_entry["decimals"]
+
+    raw_accounts = data.get("accounts")
+    if not isinstance(raw_accounts, list) or len(raw_accounts) == 0:
+        raise LedgerIOError("context_incomplete", "accounts must be a non-empty array")
+    accounts = {}
+    for name in raw_accounts:
+        if not isinstance(name, str) or not name.strip():
+            raise LedgerIOError("context_incomplete", "accounts entries must be non-empty strings")
+        key = name.strip()
+        if key in accounts:
+            raise LedgerIOError("context_incomplete", "accounts must not contain duplicate names")
+        accounts[key] = 1
+
+    raw_groups = data.get("groups")
+    if not isinstance(raw_groups, dict) or len(raw_groups) == 0:
+        raise LedgerIOError("context_incomplete", "groups must be a non-empty object")
+    groups_by_type = {}
+    categories_by_type_group = {}
+    for type_name, group_spec in raw_groups.items():
+        if type_name not in VALID_TYPES:
+            raise LedgerIOError("context_incomplete", "groups contains an unsupported type name")
+        if not isinstance(group_spec, dict):
+            raise LedgerIOError("context_incomplete", "group entries must map group name to category arrays")
+        detail_type = VALID_TYPES[type_name][0]
+        g_counts = groups_by_type.setdefault(detail_type, {})
+        for group_name, cats in group_spec.items():
+            if not isinstance(group_name, str) or not group_name.strip():
+                raise LedgerIOError("context_incomplete", "group names must be non-empty strings")
+            g_key = group_name.strip()
+            if g_key in g_counts:
+                raise LedgerIOError("context_incomplete", "groups contains duplicate group names")
+            g_counts[g_key] = 1
+            if not isinstance(cats, list):
+                raise LedgerIOError("context_incomplete", "group categories must be an array")
+            c_counts = categories_by_type_group.setdefault((detail_type, g_key), {})
+            for cat in cats:
+                if not isinstance(cat, str) or not cat.strip():
+                    raise LedgerIOError("context_incomplete", "category names must be non-empty strings")
+                c_key = cat.strip()
+                if c_key in c_counts:
+                    raise LedgerIOError("context_incomplete", "group contains duplicate category names")
+                c_counts[c_key] = 1
+
+    has_members = "members" in data
+    members = {}
+    if has_members:
+        raw_members = data.get("members")
+        if not isinstance(raw_members, list):
+            raise LedgerIOError("context_incomplete", "members must be an array")
+        for name in raw_members:
+            if not isinstance(name, str) or not name.strip():
+                raise LedgerIOError("context_incomplete", "members entries must be non-empty strings")
+            key = name.strip()
+            members[key] = members.get(key, 0) + 1
+
+    return {
+        "schema": BOOK_CONTEXT_SCHEMA,
+        "strict_refs": True,
+        "base_code": base_code,
+        "base_decimals": base_decimals,
+        "currencies_map": True,
+        "currencies_by_code": currencies_by_code,
+        "currencies_by_name": currencies_by_name,
+        "accounts": accounts,
+        "has_accounts": True,
+        "groups_by_type": groups_by_type,
+        "categories_by_type_group": categories_by_type_group,
+        "has_groups": True,
+        "members": members,
+        "has_members": has_members,
+    }
+
+
+def parse_strict_context_bytes(raw):
+    """Parse and strictly validate raw UTF-8 bytes of rstar-book-context.v1."""
+    if len(raw) > BOOK_CONTEXT_MAX_BYTES:
+        raise LedgerIOError("context_unreadable", "ledger context file exceeds size limit")
+    try:
+        data = strict_json_loads_bytes(raw, max_bytes=BOOK_CONTEXT_MAX_BYTES)
+    except ValueError:
+        raise LedgerIOError("context_invalid_json", "ledger context must be strict UTF-8 JSON")
+    return validate_strict_context(data)
+
+
+def load_strict_context(path):
+    """Read and strictly validate an rstar-book-context.v1 JSON file."""
+    if not isinstance(path, str) or path == "":
+        raise LedgerIOError("context_unreadable", "ledger context file cannot be read")
+    if not os.path.isfile(path):
+        raise LedgerIOError("context_unreadable", "ledger context file does not exist or cannot be read")
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read(BOOK_CONTEXT_MAX_BYTES + 1)
+    except OSError:
+        raise LedgerIOError("context_unreadable", "ledger context file cannot be read")
+    return parse_strict_context_bytes(raw)
+
+
+def strict_context_needs_members(header, rows):
+    """Return True when any loan row carries a non-empty counterparty member."""
+    if tuple(header) != STANDARD_HEADERS:
+        return False
+    for _row_num, cells in rows:
+        if len(cells) != len(STANDARD_HEADERS):
+            continue
+        if cells[0].strip() == "借贷" and cells[11].strip() != "":
+            return True
+    return False
+
+
+def ensure_strict_context_members(ledger_ctx, header, rows):
+    """Reject a strict context whose members key is absent but required by rows."""
+    if not isinstance(ledger_ctx, dict) or ledger_ctx.get("schema") != BOOK_CONTEXT_SCHEMA:
+        return
+    if not ledger_ctx.get("has_members") and strict_context_needs_members(header, rows):
+        raise LedgerIOError(
+            "context_incomplete",
+            "members is required when a loan row has a non-empty counterparty",
+        )
 
 
 def normalize_ledger_context(raw_ctx, book_base_override=None, book_decimals_override=None):
@@ -1555,6 +1791,62 @@ def strip_photo_metadata(data, fmt):
     if fmt == "webp":
         return _strip_webp_metadata(data)
     raise LedgerIOError("unsupported_photo_format", "metadata stripping supports JPEG/PNG/WebP only")
+
+
+def read_skill_version():
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "VERSION")
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            text = handle.read().strip()
+    except (OSError, UnicodeDecodeError):
+        return "0.0.0"
+    return text or "0.0.0"
+
+
+def ensure_receipts_readme(receipt_dir):
+    os.makedirs(receipt_dir, exist_ok=True)
+    path = os.path.join(receipt_dir, "README")
+    if not os.path.exists(path):
+        with open(path, "wb") as handle:
+            handle.write(RECEIPTS_README_TEXT.encode("utf-8"))
+
+
+def write_sidecar_receipt(receipt_dir, command, output_path, extra_fields=()):
+    """Write a deterministic sidecar receipt without modifying the output bytes."""
+    try:
+        with open(output_path, "rb") as handle:
+            data = handle.read()
+    except OSError:
+        raise LedgerIOError("file_unreadable", "output artifact cannot be read for receipt")
+    digest = hashlib.sha256(data).hexdigest()
+    payload = {
+        "schema": "rstar-artifact-receipt.v1",
+        "tool_version": read_skill_version(),
+        "command": command,
+        "verdict": "ok",
+        "mode": "strict_context",
+        "delivery": "final",
+        "output_sha256": digest,
+    }
+    for key, value in extra_fields:
+        payload[key] = value
+    raw = (json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    ensure_receipts_readme(receipt_dir)
+    run_dir = os.path.join(receipt_dir, command + "-" + digest[:16])
+    os.makedirs(run_dir, exist_ok=True)
+    target = os.path.join(run_dir, "rstar-artifact-receipt.v1.json")
+    tmp_path = target + ".part"
+    try:
+        with open(tmp_path, "wb") as handle:
+            handle.write(raw)
+        os.replace(tmp_path, target)
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+    return digest
 
 
 def write_photo_zip_entries(zip_path, entries):

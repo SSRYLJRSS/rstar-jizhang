@@ -71,7 +71,7 @@ sha256sum -c SHA256SUMS
 
 ### 需要准备什么
 
-- **账单转换 Skill**：要转换的源账单文件（CSV / XLSX 或你自行导出的明文账单）、目标账本的账户/分类/成员/币种清单（可写成脱敏 JSON 上下文，格式见包内 `examples/sample-ledger-context.json`）。带图片的账单包（1.1.0 起）还需要图片目录和固定 3 列映射模板（`templates/photo-mapping-template.csv`：`数据行号,图片路径,顺序`）；详见 [账单转换 Skill 图文包流程](../../skills/rstar-ledger-converter/references/photo-workflow.md) 与 [photo-package-v1 规范](../import/photo-package-v1.md)。
+- **账单转换 Skill**：要转换的源账单文件（CSV / XLSX 或你自行导出的明文账单）、目标账本的严格 JSON 上下文（`rstar-book-context.v1`，格式见包内 `references/book-context-v1.md`，模板 `templates/book-context.v1.json`，可用 `scripts/make_book_context.py` 本地向导生成；所有表格/photo 校验命令都必须带 `--ledger-context`，缺 context 直接失败）。带图片的账单包（1.1.0 起）还需要图片目录和固定 3 列映射模板（`templates/photo-mapping-template.csv`：`数据行号,图片路径,顺序`）；详见 [账单转换 Skill 图文包流程](../../skills/rstar-ledger-converter/references/photo-workflow.md) 与 [photo-package-v1 规范](../import/photo-package-v1.md)。
 - **规则作者 Skill**：在测试设备上采集的合成证据（包名、页面文本顺序、activity、versionName/versionCode、通知文本或 OCR 行）；不要采集真实账单或截图。
 
 ### 用包内合成示例试用（不用自己的数据）
@@ -79,17 +79,20 @@ sha256sum -c SHA256SUMS
 解压后进入 Skill 目录（例如 `rstar-ledger-converter/` 或 `rstar-rule-author/`）执行；Windows 上 `python3` 不可用时换成 `python` 或 `py -3`：
 
 ```sh
-# 账单转换：校验自带合成示例（预期退出码 0，输出 ok:true）
+# 账单转换：校验自带合成示例（预期退出码 0，精确输出严格 JSON）
+# {"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}
 python3 scripts/validate_ledger_table.py examples/sample-ledger.csv \
   --ledger-context examples/sample-ledger-context.json --json
 
 # 账单转换：校验自带图文包合成示例，并用示例图片重新生成导入包（预期退出码 0）
-python3 scripts/validate_photo_package.py examples/photo-package-sample.zip
+python3 scripts/validate_photo_package.py examples/photo-package-sample.zip \
+  --ledger-context examples/sample-ledger-context.json
 python3 scripts/build_photo_package.py \
   --ledger examples/sample-ledger.csv \
   --mapping examples/photo-mapping-sample.csv \
   --photos-dir examples/photos-sample \
-  --out build/photo-package-sample.zip
+  --out build/photo-package-sample.zip \
+  --ledger-context examples/sample-ledger-context.json
 
 # 账单转换：从同一合成账单和图片导出 photo-package-v1 导出包并校验
 python3 scripts/export_photo_package.py \
@@ -97,8 +100,10 @@ python3 scripts/export_photo_package.py \
   --photos-dir examples/photos-sample \
   --mapping examples/photo-mapping-sample.csv \
   --out build/photo-export-sample.zip \
+  --ledger-context examples/sample-ledger-context.json \
   --exported-at-ms 1766300000000
-python3 scripts/validate_photo_package.py build/photo-export-sample.zip
+python3 scripts/validate_photo_package.py build/photo-export-sample.zip \
+  --ledger-context examples/sample-ledger-context.json
 
 # 规则作者：校验自带合成模板（预期退出码 0，输出 {"ok":true,"warnings":[]}）
 python3 scripts/validate_rule_pack.py templates/minimal.json --lint
@@ -106,6 +111,8 @@ python3 scripts/validate_rule_pack.py templates/minimal.json --lint
 # 任一 Skill：跑完整自测（预期退出码 0）
 python3 scripts/self_test.py --root .
 ```
+
+缺 `--ledger-context` 时上述校验/photo 命令退出码 2 并输出 `context_required` 紧凑 JSON，不输出 `ok:true`。
 
 在仓库根目录里执行时，把命令开头的 `scripts/` 换成 `skills/rstar-rule-author/scripts/` 或 `skills/rstar-ledger-converter/scripts/` 即可。
 
@@ -126,7 +133,7 @@ python3 scripts/self_test.py --root .
 - **原来排第几张与包里排第几张**：`photos.csv` 的「图片顺序」按实际放进包的图片，每行从 1 连续重排为 `1..M`，不沿用缺图留下的断号。原位置只写在 `export-manifest.json` 的可空 `source_order`（原图片记录里的顺序，从 1 起）；如果是非法/损坏元素且还能确定数组下标，再记可空 `source_index`（从 0 起）。整行 `img_json` 语法损坏时，固定只记 1 条 `invalid_refs`：`source_order` 和 `source_index` 都为空、`key` 为空串、`reason` 为 `invalid_img_json`。
 - **损坏位置的显示**：普通明细显示「导出的第 N 条流水 · 第 K 张 · 文件名 · 原因」，其中 K 优先取 `source_order`，其次取 `source_index + 1`。整行图片记录损坏、位置确实不知道时，整句固定为「导出的第 N 条流水 · 位置未知（图片记录损坏） · 文件名 · 原因」，不会写成「第 位置未知… 张」。
 - **5,000 条是所有跳过清单的共同上限**：缺图、不可打包、图片记录损坏三类合计不能超过 5,000 条，`export-manifest.json` 最终严格 JSON 不能超过 1 MiB；导入和导出使用同一上限，恰好 5,000 条允许，5,001 条不允许。导出超限会报 `export_limit_exceeded` 且不留下文件或半成品；导入或离线校验遇到超限或非法清单会报 `PHOTO_PKG_ERR:invalid_export_manifest`。空账本 0 行不产包：App 提示「无业务流水可导出」，Skill 报「没有可转换的账目」。
-- **Skill 1.1.0 的用法**：转换 Skill 1.1.0 内置 `build_photo_package.py`（做导入包）、`export_photo_package.py`（做可再导入的导出包）和 `validate_photo_package.py`（导入/导出统一校验）；规则作者 Skill 仍是 `1.0.0`。用 Skill 导出时，同样把缺图、不可打包、损坏引用写进清单，不截断、不放宽；校验器输出 `{"ok":true,"errors":[]}` 才算通过。脚本只在本机读写，不联网、不上传。
+- **Skill 1.1.0 的用法**：转换 Skill 1.1.0 内置 `build_photo_package.py`（做导入包）、`export_photo_package.py`（做可再导入的导出包）和 `validate_photo_package.py`（导入/导出统一校验），三个命令都必须带严格 `--ledger-context`；规则作者 Skill 仍是 `1.0.0`。用 Skill 导出时，同样把缺图、不可打包、损坏引用写进清单，不截断、不放宽；校验器输出 `{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}` 才算通过；缺 context 退出码 2 并输出 `context_required`。脚本只在本机读写，不联网、不上传。
 - **保存位置与隐私**：导入后原图会保存在本机；如果已开启云盘照片同步，会按现有设置上传，导入前可在设置里检查或关闭。导出包不会自动上传；你选择保存到网盘或同步文件夹时，该位置可能按对应服务设置上传/备份。只想保留在本机请选本地文件夹。图片文件里的 EXIF/GPS 不会由 App 自动移除，分享前请自行检查；PNG/JPEG/WebP 以外的格式（如 GIF、HEIC）不会入包。
 
 ## 第 5 步：本地与云端 AI 的隐私差别

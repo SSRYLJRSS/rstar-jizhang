@@ -1,5 +1,89 @@
 {
   "schema": "rstar-photo-package-vectors-v1",
+  "strict_context": {
+    "schema": "rstar-book-context.v1",
+    "base_currency": "CNY",
+    "currencies": [
+      {
+        "code": "CNY",
+        "name": "人民币",
+        "decimals": 2,
+        "enabled": true,
+        "deleted": false,
+        "decimals_unknown": false
+      },
+      {
+        "code": "USD",
+        "name": "美元",
+        "decimals": 2,
+        "enabled": true,
+        "deleted": false,
+        "decimals_unknown": false
+      },
+      {
+        "code": "JPY",
+        "name": "日元",
+        "decimals": 0,
+        "enabled": true,
+        "deleted": false,
+        "decimals_unknown": false
+      },
+      {
+        "code": "VND",
+        "name": "越南盾",
+        "decimals": 0,
+        "enabled": true,
+        "deleted": false,
+        "decimals_unknown": false
+      },
+      {
+        "code": "EUR",
+        "name": "欧元",
+        "decimals": 2,
+        "enabled": true,
+        "deleted": false,
+        "decimals_unknown": false
+      },
+      {
+        "code": "KWD",
+        "name": "科威特第纳尔",
+        "decimals": 3,
+        "enabled": false,
+        "deleted": false,
+        "decimals_unknown": false
+      }
+    ],
+    "accounts": [
+      "示例银行卡",
+      "示例现金",
+      "示例信用卡"
+    ],
+    "members": [
+      "示例联系人"
+    ],
+    "groups": {
+      "支出": {
+        "餐饮": [
+          "咖啡",
+          "正餐"
+        ],
+        "居住": [
+          "房租"
+        ]
+      },
+      "收入": {
+        "薪资": [
+          "工资"
+        ],
+        "其他收入": [
+          "报销回款"
+        ]
+      },
+      "借贷": {
+        "借出": []
+      }
+    }
+  },
   "cases": [
     {
       "id": "build-valid-multi-row-multi-photo",

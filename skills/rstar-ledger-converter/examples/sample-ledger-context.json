@@ -1,4 +1,5 @@
 {
+  "schema": "rstar-book-context.v1",
   "base_currency": "CNY",
   "currencies": [
     { "code": "CNY", "name": "人民币", "decimals": 2, "enabled": true, "deleted": false, "decimals_unknown": false },

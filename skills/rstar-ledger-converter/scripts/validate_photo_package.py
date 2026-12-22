@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # Offline validator for Rstar photo-package-v1 import and export packages.
 # Pure Python 3.8+ standard library, zero network, strictly read-only.
-# Output: {"ok": <bool>, "errors": [{"code": "...", "detail": "..."}]}
-# Exit codes: 0 valid, 1 data/content error, 2 usage or unreadable input.
+# Requires a strict rstar-book-context.v1 JSON via --ledger-context.
+# Output: compact strict-context JSON with ok/mode/deliverable/errors.
+# Exit codes: 0 valid, 1 data/content error, 2 usage/context/unreadable input.
 
 import csv
 import hashlib
@@ -390,8 +391,8 @@ def _validate_export_manifest(
     return problems
 
 
-def validate_photo_package_file(path):
-    """Validate one photo-package-v1 ZIP file; returns {ok, errors}."""
+def validate_photo_package_file(path, ledger_ctx):
+    """Validate one photo-package-v1 ZIP file against a strict context; returns {ok, errors}."""
     errors = []
     try:
         size = os.path.getsize(path)
@@ -460,7 +461,7 @@ def validate_photo_package_file(path):
         if header != ledger_common.STANDARD_HEADERS:
             errors.append({"code": prefix + "invalid_header", "detail": "ledger header must match the 18 standard columns"})
         else:
-            ledger_ctx = ledger_common.normalize_ledger_context(None)
+            ledger_common.ensure_strict_context_members(ledger_ctx, header, rows)
             result = ledger_common.validate_table(header, rows, ledger_ctx)
             if not result.get("ok"):
                 first = result.get("errors", [{}])[0]
@@ -561,22 +562,89 @@ def validate_photo_package_file(path):
 
 
 def _print_usage(stream):
-    stream.write("usage: validate_photo_package.py <package.zip>\n")
+    stream.write("usage: validate_photo_package.py <package.zip> --ledger-context <ctx.json>\n")
+
+
+def _json_line(payload):
+    sys.stdout.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
+
+
+def _failure(errors):
+    return {
+        "ok": False,
+        "mode": "strict_context",
+        "deliverable": False,
+        "errors": errors,
+    }
+
+
+def _parse_args(argv):
+    opts = {"package": None, "ledger_context": None}
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg in ("-h", "--help"):
+            return "HELP", None
+        if arg == "--ledger-context":
+            if index + 1 >= len(argv):
+                return None, "missing value for --ledger-context"
+            if opts["ledger_context"] is not None:
+                return None, "duplicate option --ledger-context"
+            opts["ledger_context"] = argv[index + 1]
+            index += 2
+        elif arg.startswith("-"):
+            return None, "unknown option"
+        else:
+            if opts["package"] is not None:
+                return None, "unexpected extra positional argument"
+            opts["package"] = arg
+            index += 1
+    return opts, None
 
 
 def main(argv):
-    if len(argv) == 1 and argv[0] in ("-h", "--help"):
+    opts, error = _parse_args(argv)
+    if opts == "HELP":
         _print_usage(sys.stdout)
         return 0
-    if len(argv) != 1 or argv[0].startswith("-"):
+    if error is not None:
+        sys.stderr.write("error: " + error + "\n")
         _print_usage(sys.stderr)
         return 2
-    path = argv[0]
-    if not os.path.isfile(path):
-        sys.stderr.write("error: package file not found or unreadable\n")
+    if not opts["ledger_context"]:
+        _json_line(_failure([{
+            "code": "context_required",
+            "detail": "missing required --ledger-context",
+        }]))
         return 2
-    result = validate_photo_package_file(path)
-    sys.stdout.write(json.dumps(result, ensure_ascii=False, separators=(",", ":")) + "\n")
+    if opts["package"] is None:
+        sys.stderr.write("error: missing package file path\n")
+        _print_usage(sys.stderr)
+        return 2
+    path = opts["package"]
+    try:
+        ledger_ctx = ledger_common.load_strict_context(opts["ledger_context"])
+    except ledger_common.LedgerIOError as exc:
+        _json_line(_failure([{"code": exc.code, "detail": exc.detail}]))
+        return 2
+    if not os.path.isfile(path):
+        _json_line(_failure([{
+            "code": "PHOTO_PKG_ERR:invalid_zip",
+            "detail": "package file not found or unreadable",
+        }]))
+        return 2
+    try:
+        result = validate_photo_package_file(path, ledger_ctx)
+    except ledger_common.LedgerIOError as exc:
+        _json_line(_failure([{"code": exc.code, "detail": exc.detail}]))
+        return 2
+    payload = {
+        "ok": bool(result["ok"]),
+        "mode": "strict_context",
+        "deliverable": bool(result["ok"]),
+        "errors": result["errors"],
+    }
+    _json_line(payload)
     return 0 if result["ok"] else 1
 
 

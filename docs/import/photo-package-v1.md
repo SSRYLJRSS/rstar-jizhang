@@ -276,6 +276,7 @@ python3 scripts/build_photo_package.py \
   --ledger path/to/standard-ledger.csv \
   --mapping path/to/photo-mapping.csv \
   --photos-dir path/to/photos \
+  --ledger-context path/to/book-context.v1.json \
   --out path/to/photo-package.zip \
   [--strip-metadata]
 ```
@@ -293,6 +294,7 @@ python3 scripts/export_photo_package.py \
   --ledger path/to/standard-ledger.csv \
   --photos-dir path/to/photos \
   --mapping path/to/photo-mapping.csv \
+  --ledger-context path/to/book-context.v1.json \
   --out path/to/export-package.zip \
   [--exported-at-ms <i64>]
 ```
@@ -307,12 +309,13 @@ python3 scripts/export_photo_package.py \
 ### 11.4 校验：`validate_photo_package.py`
 
 ```sh
-python3 scripts/validate_photo_package.py path/to/package.zip
+python3 scripts/validate_photo_package.py path/to/package.zip \
+  --ledger-context path/to/book-context.v1.json
 ```
 
 - 只读离线校验 ZIP 结构/限额/路径/魔数/哈希/行号/顺序/孤儿/ledger 兼容性；ledger 必须为标准 18 列且至少 1 条数据行，仅表头/0 行返回 `PHOTO_PKG_ERR:no_ledger_rows`；损坏 deflate 等不可读成员返回 `PHOTO_PKG_ERR:invalid_zip`；零图时 `photos/` 缺省与空目录同义；兼容导入制作包与导出包。
 - 可选 `export-manifest.json` 存在时强制严格 JSON、≤1 MiB、固定字段/类型、三类跳过项 ≤5,000、空位置/脱敏 `key` 与整行损坏固定向量；`source_order`/`source_index` 必须满足 i64 上界，深嵌套等解析失败同样按非法 manifest 处理；不满足报 `PHOTO_PKG_ERR:invalid_export_manifest`。
-- 输出 `{"ok": <bool>, "errors": [...]}`；退出码 0 成功、1 数据不合法、2 用法/IO 错误；只读不改输入。
+- 必须带完整严格 `--ledger-context <ctx.json>`（`rstar-book-context.v1`）；输出单行紧凑 JSON：成功为 `{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}`，失败为 `"ok":false,"mode":"strict_context","deliverable":false` 且 `errors` 非空；退出码 0 成功、1 数据不合法、2 用法/严格 context/IO 错误；缺 `--ledger-context` 退出 2 并输出 `context_required`，不输出 `ok:true`；只读不改输入。严格输出合同见 Skill `references/book-context-v1.md`。
 
 ### 11.5 AI 读图映射与隐私边界
 
@@ -344,12 +347,14 @@ python3 scripts/validate_photo_package.py path/to/package.zip
 Skill 包内提供全部为合成数据的示例：`examples/sample-ledger.csv`、`examples/photo-mapping-sample.csv`、`examples/photos-sample/`（极小 PNG/JPEG/WebP）与 `examples/photo-package-sample.zip`。示例命令（在 Skill 根目录执行）：
 
 ```sh
-python3 scripts/validate_photo_package.py examples/photo-package-sample.zip
+python3 scripts/validate_photo_package.py examples/photo-package-sample.zip \
+  --ledger-context examples/sample-ledger-context.json
 python3 scripts/build_photo_package.py \
   --ledger examples/sample-ledger.csv \
   --mapping examples/photo-mapping-sample.csv \
   --photos-dir examples/photos-sample \
-  --out build/photo-package-sample.zip
+  --out build/photo-package-sample.zip \
+  --ledger-context examples/sample-ledger-context.json
 ```
 
 ## 14. 版本与不做项

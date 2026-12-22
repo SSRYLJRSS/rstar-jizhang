@@ -5,6 +5,7 @@
 
 import os
 import sys
+import tempfile
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -25,7 +26,6 @@ def _parse_args(argv):
         "input": None,
         "output": None,
         "no_bom": False,
-        "allow_nonstandard_header": False,
     }
     idx = 0
     while idx < len(argv):
@@ -43,9 +43,6 @@ def _parse_args(argv):
         elif arg == "--no-bom":
             opts["no_bom"] = True
             idx += 1
-        elif arg == "--allow-nonstandard-header":
-            opts["allow_nonstandard_header"] = True
-            idx += 1
         elif arg in ("-h", "--help"):
             return "HELP", None
         else:
@@ -58,7 +55,7 @@ def _parse_args(argv):
 def _print_usage(stream):
     stream.write(
         "usage: csv_xlsx_convert.py --in <src.csv|src.xlsx> --out <dst.xlsx|dst.csv> "
-        "[--no-bom] [--allow-nonstandard-header]\n"
+        "[--no-bom]\n"
     )
 
 
@@ -102,7 +99,7 @@ def main(argv):
         sys.stderr.write("error: legacy_xlsx_six_sheets: cannot convert legacy 6-sheet XLSX directly\n")
         return 1
 
-    if not opts["allow_nonstandard_header"] and header != STANDARD_HEADERS:
+    if header != STANDARD_HEADERS:
         sys.stderr.write("error: invalid_header: input header must match the 18 standard columns\n")
         return 1
 
@@ -114,22 +111,33 @@ def main(argv):
             return 1
         normalized_rows.append(cells)
 
+    tmp_path = None
     try:
         if out_fmt == "xlsx":
             payload = write_xlsx_bytes(header, normalized_rows, sheet_name=STANDARD_SHEET_NAME)
         else:
             payload = write_csv_bytes(header, normalized_rows, include_bom=not opts["no_bom"])
-        parent = os.path.dirname(os.path.abspath(out_path))
+        parent = os.path.dirname(os.path.abspath(out_path)) or "."
         if parent and not os.path.isdir(parent):
             os.makedirs(parent)
-        with open(out_path, "wb") as handle:
+        tmp_fd, tmp_path = tempfile.mkstemp(prefix=".csv-xlsx-", suffix=".part", dir=parent)
+        os.close(tmp_fd)
+        with open(tmp_path, "wb") as handle:
             handle.write(payload)
+        os.replace(tmp_path, out_path)
+        tmp_path = None
     except LedgerIOError as exc:
         sys.stderr.write("error: %s: %s\n" % (exc.code, exc.detail))
         return 1
     except OSError:
         sys.stderr.write("error: write_failed: cannot write output file\n")
         return 2
+    finally:
+        if tmp_path is not None and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
     sys.stdout.write("OK %s->%s (%d rows)\n" % (in_fmt, out_fmt, len(normalized_rows)))
     return 0

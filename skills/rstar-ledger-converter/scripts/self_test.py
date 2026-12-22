@@ -30,6 +30,8 @@ import validate_ledger_table  # noqa: E402
 import build_photo_package  # noqa: E402
 import export_photo_package  # noqa: E402
 import validate_photo_package  # noqa: E402
+import make_book_context  # noqa: E402
+import safe_convert  # noqa: E402
 
 FORBIDDEN_IMPORTS = frozenset((
     "urllib",
@@ -95,15 +97,52 @@ def _detect_layout(root):
     return None
 
 
-def _run_cli(main_fn, args):
-    old_out, old_err = sys.stdout, sys.stderr
+def _run_cli(main_fn, args, stdin_text=None):
+    old_out, old_err, old_in = sys.stdout, sys.stderr, sys.stdin
     buf_out, buf_err = io.StringIO(), io.StringIO()
     sys.stdout, sys.stderr = buf_out, buf_err
+    if stdin_text is not None:
+        sys.stdin = io.StringIO(stdin_text)
     try:
         rc = main_fn(args)
     finally:
-        sys.stdout, sys.stderr = old_out, old_err
+        sys.stdout, sys.stderr, sys.stdin = old_out, old_err, old_in
     return rc, buf_out.getvalue(), buf_err.getvalue()
+
+
+def _sha256_bytes(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def _write_json_file(path, obj):
+    with open(path, "wb") as handle:
+        handle.write((json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))
+
+
+def _strict_context_fixture():
+    return {
+        "schema": "rstar-book-context.v1",
+        "base_currency": "CNY",
+        "currencies": [
+            {"code": "CNY", "name": "人民币", "decimals": 2, "enabled": True, "deleted": False, "decimals_unknown": False},
+            {"code": "USD", "name": "美元", "decimals": 2, "enabled": True, "deleted": False, "decimals_unknown": False},
+            {"code": "JPY", "name": "日元", "decimals": 0, "enabled": True, "deleted": False, "decimals_unknown": False},
+            {"code": "VND", "name": "越南盾", "decimals": 0, "enabled": True, "deleted": False, "decimals_unknown": False},
+            {"code": "EUR", "name": "欧元", "decimals": 2, "enabled": True, "deleted": False, "decimals_unknown": False},
+            {"code": "KWD", "name": "科威特第纳尔", "decimals": 3, "enabled": False, "deleted": False, "decimals_unknown": False},
+        ],
+        "accounts": ["示例银行卡", "示例现金", "示例信用卡"],
+        "members": ["示例联系人"],
+        "groups": {
+            "支出": {"餐饮": ["咖啡", "正餐"], "居住": ["房租"]},
+            "收入": {"薪资": ["工资"], "其他收入": ["报销回款"]},
+            "借贷": {"借出": []},
+        },
+    }
+
+
+def _write_context(path, obj):
+    _write_json_file(path, obj)
 
 
 def test_spec_checksum(layout):
@@ -179,16 +218,29 @@ def test_ast_purity(layout):
             elif isinstance(node, ast.Div):
                 _assert(False, "forbidden true division '/' operator in %s" % name)
         checked += 1
-    _assert(checked >= 7, "expected at least 7 python scripts")
+    _assert(checked >= 9, "expected at least 9 python scripts")
     return checked
 
 
 def test_templates_and_examples(layout):
     skill_dir = layout["skill_dir"]
     ctx_path = os.path.join(skill_dir, "examples", "sample-ledger-context.json")
+    template_ctx = os.path.join(skill_dir, "templates", "book-context.v1.json")
     _assert(os.path.isfile(ctx_path), "missing examples/sample-ledger-context.json")
+    _assert(os.path.isfile(template_ctx), "missing templates/book-context.v1.json")
+    sample_obj = json.load(open(ctx_path, "r", encoding="utf-8"))
+    _assert(sample_obj.get("schema") == "rstar-book-context.v1", "sample context schema missing or wrong")
+    codes = [item.get("code") for item in sample_obj.get("currencies", []) if isinstance(item, dict)]
+    _assert("KWD" in codes, "sample context must keep the KWD currency entry")
+    ledger_common.load_strict_context(ctx_path)
+    ledger_common.load_strict_context(template_ctx)
 
     count = 0
+    expected_rows = {
+        os.path.join("templates", "standard-ledger-template.csv"): (6, "csv"),
+        os.path.join("examples", "sample-ledger.csv"): (9, "csv"),
+        os.path.join("examples", "sample-ledger.xlsx"): (9, "xlsx"),
+    }
     for rel in (
         os.path.join("templates", "standard-ledger-template.csv"),
         os.path.join("examples", "sample-ledger.csv"),
@@ -196,13 +248,17 @@ def test_templates_and_examples(layout):
     ):
         full = os.path.join(skill_dir, rel)
         _assert(os.path.isfile(full), "missing file: " + rel)
-        args = [full, "--json"]
-        if rel.startswith("examples"):
-            args.extend(["--ledger-context", ctx_path])
+        args = [full, "--ledger-context", ctx_path, "--json"]
         rc, out, err = _run_cli(validate_ledger_table.main, args)
         _assert(rc == 0, "validation failed for %s: %s %s" % (rel, out, err))
+        rows_count, fmt = expected_rows[rel]
+        expected = (
+            '{"ok":true,"mode":"strict_context","deliverable":true,"format":"%s","rows":%d,'
+            '"total_errors":0,"truncated":false,"errors":[]}\n' % (fmt, rows_count)
+        )
+        _assert(out == expected, "unexpected strict JSON output for %s: %r" % (rel, out))
         payload = json.loads(out)
-        _assert(payload["ok"] is True, "expected ok=true for " + rel)
+        _assert(payload["ok"] is True and payload["mode"] == "strict_context", "expected strict success for " + rel)
         count += 1
 
     # Assert sample CSV and sample XLSX contain identical headers and rows.
@@ -459,8 +515,15 @@ def test_roundtrip_and_desensitization():
             h.write(ledger_common.write_csv_bytes(ledger_common.STANDARD_HEADERS, bad_rows, include_bom=True))
 
         ctx_file = os.path.join(secret_dir, "ctx.json")
-        with open(ctx_file, "w", encoding="utf-8") as h:
-            json.dump({"base_currency": "CNY", "accounts": ["正常账户"], "groups": {"支出": {"正常大类": []}}}, h)
+        _write_context(ctx_file, {
+            "schema": "rstar-book-context.v1",
+            "base_currency": "CNY",
+            "currencies": [
+                {"code": "CNY", "name": "人民币", "decimals": 2, "enabled": True, "deleted": False, "decimals_unknown": False},
+            ],
+            "accounts": ["正常账户"],
+            "groups": {"支出": {"正常大类": []}},
+        })
 
         for extra in ([], ["--json"]):
             rc, out, err = _run_cli(validate_ledger_table.main, [bad_csv, "--ledger-context", ctx_file] + extra)
@@ -472,14 +535,27 @@ def test_roundtrip_and_desensitization():
         # Missing file must not echo path.
         missing_path = os.path.join(secret_dir, "MISSING_SECRET_FILE.csv")
         for extra in ([], ["--json"]):
-            rc, out, err = _run_cli(validate_ledger_table.main, [missing_path] + extra)
+            rc, out, err = _run_cli(
+                validate_ledger_table.main,
+                [missing_path, "--ledger-context", ctx_file] + extra,
+            )
             combined = out + err
             _assert(rc == 2, "expected exit code 2 for missing file")
             _assert("SECRET_DIR_MARKER" not in combined, "path leaked on missing file")
             _assert("MISSING_SECRET_FILE" not in combined, "filename leaked on missing file")
+
+        # The removed nonstandard header escape hatch must be rejected.
+        legacy_out = os.path.join(tmp, "legacy_out.xlsx")
+        rc, out, err = _run_cli(
+            csv_xlsx_convert.main,
+            ["--in", src_csv, "--out", legacy_out, "--allow-nonstandard-header"],
+        )
+        _assert(rc == 2, "allow-nonstandard-header must be rejected with exit code 2")
+        _assert("unknown option" in err, "allow-nonstandard-header must fail as unknown option")
+        _assert(not os.path.exists(legacy_out), "rejected convert left an output file")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    return 4
+    return 5
 
 
 # ---------------------------------------------------------------------------
@@ -712,7 +788,7 @@ def _expand_case_mapping(case):
     return rows
 
 
-def _prepare_inputs(case, work_dir):
+def _prepare_inputs(case, work_dir, context_obj=None):
     photos_dir = os.path.join(work_dir, "photos")
     os.makedirs(photos_dir)
     _materialize_photos(photos_dir, case.get("photos", {}))
@@ -726,7 +802,9 @@ def _prepare_inputs(case, work_dir):
     )
     mapping_path = os.path.join(work_dir, "mapping.csv")
     _write_synthetic_mapping(mapping_path, _expand_case_mapping(case))
-    return ledger_path, mapping_path, photos_dir
+    ctx_path = os.path.join(work_dir, "context.json")
+    _write_context(ctx_path, context_obj if context_obj is not None else _strict_context_fixture())
+    return ledger_path, mapping_path, photos_dir, ctx_path
 
 
 def _read_zip_dict(path):
@@ -782,13 +860,14 @@ def _assert_no_metadata(entries, label):
             _assert(marker not in data, "metadata marker leaked in %s: %s" % (label, name))
 
 
-def _exec_build_case(case, work_dir):
-    ledger_path, mapping_path, photos_dir = _prepare_inputs(case, work_dir)
+def _exec_build_case(case, work_dir, context_obj=None):
+    ledger_path, mapping_path, photos_dir, ctx_path = _prepare_inputs(case, work_dir, context_obj)
     out_path = os.path.join(work_dir, "package.zip")
     args = [
         "--ledger", ledger_path,
         "--mapping", mapping_path,
         "--photos-dir", photos_dir,
+        "--ledger-context", ctx_path,
         "--out", out_path,
     ]
     if case.get("strip_metadata"):
@@ -803,7 +882,9 @@ def _exec_build_case(case, work_dir):
         _assert(not os.path.exists(out_path), "vector %s: failed build left a package" % case["id"])
         return 1
     _assert(rc == 0, "vector %s: build failed: %s" % (case["id"], combined))
-    result = validate_photo_package.validate_photo_package_file(out_path)
+    _assert('"mode":"strict_context"' in out, "vector %s: build output lacks strict mode: %s" % (case["id"], out))
+    ledger_ctx = ledger_common.load_strict_context(ctx_path)
+    result = validate_photo_package.validate_photo_package_file(out_path, ledger_ctx)
     _assert(result["ok"], "vector %s: built package invalid: %s" % (case["id"], result["errors"]))
     entries, _infos = _read_zip_dict(out_path)
     photo_rows = _parse_package_photos(entries)
@@ -820,14 +901,15 @@ def _exec_build_case(case, work_dir):
     return 1
 
 
-def _exec_export_case(case, work_dir):
-    ledger_path, mapping_path, photos_dir = _prepare_inputs(case, work_dir)
+def _exec_export_case(case, work_dir, context_obj=None):
+    ledger_path, mapping_path, photos_dir, ctx_path = _prepare_inputs(case, work_dir, context_obj)
     out_path = os.path.join(work_dir, "export.zip")
     exported_at = case.get("exported_at_ms", 0)
     args = [
         "--ledger", ledger_path,
         "--photos-dir", photos_dir,
         "--mapping", mapping_path,
+        "--ledger-context", ctx_path,
         "--out", out_path,
         "--exported-at-ms", str(exported_at),
     ]
@@ -841,7 +923,9 @@ def _exec_export_case(case, work_dir):
         _assert(not os.path.exists(out_path), "vector %s: failed export left a package" % case["id"])
         return 1
     _assert(rc == 0, "vector %s: export failed: %s" % (case["id"], combined))
-    result = validate_photo_package.validate_photo_package_file(out_path)
+    _assert('"mode":"strict_context"' in out, "vector %s: export output lacks strict mode: %s" % (case["id"], out))
+    ledger_ctx = ledger_common.load_strict_context(ctx_path)
+    result = validate_photo_package.validate_photo_package_file(out_path, ledger_ctx)
     _assert(result["ok"], "vector %s: exported package invalid: %s" % (case["id"], result["errors"]))
     entries, _infos = _read_zip_dict(out_path)
     photo_rows = _parse_package_photos(entries)
@@ -1255,14 +1339,15 @@ def _apply_mutation(base_zip, mutation, work_dir):
     raise TestFailure("unknown validate mutation: " + mutation)
 
 
-def _make_base_package(case, work_dir):
-    ledger_path, mapping_path, photos_dir = _prepare_inputs(case, work_dir)
+def _make_base_package(case, work_dir, context_obj=None):
+    ledger_path, mapping_path, photos_dir, ctx_path = _prepare_inputs(case, work_dir, context_obj)
     out_path = os.path.join(work_dir, "base.zip")
     if case.get("base_kind", "export") == "build":
         args = [
             "--ledger", ledger_path,
             "--mapping", mapping_path,
             "--photos-dir", photos_dir,
+            "--ledger-context", ctx_path,
             "--out", out_path,
         ]
         if case.get("strip_metadata"):
@@ -1273,6 +1358,7 @@ def _make_base_package(case, work_dir):
             "--ledger", ledger_path,
             "--mapping", mapping_path,
             "--photos-dir", photos_dir,
+            "--ledger-context", ctx_path,
             "--out", out_path,
         ]
         rc, out, err = _run_cli(build_photo_package.main, args)
@@ -1281,6 +1367,7 @@ def _make_base_package(case, work_dir):
             "--ledger", ledger_path,
             "--photos-dir", photos_dir,
             "--mapping", mapping_path,
+            "--ledger-context", ctx_path,
             "--out", out_path,
             "--exported-at-ms", str(case.get("exported_at_ms", 0)),
         ]
@@ -1289,16 +1376,26 @@ def _make_base_package(case, work_dir):
     return out_path
 
 
-def _exec_validate_case(case, work_dir):
+def _exec_validate_case(case, work_dir, context_obj=None):
     base_dir = os.path.join(work_dir, "base")
     os.makedirs(base_dir)
-    base_zip = _make_base_package(case.get("base", {}), base_dir)
+    base_zip = _make_base_package(case.get("base", {}), base_dir, context_obj)
     mutated = _apply_mutation(base_zip, case.get("mutation", "none"), work_dir)
-    rc, out, err = _run_cli(validate_photo_package.main, [mutated])
+    ctx_path = os.path.join(work_dir, "context.json")
+    _write_context(ctx_path, context_obj if context_obj is not None else _strict_context_fixture())
+    rc, out, err = _run_cli(
+        validate_photo_package.main,
+        [mutated, "--ledger-context", ctx_path],
+    )
     _assert(out.strip() != "", "vector %s: validator produced no JSON" % case["id"])
     result = json.loads(out)
+    _assert(result.get("mode") == "strict_context", "vector %s: missing strict mode in %s" % (case["id"], out))
     if case.get("expect_ok"):
         _assert(rc == 0 and result.get("ok") is True, "vector %s: expected valid, got %s" % (case["id"], out))
+        _assert(
+            out == '{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}\n',
+            "vector %s: unexpected success JSON %r" % (case["id"], out),
+        )
     else:
         _assert(rc == 1 and result.get("ok") is False, "vector %s: expected invalid, got %s" % (case["id"], out))
         codes = [item.get("code") for item in result.get("errors", [])]
@@ -1351,7 +1448,8 @@ def _exec_display_case(case, _work_dir):
 def _exec_fixture_case(case, layout, _work_dir):
     path = os.path.join(layout["skill_dir"], *case["path"].split("/"))
     _assert(os.path.isfile(path), "vector %s: missing fixture %s" % (case["id"], case["path"]))
-    result = validate_photo_package.validate_photo_package_file(path)
+    ctx_path = os.path.join(layout["skill_dir"], "examples", "sample-ledger-context.json")
+    result = validate_photo_package.validate_photo_package_file(path, ledger_common.load_strict_context(ctx_path))
     _assert(result["ok"], "vector %s: fixture invalid: %s" % (case["id"], result["errors"]))
     entries, _infos = _read_zip_dict(path)
     manifest = json.loads(entries["export-manifest.json"].decode("utf-8"))
@@ -1384,6 +1482,9 @@ def test_photo_vectors(layout):
     with open(vec_path, "r", encoding="utf-8") as handle:
         data = json.load(handle)
     cases = data.get("cases", [])
+    strict_context = data.get("strict_context")
+    _assert(isinstance(strict_context, dict), "photo-cases.json missing top-level strict_context")
+    ledger_common.validate_strict_context(strict_context)
     empty_info = ledger_common.classify_img_json('{"s":[]}')
     _assert(empty_info["empty"] is True, 'classify_img_json must treat {"s":[]} as empty')
     _assert(len(cases) >= 45, "expected >= 45 photo vectors, got %d" % len(cases))
@@ -1394,11 +1495,11 @@ def test_photo_vectors(layout):
             os.makedirs(work_dir)
             kind = case["kind"]
             if kind == "build":
-                _exec_build_case(case, work_dir)
+                _exec_build_case(case, work_dir, strict_context)
             elif kind == "export":
-                _exec_export_case(case, work_dir)
+                _exec_export_case(case, work_dir, strict_context)
             elif kind == "validate":
-                _exec_validate_case(case, work_dir)
+                _exec_validate_case(case, work_dir, strict_context)
             elif kind == "supplement":
                 _exec_supplement_case(case, work_dir)
             elif kind == "display":
@@ -1418,9 +1519,10 @@ def test_photo_examples(layout):
     mapping = os.path.join(skill_dir, "examples", "photo-mapping-sample.csv")
     photos_dir = os.path.join(skill_dir, "examples", "photos-sample")
     ledger = os.path.join(skill_dir, "examples", "sample-ledger.csv")
+    ctx_path = os.path.join(skill_dir, "examples", "sample-ledger-context.json")
     sample_zip = os.path.join(skill_dir, "examples", "photo-package-sample.zip")
     export_sample_zip = os.path.join(skill_dir, "examples", "photo-package-export-sample.zip")
-    for path in (template, mapping, sample_zip, export_sample_zip):
+    for path in (template, mapping, ctx_path, sample_zip, export_sample_zip):
         _assert(os.path.isfile(path), "missing photo example file: " + os.path.basename(path))
     for name in ("receipt-1.png", "receipt-2.jpg", "receipt-3.webp"):
         _assert(os.path.isfile(os.path.join(photos_dir, name)), "missing synthetic example image: " + name)
@@ -1430,36 +1532,97 @@ def test_photo_examples(layout):
     with open(mapping, "rb") as handle:
         rows = ledger_common.read_photo_mapping_bytes(handle.read())
     _assert(len(rows) >= 1, "photo mapping sample should contain rows")
-    result = validate_photo_package.validate_photo_package_file(sample_zip)
+    ledger_ctx = ledger_common.load_strict_context(ctx_path)
+    result = validate_photo_package.validate_photo_package_file(sample_zip, ledger_ctx)
     _assert(result["ok"], "examples/photo-package-sample.zip invalid: %s" % (result["errors"],))
     tmp = tempfile.mkdtemp(prefix="rstar-photo-example-")
     try:
+        rc, out, err = _run_cli(validate_photo_package.main, [sample_zip, "--ledger-context", ctx_path])
+        _assert(rc == 0 and err == "", "sample validate failed: %s %s" % (out, err))
+        _assert(
+            out == '{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}\n',
+            "unexpected sample validate output: %r" % (out,),
+        )
         rebuilt = os.path.join(tmp, "rebuilt.zip")
         rc, out, err = _run_cli(build_photo_package.main, [
             "--ledger", ledger,
             "--mapping", mapping,
             "--photos-dir", photos_dir,
+            "--ledger-context", ctx_path,
             "--out", rebuilt,
         ])
         _assert(rc == 0, "sample rebuild failed: %s" % (out + err))
+        _assert(
+            out == '{"ok":true,"mode":"strict_context","deliverable":true,"command":"build","photos":4}\n',
+            "unexpected sample build output: %r" % (out,),
+        )
         with open(sample_zip, "rb") as h1, open(rebuilt, "rb") as h2:
             _assert(h1.read() == h2.read(), "examples/photo-package-sample.zip is not reproducible from sources")
+
+        rebuilt_receipt = os.path.join(tmp, "rebuilt-receipt.zip")
+        receipt_dir = os.path.join(tmp, "receipts")
+        rc, out, err = _run_cli(build_photo_package.main, [
+            "--ledger", ledger,
+            "--mapping", mapping,
+            "--photos-dir", photos_dir,
+            "--ledger-context", ctx_path,
+            "--out", rebuilt_receipt,
+            "--receipt-dir", receipt_dir,
+        ])
+        _assert(rc == 0, "sample rebuild with receipt failed: %s" % (out + err))
+        _assert(
+            out == '{"ok":true,"mode":"strict_context","deliverable":true,"command":"build","photos":4}\n',
+            "unexpected sample build receipt output: %r" % (out,),
+        )
+        with open(rebuilt, "rb") as h1, open(rebuilt_receipt, "rb") as h2:
+            _assert(h1.read() == h2.read(), "build receipt altered ZIP bytes")
+        _assert(os.path.isfile(os.path.join(receipt_dir, "README")), "build receipt README missing")
+        receipt_dirs = [
+            name for name in os.listdir(receipt_dir)
+            if os.path.isdir(os.path.join(receipt_dir, name))
+        ]
+        _assert(len(receipt_dirs) == 1, "build receipt run directory missing")
+        _assert(
+            os.path.isfile(os.path.join(receipt_dir, receipt_dirs[0], "rstar-artifact-receipt.v1.json")),
+            "build sidecar receipt file missing",
+        )
+
         exported = os.path.join(tmp, "export.zip")
         rc, out, err = _run_cli(export_photo_package.main, [
             "--ledger", ledger,
             "--photos-dir", photos_dir,
             "--mapping", mapping,
+            "--ledger-context", ctx_path,
             "--out", exported,
             "--exported-at-ms", "1766300000000",
         ])
         _assert(rc == 0, "sample export failed: %s" % (out + err))
-        result = validate_photo_package.validate_photo_package_file(exported)
+        _assert(
+            out == '{"ok":true,"mode":"strict_context","deliverable":true,"command":"export","included":4,"missing":0,"unsupported":0,"invalid":0}\n',
+            "unexpected sample export output: %r" % (out,),
+        )
+        result = validate_photo_package.validate_photo_package_file(exported, ledger_ctx)
         _assert(result["ok"], "sample export invalid: %s" % (result["errors"],))
         with open(export_sample_zip, "rb") as expected_handle, open(exported, "rb") as actual_handle:
             _assert(
                 expected_handle.read() == actual_handle.read(),
                 "examples/photo-package-export-sample.zip is not reproducible from sources",
             )
+
+        exported_receipt = os.path.join(tmp, "export-receipt.zip")
+        export_receipt_dir = os.path.join(tmp, "export-receipts")
+        rc, out, err = _run_cli(export_photo_package.main, [
+            "--ledger", ledger,
+            "--photos-dir", photos_dir,
+            "--mapping", mapping,
+            "--ledger-context", ctx_path,
+            "--out", exported_receipt,
+            "--exported-at-ms", "1766300000000",
+            "--receipt-dir", export_receipt_dir,
+        ])
+        _assert(rc == 0, "sample export with receipt failed: %s" % (out + err))
+        with open(exported, "rb") as h1, open(exported_receipt, "rb") as h2:
+            _assert(h1.read() == h2.read(), "export receipt altered ZIP bytes")
         entries, _infos = _read_zip_dict(exported)
         manifest = json.loads(entries["export-manifest.json"].decode("utf-8"))
         _assert(manifest["kind"] == "export" and manifest["exported_at_ms"] == 1766300000000, "sample export manifest fields wrong")
@@ -1468,8 +1631,11 @@ def test_photo_examples(layout):
 
         interop_dir = os.path.join(tmp, "interop-fixture")
         os.makedirs(interop_dir)
-        built_interop = _build_interop_fixture(interop_dir)
-        interop_result = validate_photo_package.validate_photo_package_file(built_interop)
+        built_interop, interop_ctx = _build_interop_fixture(interop_dir)
+        interop_result = validate_photo_package.validate_photo_package_file(
+            built_interop,
+            ledger_common.load_strict_context(interop_ctx),
+        )
         _assert(interop_result["ok"], "interop fixture invalid: %s" % (interop_result["errors"],))
         if layout["mode"] == "repo":
             repo_root = os.path.dirname(os.path.dirname(skill_dir))
@@ -1528,10 +1694,22 @@ def _build_interop_fixture(work_dir):
         [2, "", 1],
     ])
     out_path = os.path.join(work_dir, "photo-package-skill-export-v1.zip")
+    ctx_path = os.path.join(work_dir, "context.json")
+    _write_context(ctx_path, {
+        "schema": "rstar-book-context.v1",
+        "base_currency": "CNY",
+        "currencies": [
+            {"code": "CNY", "name": "人民币", "decimals": 2, "enabled": True, "deleted": False, "decimals_unknown": False},
+        ],
+        "accounts": ["现金"],
+        "members": [],
+        "groups": {"支出": {"餐饮": ["午餐", "早餐"]}},
+    })
     rc, out, err = _run_cli(export_photo_package.main, [
         "--ledger", ledger_path,
         "--photos-dir", photos_dir,
         "--mapping", mapping_path,
+        "--ledger-context", ctx_path,
         "--out", out_path,
         "--exported-at-ms", "1766300000000",
     ])
@@ -1556,7 +1734,647 @@ def _build_interop_fixture(work_dir):
         and invalid["reason"] == "invalid_img_json",
         "interop fixture whole-row invalid vector mismatch",
     )
-    return out_path
+    return out_path, ctx_path
+
+
+def _last_json_line(out):
+    lines = [line for line in out.splitlines() if line.strip() != ""]
+    if not lines:
+        raise TestFailure("CLI produced no JSON line")
+    try:
+        return json.loads(lines[-1])
+    except ValueError:
+        raise TestFailure("last CLI line is not JSON")
+
+
+def _strict_sample_row(account="示例银行卡", group="餐饮", category="咖啡", currency="CNY", amount="12.34"):
+    return [
+        "支出", "2026-08-15 10:30:00", group, category, amount, account,
+        "", "", "", "", "", "", "合成行", currency, "", "", "", "",
+    ]
+
+
+def test_strict_context_enforcement(layout):
+    skill_dir = layout["skill_dir"]
+    sample_csv = os.path.join(skill_dir, "examples", "sample-ledger.csv")
+    sample_zip = os.path.join(skill_dir, "examples", "photo-package-sample.zip")
+    ctx_fixture = _strict_context_fixture()
+    missing_json = (
+        '{"ok":false,"mode":"strict_context","deliverable":false,'
+        '"errors":[{"code":"context_required","detail":"missing required --ledger-context"}]}\n'
+    )
+    tmp = tempfile.mkdtemp(prefix="rstar-strict-selftest-")
+    try:
+        # Four commands must fail with exact strict JSON and create no artifact.
+        rc, out, err = _run_cli(validate_ledger_table.main, [sample_csv, "--json"])
+        _assert(rc == 2 and out == missing_json and err == "", "validate --json missing context mismatch")
+        rc, out, err = _run_cli(validate_ledger_table.main, [sample_csv])
+        _assert(rc == 2 and out == "", "validate text missing context must exit 2 silently on stdout")
+        _assert(
+            err.startswith("error: context_required: missing required --ledger-context\n"),
+            "validate text missing context stderr mismatch: %r" % (err,),
+        )
+        _assert("usage: validate_ledger_table.py" in err, "validate text missing context must print usage")
+        rc, out, err = _run_cli(validate_photo_package.main, [sample_zip])
+        _assert(rc == 2 and out == missing_json, "photo validate missing context mismatch")
+
+        photos_dir = os.path.join(tmp, "photos")
+        os.makedirs(photos_dir)
+        mapping_path = os.path.join(tmp, "mapping.csv")
+        _write_synthetic_mapping(mapping_path, [[1, "a.png", 1]])
+        with open(os.path.join(photos_dir, "a.png"), "wb") as handle:
+            handle.write(_make_png("a"))
+        missing_build = os.path.join(tmp, "missing-build.zip")
+        rc, out, err = _run_cli(build_photo_package.main, [
+            "--ledger", sample_csv,
+            "--mapping", mapping_path,
+            "--photos-dir", photos_dir,
+            "--out", missing_build,
+        ])
+        _assert(rc == 2 and out == missing_json, "build missing context mismatch: %r" % (out,))
+        _assert(not os.path.exists(missing_build), "failed build missing context left an artifact")
+        missing_export = os.path.join(tmp, "missing-export.zip")
+        rc, out, err = _run_cli(export_photo_package.main, [
+            "--ledger", sample_csv,
+            "--photos-dir", photos_dir,
+            "--mapping", mapping_path,
+            "--out", missing_export,
+        ])
+        _assert(rc == 2 and out == missing_json, "export missing context mismatch: %r" % (out,))
+        _assert(not os.path.exists(missing_export), "failed export missing context left an artifact")
+
+        # Old --book-base escape hatch is rejected, alone or with strict context.
+        ctx_path = os.path.join(tmp, "context.json")
+        _write_context(ctx_path, ctx_fixture)
+        rc, out, err = _run_cli(validate_ledger_table.main, [sample_csv, "--book-base", "CNY", "--json"])
+        _assert(rc == 2 and json.loads(out)["errors"][0]["code"] == "context_required", "book-base alone must fail")
+        rc, out, err = _run_cli(
+            validate_ledger_table.main,
+            [sample_csv, "--ledger-context", ctx_path, "--book-base", "CNY", "--json"],
+        )
+        _assert(rc == 2, "book-base with strict context must fail")
+        _assert(json.loads(out)["errors"][0]["code"] == "context_option_conflict", "book-base conflict code mismatch")
+        _assert(json.loads(out)["deliverable"] is False, "book-base conflict must not be deliverable")
+
+        # Structural context errors: exit 2 with stable codes and no ok:true.
+        structural_cases = []
+        bad = dict(ctx_fixture)
+        bad["schema"] = "wrong"
+        structural_cases.append((bad, "context_schema_unsupported"))
+        bad = dict(ctx_fixture)
+        bad["extra"] = 1
+        structural_cases.append((bad, "context_unknown_field"))
+        bad = dict(ctx_fixture)
+        bad.pop("accounts")
+        structural_cases.append((bad, "context_incomplete"))
+        bad = dict(ctx_fixture)
+        bad["accounts"] = ["甲", "甲"]
+        structural_cases.append((bad, "context_incomplete"))
+        bad = dict(ctx_fixture)
+        bad["groups"] = {}
+        structural_cases.append((bad, "context_incomplete"))
+        bad = dict(ctx_fixture)
+        bad["currencies"] = []
+        structural_cases.append((bad, "context_incomplete"))
+        for index, (obj, expected_code) in enumerate(structural_cases):
+            bad_path = os.path.join(tmp, "bad-context-%d.json" % index)
+            _write_context(bad_path, obj)
+            rc, out, err = _run_cli(validate_ledger_table.main, [sample_csv, "--ledger-context", bad_path, "--json"])
+            _assert(rc == 2, "structural context case %d must exit 2" % index)
+            payload = json.loads(out)
+            _assert(payload["ok"] is False and payload["deliverable"] is False, "structural failure payload mismatch")
+            _assert(payload["errors"][0]["code"] == expected_code, "structural context code mismatch: %s" % out)
+        invalid_json = os.path.join(tmp, "invalid.json")
+        with open(invalid_json, "wb") as handle:
+            handle.write(b"{not-json")
+        rc, out, err = _run_cli(validate_ledger_table.main, [sample_csv, "--ledger-context", invalid_json, "--json"])
+        _assert(rc == 2 and json.loads(out)["errors"][0]["code"] == "context_invalid_json", "invalid JSON code mismatch")
+        missing_ctx = os.path.join(tmp, "does-not-exist.json")
+        rc, out, err = _run_cli(validate_ledger_table.main, [sample_csv, "--ledger-context", missing_ctx, "--json"])
+        _assert(rc == 2 and json.loads(out)["errors"][0]["code"] == "context_unreadable", "missing context code mismatch")
+
+        # Strict account/group/category references must reject unknown names.
+        missing_refs = [
+            (_strict_sample_row(account="不存在账户"), "account_missing", "账户"),
+            (_strict_sample_row(group="不存在大类"), "group_missing", "大类"),
+            (_strict_sample_row(category="不存在小类"), "category_missing", "小类"),
+        ]
+        for index, (row, expected_code, expected_column) in enumerate(missing_refs):
+            ledger_path = os.path.join(tmp, "refs-%d.csv" % index)
+            with open(ledger_path, "wb") as handle:
+                handle.write(ledger_common.write_csv_bytes(ledger_common.STANDARD_HEADERS, [row], include_bom=True))
+            rc, out, err = _run_cli(
+                validate_ledger_table.main,
+                [ledger_path, "--ledger-context", ctx_path, "--json"],
+            )
+            _assert(rc == 1, "unknown reference %d must fail validation" % index)
+            payload = json.loads(out)
+            errors = payload["errors"]
+            _assert(
+                any(e["code"] == expected_code and e["column"] == expected_column for e in errors),
+                "unknown reference %d expected %s, got %s" % (index, expected_code, errors),
+            )
+
+        # Members rule: optional without loan counterparty; required/validated with it.
+        loan_no_member = [
+            "借贷", "2026-08-19 14:20:00", "借出", "", "200.00", "示例现金",
+            "", "", "", "", "", "", "合成借出", "CNY", "", "", "", "",
+        ]
+        loan_with_member = list(loan_no_member)
+        loan_with_member[11] = "示例联系人"
+        no_members_ctx = dict(ctx_fixture)
+        no_members_ctx.pop("members")
+        no_members_path = os.path.join(tmp, "no-members.json")
+        _write_context(no_members_path, no_members_ctx)
+        loan_no_member_path = os.path.join(tmp, "loan-no-member.csv")
+        with open(loan_no_member_path, "wb") as handle:
+            handle.write(
+                ledger_common.write_csv_bytes(ledger_common.STANDARD_HEADERS, [loan_no_member], include_bom=True)
+            )
+        rc, out, err = _run_cli(
+            validate_ledger_table.main,
+            [loan_no_member_path, "--ledger-context", no_members_path, "--json"],
+        )
+        _assert(rc == 0 and json.loads(out)["ok"] is True, "loan without counterparty may omit members")
+        loan_with_member_path = os.path.join(tmp, "loan-with-member.csv")
+        with open(loan_with_member_path, "wb") as handle:
+            handle.write(
+                ledger_common.write_csv_bytes(ledger_common.STANDARD_HEADERS, [loan_with_member], include_bom=True)
+            )
+        rc, out, err = _run_cli(
+            validate_ledger_table.main,
+            [loan_with_member_path, "--ledger-context", no_members_path, "--json"],
+        )
+        _assert(rc == 2 and json.loads(out)["errors"][0]["code"] == "context_incomplete", "missing members key must fail")
+        for members_value, expected_code, expected_rc in (
+            ([], "member_missing", 1),
+            (["示例联系人", "示例联系人"], "member_ambiguous", 1),
+        ):
+            member_ctx = dict(ctx_fixture)
+            member_ctx["members"] = members_value
+            member_path = os.path.join(tmp, "members-%d.json" % expected_rc + str(len(members_value)))
+            _write_context(member_path, member_ctx)
+            rc, out, err = _run_cli(
+                validate_ledger_table.main,
+                [loan_with_member_path, "--ledger-context", member_path, "--json"],
+            )
+            _assert(rc == expected_rc, "member context expected rc %d" % expected_rc)
+            payload = json.loads(out)
+            codes = [e["code"] for e in payload["errors"]]
+            _assert(expected_code in codes, "expected %s in %s" % (expected_code, codes))
+
+        # Currency rows only fail when referenced, with stable codes.
+        def _currency_ctx(currency_code, **overrides):
+            obj = {
+                "schema": "rstar-book-context.v1",
+                "base_currency": "CNY",
+                "currencies": [
+                    {"code": "CNY", "name": "人民币", "decimals": 2, "enabled": True, "deleted": False, "decimals_unknown": False},
+                    {"code": currency_code, "name": "外币", "decimals": 2, "enabled": True, "deleted": False, "decimals_unknown": False},
+                ],
+                "accounts": ["示例银行卡"],
+                "members": [],
+                "groups": {"支出": {"餐饮": ["咖啡"]}},
+            }
+            for entry in obj["currencies"]:
+                if entry["code"] == currency_code:
+                    entry.update(overrides)
+            return obj
+
+        def _foreign_row(currency_code):
+            row = _strict_sample_row(currency=currency_code)
+            row[16] = "10.00"
+            row[17] = "7123"
+            return row
+
+        for overrides, expected_code in (
+            ({"enabled": False}, "currency_disabled"),
+            ({"deleted": True}, "currency_unknown"),
+            ({"decimals_unknown": True}, "currency_decimals_unsupported"),
+            ({"decimals": 3}, "currency_decimals_unsupported"),
+        ):
+            cur_ctx_path = os.path.join(tmp, "cur-%s.json" % expected_code)
+            _write_context(cur_ctx_path, _currency_ctx("USD", **overrides))
+            cur_ledger = os.path.join(tmp, "cur-%s.csv" % expected_code)
+            with open(cur_ledger, "wb") as handle:
+                handle.write(
+                    ledger_common.write_csv_bytes(
+                        ledger_common.STANDARD_HEADERS,
+                        [_foreign_row("USD")],
+                        include_bom=True,
+                    )
+                )
+            rc, out, err = _run_cli(
+                validate_ledger_table.main,
+                [cur_ledger, "--ledger-context", cur_ctx_path, "--json"],
+            )
+            _assert(rc == 1, "currency case %s must fail row validation" % expected_code)
+            codes = [e["code"] for e in json.loads(out)["errors"]]
+            _assert(expected_code in codes, "currency case expected %s, got %s" % (expected_code, codes))
+        unknown_row = _foreign_row("USD")
+        cur_ledger = os.path.join(tmp, "cur-unknown.csv")
+        with open(cur_ledger, "wb") as handle:
+            handle.write(
+                ledger_common.write_csv_bytes(ledger_common.STANDARD_HEADERS, [unknown_row], include_bom=True)
+            )
+        cur_ctx_path = os.path.join(tmp, "cur-no-usd.json")
+        _write_context(cur_ctx_path, {
+            "schema": "rstar-book-context.v1",
+            "base_currency": "CNY",
+            "currencies": [
+                {"code": "CNY", "name": "人民币", "decimals": 2, "enabled": True, "deleted": False, "decimals_unknown": False},
+            ],
+            "accounts": ["示例银行卡"],
+            "members": [],
+            "groups": {"支出": {"餐饮": ["咖啡"]}},
+        })
+        rc, out, err = _run_cli(
+            validate_ledger_table.main,
+            [cur_ledger, "--ledger-context", cur_ctx_path, "--json"],
+        )
+        _assert(rc == 1 and "currency_unknown" in [e["code"] for e in json.loads(out)["errors"]], "unknown currency code mismatch")
+
+        # Unused special currencies are allowed in context.
+        unused_ctx_path = os.path.join(tmp, "unused-special.json")
+        unused_ctx = _currency_ctx("KWD", decimals=3, enabled=False)
+        _write_context(unused_ctx_path, unused_ctx)
+        cny_ledger = os.path.join(tmp, "cny-only.csv")
+        with open(cny_ledger, "wb") as handle:
+            handle.write(
+                ledger_common.write_csv_bytes(
+                    ledger_common.STANDARD_HEADERS,
+                    [_strict_sample_row()],
+                    include_bom=True,
+                )
+            )
+        rc, out, err = _run_cli(
+            validate_ledger_table.main,
+            [cny_ledger, "--ledger-context", unused_ctx_path, "--json"],
+        )
+        _assert(rc == 0 and json.loads(out)["ok"] is True, "unused special currencies must not fail")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return 12
+
+
+def test_make_book_context():
+    tmp = tempfile.mkdtemp(prefix="rstar-wizard-selftest-")
+    try:
+        out_path = os.path.join(tmp, "ctx.json")
+        wizard_input = "\n".join([
+            "CNY",
+            "2",
+            "人民币",
+            "USD,美元,2,true,false,false",
+            "",
+            "示例银行卡",
+            "示例现金",
+            "",
+            "支出,餐饮,咖啡;正餐",
+            "收入,薪资,工资",
+            "",
+            "示例联系人",
+            "",
+        ]) + "\n"
+        rc, out, err = _run_cli(make_book_context.main, ["--out", out_path], stdin_text=wizard_input)
+        _assert(rc == 0, "wizard failed: %s %s" % (out, err))
+        _assert(
+            out.endswith('{"ok":true,"mode":"strict_context","deliverable":true,"out":"ctx.json"}\n'),
+            "wizard success output mismatch: %r" % (out,),
+        )
+        ctx = ledger_common.load_strict_context(out_path)
+        _assert(ctx["base_code"] == "CNY" and ctx["base_decimals"] == 2, "wizard base currency mismatch")
+        _assert("USD" in ctx["currencies_by_code"], "wizard currency missing")
+        _assert("示例银行卡" in ctx["accounts"] and "示例现金" in ctx["accounts"], "wizard accounts mismatch")
+        _assert("咖啡" in ctx["categories_by_type_group"][(0, "餐饮")], "wizard category missing")
+        _assert(ctx["members"].get("示例联系人") == 1, "wizard member missing")
+
+        bad_out = os.path.join(tmp, "bad.json")
+        rc, out, err = _run_cli(make_book_context.main, ["--out", bad_out], stdin_text="CNY\n3\n")
+        _assert(rc == 1, "wizard invalid decimals must fail")
+        _assert("decimals must be 0 or 2" in err, "wizard decimals error missing")
+        _assert(not os.path.exists(bad_out), "wizard failure left an output file")
+
+        dup_input = "\n".join([
+            "CNY",
+            "2",
+            "人民币",
+            "",
+            "示例银行卡",
+            "示例银行卡",
+            "",
+            "支出,餐饮",
+            "",
+            "",
+        ]) + "\n"
+        rc, out, err = _run_cli(make_book_context.main, ["--out", bad_out], stdin_text=dup_input)
+        _assert(rc == 2, "wizard duplicate account must fail strict validation with exit 2")
+        _assert("context_incomplete" in err, "wizard duplicate account error code missing")
+        _assert(not os.path.exists(bad_out), "wizard strict failure left an output file")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return 4
+
+
+def test_safe_convert(layout):
+    tmp = tempfile.mkdtemp(prefix="rstar-safeconvert-selftest-")
+    try:
+        ctx_obj = {
+            "schema": "rstar-book-context.v1",
+            "base_currency": "CNY",
+            "currencies": [
+                {"code": "CNY", "name": "人民币", "decimals": 2, "enabled": True, "deleted": False, "decimals_unknown": False},
+            ],
+            "accounts": ["示例银行卡"],
+            "members": [],
+            "groups": {"支出": {"餐饮": ["咖啡"]}},
+        }
+        ctx_path = os.path.join(tmp, "context.json")
+        _write_context(ctx_path, ctx_obj)
+        with open(ctx_path, "rb") as handle:
+            ctx_raw = handle.read()
+        header = ["交易时间", "金额", "方向", "大类", "小类", "账户", "备注"]
+        source_rows = [
+            ["2026-08-15 10:30:00", "12.34", "支出", "餐饮", "咖啡", "银行卡", "合成一"],
+            ["2026-08-15 11:00:00", "5.00", "支出", "餐饮", "咖啡", "银行卡", "合成二"],
+            ["2026-08-15 12:00:00", "9.99", "支出", "餐饮", "咖啡", "银行卡", "跳过"],
+        ]
+        source_path = os.path.join(tmp, "input.csv")
+        source_raw = ledger_common.write_csv_bytes(header, source_rows, include_bom=True)
+        with open(source_path, "wb") as handle:
+            handle.write(source_raw)
+
+        target_columns = {}
+        for name in ledger_common.STANDARD_HEADERS:
+            target_columns[name] = None
+        target_columns.update({
+            "类型": "方向",
+            "日期": "交易时间",
+            "大类": "大类",
+            "小类": "小类",
+            "金额": "金额",
+            "账户": "账户",
+            "备注": "备注",
+        })
+        draft = {
+            "schema": "rstar-mapping.v1",
+            "mapping_id": "synthetic-mapping",
+            "mapping_version": 1,
+            "status": "draft",
+            "source_format": "csv",
+            "source_header_sha256": ledger_common.canonical_header_sha256(tuple(header)),
+            "source_file_sha256": _sha256_bytes(source_raw),
+            "context_sha256": _sha256_bytes(ctx_raw),
+            "target_columns": target_columns,
+            "ignored_columns": [],
+            "enums": {
+                "类型": {"支出": "支出", "收入": "收入"},
+                "大类": {"餐饮": "餐饮"},
+                "小类": {"咖啡": "咖啡"},
+                "账户": {"银行卡": "示例银行卡"},
+            },
+            "amount_strategy": {"mode": "direct"},
+            "date_strategy": {"mode": "standard"},
+            "exclude_rules": [{"column": "备注", "equals": "跳过", "reason": "user_excluded"}],
+            "ambiguities": [],
+            "confirmations": [],
+        }
+        draft_path = os.path.join(tmp, "mapping.draft.json")
+        _write_json_file(draft_path, draft)
+        confirmed_path = os.path.join(tmp, "mapping.confirmed.json")
+        out_path = os.path.join(tmp, "out", "standard.csv")
+        receipt_dir = os.path.join(tmp, "receipts")
+
+        # Draft mapping is rejected by run.
+        rc, out, err = _run_cli(safe_convert.main, [
+            "run", "--source", source_path, "--mapping", draft_path,
+            "--context", ctx_path, "--out", out_path, "--receipt-dir", receipt_dir,
+        ])
+        _assert(rc == 1, "draft mapping run must fail")
+        _assert(_last_json_line(out)["errors"][0]["code"] == "mapping_not_confirmed", "draft mapping code mismatch")
+        _assert(not os.path.exists(out_path), "draft mapping run left an output")
+        _assert(not os.path.exists(receipt_dir), "draft mapping run left receipts")
+
+        # Missing context is rejected with strict JSON.
+        rc, out, err = _run_cli(safe_convert.main, [
+            "run", "--source", source_path, "--mapping", draft_path,
+            "--out", out_path, "--receipt-dir", receipt_dir,
+        ])
+        _assert(rc == 2 and json.loads(out)["errors"][0]["code"] == "context_required", "safe_convert missing context mismatch")
+
+        # Confirm is interactive only; --yes is not accepted and abort writes nothing.
+        rc, out, err = _run_cli(safe_convert.main, [
+            "confirm", "--source", source_path, "--mapping", draft_path,
+            "--context", ctx_path, "--out", confirmed_path,
+        ], stdin_text="CONFIRM\n")
+        _assert(rc == 0, "confirm failed: %s %s" % (out, err))
+        _assert(_last_json_line(out)["mapping_status"] == "confirmed", "confirm output missing confirmed status")
+        _assert(os.path.isfile(confirmed_path), "confirmed mapping not written")
+
+        rc, out, err = _run_cli(safe_convert.main, [
+            "confirm", "--source", source_path, "--mapping", draft_path,
+            "--context", ctx_path, "--out", os.path.join(tmp, "no.json"),
+        ], stdin_text="no\n")
+        _assert(rc == 1 and _last_json_line(out)["errors"][0]["code"] == "confirmation_aborted", "confirm abort mismatch")
+        _assert(not os.path.exists(os.path.join(tmp, "no.json")), "confirm abort left an output")
+        rc, out, err = _run_cli(safe_convert.main, [
+            "confirm", "--source", source_path, "--mapping", draft_path,
+            "--context", ctx_path, "--out", os.path.join(tmp, "yes.json"), "--yes",
+        ])
+        _assert(rc == 2 and "unknown option --yes" in err, "confirm --yes must be rejected")
+        _assert(not os.path.exists(os.path.join(tmp, "yes.json")), "confirm --yes left an output")
+
+        # Run produces deterministic output and receipt; receipt does not alter output bytes.
+        rc, out, err = _run_cli(safe_convert.main, [
+            "run", "--source", source_path, "--mapping", confirmed_path,
+            "--context", ctx_path, "--out", out_path, "--receipt-dir", receipt_dir,
+        ])
+        _assert(rc == 0, "safe_convert run failed: %s %s" % (out, err))
+        run_payload = json.loads(out)
+        _assert(
+            run_payload.get("ok") is True
+            and run_payload.get("mode") == "strict_context"
+            and run_payload.get("deliverable") is True
+            and run_payload.get("command") == "run"
+            and run_payload.get("verdict") == "ok",
+            "run output shape mismatch: %s" % out,
+        )
+        _assert(
+            run_payload.get("input_data_rows") == 3
+            and run_payload.get("output_data_rows") == 2
+            and run_payload.get("excluded_count") == 1,
+            "run row conservation mismatch: %s" % out,
+        )
+        _assert(os.path.isfile(out_path), "run output missing")
+        with open(out_path, "rb") as handle:
+            output_raw = handle.read()
+        _assert(_sha256_bytes(output_raw) == run_payload.get("output_sha256"), "run output hash mismatch")
+        _assert(os.path.isfile(os.path.join(receipt_dir, "README")), "receipt README missing")
+        run_dirs = [name for name in os.listdir(receipt_dir) if os.path.isdir(os.path.join(receipt_dir, name))]
+        _assert(len(run_dirs) == 1, "expected one receipt run directory")
+        run_dir = os.path.join(receipt_dir, run_dirs[0])
+        receipt_path = os.path.join(run_dir, "rstar-artifact-receipt.v1.json")
+        mapping_snapshot = os.path.join(run_dir, "rstar-mapping.v1.json")
+        context_snapshot = os.path.join(run_dir, "book-context.v1.json")
+        for path in (receipt_path, mapping_snapshot, context_snapshot):
+            _assert(os.path.isfile(path), "receipt file missing: " + os.path.basename(path))
+        with open(receipt_path, "rb") as handle:
+            receipt_bytes = handle.read()
+        receipt_obj = json.loads(receipt_bytes.decode("utf-8"))
+        _assert(
+            receipt_obj.get("verdict") == "ok"
+            and receipt_obj.get("mode") == "strict_context"
+            and receipt_obj.get("delivery") == "final"
+            and receipt_obj.get("input_data_rows") == 3
+            and receipt_obj.get("output_data_rows") == 2
+            and receipt_obj.get("excluded_count") == 1,
+            "receipt fields mismatch",
+        )
+
+        rc, out, err = _run_cli(safe_convert.main, [
+            "verify", "--source", source_path, "--mapping", confirmed_path,
+            "--context", ctx_path, "--artifact", out_path, "--receipt-dir", receipt_dir,
+        ])
+        _assert(rc == 0, "verify failed: %s %s" % (out, err))
+        verify_payload = json.loads(out)
+        _assert(
+            verify_payload.get("ok") is True
+            and verify_payload.get("mode") == "strict_context"
+            and verify_payload.get("deliverable") is True
+            and verify_payload.get("command") == "verify"
+            and verify_payload.get("verdict") == "ok"
+            and verify_payload.get("output_sha256") == run_payload.get("output_sha256"),
+            "verify output mismatch: %s" % out,
+        )
+        rc, out, err = _run_cli(safe_convert.main, [
+            "run", "--source", source_path, "--mapping", confirmed_path,
+            "--context", ctx_path, "--out", out_path, "--receipt-dir", receipt_dir,
+        ])
+        _assert(rc == 0, "second run failed")
+        with open(out_path, "rb") as handle:
+            _assert(handle.read() == output_raw, "repeated run output is not deterministic")
+        with open(receipt_path, "rb") as handle:
+            _assert(handle.read() == receipt_bytes, "repeated run receipt is not deterministic")
+
+        # Tampered receipt, output, mapping and context must all fail verify.
+        with open(receipt_path, "wb") as handle:
+            handle.write(receipt_bytes.replace(b'"verdict":"ok"', b'"verdict":"no"', 1))
+        rc, out, err = _run_cli(safe_convert.main, [
+            "verify", "--source", source_path, "--mapping", confirmed_path,
+            "--context", ctx_path, "--artifact", out_path, "--receipt-dir", receipt_dir,
+        ])
+        _assert(rc == 1, "tampered receipt must fail verify")
+        _assert(_last_json_line(out)["errors"][0]["code"] == "receipt_mismatch", "tampered receipt code mismatch")
+        with open(receipt_path, "wb") as handle:
+            handle.write(receipt_bytes)
+
+        tampered_out = output_raw + b"\n"
+        with open(out_path, "wb") as handle:
+            handle.write(tampered_out)
+        rc, out, err = _run_cli(safe_convert.main, [
+            "verify", "--source", source_path, "--mapping", confirmed_path,
+            "--context", ctx_path, "--artifact", out_path, "--receipt-dir", receipt_dir,
+        ])
+        _assert(rc == 1 and _last_json_line(out)["errors"][0]["code"] == "artifact_mismatch", "tampered output must fail")
+        with open(out_path, "wb") as handle:
+            handle.write(output_raw)
+
+        with open(confirmed_path, "rb") as handle:
+            confirmed_raw = handle.read()
+        with open(confirmed_path, "wb") as handle:
+            handle.write(confirmed_raw + b" ")
+        rc, out, err = _run_cli(safe_convert.main, [
+            "verify", "--source", source_path, "--mapping", confirmed_path,
+            "--context", ctx_path, "--artifact", out_path, "--receipt-dir", receipt_dir,
+        ])
+        _assert(rc == 1, "tampered mapping must fail verify")
+        _assert(
+            _last_json_line(out)["errors"][0]["code"] in (
+                "receipt_snapshot_mismatch",
+                "receipt_mismatch",
+                "receipt_missing",
+            ),
+            "tampered mapping code mismatch: %s" % out,
+        )
+        with open(confirmed_path, "wb") as handle:
+            handle.write(confirmed_raw)
+
+        with open(ctx_path, "wb") as handle:
+            handle.write(ctx_raw + b" ")
+        rc, out, err = _run_cli(safe_convert.main, [
+            "verify", "--source", source_path, "--mapping", confirmed_path,
+            "--context", ctx_path, "--artifact", out_path, "--receipt-dir", receipt_dir,
+        ])
+        _assert(rc == 1, "tampered context must fail verify")
+        _assert(_last_json_line(out)["errors"][0]["code"] == "mapping_context_mismatch", "tampered context code mismatch")
+        with open(ctx_path, "wb") as handle:
+            handle.write(ctx_raw)
+
+        # Hand-written receipt with matching snapshots still fails byte compare.
+        fake_receipt = receipt_bytes.replace(b'"verdict":"ok"', b'"verdict":"ok","extra":1', 1)
+        with open(receipt_path, "wb") as handle:
+            handle.write(fake_receipt)
+        rc, out, err = _run_cli(safe_convert.main, [
+            "verify", "--source", source_path, "--mapping", confirmed_path,
+            "--context", ctx_path, "--artifact", out_path, "--receipt-dir", receipt_dir,
+        ])
+        _assert(rc == 1 and _last_json_line(out)["errors"][0]["code"] == "receipt_mismatch", "hand-written receipt must fail")
+        with open(receipt_path, "wb") as handle:
+            handle.write(receipt_bytes)
+
+        # No receipt / old CLI output without receipt must fail verify.
+        empty_receipts = os.path.join(tmp, "empty-receipts")
+        rc, out, err = _run_cli(safe_convert.main, [
+            "verify", "--source", source_path, "--mapping", confirmed_path,
+            "--context", ctx_path, "--artifact", out_path, "--receipt-dir", empty_receipts,
+        ])
+        _assert(rc == 1 and _last_json_line(out)["errors"][0]["code"] == "receipt_missing", "missing receipt must fail")
+
+        # Model-forged confirmation is rejected.
+        forged = dict(draft)
+        forged["status"] = "confirmed"
+        forged["confirmations"] = [{
+            "confirmed_by": "model",
+            "method": "interactive_confirm",
+            "draft_mapping_sha256": "0" * 64,
+            "source_file_sha256": draft["source_file_sha256"],
+            "source_header_sha256": draft["source_header_sha256"],
+            "context_sha256": draft["context_sha256"],
+        }]
+        forged_path = os.path.join(tmp, "mapping.forged.json")
+        _write_json_file(forged_path, forged)
+        rc, out, err = _run_cli(safe_convert.main, [
+            "run", "--source", source_path, "--mapping", forged_path,
+            "--context", ctx_path, "--out", os.path.join(tmp, "forged-out.csv"),
+            "--receipt-dir", receipt_dir,
+        ])
+        _assert(rc == 1, "forged confirmation must fail")
+        _assert(_last_json_line(out)["errors"][0]["code"] == "mapping_confirmation_mismatch", "forged confirmation code mismatch")
+
+        # Cleanup removes orphan staging/part files and keeps published receipts.
+        orphan_dir = os.path.join(receipt_dir, "orphan-run")
+        os.makedirs(orphan_dir)
+        with open(os.path.join(orphan_dir, "garbage.txt"), "wb") as handle:
+            handle.write(b"x")
+        with open(os.path.join(receipt_dir, "leftover.part"), "wb") as handle:
+            handle.write(b"x")
+        staging_dir = os.path.join(receipt_dir, "staging")
+        os.makedirs(staging_dir)
+        with open(os.path.join(staging_dir, "old.part"), "wb") as handle:
+            handle.write(b"x")
+        rc, out, err = _run_cli(safe_convert.main, [
+            "run", "--source", source_path, "--mapping", confirmed_path,
+            "--context", ctx_path, "--out", out_path, "--receipt-dir", receipt_dir,
+        ])
+        _assert(rc == 0, "cleanup run failed: %s %s" % (out, err))
+        _assert(not os.path.exists(orphan_dir), "orphan receipt dir not cleaned")
+        _assert(not os.path.exists(os.path.join(receipt_dir, "leftover.part")), "orphan part file not cleaned")
+        _assert(not os.path.exists(staging_dir), "staging dir not cleaned")
+        _assert(os.path.isfile(receipt_path), "cleanup removed valid receipt")
+        _assert(os.path.isfile(out_path), "cleanup removed published output")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return 14
 
 
 def main(argv):
@@ -1588,6 +2406,9 @@ def main(argv):
         n_vectors = test_vectors(layout)
         n_security = test_xlsx_security_and_legacy()
         n_rt = test_roundtrip_and_desensitization()
+        n_strict = test_strict_context_enforcement(layout)
+        n_wizard = test_make_book_context()
+        n_safe = test_safe_convert(layout)
         n_photo_examples = test_photo_examples(layout)
         n_photo_vectors = test_photo_vectors(layout)
     except TestFailure as exc:
@@ -1600,7 +2421,7 @@ def main(argv):
     sys.stdout.write("standard-ledger-v1.md sha256: %s\n" % digest)
     sys.stdout.write("photo-package-v1.md sha256: %s\n" % photo_digest)
     sys.stdout.write(
-        "self_test (%s): PASS (scripts=%d, samples=%d, vectors=%d, security=%d, roundtrip_privacy=%d, photo_examples=%d, photo_vectors=%d)\n"
+        "self_test (%s): PASS (scripts=%d, samples=%d, vectors=%d, security=%d, roundtrip_privacy=%d, strict_context=%d, wizard=%d, safe_convert=%d, photo_examples=%d, photo_vectors=%d)\n"
         % (
             layout["mode"],
             n_scripts,
@@ -1608,6 +2429,9 @@ def main(argv):
             n_vectors,
             n_security,
             n_rt,
+            n_strict,
+            n_wizard,
+            n_safe,
             n_photo_examples,
             n_photo_vectors,
         )

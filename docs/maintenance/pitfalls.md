@@ -266,18 +266,22 @@ bash scripts/check-rule-skill.sh
 - Skill 内三个工具（Python 3.8+ 标准库、零联网、只读输入、写输出 ZIP）：
 
   ```sh
-  # 导入制作（3 列映射：数据行号,图片路径,顺序；可选 --strip-metadata）
+  # 导入制作（3 列映射：数据行号,图片路径,顺序；必填严格 --ledger-context；可选 --strip-metadata）
   python3 skills/rstar-ledger-converter/scripts/build_photo_package.py \
     --ledger <标准18列.csv|.xlsx> --mapping <mapping.csv> --photos-dir <dir> \
+    --ledger-context <book-context.v1.json> \
     --out <photo-package.zip> [--strip-metadata]
 
   # 导出制作（固定 ledger.csv + photos.csv + photos/r<行>/<序>_<sha>.<ext> + export-manifest.json）
   python3 skills/rstar-ledger-converter/scripts/export_photo_package.py \
     --ledger <标准18列.csv|.xlsx> --photos-dir <dir> --mapping <mapping.csv> \
+    --ledger-context <book-context.v1.json> \
     --out <export-package.zip> [--exported-at-ms <i64>]
 
-  # 统一离线校验（导入包/导出包；输出 {"ok":...,"errors":[...]}）
-  python3 skills/rstar-ledger-converter/scripts/validate_photo_package.py <package.zip>
+  # 统一离线校验（导入包/导出包；必填严格 --ledger-context；成功输出
+  # {"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}，缺 context 退出 2 + context_required）
+  python3 skills/rstar-ledger-converter/scripts/validate_photo_package.py <package.zip> \
+    --ledger-context <book-context.v1.json>
   ```
 
 - 常见坑：

@@ -82,7 +82,8 @@ check_photo_package() {
     return 1
   fi
   "${PY_CMD[@]}" skills/rstar-ledger-converter/scripts/validate_photo_package.py \
-    skills/rstar-ledger-converter/examples/photo-package-sample.zip
+    skills/rstar-ledger-converter/examples/photo-package-sample.zip \
+    --ledger-context skills/rstar-ledger-converter/examples/sample-ledger-context.json
 }
 
 fail=0
@@ -207,7 +208,7 @@ step "check-import-skill" \
   bash scripts/check-import-skill.sh
 
 step "check-photo-package" \
-  "python skills/rstar-ledger-converter/scripts/validate_photo_package.py skills/rstar-ledger-converter/examples/photo-package-sample.zip" \
+  "python skills/rstar-ledger-converter/scripts/validate_photo_package.py skills/rstar-ledger-converter/examples/photo-package-sample.zip --ledger-context skills/rstar-ledger-converter/examples/sample-ledger-context.json" \
   check_photo_package
 
 restore_lock

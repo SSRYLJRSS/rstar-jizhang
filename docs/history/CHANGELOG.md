@@ -300,3 +300,8 @@ JPEG 85 白底、不承诺与记账页逐字节一致；崩溃瞬间孤儿按阈
 
 - 新增 [ADR-0094](../adr/ADR-0094-unify-record-panel-ui.md)：owner 2026-12-22 在 Orca item 89 批准按最终方案开工，记录无障碍 `TYPE_ACCESSIBILITY_OVERLAY` 单窗口与首帧顺序、自动/快速共用共享 Flutter 面板与独立操作栏、`RecordPanelHost`/`RecordPanelState`/`SaveOperation` 与三释放路径、`rstar/record_panel` 通道与 `nativePanelData` 内部 JSON 升版、分类预解析与首页常用规则、SPIKE-1 阻塞门、不做静默原生回退以及回滚/数据前向与后向冒烟；本卡只改文档，不改业务代码、不重编。
 - 在 ADR-0020/0024/0037/0066/0073/0077/0078/0079/0083/0093 的状态行补充 ADR-0094 取代/保留条款并更新 ADR 索引：界面与原生面板 UI、旧 `auto_panel/common_*` 偏好及自动面板时间 overlay 传输的对应部分由 ADR-0094 取代，窗口类型/锁屏/业务/JNI/Rust 落盘/单账本主币与共享滚轮等合同保留。
+
+## 2026-12-22 转换 Skill 严格账本上下文与冻结 photo-package-v1 文档勘误（Item 94-C2）
+
+- 转换 Skill 的 `validate_ledger_table.py`、`build_photo_package.py`、`export_photo_package.py`、`validate_photo_package.py` 统一强制必填严格 `rstar-book-context.v1` 的 `--ledger-context`；缺 context 退出 2 并输出 `context_required`，成功输出带 `mode:"strict_context"` 与 `deliverable:true` 的紧凑 JSON；`csv_xlsx_convert.py` 删除 `--allow-nonstandard-header` 并改为原子写。
+- 冻结规范 `docs/import/photo-package-v1.md` 仅作文档勘误：§11/§13 CLI 示例补 `--ledger-context`、§11.4 输出说明改为严格 JSON 形状；格式、字段与值域未改。同步重算 `docs/import/photo-package-v1.sha256` 与 Skill 副本及其 `.sha256`，`standard-ledger-v1.md/.sha256` 保持不动。

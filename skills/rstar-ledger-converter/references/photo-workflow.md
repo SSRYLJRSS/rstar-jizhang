@@ -26,7 +26,7 @@
 
 ### 第 1 步：先把账单转成标准 18 列并定稿
 
-按 [SKILL.md](../SKILL.md) 的转换流程生成标准 18 列 CSV/XLSX，并用 `validate_ledger_table.py` 校验到 0 错。之后保存好，不要再改这份账单（以后补图需要原文件字节一致）。
+按 [SKILL.md](../SKILL.md) 的转换流程生成标准 18 列 CSV/XLSX，并用 `validate_ledger_table.py` 加上完整严格 `--ledger-context` 校验到 0 错。之后保存好，不要再改这份账单（以后补图需要原文件字节一致）；后续图文包制作与校验也都要带同一份严格 context（格式见 [references/book-context-v1.md](book-context-v1.md)，可用 `scripts/make_book_context.py` 向导生成）。
 
 ### 第 2 步：准备图片和 3 列映射表
 
@@ -55,6 +55,7 @@ python3 scripts/build_photo_package.py \
   --ledger path/to/standard-ledger.csv \
   --mapping path/to/photo-mapping.csv \
   --photos-dir path/to/photos \
+  --ledger-context path/to/book-context.v1.json \
   --out path/to/photo-package.zip \
   --strip-metadata
 ```
@@ -66,6 +67,7 @@ python3 scripts/export_photo_package.py \
   --ledger path/to/standard-ledger.csv \
   --photos-dir path/to/photos \
   --mapping path/to/photo-mapping.csv \
+  --ledger-context path/to/book-context.v1.json \
   --out path/to/export-package.zip \
   --exported-at-ms 1766300000000
 ```
@@ -77,13 +79,14 @@ python3 scripts/export_photo_package.py \
 - `photos.csv` 里的 `图片顺序` 会按实际放进包的图片，每行重新从 1 连续编号；原来的顺序只记在 `export-manifest.json` 的 `source_order` 里。
 - 全部图片都被跳过时，仍会生成合法的零图包（账单 + 仅表头的 `photos.csv` + `export-manifest.json`），并在清单里列明原因。
 
-**离线校验**（导入包和导出包都用同一个校验器）：
+**离线校验**（导入包和导出包都用同一个校验器，必须带严格 `--ledger-context`）：
 
 ```sh
-python3 scripts/validate_photo_package.py path/to/photo-package.zip
+python3 scripts/validate_photo_package.py path/to/photo-package.zip \
+  --ledger-context path/to/book-context.v1.json
 ```
 
-输出 `{"ok":true,"errors":[]}` 表示 0 错；有错时输出错误码并把退出码置为 1。常见错误码前缀是 `PHOTO_PKG_ERR:`（例如 `invalid_export_manifest`、`hash_mismatch`、`orphan_photo`、`unsafe_path`）。
+输出严格 JSON `{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}` 表示 0 错；有错时输出 `{"ok":false,"mode":"strict_context","deliverable":false,"errors":[...]}` 并把退出码置为 1。缺 `--ledger-context` 退出码 2 并输出 `context_required`，不输出 `ok:true`。常见错误码前缀是 `PHOTO_PKG_ERR:`（例如 `invalid_export_manifest`、`hash_mismatch`、`orphan_photo`、`unsafe_path`）。
 
 ### 第 5 步：在 App 里导入或导出
 
@@ -108,12 +111,14 @@ Skill 自带全部为合成数据的示例：
 在 Skill 根目录执行：
 
 ```sh
-python3 scripts/validate_photo_package.py examples/photo-package-sample.zip
+python3 scripts/validate_photo_package.py examples/photo-package-sample.zip \
+  --ledger-context examples/sample-ledger-context.json
 python3 scripts/build_photo_package.py \
   --ledger examples/sample-ledger.csv \
   --mapping examples/photo-mapping-sample.csv \
   --photos-dir examples/photos-sample \
-  --out build/photo-package-sample.zip
+  --out build/photo-package-sample.zip \
+  --ledger-context examples/sample-ledger-context.json
 ```
 
 ## 限额与常见问题
