@@ -194,6 +194,10 @@ class RecordTransferAccountRow extends StatelessWidget {
     required this.onPickTo,
     this.fromFocusNode,
     this.toFocusNode,
+    this.fromSemanticLabel,
+    this.toSemanticLabel,
+    this.fromSelected,
+    this.toSelected,
     this.hint,
     this.hintKey,
   });
@@ -231,6 +235,18 @@ class RecordTransferAccountRow extends StatelessWidget {
   /// 转入触发焦点节点。
   final FocusNode? toFocusNode;
 
+  /// 转出端无障碍标签（非空时以独立 button/selected 节点暴露）。
+  final String? fromSemanticLabel;
+
+  /// 转入端无障碍标签（非空时以独立 button/selected 节点暴露）。
+  final String? toSemanticLabel;
+
+  /// 转出端是否视为已选（仅语义使用）。
+  final bool? fromSelected;
+
+  /// 转入端是否视为已选（仅语义使用）。
+  final bool? toSelected;
+
   /// 行下方提示文案。
   final String? hint;
 
@@ -250,20 +266,25 @@ class RecordTransferAccountRow extends StatelessWidget {
           child: Row(
             children: <Widget>[
               Expanded(
-                child: InkWell(
-                  focusNode: fromFocusNode,
+                child: _wrapEndpointSemantics(
+                  label: fromSemanticLabel,
+                  selected: fromSelected ?? fromAccount != null,
                   onTap: onPickFrom,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      minHeight: Tokens.rowHeight,
-                    ),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: RecordAccountValue(
-                        account: fromAccount,
-                        comboLabel: fromComboLabel,
-                        unselectedLabel: unselectedLabel,
-                        valueKey: fromKey,
+                  child: InkWell(
+                    focusNode: fromFocusNode,
+                    onTap: onPickFrom,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minHeight: Tokens.rowHeight,
+                      ),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: RecordAccountValue(
+                          account: fromAccount,
+                          comboLabel: fromComboLabel,
+                          unselectedLabel: unselectedLabel,
+                          valueKey: fromKey,
+                        ),
                       ),
                     ),
                   ),
@@ -275,19 +296,24 @@ class RecordTransferAccountRow extends StatelessWidget {
                 color: scheme.onSurfaceVariant,
               ),
               Expanded(
-                child: InkWell(
-                  focusNode: toFocusNode,
+                child: _wrapEndpointSemantics(
+                  label: toSemanticLabel,
+                  selected: toSelected ?? toAccount != null,
                   onTap: onPickTo,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      minHeight: Tokens.rowHeight,
-                    ),
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: RecordAccountValue(
-                        account: toAccount,
-                        unselectedLabel: unselectedLabel,
-                        valueKey: toKey,
+                  child: InkWell(
+                    focusNode: toFocusNode,
+                    onTap: onPickTo,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minHeight: Tokens.rowHeight,
+                      ),
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: RecordAccountValue(
+                          account: toAccount,
+                          unselectedLabel: unselectedLabel,
+                          valueKey: toKey,
+                        ),
                       ),
                     ),
                   ),
@@ -321,6 +347,25 @@ class RecordTransferAccountRow extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+
+  /// 仅当调用方给出语义标签时包一层 button/selected；缺省保持旧树不变。
+  Widget _wrapEndpointSemantics({
+    required String? label,
+    required bool selected,
+    required VoidCallback onTap,
+    required Widget child,
+  }) {
+    final text = label;
+    if (text == null) return child;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: text,
+      onTap: onTap,
+      excludeSemantics: true,
+      child: child,
     );
   }
 }

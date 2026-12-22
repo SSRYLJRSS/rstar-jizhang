@@ -27,6 +27,7 @@ class RecordMediaSection extends StatelessWidget {
     this.onLongPress,
     this.onAddPhoto,
     this.addLabel,
+    this.addFocusNode,
     this.deleteLabel,
     this.missingLabel,
     this.height = 84,
@@ -57,6 +58,9 @@ class RecordMediaSection extends StatelessWidget {
   /// 添加按钮无障碍文案（缺省 l10n `addPhoto`）。
   final String? addLabel;
 
+  /// 添加按钮焦点节点（弹层关闭后把焦点还回此处）。
+  final FocusNode? addFocusNode;
+
   /// 删除按钮无障碍文案（缺省 l10n `delete`）。
   final String? deleteLabel;
 
@@ -78,7 +82,11 @@ class RecordMediaSection extends StatelessWidget {
     if (photos.isEmpty && onAddPhoto == null) return const SizedBox.shrink();
     final addButton = onAddPhoto == null
         ? null
-        : _AddPhotoButton(label: add, onTap: onAddPhoto!);
+        : _AddPhotoButton(
+            label: add,
+            focusNode: addFocusNode,
+            onTap: onAddPhoto!,
+          );
     return SizedBox(
       height: height,
       child: ListView.separated(
@@ -202,10 +210,15 @@ class RecordMediaSection extends StatelessWidget {
 
 /// 添加照片按钮：48dp+ 热区与明确语义。
 class _AddPhotoButton extends StatelessWidget {
-  const _AddPhotoButton({required this.label, required this.onTap});
+  const _AddPhotoButton({
+    required this.label,
+    required this.onTap,
+    this.focusNode,
+  });
 
   final String label;
   final VoidCallback onTap;
+  final FocusNode? focusNode;
 
   @override
   Widget build(BuildContext context) {
@@ -221,6 +234,7 @@ class _AddPhotoButton extends StatelessWidget {
           type: MaterialType.transparency,
           child: InkWell(
             onTap: onTap,
+            focusNode: focusNode,
             borderRadius: Tokens.br8,
             child: ConstrainedBox(
               constraints: const BoxConstraints(

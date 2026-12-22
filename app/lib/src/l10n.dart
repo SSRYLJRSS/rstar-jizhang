@@ -4933,6 +4933,127 @@ abstract class RstarStrings {
 
   /// 应收应付确认金额行（含合计）。
   String preConfirmAmountWithTotal(String amount, String total);
+  // ---- 悬浮记账面板（89-3：自动/快速统一 UI 与结果码） ----
+  /// 自动记账面板标题。
+  String get recordPanelAutoTitle;
+
+  /// 快速记账面板标题。
+  String get recordPanelQuickTitle;
+
+  /// 关闭面板（按钮/遮罩无障碍文案）。
+  String get recordPanelClose;
+
+  /// 自动面板分类区未选占位。
+  String get recordPanelAutoChooseCategory;
+
+  /// 快速面板分类区未选占位。
+  String get recordPanelQuickChooseCategory;
+
+  /// 照片区标题。
+  String get recordPanelPhotos;
+
+  /// 添加照片无障碍文案。
+  String get recordPanelPhotoAdd;
+
+  /// 删除照片无障碍文案。
+  String get recordPanelPhotoDelete;
+
+  /// 照片数量上限提示。
+  String get recordPanelPhotoLimit;
+
+  /// 无法打开相机或相册。
+  String get recordPanelPhotoUnavailable;
+
+  /// 照片为空或无法读取。
+  String get recordPanelPhotoEmpty;
+
+  /// 照片过大。
+  String get recordPanelPhotoTooLarge;
+
+  /// 照片处理失败。
+  String get recordPanelPhotoFailed;
+
+  /// 照片处理中/在途取图提示。
+  String get recordPanelPhotoBusy;
+
+  /// 存草稿丢弃备注/照片改动确认文案。
+  String get recordPanelSaveDraftConfirm;
+
+  /// 保存中状态文案。
+  String get recordPanelSaving;
+
+  /// 命令被宿主拒绝/未完成。
+  String get recordPanelActionFailed;
+
+  /// 保存结果未知：只允许关闭，不要重试。
+  String get recordPanelResultUnknown;
+
+  /// 面板 payload 无效。
+  String get recordPanelInvalidPayload;
+
+  /// 面板协议/payload 版本不兼容。
+  String get recordPanelVersionMismatch;
+
+  /// 面板无法打开（失败态标题）。
+  String get recordPanelOpenFailedTitle;
+
+  /// 自动确认结果码 0（成功）。
+  String get recordPanelAutoResultOk;
+
+  /// 自动确认结果码 1。
+  String get recordPanelAutoResultFailed;
+
+  /// 自动确认结果码 2。
+  String get recordPanelAutoResultBookCurrencyMismatch;
+
+  /// 自动确认结果码 3。
+  String get recordPanelAutoResultCurrencyUnavailable;
+
+  /// 快速记账结果码 0（成功）。
+  String get recordPanelQuickResultOk;
+
+  /// 快速记账结果码 1。
+  String get recordPanelQuickResultAmount;
+
+  /// 快速记账结果码 2。
+  String get recordPanelQuickResultBook;
+
+  /// 快速记账结果码 3。
+  String get recordPanelQuickResultRefs;
+
+  /// 快速记账结果码 4。
+  String get recordPanelQuickResultCategory;
+
+  /// 快速记账结果码 5。
+  String get recordPanelQuickResultTransfer;
+
+  /// 快速记账结果码 6。
+  String get recordPanelQuickResultStorage;
+
+  /// 快速记账结果码 7。
+  String get recordPanelQuickResultParam;
+
+  /// 自动确认结果码 → 文案（未知码回落结果未知）。
+  String recordPanelAutoResultText(int code) => switch (code) {
+    0 => recordPanelAutoResultOk,
+    1 => recordPanelAutoResultFailed,
+    2 => recordPanelAutoResultBookCurrencyMismatch,
+    3 => recordPanelAutoResultCurrencyUnavailable,
+    _ => recordPanelResultUnknown,
+  };
+
+  /// 快速记账结果码 → 文案（未知码回落结果未知）。
+  String recordPanelQuickResultText(int code) => switch (code) {
+    0 => recordPanelQuickResultOk,
+    1 => recordPanelQuickResultAmount,
+    2 => recordPanelQuickResultBook,
+    3 => recordPanelQuickResultRefs,
+    4 => recordPanelQuickResultCategory,
+    5 => recordPanelQuickResultTransfer,
+    6 => recordPanelQuickResultStorage,
+    7 => recordPanelQuickResultParam,
+    _ => recordPanelResultUnknown,
+  };
 }
 
 /// 中文文案（默认：目标用户与原 App 均为中文）。
@@ -9330,6 +9451,74 @@ class RstarStringsZh extends RstarStrings {
   @override
   String preConfirmAmountWithTotal(String amount, String total) =>
       '$amount（$total）';
+  // ---- 悬浮记账面板（89-3） ----
+  @override
+  String get recordPanelAutoTitle => '自动记账';
+  @override
+  String get recordPanelQuickTitle => '快速记账';
+  @override
+  String get recordPanelClose => '关闭面板';
+  @override
+  String get recordPanelAutoChooseCategory => '第一次识别请选择分类';
+  @override
+  String get recordPanelQuickChooseCategory => '选择分类（可选）';
+  @override
+  String get recordPanelPhotos => '照片';
+  @override
+  String get recordPanelPhotoAdd => '添加照片';
+  @override
+  String get recordPanelPhotoDelete => '删除照片';
+  @override
+  String get recordPanelPhotoLimit => '最多 9 张';
+  @override
+  String get recordPanelPhotoUnavailable => '无法打开相机或相册';
+  @override
+  String get recordPanelPhotoEmpty => '照片为空或无法读取';
+  @override
+  String get recordPanelPhotoTooLarge => '照片过大';
+  @override
+  String get recordPanelPhotoFailed => '照片处理失败，请重试';
+  @override
+  String get recordPanelPhotoBusy => '正在处理照片…';
+  @override
+  String get recordPanelSaveDraftConfirm => '备注与照片不会随草稿保存，仍要存入草稿吗？';
+  @override
+  String get recordPanelSaving => '保存中…';
+  @override
+  String get recordPanelActionFailed => '操作未完成，请重试';
+  @override
+  String get recordPanelResultUnknown => '操作结果未知，请先查账，不要重试';
+  @override
+  String get recordPanelInvalidPayload => '面板数据无效，无法打开';
+  @override
+  String get recordPanelVersionMismatch => '面板版本不兼容，请更新应用';
+  @override
+  String get recordPanelOpenFailedTitle => '无法打开面板';
+  @override
+  String get recordPanelAutoResultOk => '已入账';
+  @override
+  String get recordPanelAutoResultFailed => '保存失败，请重试';
+  @override
+  String get recordPanelAutoResultBookCurrencyMismatch =>
+      '草稿所属账本或币种已变更，未入账，草稿已保留';
+  @override
+  String get recordPanelAutoResultCurrencyUnavailable => '草稿币种信息不可用，未入账，草稿已保留';
+  @override
+  String get recordPanelQuickResultOk => '已入账';
+  @override
+  String get recordPanelQuickResultAmount => '请输入有效金额';
+  @override
+  String get recordPanelQuickResultBook => '当前账本已切换，请重新打开快速记账';
+  @override
+  String get recordPanelQuickResultRefs => '账户或分类不属于当前账本';
+  @override
+  String get recordPanelQuickResultCategory => '分类与收支类型不一致';
+  @override
+  String get recordPanelQuickResultTransfer => '请选择不同的转出/转入账户';
+  @override
+  String get recordPanelQuickResultStorage => '保存失败，请重试';
+  @override
+  String get recordPanelQuickResultParam => '记账参数无效';
 }
 
 /// 英文文案。
@@ -14090,4 +14279,81 @@ class RstarStringsEn extends RstarStrings {
   @override
   String preConfirmAmountWithTotal(String amount, String total) =>
       '$amount ($total)';
+  // ---- Record panel (89-3) ----
+  @override
+  String get recordPanelAutoTitle => 'Auto bookkeeping';
+  @override
+  String get recordPanelQuickTitle => 'Quick entry';
+  @override
+  String get recordPanelClose => 'Close panel';
+  @override
+  String get recordPanelAutoChooseCategory =>
+      'Pick a category on first recognition';
+  @override
+  String get recordPanelQuickChooseCategory => 'Pick a category (optional)';
+  @override
+  String get recordPanelPhotos => 'Photos';
+  @override
+  String get recordPanelPhotoAdd => 'Add photo';
+  @override
+  String get recordPanelPhotoDelete => 'Delete photo';
+  @override
+  String get recordPanelPhotoLimit => 'Up to 9 photos';
+  @override
+  String get recordPanelPhotoUnavailable => 'Can\'t open camera or gallery';
+  @override
+  String get recordPanelPhotoEmpty => 'Photo is empty or unreadable';
+  @override
+  String get recordPanelPhotoTooLarge => 'Photo is too large';
+  @override
+  String get recordPanelPhotoFailed => 'Couldn\'t process photo; try again';
+  @override
+  String get recordPanelPhotoBusy => 'Processing photos…';
+  @override
+  String get recordPanelSaveDraftConfirm =>
+      'Notes and photos won\'t be saved with the draft. Save draft anyway?';
+  @override
+  String get recordPanelSaving => 'Saving…';
+  @override
+  String get recordPanelActionFailed => 'Action not completed; try again';
+  @override
+  String get recordPanelResultUnknown =>
+      'Result unknown; check entries before retrying';
+  @override
+  String get recordPanelInvalidPayload => 'Panel data is invalid; cannot open';
+  @override
+  String get recordPanelVersionMismatch =>
+      'Panel version is incompatible; update the app';
+  @override
+  String get recordPanelOpenFailedTitle => 'Can\'t open panel';
+  @override
+  String get recordPanelAutoResultOk => 'Saved';
+  @override
+  String get recordPanelAutoResultFailed => 'Save failed; try again';
+  @override
+  String get recordPanelAutoResultBookCurrencyMismatch =>
+      'Draft book or currency changed; not saved. Draft kept.';
+  @override
+  String get recordPanelAutoResultCurrencyUnavailable =>
+      'Draft currency info unavailable; not saved. Draft kept.';
+  @override
+  String get recordPanelQuickResultOk => 'Saved';
+  @override
+  String get recordPanelQuickResultAmount => 'Enter a valid amount';
+  @override
+  String get recordPanelQuickResultBook =>
+      'The current book changed; reopen quick entry';
+  @override
+  String get recordPanelQuickResultRefs =>
+      'Account or category does not belong to the current book';
+  @override
+  String get recordPanelQuickResultCategory =>
+      'Category does not match the entry type';
+  @override
+  String get recordPanelQuickResultTransfer =>
+      'Pick two different accounts for the transfer';
+  @override
+  String get recordPanelQuickResultStorage => 'Save failed; try again';
+  @override
+  String get recordPanelQuickResultParam => 'Invalid entry parameters';
 }

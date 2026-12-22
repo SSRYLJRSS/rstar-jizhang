@@ -59,6 +59,7 @@ import 'src/pages/search_page.dart';
 import 'src/pages/settings_page.dart';
 import 'src/photo_store.dart';
 import 'src/platform/channel.dart';
+import 'src/record/panel/record_panel_app.dart';
 import 'src/rust/frb_generated.dart';
 import 'src/shell/app_shell.dart';
 import 'src/theme_controller.dart';
@@ -98,6 +99,10 @@ Future<void> main() async {
 /// Zero-arg secondary entrypoint hosted inside the accessibility overlay window.
 @pragma('vm:entry-point')
 void dateTimeOverlayMain() => runDateTimeOverlayMain();
+
+/// Zero-arg secondary entrypoint hosted inside the unified record panel overlay.
+@pragma('vm:entry-point')
+void recordPanelMain() => runRecordPanelMain();
 
 /// 应用根：Material 3 + 深浅色跟随系统（对照 FlClash 观感，ADR-0016）。
 class RstarApp extends StatefulWidget {
