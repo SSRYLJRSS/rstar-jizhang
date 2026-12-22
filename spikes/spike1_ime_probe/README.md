@@ -11,8 +11,8 @@
 ## 构建与安装
 
 ```powershell
-$env:JAVA_HOME = 'C:\Users\33887\Tools\jdk-21.0.13+9'
-$env:ANDROID_HOME = 'C:\Users\33887\AppData\Local\Android\Sdk'
+$env:JAVA_HOME = '<JDK 安装目录>'
+$env:ANDROID_HOME = '<Android SDK 目录>'
 flutter build apk --debug --target-platform android-x64
 adb install -r build/app/outputs/flutter-apk/app-debug.apk
 ```
