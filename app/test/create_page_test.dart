@@ -25,6 +25,7 @@ import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/pages/create/create_data_source.dart';
 import 'package:rstar_flutter/src/pages/create_page.dart';
+import 'package:rstar_flutter/src/record/model/record_models.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/widgets/date_time_wheel_picker.dart';
 
@@ -929,7 +930,7 @@ void main() {
     // 选择器内只剩两列之间的竖向分隔（Sheet 顶部的拖拽把手不属于双列）。
     expect(
       find.descendant(
-        of: find.byType(DualPanePicker<CategoryDto>),
+        of: find.byType(DualPanePicker<RecordCategory>),
         matching: hairlineFinder,
       ),
       findsOneWidget,
@@ -2761,4 +2762,68 @@ void main() {
       });
     }
   }
+
+  testWidgets('弹层关闭后焦点返回首页对应触发控件', (tester) async {
+    final source = _FakeCreateDataSource();
+    await _pumpPage(tester, source);
+
+    await tester.tap(find.byKey(const ValueKey<String>('create.categoryRow')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(DualPanePicker.itemListKey),
+        matching: find.text('早餐'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      'create.categoryRow',
+    );
+
+    await tester.tap(find.byKey(const ValueKey<String>('create.accountRow')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('储蓄卡').last);
+    await tester.pumpAndSettle();
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'create.accountRow');
+
+    await _tapVisible(tester, find.text('转账'));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('create.transferAccountRow.fromValue')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('现金').last);
+    await tester.pumpAndSettle();
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      'create.transferFrom',
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('create.transferAccountRow.toValue')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('储蓄卡').last);
+    await tester.pumpAndSettle();
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'create.transferTo');
+
+    await tester.tap(find.byKey(const ValueKey<String>('create.remarkRow')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'create.remarkRow');
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('create.addPhotoButton')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('拍照'), findsOneWidget);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    expect(find.text('拍照'), findsNothing);
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      'create.addPhotoButton',
+    );
+  });
 }

@@ -17,7 +17,7 @@ import '../l10n.dart';
 import '../photo_store.dart';
 import '../platform/channel.dart';
 import '../rust/api.dart';
-import 'photo_source_sheet.dart';
+import '../record/pickers/photo_source_sheet.dart';
 import 'photo_target.dart';
 import 'photo_viewer_data_source.dart';
 

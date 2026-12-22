@@ -33,9 +33,11 @@ import '../format.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
 import '../saved_filter_store.dart';
-import 'create/account_picker.dart';
+import '../record/model/record_models.dart';
+import '../record/pickers/account_picker.dart';
+import '../record/pickers/category_picker.dart';
 import 'create/attr_picker_sheets.dart';
-import 'create/category_picker.dart';
+import 'create/record_model_adapters.dart';
 import '../design/components/responsive_body.dart';
 
 /// 高级筛选页的字典数据（分类树 / 账户 / 账本；币种字段保留兼容测试夹具，页面不使用）。
@@ -201,8 +203,8 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
   String _accountName = '';
 
   // ---- 字典 ----
-  List<CategoryGroupTreeDto> _tree = const <CategoryGroupTreeDto>[];
-  List<AccountDto> _accounts = const <AccountDto>[];
+  List<RecordCategoryGroup> _tree = const <RecordCategoryGroup>[];
+  List<RecordAccount> _accounts = const <RecordAccount>[];
   List<BookDto> _books = const <BookDto>[];
 
   bool _loading = true;
@@ -303,9 +305,11 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
         _bookName = bookName;
       }
       if (!mounted) return;
+      final tree = recordTreeFromDto(data.tree);
+      final accounts = recordAccountsFromDto(data.accounts);
       setState(() {
-        _tree = data.tree;
-        _accounts = data.accounts;
+        _tree = tree;
+        _accounts = accounts;
         if (data.books.isNotEmpty) _books = data.books;
         _loading = false;
         _error = null;
@@ -557,6 +561,7 @@ class _SearchFilterPageState extends State<SearchFilterPage> {
       groupId: _groupId,
       categoryId: _categoryId,
       title: s.filterCategory,
+      canCreate: false,
     );
     if (choice == null || !mounted) return;
     _changed(() {

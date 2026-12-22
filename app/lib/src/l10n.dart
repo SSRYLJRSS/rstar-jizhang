@@ -857,6 +857,16 @@ abstract class RstarStrings {
   String get baseCurrencyHint; // 基准币，按汇率换算
   String get convertedHint; // 换算
 
+  // ---- 共享记账组件 ----
+  /// 面板独立操作栏：存草稿。
+  String get saveDraft;
+
+  /// 共享金额键盘：退格按钮语义。
+  String get keypadBackspace;
+
+  /// 共享金额键盘：收起按钮文案。
+  String get keypadCollapse;
+
   // ---- 记一笔重做（WP-18） ----
   String get keyAgain; // 再记（键盘右列中）
   String get payAccount; // 付款账户
@@ -5759,6 +5769,12 @@ class RstarStringsZh extends RstarStrings {
 
   // ---- 记一笔重做（WP-18） ----
   @override
+  String get saveDraft => '存草稿';
+  @override
+  String get keypadBackspace => '退格';
+  @override
+  String get keypadCollapse => '收起';
+  @override
   String get keyAgain => '再记';
   @override
   String get payAccount => '付款账户';
@@ -10191,6 +10207,12 @@ class RstarStringsEn extends RstarStrings {
   String get convertedHint => 'Converted';
 
   // ---- 记一笔重做（WP-18） ----
+  @override
+  String get saveDraft => 'Save draft';
+  @override
+  String get keypadBackspace => 'Backspace';
+  @override
+  String get keypadCollapse => 'Collapse';
   @override
   String get keyAgain => 'Again';
   @override

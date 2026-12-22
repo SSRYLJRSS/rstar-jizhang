@@ -1,17 +1,21 @@
-// 选图来源弹层：拍照 / 相册。
+// 选图来源弹层：拍照 / 相册（共享 record/pickers 层）。
 //
-// 记一笔页与图片查看器共用同一套入口文案与图标；返回 true 表示相机、
+// 记一笔页、面板与图片查看器共用同一套入口文案与图标；返回 true 表示相机、
 // false 表示相册、null 表示取消。
 library;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../l10n.dart';
+import '../../l10n.dart';
+import '../widgets/record_focus.dart';
 
-/// 弹出选图来源；调用方据返回值决定 `pickAndStorePhoto(camera:)`。
-Future<bool?> showPhotoSourceSheet(BuildContext context) {
+/// 弹出选图来源；调用方据返回值决定拍照或相册取图。
+Future<bool?> showPhotoSourceSheet(
+  BuildContext context, {
+  FocusNode? returnFocus,
+}) {
   final s = stringsOf(context);
-  return showModalBottomSheet<bool>(
+  final future = showModalBottomSheet<bool>(
     context: context,
     showDragHandle: true,
     builder: (sheetContext) => SafeArea(
@@ -34,6 +38,7 @@ Future<bool?> showPhotoSourceSheet(BuildContext context) {
       ),
     ),
   );
+  return withRecordFocusReturn(future, returnFocus);
 }
 
 /// 弹层测试用键：拍照。

@@ -13,7 +13,7 @@ import '../../design/components/picker_sheet.dart';
 import '../../design/tokens.dart';
 import '../../l10n.dart';
 import '../../rust/api.dart';
-import 'account_picker.dart' show accountKindIcon;
+import '../../record/model/record_models.dart' show accountKindIcon;
 
 abstract final class ComboAccountSheet {
   /// 打开组合编辑器；取消返回 null。

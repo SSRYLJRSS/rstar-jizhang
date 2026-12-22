@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/l10n.dart';
-import 'package:rstar_flutter/src/photo/photo_source_sheet.dart';
+import 'package:rstar_flutter/src/record/pickers/photo_source_sheet.dart';
 import 'package:rstar_flutter/src/photo/photo_viewer_data_source.dart';
 import 'package:rstar_flutter/src/photo/photo_viewer_page.dart';
 import 'package:rstar_flutter/src/photo_store.dart';

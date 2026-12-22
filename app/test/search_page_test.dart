@@ -22,6 +22,7 @@ import 'package:rstar_flutter/src/pages/list_page.dart' show DetailListRow;
 import 'package:rstar_flutter/src/pages/search_filter_page.dart';
 import 'package:rstar_flutter/src/pages/search_page.dart';
 import 'package:rstar_flutter/src/photo/photo_thumb_strip.dart';
+import 'package:rstar_flutter/src/record/model/record_models.dart';
 import 'package:rstar_flutter/src/photo/photo_viewer_page.dart';
 import 'package:rstar_flutter/src/photo_store.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
@@ -432,7 +433,7 @@ void main() {
     // 选择器内只剩两列之间的竖向分隔（Sheet 顶部的拖拽把手不属于双列）。
     expect(
       find.descendant(
-        of: find.byType(DualPanePicker<CategoryDto>),
+        of: find.byType(DualPanePicker<RecordCategory>),
         matching: hairlineFinder,
       ),
       findsOneWidget,

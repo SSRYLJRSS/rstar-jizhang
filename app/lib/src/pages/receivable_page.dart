@@ -22,8 +22,9 @@ import '../design/tokens.dart';
 import '../format.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
+import '../record/model/record_kind.dart';
 import 'create/category_icon.dart';
-import 'create_page.dart';
+import 'create_page.dart' show CreatePage;
 import '../design/components/responsive_body.dart';
 
 /// 应收/应付读取（null = bridge `list_pre_details`）。

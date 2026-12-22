@@ -24,18 +24,29 @@ import '../category_style.dart';
 import '../currency.dart';
 import '../cloud/photo_sync_service.dart';
 import '../design/components/app_card.dart';
-import '../design/components/category_avatar.dart';
 import '../design/components/key_pad.dart';
 import '../design/components/money_text.dart';
 import '../design/tokens.dart';
 import '../format.dart';
 import '../l10n.dart';
-import '../photo/photo_source_sheet.dart';
 import '../photo_store.dart';
 import '../platform/channel.dart';
+import '../record/model/record_kind.dart';
+import '../record/model/record_models.dart';
+import '../record/pickers/account_picker.dart';
+import '../record/pickers/category_picker.dart';
+import '../record/pickers/photo_source_sheet.dart';
+import '../record/pickers/remark_sheet.dart';
+import '../record/widgets/record_account_row.dart';
+import '../record/widgets/record_amount_block.dart';
+import '../record/widgets/record_category_section.dart';
+import '../record/widgets/record_chip.dart';
+import '../record/widgets/record_field_feedback.dart';
+import '../record/widgets/record_field_row.dart';
+import '../record/widgets/record_media_section.dart';
+import '../record/widgets/record_remark_row.dart';
+import '../record/widgets/record_time_row.dart';
 import '../rust/api.dart';
-import '../widgets/date_time_wheel_picker.dart';
-import 'create/account_picker.dart';
 import 'create_settings_page.dart'
     show
         createDefaultAccountKeyForBook,
@@ -43,22 +54,18 @@ import 'create_settings_page.dart'
         kCreateCommonRemarksKey,
         kCreateDefaultAccountKey,
         kCreateResetAmountKey;
-import 'create/attr_chip.dart';
 import 'create/attr_picker_sheets.dart';
 import 'create/calculator_sheet.dart';
 import 'create/category_copy.dart';
-import 'create/category_picker.dart';
 import 'create/combo_account_sheet.dart';
 import 'create/create_data_source.dart';
 import 'create/create_tabs.dart';
-import 'create/field_row.dart';
-import 'create/remark_sheet.dart';
+import 'create/record_model_adapters.dart';
 import 'create/refund_sheet.dart';
 import 'create/template_sheet.dart';
 import '../design/components/responsive_body.dart';
 
-/// 记账类型四档（对照旧 UI EntryKind；顺序即页签顺序）。
-enum EntryKind { expense, income, transfer, loan }
+export '../record/model/record_kind.dart';
 
 /// 跨账本复制分类（生产走 bridge `listCategoryTree`/`insertGroup`/`insertCategory`；
 /// 测试注入计数结果）。
@@ -278,19 +285,35 @@ class _CreatePageState extends State<CreatePage> {
   /// 是否有弹层打开（打开时隐藏自绘键盘，避免与 IME / 弹层抢屏）。
   bool _sheetOpen = false;
 
-  // ---- 分类（当前档位的组 / 二级分类 / 选择器树） ----
-  List<CategoryGroupTreeDto> _tree = [];
+  // ---- 分类（当前档位的组 / 二级分类 / 选择器树；中立模型） ----
+  List<RecordCategoryGroup> _tree = <RecordCategoryGroup>[];
   int? _selectedGroup;
-  List<CategoryDto> _cats = [];
+  List<RecordCategory> _cats = <RecordCategory>[];
   int? _selectedCategory;
 
   /// 分类图标/颜色（F3-04；未设置的分类走名称/id 兜底）。
   Map<int, CategoryStyle> _catStyles = const <int, CategoryStyle>{};
 
-  // ---- 账户 ----
-  List<AccountDto> _accounts = [];
+  // ---- 账户（中立模型，由 DTO 适配） ----
+  List<RecordAccount> _accounts = <RecordAccount>[];
   int? _selectedAccount;
   int? _selectedTarget;
+
+  // ---- 弹层关闭后焦点返回的触发控件节点 ----
+  final FocusNode _categoryFocus = FocusNode(debugLabel: 'create.categoryRow');
+  final FocusNode _allCategoriesFocus = FocusNode(
+    debugLabel: 'create.allCategories',
+  );
+  final FocusNode _accountFocus = FocusNode(debugLabel: 'create.accountRow');
+  final FocusNode _transferFromFocus = FocusNode(
+    debugLabel: 'create.transferFrom',
+  );
+  final FocusNode _transferToFocus = FocusNode(debugLabel: 'create.transferTo');
+  final FocusNode _remarkFocus = FocusNode(debugLabel: 'create.remarkRow');
+  final FocusNode _timeFocus = FocusNode(debugLabel: 'create.timeRow');
+  final FocusNode _photoAddFocus = FocusNode(
+    debugLabel: 'create.addPhotoButton',
+  );
 
   // ---- 成员（仅服务借贷对方） ----
   List<MemberDto> _members = [];
@@ -404,6 +427,14 @@ class _CreatePageState extends State<CreatePage> {
   void dispose() {
     photoPathRevision.removeListener(_onPhotoRevisionChanged);
     _photoFutures.clear();
+    _categoryFocus.dispose();
+    _allCategoriesFocus.dispose();
+    _accountFocus.dispose();
+    _transferFromFocus.dispose();
+    _transferToFocus.dispose();
+    _remarkFocus.dispose();
+    _timeFocus.dispose();
+    _photoAddFocus.dispose();
     super.dispose();
   }
 
@@ -644,7 +675,7 @@ class _CreatePageState extends State<CreatePage> {
     final bookId = _effectiveBookId;
     final accounts = await widget.dataSource.loadAccounts(bookId);
     if (!mounted) return;
-    _accounts = accounts;
+    _accounts = recordAccountsFromDto(accounts);
     // 回填账户已被删除时不再选中（避免脏引用）
     if (_selectedAccount != null &&
         !_accounts.any((a) => a.id == _selectedAccount)) {
@@ -660,9 +691,9 @@ class _CreatePageState extends State<CreatePage> {
     }
     // 新建态优先应用 external initialAccountId（仅限属于当前账本），其次按账本默认账户，最后第一个账户。
     if (_editId == null && applyDefaults) {
-      if (_selectedAccount == null && accounts.isNotEmpty) {
+      if (_selectedAccount == null && _accounts.isNotEmpty) {
         final initialAcc = widget.initialAccountId;
-        if (initialAcc != null && accounts.any((a) => a.id == initialAcc)) {
+        if (initialAcc != null && _accounts.any((a) => a.id == initialAcc)) {
           _selectedAccount = initialAcc;
         } else {
           final perBookKey = createDefaultAccountKeyForBook(bookId);
@@ -684,7 +715,7 @@ class _CreatePageState extends State<CreatePage> {
               );
               if (legacy != null &&
                   legacy > 0 &&
-                  accounts.any((a) => a.id == legacy)) {
+                  _accounts.any((a) => a.id == legacy)) {
                 preferred = legacy;
               }
             } catch (_) {
@@ -693,15 +724,15 @@ class _CreatePageState extends State<CreatePage> {
           }
           if (!mounted) return;
           _selectedAccount =
-              preferred != null && accounts.any((a) => a.id == preferred)
+              preferred != null && _accounts.any((a) => a.id == preferred)
               ? preferred
-              : accounts.first.id;
+              : _accounts.first.id;
         }
       }
       if (_kind == EntryKind.transfer &&
           _selectedTarget == null &&
-          accounts.length > 1) {
-        for (final a in accounts) {
+          _accounts.length > 1) {
+        for (final a in _accounts) {
           if (a.id != _selectedAccount) {
             _selectedTarget = a.id;
             break;
@@ -710,8 +741,8 @@ class _CreatePageState extends State<CreatePage> {
       }
     }
     if (_kind == EntryKind.transfer) {
-      _tree = <CategoryGroupTreeDto>[];
-      _cats = <CategoryDto>[];
+      _tree = <RecordCategoryGroup>[];
+      _cats = <RecordCategory>[];
       _selectedGroup = null;
       _selectedCategory = null;
       return;
@@ -720,14 +751,14 @@ class _CreatePageState extends State<CreatePage> {
     final groups = await widget.dataSource.loadGroups(bookId, detailType);
     final tree = await widget.dataSource.loadCategoryTree(bookId, detailType);
     if (!mounted) return;
-    _tree = tree;
-    _selectedGroup = groups.isEmpty ? null : groups.first.id;
+    _tree = recordTreeFromDto(tree, _catStyles);
+    _selectedGroup = groups.isEmpty ? null : groups.first.id.toInt();
     var prefillGroup = prefill?.groupId ?? 0;
     if (prefill != null && prefill.categoryId > 0) {
       // 组缺失 / 不匹配时按分类反查组（旧数据 group_id 可能为空，
       // 否则会静默落到第一组第一分类；Rust 侧同规则，两侧都保留兜底）。
-      if (prefillGroup <= 0 || !groups.any((g) => g.id == prefillGroup)) {
-        for (final g in tree) {
+      if (prefillGroup <= 0 || !_tree.any((g) => g.id == prefillGroup)) {
+        for (final g in _tree) {
           if (g.categories.any((c) => c.id == prefill.categoryId)) {
             prefillGroup = g.id;
             break;
@@ -735,7 +766,7 @@ class _CreatePageState extends State<CreatePage> {
         }
       }
     }
-    if (prefillGroup > 0 && groups.any((g) => g.id == prefillGroup)) {
+    if (prefillGroup > 0 && _tree.any((g) => g.id == prefillGroup)) {
       _selectedGroup = prefillGroup;
     }
     await _reloadCategories(prefillCategory: prefill?.categoryId);
@@ -745,29 +776,24 @@ class _CreatePageState extends State<CreatePage> {
   Future<void> _reloadCategories({int? prefillCategory}) async {
     final gid = _selectedGroup;
     if (gid == null) {
-      _cats = <CategoryDto>[];
+      _cats = <RecordCategory>[];
       _selectedCategory = null;
       return;
     }
     final cats = await widget.dataSource.loadCategoriesByGroup(gid);
     if (!mounted) return;
-    _cats = cats;
+    _cats = recordCategoriesFromDto(cats, _catStyles);
     if (prefillCategory != null) {
-      _selectedCategory = cats.any((c) => c.id == prefillCategory)
+      _selectedCategory = _cats.any((c) => c.id == prefillCategory)
           ? prefillCategory
           : null;
     } else {
-      _selectedCategory = cats.isEmpty ? null : cats.first.id;
+      _selectedCategory = _cats.isEmpty ? null : _cats.first.id;
     }
   }
 
   /// 当前档位对应的存储常量（0 支出 / 1 收入 / 2 转账 / 3 借贷）。
-  int get _detailType => switch (_kind) {
-    EntryKind.expense => 0,
-    EntryKind.income => 1,
-    EntryKind.transfer => 2,
-    EntryKind.loan => 3,
-  };
+  int get _detailType => _kind.detailType;
 
   /// 当前档位的页签文案。
   String _kindName(RstarStrings s) => switch (_kind) {
@@ -872,20 +898,32 @@ class _CreatePageState extends State<CreatePage> {
     }
   }
 
+  /// 旧组件（组合分片/退款管理）仍接收账户 DTO；这里由中立模型还原。
+  List<AccountDto> _accountDtosForSheets() => <AccountDto>[
+    for (final a in _accounts)
+      AccountDto(
+        id: a.id,
+        name: a.name,
+        kind: a.kind,
+        balanceCents: a.balanceCents,
+      ),
+  ];
+
   /// 选择器内新建分类后重拉当前档分类树（同时更新记账页的常用分类快照）。
-  Future<List<CategoryGroupTreeDto>> _loadTreeForPicker() async {
+  Future<List<RecordCategoryGroup>> _loadTreeForPicker() async {
     final info = _info;
     if (info == null) return _tree;
     final tree = await widget.dataSource.loadCategoryTree(
       _effectiveBookId,
       _detailType,
     );
-    if (mounted) setState(() => _tree = tree);
-    return tree;
+    final adapted = recordTreeFromDto(tree, _catStyles);
+    if (mounted) setState(() => _tree = adapted);
+    return adapted;
   }
 
   /// 分类选择器（左组右类）。
-  Future<void> _pickCategory() async {
+  Future<void> _pickCategory({FocusNode? returnFocus}) async {
     if (_kind == EntryKind.transfer || _tree.isEmpty) return;
     final s = stringsOf(context);
     final info = _info;
@@ -894,7 +932,6 @@ class _CreatePageState extends State<CreatePage> {
       () => CategoryPickerSheet.show(
         context: context,
         tree: _tree,
-        styles: _catStyles,
         groupId: _selectedGroup ?? 0,
         categoryId: _selectedCategory ?? 0,
         title: _kindName(s),
@@ -909,6 +946,7 @@ class _CreatePageState extends State<CreatePage> {
             ? null
             : (groupId, name) =>
                   widget.dataSource.insertCategory(bookId, groupId, name),
+        returnFocus: returnFocus ?? _categoryFocus,
       ),
     );
     if (choice == null || !mounted) return;
@@ -922,7 +960,7 @@ class _CreatePageState extends State<CreatePage> {
   }
 
   /// 点常用分类 chip：同时切换一级组并选中该二级分类（跨组常用项）。
-  Future<void> _selectCommonCategory(CategoryDto c) async {
+  Future<void> _selectCommonCategory(RecordCategory c) async {
     if (c.id == _selectedCategory && c.groupId == _selectedGroup) return;
     setState(() {
       _selectedGroup = c.groupId;
@@ -938,6 +976,7 @@ class _CreatePageState extends State<CreatePage> {
     String title, {
     bool allowCombo = false,
     String? comboDisabledHint,
+    FocusNode? returnFocus,
   }) async {
     final s = stringsOf(context);
     // A09：编辑单笔明细时禁止转为组合账户。
@@ -954,6 +993,7 @@ class _CreatePageState extends State<CreatePage> {
         title: title,
         allowCombo: effectiveAllowCombo,
         comboDisabledHint: effectiveHint,
+        returnFocus: returnFocus ?? _accountFocus,
       ),
     );
     if (!mounted || picked == null) return null;
@@ -976,7 +1016,7 @@ class _CreatePageState extends State<CreatePage> {
     final parts = await _withSheet(
       () => ComboAccountSheet.show(
         context: context,
-        accounts: _accounts,
+        accounts: _accountDtosForSheets(),
         totalCents: total,
         initial: _comboParts ?? const <ComboPartInput>[],
         currency: _selectedCurrency,
@@ -1202,7 +1242,7 @@ class _CreatePageState extends State<CreatePage> {
           parentAmountCents: _parentAmountCents,
           parentAccountId: _selectedAccount ?? 0,
           defaultTimeMs: _occurredMs,
-          accounts: _accounts,
+          accounts: _accountDtosForSheets(),
           initial: refunds,
           currency: _selectedCurrency,
           reload: () => widget.dataSource.loadDetailRefunds(editId),
@@ -1238,6 +1278,7 @@ class _CreatePageState extends State<CreatePage> {
         context: context,
         initial: _remark,
         recent: _recentRemarks,
+        returnFocus: _remarkFocus,
       ),
     );
     if (text == null || !mounted) return;
@@ -2039,23 +2080,8 @@ class _CreatePageState extends State<CreatePage> {
   }
 
   /// 行内弱提示文本（用于历史转账优惠只读说明等）。
-  Widget _inlineInfoRow({Key? key, required String text}) {
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      key: key,
-      padding: const EdgeInsets.symmetric(
-        horizontal: Tokens.s16,
-        vertical: Tokens.s8,
-      ),
-      child: Text(
-        text,
-        style: TextStyle(
-          fontSize: Tokens.fontCaption,
-          color: scheme.onSurfaceVariant,
-        ),
-      ),
-    );
-  }
+  Widget _inlineInfoRow({Key? key, required String text}) =>
+      RecordInlineInfoRow(key: key, message: text);
 
   /// 行分隔线（卡片内连续表单行共用）。
   Widget _divider() => const Divider(
@@ -2064,72 +2090,12 @@ class _CreatePageState extends State<CreatePage> {
   );
 
   /// 字段 + 紧邻字段的错误提示（错误不离开字段所在区域）。
-  Widget _fieldSection(Widget child, String? error, Color errorColor) {
-    if (error == null) return child;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        child,
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            Tokens.s16,
-            Tokens.s4,
-            Tokens.s16,
-            Tokens.s8,
-          ),
-          child: Text(
-            error,
-            style: TextStyle(fontSize: Tokens.fontCaption, color: errorColor),
-          ),
-        ),
-      ],
-    );
-  }
+  Widget _fieldSection(Widget child, String? error, Color errorColor) =>
+      RecordFieldSection(error: error, errorColor: errorColor, child: child);
 
   /// 金额区：金额左对齐纯数字（单币种记账无币种选择/单位），支出红 / 收入绿 / 转账借贷主文字色。
-  Widget _amountBlock() {
-    final scheme = Theme.of(context).colorScheme;
-    final color = switch (_kind) {
-      EntryKind.expense => Tokens.expenseOf(context),
-      EntryKind.income => Tokens.incomeOf(context),
-      EntryKind.transfer || EntryKind.loan => scheme.onSurface,
-    };
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        Tokens.s16,
-        Tokens.s16,
-        Tokens.s16,
-        Tokens.s8,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: _amountText(color),
-                ),
-              ),
-            ],
-          ),
-          if (_amountError != null)
-            Padding(
-              padding: const EdgeInsets.only(top: Tokens.s4),
-              child: Text(
-                _amountError!,
-                style: TextStyle(
-                  fontSize: Tokens.fontCaption,
-                  color: scheme.error,
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
+  Widget _amountBlock() =>
+      RecordAmountBlock(kind: _kind, amount: _amount, error: _amountError);
 
   /// A08：跨账本上下文（含复制）提示条，显式标识明细所属账本且不切全局账本。
   Widget _crossBookBanner(RstarStrings s) {
@@ -2176,30 +2142,13 @@ class _CreatePageState extends State<CreatePage> {
   }
 
   /// 保存失败提示（固定在键盘上方，所有输入仍保留在本页）。
-  Widget _saveErrorBanner(RstarStrings s) {
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      width: double.infinity,
-      color: scheme.errorContainer,
-      padding: const EdgeInsets.symmetric(
-        horizontal: Tokens.s16,
-        vertical: Tokens.s8,
-      ),
-      child: Text(
-        _saveError ?? s.msgSaveFailed,
-        style: TextStyle(
-          fontSize: Tokens.fontCaption,
-          color: scheme.onErrorContainer,
-        ),
-      ),
-    );
-  }
+  Widget _saveErrorBanner(RstarStrings s) =>
+      RecordSaveErrorBanner(message: _saveError ?? s.msgSaveFailed);
 
   /// 分类行：40dp 圆标 + 分类名 + ›（金额已移至上方独立金额区）。
   Widget _categoryRow(RstarStrings s) {
-    final scheme = Theme.of(context).colorScheme;
     final selected = _selectedCategory;
-    CategoryDto? cat;
+    RecordCategory? cat;
     for (final c in _cats) {
       if (c.id == selected) {
         cat = c;
@@ -2208,44 +2157,21 @@ class _CreatePageState extends State<CreatePage> {
     }
     final name = cat?.name ?? s.uncategorized;
     final style = _catStyles[selected ?? 0];
-    final icon = categoryIconOf(style, cat?.name ?? s.uncategorized);
-    final color = style?.color ?? Tokens.categoryColor(selected ?? 0);
-    return CreateFieldRow(
-      key: const ValueKey<String>('create.categoryRow'),
-      leading: CategoryAvatar(icon: icon, color: color),
-      value: Text(
-        name,
-        key: const ValueKey<String>('create.categoryRow.value'),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          fontSize: Tokens.fontBody,
-          fontWeight: FontWeight.w500,
-          color: scheme.onSurface,
+    return RecordCategoryRow(
+      rowKey: const ValueKey<String>('create.categoryRow'),
+      category: RecordCategory(
+        id: selected ?? 0,
+        groupId: cat?.groupId ?? _selectedGroup ?? 0,
+        name: name,
+        style: RecordCategoryStyle(
+          icon: categoryIconOf(style, name),
+          color: style?.color ?? Tokens.categoryColor(selected ?? 0),
         ),
       ),
-      showChevron: true,
+      valueKey: const ValueKey<String>('create.categoryRow.value'),
       trailingKey: const ValueKey<String>('create.categoryRow.trailing'),
-      onTap: _pickCategory,
-    );
-  }
-
-  /// 金额大字（40sp；颜色由金额区按档位传入；等宽数字）。
-  Widget _amountText(Color color) {
-    return Text(
-      // 空缓冲显示 0.00（原版大字初值），输入中按原始键入回显
-      _amount.isEmpty ? _amount.emptyDisplay : _amount.display,
-      maxLines: 1,
-      // 金额大字不随「字体大小」缩放（WP-21c）：40sp 再放大一档会挤掉同行分类名。
-      textScaler: TextScaler.noScaling,
-      style: TextStyle(
-        fontSize: Tokens.fontAmount,
-        fontWeight: FontWeight.w600,
-        height: Tokens.lineTight,
-        letterSpacing: Tokens.letterTight,
-        color: color,
-        fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-      ),
+      onTap: () => _pickCategory(returnFocus: _categoryFocus),
+      focusNode: _categoryFocus,
     );
   }
 
@@ -2417,81 +2343,20 @@ class _CreatePageState extends State<CreatePage> {
   /// 常用分类：数量由设置页配置（4..12，稳定四列；标题右侧「全部分类」始终可见）。
   ///
   /// 顺序来自分类树的稳定顺序（`common_sort, sort, id`），跨组取前 N 个。
-  Widget _commonCategoryGrid(RstarStrings s) {
-    final cats = _commonCategories;
-    const perRow = 4;
-    final rows = (cats.length / perRow).ceil();
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(Tokens.s12, 0, Tokens.s12, Tokens.s12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: <Widget>[
-              Expanded(
-                child: Text(
-                  s.commonCategories,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: Tokens.fontLabel,
-                    fontWeight: FontWeight.w500,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-              // 窄屏大字号下按钮文案会撑出标题行；与左侧标题共享弹性宽度并
-              // 缩放，避免越界裁切。
-              Flexible(
-                child: TextButton(
-                  key: const ValueKey<String>('create.allCategories'),
-                  onPressed: _pickCategory,
-                  style: TextButton.styleFrom(
-                    minimumSize: const Size(
-                      Tokens.touchTarget,
-                      Tokens.touchTarget,
-                    ),
-                    padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
-                    textStyle: const TextStyle(fontSize: Tokens.fontLabel),
-                  ),
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(s.allCategories),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          for (var row = 0; row < rows; row++) ...<Widget>[
-            if (row > 0) const SizedBox(height: Tokens.s8),
-            Row(
-              children: <Widget>[
-                for (var col = 0; col < perRow; col++) ...<Widget>[
-                  if (col > 0) const SizedBox(width: Tokens.s8),
-                  Expanded(
-                    child: row * perRow + col < cats.length
-                        ? _gridChip(cats[row * perRow + col])
-                        : ConstrainedBox(
-                            constraints: const BoxConstraints(
-                              minHeight: Tokens.chipHeight,
-                            ),
-                            child: const SizedBox.shrink(),
-                          ),
-                  ),
-                ],
-              ],
-            ),
-          ],
-        ],
-      ),
-    );
-  }
+  Widget _commonCategoryGrid(RstarStrings s) => RecordCommonCategoryGrid(
+    categories: _commonCategories,
+    selectedId: _selectedCategory,
+    title: s.commonCategories,
+    allCategoriesLabel: s.allCategories,
+    allCategoriesKey: const ValueKey<String>('create.allCategories'),
+    allFocusNode: _allCategoriesFocus,
+    onSelect: _selectCommonCategory,
+    onAllCategories: () => _pickCategory(returnFocus: _allCategoriesFocus),
+  );
 
   /// 常用分类的前 N 个（分类树顺序稳定；不改变当前组选择器数据）。
-  List<CategoryDto> get _commonCategories {
-    final list = <CategoryDto>[];
+  List<RecordCategory> get _commonCategories {
+    final list = <RecordCategory>[];
     for (final g in _tree) {
       for (final c in g.categories) {
         list.add(c);
@@ -2501,352 +2366,135 @@ class _CreatePageState extends State<CreatePage> {
     return list;
   }
 
-  /// 网格里的单个分类 chip（选中 = 主色底白字；跨组时同步一级组）。
-  Widget _gridChip(CategoryDto c) {
-    final scheme = Theme.of(context).colorScheme;
-    final selected = c.id == _selectedCategory;
-    return Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        onTap: () => _selectCommonCategory(c),
-        customBorder: const StadiumBorder(),
-        // 透明命中区扩到 48×48，视觉胶囊仍按 chipHeight 随字号增高。
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            minWidth: Tokens.touchTarget,
-            minHeight: Tokens.touchTarget,
-          ),
-          child: Align(
-            // 高度按胶囊收缩、在命中区内居中；Align 会放宽宽度约束，
-            // 视觉胶囊须用满网格单元宽，不能按文字收缩。
-            heightFactor: 1,
-            child: SizedBox(
-              width: double.infinity,
-              child: LayoutBuilder(
-                builder: (BuildContext context, BoxConstraints constraints) {
-                  // 窄单元叠加大字号时，固定水平内边距会把标签压到连一个字
-                  // 和省略号都放不下而只剩空白；按可用宽度收窄、让胶囊仍填满
-                  // 单元，文字至少能显示首字与省略号。
-                  final dense = constraints.maxWidth < 72;
-                  return AnimatedContainer(
-                    duration: Tokens.chipDuration,
-                    curve: Tokens.chipCurve,
-                    constraints: const BoxConstraints(
-                      minHeight: Tokens.chipHeight,
-                    ),
-                    alignment: Alignment.center,
-                    padding: EdgeInsets.symmetric(
-                      horizontal: dense ? Tokens.s4 : Tokens.s8,
-                      vertical: Tokens.s4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: selected
-                          ? scheme.primary
-                          : scheme.surfaceContainerHighest,
-                      borderRadius: Tokens.brFull,
-                    ),
-                    child: Text(
-                      c.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: Tokens.fontLabel,
-                        fontWeight: selected
-                            ? FontWeight.w600
-                            : FontWeight.w500,
-                        color: selected
-                            ? scheme.onPrimary
-                            : scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   /// 字段值文本：正文统一字号；未选占位统一使用次要色。
   Widget _fieldValueText(
     String text, {
     required bool placeholder,
     Key? key,
     TextAlign textAlign = TextAlign.end,
-  }) {
-    final scheme = Theme.of(context).colorScheme;
-    return Text(
-      text,
-      key: key,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      textAlign: textAlign,
-      style: TextStyle(
-        fontSize: Tokens.fontBody,
-        color: placeholder ? scheme.onSurfaceVariant : scheme.onSurface,
-      ),
-    );
-  }
+  }) => RecordValueText(
+    text,
+    textKey: key,
+    placeholder: placeholder,
+    textAlign: textAlign,
+  );
 
   /// 账户行：支出「付款账户」/ 收入「收款账户」/ 转账「转出 ⇄ 转入」/ 借贷「账户」。
   Widget _accountRow(RstarStrings s) {
-    final scheme = Theme.of(context).colorScheme;
-    Widget row({Key? key, required Widget child}) => ConstrainedBox(
-      key: key,
-      constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
-        child: child,
-      ),
-    );
-    Widget accountValue(int? id, {Key? key}) {
-      final account = _accountById(id);
-      if (account == null) {
-        return _fieldValueText(s.unselected, key: key, placeholder: true);
-      }
-      return Row(
-        key: key,
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Icon(
-            accountKindIcon(account.kind),
-            size: Tokens.iconMd,
-            color: scheme.primary,
-          ),
-          const SizedBox(width: Tokens.s8),
-          Flexible(child: _fieldValueText(account.name, placeholder: false)),
-        ],
-      );
-    }
-
-    /// 主账户显示：组合模式下显示「组合 · 账户A + 账户B」。
-    Widget accountValueOrCombo(int? id, {Key? key}) {
+    final isExistingCombo = _isEditing && _comboGroupId > 0;
+    final hint = isExistingCombo ? s.createSingleLockedForCombo : null;
+    String? comboLabel() {
       final parts = _comboParts;
-      if (parts == null || parts.length < 2) {
-        return accountValue(id, key: key);
-      }
+      if (parts == null || parts.length < 2) return null;
       final names = <String>[];
       for (final p in parts) {
         final a = _accountById(p.accountId.toInt());
         names.add(a?.name ?? '');
       }
-      return Row(
-        key: key,
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Icon(
-            Icons.account_balance_wallet_outlined,
-            size: Tokens.iconMd,
-            color: scheme.primary,
-          ),
-          const SizedBox(width: Tokens.s8),
-          Flexible(
-            child: _fieldValueText(
-              '${s.comboAccount} · ${names.where((n) => n.isNotEmpty).join(' + ')}',
-              placeholder: false,
-            ),
-          ),
-        ],
-      );
+      return '${s.comboAccount} · '
+          '${names.where((n) => n.isNotEmpty).join(' + ')}';
     }
 
-    final isExistingCombo = _isEditing && _comboGroupId > 0;
-    Widget wrapComboHint(Widget child) {
-      if (!isExistingCombo) return child;
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          child,
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              Tokens.s16,
-              0,
-              Tokens.s16,
-              Tokens.s8,
-            ),
-            child: Text(
-              s.createSingleLockedForCombo,
-              key: const ValueKey<String>('create.singleLockedForComboHint'),
-              style: TextStyle(
-                fontSize: Tokens.fontCaption,
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-        ],
+    Widget accountRow({
+      required String label,
+      required VoidCallback onTap,
+      FocusNode? focusNode,
+    }) => RecordAccountRow(
+      rowKey: const ValueKey<String>('create.accountRow'),
+      label: label,
+      labelKey: const ValueKey<String>('create.accountRow.label'),
+      account: _accountById(_selectedAccount),
+      comboLabel: comboLabel(),
+      unselectedLabel: s.unselected,
+      valueKey: const ValueKey<String>('create.accountRow.value'),
+      focusNode: focusNode,
+      hint: _kind == EntryKind.loan ? null : hint,
+      hintKey: const ValueKey<String>('create.singleLockedForComboHint'),
+      onTap: onTap,
+    );
+
+    Future<void> pickSingle({
+      required String title,
+      bool allowCombo = false,
+      String? comboDisabledHint,
+      FocusNode? returnFocus,
+    }) async {
+      if (_comboParts != null) {
+        await _editCombo();
+        return;
+      }
+      final a = await _pickAccount(
+        title,
+        allowCombo: allowCombo,
+        comboDisabledHint: comboDisabledHint,
+        returnFocus: returnFocus,
       );
+      final picked = a?.account;
+      if (picked != null && mounted) {
+        setState(() {
+          _selectedAccount = picked.id;
+          _comboParts = null;
+          _comboGroupId = 0;
+          _accountError = null;
+        });
+      }
     }
 
     switch (_kind) {
       case EntryKind.expense:
-        return wrapComboHint(
-          CreateFieldRow(
-            key: const ValueKey<String>('create.accountRow'),
-            label: s.payAccount,
-            labelKey: const ValueKey<String>('create.accountRow.label'),
-            value: accountValueOrCombo(
-              _selectedAccount,
-              key: const ValueKey<String>('create.accountRow.value'),
-            ),
-            onTap: () async {
-              if (_comboParts != null) {
-                await _editCombo();
-                return;
-              }
-              final a = await _pickAccount(s.payAccount, allowCombo: true);
-              final picked = a?.account;
-              if (picked != null && mounted) {
-                setState(() {
-                  _selectedAccount = picked.id;
-                  _comboParts = null;
-                  _comboGroupId = 0;
-                  _accountError = null;
-                });
-              }
-            },
-          ),
+        return accountRow(
+          label: s.payAccount,
+          focusNode: _accountFocus,
+          onTap: () => pickSingle(title: s.payAccount, allowCombo: true),
         );
       case EntryKind.income:
-        return wrapComboHint(
-          CreateFieldRow(
-            key: const ValueKey<String>('create.accountRow'),
-            label: s.receiveAccount,
-            labelKey: const ValueKey<String>('create.accountRow.label'),
-            value: accountValueOrCombo(
-              _selectedAccount,
-              key: const ValueKey<String>('create.accountRow.value'),
-            ),
-            onTap: () async {
-              if (_comboParts != null) {
-                await _editCombo();
-                return;
-              }
-              final a = await _pickAccount(s.receiveAccount, allowCombo: true);
-              final picked = a?.account;
-              if (picked != null && mounted) {
-                setState(() {
-                  _selectedAccount = picked.id;
-                  _comboParts = null;
-                  _comboGroupId = 0;
-                  _accountError = null;
-                });
-              }
-            },
-          ),
+        return accountRow(
+          label: s.receiveAccount,
+          focusNode: _accountFocus,
+          onTap: () => pickSingle(title: s.receiveAccount, allowCombo: true),
         );
       case EntryKind.transfer:
-        return wrapComboHint(
-          Material(
-            type: MaterialType.transparency,
-            child: row(
-              key: const ValueKey<String>('create.transferAccountRow'),
-              child: Row(
-                children: <Widget>[
-                  Expanded(
-                    child: InkWell(
-                      onTap: () async {
-                        if (_comboParts != null) {
-                          await _editCombo();
-                          return;
-                        }
-                        final a = await _pickAccount(
-                          s.fromAccount,
-                          allowCombo: true,
-                        );
-                        final picked = a?.account;
-                        if (picked != null && mounted) {
-                          setState(() {
-                            _selectedAccount = picked.id;
-                            _comboParts = null;
-                            _comboGroupId = 0;
-                            _accountError = null;
-                          });
-                        }
-                      },
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(
-                          minHeight: Tokens.rowHeight,
-                        ),
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: accountValueOrCombo(
-                            _selectedAccount,
-                            key: const ValueKey<String>(
-                              'create.transferAccountRow.fromValue',
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Icon(
-                    Icons.swap_horiz,
-                    size: Tokens.iconMd,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                  Expanded(
-                    child: InkWell(
-                      onTap: () async {
-                        final a = await _pickAccount(s.toAccount);
-                        final picked = a?.account;
-                        if (picked != null && mounted) {
-                          setState(() {
-                            _selectedTarget = picked.id;
-                            _targetError = null;
-                          });
-                        }
-                      },
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(
-                          minHeight: Tokens.rowHeight,
-                        ),
-                        child: Align(
-                          alignment: Alignment.centerRight,
-                          child: accountValue(
-                            _selectedTarget,
-                            key: const ValueKey<String>(
-                              'create.transferAccountRow.toValue',
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+        return RecordTransferAccountRow(
+          rowKey: const ValueKey<String>('create.transferAccountRow'),
+          fromAccount: _accountById(_selectedAccount),
+          toAccount: _accountById(_selectedTarget),
+          fromComboLabel: comboLabel(),
+          unselectedLabel: s.unselected,
+          fromKey: const ValueKey<String>(
+            'create.transferAccountRow.fromValue',
           ),
-        );
-      case EntryKind.loan:
-        return CreateFieldRow(
-          key: const ValueKey<String>('create.accountRow'),
-          label: s.accountLabel,
-          labelKey: const ValueKey<String>('create.accountRow.label'),
-          value: accountValueOrCombo(
-            _selectedAccount,
-            key: const ValueKey<String>('create.accountRow.value'),
+          toKey: const ValueKey<String>('create.transferAccountRow.toValue'),
+          fromFocusNode: _transferFromFocus,
+          toFocusNode: _transferToFocus,
+          hint: hint,
+          hintKey: const ValueKey<String>('create.singleLockedForComboHint'),
+          onPickFrom: () => pickSingle(
+            title: s.fromAccount,
+            allowCombo: true,
+            returnFocus: _transferFromFocus,
           ),
-          onTap: () async {
-            if (_comboParts != null) {
-              await _editCombo();
-              return;
-            }
+          onPickTo: () async {
             final a = await _pickAccount(
-              s.accountLabel,
-              comboDisabledHint: s.comboLoanNotAllowed,
+              s.toAccount,
+              returnFocus: _transferToFocus,
             );
             final picked = a?.account;
             if (picked != null && mounted) {
               setState(() {
-                _selectedAccount = picked.id;
-                _comboParts = null;
-                _comboGroupId = 0;
-                _accountError = null;
+                _selectedTarget = picked.id;
+                _targetError = null;
               });
             }
           },
+        );
+      case EntryKind.loan:
+        return accountRow(
+          label: s.accountLabel,
+          focusNode: _accountFocus,
+          onTap: () => pickSingle(
+            title: s.accountLabel,
+            comboDisabledHint: s.comboLoanNotAllowed,
+          ),
         );
     }
   }
@@ -2915,7 +2563,7 @@ class _CreatePageState extends State<CreatePage> {
     return s.memberDeletedLabel(name);
   }
 
-  AccountDto? _accountById(int? id) {
+  RecordAccount? _accountById(int? id) {
     if (id == null) return null;
     for (final a in _accounts) {
       if (a.id == id) return a;
@@ -2924,19 +2572,14 @@ class _CreatePageState extends State<CreatePage> {
   }
 
   /// 备注行：`备注… 📷`；点文字区弹备注弹层，相机按钮占位（WP-24）。
-  Widget _remarkRow(RstarStrings s) {
-    final hasRemark = _remark.isNotEmpty;
-    return CreateFieldRow(
-      key: const ValueKey<String>('create.remarkRow'),
-      value: _fieldValueText(
-        hasRemark ? _remark : s.remarkEllipsis,
-        key: const ValueKey<String>('create.remarkRow.value'),
-        placeholder: !hasRemark,
-        textAlign: TextAlign.start,
-      ),
-      onTap: _openRemark,
-    );
-  }
+  Widget _remarkRow(RstarStrings s) => RecordRemarkRow(
+    remark: _remark,
+    placeholder: s.remarkEllipsis,
+    rowKey: const ValueKey<String>('create.remarkRow'),
+    valueKey: const ValueKey<String>('create.remarkRow.value'),
+    onTap: _openRemark,
+    focusNode: _remarkFocus,
+  );
 
   /// 照片 + 地址行（v6）：点地址可编辑，点相机添加照片，缩略图可删除。
   Widget _mediaSection(RstarStrings s) {
@@ -2991,126 +2634,30 @@ class _CreatePageState extends State<CreatePage> {
                 color: scheme.onSurfaceVariant,
               ),
               onPressed: _choosePhotoSource,
+              focusNode: _photoAddFocus,
             ),
           ],
           onTap: _openAddress,
         ),
         if (_photos.isNotEmpty)
-          SizedBox(
-            height: 84,
-            child: ListView.separated(
-              padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
-              scrollDirection: Axis.horizontal,
-              itemCount: _photos.length,
-              separatorBuilder: (_, _) => const SizedBox(width: Tokens.s8),
-              itemBuilder: (context, index) {
-                final path = _photos[index];
-                final syncPath = photoAbsolutePathSync(path);
-                if (syncPath != null) {
-                  return _buildPhotoThumb(
-                    s: s,
-                    scheme: scheme,
-                    relative: path,
-                    file: syncPath,
-                    index: index,
-                  );
-                }
-                final future = _photoFutures.putIfAbsent(
-                  path,
-                  () => absolutePhotoPath(path),
-                );
-                return FutureBuilder<String>(
-                  future: future,
-                  builder: (context, snapshot) => _buildPhotoThumb(
-                    s: s,
-                    scheme: scheme,
-                    relative: path,
-                    file: snapshot.data,
-                    index: index,
-                  ),
-                );
-              },
-            ),
+          RecordMediaSection(
+            photos: _photos,
+            onDelete: (index) => setState(() => _photos.removeAt(index)),
+            onPreview: _previewPhoto,
+            onLongPress: _photoActions,
+            syncPathOf: photoAbsolutePathSync,
+            resolvePath: (path) =>
+                _photoFutures.putIfAbsent(path, () => absolutePhotoPath(path)),
           ),
-      ],
-    );
-  }
-
-  /// 单个 72×72 缩略图（同步路径优先 + 固定 72dp 缺失占位，避免闪烁塌陷）。
-  Widget _buildPhotoThumb({
-    required RstarStrings s,
-    required ColorScheme scheme,
-    required String relative,
-    required String? file,
-    required int index,
-  }) {
-    Widget placeholder() => Container(
-      width: 72,
-      height: 72,
-      color: scheme.surfaceContainerHigh,
-      alignment: Alignment.center,
-      child: Tooltip(
-        message: s.photoMissingPlaceholder,
-        child: const Icon(Icons.broken_image_outlined),
-      ),
-    );
-    return Stack(
-      children: <Widget>[
-        GestureDetector(
-          onTap: file == null
-              ? null
-              : () => _previewPhoto(relative, file, index),
-          onLongPress: () => _photoActions(index),
-          child: ClipRRect(
-            borderRadius: Tokens.br8,
-            child: file == null
-                ? placeholder()
-                : Image.file(
-                    File(file),
-                    width: 72,
-                    height: 72,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => placeholder(),
-                  ),
-          ),
-        ),
-        Positioned(
-          top: 0,
-          right: 0,
-          child: SizedBox(
-            width: Tokens.touchTarget,
-            height: Tokens.touchTarget,
-            child: Tooltip(
-              message: s.delete,
-              child: InkWell(
-                borderRadius: Tokens.brFull,
-                onTap: () => setState(() => _photos.removeAt(index)),
-                child: Align(
-                  alignment: Alignment.topRight,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: scheme.scrim.withValues(alpha: 0.6),
-                      shape: BoxShape.circle,
-                    ),
-                    padding: const EdgeInsets.all(2),
-                    child: const Icon(
-                      Icons.close,
-                      size: 14,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
       ],
     );
   }
 
   /// 选择照片来源（相册 / 相机）。
   Future<void> _choosePhotoSource() async {
-    final camera = await _withSheet(() => showPhotoSourceSheet(context));
+    final camera = await _withSheet(
+      () => showPhotoSourceSheet(context, returnFocus: _photoAddFocus),
+    );
     if (camera == null || !mounted) return;
     await _addPhoto(camera: camera);
   }
@@ -3335,55 +2882,16 @@ class _CreatePageState extends State<CreatePage> {
   /// 时间行：合并显示原日期与时间值；点开共享日期时间滚轮。
   ///
   /// 值用 FittedBox 缩放兜底，窄屏/大字体下也不省略时间。
-  Widget _timeRow(RstarStrings s) {
-    return CreateFieldRow(
-      key: const ValueKey<String>('create.timeRow'),
-      label: s.timeLabel,
-      labelKey: const ValueKey<String>('create.timeRow.label'),
-      value: FittedBox(
-        fit: BoxFit.scaleDown,
-        alignment: Alignment.centerRight,
-        child: Text(
-          _occurredLabel(s),
-          key: const ValueKey<String>('create.timeRow.value'),
-          maxLines: 1,
-          style: TextStyle(
-            fontSize: Tokens.fontBody,
-            color: Theme.of(context).colorScheme.onSurface,
-          ),
-        ),
-      ),
-      showChevron: true,
-      trailingKey: const ValueKey<String>('create.timeRow.trailing'),
-      onTap: () => _withSheet(() async {
-        final localExitController = DateTimeWheelExitController(sessionId: 0);
-        final picked = await showDateTimeWheelPicker(
-          context: context,
-          initialMs: _occurredMs,
-          exitController: localExitController,
-          title: s.dateTimePickerTitle,
-        );
-        if (picked != null && mounted) {
-          setState(() => _occurredMs = picked);
-        }
-      }),
-    );
-  }
-
-  /// 时间行显示值：今天/跨年 yyyy-MM-dd/当年 MM-dd + 星期 + 补零时间。
-  String _occurredLabel(RstarStrings s) {
-    final t = DateTime.fromMillisecondsSinceEpoch(_occurredMs);
-    final now = DateTime.now();
-    final isToday =
-        t.year == now.year && t.month == now.month && t.day == now.day;
-    final weekday = s.weekday(t.weekday - 1);
-    final dateLabel = isToday
-        ? '${s.todayMarker} $weekday'
-        : t.year != now.year
-        ? '${t.year}-${two(t.month)}-${two(t.day)} $weekday'
-        : '${two(t.month)}-${two(t.day)} $weekday';
-    return '$dateLabel ${two(t.hour)}:${two(t.minute)}';
-  }
+  Widget _timeRow(RstarStrings s) => RecordTimeRow(
+    occurredMs: _occurredMs,
+    onChanged: (ms) => setState(() => _occurredMs = ms),
+    rowKey: const ValueKey<String>('create.timeRow'),
+    labelKey: const ValueKey<String>('create.timeRow.label'),
+    valueKey: const ValueKey<String>('create.timeRow.value'),
+    trailingKey: const ValueKey<String>('create.timeRow.trailing'),
+    focusNode: _timeFocus,
+    withSheet: _withSheet,
+  );
 
   /// 优惠/手续费金额行：单个 Text 承载完整可读串（如「优惠 1,234.56」）。
   Widget _amountFieldRow({
