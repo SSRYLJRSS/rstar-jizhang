@@ -1142,6 +1142,30 @@ public final class RecordPanelStateTest {
         check(q.getPhase() == RecordPanelState.Phase.HIDDEN, "quick hidden");
     }
 
+    private static void testStaleUnreadyEngineResetAllowsFreshStart() {
+        RecordPanelState s = new RecordPanelState();
+        long sid = startLoading(s, 710L, false, 1_000L).sessionId;
+        s.onShellRendered(sid, 1_050L);
+        RecordPanelState.Effects attached = s.onEngineAttached(sid, true, 1_060L);
+        check(!attached.sendOpen, "unready engine attach does not send open");
+        check(!s.isEngineReady(), "unready engine not ready");
+        RecordPanelState.Effects close = s.gracefulClose("stale_engine", 1_100L);
+        check(close.releaseFull, "unready engine close full release");
+        check(s.getPhase() == RecordPanelState.Phase.HIDDEN, "unready engine hidden");
+
+        // Host destroys/resets a non-ready warm engine before starting fresh.
+        s.resetEngine();
+        RecordPanelState.Effects start = s.startSession(711L, true, 2_000L, 2_010L);
+        long sid2 = start.sessionId;
+        check(sid2 > sid, "fresh session after stale engine reset");
+        RecordPanelState.Effects shell = s.onShellRendered(sid2, 2_050L);
+        check(shell.startEngine, "fresh shell requests engine after stale reset");
+        check(s.canStartEngine(sid2), "fresh session can start fresh engine");
+        RecordPanelState.Effects freshAttach = s.onEngineAttached(sid2, true, 2_060L);
+        check(freshAttach.sessionId == sid2, "fresh engine attaches to new session");
+        check(s.onOverlayReady(2_070L).sendOpen, "fresh engine overlay ready sends open");
+    }
+
     private static void testAppearanceAndEngineHelpers() {
         RecordPanelState s = new RecordPanelState();
         check(!s.canSendAppearanceChanged(), "no appearance hidden");
@@ -1195,6 +1219,7 @@ public final class RecordPanelStateTest {
         testCommandsAndCreateAsync();
         testCloseAckTimeoutAndTokens();
         testGracefulWhenNoEngineAndHardReleaseIdempotence();
+        testStaleUnreadyEngineResetAllowsFreshStart();
         testAppearanceAndEngineHelpers();
         System.out.println("RecordPanelStateTest OK checks=" + checks);
     }

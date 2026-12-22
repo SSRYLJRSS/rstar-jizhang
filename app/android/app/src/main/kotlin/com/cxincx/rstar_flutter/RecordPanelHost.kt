@@ -2505,27 +2505,21 @@ object RecordPanelHost {
         val r = root ?: return false
         if (Build.VERSION.SDK_INT >= 30) {
             val insets = r.rootWindowInsets ?: flutterView?.rootWindowInsets
-            return try {
+            val modernVisible = try {
                 insets?.isVisible(WindowInsets.Type.ime()) == true
             } catch (_: Throwable) {
                 false
             }
+            return RecordPanelBackGate.isImeVisible(modernVisible, 0)
         }
-        val imm = appContext?.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        return computeImeBottomPx(r) > 0 || imm?.isAcceptingText == true
+        return RecordPanelBackGate.isImeVisible(false, computeImeBottomPx(r))
     }
 
     private fun hideImeIfVisible(): Boolean {
         val r = root ?: return false
+        if (!RecordPanelBackGate.shouldConsumeBackForIme(currentImeVisible())) return false
         val imm = appContext?.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        if (imm == null) return false
-        val visible = currentImeVisible()
-        val accepting = try {
-            imm.isAcceptingText
-        } catch (_: Throwable) {
-            false
-        }
-        if (!visible && !accepting) return false
+            ?: return false
         val token = r.windowToken ?: return false
         return try {
             imm.hideSoftInputFromWindow(token, 0)
