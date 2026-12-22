@@ -25,7 +25,6 @@ import '../design/components/budget_progress.dart';
 import '../design/components/card_input.dart';
 import '../design/components/empty_state.dart';
 import '../design/components/money_text.dart';
-import '../design/components/pill_tabs.dart';
 import '../design/tokens.dart';
 import '../format.dart';
 import '../l10n.dart';
@@ -37,7 +36,7 @@ import 'charts/report_period_bar.dart';
 import 'charts/report_preferences.dart';
 import '../design/components/responsive_body.dart';
 
-/// 支出构成展示顺序（与 PillTabs 下标一致；ADR-0081 后仅三维）。
+/// 支出构成展示顺序（与维度胶囊下标一致；ADR-0081 后仅三维）。
 const List<ReportDimension> _dimensionOrder = <ReportDimension>[
   ReportDimension.group,
   ReportDimension.category,
@@ -960,10 +959,16 @@ class ChartsPageState extends State<ChartsPage> {
       ),
     );
     final Widget content;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
     if (_prefs.cardsHiddenIn(_mode)) {
       content = ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(Tokens.s16),
+        padding: EdgeInsets.fromLTRB(
+          Tokens.s16,
+          Tokens.s16,
+          Tokens.s16,
+          Tokens.s16 + bottomInset,
+        ),
         children: <Widget>[
           periodBar,
           const SizedBox(height: Tokens.s8),
@@ -984,11 +989,11 @@ class ChartsPageState extends State<ChartsPage> {
         child: ListView(
           controller: _scroll,
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(
+          padding: EdgeInsets.fromLTRB(
             Tokens.s16,
             Tokens.s12,
             Tokens.s16,
-            Tokens.s32,
+            Tokens.s32 + bottomInset,
           ),
           children: <Widget>[
             periodBar,
@@ -1173,7 +1178,11 @@ class ChartsPageState extends State<ChartsPage> {
           ),
         ),
         const SizedBox(height: Tokens.s4),
-        Text(value, style: Theme.of(context).textTheme.titleMedium),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(value, style: Theme.of(context).textTheme.titleMedium),
+        ),
       ],
     );
   }
@@ -1209,10 +1218,16 @@ class ChartsPageState extends State<ChartsPage> {
                     ),
                   ),
                   const SizedBox(width: Tokens.s8),
-                  Text(
-                    moneyTextOf(
-                      row.value,
-                      currency: CurrencyScope.maybeCurrencyOf(context),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: Text(
+                        moneyTextOf(
+                          row.value,
+                          currency: CurrencyScope.maybeCurrencyOf(context),
+                        ),
+                      ),
                     ),
                   ),
                 ],
@@ -1360,11 +1375,17 @@ class ChartsPageState extends State<ChartsPage> {
                 ),
               ),
               if (!budget.hasTotalBudget)
-                Text(
-                  s.homeSetBudget,
-                  style: TextStyle(
-                    fontSize: Tokens.fontLabel,
-                    color: Theme.of(context).colorScheme.primary,
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      s.homeSetBudget,
+                      style: TextStyle(
+                        fontSize: Tokens.fontLabel,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
                   ),
                 )
               else ...<Widget>[
@@ -1510,13 +1531,16 @@ class ChartsPageState extends State<ChartsPage> {
             ),
           ),
           const SizedBox(height: Tokens.s8),
-          PillTabs(
-            items: <String>[s.dimCategory, s.dimSubcategory, s.dimAccount],
-            selectedIndex: _dimensionIndex,
-            onChanged: (index) => setState(() {
-              _dimensionIndex = index;
-              _expandedBreakdown = false;
-            }),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
+            child: ReportChipGroup(
+              items: <String>[s.dimCategory, s.dimSubcategory, s.dimAccount],
+              selectedIndex: _dimensionIndex,
+              onChanged: (index) => setState(() {
+                _dimensionIndex = index;
+                _expandedBreakdown = false;
+              }),
+            ),
           ),
           const SizedBox(height: Tokens.s12),
           if (full.isEmpty)
@@ -1661,6 +1685,11 @@ class ChartsPageState extends State<ChartsPage> {
 
   Widget _trendCard(RstarStrings s) {
     final monthMode = _mode == ReportPeriodMode.month;
+    final metricLabels = <String>[
+      s.kindExpense,
+      s.kindIncome,
+      s.summaryBalance,
+    ];
     return AppCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1677,85 +1706,125 @@ class ChartsPageState extends State<ChartsPage> {
             ],
           ),
           const SizedBox(height: Tokens.s8),
-          Row(
+          // 全部筛选胶囊放进同一个 Wrap 紧凑换行：窄屏/英文/大字号下不会互相
+          // 挤压或裁掉选中态，也不会因为每组各自换行多占好几行高度。
+          Wrap(
+            spacing: Tokens.s8,
+            runSpacing: Tokens.s4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
-              Expanded(
-                child: PillTabs(
-                  items: <String>[
-                    s.kindExpense,
-                    s.kindIncome,
-                    s.summaryBalance,
-                  ],
-                  selectedIndex: _prefs.trendMetric.index,
-                  onChanged: (index) => _applyPreference(
-                    _prefs.copyWith(trendMetric: TrendMetric.values[index]),
+              for (var i = 0; i < TrendMetric.values.length; i++)
+                ReportChip(
+                  label: metricLabels[i],
+                  selected: i == _prefs.trendMetric.index,
+                  onTap: () => _applyPreference(
+                    _prefs.copyWith(trendMetric: TrendMetric.values[i]),
                   ),
                 ),
-              ),
-              if (monthMode)
-                Flexible(
-                  child: PillTabs(
-                    padding: EdgeInsets.zero,
-                    items: <String>[
-                      s.reportMonths6Short,
-                      s.reportMonths12Short,
-                    ],
-                    selectedIndex: _prefs.trendMonths == 12 ? 1 : 0,
-                    onChanged: (index) => _applyPreference(
-                      _prefs.copyWith(trendMonths: index == 1 ? 12 : 6),
-                      reload: true,
-                    ),
+              if (monthMode) ...<Widget>[
+                ReportChip(
+                  label: s.reportMonths6Short,
+                  selected: _prefs.trendMonths != 12,
+                  onTap: () => _applyPreference(
+                    _prefs.copyWith(trendMonths: 6),
+                    reload: true,
                   ),
                 ),
+                ReportChip(
+                  label: s.reportMonths12Short,
+                  selected: _prefs.trendMonths == 12,
+                  onTap: () => _applyPreference(
+                    _prefs.copyWith(trendMonths: 12),
+                    reload: true,
+                  ),
+                ),
+              ],
             ],
           ),
-          const SizedBox(height: Tokens.s12),
+          const SizedBox(height: Tokens.s8),
           ReportTrendChart(
             points: _trend,
             metric: _prefs.trendMetric,
             chart: _prefs.trendChart,
             labelOf: (index) => _compactMonthLabel(index, s),
             onPointTap: _openTrendPoint,
+            // 下方逐月金额入口已经带月份，横轴不再重复画一排月份。
+            showBottomTitles: false,
           ),
           const SizedBox(height: Tokens.s8),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: <Widget>[
-                for (var i = 0; i < _trend.length; i++)
-                  InkWell(
-                    key: reportTrendPointKey(i),
-                    onTap: () => _openTrendPoint(i),
-                    borderRadius: Tokens.br8,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: Tokens.s8,
-                        vertical: Tokens.s4,
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Text(
-                            _compactMonthLabel(i, s),
-                            style: TextStyle(
-                              fontSize: Tokens.fontCaption,
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
-                            ),
-                          ),
-                          const SizedBox(height: Tokens.s4),
-                          _trendValue(i),
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
+          _trendLegend(s),
         ],
       ),
     );
+  }
+
+  /// 逐月金额入口：等宽网格换行（不横向滚动），每格月份 + 完整金额。
+  ///
+  /// 金额放进 [MoneyText] 的 FittedBox，只有超出列宽时才等比缩小，默认完整显示。
+  Widget _trendLegend(RstarStrings s) {
+    final captionStyle = TextStyle(
+      fontSize: Tokens.fontCaption,
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    );
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        // 每格至少留出月份+完整金额的宽度；窄屏 3 列两行，避免图例把卡片拉得过高。
+        final columns = (constraints.maxWidth ~/ 84).clamp(2, 6);
+        final rows = <Widget>[];
+        for (var start = 0; start < _trend.length; start += columns) {
+          rows.add(
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                for (var column = 0; column < columns; column++) ...<Widget>[
+                  if (column > 0) const SizedBox(width: Tokens.s8),
+                  Expanded(
+                    child: start + column < _trend.length
+                        ? _trendLegendCell(start + column, s, captionStyle)
+                        : const SizedBox.shrink(),
+                  ),
+                ],
+              ],
+            ),
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: rows,
+        );
+      },
+    );
+  }
+
+  Widget _trendLegendCell(int index, RstarStrings s, TextStyle captionStyle) {
+    return InkWell(
+      key: reportTrendPointKey(index),
+      onTap: () => _openTrendPoint(index),
+      borderRadius: Tokens.br8,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: Tokens.touchTarget),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: Tokens.s8,
+            vertical: Tokens.s4,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(_legendMonthLabel(index, s), style: captionStyle),
+              const SizedBox(height: Tokens.s4),
+              _trendValue(index),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _legendMonthLabel(int index, RstarStrings s) {
+    if (index < 0 || index >= _trend.length) return '';
+    return s.reportMonthOnly(_trend[index].window.startLocal.month);
   }
 
   Widget _chartToggle(RstarStrings s) {
@@ -1819,72 +1888,30 @@ class ChartsPageState extends State<ChartsPage> {
           ),
           const SizedBox(height: Tokens.s8),
           Wrap(
-            alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
             spacing: Tokens.s12,
             runSpacing: Tokens.s4,
             children: <Widget>[
-              Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: Tokens.s12,
-                runSpacing: Tokens.s4,
-                children: <Widget>[
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        _legendDot(s.kindExpense, Tokens.expenseOf(context)),
-                        const SizedBox(width: Tokens.s4),
-                        MoneyText(
-                          expense,
-                          kind: MoneyKind.expense,
-                          size: MoneySize.label,
-                        ),
-                      ],
-                    ),
-                  ),
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        _legendDot(s.kindIncome, Tokens.incomeOf(context)),
-                        const SizedBox(width: Tokens.s4),
-                        MoneyText(
-                          income,
-                          kind: MoneyKind.income,
-                          size: MoneySize.label,
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+              _legendValueRow(
+                label: s.kindExpense,
+                labelColor: Tokens.expenseOf(context),
+                dotColor: Tokens.expenseOf(context),
+                cents: expense,
+                kind: MoneyKind.expense,
               ),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(
-                      s.reportBalanceDiff,
-                      style: TextStyle(
-                        fontSize: Tokens.fontCaption,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(width: Tokens.s4),
-                    MoneyText(
-                      diff,
-                      kind: diff < 0 ? MoneyKind.expense : MoneyKind.income,
-                      size: MoneySize.label,
-                      signed: true,
-                    ),
-                  ],
-                ),
+              _legendValueRow(
+                label: s.kindIncome,
+                labelColor: Tokens.incomeOf(context),
+                dotColor: Tokens.incomeOf(context),
+                cents: income,
+                kind: MoneyKind.income,
+              ),
+              _legendValueRow(
+                label: s.reportBalanceDiff,
+                labelColor: Theme.of(context).colorScheme.onSurfaceVariant,
+                cents: diff,
+                kind: diff < 0 ? MoneyKind.expense : MoneyKind.income,
+                signed: true,
               ),
             ],
           ),
@@ -1906,24 +1933,48 @@ class ChartsPageState extends State<ChartsPage> {
     required MoneyKind kind,
     required CurrencyInfo? currency,
   }) {
+    return _legendValueRow(
+      label: label,
+      labelColor: color,
+      cents: cents,
+      kind: kind,
+      currency: currency,
+    );
+  }
+
+  /// 图例/汇总单条：可选圆点 + 标签 + 金额；金额在剩余宽度内缩放，不截断。
+  Widget _legendValueRow({
+    required String label,
+    required Color labelColor,
+    required int cents,
+    required MoneyKind kind,
+    bool signed = false,
+    Color? dotColor,
+    CurrencyInfo? currency,
+  }) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
+        if (dotColor != null) ...<Widget>[
+          Container(
+            width: Tokens.s8,
+            height: Tokens.s8,
+            decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: Tokens.s4),
+        ],
         Text(
           label,
-          style: TextStyle(fontSize: Tokens.fontCaption, color: color),
+          style: TextStyle(fontSize: Tokens.fontCaption, color: labelColor),
         ),
         const SizedBox(width: Tokens.s4),
         Flexible(
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: MoneyText(
-              cents,
-              kind: kind,
-              size: MoneySize.label,
-              currency: currency,
-            ),
+          child: MoneyText(
+            cents,
+            kind: kind,
+            size: MoneySize.label,
+            signed: signed,
+            currency: currency,
           ),
         ),
       ],
@@ -2100,27 +2151,6 @@ class ChartsPageState extends State<ChartsPage> {
     );
   }
 
-  Widget _legendDot(String label, Color color) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        Container(
-          width: Tokens.s8,
-          height: Tokens.s8,
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-        ),
-        const SizedBox(width: Tokens.s4),
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: Tokens.fontCaption,
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
-        ),
-      ],
-    );
-  }
-
   // ==========================================================================
   // 每日支出
   // ==========================================================================
@@ -2182,10 +2212,12 @@ class ChartsPageState extends State<ChartsPage> {
                               ),
                             ),
                             const SizedBox(width: Tokens.s4),
-                            MoneyText(
-                              day.expenseCents,
-                              kind: MoneyKind.expense,
-                              size: MoneySize.label,
+                            Flexible(
+                              child: MoneyText(
+                                day.expenseCents,
+                                kind: MoneyKind.expense,
+                                size: MoneySize.label,
+                              ),
                             ),
                           ],
                         ),

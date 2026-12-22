@@ -752,9 +752,20 @@ void main() {
       axisSide: AxisSide.left,
       rotationQuarterTurns: 0,
     );
-    final small = side.getTitlesWidget(12350, meta) as Padding;
-    expect((small.child! as Text).data, '124');
-    final big = side.getTitlesWidget(2000000, meta) as Padding;
-    expect((big.child! as Text).data, '2.0万');
+    final small = side.getTitlesWidget(12350, meta);
+    expect(_titleText(small), '124');
+    final big = side.getTitlesWidget(2000000, meta);
+    expect(_titleText(big), '2.0万');
   });
+}
+
+String? _titleText(Widget widget) {
+  return switch (widget) {
+    Text() => widget.data,
+    Padding() => _titleText(widget.child!),
+    Align() => _titleText(widget.child!),
+    FittedBox() => _titleText(widget.child!),
+    SideTitleWidget() => _titleText(widget.child),
+    _ => null,
+  };
 }

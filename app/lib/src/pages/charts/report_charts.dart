@@ -7,6 +7,8 @@
 // - 图表可点区域在页面里都有等价的列表/文字金额入口。
 library;
 
+import 'dart:math' as math;
+
 import 'package:fl_chart/fl_chart.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -48,12 +50,332 @@ TextStyle _axisStyle(BuildContext context) => TextStyle(
   color: Theme.of(context).colorScheme.onSurfaceVariant,
 );
 
-double _niceInterval(double minY, double maxY) {
-  final span = (maxY - minY).abs();
-  if (span <= 0) return 1;
+/// 坐标轴刻度步长：1/2/5 × 10^n，且不小于 1 元（100 分）。
+///
+/// 轴标签按整元取整输出（见 `chartAxisAmount`），步长取整元倍数才能保证
+/// 标签与网格线落在同一个数值上，不会出现两套错位的刻度。
+double _niceStep(double span) {
+  if (span <= 0) return 100;
   final raw = span / 4;
-  if (raw <= 0) return 1;
-  return raw;
+  final exponent = (math.log(raw) / math.ln10).floor();
+  final base = math.pow(10, exponent).toDouble();
+  final fraction = raw / base;
+  final nice = fraction <= 1
+      ? 1.0
+      : fraction <= 2
+      ? 2.0
+      : fraction <= 5
+      ? 5.0
+      : 10.0;
+  final step = nice * base;
+  return step < 100 ? 100 : step.roundToDouble();
+}
+
+/// 由数据范围求「整刻度」的 y 轴边界与步长。
+///
+/// 留给端点少量余量，避免最高/最低点贴着绘图区边缘；含零时把零线放在
+/// 刻度上，正负趋势共用同一套刻度。
+({double minY, double maxY, double interval}) _axisRange({
+  required double dataMin,
+  required double dataMax,
+  bool includeZero = true,
+}) {
+  var lo = includeZero ? math.min(0.0, dataMin) : dataMin;
+  var hi = includeZero ? math.max(0.0, dataMax) : dataMax;
+  if (hi <= lo) {
+    if (lo == 0) {
+      hi = 100.0;
+    } else if (hi == 0) {
+      lo = -100.0;
+    } else {
+      hi = lo + 100.0;
+    }
+  }
+  final pad = (hi - lo) * 0.08;
+  if (dataMax > 0) hi += pad;
+  if (dataMin < 0) lo -= pad;
+  final step = _niceStep(hi - lo);
+  final minY = (lo / step).floorToDouble() * step;
+  var maxY = (hi / step).ceilToDouble() * step;
+  if (maxY <= minY) maxY = minY + step;
+  return (minY: minY, maxY: maxY, interval: step);
+}
+
+List<double> _axisTicks(double minY, double maxY, double interval) {
+  final count = ((maxY - minY) / interval).round();
+  return <double>[for (var i = 0; i <= count; i++) minY + interval * i];
+}
+
+double _measureTextWidth(BuildContext context, String text, TextStyle style) {
+  final painter = TextPainter(
+    text: TextSpan(text: text, style: style),
+    maxLines: 1,
+    textDirection: Directionality.of(context),
+    textScaler: MediaQuery.textScalerOf(context),
+  )..layout();
+  final width = painter.width;
+  painter.dispose();
+  return width;
+}
+
+double _widestLabelWidth(BuildContext context, Iterable<String> labels) {
+  final style = _axisStyle(context);
+  var widest = 0.0;
+  for (final label in labels) {
+    if (label.isEmpty) continue;
+    widest = math.max(widest, _measureTextWidth(context, label, style));
+  }
+  return widest;
+}
+
+/// y 轴标签预留宽度：按当前字号测量最宽刻度，窄屏封顶后由 FittedBox 缩放。
+double _leftAxisReservedWidth(
+  BuildContext context,
+  Iterable<String> labels,
+  double maxWidth,
+) {
+  final minWidth = Tokens.s32 + Tokens.s8;
+  final natural = _widestLabelWidth(context, labels) + Tokens.s8;
+  if (!maxWidth.isFinite) return math.max(minWidth, natural);
+  final cap = math.max(minWidth, maxWidth * 0.42);
+  return natural.clamp(minWidth, cap);
+}
+
+double _bottomAxisReservedHeight(BuildContext context) {
+  final scaler = MediaQuery.textScalerOf(context);
+  return scaler.scale(Tokens.fontCaption) * 1.4 + Tokens.s8;
+}
+
+/// 横轴标签下标：按可用宽度抽稀，末项必须保留；与上一项太近时让位给末项。
+Set<int> _axisLabelIndices({
+  required int count,
+  required double axisWidth,
+  required double labelWidth,
+  required double gap,
+}) {
+  if (count <= 0) return const <int>{};
+  if (count == 1) return <int>{0};
+  final slot = axisWidth / count;
+  if (slot <= 0) return <int>{0, count - 1};
+  final needed = labelWidth + gap;
+  final step = needed <= slot ? 1 : (needed / slot).ceil();
+  final indices = <int>{for (var i = 0; i < count; i += step) i};
+  final last = count - 1;
+  if (!indices.contains(last)) {
+    int? previous;
+    for (final index in indices) {
+      if (index < last && (previous == null || index > previous)) {
+        previous = index;
+      }
+    }
+    if (previous != null && (last - previous) * slot < needed) {
+      indices.remove(previous);
+    }
+    indices.add(last);
+  }
+  return indices;
+}
+
+/// y 轴金额刻度；标签被限制在预留列内并按需等比缩小，不裁字也不压绘图区。
+AxisTitles _amountLeftTitles(
+  BuildContext context, {
+  required double reservedSize,
+  required double interval,
+}) {
+  final style = _axisStyle(context);
+  return AxisTitles(
+    sideTitles: SideTitles(
+      showTitles: true,
+      reservedSize: reservedSize,
+      interval: interval,
+      getTitlesWidget: (double value, TitleMeta meta) {
+        final strings = stringsOf(context);
+        return Padding(
+          padding: const EdgeInsets.only(right: Tokens.s4),
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: Text(
+                _axisAmount(value, strings),
+                maxLines: 1,
+                softWrap: false,
+                style: style,
+              ),
+            ),
+          ),
+        );
+      },
+    ),
+  );
+}
+
+/// 横轴月份标签：只画抽稀后的下标，首个/末个贴边时收进绘图区，不裁切。
+AxisTitles _monthBottomTitles(
+  BuildContext context, {
+  required int count,
+  required String Function(int index) labelOf,
+  required Set<int> labelIndexes,
+  required double reservedSize,
+  bool show = true,
+}) {
+  final style = _axisStyle(context);
+  return AxisTitles(
+    sideTitles: SideTitles(
+      showTitles: show,
+      reservedSize: reservedSize,
+      interval: 1,
+      getTitlesWidget: (double value, TitleMeta meta) {
+        if (!show) return const SizedBox.shrink();
+        final index = value.round();
+        if (index < 0 || index >= count) return const SizedBox.shrink();
+        if ((value - index).abs() > 1e-6) return const SizedBox.shrink();
+        if (!labelIndexes.contains(index)) return const SizedBox.shrink();
+        final label = labelOf(index);
+        if (label.isEmpty) return const SizedBox.shrink();
+        return SideTitleWidget(
+          meta: meta,
+          space: Tokens.s4,
+          fitInside: SideTitleFitInsideData.fromTitleMeta(
+            meta,
+            distanceFromEdge: 0,
+          ),
+          child: Text(label, maxLines: 1, softWrap: false, style: style),
+        );
+      },
+    ),
+  );
+}
+
+/// 报表卡片里的可换行胶囊选择器。
+///
+/// 视觉与 `PillTabs` 对齐（选中主色填充、未选描边、最小触控高度 48dp），
+/// 但按可用宽度换行而不是横向滚动：多个筛选组并排时每个选项都完整可见、
+/// 可点，不被邻组或滚动边界裁掉。
+class ReportChipGroup extends StatelessWidget {
+  /// 创建胶囊选择器。
+  const ReportChipGroup({
+    super.key,
+    required this.items,
+    required this.selectedIndex,
+    required this.onChanged,
+  });
+
+  /// 选项文案。
+  final List<String> items;
+
+  /// 当前选中下标。
+  final int selectedIndex;
+
+  /// 点击回调。
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    if (items.isEmpty) return const SizedBox.shrink();
+    return Wrap(
+      spacing: Tokens.s8,
+      runSpacing: Tokens.s4,
+      children: <Widget>[
+        for (var i = 0; i < items.length; i++)
+          ReportChip(
+            label: items[i],
+            selected: i == selectedIndex,
+            onTap: () => onChanged(i),
+          ),
+      ],
+    );
+  }
+}
+
+/// 单枚筛选胶囊：按文案收窄、超宽时等比缩小，命中区不小于 48dp。
+class ReportChip extends StatelessWidget {
+  /// 创建胶囊。
+  const ReportChip({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  /// 文案。
+  final String label;
+
+  /// 是否选中。
+  final bool selected;
+
+  /// 点击回调。
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: Tokens.brFull,
+          // 透明命中区扩到 48dp 高，视觉胶囊仍按 chipHeight 居中绘制。
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minWidth: Tokens.touchTarget,
+              minHeight: Tokens.touchTarget,
+            ),
+            child: Align(
+              widthFactor: 1,
+              heightFactor: 1,
+              child: AnimatedContainer(
+                duration: Tokens.chipDuration,
+                curve: Tokens.chipCurve,
+                constraints: const BoxConstraints(minHeight: Tokens.chipHeight),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: Tokens.s16,
+                  vertical: Tokens.s4,
+                ),
+                decoration: BoxDecoration(
+                  color: selected ? scheme.primary : Tokens.transparent,
+                  borderRadius: Tokens.brFull,
+                  border: Border.all(
+                    color: selected
+                        ? Tokens.transparent
+                        : scheme.outlineVariant,
+                    width: Tokens.borderWidth,
+                  ),
+                ),
+                child: Align(
+                  alignment: Alignment.center,
+                  widthFactor: 1,
+                  heightFactor: 1,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.center,
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      softWrap: false,
+                      style: TextStyle(
+                        fontSize: Tokens.fontLabel,
+                        fontWeight: selected
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                        color: selected
+                            ? scheme.onPrimary
+                            : scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// 趋势图（柱/线切换不重算数据，只换渲染）。
@@ -66,6 +388,7 @@ class ReportTrendChart extends StatelessWidget {
     required this.chart,
     required this.labelOf,
     required this.onPointTap,
+    this.showBottomTitles = true,
   });
 
   /// 趋势点（旧→新）。
@@ -83,6 +406,12 @@ class ReportTrendChart extends StatelessWidget {
   /// 点点击（参数为点下标）。
   final ValueChanged<int> onPointTap;
 
+  /// 是否在图表下方绘制横轴标签。
+  ///
+  /// 趋势卡在图表下方已有逐月金额入口（带月份），关掉横轴月份可避免同一张
+  /// 卡里出现两排重复的月份。
+  final bool showBottomTitles;
+
   /// 点对应金额（分）。
   int _valueOf(TrendPoint point) => switch (metric) {
     TrendMetric.expense => point.expenseCents,
@@ -92,6 +421,7 @@ class ReportTrendChart extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (points.isEmpty) return const SizedBox(height: _trendHeight);
     final values = <int>[for (final point in points) _valueOf(point)];
     final accent = Tokens.accentOf(context);
     final scheme = Theme.of(context).colorScheme;
@@ -101,10 +431,15 @@ class ReportTrendChart extends StatelessWidget {
       if (value < minValue) minValue = value;
       if (value > maxValue) maxValue = value;
     }
-    if (maxValue == minValue) maxValue = maxValue == 0 ? 1 : maxValue;
-    final padding = ((maxValue - minValue).abs() * 0.15).ceil();
-    final minY = (minValue < 0 ? minValue - padding : 0).toDouble();
-    final maxY = (maxValue > 0 ? maxValue + padding : 1).toDouble();
+    final range = _axisRange(
+      dataMin: minValue.toDouble(),
+      dataMax: maxValue.toDouble(),
+    );
+    final strings = stringsOf(context);
+    final tickLabels = <String>[
+      for (final tick in _axisTicks(range.minY, range.maxY, range.interval))
+        _axisAmount(tick, strings),
+    ];
     final zeroLine = ExtraLinesData(
       horizontalLines: <HorizontalLine>[
         HorizontalLine(
@@ -114,111 +449,116 @@ class ReportTrendChart extends StatelessWidget {
         ),
       ],
     );
-    final titles = FlTitlesData(
-      topTitles: const AxisTitles(),
-      rightTitles: const AxisTitles(),
-      leftTitles: AxisTitles(
-        sideTitles: SideTitles(
-          showTitles: true,
-          reservedSize: Tokens.s32 + Tokens.s8,
-          interval: _niceInterval(minY, maxY),
-          getTitlesWidget: (value, meta) => Padding(
-            padding: const EdgeInsets.only(right: Tokens.s4),
-            child: Text(
-              _axisAmount(value, stringsOf(context)),
-              maxLines: 1,
-              style: _axisStyle(context),
+    return SizedBox(
+      height: _trendHeight,
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          final width = constraints.maxWidth;
+          final leftReserved = _leftAxisReservedWidth(
+            context,
+            tickLabels,
+            width,
+          );
+          final bottomReserved = showBottomTitles
+              ? _bottomAxisReservedHeight(context)
+              : 0.0;
+          final labelIndexes = showBottomTitles
+              ? _axisLabelIndices(
+                  count: points.length,
+                  axisWidth: math.max(0, width - leftReserved),
+                  labelWidth: _widestLabelWidth(context, <String>[
+                    for (var i = 0; i < points.length; i++) labelOf(i),
+                  ]),
+                  gap: Tokens.s8,
+                )
+              : const <int>{};
+          final titles = FlTitlesData(
+            topTitles: const AxisTitles(),
+            rightTitles: const AxisTitles(),
+            leftTitles: _amountLeftTitles(
+              context,
+              reservedSize: leftReserved,
+              interval: range.interval,
             ),
-          ),
-        ),
-      ),
-      bottomTitles: AxisTitles(
-        sideTitles: SideTitles(
-          showTitles: true,
-          reservedSize: Tokens.s20,
-          interval: 1,
-          getTitlesWidget: (value, meta) {
-            final index = value.round();
-            if (index < 0 || index >= points.length) {
-              return const SizedBox.shrink();
-            }
-            return Padding(
-              padding: const EdgeInsets.only(top: Tokens.s4),
-              child: Text(
-                labelOf(index),
-                maxLines: 1,
-                style: _axisStyle(context),
+            bottomTitles: _monthBottomTitles(
+              context,
+              count: points.length,
+              labelOf: labelOf,
+              labelIndexes: labelIndexes,
+              reservedSize: bottomReserved,
+              show: showBottomTitles,
+            ),
+          );
+          final grid = FlGridData(
+            show: true,
+            drawVerticalLine: false,
+            horizontalInterval: range.interval,
+            getDrawingHorizontalLine: (_) => FlLine(
+              color: scheme.outlineVariant.withValues(
+                alpha: Tokens.alphaMedium,
+              ),
+              strokeWidth: Tokens.borderWidth,
+            ),
+          );
+          if (chart == TrendChart.bar) {
+            return BarChart(
+              BarChartData(
+                minY: range.minY,
+                maxY: range.maxY,
+                gridData: grid,
+                borderData: FlBorderData(show: false),
+                titlesData: titles,
+                extraLinesData: metric == TrendMetric.balance
+                    ? zeroLine
+                    : const ExtraLinesData(),
+                barTouchData: BarTouchData(
+                  touchCallback: (event, response) {
+                    if (event is! FlTapUpEvent) return;
+                    final index = response?.spot?.touchedBarGroupIndex;
+                    if (index == null || index < 0 || index >= points.length) {
+                      return;
+                    }
+                    onPointTap(index);
+                  },
+                  touchTooltipData: BarTouchTooltipData(
+                    getTooltipItem: (group, groupIndex, rod, rodIndex) =>
+                        BarTooltipItem(
+                          moneyTextOf(
+                            rod.toY.round(),
+                            currency: CurrencyScope.maybeCurrencyOf(context),
+                          ),
+                          TextStyle(
+                            fontSize: Tokens.fontCaption,
+                            color: scheme.onInverseSurface,
+                          ),
+                        ),
+                  ),
+                ),
+                barGroups: <BarChartGroupData>[
+                  for (var i = 0; i < values.length; i++)
+                    BarChartGroupData(
+                      x: i,
+                      barRods: <BarChartRodData>[
+                        BarChartRodData(
+                          toY: values[i].toDouble(),
+                          fromY: 0,
+                          color: accent,
+                          width: points.length > 8 ? Tokens.s4 + 2 : Tokens.s12,
+                          borderRadius: Tokens.br8,
+                        ),
+                      ],
+                    ),
+                ],
               ),
             );
-          },
-        ),
-      ),
-    );
-    final grid = FlGridData(
-      show: true,
-      drawVerticalLine: false,
-      getDrawingHorizontalLine: (_) => FlLine(
-        color: scheme.outlineVariant.withValues(alpha: Tokens.alphaMedium),
-        strokeWidth: Tokens.borderWidth,
-      ),
-    );
-    final widget = chart == TrendChart.bar
-        ? BarChart(
-            BarChartData(
-              minY: minY,
-              maxY: maxY,
-              gridData: grid,
-              borderData: FlBorderData(show: false),
-              titlesData: titles,
-              extraLinesData: metric == TrendMetric.balance
-                  ? zeroLine
-                  : const ExtraLinesData(),
-              barTouchData: BarTouchData(
-                touchCallback: (event, response) {
-                  if (event is! FlTapUpEvent) return;
-                  final index = response?.spot?.touchedBarGroupIndex;
-                  if (index == null || index < 0 || index >= points.length) {
-                    return;
-                  }
-                  onPointTap(index);
-                },
-                touchTooltipData: BarTouchTooltipData(
-                  getTooltipItem: (group, groupIndex, rod, rodIndex) =>
-                      BarTooltipItem(
-                        moneyTextOf(
-                          rod.toY.round(),
-                          currency: CurrencyScope.maybeCurrencyOf(context),
-                        ),
-                        TextStyle(
-                          fontSize: Tokens.fontCaption,
-                          color: scheme.onInverseSurface,
-                        ),
-                      ),
-                ),
-              ),
-              barGroups: <BarChartGroupData>[
-                for (var i = 0; i < values.length; i++)
-                  BarChartGroupData(
-                    x: i,
-                    barRods: <BarChartRodData>[
-                      BarChartRodData(
-                        toY: values[i].toDouble(),
-                        fromY: 0,
-                        color: accent,
-                        width: points.length > 8 ? Tokens.s4 + 2 : Tokens.s12,
-                        borderRadius: Tokens.br8,
-                      ),
-                    ],
-                  ),
-              ],
-            ),
-          )
-        : LineChart(
+          }
+          return LineChart(
             LineChartData(
-              minX: 0,
-              maxX: (points.length - 1).toDouble(),
-              minY: minY,
-              maxY: maxY,
+              // 折线端点内缩半个槽位，点不被绘图区边缘裁掉。
+              minX: -0.5,
+              maxX: points.length - 0.5,
+              minY: range.minY,
+              maxY: range.maxY,
               gridData: grid,
               borderData: FlBorderData(show: false),
               titlesData: titles,
@@ -275,7 +615,9 @@ class ReportTrendChart extends StatelessWidget {
               ],
             ),
           );
-    return SizedBox(height: _trendHeight, child: widget);
+        },
+      ),
+    );
   }
 }
 
@@ -300,6 +642,7 @@ class ReportCompareChart extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (points.isEmpty) return const SizedBox(height: _compareHeight);
     final scheme = Theme.of(context).colorScheme;
     final expenseColor = Tokens.expenseOf(context);
     final incomeColor = Tokens.incomeOf(context);
@@ -308,100 +651,98 @@ class ReportCompareChart extends StatelessWidget {
       if (point.expenseCents > maxValue) maxValue = point.expenseCents;
       if (point.incomeCents > maxValue) maxValue = point.incomeCents;
     }
-    if (maxValue <= 0) maxValue = 1;
-    final maxY = (maxValue * 1.15).ceil().toDouble();
+    final range = _axisRange(dataMin: 0, dataMax: maxValue.toDouble());
+    final tickLabels = <String>[
+      for (final tick in _axisTicks(range.minY, range.maxY, range.interval))
+        _axisAmount(tick, stringsOf(context)),
+    ];
     return SizedBox(
       height: _compareHeight,
-      child: BarChart(
-        BarChartData(
-          minY: 0,
-          maxY: maxY,
-          gridData: FlGridData(
-            show: true,
-            drawVerticalLine: false,
-            getDrawingHorizontalLine: (_) => FlLine(
-              color: scheme.outlineVariant.withValues(
-                alpha: Tokens.alphaMedium,
-              ),
-              strokeWidth: Tokens.borderWidth,
-            ),
-          ),
-          borderData: FlBorderData(show: false),
-          titlesData: FlTitlesData(
-            topTitles: const AxisTitles(),
-            rightTitles: const AxisTitles(),
-            leftTitles: AxisTitles(
-              sideTitles: SideTitles(
-                showTitles: true,
-                reservedSize: Tokens.s32 + Tokens.s8,
-                interval: _niceInterval(0, maxY),
-                getTitlesWidget: (value, meta) => Padding(
-                  padding: const EdgeInsets.only(right: Tokens.s4),
-                  child: Text(
-                    _axisAmount(value, stringsOf(context)),
-                    maxLines: 1,
-                    style: _axisStyle(context),
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          final width = constraints.maxWidth;
+          final leftReserved = _leftAxisReservedWidth(
+            context,
+            tickLabels,
+            width,
+          );
+          final labelIndexes = _axisLabelIndices(
+            count: points.length,
+            axisWidth: math.max(0, width - leftReserved),
+            labelWidth: _widestLabelWidth(context, <String>[
+              for (var i = 0; i < points.length; i++) labelOf(i),
+            ]),
+            gap: Tokens.s8,
+          );
+          return BarChart(
+            BarChartData(
+              minY: range.minY,
+              maxY: range.maxY,
+              gridData: FlGridData(
+                show: true,
+                drawVerticalLine: false,
+                horizontalInterval: range.interval,
+                getDrawingHorizontalLine: (_) => FlLine(
+                  color: scheme.outlineVariant.withValues(
+                    alpha: Tokens.alphaMedium,
                   ),
+                  strokeWidth: Tokens.borderWidth,
                 ),
               ),
-            ),
-            bottomTitles: AxisTitles(
-              sideTitles: SideTitles(
-                showTitles: true,
-                reservedSize: Tokens.s20,
-                interval: 1,
-                getTitlesWidget: (value, meta) {
-                  final index = value.round();
-                  if (index < 0 || index >= points.length) {
-                    return const SizedBox.shrink();
+              borderData: FlBorderData(show: false),
+              titlesData: FlTitlesData(
+                topTitles: const AxisTitles(),
+                rightTitles: const AxisTitles(),
+                leftTitles: _amountLeftTitles(
+                  context,
+                  reservedSize: leftReserved,
+                  interval: range.interval,
+                ),
+                bottomTitles: _monthBottomTitles(
+                  context,
+                  count: points.length,
+                  labelOf: labelOf,
+                  labelIndexes: labelIndexes,
+                  reservedSize: _bottomAxisReservedHeight(context),
+                ),
+              ),
+              barTouchData: BarTouchData(
+                enabled: onPointTap != null,
+                touchCallback: (event, response) {
+                  final callback = onPointTap;
+                  if (callback == null) return;
+                  if (event is! FlTapUpEvent) return;
+                  final index = response?.spot?.touchedBarGroupIndex;
+                  if (index == null || index < 0 || index >= points.length) {
+                    return;
                   }
-                  return Padding(
-                    padding: const EdgeInsets.only(top: Tokens.s4),
-                    child: Text(
-                      labelOf(index),
-                      maxLines: 1,
-                      style: _axisStyle(context),
-                    ),
-                  );
+                  callback(index);
                 },
               ),
+              barGroups: <BarChartGroupData>[
+                for (var i = 0; i < points.length; i++)
+                  BarChartGroupData(
+                    x: i,
+                    barsSpace: 2,
+                    barRods: <BarChartRodData>[
+                      BarChartRodData(
+                        toY: points[i].expenseCents.toDouble(),
+                        color: expenseColor,
+                        width: points.length > 8 ? 3 : 6,
+                        borderRadius: Tokens.br8,
+                      ),
+                      BarChartRodData(
+                        toY: points[i].incomeCents.toDouble(),
+                        color: incomeColor,
+                        width: points.length > 8 ? 3 : 6,
+                        borderRadius: Tokens.br8,
+                      ),
+                    ],
+                  ),
+              ],
             ),
-          ),
-          barTouchData: BarTouchData(
-            enabled: onPointTap != null,
-            touchCallback: (event, response) {
-              final callback = onPointTap;
-              if (callback == null) return;
-              if (event is! FlTapUpEvent) return;
-              final index = response?.spot?.touchedBarGroupIndex;
-              if (index == null || index < 0 || index >= points.length) {
-                return;
-              }
-              callback(index);
-            },
-          ),
-          barGroups: <BarChartGroupData>[
-            for (var i = 0; i < points.length; i++)
-              BarChartGroupData(
-                x: i,
-                barsSpace: 2,
-                barRods: <BarChartRodData>[
-                  BarChartRodData(
-                    toY: points[i].expenseCents.toDouble(),
-                    color: expenseColor,
-                    width: points.length > 8 ? 3 : 6,
-                    borderRadius: Tokens.br8,
-                  ),
-                  BarChartRodData(
-                    toY: points[i].incomeCents.toDouble(),
-                    color: incomeColor,
-                    width: points.length > 8 ? 3 : 6,
-                    borderRadius: Tokens.br8,
-                  ),
-                ],
-              ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
@@ -424,84 +765,111 @@ class ReportDailyChart extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (days.isEmpty) return const SizedBox(height: _dailyHeight);
     final scheme = Theme.of(context).colorScheme;
     final expenseColor = Tokens.expenseOf(context);
     var maxValue = 0;
     for (final day in days) {
       if (day.expenseCents > maxValue) maxValue = day.expenseCents;
     }
-    if (maxValue <= 0) maxValue = 1;
-    final maxY = (maxValue * 1.15).ceil().toDouble();
+    final range = _axisRange(dataMin: 0, dataMax: maxValue.toDouble());
     return SizedBox(
       height: _dailyHeight,
-      child: BarChart(
-        BarChartData(
-          minY: 0,
-          maxY: maxY,
-          gridData: FlGridData(
-            show: true,
-            drawVerticalLine: false,
-            getDrawingHorizontalLine: (_) => FlLine(
-              color: scheme.outlineVariant.withValues(
-                alpha: Tokens.alphaMedium,
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          final width = constraints.maxWidth;
+          final slot = width / days.length;
+          final labelWidth = _widestLabelWidth(context, <String>[
+            '${days.last.day.day}',
+          ]);
+          final needed = labelWidth + Tokens.s8;
+          final labelIndexes = <int>{};
+          var lastShown = -1000;
+          for (var i = 0; i < days.length; i++) {
+            final day = days[i].day.day;
+            if (day != 1 && day % 5 != 0) continue;
+            if (i != 0 && (i - lastShown) * slot < needed) continue;
+            labelIndexes.add(i);
+            lastShown = i;
+          }
+          return BarChart(
+            BarChartData(
+              minY: range.minY,
+              maxY: range.maxY,
+              gridData: FlGridData(
+                show: true,
+                drawVerticalLine: false,
+                horizontalInterval: range.interval,
+                getDrawingHorizontalLine: (_) => FlLine(
+                  color: scheme.outlineVariant.withValues(
+                    alpha: Tokens.alphaMedium,
+                  ),
+                  strokeWidth: Tokens.borderWidth,
+                ),
               ),
-              strokeWidth: Tokens.borderWidth,
-            ),
-          ),
-          borderData: FlBorderData(show: false),
-          titlesData: FlTitlesData(
-            topTitles: const AxisTitles(),
-            rightTitles: const AxisTitles(),
-            leftTitles: const AxisTitles(),
-            bottomTitles: AxisTitles(
-              sideTitles: SideTitles(
-                showTitles: true,
-                reservedSize: Tokens.s20,
-                interval: 1,
-                getTitlesWidget: (value, meta) {
-                  final index = value.round();
-                  if (index < 0 || index >= days.length) {
-                    return const SizedBox.shrink();
+              borderData: FlBorderData(show: false),
+              titlesData: FlTitlesData(
+                topTitles: const AxisTitles(),
+                rightTitles: const AxisTitles(),
+                leftTitles: const AxisTitles(),
+                bottomTitles: AxisTitles(
+                  sideTitles: SideTitles(
+                    showTitles: true,
+                    reservedSize: _bottomAxisReservedHeight(context),
+                    interval: 1,
+                    getTitlesWidget: (value, meta) {
+                      final index = value.round();
+                      if (index < 0 || index >= days.length) {
+                        return const SizedBox.shrink();
+                      }
+                      if (!labelIndexes.contains(index)) {
+                        return const SizedBox.shrink();
+                      }
+                      return SideTitleWidget(
+                        meta: meta,
+                        space: Tokens.s4,
+                        fitInside: SideTitleFitInsideData.fromTitleMeta(
+                          meta,
+                          distanceFromEdge: 0,
+                        ),
+                        child: Text(
+                          '${days[index].day.day}',
+                          maxLines: 1,
+                          softWrap: false,
+                          style: _axisStyle(context),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+              barTouchData: BarTouchData(
+                touchCallback: (event, response) {
+                  if (event is! FlTapUpEvent) return;
+                  final index = response?.spot?.touchedBarGroupIndex;
+                  if (index == null || index < 0 || index >= days.length) {
+                    return;
                   }
-                  final day = days[index].day.day;
-                  if (day != 1 && day % 5 != 0) {
-                    return const SizedBox.shrink();
-                  }
-                  return Padding(
-                    padding: const EdgeInsets.only(top: Tokens.s4),
-                    child: Text(
-                      '$day',
-                      maxLines: 1,
-                      style: _axisStyle(context),
-                    ),
-                  );
+                  onDayTap(index);
                 },
               ),
-            ),
-          ),
-          barTouchData: BarTouchData(
-            touchCallback: (event, response) {
-              if (event is! FlTapUpEvent) return;
-              final index = response?.spot?.touchedBarGroupIndex;
-              if (index == null || index < 0 || index >= days.length) return;
-              onDayTap(index);
-            },
-          ),
-          barGroups: <BarChartGroupData>[
-            for (var i = 0; i < days.length; i++)
-              BarChartGroupData(
-                x: i,
-                barRods: <BarChartRodData>[
-                  BarChartRodData(
-                    toY: days[i].expenseCents.toDouble(),
-                    color: expenseColor,
-                    width: 4,
-                    borderRadius: Tokens.br8,
+              barGroups: <BarChartGroupData>[
+                for (var i = 0; i < days.length; i++)
+                  BarChartGroupData(
+                    x: i,
+                    barRods: <BarChartRodData>[
+                      BarChartRodData(
+                        toY: days[i].expenseCents.toDouble(),
+                        color: expenseColor,
+                        width: 4,
+                        borderRadius: Tokens.br8,
+                      ),
+                    ],
                   ),
-                ],
-              ),
-          ],
-        ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
