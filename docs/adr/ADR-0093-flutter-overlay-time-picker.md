@@ -1,6 +1,7 @@
 # ADR-0093：自动记账悬浮窗与草稿编辑 Flutter 时间选择器（73B/73C）
 
-- 状态：已批准（owner 2026-12-21 批准 73-1 / 73-3 C 级公共边界；已实施）
+- 状态：已批准（owner 2026-12-21 批准 73-1 / 73-3 C 级公共边界；已实施）；部分被 ADR-0094 取代（自动/快速面板时间传输与 `DateTimeOverlayHost`/`date_time_overlay` 由 ADR-0094 取代，共享滚轮/时间契约/73B 回归保留）
+- 状态注记（2026-12-22，ADR-0094）：保留共享 `showDateTimeWheelPicker` 与时间/写入语义；自动面板时间 overlay 传输由 ADR-0094 取代。
 - 相关：ADR-0020（自动记账悬浮窗）、ADR-0066（快速记账）、ADR-0078（备注/照片）、
   ADR-0083（单币种账本方向）
 - 实施：`DateTimeOverlayHost.kt`、`DateTimeOverlayState.java`、`PanelTime.java`、

@@ -17,11 +17,11 @@
 | [0017](ADR-0017-ui-language.md) | UI 语言与设计系统（M8 重做基线） | 生效 |
 | [0018](ADR-0018-schema-v2.md) | schema v2：标签颜色/商家地址/明细优惠·手续费·地址 | 已实施（由 ADR-0045/0047 的 v5/v6 落地） |
 | [0019](ADR-0019-backup-cloud.md) | 备份/恢复/阿里云盘同步架构 | 生效 |
-| [0020](ADR-0020-auto-overlay.md) | 自动记账确认悬浮窗用原生 View | 生效 |
+| [0020](ADR-0020-auto-overlay.md) | 自动记账确认悬浮窗用原生 View | 生效（原生 View 面板 UI 部分由 ADR-0094 取代） |
 | [0021](ADR-0021-accessibility-filter.md) | 无障碍事件白名单 + 包级节流（修 ANR） | 生效 |
 | [0022](ADR-0022-rename-rstar.md) | 品牌改名 R星记账 / Rstar，保留旧数据只读兼容 | 生效 |
 | [0023](ADR-0023-alipan-builtin-client.md) | 阿里云盘凭据内置（终端用户零配置） | 生效 |
-| [0024](ADR-0024-overlay-category-picker.md) | 悬浮窗分类「更多 + 常用替换」 | 生效 |
+| [0024](ADR-0024-overlay-category-picker.md) | 悬浮窗分类「更多 + 常用替换」 | 生效（原生分类选择器与 `auto_panel/common_*` 偏好由 ADR-0094 取代） |
 | [0025](ADR-0025-oauth-callback-binding.md) | 阿里云盘 OAuth 回调绑定与日志脱敏 | 接受 |
 | [0026](ADR-0026-opening-balance-baseline.md) | 账户期初余额持久基线 | 接受 |
 | [0027](ADR-0027-local-calendar-windows.md) | 本地日历窗口由 Flutter 计算，Rust 只按显式区间聚合 | 接受 |
@@ -34,7 +34,7 @@
 | [0034](ADR-0034-budget-total-and-chart-drilldown.md) | 预算总额口径与图表明细下钻 | 接受 |
 | [0035](ADR-0035-pagination-and-member-shares.md) | 分页全量合计与成员分摊一致性 | 接受 |
 | [0036](ADR-0036-release-entry-gating.md) | release 隐藏未完成入口与版本信息单一来源 | 接受（2026-12-19 局部修订已批准生效 · B04） |
-| [0037](ADR-0037-ui-v5-visual-migration.md) | v5.2 全项目 UI 视觉与选择器迁移 | 已接受 |
+| [0037](ADR-0037-ui-v5-visual-migration.md) | v5.2 全项目 UI 视觉与选择器迁移 | 已接受（第 7 条悬浮窗既有布局由 ADR-0094 面板视觉规格取代） |
 | [0038](ADR-0038-auto-bookkeeping-threading.md) | 自动记账主线程只采集，解析/入库串行后台 | 生效 |
 | [0039](ADR-0039-s0-field-and-legacy-contract.md) | S0 字段与存量兼容决策（借贷角色/双边金额/统计口径） | 已批准（D1/D4 仅隔离副本先行） |
 | [0040](ADR-0040-rstar-backup-container.md) | 便携 `.rstar`：WinZip AES-256 ZIP + 加密 manifest | 已批准（B1 容器）；明文包条款由 0050 部分取代 |
@@ -63,23 +63,23 @@
 | [0063](ADR-0063-cross-app-payment-dedupe.md) | 跨 App 付款去重边界：同额提示优先，不自动删账 | 部分实施 |
 | [0064](ADR-0064-remove-legacy-egui.md) | 移除旧 egui 发布线（rstar-android / java / assets-android / xtask dist） | 已实施 |
 | [0065](ADR-0065-jni-auto-result-codes.md) | JNI 自动记账返回结果码（未识别/入账/草稿/判重/禁用/转账跳过） | 接受 |
-| [0066](ADR-0066-quick-entry-notification.md) | 通知常驻栏「+」快速记账（无草稿、当前账本 MANUAL、RemoteViews） | 已批准 |
+| [0066](ADR-0066-quick-entry-notification.md) | 通知常驻栏「+」快速记账（无草稿、当前账本 MANUAL、RemoteViews） | 已批准（`AutoPanel` quick 原生 UI 部分由 ADR-0094 取代） |
 | [0067](ADR-0067-xxjz-sheet-import.md) | 小星记账六表导入：`from_src=6`、只新建账本、batch+book 撤销、UTC+8、照片前缀 | 局部被 ADR-0088 取代（owner 2026-12-19 批准生效；仅六表导入，照片云同步保持有效） |
 | [0068](ADR-0068-cloud-photo-incremental-backup.md) | 云盘照片增量备份与删除同步：显式操作日志、db-epoch rebase、Rust 哈希/meta、`refuse` 同名、meta 不进云盘列表 | 已批准（批次 1–4 已实施，真机/真账号验收待授权） |
 | [0069](ADR-0069-notification-entry-split.md) | 通知栏总开关与自动记账拆分：关入口卡片消失、五态卡片、持久暂停、磁贴已取消（关开关提示省电白名单）、28dp 图标、`auto_prefs` 排除系统备份 | 已批准 |
 | [0070](ADR-0070-backup-password-keystore.md) | 备份密码持久化：Android Keystore 包裹 + SharedPreferences 密文；自动备份加密、包含加密包 | 已批准（实现已落地，真机验收待授权） |
 | [0071](ADR-0071-account-reorder.md) | 账户拖动排序：桥接 `reorder_accounts` 只重分配组内 `sort`，整批校验同账本/存在/未删/不重复 | 生效（已实施，`afc48fb`） |
 | [0072](ADR-0072-category-reorder.md) | 分类拖动排序：桥接 `reorder_categories` / `reorder_groups`，同父全量覆盖、整批拒绝、0..N 重编号；新建查重与队尾排序 | 已批准（底层已实施，前端接线另批） |
-| [0073](ADR-0073-panel-category-create.md) | 悬浮面板内新建分类：`QuickEntry` JNI 复用 `insert_group_on` / `insert_category_on`，返回 id/错误码 | 已批准（JNI 已实施，面板接线另批） |
+| [0073](ADR-0073-panel-category-create.md) | 悬浮面板内新建分类：`QuickEntry` JNI 复用 `insert_group_on` / `insert_category_on`，返回 id/错误码 | 已批准（JNI 已实施；原生面板接线 UI 由 ADR-0094 取代） |
 | [0074](ADR-0074-update-checkpoints.md) | 更新检查点：09:00/16:00 本地检查、漏检补最近一个、失败不推进、F6 详情失败仍提示、根级弹窗与自动开关 | 已批准（已实施） |
 | [0075](ADR-0075-cross-book-transfer-v2.md) | 跨账本转移 v2：自动建字典、组合整组随迁、照片复制（缺失跳过）、`TRANSFER_ERR:<code>:` 错误前缀与只读组合预览接口 | 已批准（Rust 侧已实施） |
 | [0076](ADR-0076-member-tag-shop-retirement-plan-b.md) | 成员/标签/商家入口停用（方案 B）：隐藏 UI、停写默认分摊、真实分摊转移谓词、退款删除守卫与错误映射 | 已实施（owner 2026-12-15 拍板） |
-| [0077](ADR-0077-multi-currency-ledger.md) | 多币种账本与汇率：Plan B、高精度 e8 汇率、schema v11、旧非 RMB 审计门与旧导入 | 提议（Stage 1 已实施；2026-12-19 §12 局部修订已批准生效，互引 ADR-0088） |
-| [0078](ADR-0078-panel-note-photo.md) | 原生快速/自动面板备注与照片（方案 A）：staging + Rust 确定性落盘/同事务 `img_json`、透明取图 Activity、孤儿回收、存草稿丢弃确认 | 已批准（已实施） |
-| [0079](ADR-0079-p3-screenshot-ocr.md) | P3 截图 OCR：磁贴触发无障碍截屏、PP-OCRv5 ncnn、专用 `OcrResultCode` 0–10、`nativeConfirmDraft` 返回 int、币种无关与 C6 主币一致性、OCR 草稿侧键、常量规则切片与隐私 | 已批准（owner 2026-12-16 批准实施，含许可风险接受；Phase 1 已落盘） |
+| [0077](ADR-0077-multi-currency-ledger.md) | 多币种账本与汇率：Plan B、高精度 e8 汇率、schema v11、旧非 RMB 审计门与旧导入 | 提议（Stage 1 已实施；2026-12-19 §12 局部修订已批准生效，互引 ADR-0088；§13 中 `AutoPanel` 旧 UI 注记由 ADR-0094 取代） |
+| [0078](ADR-0078-panel-note-photo.md) | 原生快速/自动面板备注与照片（方案 A）：staging + Rust 确定性落盘/同事务 `img_json`、透明取图 Activity、孤儿回收、存草稿丢弃确认 | 已批准（已实施；原生 UI/编辑部分由 ADR-0094 取代） |
+| [0079](ADR-0079-p3-screenshot-ocr.md) | P3 截图 OCR：磁贴触发无障碍截屏、PP-OCRv5 ncnn、专用 `OcrResultCode` 0–10、`nativeConfirmDraft` 返回 int、币种无关与 C6 主币一致性、OCR 草稿侧键、常量规则切片与隐私 | 已批准（owner 2026-12-16 批准实施，含许可风险接受；Phase 1 已落盘；`AutoPanel` 确认失败 toast/`ocr_confirm_*` 旧 UI 由 ADR-0094 取代） |
 | [0081](ADR-0081-schema-v12-cleanup-member-loan-only.md) | schema v12 清理式迁移（删标签/商家/旧分摊字段，成员仅服务借贷对方）、storage 打开闸门与跨 crate 迁移事务契约、迁移预检/确认/公告、三路旧备份 token 恢复、借贷必选与开放编辑、CSV v4 14 列/XLSX 10 列 | 已批准（2026-12-19 §9.1/§12/§13 局部修订已批准生效） |
 | [0082](ADR-0082-auto-rule-catalog-and-overrides.md) | 自动记账规则目录/用户覆盖/订阅运行时/动态白名单与 `.rstar` v3/v4 规则备份恢复 | 已接受（owner 2026-12-17 确认公共边界） |
-| [0083](ADR-0083-single-currency-ledger-display.md) | 单币种账本方向与纯数字显示层收敛：主币=书币种、仅首页 Hero 胶囊、UI 写入 identity、旧外币明细/模板 legacy、跨账本对比/搜索、0 位范围与已知限制（修订 ADR-0077 §7 展示/轮盘口径） | 已接受（2026-12-19 §3/§7.3/§8 局部修订已批准生效） |
+| [0083](ADR-0083-single-currency-ledger-display.md) | 单币种账本方向与纯数字显示层收敛：主币=书币种、仅首页 Hero 胶囊、UI 写入 identity、旧外币明细/模板 legacy、跨账本对比/搜索、0 位范围与已知限制（修订 ADR-0077 §7 展示/轮盘口径） | 已接受（2026-12-19 §3/§7.3/§8 局部修订已批准生效；仅 `AutoPanel` 0 位显示限制条文由 ADR-0094 取代） |
 | [0084](ADR-0084-rule-pack-v1-freeze-version-binding-and-format-errors.md) | 规则包 v1 冻结与校验收紧、删除第三方 JSON5 专有探针并归并格式错误、`versionName`+`versionCode` 三模式贯通与多版本规则组、作者 Skill/零依赖工具/共享向量唯一源 | 已接受（owner 2026-12-18 批准公共边界） |
 | [0085](ADR-0085-fx-default-on-consent.md) | 联网汇率默认开启与首次隐私同意：`enabled` 复合语义（已同意且未显式关闭）、启动同意/拒绝落盘与保留 URL/顺序、设置页手动开启写回、共享不可绕过弹窗（修订 ADR-0077 §10.4） | 已接受（owner 2026-12-19 确认 Q1 与推荐口径） |
 | [0086](ADR-0086-schema-v13-refund-parent-id.md) | schema v13 物理拆列 `details.refund_parent_id`（无自引用 FK、孤儿保留、`MigrationExpectation` v12→v13、全仓版本门与读门→写门锁序） | 已批准 / 生效（owner 2026-12-19，待 Batch 1 实现） |
@@ -89,7 +89,8 @@
 | [0090](ADR-0090-category-inspection-and-cleanup.md) | 分类检查共享 resolver、`inspect_categories` / `soft_delete_category_items` 契约、问题枚举与重复 key 编码、只读 scope 报告、IMMEDIATE 批量软删与组级联 `deleted=0`、默认种子与复制不变量、分类页检查 Sheet | 已批准 / 生效（owner 2026-12-21 批准 C 级 74-1） |
 | [0091](ADR-0091-network-gate-network-control.md) | 统一联网总开关「联网控制」与 `network_enabled`：`NetworkGate` 三态/fail-closed、`_afterDbReady` 先 attach 再发布就绪、Q1-C 恢复三段（保留本机关闭/采用备份并提示）、更新/订阅执行中翻转守卫、`network_disabled` 唯一错误码、外链与阿里云盘授权都拦、静态审计白名单与 76a–76f / #75 发布列车 | 提议（owner 2026-12-21 已拍板 Q1-C / Q2-A / Q3 不补跑 / Q4 不硬杀 / Q75-1 A；待确认公共边界） |
 | [0092](ADR-0092-standard-photo-ledger-package.md) | 带图片标准账单包 `photo-package-v1` 导入+导出契约：固定包结构/`photos.csv`/导出 manifest 与三类跳过/限额、全部导入与导出 DTO/API、会话/锁/补图撤销/错误码与 l10n 冻结文案 | 已批准 / 生效（owner 2026-12-21 拍板 Q79；79-A 公共 API/DTO 评审通过） |
-| [0093](ADR-0093-flutter-overlay-time-picker.md) | 自动记账悬浮窗与草稿编辑接入共享 Flutter 时间滚轮：唯一原生 scrim + 透明 FlutterTextureView、惰性复用 engine、纯 Java 状态机与通道生命周期、route 层唯一退场门与预创建 controller、JNI `_at` 分钟/审计时间契约、`auto_confirm_draft` 新 `occurredAtMs` FRB 契约 | 已批准 / 生效（owner 2026-12-21 批准 73-1 / 73-3 C 级公共边界；已实施） |
+| [0093](ADR-0093-flutter-overlay-time-picker.md) | 自动记账悬浮窗与草稿编辑接入共享 Flutter 时间滚轮：唯一原生 scrim + 透明 FlutterTextureView、惰性复用 engine、纯 Java 状态机与通道生命周期、route 层唯一退场门与预创建 controller、JNI `_at` 分钟/审计时间契约、`auto_confirm_draft` 新 `occurredAtMs` FRB 契约 | 已批准 / 生效（owner 2026-12-21 批准 73-1 / 73-3 C 级公共边界；已实施）；部分被 ADR-0094 取代（自动/快速面板时间 overlay 传输，共享滚轮/时间契约保留） |
+| [0094](ADR-0094-unify-record-panel-ui.md) | 自动记账与快速记账悬浮面板统一为 Flutter：无障碍 overlay 单窗口 + 原生 scrim/加载/错误壳 + 透明 `FlutterView(FlutterTextureView)`、共用 `RecordPanelApp/Page` 与首页抽出共享组件/独立操作栏、`RecordPanelHost`/`RecordPanelState`/`SaveOperation` 与三释放路径、`rstar/record_panel` 通道与 `nativePanelData` 内部 JSON 升版、分类预解析与首页常用规则、SPIKE-1 阻塞门、不做静默原生回退、回滚与数据前/后向冒烟 | 已接受（Accepted，owner 2026-12-22 在 Orca item 89 批准按最终方案开工；实施按 89-1..89-7） |
 
 ## 新增 ADR 的最小格式
 

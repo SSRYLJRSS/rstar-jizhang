@@ -2,6 +2,7 @@
 
 - 编号说明：契约原稿编号为 ADR-0076，但 0076 已被 `ADR-0076-member-tag-shop-retirement-plan-b.md` 占用，本文顺延为 ADR-0077。
 - 状态：**提议（Proposed，待 owner 最终确认公共边界后批准）**；owner 2026-12-15 已批准 Stage 1 范围与 schema v11 实施；后续 schema v12 由 ADR-0081 定义（`detail_members` 无金额仅借贷对方、旧 `member_amount_json` 删除；本 ADR 的 Plan B 金额/汇率/审计/显示语义继续有效）。
+- 状态注记（2026-12-22，ADR-0094）：保留单账本主币/账户币种合同；§13 中 2026-12-17 提到 `AutoPanel` 的旧 UI 注记由 ADR-0094 取代（见该节末尾 2026-12-22 注）。
 - 相关：ADR-0027（本地日历区间由宿主计算）、ADR-0031（非人民币账本设计门；本 ADR 采用其方案 B 并把短期止血转为长期语义，获批后由文档卡更新 ADR-0031 状态与索引）、ADR-0037（v5.2 UI 视觉）、ADR-0045/0047/0048（只加不删迁移）、ADR-0058（自动记账 INI 规则）、ADR-0075（跨账本转移 v2）
 - 依据：合并方案 `multicurrency-plan-merged-2026-12-15.md`、调查 A/B、三轮两路契约互审（2026-12-15，基线 `origin/main` @ `7f27e8b`；第三轮 UX B1 与 facts R7–R8/n1–n4 已吸收）。Stage 1 实施契约见根目录 `PLAN-mc-stage1-contract-2026-12-15.md`。
 - 范围：本文只定语义与公共边界。**owner 2026-12-15 第二轮拍板 Q1 B 后，原「Stage 2A 外币记账」核心并入 Stage 1**：Stage 1 包含新换算主路径、外币记账/轮盘、新建账本可选启用币种、旧写入门禁按范围解除、CSV v1/v2 收紧（映射页仅保留 v1/v2 字段）；Stage 2 剩余 CSV v3 导出/XLSX/JNI panel/通知与自动记账规则、v3 的 4 个映射字段/下拉与 `CsvColumnMappingDto` 扩字段等；Stage 3 为账本切换币种 `convert_book_currency`。
@@ -190,6 +191,8 @@
 ### 13. JNI / panel JSON 币种字段契约（Stage 2/独立卡，先定义）
 
 > **2026-12-17 注记（ADR-0083）**：本节 panel JSON/JNI/`notice_text` 契约本阶段不变（AutoPanel 与 `auto.rs notice_text` 不改），仅将 0 位账本下原生面板预填/提示显示 `.00` 与通知固定两位列为已知限制；展示层纯数字收敛不改变本节字段契约。
+>
+> **2026-12-22 注记（ADR-0094）**：上条中 `AutoPanel` 原生面板 UI 部分由 ADR-0094 取代，新 Flutter 面板由共享格式化与 `l10n.dart` 承担；单账本主币/账户币种合同与本节的 JNI/panel JSON 字段契约保留。
 
 1. 悬浮面板 JSON 增量：顶层必有 `"currencyId":0,"currencyCode":"CNY","currencySymbol":"¥","currencyDecimals":2`（当前账本有效显示币种；旧非 RMB 只读账本按 §7.4 显示 `¥ CNY` + `"currencyAuditReadOnly":true`）；Stage 2 选币追加 `"currencies":[...]` 与 `"selectedCurrencyId":0`；Kotlin 不本地换算，不下发 `rateE8`。
 2. JNI 保存签名 Stage 2 扩展追加 `long currencyId, String localDate`；旧符号名不变，Java/Rust 同批更新；缺率返回 `ERR_CURRENCY = 8`。

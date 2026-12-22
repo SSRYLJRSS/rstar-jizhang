@@ -2,6 +2,7 @@
 
 - 状态：已批准（2026-12-10 owner 明确批准 C 级新增 JNI、无草稿快速面板、
   自定义 RemoteViews 布局）
+- 状态注记（2026-12-22，ADR-0094）：保留 quick 通知/入口/无草稿 quick/结果码/JNI；`AutoPanel` quick 原生 UI 部分由 ADR-0094 取代。
 - 相关：ADR-0020（自动记账悬浮窗）、ADR-0057（无障碍保活）、ADR-0065（JNI 结果码）、ADR-0078（面板备注/照片）、ADR-0079（P3 截图 OCR；例外修订 `nativeConfirmDraft` 返回类型）
 - 实施：`ServiceKeepAlive`（通知自定义布局）、`QuickEntry` / `QuickEntryReceiver`
   （新类）、`RstarAccessibilityService.showPanelForDraft(0)`、`AutoPanel`（quick 分支）、

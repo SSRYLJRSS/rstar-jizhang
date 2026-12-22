@@ -1,6 +1,7 @@
 # ADR-0078：原生快速记账/自动记账面板增加备注与照片（方案 A）
 
 - 状态：已批准（owner 2026-12-15 明确批准公共边界与产品决策；已实施）
+- 状态注记（2026-12-22，ADR-0094）：保留照片 staging/Rust 落盘与备注/照片业务语义；原生 `AutoPanel`/`PanelPhotoSourceSheet`/`PanelConfirmDialog` UI 与原生编辑部分由 ADR-0094 取代。
 - 相关：ADR-0020（自动记账悬浮窗）、ADR-0066（通知常驻栏「+」快速记账）、
   ADR-0050（`.rstar` 照片代）、ADR-0068（云照片增量备份）
 - 实施：`rstar-storage::photo_sync::ensure_current_photos_dir`、

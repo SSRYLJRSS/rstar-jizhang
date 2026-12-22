@@ -3,6 +3,7 @@
 - 状态：已批准（2026-12-16 owner 明确批准按方案 v6 实施，含放开币种主币限制、不接
   Shizuku、接受 `paddleocr4android`/模型封装库许可风险并在本 ADR 与 `NOTICE` 如实
   标注；Phase 1 先落盘本 ADR 与 Rust 核心，Android Java/Gradle/UI 由 Phase 2 接线）
+- 状态注记（2026-12-22，ADR-0094）：保留 OCR/结果码逻辑；`AutoPanel` 确认失败 toast/`ocr_confirm_*` 旧 UI 部分由 ADR-0094 取代（文案迁 Dart `l10n.dart`）。
 - 相关：ADR-0056（无障碍服务伪装）、ADR-0058（自动记账 INI 规则覆盖层）、
   ADR-0065（JNI 自动记账结果码）、ADR-0066（快速记账/JNI 契约，本 ADR 例外修订
   `nativeConfirmDraft` 返回类型）、ADR-0077（多币种账本与旧非 RMB 审计门）、

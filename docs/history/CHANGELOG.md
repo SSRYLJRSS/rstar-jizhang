@@ -295,3 +295,8 @@ JPEG 85 白底、不承诺与记账页逐字节一致；崩溃瞬间孤儿按阈
 - 导出段：分组标题改为「导出内容」，CSV/XLSX/图片 ZIP/图文包入口副标题限一行并缩短；保留旧图片 ZIP 与图文包入口及冻结说明，不改导入导出流程、确认页、进度取消、SAF 或错误码展示。
 - 新增 `app/lib/src/skill_links.dart` 集中常量与 `SkillLinksCard`：规则 Skill 1.0.0 与账单转换 Skill 1.1.0 各预留 GitHub、SkillHub 两个复制按钮，URL 可空且仅接受绝对 HTTPS；GitHub 与 SkillHub 链接都等 owner 发布并核验后回填，未填前保持 null、按钮禁用并显示「链接准备中」，不复制占位或假链接；复制只写剪贴板并轻提示成功或失败，不打开链接、不联网、不新增权限。
 - 冻结文案（冲突补图及兜底、导出上限、整行损坏位置、SAF 隐私两段、撤销后果、取消两态、0 行/三类跳过/成功主文案、错误码短句）保持不变；`photo_package_test`、`import_export_page_test`、`l10n_test` 与新增 `skill_links_test` 覆盖中英文及空/填 URL 状态。
+
+## 2026-12-22 悬浮记账面板统一为 Flutter 的 ADR 与旧 ADR 关系（Item 89-0）
+
+- 新增 [ADR-0094](../adr/ADR-0094-unify-record-panel-ui.md)：owner 2026-12-22 在 Orca item 89 批准按最终方案开工，记录无障碍 `TYPE_ACCESSIBILITY_OVERLAY` 单窗口与首帧顺序、自动/快速共用共享 Flutter 面板与独立操作栏、`RecordPanelHost`/`RecordPanelState`/`SaveOperation` 与三释放路径、`rstar/record_panel` 通道与 `nativePanelData` 内部 JSON 升版、分类预解析与首页常用规则、SPIKE-1 阻塞门、不做静默原生回退以及回滚/数据前向与后向冒烟；本卡只改文档，不改业务代码、不重编。
+- 在 ADR-0020/0024/0037/0066/0073/0077/0078/0079/0083/0093 的状态行补充 ADR-0094 取代/保留条款并更新 ADR 索引：界面与原生面板 UI、旧 `auto_panel/common_*` 偏好及自动面板时间 overlay 传输的对应部分由 ADR-0094 取代，窗口类型/锁屏/业务/JNI/Rust 落盘/单账本主币与共享滚轮等合同保留。

@@ -2,6 +2,7 @@
 
 - 状态：已批准（owner 2026-12-14 确认「悬浮面板里也能新建分类」；设计稿
   `ui-unify-design-2026-12-14.md` §5.4、§8.6）
+- 状态注记（2026-12-22，ADR-0094）：保留分类新建 JNI/错误码合同；原生 `AutoPanelCategoryPicker` UI 部分由 ADR-0094 取代。
 - 相关：ADR-0020（原生悬浮窗）、ADR-0066（通知常驻栏快速记账）、
   ADR-0072（分类排序与新建查重）
 - 实施：`crates/rstar-bridge/src/auto_jni.rs`（两个 JNI 导出）、
