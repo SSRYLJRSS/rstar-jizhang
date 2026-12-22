@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_description">SPIKE-1 overlay IME probe (debug only)</string>
+</resources>
