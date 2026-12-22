@@ -794,6 +794,68 @@ void main() {
     expect(find.text('其它收入'), findsNothing);
   });
 
+  testWidgets('常用分类预排与 Rust payload 同输入 parity（组序优先、组内 common_sort/sort）', (
+    WidgetTester tester,
+  ) async {
+    final source = _FakeCreateDataSource()
+      ..treeOverride = <CategoryGroupTreeDto>[
+        CategoryGroupTreeDto(
+          id: 701,
+          name: '第一组',
+          detailType: 0,
+          categories: const <CategoryDto>[
+            CategoryDto(id: 7102, groupId: 701, name: '组一·十早'),
+            CategoryDto(id: 7101, groupId: 701, name: '组一·十'),
+            CategoryDto(id: 7103, groupId: 701, name: '组一·十一'),
+          ],
+        ),
+        CategoryGroupTreeDto(
+          id: 702,
+          name: '第二组',
+          detailType: 0,
+          categories: <CategoryDto>[
+            for (var i = 0; i < 12; i++)
+              CategoryDto(
+                id: 7200 + i,
+                groupId: 702,
+                name: '组二${i.toString().padLeft(2, '0')}',
+              ),
+          ],
+        ),
+      ];
+    await _pumpPage(tester, source);
+
+    expect(find.text('常用分类'), findsOneWidget);
+    const expected = <String>[
+      '组一·十早',
+      '组一·十',
+      '组一·十一',
+      '组二00',
+      '组二01',
+      '组二02',
+      '组二03',
+      '组二04',
+    ];
+    final positions = <Offset>[];
+    for (final name in expected) {
+      final finder = find.text(name);
+      expect(finder, findsWidgets, reason: name);
+      positions.add(tester.getTopLeft(finder.first));
+    }
+    for (var i = 1; i < positions.length; i++) {
+      final prev = positions[i - 1];
+      final cur = positions[i];
+      final sameRow = (cur.dy - prev.dy).abs() <= 0.5;
+      final inOrder = sameRow ? cur.dx > prev.dx : cur.dy > prev.dy + 0.5;
+      expect(
+        inOrder,
+        isTrue,
+        reason: '${expected[i - 1]} 应在 ${expected[i]} 之前: $prev -> $cur',
+      );
+    }
+    expect(find.text('组二05'), findsNothing);
+  });
+
   testWidgets('320dp 下页面与完整分类双列仍可用且不溢出', (WidgetTester tester) async {
     await tester.binding.setSurfaceSize(const Size(320, 640));
     addTearDown(() => tester.binding.setSurfaceSize(null));

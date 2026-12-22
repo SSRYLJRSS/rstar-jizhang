@@ -19,6 +19,7 @@ import 'package:flutter/foundation.dart' show ValueNotifier, debugPrint;
 import 'package:material_ui/material_ui.dart' show TextScaler, ThemeMode;
 
 import 'db.dart';
+import 'design/theme.dart' as design_theme;
 import 'platform/channel.dart';
 import 'rust/api.dart';
 
@@ -98,14 +99,8 @@ class ThemeSettings {
   ///
   /// 跟随系统：对 [platform] 做 `clamp(0.85, 2.0)`；固定档：返回独立
   /// `TextScaler.linear(...)` 替换系统缩放，绝不与系统倍率相乘叠加。
-  TextScaler resolveTextScaler(TextScaler platform) {
-    final fixed = fixedFontScale;
-    if (fixed != null) return TextScaler.linear(fixed);
-    return platform.clamp(
-      minScaleFactor: ThemeController.fontScaleSystemMin,
-      maxScaleFactor: ThemeController.fontScaleSystemMax,
-    );
-  }
+  TextScaler resolveTextScaler(TextScaler platform) =>
+      design_theme.resolveTextScalerForMode(fontScaleMode, platform);
 
   /// 复制并覆盖部分字段。
   ThemeSettings copyWith({
@@ -197,20 +192,17 @@ class ThemeController {
   static const String keyAppLanguage = 'app_language';
 
   /// 应用语言：跟随系统（默认）。
-  static const String appLanguageSystem = 'system';
+  static const String appLanguageSystem = design_theme.kAppLanguageSystem;
 
   /// 应用语言：中文。
-  static const String appLanguageZh = 'zh';
+  static const String appLanguageZh = design_theme.kAppLanguageZh;
 
   /// 应用语言：英文。
-  static const String appLanguageEn = 'en';
+  static const String appLanguageEn = design_theme.kAppLanguageEn;
 
   /// 应用语言合法取值。
-  static const List<String> appLanguageOptions = <String>[
-    appLanguageSystem,
-    appLanguageZh,
-    appLanguageEn,
-  ];
+  static const List<String> appLanguageOptions =
+      design_theme.kAppLanguageOptions;
 
   // ---- 取值常量 ----
 
@@ -218,108 +210,86 @@ class ThemeController {
   static const String amountFontBuiltin = 'builtin';
 
   /// 字体缩放模式：跟随系统（系统倍率钳制 0.85–2.0；不叠加固定档）。
-  static const String fontScaleModeSystem = 'system';
+  static const String fontScaleModeSystem = design_theme.kFontScaleModeSystem;
 
   /// 字体缩放模式：超小固定档（独立 0.80）。
-  static const String fontScaleModeFixedXs = 'fixed_xs';
+  static const String fontScaleModeFixedXs = design_theme.kFontScaleModeFixedXs;
 
   /// 字体缩放模式：小固定档（独立 0.90）。
-  static const String fontScaleModeFixedS = 'fixed_s';
+  static const String fontScaleModeFixedS = design_theme.kFontScaleModeFixedS;
 
   /// 字体缩放模式：中固定档（独立 1.00，默认）。
-  static const String fontScaleModeFixedM = 'fixed_m';
+  static const String fontScaleModeFixedM = design_theme.kFontScaleModeFixedM;
 
   /// 字体缩放模式：大固定档（独立 1.10）。
-  static const String fontScaleModeFixedL = 'fixed_l';
+  static const String fontScaleModeFixedL = design_theme.kFontScaleModeFixedL;
 
   /// 字体缩放模式：超大固定档（独立 1.20）。
-  static const String fontScaleModeFixedXl = 'fixed_xl';
+  static const String fontScaleModeFixedXl = design_theme.kFontScaleModeFixedXl;
 
   /// 五档固定字号滑块的有序取值。
-  static const List<String> fontScaleFixedModes = <String>[
-    fontScaleModeFixedXs,
-    fontScaleModeFixedS,
-    fontScaleModeFixedM,
-    fontScaleModeFixedL,
-    fontScaleModeFixedXl,
-  ];
+  static const List<String> fontScaleFixedModes =
+      design_theme.kFontScaleFixedModes;
 
   /// 默认字体档位：中（1.00），避免新装/缺失时跟随过大的系统字号。
   static const String defaultFontScaleMode = fontScaleModeFixedM;
 
   /// WP-14 已写入 `font_scale_mode` 的遗留固定档值（读取时规范化并回写）。
-  static const String legacyFontScaleModeFixedSmall = 'fixed_small';
+  static const String legacyFontScaleModeFixedSmall =
+      design_theme.kLegacyFontScaleModeFixedSmall;
 
   /// WP-14 已写入 `font_scale_mode` 的遗留固定档值（读取时规范化并回写）。
-  static const String legacyFontScaleModeFixedLarge = 'fixed_large';
+  static const String legacyFontScaleModeFixedLarge =
+      design_theme.kLegacyFontScaleModeFixedLarge;
 
   /// 旧键取值：小 / 标准 / 大（仅迁移读取）。
-  static const String legacyFontScaleSmall = 'small';
+  static const String legacyFontScaleSmall = design_theme.kLegacyFontScaleSmall;
 
   /// 旧键取值：标准。
-  static const String legacyFontScaleStandard = 'standard';
+  static const String legacyFontScaleStandard =
+      design_theme.kLegacyFontScaleStandard;
 
   /// 旧键取值：大。
-  static const String legacyFontScaleLarge = 'large';
+  static const String legacyFontScaleLarge = design_theme.kLegacyFontScaleLarge;
 
   /// 系统字体缩放钳制下限。
-  static const double fontScaleSystemMin = 0.85;
+  static const double fontScaleSystemMin = design_theme.kFontScaleSystemMin;
 
   /// 系统字体缩放钳制上限。
-  static const double fontScaleSystemMax = 2.0;
+  static const double fontScaleSystemMax = design_theme.kFontScaleSystemMax;
 
   /// 固定档缩放比（独立替换，不与系统叠加）。
-  static const double fontScaleFixedXs = 0.80;
+  static const double fontScaleFixedXs = design_theme.kFontScaleFixedXs;
 
   /// 固定档缩放比（独立替换，不与系统叠加）。
-  static const double fontScaleFixedS = 0.90;
+  static const double fontScaleFixedS = design_theme.kFontScaleFixedS;
 
   /// 固定档缩放比（独立替换，不与系统叠加）。
-  static const double fontScaleFixedM = 1.00;
+  static const double fontScaleFixedM = design_theme.kFontScaleFixedM;
 
   /// 固定档缩放比（独立替换，不与系统叠加）。
-  static const double fontScaleFixedL = 1.10;
+  static const double fontScaleFixedL = design_theme.kFontScaleFixedL;
 
   /// 固定档缩放比（独立替换，不与系统叠加）。
-  static const double fontScaleFixedXl = 1.20;
+  static const double fontScaleFixedXl = design_theme.kFontScaleFixedXl;
 
   /// 把旧键 `font_scale` 的取值映射为新的五档模式。
   ///
   /// 旧「小」略加大成为中新档 `fixed_m`；旧「大」映射到接近旧 1.15 的
   /// `fixed_l`；`standard`/非法/缺失均回落默认 `fixed_m`。
-  static String migrateLegacyFontScale(String? raw) => switch (raw) {
-    legacyFontScaleLarge => fontScaleModeFixedL,
-    _ => fontScaleModeFixedM,
-  };
+  static String migrateLegacyFontScale(String? raw) =>
+      design_theme.migrateLegacyFontScale(raw);
 
   /// 规范化已存储的 `font_scale_mode`：兼容 WP-14 旧值，并在非法/缺失时回落中档。
   ///
   /// `system` 保持跟随系统；旧 `fixed_small → fixed_m`、`fixed_large → fixed_l`；
   /// 五档新值原样返回；其它值回落 `fixed_m`。
-  static String normalizeFontScaleMode(String? raw) => switch (raw) {
-    fontScaleModeSystem => fontScaleModeSystem,
-    fontScaleModeFixedXs => fontScaleModeFixedXs,
-    fontScaleModeFixedS => fontScaleModeFixedS,
-    fontScaleModeFixedM => fontScaleModeFixedM,
-    fontScaleModeFixedL => fontScaleModeFixedL,
-    fontScaleModeFixedXl => fontScaleModeFixedXl,
-    legacyFontScaleModeFixedSmall => fontScaleModeFixedM,
-    legacyFontScaleModeFixedLarge => fontScaleModeFixedL,
-    _ => fontScaleModeFixedM,
-  };
+  static String normalizeFontScaleMode(String? raw) =>
+      design_theme.normalizeFontScaleMode(raw);
 
   /// 模式对应的固定缩放比；仅明确的 `system` 返回 null（走系统钳制）。
-  static double? fixedFontScaleFor(String mode) => switch (mode) {
-    fontScaleModeSystem => null,
-    fontScaleModeFixedXs => fontScaleFixedXs,
-    fontScaleModeFixedS => fontScaleFixedS,
-    fontScaleModeFixedM => fontScaleFixedM,
-    fontScaleModeFixedL => fontScaleFixedL,
-    fontScaleModeFixedXl => fontScaleFixedXl,
-    legacyFontScaleModeFixedSmall => fontScaleFixedM,
-    legacyFontScaleModeFixedLarge => fontScaleFixedL,
-    _ => fontScaleFixedM,
-  };
+  static double? fixedFontScaleFor(String mode) =>
+      design_theme.fixedFontScaleFor(mode);
 
   /// 明细样式：卡片（默认）。
   static const String detailStyleCard = 'card';
@@ -477,18 +447,12 @@ class ThemeController {
   }
 
   /// 解析 `theme_mode` 字符串（未知值回落跟随系统）。
-  static ThemeMode parseThemeMode(String raw) => switch (raw) {
-    'light' => ThemeMode.light,
-    'dark' => ThemeMode.dark,
-    _ => ThemeMode.system,
-  };
+  static ThemeMode parseThemeMode(String raw) =>
+      design_theme.parseThemeMode(raw);
 
   /// 序列化 [ThemeMode]（与 bridge `CONFIG_KEY_THEME_MODE` 取值一致）。
-  static String encodeThemeMode(ThemeMode mode) => switch (mode) {
-    ThemeMode.light => 'light',
-    ThemeMode.dark => 'dark',
-    ThemeMode.system => 'system',
-  };
+  static String encodeThemeMode(ThemeMode mode) =>
+      design_theme.encodeThemeMode(mode);
 
   /// 先落库再广播：写失败时 UI 保持旧值（设置页负责提示），不会出现幻影状态。
   ///
@@ -594,11 +558,8 @@ class ThemeController {
   static String _bit(bool value) => value ? '1' : '0';
 
   /// `"1"`/`"0"` → bool；空串（键不存在）与非法值回落 [fallback]。
-  static bool _parseBit(String raw, bool fallback) {
-    if (raw == '1') return true;
-    if (raw == '0') return false;
-    return fallback;
-  }
+  static bool _parseBit(String raw, bool fallback) =>
+      design_theme.parseConfigBit(raw, fallback: fallback);
 
   /// 枚举型字符串解析：不在白名单内回落 [fallback]。
   static String _parseEnum(String raw, List<String> allowed, String fallback) =>

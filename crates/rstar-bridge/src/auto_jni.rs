@@ -988,14 +988,14 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativePan
             return std::ptr::null_mut();
         }
     };
+    let now = wall_clock_ms();
     let json = rstar_storage::open(&path)
         .map_err(|e| e.to_string())
         .and_then(|conn| {
             if let Some(dir) = files_dir.as_deref() {
-                let _ =
-                    crate::panel_photo::reclaim_orphan_panel_photos(&conn, dir, wall_clock_ms());
+                let _ = crate::panel_photo::reclaim_orphan_panel_photos(&conn, dir, now);
             }
-            crate::auto::panel_json(&conn, draft_id, lang).map_err(|e| e.to_string())
+            crate::auto::panel_json_at(&conn, draft_id, lang, now).map_err(|e| e.to_string())
         });
     match json {
         Ok(json) => match env.new_string(json) {

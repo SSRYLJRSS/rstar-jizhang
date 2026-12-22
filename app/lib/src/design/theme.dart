@@ -27,6 +27,285 @@ ThemeData buildLightTheme({bool swapAmountColors = false, Color? seedColor}) =>
 ThemeData buildDarkTheme({bool swapAmountColors = false, Color? seedColor}) =>
     _build(Brightness.dark, swapAmountColors, seedColor);
 
+// ---- 外观解析纯 helper（首页 ThemeSettings 与悬浮面板 payload 共用同一输入口径） ----
+
+/// 应用语言配置取值（与 `configs.app_language` 同值）。
+const String kAppLanguageSystem = 'system';
+const String kAppLanguageZh = 'zh';
+const String kAppLanguageEn = 'en';
+const List<String> kAppLanguageOptions = <String>[
+  kAppLanguageSystem,
+  kAppLanguageZh,
+  kAppLanguageEn,
+];
+
+/// 主题模式配置取值（与 `configs.theme_mode` 同值）。
+const String kThemeModeSystem = 'system';
+const String kThemeModeLight = 'light';
+const String kThemeModeDark = 'dark';
+
+/// 字体缩放模式：跟随系统（钳制系统倍率 0.85–2.0）。
+const String kFontScaleModeSystem = 'system';
+
+/// 字体缩放模式：最小固定档（0.80）。
+const String kFontScaleModeFixedXs = 'fixed_xs';
+
+/// 字体缩放模式：小固定档（0.90）。
+const String kFontScaleModeFixedS = 'fixed_s';
+
+/// 字体缩放模式：中固定档（1.00，默认）。
+const String kFontScaleModeFixedM = 'fixed_m';
+
+/// 字体缩放模式：大固定档（1.10）。
+const String kFontScaleModeFixedL = 'fixed_l';
+
+/// 字体缩放模式：最大固定档（1.20）。
+const String kFontScaleModeFixedXl = 'fixed_xl';
+
+/// 五档固定字号模式的合法取值（顺序即设置页展示顺序）。
+const List<String> kFontScaleFixedModes = <String>[
+  kFontScaleModeFixedXs,
+  kFontScaleModeFixedS,
+  kFontScaleModeFixedM,
+  kFontScaleModeFixedL,
+  kFontScaleModeFixedXl,
+];
+
+/// 默认字体档：中档（1.00）。
+const String kFontScaleModeDefault = kFontScaleModeFixedM;
+
+/// WP-14 旧写值：读取时规范化并回写，不参与运行时分派。
+const String kLegacyFontScaleModeFixedSmall = 'fixed_small';
+const String kLegacyFontScaleModeFixedLarge = 'fixed_large';
+const String kLegacyFontScaleSmall = 'small';
+const String kLegacyFontScaleStandard = 'standard';
+const String kLegacyFontScaleLarge = 'large';
+
+/// 系统字号缩放钳制上下限。
+const double kFontScaleSystemMin = 0.85;
+const double kFontScaleSystemMax = 2.0;
+
+/// 五档固定字号缩放比。
+const double kFontScaleFixedXs = 0.80;
+const double kFontScaleFixedS = 0.90;
+const double kFontScaleFixedM = 1.00;
+const double kFontScaleFixedL = 1.10;
+const double kFontScaleFixedXl = 1.20;
+
+/// 把旧 `font_scale` 取值迁移为新的五档模式。
+String migrateLegacyFontScale(String? raw) => switch (raw) {
+  kLegacyFontScaleLarge => kFontScaleModeFixedL,
+  _ => kFontScaleModeFixedM,
+};
+
+/// 规范化 `font_scale_mode`（兼容旧写值；非法/缺失回落 `fixed_m`）。
+String normalizeFontScaleMode(String? raw) => switch (raw) {
+  kFontScaleModeSystem => kFontScaleModeSystem,
+  kFontScaleModeFixedXs => kFontScaleModeFixedXs,
+  kFontScaleModeFixedS => kFontScaleModeFixedS,
+  kFontScaleModeFixedM => kFontScaleModeFixedM,
+  kFontScaleModeFixedL => kFontScaleModeFixedL,
+  kFontScaleModeFixedXl => kFontScaleModeFixedXl,
+  kLegacyFontScaleModeFixedSmall => kFontScaleModeFixedM,
+  kLegacyFontScaleModeFixedLarge => kFontScaleModeFixedL,
+  _ => kFontScaleModeFixedM,
+};
+
+/// 模式对应的固定缩放比；仅明确的 `system` 返回 null（走系统钳制）。
+double? fixedFontScaleFor(String? mode) => switch (mode) {
+  kFontScaleModeSystem => null,
+  kFontScaleModeFixedXs => kFontScaleFixedXs,
+  kFontScaleModeFixedS => kFontScaleFixedS,
+  kFontScaleModeFixedM => kFontScaleFixedM,
+  kFontScaleModeFixedL => kFontScaleFixedL,
+  kFontScaleModeFixedXl => kFontScaleFixedXl,
+  kLegacyFontScaleModeFixedSmall => kFontScaleFixedM,
+  kLegacyFontScaleModeFixedLarge => kFontScaleFixedL,
+  _ => kFontScaleFixedM,
+};
+
+/// 解析 `theme_mode` 字符串（未知值回落跟随系统）。
+ThemeMode parseThemeMode(String raw) => switch (raw) {
+  kThemeModeLight => ThemeMode.light,
+  kThemeModeDark => ThemeMode.dark,
+  _ => ThemeMode.system,
+};
+
+/// 序列化 [ThemeMode] 为配置字符串。
+String encodeThemeMode(ThemeMode mode) => switch (mode) {
+  ThemeMode.light => kThemeModeLight,
+  ThemeMode.dark => kThemeModeDark,
+  ThemeMode.system => kThemeModeSystem,
+};
+
+/// 把原始 `theme_mode` 规范为合法字符串（未知值回落 `system`）。
+String normalizeThemeModeName(String? raw) => switch (raw) {
+  kThemeModeLight => kThemeModeLight,
+  kThemeModeDark => kThemeModeDark,
+  _ => kThemeModeSystem,
+};
+
+/// `"1"`/`"0"` 布尔配置解析；空串/非法值回落 [fallback]。
+bool parseConfigBit(String raw, {required bool fallback}) {
+  if (raw == '1') return true;
+  if (raw == '0') return false;
+  return fallback;
+}
+
+/// 主题 seed 解析：动态色且拿到系统主色时优先系统主色；否则自选色（0 = 默认）。
+Color? resolveThemeSeedColor({
+  required bool dynamicTheme,
+  int? systemAccent,
+  required int seedColor,
+}) {
+  if (dynamicTheme && systemAccent != null) return Color(systemAccent);
+  return seedColor == 0 ? null : Color(seedColor);
+}
+
+/// 按字体档解析有效 [TextScaler]：固定档独立替换，`system` 钳制系统倍率。
+TextScaler resolveTextScalerForMode(String fontScaleMode, TextScaler platform) {
+  final fixed = fixedFontScaleFor(fontScaleMode);
+  if (fixed != null) return TextScaler.linear(fixed);
+  return platform.clamp(
+    minScaleFactor: kFontScaleSystemMin,
+    maxScaleFactor: kFontScaleSystemMax,
+  );
+}
+
+/// 按字体档包裹根内容（与首页 `buildScaledAppContent` 同一输入规则）。
+Widget buildScaledAppContentForMode({
+  required String fontScaleMode,
+  required Widget child,
+}) {
+  final fixed = fixedFontScaleFor(fontScaleMode);
+  if (fixed != null) {
+    return Builder(
+      builder: (BuildContext context) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(fixed)),
+        child: child,
+      ),
+    );
+  }
+  return MediaQuery.withClampedTextScaling(
+    minScaleFactor: kFontScaleSystemMin,
+    maxScaleFactor: kFontScaleSystemMax,
+    child: child,
+  );
+}
+
+/// 显式应用语言对应的 Locale；`system`/非法值返回 null 交给系统解析。
+Locale? explicitLocaleForAppLanguage(String appLanguage) =>
+    switch (appLanguage) {
+      kAppLanguageZh => const Locale('zh'),
+      kAppLanguageEn => const Locale('en'),
+      _ => null,
+    };
+
+/// 解析应用实际 Locale：显式 `zh`/`en` 优先；`system` 取平台首选支持语言
+/// （zh / en），其余不支持语言回退中文。
+Locale resolveAppLocale({
+  required String appLanguage,
+  required Iterable<Locale> platformLocales,
+}) {
+  final explicit = explicitLocaleForAppLanguage(appLanguage);
+  if (explicit != null) return explicit;
+  for (final locale in platformLocales) {
+    final code = locale.languageCode.toLowerCase();
+    if (code == 'zh') return const Locale('zh');
+    if (code == 'en') return const Locale('en');
+  }
+  return const Locale('zh');
+}
+
+/// 有效 lang 标签规范化（面板 payload 生效语言只用 zh/en）。
+String normalizeEffectiveLangTag(String? raw) {
+  final tag = (raw ?? '').trim().toLowerCase();
+  if (tag == 'en' || tag.startsWith('en-') || tag.startsWith('en_')) {
+    return 'en';
+  }
+  return 'zh';
+}
+
+/// 有效 lang 标签 → Locale（供悬浮面板直接使用 payload 生效语言）。
+Locale localeForEffectiveLang(String? raw) =>
+    Locale(normalizeEffectiveLangTag(raw));
+
+/// 悬浮面板 payload `appearance` 的共享解析结果。
+///
+/// 首页 `ThemeSettings`/`main.dart` 走同一组纯函数；面板不初始化 `ThemeController`
+/// 单例，直接由 versioned payload 构造本快照并复用主题/字号/语言解析。
+class ThemeAppearance {
+  const ThemeAppearance({
+    this.themeMode = kThemeModeSystem,
+    this.dynamicTheme = false,
+    this.seedColor = 0,
+    this.amountColorSwap = true,
+    this.fontScaleMode = kFontScaleModeDefault,
+    this.lang = kAppLanguageZh,
+  });
+
+  /// 防御式解析 payload `appearance` 对象；缺失/非法值回落与首页相同默认。
+  factory ThemeAppearance.fromJson(Map<String, Object?> json) {
+    final rawMode = json['themeMode'];
+    final rawDynamic = json['dynamicTheme'];
+    final rawSeed = json['seedColor'];
+    final rawSwap = json['amountColorSwap'];
+    final rawFontScale = json['fontScaleMode'];
+    final rawLang = json['lang'];
+    return ThemeAppearance(
+      themeMode: normalizeThemeModeName(rawMode is String ? rawMode : null),
+      dynamicTheme: rawDynamic is bool ? rawDynamic : false,
+      seedColor: rawSeed is num ? rawSeed.toInt() : 0,
+      amountColorSwap: rawSwap is bool ? rawSwap : true,
+      fontScaleMode: normalizeFontScaleMode(
+        rawFontScale is String ? rawFontScale : null,
+      ),
+      lang: normalizeEffectiveLangTag(rawLang is String ? rawLang : null),
+    );
+  }
+
+  final String themeMode;
+  final bool dynamicTheme;
+  final int seedColor;
+  final bool amountColorSwap;
+  final String fontScaleMode;
+  final String lang;
+
+  /// 解析后的 [ThemeMode]。
+  ThemeMode get resolvedThemeMode => parseThemeMode(themeMode);
+
+  /// 解析后的主题 seed（动态色可用时优先系统主色）。
+  Color? seedColorFor({int? systemAccent}) => resolveThemeSeedColor(
+    dynamicTheme: dynamicTheme,
+    systemAccent: systemAccent,
+    seedColor: seedColor,
+  );
+
+  /// 浅色主题（与首页相同输入/输出）。
+  ThemeData lightTheme({int? systemAccent}) => buildLightTheme(
+    swapAmountColors: amountColorSwap,
+    seedColor: seedColorFor(systemAccent: systemAccent),
+  );
+
+  /// 深色主题（与首页相同输入/输出）。
+  ThemeData darkTheme({int? systemAccent}) => buildDarkTheme(
+    swapAmountColors: amountColorSwap,
+    seedColor: seedColorFor(systemAccent: systemAccent),
+  );
+
+  /// 按字体档解析 [TextScaler]。
+  TextScaler resolveTextScaler(TextScaler platform) =>
+      resolveTextScalerForMode(fontScaleMode, platform);
+
+  /// 按字体档包裹内容。
+  Widget buildScaledContent({required Widget child}) =>
+      buildScaledAppContentForMode(fontScaleMode: fontScaleMode, child: child);
+
+  /// 面板生效语言对应 Locale。
+  Locale get locale => localeForEffectiveLang(lang);
+}
+
 ThemeData _build(
   Brightness brightness,
   bool swapAmountColors,

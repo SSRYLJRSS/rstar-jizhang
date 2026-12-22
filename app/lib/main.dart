@@ -321,11 +321,11 @@ class _RstarAppState extends State<RstarApp> {
     return ValueListenableBuilder<ThemeSettings>(
       valueListenable: ThemeController.instance.settings,
       builder: (BuildContext context, ThemeSettings settings, Widget? child) {
-        final seed = settings.dynamicTheme && _systemAccent != null
-            ? Color(_systemAccent!)
-            : settings.seedColor == 0
-            ? null
-            : Color(settings.seedColor);
+        final seed = resolveThemeSeedColor(
+          dynamicTheme: settings.dynamicTheme,
+          systemAccent: _systemAccent,
+          seedColor: settings.seedColor,
+        );
         return MaterialApp(
           title: 'R星记账',
           // 设计系统主题（WP-16 / ADR-0017）：深浅两套由 design/theme.dart 统一产出，
@@ -405,11 +405,7 @@ class _RstarAppState extends State<RstarApp> {
           supportedLocales: const [Locale('zh'), Locale('en')],
           // 应用语言（B03）：显式 `zh`/`en` 由设置页写入 `configs.app_language`；
           // `system` 时留空交给 localeListResolutionCallback 跟随系统，不支持语言回退中文。
-          locale: switch (settings.appLanguage) {
-            ThemeController.appLanguageZh => const Locale('zh'),
-            ThemeController.appLanguageEn => const Locale('en'),
-            _ => null,
-          },
+          locale: explicitLocaleForAppLanguage(settings.appLanguage),
           localeListResolutionCallback:
               (List<Locale>? locales, Iterable<Locale> supportedLocales) =>
                   resolveAppLocale(
@@ -471,45 +467,15 @@ class _RstarAppState extends State<RstarApp> {
   }
 }
 
-/// 解析应用实际 Locale（B03）：显式 `zh`/`en` 优先；`system` 取平台首选支持
-/// 语言（zh / en），其余不支持语言回退中文。
-@visibleForTesting
-Locale resolveAppLocale({
-  required String appLanguage,
-  required Iterable<Locale> platformLocales,
-}) {
-  if (appLanguage == ThemeController.appLanguageZh) return const Locale('zh');
-  if (appLanguage == ThemeController.appLanguageEn) return const Locale('en');
-  for (final locale in platformLocales) {
-    final code = locale.languageCode.toLowerCase();
-    if (code == 'zh') return const Locale('zh');
-    if (code == 'en') return const Locale('en');
-  }
-  return const Locale('zh');
-}
-
 /// 按 [ThemeSettings.fontScaleMode] 包裹根内容：系统档钳制、固定档独立替换。
 @visibleForTesting
 Widget buildScaledAppContent({
   required ThemeSettings settings,
   required Widget child,
-}) {
-  final fixedScale = settings.fixedFontScale;
-  if (fixedScale != null) {
-    return Builder(
-      builder: (BuildContext context) => MediaQuery(
-        data: MediaQuery.of(context)
-            .copyWith(textScaler: TextScaler.linear(fixedScale)),
-        child: child,
-      ),
-    );
-  }
-  return MediaQuery.withClampedTextScaling(
-    minScaleFactor: ThemeController.fontScaleSystemMin,
-    maxScaleFactor: ThemeController.fontScaleSystemMax,
-    child: child,
-  );
-}
+}) => buildScaledAppContentForMode(
+  fontScaleMode: settings.fontScaleMode,
+  child: child,
+);
 
 class _ScaledAppContent extends StatelessWidget {
   const _ScaledAppContent({required this.settings, required this.child});

@@ -23,8 +23,8 @@ use rstar_core::i18n::{strings, Lang};
 use rstar_core::{detail_type, source, BillKind, DraftBill, TimestampMs};
 use rstar_storage::repo::automap::kind as automap_kind;
 use rstar_storage::repo::{
-    Account, AccountRepo, AutoMapRepo, BookRepo, CategoryMatch, CategoryRepo, ConfigRepo, Detail,
-    DetailRepo,
+    Account, AccountRepo, AutoMapRepo, BookRepo, Category, CategoryGroup, CategoryMatch,
+    CategoryRepo, ConfigRepo, Detail, DetailRepo, SearchRepo,
 };
 use rstar_storage::{seed, StorageError};
 
@@ -71,6 +71,16 @@ const CONFIG_CREATE_DEFAULT_ACCOUNT: &str = "create_default_account";
 pub const CONFIG_MIGRATED_DEFAULT_ACCOUNT_PER_BOOK: &str = "migrated_default_account_per_book";
 /// 应用语言配置键（`'system'` / `'zh'` / `'en'`，B03）。
 pub const CONFIG_APP_LANGUAGE: &str = "app_language";
+
+/// 面板外观配置键（与 Flutter `theme_controller.dart` 同键；值口径保持一致）。
+const CONFIG_THEME_MODE: &str = "theme_mode";
+const CONFIG_DYNAMIC_THEME: &str = "dynamic_theme";
+const CONFIG_THEME_SEED: &str = "theme_seed_color";
+const CONFIG_FONT_SCALE_MODE: &str = "font_scale_mode";
+const CONFIG_LEGACY_FONT_SCALE: &str = "font_scale";
+/// 首页「常用分类数量」与「常用备注」配置键（与 `create_settings_page.dart` 同键）。
+const CONFIG_CREATE_COMMON_CATEGORY_COUNT: &str = "create_common_category_count";
+const CONFIG_CREATE_COMMON_REMARKS: &str = "create_common_remarks";
 
 /// 生成账本级默认记账账户配置键（A15）。
 pub fn default_account_config_key(book_id: i64) -> String {
@@ -3164,10 +3174,16 @@ fn quick_default_account(conn: &Connection, book_id: i64, accounts: &[Account]) 
     }
 }
 
-/// 快速记账面板数据（无草稿）：当前账本、默认账户、四档分类、快速文案。
-///
-/// 与自动草稿面板共用同一套 JSON 结构，Java 侧只按 `"quick": true` 分支出快速语义；
-/// 不读 `auto_config`（通知「+」必须记到用户当前正在看的账本，而不是自动记账配置本）。
+/// 面板内部 JSON 协议版本：`rstar/record_panel` open 消息与 payload 双端校验用。
+pub const PANEL_PROTOCOL_VERSION: u32 = 1;
+/// 面板内部 JSON schema 版本：新增字段时递增，不改 JNI/FRB 公开签名。
+pub const PANEL_SCHEMA_VERSION: u32 = 2;
+
+const PANEL_RECENT_REMARK_LIMIT: i64 = 10;
+const PANEL_COMMON_CATEGORY_DEFAULT: i64 = 8;
+const PANEL_COMMON_CATEGORY_MIN: i64 = 4;
+const PANEL_COMMON_CATEGORY_MAX: i64 = 12;
+
 fn lang_tag(lang: Lang) -> &'static str {
     match lang {
         Lang::Zh => "zh",
@@ -3175,18 +3191,248 @@ fn lang_tag(lang: Lang) -> &'static str {
     }
 }
 
-fn quick_panel_json(conn: &Connection, lang: Lang) -> Result<String, StorageError> {
-    let book_id = current_book_id(conn);
-    let book = BookRepo::new(conn).get(book_id)?;
-    let accounts = AccountRepo::new(conn).list_by_book(book_id)?;
-    let account_id = quick_default_account(conn, book_id, &accounts);
-    let swap_amount_colors = ConfigRepo::new(conn)
-        .get(CONFIG_AMOUNT_COLOR_SWAP)?
-        .map(|v| v.trim() == "1")
-        .unwrap_or(true);
-    let c_repo = CategoryRepo::new(conn);
-    let mut cats_json = String::new();
-    for (i, dt) in [
+/// 面板打开时刻截断到分钟整点（与 Java `Math.floorMod` 一致）。
+fn panel_open_ms(now_ms: i64) -> i64 {
+    now_ms - now_ms.rem_euclid(60_000)
+}
+
+/// 分类对象 JSON（面板 `categories` 与预排 `commonCategories` 共用同一形状）。
+fn category_obj_json(category: &Category, group: &CategoryGroup) -> String {
+    format!(
+        "{{\"id\":{},\"name\":\"{}\",\"groupId\":{},\"groupName\":\"{}\",\
+          \"icon\":\"{}\",\"color\":\"{}\"}}",
+        category.id,
+        json_escape(&category.name),
+        category.group_id,
+        json_escape(&group.name),
+        json_escape(category.icon.as_deref().unwrap_or("")),
+        json_escape(category.color.as_deref().unwrap_or("")),
+    )
+}
+
+/// 账户对象 JSON：除旧 `id/name` 外补首页 `AccountPickerSheet` 显示所需字段。
+fn account_obj_json(account: &Account) -> String {
+    format!(
+        "{{\"id\":{},\"name\":\"{}\",\"kind\":{},\"balanceCents\":{}}}",
+        account.id,
+        json_escape(&account.name),
+        account.kind,
+        account.balance_cents,
+    )
+}
+
+/// 配置布尔口径与 Flutter `ThemeController._parseBit` 一致：仅 `"1"`/`"0"` 生效。
+fn parse_panel_config_bit(raw: Option<&str>, fallback: bool) -> bool {
+    match raw {
+        Some("1") => true,
+        Some("0") => false,
+        _ => fallback,
+    }
+}
+
+/// 规范化字体档（与 Flutter `normalizeFontScaleMode` 同规则）。
+fn normalize_panel_font_scale_mode(raw: &str) -> &'static str {
+    match raw {
+        "system" => "system",
+        "fixed_xs" => "fixed_xs",
+        "fixed_s" => "fixed_s",
+        "fixed_m" => "fixed_m",
+        "fixed_l" => "fixed_l",
+        "fixed_xl" => "fixed_xl",
+        "fixed_small" => "fixed_m",
+        "fixed_large" => "fixed_l",
+        _ => "fixed_m",
+    }
+}
+
+/// 有效字体档：优先 `font_scale_mode`，缺失时按 Flutter 同规则迁移旧 `font_scale`。
+fn panel_font_scale_mode(conn: &Connection) -> Result<&'static str, StorageError> {
+    let repo = ConfigRepo::new(conn);
+    let raw = repo.get(CONFIG_FONT_SCALE_MODE)?.unwrap_or_default();
+    if !raw.is_empty() {
+        return Ok(normalize_panel_font_scale_mode(&raw));
+    }
+    let legacy = repo.get(CONFIG_LEGACY_FONT_SCALE)?.unwrap_or_default();
+    Ok(if legacy == "large" {
+        "fixed_l"
+    } else {
+        "fixed_m"
+    })
+}
+
+/// 外观快照 JSON：与首页 `ThemeSettings` 同键同默认，由 Dart 共享 helper 解析。
+fn panel_appearance_json(
+    conn: &Connection,
+    lang: Lang,
+    swap_amount_colors: bool,
+) -> Result<String, StorageError> {
+    let repo = ConfigRepo::new(conn);
+    let theme_mode = match repo.get(CONFIG_THEME_MODE)?.as_deref() {
+        Some("light") => "light",
+        Some("dark") => "dark",
+        _ => "system",
+    };
+    let dynamic_theme = parse_panel_config_bit(repo.get(CONFIG_DYNAMIC_THEME)?.as_deref(), false);
+    let seed_color = repo
+        .get(CONFIG_THEME_SEED)?
+        .and_then(|raw| raw.parse::<i64>().ok())
+        .unwrap_or(0);
+    let font_scale_mode = panel_font_scale_mode(conn)?;
+    let app_language = match repo.get(CONFIG_APP_LANGUAGE)?.as_deref() {
+        Some("zh") => "zh",
+        Some("en") => "en",
+        _ => "system",
+    };
+    Ok(format!(
+        "{{\"themeMode\":\"{}\",\"dynamicTheme\":{},\"seedColor\":{},\
+          \"amountColorSwap\":{},\"fontScaleMode\":\"{}\",\"lang\":\"{}\",\
+          \"appLanguage\":\"{}\"}}",
+        theme_mode,
+        dynamic_theme,
+        seed_color,
+        swap_amount_colors,
+        font_scale_mode,
+        lang_tag(lang),
+        app_language,
+    ))
+}
+
+/// 常用分类数量：默认 8，clamp 到 4..12（与 Flutter `CreatePage` 相同）。
+fn panel_common_category_count(conn: &Connection) -> Result<i64, StorageError> {
+    let raw = ConfigRepo::new(conn)
+        .get(CONFIG_CREATE_COMMON_CATEGORY_COUNT)?
+        .unwrap_or_default();
+    Ok(raw
+        .parse::<i64>()
+        .unwrap_or(PANEL_COMMON_CATEGORY_DEFAULT)
+        .clamp(PANEL_COMMON_CATEGORY_MIN, PANEL_COMMON_CATEGORY_MAX))
+}
+
+fn skip_json_whitespace(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
+    while chars.peek().is_some_and(|c| c.is_whitespace()) {
+        chars.next();
+    }
+}
+
+fn read_json_hex4(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Option<u32> {
+    let mut value = 0_u32;
+    for _ in 0..4 {
+        let digit = chars.next()?.to_digit(16)?;
+        value = (value << 4) | digit;
+    }
+    Some(value)
+}
+
+fn parse_panel_json_string(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Option<String> {
+    let mut out = String::new();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => {
+                let escape = chars.next()?;
+                match escape {
+                    '"' => out.push('"'),
+                    '\\' => out.push('\\'),
+                    '/' => out.push('/'),
+                    'b' => out.push('\u{0008}'),
+                    'f' => out.push('\u{000C}'),
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    'u' => {
+                        let hi = read_json_hex4(chars)?;
+                        if (0xD800..=0xDBFF).contains(&hi) {
+                            if chars.next()? != '\\' || chars.next()? != 'u' {
+                                return None;
+                            }
+                            let lo = read_json_hex4(chars)?;
+                            if !(0xDC00..=0xDFFF).contains(&lo) {
+                                return None;
+                            }
+                            let code = 0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00);
+                            out.push(char::from_u32(code)?);
+                        } else if (0xDC00..=0xDFFF).contains(&hi) {
+                            return None;
+                        } else {
+                            out.push(char::from_u32(hi)?);
+                        }
+                    }
+                    _ => return None,
+                }
+            }
+            c if (c as u32) < 0x20 => return None,
+            c => out.push(c),
+        }
+    }
+    None
+}
+
+/// 解析设置里的 `create_common_remarks`（JSON 字符串数组）；脏值按首页规则忽略。
+fn parse_panel_common_remarks(raw: &str) -> Vec<String> {
+    let trimmed = raw.trim();
+    let Some(inner) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
+        return Vec::new();
+    };
+    let mut chars = inner.chars().peekable();
+    skip_json_whitespace(&mut chars);
+    if chars.peek().is_none() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    loop {
+        skip_json_whitespace(&mut chars);
+        if chars.next() != Some('"') {
+            return Vec::new();
+        }
+        let Some(value) = parse_panel_json_string(&mut chars) else {
+            return Vec::new();
+        };
+        out.push(value);
+        skip_json_whitespace(&mut chars);
+        match chars.next() {
+            None => break,
+            Some(',') => continue,
+            _ => return Vec::new(),
+        }
+    }
+    out
+}
+
+/// 最近备注与首页同源：`loadRecentRemarks`（limit=10）后按设置常用备注去重保序合并。
+fn panel_recent_remarks(conn: &Connection, book_id: i64) -> Result<Vec<String>, StorageError> {
+    let mut remarks = SearchRepo::new(conn).recent_remarks(book_id, PANEL_RECENT_REMARK_LIMIT)?;
+    let raw = ConfigRepo::new(conn)
+        .get(CONFIG_CREATE_COMMON_REMARKS)?
+        .unwrap_or_default();
+    for item in parse_panel_common_remarks(&raw) {
+        let trimmed = item.trim().to_string();
+        if trimmed.is_empty() || remarks.contains(&trimmed) {
+            continue;
+        }
+        remarks.push(trimmed);
+    }
+    Ok(remarks)
+}
+
+struct PanelCategoryJson {
+    categories_json: String,
+    common_categories_json: String,
+}
+
+/// 四档分类全量 + 支出/收入各一份预排常用分类。
+///
+/// 组序按 `type_groups ORDER BY sort, id`，组内按 `categories ORDER BY common_sort, sort, id`
+/// 展平取前 N；不做全局 `common_sort` 排序（与首页 `CreatePage` 精确一致）。
+fn build_panel_category_json(
+    conn: &Connection,
+    book_id: i64,
+    common_limit: i64,
+) -> Result<PanelCategoryJson, StorageError> {
+    let repo = CategoryRepo::new(conn);
+    let mut categories_json = String::new();
+    let mut common_expense: Vec<String> = Vec::new();
+    let mut common_income: Vec<String> = Vec::new();
+    for (index, dt) in [
         detail_type::EXPENSE,
         detail_type::INCOME,
         detail_type::TRANSFER,
@@ -3195,94 +3441,181 @@ fn quick_panel_json(conn: &Connection, lang: Lang) -> Result<String, StorageErro
     .iter()
     .enumerate()
     {
-        if i > 0 {
-            cats_json.push(',');
+        if index > 0 {
+            categories_json.push(',');
         }
-        cats_json.push_str(&format!("\"{dt}\":["));
+        categories_json.push_str(&format!("\"{dt}\":["));
         let mut first = true;
-        for g in c_repo.list_groups(book_id, *dt)? {
-            for c in c_repo.list_categories_by_group(g.id)? {
+        for group in repo.list_groups(book_id, *dt)? {
+            for category in repo.list_categories_by_group(group.id)? {
+                let obj = category_obj_json(&category, &group);
                 if !first {
-                    cats_json.push(',');
+                    categories_json.push(',');
                 }
                 first = false;
-                cats_json.push_str(&format!(
-                    "{{\"id\":{},\"name\":\"{}\",\"groupId\":{},\"groupName\":\"{}\",\
-                      \"icon\":\"{}\",\"color\":\"{}\"}}",
-                    c.id,
-                    json_escape(&c.name),
-                    c.group_id,
-                    json_escape(&g.name),
-                    json_escape(c.icon.as_deref().unwrap_or("")),
-                    json_escape(c.color.as_deref().unwrap_or("")),
-                ));
+                if *dt == detail_type::EXPENSE && (common_expense.len() as i64) < common_limit {
+                    common_expense.push(obj.clone());
+                } else if *dt == detail_type::INCOME && (common_income.len() as i64) < common_limit
+                {
+                    common_income.push(obj.clone());
+                }
+                categories_json.push_str(&obj);
             }
         }
-        cats_json.push(']');
+        categories_json.push(']');
     }
-    let accounts_json: Vec<String> = accounts
+    let common_categories_json = format!(
+        "{{\"0\":[{}],\"1\":[{}]}}",
+        common_expense.join(","),
+        common_income.join(",")
+    );
+    Ok(PanelCategoryJson {
+        categories_json,
+        common_categories_json,
+    })
+}
+
+struct PanelCommonData {
+    swap_amount_colors: bool,
+    accounts_json: String,
+    categories_json: String,
+    fields_json: String,
+}
+
+fn panel_common_data(
+    conn: &Connection,
+    book_id: i64,
+    accounts: &[Account],
+    lang: Lang,
+    now_ms: i64,
+) -> Result<PanelCommonData, StorageError> {
+    let repo = ConfigRepo::new(conn);
+    let swap_amount_colors =
+        parse_panel_config_bit(repo.get(CONFIG_AMOUNT_COLOR_SWAP)?.as_deref(), true);
+    let appearance_json = panel_appearance_json(conn, lang, swap_amount_colors)?;
+    let common_category_count = panel_common_category_count(conn)?;
+    let categories = build_panel_category_json(conn, book_id, common_category_count)?;
+    let accounts_json = accounts
         .iter()
-        .map(|a| format!("{{\"id\":{},\"name\":\"{}\"}}", a.id, json_escape(&a.name)))
-        .collect();
+        .map(account_obj_json)
+        .collect::<Vec<_>>()
+        .join(",");
+    let recent_remarks = panel_recent_remarks(conn, book_id)?;
+    let recent_remarks_json = recent_remarks
+        .iter()
+        .map(|remark| format!("\"{}\"", json_escape(remark)))
+        .collect::<Vec<_>>()
+        .join(",");
+    let fields_json = format!(
+        "\"protocolVersion\":{},\"schemaVersion\":{},\"panelOpenMs\":{},\
+          \"commonCategoryCount\":{},\"commonCategories\":{},\
+          \"recentRemarks\":[{}],\"appearance\":{}",
+        PANEL_PROTOCOL_VERSION,
+        PANEL_SCHEMA_VERSION,
+        panel_open_ms(now_ms),
+        common_category_count,
+        categories.common_categories_json,
+        recent_remarks_json,
+        appearance_json,
+    );
+    Ok(PanelCommonData {
+        swap_amount_colors,
+        accounts_json,
+        categories_json: categories.categories_json,
+        fields_json,
+    })
+}
+
+fn panel_labels_json(lang: Lang, title: &str, choose_category: &str) -> String {
     let s = strings(lang);
+    format!(
+        concat!(
+            "{{",
+            "\"title\":\"{title}\",\"expense\":\"{expense}\",\"income\":\"{income}\",",
+            "\"transfer\":\"{transfer}\",\"borrow\":\"{borrow}\",\"account\":\"{account}\",",
+            "\"remark\":\"{remark}\",\"save\":\"{save}\",\"cancel\":\"{cancel}\",",
+            "\"draft\":\"{draft}\",\"chooseCategory\":\"{choose_category}\",\"more\":\"{more}\",",
+            "\"search\":\"{search}\",\"all\":\"{all}\",",
+            "\"draftSaved\":\"{draft_saved}\",\"invalidAmount\":\"{invalid_amount}\",",
+            "\"saveFailed\":\"{save_failed}\",",
+            "\"remarkHint\":\"{remark_hint}\",\"photos\":\"{photos}\",",
+            "\"photoAdd\":\"{photo_add}\",\"photoCamera\":\"{photo_camera}\",",
+            "\"photoGallery\":\"{photo_gallery}\",\"photoDelete\":\"{photo_delete}\",",
+            "\"photoLimit\":\"{photo_limit}\",",
+            "\"photoUnavailable\":\"{photo_unavailable}\",\"photoEmpty\":\"{photo_empty}\",",
+            "\"photoTooLarge\":\"{photo_too_large}\",",
+            "\"photoFailed\":\"{photo_failed}\",\"photoBusy\":\"{photo_busy}\",",
+            "\"draftDropConfirm\":\"{draft_drop_confirm}\",",
+            "\"time\":\"{time}\",\"autoPanelTimeUnavailable\":\"{time_unavailable}\"",
+            "}}"
+        ),
+        title = json_escape(title),
+        expense = json_escape(s.expense),
+        income = json_escape(s.income),
+        transfer = json_escape(s.transfer),
+        borrow = json_escape(s.type_borrow),
+        account = json_escape(s.account),
+        remark = json_escape(s.remark),
+        save = json_escape(s.save),
+        cancel = json_escape(s.cancel),
+        draft = json_escape(s.save_draft),
+        choose_category = json_escape(choose_category),
+        more = json_escape(s.auto_panel_more),
+        search = json_escape(s.auto_panel_search),
+        all = json_escape(s.auto_panel_all),
+        draft_saved = json_escape(s.auto_draft_saved),
+        invalid_amount = json_escape(s.auto_invalid_amount),
+        save_failed = json_escape(s.auto_save_failed),
+        remark_hint = json_escape(s.remark_hint),
+        photos = json_escape(s.auto_panel_photos),
+        photo_add = json_escape(s.auto_panel_photo_add),
+        photo_camera = json_escape(s.auto_panel_photo_camera),
+        photo_gallery = json_escape(s.auto_panel_photo_gallery),
+        photo_delete = json_escape(s.auto_panel_photo_delete),
+        photo_limit = json_escape(s.auto_panel_photo_limit),
+        photo_unavailable = json_escape(s.auto_panel_photo_unavailable),
+        photo_empty = json_escape(s.auto_panel_photo_empty),
+        photo_too_large = json_escape(s.auto_panel_photo_too_large),
+        photo_failed = json_escape(s.auto_panel_photo_failed),
+        photo_busy = json_escape(s.auto_panel_photo_busy),
+        draft_drop_confirm = json_escape(s.auto_draft_drop_confirm),
+        time = json_escape(s.auto_panel_time),
+        time_unavailable = json_escape(s.auto_panel_time_unavailable),
+    )
+}
+
+/// 快速记账面板数据（无草稿）：当前账本、默认账户、四档分类、快速文案。
+///
+/// 与自动草稿面板共用同一套 JSON 结构，Java 侧只按 `"quick": true` 分支出快速语义；
+/// 不读 `auto_config`（通知「+」必须记到用户当前正在看的账本，而不是自动记账配置本）。
+fn quick_panel_json_at(conn: &Connection, lang: Lang, now_ms: i64) -> Result<String, StorageError> {
+    let book_id = current_book_id(conn);
+    let book = BookRepo::new(conn).get(book_id)?;
+    let accounts = AccountRepo::new(conn).list_by_book(book_id)?;
+    let account_id = quick_default_account(conn, book_id, &accounts);
+    let common = panel_common_data(conn, book_id, &accounts, lang, now_ms)?;
+    let s = strings(lang);
+    let labels = panel_labels_json(lang, s.quick_panel_title, s.quick_panel_choose_category);
     Ok(format!(
-        "{{\"quick\":true,\"draftId\":0,\"bookId\":{},\"bookName\":\"{}\",\"kind\":0,\
+        "{{{},\"quick\":true,\"draftId\":0,\"bookId\":{},\"bookName\":\"{}\",\"kind\":0,\
           \"amountCents\":0,\"timeMs\":0,\"accountId\":{},\"targetAccountId\":0,\
           \"swapAmountColors\":{},\"categoryName\":\"\",\"remark\":\"\",\
+          \"suggestedCategoryId\":0,\"suggestedCategoryName\":\"\",\
           \"accounts\":[{}],\"categories\":{{{}}},\
-          \"labels\":{{\"title\":\"{}\",\"expense\":\"{}\",\"income\":\"{}\",\"transfer\":\"{}\",\
-          \"borrow\":\"{}\",\"account\":\"{}\",\"remark\":\"{}\",\"save\":\"{}\",\"cancel\":\"{}\",\
-          \"draft\":\"{}\",\"chooseCategory\":\"{}\",\"more\":\"{}\",\
-          \"search\":\"{}\",\"all\":\"{}\",\
-          \"draftSaved\":\"{}\",\"invalidAmount\":\"{}\",\"saveFailed\":\"{}\",\
-          \"remarkHint\":\"{}\",\"photos\":\"{}\",\"photoAdd\":\"{}\",\"photoCamera\":\"{}\",\
-          \"photoGallery\":\"{}\",\"photoDelete\":\"{}\",\"photoLimit\":\"{}\",\
-          \"photoUnavailable\":\"{}\",\"photoEmpty\":\"{}\",\"photoTooLarge\":\"{}\",\
-          \"photoFailed\":\"{}\",\"photoBusy\":\"{}\",\"draftDropConfirm\":\"{}\",\
-          \"time\":\"{}\",\"autoPanelTimeUnavailable\":\"{}\"}},\"lang\":\"{}\"}}",
+          \"labels\":{},\"lang\":\"{}\"}}",
+        common.fields_json,
         book_id,
         json_escape(&book.name),
         account_id,
-        swap_amount_colors,
-        accounts_json.join(","),
-        cats_json,
-        json_escape(s.quick_panel_title),
-        json_escape(s.expense),
-        json_escape(s.income),
-        json_escape(s.transfer),
-        json_escape(s.type_borrow),
-        json_escape(s.account),
-        json_escape(s.remark),
-        json_escape(s.save),
-        json_escape(s.cancel),
-        json_escape(s.save_draft),
-        json_escape(s.quick_panel_choose_category),
-        json_escape(s.auto_panel_more),
-        json_escape(s.auto_panel_search),
-        json_escape(s.auto_panel_all),
-        json_escape(s.auto_draft_saved),
-        json_escape(s.auto_invalid_amount),
-        json_escape(s.auto_save_failed),
-        json_escape(s.remark_hint),
-        json_escape(s.auto_panel_photos),
-        json_escape(s.auto_panel_photo_add),
-        json_escape(s.auto_panel_photo_camera),
-        json_escape(s.auto_panel_photo_gallery),
-        json_escape(s.auto_panel_photo_delete),
-        json_escape(s.auto_panel_photo_limit),
-        json_escape(s.auto_panel_photo_unavailable),
-        json_escape(s.auto_panel_photo_empty),
-        json_escape(s.auto_panel_photo_too_large),
-        json_escape(s.auto_panel_photo_failed),
-        json_escape(s.auto_panel_photo_busy),
-        json_escape(s.auto_draft_drop_confirm),
-        json_escape(s.auto_panel_time),
-        json_escape(s.auto_panel_time_unavailable),
+        common.swap_amount_colors,
+        common.accounts_json,
+        common.categories_json,
+        labels,
         lang_tag(lang),
     ))
 }
 
-/// 悬浮窗数据（JSON）：草稿 + 账本 + 账户 + 四档分类 + 文案。
+/// 悬浮窗数据（JSON）：草稿 + 账本 + 账户 + 四档分类 + 文案 + v2 展示合同字段。
 ///
 /// `draft_id == 0` 为通知常驻栏「+」的快速面板（无草稿，ADR-0066），其余仍是
 /// 自动记账草稿面板。
@@ -3290,16 +3623,20 @@ fn quick_panel_json(conn: &Connection, lang: Lang) -> Result<String, StorageErro
 /// Java 侧只负责渲染与回传选择（不查库、不拼账务语义）。`lang` 与通知文案同源：
 /// 系统语言为英文时面板不应还是中文。
 pub fn panel_json(conn: &Connection, draft_id: i64, lang: Lang) -> Result<String, StorageError> {
+    panel_json_at(conn, draft_id, lang, crate::api::wall_clock_ms())
+}
+
+/// 带显式打开时刻的 [`panel_json`]（JNI 与测试复用同一 `now_ms` 计算 `panelOpenMs`）。
+pub(crate) fn panel_json_at(
+    conn: &Connection,
+    draft_id: i64,
+    lang: Lang,
+    now_ms: i64,
+) -> Result<String, StorageError> {
     if draft_id == 0 {
-        return quick_panel_json(conn, lang);
+        return quick_panel_json_at(conn, lang, now_ms);
     }
     let cfg = auto_config(conn)?;
-    // 与 Flutter `ThemeSettings.amountColorSwap` 同键同默认：未配置 = 红涨绿跌，
-    // 否则悬浮窗会与应用里「收入红、支出绿」的默认配色相反。
-    let swap_amount_colors = ConfigRepo::new(conn)
-        .get(CONFIG_AMOUNT_COLOR_SWAP)?
-        .map(|v| v.trim() == "1")
-        .unwrap_or(true);
     let draft = get_draft(conn, draft_id)?
         .ok_or_else(|| StorageError::Invalid(format!("草稿不存在: {draft_id}")))?;
     let book = BookRepo::new(conn).get(cfg.book_id)?;
@@ -3317,63 +3654,33 @@ pub fn panel_json(conn: &Connection, draft_id: i64, lang: Lang) -> Result<String
     } else {
         0
     };
-    // 分类：按 detail_type 取一级组下的二级分类（面板展示前 N 个由 Java 截断）
-    let c_repo = CategoryRepo::new(conn);
-    let mut cats_json = String::new();
-    for (i, dt) in [
-        detail_type::EXPENSE,
-        detail_type::INCOME,
-        detail_type::TRANSFER,
-        detail_type::BORROW,
-    ]
-    .iter()
-    .enumerate()
+    let (suggested_category_id, suggested_category_name) = if draft.category_name.trim().is_empty()
     {
-        if i > 0 {
-            cats_json.push(',');
+        (0_i64, String::new())
+    } else {
+        match CategoryRepo::new(conn).resolve_category(
+            cfg.book_id,
+            draft.kind,
+            &draft.category_name,
+            None,
+        )? {
+            CategoryMatch::One(category) if category.id > 0 => (category.id, category.name),
+            _ => (0, String::new()),
         }
-        cats_json.push_str(&format!("\"{dt}\":["));
-        let mut first = true;
-        for g in c_repo.list_groups(cfg.book_id, *dt)? {
-            for c in c_repo.list_categories_by_group(g.id)? {
-                if !first {
-                    cats_json.push(',');
-                }
-                first = false;
-                cats_json.push_str(&format!(
-                    "{{\"id\":{},\"name\":\"{}\",\"groupId\":{},\"groupName\":\"{}\",\
-                      \"icon\":\"{}\",\"color\":\"{}\"}}",
-                    c.id,
-                    json_escape(&c.name),
-                    c.group_id,
-                    json_escape(&g.name),
-                    json_escape(c.icon.as_deref().unwrap_or("")),
-                    json_escape(c.color.as_deref().unwrap_or("")),
-                ));
-            }
-        }
-        cats_json.push(']');
-    }
-    let accounts_json: Vec<String> = accounts
-        .iter()
-        .map(|a| format!("{{\"id\":{},\"name\":\"{}\"}}", a.id, json_escape(&a.name)))
-        .collect();
+    };
+    let common = panel_common_data(conn, cfg.book_id, &accounts, lang, now_ms)?;
     let s = strings(lang);
+    let labels = panel_labels_json(lang, s.auto_notice_title, s.auto_panel_choose_category);
     Ok(format!(
-        "{{\"draftId\":{},\"bookName\":\"{}\",\"kind\":{},\"amountCents\":{},\"timeMs\":{},\
+        "{{{},\"suggestedCategoryId\":{},\"suggestedCategoryName\":\"{}\",\
+          \"draftId\":{},\"bookName\":\"{}\",\"kind\":{},\"amountCents\":{},\"timeMs\":{},\
           \"accountId\":{},\"targetAccountId\":{},\"swapAmountColors\":{},\
           \"categoryName\":\"{}\",\"remark\":\"{}\",\
           \"accounts\":[{}],\"categories\":{{{}}},\
-          \"labels\":{{\"title\":\"{}\",\"expense\":\"{}\",\"income\":\"{}\",\"transfer\":\"{}\",\
-          \"borrow\":\"{}\",\"account\":\"{}\",\"remark\":\"{}\",\"save\":\"{}\",\"cancel\":\"{}\",\
-          \"draft\":\"{}\",\"chooseCategory\":\"{}\",\"more\":\"{}\",\
-          \"search\":\"{}\",\"all\":\"{}\",\
-          \"draftSaved\":\"{}\",\"invalidAmount\":\"{}\",\"saveFailed\":\"{}\",\
-          \"remarkHint\":\"{}\",\"photos\":\"{}\",\"photoAdd\":\"{}\",\"photoCamera\":\"{}\",\
-          \"photoGallery\":\"{}\",\"photoDelete\":\"{}\",\"photoLimit\":\"{}\",\
-          \"photoUnavailable\":\"{}\",\"photoEmpty\":\"{}\",\"photoTooLarge\":\"{}\",\
-          \"photoFailed\":\"{}\",\"photoBusy\":\"{}\",\"draftDropConfirm\":\"{}\",\
-          \"time\":\"{}\",\"autoPanelTimeUnavailable\":\"{}\"}},\"lang\":\"{}\"}}",
+          \"labels\":{},\"lang\":\"{}\"}}",
+        common.fields_json,
+        suggested_category_id,
+        json_escape(&suggested_category_name),
         draft.id,
         json_escape(&book.name),
         draft.kind,
@@ -3381,43 +3688,12 @@ pub fn panel_json(conn: &Connection, draft_id: i64, lang: Lang) -> Result<String
         draft.time_ms,
         acc,
         target,
-        swap_amount_colors,
+        common.swap_amount_colors,
         json_escape(&draft.category_name),
         json_escape(&draft.note),
-        accounts_json.join(","),
-        cats_json,
-        json_escape(s.auto_notice_title),
-        json_escape(s.expense),
-        json_escape(s.income),
-        json_escape(s.transfer),
-        json_escape(s.type_borrow),
-        json_escape(s.account),
-        json_escape(s.remark),
-        json_escape(s.save),
-        json_escape(s.cancel),
-        json_escape(s.save_draft),
-        json_escape(s.auto_panel_choose_category),
-        json_escape(s.auto_panel_more),
-        json_escape(s.auto_panel_search),
-        json_escape(s.auto_panel_all),
-        json_escape(s.auto_draft_saved),
-        json_escape(s.auto_invalid_amount),
-        json_escape(s.auto_save_failed),
-        json_escape(s.remark_hint),
-        json_escape(s.auto_panel_photos),
-        json_escape(s.auto_panel_photo_add),
-        json_escape(s.auto_panel_photo_camera),
-        json_escape(s.auto_panel_photo_gallery),
-        json_escape(s.auto_panel_photo_delete),
-        json_escape(s.auto_panel_photo_limit),
-        json_escape(s.auto_panel_photo_unavailable),
-        json_escape(s.auto_panel_photo_empty),
-        json_escape(s.auto_panel_photo_too_large),
-        json_escape(s.auto_panel_photo_failed),
-        json_escape(s.auto_panel_photo_busy),
-        json_escape(s.auto_draft_drop_confirm),
-        json_escape(s.auto_panel_time),
-        json_escape(s.auto_panel_time_unavailable),
+        common.accounts_json,
+        common.categories_json,
+        labels,
         lang_tag(lang),
     ))
 }
@@ -8212,6 +8488,573 @@ mod tests {
             assert!(draft.contains("\"timeMs\":1760000000123"), "{draft}");
             assert!(draft.contains("\"draftId\":"), "{draft}");
         }
+    }
+
+    fn draft_with_category(conn: &Connection, kind: i32, category_name: &str, note: &str) -> i64 {
+        static NEXT_CREATED_MS: std::sync::atomic::AtomicI64 =
+            std::sync::atomic::AtomicI64::new(1_760_100_000_000);
+        let created_ms = NEXT_CREATED_MS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        save_draft(
+            conn,
+            &AutoDraft {
+                id: 0,
+                pkg: "com.tencent.mm".into(),
+                kind,
+                amount_cents: 2345,
+                time_ms: 1_760_000_000_000,
+                account_name: String::new(),
+                target_name: String::new(),
+                category_name: category_name.into(),
+                note: note.into(),
+                created_ms,
+            },
+        )
+        .unwrap()
+    }
+
+    fn panel_common_ids(json: &str, kind: i64) -> Vec<i64> {
+        let section_start = json
+            .find("\"commonCategories\":{")
+            .expect("commonCategories");
+        let section = &json[section_start..];
+        let (start_marker, end_marker) = match kind {
+            0 => ("\"0\":[", "],\"1\":["),
+            1 => ("\"1\":[", "]},"),
+            _ => panic!("unsupported kind"),
+        };
+        let begin = section.find(start_marker).expect("kind start") + start_marker.len();
+        let end = section[begin..].find(end_marker).expect("kind end") + begin;
+        section[begin..end]
+            .split("\"id\":")
+            .skip(1)
+            .map(|part| {
+                part.chars()
+                    .take_while(|c| c.is_ascii_digit())
+                    .collect::<String>()
+                    .parse::<i64>()
+                    .unwrap()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn panel_json_v2_adds_contract_fields_and_keeps_old_shape() {
+        let conn = seeded();
+        let now = 1_760_000_123_456_i64;
+        assert_eq!(panel_open_ms(now), 1_760_000_100_000);
+        let draft_id = draft_with_category(&conn, 0, "早餐", "v2");
+        let cat = CategoryRepo::new(&conn)
+            .find_category_by_name(seed::DEFAULT_BOOK_ID, "早餐")
+            .unwrap()
+            .unwrap();
+        let accounts = AccountRepo::new(&conn)
+            .list_by_book(seed::DEFAULT_BOOK_ID)
+            .unwrap();
+        let account = accounts.first().unwrap();
+        let cfg = ConfigRepo::new(&conn);
+        cfg.set(CONFIG_THEME_MODE, "dark").unwrap();
+        cfg.set(CONFIG_DYNAMIC_THEME, "1").unwrap();
+        cfg.set(CONFIG_THEME_SEED, "4283215696").unwrap();
+        cfg.set(CONFIG_AMOUNT_COLOR_SWAP, "0").unwrap();
+        cfg.set(CONFIG_FONT_SCALE_MODE, "fixed_l").unwrap();
+        cfg.set(CONFIG_APP_LANGUAGE, "en").unwrap();
+        cfg.set(CONFIG_CREATE_COMMON_CATEGORY_COUNT, "4").unwrap();
+        cfg.set(CONFIG_CREATE_COMMON_REMARKS, r#"["加餐","早餐",""]"#)
+            .unwrap();
+
+        let cases = [(Lang::Zh, "zh"), (Lang::En, "en")];
+        for (lang, tag) in cases {
+            let quick = panel_json_at(&conn, 0, lang, now).unwrap();
+            let draft = panel_json_at(&conn, draft_id, lang, now).unwrap();
+            for json in [&quick, &draft] {
+                assert!(json.contains("\"protocolVersion\":1"), "{json}");
+                assert!(json.contains("\"schemaVersion\":2"), "{json}");
+                assert!(json.contains("\"panelOpenMs\":1760000100000"), "{json}");
+                assert!(json.contains("\"commonCategoryCount\":4"), "{json}");
+                assert!(json.contains("\"commonCategories\":{\"0\":["), "{json}");
+                assert!(json.contains("],\"1\":["), "{json}");
+                assert!(
+                    json.contains("\"recentRemarks\":[\"加餐\",\"早餐\"]"),
+                    "{json}"
+                );
+                assert!(json.contains(&format!("\"lang\":\"{tag}\"")), "{json}");
+                assert!(json.contains("\"swapAmountColors\":false"), "{json}");
+                assert!(json.contains("\"labels\":{"), "{json}");
+                assert!(
+                    json.contains(&format!(
+                        "\"kind\":{},\"balanceCents\":{}",
+                        account.kind, account.balance_cents
+                    )),
+                    "{json}"
+                );
+                assert!(
+                    json.contains(&format!(
+                        "\"appearance\":{{\"themeMode\":\"dark\",\"dynamicTheme\":true,\
+                         \"seedColor\":4283215696,\"amountColorSwap\":false,\
+                         \"fontScaleMode\":\"fixed_l\",\"lang\":\"{tag}\",\
+                         \"appLanguage\":\"en\"}}"
+                    )),
+                    "{json}"
+                );
+            }
+            assert!(quick.contains("\"quick\":true"), "{quick}");
+            assert!(quick.contains("\"suggestedCategoryId\":0"), "{quick}");
+            assert!(
+                draft.contains(&format!("\"suggestedCategoryId\":{}", cat.id)),
+                "{draft}"
+            );
+            assert!(
+                draft.contains("\"suggestedCategoryName\":\"早餐\""),
+                "{draft}"
+            );
+            assert!(draft.contains("\"draftId\":"), "{draft}");
+            assert!(draft.contains("\"amountCents\":2345"), "{draft}");
+            assert!(!draft.contains("\"bookId\""), "{draft}");
+        }
+    }
+
+    #[test]
+    fn panel_appearance_defaults_and_font_scale_resolution() {
+        let conn = seeded();
+        let json = panel_json_at(&conn, 0, Lang::Zh, 1_760_000_000_000).unwrap();
+        assert!(
+            json.contains(
+                "\"appearance\":{\"themeMode\":\"system\",\"dynamicTheme\":false,\
+                 \"seedColor\":0,\"amountColorSwap\":true,\"fontScaleMode\":\"fixed_m\",\
+                 \"lang\":\"zh\",\"appLanguage\":\"system\"}"
+            ),
+            "{json}"
+        );
+        assert!(json.contains("\"commonCategoryCount\":8"), "{json}");
+        assert!(json.contains("\"recentRemarks\":[]"), "{json}");
+
+        let cfg = ConfigRepo::new(&conn);
+        for (raw, expected) in [
+            ("system", "system"),
+            ("fixed_xs", "fixed_xs"),
+            ("fixed_s", "fixed_s"),
+            ("fixed_m", "fixed_m"),
+            ("fixed_l", "fixed_l"),
+            ("fixed_xl", "fixed_xl"),
+            ("fixed_small", "fixed_m"),
+            ("fixed_large", "fixed_l"),
+            ("bogus", "fixed_m"),
+        ] {
+            cfg.set(CONFIG_FONT_SCALE_MODE, raw).unwrap();
+            assert_eq!(panel_font_scale_mode(&conn).unwrap(), expected, "{raw}");
+        }
+        cfg.set(CONFIG_FONT_SCALE_MODE, "").unwrap();
+        cfg.set(CONFIG_LEGACY_FONT_SCALE, "large").unwrap();
+        assert_eq!(panel_font_scale_mode(&conn).unwrap(), "fixed_l");
+        cfg.set(CONFIG_LEGACY_FONT_SCALE, "small").unwrap();
+        assert_eq!(panel_font_scale_mode(&conn).unwrap(), "fixed_m");
+    }
+
+    #[test]
+    fn panel_recent_remarks_merge_details_and_common_setting() {
+        let conn = seeded();
+        let book = seed::DEFAULT_BOOK_ID;
+        let insert = |time_ms: i64, remark: &str| {
+            DetailRepo::new(&conn)
+                .insert(&Detail {
+                    book_id: book,
+                    detail_type: detail_type::EXPENSE,
+                    time_ms,
+                    amount_cents: 100,
+                    currency_id: seed::RMB_ID,
+                    currency_rate_x1000: 1000,
+                    remark: Some(remark.into()),
+                    last_update_ms: time_ms,
+                    ..Default::default()
+                })
+                .unwrap();
+        };
+        insert(1_000, "午餐");
+        insert(2_000, "打车");
+        insert(3_000, "午餐");
+        insert(4_000, "");
+        let cfg = ConfigRepo::new(&conn);
+        cfg.set(
+            CONFIG_CREATE_COMMON_REMARKS,
+            r#"[" 午餐 ","加餐","加餐",""]"#,
+        )
+        .unwrap();
+        let json = panel_json_at(&conn, 0, Lang::Zh, 1_760_000_000_000).unwrap();
+        assert!(
+            json.contains("\"recentRemarks\":[\"午餐\",\"打车\",\"加餐\"]"),
+            "{json}"
+        );
+        cfg.set(CONFIG_CREATE_COMMON_REMARKS, r#"["未闭合""#)
+            .unwrap();
+        let json = panel_json_at(&conn, 0, Lang::Zh, 1_760_000_000_000).unwrap();
+        assert!(
+            json.contains("\"recentRemarks\":[\"午餐\",\"打车\"]"),
+            "{json}"
+        );
+        assert_eq!(
+            parse_panel_common_remarks(r#"["a","b\"c","\u52a0\u9910"]"#),
+            vec!["a".to_string(), "b\"c".to_string(), "加餐".to_string()]
+        );
+        assert!(parse_panel_common_remarks("not-json").is_empty());
+
+        let conn2 = seeded();
+        for i in 0..11_i64 {
+            DetailRepo::new(&conn2)
+                .insert(&Detail {
+                    book_id: book,
+                    detail_type: detail_type::EXPENSE,
+                    time_ms: 1_000 + i,
+                    amount_cents: 100,
+                    currency_id: seed::RMB_ID,
+                    currency_rate_x1000: 1000,
+                    remark: Some(format!("r{i:02}")),
+                    last_update_ms: 1_000 + i,
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+        ConfigRepo::new(&conn2)
+            .set(CONFIG_CREATE_COMMON_REMARKS, r#"["common"]"#)
+            .unwrap();
+        let json2 = panel_json_at(&conn2, 0, Lang::Zh, 1_760_000_000_000).unwrap();
+        assert!(
+            json2.contains(
+                "\"recentRemarks\":[\"r10\",\"r09\",\"r08\",\"r07\",\"r06\",\
+                 \"r05\",\"r04\",\"r03\",\"r02\",\"r01\",\"common\"]"
+            ),
+            "{json2}"
+        );
+    }
+
+    #[test]
+    fn panel_common_categories_match_home_group_order_and_clamp_count() {
+        let conn = seeded();
+        let book_id = BookRepo::new(&conn)
+            .insert(&rstar_storage::repo::Book {
+                name: "排序账本".into(),
+                currency_id: seed::RMB_ID,
+                ..Default::default()
+            })
+            .unwrap();
+        ConfigRepo::new(&conn)
+            .set_i64(CONFIG_CURRENT_BOOK, book_id)
+            .unwrap();
+        let repo = CategoryRepo::new(&conn);
+        let group_first = repo
+            .insert_group(&CategoryGroup {
+                book_id,
+                detail_type: detail_type::EXPENSE,
+                name: "第一组".into(),
+                sort: 10,
+                ..Default::default()
+            })
+            .unwrap();
+        let group_second = repo
+            .insert_group(&CategoryGroup {
+                book_id,
+                detail_type: detail_type::EXPENSE,
+                name: "第二组".into(),
+                sort: 20,
+                ..Default::default()
+            })
+            .unwrap();
+        let insert_cat = |group_id: i64, name: &str, sort: i64, common_sort: i64| {
+            repo.insert_category(&Category {
+                book_id,
+                detail_type: detail_type::EXPENSE,
+                group_id,
+                name: name.into(),
+                sort,
+                common_sort,
+                ..Default::default()
+            })
+            .unwrap()
+        };
+        // 故意乱序插入；组内应先按 common_sort 再按 sort 排序。
+        let tie_late = insert_cat(group_first, "组一·十", 2, 10);
+        let tie_early = insert_cat(group_first, "组一·十早", 1, 10);
+        let eleven = insert_cat(group_first, "组一·十一", 0, 11);
+        let mut second_ids = Vec::new();
+        for i in 0..12_i64 {
+            second_ids.push(insert_cat(group_second, &format!("组二{i:02}"), 100 - i, i));
+        }
+        let income_group = repo
+            .insert_group(&CategoryGroup {
+                book_id,
+                detail_type: detail_type::INCOME,
+                name: "收入组".into(),
+                sort: 1,
+                ..Default::default()
+            })
+            .unwrap();
+        let income_ids: Vec<i64> = ["收一", "收二"]
+            .iter()
+            .map(|name| {
+                repo.insert_category(&Category {
+                    book_id,
+                    detail_type: detail_type::INCOME,
+                    group_id: income_group,
+                    name: (*name).into(),
+                    sort: 0,
+                    common_sort: 0,
+                    ..Default::default()
+                })
+                .unwrap()
+            })
+            .collect();
+        let ordered_expense_prefix = vec![tie_early, tie_late, eleven];
+
+        let cases: [(&str, i64); 6] = [
+            ("", 8),
+            ("4", 4),
+            ("12", 12),
+            ("100", 12),
+            ("1", 4),
+            ("abc", 8),
+        ];
+        for (raw, expected_count) in cases {
+            let cfg = ConfigRepo::new(&conn);
+            if raw.is_empty() {
+                cfg.delete(CONFIG_CREATE_COMMON_CATEGORY_COUNT).unwrap();
+            } else {
+                cfg.set(CONFIG_CREATE_COMMON_CATEGORY_COUNT, raw).unwrap();
+            }
+            let json = panel_json_at(&conn, 0, Lang::Zh, 1_760_000_000_000).unwrap();
+            assert!(
+                json.contains(&format!("\"commonCategoryCount\":{expected_count}")),
+                "{json}"
+            );
+            let mut expected_ids = ordered_expense_prefix.clone();
+            let remaining = (expected_count as usize).saturating_sub(3);
+            expected_ids.extend(second_ids.iter().take(remaining).copied());
+            assert_eq!(panel_common_ids(&json, 0), expected_ids, "count raw={raw}");
+            assert_eq!(panel_common_ids(&json, 1), income_ids, "income raw={raw}");
+        }
+        // 全局按 common_sort 排序会把第二组排到第一组前面；组序必须优先。
+        ConfigRepo::new(&conn)
+            .set(CONFIG_CREATE_COMMON_CATEGORY_COUNT, "8")
+            .unwrap();
+        let json = panel_json_at(&conn, 0, Lang::Zh, 1_760_000_000_000).unwrap();
+        let ids = panel_common_ids(&json, 0);
+        assert_eq!(
+            ids,
+            vec![
+                tie_early,
+                tie_late,
+                eleven,
+                second_ids[0],
+                second_ids[1],
+                second_ids[2],
+                second_ids[3],
+                second_ids[4],
+            ]
+        );
+    }
+
+    #[test]
+    fn panel_suggested_category_and_confirm_races_follow_old_fallback() {
+        let conn = seeded();
+        let now = 1_760_000_200_000_i64;
+        let repo = CategoryRepo::new(&conn);
+        let group = repo
+            .insert_group(&CategoryGroup {
+                book_id: seed::DEFAULT_BOOK_ID,
+                detail_type: detail_type::EXPENSE,
+                name: "竞态组".into(),
+                sort: 900,
+                ..Default::default()
+            })
+            .unwrap();
+        let other_group = repo
+            .insert_group(&CategoryGroup {
+                book_id: seed::DEFAULT_BOOK_ID,
+                detail_type: detail_type::EXPENSE,
+                name: "竞态二组".into(),
+                sort: 901,
+                ..Default::default()
+            })
+            .unwrap();
+        let new_cat = |group_id: i64, name: &str| {
+            repo.insert_category(&Category {
+                book_id: seed::DEFAULT_BOOK_ID,
+                detail_type: detail_type::EXPENSE,
+                group_id,
+                name: name.into(),
+                ..Default::default()
+            })
+            .unwrap()
+        };
+        let c_rename = new_cat(group, "竞态改名");
+        let c_delete = new_cat(group, "竞态删除");
+        let c_dup = new_cat(group, "竞态重名");
+
+        // 唯一匹配：只显示建议，保存回传 0 仍按旧规则解析到同一分类。
+        let id = draft_with_category(&conn, 0, "竞态改名", "base");
+        let json = panel_json_at(&conn, id, Lang::Zh, now).unwrap();
+        assert!(
+            json.contains(&format!("\"suggestedCategoryId\":{c_rename}")),
+            "{json}"
+        );
+        assert!(
+            json.contains("\"suggestedCategoryName\":\"竞态改名\""),
+            "{json}"
+        );
+        let StoreResult::Stored { detail_id, .. } = confirm_draft_on(
+            &conn,
+            id,
+            0,
+            100,
+            0,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "",
+            None,
+            now,
+            Lang::Zh,
+        )
+        .unwrap() else {
+            panic!("baseline should store");
+        };
+        assert_eq!(
+            DetailRepo::new(&conn).get(detail_id).unwrap().category_id,
+            Some(c_rename)
+        );
+
+        // 改名竞态：未触碰回传 0 按原名解析不到；显式正数保留原 id 语义。
+        crate::api_impl::category::rename_category_on(&conn, c_rename, "竞态改名改".into())
+            .unwrap();
+        let id = draft_with_category(&conn, 0, "竞态改名", "rename");
+        let json = panel_json_at(&conn, id, Lang::Zh, now).unwrap();
+        assert!(json.contains("\"suggestedCategoryId\":0"), "{json}");
+        let StoreResult::Stored { detail_id, .. } = confirm_draft_on(
+            &conn,
+            id,
+            0,
+            100,
+            0,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "",
+            None,
+            now,
+            Lang::Zh,
+        )
+        .unwrap() else {
+            panic!("rename fallback should store");
+        };
+        assert_eq!(
+            DetailRepo::new(&conn).get(detail_id).unwrap().category_id,
+            None
+        );
+        let explicit = draft_with_category(&conn, 0, "竞态改名改", "rename-explicit");
+        let StoreResult::Stored { detail_id, .. } = confirm_draft_on(
+            &conn,
+            explicit,
+            0,
+            100,
+            c_rename,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "",
+            None,
+            now,
+            Lang::Zh,
+        )
+        .unwrap() else {
+            panic!("rename explicit should store");
+        };
+        assert_eq!(
+            DetailRepo::new(&conn).get(detail_id).unwrap().category_id,
+            Some(c_rename)
+        );
+
+        // 删除竞态：未触碰按旧规则留空；显式正数被 Rust 拒绝。
+        let id = draft_with_category(&conn, 0, "竞态删除", "delete");
+        crate::api_impl::category::soft_delete_category_on(&conn, c_delete).unwrap();
+        let json = panel_json_at(&conn, id, Lang::Zh, now).unwrap();
+        assert!(json.contains("\"suggestedCategoryId\":0"), "{json}");
+        let StoreResult::Stored { detail_id, .. } = confirm_draft_on(
+            &conn,
+            id,
+            0,
+            100,
+            0,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "",
+            None,
+            now,
+            Lang::Zh,
+        )
+        .unwrap() else {
+            panic!("delete fallback should store");
+        };
+        assert_eq!(
+            DetailRepo::new(&conn).get(detail_id).unwrap().category_id,
+            None
+        );
+        let explicit = draft_with_category(&conn, 0, "竞态删除", "delete-explicit");
+        assert!(confirm_draft_on(
+            &conn,
+            explicit,
+            0,
+            100,
+            c_delete,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "",
+            None,
+            now,
+            Lang::Zh,
+        )
+        .is_err());
+
+        // 重名竞态：未触碰因歧义留空；显式正数仍指向原分类。
+        let id = draft_with_category(&conn, 0, "竞态重名", "dup");
+        let _duplicate = new_cat(other_group, "竞态重名");
+        let json = panel_json_at(&conn, id, Lang::Zh, now).unwrap();
+        assert!(json.contains("\"suggestedCategoryId\":0"), "{json}");
+        let StoreResult::Stored { detail_id, .. } = confirm_draft_on(
+            &conn,
+            id,
+            0,
+            100,
+            0,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "",
+            None,
+            now,
+            Lang::Zh,
+        )
+        .unwrap() else {
+            panic!("duplicate fallback should store");
+        };
+        assert_eq!(
+            DetailRepo::new(&conn).get(detail_id).unwrap().category_id,
+            None
+        );
+        let explicit = draft_with_category(&conn, 0, "竞态重名", "dup-explicit");
+        let StoreResult::Stored { detail_id, .. } = confirm_draft_on(
+            &conn,
+            explicit,
+            0,
+            100,
+            c_dup,
+            seed::DEFAULT_ACCOUNT_ID,
+            0,
+            "",
+            None,
+            now,
+            Lang::Zh,
+        )
+        .unwrap() else {
+            panic!("duplicate explicit should store");
+        };
+        assert_eq!(
+            DetailRepo::new(&conn).get(detail_id).unwrap().category_id,
+            Some(c_dup)
+        );
     }
 }
 

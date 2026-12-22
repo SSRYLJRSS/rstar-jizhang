@@ -8,7 +8,6 @@ import 'package:flutter/services.dart'
     show MethodCall, MethodChannel, PlatformException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:rstar_flutter/main.dart' show resolveAppLocale;
 import 'package:rstar_flutter/src/db.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/pages/settings_page.dart';
