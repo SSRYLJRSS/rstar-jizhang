@@ -979,7 +979,7 @@ def _copy_work_dir(source, target):
     shutil.copytree(os.path.join(source, "fixtures"), os.path.join(target, "fixtures"))
 
 
-def _expect_verify_failure(base_work, pack_path, label, mutate):
+def _expect_verify_failure(base_work, pack_path, label, mutate, expected_code=None):
     root = tempfile.mkdtemp(prefix="rstar-evidence-negative-")
     try:
         work = os.path.join(root, "work")
@@ -994,6 +994,13 @@ def _expect_verify_failure(base_work, pack_path, label, mutate):
         )
         if code == 0:
             fail_and_exit("evidence negative accepted: " + label)
+        if "Traceback" in err:
+            fail_and_exit("evidence negative traceback: " + label)
+        if expected_code is not None:
+            if code != 1:
+                fail_and_exit("evidence negative exit code: " + label)
+            if "error: " + expected_code + ":" not in err:
+                fail_and_exit("evidence negative code: " + label)
         receipt = os.path.join(receipt_dir, verify_rule_evidence.RECEIPT_NAME)
         if os.path.exists(receipt):
             fail_and_exit("evidence negative wrote receipt: " + label)
@@ -1001,11 +1008,11 @@ def _expect_verify_failure(base_work, pack_path, label, mutate):
         shutil.rmtree(root, ignore_errors=True)
 
 
-def _expect_collector_failure(raw_dir, work_dir, scenario_id, label):
+def _expect_collector_failure(raw_dir, work_dir, scenario_id, label, expected_code=None):
     evidence_dir = os.path.join(work_dir, "evidence")
     fixtures_dir = os.path.join(work_dir, "fixtures")
     out_name = scenario_id + ".json"
-    code, _out, _err = _run_cli(
+    code, _out, err = _run_cli(
         collect_evidence,
         [
             "--input",
@@ -1020,6 +1027,10 @@ def _expect_collector_failure(raw_dir, work_dir, scenario_id, label):
     )
     if code == 0:
         fail_and_exit("collector negative accepted: " + label)
+    if "Traceback" in err:
+        fail_and_exit("collector negative traceback: " + label)
+    if expected_code is not None and ("error: " + expected_code + ":") not in err:
+        fail_and_exit("collector negative code: " + label)
     if os.path.exists(os.path.join(evidence_dir, out_name)):
         fail_and_exit("collector negative wrote evidence: " + label)
     if os.path.exists(os.path.join(evidence_dir, scenario_id + ".expectations.json")):
@@ -1201,6 +1212,23 @@ def assert_evidence_self_tests():
             "notification title mismatch",
         )
 
+        raw_notice_pkg = os.path.join(root, "raw-notice-pkg")
+        _copy_raw(raw_dir, raw_notice_pkg)
+        notices_path = os.path.join(raw_notice_pkg, manifest["rawFiles"]["notices"])
+        notices_text = read_file_bytes(notices_path, "raw_missing").decode("utf-8")
+        notices_text = notices_text.replace(
+            "pkg=" + manifest["app"]["package"] + " ",
+            "pkg=" + manifest["app"]["package"] + ".real ",
+        )
+        _write_bytes(notices_path, notices_text.encode("utf-8"))
+        _expect_collector_failure(
+            raw_notice_pkg,
+            os.path.join(root, "neg-notice-pkg"),
+            "notice_success",
+            "notification extended package",
+            "notice_mismatch",
+        )
+
         raw_ocr = os.path.join(root, "raw-ocr")
         _copy_raw(raw_dir, raw_ocr)
         ocr_xml_path = os.path.join(raw_ocr, manifest["rawFiles"]["ocrWindow"])
@@ -1314,6 +1342,22 @@ def assert_evidence_self_tests():
 
         _expect_verify_failure(
             work_dir, pack_path, "tampered evidence", mutate_evidence_bytes
+        )
+
+        def mutate_malformed_evidence(work):
+            path = os.path.join(work, "evidence", "pay.json")
+            value = lab.parse_json_bytes(
+                read_file_bytes(path, "evidence_missing"), "evidence_invalid"
+            )
+            del value["texts"]
+            _write_json(path, value)
+
+        _expect_verify_failure(
+            work_dir,
+            pack_path,
+            "malformed evidence",
+            mutate_malformed_evidence,
+            "evidence_invalid",
         )
 
         def mutate_missing_evidence(work):

@@ -256,10 +256,26 @@ def main(argv):
             raise lab.LabError("fixtures_dir_missing", "fixtures directory not readable", 2)
         evidence, _evidence_names = read_evidence_dir(evidence_dir, manifest)
 
+        for scenario in manifest["scenarios"]:
+            scenario_id = scenario["scenario_id"]
+            lab.validate_evidence(
+                manifest,
+                scenario,
+                evidence[scenario_id]["value"],
+                scenarios_sha256,
+            )
+
+        def derive_fixture_records(scenario, evidence_value, evidence_sha256):
+            try:
+                return lab.expected_fixture_records(
+                    manifest, scenario, evidence_value, evidence_sha256
+                )
+            except (KeyError, TypeError, IndexError, AttributeError):
+                raise lab.LabError("evidence_invalid", "malformed evidence fixture data")
+
         expected_fixture_names = set()
         for scenario in manifest["scenarios"]:
-            for name, _record in lab.expected_fixture_records(
-                manifest,
+            for name, _record in derive_fixture_records(
                 scenario,
                 evidence[scenario["scenario_id"]]["value"],
                 evidence[scenario["scenario_id"]]["sha256"],
@@ -317,8 +333,8 @@ def main(argv):
                 }
             )
 
-            expected_records = lab.expected_fixture_records(
-                manifest, scenario, evidence_value, evidence_sha256
+            expected_records = derive_fixture_records(
+                scenario, evidence_value, evidence_sha256
             )
             for filename, expected_record in expected_records:
                 fixture_path = os.path.join(fixtures_dir, filename)
@@ -411,6 +427,9 @@ def main(argv):
     except lab.LabError as exc:
         write_stderr("error: " + exc.code + ": " + exc.detail)
         return exc.exit_code
+    except (KeyError, TypeError, IndexError, AttributeError):
+        write_stderr("error: evidence_invalid: malformed evidence or fixture data")
+        return 1
     except OSError:
         write_stderr("error: io_error: verification IO failure")
         return 2

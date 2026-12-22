@@ -855,7 +855,12 @@ def validate_notices_txt(raw, manifest, scenario):
     index = 0
     while index < len(lines):
         header = lines[index]
-        if "NotificationRecord(" in header and ("pkg=" + wanted) in header:
+        pkg_match = re.search(r"(?:^|\s)pkg=([^\s)]+)", header)
+        if (
+            "NotificationRecord(" in header
+            and pkg_match is not None
+            and pkg_match.group(1) == wanted
+        ):
             block_title = None
             block_text = None
             cursor = index + 1
