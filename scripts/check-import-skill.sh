@@ -205,11 +205,12 @@ for snippet in (
     "formula_not_allowed",
     "external_link_forbidden",
     "xlsx_too_many_entries",
+    "too_many_columns",
     "field_too_large",
 ):
     require(snippet in troubleshooting, "troubleshooting.md missing: " + snippet)
 source_mappings = open("skills/rstar-ledger-converter/references/source-mappings.md", encoding="utf-8").read()
-for snippet in ('"mode":"auto"', "rstar-missing-items.v1", "unsupported_encoding", "external_link_forbidden"):
+for snippet in ('"mode":"auto"', "rstar-missing-items.v1", "unsupported_encoding", "external_link_forbidden", "too_many_columns", "ambiguous:true"):
     require(snippet in source_mappings, "source-mappings.md missing: " + snippet)
 for snippet in (
     '{"ok":true,"warnings":[]}',

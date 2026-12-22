@@ -204,6 +204,120 @@
       "strip_symbols": [],
       "strip_thousands": true,
       "expect_text": "1234.50"
+    },
+    {
+      "id": "invalid-thousands-1-23-preserved",
+      "raw": "1,23",
+      "strip_symbols": [],
+      "strip_thousands": true,
+      "expect_text": "1,23"
+    },
+    {
+      "id": "invalid-thousands-12-34-56-preserved",
+      "raw": "12,34.56",
+      "strip_symbols": [],
+      "strip_thousands": true,
+      "expect_text": "12,34.56"
+    },
+    {
+      "id": "invalid-thousands-1-2-3-preserved",
+      "raw": "1,2,3",
+      "strip_symbols": [],
+      "strip_thousands": true,
+      "expect_text": "1,2,3"
+    },
+    {
+      "id": "fullwidth-invalid-thousands-preserved",
+      "raw": "１，２３",
+      "strip_symbols": [],
+      "strip_thousands": true,
+      "expect_text": "1,23"
+    }
+  ],
+  "invalid_amount_cases": [
+    {
+      "id": "invalid-thousands-parse-error-1-23",
+      "raw": "1,23",
+      "strip_symbols": [],
+      "strip_thousands": true,
+      "expect_normalized": "1,23",
+      "expect_code": "amount_invalid"
+    },
+    {
+      "id": "invalid-thousands-parse-error-12-34-56",
+      "raw": "12,34.56",
+      "strip_symbols": [],
+      "strip_thousands": true,
+      "expect_normalized": "12,34.56",
+      "expect_code": "amount_invalid"
+    },
+    {
+      "id": "invalid-thousands-parse-error-1-2-3",
+      "raw": "1,2,3",
+      "strip_symbols": [],
+      "strip_thousands": true,
+      "expect_normalized": "1,2,3",
+      "expect_code": "amount_invalid"
+    }
+  ],
+  "csv_negative_cases": [
+    {
+      "id": "comma-overlong-record",
+      "kind": "comma_overlong",
+      "expect_code": "row_too_large"
+    },
+    {
+      "id": "empty-fields-wide-record",
+      "kind": "empty_fields_wide",
+      "expect_code": "too_many_columns"
+    },
+    {
+      "id": "quoted-commas-single-field-ok",
+      "kind": "quoted_commas_ok",
+      "expect_columns": 2
+    }
+  ],
+  "missing_item_cases": [
+    {
+      "id": "supported-currency-missing-listed",
+      "kind": "supported_missing_currency",
+      "currency": "USD",
+      "expect_currency_listed": true,
+      "expect_account_listed": true
+    },
+    {
+      "id": "snapshot-missing-orig-rate-row-skipped",
+      "kind": "snapshot_missing_orig_rate",
+      "currency": "USD",
+      "context_currencies": ["CNY", "USD"],
+      "expect_total": 0
+    },
+    {
+      "id": "unknown-currency-row-skipped",
+      "kind": "unknown_currency",
+      "currency": "ZZZ",
+      "expect_total": 0
+    },
+    {
+      "id": "duplicate-member-ambiguous",
+      "kind": "duplicate_member",
+      "member": "重复成员",
+      "expect_ambiguous": true,
+      "expect_candidates": 2
+    },
+    {
+      "id": "missing-members-key-rejected",
+      "kind": "missing_members_context",
+      "member": "缺成员",
+      "expect_code": "context_incomplete"
+    }
+  ],
+  "legacy_ole_cases": [
+    {
+      "id": "legacy-xlsx-ole-encrypted",
+      "hex": "d0cf11e0a1b11ae1",
+      "expect_code": "encrypted_file",
+      "expect_detail_contains": "export plaintext"
     }
   ],
   "limit_constants": {
@@ -212,6 +326,7 @@
     "MAX_DATA_ROWS": 50000,
     "MAX_FIELD_BYTES": 1048576,
     "MAX_ROW_BYTES": 4194304,
+    "MAX_COLS_SCAN": 256,
     "MAX_XLSX_ZIP_ENTRIES": 256,
     "MAX_XML_BYTES": 16777216,
     "MAX_TOTAL_XML_BYTES": 50331648,

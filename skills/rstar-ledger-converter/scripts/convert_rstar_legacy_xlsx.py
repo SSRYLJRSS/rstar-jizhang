@@ -219,6 +219,11 @@ def _parse_sheet(archive, target, budget, shared_strings, sheet_name, remaining_
 def _read_legacy_workbook(source_raw):
     if len(source_raw) > lc.MAX_XLSX_ZIP_BYTES:
         raise lc.LedgerIOError("file_too_large", "XLSX file exceeds maximum size limit")
+    if source_raw.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
+        raise lc.LedgerIOError(
+            "encrypted_file",
+            "encrypted or legacy binary workbook is not supported; export plaintext XLSX/CSV locally",
+        )
     try:
         archive = zipfile.ZipFile(io.BytesIO(source_raw), "r")
     except (zipfile.BadZipFile, zipfile.LargeZipFile, OSError, ValueError, EOFError):

@@ -2546,6 +2546,16 @@ def test_import_source_normalization(layout):
         _assert(value == case["expect_text"], "amount case %s got %r" % (case["id"], value))
         steps += 1
 
+    # Invalid thousands grouping is preserved and fails strict decimal parsing.
+    for case in data.get("invalid_amount_cases", []):
+        normalized = ledger_common.normalize_amount_text(
+            case["raw"], case.get("strip_symbols", []), case.get("strip_thousands", False)
+        )
+        _assert(normalized == case["expect_normalized"], "invalid amount case %s normalized=%r" % (case["id"], normalized))
+        _cents, error_code = ledger_common.parse_decimal_cents(normalized, 2)
+        _assert(error_code == case["expect_code"], "invalid amount case %s code=%s" % (case["id"], error_code))
+        steps += 1
+
     for name, expected in data.get("limit_constants", {}).items():
         _assert(getattr(ledger_common, name) == expected, "limit constant mismatch: " + name)
         steps += 1
@@ -2565,6 +2575,121 @@ def test_import_source_normalization(layout):
         "csv row limit",
     )
     steps += 1
+
+    # Raw CSV record byte counting, wide-record rejection and quoted comma parsing.
+    csv_cases = data.get("csv_negative_cases", [])
+    _assert(len(csv_cases) >= 3, "expected at least 3 CSV limit vectors")
+    for case in csv_cases:
+        kind = case["kind"]
+        if kind == "comma_overlong":
+            raw = (header_line + "\n").encode("utf-8") + b"a" + b"," * ledger_common.MAX_ROW_BYTES
+            _assert_ledger_error(
+                lambda raw=raw: ledger_common.read_csv_bytes(raw),
+                case["expect_code"],
+                "csv " + case["id"],
+            )
+        elif kind == "empty_fields_wide":
+            wide = "," * ledger_common.MAX_COLS_SCAN
+            raw = (header_line + "\n" + wide + "\n").encode("utf-8")
+            _assert_ledger_error(
+                lambda raw=raw: ledger_common.read_csv_bytes(raw),
+                case["expect_code"],
+                "csv " + case["id"],
+            )
+        elif kind == "quoted_commas_ok":
+            quoted = '"' + ("," * 300) + '",tail'
+            raw = ("a,b\n" + quoted + "\n").encode("utf-8")
+            parsed_header, parsed_rows = ledger_common.read_csv_bytes(raw)
+            _assert(
+                parsed_header == ("a", "b")
+                and len(parsed_rows) == 1
+                and len(parsed_rows[0][1]) == case["expect_columns"]
+                and parsed_rows[0][1][0] == "," * 300,
+                "csv quoted commas case mismatch: " + case["id"],
+            )
+        else:
+            raise TestFailure("unknown csv negative vector kind: " + kind)
+        steps += 1
+
+    # Missing-items inventory row semantics: skip other row-level errors,
+    # enforce members key, and surface duplicate reference ambiguity.
+    inventory_cases = data.get("missing_item_cases", [])
+    _assert(len(inventory_cases) >= 4, "expected at least 4 missing-item vector cases")
+
+    def _std_row(row_type, group, category, amount, account, currency, member="", orig="", rate=""):
+        row = [
+            row_type, "2026-08-15 10:00:00", group, category, amount, account,
+            "", "", "", "", "", member, "", currency, "", "", orig, rate,
+        ]
+        return row
+
+    for case in inventory_cases:
+        kind = case["kind"]
+        currencies = case.get("context_currencies", ["CNY"])
+        ctx_obj = {
+            "schema": "rstar-book-context.v1",
+            "base_currency": "CNY",
+            "currencies": [
+                {
+                    "code": code,
+                    "name": "合成" + code,
+                    "decimals": 2,
+                    "enabled": True,
+                    "deleted": False,
+                    "decimals_unknown": False,
+                }
+                for code in currencies
+            ],
+            "accounts": ["示例银行卡"],
+            "groups": {"支出": {"餐饮": ["咖啡"]}, "借贷": {"借出": ["借出"]}},
+        }
+        if kind == "duplicate_member":
+            ctx_obj["members"] = [case["member"], case["member"]]
+        elif kind == "missing_members_context":
+            pass
+        else:
+            ctx_obj["members"] = []
+        ctx_obj_ctx = ledger_common.validate_strict_context(ctx_obj)
+        if kind == "supported_missing_currency":
+            row = _std_row("支出", "缺大类", "缺小类", "1.00", "缺账户", case["currency"])
+            inventory = ledger_common.build_missing_items(ledger_common.STANDARD_HEADERS, [(2, row)], ctx_obj_ctx)
+            kinds = set(item["kind"] for item in inventory["missing_items"])
+            _assert(
+                ("currency" in kinds) == case["expect_currency_listed"]
+                and ("account" in kinds) == case["expect_account_listed"],
+                "missing item supported currency mismatch: " + case["id"],
+            )
+        elif kind == "snapshot_missing_orig_rate":
+            row = _std_row("支出", "餐饮", "咖啡", "1.00", "缺账户", case["currency"])
+            inventory = ledger_common.build_missing_items(ledger_common.STANDARD_HEADERS, [(2, row)], ctx_obj_ctx)
+            _assert(inventory["total_count"] == case["expect_total"], "missing item snapshot skip mismatch: " + case["id"])
+        elif kind == "unknown_currency":
+            row = _std_row("支出", "餐饮", "咖啡", "1.00", "缺账户", case["currency"])
+            inventory = ledger_common.build_missing_items(ledger_common.STANDARD_HEADERS, [(2, row)], ctx_obj_ctx)
+            _assert(inventory["total_count"] == case["expect_total"], "missing item unknown currency skip mismatch: " + case["id"])
+        elif kind == "duplicate_member":
+            row = _std_row("借贷", "借出", "借出", "1.00", "示例银行卡", "CNY", member=case["member"])
+            inventory = ledger_common.build_missing_items(ledger_common.STANDARD_HEADERS, [(2, row)], ctx_obj_ctx)
+            _assert(inventory["total_count"] == 1, "duplicate member inventory count mismatch")
+            item = inventory["missing_items"][0]
+            _assert(
+                item["kind"] == "member"
+                and item["name"] == case["member"]
+                and item["ambiguous"] is case["expect_ambiguous"]
+                and item["candidates"] == [case["member"]] * case["expect_candidates"],
+                "duplicate member inventory ambiguity mismatch: %s" % item,
+            )
+        elif kind == "missing_members_context":
+            row = _std_row("借贷", "借出", "借出", "1.00", "示例银行卡", "CNY", member=case["member"])
+            try:
+                ledger_common.build_missing_items(ledger_common.STANDARD_HEADERS, [(2, row)], ctx_obj_ctx)
+            except ledger_common.LedgerIOError as exc:
+                _assert(exc.code == case["expect_code"], "missing members error code mismatch: " + exc.code)
+            else:
+                raise TestFailure("missing members context should raise context_incomplete")
+        else:
+            raise TestFailure("unknown missing-item vector kind: " + kind)
+        steps += 1
 
     # Synthetic XLSX numeric date styles and malicious container/XML checks.
     styles_date = (
@@ -2804,6 +2929,77 @@ def test_import_source_normalization(layout):
         result = convert_rstar_legacy_xlsx.convert(state, ledger_ctx, [])
         _assert(result["rows"][0][1] == "2026-08-15 10:30:00", "legacy XLSX numeric date normalization mismatch")
         steps += 1
+
+        # Legacy CSV invalid thousands grouping is preserved and fails strict validation.
+        for raw_amount in ("1,23", "12,34.56", "1,2,3"):
+            _assert(
+                convert_rstar_legacy_csv._clean_amount(raw_amount) == raw_amount,
+                "legacy CSV invalid thousands was silently cleaned: " + raw_amount,
+            )
+            try:
+                convert_rstar_legacy_csv._ensure_amounts_equal(raw_amount, raw_amount, 2)
+            except ledger_common.LedgerIOError as exc:
+                _assert(exc.code == "adapter_row_invalid", "legacy invalid thousands code mismatch")
+            else:
+                raise TestFailure("legacy invalid thousands should fail adapter row parse: " + raw_amount)
+        steps += 1
+        bad_amount_row = [
+            "支出", "2026/8/15 10:30", "餐饮", "咖啡", "1,23", "示例银行卡", "", "", "合成", "", "CNY", "", "", "",
+        ]
+        bad_amount_bytes = ledger_common.write_csv_bytes(v4_header, [bad_amount_row], include_bom=True)
+        bad_amount_path = os.path.join(tmp, "legacy-v4-invalid-thousands.csv")
+        with open(bad_amount_path, "wb") as handle:
+            handle.write(bad_amount_bytes)
+        bad_amount_out = os.path.join(tmp, "legacy-v4-invalid-thousands.confirmed.json")
+        rc, out, err = _run_cli(
+            convert_rstar_legacy_csv.main,
+            ["confirm", "--source", bad_amount_path, "--context", ctx_path, "--out", bad_amount_out],
+            stdin_text="CONFIRM\n",
+        )
+        _assert(rc == 1, "legacy invalid thousands confirm should fail")
+        _assert(
+            _last_json_line(out)["errors"][0]["code"] == "amount_invalid",
+            "legacy invalid thousands confirm code mismatch",
+        )
+        _assert(not os.path.exists(bad_amount_out), "legacy invalid thousands left confirmed output")
+        steps += 1
+
+        # Legacy six-sheet XLSX OLE/encrypted workbook gets encrypted_file + plaintext export hint.
+        ole_cases = data.get("legacy_ole_cases", [])
+        _assert(len(ole_cases) >= 1, "expected at least 1 legacy OLE vector case")
+        for ole_case in ole_cases:
+            ole_raw = bytes.fromhex(ole_case["hex"]) + b"x" * 16
+            ole_path = os.path.join(tmp, "legacy-ole.xlsx")
+            with open(ole_path, "wb") as handle:
+                handle.write(ole_raw)
+            for label, fn in (
+                ("xlsx-reader", lambda: ledger_common.read_xlsx_bytes(ole_raw)),
+                (
+                    "legacy-adapter",
+                    lambda: convert_rstar_legacy_xlsx.load_source(ole_path, ole_raw, ctx_raw, ledger_ctx, None),
+                ),
+            ):
+                try:
+                    fn()
+                except ledger_common.LedgerIOError as exc:
+                    _assert(
+                        exc.code == ole_case["expect_code"]
+                        and ole_case["expect_detail_contains"] in exc.detail,
+                        "legacy OLE %s code/detail mismatch: %s %s" % (label, exc.code, exc.detail),
+                    )
+                else:
+                    raise TestFailure("legacy OLE %s should fail encrypted_file" % label)
+            rc, out, err = _run_cli(convert_rstar_legacy_xlsx.main, [
+                "preview", "--source", ole_path, "--context", ctx_path,
+            ])
+            _assert(rc == 1, "legacy OLE preview should fail rc 1")
+            payload = _last_json_line(out)
+            _assert(
+                payload["errors"][0]["code"] == ole_case["expect_code"]
+                and ole_case["expect_detail_contains"] in payload["errors"][0]["detail"],
+                "legacy OLE preview code/detail mismatch",
+            )
+            steps += 1
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return steps
@@ -3066,13 +3262,45 @@ def test_missing_items_and_mapping_normalization(layout):
         )
         steps += 1
 
-        # Confirm the draft then run: strict context rejection must not echo names/amounts/paths.
+        # Preview/confirm enforce strict context validation just like run and write nothing on rejection.
         inv_confirmed = os.path.join(tmp, "missing.mapping.confirmed.json")
+        rc, out, err = _run_cli(safe_convert.main, [
+            "preview", "--source", inv_source_path, "--mapping", inv_mapping_path, "--context", inv_ctx_path,
+        ])
+        _assert(rc == 1, "missing-items draft preview should be rejected: %s %s" % (out, err))
+        _assert(
+            _last_json_line(out)["errors"][0]["code"] == "group_missing",
+            "missing-items draft preview code mismatch: %s" % out,
+        )
+        for leaked in ("缺账户", "交通", "公交", "其他", "缺成员", "12.34", str(tmp)):
+            _assert(leaked not in out, "missing-items preview error leaked name/amount/path: " + leaked)
         rc, out, err = _run_cli(safe_convert.main, [
             "confirm", "--source", inv_source_path, "--mapping", inv_mapping_path,
             "--context", inv_ctx_path, "--out", inv_confirmed,
         ], stdin_text="CONFIRM\n")
-        _assert(rc == 0, "missing-items draft confirm failed: %s %s" % (out, err))
+        _assert(rc == 1, "missing-items draft confirm should be rejected: %s %s" % (out, err))
+        _assert(
+            _last_json_line(out)["errors"][0]["code"] == "group_missing",
+            "missing-items draft confirm code mismatch: %s" % out,
+        )
+        _assert(not os.path.exists(inv_confirmed), "rejected missing-items confirm wrote confirmed mapping")
+        for leaked in ("缺账户", "交通", "公交", "其他", "缺成员", "12.34", str(tmp)):
+            _assert(leaked not in out, "missing-items confirm error leaked name/amount/path: " + leaked)
+        steps += 1
+
+        # A confirmed mapping still rejects missing items at run with no output or receipts.
+        inv_confirmed_obj = json.loads(json.dumps(inv_draft))
+        inv_confirmed_obj["status"] = "confirmed"
+        inv_confirmed_obj["confirmations"] = [{
+            "confirmed_by": "local_user",
+            "method": "interactive_confirm",
+            "draft_mapping_sha256": safe_convert._draft_mapping_sha256(inv_draft),
+            "source_file_sha256": inv_draft["source_file_sha256"],
+            "source_header_sha256": inv_draft["source_header_sha256"],
+            "context_sha256": inv_draft["context_sha256"],
+            "ambiguity_resolutions": [],
+        }]
+        _write_json_file(inv_confirmed, inv_confirmed_obj)
         bad_out = os.path.join(tmp, "should-not-exist.csv")
         bad_receipts = os.path.join(tmp, "missing-receipts")
         rc, out, err = _run_cli(safe_convert.main, [
@@ -3084,6 +3312,179 @@ def test_missing_items_and_mapping_normalization(layout):
         for leaked in ("缺账户", "交通", "公交", "其他", "缺成员", "12.34", str(tmp)):
             _assert(leaked not in out, "missing items run error leaked name/amount/path: " + leaked)
         _assert(not os.path.exists(bad_out) and not os.path.exists(bad_receipts), "missing items run left output/receipts")
+        steps += 1
+
+        # Preview/confirm also reject missing account/category/member and invalid amount/date.
+        std_header = list(ledger_common.STANDARD_HEADERS)
+        std_bindings = dict((name, name) for name in std_header)
+
+        def _std_row_18(row_type, date_text, group, cat, amount, account, member="", currency="CNY"):
+            row = [""] * len(ledger_common.STANDARD_HEADERS)
+            row[0] = row_type
+            row[1] = date_text
+            row[2] = group
+            row[3] = cat
+            row[4] = amount
+            row[5] = account
+            row[11] = member
+            row[13] = currency
+            return row
+
+        def _reject_preview_confirm(label, row, groups, expected_code, amount_strategy, leak):
+            local_src = ledger_common.write_csv_bytes(std_header, [row], include_bom=True)
+            local_src_path = os.path.join(tmp, "neg-" + label + ".csv")
+            with open(local_src_path, "wb") as handle:
+                handle.write(local_src)
+            local_ctx_path = os.path.join(tmp, "neg-" + label + "-ctx.json")
+            local_ctx_raw = _make_import_context(local_ctx_path, groups)
+            local_draft = _mapping_draft(
+                std_header,
+                local_src,
+                local_ctx_raw,
+                std_bindings,
+                amount_strategy,
+                {"mode": "standard"},
+            )
+            local_mapping_path = os.path.join(tmp, "neg-" + label + ".draft.json")
+            _write_json_file(local_mapping_path, local_draft)
+            rc, out, err = _run_cli(safe_convert.main, [
+                "preview", "--source", local_src_path, "--mapping", local_mapping_path,
+                "--context", local_ctx_path,
+            ])
+            _assert(rc == 1, "%s preview should be rejected: %s %s" % (label, out, err))
+            _assert(
+                _last_json_line(out)["errors"][0]["code"] == expected_code,
+                "%s preview code mismatch: %s" % (label, out),
+            )
+            _assert(leak not in out and str(tmp) not in out, "%s preview error leaked name/amount/path" % label)
+            local_confirmed = os.path.join(tmp, "neg-" + label + ".confirmed.json")
+            rc, out, err = _run_cli(safe_convert.main, [
+                "confirm", "--source", local_src_path, "--mapping", local_mapping_path,
+                "--context", local_ctx_path, "--out", local_confirmed,
+            ], stdin_text="CONFIRM\n")
+            _assert(rc == 1, "%s confirm should be rejected: %s %s" % (label, out, err))
+            _assert(
+                _last_json_line(out)["errors"][0]["code"] == expected_code,
+                "%s confirm code mismatch: %s" % (label, out),
+            )
+            _assert(not os.path.exists(local_confirmed), "%s rejected confirm wrote mapping" % label)
+            _assert(leak not in out and str(tmp) not in out, "%s confirm error leaked name/amount/path" % label)
+            return 1
+
+        default_groups = {"支出": {"餐饮": ["咖啡"]}}
+        steps += _reject_preview_confirm(
+            "missing-account",
+            _std_row_18("支出", "2026-08-15 10:00:00", "餐饮", "咖啡", "12.34", "缺账户"),
+            default_groups,
+            "account_missing",
+            {"mode": "direct"},
+            "缺账户",
+        )
+        steps += _reject_preview_confirm(
+            "missing-category",
+            _std_row_18("支出", "2026-08-15 10:00:00", "餐饮", "缺分类", "12.34", "示例银行卡"),
+            default_groups,
+            "category_missing",
+            {"mode": "direct"},
+            "缺分类",
+        )
+        steps += _reject_preview_confirm(
+            "missing-member",
+            _std_row_18("借贷", "2026-08-15 10:00:00", "借出", "借出", "12.34", "示例银行卡", member="缺成员"),
+            {"借贷": {"借出": ["借出"]}},
+            "member_missing",
+            {"mode": "direct"},
+            "缺成员",
+        )
+        steps += _reject_preview_confirm(
+            "invalid-amount-thousands",
+            _std_row_18("支出", "2026-08-15 10:00:00", "餐饮", "咖啡", "1,23", "示例银行卡"),
+            default_groups,
+            "amount_invalid",
+            {"mode": "direct", "strip_thousands": True},
+            "1,23",
+        )
+        steps += _reject_preview_confirm(
+            "invalid-date",
+            _std_row_18("支出", "2026-02-30 10:00:00", "餐饮", "咖啡", "12.34", "示例银行卡"),
+            default_groups,
+            "invalid_date",
+            {"mode": "direct"},
+            "2026-02-30",
+        )
+
+        # missing-items CLI mirrors strict context member rules and duplicate ambiguity.
+        cny_entry = {
+            "code": "CNY",
+            "name": "人民币",
+            "decimals": 2,
+            "enabled": True,
+            "deleted": False,
+            "decimals_unknown": False,
+        }
+
+        def _inventory_cli_draft(label, row, ctx_obj):
+            src = ledger_common.write_csv_bytes(std_header, [row], include_bom=True)
+            src_path_local = os.path.join(tmp, "inv-cli-" + label + ".csv")
+            with open(src_path_local, "wb") as handle:
+                handle.write(src)
+            ctx_path_local = os.path.join(tmp, "inv-cli-" + label + "-ctx.json")
+            _write_json_file(ctx_path_local, ctx_obj)
+            with open(ctx_path_local, "rb") as handle:
+                ctx_bytes_local = handle.read()
+            draft_local = _mapping_draft(
+                std_header,
+                src,
+                ctx_bytes_local,
+                std_bindings,
+                {"mode": "direct"},
+                {"mode": "standard"},
+            )
+            mapping_path_local = os.path.join(tmp, "inv-cli-" + label + ".draft.json")
+            _write_json_file(mapping_path_local, draft_local)
+            return src_path_local, mapping_path_local, ctx_path_local
+
+        missing_members_ctx = {
+            "schema": "rstar-book-context.v1",
+            "base_currency": "CNY",
+            "currencies": [cny_entry],
+            "accounts": ["示例银行卡"],
+            "groups": {"借贷": {"借出": ["借出"]}},
+        }
+        mm_src, mm_map, mm_ctx = _inventory_cli_draft(
+            "missing-members",
+            _std_row_18("借贷", "2026-08-15 10:00:00", "借出", "借出", "12.34", "示例银行卡", member="缺成员"),
+            missing_members_ctx,
+        )
+        rc, out, err = _run_cli(safe_convert.main, [
+            "missing-items", "--source", mm_src, "--mapping", mm_map, "--context", mm_ctx,
+        ])
+        _assert(rc == 2, "missing-items missing members context should fail rc 2: %s %s" % (out, err))
+        _assert(
+            _last_json_line(out)["errors"][0]["code"] == "context_incomplete",
+            "missing-items missing members context code mismatch: %s" % out,
+        )
+        dup_ctx = dict(missing_members_ctx)
+        dup_ctx["members"] = ["重复成员", "重复成员"]
+        dup_src, dup_map, dup_ctx_path = _inventory_cli_draft(
+            "duplicate-member",
+            _std_row_18("借贷", "2026-08-15 10:00:00", "借出", "借出", "12.34", "示例银行卡", member="重复成员"),
+            dup_ctx,
+        )
+        rc, out, err = _run_cli(safe_convert.main, [
+            "missing-items", "--source", dup_src, "--mapping", dup_map, "--context", dup_ctx_path,
+        ])
+        _assert(rc == 0, "missing-items duplicate member should succeed: %s %s" % (out, err))
+        dup_inventory = json.loads(out)
+        dup_items = dup_inventory.get("missing_items", [])
+        _assert(
+            len(dup_items) == 1
+            and dup_items[0]["kind"] == "member"
+            and dup_items[0]["name"] == "重复成员"
+            and dup_items[0]["ambiguous"] is True
+            and dup_items[0]["candidates"] == ["重复成员", "重复成员"],
+            "missing-items duplicate member inventory mismatch: %s" % out,
+        )
         steps += 1
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

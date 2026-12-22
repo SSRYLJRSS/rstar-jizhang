@@ -1154,12 +1154,6 @@ def _missing_items_command(source_path, mapping_path, context_path, out_path):
     return 0
 
 
-def _preview_rows(mapping, header, source_rows):
-    mapped, excluded = _map_rows_to_output(mapping, header, source_rows)
-    output_rows = [values for _source_row, values in mapped]
-    return output_rows, excluded, len(source_rows), len(output_rows), len(excluded)
-
-
 def _preview_mapping(source_path, mapping_path, context_path):
     (
         ledger_ctx,
@@ -1172,8 +1166,8 @@ def _preview_mapping(source_path, mapping_path, context_path):
         source_rows,
     ) = _prepare_conversion(source_path, mapping_path, context_path)
     _validate_mapping(mapping, fmt, header, source_raw, context_raw, require_confirmed=False)
-    output_rows, excluded, input_count, output_count, excluded_count = _preview_rows(
-        mapping, header, source_rows,
+    output_rows, excluded, input_count, output_count, excluded_count, _total = _convert_rows(
+        mapping, header, source_rows, ledger_ctx,
     )
     _print_preview(mapping, source_rows, output_rows, excluded, input_count, output_count, excluded_count)
     return 0
@@ -1193,8 +1187,8 @@ def _confirm_mapping(source_path, mapping_path, context_path, out_path):
     _validate_mapping(mapping, fmt, header, source_raw, context_raw, require_confirmed=False)
     if mapping["status"] != "draft" or mapping["confirmations"]:
         raise lc.LedgerIOError("mapping_not_draft", "only a draft mapping without confirmations can be confirmed")
-    output_rows, excluded, input_count, output_count, excluded_count = _preview_rows(
-        mapping, header, source_rows,
+    output_rows, excluded, input_count, output_count, excluded_count, _total = _convert_rows(
+        mapping, header, source_rows, ledger_ctx,
     )
     _print_preview(mapping, source_rows, output_rows, excluded, input_count, output_count, excluded_count)
     resolutions = []

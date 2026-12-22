@@ -435,6 +435,12 @@ def validate_local_datetime(raw):
     return True
 
 
+_THOUSANDS_GROUPED_RE = re.compile(
+    r"^[+-]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?$",
+    re.ASCII,
+)
+
+
 def normalize_fullwidth_ascii(text):
     """Normalize full-width ASCII variants and ideographic spaces to ASCII."""
     return str(text).translate(_FULLWIDTH_TRANS)
@@ -457,7 +463,9 @@ def normalize_amount_text(raw, strip_symbols=(), strip_thousands=False):
                 if candidate and text.endswith(candidate):
                     text = text[:-len(candidate)].strip()
                     changed = True
-    if strip_thousands:
+    if strip_thousands and "," in text and _THOUSANDS_GROUPED_RE.match(text):
+        # Strip commas only when grouping is unambiguous; malformed commas stay
+        # in place so strict decimal validation fails deterministically.
         text = text.replace(",", "")
     return text.strip()
 
@@ -996,15 +1004,54 @@ def _check_field_and_row_limits(cells, field_code="field_too_large", row_code="r
         raise LedgerIOError(row_code, "a row exceeds 4 MiB UTF-8 byte limit")
 
 
+def _validate_raw_csv_records(text):
+    """Reject overlong or too-wide CSV records before csv.reader allocation.
+
+    Counts raw UTF-8 bytes of each record including commas, quotes and line
+    terminators, and counts unquoted commas so an over-wide record cannot
+    allocate a giant field list. Quoted commas and newlines stay in one record.
+    """
+    stream = io.StringIO(text, newline="")
+    in_quotes = False
+    record_bytes = 0
+    record_commas = 0
+    while True:
+        line = stream.readline()
+        if line == "":
+            break
+        if line.endswith("\r\n"):
+            content = line[:-2]
+        elif line.endswith("\n") or line.endswith("\r"):
+            content = line[:-1]
+        else:
+            content = line
+        line_bytes = len(line) if line.isascii() else len(line.encode("utf-8"))
+        if record_bytes + line_bytes > MAX_ROW_BYTES:
+            raise LedgerIOError("row_too_large", "a CSV record exceeds 4 MiB UTF-8 byte limit")
+        record_bytes += line_bytes
+        for ch in content:
+            if ch == '"':
+                in_quotes = not in_quotes
+            elif ch == "," and not in_quotes:
+                record_commas += 1
+        if not in_quotes:
+            if record_commas + 1 > MAX_COLS_SCAN:
+                raise LedgerIOError("too_many_columns", "a CSV record exceeds 256 column limit")
+            record_bytes = 0
+            record_commas = 0
+
+
 def read_csv_bytes(data):
     """Read standard/third-party CSV bytes into (headers_tuple, rows).
 
     Accepts only UTF-8 (with/without BOM) or GB18030/GBK with strict decoding.
-    Enforces 64 MiB file, 1 MiB field, 4 MiB row, and 50,000 data row limits.
+    Enforces 64 MiB file, 1 MiB field, 4 MiB raw record, 256 column, and 50,000
+    data row limits.
     """
     if len(data) > MAX_CSV_BYTES:
         raise LedgerIOError("file_too_large", "CSV exceeds maximum size limit")
     text = decode_csv_source_bytes(data)
+    _validate_raw_csv_records(text)
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=",", quotechar='"', strict=True)
     header = None
     rows = []
@@ -1014,6 +1061,8 @@ def read_csv_bytes(data):
         csv.field_size_limit(MAX_FIELD_BYTES + 1)
         for row in reader:
             record_num += 1
+            if len(row) > MAX_COLS_SCAN:
+                raise LedgerIOError("too_many_columns", "a CSV record exceeds 256 column limit")
             _check_field_and_row_limits(row)
             if not row or all(cell == "" for cell in row):
                 continue
@@ -1603,25 +1652,49 @@ def _detect_legacy_header(header):
     return None, None
 
 
+_MISSING_ITEM_REF_CODES = frozenset((
+    "account_missing",
+    "target_account_missing",
+    "account_ambiguous",
+    "target_account_ambiguous",
+    "group_missing",
+    "group_ambiguous",
+    "category_missing",
+    "category_ambiguous",
+    "member_missing",
+    "member_ambiguous",
+))
+
+
 def build_missing_items(header, rows, ledger_ctx):
     """Inventory missing account/group/category/member/currency names for rows.
 
     Names, parent groups and referenced row numbers appear only in this explicit
-    local inventory; validation errors and receipts never echo them. Rows with
-    core field errors (type/date/amount/enums/remark NUL) are treated as row
-    errors and skipped so missing items only cover otherwise valid rows. The
+    local inventory; validation errors and receipts never echo them. Rows are
+    classified with the same strict validation rules as validate_table: missing
+    or ambiguous reference errors feed this inventory, while any other row-level
+    error (bad date/amount/enums, foreign snapshot/rate errors, disabled or
+    unsupported currency, unknown non-ISO currency) skips the whole row. The
     inventory is deterministic and capped at MAX_MISSING_ITEMS entries.
     """
     if tuple(header) != STANDARD_HEADERS:
         raise LedgerIOError("invalid_header", "header must match the exact 18 standard columns")
-    base_decimals = ledger_ctx["base_decimals"]
+    ensure_strict_context_members(ledger_ctx, STANDARD_HEADERS, rows)
+    validation = validate_table(STANDARD_HEADERS, rows, ledger_ctx, max_errors=0)
+    row_errors = {}
+    for error in validation["errors"]:
+        row_errors.setdefault(error["row"], []).append(error)
     accounts = ledger_ctx.get("accounts", {})
     members = ledger_ctx.get("members", {})
     groups_by_type = ledger_ctx.get("groups_by_type", {})
     categories_by_type_group = ledger_ctx.get("categories_by_type_group", {})
+    strict_refs = bool(ledger_ctx.get("strict_refs"))
+    has_accounts = bool(ledger_ctx.get("has_accounts"))
+    has_groups = bool(ledger_ctx.get("has_groups"))
+    has_members = bool(ledger_ctx.get("has_members"))
     missing = {}
 
-    def add_missing(kind, name, detail_type=0, parent_group_name="", row_num=0):
+    def add_missing(kind, name, detail_type=0, parent_group_name="", row_num=0, occurrences=1):
         if kind in ("account", "member", "currency"):
             key = (kind, name)
         elif kind == "group":
@@ -1636,69 +1709,83 @@ def build_missing_items(header, rows, ledger_ctx):
                 "detail_type": detail_type,
                 "parent_group_name": parent_group_name,
                 "rows": set(),
+                "ambiguous": occurrences > 1,
+                "occurrences": occurrences,
             }
             missing[key] = item
+        elif occurrences > item["occurrences"]:
+            item["occurrences"] = occurrences
+            item["ambiguous"] = occurrences > 1
         if row_num:
             item["rows"].add(row_num)
+
+    def _known_supported_currency(raw):
+        info, error_code = _default_currency_info(raw)
+        return info is not None and error_code is None
 
     for row_num, raw_cells in rows:
         if len(raw_cells) != len(STANDARD_HEADERS):
             continue
+        errors = row_errors.get(row_num)
+        if not errors:
+            continue
         cells = [c if i == 12 else c.strip() for i, c in enumerate(raw_cells)]
+        currency_str = cells[13]
+        eligible = True
+        for error in errors:
+            code = error.get("code")
+            if code in _MISSING_ITEM_REF_CODES:
+                continue
+            if code == "currency_unknown" and _known_supported_currency(currency_str):
+                continue
+            eligible = False
+            break
+        if not eligible:
+            continue
+
         type_info = VALID_TYPES.get(cells[0])
         if type_info is None:
             continue
-        detail_type, is_pre = type_info
-        if not validate_local_datetime(cells[1]):
-            continue
-        _base_cents, base_err = parse_decimal_cents(cells[4], base_decimals)
-        if base_err is not None:
-            continue
-        if cells[7] not in VALID_REIMBURSE or (cells[7] != "" and detail_type in (2, 3)):
-            continue
-        if cells[8] not in VALID_BOOL_YES or cells[9] not in VALID_BOOL_YES:
-            continue
-        if cells[10] not in VALID_PAID or (cells[10] != "" and not is_pre):
-            continue
-        if cells[11] != "" and detail_type != 3:
-            continue
-        if "\x00" in cells[12]:
-            continue
-        if cells[14] != "":
-            if is_pre or detail_type not in (0, 1):
-                continue
-            _pref_cents, pref_err = parse_decimal_cents(cells[14], base_decimals)
-            if pref_err is not None:
-                continue
-        if cells[15] != "":
-            if is_pre or detail_type not in (0, 2):
-                continue
-            _fee_cents, fee_err = parse_decimal_cents(cells[15], base_decimals)
-            if fee_err is not None:
-                continue
-        if detail_type == 2:
-            if cells[2] != "" or cells[3] != "" or cells[6] == "" or cells[6] == cells[5]:
-                continue
-        elif detail_type == 3:
-            pass
-        else:
-            if cells[2] == "" or cells[6] != "":
-                continue
-        if cells[5] == "":
-            continue
+        detail_type, _is_pre = type_info
         group_name = cells[2]
         category_name = cells[3]
+        account_name = cells[5]
+        target_account_name = cells[6]
+        loan_member = cells[11]
 
-        if accounts.get(cells[5], 0) == 0:
-            add_missing("account", cells[5], row_num=row_num)
-        if detail_type in (2, 3) and cells[6] != "" and accounts.get(cells[6], 0) == 0:
-            add_missing("account", cells[6], row_num=row_num)
-        if detail_type != 2 and group_name != "":
-            group_missing = groups_by_type.get(detail_type, {}).get(group_name, 0) == 0
-            if group_missing:
+        if strict_refs and has_accounts:
+            if account_name != "":
+                account_count = accounts.get(account_name, 0)
+                if account_count == 0:
+                    add_missing("account", account_name, row_num=row_num)
+                elif account_count > 1:
+                    add_missing("account", account_name, row_num=row_num, occurrences=account_count)
+            if detail_type in (2, 3) and target_account_name != "":
+                target_count = accounts.get(target_account_name, 0)
+                if target_count == 0:
+                    add_missing("account", target_account_name, row_num=row_num)
+                elif target_count > 1:
+                    add_missing(
+                        "account",
+                        target_account_name,
+                        row_num=row_num,
+                        occurrences=target_count,
+                    )
+
+        if detail_type != 2 and group_name != "" and strict_refs and has_groups:
+            group_count = groups_by_type.get(detail_type, {}).get(group_name, 0)
+            if group_count == 0:
                 add_missing("group", group_name, detail_type=detail_type, row_num=row_num)
+            elif group_count > 1:
+                add_missing(
+                    "group",
+                    group_name,
+                    detail_type=detail_type,
+                    row_num=row_num,
+                    occurrences=group_count,
+                )
             if category_name != "":
-                if group_missing:
+                if group_count == 0:
                     add_missing(
                         "category",
                         category_name,
@@ -1706,9 +1793,11 @@ def build_missing_items(header, rows, ledger_ctx):
                         parent_group_name=group_name,
                         row_num=row_num,
                     )
-                else:
-                    cat_counts = categories_by_type_group.get((detail_type, group_name), {})
-                    if cat_counts.get(category_name, 0) == 0:
+                elif group_count == 1:
+                    category_count = categories_by_type_group.get(
+                        (detail_type, group_name), {}
+                    ).get(category_name, 0)
+                    if category_count == 0:
                         add_missing(
                             "category",
                             category_name,
@@ -1716,12 +1805,27 @@ def build_missing_items(header, rows, ledger_ctx):
                             parent_group_name=group_name,
                             row_num=row_num,
                         )
-        if cells[11] != "" and detail_type == 3 and members.get(cells[11], 0) == 0:
-            add_missing("member", cells[11], row_num=row_num)
-        if cells[13] != "":
-            _entry, currency_err = _resolve_currency(cells[13], ledger_ctx)
-            if currency_err is not None:
-                add_missing("currency", cells[13], row_num=row_num)
+                    elif category_count > 1:
+                        add_missing(
+                            "category",
+                            category_name,
+                            detail_type=detail_type,
+                            parent_group_name=group_name,
+                            row_num=row_num,
+                            occurrences=category_count,
+                        )
+
+        if detail_type == 3 and loan_member != "" and strict_refs and has_members:
+            member_count = members.get(loan_member, 0)
+            if member_count == 0:
+                add_missing("member", loan_member, row_num=row_num)
+            elif member_count > 1:
+                add_missing("member", loan_member, row_num=row_num, occurrences=member_count)
+
+        if currency_str != "":
+            _entry, currency_err = _resolve_currency(currency_str, ledger_ctx)
+            if currency_err == "currency_unknown" and _known_supported_currency(currency_str):
+                add_missing("currency", currency_str, row_num=row_num)
 
     category_contexts = {}
     existing_category_parents = {}
@@ -1774,13 +1878,15 @@ def build_missing_items(header, rows, ledger_ctx):
     for item in missing.values():
         rows_sorted = sorted(item["rows"])
         kind = item["kind"]
+        ambiguous = bool(item.get("ambiguous", False))
+        candidates = [item["name"]] * item["occurrences"] if ambiguous else []
         all_items.append({
             "kind": kind,
             "name": item["name"],
             "detail_type": item["detail_type"],
             "parent_group_name": item["parent_group_name"],
-            "ambiguous": False,
-            "candidates": [],
+            "ambiguous": ambiguous,
+            "candidates": candidates,
             "name_conflict": bool(item.get("name_conflict", False)),
             "conflicting_parent_groups": list(item.get("conflicting_parent_groups", [])),
             "suggested_actions": ["map_existing"] if kind == "currency" else ["map_existing", "create"],

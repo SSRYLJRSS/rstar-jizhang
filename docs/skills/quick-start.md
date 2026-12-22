@@ -100,7 +100,7 @@ python3 scripts/validate_photo_package.py work/photo-export.zip --ledger-context
 python3 scripts/validate_rule_pack.py templates/minimal.json --lint
 
 # 任一 Skill：跑完整自测（预期退出码 0）
-# 转换 Skill 在解压后的 Skill 根输出 self_test (packed): PASS (scripts=12, samples=3, vectors=39, security=68, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=54, legacy_adapters=79, photo_examples=5, photo_vectors=82)；仓库根输出 self_test (repo): PASS (同计数)
+# 转换 Skill 在解压后的 Skill 根输出 self_test (packed): PASS (scripts=12, samples=3, vectors=39, security=87, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=61, legacy_adapters=79, photo_examples=5, photo_vectors=82)；仓库根输出 self_test (repo): PASS (同计数)
 # 规则作者 Skill 退出 0 并输出规范 SHA 与 validation: 130 cases / simulate: 55 cases / override: 21 cases (envelope only) / examples: 2（没有 PASS 行，也没有 {"ok":true}）
 python3 scripts/self_test.py --root .
 ```
