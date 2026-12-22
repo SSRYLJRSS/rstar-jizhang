@@ -181,6 +181,8 @@ for snippet in (
     "mapping.draft.json",
     "mapping.confirmed.json",
     "safe_convert.py verify",
+    "missing-items",
+    "needs_user_confirmation",
     "--ledger-context",
     "--context",
     "9 类",
@@ -191,8 +193,24 @@ for snippet in (
     '{"ok":false,"mode":"strict_context","deliverable":false,"errors":[{"code":"context_required","detail":"missing required --ledger-context"}]}',
 ):
     require(snippet in onboarding, "onboarding.md missing: " + snippet)
-for snippet in ("context_required", "context_option_conflict", "mapping_not_confirmed", "mapping_ambiguity_requires_new_draft", "PHOTO_PKG_ERR"):
+for snippet in (
+    "context_required",
+    "context_option_conflict",
+    "mapping_not_confirmed",
+    "mapping_ambiguity_requires_new_draft",
+    "PHOTO_PKG_ERR",
+    "needs_user_confirmation",
+    "missing-items",
+    "unsupported_encoding",
+    "formula_not_allowed",
+    "external_link_forbidden",
+    "xlsx_too_many_entries",
+    "field_too_large",
+):
     require(snippet in troubleshooting, "troubleshooting.md missing: " + snippet)
+source_mappings = open("skills/rstar-ledger-converter/references/source-mappings.md", encoding="utf-8").read()
+for snippet in ('"mode":"auto"', "rstar-missing-items.v1", "unsupported_encoding", "external_link_forbidden"):
+    require(snippet in source_mappings, "source-mappings.md missing: " + snippet)
 for snippet in (
     '{"ok":true,"warnings":[]}',
     '{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}',
@@ -456,6 +474,7 @@ required = [
     "test-vectors/legacy-adapter-cases.json",
     "test-vectors/third-party-header-cases.json",
     "test-vectors/mapping-cases.json",
+    "test-vectors/import-normalization-cases.json",
     "scripts/ledger_common.py",
     "scripts/validate_ledger_table.py",
     "scripts/csv_xlsx_convert.py",

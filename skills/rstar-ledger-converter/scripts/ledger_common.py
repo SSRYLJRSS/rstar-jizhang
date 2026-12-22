@@ -75,12 +75,16 @@ MAX_RATE_X1000 = 10_000_000  # 1e7
 MAX_RATE_E8 = 1_000_000_000_000  # 1e12
 DEFAULT_MAX_ERRORS = 200
 
-# Security limits matching ADR-0088 §4.3.
+# Security limits matching ADR-0088 §4.3 and Skill import normalization.
 MAX_XML_BYTES = 16 * 1024 * 1024  # 16 MiB per XML entry
-MAX_TOTAL_XML_BYTES = 64 * 1024 * 1024  # 64 MiB total XML entries
+MAX_TOTAL_XML_BYTES = 48 * 1024 * 1024  # 48 MiB total XML entries
 MAX_CSV_BYTES = 64 * 1024 * 1024  # 64 MiB CSV file cap
 MAX_XLSX_ZIP_BYTES = 64 * 1024 * 1024  # 64 MiB compressed XLSX file cap
+MAX_XLSX_ZIP_ENTRIES = 256  # OOXML parts cap
 MAX_DATA_ROWS = 50_000
+MAX_FIELD_BYTES = 1024 * 1024  # 1 MiB UTF-8 bytes per field/cell
+MAX_ROW_BYTES = 4 * 1024 * 1024  # 4 MiB UTF-8 bytes per CSV/XLSX row
+MAX_MISSING_ITEMS = 200
 MAX_COLS_SCAN = 256
 MAX_ROW_NUM = 1_000_000
 
@@ -272,6 +276,28 @@ UNSUPPORTED_3_DECIMAL_ISO = frozenset(
 )
 
 _DATETIME_RE = re.compile(r"^([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2})(?::([0-9]{2}))?$", re.ASCII)
+_DATETIME_COMMON_RE = re.compile(
+    r"^([0-9]{4})[-/.]([0-9]{1,2})[-/.]([0-9]{1,2})[ T]+([0-9]{1,2}):([0-9]{1,2})(?::([0-9]{1,2}))?$",
+    re.ASCII,
+)
+_DATETIME_CN_RE = re.compile(
+    r"^([0-9]{4})\s*年\s*([0-9]{1,2})\s*月\s*([0-9]{1,2})\s*日\s*([0-9]{1,2})\s*(?:时|:)\s*([0-9]{1,2})(?:\s*分(?:\s*([0-9]{1,2})\s*秒?)?)?$",
+    re.ASCII,
+)
+_DATETIME_COMPACT_RE = re.compile(
+    r"^([0-9]{4})([0-9]{2})([0-9]{2})[ T]?([0-9]{2})([0-9]{2})([0-9]{2})?$",
+    re.ASCII,
+)
+_DATE_ONLY_RE = re.compile(r"^([0-9]{4})[-/.]([0-9]{1,2})[-/.]([0-9]{1,2})$", re.ASCII)
+_DATE_ONLY_COMPACT_RE = re.compile(r"^([0-9]{4})([0-9]{2})([0-9]{2})$", re.ASCII)
+_DATE_ONLY_CN_RE = re.compile(r"^([0-9]{4})\s*年\s*([0-9]{1,2})\s*月\s*([0-9]{1,2})\s*日?$", re.ASCII)
+_DATE_AMBIGUOUS_RE = re.compile(
+    r"^([0-9]{1,2})[-/.]([0-9]{1,2})[-/.]([0-9]{2}|[0-9]{4})(?:[ T][0-9]{1,2}:[0-9]{1,2}(?::[0-9]{1,2})?)?$",
+    re.ASCII,
+)
+_SERIAL_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)?$", re.ASCII)
+_FULLWIDTH_TRANS = dict([(0x3000, 0x20)] + [(0xFF01 + i, 0x21 + i) for i in range(0x5E)])
+DEFAULT_AMOUNT_CURRENCY_SYMBOLS = ("¥", "￥", "$", "＄", "€", "£", "₩", "₫", "฿", "₽", "₹")
 _DECIMAL_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)?$", re.ASCII)
 _UINT_RE = re.compile(r"^[0-9]+$", re.ASCII)
 _CELL_REF_RE = re.compile(r"^([A-Za-z]+)([0-9]+)$", re.ASCII)
@@ -407,6 +433,147 @@ def validate_local_datetime(raw):
     except ValueError:
         return False
     return True
+
+
+def normalize_fullwidth_ascii(text):
+    """Normalize full-width ASCII variants and ideographic spaces to ASCII."""
+    return str(text).translate(_FULLWIDTH_TRANS)
+
+
+def normalize_amount_text(raw, strip_symbols=(), strip_thousands=False):
+    """Normalize width/configured symbols/thousands without judging value sign."""
+    text = normalize_fullwidth_ascii(raw).strip()
+    symbols = [s for s in strip_symbols if isinstance(s, str) and s != ""]
+    changed = True
+    while changed and symbols:
+        changed = False
+        for symbol in symbols:
+            symbol_norm = normalize_fullwidth_ascii(symbol)
+            candidates = (symbol,) if symbol_norm == symbol else (symbol, symbol_norm)
+            for candidate in candidates:
+                if candidate and text.startswith(candidate):
+                    text = text[len(candidate):].strip()
+                    changed = True
+                if candidate and text.endswith(candidate):
+                    text = text[:-len(candidate)].strip()
+                    changed = True
+    if strip_thousands:
+        text = text.replace(",", "")
+    return text.strip()
+
+
+def _format_calendar_datetime(year, month, day, hour, minute, second):
+    if hour > 23 or minute > 59 or second > 59:
+        return None
+    try:
+        datetime.date(year, month, day)
+    except ValueError:
+        return None
+    return "%04d-%02d-%02d %02d:%02d:%02d" % (year, month, day, hour, minute, second)
+
+
+def excel_serial_to_datetime_text(raw, date1904=False):
+    """Convert an Excel serial date number to 'YYYY-MM-DD HH:MM:SS' text.
+
+    Uses the 1900 workbook rule with the historical fake leap day (serial 60)
+    rejected instead of silently fabricating 1900-02-29. Whole date-only
+    serials map to midnight; fractions round half-up to the nearest second via
+    exact Decimal/integer math (never float). Returns (text, error_code).
+    """
+    text = normalize_fullwidth_ascii(raw).strip()
+    if not _SERIAL_RE.match(text):
+        return None, "invalid_date"
+    try:
+        serial = Decimal(text)
+    except decimal.InvalidOperation:
+        return None, "invalid_date"
+    if serial < 0:
+        return None, "invalid_date"
+    days = int(serial.to_integral_value(rounding=decimal.ROUND_FLOOR))
+    fraction = serial - Decimal(days)
+    seconds = int((fraction * Decimal(86400)).quantize(Decimal("1"), rounding=decimal.ROUND_HALF_UP))
+    if seconds >= 86400:
+        days += 1
+        seconds -= 86400
+    try:
+        if date1904:
+            base = datetime.date(1904, 1, 1)
+            day = base + datetime.timedelta(days=days)
+        else:
+            if days == 60:
+                return None, "invalid_date"
+            if days < 60:
+                base = datetime.date(1899, 12, 31)
+                day = base + datetime.timedelta(days=days)
+            else:
+                base = datetime.date(1899, 12, 30)
+                day = base + datetime.timedelta(days=days)
+    except (OverflowError, ValueError):
+        return None, "invalid_date"
+    if day.year < 1 or day.year > 9999:
+        return None, "invalid_date"
+    hour = seconds // 3600
+    minute = (seconds % 3600) // 60
+    second = seconds % 60
+    return (
+        "%04d-%02d-%02d %02d:%02d:%02d" % (day.year, day.month, day.day, hour, minute, second),
+        None,
+    )
+
+
+def normalize_source_datetime(raw, allow_serial=False, date1904=False):
+    """Normalize unambiguous common date text formats to v1 text standard.
+
+    Returns (text, status) where status is 'ok', 'ambiguous', or 'invalid'.
+    'ambiguous' means missing time-of-day / day-month order ambiguity and must
+    be sent back to the user instead of guessing a default time.
+    """
+    text = normalize_fullwidth_ascii(raw).strip()
+    if text == "":
+        return None, "invalid"
+    match = _DATETIME_COMMON_RE.match(text)
+    if match:
+        year = int(match.group(1), 10)
+        month = int(match.group(2), 10)
+        day = int(match.group(3), 10)
+        hour = int(match.group(4), 10)
+        minute = int(match.group(5), 10)
+        second = int(match.group(6), 10) if match.group(6) is not None else 0
+        formatted = _format_calendar_datetime(year, month, day, hour, minute, second)
+        return (formatted, "ok") if formatted is not None else (None, "invalid")
+    match = _DATETIME_CN_RE.match(text)
+    if match:
+        year = int(match.group(1), 10)
+        month = int(match.group(2), 10)
+        day = int(match.group(3), 10)
+        hour = int(match.group(4), 10)
+        minute = int(match.group(5), 10)
+        second = int(match.group(6), 10) if match.group(6) is not None else 0
+        formatted = _format_calendar_datetime(year, month, day, hour, minute, second)
+        return (formatted, "ok") if formatted is not None else (None, "invalid")
+    match = _DATETIME_COMPACT_RE.match(text)
+    if match:
+        year = int(match.group(1), 10)
+        month = int(match.group(2), 10)
+        day = int(match.group(3), 10)
+        hour = int(match.group(4), 10)
+        minute = int(match.group(5), 10)
+        second = int(match.group(6), 10) if match.group(6) is not None else 0
+        formatted = _format_calendar_datetime(year, month, day, hour, minute, second)
+        return (formatted, "ok") if formatted is not None else (None, "invalid")
+    if (
+        _DATE_ONLY_RE.match(text)
+        or _DATE_ONLY_COMPACT_RE.match(text)
+        or _DATE_ONLY_CN_RE.match(text)
+        or _DATE_AMBIGUOUS_RE.match(text)
+    ):
+        return None, "ambiguous"
+    if allow_serial and _SERIAL_RE.match(text):
+        formatted, error_code = excel_serial_to_datetime_text(text, date1904=date1904)
+        if error_code is None:
+            return formatted, "ok"
+        return None, "invalid"
+    return None, "invalid"
 
 
 # ---------------------------------------------------------------------------
@@ -775,23 +942,79 @@ def normalize_ledger_context(raw_ctx, book_base_override=None, book_decimals_ove
 # ---------------------------------------------------------------------------
 
 
-def read_csv_bytes(data):
-    """Read standard CSV bytes into (headers_tuple, list_of_(row_num, cells_list))."""
-    if len(data) > MAX_CSV_BYTES:
-        raise LedgerIOError("file_too_large", "CSV exceeds maximum size limit")
+def decode_csv_source_bytes(data):
+    """Decode CSV source bytes using the strict UTF-8/GB18030/GBK whitelist.
+
+    UTF-8 BOM and plain UTF-8 are accepted; otherwise strict GB18030 is tried
+    (covering GBK). Invalid bytes never use replacement characters and fail
+    with a deterministic code. Unsupported BOM encodings ask for a local
+    UTF-8 re-save and are rejected before parsing. Returns decoded text.
+    """
+    if data.startswith(b"\x00\x00\xfe\xff") or data.startswith(b"\xff\xfe\x00\x00"):
+        raise LedgerIOError(
+            "unsupported_encoding",
+            "unsupported CSV encoding (UTF-32); save locally as UTF-8 and retry",
+        )
+    if data.startswith(b"\xfe\xff") or data.startswith(b"\xff\xfe"):
+        raise LedgerIOError(
+            "unsupported_encoding",
+            "unsupported CSV encoding (UTF-16); save locally as UTF-8 and retry",
+        )
+    if data.startswith(b"\xef\xbb\xbf"):
+        body = data[3:]
+        if b"\x00" in body:
+            raise LedgerIOError("invalid_char", "CSV contains forbidden NUL byte")
+        try:
+            return body.decode("utf-8")
+        except UnicodeDecodeError:
+            raise LedgerIOError(
+                "invalid_utf8",
+                "CSV is not valid UTF-8 or GB18030/GBK; save locally as UTF-8 and retry",
+            )
     if b"\x00" in data:
         raise LedgerIOError("invalid_char", "CSV contains forbidden NUL byte")
     try:
-        text = data.decode("utf-8-sig")
+        return data.decode("utf-8")
     except UnicodeDecodeError:
-        raise LedgerIOError("invalid_utf8", "CSV is not valid UTF-8")
+        try:
+            return data.decode("gb18030")
+        except UnicodeDecodeError:
+            raise LedgerIOError(
+                "invalid_utf8",
+                "CSV is not valid UTF-8 or GB18030/GBK; save locally as UTF-8 and retry",
+            )
+
+
+def _check_field_and_row_limits(cells, field_code="field_too_large", row_code="row_too_large"):
+    row_bytes = 0
+    for cell in cells:
+        cell_bytes = len(cell.encode("utf-8"))
+        if cell_bytes > MAX_FIELD_BYTES:
+            raise LedgerIOError(field_code, "a field or cell exceeds 1 MiB UTF-8 byte limit")
+        row_bytes += cell_bytes
+    if row_bytes > MAX_ROW_BYTES:
+        raise LedgerIOError(row_code, "a row exceeds 4 MiB UTF-8 byte limit")
+
+
+def read_csv_bytes(data):
+    """Read standard/third-party CSV bytes into (headers_tuple, rows).
+
+    Accepts only UTF-8 (with/without BOM) or GB18030/GBK with strict decoding.
+    Enforces 64 MiB file, 1 MiB field, 4 MiB row, and 50,000 data row limits.
+    """
+    if len(data) > MAX_CSV_BYTES:
+        raise LedgerIOError("file_too_large", "CSV exceeds maximum size limit")
+    text = decode_csv_source_bytes(data)
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=",", quotechar='"', strict=True)
     header = None
     rows = []
     record_num = 0
+    old_limit = csv.field_size_limit()
     try:
+        csv.field_size_limit(MAX_FIELD_BYTES + 1)
         for row in reader:
             record_num += 1
+            _check_field_and_row_limits(row)
             if not row or all(cell == "" for cell in row):
                 continue
             if header is None:
@@ -800,8 +1023,12 @@ def read_csv_bytes(data):
             rows.append((record_num, list(row)))
             if len(rows) > MAX_DATA_ROWS:
                 raise LedgerIOError("too_many_rows", "CSV exceeds 50000 data row limit")
-    except csv.Error:
+    except csv.Error as exc:
+        if "field larger" in str(exc):
+            raise LedgerIOError("field_too_large", "a field or cell exceeds 1 MiB UTF-8 byte limit")
         raise LedgerIOError("invalid_csv", "malformed CSV quoting or structure")
+    finally:
+        csv.field_size_limit(old_limit)
     if header is None:
         raise LedgerIOError("empty_file", "CSV has no header row")
     return header, rows
@@ -891,6 +1118,8 @@ def _read_zip_xml_bounded(archive, entry_name, budget):
         if re.search(r"<!(?:DOCTYPE|ENTITY)\b", decoded_u16, re.IGNORECASE):
             raise LedgerIOError("xml_dtd_forbidden", "XLSX XML contains forbidden DTD or ENTITY declaration")
         decoded = decoded_u16
+    if re.search(r"<!(?:DOCTYPE|ENTITY)\b", decoded, re.IGNORECASE):
+        raise LedgerIOError("xml_dtd_forbidden", "XLSX XML contains forbidden DTD or ENTITY declaration")
     try:
         return ET.fromstring(decoded)
     except ET.ParseError:
@@ -919,8 +1148,54 @@ def _load_shared_strings(archive, budget):
     return strings
 
 
-def _extract_cell_text(cell_elem, shared_strings):
+_BUILTIN_DATE_FMT_IDS = frozenset(
+    list(range(14, 23))
+    + list(range(27, 37))
+    + list(range(45, 48))
+    + list(range(50, 59))
+)
+
+
+def _format_code_is_date(code):
+    """Return True when a custom Excel number format expresses date/time."""
+    if not isinstance(code, str) or code.strip() == "":
+        return False
+    cleaned = []
+    index = 0
+    length = len(code)
+    while index < length:
+        ch = code[index]
+        if ch == '"':
+            index += 1
+            while index < length and code[index] != '"':
+                index += 1
+            index += 1
+            continue
+        if ch in ("\\", "_", "*"):
+            index += 2
+            continue
+        if ch == "[":
+            end = code.find("]", index + 1)
+            if end < 0:
+                break
+            index = end + 1
+            continue
+        cleaned.append(ch)
+        index += 1
+    token = "".join(cleaned).lower()
+    return any(letter in token for letter in ("y", "m", "d", "h", "s"))
+
+
+def _extract_cell_text(cell_elem, shared_strings, date_styles=None, date1904=False):
     cell_type = cell_elem.attrib.get("t", "")
+    style_raw = cell_elem.attrib.get("s", "")
+    style_index = None
+    if style_raw != "":
+        if not _UINT_RE.match(style_raw):
+            raise LedgerIOError("invalid_xlsx", "invalid cell style index")
+        style_index = int(style_raw, 10)
+        if date_styles is not None and style_index >= len(date_styles):
+            raise LedgerIOError("invalid_xlsx", "cell style index out of range")
     if cell_type == "inlineStr":
         parts = []
         for sub in cell_elem.iter():
@@ -948,14 +1223,60 @@ def _extract_cell_text(cell_elem, shared_strings):
             if _local_tag(sub.tag) == "v" and sub.text is not None:
                 return sub.text
         return ""
-    # Numeric / default cell: keep exact decimal text, never cast to float.
+    raw_value = ""
     for sub in cell_elem:
         if _local_tag(sub.tag) == "v" and sub.text is not None:
-            return sub.text
-    return ""
+            raw_value = sub.text
+            break
+    if cell_type in ("", "n") and raw_value != "":
+        if (
+            date_styles is not None
+            and style_index is not None
+            and style_index < len(date_styles)
+            and date_styles[style_index]
+        ):
+            formatted, error_code = excel_serial_to_datetime_text(raw_value, date1904=date1904)
+            if error_code is not None:
+                raise LedgerIOError("invalid_date", "XLSX numeric date cell is invalid or out of range")
+            return formatted
+    return raw_value
+
+
+def _parse_styles_root(styles_root):
+    custom_formats = {}
+    cell_xfs = None
+    for elem in styles_root.iter():
+        tag = _local_tag(elem.tag)
+        if tag == "numFmt":
+            raw_id = elem.attrib.get("numFmtId", "")
+            if not _UINT_RE.match(raw_id):
+                raise LedgerIOError("invalid_xlsx", "XLSX custom number format id is invalid")
+            custom_formats[int(raw_id, 10)] = elem.attrib.get("formatCode", "")
+        elif tag == "cellXfs":
+            cell_xfs = elem
+    if cell_xfs is None:
+        return []
+    flags = []
+    for elem in cell_xfs:
+        if _local_tag(elem.tag) != "xf":
+            continue
+        raw_fmt = elem.attrib.get("numFmtId", "0")
+        if not _UINT_RE.match(raw_fmt):
+            raise LedgerIOError("invalid_xlsx", "XLSX cell style number format id is invalid")
+        fmt_id = int(raw_fmt, 10)
+        is_date = fmt_id in _BUILTIN_DATE_FMT_IDS
+        if not is_date and fmt_id in custom_formats:
+            is_date = _format_code_is_date(custom_formats[fmt_id])
+        flags.append(is_date)
+    return flags
 
 
 def _parse_workbook_sheets(archive, budget):
+    sheets, _date1904 = _parse_workbook_sheets_and_meta(archive, budget)
+    return sheets
+
+
+def _parse_workbook_sheets_and_meta(archive, budget):
     wb_root = _read_zip_xml_bounded(archive, "xl/workbook.xml", budget)
     if wb_root is None:
         raise LedgerIOError("invalid_xlsx", "missing xl/workbook.xml")
@@ -963,10 +1284,17 @@ def _parse_workbook_sheets(archive, budget):
     if rels_root is None:
         raise LedgerIOError("invalid_xlsx", "missing xl/_rels/workbook.xml.rels")
 
+    date1904 = False
+    for elem in wb_root.iter():
+        if _local_tag(elem.tag) == "workbookPr":
+            raw_flag = elem.attrib.get("date1904", "").strip().lower()
+            date1904 = raw_flag in ("1", "true")
+
     rel_map = {}
     for elem in rels_root:
         if _local_tag(elem.tag) != "Relationship":
             continue
+        _reject_external_relationship(elem)
         rid = elem.attrib.get("Id", "")
         target = elem.attrib.get("Target", "")
         if rid and target:
@@ -988,104 +1316,175 @@ def _parse_workbook_sheets(archive, budget):
         sheets.append((name, rel_map[rid]))
     if not sheets:
         raise LedgerIOError("invalid_xlsx", "workbook contains no worksheets")
-    return sheets
+    return sheets, date1904
+
+
+def _reject_external_relationship(elem):
+    for attr_key, attr_val in elem.attrib.items():
+        local = attr_key.split("}", 1)[1] if "}" in attr_key else attr_key
+        lowered = local.lower()
+        value = str(attr_val).strip()
+        if lowered == "targetmode" and value.lower() == "external":
+            raise LedgerIOError("external_link_forbidden", "XLSX external relationship is not allowed")
+        if lowered == "target":
+            lower_value = value.lower()
+            if (
+                lower_value.startswith(("http://", "https://", "ftp://", "file:", "mailto:"))
+                or lower_value.startswith("//")
+            ):
+                raise LedgerIOError("external_link_forbidden", "XLSX external relationship target is not allowed")
+
+
+def _scan_all_relationships(archive, budget):
+    for info in archive.infolist():
+        name = info.filename
+        if not name.lower().endswith(".rels"):
+            continue
+        root = _read_zip_xml_bounded(archive, name, budget)
+        if root is None:
+            continue
+        for elem in root:
+            if _local_tag(elem.tag) == "Relationship":
+                _reject_external_relationship(elem)
 
 
 def read_xlsx_bytes(data):
     """Read standard XLSX bytes into (sheet_name, headers_tuple, rows, legacy_flag).
 
     legacy_flag is True when workbook looks like legacy 6-sheet export without '账单'.
+    Rejects encrypted/password files, ZIP paths traversal/symlinks/duplicates,
+    excessive entries/XML/rows/fields, DTD/ENTITY, formulas and external links.
     """
     if len(data) > MAX_XLSX_ZIP_BYTES:
         raise LedgerIOError("file_too_large", "XLSX file exceeds maximum size limit")
+    if data.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
+        raise LedgerIOError(
+            "encrypted_file",
+            "encrypted or legacy binary workbook is not supported; export plaintext XLSX/CSV locally",
+        )
     try:
         zf = zipfile.ZipFile(io.BytesIO(data), "r")
-    except zipfile.BadZipFile:
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, OSError, ValueError, EOFError):
         raise LedgerIOError("invalid_xlsx", "input is not a valid XLSX zip archive")
-    with zf as archive:
-        for info in archive.infolist():
-            _check_safe_zip_name(info.filename)
-        budget = [0]
-        sheets = _parse_workbook_sheets(archive, budget)
-        sheet_names = [item[0] for item in sheets]
+    try:
+        with zf as archive:
+            infos = archive.infolist()
+            if len(infos) > MAX_XLSX_ZIP_ENTRIES:
+                raise LedgerIOError("xlsx_too_many_entries", "XLSX archive contains too many entries")
+            seen_names = set()
+            for info in infos:
+                _check_safe_zip_name(info.filename)
+                if info.filename in seen_names:
+                    raise LedgerIOError("duplicate_zip_entry", "XLSX archive contains duplicate entry names")
+                seen_names.add(info.filename)
+                if info.flag_bits & 0x1:
+                    raise LedgerIOError("encrypted_zip", "XLSX archive contains encrypted entries")
+                if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                    raise LedgerIOError("unsupported_compression", "XLSX archive uses unsupported compression")
+                unix_mode = (info.external_attr >> 16) & 0o170000
+                if unix_mode == 0o120000:
+                    raise LedgerIOError("unsafe_zip_entry", "XLSX archive contains a symbolic link entry")
+                if "externallinks/" in info.filename.lower():
+                    raise LedgerIOError("external_link_forbidden", "XLSX external link part is not allowed")
+            budget = [0]
+            _scan_all_relationships(archive, budget)
+            sheets, date1904 = _parse_workbook_sheets_and_meta(archive, budget)
+            sheet_names = [item[0] for item in sheets]
 
-        chosen = None
-        for name, target in sheets:
-            if name == STANDARD_SHEET_NAME:
-                chosen = (name, target)
-                break
-        if chosen is None:
-            name_set = set(sheet_names)
-            if (
-                len(name_set) >= 2
-                and (name_set.issubset(LEGACY_SIX_SHEET_NAMES) or name_set.issubset(LEGACY_XXJZ_SHEET_NAMES))
-            ):
-                return sheet_names[0], (), [], True
-            chosen = sheets[0]
+            chosen = None
+            for name, target in sheets:
+                if name == STANDARD_SHEET_NAME:
+                    chosen = (name, target)
+                    break
+            if chosen is None:
+                name_set = set(sheet_names)
+                if (
+                    len(name_set) >= 2
+                    and (name_set.issubset(LEGACY_SIX_SHEET_NAMES) or name_set.issubset(LEGACY_XXJZ_SHEET_NAMES))
+                ):
+                    return sheet_names[0], (), [], True
+                chosen = sheets[0]
 
-        shared_strings = _load_shared_strings(archive, budget)
-        sheet_root = _read_zip_xml_bounded(archive, chosen[1], budget)
-        if sheet_root is None:
-            raise LedgerIOError("invalid_xlsx", "selected worksheet XML is missing")
+            shared_strings = _load_shared_strings(archive, budget)
+            sheet_root = _read_zip_xml_bounded(archive, chosen[1], budget)
+            if sheet_root is None:
+                raise LedgerIOError("invalid_xlsx", "selected worksheet XML is missing")
+            for elem in sheet_root.iter():
+                if _local_tag(elem.tag) == "f":
+                    raise LedgerIOError("formula_not_allowed", "XLSX worksheet contains a formula cell")
+            styles_root = _read_zip_xml_bounded(archive, "xl/styles.xml", budget)
+            date_styles = _parse_styles_root(styles_root) if styles_root is not None else None
 
-        header = None
-        rows = []
-        last_row_num = 0
-        for elem in sheet_root.iter():
-            if _local_tag(elem.tag) != "row":
-                continue
-            r_attr = elem.attrib.get("r", "")
-            if r_attr and _UINT_RE.match(r_attr):
-                row_num = int(r_attr, 10)
-            else:
-                row_num = last_row_num + 1
-            if row_num <= 0 or row_num > MAX_ROW_NUM:
-                raise LedgerIOError("invalid_xlsx", "worksheet row number out of bounds")
-            last_row_num = row_num
-
-            row_map = {}
-            max_col = -1
-            next_col = 0
-            for c_elem in elem:
-                if _local_tag(c_elem.tag) != "c":
+            header = None
+            rows = []
+            last_row_num = 0
+            for elem in sheet_root.iter():
+                if _local_tag(elem.tag) != "row":
                     continue
-                ref = c_elem.attrib.get("r", "")
-                if ref:
-                    match = _CELL_REF_RE.match(ref)
-                    if not match:
-                        raise LedgerIOError("invalid_xlsx", "invalid cell reference")
-                    col_idx = _col_index_from_letters(match.group(1))
+                r_attr = elem.attrib.get("r", "")
+                if r_attr and _UINT_RE.match(r_attr):
+                    row_num = int(r_attr, 10)
                 else:
-                    col_idx = next_col
-                if col_idx < 0 or col_idx >= MAX_COLS_SCAN:
-                    raise LedgerIOError("invalid_xlsx", "worksheet column index out of bounds")
-                next_col = col_idx + 1
-                text = _extract_cell_text(c_elem, shared_strings)
-                if "\x00" in text:
-                    raise LedgerIOError("invalid_char", "XLSX cell contains forbidden NUL byte")
-                row_map[col_idx] = text
-                if col_idx > max_col:
-                    max_col = col_idx
+                    row_num = last_row_num + 1
+                if row_num <= 0 or row_num > MAX_ROW_NUM:
+                    raise LedgerIOError("invalid_xlsx", "worksheet row number out of bounds")
+                last_row_num = row_num
 
-            if max_col < 0:
-                continue
-            row_width = max_col + 1
-            if header is not None and row_width < len(header):
-                # OOXML omits trailing empty cells; pad up to header width.
-                row_width = len(header)
-            cells = [row_map.get(i, "") for i in range(row_width)]
-            if all(cell == "" for cell in cells):
-                continue
+                row_map = {}
+                max_col = -1
+                next_col = 0
+                row_bytes = 0
+                for c_elem in elem:
+                    if _local_tag(c_elem.tag) != "c":
+                        continue
+                    ref = c_elem.attrib.get("r", "")
+                    if ref:
+                        match = _CELL_REF_RE.match(ref)
+                        if not match:
+                            raise LedgerIOError("invalid_xlsx", "invalid cell reference")
+                        col_idx = _col_index_from_letters(match.group(1))
+                    else:
+                        col_idx = next_col
+                    if col_idx < 0 or col_idx >= MAX_COLS_SCAN:
+                        raise LedgerIOError("invalid_xlsx", "worksheet column index out of bounds")
+                    next_col = col_idx + 1
+                    text = _extract_cell_text(c_elem, shared_strings, date_styles, date1904)
+                    if "\x00" in text:
+                        raise LedgerIOError("invalid_char", "XLSX cell contains forbidden NUL byte")
+                    cell_bytes = len(text.encode("utf-8"))
+                    if cell_bytes > MAX_FIELD_BYTES:
+                        raise LedgerIOError("field_too_large", "XLSX cell exceeds 1 MiB UTF-8 byte limit")
+                    row_bytes += cell_bytes
+                    if row_bytes > MAX_ROW_BYTES:
+                        raise LedgerIOError("row_too_large", "XLSX row exceeds 4 MiB UTF-8 byte limit")
+                    row_map[col_idx] = text
+                    if col_idx > max_col:
+                        max_col = col_idx
+
+                if max_col < 0:
+                    continue
+                row_width = max_col + 1
+                if header is not None and row_width < len(header):
+                    # OOXML omits trailing empty cells; pad up to header width.
+                    row_width = len(header)
+                cells = [row_map.get(i, "") for i in range(row_width)]
+                if all(cell == "" for cell in cells):
+                    continue
+                if header is None:
+                    header = tuple(cell.strip() for cell in cells)
+                    continue
+                rows.append((row_num, cells))
+                if len(rows) > MAX_DATA_ROWS:
+                    raise LedgerIOError("too_many_rows", "XLSX exceeds 50000 data row limit")
+
             if header is None:
-                header = tuple(cell.strip() for cell in cells)
-                continue
-            rows.append((row_num, cells))
-            if len(rows) > MAX_DATA_ROWS:
-                raise LedgerIOError("too_many_rows", "XLSX exceeds 50000 data row limit")
-
-        if header is None:
-            raise LedgerIOError("empty_file", "XLSX worksheet has no header row")
-        return chosen[0], header, rows, False
+                raise LedgerIOError("empty_file", "XLSX worksheet has no header row")
+            return chosen[0], header, rows, False
+    except LedgerIOError:
+        raise
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError, NotImplementedError,
+            KeyError, ValueError, zlib.error, EOFError, OSError):
+        raise LedgerIOError("invalid_xlsx", "XLSX archive cannot be read safely")
 
 
 def _xml_escape_text(value):
@@ -1202,6 +1601,211 @@ def _detect_legacy_header(header):
     if header == LEGACY_CSV_V3_HEADER:
         return "legacy_csv_v3_header", "legacy CSV v3 header (19 cols); convert with skill first"
     return None, None
+
+
+def build_missing_items(header, rows, ledger_ctx):
+    """Inventory missing account/group/category/member/currency names for rows.
+
+    Names, parent groups and referenced row numbers appear only in this explicit
+    local inventory; validation errors and receipts never echo them. Rows with
+    core field errors (type/date/amount/enums/remark NUL) are treated as row
+    errors and skipped so missing items only cover otherwise valid rows. The
+    inventory is deterministic and capped at MAX_MISSING_ITEMS entries.
+    """
+    if tuple(header) != STANDARD_HEADERS:
+        raise LedgerIOError("invalid_header", "header must match the exact 18 standard columns")
+    base_decimals = ledger_ctx["base_decimals"]
+    accounts = ledger_ctx.get("accounts", {})
+    members = ledger_ctx.get("members", {})
+    groups_by_type = ledger_ctx.get("groups_by_type", {})
+    categories_by_type_group = ledger_ctx.get("categories_by_type_group", {})
+    missing = {}
+
+    def add_missing(kind, name, detail_type=0, parent_group_name="", row_num=0):
+        if kind in ("account", "member", "currency"):
+            key = (kind, name)
+        elif kind == "group":
+            key = (kind, name, detail_type)
+        else:
+            key = (kind, name, detail_type, parent_group_name)
+        item = missing.get(key)
+        if item is None:
+            item = {
+                "kind": kind,
+                "name": name,
+                "detail_type": detail_type,
+                "parent_group_name": parent_group_name,
+                "rows": set(),
+            }
+            missing[key] = item
+        if row_num:
+            item["rows"].add(row_num)
+
+    for row_num, raw_cells in rows:
+        if len(raw_cells) != len(STANDARD_HEADERS):
+            continue
+        cells = [c if i == 12 else c.strip() for i, c in enumerate(raw_cells)]
+        type_info = VALID_TYPES.get(cells[0])
+        if type_info is None:
+            continue
+        detail_type, is_pre = type_info
+        if not validate_local_datetime(cells[1]):
+            continue
+        _base_cents, base_err = parse_decimal_cents(cells[4], base_decimals)
+        if base_err is not None:
+            continue
+        if cells[7] not in VALID_REIMBURSE or (cells[7] != "" and detail_type in (2, 3)):
+            continue
+        if cells[8] not in VALID_BOOL_YES or cells[9] not in VALID_BOOL_YES:
+            continue
+        if cells[10] not in VALID_PAID or (cells[10] != "" and not is_pre):
+            continue
+        if cells[11] != "" and detail_type != 3:
+            continue
+        if "\x00" in cells[12]:
+            continue
+        if cells[14] != "":
+            if is_pre or detail_type not in (0, 1):
+                continue
+            _pref_cents, pref_err = parse_decimal_cents(cells[14], base_decimals)
+            if pref_err is not None:
+                continue
+        if cells[15] != "":
+            if is_pre or detail_type not in (0, 2):
+                continue
+            _fee_cents, fee_err = parse_decimal_cents(cells[15], base_decimals)
+            if fee_err is not None:
+                continue
+        if detail_type == 2:
+            if cells[2] != "" or cells[3] != "" or cells[6] == "" or cells[6] == cells[5]:
+                continue
+        elif detail_type == 3:
+            pass
+        else:
+            if cells[2] == "" or cells[6] != "":
+                continue
+        if cells[5] == "":
+            continue
+        group_name = cells[2]
+        category_name = cells[3]
+
+        if accounts.get(cells[5], 0) == 0:
+            add_missing("account", cells[5], row_num=row_num)
+        if detail_type in (2, 3) and cells[6] != "" and accounts.get(cells[6], 0) == 0:
+            add_missing("account", cells[6], row_num=row_num)
+        if detail_type != 2 and group_name != "":
+            group_missing = groups_by_type.get(detail_type, {}).get(group_name, 0) == 0
+            if group_missing:
+                add_missing("group", group_name, detail_type=detail_type, row_num=row_num)
+            if category_name != "":
+                if group_missing:
+                    add_missing(
+                        "category",
+                        category_name,
+                        detail_type=detail_type,
+                        parent_group_name=group_name,
+                        row_num=row_num,
+                    )
+                else:
+                    cat_counts = categories_by_type_group.get((detail_type, group_name), {})
+                    if cat_counts.get(category_name, 0) == 0:
+                        add_missing(
+                            "category",
+                            category_name,
+                            detail_type=detail_type,
+                            parent_group_name=group_name,
+                            row_num=row_num,
+                        )
+        if cells[11] != "" and detail_type == 3 and members.get(cells[11], 0) == 0:
+            add_missing("member", cells[11], row_num=row_num)
+        if cells[13] != "":
+            _entry, currency_err = _resolve_currency(cells[13], ledger_ctx)
+            if currency_err is not None:
+                add_missing("currency", cells[13], row_num=row_num)
+
+    category_contexts = {}
+    existing_category_parents = {}
+    for (detail_type, group_name), cats in categories_by_type_group.items():
+        for cat_name, count in cats.items():
+            if count > 0:
+                existing_category_parents.setdefault((detail_type, cat_name), set()).add(group_name)
+    for item in missing.values():
+        if item["kind"] != "category":
+            continue
+        category_contexts.setdefault((item["detail_type"], item["name"]), set()).add(
+            item["parent_group_name"]
+        )
+    for item in missing.values():
+        if item["kind"] != "category":
+            continue
+        key = (item["detail_type"], item["name"])
+        involved = set(category_contexts.get(key, set()))
+        involved.update(existing_category_parents.get(key, set()))
+        if len(involved) > 1:
+            item["name_conflict"] = True
+            item["conflicting_parent_groups"] = sorted(involved)
+        else:
+            item["name_conflict"] = False
+            item["conflicting_parent_groups"] = []
+
+    kind_order = {"account": 0, "group": 1, "category": 2, "member": 3, "currency": 4}
+
+    def create_defaults(kind, detail_type, parent_group_name):
+        if kind == "account":
+            return {
+                "type": 0,
+                "icon": "",
+                "currency": ledger_ctx["base_code"],
+                "opening_balance_cents": 0,
+            }
+        if kind == "group":
+            return {"detail_type": detail_type, "icon": ""}
+        if kind == "category":
+            return {
+                "detail_type": detail_type,
+                "parent_group_name": parent_group_name,
+                "icon": "",
+            }
+        if kind == "member":
+            return {"is_default": False}
+        return None
+
+    all_items = []
+    for item in missing.values():
+        rows_sorted = sorted(item["rows"])
+        kind = item["kind"]
+        all_items.append({
+            "kind": kind,
+            "name": item["name"],
+            "detail_type": item["detail_type"],
+            "parent_group_name": item["parent_group_name"],
+            "ambiguous": False,
+            "candidates": [],
+            "name_conflict": bool(item.get("name_conflict", False)),
+            "conflicting_parent_groups": list(item.get("conflicting_parent_groups", [])),
+            "suggested_actions": ["map_existing"] if kind == "currency" else ["map_existing", "create"],
+            "create_defaults": create_defaults(kind, item["detail_type"], item["parent_group_name"]),
+            "reference_count": len(rows_sorted),
+            "referenced_rows": rows_sorted[:50],
+        })
+    all_items.sort(
+        key=lambda entry: (
+            kind_order[entry["kind"]],
+            entry["detail_type"],
+            entry["parent_group_name"],
+            entry["name"],
+        )
+    )
+    counts = {}
+    for entry in all_items:
+        counts[entry["kind"]] = counts.get(entry["kind"], 0) + 1
+    return {
+        "schema": "rstar-missing-items.v1",
+        "total_count": len(all_items),
+        "counts": counts,
+        "missing_items_truncated": len(all_items) > MAX_MISSING_ITEMS,
+        "missing_items": all_items[:MAX_MISSING_ITEMS],
+    }
 
 
 def validate_table(header, rows, ledger_ctx, max_errors=DEFAULT_MAX_ERRORS):

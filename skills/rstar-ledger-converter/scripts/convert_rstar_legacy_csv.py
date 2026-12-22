@@ -99,9 +99,41 @@ def _resolve_currency(raw, ledger_ctx):
 
 
 def _normalize_datetime(raw):
-    text = raw.strip()
-    if HHMM_RE.match(text):
-        return text + ":00"
+    formatted, status = lc.normalize_source_datetime(raw)
+    if status == "ok":
+        return formatted
+    if status == "ambiguous":
+        raise lc.LedgerIOError(
+            "needs_user_confirmation",
+            "legacy source date is missing time or ambiguous; ask user to confirm date/time before converting",
+        )
+    return raw.strip()
+
+
+def _clean_amount(raw):
+    text = lc.normalize_amount_text(
+        raw,
+        lc.DEFAULT_AMOUNT_CURRENCY_SYMBOLS,
+        strip_thousands=True,
+    )
+    if text.startswith("-"):
+        raise lc.LedgerIOError(
+            "needs_user_confirmation",
+            "legacy source amount has a negative sign; ask user to confirm sign and type before converting",
+        )
+    if text.startswith("+"):
+        text = text[1:].strip()
+    return text
+
+
+def _clean_confirmed_amount(raw):
+    text = lc.normalize_amount_text(
+        raw,
+        lc.DEFAULT_AMOUNT_CURRENCY_SYMBOLS,
+        strip_thousands=True,
+    )
+    if text.startswith(("+", "-")):
+        raise lc.LedgerIOError("adapter_confirmation_invalid", "confirmed amount values must be non-negative")
     return text
 
 
@@ -114,8 +146,8 @@ def _is_refund_clue(remark):
 
 
 def _ensure_amounts_equal(first, second, decimals):
-    first_cents, first_error = lc.parse_decimal_cents(first, decimals)
-    second_cents, second_error = lc.parse_decimal_cents(second, decimals)
+    first_cents, first_error = lc.parse_decimal_cents(_clean_amount(first), decimals)
+    second_cents, second_error = lc.parse_decimal_cents(_clean_amount(second), decimals)
     if first_error is not None or second_error is not None:
         raise lc.LedgerIOError("adapter_row_invalid", "legacy row amount fields are malformed")
     if first_cents != second_cents:
@@ -123,7 +155,7 @@ def _ensure_amounts_equal(first, second, decimals):
 
 
 def _v3_rate_to_x1000(raw):
-    text = raw.strip()
+    text = lc.normalize_fullwidth_ascii(raw).strip()
     if text == "" or not UINT_RE.match(text):
         raise lc.LedgerIOError("rate_invalid", "legacy v3 rate_e8 must be a non-negative integer")
     value = int(text, 10)
@@ -324,7 +356,7 @@ def convert(state, ledger_ctx, resolutions):
             entry = _resolve_currency(currency_raw, ledger_ctx)
             out[13] = entry["code"]
         if version == "v1":
-            old_amount = cells[col["金额"]].strip()
+            old_amount = _clean_amount(cells[col["金额"]])
             if entry is None or entry["code"] == base_code:
                 out[4] = old_amount
             else:
@@ -341,16 +373,16 @@ def convert(state, ledger_ctx, resolutions):
                 values = foreign_res.get("values")
                 if not isinstance(values, dict):
                     raise lc.LedgerIOError("adapter_confirmation_invalid", "v1 foreign values are missing")
-                out[4] = values.get("base_amount", "").strip()
-                out[16] = values.get("orig_amount", "").strip()
-                out[17] = values.get("rate_x1000", "").strip()
+                out[4] = _clean_confirmed_amount(values.get("base_amount", ""))
+                out[16] = _clean_confirmed_amount(values.get("orig_amount", ""))
+                out[17] = lc.normalize_fullwidth_ascii(values.get("rate_x1000", "")).strip()
                 if out[4] == "" or out[16] == "" or out[17] == "":
                     raise lc.LedgerIOError("adapter_confirmation_invalid", "v1 foreign values are incomplete")
         elif version in ("v2", "v4"):
-            orig_text = cells[col["原币金额"]].strip()
-            base_text = cells[col["基准金额"]].strip()
-            amount_text = cells[col["金额"]].strip()
-            rate_text = cells[col["汇率x1000"]].strip()
+            orig_text = _clean_amount(cells[col["原币金额"]])
+            base_text = _clean_amount(cells[col["基准金额"]])
+            amount_text = _clean_amount(cells[col["金额"]])
+            rate_text = lc.normalize_fullwidth_ascii(cells[col["汇率x1000"]]).strip()
             if orig_text != "":
                 if amount_text != "" and entry is not None:
                     _ensure_amounts_equal(amount_text, orig_text, entry["decimals"])
@@ -371,10 +403,10 @@ def convert(state, ledger_ctx, resolutions):
                 if rate_text != "" and rate_text != "1000":
                     raise lc.LedgerIOError("adapter_row_invalid", "legacy base row has a non-identity rate")
         elif version == "v3":
-            orig_text = cells[col["原币金额"]].strip()
-            base_text = cells[col["基准金额"]].strip()
-            amount_text = cells[col["金额"]].strip()
-            rate_e8_text = cells[col["汇率e8"]].strip()
+            orig_text = _clean_amount(cells[col["原币金额"]])
+            base_text = _clean_amount(cells[col["基准金额"]])
+            amount_text = _clean_amount(cells[col["金额"]])
+            rate_e8_text = lc.normalize_fullwidth_ascii(cells[col["汇率e8"]]).strip()
             if orig_text != "":
                 rate_res = res_map.get("v3-rate-e8-half-up")
                 if rate_res is None or rate_res.get("choice") != V3_RATE_CONFIRM_CHOICE:

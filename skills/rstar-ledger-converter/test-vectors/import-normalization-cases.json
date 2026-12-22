@@ -1,0 +1,234 @@
+{
+  "schema": "rstar-import-normalization-cases.v1",
+  "notes": [
+    "All values are synthetic fixtures; no real bills, accounts, remarks, order numbers or personal paths.",
+    "Covers the Phase 1 Skill import normalization: encoding whitelist, strict failure on bad bytes, common date and amount cleaning, numeric XLSX date serials and parser limits.",
+    "Missing-item inventory names are returned only in the explicit local missing-items JSON output; validation errors and receipts never echo them."
+  ],
+  "encoding_cases": [
+    {
+      "id": "utf8-plain",
+      "kind": "text",
+      "encoding": "utf-8",
+      "text": "类型,日期,备注\n支出,2026-08-15 10:30:00,合成中文\n",
+      "expect_rows": 1,
+      "expect_remark": "合成中文"
+    },
+    {
+      "id": "utf8-bom",
+      "kind": "text",
+      "encoding": "utf-8-sig",
+      "text": "类型,日期,备注\n支出,2026-08-15 10:30:00,合成中文\n",
+      "expect_rows": 1,
+      "expect_remark": "合成中文"
+    },
+    {
+      "id": "gbk-whitelist",
+      "kind": "text",
+      "encoding": "gbk",
+      "text": "类型,日期,备注\n支出,2026-08-15 10:30:00,合成中文\n",
+      "expect_rows": 1,
+      "expect_remark": "合成中文"
+    },
+    {
+      "id": "bad-utf8-gbk-bytes",
+      "kind": "hex",
+      "hex": "80",
+      "expect_code": "invalid_utf8"
+    },
+    {
+      "id": "truncated-gbk-bytes",
+      "kind": "hex",
+      "hex": "81",
+      "expect_code": "invalid_utf8"
+    },
+    {
+      "id": "utf16-bom-rejected",
+      "kind": "hex",
+      "hex": "fffe3b00",
+      "expect_code": "unsupported_encoding"
+    },
+    {
+      "id": "utf32-bom-rejected",
+      "kind": "hex",
+      "hex": "fffe0000",
+      "expect_code": "unsupported_encoding"
+    },
+    {
+      "id": "nul-byte-rejected",
+      "kind": "text",
+      "encoding": "utf-8",
+      "text": "类型,日期,备注\n支出,2026-08-15 10:30:00,合成\u0000中文\n",
+      "expect_code": "invalid_char"
+    }
+  ],
+  "date_cases": [
+    {
+      "id": "iso-seconds",
+      "raw": "2026-08-15 10:30:00",
+      "expect_status": "ok",
+      "expect_text": "2026-08-15 10:30:00"
+    },
+    {
+      "id": "iso-without-seconds",
+      "raw": "2026-08-15 10:30",
+      "expect_status": "ok",
+      "expect_text": "2026-08-15 10:30:00"
+    },
+    {
+      "id": "slash-date-time",
+      "raw": "2026/8/5 9:05",
+      "expect_status": "ok",
+      "expect_text": "2026-08-05 09:05:00"
+    },
+    {
+      "id": "dot-date-time",
+      "raw": "2026.08.05 09:05:06",
+      "expect_status": "ok",
+      "expect_text": "2026-08-05 09:05:06"
+    },
+    {
+      "id": "chinese-date-time",
+      "raw": "2026年8月5日 9时05分",
+      "expect_status": "ok",
+      "expect_text": "2026-08-05 09:05:00"
+    },
+    {
+      "id": "compact-date-time",
+      "raw": "20260805090500",
+      "expect_status": "ok",
+      "expect_text": "2026-08-05 09:05:00"
+    },
+    {
+      "id": "date-only-ambiguous",
+      "raw": "2026-08-15",
+      "expect_status": "ambiguous"
+    },
+    {
+      "id": "chinese-date-only-ambiguous",
+      "raw": "2026年8月15日",
+      "expect_status": "ambiguous"
+    },
+    {
+      "id": "compact-date-only-ambiguous",
+      "raw": "20260815",
+      "expect_status": "ambiguous"
+    },
+    {
+      "id": "day-first-ambiguous",
+      "raw": "15-08-2026",
+      "expect_status": "ambiguous"
+    },
+    {
+      "id": "serial-text-not-guessed",
+      "raw": "46249.5",
+      "expect_status": "invalid"
+    },
+    {
+      "id": "impossible-calendar-date",
+      "raw": "2026-02-30 10:00",
+      "expect_status": "invalid"
+    }
+  ],
+  "serial_cases": [
+    {
+      "id": "excel-1900-fraction",
+      "raw": "46249.5",
+      "date1904": false,
+      "expect_text": "2026-08-15 12:00:00"
+    },
+    {
+      "id": "excel-1900-after-fake-leap",
+      "raw": "61",
+      "date1904": false,
+      "expect_text": "1900-03-01 00:00:00"
+    },
+    {
+      "id": "excel-1900-fake-leap-day-rejected",
+      "raw": "60",
+      "date1904": false,
+      "expect_error": "invalid_date"
+    },
+    {
+      "id": "excel-1904-epoch",
+      "raw": "1",
+      "date1904": true,
+      "expect_text": "1904-01-02 00:00:00"
+    },
+    {
+      "id": "excel-negative-serial-rejected",
+      "raw": "-1",
+      "date1904": false,
+      "expect_error": "invalid_date"
+    }
+  ],
+  "amount_cases": [
+    {
+      "id": "fullwidth-symbol-thousands",
+      "raw": "￥１，２３４．５０",
+      "strip_symbols": ["￥"],
+      "strip_thousands": true,
+      "expect_text": "1234.50"
+    },
+    {
+      "id": "leading-currency-symbol",
+      "raw": "$12.34",
+      "strip_symbols": ["$"],
+      "strip_thousands": false,
+      "expect_text": "12.34"
+    },
+    {
+      "id": "trailing-currency-symbol",
+      "raw": "12.34 USD",
+      "strip_symbols": [],
+      "strip_thousands": false,
+      "expect_text": "12.34 USD"
+    },
+    {
+      "id": "fullwidth-minus-preserved-for-signed",
+      "raw": "－１２．３４",
+      "strip_symbols": [],
+      "strip_thousands": false,
+      "expect_text": "-12.34"
+    },
+    {
+      "id": "thousands-not-stripped-without-confirmation",
+      "raw": "1,234.50",
+      "strip_symbols": [],
+      "strip_thousands": false,
+      "expect_text": "1,234.50"
+    },
+    {
+      "id": "thousands-stripped-when-confirmed",
+      "raw": "1,234.50",
+      "strip_symbols": [],
+      "strip_thousands": true,
+      "expect_text": "1234.50"
+    }
+  ],
+  "limit_constants": {
+    "MAX_CSV_BYTES": 67108864,
+    "MAX_XLSX_ZIP_BYTES": 67108864,
+    "MAX_DATA_ROWS": 50000,
+    "MAX_FIELD_BYTES": 1048576,
+    "MAX_ROW_BYTES": 4194304,
+    "MAX_XLSX_ZIP_ENTRIES": 256,
+    "MAX_XML_BYTES": 16777216,
+    "MAX_TOTAL_XML_BYTES": 50331648,
+    "MAX_MISSING_ITEMS": 200
+  },
+  "missing_item_required_fields": [
+    "kind",
+    "name",
+    "detail_type",
+    "parent_group_name",
+    "ambiguous",
+    "candidates",
+    "name_conflict",
+    "conflicting_parent_groups",
+    "suggested_actions",
+    "create_defaults",
+    "reference_count",
+    "referenced_rows"
+  ]
+}

@@ -2400,6 +2400,696 @@ def _read_csv_records(path):
     return raw, list(csv.reader(io.StringIO(text, newline="")))
 
 
+def _assert_ledger_error(fn, code, label):
+    try:
+        fn()
+    except ledger_common.LedgerIOError as exc:
+        _assert(exc.code == code, "%s: expected %s, got %s" % (label, code, exc.code))
+        return
+    raise TestFailure("%s: expected %s but call succeeded" % (label, code))
+
+
+def _make_import_context(path, groups=None):
+    obj = {
+        "schema": "rstar-book-context.v1",
+        "base_currency": "CNY",
+        "currencies": [
+            {"code": "CNY", "name": "人民币", "decimals": 2, "enabled": True, "deleted": False, "decimals_unknown": False},
+        ],
+        "accounts": ["示例银行卡"],
+        "members": [],
+        "groups": groups if groups is not None else {"支出": {"餐饮": ["咖啡"]}},
+    }
+    _write_json_file(path, obj)
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
+def _mapping_draft(source_header, source_raw, ctx_raw, bindings, amount_strategy, date_strategy):
+    target_columns = {}
+    for name in ledger_common.STANDARD_HEADERS:
+        target_columns[name] = None
+    for target, source in bindings.items():
+        target_columns[target] = source
+    return {
+        "schema": "rstar-mapping.v1",
+        "mapping_id": "synthetic-import-normalization",
+        "mapping_version": 1,
+        "status": "draft",
+        "source_format": "csv",
+        "source_header_row": 1,
+        "source_header_sha256": ledger_common.canonical_header_sha256(tuple(source_header)),
+        "source_file_sha256": _sha256_bytes(source_raw),
+        "context_sha256": _sha256_bytes(ctx_raw),
+        "target_columns": target_columns,
+        "constants": {},
+        "ignored_columns": [],
+        "enums": {},
+        "amount_strategy": amount_strategy,
+        "date_strategy": date_strategy,
+        "exclude_rules": [],
+        "ambiguities": [],
+        "confirmations": [],
+    }
+
+
+def _make_synthetic_xlsx(sheet_cells, styles_xml=None, date1904=False, rels_extra=b"", raw_sheet=None):
+    rels = (
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        b'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+        + rels_extra
+        + b'</Relationships>'
+    )
+    wbpr = b'<workbookPr date1904="1"/>' if date1904 else b""
+    wb = (
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        b'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        + wbpr
+        + b'<sheets><sheet name="\xe8\xb4\xa6\xe5\x8d\x95" sheetId="1" r:id="rId1"/></sheets></workbook>'
+    )
+    if raw_sheet is not None:
+        sheet = raw_sheet
+    else:
+        hdr_cells = "".join(
+            '<c r="%s1" t="inlineStr"><is><t>%s</t></is></c>' % (ledger_common._col_letters(i), name)
+            for i, name in enumerate(ledger_common.STANDARD_HEADERS)
+        )
+        sheet = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+            '<row r="1">' + hdr_cells + '</row><row r="2">' + sheet_cells + '</row>'
+            '</sheetData></worksheet>'
+        ).encode("utf-8")
+    entries = [
+        ("xl/workbook.xml", wb),
+        ("xl/_rels/workbook.xml.rels", rels),
+        ("xl/worksheets/sheet1.xml", sheet),
+    ]
+    if styles_xml is not None:
+        entries.append(("xl/styles.xml", styles_xml))
+    return _make_xlsx_with_entries(entries)
+
+
+def test_import_source_normalization(layout):
+    skill_dir = layout["skill_dir"]
+    vec_path = os.path.join(skill_dir, "test-vectors", "import-normalization-cases.json")
+    _assert(os.path.isfile(vec_path), "missing test-vectors/import-normalization-cases.json")
+    with open(vec_path, "r", encoding="utf-8") as handle:
+        data = json.load(handle)
+    _assert(data.get("schema") == "rstar-import-normalization-cases.v1", "import normalization vector schema mismatch")
+    steps = 0
+
+    # Encoding whitelist and strict failure without replacement.
+    for case in data.get("encoding_cases", []):
+        if case["kind"] == "text":
+            raw = case["text"].encode(case["encoding"])
+        else:
+            raw = bytes.fromhex(case["hex"])
+        if case.get("expect_code"):
+            _assert_ledger_error(
+                lambda raw=raw: ledger_common.read_csv_bytes(raw),
+                case["expect_code"],
+                "encoding " + case["id"],
+            )
+        else:
+            header, rows = ledger_common.read_csv_bytes(raw)
+            _assert(len(rows) == case["expect_rows"], "encoding rows mismatch: " + case["id"])
+            _assert(rows[0][1][2] == case["expect_remark"], "encoding remark mismatch: " + case["id"])
+        steps += 1
+
+    # Shared date normalization and ambiguity signals.
+    for case in data.get("date_cases", []):
+        text, status = ledger_common.normalize_source_datetime(case["raw"])
+        _assert(status == case["expect_status"], "date case %s status=%s" % (case["id"], status))
+        if status == "ok":
+            _assert(text == case["expect_text"], "date case %s text=%r" % (case["id"], text))
+        steps += 1
+
+    # Exact Excel serial conversion without float.
+    for case in data.get("serial_cases", []):
+        text, error_code = ledger_common.excel_serial_to_datetime_text(
+            case["raw"], date1904=case.get("date1904", False)
+        )
+        if case.get("expect_error"):
+            _assert(error_code == case["expect_error"], "serial case %s code=%s" % (case["id"], error_code))
+        else:
+            _assert(error_code is None and text == case["expect_text"], "serial case %s text=%r" % (case["id"], text))
+        steps += 1
+
+    # Amount normalization is explicit and preserves unconfirmed thousands/signs.
+    for case in data.get("amount_cases", []):
+        value = ledger_common.normalize_amount_text(
+            case["raw"], case.get("strip_symbols", []), case.get("strip_thousands", False)
+        )
+        _assert(value == case["expect_text"], "amount case %s got %r" % (case["id"], value))
+        steps += 1
+
+    for name, expected in data.get("limit_constants", {}).items():
+        _assert(getattr(ledger_common, name) == expected, "limit constant mismatch: " + name)
+        steps += 1
+
+    # CSV field and row byte limits.
+    _assert_ledger_error(
+        lambda: ledger_common.read_csv_bytes(b"a" * (ledger_common.MAX_FIELD_BYTES + 1)),
+        "field_too_large",
+        "csv field limit",
+    )
+    steps += 1
+    header_line = ",".join(ledger_common.STANDARD_HEADERS)
+    big_row = ",".join(["a" * 900000] * 5)
+    _assert_ledger_error(
+        lambda: ledger_common.read_csv_bytes((header_line + "\n" + big_row + "\n").encode("utf-8")),
+        "row_too_large",
+        "csv row limit",
+    )
+    steps += 1
+
+    # Synthetic XLSX numeric date styles and malicious container/XML checks.
+    styles_date = (
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        b'<cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>'
+    )
+    styles_custom = (
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        b'<numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy-mm-dd hh:mm:ss"/></numFmts>'
+        b'<cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs></styleSheet>'
+    )
+    styles_plain = (
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        b'<cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="0"/></cellXfs></styleSheet>'
+    )
+    date_cells = (
+        '<c r="A2" t="inlineStr"><is><t>支出</t></is></c>'
+        '<c r="B2" s="1"><v>46249.4375</v></c>'
+        '<c r="C2" t="inlineStr"><is><t>餐饮</t></is></c>'
+        '<c r="F2" t="inlineStr"><is><t>示例银行卡</t></is></c>'
+    )
+    for label, styles in (("builtin-date-style", styles_date), ("custom-date-style", styles_custom)):
+        payload = _make_synthetic_xlsx(date_cells, styles_xml=styles)
+        _sheet, _header, rows, legacy = ledger_common.read_xlsx_bytes(payload)
+        _assert(not legacy and rows[0][1][1] == "2026-08-15 10:30:00", label + " mismatch")
+        steps += 1
+    plain_payload = _make_synthetic_xlsx(
+        '<c r="A2" t="inlineStr"><is><t>支出</t></is></c><c r="B2" s="1"><v>12.34</v></c>',
+        styles_xml=styles_plain,
+    )
+    _sheet, _header, rows, _legacy = ledger_common.read_xlsx_bytes(plain_payload)
+    _assert(rows[0][1][1] == "12.34", "non-date numeric cell changed")
+    steps += 1
+    _assert_ledger_error(
+        lambda: ledger_common.read_xlsx_bytes(
+            _make_synthetic_xlsx(
+                '<c r="A2" t="inlineStr"><is><t>支出</t></is></c><c r="B2" s="1"><v>60</v></c>',
+                styles_xml=styles_date,
+            )
+        ),
+        "invalid_date",
+        "xlsx serial 60",
+    )
+    steps += 1
+    date1904_payload = _make_synthetic_xlsx(
+        '<c r="A2" t="inlineStr"><is><t>支出</t></is></c><c r="B2" s="1"><v>1</v></c>',
+        styles_xml=styles_date,
+        date1904=True,
+    )
+    _sheet, _header, rows, _legacy = ledger_common.read_xlsx_bytes(date1904_payload)
+    _assert(rows[0][1][1] == "1904-01-02 00:00:00", "xlsx date1904 mismatch")
+    steps += 1
+    _assert_ledger_error(
+        lambda: ledger_common.read_xlsx_bytes(
+            _make_synthetic_xlsx('<c r="A2"><f>1+1</f><v>2</v></c>')
+        ),
+        "formula_not_allowed",
+        "xlsx formula",
+    )
+    steps += 1
+    _assert_ledger_error(
+        lambda: ledger_common.read_xlsx_bytes(
+            _make_synthetic_xlsx(date_cells, styles_xml=styles_date, raw_sheet=b'<!DOCTYPE x [<!ENTITY a "b">]><worksheet/>')
+        ),
+        "xml_dtd_forbidden",
+        "xlsx dtd",
+    )
+    steps += 1
+    _assert_ledger_error(
+        lambda: ledger_common.read_xlsx_bytes(
+            _make_xlsx_with_entries([
+                ("xl/workbook.xml", b"<x/>"),
+                ("../evil.xml", b"<x/>"),
+                ("xl/_rels/workbook.xml.rels", b"<Relationships/>"),
+            ])
+        ),
+        "unsafe_zip_path",
+        "xlsx traversal",
+    )
+    steps += 1
+    rels_extra = (
+        b'<Relationship Id="rId9" Type="x" Target="https://example.invalid/a" TargetMode="External"/>'
+    )
+    _assert_ledger_error(
+        lambda: ledger_common.read_xlsx_bytes(_make_synthetic_xlsx(date_cells, styles_xml=styles_date, rels_extra=rels_extra)),
+        "external_link_forbidden",
+        "xlsx external link",
+    )
+    steps += 1
+    normal_pairs = _zip_pairs(_make_synthetic_xlsx(date_cells, styles_xml=styles_date))
+    dup_payload = _zip_bytes_from_pairs(normal_pairs + [("xl/workbook.xml", normal_pairs[0][1])])
+    _assert_ledger_error(lambda: ledger_common.read_xlsx_bytes(dup_payload), "duplicate_zip_entry", "xlsx duplicate entry")
+    steps += 1
+    many_payload = _zip_bytes_from_pairs(
+        normal_pairs + [("junk-%d" % i, b"x") for i in range(ledger_common.MAX_XLSX_ZIP_ENTRIES + 1)]
+    )
+    _assert_ledger_error(lambda: ledger_common.read_xlsx_bytes(many_payload), "xlsx_too_many_entries", "xlsx entries limit")
+    steps += 1
+    symlink_buf = io.BytesIO()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        with zipfile.ZipFile(symlink_buf, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for name, body in normal_pairs:
+                archive.writestr(name, body)
+            info = zipfile.ZipInfo("xl/link", date_time=(2020, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o120777 << 16
+            archive.writestr(info, b"target")
+    _assert_ledger_error(lambda: ledger_common.read_xlsx_bytes(symlink_buf.getvalue()), "unsafe_zip_entry", "xlsx symlink")
+    steps += 1
+    compressed_buf = io.BytesIO()
+    with zipfile.ZipFile(compressed_buf, "w", compression=zipfile.ZIP_BZIP2) as archive:
+        archive.writestr("xl/workbook.xml", b"<x/>")
+    _assert_ledger_error(
+        lambda: ledger_common.read_xlsx_bytes(compressed_buf.getvalue()),
+        "unsupported_compression",
+        "xlsx unsupported compression",
+    )
+    steps += 1
+    _assert_ledger_error(
+        lambda: ledger_common.read_xlsx_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"x" * 16),
+        "encrypted_file",
+        "xlsx OLE encrypted",
+    )
+    steps += 1
+    _assert_ledger_error(
+        lambda: ledger_common.read_xlsx_bytes(
+            _make_synthetic_xlsx(
+                '<c r="A2" t="inlineStr"><is><t>' + ("a" * (ledger_common.MAX_FIELD_BYTES + 8)) + '</t></is></c>'
+            )
+        ),
+        "field_too_large",
+        "xlsx field limit",
+    )
+    steps += 1
+    _assert_ledger_error(
+        lambda: ledger_common.read_xlsx_bytes(
+            _make_synthetic_xlsx(
+                "".join(
+                    '<c r="%s2" t="inlineStr"><is><t>%s</t></is></c>'
+                    % (ledger_common._col_letters(i), "a" * 900000)
+                    for i in range(5)
+                )
+            )
+        ),
+        "row_too_large",
+        "xlsx row limit",
+    )
+    steps += 1
+
+    # Encrypted ZIP flag check uses a real temporary file.
+    tmp = tempfile.mkdtemp(prefix="rstar-normalization-selftest-")
+    try:
+        enc_path = os.path.join(tmp, "flagged.xlsx")
+        with open(enc_path, "wb") as handle:
+            handle.write(_make_synthetic_xlsx(date_cells, styles_xml=styles_date))
+        _set_zip_encrypted_flag(enc_path)
+        with open(enc_path, "rb") as handle:
+            flagged_raw = handle.read()
+        _assert_ledger_error(
+            lambda: ledger_common.read_xlsx_bytes(flagged_raw),
+            "encrypted_zip",
+            "xlsx encrypted zip flag",
+        )
+        steps += 1
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    # Legacy CSV adapter normalizes dates/amounts and asks for confirmation on ambiguity.
+    tmp = tempfile.mkdtemp(prefix="rstar-adapter-normalization-selftest-")
+    try:
+        ctx_path = os.path.join(tmp, "context.json")
+        ctx_raw = _make_import_context(ctx_path)
+        ledger_ctx = ledger_common.parse_strict_context_bytes(ctx_raw)
+        v4_header = list(ledger_common.LEGACY_CSV_V4_HEADER)
+        v4_row = [
+            "支出", "2026/8/15 10:30", "餐饮", "咖啡", "￥1,234.50", "示例银行卡", "", "", "合成", "", "CNY", "", "", "",
+        ]
+        v4_bytes = ledger_common.write_csv_bytes(v4_header, [v4_row], include_bom=True)
+        v4_path = os.path.join(tmp, "legacy-v4.csv")
+        with open(v4_path, "wb") as handle:
+            handle.write(v4_bytes)
+        state = convert_rstar_legacy_csv.load_source(v4_path, v4_bytes, ctx_raw, ledger_ctx, None)
+        result = convert_rstar_legacy_csv.convert(state, ledger_ctx, [])
+        _assert(
+            result["rows"][0][1] == "2026-08-15 10:30:00" and result["rows"][0][4] == "1234.50",
+            "legacy CSV normalization mismatch: %s" % (result["rows"][0],),
+        )
+        steps += 1
+        bad_date_bytes = ledger_common.write_csv_bytes(
+            v4_header,
+            [["支出", "2026-08-15", "餐饮", "咖啡", "12.34", "示例银行卡", "", "", "合成敏感备注", "", "CNY", "", "", ""]],
+            include_bom=True,
+        )
+        bad_date_path = os.path.join(tmp, "legacy-v4-ambiguous.csv")
+        with open(bad_date_path, "wb") as handle:
+            handle.write(bad_date_bytes)
+        ambiguous_out = os.path.join(tmp, "legacy-v4-ambiguous.confirmed.json")
+        rc, out, err = _run_cli(
+            convert_rstar_legacy_csv.main,
+            ["confirm", "--source", bad_date_path, "--context", ctx_path, "--out", ambiguous_out],
+            stdin_text="CONFIRM\n",
+        )
+        _assert(rc == 1, "legacy ambiguous date confirm should fail")
+        _assert(_last_json_line(out)["errors"][0]["code"] == "needs_user_confirmation", "legacy ambiguous date code mismatch")
+        error_payload_text = json.dumps(_last_json_line(out), ensure_ascii=False)
+        _assert(
+            "2026-08-15" not in error_payload_text and "合成敏感备注" not in error_payload_text,
+            "legacy ambiguous date error leaked source text",
+        )
+        _assert(not os.path.exists(ambiguous_out), "legacy ambiguous date left confirmed output")
+        steps += 1
+
+        # Legacy six-sheet XLSX normalizes numeric date cells with date style.
+        fixture_path = os.path.join(skill_dir, "examples", "legacy-fixtures", "rstar-legacy-6sheet.xlsx")
+        with open(fixture_path, "rb") as handle:
+            fixture_raw = handle.read()
+        pairs = _zip_pairs(fixture_raw)
+        pairs = _zip_replace(
+            pairs,
+            "xl/worksheets/sheet1.xml",
+            lambda body: _must_replace_bytes(
+                body,
+                '<c r="A2" t="inlineStr"><is><t xml:space="preserve">2026-08-15 10:30</t></is></c>'.encode("utf-8"),
+                '<c r="A2" s="1"><v>46249.4375</v></c>'.encode("utf-8"),
+            ),
+        )
+        pairs.append(("xl/styles.xml", styles_date))
+        mutated_xlsx = _zip_bytes_from_pairs(pairs)
+        xlsx_path = os.path.join(tmp, "legacy-6sheet-numeric-date.xlsx")
+        with open(xlsx_path, "wb") as handle:
+            handle.write(mutated_xlsx)
+        state = convert_rstar_legacy_xlsx.load_source(xlsx_path, mutated_xlsx, ctx_raw, ledger_ctx, None)
+        result = convert_rstar_legacy_xlsx.convert(state, ledger_ctx, [])
+        _assert(result["rows"][0][1] == "2026-08-15 10:30:00", "legacy XLSX numeric date normalization mismatch")
+        steps += 1
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return steps
+
+
+def test_missing_items_and_mapping_normalization(layout):
+    tmp = tempfile.mkdtemp(prefix="rstar-missing-items-selftest-")
+    steps = 0
+    try:
+        # 1) Auto date + signed amount cleaning runs end-to-end to strict output.
+        ctx_path = os.path.join(tmp, "ctx.json")
+        ctx_raw = _make_import_context(
+            ctx_path,
+            {"支出": {"餐饮": ["咖啡"]}, "收入": {"餐饮": ["咖啡"]}},
+        )
+        source_header = ["类型", "日期", "金额", "大类", "小类", "账户", "备注"]
+        source_rows = [
+            ["收入", "2026/8/5 9:05", "￥１，２３４．５０", "餐饮", "咖啡", "示例银行卡", "合成 A"],
+            ["收入", "2026年8月6日 10时05分", "－５．００", "餐饮", "咖啡", "示例银行卡", "合成 B"],
+        ]
+        source_raw = ledger_common.write_csv_bytes(source_header, source_rows, include_bom=True)
+        source_path = os.path.join(tmp, "auto.csv")
+        with open(source_path, "wb") as handle:
+            handle.write(source_raw)
+        bindings = {
+            "类型": "类型",
+            "日期": "日期",
+            "大类": "大类",
+            "小类": "小类",
+            "金额": "金额",
+            "账户": "账户",
+            "备注": "备注",
+        }
+        draft = _mapping_draft(
+            source_header,
+            source_raw,
+            ctx_raw,
+            bindings,
+            {"mode": "signed", "negative_type": "支出", "positive_type": "收入", "strip_symbols": ["￥"], "strip_thousands": True},
+            {"mode": "auto"},
+        )
+        draft_path = os.path.join(tmp, "auto.mapping.draft.json")
+        _write_json_file(draft_path, draft)
+        confirmed_path = os.path.join(tmp, "auto.mapping.confirmed.json")
+        rc, out, err = _run_cli(safe_convert.main, [
+            "confirm", "--source", source_path, "--mapping", draft_path,
+            "--context", ctx_path, "--out", confirmed_path,
+        ], stdin_text="CONFIRM\n")
+        _assert(rc == 0, "auto mapping confirm failed: %s %s" % (out, err))
+        out_csv = os.path.join(tmp, "auto.out.csv")
+        receipt_dir = os.path.join(tmp, "receipts")
+        rc, out, err = _run_cli(safe_convert.main, [
+            "run", "--source", source_path, "--mapping", confirmed_path,
+            "--context", ctx_path, "--out", out_csv, "--receipt-dir", receipt_dir,
+        ])
+        _assert(rc == 0, "auto mapping run failed: %s %s" % (out, err))
+        run_payload = json.loads(out)
+        _assert(
+            run_payload.get("ok") is True
+            and run_payload.get("mode") == "strict_context"
+            and run_payload.get("deliverable") is True
+            and run_payload.get("verdict") == "ok"
+            and run_payload.get("input_data_rows") == 2
+            and run_payload.get("output_data_rows") == 2,
+            "auto mapping run output shape mismatch: %s" % out,
+        )
+        _assert("合成" not in out and str(tmp) not in out, "auto mapping run output leaked source/path")
+        rc, out, err = _run_cli(validate_ledger_table.main, [
+            out_csv, "--ledger-context", ctx_path, "--json",
+        ])
+        _assert(rc == 0, "normalized output validation failed: %s %s" % (out, err))
+        _assert(
+            out == '{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":2,"total_errors":0,"truncated":false,"errors":[]}\n',
+            "normalized output exact JSON mismatch: %r" % out,
+        )
+        with open(out_csv, "rb") as handle:
+            output_raw = handle.read()
+        out_header, out_rows = ledger_common.read_csv_bytes(output_raw)
+        _assert(out_header == ledger_common.STANDARD_HEADERS, "normalized output header mismatch")
+        _assert(b"h1:" not in output_raw, "v1 normalized output must not contain h1 keys")
+        cells_a = out_rows[0][1]
+        cells_b = out_rows[1][1]
+        _assert(
+            cells_a[0] == "收入" and cells_a[1] == "2026-08-05 09:05:00" and cells_a[4] == "1234.50",
+            "auto mapping row A mismatch: %s" % cells_a,
+        )
+        _assert(
+            cells_b[0] == "支出" and cells_b[1] == "2026-08-06 10:05:00" and cells_b[4] == "5.00",
+            "auto mapping row B mismatch: %s" % cells_b,
+        )
+        steps += 1
+        receipt_files = []
+        for dirpath, _dirnames, filenames in os.walk(receipt_dir):
+            for name in filenames:
+                if name == "rstar-artifact-receipt.v1.json":
+                    receipt_files.append(os.path.join(dirpath, name))
+        _assert(len(receipt_files) == 1, "expected one normalized receipt")
+        with open(receipt_files[0], "r", encoding="utf-8") as handle:
+            receipt = json.load(handle)
+        _assert(
+            receipt.get("verdict") == "ok" and receipt.get("mode") == "strict_context",
+            "normalized receipt verdict mismatch",
+        )
+        with open(receipt_files[0], "rb") as handle:
+            receipt_raw = handle.read()
+        _assert(b"h1:" not in receipt_raw and str(tmp).encode("utf-8") not in receipt_raw, "receipt leaked path/h1")
+        steps += 1
+
+        # 2) Ambiguous auto date asks the user instead of guessing a default time.
+        amb_header = ["类型", "日期", "金额", "大类", "小类", "账户", "备注"]
+        amb_rows = [["支出", "2026-08-15", "88.88", "餐饮", "咖啡", "示例银行卡", "合成敏感备注"]]
+        amb_raw = ledger_common.write_csv_bytes(amb_header, amb_rows, include_bom=True)
+        amb_path = os.path.join(tmp, "ambiguous.csv")
+        with open(amb_path, "wb") as handle:
+            handle.write(amb_raw)
+        amb_draft = _mapping_draft(
+            amb_header,
+            amb_raw,
+            ctx_raw,
+            bindings,
+            {"mode": "direct"},
+            {"mode": "auto"},
+        )
+        amb_mapping_path = os.path.join(tmp, "ambiguous.mapping.draft.json")
+        _write_json_file(amb_mapping_path, amb_draft)
+        rc, out, err = _run_cli(safe_convert.main, [
+            "preview", "--source", amb_path, "--mapping", amb_mapping_path, "--context", ctx_path,
+        ])
+        _assert(rc == 1 and _last_json_line(out)["errors"][0]["code"] == "needs_user_confirmation", "ambiguous auto date mismatch")
+        _assert("2026-08-15" not in out and "88.88" not in out and "合成敏感备注" not in out, "ambiguous error leaked source text")
+        steps += 1
+
+        # 3) Missing-item inventory lists names only in explicit local JSON; draft is accepted.
+        inv_ctx_path = os.path.join(tmp, "inv-ctx.json")
+        inv_ctx_raw = _make_import_context(
+            inv_ctx_path,
+            {"支出": {"餐饮": ["咖啡"]}, "借贷": {"借出": ["借出"]}},
+        )
+        inv_header = ["类型", "日期", "大类", "小类", "金额", "账户", "对方账户", "借贷对方", "币种", "备注"]
+        inv_rows = [
+            ["支出", "2026-08-15 10:00:00", "交通", "公交", "12.34", "缺账户", "", "", "USD", "合成一"],
+            ["支出", "2026-08-15 10:01:00", "餐饮", "其他", "1.00", "示例银行卡", "", "", "CNY", "合成二"],
+            ["支出", "2026-08-15 10:02:00", "交通", "其他", "2.00", "示例银行卡", "", "", "CNY", "合成三"],
+            ["借贷", "2026-08-15 10:03:00", "借出", "借出", "3.00", "示例银行卡", "", "缺成员", "CNY", "合成四"],
+            ["支出", "2026-13-40 10:04:00", "交通", "公交", "4.00", "坏行账户", "", "", "CNY", "合成坏行"],
+        ]
+        inv_source_raw = ledger_common.write_csv_bytes(inv_header, inv_rows, include_bom=True)
+        inv_source_path = os.path.join(tmp, "missing.csv")
+        with open(inv_source_path, "wb") as handle:
+            handle.write(inv_source_raw)
+        inv_bindings = {
+            "类型": "类型",
+            "日期": "日期",
+            "大类": "大类",
+            "小类": "小类",
+            "金额": "金额",
+            "账户": "账户",
+            "对方账户": "对方账户",
+            "借贷对方": "借贷对方",
+            "币种": "币种",
+            "备注": "备注",
+        }
+        inv_draft = _mapping_draft(
+            inv_header,
+            inv_source_raw,
+            inv_ctx_raw,
+            inv_bindings,
+            {"mode": "direct"},
+            {"mode": "standard"},
+        )
+        inv_draft["source_file_sha256"] = _sha256_bytes(inv_source_raw)
+        inv_draft["context_sha256"] = _sha256_bytes(inv_ctx_raw)
+        inv_mapping_path = os.path.join(tmp, "missing.mapping.draft.json")
+        _write_json_file(inv_mapping_path, inv_draft)
+        inv_out = os.path.join(tmp, "missing-items.json")
+        entries_before = set(os.listdir(tmp))
+        rc, out, err = _run_cli(safe_convert.main, [
+            "missing-items", "--source", inv_source_path, "--mapping", inv_mapping_path,
+            "--context", inv_ctx_path, "--out", inv_out,
+        ])
+        _assert(rc == 0, "missing-items command failed: %s %s" % (out, err))
+        summary = json.loads(out)
+        _assert(
+            summary.get("ok") is True
+            and summary.get("mode") == "strict_context"
+            and summary.get("deliverable") is True
+            and summary.get("command") == "missing-items"
+            and summary.get("total_errors") == 0
+            and summary.get("missing_item_count") == 7,
+            "missing-items summary mismatch: %s" % out,
+        )
+        for leaked in ("缺账户", "交通", "公交", "缺成员", "坏行账户", "99.99", str(tmp)):
+            _assert(leaked not in out, "missing-items summary leaked name/path: " + leaked)
+        entries_after = set(os.listdir(tmp))
+        _assert(entries_after - entries_before == {"missing-items.json"}, "missing-items command wrote unexpected files/receipts")
+        with open(inv_out, "rb") as handle:
+            inv_raw = handle.read()
+        _assert(summary.get("output_sha256") == _sha256_bytes(inv_raw), "missing-items output hash mismatch")
+        inventory = json.loads(inv_raw.decode("utf-8"))
+        _assert(
+            inventory.get("ok") is True
+            and inventory.get("mode") == "strict_context"
+            and inventory.get("deliverable") is True
+            and inventory.get("command") == "missing-items"
+            and inventory.get("total_errors") == 0
+            and inventory.get("missing_item_count") == 7
+            and inventory.get("missing_items_truncated") is False,
+            "missing-items inventory shape mismatch",
+        )
+        _assert(len(inventory["missing_items"]) == 7, "missing-items list length mismatch")
+        required_fields = set(json.load(open(
+            os.path.join(layout["skill_dir"], "test-vectors", "import-normalization-cases.json"),
+            "r",
+            encoding="utf-8",
+        )).get("missing_item_required_fields", []))
+        _assert(required_fields, "missing-item required field vector missing")
+        by_key = {}
+        for item in inventory["missing_items"]:
+            _assert(required_fields <= set(item.keys()), "missing item lacks required fields: %s" % sorted(item.keys()))
+            _assert(item["ambiguous"] is False and item["candidates"] == [], "synthetic missing item must not be ambiguous")
+            by_key[(item["kind"], item["name"], item["detail_type"], item["parent_group_name"])] = item
+        _assert(("account", "缺账户", 0, "") in by_key, "missing account not listed")
+        _assert(("group", "交通", 0, "") in by_key, "missing group not listed")
+        _assert(("category", "公交", 0, "交通") in by_key, "missing category not listed")
+        _assert(("category", "其他", 0, "餐饮") in by_key, "missing category under 餐饮 not listed")
+        _assert(("category", "其他", 0, "交通") in by_key, "missing category under 交通 not listed")
+        _assert(("member", "缺成员", 0, "") in by_key, "missing member not listed")
+        _assert(("currency", "USD", 0, "") in by_key, "missing currency not listed")
+        _assert(("account", "坏行账户", 0, "") not in by_key, "core-invalid row leaked into missing items")
+        conflict_a = by_key[("category", "其他", 0, "餐饮")]
+        conflict_b = by_key[("category", "其他", 0, "交通")]
+        _assert(
+            conflict_a["name_conflict"] is True
+            and conflict_b["name_conflict"] is True
+            and conflict_a["conflicting_parent_groups"] == ["交通", "餐饮"]
+            and conflict_b["conflicting_parent_groups"] == ["交通", "餐饮"],
+            "category name_conflict inventory mismatch",
+        )
+        json_currency = by_key[("currency", "USD", 0, "")]
+        _assert(
+            json_currency["suggested_actions"] == ["map_existing"] and json_currency["create_defaults"] is None,
+            "currency item should only allow map_existing",
+        )
+        _assert(
+            by_key[("account", "缺账户", 0, "")]["referenced_rows"] == [2]
+            and by_key[("group", "交通", 0, "")]["referenced_rows"] == [2, 4],
+            "missing item referenced rows mismatch",
+        )
+        steps += 1
+
+        # Draft missing-items inventory also works without --out on stdout as explicit local JSON.
+        rc, out, err = _run_cli(safe_convert.main, [
+            "missing-items", "--source", inv_source_path, "--mapping", inv_mapping_path, "--context", inv_ctx_path,
+        ])
+        _assert(rc == 0, "stdout missing-items failed: %s %s" % (out, err))
+        stdout_inventory = json.loads(out)
+        _assert(
+            stdout_inventory.get("ok") is True and len(stdout_inventory.get("missing_items", [])) == 7,
+            "stdout missing-items inventory mismatch",
+        )
+        steps += 1
+
+        # Confirm the draft then run: strict context rejection must not echo names/amounts/paths.
+        inv_confirmed = os.path.join(tmp, "missing.mapping.confirmed.json")
+        rc, out, err = _run_cli(safe_convert.main, [
+            "confirm", "--source", inv_source_path, "--mapping", inv_mapping_path,
+            "--context", inv_ctx_path, "--out", inv_confirmed,
+        ], stdin_text="CONFIRM\n")
+        _assert(rc == 0, "missing-items draft confirm failed: %s %s" % (out, err))
+        bad_out = os.path.join(tmp, "should-not-exist.csv")
+        bad_receipts = os.path.join(tmp, "missing-receipts")
+        rc, out, err = _run_cli(safe_convert.main, [
+            "run", "--source", inv_source_path, "--mapping", inv_confirmed,
+            "--context", inv_ctx_path, "--out", bad_out, "--receipt-dir", bad_receipts,
+        ])
+        _assert(rc == 1, "missing items run should be rejected")
+        _assert(_last_json_line(out)["errors"][0]["code"] in ("group_missing", "account_missing"), "missing items run code mismatch")
+        for leaked in ("缺账户", "交通", "公交", "其他", "缺成员", "12.34", str(tmp)):
+            _assert(leaked not in out, "missing items run error leaked name/amount/path: " + leaked)
+        _assert(not os.path.exists(bad_out) and not os.path.exists(bad_receipts), "missing items run left output/receipts")
+        steps += 1
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return steps
+
+
 def test_mapping_flow(layout):
     skill_dir = layout["skill_dir"]
     tmp = tempfile.mkdtemp(prefix="rstar-mapping-flow-selftest-")
@@ -3653,11 +4343,16 @@ def main(argv):
         n_scripts = test_ast_purity(layout)
         n_samples = test_templates_and_examples(layout)
         n_vectors = test_vectors(layout)
-        n_security = test_xlsx_security_and_legacy()
+        n_security = test_xlsx_security_and_legacy() + test_import_source_normalization(layout)
         n_rt = test_roundtrip_and_desensitization()
         n_strict = test_strict_context_enforcement(layout)
         n_wizard = test_make_book_context()
-        n_safe = test_safe_convert(layout) + test_mapping_flow(layout) + test_third_party_header_vectors(layout)
+        n_safe = (
+            test_safe_convert(layout)
+            + test_mapping_flow(layout)
+            + test_third_party_header_vectors(layout)
+            + test_missing_items_and_mapping_normalization(layout)
+        )
         n_legacy = test_legacy_adapters(layout)
         n_photo_examples = test_photo_examples(layout)
         n_photo_vectors = test_photo_vectors(layout)

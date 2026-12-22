@@ -77,6 +77,8 @@ def _print_usage(stream):
         "--context <book-context.v1.json> --out <out.csv|out.xlsx> [--receipt-dir <dir>]\n"
         "       safe_convert.py verify --source <src.csv|src.xlsx> --mapping <confirmed.json> "
         "--context <book-context.v1.json> --artifact <out.csv|out.xlsx> [--receipt-dir <dir>]\n"
+        "       safe_convert.py missing-items --source <src.csv|src.xlsx> --mapping <draft-or-confirmed.json> "
+        "--context <book-context.v1.json> [--out <missing-items.json>]\n"
     )
 
 
@@ -86,7 +88,7 @@ def _parse_args(argv):
     command = argv[0]
     if command in ("-h", "--help"):
         return "HELP", None
-    if command not in ("preview", "run", "verify", "confirm"):
+    if command not in ("preview", "run", "verify", "confirm", "missing-items"):
         return None, "unknown subcommand"
     opts = {
         "command": command,
@@ -102,6 +104,7 @@ def _parse_args(argv):
         "run": ("source", "mapping", "context", "out", "receipt_dir"),
         "verify": ("source", "mapping", "context", "artifact", "receipt_dir"),
         "confirm": ("source", "mapping", "context", "out"),
+        "missing-items": ("source", "mapping", "context", "out"),
     }[command]
     index = 1
     while index < len(argv):
@@ -312,7 +315,11 @@ def _validate_date_strategy(strategy):
         if not isinstance(fmt, str) or fmt == "":
             raise lc.LedgerIOError("mapping_invalid", "date_strategy format must be a non-empty string")
         return
-    raise lc.LedgerIOError("mapping_invalid", "date_strategy mode must be standard or strptime")
+    if mode == "auto":
+        if set(strategy.keys()) != {"mode"}:
+            raise lc.LedgerIOError("mapping_invalid", "auto date_strategy only accepts mode")
+        return
+    raise lc.LedgerIOError("mapping_invalid", "date_strategy mode must be standard, strptime or auto")
 
 
 def _validate_ambiguities(raw_ambiguities):
@@ -560,24 +567,20 @@ def _validate_mapping(mapping, fmt, header, source_raw, context_raw, require_con
 
 
 def _clean_amount_text(raw, strategy):
-    text = raw.strip()
-    symbols = strategy.get("strip_symbols", [])
-    changed = True
-    while changed:
-        changed = False
-        for symbol in symbols:
-            if text.startswith(symbol):
-                text = text[len(symbol):].strip()
-                changed = True
-            if text.endswith(symbol):
-                text = text[:-len(symbol)].strip()
-                changed = True
-    if strategy.get("strip_thousands", False):
-        text = text.replace(",", "")
-    return text.strip()
+    return lc.normalize_amount_text(
+        raw,
+        strategy.get("strip_symbols", []),
+        bool(strategy.get("strip_thousands", False)),
+    )
 
 
-def _convert_rows(mapping, header, source_rows, ledger_ctx):
+def _map_rows_to_output(mapping, header, source_rows):
+    """Apply column mapping/enums/date/amount strategies without context checks.
+
+    Returns (mapped list of (source_row_num, values), excluded list). This is
+    shared by strict conversion and the local missing-items inventory so both
+    interpret mapping/cleaning rules identically.
+    """
     target_columns = mapping["target_columns"]
     constants = mapping["constants"]
     enums = mapping["enums"]
@@ -587,7 +590,7 @@ def _convert_rows(mapping, header, source_rows, ledger_ctx):
     column_index = {}
     for index, name in enumerate(header):
         column_index[name] = index
-    output_rows = []
+    mapped = []
     excluded = []
     for source_row, cells in source_rows:
         if len(cells) != len(header):
@@ -636,6 +639,17 @@ def _convert_rows(mapping, header, source_rows, ledger_ctx):
             except ValueError:
                 raise lc.LedgerIOError("invalid_date", "source date does not match mapping date format")
             values[1] = parsed.strftime("%Y-%m-%d %H:%M:%S")
+        elif date_strategy["mode"] == "auto":
+            formatted, status = lc.normalize_source_datetime(values[1])
+            if status == "ok":
+                values[1] = formatted
+            elif status == "ambiguous":
+                raise lc.LedgerIOError(
+                    "needs_user_confirmation",
+                    "source date is missing time or uses an ambiguous order; confirm date/time before converting",
+                )
+            else:
+                raise lc.LedgerIOError("invalid_date", "source date is not a recognized valid date/time")
         if amount_strategy["mode"] == "signed":
             raw_amount = _clean_amount_text(values[4], amount_strategy)
             negative_type = amount_strategy.get("negative_type", "支出")
@@ -651,8 +665,13 @@ def _convert_rows(mapping, header, source_rows, ledger_ctx):
                 values[0] = positive_type
         else:
             values[4] = _clean_amount_text(values[4], amount_strategy)
-        output_rows.append(values)
+        mapped.append((source_row, values))
+    return mapped, excluded
 
+
+def _convert_rows(mapping, header, source_rows, ledger_ctx):
+    mapped, excluded = _map_rows_to_output(mapping, header, source_rows)
+    output_rows = [values for _source_row, values in mapped]
     numbered = [(index + 2, row) for index, row in enumerate(output_rows)]
     lc.ensure_strict_context_members(ledger_ctx, lc.STANDARD_HEADERS, numbered)
     result = lc.validate_table(lc.STANDARD_HEADERS, numbered, ledger_ctx)
@@ -1081,6 +1100,66 @@ def _choose_ambiguity(index, total, item):
     return choice
 
 
+def _missing_items_command(source_path, mapping_path, context_path, out_path):
+    if out_path:
+        out_abs = os.path.abspath(out_path)
+        for input_path in (source_path, mapping_path, context_path):
+            if os.path.normcase(out_abs) == os.path.normcase(os.path.abspath(input_path)):
+                raise lc.LedgerIOError("output_conflicts_input", "missing-items output must not overwrite source, mapping or context")
+    (
+        ledger_ctx,
+        context_raw,
+        fmt,
+        source_raw,
+        mapping,
+        _mapping_raw,
+        header,
+        source_rows,
+    ) = _prepare_conversion(source_path, mapping_path, context_path)
+    _validate_mapping(mapping, fmt, header, source_raw, context_raw, require_confirmed=False)
+    mapped, excluded = _map_rows_to_output(mapping, header, source_rows)
+    inventory = lc.build_missing_items(lc.STANDARD_HEADERS, mapped, ledger_ctx)
+    payload = {
+        "schema": "rstar-missing-items.v1",
+        "ok": True,
+        "mode": "strict_context",
+        "deliverable": True,
+        "command": "missing-items",
+        "total_errors": 0,
+        "mapping_status": mapping["status"],
+        "source_format": fmt,
+        "input_data_rows": len(source_rows),
+        "output_data_rows": len(mapped),
+        "excluded_count": len(excluded),
+        "missing_item_count": inventory["total_count"],
+        "missing_items_truncated": inventory["missing_items_truncated"],
+        "missing_item_counts": inventory["counts"],
+        "missing_items": inventory["missing_items"],
+    }
+    raw = (json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    if out_path:
+        _write_bytes_atomic(out_path, raw)
+        _json_line({
+            "ok": True,
+            "mode": "strict_context",
+            "deliverable": True,
+            "command": "missing-items",
+            "total_errors": 0,
+            "missing_item_count": inventory["total_count"],
+            "missing_items_truncated": inventory["missing_items_truncated"],
+            "output_sha256": _sha256_hex(raw),
+        })
+    else:
+        sys.stdout.write(raw.decode("utf-8"))
+    return 0
+
+
+def _preview_rows(mapping, header, source_rows):
+    mapped, excluded = _map_rows_to_output(mapping, header, source_rows)
+    output_rows = [values for _source_row, values in mapped]
+    return output_rows, excluded, len(source_rows), len(output_rows), len(excluded)
+
+
 def _preview_mapping(source_path, mapping_path, context_path):
     (
         ledger_ctx,
@@ -1093,8 +1172,8 @@ def _preview_mapping(source_path, mapping_path, context_path):
         source_rows,
     ) = _prepare_conversion(source_path, mapping_path, context_path)
     _validate_mapping(mapping, fmt, header, source_raw, context_raw, require_confirmed=False)
-    output_rows, excluded, input_count, output_count, excluded_count, _total = _convert_rows(
-        mapping, header, source_rows, ledger_ctx,
+    output_rows, excluded, input_count, output_count, excluded_count = _preview_rows(
+        mapping, header, source_rows,
     )
     _print_preview(mapping, source_rows, output_rows, excluded, input_count, output_count, excluded_count)
     return 0
@@ -1114,8 +1193,8 @@ def _confirm_mapping(source_path, mapping_path, context_path, out_path):
     _validate_mapping(mapping, fmt, header, source_raw, context_raw, require_confirmed=False)
     if mapping["status"] != "draft" or mapping["confirmations"]:
         raise lc.LedgerIOError("mapping_not_draft", "only a draft mapping without confirmations can be confirmed")
-    output_rows, excluded, input_count, output_count, excluded_count, _total = _convert_rows(
-        mapping, header, source_rows, ledger_ctx,
+    output_rows, excluded, input_count, output_count, excluded_count = _preview_rows(
+        mapping, header, source_rows,
     )
     _print_preview(mapping, source_rows, output_rows, excluded, input_count, output_count, excluded_count)
     resolutions = []
@@ -1175,6 +1254,8 @@ def main(argv):
     try:
         if command == "preview":
             return _preview_mapping(opts["source"], opts["mapping"], opts["context"])
+        if command == "missing-items":
+            return _missing_items_command(opts["source"], opts["mapping"], opts["context"], opts.get("out"))
         if command == "run":
             run = _compute_run(opts["source"], opts["mapping"], opts["context"], _format_from_output_path(opts["out"]))
             _publish_run(receipt_dir, run["run_id"], opts["out"], run)

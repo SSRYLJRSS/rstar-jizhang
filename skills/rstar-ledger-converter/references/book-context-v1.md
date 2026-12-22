@@ -91,6 +91,8 @@ Windows 上 `python3` 不可用时改用 `python` 或 `py -3`。向导只询问�
 - `mapping.draft.json` / `mapping.confirmed.json` 中必须写入 `context_sha256`（即当前严格 context 文件原始字节的 SHA-256）；换 context（哪怕只改格式/顺序/空白）都要重新生成并确认 mapping。
 - `safe_convert.py confirm` 生成确认记录时同时写入 `context_sha256` 与 `source_file_sha256` / `source_header_sha256` / `draft_mapping_sha256`；`run` / `verify` 会用同一严格加载器读取 `--context` 并与 mapping/确认记录逐项比对，缺 context 退 2 + `context_required`，context 结构错误退 2 + `context_*` 稳定码，context 被改或与 mapping 不一致退 1 + `mapping_context_mismatch`。
 - 输出行的账户、大类/小类、成员、币种均按本文的 strict context 校验；context 里列出的停用/已删/3 位小数币种只有在输出行实际引用时才报错。
+- 源文件解析先按 UTF-8（可带 BOM）/GB18030/GBK 白名单严格解码（非法字节报 `invalid_utf8` 不替换，UTF-16/32 BOM 报 `unsupported_encoding`），并受 64 MiB 文件、1 MiB 字段、4 MiB 行、50,000 数据行与 XLSX 条目/XML 限额约束；数值日期仅按 XLSX 日期样式转文本，公式/外链/DTD/路径穿越等稳定拒绝。
+- 本地缺失项清单 `safe_convert.py missing-items --source <源> --mapping <draft-or-confirmed.json> --context <严格 ctx> [--out <本地 json>]` 只读列出账户/大类/小类/成员/币种缺项、候选与跨父组同名冲突（最多 200 条，字段见 [source-mappings.md](source-mappings.md)）；缺项名称只写在显式本地 JSON，不进入错误 JSON、receipt 或日志，也不创建 App 实体或写 App 库。Phase 1 不生成 `h1:` 导入键或重复/冲突报告。
 - mapping 的完整字段（源列绑定、忽略列、枚举、金额/日期策略、排除规则、歧义项/候选、确认记录）见 [source-mappings.md](source-mappings.md) 的「`rstar-mapping.v1` 草案 / 确认文件 schema」；本地可复制命令见 [onboarding.md](onboarding.md)。
 
 ## 退出码与输出形状

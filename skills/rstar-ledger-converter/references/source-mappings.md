@@ -45,8 +45,8 @@
 | `constants` | 对象（可为 `{}`） | 目标标准列 → 非空常量字符串，用于源文件没有该列而用户已确认统一取值的场景（如无分类列的第三方账单统一 `大类`/`小类`、无账户列时用户指定的固定 `账户`）。不能与同一目标的 `target_columns` 非空绑定同时出现；常量不经过 `enums`，但 `日期`/`金额` 仍按策略校验 |
 | `ignored_columns` | 数组，每项 `{column, reason}` | `column` 必须存在于实际表头且不可与绑定列重叠；`reason` 非空；未绑定/未忽略列拒绝 |
 | `enums` | 对象 | 目标列 → `{源值字符串: 目标值字符串}` 的显式值映射；非空源值不在表内报 `mapping_unknown_enum`；`""` 可映射空值（缺省为空串）；禁止模糊/猜测性映射 |
-| `amount_strategy` | 对象 | `mode` 为 `"direct"`（金额列已是非负定点十进制，方向来自 `enums` 等）或 `"signed"`（金额前导 `-`/`+` 决定类型，`negative_type` 默认 `支出`、`positive_type` 默认 `收入`，须为合法标准类型）。可选 `strip_symbols`（短非空字符串数组，从金额首尾循环去除，如 `["¥","￥"]`）与 `strip_thousands`（布尔，去除半角逗号），均为显式用户确认的清洗规则，不自动猜符号/千分位 |
-| `date_strategy` | 对象 | `{"mode":"standard"}` 原样交标准校验（`YYYY-MM-DD HH:MM[:SS]`）；或 `{"mode":"strptime","format":"..."}` 按 Python `strptime` 解析后输出 `YYYY-MM-DD HH:MM:SS`。任何缺时间补 `00:00:00` 等隐含默认必须作为歧义项经用户确认 |
+| `amount_strategy` | 对象 | `mode` 为 `"direct"`（金额列已是非负定点十进制，方向来自 `enums` 等）或 `"signed"`（金额前导 `-`/`+` 决定类型，`negative_type` 默认 `支出`、`positive_type` 默认 `收入`，须为合法标准类型）。可选 `strip_symbols`（短非空字符串数组，从金额首尾循环去除，如 `["¥","￥"]`）与 `strip_thousands`（布尔，去除半角逗号），均为显式用户确认的清洗规则，不自动猜符号/千分位。清洗前会先把全角 ASCII 数字/标点/正负号规范为半角，输出仍由严格校验保证 v1 定点 ASCII 文本 |
+| `date_strategy` | 对象 | `{"mode":"standard"}` 原样交标准校验（`YYYY-MM-DD HH:MM[:SS]`）；`{"mode":"strptime","format":"..."}` 按 Python `strptime` 解析后输出 `YYYY-MM-DD HH:MM:SS`；`{"mode":"auto"}` 识别常见无歧义格式（`YYYY-MM-DD HH:MM[:SS]`、`YYYY/M/D H:MM`、`YYYY年M月D日 H时MM分`、紧凑 `YYYYMMDDHHMMSS` 等）并规范化，缺时间/日序歧义直接报 `needs_user_confirmation`（不猜 `00:00:00`）；任何缺时间补 `00:00:00` 等隐含默认必须作为歧义项经用户确认。XLSX 日期样式数值日期在读取层按工作簿 1900/1904 规则转为同一文本（不写 `1900-02-29` 假闰日，越界报 `invalid_date`） |
 | `exclude_rules` | 数组，每项 `{column, equals, reason}` | 单元格去空白后与 `equals` 精确相等即排除（在枚举/金额/日期处理前判定，首条命中生效）；`reason` 只能是固定枚举 `closed_order`/`failed_order`/`system_row`/`refund`/`neutral`/`duplicate`/`user_excluded`，否则 `unknown_exclude_reason`；排除行计入 receipt 的 `excluded` 与行数守恒 |
 | `ambiguities` | 数组，每项 `{id, topic, question, candidates, draft_choice}` | `id` 唯一非空；`topic`/`question` 非空；`candidates` 非空、元素非空且不重复；`draft_choice` 必须属于 `candidates`。`draft_choice` 表示**本草案规则已实际实现的那个候选**（见下）；缺少确认解决记录报 `mapping_ambiguity_unconfirmed` |
 | `confirmations` | 数组 | `draft` 必须为 `[]`（模型不得写确认记录）；`confirmed` 非空，详见下 |
@@ -60,6 +60,15 @@
 3. 本地交互确认（默认必须由用户逐项选择每个歧义候选并最后输入字面量 `CONFIRM`）：`python3 scripts/safe_convert.py confirm --source <源文件> --mapping <mapping.draft.json> --context <严格 context> --out <mapping.confirmed.json>`。脚本不接受 `--yes` 一类绕过参数；非交互测试可用管道向 stdin 逐项输入候选编号/文本和最后的 `CONFIRM`；任一项中止/输入结束/不一致都不写 confirmed。确认成功写出带 `confirmations`（确认回执与输入哈希）的 `mapping.confirmed.json`。
 4. 只有 `status: "confirmed"` 且确认记录/歧义解决齐全的 mapping 才能执行 `safe_convert.py run` 与 `safe_convert.py verify`；`run` 先做严格 context 转换与校验，再在 `work/receipts/<run-id>/` 写 mapping/context 快照与 receipt；`verify` 从原始源+mapping+context 重新计算输出并逐字节/逐字段核对 receipt，不信任 receipt 里的哈希声明。
 5. 任何不确定项（金额方向/符号/多币种、日期列/缺时间/时区、状态跳过/退款分账/中性/合并/重复、分类与账户/会员映射、手续费/优惠口径等）没有用户答复时必须停在 `draft` 并继续问用户，不能编造列或猜默认。
+
+### 导入规范化、解析限额与缺失项清单（Skill 侧）
+
+- **编码白名单**：CSV 只接受 UTF-8（可带 BOM）或 GB18030/GBK（严格解码，覆盖 GBK）；非法字节报 `invalid_utf8`（不静默替换、不忽略），UTF-16/UTF-32 BOM 报 `unsupported_encoding` 并提示本地另存为 UTF-8，NUL 报 `invalid_char`；输出始终为标准 UTF-8/BOM LF（CSV）或最小 OOXML（XLSX）。
+- **源解析限额**：CSV/XLSX 文件 ≤64 MiB（`file_too_large`）、数据行 ≤50,000（`too_many_rows`）、单字段/单元格 ≤1 MiB UTF-8 字节（`field_too_large`）、单行（CSV 记录或 XLSX 单元格文本合计）≤4 MiB（`row_too_large`）；XLSX ZIP 条目 ≤256（`xlsx_too_many_entries`）、单 XML 条目 ≤16 MiB（`xml_entry_too_large`）、累计解压 XML ≤48 MiB（`xlsx_too_large`）。
+- **加密/恶意表格**：OLE/加密二进制工作簿报 `encrypted_file`，加密 ZIP 条目报 `encrypted_zip`；拒绝 DTD/ENTITY（`xml_dtd_forbidden`）、路径穿越/反斜杠（`unsafe_zip_path`）、符号链接/异常条目（`unsafe_zip_entry`）、重复条目（`duplicate_zip_entry`）、非存储/Deflate 压缩（`unsupported_compression`）、公式单元格 `<f>`（`formula_not_allowed`）与外部关系/外链部件（`external_link_forbidden`）；不执行公式、不解析外链。
+- **数值日期**：XLSX 日期样式（内置日期格式 ID 或自定义日期格式码）数值单元格按工作簿 1900/1904 规则精确转为 `YYYY-MM-DD HH:MM:SS`；1900 假闰日序列 60 与负值/越界报 `invalid_date`；非日期样式数字保持原十进制文本。
+- **缺失项/建项清单（本地只读辅助）**：`safe_convert.py missing-items --source <源> --mapping <draft-or-confirmed.json> --context <严格 ctx> [--out <本地 json>]` 复用 mapping 清洗规则但不做缺失引用整单拒绝，输出确定性 `rstar-missing-items.v1` JSON（最多 200 项，`missing_items_truncated` 标记超限），字段含 `kind`（`account`/`group`/`category`/`member`/`currency`）、`name`、`detail_type`、`parent_group_name`、`ambiguous`、`candidates`、`name_conflict`、`conflicting_parent_groups`、`suggested_actions`、`create_defaults`、`reference_count`、`referenced_rows`；只按无行级错误的有效行计算，币种只建议 `map_existing`。缺项名称仅出现在显式本地清单 JSON 中，不进入错误 JSON、receipt 或日志；该命令不创建 App 实体、不写 App 数据库、不准备 Phase 2 合同字段；`--out` 时 stdout 仅输出计数与哈希摘要。
+- **错误/回执脱敏**：校验错误只给稳定码、行号与脱敏说明；不输出原始行文本、名称、备注、金额或绝对路径。Phase 1 输出 v1 18 列，不生成 `h1:` 导入键或重复/冲突报告。合成编码/日期/金额/限额向量见 [test-vectors/import-normalization-cases.json](../test-vectors/import-normalization-cases.json)。
 
 **合成正例/向量**：[examples/third-party-synthetic/qianji.mapping.draft.json](../examples/third-party-synthetic/qianji.mapping.draft.json) 对应钱迹合成夹具 `qianji.csv` 与 `examples/sample-ledger-context.json`（`source_header_row: 2`、5 个歧义项、逐项确认后才 run/verify）；完整正负样本清单见 [test-vectors/mapping-cases.json](../test-vectors/mapping-cases.json)。
 
@@ -81,14 +90,14 @@
 | v3 | `类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,角色,标签,币种代码,商家,基准金额,原币金额,汇率e8,汇率日期,汇率来源` | `edfa0ffe21c1cc1b7cae983a3b98a5fee3f49800043f7d20a8b01c745a258964` | `图片,角色,标签,商家,汇率日期,汇率来源` |
 
 - **精确匹配拒绝**：表头必须精确等于上表某版本且指纹一致；多列、少列、改名、重排或未知表头分别报 `adapter_unexpected_header`/`adapter_missing_header`/`adapter_header_mismatch`/`adapter_unknown_version`，不自动修正，不退到 generic mapping。`--version` 与源表头不符报 `adapter_header_mismatch`，未知版本报 `adapter_unknown_version`。
-- **逐行数据约束**：每行必须与表头等宽（`column_count_mismatch`）；UTF-8 严格解码、无 NUL、无引号损坏（`invalid_csv`/`invalid_utf8`/`invalid_char`）；最多 50,000 数据行（`too_many_rows`）。
+- **逐行数据约束**：每行必须与表头等宽（`column_count_mismatch`）；按 UTF-8（可带 BOM）/GB18030/GBK 白名单严格解码、无 NUL、无引号损坏（`invalid_csv`/`invalid_utf8`/`unsupported_encoding`/`invalid_char`），并受 64 MiB 文件、1 MiB 字段、4 MiB 行、50,000 数据行限额（`file_too_large`/`field_too_large`/`row_too_large`/`too_many_rows`）。
 
 映射到 18 列标准表：
 
 | 旧列 | 目标列 | 转换规则 |
 |---|---|---|
 | `类型` | 1 `类型` | 保留 `支出`/`收入`/`转账`/`借贷`/`应付款`/`应收款`；`系统` 行不导入，计入源行排除 `reason=system_row`。退款子单/差额行在备注出现 `退款`/`退回`/`退单`/`差额`/`冲销`/`refund` 时不得静默当普通收支导入：必须逐行确认跳过（`reason=refund`）或用户确认不是退款后保留。 |
-| `日期` | 2 `日期` | 保留 `YYYY-MM-DD HH:MM:SS`；合法 `YYYY-MM-DD HH:MM` 规范化为补 `:00`；缺失/异常日期由标准校验拒绝，不猜默认。 |
+| `日期` | 2 `日期` | 保留/规范化为 `YYYY-MM-DD HH:MM:SS`；常见无歧义格式（`YYYY-MM-DD HH:MM`、`YYYY/M/D H:MM`、中文日期时间、紧凑数字时间）规范化，XLSX 日期样式数值日期按日期样式转为文本；日期仅缺时间/日序不明确（如 `2026-08-15`、`15-08-2026`）报 `needs_user_confirmation`，不猜默认时间；无法识别的异常日期最终由标准校验拒绝（`invalid_date`）。 |
 | `大类` / `小类` | 3 `大类` / 4 `小类` | 原样保留；`转账` 行一律清空（标准要求）。 |
 | `金额` / `基准金额` | 5 `金额` | 普通行取 `金额`（或与 `基准金额` 相等，二者不一致报 `adapter_row_invalid`）；**历史外币快照行必须取 `基准金额` 放入第 5 列**，绝不可照搬旧第 5 列原币金额。旧 `金额` 非空时须等于 `原币金额`（按该币种小数位校验）。旧 v1 外币行没有基准金额/原币金额/汇率列，必须经用户确认并提供 `base_amount`、`orig_amount`、`rate_x1000`，或确认跳过（`reason=user_excluded`）；不能猜主币金额。 |
 | `账户` | 6 `账户` | 原样保留，并须在严格 context 的存活账户中。 |
@@ -101,6 +110,8 @@
 | `汇率x1000` / `汇率e8` | 18 `汇率x1000` | 普通行输出留空（v2/v4/v3 旧 `汇率x1000=1000` 或 `汇率e8=100000000` 视为 identity，可忽略，非 identity 报 `adapter_row_invalid`）；外币快照行保留 `汇率x1000`（非负整数且 ≤ 10000000）。旧 v3 仅有 `汇率e8` 时**必须全局确认 `v3-rate-e8-half-up`**，确认后才按固定 half-up 整数规则 `(汇率e8 + 50000) // 100000` 换算为 `汇率x1000`；不按浮点换算，越界/非整数报 `rate_invalid`。 |
 
 关于旧列丢弃：`图片`、`角色`、`标签`、`商家`、`汇率日期`、`汇率来源` 不进入标准 18 列。源文件任一这些列非空时，必须在确认阶段逐项确认 `legacy-dropped-columns`（忽略这些旧列数据），receipt 只记录列名与非空行数计数（`dropped_legacy_columns`），不会静默丢失或写入目标列。
+
+旧 CSV 行在转换前按固定规则清洗金额（全角 ASCII/标点、常见币种符号、半角千分位逗号；正号移除，负号视为歧义报 `needs_user_confirmation`）；日期按上面的常见无歧义格式规范化，缺时间/日序歧义报 `needs_user_confirmation`（不猜），异常日期仍由标准校验报 `invalid_date`。
 
 固定执行流程（两段确认，不跳步）：
 
@@ -123,7 +134,7 @@
 
 其 `canonical_header_sha256` 为 `8785a2faf1d2bc5ec0c7da55951493689d313a57e978bb17d82b1f975ccec2ad`。缺表报 `adapter_missing_sheet`，多表报 `adapter_unexpected_sheet`，重名表报 `adapter_duplicate_sheet`，表头少列/多列/改名/指纹不符报 `adapter_missing_header`/`adapter_unexpected_header`/`adapter_header_mismatch`；数据行超过 10 列报 `column_count_mismatch`。
 
-安全与结构拒绝（只解析字符串与数值，不执行源内容）：工作表任意单元格含 `<f>` 公式报 `adapter_formula_not_allowed`；XML 含 DTD/ENTITY 报 `xml_dtd_forbidden`；ZIP 路径穿越/反斜杠报 `unsafe_zip_path`；单 XML >16 MiB 报 `xml_entry_too_large`、总 XML >64 MiB 报 `xlsx_too_large`、ZIP >64 MiB 报 `file_too_large`；ZIP 条目 >1024 报 `adapter_xlsx_too_many_entries`、重名条目报 `adapter_xlsx_duplicate_entry`、加密条目报 `adapter_xlsx_encrypted`、非存储/Deflate 压缩报 `adapter_xlsx_unsupported_compression`；非法 ZIP/XML 结构报 `invalid_xlsx`；最多 50,000 数据行（`too_many_rows`）。
+安全与结构拒绝（只解析字符串与数值，不执行源内容）：工作表任意单元格含 `<f>` 公式报 `adapter_formula_not_allowed`；XML 含 DTD/ENTITY 报 `xml_dtd_forbidden`；ZIP 路径穿越/反斜杠报 `unsafe_zip_path`；符号链接条目报 `unsafe_zip_entry`、外链部件/外部关系报 `external_link_forbidden`；单 XML >16 MiB 报 `xml_entry_too_large`、累计 XML >48 MiB 报 `xlsx_too_large`、ZIP >64 MiB 报 `file_too_large`；ZIP 条目 >256 报 `adapter_xlsx_too_many_entries`、重名条目报 `adapter_xlsx_duplicate_entry`、加密条目报 `adapter_xlsx_encrypted`、非存储/Deflate 压缩报 `adapter_xlsx_unsupported_compression`；单单元格 >1 MiB 报 `field_too_large`、单行 >4 MiB 报 `row_too_large`；非法 ZIP/XML 结构报 `invalid_xlsx`；最多 50,000 数据行（`too_many_rows`）。日期样式数值日期按工作簿日期规则转为文本；缺时间/日序歧义报 `needs_user_confirmation`；金额按旧 6 表固定规则清洗全角/币种符号/千分位（负号为歧义报 `needs_user_confirmation`）。
 
 合并映射到单表 `账单`（18 列），输出按固定表序 `支出 → 收入 → 转账 → 借贷 → 应付 → 应收` 逐工作单元（receipt `work_units` 为每表一项）确定性生成：
 
@@ -136,7 +147,7 @@
 | `应付` | `应付款` | 保留 `未付`/`已付` |
 | `应收` | `应收款` | 保留 `未付`/`已付` |
 
-其余列映射：`日期`→2（合法 `YYYY-MM-DD HH:MM` 补 `:00`；异常由标准校验拒绝）、`一级分类`→3、`二级分类`→4（`转账` 行清空大类/小类）、`金额`→5、`账户`→6、`对方账户`→7、`报销`→8、`不计收支`→9、`备注`→13；非 `应付`/`应收` 工作表的旧 `收付` 列不进入输出（忽略且第 11 列留空）；旧 6 表不含 `不计预算`/`借贷对方`/`币种`/`优惠`/`手续费`/`原币金额`/`汇率x1000`，输出一律留空，不凭空白猜外币或主币。备注含 `退款`/`退回`/`退单`/`差额`/`冲销`/`refund` 线索的行与 CSV 一样必须逐行确认跳过（`reason=refund`）或保留为普通收支，不能静默导入；排除项计入对应 sheet 工作单元的行数守恒。全套 10 列均已映射，无旧列丢弃确认项；receipt `dropped_legacy_columns` 为 `[]`。
+其余列映射：`日期`→2（常见无歧义日期规范化，XLSX 日期样式数值日期转文本；缺时间/日序歧义报 `needs_user_confirmation`，异常由标准校验拒绝）、`一级分类`→3、`二级分类`→4（`转账` 行清空大类/小类）、`金额`→5（清洗全角/币种符号/千分位，负号报 `needs_user_confirmation`）、`账户`→6、`对方账户`→7、`报销`→8、`不计收支`→9、`备注`→13；非 `应付`/`应收` 工作表的旧 `收付` 列不进入输出（忽略且第 11 列留空）；旧 6 表不含 `不计预算`/`借贷对方`/`币种`/`优惠`/`手续费`/`原币金额`/`汇率x1000`，输出一律留空，不凭空白猜外币或主币。备注含 `退款`/`退回`/`退单`/`差额`/`冲销`/`refund` 线索的行与 CSV 一样必须逐行确认跳过（`reason=refund`）或保留为普通收支，不能静默导入；排除项计入对应 sheet 工作单元的行数守恒。全套 10 列均已映射，无旧列丢弃确认项；receipt `dropped_legacy_columns` 为 `[]`。
 
 CLI 子命令、两段确认与确认文件 schema、原子发布、receipt 快照与 `verify` 重算字节校验均与 §2 相同，只是脚本为 `convert_rstar_legacy_xlsx.py`，且 `confirm` 的输入项仅为表内退款线索（若有）与最终 `CONFIRM`；无确认项时仍必须输入 `CONFIRM`，不存在 `--yes` 或自动确认开关。
 

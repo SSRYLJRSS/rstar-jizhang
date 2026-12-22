@@ -56,7 +56,7 @@ compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；在本�
    python3 scripts/validate_photo_package.py examples/photo-package-sample.zip --ledger-context examples/sample-ledger-context.json
    ```
 
-   成功判据：`self_test.py` 退出码 `0`；解压后的 Skill 根输出 `self_test (packed): PASS (scripts=12, samples=3, vectors=39, security=6, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=48, legacy_adapters=79, photo_examples=5, photo_vectors=82)`，仓库根输出同计数但为 `self_test (repo): PASS (...)`；表格校验退出 `0` 且精确输出 `{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}`（XLSX 时 `"format":"xlsx"`）；图文包校验退出 `0` 且精确输出 `{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}`。缺 `--ledger-context` 均退出 `2` 并输出 `context_required` 紧凑 JSON（不输出 `ok:true`）。
+   成功判据：`self_test.py` 退出码 `0`；解压后的 Skill 根输出 `self_test (packed): PASS (scripts=12, samples=3, vectors=39, security=68, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=54, legacy_adapters=79, photo_examples=5, photo_vectors=82)`，仓库根输出同计数但为 `self_test (repo): PASS (...)`；表格校验退出 `0` 且精确输出 `{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}`（XLSX 时 `"format":"xlsx"`）；图文包校验退出 `0` 且精确输出 `{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}`。缺 `--ledger-context` 均退出 `2` 并输出 `context_required` 紧凑 JSON（不输出 `ok:true`）。
 
 3. **准备隔离工作区与严格 context**：源文件只读，工作文件放 `work/`、mapping/receipt 放 `work/receipts/`；严格 `rstar-book-context.v1` 格式见 [references/book-context-v1.md](references/book-context-v1.md)，可解析模板见 [templates/book-context.v1.json](templates/book-context.v1.json)。推荐用本地向导生成（写出前调用同一严格校验）：
 
@@ -100,12 +100,12 @@ compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；在本�
 - 模板：[templates/standard-ledger-template.csv](templates/standard-ledger-template.csv)、[templates/book-context.v1.json](templates/book-context.v1.json)
 - 图文包映射模板：[templates/photo-mapping-template.csv](templates/photo-mapping-template.csv)
 - 合成示例：[examples/sample-ledger.csv](examples/sample-ledger.csv)、[examples/sample-ledger.xlsx](examples/sample-ledger.xlsx)、[examples/sample-ledger-context.json](examples/sample-ledger-context.json)、[examples/photo-mapping-sample.csv](examples/photo-mapping-sample.csv)、[examples/photo-package-sample.zip](examples/photo-package-sample.zip)（示例图片在 `examples/photos-sample/`）
-- 校验向量：[test-vectors/validation-cases.json](test-vectors/validation-cases.json)、[test-vectors/photo-cases.json](test-vectors/photo-cases.json)
+- 校验向量：[test-vectors/validation-cases.json](test-vectors/validation-cases.json)、[test-vectors/photo-cases.json](test-vectors/photo-cases.json)、[test-vectors/import-normalization-cases.json](test-vectors/import-normalization-cases.json)
 - 工具脚本（Python 3.8+ 纯标准库）：
   - [scripts/validate_ledger_table.py](scripts/validate_ledger_table.py)
   - [scripts/csv_xlsx_convert.py](scripts/csv_xlsx_convert.py)
   - [scripts/make_book_context.py](scripts/make_book_context.py)（严格 context 本地向导）
-  - [scripts/safe_convert.py](scripts/safe_convert.py)（只读预览 `preview`、本地逐项确认 `confirm`、用户确认 mapping 的确定性重放 `run` 与重算验收 `verify`）
+  - [scripts/safe_convert.py](scripts/safe_convert.py)（只读预览 `preview`、本地逐项确认 `confirm`、用户确认 mapping 的确定性重放 `run` 与重算验收 `verify`、本地缺失项清单 `missing-items`）
   - [scripts/convert_rstar_legacy_csv.py](scripts/convert_rstar_legacy_csv.py)（旧 Rstar CSV v4/v1/v2/v3 固定适配器）
   - [scripts/convert_rstar_legacy_xlsx.py](scripts/convert_rstar_legacy_xlsx.py)（旧 6 表 XLSX 固定适配器）
   - `scripts/convert_legacy_common.py`（旧格式适配器共享确认/重放/回执引擎，随包分发）
@@ -168,7 +168,7 @@ python3 scripts/make_book_context.py --out work/book-context.v1.json
 核心映射纪律（详见规范第 3、4 节）：
 
 - **第 1 列 `类型`**：仅允许 `支出`/`收入`/`转账`/`借贷`/`应付款`/`应收款`；旧别名 `应付`/`应收` 必须改为 `应付款`/`应收款`。
-- **第 2 列 `日期`**：统一转为本地时间 `YYYY-MM-DD HH:MM:SS`（容忍 `YYYY-MM-DD HH:MM`）。
+- **第 2 列 `日期`**：统一转为本地时间 `YYYY-MM-DD HH:MM:SS`；`date_strategy.mode=auto` 识别常见无歧义格式并规范化为文本，XLSX 日期样式数值日期按 1900/1904 规则转为文本（不猜缺时间/日序歧义，遇歧义报 `needs_user_confirmation`）。
 - **第 3–4 列 `大类`/`小类`**：转账必须留空；非转账 `大类` 必填。
 - **第 5 列 `金额`**：**恒为账本主币 `amount_cents` 的非负定点十进制**（禁浮点、负号、千分位、币种符号）。
 - **第 7 列 `对方账户`**：转账必填且 `!= 账户`；借贷可选；收支/预记留空。
@@ -177,7 +177,7 @@ python3 scripts/make_book_context.py --out work/book-context.v1.json
 - **第 12 列 `借贷对方`**：仅 `借贷` 可填，其余留空。
 - **第 14、17、18 列（历史外币快照）**：普通行第 14 列留空或填账本主币 ISO，第 17、18 列留空；历史外币快照行须同时填非主币 ISO、原币金额（按该币种小数位）与非负整数 `汇率x1000`（允许 `0`，如 VND），并满足 `ADR-0077 §12` 容差公式。
 - **第 15–16 列 `优惠`/`手续费`**：`优惠` 仅允许 `支出`/`收入`（`应付款`/`应收款`/`转账`/`借贷` 必须留空）；`手续费` 仅允许 `支出`/`转账`（`收入`/`借贷`/`应付款`/`应收款` 必须留空）。
-- **数字与小数位**：日期、金额、原币金额、优惠、手续费与 `汇率x1000` 均仅接受 ASCII 数字（`0-9`）；2 位币种小数位严格 `<= 2`（`10.000` 非法），0 位币种严禁小数点（`10.0` 非法）。
+- **数字与小数位**：日期、金额、原币金额、优惠、手续费与 `汇率x1000` 均仅接受 ASCII 数字（`0-9`）；2 位币种小数位严格 `<= 2`（`10.000` 非法），0 位币种严禁小数点（`10.0` 非法）。源 CSV/XLSX 可先按白名单严格解码（UTF-8/BOM/GB18030/GBK，非法字节不替换）与清洗全角数字/已确认的千分位/币种符号；输出仍只写标准 ASCII 定点 v1 文本，v1 不含 `h1:` 导入键。
 - **上下文 `currencies` 严格模式**：`--ledger-context` 使用版本化严格 JSON（必填）；校验器严格检查 `currencies`、`accounts`、`groups`（借贷行带非空 `借贷对方` 时还需 `members`），并对输出行实际引用的币种严格核对 `deleted=0`、`enabled=1`、`decimals ∈ {0, 2}`、`decimals_unknown=0`。
 - CSV 中含逗号、双引号或换行的备注须按 RFC 4180 双引号包裹并把内部 `"` 转义为 `""`。
 

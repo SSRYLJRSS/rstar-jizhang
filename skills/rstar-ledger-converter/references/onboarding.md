@@ -64,7 +64,7 @@ python3 scripts/validate_photo_package.py examples/photo-package-sample.zip --le
    ```text
    standard-ledger-v1.md sha256: 6776d8b669deb7ba533a8be4fe1dd5de90b055b09524a3097866927e789ef1bc
    photo-package-v1.md sha256: 86531657fa95d7fc62b98f65890a256d9b3d5a796602037d2a796d041ebfa4d7
-   self_test (packed): PASS (scripts=12, samples=3, vectors=39, security=6, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=48, legacy_adapters=79, photo_examples=5, photo_vectors=82)
+   self_test (packed): PASS (scripts=12, samples=3, vectors=39, security=68, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=54, legacy_adapters=79, photo_examples=5, photo_vectors=82)
    ```
 
    仓库根（repo）：
@@ -72,7 +72,7 @@ python3 scripts/validate_photo_package.py examples/photo-package-sample.zip --le
    ```text
    standard-ledger-v1.md sha256: 6776d8b669deb7ba533a8be4fe1dd5de90b055b09524a3097866927e789ef1bc
    photo-package-v1.md sha256: 86531657fa95d7fc62b98f65890a256d9b3d5a796602037d2a796d041ebfa4d7
-   self_test (repo): PASS (scripts=12, samples=3, vectors=39, security=6, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=48, legacy_adapters=79, photo_examples=5, photo_vectors=82)
+   self_test (repo): PASS (scripts=12, samples=3, vectors=39, security=68, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=54, legacy_adapters=79, photo_examples=5, photo_vectors=82)
    ```
 
 2. `validate_ledger_table.py ... --json` 退出码 `0` 且精确输出（`format` 随输入为 `"csv"` 或 `"xlsx"`，`rows` 随数据变化）：
@@ -148,6 +148,7 @@ python3 scripts/make_book_context.py --out work/book-context.v1.json
 - `currencies` 允许列出停用、已删、3 位小数或 `decimals_unknown=true` 的币种；只有输出行实际引用该币种时才报 `currency_disabled` / `currency_unknown` / `currency_decimals_unsupported`。
 - `members` 只在某条借贷行 `借贷对方` 非空时才需要校验：此时 `members` 键必须显式存在（允许 `[]`）；缺失键报 `context_incomplete`，引用找不到报 `member_missing`，重名报 `member_ambiguous`。
 - 四个表格/图文命令（`validate_ledger_table.py`、`build_photo_package.py`、`export_photo_package.py`、`validate_photo_package.py`）使用 `--ledger-context <ctx.json>`；`safe_convert.py` 的 `preview`/`confirm`/`run`/`verify` 使用 `--context <ctx.json>`。两者不是同一个参数名，但加载的是同一套严格校验器。
+- 推荐用本地缺失项清单（只读、不建项/不写 App 库；账户/大类/小类/成员/币种缺项与跨父组同名冲突列在显式本地 JSON，名称不回显到错误/receipt）：`python3 scripts/safe_convert.py missing-items --source <源文件> --mapping <draft-or-confirmed.json> --context work/book-context.v1.json --out work/receipts/missing-items.json`。
 - 缺 `--ledger-context` 退出 `2` 且错误码 `context_required`（detail 为 `missing required --ledger-context`）；缺 `--context` 同样退出 `2` 且 detail 为 `missing required --context`。`validate_ledger_table.py` 的 `--book-base`/`--book-decimals` 不能替代 context：只传它们仍因缺少 `--ledger-context` 失败，与严格 context 同时传入报 `context_option_conflict`。
 
 ## 第 3 步：先选源类型：固定适配器 vs 9 类第三方

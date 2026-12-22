@@ -26,7 +26,7 @@ import zlib  # noqa: E402
 ADAPTER_ID = "legacy-rstar-6sheet-xlsx"
 ADAPTER_VERSION = "1.0.0"
 MAX_SOURCE_BYTES = lc.MAX_XLSX_ZIP_BYTES
-MAX_ZIP_ENTRIES = 1024
+MAX_ZIP_ENTRIES = lc.MAX_XLSX_ZIP_ENTRIES
 
 SHEET_ORDER = ("支出", "收入", "转账", "借贷", "应付", "应收")
 SHEET_TYPES = {
@@ -68,13 +68,31 @@ REFUND_CLUE_KEYWORDS = ("退款", "退回", "退单", "差额", "冲销", "refun
 REFUND_SKIP_CHOICE = "排除该行（reason=refund）"
 REFUND_KEEP_CHOICE = "按普通收支导入（用户已核对不是退款/差额）"
 
-HHMM_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$", re.ASCII)
-
-
 def _normalize_datetime(raw):
-    text = raw.strip()
-    if HHMM_RE.match(text):
-        return text + ":00"
+    formatted, status = lc.normalize_source_datetime(raw)
+    if status == "ok":
+        return formatted
+    if status == "ambiguous":
+        raise lc.LedgerIOError(
+            "needs_user_confirmation",
+            "legacy source date is missing time or ambiguous; ask user to confirm date/time before converting",
+        )
+    return raw.strip()
+
+
+def _clean_amount(raw):
+    text = lc.normalize_amount_text(
+        raw,
+        lc.DEFAULT_AMOUNT_CURRENCY_SYMBOLS,
+        strip_thousands=True,
+    )
+    if text.startswith("-"):
+        raise lc.LedgerIOError(
+            "needs_user_confirmation",
+            "legacy source amount has a negative sign; ask user to confirm sign and type before converting",
+        )
+    if text.startswith("+"):
+        text = text[1:].strip()
     return text
 
 
@@ -95,7 +113,7 @@ def _header_error(header):
     return "adapter_header_mismatch", "legacy six-sheet XLSX header does not match the fixed 10 columns"
 
 
-def _parse_sheet(archive, target, budget, shared_strings, sheet_name, remaining_budget):
+def _parse_sheet(archive, target, budget, shared_strings, sheet_name, remaining_budget, date_styles, date1904):
     try:
         sheet_root = lc._read_zip_xml_bounded(archive, target, budget)
     except lc.LedgerIOError:
@@ -130,6 +148,7 @@ def _parse_sheet(archive, target, budget, shared_strings, sheet_name, remaining_
         row_map = {}
         max_col = -1
         next_col = 0
+        row_bytes = 0
         for cell_elem in elem:
             if lc._local_tag(cell_elem.tag) != "c":
                 continue
@@ -145,13 +164,19 @@ def _parse_sheet(archive, target, budget, shared_strings, sheet_name, remaining_
                 raise lc.LedgerIOError("invalid_xlsx", "worksheet column index out of bounds")
             next_col = col_idx + 1
             try:
-                text = lc._extract_cell_text(cell_elem, shared_strings)
+                text = lc._extract_cell_text(cell_elem, shared_strings, date_styles, date1904)
             except lc.LedgerIOError:
                 raise
             except (ValueError, TypeError, IndexError):
                 raise lc.LedgerIOError("invalid_xlsx", "worksheet cell value cannot be read")
             if "\x00" in text:
                 raise lc.LedgerIOError("invalid_char", "XLSX cell contains forbidden NUL byte")
+            cell_bytes = len(text.encode("utf-8"))
+            if cell_bytes > lc.MAX_FIELD_BYTES:
+                raise lc.LedgerIOError("field_too_large", "XLSX cell exceeds 1 MiB UTF-8 byte limit")
+            row_bytes += cell_bytes
+            if row_bytes > lc.MAX_ROW_BYTES:
+                raise lc.LedgerIOError("row_too_large", "XLSX row exceeds 4 MiB UTF-8 byte limit")
             row_map[col_idx] = text
             if col_idx > max_col:
                 max_col = col_idx
@@ -225,9 +250,21 @@ def _read_legacy_workbook(source_raw):
                         "adapter_xlsx_unsupported_compression",
                         "XLSX archive uses an unsupported compression method",
                     )
+                unix_mode = (info.external_attr >> 16) & 0o170000
+                if unix_mode == 0o120000:
+                    raise lc.LedgerIOError(
+                        "unsafe_zip_entry",
+                        "XLSX archive contains a symbolic link entry",
+                    )
+                if "externallinks/" in info.filename.lower():
+                    raise lc.LedgerIOError(
+                        "external_link_forbidden",
+                        "XLSX external link part is not allowed",
+                    )
             budget = [0]
             try:
-                sheets = lc._parse_workbook_sheets(archive, budget)
+                lc._scan_all_relationships(archive, budget)
+                sheets, date1904 = lc._parse_workbook_sheets_and_meta(archive, budget)
             except lc.LedgerIOError:
                 raise
             except (zipfile.BadZipFile, RuntimeError, NotImplementedError, KeyError, ValueError, zlib.error, EOFError):
@@ -259,6 +296,8 @@ def _read_legacy_workbook(source_raw):
                 targets[name] = target
             try:
                 shared_strings = lc._load_shared_strings(archive, budget)
+                styles_root = lc._read_zip_xml_bounded(archive, "xl/styles.xml", budget)
+                date_styles = lc._parse_styles_root(styles_root) if styles_root is not None else None
             except lc.LedgerIOError:
                 raise
             except (zipfile.BadZipFile, RuntimeError, NotImplementedError, KeyError, ValueError, zlib.error, EOFError):
@@ -273,6 +312,8 @@ def _read_legacy_workbook(source_raw):
                     shared_strings,
                     name,
                     remaining,
+                    date_styles,
+                    date1904,
                 )
                 parsed[name] = rows
                 remaining -= len(rows)
@@ -395,7 +436,7 @@ def convert(state, ledger_ctx, resolutions):
             if sheet_name == "转账":
                 out[2] = ""
                 out[3] = ""
-            out[4] = cells[SHEET_HEADER_INDEX["金额"]].strip()
+            out[4] = _clean_amount(cells[SHEET_HEADER_INDEX["金额"]])
             out[5] = cells[SHEET_HEADER_INDEX["账户"]].strip()
             out[6] = cells[SHEET_HEADER_INDEX["对方账户"]].strip()
             out[7] = cells[SHEET_HEADER_INDEX["报销"]].strip()
