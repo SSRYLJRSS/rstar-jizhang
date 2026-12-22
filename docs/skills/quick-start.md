@@ -217,13 +217,13 @@ python3 scripts/convert_rstar_legacy_xlsx.py verify --source examples/legacy-fix
 完整细节与错误码见 [导入边界、Phase 1 规范化与隐私口径](../../skills/rstar-ledger-converter/references/import-phase1-semantics.md)。
 
 - **App 收什么**：App 只接收标准 18 列 `standard-ledger-v1` CSV/XLSX 与 `photo-package-v1` 带图片账单包（ZIP）；**App 不做任何第三方账单或旧 Rstar 导出直导**，也不会自动建账户、分类或成员。
-- **Skill 做什么**：第三方 9 类（微信支付、支付宝、美团、京东、银行对账单、小星记账、钱迹、鲨鱼记账、随手记）与旧 Rstar CSV/旧 6 表 XLSX 都只在转换 Skill 内离线转换，先出 mapping 草案、用户本地逐项确认后再由脚本重放；小星记账暂不是固定适配器，二进制 `.xls` 不支持（先另存为 `.xlsx`）；不要声称支持尚未内置的适配器或导出变体。
+- **Skill 做什么**：第三方 9 类（微信支付、支付宝、美团、京东、银行对账单、小星记账、钱迹、鲨鱼记账、随手记）只在转换 Skill 内离线走「逐表头说明 + mapping 草案 + 用户本地逐项确认 + 脚本重放」；旧 Rstar CSV/旧 6 表 XLSX 走固定适配器的 `preview` → `confirm`（输入 `CONFIRM`）→ `run` → `verify`，不产出 mapping 草案。小星记账暂不是固定适配器，二进制 `.xls` 不支持（先另存为 `.xlsx`）；不要声称支持尚未内置的适配器或导出变体。
 - **编码**：CSV 只接受 UTF-8（可带 BOM）或 GB18030/GBK 严格解码；非法字节报 `invalid_utf8`，不静默替换或忽略；UTF-16/UTF-32 BOM 报 `unsupported_encoding`；输出始终为标准 UTF-8/BOM LF 或最小 OOXML XLSX。
 - **金额**：只按用户确认的 mapping 规则清全角数字/标点、币种符号和合法千分位（如 `1,234.50` 可去逗号；`1,23`、`12,34.56`、多点/科学计数非法）；方向/符号/多币种等歧义必须列入 mapping 待确认项（旧格式适配器遇负号等报 `needs_user_confirmation`），未被规则清除的非法值保留交 `amount_invalid`，不静默改数。
-- **日期**：常见无歧义文本规范化为 `YYYY-MM-DD HH:MM:SS`，缺时间/日序歧义报 `needs_user_confirmation`，非法日历报 `invalid_date`。XLSX 日期样式数值日期仅由 Skill 侧按 1900/1904 规则转换（序列 0/1 零点、假闰日 60 拒绝、小数秒 half-up、按本地墙上时间不做时区换算）；**App 不支持数值日期解析**，遇 XLSX 数值日期提示「日期列需为文本」。
+- **日期**：常见无歧义文本规范化为 `YYYY-MM-DD HH:MM:SS`，缺时间/日序歧义（含仅日期及缺时间的非法日期）报 `needs_user_confirmation`，带时间的非法日历/时间（如 `2026-02-30 10:00`）报 `invalid_date`，带时间的合法闰日 `2024-02-29 10:00` 可用。XLSX 日期样式数值日期仅由 Skill 侧按 1900/1904 规则转换（序列 0/1 零点、假闰日 60 拒绝、小数秒 half-up、按本地墙上时间不做时区换算）；**App 不支持数值日期解析**，遇 XLSX 数值日期提示「日期列需为文本」。
 - **限额与恶意表格**：CSV/XLSX 文件 ≤64 MiB、数据行 ≤50,000、单字段 ≤1 MiB、单行 ≤4 MiB、CSV ≤256 列、XLSX ZIP 条目 ≤256、单 XML ≤16 MiB、累计 XML ≤48 MiB；加密文件/ZIP、DTD/ENTITY、路径穿越、符号链接、公式 `<f>`、外部链接稳定拒绝，不执行公式或外链。以 `= + - @` 开头的文本字段按普通文本安全往返，不写公式标签。
 - **缺失项清单**：`safe_convert.py missing-items` 只读输出本地 `rstar-missing-items.v1` JSON（最多 200 项），只列缺账户/大类/小类/成员/币种与歧义候选；不自动建项、不写 App 数据库/账本；Phase 1 不生成 `h1:` 导入键，也不提供重复/冲突报告。
-- **隐私**：错误、receipt、报告与缺失项摘要不回显源原文、备注、金额、账户/卡号、订单号、绝对路径或损坏 `img_json`；缺项名称只写入显式本地 JSON；Skill 脚本本地离线、零联网、不上传；云端模型只提草案，真实数据先取得明确同意并脱敏。
+- **隐私**：错误、报告与缺失项摘要不回显源原文、备注、逐行金额、账户/卡号、订单号、名称、绝对路径或损坏 `img_json`；receipt 不回显源原文/备注/逐行金额/账户卡号/订单号/名称/绝对路径，但按设计含行数、排除计数与 `total_amount_cents` 总金额等聚合摘要（分享前请脱敏）；缺项名称只写入显式本地 JSON；Skill 脚本本地离线、零联网、不上传；云端模型只提草案，真实数据先取得明确同意并脱敏。
 
 ## 第 5 步：本地与云端 AI 的隐私差别
 

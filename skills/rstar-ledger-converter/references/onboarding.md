@@ -4,7 +4,7 @@
 
 规范语义以 [standard-ledger-v1.md](standard-ledger-v1.md)、[photo-package-v1.md](photo-package-v1.md) 为准；严格上下文见 [book-context-v1.md](book-context-v1.md)；源格式与第三方表头见 [source-mappings.md](source-mappings.md) 和 [third-party-headers/README.md](third-party-headers/README.md)；图文包流程见 [photo-workflow.md](photo-workflow.md)；导入边界、Phase 1 规范化与隐私口径见 [import-phase1-semantics.md](import-phase1-semantics.md)；错误恢复见 [troubleshooting.md](troubleshooting.md)。
 
-隐私底线：教程与示例全部是 100% 合成数据；不要把真实账单、真实截图、账户/卡号、商户、订单号、个人路径或令牌写进仓库、示例、草稿、对话或提交。需要云端模型处理真实数据前先取得数据主人明确同意并脱敏；优先本地离线模型与本地脚本。脚本零联网、零第三方依赖、零子进程、只读输入。错误、receipt、报告与缺失项摘要不回显源原文、备注、金额、账户/卡号、订单号、个人/绝对路径或损坏 `img_json`；缺失项名称只写入显式本地 JSON。
+隐私底线：教程与示例全部是 100% 合成数据；不要把真实账单、真实截图、账户/卡号、商户、订单号、个人路径或令牌写进仓库、示例、草稿、对话或提交。需要云端模型处理真实数据前先取得数据主人明确同意并脱敏；优先本地离线模型与本地脚本。脚本零联网、零第三方依赖、零子进程、只读输入。错误、报告与缺失项摘要不回显源原文、备注、逐行金额、账户/卡号、订单号、名称、个人/绝对路径或损坏 `img_json`；缺失项名称只写入显式本地 JSON。receipt 不回显源原文/备注/逐行金额/账户卡号/订单号/名称/绝对路径，但按设计含行数、排除计数与 `total_amount_cents` 总金额等聚合摘要，分享前请脱敏。
 
 ## 导入边界与 Phase 1 口径（必读）
 
@@ -445,7 +445,7 @@ python3 scripts/validate_photo_package.py work/photo-export.zip --ledger-context
 
 ## 清理与隐私
 
-`work/receipts/` 只放本地工作文件，不进 App 导入物；receipt 不使用源原文、备注、金额、账户/卡号、订单号、个人/绝对路径或损坏 `img_json` 回显，但含行数/金额摘要，分享前自行脱敏。错误、receipt、报告与缺失项摘要均不回显敏感内容；缺失项名称只写入显式本地 JSON（如 `work/receipts/missing-items.json`），不进入错误 JSON、receipt 或日志。原始临时物与真实账单不得进入仓库、示例、对话或提交；示例与向量全部是合成数据。撤销本次生成可删除隔离工作目录，或按需删除 `work/` 下对应文件；不要删除用户只读源文件。需要删除本地工作目录时：PowerShell `Remove-Item -Recurse -Force work`，CMD `rmdir /s /q work`，macOS/Linux `rm -rf work`（确认路径是本次隔离工作区后再执行）。
+`work/receipts/` 只放本地工作文件，不进 App 导入物；receipt 不使用源原文、备注、逐行金额、账户/卡号、订单号、名称、个人/绝对路径或损坏 `img_json` 回显，但按设计含行数、排除计数与 `total_amount_cents` 总金额等聚合摘要，分享前自行脱敏。错误、报告与缺失项摘要同样不回显源原文、备注、逐行金额、名称、路径或损坏 `img_json`；缺失项名称只写入显式本地 JSON（如 `work/receipts/missing-items.json`），不进入错误 JSON、receipt 或日志。原始临时物与真实账单不得进入仓库、示例、对话或提交；示例与向量全部是合成数据。撤销本次生成可删除隔离工作目录，或按需删除 `work/` 下对应文件；不要删除用户只读源文件。需要删除本地工作目录时：PowerShell `Remove-Item -Recurse -Force work`，CMD `rmdir /s /q work`，macOS/Linux `rm -rf work`（确认路径是本次隔离工作区后再执行）。
 
 ## 维护者门禁（Git Bash / macOS / Linux；首启不需要）
 
