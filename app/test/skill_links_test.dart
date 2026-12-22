@@ -71,23 +71,24 @@ void main() {
       'https://example.test/skill',
     );
 
+    expect(kRuleAuthorSkillGithubUrl, isNull);
+    expect(kRuleAuthorSkillSkillHubUrl, isNull);
+    expect(kLedgerConverterSkillGithubUrl, isNull);
+    expect(kLedgerConverterSkillSkillHubUrl, isNull);
     expect(kSkillDownloadLinks.length, 2);
     final rule = kSkillDownloadLinks[0];
     expect(rule.kind, SkillKind.ruleAuthor);
     expect(rule.version, '1.0.0');
-    expect(rule.githubUrl, kRuleAuthorSkillGithubUrl);
+    expect(rule.githubUrl, isNull);
     expect(rule.skillHubUrl, isNull);
-    expect(skillDownloadUrlOrNull(rule.githubUrl), kRuleAuthorSkillGithubUrl);
+    expect(skillDownloadUrlOrNull(rule.githubUrl), isNull);
 
     final converter = kSkillDownloadLinks[1];
     expect(converter.kind, SkillKind.ledgerConverter);
     expect(converter.version, '1.1.0');
-    expect(converter.githubUrl, kLedgerConverterSkillGithubUrl);
+    expect(converter.githubUrl, isNull);
     expect(converter.skillHubUrl, isNull);
-    expect(
-      skillDownloadUrlOrNull(converter.githubUrl),
-      kLedgerConverterSkillGithubUrl,
-    );
+    expect(skillDownloadUrlOrNull(converter.githubUrl), isNull);
   });
 
   for (final (locale, strings) in <(Locale, RstarStrings)>[
@@ -185,7 +186,7 @@ void main() {
     }
   });
 
-  testWidgets('默认 GitHub 已填可复制，SkillHub 未回链时保持禁用', (tester) async {
+  testWidgets('默认两个来源均未配置：四个按钮禁用、显示链接准备中且不复制', (tester) async {
     const strings = RstarStringsZh();
     final copied = <String>[];
     await _pumpCard(
@@ -197,21 +198,28 @@ void main() {
       },
     );
 
-    final github = find.byKey(
-      const ValueKey<String>('skill_link_ruleAuthor_github'),
+    for (final key in <String>[
+      'skill_link_ruleAuthor_github',
+      'skill_link_ruleAuthor_skillhub',
+      'skill_link_ledgerConverter_github',
+      'skill_link_ledgerConverter_skillhub',
+    ]) {
+      final button = tester.widget<OutlinedButton>(
+        find.byKey(ValueKey<String>(key)),
+      );
+      expect(button.onPressed, isNull, reason: key);
+      await tester.tap(find.byKey(ValueKey<String>(key)), warnIfMissed: false);
+    }
+    await tester.pump();
+    expect(copied, isEmpty);
+    expect(
+      find.textContaining(strings.skillSourcePreparing('GitHub')),
+      findsNWidgets(2),
     );
-    final skillHub = find.byKey(
-      const ValueKey<String>('skill_link_ruleAuthor_skillhub'),
-    );
-    expect(tester.widget<OutlinedButton>(github).onPressed, isNotNull);
-    expect(tester.widget<OutlinedButton>(skillHub).onPressed, isNull);
     expect(
       find.textContaining(strings.skillSourcePreparing('SkillHub')),
       findsNWidgets(2),
     );
-    await tester.tap(github);
-    await tester.pump();
-    expect(copied, <String>[kRuleAuthorSkillGithubUrl]);
   });
 
   testWidgets('剪贴板写入失败时显示失败提示，不假装复制成功', (tester) async {

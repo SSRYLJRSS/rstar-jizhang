@@ -41,13 +41,11 @@ class SkillDownloadLink {
   final String? skillHubUrl;
 }
 
-/// 已公开且核验可访问的 GitHub 规则 Skill 目录。
-const String kRuleAuthorSkillGithubUrl =
-    'https://github.com/SSRYLJRSS/rstar-jizhang/tree/main/skills/rstar-rule-author';
+/// GitHub 规则 Skill 链接；owner 发布并实测前保持空值，避免暴露源码目录或假链接。
+const String? kRuleAuthorSkillGithubUrl = null;
 
-/// 已公开且核验可访问的 GitHub 转换 Skill 目录。
-const String kLedgerConverterSkillGithubUrl =
-    'https://github.com/SSRYLJRSS/rstar-jizhang/tree/main/skills/rstar-ledger-converter';
+/// GitHub 转换 Skill 链接；owner 发布并实测前保持空值，避免暴露源码目录或假链接。
+const String? kLedgerConverterSkillGithubUrl = null;
 
 /// SkillHub 回链核验前保持空值，避免暴露猜测的页面。
 const String? kRuleAuthorSkillSkillHubUrl = null;

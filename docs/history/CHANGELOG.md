@@ -293,5 +293,5 @@ JPEG 85 白底、不承诺与记账页逐字节一致；崩溃瞬间孤儿按阈
 
 - 导入段：来源卡保留标准账单与带图片账单包入口（副标题限一行），旧账单转换提示压成卡内短说明；18 列字段清单与不随标准表往返说明收进「标准表列（18 列）」可展开详情，默认不铺开。
 - 导出段：分组标题改为「导出内容」，CSV/XLSX/图片 ZIP/图文包入口副标题限一行并缩短；保留旧图片 ZIP 与图文包入口及冻结说明，不改导入导出流程、确认页、进度取消、SAF 或错误码展示。
-- 新增 `app/lib/src/skill_links.dart` 集中常量与 `SkillLinksCard`：规则 Skill 1.0.0 与账单转换 Skill 1.1.0 各预留 GitHub、SkillHub 两个复制按钮，URL 可空且仅接受绝对 HTTPS；空值保留位置并禁用且显示「链接准备中」，不复制占位或假链接；GitHub 仓库目录链接已核验可访问，SkillHub 待回链保持 null；复制只写剪贴板并轻提示成功或失败，不打开链接、不联网、不新增权限。
+- 新增 `app/lib/src/skill_links.dart` 集中常量与 `SkillLinksCard`：规则 Skill 1.0.0 与账单转换 Skill 1.1.0 各预留 GitHub、SkillHub 两个复制按钮，URL 可空且仅接受绝对 HTTPS；GitHub 与 SkillHub 链接都等 owner 发布并核验后回填，未填前保持 null、按钮禁用并显示「链接准备中」，不复制占位或假链接；复制只写剪贴板并轻提示成功或失败，不打开链接、不联网、不新增权限。
 - 冻结文案（冲突补图及兜底、导出上限、整行损坏位置、SAF 隐私两段、撤销后果、取消两态、0 行/三类跳过/成功主文案、错误码短句）保持不变；`photo_package_test`、`import_export_page_test`、`l10n_test` 与新增 `skill_links_test` 覆盖中英文及空/填 URL 状态。
