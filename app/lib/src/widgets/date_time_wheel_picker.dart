@@ -781,30 +781,34 @@ class _DateTimeWheelSheetState extends State<DateTimeWheelSheet>
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  const SizedBox(height: DateTimeWheelLayout.outerMargin),
+                  SizedBox(height: layout.spacing.outerMargin),
                   _titleRow(title, s, scheme),
-                  const SizedBox(height: DateTimeWheelLayout.titleGap),
+                  SizedBox(height: layout.spacing.titleGap),
                   _headerRow(
+                    layout: layout,
                     first: _unitHeader(
                       key: const ValueKey<String>('dateTimeWheel.header.year'),
                       columnLabel: s.dateTimeYearUnit,
                       flex: 13,
                       scheme: scheme,
+                      layout: layout,
                     ),
                     second: _unitHeader(
                       key: const ValueKey<String>('dateTimeWheel.header.month'),
                       columnLabel: s.dateTimeMonthUnit,
                       flex: 10,
                       scheme: scheme,
+                      layout: layout,
                     ),
                     third: _unitHeader(
                       key: const ValueKey<String>('dateTimeWheel.header.day'),
                       columnLabel: s.dateTimeDayUnit,
                       flex: 11,
                       scheme: scheme,
+                      layout: layout,
                     ),
                   ),
-                  const SizedBox(height: DateTimeWheelLayout.sectionGap),
+                  SizedBox(height: layout.spacing.headerGap),
                   _wheelRow(
                     layout: layout,
                     children: <Widget>[
@@ -871,13 +875,15 @@ class _DateTimeWheelSheetState extends State<DateTimeWheelSheet>
                       ),
                     ],
                   ),
-                  const SizedBox(height: DateTimeWheelLayout.sectionGap),
+                  SizedBox(height: layout.spacing.groupGap),
                   _headerRow(
+                    layout: layout,
                     first: _unitHeader(
                       key: const ValueKey<String>('dateTimeWheel.header.hour'),
                       columnLabel: s.dateTimeHourUnit,
                       flex: 10,
                       scheme: scheme,
+                      layout: layout,
                     ),
                     second: _unitHeader(
                       key: const ValueKey<String>(
@@ -886,9 +892,10 @@ class _DateTimeWheelSheetState extends State<DateTimeWheelSheet>
                       columnLabel: s.dateTimeMinuteUnit,
                       flex: 10,
                       scheme: scheme,
+                      layout: layout,
                     ),
                   ),
-                  const SizedBox(height: DateTimeWheelLayout.sectionGap),
+                  SizedBox(height: layout.spacing.headerGap),
                   _wheelRow(
                     layout: layout,
                     children: <Widget>[
@@ -937,12 +944,12 @@ class _DateTimeWheelSheetState extends State<DateTimeWheelSheet>
                     ],
                   ),
                   if (layout.showPreview) ...<Widget>[
-                    const SizedBox(height: DateTimeWheelLayout.previewGap),
-                    _previewRow(s, scheme),
+                    SizedBox(height: layout.spacing.previewGap),
+                    _previewRow(layout, s, scheme),
                   ],
-                  const SizedBox(height: DateTimeWheelLayout.sectionGap),
+                  SizedBox(height: layout.spacing.actionsGap),
                   _actionsRow(s, scheme),
-                  const SizedBox(height: DateTimeWheelLayout.outerMargin),
+                  SizedBox(height: layout.spacing.outerMargin),
                 ],
               ),
             ),
@@ -992,12 +999,13 @@ class _DateTimeWheelSheetState extends State<DateTimeWheelSheet>
   }
 
   Widget _headerRow({
+    required DateTimeWheelLayout layout,
     required Widget first,
     required Widget second,
     Widget? third,
   }) {
     return SizedBox(
-      height: DateTimeWheelLayout.headerHeight,
+      height: layout.spacing.headerHeight,
       child: Row(children: <Widget>[first, second, ?third]),
     );
   }
@@ -1007,6 +1015,7 @@ class _DateTimeWheelSheetState extends State<DateTimeWheelSheet>
     required String columnLabel,
     required int flex,
     required ColorScheme scheme,
+    required DateTimeWheelLayout layout,
   }) {
     return Expanded(
       flex: flex,
@@ -1017,7 +1026,7 @@ class _DateTimeWheelSheetState extends State<DateTimeWheelSheet>
         label: columnLabel,
         child: ExcludeSemantics(
           child: SizedBox(
-            height: DateTimeWheelLayout.headerHeight,
+            height: layout.spacing.headerHeight,
             child: Center(
               child: FittedBox(
                 fit: BoxFit.scaleDown,
@@ -1157,7 +1166,7 @@ class _DateTimeWheelSheetState extends State<DateTimeWheelSheet>
                   },
                 ),
               ),
-              if (layout.rows >= 3) ...<Widget>[
+              if (layout.rows >= 2) ...<Widget>[
                 Positioned(
                   top: 0,
                   left: 0,
@@ -1206,10 +1215,14 @@ class _DateTimeWheelSheetState extends State<DateTimeWheelSheet>
     );
   }
 
-  Widget _previewRow(RstarStrings s, ColorScheme scheme) {
+  Widget _previewRow(
+    DateTimeWheelLayout layout,
+    RstarStrings s,
+    ColorScheme scheme,
+  ) {
     return SizedBox(
       key: const ValueKey<String>('dateTimeWheel.preview'),
-      height: DateTimeWheelLayout.previewHeight,
+      height: layout.spacing.previewHeight,
       child: Center(
         child: FittedBox(
           fit: BoxFit.scaleDown,

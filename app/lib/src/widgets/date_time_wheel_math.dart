@@ -131,10 +131,105 @@ int buildEpochMs({
   return local.millisecondsSinceEpoch;
 }
 
+/// 黄金分割比（约 1.618）；常规竖屏留白用相邻斐波那契数近似这一节奏。
+const double dateTimeWheelGoldenRatio = 1.618;
+
+/// 组内留白：标题→日期列头、列头→滚轮。
+const double dateTimeWheelTightGap = 8;
+
+/// 过渡留白：时间滚轮→已选预览。
+const double dateTimeWheelMediumGap = 13;
+
+/// 跨区留白：日期组→时间组、预览/滚轮→按钮。
+const double dateTimeWheelSectionGap = 21;
+
+/// 日期时间滚轮的分区间距方案。
+///
+/// 常规竖屏按 [dateTimeWheelTightGap]→[dateTimeWheelMediumGap]→
+/// [dateTimeWheelSectionGap] 的黄金分割阶梯安排留白，使日期组与时间组之间
+/// 出现明显分组；矮屏/横屏可用高度不足以保留预览行时退回紧凑间距，优先保证
+/// 两轮视口与按钮热区不被裁切。
+class DateTimeWheelSpacing {
+  const DateTimeWheelSpacing({
+    required this.outerMargin,
+    required this.titleGap,
+    required this.headerHeight,
+    required this.headerGap,
+    required this.groupGap,
+    required this.previewGap,
+    required this.previewHeight,
+    required this.actionsGap,
+  });
+
+  /// 常规竖屏：8 / 13 / 21 的黄金分割留白阶梯。
+  static const DateTimeWheelSpacing regular = DateTimeWheelSpacing(
+    outerMargin: dateTimeWheelTightGap,
+    titleGap: dateTimeWheelTightGap,
+    headerHeight: 20,
+    headerGap: dateTimeWheelTightGap,
+    groupGap: dateTimeWheelSectionGap,
+    previewGap: dateTimeWheelMediumGap,
+    previewHeight: 22,
+    actionsGap: dateTimeWheelSectionGap,
+  );
+
+  /// 矮屏/横屏紧凑间距：缩短列头高度换取日期组与时间组之间的可见分组。
+  static const DateTimeWheelSpacing compact = DateTimeWheelSpacing(
+    outerMargin: 2,
+    titleGap: 2,
+    headerHeight: 16,
+    headerGap: 4,
+    groupGap: 8,
+    previewGap: 2,
+    previewHeight: 22,
+    actionsGap: 2,
+  );
+
+  /// 上下外边距（各一份）。
+  final double outerMargin;
+
+  /// 标题栏与日期列头之间的间隙。
+  final double titleGap;
+
+  /// 列头高度。
+  final double headerHeight;
+
+  /// 列头与其下方滚轮之间的间隙。
+  final double headerGap;
+
+  /// 日期组与时间组之间的分组留白。
+  final double groupGap;
+
+  /// 时间滚轮与已选预览之间的间隙。
+  final double previewGap;
+
+  /// 已选预览行高度。
+  final double previewHeight;
+
+  /// 预览（或无预览时的末个滚轮）与按钮行之间的间隙。
+  final double actionsGap;
+
+  /// 无预览行时的固定垂直 chrome（含上下外边距）。
+  double get chromeWithoutPreview =>
+      outerMargin * 2 +
+      DateTimeWheelLayout.titleHeight +
+      titleGap +
+      headerHeight * 2 +
+      headerGap * 2 +
+      groupGap +
+      actionsGap +
+      DateTimeWheelLayout.buttonHeight;
+
+  /// 含预览行（间隙 + [previewHeight]）时的固定垂直 chrome。
+  double get chromeWithPreview =>
+      chromeWithoutPreview + previewGap + previewHeight;
+}
+
 /// 日期时间滚轮的固定高度预算与最终行数/行高。
 ///
 /// 最终 sheet 外层总高 = `topInset + bottomInset + chrome + 2 × rows × itemExtent`，
-/// 其中 `chrome` 是除两轮视口外的固定绘制高度（含预览行时为 [chromeWithPreview]）。
+/// 其中 `chrome` 是除两轮视口外的固定绘制高度（含预览行时为
+/// [DateTimeWheelSpacing.chromeWithPreview]）。
 /// `availableViewport` 只用来选行数与行高，剩余空间不拉伸、不转换成空白。
 class DateTimeWheelLayout {
   const DateTimeWheelLayout({
@@ -152,28 +247,11 @@ class DateTimeWheelLayout {
     required this.itemExtent,
     required this.showPreview,
     required this.fits,
+    required this.spacing,
   });
-
-  /// 外边距（上下各一份）。
-  static const double outerMargin = 2;
 
   /// 标题栏高度（含 48dp 关闭热区）。
   static const double titleHeight = 48;
-
-  /// 标题后的间隙。
-  static const double titleGap = 2;
-
-  /// 列头高度。
-  static const double headerHeight = 20;
-
-  /// 相邻区块之间的间隙。
-  static const double sectionGap = 2;
-
-  /// 预览行前的间隙。
-  static const double previewGap = 2;
-
-  /// 预览行高度。
-  static const double previewHeight = 22;
 
   /// 底部按钮行高度（48dp 热区）。
   static const double buttonHeight = 48;
@@ -186,19 +264,6 @@ class DateTimeWheelLayout {
 
   /// 安全区外固定的左右内边距（各一份）。
   static const double horizontalPadding = 16;
-
-  /// 无预览行时的固定垂直 chrome（含上下外边距）。
-  static const double chromeWithoutPreview =
-      outerMargin * 2 +
-      titleHeight +
-      titleGap +
-      headerHeight * 2 +
-      sectionGap * 4 +
-      buttonHeight;
-
-  /// 含预览行（间隙 + 22dp）时的固定垂直 chrome。
-  static const double chromeWithPreview =
-      chromeWithoutPreview + previewGap + previewHeight;
 
   /// 屏幕宽（物理表面全宽，不设 640dp 上限）。
   final double screenWidth;
@@ -224,7 +289,8 @@ class DateTimeWheelLayout {
   /// 内容可用宽 = `screenW - leftInset - rightInset - 32dp`。
   final double contentWidth;
 
-  /// 固定垂直 chrome（[chromeWithoutPreview] 或 [chromeWithPreview]）。
+  /// 固定垂直 chrome（[DateTimeWheelSpacing.chromeWithoutPreview] 或
+  /// [DateTimeWheelSpacing.chromeWithPreview]）。
   final double chrome;
 
   /// 预算规则给出的目标行数：矮屏 1、竖屏高屏 4、其余 3。
@@ -241,6 +307,9 @@ class DateTimeWheelLayout {
 
   /// 预算是否满足 44dp 最小行高；极端不足时仍给出不溢出的退化行高。
   final bool fits;
+
+  /// 本次布局采用的间距方案。
+  final DateTimeWheelSpacing spacing;
 
   /// 每层滚轮最终视口高度 `rows × itemExtent`。
   double get viewportHeight => rows * itemExtent;
@@ -267,14 +336,19 @@ class DateTimeWheelLayout {
         ? 1
         : ((!isLandscape && screenHeight >= 680) ? 4 : 3);
 
-    // 预览行只在有高度余量时保留（矮屏/横屏 320 高优先保证滚轮与按钮）。
+    // 预览行只在有高度余量时保留；紧凑间距与无预览同档，避免矮屏/横屏被留白挤掉滚轮。
+    final spacing = maxSheetHeight < 440
+        ? DateTimeWheelSpacing.compact
+        : DateTimeWheelSpacing.regular;
     var showPreview = maxSheetHeight >= 440;
-    var chrome = showPreview ? chromeWithPreview : chromeWithoutPreview;
+    var chrome = showPreview
+        ? spacing.chromeWithPreview
+        : spacing.chromeWithoutPreview;
     var availableBudget = maxSheetHeight - topInset - bottomInset - chrome;
     var availableViewport = (availableBudget / 2).floorToDouble();
     if (showPreview && availableViewport < minItemExtent) {
       showPreview = false;
-      chrome = chromeWithoutPreview;
+      chrome = spacing.chromeWithoutPreview;
       availableBudget = maxSheetHeight - topInset - bottomInset - chrome;
       availableViewport = (availableBudget / 2).floorToDouble();
     }
@@ -315,6 +389,7 @@ class DateTimeWheelLayout {
       itemExtent: itemExtent,
       showPreview: showPreview,
       fits: fits,
+      spacing: spacing,
     );
   }
 }

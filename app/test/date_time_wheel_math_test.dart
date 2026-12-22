@@ -212,7 +212,33 @@ void main() {
   });
 
   group('DateTimeWheelLayout 预算表', () {
-    test('320×568 top=24 bottom=48 → 510', () {
+    test('常规留白按黄金分割阶梯 8/13/21 排列且 chrome 与阶梯一致', () {
+      const regular = DateTimeWheelSpacing.regular;
+      expect(regular.outerMargin, dateTimeWheelTightGap);
+      expect(regular.titleGap, dateTimeWheelTightGap);
+      expect(regular.headerGap, dateTimeWheelTightGap);
+      expect(regular.previewGap, dateTimeWheelMediumGap);
+      expect(regular.groupGap, dateTimeWheelSectionGap);
+      expect(regular.actionsGap, dateTimeWheelSectionGap);
+      expect(
+        dateTimeWheelMediumGap / dateTimeWheelTightGap,
+        closeTo(dateTimeWheelGoldenRatio, 0.01),
+      );
+      expect(
+        dateTimeWheelSectionGap / dateTimeWheelMediumGap,
+        closeTo(dateTimeWheelGoldenRatio, 0.01),
+      );
+      expect(
+        dateTimeWheelSectionGap / dateTimeWheelTightGap,
+        closeTo(dateTimeWheelGoldenRatio * dateTimeWheelGoldenRatio, 0.02),
+      );
+      expect(regular.chromeWithoutPreview, 218);
+      expect(regular.chromeWithPreview, 253);
+      expect(DateTimeWheelSpacing.compact.chromeWithoutPreview, 152);
+      expect(DateTimeWheelSpacing.compact.chromeWithPreview, 176);
+    });
+
+    test('320×568 top=24 bottom=48 → 509', () {
       final layout = DateTimeWheelLayout.compute(
         screenWidth: 320,
         screenHeight: 568,
@@ -224,17 +250,18 @@ void main() {
       expect(layout.maxSheetHeight, 511);
       expect(layout.targetRows, 3);
       expect(layout.showPreview, isTrue);
-      expect(layout.chrome, 174);
-      expect(layout.rows, 3);
-      expect(layout.itemExtent, 44);
-      expect(layout.viewportHeight, 132);
-      expect(layout.contentHeight, 510);
+      expect(layout.spacing, same(DateTimeWheelSpacing.regular));
+      expect(layout.chrome, 253);
+      expect(layout.rows, 2);
+      expect(layout.itemExtent, 46);
+      expect(layout.viewportHeight, 92);
+      expect(layout.contentHeight, 509);
       expect(layout.contentHeight, lessThanOrEqualTo(layout.maxSheetHeight));
       expect(layout.contentWidth, 288);
       expect(layout.fits, isTrue);
     });
 
-    test('320×568 top=32 bottom=48 → 446', () {
+    test('320×568 top=32 bottom=48 → 509', () {
       final layout = DateTimeWheelLayout.compute(
         screenWidth: 320,
         screenHeight: 568,
@@ -244,15 +271,15 @@ void main() {
         rightInset: 0,
       );
       expect(layout.maxSheetHeight, 511);
-      expect(layout.chrome, 174);
+      expect(layout.chrome, 253);
       expect(layout.rows, 2);
-      expect(layout.itemExtent, 48);
-      expect(layout.viewportHeight, 96);
-      expect(layout.contentHeight, 446);
+      expect(layout.itemExtent, 44);
+      expect(layout.viewportHeight, 88);
+      expect(layout.contentHeight, 509);
       expect(layout.contentHeight, lessThanOrEqualTo(layout.maxSheetHeight));
     });
 
-    test('568×320 cutout=24 bottom=48 → 288（横屏隐预览、1 行 45dp）', () {
+    test('568×320 cutout=24 bottom=48 → 288（横屏隐预览、1 行 44dp）', () {
       final layout = DateTimeWheelLayout.compute(
         screenWidth: 568,
         screenHeight: 320,
@@ -264,16 +291,17 @@ void main() {
       expect(layout.maxSheetHeight, 288);
       expect(layout.targetRows, 1);
       expect(layout.showPreview, isFalse);
-      expect(layout.chrome, 150);
+      expect(layout.spacing, same(DateTimeWheelSpacing.compact));
+      expect(layout.chrome, 152);
       expect(layout.rows, 1);
-      expect(layout.itemExtent, 45);
-      expect(layout.viewportHeight, 45);
+      expect(layout.itemExtent, 44);
+      expect(layout.viewportHeight, 44);
       expect(layout.contentHeight, 288);
       expect(layout.contentWidth, 488);
       expect(layout.contentHeight, lessThanOrEqualTo(layout.maxSheetHeight));
     });
 
-    test('568×320 cutout=32 bottom=24 → 270', () {
+    test('568×320 cutout=32 bottom=24 → 272', () {
       final layout = DateTimeWheelLayout.compute(
         screenWidth: 568,
         screenHeight: 320,
@@ -286,12 +314,12 @@ void main() {
       expect(layout.showPreview, isFalse);
       expect(layout.rows, 1);
       expect(layout.itemExtent, 48);
-      expect(layout.contentHeight, 270);
+      expect(layout.contentHeight, 272);
       expect(layout.contentWidth, 472);
       expect(layout.contentHeight, lessThanOrEqualTo(layout.maxSheetHeight));
     });
 
-    test('360×720 top=32 bottom=48 → 638（targetRows=4）', () {
+    test('360×720 top=32 bottom=48 → 621（targetRows=4，预算取 3 行）', () {
       final layout = DateTimeWheelLayout.compute(
         screenWidth: 360,
         screenHeight: 720,
@@ -303,11 +331,11 @@ void main() {
       expect(layout.maxSheetHeight, 648);
       expect(layout.targetRows, 4);
       expect(layout.showPreview, isTrue);
-      expect(layout.chrome, 174);
-      expect(layout.rows, 4);
+      expect(layout.chrome, 253);
+      expect(layout.rows, 3);
       expect(layout.itemExtent, 48);
-      expect(layout.viewportHeight, 192);
-      expect(layout.contentHeight, 638);
+      expect(layout.viewportHeight, 144);
+      expect(layout.contentHeight, 621);
       expect(layout.contentWidth, 328);
       expect(layout.contentHeight, lessThanOrEqualTo(layout.maxSheetHeight));
     });
@@ -323,6 +351,7 @@ void main() {
       );
       expect(layout.maxSheetHeight, 540);
       expect(layout.contentWidth, 768);
+      expect(layout.contentHeight, 535);
       expect(layout.contentHeight, lessThanOrEqualTo(layout.maxSheetHeight));
     });
 
@@ -338,6 +367,8 @@ void main() {
       );
       expect(layout.maxSheetHeight, 420);
       expect(layout.targetRows, 1);
+      expect(layout.spacing, same(DateTimeWheelSpacing.compact));
+      expect(layout.contentHeight, 328);
       expect(layout.contentHeight, lessThanOrEqualTo(420));
       expect(layout.contentHeight + 300, lessThanOrEqualTo(720));
     });
@@ -356,6 +387,50 @@ void main() {
       expect(layout.fits, isFalse);
       expect(layout.rows, 1);
       expect(layout.contentHeight, lessThanOrEqualTo(180));
+    });
+
+    test('各尺寸档位视口恒为 rows×itemExtent 且不超 90% 高度', () {
+      final cases =
+          <
+            ({
+              double width,
+              double height,
+              double top,
+              double bottom,
+              double left,
+              double right,
+            })
+          >[
+            (width: 320, height: 568, top: 24, bottom: 48, left: 0, right: 0),
+            (width: 320, height: 568, top: 32, bottom: 48, left: 0, right: 0),
+            (width: 568, height: 320, top: 0, bottom: 48, left: 24, right: 24),
+            (width: 568, height: 320, top: 0, bottom: 24, left: 32, right: 32),
+            (width: 360, height: 720, top: 32, bottom: 48, left: 0, right: 0),
+            (width: 393, height: 852, top: 24, bottom: 34, left: 0, right: 0),
+            (width: 800, height: 600, top: 0, bottom: 0, left: 0, right: 0),
+            (width: 320, height: 200, top: 0, bottom: 0, left: 0, right: 0),
+          ];
+      for (final c in cases) {
+        final layout = DateTimeWheelLayout.compute(
+          screenWidth: c.width,
+          screenHeight: c.height,
+          topInset: c.top,
+          bottomInset: c.bottom,
+          leftInset: c.left,
+          rightInset: c.right,
+        );
+        final reason = '${c.width}×${c.height}';
+        expect(
+          layout.viewportHeight,
+          layout.rows * layout.itemExtent,
+          reason: reason,
+        );
+        expect(
+          layout.contentHeight,
+          lessThanOrEqualTo(layout.maxSheetHeight),
+          reason: reason,
+        );
+      }
     });
   });
 }

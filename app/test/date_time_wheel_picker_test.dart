@@ -269,7 +269,7 @@ void _expectNoOverflow(WidgetTester tester) {
 }
 
 void main() {
-  testWidgets('320×568 top=24 bottom=48：外层快照计入预算，510dp 且无外层滚动', (tester) async {
+  testWidgets('320×568 top=24 bottom=48：外层快照计入预算，509dp 且无外层滚动', (tester) async {
     _setSurface(
       tester,
       const Size(320, 568),
@@ -287,7 +287,7 @@ void main() {
     expect(find.text('选择日期时间'), findsOneWidget);
     final sheetRect = tester.getRect(find.byKey(_sheetKey));
     expect(sheetRect.width, 320);
-    expect(sheetRect.height, 510);
+    expect(sheetRect.height, 509);
     expect(sheetRect.height, lessThanOrEqualTo((568 * 0.9).floorToDouble()));
     expect(sheetRect.bottom, 568);
 
@@ -298,10 +298,59 @@ void main() {
     expect(contentRect.width, 288);
     expect(contentRect.top, sheetRect.top + 24);
 
-    // 两层视口严格为 rows×itemExtent=3×44，不用余量拉伸。
+    // 两层视口严格为 rows×itemExtent=2×46，不用余量拉伸。
     for (final wheel in <String>['year', 'month', 'day', 'hour', 'minute']) {
-      expect(tester.getSize(_wheel(wheel)).height, 132, reason: wheel);
+      expect(tester.getSize(_wheel(wheel)).height, 92, reason: wheel);
     }
+    // 常规竖屏按黄金分割阶梯 8/13/21 留白，标题、日期组、时间组、预览与按钮
+    // 之间互不紧贴。
+    final titleRect = tester.getRect(
+      find.byKey(const ValueKey<String>('dateTimeWheel.titleRow')),
+    );
+    final yearHeaderRect = tester.getRect(
+      find.byKey(const ValueKey<String>('dateTimeWheel.header.year')),
+    );
+    final yearWheelRect = tester.getRect(_wheel('year'));
+    final hourHeaderRect = tester.getRect(
+      find.byKey(const ValueKey<String>('dateTimeWheel.header.hour')),
+    );
+    final hourWheelRect = tester.getRect(_wheel('hour'));
+    final previewRect = tester.getRect(
+      find.byKey(const ValueKey<String>('dateTimeWheel.preview')),
+    );
+    final actionsRect = tester.getRect(
+      find.byKey(const ValueKey<String>('dateTimeWheel.actions')),
+    );
+    expect(
+      yearHeaderRect.top - titleRect.bottom,
+      dateTimeWheelTightGap,
+      reason: '标题→日期列头',
+    );
+    expect(
+      yearWheelRect.top - yearHeaderRect.bottom,
+      dateTimeWheelTightGap,
+      reason: '日期列头→滚轮',
+    );
+    expect(
+      hourHeaderRect.top - yearWheelRect.bottom,
+      dateTimeWheelSectionGap,
+      reason: '日期组→时间组',
+    );
+    expect(
+      hourWheelRect.top - hourHeaderRect.bottom,
+      dateTimeWheelTightGap,
+      reason: '时间列头→滚轮',
+    );
+    expect(
+      previewRect.top - hourWheelRect.bottom,
+      dateTimeWheelMediumGap,
+      reason: '时间滚轮→预览',
+    );
+    expect(
+      actionsRect.top - previewRect.bottom,
+      dateTimeWheelSectionGap,
+      reason: '预览→按钮',
+    );
     expect(find.byType(ListWheelScrollView), findsNWidgets(5));
     expect(
       find.descendant(
@@ -346,7 +395,7 @@ void main() {
     await _closeByCancel(tester, hostKey);
   });
 
-  testWidgets('320×568 top=32 bottom=48：446dp，两层 2×48', (tester) async {
+  testWidgets('320×568 top=32 bottom=48：509dp，两层 2×44', (tester) async {
     _setSurface(
       tester,
       const Size(320, 568),
@@ -359,9 +408,9 @@ void main() {
       ),
     );
     await _open(tester, hostKey);
-    expect(tester.getSize(find.byKey(_sheetKey)).height, 446);
-    expect(tester.getSize(_wheel('hour')).height, 96);
-    expect(tester.getSize(_wheel('minute')).height, 96);
+    expect(tester.getSize(find.byKey(_sheetKey)).height, 509);
+    expect(tester.getSize(_wheel('hour')).height, 88);
+    expect(tester.getSize(_wheel('minute')).height, 88);
     _expectNoOverflow(tester);
     await _closeByCancel(tester, hostKey);
   });
@@ -393,8 +442,39 @@ void main() {
       find.byKey(const ValueKey<String>('dateTimeWheel.preview')),
       findsNothing,
     );
-    expect(tester.getSize(_wheel('year')).height, 45);
-    expect(tester.getSize(_wheel('minute')).height, 45);
+    expect(tester.getSize(_wheel('year')).height, 44);
+    expect(tester.getSize(_wheel('minute')).height, 44);
+    final yearHeaderRect = tester.getRect(
+      find.byKey(const ValueKey<String>('dateTimeWheel.header.year')),
+    );
+    final yearWheelRect = tester.getRect(_wheel('year'));
+    final hourHeaderRect = tester.getRect(
+      find.byKey(const ValueKey<String>('dateTimeWheel.header.hour')),
+    );
+    final hourWheelRect = tester.getRect(_wheel('hour'));
+    final actionsRect = tester.getRect(
+      find.byKey(const ValueKey<String>('dateTimeWheel.actions')),
+    );
+    expect(
+      yearWheelRect.top - yearHeaderRect.bottom,
+      DateTimeWheelSpacing.compact.headerGap,
+      reason: '横屏列头→滚轮',
+    );
+    expect(
+      hourHeaderRect.top - yearWheelRect.bottom,
+      DateTimeWheelSpacing.compact.groupGap,
+      reason: '横屏日期组→时间组仍需可见分组',
+    );
+    expect(
+      hourWheelRect.top - hourHeaderRect.bottom,
+      DateTimeWheelSpacing.compact.headerGap,
+      reason: '横屏时间列头→滚轮',
+    );
+    expect(
+      actionsRect.top - hourWheelRect.bottom,
+      DateTimeWheelSpacing.compact.actionsGap,
+      reason: '横屏末轮→按钮',
+    );
     for (final name in <String>['year', 'month', 'day', 'hour', 'minute']) {
       expect(_wheel(name).hitTestable(), findsOneWidget, reason: name);
     }
@@ -410,7 +490,7 @@ void main() {
     await _closeByCancel(tester, hostKey);
   });
 
-  testWidgets('568×320 横屏 cutout=32 bottom=24：270dp，48dp 行高', (tester) async {
+  testWidgets('568×320 横屏 cutout=32 bottom=24：272dp，48dp 行高', (tester) async {
     _setSurface(
       tester,
       const Size(568, 320),
@@ -423,7 +503,7 @@ void main() {
       ),
     );
     await _open(tester, hostKey);
-    expect(tester.getSize(find.byKey(_sheetKey)).height, 270);
+    expect(tester.getSize(find.byKey(_sheetKey)).height, 272);
     final contentRect = tester.getRect(find.byKey(_contentKey));
     expect(contentRect.width, 472);
     expect(tester.getSize(_wheel('day')).height, 48);
@@ -435,7 +515,9 @@ void main() {
     await _closeByCancel(tester, hostKey);
   });
 
-  testWidgets('360×720 top=32 bottom=48：638dp，targetRows=4', (tester) async {
+  testWidgets('360×720 top=32 bottom=48：621dp，targetRows=4 取 3×48', (
+    tester,
+  ) async {
     _setSurface(
       tester,
       const Size(360, 720),
@@ -448,9 +530,9 @@ void main() {
       ),
     );
     await _open(tester, hostKey);
-    expect(tester.getSize(find.byKey(_sheetKey)).height, 638);
-    expect(tester.getSize(_wheel('hour')).height, 192);
-    expect(tester.getSize(_wheel('minute')).height, 192);
+    expect(tester.getSize(find.byKey(_sheetKey)).height, 621);
+    expect(tester.getSize(_wheel('hour')).height, 144);
+    expect(tester.getSize(_wheel('minute')).height, 144);
     expect(
       find.byKey(const ValueKey<String>('dateTimeWheel.preview')),
       findsOneWidget,
@@ -482,7 +564,7 @@ void main() {
     expect(sheetRect.width, 320);
     expect(
       sheetRect.height,
-      510,
+      509,
       reason: 'top=24 bottom=48，left/right 24 只内缩内容',
     );
     final contentRect = tester.getRect(find.byKey(_contentKey));
@@ -491,7 +573,7 @@ void main() {
     expect(contentRect.width, 240);
     await _closeByCancel(tester, hostKey);
 
-    // fallback 的 top/bottom 更大时覆盖外层快照（top=32 bottom=48 → 446）。
+    // fallback 的 top/bottom 更大时覆盖外层快照（top=32 bottom=48 → 509）。
     final hostKey2 = GlobalKey<_PickerHostState>();
     await tester.pumpWidget(
       _host(
@@ -503,7 +585,7 @@ void main() {
       ),
     );
     await _open(tester, hostKey2);
-    expect(tester.getSize(find.byKey(_sheetKey)).height, 446);
+    expect(tester.getSize(find.byKey(_sheetKey)).height, 509);
     await _closeByCancel(tester, hostKey2);
   });
 
@@ -554,7 +636,7 @@ void main() {
                   padding: const EdgeInsets.only(top: 24, bottom: 48),
                   locale: locale,
                   scale: scale,
-                  height: 510,
+                  height: 509,
                 ),
             for (final scale in <double>[1.0, 1.5, 2.0])
               for (final locale in <Locale>[
@@ -582,7 +664,7 @@ void main() {
                   padding: const EdgeInsets.only(top: 32, bottom: 48),
                   locale: locale,
                   scale: scale,
-                  height: 638,
+                  height: 621,
                 ),
           ];
 
@@ -1806,7 +1888,7 @@ void main() {
       ),
     );
     await _open(tester, hostKey);
-    expect(tester.getSize(find.byKey(_sheetKey)).height, 510);
+    expect(tester.getSize(find.byKey(_sheetKey)).height, 509);
     await _closeByCancel(tester, hostKey);
 
     // 切到横屏 cutout 后重开：新快照生效（288dp）。
