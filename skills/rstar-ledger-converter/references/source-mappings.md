@@ -23,8 +23,47 @@
 
 - **固定适配器层**（有版本、有仓库依据、有合成源夹具与期望向量）：只覆盖旧 Rstar CSV（v4/v1/v2/v3）与旧 6 表 XLSX；小星记账待补依据+夹具后另卡纳入。实际表头必须精确等于该 adapter 版本的期望表头与列序；多列、少列、改名、重排、未知表头直接拒绝（如 `adapter_header_mismatch`/`adapter_missing_header`/`adapter_unexpected_header`），不自动修正，不退到 generic。
 - **generic mapping 层**（9 类第三方）：显式允许改名/重排，但必须满足：mapping 的头部哈希等于实际表头；每个目标数据相关列有绑定；每个有数据作用的源列必须被绑定或列入 `ignored_columns` 并说明原因；未绑定但有作用的源列、重复绑定、冲突映射、未知枚举一律拒绝（如 `mapping_header_hash_mismatch`/`mapping_unbound_column`/`mapping_duplicate_target`）。实际表头未出现的列绝不能写入绑定。
-- **确认与重放**：模型只生成 `work/receipts/mapping.draft.json`（`status: draft`，不含最终确认记录）；用户通过本地向导预览前 20 行、逐列绑定与全部歧义项并逐项确认后，生成 `work/receipts/mapping.confirmed.json`；随后由 `safe_convert.py run/verify` 确定性重放与验收。未确认草案不能当 final 交付；用户未答复时必须暂停，不猜默认。
+- **确认与重放**：模型只生成 `work/receipts/mapping.draft.json`（`status: "draft"`、`confirmations: []`）；用户通过本地向导预览前 20 行、逐列绑定与全部歧义项并逐项确认后，生成 `work/receipts/mapping.confirmed.json`；随后由 `safe_convert.py run/verify` 确定性重放与验收。未确认草案不能当 final 交付；用户未答复时必须暂停，不猜默认。
 - 两类的正/负测试向量分开记录；不能把「表头改名/重排」同时写成固定适配器负例和 generic mapping 通过前置条件。
+
+### `rstar-mapping.v1` 草案 / 确认文件 schema（generic mapping）
+
+`mapping.draft.json` 与 `mapping.confirmed.json` 都是严格 UTF-8 JSON（无注释、无重复键、无 `NaN`/`Infinity`），顶层只允许下列字段且全部必需（未知字段报 `mapping_unknown_field`，缺字段报 `mapping_incomplete`）：
+
+| 字段 | 类型/值 | 说明 |
+|---|---|---|
+| `schema` | `"rstar-mapping.v1"` | 固定 schema；不符报 `mapping_schema_unsupported` |
+| `mapping_id` | 非空字符串 | 映射标识（如 `qianji-synthetic-minimal`） |
+| `mapping_version` | 正整数 | 映射版本 |
+| `status` | `"draft"` 或 `"confirmed"` | 模型草案只能写 `draft`；只有本地向导/用户确认可写 `confirmed` |
+| `source_format` | `"csv"` 或 `"xlsx"` | 必须与实际源文件一致，否则 `mapping_source_format_mismatch` |
+| `source_header_row` | 正整数 | 真实表头在源文件非空记录中的 1 起始序号；第 1 行是说明段时写 `2`。表头之前的说明段不进入数据行；越界报 `mapping_header_row_out_of_range` |
+| `source_header_sha256` | 64 位小写 hex | 选中表头按 `canonical_header_sha256`（UTF-8 文本用 `\x1f` 连接单元格后 SHA-256）的指纹；不符报 `mapping_header_hash_mismatch` |
+| `source_file_sha256` | 64 位小写 hex | 源文件原始字节 SHA-256；不符报 `mapping_source_mismatch` |
+| `context_sha256` | 64 位小写 hex | 严格 `rstar-book-context.v1` 文件原始字节 SHA-256；不符报 `mapping_context_mismatch` |
+| `target_columns` | 对象，恰好 18 个标准列键 | 每个目标列 → 实际源列名或 `null`。`类型`/`日期`/`大类`/`金额`/`账户` 每个必须绑定源列或在 `constants` 中给出已确认常量；不得把源表头未出现的列写进来；同一源列不能绑定到多个目标；源文件每个列必须恰好绑定或列入 `ignored_columns`，否则 `mapping_unbound_column` / `mapping_duplicate_target` |
+| `constants` | 对象（可为 `{}`） | 目标标准列 → 非空常量字符串，用于源文件没有该列而用户已确认统一取值的场景（如无分类列的第三方账单统一 `大类`/`小类`、无账户列时用户指定的固定 `账户`）。不能与同一目标的 `target_columns` 非空绑定同时出现；常量不经过 `enums`，但 `日期`/`金额` 仍按策略校验 |
+| `ignored_columns` | 数组，每项 `{column, reason}` | `column` 必须存在于实际表头且不可与绑定列重叠；`reason` 非空；未绑定/未忽略列拒绝 |
+| `enums` | 对象 | 目标列 → `{源值字符串: 目标值字符串}` 的显式值映射；非空源值不在表内报 `mapping_unknown_enum`；`""` 可映射空值（缺省为空串）；禁止模糊/猜测性映射 |
+| `amount_strategy` | 对象 | `mode` 为 `"direct"`（金额列已是非负定点十进制，方向来自 `enums` 等）或 `"signed"`（金额前导 `-`/`+` 决定类型，`negative_type` 默认 `支出`、`positive_type` 默认 `收入`，须为合法标准类型）。可选 `strip_symbols`（短非空字符串数组，从金额首尾循环去除，如 `["¥","￥"]`）与 `strip_thousands`（布尔，去除半角逗号），均为显式用户确认的清洗规则，不自动猜符号/千分位 |
+| `date_strategy` | 对象 | `{"mode":"standard"}` 原样交标准校验（`YYYY-MM-DD HH:MM[:SS]`）；或 `{"mode":"strptime","format":"..."}` 按 Python `strptime` 解析后输出 `YYYY-MM-DD HH:MM:SS`。任何缺时间补 `00:00:00` 等隐含默认必须作为歧义项经用户确认 |
+| `exclude_rules` | 数组，每项 `{column, equals, reason}` | 单元格去空白后与 `equals` 精确相等即排除（在枚举/金额/日期处理前判定，首条命中生效）；`reason` 只能是固定枚举 `closed_order`/`failed_order`/`system_row`/`refund`/`neutral`/`duplicate`/`user_excluded`，否则 `unknown_exclude_reason`；排除行计入 receipt 的 `excluded` 与行数守恒 |
+| `ambiguities` | 数组，每项 `{id, topic, question, candidates, draft_choice}` | `id` 唯一非空；`topic`/`question` 非空；`candidates` 非空、元素非空且不重复；`draft_choice` 必须属于 `candidates`。`draft_choice` 表示**本草案规则已实际实现的那个候选**（见下）；缺少确认解决记录报 `mapping_ambiguity_unconfirmed` |
+| `confirmations` | 数组 | `draft` 必须为 `[]`（模型不得写确认记录）；`confirmed` 非空，详见下 |
+
+确认记录 `confirmations` 每项恰好包含：`confirmed_by`（非空字符串，如 `local_user`）、`method`（`"interactive_confirm"` 为本地向导生成；`"manual_edit"` 仅用于用户本人手工编辑确认文件）、`draft_mapping_sha256`（把 mapping 中除 `status` 与 `confirmations` 外的字段按 `sort_keys=True, separators=(",",":"), ensure_ascii=False` 规范化后的 SHA-256）、`source_file_sha256`、`source_header_sha256`、`context_sha256`、`ambiguity_resolutions`（数组，每项 `{id, choice}`，必须覆盖全部 `ambiguities` 的每个 `id` 恰好一次，`choice` 属于该歧义 `candidates`，且必须等于该草案已实现的 `draft_choice`）。确认记录哈希与当前 mapping/源/context 任一不符分别报 `mapping_confirmation_mismatch`/`mapping_source_mismatch`/`mapping_header_hash_mismatch`/`mapping_context_mismatch`；选择与 `draft_choice` 不同的候选不是静默改规则，而是要求改草案重来（向导报 `mapping_ambiguity_requires_new_draft`，不写 confirmed）。
+
+**两段确认流程（不能跳步）**：
+
+1. 模型/人只生成 `mapping.draft.json`（`status: "draft"`、`confirmations: []`），并列出全部歧义项及候选项；不得代写 `confirmed` 或 `confirmations`。
+2. 本地只读预览（不写任何文件）：`python3 scripts/safe_convert.py preview --source <源文件> --mapping <mapping.draft.json> --context <严格 context>`；输出逐列绑定、`ignored_columns`、**全部歧义项与候选**、源前 20 行、映射后前 20 行、排除摘要。
+3. 本地交互确认（默认必须由用户逐项选择每个歧义候选并最后输入字面量 `CONFIRM`）：`python3 scripts/safe_convert.py confirm --source <源文件> --mapping <mapping.draft.json> --context <严格 context> --out <mapping.confirmed.json>`。脚本不接受 `--yes` 一类绕过参数；非交互测试可用管道向 stdin 逐项输入候选编号/文本和最后的 `CONFIRM`；任一项中止/输入结束/不一致都不写 confirmed。确认成功写出带 `confirmations`（确认回执与输入哈希）的 `mapping.confirmed.json`。
+4. 只有 `status: "confirmed"` 且确认记录/歧义解决齐全的 mapping 才能执行 `safe_convert.py run` 与 `safe_convert.py verify`；`run` 先做严格 context 转换与校验，再在 `work/receipts/<run-id>/` 写 mapping/context 快照与 receipt；`verify` 从原始源+mapping+context 重新计算输出并逐字节/逐字段核对 receipt，不信任 receipt 里的哈希声明。
+5. 任何不确定项（金额方向/符号/多币种、日期列/缺时间/时区、状态跳过/退款分账/中性/合并/重复、分类与账户/会员映射、手续费/优惠口径等）没有用户答复时必须停在 `draft` 并继续问用户，不能编造列或猜默认。
+
+**合成正例/向量**：[examples/third-party-synthetic/qianji.mapping.draft.json](../examples/third-party-synthetic/qianji.mapping.draft.json) 对应钱迹合成夹具 `qianji.csv` 与 `examples/sample-ledger-context.json`（`source_header_row: 2`、5 个歧义项、逐项确认后才 run/verify）；完整正负样本清单见 [test-vectors/mapping-cases.json](../test-vectors/mapping-cases.json)。
+
+> 9 类来源文档（`references/third-party-headers/*.md`）中的“mapping 草案示例”表格与 `test-vectors/third-party-header-cases.json` 的 `bindings`/`ignored_columns`/`must_confirm` 是可读草案说明；真正交给脚本的每个 mapping 必须符合上述 `rstar-mapping.v1` 字段，且每个实际源表头列恰好绑定一次或列入 `ignored_columns` 并写理由。银行对账单向量的 `币种` 只作绑定候选，不再同时列入 `ignored_columns`。
 
 ---
 

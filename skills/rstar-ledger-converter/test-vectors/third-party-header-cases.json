@@ -1,6 +1,6 @@
 {
   "schema": "rstar-third-party-header-vectors-v1",
-  "note": "Phase 1 C6a 合成表头/映射草案回归向量：表头与值均为合成示意，非真实账单；不构成自动解析承诺。未核实来源的列名为常见可能名称/按实际表头识别，不得当成官方固定列名或编造未出现列。模型只提 draft 与问题，用户确认后脚本重放。",
+  "note": "Phase 1 C6a/C6b 合成表头/映射草案回归向量：表头与值均为合成示意，非真实账单；不构成自动解析承诺。未核实来源的列名为常见可能名称/按实际表头识别，不得当成官方固定列名或编造未出现列。本文件的 bindings/ignored_columns/must_confirm 是可读的草案说明；机器校验的 rstar-mapping.v1 字段（source_header_row、target_columns、ignored_columns、enums、amount_strategy、date_strategy、exclude_rules、ambiguities、confirmations）见 references/source-mappings.md；每个源表头列在真实草案中必须恰好绑定一次或列入 ignored_columns 并写理由。模型只提 draft 与问题，用户逐项确认后脚本重放。",
   "synthetic_only": true,
   "cases": [
     {
@@ -287,8 +287,7 @@
       "ignored_columns": [
         {"column": "余额", "reason": "仅核对参考，不映射标准 18 列"},
         {"column": "交易流水号", "reason": "仅去重/审计，不映射标准 18 列"},
-        {"column": "对方户名", "reason": "默认仅备注候选/退款线索，未经确认不直接映射"},
-        {"column": "币种", "reason": "非主币线索，未确认外币快照前不直接映射"}
+        {"column": "对方户名", "reason": "默认仅备注候选/退款线索，未经确认不直接映射"}
       ],
       "must_confirm": [
         "对账单对应目标账户（多账户/多表拆分）",
@@ -545,8 +544,7 @@
       },
       "ignored_columns": [
         {"column": "项目", "reason": "不随标准 18 列往返；用户确认忽略或摘要入备注"},
-        {"column": "商家", "reason": "不随标准 18 列往返；用户确认忽略或摘要入备注"},
-        {"column": "成员", "reason": "成员分摊不往返；仅借贷行且用户确认后可映射借贷对方"}
+        {"column": "商家", "reason": "不随标准 18 列往返；用户确认忽略或摘要入备注"}
       ],
       "must_confirm": [
         "实际表头与列名含义（未确认固定列名）",

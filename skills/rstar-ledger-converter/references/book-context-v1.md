@@ -7,7 +7,7 @@
 - `scripts/export_photo_package.py`
 - `scripts/validate_photo_package.py`
 
-`scripts/safe_convert.py`（`run`/`verify`/`confirm`）使用同一严格加载器，参数名为 `--context <ctx.json>`。
+`scripts/safe_convert.py`（`preview`/`confirm`/`run`/`verify`）使用同一严格加载器，参数名为 `--context <ctx.json>`。
 
 不再存在无 context 的通过路径；`validate_ledger_table.py` 的旧参数 `--book-base`/`--book-decimals` 已被拒绝：只传它们仍因缺少 `--ledger-context` 失败，与严格 context 同时传入会报 `context_option_conflict`，不存在替代路径。
 
@@ -73,6 +73,15 @@ Windows 上 `python3` 不可用时改用 `python` 或 `py -3`。向导只询问�
 3. 账户：每行一个存活账户名，直接回车结束；
 4. 分类：每行 `类型,大类,小类1;小类2`，直接回车结束；
 5. 借贷成员：每行一个成员名，直接回车结束（直接回车得到 `[]`）。
+
+## 与 `rstar-mapping.v1` 确认/重放的关系
+
+第三方 9 类（微信支付、支付宝、美团、京东、银行对账单、小星记账、钱迹、鲨鱼记账、随手记）的 mapping 草案/确认/重放与本文的严格 context 绑定：
+
+- `mapping.draft.json` / `mapping.confirmed.json` 中必须写入 `context_sha256`（即当前严格 context 文件原始字节的 SHA-256）；换 context（哪怕只改格式/顺序/空白）都要重新生成并确认 mapping。
+- `safe_convert.py confirm` 生成确认记录时同时写入 `context_sha256` 与 `source_file_sha256` / `source_header_sha256` / `draft_mapping_sha256`；`run` / `verify` 会用同一严格加载器读取 `--context` 并与 mapping/确认记录逐项比对，缺 context 退 2 + `context_required`，context 结构错误退 2 + `context_*` 稳定码，context 被改或与 mapping 不一致退 1 + `mapping_context_mismatch`。
+- 输出行的账户、大类/小类、成员、币种均按本文的 strict context 校验；context 里列出的停用/已删/3 位小数币种只有在输出行实际引用时才报错。
+- mapping 的完整字段（源列绑定、忽略列、枚举、金额/日期策略、排除规则、歧义项/候选、确认记录）见 [source-mappings.md](source-mappings.md) 的「`rstar-mapping.v1` 草案 / 确认文件 schema」；本地可复制命令见 [onboarding.md](onboarding.md)。
 
 ## 退出码与输出形状
 

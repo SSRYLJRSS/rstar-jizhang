@@ -1,0 +1,68 @@
+{
+  "schema": "rstar-mapping-vectors-v1",
+  "note": "Item 94 C6b 合成 mapping 草案→用户确认→确定性重放向量。全部路径与值均为仓库内合成样例，不含真实账单；正例使用钱迹合成夹具与预计算 draft，自测会按实际源/context 字节复核指纹。",
+  "positive": [
+    {
+      "id": "qianji-nine-class-mapping-flow",
+      "source": "examples/third-party-synthetic/qianji.csv",
+      "draft": "examples/third-party-synthetic/qianji.mapping.draft.json",
+      "context": "examples/sample-ledger-context.json",
+      "steps": [
+        "preview 显示全部 5 个歧义项、逐列绑定与前 20 行预览，不写任何文件",
+        "confirm 在本地终端逐项选择候选并输入 CONFIRM，写出 status=confirmed 的 mapping.confirmed.json",
+        "run 两次输出字节一致，input_data_rows=2 / output_data_rows=1 / excluded_count=1",
+        "verify 从源+confirmed mapping+strict context 重算并核对 receipt，退出 0"
+      ]
+    }
+  ],
+  "negative": [
+    {
+      "id": "draft-direct-run",
+      "vector": "直接对 status=draft / confirmations=[] 的 mapping.draft.json 执行 run",
+      "expected_code": "mapping_not_confirmed",
+      "expect_output": "none"
+    },
+    {
+      "id": "tampered-confirmed-mapping",
+      "vector": "确认后修改 target_columns/enums 等语义字段再 run/verify",
+      "expected_code": "mapping_confirmation_mismatch",
+      "expect_output": "none"
+    },
+    {
+      "id": "unconfirmed-ambiguity",
+      "vector": "手写 status=confirmed 但 ambiguity_resolutions 缺项/为空",
+      "expected_code": "mapping_ambiguity_unconfirmed",
+      "expect_output": "none"
+    },
+    {
+      "id": "ambiguity-choice-differs",
+      "vector": "confirm 时选择非 draft_choice 的候选",
+      "expected_code": "mapping_ambiguity_requires_new_draft",
+      "expect_output": "none"
+    },
+    {
+      "id": "header-fingerprint-mismatch",
+      "vector": "源表头或 mapping.source_header_sha256 不匹配",
+      "expected_code": "mapping_header_hash_mismatch",
+      "expect_output": "none"
+    },
+    {
+      "id": "missing-strict-context",
+      "vector": "run/confirm/verify 缺 --context 或 context 结构非法",
+      "expected_code": "context_required",
+      "expect_output": "none"
+    },
+    {
+      "id": "bad-receipt",
+      "vector": "手写/篡改 receipt 或 receipt 缺失、输出与 receipt 不匹配",
+      "expected_code": "receipt_mismatch",
+      "expect_output": "none"
+    },
+    {
+      "id": "forged-confirmation",
+      "vector": "模型代写 confirmations（哈希不符或 method 非本地确认）",
+      "expected_code": "mapping_confirmation_mismatch",
+      "expect_output": "none"
+    }
+  ]
+}

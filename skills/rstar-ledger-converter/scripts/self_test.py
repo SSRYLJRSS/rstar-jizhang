@@ -2122,10 +2122,12 @@ def test_safe_convert(layout):
             "mapping_version": 1,
             "status": "draft",
             "source_format": "csv",
+            "source_header_row": 1,
             "source_header_sha256": ledger_common.canonical_header_sha256(tuple(header)),
             "source_file_sha256": _sha256_bytes(source_raw),
             "context_sha256": _sha256_bytes(ctx_raw),
             "target_columns": target_columns,
+            "constants": {},
             "ignored_columns": [],
             "enums": {
                 "类型": {"支出": "支出", "收入": "收入"},
@@ -2161,6 +2163,16 @@ def test_safe_convert(layout):
             "--out", out_path, "--receipt-dir", receipt_dir,
         ])
         _assert(rc == 2 and json.loads(out)["errors"][0]["code"] == "context_required", "safe_convert missing context mismatch")
+
+        # Non-interactive preview is read-only and shows bindings, ambiguities and rows.
+        rc, out, err = _run_cli(safe_convert.main, [
+            "preview", "--source", source_path, "--mapping", draft_path,
+            "--context", ctx_path,
+        ])
+        _assert(rc == 0, "preview failed: %s %s" % (out, err))
+        _assert("status: draft" in out and "ambiguities (0):" in out, "preview missing draft/ambiguity summary")
+        _assert("source rows (first 20 of 3):" in out and "mapped output rows (first 20 of 2):" in out, "preview row summary mismatch")
+        _assert(not os.path.exists(confirmed_path), "preview must not write confirmed mapping")
 
         # Confirm is interactive only; --yes is not accepted and abort writes nothing.
         rc, out, err = _run_cli(safe_convert.main, [
@@ -2340,6 +2352,7 @@ def test_safe_convert(layout):
             "source_file_sha256": draft["source_file_sha256"],
             "source_header_sha256": draft["source_header_sha256"],
             "context_sha256": draft["context_sha256"],
+            "ambiguity_resolutions": [],
         }]
         forged_path = os.path.join(tmp, "mapping.forged.json")
         _write_json_file(forged_path, forged)
@@ -2377,6 +2390,420 @@ def test_safe_convert(layout):
     return 14
 
 
+def _read_csv_records(path):
+    with open(path, "rb") as handle:
+        raw = handle.read()
+    text = raw.decode("utf-8-sig")
+    return raw, list(csv.reader(io.StringIO(text, newline="")))
+
+
+def test_mapping_flow(layout):
+    skill_dir = layout["skill_dir"]
+    tmp = tempfile.mkdtemp(prefix="rstar-mapping-flow-selftest-")
+    try:
+        source_path = os.path.join(skill_dir, "examples", "third-party-synthetic", "qianji.csv")
+        draft_path = os.path.join(skill_dir, "examples", "third-party-synthetic", "qianji.mapping.draft.json")
+        ctx_path = os.path.join(skill_dir, "examples", "sample-ledger-context.json")
+        with open(draft_path, "r", encoding="utf-8") as handle:
+            draft = json.load(handle)
+        _assert(draft.get("status") == "draft" and draft.get("confirmations") == [], "example draft must be draft without confirmations")
+        _assert(draft.get("source_header_row") == 2, "example draft must point at header row 2 after synthetic preamble")
+        with open(source_path, "rb") as handle:
+            source_raw = handle.read()
+        source_records = list(csv.reader(io.StringIO(source_raw.decode("utf-8-sig"), newline="")))
+        source_header = tuple(cell.strip() for cell in source_records[1])
+        with open(ctx_path, "rb") as handle:
+            ctx_raw = handle.read()
+        _assert(draft.get("source_header_sha256") == ledger_common.canonical_header_sha256(source_header), "example draft header hash must match source")
+        _assert(draft.get("source_file_sha256") == _sha256_bytes(source_raw), "example draft source hash must match source")
+        _assert(draft.get("context_sha256") == _sha256_bytes(ctx_raw), "example draft context hash must match context")
+        ambiguities = draft.get("ambiguities", [])
+        _assert(len(ambiguities) == 5, "example draft should carry all synthetic ambiguities")
+
+        # Read-only preview shows every ambiguity and the first rows, writes nothing.
+        rc, preview, err = _run_cli(safe_convert.main, [
+            "preview", "--source", source_path, "--mapping", draft_path, "--context", ctx_path,
+        ])
+        _assert(rc == 0, "example preview failed: %s %s" % (preview, err))
+        _assert("ambiguities (%d):" % len(ambiguities) in preview, "preview missing ambiguity count")
+        for item in ambiguities:
+            _assert(item["id"] in preview and item["question"] in preview, "preview missing ambiguity detail")
+            _assert(item["draft_choice"] in preview, "preview missing draft choice")
+            for candidate in item["candidates"]:
+                _assert(candidate in preview, "preview missing candidate")
+        _assert("source rows (first 20 of 2):" in preview, "preview missing source rows summary")
+        _assert("mapped output rows (first 20 of 1):" in preview, "preview missing mapped rows summary")
+
+        confirmed_path = os.path.join(tmp, "mapping.confirmed.json")
+        out_path = os.path.join(tmp, "out", "standard.csv")
+        receipt_dir = os.path.join(tmp, "receipts")
+
+        # Draft cannot run and leaves no artifact or receipt.
+        rc, out, err = _run_cli(safe_convert.main, [
+            "run", "--source", source_path, "--mapping", draft_path,
+            "--context", ctx_path, "--out", out_path, "--receipt-dir", receipt_dir,
+        ])
+        _assert(rc == 1 and _last_json_line(out)["errors"][0]["code"] == "mapping_not_confirmed", "draft run should be rejected")
+        _assert(not os.path.exists(out_path) and not os.path.exists(receipt_dir), "draft run must not leave output or receipts")
+
+        # Choosing a candidate that differs from draft_choice aborts without confirming.
+        rc, out, err = _run_cli(safe_convert.main, [
+            "confirm", "--source", source_path, "--mapping", draft_path,
+            "--context", ctx_path, "--out", confirmed_path,
+        ], stdin_text="2\n")
+        _assert(rc == 1 and _last_json_line(out)["errors"][0]["code"] == "mapping_ambiguity_requires_new_draft", "differences from draft_choice must abort")
+        _assert(not os.path.exists(confirmed_path), "aborted confirm wrote a confirmed mapping")
+
+        # Final CONFIRM is still required after resolving every ambiguity.
+        rc, out, err = _run_cli(safe_convert.main, [
+            "confirm", "--source", source_path, "--mapping", draft_path,
+            "--context", ctx_path, "--out", confirmed_path,
+        ], stdin_text=("1\n" * len(ambiguities)) + "no\n")
+        _assert(rc == 1 and _last_json_line(out)["errors"][0]["code"] == "confirmation_aborted", "declined final CONFIRM must abort")
+        _assert(not os.path.exists(confirmed_path), "declined confirm wrote a confirmed mapping")
+
+        # Explicit per-ambiguity confirmation generates the confirmed mapping.
+        rc, out, err = _run_cli(safe_convert.main, [
+            "confirm", "--source", source_path, "--mapping", draft_path,
+            "--context", ctx_path, "--out", confirmed_path,
+        ], stdin_text=("1\n" * len(ambiguities)) + "CONFIRM\n")
+        _assert(rc == 0, "example confirm failed: %s %s" % (out, err))
+        confirm_payload = _last_json_line(out)
+        _assert(
+            confirm_payload.get("mapping_status") == "confirmed"
+            and confirm_payload.get("ambiguities_confirmed") == len(ambiguities),
+            "confirm output mismatch: %s" % out,
+        )
+        _assert(os.path.isfile(confirmed_path), "confirmed mapping not written")
+        with open(confirmed_path, "r", encoding="utf-8") as handle:
+            confirmed_obj = json.load(handle)
+        _assert(confirmed_obj.get("status") == "confirmed", "confirmed status missing")
+        _assert(len(confirmed_obj.get("confirmations", [])) == 1, "confirmation record missing")
+        record = confirmed_obj["confirmations"][0]
+        _assert(
+            record.get("method") == "interactive_confirm"
+            and record.get("draft_mapping_sha256") == safe_convert._draft_mapping_sha256(draft),
+            "confirmation record hashes mismatch",
+        )
+        resolutions = record.get("ambiguity_resolutions", [])
+        _assert(len(resolutions) == len(ambiguities), "confirmation must resolve every ambiguity")
+        expected_ids = [item["id"] for item in ambiguities]
+        _assert([item["id"] for item in resolutions] == expected_ids, "resolution order/ids mismatch")
+        for item, resolution in zip(ambiguities, resolutions):
+            _assert(resolution["choice"] == item["draft_choice"], "resolution choice mismatch")
+
+        # Run twice: output bytes and receipt bytes are deterministic.
+        rc, out, err = _run_cli(safe_convert.main, [
+            "run", "--source", source_path, "--mapping", confirmed_path,
+            "--context", ctx_path, "--out", out_path, "--receipt-dir", receipt_dir,
+        ])
+        _assert(rc == 0, "example run failed: %s %s" % (out, err))
+        run_payload = _last_json_line(out)
+        _assert(
+            run_payload.get("ok") is True
+            and run_payload.get("mode") == "strict_context"
+            and run_payload.get("deliverable") is True
+            and run_payload.get("verdict") == "ok"
+            and run_payload.get("input_data_rows") == 2
+            and run_payload.get("output_data_rows") == 1
+            and run_payload.get("excluded_count") == 1,
+            "example run output mismatch: %s" % out,
+        )
+        with open(out_path, "rb") as handle:
+            output_raw = handle.read()
+        _assert(_sha256_bytes(output_raw) == run_payload.get("output_sha256"), "example output hash mismatch")
+        run_dirs = [name for name in os.listdir(receipt_dir) if os.path.isdir(os.path.join(receipt_dir, name))]
+        _assert(len(run_dirs) == 1, "expected one example receipt directory")
+        receipt_path = os.path.join(receipt_dir, run_dirs[0], "rstar-artifact-receipt.v1.json")
+        with open(receipt_path, "rb") as handle:
+            receipt_raw = handle.read()
+        rc, out, err = _run_cli(safe_convert.main, [
+            "run", "--source", source_path, "--mapping", confirmed_path,
+            "--context", ctx_path, "--out", out_path, "--receipt-dir", receipt_dir,
+        ])
+        _assert(rc == 0, "second example run failed")
+        with open(out_path, "rb") as handle:
+            _assert(handle.read() == output_raw, "example run bytes are not deterministic")
+        with open(receipt_path, "rb") as handle:
+            _assert(handle.read() == receipt_raw, "example receipt bytes are not deterministic")
+
+        # Verify recomputes and checks the receipt.
+        rc, out, err = _run_cli(safe_convert.main, [
+            "verify", "--source", source_path, "--mapping", confirmed_path,
+            "--context", ctx_path, "--artifact", out_path, "--receipt-dir", receipt_dir,
+        ])
+        _assert(rc == 0, "example verify failed: %s %s" % (out, err))
+        verify_payload = _last_json_line(out)
+        _assert(
+            verify_payload.get("ok") is True
+            and verify_payload.get("mode") == "strict_context"
+            and verify_payload.get("deliverable") is True
+            and verify_payload.get("verdict") == "ok"
+            and verify_payload.get("output_sha256") == run_payload.get("output_sha256"),
+            "example verify output mismatch: %s" % out,
+        )
+        out_header, out_rows = ledger_common.read_csv_bytes(output_raw)
+        _assert(tuple(out_header) == ledger_common.STANDARD_HEADERS and len(out_rows) == 1, "example output table shape mismatch")
+        _assert(out_rows[0][1][:5] == ["支出", "2026-08-21 08:30:00", "餐饮", "咖啡", "12.00"], "example output row mismatch")
+
+        # Negative: tampered receipt / missing receipt / tampered artifact.
+        with open(receipt_path, "wb") as handle:
+            handle.write(receipt_raw.replace(b'"verdict":"ok"', b'"verdict":"bad"', 1))
+        rc, out, err = _run_cli(safe_convert.main, [
+            "verify", "--source", source_path, "--mapping", confirmed_path,
+            "--context", ctx_path, "--artifact", out_path, "--receipt-dir", receipt_dir,
+        ])
+        _assert(rc == 1 and _last_json_line(out)["errors"][0]["code"] == "receipt_mismatch", "tampered receipt must fail")
+        with open(receipt_path, "wb") as handle:
+            handle.write(receipt_raw)
+        empty_receipts = os.path.join(tmp, "empty-receipts")
+        rc, out, err = _run_cli(safe_convert.main, [
+            "verify", "--source", source_path, "--mapping", confirmed_path,
+            "--context", ctx_path, "--artifact", out_path, "--receipt-dir", empty_receipts,
+        ])
+        _assert(rc == 1 and _last_json_line(out)["errors"][0]["code"] == "receipt_missing", "missing receipt must fail")
+        with open(out_path, "wb") as handle:
+            handle.write(output_raw + b"\n")
+        rc, out, err = _run_cli(safe_convert.main, [
+            "verify", "--source", source_path, "--mapping", confirmed_path,
+            "--context", ctx_path, "--artifact", out_path, "--receipt-dir", receipt_dir,
+        ])
+        _assert(rc == 1 and _last_json_line(out)["errors"][0]["code"] == "artifact_mismatch", "tampered artifact must fail")
+        with open(out_path, "wb") as handle:
+            handle.write(output_raw)
+
+        # Negative: confirmed mapping missing ambiguity resolutions.
+        for missing_resolutions, expected_code in (
+            ([], "mapping_ambiguity_unconfirmed"),
+            ([{"id": ambiguities[0]["id"], "choice": ambiguities[0]["draft_choice"]}], "mapping_ambiguity_unconfirmed"),
+            ([{"id": item["id"], "choice": item["candidates"][-1] if item["candidates"][-1] != item["draft_choice"] else item["candidates"][0]} for item in ambiguities], "mapping_ambiguity_mismatch"),
+        ):
+            forged = json.loads(json.dumps(confirmed_obj))
+            forged["confirmations"][0]["ambiguity_resolutions"] = missing_resolutions
+            forged_path = os.path.join(tmp, "mapping.unresolved.json")
+            _write_json_file(forged_path, forged)
+            forged_out = os.path.join(tmp, "forged-out.csv")
+            forged_receipts = os.path.join(tmp, "forged-receipts")
+            rc, out, err = _run_cli(safe_convert.main, [
+                "run", "--source", source_path, "--mapping", forged_path,
+                "--context", ctx_path, "--out", forged_out, "--receipt-dir", forged_receipts,
+            ])
+            _assert(rc == 1 and _last_json_line(out)["errors"][0]["code"] == expected_code, "unresolved ambiguity mismatch: %s" % out)
+            _assert(not os.path.exists(forged_out) and not os.path.exists(forged_receipts), "unresolved ambiguity left artifacts")
+
+        # Negative: semantic tamper after confirmation.
+        tampered = json.loads(json.dumps(confirmed_obj))
+        tampered["enums"]["小类"]["早餐"] = "正餐"
+        tampered_path = os.path.join(tmp, "mapping.tampered.json")
+        _write_json_file(tampered_path, tampered)
+        tampered_out = os.path.join(tmp, "tampered.csv")
+        rc, out, err = _run_cli(safe_convert.main, [
+            "run", "--source", source_path, "--mapping", tampered_path,
+            "--context", ctx_path, "--out", tampered_out,
+        ])
+        _assert(rc == 1 and _last_json_line(out)["errors"][0]["code"] == "mapping_confirmation_mismatch", "tampered mapping must fail run")
+        _assert(not os.path.exists(tampered_out), "tampered mapping left output")
+
+        # Negative: header fingerprint mismatch / altered source header.
+        bad_header_draft = json.loads(json.dumps(draft))
+        bad_header_draft["source_header_sha256"] = "0" * 64
+        bad_header_path = os.path.join(tmp, "mapping.bad-header.json")
+        _write_json_file(bad_header_path, bad_header_draft)
+        rc, out, err = _run_cli(safe_convert.main, [
+            "run", "--source", source_path, "--mapping", bad_header_path,
+            "--context", ctx_path, "--out", os.path.join(tmp, "bad-header.csv"),
+        ])
+        _assert(rc == 1 and _last_json_line(out)["errors"][0]["code"] == "mapping_header_hash_mismatch", "bad header hash must fail")
+        altered_source = os.path.join(tmp, "altered-source.csv")
+        with open(altered_source, "wb") as handle:
+            handle.write(source_raw.replace("时间,类型".encode("utf-8"), "交易时间,交易类型".encode("utf-8"), 1))
+        rc, out, err = _run_cli(safe_convert.main, [
+            "run", "--source", altered_source, "--mapping", confirmed_path,
+            "--context", ctx_path, "--out", os.path.join(tmp, "altered.csv"),
+        ])
+        _assert(rc == 1 and _last_json_line(out)["errors"][0]["code"] == "mapping_header_hash_mismatch", "altered source header must fail")
+
+        # Negative: missing strict context on preview/run.
+        rc, out, err = _run_cli(safe_convert.main, [
+            "run", "--source", source_path, "--mapping", confirmed_path,
+            "--out", os.path.join(tmp, "no-ctx.csv"),
+        ])
+        _assert(rc == 2 and json.loads(out)["errors"][0]["code"] == "context_required", "missing context must fail with context_required")
+
+        # Negative: missing source_header_row.
+        missing_row = json.loads(json.dumps(draft))
+        del missing_row["source_header_row"]
+        missing_row_path = os.path.join(tmp, "mapping.missing-header-row.json")
+        _write_json_file(missing_row_path, missing_row)
+        rc, out, err = _run_cli(safe_convert.main, [
+            "preview", "--source", source_path, "--mapping", missing_row_path, "--context", ctx_path,
+        ])
+        _assert(rc == 1 and _last_json_line(out)["errors"][0]["code"] == "mapping_incomplete", "missing source_header_row must fail")
+
+        # Second synthetic flow: WeChat fixture exercises constants, symbol cleanup and refund exclusion.
+        wx_source = os.path.join(skill_dir, "examples", "third-party-synthetic", "wechat-pay.csv")
+        wx_draft = os.path.join(skill_dir, "examples", "third-party-synthetic", "wechat-pay.mapping.draft.json")
+        with open(wx_draft, "r", encoding="utf-8") as handle:
+            wx_draft_obj = json.load(handle)
+        rc, preview, err = _run_cli(safe_convert.main, [
+            "preview", "--source", wx_source, "--mapping", wx_draft, "--context", ctx_path,
+        ])
+        _assert(rc == 0, "wechat preview failed: %s %s" % (preview, err))
+        _assert("ambiguities (%d):" % len(wx_draft_obj["ambiguities"]) in preview, "wechat preview missing ambiguities")
+        wx_confirmed = os.path.join(tmp, "wechat.confirmed.json")
+        rc, out, err = _run_cli(safe_convert.main, [
+            "confirm", "--source", wx_source, "--mapping", wx_draft,
+            "--context", ctx_path, "--out", wx_confirmed,
+        ], stdin_text=("1\n" * len(wx_draft_obj["ambiguities"])) + "CONFIRM\n")
+        _assert(rc == 0, "wechat confirm failed: %s %s" % (out, err))
+        wx_out = os.path.join(tmp, "wechat-out", "standard.csv")
+        wx_receipts = os.path.join(tmp, "wechat-receipts")
+        rc, out, err = _run_cli(safe_convert.main, [
+            "run", "--source", wx_source, "--mapping", wx_confirmed,
+            "--context", ctx_path, "--out", wx_out, "--receipt-dir", wx_receipts,
+        ])
+        _assert(rc == 0, "wechat run failed: %s %s" % (out, err))
+        wx_payload = _last_json_line(out)
+        _assert(
+            wx_payload.get("input_data_rows") == 2
+            and wx_payload.get("output_data_rows") == 1
+            and wx_payload.get("excluded_count") == 1,
+            "wechat row conservation mismatch",
+        )
+        rc, out, err = _run_cli(safe_convert.main, [
+            "verify", "--source", wx_source, "--mapping", wx_confirmed,
+            "--context", ctx_path, "--artifact", wx_out, "--receipt-dir", wx_receipts,
+        ])
+        _assert(rc == 0, "wechat verify failed: %s %s" % (out, err))
+        with open(wx_out, "rb") as handle:
+            wx_output_raw = handle.read()
+        wx_header, wx_rows = ledger_common.read_csv_bytes(wx_output_raw)
+        _assert(tuple(wx_header) == ledger_common.STANDARD_HEADERS and len(wx_rows) == 1, "wechat output shape mismatch")
+        wx_row = wx_rows[0][1]
+        _assert(
+            wx_row[:6] == ["支出", "2026-08-15 09:10:00", "餐饮", "咖啡", "12.34", "示例现金"]
+            and wx_row[12] == "合成备注",
+            "wechat mapped row mismatch: %s" % wx_row,
+        )
+        wx_run_dirs = [name for name in os.listdir(wx_receipts) if os.path.isdir(os.path.join(wx_receipts, name))]
+        _assert(len(wx_run_dirs) == 1, "expected one wechat receipt directory")
+        with open(os.path.join(wx_receipts, wx_run_dirs[0], "rstar-artifact-receipt.v1.json"), "r", encoding="utf-8") as handle:
+            wx_receipt = json.load(handle)
+        _assert(wx_receipt["work_units"][0]["excluded"][0]["reason"] == "refund", "wechat refund exclusion missing from receipt")
+
+        # Preview caps source and mapped rows at 20.
+        many_header = ["时间", "类型", "分类", "二级分类", "金额", "账户", "备注", "标签"]
+        many_rows = [
+            ["2026-08-21 08:30:00", "支出", "餐饮", "早餐", "12.00", "示例现金", "合成%d" % (index + 1), "标签"]
+            for index in range(25)
+        ]
+        many_raw = ledger_common.write_csv_bytes(many_header, many_rows, include_bom=True)
+        many_source = os.path.join(tmp, "many.csv")
+        with open(many_source, "wb") as handle:
+            handle.write(many_raw)
+        many_draft = json.loads(json.dumps(draft))
+        many_draft["source_header_row"] = 1
+        many_draft["source_file_sha256"] = _sha256_bytes(many_raw)
+        many_draft["ambiguities"] = []
+        many_draft["confirmations"] = []
+        many_draft_path = os.path.join(tmp, "many.draft.json")
+        _write_json_file(many_draft_path, many_draft)
+        rc, preview, err = _run_cli(safe_convert.main, [
+            "preview", "--source", many_source, "--mapping", many_draft_path, "--context", ctx_path,
+        ])
+        _assert(rc == 0, "25-row preview failed: %s %s" % (preview, err))
+        _assert("source rows (first 20 of 25):" in preview, "preview must cap source rows at 20")
+        _assert("mapped output rows (first 20 of 25):" in preview, "preview must cap output rows at 20")
+        _assert("source row 2:" in preview and "source row 22:" not in preview, "preview source row cap mismatch")
+        _assert("output row 20:" in preview and "output row 21:" not in preview, "preview output row cap mismatch")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return 24
+
+
+def test_third_party_header_vectors(layout):
+    skill_dir = layout["skill_dir"]
+    vec_path = os.path.join(skill_dir, "test-vectors", "third-party-header-cases.json")
+    with open(vec_path, "r", encoding="utf-8") as handle:
+        data = json.load(handle)
+    cases = data.get("cases", [])
+    _assert(len(cases) == 9, "expected 9 third-party header vectors")
+    sources = set(case.get("source") for case in cases)
+    expected_sources = {"微信支付", "支付宝", "美团", "京东", "银行对账单", "小星记账", "钱迹", "鲨鱼记账", "随手记"}
+    _assert(sources == expected_sources, "third-party header vectors must cover 9 sources")
+    for case in cases:
+        fixture = os.path.join(skill_dir, case["fixture"])
+        _assert(os.path.isfile(fixture), "missing third-party fixture: " + case["fixture"])
+        if case.get("format") == "csv":
+            _raw, records = _read_csv_records(fixture)
+            header_index = int(case.get("preamble_rows", 0))
+            header = [cell.strip() for cell in records[header_index]]
+            _assert(header == list(case["headers"]), "fixture header differs from vector headers: " + case["id"])
+            all_headers = set(header)
+        else:
+            with open(fixture, "r", encoding="utf-8") as handle:
+                fixture_obj = json.load(handle)
+            actual_sheets = dict((sheet["name"], list(sheet["headers"])) for sheet in fixture_obj.get("sheets", []))
+            expected_sheets = case.get("headers_by_sheet", {})
+            _assert(set(actual_sheets) == set(expected_sheets), "fixture sheets differ from vector: " + case["id"])
+            for name, headers in expected_sheets.items():
+                _assert(actual_sheets[name] == list(headers), "fixture sheet headers differ: " + case["id"])
+            all_headers = set()
+            for headers in expected_sheets.values():
+                all_headers.update(headers)
+        _assert(
+            set(case.get("bindings", {})) == set(ledger_common.STANDARD_HEADERS),
+            "vector bindings must cover all 18 target columns: " + case["id"],
+        )
+        ignored = case.get("ignored_columns", [])
+        ignored_names = set()
+        for item in ignored:
+            column = item.get("column")
+            _assert(column in all_headers, "ignored column is not in fixture headers: " + case["id"])
+            _assert(column not in ignored_names, "duplicate ignored column: " + case["id"])
+            _assert(isinstance(item.get("reason"), str) and item["reason"].strip() != "", "ignored column needs a reason")
+            ignored_names.add(column)
+            for binding_value in case.get("bindings", {}).values():
+                _assert(
+                    not (
+                        binding_value == column
+                        or binding_value.startswith(column + "（")
+                        or binding_value.startswith(column + "/")
+                        or binding_value.startswith(column + " ")
+                    ),
+                    "column is both bound and ignored in vector %s: %s" % (case["id"], column),
+                )
+        bindings_text = list(case.get("bindings", {}).values())
+        for column in all_headers:
+            if column in ignored_names:
+                continue
+            _assert(
+                any(column in value for value in bindings_text),
+                "fixture header column is neither bound nor ignored in vector %s: %s" % (case["id"], column),
+            )
+    bank = next(case for case in cases if case["id"] == "bank-statement-synthetic-minimal")
+    _assert("币种" in bank["bindings"], "bank vector must keep 币种 binding")
+    _assert("币种" not in set(item["column"] for item in bank["ignored_columns"]), "bank vector 币种 must not be both bound and ignored")
+    shouji = next(case for case in cases if case["id"] == "shouji-synthetic-minimal")
+    _assert("成员" not in set(item["column"] for item in shouji["ignored_columns"]), "shouji vector 成员 must not be both bound and ignored")
+    mapping_cases_path = os.path.join(skill_dir, "test-vectors", "mapping-cases.json")
+    _assert(os.path.isfile(mapping_cases_path), "missing mapping-cases.json")
+    with open(mapping_cases_path, "r", encoding="utf-8") as handle:
+        mapping_cases = json.load(handle)
+    _assert(len(mapping_cases.get("positive", [])) >= 1, "mapping cases need a positive flow")
+    expected_negative = {
+        "draft-direct-run",
+        "tampered-confirmed-mapping",
+        "unconfirmed-ambiguity",
+        "header-fingerprint-mismatch",
+        "missing-strict-context",
+        "bad-receipt",
+    }
+    actual_negative = set(case.get("id") for case in mapping_cases.get("negative", []))
+    _assert(expected_negative <= actual_negative, "mapping cases missing required negative samples")
+    return 10
+
+
 def main(argv):
     root = os.getcwd()
     idx = 0
@@ -2408,7 +2835,7 @@ def main(argv):
         n_rt = test_roundtrip_and_desensitization()
         n_strict = test_strict_context_enforcement(layout)
         n_wizard = test_make_book_context()
-        n_safe = test_safe_convert(layout)
+        n_safe = test_safe_convert(layout) + test_mapping_flow(layout) + test_third_party_header_vectors(layout)
         n_photo_examples = test_photo_examples(layout)
         n_photo_vectors = test_photo_vectors(layout)
     except TestFailure as exc:

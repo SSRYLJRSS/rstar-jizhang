@@ -2,7 +2,8 @@
 # Deterministic converter and final verifier for user-confirmed rstar-mapping.v1
 # files against a strict rstar-book-context.v1 JSON file.
 # Pure Python 3.8+ standard library, zero network, zero subprocess.
-# Subcommands: run, verify, confirm (local interactive confirmation only).
+# Subcommands: preview (read-only), confirm (local interactive confirmation only),
+# run, verify.
 
 import datetime
 import hashlib
@@ -32,10 +33,12 @@ MAPPING_REQUIRED_KEYS = (
     "mapping_version",
     "status",
     "source_format",
+    "source_header_row",
     "source_header_sha256",
     "source_file_sha256",
     "context_sha256",
     "target_columns",
+    "constants",
     "ignored_columns",
     "enums",
     "amount_strategy",
@@ -52,7 +55,11 @@ CONFIRMATION_KEYS = frozenset((
     "source_file_sha256",
     "source_header_sha256",
     "context_sha256",
+    "ambiguity_resolutions",
 ))
+AMBIGUITY_KEYS = frozenset(("id", "topic", "question", "candidates", "draft_choice"))
+RESOLUTION_KEYS = frozenset(("id", "choice"))
+CONFIRMATION_METHODS = ("interactive_confirm", "manual_edit")
 EXCLUDE_RULE_KEYS = frozenset(("column", "equals", "reason"))
 
 
@@ -62,12 +69,14 @@ class _DuplicateKey(Exception):
 
 def _print_usage(stream):
     stream.write(
-        "usage: safe_convert.py run --source <src.csv|src.xlsx> --mapping <confirmed.json> "
+        "usage: safe_convert.py preview --source <src.csv|src.xlsx> --mapping <draft.json> "
+        "--context <book-context.v1.json>\n"
+        "       safe_convert.py confirm --source <src.csv|src.xlsx> --mapping <draft.json> "
+        "--context <book-context.v1.json> --out <confirmed.json>\n"
+        "       safe_convert.py run --source <src.csv|src.xlsx> --mapping <confirmed.json> "
         "--context <book-context.v1.json> --out <out.csv|out.xlsx> [--receipt-dir <dir>]\n"
         "       safe_convert.py verify --source <src.csv|src.xlsx> --mapping <confirmed.json> "
         "--context <book-context.v1.json> --artifact <out.csv|out.xlsx> [--receipt-dir <dir>]\n"
-        "       safe_convert.py confirm --source <src.csv|src.xlsx> --mapping <draft.json> "
-        "--context <book-context.v1.json> --out <confirmed.json>\n"
     )
 
 
@@ -77,7 +86,7 @@ def _parse_args(argv):
     command = argv[0]
     if command in ("-h", "--help"):
         return "HELP", None
-    if command not in ("run", "verify", "confirm"):
+    if command not in ("preview", "run", "verify", "confirm"):
         return None, "unknown subcommand"
     opts = {
         "command": command,
@@ -89,6 +98,7 @@ def _parse_args(argv):
         "receipt_dir": None,
     }
     allowed = {
+        "preview": ("source", "mapping", "context"),
         "run": ("source", "mapping", "context", "out", "receipt_dir"),
         "verify": ("source", "mapping", "context", "artifact", "receipt_dir"),
         "confirm": ("source", "mapping", "context", "out"),
@@ -152,13 +162,39 @@ def _read_source(path):
     if len(raw) > cap:
         raise lc.LedgerIOError("file_too_large", "source file exceeds size limit")
     if fmt == "csv":
-        header, rows = lc.read_csv_bytes(raw)
+        first_record, rows = lc.read_csv_bytes(raw)
         legacy_flag = False
     else:
-        _sheet, header, rows, legacy_flag = lc.read_xlsx_bytes(raw)
+        _sheet, first_record, rows, legacy_flag = lc.read_xlsx_bytes(raw)
     if legacy_flag:
         raise lc.LedgerIOError("legacy_xlsx_six_sheets", "legacy 6-sheet XLSX is not accepted")
-    return fmt, raw, header, rows
+    records = [(1, list(first_record))]
+    records.extend((row_num, list(cells)) for row_num, cells in rows)
+    return fmt, raw, records
+
+
+def _select_source(records, mapping):
+    if not isinstance(mapping, dict):
+        raise lc.LedgerIOError("mapping_invalid", "mapping must be a JSON object")
+    if "source_header_row" not in mapping:
+        raise lc.LedgerIOError("mapping_incomplete", "missing required mapping field: source_header_row")
+    header_row = mapping.get("source_header_row")
+    if not lc.is_strict_int(header_row) or header_row <= 0:
+        raise lc.LedgerIOError("mapping_invalid", "source_header_row must be a positive integer")
+    if header_row > len(records):
+        raise lc.LedgerIOError("mapping_header_row_out_of_range", "source_header_row is beyond source records")
+    header_cells = records[header_row - 1][1]
+    header = tuple(str(cell).strip() for cell in header_cells)
+    source_rows = [(row_num, list(cells)) for row_num, cells in records[header_row:]]
+    return header, source_rows
+
+
+def _prepare_conversion(source_path, mapping_path, context_path):
+    ledger_ctx, context_raw = _read_context(context_path)
+    fmt, source_raw, records = _read_source(source_path)
+    mapping, mapping_raw = _load_mapping(mapping_path)
+    header, source_rows = _select_source(records, mapping)
+    return ledger_ctx, context_raw, fmt, source_raw, mapping, mapping_raw, header, source_rows
 
 
 def _read_context(path):
@@ -221,23 +257,42 @@ def _draft_mapping_sha256(mapping):
     return _sha256_hex(raw)
 
 
+def _validate_amount_cleanup(strategy):
+    if "strip_symbols" in strategy:
+        symbols = strategy["strip_symbols"]
+        if not isinstance(symbols, list):
+            raise lc.LedgerIOError("mapping_invalid", "amount_strategy strip_symbols must be an array")
+        seen = set()
+        for symbol in symbols:
+            if not isinstance(symbol, str) or symbol == "" or len(symbol) > 8:
+                raise lc.LedgerIOError("mapping_invalid", "strip_symbols entries must be short non-empty strings")
+            if symbol in seen:
+                raise lc.LedgerIOError("mapping_invalid", "strip_symbols must not contain duplicates")
+            seen.add(symbol)
+    if "strip_thousands" in strategy and not isinstance(strategy["strip_thousands"], bool):
+        raise lc.LedgerIOError("mapping_invalid", "amount_strategy strip_thousands must be a boolean")
+
+
 def _validate_amount_strategy(strategy):
     if not isinstance(strategy, dict):
         raise lc.LedgerIOError("mapping_invalid", "amount_strategy must be an object")
     mode = strategy.get("mode")
     if mode == "direct":
-        if set(strategy.keys()) != {"mode"}:
-            raise lc.LedgerIOError("mapping_invalid", "direct amount_strategy only accepts mode")
+        for key in strategy:
+            if key not in ("mode", "strip_symbols", "strip_thousands"):
+                raise lc.LedgerIOError("mapping_invalid", "unknown direct amount_strategy field")
+        _validate_amount_cleanup(strategy)
         return
     if mode == "signed":
         for key in strategy:
-            if key not in ("mode", "negative_type", "positive_type"):
+            if key not in ("mode", "negative_type", "positive_type", "strip_symbols", "strip_thousands"):
                 raise lc.LedgerIOError("mapping_invalid", "unknown signed amount_strategy field")
         for key in ("negative_type", "positive_type"):
             if key in strategy:
                 value = strategy[key]
                 if not isinstance(value, str) or value not in lc.VALID_TYPES:
                     raise lc.LedgerIOError("mapping_invalid", "signed amount type must be a valid ledger type")
+        _validate_amount_cleanup(strategy)
         return
     raise lc.LedgerIOError("mapping_invalid", "amount_strategy mode must be direct or signed")
 
@@ -258,6 +313,78 @@ def _validate_date_strategy(strategy):
             raise lc.LedgerIOError("mapping_invalid", "date_strategy format must be a non-empty string")
         return
     raise lc.LedgerIOError("mapping_invalid", "date_strategy mode must be standard or strptime")
+
+
+def _validate_ambiguities(raw_ambiguities):
+    if not isinstance(raw_ambiguities, list):
+        raise lc.LedgerIOError("mapping_invalid", "ambiguities must be an array")
+    by_id = {}
+    for item in raw_ambiguities:
+        if not isinstance(item, dict) or set(item.keys()) != AMBIGUITY_KEYS:
+            raise lc.LedgerIOError(
+                "mapping_invalid",
+                "ambiguity entries require exactly id, topic, question, candidates and draft_choice",
+            )
+        for key in ("id", "topic", "question", "draft_choice"):
+            value = item.get(key)
+            if not isinstance(value, str) or not value.strip():
+                raise lc.LedgerIOError("mapping_invalid", "ambiguity " + key + " must be a non-empty string")
+        candidates = item.get("candidates")
+        if not isinstance(candidates, list) or len(candidates) == 0:
+            raise lc.LedgerIOError("mapping_invalid", "ambiguity candidates must be a non-empty array")
+        seen = set()
+        for candidate in candidates:
+            if not isinstance(candidate, str) or not candidate.strip():
+                raise lc.LedgerIOError("mapping_invalid", "ambiguity candidates must be non-empty strings")
+            if candidate in seen:
+                raise lc.LedgerIOError("mapping_invalid", "ambiguity candidates must not contain duplicates")
+            seen.add(candidate)
+        if item["draft_choice"] not in seen:
+            raise lc.LedgerIOError("mapping_invalid", "ambiguity draft_choice must be one of its candidates")
+        ambiguity_id = item["id"]
+        if ambiguity_id in by_id:
+            raise lc.LedgerIOError("mapping_invalid", "ambiguity ids must be unique")
+        by_id[ambiguity_id] = item
+    return by_id
+
+
+def _validate_resolution_shape(resolutions):
+    if not isinstance(resolutions, list):
+        raise lc.LedgerIOError("mapping_invalid", "ambiguity_resolutions must be an array")
+    seen = set()
+    pairs = []
+    for resolution in resolutions:
+        if not isinstance(resolution, dict) or set(resolution.keys()) != RESOLUTION_KEYS:
+            raise lc.LedgerIOError("mapping_invalid", "ambiguity resolution requires exactly id and choice")
+        for key in RESOLUTION_KEYS:
+            value = resolution.get(key)
+            if not isinstance(value, str) or not value.strip():
+                raise lc.LedgerIOError("mapping_invalid", "ambiguity resolution fields must be non-empty strings")
+        if resolution["id"] in seen:
+            raise lc.LedgerIOError("mapping_invalid", "ambiguity_resolutions contains duplicate id")
+        seen.add(resolution["id"])
+        pairs.append((resolution["id"], resolution["choice"]))
+    return pairs
+
+
+def _check_resolutions_complete(ambiguities_by_id, resolutions):
+    pairs = _validate_resolution_shape(resolutions)
+    resolved = {}
+    for ambiguity_id, choice in pairs:
+        if ambiguity_id not in ambiguities_by_id:
+            raise lc.LedgerIOError("mapping_ambiguity_unconfirmed", "resolution references unknown ambiguity id")
+        resolved[ambiguity_id] = choice
+    if len(resolved) != len(ambiguities_by_id):
+        raise lc.LedgerIOError("mapping_ambiguity_unconfirmed", "all ambiguities must be explicitly confirmed")
+    for ambiguity_id, item in ambiguities_by_id.items():
+        choice = resolved[ambiguity_id]
+        if choice not in item["candidates"]:
+            raise lc.LedgerIOError("mapping_ambiguity_invalid", "confirmed choice is not one of the listed candidates")
+        if choice != item["draft_choice"]:
+            raise lc.LedgerIOError(
+                "mapping_ambiguity_mismatch",
+                "confirmed choice differs from draft_choice; revise the draft and confirm again",
+            )
 
 
 def _validate_mapping(mapping, fmt, header, source_raw, context_raw, require_confirmed):
@@ -285,6 +412,9 @@ def _validate_mapping(mapping, fmt, header, source_raw, context_raw, require_con
         raise lc.LedgerIOError("mapping_invalid", "source_format must be csv or xlsx")
     if source_format != fmt:
         raise lc.LedgerIOError("mapping_source_format_mismatch", "source_format does not match source file")
+    source_header_row = mapping.get("source_header_row")
+    if not lc.is_strict_int(source_header_row) or source_header_row <= 0:
+        raise lc.LedgerIOError("mapping_invalid", "source_header_row must be a positive integer")
 
     for key in ("source_header_sha256", "source_file_sha256", "context_sha256"):
         value = mapping.get(key)
@@ -318,9 +448,19 @@ def _validate_mapping(mapping, fmt, header, source_raw, context_raw, require_con
         if source_column in bound_sources:
             raise lc.LedgerIOError("mapping_duplicate_target", "source column is bound to more than one target")
         bound_sources[source_column] = target
+    constants = mapping.get("constants")
+    if not isinstance(constants, dict):
+        raise lc.LedgerIOError("mapping_invalid", "constants must be an object")
+    for target, value in constants.items():
+        if target not in lc.STANDARD_HEADERS:
+            raise lc.LedgerIOError("mapping_invalid", "constants keys must be standard target columns")
+        if not isinstance(value, str) or value == "":
+            raise lc.LedgerIOError("mapping_invalid", "constants values must be non-empty strings")
+        if target_columns.get(target) is not None:
+            raise lc.LedgerIOError("mapping_duplicate_target", "target column cannot be both bound and constant: " + target)
     for target in REQUIRED_TARGETS:
-        if target_columns.get(target) is None:
-            raise lc.LedgerIOError("mapping_missing_target", "required target column must be bound: " + target)
+        if target_columns.get(target) is None and target not in constants:
+            raise lc.LedgerIOError("mapping_missing_target", "required target column must be bound or set in constants: " + target)
 
     ignored_columns = mapping.get("ignored_columns")
     if not isinstance(ignored_columns, list):
@@ -372,27 +512,32 @@ def _validate_mapping(mapping, fmt, header, source_raw, context_raw, require_con
         if not isinstance(reason, str) or reason not in lc.EXCLUDE_REASONS:
             raise lc.LedgerIOError("unknown_exclude_reason", "exclude rule reason is not in the fixed enum")
 
-    if not isinstance(mapping.get("ambiguities"), list):
-        raise lc.LedgerIOError("mapping_invalid", "ambiguities must be an array")
+    ambiguities_by_id = _validate_ambiguities(mapping.get("ambiguities"))
     confirmations = mapping.get("confirmations")
     if not isinstance(confirmations, list):
         raise lc.LedgerIOError("mapping_invalid", "confirmations must be an array")
+    if status == "draft" and len(confirmations) != 0:
+        raise lc.LedgerIOError("mapping_invalid", "draft mapping must not contain confirmation records")
     for record in confirmations:
         if not isinstance(record, dict) or set(record.keys()) != CONFIRMATION_KEYS:
             raise lc.LedgerIOError("mapping_invalid", "confirmation record fields do not match the schema")
-        for key in CONFIRMATION_KEYS:
+        for key in ("confirmed_by", "method", "draft_mapping_sha256", "source_file_sha256",
+                    "source_header_sha256", "context_sha256"):
             if not isinstance(record.get(key), str) or record.get(key) == "":
                 raise lc.LedgerIOError("mapping_invalid", "confirmation fields must be non-empty strings")
+        if record["method"] not in CONFIRMATION_METHODS:
+            raise lc.LedgerIOError("mapping_invalid", "confirmation method must be interactive_confirm or manual_edit")
         for key in ("draft_mapping_sha256", "source_file_sha256", "source_header_sha256", "context_sha256"):
             if not HEX64_RE.match(record[key]):
                 raise lc.LedgerIOError("mapping_invalid", "confirmation hash fields must be 64 lowercase hex")
+        _validate_resolution_shape(record.get("ambiguity_resolutions"))
 
     if require_confirmed:
         if status != "confirmed" or len(confirmations) == 0:
             raise lc.LedgerIOError("mapping_not_confirmed", "mapping is draft; local user confirmation is required")
         draft_hash = _draft_mapping_sha256(mapping)
         mismatch_code = "mapping_not_confirmed"
-        matched = False
+        matched_record = None
         for record in confirmations:
             if record["draft_mapping_sha256"] != draft_hash:
                 mismatch_code = "mapping_confirmation_mismatch"
@@ -406,15 +551,35 @@ def _validate_mapping(mapping, fmt, header, source_raw, context_raw, require_con
             if record["context_sha256"] != mapping["context_sha256"]:
                 mismatch_code = "mapping_context_mismatch"
                 continue
-            matched = True
+            matched_record = record
             break
-        if not matched:
+        if matched_record is None:
             raise lc.LedgerIOError(mismatch_code, "mapping confirmation does not match current mapping or inputs")
+        _check_resolutions_complete(ambiguities_by_id, matched_record["ambiguity_resolutions"])
     return status
+
+
+def _clean_amount_text(raw, strategy):
+    text = raw.strip()
+    symbols = strategy.get("strip_symbols", [])
+    changed = True
+    while changed:
+        changed = False
+        for symbol in symbols:
+            if text.startswith(symbol):
+                text = text[len(symbol):].strip()
+                changed = True
+            if text.endswith(symbol):
+                text = text[:-len(symbol)].strip()
+                changed = True
+    if strategy.get("strip_thousands", False):
+        text = text.replace(",", "")
+    return text.strip()
 
 
 def _convert_rows(mapping, header, source_rows, ledger_ctx):
     target_columns = mapping["target_columns"]
+    constants = mapping["constants"]
     enums = mapping["enums"]
     amount_strategy = mapping["amount_strategy"]
     date_strategy = mapping["date_strategy"]
@@ -443,18 +608,23 @@ def _convert_rows(mapping, header, source_rows, ledger_ctx):
         values = []
         for target in lc.STANDARD_HEADERS:
             source_column = target_columns[target]
-            raw_value = cells[column_index[source_column]] if source_column is not None else ""
-            table = enums.get(target)
-            if table is not None:
-                key = raw_value.strip()
-                if key == "":
-                    value = table.get("", "")
+            if source_column is not None:
+                raw_value = cells[column_index[source_column]]
+                table = enums.get(target)
+                if table is not None:
+                    key = raw_value.strip()
+                    if key == "":
+                        value = table.get("", "")
+                    else:
+                        if key not in table:
+                            raise lc.LedgerIOError("mapping_unknown_enum", "source value is not in the confirmed enum table")
+                        value = table[key]
                 else:
-                    if key not in table:
-                        raise lc.LedgerIOError("mapping_unknown_enum", "source value is not in the confirmed enum table")
-                    value = table[key]
+                    value = raw_value
+            elif target in constants:
+                value = constants[target]
             else:
-                value = raw_value
+                value = ""
             values.append(value)
         for index in range(len(values)):
             if index != 12:
@@ -467,7 +637,7 @@ def _convert_rows(mapping, header, source_rows, ledger_ctx):
                 raise lc.LedgerIOError("invalid_date", "source date does not match mapping date format")
             values[1] = parsed.strftime("%Y-%m-%d %H:%M:%S")
         if amount_strategy["mode"] == "signed":
-            raw_amount = values[4]
+            raw_amount = _clean_amount_text(values[4], amount_strategy)
             negative_type = amount_strategy.get("negative_type", "支出")
             positive_type = amount_strategy.get("positive_type", "收入")
             if raw_amount.startswith("-"):
@@ -479,6 +649,8 @@ def _convert_rows(mapping, header, source_rows, ledger_ctx):
             else:
                 values[4] = raw_amount
                 values[0] = positive_type
+        else:
+            values[4] = _clean_amount_text(values[4], amount_strategy)
         output_rows.append(values)
 
     numbered = [(index + 2, row) for index, row in enumerate(output_rows)]
@@ -576,9 +748,16 @@ def _run_id(source_raw, mapping_raw, context_raw, output_payload):
 
 
 def _compute_run(source_path, mapping_path, context_path, out_format):
-    ledger_ctx, context_raw = _read_context(context_path)
-    fmt, source_raw, header, source_rows = _read_source(source_path)
-    mapping, mapping_raw = _load_mapping(mapping_path)
+    (
+        ledger_ctx,
+        context_raw,
+        fmt,
+        source_raw,
+        mapping,
+        mapping_raw,
+        header,
+        source_rows,
+    ) = _prepare_conversion(source_path, mapping_path, context_path)
     _validate_mapping(mapping, fmt, header, source_raw, context_raw, require_confirmed=True)
     output_rows, excluded, input_count, output_count, excluded_count, total_cents = _convert_rows(
         mapping, header, source_rows, ledger_ctx,
@@ -820,37 +999,133 @@ def _verify_run(source_path, mapping_path, context_path, artifact_path, receipt_
     return run
 
 
-def _print_preview(mapping, output_rows, input_count, output_count, excluded_count):
+def _print_preview(mapping, source_rows, output_rows, excluded, input_count, output_count, excluded_count):
     sys.stdout.write("Mapping review preview (local only; do not upload real data):\n")
+    sys.stdout.write("  status: %s\n" % mapping["status"])
+    sys.stdout.write("  source_format: %s\n" % mapping["source_format"])
+    sys.stdout.write("  source_header_row: %d\n" % mapping["source_header_row"])
+    sys.stdout.write("  source_header_sha256: %s\n" % mapping["source_header_sha256"])
+    sys.stdout.write("  bindings:\n")
     for target in lc.STANDARD_HEADERS:
         source_column = mapping["target_columns"][target]
-        sys.stdout.write("  %s <- %s\n" % (target, source_column if source_column is not None else "(empty)"))
+        sys.stdout.write("    %s <- %s\n" % (target, source_column if source_column is not None else "(empty)"))
+    sys.stdout.write("  ignored_columns:\n")
+    if not mapping["ignored_columns"]:
+        sys.stdout.write("    (none)\n")
     for item in mapping["ignored_columns"]:
-        sys.stdout.write("  ignored: %s (%s)\n" % (item["column"], item["reason"]))
-    if mapping["ambiguities"]:
-        sys.stdout.write("  ambiguities: " + json.dumps(mapping["ambiguities"], ensure_ascii=False) + "\n")
+        sys.stdout.write("    %s: %s\n" % (item["column"], item["reason"]))
+    sys.stdout.write("  ambiguities (%d):\n" % len(mapping["ambiguities"]))
+    if not mapping["ambiguities"]:
+        sys.stdout.write("    (none)\n")
+    for index, item in enumerate(mapping["ambiguities"]):
+        sys.stdout.write(
+            "    [%d] id=%s topic=%s\n" % (index + 1, item["id"], item["topic"])
+        )
+        sys.stdout.write("        question: %s\n" % item["question"])
+        sys.stdout.write(
+            "        candidates: "
+            + " | ".join(
+                "%d=%s" % (choice_index + 1, candidate)
+                for choice_index, candidate in enumerate(item["candidates"])
+            )
+            + "\n"
+        )
+        sys.stdout.write("        draft_choice: %s\n" % item["draft_choice"])
     sys.stdout.write("  rows: input=%d output=%d excluded=%d\n" % (input_count, output_count, excluded_count))
+    sys.stdout.write("  source rows (first 20 of %d):\n" % input_count)
+    for row_num, cells in source_rows[:20]:
+        sys.stdout.write("    source row %d: %s\n" % (row_num, json.dumps(cells, ensure_ascii=False)))
+    sys.stdout.write("  mapped output rows (first 20 of %d):\n" % output_count)
     for index, row in enumerate(output_rows[:20]):
-        sys.stdout.write("  row %d: %s\n" % (index + 1, json.dumps(row, ensure_ascii=False)))
+        sys.stdout.write("    output row %d: %s\n" % (index + 1, json.dumps(row, ensure_ascii=False)))
+    sys.stdout.write("  excluded rows (first 20 of %d):\n" % excluded_count)
+    for item in excluded[:20]:
+        sys.stdout.write(
+            "    source row %d: reason=%s\n" % (item["source_row"], item["reason"])
+        )
+
+
+def _read_interactive_line():
+    try:
+        return input()
+    except EOFError:
+        raise lc.LedgerIOError("confirmation_aborted", "confirmation input ended")
+
+
+def _choose_ambiguity(index, total, item):
+    sys.stdout.write(
+        "Resolve ambiguity %d/%d [%s] topic=%s\n" % (index, total, item["id"], item["topic"])
+    )
+    sys.stdout.write("  question: %s\n" % item["question"])
+    for choice_index, candidate in enumerate(item["candidates"]):
+        sys.stdout.write("  %d. %s\n" % (choice_index + 1, candidate))
+    sys.stdout.write("  draft_choice: %s\n" % item["draft_choice"])
+    sys.stdout.write("Choose candidate (number or exact text): ")
+    sys.stdout.flush()
+    answer = _read_interactive_line().strip()
+    sys.stdout.write("\n")
+    if answer.isdigit():
+        number = int(answer, 10)
+        if number < 1 or number > len(item["candidates"]):
+            raise lc.LedgerIOError("confirmation_aborted", "ambiguity choice number is out of range")
+        choice = item["candidates"][number - 1]
+    elif answer in item["candidates"]:
+        choice = answer
+    else:
+        raise lc.LedgerIOError("confirmation_aborted", "ambiguity choice is not one of the listed candidates")
+    if choice != item["draft_choice"]:
+        raise lc.LedgerIOError(
+            "mapping_ambiguity_requires_new_draft",
+            "selected choice differs from draft_choice; revise the draft and confirm again",
+        )
+    return choice
+
+
+def _preview_mapping(source_path, mapping_path, context_path):
+    (
+        ledger_ctx,
+        context_raw,
+        fmt,
+        source_raw,
+        mapping,
+        _mapping_raw,
+        header,
+        source_rows,
+    ) = _prepare_conversion(source_path, mapping_path, context_path)
+    _validate_mapping(mapping, fmt, header, source_raw, context_raw, require_confirmed=False)
+    output_rows, excluded, input_count, output_count, excluded_count, _total = _convert_rows(
+        mapping, header, source_rows, ledger_ctx,
+    )
+    _print_preview(mapping, source_rows, output_rows, excluded, input_count, output_count, excluded_count)
+    return 0
 
 
 def _confirm_mapping(source_path, mapping_path, context_path, out_path):
-    ledger_ctx, context_raw = _read_context(context_path)
-    fmt, source_raw, header, source_rows = _read_source(source_path)
-    mapping, _mapping_raw = _load_mapping(mapping_path)
+    (
+        ledger_ctx,
+        context_raw,
+        fmt,
+        source_raw,
+        mapping,
+        _mapping_raw,
+        header,
+        source_rows,
+    ) = _prepare_conversion(source_path, mapping_path, context_path)
     _validate_mapping(mapping, fmt, header, source_raw, context_raw, require_confirmed=False)
     if mapping["status"] != "draft" or mapping["confirmations"]:
         raise lc.LedgerIOError("mapping_not_draft", "only a draft mapping without confirmations can be confirmed")
-    output_rows, _excluded, input_count, output_count, excluded_count, _total = _convert_rows(
+    output_rows, excluded, input_count, output_count, excluded_count, _total = _convert_rows(
         mapping, header, source_rows, ledger_ctx,
     )
-    _print_preview(mapping, output_rows, input_count, output_count, excluded_count)
+    _print_preview(mapping, source_rows, output_rows, excluded, input_count, output_count, excluded_count)
+    resolutions = []
+    total_ambiguities = len(mapping["ambiguities"])
+    for index, item in enumerate(mapping["ambiguities"]):
+        choice = _choose_ambiguity(index + 1, total_ambiguities, item)
+        resolutions.append({"id": item["id"], "choice": choice})
     sys.stdout.write("Type CONFIRM to write the confirmed mapping: ")
     sys.stdout.flush()
-    try:
-        answer = input().strip()
-    except EOFError:
-        raise lc.LedgerIOError("confirmation_aborted", "confirmation input ended")
+    answer = _read_interactive_line().strip()
     sys.stdout.write("\n")
     if answer != "CONFIRM":
         raise lc.LedgerIOError("confirmation_aborted", "user did not confirm mapping")
@@ -865,11 +1140,12 @@ def _confirm_mapping(source_path, mapping_path, context_path, out_path):
         "source_file_sha256": _sha256_hex(source_raw),
         "source_header_sha256": lc.canonical_header_sha256(header),
         "context_sha256": _sha256_hex(context_raw),
+        "ambiguity_resolutions": resolutions,
     }]
     _validate_mapping(confirmed, fmt, header, source_raw, context_raw, require_confirmed=True)
     raw = (json.dumps(confirmed, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     _write_bytes_atomic(out_path, raw)
-    return _sha256_hex(raw)
+    return _sha256_hex(raw), total_ambiguities
 
 
 def main(argv):
@@ -888,7 +1164,7 @@ def main(argv):
     required = ["source", "mapping", "context"]
     if command == "verify":
         required.append("artifact")
-    else:
+    elif command in ("run", "confirm"):
         required.append("out")
     for key in required:
         if not opts[key]:
@@ -897,6 +1173,8 @@ def main(argv):
             return 2
     receipt_dir = opts["receipt_dir"] or os.path.join("work", "receipts")
     try:
+        if command == "preview":
+            return _preview_mapping(opts["source"], opts["mapping"], opts["context"])
         if command == "run":
             run = _compute_run(opts["source"], opts["mapping"], opts["context"], _format_from_output_path(opts["out"]))
             _publish_run(receipt_dir, run["run_id"], opts["out"], run)
@@ -930,7 +1208,9 @@ def main(argv):
                 "output_sha256": run["receipt"]["output_sha256"],
             })
             return 0
-        mapping_sha = _confirm_mapping(opts["source"], opts["mapping"], opts["context"], opts["out"])
+        mapping_sha, ambiguity_count = _confirm_mapping(
+            opts["source"], opts["mapping"], opts["context"], opts["out"]
+        )
         _json_line({
             "ok": True,
             "mode": "strict_context",
@@ -938,6 +1218,7 @@ def main(argv):
             "command": "confirm",
             "mapping_status": "confirmed",
             "mapping_sha256": mapping_sha,
+            "ambiguities_confirmed": ambiguity_count,
         })
         return 0
     except lc.LedgerIOError as exc:

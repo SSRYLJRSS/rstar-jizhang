@@ -28,8 +28,9 @@ compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；在本�
 - 冻结规范：[references/standard-ledger-v1.md](references/standard-ledger-v1.md)
 - 图文包规范（导入 + 导出）：[references/photo-package-v1.md](references/photo-package-v1.md)
 - 图文包小白流程：[references/photo-workflow.md](references/photo-workflow.md)
+- 首次使用与第三方 mapping 预览/逐项确认/重放命令：[references/onboarding.md](references/onboarding.md)
 - 严格账本上下文 `rstar-book-context.v1`：[references/book-context-v1.md](references/book-context-v1.md)
-- 源格式映射：[references/source-mappings.md](references/source-mappings.md)（旧 Rstar CSV / 旧 6 表 XLSX 固定适配器；9 类第三方来源逐表头说明、mapping 草案、用户确认与脚本重放；App 不做第三方直导）
+- 源格式映射：[references/source-mappings.md](references/source-mappings.md)（旧 Rstar CSV / 旧 6 表 XLSX 固定适配器；9 类第三方来源逐表头说明、`rstar-mapping.v1` 草案、用户确认与脚本重放；App 不做第三方直导）
 - 第三方 9 类逐表头说明：[references/third-party-headers/README.md](references/third-party-headers/README.md)（导出形态、逐表头含义/别名/单元格格式/约束、不确定时问用户话术、mapping 草案示例、合成夹具与向量索引）
 - 模板：[templates/standard-ledger-template.csv](templates/standard-ledger-template.csv)、[templates/book-context.v1.json](templates/book-context.v1.json)
 - 图文包映射模板：[templates/photo-mapping-template.csv](templates/photo-mapping-template.csv)
@@ -39,7 +40,7 @@ compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；在本�
   - [scripts/validate_ledger_table.py](scripts/validate_ledger_table.py)
   - [scripts/csv_xlsx_convert.py](scripts/csv_xlsx_convert.py)
   - [scripts/make_book_context.py](scripts/make_book_context.py)（严格 context 本地向导）
-  - [scripts/safe_convert.py](scripts/safe_convert.py)（用户确认 mapping 的确定性重放与重算验收）
+  - [scripts/safe_convert.py](scripts/safe_convert.py)（只读预览 `preview`、本地逐项确认 `confirm`、用户确认 mapping 的确定性重放 `run` 与重算验收 `verify`）
   - [scripts/build_photo_package.py](scripts/build_photo_package.py)（图文包导入制作）
   - [scripts/export_photo_package.py](scripts/export_photo_package.py)（图文包导出制作）
   - [scripts/validate_photo_package.py](scripts/validate_photo_package.py)（导入/导出统一离线校验）
@@ -86,7 +87,7 @@ Rstar 导入器**严拒缺失项且零自动新建**：目标账本中不存在�
 python3 scripts/make_book_context.py --out work/book-context.v1.json
 ```
 
-所有表格/photo 校验命令（`validate_ledger_table.py`、`build_photo_package.py`、`export_photo_package.py`、`validate_photo_package.py`）都必须带完整严格 `--ledger-context`，`safe_convert.py` 的 `run`/`verify`/`confirm` 必须带严格 `--context`；缺 context 直接失败（退出码 2、`context_required`），不输出 `ok:true`，也不保留 `--book-base` 替代路径。
+所有表格/photo 校验命令（`validate_ledger_table.py`、`build_photo_package.py`、`export_photo_package.py`、`validate_photo_package.py`）都必须带完整严格 `--ledger-context`，`safe_convert.py` 的 `preview`/`confirm`/`run`/`verify` 必须带严格 `--context`；缺 context 直接失败（退出码 2、`context_required`），不输出 `ok:true`，也不保留 `--book-base` 替代路径。第三方 mapping 的预览、逐项确认与确定性重放步骤见 [references/onboarding.md](references/onboarding.md)。
 
 ### 第 3 步：按用户确认的 mapping 生成精确 18 列标准单表（CSV 或 XLSX）
 

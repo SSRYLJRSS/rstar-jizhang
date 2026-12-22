@@ -94,32 +94,65 @@
 未确认前不得擅自丢弃或编造列义。
 ```
 
-## 通用 mapping 草案骨架（说明用，具体字段以本地向导/脚本合同为准）
+## 通用 `rstar-mapping.v1` 草案骨架（机器可校验字段）
+
+完整 schema、字段约束、金额/日期策略、排除原因枚举与确认记录见 [source-mappings.md](../source-mappings.md) 的「`rstar-mapping.v1` 草案 / 确认文件 schema」。下面只示意最小形状：模型只写 `status: "draft"` 且 `confirmations: []`；实际表头未出现的源列不得写进 `target_columns`；每个实际源表头列恰好绑定一次或列入 `ignored_columns` 并写理由；全部歧义写入 `ambiguities` 并给候选，`draft_choice` 必须是草案已实际实现的候选。
 
 ```json
 {
+  "schema": "rstar-mapping.v1",
+  "mapping_id": "{来源}-{合成标识}",
+  "mapping_version": 1,
   "status": "draft",
-  "source": "{9 类之一}",
-  "source_format": "csv | xlsx",
-  "header_row": 1,
-  "bindings": {
-    "类型": {"source": "收/支", "note": "支出/收入直接映射；不计收支待确认"},
-    "日期": {"source": "交易时间", "note": "规范为 YYYY-MM-DD HH:MM:SS"},
-    "金额": {"source": "金额(元)", "note": "去符号/千分位，非负定点分"}
+  "source_format": "csv",
+  "source_header_row": 2,
+  "source_header_sha256": "{选中表头指纹}",
+  "source_file_sha256": "{源文件原始字节 SHA-256}",
+  "context_sha256": "{严格 context 原始字节 SHA-256}",
+  "target_columns": {
+    "类型": "收/支",
+    "日期": "交易时间",
+    "大类": null,
+    "小类": null,
+    "金额": "金额(元)",
+    "账户": "支付方式",
+    "对方账户": null,
+    "报销": null,
+    "不计收支": null,
+    "不计预算": null,
+    "收付状态": null,
+    "借贷对方": null,
+    "备注": "商品",
+    "币种": null,
+    "优惠": null,
+    "手续费": null,
+    "原币金额": null,
+    "汇率x1000": null
   },
+  "constants": {"大类": "{用户确认的统一大类}", "小类": "{用户确认的统一小类}"},
   "ignored_columns": [
     {"column": "订单号", "reason": "仅用于去重/审计，不映射标准 18 列"}
   ],
-  "must_confirm": [
-    "收/付款方式 → 目标账户",
-    "大类/小类归属",
-    "退款/关闭/中性行处理",
-    "备注字段组合",
-    "手续费/优惠口径",
-    "存在外币时的主币金额/原币金额/汇率x1000"
+  "enums": {
+    "类型": {"支出": "支出", "收入": "收入"},
+    "账户": {"{支付方式原值}": "{目标账本已有账户名}"}
+  },
+  "amount_strategy": {"mode": "direct", "strip_symbols": ["¥", "￥"], "strip_thousands": true},
+  "date_strategy": {"mode": "standard"},
+  "exclude_rules": [
+    {"column": "收/支", "equals": "不计收支", "reason": "neutral"}
   ],
-  "confirmations": null
+  "ambiguities": [
+    {
+      "id": "amb-account",
+      "topic": "account_mapping",
+      "question": "支付方式X对应目标账本哪个已有账户？",
+      "candidates": ["映射到示例银行卡", "跳过这些行"],
+      "draft_choice": "映射到示例银行卡"
+    }
+  ],
+  "confirmations": []
 }
 ```
 
-> 草案中的 `confirmations` 必须留空/不存在；模型不得代写确认记录。用户逐项确认后才由本地复核工具写出 `mapping.confirmed.json`。
+> 草案中的 `confirmations` 必须为 `[]`；模型不得代写确认记录。用户通过 `safe_convert.py preview` 看全部歧义与前后各 20 行预览，再由 `safe_convert.py confirm` 逐项选择候选并输入 `CONFIRM` 后，本地向导才写出带 `confirmations` 的 `mapping.confirmed.json`；随后 `safe_convert.py run/verify` 确定性重放与验收。9 类说明中 `bindings`/`must_confirm` 等中文表格仅是草案说明，机器文件以 `source-mappings.md` 的 schema 为准。
