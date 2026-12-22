@@ -87,7 +87,11 @@ class RecordPanelController extends ChangeNotifier {
     if (payload.initialAmountCents > 0) {
       prefillCents(_amountInput, payload.initialAmountCents);
     }
-    _initSuggestedCategory();
+    _restoreInitialCategory();
+    for (final photo in payload.photos) {
+      if (_photos.length >= payload.photoLimit) break;
+      _photos.add(RecordPanelPhoto(photoId: photo.photoId, path: photo.path));
+    }
   }
 
   /// 宿主通道。
@@ -126,6 +130,18 @@ class RecordPanelController extends ChangeNotifier {
   int? _pendingPhotoRequestId;
   int _nextRequestSeq = 0;
   bool _disposed = false;
+
+  void _restoreInitialCategory() {
+    if (payload.categoryExplicit && _kind != EntryKind.transfer) {
+      final restored = _findCategory(_kind.detailType, payload.categoryId);
+      if (restored != null) {
+        _selectedCategory = restored;
+        _categoryExplicit = true;
+        return;
+      }
+    }
+    _initSuggestedCategory();
+  }
 
   void _initSuggestedCategory() {
     if (_kind == EntryKind.transfer) return;
@@ -470,6 +486,11 @@ class RecordPanelController extends ChangeNotifier {
   /// 非破坏性关闭：头部 ✕ / 遮罩 / 返回 / 快速取消。
   Future<void> requestDismiss() async {
     if (_disposed || _saving || _closingRequested) return;
+    if (photoBusy) {
+      _notice = RecordPanelNotice.photoBusy;
+      _notify();
+      return;
+    }
     await _sendClosingCommand(
       RecordPanelCommandType.dismiss,
       <String, Object?>{},
@@ -479,6 +500,11 @@ class RecordPanelController extends ChangeNotifier {
   /// 自动取消：删草稿（best-effort）后关闭。
   Future<void> requestDiscardAndClose() async {
     if (_disposed || _saving || _closingRequested || _resultUnknown) return;
+    if (photoBusy) {
+      _notice = RecordPanelNotice.photoBusy;
+      _notify();
+      return;
+    }
     await _sendClosingCommand(
       RecordPanelCommandType.discardAndClose,
       <String, Object?>{if (payload.draftId > 0) 'draftId': payload.draftId},

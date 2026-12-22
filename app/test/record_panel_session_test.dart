@@ -254,6 +254,77 @@ void main() {
     expect(save.body['categoryExplicit'], false);
   });
 
+  testWidgets(
+    'appearanceChanged 在 system 模式消费 systemDark/systemFontScale，显式模式不受影响',
+    (tester) async {
+      final gateway = await openDefaultPanel(
+        tester,
+        size: const Size(360, 800),
+        payload: panelPayload(
+          appearance: panelAppearance(
+            themeMode: 'system',
+            fontScaleMode: 'system',
+            systemDark: false,
+            systemFontScale: 1.0,
+          ),
+        ),
+      );
+      expect(
+        Theme.of(tester.element(_key('recordPanel.root'))).brightness,
+        Brightness.light,
+      );
+      expect(
+        MediaQuery.textScalerOf(tester.element(_key('recordPanel.root')))
+            .scale(10),
+        closeTo(10.0, 0.01),
+      );
+
+      await gateway.emit('appearanceChanged', <Object?, Object?>{
+        'sessionId': 1,
+        'appearance': panelAppearance(
+          themeMode: 'system',
+          fontScaleMode: 'system',
+          systemDark: true,
+          systemFontScale: 1.5,
+          lang: 'en',
+        ),
+      });
+      await tester.pumpAndSettle();
+      expect(find.text(_en.recordPanelAutoTitle), findsOneWidget);
+      expect(
+        Theme.of(tester.element(_key('recordPanel.root'))).brightness,
+        Brightness.dark,
+      );
+      expect(
+        MediaQuery.textScalerOf(tester.element(_key('recordPanel.root')))
+            .scale(10),
+        closeTo(15.0, 0.01),
+      );
+
+      await gateway.emit('appearanceChanged', <Object?, Object?>{
+        'sessionId': 1,
+        'appearance': panelAppearance(
+          themeMode: 'light',
+          fontScaleMode: 'fixed_m',
+          systemDark: true,
+          systemFontScale: 2.0,
+          lang: 'zh',
+        ),
+      });
+      await tester.pumpAndSettle();
+      expect(find.text(_zh.recordPanelAutoTitle), findsOneWidget);
+      expect(
+        Theme.of(tester.element(_key('recordPanel.root'))).brightness,
+        Brightness.light,
+      );
+      expect(
+        MediaQuery.textScalerOf(tester.element(_key('recordPanel.root')))
+            .scale(10),
+        closeTo(10.0, 0.01),
+      );
+    },
+  );
+
   testWidgets('消息校验：旧 session/非法 requestId/type/code 与图片码丢弃', (tester) async {
     final gateway = await openDefaultPanel(tester);
     await tapKeypadDigit(tester, 5);

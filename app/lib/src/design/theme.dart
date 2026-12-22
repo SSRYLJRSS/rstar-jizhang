@@ -162,10 +162,22 @@ Color? resolveThemeSeedColor({
   return seedColor == 0 ? null : Color(seedColor);
 }
 
-/// 按字体档解析有效 [TextScaler]：固定档独立替换，`system` 钳制系统倍率。
-TextScaler resolveTextScalerForMode(String fontScaleMode, TextScaler platform) {
+double? _clampedSystemFontScale(double? raw) {
+  if (raw == null || !raw.isFinite || raw <= 0) return null;
+  return raw.clamp(kFontScaleSystemMin, kFontScaleSystemMax).toDouble();
+}
+
+/// 按字体档解析有效 [TextScaler]：固定档独立替换，`system` 优先宿主系统倍率，
+/// 否则钳制平台倍率。
+TextScaler resolveTextScalerForMode(
+  String fontScaleMode,
+  TextScaler platform, {
+  double? systemFontScale,
+}) {
   final fixed = fixedFontScaleFor(fontScaleMode);
   if (fixed != null) return TextScaler.linear(fixed);
+  final hostScale = _clampedSystemFontScale(systemFontScale);
+  if (hostScale != null) return TextScaler.linear(hostScale);
   return platform.clamp(
     minScaleFactor: kFontScaleSystemMin,
     maxScaleFactor: kFontScaleSystemMax,
@@ -175,14 +187,19 @@ TextScaler resolveTextScalerForMode(String fontScaleMode, TextScaler platform) {
 /// 按字体档包裹根内容（与首页 `buildScaledAppContent` 同一输入规则）。
 Widget buildScaledAppContentForMode({
   required String fontScaleMode,
+  double? systemFontScale,
   required Widget child,
 }) {
   final fixed = fixedFontScaleFor(fontScaleMode);
-  if (fixed != null) {
+  final hostScale = fixed == null
+      ? _clampedSystemFontScale(systemFontScale)
+      : null;
+  final effective = fixed ?? hostScale;
+  if (effective != null) {
     return Builder(
       builder: (BuildContext context) => MediaQuery(
         data: MediaQuery.of(context)
-            .copyWith(textScaler: TextScaler.linear(fixed)),
+            .copyWith(textScaler: TextScaler.linear(effective)),
         child: child,
       ),
     );
@@ -243,6 +260,8 @@ class ThemeAppearance {
     this.amountColorSwap = true,
     this.fontScaleMode = kFontScaleModeDefault,
     this.lang = kAppLanguageZh,
+    this.systemDark,
+    this.systemFontScale,
   });
 
   /// 防御式解析 payload `appearance` 对象；缺失/非法值回落与首页相同默认。
@@ -253,6 +272,8 @@ class ThemeAppearance {
     final rawSwap = json['amountColorSwap'];
     final rawFontScale = json['fontScaleMode'];
     final rawLang = json['lang'];
+    final rawSystemDark = json['systemDark'];
+    final rawSystemFontScale = json['systemFontScale'];
     return ThemeAppearance(
       themeMode: normalizeThemeModeName(rawMode is String ? rawMode : null),
       dynamicTheme: rawDynamic is bool ? rawDynamic : false,
@@ -262,6 +283,13 @@ class ThemeAppearance {
         rawFontScale is String ? rawFontScale : null,
       ),
       lang: normalizeEffectiveLangTag(rawLang is String ? rawLang : null),
+      systemDark: rawSystemDark is bool ? rawSystemDark : null,
+      systemFontScale:
+          rawSystemFontScale is num &&
+              rawSystemFontScale.isFinite &&
+              rawSystemFontScale > 0
+          ? rawSystemFontScale.toDouble()
+          : null,
     );
   }
 
@@ -272,8 +300,19 @@ class ThemeAppearance {
   final String fontScaleMode;
   final String lang;
 
-  /// 解析后的 [ThemeMode]。
-  ThemeMode get resolvedThemeMode => parseThemeMode(themeMode);
+  /// 宿主上报的系统深色状态；缺失时由平台亮度决定。
+  final bool? systemDark;
+
+  /// 宿主上报的系统字号倍率；仅 `system` 档消费。
+  final double? systemFontScale;
+
+  /// 解析后的 [ThemeMode]；`system` 模式优先宿主上报的深色状态。
+  ThemeMode get resolvedThemeMode {
+    if (themeMode == kThemeModeSystem && systemDark != null) {
+      return systemDark! ? ThemeMode.dark : ThemeMode.light;
+    }
+    return parseThemeMode(themeMode);
+  }
 
   /// 解析后的主题 seed（动态色可用时优先系统主色）。
   Color? seedColorFor({int? systemAccent}) => resolveThemeSeedColor(
@@ -295,12 +334,19 @@ class ThemeAppearance {
   );
 
   /// 按字体档解析 [TextScaler]。
-  TextScaler resolveTextScaler(TextScaler platform) =>
-      resolveTextScalerForMode(fontScaleMode, platform);
+  TextScaler resolveTextScaler(TextScaler platform) => resolveTextScalerForMode(
+    fontScaleMode,
+    platform,
+    systemFontScale: systemFontScale,
+  );
 
   /// 按字体档包裹内容。
   Widget buildScaledContent({required Widget child}) =>
-      buildScaledAppContentForMode(fontScaleMode: fontScaleMode, child: child);
+      buildScaledAppContentForMode(
+        fontScaleMode: fontScaleMode,
+        systemFontScale: systemFontScale,
+        child: child,
+      );
 
   /// 面板生效语言对应 Locale。
   Locale get locale => localeForEffectiveLang(lang);

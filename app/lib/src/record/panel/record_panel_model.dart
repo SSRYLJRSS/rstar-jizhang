@@ -45,6 +45,18 @@ class _ParsedCategory {
   final String groupName;
 }
 
+/// 宿主重试快照中的已选照片引用。
+class RecordPanelPhotoRef {
+  /// 创建照片引用。
+  const RecordPanelPhotoRef({required this.photoId, required this.path});
+
+  /// 宿主会话内唯一 photoId。
+  final int photoId;
+
+  /// 仅用于本地显示的绝对路径。
+  final String path;
+}
+
 /// 面板打开时的版本化数据快照。
 class RecordPanelPayload {
   /// 创建 payload 快照（通常由 [parseJson] / [fromMap] 构造）。
@@ -74,6 +86,9 @@ class RecordPanelPayload {
     required this.appearance,
     required this.photoLimit,
     required this.systemAccent,
+    this.categoryId = 0,
+    this.categoryExplicit = false,
+    this.photos = const <RecordPanelPhotoRef>[],
   });
 
   /// 协议版本（Rust 产出）。
@@ -88,7 +103,7 @@ class RecordPanelPayload {
   /// 自动草稿 id（快速为 0）。
   final int draftId;
 
-  /// 快速面板当前账本 id（自动 payload 未带时为 0）。
+  /// 当前账本 id（自动与快速 payload 均带；旧 payload 缺省为 0）。
   final int bookId;
 
   /// 账本名（只读展示）。
@@ -150,6 +165,15 @@ class RecordPanelPayload {
 
   /// 可选宿主/系统主色（ARGB）；无则 null。
   final int? systemAccent;
+
+  /// 重试快照恢复的显式分类 id；无/未显式为 0。
+  final int categoryId;
+
+  /// 重试快照中的分类是否为用户显式选择。
+  final bool categoryExplicit;
+
+  /// 重试快照恢复的已选照片（已过滤非法/重复项）。
+  final List<RecordPanelPhotoRef> photos;
 
   /// 解析 payload JSON 字符串。
   static RecordPanelPayload parseJson(String raw) {
@@ -269,6 +293,20 @@ class RecordPanelPayload {
     final systemAccentRaw =
         raw['systemAccent'] ??
         (appearanceRaw is Map ? appearanceRaw['systemAccent'] : null);
+    final retryPhotos = <RecordPanelPhotoRef>[];
+    final seenPhotoIds = <int>{};
+    final photosRaw = raw['photos'];
+    if (photosRaw is List) {
+      for (final item in photosRaw) {
+        if (retryPhotos.length >= photoLimit) break;
+        if (item is! Map) continue;
+        final photoId = _asInt(item['photoId']);
+        final path = _asString(item['path']);
+        if (photoId <= 0 || path.trim().isEmpty) continue;
+        if (!seenPhotoIds.add(photoId)) continue;
+        retryPhotos.add(RecordPanelPhotoRef(photoId: photoId, path: path));
+      }
+    }
     return RecordPanelPayload(
       protocolVersion: protocol,
       schemaVersion: schema,
@@ -297,6 +335,9 @@ class RecordPanelPayload {
       appearance: appearance,
       photoLimit: photoLimit,
       systemAccent: systemAccentRaw is num ? systemAccentRaw.toInt() : null,
+      categoryId: _asInt(raw['categoryId']),
+      categoryExplicit: raw['categoryExplicit'] == true,
+      photos: List<RecordPanelPhotoRef>.unmodifiable(retryPhotos),
     );
   }
 

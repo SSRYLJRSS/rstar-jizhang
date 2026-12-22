@@ -295,7 +295,7 @@ void main() {
     expect(r.closingRequested, isTrue);
     r.dispose();
 
-    // 照片在途：存草稿与保存都只提示 photoBusy。
+    // 照片在途：存草稿、保存与关闭类命令都只提示 photoBusy。
     final busy = FakeRecordPanelGateway();
     final b = _controller(busy, payload: panelPayload(amountCents: 100));
     await b.requestPhoto(source: 'gallery');
@@ -303,12 +303,84 @@ void main() {
     expect(b.beginSaveDraftAction(), isFalse);
     expect(b.noticeText(_zh), _zh.recordPanelPhotoBusy);
     expect(busy.commandsOfType('saveDraftClose'), isEmpty);
+    expect(await b.commitSaveDraftClose(), isFalse);
+    expect(busy.commandsOfType('saveDraftClose'), isEmpty);
+    expect(b.noticeText(_zh), _zh.recordPanelPhotoBusy);
     await b.submitSave();
     expect(busy.commandsOfType('save'), isEmpty);
+    await b.requestDismiss();
+    expect(busy.commandsOfType('dismiss'), isEmpty);
+    expect(b.closingRequested, isFalse);
+    expect(b.noticeText(_zh), _zh.recordPanelPhotoBusy);
+    await b.requestDiscardAndClose();
+    expect(busy.commandsOfType('discardAndClose'), isEmpty);
+    expect(b.closingRequested, isFalse);
+    expect(b.noticeText(_zh), _zh.recordPanelPhotoBusy);
     // 忙中再取图也只提示，不发第二个命令。
     await b.requestPhoto(source: 'camera');
     expect(busy.commandsOfType('pickPhoto').length, 1);
     b.dispose();
+  });
+
+  test('保存失败重试快照：恢复显式分类与照片，非法项过滤，缺字段回落', () async {
+    final gateway = FakeRecordPanelGateway();
+    final restored = _controller(
+      gateway,
+      payload: panelPayload(
+        amountCents: 1200,
+        photoLimit: 2,
+        categoryId: 21,
+        categoryExplicit: true,
+        photos: <Object?>[
+          <String, Object?>{'photoId': 5, 'path': '/tmp/p5.jpg'},
+          <String, Object?>{'photoId': 0, 'path': '/tmp/bad-id.jpg'},
+          <String, Object?>{'photoId': 6, 'path': ' '},
+          <String, Object?>{'photoId': 5, 'path': '/tmp/dup.jpg'},
+          'bad',
+          <String, Object?>{'photoId': 7, 'path': '/tmp/p7.jpg'},
+          <String, Object?>{'photoId': 8, 'path': '/tmp/over-limit.jpg'},
+        ],
+      ),
+    );
+    expect(restored.selectedCategory?.id, 21);
+    expect(restored.categoryExplicit, isTrue);
+    expect(restored.categoryIdForSave, 21);
+    expect(restored.photos.map((p) => p.photoId), <int>[5, 7]);
+    expect(restored.photos.first.path, '/tmp/p5.jpg');
+    await restored.submitSave();
+    final save = gateway.lastCommandOfType('save')!;
+    expect(save.body['categoryId'], 21);
+    expect(save.body['categoryExplicit'], true);
+    expect(save.body['photoIds'], <int>[5, 7]);
+    restored.dispose();
+
+    // 未显式：忽略快照 categoryId，沿用建议分类且保存回传 0。
+    final suggested = _controller(
+      gateway,
+      payload: panelPayload(categoryId: 21, categoryExplicit: false),
+    );
+    expect(suggested.categoryExplicit, isFalse);
+    expect(suggested.selectedCategory?.id, 11);
+    expect(suggested.categoryIdForSave, 0);
+    expect(suggested.photos, isEmpty);
+    suggested.dispose();
+
+    // 显式 id 不在当前分类树：回落建议且保持非显式。
+    final invalidId = _controller(
+      gateway,
+      payload: panelPayload(categoryId: 999, categoryExplicit: true),
+    );
+    expect(invalidId.categoryExplicit, isFalse);
+    expect(invalidId.selectedCategory?.id, 11);
+    expect(invalidId.categoryIdForSave, 0);
+    invalidId.dispose();
+
+    // 缺少重试字段（普通打开）：不恢复分类/照片，建议语义不变。
+    final missing = _controller(gateway, payload: panelPayload());
+    expect(missing.categoryExplicit, isFalse);
+    expect(missing.selectedCategory?.id, 11);
+    expect(missing.photos, isEmpty);
+    missing.dispose();
   });
 
   test('存草稿结果失败恢复可重试；进行中锁定输入', () async {

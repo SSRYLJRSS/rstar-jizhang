@@ -177,6 +177,8 @@ Map<String, Object?> panelAppearance({
   String fontScaleMode = 'fixed_m',
   String lang = 'zh',
   String appLanguage = 'zh',
+  bool? systemDark,
+  double? systemFontScale,
 }) => <String, Object?>{
   'themeMode': themeMode,
   'dynamicTheme': dynamicTheme,
@@ -185,6 +187,8 @@ Map<String, Object?> panelAppearance({
   'fontScaleMode': fontScaleMode,
   'lang': lang,
   'appLanguage': appLanguage,
+  'systemDark': ?systemDark,
+  'systemFontScale': ?systemFontScale,
 };
 
 /// 合成 payload v2（自动/快速共用）。
@@ -214,6 +218,9 @@ Map<String, Object?> panelPayload({
   int? systemAccent,
   int protocolVersion = kRecordPanelProtocolVersion,
   int schemaVersion = kRecordPanelPayloadVersion,
+  int? categoryId,
+  bool? categoryExplicit,
+  List<Object?>? photos,
 }) {
   final autoDraft = draftId ?? (quick ? 0 : 101);
   final effectiveSuggestedId = suggestedCategoryId ?? (quick ? 0 : 11);
@@ -261,6 +268,9 @@ Map<String, Object?> panelPayload({
     if (!quick && bookId != null) 'bookId': bookId,
     'photoLimit': ?photoLimit,
     'systemAccent': ?systemAccent,
+    'categoryId': ?categoryId,
+    'categoryExplicit': ?categoryExplicit,
+    'photos': ?photos,
   };
   return payload;
 }

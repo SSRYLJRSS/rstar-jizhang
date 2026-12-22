@@ -3673,7 +3673,7 @@ pub(crate) fn panel_json_at(
     let labels = panel_labels_json(lang, s.auto_notice_title, s.auto_panel_choose_category);
     Ok(format!(
         "{{{},\"suggestedCategoryId\":{},\"suggestedCategoryName\":\"{}\",\
-          \"draftId\":{},\"bookName\":\"{}\",\"kind\":{},\"amountCents\":{},\"timeMs\":{},\
+          \"draftId\":{},\"bookId\":{},\"bookName\":\"{}\",\"kind\":{},\"amountCents\":{},\"timeMs\":{},\
           \"accountId\":{},\"targetAccountId\":{},\"swapAmountColors\":{},\
           \"categoryName\":\"{}\",\"remark\":\"{}\",\
           \"accounts\":[{}],\"categories\":{{{}}},\
@@ -3682,6 +3682,7 @@ pub(crate) fn panel_json_at(
         suggested_category_id,
         json_escape(&suggested_category_name),
         draft.id,
+        cfg.book_id,
         json_escape(&book.name),
         draft.kind,
         draft.amount_cents,
@@ -7364,8 +7365,8 @@ mod tests {
         }
         let draft_json = panel_json(&conn, draft_id, Lang::Zh).unwrap();
         assert!(
-            !draft_json.contains("\"bookId\""),
-            "草稿 JSON 保持无 bookId"
+            draft_json.contains(&format!("\"bookId\":{},", seed::DEFAULT_BOOK_ID)),
+            "草稿 JSON 应输出当前账本 bookId: {draft_json}"
         );
         let quick_json = panel_json(&conn, 0, Lang::Zh).unwrap();
         assert!(quick_json.contains("\"remarkHint\":\"点此输入备注…\""));
@@ -8609,8 +8610,35 @@ mod tests {
             );
             assert!(draft.contains("\"draftId\":"), "{draft}");
             assert!(draft.contains("\"amountCents\":2345"), "{draft}");
-            assert!(!draft.contains("\"bookId\""), "{draft}");
+            assert!(
+                draft.contains(&format!("\"bookId\":{},", seed::DEFAULT_BOOK_ID)),
+                "{draft}"
+            );
+            assert!(
+                quick.contains(&format!("\"bookId\":{},", seed::DEFAULT_BOOK_ID)),
+                "{quick}"
+            );
         }
+    }
+
+    #[test]
+    fn panel_json_auto_book_id_uses_auto_config_book() {
+        let conn = seeded();
+        let book2 = insert_book(&conn, "旅行账本");
+        ConfigRepo::new(&conn)
+            .set(CONFIG_AUTO_BOOK, &book2.to_string())
+            .unwrap();
+        let draft_id = draft_with_category(&conn, 0, "早餐", "book");
+        let json = panel_json(&conn, draft_id, Lang::Zh).unwrap();
+        assert!(
+            json.contains(&format!("\"bookId\":{book2},\"bookName\":\"旅行账本\"")),
+            "{json}"
+        );
+        let quick = panel_json(&conn, 0, Lang::Zh).unwrap();
+        assert!(
+            quick.contains(&format!("\"bookId\":{},", seed::DEFAULT_BOOK_ID)),
+            "{quick}"
+        );
     }
 
     #[test]

@@ -207,6 +207,52 @@ void main() {
     expect(find.text(_zh.recordPanelPhotos), findsOneWidget);
   });
 
+  testWidgets('系统外观宿主字段仅在 system 模式生效，显式模式保持', (tester) async {
+    await openDefaultPanel(
+      tester,
+      payload: panelPayload(
+        appearance: panelAppearance(
+          themeMode: 'system',
+          fontScaleMode: 'system',
+          systemDark: true,
+          systemFontScale: 1.5,
+        ),
+      ),
+    );
+    _expectCoreReachable(tester, const Size(400, 800));
+    expect(
+      Theme.of(tester.element(_key('recordPanel.root'))).brightness,
+      Brightness.dark,
+    );
+    expect(
+      MediaQuery.textScalerOf(tester.element(_key('recordPanel.root')))
+          .scale(10),
+      closeTo(15.0, 0.01),
+    );
+
+    await openDefaultPanel(
+      tester,
+      payload: panelPayload(
+        appearance: panelAppearance(
+          themeMode: 'light',
+          fontScaleMode: 'fixed_xl',
+          systemDark: true,
+          systemFontScale: 1.8,
+        ),
+      ),
+    );
+    _expectCoreReachable(tester, const Size(400, 800));
+    expect(
+      Theme.of(tester.element(_key('recordPanel.root'))).brightness,
+      Brightness.light,
+    );
+    expect(
+      MediaQuery.textScalerOf(tester.element(_key('recordPanel.root')))
+          .scale(10),
+      closeTo(12.0, 0.01),
+    );
+  });
+
   testWidgets('长账本/分类/账户名省略且不溢出；compact 键盘收起与金额区点击恢复', (tester) async {
     const longBook = '这是一个非常非常长用于验证省略的合成账本名称超过一行也应正常省略显示';
     const longAccount = '这是一个非常非常长用于验证省略的合成账户名称超过一行也应正常省略显示';

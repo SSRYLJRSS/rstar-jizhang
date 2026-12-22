@@ -70,6 +70,84 @@ void main() {
     expect(localeForEffectiveLang('en'), const Locale('en'));
   });
 
+  test('system host overrides apply only to system theme/font modes', () {
+    final ThemeAppearance system = ThemeAppearance.fromJson(
+      const <String, Object?>{
+        'themeMode': 'system',
+        'fontScaleMode': 'system',
+        'systemDark': true,
+        'systemFontScale': 1.35,
+      },
+    );
+    expect(system.systemDark, isTrue);
+    expect(system.systemFontScale, closeTo(1.35, 1e-9));
+    expect(system.resolvedThemeMode, ThemeMode.dark);
+    expect(
+      system.resolveTextScaler(const TextScaler.linear(1.0)).scale(10),
+      closeTo(13.5, 1e-9),
+    );
+
+    expect(
+      ThemeAppearance.fromJson(const <String, Object?>{
+        'themeMode': 'system',
+        'systemDark': false,
+      }).resolvedThemeMode,
+      ThemeMode.light,
+    );
+
+    final ThemeAppearance explicitLight = ThemeAppearance.fromJson(
+      const <String, Object?>{
+        'themeMode': 'light',
+        'fontScaleMode': 'fixed_xl',
+        'systemDark': true,
+        'systemFontScale': 1.75,
+      },
+    );
+    expect(explicitLight.resolvedThemeMode, ThemeMode.light);
+    expect(
+      explicitLight.resolveTextScaler(const TextScaler.linear(2.0)).scale(10),
+      closeTo(12.0, 1e-9),
+    );
+    expect(
+      ThemeAppearance.fromJson(const <String, Object?>{
+        'themeMode': 'dark',
+        'systemDark': false,
+      }).resolvedThemeMode,
+      ThemeMode.dark,
+    );
+
+    expect(
+      ThemeAppearance(
+        fontScaleMode: kFontScaleModeSystem,
+        systemFontScale: 3.0,
+      ).resolveTextScaler(const TextScaler.linear(1.0)).scale(10),
+      closeTo(20.0, 1e-9),
+    );
+    expect(
+      ThemeAppearance(
+        fontScaleMode: kFontScaleModeSystem,
+        systemFontScale: 0.1,
+      ).resolveTextScaler(const TextScaler.linear(1.0)).scale(10),
+      closeTo(8.5, 1e-9),
+    );
+
+    final ThemeAppearance invalid = ThemeAppearance.fromJson(
+      const <String, Object?>{
+        'themeMode': 'system',
+        'fontScaleMode': 'system',
+        'systemDark': 'yes',
+        'systemFontScale': -1,
+      },
+    );
+    expect(invalid.systemDark, isNull);
+    expect(invalid.systemFontScale, isNull);
+    expect(invalid.resolvedThemeMode, ThemeMode.system);
+    expect(
+      invalid.resolveTextScaler(const TextScaler.linear(1.8)).scale(10),
+      closeTo(18.0, 1e-9),
+    );
+  });
+
   test('appearance resolver matches ThemeSettings and homepage inputs', () {
     const TextScaler platform = TextScaler.linear(1.8);
     const List<Map<String, Object?>> cases = <Map<String, Object?>>[
@@ -261,6 +339,23 @@ void main() {
       }
       expect(fixedFontScaleFor(kFontScaleModeFixedL), kFontScaleFixedL);
       expect(normalizeFontScaleMode('fixed_small'), kFontScaleModeFixedM);
+
+      final double hostSystem = await measure(
+        (Widget child) => ThemeAppearance(
+          fontScaleMode: kFontScaleModeSystem,
+          systemFontScale: 1.5,
+        ).buildScaledContent(child: child),
+        0.5,
+      );
+      expect(hostSystem, closeTo(1.5, 1e-9));
+      final double hostFixed = await measure(
+        (Widget child) => ThemeAppearance(
+          fontScaleMode: kFontScaleModeFixedM,
+          systemFontScale: 1.5,
+        ).buildScaledContent(child: child),
+        2.0,
+      );
+      expect(hostFixed, closeTo(1.0, 1e-9));
     },
   );
 }
