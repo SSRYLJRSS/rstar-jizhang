@@ -44,7 +44,7 @@ fn setup_rich_book() -> (Connection, i64, i64, i64, i64, i64, i64, i64) {
     for (code, name, symbol, decimals, rate_x1000, rate_e8) in [
         ("USD", "美元", "$", 2i64, 7123i64, 712_340_000i64),
         ("JPY", "日元", "¥", 0i64, 48i64, 4_800_000i64),
-        ("VND", "越南盾", "₫", 0i64, 0i64, 3_000i64),
+        ("VND", "越南盾", "₫", 0i64, 3i64, 300_000i64),
     ] {
         let updated = conn
             .execute(
@@ -175,16 +175,16 @@ fn setup_rich_book() -> (Connection, i64, i64, i64, i64, i64, i64, i64) {
         .set_currency_snapshot(id_jpy, 2_420_000_000, "", "manual", true)
         .unwrap();
 
-    // 3) VND 快照 rate_x1000 = 0 (低面额镜像: orig=100_000 VND = 10_000_000 内部, base=300 分)
+    // 3) VND 快照 rate_x1000 = 3 (低面额镜像: orig=100_000 VND = 10_000_000 内部, base=300.00 元)
     let id_vnd = d_repo
         .insert(&Detail {
             book_id: 1,
             detail_type: detail_type::EXPENSE,
             time_ms: NOW_MS + 2000,
-            amount_cents: 300,
+            amount_cents: 30_000,
             currency_id: vnd_id,
             currency_amount_cents: Some(10_000_000),
-            currency_rate_x1000: 0,
+            currency_rate_x1000: 3,
             group_id: Some(exp_g),
             category_id: Some(exp_c),
             account_id: Some(acc1),
@@ -291,7 +291,8 @@ fn setup_rich_book() -> (Connection, i64, i64, i64, i64, i64, i64, i64) {
         .set_detail_counterparty(bor_id, Some(member_id))
         .unwrap();
 
-    // 7) 应被排除导出：系统对账行 (detail_type=4) 与退款子单/差额行 (from_src=5)
+    // 7) 应被排除导出：系统对账行 (detail_type=4) 与软删退款子单/差额行 (from_src=5)
+    //    （live 退款组会触发 v2 并整组导出，由 v2 专项测试覆盖）
     d_repo
         .insert(&Detail {
             book_id: 1,
@@ -314,6 +315,7 @@ fn setup_rich_book() -> (Connection, i64, i64, i64, i64, i64, i64, i64) {
             account_id: Some(acc1),
             refund_parent_id: Some(id_usd),
             remark: Some("退款子单".into()),
+            deleted: true,
             ..Default::default()
         })
         .unwrap();
@@ -327,6 +329,7 @@ fn setup_rich_book() -> (Connection, i64, i64, i64, i64, i64, i64, i64) {
             account_id: Some(acc1),
             refund_parent_id: Some(id_usd),
             remark: Some("退款差额".into()),
+            deleted: true,
             ..Default::default()
         })
         .unwrap();
@@ -405,9 +408,9 @@ fn standard_csv_and_xlsx_roundtrip_excludes_system_and_refund_preserves_fx_bx_pr
             .find(|d| d.remark.as_deref() == Some("越南盾测试"))
             .unwrap();
         assert_eq!(vnd.currency_id, dst_vnd);
-        assert_eq!(vnd.amount_cents, 300);
+        assert_eq!(vnd.amount_cents, 30_000);
         assert_eq!(vnd.currency_amount_cents, Some(10_000_000));
-        assert_eq!(vnd.currency_rate_x1000, 0);
+        assert_eq!(vnd.currency_rate_x1000, 3);
 
         // 历史收入 + 报销 bx_state=1/2 往返
         let inc1 = rows

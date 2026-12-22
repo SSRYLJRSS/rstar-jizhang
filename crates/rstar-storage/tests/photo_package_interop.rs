@@ -595,6 +595,7 @@ fn app_roundtrip_preserves_rows_photo_mapping_and_skips() {
                 r#"{"s":["book_1/missing.jpg","book_1/a.jpg","book_1/same.png"]}"#.into(),
             ),
             bx_state: 1,
+            is_reimburse: true,
             not_include: true,
             budget_exclude: true,
             preferential_cents: 100,
@@ -618,6 +619,7 @@ fn app_roundtrip_preserves_rows_photo_mapping_and_skips() {
                 .into(),
         ),
         bx_state: 2,
+        is_reimburse: true,
         last_update_ms: BASE_TIME + 1_000,
         ..Default::default()
     })
@@ -714,6 +716,7 @@ fn app_roundtrip_preserves_rows_photo_mapping_and_skips() {
         remark: Some("合成退款行".into()),
         img_json: Some(r#"{"s":["book_1/only-refund.jpg"]}"#.into()),
         last_update_ms: BASE_TIME + 8_000,
+        deleted: true,
         ..Default::default()
     })
     .unwrap();

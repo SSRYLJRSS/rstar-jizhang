@@ -1,23 +1,88 @@
-//! 标准 18 列单表 XLSX 导出（ADR-0088 / standard-ledger-v1）。
+//! 标准单表 XLSX 导出（v1 18 列 / v2 29 列；ADR-0088 / ADR-0095）。
 //!
 //! 只写最小 OOXML（单工作表 `账单`、`inlineStr`），不引额外依赖；
-//! 与 CSV 导出共用 [`crate::tabular_import::query_standard_export_rows`]，100% 同构。
+//! 与 CSV 导出共用同一导出预检与行选择口径，100% 同构。
 
-use std::fs::File;
-use std::io::{BufWriter, Write};
+use std::io::{Cursor, Write};
 use std::path::Path;
 
 use rusqlite::Connection;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-use crate::tabular_import::{query_standard_export_rows, STANDARD_COLUMN_COUNT, STANDARD_HEADERS};
+use crate::export_preflight::{
+    build_v2_cells, prepare_export_selection, ExportPreflight, ExportScope,
+};
+use crate::tabular_import::{query_standard_export_rows, STANDARD_HEADERS};
+use crate::tabular_v2::{STANDARD_V2_HEADERS, STANDARD_V2_MARKER};
 use crate::StorageError;
 
 /// 标准工作表名称。
 const SHEET_NAME: &str = "账单";
 
-/// 导出标准 18 列单表 xlsx，返回写入的数据行数（不含表头）。
+/// XLSX 导出结果（含预检元数据）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct XlsxExportOutcome {
+    /// 实际写出的数据行数。
+    pub rows: usize,
+    /// 导出预检结果。
+    pub preflight: ExportPreflight,
+}
+
+/// 导出标准单表 xlsx 并返回含预检元数据的结果（先预检后写文件）。
+pub fn export_book_xlsx_outcome(
+    conn: &Connection,
+    book_id: i64,
+    start_ms: i64,
+    end_ms: i64,
+    utc_offset_ms: i64,
+    path: &Path,
+) -> Result<XlsxExportOutcome, StorageError> {
+    let (preflight, selected, _sum) =
+        prepare_export_selection(conn, book_id, start_ms, end_ms, ExportScope::Xlsx)?;
+    let is_v2 = preflight.format_version == "v2";
+    let (headers, rows): (Vec<&str>, Vec<Vec<String>>) = if is_v2 {
+        let cells = build_v2_cells(conn, book_id, utc_offset_ms, &selected)?;
+        (
+            STANDARD_V2_HEADERS.to_vec(),
+            cells.into_iter().map(|row| row.to_vec()).collect(),
+        )
+    } else {
+        let start = (start_ms > 0).then_some(start_ms);
+        let end = (end_ms > 0).then_some(end_ms);
+        let (rows, _) = query_standard_export_rows(conn, book_id, start, end, utc_offset_ms)?;
+        (
+            STANDARD_HEADERS.to_vec(),
+            rows.into_iter().map(|row| row.to_vec()).collect(),
+        )
+    };
+    let xml = sheet_xml(&headers, &rows, is_v2);
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut writer = ZipWriter::new(&mut cursor);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        write_static(&mut writer, opts, "xl/worksheets/sheet1.xml", &xml)?;
+        write_static(&mut writer, opts, "[Content_Types].xml", CONTENT_TYPES)?;
+        write_static(&mut writer, opts, "_rels/.rels", ROOT_RELS)?;
+        write_static(&mut writer, opts, "xl/workbook.xml", &workbook_xml())?;
+        write_static(
+            &mut writer,
+            opts,
+            "xl/_rels/workbook.xml.rels",
+            WORKBOOK_RELS,
+        )?;
+        writer
+            .finish()
+            .map_err(|e| StorageError::Invalid(format!("完成 xlsx 失败: {e}")))?;
+    }
+    std::fs::write(path, cursor.into_inner())?;
+    Ok(XlsxExportOutcome {
+        rows: rows.len(),
+        preflight,
+    })
+}
+
+/// 导出标准单表 xlsx，返回写入的数据行数（不含表头/版本标记）。
 pub fn export_book_xlsx(
     conn: &Connection,
     book_id: i64,
@@ -26,26 +91,8 @@ pub fn export_book_xlsx(
     utc_offset_ms: i64,
     path: &Path,
 ) -> Result<usize, StorageError> {
-    let start = (start_ms > 0).then_some(start_ms);
-    let end = (end_ms > 0).then_some(end_ms);
-    let (rows, _) = query_standard_export_rows(conn, book_id, start, end, utc_offset_ms)?;
-    let mut writer = ZipWriter::new(BufWriter::new(File::create(path)?));
-    let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-    let xml = sheet_xml(&rows);
-    write_static(&mut writer, opts, "xl/worksheets/sheet1.xml", &xml)?;
-    write_static(&mut writer, opts, "[Content_Types].xml", CONTENT_TYPES)?;
-    write_static(&mut writer, opts, "_rels/.rels", ROOT_RELS)?;
-    write_static(&mut writer, opts, "xl/workbook.xml", &workbook_xml())?;
-    write_static(
-        &mut writer,
-        opts,
-        "xl/_rels/workbook.xml.rels",
-        WORKBOOK_RELS,
-    )?;
-    writer
-        .finish()
-        .map_err(|e| StorageError::Invalid(format!("完成 xlsx 失败: {e}")))?;
-    Ok(rows.len())
+    let outcome = export_book_xlsx_outcome(conn, book_id, start_ms, end_ms, utc_offset_ms, path)?;
+    Ok(outcome.rows)
 }
 
 fn write_static<W: Write + std::io::Seek>(
@@ -61,25 +108,33 @@ fn write_static<W: Write + std::io::Seek>(
     Ok(())
 }
 
-fn sheet_xml(rows: &[[String; STANDARD_COLUMN_COUNT]]) -> String {
+fn sheet_xml(headers: &[&str], rows: &[Vec<String>], is_v2: bool) -> String {
     let mut xml = String::from(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#,
     );
-    xml.push_str(r#"<row r="1">"#);
-    for (index, h) in STANDARD_HEADERS.iter().enumerate() {
-        xml.push_str(&inline_cell(index, 1, h));
+    let mut row_num = 1usize;
+    if is_v2 {
+        xml.push_str(r#"<row r="1">"#);
+        xml.push_str(&inline_cell(0, 1, STANDARD_V2_MARKER));
+        xml.push_str("</row>");
+        row_num = 2;
+    }
+    xml.push_str(&format!(r#"<row r="{row_num}">"#));
+    for (index, h) in headers.iter().enumerate() {
+        xml.push_str(&inline_cell(index, row_num, h));
     }
     xml.push_str("</row>");
-    for (ri, row) in rows.iter().enumerate() {
-        let r = ri + 2;
-        xml.push_str(&format!(r#"<row r="{r}">"#));
+    row_num += 1;
+    for row in rows {
+        xml.push_str(&format!(r#"<row r="{row_num}">"#));
         for (ci, value) in row.iter().enumerate() {
             if !value.is_empty() {
-                xml.push_str(&inline_cell(ci, r, value));
+                xml.push_str(&inline_cell(ci, row_num, value));
             }
         }
         xml.push_str("</row>");
+        row_num += 1;
     }
     xml.push_str("</sheetData></worksheet>");
     xml

@@ -419,12 +419,23 @@ fn v12_migration_idempotent_migrate_noop_temp_cleanup_and_up_to_bounds() {
 fn v12_standard_18_col_csv_and_xlsx_export_headers() {
     let conn = rstar_storage::open_memory().unwrap();
     rstar_storage::seed::seed_default_data(&conn).unwrap();
+    let (group_id, category_id): (i64, i64) = conn
+        .query_row(
+            "SELECT g.id, c.id FROM type_groups g
+             JOIN categories c ON c.group_id = g.id
+             WHERE g.book_id = ?1 AND g.detail_type = 0 ORDER BY g.id, c.id LIMIT 1",
+            [rstar_storage::seed::DEFAULT_BOOK_ID],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
     rstar_storage::repo::DetailRepo::new(&conn)
         .insert(&rstar_storage::repo::Detail {
             book_id: rstar_storage::seed::DEFAULT_BOOK_ID,
             detail_type: 0,
             time_ms: 1_795_860_000_000,
             amount_cents: 1234,
+            group_id: Some(group_id),
+            category_id: Some(category_id),
             account_id: Some(rstar_storage::seed::DEFAULT_ACCOUNT_ID),
             remark: Some("午餐".into()),
             ..Default::default()

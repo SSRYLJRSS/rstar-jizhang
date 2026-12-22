@@ -320,19 +320,19 @@ pub fn fingerprint_key(book_id: i64, sha256: &str) -> String {
 }
 
 #[derive(Debug)]
-enum NameLookup<T> {
+pub(crate) enum NameLookup<T> {
     Unique(T),
     Duplicate,
 }
 
-struct LookupCache {
-    book_base: Currency,
-    accounts: HashMap<String, NameLookup<i64>>,
-    groups: HashMap<(i32, String), NameLookup<i64>>,
-    categories: HashMap<(i64, String), NameLookup<i64>>,
-    members: HashMap<String, NameLookup<i64>>,
-    currencies_by_code: HashMap<String, NameLookup<Currency>>,
-    currencies_by_name: HashMap<String, NameLookup<Currency>>,
+pub(crate) struct LookupCache {
+    pub(crate) book_base: Currency,
+    pub(crate) accounts: HashMap<String, NameLookup<i64>>,
+    pub(crate) groups: HashMap<(i32, String), NameLookup<i64>>,
+    pub(crate) categories: HashMap<(i64, String), NameLookup<i64>>,
+    pub(crate) members: HashMap<String, NameLookup<i64>>,
+    pub(crate) currencies_by_code: HashMap<String, NameLookup<Currency>>,
+    pub(crate) currencies_by_name: HashMap<String, NameLookup<Currency>>,
 }
 
 fn insert_unique<K: Eq + std::hash::Hash, V>(map: &mut HashMap<K, NameLookup<V>>, key: K, val: V) {
@@ -341,7 +341,10 @@ fn insert_unique<K: Eq + std::hash::Hash, V>(map: &mut HashMap<K, NameLookup<V>>
         .or_insert(NameLookup::Unique(val));
 }
 
-fn load_lookup_cache(conn: &Connection, book_id: i64) -> Result<LookupCache, StorageError> {
+pub(crate) fn load_lookup_cache(
+    conn: &Connection,
+    book_id: i64,
+) -> Result<LookupCache, StorageError> {
     let book_currency_id: i64 = conn
         .query_row(
             "SELECT currency_id FROM books WHERE id = ?1",
@@ -484,7 +487,10 @@ fn load_lookup_cache(conn: &Connection, book_id: i64) -> Result<LookupCache, Sto
 }
 
 impl LookupCache {
-    fn resolve_currency(&self, raw: &str) -> Result<Currency, (&'static str, &'static str)> {
+    pub(crate) fn resolve_currency(
+        &self,
+        raw: &str,
+    ) -> Result<Currency, (&'static str, &'static str)> {
         let token = raw.trim();
         let upper = token.to_ascii_uppercase();
         let found = match self.currencies_by_code.get(&upper) {
@@ -513,15 +519,15 @@ impl LookupCache {
     }
 }
 
-struct PreparedRow {
-    detail: Detail,
-    currency_rate_e8: i64,
-    currency_rate_source: &'static str,
-    currency_rate_est: bool,
-    counterparty_member_id: Option<i64>,
+pub(crate) struct PreparedRow {
+    pub(crate) detail: Detail,
+    pub(crate) currency_rate_e8: i64,
+    pub(crate) currency_rate_source: &'static str,
+    pub(crate) currency_rate_est: bool,
+    pub(crate) counterparty_member_id: Option<i64>,
 }
 
-fn push_issue(
+pub(crate) fn push_issue(
     issues: &mut Vec<RowIssue>,
     error_count: &mut usize,
     line: i64,
@@ -538,11 +544,11 @@ fn push_issue(
     }
 }
 
-fn cell(row: &[String], idx: usize) -> &str {
+pub(crate) fn cell(row: &[String], idx: usize) -> &str {
     row.get(idx).map(String::as_str).unwrap_or("")
 }
 
-fn validate_row(
+pub(crate) fn validate_row(
     row: &[String],
     cache: &LookupCache,
     book_id: i64,
@@ -842,7 +848,7 @@ fn validate_row(
 }
 
 /// 按 ADR-0077 §12 / standard-ledger-v1 §4 用纯整数 `i128` 校验历史外币快照。
-fn validate_fx_snapshot(
+pub(crate) fn validate_fx_snapshot(
     base_cents: i64,
     orig_cents: i64,
     rate_x1000: i64,

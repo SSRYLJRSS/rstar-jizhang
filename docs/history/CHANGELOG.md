@@ -318,3 +318,11 @@ JPEG 85 白底、不承诺与记账页逐字节一致；崩溃瞬间孤儿按阈
 - 自动模式点头部 ✕、遮罩或返回只关闭并保留草稿，只有操作栏「取消」会删草稿；常用分类与最近备注跟首页设置一致。时间滚轮仍共享同一套组件，旋转时只关闭时间选择、面板输入与时间旧值保留。
 - 输入法遮挡按系统版本区分处理（Android 11+ 走 Flutter 自己的键盘 inset，Android 10 及以下由宿主补发键盘高度），面板支持系统复制粘贴与返回键先收键盘；原生的加载/错误壳与通知文案保留中英文成对资源。
 - Rust 侧删掉旧面板标签字段与死文案键并重编双 ABI `.so`、刷新原生产物锁与 FRB 绑定；维护文档、旧 ADR 状态注记与自动记账验收矩阵同步更新。
+
+## 2026-12-23 标准账本 v2 与导出前预检（Storage，Item 93-P2-2）
+
+- 新增 `crates/rstar-storage/src/tabular_v2.rs`：识别 `#rstar-standard-ledger-v2` 版本标记与精确 29 列表头，未知 `#rstar-standard-ledger-` 版本返回 `standard_ledger_version_unsupported` 且零写入；v2 普通行复用 v1 校验并落库新字段，退款子单/差额行按父行键重建父子关系、重算父单 `refund_amount_cents`、组合组以首行新 id 为锚点，同批写入 `from_src=4` 普通行与 `from_src=5` 退款行并统一归属 `import_batch_id`，结构/业务重复错误整单稳定拒绝，行级错误走报告零写入。
+- 新增 `crates/rstar-storage/src/export_preflight.rs`：只读预检 `export_preflight(book_id, start_ms, end_ms, scope)` 统一服务 CSV/XLSX/图文包，实现五类阻塞矩阵（`export_ref_deleted`、`export_currency_unusable`、`export_currency_snapshot_missing`、`export_group_missing`、`export_loan_role_unresolved`、`export_refund_inconsistent`、`export_refund_combo_overlap`）、warning 聚合与九类 v2 触发原因码；blocking 以 `EXPORT_ERR:<code>` 稳定顺序返回且写文件前零文件。
+- `csvio.rs` / `xlsx_import.rs` / `xlsx_export.rs` 接入 v1/v2 版本识别与自动整文件导出（默认仍 v1，触发时 v2），既有导出签名保持兼容并新增含预检元数据的 outcome；`photo_export_package.rs` 在写包前复用同一预检，v2 触发内容以 `export_photo_package_v2_required` 拒绝。
+- 新增 `crates/rstar-storage/tests/standard_ledger_v2.rs`（12 个回归）覆盖默认 v1、退款组往返与批次撤销/重导、`is_reimburse`/残留 `bx_state` 触发矩阵、组合/借贷方向/对方金额/还款日/手续费/导入键、导入键重复冲突、版本与结构拒绝、预检五类矩阵零文件、范围裁剪 warning、时区与 XLSX 往返；同步修正既有合成夹具（VND 汇率非正、退款父单累计、缺引用/`bx_state` 不一致）以符合 ADR-0095 预检，并更新 `scripts/test-floor.txt`。
+- 注：ADR-0095 §7 将 `currency_rate_x1000 <= 0` 判为 `export_currency_snapshot_missing`，与旧 v1 夹具的 VND rate=0 往返冲突；按 ADR 收紧预检并改用正汇率合成夹具，旧 v1 规范文件与字节未改。

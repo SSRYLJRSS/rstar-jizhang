@@ -19,6 +19,10 @@ use crate::tabular_import::{
     commit_rows, is_blank_row, validate_header, ImportReport, ParsedTable, TabularImportOptions,
     ERR_PREFIX_XLSX, MAX_DATA_ROWS,
 };
+use crate::tabular_v2::{
+    commit_v2_rows, validate_v2_header, LedgerVersion, STANDARD_V2_COLUMN_COUNT,
+    STANDARD_V2_HEADERS, STANDARD_V2_MARKER,
+};
 use crate::StorageError;
 
 /// 单 XML 条目解压字节上限（16 MiB）。
@@ -72,20 +76,45 @@ pub fn import_xlsx_path(
     import_xlsx_bytes(conn, book_id, &bytes, &opts)
 }
 
-/// 解析并导入内存中的标准 XLSX 字节流。
+/// 解析并导入内存中的标准 XLSX 字节流（v1/v2 自动识别）。
 pub fn import_xlsx_bytes(
     conn: &Connection,
     book_id: i64,
     bytes: &[u8],
     opts: &TabularImportOptions,
 ) -> Result<ImportReport, StorageError> {
-    let (header, rows) = parse_standard_xlsx_bytes(bytes)?;
-    validate_header(&header, ERR_PREFIX_XLSX)?;
-    commit_rows(conn, book_id, bytes, rows, opts)
+    let (version, (header, rows)) = parse_standard_xlsx_versioned(bytes)?;
+    match version {
+        LedgerVersion::V1 => {
+            validate_header(&header, ERR_PREFIX_XLSX)?;
+            commit_rows(conn, book_id, bytes, rows, opts)
+        }
+        LedgerVersion::V2 => {
+            validate_v2_header(&header, ERR_PREFIX_XLSX)?;
+            commit_v2_rows(conn, book_id, bytes, rows, opts)
+        }
+    }
+}
+
+/// 解析标准 XLSX 字节流并识别 v1/v2 版本。
+pub fn parse_standard_xlsx_versioned(
+    bytes: &[u8],
+) -> Result<(LedgerVersion, ParsedTable), StorageError> {
+    parse_standard_xlsx_inner(bytes, true)
 }
 
 /// 解析标准 XLSX 字节流，返回 `(header, Vec<(excel_row_num, cells)>)`。
+///
+/// 保持旧版语义：首条非空记录作为表头（v2 标记会被旧调用方当成单格表头拒绝）。
 pub fn parse_standard_xlsx_bytes(bytes: &[u8]) -> Result<ParsedTable, StorageError> {
+    let (_, table) = parse_standard_xlsx_inner(bytes, false)?;
+    Ok(table)
+}
+
+fn parse_standard_xlsx_inner(
+    bytes: &[u8],
+    versioned: bool,
+) -> Result<(LedgerVersion, ParsedTable), StorageError> {
     let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|e| {
         StorageError::Invalid(format!(
             "{ERR_PREFIX_XLSX}invalid_zip: 无法解析 XLSX 压缩包: {e}"
@@ -161,7 +190,7 @@ pub fn parse_standard_xlsx_bytes(bytes: &[u8]) -> Result<ParsedTable, StorageErr
                 "{ERR_PREFIX_XLSX}invalid_xlsx: 找不到目标工作表 XML"
             ))
         })?;
-    parse_worksheet_rows(&sheet_xml, &shared_strings)
+    parse_worksheet_rows(&sheet_xml, &shared_strings, versioned)
 }
 
 fn is_safe_zip_path(name: &str) -> bool {
@@ -483,7 +512,13 @@ fn parse_col_index(cell_ref: &str) -> Option<usize> {
     }
 }
 
-fn parse_worksheet_rows(xml: &str, shared_strings: &[String]) -> Result<ParsedTable, StorageError> {
+fn parse_worksheet_rows(
+    xml: &str,
+    shared_strings: &[String],
+    versioned: bool,
+) -> Result<(LedgerVersion, ParsedTable), StorageError> {
+    let mut version = LedgerVersion::V1;
+    let mut awaiting_v2_header = false;
     let mut header: Option<Vec<String>> = None;
     let mut data_rows: Vec<(i64, Vec<String>)> = Vec::new();
 
@@ -499,32 +534,6 @@ fn parse_worksheet_rows(xml: &str, shared_strings: &[String]) -> Result<ParsedTa
     let mut in_is = false;
     let mut in_t = false;
     let mut cell_buf = String::new();
-
-    let finalize_row = |row_num: i64,
-                        mut cells: Vec<String>,
-                        header: &mut Option<Vec<String>>,
-                        data_rows: &mut Vec<(i64, Vec<String>)>|
-     -> Result<(), StorageError> {
-        if is_blank_row(&cells) {
-            return Ok(());
-        }
-        if header.is_none() {
-            *header = Some(cells);
-            return Ok(());
-        }
-        if data_rows.len() >= MAX_DATA_ROWS {
-            return Err(StorageError::Invalid(format!(
-                "{ERR_PREFIX_XLSX}too_many_rows: 数据行数超过上限 {MAX_DATA_ROWS}"
-            )));
-        }
-        // 标准表 18 列：若稀疏尾列为空，补齐至 18 列（多于 18 列保留原长度以供报错）。
-        let expected_len = header.as_ref().map_or(0, Vec::len);
-        if cells.len() < expected_len {
-            cells.resize(expected_len, String::new());
-        }
-        data_rows.push((row_num, cells));
-        Ok(())
-    };
 
     for tok in tokenize_xml(xml) {
         match tok {
@@ -600,7 +609,15 @@ fn parse_worksheet_rows(xml: &str, shared_strings: &[String]) -> Result<ParsedTa
                 }
                 "row" if in_row => {
                     let cells = std::mem::take(&mut cur_cells);
-                    finalize_row(cur_row_num, cells, &mut header, &mut data_rows)?;
+                    finalize_worksheet_row(
+                        cur_row_num,
+                        cells,
+                        versioned,
+                        &mut version,
+                        &mut awaiting_v2_header,
+                        &mut header,
+                        &mut data_rows,
+                    )?;
                     in_row = false;
                 }
                 _ => {}
@@ -612,10 +629,95 @@ fn parse_worksheet_rows(xml: &str, shared_strings: &[String]) -> Result<ParsedTa
         }
     }
 
-    let header = header.ok_or_else(|| {
-        StorageError::Invalid(format!(
+    let Some(header) = header else {
+        if awaiting_v2_header {
+            return Err(StorageError::Invalid(format!(
+                "{ERR_PREFIX_XLSX}invalid_header: v2 标记后缺少 29 列表头"
+            )));
+        }
+        return Err(StorageError::Invalid(format!(
             "{ERR_PREFIX_XLSX}invalid_header: 工作表为空，缺少标准表头"
-        ))
-    })?;
-    Ok((header, data_rows))
+        )));
+    };
+    Ok((version, (header, data_rows)))
+}
+
+fn finalize_worksheet_row(
+    row_num: i64,
+    cells: Vec<String>,
+    versioned: bool,
+    version: &mut LedgerVersion,
+    awaiting_v2_header: &mut bool,
+    header: &mut Option<Vec<String>>,
+    data_rows: &mut Vec<(i64, Vec<String>)>,
+) -> Result<(), StorageError> {
+    if is_blank_row(&cells) {
+        return Ok(());
+    }
+    if header.is_none() && !*awaiting_v2_header {
+        if versioned {
+            let mut marker_cells = cells.clone();
+            while marker_cells.last().is_some_and(|s| s.is_empty()) {
+                marker_cells.pop();
+            }
+            if marker_cells.len() == 1 && marker_cells[0] == STANDARD_V2_MARKER {
+                *version = LedgerVersion::V2;
+                *awaiting_v2_header = true;
+                return Ok(());
+            }
+            if marker_cells
+                .first()
+                .map(|s| s.trim().starts_with("#rstar-standard-ledger-"))
+                .unwrap_or(false)
+            {
+                return Err(StorageError::Invalid(format!(
+                    "{ERR_PREFIX_XLSX}standard_ledger_version_unsupported: 此文件需新版 Rstar"
+                )));
+            }
+            let candidate: Vec<String> = cells.iter().map(|s| s.trim().to_string()).collect();
+            if candidate.len() == STANDARD_V2_COLUMN_COUNT
+                && candidate
+                    .iter()
+                    .zip(STANDARD_V2_HEADERS.iter())
+                    .all(|(got, expected)| got == expected)
+            {
+                return Err(StorageError::Invalid(format!(
+                    "{ERR_PREFIX_XLSX}invalid_header: v2 表头前缺少版本标记"
+                )));
+            }
+            *header = Some(candidate);
+            return Ok(());
+        }
+        *header = Some(cells);
+        return Ok(());
+    }
+    if *awaiting_v2_header {
+        let candidate: Vec<String> = cells.iter().map(|s| s.trim().to_string()).collect();
+        if candidate.len() != STANDARD_V2_COLUMN_COUNT
+            || !candidate
+                .iter()
+                .zip(STANDARD_V2_HEADERS.iter())
+                .all(|(got, expected)| got == expected)
+        {
+            return Err(StorageError::Invalid(format!(
+                "{ERR_PREFIX_XLSX}invalid_header: v2 标记后必须紧跟精确 29 列表头"
+            )));
+        }
+        *header = Some(candidate);
+        *awaiting_v2_header = false;
+        return Ok(());
+    }
+    if data_rows.len() >= MAX_DATA_ROWS {
+        return Err(StorageError::Invalid(format!(
+            "{ERR_PREFIX_XLSX}too_many_rows: 数据行数超过上限 {MAX_DATA_ROWS}"
+        )));
+    }
+    // 标准表：若稀疏尾列为空，补齐至表头宽度（多出的列保留原长度以供报错）。
+    let expected_len = header.as_ref().map_or(0, Vec::len);
+    let mut cells = cells;
+    if cells.len() < expected_len {
+        cells.resize(expected_len, String::new());
+    }
+    data_rows.push((row_num, cells));
+    Ok(())
 }

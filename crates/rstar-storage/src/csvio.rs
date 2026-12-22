@@ -7,15 +7,32 @@ use std::path::Path;
 
 use rusqlite::Connection;
 
+use crate::export_preflight::{build_v2_cells, prepare_export_selection};
 use crate::repo::account::AccountRepo;
 use crate::repo::detail::DetailRepo;
 use crate::tabular_import::{
     commit_rows, is_blank_row, query_standard_export_rows, validate_header, ParsedTable,
     TabularImportOptions, ERR_PREFIX_CSV, MAX_DATA_ROWS, STANDARD_HEADER_LINE,
 };
+use crate::tabular_v2::{
+    commit_v2_rows, validate_v2_header, LedgerVersion, STANDARD_V2_COLUMN_COUNT,
+    STANDARD_V2_HEADERS, STANDARD_V2_HEADER_LINE, STANDARD_V2_MARKER,
+};
 use crate::StorageError;
 
+pub use crate::export_preflight::{export_preflight, ExportIssue, ExportPreflight, ExportScope};
 pub use crate::tabular_import::{ImportReport, RowIssue};
+
+/// 导出结果（含预检元数据，供 Bridge 加法字段使用）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CsvExportOutcome {
+    /// 实际写出的数据行数。
+    pub rows: usize,
+    /// 范围内普通行金额合计（分）。
+    pub amount_sum_cents: i64,
+    /// 导出预检结果。
+    pub preflight: ExportPreflight,
+}
 
 /// 标准 18 列 CSV 表头行。
 pub const HEADER: &str = STANDARD_HEADER_LINE;
@@ -36,18 +53,85 @@ pub fn read_csv_text(path: &Path) -> Result<String, StorageError> {
     Ok(raw)
 }
 
-/// 导出某账本标准 18 列 CSV 文本（含 BOM 与表头，返回数据行数）。
+/// 导出某账本标准 CSV 文本（v1 18 列或触发 v2 时 29 列，含 BOM 与表头；返回数据行数）。
 pub fn export_book_to_string(
     conn: &Connection,
     book_id: i64,
     utc_offset_ms: i64,
 ) -> Result<(String, usize), StorageError> {
-    let (rows, _) = query_standard_export_rows(conn, book_id, None, None, utc_offset_ms)?;
+    let (content, n, _sum, _preflight) =
+        render_csv_export(conn, book_id, 0, 0, utc_offset_ms, ExportScope::Csv)?;
+    Ok((content, n))
+}
+
+/// 导出到文件并返回含预检元数据的结果（v1/v2 自动选择，先预检后写文件）。
+pub fn export_book_to_path_outcome(
+    conn: &Connection,
+    book_id: i64,
+    utc_offset_ms: i64,
+    path: &Path,
+) -> Result<CsvExportOutcome, StorageError> {
+    let (content, rows, amount_sum_cents, preflight) =
+        render_csv_export(conn, book_id, 0, 0, utc_offset_ms, ExportScope::Csv)?;
+    std::fs::write(path, content)?;
+    Ok(CsvExportOutcome {
+        rows,
+        amount_sum_cents,
+        preflight,
+    })
+}
+
+/// 按时间区间导出到文件并返回含预检元数据的结果。
+pub fn export_book_range_to_path_outcome(
+    conn: &Connection,
+    book_id: i64,
+    start_ms: i64,
+    end_ms: i64,
+    utc_offset_ms: i64,
+    path: &Path,
+) -> Result<CsvExportOutcome, StorageError> {
+    let (content, rows, amount_sum_cents, preflight) = render_csv_export(
+        conn,
+        book_id,
+        start_ms,
+        end_ms,
+        utc_offset_ms,
+        ExportScope::Csv,
+    )?;
+    std::fs::write(path, content)?;
+    Ok(CsvExportOutcome {
+        rows,
+        amount_sum_cents,
+        preflight,
+    })
+}
+
+fn render_csv_export(
+    conn: &Connection,
+    book_id: i64,
+    start_ms: i64,
+    end_ms: i64,
+    utc_offset_ms: i64,
+    scope: ExportScope,
+) -> Result<(String, usize, i64, ExportPreflight), StorageError> {
+    let (preflight, selected, amount_sum) =
+        prepare_export_selection(conn, book_id, start_ms, end_ms, scope)?;
+    if preflight.format_version == "v2" {
+        let cells = build_v2_cells(conn, book_id, utc_offset_ms, &selected)?;
+        let mut out = standard_v2_csv_prefix();
+        for r in &cells {
+            out.push_str(&standard_csv_row(r));
+        }
+        return Ok((out, cells.len(), amount_sum, preflight));
+    }
+    let start = (start_ms > 0).then_some(start_ms);
+    let end = (end_ms > 0).then_some(end_ms);
+    let (rows, sum) = query_standard_export_rows(conn, book_id, start, end, utc_offset_ms)?;
     let mut out = standard_csv_prefix();
     for r in &rows {
         out.push_str(&standard_csv_row(r));
     }
-    Ok((out, rows.len()))
+    Ok((out, rows.len(), sum, preflight))
 }
 
 /// 标准 18 列 CSV 文本前缀（UTF-8 BOM + 表头 + CRLF）。
@@ -56,6 +140,15 @@ pub fn export_book_to_string(
 pub(crate) fn standard_csv_prefix() -> String {
     let mut out = String::from(BOM);
     out.push_str(HEADER);
+    out.push_str(LINE_END);
+    out
+}
+
+fn standard_v2_csv_prefix() -> String {
+    let mut out = String::from(BOM);
+    out.push_str(STANDARD_V2_MARKER);
+    out.push_str(LINE_END);
+    out.push_str(STANDARD_V2_HEADER_LINE);
     out.push_str(LINE_END);
     out
 }
@@ -78,9 +171,8 @@ pub fn export_book_to_path(
     utc_offset_ms: i64,
     path: &Path,
 ) -> Result<usize, StorageError> {
-    let (content, n) = export_book_to_string(conn, book_id, utc_offset_ms)?;
-    std::fs::write(path, content)?;
-    Ok(n)
+    let outcome = export_book_to_path_outcome(conn, book_id, utc_offset_ms, path)?;
+    Ok(outcome.rows)
 }
 
 /// 按时间区间导出到文件（`start_ms`/`end_ms` 传 0 = 不限；返回 `(行数, 金额合计)`）。
@@ -92,23 +184,9 @@ pub fn export_book_range_to_path(
     utc_offset_ms: i64,
     path: &Path,
 ) -> Result<(usize, i64), StorageError> {
-    let start = (start_ms > 0).then_some(start_ms);
-    let end = (end_ms > 0).then_some(end_ms);
-    let (rows, sum) = query_standard_export_rows(conn, book_id, start, end, utc_offset_ms)?;
-    let mut out = String::from(BOM);
-    out.push_str(HEADER);
-    out.push_str(LINE_END);
-    for r in &rows {
-        out.push_str(
-            &r.iter()
-                .map(|f| csv_escape(f))
-                .collect::<Vec<_>>()
-                .join(","),
-        );
-        out.push_str(LINE_END);
-    }
-    std::fs::write(path, out)?;
-    Ok((rows.len(), sum))
+    let outcome =
+        export_book_range_to_path_outcome(conn, book_id, start_ms, end_ms, utc_offset_ms, path)?;
+    Ok((outcome.rows, outcome.amount_sum_cents))
 }
 
 /// 从标准 18 列 CSV 文件导入（支持 `allow_duplicate`）。
@@ -139,9 +217,17 @@ pub fn import_book_from_path_with(
         now_ms,
         allow_duplicate,
     };
-    let (header, rows) = parse_standard_csv_text(text)?;
-    validate_header(&header, ERR_PREFIX_CSV)?;
-    commit_rows(conn, book_id, &raw_bytes, rows, &opts)
+    let (version, (header, rows)) = parse_standard_csv_versioned(text)?;
+    match version {
+        LedgerVersion::V1 => {
+            validate_header(&header, ERR_PREFIX_CSV)?;
+            commit_rows(conn, book_id, &raw_bytes, rows, &opts)
+        }
+        LedgerVersion::V2 => {
+            validate_v2_header(&header, ERR_PREFIX_CSV)?;
+            commit_v2_rows(conn, book_id, &raw_bytes, rows, &opts)
+        }
+    }
 }
 
 /// 从标准 18 列 CSV 文本导入（兼容默认 `allow_duplicate = false`）。
@@ -181,9 +267,17 @@ pub fn import_book_from_str_with(
         now_ms,
         allow_duplicate,
     };
-    let (header, rows) = parse_standard_csv_text(text)?;
-    validate_header(&header, ERR_PREFIX_CSV)?;
-    commit_rows(conn, book_id, text.as_bytes(), rows, &opts)
+    let (version, (header, rows)) = parse_standard_csv_versioned(text)?;
+    match version {
+        LedgerVersion::V1 => {
+            validate_header(&header, ERR_PREFIX_CSV)?;
+            commit_rows(conn, book_id, text.as_bytes(), rows, &opts)
+        }
+        LedgerVersion::V2 => {
+            validate_v2_header(&header, ERR_PREFIX_CSV)?;
+            commit_v2_rows(conn, book_id, text.as_bytes(), rows, &opts)
+        }
+    }
 }
 
 /// RFC 4180 CSV 解析：跳过完全空记录，首条非空记录作为表头。
@@ -213,6 +307,85 @@ pub fn parse_standard_csv_text(text: &str) -> Result<ParsedTable, StorageError> 
         ))
     })?;
     Ok((header, rows))
+}
+
+/// RFC 4180 CSV 解析（v1/v2 版本识别）：跳过空记录，首条非空记录识别版本标记。
+pub fn parse_standard_csv_versioned(
+    text: &str,
+) -> Result<(LedgerVersion, ParsedTable), StorageError> {
+    let body = text.strip_prefix(BOM).unwrap_or(text);
+    let records = parse_csv_records(body)?;
+    let mut version = LedgerVersion::V1;
+    let mut awaiting_v2_header = false;
+    let mut header: Option<Vec<String>> = None;
+    let mut rows = Vec::new();
+    for (line, fields) in records {
+        if is_blank_row(&fields) {
+            continue;
+        }
+        if header.is_none() && !awaiting_v2_header {
+            if fields.len() == 1 && fields[0] == STANDARD_V2_MARKER {
+                version = LedgerVersion::V2;
+                awaiting_v2_header = true;
+                continue;
+            }
+            if fields
+                .first()
+                .map(|s| s.trim().starts_with("#rstar-standard-ledger-"))
+                .unwrap_or(false)
+            {
+                return Err(StorageError::Invalid(format!(
+                    "{ERR_PREFIX_CSV}standard_ledger_version_unsupported: 此文件需新版 Rstar"
+                )));
+            }
+            let candidate: Vec<String> = fields.iter().map(|s| s.trim().to_string()).collect();
+            if candidate.len() == STANDARD_V2_COLUMN_COUNT
+                && candidate
+                    .iter()
+                    .zip(STANDARD_V2_HEADERS.iter())
+                    .all(|(got, expected)| got == expected)
+            {
+                return Err(StorageError::Invalid(format!(
+                    "{ERR_PREFIX_CSV}invalid_header: v2 表头前缺少版本标记"
+                )));
+            }
+            header = Some(candidate);
+            continue;
+        }
+        if awaiting_v2_header {
+            let candidate: Vec<String> = fields.iter().map(|s| s.trim().to_string()).collect();
+            if candidate.len() != STANDARD_V2_COLUMN_COUNT
+                || !candidate
+                    .iter()
+                    .zip(STANDARD_V2_HEADERS.iter())
+                    .all(|(got, expected)| got == expected)
+            {
+                return Err(StorageError::Invalid(format!(
+                    "{ERR_PREFIX_CSV}invalid_header: v2 标记后必须紧跟精确 29 列表头"
+                )));
+            }
+            header = Some(candidate);
+            awaiting_v2_header = false;
+            continue;
+        }
+        if rows.len() >= MAX_DATA_ROWS {
+            return Err(StorageError::Invalid(format!(
+                "{ERR_PREFIX_CSV}too_many_rows: 数据行数超过上限 {MAX_DATA_ROWS}"
+            )));
+        }
+        rows.push((line, fields));
+    }
+    let Some(header) = header else {
+        if awaiting_v2_header {
+            return Err(StorageError::Invalid(format!(
+                "{ERR_PREFIX_CSV}invalid_header: v2 标记后缺少 29 列表头"
+            )));
+        }
+        return Err(StorageError::Invalid(format!(
+            "{ERR_PREFIX_CSV}invalid_header: CSV 为空，缺少标准表头"
+        )));
+    };
+    Ok((version, (header, rows)))
 }
 
 /// 按 RFC 4180 解析全部记录（容忍开头 UTF-8 BOM），返回 `(起始行号, 列值)`。

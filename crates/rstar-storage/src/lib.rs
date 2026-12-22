@@ -11,6 +11,8 @@ pub mod backup;
 pub mod backup_package;
 /// 标准 18 列 CSV 导入导出与导入批次撤销。
 pub mod csvio;
+/// 导出前只读预检（ADR-0095 §7）。
+pub mod export_preflight;
 pub mod legacy_v12;
 pub mod migrate;
 pub mod migrate_v12;
@@ -30,11 +32,15 @@ pub mod schema;
 pub mod seed;
 /// 标准 18 列 CSV/XLSX 统一导入引擎（ADR-0088）。
 pub mod tabular_import;
+/// 标准 29 列 v2 解析、校验与入库（ADR-0095）。
+pub mod tabular_v2;
 pub mod timeutil;
 /// 标准 18 列单表 XLSX 导出（最小 OOXML，不引额外依赖）。
 pub mod xlsx_export;
 /// 标准 18 列单表 XLSX 导入（基于既有 `zip`，纯 Rust）。
 pub mod xlsx_import;
+
+pub use export_preflight::{export_preflight, ExportIssue, ExportPreflight, ExportScope};
 
 use rusqlite::Connection;
 

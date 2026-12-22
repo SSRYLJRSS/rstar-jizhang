@@ -18,6 +18,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
 use crate::csvio::{standard_csv_prefix, standard_csv_row};
+use crate::export_preflight::{export_preflight, ExportScope};
 use crate::photo_package::{
     MAX_MANIFEST_BYTES, MAX_PHOTOS, MAX_PHOTOS_TOTAL_BYTES, MAX_SKIP_ITEMS, MAX_ZIP_BYTES,
     MAX_ZIP_ENTRIES,
@@ -262,6 +263,8 @@ pub fn build_photo_export_snapshot(
     if rows_meta.len() > MAX_DATA_ROWS {
         return Err(export_err("export_limit_exceeded", "业务流水超过上限"));
     }
+    // 同一内部预检：任何阻塞（含 v2 触发内容需 photo-package-v2）都在写文件前拒绝。
+    let _preflight = export_preflight(conn, opts.book_id, 0, 0, ExportScope::PhotoPackage)?;
     let mut rows = Vec::with_capacity(rows_meta.len());
     for (index, row) in rows_meta.into_iter().enumerate() {
         let data_row = i64::try_from(index.saturating_add(1))
@@ -1570,6 +1573,10 @@ mod tests {
             amount_cents: 100,
             currency_id: 0,
             currency_rate_x1000: 1000,
+            // 默认种子：餐饮/早餐（id=1）与现金账户（id=1），满足导出预检引用。
+            group_id: Some(1),
+            category_id: Some(1),
+            account_id: Some(1),
             img_json: img_json.map(str::to_string),
             last_update_ms: time_ms,
             ..Default::default()
@@ -1685,17 +1692,29 @@ mod tests {
                 ..Default::default()
             },
         );
-        let _id4 = insert_detail(
-            &conn,
+        let _id4 = insert_detail(&conn, {
+            let (borrow_group_id, borrow_category_id): (i64, i64) = conn
+                .query_row(
+                    "SELECT g.id, c.id FROM type_groups g
+                         JOIN categories c ON c.group_id = g.id
+                         WHERE g.book_id = ?1 AND g.detail_type = 3
+                         ORDER BY c.id LIMIT 1",
+                    [BOOK_ID],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
             Detail {
                 book_id: BOOK_ID,
                 detail_type: 3,
                 time_ms: 400,
                 amount_cents: 800,
+                account_id: Some(1),
+                group_id: Some(borrow_group_id),
+                category_id: Some(borrow_category_id),
                 last_update_ms: 400,
                 ..Default::default()
-            },
-        );
+            }
+        });
         let _id5 = insert_detail(
             &conn,
             export_detail(500, Some(r#"{"s":["/sensitive/abs.jpg"]}"#)),
@@ -1725,6 +1744,7 @@ mod tests {
                 amount_cents: 100,
                 img_json: Some(r#"{"s":["book_1/only-refund.jpg"]}"#.to_string()),
                 last_update_ms: 900,
+                deleted: true,
                 ..Default::default()
             },
         );
@@ -2132,7 +2152,7 @@ mod tests {
         {
             let mut stmt = conn2
                 .prepare(
-                    "INSERT INTO details(book_id, detail_type, from_src, time_ms, amount_cents, currency_id, currency_rate_x1000, last_update_ms) VALUES (?1, 0, 0, ?2, 100, 0, 1000, 0)",
+                    "INSERT INTO details(book_id, detail_type, from_src, time_ms, amount_cents, currency_id, currency_rate_x1000, group_id, category_id, account_id, last_update_ms) VALUES (?1, 0, 0, ?2, 100, 0, 1000, 1, 1, 1, 0)",
                 )
                 .unwrap();
             for index in 0..50_001i64 {
