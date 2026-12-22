@@ -84,13 +84,13 @@ pub(crate) fn inspect_db_candidate(
         rstar_storage::backup::ensure_inside_roots(roots, path).map_err(BridgeError::from)?;
     let source_digest =
         rstar_storage::backup::file_sha256(&canonical).map_err(BridgeError::from)?;
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let tmp = std::env::temp_dir().join(format!("rstar-db-preview-{}-{nanos}", std::process::id()));
+    // 临时沙箱不能依赖 env temp_dir（Android 不可写），放数据库同目录工作区并随守卫清理。
+    let workspace =
+        crate::temp_workspace::TempWorkspace::create_for_db_path(&canonical, "rstar-db-preview")
+            .map_err(|err| BridgeError::from(StorageError::Io(err)))?;
+    let tmp = workspace.path();
     let insp = rstar_storage::backup::inspect_legacy_snapshot(&canonical, &tmp.join("sandbox"));
-    let _ = std::fs::remove_dir_all(&tmp);
+    drop(workspace);
     let insp = insp.map_err(BridgeError::from)?;
     let (target_fp, target_digest, target_detail_count, target_book_count) = match target {
         Some((fp, d, c, b)) => (fp.to_string(), d.to_string(), c, b),
@@ -1233,16 +1233,15 @@ pub(crate) fn inspect_ledger_internal(
     }
     let source_digest =
         rstar_storage::backup::file_sha256(&staged_db).map_err(BridgeError::from)?;
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let tmp = std::env::temp_dir().join(format!(
-        "rstar-ledger-preview-{}-{nanos}",
-        std::process::id()
-    ));
+    // 临时沙箱不能依赖 env temp_dir（Android 不可写），放暂存库同目录工作区并随守卫清理。
+    let workspace = crate::temp_workspace::TempWorkspace::create_for_db_path(
+        &staged_db,
+        "rstar-ledger-preview",
+    )
+    .map_err(|err| BridgeError::from(StorageError::Io(err)))?;
+    let tmp = workspace.path();
     let insp = rstar_storage::backup::inspect_legacy_snapshot(&staged_db, &tmp.join("sandbox"));
-    let _ = std::fs::remove_dir_all(&tmp);
+    drop(workspace);
     let insp = insp.map_err(BridgeError::from)?;
     let version = insp.original_schema_version;
     let (target_fp, target_digest) = match target {

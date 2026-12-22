@@ -897,8 +897,9 @@ fn photo_export_probe_dto(
     }
 }
 
-/// 校验 `out_path` 位于 App 临时目录（系统临时目录或 Android 应用 cache/code_cache），
-/// 且不是照片根目录下的路径。
+/// 校验 `out_path` 位于 App 可写临时目录（Android 应用 cache/code_cache，或数据库
+/// 所在目录——桌面/测试环境及同目录临时工作区），且不是照片根目录下的路径。
+/// 不读取 `std::env::temp_dir()`：Android 应用进程的系统临时目录不可写。
 fn validate_export_out_path(
     out_path: &Path,
     photo_root: &Path,
@@ -940,8 +941,10 @@ fn validate_export_out_path(
         }
     }
     let mut allowed_roots: Vec<PathBuf> = Vec::new();
-    if let Ok(temp_root) = std::fs::canonicalize(std::env::temp_dir()) {
-        allowed_roots.push(temp_root);
+    if let Some(db_dir) = db_path.parent() {
+        if let Ok(root) = std::fs::canonicalize(db_dir) {
+            allowed_roots.push(root);
+        }
     }
     if let Some(app_data) = db_path.parent().and_then(|parent| parent.parent()) {
         for name in ["cache", "code_cache"] {

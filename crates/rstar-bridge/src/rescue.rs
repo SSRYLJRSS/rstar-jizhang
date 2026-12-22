@@ -700,11 +700,17 @@ fn copy_snapshot_to_dir(src: &Path, dst_db: &Path, wal_present: bool) -> Result<
 fn verify_sqlite_snapshot(
     path: &Path,
     wal_present: bool,
+    work_db_path: &Path,
 ) -> Result<(bool, i32, i64, i64), BridgeError> {
     // 在独占临时副本上执行 quick_check：既不改动原候选字节/mtime/sidecar，
     // 也确保 WAL 事务完整纳入校验，同时避免 WAL 模式 VACUUM INTO 副本无法创建 -shm。
-    let tmp_guard = TempDirGuard::create_exclusive(&std::env::temp_dir(), "rstar_rescue_verify")?;
-    let tmp_db = tmp_guard.path.join("candidate.db");
+    // 临时副本落在可写应用 DB 目录（Android 不可写 env temp_dir），守卫负责失败清理。
+    let tmp_guard = crate::temp_workspace::TempWorkspace::create_for_db_path(
+        work_db_path,
+        "rstar_rescue_verify",
+    )
+    .map_err(|_| rescue_err("corrupt_candidate", "无法创建候选校验临时目录"))?;
+    let tmp_db = tmp_guard.path().join("candidate.db");
     copy_snapshot_to_dir(path, &tmp_db, wal_present)?;
 
     let conn = Connection::open_with_flags(
@@ -765,8 +771,9 @@ pub(crate) fn verify_rescue_candidate(
         return Err(rescue_err("corrupt_candidate", "候选路径越界"));
     }
     let fingerprint = snapshot_fingerprint(&entry.path)?;
+    let work_db_path = dir_canon.join("ledger.db");
     let (quick_check_ok, schema_version, books_count, details_count) =
-        verify_sqlite_snapshot(&entry.path, fingerprint.wal_present)?;
+        verify_sqlite_snapshot(&entry.path, fingerprint.wal_present, &work_db_path)?;
 
     let modified_ms = entry.modified_ms;
     let size_bytes = fingerprint.main_size;

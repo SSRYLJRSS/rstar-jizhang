@@ -195,14 +195,14 @@ pub(crate) fn write_sidecar(
 pub(crate) fn live_migration_preview(
     db_path: &std::path::Path,
 ) -> Result<LiveMigrationPreview, BridgeError> {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let tmp =
-        std::env::temp_dir().join(format!("rstar-v12-preview-{}-{nanos}", std::process::id()));
+    // Android 应用进程无法写 env temp_dir；预览快照与迁移沙箱放在数据库同目录工作区，
+    // RAII 守卫在成功或任意失败路径都会递归清理。
+    let workspace =
+        crate::temp_workspace::TempWorkspace::create_for_db_path(db_path, "rstar-v12-preview")
+            .map_err(|err| BridgeError::from(StorageError::Io(err)))?;
+    let tmp = workspace.path();
     let result = (|| -> Result<LiveMigrationPreview, StorageError> {
-        let (snap, digest) = rstar_storage::backup::create_preview_snapshot(db_path, &tmp)?;
+        let (snap, digest) = rstar_storage::backup::create_preview_snapshot(db_path, tmp)?;
         let insp = rstar_storage::backup::inspect_legacy_snapshot(&snap, &tmp.join("sandbox"))?;
         let mut preview = insp.migration_preview.ok_or_else(|| {
             StorageError::Invalid("MIGRATION_ERR:not_pending: 数据库无需迁移".into())
@@ -240,7 +240,7 @@ pub(crate) fn live_migration_preview(
             confirm_token,
         })
     })();
-    let _ = std::fs::remove_dir_all(&tmp);
+    drop(workspace);
     result.map_err(BridgeError::from)
 }
 

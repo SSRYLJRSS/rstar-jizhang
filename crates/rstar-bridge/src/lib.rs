@@ -19,6 +19,9 @@ pub mod fx;
 // 恢复并发门：进程内读写锁 + 激活标志，供 api/auto 的数据库入口共用。
 mod recovery_gate;
 
+// 数据库同目录临时工作区：Android 应用进程不可写 env temp_dir（内部模块，不导出 FRB）。
+mod temp_workspace;
+
 // A17 / ADR-0087：数据库损坏候选与恢复阻塞人工救援。
 mod rescue;
 
