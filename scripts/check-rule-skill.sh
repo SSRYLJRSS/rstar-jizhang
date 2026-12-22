@@ -412,8 +412,14 @@ required = [
     "scripts/rule_common.py",
     "scripts/rule_validate.py",
     "scripts/rule_sim.py",
+    "scripts/collect_evidence.py",
+    "scripts/verify_rule_evidence.py",
+    "scripts/evidence_lab.py",
     "templates/minimal.json",
     "templates/multi-version.json",
+    "fixtures/android-rstar-skill-lab/scenarios.v1.json",
+    "fixtures/android-rstar-skill-lab/rules/lab-pack.json",
+    "fixtures/android-rstar-skill-lab/build_apk.py",
 ]
 for rel in required:
     if not os.path.isfile(os.path.join(pkg_root, *rel.split("/"))):
@@ -494,6 +500,7 @@ def expected_rule_package_files():
     )
     collect_tree("skills/rstar-rule-author/scripts", "scripts/", expected)
     collect_tree("skills/rstar-rule-author/templates", "templates/", expected)
+    collect_tree("skills/rstar-rule-author/fixtures", "fixtures/", expected)
     collect_tree("docs/rules/examples", "examples/", expected)
     collect_tree("docs/rules/test-vectors", "test-vectors/", expected)
     expected["references/rule-pack-v1.md"] = open("docs/rules/rule-pack-v1.md", "rb").read()
@@ -680,6 +687,13 @@ for tpl in skills/rstar-rule-author/templates/*.json; do
     || fail "模板校验失败：$tpl"
 done
 echo "templates: ok"
+
+echo "== validate canonical lab pack (lint)"
+LAB_LINT=$("${PY_CMD[@]}" skills/rstar-rule-author/scripts/validate_rule_pack.py \
+  skills/rstar-rule-author/fixtures/android-rstar-skill-lab/rules/lab-pack.json --lint) \
+  || fail "canonical lab pack 校验失败"
+[ "$LAB_LINT" = '{"ok":true,"warnings":[]}' ] || fail "canonical lab pack lint 输出不符：$LAB_LINT"
+echo "canonical lab pack lint: ok"
 
 # 6) Self-test: repo root and unpacked package root.
 echo "== self_test (repo root)"

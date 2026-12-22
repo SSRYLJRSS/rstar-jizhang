@@ -3,14 +3,24 @@
 # Supports both repository root and packaged skill root layouts.
 # Exit codes: 0 pass, 1 test failure, 2 usage/environment error.
 
+import ast
 import base64
+import io
+import json
 import os
+import shutil
 import sys
+import tempfile
+import zlib
 
 sys.dont_write_bytecode = True
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import collect_evidence  # noqa: E402
+import evidence_lab as lab  # noqa: E402
+import validate_rule_pack  # noqa: E402
+import verify_rule_evidence  # noqa: E402
 from rule_common import (  # noqa: E402
     MAX_JSON_BYTES,
     RuleError,
@@ -25,7 +35,7 @@ from rule_sim import (  # noqa: E402
     parse_overrides_value,
     simulate_packs,
 )
-from rule_validate import compile_pack  # noqa: E402
+from rule_validate import compile_pack, lint_warnings  # noqa: E402
 
 FLOORS = {"validation": 80, "simulate": 40, "override": 15}
 
@@ -679,6 +689,720 @@ def run_examples(root, kind):
     return count
 
 
+FORBIDDEN_IMPORT_ROOTS = (
+    "urllib",
+    "http",
+    "socket",
+    "ssl",
+    "subprocess",
+    "requests",
+    "httpx",
+    "aiohttp",
+    "ftplib",
+    "smtplib",
+    "imaplib",
+    "poplib",
+    "telnetlib",
+    "xmlrpc",
+    "asyncio",
+    "multiprocessing",
+    "webbrowser",
+    "datetime",
+    "locale",
+)
+FORBIDDEN_CALL_NAMES = ("float", "eval", "exec", "compile", "__import__")
+FORBIDDEN_OS_CALLS = (
+    "system",
+    "popen",
+    "execv",
+    "execve",
+    "spawnv",
+    "spawnve",
+)
+
+
+def purity_violations(source):
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return ["syntax_error"]
+    violations = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".")[0]
+                if root in FORBIDDEN_IMPORT_ROOTS:
+                    violations.append("import:" + root)
+        elif isinstance(node, ast.ImportFrom):
+            root = (node.module or "").split(".")[0]
+            if root in FORBIDDEN_IMPORT_ROOTS:
+                violations.append("import_from:" + root)
+        elif isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name) and node.func.id in FORBIDDEN_CALL_NAMES:
+                violations.append("call:" + node.func.id)
+            elif (
+                isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "os"
+                and node.func.attr in FORBIDDEN_OS_CALLS
+            ):
+                violations.append("call:os." + node.func.attr)
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            violations.append("true_division")
+        elif isinstance(node, ast.AugAssign) and isinstance(node.op, ast.Div):
+            violations.append("true_division")
+        elif isinstance(node, ast.Constant) and isinstance(node.value, float):
+            violations.append("float_literal")
+    return sorted(set(violations))
+
+
+def assert_script_purity():
+    scripts_dir = os.path.dirname(os.path.abspath(__file__))
+    names = sorted(name for name in os.listdir(scripts_dir) if name.endswith(".py"))
+    if not names:
+        fail_and_exit("purity: no scripts found")
+    for name in names:
+        path = os.path.join(scripts_dir, name)
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                source = handle.read()
+        except OSError:
+            fail_and_exit("purity: unreadable script " + name)
+        if purity_violations(source):
+            fail_and_exit("purity: forbidden construct in " + name)
+    probes = (
+        "import subprocess\n",
+        "import socket\n",
+        "import urllib.request\n",
+        "import requests\n",
+        "x = float('1')\n",
+        "y = 1 / 2\n",
+        "eval('1')\n",
+        "import os\nos.system('echo nope')\n",
+    )
+    for probe in probes:
+        if not purity_violations(probe):
+            fail_and_exit("purity negative was not rejected")
+
+
+def _xml_escape(text):
+    return (
+        text.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+    )
+
+
+def _png_chunk(kind, data):
+    return (
+        len(data).to_bytes(4, "big")
+        + kind
+        + data
+        + (zlib.crc32(kind + data) & 0xFFFFFFFF).to_bytes(4, "big")
+    )
+
+
+def _make_png(width, height):
+    row = b"\x00" + b"\x00" * width
+    raw = row * height
+    ihdr = (
+        width.to_bytes(4, "big")
+        + height.to_bytes(4, "big")
+        + bytes((8, 0, 0, 0, 0))
+    )
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", ihdr)
+        + _png_chunk(b"IDAT", zlib.compress(raw, 9))
+        + _png_chunk(b"IEND", b"")
+    )
+
+
+def _write_bytes(path, data):
+    parent = os.path.dirname(path)
+    if parent and not os.path.isdir(parent):
+        os.makedirs(parent)
+    with open(path, "wb") as handle:
+        handle.write(data)
+
+
+def _write_json(path, value):
+    _write_bytes(path, lab.dump_pretty_bytes(value))
+
+
+def _write_synthetic_raw(raw_dir, manifest):
+    os.makedirs(raw_dir)
+    app = manifest["app"]
+    package_txt = (
+        "Packages:\n"
+        "  Package [" + app["package"] + "] (synthetic):\n"
+        "    versionCode=" + str(app["versionCode"]) + " minSdk=24 targetSdk=28\n"
+        "    versionName=" + app["versionName"] + "\n"
+    )
+    _write_bytes(
+        os.path.join(raw_dir, manifest["rawFiles"]["package"]),
+        package_txt.encode("utf-8"),
+    )
+    scenarios = {}
+    for scenario in manifest["scenarios"]:
+        scenarios[scenario["scenario_id"]] = scenario
+
+    pay = scenarios["pay_success"]
+    pay_nodes = []
+    for index, text in enumerate(pay["page_texts"]):
+        pay_nodes.append(
+            '<node index="' + str(index) + '" text="' + _xml_escape(text)
+            + '" package="' + app["package"] + '" bounds="[0,'
+            + str(index * 40) + '][1080,' + str(index * 40 + 40) + ']" />'
+        )
+    pay_xml = (
+        "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>"
+        '<hierarchy rotation="0">'
+        + "".join(pay_nodes)
+        + "</hierarchy>"
+    )
+    _write_bytes(
+        os.path.join(raw_dir, manifest["rawFiles"]["payWindow"]),
+        pay_xml.encode("utf-8"),
+    )
+
+    notice = scenarios["notice_success"]
+    notices_txt = (
+        "Current Notification Manager state:\n"
+        "  Notification List:\n"
+        "    NotificationRecord(0x00000001: pkg=" + app["package"]
+        + " user=UserHandle{0} id=9401 tag=null)\n"
+        "      extras={\n"
+        "          android.title=String (" + notice["notification"]["title"] + ")\n"
+        "          android.text=String (" + notice["notification"]["body"] + ")\n"
+        "      }\n"
+    )
+    _write_bytes(
+        os.path.join(raw_dir, manifest["rawFiles"]["notices"]),
+        notices_txt.encode("utf-8"),
+    )
+
+    ocr = scenarios["ocr_demo"]
+    ocr_nodes = []
+    for index, line in enumerate(ocr["ocr"]["lines"]):
+        bounds = (
+            "[" + str(line["left"]) + "," + str(line["top"]) + "]["
+            + str(line["right"]) + "," + str(line["bottom"]) + "]"
+        )
+        ocr_nodes.append(
+            '<node index="' + str(index) + '" text="' + _xml_escape(line["text"])
+            + '" package="' + app["package"] + '" bounds="' + bounds + '" />'
+        )
+    ocr_xml = (
+        "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>"
+        '<hierarchy rotation="0">'
+        + "".join(ocr_nodes)
+        + "</hierarchy>"
+    )
+    _write_bytes(
+        os.path.join(raw_dir, manifest["rawFiles"]["ocrWindow"]),
+        ocr_xml.encode("utf-8"),
+    )
+    image = ocr["ocr"]["image"]
+    _write_bytes(
+        os.path.join(raw_dir, manifest["rawFiles"]["ocrImage"]),
+        _make_png(image["width"], image["height"]),
+    )
+
+
+def _run_cli(module, argv):
+    old_out = sys.stdout
+    old_err = sys.stderr
+    out = io.StringIO()
+    err = io.StringIO()
+    try:
+        sys.stdout = out
+        sys.stderr = err
+        try:
+            code = module.main(argv)
+        except SystemExit as exc:
+            code = exc.code if isinstance(exc.code, int) else 1
+    finally:
+        sys.stdout = old_out
+        sys.stderr = old_err
+    return code, out.getvalue(), err.getvalue()
+
+
+def _collect_all(raw_dir, work_dir):
+    evidence_dir = os.path.join(work_dir, "evidence")
+    fixtures_dir = os.path.join(work_dir, "fixtures")
+    reports = {}
+    for scenario_id, out_name in (
+        ("pay_success", "pay.json"),
+        ("notice_success", "notice.json"),
+        ("ocr_demo", "ocr.json"),
+    ):
+        code, out, err = _run_cli(
+            collect_evidence,
+            [
+                "--input",
+                raw_dir,
+                "--out",
+                os.path.join(evidence_dir, out_name),
+                "--fixtures-dir",
+                fixtures_dir,
+                "--scenario",
+                scenario_id,
+            ],
+        )
+        if code != 0:
+            fail_and_exit("evidence collect " + scenario_id + ": " + err.strip())
+        reports[scenario_id] = json.loads(out)
+    return reports
+
+
+def _verify_cli(pack_path, evidence_dir, fixtures_dir, receipt_dir):
+    return _run_cli(
+        verify_rule_evidence,
+        [
+            "--pack",
+            pack_path,
+            "--evidence",
+            evidence_dir,
+            "--fixtures",
+            fixtures_dir,
+            "--receipt-dir",
+            receipt_dir,
+        ],
+    )
+
+
+def _copy_work_dir(source, target):
+    os.makedirs(target)
+    shutil.copytree(os.path.join(source, "evidence"), os.path.join(target, "evidence"))
+    shutil.copytree(os.path.join(source, "fixtures"), os.path.join(target, "fixtures"))
+
+
+def _expect_verify_failure(base_work, pack_path, label, mutate):
+    root = tempfile.mkdtemp(prefix="rstar-evidence-negative-")
+    try:
+        work = os.path.join(root, "work")
+        _copy_work_dir(base_work, work)
+        mutate(work)
+        receipt_dir = os.path.join(work, "receipts")
+        code, out, err = _verify_cli(
+            pack_path,
+            os.path.join(work, "evidence"),
+            os.path.join(work, "fixtures"),
+            receipt_dir,
+        )
+        if code == 0:
+            fail_and_exit("evidence negative accepted: " + label)
+        receipt = os.path.join(receipt_dir, verify_rule_evidence.RECEIPT_NAME)
+        if os.path.exists(receipt):
+            fail_and_exit("evidence negative wrote receipt: " + label)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def _expect_collector_failure(raw_dir, work_dir, scenario_id, label):
+    evidence_dir = os.path.join(work_dir, "evidence")
+    fixtures_dir = os.path.join(work_dir, "fixtures")
+    out_name = scenario_id + ".json"
+    code, _out, _err = _run_cli(
+        collect_evidence,
+        [
+            "--input",
+            raw_dir,
+            "--out",
+            os.path.join(evidence_dir, out_name),
+            "--fixtures-dir",
+            fixtures_dir,
+            "--scenario",
+            scenario_id,
+        ],
+    )
+    if code == 0:
+        fail_and_exit("collector negative accepted: " + label)
+    if os.path.exists(os.path.join(evidence_dir, out_name)):
+        fail_and_exit("collector negative wrote evidence: " + label)
+    if os.path.exists(os.path.join(evidence_dir, scenario_id + ".expectations.json")):
+        fail_and_exit("collector negative wrote expectations: " + label)
+    if os.path.isdir(fixtures_dir):
+        for name in os.listdir(fixtures_dir):
+            if name.startswith(scenario_id + ".") and name.endswith(".fixture.json"):
+                fail_and_exit("collector negative wrote fixture: " + label)
+
+
+def _copy_raw(raw_dir, target):
+    shutil.copytree(raw_dir, target)
+
+
+def assert_evidence_self_tests():
+    assert_script_purity()
+    manifest, _manifest_raw, scenarios_sha256 = lab.load_manifest()
+    pack_path = lab.canonical_pack_path()
+    pack_raw = read_file_bytes(pack_path, "evidence_pack_missing")
+    try:
+        pack = compile_pack(parse_raw(pack_raw, MAX_JSON_BYTES))
+    except RuleError as exc:
+        fail_and_exit("evidence pack: " + exc.code)
+    if pack["id"] != manifest["rulePackId"]:
+        fail_and_exit("evidence pack id mismatch")
+    if lint_warnings(pack):
+        fail_and_exit("evidence pack has lint warnings")
+    code, out, _err = _run_cli(validate_rule_pack, [pack_path, "--lint"])
+    if code != 0 or out.strip() != '{"ok":true,"warnings":[]}':
+        fail_and_exit("evidence pack lint output changed")
+
+    root = tempfile.mkdtemp(prefix="rstar-evidence-selftest-")
+    try:
+        raw_dir = os.path.join(root, "raw")
+        _write_synthetic_raw(raw_dir, manifest)
+        work_dir = os.path.join(root, "work")
+        reports = _collect_all(raw_dir, work_dir)
+        out_names = {
+            "pay_success": "pay.json",
+            "notice_success": "notice.json",
+            "ocr_demo": "ocr.json",
+        }
+        for scenario in manifest["scenarios"]:
+            scenario_id = scenario["scenario_id"]
+            report = reports[scenario_id]
+            if report.get("ok") is not True:
+                fail_and_exit("evidence collector report " + scenario_id)
+            evidence_path = os.path.join(
+                work_dir, "evidence", out_names[scenario_id]
+            )
+            if not os.path.isfile(evidence_path):
+                fail_and_exit("evidence file missing " + scenario_id)
+            expectations_path = os.path.join(
+                work_dir, "evidence", scenario_id + ".expectations.json"
+            )
+            if not os.path.isfile(expectations_path):
+                fail_and_exit("expectations missing " + scenario_id)
+            evidence_raw = read_file_bytes(evidence_path, "evidence_missing")
+            expectations = lab.parse_json_bytes(
+                read_file_bytes(expectations_path, "expectations_missing"),
+                "expectations_invalid",
+            )
+            if expectations["evidence_sha256"] != lab.sha256_hex(evidence_raw):
+                fail_and_exit("expectations evidence hash " + scenario_id)
+            if expectations["scenarios_sha256"] != scenarios_sha256:
+                fail_and_exit("expectations scenarios hash " + scenario_id)
+            if report["cleanup_required"] != scenario["raw_files"]:
+                fail_and_exit("collector cleanup list " + scenario_id)
+            if not report["fixtures"] or not report["retained"]:
+                fail_and_exit("collector retention report " + scenario_id)
+        receipt_dir = os.path.join(work_dir, "receipts")
+        code, out, err = _verify_cli(
+            pack_path,
+            os.path.join(work_dir, "evidence"),
+            os.path.join(work_dir, "fixtures"),
+            receipt_dir,
+        )
+        if code != 0:
+            fail_and_exit("evidence verify: " + err.strip())
+        verify_report = json.loads(out)
+        if (
+            verify_report.get("ok") is not True
+            or verify_report.get("verdict") != "ok"
+            or verify_report.get("scenarios") != 3
+            or verify_report.get("branches") != len(manifest["branches"]) + 3
+        ):
+            fail_and_exit("evidence verify report")
+        receipt_path = os.path.join(receipt_dir, verify_rule_evidence.RECEIPT_NAME)
+        receipt_raw = read_file_bytes(receipt_path, "evidence_receipt_missing")
+        receipt = lab.parse_json_bytes(receipt_raw, "evidence_receipt_invalid")
+        if receipt.get("verdict") != "ok":
+            fail_and_exit("evidence receipt verdict")
+        if len(receipt.get("matrix", [])) != len(manifest["branches"]) + 3:
+            fail_and_exit("evidence receipt matrix")
+
+        # Deterministic collector + verifier replay: same raw bytes, same outputs.
+        raw_dir_2 = os.path.join(root, "raw2")
+        _copy_raw(raw_dir, raw_dir_2)
+        work_dir_2 = os.path.join(root, "work2")
+        _collect_all(raw_dir_2, work_dir_2)
+        for scenario in manifest["scenarios"]:
+            scenario_id = scenario["scenario_id"]
+            for rel in (
+                os.path.join("evidence", out_names[scenario_id]),
+                os.path.join("evidence", scenario_id + ".expectations.json"),
+            ):
+                if read_file_bytes(os.path.join(work_dir, rel), "det_missing") != read_file_bytes(
+                    os.path.join(work_dir_2, rel), "det_missing"
+                ):
+                    fail_and_exit("collector determinism " + scenario_id)
+        for name in sorted(os.listdir(os.path.join(work_dir, "fixtures"))):
+            if read_file_bytes(
+                os.path.join(work_dir, "fixtures", name), "det_missing"
+            ) != read_file_bytes(
+                os.path.join(work_dir_2, "fixtures", name), "det_missing"
+            ):
+                fail_and_exit("fixture determinism " + name)
+        code, out, err = _verify_cli(
+            pack_path,
+            os.path.join(work_dir, "evidence"),
+            os.path.join(work_dir, "fixtures"),
+            receipt_dir,
+        )
+        if code != 0:
+            fail_and_exit("evidence verify repeat: " + err.strip())
+        receipt_raw_2 = read_file_bytes(receipt_path, "evidence_receipt_missing")
+        if receipt_raw != receipt_raw_2:
+            fail_and_exit("verification receipt determinism")
+
+        # Collector negative cases.
+        raw_missing = os.path.join(root, "raw-missing")
+        _copy_raw(raw_dir, raw_missing)
+        os.remove(os.path.join(raw_missing, manifest["rawFiles"]["payWindow"]))
+        _expect_collector_failure(
+            raw_missing,
+            os.path.join(root, "neg-missing"),
+            "pay_success",
+            "missing raw file",
+        )
+
+        raw_version = os.path.join(root, "raw-version")
+        _copy_raw(raw_dir, raw_version)
+        package_path = os.path.join(raw_version, manifest["rawFiles"]["package"])
+        package_text = read_file_bytes(package_path, "raw_missing").decode("utf-8")
+        package_text = package_text.replace("versionName=1.0.0", "versionName=1.0.1")
+        _write_bytes(package_path, package_text.encode("utf-8"))
+        _expect_collector_failure(
+            raw_version,
+            os.path.join(root, "neg-version"),
+            "pay_success",
+            "package version mismatch",
+        )
+
+        raw_page = os.path.join(root, "raw-page")
+        _copy_raw(raw_dir, raw_page)
+        pay_path = os.path.join(raw_page, manifest["rawFiles"]["payWindow"])
+        pay_text = read_file_bytes(pay_path, "raw_missing").decode("utf-8")
+        pay_text = pay_text.replace('text="支付成功"', 'text="支付失败"')
+        _write_bytes(pay_path, pay_text.encode("utf-8"))
+        _expect_collector_failure(
+            raw_page,
+            os.path.join(root, "neg-page"),
+            "pay_success",
+            "page text mismatch",
+        )
+
+        raw_notice = os.path.join(root, "raw-notice")
+        _copy_raw(raw_dir, raw_notice)
+        notices_path = os.path.join(raw_notice, manifest["rawFiles"]["notices"])
+        notices_text = read_file_bytes(notices_path, "raw_missing").decode("utf-8")
+        notices_text = notices_text.replace(
+            "android.title=String (88.80)", "android.title=String (88.81)"
+        )
+        _write_bytes(notices_path, notices_text.encode("utf-8"))
+        _expect_collector_failure(
+            raw_notice,
+            os.path.join(root, "neg-notice"),
+            "notice_success",
+            "notification title mismatch",
+        )
+
+        raw_ocr = os.path.join(root, "raw-ocr")
+        _copy_raw(raw_dir, raw_ocr)
+        ocr_xml_path = os.path.join(raw_ocr, manifest["rawFiles"]["ocrWindow"])
+        ocr_xml_text = read_file_bytes(ocr_xml_path, "raw_missing").decode("utf-8")
+        ocr_xml_text = ocr_xml_text.replace("[40,140][160,200]", "[41,140][160,200]")
+        _write_bytes(ocr_xml_path, ocr_xml_text.encode("utf-8"))
+        _expect_collector_failure(
+            raw_ocr,
+            os.path.join(root, "neg-ocr-bounds"),
+            "ocr_demo",
+            "OCR bounds mismatch",
+        )
+
+        raw_png = os.path.join(root, "raw-png")
+        _copy_raw(raw_dir, raw_png)
+        image = None
+        for scenario in manifest["scenarios"]:
+            if scenario["scenario_id"] == "ocr_demo":
+                image = scenario["ocr"]["image"]
+        _write_bytes(
+            os.path.join(raw_png, manifest["rawFiles"]["ocrImage"]),
+            _make_png(image["width"] + 1, image["height"]),
+        )
+        _expect_collector_failure(
+            raw_png,
+            os.path.join(root, "neg-png"),
+            "ocr_demo",
+            "PNG dimensions mismatch",
+        )
+
+        # Verify negative cases: hand-written / tampered expectations, evidence,
+        # fixtures, missing files, CLI expectations override, wrong pack.
+        def mutate_handwritten_expectations(work):
+            _write_json(
+                os.path.join(work, "evidence", "pay_success.expectations.json"),
+                {
+                    "schema": "rstar-rule-expectations.v1",
+                    "scenario_id": "pay_success",
+                    "evidence_sha256": "0" * 64,
+                    "scenarios_sha256": scenarios_sha256,
+                    "expected": {},
+                    "branches": {},
+                },
+            )
+
+        _expect_verify_failure(
+            work_dir,
+            pack_path,
+            "hand-written expectations",
+            mutate_handwritten_expectations,
+        )
+
+        def mutate_expectations_hash(work):
+            path = os.path.join(work, "evidence", "pay_success.expectations.json")
+            value = lab.parse_json_bytes(
+                read_file_bytes(path, "expectations_missing"), "expectations_invalid"
+            )
+            value["evidence_sha256"] = "0" * 64
+            _write_json(path, value)
+
+        _expect_verify_failure(
+            work_dir, pack_path, "expectations evidence hash", mutate_expectations_hash
+        )
+
+        def mutate_scenarios_hash(work):
+            path = os.path.join(work, "evidence", "ocr_demo.expectations.json")
+            value = lab.parse_json_bytes(
+                read_file_bytes(path, "expectations_missing"), "expectations_invalid"
+            )
+            value["scenarios_sha256"] = "0" * 64
+            _write_json(path, value)
+
+        _expect_verify_failure(
+            work_dir, pack_path, "expectations scenarios hash", mutate_scenarios_hash
+        )
+
+        def mutate_expected_value(work):
+            path = os.path.join(work, "evidence", "pay_success.expectations.json")
+            value = lab.parse_json_bytes(
+                read_file_bytes(path, "expectations_missing"), "expectations_invalid"
+            )
+            value["expected"]["draft"]["amountCents"] = 1235
+            _write_json(path, value)
+
+        _expect_verify_failure(
+            work_dir, pack_path, "expectations expected value", mutate_expected_value
+        )
+
+        def mutate_branch_expected(work):
+            path = os.path.join(work, "evidence", "pay_success.expectations.json")
+            value = lab.parse_json_bytes(
+                read_file_bytes(path, "expectations_missing"), "expectations_invalid"
+            )
+            value["branches"]["pay_when_text_extra_still_matches"]["draft"]["amountCents"] = 1235
+            _write_json(path, value)
+
+        _expect_verify_failure(
+            work_dir, pack_path, "expectations branch value", mutate_branch_expected
+        )
+
+        def mutate_missing_expectations(work):
+            os.remove(os.path.join(work, "evidence", "ocr_demo.expectations.json"))
+
+        _expect_verify_failure(
+            work_dir, pack_path, "missing expectations", mutate_missing_expectations
+        )
+
+        def mutate_evidence_bytes(work):
+            path = os.path.join(work, "evidence", "pay.json")
+            _write_bytes(path, read_file_bytes(path, "evidence_missing") + b"\n")
+
+        _expect_verify_failure(
+            work_dir, pack_path, "tampered evidence", mutate_evidence_bytes
+        )
+
+        def mutate_missing_evidence(work):
+            os.remove(os.path.join(work, "evidence", "notice.json"))
+
+        _expect_verify_failure(
+            work_dir, pack_path, "missing evidence", mutate_missing_evidence
+        )
+
+        def mutate_fixture_value(work):
+            path = os.path.join(work, "fixtures", "pay_success.positive.fixture.json")
+            value = lab.parse_json_bytes(
+                read_file_bytes(path, "fixture_missing"), "fixture_invalid"
+            )
+            value["fixture"]["texts"][0] = "SYNTHETIC-TAMPERED"
+            _write_json(path, value)
+
+        _expect_verify_failure(
+            work_dir, pack_path, "tampered fixture", mutate_fixture_value
+        )
+
+        def mutate_fixture_derived_hash(work):
+            path = os.path.join(work, "fixtures", "ocr_demo.positive.fixture.json")
+            value = lab.parse_json_bytes(
+                read_file_bytes(path, "fixture_missing"), "fixture_invalid"
+            )
+            value["derived_from_evidence_sha256"] = "0" * 64
+            _write_json(path, value)
+
+        _expect_verify_failure(
+            work_dir,
+            pack_path,
+            "fixture derived hash",
+            mutate_fixture_derived_hash,
+        )
+
+        def mutate_missing_fixture(work):
+            os.remove(
+                os.path.join(work, "fixtures", "notice_success.positive.fixture.json")
+            )
+
+        _expect_verify_failure(
+            work_dir, pack_path, "missing fixture", mutate_missing_fixture
+        )
+
+        def mutate_extra_fixture(work):
+            _write_json(
+                os.path.join(work, "fixtures", "pay_success.extra.fixture.json"),
+                {"schema": lab.FIXTURE_SCHEMA},
+            )
+
+        _expect_verify_failure(
+            work_dir, pack_path, "unexpected fixture", mutate_extra_fixture
+        )
+
+        wrong_pack_value = json.loads(pack_raw.decode("utf-8"))
+        wrong_pack_value["apps"][0]["rules"][0]["emit"]["note"] = "SYNTHETIC-WRONG-NOTE"
+        wrong_pack_path = os.path.join(root, "wrong-pack.json")
+        _write_json(wrong_pack_path, wrong_pack_value)
+        code, _out, _err = _verify_cli(
+            wrong_pack_path,
+            os.path.join(work_dir, "evidence"),
+            os.path.join(work_dir, "fixtures"),
+            os.path.join(root, "wrong-pack-receipts"),
+        )
+        if code == 0:
+            fail_and_exit("verify accepted wrong pack output")
+
+        code, _out, _err = _run_cli(
+            verify_rule_evidence,
+            [
+                "--pack",
+                pack_path,
+                "--evidence",
+                os.path.join(work_dir, "evidence"),
+                "--fixtures",
+                os.path.join(work_dir, "fixtures"),
+                "--receipt-dir",
+                os.path.join(root, "expectations-arg-receipts"),
+                "--expectations",
+                os.path.join(work_dir, "evidence", "pay_success.expectations.json"),
+            ],
+        )
+        if code != 2:
+            fail_and_exit("verify accepted --expectations option")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def main(argv):
     explicit_root = None
     index = 0
@@ -706,6 +1430,8 @@ def main(argv):
     check_override_shapes(override_cases)
 
     example_count = run_examples(root, kind)
+
+    assert_evidence_self_tests()
 
     write_stdout("rule-pack-v1.md sha256: " + digest)
     write_stdout("validation: %d cases" % len(validation_cases))

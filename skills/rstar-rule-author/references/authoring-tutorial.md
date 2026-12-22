@@ -257,6 +257,20 @@ CLI 契约：
   `null` 并保留命中 ID。
 - 工具不改输入文件、不联网、不起子进程、不使用 `eval`/`exec`/`datetime`/locale。
 
+合成设备闭环（纯合成 App `fixtures/android-rstar-skill-lab/`、只读清单 `scenarios.v1.json`、canonical 规则
+`rules/lab-pack.json`；完整导出/清理命令见 [evidence-collection.md](evidence-collection.md) 与夹具 README）：
+
+```sh
+python3 scripts/collect_evidence.py --input work/raw-evidence --out work/receipts/evidence/pay.json --fixtures-dir work/receipts/fixtures --scenario pay_success
+python3 scripts/collect_evidence.py --input work/raw-evidence --out work/receipts/evidence/notice.json --fixtures-dir work/receipts/fixtures --scenario notice_success
+python3 scripts/collect_evidence.py --input work/raw-evidence --out work/receipts/evidence/ocr.json --fixtures-dir work/receipts/fixtures --scenario ocr_demo
+python3 scripts/verify_rule_evidence.py --pack work/rule/pack.json --evidence work/receipts/evidence --fixtures work/receipts/fixtures --receipt-dir work/receipts
+```
+
+collector 只读本地导出文件、不调用 adb/网络/子进程；`verify_rule_evidence.py` 不接受任何命令行 expectations 路径，
+自动读取 `--evidence` 下 collector 生成的 `<scenario>.expectations.json` 并与只读清单逐项比对；成功退出 0 且
+receipt `verdict:"ok"`，手写/篡改 expectations、哈希/期望不符或 fixture 非由 evidence 派生均非 0 失败。
+
 ## 第 5 步：打包与安装
 
 在仓库根执行（零依赖、不联网）：
@@ -275,9 +289,10 @@ bash scripts/gate.sh
 
 打包器行为：临时目录顶层固定 `rstar-rule-author/`；逐字节复制 `docs/rules/rule-pack-v1.md` →
 `references/rule-pack-v1.md` 与 `rule-pack-v1.sha256` → `references/rule-pack-v1.sha256`（无头注、无改写），
-复制 `examples/`、`test-vectors/`、`scripts/`、`templates/`、`references/`、`SKILL.md`（仓库 `../../docs/rules/`
-链接改为包内本地相对链接，其他内容不改）、`VERSION`、`LICENSE`、`README.md`、`QUICKSTART.md`（快速上手页，
-相对链接改写为包内路径或仓库地址）；生成 `references/SOURCES.md` 与覆盖全部文件（除自身外）的 `SHA256SUMS`
+复制 `examples/`、`test-vectors/`、`scripts/`、`templates/`、`fixtures/`、`references/`、`SKILL.md`（仓库
+`../../docs/rules/` 链接改为包内本地相对链接，其他内容不改）、`VERSION`、`LICENSE`、`README.md`、
+`QUICKSTART.md`（快速上手页，相对链接改写为包内路径或仓库地址）；生成 `references/SOURCES.md` 与覆盖全部文件
+（除自身外）的 `SHA256SUMS`
 （可通过 `sha256sum -c SHA256SUMS` 在包根校验）；打包前校验规范 md 的 SHA-256 与 sha 文件一致。
 默认输出 `dist/rstar-rule-author-skill-<version>.zip`（版本取自 `VERSION`，例如 `1.0.0` → `-1.0.0.zip`）；
 `dist/` 不提交。冻结规范 md 与 `.sha256` 必须保持 LF（根
@@ -304,6 +319,7 @@ bash scripts/gate.sh
   文件只读保留、不进入 catalog，重导合法包会原子替换；含旧格式订阅的 `.rstar` v3/v4 备份仍可恢复，损坏项
   可单独删除。
 - 排障：错误码、退出码、首错字段顺序、OCR 8/10 区别与 lint 警告详见 [troubleshooting.md](troubleshooting.md)。
-- 清理清单（与 [evidence-collection.md](evidence-collection.md) 一致）：测试设备 `/sdcard/window.xml`、截图、
-  `adb` 拉取到本地的 XML/截图、临时 pack/fixture/overrides JSON、解压的临时 zip 工作目录在交付前删除；
+- 清理清单（与 [evidence-collection.md](evidence-collection.md) 一致）：测试设备 `/sdcard/` 原始 dump/截图、
+  `adb` 拉取到本地的 `work/raw-evidence/` XML/截图/通知 dump、临时 pack/fixture/overrides JSON、解压的临时 zip
+  工作目录在交付前删除；最小合成 evidence/fixture/expectations 保留在 `work/receipts/`（默认 30 天，可手动删）；
   不提交任何真实数据、凭据、个人路径或令牌。

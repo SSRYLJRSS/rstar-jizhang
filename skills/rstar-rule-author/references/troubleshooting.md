@@ -11,7 +11,9 @@
 |---|---|---|---|
 | `validate_rule_pack.py <path> [--json] [--lint]` | 合法（`--lint` 输出 `{ok:true,warnings}`；`--json` 输出 `{ok:true}`） | 内容非法（含 >1 MiB `file_too_large`、坏 UTF-8 `invalid_utf8`、JSON5、zip/gzip 魔数、严格 JSON/schema/字段错误） | 环境/用法错（缺参、未知参数、路径不存在、不可读、目录） |
 | `simulate_rule_pack.py --pack <file> --fixture <file> [--overrides <file>] [--json]` | 模拟完成（含合法无命中：`draft:null` + `reason`） | 内容非法（pack >1 MiB/坏 UTF-8/compile 失败；fixture 或 overrides 坏 JSON/形状错） | 参数/IO/路径/目录错误；fixture 或 overrides 文件 >2 MiB |
-| `self_test.py [--root <dir>]` | 规范 sha、信封/下限/必需 id、validation+simulate 用例、examples 全部通过 | 任一断言失败，只输出 suite 与 id/码 | 参数错误或找不到仓库根 / Skill 根 |
+| `collect_evidence.py --input <dir> --out <evidence.json> --fixtures-dir <dir> --scenario <id>` | 只读本地导出校验通过，写 evidence/expectations/fixture 并输出哈希/清理保留清单 | 原始文件缺失/非法、包名/版本/页面文本/通知/OCR 坐标/截屏尺寸与清单不符 | 参数/IO 错误或未知场景 |
+| `verify_rule_evidence.py --pack <file> --evidence <dir> --fixtures <dir> --receipt-dir <dir>` | 证据/清单哈希、期望与只读清单逐项一致，全部场景与矩阵回放匹配，receipt `verdict:"ok"` | 缺文件、手写/篡改 expectations、哈希或期望不符、fixture 非由 evidence 派生、pack 输出不符 | 参数/IO 错误（含传入 `--expectations`） |
+| `self_test.py [--root <dir>]` | 规范 sha、信封/下限/必需 id、validation+simulate 用例、examples、证据 self-test 与 AST 纯度全部通过 | 任一断言失败，只输出 suite 与 id/码 | 参数错误或找不到仓库根 / Skill 根 |
 | `package_rule_skill.py [--out <zip>]` | 打包成功并打印 sha256/计数 | 规范 sha 不一致或输入缺失 | 参数/IO 错误 |
 
 - validate/simulate 的错误输出不含绝对路径、输入原文、完整 URL 或 token；`--json` 时 validate 错误形状为
@@ -141,6 +143,24 @@ App `packageNames → scenes → rules → name`；Rule `id → name → mode �
 - `--pack` 文件 >1 MiB 返回 `1`（`file_too_large`）；坏 UTF-8 返回 `1`（`invalid_utf8`）。
 - 模拟器只模拟订阅规则，不含内置规则；`a11y`/`notice` 读 `texts`，`ocr` 读 `lines`；`notice` 会把
   `texts[0]`（ASCII trim）与后续文本空格连接后过通知内容闸门。
+
+## 合成证据采集与回放排障
+
+- `collect_evidence.py` 报 `raw_missing`/`raw_too_large`/`xml_invalid`/`png_invalid`：重新按夹具 README 用固定
+  合成 App 导出三个场景的 `package.txt`/`pay.xml`/`notices.txt`/`ocr.xml`/`ocr.png`；不要把真实设备或真实 App 的
+  原始输出交给 collector，也不要用 PowerShell/CMD 本机 `>` 重定向文本 dump（应设备端重定向再 `adb pull`）。
+- `package_mismatch`/`version_mismatch`：检查安装的是固定包 `com.rstar.skillfixture`、版本 `1.0.0`/`1`；
+  不要私自改版本或复用真实 App。
+- `page_text_mismatch`/`notice_mismatch`/`ocr_lines_mismatch`/`ocr_bounds_mismatch`/`png_dimensions_mismatch`：
+  页面文本顺序、通知标题/正文、OCR 行文本/bounds 或截图尺寸与只读 `scenarios.v1.json` 不一致；回到固定合成场景
+  重新导出，不要改清单或手写 evidence/fixture/expectations。
+- `expectations_missing`/`evidence_hash_mismatch`/`scenarios_hash_mismatch`/`expectation_mismatch`/
+  `fixture_mismatch`/`expectation_mismatch`：`verify_rule_evidence.py` 自动读取 `--evidence` 下 collector 生成的
+  `<scenario>.expectations.json`，不接受命令行 `--expectations`。删掉手写 expectations，重新运行 collector 生成；
+  不要手改 evidence、expectations、fixture 或清单哈希。
+- 原始临时物与保留物二分：`work/raw-evidence/` 与设备 `/sdcard/` 原始 dump/截图采集后即删；
+  `work/receipts/evidence/` 与 `work/receipts/fixtures/` 最小合成 evidence/fixture/expectations 默认保留 30 天，
+  可手动删两个目录；不要为了“清理”删掉交付验收需要重放的 evidence/fixture。
 
 ## 打包、门禁与自测
 

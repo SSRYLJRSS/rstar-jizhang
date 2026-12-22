@@ -27,15 +27,18 @@ compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；规则�
   [simulate-cases.json](../../docs/rules/test-vectors/simulate-cases.json)、
   [override-cases.json](../../docs/rules/test-vectors/override-cases.json)。
 - 教程：[references/authoring-tutorial.md](references/authoring-tutorial.md)（6 步详细做法与 Windows 命令）。
-- 证据采集：[references/evidence-collection.md](references/evidence-collection.md)（测试设备、`dumpsys package`、清理清单）。
+- 证据采集：[references/evidence-collection.md](references/evidence-collection.md)（合成测试 App、collector、证据回放与清理/保留二分）。
+- 合成测试夹具：[fixtures/android-rstar-skill-lab/README.md](fixtures/android-rstar-skill-lab/README.md)（纯合成 Android App、只读场景清单 `scenarios.v1.json`、canonical 规则 `rules/lab-pack.json`）。
 - 发布与更新：[references/publishing-and-updates.md](references/publishing-and-updates.md)（版本前进、更新协议、隐私）。
 - 排障：[references/troubleshooting.md](references/troubleshooting.md)（错误码、退出码、OCR 8/10、lint）。
 - 模板：[templates/minimal.json](templates/minimal.json)、[templates/multi-version.json](templates/multi-version.json)。
 - 工具（仓库内唯一实现，打包时逐字节复制同一份）：
   - [scripts/validate_rule_pack.py](scripts/validate_rule_pack.py)
   - [scripts/simulate_rule_pack.py](scripts/simulate_rule_pack.py)
+  - [scripts/collect_evidence.py](scripts/collect_evidence.py)（只读本地导出，派生 evidence/fixture/expectations）
+  - [scripts/verify_rule_evidence.py](scripts/verify_rule_evidence.py)（自动读 expectations、核对哈希并回放矩阵）
   - [scripts/self_test.py](scripts/self_test.py)
-  - `scripts/rule_common.py`、`scripts/rule_validate.py`、`scripts/rule_sim.py`（共享实现，随包分发）。
+  - `scripts/rule_common.py`、`scripts/rule_validate.py`、`scripts/rule_sim.py`、`scripts/evidence_lab.py`（共享实现，随包分发）。
 
 打包后的 Skill 目录在包内用 `references/rule-pack-v1.md`、`examples/`、`test-vectors/` 的同名
 本地相对链接；不要手工复制规范 / 示例 / 向量副本到 `skills/rstar-rule-author/`。
@@ -53,9 +56,12 @@ compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；规则�
 ### 1. 调研与证据采集
 
 先确认目标应用、页面形态、版本证据与采集方式（`a11y` / `notice` / `ocr`）。只在**测试设备**上用
-**合成数据**操作你的测试应用或合成页面，按 [evidence-collection.md](references/evidence-collection.md) 采集：
-UI 文本顺序、`activity`、`versionName` / `versionCode`（`dumpsys package` 示例）、通知标题/正文、
-OCR 行文本与坐标。取证后立刻按清理清单删除 `/sdcard/window.xml` 和本地临时文件；不要把真实商户、
+**合成数据**操作测试应用或纯合成夹具 `fixtures/android-rstar-skill-lab/`（三场景 `pay_success` /
+`notice_success` / `ocr_demo`，离线构建说明见夹具 README），按
+[evidence-collection.md](references/evidence-collection.md) 导出并用 `scripts/collect_evidence.py` 生成最小
+evidence/fixture/expectations：UI 文本顺序、`activity`、`versionName` / `versionCode`（`dumpsys package`）、
+通知标题/正文、OCR 行文本与坐标。取证后立刻删除 `/sdcard/` 原始 dump/截图与本地 `work/raw-evidence/` 临时物；
+最小合成 evidence/fixture/expectations 保留在 `work/receipts/` 供回放（默认 30 天，可手动删）。不要把真实商户、
 订单号、截图或令牌写入规则、示例、向量或提交。
 
 ### 2. 写规则
@@ -109,6 +115,18 @@ fixture 只模拟订阅规则，不含内置规则；`a11y`/`notice` 看 `texts`
 OCR 币种非法或与账本主币不一致时分别得到 `ocr_invalid_currency` 与 `ocr_currency_mismatch`（对应运行时
 结果码 8 与 10 的区别，见 [troubleshooting.md](references/troubleshooting.md)）。
 
+证据回放（不接受命令行 expectations 路径；自动读取 `--evidence` 下 collector 生成的
+`<scenario>.expectations.json`，校验 evidence/scenarios 哈希并与只读清单逐项比对，复用 `rule_sim.py` 函数回放
+全部场景与矩阵分支）：
+
+```sh
+python scripts/verify_rule_evidence.py --pack work/rule/pack.json --evidence work/receipts/evidence --fixtures work/receipts/fixtures --receipt-dir work/receipts
+```
+
+退出 0 时 stdout 为 `{"ok":true,"verdict":"ok",...}`，receipt `work/receipts/rule-evidence.v1.json` 的
+`verdict` 为 `"ok"`；手写/篡改 expectations、哈希或期望不符、fixture 非由 evidence 派生均非 0 失败。
+`validate_rule_pack.py --lint` 仍只是纯语法静态 lint（退出 0 输出精确 `{"ok":true,"warnings":[]}`），不是证据回放或最终交付。
+
 ### 5. 打包与安装
 
 仓库内打包（零依赖、不联网）：
@@ -148,13 +166,15 @@ simulate 用例、examples；override 只校验信封/必需 id/下限/形状（
   备份不携带 token，但仍需向用户明确提醒。日志/错误只保留脱敏 URL、稳定错误码、字段路径与简短 detail。
 - 故障排查：按 [troubleshooting.md](references/troubleshooting.md) 对照退出码、稳定错误码、首错字段路径、
   lint 警告与 OCR 8/10 区别；预发布旧格式包需按冻结规范重新导出，不提供旧格式兼容迁移。
-- 清理：测试设备取证产生的 `/sdcard/window.xml`、截图、本地临时 JSON 与 fixture 用完即删；不提交任何
-  真实账单、真实截图、真实商户/订单号、个人路径或令牌。
+- 清理：测试设备取证产生的 `/sdcard/window.xml`、截图、本地 `work/raw-evidence/` 临时物用完即删；仅保留
+  `work/receipts/evidence/` 与 `work/receipts/fixtures/` 中最小合成 evidence/fixture/expectations（默认 30 天，
+  可手动删）；不提交任何真实账单、真实截图、真实商户/订单号、个人路径或令牌。
 
 ## 快速检查清单
 
-- [ ] 只用测试设备 + 合成数据，取证后已清理临时文件。
-- [ ] `validate_rule_pack.py --lint` 退出 0，无意外 warning。
+- [ ] 只用测试设备 + 合成数据，原始临时物已清理，最小合成 evidence/fixture/expectations 保留可重放。
+- [ ] `validate_rule_pack.py --lint` 退出 0，输出 `{"ok":true,"warnings":[]}`。
 - [ ] `simulate_rule_pack.py` 对命中/未命中/禁用/币种等关键分支均符合预期。
+- [ ] `verify_rule_evidence.py` 退出 0，receipt `verdict:"ok"`，矩阵分支齐备。
 - [ ] `self_test.py --root .` 通过，规范 md 字节未改动。
 - [ ] 包内 `version` 已前进、`id` 不变；URL/备份隐私提醒已写进发布说明。

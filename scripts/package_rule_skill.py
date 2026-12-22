@@ -172,6 +172,7 @@ def build_package(stage_root):
 
     copy_tree_files(os.path.join(SKILL_SRC, "templates"), os.path.join(root, "templates"))
     copy_tree_files(os.path.join(SKILL_SRC, "scripts"), os.path.join(root, "scripts"))
+    copy_tree_files(os.path.join(SKILL_SRC, "fixtures"), os.path.join(root, "fixtures"))
 
     # Frozen spec md and sha file: byte-for-byte copy, no header injection.
     md_bytes = read_bytes(os.path.join(DOCS_RULES, "rule-pack-v1.md"))
@@ -205,6 +206,9 @@ def build_package(stage_root):
     sources.append("- `test-vectors/` ← `docs/rules/test-vectors/`（逐字节复制）")
     sources.append("- `scripts/` ← `skills/rstar-rule-author/scripts/`（逐字节复制，唯一实现）")
     sources.append("- `templates/` ← `skills/rstar-rule-author/templates/`（逐字节复制）")
+    sources.append(
+        "- `fixtures/` ← `skills/rstar-rule-author/fixtures/`（逐字节复制；含 android-rstar-skill-lab 合成 App/场景清单/canonical 规则）"
+    )
     sources.append("- `references/` 教程等 ← `skills/rstar-rule-author/references/`（仅改写指向 `docs/rules/` 的链接为包内本地相对路径）")
     sources.append("- `SKILL.md` ← `skills/rstar-rule-author/SKILL.md`（仅改写指向 `docs/rules/` 的链接为包内本地相对路径）")
     sources.append("- `VERSION` ← `skills/rstar-rule-author/VERSION`")
