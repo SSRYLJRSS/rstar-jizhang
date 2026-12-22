@@ -112,7 +112,6 @@ public class RstarAccessibilityService extends AccessibilityService {
         }
         RecordPanelHost.release(this);
         AutoOcr.clearFeedback();
-        DateTimeOverlayHost.release();
         if (mPipeline != null) {
             mPipeline.shutdown();
             mPipeline = null;

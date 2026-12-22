@@ -3,8 +3,6 @@ package com.cxincx.rstar;
 import android.app.KeyguardManager;
 import android.content.Context;
 
-import com.cxincx.rstar_flutter.R;
-
 /**
  * 通知常驻栏「+」快速记账（ADR-0066）。
  *
@@ -51,7 +49,7 @@ final class QuickEntry {
      * <p>{@code photosJson} 为 staging 清单（无照片传空串）；照片/IO 错误复用
      * {@link #ERR_PARAM}/{@link #ERR_STORAGE} 结果码，不新增跨语言数值。
      *
-     * @return {@link #OK} 或结果码；详情用 {@link #reason(Context, int)} 转用户文案。
+     * @return {@link #OK} 或结果码。
      */
     static native int nativeQuickConfirm(
             String dbPath,
@@ -108,25 +106,5 @@ final class QuickEntry {
             return;
         }
         DiagLog.line(ctx, "quick entry panel requested");
-    }
-
-    /** 结果码转用户可见原因（文案集中在各语言目录的 strings.xml）。 */
-    static String reason(Context ctx, int code) {
-        switch (code) {
-            case ERR_AMOUNT:
-                return ctx.getString(R.string.quick_err_amount);
-            case ERR_BOOK:
-                return ctx.getString(R.string.quick_err_book);
-            case ERR_REFS:
-                return ctx.getString(R.string.quick_err_refs);
-            case ERR_CATEGORY:
-                return ctx.getString(R.string.quick_err_category);
-            case ERR_TRANSFER:
-                return ctx.getString(R.string.quick_err_transfer);
-            case ERR_PARAM:
-                return ctx.getString(R.string.quick_err_param);
-            default:
-                return ctx.getString(R.string.quick_err_storage);
-        }
     }
 }

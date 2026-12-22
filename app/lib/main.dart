@@ -65,7 +65,6 @@ import 'src/shell/app_shell.dart';
 import 'src/theme_controller.dart';
 import 'src/update/update_flow.dart';
 import 'src/update/update_prompt_host.dart';
-import 'src/widgets/date_time_overlay.dart';
 
 /// `/create` 路由解析后的参数（兼容旧 `int` editId 与新 Map 传参）。
 typedef CreateRouteArgs = ({int? editId, int? initialAccountId});
@@ -95,10 +94,6 @@ Future<void> main() async {
   await refreshPhotoPathCacheFromPlatform();
   runApp(const RstarApp());
 }
-
-/// Zero-arg secondary entrypoint hosted inside the accessibility overlay window.
-@pragma('vm:entry-point')
-void dateTimeOverlayMain() => runDateTimeOverlayMain();
 
 /// Zero-arg secondary entrypoint hosted inside the unified record panel overlay.
 @pragma('vm:entry-point')

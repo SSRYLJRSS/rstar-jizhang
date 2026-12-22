@@ -23,20 +23,6 @@
     <string name="auto_resume_toast">Resumed</string>
     <!-- ADR-0066: quick entry from the persistent notification -->
     <string name="quick_entry_add">Quick entry</string>
-    <string name="quick_err_amount">Enter a valid amount</string>
-    <string name="quick_err_book">The current book changed; reopen quick entry</string>
-    <string name="quick_err_refs">Account or category does not belong to the current book</string>
-    <string name="quick_err_category">Category does not match the entry type</string>
-    <string name="quick_err_transfer">Pick two different accounts for the transfer</string>
-    <string name="quick_err_param">Invalid entry parameters</string>
-    <string name="quick_err_storage">Save failed; try again</string>
-    <!-- Floating panel "All categories" picker and empty states -->
-    <string name="auto_panel_category_count">%1$d categories</string>
-    <string name="auto_panel_no_match">No matching categories</string>
-    <string name="auto_panel_clear_search">Clear search</string>
-    <string name="auto_panel_search">Search categories</string>
-    <string name="auto_panel_empty_type">No categories for this type yet</string>
-    <string name="auto_panel_group_empty">No categories yet</string>
 
     <!-- ADR-0079: screenshot OCR tile, result-code toasts, prechecks and draft-confirm failures -->
     <string name="ocr_tile_label">Screenshot OCR</string>
@@ -70,9 +56,6 @@
     <string name="ocr_foreground_unsupported">Screenshot OCR is not supported on this page</string>
     <string name="ocr_foreground_unknown">Could not confirm the current app; try again</string>
     <string name="ocr_engine_unavailable">OCR engine unavailable</string>
-    <string name="ocr_confirm_failed">Save failed; try again</string>
-    <string name="ocr_confirm_book_currency_mismatch">Draft book or currency changed; not saved. Draft kept.</string>
-    <string name="ocr_confirm_currency_unavailable">Draft currency info unavailable; not saved. Draft kept.</string>
     <!-- Native host (RecordPanelHost) loading/error shell and toast copy -->
     <string name="panel_loading">Opening record panel…</string>
     <string name="panel_loading_cancel">Cancel</string>

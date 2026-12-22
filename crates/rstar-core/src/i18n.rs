@@ -108,8 +108,6 @@ pub struct Strings {
     pub time: &'static str,
     /// 备注
     pub remark: &'static str,
-    /// 备注占位（输入框空时）
-    pub remark_hint: &'static str,
     /// 重置为当前时间
     pub reset_time: &'static str,
     /// 未分类（转账等无分类场景）
@@ -280,62 +278,10 @@ pub struct Strings {
     pub auto_remark_confirm_account: &'static str,
     /// 自动记账：同额短窗口提示（可能被商户页与支付页各记一次）
     pub auto_remark_same_amount: &'static str,
-    /// 存入草稿（悬浮窗按钮 / 草稿箱）
-    pub save_draft: &'static str,
-    /// 已存入草稿（悬浮窗提示/通知）
-    pub auto_draft_saved: &'static str,
     /// 草稿箱（页面/分组标题）
     pub auto_draft_box: &'static str,
     /// 待确认草稿数（草稿箱摘要）
     pub auto_draft_pending: &'static str,
-    /// 悬浮窗分类区提示：请选择分类
-    pub auto_panel_choose_category: &'static str,
-    /// 悬浮窗：更多分类（打开全部分类选择）
-    pub auto_panel_more: &'static str,
-    /// 悬浮窗：搜索分类（选择弹窗输入框提示）
-    pub auto_panel_search: &'static str,
-    /// 悬浮窗：全部分类（选择弹窗标题）
-    pub auto_panel_all: &'static str,
-    /// 悬浮窗：金额无效
-    pub auto_invalid_amount: &'static str,
-    /// 悬浮窗：保存失败
-    pub auto_save_failed: &'static str,
-    /// OCR 草稿确认：目标账本或主币已变更，未入账，草稿保留
-    pub ocr_confirm_book_currency_mismatch: &'static str,
-    /// OCR 草稿确认：草稿币种/账本侧键缺失或非法，未入账，草稿保留
-    pub ocr_confirm_currency_unavailable: &'static str,
-    /// 快速记账悬浮窗标题（通知常驻栏「+」，ADR-0066）
-    pub quick_panel_title: &'static str,
-    /// 快速记账悬浮窗分类区提示：分类可选
-    pub quick_panel_choose_category: &'static str,
-    /// 悬浮窗照片区标签
-    pub auto_panel_photos: &'static str,
-    /// 悬浮窗添加照片按钮
-    pub auto_panel_photo_add: &'static str,
-    /// 面板照片来源：拍照
-    pub auto_panel_photo_camera: &'static str,
-    /// 面板照片来源：从相册选择
-    pub auto_panel_photo_gallery: &'static str,
-    /// 悬浮窗删除照片按钮
-    pub auto_panel_photo_delete: &'static str,
-    /// 悬浮窗照片数达上限提示
-    pub auto_panel_photo_limit: &'static str,
-    /// 无法打开相机或相册
-    pub auto_panel_photo_unavailable: &'static str,
-    /// 照片为空或无法读取
-    pub auto_panel_photo_empty: &'static str,
-    /// 照片过大
-    pub auto_panel_photo_too_large: &'static str,
-    /// 照片处理失败，请重试
-    pub auto_panel_photo_failed: &'static str,
-    /// 正在处理照片…
-    pub auto_panel_photo_busy: &'static str,
-    /// 悬浮窗：时间行标签
-    pub auto_panel_time: &'static str,
-    /// 悬浮窗：时间选择器不可用
-    pub auto_panel_time_unavailable: &'static str,
-    /// 存草稿丢弃面板备注/照片确认
-    pub auto_draft_drop_confirm: &'static str,
     // ---- 回收站（WP-10a）----
     /// 回收站（页面标题 / 首页入口）
     pub recycle: &'static str,
@@ -431,7 +377,6 @@ pub const ZH: Strings = Strings {
     to_account: "转入账户",
     time: "时间",
     remark: "备注",
-    remark_hint: "点此输入备注…",
     reset_time: "重置为当前",
     uncategorized: "未分类",
     year: "年",
@@ -518,34 +463,8 @@ pub const ZH: Strings = Strings {
     auto_notice_skip_transfer: "转账目标账户未识别，已跳过",
     auto_remark_confirm_account: "自动记账：请确认账户",
     auto_remark_same_amount: "同额账单，请核对是否重复",
-    save_draft: "存入草稿",
-    auto_draft_saved: "已存入草稿",
     auto_draft_box: "草稿箱",
     auto_draft_pending: "待确认草稿",
-    auto_panel_choose_category: "第一次识别请选择分类",
-    auto_panel_more: "更多",
-    auto_panel_search: "搜索分类",
-    auto_panel_all: "全部分类",
-    auto_invalid_amount: "金额无效",
-    auto_save_failed: "保存失败",
-    ocr_confirm_book_currency_mismatch: "草稿所属账本或币种已变更，未入账，草稿已保留",
-    ocr_confirm_currency_unavailable: "草稿币种信息不可用，未入账，草稿已保留",
-    quick_panel_title: "快速记账",
-    quick_panel_choose_category: "选择分类（可选）",
-    auto_panel_photos: "照片",
-    auto_panel_photo_add: "添加照片",
-    auto_panel_photo_camera: "拍照",
-    auto_panel_photo_gallery: "从相册选择",
-    auto_panel_photo_delete: "删除照片",
-    auto_panel_photo_limit: "最多 9 张",
-    auto_panel_photo_unavailable: "无法打开相机或相册",
-    auto_panel_photo_empty: "照片为空或无法读取",
-    auto_panel_photo_too_large: "照片过大",
-    auto_panel_photo_failed: "照片处理失败，请重试",
-    auto_panel_photo_busy: "正在处理照片…",
-    auto_panel_time: "时间",
-    auto_panel_time_unavailable: "时间选择器暂时不可用，请重试",
-    auto_draft_drop_confirm: "备注与照片不会随草稿保存，仍要存入草稿吗？",
     // 回收站（WP-10a）
     recycle: "回收站",
     restore: "恢复",
@@ -605,7 +524,6 @@ pub const EN: Strings = Strings {
     to_account: "To Account",
     time: "Time",
     remark: "Note",
-    remark_hint: "Tap to add a note…",
     reset_time: "Reset to now",
     uncategorized: "Uncategorized",
     year: "Y",
@@ -691,34 +609,8 @@ pub const EN: Strings = Strings {
     auto_notice_skip_transfer: "Transfer target not recognized, skipped",
     auto_remark_confirm_account: "Auto entry: please confirm the account",
     auto_remark_same_amount: "Same amount as a recent entry; check for duplicates",
-    save_draft: "Save as draft",
-    auto_draft_saved: "Saved as draft",
     auto_draft_box: "Draft box",
     auto_draft_pending: "Pending drafts",
-    auto_panel_choose_category: "Pick a category on first recognition",
-    auto_panel_more: "More",
-    auto_panel_search: "Search categories",
-    auto_panel_all: "All categories",
-    auto_invalid_amount: "Invalid amount",
-    auto_save_failed: "Save failed",
-    ocr_confirm_book_currency_mismatch: "Draft book or currency changed; not saved. Draft kept.",
-    ocr_confirm_currency_unavailable: "Draft currency info unavailable; not saved. Draft kept.",
-    quick_panel_title: "Quick entry",
-    quick_panel_choose_category: "Pick a category (optional)",
-    auto_panel_photos: "Photos",
-    auto_panel_photo_add: "Add photo",
-    auto_panel_photo_camera: "Camera",
-    auto_panel_photo_gallery: "Choose from gallery",
-    auto_panel_photo_delete: "Delete photo",
-    auto_panel_photo_limit: "Up to 9 photos",
-    auto_panel_photo_unavailable: "Can't open camera or gallery",
-    auto_panel_photo_empty: "Photo is empty or unreadable",
-    auto_panel_photo_too_large: "Photo is too large",
-    auto_panel_photo_failed: "Couldn't process photo; try again",
-    auto_panel_photo_busy: "Processing photos…",
-    auto_panel_time: "Time",
-    auto_panel_time_unavailable: "Time picker unavailable; try again",
-    auto_draft_drop_confirm: "Notes and photos won't be saved with the draft. Save draft anyway?",
     // Recycle bin (WP-10a)
     recycle: "Recycle bin",
     restore: "Restore",
@@ -802,7 +694,6 @@ mod tests {
                 s.to_account,
                 s.time,
                 s.remark,
-                s.remark_hint,
                 s.reset_time,
                 s.uncategorized,
                 s.year,
@@ -945,21 +836,5 @@ mod tests {
     #[test]
     fn msg_texts_differ_between_langs() {
         assert_ne!(Msg::EnterAmount.tr(Lang::Zh), Msg::EnterAmount.tr(Lang::En));
-    }
-
-    #[test]
-    fn auto_panel_time_texts_are_exact() {
-        let zh = strings(Lang::Zh);
-        let en = strings(Lang::En);
-        assert_eq!(zh.auto_panel_time, "时间");
-        assert_eq!(en.auto_panel_time, "Time");
-        assert_eq!(
-            zh.auto_panel_time_unavailable,
-            "时间选择器暂时不可用，请重试"
-        );
-        assert_eq!(
-            en.auto_panel_time_unavailable,
-            "Time picker unavailable; try again"
-        );
     }
 }

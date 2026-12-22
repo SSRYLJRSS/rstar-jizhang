@@ -3526,65 +3526,7 @@ fn panel_common_data(
     })
 }
 
-fn panel_labels_json(lang: Lang, title: &str, choose_category: &str) -> String {
-    let s = strings(lang);
-    format!(
-        concat!(
-            "{{",
-            "\"title\":\"{title}\",\"expense\":\"{expense}\",\"income\":\"{income}\",",
-            "\"transfer\":\"{transfer}\",\"borrow\":\"{borrow}\",\"account\":\"{account}\",",
-            "\"remark\":\"{remark}\",\"save\":\"{save}\",\"cancel\":\"{cancel}\",",
-            "\"draft\":\"{draft}\",\"chooseCategory\":\"{choose_category}\",\"more\":\"{more}\",",
-            "\"search\":\"{search}\",\"all\":\"{all}\",",
-            "\"draftSaved\":\"{draft_saved}\",\"invalidAmount\":\"{invalid_amount}\",",
-            "\"saveFailed\":\"{save_failed}\",",
-            "\"remarkHint\":\"{remark_hint}\",\"photos\":\"{photos}\",",
-            "\"photoAdd\":\"{photo_add}\",\"photoCamera\":\"{photo_camera}\",",
-            "\"photoGallery\":\"{photo_gallery}\",\"photoDelete\":\"{photo_delete}\",",
-            "\"photoLimit\":\"{photo_limit}\",",
-            "\"photoUnavailable\":\"{photo_unavailable}\",\"photoEmpty\":\"{photo_empty}\",",
-            "\"photoTooLarge\":\"{photo_too_large}\",",
-            "\"photoFailed\":\"{photo_failed}\",\"photoBusy\":\"{photo_busy}\",",
-            "\"draftDropConfirm\":\"{draft_drop_confirm}\",",
-            "\"time\":\"{time}\",\"autoPanelTimeUnavailable\":\"{time_unavailable}\"",
-            "}}"
-        ),
-        title = json_escape(title),
-        expense = json_escape(s.expense),
-        income = json_escape(s.income),
-        transfer = json_escape(s.transfer),
-        borrow = json_escape(s.type_borrow),
-        account = json_escape(s.account),
-        remark = json_escape(s.remark),
-        save = json_escape(s.save),
-        cancel = json_escape(s.cancel),
-        draft = json_escape(s.save_draft),
-        choose_category = json_escape(choose_category),
-        more = json_escape(s.auto_panel_more),
-        search = json_escape(s.auto_panel_search),
-        all = json_escape(s.auto_panel_all),
-        draft_saved = json_escape(s.auto_draft_saved),
-        invalid_amount = json_escape(s.auto_invalid_amount),
-        save_failed = json_escape(s.auto_save_failed),
-        remark_hint = json_escape(s.remark_hint),
-        photos = json_escape(s.auto_panel_photos),
-        photo_add = json_escape(s.auto_panel_photo_add),
-        photo_camera = json_escape(s.auto_panel_photo_camera),
-        photo_gallery = json_escape(s.auto_panel_photo_gallery),
-        photo_delete = json_escape(s.auto_panel_photo_delete),
-        photo_limit = json_escape(s.auto_panel_photo_limit),
-        photo_unavailable = json_escape(s.auto_panel_photo_unavailable),
-        photo_empty = json_escape(s.auto_panel_photo_empty),
-        photo_too_large = json_escape(s.auto_panel_photo_too_large),
-        photo_failed = json_escape(s.auto_panel_photo_failed),
-        photo_busy = json_escape(s.auto_panel_photo_busy),
-        draft_drop_confirm = json_escape(s.auto_draft_drop_confirm),
-        time = json_escape(s.auto_panel_time),
-        time_unavailable = json_escape(s.auto_panel_time_unavailable),
-    )
-}
-
-/// 快速记账面板数据（无草稿）：当前账本、默认账户、四档分类、快速文案。
+/// 快速记账面板数据（无草稿）：当前账本、默认账户、四档分类。
 ///
 /// 与自动草稿面板共用同一套 JSON 结构，Java 侧只按 `"quick": true` 分支出快速语义；
 /// 不读 `auto_config`（通知「+」必须记到用户当前正在看的账本，而不是自动记账配置本）。
@@ -3594,15 +3536,13 @@ fn quick_panel_json_at(conn: &Connection, lang: Lang, now_ms: i64) -> Result<Str
     let accounts = AccountRepo::new(conn).list_by_book(book_id)?;
     let account_id = quick_default_account(conn, book_id, &accounts);
     let common = panel_common_data(conn, book_id, &accounts, lang, now_ms)?;
-    let s = strings(lang);
-    let labels = panel_labels_json(lang, s.quick_panel_title, s.quick_panel_choose_category);
     Ok(format!(
         "{{{},\"quick\":true,\"draftId\":0,\"bookId\":{},\"bookName\":\"{}\",\"kind\":0,\
           \"amountCents\":0,\"timeMs\":0,\"accountId\":{},\"targetAccountId\":0,\
           \"swapAmountColors\":{},\"categoryName\":\"\",\"remark\":\"\",\
           \"suggestedCategoryId\":0,\"suggestedCategoryName\":\"\",\
           \"accounts\":[{}],\"categories\":{{{}}},\
-          \"labels\":{},\"lang\":\"{}\"}}",
+          \"lang\":\"{}\"}}",
         common.fields_json,
         book_id,
         json_escape(&book.name),
@@ -3610,12 +3550,11 @@ fn quick_panel_json_at(conn: &Connection, lang: Lang, now_ms: i64) -> Result<Str
         common.swap_amount_colors,
         common.accounts_json,
         common.categories_json,
-        labels,
         lang_tag(lang),
     ))
 }
 
-/// 悬浮窗数据（JSON）：草稿 + 账本 + 账户 + 四档分类 + 文案 + v2 展示合同字段。
+/// 悬浮窗数据（JSON）：草稿 + 账本 + 账户 + 四档分类 + v2 展示合同字段。
 ///
 /// `draft_id == 0` 为通知常驻栏「+」的快速面板（无草稿，ADR-0066），其余仍是
 /// 自动记账草稿面板。
@@ -3669,15 +3608,13 @@ pub(crate) fn panel_json_at(
         }
     };
     let common = panel_common_data(conn, cfg.book_id, &accounts, lang, now_ms)?;
-    let s = strings(lang);
-    let labels = panel_labels_json(lang, s.auto_notice_title, s.auto_panel_choose_category);
     Ok(format!(
         "{{{},\"suggestedCategoryId\":{},\"suggestedCategoryName\":\"{}\",\
           \"draftId\":{},\"bookId\":{},\"bookName\":\"{}\",\"kind\":{},\"amountCents\":{},\"timeMs\":{},\
           \"accountId\":{},\"targetAccountId\":{},\"swapAmountColors\":{},\
           \"categoryName\":\"{}\",\"remark\":\"{}\",\
           \"accounts\":[{}],\"categories\":{{{}}},\
-          \"labels\":{},\"lang\":\"{}\"}}",
+          \"lang\":\"{}\"}}",
         common.fields_json,
         suggested_category_id,
         json_escape(&suggested_category_name),
@@ -3694,7 +3631,6 @@ pub(crate) fn panel_json_at(
         json_escape(&draft.note),
         common.accounts_json,
         common.categories_json,
-        labels,
         lang_tag(lang),
     ))
 }
@@ -6161,7 +6097,7 @@ mod tests {
         );
     }
 
-    /// 快速面板 JSON 不带草稿，并带当前账本 id / 默认账户 / 快速标题。
+    /// 快速面板 JSON 不带草稿，并带当前账本 id / 默认账户。
     #[test]
     fn quick_panel_json_uses_current_book_without_draft() {
         let conn = seeded();
@@ -6169,7 +6105,7 @@ mod tests {
         assert!(json.contains("\"quick\":true"));
         assert!(json.contains(&format!("\"bookId\":{}", seed::DEFAULT_BOOK_ID)));
         assert!(json.contains(&format!("\"accountId\":{}", seed::DEFAULT_ACCOUNT_ID)));
-        assert!(json.contains("快速记账"));
+        assert!(!json.contains("\"labels\":"));
         assert!(!json.contains("\"amountCents\":2345"));
     }
 
@@ -7319,7 +7255,7 @@ mod tests {
     }
 
     #[test]
-    fn panel_json_labels_include_photo_and_remark_hint_zh_en() {
+    fn panel_json_omits_legacy_labels_for_zh_en() {
         let conn = seeded();
         let now = 1_760_000_000_000;
         let draft_id = save_draft(
@@ -7343,24 +7279,9 @@ mod tests {
                 panel_json(&conn, 0, lang).unwrap(),
                 panel_json(&conn, draft_id, lang).unwrap(),
             ] {
-                for key in [
-                    "remarkHint",
-                    "photos",
-                    "photoAdd",
-                    "photoCamera",
-                    "photoGallery",
-                    "photoDelete",
-                    "photoLimit",
-                    "photoUnavailable",
-                    "photoEmpty",
-                    "photoTooLarge",
-                    "photoFailed",
-                    "photoBusy",
-                    "draftDropConfirm",
-                    "remark",
-                ] {
-                    assert!(json.contains(&format!("\"{key}\"")), "missing {key}");
-                }
+                assert!(!json.contains("\"labels\":"), "{json}");
+                assert!(!json.contains("\"remarkHint\":"), "{json}");
+                assert!(!json.contains("\"photoAdd\":"), "{json}");
             }
         }
         let draft_json = panel_json(&conn, draft_id, Lang::Zh).unwrap();
@@ -7368,11 +7289,6 @@ mod tests {
             draft_json.contains(&format!("\"bookId\":{},", seed::DEFAULT_BOOK_ID)),
             "草稿 JSON 应输出当前账本 bookId: {draft_json}"
         );
-        let quick_json = panel_json(&conn, 0, Lang::Zh).unwrap();
-        assert!(quick_json.contains("\"remarkHint\":\"点此输入备注…\""));
-        let en = panel_json(&conn, 0, Lang::En).unwrap();
-        assert!(en.contains("\"photoAdd\":\"Add photo\""));
-        assert!(en.contains("Notes and photos won"));
     }
 
     #[test]
@@ -8460,29 +8376,20 @@ mod tests {
         assert_ne!(snap_1.0, snap_2.0, "local_date 应命中不同汇率日");
     }
 
-    /// 73B：panel_json/quick_panel_json 增补 labels.time/autoPanelTimeUnavailable 与顶层 lang，
-    /// 中英文精确值一致，既有键与取值不变。
+    /// 73B：panel_json/quick_panel_json 带顶层 `lang`，中英文一致，且不再输出旧 labels。
     #[test]
-    fn panel_json_exposes_time_labels_and_lang_for_zh_en() {
+    fn panel_json_exposes_lang_without_legacy_labels_for_zh_en() {
         let conn = seeded();
         let draft_id = draft_with_time(&conn, 1_760_000_000_123, "json");
-        let cases = [
-            (Lang::Zh, "zh", "时间", "时间选择器暂时不可用，请重试"),
-            (Lang::En, "en", "Time", "Time picker unavailable; try again"),
-        ];
-        for (lang, tag, time, unavailable) in cases {
+        let cases = [(Lang::Zh, "zh"), (Lang::En, "en")];
+        for (lang, tag) in cases {
             let quick = panel_json(&conn, 0, lang).unwrap();
             let draft = panel_json(&conn, draft_id, lang).unwrap();
             for json in [&quick, &draft] {
                 assert!(json.contains(&format!("\"lang\":\"{tag}\"")), "{json}");
-                assert!(json.contains(&format!("\"time\":\"{time}\"")), "{json}");
-                assert!(
-                    json.contains(&format!("\"autoPanelTimeUnavailable\":\"{unavailable}\"")),
-                    "{json}"
-                );
                 assert!(json.contains("\"swapAmountColors\":true"), "{json}");
                 assert!(json.contains("\"accounts\":["), "{json}");
-                assert!(json.contains("\"labels\":{"), "{json}");
+                assert!(!json.contains("\"labels\":"), "{json}");
             }
             assert!(quick.contains("\"quick\":true"), "{quick}");
             assert!(quick.contains("\"timeMs\":0"), "{quick}");
@@ -8580,7 +8487,7 @@ mod tests {
                 );
                 assert!(json.contains(&format!("\"lang\":\"{tag}\"")), "{json}");
                 assert!(json.contains("\"swapAmountColors\":false"), "{json}");
-                assert!(json.contains("\"labels\":{"), "{json}");
+                assert!(!json.contains("\"labels\":"), "{json}");
                 assert!(
                     json.contains(&format!(
                         "\"kind\":{},\"balanceCents\":{}",

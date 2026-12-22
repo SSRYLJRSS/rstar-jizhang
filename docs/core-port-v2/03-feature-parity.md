@@ -116,7 +116,7 @@
 
 ### F3-01 · 从识别、草稿到业务确认
 
-**前置/位置：**先 F0 验已有链；映射学习依 S 与 F3-04 的归属约束，转退款/报销/应收应付分别依 F1-02/F1-01/F2-02。读 `crates/rstar-autoparse/src/{lib,wechat,alipay,others,mapping}.rs`、`桥/{auto,auto_jni,api}.rs`、`仓/repo/automap.rs`、`页/auto/` 与 `页/auto_bookkeeping_page.dart`、`安卓/java/com/cxincx/rstar/{RstarAccessibilityService.java,AutoPanel.kt}`。保持本机 Java 胶水精简，规则/操作确认在 Rust；不收集真实支付文本。
+**前置/位置：**先 F0 验已有链；映射学习依 S 与 F3-04 的归属约束，转退款/报销/应收应付分别依 F1-02/F1-01/F2-02。读 `crates/rstar-autoparse/src/{lib,wechat,alipay,others,mapping}.rs`、`桥/{auto,auto_jni,api}.rs`、`仓/repo/automap.rs`、`页/auto/` 与 `页/auto_bookkeeping_page.dart`、`安卓/java/com/cxincx/rstar/{RstarAccessibilityService.java,PanelPhotoActivity.kt}`、`安卓/kotlin/com/cxincx/rstar_flutter/RecordPanelHost.kt` 及 Flutter `app/lib/src/record/panel/**`。保持本机 Java 胶水精简，规则/操作确认在 Rust；不收集真实支付文本。
 
 **依次分派：**①总开关≠系统服务已授权，验默认账本/账户、草稿确认/丢弃/批量、自动明细/今日/本月/累计、悬浮窗。②仅确认成功才学习默认类别/账户/成员/商家/标签/备注，提供管理/清除、渠道标签；静态关键词或导入 `auto_maps` 不算生产学习。③以原版 **19 应用项**逐项列包/规则/合成正例/非支付负例/禁用行为，对照 `AUTO_APPS`、原生白名单、解析分支；微信分身/自定义包需显式授权白名单，禁止扩成遍历全部窗口。④重复提示、删除重记/撤销、常驻与成功通知样式/内容/点击；应用内受控的 PAUSE/CLOSE/UPDATE/SCHEME 动作（不顺带开放公共 URL Scheme）。⑤保活/自启动/后台弹出**用户引导**及权限拒绝回退，不规避系统限制；悬浮窗分类/多账户/优惠与识别转报销款、退款、pre 结算均走已有业务命令。
 

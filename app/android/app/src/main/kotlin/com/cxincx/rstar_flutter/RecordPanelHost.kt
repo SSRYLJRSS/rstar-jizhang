@@ -222,6 +222,7 @@ object RecordPanelHost {
         serviceRef = service
         appContext = app
         isDebuggable = (app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        app.deleteSharedPreferences("auto_panel")
         registerSystemReceiver(app)
         registerTrimCallbacks(app)
         registerDebugReceiver(app)

@@ -915,7 +915,7 @@ Future<void> autoDiscardDraft({required PlatformInt64 draftId}) =>
 /// 预览悬浮窗（WP-23a2 验收用）：造一条合成草稿，返回草稿 id。
 ///
 /// Dart 拿到 id 后经平台通道 `showPreviewPanel(id)` 让无障碍服务弹面板
-/// （面板必须由服务实例绘制，见 AutoPanel）。
+/// （面板必须由服务实例绘制，见 RecordPanelHost）。
 Future<PlatformInt64> autoPreviewPanel({required PlatformInt64 nowMs}) =>
     RustLib.instance.api.crateApiAutoPreviewPanel(nowMs: nowMs);
 

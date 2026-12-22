@@ -138,7 +138,7 @@ public final class PlatformAppearance {
         return effectiveLangFor(appLanguage, fallbackLang, systemLanguageTag());
     }
 
-    /** 原生 loading/error 壳的 UI-12 色 token（与 Flutter Tokens/AutoPanelTheme 同值）。 */
+    /** 原生 loading/error 壳的 UI-12 色 token（与 Flutter Tokens 同值）。 */
     public static final class ShellColors {
         public final boolean dark;
         public final int surface;

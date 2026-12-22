@@ -5619,7 +5619,7 @@ pub fn auto_discard_draft(draft_id: i64) -> Result<(), BridgeError> {
 /// 预览悬浮窗（WP-23a2 验收用）：造一条合成草稿，返回草稿 id。
 ///
 /// Dart 拿到 id 后经平台通道 `showPreviewPanel(id)` 让无障碍服务弹面板
-/// （面板必须由服务实例绘制，见 AutoPanel）。
+/// （面板必须由服务实例绘制，见 RecordPanelHost）。
 pub fn auto_preview_panel(now_ms: i64) -> Result<i64, BridgeError> {
     crate::api_impl::auto::auto_preview_panel(now_ms)
 }

@@ -1,7 +1,7 @@
 # 维护手册：环境、构建、装机排错
 
 > 本文件是 `AGENTS.md` 的**按需展开**，不常驻上下文。只有动手构建/装机/排障时才读对应小节。
-> 最后校准：2026-12-09（Rstar / R星记账）。
+> 最后校准：2026-12-23（Rstar / R星记账）。
 
 ## 1. 环境
 
@@ -294,46 +294,73 @@ bash scripts/check-rule-skill.sh
   - **示例包可复现**：`skills/rstar-ledger-converter/examples/photo-package-sample.zip` 必须能由 `examples/sample-ledger.csv` + `examples/photo-mapping-sample.csv` + `examples/photos-sample/` 确定性重建；改动任一示例输入后要重新生成并提交，`self_test.py` 会逐字节比对。
   - **不要使用真实截图做测试/示例**；云端 AI 读图需用户明确同意，脚本本身零联网。
 
-## 10. 记账页 / 悬浮窗时间滚轮与草稿改时间（Item 73）
+## 10. 统一记账面板、时间滚轮与草稿改时间（Item 73 / 89）
 
-- **共享滚轮与退场门**：记账页、悬浮窗、草稿编辑都用同一个 `showDateTimeWheelPicker`；
-  调用方必须在推 route 前创建 `DateTimeWheelExitController`（悬浮窗用当前 `sessionId`，
+- **共享滚轮与退场门**：记账页、悬浮面板、草稿编辑都用同一个 `showDateTimeWheelPicker`；
+  调用方必须在推 route 前创建 `DateTimeWheelExitController`（面板用当前 `sessionId`，
   记账页/草稿本地用 0）并作为必填参数传入。遮罩与系统 BACK 由 route 层 will-pop 门
   拦截，首次不 pop，转交同一 controller 的 `requestExit`；只有 controller 接受退场才
   同步打开放行门并执行唯一一次 `maybePop()`，`onClosing` 恰一次先于 pop，`picked`/
   `cancelled` 等反向动画 `route.completed` 后才回传。反向动画中重复点遮罩/BACK/旋转
   不再增信号或 pop；`!isCurrent`、门已置位或旧 session 直接忽略，不误 pop 底层页。
-- **Service 内 FlutterEngine**：悬浮窗只做 Android side effects，状态转换全部委托纯 Java
-  `DateTimeOverlayState`（不写平行 Kotlin 状态机）。引擎惰性创建
-  （`FlutterEngine(applicationContext, null, false)`）；首次装好通道 handler 后
-  `executeDartEntrypoint` 恰好一次，暖会话复用；`execute` 抛错或 5 秒内未收到
-  `overlayReady` 且 `dartStarted && !dartReady` 视为坏引擎，下次 open 前销毁重建。
-  `overlayReady` 每个 engine 只发一次；`open` 携带 `{sessionId, initialMs, lang,
-  swapAmountColors, dark, insetsDp}`，Dart 零参次入口不初始化 Rust/DB。
-- **透明 TextureView 与唯一原生遮罩**：窗口需要 `FLAG_HARDWARE_ACCELERATED` 并检查
-  `root.isHardwareAccelerated`；透明 Flutter 视图用 `FlutterTextureView`
-  `setOpaque(false)`。硬件加速不可用时按 73-6 走失败兜底并记诊断，不要拿软件渲染/假选择器
-  冒充。原生只保留唯一一层 32% 遮罩，位于透明 FlutterView 下方，从 open 到 cleanup
-  全程不撤；Dart 侧不得再画满屏遮罩（`barrierColor` 透明、只拦触摸，加载触摸拦截层不
-  绘制颜色），`interactive/shown/closing` 都不产生撤遮罩命令。
-- **首帧、超时与清理顺序**：启动超时 5 秒只到 `interactive` 为止，收到 `interactive`
-  后停留再久也不超时；关闭超时 3 秒从 `closing` 起算，与 `picked/cancelled` 先到先清
-  一次。宿主直接清理（加载层点击/启动或关闭超时/`release`/`dismiss`/`detach`）只在
-  `openSent == true` 时先发 `abort{sessionId}` 再移除 view；冷启动 `overlayReady` 前
-  `openSent == false` 不调用 Dart 通道，只做本地清理。`CLOSING` 中 `dispatchBack`
-  立即返回，不转发 `back`、不重复 pop。Dart 用 `currentSessionId`/`phase`/`generation`/
-  `pendingToken` 校验所有 post-frame、route Future 与通道回调，迟到消息不串新会话。
-- **旋转与安全区**：仅在 `launching`/`interactive` 且打开时记录的 `size`/方向真实变化
-  时经同一 controller 按取消退场；`closing`/`idle` 忽略并保持原终态（确认后反向动画中
-  旋转不重复 pop，最终只回一次 `picked`/`cancelled`）；非旋转 metrics 变化不关闭。
-  重开时重新捕获外层 `viewPadding` 与宿主 `insetsDp`，不要复用旧快照。宿主安全区读
-  `root.rootWindowInsets` 并判空，按 API 30+（`systemBars()`/`displayCutout()`）、
-  API 28–29（`systemWindowInsets` 与 `safeInset*` 逐边 max）、API 24–27
-  （`systemWindowInsets` / 真实屏幕差集 fallback）分支；不要用不可编译的 `View.windowInsets`。
+  浮层旋转只取消时间 route 并返回 `null`，面板会话与其他字段保留、时间保持旧值，
+  不改 `date_time_wheel_picker.dart`。
+- **面板宿主与首帧顺序**：自动与快速共用 Flutter 入口 `recordPanelMain`、
+  `RecordPanelApp` 与原生 `RecordPanelHost`；状态转换全部委托纯 Java
+  `RecordPanelState`，宿主只执行它返回的副作用。窗口为单一
+  `TYPE_ACCESSIBILITY_OVERLAY`，根节点是原生 scrim + 透明
+  `FlutterView(FlutterTextureView)` + 原生 loading/error 壳。首次使用按需创建专用
+  `FlutterEngine`、跨会话复用，一次只显示一个面板，空闲 trim/服务销毁时释放。
+  首帧顺序固定：`nativePanelData` 返回 → 主线程 `addView`（scrim + loading 壳）→
+  壳首帧可见（记 `loadingVisible`）→ 再创建/复用 engine（冷启动用
+  `ensureInitializationCompleteAsync` 或排在壳首帧后）→ 发 `open` → 首张真实面板
+  raster 完成（`waitUntilFirstFrameRasterized`/`rasterFinish`，不依赖跨会话
+  `isFlutterUiDisplayed`）才上报 `interactive`。`open` 到 `interactive` 超时 3 秒，
+  engine 启动超时 3 秒，加载取消延迟 1.5 秒，关闭 ACK 0.5 秒，BACK ACK 1.5 秒，
+  命令接受 1 秒，照片结果 120 秒；阈值以 `RecordPanelState` 常量为唯一来源。
+- **释放与错误壳**：`gracefulClose`、`releaseUiPartial`、`hardRelease` 可重入且按级别
+  只释放一次。`releaseUiPartial` 用于错误壳路径：移走 FlutterView/loading 壳，保留
+  scrim、原生错误壳 root 与会话上下文，可重试或关闭；`hardRelease` 用于服务销毁/
+  替换/最终清理，立即移除根视图且不再回调。`ENGINE_LOST` 与 `SUBMITTING/CLOSING`
+  组合由状态机显式处理；保存结果未知只允许关闭并显示“可能已保存，请先查账，不要
+  重试”，不自动重试；快速保存始终不自动重发。错误壳文案在
+  `app/android/app/src/main/res/values{,-en}/strings.xml` 的 `panel_*` 键。
+- **通道与数据合同**：面板走 `rstar/record_panel` 版本化通道（`open/back/abort/close/
+  commandResult/photoResult/appearanceChanged/overlayReady/interactive/command/
+  backHandled/closeAck/insets`，回包带 `sessionId`/`requestId`，`abort` 单向不 ACK）。
+  `nativePanelData` v2 内部 JSON 提供 `protocolVersion`、`schemaVersion`、
+  `panelOpenMs`、`suggestedCategoryId`、账户 `kind/balanceCents`、
+  `commonCategoryCount`、`commonCategories`、`recentRemarks` 与 `appearance`；常用分类
+  与最近备注按首页规则（`common_sort`/设置），旧面板偏好已废弃并在服务连接时清理；
+  不再输出旧面板 `labels` 块。分类建议只供展示，用户未触碰时回传 0 由 Rust 在保存
+  事务内按原规则解析，显式点选/新建才回传正数；分类改名/删除/重名竞态由宿主与
+  Rust 侧解析兜底。Dart 不查库、不算账、不写照片；面板内时间直接复用上述 Navigator
+  route，不建第二个 FlutterView。
+- **IME / insets / 剪贴板（SPIKE-1 结论）**：API ≥ 30 窗口用
+  `SOFT_INPUT_ADJUST_NOTHING`，IME 只走 FlutterView metrics 单路，宿主不得在
+  `FlutterView` 上再挂 insets listener（API 30+ `TextInputPlugin` 自装
+  `ImeSyncDeferringInsetsCallback`）。API < 30 用 `SOFT_INPUT_ADJUST_RESIZE`，宿主读
+  root 的 `getWindowVisibleDisplayFrame`（根底减 `vframe.bottom`）经
+  `insets{sessionId, imeBottomPx}` 单路下发，Dart 取
+  `max(viewInsets, hostInset/dpr)` 抬升，避免双扣。overlay 获焦时补发
+  `lifecycleChannel.appIsResumed()/aWindowIsFocused()` 并
+  `restoreSurfaceProducers()`，否则 Dart 帧不刷新；BACK 第一次收 IME、第二次交给
+  面板/路由。无 `PlatformPlugin` 时注册最小 `flutter/platform` 剪贴板通道
+  （`Clipboard.setData/getData/hasStrings/clear`，`ClipboardManager`，仅面板会话
+  作用域），否则复制/粘贴挂起且选择工具栏无 Paste。API 24–27/29/35+、真机、分屏与
+  非轮询 vframe 通知由 Item 89-7 按验收矩阵补证据，未验证前不得写成已通过。
+- **照片 detour、无障碍与诊断**：相册/相机走透明 `PanelPhotoActivity` detour，离开
+  overlay 时按停/恢复引擎并回挂 root，失败走错误壳与超时恢复；`PanelPhotoStore`
+  负责会话 staging 与过期清理。无障碍以 Flutter 语义树为准：根 route
+  `scopesRoute/namesRoute/label`、chips/账户行 `selected`、错误 banner `liveRegion`、
+  48dp 按钮与关闭后焦点回触发控件、时间滚轮可调语义保持；LOADING/INTERACTIVE/
+  PHOTO_DETOUR/ERROR 四态按表设置 `importantForAccessibility`，错误态隐藏/移除
+  FlutterView 语义避免双树。诊断只记固定阶段、耗时、错误码与匿名会话，不含金额、
+  备注、账户/分类名或照片路径。
 - **`RstarAccessibilityService.java` 行数上限**：整文件只减不增，上限 209 行（门禁
-  `check-native.sh` 硬检查）。新增/修改逻辑放到 `AutoPanel.kt`、`DateTimeOverlayHost.kt`
-  或纯 Java 状态/格式化类；`onDestroy` 末尾调用 `DateTimeOverlayHost.release()`，
-  用 `@JvmStatic` 暴露释放入口，保持服务文件不膨胀。
+  `check-native.sh` 硬检查）。新增/修改逻辑放到 `RecordPanelHost.kt`、
+  `RecordPanelState.java` 或纯 Java 状态/格式化类；`onDestroy` 末尾调用
+  `RecordPanelHost.release(this)`，不要在服务里再堆窗口/协议逻辑。
 - **分钟整点与历史原值边界**：`panelOpenMs = now - floorMod(now, 60000)`，永远是最新
   打开时的分钟整点；面板已有草稿 `time_ms > 0` 保留原毫秒（含秒/毫秒），`<=0` 回退
   `panelOpenMs`，快速面板初值同 `panelOpenMs`。滚轮确认的新值按
@@ -341,13 +368,7 @@ bash scripts/check-rule-skill.sh
   未打开/未修改/取消/遮罩/返回/普通存草稿保留原毫秒。Rust/JNI 契约只校验 `ms > 0`，
   不能把 `% 60000 == 0` 当拒绝条件（否则保留历史原毫秒会失败）；bridge 层
   `occurredAtMs <= 0` 映射 `None`（草稿保留或回退 `now_ms`），快速 JNI `<=0` 返回
-  PARAM。去/重开时按新方向重捕获安全区，保存与汇率 `localDate` 用同一时区快照。
-- **焦点恢复与诊断**：时间行与按钮需满足 `isAttachedToWindow && isShown && isFocusable`
-  后按 `requestFocus() → AccessibilityEvent.TYPE_VIEW_FOCUSED →
-  AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS`（检查返回值）恢复焦点，`announce`
-  仅补充；取消/遮罩/返回/超时失败也恢复，`dismiss` 后不回调。诊断只记固定状态、耗时、
-  `isHardwareAccelerated`、insets、phase/session/`openSent`/`abort`/cleanup 原因，
-  不含金额或商户数据。
+  PARAM。保存与汇率 `localDate` 用同一时区快照。
 
 ## 11. 图文包互导、往返与发布前检查（item 79-D）
 

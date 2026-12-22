@@ -124,7 +124,6 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
-    use rstar_core::i18n::{strings, Lang};
     use rstar_storage::StorageError;
 
     #[test]
@@ -308,33 +307,10 @@ mod tests {
     }
 
     #[test]
-    fn confirm_draft_codes_and_toast_copy_stable() {
+    fn confirm_draft_codes_stable() {
         assert_eq!(CONFIRM_OK, 0);
         assert_eq!(CONFIRM_FAILED, 1);
         assert_eq!(CONFIRM_BOOK_CURRENCY_MISMATCH, 2);
         assert_eq!(CONFIRM_CURRENCY_UNAVAILABLE, 3);
-        for lang in [Lang::Zh, Lang::En] {
-            let s = strings(lang);
-            assert!(!s.ocr_confirm_book_currency_mismatch.is_empty());
-            assert!(!s.ocr_confirm_currency_unavailable.is_empty());
-            assert!(!s.ocr_confirm_book_currency_mismatch.contains("FX_ERR:"));
-            assert!(!s.ocr_confirm_currency_unavailable.contains("FX_ERR:"));
-        }
-        assert_eq!(
-            strings(Lang::Zh).ocr_confirm_book_currency_mismatch,
-            "草稿所属账本或币种已变更，未入账，草稿已保留"
-        );
-        assert_eq!(
-            strings(Lang::En).ocr_confirm_book_currency_mismatch,
-            "Draft book or currency changed; not saved. Draft kept."
-        );
-        assert_eq!(
-            strings(Lang::Zh).ocr_confirm_currency_unavailable,
-            "草稿币种信息不可用，未入账，草稿已保留"
-        );
-        assert_eq!(
-            strings(Lang::En).ocr_confirm_currency_unavailable,
-            "Draft currency info unavailable; not saved. Draft kept."
-        );
     }
 }
