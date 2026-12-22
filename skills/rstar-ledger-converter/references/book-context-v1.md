@@ -9,6 +9,8 @@
 
 `scripts/safe_convert.py`（`preview`/`confirm`/`run`/`verify`）使用同一严格加载器，参数名为 `--context <ctx.json>`。
 
+首次使用步骤见 [onboarding.md](onboarding.md)，错误恢复见 [troubleshooting.md](troubleshooting.md)。
+
 不再存在无 context 的通过路径；`validate_ledger_table.py` 的旧参数 `--book-base`/`--book-decimals` 已被拒绝：只传它们仍因缺少 `--ledger-context` 失败，与严格 context 同时传入会报 `context_option_conflict`，不存在替代路径。
 
 ## 文件格式
@@ -74,6 +76,14 @@ Windows 上 `python3` 不可用时改用 `python` 或 `py -3`。向导只询问�
 4. 分类：每行 `类型,大类,小类1;小类2`，直接回车结束；
 5. 借贷成员：每行一个成员名，直接回车结束（直接回车得到 `[]`）。
 
+成功退出 `0` 并输出单行紧凑 JSON（`out` 为输出文件 basename，例如 `book-context.v1.json`）：
+
+```json
+{"ok":true,"mode":"strict_context","deliverable":true,"out":"book-context.v1.json"}
+```
+
+失败时退出 `1` 或 `2`，不写半成品；按提示修正输入后重跑。
+
 ## 与 `rstar-mapping.v1` 确认/重放的关系
 
 第三方 9 类（微信支付、支付宝、美团、京东、银行对账单、小星记账、钱迹、鲨鱼记账、随手记）的 mapping 草案/确认/重放与本文的严格 context 绑定：
@@ -92,4 +102,13 @@ Windows 上 `python3` 不可用时改用 `python` 或 `py -3`。向导只询问�
   `validate_ledger_table.py` 不带 `--json` 时在 stderr 输出 `error: context_required: missing required --ledger-context` 与 usage。
 - context 文件不存在/不可读：退出码 `2`，错误码 `context_unreadable`；JSON 不可解析报 `context_invalid_json`；结构错误沿用上述失败形状并给稳定码。
 - 内容行错误（如缺少账户/分类、引用不可用币种）：退出码 `1`，失败形状为 `"ok":false,"mode":"strict_context","deliverable":false` 且 `errors` 非空。
-- 通过：退出码 `0`；成功 JSON 固定为单行紧凑 JSON，顶层键序 `ok,mode,deliverable,...`，其中 `"mode":"strict_context","deliverable":true`。
+- 通过：退出码 `0`；成功 JSON 固定为单行紧凑 JSON，顶层键序 `ok,mode,deliverable,...`，其中 `"mode":"strict_context","deliverable":true`。合成示例的精确成功输出：
+  - `validate_ledger_table.py <csv> --ledger-context <ctx> --json`：`{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}`（XLSX 输入时 `"format":"xlsx"`，`rows` 随数据变化）；
+  - `validate_photo_package.py <zip> --ledger-context <ctx>`：`{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}`；
+  - `build_photo_package.py ... --ledger-context <ctx>`：`{"ok":true,"mode":"strict_context","deliverable":true,"command":"build","photos":4}`；
+  - `export_photo_package.py ... --ledger-context <ctx>`：`{"ok":true,"mode":"strict_context","deliverable":true,"command":"export","included":4,"missing":0,"unsupported":0,"invalid":0}`。
+- 内容错误（退出码 `1`）的失败形状为 `"ok":false,"mode":"strict_context","deliverable":false` 且 `errors` 非空；例如把示例账单的一个账户名改成不存在的账户后，`validate_ledger_table.py ... --json` 精确输出：
+
+  ```json
+  {"ok":false,"mode":"strict_context","deliverable":false,"format":"csv","rows":9,"total_errors":3,"truncated":false,"errors":[{"code":"account_missing","row":4,"column":"账户","detail":"account does not exist in target book"},{"code":"target_account_missing","row":9,"column":"对方账户","detail":"target account does not exist in target book"},{"code":"account_missing","row":10,"column":"账户","detail":"account does not exist in target book"}]}
+  ```

@@ -130,6 +130,65 @@ if violations:
 print("skills markdown links: ok")
 PY
 
+# 2b) 首启/排障文档断言（精确 lint/自测输出、无续行命令、链接与无截图）。
+echo "== onboarding and troubleshooting docs"
+"${PY_CMD[@]}" - <<'PY' || fail "首启/排障文档断言失败"
+import os, sys
+
+sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
+import package_skillhub
+
+skill_md = open("skills/rstar-rule-author/SKILL.md", encoding="utf-8").read()
+onboarding = open("skills/rstar-rule-author/references/onboarding.md", encoding="utf-8").read()
+troubleshooting = open("skills/rstar-rule-author/references/troubleshooting.md", encoding="utf-8").read()
+tutorial = open("skills/rstar-rule-author/references/authoring-tutorial.md", encoding="utf-8").read()
+quick = open("docs/skills/quick-start.md", encoding="utf-8").read()
+
+def require(condition, message):
+    if not condition:
+        print("FAIL: " + message)
+        sys.exit(1)
+
+require("## 0. 第一次使用" in skill_md, "SKILL.md missing 0. 第一次使用")
+links = package_skillhub.markdown_link_targets(skill_md)
+require("references/onboarding.md" in links, "SKILL.md must link references/onboarding.md")
+require("references/troubleshooting.md" in links, "SKILL.md must link references/troubleshooting.md")
+require(all("QUICKSTART.md" not in target for target in links), "source SKILL.md must not link QUICKSTART.md")
+require("QUICKSTART.md" in onboarding, "onboarding.md must explain packaged QUICKSTART.md")
+for snippet in (
+    "validate_rule_pack.py",
+    "self_test.py --root .",
+    "collect_evidence.py",
+    "verify_rule_evidence.py",
+    "emulator -avd RstarSkillLab",
+    "adb emu kill",
+    "package_rule_skill.py",
+    "work/raw-evidence",
+    '"branches":50',
+    '{"ok":true,"warnings":[]}',
+    "没有 `PASS` 行",
+):
+    require(snippet in onboarding, "onboarding.md missing: " + snippet)
+require("self_test (repo): PASS" not in onboarding, "onboarding.md must not claim nonexistent self_test PASS")
+require("self_test (packed): PASS" not in onboarding, "onboarding.md must not claim nonexistent self_test PASS")
+for snippet in ('{"ok":true,"warnings":[]}', '"branches":50', "没有 `PASS`"):
+    require(snippet in troubleshooting, "troubleshooting.md missing: " + snippet)
+require('{"ok":true,"warnings":[]}' in quick, "quick-start.md missing exact lint output")
+for rel in (
+    "skills/rstar-rule-author/SKILL.md",
+    "skills/rstar-rule-author/references/onboarding.md",
+    "skills/rstar-rule-author/references/troubleshooting.md",
+    "skills/rstar-rule-author/references/authoring-tutorial.md",
+    "docs/skills/quick-start.md",
+):
+    text = open(rel, encoding="utf-8").read()
+    require(
+        not any(line.rstrip().endswith("\\") for line in text.splitlines()),
+        rel + " contains POSIX backslash line continuation",
+    )
+print("onboarding and troubleshooting docs: ok")
+PY
+
 # 2) 打包到临时目录（连续两次验证确定性）。
 ZIP_FILE="$WORK_DIR/rstar-rule-author-skill-$SKILL_VERSION.zip"
 ZIP_FILE_2="$WORK_DIR/rstar-rule-author-skill-$SKILL_VERSION-check2.zip"
@@ -400,6 +459,7 @@ required = [
     "references/authoring-tutorial.md",
     "references/evidence-collection.md",
     "references/publishing-and-updates.md",
+    "references/onboarding.md",
     "references/troubleshooting.md",
     "examples/minimal.json",
     "examples/multi-version.json",
@@ -695,14 +755,43 @@ LAB_LINT=$("${PY_CMD[@]}" skills/rstar-rule-author/scripts/validate_rule_pack.py
 [ "$LAB_LINT" = '{"ok":true,"warnings":[]}' ] || fail "canonical lab pack lint 输出不符：$LAB_LINT"
 echo "canonical lab pack lint: ok"
 
-# 6) Self-test: repo root and unpacked package root.
+# 6) Self-test: repo root and unpacked package root; lock exact tutorial output lines.
 echo "== self_test (repo root)"
-"${PY_CMD[@]}" skills/rstar-rule-author/scripts/self_test.py --root . \
+SELF_REPO_OUT=$("${PY_CMD[@]}" skills/rstar-rule-author/scripts/self_test.py --root .) \
   || fail "仓库根 self_test 失败"
+printf '%s\n' "$SELF_REPO_OUT"
 
 echo "== self_test (packed skill root)"
-"${PY_CMD[@]}" "$PACKED_ROOT/scripts/self_test.py" --root "$PACKED_ROOT" \
+SELF_PACKED_OUT=$("${PY_CMD[@]}" "$PACKED_ROOT/scripts/self_test.py" --root "$PACKED_ROOT") \
   || fail "打包后 self_test 失败"
+printf '%s\n' "$SELF_PACKED_OUT"
+SELF_REPO_OUT="$SELF_REPO_OUT" SELF_PACKED_OUT="$SELF_PACKED_OUT" "${PY_CMD[@]}" - <<'PY' || fail "教程 self_test 精确输出与脚本不一致"
+import os, sys
+
+repo_out = os.environ["SELF_REPO_OUT"].strip().splitlines()
+packed_out = os.environ["SELF_PACKED_OUT"].strip().splitlines()
+if repo_out != packed_out:
+    print("FAIL: repo and packed self_test output differ")
+    sys.exit(1)
+if any("PASS" in line or '{"ok":true}' in line for line in repo_out):
+    print("FAIL: rule-author self_test must not claim PASS or {\"ok\":true}")
+    sys.exit(1)
+onboarding = open("skills/rstar-rule-author/references/onboarding.md", encoding="utf-8").read()
+tutorial = open("skills/rstar-rule-author/references/authoring-tutorial.md", encoding="utf-8").read()
+quick = open("docs/skills/quick-start.md", encoding="utf-8").read()
+for line in repo_out:
+    if line not in onboarding:
+        print("FAIL: onboarding.md missing self_test line: " + line)
+        sys.exit(1)
+    if line not in tutorial:
+        print("FAIL: authoring-tutorial.md missing self_test line: " + line)
+        sys.exit(1)
+for line in repo_out[1:]:
+    if line not in quick:
+        print("FAIL: quick-start.md missing self_test count: " + line)
+        sys.exit(1)
+print("onboarding self_test output lock: ok")
+PY
 
 # 7) SkillHub 变体（复用同一打包构建，只改生成副本 frontmatter；同时生成确定性 ZIP）。
 echo "== package_skillhub (rule-author)"

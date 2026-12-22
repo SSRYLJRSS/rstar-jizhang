@@ -2,19 +2,19 @@
 
 规范语义、字段表、校验顺序与错误码的冻结清单在
 [rule-pack-v1.md](../../../docs/rules/rule-pack-v1.md) §3/§4/§7/附录 A；本页把常见现象与工具行为对照起来。
-写规则步骤见 [authoring-tutorial.md](authoring-tutorial.md)，发布/更新见
-[publishing-and-updates.md](publishing-and-updates.md)。
+写规则步骤见 [authoring-tutorial.md](authoring-tutorial.md)，首次使用与三套 shell 完整命令见
+[onboarding.md](onboarding.md)，发布/更新见 [publishing-and-updates.md](publishing-and-updates.md)。
 
 ## 工具与退出码
 
 | 命令 | 0 | 1 | 2 |
 |---|---|---|---|
-| `validate_rule_pack.py <path> [--json] [--lint]` | 合法（`--lint` 输出 `{ok:true,warnings}`；`--json` 输出 `{ok:true}`） | 内容非法（含 >1 MiB `file_too_large`、坏 UTF-8 `invalid_utf8`、JSON5、zip/gzip 魔数、严格 JSON/schema/字段错误） | 环境/用法错（缺参、未知参数、路径不存在、不可读、目录） |
+| `validate_rule_pack.py <path> [--json] [--lint]` | 合法（`--lint` 精确输出 `{"ok":true,"warnings":[]}`；`--json` 输出 `{"ok":true}`；`--lint` 是纯语法静态 lint，与表格严格 context 无关，不是最终规则交付） | 内容非法（含 >1 MiB `file_too_large`、坏 UTF-8 `invalid_utf8`、JSON5、zip/gzip 魔数、严格 JSON/schema/字段错误） | 环境/用法错（缺参、未知参数、路径不存在、不可读、目录） |
 | `simulate_rule_pack.py --pack <file> --fixture <file> [--overrides <file>] [--json]` | 模拟完成（含合法无命中：`draft:null` + `reason`） | 内容非法（pack >1 MiB/坏 UTF-8/compile 失败；fixture 或 overrides 坏 JSON/形状错） | 参数/IO/路径/目录错误；fixture 或 overrides 文件 >2 MiB |
-| `collect_evidence.py --input <dir> --out <evidence.json> --fixtures-dir <dir> --scenario <id>` | 只读本地导出校验通过，写 evidence/expectations/fixture 并输出哈希/清理保留清单 | 原始文件缺失/非法、包名/版本/页面文本/通知/OCR 坐标/截屏尺寸与清单不符 | 参数/IO 错误或未知场景 |
-| `verify_rule_evidence.py --pack <file> --evidence <dir> --fixtures <dir> --receipt-dir <dir>` | 证据/清单哈希、期望与只读清单逐项一致，全部场景与矩阵回放匹配，receipt `verdict:"ok"` | 缺文件、手写/篡改 expectations、哈希或期望不符、fixture 非由 evidence 派生、pack 输出不符 | 参数/IO 错误（含传入 `--expectations`） |
-| `self_test.py [--root <dir>]` | 规范 sha、信封/下限/必需 id、validation+simulate 用例、examples、证据 self-test 与 AST 纯度全部通过 | 任一断言失败，只输出 suite 与 id/码 | 参数错误或找不到仓库根 / Skill 根 |
-| `package_rule_skill.py [--out <zip>]` | 打包成功并打印 sha256/计数 | 规范 sha 不一致或输入缺失 | 参数/IO 错误 |
+| `collect_evidence.py --input <dir> --out <evidence.json> --fixtures-dir <dir> --scenario <id>` | 只读本地导出校验通过，写 evidence/expectations/fixture 并输出单行 JSON（含原始文件 SHA-256、模式、activity、evidence/expectations SHA 与清理/保留清单） | 原始文件缺失/非法、包名/版本/页面文本/通知/OCR 坐标/截屏尺寸与清单不符 | 参数/IO 错误或未知场景 |
+| `verify_rule_evidence.py --pack <file> --evidence <dir> --fixtures <dir> --receipt-dir <dir>` | 证据/清单哈希、期望与只读清单逐项一致，全部场景与 50 项分支回放匹配，stdout 单行 JSON 含 `"ok":true,"verdict":"ok","scenarios":3,"branches":50`，receipt `verdict:"ok"` | 缺文件、手写/篡改 expectations、哈希或期望不符、fixture 非由 evidence 派生、pack 输出不符 | 参数/IO 错误（含传入 `--expectations`） |
+| `self_test.py [--root <dir>]` | 规范 sha、信封/下限/必需 id、validation+simulate 用例、examples、证据 self-test 与 AST 纯度全部通过；输出规范 SHA + `validation: 130 cases`、`simulate: 55 cases`、`override: 21 cases (envelope only)`、`examples: 2` 五行（没有 `PASS` 行，也没有 `{"ok":true}`） | 任一断言失败，只输出 suite 与 id/码 | 参数错误或找不到仓库根 / Skill 根 |
+| `package_rule_skill.py [--out <zip>]` | 打包成功并打印规范 sha256、files 与 zip sha256 | 规范 sha 不一致或输入缺失 | 参数/IO 错误 |
 
 - validate/simulate 的错误输出不含绝对路径、输入原文、完整 URL 或 token；`--json` 时 validate 错误形状为
   `{"ok":false,"errors":[{"code":"...","path":"...","detail":"..."}]}`，simulate 输出固定键序紧凑 JSON。
@@ -167,9 +167,12 @@ App `packageNames → scenes → rules → name`；Rule `id → name → mode �
 - `bash scripts/check-rule-skill.sh` 失败时：确认 Python 可执行（`python3`/`python`/`py -3` 至少一个能运行
   且版本 ≥3.8）；检查 `skills/**/*.md` 相对链接是否指向仓库真实存在的文件；检查 `docs/rules/rule-pack-v1.md`
   与 `.sha256` 未被改动；检查打包 zip 顶层是否只有 `rstar-rule-author/`、`SHA256SUMS` 是否覆盖全部文件。
+  Windows 上 `bash` 门禁只能在 Git Bash / macOS / Linux 运行，首启教程不依赖它，不要把 `bash` 粘贴到 CMD。
 - 解压后 `self_test.py --root <解压目录>/rstar-rule-author` 失败只输出 suite 与 id/码：检查是否打包了旧向量
   或手工改了规范 md/示例；仓库内 `python skills/rstar-rule-author/scripts/self_test.py --root .` 应同样通过。
 - `self_test.py` 校验三个向量信封（`vectorSchema=1`、`suite`、`spec="rule-pack-v1"`）、下限（validation ≥80、
   simulate ≥40、override ≥15）、id 唯一与必需 id；执行全部 validation 与 simulate 用例和 examples；override
   只校验信封/必需 id/下限/形状，不执行语义（语义由 Rust/Dart 测试消费）。
 - 打包/门禁问题不要通过删步骤、降下限、放宽规范或跳过 Android 检查来解决；按门禁脚本给出的重跑命令修复。
+- 发布边界（Q4）：今天可构建测试 ZIP 自用并跑门禁/解压自检；不做 Release、tag、上传或公开发布（含 SkillHub/GitHub），对外发布须仓库 owner 明确请求。
+- 清理与保留：设备 `/sdcard/` 原始 dump/截图与本地 `work/raw-evidence/` 用完即删；`work/receipts/evidence/`（含 `*.expectations.json`）与 `work/receipts/fixtures/` 最小合成证据默认保留 30 天、可手动删；交付验收要求原始临时物已清理且保留证据可重放，不要写成“本地临时证据全部删除”。

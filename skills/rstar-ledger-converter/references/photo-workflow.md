@@ -46,30 +46,55 @@
 
 ### 第 4 步：生成并校验包
 
-在 Skill 根目录运行（Windows 上 `python3` 不可用时换成 `python` 或 `py -3`）。
+在 Skill 根目录运行（PowerShell / CMD 用 `py -3` 与 `\` 路径，macOS/Linux 用 `python3` 与 `/` 路径；以下全部为可复制单行命令，不依赖 POSIX 续行）。所有命令都必须带完整严格 `--ledger-context`；缺 context 退出码 `2` 并输出 `context_required` 紧凑 JSON，不产出 ZIP/半成品。先确保 `work/` 存在（PowerShell `New-Item -ItemType Directory -Force work | Out-Null`，CMD `mkdir work`，macOS/Linux `mkdir -p work`）。
 
-**做导入包**（给 App「导入带图片的账单包（ZIP）」用）：
+PowerShell：
 
-```sh
-python3 scripts/build_photo_package.py \
-  --ledger path/to/standard-ledger.csv \
-  --mapping path/to/photo-mapping.csv \
-  --photos-dir path/to/photos \
-  --ledger-context path/to/book-context.v1.json \
-  --out path/to/photo-package.zip \
-  --strip-metadata
+```powershell
+py -3 scripts\build_photo_package.py --ledger examples\sample-ledger.csv --mapping examples\photo-mapping-sample.csv --photos-dir examples\photos-sample --out work\photo-import.zip --ledger-context examples\sample-ledger-context.json
+py -3 scripts\export_photo_package.py --ledger examples\sample-ledger.csv --photos-dir examples\photos-sample --mapping examples\photo-mapping-sample.csv --out work\photo-export.zip --ledger-context examples\sample-ledger-context.json
+py -3 scripts\validate_photo_package.py work\photo-import.zip --ledger-context examples\sample-ledger-context.json
+py -3 scripts\validate_photo_package.py work\photo-export.zip --ledger-context examples\sample-ledger-context.json
 ```
 
-**做导出包**（带 `ledger.csv`、`photos.csv`、`photos/` 与 `export-manifest.json`）：
+CMD：
+
+```bat
+py -3 scripts\build_photo_package.py --ledger examples\sample-ledger.csv --mapping examples\photo-mapping-sample.csv --photos-dir examples\photos-sample --out work\photo-import.zip --ledger-context examples\sample-ledger-context.json
+py -3 scripts\export_photo_package.py --ledger examples\sample-ledger.csv --photos-dir examples\photos-sample --mapping examples\photo-mapping-sample.csv --out work\photo-export.zip --ledger-context examples\sample-ledger-context.json
+py -3 scripts\validate_photo_package.py work\photo-import.zip --ledger-context examples\sample-ledger-context.json
+py -3 scripts\validate_photo_package.py work\photo-export.zip --ledger-context examples\sample-ledger-context.json
+```
+
+macOS / Linux：
 
 ```sh
-python3 scripts/export_photo_package.py \
-  --ledger path/to/standard-ledger.csv \
-  --photos-dir path/to/photos \
-  --mapping path/to/photo-mapping.csv \
-  --ledger-context path/to/book-context.v1.json \
-  --out path/to/export-package.zip \
-  --exported-at-ms 1766300000000
+python3 scripts/build_photo_package.py --ledger examples/sample-ledger.csv --mapping examples/photo-mapping-sample.csv --photos-dir examples/photos-sample --out work/photo-import.zip --ledger-context examples/sample-ledger-context.json
+python3 scripts/export_photo_package.py --ledger examples/sample-ledger.csv --photos-dir examples/photos-sample --mapping examples/photo-mapping-sample.csv --out work/photo-export.zip --ledger-context examples/sample-ledger-context.json
+python3 scripts/validate_photo_package.py work/photo-import.zip --ledger-context examples/sample-ledger-context.json
+python3 scripts/validate_photo_package.py work/photo-export.zip --ledger-context examples/sample-ledger-context.json
+```
+
+把上面的 `examples\...` / `examples/...` 换成自己的标准账单、映射和图片目录即可；`--strip-metadata` 是 build 的可选参数（不修改原图，只在输出副本移除 JPEG APP1 EXIF/XMP、PNG `eXIf`、WebP EXIF/XMP，无法安全解析则拒绝）；`--exported-at-ms 1766300000000` 是 export 的可选参数。
+
+精确成功输出（退出码 `0`，单行紧凑 JSON）：
+
+- build：`{"ok":true,"mode":"strict_context","deliverable":true,"command":"build","photos":4}`
+- export：`{"ok":true,"mode":"strict_context","deliverable":true,"command":"export","included":4,"missing":0,"unsupported":0,"invalid":0}`
+- validate：`{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}`
+- 缺 `--ledger-context`（build/export/validate 与 `validate_ledger_table.py` 通用）：退出码 `2`，stdout 精确输出 `{"ok":false,"mode":"strict_context","deliverable":false,"errors":[{"code":"context_required","detail":"missing required --ledger-context"}]}`；build/export 不创建输出 ZIP 或 `.part`。
+- 内容错误：退出码 `1`，输出 `{"ok":false,"mode":"strict_context","deliverable":false,"errors":[...]}`（`errors` 非空，例如 `PHOTO_PKG_ERR:invalid_zip`、`PHOTO_PKG_ERR:hash_mismatch`、`PHOTO_PKG_ERR:unsafe_path`），不输出 `ok:true`、不留半成品。
+
+**做导入包**（给 App「导入带图片的账单包（ZIP）」用）的通用单行模板：
+
+```sh
+python3 scripts/build_photo_package.py --ledger path/to/standard-ledger.csv --mapping path/to/photo-mapping.csv --photos-dir path/to/photos --ledger-context path/to/book-context.v1.json --out path/to/photo-package.zip [--strip-metadata]
+```
+
+**做导出包**（带 `ledger.csv`、`photos.csv`、`photos/` 与 `export-manifest.json`）的通用单行模板：
+
+```sh
+python3 scripts/export_photo_package.py --ledger path/to/standard-ledger.csv --photos-dir path/to/photos --mapping path/to/photo-mapping.csv --ledger-context path/to/book-context.v1.json --out path/to/export-package.zip [--exported-at-ms <i64>]
 ```
 
 - 导出包的映射表同样用 3 列。`图片路径` 留空表示“这一行的图片记录已损坏”：包内不会放原值，只会在 `export-manifest.json` 的 `invalid_refs` 里记 1 条脱敏记录（`key` 为空、两个位置为 `null`、`reason` 为 `invalid_img_json`）。
@@ -82,11 +107,10 @@ python3 scripts/export_photo_package.py \
 **离线校验**（导入包和导出包都用同一个校验器，必须带严格 `--ledger-context`）：
 
 ```sh
-python3 scripts/validate_photo_package.py path/to/photo-package.zip \
-  --ledger-context path/to/book-context.v1.json
+python3 scripts/validate_photo_package.py path/to/photo-package.zip --ledger-context path/to/book-context.v1.json
 ```
 
-输出严格 JSON `{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}` 表示 0 错；有错时输出 `{"ok":false,"mode":"strict_context","deliverable":false,"errors":[...]}` 并把退出码置为 1。缺 `--ledger-context` 退出码 2 并输出 `context_required`，不输出 `ok:true`。常见错误码前缀是 `PHOTO_PKG_ERR:`（例如 `invalid_export_manifest`、`hash_mismatch`、`orphan_photo`、`unsafe_path`）。
+可选本地复核：图文映射默认由你手工填写 3 列模板，或由本地模型读图后填写；如需人工核对“行号↔图片/顺序”，可使用本地 HTML/Markdown 复核页（不随包提供模板；规则以 [photo-workflow.md](photo-workflow.md) 与冻结规范 [photo-package-v1.md](photo-package-v1.md) 为准），确认后由脚本冻结 mapping 哈希；不让云端模型默认读取真实截图。
 
 ### 第 5 步：在 App 里导入或导出
 
@@ -108,18 +132,14 @@ Skill 自带全部为合成数据的示例：
 - 示例图片：`examples/photos-sample/`（极小 PNG/JPEG/WebP）
 - 已生成好的示例包：[examples/photo-package-sample.zip](../examples/photo-package-sample.zip)
 
-在 Skill 根目录执行：
+在 Skill 根目录执行（单行命令；PowerShell/CMD 用 `py -3` 与 `\` 路径）：
 
 ```sh
-python3 scripts/validate_photo_package.py examples/photo-package-sample.zip \
-  --ledger-context examples/sample-ledger-context.json
-python3 scripts/build_photo_package.py \
-  --ledger examples/sample-ledger.csv \
-  --mapping examples/photo-mapping-sample.csv \
-  --photos-dir examples/photos-sample \
-  --out build/photo-package-sample.zip \
-  --ledger-context examples/sample-ledger-context.json
+python3 scripts/validate_photo_package.py examples/photo-package-sample.zip --ledger-context examples/sample-ledger-context.json
+python3 scripts/build_photo_package.py --ledger examples/sample-ledger.csv --mapping examples/photo-mapping-sample.csv --photos-dir examples/photos-sample --out work/photo-import.zip --ledger-context examples/sample-ledger-context.json
 ```
+
+`validate_photo_package.py` 精确输出 `{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}`；`build_photo_package.py` 精确输出 `{"ok":true,"mode":"strict_context","deliverable":true,"command":"build","photos":4}`（退出码均为 `0`）。更完整的首次使用步骤见 [onboarding.md](onboarding.md)，错误恢复见 [troubleshooting.md](troubleshooting.md)。
 
 ## 限额与常见问题
 
@@ -145,6 +165,8 @@ python3 scripts/build_photo_package.py \
 
 ## 相关文档
 
-- 完整规范（导入 + 导出）：[references/photo-package-v1.md](photo-package-v1.md)（校验和见 `photo-package-v1.sha256`）
-- 标准账单规范：[references/standard-ledger-v1.md](standard-ledger-v1.md)
+- 首次使用完整教程：[onboarding.md](onboarding.md)
+- 排障：[troubleshooting.md](troubleshooting.md)
+- 完整规范（导入 + 导出）：[photo-package-v1.md](photo-package-v1.md)（校验和见 `photo-package-v1.sha256`）
+- 标准账单规范：[standard-ledger-v1.md](standard-ledger-v1.md)
 - 脚本：`scripts/build_photo_package.py`、`scripts/export_photo_package.py`、`scripts/validate_photo_package.py`

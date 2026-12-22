@@ -1,0 +1,75 @@
+# 排障：rstar-ledger-converter 常见错误与恢复
+
+本页按「症状/错误码 → 原因 → 修复 → 重跑」组织，配合 [onboarding.md](onboarding.md) 的首次使用步骤阅读；严格上下文规则见 [book-context-v1.md](book-context-v1.md)，第三方 9 类表头与问用户话术见 [third-party-headers/README.md](third-party-headers/README.md)，图文包流程见 [photo-workflow.md](photo-workflow.md)。
+
+## 先确认终端与 Python
+
+| 症状 | 原因 | 修复与重跑 |
+|---|---|---|
+| PowerShell / CMD 报 `py` 不是命令 | 未安装 Python Launcher 或未加入 PATH | 先试 `python --version`；仍没有时向用户说明并取得明确请求后再安装 Python 3.8+，新开终端重跑 |
+| macOS / Linux 报 `python3: command not found` | 未安装 Python 或 PATH 未包含 | 按系统说明安装 Python 3.8+（先取得用户明确请求）；Skill 不自动安装、不联网、不 pip |
+| 粘贴 `bash ...` 到 PowerShell / CMD 报错 | 首启教程不依赖 Bash；门禁脚本只给维护者在 Git Bash / macOS / Linux 运行 | 首次使用改用本页与 [onboarding.md](onboarding.md) 的 PowerShell / CMD 单行命令；维护者门禁需在 Git Bash 执行 |
+| 纯聊天 Agent 声称已校验或已确认 | 纯聊天环境不能运行本地脚本 | 它只能产出 `draft` 草案与待确认项；最终文件必须在本机终端运行脚本生成并复核 |
+
+## 退出码与统一 JSON 形状
+
+- `0`：通过；`1`：内容校验失败或 mapping/receipt 校验失败；`2`：参数、严格 context 或 IO 错误。
+- 四个表格/图文命令（`validate_ledger_table.py`、`build_photo_package.py`、`export_photo_package.py`、`validate_photo_package.py`）的 JSON 都是单行紧凑 JSON，顶层键序固定 `ok,mode,deliverable,...`：
+  - 成功（退出码 `0`）：必含 `"mode":"strict_context","deliverable":true`；精确形状见下表。
+  - 失败（退出码 `1` 或 `2`）：`{"ok":false,"mode":"strict_context","deliverable":false,"errors":[...]}`，`errors` 非空，不输出半成功结果。
+  - 缺 `--ledger-context`（退出码 `2`，不生成任何交付物、不输出 `ok:true`）：
+
+    ```json
+    {"ok":false,"mode":"strict_context","deliverable":false,"errors":[{"code":"context_required","detail":"missing required --ledger-context"}]}
+    ```
+
+    `validate_ledger_table.py` 不带 `--json` 时在 stderr 输出 `error: context_required: missing required --ledger-context` 与 usage，退出码 `2`。
+- `safe_convert.py` 的 `preview`/`confirm`/`run`/`verify` 使用 `--context`（不是 `--ledger-context`）；缺 `--context` 时 stdout 输出 `{"ok":false,"mode":"strict_context","deliverable":false,"errors":[{"code":"context_required","detail":"missing required --context"}]}` 并退出 `2`。
+- 四个命令的成功精确输出（合成示例数据）：
+
+| 命令 | 成功精确输出（退出码 `0`） |
+|---|---|
+| `validate_ledger_table.py <csv> --ledger-context <ctx> --json` | `{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}`（XLSX 输入时 `"format":"xlsx"`；`rows` 随数据变化） |
+| `validate_photo_package.py <zip> --ledger-context <ctx>` | `{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}` |
+| `build_photo_package.py ... --ledger-context <ctx>` | `{"ok":true,"mode":"strict_context","deliverable":true,"command":"build","photos":4}` |
+| `export_photo_package.py ... --ledger-context <ctx>` | `{"ok":true,"mode":"strict_context","deliverable":true,"command":"export","included":4,"missing":0,"unsupported":0,"invalid":0}` |
+
+## 症状 / 错误码 → 原因 → 修复 → 重跑
+
+| 症状 / 错误码 | 原因 | 修复与重跑 |
+|---|---|---|
+| `invalid_header` | 输入不是标准 18 列；或试图用已删除的 `--allow-nonstandard-header` | 该参数已删除（传入报 `error: unknown option` 退出 `2`）；按 [source-mappings.md](source-mappings.md) 与 [third-party-headers/README.md](third-party-headers/README.md) 走确认 mapping 或固定适配器生成标准表，再用 `validate_ledger_table.py ... --ledger-context ... --json` 重跑 |
+| `context_required` | 四个表格/图文命令漏带 `--ledger-context`，或 `safe_convert.py` 漏带 `--context` | 用 `make_book_context.py` 准备严格 context；四个命令加 `--ledger-context <ctx.json>`，`safe_convert.py` 加 `--context <ctx.json>` 后重跑；不存在无 context 通过路径 |
+| `context_unreadable` | context 文件不存在或不可读 | 确认路径存在且为 UTF-8 文件；重新生成或修正路径后重跑 |
+| `context_invalid_json` | context 不是严格 JSON（注释、尾逗号、重复键、`NaN` 等） | 用向导重写或改严格 JSON；不要往 JSON 里写注释 |
+| `context_incomplete` | 缺必需键（`schema`/`base_currency`/`currencies`/`accounts`/`groups`）、空数组、重复/空白名称、类型错误，或有非空 `借贷对方` 时缺 `members` 键 | 按 [book-context-v1.md](book-context-v1.md) 补全；`members` 可为 `[]`，但不能缺键或伪造成员名 |
+| `context_unknown_field` | 顶层或 `currencies` 项出现未知字段 | 删除未知字段；只保留 `schema`/`base_currency`/`currencies`/`accounts`/`members`/`groups` |
+| `context_schema_unsupported` | `schema` 不是 `"rstar-book-context.v1"` | 改成 `"rstar-book-context.v1"` 后重跑 |
+| `context_option_conflict` | 同时传了已弃用的 `--book-base`/`--book-decimals` 与 `--ledger-context` | 删除旧参数，只保留完整严格 `--ledger-context` |
+| `account_missing` / `account_ambiguous` / `target_account_missing` / `target_account_ambiguous` / `target_account_same` | 目标账本无此存活账户、重名、转账对方账户等于自身或缺失 | 回 Rstar 确认存活账户名，更新 context 或 mapping 后重跑；不自动新建账户 |
+| `category_missing` / `category_ambiguous` / `category_not_allowed` / `group_missing` / `category_without_group` | 目标大类/小类不存在、重名或类型不允许（如转账填了大类） | 按目标账本已有分类修正 mapping/context；转账大类/小类留空；不猜分类 |
+| `currency_disabled` / `currency_unknown` / `currency_decimals_unsupported` | 输出行实际引用了停用币种、已删/不存在币种、`decimals_unknown=true` 或小数位不是 0/2 的币种（如 `KWD`） | context 可以列出这些币种，但输出行不能引用；改用账本主币/受支持币种，或先在账本处理币种后再重跑 |
+| `member_missing` / `member_ambiguous` / `loan_member_not_allowed` | 借贷行 `借贷对方` 非空但 `members` 缺失/为空/找不到或重名，或非借贷行填了借贷对方 | 在 Rstar 确认存活成员并写入 `members`（或让用户确认为 `[]` 并跳过/修正该行）；非借贷行清空第 12 列 |
+| `amount_invalid` / `amount_invalid_decimals` / `amount_overflow` | 金额不是非负定点十进制、小数位/千分位/符号/科学计数非法或溢出 | 在 mapping 的 `amount_strategy`/`enums` 或源数据修正，不手改最终金额；用整数分核对 |
+| `rate_mismatch` / `rate_required` / `rate_invalid` / `orig_amount_required` | 历史外币快照缺少原币金额/汇率、汇率非法或不符合容差 | 由用户确认汇率与主币金额后再生成；不按浮点换算、不联网查汇率 |
+| `invalid_date` | 日期格式不符合 `YYYY-MM-DD HH:MM[:SS]`，或 `strptime` 策略解析失败 | 修正源/`date_strategy`；缺时间补 `00:00:00` 等默认必须经用户确认并写入歧义项 |
+| `mapping_not_draft` / `mapping_not_confirmed` | 把已确认文件当草案，或直接拿未确认 `draft` 去 `run`/`verify` | 先 `preview`，再让用户本地运行 `confirm` 生成 `work/receipts/mapping.confirmed.json`，然后 `run` + `verify` |
+| `mapping_confirmation_mismatch` | 确认后改了 mapping、源、表头或 context；或确认记录哈希不符 | 不要手改确认文件；按用户确认内容重做草案→`preview`→`confirm`→`run`/`verify` |
+| `mapping_ambiguity_unconfirmed` / `mapping_ambiguity_requires_new_draft` | 歧义项未逐项确认，或用户选的候选与 `draft_choice` 不同 | 按用户选择修订草案（实现对应规则并更新 `draft_choice`）后重新 `preview`/`confirm`；未确认前保持 `draft` |
+| `mapping_header_hash_mismatch` / `mapping_source_mismatch` / `mapping_source_format_mismatch` | 源表头、源文件字节或格式与 mapping 不一致（表头变了/文件被改） | 重新只读识别实际表头，按 9 类说明重新生成草案并让用户确认；固定适配器表头不匹配时重新导出源，不改 adapter 或 mapping 哈希 |
+| `mapping_unbound_column` / `mapping_duplicate_target` / `mapping_missing_target` / `mapping_unknown_enum` / `mapping_unknown_field` / `mapping_incomplete` | 有数据作用的源列未绑定也未忽略、同一源列重复绑定、缺少必需目标绑定、枚举缺失或 schema 字段不合法 | 按 [source-mappings.md](source-mappings.md) 的 `rstar-mapping.v1` 字段约束逐列补齐；源文件没有的列不得写进绑定；不猜未知枚举 |
+| `mapping_header_row_out_of_range` | `source_header_row` 超出源非空记录 | 重新核对说明段后的真实表头行号（第 1 行说明段时写 `2`） |
+| `unknown_exclude_reason` | `exclude_rules[].reason` 不在固定枚举 | 只能用 `closed_order`/`failed_order`/`system_row`/`refund`/`neutral`/`duplicate`/`user_excluded` |
+| `receipt_missing` / `receipt_incomplete` / `receipt_mismatch` / `artifact_missing` / `artifact_mismatch` / `receipt_snapshot_mismatch` | 缺 receipt、有 receipt 无输出、手写/修改 receipt，或事后改了源/mapping/context/输出 | 从原始源 + 已确认 mapping + 严格 context 重新 `run` 生成，再 `verify`；不要手写 receipt 或用旧 CLI 产物冒充最终交付 |
+| `mapping_not_confirmed` / 直接交旧 CLI 结果 | 把 `draft`、无 receipt 输出或旧校验结果当最终交付 | 必须 `safe_convert.py verify` 退出 `0` 且 `verdict:"ok"`，并由 `validate_ledger_table.py ... --ledger-context ... --json` 通过 |
+| `unsafe_path` / `hash_mismatch` / `orphan_photo` / `duplicate_entry` / `missing_photo` / `invalid_export_manifest` | 图片路径越界、图片/ZIP 被改、重名、缺图或导出清单不合法 | 从原图与确认 mapping 重新生成；不要手改 ZIP、`photos.csv` 或 `export-manifest.json`；校验失败不截断、不放宽 |
+| `export_limit_exceeded` / 单张 >8 MiB / 格式不支持 | 三类跳过合计超 5,000 条、`export-manifest.json` >1 MiB，或单张图超限/格式不支持 | 导出时按规范跳过并记录（`missing_photos`/`unsupported_photos`/`invalid_refs`）；超限必须拆分或减少后重跑，不手工截断清单 |
+| `没有可转换的账目` | 标准账单 0 数据行或空账本 | 至少提供 1 条合法数据行后重跑；0 行不产包、不保留 ZIP/半成品 |
+| `PHOTO_PKG_ERR:` 前缀错误 | 图文包离线校验失败（如 `invalid_zip`、`invalid_export_manifest`、`unsafe_path`） | 看 `errors[].code` 与 `detail` 修正输入或重新生成包；不要手改 ZIP |
+
+## 重跑顺序（避免漏步）
+
+1. 先修严格 context：`make_book_context.py --out work/book-context.v1.json`（或修正 JSON）后，用 `validate_ledger_table.py ... --ledger-context work/book-context.v1.json --json` 确认上下文本身可用。
+2. 第三方 mapping 重新 `preview` → 用户逐项确认 `confirm` → `run` → `verify`；固定适配器输出同样进入严格校验。
+3. 图文包三条命令都带同一个 `--ledger-context`，成功后 `validate_photo_package.py <zip> --ledger-context <ctx>` 复核。
+4. 最后按 [onboarding.md](onboarding.md) 的「导入前验收」逐项核对；不要为了通过检查删功能、删 context 检查或改最终金额/日期。

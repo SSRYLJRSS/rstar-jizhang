@@ -152,6 +152,69 @@ for path in py_files:
 print("markdown links and python syntax: ok (%d py files)" % len(py_files))
 PY
 
+# 3b) 首启/排障文档断言（不依赖 Bash；精确 JSON 形状与无续行命令）。
+echo "== onboarding and troubleshooting docs"
+"${PY_CMD[@]}" - <<'PY' || fail "首启/排障文档断言失败"
+import os, sys
+
+sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
+import package_skillhub
+
+skill_md = open("skills/rstar-ledger-converter/SKILL.md", encoding="utf-8").read()
+onboarding = open("skills/rstar-ledger-converter/references/onboarding.md", encoding="utf-8").read()
+troubleshooting = open("skills/rstar-ledger-converter/references/troubleshooting.md", encoding="utf-8").read()
+quick = open("docs/skills/quick-start.md", encoding="utf-8").read()
+
+def require(condition, message):
+    if not condition:
+        print("FAIL: " + message)
+        sys.exit(1)
+
+require("## 0. 第一次使用" in skill_md, "SKILL.md missing 0. 第一次使用")
+links = package_skillhub.markdown_link_targets(skill_md)
+require("references/onboarding.md" in links, "SKILL.md must link references/onboarding.md")
+require("references/troubleshooting.md" in links, "SKILL.md must link references/troubleshooting.md")
+require(all("QUICKSTART.md" not in target for target in links), "source SKILL.md must not link QUICKSTART.md")
+require("QUICKSTART.md" in onboarding, "onboarding.md must explain packaged QUICKSTART.md")
+for snippet in (
+    "make_book_context.py",
+    "mapping.draft.json",
+    "mapping.confirmed.json",
+    "safe_convert.py verify",
+    "--ledger-context",
+    "--context",
+    "9 类",
+    '{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}',
+    '{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}',
+    '{"ok":true,"mode":"strict_context","deliverable":true,"command":"build","photos":4}',
+    '{"ok":true,"mode":"strict_context","deliverable":true,"command":"export","included":4,"missing":0,"unsupported":0,"invalid":0}',
+    '{"ok":false,"mode":"strict_context","deliverable":false,"errors":[{"code":"context_required","detail":"missing required --ledger-context"}]}',
+):
+    require(snippet in onboarding, "onboarding.md missing: " + snippet)
+for snippet in ("context_required", "context_option_conflict", "mapping_not_confirmed", "mapping_ambiguity_requires_new_draft", "PHOTO_PKG_ERR"):
+    require(snippet in troubleshooting, "troubleshooting.md missing: " + snippet)
+for snippet in (
+    '{"ok":true,"warnings":[]}',
+    '{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}',
+    '{"ok":true,"mode":"strict_context","deliverable":true,"command":"build","photos":4}',
+    '{"ok":true,"mode":"strict_context","deliverable":true,"command":"export","included":4,"missing":0,"unsupported":0,"invalid":0}',
+):
+    require(snippet in quick, "quick-start.md missing: " + snippet)
+for rel in (
+    "skills/rstar-ledger-converter/SKILL.md",
+    "skills/rstar-ledger-converter/references/onboarding.md",
+    "skills/rstar-ledger-converter/references/troubleshooting.md",
+    "skills/rstar-ledger-converter/references/photo-workflow.md",
+    "docs/skills/quick-start.md",
+):
+    text = open(rel, encoding="utf-8").read()
+    require(
+        not any(line.rstrip().endswith("\\") for line in text.splitlines()),
+        rel + " contains POSIX backslash line continuation",
+    )
+print("onboarding and troubleshooting docs: ok")
+PY
+
 # 3) 连续打包两次并断言字节 SHA-256 完全一致（确定性打包）
 ZIP_FILE="$WORK_DIR/rstar-ledger-converter-skill-$SKILL_VERSION.zip"
 ZIP_FILE_2="$WORK_DIR/rstar-ledger-converter-skill-$SKILL_VERSION-check2.zip"
@@ -354,6 +417,8 @@ required = [
     "references/photo-package-v1.sha256",
     "references/photo-workflow.md",
     "references/book-context-v1.md",
+    "references/onboarding.md",
+    "references/troubleshooting.md",
     "references/source-mappings.md",
     "references/SOURCES.md",
     "templates/standard-ledger-template.csv",
@@ -619,14 +684,36 @@ EXPECT_PHOTO_JSON='{"ok":true,"mode":"strict_context","deliverable":true,"errors
   || fail "photo-package 示例校验输出不符：$PHOTO_JSON"
 echo "templates and examples: ok"
 
-# 7) 自测（仓库根 + 解压包根）
+# 7) 自测（仓库根 + 解压包根），并锁定教程中的精确 PASS 行
 echo "== self_test (repo root)"
-"${PY_CMD[@]}" "$SKILL_DIR/scripts/self_test.py" --root . \
+SELF_REPO_OUT=$("${PY_CMD[@]}" "$SKILL_DIR/scripts/self_test.py" --root .) \
   || fail "仓库根 self_test 失败"
+printf '%s\n' "$SELF_REPO_OUT"
 
 echo "== self_test (packed skill root)"
-"${PY_CMD[@]}" "$PACKED_ROOT/scripts/self_test.py" --root "$PACKED_ROOT" \
+SELF_PACKED_OUT=$("${PY_CMD[@]}" "$PACKED_ROOT/scripts/self_test.py" --root "$PACKED_ROOT") \
   || fail "打包后 self_test 失败"
+printf '%s\n' "$SELF_PACKED_OUT"
+SELF_REPO_OUT="$SELF_REPO_OUT" SELF_PACKED_OUT="$SELF_PACKED_OUT" "${PY_CMD[@]}" - <<'PY' || fail "教程 self_test 精确输出与脚本不一致"
+import os, sys
+
+repo_line = os.environ["SELF_REPO_OUT"].strip().splitlines()[-1]
+packed_line = os.environ["SELF_PACKED_OUT"].strip().splitlines()[-1]
+onboarding = open("skills/rstar-ledger-converter/references/onboarding.md", encoding="utf-8").read()
+quick = open("docs/skills/quick-start.md", encoding="utf-8").read()
+for label, line, doc in (
+    ("onboarding.md repo PASS", repo_line, onboarding),
+    ("onboarding.md packed PASS", packed_line, onboarding),
+    ("quick-start.md packed PASS", packed_line, quick),
+):
+    if line not in doc:
+        print("FAIL: " + label + " line missing: " + line)
+        sys.exit(1)
+if "self_test (repo): PASS" not in repo_line or "self_test (packed): PASS" not in packed_line:
+    print("FAIL: unexpected self_test mode line")
+    sys.exit(1)
+print("onboarding self_test output lock: ok")
+PY
 
 # 8) SkillHub 变体（复用同一打包构建，只改生成副本 frontmatter；同时生成确定性 ZIP）。
 echo "== package_skillhub (ledger-converter)"

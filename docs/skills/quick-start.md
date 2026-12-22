@@ -8,7 +8,7 @@ R星记账提供两个可选装的 AI 助手 Skill（技能包）：
 > 隐私底线：只用合成示例试用。不要把真实账单、真实截图、收款码、商户、订单号、账户、个人路径或令牌发给云端 AI 模型。
 > Privacy: try the bundled synthetic examples first; never paste real bills, screenshots, payment QR codes, merchant/order/account details or tokens into a cloud model.
 
-下面 5 步照着做即可。下载的 Skill 压缩包内附同一份快速上手（`QUICKSTART.md`），其中链接已改成包内路径或仓库地址。
+下面 5 步照着做即可。下载的 Skill 压缩包内附同一份快速上手（`QUICKSTART.md`），其中链接已改成包内路径或仓库地址。两个 Skill 的完整从零文字教程（三套 shell 单行命令、精确输出、常见错误恢复，无截图）分别见 [账单转换 onboarding](../../skills/rstar-ledger-converter/references/onboarding.md) / [排障](../../skills/rstar-ledger-converter/references/troubleshooting.md) 与 [规则作者 onboarding](../../skills/rstar-rule-author/references/onboarding.md) / [排障](../../skills/rstar-rule-author/references/troubleshooting.md)。
 
 ## 第 1 步：确认你用的是哪类 AI 助手
 
@@ -61,6 +61,8 @@ sha256sum -c SHA256SUMS
 请先阅读并使用 R星账单转换 Skill（SKILL.md），把下面的账单文件转换为 standard-ledger-v1 18 列 CSV 或 XLSX；如需要打包带图片的账单包，按 photo-package-v1 规范只在本机生成/校验，缺图按规范列明。先确认来源格式和缺失字段，不要猜测账户/分类；只在本机运行脚本，不要上传到云端。我的文件是：<文件名>。
 ```
 
+- **两条路径**：旧 Rstar CSV / 旧 6 表 XLSX 属于固定适配器范围（有版本与合成夹具，当前基线尚无固定适配器脚本，不编造脚本名）；微信支付、支付宝、美团、京东、银行对账单、小星记账、钱迹、鲨鱼记账、随手记 共 9 类第三方来源按 [源格式映射](../../skills/rstar-ledger-converter/references/source-mappings.md) 与 [第三方逐表头说明](../../skills/rstar-ledger-converter/references/third-party-headers/README.md) 走「逐表头说明 + mapping 草案 + 用户确认 + 脚本重放」：模型只写 `work/receipts/mapping.draft.json`，本地 `safe_convert.py preview` 看全部歧义与前后 20 行，用户逐项 `confirm` 生成 `mapping.confirmed.json` 后才由 `safe_convert.py run/verify` 重放；不确定就问用户，不猜歧义金额/日期、不编造未出现列；App 不做第三方直导。完整步骤见 [账单转换 onboarding](../../skills/rstar-ledger-converter/references/onboarding.md)。
+
 > 图文包（带图片的账单包）的导入/导出从账单转换 Skill 1.1.0 起提供；1.0.0 只是未发布的基线版本。若你手里的包没有图文包脚本，请只做标准账单转换。
 
 ### 纯聊天云端助手
@@ -76,45 +78,36 @@ sha256sum -c SHA256SUMS
 
 ### 用包内合成示例试用（不用自己的数据）
 
-解压后进入 Skill 目录（例如 `rstar-ledger-converter/` 或 `rstar-rule-author/`）执行；Windows 上 `python3` 不可用时换成 `python` 或 `py -3`：
+解压后进入 Skill 目录（例如 `rstar-ledger-converter/` 或 `rstar-rule-author/`）执行；Windows 上把 `python3 scripts/...` 换成 `py -3 scripts\...` 并改用 `\` 路径（三套 shell 完整命令与精确输出见 [账单转换 onboarding](../../skills/rstar-ledger-converter/references/onboarding.md) 与 [规则作者 onboarding](../../skills/rstar-rule-author/references/onboarding.md)）。以下每条命令均为单行，不要复制 POSIX 续行：
 
 ```sh
 # 账单转换：校验自带合成示例（预期退出码 0，精确输出严格 JSON）
 # {"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}
-python3 scripts/validate_ledger_table.py examples/sample-ledger.csv \
-  --ledger-context examples/sample-ledger-context.json --json
+python3 scripts/validate_ledger_table.py examples/sample-ledger.csv --ledger-context examples/sample-ledger-context.json --json
 
 # 账单转换：校验自带图文包合成示例，并用示例图片重新生成导入包（预期退出码 0）
-python3 scripts/validate_photo_package.py examples/photo-package-sample.zip \
-  --ledger-context examples/sample-ledger-context.json
-python3 scripts/build_photo_package.py \
-  --ledger examples/sample-ledger.csv \
-  --mapping examples/photo-mapping-sample.csv \
-  --photos-dir examples/photos-sample \
-  --out build/photo-package-sample.zip \
-  --ledger-context examples/sample-ledger-context.json
+# validate 精确输出 {"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}
+# build 精确输出 {"ok":true,"mode":"strict_context","deliverable":true,"command":"build","photos":4}
+python3 scripts/validate_photo_package.py examples/photo-package-sample.zip --ledger-context examples/sample-ledger-context.json
+python3 scripts/build_photo_package.py --ledger examples/sample-ledger.csv --mapping examples/photo-mapping-sample.csv --photos-dir examples/photos-sample --out work/photo-import.zip --ledger-context examples/sample-ledger-context.json
 
 # 账单转换：从同一合成账单和图片导出 photo-package-v1 导出包并校验
-python3 scripts/export_photo_package.py \
-  --ledger examples/sample-ledger.csv \
-  --photos-dir examples/photos-sample \
-  --mapping examples/photo-mapping-sample.csv \
-  --out build/photo-export-sample.zip \
-  --ledger-context examples/sample-ledger-context.json \
-  --exported-at-ms 1766300000000
-python3 scripts/validate_photo_package.py build/photo-export-sample.zip \
-  --ledger-context examples/sample-ledger-context.json
+# export 精确输出 {"ok":true,"mode":"strict_context","deliverable":true,"command":"export","included":4,"missing":0,"unsupported":0,"invalid":0}
+python3 scripts/export_photo_package.py --ledger examples/sample-ledger.csv --photos-dir examples/photos-sample --mapping examples/photo-mapping-sample.csv --out work/photo-export.zip --ledger-context examples/sample-ledger-context.json
+python3 scripts/validate_photo_package.py work/photo-export.zip --ledger-context examples/sample-ledger-context.json
 
-# 规则作者：校验自带合成模板（预期退出码 0，输出 {"ok":true,"warnings":[]}）
+# 规则作者：校验自带合成模板（预期退出码 0，精确输出 {"ok":true,"warnings":[]}）
 python3 scripts/validate_rule_pack.py templates/minimal.json --lint
 
 # 任一 Skill：跑完整自测（预期退出码 0）
+# 转换 Skill 在解压后的 Skill 根输出 self_test (packed): PASS (scripts=9, samples=3, vectors=39, security=6, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=48, photo_examples=5, photo_vectors=82)；仓库根输出 self_test (repo): PASS (同计数)
+# 规则作者 Skill 退出 0 并输出规范 SHA 与 validation: 130 cases / simulate: 55 cases / override: 21 cases (envelope only) / examples: 2（没有 PASS 行，也没有 {"ok":true}）
 python3 scripts/self_test.py --root .
 ```
 
-缺 `--ledger-context` 时上述校验/photo 命令退出码 2 并输出 `context_required` 紧凑 JSON，不输出 `ok:true`。
+缺 `--ledger-context` 时上述表格/photo 校验命令退出码 2 并精确输出 `{"ok":false,"mode":"strict_context","deliverable":false,"errors":[{"code":"context_required","detail":"missing required --ledger-context"}]}`，不输出 `ok:true`；`safe_convert.py` 的 `preview`/`confirm`/`run`/`verify` 使用 `--context`，缺 context 同样退出 2 且 detail 为 `missing required --context`。
 
-在仓库根目录里执行时，把命令开头的 `scripts/` 换成 `skills/rstar-rule-author/scripts/` 或 `skills/rstar-ledger-converter/scripts/` 即可。
+在仓库根目录里执行时，把命令开头的 `scripts/` 换成 `skills/rstar-rule-author/scripts/` 或 `skills/rstar-ledger-converter/scripts/` 即可。本轮教程只给文字步骤与可复制命令，不含截图（截图延后到界面定稿后的单独任务）。
 
 ### 会做什么 / 不会做什么
 
@@ -152,8 +145,12 @@ python3 scripts/self_test.py --root .
 
 - [规则包 v1 冻结规范](../rules/rule-pack-v1.md)
 - [规则作者 Skill 详细教程](../../skills/rstar-rule-author/references/authoring-tutorial.md)
+- [规则作者首次使用文字教程](../../skills/rstar-rule-author/references/onboarding.md)
+- [规则作者排障](../../skills/rstar-rule-author/references/troubleshooting.md)
 - [标准账单 v1 冻结规范](../import/standard-ledger-v1.md)
 - [带图片账单包 photo-package-v1 规范（导入 + 导出）](../import/photo-package-v1.md)
 - [账单转换 Skill 图文包小白流程](../../skills/rstar-ledger-converter/references/photo-workflow.md)
+- [账单转换首次使用文字教程](../../skills/rstar-ledger-converter/references/onboarding.md)
+- [账单转换排障](../../skills/rstar-ledger-converter/references/troubleshooting.md)
 - [账单转换 Skill 说明](../../skills/rstar-ledger-converter/SKILL.md)
 - [规则包文档索引](../rules/README.md)

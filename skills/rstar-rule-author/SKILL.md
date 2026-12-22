@@ -10,6 +10,44 @@ compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；规则�
 [rule-pack-v1.md](../../docs/rules/rule-pack-v1.md) 为准（校验和见同目录
 `rule-pack-v1.sha256`）；本文件只负责工作流与导航，不复制规范性正文、示例或测试向量。
 
+## 0. 第一次使用：先跑合成示例（文字步骤，无截图）
+
+完整从零教程（三套 shell 单行命令、合成 AVD 构建/安装/导出、collector、规则证据绑定、回放与清理）见
+[references/onboarding.md](references/onboarding.md)；错误码与恢复见
+[references/troubleshooting.md](references/troubleshooting.md)。首启不依赖 Bash，不含截图（截图等界面定稿后另做）；安装包顶层另有 `QUICKSTART.md`（本页不链接源树不存在的文件）。只在测试设备/模拟器上用合成数据与纯合成测试 App，不接触真实账单、截图、订单号或令牌。
+
+1. **检查 Python 并先跑现有模板（无需手机）**：需要 Python 3.8+；没有时先向用户说明并取得明确请求再安装，Skill 不联网、不安装、不 pip。在解压后的 Skill 根目录执行（仓库根运行时脚本路径换成 `skills/rstar-rule-author/scripts/...` 且同样 `--root .`）：
+
+   ```powershell
+   py -3 --version
+   py -3 scripts\validate_rule_pack.py templates\minimal.json --lint
+   py -3 scripts\self_test.py --root .
+   ```
+
+   ```bat
+   py -3 --version
+   py -3 scripts\validate_rule_pack.py templates\minimal.json --lint
+   py -3 scripts\self_test.py --root .
+   ```
+
+   ```sh
+   python3 --version
+   python3 scripts/validate_rule_pack.py templates/minimal.json --lint
+   python3 scripts/self_test.py --root .
+   ```
+
+   成功判据：`--lint` 退出 `0` 且精确输出 `{"ok":true,"warnings":[]}`（纯语法/静态 lint，与表格严格 context 无关，不加 `mode`/`deliverable`，不是最终规则交付）；`self_test.py --root .` 退出 `0` 且输出规范 SHA 与 `validation: 130 cases`、`simulate: 55 cases`、`override: 21 cases (envelope only)`、`examples: 2`（共五行，没有 `PASS` 行，也没有 `{"ok":true}`；后续增向量以脚本实际输出更新教程）。
+
+2. **固定合成 AVD 构建、安装与打开**：`emulator`/`adb`/AVD 属于用户环境，安装软件或创建 AVD 前先说明并取得明确请求；Skill 不自动安装、不调用 adb。按 [fixtures/android-rstar-skill-lab/README.md](fixtures/android-rstar-skill-lab/README.md) 离线构建 APK（`py -3 fixtures\android-rstar-skill-lab\build_apk.py --out work\android-rstar-skill-lab-debug.apk`），终端 A 启动已有 AVD `emulator -avd RstarSkillLab -no-snapshot -no-boot-anim`，终端 B `adb wait-for-device` → `adb install -r work\android-rstar-skill-lab-debug.apk` → 打开 `com.rstar.skillfixture/.PaySuccessActivity`；完整三套 shell 单行命令见 onboarding 第 1 步。只用固定合成包 `com.rstar.skillfixture` 与三个场景 `pay_success`/`notice_success`/`ocr_demo`。
+
+3. **导出原始字节并运行 collector**：文本 dump 在设备端重定向后 `adb pull`（不让 PowerShell/CMD 本机重定向改写编码/换行），截图用 `screencap -p /sdcard/...` 后 pull；随后对三个场景各运行一次 `scripts/collect_evidence.py --input work\raw-evidence --out work\receipts\evidence\<name>.json --fixtures-dir work\receipts\fixtures --scenario <pay_success|notice_success|ocr_demo>`（macOS/Linux 用 `python3 scripts/collect_evidence.py` 与 `/` 路径）。成功退出 `0` 并生成最小 `rstar-evidence.v1.json`、派生正/负 fixture 与带 `evidence_sha256`/`scenarios_sha256` 的 `<scenario>.expectations.json`。模型不得手写 evidence/fixture/expectations 作为交付；仅手工 fixture 只作语法演示。
+
+4. **写规则与证据绑定**：复制 canonical 规则 `fixtures/android-rstar-skill-lab/rules/lab-pack.json` 为 `work\rule\pack.json` 作起点（`templates\minimal.json` 只作语法示例，不用于设备回放）；逐字段见 [references/authoring-tutorial.md](references/authoring-tutorial.md)。模型只提议规则意图/解释；规则 id 与匹配期望由只读清单 [fixtures/android-rstar-skill-lab/scenarios.v1.json](fixtures/android-rstar-skill-lab/scenarios.v1.json) 固定（三场景 + 47 分支 = 50 项回放），未知标签/版本/字段先问用户或回看合成证据，不猜。
+
+5. **严格校验与证据回放**：`validate_rule_pack.py work\rule\pack.json --lint` 仍只做语法静态校验（精确输出 `{"ok":true,"warnings":[]}`，不是最终规则交付）。最终回放命令（三套 shell 见 onboarding 第 4 步）为 `scripts/verify_rule_evidence.py --pack work\rule\pack.json --evidence work\receipts\evidence --fixtures work\receipts\fixtures --receipt-dir work\receipts`；它不接受 `--expectations`，自动读取 collector 生成的 `<scenario>.expectations.json` 并核对哈希与只读清单期望。成功退出 `0` 且 stdout 单行 JSON 含 `"ok":true,"verdict":"ok","scenarios":3,"branches":50`，receipt `work/receipts/rule-evidence.v1.json` 的 `verdict:"ok"`；手写/篡改 expectations、哈希/期望不符、fixture 非由 evidence 派生、缺任一矩阵分支均非 0 失败。
+
+6. **清理原始物、保留最小合成证据与维护边界**：采集后立即删除设备 `/sdcard/package.txt`、`window.xml`、`ocr.png`、`notices.txt` 与本地 `work\raw-evidence/`，再 `adb emu kill`；保留 `work/receipts/evidence/`（含 `*.expectations.json`）与 `work/receipts/fixtures/` 的最小合成证据（默认 30 天，可手动删），交付验收要求原始临时物已清理且保留证据可重放。打包测试 ZIP 属于仓库根维护步骤（`python3 scripts/package_rule_skill.py`）；Windows 门禁 `bash scripts/check-rule-skill.sh` 需 Git Bash，首启不需要；今天只构建测试 ZIP 自用，不做 Release/tag/上传/公开发布（须 owner 后续明确请求）。
+
 ## 何时使用
 
 - 需要为某个应用编写 / 修改 R星记账规则包 v1（`a11y`、`notice`、`ocr` 三种模式）。
@@ -27,6 +65,7 @@ compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；规则�
   [simulate-cases.json](../../docs/rules/test-vectors/simulate-cases.json)、
   [override-cases.json](../../docs/rules/test-vectors/override-cases.json)。
 - 教程：[references/authoring-tutorial.md](references/authoring-tutorial.md)（6 步详细做法与 Windows 命令）。
+- 首次使用完整文字教程：[references/onboarding.md](references/onboarding.md)（Python 自检、合成 AVD、collector、规则证据回放、清理与维护步骤）。
 - 证据采集：[references/evidence-collection.md](references/evidence-collection.md)（合成测试 App、collector、证据回放与清理/保留二分）。
 - 合成测试夹具：[fixtures/android-rstar-skill-lab/README.md](fixtures/android-rstar-skill-lab/README.md)（纯合成 Android App、只读场景清单 `scenarios.v1.json`、canonical 规则 `rules/lab-pack.json`）。
 - 发布与更新：[references/publishing-and-updates.md](references/publishing-and-updates.md)（版本前进、更新协议、隐私）。
@@ -67,7 +106,8 @@ evidence/fixture/expectations：UI 文本顺序、`activity`、`versionName` / `
 ### 2. 写规则
 
 复制 [templates/minimal.json](templates/minimal.json) 或
-[templates/multi-version.json](templates/multi-version.json) 为起点，按合成应用改成自己的包：
+[templates/multi-version.json](templates/multi-version.json) 为起点，按合成应用改成自己的包（设备证据回放以
+`fixtures/android-rstar-skill-lab/rules/lab-pack.json` 为 canonical 起点，见 onboarding）：
 
 - 顶层字段固定顺序与约束、字段表、字符串 trim/长度、未知字段拒绝见
   [rule-pack-v1.md](../../docs/rules/rule-pack-v1.md) §3；先声明本 App 的 `scenes`，规则的
@@ -86,13 +126,13 @@ evidence/fixture/expectations：UI 文本顺序、`activity`、`versionName` / `
 
 ### 3. 校验
 
-在仓库根或解压后的 Skill 根运行（Python 3.8+ 标准库，零第三方）：
+在解压后的 Skill 根或仓库根运行（Python 3.8+ 标准库，零第三方）：
 
 ```sh
-python skills/rstar-rule-author/scripts/validate_rule_pack.py path/to/pack.json --lint
+python3 scripts/validate_rule_pack.py path/to/pack.json --lint
 ```
 
-Windows 若 `python` 不可用可试 `py -3`。退出码：`0` 合法（`--lint` 输出 `{ok:true,warnings}`），
+Windows 用 `py -3 scripts\validate_rule_pack.py path\to\pack.json --lint`；仓库根运行把 `scripts/` 换成 `skills/rstar-rule-author/scripts/`。退出码：`0` 合法（`--lint` 精确输出 `{"ok":true,"warnings":[]}`），
 `1` 内容非法（`--json` 输出 `{ok:false,errors:[{code,path,detail}]}`），`2` 用法/路径/IO 错。
 按首错字段路径修正；不要为了让检查通过删功能或放宽规范。错误码含义与首错顺序见
 [troubleshooting.md](references/troubleshooting.md)。
@@ -103,9 +143,10 @@ Windows 若 `python` 不可用可试 `py -3`。退出码：`0` 合法（`--lint`
 运行：
 
 ```sh
-python skills/rstar-rule-author/scripts/simulate_rule_pack.py \
-  --pack path/to/pack.json --fixture path/to/case.json --json
+python3 scripts/simulate_rule_pack.py --pack path/to/pack.json --fixture path/to/case.json --json
 ```
+
+Windows 用 `py -3 scripts\simulate_rule_pack.py --pack path\to\pack.json --fixture path\to\case.json --json`。
 
 `--pack` 按 `importedAtMs=0` 包装为单元素 packs；`--fixture` 读取其中的 `fixture` 与 `overrides`；
 `--overrides` 提供时整体替代 fixture 的 `overrides`。退出码同 validate：`0` 包括合法无命中
@@ -120,10 +161,12 @@ OCR 币种非法或与账本主币不一致时分别得到 `ocr_invalid_currency
 全部场景与矩阵分支）：
 
 ```sh
-python scripts/verify_rule_evidence.py --pack work/rule/pack.json --evidence work/receipts/evidence --fixtures work/receipts/fixtures --receipt-dir work/receipts
+python3 scripts/verify_rule_evidence.py --pack work/rule/pack.json --evidence work/receipts/evidence --fixtures work/receipts/fixtures --receipt-dir work/receipts
 ```
 
-退出 0 时 stdout 为 `{"ok":true,"verdict":"ok",...}`，receipt `work/receipts/rule-evidence.v1.json` 的
+Windows 用 `py -3 scripts\verify_rule_evidence.py --pack work\rule\pack.json --evidence work\receipts\evidence --fixtures work\receipts\fixtures --receipt-dir work\receipts`。
+
+退出 0 时 stdout 为单行 JSON 含 `"ok":true,"verdict":"ok","scenarios":3,"branches":50`，receipt `work/receipts/rule-evidence.v1.json` 的
 `verdict` 为 `"ok"`；手写/篡改 expectations、哈希或期望不符、fixture 非由 evidence 派生均非 0 失败。
 `validate_rule_pack.py --lint` 仍只是纯语法静态 lint（退出 0 输出精确 `{"ok":true,"warnings":[]}`），不是证据回放或最终交付。
 
@@ -138,22 +181,21 @@ python scripts/package_rule_skill.py
 ```
 
 打包器在临时目录构造顶层 `rstar-rule-author/`，逐字节复制冻结规范 md 与 sha 文件到 `references/`，
-复制 `examples/`、`test-vectors/`、`scripts/`、`templates/`、`references/`、`SKILL.md`、`VERSION`、
+复制 `examples/`、`test-vectors/`、`scripts/`、`templates/`、`fixtures/`（含合成 Android 测试 App、清单与 canonical 规则）、`references/`（含 `onboarding.md`、`troubleshooting.md`）、`SKILL.md`、`VERSION`、
 `LICENSE`、`README.md`、`QUICKSTART.md`（快速上手页，链接改写为包内路径或仓库地址），
 生成 `references/SOURCES.md` 与 `SHA256SUMS`，并校验规范 md 的 SHA-256 与 sha 文件一致。`dist/` 不提交。
 发布包版本来自 `VERSION`（SemVer）；SkillHub 变体由 `scripts/package_skillhub.py` 生成，不把平台
-frontmatter 字段写回本文件。
+frontmatter 字段写回本文件。Q4：今天可构建测试 ZIP 自用并跑门禁/解压自检，不做 Release、tag、上传或公开发布；Windows 维护者门禁 `bash scripts/check-rule-skill.sh` 需 Git Bash，首启不需要。
 
 安装：把 zip 解压出的 `rstar-rule-author/` 目录整体复制到你的 agent harness 的 skills 目录即可使用。
-也可以直接运行仓库内自测：
+也可以直接运行自测（仓库根用 `python skills/rstar-rule-author/scripts/self_test.py --root .`，解压包用下例；退出 0 输出规范 SHA 与 `validation: 130 cases`、`simulate: 55 cases`、`override: 21 cases (envelope only)`、`examples: 2` 五行，没有 `PASS` 行）：
 
 ```sh
-python skills/rstar-rule-author/scripts/self_test.py --root .
-python skills/rstar-rule-author/scripts/self_test.py --root <解压目录>/rstar-rule-author
+python3 scripts/self_test.py --root .
 ```
 
 `self_test.py` 支持仓库根与 Skill 根双探测；校验规范 sha、三个向量信封/下限/必需 id、全部 validation 与
-simulate 用例、examples；override 只校验信封/必需 id/下限/形状（语义由 Rust/Dart 测试消费）。对外分发 zip
+simulate 用例、examples、证据 self-test 与 AST 纯度；override 只校验信封/必需 id/下限/形状（语义由 Rust/Dart 测试消费）。对外分发 zip
 （GitHub Release 等）前必须先获得仓库 owner 的明确请求。
 
 ### 6. 发布、更新与故障排查
