@@ -8,8 +8,8 @@ import android.view.accessibility.AccessibilityEvent;
 /**
  * 自动记账无障碍桩（系统胶水；改动需走 ADR，见 AGENTS.md『公共边界』）。
  *
- * <p>只做系统接口胶水：包名/事件过滤、服务配置、面板/通知回调。新增逻辑应优先
- * 下沉到 {@link AutoEventPipeline} 或专门 helper，保持本类只被系统回调驱动。
+ * <p>只做系统接口胶水：包名/事件过滤、服务配置、面板/通知回调。悬浮面板宿主
+ * 已迁到 {@link RecordPanelHost}，本类只保留委托、静态入口与全部 JNI 声明。
  * 取树、采集、支付宝延迟、JNI 调用在 {@link AutoEventPipeline}；
  * 文本解析/入库全部在 Rust（librstar_bridge.so）。
  */
@@ -28,18 +28,13 @@ public class RstarAccessibilityService extends AccessibilityService {
     }
 
     private final Handler mMain = new Handler(Looper.getMainLooper());
-    /** 面板数据要走 JNI 读 SQLite，不能占主线程；串行即可（同一时刻最多一个草稿面板）。 */
-    private final java.util.concurrent.ExecutorService mPanelIo =
-            java.util.concurrent.Executors.newSingleThreadExecutor();
-    /** 服务销毁后拒绝再弹面板：迟到的 JNI 回调不能把窗口挂到已死的服务上。 */
-    private volatile boolean mDestroyed;
     private AutoEventPipeline mPipeline;
-    private AutoPanel mPanel;
 
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
-        sInstance = this; mDestroyed = false;
+        sInstance = this;
+        RecordPanelHost.onServiceConnected(this);
         if (mPipeline == null) {
             mPipeline = new AutoEventPipeline(this);
         }
@@ -59,6 +54,7 @@ public class RstarAccessibilityService extends AccessibilityService {
         ServiceKeepAlive.start(this);
         AutoOcr.onForegroundServiceConnected(this);
     }
+
     @Override
     public void onAccessibilityEvent(AccessibilityEvent ev) {
         if (ev == null) {
@@ -106,7 +102,6 @@ public class RstarAccessibilityService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
-        mDestroyed = true;
         DiagLog.line(this, "service destroy");
         sInstance = null;
         mMain.removeCallbacksAndMessages(null);
@@ -115,8 +110,9 @@ public class RstarAccessibilityService extends AccessibilityService {
         } catch (RuntimeException e) {
             // 未成功 startForeground 时忽略
         }
-        dismissPanel(); AutoOcr.clearFeedback(); DateTimeOverlayHost.release();
-        mPanelIo.shutdownNow();
+        RecordPanelHost.release(this);
+        AutoOcr.clearFeedback();
+        DateTimeOverlayHost.release();
         if (mPipeline != null) {
             mPipeline.shutdown();
             mPipeline = null;
@@ -146,41 +142,7 @@ public class RstarAccessibilityService extends AccessibilityService {
 
     /** Rust 存下草稿后回调：后台读面板数据，再回主线程弹悬浮窗（WP-23a2）。 */
     public void showPanel(long draftId) {
-        if (mDestroyed) {
-            // 服务已销毁：草稿仍在草稿箱，用户打开应用可见，不能挂窗口到死服务上。
-            return;
-        }
-        try {
-            mPanelIo.execute(
-                    () -> {
-                        if (mDestroyed) {
-                            return;
-                        }
-                        String json;
-                        try {
-                            json = nativePanelData(draftId);
-                        } catch (Throwable t) {
-                            // Error（NoSuchMethodError/UnsatisfiedLinkError）不能带崩线程池
-                            json = null;
-                        }
-                        final String payload = json;
-                        mMain.post(
-                                () -> {
-                                    if (mDestroyed) {
-                                        return;
-                                    }
-                                    dismissPanel();
-                                    mPanel = AutoPanel.show(this, draftId, payload);
-                                    if (mPanel == null && draftId != 0) {
-                                        // 权限缺失/渲染失败：草稿退化为通知；quick（draftId=0）无草稿可提醒。
-                                        RstarNotifier.notifyDraftPending(this);
-                                    }
-                                    android.util.Log.d("RstarAutoDiag", "showPanel posted");
-                                });
-                    });
-        } catch (java.util.concurrent.RejectedExecutionException e) {
-            android.util.Log.w("RstarAutoDiag", "showPanel rejected: service destroyed");
-        }
+        RecordPanelHost.show(this, draftId);
     }
 
     /** 静态入口：应用侧「预览悬浮窗」。返回 false = 服务未连接，调用方应提示用户启用。 */
@@ -194,12 +156,9 @@ public class RstarAccessibilityService extends AccessibilityService {
         return true;
     }
 
-    /** 关闭悬浮窗（保存/取消/服务销毁时）。 */
+    /** 关闭悬浮窗（旧 OCR 流程进入前调用）；面板自身释放由宿主按会话幂等处理。 */
     void dismissPanel() {
-        if (mPanel != null) {
-            mPanel.dismiss();
-            mPanel = null;
-        }
+        RecordPanelHost.dismiss(this);
     }
 
     /** Rust 入库成功后回调：发系统通知（文案由 Rust 传入）。 */

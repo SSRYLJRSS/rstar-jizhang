@@ -14,7 +14,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
 
-/** 面板取图错误码：由 AutoPanel 映射到 i18n 文案。 */
+/** 面板取图错误码：由 RecordPanelHost 映射到稳定结果码与 i18n 文案。 */
 internal enum class PanelPhotoError {
     UNAVAILABLE,
     EMPTY,
@@ -72,7 +72,7 @@ internal object PanelPhotoResultBus {
 }
 
 /**
- * 透明取图 Activity（ADR-0078）：只负责启动系统相机/相册并把结果回传 AutoPanel。
+ * 透明取图 Activity（ADR-0078）：只负责启动系统相机/相册并把结果回传 RecordPanelHost。
  *
  * 不持有面板/View 静态引用，不声明任何新权限；相机输出走既有 FileProvider 的
  * cache 路径，相册走 ACTION_GET_CONTENT（Android 11+ 无需额外 `<queries>`）。

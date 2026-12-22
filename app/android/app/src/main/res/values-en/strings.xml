@@ -73,4 +73,20 @@
     <string name="ocr_confirm_failed">Save failed; try again</string>
     <string name="ocr_confirm_book_currency_mismatch">Draft book or currency changed; not saved. Draft kept.</string>
     <string name="ocr_confirm_currency_unavailable">Draft currency info unavailable; not saved. Draft kept.</string>
+    <!-- Native host (RecordPanelHost) loading/error shell and toast copy -->
+    <string name="panel_loading">Opening record panel…</string>
+    <string name="panel_loading_cancel">Cancel</string>
+    <string name="panel_error_title_open">Unable to open</string>
+    <string name="panel_error_title_lost">Panel stopped responding</string>
+    <string name="panel_error_title_save_failed">Save failed</string>
+    <string name="panel_error_title_save_unknown">Save result unknown</string>
+    <string name="panel_error_message_open">The panel could not be opened. Try again.</string>
+    <string name="panel_error_message_lost">Reopening will discard unsaved input.</string>
+    <string name="panel_error_message_save_failed">The entry was not saved. Try again.</string>
+    <string name="panel_error_message_save_unknown">It may already be saved. Check your ledger before retrying.</string>
+    <string name="panel_error_message_save_unknown_draft">It may already be saved. Check your ledger before retrying; if the draft is still in Drafts, it was not saved.</string>
+    <string name="panel_error_draft_kept">Draft is still in Drafts.</string>
+    <string name="panel_error_retry">Retry</string>
+    <string name="panel_error_close">Close</string>
+    <string name="panel_draft_saved">Draft saved</string>
 </resources>

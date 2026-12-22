@@ -525,15 +525,8 @@ class MainActivity : FlutterActivity() {
     }
 
     /** 系统动态主色（仅 Android 12+）；不可用时返回 null，Dart 侧回落品牌色。 */
-    private fun dynamicAccentColor(): Int? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
-        return try {
-            val id = resources.getIdentifier("system_accent1_500", "color", "android")
-            if (id == 0) null else resources.getColor(id, theme)
-        } catch (_: Exception) {
-            null
-        }
-    }
+    private fun dynamicAccentColor(): Int? =
+        com.cxincx.rstar.PlatformAppearance.systemAccentColor(applicationContext)
 
     /**
      * B03：Android 13+ 通过平台 `android.app.LocaleManager` 设置应用级语言，

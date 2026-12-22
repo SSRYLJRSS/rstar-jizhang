@@ -75,4 +75,20 @@
     <string name="ocr_confirm_failed">保存失败，请重试</string>
     <string name="ocr_confirm_book_currency_mismatch">草稿所属账本或币种已变更，未入账，草稿已保留</string>
     <string name="ocr_confirm_currency_unavailable">草稿币种信息不可用，未入账，草稿已保留</string>
+    <!-- 统一记账面板原生宿主（RecordPanelHost）的加载/错误壳与 Toast 文案 -->
+    <string name="panel_loading">正在打开记账面板…</string>
+    <string name="panel_loading_cancel">取消</string>
+    <string name="panel_error_title_open">无法打开</string>
+    <string name="panel_error_title_lost">面板已停止响应</string>
+    <string name="panel_error_title_save_failed">保存失败</string>
+    <string name="panel_error_title_save_unknown">保存结果未知</string>
+    <string name="panel_error_message_open">面板暂时无法打开，请重试。</string>
+    <string name="panel_error_message_lost">重新打开将丢失尚未保存的输入。</string>
+    <string name="panel_error_message_save_failed">保存未完成，请重试。</string>
+    <string name="panel_error_message_save_unknown">可能已保存，请先查账，不要重试。</string>
+    <string name="panel_error_message_save_unknown_draft">可能已保存，请先查账，不要重试；若草稿箱仍有该草稿则未入账。</string>
+    <string name="panel_error_draft_kept">草稿仍在草稿箱。</string>
+    <string name="panel_error_retry">重试</string>
+    <string name="panel_error_close">关闭</string>
+    <string name="panel_draft_saved">草稿已保存</string>
 </resources>
