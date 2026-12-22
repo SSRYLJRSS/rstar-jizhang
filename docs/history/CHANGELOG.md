@@ -305,3 +305,8 @@ JPEG 85 白底、不承诺与记账页逐字节一致；崩溃瞬间孤儿按阈
 
 - 转换 Skill 的 `validate_ledger_table.py`、`build_photo_package.py`、`export_photo_package.py`、`validate_photo_package.py` 统一强制必填严格 `rstar-book-context.v1` 的 `--ledger-context`；缺 context 退出 2 并输出 `context_required`，成功输出带 `mode:"strict_context"` 与 `deliverable:true` 的紧凑 JSON；`csv_xlsx_convert.py` 删除 `--allow-nonstandard-header` 并改为原子写。
 - 冻结规范 `docs/import/photo-package-v1.md` 仅作文档勘误：§11/§13 CLI 示例补 `--ledger-context`、§11.4 输出说明改为严格 JSON 形状；格式、字段与值域未改。同步重算 `docs/import/photo-package-v1.sha256` 与 Skill 副本及其 `.sha256`，`standard-ledger-v1.md/.sha256` 保持不动。
+
+## 2026-12-22 导入完整性四份 ADR 获 owner 批准入库（Item 93）
+
+- 新增 [ADR-0095](../adr/ADR-0095-standard-ledger-v2-and-export-preflight.md)（标准账本 v2 与导出前预检）、[ADR-0096](../adr/ADR-0096-import-row-skip-and-batch-undo.md)（导入预检确认后的坏行跳过与批次撤销修订）、[ADR-0097](../adr/ADR-0097-account-init-package.md)（账户初始化包）、[ADR-0098](../adr/ADR-0098-import-missing-items-confirm-and-create.md)（缺失项确认后自动新建）：owner 2026-12-22 已拍板 Q2/Q3/Q4/Q5 并批准四份 ADR 正式入库，状态均为 Accepted，基线当前 main `ce80198`。
+- 更新 `docs/adr/README.md` 登记 0095–0098；保留四份 ADR 的决策、契约、影响文件面、测试验收、备选与否决理由及回滚，跨 ADR 引用与文件命名统一为正式 ADR。本卡只改文档，不改业务代码、规范字节或其他草案，不重编。
