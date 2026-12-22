@@ -56,7 +56,7 @@ compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；在本�
    python3 scripts/validate_photo_package.py examples/photo-package-sample.zip --ledger-context examples/sample-ledger-context.json
    ```
 
-   成功判据：`self_test.py` 退出码 `0`；解压后的 Skill 根输出 `self_test (packed): PASS (scripts=12, samples=3, vectors=39, security=87, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=61, legacy_adapters=79, photo_examples=5, photo_vectors=82)`，仓库根输出同计数但为 `self_test (repo): PASS (...)`；表格校验退出 `0` 且精确输出 `{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}`（XLSX 时 `"format":"xlsx"`）；图文包校验退出 `0` 且精确输出 `{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}`。缺 `--ledger-context` 均退出 `2` 并输出 `context_required` 紧凑 JSON（不输出 `ok:true`）。
+   成功判据：`self_test.py` 退出码 `0`；解压后的 Skill 根输出 `self_test (packed): PASS (scripts=12, samples=3, vectors=42, security=164, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=82)`，仓库根输出同计数但为 `self_test (repo): PASS (...)`；表格校验退出 `0` 且精确输出 `{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}`（XLSX 时 `"format":"xlsx"`）；图文包校验退出 `0` 且精确输出 `{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}`。缺 `--ledger-context` 均退出 `2` 并输出 `context_required` 紧凑 JSON（不输出 `ok:true`）。
 
 3. **准备隔离工作区与严格 context**：源文件只读，工作文件放 `work/`、mapping/receipt 放 `work/receipts/`；严格 `rstar-book-context.v1` 格式见 [references/book-context-v1.md](references/book-context-v1.md)，可解析模板见 [templates/book-context.v1.json](templates/book-context.v1.json)。推荐用本地向导生成（写出前调用同一严格校验）：
 

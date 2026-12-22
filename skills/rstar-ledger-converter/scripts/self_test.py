@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import struct
 import sys
@@ -3491,6 +3492,907 @@ def test_missing_items_and_mapping_normalization(layout):
     return steps
 
 
+def test_import_vectors_extra(layout):
+    skill_dir = layout["skill_dir"]
+    vec_path = os.path.join(skill_dir, "test-vectors", "import-vectors-cases.json")
+    _assert(os.path.isfile(vec_path), "missing test-vectors/import-vectors-cases.json")
+    with open(vec_path, "r", encoding="utf-8") as handle:
+        data = json.load(handle)
+    _assert(data.get("schema") == "rstar-import-vectors-cases.v1", "import vectors schema mismatch")
+    steps = 0
+
+    # GBK/GB18030 acceptance, UTF-8 BOM and strict invalid-byte rejection.
+    for case in data.get("encoding_cases", []):
+        if case["kind"] == "text":
+            raw = case["text"].encode(case["encoding"])
+        elif case["kind"] == "hex":
+            raw = bytes.fromhex(case["hex"])
+        else:
+            raise TestFailure("unknown encoding vector kind: " + case["kind"])
+        if case.get("expect_code"):
+            _assert_ledger_error(
+                lambda raw=raw: ledger_common.read_csv_bytes(raw),
+                case["expect_code"],
+                "encoding vector " + case["id"],
+            )
+        else:
+            _header, rows = ledger_common.read_csv_bytes(raw)
+            _assert(len(rows) == case["expect_rows"], "encoding vector rows mismatch: " + case["id"])
+            _assert(rows[0][1][2] == case["expect_remark"], "encoding vector remark mismatch: " + case["id"])
+            _assert("\ufffd" not in "".join(rows[0][1]), "encoding vector produced replacement character: " + case["id"])
+        steps += 1
+
+    # Invalid bytes must not leak source markers or local paths through CLI errors.
+    tmp = tempfile.mkdtemp(prefix="rstar-import-vectors-leak-")
+    try:
+        ctx_path = os.path.join(tmp, "ctx.json")
+        ctx_raw = _make_import_context(ctx_path)
+        marker = "SYNTHETIC_ORDER_LEAK_7Q"
+        raw_bad = (
+            '类型,日期,备注\n支出,2026-08-15 10:30:00,"合成'.encode("utf-8")
+            + b"\xff"
+            + marker.encode("ascii")
+            + b'"\n'
+        )
+        src_path = os.path.join(tmp, "invalid-bytes.csv")
+        with open(src_path, "wb") as handle:
+            handle.write(raw_bad)
+        leak_header = ["类型", "日期", "备注"]
+        leak_draft = _mapping_draft(
+            leak_header,
+            raw_bad,
+            ctx_raw,
+            {"类型": "类型", "日期": "日期", "备注": "备注"},
+            {"mode": "direct"},
+            {"mode": "standard"},
+        )
+        draft_path = os.path.join(tmp, "invalid-bytes.mapping.draft.json")
+        _write_json_file(draft_path, leak_draft)
+        rc, out, err = _run_cli(safe_convert.main, [
+            "preview", "--source", src_path, "--mapping", draft_path, "--context", ctx_path,
+        ])
+        _assert(rc == 1, "invalid byte preview should fail rc 1: %s %s" % (out, err))
+        _assert(
+            _last_json_line(out)["errors"][0]["code"] == "invalid_utf8",
+            "invalid byte preview code mismatch: " + out,
+        )
+        combined = out + err
+        _assert(marker not in combined and tmp not in combined, "invalid byte error leaked source marker or path")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    steps += 1
+
+    # Common date text formats, invalid calendar values and ambiguity signals.
+    for case in data.get("date_cases", []):
+        text, status = ledger_common.normalize_source_datetime(case["raw"])
+        _assert(status == case["expect_status"], "date vector %s status=%s" % (case["id"], status))
+        if status == "ok":
+            _assert(text == case["expect_text"], "date vector %s text=%r" % (case["id"], text))
+        else:
+            _assert(text is None, "non-ok date vector returned text: " + case["id"])
+        steps += 1
+
+    # Exact Excel serial boundaries, fractions and non-date/out-of-range failures.
+    for case in data.get("serial_cases", []):
+        text, error_code = ledger_common.excel_serial_to_datetime_text(
+            case["raw"], date1904=case.get("date1904", False)
+        )
+        if case.get("expect_error"):
+            _assert(
+                error_code == case["expect_error"] and text is None,
+                "serial vector %s code=%s text=%r" % (case["id"], error_code, text),
+            )
+        else:
+            _assert(error_code is None and text == case["expect_text"], "serial vector %s text=%r" % (case["id"], text))
+        steps += 1
+
+    # XLSX numeric date styles and plain numbers stay deterministic.
+    for case in data.get("xlsx_date_style_cases", []):
+        style_kind = case["style_kind"]
+        if style_kind == "builtin":
+            styles = (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                '<cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="%d"/></cellXfs>'
+                '</styleSheet>' % case["num_fmt_id"]
+            ).encode("utf-8")
+        elif style_kind == "custom":
+            styles = (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                '<numFmts count="1"><numFmt numFmtId="164" formatCode="%s"/></numFmts>'
+                '<cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs>'
+                '</styleSheet>' % case["format_code"]
+            ).encode("utf-8")
+        elif style_kind == "plain":
+            styles = (
+                b'<?xml version="1.0" encoding="UTF-8"?>'
+                b'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                b'<cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="0"/></cellXfs>'
+                b'</styleSheet>'
+            )
+        else:
+            raise TestFailure("unknown xlsx date style kind: " + style_kind)
+        cells = (
+            '<c r="A2" t="inlineStr"><is><t>支出</t></is></c>'
+            '<c r="B2" s="1"><v>%s</v></c>' % case["serial"]
+        )
+        payload = _make_synthetic_xlsx(cells, styles_xml=styles, date1904=case.get("date1904", False))
+        if case.get("expect_error"):
+            _assert_ledger_error(
+                lambda payload=payload: ledger_common.read_xlsx_bytes(payload),
+                case["expect_error"],
+                "xlsx date style " + case["id"],
+            )
+        else:
+            _sheet, _header, rows, _legacy = ledger_common.read_xlsx_bytes(payload)
+            _assert(rows[0][1][1] == case["expect_text"], "xlsx date style mismatch: " + case["id"])
+        steps += 1
+
+    # Amount cleaning legal/illegal groupings, symbols, signs and fullwidth digits.
+    for case in data.get("amount_cases", []):
+        value = ledger_common.normalize_amount_text(
+            case["raw"], case.get("strip_symbols", []), case.get("strip_thousands", False)
+        )
+        _assert(value == case["expect_text"], "amount vector %s got %r" % (case["id"], value))
+        steps += 1
+
+    for case in data.get("amount_parse_error_cases", []):
+        normalized = ledger_common.normalize_amount_text(
+            case["raw"], case.get("strip_symbols", []), case.get("strip_thousands", False)
+        )
+        _assert(normalized == case["expect_normalized"], "parse amount vector %s normalized=%r" % (case["id"], normalized))
+        cents, error_code = ledger_common.parse_decimal_cents(normalized, 2)
+        _assert(
+            cents is None and error_code == case["expect_code"],
+            "parse amount vector %s code=%s cents=%r" % (case["id"], error_code, cents),
+        )
+        steps += 1
+
+    # CSV raw record, column, field, row and file caps.
+    header_line = ",".join(ledger_common.STANDARD_HEADERS)
+    for case in data.get("csv_limit_cases", []):
+        kind = case["kind"]
+        if kind == "quoted_escape_overlong":
+            quoted = '"' + ('""' * (ledger_common.MAX_ROW_BYTES // 2 + 16)) + '"'
+            _assert(len(quoted) + 1 > ledger_common.MAX_ROW_BYTES, "quoted escape vector must exceed raw record limit")
+            raw = (header_line + "\n" + quoted + "\n").encode("utf-8")
+            _assert_ledger_error(
+                lambda raw=raw: ledger_common.read_csv_bytes(raw),
+                case["expect_code"],
+                "csv vector " + case["id"],
+            )
+        elif kind == "wide_nonempty":
+            cols = case["columns"]
+            wide_header = ",".join("h%d" % i for i in range(cols))
+            wide_row = ",".join("v%d" % i for i in range(cols))
+            raw = (wide_header + "\n" + wide_row + "\n").encode("utf-8")
+            _assert_ledger_error(
+                lambda raw=raw: ledger_common.read_csv_bytes(raw),
+                case["expect_code"],
+                "csv vector " + case["id"],
+            )
+        elif kind == "wide_ok":
+            cols = case["columns"]
+            wide_header = ",".join("h%d" % i for i in range(cols))
+            wide_row = ",".join("v%d" % i for i in range(cols))
+            raw = (wide_header + "\n" + wide_row + "\n").encode("utf-8")
+            parsed_header, parsed_rows = ledger_common.read_csv_bytes(raw)
+            _assert(
+                len(parsed_header) == cols and len(parsed_rows) == 1 and len(parsed_rows[0][1]) == cols,
+                "csv wide boundary vector mismatch: " + case["id"],
+            )
+        elif kind == "field_utf8_bytes_over":
+            field = "中" * (ledger_common.MAX_FIELD_BYTES // 3 + 8)
+            _assert(
+                len(field) < ledger_common.MAX_FIELD_BYTES
+                and len(field.encode("utf-8")) > ledger_common.MAX_FIELD_BYTES,
+                "multibyte field vector must exceed byte limit without exceeding char count",
+            )
+            raw = ("a,b\n" + field + ",x\n").encode("utf-8")
+            _assert_ledger_error(
+                lambda raw=raw: ledger_common.read_csv_bytes(raw),
+                case["expect_code"],
+                "csv vector " + case["id"],
+            )
+        elif kind == "too_many_rows":
+            row_line = ",".join(["1"] * len(ledger_common.STANDARD_HEADERS))
+            raw = (header_line + "\n" + (row_line + "\n") * case["rows"]).encode("utf-8")
+            _assert_ledger_error(
+                lambda raw=raw: ledger_common.read_csv_bytes(raw),
+                case["expect_code"],
+                "csv vector " + case["id"],
+            )
+        elif kind == "file_over_small_threshold":
+            old_csv_cap = ledger_common.MAX_CSV_BYTES
+            try:
+                ledger_common.MAX_CSV_BYTES = case["threshold"]
+                payload = (b"x" * (case["threshold"] + 1))
+                _assert_ledger_error(
+                    lambda payload=payload: ledger_common.read_csv_bytes(payload),
+                    case["expect_code"],
+                    "csv vector " + case["id"],
+                )
+            finally:
+                ledger_common.MAX_CSV_BYTES = old_csv_cap
+        elif kind == "xlsx_file_over_small_threshold":
+            payload = _make_synthetic_xlsx('<c r="A2" t="inlineStr"><is><t>合成</t></is></c>')
+            _assert(len(payload) > case["threshold"], "xlsx payload must exceed small threshold")
+            old_xlsx_cap = ledger_common.MAX_XLSX_ZIP_BYTES
+            try:
+                ledger_common.MAX_XLSX_ZIP_BYTES = case["threshold"]
+                _assert_ledger_error(
+                    lambda payload=payload: ledger_common.read_xlsx_bytes(payload),
+                    case["expect_code"],
+                    "csv/xlsx vector " + case["id"],
+                )
+            finally:
+                ledger_common.MAX_XLSX_ZIP_BYTES = old_xlsx_cap
+        else:
+            raise TestFailure("unknown csv limit vector kind: " + kind)
+        steps += 1
+
+    # Malicious XLSX small zip-bomb budgets, wide columns, UTF-16 DTD and shared formula.
+    for case in data.get("xlsx_security_cases", []):
+        kind = case["kind"]
+        if kind == "xml_entry_over_small_threshold":
+            styles = (
+                b'<?xml version="1.0" encoding="UTF-8"?>'
+                b'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                b'<cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="0"/></cellXfs>'
+                + (b" " * case.get("padding", 0))
+                + b"</styleSheet>"
+            )
+            payload = _make_synthetic_xlsx('<c r="A2" t="inlineStr"><is><t>abc</t></is></c>', styles_xml=styles)
+            _assert(len(payload) < case["threshold"], "compressed styles payload must stay below small XML threshold")
+            old_xml_cap = ledger_common.MAX_XML_BYTES
+            try:
+                ledger_common.MAX_XML_BYTES = case["threshold"]
+                _assert_ledger_error(
+                    lambda payload=payload: ledger_common.read_xlsx_bytes(payload),
+                    case["expect_code"],
+                    "xlsx security vector " + case["id"],
+                )
+            finally:
+                ledger_common.MAX_XML_BYTES = old_xml_cap
+        elif kind == "cumulative_xml_small_threshold":
+            payload = _make_synthetic_xlsx('<c r="A2" t="inlineStr"><is><t>abc</t></is></c>')
+            old_total_xml = ledger_common.MAX_TOTAL_XML_BYTES
+            try:
+                ledger_common.MAX_TOTAL_XML_BYTES = case["threshold"]
+                _assert_ledger_error(
+                    lambda payload=payload: ledger_common.read_xlsx_bytes(payload),
+                    case["expect_code"],
+                    "xlsx security vector " + case["id"],
+                )
+            finally:
+                ledger_common.MAX_TOTAL_XML_BYTES = old_total_xml
+        elif kind == "wide_column":
+            payload = _make_synthetic_xlsx(
+                '<c r="A2" t="inlineStr"><is><t>支出</t></is></c>'
+                '<c r="%s" t="inlineStr"><is><t>x</t></is></c>' % case["cell_ref"]
+            )
+            _assert_ledger_error(
+                lambda payload=payload: ledger_common.read_xlsx_bytes(payload),
+                case["expect_code"],
+                "xlsx security vector " + case["id"],
+            )
+        elif kind == "utf16_dtd":
+            raw_sheet = '<!DOCTYPE foo [<!ENTITY xxe "boom">]><worksheet/>'.encode("utf-16")
+            payload = _make_synthetic_xlsx("", raw_sheet=raw_sheet)
+            _assert_ledger_error(
+                lambda payload=payload: ledger_common.read_xlsx_bytes(payload),
+                case["expect_code"],
+                "xlsx security vector " + case["id"],
+            )
+        elif kind == "formula_shared":
+            raw_sheet = (
+                b'<?xml version="1.0" encoding="UTF-8"?>'
+                b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                b'<sheetData><row r="1"><c r="A1"><f t="shared" ref="A1:A2" si="0">1+1</f><v>2</v></c>'
+                b'</row></sheetData></worksheet>'
+            )
+            payload = _make_synthetic_xlsx("", raw_sheet=raw_sheet)
+            _assert_ledger_error(
+                lambda payload=payload: ledger_common.read_xlsx_bytes(payload),
+                case["expect_code"],
+                "xlsx security vector " + case["id"],
+            )
+        else:
+            raise TestFailure("unknown xlsx security vector kind: " + kind)
+        steps += 1
+
+    # Missing-item row filtering: foreign snapshots, disabled/unsupported/unknown
+    # currency skip the row; missing group/category, repeated account refs and
+    # duplicate member occurrences are reported deterministically.
+    for case in data.get("missing_item_filter_cases", []):
+        kind = case["kind"]
+        currencies = [
+            {
+                "code": code,
+                "name": "合成" + code,
+                "decimals": 2,
+                "enabled": True,
+                "deleted": False,
+                "decimals_unknown": False,
+            }
+            for code in case.get("context_currencies", ["CNY"])
+        ]
+        if kind == "disabled_currency":
+            currencies.append({
+                "code": "KWD",
+                "name": "合成KWD",
+                "decimals": 2,
+                "enabled": False,
+                "deleted": False,
+                "decimals_unknown": False,
+            })
+        elif kind == "unsupported_decimals_currency":
+            currencies.append({
+                "code": "KWD",
+                "name": "合成KWD",
+                "decimals": 3,
+                "enabled": True,
+                "deleted": False,
+                "decimals_unknown": False,
+            })
+        ctx_obj = {
+            "schema": "rstar-book-context.v1",
+            "base_currency": "CNY",
+            "currencies": currencies,
+            "accounts": ["示例银行卡"],
+            "members": [],
+            "groups": {"支出": {"餐饮": ["咖啡"]}, "借贷": {"借出": ["借出"]}},
+        }
+        if kind == "duplicate_member_three":
+            ctx_obj["members"] = [case["member"]] * case["expect_candidates"]
+        ctx = ledger_common.validate_strict_context(ctx_obj)
+
+        def _filter_row(
+            row_type="支出", group="餐饮", category="咖啡", amount="1.00",
+            account="缺账户", currency="CNY", member="", orig="", rate="",
+        ):
+            return [
+                row_type, "2026-08-15 10:00:00", group, category, amount, account,
+                "", "", "", "", "", member, "", currency, "", "", orig, rate,
+            ]
+
+        if kind == "snapshot_orig_only":
+            rows = [(2, _filter_row(currency="USD", orig="", rate="7000"))]
+        elif kind == "snapshot_rate_only":
+            rows = [(2, _filter_row(currency="USD", orig="10.00", rate=""))]
+        elif kind == "snapshot_rate_mismatch":
+            rows = [(2, _filter_row(currency="USD", amount="1.00", orig="10.00", rate="7000"))]
+        elif kind in ("disabled_currency", "unsupported_decimals_currency"):
+            rows = [(2, _filter_row(currency="KWD"))]
+        elif kind == "unknown_currency_code":
+            rows = [(2, _filter_row(currency=case["currency"]))]
+        elif kind == "missing_group_and_category":
+            rows = [(2, _filter_row(group="缺大类", category="缺小类", account="缺账户"))]
+        elif kind == "repeated_missing_account":
+            rows = [(2, _filter_row(account="缺账户")), (3, _filter_row(account="缺账户"))]
+        elif kind == "duplicate_member_three":
+            rows = [(2, _filter_row(
+                row_type="借贷", group="借出", category="借出",
+                account="示例银行卡", member=case["member"],
+            ))]
+        else:
+            raise TestFailure("unknown missing-item filter kind: " + kind)
+
+        inventory = ledger_common.build_missing_items(ledger_common.STANDARD_HEADERS, rows, ctx)
+        if kind == "missing_group_and_category":
+            items = inventory["missing_items"]
+            _assert(inventory["total_count"] == case["expect_total"], "missing group/category total mismatch: " + case["id"])
+            _assert(
+                set(item["kind"] for item in items) == set(case["expect_kinds"]),
+                "missing group/category kinds mismatch: " + case["id"],
+            )
+            cat_items = [item for item in items if item["kind"] == "category"]
+            _assert(
+                len(cat_items) == 1 and cat_items[0]["parent_group_name"] == case["expect_category_parent"],
+                "missing category parent mismatch: " + case["id"],
+            )
+        elif kind == "repeated_missing_account":
+            item = inventory["missing_items"][0]
+            _assert(
+                inventory["total_count"] == case["expect_total"]
+                and item["kind"] == "account"
+                and item["reference_count"] == case["expect_reference_count"]
+                and item["referenced_rows"] == case["expect_rows"],
+                "repeated missing account mismatch: " + case["id"],
+            )
+        elif kind == "duplicate_member_three":
+            item = inventory["missing_items"][0]
+            _assert(
+                inventory["total_count"] == 1
+                and item["kind"] == "member"
+                and item["name"] == case["member"]
+                and item["ambiguous"] is True
+                and item["candidates"] == [case["member"]] * case["expect_candidates"],
+                "duplicate member three-occurrence mismatch: " + case["id"],
+            )
+        else:
+            _assert(
+                inventory["total_count"] == case["expect_total"] and inventory["missing_items"] == [],
+                "row-filter skipped case mismatch: " + case["id"],
+            )
+        steps += 1
+
+    return steps
+
+
+def test_import_vectors_cli(layout):
+    skill_dir = layout["skill_dir"]
+    vec_path = os.path.join(skill_dir, "test-vectors", "import-vectors-cases.json")
+    with open(vec_path, "r", encoding="utf-8") as handle:
+        data = json.load(handle)
+    _assert(data.get("schema") == "rstar-import-vectors-cases.v1", "import vectors schema mismatch")
+    std_header = list(ledger_common.STANDARD_HEADERS)
+    std_bindings = dict((name, name) for name in std_header)
+    steps = 0
+    tmp = tempfile.mkdtemp(prefix="rstar-import-vectors-cli-")
+    try:
+        # 1) Full missing-items inventory JSON: exact counts/items, only explicit
+        # file written, summary and errors never echo names/paths.
+        for case in data.get("missing_items_expected_cases", []):
+            case_dir = os.path.join(tmp, "inventory-" + case["id"])
+            os.makedirs(case_dir)
+            ctx_path = os.path.join(case_dir, "context.json")
+            _write_json_file(ctx_path, case["context"])
+            with open(ctx_path, "rb") as handle:
+                ctx_raw = handle.read()
+            src_raw = ledger_common.write_csv_bytes(std_header, case["rows"], include_bom=True)
+            src_path = os.path.join(case_dir, "source.csv")
+            with open(src_path, "wb") as handle:
+                handle.write(src_raw)
+            draft = _mapping_draft(
+                std_header, src_raw, ctx_raw, std_bindings,
+                {"mode": "direct"}, {"mode": "standard"},
+            )
+            draft_path = os.path.join(case_dir, "mapping.draft.json")
+            _write_json_file(draft_path, draft)
+            out_path = os.path.join(case_dir, "missing-items.json")
+            entries_before = set(os.listdir(case_dir))
+            rc, out, err = _run_cli(safe_convert.main, [
+                "missing-items", "--source", src_path, "--mapping", draft_path,
+                "--context", ctx_path, "--out", out_path,
+            ])
+            _assert(rc == 0, "missing-items expected case failed: %s %s %s" % (case["id"], out, err))
+            entries_after = set(os.listdir(case_dir))
+            _assert(
+                entries_after - entries_before == {"missing-items.json"},
+                "missing-items wrote unexpected files: " + case["id"],
+            )
+            summary = _last_json_line(out)
+            expected_total = sum(case["expected_counts"].values())
+            _assert(
+                summary.get("ok") is True
+                and summary.get("mode") == "strict_context"
+                and summary.get("deliverable") is True
+                and summary.get("command") == "missing-items"
+                and summary.get("total_errors") == 0
+                and summary.get("missing_item_count") == expected_total
+                and summary.get("missing_items_truncated") is False,
+                "missing-items summary mismatch: %s" % out,
+            )
+            for leaked in ("缺账户", "缺小类A", "缺小类B", "缺成员", "合成库存", str(tmp)):
+                _assert(leaked not in out and leaked not in err, "missing-items summary leaked name/path: " + leaked)
+            with open(out_path, "rb") as handle:
+                inventory_raw = handle.read()
+            _assert(summary.get("output_sha256") == _sha256_bytes(inventory_raw), "missing-items output hash mismatch")
+            _assert(b"h1:" not in inventory_raw, "missing-items inventory must not contain h1 keys")
+            inventory = json.loads(inventory_raw.decode("utf-8"))
+            _assert(
+                inventory.get("schema") == "rstar-missing-items.v1"
+                and inventory.get("ok") is True
+                and inventory.get("mode") == "strict_context"
+                and inventory.get("deliverable") is True
+                and inventory.get("command") == "missing-items"
+                and inventory.get("mapping_status") == "draft"
+                and inventory.get("source_format") == "csv"
+                and inventory.get("total_errors") == 0
+                and inventory.get("input_data_rows") == len(case["rows"])
+                and inventory.get("output_data_rows") == len(case["rows"])
+                and inventory.get("excluded_count") == 0
+                and inventory.get("missing_item_count") == expected_total
+                and inventory.get("missing_item_counts") == case["expected_counts"]
+                and inventory.get("missing_items_truncated") is False,
+                "missing-items inventory shape mismatch: " + case["id"],
+            )
+            _assert(
+                inventory.get("missing_items") == case["expected_items"],
+                "missing-items expected items mismatch: " + case["id"],
+            )
+            steps += 1
+
+        # 2) Ambiguous auto dates need explicit user confirmation; preview and
+        # confirm both fail without writing outputs or echoing source values.
+        for case in data.get("needs_user_confirmation_cases", []):
+            case_dir = os.path.join(tmp, "confirm-" + case["id"])
+            os.makedirs(case_dir)
+            ctx_path = os.path.join(case_dir, "context.json")
+            ctx_raw = _make_import_context(ctx_path, {"支出": {"餐饮": ["咖啡"]}})
+            row = [
+                "支出", case["date_text"], "餐饮", "咖啡", "12.34", "示例银行卡",
+                "", "", "", "", "", "", "合成待确认", "CNY", "", "", "", "",
+            ]
+            src_raw = ledger_common.write_csv_bytes(std_header, [row], include_bom=True)
+            src_path = os.path.join(case_dir, "source.csv")
+            with open(src_path, "wb") as handle:
+                handle.write(src_raw)
+            draft = _mapping_draft(
+                std_header, src_raw, ctx_raw, std_bindings,
+                {"mode": "direct"}, {"mode": "auto"},
+            )
+            draft_path = os.path.join(case_dir, "mapping.draft.json")
+            _write_json_file(draft_path, draft)
+            confirmed_path = os.path.join(case_dir, "mapping.confirmed.json")
+            rc, out, err = _run_cli(safe_convert.main, [
+                "preview", "--source", src_path, "--mapping", draft_path, "--context", ctx_path,
+            ])
+            _assert(rc == 1, "ambiguous date preview should fail: %s %s" % (out, err))
+            _assert(
+                _last_json_line(out)["errors"][0]["code"] == case["expect_code"],
+                "ambiguous date preview code mismatch: " + case["id"],
+            )
+            _assert(
+                case["date_text"] not in out and case["date_text"] not in err
+                and str(tmp) not in (out + err),
+                "ambiguous date preview leaked source/path: " + case["id"],
+            )
+            rc, out, err = _run_cli(safe_convert.main, [
+                "confirm", "--source", src_path, "--mapping", draft_path,
+                "--context", ctx_path, "--out", confirmed_path,
+            ], stdin_text="CONFIRM\n")
+            _assert(rc == 1, "ambiguous date confirm should fail: %s %s" % (out, err))
+            _assert(
+                _last_json_line(out)["errors"][0]["code"] == case["expect_code"],
+                "ambiguous date confirm code mismatch: " + case["id"],
+            )
+            _assert(
+                case["date_text"] not in out and case["date_text"] not in err
+                and str(tmp) not in (out + err),
+                "ambiguous date confirm leaked source/path: " + case["id"],
+            )
+            _assert(not os.path.exists(confirmed_path), "ambiguous date confirm wrote output: " + case["id"])
+            _assert(
+                set(os.listdir(case_dir)) == {"context.json", "source.csv", "mapping.draft.json"},
+                "ambiguous date confirm left unexpected files: " + case["id"],
+            )
+            steps += 1
+
+        # 3) Signed/direct amount policies: valid rows confirm+run+validate+verify;
+        # invalid groupings fail deterministically without silent cleanup or output.
+        for case in data.get("amount_policy_cases", []):
+            case_dir = os.path.join(tmp, "amount-" + case["id"])
+            os.makedirs(case_dir)
+            ctx_path = os.path.join(case_dir, "context.json")
+            ctx_raw = _make_import_context(
+                ctx_path,
+                {"支出": {"餐饮": ["咖啡"]}, "收入": {"餐饮": ["咖啡"]}},
+            )
+            row = [
+                case["source_type"], "2026-08-15 10:00:00", "餐饮", "咖啡",
+                case["raw_amount"], "示例银行卡", "", "", "", "", "", "",
+                "合成金额策略", "CNY", "", "", "", "",
+            ]
+            src_raw = ledger_common.write_csv_bytes(std_header, [row], include_bom=True)
+            src_path = os.path.join(case_dir, "source.csv")
+            with open(src_path, "wb") as handle:
+                handle.write(src_raw)
+            draft = _mapping_draft(
+                std_header, src_raw, ctx_raw, std_bindings,
+                case["amount_strategy"], {"mode": "standard"},
+            )
+            draft_path = os.path.join(case_dir, "mapping.draft.json")
+            _write_json_file(draft_path, draft)
+            confirmed_path = os.path.join(case_dir, "mapping.confirmed.json")
+            if case["expect_ok"]:
+                rc, out, err = _run_cli(safe_convert.main, [
+                    "preview", "--source", src_path, "--mapping", draft_path, "--context", ctx_path,
+                ])
+                _assert(rc == 0, "amount policy preview failed: %s %s %s" % (case["id"], out, err))
+                rc, out, err = _run_cli(safe_convert.main, [
+                    "confirm", "--source", src_path, "--mapping", draft_path,
+                    "--context", ctx_path, "--out", confirmed_path,
+                ], stdin_text="CONFIRM\n")
+                _assert(rc == 0, "amount policy confirm failed: %s %s %s" % (case["id"], out, err))
+                _assert(
+                    _last_json_line(out).get("mapping_status") == "confirmed",
+                    "amount policy confirm status mismatch: " + case["id"],
+                )
+                out_csv = os.path.join(case_dir, "out.csv")
+                receipts = os.path.join(case_dir, "receipts")
+                rc, out, err = _run_cli(safe_convert.main, [
+                    "run", "--source", src_path, "--mapping", confirmed_path,
+                    "--context", ctx_path, "--out", out_csv, "--receipt-dir", receipts,
+                ])
+                _assert(rc == 0, "amount policy run failed: %s %s %s" % (case["id"], out, err))
+                run_payload = _last_json_line(out)
+                _assert(
+                    run_payload.get("ok") is True
+                    and run_payload.get("mode") == "strict_context"
+                    and run_payload.get("deliverable") is True
+                    and run_payload.get("verdict") == "ok"
+                    and run_payload.get("input_data_rows") == 1
+                    and run_payload.get("output_data_rows") == 1
+                    and run_payload.get("excluded_count") == 0,
+                    "amount policy run payload mismatch: " + case["id"],
+                )
+                with open(out_csv, "rb") as handle:
+                    out_raw = handle.read()
+                _assert(
+                    run_payload.get("output_sha256") == _sha256_bytes(out_raw),
+                    "amount policy output hash mismatch: " + case["id"],
+                )
+                _assert(b"h1:" not in out_raw, "amount policy output contains h1: " + case["id"])
+                out_header, out_rows = ledger_common.read_csv_bytes(out_raw)
+                _assert(
+                    tuple(out_header) == ledger_common.STANDARD_HEADERS and len(out_rows) == 1,
+                    "amount policy output shape mismatch: " + case["id"],
+                )
+                cells = out_rows[0][1]
+                _assert(
+                    len(cells) == len(ledger_common.STANDARD_HEADERS)
+                    and cells[0] == case["expect_type"]
+                    and cells[4] == case["expect_amount"],
+                    "amount policy output row mismatch: %s -> %s" % (case["id"], cells),
+                )
+                rc, out, err = _run_cli(validate_ledger_table.main, [
+                    out_csv, "--ledger-context", ctx_path, "--json",
+                ])
+                _assert(rc == 0, "amount policy strict validation failed: %s %s" % (out, err))
+                val_payload = _last_json_line(out)
+                _assert(
+                    val_payload.get("ok") is True
+                    and val_payload.get("mode") == "strict_context"
+                    and val_payload.get("deliverable") is True
+                    and val_payload.get("format") == "csv"
+                    and val_payload.get("rows") == 1
+                    and val_payload.get("total_errors") == 0
+                    and val_payload.get("errors") == [],
+                    "amount policy validation payload mismatch: " + case["id"],
+                )
+                rc, out, err = _run_cli(safe_convert.main, [
+                    "verify", "--source", src_path, "--mapping", confirmed_path,
+                    "--context", ctx_path, "--artifact", out_csv, "--receipt-dir", receipts,
+                ])
+                _assert(rc == 0, "amount policy verify failed: %s %s" % (out, err))
+                verify_payload = _last_json_line(out)
+                _assert(
+                    verify_payload.get("ok") is True
+                    and verify_payload.get("mode") == "strict_context"
+                    and verify_payload.get("deliverable") is True
+                    and verify_payload.get("verdict") == "ok"
+                    and verify_payload.get("output_sha256") == run_payload.get("output_sha256"),
+                    "amount policy verify payload mismatch: " + case["id"],
+                )
+            else:
+                expected_code = case["expect_code"]
+                rc, out, err = _run_cli(safe_convert.main, [
+                    "preview", "--source", src_path, "--mapping", draft_path, "--context", ctx_path,
+                ])
+                _assert(rc == 1, "invalid amount preview should fail: %s %s %s" % (case["id"], out, err))
+                _assert(
+                    _last_json_line(out)["errors"][0]["code"] == expected_code,
+                    "invalid amount preview code mismatch: " + case["id"],
+                )
+                _assert(
+                    case["raw_amount"] not in out and case["raw_amount"] not in err
+                    and str(tmp) not in (out + err),
+                    "invalid amount preview leaked value/path: " + case["id"],
+                )
+                rc, out, err = _run_cli(safe_convert.main, [
+                    "confirm", "--source", src_path, "--mapping", draft_path,
+                    "--context", ctx_path, "--out", confirmed_path,
+                ], stdin_text="CONFIRM\n")
+                _assert(rc == 1, "invalid amount confirm should fail: %s %s %s" % (case["id"], out, err))
+                _assert(
+                    _last_json_line(out)["errors"][0]["code"] == expected_code,
+                    "invalid amount confirm code mismatch: " + case["id"],
+                )
+                _assert(
+                    case["raw_amount"] not in out and case["raw_amount"] not in err
+                    and str(tmp) not in (out + err),
+                    "invalid amount confirm leaked value/path: " + case["id"],
+                )
+                _assert(not os.path.exists(confirmed_path), "invalid amount confirm wrote mapping: " + case["id"])
+                _assert(
+                    set(os.listdir(case_dir)) == {"context.json", "source.csv", "mapping.draft.json"},
+                    "invalid amount left unexpected files: " + case["id"],
+                )
+            steps += 1
+
+        # 4) Formula-looking text (= + - @) roundtrips through v1 CSV/XLSX as
+        # literal cell text: strict validation/verify pass, no formula tags, no h1.
+        rt = data.get("formula_roundtrip")
+        _assert(isinstance(rt, dict), "missing formula_roundtrip vectors")
+        fixture_path = os.path.join(skill_dir, *rt["fixture"].split("/"))
+        _assert(os.path.isfile(fixture_path), "missing formula expected CSV fixture")
+        with open(fixture_path, "rb") as handle:
+            fixture_raw = handle.read()
+        expected_raw = ledger_common.write_csv_bytes(
+            ledger_common.STANDARD_HEADERS, rt["rows"], include_bom=True
+        )
+        _assert(fixture_raw == expected_raw, "formula fixture is not exact expected v1 CSV bytes")
+        _assert(b"h1:" not in fixture_raw, "formula fixture contains h1:")
+        all_cells = [cell for row in rt["rows"] for cell in row]
+        for prefix in rt["formula_prefixes"]:
+            _assert(
+                any(cell.startswith(prefix) for cell in all_cells),
+                "formula vector missing prefix: " + prefix,
+            )
+        case_dir = os.path.join(tmp, "formula-roundtrip")
+        os.makedirs(case_dir)
+        ctx_path = os.path.join(case_dir, "context.json")
+        _write_json_file(ctx_path, rt["context"])
+        with open(ctx_path, "rb") as handle:
+            ctx_raw = handle.read()
+        src_path = os.path.join(case_dir, "source.csv")
+        with open(src_path, "wb") as handle:
+            handle.write(fixture_raw)
+        draft = _mapping_draft(
+            std_header, fixture_raw, ctx_raw, std_bindings,
+            {"mode": "direct"}, {"mode": "standard"},
+        )
+        draft_path = os.path.join(case_dir, "mapping.draft.json")
+        _write_json_file(draft_path, draft)
+        confirmed_path = os.path.join(case_dir, "mapping.confirmed.json")
+        rc, out, err = _run_cli(safe_convert.main, [
+            "preview", "--source", src_path, "--mapping", draft_path, "--context", ctx_path,
+        ])
+        _assert(rc == 0, "formula preview failed: %s %s" % (out, err))
+        rc, out, err = _run_cli(safe_convert.main, [
+            "confirm", "--source", src_path, "--mapping", draft_path,
+            "--context", ctx_path, "--out", confirmed_path,
+        ], stdin_text="CONFIRM\n")
+        _assert(rc == 0, "formula confirm failed: %s %s" % (out, err))
+
+        csv_out = os.path.join(case_dir, "formula.out.csv")
+        csv_receipts = os.path.join(case_dir, "receipts-csv")
+        rc, out, err = _run_cli(safe_convert.main, [
+            "run", "--source", src_path, "--mapping", confirmed_path,
+            "--context", ctx_path, "--out", csv_out, "--receipt-dir", csv_receipts,
+        ])
+        _assert(rc == 0, "formula CSV run failed: %s %s" % (out, err))
+        csv_run = _last_json_line(out)
+        _assert(
+            csv_run.get("ok") is True
+            and csv_run.get("mode") == "strict_context"
+            and csv_run.get("deliverable") is True
+            and csv_run.get("verdict") == "ok"
+            and csv_run.get("input_data_rows") == len(rt["rows"])
+            and csv_run.get("output_data_rows") == len(rt["rows"])
+            and csv_run.get("excluded_count") == 0,
+            "formula CSV run payload mismatch: " + out,
+        )
+        with open(csv_out, "rb") as handle:
+            csv_out_raw = handle.read()
+        _assert(csv_out_raw == fixture_raw, "formula CSV roundtrip bytes differ from expected fixture")
+        _assert(csv_run.get("output_sha256") == _sha256_bytes(csv_out_raw), "formula CSV output hash mismatch")
+        _assert(b"h1:" not in csv_out_raw, "formula CSV output contains h1:")
+        rc, out, err = _run_cli(safe_convert.main, [
+            "verify", "--source", src_path, "--mapping", confirmed_path,
+            "--context", ctx_path, "--artifact", csv_out, "--receipt-dir", csv_receipts,
+        ])
+        _assert(rc == 0, "formula CSV verify failed: %s %s" % (out, err))
+        csv_verify = _last_json_line(out)
+        _assert(
+            csv_verify.get("ok") is True
+            and csv_verify.get("mode") == "strict_context"
+            and csv_verify.get("deliverable") is True
+            and csv_verify.get("verdict") == "ok"
+            and csv_verify.get("output_sha256") == csv_run.get("output_sha256"),
+            "formula CSV verify payload mismatch: " + out,
+        )
+        rc, out, err = _run_cli(validate_ledger_table.main, [
+            csv_out, "--ledger-context", ctx_path, "--json",
+        ])
+        _assert(rc == 0, "formula CSV strict validation failed: %s %s" % (out, err))
+        val_csv = _last_json_line(out)
+        _assert(
+            val_csv.get("ok") is True
+            and val_csv.get("mode") == "strict_context"
+            and val_csv.get("deliverable") is True
+            and val_csv.get("format") == "csv"
+            and val_csv.get("rows") == len(rt["rows"])
+            and val_csv.get("total_errors") == 0
+            and val_csv.get("errors") == [],
+            "formula CSV validation payload mismatch: " + out,
+        )
+
+        xlsx_out = os.path.join(case_dir, "formula.out.xlsx")
+        xlsx_receipts = os.path.join(case_dir, "receipts-xlsx")
+        rc, out, err = _run_cli(safe_convert.main, [
+            "run", "--source", src_path, "--mapping", confirmed_path,
+            "--context", ctx_path, "--out", xlsx_out, "--receipt-dir", xlsx_receipts,
+        ])
+        _assert(rc == 0, "formula XLSX run failed: %s %s" % (out, err))
+        xlsx_run = _last_json_line(out)
+        _assert(
+            xlsx_run.get("ok") is True
+            and xlsx_run.get("mode") == "strict_context"
+            and xlsx_run.get("deliverable") is True
+            and xlsx_run.get("verdict") == "ok"
+            and xlsx_run.get("input_data_rows") == len(rt["rows"])
+            and xlsx_run.get("output_data_rows") == len(rt["rows"])
+            and xlsx_run.get("excluded_count") == 0,
+            "formula XLSX run payload mismatch: " + out,
+        )
+        with open(xlsx_out, "rb") as handle:
+            xlsx_raw = handle.read()
+        _assert(xlsx_run.get("output_sha256") == _sha256_bytes(xlsx_raw), "formula XLSX output hash mismatch")
+        rc, out, err = _run_cli(safe_convert.main, [
+            "verify", "--source", src_path, "--mapping", confirmed_path,
+            "--context", ctx_path, "--artifact", xlsx_out, "--receipt-dir", xlsx_receipts,
+        ])
+        _assert(rc == 0, "formula XLSX verify failed: %s %s" % (out, err))
+        xlsx_verify = _last_json_line(out)
+        _assert(
+            xlsx_verify.get("ok") is True
+            and xlsx_verify.get("mode") == "strict_context"
+            and xlsx_verify.get("deliverable") is True
+            and xlsx_verify.get("verdict") == "ok"
+            and xlsx_verify.get("output_sha256") == xlsx_run.get("output_sha256"),
+            "formula XLSX verify payload mismatch: " + out,
+        )
+        rc, out, err = _run_cli(validate_ledger_table.main, [
+            xlsx_out, "--ledger-context", ctx_path, "--json",
+        ])
+        _assert(rc == 0, "formula XLSX strict validation failed: %s %s" % (out, err))
+        val_xlsx = _last_json_line(out)
+        _assert(
+            val_xlsx.get("ok") is True
+            and val_xlsx.get("mode") == "strict_context"
+            and val_xlsx.get("deliverable") is True
+            and val_xlsx.get("format") == "xlsx"
+            and val_xlsx.get("rows") == len(rt["rows"])
+            and val_xlsx.get("total_errors") == 0
+            and val_xlsx.get("errors") == [],
+            "formula XLSX validation payload mismatch: " + out,
+        )
+        sheet_name, xlsx_header, xlsx_rows, legacy_flag = ledger_common.read_xlsx_bytes(xlsx_raw)
+        _assert(
+            legacy_flag is False
+            and sheet_name == ledger_common.STANDARD_SHEET_NAME
+            and tuple(xlsx_header) == ledger_common.STANDARD_HEADERS
+            and len(xlsx_rows) == len(rt["rows"]),
+            "formula XLSX roundtrip shape mismatch",
+        )
+        got_rows = [cells for _row_num, cells in xlsx_rows]
+        _assert(got_rows == rt["rows"], "formula XLSX roundtrip rows differ from expected")
+        with zipfile.ZipFile(io.BytesIO(xlsx_raw), "r") as archive:
+            for info in archive.infolist():
+                blob = archive.read(info)
+                _assert(b"h1:" not in blob, "formula XLSX XML contains h1: " + info.filename)
+                _assert(
+                    re.search(rb"<f(?=[\s>/])", blob) is None,
+                    "formula XLSX XML contains formula tag: " + info.filename,
+                )
+        for receipts_dir in (csv_receipts, xlsx_receipts):
+            receipt_files = []
+            for dirpath, _dirnames, filenames in os.walk(receipts_dir):
+                for name in filenames:
+                    if name == "rstar-artifact-receipt.v1.json":
+                        receipt_files.append(os.path.join(dirpath, name))
+            _assert(len(receipt_files) == 1, "formula roundtrip expected one receipt per output")
+            with open(receipt_files[0], "rb") as handle:
+                receipt_raw = handle.read()
+            _assert(
+                b"h1:" not in receipt_raw and str(tmp).encode("utf-8") not in receipt_raw,
+                "formula receipt leaked h1/path",
+            )
+            receipt = json.loads(receipt_raw.decode("utf-8"))
+            _assert(
+                receipt.get("verdict") == "ok" and receipt.get("mode") == "strict_context",
+                "formula receipt verdict mismatch",
+            )
+        steps += 1
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return steps
+
+
 def test_mapping_flow(layout):
     skill_dir = layout["skill_dir"]
     tmp = tempfile.mkdtemp(prefix="rstar-mapping-flow-selftest-")
@@ -4744,7 +5646,11 @@ def main(argv):
         n_scripts = test_ast_purity(layout)
         n_samples = test_templates_and_examples(layout)
         n_vectors = test_vectors(layout)
-        n_security = test_xlsx_security_and_legacy() + test_import_source_normalization(layout)
+        n_security = (
+            test_xlsx_security_and_legacy()
+            + test_import_source_normalization(layout)
+            + test_import_vectors_extra(layout)
+        )
         n_rt = test_roundtrip_and_desensitization()
         n_strict = test_strict_context_enforcement(layout)
         n_wizard = test_make_book_context()
@@ -4753,6 +5659,7 @@ def main(argv):
             + test_mapping_flow(layout)
             + test_third_party_header_vectors(layout)
             + test_missing_items_and_mapping_normalization(layout)
+            + test_import_vectors_cli(layout)
         )
         n_legacy = test_legacy_adapters(layout)
         n_photo_examples = test_photo_examples(layout)

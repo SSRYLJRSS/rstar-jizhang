@@ -64,7 +64,7 @@ python3 scripts/validate_photo_package.py examples/photo-package-sample.zip --le
    ```text
    standard-ledger-v1.md sha256: 6776d8b669deb7ba533a8be4fe1dd5de90b055b09524a3097866927e789ef1bc
    photo-package-v1.md sha256: 86531657fa95d7fc62b98f65890a256d9b3d5a796602037d2a796d041ebfa4d7
-   self_test (packed): PASS (scripts=12, samples=3, vectors=39, security=87, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=61, legacy_adapters=79, photo_examples=5, photo_vectors=82)
+   self_test (packed): PASS (scripts=12, samples=3, vectors=42, security=164, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=82)
    ```
 
    仓库根（repo）：
@@ -72,7 +72,7 @@ python3 scripts/validate_photo_package.py examples/photo-package-sample.zip --le
    ```text
    standard-ledger-v1.md sha256: 6776d8b669deb7ba533a8be4fe1dd5de90b055b09524a3097866927e789ef1bc
    photo-package-v1.md sha256: 86531657fa95d7fc62b98f65890a256d9b3d5a796602037d2a796d041ebfa4d7
-   self_test (repo): PASS (scripts=12, samples=3, vectors=39, security=87, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=61, legacy_adapters=79, photo_examples=5, photo_vectors=82)
+   self_test (repo): PASS (scripts=12, samples=3, vectors=42, security=164, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=82)
    ```
 
 2. `validate_ledger_table.py ... --json` 退出码 `0` 且精确输出（`format` 随输入为 `"csv"` 或 `"xlsx"`，`rows` 随数据变化）：
