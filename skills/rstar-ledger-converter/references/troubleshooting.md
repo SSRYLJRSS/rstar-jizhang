@@ -34,6 +34,20 @@
 | `build_photo_package.py ... --ledger-context <ctx>` | `{"ok":true,"mode":"strict_context","deliverable":true,"command":"build","photos":4}` |
 | `export_photo_package.py ... --ledger-context <ctx>` | `{"ok":true,"mode":"strict_context","deliverable":true,"command":"export","included":4,"missing":0,"unsupported":0,"invalid":0}` |
 
+## 固定适配器错误码（旧 Rstar CSV / 旧 6 表 XLSX）
+
+`convert_rstar_legacy_csv.py` / `convert_rstar_legacy_xlsx.py` 的 `preview`/`confirm`/`run`/`verify` 使用 `--context`，失败同样输出 `{"ok":false,"mode":"strict_context","deliverable":false,"errors":[{"code":"...","detail":"..."}]}`；退出码 `1` 为内容/确认/校验失败，`2` 为参数、context、IO 或扩展名错误。两段交互确认与完整命令见 [onboarding.md](onboarding.md) 第 3 步。
+
+| 错误码 | 原因 | 修复与重跑 |
+|---|---|---|
+| `adapter_header_mismatch` / `adapter_missing_header` / `adapter_unexpected_header` / `adapter_unknown_version` | 源表头与对应旧 Rstar CSV 版本的精确表头/指纹不符，或 `--version` 与源表头不一致/未知 | 不改 adapter、不退到 generic mapping；重新导出源或核对版本后重跑 `preview`，多列/少列/改名/重排都必须拒绝 |
+| `adapter_unsupported_xls` / `unsupported_extension` | 旧 6 表适配器收到二进制 `.xls` 或非 `.xlsx`，或 CSV 适配器收到非 `.csv` | `.xls` 先另存为 `.xlsx`；旧 CSV 用 `.csv`，旧 6 表用 `.xlsx` 后重跑 |
+| `needs_user_confirmation` / `confirmation_aborted` / `confirmation_value_invalid` | 确认时选了「取消并停在待确认」、最终未输入 `CONFIRM`、输入结束或确认值为空；传 `--yes` 则报 `error: unknown option --yes` 退出 `2` | 本地交互重跑 `confirm`，逐项输入候选编号或原文并在最后输入字面量 `CONFIRM`；不接受 `--yes` 或自动确认 |
+| `adapter_confirmation_unreadable` / `adapter_confirmation_invalid` / `adapter_confirmation_mismatch` / `adapter_not_confirmed` / `adapter_version_mismatch` | 确认文件缺失、被手改/篡改、不是 `confirmed`，或源/context/表头/草案哈希已变 | 不要手改确认文件；从当前源与 context 重新 `confirm` 生成确认文件，再 `run`/`verify` |
+| `adapter_missing_sheet` / `adapter_unexpected_sheet` / `adapter_duplicate_sheet` / `adapter_formula_not_allowed` / `invalid_xlsx` / `column_count_mismatch` | 旧 6 表不是且仅是 `支出/收入/转账/借贷/应付/应收` 6 张表、每表 10 列表头不符、数据行超 10 列、含公式或 ZIP/XML 非法 | 从源重新导出标准旧 6 表 XLSX（无公式、无多余表），不要手改 XLSX 内部 XML |
+| `adapter_row_invalid` / `rate_invalid` | 旧行金额字段矛盾、基准行汇率非 identity，或 v3 `汇率e8` 非整数/越界 | 核对源数据与用户确认的数值；v3 需确认 half-up 整数换算，不按浮点改汇率 |
+| `artifact_mismatch` / `receipt_mismatch` / `receipt_missing` / `receipt_snapshot_mismatch` | 输出、确认快照、context 快照或 receipt 缺失/被改，或事后改了源/确认/context | 重新 `run` 生成输出与 `work/receipts/<run-id>/`，再 `verify`；不要手写 receipt 或拿旧产物冒充最终交付 |
+
 ## 症状 / 错误码 → 原因 → 修复 → 重跑
 
 | 症状 / 错误码 | 原因 | 修复与重跑 |

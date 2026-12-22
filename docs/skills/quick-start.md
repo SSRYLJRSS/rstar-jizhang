@@ -61,7 +61,7 @@ sha256sum -c SHA256SUMS
 请先阅读并使用 R星账单转换 Skill（SKILL.md），把下面的账单文件转换为 standard-ledger-v1 18 列 CSV 或 XLSX；如需要打包带图片的账单包，按 photo-package-v1 规范只在本机生成/校验，缺图按规范列明。先确认来源格式和缺失字段，不要猜测账户/分类；只在本机运行脚本，不要上传到云端。我的文件是：<文件名>。
 ```
 
-- **两条路径**：旧 Rstar CSV / 旧 6 表 XLSX 属于固定适配器范围（有版本与合成夹具，当前基线尚无固定适配器脚本，不编造脚本名）；微信支付、支付宝、美团、京东、银行对账单、小星记账、钱迹、鲨鱼记账、随手记 共 9 类第三方来源按 [源格式映射](../../skills/rstar-ledger-converter/references/source-mappings.md) 与 [第三方逐表头说明](../../skills/rstar-ledger-converter/references/third-party-headers/README.md) 走「逐表头说明 + mapping 草案 + 用户确认 + 脚本重放」：模型只写 `work/receipts/mapping.draft.json`，本地 `safe_convert.py preview` 看全部歧义与前后 20 行，用户逐项 `confirm` 生成 `mapping.confirmed.json` 后才由 `safe_convert.py run/verify` 重放；不确定就问用户，不猜歧义金额/日期、不编造未出现列；App 不做第三方直导。完整步骤见 [账单转换 onboarding](../../skills/rstar-ledger-converter/references/onboarding.md)。
+- **两条路径**：旧 Rstar CSV（v4/v1/v2/v3）/ 旧 6 表 XLSX 走固定适配器 `convert_rstar_legacy_csv.py` / `convert_rstar_legacy_xlsx.py`（`preview` → `confirm` 逐项确认并输入 `CONFIRM` → `run` → `verify`，不接受 `--yes`；命令与精确输出见本页第 4 步与 [账单转换 onboarding](../../skills/rstar-ledger-converter/references/onboarding.md)）；小星记账尚未纳入固定适配器（缺当前基线证据与合成 xlsx 夹具，`.xls` 不支持），不要编造其 adapter 命令/参数。微信支付、支付宝、美团、京东、银行对账单、小星记账、钱迹、鲨鱼记账、随手记 共 9 类第三方来源按 [源格式映射](../../skills/rstar-ledger-converter/references/source-mappings.md) 与 [第三方逐表头说明](../../skills/rstar-ledger-converter/references/third-party-headers/README.md) 走「逐表头说明 + mapping 草案 + 用户确认 + 脚本重放」：模型只写 `work/receipts/mapping.draft.json`，本地 `safe_convert.py preview` 看全部歧义与前后 20 行，用户逐项 `confirm` 生成 `mapping.confirmed.json` 后才由 `safe_convert.py run/verify` 重放；不确定就问用户，不猜歧义金额/日期、不编造未出现列；App 不做第三方直导。完整步骤见 [账单转换 onboarding](../../skills/rstar-ledger-converter/references/onboarding.md)。
 
 > 图文包（带图片的账单包）的导入/导出从账单转换 Skill 1.1.0 起提供；1.0.0 只是未发布的基线版本。若你手里的包没有图文包脚本，请只做标准账单转换。
 
@@ -100,7 +100,7 @@ python3 scripts/validate_photo_package.py work/photo-export.zip --ledger-context
 python3 scripts/validate_rule_pack.py templates/minimal.json --lint
 
 # 任一 Skill：跑完整自测（预期退出码 0）
-# 转换 Skill 在解压后的 Skill 根输出 self_test (packed): PASS (scripts=9, samples=3, vectors=39, security=6, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=48, photo_examples=5, photo_vectors=82)；仓库根输出 self_test (repo): PASS (同计数)
+# 转换 Skill 在解压后的 Skill 根输出 self_test (packed): PASS (scripts=12, samples=3, vectors=39, security=6, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=48, legacy_adapters=79, photo_examples=5, photo_vectors=82)；仓库根输出 self_test (repo): PASS (同计数)
 # 规则作者 Skill 退出 0 并输出规范 SHA 与 validation: 130 cases / simulate: 55 cases / override: 21 cases (envelope only) / examples: 2（没有 PASS 行，也没有 {"ok":true}）
 python3 scripts/self_test.py --root .
 ```
@@ -108,6 +108,89 @@ python3 scripts/self_test.py --root .
 缺 `--ledger-context` 时上述表格/photo 校验命令退出码 2 并精确输出 `{"ok":false,"mode":"strict_context","deliverable":false,"errors":[{"code":"context_required","detail":"missing required --ledger-context"}]}`，不输出 `ok:true`；`safe_convert.py` 的 `preview`/`confirm`/`run`/`verify` 使用 `--context`，缺 context 同样退出 2 且 detail 为 `missing required --context`。
 
 在仓库根目录里执行时，把命令开头的 `scripts/` 换成 `skills/rstar-rule-author/scripts/` 或 `skills/rstar-ledger-converter/scripts/` 即可。本轮教程只给文字步骤与可复制命令，不含截图（截图延后到界面定稿后的单独任务）。
+
+### 旧 Rstar CSV / 旧 6 表 XLSX 固定适配器（合成夹具实跑）
+
+固定适配器脚本随包提供：旧 Rstar CSV（v4/v1/v2/v3）用 `scripts/convert_rstar_legacy_csv.py`（`adapter_id: legacy-rstar-csv`、`adapter_version: 1.0.0`），旧 6 表 XLSX 用 `scripts/convert_rstar_legacy_xlsx.py`（`adapter_id: legacy-rstar-6sheet-xlsx`、`adapter_version: 1.0.0`、`source_version: 6sheet`）；共享 `scripts/convert_legacy_common.py`，都必须带严格 `--context`，输出只有标准 18 列 CSV/XLSX（不含 v2 导入键或 `h1:` 内部列），源文件只读。合成夹具与期望输出在 Skill 根的 `examples/legacy-fixtures/`（CSV 有 `rstar-v1-normal.csv`、`rstar-v1-foreign.csv`、`rstar-v2-normal.csv`、`rstar-v2-legacy-columns.csv`、`rstar-v2-refund-clues.csv`、`rstar-v3-normal.csv`、`rstar-v3-rate-e8.csv`、`rstar-v4-normal.csv`，XLSX 有 `rstar-legacy-6sheet.xlsx`、`rstar-legacy-6sheet-refund.xlsx`，同名 `.expected.csv` 是逐字节期望输出），正负向量见 `test-vectors/legacy-adapter-cases.json`。小星记账尚未纳入固定适配器（缺当前基线证据与合成 xlsx 夹具，待另卡补齐后再纳入），二进制 `.xls` 不支持（报 `adapter_unsupported_xls`，退出 `2`，请先另存为 `.xlsx`）；不要编造小星 adapter 命令或参数，小星仍走 9 类第三方路径。App 不做第三方直导；9 类第三方仍按「逐表头说明 + `mapping.draft.json` → 用户逐项 `confirm` → `safe_convert.py run/verify` 重放」。只使用合成夹具，真实账单/个人路径/令牌不进对话、示例或提交。
+
+以下每条均为可复制单行命令（在 Skill 根目录执行；旧 CSV v1/v2/v3/v4 共用同一组命令，默认按精确表头指纹自动识别版本，也可加 `--version v1|v2|v3|v4`；XLSX 可加 `--version 6sheet`）：
+
+PowerShell：
+
+```powershell
+py -3 scripts\convert_rstar_legacy_csv.py preview --source examples\legacy-fixtures\rstar-v4-normal.csv --context examples\sample-ledger-context.json
+py -3 scripts\convert_rstar_legacy_csv.py confirm --source examples\legacy-fixtures\rstar-v4-normal.csv --context examples\sample-ledger-context.json --out work\receipts\v4.confirmed.json
+py -3 scripts\convert_rstar_legacy_csv.py run --source examples\legacy-fixtures\rstar-v4-normal.csv --confirmed work\receipts\v4.confirmed.json --context examples\sample-ledger-context.json --out work\output\v4.csv --receipt-dir work\receipts
+py -3 scripts\convert_rstar_legacy_csv.py verify --source examples\legacy-fixtures\rstar-v4-normal.csv --confirmed work\receipts\v4.confirmed.json --context examples\sample-ledger-context.json --artifact work\output\v4.csv --receipt-dir work\receipts
+py -3 scripts\convert_rstar_legacy_xlsx.py preview --source examples\legacy-fixtures\rstar-legacy-6sheet.xlsx --context examples\sample-ledger-context.json
+py -3 scripts\convert_rstar_legacy_xlsx.py confirm --source examples\legacy-fixtures\rstar-legacy-6sheet.xlsx --context examples\sample-ledger-context.json --out work\receipts\6sheet.confirmed.json
+py -3 scripts\convert_rstar_legacy_xlsx.py run --source examples\legacy-fixtures\rstar-legacy-6sheet.xlsx --confirmed work\receipts\6sheet.confirmed.json --context examples\sample-ledger-context.json --out work\output\6sheet.csv --receipt-dir work\receipts
+py -3 scripts\convert_rstar_legacy_xlsx.py verify --source examples\legacy-fixtures\rstar-legacy-6sheet.xlsx --confirmed work\receipts\6sheet.confirmed.json --context examples\sample-ledger-context.json --artifact work\output\6sheet.csv --receipt-dir work\receipts
+```
+
+CMD：
+
+```bat
+py -3 scripts\convert_rstar_legacy_csv.py preview --source examples\legacy-fixtures\rstar-v4-normal.csv --context examples\sample-ledger-context.json
+py -3 scripts\convert_rstar_legacy_csv.py confirm --source examples\legacy-fixtures\rstar-v4-normal.csv --context examples\sample-ledger-context.json --out work\receipts\v4.confirmed.json
+py -3 scripts\convert_rstar_legacy_csv.py run --source examples\legacy-fixtures\rstar-v4-normal.csv --confirmed work\receipts\v4.confirmed.json --context examples\sample-ledger-context.json --out work\output\v4.csv --receipt-dir work\receipts
+py -3 scripts\convert_rstar_legacy_csv.py verify --source examples\legacy-fixtures\rstar-v4-normal.csv --confirmed work\receipts\v4.confirmed.json --context examples\sample-ledger-context.json --artifact work\output\v4.csv --receipt-dir work\receipts
+py -3 scripts\convert_rstar_legacy_xlsx.py preview --source examples\legacy-fixtures\rstar-legacy-6sheet.xlsx --context examples\sample-ledger-context.json
+py -3 scripts\convert_rstar_legacy_xlsx.py confirm --source examples\legacy-fixtures\rstar-legacy-6sheet.xlsx --context examples\sample-ledger-context.json --out work\receipts\6sheet.confirmed.json
+py -3 scripts\convert_rstar_legacy_xlsx.py run --source examples\legacy-fixtures\rstar-legacy-6sheet.xlsx --confirmed work\receipts\6sheet.confirmed.json --context examples\sample-ledger-context.json --out work\output\6sheet.csv --receipt-dir work\receipts
+py -3 scripts\convert_rstar_legacy_xlsx.py verify --source examples\legacy-fixtures\rstar-legacy-6sheet.xlsx --confirmed work\receipts\6sheet.confirmed.json --context examples\sample-ledger-context.json --artifact work\output\6sheet.csv --receipt-dir work\receipts
+```
+
+macOS / Linux：
+
+```sh
+python3 scripts/convert_rstar_legacy_csv.py preview --source examples/legacy-fixtures/rstar-v4-normal.csv --context examples/sample-ledger-context.json
+python3 scripts/convert_rstar_legacy_csv.py confirm --source examples/legacy-fixtures/rstar-v4-normal.csv --context examples/sample-ledger-context.json --out work/receipts/v4.confirmed.json
+python3 scripts/convert_rstar_legacy_csv.py run --source examples/legacy-fixtures/rstar-v4-normal.csv --confirmed work/receipts/v4.confirmed.json --context examples/sample-ledger-context.json --out work/output/v4.csv --receipt-dir work/receipts
+python3 scripts/convert_rstar_legacy_csv.py verify --source examples/legacy-fixtures/rstar-v4-normal.csv --confirmed work/receipts/v4.confirmed.json --context examples/sample-ledger-context.json --artifact work/output/v4.csv --receipt-dir work/receipts
+python3 scripts/convert_rstar_legacy_xlsx.py preview --source examples/legacy-fixtures/rstar-legacy-6sheet.xlsx --context examples/sample-ledger-context.json
+python3 scripts/convert_rstar_legacy_xlsx.py confirm --source examples/legacy-fixtures/rstar-legacy-6sheet.xlsx --context examples/sample-ledger-context.json --out work/receipts/6sheet.confirmed.json
+python3 scripts/convert_rstar_legacy_xlsx.py run --source examples/legacy-fixtures/rstar-legacy-6sheet.xlsx --confirmed work/receipts/6sheet.confirmed.json --context examples/sample-ledger-context.json --out work/output/6sheet.csv --receipt-dir work/receipts
+python3 scripts/convert_rstar_legacy_xlsx.py verify --source examples/legacy-fixtures/rstar-legacy-6sheet.xlsx --confirmed work/receipts/6sheet.confirmed.json --context examples/sample-ledger-context.json --artifact work/output/6sheet.csv --receipt-dir work/receipts
+```
+
+两段交互确认与拒绝 `--yes`：`preview` 只读、退出 `0`、不写文件；`confirm` 先打印预览，第一段逐项解决 `confirmations`（输入候选编号或精确原文；v1 外币行依次输入 `base_amount`、`orig_amount`、`rate_x1000`；v3 确认 half-up 规则；退款线索/旧列按候选选择），第二段必须输入字面量 `CONFIRM` 才写出 `work/receipts/*.confirmed.json`（无确认项时也仍须输入 `CONFIRM`）。脚本不接受 `--yes` 或自动确认：传入 `--yes` 报 `error: unknown option --yes` 并退出 `2`；选「取消并停在待确认」报 `needs_user_confirmation` 退出 `1`；最后不输入 `CONFIRM` 报 `confirmation_aborted` 退出 `1`，均不写确认文件。确认后才能 `run`（原子发布输出与 `work/receipts/<run-id>/` 回执快照）和 `verify`（从源+确认+context 重算并逐字节核对，不信任 receipt 字段）。退出码：`0` 通过；`1` 内容/确认/校验失败（如 `adapter_header_mismatch`、`needs_user_confirmation`、`confirmation_aborted`、`artifact_mismatch`）；`2` 参数/context/IO/扩展名错误（如 `context_required`、`unsupported_extension`、`adapter_unsupported_xls`、`adapter_confirmation_unreadable`、未知参数 `--yes`）。失败统一为 `{"ok":false,"mode":"strict_context","deliverable":false,"errors":[{"code":"...","detail":"..."}]}`，不产半成品。
+
+合成正例精确输出（Python 3.13 实跑；与 `*.expected.csv` 逐字节一致）。`rstar-v4-normal.csv` 的 `confirm` 输入 `CONFIRM`、`run`、`verify` 均退出 `0`：
+
+```json
+{"ok":true,"mode":"strict_context","deliverable":true,"command":"confirm","adapter_id":"legacy-rstar-csv","adapter_version":"1.0.0","source_version":"v4","header_sha256":"4977f2e7f13f0177fed63b11bbfbdec621ece6d8f132d52dac6c68a41d39a387","mapping_status":"confirmed","confirmations_confirmed":0,"confirmed_sha256":"76014075a360579d66c10b5114fd9349faabad5600d6ee3a824291ecd493df93"}
+{"ok":true,"mode":"strict_context","deliverable":true,"command":"run","adapter_id":"legacy-rstar-csv","adapter_version":"1.0.0","source_version":"v4","header_sha256":"4977f2e7f13f0177fed63b11bbfbdec621ece6d8f132d52dac6c68a41d39a387","verdict":"ok","output_sha256":"c6e431d7c85c9a746eb718880bc27bddea99185c7c36a7344873b8252fc59b8c","input_data_rows":5,"output_data_rows":4,"excluded_count":1,"total_amount_cents":521919}
+{"ok":true,"mode":"strict_context","deliverable":true,"command":"verify","adapter_id":"legacy-rstar-csv","adapter_version":"1.0.0","source_version":"v4","header_sha256":"4977f2e7f13f0177fed63b11bbfbdec621ece6d8f132d52dac6c68a41d39a387","verdict":"ok","output_sha256":"c6e431d7c85c9a746eb718880bc27bddea99185c7c36a7344873b8252fc59b8c"}
+```
+
+`rstar-v4-normal.expected.csv` 精确内容（UTF-8 BOM + LF；18 列标准表，不含 `h1` 或 v2 导入键；`validate_ledger_table.py ... --ledger-context ... --json` 退出 `0` 且 `rows` 为 `4`）：
+
+```text
+类型,日期,大类,小类,金额,账户,对方账户,报销,不计收支,不计预算,收付状态,借贷对方,备注,币种,优惠,手续费,原币金额,汇率x1000
+支出,2026-08-15 10:30:00,餐饮,咖啡,12.34,示例银行卡,,,,,,,合成 v4 普通消费,CNY,,,,
+转账,2026-08-16 09:15:00,,,100.00,示例银行卡,示例现金,,,,,,合成 v4 转账,CNY,,,,
+收入,2026-08-17 12:00:00,薪资,工资,5000.00,示例银行卡,,,,,,,合成 v4 工资,CNY,,,,
+支出,2026-08-19 14:20:00,餐饮,正餐,106.85,示例银行卡,,,,,,,合成 v4 外币快照,USD,,,15.00,7123
+```
+
+`rstar-legacy-6sheet.xlsx` 的 `confirm` 输入 `CONFIRM`、`run`、`verify` 均退出 `0`：
+
+```json
+{"ok":true,"mode":"strict_context","deliverable":true,"command":"confirm","adapter_id":"legacy-rstar-6sheet-xlsx","adapter_version":"1.0.0","source_version":"6sheet","header_sha256":"8785a2faf1d2bc5ec0c7da55951493689d313a57e978bb17d82b1f975ccec2ad","mapping_status":"confirmed","confirmations_confirmed":0,"confirmed_sha256":"4c039ffbdb1d7c70d8e911fd98126c626b26aeaa1fd50f0e04bcd6810ea92cda"}
+{"ok":true,"mode":"strict_context","deliverable":true,"command":"run","adapter_id":"legacy-rstar-6sheet-xlsx","adapter_version":"1.0.0","source_version":"6sheet","header_sha256":"8785a2faf1d2bc5ec0c7da55951493689d313a57e978bb17d82b1f975ccec2ad","verdict":"ok","output_sha256":"2583f3c2915afb9a58e94145ebcd96d9ab95e0a608bec985b35c98bb3a4e2e5d","input_data_rows":9,"output_data_rows":9,"excluded_count":0,"total_amount_cents":595233}
+{"ok":true,"mode":"strict_context","deliverable":true,"command":"verify","adapter_id":"legacy-rstar-6sheet-xlsx","adapter_version":"1.0.0","source_version":"6sheet","header_sha256":"8785a2faf1d2bc5ec0c7da55951493689d313a57e978bb17d82b1f975ccec2ad","verdict":"ok","output_sha256":"2583f3c2915afb9a58e94145ebcd96d9ab95e0a608bec985b35c98bb3a4e2e5d"}
+```
+
+6 表合并输出与 `rstar-legacy-6sheet.expected.csv` 逐字节一致（按 `支出→收入→转账→借贷→应付→应收` 合并，`validate_ledger_table.py ... --json` 退出 `0` 且 `rows` 为 `9`）；片段：
+
+```text
+类型,日期,大类,小类,金额,账户,对方账户,报销,不计收支,不计预算,收付状态,借贷对方,备注,币种,优惠,手续费,原币金额,汇率x1000
+支出,2026-08-15 10:30:00,餐饮,咖啡,12.34,示例银行卡,,,,,,,合成 6 表支出,,,,,
+支出,2026-08-16 09:00:00,餐饮,正餐,9.99,示例现金,,待报销,是,,,,合成 6 表支出二,,,,,
+```
+
+带确认项的正例：`rstar-v2-legacy-columns.csv` 有 1 项 `legacy-dropped-columns`（输入 `1` 再 `CONFIRM`）；`rstar-v1-foreign.csv` 有 2 项外币确认（依次输入 `1`、`71.23`、`10.00`、`7123`、`2`、`CONFIRM`，`output_data_rows:2,excluded_count:1`）；`rstar-v3-rate-e8.csv` 有 2 项（依次输入 `1`、`1`、`CONFIRM`）；`rstar-legacy-6sheet-refund.xlsx` 有 2 项退款线索（输入 `1`、`2`、`CONFIRM`，`output_data_rows:2,excluded_count:1`）；各自输出与同名 `.expected.csv` 逐字节一致。负例：对 v4 源传 `--version v1` 输出 `adapter_header_mismatch` 并退出 `1`；存在的 `.xls` 文件报 `adapter_unsupported_xls` 退出 `2`；`verify` 遇到被改过的产物报 `artifact_mismatch` 退出 `1`。固定适配器输出仍须进入本页所述严格 context 校验与最终重算验收。
 
 ### 会做什么 / 不会做什么
 

@@ -56,7 +56,7 @@ compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；在本�
    python3 scripts/validate_photo_package.py examples/photo-package-sample.zip --ledger-context examples/sample-ledger-context.json
    ```
 
-   成功判据：`self_test.py` 退出码 `0`；解压后的 Skill 根输出 `self_test (packed): PASS (scripts=9, samples=3, vectors=39, security=6, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=48, photo_examples=5, photo_vectors=82)`，仓库根输出同计数但为 `self_test (repo): PASS (...)`；表格校验退出 `0` 且精确输出 `{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}`（XLSX 时 `"format":"xlsx"`）；图文包校验退出 `0` 且精确输出 `{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}`。缺 `--ledger-context` 均退出 `2` 并输出 `context_required` 紧凑 JSON（不输出 `ok:true`）。
+   成功判据：`self_test.py` 退出码 `0`；解压后的 Skill 根输出 `self_test (packed): PASS (scripts=12, samples=3, vectors=39, security=6, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=48, legacy_adapters=79, photo_examples=5, photo_vectors=82)`，仓库根输出同计数但为 `self_test (repo): PASS (...)`；表格校验退出 `0` 且精确输出 `{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}`（XLSX 时 `"format":"xlsx"`）；图文包校验退出 `0` 且精确输出 `{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}`。缺 `--ledger-context` 均退出 `2` 并输出 `context_required` 紧凑 JSON（不输出 `ok:true`）。
 
 3. **准备隔离工作区与严格 context**：源文件只读，工作文件放 `work/`、mapping/receipt 放 `work/receipts/`；严格 `rstar-book-context.v1` 格式见 [references/book-context-v1.md](references/book-context-v1.md)，可解析模板见 [templates/book-context.v1.json](templates/book-context.v1.json)。推荐用本地向导生成（写出前调用同一严格校验）：
 
@@ -74,7 +74,7 @@ compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；在本�
 
    四个表格/图文校验命令（`validate_ledger_table.py`、`build_photo_package.py`、`export_photo_package.py`、`validate_photo_package.py`）必须带 `--ledger-context`；`safe_convert.py` 的 `preview`/`confirm`/`run`/`verify` 必须带 `--context`。缺 context 退 `2` 并报 `context_required`，没有无 context 路径。
 
-4. **先选来源路径**：旧 Rstar CSV/旧 6 表 XLSX 属于固定适配器范围（按 [references/source-mappings.md](references/source-mappings.md) 的版本与表头规则；当前基线尚无固定适配器脚本，不编造脚本名，落地后输出仍须严格校验）；9 类第三方（微信支付、支付宝、美团、京东、银行对账单、小星记账、钱迹、鲨鱼记账、随手记）走 [references/third-party-headers/README.md](references/third-party-headers/README.md) 的逐表头说明 + `mapping.draft.json` → 本地 `preview`（逐列绑定、全部歧义与前后 20 行）→ 用户逐项 `confirm` 生成 `mapping.confirmed.json` → `safe_convert.py run`/`verify` 重放。模型只提草案，不确定就停下来问用户，不猜歧义金额/日期、不编造未出现列；App 不做第三方直导。
+4. **先选来源路径**：旧 Rstar CSV（v4/v1/v2/v3）与旧 6 表 XLSX 走固定适配器 `convert_rstar_legacy_csv.py` / `convert_rstar_legacy_xlsx.py`（`preview` → `confirm` 逐项确认并输入 `CONFIRM` → `run` → `verify`，不接受 `--yes`；命令与精确输出见 [references/onboarding.md](references/onboarding.md) 第 3 步，表头规则见 [references/source-mappings.md](references/source-mappings.md)；小星记账待补当前基线依据与合成夹具，`.xls` 不支持）；9 类第三方（微信支付、支付宝、美团、京东、银行对账单、小星记账、钱迹、鲨鱼记账、随手记）走 [references/third-party-headers/README.md](references/third-party-headers/README.md) 的逐表头说明 + `mapping.draft.json` → 本地 `preview`（逐列绑定、全部歧义与前后 20 行）→ 用户逐项 `confirm` 生成 `mapping.confirmed.json` → `safe_convert.py run`/`verify` 重放。模型只提草案，不确定就停下来问用户，不猜歧义金额/日期、不编造未出现列；App 不做第三方直导。
 
 5. **生成、严格校验、最终重算**：只有用户确认的 mapping 才能 `safe_convert.py run`/`verify`（receipt 在 `work/receipts/`；`verify` 从原始源+确认 mapping+严格 context 重算并核对，手写/篡改 receipt 或依赖必失败）。命令与精确 JSON 见 [references/onboarding.md](references/onboarding.md) 第 3–4 步；标准表最终还必须过 `validate_ledger_table.py ... --ledger-context ... --json`。图文包为可选流程，build/export/validate 全部带 `--ledger-context`，成功 JSON 含 `"mode":"strict_context","deliverable":true`，缺 context 退出 `2` 且不留 ZIP/半成品。
 
@@ -106,6 +106,9 @@ compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；在本�
   - [scripts/csv_xlsx_convert.py](scripts/csv_xlsx_convert.py)
   - [scripts/make_book_context.py](scripts/make_book_context.py)（严格 context 本地向导）
   - [scripts/safe_convert.py](scripts/safe_convert.py)（只读预览 `preview`、本地逐项确认 `confirm`、用户确认 mapping 的确定性重放 `run` 与重算验收 `verify`）
+  - [scripts/convert_rstar_legacy_csv.py](scripts/convert_rstar_legacy_csv.py)（旧 Rstar CSV v4/v1/v2/v3 固定适配器）
+  - [scripts/convert_rstar_legacy_xlsx.py](scripts/convert_rstar_legacy_xlsx.py)（旧 6 表 XLSX 固定适配器）
+  - `scripts/convert_legacy_common.py`（旧格式适配器共享确认/重放/回执引擎，随包分发）
   - [scripts/build_photo_package.py](scripts/build_photo_package.py)（图文包导入制作）
   - [scripts/export_photo_package.py](scripts/export_photo_package.py)（图文包导出制作）
   - [scripts/validate_photo_package.py](scripts/validate_photo_package.py)（导入/导出统一离线校验）
