@@ -138,6 +138,7 @@ class RecordMediaSection extends StatelessWidget {
         child: const Icon(Icons.broken_image_outlined),
       ),
     );
+    void deletePhoto() => onDelete(index);
     return Stack(
       children: <Widget>[
         GestureDetector(
@@ -164,6 +165,7 @@ class RecordMediaSection extends StatelessWidget {
           child: Semantics(
             button: true,
             label: deleteLabel,
+            onTap: deletePhoto,
             excludeSemantics: true,
             child: Tooltip(
               message: deleteLabel,
@@ -172,7 +174,7 @@ class RecordMediaSection extends StatelessWidget {
                 height: Tokens.touchTarget,
                 child: InkWell(
                   borderRadius: Tokens.brFull,
-                  onTap: () => onDelete(index),
+                  onTap: deletePhoto,
                   child: Align(
                     alignment: Alignment.topRight,
                     child: Container(
@@ -211,6 +213,7 @@ class _AddPhotoButton extends StatelessWidget {
     return Semantics(
       button: true,
       label: label,
+      onTap: onTap,
       excludeSemantics: true,
       child: Tooltip(
         message: label,

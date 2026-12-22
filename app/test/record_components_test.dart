@@ -4,7 +4,7 @@
 // 数据全部为合成数据；不触碰 Rust / bridge。
 
 import 'dart:async';
-import 'dart:ui' show Tristate;
+import 'dart:ui' show SemanticsAction, Tristate;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -197,15 +197,19 @@ void main() {
 
     final selectedNode = tester.getSemantics(find.bySemanticsLabel('早餐'));
     expect(selectedNode.label, '早餐');
-    final selectedFlags = selectedNode.getSemanticsData().flagsCollection;
+    final selectedData = selectedNode.getSemanticsData();
+    final selectedFlags = selectedData.flagsCollection;
     expect(selectedFlags.isButton, isTrue);
     expect(selectedFlags.isSelected, Tristate.isTrue);
+    expect(selectedData.hasAction(SemanticsAction.tap), isTrue);
 
     final normalNode = tester.getSemantics(find.bySemanticsLabel('午餐'));
     expect(normalNode.label, '午餐');
-    final normalFlags = normalNode.getSemanticsData().flagsCollection;
+    final normalData = normalNode.getSemanticsData();
+    final normalFlags = normalData.flagsCollection;
     expect(normalFlags.isButton, isTrue);
     expect(normalFlags.isSelected, isNot(Tristate.isTrue));
+    expect(normalData.hasAction(SemanticsAction.tap), isTrue);
 
     await tester.tap(find.text('午餐'));
     expect(tapped, 1);
@@ -270,11 +274,9 @@ void main() {
       final size = tester.getSize(finder);
       expect(size.width, greaterThanOrEqualTo(Tokens.touchTarget));
       expect(size.height, greaterThanOrEqualTo(Tokens.touchTarget));
-      final flags = tester
-          .getSemantics(finder)
-          .getSemanticsData()
-          .flagsCollection;
-      expect(flags.isButton, isTrue);
+      final data = tester.getSemantics(finder).getSemanticsData();
+      expect(data.flagsCollection.isButton, isTrue);
+      expect(data.hasAction(SemanticsAction.tap), isTrue);
     }
 
     await tester.tap(addFinder);
@@ -565,18 +567,27 @@ void main() {
       find.bySemanticsLabel(selectedLabel),
     );
     expect(selectedNode.label, selectedLabel);
-    final selectedFlags = selectedNode.getSemanticsData().flagsCollection;
+    final selectedData = selectedNode.getSemanticsData();
+    final selectedFlags = selectedData.flagsCollection;
     expect(selectedFlags.isButton, isTrue);
     expect(selectedFlags.isSelected, Tristate.isTrue);
+    expect(selectedData.hasAction(SemanticsAction.tap), isTrue);
 
     final otherNode = tester.getSemantics(find.bySemanticsLabel(otherLabel));
     expect(otherNode.label, otherLabel);
-    final otherFlags = otherNode.getSemanticsData().flagsCollection;
+    final otherData = otherNode.getSemanticsData();
+    final otherFlags = otherData.flagsCollection;
     expect(otherFlags.isButton, isTrue);
     expect(otherFlags.isSelected, isNot(Tristate.isTrue));
+    expect(otherData.hasAction(SemanticsAction.tap), isTrue);
 
     final headerLabel = '${_en.accountKindName(0)} 100.00';
     expect(find.bySemanticsLabel(headerLabel), findsOneWidget);
+    final headerNode = tester.getSemantics(find.bySemanticsLabel(headerLabel));
+    expect(headerNode.label, headerLabel);
+    final headerData = headerNode.getSemanticsData();
+    expect(headerData.flagsCollection.isButton, isTrue);
+    expect(headerData.hasAction(SemanticsAction.tap), isTrue);
 
     await tester.tap(find.text('Savings'));
     await tester.pumpAndSettle();
@@ -625,14 +636,12 @@ void main() {
     final collapseFinder = find.bySemanticsLabel(_zh.keypadCollapse);
     expect(backFinder, findsOneWidget);
     expect(collapseFinder, findsOneWidget);
-    expect(
-      tester
-          .getSemantics(backFinder)
-          .getSemanticsData()
-          .flagsCollection
-          .isButton,
-      isTrue,
-    );
+    final backData = tester.getSemantics(backFinder).getSemanticsData();
+    final collapseData = tester.getSemantics(collapseFinder).getSemanticsData();
+    expect(backData.flagsCollection.isButton, isTrue);
+    expect(backData.hasAction(SemanticsAction.tap), isTrue);
+    expect(collapseData.flagsCollection.isButton, isTrue);
+    expect(collapseData.hasAction(SemanticsAction.tap), isTrue);
     await tester.tap(backFinder);
     await tester.pump();
     expect(backspaces, 1);

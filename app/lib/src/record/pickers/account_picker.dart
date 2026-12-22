@@ -184,23 +184,25 @@ class _AccountPickerBodyState extends State<_AccountPickerBody> {
     final currency = CurrencyScope.maybeCurrencyOf(context);
     final heading = s.accountKindName(kind);
     final totalText = moneyTextOf(total, currency: currency);
+    void toggle() => setState(() {
+      if (collapsed) {
+        _collapsed.remove(kind);
+      } else {
+        _collapsed.add(kind);
+      }
+    });
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         Semantics(
           button: true,
           label: '$heading $totalText',
+          onTap: toggle,
           excludeSemantics: true,
           child: Material(
             type: MaterialType.transparency,
             child: InkWell(
-              onTap: () => setState(() {
-                if (collapsed) {
-                  _collapsed.remove(kind);
-                } else {
-                  _collapsed.add(kind);
-                }
-              }),
+              onTap: toggle,
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: Tokens.touchMin),
                 child: Padding(
@@ -260,15 +262,17 @@ class _AccountPickerBodyState extends State<_AccountPickerBody> {
     final balanceText = moneyTextOf(account.balanceCents, currency: currency);
     final kindText = s.accountKindName(account.kind);
     final label = '${account.name} $kindText $balanceText';
+    void select() => Navigator.of(context).pop(AccountPick.single(account));
     return Semantics(
       button: true,
       selected: selected,
       label: label,
+      onTap: select,
       excludeSemantics: true,
       child: Material(
         type: MaterialType.transparency,
         child: InkWell(
-          onTap: () => Navigator.of(context).pop(AccountPick.single(account)),
+          onTap: select,
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
             child: Padding(

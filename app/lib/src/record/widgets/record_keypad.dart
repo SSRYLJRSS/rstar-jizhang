@@ -200,6 +200,7 @@ class _RecordPadKeyState extends State<_RecordPadKey> {
       button: true,
       enabled: enabled,
       label: label,
+      onTap: widget.onTap,
       excludeSemantics: true,
       child: key,
     );

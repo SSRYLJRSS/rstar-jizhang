@@ -7,6 +7,7 @@ import '../../design/tokens.dart';
 import '../../l10n.dart';
 import '../../widgets/date_time_wheel_picker.dart';
 import 'record_field_row.dart';
+import 'record_focus.dart';
 
 /// 面板/表单弹层统一包装签名（首页用于在弹层打开期间隐藏自绘键盘）。
 typedef RecordSheetRunner = Future<T?> Function<T>(Future<T?> Function() open);
@@ -88,7 +89,9 @@ class RecordTimeRow extends StatelessWidget {
     Future<int?> open() =>
         showRecordDateTimePicker(context, initialMs: occurredMs);
     final runner = withSheet;
-    final picked = runner == null ? await open() : await runner<int?>(open);
+    final pending = runner == null ? open() : runner<int?>(open);
+    final picked = await withRecordFocusReturn(pending, focusNode);
+    if (!context.mounted) return;
     if (picked != null) onChanged(picked);
   }
 

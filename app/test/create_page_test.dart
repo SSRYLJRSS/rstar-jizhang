@@ -2813,6 +2813,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'create.remarkRow');
 
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('create.timeRow')),
+    );
+    expect(
+      find.byKey(const ValueKey<String>('dateTimeWheel.sheet')),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('dateTimeWheel.cancel')),
+    );
+    await tester.pumpAndSettle();
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'create.timeRow');
+
     await tester.tap(
       find.byKey(const ValueKey<String>('create.addPhotoButton')),
     );
