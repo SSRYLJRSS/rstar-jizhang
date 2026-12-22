@@ -29,6 +29,7 @@ compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；在本�
 - 图文包规范（导入 + 导出）：[references/photo-package-v1.md](references/photo-package-v1.md)
 - 图文包小白流程：[references/photo-workflow.md](references/photo-workflow.md)
 - 源格式映射：[references/source-mappings.md](references/source-mappings.md)（旧 Rstar CSV / 旧 6 表 XLSX 固定适配器；9 类第三方来源逐表头说明、mapping 草案、用户确认与脚本重放；App 不做第三方直导）
+- 第三方 9 类逐表头说明：[references/third-party-headers/README.md](references/third-party-headers/README.md)（导出形态、逐表头含义/别名/单元格格式/约束、不确定时问用户话术、mapping 草案示例、合成夹具与向量索引）
 - 模板：[templates/standard-ledger-template.csv](templates/standard-ledger-template.csv)
 - 图文包映射模板：[templates/photo-mapping-template.csv](templates/photo-mapping-template.csv)
 - 合成示例：[examples/sample-ledger.csv](examples/sample-ledger.csv)、[examples/sample-ledger.xlsx](examples/sample-ledger.xlsx)、[examples/sample-ledger-context.json](examples/sample-ledger-context.json)、[examples/photo-mapping-sample.csv](examples/photo-mapping-sample.csv)、[examples/photo-package-sample.zip](examples/photo-package-sample.zip)（示例图片在 `examples/photos-sample/`）
@@ -55,7 +56,7 @@ compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；在本�
 
 ### 第 1 步：只读读取源账单与确认表头
 
-先只读查看源文件的表头与前几行样本，确定其来源格式（参照 [references/source-mappings.md](references/source-mappings.md)）。
+先只读查看源文件的表头与前几行样本，确定其来源格式（参照 [references/source-mappings.md](references/source-mappings.md)；第三方 9 类逐表头说明见 [references/third-party-headers/README.md](references/third-party-headers/README.md)）。
 
 - **先选路径**：旧 Rstar CSV / 旧 6 表 XLSX 走有版本与合成夹具的固定适配器（小星记账先补依据+夹具后再纳入）；9 类第三方来源（微信支付、支付宝、美团、京东、银行对账单、小星记账、钱迹、鲨鱼记账、随手记）走「逐表头说明 + mapping 草案 + 用户确认 + 脚本重放」；App 不做第三方直导。
 - 不修改原始文件；如源为加密/专有格式或受口令保护，请让用户自行导出为明文 CSV/XLSX。
