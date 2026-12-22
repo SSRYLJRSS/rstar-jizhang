@@ -1,11 +1,12 @@
 ---
 name: rstar-rule-author
-description: Author, validate, simulate and publish Rstar (R星记账) rule packs v1 from a test device and synthetic data. Use when creating or updating a Rstar rule pack, checking strict JSON validation errors, simulating a11y/notice/OCR rules with the zero-dependency Python tools, or troubleshooting rule imports and updates.
+description: "按冻结的 rule-pack-v1 规范编写、校验、模拟并本地打包 R星记账规则包（规则结构严格 JSON 校验与 --lint；a11y/notice/ocr 合成 fixture 模拟；本地确定性 ZIP 打包）。仅使用测试设备与合成数据，不接触真实账单、截图或令牌；离线 Python 3.8+ 零依赖脚本，不自动安装或调用 adb。Use when authoring or updating a rule pack, checking strict JSON validation errors, simulating a11y/notice/OCR rules with synthetic fixtures, or troubleshooting rule imports and updates."
+compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；规则取证另需测试 Android 设备/模拟器与 adb（adb 命令仅由用户在终端执行，Skill 脚本不调用）。"
 ---
 
 # Rstar 规则包作者（v1）
 
-本 Skill 指导你从零制作、校验、模拟并发布 R星记账规则包 v1。规范语义只以仓库冻结正文
+本 Skill 指导你从零制作、校验、模拟并本地打包 R星记账规则包 v1。规范语义只以仓库冻结正文
 [rule-pack-v1.md](../../docs/rules/rule-pack-v1.md) 为准（校验和见同目录
 `rule-pack-v1.sha256`）；本文件只负责工作流与导航，不复制规范性正文、示例或测试向量。
 
@@ -38,6 +39,14 @@ description: Author, validate, simulate and publish Rstar (R星记账) rule pack
 
 打包后的 Skill 目录在包内用 `references/rule-pack-v1.md`、`examples/`、`test-vectors/` 的同名
 本地相对链接；不要手工复制规范 / 示例 / 向量副本到 `skills/rstar-rule-author/`。
+
+## 能力与边界
+
+以下支持来源、能力与限制由仓库 `scripts/skill-capabilities.json`（capability manifest）生成；修改来源或边界须同步该清单并通过门禁。
+
+- 支持来源：测试 Android 设备/模拟器 + 合成数据（用户终端只读导出 a11y/notice/OCR 证据；Skill 脚本不调用 adb）。
+- 能力：规则结构严格 JSON 校验与 --lint；a11y/notice/ocr 合成 fixture 模拟；本地确定性 ZIP 打包。
+- 限制：只用测试设备与合成数据，不接触真实账单、截图、令牌或真实订单号；零依赖、零联网、不自动安装软件或调用 adb；不承诺旧格式兼容；对外发布须仓库 owner 明确请求。
 
 ## 6 步工作流
 
@@ -106,7 +115,7 @@ OCR 币种非法或与账本主币不一致时分别得到 `ocr_invalid_currency
 
 ```sh
 python scripts/package_rule_skill.py
-# 默认按 VERSION 输出 dist/rstar-rule-author-skill-<version>.zip（例如 1.0.0）
+# 默认按 VERSION 输出 dist/rstar-rule-author-skill-<version>.zip
 # 也可用 --out 指定输出路径
 ```
 

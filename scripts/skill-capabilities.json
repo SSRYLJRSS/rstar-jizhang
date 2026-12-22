@@ -1,0 +1,114 @@
+{
+  "schema": 1,
+  "skills": {
+    "rule-author": {
+      "compatibility": "Python 3.8+ 标准库，零第三方依赖、零联网；规则取证另需测试 Android 设备/模拟器与 adb（adb 命令仅由用户在终端执行，Skill 脚本不调用）。",
+      "sources": [
+        "测试 Android 设备/模拟器 + 合成数据（用户终端只读导出 a11y/notice/OCR 证据；Skill 脚本不调用 adb）"
+      ],
+      "capabilities": [
+        "规则结构严格 JSON 校验与 --lint",
+        "a11y/notice/ocr 合成 fixture 模拟",
+        "本地确定性 ZIP 打包"
+      ],
+      "limitations": [
+        "只用测试设备与合成数据，不接触真实账单、截图、令牌或真实订单号",
+        "零依赖、零联网、不自动安装软件或调用 adb",
+        "不承诺旧格式兼容；对外发布须仓库 owner 明确请求"
+      ],
+      "boundaries": {
+        "synthetic_data_only": true,
+        "real_bills_allowed": false,
+        "network_access": false,
+        "script_spawns_adb": false
+      }
+    },
+    "ledger-converter": {
+      "compatibility": "Python 3.8+ 标准库，零第三方依赖、零联网；在本地终端运行，脚本不自动安装依赖。",
+      "fixed_adapters": [
+        {
+          "id": "legacy-rstar-csv",
+          "label": "旧 Rstar CSV（v4/v1/v2/v3）"
+        },
+        {
+          "id": "legacy-rstar-6sheet-xlsx",
+          "label": "旧 6 表 XLSX"
+        }
+      ],
+      "pending_fixed_adapters": [
+        {
+          "id": "xiaoxing-fixed",
+          "label": "小星记账",
+          "condition": "先补当前基线依据与合成夹具后再纳入固定适配器"
+        }
+      ],
+      "third_party_sources": [
+        "微信支付",
+        "支付宝",
+        "美团",
+        "京东",
+        "银行对账单",
+        "小星记账",
+        "钱迹",
+        "鲨鱼记账",
+        "随手记"
+      ],
+      "paths": [
+        {
+          "id": "fixed_adapter",
+          "label": "固定适配器自动转换",
+          "adapters": [
+            "legacy-rstar-csv",
+            "legacy-rstar-6sheet-xlsx"
+          ],
+          "requires": [
+            "adapter_evidence",
+            "synthetic_fixtures"
+          ]
+        },
+        {
+          "id": "third_party_mapping",
+          "label": "第三方逐表头说明 + mapping 草案 + 用户确认 + 脚本重放",
+          "sources": [
+            "微信支付",
+            "支付宝",
+            "美团",
+            "京东",
+            "银行对账单",
+            "小星记账",
+            "钱迹",
+            "鲨鱼记账",
+            "随手记"
+          ],
+          "requires": [
+            "header_explanation",
+            "mapping_draft",
+            "user_confirmation",
+            "script_replay"
+          ]
+        }
+      ],
+      "capabilities": [
+        "standard-ledger-v1 18 列 CSV/XLSX 校验与无损互转",
+        "固定适配器（有版本与合成夹具）转换旧 Rstar CSV 与旧 6 表 XLSX（小星记账待补依据+夹具）",
+        "9 类第三方来源逐表头说明 + mapping 草案 + 用户确认 + 脚本重放",
+        "photo-package-v1 图文包制作、导出与离线校验"
+      ],
+      "limitations": [
+        "模型只提 mapping 草案，未确认草案仅标 draft，不能交付",
+        "不猜歧义金额/日期，不编造源文件未出现的列",
+        "App 不做第三方直导",
+        "所有表格/photo 校验命令必须带严格 --ledger-context，不保留无 context 通过路径",
+        "脚本零第三方依赖、零联网、零子进程、只读输入"
+      ],
+      "boundaries": {
+        "app_direct_third_party_import": false,
+        "model_writes_final_ledger": false,
+        "guess_ambiguous_values": false,
+        "network_access": false,
+        "requires_strict_context": true,
+        "synthetic_examples_only": true
+      }
+    }
+  }
+}

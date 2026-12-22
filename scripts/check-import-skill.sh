@@ -634,6 +634,7 @@ import package_skillhub  # noqa: E402
 
 meta = package_skillhub.metadata_for(package_skillhub.load_distribution(), "ledger-converter")
 version = package_skillhub.read_version_exact("ledger-converter")
+manifest = package_skillhub.load_capabilities()
 package_skillhub.validate_metadata("ledger-converter", meta, version)
 
 def tree(root):
@@ -692,6 +693,8 @@ skill_md = open(os.path.join(unpacked_root, "SKILL.md"), encoding="utf-8").read(
 fields = package_skillhub.parse_frontmatter_fields(skill_md)
 source_md = open(os.path.join("skills", "rstar-ledger-converter", "SKILL.md"), encoding="utf-8").read()
 source_fields = package_skillhub.parse_frontmatter_fields(source_md)
+package_skillhub.validate_skillhub_skill_md("ledger-converter", skill_md, meta, version, manifest)
+package_skillhub.validate_source_skill_md("ledger-converter", source_md, manifest, meta, version)
 for key in ("slug", "version", "displayName"):
     if not isinstance(fields.get(key), str) or not fields[key].strip():
         print("FAIL: SkillHub frontmatter 缺少 " + key)
@@ -702,7 +705,7 @@ if fields["slug"] != meta["slug"] or fields["version"] != version or fields["dis
 if not package_skillhub.is_valid_slug(fields["slug"]) or not package_skillhub.is_valid_semver(fields["version"]):
     print("FAIL: SkillHub frontmatter slug/version 格式非法")
     sys.exit(1)
-for key in ("name", "description"):
+for key in ("name", "description", "compatibility"):
     if fields.get(key) != source_fields.get(key):
         print("FAIL: SkillHub frontmatter 改写了源 " + key)
         sys.exit(1)
@@ -750,6 +753,11 @@ PY
 "${PY_CMD[@]}" "$SKILLHUB_UNPACK/rstar-ledger-converter/scripts/self_test.py" --root "$SKILLHUB_UNPACK/rstar-ledger-converter" >/dev/null \
   || fail "SkillHub ZIP 解压后 self_test 失败"
 echo "skillhub unpacked self_test: ok"
+
+# 9) 元数据/能力清单/体量预算与 frontmatter 白名单（含负例）
+"${PY_CMD[@]}" scripts/package_skillhub.py --check >/dev/null \
+  || fail "Skill 元数据/能力清单/体量预算门禁失败"
+echo "skill metadata and capabilities: ok"
 
 echo "check-import-skill: PASS"
 exit 0

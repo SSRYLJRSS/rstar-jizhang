@@ -1,13 +1,15 @@
 ---
 name: rstar-ledger-converter
-description: Convert third-party bills (WeChat Pay, Alipay, Xiaoxing, Qianji, Shark, Feidee, bank statements) and legacy Rstar exports (CSV v4 / 6-sheet XLSX) into the frozen 18-column Rstar standard-ledger-v1 CSV or XLSX; also build, export, and validate photo-package-v1 packages (standard ledger plus JPEG/PNG/WebP photos and an audit manifest) using zero-dependency, offline Python standard-library scripts.
+description: "把第三方账单和旧版 Rstar 导出转换为冻结的 18 列 standard-ledger-v1 CSV/XLSX，并提供 photo-package-v1 图文包制作、导出与离线校验（本地离线、Python 3.8+ 零依赖）。两条路径：固定适配器（有版本与合成夹具）自动转换旧 Rstar CSV（v4/v1/v2/v3）、旧 6 表 XLSX；小星记账先补当前基线依据与合成夹具后再纳入固定适配器。微信支付、支付宝、美团、京东、银行对账单、小星记账、钱迹、鲨鱼记账、随手记 共 9 类第三方来源在 Skill 内提供逐表头说明 + mapping 草案 + 用户确认 + 脚本重放；模型只提草案，不确定即问用户，不猜歧义或编造未出现列；App 不做第三方直导。"
+compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；在本地终端运行，脚本不自动安装依赖。"
 ---
 
-# Rstar 账单转换 Skill（standard-ledger-v1 + photo-package-v1，1.1.0）
+# Rstar 账单转换 Skill（standard-ledger-v1 + photo-package-v1）
 
 本 Skill 指导你把外部账单或 Rstar 旧版导出文件转换为符合 **18 列标准单表规范** 的 CSV 或 XLSX，
-并使用内置纯标准库 Python 校验器在本地反复核验至 0 错。1.1.0 起还提供 `photo-package-v1`
+并使用内置纯标准库 Python 校验器在本地反复核验至 0 错。还提供 `photo-package-v1`
 带图片账单包的导入制作、导出制作与离线校验能力（导入 + 导出同一契约，可互导）。
+版本号以包内 `VERSION` 为单一版本源，本文件不写死版本号。
 
 唯一规范语义以 [references/standard-ledger-v1.md](references/standard-ledger-v1.md) 为准
 （校验和见 `references/standard-ledger-v1.sha256`，固定 LF 行尾，严禁改写）；图文包以
@@ -19,13 +21,14 @@ description: Convert third-party bills (WeChat Pay, Alipay, Xiaoxing, Qianji, Sh
 - **脚本零联网、零第三方依赖、只读输入不回写**：Skill 内全部 Python 脚本（`validate_ledger_table.py`、`csv_xlsx_convert.py`、`build_photo_package.py`、`export_photo_package.py`、`validate_photo_package.py`、`self_test.py`）仅使用 Python 3.8+ 标准库在本地执行，不发起网络请求、不启动子进程、不修改源文件；错误输出已脱敏，**绝不回显原始备注、金额数值、账户/分类/成员名、绝对路径或损坏的 `img_json` 原文**。
 - **云端模型 harness 的边界**：若用户在云端模型 harness 中使用本 Skill，**模型对话上下文受对应服务商隐私条款约束**。敏感账单请优先选用本地离线模型，并仅以本地脚本校验替代上传原始内容。
 - **严禁提交或外传真实数据**：示例中全部数据与图片均为 100% 合成数据；不要把真实账单、真实截图、备注、账户卡号、订单号、个人路径或令牌放进对话、示例或提交。要让云端 AI 读图/整理，必须先取得图片主人的明确同意；禁止默认上传真实截图。
+- **转换能力真相**：固定适配器（有版本与合成夹具）自动转换旧 Rstar CSV 与旧 6 表 XLSX；小星记账先补当前基线依据与合成夹具后再纳入固定适配器。9 类第三方来源走「逐表头说明 + mapping 草案 + 用户确认 + 脚本重放」，模型只提草案、不直接写最终 18 列，不确定即问用户；App 不做第三方直导。
 
 ## 文件导航
 
 - 冻结规范：[references/standard-ledger-v1.md](references/standard-ledger-v1.md)
 - 图文包规范（导入 + 导出）：[references/photo-package-v1.md](references/photo-package-v1.md)
 - 图文包小白流程：[references/photo-workflow.md](references/photo-workflow.md)
-- 源格式映射：[references/source-mappings.md](references/source-mappings.md)（微信支付、支付宝、小星记账、钱迹、鲨鱼记账、随手记、银行卡对账单、旧 Rstar CSV v4 / 6 表 XLSX）
+- 源格式映射：[references/source-mappings.md](references/source-mappings.md)（旧 Rstar CSV / 旧 6 表 XLSX 固定适配器；9 类第三方来源逐表头说明、mapping 草案、用户确认与脚本重放；App 不做第三方直导）
 - 模板：[templates/standard-ledger-template.csv](templates/standard-ledger-template.csv)
 - 图文包映射模板：[templates/photo-mapping-template.csv](templates/photo-mapping-template.csv)
 - 合成示例：[examples/sample-ledger.csv](examples/sample-ledger.csv)、[examples/sample-ledger.xlsx](examples/sample-ledger.xlsx)、[examples/sample-ledger-context.json](examples/sample-ledger-context.json)、[examples/photo-mapping-sample.csv](examples/photo-mapping-sample.csv)、[examples/photo-package-sample.zip](examples/photo-package-sample.zip)（示例图片在 `examples/photos-sample/`）
@@ -39,12 +42,22 @@ description: Convert third-party bills (WeChat Pay, Alipay, Xiaoxing, Qianji, Sh
   - [scripts/self_test.py](scripts/self_test.py)
   - `scripts/ledger_common.py`（共享实现，随包分发）
 
+## 能力与边界
+
+以下支持来源、能力与限制由 `scripts/skill-capabilities.json`（capability manifest）生成；修改来源或边界须同步该清单并通过门禁。
+
+- 固定适配器（有版本与合成夹具）：自动转换旧 Rstar CSV（v4/v1/v2/v3）、旧 6 表 XLSX；小星记账先补当前基线依据与合成夹具后再纳入固定适配器。
+- 第三方 9 类（逐表头说明 + mapping 草案 + 用户确认 + 脚本重放；App 不做第三方直导）：微信支付、支付宝、美团、京东、银行对账单、小星记账、钱迹、鲨鱼记账、随手记。
+- 能力：standard-ledger-v1 18 列 CSV/XLSX 校验与无损互转；固定适配器（有版本与合成夹具）转换旧 Rstar CSV 与旧 6 表 XLSX（小星记账待补依据+夹具）；9 类第三方来源逐表头说明 + mapping 草案 + 用户确认 + 脚本重放；photo-package-v1 图文包制作、导出与离线校验。
+- 限制：模型只提 mapping 草案，未确认草案仅标 draft，不能交付；不猜歧义金额/日期，不编造源文件未出现的列；App 不做第三方直导；所有表格/photo 校验命令必须带严格 --ledger-context，不保留无 context 通过路径；脚本零第三方依赖、零联网、零子进程、只读输入。
+
 ## 4 步转换 SOP
 
 ### 第 1 步：只读读取源账单与确认表头
 
 先只读查看源文件的表头与前几行样本，确定其来源格式（参照 [references/source-mappings.md](references/source-mappings.md)）。
 
+- **先选路径**：旧 Rstar CSV / 旧 6 表 XLSX 走有版本与合成夹具的固定适配器（小星记账先补依据+夹具后再纳入）；9 类第三方来源（微信支付、支付宝、美团、京东、银行对账单、小星记账、钱迹、鲨鱼记账、随手记）走「逐表头说明 + mapping 草案 + 用户确认 + 脚本重放」；App 不做第三方直导。
 - 不修改原始文件；如源为加密/专有格式或受口令保护，请让用户自行导出为明文 CSV/XLSX。
 - **不猜测未确认的字段**：若某列含义不明确、账户无法对应、大类缺失、转账对方账户不清或收支方向存疑，**必须列为待用户确认项**，禁止臆造账户名、分类名或金额。
 - 跳过或提醒用户处理：交易关闭/取消/失败的订单、系统余额调整行、无法归属到现有账本主币的 3 位小数币种（`KWD`/`BHD`/`OMR`/`JOD`/`TND`/`LYD`/`IQD`）等。
@@ -53,7 +66,7 @@ description: Convert third-party bills (WeChat Pay, Alipay, Xiaoxing, Qianji, Sh
 
 Rstar 导入器**严拒缺失项且零自动新建**：目标账本中不存在或重名的 `账户`、`对方账户`、`大类`、`小类` 或 `借贷对方` 会导致整文件被拒（All-or-Nothing）。
 
-向用户确认并收集一份脱敏的目标账本映射上下文（可选 JSON，格式参考 [examples/sample-ledger-context.json](examples/sample-ledger-context.json)）：
+向用户确认并收集一份脱敏的目标账本映射上下文（严格 JSON `--ledger-context` 必填，格式参考 [examples/sample-ledger-context.json](examples/sample-ledger-context.json)）：
 
 1. 目标账本主币 ISO 代码（如 `CNY`、`USD`、`JPY`）与小数位（仅支持 `0` 或 `2`）。
 2. 目标账本已有的存活账户名列表（区分借记卡、信用卡、现金、电子钱包等）。
@@ -61,9 +74,11 @@ Rstar 导入器**严拒缺失项且零自动新建**：目标账本中不存在�
 4. 若含 `借贷` 记录且需记录对方，收集目标账本已有的存活成员名列表。
 5. 若无法确定某笔流水的对应账户或分类，在输出前请用户明确指定或先在 Rstar 内创建对应项。
 
-### 第 3 步：写出精确 18 列标准单表（CSV 或 XLSX）
+所有表格/photo 校验命令都必须带完整严格 `--ledger-context`；缺 context 直接失败（退出码非 0、`context_required`）。
 
-以 [templates/standard-ledger-template.csv](templates/standard-ledger-template.csv) 为起点，写出精确 18 列：
+### 第 3 步：按用户确认的 mapping 生成精确 18 列标准单表（CSV 或 XLSX）
+
+模型只提 mapping 草案并把歧义列为待确认项；未确认草案只标 `draft`、不能交付。用户通过本地复核确认后，由确定性脚本按已确认 mapping 重放生成精确 18 列。以 [templates/standard-ledger-template.csv](templates/standard-ledger-template.csv) 为起点核对：
 
 ```text
 类型,日期,大类,小类,金额,账户,对方账户,报销,不计收支,不计预算,收付状态,借贷对方,备注,币种,优惠,手续费,原币金额,汇率x1000
@@ -82,7 +97,7 @@ Rstar 导入器**严拒缺失项且零自动新建**：目标账本中不存在�
 - **第 14、17、18 列（历史外币快照）**：普通行第 14 列留空或填账本主币 ISO，第 17、18 列留空；历史外币快照行须同时填非主币 ISO、原币金额（按该币种小数位）与非负整数 `汇率x1000`（允许 `0`，如 VND），并满足 `ADR-0077 §12` 容差公式。
 - **第 15–16 列 `优惠`/`手续费`**：`优惠` 仅允许 `支出`/`收入`（`应付款`/`应收款`/`转账`/`借贷` 必须留空）；`手续费` 仅允许 `支出`/`转账`（`收入`/`借贷`/`应付款`/`应收款` 必须留空）。
 - **数字与小数位**：日期、金额、原币金额、优惠、手续费与 `汇率x1000` 均仅接受 ASCII 数字（`0-9`）；2 位币种小数位严格 `<= 2`（`10.000` 非法），0 位币种严禁小数点（`10.0` 非法）。
-- **上下文 `currencies` 严格模式**：在 `--ledger-context` JSON 中提供 `currencies` 数组时，校验器严格检查 `deleted=0`、`enabled=1`、`decimals ∈ {0, 2}`、`decimals_unknown=0`；若省略 `currencies`，则仅回退到内置 ISO 小数位表（非严格模式，无法拦截目标账本已删除或已停用的币种）。
+- **上下文 `currencies` 严格模式**：`--ledger-context` 使用版本化严格 JSON（必填）；校验器严格检查 `currencies`、`accounts`、`groups`（借贷行带非空 `借贷对方` 时还需 `members`），并对输出行实际引用的币种严格核对 `deleted=0`、`enabled=1`、`decimals ∈ {0, 2}`、`decimals_unknown=0`。
 - CSV 中含逗号、双引号或换行的备注须按 RFC 4180 双引号包裹并把内部 `"` 转义为 `""`。
 
 ### 第 4 步：反复运行本地校验器直到 0 错（按需无损互转）
@@ -90,23 +105,21 @@ Rstar 导入器**严拒缺失项且零自动新建**：目标账本中不存在�
 Windows 下若 `python3` 不可用，可改用 `python` 或 `py -3`：
 
 ```sh
-# 1) 基础格式与数值/容差校验（离线、脱敏输出）
-python3 skills/rstar-ledger-converter/scripts/validate_ledger_table.py path/to/output.csv --book-base CNY --json
-
-# 2) 严格对照目标账本账户/分类/成员/币种校验（推荐）
+# 1) 严格对照目标账本账户/分类/成员/币种校验（必须带完整严格 --ledger-context）
 python3 skills/rstar-ledger-converter/scripts/validate_ledger_table.py path/to/output.csv \
   --ledger-context path/to/book-context.json --json
 
-# 3) 按需在标准 CSV 与标准 XLSX（工作表名「账单」）之间无损互转
-#    注意：本脚本仅处理已符合 18 列标准表的 CSV/XLSX；旧 6 表 XLSX 须先由 AI 按 source-mappings.md 映射转换。
+# 2) 按需在标准 CSV 与标准 XLSX（工作表名「账单」）之间无损互转
+#    注意：本脚本仅处理已符合 18 列标准表的 CSV/XLSX；旧 Rstar CSV/旧 6 表由固定适配器转换，
+#    9 类第三方来源走表头说明+mapping 草案+用户确认+脚本重放，本脚本不解析第三方格式。
 python3 skills/rstar-ledger-converter/scripts/csv_xlsx_convert.py --in path/to/output.csv --out path/to/output.xlsx
 python3 skills/rstar-ledger-converter/scripts/validate_ledger_table.py path/to/output.xlsx \
   --ledger-context path/to/book-context.json --json
 ```
 
-退出码：`0` 通过、`1` 内容校验失败、`2` 参数/IO 错。根据脱敏错误码、`row` 与 `column` 逐项修正并重跑，直到 `ok: true`（0 错）。
+退出码：`0` 通过、`1` 内容校验失败、`2` 参数/IO 错。缺 `--ledger-context` 必须失败且不输出 ok。根据脱敏错误码、`row` 与 `column` 逐项修正并重跑，直到 `ok: true`（0 错）。
 
-## 图文包 5 步流程（photo-package-v1，1.1.0）
+## 图文包 5 步流程（photo-package-v1）
 
 小白向逐步说明见 [references/photo-workflow.md](references/photo-workflow.md)。核心命令如下：
 
@@ -116,6 +129,7 @@ python3 scripts/build_photo_package.py \
   --ledger path/to/standard-ledger.csv \
   --mapping path/to/photo-mapping.csv \
   --photos-dir path/to/photos \
+  --ledger-context path/to/book-context.json \
   --out path/to/photo-package.zip \
   [--strip-metadata]
 
@@ -124,11 +138,13 @@ python3 scripts/export_photo_package.py \
   --ledger path/to/standard-ledger.csv \
   --photos-dir path/to/photos \
   --mapping path/to/photo-mapping.csv \
+  --ledger-context path/to/book-context.json \
   --out path/to/export-package.zip \
   [--exported-at-ms <i64>]
 
-# 3) 离线校验（导入包与导出包共用同一校验器）
-python3 scripts/validate_photo_package.py path/to/photo-package.zip
+# 3) 离线校验（导入包与导出包共用同一校验器，必须带严格 context）
+python3 scripts/validate_photo_package.py path/to/photo-package.zip \
+  --ledger-context path/to/book-context.json
 ```
 
 关键规则（完整语义以 [references/photo-package-v1.md](references/photo-package-v1.md) 为准）：
