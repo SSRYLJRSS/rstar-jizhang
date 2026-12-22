@@ -280,7 +280,6 @@ void main() {
       'autoRulesInstalledSection': (s) => s.autoRulesInstalledSection,
       'autoRulesNotInstalledSection': (s) => s.autoRulesNotInstalledSection,
       'autoRulesNotInstalledTag': (s) => s.autoRulesNotInstalledTag,
-      'autoRulesAppDisabledSuffix': (s) => s.autoRulesAppDisabledSuffix,
       'autoRulesInstalledCheckFailed': (s) => s.autoRulesInstalledCheckFailed,
       'autoRulesAppsTruncated': (s) => s.autoRulesAppsTruncated,
       'autoRulesEmpty': (s) => s.autoRulesEmpty,
@@ -420,8 +419,8 @@ void main() {
     // C1 精简后的精确文案。
     expect(zh.autoRulesNotInstalledTag, '未检测');
     expect(en.autoRulesNotInstalledTag, 'Not detected');
-    expect(zh.autoRulesAppDisabledHint, '自动记账页已关闭');
-    expect(en.autoRulesAppDisabledHint, 'Disabled on auto bookkeeping page');
+    expect(zh.autoRulesAppDisabledHint, '此应用已停止自动记账');
+    expect(en.autoRulesAppDisabledHint, 'Auto bookkeeping is off for this app');
     expect(zh.autoRulesIgnoreVersionHintNone, '当前规则无版本限制');
     expect(
       en.autoRulesIgnoreVersionHintNone,
@@ -930,7 +929,7 @@ void main() {
     expect(en.themeDetailStyleHint, 'Choose how entry rows look');
     expect(en.settingsSectionLedger, 'Books & bookkeeping');
     expect(en.autoRulesTitle, 'Auto bookkeeping rules');
-    expect(en.autoRulesAppDisabledHint, 'Disabled on auto bookkeeping page');
+    expect(en.autoRulesAppDisabledHint, 'Auto bookkeeping is off for this app');
     expect(en.migrationV12NoDeleteHeadline, 'No entries will be deleted');
     expect(
       en.migrationV12CleanupKeepTitle,

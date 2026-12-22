@@ -1636,12 +1636,6 @@ abstract class RstarStrings {
   /// 按钮：去系统设置开启。
   String get autoGoEnable;
 
-  /// 未开启时的路径说明。
-  String get autoServiceHint;
-
-  /// 分组：支持的应用。
-  String get autoAppsTitle;
-
   /// 分组：记账设置。
   String get autoTargetTitle;
 
@@ -1687,10 +1681,10 @@ abstract class RstarStrings {
   /// 通知监听兜底：已跳转系统设置提示。
   String get autoNotifOpened;
 
-  /// 已保存明细标题。
+  /// 历史记录标题。
   String get autoSavedTitle;
 
-  /// 已保存明细空态。
+  /// 历史记录空态。
   String get autoSavedEmpty;
 
   /// 隐私说明标题。
@@ -1723,6 +1717,9 @@ abstract class RstarStrings {
   /// 草稿箱标题。
   String get autoDraftBox;
 
+  /// 草稿与历史记录分组标题。
+  String get autoRecordsTitle;
+
   /// 草稿箱空态。
   String get autoDraftEmpty;
 
@@ -1737,6 +1734,9 @@ abstract class RstarStrings {
 
   /// 预览悬浮窗（验收/调试）。
   String get autoPreviewPanel;
+
+  /// 无障碍已开启时的预览入口说明。
+  String get autoPreviewHint;
 
   // ---- 备份 / 导入导出（WP-23b） ----
   // ---- 多币种 schema v11 升级提示（ADR-0077） ----
@@ -2687,14 +2687,14 @@ abstract class RstarStrings {
   /// 通知栏总开关副标题：关闭后卡片与快速入口一起消失，自动记账不受影响。
   String get autoEntrySubtitle;
 
+  /// 通知与快捷入口分组标题。
+  String get autoNotificationSectionTitle;
+
   /// 自动记账开关标题（第二个开关）。
   String get autoSwitchTitle;
 
   /// 自动记账开关副标题。
   String get autoSwitchSubtitle;
-
-  /// 自动记账状态行标题。
-  String get autoStatusTitle;
 
   /// 自动记账状态：运行中。
   String get autoStatusRunning;
@@ -2717,11 +2717,14 @@ abstract class RstarStrings {
   /// 没有通知权限的警告。
   String get autoPermissionWarning;
 
+  /// 通知权限警告行标题。
+  String get autoNotificationPermissionTitle;
+
   /// 卡片渠道被关闭的警告。
   String get autoChannelWarning;
 
-  /// 警告按钮：去系统设置开启。
-  String get autoWarningOpen;
+  /// 通知渠道警告行标题。
+  String get autoNotificationChannelTitle;
 
   /// 手动关闭通知栏总开关后的弹窗标题。
   String get autoEntryOffTitle;
@@ -2746,6 +2749,9 @@ abstract class RstarStrings {
 
   /// 草稿箱待确认条数（N 为真实草稿数）。
   String autoDraftCount(int count);
+
+  /// 历史记录条数（N 为真实已保存条数）。
+  String autoSavedCount(int count);
 
   /// 设置写回失败。
   String get autoSaveFailed;
@@ -3910,6 +3916,12 @@ abstract class RstarStrings {
   /// 自动记账页：规则管理入口标题。
   String get autoRulesEntry;
 
+  /// 自动记账页：规则与支持应用分组标题。
+  String get autoRulesSectionTitle;
+
+  /// 自动记账页：规则管理入口说明。
+  String get autoRulesEntrySummary;
+
   /// 规则管理页标题。
   String get autoRulesTitle;
 
@@ -3930,9 +3942,6 @@ abstract class RstarStrings {
 
   /// 应用行副标题：场景总数与已启用场景数。
   String autoRulesSceneSummary(int total, int enabled);
-
-  /// 应用行副标题追加：自动记账页已关闭。
-  String get autoRulesAppDisabledSuffix;
 
   /// 已装检测失败横幅。
   String get autoRulesInstalledCheckFailed;
@@ -6774,12 +6783,6 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoGoEnable => '去开启';
   @override
-  String get autoServiceHint =>
-      '在「系统设置 → 无障碍 → 已下载的应用」中找到「R星记账」并开启，'
-      '支付完成后即可自动记账。';
-  @override
-  String get autoAppsTitle => '支持的应用';
-  @override
   String get autoTargetTitle => '记账设置';
   @override
   String get autoBookTitle => '默认账本';
@@ -6796,11 +6799,11 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoNotifyTitle => '记账后通知';
   @override
-  String get autoNotifySubtitle => '自动记账成功后发送系统通知';
+  String get autoNotifySubtitle => '入账成功后发送系统通知';
   @override
   String get autoNotifListenerTitle => '通知监听兜底';
   @override
-  String get autoNotifListenerOff => '未授权：无法从支付宝等支付通知识别账单';
+  String get autoNotifListenerOff => '未授权';
   @override
   String get autoNotifListenerPending => '已授权，等待系统连接';
   @override
@@ -6810,16 +6813,18 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoNotifOpened => '请在系统设置中勾选「R星记账」，返回后自动刷新';
   @override
-  String get autoSavedTitle => '已保存的明细';
+  String get autoSavedTitle => '历史记录';
   @override
-  String get autoSavedEmpty => '当前暂无自动识别的数据';
+  String get autoSavedEmpty => '暂无历史记录';
   @override
   String get autoPrivacyTitle => '隐私说明';
   @override
   String get autoPrivacyBody =>
-      '自动记账只在本机读取支付页面的文字和支付通知的标题/正文，写入本机账本，账本内容不上传。'
-      '应用打开时会查询最新版本号（启动、回到前台或检查点），'
-      '不发送账本内容、账户、金额或设备标识；锁屏通知不显示金额。';
+      '自动记账只在本机读取支付页面和通知，写入本机账本；自动记账本身不会上传账本，'
+      '云盘备份由你另行开启。联网功能可在「设置 → 联网控制」统一关闭。\n'
+      '应用会在启动、回前台和检查点时向 GitHub 查询版本，可能经镜像代理；'
+      '不发送账本内容、账户、金额或设备标识。\n'
+      '锁屏通知不显示金额。';
   @override
   String get autoAppAlipay => '支付宝';
   @override
@@ -6831,11 +6836,13 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoAppMeituan => '美团';
   @override
-  String get autoDraftMode => '先存草稿，确认后入账';
+  String get autoDraftMode => '先存草稿';
   @override
-  String get autoDraftModeHint => '识别到支付后弹窗确认；关闭则识别即入账';
+  String get autoDraftModeHint => '识别后先确认；关闭则直接入账';
   @override
   String get autoDraftBox => '草稿箱';
+  @override
+  String get autoRecordsTitle => '记录与草稿';
   @override
   String get autoDraftEmpty => '暂无待确认草稿';
   @override
@@ -6846,6 +6853,8 @@ class RstarStringsZh extends RstarStrings {
   String get autoDraftConfirmed => '已入账';
   @override
   String get autoPreviewPanel => '预览悬浮窗';
+  @override
+  String get autoPreviewHint => '点击在屏幕上预览记账卡片';
 
   // ---- 备份 / 导入导出（WP-23b） ----
   @override
@@ -7697,13 +7706,13 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoEntryTitle => '通知栏总开关';
   @override
-  String get autoEntrySubtitle => '关闭后通知栏卡片和快速记账入口一起消失；自动记账不受影响';
+  String get autoEntrySubtitle => '隐藏通知栏卡片和快捷入口\n不影响自动记账';
+  @override
+  String get autoNotificationSectionTitle => '通知与快捷入口';
   @override
   String get autoSwitchTitle => '自动记账';
   @override
   String get autoSwitchSubtitle => '关闭后不再识别和记录支付';
-  @override
-  String get autoStatusTitle => '自动记账状态';
   @override
   String get autoStatusRunning => '运行中';
   @override
@@ -7715,13 +7724,15 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoStatusResume => '恢复';
   @override
-  String get autoStatusHint => '暂停只停止新的自动识别；已有草稿仍可确认，确认后仍记为自动记账';
+  String get autoStatusHint => '暂停只停止新识别，草稿仍可确认';
   @override
-  String get autoPermissionWarning => '没有通知权限，通知栏卡片和记账后通知都不会出现';
+  String get autoPermissionWarning => '未授权 · 点按去开启';
   @override
-  String get autoChannelWarning => '「自动记账运行中」通知渠道已被关闭，卡片不会出现';
+  String get autoNotificationPermissionTitle => '通知权限';
   @override
-  String get autoWarningOpen => '去开启';
+  String get autoChannelWarning => '已关闭 · 点按去开启';
+  @override
+  String get autoNotificationChannelTitle => '通知渠道';
   @override
   String get autoEntryOffTitle => '通知栏卡片已关闭';
   @override
@@ -7741,6 +7752,8 @@ class RstarStringsZh extends RstarStrings {
   @override
   String autoDraftCount(int count) => '$count 条待确认';
   @override
+  String autoSavedCount(int count) => '$count 条记录';
+  @override
   String get autoSaveFailed => '设置未保存，请重试';
   @override
   String get autoActionFailed => '操作未完成，请重试';
@@ -7749,7 +7762,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoDiagEntry => '诊断';
   @override
-  String get autoDiagEntryHint => '查看系统状态、每个应用的最后结果与导出日志';
+  String get autoDiagEntryHint => '系统状态、应用结果与日志';
   @override
   String get autoDiagTitle => '自动记账诊断';
   @override
@@ -8563,7 +8576,11 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoSystemStatusTitle => '系统授权与诊断';
   @override
-  String get autoRulesEntry => '自动记账规则管理';
+  String get autoRulesEntry => '规则管理';
+  @override
+  String get autoRulesSectionTitle => '规则与支持应用';
+  @override
+  String get autoRulesEntrySummary => '应用规则、订阅与逐应用开关';
   @override
   String get autoRulesTitle => '自动记账规则管理';
   @override
@@ -8580,8 +8597,6 @@ class RstarStringsZh extends RstarStrings {
   String autoRulesSceneSummary(int total, int enabled) =>
       '$total 个场景 · 已启用 $enabled 个';
   @override
-  String get autoRulesAppDisabledSuffix => ' · 自动记账页已关闭';
-  @override
   String get autoRulesInstalledCheckFailed => '无法检测安装状态，请重试';
   @override
   String get autoRulesAppsTruncated => '应用数量超过 50 个，仅检测前 50 个';
@@ -8596,7 +8611,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoRulesScenesTitle => '场景';
   @override
-  String get autoRulesAppDisabledHint => '自动记账页已关闭';
+  String get autoRulesAppDisabledHint => '此应用已停止自动记账';
   @override
   String get autoRulesGoEnable => '去开启';
   @override
@@ -11269,17 +11284,11 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoTitle => 'Auto bookkeeping';
   @override
-  String get autoServiceOn => 'Accessibility service is on';
+  String get autoServiceOn => 'Accessibility is on';
   @override
-  String get autoServiceOff => 'Accessibility service is off';
+  String get autoServiceOff => 'Accessibility is off';
   @override
   String get autoGoEnable => 'Enable';
-  @override
-  String get autoServiceHint =>
-      'Open Settings → Accessibility → Downloaded apps, find "Rstar" and turn it on. '
-      'Entries are then created automatically after payment.';
-  @override
-  String get autoAppsTitle => 'Supported apps';
   @override
   String get autoTargetTitle => 'Bookkeeping defaults';
   @override
@@ -11287,7 +11296,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoAccountTitle => 'Default account';
   @override
-  String get autoAccountNone => 'Not set (detected from the payment page)';
+  String get autoAccountNone => 'Not set (auto-detect)';
   @override
   String get autoStatDay => 'Today';
   @override
@@ -11297,37 +11306,35 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoNotifyTitle => 'Notify after saving';
   @override
-  String get autoNotifySubtitle =>
-      'Send a system notification when an entry is saved';
+  String get autoNotifySubtitle => 'Send a system notification';
   @override
   String get autoNotifListenerTitle => 'Notification fallback';
   @override
-  String get autoNotifListenerOff =>
-      'Not allowed: cannot read payment notifications from Alipay and others';
+  String get autoNotifListenerOff => 'Not allowed';
   @override
-  String get autoNotifListenerPending =>
-      'Allowed, waiting for the system to connect';
+  String get autoNotifListenerPending => 'Allowed · Waiting to connect';
   @override
-  String get autoNotifListenerOn =>
-      'Connected: entries can be captured from payment notifications';
+  String get autoNotifListenerOn => 'Connected · Can read payments';
   @override
   String get autoNotifGoEnable => 'Allow';
   @override
   String get autoNotifOpened =>
       'Enable "Rstar" in system settings; this page refreshes when you return';
   @override
-  String get autoSavedTitle => 'Saved entries';
+  String get autoSavedTitle => 'History';
   @override
-  String get autoSavedEmpty => 'No auto-detected entries yet';
+  String get autoSavedEmpty => 'No saved history yet';
   @override
   String get autoPrivacyTitle => 'Privacy';
   @override
   String get autoPrivacyBody =>
-      'Auto bookkeeping reads payment page text and payment notification titles/bodies on '
-      'this device and writes to the local book only; book contents are never uploaded. '
-      'The app queries the latest version number while it is open (launch, returning '
-      'to foreground or a checkpoint), and does not send book contents, accounts, '
-      'amounts or device identifiers. '
+      'Auto bookkeeping reads payment pages and notifications on this device and writes '
+      'to the local book. Auto bookkeeping itself does not upload your book; cloud '
+      'backup is enabled separately. Turn networking off for all features in '
+      'Settings → Network controls.\n'
+      'The app checks GitHub for updates on launch, when returning to the foreground, '
+      'and at checkpoints, possibly through a mirror proxy. It does not send book '
+      'contents, accounts, amounts, or device identifiers.\n'
       'Lock-screen notifications hide amounts.';
   @override
   String get autoAppAlipay => 'Alipay';
@@ -11340,12 +11347,13 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoAppMeituan => 'Meituan';
   @override
-  String get autoDraftMode => 'Save as draft first';
+  String get autoDraftMode => 'Draft first';
   @override
-  String get autoDraftModeHint =>
-      'Show a confirm panel after a payment is detected; off = save directly';
+  String get autoDraftModeHint => 'Confirm first; off saves directly';
   @override
   String get autoDraftBox => 'Draft box';
+  @override
+  String get autoRecordsTitle => 'Drafts & history';
   @override
   String get autoDraftEmpty => 'No pending drafts';
   @override
@@ -11355,7 +11363,9 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoDraftConfirmed => 'Saved to book';
   @override
-  String get autoPreviewPanel => 'Preview floating panel';
+  String get autoPreviewPanel => 'Preview panel';
+  @override
+  String get autoPreviewHint => 'Preview the floating card';
 
   // ---- Backup / import-export (WP-23b) ----
   @override
@@ -12306,15 +12316,13 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoEntryTitle => 'Notification card';
   @override
-  String get autoEntrySubtitle =>
-      'Turns off the notification card and quick-entry button. Auto bookkeeping is unaffected.';
+  String get autoEntrySubtitle => 'Hide quick entry; recording still works';
+  @override
+  String get autoNotificationSectionTitle => 'Notifications & quick entry';
   @override
   String get autoSwitchTitle => 'Auto bookkeeping';
   @override
-  String get autoSwitchSubtitle =>
-      'When off, payments are no longer detected or recorded';
-  @override
-  String get autoStatusTitle => 'Auto bookkeeping status';
+  String get autoSwitchSubtitle => 'Stop detecting and recording payments';
   @override
   String get autoStatusRunning => 'Running';
   @override
@@ -12326,16 +12334,15 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoStatusResume => 'Resume';
   @override
-  String get autoStatusHint =>
-      'Pause only stops new detections. Existing drafts can still be confirmed and are saved as auto entries.';
+  String get autoStatusHint => 'Pauses new detection; drafts remain';
   @override
-  String get autoPermissionWarning =>
-      'Notification permission is off, so the card and save notifications cannot appear';
+  String get autoPermissionWarning => 'Not allowed · Tap to allow';
   @override
-  String get autoChannelWarning =>
-      'The auto bookkeeping notification channel is off, so the card cannot appear';
+  String get autoNotificationPermissionTitle => 'Notification permission';
   @override
-  String get autoWarningOpen => 'Open settings';
+  String get autoChannelWarning => 'Channel off · Tap to enable';
+  @override
+  String get autoNotificationChannelTitle => 'Notification channel';
   @override
   String get autoEntryOffTitle => 'Notification card turned off';
   @override
@@ -12347,7 +12354,7 @@ class RstarStringsEn extends RstarStrings {
   String get autoEntryNeedService =>
       'The card appears after the accessibility service is enabled';
   @override
-  String get autoServiceStateTitle => 'System accessibility service';
+  String get autoServiceStateTitle => 'Accessibility service';
   @override
   String get autoServiceWaiting =>
       'Authorized, waiting for the system to bind the service (leave and reopen the app if it stays here)';
@@ -12359,17 +12366,17 @@ class RstarStringsEn extends RstarStrings {
   String autoDraftCount(int count) =>
       count == 1 ? '1 pending draft' : '$count pending drafts';
   @override
+  String autoSavedCount(int count) => count == 1 ? '1 entry' : '$count entries';
+  @override
   String get autoSaveFailed => "Couldn't save settings. Try again.";
   @override
   String get autoActionFailed => "Couldn't complete the action. Try again.";
   @override
-  String get autoPreviewNeedService =>
-      'Turn on the accessibility service to preview';
+  String get autoPreviewNeedService => 'Enable accessibility first';
   @override
   String get autoDiagEntry => 'Diagnostics';
   @override
-  String get autoDiagEntryHint =>
-      'Check system status, the last result for each app, and export the log';
+  String get autoDiagEntryHint => 'Status, app results & logs';
   @override
   String get autoDiagTitle => 'Auto bookkeeping diagnostics';
   @override
@@ -13235,7 +13242,11 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoSystemStatusTitle => 'System access & diagnostics';
   @override
-  String get autoRulesEntry => 'Auto bookkeeping rules';
+  String get autoRulesEntry => 'Rules & apps';
+  @override
+  String get autoRulesSectionTitle => 'Rules & supported apps';
+  @override
+  String get autoRulesEntrySummary => 'App rules, subscriptions & switches';
   @override
   String get autoRulesTitle => 'Auto bookkeeping rules';
   @override
@@ -13251,9 +13262,6 @@ class RstarStringsEn extends RstarStrings {
   @override
   String autoRulesSceneSummary(int total, int enabled) =>
       '$total scenes · $enabled enabled';
-  @override
-  String get autoRulesAppDisabledSuffix =>
-      ' · Disabled on auto bookkeeping page';
   @override
   String get autoRulesInstalledCheckFailed =>
       'Could not detect installed apps. Please retry.';
@@ -13274,7 +13282,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoRulesScenesTitle => 'Scenes';
   @override
-  String get autoRulesAppDisabledHint => 'Disabled on auto bookkeeping page';
+  String get autoRulesAppDisabledHint => 'Auto bookkeeping is off for this app';
   @override
   String get autoRulesGoEnable => 'Enable';
   @override

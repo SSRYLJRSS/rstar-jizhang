@@ -1,11 +1,11 @@
-// 自动记账设置页（UI-11）。
+// 自动记账设置页。
 //
 // 数据全部来自 bridge（`auto_settings` / `auto_apps` / `list_auto_details`）；
 // 无障碍是否开启经平台通道读取系统设置（`PlatformChannel.isAccessibilityEnabled`）。
 // 页面只负责展示与写配置，门控逻辑在 Rust 侧（`auto.rs::store_once`）。
 //
-// 展示层拆到 `auto/auto_bookkeeping_view.dart`，数据/写入走
-// `auto/auto_bookkeeping_gateway.dart`；测试注入合成网关，不加载原生库。
+// 主设置页负责分组摘要与开关；逐应用开关归规则管理页，草稿与历史记录
+// 分别进入独立页面。测试注入合成网关，不加载原生库。
 //
 // 规格：`docs/ui-migration-v5/02-page-specs.md` §8。
 library;
@@ -35,8 +35,10 @@ import '../rust/api.dart';
 import 'auto/auto_bookkeeping_gateway.dart';
 import 'auto/auto_bookkeeping_view.dart';
 import 'auto/auto_diagnostics_page.dart';
+import 'auto/auto_drafts_page.dart';
 import 'auto/auto_rules_gateway.dart';
 import 'auto/auto_rules_page.dart';
+import 'auto/auto_saved_page.dart';
 import 'auto/auto_subscription_gateway.dart';
 import 'create/create_tabs.dart';
 import 'create/record_model_adapters.dart';
@@ -444,18 +446,20 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
     );
   }
 
-  Future<void> _confirmDraft(AutoDraftDto draft) async {
-    if (_busy) return;
+  Future<bool> _confirmDraft(AutoDraftDto draft) async {
+    if (_busy) return false;
     final s = stringsOf(context);
     final ok = await _write(
       action: () => _gateway.confirmDraft(draft),
       failureText: s.autoActionFailed,
     );
     if (ok && mounted) _toast(s.autoDraftConfirmed);
+    if (!ok && mounted) _toast(s.autoActionFailed);
+    return ok;
   }
 
-  Future<void> _discardDraft(AutoDraftDto draft) async {
-    if (_busy) return;
+  Future<bool> _discardDraft(AutoDraftDto draft) async {
+    if (_busy) return false;
     final s = stringsOf(context);
     final confirmed = await showDialog<bool>(
       context: context,
@@ -477,16 +481,18 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
         ],
       ),
     );
-    if (confirmed != true || !mounted) return;
-    await _write(
+    if (confirmed != true || !mounted) return false;
+    final ok = await _write(
       action: () => _gateway.discardDraft(draft),
       failureText: s.autoActionFailed,
     );
+    if (!ok && mounted) _toast(s.autoActionFailed);
+    return ok;
   }
 
-  Future<void> _editAndConfirmDraft(AutoDraftDto draft) async {
+  Future<bool> _editAndConfirmDraft(AutoDraftDto draft) async {
     final data = _data;
-    if (data == null || _busy) return;
+    if (data == null || _busy) return false;
     final s = stringsOf(context);
     final edited = await showModalBottomSheet<AutoDraftEditedValues>(
       context: context,
@@ -505,7 +511,7 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
         accounts: data.accounts,
       ),
     );
-    if (edited == null || !mounted) return;
+    if (edited == null || !mounted) return false;
     final ok = await _write(
       action: () async {
         final hook = widget.onConfirmEditedDraft;
@@ -557,6 +563,38 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
       failureText: s.autoActionFailed,
     );
     if (ok && mounted) _toast(s.autoDraftConfirmed);
+    if (!ok && mounted) _toast(s.autoActionFailed);
+    return ok;
+  }
+
+  Future<void> _openDrafts() async {
+    final data = _data;
+    if (data == null || data.drafts.isEmpty) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (BuildContext context) => AutoDraftsPage(
+          drafts: data.drafts,
+          onConfirmDraft: _confirmDraft,
+          onDiscardDraft: _discardDraft,
+          onEditAndConfirmDraft: _editAndConfirmDraft,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    await _load();
+  }
+
+  Future<void> _openSavedList() async {
+    final data = _data;
+    if (data == null || data.saved.isEmpty) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (BuildContext context) =>
+            AutoSavedPage(saved: data.saved, onOpenSaved: _openSavedAndReload),
+      ),
+    );
+    if (!mounted) return;
+    await _load();
   }
 
   /// 预览悬浮窗：服务未开启时明确提示，不谎称面板已弹出。
@@ -607,7 +645,7 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
     await _refreshSystemAuth();
   }
 
-  /// 打开规则管理页；返回后重读本页（详情页可能重新开启了被关闭的应用）。
+  /// 打开规则管理页；返回后重读本页（规则页可能调整了逐应用开关）。
   Future<void> _openRules() async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -634,9 +672,14 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
   }
 
   Future<void> _openSaved(DetailDto detail) async {
+    await _openSavedAndReload(detail);
+  }
+
+  Future<List<DetailDto>?> _openSavedAndReload(DetailDto detail) async {
     await Navigator.of(context).pushNamed('/create', arguments: detail.id);
-    if (!mounted) return;
+    if (!mounted) return null;
     await _load();
+    return _data?.saved;
   }
 
   void _toast(String message) {
@@ -682,51 +725,57 @@ class _AutoBookkeepingPageState extends State<AutoBookkeepingPage>
     return Scaffold(
       appBar: AppBar(title: Text(s.autoTitle)),
       body: ResponsiveBody(
-        child: AutoBookkeepingView(
-          settings: settings,
-          apps: _effectiveApps(data),
-          drafts: data.drafts,
-          saved: data.saved,
-          books: data.books,
-          accounts: data.accounts,
-          accessibilityEnabled:
-              _accessibilityOverride ?? data.accessibilityEnabled,
-          notificationListenerEnabled:
-              _notificationListenerOverride ?? data.notificationListenerEnabled,
-          notificationListenerConnected:
-              _notificationConnectedOverride ??
-              data.notificationListenerConnected,
-          entryEnabled: _entryOverride ?? data.entryEnabled,
-          paused: _pausedOverride ?? data.paused,
-          notificationPermissionGranted:
-              _notificationPermissionOverride ??
-              data.notificationPermissionGranted,
-          keepaliveChannelEnabled: data.keepaliveChannelEnabled,
-          enabled: _enabledOverride ?? settings.enabled,
-          draftMode: _draftModeOverride ?? settings.draftMode,
-          notify: _notifyOverride ?? settings.notify,
-          nonRmbBook: _isNonRmbBook(data, settings.bookId.toInt()),
-          busy: _busy,
-          error: _actionError ?? _loadError,
-          onToggleEntry: _toggleEntry,
-          onToggleEnabled: _toggleEnabled,
-          onTogglePaused: _togglePaused,
-          onToggleDraftMode: _toggleDraftMode,
-          onToggleNotify: _toggleNotify,
-          onToggleApp: _toggleApp,
-          onOpenAccessibility: _openAccessibility,
-          onOpenNotificationSettings: _openNotificationSettings,
-          onOpenDiagnostics: _openDiagnostics,
-          onOpenNotificationListener: _openNotificationListener,
+        child: RefreshIndicator(
           onRefresh: _refresh,
-          onPreview: _preview,
-          onPickBook: _pickBook,
-          onPickAccount: _pickAccount,
-          onConfirmDraft: _confirmDraft,
-          onDiscardDraft: _discardDraft,
-          onEditAndConfirmDraft: _editAndConfirmDraft,
-          onOpenSaved: _openSaved,
-          onOpenRules: _openRules,
+          child: AutoBookkeepingView(
+            settings: settings,
+            apps: _effectiveApps(data),
+            drafts: data.drafts,
+            saved: data.saved,
+            books: data.books,
+            accounts: data.accounts,
+            accessibilityEnabled:
+                _accessibilityOverride ?? data.accessibilityEnabled,
+            notificationListenerEnabled:
+                _notificationListenerOverride ??
+                data.notificationListenerEnabled,
+            notificationListenerConnected:
+                _notificationConnectedOverride ??
+                data.notificationListenerConnected,
+            entryEnabled: _entryOverride ?? data.entryEnabled,
+            paused: _pausedOverride ?? data.paused,
+            notificationPermissionGranted:
+                _notificationPermissionOverride ??
+                data.notificationPermissionGranted,
+            keepaliveChannelEnabled: data.keepaliveChannelEnabled,
+            enabled: _enabledOverride ?? settings.enabled,
+            draftMode: _draftModeOverride ?? settings.draftMode,
+            notify: _notifyOverride ?? settings.notify,
+            nonRmbBook: _isNonRmbBook(data, settings.bookId.toInt()),
+            busy: _busy,
+            error: _actionError ?? _loadError,
+            onToggleEntry: _toggleEntry,
+            onToggleEnabled: _toggleEnabled,
+            onTogglePaused: _togglePaused,
+            onToggleDraftMode: _toggleDraftMode,
+            onToggleNotify: _toggleNotify,
+            onToggleApp: _toggleApp,
+            onOpenAccessibility: _openAccessibility,
+            onOpenNotificationSettings: _openNotificationSettings,
+            onOpenDiagnostics: _openDiagnostics,
+            onOpenNotificationListener: _openNotificationListener,
+            onRefresh: _refresh,
+            onPreview: _preview,
+            onPickBook: _pickBook,
+            onPickAccount: _pickAccount,
+            onConfirmDraft: _confirmDraft,
+            onDiscardDraft: _discardDraft,
+            onEditAndConfirmDraft: _editAndConfirmDraft,
+            onOpenSaved: _openSaved,
+            onOpenRules: _openRules,
+            onOpenDrafts: _openDrafts,
+            onOpenSavedList: _openSavedList,
+          ),
         ),
       ),
     );

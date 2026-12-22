@@ -65,6 +65,7 @@ AutoPageData _data({
   int today = 13,
   int month = 27,
   int total = 99,
+  List<DetailDto> saved = const <DetailDto>[],
   List<AutoDraftDto> drafts = const <AutoDraftDto>[],
   List<AccountDto> accounts = const <AccountDto>[
     AccountDto(id: 2, name: '现金', kind: 0, balanceCents: 0),
@@ -84,7 +85,7 @@ AutoPageData _data({
     draftMode: true,
   ),
   apps: _apps,
-  saved: const <DetailDto>[],
+  saved: saved,
   drafts: drafts,
   books: const <BookDto>[
     BookDto(
@@ -150,6 +151,7 @@ class _FakeGateway implements AutoBookkeepingGateway {
   int loadCalls = 0;
   int? mirrorValue;
   final List<AutoDraftDto> confirmedDrafts = <AutoDraftDto>[];
+  final List<AutoDraftDto> discardedDrafts = <AutoDraftDto>[];
 
   @override
   Future<bool> isNotificationListenerEnabled() async =>
@@ -269,7 +271,25 @@ class _FakeGateway implements AutoBookkeepingGateway {
 
   @override
   Future<void> discardDraft(AutoDraftDto draft) async {
-    await confirmDraft(draft);
+    discardedDrafts.add(draft);
+    data = AutoPageData(
+      settings: data.settings,
+      apps: data.apps,
+      saved: data.saved,
+      drafts: <AutoDraftDto>[
+        for (final item in data.drafts)
+          if (item.id != draft.id) item,
+      ],
+      books: data.books,
+      accounts: data.accounts,
+      accessibilityEnabled: data.accessibilityEnabled,
+      notificationListenerEnabled: data.notificationListenerEnabled,
+      notificationListenerConnected: data.notificationListenerConnected,
+      entryEnabled: data.entryEnabled,
+      paused: data.paused,
+      notificationPermissionGranted: data.notificationPermissionGranted,
+      keepaliveChannelEnabled: data.keepaliveChannelEnabled,
+    );
   }
 
   @override
@@ -402,18 +422,24 @@ Widget _app(
   AutoRulesGateway? rulesGateway,
   AutoSubscriptionGateway? subscriptionGateway,
   double textScale = 1.0,
+  double topPadding = 0,
+  String locale = 'zh',
+  RouteFactory? onGenerateRoute,
   Future<void> Function(AutoDraftDto draft, AutoDraftEditedValues edited)?
   onConfirmEditedDraft,
 }) => CurrencyScope(
   currency: CurrencyInfo.cny,
   legacyAuditReadOnly: false,
   child: MaterialApp(
-    locale: const Locale('zh'),
+    locale: Locale(locale),
     supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    onGenerateRoute: onGenerateRoute,
     builder: (BuildContext context, Widget? child) => MediaQuery(
-      data: MediaQuery.of(context)
-          .copyWith(textScaler: TextScaler.linear(textScale)),
+      data: MediaQuery.of(context).copyWith(
+        textScaler: TextScaler.linear(textScale),
+        padding: MediaQuery.of(context).padding.copyWith(top: topPadding),
+      ),
       child: child!,
     ),
     home: AutoBookkeepingPage(
@@ -445,6 +471,9 @@ Future<void> _tapVisible(WidgetTester tester, Finder finder) async {
   await tester.tap(finder);
   await tester.pumpAndSettle();
 }
+
+Future<void> _openDrafts(WidgetTester tester) =>
+    _tapVisible(tester, find.byKey(AutoBookkeepingView.draftsEntryKey));
 
 Semantics _wheelColumn(WidgetTester tester, String name) =>
     tester.widget<Semantics>(
@@ -495,10 +524,11 @@ void main() {
     );
     expect(master.value, isTrue);
     expect(find.text('系统无障碍服务'), findsOneWidget);
-    expect(find.text('无障碍服务未开启'), findsOneWidget);
-    expect(find.text('去开启'), findsOneWidget);
-    // 服务未开启时不给预览入口，避免谎称系统已展示。
-    expect(find.text('预览悬浮窗'), findsNothing);
+    expect(find.textContaining('无障碍服务未开启'), findsOneWidget);
+    expect(find.textContaining('去开启'), findsOneWidget);
+    // 服务未开启时保留预览行但禁用，并就地说明原因。
+    expect(find.text('预览悬浮窗'), findsOneWidget);
+    expect(find.text('开启无障碍服务后才能预览'), findsOneWidget);
   });
 
   testWidgets('通知监听兜底：未授权可跳设置，已连接显示状态', (tester) async {
@@ -509,11 +539,13 @@ void main() {
 
     expect(find.text('通知监听兜底'), findsOneWidget);
     expect(find.textContaining('未授权'), findsOneWidget);
-    expect(find.text('去授权'), findsOneWidget);
+    expect(find.textContaining('去授权'), findsOneWidget);
     // 与无障碍的「去开启」是两个独立事实，文案不能复用。
-    expect(find.text('去开启'), findsOneWidget);
+    expect(find.textContaining('去开启'), findsOneWidget);
 
-    await tester.tap(find.text('去授权'));
+    await tester.tap(
+      find.byKey(AutoBookkeepingView.notificationListenerRowKey),
+    );
     await tester.pumpAndSettle();
     expect(gateway.openListenerCalls, 1);
 
@@ -521,7 +553,7 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpAndSettle();
     expect(find.textContaining('已连接'), findsOneWidget);
-    expect(find.text('去授权'), findsNothing);
+    expect(find.textContaining('去授权'), findsNothing);
   });
 
   // ADR-0069：通知权限不再只在打开自动记账时申请；页面加载发现未授予就申请一次。
@@ -533,7 +565,7 @@ void main() {
 
     expect(gateway.requestNotificationCalls, 1);
     expect(gateway.notifyPermissionCalls, 0);
-    expect(find.text('没有通知权限，通知栏卡片和记账后通知都不会出现'), findsOneWidget);
+    expect(find.text('未授权 · 点按去开启'), findsOneWidget);
 
     await tester.tap(find.byKey(AutoBookkeepingView.autoSwitchKey));
     await tester.pumpAndSettle();
@@ -559,7 +591,7 @@ void main() {
     );
     expect(master.value, isFalse);
     expect(find.text('无障碍服务已开启'), findsOneWidget);
-    expect(find.text('去开启'), findsNothing);
+    expect(find.textContaining('去开启'), findsNothing);
     expect(find.text('预览悬浮窗'), findsOneWidget);
   });
 
@@ -607,7 +639,7 @@ void main() {
     expect(gateway.saveCalls, 1);
   });
 
-  testWidgets('统计与草稿箱来自注入数据', (tester) async {
+  testWidgets('统计保留，草稿箱主页面只显示入口并可进入独立页面', (tester) async {
     _useTallSurface(tester);
     final gateway = _FakeGateway(
       _data(
@@ -636,14 +668,24 @@ void main() {
     expect(find.text('27'), findsOneWidget);
     expect(find.text('99'), findsOneWidget);
     expect(find.text('2 条待确认'), findsOneWidget);
+    expect(find.text('餐饮'), findsNothing);
+    expect(find.text('-12.34'), findsNothing);
+    expect(find.text('+56.78'), findsNothing);
+    expect(find.textContaining('午饭'), findsNothing);
+
+    await _tapVisible(tester, find.byKey(AutoBookkeepingView.draftsEntryKey));
+    expect(find.text('草稿箱'), findsOneWidget);
     expect(find.text('餐饮'), findsOneWidget);
     expect(find.text('-12.34'), findsOneWidget);
     expect(find.text('+56.78'), findsOneWidget);
-    expect(find.textContaining('现金'), findsWidgets);
     expect(find.textContaining('午饭'), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byKey(AutoBookkeepingView.draftsEntryKey), findsOneWidget);
   });
 
-  testWidgets('逐项应用开关与已保存明细来自注入数据', (tester) async {
+  testWidgets('主页面不渲染逐应用开关，空记录入口不提供假跳转', (tester) async {
     _useTallSurface(tester);
     final gateway = _FakeGateway(
       _data(enabled: true, accessibility: true, drafts: <AutoDraftDto>[]),
@@ -652,52 +694,94 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('暂无待确认草稿'), findsOneWidget);
+    expect(find.text('暂无历史记录'), findsOneWidget);
     expect(
-      tester
-          .widget<Switch>(
-            find.byKey(const ValueKey<String>('auto_app_switch_alipay')),
-          )
-          .value,
-      isTrue,
+      find.byWidgetPredicate(
+        (Widget widget) =>
+            widget.key is ValueKey<String> &&
+            (widget.key! as ValueKey<String>).value.startsWith(
+              'auto_app_switch_',
+            ),
+      ),
+      findsNothing,
+    );
+    // 自动记账、通知栏总开关、记账后通知、先存草稿。
+    expect(find.byType(Switch), findsNWidgets(4));
+    expect(
+      find.descendant(
+        of: find.byKey(AutoBookkeepingView.draftsEntryKey),
+        matching: find.byIcon(Icons.chevron_right),
+      ),
+      findsNothing,
     );
     expect(
-      tester
-          .widget<Switch>(
-            find.byKey(const ValueKey<String>('auto_app_switch_jd')),
-          )
-          .value,
-      isFalse,
+      find.descendant(
+        of: find.byKey(AutoBookkeepingView.savedEntryKey),
+        matching: find.byIcon(Icons.chevron_right),
+      ),
+      findsNothing,
     );
-    // 5 个内置应用开关 + 2 个设置开关 + 2 个顶部开关。
-    expect(find.byType(Switch), findsNWidgets(9));
-
-    // 已保存明细空态（注入空列表，不伪造行）。
-    expect(find.text('当前暂无自动识别的数据'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(AutoBookkeepingView.draftsEntryKey));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(AutoBookkeepingView.draftsEntryKey),
+      warnIfMissed: false,
+    );
+    await tester.tap(
+      find.byKey(AutoBookkeepingView.savedEntryKey),
+      warnIfMissed: false,
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(AutoBookkeepingView.draftsEntryKey), findsOneWidget);
   });
 
-  testWidgets('已保存明细行来自注入数据', (tester) async {
+  testWidgets('历史记录主页只显示入口，独立页可打开已保存明细', (tester) async {
     _useTallSurface(tester);
+    Object? openedDetailId;
     final gateway = _FakeGateway(
-      AutoPageData(
-        settings: _data(enabled: true, accessibility: true).settings,
-        apps: _apps,
+      _data(
+        enabled: true,
+        accessibility: true,
         saved: <DetailDto>[_savedDetail()],
-        drafts: const <AutoDraftDto>[],
-        books: _data().books,
-        accounts: _data().accounts,
-        accessibilityEnabled: true,
-        entryEnabled: true,
-        paused: false,
-        notificationPermissionGranted: true,
-        keepaliveChannelEnabled: true,
       ),
     );
-    await tester.pumpWidget(_app(gateway));
+    await tester.pumpWidget(
+      _app(
+        gateway,
+        onGenerateRoute: (RouteSettings settings) {
+          if (settings.name != '/create') return null;
+          openedDetailId = settings.arguments;
+          return MaterialPageRoute<void>(
+            builder: (BuildContext context) =>
+                const Scaffold(body: Center(child: Text('detail-route'))),
+          );
+        },
+      ),
+    );
     await tester.pumpAndSettle();
 
+    expect(find.text('1 条记录'), findsOneWidget);
+    expect(find.text('交通'), findsNothing);
+    expect(find.textContaining('25.00'), findsNothing);
+
+    await _tapVisible(tester, find.byKey(AutoBookkeepingView.savedEntryKey));
+    expect(find.text('历史记录'), findsOneWidget);
     expect(find.text('交通'), findsOneWidget);
-    expect(find.textContaining('现金'), findsWidgets);
+    expect(find.textContaining('现金'), findsOneWidget);
     expect(find.textContaining('25.00'), findsOneWidget);
+
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('auto_saved_detail_7')),
+    );
+    expect(find.text('detail-route'), findsOneWidget);
+    expect(openedDetailId, 7);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byKey(AutoBookkeepingView.savedEntryKey), findsOneWidget);
   });
 
   // ADR-0069：通知栏总开关与自动记账是两个独立事实。
@@ -777,12 +861,16 @@ void main() {
     await tester.pumpWidget(_app(gateway));
     await tester.pumpAndSettle();
 
-    expect(find.text('没有通知权限，通知栏卡片和记账后通知都不会出现'), findsOneWidget);
-    expect(find.text('「自动记账运行中」通知渠道已被关闭，卡片不会出现'), findsOneWidget);
+    expect(find.text('未授权 · 点按去开启'), findsOneWidget);
+    expect(find.text('已关闭 · 点按去开启'), findsOneWidget);
 
-    await tester.tap(find.text('去开启'));
+    await tester.tap(find.byKey(AutoBookkeepingView.permissionWarningRowKey));
     await tester.pumpAndSettle();
     expect(gateway.openNotificationSettingsCalls, 1);
+
+    await tester.tap(find.byKey(AutoBookkeepingView.channelWarningRowKey));
+    await tester.pumpAndSettle();
+    expect(gateway.openNotificationSettingsCalls, 2);
   });
 
   testWidgets('系统状态区合并为一个分组卡片并保留全部原有操作；规则入口打开规则管理页', (tester) async {
@@ -803,13 +891,13 @@ void main() {
     expect(find.text('系统授权与诊断'), findsOneWidget);
     expect(find.text('系统无障碍服务'), findsOneWidget);
     expect(find.text('通知监听兜底'), findsOneWidget);
-    expect(find.text('自动记账规则管理'), findsOneWidget);
+    expect(find.text('规则管理'), findsOneWidget);
     expect(
       find.byKey(const ValueKey<String>('auto_rules_entry')),
       findsOneWidget,
     );
     // 合并后不再有独立的状态分组标题。
-    expect(find.text('自动记账规则管理'), findsOneWidget);
+    expect(find.text('规则管理'), findsOneWidget);
 
     final loadsBefore = gateway.loadCalls;
     await tester.tap(find.byKey(const ValueKey<String>('auto_rules_entry')));
@@ -825,7 +913,7 @@ void main() {
     );
     expect(rules.loadCalls, 1);
 
-    // 返回后自动记账页刷新（详情页可能重新开启了应用）。
+    // 返回后自动记账页刷新（规则页可能调整了逐应用开关）。
     final navigator = tester.state<NavigatorState>(
       find.byType(Navigator).first,
     );
@@ -861,6 +949,82 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('320×640 @2.0x 中英文：主页面不溢出且通知栏总开关留在首屏', (tester) async {
+    for (final (String locale, RstarStrings strings)
+        in <(String, RstarStrings)>[
+          ('zh', const RstarStringsZh()),
+          ('en', const RstarStringsEn()),
+        ]) {
+      _useSmallSurface(tester);
+      final gateway = _FakeGateway(
+        _data(
+          enabled: true,
+          accessibility: true,
+          drafts: <AutoDraftDto>[_draft()],
+        ),
+      );
+      await tester.pumpWidget(
+        _app(gateway, locale: locale, textScale: 2.0, topPadding: 24),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text(strings.autoEntryTitle), findsOneWidget);
+      expect(
+        tester
+            .getRect(find.byKey(AutoBookkeepingView.entrySwitchRowKey))
+            .bottom,
+        lessThanOrEqualTo(640),
+        reason: locale,
+      );
+
+      await tester.drag(find.byType(ListView).first, const Offset(0, -5000));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    }
+  });
+
+  testWidgets('草稿箱：确认与删除均即时移出列表，处理后显示简洁空态', (tester) async {
+    _useTallSurface(tester);
+    final gateway = _FakeGateway(
+      _data(
+        enabled: true,
+        accessibility: true,
+        drafts: <AutoDraftDto>[
+          _draft(),
+          _draft(id: 2, category: '工资', amount: 5678, note: ''),
+        ],
+      ),
+    );
+    await tester.pumpWidget(_app(gateway));
+    await tester.pumpAndSettle();
+    await _openDrafts(tester);
+
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('auto_draft_confirm_1')),
+    );
+    expect(gateway.confirmedDrafts.single.id, 1);
+    expect(find.text('餐饮'), findsNothing);
+    expect(find.text('工资'), findsOneWidget);
+
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey<String>('auto_draft_discard_2')),
+    );
+    expect(find.text('丢弃此草稿？'), findsOneWidget);
+    await tester.tap(find.text('丢弃'));
+    await tester.pumpAndSettle();
+    expect(gateway.discardedDrafts.single.id, 2);
+    expect(find.text('暂无待确认草稿'), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('暂无待确认草稿'), findsOneWidget);
+  });
+
   testWidgets('草稿编辑时间：未打开时 AutoDraftEditedValues 逐毫秒保留原值', (tester) async {
     _useTallSurface(tester);
     final originalMs = DateTime(
@@ -888,6 +1052,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await _openDrafts(tester);
     await _tapVisible(
       tester,
       find.byKey(const ValueKey<String>('auto_draft_edit_1')),
@@ -924,6 +1089,7 @@ void main() {
     );
     await tester.pumpWidget(_app(gateway));
     await tester.pumpAndSettle();
+    await _openDrafts(tester);
     await _tapVisible(
       tester,
       find.byKey(const ValueKey<String>('auto_draft_edit_1')),
@@ -963,6 +1129,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await _openDrafts(tester);
       await _tapVisible(
         tester,
         find.byKey(const ValueKey<String>('auto_draft_edit_1')),
@@ -1001,6 +1168,8 @@ void main() {
         find.byKey(const ValueKey<String>('auto_draft_edit_submit')),
       );
       expect(submitted?.timeMs, originalMs, reason: mode);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
     }
   });
 
@@ -1024,6 +1193,7 @@ void main() {
     );
     await tester.pumpWidget(_app(gateway));
     await tester.pumpAndSettle();
+    await _openDrafts(tester);
     await _tapVisible(
       tester,
       find.byKey(const ValueKey<String>('auto_draft_edit_1')),
@@ -1082,6 +1252,7 @@ void main() {
     );
     await tester.pumpWidget(_app(gateway));
     await tester.pumpAndSettle();
+    await _openDrafts(tester);
     await _tapVisible(
       tester,
       find.byKey(const ValueKey<String>('auto_draft_edit_1')),
@@ -1120,6 +1291,7 @@ void main() {
     );
     await tester.pumpWidget(_app(gateway));
     await tester.pumpAndSettle();
+    await _openDrafts(tester);
     await _tapVisible(
       tester,
       find.byKey(const ValueKey<String>('auto_draft_edit_1')),
@@ -1174,6 +1346,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await _openDrafts(tester);
     await _tapVisible(
       tester,
       find.byKey(const ValueKey<String>('auto_draft_edit_1')),
@@ -1252,6 +1425,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await _openDrafts(tester);
     await _tapVisible(
       tester,
       find.byKey(const ValueKey<String>('auto_draft_edit_1')),
@@ -1315,6 +1489,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await _openDrafts(tester);
     await _tapVisible(
       tester,
       find.byKey(const ValueKey<String>('auto_draft_edit_1')),
@@ -1359,6 +1534,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await _openDrafts(tester);
     await _tapVisible(
       tester,
       find.byKey(const ValueKey<String>('auto_draft_edit_1')),

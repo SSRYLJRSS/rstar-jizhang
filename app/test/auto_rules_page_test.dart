@@ -423,7 +423,7 @@ void main() {
     expect(nativeOpenCalls, 0);
   });
 
-  testWidgets('应用页签：可见性/已装未检测分组/原生排序/标签/告警横幅/自动记账关闭后缀', (tester) async {
+  testWidgets('应用页签：可见性/已装未检测分组/原生排序/标签/告警横幅/逐应用开关', (tester) async {
     _tallSurface(tester);
     final rules = FakeAutoRulesGateway(
       catalog: catalogDto(<RuleAppDto>[
@@ -479,8 +479,15 @@ void main() {
     );
     expect(find.text(zh.autoRulesAppsTruncated), findsOneWidget);
     expect(find.text(zh.autoRulesNotInstalledTag), findsNWidgets(2));
-    // 自动记账页被关闭的内置应用副标题追加提示。
-    expect(find.textContaining(zh.autoRulesAppDisabledSuffix), findsOneWidget);
+    // 逐应用开关只在规则管理的应用行里出现，关闭状态直接由 Switch 表达。
+    final wechatSwitch = tester.widget<Switch>(
+      find.byKey(const ValueKey<String>('auto_app_switch_wechat')),
+    );
+    expect(wechatSwitch.value, isFalse);
+    expect(
+      find.byKey(const ValueKey<String>('auto_app_switch_wechat')),
+      findsOneWidget,
+    );
     // 已装在前、未检测在后；组内按原生 order。
     final y = <String, double>{
       for (final key in <String>['meituan', 'wechat', 'alipay', 'taobao'])
@@ -508,6 +515,79 @@ void main() {
     );
     expect(installedTitle.style?.color, scheme.onSurface);
     expect(notInstalledTitle.style?.color, scheme.onSurfaceVariant);
+  });
+
+  testWidgets('应用页签：逐应用开关只在规则列表写回，详情不重复提供开启入口', (tester) async {
+    _tallSurface(tester);
+    final rules = FakeAutoRulesGateway(
+      catalog: catalogDto(<RuleAppDto>[_wechatApp(), _alipayApp()]),
+      match: const InstalledMatchResult(
+        order: <String>['wechat', 'alipay'],
+        apps: <String, InstalledAppStatus>{
+          'wechat': InstalledAppStatus(key: 'wechat', installed: true),
+          'alipay': InstalledAppStatus(key: 'alipay', installed: true),
+        },
+      ),
+      autoApps: const <AutoAppDto>[
+        AutoAppDto(
+          key: 'wechat',
+          pkgs: <String>['com.tencent.mm'],
+          enabled: false,
+        ),
+        AutoAppDto(
+          key: 'alipay',
+          pkgs: <String>['com.eg.android.AlipayGphone'],
+          enabled: true,
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(
+          rulesGateway: rules,
+          subscriptionGateway: FakeAutoSubscriptionGateway(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final wechatKey = const ValueKey<String>('auto_app_switch_wechat');
+    final alipayKey = const ValueKey<String>('auto_app_switch_alipay');
+    expect(tester.widget<Switch>(find.byKey(wechatKey)).value, isFalse);
+    expect(tester.widget<Switch>(find.byKey(alipayKey)).value, isTrue);
+
+    await tester.tap(find.byKey(wechatKey));
+    await tester.pumpAndSettle();
+    expect(rules.appEnabledCalls, <({String key, bool enabled})>[
+      (key: 'wechat', enabled: true),
+    ]);
+    expect(tester.widget<Switch>(find.byKey(wechatKey)).value, isTrue);
+    // 点开关不会误入详情页。
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_ignore_version_switch')),
+      findsNothing,
+    );
+
+    rules.setAppEnabledError = StateError('failed');
+    await tester.tap(find.byKey(alipayKey));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(find.byKey(alipayKey)).value, isTrue);
+    expect(find.text(zh.autoSaveFailed), findsOneWidget);
+    rules.setAppEnabledError = null;
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rule_app_wechat')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_ignore_version_switch')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_enable_app_button')),
+      findsNothing,
+    );
+    expect(find.text(zh.autoRulesAppDisabledHint), findsNothing);
   });
 
   testWidgets('应用页签：加载失败可重试；检测失败全部归未检测并显示横幅；空目录空态', (tester) async {

@@ -1,6 +1,7 @@
 // 自动记账规则管理页（ADR-0082 §2.2–§2.3）：底部两页签（应用左默认 / 订阅右）
 // + IndexedStack。应用页签只展示 visible_in_app_tab=true，已装在前、未检测在后，
 // 组内顺序遵循原生 matchInstalledApps 的 order（Dart 只做稳定保序）。
+// 内置应用的自动记账开关也在这里逐行管理，避免主设置页重复放一套列表。
 library;
 
 import 'dart:async';
@@ -59,7 +60,8 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
   InstalledMatchResult? _match;
   Map<String, Uint8List> _icons = const <String, Uint8List>{};
   int _iconsGeneration = 0;
-  Set<String> _disabledAutoKeys = <String>{};
+  Map<String, bool> _autoAppEnabled = <String, bool>{};
+  final Set<String> _autoAppPending = <String>{};
   String? _loadError;
   bool _loading = false;
   bool _appsDirty = false;
@@ -91,12 +93,13 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
     }
     try {
       final catalog = await _rulesGateway.loadCatalog();
-      List<AutoAppDto> autoApps = const <AutoAppDto>[];
+      Map<String, bool> autoAppStates = <String, bool>{};
       try {
-        autoApps = await _rulesGateway.loadAutoApps();
-      } catch (_) {
-        autoApps = const <AutoAppDto>[];
-      }
+        final autoApps = await _rulesGateway.loadAutoApps();
+        autoAppStates = <String, bool>{
+          for (final app in autoApps) app.key: app.enabled,
+        };
+      } catch (_) {}
       if (!mounted) return;
       final match = await _rulesGateway.matchInstalledApps(
         catalog: catalog,
@@ -107,7 +110,8 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
       setState(() {
         _catalog = catalog;
         _match = match;
-        _disabledAutoKeys = disabledAutoAppKeys(autoApps);
+        _autoAppEnabled = autoAppStates;
+        _autoAppPending.clear();
         _loadError = null;
         _loading = false;
         _appsDirty = false;
@@ -190,20 +194,43 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
 
   Future<void> _openDetail(RuleAppDto app) async {
     final installed = _match?.apps[app.key];
-    final disabled = app.builtin && _disabledAutoKeys.contains(app.key);
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (BuildContext context) => AutoRuleDetailPage(
           gateway: _rulesGateway,
           app: app,
           installed: installed,
-          initialAutoDisabled: disabled,
+          // 应用开关统一由规则列表写回，详情页不再多放一套开启入口。
+          initialAutoDisabled: false,
           initialOverridesWarning: _catalog?.overrides.warning,
         ),
       ),
     );
     if (!mounted) return;
     await _load(forceRefresh: true);
+  }
+
+  Future<void> _toggleAutoApp(String key, bool enabled) async {
+    if (_autoAppPending.contains(key)) return;
+    final previous = _autoAppEnabled[key];
+    if (previous == null) return;
+    setState(() {
+      _autoAppEnabled = <String, bool>{..._autoAppEnabled, key: enabled};
+      _autoAppPending.add(key);
+    });
+    try {
+      await _rulesGateway.setAppEnabled(key: key, enabled: enabled);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _autoAppEnabled = <String, bool>{..._autoAppEnabled, key: previous};
+        _autoAppPending.remove(key);
+      });
+      _toast(stringsOf(context).autoSaveFailed);
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _autoAppPending.remove(key));
   }
 
   @override
@@ -396,8 +423,14 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
               app: apps[i],
               installed: installed,
               iconBytes: icons[apps[i].key],
-              disabledOnAutoPage:
-                  apps[i].builtin && _disabledAutoKeys.contains(apps[i].key),
+              autoEnabled: apps[i].builtin
+                  ? _autoAppEnabled[apps[i].key]
+                  : null,
+              autoBusy: _autoAppPending.contains(apps[i].key),
+              onAutoEnabledChanged: apps[i].builtin
+                  ? (bool value) =>
+                        unawaited(_toggleAutoApp(apps[i].key, value))
+                  : null,
               onTap: () => unawaited(_openDetail(apps[i])),
             ),
           ],
@@ -412,14 +445,18 @@ class _AppRuleRow extends StatelessWidget {
     required this.app,
     required this.installed,
     this.iconBytes,
-    required this.disabledOnAutoPage,
+    required this.autoEnabled,
+    required this.autoBusy,
+    required this.onAutoEnabledChanged,
     required this.onTap,
   });
 
   final RuleAppDto app;
   final bool installed;
   final Uint8List? iconBytes;
-  final bool disabledOnAutoPage;
+  final bool? autoEnabled;
+  final bool autoBusy;
+  final ValueChanged<bool>? onAutoEnabledChanged;
   final VoidCallback onTap;
 
   @override
@@ -431,9 +468,7 @@ class _AppRuleRow extends StatelessWidget {
     final titleColor = installed ? scheme.onSurface : scheme.onSurfaceVariant;
     final total = app.scenes.length;
     final enabled = app.scenes.where((RuleSceneDto sc) => sc.enabled).length;
-    final subtitle =
-        '${s.autoRulesSceneSummary(total, enabled)}'
-        '${disabledOnAutoPage ? s.autoRulesAppDisabledSuffix : ''}';
+    final subtitle = s.autoRulesSceneSummary(total, enabled);
     final icon = app.builtin ? autoAppIcon(app.key) : Icons.extension_outlined;
     final fallbackIcon = Icon(icon, size: Tokens.iconLg, color: iconColor);
     final bytes = iconBytes;
@@ -525,6 +560,14 @@ class _AppRuleRow extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: Tokens.s4),
+                if (autoEnabled != null) ...<Widget>[
+                  const SizedBox(width: Tokens.s4),
+                  Switch(
+                    key: ValueKey<String>('auto_app_switch_${app.key}'),
+                    value: autoEnabled!,
+                    onChanged: autoBusy ? null : onAutoEnabledChanged,
+                  ),
+                ],
                 Icon(
                   Icons.chevron_right,
                   size: Tokens.iconMd,

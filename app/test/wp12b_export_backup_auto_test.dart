@@ -340,8 +340,20 @@ void main() {
       note: '午饭',
       createdMs: 1700000000000,
     );
+    const discardDraft = AutoDraftDto(
+      id: 8,
+      pkg: 'com.tencent.mm',
+      kind: 0,
+      amountCents: 560,
+      timeMs: 1700000001000,
+      accountName: '现金',
+      targetName: '',
+      categoryName: '交通',
+      note: '地铁',
+      createdMs: 1700000001000,
+    );
     final gateway = _AutoGateway(
-      _autoData(drafts: const <AutoDraftDto>[draft]),
+      _autoData(drafts: const <AutoDraftDto>[draft, discardDraft]),
     );
     AutoDraftEditedValues? submitted;
     await tester.pumpWidget(
@@ -354,9 +366,17 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // 草稿箱从主设置页入口进入，列表不再外露在主设置页。
+    expect(
+      find.byKey(const ValueKey<String>('auto_draft_discard_8')),
+      findsNothing,
+    );
+    await tester.tap(find.byKey(AutoBookkeepingView.draftsEntryKey));
+    await tester.pumpAndSettle();
+
     // 丢弃 → 取消不删除
     await tester.tap(
-      find.byKey(const ValueKey<String>('auto_draft_discard_7')),
+      find.byKey(const ValueKey<String>('auto_draft_discard_8')),
     );
     await tester.pumpAndSettle();
     expect(find.text('丢弃此草稿？'), findsOneWidget);
@@ -398,7 +418,7 @@ void main() {
 
     // 丢弃 → 确认删除
     await tester.tap(
-      find.byKey(const ValueKey<String>('auto_draft_discard_7')),
+      find.byKey(const ValueKey<String>('auto_draft_discard_8')),
     );
     await tester.pumpAndSettle();
     await tester.tap(find.text('丢弃'));
