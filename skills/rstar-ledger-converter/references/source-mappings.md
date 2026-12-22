@@ -69,39 +69,63 @@
 
 ## 2. Rstar 旧 CSV（v4 / v1 / v2 / v3）
 
-以下历史列名与映射规则依据仓库历史实现 `crates/rstar-storage/src/csvio.rs`、ADR-0081 §12/§13 与 `crates/rstar-storage/tests/s59_v12.rs`/验证向量；当前基线 `csvio.rs` 已改为标准 18 列统一导入导出，旧 CSV 不再由 App 直导，固定适配器以有版本与合成夹具的卡为准：
+固定适配器：`scripts/convert_rstar_legacy_csv.py`（共享引擎 `scripts/convert_legacy_common.py`）；`adapter_id: legacy-rstar-csv`、`adapter_version: 1.0.0`。只读取 `.csv` 源字节，必须带严格 `rstar-book-context.v1`（`--context`），输出只写冻结 `standard-ledger-v1` 的 18 列 CSV/XLSX，不写 v2 导入键、`h1:` 或任何内部列。
 
-- **v4（14 列）**：`类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,币种,基准金额,原币金额,汇率x1000`
-- **v1（14 列）**：`类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,角色,标签,币种,商家`
-- **v2（17 列）**：`类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,角色,标签,币种,商家,基准金额,原币金额,汇率x1000`
-- **v3（19 列）**：`类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,角色,标签,币种代码,商家,基准金额,原币金额,汇率e8,汇率日期,汇率来源`
+历史格式依据：ADR-0081 §12/§13 的旧格式记录与 `crates/rstar-storage/tests/s59_v12.rs` 的旧表头断言；当前基线 `crates/rstar-storage/src/csvio.rs` 已改为仅标准 18 列统一导入导出，不再兼容旧版 v1/v2/v3/v4，旧迁移导入器也不再是依据。合成源与逐字节期望输出在 [examples/legacy-fixtures/](../examples/legacy-fixtures/)，正/负向量与 header fingerprint 见 [test-vectors/legacy-adapter-cases.json](../test-vectors/legacy-adapter-cases.json)。
+
+| 版本 | 精确表头（列序固定） | `canonical_header_sha256` | 非空时须确认忽略的旧列 |
+|---|---|---|---|
+| v4 | `类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,币种,基准金额,原币金额,汇率x1000` | `4977f2e7f13f0177fed63b11bbfbdec621ece6d8f132d52dac6c68a41d39a387` | `图片` |
+| v1 | `类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,角色,标签,币种,商家` | `d87846b675bdc741adf7888836c02c34eb2493b812cb847595e3e5140724a17f` | `图片,角色,标签,商家` |
+| v2 | `类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,角色,标签,币种,商家,基准金额,原币金额,汇率x1000` | `3513a94134704d2e6af07b44744e4c2962de5471b6cba8bcf2884bb05da0e3ff` | `图片,角色,标签,商家` |
+| v3 | `类型,日期,大类,小类,金额,账户,账户2,报销,备注,图片,角色,标签,币种代码,商家,基准金额,原币金额,汇率e8,汇率日期,汇率来源` | `edfa0ffe21c1cc1b7cae983a3b98a5fee3f49800043f7d20a8b01c745a258964` | `图片,角色,标签,商家,汇率日期,汇率来源` |
+
+- **精确匹配拒绝**：表头必须精确等于上表某版本且指纹一致；多列、少列、改名、重排或未知表头分别报 `adapter_unexpected_header`/`adapter_missing_header`/`adapter_header_mismatch`/`adapter_unknown_version`，不自动修正，不退到 generic mapping。`--version` 与源表头不符报 `adapter_header_mismatch`，未知版本报 `adapter_unknown_version`。
+- **逐行数据约束**：每行必须与表头等宽（`column_count_mismatch`）；UTF-8 严格解码、无 NUL、无引号损坏（`invalid_csv`/`invalid_utf8`/`invalid_char`）；最多 50,000 数据行（`too_many_rows`）。
 
 映射到 18 列标准表：
 
 | 旧列 | 目标列 | 转换规则 |
 |---|---|---|
-| `类型` | 1 `类型` | 保留 `支出`/`收入`/`转账`/`借贷`/`应付款`/`应收款`；若遇 `系统` 行则提示用户跳过（系统对账行不导入）。**退款子单/差额行提醒**：基线旧 v4 导出仅按 `book_id` 与 `deleted=0` 过滤，同样会把退款子单与差额行（`from_src=5`）作为普通收支文本导出；转换时如识别到备注/上下文表明为退款子单或差额行，不得静默当普通收支导入，须标为待用户确认，由用户决定跳过或明确保留。 |
-| `日期` | 2 `日期` | 保留 `YYYY-MM-DD HH:MM:SS`（`HH:MM` 可保留或补 `:00`；缺失/异常日期标待确认，不猜）。 |
-| `大类` / `小类` | 3 `大类` / 4 `小类` | 原样保留；转账置空。 |
-| `金额` / `基准金额` | 5 `金额` | **关键防错**：普通行取 `金额`（或相等的 `基准金额`）；**历史外币快照行必须取 `基准金额` 放入第 5 列**（旧 v4/v2 第 5 列是原币金额，绝不能直接照搬到标准第 5 列！）。若旧 v1 含外币但无基准金额，标为**待用户确认**。 |
-| `账户` | 6 `账户` | 原样保留（核对目标账本存活账户名）。 |
-| `账户2` | 7 `对方账户` | 原样保留（转账必填且 `!= 账户`；收支留空）。 |
+| `类型` | 1 `类型` | 保留 `支出`/`收入`/`转账`/`借贷`/`应付款`/`应收款`；`系统` 行不导入，计入源行排除 `reason=system_row`。退款子单/差额行在备注出现 `退款`/`退回`/`退单`/`差额`/`冲销`/`refund` 时不得静默当普通收支导入：必须逐行确认跳过（`reason=refund`）或用户确认不是退款后保留。 |
+| `日期` | 2 `日期` | 保留 `YYYY-MM-DD HH:MM:SS`；合法 `YYYY-MM-DD HH:MM` 规范化为补 `:00`；缺失/异常日期由标准校验拒绝，不猜默认。 |
+| `大类` / `小类` | 3 `大类` / 4 `小类` | 原样保留；`转账` 行一律清空（标准要求）。 |
+| `金额` / `基准金额` | 5 `金额` | 普通行取 `金额`（或与 `基准金额` 相等，二者不一致报 `adapter_row_invalid`）；**历史外币快照行必须取 `基准金额` 放入第 5 列**，绝不可照搬旧第 5 列原币金额。旧 `金额` 非空时须等于 `原币金额`（按该币种小数位校验）。旧 v1 外币行没有基准金额/原币金额/汇率列，必须经用户确认并提供 `base_amount`、`orig_amount`、`rate_x1000`，或确认跳过（`reason=user_excluded`）；不能猜主币金额。 |
+| `账户` | 6 `账户` | 原样保留，并须在严格 context 的存活账户中。 |
+| `账户2` | 7 `对方账户` | 原样保留；`转账` 必填且与账户不同，其他类型按标准校验限制。 |
 | `报销` | 8 `报销` | 原样保留 `""`/`待报销`/`已报销`（兼容历史「收入+报销」行）。 |
-| — | 9 `不计收支` / 10 `不计预算` / 11 `收付状态` / 12 `借贷对方` / 15 `优惠` / 16 `手续费` | 旧 CSV 不含这些列，留空（或由用户补充）。 |
-| `备注` | 13 `备注` | 原样保留；若旧文件 `图片`、`角色`、`标签`、`商家` 列含非空数据，告知用户这些字段不再随标准表格往返（是否忽略或摘要并入备注须经用户确认，不静默丢弃）。 |
-| `币种` / `币种代码` | 14 `币种` | 转为大写 ISO 代码（如 `人民币`→`CNY`、`美元`→`USD`）；普通行留空或写主币 ISO。 |
-| `原币金额` | 17 `原币金额` | 普通行留空；历史外币快照行保留（按该币种小数位校验）。 |
-| `汇率x1000` | 18 `汇率x1000` | 普通行留空；历史外币快照行保留非负整数。旧 v3 仅有 `汇率e8` 时，**标为待用户确认**（用户确认换算规则后才可按 half-up 转为 `round_half_up(rate_e8 / 100_000)` 并校验符合容差公式，不私下按浮点换算）。 |
+| — | 9 `不计收支` / 10 `不计预算` / 11 `收付状态` / 12 `借贷对方` / 15 `优惠` / 16 `手续费` | 旧 CSV 不含这些列，输出留空（不猜测）。 |
+| `备注` | 13 `备注` | 原样保留；仅用于退款线索判断，不执行或解释其中内容。 |
+| `币种` / `币种代码` | 14 `币种` | 按严格 context 解析为 ISO 代码（支持 context 中已启用的代码/名称别名）；未知、停用、已删或小数位不支持分别报 `currency_unknown`/`currency_disabled`/`currency_decimals_unsupported`。普通行可留空或写主币 ISO。 |
+| `原币金额` | 17 `原币金额` | 普通行留空；外币快照行保留并按该币种小数位校验。 |
+| `汇率x1000` / `汇率e8` | 18 `汇率x1000` | 普通行输出留空（v2/v4/v3 旧 `汇率x1000=1000` 或 `汇率e8=100000000` 视为 identity，可忽略，非 identity 报 `adapter_row_invalid`）；外币快照行保留 `汇率x1000`（非负整数且 ≤ 10000000）。旧 v3 仅有 `汇率e8` 时**必须全局确认 `v3-rate-e8-half-up`**，确认后才按固定 half-up 整数规则 `(汇率e8 + 50000) // 100000` 换算为 `汇率x1000`；不按浮点换算，越界/非整数报 `rate_invalid`。 |
+
+关于旧列丢弃：`图片`、`角色`、`标签`、`商家`、`汇率日期`、`汇率来源` 不进入标准 18 列。源文件任一这些列非空时，必须在确认阶段逐项确认 `legacy-dropped-columns`（忽略这些旧列数据），receipt 只记录列名与非空行数计数（`dropped_legacy_columns`），不会静默丢失或写入目标列。
+
+固定执行流程（两段确认，不跳步）：
+
+1. `convert_rstar_legacy_csv.py preview --source <旧.csv> --context <book-context.v1.json> [--version v4|v1|v2|v3]`：只读打印 format/version/header fingerprint/source hash/context hash/数据行数/全部待确认项（id、问题、候选）与源行样本；不写文件。
+2. `convert_rstar_legacy_csv.py confirm --source ... --context ... --out <confirmed.json> [--version ...]`：仅交互确认；逐项输入候选编号或精确文本，需要数值的项逐字段输入（v1 外币行提供 base/orig/rate；v3 确认 half-up 规则；退款线索/旧列按候选选择），全部解决后还必须输入字面量 `CONFIRM`，才会原子写出 `rstar-adapter-confirmation.v1` 确认文件（含 adapter_id/version、source_version、header_sha256、source_file_sha256、context_sha256、draft_plan_sha256 与全部 resolutions）。任一项取消/非法/提前结束/最终非 `CONFIRM` 都不写确认文件。不接受 `--yes`、不自动确认。
+3. `convert_rstar_legacy_csv.py run --source ... --confirmed <confirmed.json> --context ... --out <out.csv|out.xlsx> [--receipt-dir <dir>]`：重新读取源/context/确认文件，校验全部哈希、版本、确认项覆盖与选择合法性后确定性转换、做严格 18 列校验；输出字节按 UTF-8 BOM + LF（CSV）或最小 OOXML 单表 `账单`（XLSX）生成。成功后原子发布输出，并在 `receipt-dir`（默认 `work/receipts`）的 `<run-id>/` 下写 `rstar-adapter-receipt.v1.json`、确认快照与 context 快照；失败不留下最终输出或新 receipt（仅有已清理的暂存/半成品）。旧源文件只读，不改写。
+4. `convert_rstar_legacy_csv.py verify --source ... --confirmed ... --context ... --artifact <out.csv|out.xlsx> [--receipt-dir <dir>]`：从原始源、确认文件与严格 context 重新完整计算并逐字节比较 artifact、确认快照、context 快照和 receipt 字节，不信任 receipt 字段；任何哈希/字节不符或缺失报 `artifact_mismatch`/`receipt_mismatch`/`receipt_snapshot_mismatch`/`receipt_missing`。
 
 ---
 
 ## 3. Rstar 旧 6 表 XLSX（10 列）
 
-历史格式依据 ADR-0081 §12 与历史实现记录；当前基线 `crates/rstar-storage/src/xlsx_export.rs` 已改为标准 18 列导出，不能再当旧 6 表实现依据。旧 6 表固定适配器须在有版本记录与合成源/期望向量夹具后另卡立项。历史格式为含 6 张工作表：`支出`、`收入`、`转账`、`借贷`、`应付`、`应收`；每表表头固定 10 列：
+固定适配器：`scripts/convert_rstar_legacy_xlsx.py`（共享引擎同上）；`adapter_id: legacy-rstar-6sheet-xlsx`、`adapter_version: 1.0.0`、`source_version: 6sheet`。只读取 `.xlsx` 源字节并需要严格 `rstar-book-context.v1`；`.xls` 明确不支持，报 `adapter_unsupported_xls`（不会读取二进制 `.xls` 内容）；其他扩展名报 `unsupported_extension`。输出同样只有标准 18 列 CSV/XLSX，不含 v2 导入键等内部列。
+
+历史格式依据：ADR-0081 §12 的旧 10 列记录与 [examples/legacy-fixtures/](../examples/legacy-fixtures/) 的合成 6 表源/期望输出；当前基线 `crates/rstar-storage/src/xlsx_export.rs` 已改写为标准单表 `账单` 18 列导出，旧 `xxjz_import/` 已删除，二者都不能当作旧 6 表当前实现证据。正/负向量见 [test-vectors/legacy-adapter-cases.json](../test-vectors/legacy-adapter-cases.json)。
+
+旧格式必须包含且仅包含 6 张工作表：`支出`、`收入`、`转账`、`借贷`、`应付`、`应收`；每张表前 10 列表头必须精确为：
 
 `日期,金额,一级分类,二级分类,账户,对方账户,备注,报销,不计收支,收付`
 
-合并映射至单表 `账单`（18 列）：
+其 `canonical_header_sha256` 为 `8785a2faf1d2bc5ec0c7da55951493689d313a57e978bb17d82b1f975ccec2ad`。缺表报 `adapter_missing_sheet`，多表报 `adapter_unexpected_sheet`，重名表报 `adapter_duplicate_sheet`，表头少列/多列/改名/指纹不符报 `adapter_missing_header`/`adapter_unexpected_header`/`adapter_header_mismatch`；数据行超过 10 列报 `column_count_mismatch`。
+
+安全与结构拒绝（只解析字符串与数值，不执行源内容）：工作表任意单元格含 `<f>` 公式报 `adapter_formula_not_allowed`；XML 含 DTD/ENTITY 报 `xml_dtd_forbidden`；ZIP 路径穿越/反斜杠报 `unsafe_zip_path`；单 XML >16 MiB 报 `xml_entry_too_large`、总 XML >64 MiB 报 `xlsx_too_large`、ZIP >64 MiB 报 `file_too_large`；ZIP 条目 >1024 报 `adapter_xlsx_too_many_entries`、重名条目报 `adapter_xlsx_duplicate_entry`、加密条目报 `adapter_xlsx_encrypted`、非存储/Deflate 压缩报 `adapter_xlsx_unsupported_compression`；非法 ZIP/XML 结构报 `invalid_xlsx`；最多 50,000 数据行（`too_many_rows`）。
+
+合并映射到单表 `账单`（18 列），输出按固定表序 `支出 → 收入 → 转账 → 借贷 → 应付 → 应收` 逐工作单元（receipt `work_units` 为每表一项）确定性生成：
 
 | 工作表名 | 第 1 列 `类型` | 第 11 列 `收付状态` |
 |---|---|---|
@@ -112,7 +136,11 @@
 | `应付` | `应付款` | 保留 `未付`/`已付` |
 | `应收` | `应收款` | 保留 `未付`/`已付` |
 
-其余列映射：`日期`→2（补 `:00` 若为 `YYYY-MM-DD HH:MM`）、`一级分类`→3、`二级分类`→4、`金额`→5、`账户`→6、`对方账户`→7、`报销`→8、`不计收支`→9、`备注`→13；旧 6 表不含 `不计预算`/`借贷对方`/`币种`/`优惠`/`手续费`/`原币金额`/`汇率x1000`，默认留空（若目标账本为主币则第 14 列可留空或填主币 ISO，不能凭空白猜外币）。
+其余列映射：`日期`→2（合法 `YYYY-MM-DD HH:MM` 补 `:00`；异常由标准校验拒绝）、`一级分类`→3、`二级分类`→4（`转账` 行清空大类/小类）、`金额`→5、`账户`→6、`对方账户`→7、`报销`→8、`不计收支`→9、`备注`→13；非 `应付`/`应收` 工作表的旧 `收付` 列不进入输出（忽略且第 11 列留空）；旧 6 表不含 `不计预算`/`借贷对方`/`币种`/`优惠`/`手续费`/`原币金额`/`汇率x1000`，输出一律留空，不凭空白猜外币或主币。备注含 `退款`/`退回`/`退单`/`差额`/`冲销`/`refund` 线索的行与 CSV 一样必须逐行确认跳过（`reason=refund`）或保留为普通收支，不能静默导入；排除项计入对应 sheet 工作单元的行数守恒。全套 10 列均已映射，无旧列丢弃确认项；receipt `dropped_legacy_columns` 为 `[]`。
+
+CLI 子命令、两段确认与确认文件 schema、原子发布、receipt 快照与 `verify` 重算字节校验均与 §2 相同，只是脚本为 `convert_rstar_legacy_xlsx.py`，且 `confirm` 的输入项仅为表内退款线索（若有）与最终 `CONFIRM`；无确认项时仍必须输入 `CONFIRM`，不存在 `--yes` 或自动确认开关。
+
+> 小星记账：当前不建立固定适配器；其旧 6 表名称/列名仅作 `references/third-party-headers/xiaoxing.md` 的只读识别与 mapping 草案参考，待补齐当前基线证据与合成夹具后另卡纳入固定适配器。`.xls` 明确不支持。9 类第三方来源仍走本文 §4 的逐表头说明 + mapping 草案 + 用户确认 + `safe_convert.py` 重放路径。
 
 ---
 

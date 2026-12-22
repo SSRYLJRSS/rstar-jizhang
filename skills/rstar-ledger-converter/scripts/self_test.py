@@ -32,6 +32,9 @@ import export_photo_package  # noqa: E402
 import validate_photo_package  # noqa: E402
 import make_book_context  # noqa: E402
 import safe_convert  # noqa: E402
+import convert_legacy_common  # noqa: E402
+import convert_rstar_legacy_csv  # noqa: E402
+import convert_rstar_legacy_xlsx  # noqa: E402
 
 FORBIDDEN_IMPORTS = frozenset((
     "urllib",
@@ -2804,6 +2807,825 @@ def test_third_party_header_vectors(layout):
     return 10
 
 
+def _zip_pairs(raw):
+    with zipfile.ZipFile(io.BytesIO(raw), "r") as archive:
+        return [(info.filename, archive.read(info.filename)) for info in archive.infolist()]
+
+
+def _zip_bytes_from_pairs(pairs):
+    buf = io.BytesIO()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for name, body in pairs:
+                archive.writestr(name, body)
+    return buf.getvalue()
+
+
+def _zip_entry(pairs, name):
+    for entry_name, body in pairs:
+        if entry_name == name:
+            return body
+    raise TestFailure("missing zip entry: " + name)
+
+
+def _zip_replace(pairs, name, transform):
+    out = []
+    replaced = False
+    for entry_name, body in pairs:
+        if entry_name == name and not replaced:
+            out.append((entry_name, transform(body)))
+            replaced = True
+        else:
+            out.append((entry_name, body))
+    _assert(replaced, "zip entry not replaced: " + name)
+    return out
+
+
+def _must_replace_bytes(data, old, new):
+    _assert(old in data, "mutation target text missing")
+    return data.replace(old, new, 1)
+
+
+def _mutate_csv_bytes(raw, mutation):
+    if mutation == "bad_account_row":
+        return _must_replace_bytes(raw, "示例银行卡".encode("utf-8"), "不存在账户".encode("utf-8"))
+    text = raw.decode("utf-8-sig")
+    lines = text.split("\n")
+    header_cells = lines[0].split(",")
+    if mutation == "append_header_column":
+        lines[0] = lines[0] + ",extra"
+    elif mutation == "remove_last_header_column":
+        lines[0] = ",".join(header_cells[:-1])
+    elif mutation == "rename_last_header_column":
+        header_cells[-1] = "汇率X"
+        lines[0] = ",".join(header_cells)
+    elif mutation == "replace_header_unknown":
+        lines[0] = "A,B,C"
+    else:
+        raise TestFailure("unknown csv mutation: " + mutation)
+    return "\n".join(lines).encode("utf-8")
+
+
+def _mutate_xlsx_bytes(raw, mutation):
+    if mutation == "not_a_zip":
+        return b"not an xlsx zip archive"
+    if mutation == "oversized_xml":
+        pairs = _zip_pairs(raw)
+        big = b"<worksheet>" + (b" " * (ledger_common.MAX_XML_BYTES + 16)) + b"</worksheet>"
+        pairs = _zip_replace(pairs, "xl/worksheets/sheet1.xml", lambda _body: big)
+        return _zip_bytes_from_pairs(pairs)
+    if mutation == "duplicate_zip_entry":
+        pairs = _zip_pairs(raw)
+        pairs.append(("xl/workbook.xml", _zip_entry(pairs, "xl/workbook.xml")))
+        return _zip_bytes_from_pairs(pairs)
+    if mutation == "too_many_zip_entries":
+        pairs = _zip_pairs(raw)
+        for index in range(1020):
+            pairs.append(("junk-" + str(index), b"x"))
+        return _zip_bytes_from_pairs(pairs)
+    pairs = _zip_pairs(raw)
+    if mutation == "remove_sheet_receivable":
+        pairs = _zip_replace(
+            pairs,
+            "xl/workbook.xml",
+            lambda body: _must_replace_bytes(
+                body,
+                '<sheet name="应收" sheetId="6" r:id="rId6"/>'.encode("utf-8"),
+                b"",
+            ),
+        )
+    elif mutation == "add_extra_sheet":
+        pairs = _zip_replace(
+            pairs,
+            "xl/workbook.xml",
+            lambda body: _must_replace_bytes(
+                body,
+                b"</sheets>",
+                '<sheet name="Sheet7" sheetId="7" r:id="rId7"/></sheets>'.encode("utf-8"),
+            ),
+        )
+        pairs = _zip_replace(
+            pairs,
+            "xl/_rels/workbook.xml.rels",
+            lambda body: _must_replace_bytes(
+                body,
+                b"</Relationships>",
+                (
+                    '<Relationship Id="rId7" '
+                    'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
+                    'Target="worksheets/sheet7.xml"/></Relationships>'
+                ).encode("utf-8"),
+            ),
+        )
+    elif mutation == "duplicate_sheet_name":
+        pairs = _zip_replace(
+            pairs,
+            "xl/workbook.xml",
+            lambda body: _must_replace_bytes(
+                body,
+                '<sheet name="收入" sheetId="2" r:id="rId2"/>'.encode("utf-8"),
+                '<sheet name="支出" sheetId="2" r:id="rId2"/>'.encode("utf-8"),
+            ),
+        )
+    elif mutation == "rename_xlsx_header":
+        pairs = _zip_replace(
+            pairs,
+            "xl/worksheets/sheet1.xml",
+            lambda body: _must_replace_bytes(body, ">金额<".encode("utf-8"), ">amount<".encode("utf-8")),
+        )
+    elif mutation == "remove_xlsx_header_cell":
+        pairs = _zip_replace(
+            pairs,
+            "xl/worksheets/sheet1.xml",
+            lambda body: _must_replace_bytes(
+                body,
+                '<c r="J1" t="inlineStr"><is><t xml:space="preserve">收付</t></is></c>'.encode("utf-8"),
+                b"",
+            ),
+        )
+    elif mutation == "add_xlsx_header_cell":
+        pairs = _zip_replace(
+            pairs,
+            "xl/worksheets/sheet1.xml",
+            lambda body: _must_replace_bytes(
+                body,
+                b"</row>",
+                (
+                    '<c r="K1" t="inlineStr"><is><t xml:space="preserve">额外</t></is></c></row>'
+                ).encode("utf-8"),
+            ),
+        )
+    elif mutation == "add_xlsx_row_cell":
+        pairs = _zip_replace(
+            pairs,
+            "xl/worksheets/sheet1.xml",
+            lambda body: _must_replace_bytes(
+                body,
+                b"</row><row r=\"3\">",
+                (
+                    '<c r="K2" t="inlineStr"><is><t xml:space="preserve">多余</t></is></c>'
+                    '</row><row r="3">'
+                ).encode("utf-8"),
+            ),
+        )
+    elif mutation == "add_formula":
+        pairs = _zip_replace(
+            pairs,
+            "xl/worksheets/sheet1.xml",
+            lambda body: _must_replace_bytes(
+                body,
+                b"</sheetData>",
+                b'<row r="99"><c r="A99"><f>1+1</f><v>2</v></c></row></sheetData>',
+            ),
+        )
+    elif mutation == "add_dtd":
+        pairs = _zip_replace(
+            pairs,
+            "xl/worksheets/sheet1.xml",
+            lambda body: b'<!DOCTYPE foo [<!ENTITY xxe "boom">]>' + body,
+        )
+    elif mutation == "add_unsafe_zip_path":
+        pairs.append(("../evil.xml", b"<x/>"))
+    else:
+        raise TestFailure("unknown xlsx mutation: " + mutation)
+    return _zip_bytes_from_pairs(pairs)
+
+
+def _negative_failure(out, rc, expected_rc, expected_code, label):
+    _assert(rc == expected_rc, "negative %s: expected rc %d, got %d out=%r" % (label, expected_rc, rc, out))
+    _assert(out.strip() != "", "negative %s: expected JSON failure output" % label)
+    payload = _last_json_line(out)
+    _assert(
+        payload.get("ok") is False and payload.get("mode") == "strict_context" and payload.get("deliverable") is False,
+        "negative %s: failure payload shape mismatch: %s" % (label, out),
+    )
+    codes = [item.get("code") for item in payload.get("errors", [])]
+    _assert(
+        expected_code in codes,
+        "negative %s: expected code %s, got %s" % (label, expected_code, codes),
+    )
+
+
+def test_legacy_adapters(layout):
+    skill_dir = layout["skill_dir"]
+    vec_path = os.path.join(skill_dir, "test-vectors", "legacy-adapter-cases.json")
+    _assert(os.path.isfile(vec_path), "missing test-vectors/legacy-adapter-cases.json")
+    with open(vec_path, "r", encoding="utf-8") as handle:
+        data = json.load(handle)
+    _assert(data.get("schema") == "rstar-legacy-adapter-cases.v1", "legacy adapter vector schema mismatch")
+    ctx_rel = data.get("strict_context", "examples/sample-ledger-context.json")
+    ctx_path = os.path.join(skill_dir, *ctx_rel.split("/"))
+    _assert(os.path.isfile(ctx_path), "missing legacy adapter strict context fixture")
+    with open(ctx_path, "rb") as handle:
+        ctx_raw = handle.read()
+    ledger_ctx = ledger_common.parse_strict_context_bytes(ctx_raw)
+
+    headers = data.get("headers", {})
+    expected_header_keys = {
+        "legacy_csv_v1",
+        "legacy_csv_v2",
+        "legacy_csv_v3",
+        "legacy_csv_v4",
+        "legacy_six_sheet_xlsx",
+    }
+    _assert(set(headers.keys()) == expected_header_keys, "legacy adapter vector header keys mismatch")
+    for header_key, spec in headers.items():
+        columns = tuple(spec["columns"])
+        _assert(
+            ledger_common.canonical_header_sha256(columns) == spec["header_sha256"],
+            "legacy adapter vector header fingerprint mismatch: " + header_key,
+        )
+    _assert(len(headers["legacy_six_sheet_xlsx"]["sheets"]) == 6, "six-sheet vector must name six sheets")
+    _assert(
+        tuple(headers["legacy_csv_v4"]["columns"]) == tuple(ledger_common.LEGACY_CSV_V4_HEADER)
+        and tuple(headers["legacy_csv_v1"]["columns"]) == tuple(ledger_common.LEGACY_CSV_V1_HEADER)
+        and tuple(headers["legacy_csv_v2"]["columns"]) == tuple(ledger_common.LEGACY_CSV_V2_HEADER)
+        and tuple(headers["legacy_csv_v3"]["columns"]) == tuple(ledger_common.LEGACY_CSV_V3_HEADER),
+        "legacy CSV vector headers differ from ledger_common constants",
+    )
+    _assert(
+        convert_rstar_legacy_csv.ADAPTER_ID == "legacy-rstar-csv"
+        and convert_rstar_legacy_csv.ADAPTER_VERSION == "1.0.0"
+        and convert_rstar_legacy_csv.HEADER_FINGERPRINTS["v4"] == headers["legacy_csv_v4"]["header_sha256"]
+        and convert_rstar_legacy_csv.HEADER_FINGERPRINTS["v1"] == headers["legacy_csv_v1"]["header_sha256"]
+        and convert_rstar_legacy_csv.HEADER_FINGERPRINTS["v2"] == headers["legacy_csv_v2"]["header_sha256"]
+        and convert_rstar_legacy_csv.HEADER_FINGERPRINTS["v3"] == headers["legacy_csv_v3"]["header_sha256"],
+        "legacy CSV adapter metadata/fingerprints mismatch",
+    )
+    _assert(
+        convert_rstar_legacy_xlsx.ADAPTER_ID == "legacy-rstar-6sheet-xlsx"
+        and convert_rstar_legacy_xlsx.ADAPTER_VERSION == "1.0.0"
+        and convert_rstar_legacy_xlsx.SHEET_HEADER_FINGERPRINT == headers["legacy_six_sheet_xlsx"]["header_sha256"]
+        and tuple(convert_rstar_legacy_xlsx.SHEET_ORDER) == tuple(headers["legacy_six_sheet_xlsx"]["sheets"])
+        and tuple(convert_rstar_legacy_xlsx.SHEET_HEADER) == tuple(headers["legacy_six_sheet_xlsx"]["columns"]),
+        "legacy six-sheet XLSX adapter metadata/fingerprints mismatch",
+    )
+    scripts_dir = os.path.join(skill_dir, "scripts")
+    _assert(
+        not any(name.startswith("convert_xiaoxing") for name in os.listdir(scripts_dir)),
+        "xiaoxing fixed adapter must remain pending (no convert_xiaoxing script)",
+    )
+
+    tmp = tempfile.mkdtemp(prefix="rstar-legacy-adapter-selftest-")
+    positive = {}
+    steps = 0
+    try:
+        cases = data.get("cases", [])
+        _assert(len(cases) >= 10, "expected at least 10 legacy adapter positive vectors")
+        _assert(
+            set(case["adapter"] for case in cases) == {"legacy-rstar-csv", "legacy-rstar-6sheet-xlsx"},
+            "legacy adapter vectors must cover both fixed adapters",
+        )
+        seen_ids = set()
+        canceled_tested = {}
+        for index, case in enumerate(cases):
+            cid = case["id"]
+            _assert(cid not in seen_ids, "duplicate legacy adapter case id: " + cid)
+            seen_ids.add(cid)
+            module = convert_rstar_legacy_csv if case["adapter"] == "legacy-rstar-csv" else convert_rstar_legacy_xlsx
+            _assert(module is not None, "unknown adapter in vector: " + case["adapter"])
+            src_rel = case["source"]
+            exp_rel = case["expected_csv"]
+            src_path = os.path.join(skill_dir, *src_rel.split("/"))
+            exp_path = os.path.join(skill_dir, *exp_rel.split("/"))
+            _assert(os.path.isfile(src_path), "missing legacy fixture: " + src_rel)
+            _assert(os.path.isfile(exp_path), "missing legacy expected output: " + exp_rel)
+            with open(src_path, "rb") as handle:
+                source_raw = handle.read()
+            with open(exp_path, "rb") as handle:
+                expected_raw = handle.read()
+            _assert(_sha256_bytes(source_raw) == case["source_sha256"], "fixture sha mismatch: " + cid)
+            _assert(_sha256_bytes(expected_raw) == case["expected_sha256"], "expected output sha mismatch: " + cid)
+            _assert(module.ADAPTER_ID == case["adapter"], "vector adapter id mismatch: " + cid)
+            _assert(module.ADAPTER_VERSION == case["adapter_version"], "vector adapter version mismatch: " + cid)
+
+            # Direct loader check: plan fields, fingerprints, confirmations and prompt metadata.
+            state = module.load_source(src_path, source_raw, ctx_raw, ledger_ctx, None)
+            plan = state["plan"]
+            _assert(
+                plan["schema"] == "rstar-adapter-plan.v1"
+                and plan["adapter_id"] == case["adapter"]
+                and plan["adapter_version"] == case["adapter_version"]
+                and plan["source_version"] == case["source_version"]
+                and plan["header_sha256"] == case["header_sha256"]
+                and plan["source_file_sha256"] == case["source_sha256"]
+                and plan["context_sha256"] == _sha256_bytes(ctx_raw)
+                and plan["input_data_rows"] == case["input_data_rows"],
+                "adapter plan mismatch: " + cid,
+            )
+            _assert(
+                [item["id"] for item in plan["confirmations"]] == case["confirmation_ids"],
+                "adapter plan confirmation ids mismatch: " + cid,
+            )
+            for item in plan["confirmations"]:
+                _assert(
+                    item.get("candidates") and item["draft_choice"] in item["candidates"],
+                    "adapter plan confirmation candidates invalid: " + cid,
+                )
+
+            # Read-only preview prints plan and confirmations; writes no files.
+            rc, out, err = _run_cli(module.main, [
+                "preview", "--source", src_path, "--context", ctx_path,
+            ])
+            _assert(rc == 0, "legacy preview failed for %s: %s %s" % (cid, out, err))
+            _assert("adapter_id: " + case["adapter"] in out, "preview missing adapter id: " + cid)
+            _assert("header_sha256: " + case["header_sha256"] in out, "preview missing header hash: " + cid)
+            _assert(
+                "confirmations (%d):" % len(case["confirmation_ids"]) in out,
+                "preview confirmation count mismatch: " + cid,
+            )
+            for item in plan["confirmations"]:
+                _assert(
+                    item["id"] in out and item["topic"] in out and item["draft_choice"] in out,
+                    "preview missing confirmation detail: " + cid,
+                )
+            steps += 1
+
+            # Cancel candidate must abort confirmation and write nothing.
+            if plan["confirmations"] and not canceled_tested.get(case["adapter"]):
+                first_item = plan["confirmations"][0]
+                _assert(
+                    convert_legacy_common.CANCEL_CHOICE in first_item["candidates"],
+                    "adapter confirmation must offer cancel candidate: " + cid,
+                )
+                cancel_answer = str(first_item["candidates"].index(convert_legacy_common.CANCEL_CHOICE) + 1) + "\n"
+                cancel_path = os.path.join(tmp, "cancel-" + case["adapter"] + ".json")
+                rc, out, err = _run_cli(module.main, [
+                    "confirm", "--source", src_path, "--context", ctx_path, "--out", cancel_path,
+                ], stdin_text=cancel_answer)
+                _assert(rc == 1, "adapter cancel must fail rc 1 for %s: %s" % (cid, out))
+                _assert(_last_json_line(out)["errors"][0]["code"] == "needs_user_confirmation", "adapter cancel code mismatch")
+                _assert(not os.path.exists(cancel_path), "adapter cancel wrote confirmed file")
+                canceled_tested[case["adapter"]] = True
+                steps += 1
+
+            work_dir = os.path.join(tmp, "pos-%03d" % index)
+            os.makedirs(work_dir)
+            confirmed_path = os.path.join(work_dir, "confirmed.json")
+            rc, out, err = _run_cli(module.main, [
+                "confirm", "--source", src_path, "--context", ctx_path, "--out", confirmed_path,
+            ], stdin_text=case["interactive_input"])
+            _assert(rc == 0, "legacy confirm failed for %s: %s %s" % (cid, out, err))
+            confirm_payload = _last_json_line(out)
+            _assert(
+                confirm_payload.get("ok") is True
+                and confirm_payload.get("mode") == "strict_context"
+                and confirm_payload.get("deliverable") is True
+                and confirm_payload.get("command") == "confirm"
+                and confirm_payload.get("adapter_id") == case["adapter"]
+                and confirm_payload.get("source_version") == case["source_version"]
+                and confirm_payload.get("header_sha256") == case["header_sha256"]
+                and confirm_payload.get("mapping_status") == "confirmed"
+                and confirm_payload.get("confirmations_confirmed") == len(case["confirmation_ids"]),
+                "confirm output mismatch for %s: %s" % (cid, out),
+            )
+            _assert(os.path.isfile(confirmed_path), "confirmed adapter file missing: " + cid)
+            with open(confirmed_path, "rb") as handle:
+                confirmed_raw = handle.read()
+            confirmed_obj = json.loads(confirmed_raw.decode("utf-8"))
+            _assert(
+                confirmed_obj.get("schema") == "rstar-adapter-confirmation.v1"
+                and confirmed_obj.get("status") == "confirmed"
+                and confirmed_obj.get("adapter_id") == case["adapter"]
+                and confirmed_obj.get("adapter_version") == case["adapter_version"]
+                and confirmed_obj.get("source_version") == case["source_version"]
+                and confirmed_obj.get("header_sha256") == case["header_sha256"]
+                and confirmed_obj.get("source_file_sha256") == case["source_sha256"]
+                and confirmed_obj.get("context_sha256") == _sha256_bytes(ctx_raw)
+                and confirmed_obj.get("draft_plan_sha256") == convert_legacy_common.plan_hash(plan)
+                and confirmed_obj.get("method") == "interactive_confirm"
+                and confirmed_obj.get("confirmed_by") == "local_user",
+                "confirmed adapter metadata mismatch: " + cid,
+            )
+            _assert(
+                confirmed_obj.get("resolutions") == case["resolutions"],
+                "confirmed resolutions mismatch: " + cid,
+            )
+            steps += 1
+
+            out_csv = os.path.join(work_dir, "out", "standard.csv")
+            receipt_dir = os.path.join(work_dir, "receipts")
+            rc, out, err = _run_cli(module.main, [
+                "run", "--source", src_path, "--confirmed", confirmed_path,
+                "--context", ctx_path, "--out", out_csv, "--receipt-dir", receipt_dir,
+            ])
+            _assert(rc == 0, "legacy run failed for %s: %s %s" % (cid, out, err))
+            run_payload = _last_json_line(out)
+            _assert(
+                run_payload.get("ok") is True
+                and run_payload.get("mode") == "strict_context"
+                and run_payload.get("deliverable") is True
+                and run_payload.get("command") == "run"
+                and run_payload.get("adapter_id") == case["adapter"]
+                and run_payload.get("adapter_version") == case["adapter_version"]
+                and run_payload.get("source_version") == case["source_version"]
+                and run_payload.get("header_sha256") == case["header_sha256"]
+                and run_payload.get("verdict") == "ok"
+                and run_payload.get("output_sha256") == case["expected_sha256"]
+                and run_payload.get("input_data_rows") == case["input_data_rows"]
+                and run_payload.get("output_data_rows") == case["output_data_rows"]
+                and run_payload.get("excluded_count") == case["excluded_count"]
+                and run_payload.get("total_amount_cents") == case["total_amount_cents"],
+                "run output mismatch for %s: %s" % (cid, out),
+            )
+            with open(out_csv, "rb") as handle:
+                output_raw = handle.read()
+            _assert(output_raw == expected_raw, "run bytes differ from expected fixture: " + cid)
+            _assert(
+                _sha256_bytes(output_raw) == run_payload.get("output_sha256"),
+                "run output hash mismatch: " + cid,
+            )
+            out_header, out_rows = ledger_common.read_csv_bytes(output_raw)
+            _assert(tuple(out_header) == ledger_common.STANDARD_HEADERS, "run output header mismatch: " + cid)
+            _assert(len(out_rows) == case["output_data_rows"], "run output row count mismatch: " + cid)
+            validation = ledger_common.validate_table(out_header, out_rows, ledger_ctx)
+            _assert(validation["ok"], "run output failed validation for %s: %s" % (cid, validation["errors"]))
+
+            _assert(os.path.isfile(os.path.join(receipt_dir, "README")), "adapter receipt README missing: " + cid)
+            run_dirs = [
+                name for name in os.listdir(receipt_dir)
+                if os.path.isdir(os.path.join(receipt_dir, name))
+            ]
+            _assert(len(run_dirs) == 1, "expected one adapter receipt run dir for %s" % cid)
+            run_dir = os.path.join(receipt_dir, run_dirs[0])
+            receipt_path = os.path.join(run_dir, "rstar-adapter-receipt.v1.json")
+            confirmation_snapshot = os.path.join(run_dir, "rstar-adapter-confirmation.v1.json")
+            context_snapshot = os.path.join(run_dir, "book-context.v1.json")
+            for snapshot_path in (receipt_path, confirmation_snapshot, context_snapshot):
+                _assert(os.path.isfile(snapshot_path), "adapter receipt file missing: " + os.path.basename(snapshot_path))
+            with open(receipt_path, "rb") as handle:
+                receipt_raw = handle.read()
+            receipt_obj = json.loads(receipt_raw.decode("utf-8"))
+            expected_units = list(convert_rstar_legacy_xlsx.SHEET_ORDER) if case["adapter"] == "legacy-rstar-6sheet-xlsx" else ["main"]
+            _assert(
+                receipt_obj.get("schema") == "rstar-adapter-receipt.v1"
+                and receipt_obj.get("tool_version") == ledger_common.read_skill_version()
+                and receipt_obj.get("adapter_id") == case["adapter"]
+                and receipt_obj.get("adapter_version") == case["adapter_version"]
+                and receipt_obj.get("source_version") == case["source_version"]
+                and receipt_obj.get("header_sha256") == case["header_sha256"]
+                and receipt_obj.get("verdict") == "ok"
+                and receipt_obj.get("mode") == "strict_context"
+                and receipt_obj.get("delivery") == "final"
+                and receipt_obj.get("input_sha256") == case["source_sha256"]
+                and receipt_obj.get("confirmation_sha256") == _sha256_bytes(confirmed_raw)
+                and receipt_obj.get("context_sha256") == _sha256_bytes(ctx_raw)
+                and receipt_obj.get("output_sha256") == case["expected_sha256"]
+                and receipt_obj.get("output_format") == "csv"
+                and receipt_obj.get("input_data_rows") == case["input_data_rows"]
+                and receipt_obj.get("output_data_rows") == case["output_data_rows"]
+                and receipt_obj.get("excluded_count") == case["excluded_count"]
+                and receipt_obj.get("total_amount_cents") == case["total_amount_cents"]
+                and receipt_obj.get("dropped_legacy_columns") == case["dropped_legacy_columns"]
+                and [unit["unit"] for unit in receipt_obj.get("work_units", [])] == expected_units,
+                "adapter receipt mismatch for %s: %s" % (cid, receipt_raw.decode("utf-8", "replace")),
+            )
+            with open(confirmation_snapshot, "rb") as handle:
+                _assert(handle.read() == confirmed_raw, "confirmation snapshot mismatch: " + cid)
+            with open(context_snapshot, "rb") as handle:
+                _assert(handle.read() == ctx_raw, "context snapshot mismatch: " + cid)
+
+            rc, out, err = _run_cli(module.main, [
+                "verify", "--source", src_path, "--confirmed", confirmed_path,
+                "--context", ctx_path, "--artifact", out_csv, "--receipt-dir", receipt_dir,
+            ])
+            _assert(rc == 0, "legacy verify failed for %s: %s %s" % (cid, out, err))
+            verify_payload = _last_json_line(out)
+            _assert(
+                verify_payload.get("ok") is True
+                and verify_payload.get("mode") == "strict_context"
+                and verify_payload.get("deliverable") is True
+                and verify_payload.get("command") == "verify"
+                and verify_payload.get("adapter_id") == case["adapter"]
+                and verify_payload.get("adapter_version") == case["adapter_version"]
+                and verify_payload.get("source_version") == case["source_version"]
+                and verify_payload.get("header_sha256") == case["header_sha256"]
+                and verify_payload.get("verdict") == "ok"
+                and verify_payload.get("output_sha256") == case["expected_sha256"],
+                "verify output mismatch for %s: %s" % (cid, out),
+            )
+
+            # Deterministic replay to another output path and receipt snapshot bytes.
+            out_csv2 = os.path.join(work_dir, "out2", "standard-2.csv")
+            rc, out, err = _run_cli(module.main, [
+                "run", "--source", src_path, "--confirmed", confirmed_path,
+                "--context", ctx_path, "--out", out_csv2, "--receipt-dir", receipt_dir,
+            ])
+            _assert(rc == 0, "second legacy run failed for %s: %s %s" % (cid, out, err))
+            with open(out_csv2, "rb") as handle:
+                _assert(handle.read() == output_raw, "adapter output not deterministic: " + cid)
+            with open(receipt_path, "rb") as handle:
+                _assert(handle.read() == receipt_raw, "adapter receipt not deterministic: " + cid)
+            run_dirs_after = [
+                name for name in os.listdir(receipt_dir)
+                if os.path.isdir(os.path.join(receipt_dir, name))
+            ]
+            _assert(run_dirs_after == run_dirs, "same confirmed replay created a duplicate receipt run dir: " + cid)
+            rc, out, err = _run_cli(module.main, [
+                "verify", "--source", src_path, "--confirmed", confirmed_path,
+                "--context", ctx_path, "--artifact", out_csv2, "--receipt-dir", receipt_dir,
+            ])
+            _assert(rc == 0, "verify second output failed for %s: %s %s" % (cid, out, err))
+
+            # Orphan cleanup on one case: staging/part/orphan dirs are removed, valid receipt remains.
+            if index == 0:
+                orphan_dir = os.path.join(receipt_dir, "orphan-run")
+                os.makedirs(orphan_dir)
+                with open(os.path.join(orphan_dir, "garbage.txt"), "wb") as handle:
+                    handle.write(b"x")
+                with open(os.path.join(receipt_dir, "leftover.part"), "wb") as handle:
+                    handle.write(b"x")
+                staging_dir = os.path.join(receipt_dir, "staging")
+                os.makedirs(staging_dir)
+                with open(os.path.join(staging_dir, "old.part"), "wb") as handle:
+                    handle.write(b"x")
+                output_staging_part = os.path.join(os.path.dirname(out_csv), ".rstar-adapter-staging-old.part")
+                with open(output_staging_part, "wb") as handle:
+                    handle.write(b"x")
+                rc, out, err = _run_cli(module.main, [
+                    "run", "--source", src_path, "--confirmed", confirmed_path,
+                    "--context", ctx_path, "--out", out_csv, "--receipt-dir", receipt_dir,
+                ])
+                _assert(rc == 0, "adapter cleanup run failed: %s %s" % (out, err))
+                _assert(not os.path.exists(orphan_dir), "adapter cleanup left orphan receipt dir")
+                _assert(not os.path.exists(os.path.join(receipt_dir, "leftover.part")), "adapter cleanup left part file")
+                _assert(not os.path.exists(staging_dir), "adapter cleanup left staging dir")
+                _assert(not os.path.exists(output_staging_part), "adapter cleanup left output staging part")
+                _assert(os.path.isfile(receipt_path), "adapter cleanup removed valid receipt")
+                _assert(os.path.isfile(out_csv), "adapter cleanup removed published output")
+                steps += 1
+
+            # Both adapters can emit standard 18-column XLSX artifacts too (sheet 账单).
+            if cid in ("csv-v4-normal", "xlsx-6sheet-normal"):
+                out_xlsx = os.path.join(work_dir, "out-xlsx", "standard.xlsx")
+                receipt_dir_xlsx = os.path.join(work_dir, "receipts-xlsx")
+                rc, out, err = _run_cli(module.main, [
+                    "run", "--source", src_path, "--confirmed", confirmed_path,
+                    "--context", ctx_path, "--out", out_xlsx, "--receipt-dir", receipt_dir_xlsx,
+                ])
+                _assert(rc == 0, "legacy xlsx output run failed for %s: %s %s" % (cid, out, err))
+                with open(out_xlsx, "rb") as handle:
+                    xlsx_payload = handle.read()
+                sheet_name, xlsx_header, xlsx_rows, xlsx_legacy = ledger_common.read_xlsx_bytes(xlsx_payload)
+                _assert(
+                    sheet_name == ledger_common.STANDARD_SHEET_NAME
+                    and xlsx_header == ledger_common.STANDARD_HEADERS
+                    and not xlsx_legacy,
+                    "legacy adapter xlsx output shape mismatch: " + cid,
+                )
+                _assert(
+                    [cells for _rn, cells in xlsx_rows] == [cells for _rn, cells in out_rows],
+                    "legacy adapter xlsx output rows differ from csv: " + cid,
+                )
+                rc, out, err = _run_cli(module.main, [
+                    "verify", "--source", src_path, "--confirmed", confirmed_path,
+                    "--context", ctx_path, "--artifact", out_xlsx, "--receipt-dir", receipt_dir_xlsx,
+                ])
+                _assert(rc == 0, "legacy xlsx verify failed: %s %s" % (out, err))
+                xlsx_run_dirs = [
+                    name for name in os.listdir(receipt_dir_xlsx)
+                    if os.path.isdir(os.path.join(receipt_dir_xlsx, name))
+                ]
+                _assert(len(xlsx_run_dirs) == 1, "expected one xlsx receipt dir for " + cid)
+                with open(os.path.join(receipt_dir_xlsx, xlsx_run_dirs[0], "rstar-adapter-receipt.v1.json"), "r", encoding="utf-8") as handle:
+                    xlsx_receipt = json.load(handle)
+                _assert(
+                    xlsx_receipt.get("output_format") == "xlsx"
+                    and xlsx_receipt.get("output_sha256") == _sha256_bytes(xlsx_payload),
+                    "legacy xlsx receipt mismatch: " + cid,
+                )
+                steps += 1
+
+            positive[cid] = {
+                "source_path": src_path,
+                "source_raw": source_raw,
+                "confirmed_path": confirmed_path,
+                "confirmed_raw": confirmed_raw,
+                "confirmed_obj": confirmed_obj,
+                "out_path": out_csv,
+                "output_raw": output_raw,
+                "receipt_dir": receipt_dir,
+                "receipt_path": receipt_path,
+                "receipt_raw": receipt_raw,
+                "confirmation_snapshot": confirmation_snapshot,
+            }
+            steps += 1
+
+        negative_cases = data.get("negative_cases", [])
+        _assert(len(negative_cases) >= 40, "expected at least 40 legacy adapter negative vectors")
+        neg_seen = set()
+        for index, desc in enumerate(negative_cases):
+            label = desc["id"]
+            _assert(label not in neg_seen, "duplicate legacy adapter negative id: " + label)
+            neg_seen.add(label)
+            adapter_id = desc["adapter"]
+            module = convert_rstar_legacy_xlsx if adapter_id == convert_rstar_legacy_xlsx.ADAPTER_ID else convert_rstar_legacy_csv
+            base_id = desc.get("base_case")
+            if not base_id:
+                base_id = "xlsx-6sheet-normal" if adapter_id == convert_rstar_legacy_xlsx.ADAPTER_ID else "csv-v4-normal"
+            base = positive[base_id]
+            action = desc["action"]
+            mutation = desc.get("mutation", "same")
+            expected_rc = desc.get("expect_rc", 1)
+            expected_code = desc.get("expect_code")
+            neg_dir = os.path.join(tmp, "neg-%03d" % index)
+            os.makedirs(neg_dir)
+            guard_out = None
+            guard_receipts = None
+
+            source_path = base["source_path"]
+            source_raw = base["source_raw"]
+            if mutation != "same":
+                if adapter_id == convert_rstar_legacy_xlsx.ADAPTER_ID:
+                    if mutation in ("xls_extension", "csv_extension"):
+                        ext = ".xls" if mutation == "xls_extension" else ".csv"
+                        source_path = os.path.join(neg_dir, "fixture" + ext)
+                        source_raw = base["source_raw"]
+                    elif mutation == "encrypted_entry":
+                        enc_path = os.path.join(neg_dir, "encrypted.xlsx")
+                        with open(enc_path, "wb") as handle:
+                            handle.write(base["source_raw"])
+                        _set_zip_encrypted_flag(enc_path)
+                        with open(enc_path, "rb") as handle:
+                            source_raw = handle.read()
+                        source_path = os.path.join(neg_dir, "mutation.xlsx")
+                    else:
+                        source_raw = _mutate_xlsx_bytes(base["source_raw"], mutation)
+                        source_path = os.path.join(neg_dir, "mutation.xlsx")
+                    with open(source_path, "wb") as handle:
+                        handle.write(source_raw)
+                else:
+                    source_raw = _mutate_csv_bytes(base["source_raw"], mutation)
+                    source_path = os.path.join(neg_dir, "mutation.csv")
+                    with open(source_path, "wb") as handle:
+                        handle.write(source_raw)
+            elif action in ("preview", "confirm", "run-draft", "run-truncated", "run-bad-output-ext"):
+                if not os.path.isfile(source_path):
+                    source_path = os.path.join(neg_dir, "source" + (".xlsx" if adapter_id == convert_rstar_legacy_xlsx.ADAPTER_ID else ".csv"))
+                    with open(source_path, "wb") as handle:
+                        handle.write(source_raw)
+
+            if action == "preview":
+                args = ["preview", "--source", source_path]
+                if not desc.get("omit_context"):
+                    args += ["--context", ctx_path]
+                if desc.get("version"):
+                    args += ["--version", desc["version"]]
+                rc, out, err = _run_cli(module.main, args)
+                _negative_failure(out, rc, expected_rc, expected_code, label)
+            elif action == "confirm":
+                # Unknown option --yes style rejection: no JSON, stderr usage, no output file.
+                out_path = os.path.join(neg_dir, "no-confirm.json")
+                guard_out = out_path
+                rc, out, err = _run_cli(module.main, [
+                    "confirm", "--source", source_path, "--context", ctx_path,
+                    "--out", out_path, "--yes",
+                ])
+                _assert(rc == expected_rc, "negative %s: expected rc %d, got %d" % (label, expected_rc, rc))
+                _assert(desc.get("expect_error_contains", "") in err, "negative %s: stderr mismatch: %r" % (label, err))
+                _assert(not os.path.exists(out_path), "negative %s: rejected option wrote output" % label)
+            elif action == "confirm-cancel":
+                out_path = os.path.join(neg_dir, "aborted.json")
+                guard_out = out_path
+                rc, out, err = _run_cli(module.main, [
+                    "confirm", "--source", source_path, "--context", ctx_path, "--out", out_path,
+                ], stdin_text="no\n")
+                _negative_failure(out, rc, expected_rc, expected_code, label)
+                _assert(not os.path.exists(out_path), "negative %s: aborted confirm left output" % label)
+            elif action == "run-bad-row":
+                out_path = os.path.join(neg_dir, "bad-row-confirmed.json")
+                guard_out = out_path
+                rc, out, err = _run_cli(module.main, [
+                    "confirm", "--source", source_path, "--context", ctx_path, "--out", out_path,
+                ], stdin_text="CONFIRM\n")
+                _negative_failure(out, rc, expected_rc, expected_code, label)
+                _assert(not os.path.exists(out_path), "negative %s: invalid row wrote confirmed file" % label)
+            elif action.startswith("run-"):
+                out_ext = ".txt" if action == "run-bad-output-ext" else ".csv"
+                out_path = os.path.join(neg_dir, "out" + out_ext)
+                receipt_dir = os.path.join(neg_dir, "receipts")
+                guard_out = out_path
+                guard_receipts = receipt_dir
+                confirmed_path = base["confirmed_path"]
+                context_path_use = ctx_path
+                if action == "run-draft":
+                    obj = json.loads(json.dumps(base["confirmed_obj"]))
+                    obj["status"] = "draft"
+                    confirmed_path = os.path.join(neg_dir, "draft.json")
+                    with open(confirmed_path, "wb") as handle:
+                        handle.write((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
+                elif action == "run-truncated":
+                    confirmed_path = os.path.join(neg_dir, "truncated.json")
+                    with open(confirmed_path, "wb") as handle:
+                        handle.write(b'{"schema":"rstar-adapter-confirmation.v1"')
+                elif action == "run-source-changed":
+                    source_path = os.path.join(neg_dir, "changed.csv")
+                    with open(source_path, "wb") as handle:
+                        handle.write(base["source_raw"] + b"\n")
+                elif action == "run-context-changed":
+                    context_path_use = os.path.join(neg_dir, "changed-context.json")
+                    with open(context_path_use, "wb") as handle:
+                        handle.write(ctx_raw + b" ")
+                elif action == "run-drop-resolution":
+                    obj = json.loads(json.dumps(base["confirmed_obj"]))
+                    _assert(len(obj.get("resolutions", [])) >= 1, "drop-resolution base needs a resolution")
+                    obj["resolutions"] = obj["resolutions"][:-1]
+                    confirmed_path = os.path.join(neg_dir, "dropped.json")
+                    with open(confirmed_path, "wb") as handle:
+                        handle.write((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
+                elif action == "run-cancel-resolution":
+                    obj = json.loads(json.dumps(base["confirmed_obj"]))
+                    _assert(len(obj.get("resolutions", [])) >= 1, "cancel-resolution base needs a resolution")
+                    obj["resolutions"][0]["choice"] = convert_legacy_common.CANCEL_CHOICE
+                    confirmed_path = os.path.join(neg_dir, "cancelled.json")
+                    with open(confirmed_path, "wb") as handle:
+                        handle.write((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
+                elif action == "run-invalid-choice":
+                    obj = json.loads(json.dumps(base["confirmed_obj"]))
+                    _assert(len(obj.get("resolutions", [])) >= 1, "invalid-choice base needs a resolution")
+                    obj["resolutions"][0]["choice"] = "未列出的候选"
+                    confirmed_path = os.path.join(neg_dir, "invalid-choice.json")
+                    with open(confirmed_path, "wb") as handle:
+                        handle.write((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
+                elif action == "run-version-mismatch":
+                    obj = json.loads(json.dumps(base["confirmed_obj"]))
+                    obj["adapter_version"] = "0.0.0"
+                    confirmed_path = os.path.join(neg_dir, "version-mismatch.json")
+                    with open(confirmed_path, "wb") as handle:
+                        handle.write((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
+                elif action == "run-header-hash-mismatch":
+                    obj = json.loads(json.dumps(base["confirmed_obj"]))
+                    obj["header_sha256"] = "0" * 64
+                    confirmed_path = os.path.join(neg_dir, "header-hash-mismatch.json")
+                    with open(confirmed_path, "wb") as handle:
+                        handle.write((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
+                elif action == "run-duplicate-key":
+                    compact = json.dumps(base["confirmed_obj"], ensure_ascii=False, separators=(",", ":"))
+                    _assert('"status":"confirmed"' in compact, "duplicate-key mutation target missing")
+                    compact = compact.replace(
+                        '"status":"confirmed"',
+                        '"status":"confirmed","status":"confirmed"',
+                        1,
+                    )
+                    confirmed_path = os.path.join(neg_dir, "duplicate-key.json")
+                    with open(confirmed_path, "wb") as handle:
+                        handle.write(compact.encode("utf-8"))
+                elif action == "run-bad-output-ext":
+                    confirmed_path = base["confirmed_path"]
+                elif action == "run-bad-row":
+                    raise TestFailure("run-bad-row must be handled separately")
+                else:
+                    raise TestFailure("unknown negative run action: " + action)
+                rc, out, err = _run_cli(module.main, [
+                    "run", "--source", source_path, "--confirmed", confirmed_path,
+                    "--context", context_path_use, "--out", out_path, "--receipt-dir", receipt_dir,
+                ])
+                _negative_failure(out, rc, expected_rc, expected_code, label)
+                _assert(not os.path.exists(out_path), "negative %s: failed run left output" % label)
+                _assert(not os.path.exists(receipt_dir), "negative %s: failed run left receipts" % label)
+            elif action.startswith("verify-"):
+                artifact_path = base["out_path"]
+                receipt_dir_use = base["receipt_dir"]
+                if action == "verify-missing-receipt":
+                    receipt_dir_use = os.path.join(neg_dir, "empty-receipts")
+                elif action == "verify-tampered-artifact":
+                    with open(artifact_path, "wb") as handle:
+                        handle.write(base["output_raw"] + b"\n")
+                elif action == "verify-tampered-receipt":
+                    with open(base["receipt_path"], "wb") as handle:
+                        handle.write(base["receipt_raw"].replace(b'"verdict":"ok"', b'"verdict":"no"', 1))
+                elif action == "verify-tampered-snapshot":
+                    with open(base["confirmation_snapshot"], "wb") as handle:
+                        handle.write(base["confirmed_raw"] + b" ")
+                try:
+                    rc, out, err = _run_cli(module.main, [
+                        "verify", "--source", base["source_path"], "--confirmed", base["confirmed_path"],
+                        "--context", ctx_path, "--artifact", artifact_path, "--receipt-dir", receipt_dir_use,
+                    ])
+                    _negative_failure(out, rc, expected_rc, expected_code, label)
+                finally:
+                    if action == "verify-tampered-artifact":
+                        with open(artifact_path, "wb") as handle:
+                            handle.write(base["output_raw"])
+                    elif action == "verify-tampered-receipt":
+                        with open(base["receipt_path"], "wb") as handle:
+                            handle.write(base["receipt_raw"])
+                    elif action == "verify-tampered-snapshot":
+                        with open(base["confirmation_snapshot"], "wb") as handle:
+                            handle.write(base["confirmed_raw"])
+            else:
+                raise TestFailure("unknown negative action: " + action)
+            if guard_out is not None:
+                _assert(not os.path.exists(guard_out), "negative %s: guard output exists" % label)
+            if guard_receipts is not None:
+                _assert(not os.path.exists(guard_receipts), "negative %s: guard receipt dir exists" % label)
+            steps += 1
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return steps
+
+
 def main(argv):
     root = os.getcwd()
     idx = 0
@@ -2836,6 +3658,7 @@ def main(argv):
         n_strict = test_strict_context_enforcement(layout)
         n_wizard = test_make_book_context()
         n_safe = test_safe_convert(layout) + test_mapping_flow(layout) + test_third_party_header_vectors(layout)
+        n_legacy = test_legacy_adapters(layout)
         n_photo_examples = test_photo_examples(layout)
         n_photo_vectors = test_photo_vectors(layout)
     except TestFailure as exc:
@@ -2848,7 +3671,7 @@ def main(argv):
     sys.stdout.write("standard-ledger-v1.md sha256: %s\n" % digest)
     sys.stdout.write("photo-package-v1.md sha256: %s\n" % photo_digest)
     sys.stdout.write(
-        "self_test (%s): PASS (scripts=%d, samples=%d, vectors=%d, security=%d, roundtrip_privacy=%d, strict_context=%d, wizard=%d, safe_convert=%d, photo_examples=%d, photo_vectors=%d)\n"
+        "self_test (%s): PASS (scripts=%d, samples=%d, vectors=%d, security=%d, roundtrip_privacy=%d, strict_context=%d, wizard=%d, safe_convert=%d, legacy_adapters=%d, photo_examples=%d, photo_vectors=%d)\n"
         % (
             layout["mode"],
             n_scripts,
@@ -2859,6 +3682,7 @@ def main(argv):
             n_strict,
             n_wizard,
             n_safe,
+            n_legacy,
             n_photo_examples,
             n_photo_vectors,
         )

@@ -1,0 +1,756 @@
+{
+  "schema": "rstar-legacy-adapter-cases.v1",
+  "strict_context": "examples/sample-ledger-context.json",
+  "notes": [
+    "All source rows and expected outputs are synthetic fixtures; no real bills or personal data.",
+    "Expected CSV bytes use standard-ledger-v1 18 columns, UTF-8 BOM and LF line endings.",
+    "Every positive case requires interactive confirmation before run/verify; draft or unconfirmed data cannot be replayed."
+  ],
+  "headers": {
+    "legacy_csv_v1": {
+      "columns": [
+        "类型",
+        "日期",
+        "大类",
+        "小类",
+        "金额",
+        "账户",
+        "账户2",
+        "报销",
+        "备注",
+        "图片",
+        "角色",
+        "标签",
+        "币种",
+        "商家"
+      ],
+      "header_sha256": "d87846b675bdc741adf7888836c02c34eb2493b812cb847595e3e5140724a17f"
+    },
+    "legacy_csv_v2": {
+      "columns": [
+        "类型",
+        "日期",
+        "大类",
+        "小类",
+        "金额",
+        "账户",
+        "账户2",
+        "报销",
+        "备注",
+        "图片",
+        "角色",
+        "标签",
+        "币种",
+        "商家",
+        "基准金额",
+        "原币金额",
+        "汇率x1000"
+      ],
+      "header_sha256": "3513a94134704d2e6af07b44744e4c2962de5471b6cba8bcf2884bb05da0e3ff"
+    },
+    "legacy_csv_v3": {
+      "columns": [
+        "类型",
+        "日期",
+        "大类",
+        "小类",
+        "金额",
+        "账户",
+        "账户2",
+        "报销",
+        "备注",
+        "图片",
+        "角色",
+        "标签",
+        "币种代码",
+        "商家",
+        "基准金额",
+        "原币金额",
+        "汇率e8",
+        "汇率日期",
+        "汇率来源"
+      ],
+      "header_sha256": "edfa0ffe21c1cc1b7cae983a3b98a5fee3f49800043f7d20a8b01c745a258964"
+    },
+    "legacy_csv_v4": {
+      "columns": [
+        "类型",
+        "日期",
+        "大类",
+        "小类",
+        "金额",
+        "账户",
+        "账户2",
+        "报销",
+        "备注",
+        "图片",
+        "币种",
+        "基准金额",
+        "原币金额",
+        "汇率x1000"
+      ],
+      "header_sha256": "4977f2e7f13f0177fed63b11bbfbdec621ece6d8f132d52dac6c68a41d39a387"
+    },
+    "legacy_six_sheet_xlsx": {
+      "sheets": [
+        "支出",
+        "收入",
+        "转账",
+        "借贷",
+        "应付",
+        "应收"
+      ],
+      "columns": [
+        "日期",
+        "金额",
+        "一级分类",
+        "二级分类",
+        "账户",
+        "对方账户",
+        "备注",
+        "报销",
+        "不计收支",
+        "收付"
+      ],
+      "header_sha256": "8785a2faf1d2bc5ec0c7da55951493689d313a57e978bb17d82b1f975ccec2ad"
+    }
+  },
+  "cases": [
+    {
+      "id": "csv-v4-normal",
+      "adapter": "legacy-rstar-csv",
+      "adapter_version": "1.0.0",
+      "source_version": "v4",
+      "source": "examples/legacy-fixtures/rstar-v4-normal.csv",
+      "expected_csv": "examples/legacy-fixtures/rstar-v4-normal.expected.csv",
+      "header_sha256": "4977f2e7f13f0177fed63b11bbfbdec621ece6d8f132d52dac6c68a41d39a387",
+      "source_sha256": "44ae97afc4ea8b4900bd5dcfe04a59329cc80c5c8f62f8babd81a348b0f7829d",
+      "expected_sha256": "c6e431d7c85c9a746eb718880bc27bddea99185c7c36a7344873b8252fc59b8c",
+      "input_data_rows": 5,
+      "output_data_rows": 4,
+      "excluded_count": 1,
+      "total_amount_cents": 521919,
+      "confirmation_ids": [],
+      "resolutions": [],
+      "dropped_legacy_columns": [],
+      "interactive_input": "CONFIRM\n"
+    },
+    {
+      "id": "csv-v1-normal",
+      "adapter": "legacy-rstar-csv",
+      "adapter_version": "1.0.0",
+      "source_version": "v1",
+      "source": "examples/legacy-fixtures/rstar-v1-normal.csv",
+      "expected_csv": "examples/legacy-fixtures/rstar-v1-normal.expected.csv",
+      "header_sha256": "d87846b675bdc741adf7888836c02c34eb2493b812cb847595e3e5140724a17f",
+      "source_sha256": "e12edd6773d9abe8a586a1eb20b583a259952c95a026f9b98738aec5b1227135",
+      "expected_sha256": "812ebac04064153f2dd5e876149c78422fcf45244e4b28089b26350d26bfb2be",
+      "input_data_rows": 2,
+      "output_data_rows": 2,
+      "excluded_count": 0,
+      "total_amount_cents": 501234,
+      "confirmation_ids": [],
+      "resolutions": [],
+      "dropped_legacy_columns": [],
+      "interactive_input": "CONFIRM\n"
+    },
+    {
+      "id": "csv-v1-foreign",
+      "adapter": "legacy-rstar-csv",
+      "adapter_version": "1.0.0",
+      "source_version": "v1",
+      "source": "examples/legacy-fixtures/rstar-v1-foreign.csv",
+      "expected_csv": "examples/legacy-fixtures/rstar-v1-foreign.expected.csv",
+      "header_sha256": "d87846b675bdc741adf7888836c02c34eb2493b812cb847595e3e5140724a17f",
+      "source_sha256": "f4d0540e07f8d3e4238e5aa7c78aa0b882710756fa16350ecedd45abf03b2467",
+      "expected_sha256": "58ce7b26f2d912a2f2e99384b147417cf77a3988028ad7341846719fca3afb19",
+      "input_data_rows": 3,
+      "output_data_rows": 2,
+      "excluded_count": 1,
+      "total_amount_cents": 7423,
+      "confirmation_ids": [
+        "v1-foreign-row-2",
+        "v1-foreign-row-3"
+      ],
+      "resolutions": [
+        {
+          "id": "v1-foreign-row-2",
+          "choice": "提供基准金额、原币金额与汇率x1000后导入",
+          "values": {
+            "base_amount": "71.23",
+            "orig_amount": "10.00",
+            "rate_x1000": "7123"
+          }
+        },
+        {
+          "id": "v1-foreign-row-3",
+          "choice": "跳过该行（reason=user_excluded）"
+        }
+      ],
+      "dropped_legacy_columns": [],
+      "interactive_input": "1\n71.23\n10.00\n7123\n2\nCONFIRM\n"
+    },
+    {
+      "id": "csv-v2-normal",
+      "adapter": "legacy-rstar-csv",
+      "adapter_version": "1.0.0",
+      "source_version": "v2",
+      "source": "examples/legacy-fixtures/rstar-v2-normal.csv",
+      "expected_csv": "examples/legacy-fixtures/rstar-v2-normal.expected.csv",
+      "header_sha256": "3513a94134704d2e6af07b44744e4c2962de5471b6cba8bcf2884bb05da0e3ff",
+      "source_sha256": "203eab1c828b681b1e2171c71b5dd109344657caa2d3409fd7a839215a613fbf",
+      "expected_sha256": "f3cd0f0bdab09e0e3b8d1223f71e304655d8f301da88dc23f558958e921b6cfa",
+      "input_data_rows": 3,
+      "output_data_rows": 3,
+      "excluded_count": 0,
+      "total_amount_cents": 508357,
+      "confirmation_ids": [],
+      "resolutions": [],
+      "dropped_legacy_columns": [],
+      "interactive_input": "CONFIRM\n"
+    },
+    {
+      "id": "csv-v2-legacy-columns",
+      "adapter": "legacy-rstar-csv",
+      "adapter_version": "1.0.0",
+      "source_version": "v2",
+      "source": "examples/legacy-fixtures/rstar-v2-legacy-columns.csv",
+      "expected_csv": "examples/legacy-fixtures/rstar-v2-legacy-columns.expected.csv",
+      "header_sha256": "3513a94134704d2e6af07b44744e4c2962de5471b6cba8bcf2884bb05da0e3ff",
+      "source_sha256": "d90e2bb5f6ae9d6e7a0fe8db712935df674daf24358f6757fe3f4bdec7377368",
+      "expected_sha256": "5c6e8080140a1f8ddc364b3a71527bcfbc760f415112a1c9ff8ad9855f4c86e6",
+      "input_data_rows": 1,
+      "output_data_rows": 1,
+      "excluded_count": 0,
+      "total_amount_cents": 999,
+      "confirmation_ids": [
+        "legacy-dropped-columns"
+      ],
+      "resolutions": [
+        {
+          "id": "legacy-dropped-columns",
+          "choice": "确认忽略这些旧列数据（仅记录列名与非空计数）"
+        }
+      ],
+      "dropped_legacy_columns": [
+        {
+          "column": "图片",
+          "non_empty_count": 1
+        },
+        {
+          "column": "角色",
+          "non_empty_count": 1
+        },
+        {
+          "column": "标签",
+          "non_empty_count": 1
+        },
+        {
+          "column": "商家",
+          "non_empty_count": 1
+        }
+      ],
+      "interactive_input": "1\nCONFIRM\n"
+    },
+    {
+      "id": "csv-v2-refund-clues",
+      "adapter": "legacy-rstar-csv",
+      "adapter_version": "1.0.0",
+      "source_version": "v2",
+      "source": "examples/legacy-fixtures/rstar-v2-refund-clues.csv",
+      "expected_csv": "examples/legacy-fixtures/rstar-v2-refund-clues.expected.csv",
+      "header_sha256": "3513a94134704d2e6af07b44744e4c2962de5471b6cba8bcf2884bb05da0e3ff",
+      "source_sha256": "e2bb061e89ba3edbae5af5ed2fc3fed7950e40f8b33b91edf03a83525c39c6c2",
+      "expected_sha256": "04385006e88ef657523bd3fb5bc941fc2b3a9bd6e9029f7c1042c42050484031",
+      "input_data_rows": 3,
+      "output_data_rows": 2,
+      "excluded_count": 1,
+      "total_amount_cents": 3800,
+      "confirmation_ids": [
+        "refund-clue-row-2",
+        "refund-clue-row-4"
+      ],
+      "resolutions": [
+        {
+          "id": "refund-clue-row-2",
+          "choice": "排除该行（reason=refund）"
+        },
+        {
+          "id": "refund-clue-row-4",
+          "choice": "按普通收支导入（用户已核对不是退款/差额）"
+        }
+      ],
+      "dropped_legacy_columns": [],
+      "interactive_input": "1\n2\nCONFIRM\n"
+    },
+    {
+      "id": "csv-v3-normal",
+      "adapter": "legacy-rstar-csv",
+      "adapter_version": "1.0.0",
+      "source_version": "v3",
+      "source": "examples/legacy-fixtures/rstar-v3-normal.csv",
+      "expected_csv": "examples/legacy-fixtures/rstar-v3-normal.expected.csv",
+      "header_sha256": "edfa0ffe21c1cc1b7cae983a3b98a5fee3f49800043f7d20a8b01c745a258964",
+      "source_sha256": "963af7fa0c6197888981b42ddcbc68a92f5f5f5ccba7a78d2dd6a907040f8b45",
+      "expected_sha256": "8fb6d1d7d0b08772cba8c7dc0d2ca4c7a74f455306d511de6c3607f2e6a580de",
+      "input_data_rows": 3,
+      "output_data_rows": 3,
+      "excluded_count": 0,
+      "total_amount_cents": 511234,
+      "confirmation_ids": [],
+      "resolutions": [],
+      "dropped_legacy_columns": [],
+      "interactive_input": "CONFIRM\n"
+    },
+    {
+      "id": "csv-v3-rate-e8",
+      "adapter": "legacy-rstar-csv",
+      "adapter_version": "1.0.0",
+      "source_version": "v3",
+      "source": "examples/legacy-fixtures/rstar-v3-rate-e8.csv",
+      "expected_csv": "examples/legacy-fixtures/rstar-v3-rate-e8.expected.csv",
+      "header_sha256": "edfa0ffe21c1cc1b7cae983a3b98a5fee3f49800043f7d20a8b01c745a258964",
+      "source_sha256": "965ddc8a22c6c96341e2726128e413dc9929b03b642d28d2852c9d681f272d42",
+      "expected_sha256": "0858e46f86f2fb9d73deabe3c0e53fec6d9607c8801572eee8ca6d7ecde3c489",
+      "input_data_rows": 3,
+      "output_data_rows": 3,
+      "excluded_count": 0,
+      "total_amount_cents": 82809,
+      "confirmation_ids": [
+        "v3-rate-e8-half-up",
+        "legacy-dropped-columns"
+      ],
+      "resolutions": [
+        {
+          "id": "v3-rate-e8-half-up",
+          "choice": "确认按 half-up 整数规则换算 汇率e8→汇率x1000"
+        },
+        {
+          "id": "legacy-dropped-columns",
+          "choice": "确认忽略这些旧列数据（仅记录列名与非空计数）"
+        }
+      ],
+      "dropped_legacy_columns": [
+        {
+          "column": "汇率日期",
+          "non_empty_count": 1
+        },
+        {
+          "column": "汇率来源",
+          "non_empty_count": 1
+        }
+      ],
+      "interactive_input": "1\n1\nCONFIRM\n"
+    },
+    {
+      "id": "xlsx-6sheet-normal",
+      "adapter": "legacy-rstar-6sheet-xlsx",
+      "adapter_version": "1.0.0",
+      "source_version": "6sheet",
+      "source": "examples/legacy-fixtures/rstar-legacy-6sheet.xlsx",
+      "expected_csv": "examples/legacy-fixtures/rstar-legacy-6sheet.expected.csv",
+      "header_sha256": "8785a2faf1d2bc5ec0c7da55951493689d313a57e978bb17d82b1f975ccec2ad",
+      "source_sha256": "ea9a80b500e573cbfc93a6f0ebb49c9fd2c31e454b0fca228a1112c9aa52b053",
+      "expected_sha256": "2583f3c2915afb9a58e94145ebcd96d9ab95e0a608bec985b35c98bb3a4e2e5d",
+      "input_data_rows": 9,
+      "output_data_rows": 9,
+      "excluded_count": 0,
+      "total_amount_cents": 595233,
+      "confirmation_ids": [],
+      "resolutions": [],
+      "dropped_legacy_columns": [],
+      "interactive_input": "CONFIRM\n"
+    },
+    {
+      "id": "xlsx-6sheet-refund",
+      "adapter": "legacy-rstar-6sheet-xlsx",
+      "adapter_version": "1.0.0",
+      "source_version": "6sheet",
+      "source": "examples/legacy-fixtures/rstar-legacy-6sheet-refund.xlsx",
+      "expected_csv": "examples/legacy-fixtures/rstar-legacy-6sheet-refund.expected.csv",
+      "header_sha256": "8785a2faf1d2bc5ec0c7da55951493689d313a57e978bb17d82b1f975ccec2ad",
+      "source_sha256": "8db5242510b0112b2991d2d4336388036eac36d95189247b47c81ff22e8537d7",
+      "expected_sha256": "d7dc289761e103d5c18d0ab51e03d62ae9e4a1db7e37cc95983d1f522303973a",
+      "input_data_rows": 3,
+      "output_data_rows": 2,
+      "excluded_count": 1,
+      "total_amount_cents": 3800,
+      "confirmation_ids": [
+        "refund-clue-expense-row-2",
+        "refund-clue-income-row-2"
+      ],
+      "resolutions": [
+        {
+          "id": "refund-clue-expense-row-2",
+          "choice": "排除该行（reason=refund）"
+        },
+        {
+          "id": "refund-clue-income-row-2",
+          "choice": "按普通收支导入（用户已核对不是退款/差额）"
+        }
+      ],
+      "dropped_legacy_columns": [],
+      "interactive_input": "1\n2\nCONFIRM\n"
+    }
+  ],
+  "negative_cases": [
+    {
+      "id": "csv-missing-context",
+      "adapter": "legacy-rstar-csv",
+      "action": "preview",
+      "mutation": "same",
+      "omit_context": true,
+      "expect_code": "context_required",
+      "expect_rc": 2
+    },
+    {
+      "id": "csv-unknown-option-yes",
+      "adapter": "legacy-rstar-csv",
+      "action": "confirm",
+      "mutation": "same",
+      "expect_error_contains": "unknown option --yes",
+      "expect_rc": 2
+    },
+    {
+      "id": "csv-v4-extra-header-column",
+      "adapter": "legacy-rstar-csv",
+      "action": "preview",
+      "mutation": "append_header_column",
+      "expect_code": "adapter_unexpected_header",
+      "expect_rc": 1
+    },
+    {
+      "id": "csv-v2-missing-header-column",
+      "adapter": "legacy-rstar-csv",
+      "action": "preview",
+      "mutation": "remove_last_header_column",
+      "expect_code": "adapter_missing_header",
+      "expect_rc": 1
+    },
+    {
+      "id": "csv-v4-renamed-header-column",
+      "adapter": "legacy-rstar-csv",
+      "action": "preview",
+      "mutation": "rename_last_header_column",
+      "expect_code": "adapter_header_mismatch",
+      "expect_rc": 1
+    },
+    {
+      "id": "csv-unknown-header",
+      "adapter": "legacy-rstar-csv",
+      "action": "preview",
+      "mutation": "replace_header_unknown",
+      "expect_code": "adapter_unknown_version",
+      "expect_rc": 1
+    },
+    {
+      "id": "csv-version-override-mismatch",
+      "adapter": "legacy-rstar-csv",
+      "action": "preview",
+      "mutation": "same",
+      "version": "v2",
+      "expect_code": "adapter_header_mismatch",
+      "expect_rc": 1
+    },
+    {
+      "id": "csv-version-override-unknown",
+      "adapter": "legacy-rstar-csv",
+      "action": "preview",
+      "mutation": "same",
+      "version": "v9",
+      "expect_code": "adapter_unknown_version",
+      "expect_rc": 1
+    },
+    {
+      "id": "csv-v4-draft-confirmation-rejected",
+      "adapter": "legacy-rstar-csv",
+      "action": "run-draft",
+      "mutation": "same",
+      "expect_code": "adapter_not_confirmed",
+      "expect_rc": 1
+    },
+    {
+      "id": "csv-v4-truncated-confirmation",
+      "adapter": "legacy-rstar-csv",
+      "action": "run-truncated",
+      "mutation": "same",
+      "expect_code": "adapter_confirmation_invalid",
+      "expect_rc": 1
+    },
+    {
+      "id": "csv-v4-tampered-source",
+      "adapter": "legacy-rstar-csv",
+      "action": "run-source-changed",
+      "mutation": "same",
+      "expect_code": "adapter_confirmation_mismatch",
+      "expect_rc": 1
+    },
+    {
+      "id": "csv-v4-tampered-context",
+      "adapter": "legacy-rstar-csv",
+      "action": "run-context-changed",
+      "mutation": "same",
+      "expect_code": "adapter_confirmation_mismatch",
+      "expect_rc": 1
+    },
+    {
+      "id": "csv-refund-missing-resolution",
+      "adapter": "legacy-rstar-csv",
+      "action": "run-drop-resolution",
+      "base_case": "csv-v2-refund-clues",
+      "mutation": "same",
+      "expect_code": "adapter_confirmation_mismatch",
+      "expect_rc": 1
+    },
+    {
+      "id": "csv-refund-cancelled-resolution",
+      "adapter": "legacy-rstar-csv",
+      "action": "run-cancel-resolution",
+      "base_case": "csv-v2-refund-clues",
+      "mutation": "same",
+      "expect_code": "adapter_not_confirmed",
+      "expect_rc": 1
+    },
+    {
+      "id": "csv-refund-invalid-choice",
+      "adapter": "legacy-rstar-csv",
+      "action": "run-invalid-choice",
+      "base_case": "csv-v2-refund-clues",
+      "mutation": "same",
+      "expect_code": "adapter_confirmation_invalid",
+      "expect_rc": 1
+    },
+    {
+      "id": "csv-v4-adapter-version-mismatch",
+      "adapter": "legacy-rstar-csv",
+      "action": "run-version-mismatch",
+      "mutation": "same",
+      "expect_code": "adapter_version_mismatch",
+      "expect_rc": 1
+    },
+    {
+      "id": "csv-v4-header-hash-mismatch",
+      "adapter": "legacy-rstar-csv",
+      "action": "run-header-hash-mismatch",
+      "mutation": "same",
+      "expect_code": "adapter_header_mismatch",
+      "expect_rc": 1
+    },
+    {
+      "id": "csv-v4-duplicate-key-confirmation",
+      "adapter": "legacy-rstar-csv",
+      "action": "run-duplicate-key",
+      "mutation": "same",
+      "expect_code": "adapter_confirmation_invalid",
+      "expect_rc": 1
+    },
+    {
+      "id": "csv-v4-invalid-output-extension",
+      "adapter": "legacy-rstar-csv",
+      "action": "run-bad-output-ext",
+      "mutation": "same",
+      "expect_code": "unsupported_extension",
+      "expect_rc": 2
+    },
+    {
+      "id": "csv-v4-unknown-account-no-output",
+      "adapter": "legacy-rstar-csv",
+      "action": "run-bad-row",
+      "mutation": "bad_account_row",
+      "expect_code": "account_missing",
+      "expect_rc": 1
+    },
+    {
+      "id": "csv-v4-verify-tampered-artifact",
+      "adapter": "legacy-rstar-csv",
+      "action": "verify-tampered-artifact",
+      "mutation": "same",
+      "expect_code": "artifact_mismatch",
+      "expect_rc": 1
+    },
+    {
+      "id": "csv-v4-verify-tampered-receipt",
+      "adapter": "legacy-rstar-csv",
+      "action": "verify-tampered-receipt",
+      "mutation": "same",
+      "expect_code": "receipt_mismatch",
+      "expect_rc": 1
+    },
+    {
+      "id": "csv-v4-verify-tampered-snapshot",
+      "adapter": "legacy-rstar-csv",
+      "action": "verify-tampered-snapshot",
+      "mutation": "same",
+      "expect_code": "receipt_snapshot_mismatch",
+      "expect_rc": 1
+    },
+    {
+      "id": "csv-v4-verify-missing-receipt",
+      "adapter": "legacy-rstar-csv",
+      "action": "verify-missing-receipt",
+      "mutation": "same",
+      "expect_code": "receipt_missing",
+      "expect_rc": 1
+    },
+    {
+      "id": "csv-v4-confirm-cancel",
+      "adapter": "legacy-rstar-csv",
+      "action": "confirm-cancel",
+      "mutation": "same",
+      "expect_code": "confirmation_aborted",
+      "expect_rc": 1
+    },
+    {
+      "id": "xlsx-unsupported-xls",
+      "adapter": "legacy-rstar-6sheet-xlsx",
+      "action": "preview",
+      "mutation": "xls_extension",
+      "expect_code": "adapter_unsupported_xls",
+      "expect_rc": 2
+    },
+    {
+      "id": "xlsx-unsupported-csv-extension",
+      "adapter": "legacy-rstar-6sheet-xlsx",
+      "action": "preview",
+      "mutation": "csv_extension",
+      "expect_code": "unsupported_extension",
+      "expect_rc": 2
+    },
+    {
+      "id": "xlsx-missing-sheet",
+      "adapter": "legacy-rstar-6sheet-xlsx",
+      "action": "preview",
+      "mutation": "remove_sheet_receivable",
+      "expect_code": "adapter_missing_sheet",
+      "expect_rc": 1
+    },
+    {
+      "id": "xlsx-extra-sheet",
+      "adapter": "legacy-rstar-6sheet-xlsx",
+      "action": "preview",
+      "mutation": "add_extra_sheet",
+      "expect_code": "adapter_unexpected_sheet",
+      "expect_rc": 1
+    },
+    {
+      "id": "xlsx-duplicate-sheet",
+      "adapter": "legacy-rstar-6sheet-xlsx",
+      "action": "preview",
+      "mutation": "duplicate_sheet_name",
+      "expect_code": "adapter_duplicate_sheet",
+      "expect_rc": 1
+    },
+    {
+      "id": "xlsx-wrong-header",
+      "adapter": "legacy-rstar-6sheet-xlsx",
+      "action": "preview",
+      "mutation": "rename_xlsx_header",
+      "expect_code": "adapter_header_mismatch",
+      "expect_rc": 1
+    },
+    {
+      "id": "xlsx-missing-header-column",
+      "adapter": "legacy-rstar-6sheet-xlsx",
+      "action": "preview",
+      "mutation": "remove_xlsx_header_cell",
+      "expect_code": "adapter_missing_header",
+      "expect_rc": 1
+    },
+    {
+      "id": "xlsx-extra-header-column",
+      "adapter": "legacy-rstar-6sheet-xlsx",
+      "action": "preview",
+      "mutation": "add_xlsx_header_cell",
+      "expect_code": "adapter_unexpected_header",
+      "expect_rc": 1
+    },
+    {
+      "id": "xlsx-row-extra-column",
+      "adapter": "legacy-rstar-6sheet-xlsx",
+      "action": "preview",
+      "mutation": "add_xlsx_row_cell",
+      "expect_code": "column_count_mismatch",
+      "expect_rc": 1
+    },
+    {
+      "id": "xlsx-formula-cell",
+      "adapter": "legacy-rstar-6sheet-xlsx",
+      "action": "preview",
+      "mutation": "add_formula",
+      "expect_code": "adapter_formula_not_allowed",
+      "expect_rc": 1
+    },
+    {
+      "id": "xlsx-dtd-xml",
+      "adapter": "legacy-rstar-6sheet-xlsx",
+      "action": "preview",
+      "mutation": "add_dtd",
+      "expect_code": "xml_dtd_forbidden",
+      "expect_rc": 1
+    },
+    {
+      "id": "xlsx-unsafe-zip-path",
+      "adapter": "legacy-rstar-6sheet-xlsx",
+      "action": "preview",
+      "mutation": "add_unsafe_zip_path",
+      "expect_code": "unsafe_zip_path",
+      "expect_rc": 1
+    },
+    {
+      "id": "xlsx-bad-zip",
+      "adapter": "legacy-rstar-6sheet-xlsx",
+      "action": "preview",
+      "mutation": "not_a_zip",
+      "expect_code": "invalid_xlsx",
+      "expect_rc": 1
+    },
+    {
+      "id": "xlsx-duplicate-zip-entry",
+      "adapter": "legacy-rstar-6sheet-xlsx",
+      "action": "preview",
+      "mutation": "duplicate_zip_entry",
+      "expect_code": "adapter_xlsx_duplicate_entry",
+      "expect_rc": 1
+    },
+    {
+      "id": "xlsx-too-many-zip-entries",
+      "adapter": "legacy-rstar-6sheet-xlsx",
+      "action": "preview",
+      "mutation": "too_many_zip_entries",
+      "expect_code": "adapter_xlsx_too_many_entries",
+      "expect_rc": 1
+    },
+    {
+      "id": "xlsx-encrypted-entry",
+      "adapter": "legacy-rstar-6sheet-xlsx",
+      "action": "preview",
+      "mutation": "encrypted_entry",
+      "expect_code": "adapter_xlsx_encrypted",
+      "expect_rc": 1
+    },
+    {
+      "id": "xlsx-oversized-xml",
+      "adapter": "legacy-rstar-6sheet-xlsx",
+      "action": "preview",
+      "mutation": "oversized_xml",
+      "expect_code": "xml_entry_too_large",
+      "expect_rc": 1
+    },
+    {
+      "id": "xlsx-draft-confirmation-rejected",
+      "adapter": "legacy-rstar-6sheet-xlsx",
+      "action": "run-draft",
+      "mutation": "same",
+      "expect_code": "adapter_not_confirmed",
+      "expect_rc": 1
+    },
+    {
+      "id": "xlsx-verify-tampered-artifact",
+      "adapter": "legacy-rstar-6sheet-xlsx",
+      "action": "verify-tampered-artifact",
+      "mutation": "same",
+      "expect_code": "artifact_mismatch",
+      "expect_rc": 1
+    }
+  ]
+}
