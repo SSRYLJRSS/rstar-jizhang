@@ -997,10 +997,13 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('2024-03-15'), findsOneWidget);
-    final locateBtn = tester.widget<IconButton>(
-      find.byKey(const ValueKey<String>('create.locateButton')),
+    final locateTooltip = tester.widget<Tooltip>(
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('create.locateButton')),
+        matching: find.byType(Tooltip),
+      ),
     );
-    expect(locateBtn.tooltip, '获取当前位置');
+    expect(locateTooltip.message, '获取当前位置');
 
     // 还款日一键清除。
     expect(find.text('2027-01-20'), findsOneWidget);

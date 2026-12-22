@@ -14,6 +14,7 @@
 // 页面数据访问通过 CreateDataSource 注入合成数据，不触碰真实账单与 Rust。
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/currency.dart';
 import 'package:rstar_flutter/src/design/components/category_group_tile.dart';
@@ -21,6 +22,7 @@ import 'package:rstar_flutter/src/design/components/dual_pane_picker.dart';
 import 'package:rstar_flutter/src/design/components/key_pad.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/design/tokens.dart';
+import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/pages/create/create_data_source.dart';
 import 'package:rstar_flutter/src/pages/create_page.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
@@ -181,6 +183,8 @@ DetailDto _editDetail({
   int preferentialCents = 0,
   int feeCents = 0,
   int? timeMs,
+  String remark = '旧备注',
+  String address = '',
 }) => DetailDto(
   bookId: 1,
   budgetExclude: false,
@@ -192,7 +196,7 @@ DetailDto _editDetail({
   sign: '-',
   categoryName: '早餐',
   accountName: '现金',
-  remark: '旧备注',
+  remark: remark,
   groupId: 10,
   categoryId: 100,
   accountId: 1,
@@ -212,7 +216,7 @@ DetailDto _editDetail({
   paid: true,
   dueDateMs: 0,
   photoCount: 0,
-  address: '',
+  address: address,
   linkId: 0,
   checked: false,
   imgJson: '',
@@ -240,6 +244,8 @@ DetailDto _loanDetail({
   int currencyId = 1,
   int currencyAmountCents = 0,
   int dueDateMs = 0,
+  String remark = '旧借款',
+  String address = '',
 }) => DetailDto(
   bookId: 1,
   budgetExclude: false,
@@ -251,7 +257,7 @@ DetailDto _loanDetail({
   sign: '+',
   categoryName: categoryName,
   accountName: '现金',
-  remark: '旧借款',
+  remark: remark,
   groupId: 30,
   categoryId: categoryId,
   accountId: 1,
@@ -275,7 +281,7 @@ DetailDto _loanDetail({
   paid: false,
   dueDateMs: dueDateMs,
   photoCount: 0,
-  address: '',
+  address: address,
   linkId: 0,
   checked: false,
   imgJson: '',
@@ -311,14 +317,17 @@ class _FakeCreateDataSource implements CreateDataSource {
     AppInfo? appInfo,
     List<BookDto>? books,
     List<MemberDto>? members,
+    List<AccountDto>? accounts,
   }) : appInfo = appInfo ?? _appInfo,
        books = books ?? _books,
-       members = members ?? _members;
+       members = members ?? _members,
+       accounts = accounts ?? _accounts;
 
   final DetailDto? editDetail;
   final AppInfo appInfo;
   final List<BookDto> books;
   final List<MemberDto> members;
+  final List<AccountDto> accounts;
 
   final Map<String, String> configs = <String, String>{};
 
@@ -357,7 +366,7 @@ class _FakeCreateDataSource implements CreateDataSource {
       const <String>[];
 
   @override
-  Future<List<AccountDto>> loadAccounts(int bookId) async => _accounts;
+  Future<List<AccountDto>> loadAccounts(int bookId) async => accounts;
 
   @override
   Future<List<CategoryGroupDto>> loadGroups(int bookId, int detailType) async =>
@@ -561,14 +570,24 @@ Widget _host(
     symbol: '¥',
     decimals: 2,
   ),
+  Locale locale = const Locale('zh'),
+  TextScaler? textScaler,
+  bool dark = false,
 }) => CurrencyScope(
   currency: currency,
   legacyAuditReadOnly: false,
   child: MaterialApp(
-    theme: buildLightTheme(),
-    locale: const Locale('zh'),
+    theme: dark ? buildDarkTheme() : buildLightTheme(),
+    locale: locale,
     supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    builder: (BuildContext context, Widget? child) {
+      if (textScaler == null) return child!;
+      return MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: textScaler),
+        child: child!,
+      );
+    },
     home: child,
   ),
 );
@@ -578,6 +597,10 @@ Future<void> _pumpPage(
   _FakeCreateDataSource source, {
   int? editId,
   Future<void> Function()? openCategories,
+  Size size = const Size(393, 852),
+  Locale locale = const Locale('zh'),
+  TextScaler? textScaler,
+  bool dark = false,
   CurrencyInfo currency = const CurrencyInfo(
     id: 1,
     code: 'CNY',
@@ -585,7 +608,7 @@ Future<void> _pumpPage(
     decimals: 2,
   ),
 }) async {
-  await tester.binding.setSurfaceSize(const Size(393, 852));
+  await tester.binding.setSurfaceSize(size);
   addTearDown(() => tester.binding.setSurfaceSize(null));
   await tester.pumpWidget(
     _host(
@@ -595,6 +618,9 @@ Future<void> _pumpPage(
         openCategories: openCategories,
       ),
       currency: currency,
+      locale: locale,
+      textScaler: textScaler,
+      dark: dark,
     ),
   );
   await tester.pumpAndSettle();
@@ -606,6 +632,67 @@ Future<void> _tapVisible(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
   await tester.tap(finder);
   await tester.pumpAndSettle();
+}
+
+Rect _keyRect(WidgetTester tester, String key) {
+  final finder = find.byKey(ValueKey<String>(key));
+  expect(finder, findsOneWidget, reason: key);
+  return tester.getRect(finder);
+}
+
+String _kindLabel(EntryKind kind, RstarStrings s) => switch (kind) {
+  EntryKind.expense => s.kindExpense,
+  EntryKind.income => s.kindIncome,
+  EntryKind.transfer => s.kindTransfer,
+  EntryKind.loan => s.kindLoan,
+};
+
+Future<void> _selectKind(
+  WidgetTester tester,
+  EntryKind kind,
+  RstarStrings s,
+) async {
+  if (kind == EntryKind.expense) return;
+  await tester.tap(find.text(_kindLabel(kind, s)).first);
+  await tester.pumpAndSettle();
+}
+
+void _expectTrailingAxis(
+  WidgetTester tester,
+  String rowKey,
+  String trailingKey, {
+  String? valueKey,
+  List<String> actionKeys = const <String>[],
+}) {
+  final row = _keyRect(tester, rowKey);
+  final trailing = _keyRect(tester, trailingKey);
+  expect(row.height, closeTo(Tokens.rowHeight, 0.01), reason: '$rowKey 行高');
+  expect(
+    trailing.right,
+    closeTo(row.right - Tokens.s16, 0.01),
+    reason: '$rowKey trailing 右轴线',
+  );
+  if (valueKey == null) return;
+  final expectedValueRight = actionKeys.isEmpty
+      ? trailing.right - Tokens.iconMd - Tokens.s4
+      : _keyRect(tester, actionKeys.first).left;
+  expect(
+    _keyRect(tester, valueKey).right,
+    closeTo(expectedValueRight, 0.01),
+    reason: '$rowKey 值区右轴线',
+  );
+}
+
+void _expectLabelColumn(
+  WidgetTester tester,
+  String rowKey,
+  String labelKey, {
+  required double width,
+}) {
+  final row = _keyRect(tester, rowKey);
+  final label = _keyRect(tester, labelKey);
+  expect(label.left, closeTo(row.left + Tokens.s16, 0.01));
+  expect(label.width, closeTo(width, 0.01));
 }
 
 Semantics _wheelColumn(WidgetTester tester, String name) =>
@@ -2153,4 +2240,463 @@ void main() {
     expect(input!.editId, 5);
     expect(input.counterpartyMemberId, 1);
   });
+
+  for (final kind in EntryKind.values) {
+    testWidgets('四类记账页字段行统一标签列与右侧轴线：${kind.name}', (tester) async {
+      const s = RstarStringsZh();
+      final source = _FakeCreateDataSource();
+      await _pumpPage(tester, source);
+      await _selectKind(tester, kind, s);
+
+      final timeRow = _keyRect(tester, 'create.timeRow');
+      final labelWidth = _keyRect(tester, 'create.timeRow.label').width;
+      _expectLabelColumn(
+        tester,
+        'create.timeRow',
+        'create.timeRow.label',
+        width: labelWidth,
+      );
+
+      double? arrowRight;
+      void expectArrow(
+        String rowKey,
+        String trailingKey, {
+        String? valueKey,
+        List<String> actionKeys = const <String>[],
+      }) {
+        _expectTrailingAxis(
+          tester,
+          rowKey,
+          trailingKey,
+          valueKey: valueKey,
+          actionKeys: actionKeys,
+        );
+        final right = _keyRect(tester, trailingKey).right;
+        arrowRight ??= right;
+        expect(right, closeTo(arrowRight!, 0.01), reason: '$rowKey 箭头右缘');
+      }
+
+      expectArrow(
+        'create.timeRow',
+        'create.timeRow.trailing',
+        valueKey: 'create.timeRow.value',
+      );
+      if (kind != EntryKind.loan) {
+        expectArrow('create.moreActions', 'create.moreActions.trailing');
+      }
+
+      if (kind == EntryKind.expense || kind == EntryKind.income) {
+        expectArrow('create.categoryRow', 'create.categoryRow.trailing');
+      }
+
+      if (kind == EntryKind.transfer) {
+        final row = _keyRect(tester, 'create.transferAccountRow');
+        expect(row.height, closeTo(Tokens.rowHeight, 0.01));
+        expect(row.left, closeTo(timeRow.left, 0.01));
+        expect(row.right, closeTo(timeRow.right, 0.01));
+        expect(
+          _keyRect(tester, 'create.transferAccountRow.fromValue').left,
+          closeTo(row.left + Tokens.s16, 0.01),
+        );
+        expect(
+          _keyRect(tester, 'create.transferAccountRow.toValue').right,
+          closeTo(row.right - Tokens.s16, 0.01),
+        );
+      } else {
+        final row = _keyRect(tester, 'create.accountRow');
+        expect(row.height, closeTo(Tokens.rowHeight, 0.01));
+        expect(row.left, closeTo(timeRow.left, 0.01));
+        expect(row.right, closeTo(timeRow.right, 0.01));
+        expect(
+          _keyRect(tester, 'create.accountRow.value').right,
+          closeTo(row.right - Tokens.s16, 0.01),
+        );
+        _expectLabelColumn(
+          tester,
+          'create.accountRow',
+          'create.accountRow.label',
+          width: labelWidth,
+        );
+      }
+
+      if (kind == EntryKind.loan) {
+        for (final row in <String>[
+          'create.counterpartyRow',
+          'create.dueDateRow',
+        ]) {
+          _expectLabelColumn(tester, row, '$row.label', width: labelWidth);
+          expect(_keyRect(tester, row).left, closeTo(timeRow.left, 0.01));
+          expect(_keyRect(tester, row).right, closeTo(timeRow.right, 0.01));
+        }
+        expectArrow(
+          'create.counterpartyRow',
+          'create.counterpartyRow.trailing',
+          valueKey: 'create.counterpartyRow.value',
+        );
+        expectArrow(
+          'create.dueDateRow',
+          'create.dueDateRow.trailing',
+          valueKey: 'create.dueDateRow.value',
+        );
+      }
+
+      final address = _keyRect(tester, 'create.addressRow');
+      expect(address.height, closeTo(Tokens.rowHeight, 0.01));
+      expect(address.left, closeTo(timeRow.left, 0.01));
+      expect(address.right, closeTo(timeRow.right, 0.01));
+      final camera = tester.getRect(
+        find.descendant(
+          of: find.byKey(const ValueKey<String>('create.addPhotoButton')),
+          matching: find.byIcon(Icons.add_a_photo_outlined),
+        ),
+      );
+      expect(camera.right, closeTo(address.right - Tokens.s16, 0.01));
+      expect(camera.right, closeTo(arrowRight!, 0.01));
+      expect(
+        _keyRect(tester, 'create.locateButton').height,
+        closeTo(Tokens.touchTarget, 0.01),
+      );
+      expect(
+        _keyRect(tester, 'create.addPhotoButton').height,
+        closeTo(Tokens.touchTarget, 0.01),
+      );
+
+      final remark = _keyRect(tester, 'create.remarkRow');
+      expect(remark.height, closeTo(Tokens.rowHeight, 0.01));
+      expect(remark.left, closeTo(timeRow.left, 0.01));
+      expect(remark.right, closeTo(timeRow.right, 0.01));
+      expect(
+        _keyRect(tester, 'create.remarkRow.value').left,
+        closeTo(remark.left + Tokens.s16, 0.01),
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('未选择占位在三类字段行统一字号与次要色', (tester) async {
+    final source = _FakeCreateDataSource(accounts: const <AccountDto>[]);
+    await _pumpPage(tester, source);
+    await _selectKind(tester, EntryKind.loan, const RstarStringsZh());
+
+    final keys = <String>[
+      'create.accountRow.value',
+      'create.counterpartyRow.value',
+      'create.dueDateRow.value',
+    ];
+    final colors = <Color?>[];
+    for (final key in keys) {
+      final text = tester.widget<Text>(find.byKey(ValueKey<String>(key)));
+      expect(text.data, '未选择');
+      expect(text.style?.fontSize, Tokens.fontBody);
+      colors.add(text.style?.color);
+    }
+    expect(colors.toSet(), <Color?>{
+      buildLightTheme().colorScheme.onSurfaceVariant,
+    });
+  });
+
+  testWidgets('字段行点击区域覆盖整行空白区', (tester) async {
+    final source = _FakeCreateDataSource();
+    await _pumpPage(tester, source);
+    await _selectKind(tester, EntryKind.loan, const RstarStringsZh());
+
+    final counterparty = _keyRect(tester, 'create.counterpartyRow');
+    await tester.tapAt(Offset(counterparty.left + 2, counterparty.center.dy));
+    await tester.pumpAndSettle();
+    expect(find.text('家人'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+
+    final remark = _keyRect(tester, 'create.remarkRow');
+    await tester.tapAt(Offset(remark.right - 2, remark.center.dy));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+  });
+
+  final responsiveConfigs =
+      <({String name, Locale locale, double scale, bool dark})>[
+        (
+          name: 'zh-1.5-light',
+          locale: const Locale('zh'),
+          scale: 1.5,
+          dark: false,
+        ),
+        (
+          name: 'en-2.0-dark',
+          locale: const Locale('en'),
+          scale: 2.0,
+          dark: true,
+        ),
+      ];
+  for (final kind in EntryKind.values) {
+    for (final config in responsiveConfigs) {
+      testWidgets('320dp 长文本与放大字体不溢出：${kind.name}-${config.name}', (
+        tester,
+      ) async {
+        const longAccount = '超长主要储蓄账户名称用于验证窄屏放大字体截断不会越过右侧轴线';
+        const longOtherAccount = '超长转入账户名称用于验证转账两端同时截断且保持各自对齐';
+        const longMember = '超长借贷对方成员名称用于验证放大字体下仍留在箭头左侧';
+        const longRemark = '超长备注内容用于验证窄屏和大字体下省略截断不会横向溢出字段行';
+        const longAddress = '超长地址内容用于验证定位与拍照按钮保持固定右轴且文本不溢出';
+        const longCategory = '超长分类名称用于验证分类行在窄屏与放大字体下仍可完整布局';
+        const longAccounts = <AccountDto>[
+          AccountDto(id: 1, name: longAccount, kind: 1, balanceCents: 0),
+          AccountDto(id: 2, name: longOtherAccount, kind: 1, balanceCents: 0),
+        ];
+
+        late _FakeCreateDataSource source;
+        int? editId;
+        switch (kind) {
+          case EntryKind.expense:
+            final category = CategoryDto(
+              id: 100,
+              groupId: 10,
+              name: longCategory,
+            );
+            source =
+                _FakeCreateDataSource(
+                    accounts: longAccounts,
+                    editDetail: _editDetail(
+                      remark: longRemark,
+                      address: longAddress,
+                    ),
+                  )
+                  ..treeOverride = <CategoryGroupTreeDto>[
+                    CategoryGroupTreeDto(
+                      id: 10,
+                      name: '餐饮',
+                      detailType: 0,
+                      categories: <CategoryDto>[category],
+                    ),
+                  ]
+                  ..catsByGroupOverride = <int, List<CategoryDto>>{
+                    10: <CategoryDto>[category],
+                  };
+            editId = 5;
+            break;
+          case EntryKind.income:
+            final category = CategoryDto(
+              id: 300,
+              groupId: 20,
+              name: longCategory,
+            );
+            source = _FakeCreateDataSource(accounts: longAccounts)
+              ..treeOverride = <CategoryGroupTreeDto>[
+                CategoryGroupTreeDto(
+                  id: 20,
+                  name: '收入',
+                  detailType: 1,
+                  categories: <CategoryDto>[category],
+                ),
+              ]
+              ..catsByGroupOverride = <int, List<CategoryDto>>{
+                20: <CategoryDto>[category],
+              };
+            break;
+          case EntryKind.transfer:
+            source = _FakeCreateDataSource(accounts: longAccounts);
+            break;
+          case EntryKind.loan:
+            source = _FakeCreateDataSource(
+              accounts: longAccounts,
+              members: const <MemberDto>[
+                MemberDto(
+                  id: 1,
+                  bookId: 1,
+                  name: '自己',
+                  isDefault: true,
+                  avatarPath: '',
+                  deleted: false,
+                ),
+                MemberDto(
+                  id: 2,
+                  bookId: 1,
+                  name: longMember,
+                  isDefault: false,
+                  avatarPath: '',
+                  deleted: false,
+                ),
+              ],
+              editDetail: _loanDetail(
+                counterpartyMemberName: longMember,
+                remark: longRemark,
+                address: longAddress,
+                dueDateMs: DateTime(2026, 12, 20).millisecondsSinceEpoch,
+              ),
+            );
+            editId = 5;
+            break;
+        }
+
+        final strings = config.locale.languageCode == 'en'
+            ? const RstarStringsEn()
+            : const RstarStringsZh();
+        await _pumpPage(
+          tester,
+          source,
+          editId: editId,
+          size: const Size(320, 640),
+          locale: config.locale,
+          textScaler: TextScaler.linear(config.scale),
+          dark: config.dark,
+        );
+        await _selectKind(tester, kind, strings);
+
+        void expectTruncatedWithinRow(
+          String rowKey,
+          Finder valueFinder,
+          String reason,
+        ) {
+          expect(valueFinder, findsOneWidget, reason: reason);
+          final paragraph = tester.renderObject<RenderParagraph>(valueFinder);
+          expect(paragraph.didExceedMaxLines, isTrue, reason: '$reason 应省略截断');
+          final row = _keyRect(tester, rowKey);
+          final value = tester.getRect(valueFinder);
+          expect(value.left, greaterThanOrEqualTo(row.left - 0.01));
+          expect(value.right, lessThanOrEqualTo(row.right + 0.01));
+        }
+
+        final timeRow = _keyRect(tester, 'create.timeRow');
+        final labelWidth = _keyRect(tester, 'create.timeRow.label').width;
+        _expectLabelColumn(
+          tester,
+          'create.timeRow',
+          'create.timeRow.label',
+          width: labelWidth,
+        );
+        _expectTrailingAxis(
+          tester,
+          'create.timeRow',
+          'create.timeRow.trailing',
+          valueKey: 'create.timeRow.value',
+        );
+
+        if (kind == EntryKind.transfer) {
+          final row = _keyRect(tester, 'create.transferAccountRow');
+          expect(row.height, closeTo(Tokens.rowHeight, 0.01));
+          expectTruncatedWithinRow(
+            'create.transferAccountRow',
+            find.descendant(
+              of: find.byKey(
+                const ValueKey<String>('create.transferAccountRow'),
+              ),
+              matching: find.text(longAccount),
+            ),
+            '转出账户',
+          );
+          expectTruncatedWithinRow(
+            'create.transferAccountRow',
+            find.descendant(
+              of: find.byKey(
+                const ValueKey<String>('create.transferAccountRow'),
+              ),
+              matching: find.text(longOtherAccount),
+            ),
+            '转入账户',
+          );
+          expect(
+            _keyRect(tester, 'create.transferAccountRow.toValue').right,
+            closeTo(row.right - Tokens.s16, 0.01),
+          );
+        } else {
+          final row = _keyRect(tester, 'create.accountRow');
+          expect(row.height, closeTo(Tokens.rowHeight, 0.01));
+          _expectLabelColumn(
+            tester,
+            'create.accountRow',
+            'create.accountRow.label',
+            width: labelWidth,
+          );
+          expectTruncatedWithinRow(
+            'create.accountRow',
+            find.descendant(
+              of: find.byKey(const ValueKey<String>('create.accountRow')),
+              matching: find.text(longAccount),
+            ),
+            '账户名',
+          );
+          expect(
+            _keyRect(tester, 'create.accountRow.value').right,
+            closeTo(row.right - Tokens.s16, 0.01),
+          );
+        }
+
+        if (kind == EntryKind.expense || kind == EntryKind.income) {
+          expectTruncatedWithinRow(
+            'create.categoryRow',
+            find.descendant(
+              of: find.byKey(const ValueKey<String>('create.categoryRow')),
+              matching: find.text(longCategory),
+            ),
+            '分类名',
+          );
+        }
+
+        if (kind == EntryKind.loan) {
+          expectTruncatedWithinRow(
+            'create.counterpartyRow',
+            find.descendant(
+              of: find.byKey(const ValueKey<String>('create.counterpartyRow')),
+              matching: find.text(longMember),
+            ),
+            '对方名',
+          );
+          _expectTrailingAxis(
+            tester,
+            'create.counterpartyRow',
+            'create.counterpartyRow.trailing',
+            valueKey: 'create.counterpartyRow.value',
+          );
+          _expectTrailingAxis(
+            tester,
+            'create.dueDateRow',
+            'create.dueDateRow.trailing',
+            valueKey: 'create.dueDateRow.value',
+            actionKeys: const <String>['create.clearDueDate'],
+          );
+          _expectLabelColumn(
+            tester,
+            'create.counterpartyRow',
+            'create.counterpartyRow.label',
+            width: labelWidth,
+          );
+          _expectLabelColumn(
+            tester,
+            'create.dueDateRow',
+            'create.dueDateRow.label',
+            width: labelWidth,
+          );
+        }
+
+        if (editId != null) {
+          expectTruncatedWithinRow(
+            'create.remarkRow',
+            find.byKey(const ValueKey<String>('create.remarkRow.value')),
+            '备注',
+          );
+        }
+        if (editId != null) {
+          expectTruncatedWithinRow(
+            'create.addressRow',
+            find.byKey(const ValueKey<String>('create.addressRow.value')),
+            '地址',
+          );
+        }
+        final address = _keyRect(tester, 'create.addressRow');
+        final camera = tester.getRect(
+          find.descendant(
+            of: find.byKey(const ValueKey<String>('create.addPhotoButton')),
+            matching: find.byIcon(Icons.add_a_photo_outlined),
+          ),
+        );
+        expect(camera.right, closeTo(address.right - Tokens.s16, 0.01));
+        expect(timeRow.height, closeTo(Tokens.rowHeight, 0.01));
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: '${kind.name}-${config.name} 不得出现布局溢出',
+        );
+      });
+    }
+  }
 }

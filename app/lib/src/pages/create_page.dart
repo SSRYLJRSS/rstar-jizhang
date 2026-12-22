@@ -51,6 +51,7 @@ import 'create/category_picker.dart';
 import 'create/combo_account_sheet.dart';
 import 'create/create_data_source.dart';
 import 'create/create_tabs.dart';
+import 'create/field_row.dart';
 import 'create/remark_sheet.dart';
 import 'create/refund_sheet.dart';
 import 'create/template_sheet.dart';
@@ -1812,6 +1813,9 @@ class _CreatePageState extends State<CreatePage> {
     final theme = Theme.of(context);
     final isEdit = _editId != null;
     final bookName = _effectiveBookName;
+    final compactActions =
+        MediaQuery.textScalerOf(context).scale(Tokens.fontBody) >
+        Tokens.fontBody * 1.3;
     return AppBar(
       leading: IconButton(
         icon: const Icon(Icons.arrow_back),
@@ -1861,9 +1865,24 @@ class _CreatePageState extends State<CreatePage> {
           ),
         // 原版顶栏右侧还有「设置」齿轮；v5.2 §3.1 明确移除，设置入口只在抽屉。
         if (isEdit)
-          TextButton(onPressed: _duplicate, child: Text(s.duplicateEntry)),
+          compactActions
+              ? IconButton(
+                  tooltip: s.duplicateEntry,
+                  icon: const Icon(Icons.copy_outlined),
+                  onPressed: _duplicate,
+                )
+              : TextButton(
+                  onPressed: _duplicate,
+                  child: Text(s.duplicateEntry),
+                ),
         // F1-06：模板可用（应用/管理/编辑态存为模板），不再是占位入口。
-        TextButton(onPressed: _openTemplates, child: Text(s.templates)),
+        compactActions
+            ? IconButton(
+                tooltip: s.templates,
+                icon: const Icon(Icons.bookmarks_outlined),
+                onPressed: _openTemplates,
+              )
+            : TextButton(onPressed: _openTemplates, child: Text(s.templates)),
       ],
     );
   }
@@ -1960,6 +1979,7 @@ class _CreatePageState extends State<CreatePage> {
         if (showPrefRow) ...<Widget>[
           _divider(),
           _amountFieldRow(
+            key: const ValueKey<String>('create.preferentialRow'),
             text: _preferentialCents > 0
                 ? '${s.discountLabel} ${moneyTextOf(_preferentialCents, currency: _selectedCurrency)}'
                 : s.discountLabel,
@@ -1969,6 +1989,7 @@ class _CreatePageState extends State<CreatePage> {
         if (showFeeRow) ...<Widget>[
           _divider(),
           _amountFieldRow(
+            key: const ValueKey<String>('create.feeRow'),
             text: _feeCents > 0
                 ? '${s.feeLabel} ${moneyTextOf(_feeCents, currency: _selectedCurrency)}'
                 : s.feeLabel,
@@ -2189,40 +2210,23 @@ class _CreatePageState extends State<CreatePage> {
     final style = _catStyles[selected ?? 0];
     final icon = categoryIconOf(style, cat?.name ?? s.uncategorized);
     final color = style?.color ?? Tokens.categoryColor(selected ?? 0);
-    return InkWell(
-      onTap: _pickCategory,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: Tokens.s16,
-            vertical: Tokens.s8,
-          ),
-          child: Row(
-            children: <Widget>[
-              CategoryAvatar(icon: icon, color: color),
-              const SizedBox(width: Tokens.s12),
-              Expanded(
-                child: Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: Tokens.fontBody,
-                    fontWeight: FontWeight.w500,
-                    color: scheme.onSurface,
-                  ),
-                ),
-              ),
-              Icon(
-                Icons.chevron_right,
-                size: Tokens.iconMd,
-                color: scheme.onSurfaceVariant,
-              ),
-            ],
-          ),
+    return CreateFieldRow(
+      key: const ValueKey<String>('create.categoryRow'),
+      leading: CategoryAvatar(icon: icon, color: color),
+      value: Text(
+        name,
+        key: const ValueKey<String>('create.categoryRow.value'),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: Tokens.fontBody,
+          fontWeight: FontWeight.w500,
+          color: scheme.onSurface,
         ),
       ),
+      showChevron: true,
+      trailingKey: const ValueKey<String>('create.categoryRow.trailing'),
+      onTap: _pickCategory,
     );
   }
 
@@ -2565,33 +2569,45 @@ class _CreatePageState extends State<CreatePage> {
     );
   }
 
-  /// 账户行：支出「付款账户」/ 收入「收款账户」/ 转账「转出 ⇄ 转入」/ 借贷「对方 → 账户」。
+  /// 字段值文本：正文统一字号；未选占位统一使用次要色。
+  Widget _fieldValueText(
+    String text, {
+    required bool placeholder,
+    Key? key,
+    TextAlign textAlign = TextAlign.end,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    return Text(
+      text,
+      key: key,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      textAlign: textAlign,
+      style: TextStyle(
+        fontSize: Tokens.fontBody,
+        color: placeholder ? scheme.onSurfaceVariant : scheme.onSurface,
+      ),
+    );
+  }
+
+  /// 账户行：支出「付款账户」/ 收入「收款账户」/ 转账「转出 ⇄ 转入」/ 借贷「账户」。
   Widget _accountRow(RstarStrings s) {
     final scheme = Theme.of(context).colorScheme;
-    Widget label(String text) => Text(
-      text,
-      style: TextStyle(fontSize: Tokens.fontBody, color: scheme.onSurface),
-    );
-    final padding = const EdgeInsets.symmetric(
-      horizontal: Tokens.s16,
-      vertical: Tokens.s8,
-    );
-    Widget row(Widget child) => ConstrainedBox(
+    Widget row({Key? key, required Widget child}) => ConstrainedBox(
+      key: key,
       constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
-      child: Padding(padding: padding, child: child),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
+        child: child,
+      ),
     );
-    Widget accountValue(int? id) {
+    Widget accountValue(int? id, {Key? key}) {
       final account = _accountById(id);
       if (account == null) {
-        return Text(
-          s.unselected,
-          style: TextStyle(
-            fontSize: Tokens.fontBody,
-            color: scheme.onSurfaceVariant,
-          ),
-        );
+        return _fieldValueText(s.unselected, key: key, placeholder: true);
       }
       return Row(
+        key: key,
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           Icon(
@@ -2600,31 +2616,24 @@ class _CreatePageState extends State<CreatePage> {
             color: scheme.primary,
           ),
           const SizedBox(width: Tokens.s8),
-          Flexible(
-            child: Text(
-              account.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: Tokens.fontBody,
-                color: scheme.onSurface,
-              ),
-            ),
-          ),
+          Flexible(child: _fieldValueText(account.name, placeholder: false)),
         ],
       );
     }
 
     /// 主账户显示：组合模式下显示「组合 · 账户A + 账户B」。
-    Widget accountValueOrCombo(int? id) {
+    Widget accountValueOrCombo(int? id, {Key? key}) {
       final parts = _comboParts;
-      if (parts == null || parts.length < 2) return accountValue(id);
+      if (parts == null || parts.length < 2) {
+        return accountValue(id, key: key);
+      }
       final names = <String>[];
       for (final p in parts) {
         final a = _accountById(p.accountId.toInt());
         names.add(a?.name ?? '');
       }
       return Row(
+        key: key,
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           Icon(
@@ -2634,14 +2643,9 @@ class _CreatePageState extends State<CreatePage> {
           ),
           const SizedBox(width: Tokens.s8),
           Flexible(
-            child: Text(
+            child: _fieldValueText(
               '${s.comboAccount} · ${names.where((n) => n.isNotEmpty).join(' + ')}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: Tokens.fontBody,
-                color: scheme.onSurface,
-              ),
+              placeholder: false,
             ),
           ),
         ],
@@ -2678,155 +2682,20 @@ class _CreatePageState extends State<CreatePage> {
     switch (_kind) {
       case EntryKind.expense:
         return wrapComboHint(
-          Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              onTap: () async {
-                if (_comboParts != null) {
-                  await _editCombo();
-                  return;
-                }
-                final a = await _pickAccount(s.payAccount, allowCombo: true);
-                final picked = a?.account;
-                if (picked != null && mounted) {
-                  setState(() {
-                    _selectedAccount = picked.id;
-                    _comboParts = null;
-                    _comboGroupId = 0;
-                    _accountError = null;
-                  });
-                }
-              },
-              child: row(
-                Row(
-                  children: <Widget>[
-                    Flexible(child: label(s.payAccount)),
-                    const SizedBox(width: Tokens.s8),
-                    Expanded(
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: accountValueOrCombo(_selectedAccount),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+          CreateFieldRow(
+            key: const ValueKey<String>('create.accountRow'),
+            label: s.payAccount,
+            labelKey: const ValueKey<String>('create.accountRow.label'),
+            value: accountValueOrCombo(
+              _selectedAccount,
+              key: const ValueKey<String>('create.accountRow.value'),
             ),
-          ),
-        );
-      case EntryKind.income:
-        return wrapComboHint(
-          Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              onTap: () async {
-                if (_comboParts != null) {
-                  await _editCombo();
-                  return;
-                }
-                final a = await _pickAccount(
-                  s.receiveAccount,
-                  allowCombo: true,
-                );
-                final picked = a?.account;
-                if (picked != null && mounted) {
-                  setState(() {
-                    _selectedAccount = picked.id;
-                    _comboParts = null;
-                    _comboGroupId = 0;
-                    _accountError = null;
-                  });
-                }
-              },
-              child: row(
-                Row(
-                  children: <Widget>[
-                    Flexible(child: label(s.receiveAccount)),
-                    const SizedBox(width: Tokens.s8),
-                    Expanded(
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: accountValueOrCombo(_selectedAccount),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-      case EntryKind.transfer:
-        return wrapComboHint(
-          row(
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: InkWell(
-                    onTap: () async {
-                      if (_comboParts != null) {
-                        await _editCombo();
-                        return;
-                      }
-                      final a = await _pickAccount(
-                        s.fromAccount,
-                        allowCombo: true,
-                      );
-                      final picked = a?.account;
-                      if (picked != null && mounted) {
-                        setState(() {
-                          _selectedAccount = picked.id;
-                          _comboParts = null;
-                          _comboGroupId = 0;
-                          _accountError = null;
-                        });
-                      }
-                    },
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: accountValueOrCombo(_selectedAccount),
-                    ),
-                  ),
-                ),
-                Icon(
-                  Icons.swap_horiz,
-                  size: Tokens.iconMd,
-                  color: scheme.onSurfaceVariant,
-                ),
-                Expanded(
-                  child: InkWell(
-                    onTap: () async {
-                      final a = await _pickAccount(s.toAccount);
-                      final picked = a?.account;
-                      if (picked != null && mounted) {
-                        setState(() {
-                          _selectedTarget = picked.id;
-                          _targetError = null;
-                        });
-                      }
-                    },
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: accountValue(_selectedTarget),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      case EntryKind.loan:
-        return Material(
-          type: MaterialType.transparency,
-          child: InkWell(
             onTap: () async {
               if (_comboParts != null) {
                 await _editCombo();
                 return;
               }
-              final a = await _pickAccount(
-                s.accountLabel,
-                comboDisabledHint: s.comboLoanNotAllowed,
-              );
+              final a = await _pickAccount(s.payAccount, allowCombo: true);
               final picked = a?.account;
               if (picked != null && mounted) {
                 setState(() {
@@ -2837,15 +2706,112 @@ class _CreatePageState extends State<CreatePage> {
                 });
               }
             },
+          ),
+        );
+      case EntryKind.income:
+        return wrapComboHint(
+          CreateFieldRow(
+            key: const ValueKey<String>('create.accountRow'),
+            label: s.receiveAccount,
+            labelKey: const ValueKey<String>('create.accountRow.label'),
+            value: accountValueOrCombo(
+              _selectedAccount,
+              key: const ValueKey<String>('create.accountRow.value'),
+            ),
+            onTap: () async {
+              if (_comboParts != null) {
+                await _editCombo();
+                return;
+              }
+              final a = await _pickAccount(s.receiveAccount, allowCombo: true);
+              final picked = a?.account;
+              if (picked != null && mounted) {
+                setState(() {
+                  _selectedAccount = picked.id;
+                  _comboParts = null;
+                  _comboGroupId = 0;
+                  _accountError = null;
+                });
+              }
+            },
+          ),
+        );
+      case EntryKind.transfer:
+        return wrapComboHint(
+          Material(
+            type: MaterialType.transparency,
             child: row(
-              Row(
+              key: const ValueKey<String>('create.transferAccountRow'),
+              child: Row(
                 children: <Widget>[
-                  Flexible(child: label(s.accountLabel)),
-                  const SizedBox(width: Tokens.s8),
                   Expanded(
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: accountValueOrCombo(_selectedAccount),
+                    child: InkWell(
+                      onTap: () async {
+                        if (_comboParts != null) {
+                          await _editCombo();
+                          return;
+                        }
+                        final a = await _pickAccount(
+                          s.fromAccount,
+                          allowCombo: true,
+                        );
+                        final picked = a?.account;
+                        if (picked != null && mounted) {
+                          setState(() {
+                            _selectedAccount = picked.id;
+                            _comboParts = null;
+                            _comboGroupId = 0;
+                            _accountError = null;
+                          });
+                        }
+                      },
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(
+                          minHeight: Tokens.rowHeight,
+                        ),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: accountValueOrCombo(
+                            _selectedAccount,
+                            key: const ValueKey<String>(
+                              'create.transferAccountRow.fromValue',
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    Icons.swap_horiz,
+                    size: Tokens.iconMd,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  Expanded(
+                    child: InkWell(
+                      onTap: () async {
+                        final a = await _pickAccount(s.toAccount);
+                        final picked = a?.account;
+                        if (picked != null && mounted) {
+                          setState(() {
+                            _selectedTarget = picked.id;
+                            _targetError = null;
+                          });
+                        }
+                      },
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(
+                          minHeight: Tokens.rowHeight,
+                        ),
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: accountValue(
+                            _selectedTarget,
+                            key: const ValueKey<String>(
+                              'create.transferAccountRow.toValue',
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ],
@@ -2853,125 +2819,86 @@ class _CreatePageState extends State<CreatePage> {
             ),
           ),
         );
+      case EntryKind.loan:
+        return CreateFieldRow(
+          key: const ValueKey<String>('create.accountRow'),
+          label: s.accountLabel,
+          labelKey: const ValueKey<String>('create.accountRow.label'),
+          value: accountValueOrCombo(
+            _selectedAccount,
+            key: const ValueKey<String>('create.accountRow.value'),
+          ),
+          onTap: () async {
+            if (_comboParts != null) {
+              await _editCombo();
+              return;
+            }
+            final a = await _pickAccount(
+              s.accountLabel,
+              comboDisabledHint: s.comboLoanNotAllowed,
+            );
+            final picked = a?.account;
+            if (picked != null && mounted) {
+              setState(() {
+                _selectedAccount = picked.id;
+                _comboParts = null;
+                _comboGroupId = 0;
+                _accountError = null;
+              });
+            }
+          },
+        );
     }
   }
 
   /// 借贷「对方」表单行（成员选择器为单选，仅绑定对方成员引用）。
   Widget _memberRow(RstarStrings s) {
-    final scheme = Theme.of(context).colorScheme;
     final hasMember = _selectedMemberId != null;
-    return Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        onTap: _pickMember,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: Tokens.s16,
-              vertical: Tokens.s8,
-            ),
-            child: Row(
-              children: <Widget>[
-                Flexible(
-                  child: Text(
-                    s.counterparty,
-                    style: TextStyle(
-                      fontSize: Tokens.fontBody,
-                      color: scheme.onSurface,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: Tokens.s8),
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: Text(
-                      _memberName(s),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: Tokens.fontBody,
-                        color: hasMember
-                            ? scheme.onSurface
-                            : scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ),
-                Icon(
-                  Icons.chevron_right,
-                  size: Tokens.iconMd,
-                  color: scheme.onSurfaceVariant,
-                ),
-              ],
-            ),
-          ),
-        ),
+    return CreateFieldRow(
+      key: const ValueKey<String>('create.counterpartyRow'),
+      label: s.counterparty,
+      labelKey: const ValueKey<String>('create.counterpartyRow.label'),
+      value: _fieldValueText(
+        _memberName(s),
+        key: const ValueKey<String>('create.counterpartyRow.value'),
+        placeholder: !hasMember,
       ),
+      showChevron: true,
+      trailingKey: const ValueKey<String>('create.counterpartyRow.trailing'),
+      onTap: _pickMember,
     );
   }
 
   /// 借贷「还款日」表单行（真实修改 occurred 之外的 due_date_ms，支持一键清除）。
   Widget _dueDateRow(RstarStrings s) {
-    final scheme = Theme.of(context).colorScheme;
     final due = _dueDateMs;
-    return Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        onTap: () => _withSheet(_pickDueDate),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: Tokens.s16,
-              vertical: Tokens.s8,
-            ),
-            child: Row(
-              children: <Widget>[
-                Flexible(
-                  child: Text(
-                    s.dueDate,
-                    style: TextStyle(
-                      fontSize: Tokens.fontBody,
-                      color: scheme.onSurface,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: Tokens.s8),
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: Text(
-                      due == null ? s.unselected : _fullDate(due),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: Tokens.fontBody,
-                        color: due == null
-                            ? scheme.onSurfaceVariant
-                            : scheme.onSurface,
-                      ),
-                    ),
-                  ),
-                ),
-                if (due != null)
-                  IconButton(
-                    key: const ValueKey<String>('create.clearDueDate'),
-                    icon: const Icon(Icons.close, size: Tokens.iconMd),
-                    tooltip: s.loanDueDateClear,
-                    onPressed: () => setState(() => _dueDateMs = null),
-                  ),
-                Icon(
-                  Icons.chevron_right,
+    final scheme = Theme.of(context).colorScheme;
+    return CreateFieldRow(
+      key: const ValueKey<String>('create.dueDateRow'),
+      label: s.dueDate,
+      labelKey: const ValueKey<String>('create.dueDateRow.label'),
+      value: _fieldValueText(
+        due == null ? s.unselected : _fullDate(due),
+        key: const ValueKey<String>('create.dueDateRow.value'),
+        placeholder: due == null,
+      ),
+      actions: due == null
+          ? const <Widget>[]
+          : <Widget>[
+              CreateFieldAction(
+                key: const ValueKey<String>('create.clearDueDate'),
+                icon: Icon(
+                  Icons.close,
                   size: Tokens.iconMd,
                   color: scheme.onSurfaceVariant,
                 ),
-              ],
-            ),
-          ),
-        ),
-      ),
+                tooltip: s.loanDueDateClear,
+                onPressed: () => setState(() => _dueDateMs = null),
+              ),
+            ],
+      showChevron: true,
+      trailingKey: const ValueKey<String>('create.dueDateRow.trailing'),
+      onTap: () => _withSheet(_pickDueDate),
     );
   }
 
@@ -2998,40 +2925,16 @@ class _CreatePageState extends State<CreatePage> {
 
   /// 备注行：`备注… 📷`；点文字区弹备注弹层，相机按钮占位（WP-24）。
   Widget _remarkRow(RstarStrings s) {
-    final scheme = Theme.of(context).colorScheme;
     final hasRemark = _remark.isNotEmpty;
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
-      child: Row(
-        children: <Widget>[
-          Expanded(
-            child: Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                onTap: _openRemark,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: Tokens.s16,
-                    vertical: Tokens.s12,
-                  ),
-                  child: Text(
-                    hasRemark ? _remark : s.remarkEllipsis,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: Tokens.fontBody,
-                      color: hasRemark
-                          ? scheme.onSurface
-                          : scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          // 照片与地址在独立行（_mediaSection），备注行只负责备注。
-        ],
+    return CreateFieldRow(
+      key: const ValueKey<String>('create.remarkRow'),
+      value: _fieldValueText(
+        hasRemark ? _remark : s.remarkEllipsis,
+        key: const ValueKey<String>('create.remarkRow.value'),
+        placeholder: !hasRemark,
+        textAlign: TextAlign.start,
       ),
+      onTap: _openRemark,
     );
   }
 
@@ -3043,60 +2946,54 @@ class _CreatePageState extends State<CreatePage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         _divider(),
-        Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            onTap: _openAddress,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
-                child: Row(
-                  children: <Widget>[
-                    Icon(
-                      Icons.place_outlined,
+        CreateFieldRow(
+          key: const ValueKey<String>('create.addressRow'),
+          leading: Icon(
+            Icons.place_outlined,
+            size: Tokens.iconMd,
+            color: scheme.onSurfaceVariant,
+          ),
+          value: _fieldValueText(
+            hasAddress ? _address : s.detailAddress,
+            key: const ValueKey<String>('create.addressRow.value'),
+            placeholder: !hasAddress,
+            textAlign: TextAlign.start,
+          ),
+          actions: <Widget>[
+            CreateFieldAction(
+              key: const ValueKey<String>('create.locateButton'),
+              tooltip: s.locateTooltip,
+              icon: _locating
+                  ? const SizedBox(
+                      width: Tokens.iconMd,
+                      height: Tokens.iconMd,
+                      child: Center(
+                        child: SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      ),
+                    )
+                  : Icon(
+                      Icons.my_location,
                       size: Tokens.iconMd,
                       color: scheme.onSurfaceVariant,
                     ),
-                    const SizedBox(width: Tokens.s8),
-                    Expanded(
-                      child: Text(
-                        hasAddress ? _address : s.detailAddress,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: Tokens.fontBody,
-                          color: hasAddress
-                              ? scheme.onSurface
-                              : scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      key: const ValueKey<String>('create.locateButton'),
-                      tooltip: s.locateTooltip,
-                      icon: _locating
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.my_location, size: Tokens.iconMd),
-                      onPressed: _locating ? null : _fillLocation,
-                    ),
-                    IconButton(
-                      tooltip: s.addPhoto,
-                      icon: const Icon(
-                        Icons.add_a_photo_outlined,
-                        size: Tokens.iconMd,
-                      ),
-                      onPressed: _choosePhotoSource,
-                    ),
-                  ],
-                ),
-              ),
+              onPressed: _locating ? null : _fillLocation,
             ),
-          ),
+            CreateFieldAction(
+              key: const ValueKey<String>('create.addPhotoButton'),
+              tooltip: s.addPhoto,
+              icon: Icon(
+                Icons.add_a_photo_outlined,
+                size: Tokens.iconMd,
+                color: scheme.onSurfaceVariant,
+              ),
+              onPressed: _choosePhotoSource,
+            ),
+          ],
+          onTap: _openAddress,
         ),
         if (_photos.isNotEmpty)
           SizedBox(
@@ -3417,60 +3314,21 @@ class _CreatePageState extends State<CreatePage> {
 
   /// 退款行（编辑态支出/收入）：显示已退累计，点开管理多个退款子单。
   Widget _refundRow(RstarStrings s) {
-    final scheme = Theme.of(context).colorScheme;
     final hasRefund = _refundCents > 0;
-    return Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        onTap: _openRefunds,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: Tokens.s16,
-              vertical: Tokens.s8,
-            ),
-            child: Row(
-              children: <Widget>[
-                Text(
-                  s.refundTitle,
-                  style: TextStyle(
-                    fontSize: Tokens.fontBody,
-                    color: scheme.onSurface,
-                  ),
-                ),
-                const SizedBox(width: Tokens.s8),
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: Text(
-                      hasRefund
-                          ? moneyTextOf(
-                              _refundCents,
-                              currency: _selectedCurrency,
-                            )
-                          : s.noRefund,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: Tokens.fontBody,
-                        color: hasRefund
-                            ? scheme.onSurface
-                            : scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ),
-                Icon(
-                  Icons.chevron_right,
-                  size: Tokens.iconMd,
-                  color: scheme.onSurfaceVariant,
-                ),
-              ],
-            ),
-          ),
-        ),
+    return CreateFieldRow(
+      key: const ValueKey<String>('create.refundRow'),
+      label: s.refundTitle,
+      labelKey: const ValueKey<String>('create.refundRow.label'),
+      value: _fieldValueText(
+        hasRefund
+            ? moneyTextOf(_refundCents, currency: _selectedCurrency)
+            : s.noRefund,
+        key: const ValueKey<String>('create.refundRow.value'),
+        placeholder: !hasRefund,
       ),
+      showChevron: true,
+      trailingKey: const ValueKey<String>('create.refundRow.trailing'),
+      onTap: _openRefunds,
     );
   }
 
@@ -3478,67 +3336,37 @@ class _CreatePageState extends State<CreatePage> {
   ///
   /// 值用 FittedBox 缩放兜底，窄屏/大字体下也不省略时间。
   Widget _timeRow(RstarStrings s) {
-    final scheme = Theme.of(context).colorScheme;
-    return Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        key: const ValueKey<String>('create.timeRow'),
-        onTap: () => _withSheet(() async {
-          final localExitController = DateTimeWheelExitController(sessionId: 0);
-          final picked = await showDateTimeWheelPicker(
-            context: context,
-            initialMs: _occurredMs,
-            exitController: localExitController,
-            title: s.dateTimePickerTitle,
-          );
-          if (picked != null && mounted) {
-            setState(() => _occurredMs = picked);
-          }
-        }),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: Tokens.s16,
-              vertical: Tokens.s8,
-            ),
-            child: Row(
-              children: <Widget>[
-                Text(
-                  s.timeLabel,
-                  style: TextStyle(
-                    fontSize: Tokens.fontBody,
-                    color: scheme.onSurface,
-                  ),
-                ),
-                const SizedBox(width: Tokens.s8),
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerRight,
-                      child: Text(
-                        _occurredLabel(s),
-                        maxLines: 1,
-                        style: TextStyle(
-                          fontSize: Tokens.fontBody,
-                          color: scheme.onSurface,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                Icon(
-                  Icons.chevron_right,
-                  size: Tokens.iconMd,
-                  color: scheme.onSurfaceVariant,
-                ),
-              ],
-            ),
+    return CreateFieldRow(
+      key: const ValueKey<String>('create.timeRow'),
+      label: s.timeLabel,
+      labelKey: const ValueKey<String>('create.timeRow.label'),
+      value: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerRight,
+        child: Text(
+          _occurredLabel(s),
+          key: const ValueKey<String>('create.timeRow.value'),
+          maxLines: 1,
+          style: TextStyle(
+            fontSize: Tokens.fontBody,
+            color: Theme.of(context).colorScheme.onSurface,
           ),
         ),
       ),
+      showChevron: true,
+      trailingKey: const ValueKey<String>('create.timeRow.trailing'),
+      onTap: () => _withSheet(() async {
+        final localExitController = DateTimeWheelExitController(sessionId: 0);
+        final picked = await showDateTimeWheelPicker(
+          context: context,
+          initialMs: _occurredMs,
+          exitController: localExitController,
+          title: s.dateTimePickerTitle,
+        );
+        if (picked != null && mounted) {
+          setState(() => _occurredMs = picked);
+        }
+      }),
     );
   }
 
@@ -3558,81 +3386,41 @@ class _CreatePageState extends State<CreatePage> {
   }
 
   /// 优惠/手续费金额行：单个 Text 承载完整可读串（如「优惠 1,234.56」）。
-  Widget _amountFieldRow({required String text, required VoidCallback onTap}) {
-    final scheme = Theme.of(context).colorScheme;
-    return Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        onTap: onTap,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: Tokens.s16,
-              vertical: Tokens.s8,
-            ),
-            child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: Text(
-                    text,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: Tokens.fontBody,
-                      color: scheme.onSurface,
-                    ),
-                  ),
-                ),
-                Icon(
-                  Icons.chevron_right,
-                  size: Tokens.iconMd,
-                  color: scheme.onSurfaceVariant,
-                ),
-              ],
-            ),
-          ),
-        ),
+  Widget _amountFieldRow({
+    required ValueKey<String> key,
+    required String text,
+    required VoidCallback onTap,
+  }) {
+    final valueKey = ValueKey<String>('${key.value}.value');
+    final trailingKey = ValueKey<String>('${key.value}.trailing');
+    return CreateFieldRow(
+      key: key,
+      value: _fieldValueText(
+        text,
+        key: valueKey,
+        placeholder: false,
+        textAlign: TextAlign.start,
       ),
+      showChevron: true,
+      trailingKey: trailingKey,
+      onTap: onTap,
     );
   }
 
   /// 「更多」行：展开未设置的优惠/手续费行；只在有这两项的档位出现。
   Widget _moreRow(RstarStrings s) {
-    final scheme = Theme.of(context).colorScheme;
-    return Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        key: const ValueKey<String>('create.moreActions'),
-        onTap: () => setState(() => _showMoreFields = true),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: Tokens.rowHeight),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: Tokens.s16,
-              vertical: Tokens.s8,
-            ),
-            child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: Text(
-                    s.moreActions,
-                    style: TextStyle(
-                      fontSize: Tokens.fontBody,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-                Icon(
-                  Icons.expand_more,
-                  size: Tokens.iconMd,
-                  color: scheme.onSurfaceVariant,
-                ),
-              ],
-            ),
-          ),
-        ),
+    return CreateFieldRow(
+      key: const ValueKey<String>('create.moreActions'),
+      value: _fieldValueText(
+        s.moreActions,
+        key: const ValueKey<String>('create.moreActions.value'),
+        placeholder: true,
+        textAlign: TextAlign.start,
       ),
+      showChevron: true,
+      trailingIcon: Icons.expand_more,
+      trailingKey: const ValueKey<String>('create.moreActions.trailing'),
+      onTap: () => setState(() => _showMoreFields = true),
     );
   }
 
