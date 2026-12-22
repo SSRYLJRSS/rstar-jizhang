@@ -87,9 +87,19 @@ compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；在本�
 - **严禁提交或外传真实数据**：示例中全部数据与图片均为 100% 合成数据；不要把真实账单、真实截图、备注、账户卡号、订单号、个人路径或令牌放进对话、示例或提交。要让云端 AI 读图/整理，必须先取得图片主人的明确同意；禁止默认上传真实截图。
 - **转换能力真相**：固定适配器（有版本与合成夹具）自动转换旧 Rstar CSV 与旧 6 表 XLSX；小星记账先补当前基线依据与合成夹具后再纳入固定适配器。9 类第三方来源走「逐表头说明 + mapping 草案 + 用户确认 + 脚本重放」，模型只提草案、不直接写最终 18 列，不确定即问用户；App 不做第三方直导。
 
+## Phase 1 导入边界与规范化（必读）
+
+完整口径见 [references/import-phase1-semantics.md](references/import-phase1-semantics.md)。
+
+- **Q1 边界**：App 只接收 18 列 `standard-ledger-v1` CSV/XLSX 与 `photo-package-v1` 图文包，不做第三方/旧账单直导，也不自动建账户/分类/成员；9 类第三方与旧 Rstar 导出只在转换 Skill 本机离线转换，小星暂非固定适配器、`.xls` 不支持。
+- **规范化**：CSV 仅 UTF-8（可带 BOM）/GB18030/GBK 严格解码，非法字节稳定拒绝不替换；金额只按用户确认规则清全角数字、币种符号与合法千分位，歧义列入待确认项（旧适配器遇负号等报 `needs_user_confirmation`），非法保留交 `amount_invalid`；日期规范化为本地墙上时间 `YYYY-MM-DD HH:MM:SS`；XLSX 日期样式数值日期按 1900/1904、序列 0/1 零点、假闰日 60 拒绝、小数秒 half-up 转换（仅 Skill 侧，App 不解析数值日期，遇数值日期提示「日期列需为文本」）。
+- **限额/恶意/缺失项**：CSV/XLSX ≤64 MiB、≤50,000 行、字段 ≤1 MiB、行 ≤4 MiB、CSV ≤256 列与 XLSX 条目/XML 限额；加密/DTD/外链/公式/路径穿越稳定拒绝；`= + - @` 开头文本按普通文本安全往返。`missing-items` 只读输出 `rstar-missing-items.v1` 本地 JSON，不建项、不写 App 库，Phase 1 不生成 `h1:` 或重复/冲突报告。
+- **隐私**：错误、receipt、报告不回显源原文/备注/金额/账户卡号/订单号/绝对路径/损坏 `img_json`；缺项名称仅写入显式本地 JSON；脚本本地离线不上传，模型只提草案、用户确认后脚本重放。
+
 ## 文件导航
 
 - 冻结规范：[references/standard-ledger-v1.md](references/standard-ledger-v1.md)
+- 导入边界、Phase 1 规范化与隐私口径：[references/import-phase1-semantics.md](references/import-phase1-semantics.md)
 - 图文包规范（导入 + 导出）：[references/photo-package-v1.md](references/photo-package-v1.md)
 - 图文包小白流程：[references/photo-workflow.md](references/photo-workflow.md)
 - 首次使用与第三方 mapping 预览/逐项确认/重放命令：[references/onboarding.md](references/onboarding.md)

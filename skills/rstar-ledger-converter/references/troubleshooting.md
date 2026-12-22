@@ -1,6 +1,6 @@
 # 排障：rstar-ledger-converter 常见错误与恢复
 
-本页按「症状/错误码 → 原因 → 修复 → 重跑」组织，配合 [onboarding.md](onboarding.md) 的首次使用步骤阅读；严格上下文规则见 [book-context-v1.md](book-context-v1.md)，第三方 9 类表头与问用户话术见 [third-party-headers/README.md](third-party-headers/README.md)，图文包流程见 [photo-workflow.md](photo-workflow.md)。
+本页按「症状/错误码 → 原因 → 修复 → 重跑」组织，配合 [onboarding.md](onboarding.md) 的首次使用步骤阅读；严格上下文规则见 [book-context-v1.md](book-context-v1.md)，第三方 9 类表头与问用户话术见 [third-party-headers/README.md](third-party-headers/README.md)，图文包流程见 [photo-workflow.md](photo-workflow.md)，导入边界、Phase 1 规范化与隐私口径见 [import-phase1-semantics.md](import-phase1-semantics.md)。
 
 ## 先确认终端与 Python
 
@@ -66,10 +66,10 @@
 | `category_missing` / `category_ambiguous` / `category_not_allowed` / `group_missing` / `category_without_group` | 目标大类/小类不存在、重名或类型不允许（如转账填了大类） | 按目标账本已有分类修正 mapping/context；转账大类/小类留空；不猜分类 |
 | `currency_disabled` / `currency_unknown` / `currency_decimals_unsupported` | 输出行实际引用了停用币种、已删/不存在币种、`decimals_unknown=true` 或小数位不是 0/2 的币种（如 `KWD`） | context 可以列出这些币种，但输出行不能引用；改用账本主币/受支持币种，或先在账本处理币种后再重跑 |
 | `member_missing` / `member_ambiguous` / `loan_member_not_allowed` | 借贷行 `借贷对方` 非空但 `members` 缺失/为空/找不到或重名，或非借贷行填了借贷对方 | 在 Rstar 确认存活成员并写入 `members`（或让用户确认为 `[]` 并跳过/修正该行）；非借贷行清空第 12 列 |
-| `amount_invalid` / `amount_invalid_decimals` / `amount_overflow` | 金额不是非负定点十进制、小数位/千分位/符号/科学计数非法或溢出（非法千分位如 `1,23`/`12,34.56`/`1,2,3` 在 `strip_thousands` 下保留原样交严格校验拒绝） | 在 mapping 的 `amount_strategy`/`enums` 或源数据修正，不手改最终金额；用整数分核对 |
+| `amount_invalid` / `amount_invalid_decimals` / `amount_overflow` | 金额不是非负定点十进制、小数位/符号/科学计数/千分位非法；仅按用户确认的 `amount_strategy` 先清全角数字/标点、首尾币种符号与合法千分位（`1,234,567` 这类 `\d{1,3}(,\d{3})+`），`1,23`/`12,34.56`/`1,2,3` 等非法分组或未确认符号保留原样交严格校验拒绝，不静默改数 | 在 mapping 的 `amount_strategy`/`enums` 或源数据修正，不手改最终金额；用整数分核对；金额方向/符号/多币种歧义先让用户确认（报 `needs_user_confirmation`） |
 | `rate_mismatch` / `rate_required` / `rate_invalid` / `orig_amount_required` | 历史外币快照缺少原币金额/汇率、汇率非法或不符合容差 | 由用户确认汇率与主币金额后再生成；不按浮点换算、不联网查汇率 |
-| `invalid_date` | 日期格式不符合 `YYYY-MM-DD HH:MM[:SS]`，`auto`/`strptime` 策略无法识别或日历非法（如 `2026-02-30`、XLSX 假闰日序列 60/越界），或 `strptime` 策略解析失败 | 修正源/`date_strategy`；`auto` 识别常见无歧义日期但不猜缺时间/日序（歧义报 `needs_user_confirmation`）；XLSX 数值日期需带日期样式，缺时间补 `00:00:00` 等默认必须经用户确认并写入歧义项 |
-| `needs_user_confirmation`（mapping） | `date_strategy.mode=auto` 遇到仅日期或日序不明确文本（如 `2026-08-15`、`15-08-2026`），或旧格式适配器遇到日期缺时间/负金额符号 | 让用户确认具体日期时间、时区假设与金额方向/类型后修正源或 mapping 并重跑；不猜默认时间、不猜正负号 |
+| `invalid_date` | 日期格式不符合 `YYYY-MM-DD HH:MM[:SS]`，`auto`/`strptime` 策略无法识别或日历非法（如 `2026-02-30`、时间 `24:00`/`10:60`）；XLSX 日期样式数值日期由 Skill 按工作簿 1900/1904 规则转换，1900 假闰日序列 60、负值、越界或非日期样式非法值同样报 `invalid_date`；小数秒精确 half-up 到秒、按本地墙上时间不做时区换算 | 修正源/`date_strategy`；`auto` 识别常见无歧义文本日期（含全角数字/标点），但不猜缺时间/日序（歧义报 `needs_user_confirmation`）；补 `00:00:00` 等默认必须经用户确认；数值日期仅 Skill 侧支持，App 不解析数值日期，遇数值日期提示「日期列需为文本」，请先离线转为文本日期 |
+| `needs_user_confirmation`（mapping/适配器） | `date_strategy.mode=auto` 遇到仅日期或日序不明确文本（如 `2026-08-15`、`15-08-2026`），或旧格式适配器遇到日期缺时间/负金额符号/确认取消等 | 让用户确认具体日期时间、本地时间假设与金额方向/类型后修正源或 mapping 并重跑；不猜默认时间、不猜正负号；generic mapping 的歧义金额列入 `ambiguities` 并逐项确认后才可 `run`/`verify` |
 | `schema` 无效/`mapping_invalid`（`date_strategy`/`amount_strategy`） | `date_strategy.mode` 不是 `standard`/`strptime`/`auto`，或 `amount_strategy`/清洗字段类型不对 | 按 [source-mappings.md](source-mappings.md) 的 `rstar-mapping.v1` schema 修正；`strip_symbols`/`strip_thousands` 只写用户明确确认的清洗规则，输出 v1 18 列不含 `h1:` |
 | `mapping_not_draft` / `mapping_not_confirmed` | 把已确认文件当草案，或直接拿未确认 `draft` 去 `run`/`verify` | 先 `preview`，再让用户本地运行 `confirm` 生成 `work/receipts/mapping.confirmed.json`，然后 `run` + `verify` |
 | `mapping_confirmation_mismatch` | 确认后改了 mapping、源、表头或 context；或确认记录哈希不符 | 不要手改确认文件；按用户确认内容重做草案→`preview`→`confirm`→`run`/`verify` |
@@ -84,6 +84,13 @@
 | `export_limit_exceeded` / 单张 >8 MiB / 格式不支持 | 三类跳过合计超 5,000 条、`export-manifest.json` >1 MiB，或单张图超限/格式不支持 | 导出时按规范跳过并记录（`missing_photos`/`unsupported_photos`/`invalid_refs`）；超限必须拆分或减少后重跑，不手工截断清单 |
 | `没有可转换的账目` | 标准账单 0 数据行或空账本 | 至少提供 1 条合法数据行后重跑；0 行不产包、不保留 ZIP/半成品 |
 | `PHOTO_PKG_ERR:` 前缀错误 | 图文包离线校验失败（如 `invalid_zip`、`invalid_export_manifest`、`unsafe_path`） | 看 `errors[].code` 与 `detail` 修正输入或重新生成包；不要手改 ZIP |
+
+## Phase 1 边界、缺失项与隐私
+
+- **Q1 边界**：App 只接收标准 18 列 CSV/XLSX 与 `photo-package-v1` 图文包，不做第三方/旧账单直导，也不自动建账户/分类/成员；第三方 9 类与旧 Rstar 导出只在转换 Skill 内离线转换。小星记账暂非固定适配器，`.xls` 不支持；不要声称支持尚未内置的适配器。
+- **缺失项清单**：`safe_convert.py missing-items --source <源> --mapping <draft-or-confirmed.json> --context <严格 ctx> [--out <本地 json>]` 只读输出确定性 `rstar-missing-items.v1` 本地 JSON（最多 200 项），列账户/大类/小类/成员/币种缺项、歧义候选 `ambiguous:true`/`candidates` 与跨父组同名冲突；行级判定与严格校验对齐，坏日期/金额/快照/汇率/不支持币种等整行跳过；借贷行带 `借贷对方` 而 strict context 缺 `members` 键报 `context_incomplete`。不自动建项、不写 App 数据库/账本；Phase 1 不生成 `h1:` 导入键或重复/冲突报告。
+- **公式样文本**：以 `= + - @` 开头的正常文本字段按普通文本保存/校验，XLSX 写文本单元格而非 `<f>` 公式，可安全往返；公式单元格 `<f>` 本身仍报 `formula_not_allowed`。
+- **隐私**：错误、receipt、报告与缺失项摘要不回显源原文、备注、金额、账户/卡号、订单号、名称、个人/绝对路径或损坏 `img_json`；缺项名称只写入显式本地 JSON，不进入错误 JSON、receipt 或日志。脚本本地离线、零联网、零上传；模型只提草案与问题，真实数据先取得明确同意并脱敏，用户本地确认后才由脚本重放。
 
 ## 重跑顺序（避免漏步）
 

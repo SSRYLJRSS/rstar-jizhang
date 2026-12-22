@@ -2,9 +2,14 @@
 
 本文件是 `rstar-ledger-converter` 的首启文字入口与完整教程，不依赖 Bash、不含截图（截图按 owner 决定等界面定稿后另做）。安装包顶层另有 `QUICKSTART.md`（由仓库 `docs/skills/quick-start.md` 适配复制进安装包）；源树中没有 `QUICKSTART.md` 文件，所以本页只以文字说明，不建立指向它的相对链接。
 
-规范语义以 [standard-ledger-v1.md](standard-ledger-v1.md)、[photo-package-v1.md](photo-package-v1.md) 为准；严格上下文见 [book-context-v1.md](book-context-v1.md)；源格式与第三方表头见 [source-mappings.md](source-mappings.md) 和 [third-party-headers/README.md](third-party-headers/README.md)；图文包流程见 [photo-workflow.md](photo-workflow.md)；错误恢复见 [troubleshooting.md](troubleshooting.md)。
+规范语义以 [standard-ledger-v1.md](standard-ledger-v1.md)、[photo-package-v1.md](photo-package-v1.md) 为准；严格上下文见 [book-context-v1.md](book-context-v1.md)；源格式与第三方表头见 [source-mappings.md](source-mappings.md) 和 [third-party-headers/README.md](third-party-headers/README.md)；图文包流程见 [photo-workflow.md](photo-workflow.md)；导入边界、Phase 1 规范化与隐私口径见 [import-phase1-semantics.md](import-phase1-semantics.md)；错误恢复见 [troubleshooting.md](troubleshooting.md)。
 
-隐私底线：教程与示例全部是 100% 合成数据；不要把真实账单、真实截图、账户/卡号、商户、订单号、个人路径或令牌写进仓库、示例、草稿、对话或提交。需要云端模型处理真实数据前先取得数据主人明确同意并脱敏；优先本地离线模型与本地脚本。脚本零联网、零第三方依赖、零子进程、只读输入。
+隐私底线：教程与示例全部是 100% 合成数据；不要把真实账单、真实截图、账户/卡号、商户、订单号、个人路径或令牌写进仓库、示例、草稿、对话或提交。需要云端模型处理真实数据前先取得数据主人明确同意并脱敏；优先本地离线模型与本地脚本。脚本零联网、零第三方依赖、零子进程、只读输入。错误、receipt、报告与缺失项摘要不回显源原文、备注、金额、账户/卡号、订单号、个人/绝对路径或损坏 `img_json`；缺失项名称只写入显式本地 JSON。
+
+## 导入边界与 Phase 1 口径（必读）
+
+- **Q1 边界**：App 只接收 18 列 `standard-ledger-v1` CSV/XLSX 与 `photo-package-v1` 图文包，**不做第三方/旧账单直导**，不自动建账户/分类/成员；第三方 9 类与旧 Rstar CSV/旧 6 表 XLSX 一律由转换 Skill 在本机离线转换，小星记账暂不是固定适配器，`.xls` 不支持。
+- **规范化与缺失项**：编码白名单（UTF-8/BOM/GB18030/GBK）严格解码不替换；金额按用户确认规则清洗，歧义列入 mapping 待确认项（旧格式适配器报 `needs_user_confirmation`）、非法报 `amount_invalid`；日期规范化为本地墙上时间，XLSX 数值日期只在 Skill 侧按 1900/1904 规则转换（App 不解析数值日期，遇数值日期提示「日期列需为文本」）；解析限额与加密/DTD/公式/外链等稳定拒绝；`missing-items` 只读输出本地 `rstar-missing-items.v1` JSON，不建项、不写 App 库，Phase 1 不生成 `h1:` 导入键或重复/冲突报告。完整口径见 [import-phase1-semantics.md](import-phase1-semantics.md)。
 
 ## 第 0 步：Python 与终端自检（不自动安装）
 
@@ -440,7 +445,7 @@ python3 scripts/validate_photo_package.py work/photo-export.zip --ledger-context
 
 ## 清理与隐私
 
-`work/receipts/` 只放本地工作文件，不进 App 导入物；receipt 含行数/金额摘要，分享前自行脱敏。原始临时物与真实账单不得进入仓库、示例、对话或提交；示例与向量全部是合成数据。撤销本次生成可删除隔离工作目录，或按需删除 `work/` 下对应文件；不要删除用户只读源文件。需要删除本地工作目录时：PowerShell `Remove-Item -Recurse -Force work`，CMD `rmdir /s /q work`，macOS/Linux `rm -rf work`（确认路径是本次隔离工作区后再执行）。
+`work/receipts/` 只放本地工作文件，不进 App 导入物；receipt 不使用源原文、备注、金额、账户/卡号、订单号、个人/绝对路径或损坏 `img_json` 回显，但含行数/金额摘要，分享前自行脱敏。错误、receipt、报告与缺失项摘要均不回显敏感内容；缺失项名称只写入显式本地 JSON（如 `work/receipts/missing-items.json`），不进入错误 JSON、receipt 或日志。原始临时物与真实账单不得进入仓库、示例、对话或提交；示例与向量全部是合成数据。撤销本次生成可删除隔离工作目录，或按需删除 `work/` 下对应文件；不要删除用户只读源文件。需要删除本地工作目录时：PowerShell `Remove-Item -Recurse -Force work`，CMD `rmdir /s /q work`，macOS/Linux `rm -rf work`（确认路径是本次隔离工作区后再执行）。
 
 ## 维护者门禁（Git Bash / macOS / Linux；首启不需要）
 

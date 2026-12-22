@@ -9,7 +9,7 @@
 
 `scripts/safe_convert.py`（`preview`/`confirm`/`run`/`verify`）使用同一严格加载器，参数名为 `--context <ctx.json>`。
 
-首次使用步骤见 [onboarding.md](onboarding.md)，错误恢复见 [troubleshooting.md](troubleshooting.md)。
+首次使用步骤见 [onboarding.md](onboarding.md)，错误恢复见 [troubleshooting.md](troubleshooting.md)，导入边界、Phase 1 规范化与隐私口径见 [import-phase1-semantics.md](import-phase1-semantics.md)。
 
 不再存在无 context 的通过路径；`validate_ledger_table.py` 的旧参数 `--book-base`/`--book-decimals` 已被拒绝：只传它们仍因缺少 `--ledger-context` 失败，与严格 context 同时传入会报 `context_option_conflict`，不存在替代路径。
 
@@ -91,8 +91,8 @@ Windows 上 `python3` 不可用时改用 `python` 或 `py -3`。向导只询问�
 - `mapping.draft.json` / `mapping.confirmed.json` 中必须写入 `context_sha256`（即当前严格 context 文件原始字节的 SHA-256）；换 context（哪怕只改格式/顺序/空白）都要重新生成并确认 mapping。
 - `safe_convert.py confirm` 生成确认记录时同时写入 `context_sha256` 与 `source_file_sha256` / `source_header_sha256` / `draft_mapping_sha256`；`run` / `verify` 会用同一严格加载器读取 `--context` 并与 mapping/确认记录逐项比对，缺 context 退 2 + `context_required`，context 结构错误退 2 + `context_*` 稳定码，context 被改或与 mapping 不一致退 1 + `mapping_context_mismatch`。
 - 输出行的账户、大类/小类、成员、币种均按本文的 strict context 校验；context 里列出的停用/已删/3 位小数币种只有在输出行实际引用时才报错。
-- 源文件解析先按 UTF-8（可带 BOM）/GB18030/GBK 白名单严格解码（非法字节报 `invalid_utf8` 不替换，UTF-16/32 BOM 报 `unsupported_encoding`），并受 64 MiB 文件、1 MiB 字段、4 MiB 行、50,000 数据行与 XLSX 条目/XML 限额约束；数值日期仅按 XLSX 日期样式转文本，公式/外链/DTD/路径穿越等稳定拒绝。
-- 本地缺失项清单 `safe_convert.py missing-items --source <源> --mapping <draft-or-confirmed.json> --context <严格 ctx> [--out <本地 json>]` 只读列出账户/大类/小类/成员/币种缺项、候选与跨父组同名冲突（最多 200 条，字段见 [source-mappings.md](source-mappings.md)）；行级判定与 `validate_table` 对齐，含其他行级错误（坏日期/金额、外币快照/汇率、停用或不支持币种、未知非 ISO 币种等）的行整行跳过，重名引用标 `ambiguous:true` 并按 context 出现次数给出 `candidates`，借贷行带成员而 strict context 缺 `members` 键报 `context_incomplete`；该命令不写 App 库。缺项名称只写在显式本地 JSON，不进入错误 JSON、receipt 或日志，也不创建 App 实体。Phase 1 不生成 `h1:` 导入键或重复/冲突报告。
+- 源文件解析先按 UTF-8（可带 BOM）/GB18030/GBK 白名单严格解码（非法字节报 `invalid_utf8` 不替换，UTF-16/32 BOM 报 `unsupported_encoding`），并受 64 MiB 文件、1 MiB 字段、4 MiB 行、50,000 数据行与 XLSX 条目/XML 限额约束；金额与日期仅按用户确认规则和 XLSX 日期样式规范化，公式/外链/DTD/路径穿越等稳定拒绝。XLSX 日期样式数值日期仅由 Skill 侧按 1900/1904 规则转换（序列 0/1 零点、假闰日 60 拒绝、小数秒 half-up、按本地墙上时间不换算时区），**App 不支持数值日期**，遇数值日期提示「日期列需为文本」；`= + - @` 开头文本按普通文本安全往返。详见 [import-phase1-semantics.md](import-phase1-semantics.md)。
+- 本地缺失项清单 `safe_convert.py missing-items --source <源> --mapping <draft-or-confirmed.json> --context <严格 ctx> [--out <本地 json>]` 只读列出账户/大类/小类/成员/币种缺项、候选与跨父组同名冲突（最多 200 条，字段见 [source-mappings.md](source-mappings.md)）；行级判定与 `validate_table` 对齐，含其他行级错误（坏日期/金额、外币快照/汇率、停用或不支持币种、未知非 ISO 币种等）的行整行跳过，重名引用标 `ambiguous:true` 并按 context 出现次数给出 `candidates`，借贷行带成员而 strict context 缺 `members` 键报 `context_incomplete`；该命令只读、不自动建项、不写 App 库/账本。缺项名称只写在显式本地 JSON，不进入错误 JSON、receipt 或日志。Phase 1 不生成 `h1:` 导入键或重复/冲突报告；App 只接收标准 18 列 CSV/XLSX 与 `photo-package-v1`，不做第三方/旧账单直导。
 - mapping 的完整字段（源列绑定、忽略列、枚举、金额/日期策略、排除规则、歧义项/候选、确认记录）见 [source-mappings.md](source-mappings.md) 的「`rstar-mapping.v1` 草案 / 确认文件 schema」；本地可复制命令见 [onboarding.md](onboarding.md)。
 
 ## 退出码与输出形状
