@@ -1004,7 +1004,7 @@ public final class RecordPanelStateTest {
         eq(s.getPendingAsyncCommandCount(), 0, "engine lost clears pending async");
         check(!s.completeAsyncCommand(sid, 5L), "stale async completion after lost rejected");
 
-        // saveDraftClose: toast flag + graceful close.
+        // saveDraftClose: commandResult(0) + toast flag + graceful close.
         RecordPanelState sd = new RecordPanelState();
         long sdsid = coldToInteractive(sd, 401L, false, 1_000L);
         RecordPanelState.CommandDecision draftClose =
@@ -1013,11 +1013,26 @@ public final class RecordPanelStateTest {
         check(draftClose.accepted && draftClose.showDraftSavedToast,
                 "saveDraftClose toast flag");
         check(draftClose.effects.showDraftSavedToast, "effects toast flag");
+        check(draftClose.effects.sendCommandResult, "saveDraftClose sends command result");
+        eqStr(draftClose.effects.commandType, "saveDraftClose", "saveDraftClose result type");
+        eq(draftClose.effects.commandRequestId, 6L, "saveDraftClose result request");
+        eq(draftClose.effects.commandResultCode, 0L, "saveDraftClose result code");
         check(draftClose.effects.sendClose, "saveDraftClose sends close");
         check(!draftClose.effects.notifyDraftPending, "saveDraftClose no draft notify");
         check(sd.getPhase() == RecordPanelState.Phase.CLOSING, "saveDraftClose closing");
         sd.onCloseAck(sdsid, 2_100L);
         check(sd.getPhase() == RecordPanelState.Phase.HIDDEN, "hidden after draft close");
+
+        // Failure page dismiss uses 900001+ requestId and must close gracefully.
+        RecordPanelState fd = new RecordPanelState();
+        long fdsid = coldToInteractive(fd, 403L, false, 1_000L);
+        RecordPanelState.CommandDecision failureDismiss =
+                fd.onCommand(RecordPanelState.CommandRequest.simple(fdsid, 900001L, "dismiss"),
+                        2_000L);
+        check(failureDismiss.accepted && failureDismiss.effects.sendClose,
+                "failure page dismiss closes");
+        fd.onCloseAck(fdsid, 2_050L);
+        check(fd.getPhase() == RecordPanelState.Phase.HIDDEN, "failure dismiss hidden");
 
         // Command accept ACK timer.
         RecordPanelState ca = new RecordPanelState();

@@ -11,6 +11,8 @@ import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
@@ -64,7 +66,7 @@ object RecordPanelHost {
     private const val PANEL_LIBRARY = "package:rstar_flutter/main.dart"
     private const val PANEL_ENTRYPOINT = "recordPanelMain"
     private const val PROTOCOL = 1
-    private const val MIN_SCHEMA = 2
+    private const val PAYLOAD_VERSION = 2
     private const val DEBUG_ACTION = "com.cxincx.rstar.RECORD_PANEL_DEBUG"
     private const val ENGINE_START_TIMEOUT_MS = 3_000L
 
@@ -363,7 +365,7 @@ object RecordPanelHost {
         val now = nowMs()
         val quick = obj.optBoolean("quick", false)
         activePayload = obj
-        payloadVersion = obj.optInt("schemaVersion", MIN_SCHEMA)
+        payloadVersion = PAYLOAD_VERSION
         payloadJson = obj.toString()
         activeBookId = obj.optLong("bookId", 0L)
         val app = prepareCurrentLang(obj)
@@ -404,8 +406,8 @@ object RecordPanelHost {
             DiagLog.line(appContext, "panel payload protocol mismatch")
             return null
         }
-        if (obj.optInt("schemaVersion", -1) < MIN_SCHEMA) {
-            DiagLog.line(appContext, "panel payload schema too low")
+        if (obj.optInt("schemaVersion", -1) != PAYLOAD_VERSION) {
+            DiagLog.line(appContext, "panel payload schema mismatch")
             return null
         }
         if (obj.optLong("panelOpenMs", 0L) <= 0L) {
@@ -1165,7 +1167,6 @@ object RecordPanelHost {
         if (engine != null) {
             destroyEngine()
             state.resetEngine()
-            return
         }
         try {
             val loader = FlutterInjector.instance().flutterLoader()
@@ -1815,11 +1816,18 @@ object RecordPanelHost {
         val name = body["name"] as? String ?: ""
         val detailType = asLong(body["kind"] ?: body["detailType"]).toInt()
         val groupId = asLong(body["groupId"] ?: body["group_id"])
-        val bookId = asLong(body["bookId"]).let { if (it > 0L) it else activeBookId }
+        val requestedBookId = asLong(body["bookId"]).let {
+            if (it > 0L) it else activeBookId
+        }
         val app = appContext
         val dbPath = app?.let { File(it.filesDir, "ledger.db").absolutePath } ?: ""
         try {
             saveExecutor.execute {
+                val bookId = if (requestedBookId > 0L) {
+                    requestedBookId
+                } else {
+                    resolveAutoBookId(dbPath)
+                }
                 val id = try {
                     if (type == "createGroup") {
                         QuickEntry.nativeCreateGroup(dbPath, bookId, detailType, name)
@@ -1847,6 +1855,49 @@ object RecordPanelHost {
         } catch (_: RejectedExecutionException) {
             if (state.completeAsyncCommand(sessionId, requestId)) {
                 sendCommandResultData(sessionId, requestId, type, QuickEntry.CAT_ERR_STORAGE.toInt(), null)
+            }
+        }
+    }
+
+    /**
+     * 自动草稿 payload 可能没有 bookId，但 nativeCreateGroup 需要真实账本 id；
+     * 与 Rust auto_config 同口径读取只读配置：auto_book_id > current_book_id > 默认 1。
+     */
+    private fun resolveAutoBookId(dbPath: String): Long {
+        if (dbPath.isEmpty()) return 1L
+        var db: SQLiteDatabase? = null
+        var cursor: Cursor? = null
+        return try {
+            db = SQLiteDatabase.openDatabase(dbPath, null, SQLiteDatabase.OPEN_READONLY)
+            cursor = db.rawQuery(
+                "SELECT key, value FROM configs WHERE key IN ('auto_book_id','current_book_id')",
+                null,
+            )
+            var autoBook = 0L
+            var currentBook = 0L
+            while (cursor.moveToNext()) {
+                val value = cursor.getString(1)?.trim()?.toLongOrNull() ?: 0L
+                if (value <= 0L) continue
+                if (cursor.getString(0) == "auto_book_id") autoBook = value else currentBook = value
+            }
+            when {
+                autoBook > 0L -> autoBook
+                currentBook > 0L -> currentBook
+                else -> 1L
+            }
+        } catch (t: Throwable) {
+            DiagLog.line(appContext, "panel create book resolve failed kind=${t.javaClass.simpleName}")
+            1L
+        } finally {
+            try {
+                cursor?.close()
+            } catch (_: Throwable) {
+                // 忽略关闭失败
+            }
+            try {
+                db?.close()
+            } catch (_: Throwable) {
+                // 忽略关闭失败
             }
         }
     }
@@ -2151,6 +2202,10 @@ object RecordPanelHost {
             removeRootFromWindow(true)
             hideLoadingShell()
             hideErrorShell()
+        }
+        if (fx.releaseFull && engine != null && !state.isEngineReady()) {
+            destroyEngine()
+            state.resetEngine()
         }
         if (fx.cleanupStaging) cleanupStagingToken(token)
         if (fx.cleanupOrphanOperationId != 0L) {

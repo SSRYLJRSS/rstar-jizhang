@@ -1084,6 +1084,10 @@ public final class RecordPanelState {
             decision.showDraftSavedToast = true;
             decision.effects = gracefulCloseInternal("save_draft", nowMs);
             decision.effects.showDraftSavedToast = true;
+            decision.effects.sendCommandResult = true;
+            decision.effects.commandType = "saveDraftClose";
+            decision.effects.commandRequestId = request.requestId;
+            decision.effects.commandResultCode = 0;
             return decision;
         }
         if ("createGroup".equals(type) || "createCategory".equals(type)) {
