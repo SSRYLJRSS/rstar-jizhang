@@ -519,6 +519,7 @@ impl LookupCache {
     }
 }
 
+#[derive(Debug)]
 pub(crate) struct PreparedRow {
     pub(crate) detail: Detail,
     pub(crate) currency_rate_e8: i64,
@@ -548,270 +549,424 @@ pub(crate) fn cell(row: &[String], idx: usize) -> &str {
     row.get(idx).map(String::as_str).unwrap_or("")
 }
 
+pub(crate) type RowErrorList = Vec<(&'static str, &'static str)>;
+
 pub(crate) fn validate_row(
     row: &[String],
     cache: &LookupCache,
     book_id: i64,
     opts: &TabularImportOptions,
 ) -> Result<PreparedRow, (&'static str, &'static str)> {
+    match validate_row_collect(row, cache, book_id, opts) {
+        Ok(prepared) => Ok(prepared),
+        Err(mut errors) => {
+            if errors.is_empty() {
+                Err(("internal_state", "行校验失败但缺少错误码"))
+            } else {
+                Err(errors.remove(0))
+            }
+        }
+    }
+}
+
+/// 逐字段收集单行全部错误（保留既有校验顺序与文案）；无错时返回可写入行。
+///
+/// 旧入口用 [`validate_row`] 只取第一条错误保持兼容；预检/跳过流程需要判断
+/// 混合行是否含任一可跳过行级错误，因此使用本函数。
+pub(crate) fn validate_row_collect(
+    row: &[String],
+    cache: &LookupCache,
+    book_id: i64,
+    opts: &TabularImportOptions,
+) -> Result<PreparedRow, RowErrorList> {
+    let mut errors: RowErrorList = Vec::new();
     if row.len() != STANDARD_COLUMN_COUNT {
-        return Err(("column_count", "数据行列数不等于 18"));
+        return Err(vec![("column_count", "数据行列数不等于 18")]);
     }
 
-    // 1) 类型
-    let (dtype, is_pre) = parse_type_token(cell(row, 0)).ok_or(("type_invalid", "类型值非法"))?;
-
-    // 2) 日期（严格 ASCII 本地时间）
-    let time_ms = parse_strict_datetime_local(cell(row, 1), opts.utc_offset_ms)
-        .ok_or(("date_invalid", "日期格式或公历日非法"))?;
-
-    // 3) 大类 / 4) 小类
-    let group_raw = cell(row, 2).trim();
-    let cat_raw = cell(row, 3).trim();
-    let (group_id, category_id) = if dtype == detail_type::TRANSFER {
-        if !group_raw.is_empty() || !cat_raw.is_empty() {
-            return Err(("category_not_allowed", "转账行大类与小类必须留空"));
+    let (dtype_opt, is_pre) = match parse_type_token(cell(row, 0)) {
+        Some((dt, pre)) => (Some(dt), pre),
+        None => {
+            errors.push(("type_invalid", "类型值非法"));
+            (None, false)
         }
-        (None, None)
-    } else {
-        if group_raw.is_empty() {
-            return Err(("group_required", "非转账行大类不能为空"));
-        }
-        let gid = match cache.groups.get(&(dtype, group_raw.to_string())) {
-            Some(NameLookup::Unique(id)) => *id,
-            Some(NameLookup::Duplicate) => {
-                return Err(("group_ambiguous", "大类在当前账本存在重名"));
-            }
-            None => return Err(("group_not_found", "大类不存在，请先在账本中创建")),
-        };
-        let cid = if cat_raw.is_empty() {
+    };
+
+    let time_ms = match parse_strict_datetime_local(cell(row, 1), opts.utc_offset_ms) {
+        Some(ms) => Some(ms),
+        None => {
+            errors.push(("date_invalid", "日期格式或公历日非法"));
             None
-        } else {
-            match cache.categories.get(&(gid, cat_raw.to_string())) {
-                Some(NameLookup::Unique(id)) => Some(*id),
-                Some(NameLookup::Duplicate) => {
-                    return Err(("category_ambiguous", "小类在当前大类下存在重名"));
-                }
-                None => return Err(("category_not_found", "小类不存在，请先在账本中创建")),
-            }
-        };
-        (Some(gid), cid)
-    };
-
-    // 5) 金额（恒为账本主币 amount_cents）
-    let base_decimals = cache.book_base.decimals;
-    let amount_cents = parse_strict_amount_cents(cell(row, 4), base_decimals)
-        .ok_or(("csv_amount_overflow", "金额格式非法或超出范围"))?;
-
-    // 6) 账户
-    let acc_raw = cell(row, 5).trim();
-    if acc_raw.is_empty() {
-        return Err(("account_required", "账户不能为空"));
-    }
-    let account_id = match cache.accounts.get(acc_raw) {
-        Some(NameLookup::Unique(id)) => *id,
-        Some(NameLookup::Duplicate) => {
-            return Err(("account_ambiguous", "账户在当前账本存在重名"));
         }
-        None => return Err(("account_not_found", "账户不存在，请先在账本中创建")),
     };
 
-    // 7) 对方账户
-    let target_raw = cell(row, 6).trim();
-    let target_account_id = match dtype {
-        detail_type::TRANSFER => {
-            if target_raw.is_empty() {
-                return Err(("target_account_required", "转账行对方账户不能为空"));
+    let mut group_id: Option<i64> = None;
+    let mut category_id: Option<i64> = None;
+    if let Some(dtype) = dtype_opt {
+        let group_raw = cell(row, 2).trim();
+        let cat_raw = cell(row, 3).trim();
+        if dtype == detail_type::TRANSFER {
+            if !group_raw.is_empty() || !cat_raw.is_empty() {
+                errors.push(("category_not_allowed", "转账行大类与小类必须留空"));
             }
-            let tid = match cache.accounts.get(target_raw) {
-                Some(NameLookup::Unique(id)) => *id,
+        } else if group_raw.is_empty() {
+            errors.push(("group_required", "非转账行大类不能为空"));
+        } else {
+            match cache.groups.get(&(dtype, group_raw.to_string())) {
+                Some(NameLookup::Unique(id)) => {
+                    let gid = *id;
+                    group_id = Some(gid);
+                    if !cat_raw.is_empty() {
+                        match cache.categories.get(&(gid, cat_raw.to_string())) {
+                            Some(NameLookup::Unique(cid)) => category_id = Some(*cid),
+                            Some(NameLookup::Duplicate) => {
+                                errors.push(("category_ambiguous", "小类在当前大类下存在重名"));
+                            }
+                            None => {
+                                errors.push(("category_not_found", "小类不存在，请先在账本中创建"));
+                            }
+                        }
+                    }
+                }
                 Some(NameLookup::Duplicate) => {
-                    return Err(("target_account_ambiguous", "对方账户在当前账本存在重名"));
+                    errors.push(("group_ambiguous", "大类在当前账本存在重名"));
                 }
                 None => {
-                    return Err((
-                        "target_account_not_found",
-                        "对方账户不存在，请先在账本中创建",
-                    ));
-                }
-            };
-            if tid == account_id {
-                return Err(("target_account_same", "转账对方账户不能与出账账户相同"));
-            }
-            Some(tid)
-        }
-        detail_type::BORROW => {
-            if target_raw.is_empty() {
-                None
-            } else {
-                match cache.accounts.get(target_raw) {
-                    Some(NameLookup::Unique(id)) => Some(*id),
-                    Some(NameLookup::Duplicate) => {
-                        return Err(("target_account_ambiguous", "对方账户在当前账本存在重名"));
-                    }
-                    None => {
-                        return Err((
-                            "target_account_not_found",
-                            "对方账户不存在，请先在账本中创建",
-                        ));
-                    }
+                    errors.push(("group_not_found", "大类不存在，请先在账本中创建"));
                 }
             }
         }
-        _ => {
-            if !target_raw.is_empty() {
-                return Err(("target_account_not_allowed", "收支/预记行对方账户必须留空"));
-            }
+    }
+
+    let base_decimals = cache.book_base.decimals;
+    let amount_cents = match parse_strict_amount_cents(cell(row, 4), base_decimals) {
+        Some(v) => Some(v),
+        None => {
+            errors.push(("csv_amount_overflow", "金额格式非法或超出范围"));
             None
         }
     };
 
-    // 8) 报销（支出/收入含预记接受 0/1/2；转账/借贷拒非空）
+    let acc_raw = cell(row, 5).trim();
+    let account_id = if acc_raw.is_empty() {
+        errors.push(("account_required", "账户不能为空"));
+        None
+    } else {
+        match cache.accounts.get(acc_raw) {
+            Some(NameLookup::Unique(id)) => Some(*id),
+            Some(NameLookup::Duplicate) => {
+                errors.push(("account_ambiguous", "账户在当前账本存在重名"));
+                None
+            }
+            None => {
+                errors.push(("account_not_found", "账户不存在，请先在账本中创建"));
+                None
+            }
+        }
+    };
+
+    let target_raw = cell(row, 6).trim();
+    let mut target_account_id: Option<i64> = None;
+    if let Some(dtype) = dtype_opt {
+        match dtype {
+            detail_type::TRANSFER => {
+                if target_raw.is_empty() {
+                    errors.push(("target_account_required", "转账行对方账户不能为空"));
+                } else {
+                    match cache.accounts.get(target_raw) {
+                        Some(NameLookup::Unique(id)) => {
+                            let tid = *id;
+                            if account_id == Some(tid) {
+                                errors.push((
+                                    "target_account_same",
+                                    "转账对方账户不能与出账账户相同",
+                                ));
+                            } else {
+                                target_account_id = Some(tid);
+                            }
+                        }
+                        Some(NameLookup::Duplicate) => {
+                            errors.push(("target_account_ambiguous", "对方账户在当前账本存在重名"));
+                        }
+                        None => {
+                            errors.push((
+                                "target_account_not_found",
+                                "对方账户不存在，请先在账本中创建",
+                            ));
+                        }
+                    }
+                }
+            }
+            detail_type::BORROW => {
+                if !target_raw.is_empty() {
+                    match cache.accounts.get(target_raw) {
+                        Some(NameLookup::Unique(id)) => target_account_id = Some(*id),
+                        Some(NameLookup::Duplicate) => {
+                            errors.push(("target_account_ambiguous", "对方账户在当前账本存在重名"));
+                        }
+                        None => {
+                            errors.push((
+                                "target_account_not_found",
+                                "对方账户不存在，请先在账本中创建",
+                            ));
+                        }
+                    }
+                }
+            }
+            _ => {
+                if !target_raw.is_empty() {
+                    errors.push(("target_account_not_allowed", "收支/预记行对方账户必须留空"));
+                }
+            }
+        }
+    }
+
     let bx_raw = cell(row, 7).trim();
     let bx_state = match bx_raw {
-        "" => 0,
-        "待报销" => 1,
-        "已报销" => 2,
-        _ => return Err(("bx_invalid", "报销状态仅允许留空/待报销/已报销")),
+        "" => Some(0),
+        "待报销" => Some(1),
+        "已报销" => Some(2),
+        _ => {
+            errors.push(("bx_invalid", "报销状态仅允许留空/待报销/已报销"));
+            None
+        }
     };
-    if bx_state != 0 && (dtype == detail_type::TRANSFER || dtype == detail_type::BORROW) {
-        return Err(("bx_not_allowed", "转账/借贷行报销状态必须留空"));
+    if let (Some(bx), Some(dtype)) = (bx_state, dtype_opt) {
+        if bx != 0 && (dtype == detail_type::TRANSFER || dtype == detail_type::BORROW) {
+            errors.push(("bx_not_allowed", "转账/借贷行报销状态必须留空"));
+        }
     }
 
-    // 9) 不计收支
     let not_include = match cell(row, 8).trim() {
-        "" => false,
-        "是" => true,
-        _ => return Err(("not_include_invalid", "不计收支仅允许留空或填「是」")),
-    };
-
-    // 10) 不计预算
-    let budget_exclude = match cell(row, 9).trim() {
-        "" => false,
-        "是" => true,
-        _ => return Err(("budget_exclude_invalid", "不计预算仅允许留空或填「是」")),
-    };
-
-    // 11) 收付状态（仅应付款/应收款允许）
-    let paid_raw = cell(row, 10).trim();
-    let paid = if is_pre {
-        match paid_raw {
-            "" => None,
-            "未付" => Some(false),
-            "已付" => Some(true),
-            _ => return Err(("paid_invalid", "收付状态仅允许留空/未付/已付")),
-        }
-    } else {
-        if !paid_raw.is_empty() {
-            return Err(("paid_not_allowed", "非预记行收付状态必须留空"));
-        }
-        None
-    };
-
-    // 12) 借贷对方（仅借贷允许）
-    let member_raw = cell(row, 11).trim();
-    let counterparty_member_id = if dtype == detail_type::BORROW {
-        if member_raw.is_empty() {
+        "" => Some(false),
+        "是" => Some(true),
+        _ => {
+            errors.push(("not_include_invalid", "不计收支仅允许留空或填「是」"));
             None
-        } else {
-            match cache.members.get(member_raw) {
-                Some(NameLookup::Unique(id)) => Some(*id),
-                Some(NameLookup::Duplicate) => {
-                    return Err(("member_ambiguous", "借贷对方成员存在重名"));
+        }
+    };
+
+    let budget_exclude = match cell(row, 9).trim() {
+        "" => Some(false),
+        "是" => Some(true),
+        _ => {
+            errors.push(("budget_exclude_invalid", "不计预算仅允许留空或填「是」"));
+            None
+        }
+    };
+
+    let paid_raw = cell(row, 10).trim();
+    let paid: Option<Option<bool>> = match dtype_opt {
+        Some(_) if is_pre => match paid_raw {
+            "" => Some(None),
+            "未付" => Some(Some(false)),
+            "已付" => Some(Some(true)),
+            _ => {
+                errors.push(("paid_invalid", "收付状态仅允许留空/未付/已付"));
+                None
+            }
+        },
+        Some(_) => {
+            if !paid_raw.is_empty() {
+                errors.push(("paid_not_allowed", "非预记行收付状态必须留空"));
+            }
+            Some(None)
+        }
+        None => None,
+    };
+
+    let member_raw = cell(row, 11).trim();
+    let counterparty_member_id: Option<Option<i64>> = match dtype_opt {
+        Some(dt) if dt == detail_type::BORROW => {
+            if member_raw.is_empty() {
+                Some(None)
+            } else {
+                match cache.members.get(member_raw) {
+                    Some(NameLookup::Unique(id)) => Some(Some(*id)),
+                    Some(NameLookup::Duplicate) => {
+                        errors.push(("member_ambiguous", "借贷对方成员存在重名"));
+                        None
+                    }
+                    None => {
+                        errors.push(("member_not_found", "借贷对方成员不存在，请先创建"));
+                        None
+                    }
                 }
-                None => return Err(("member_not_found", "借贷对方成员不存在，请先创建")),
             }
         }
-    } else {
-        if !member_raw.is_empty() {
-            return Err(("member_not_allowed", "非借贷行借贷对方必须留空"));
+        Some(_) => {
+            if !member_raw.is_empty() {
+                errors.push(("member_not_allowed", "非借贷行借贷对方必须留空"));
+            }
+            Some(None)
         }
-        None
+        None => None,
     };
 
-    // 13) 备注（禁 NUL）
     let remark_raw = cell(row, 12);
-    if remark_raw.contains('\0') {
-        return Err(("remark_invalid", "备注包含非法空字符"));
-    }
-    let remark = if remark_raw.is_empty() {
+    let remark: Option<Option<String>> = if remark_raw.contains('\0') {
+        errors.push(("remark_invalid", "备注包含非法空字符"));
         None
+    } else if remark_raw.is_empty() {
+        Some(None)
     } else {
-        Some(remark_raw.to_string())
+        Some(Some(remark_raw.to_string()))
     };
 
-    // 15) 优惠（仅支出/收入，且非预记）
     let pref_raw = cell(row, 14).trim();
     let preferential_cents = if pref_raw.is_empty() {
-        0
-    } else if !is_pre && (dtype == detail_type::EXPENSE || dtype == detail_type::INCOME) {
-        parse_strict_amount_cents(pref_raw, base_decimals)
-            .ok_or(("preferential_invalid", "优惠金额格式非法或超出范围"))?
+        Some(0)
+    } else if let Some(dtype) = dtype_opt {
+        if !is_pre && (dtype == detail_type::EXPENSE || dtype == detail_type::INCOME) {
+            match parse_strict_amount_cents(pref_raw, base_decimals) {
+                Some(v) => Some(v),
+                None => {
+                    errors.push(("preferential_invalid", "优惠金额格式非法或超出范围"));
+                    None
+                }
+            }
+        } else {
+            errors.push(("preferential_not_allowed", "仅支出/收入行允许填写优惠"));
+            None
+        }
     } else {
-        return Err(("preferential_not_allowed", "仅支出/收入行允许填写优惠"));
+        None
     };
 
-    // 16) 手续费（仅支出/转账，且非预记）
     let fee_raw = cell(row, 15).trim();
     let fee_cents = if fee_raw.is_empty() {
-        0
-    } else if !is_pre && (dtype == detail_type::EXPENSE || dtype == detail_type::TRANSFER) {
-        parse_strict_amount_cents(fee_raw, base_decimals)
-            .ok_or(("fee_invalid", "手续费格式非法或超出范围"))?
+        Some(0)
+    } else if let Some(dtype) = dtype_opt {
+        if !is_pre && (dtype == detail_type::EXPENSE || dtype == detail_type::TRANSFER) {
+            match parse_strict_amount_cents(fee_raw, base_decimals) {
+                Some(v) => Some(v),
+                None => {
+                    errors.push(("fee_invalid", "手续费格式非法或超出范围"));
+                    None
+                }
+            }
+        } else {
+            errors.push(("fee_not_allowed", "仅支出/转账行允许填写手续费"));
+            None
+        }
     } else {
-        return Err(("fee_not_allowed", "仅支出/转账行允许填写手续费"));
+        None
     };
 
-    // 14) 币种 / 17) 原币金额 / 18) 汇率x1000
     let cur_raw = cell(row, 13).trim();
     let orig_raw = cell(row, 16).trim();
     let rate_raw = cell(row, 17).trim();
+    let mut currency_id = 0i64;
+    let mut currency_amount_cents: Option<i64> = None;
+    let mut currency_rate_x1000 = 1000i64;
+    let mut currency_rate_e8 = 100_000_000i64;
+    let mut currency_rate_source: &'static str = "identity";
+    let mut currency_rate_est = false;
+    let mut parsed_cur: Option<Currency> = None;
+    let mut currency_lookup_failed = false;
+    if !cur_raw.is_empty() {
+        match cache.resolve_currency(cur_raw) {
+            Ok(cur) => parsed_cur = Some(cur),
+            Err((code, reason)) => {
+                errors.push((code, reason));
+                currency_lookup_failed = true;
+            }
+        }
+    }
+    if !currency_lookup_failed {
+        let is_foreign_snapshot = parsed_cur
+            .as_ref()
+            .is_some_and(|c| c.id != cache.book_base.id)
+            || !orig_raw.is_empty()
+            || !rate_raw.is_empty();
+        if is_foreign_snapshot {
+            match parsed_cur {
+                None => errors.push(("csv_currency_unknown", "历史外币快照行必须填写币种")),
+                Some(cur) if cur.id == cache.book_base.id => {
+                    errors.push(("foreign_row_invalid", "普通行原币金额与汇率x1000必须留空"));
+                }
+                Some(cur) => {
+                    if orig_raw.is_empty() || rate_raw.is_empty() {
+                        errors.push((
+                            "foreign_row_invalid",
+                            "历史外币快照行原币金额与汇率x1000均不能为空",
+                        ));
+                    } else {
+                        let orig_res = parse_strict_amount_cents(orig_raw, cur.decimals);
+                        let rate_res = parse_strict_rate_x1000(rate_raw);
+                        match (orig_res, rate_res) {
+                            (None, _) => {
+                                errors.push(("csv_amount_overflow", "原币金额格式非法或超出范围"));
+                            }
+                            (Some(_), None) => {
+                                errors.push(("csv_v2_rate_invalid", "汇率x1000格式非法或超出范围"));
+                            }
+                            (Some(orig), Some(rate)) => {
+                                if let Some(base_cents) = amount_cents {
+                                    match validate_fx_snapshot(
+                                        base_cents,
+                                        orig,
+                                        rate,
+                                        base_decimals,
+                                    ) {
+                                        Ok(rate_e8) => {
+                                            currency_id = cur.id;
+                                            currency_amount_cents = Some(orig);
+                                            currency_rate_x1000 = rate;
+                                            currency_rate_e8 = rate_e8;
+                                            currency_rate_source = RATE_SOURCE_TABULAR_V1;
+                                            currency_rate_est = true;
+                                        }
+                                        Err((code, reason)) => errors.push((code, reason)),
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
-    let parsed_cur = if cur_raw.is_empty() {
-        None
-    } else {
-        Some(cache.resolve_currency(cur_raw)?)
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    let internal = || vec![("internal_state", "行校验内部状态不一致")];
+    let Some(dtype) = dtype_opt else {
+        return Err(internal());
     };
-    let is_foreign_snapshot = parsed_cur
-        .as_ref()
-        .is_some_and(|c| c.id != cache.book_base.id)
-        || !orig_raw.is_empty()
-        || !rate_raw.is_empty();
-
-    let (
-        currency_id,
-        currency_amount_cents,
-        currency_rate_x1000,
-        currency_rate_e8,
-        currency_rate_source,
-        currency_rate_est,
-    ) = if !is_foreign_snapshot {
-        (0, None, 1000, 100_000_000, "identity", false)
-    } else {
-        let cur = parsed_cur.ok_or(("csv_currency_unknown", "历史外币快照行必须填写币种"))?;
-        if cur.id == cache.book_base.id {
-            return Err(("foreign_row_invalid", "普通行原币金额与汇率x1000必须留空"));
-        }
-        if orig_raw.is_empty() || rate_raw.is_empty() {
-            return Err((
-                "foreign_row_invalid",
-                "历史外币快照行原币金额与汇率x1000均不能为空",
-            ));
-        }
-        let orig = parse_strict_amount_cents(orig_raw, cur.decimals)
-            .ok_or(("csv_amount_overflow", "原币金额格式非法或超出范围"))?;
-        let rate = parse_strict_rate_x1000(rate_raw)
-            .ok_or(("csv_v2_rate_invalid", "汇率x1000格式非法或超出范围"))?;
-
-        let rate_e8 = validate_fx_snapshot(amount_cents, orig, rate, base_decimals)?;
-        (
-            cur.id,
-            Some(orig),
-            rate,
-            rate_e8,
-            RATE_SOURCE_TABULAR_V1,
-            true,
-        )
+    let Some(time_ms) = time_ms else {
+        return Err(internal());
+    };
+    let Some(amount_cents) = amount_cents else {
+        return Err(internal());
+    };
+    let Some(account_id) = account_id else {
+        return Err(internal());
+    };
+    let Some(bx_state) = bx_state else {
+        return Err(internal());
+    };
+    let Some(not_include) = not_include else {
+        return Err(internal());
+    };
+    let Some(budget_exclude) = budget_exclude else {
+        return Err(internal());
+    };
+    let Some(paid) = paid else {
+        return Err(internal());
+    };
+    let Some(counterparty_member_id) = counterparty_member_id else {
+        return Err(internal());
+    };
+    let Some(remark) = remark else {
+        return Err(internal());
+    };
+    let Some(preferential_cents) = preferential_cents else {
+        return Err(internal());
+    };
+    let Some(fee_cents) = fee_cents else {
+        return Err(internal());
     };
 
     Ok(PreparedRow {

@@ -17,8 +17,8 @@ use crate::repo::member::MemberRepo;
 use crate::tabular_import::{
     cell, find_active_import_batch, fingerprint_key, load_lookup_cache,
     parse_strict_datetime_local, parse_type_token, push_issue, sha256_hex, validate_row,
-    ImportReport, LookupCache, NameLookup, PreparedRow, RowIssue, TabularImportOptions,
-    MAX_DATA_ROWS,
+    validate_row_collect, ImportReport, LookupCache, NameLookup, PreparedRow, RowIssue,
+    TabularImportOptions, MAX_DATA_ROWS,
 };
 use crate::StorageError;
 
@@ -258,6 +258,7 @@ fn structural(err_prefix: &str, code: &str, detail: &str) -> StorageError {
 }
 
 /// 校验通过的 v2 行（提交前）。
+#[derive(Debug)]
 pub(crate) struct PreparedV2Row {
     pub(crate) role: V2Role,
     pub(crate) row_key: String,
@@ -376,7 +377,111 @@ pub fn prepare_v2_commit(
     let cache = load_lookup_cache(conn, book_id)?;
     let total = rows.len() as i64;
 
-    // 预扫描：列宽、行角色、行键、导入键、父行键、组合结构与类型匹配。
+    let graph = analyze_v2_graph(conn, book_id, rows, prefix, &cache)?;
+    let raw_rows = graph.raw_rows;
+    let combo_names = graph.combo_names;
+
+    // 逐行字段校验。
+    let base_decimals = cache.book_base.decimals;
+    let mut prepared_rows: Vec<PreparedV2Row> = Vec::with_capacity(raw_rows.len());
+    let mut issues = Vec::new();
+    let mut error_count = 0usize;
+    for idx in 0..raw_rows.len() {
+        let row = &raw_rows[idx];
+        match row.role {
+            V2Role::Ordinary => {
+                match validate_v2_ordinary_row(row, &cache, book_id, opts, base_decimals) {
+                    Ok(Ok(mut prepared)) => {
+                        if let Some(key) = prepared.combo_key.as_deref() {
+                            if let Some(name) = combo_names.get(key) {
+                                prepared.detail.combo_name = Some(name.clone());
+                            }
+                        }
+                        prepared_rows.push(prepared);
+                    }
+                    Ok(Err(errors)) => {
+                        for (code, reason) in errors {
+                            push_issue(&mut issues, &mut error_count, row.line, code, reason);
+                        }
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            V2Role::RefundChild | V2Role::RefundDiff => {
+                let parent_idx = row.parent_idx;
+                let parent = parent_idx.map(|i| &raw_rows[i]);
+                match validate_v2_refund_row(row, parent, &cache, book_id, opts, base_decimals) {
+                    Ok(Ok(prepared)) => prepared_rows.push(prepared),
+                    Ok(Err(errors)) => {
+                        for (code, reason) in errors {
+                            push_issue(&mut issues, &mut error_count, row.line, code, reason);
+                        }
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+    }
+
+    // 退款累计超父单金额（结构性）。
+    let parent_by_key: HashMap<&str, &PreparedV2Row> = prepared_rows
+        .iter()
+        .filter(|r| r.role == V2Role::Ordinary)
+        .map(|r| (r.row_key.as_str(), r))
+        .collect();
+    let mut child_abs_by_parent: HashMap<&str, i64> = HashMap::new();
+    for row in &prepared_rows {
+        if row.role != V2Role::RefundChild {
+            continue;
+        }
+        let Some(parent_key) = row.parent_key.as_deref() else {
+            continue;
+        };
+        let abs = row.detail.amount_cents.unsigned_abs();
+        let Ok(abs) = i64::try_from(abs) else {
+            return Err(structural(
+                prefix,
+                "v2_refund_over_amount",
+                "退款子单累计超过父单金额",
+            ));
+        };
+        let entry = child_abs_by_parent.entry(parent_key).or_insert(0);
+        *entry = entry.saturating_add(abs);
+    }
+    for (parent_key, total_abs) in child_abs_by_parent {
+        if let Some(parent) = parent_by_key.get(parent_key) {
+            if total_abs > parent.detail.amount_cents {
+                return Err(structural(
+                    prefix,
+                    "v2_refund_over_amount",
+                    "退款子单累计超过父单金额",
+                ));
+            }
+        }
+    }
+
+    Ok(PreparedV2Import {
+        total,
+        rows: prepared_rows,
+        issues,
+        error_count,
+        fingerprint_key: fp_key,
+    })
+}
+
+struct V2Graph {
+    raw_rows: Vec<RawV2Row>,
+    refund_parent_flags: Vec<bool>,
+    combo_names: HashMap<String, String>,
+}
+
+fn analyze_v2_graph(
+    conn: &Connection,
+    book_id: i64,
+    rows: Vec<(i64, Vec<String>)>,
+    prefix: &str,
+    cache: &LookupCache,
+) -> Result<V2Graph, StorageError> {
     let mut raw_rows: Vec<RawV2Row> = Vec::with_capacity(rows.len());
     let mut row_key_index: HashMap<String, usize> = HashMap::new();
     let mut seen_import_keys: HashMap<String, i64> = HashMap::new();
@@ -657,91 +762,318 @@ pub fn prepare_v2_commit(
         }
     }
 
-    // 逐行字段校验。
+    Ok(V2Graph {
+        raw_rows,
+        refund_parent_flags,
+        combo_names,
+    })
+}
+
+/// v2 预检扫描结果：逐行校验结果（含全部错误）与引用组关系（不含 has_invalid_line，由上层按 Q4 错误判定）。
+pub(crate) struct V2ScannedRow {
+    pub(crate) line: i64,
+    pub(crate) prepared: Option<PreparedV2Row>,
+    pub(crate) errors: Vec<(&'static str, &'static str)>,
+}
+
+pub(crate) struct V2GroupRelation {
+    pub(crate) kind: &'static str,
+    pub(crate) lines: Vec<i64>,
+    pub(crate) parent_line: i64,
+}
+
+pub(crate) struct V2Scan {
+    pub(crate) rows: Vec<V2ScannedRow>,
+    pub(crate) groups: Vec<V2GroupRelation>,
+}
+
+struct V2OrdinaryExtras {
+    loan_role: Option<String>,
+    target_amount_cents: Option<i64>,
+    due_date_ms: Option<i64>,
+    fee_included: bool,
+    is_reimburse: bool,
+    errors: Vec<(&'static str, &'static str)>,
+}
+
+fn evaluate_v2_ordinary_extras(
+    cells: &[String],
+    dtype: i32,
+    base_decimals: i64,
+    opts: &TabularImportOptions,
+    default_is_reimburse: bool,
+) -> V2OrdinaryExtras {
+    let mut errors: Vec<(&'static str, &'static str)> = Vec::new();
+    let mut loan_role = None;
+    let loan_token = cell(cells, 23);
+    if !loan_token.is_empty() {
+        if dtype != detail_type::BORROW {
+            errors.push(("v2_loan_role_invalid", "借贷方向仅允许借贷普通行填写"));
+        } else if let Some(role) = loan_role_from_token(loan_token) {
+            loan_role = Some(role.to_string());
+        } else {
+            errors.push(("v2_loan_role_invalid", "借贷方向仅允许借入/收款/借出/还款"));
+        }
+    }
+
+    let mut target_amount_cents = None;
+    let target_raw = cell(cells, 24);
+    if !target_raw.is_empty() {
+        if dtype != detail_type::TRANSFER && dtype != detail_type::BORROW {
+            errors.push((
+                "v2_target_amount_not_allowed",
+                "对方金额仅允许转账/借贷普通行填写",
+            ));
+        } else {
+            match parse_v2_amount_cents(target_raw, base_decimals, false) {
+                Ok(cents) => target_amount_cents = Some(cents),
+                Err(code) => errors.push((code, "对方金额格式非法或超出范围")),
+            }
+        }
+    }
+
+    let mut due_date_ms = None;
+    let due_raw = cell(cells, 25);
+    if !due_raw.is_empty() {
+        if dtype != detail_type::BORROW {
+            errors.push(("v2_due_date_not_allowed", "到期还款日仅允许借贷普通行填写"));
+        } else if let Some(ms) = parse_v2_full_datetime(due_raw, opts.utc_offset_ms) {
+            due_date_ms = Some(ms);
+        } else {
+            errors.push(("invalid_date", "到期还款日格式或公历时间非法"));
+        }
+    }
+
+    let mut fee_included = false;
+    match cell(cells, 26) {
+        "" => {}
+        "是" => fee_included = true,
+        _ => errors.push((
+            "v2_fee_included_invalid",
+            "手续费含金额仅允许留空或填「是」",
+        )),
+    }
+
+    let mut is_reimburse = default_is_reimburse;
+    match cell(cells, 28) {
+        "" => {}
+        "是" => is_reimburse = true,
+        "否" => is_reimburse = false,
+        _ => errors.push(("v2_is_reimburse_invalid", "是否报销仅允许留空、是或否")),
+    }
+
+    V2OrdinaryExtras {
+        loan_role,
+        target_amount_cents,
+        due_date_ms,
+        fee_included,
+        is_reimburse,
+        errors,
+    }
+}
+
+fn validate_v2_ordinary_row_preflight(
+    row: &RawV2Row,
+    cache: &LookupCache,
+    book_id: i64,
+    opts: &TabularImportOptions,
+    base_decimals: i64,
+) -> (Option<PreparedV2Row>, Vec<(&'static str, &'static str)>) {
+    let cells = &row.cells;
+    match validate_row_collect(&cells[..18], cache, book_id, opts) {
+        Ok(v1_prepared) => {
+            let crate::tabular_import::PreparedRow {
+                mut detail,
+                currency_rate_e8,
+                currency_rate_source,
+                currency_rate_est,
+                counterparty_member_id,
+            } = v1_prepared;
+            let dtype = detail.detail_type;
+            let extras = evaluate_v2_ordinary_extras(
+                cells,
+                dtype,
+                base_decimals,
+                opts,
+                detail.bx_state != 0,
+            );
+            if !extras.errors.is_empty() {
+                return (None, extras.errors);
+            }
+            detail.loan_role = extras.loan_role;
+            detail.target_amount_cents = extras.target_amount_cents;
+            detail.due_date_ms = extras.due_date_ms;
+            detail.fee_included = extras.fee_included;
+            detail.is_reimburse = extras.is_reimburse;
+            if !row.import_key.is_empty() {
+                detail.import_row_key = Some(row.import_key.clone());
+            }
+            let combo_key = if row.combo_key.is_empty() {
+                None
+            } else {
+                Some(row.combo_key.clone())
+            };
+            (
+                Some(PreparedV2Row {
+                    role: V2Role::Ordinary,
+                    row_key: row.row_key.clone(),
+                    parent_key: None,
+                    combo_key,
+                    detail,
+                    currency_rate_e8,
+                    currency_rate_source,
+                    currency_rate_est,
+                    counterparty_member_id,
+                }),
+                Vec::new(),
+            )
+        }
+        Err(mut errors) => {
+            if let Some(dtype) = row.detail_type {
+                let extras = evaluate_v2_ordinary_extras(cells, dtype, base_decimals, opts, false);
+                errors.extend(extras.errors);
+            }
+            (None, errors)
+        }
+    }
+}
+
+/// 预检/跳过流程专用 v2 扫描：结构/业务重复错误仍整单返回 `Err`；行级错误逐行收集。
+pub(crate) fn scan_v2_rows(
+    conn: &Connection,
+    book_id: i64,
+    rows: Vec<(i64, Vec<String>)>,
+    opts: &TabularImportOptions,
+    cache: &LookupCache,
+) -> Result<V2Scan, StorageError> {
+    let prefix = opts.err_prefix;
+    let graph = analyze_v2_graph(conn, book_id, rows, prefix, cache)?;
     let base_decimals = cache.book_base.decimals;
-    let mut prepared_rows: Vec<PreparedV2Row> = Vec::with_capacity(raw_rows.len());
-    let mut issues = Vec::new();
-    let mut error_count = 0usize;
-    for idx in 0..raw_rows.len() {
-        let row = &raw_rows[idx];
+    let mut scanned: Vec<V2ScannedRow> = Vec::with_capacity(graph.raw_rows.len());
+    for idx in 0..graph.raw_rows.len() {
+        let row = &graph.raw_rows[idx];
         match row.role {
             V2Role::Ordinary => {
-                match validate_v2_ordinary_row(row, &cache, book_id, opts, base_decimals) {
-                    Ok(Ok(mut prepared)) => {
-                        if let Some(key) = prepared.combo_key.as_deref() {
-                            if let Some(name) = combo_names.get(key) {
-                                prepared.detail.combo_name = Some(name.clone());
-                            }
-                        }
-                        prepared_rows.push(prepared);
-                    }
-                    Ok(Err(errors)) => {
-                        for (code, reason) in errors {
-                            push_issue(&mut issues, &mut error_count, row.line, code, reason);
+                let (mut prepared, errors) =
+                    validate_v2_ordinary_row_preflight(row, cache, book_id, opts, base_decimals);
+                if let Some(p) = prepared.as_mut() {
+                    if let Some(key) = p.combo_key.as_deref() {
+                        if let Some(name) = graph.combo_names.get(key) {
+                            p.detail.combo_name = Some(name.clone());
                         }
                     }
-                    Err(error) => return Err(error),
                 }
+                scanned.push(V2ScannedRow {
+                    line: row.line,
+                    prepared,
+                    errors,
+                });
             }
             V2Role::RefundChild | V2Role::RefundDiff => {
-                let parent_idx = row.parent_idx;
-                let parent = parent_idx.map(|i| &raw_rows[i]);
-                match validate_v2_refund_row(row, parent, &cache, book_id, opts, base_decimals) {
-                    Ok(Ok(prepared)) => prepared_rows.push(prepared),
-                    Ok(Err(errors)) => {
-                        for (code, reason) in errors {
-                            push_issue(&mut issues, &mut error_count, row.line, code, reason);
-                        }
-                    }
-                    Err(error) => return Err(error),
+                let parent = row.parent_idx.map(|i| &graph.raw_rows[i]);
+                match validate_v2_refund_row(row, parent, cache, book_id, opts, base_decimals) {
+                    Ok(Ok(prepared)) => scanned.push(V2ScannedRow {
+                        line: row.line,
+                        prepared: Some(prepared),
+                        errors: Vec::new(),
+                    }),
+                    Ok(Err(errors)) => scanned.push(V2ScannedRow {
+                        line: row.line,
+                        prepared: None,
+                        errors,
+                    }),
+                    Err(err) => return Err(err),
                 }
             }
         }
     }
 
-    // 退款累计超父单金额（结构性）。
-    let parent_by_key: HashMap<&str, &PreparedV2Row> = prepared_rows
-        .iter()
-        .filter(|r| r.role == V2Role::Ordinary)
-        .map(|r| (r.row_key.as_str(), r))
-        .collect();
-    let mut child_abs_by_parent: HashMap<&str, i64> = HashMap::new();
-    for row in &prepared_rows {
-        if row.role != V2Role::RefundChild {
-            continue;
-        }
-        let Some(parent_key) = row.parent_key.as_deref() else {
-            continue;
-        };
-        let abs = row.detail.amount_cents.unsigned_abs();
-        let Ok(abs) = i64::try_from(abs) else {
-            return Err(structural(
-                prefix,
-                "v2_refund_over_amount",
-                "退款子单累计超过父单金额",
-            ));
-        };
-        let entry = child_abs_by_parent.entry(parent_key).or_insert(0);
-        *entry = entry.saturating_add(abs);
-    }
-    for (parent_key, total_abs) in child_abs_by_parent {
-        if let Some(parent) = parent_by_key.get(parent_key) {
-            if total_abs > parent.detail.amount_cents {
+    // 退款累计超父单金额（结构性；基于有效行）。
+    {
+        let parent_by_key: HashMap<&str, &PreparedV2Row> = scanned
+            .iter()
+            .filter_map(|r| r.prepared.as_ref())
+            .filter(|r| r.role == V2Role::Ordinary)
+            .map(|r| (r.row_key.as_str(), r))
+            .collect();
+        let mut child_abs_by_parent: HashMap<&str, i64> = HashMap::new();
+        for row in scanned.iter().filter_map(|r| r.prepared.as_ref()) {
+            if row.role != V2Role::RefundChild {
+                continue;
+            }
+            let Some(parent_key) = row.parent_key.as_deref() else {
+                continue;
+            };
+            let abs = row.detail.amount_cents.unsigned_abs();
+            let Ok(abs) = i64::try_from(abs) else {
                 return Err(structural(
                     prefix,
                     "v2_refund_over_amount",
                     "退款子单累计超过父单金额",
                 ));
+            };
+            let entry = child_abs_by_parent.entry(parent_key).or_insert(0);
+            *entry = entry.saturating_add(abs);
+        }
+        for (parent_key, total_abs) in child_abs_by_parent {
+            if let Some(parent) = parent_by_key.get(parent_key) {
+                if total_abs > parent.detail.amount_cents {
+                    return Err(structural(
+                        prefix,
+                        "v2_refund_over_amount",
+                        "退款子单累计超过父单金额",
+                    ));
+                }
             }
         }
     }
 
-    Ok(PreparedV2Import {
-        total,
-        rows: prepared_rows,
-        issues,
-        error_count,
-        fingerprint_key: fp_key,
+    // 引用组关系：退款组（父单+全部退款子单/差额）与组合组（全体成员），合法文件内互不重叠。
+    let mut groups: Vec<V2GroupRelation> = Vec::new();
+    for parent_idx in 0..graph.raw_rows.len() {
+        if !graph.refund_parent_flags[parent_idx] {
+            continue;
+        }
+        let parent = &graph.raw_rows[parent_idx];
+        let mut lines = vec![parent.line];
+        for row in &graph.raw_rows {
+            if row.parent_idx == Some(parent_idx) {
+                lines.push(row.line);
+            }
+        }
+        lines.sort_unstable();
+        lines.dedup();
+        groups.push(V2GroupRelation {
+            kind: "refund",
+            lines,
+            parent_line: parent.line,
+        });
+    }
+    {
+        use std::collections::BTreeMap;
+        let mut combo_lines: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+        for row in &graph.raw_rows {
+            if row.role == V2Role::Ordinary && !row.combo_key.is_empty() {
+                combo_lines
+                    .entry(row.combo_key.clone())
+                    .or_default()
+                    .push(row.line);
+            }
+        }
+        for (_key, mut lines) in combo_lines {
+            lines.sort_unstable();
+            lines.dedup();
+            groups.push(V2GroupRelation {
+                kind: "combo",
+                lines,
+                parent_line: 0,
+            });
+        }
+    }
+    groups.sort_by_key(|g| (g.lines.first().copied().unwrap_or(i64::MAX), g.kind));
+    Ok(V2Scan {
+        rows: scanned,
+        groups,
     })
 }
 

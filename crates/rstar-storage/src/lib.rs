@@ -13,6 +13,8 @@ pub mod backup_package;
 pub mod csvio;
 /// 导出前只读预检（ADR-0095 §7）。
 pub mod export_preflight;
+/// 只读预检与确认跳过提交（ADR-0096）。
+pub mod import_preflight;
 pub mod legacy_v12;
 pub mod migrate;
 pub mod migrate_v12;
