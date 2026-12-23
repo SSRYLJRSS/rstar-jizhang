@@ -403,7 +403,7 @@ fn prepare_v2_commit_inner(
     let graph = analyze_v2_graph(
         conn,
         book_id,
-        rows,
+        &rows,
         prefix,
         &cache,
         skip_import_key_conflict,
@@ -508,7 +508,7 @@ struct V2Graph {
 fn analyze_v2_graph(
     conn: &Connection,
     book_id: i64,
-    rows: Vec<(i64, Vec<String>)>,
+    rows: &[(i64, Vec<String>)],
     prefix: &str,
     cache: &LookupCache,
     skip_import_key_conflict: bool,
@@ -516,7 +516,7 @@ fn analyze_v2_graph(
     let mut raw_rows: Vec<RawV2Row> = Vec::with_capacity(rows.len());
     let mut row_key_index: HashMap<String, usize> = HashMap::new();
     let mut seen_import_keys: HashMap<String, i64> = HashMap::new();
-    for (line, raw) in rows {
+    for (line, raw) in rows.iter() {
         if raw.len() != STANDARD_V2_COLUMN_COUNT {
             return Err(structural(
                 prefix,
@@ -524,7 +524,7 @@ fn analyze_v2_graph(
                 "v2 数据行必须恰好 29 列",
             ));
         }
-        let cells = normalize_cells(&raw);
+        let cells = normalize_cells(raw);
         let role = V2Role::from_cell(cell(&cells, 18))
             .ok_or_else(|| structural(prefix, "v2_row_role_invalid", "行角色值非法"))?;
         let row_key = cell(&cells, 19).to_string();
@@ -554,7 +554,7 @@ fn analyze_v2_graph(
                     "导入键须为空或 h1: 加 64 位小写十六进制",
                 ));
             }
-            if seen_import_keys.insert(import_key.clone(), line).is_some() {
+            if seen_import_keys.insert(import_key.clone(), *line).is_some() {
                 return Err(structural(
                     prefix,
                     "v2_import_key_duplicate",
@@ -572,7 +572,7 @@ fn analyze_v2_graph(
         let combo_key = cell(&cells, 21).to_string();
         let combo_name = cell(&cells, 22).to_string();
         raw_rows.push(RawV2Row {
-            line,
+            line: *line,
             cells,
             role,
             row_key,
@@ -975,7 +975,7 @@ fn validate_v2_ordinary_row_preflight(
 pub(crate) fn scan_v2_rows(
     conn: &Connection,
     book_id: i64,
-    rows: Vec<(i64, Vec<String>)>,
+    rows: &[(i64, Vec<String>)],
     opts: &TabularImportOptions,
     cache: &LookupCache,
 ) -> Result<V2Scan, StorageError> {

@@ -319,12 +319,13 @@ pub fn fingerprint_key(book_id: i64, sha256: &str) -> String {
     format!("{FP_PREFIX}{book_id}:{sha256}")
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) enum NameLookup<T> {
     Unique(T),
     Duplicate,
 }
 
+#[derive(Clone)]
 pub(crate) struct LookupCache {
     pub(crate) book_base: Currency,
     pub(crate) accounts: HashMap<String, NameLookup<i64>>,
