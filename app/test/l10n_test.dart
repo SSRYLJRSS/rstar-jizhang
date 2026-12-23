@@ -1140,4 +1140,67 @@ void main() {
       en.categoryCheckStale,
     );
   });
+
+  test('Item 93-P2-4 导出预检与 v2 原因文案中英成对、非空且无技术码', () {
+    final getters = <String, String Function(RstarStrings)>{
+      'exportErrGeneric': (s) => s.exportErrGeneric,
+      'exportErrRefDeleted': (s) => s.exportErrRefDeleted,
+      'exportErrCurrencyUnusable': (s) => s.exportErrCurrencyUnusable,
+      'exportErrCurrencySnapshotMissing': (s) =>
+          s.exportErrCurrencySnapshotMissing,
+      'exportErrGroupMissing': (s) => s.exportErrGroupMissing,
+      'exportErrLoanRoleUnresolved': (s) => s.exportErrLoanRoleUnresolved,
+      'exportErrRefundInconsistent': (s) => s.exportErrRefundInconsistent,
+      'exportErrRefundComboOverlap': (s) => s.exportErrRefundComboOverlap,
+      'exportErrPhotoPackageV2Required': (s) =>
+          s.exportErrPhotoPackageV2Required,
+      'exportWarningTransferCategoryIgnored': (s) =>
+          s.exportWarningTransferCategoryIgnored,
+      'exportWarningCategoryMissing': (s) => s.exportWarningCategoryMissing,
+      'exportWarningImportKeyPlaintextOmitted': (s) =>
+          s.exportWarningImportKeyPlaintextOmitted,
+      'exportWarningRefundGroupOutOfScope': (s) =>
+          s.exportWarningRefundGroupOutOfScope,
+      'exportWarningLoanRoleCustom': (s) => s.exportWarningLoanRoleCustom,
+      'v2ReasonRefund': (s) => s.v2ReasonRefund,
+      'v2ReasonRefundDiff': (s) => s.v2ReasonRefundDiff,
+      'v2ReasonTargetAmount': (s) => s.v2ReasonTargetAmount,
+      'v2ReasonCombo': (s) => s.v2ReasonCombo,
+      'v2ReasonDueDate': (s) => s.v2ReasonDueDate,
+      'v2ReasonFeeIncluded': (s) => s.v2ReasonFeeIncluded,
+      'v2ReasonImportKey': (s) => s.v2ReasonImportKey,
+      'v2ReasonIsReimburse': (s) => s.v2ReasonIsReimburse,
+    };
+    for (final entry in getters.entries) {
+      final zhText = entry.value(zh).trim();
+      final enText = entry.value(en).trim();
+      expect(zhText, isNotEmpty, reason: entry.key);
+      expect(enText, isNotEmpty, reason: entry.key);
+      expect(zhText, isNot(equals(enText)), reason: entry.key);
+      expect(zhText, isNot(contains('EXPORT_ERR')), reason: entry.key);
+      expect(enText, isNot(contains('EXPORT_ERR')), reason: entry.key);
+      expect(zhText, isNot(contains('_')), reason: entry.key);
+      expect(enText, isNot(contains('_')), reason: entry.key);
+    }
+    for (final code in <String>[
+      'export_ref_deleted',
+      'export_currency_unusable',
+      'export_currency_snapshot_missing',
+      'export_group_missing',
+      'export_loan_role_unresolved',
+      'export_refund_inconsistent',
+      'export_refund_combo_overlap',
+      'export_photo_package_v2_required',
+    ]) {
+      for (final s in <RstarStrings>[zh, en]) {
+        final text = userError(
+          BridgeError(message: 'EXPORT_ERR:$code'),
+          s,
+          fallback: s.msgSaveFailed,
+        );
+        expect(text, isNot(s.exportErrGeneric), reason: code);
+        expect(text, isNot(contains(code)), reason: code);
+      }
+    }
+  });
 }

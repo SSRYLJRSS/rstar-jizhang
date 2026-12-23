@@ -5649,6 +5649,19 @@ pub struct BackupFileDto {
     pub legacy: bool,
 }
 
+/// 导出预检问题项（按稳定码聚合；成功响应只含 `warning`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportIssueDto {
+    /// 稳定码（如 `export_category_missing` / `export_refund_combo_overlap`）
+    pub code: String,
+    /// 级别：`"warning"` 或 `"blocking"`（成功响应只返回 warning；blocking 走 `EXPORT_ERR:`）
+    pub severity: String,
+    /// 受影响行数或组数
+    pub count: i64,
+    /// 脱敏短句或稳定码映射；不含名称、备注、订单号、路径或原始行文本
+    pub reason: String,
+}
+
 /// CSV 导出结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CsvExportDto {
@@ -5658,6 +5671,71 @@ pub struct CsvExportDto {
     pub rows: i64,
     /// 金额合计（分）
     pub amount_sum_cents: i64,
+    /// 实际写出的格式版本：`"v1"` 或 `"v2"`
+    pub format_version: String,
+    /// 是否因内容触发整文件 v2
+    pub needs_v2: bool,
+    /// 触发 v2 的稳定原因码（稳定顺序）
+    pub v2_reasons: Vec<String>,
+    /// 无阻塞且可无损重导时为 true（存在 warning 仍为 true）
+    pub reimportable: bool,
+    /// 导出预检 warning 聚合项（按稳定码聚合；blocking 不返回 DTO）
+    pub issues: Vec<ExportIssueDto>,
+    /// `issues` 是否因超过上限截断
+    pub issues_truncated: bool,
+}
+
+/// 导入预检行组关系（只含行号/关系，不含行键、组合组键、名称或原文）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportRowGroupDto {
+    /// `"refund"`（退款组：父单+全部退款子单/差额）或 `"combo"`（组合组）
+    pub kind: String,
+    /// 组内全部数据行 1-based 源行号（升序、无重复）
+    pub lines: Vec<i64>,
+    /// 退款组父单行号；组合组为 0
+    pub parent_line: i64,
+    /// 组内是否已有 Q4 行级错误；为 true 时整组必跳、全部成员计入 `invalid_rows`
+    pub has_invalid_line: bool,
+}
+
+/// 标准 CSV/XLSX 导入只读预检报告。
+///
+/// 只读：不建批次、不写指纹/明细/config，不取写门。计数守恒：
+/// `total = valid_rows + needs_mapping_rows + invalid_rows`。
+///
+/// Q4-only 基线（当前实现）恒有 `needs_mapping_rows == 0`，缺项按旧行级码计入
+/// `invalid_rows` 且不可跳过；本接口不建项、不实现 Q2 映射。Q2 合流后若
+/// `needs_mapping_rows > 0`，调用 [`import_commit_skipping`] 会整单稳定拒绝
+/// `missing_item_unresolved`（零写入、不建批次/指纹），调用方必须改走 Q2 的
+/// `import_commit_with_plan`，不得只导 `valid_rows`、静默跳过缺项行或把缺项行计入
+/// `skipped`/`imported`；Q2 成功路径满足 `needs_mapping_rows == 0` 且
+/// `imported = total - skipped`。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportPreflightDto {
+    /// 目标账本 id（当前账本）
+    pub book_id: i64,
+    /// 目标账本名（UI 必须显示「将导入到：`book_name`」并要求确认）
+    pub book_name: String,
+    /// `"v1"` 或 `"v2"`
+    pub format_version: String,
+    /// 源文件字节 SHA-256（提交时通过 `expected_source_sha256` 绑定）
+    pub source_sha256: String,
+    /// 全部数据行数（不含表头/版本标记）
+    pub total: i64,
+    /// 完全合法且可直接写入的有效行数（不含坏行、缺项行与必跳整组成员）
+    pub valid_rows: i64,
+    /// 需 Q2 映射/建项且不属必跳整组的纯缺项行数；Q4-only 基线恒为 0
+    pub needs_mapping_rows: i64,
+    /// Q4 行级错误行数 + 必跳整组全部成员行数
+    pub invalid_rows: i64,
+    /// 同账本同文件指纹已有存活批次时给批次 id，否则 0（预检只读不拦截）
+    pub duplicate_batch_id: i64,
+    /// v2 引用组关系（v1 为空，按组内最小行号升序）
+    pub groups: Vec<ImportRowGroupDto>,
+    /// 脱敏坏行明细（最多 200 条；行号 1-based）
+    pub issues: Vec<CsvRowIssueDto>,
+    /// `invalid_rows > 200` 时为 true（含必跳整组非坏成员；此时不可确认跳过）
+    pub issues_truncated: bool,
 }
 
 /// CSV 导入报告。
@@ -6276,7 +6354,11 @@ pub fn delete_backup(dir: String, path: String) -> Result<(), BridgeError> {
     crate::api_impl::backup::delete_backup(dir, path)
 }
 
-/// 导出 CSV 到 `dir`（`start_ms`/`end_ms` 传 0 = 全部），返回临时路径与笔数。
+/// 导出 CSV 到 `dir`（`start_ms`/`end_ms` 传 0 = 全部），返回临时路径、笔数与预检元数据。
+///
+/// 写文件前执行只读导出预检：任一 blocking 问题零文件返回 `EXPORT_ERR:<code>`
+/// （多个码按稳定顺序以 `; ` 拼接）；成功响应按实际写出格式返回 v1/v2 字段与
+/// warning 聚合。既有 v1 成功路径仅做字段加法。
 pub fn export_csv(
     dir: String,
     book_id: i64,
@@ -6287,16 +6369,31 @@ pub fn export_csv(
     crate::api_impl::backup::export_csv(dir, book_id, start_ms, end_ms, utc_offset_ms)
 }
 
-/// 导出文件结果（路径 + 数据行数）。
+/// 导出文件结果（路径、数据行数与预检元数据）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportFileDto {
     /// 临时文件路径
     pub path: String,
-    /// 数据行数（不含表头）
+    /// 数据行数（不含表头/版本标记）
     pub rows: i64,
+    /// 实际写出的格式版本：`"v1"` 或 `"v2"`
+    pub format_version: String,
+    /// 是否因内容触发整文件 v2
+    pub needs_v2: bool,
+    /// 触发 v2 的稳定原因码（稳定顺序）
+    pub v2_reasons: Vec<String>,
+    /// 无阻塞且可无损重导时为 true（存在 warning 仍为 true）
+    pub reimportable: bool,
+    /// 导出预检 warning 聚合项（按稳定码聚合；blocking 不返回 DTO）
+    pub issues: Vec<ExportIssueDto>,
+    /// `issues` 是否因超过上限截断
+    pub issues_truncated: bool,
 }
 
-/// 导出标准 18 列单表 XLSX（工作表 `账单`）。
+/// 导出标准 18/29 列单表 XLSX（工作表 `账单`）。
+///
+/// 与 [`export_csv`] 共用只读导出预检与阻塞/加法字段语义：blocking 零文件返回
+/// `EXPORT_ERR:<code>`；成功响应只作字段加法，既有函数名/参数不变。
 pub fn export_xlsx(
     dir: String,
     book_id: i64,
@@ -6305,6 +6402,64 @@ pub fn export_xlsx(
     utc_offset_ms: i64,
 ) -> Result<ExportFileDto, BridgeError> {
     crate::api_impl::backup::export_xlsx(dir, book_id, start_ms, end_ms, utc_offset_ms)
+}
+
+/// 只读预检标准 CSV/XLSX 导入文件（按当前账本；扩展名 `.xlsx` 走 XLSX，其余走 CSV）。
+///
+/// 不写 DB/config/批次/明细/指纹、不取写门；返回计数守恒
+/// `total = valid_rows + needs_mapping_rows + invalid_rows`、目标账本 id/名、源文件
+/// SHA-256、`groups` 行组关系、`duplicate_batch_id` 与脱敏 `issues`（≤200）。
+/// `issues_truncated` 按 `invalid_rows > 200` 判定（含必跳整组非坏成员，可能
+/// `issues.len() = 1` 仍为 true）。
+///
+/// Q4-only 基线恒有 `needs_mapping_rows == 0`，缺项按旧行级码计入 `invalid_rows`
+/// 且不可跳过；本接口不实现 Q2 映射/建项。Q2 合流后若 `needs_mapping_rows > 0`，
+/// [`import_commit_skipping`] 整单拒绝 `missing_item_unresolved`（零写入、不建批次/
+/// 指纹）并提示改走 `import_commit_with_plan`；不得只导 `valid_rows` 或把缺项计入
+/// `skipped`/`imported`。Q2 成功时 `needs_mapping_rows == 0` 且 `imported = total - skipped`。
+/// 文件级错误沿用既有稳定码（如 `CSV_ERR:invalid_header`、`XLSX_ERR:size_limit`）。
+pub fn import_preflight(
+    path: String,
+    now_ms: i64,
+    utc_offset_ms: i64,
+) -> Result<ImportPreflightDto, BridgeError> {
+    crate::api_impl::backup::import_preflight(path, now_ms, utc_offset_ms)
+}
+
+/// 确认跳过坏行后提交标准 CSV/XLSX 导入（按当前账本；写门内重读源文件并完整重校验）。
+///
+/// `expected_source_sha256` 必须等于提交时源文件字节 SHA-256，否则 `preflight_stale`
+/// 零写入；`skipped_lines` 必须严格升序、无重复且落在数据行范围，否则
+/// `skip_selection_invalid`。只允许跳过纯行级 Q4 坏行与完整必跳整组（退款组/组合组）：
+/// 跳过好行、缺项旧码行或不完整的组分别返回 `skip_line_not_invalid` /
+/// `skip_group_incomplete`；`invalid_rows > 200` 返回 `too_many_invalid_rows`；无实际
+/// 可写行返回 `no_valid_rows`；结构/业务重复错误整单稳定拒绝、不进入可跳列表。
+///
+/// 成功复用 [`ImportReportDto`]：`imported = 实际写入数`、`skipped = 确认跳过数`、
+/// `issues` 为被跳过行（含整组跳过的非坏成员码 `skip_group_member`，按行号升序 ≤200）；
+/// 失败不回显原文/路径/订单号/名称。
+///
+/// Q4-only 基线 `needs_mapping_rows == 0`、缺项不可跳过；Q2 合流后本接口无 resolution
+/// 能力，若重校验 `needs_mapping_rows > 0`（含混合/全缺项文件、`missing_items` 非空）
+/// 必须整单稳定拒绝 `missing_item_unresolved`（零写入、不建批次/指纹），提示改走
+/// `import_commit_with_plan`；该路径成功时恒有 `needs_mapping_rows == 0` 且
+/// `imported = total - skipped`。
+pub fn import_commit_skipping(
+    path: String,
+    now_ms: i64,
+    utc_offset_ms: i64,
+    allow_duplicate: Option<bool>,
+    expected_source_sha256: String,
+    skipped_lines: Vec<i64>,
+) -> Result<ImportReportDto, BridgeError> {
+    crate::api_impl::backup::import_commit_skipping(
+        path,
+        now_ms,
+        utc_offset_ms,
+        allow_duplicate,
+        expected_source_sha256,
+        skipped_lines,
+    )
 }
 
 /// 导入结果（storage → bridge DTO）。
@@ -7403,6 +7558,7 @@ mod tests {
     }
 
     mod item74_tests;
+    mod item93_p2_4_tests;
     mod wp07_tests;
     mod wp16_db07_tests;
     mod wp16_tests;

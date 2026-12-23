@@ -298,6 +298,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ExportFileDto dco_decode_export_file_dto(dynamic raw);
 
   @protected
+  ExportIssueDto dco_decode_export_issue_dto(dynamic raw);
+
+  @protected
   FamilyCycleInput dco_decode_family_cycle_input(dynamic raw);
 
   @protected
@@ -343,7 +346,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ImportBatchDto dco_decode_import_batch_dto(dynamic raw);
 
   @protected
+  ImportPreflightDto dco_decode_import_preflight_dto(dynamic raw);
+
+  @protected
   ImportReportDto dco_decode_import_report_dto(dynamic raw);
+
+  @protected
+  ImportRowGroupDto dco_decode_import_row_group_dto(dynamic raw);
 
   @protected
   InstallmentPlanInput dco_decode_installment_plan_input(dynamic raw);
@@ -445,6 +454,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<DetailLinkDto> dco_decode_list_detail_link_dto(dynamic raw);
 
   @protected
+  List<ExportIssueDto> dco_decode_list_export_issue_dto(dynamic raw);
+
+  @protected
   List<FxCatalogEntryInput> dco_decode_list_fx_catalog_entry_input(dynamic raw);
 
   @protected
@@ -455,6 +467,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ImportBatchDto> dco_decode_list_import_batch_dto(dynamic raw);
+
+  @protected
+  List<ImportRowGroupDto> dco_decode_list_import_row_group_dto(dynamic raw);
 
   @protected
   List<MemberDto> dco_decode_list_member_dto(dynamic raw);
@@ -1081,6 +1096,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ExportFileDto sse_decode_export_file_dto(SseDeserializer deserializer);
 
   @protected
+  ExportIssueDto sse_decode_export_issue_dto(SseDeserializer deserializer);
+
+  @protected
   FamilyCycleInput sse_decode_family_cycle_input(SseDeserializer deserializer);
 
   @protected
@@ -1134,7 +1152,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ImportBatchDto sse_decode_import_batch_dto(SseDeserializer deserializer);
 
   @protected
+  ImportPreflightDto sse_decode_import_preflight_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ImportReportDto sse_decode_import_report_dto(SseDeserializer deserializer);
+
+  @protected
+  ImportRowGroupDto sse_decode_import_row_group_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   InstallmentPlanInput sse_decode_installment_plan_input(
@@ -1270,6 +1298,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ExportIssueDto> sse_decode_list_export_issue_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<FxCatalogEntryInput> sse_decode_list_fx_catalog_entry_input(
     SseDeserializer deserializer,
   );
@@ -1286,6 +1319,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ImportBatchDto> sse_decode_list_import_batch_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ImportRowGroupDto> sse_decode_list_import_row_group_dto(
     SseDeserializer deserializer,
   );
 
@@ -2084,6 +2122,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_export_file_dto(ExportFileDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_export_issue_dto(
+    ExportIssueDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_family_cycle_input(
     FamilyCycleInput self,
     SseSerializer serializer,
@@ -2153,8 +2197,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_import_preflight_dto(
+    ImportPreflightDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_import_report_dto(
     ImportReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_import_row_group_dto(
+    ImportRowGroupDto self,
     SseSerializer serializer,
   );
 
@@ -2336,6 +2392,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_export_issue_dto(
+    List<ExportIssueDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_fx_catalog_entry_input(
     List<FxCatalogEntryInput> self,
     SseSerializer serializer,
@@ -2356,6 +2418,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_import_batch_dto(
     List<ImportBatchDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_import_row_group_dto(
+    List<ImportRowGroupDto> self,
     SseSerializer serializer,
   );
 

@@ -918,7 +918,45 @@ pub(crate) fn delete_backup(dir: String, path: String) -> Result<(), BridgeError
     with_conn(|_| rstar_storage::backup::delete_snapshot(&dir, std::path::Path::new(&path)))
 }
 
-/// 导出 CSV 到 `dir`（`start_ms`/`end_ms` 传 0 = 全部），返回临时路径与笔数。
+/// 导出预检问题项映射（storage → bridge DTO）。
+fn export_issue_dto(issue: rstar_storage::ExportIssue) -> ExportIssueDto {
+    ExportIssueDto {
+        code: issue.code,
+        severity: issue.severity,
+        count: issue.count,
+        reason: issue.reason,
+    }
+}
+
+/// 导出预检 blocking 错误保证以 `EXPORT_ERR:` 开头（剥离 `StorageError::Invalid`
+/// 的「非法数据: 」外壳），多个稳定码按 storage 给出的稳定顺序拼接。
+fn ensure_export_error_prefix(e: BridgeError) -> BridgeError {
+    if e.message.starts_with("EXPORT_ERR:") {
+        return e;
+    }
+    if let Some(pos) = e.message.find("EXPORT_ERR:") {
+        return BridgeError {
+            message: e.message[pos..].to_string(),
+        };
+    }
+    e
+}
+
+/// 导入预检/跳过错误剥离 `StorageError::Invalid` 的「非法数据: 」外壳，保证公开
+/// `BridgeError.message` 以容器稳定前缀 `CSV_ERR:`/`XLSX_ERR:` 开头。
+fn normalize_import_error(e: BridgeError) -> BridgeError {
+    let message = e.message;
+    if let Some(rest) = message.strip_prefix("非法数据: ") {
+        if rest.starts_with("CSV_ERR:") || rest.starts_with("XLSX_ERR:") {
+            return BridgeError {
+                message: rest.to_string(),
+            };
+        }
+    }
+    BridgeError { message }
+}
+
+/// 导出 CSV 到 `dir`（`start_ms`/`end_ms` 传 0 = 全部），返回临时路径、笔数与预检元数据。
 pub(crate) fn export_csv(
     dir: String,
     book_id: i64,
@@ -930,14 +968,14 @@ pub(crate) fn export_csv(
     std::fs::create_dir_all(&dir).map_err(|e| BridgeError {
         message: format!("创建导出目录失败: {e}"),
     })?;
-    with_conn(|conn| {
+    let result = with_conn(|conn| {
         let name = format!(
             "R星记账-{}-{}.csv",
             if start_ms > 0 { "区间" } else { "全部" },
             now_filename()
         );
         let path = dir.join(name);
-        let (rows, sum) = rstar_storage::csvio::export_book_range_to_path(
+        let outcome = rstar_storage::csvio::export_book_range_to_path_outcome(
             conn,
             book_id,
             start_ms,
@@ -945,15 +983,23 @@ pub(crate) fn export_csv(
             utc_offset_ms,
             &path,
         )?;
+        let preflight = outcome.preflight;
         Ok(CsvExportDto {
             path: path.to_string_lossy().to_string(),
-            rows: i64::try_from(rows).unwrap_or(0),
-            amount_sum_cents: sum,
+            rows: i64::try_from(outcome.rows).unwrap_or(0),
+            amount_sum_cents: outcome.amount_sum_cents,
+            format_version: preflight.format_version,
+            needs_v2: preflight.needs_v2,
+            v2_reasons: preflight.v2_reasons,
+            reimportable: preflight.reimportable,
+            issues: preflight.issues.into_iter().map(export_issue_dto).collect(),
+            issues_truncated: preflight.issues_truncated,
         })
-    })
+    });
+    result.map_err(ensure_export_error_prefix)
 }
 
-/// 导出标准 18 列单表 XLSX（工作表 `账单`）。
+/// 导出标准单表 XLSX（工作表 `账单`；v1/v2 由预检自动选择）。
 pub(crate) fn export_xlsx(
     dir: String,
     book_id: i64,
@@ -965,14 +1011,14 @@ pub(crate) fn export_xlsx(
     std::fs::create_dir_all(&dir).map_err(|e| BridgeError {
         message: format!("创建导出目录失败: {e}"),
     })?;
-    with_conn(|conn| {
+    let result = with_conn(|conn| {
         let name = format!(
             "R-star-{}-{}.xlsx",
             if start_ms > 0 { "range" } else { "all" },
             now_filename()
         );
         let path = dir.join(name);
-        let rows = rstar_storage::xlsx_export::export_book_xlsx(
+        let outcome = rstar_storage::xlsx_export::export_book_xlsx_outcome(
             conn,
             book_id,
             start_ms,
@@ -980,11 +1026,19 @@ pub(crate) fn export_xlsx(
             utc_offset_ms,
             &path,
         )?;
+        let preflight = outcome.preflight;
         Ok(ExportFileDto {
             path: path.to_string_lossy().to_string(),
-            rows: i64::try_from(rows).unwrap_or(0),
+            rows: i64::try_from(outcome.rows).unwrap_or(0),
+            format_version: preflight.format_version,
+            needs_v2: preflight.needs_v2,
+            v2_reasons: preflight.v2_reasons,
+            reimportable: preflight.reimportable,
+            issues: preflight.issues.into_iter().map(export_issue_dto).collect(),
+            issues_truncated: preflight.issues_truncated,
         })
-    })
+    });
+    result.map_err(ensure_export_error_prefix)
 }
 
 /// 导入结果（storage → bridge DTO）。
@@ -1061,6 +1115,86 @@ pub(crate) fn import_xlsx(
             Ok(import_report_dto(report))
         },
     )
+}
+
+/// 只读导入预检（当前账本；不取写门、不写 DB/config/批次/指纹）。
+pub(crate) fn import_preflight(
+    path: String,
+    now_ms: i64,
+    utc_offset_ms: i64,
+) -> Result<ImportPreflightDto, BridgeError> {
+    let path = std::path::PathBuf::from(path);
+    let result = with_conn(|conn| {
+        let book_id = current_book_id(conn);
+        let pre = rstar_storage::import_preflight::import_preflight_path(
+            conn,
+            book_id,
+            &path,
+            now_ms,
+            utc_offset_ms,
+        )?;
+        Ok(ImportPreflightDto {
+            book_id: pre.book_id,
+            book_name: pre.book_name,
+            format_version: pre.format_version,
+            source_sha256: pre.source_sha256,
+            total: pre.total,
+            valid_rows: pre.valid_rows,
+            needs_mapping_rows: pre.needs_mapping_rows,
+            invalid_rows: pre.invalid_rows,
+            duplicate_batch_id: pre.duplicate_batch_id,
+            groups: pre
+                .groups
+                .into_iter()
+                .map(|g| ImportRowGroupDto {
+                    kind: g.kind,
+                    lines: g.lines,
+                    parent_line: g.parent_line,
+                    has_invalid_line: g.has_invalid_line,
+                })
+                .collect(),
+            issues: pre
+                .issues
+                .into_iter()
+                .map(|i| CsvRowIssueDto {
+                    line: i.line,
+                    code: i.code,
+                    reason: i.reason,
+                })
+                .collect(),
+            issues_truncated: pre.issues_truncated,
+        })
+    });
+    result.map_err(normalize_import_error)
+}
+
+/// 确认跳过坏行后提交导入（当前账本；写门内重读源文件并完整重校验）。
+pub(crate) fn import_commit_skipping(
+    path: String,
+    now_ms: i64,
+    utc_offset_ms: i64,
+    allow_duplicate: Option<bool>,
+    expected_source_sha256: String,
+    skipped_lines: Vec<i64>,
+) -> Result<ImportReportDto, BridgeError> {
+    let result = with_writable_book_resolved_gate(
+        |conn| Ok(current_book_id(conn)),
+        |conn| {
+            let book_id = current_book_id(conn);
+            let report = rstar_storage::import_preflight::import_commit_skipping_path(
+                conn,
+                book_id,
+                std::path::Path::new(&path),
+                now_ms,
+                utc_offset_ms,
+                allow_duplicate.unwrap_or(false),
+                &expected_source_sha256,
+                &skipped_lines,
+            )?;
+            Ok(import_report_dto(report))
+        },
+    );
+    result.map_err(normalize_import_error)
 }
 
 /// 最近导入批次（含已撤销；按时间倒序）。

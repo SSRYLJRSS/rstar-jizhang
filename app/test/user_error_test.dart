@@ -111,6 +111,110 @@ void main() {
     }
   });
 
+  test('EXPORT_ERR: 全部预检码中英映射、errorText 原码与未知码兜底', () {
+    final expected = <String, String Function(RstarStrings)>{
+      'export_ref_deleted': (s) => s.exportErrRefDeleted,
+      'export_currency_unusable': (s) => s.exportErrCurrencyUnusable,
+      'export_currency_snapshot_missing': (s) =>
+          s.exportErrCurrencySnapshotMissing,
+      'export_group_missing': (s) => s.exportErrGroupMissing,
+      'export_loan_role_unresolved': (s) => s.exportErrLoanRoleUnresolved,
+      'export_refund_inconsistent': (s) => s.exportErrRefundInconsistent,
+      'export_refund_combo_overlap': (s) => s.exportErrRefundComboOverlap,
+      'export_photo_package_v2_required': (s) =>
+          s.exportErrPhotoPackageV2Required,
+      'export_transfer_category_ignored': (s) =>
+          s.exportWarningTransferCategoryIgnored,
+      'export_category_missing': (s) => s.exportWarningCategoryMissing,
+      'export_import_key_plaintext_omitted': (s) =>
+          s.exportWarningImportKeyPlaintextOmitted,
+      'export_refund_group_out_of_scope': (s) =>
+          s.exportWarningRefundGroupOutOfScope,
+      'v2_trigger_loan_role': (s) => s.exportWarningLoanRoleCustom,
+      'v2_trigger_refund': (s) => s.v2ReasonRefund,
+      'v2_trigger_refund_diff': (s) => s.v2ReasonRefundDiff,
+      'v2_trigger_target_amount': (s) => s.v2ReasonTargetAmount,
+      'v2_trigger_combo': (s) => s.v2ReasonCombo,
+      'v2_trigger_due_date': (s) => s.v2ReasonDueDate,
+      'v2_trigger_fee_included': (s) => s.v2ReasonFeeIncluded,
+      'v2_trigger_import_key': (s) => s.v2ReasonImportKey,
+      'v2_trigger_is_reimburse': (s) => s.v2ReasonIsReimburse,
+    };
+    for (final entry in expected.entries) {
+      for (final s in <RstarStrings>[zh, en]) {
+        for (final message in <String>[
+          'EXPORT_ERR:${entry.key}',
+          '非法数据: EXPORT_ERR:${entry.key}: secret detail',
+        ]) {
+          final e = BridgeError(message: message);
+          expect(errorText(e), message);
+          final text = userError(e, s);
+          expect(text, entry.value(s), reason: '$message / ${s.runtimeType}');
+          expect(text, isNot(contains('secret detail')));
+          expect(text, isNot(contains('EXPORT_ERR')));
+          expect(text.trim(), isNotEmpty);
+        }
+      }
+    }
+    for (final s in <RstarStrings>[zh, en]) {
+      // 中英配对非空且不同。
+      expect(
+        zh.exportErrRefundComboOverlap,
+        isNot(equals(en.exportErrRefundComboOverlap)),
+      );
+      expect(s.exportErrRefundComboOverlap, contains(s == zh ? '组合' : 'combo'));
+      expect(
+        s.exportErrCurrencySnapshotMissing,
+        contains(s == zh ? '币种' : 'currency'),
+      );
+      expect(s.exportErrGeneric.trim(), isNotEmpty);
+      // 多个 blocking 码取第一个稳定码。
+      expect(
+        exportErrorText(
+          const BridgeError(
+            message: 'EXPORT_ERR:export_ref_deleted; EXPORT_ERR:export_group_missing',
+          ),
+          s,
+        ),
+        s.exportErrRefDeleted,
+      );
+      // 未知码、缺码回退通用文案且不泄漏原文。
+      for (final raw in <String>[
+        'EXPORT_ERR:__unknown_code__: raw-detail',
+        'EXPORT_ERR:',
+      ]) {
+        final text = userError(
+          BridgeError(message: raw),
+          s,
+          fallback: s.msgSaveFailed,
+        );
+        expect(text, s.exportErrGeneric, reason: raw);
+        expect(text, isNot(contains('raw-detail')));
+      }
+      // 无 `EXPORT_ERR:` 前缀的其他错误仍走各自分类/fallback。
+      expect(
+        userError(
+          const BridgeError(message: 'EXPORT_ERR raw-detail'),
+          s,
+          fallback: s.msgSaveFailed,
+        ),
+        s.msgSaveFailed,
+      );
+      expect(
+        exportErrorText(const BridgeError(message: 'EXPORT_ERR raw'), s),
+        s.exportErrGeneric,
+      );
+      // PHOTO_EXPORT_ERR 不误入 EXPORT_ERR 分派。
+      expect(
+        userError(
+          const BridgeError(message: 'PHOTO_EXPORT_ERR:internal_error: detail'),
+          s,
+        ),
+        isNot(s.exportErrGeneric),
+      );
+    }
+  });
+
   test('.rstar 规则稳定码与阿里云盘异常可稳定分类为本地化文案', () {
     expect(
       userError(const BridgeError(message: 'rules_backup_too_large: 99MB'), zh),

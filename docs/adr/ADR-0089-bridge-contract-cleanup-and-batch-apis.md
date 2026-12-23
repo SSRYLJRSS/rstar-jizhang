@@ -63,7 +63,7 @@
 
 ### 4. 完整机器错误码前缀注册表
 
-基线 `crates/rstar-bridge/src/*.rs`、`crates/rstar-storage/src/*.rs` 与 `app/lib/src/format.dart` 实测既有 5 个前缀；本 ADR 冻结全部 8 个注册前缀（Dart 统一通过 `errorText(e)` / `userError(e, s)` 按稳定码映射，**禁用 `BridgeError.toString()`**）：
+基线 `crates/rstar-bridge/src/*.rs`、`crates/rstar-storage/src/*.rs` 与 `app/lib/src/format.dart` 实测既有 5 个前缀；本 ADR 冻结全部 8 个注册前缀（93-P2-4 追加登记 `EXPORT_ERR:` 一行；Dart 统一通过 `errorText(e)` / `userError(e, s)` 按稳定码映射，**禁用 `BridgeError.toString()`**）：
 
 | 前缀 | 状态 | 典型子码 / 语义 | 关联 ADR |
 |---|---|---|---|
@@ -75,6 +75,7 @@
 | `XLSX_ERR:` | **新增** | 标准 XLSX 导入错误（`invalid_header:`、zip-bomb / 行数超限 / DTD 拒绝等） | ADR-0088 |
 | `RESCUE_ERR:` | **新增** | `corrupt_candidate:` / `rollback_incomplete:` / `rules_rescue_blocked:` 等救援阻断与失败码 | ADR-0087 |
 | `RULE_ERR:` | **新增** | 9 个规则/订阅 API 统一错误前缀 | ADR-0084、本 ADR |
+| `EXPORT_ERR:` | **新增**（93-P2-4） | 导出前预检 blocking 稳定码（`EXPORT_ERR:<code>`，多个按稳定顺序以 `; ` 拼接）：`export_ref_deleted`/`export_currency_unusable`/`export_currency_snapshot_missing`/`export_group_missing`/`export_loan_role_unresolved`/`export_refund_inconsistent`/`export_refund_combo_overlap`/`export_photo_package_v2_required` 等；零文件、`reimportable=false`；Dart `format.dart` 分派与中英 l10n 映射 | ADR-0095 §7 |
 
 ### 5. 删除的 29 个非导入零调用导出 API（A13 / CT-22）
 

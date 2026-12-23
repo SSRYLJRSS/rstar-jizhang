@@ -59,6 +59,10 @@ String userError(Object e, RstarStrings s, {String? fallback}) {
   if (message.contains('FX_ERR:')) return fxErrorText(e, s);
   if (message.contains('RULE_ERR:')) return ruleErrorText(e, s);
   if (message.contains('RESCUE_ERR:')) return rescueErrorText(e, s);
+  if (message.contains('EXPORT_ERR:') &&
+      !message.contains('PHOTO_EXPORT_ERR:')) {
+    return exportErrorText(e, s);
+  }
   if (message.contains('CATEGORY_CHECK_ERR:')) {
     return categoryCheckErrorText(e, s);
   }
@@ -221,6 +225,47 @@ String xlsxErrorText(Object e, RstarStrings s) {
     'invalid_utf8' => s.autoSubErrorInvalidUtf8,
     'duplicate' => s.importDuplicateTitle,
     _ => s.importExportFailed,
+  };
+}
+
+/// 导出预检阻塞错误 → 本地化文案（`EXPORT_ERR:<code>`）。
+///
+/// 多个 blocking 码按稳定顺序以 `; ` 拼接；这里取第一个稳定码映射短句。
+/// 未知码、无前缀或缺失码一律回退 [RstarStrings.exportErrGeneric]，绝不把
+/// 原始诊断串或码展示给用户；注意不能误捕获 `PHOTO_EXPORT_ERR:`。
+String exportErrorText(Object e, RstarStrings s) {
+  final message = e is BridgeError ? e.message : '$e';
+  const marker = 'EXPORT_ERR:';
+  final start = message.indexOf(marker);
+  if (start < 0) return s.exportErrGeneric;
+  final rest = message.substring(start + marker.length);
+  final match = RegExp(r'^[a-z0-9_]+').firstMatch(rest);
+  final code = match?.group(0) ?? '';
+  return switch (code) {
+    'export_ref_deleted' => s.exportErrRefDeleted,
+    'export_currency_unusable' => s.exportErrCurrencyUnusable,
+    'export_currency_snapshot_missing' => s.exportErrCurrencySnapshotMissing,
+    'export_group_missing' => s.exportErrGroupMissing,
+    'export_loan_role_unresolved' => s.exportErrLoanRoleUnresolved,
+    'export_refund_inconsistent' => s.exportErrRefundInconsistent,
+    'export_refund_combo_overlap' => s.exportErrRefundComboOverlap,
+    'export_photo_package_v2_required' => s.exportErrPhotoPackageV2Required,
+    'export_transfer_category_ignored' =>
+      s.exportWarningTransferCategoryIgnored,
+    'export_category_missing' => s.exportWarningCategoryMissing,
+    'export_import_key_plaintext_omitted' =>
+      s.exportWarningImportKeyPlaintextOmitted,
+    'export_refund_group_out_of_scope' => s.exportWarningRefundGroupOutOfScope,
+    'v2_trigger_loan_role' => s.exportWarningLoanRoleCustom,
+    'v2_trigger_refund' => s.v2ReasonRefund,
+    'v2_trigger_refund_diff' => s.v2ReasonRefundDiff,
+    'v2_trigger_target_amount' => s.v2ReasonTargetAmount,
+    'v2_trigger_combo' => s.v2ReasonCombo,
+    'v2_trigger_due_date' => s.v2ReasonDueDate,
+    'v2_trigger_fee_included' => s.v2ReasonFeeIncluded,
+    'v2_trigger_import_key' => s.v2ReasonImportKey,
+    'v2_trigger_is_reimburse' => s.v2ReasonIsReimburse,
+    _ => s.exportErrGeneric,
   };
 }
 

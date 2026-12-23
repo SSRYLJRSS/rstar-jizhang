@@ -974,6 +974,28 @@ abstract class RstarStrings {
   String get csvLegacyRemovedColumns;
   String get csvV3Unsupported;
   String get csvErrGeneric;
+  String get exportErrGeneric;
+  String get exportErrRefDeleted;
+  String get exportErrCurrencyUnusable;
+  String get exportErrCurrencySnapshotMissing;
+  String get exportErrGroupMissing;
+  String get exportErrLoanRoleUnresolved;
+  String get exportErrRefundInconsistent;
+  String get exportErrRefundComboOverlap;
+  String get exportErrPhotoPackageV2Required;
+  String get exportWarningTransferCategoryIgnored;
+  String get exportWarningCategoryMissing;
+  String get exportWarningImportKeyPlaintextOmitted;
+  String get exportWarningRefundGroupOutOfScope;
+  String get exportWarningLoanRoleCustom;
+  String get v2ReasonRefund;
+  String get v2ReasonRefundDiff;
+  String get v2ReasonTargetAmount;
+  String get v2ReasonCombo;
+  String get v2ReasonDueDate;
+  String get v2ReasonFeeIncluded;
+  String get v2ReasonImportKey;
+  String get v2ReasonIsReimburse;
   String get importSkippedMemberSplit;
   String get importDroppedTagsShops;
   String get memberErrGeneric;
@@ -6121,6 +6143,53 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get csvErrGeneric => 'CSV 文件不受支持';
   @override
+  String get exportErrGeneric => '导出被阻止，请检查数据后重试';
+  @override
+  String get exportErrRefDeleted => '有账户、分类或成员已被删除或不存在，请先恢复或修正流水后再导出';
+  @override
+  String get exportErrCurrencyUnusable =>
+      '有币种已停用或设置不支持导出，请启用币种或改用 0 或 2 位小数的币种';
+  @override
+  String get exportErrCurrencySnapshotMissing =>
+      '外币金额或汇率快照缺失或不正确，请修正该行币种或补齐原币金额与汇率';
+  @override
+  String get exportErrGroupMissing => '部分支出或收入缺少分类大类，请先补全分类';
+  @override
+  String get exportErrLoanRoleUnresolved => '无法确定借贷方向，请先设置借贷方向或修正分类';
+  @override
+  String get exportErrRefundInconsistent => '退款数据不一致，请先修复退款记录';
+  @override
+  String get exportErrRefundComboOverlap => '该行既属于组合支付又涉及退款，请先移除组合归属或处理退款后再导出';
+  @override
+  String get exportErrPhotoPackageV2Required =>
+      '当前内容需新版格式，暂不能带图片导出，请改用 CSV/XLSX 或整库备份';
+  @override
+  String get exportWarningTransferCategoryIgnored => '转账行的分类已忽略';
+  @override
+  String get exportWarningCategoryMissing => '部分行未填小类，仍可继续导出';
+  @override
+  String get exportWarningImportKeyPlaintextOmitted => '旧版去重键未导出，避免泄露订单号';
+  @override
+  String get exportWarningRefundGroupOutOfScope => '部分退款组因父单不在所选时间范围而未导出';
+  @override
+  String get exportWarningLoanRoleCustom => '自定义借贷分类会按新版格式保存借贷方向';
+  @override
+  String get v2ReasonRefund => '含退款数据，文件将使用新版格式';
+  @override
+  String get v2ReasonRefundDiff => '含退款差额，文件将使用新版格式';
+  @override
+  String get v2ReasonTargetAmount => '含转账或借贷双方金额，文件将使用新版格式';
+  @override
+  String get v2ReasonCombo => '含组合支付，文件将使用新版格式';
+  @override
+  String get v2ReasonDueDate => '含还款到期日，文件将使用新版格式';
+  @override
+  String get v2ReasonFeeIncluded => '含手续费计入金额，文件将使用新版格式';
+  @override
+  String get v2ReasonImportKey => '含新版去重键，文件将使用新版格式';
+  @override
+  String get v2ReasonIsReimburse => '含报销标记差异，文件将使用新版格式';
+  @override
   String get importSkippedMemberSplit => '已跳过旧成员分摊记录';
   @override
   String get importDroppedTagsShops => '已丢弃旧标签/商家数据';
@@ -10649,6 +10718,72 @@ class RstarStringsEn extends RstarStrings {
       'CSV v3 is no longer supported; export again with this version';
   @override
   String get csvErrGeneric => 'Unsupported CSV file';
+  @override
+  String get exportErrGeneric =>
+      'Export was blocked. Check the data and try again.';
+  @override
+  String get exportErrRefDeleted =>
+      'A referenced account, category, or member was deleted or is missing. Restore it, then export again.';
+  @override
+  String get exportErrCurrencyUnusable =>
+      'A currency is disabled or not supported for export. Enable it or switch to a currency with 0 or 2 decimals.';
+  @override
+  String get exportErrCurrencySnapshotMissing =>
+      'The foreign currency amount or exchange rate is missing or invalid. Fix the entry currency or complete the original amount and exchange rate.';
+  @override
+  String get exportErrGroupMissing =>
+      'An expense or income entry has no category group. Choose a category group first.';
+  @override
+  String get exportErrLoanRoleUnresolved =>
+      'The loan direction could not be determined. Set the loan direction or fix the category first.';
+  @override
+  String get exportErrRefundInconsistent =>
+      'Refund data is inconsistent. Fix the refund entries first.';
+  @override
+  String get exportErrRefundComboOverlap =>
+      'This entry is both part of a combo payment and a refund. Remove it from the combo or resolve the refund before exporting.';
+  @override
+  String get exportErrPhotoPackageV2Required =>
+      'This content needs the new format and cannot be included in a photo export yet. Use CSV/XLSX or a full backup instead.';
+  @override
+  String get exportWarningTransferCategoryIgnored =>
+      'The category on a transfer entry was ignored.';
+  @override
+  String get exportWarningCategoryMissing =>
+      'Some entries have no subcategory. They can still be exported.';
+  @override
+  String get exportWarningImportKeyPlaintextOmitted =>
+      'A legacy duplicate-check key was left out to avoid exposing an order number.';
+  @override
+  String get exportWarningRefundGroupOutOfScope =>
+      'Some refund groups were left out because the parent entry is outside the selected time range.';
+  @override
+  String get exportWarningLoanRoleCustom =>
+      'Custom loan categories are saved with an explicit direction in the new format.';
+  @override
+  String get v2ReasonRefund =>
+      'Contains refund data. The file will use the new format.';
+  @override
+  String get v2ReasonRefundDiff =>
+      'Contains a refund difference. The file will use the new format.';
+  @override
+  String get v2ReasonTargetAmount =>
+      'Contains transfer or loan two-sided amounts. The file will use the new format.';
+  @override
+  String get v2ReasonCombo =>
+      'Contains combo payments. The file will use the new format.';
+  @override
+  String get v2ReasonDueDate =>
+      'Contains loan due dates. The file will use the new format.';
+  @override
+  String get v2ReasonFeeIncluded =>
+      'Contains fee-included amounts. The file will use the new format.';
+  @override
+  String get v2ReasonImportKey =>
+      'Contains new-format duplicate-check keys. The file will use the new format.';
+  @override
+  String get v2ReasonIsReimburse =>
+      'Contains reimbursement flag differences. The file will use the new format.';
   @override
   String get importSkippedMemberSplit => 'Legacy member split rows skipped';
   @override
