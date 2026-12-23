@@ -17,15 +17,15 @@ use sha2::{Digest, Sha256};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-use crate::csvio::{standard_csv_prefix, standard_csv_row};
-use crate::export_preflight::{export_preflight, ExportScope};
+use crate::csvio::{standard_csv_prefix, standard_csv_row, standard_v2_csv_prefix};
+use crate::export_preflight::{build_v2_cells, prepare_export_selection, ExportScope};
 use crate::photo_package::{
     MAX_MANIFEST_BYTES, MAX_PHOTOS, MAX_PHOTOS_TOTAL_BYTES, MAX_SKIP_ITEMS, MAX_ZIP_BYTES,
     MAX_ZIP_ENTRIES,
 };
 use crate::photo_sync::{current_generation_state, photo_key_of, CurrentGenerationState};
 use crate::tabular_import::{
-    query_standard_export_rows_with_meta, StandardExportRow, MAX_DATA_ROWS, STANDARD_COLUMN_COUNT,
+    query_standard_export_rows_with_meta, StandardExportRow, MAX_DATA_ROWS,
 };
 use crate::StorageError;
 
@@ -176,10 +176,10 @@ pub struct PhotoExportOptions {
     pub available_bytes: i64,
 }
 
-/// 一条导出业务流水行（18 列 + 导出元数据）。
+/// 一条导出业务流水行（18/29 列 + 导出元数据）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhotoExportRow {
-    /// 导出数据行号（1 起）。
+    /// 导出数据行号（1 起，按完整导出账本计数）。
     pub data_row: i64,
     /// 明细主键。
     pub detail_id: i64,
@@ -187,8 +187,8 @@ pub struct PhotoExportRow {
     pub source_batch_id: i64,
     /// 原始 `img_json`。
     pub img_json: Option<String>,
-    /// 18 列标准值。
-    pub cells: [String; STANDARD_COLUMN_COUNT],
+    /// 标准 18 列（v1）或 29 列（v2）值。
+    pub cells: Vec<String>,
 }
 
 /// 快照时的当前照片代状态。
@@ -205,7 +205,9 @@ pub enum PhotoExportGeneration {
 pub struct PhotoExportSnapshot {
     /// 导出参数。
     pub opts: PhotoExportOptions,
-    /// 按 `time_ms ASC, id ASC` 排序的业务行。
+    /// 包格式版本（`"v1"` 或 `"v2"`）。
+    pub format_version: String,
+    /// 按 `time_ms ASC, id ASC` 排序的业务行（v2 含退款行）。
     pub rows: Vec<PhotoExportRow>,
     /// 快照时的当前照片代。
     pub generation: PhotoExportGeneration,
@@ -258,19 +260,49 @@ pub fn build_photo_export_snapshot(
     if exists.is_none() {
         return Err(export_err("book_not_found", "账本不存在或已删除"));
     }
-    let rows_meta =
-        query_standard_export_rows_with_meta(conn, opts.book_id, None, None, opts.utc_offset_ms)?;
-    if rows_meta.len() > MAX_DATA_ROWS {
-        return Err(export_err("export_limit_exceeded", "业务流水超过上限"));
-    }
-    // 同一内部预检：任何阻塞（含 v2 触发内容需 photo-package-v2）都在写文件前拒绝。
-    let _preflight = export_preflight(conn, opts.book_id, 0, 0, ExportScope::PhotoPackage)?;
-    let mut rows = Vec::with_capacity(rows_meta.len());
-    for (index, row) in rows_meta.into_iter().enumerate() {
-        let data_row = i64::try_from(index.saturating_add(1))
-            .map_err(|_| export_err("export_limit_exceeded", "业务流水超过上限"))?;
-        rows.push(export_row(data_row, row));
-    }
+    // 同一内部预检：结构/引用/退款一致性阻塞在写文件前拒绝；v2 触发内容输出 v2 包。
+    let (preflight, selected_rows, _sum) =
+        prepare_export_selection(conn, opts.book_id, 0, 0, ExportScope::PhotoPackage)?;
+    let (format_version, rows) = if preflight.needs_v2 {
+        if selected_rows.len() > MAX_DATA_ROWS {
+            return Err(export_err("export_limit_exceeded", "业务流水超过上限"));
+        }
+        let cells = build_v2_cells(conn, opts.book_id, opts.utc_offset_ms, &selected_rows)?;
+        if cells.len() != selected_rows.len() {
+            return Err(export_err("internal_error", "v2 导出序列化行数不一致"));
+        }
+        let mut rows = Vec::with_capacity(selected_rows.len());
+        for (index, (row, cells)) in selected_rows.into_iter().zip(cells).enumerate() {
+            let data_row = i64::try_from(index.saturating_add(1))
+                .map_err(|_| export_err("export_limit_exceeded", "业务流水超过上限"))?;
+            rows.push(PhotoExportRow {
+                data_row,
+                detail_id: row.detail.id,
+                source_batch_id: row.detail.import_batch_id.unwrap_or(0),
+                img_json: row.detail.img_json,
+                cells: cells.to_vec(),
+            });
+        }
+        ("v2".to_string(), rows)
+    } else {
+        let rows_meta = query_standard_export_rows_with_meta(
+            conn,
+            opts.book_id,
+            None,
+            None,
+            opts.utc_offset_ms,
+        )?;
+        if rows_meta.len() > MAX_DATA_ROWS {
+            return Err(export_err("export_limit_exceeded", "业务流水超过上限"));
+        }
+        let mut rows = Vec::with_capacity(rows_meta.len());
+        for (index, row) in rows_meta.into_iter().enumerate() {
+            let data_row = i64::try_from(index.saturating_add(1))
+                .map_err(|_| export_err("export_limit_exceeded", "业务流水超过上限"))?;
+            rows.push(export_row(data_row, row));
+        }
+        ("v1".to_string(), rows)
+    };
     let generation = match current_generation_state(&opts.photo_root) {
         CurrentGenerationState::Valid(generation) => {
             let photos_dir = opts.photo_root.join(generation).join("photos");
@@ -284,6 +316,7 @@ pub fn build_photo_export_snapshot(
     };
     Ok(PhotoExportSnapshot {
         opts,
+        format_version,
         rows,
         generation,
     })
@@ -295,7 +328,7 @@ fn export_row(data_row: i64, row: StandardExportRow) -> PhotoExportRow {
         detail_id: row.detail_id,
         source_batch_id: row.import_batch_id,
         img_json: row.img_json,
-        cells: row.cells,
+        cells: row.cells.to_vec(),
     }
 }
 
@@ -855,6 +888,14 @@ fn ensure_skip_room(plan: &ExportPlan) -> Result<(), StorageError> {
     Ok(())
 }
 
+fn export_row_allows_photos(snapshot: &PhotoExportSnapshot, row: &PhotoExportRow) -> bool {
+    if snapshot.format_version == "v2" {
+        row.cells.get(18).map(|c| c.trim()) == Some("普通")
+    } else {
+        true
+    }
+}
+
 fn scan_plan(
     snapshot: &PhotoExportSnapshot,
     hooks: &PhotoExportHooks<'_>,
@@ -869,91 +910,93 @@ fn scan_plan(
         if hooks.canceled() {
             return Err(export_err("canceled", "导出已取消"));
         }
-        match parse_row_refs(row.img_json.as_deref()) {
-            RowRefs::NoPhotos => {}
-            RowRefs::WholeRowInvalid => {
-                ensure_skip_room(&plan)?;
-                plan.invalid
-                    .push(skip_item(row, None, None, "", "invalid_img_json"));
-            }
-            RowRefs::Items(items) => {
-                let mut order = 0i64;
-                for item in items {
-                    if hooks.canceled() {
-                        return Err(export_err("canceled", "导出已取消"));
-                    }
-                    match item {
-                        ParsedRef::Invalid {
-                            source_order,
-                            source_index,
-                            reason,
-                        } => {
-                            ensure_skip_room(&plan)?;
-                            plan.invalid.push(skip_item(
-                                row,
-                                Some(source_order),
-                                Some(source_index),
-                                "",
-                                reason,
-                            ));
+        if export_row_allows_photos(snapshot, row) {
+            match parse_row_refs(row.img_json.as_deref()) {
+                RowRefs::NoPhotos => {}
+                RowRefs::WholeRowInvalid => {
+                    ensure_skip_room(&plan)?;
+                    plan.invalid
+                        .push(skip_item(row, None, None, "", "invalid_img_json"));
+                }
+                RowRefs::Items(items) => {
+                    let mut order = 0i64;
+                    for item in items {
+                        if hooks.canceled() {
+                            return Err(export_err("canceled", "导出已取消"));
                         }
-                        ParsedRef::Valid {
-                            key, source_order, ..
-                        } => {
-                            let Some(dir) = photos_dir else {
-                                return Err(export_err(
-                                    "invalid_current_generation",
-                                    "当前照片代不存在或非法",
+                        match item {
+                            ParsedRef::Invalid {
+                                source_order,
+                                source_index,
+                                reason,
+                            } => {
+                                ensure_skip_room(&plan)?;
+                                plan.invalid.push(skip_item(
+                                    row,
+                                    Some(source_order),
+                                    Some(source_index),
+                                    "",
+                                    reason,
                                 ));
-                            };
-                            plan.referenced_photos = plan.referenced_photos.saturating_add(1);
-                            let source_path = dir.join(&key);
-                            match inspect_photo(&source_path) {
-                                PhotoProbe::Missing => {
-                                    ensure_skip_room(&plan)?;
-                                    plan.missing.push(skip_item(
-                                        row,
-                                        Some(source_order),
-                                        None,
-                                        &key,
-                                        "missing_file",
+                            }
+                            ParsedRef::Valid {
+                                key, source_order, ..
+                            } => {
+                                let Some(dir) = photos_dir else {
+                                    return Err(export_err(
+                                        "invalid_current_generation",
+                                        "当前照片代不存在或非法",
                                     ));
-                                }
-                                PhotoProbe::Unsupported(reason) => {
-                                    ensure_skip_room(&plan)?;
-                                    plan.unsupported.push(skip_item(
-                                        row,
-                                        Some(source_order),
-                                        None,
-                                        &key,
-                                        reason,
-                                    ));
-                                }
-                                PhotoProbe::Included { ext, size, sha256 } => {
-                                    order = order.checked_add(1).ok_or_else(|| {
-                                        export_err("export_limit_exceeded", "随包图片超过上限")
-                                    })?;
-                                    let rel_path = format!(
-                                        "photos/r{}/{}_{}.{}",
-                                        row.data_row, order, sha256, ext
-                                    );
-                                    plan.included.push(IncludedPhoto {
-                                        data_row: row.data_row,
-                                        order,
-                                        rel_path,
-                                        sha256,
-                                        ext,
-                                        size,
-                                        source_path,
-                                    });
-                                    plan.photo_bytes = plan.photo_bytes.saturating_add(size);
-                                    if plan.included.len() > MAX_PHOTOS
-                                        || plan.photo_bytes > MAX_PHOTOS_TOTAL_BYTES
-                                    {
-                                        return Err(export_err(
-                                            "export_limit_exceeded",
-                                            "随包图片数量或字节超过上限",
+                                };
+                                plan.referenced_photos = plan.referenced_photos.saturating_add(1);
+                                let source_path = dir.join(&key);
+                                match inspect_photo(&source_path) {
+                                    PhotoProbe::Missing => {
+                                        ensure_skip_room(&plan)?;
+                                        plan.missing.push(skip_item(
+                                            row,
+                                            Some(source_order),
+                                            None,
+                                            &key,
+                                            "missing_file",
                                         ));
+                                    }
+                                    PhotoProbe::Unsupported(reason) => {
+                                        ensure_skip_room(&plan)?;
+                                        plan.unsupported.push(skip_item(
+                                            row,
+                                            Some(source_order),
+                                            None,
+                                            &key,
+                                            reason,
+                                        ));
+                                    }
+                                    PhotoProbe::Included { ext, size, sha256 } => {
+                                        order = order.checked_add(1).ok_or_else(|| {
+                                            export_err("export_limit_exceeded", "随包图片超过上限")
+                                        })?;
+                                        let rel_path = format!(
+                                            "photos/r{}/{}_{}.{}",
+                                            row.data_row, order, sha256, ext
+                                        );
+                                        plan.included.push(IncludedPhoto {
+                                            data_row: row.data_row,
+                                            order,
+                                            rel_path,
+                                            sha256,
+                                            ext,
+                                            size,
+                                            source_path,
+                                        });
+                                        plan.photo_bytes = plan.photo_bytes.saturating_add(size);
+                                        if plan.included.len() > MAX_PHOTOS
+                                            || plan.photo_bytes > MAX_PHOTOS_TOTAL_BYTES
+                                        {
+                                            return Err(export_err(
+                                                "export_limit_exceeded",
+                                                "随包图片数量或字节超过上限",
+                                            ));
+                                        }
                                     }
                                 }
                             }
@@ -1035,8 +1078,15 @@ fn push_skip_array(out: &mut String, items: &[PhotoExportSkipItem]) {
 }
 
 fn serialize_manifest(snapshot: &PhotoExportSnapshot, plan: &ExportPlan) -> String {
+    let manifest_format = if snapshot.format_version == "v2" {
+        "photo-package-v2"
+    } else {
+        "photo-package-v1"
+    };
     let mut out = String::new();
-    out.push_str("{\"format\":\"photo-package-v1\",\"kind\":\"export\",\"exported_at_ms\":");
+    out.push_str("{\"format\":\"");
+    out.push_str(manifest_format);
+    out.push_str("\",\"kind\":\"export\",\"exported_at_ms\":");
     out.push_str(&snapshot.opts.exported_at_ms.to_string());
     out.push_str(",\"ledger_file\":\"ledger.csv\",\"ledger_rows\":");
     out.push_str(&snapshot.rows.len().to_string());
@@ -1069,9 +1119,17 @@ fn serialize_photos_csv(included: &[IncludedPhoto]) -> String {
     out
 }
 
-fn ledger_csv_size(rows: &[PhotoExportRow]) -> u64 {
-    let mut total = standard_csv_prefix().len() as u64;
-    for row in rows {
+fn ledger_csv_prefix(snapshot: &PhotoExportSnapshot) -> String {
+    if snapshot.format_version == "v2" {
+        standard_v2_csv_prefix()
+    } else {
+        standard_csv_prefix()
+    }
+}
+
+fn ledger_csv_size(snapshot: &PhotoExportSnapshot) -> u64 {
+    let mut total = ledger_csv_prefix(snapshot).len() as u64;
+    for row in &snapshot.rows {
         total = total.saturating_add(standard_csv_row(&row.cells).len() as u64);
     }
     total
@@ -1099,7 +1157,7 @@ fn finalize_scan(
         return Err(export_err("export_limit_exceeded", "ZIP 条目数超过上限"));
     }
     let photos_csv = serialize_photos_csv(&plan.included);
-    let ledger_csv_bytes = ledger_csv_size(&snapshot.rows);
+    let ledger_csv_bytes = ledger_csv_size(snapshot);
     let zip_bytes = measure_zip_size(snapshot, &plan, &manifest_text, &photos_csv)?;
     if zip_bytes > MAX_ZIP_BYTES {
         return Err(export_err("export_limit_exceeded", "ZIP 文件超过 64 MiB"));
@@ -1250,7 +1308,7 @@ fn write_zip_entries<W: Write + Seek>(
     check_cancel(&mode)?;
     zip.start_file("ledger.csv", text_opts)
         .map_err(zip_write_err)?;
-    let prefix = standard_csv_prefix();
+    let prefix = ledger_csv_prefix(snapshot);
     zip.write_all(prefix.as_bytes()).map_err(zip_write_err)?;
     for (index, row) in snapshot.rows.iter().enumerate() {
         check_cancel(&mode)?;

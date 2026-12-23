@@ -417,8 +417,8 @@ def render_description(skill_key, manifest):
         third = "、".join(row["third_party_sources"])
         return (
             "把第三方账单和旧版 Rstar 导出转换为冻结的 18 列 standard-ledger-v1 CSV/XLSX，"
-            "支持 29 列 standard-ledger-v2 离线校验与 h1: 导入键生成（v2 需新版 Rstar，"
-            "App 侧 v2 导入导出由后续卡落地），并提供 photo-package-v1 图文包制作、导出与离线校验"
+            "支持 29 列 standard-ledger-v2 离线校验、无损互转与 h1: 导入键生成，"
+            "并提供 photo-package-v1 与 photo-package-v2 图文包的导入制作、导出制作与离线校验"
             "（本地离线、Python 3.8+ 零依赖）。两条路径：固定适配器（有版本与合成夹具）自动转换"
             + fixed
             + "；"

@@ -89,17 +89,17 @@
         }
       ],
       "capabilities": [
-        "standard-ledger-v1 18 列与 standard-ledger-v2 29 列 CSV/XLSX 校验与无损互转（v2 需新版 Rstar，App 侧 v2 导入导出由后续卡实现）",
+        "standard-ledger-v1 18 列与 standard-ledger-v2 29 列 CSV/XLSX 校验与无损互转",
         "h1: 导入键生成/校验与文件内重复报告（v1 输出不承载 h1:）",
         "固定适配器（有版本与合成夹具）转换旧 Rstar CSV 与旧 6 表 XLSX（小星记账待补依据+夹具）",
         "9 类第三方来源逐表头说明 + mapping 草案 + 用户确认 + 脚本重放",
-        "photo-package-v1 图文包制作、导出与离线校验"
+        "photo-package-v1 与 photo-package-v2 图文包制作、导出与离线校验（按内嵌账本版本识别，v2 仅普通行可挂图）"
       ],
       "limitations": [
         "模型只提 mapping 草案，未确认草案仅标 draft，不能交付",
         "不猜歧义金额/日期，不编造源文件未出现的列",
         "App 不做第三方直导",
-        "v2 只做文件校验与导入键生成，不导出 App 账本、不写 App 数据库、不实现 App 导出前预检或 photo-package-v2",
+        "v2 与 photo-package-v2 只做本地文件校验与转换；脚本不导出 App 账本、不写 App 数据库、不实现 App 导出前预检",
         "所有表格/photo 校验命令必须带严格 --ledger-context，不保留无 context 通过路径",
         "脚本零第三方依赖、零联网、零子进程、只读输入"
       ],

@@ -87,6 +87,10 @@ def _detect_layout(root):
             "photo_spec_sha": os.path.join(root, "docs", "import", "photo-package-v1.sha256"),
             "photo_ref_md": os.path.join(skill_dir, "references", "photo-package-v1.md"),
             "photo_ref_sha": os.path.join(skill_dir, "references", "photo-package-v1.sha256"),
+            "photo_v2_spec_md": os.path.join(root, "docs", "import", "photo-package-v2.md"),
+            "photo_v2_spec_sha": os.path.join(root, "docs", "import", "photo-package-v2.sha256"),
+            "photo_v2_ref_md": os.path.join(skill_dir, "references", "photo-package-v2.md"),
+            "photo_v2_ref_sha": os.path.join(skill_dir, "references", "photo-package-v2.sha256"),
             "skill_dir": skill_dir,
         }
     packed_spec = os.path.join(root, "references", "standard-ledger-v1.md")
@@ -105,6 +109,10 @@ def _detect_layout(root):
             "photo_spec_sha": os.path.join(root, "references", "photo-package-v1.sha256"),
             "photo_ref_md": os.path.join(root, "references", "photo-package-v1.md"),
             "photo_ref_sha": os.path.join(root, "references", "photo-package-v1.sha256"),
+            "photo_v2_spec_md": os.path.join(root, "references", "photo-package-v2.md"),
+            "photo_v2_spec_sha": os.path.join(root, "references", "photo-package-v2.sha256"),
+            "photo_v2_ref_md": os.path.join(root, "references", "photo-package-v2.md"),
+            "photo_v2_ref_sha": os.path.join(root, "references", "photo-package-v2.sha256"),
             "skill_dir": root,
         }
     return None
@@ -206,6 +214,28 @@ def test_spec_checksum(layout):
         _assert(photo_ref_md == photo_md, "references/photo-package-v1.md differs from docs/import")
         _assert(photo_ref_sha == photo_sha, "references/photo-package-v1.sha256 differs from docs/import")
 
+    with open(layout["photo_v2_spec_md"], "rb") as h:
+        photo_v2_md = h.read()
+    with open(layout["photo_v2_spec_sha"], "rb") as h:
+        photo_v2_sha = h.read()
+    _assert(b"\r" not in photo_v2_md, "photo v2 spec markdown must use LF line endings")
+    _assert(b"\r" not in photo_v2_sha, "photo v2 spec sha256 file must use LF line endings")
+    photo_v2_sha_text = photo_v2_sha.decode("utf-8")
+    photo_v2_digest = ledger_common.verify_photo_v2_spec_sha(photo_v2_md, photo_v2_sha_text)
+    _assert(photo_v2_digest is not None, "photo v2 spec markdown sha256 mismatch")
+    photo_v2_crlf = photo_v2_md.replace(b"\n", b"\r\n")
+    _assert(
+        ledger_common.verify_photo_v2_spec_sha(photo_v2_crlf, photo_v2_sha_text) is None,
+        "verify_photo_v2_spec_sha must reject CRLF spec markdown",
+    )
+    if layout["mode"] == "repo":
+        with open(layout["photo_v2_ref_md"], "rb") as h:
+            photo_v2_ref_md = h.read()
+        with open(layout["photo_v2_ref_sha"], "rb") as h:
+            photo_v2_ref_sha = h.read()
+        _assert(photo_v2_ref_md == photo_v2_md, "references/photo-package-v2.md differs from docs/import")
+        _assert(photo_v2_ref_sha == photo_v2_sha, "references/photo-package-v2.sha256 differs from docs/import")
+
     with open(layout["v2_spec_md"], "rb") as h:
         v2_md = h.read()
     with open(layout["v2_spec_sha"], "rb") as h:
@@ -227,7 +257,7 @@ def test_spec_checksum(layout):
             v2_ref_sha = h.read()
         _assert(v2_ref_md == v2_md, "references/standard-ledger-v2.md differs from docs/import")
         _assert(v2_ref_sha == v2_sha, "references/standard-ledger-v2.sha256 differs from docs/import")
-    return digest, photo_digest, v2_digest
+    return digest, photo_digest, v2_digest, photo_v2_digest
 
 
 def test_ast_purity(layout):
@@ -659,11 +689,13 @@ def test_v2_security_and_cli(layout):
         _assert(c2_key.startswith("c2:") and len(c2_key) == 67, "c2 combo key shape mismatch")
         checks += 1
 
-        try:
-            build_photo_package._load_standard_ledger(v2_csv, _strict_context_fixture())
-            _assert(False, "photo-package-v1 build path accepted v2 ledger")
-        except ledger_common.LedgerIOError as exc:
-            _assert(exc.code == "invalid_header", "photo-package-v1 v2 rejection code mismatch")
+        ledger_fmt, v2_row_count, v2_ordinary = build_photo_package._load_standard_ledger(
+            v2_csv, ledger_common.normalize_ledger_context(_strict_context_fixture())
+        )
+        _assert(
+            ledger_fmt == "csv" and v2_row_count == 7 and v2_ordinary == {1, 2, 3, 6, 7},
+            "photo build v2 ledger acceptance or ordinary row derivation mismatch",
+        )
         checks += 1
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -1057,7 +1089,67 @@ def _synthetic_ledger_row(index):
     ]
 
 
-def _write_synthetic_ledger(path, count, ledger_format, high_ratio=False):
+def _synthetic_v2_key(token):
+    return "h2:" + hashlib.sha256(("rstar-photo-v2-" + token).encode("utf-8")).hexdigest()
+
+
+def _synthetic_v2_row(index, count):
+    row_key = _synthetic_v2_key("row%d" % (index + 1))
+    parent_key = _synthetic_v2_key("row1")
+    if index == 0:
+        base = _synthetic_ledger_row(index)
+        extras = ["普通", row_key, "", "", "", "", "", "", "", "", ""]
+        return base + extras
+    if index == 1 and count >= 2:
+        return [
+            "支出", "2026-08-15 11:00:00", "", "", "1.00", "示例银行卡",
+            "", "", "", "", "", "", "合成退款子单", "", "", "", "", "",
+            "退款子单", row_key, parent_key, "", "", "", "", "", "", "", "",
+        ]
+    if index == 2 and count >= 3:
+        base = _synthetic_ledger_row(index)
+        extras = ["普通", row_key, "", "", "", "", "", "", "", "", ""]
+        return base + extras
+    if index == 3 and count >= 4:
+        return [
+            "支出", "2026-08-15 11:05:00", "", "", "0.50", "示例银行卡",
+            "", "", "", "", "", "", "合成退款差额", "", "", "", "", "",
+            "退款差额", row_key, parent_key, "", "", "", "", "", "", "", "",
+        ]
+    base = _synthetic_ledger_row(index)
+    extras = ["普通", row_key, "", "", "", "", "", "", "", "", ""]
+    return base + extras
+
+
+def _write_synthetic_ledger(path, count, ledger_format, high_ratio=False, ledger_version="v1"):
+    if ledger_version in ("v2", "v3"):
+        rows = [_synthetic_v2_row(i, count) for i in range(count)]
+        marker = (
+            ledger_common.STANDARD_LEDGER_V2_MARKER
+            if ledger_version == "v2"
+            else "#rstar-standard-ledger-v3"
+        )
+        if ledger_format == "xlsx":
+            data = ledger_common.write_xlsx_bytes(
+                ledger_common.STANDARD_HEADERS_V2,
+                rows,
+                leading_rows=[[marker]],
+            )
+            if high_ratio:
+                data = _inflate_xlsx_for_outer_ratio(data)
+            with open(path, "wb") as handle:
+                handle.write(data)
+        else:
+            with open(path, "wb") as handle:
+                handle.write(
+                    ledger_common.write_csv_bytes(
+                        ledger_common.STANDARD_HEADERS_V2,
+                        rows,
+                        include_bom=True,
+                        leading_rows=[[marker]],
+                    )
+                )
+        return
     rows = [_synthetic_ledger_row(i) for i in range(count)]
     if ledger_format == "xlsx":
         data = ledger_common.write_xlsx_bytes(ledger_common.STANDARD_HEADERS, rows)
@@ -1150,6 +1242,7 @@ def _prepare_inputs(case, work_dir, context_obj=None):
         case.get("ledger_rows", 1),
         ledger_format,
         high_ratio=case.get("high_ratio", False),
+        ledger_version=case.get("ledger_version", "v1"),
     )
     mapping_path = os.path.join(work_dir, "mapping.csv")
     _write_synthetic_mapping(mapping_path, _expand_case_mapping(case))
@@ -1238,6 +1331,24 @@ def _exec_build_case(case, work_dir, context_obj=None):
     result = validate_photo_package.validate_photo_package_file(out_path, ledger_ctx)
     _assert(result["ok"], "vector %s: built package invalid: %s" % (case["id"], result["errors"]))
     entries, _infos = _read_zip_dict(out_path)
+    expected_version = case.get("ledger_version", "v1")
+    ledger_name = "ledger.csv" if "ledger.csv" in entries else "ledger.xlsx"
+    _assert(ledger_name in entries, "vector %s: built package has no ledger" % case["id"])
+    if ledger_name == "ledger.csv":
+        packed_version, _packed_header, _packed_rows = ledger_common.read_csv_bytes_ex(entries[ledger_name])
+    else:
+        _sheet, packed_version, _packed_header, _packed_rows, _legacy = ledger_common.read_xlsx_bytes_ex(
+            entries[ledger_name]
+        )
+    _assert(
+        packed_version == expected_version,
+        "vector %s: packaged ledger version %s expected %s" % (case["id"], packed_version, expected_version),
+    )
+    with open(ledger_path, "rb") as handle:
+        _assert(
+            entries[ledger_name] == handle.read(),
+            "vector %s: build altered raw ledger bytes" % case["id"],
+        )
     photo_rows = _parse_package_photos(entries)
     if "expect_photos_orders" in case:
         actual = [[row[0], row[1]] for row in photo_rows]
@@ -1281,6 +1392,37 @@ def _exec_export_case(case, work_dir, context_obj=None):
     entries, _infos = _read_zip_dict(out_path)
     photo_rows = _parse_package_photos(entries)
     manifest = json.loads(entries["export-manifest.json"].decode("utf-8"))
+    expected_version = case.get("ledger_version", "v1")
+    expected_format = case.get("expect_format", ledger_common.photo_package_format(expected_version))
+    _assert(
+        manifest.get("format") == expected_format,
+        "vector %s: manifest format %s expected %s" % (case["id"], manifest.get("format"), expected_format),
+    )
+    exported_version, exported_header, exported_rows = ledger_common.read_csv_bytes_ex(entries["ledger.csv"])
+    _assert(
+        exported_version == expected_version,
+        "vector %s: exported ledger version %s expected %s" % (case["id"], exported_version, expected_version),
+    )
+    expected_header = (
+        ledger_common.STANDARD_HEADERS_V2 if expected_version == "v2" else ledger_common.STANDARD_HEADERS
+    )
+    _assert(exported_header == expected_header, "vector %s: exported ledger header mismatch" % case["id"])
+    _assert(
+        len(exported_rows) == manifest.get("ledger_rows"),
+        "vector %s: exported ledger row count mismatch" % case["id"],
+    )
+    if expected_version == "v2":
+        _assert(
+            entries["ledger.csv"].startswith(
+                b"\xef\xbb\xbf#rstar-standard-ledger-v2\r\n"
+            ),
+            "vector %s: v2 exported ledger lacks BOM/marker/CRLF prefix" % case["id"],
+        )
+    for photo_row in photo_rows:
+        _assert(
+            photo_row[2].startswith("photos/r%d/" % photo_row[0]),
+            "vector %s: photo path directory does not match its data row" % case["id"],
+        )
     counts = case.get("expect_counts")
     if counts:
         actual_counts = {
@@ -1608,6 +1750,46 @@ def _apply_mutation(base_zip, mutation, work_dir):
         _write_zip_entries_raw(out, entries)
         _corrupt_deflate_member(out, "ledger.csv")
         return out
+    if mutation in ("photos-csv-refund-child", "photos-csv-refund-diff-row"):
+        target_row = "2" if mutation == "photos-csv-refund-child" else "4"
+        def mutate_refund_row(body):
+            if not body:
+                raise TestFailure("refund-row mutation needs a photos.csv entry")
+            body[0][0] = target_row
+            return body
+        _replace_photos_csv_entries(entries, mutate_refund_row)
+        entries = [
+            entry for entry in entries
+            if not (entry["name"].startswith("photos/") and not entry["name"].endswith("/"))
+        ]
+        _write_zip_entries_raw(out, entries)
+        return out
+    if mutation == "ledger-unknown-version":
+        for entry in entries:
+            if entry["name"] == "ledger.csv":
+                raw = entry["data"]
+                had_bom = raw.startswith(b"\xef\xbb\xbf")
+                text = raw.decode("utf-8-sig")
+                text = text.replace(
+                    ledger_common.STANDARD_LEDGER_V2_MARKER,
+                    "#rstar-standard-ledger-v3",
+                    1,
+                )
+                entry["data"] = (b"\xef\xbb\xbf" if had_bom else b"") + text.encode("utf-8")
+                break
+        _write_zip_entries_raw(out, entries)
+        return out
+    if mutation in ("manifest-format-v1", "manifest-format-v2"):
+        target_format = "photo-package-v1" if mutation == "manifest-format-v1" else "photo-package-v2"
+        _mutate_manifest(entries, lambda obj: obj.update({"format": target_format}))
+        _write_zip_entries_raw(out, entries)
+        return out
+    if mutation == "manifest-skip-refund-row":
+        def mutate_skip_row(obj):
+            obj["missing_photos"][0]["data_row"] = 2
+        _mutate_manifest(entries, mutate_skip_row)
+        _write_zip_entries_raw(out, entries)
+        return out
     manifest_mutations = (
         "manifest-5001",
         "manifest-bad-position",
@@ -1838,7 +2020,7 @@ def test_photo_vectors(layout):
     ledger_common.validate_strict_context(strict_context)
     empty_info = ledger_common.classify_img_json('{"s":[]}')
     _assert(empty_info["empty"] is True, 'classify_img_json must treat {"s":[]} as empty')
-    _assert(len(cases) >= 45, "expected >= 45 photo vectors, got %d" % len(cases))
+    _assert(len(cases) >= 106, "expected >= 106 photo vectors, got %d" % len(cases))
     tmp = tempfile.mkdtemp(prefix="rstar-photo-selftest-")
     try:
         for index, case in enumerate(cases):
@@ -5989,7 +6171,7 @@ def main(argv):
         return 2
 
     try:
-        digest, photo_digest, v2_digest = test_spec_checksum(layout)
+        digest, photo_digest, v2_digest, photo_v2_digest = test_spec_checksum(layout)
         n_scripts = test_ast_purity(layout)
         n_samples = test_templates_and_examples(layout)
         n_vectors = test_vectors(layout) + test_v2_vectors(layout)
@@ -6021,6 +6203,7 @@ def main(argv):
 
     sys.stdout.write("standard-ledger-v1.md sha256: %s\n" % digest)
     sys.stdout.write("photo-package-v1.md sha256: %s\n" % photo_digest)
+    sys.stdout.write("photo-package-v2.md sha256: %s\n" % photo_v2_digest)
     sys.stdout.write("standard-ledger-v2.md sha256: %s\n" % v2_digest)
     sys.stdout.write(
         "self_test (%s): PASS (scripts=%d, samples=%d, vectors=%d, security=%d, roundtrip_privacy=%d, strict_context=%d, wizard=%d, safe_convert=%d, legacy_adapters=%d, photo_examples=%d, photo_vectors=%d)\n"

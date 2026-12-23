@@ -28,7 +28,7 @@ pub enum ExportScope {
     Csv,
     /// 标准 XLSX 导出。
     Xlsx,
-    /// 带图片图文包导出（当前仅支持 photo-package-v1）。
+    /// 带图片图文包导出（按预检结果输出 v1 或 v2 包）。
     PhotoPackage,
 }
 
@@ -868,9 +868,7 @@ fn analyze_export(
     if refund_combo_overlap_count > 0 {
         blocking_codes.push("export_refund_combo_overlap");
     }
-    if scope == ExportScope::PhotoPackage && needs_v2 {
-        blocking_codes.push("export_photo_package_v2_required");
-    }
+    let _ = scope;
 
     let mut issues: Vec<ExportIssue> = Vec::new();
     let mut push_warning = |code: &str, count: i64| {

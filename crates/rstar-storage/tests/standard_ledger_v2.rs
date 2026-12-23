@@ -12,7 +12,9 @@ use rstar_storage::csvio::{
     import_book_from_path_with, import_book_from_str_with, undo_import_batch, HEADER,
 };
 use rstar_storage::export_preflight::{export_preflight, ExportScope};
-use rstar_storage::photo_export_package::{build_photo_export_snapshot, PhotoExportOptions};
+use rstar_storage::photo_export_package::{
+    build_photo_export_snapshot, run_photo_export, PhotoExportHooks, PhotoExportOptions,
+};
 use rstar_storage::repo::{Account, AccountRepo, Detail, DetailRepo, MemberRepo};
 use rstar_storage::tabular_import::ImportReport;
 use rstar_storage::tabular_v2::{
@@ -1634,7 +1636,7 @@ fn export_preflight_blocking_matrix_zero_file_and_read_only() {
         assert_eq!(outcome.preflight.format_version, "v2");
         assert!(ok_path.exists());
     }
-    // 8) 图片包遇到 v2 触发内容 -> export_photo_package_v2_required。
+    // 8) 图片包遇到 v2 触发内容 -> 导出 photo-package-v2（不再 blocking）。
     {
         let conn = seeded();
         let (g, c) = first_category(&conn, detail_type::EXPENSE);
@@ -1652,24 +1654,27 @@ fn export_preflight_blocking_matrix_zero_file_and_read_only() {
                 ..Default::default()
             },
         );
+        let preflight = export_preflight(&conn, BOOK, 0, 0, ExportScope::PhotoPackage).unwrap();
+        assert!(preflight.needs_v2);
+        assert_eq!(preflight.format_version, "v2");
         let photo_root = dir.join("photos-root-2");
         std::fs::create_dir_all(&photo_root).unwrap();
         let out_path = dir.join("v2-photo.zip");
-        assert_err_contains(
-            build_photo_export_snapshot(
-                &conn,
-                PhotoExportOptions {
-                    book_id: BOOK,
-                    utc_offset_ms: TZ_CN,
-                    exported_at_ms: NOW_MS,
-                    photo_root,
-                    out_path: out_path.clone(),
-                    available_bytes: i64::MAX,
-                },
-            ),
-            "EXPORT_ERR:export_photo_package_v2_required",
-        );
-        assert!(!out_path.exists());
+        let snapshot = build_photo_export_snapshot(
+            &conn,
+            PhotoExportOptions {
+                book_id: BOOK,
+                utc_offset_ms: TZ_CN,
+                exported_at_ms: NOW_MS,
+                photo_root,
+                out_path: out_path.clone(),
+                available_bytes: i64::MAX,
+            },
+        )
+        .unwrap();
+        assert_eq!(snapshot.format_version, "v2");
+        run_photo_export(&snapshot, &PhotoExportHooks::default()).unwrap();
+        assert!(out_path.exists());
     }
     // 9) 多个 blocking 按稳定顺序拼接。
     {

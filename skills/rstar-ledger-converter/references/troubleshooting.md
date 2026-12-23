@@ -1,6 +1,6 @@
 # 排障：rstar-ledger-converter 常见错误与恢复
 
-本页按「症状/错误码 → 原因 → 修复 → 重跑」组织，配合 [onboarding.md](onboarding.md) 的首次使用步骤阅读；严格上下文规则见 [book-context-v1.md](book-context-v1.md)，v2 版本识别、29 列与 `h1:` 规则见 [standard-ledger-v2.md](standard-ledger-v2.md)，第三方 9 类表头与问用户话术见 [third-party-headers/README.md](third-party-headers/README.md)，图文包流程见 [photo-workflow.md](photo-workflow.md)，导入边界、Phase 1 规范化与隐私口径见 [import-phase1-semantics.md](import-phase1-semantics.md)。
+本页按「症状/错误码 → 原因 → 修复 → 重跑」组织，配合 [onboarding.md](onboarding.md) 的首次使用步骤阅读；严格上下文规则见 [book-context-v1.md](book-context-v1.md)，v2 版本识别、29 列与 `h1:` 规则见 [standard-ledger-v2.md](standard-ledger-v2.md)，第三方 9 类表头与问用户话术见 [third-party-headers/README.md](third-party-headers/README.md)，图文包流程见 [photo-workflow.md](photo-workflow.md)，图文包 v2 规则见 [photo-package-v2.md](photo-package-v2.md)，导入边界、Phase 1 规范化与隐私口径见 [import-phase1-semantics.md](import-phase1-semantics.md)。
 
 ## 先确认终端与 Python
 
@@ -85,15 +85,16 @@
 | `unknown_exclude_reason` | `exclude_rules[].reason` 不在固定枚举 | 只能用 `closed_order`/`failed_order`/`system_row`/`refund`/`neutral`/`duplicate`/`user_excluded` |
 | `receipt_missing` / `receipt_incomplete` / `receipt_mismatch` / `artifact_missing` / `artifact_mismatch` / `receipt_snapshot_mismatch` | 缺 receipt、有 receipt 无输出、手写/修改 receipt，或事后改了源/mapping/context/输出 | 从原始源 + 已确认 mapping + 严格 context 重新 `run` 生成，再 `verify`；不要手写 receipt 或用旧 CLI 产物冒充最终交付 |
 | `mapping_not_confirmed` / 直接交旧 CLI 结果 | 把 `draft`、无 receipt 输出或旧校验结果当最终交付 | 必须 `safe_convert.py verify` 退出 `0` 且 `verdict:"ok"`，并由 `validate_ledger_table.py ... --ledger-context ... --json` 通过 |
-| `unsafe_path` / `hash_mismatch` / `orphan_photo` / `duplicate_entry` / `missing_photo` / `invalid_export_manifest` | 图片路径越界、图片/ZIP 被改、重名、缺图或导出清单不合法 | 从原图与确认 mapping 重新生成；不要手改 ZIP、`photos.csv` 或 `export-manifest.json`；校验失败不截断、不放宽 |
+| `unsafe_path` / `hash_mismatch` / `orphan_photo` / `duplicate_entry` / `missing_photo` / `invalid_export_manifest` | 图片路径越界、图片/ZIP 被改、重名、缺图或导出清单不合法（含 v1/v2 manifest `format` 与账本版本不一致） | 从原图与确认 mapping 重新生成；不要手改 ZIP、`photos.csv` 或 `export-manifest.json`；校验失败不截断、不放宽 |
+| `PHOTO_PKG_ERR:photo_row_not_allowed` | v2 图文包 `photos.csv` 或 manifest 跳过项指向 `退款子单`/`退款差额` 行 | 只对 `普通` 行映射/记录图片并重跑；退款行不允许挂图，不手改 ZIP |
 | `export_limit_exceeded` / 单张 >8 MiB / 格式不支持 | 三类跳过合计超 5,000 条、`export-manifest.json` >1 MiB，或单张图超限/格式不支持 | 导出时按规范跳过并记录（`missing_photos`/`unsupported_photos`/`invalid_refs`）；超限必须拆分或减少后重跑，不手工截断清单 |
 | `没有可转换的账目` | 标准账单 0 数据行或空账本 | 至少提供 1 条合法数据行后重跑；0 行不产包、不保留 ZIP/半成品 |
 | `PHOTO_PKG_ERR:` 前缀错误 | 图文包离线校验失败（如 `invalid_zip`、`invalid_export_manifest`、`unsafe_path`） | 看 `errors[].code` 与 `detail` 修正输入或重新生成包；不要手改 ZIP |
 
 ## Phase 1 边界、缺失项与隐私
 
-- **Q1 边界**：App 只接收标准 18 列 CSV/XLSX 与 `photo-package-v1` 图文包，不做第三方/旧账单直导，也不自动建账户/分类/成员；第三方 9 类与旧 Rstar 导出只在转换 Skill 内离线转换。小星记账暂非固定适配器，`.xls` 不支持；不要声称支持尚未内置的适配器。
-- **缺失项清单**：`safe_convert.py missing-items --source <源> --mapping <draft-or-confirmed.json> --context <严格 ctx> [--out <本地 json>]` 只读输出确定性 `rstar-missing-items.v1` 本地 JSON（最多 200 项），列账户/大类/小类/成员/币种缺项、歧义候选 `ambiguous:true`/`candidates` 与跨父组同名冲突；行级判定与严格校验对齐，坏日期/金额/快照/汇率/不支持币种等整行跳过；借贷行带 `借贷对方` 而 strict context 缺 `members` 键报 `context_incomplete`。不自动建项、不写 App 数据库/账本；固定适配器、`safe_convert.py`、`missing-items` 与 v1 输出不承载 `h1:` 或重复/冲突报告。v2 文件校验与 `import_key.py make/validate/report` 提供 `h1:` 生成/校验/文件内重复报告，只读文件、不导出 App 账本、不写 App 数据库、不实现 App 导出前预检或 `photo-package-v2`；重复/冲突默认整单拒绝、无跳过/覆盖。
+- **Q1 边界**：App 不做第三方/旧账单直导，也不自动建账户/分类/成员；第三方 9 类与旧 Rstar 导出只在转换 Skill 内离线转换。小星记账暂非固定适配器，`.xls` 不支持；不要声称支持尚未内置的适配器。本 Skill 支持 v1/v2 标准账单与按内嵌账本版本识别的 `photo-package-v1`/`photo-package-v2` 图文包（v2 仅普通行可挂图）；App 端可用性以其发布版本为准。
+- **缺失项清单**：`safe_convert.py missing-items --source <源> --mapping <draft-or-confirmed.json> --context <严格 ctx> [--out <本地 json>]` 只读输出确定性 `rstar-missing-items.v1` 本地 JSON（最多 200 项），列账户/大类/小类/成员/币种缺项、歧义候选 `ambiguous:true`/`candidates` 与跨父组同名冲突；行级判定与严格校验对齐，坏日期/金额/快照/汇率/不支持币种等整行跳过；借贷行带 `借贷对方` 而 strict context 缺 `members` 键报 `context_incomplete`。不自动建项、不写 App 数据库/账本；固定适配器、`safe_convert.py`、`missing-items` 与 v1 输出不承载 `h1:` 或重复/冲突报告。v2 文件校验与 `import_key.py make/validate/report` 提供 `h1:` 生成/校验/文件内重复报告；图文包 v1/v2 脚本只做本地文件制作与校验，不导出 App 账本、不写 App 数据库、不实现 App 导出前预检；重复/冲突默认整单拒绝、无跳过/覆盖。
 - **公式样文本**：以 `= + - @` 开头的正常文本字段按普通文本保存/校验，XLSX 写文本单元格而非 `<f>` 公式，可安全往返；公式单元格 `<f>` 本身仍报 `formula_not_allowed`。
 - **隐私**：错误、报告与缺失项摘要不回显源原文、备注、逐行金额、账户/卡号、订单号、名称、个人/绝对路径或损坏 `img_json`；receipt 不回显源原文/备注/逐行金额/账户卡号/订单号/名称/绝对路径，但按设计含行数、排除计数与 `total_amount_cents` 总金额等聚合摘要，分享前请脱敏。缺项名称只写入显式本地 JSON，不进入错误 JSON、receipt 或日志。脚本本地离线、零联网、零上传；模型只提草案与问题，真实数据先取得明确同意并脱敏，用户本地确认后才由脚本重放。
 

@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# 账单转换 Skill（standard-ledger-v1/v2 + photo-package-v1）门禁：
+# 账单转换 Skill（standard-ledger-v1/v2 + photo-package-v1/v2）门禁：
 # 1) 定位可用 Python 3.8+；
-# 2) 先按固定不可变摘要断言 docs/import/standard-ledger-v1.md/.sha256 与 standard-ledger-v2.md/.sha256，再做三份规范副本 cmp 与校验和验证；
+# 2) 先按固定不可变摘要断言 docs/import/standard-ledger-v1.md/.sha256、standard-ledger-v2.md/.sha256、photo-package-v1.md/.sha256 与 photo-package-v2.md/.sha256，再做四份规范副本 cmp 与校验和验证；
 # 3) 静态检查 skills/rstar-ledger-converter/**/*.md 相对链接（内联/尖括号/引用式定义/URL 编码）及 Python 语法；
 # 4) 连续打包两次断言 zip 原始字节确定；用临时嵌套文件/符号链接验证递归复制与拒绝特殊项；
 # 5) 解压后断言顶层、全量源/包字节对应、不允许额外文件与内容篡改负例、SHA256SUMS、包内链接、规范 sha256；
 # 6) package_skillhub.py 生成确定性目录与 ZIP：两次 ZIP 原始字节 cmp、解压后校验
 #    frontmatter/必填字段/版本/SHA256SUMS/包内链接/self_test、metadata 负例；
-# 7) CRLF 规范 md 负例必须被 verify_spec_sha / verify_v2_spec_sha / verify_photo_spec_sha 与 self_test 拒绝；
+# 7) CRLF 规范 md 负例必须被 verify_spec_sha / verify_v2_spec_sha / verify_photo_spec_sha / verify_photo_v2_spec_sha 与 self_test 拒绝；
 # 8) 校验模板、v1/v2 合成示例与 import_key.py；运行仓库根与解压包内 self_test.py。
 set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
@@ -69,6 +69,10 @@ FROZEN = {
     "docs/import/standard-ledger-v1.sha256": "30cedc764943cc989c3d3b82a3b24296005a2066a097e27ef2be4b5c678edd1b",
     "docs/import/standard-ledger-v2.md": "1ed8930ea0682a9993068479d77de53548f69adf10ee7559b1ec2d09e117d900",
     "docs/import/standard-ledger-v2.sha256": "baa37f7e90422a9f104741ee86b3a0fb5499342c765c1497afb2daab80f3b4dd",
+    "docs/import/photo-package-v1.md": "86531657fa95d7fc62b98f65890a256d9b3d5a796602037d2a796d041ebfa4d7",
+    "docs/import/photo-package-v1.sha256": "1b62aa94f6e76129a153a7bf7263df5a22fa06a410385352ee19563f3621e885",
+    "docs/import/photo-package-v2.md": "d79d0164d54d4c2ec85bda29857a7072fea4354a89bd28d6548db08fee4a1387",
+    "docs/import/photo-package-v2.sha256": "6c96fb2fa6294491d5c01edfddf52c63a2e487d584c8a56ca501a47b83a7b253",
 }
 for rel, expected in sorted(FROZEN.items()):
     try:
@@ -80,7 +84,7 @@ for rel, expected in sorted(FROZEN.items()):
     if actual != expected:
         print("FAIL: " + rel + " 摘要偏离冻结基线")
         sys.exit(1)
-print("frozen baseline: 4 files ok")
+print("frozen baseline: 8 files ok")
 PY
 
 # 2) 规范副本逐字节一致 + .gitattributes 固定 LF
@@ -95,6 +99,10 @@ cmp -s "docs/import/photo-package-v1.md" "$SKILL_DIR/references/photo-package-v1
   || fail "references/photo-package-v1.md 与 docs/import 副本字节不一致"
 cmp -s "docs/import/photo-package-v1.sha256" "$SKILL_DIR/references/photo-package-v1.sha256" \
   || fail "references/photo-package-v1.sha256 与 docs/import 副本字节不一致"
+cmp -s "docs/import/photo-package-v2.md" "$SKILL_DIR/references/photo-package-v2.md" \
+  || fail "references/photo-package-v2.md 与 docs/import 副本字节不一致"
+cmp -s "docs/import/photo-package-v2.sha256" "$SKILL_DIR/references/photo-package-v2.sha256" \
+  || fail "references/photo-package-v2.sha256 与 docs/import 副本字节不一致"
 cmp -s "docs/import/standard-ledger-v2.md" "$SKILL_DIR/references/standard-ledger-v2.md" \
   || fail "references/standard-ledger-v2.md 与 docs/import 副本字节不一致"
 cmp -s "docs/import/standard-ledger-v2.sha256" "$SKILL_DIR/references/standard-ledger-v2.sha256" \
@@ -111,6 +119,19 @@ if digest is None:
     print("FAIL: docs/import/photo-package-v1.md 校验和不匹配或包含 CRLF")
     sys.exit(1)
 print("photo-package-v1.md sha256: " + digest)
+PY
+"${PY_CMD[@]}" - <<'PY' || fail "photo-package-v2 规范校验和验证失败"
+import os, sys
+sys.path.insert(0, os.path.join(os.getcwd(), "skills", "rstar-ledger-converter", "scripts"))
+from ledger_common import verify_photo_v2_spec_sha
+
+md = open("docs/import/photo-package-v2.md", "rb").read()
+sha_text = open("docs/import/photo-package-v2.sha256", "r", encoding="utf-8").read()
+digest = verify_photo_v2_spec_sha(md, sha_text)
+if digest is None:
+    print("FAIL: docs/import/photo-package-v2.md 校验和不匹配或包含 CRLF")
+    sys.exit(1)
+print("photo-package-v2.md sha256: " + digest)
 PY
 "${PY_CMD[@]}" - <<'PY' || fail "standard-ledger-v2 规范校验和验证失败"
 import os, sys
@@ -206,12 +227,15 @@ for snippet in (
     "--context",
     "9 类",
     "standard-ledger-v2.md",
+    "photo-package-v2.md",
+    "photo_row_not_allowed",
     "sample-ledger-v2.csv",
     "import_key.py",
     "standard_ledger_version_unsupported",
     "v2_import_key_duplicate",
     "v2_combo_invalid",
     "standard-ledger-v2.md sha256: 1ed8930ea0682a9993068479d77de53548f69adf10ee7559b1ec2d09e117d900",
+    "photo-package-v2.md sha256: d79d0164d54d4c2ec85bda29857a7072fea4354a89bd28d6548db08fee4a1387",
     '{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}',
     '{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":7,"total_errors":0,"truncated":false,"errors":[]}',
     '{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}',
@@ -226,6 +250,8 @@ for snippet in (
     "mapping_not_confirmed",
     "mapping_ambiguity_requires_new_draft",
     "PHOTO_PKG_ERR",
+    "PHOTO_PKG_ERR:photo_row_not_allowed",
+    "photo-package-v2.md",
     "needs_user_confirmation",
     "missing-items",
     "unsupported_encoding",
@@ -250,6 +276,8 @@ for snippet in (
     '{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}',
     '{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":7,"total_errors":0,"truncated":false,"errors":[]}',
     "standard-ledger-v2",
+    "photo-package-v2",
+    "photo_row_not_allowed",
     "import_key.py",
     '{"ok":true,"mode":"strict_context","deliverable":true,"command":"build","photos":4}',
     '{"ok":true,"mode":"strict_context","deliverable":true,"command":"export","included":4,"missing":0,"unsupported":0,"invalid":0}',
@@ -472,6 +500,8 @@ required = [
     "references/standard-ledger-v2.sha256",
     "references/photo-package-v1.md",
     "references/photo-package-v1.sha256",
+    "references/photo-package-v2.md",
+    "references/photo-package-v2.sha256",
     "references/photo-workflow.md",
     "references/book-context-v1.md",
     "references/onboarding.md",
@@ -566,6 +596,8 @@ def expected_converter_package_files():
     expected["references/standard-ledger-v1.sha256"] = open("docs/import/standard-ledger-v1.sha256", "rb").read()
     expected["references/photo-package-v1.md"] = open("docs/import/photo-package-v1.md", "rb").read()
     expected["references/photo-package-v1.sha256"] = open("docs/import/photo-package-v1.sha256", "rb").read()
+    expected["references/photo-package-v2.md"] = open("docs/import/photo-package-v2.md", "rb").read()
+    expected["references/photo-package-v2.sha256"] = open("docs/import/photo-package-v2.sha256", "rb").read()
     expected["references/standard-ledger-v2.md"] = open("docs/import/standard-ledger-v2.md", "rb").read()
     expected["references/standard-ledger-v2.sha256"] = open("docs/import/standard-ledger-v2.sha256", "rb").read()
     expected["SKILL.md"] = open("skills/rstar-ledger-converter/SKILL.md", "rb").read()
@@ -673,7 +705,7 @@ except package_skillhub.SkillHubError as exc:
     fail(str(exc))
 
 sys.path.insert(0, os.path.join(pkg_root, "scripts"))
-from ledger_common import verify_photo_spec_sha, verify_spec_sha, verify_v2_spec_sha  # noqa: E402
+from ledger_common import verify_photo_spec_sha, verify_photo_v2_spec_sha, verify_spec_sha, verify_v2_spec_sha  # noqa: E402
 
 md_bytes = open(os.path.join(pkg_root, "references", "standard-ledger-v1.md"), "rb").read()
 sha_bytes = open(os.path.join(pkg_root, "references", "standard-ledger-v1.sha256"), "rb").read()
@@ -689,6 +721,13 @@ if b"\r" in photo_md_bytes or b"\r" in photo_sha_bytes:
 photo_digest = verify_photo_spec_sha(photo_md_bytes, photo_sha_bytes.decode("utf-8"))
 if photo_digest is None:
     fail("packaged photo spec sha256 mismatch")
+photo_v2_md_bytes = open(os.path.join(pkg_root, "references", "photo-package-v2.md"), "rb").read()
+photo_v2_sha_bytes = open(os.path.join(pkg_root, "references", "photo-package-v2.sha256"), "rb").read()
+if b"\r" in photo_v2_md_bytes or b"\r" in photo_v2_sha_bytes:
+    fail("packaged photo v2 spec must use LF line endings")
+photo_v2_digest = verify_photo_v2_spec_sha(photo_v2_md_bytes, photo_v2_sha_bytes.decode("utf-8"))
+if photo_v2_digest is None:
+    fail("packaged photo v2 spec sha256 mismatch")
 v2_md_bytes = open(os.path.join(pkg_root, "references", "standard-ledger-v2.md"), "rb").read()
 v2_sha_bytes = open(os.path.join(pkg_root, "references", "standard-ledger-v2.sha256"), "rb").read()
 if b"\r" in v2_md_bytes or b"\r" in v2_sha_bytes:
@@ -696,7 +735,7 @@ if b"\r" in v2_md_bytes or b"\r" in v2_sha_bytes:
 v2_digest = verify_v2_spec_sha(v2_md_bytes, v2_sha_bytes.decode("utf-8"))
 if v2_digest is None:
     fail("packaged v2 spec sha256 mismatch")
-print("verify zip: ok (files=%d, spec_sha=%s, photo_spec_sha=%s, v2_spec_sha=%s)" % (len(names), digest, photo_digest, v2_digest))
+print("verify zip: ok (files=%d, spec_sha=%s, photo_spec_sha=%s, photo_v2_spec_sha=%s, v2_spec_sha=%s)" % (len(names), digest, photo_digest, photo_v2_digest, v2_digest))
 PY
 
 PACKED_ROOT="$UNPACK_DIR/rstar-ledger-converter"
@@ -708,6 +747,10 @@ cmp -s "$PACKED_ROOT/references/photo-package-v1.md" "docs/import/photo-package-
   || fail "包内 photo-package-v1.md 与 docs/import/photo-package-v1.md 字节不一致"
 cmp -s "$PACKED_ROOT/references/photo-package-v1.sha256" "docs/import/photo-package-v1.sha256" \
   || fail "包内 photo-package-v1.sha256 与 docs/import/photo-package-v1.sha256 字节不一致"
+cmp -s "$PACKED_ROOT/references/photo-package-v2.md" "docs/import/photo-package-v2.md" \
+  || fail "包内 photo-package-v2.md 与 docs/import/photo-package-v2.md 字节不一致"
+cmp -s "$PACKED_ROOT/references/photo-package-v2.sha256" "docs/import/photo-package-v2.sha256" \
+  || fail "包内 photo-package-v2.sha256 与 docs/import/photo-package-v2.sha256 字节不一致"
 cmp -s "$PACKED_ROOT/references/standard-ledger-v2.md" "docs/import/standard-ledger-v2.md" \
   || fail "包内 standard-ledger-v2.md 与 docs/import/standard-ledger-v2.md 字节不一致"
 cmp -s "$PACKED_ROOT/references/standard-ledger-v2.sha256" "docs/import/standard-ledger-v2.sha256" \
@@ -735,7 +778,7 @@ os.makedirs(os.path.join(crlf_root, "references"), exist_ok=True)
 os.makedirs(os.path.join(crlf_root, "scripts"), exist_ok=True)
 open(os.path.join(crlf_root, "references", "standard-ledger-v1.md"), "wb").write(crlf)
 open(os.path.join(crlf_root, "references", "standard-ledger-v1.sha256"), "wb").write(sha_bytes)
-for _name in ("photo-package-v1.md", "photo-package-v1.sha256", "standard-ledger-v2.md", "standard-ledger-v2.sha256"):
+for _name in ("photo-package-v1.md", "photo-package-v1.sha256", "photo-package-v2.md", "photo-package-v2.sha256", "standard-ledger-v2.md", "standard-ledger-v2.sha256"):
     _data = open(os.path.join("docs", "import", _name), "rb").read()
     open(os.path.join(crlf_root, "references", _name), "wb").write(_data)
 PY
@@ -756,6 +799,19 @@ if verify_photo_spec_sha(md.replace(b"\n", b"\r\n"), sha_text) is not None:
     print("FAIL: verify_photo_spec_sha accepted CRLF spec md")
     sys.exit(1)
 print("photo crlf negative: rejected")
+PY
+
+"${PY_CMD[@]}" - <<'PY' || fail "photo-package-v2 CRLF 负例未被拒绝"
+import os, sys
+sys.path.insert(0, os.path.join("skills", "rstar-ledger-converter", "scripts"))
+from ledger_common import verify_photo_v2_spec_sha
+
+md = open(os.path.join("docs", "import", "photo-package-v2.md"), "rb").read()
+sha_text = open(os.path.join("docs", "import", "photo-package-v2.sha256"), "r", encoding="utf-8").read()
+if verify_photo_v2_spec_sha(md.replace(b"\n", b"\r\n"), sha_text) is not None:
+    print("FAIL: verify_photo_v2_spec_sha accepted CRLF spec md")
+    sys.exit(1)
+print("photo v2 crlf negative: rejected")
 PY
 
 "${PY_CMD[@]}" - <<'PY' || fail "standard-ledger-v2 CRLF 负例未被拒绝"

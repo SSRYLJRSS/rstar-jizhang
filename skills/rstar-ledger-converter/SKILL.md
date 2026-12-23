@@ -1,22 +1,20 @@
 ---
 name: rstar-ledger-converter
-description: "把第三方账单和旧版 Rstar 导出转换为冻结的 18 列 standard-ledger-v1 CSV/XLSX，支持 29 列 standard-ledger-v2 离线校验与 h1: 导入键生成（v2 需新版 Rstar，App 侧 v2 导入导出由后续卡落地），并提供 photo-package-v1 图文包制作、导出与离线校验（本地离线、Python 3.8+ 零依赖）。两条路径：固定适配器（有版本与合成夹具）自动转换旧 Rstar CSV（v4/v1/v2/v3）、旧 6 表 XLSX；小星记账先补当前基线依据与合成夹具后再纳入固定适配器。微信支付、支付宝、美团、京东、银行对账单、小星记账、钱迹、鲨鱼记账、随手记 共 9 类第三方来源在 Skill 内提供逐表头说明 + mapping 草案 + 用户确认 + 脚本重放；模型只提草案，不确定即问用户，不猜歧义或编造未出现列；App 不做第三方直导。"
+description: "把第三方账单和旧版 Rstar 导出转换为冻结的 18 列 standard-ledger-v1 CSV/XLSX，支持 29 列 standard-ledger-v2 离线校验、无损互转与 h1: 导入键生成，并提供 photo-package-v1 与 photo-package-v2 图文包的导入制作、导出制作与离线校验（本地离线、Python 3.8+ 零依赖）。两条路径：固定适配器（有版本与合成夹具）自动转换旧 Rstar CSV（v4/v1/v2/v3）、旧 6 表 XLSX；小星记账先补当前基线依据与合成夹具后再纳入固定适配器。微信支付、支付宝、美团、京东、银行对账单、小星记账、钱迹、鲨鱼记账、随手记 共 9 类第三方来源在 Skill 内提供逐表头说明 + mapping 草案 + 用户确认 + 脚本重放；模型只提草案，不确定即问用户，不猜歧义或编造未出现列；App 不做第三方直导。"
 compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；在本地终端运行，脚本不自动安装依赖。"
 ---
 
-# Rstar 账单转换 Skill（standard-ledger-v1/v2 + photo-package-v1）
+# Rstar 账单转换 Skill（standard-ledger-v1/v2 + photo-package-v1/v2）
 
-本 Skill 把外部账单或 Rstar 旧版导出转换为符合 **18 列 `standard-ledger-v1`** 的 CSV/XLSX，
-也支持 **29 列 `standard-ledger-v2`** 的离线校验、无损互转与 `h1:` 导入键生成（v2 需新版
-Rstar，App 侧 v2 导入导出由后续卡落地）。还提供 `photo-package-v1` 带图片账单包的导入制作、
-导出制作与离线校验（导入 + 导出同一契约，可互导）。版本号以包内 `VERSION` 为单一版本源，
-本文件不写死版本号。
+本 Skill 把外部账单或旧版导出转换为 **18 列 `standard-ledger-v1`** CSV/XLSX，支持 **29 列
+`standard-ledger-v2`** 离线校验、无损互转与 `h1:` 导入键生成，并提供 `photo-package-v1`/`photo-package-v2`
+图文包制作、导出与离线校验（可互导）。版本号以 `VERSION` 为单一版本源。
 
-规范语义以 [references/standard-ledger-v1.md](references/standard-ledger-v1.md)（v1 冻结，校验和
-`references/standard-ledger-v1.sha256`）、[references/standard-ledger-v2.md](references/standard-ledger-v2.md)
-（v2，校验和 `references/standard-ledger-v2.sha256`）为准，均固定 LF、严禁改写；图文包以
-[references/photo-package-v1.md](references/photo-package-v1.md) 为准（校验和
-`references/photo-package-v1.sha256`，固定 LF、逐字节冻结；只接受 18 列 v1 账单，遇到 v2 明确拒绝）。
+规范语义以 [references/standard-ledger-v1.md](references/standard-ledger-v1.md)、
+[references/standard-ledger-v2.md](references/standard-ledger-v2.md) 为准（固定 LF、严禁改写）；图文包以
+[references/photo-package-v1.md](references/photo-package-v1.md)（校验和 `references/photo-package-v1.sha256`）
+与 [references/photo-package-v2.md](references/photo-package-v2.md)（校验和 `references/photo-package-v2.sha256`）
+为准（固定 LF、逐字节冻结）；按内嵌账本识别 v1（18 列）或 v2（版本标记 + 29 列）。
 
 ## 0. 第一次使用：先跑合成示例（文字步骤，无截图）
 
@@ -48,7 +46,7 @@ Rstar，App 侧 v2 导入导出由后续卡落地）。还提供 `photo-package-
    python3 scripts/validate_photo_package.py examples/photo-package-sample.zip --ledger-context examples/sample-ledger-context.json
    ```
 
-   成功判据：`self_test.py` 退出码 `0`；先输出 v1/photo/v2 三行规范 SHA（精确值见 [references/onboarding.md](references/onboarding.md)），再输出 `self_test (packed): PASS (scripts=13, samples=5, vectors=106, security=179, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=82)`，仓库根输出同计数但为 `self_test (repo): PASS (...)`；表格校验退出 `0` 且精确输出 `{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}`（XLSX 时 `"format":"xlsx"`；v2 示例 `sample-ledger-v2.csv`/`.xlsx` 为 `rows`:7）；图文包校验退出 `0` 且输出 `{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}`。缺 `--ledger-context` 均退出 `2` 并输出 `context_required`（不输出 `ok:true`）。
+   成功判据：`self_test.py` 退出码 `0`；输出 v1/photo v1/photo v2/v2 四行规范 SHA 与 `self_test (packed): PASS (...)`（`photo_vectors=106`），精确值与计数见 [references/onboarding.md](references/onboarding.md)；表格/图文校验退出 `0` 且输出 `ok:true`（精确 JSON 见 onboarding）；缺 `--ledger-context` 退 `2` 并输出 `context_required`。
 
 3. **准备隔离工作区与严格 context**：源文件只读，工作文件放 `work/`、mapping/receipt 放 `work/receipts/`；`rstar-book-context.v1` 格式见 [references/book-context-v1.md](references/book-context-v1.md)，模板 [templates/book-context.v1.json](templates/book-context.v1.json)；推荐本地向导生成（写出前调用同一严格校验）：
 
@@ -62,7 +60,7 @@ Rstar，App 侧 v2 导入导出由后续卡落地）。还提供 `photo-package-
 
    四个表格/图文校验命令必须带 `--ledger-context`；`safe_convert.py` 的 `preview`/`confirm`/`run`/`verify` 必须带 `--context`。缺 context 退 `2` 并报 `context_required`，没有无 context 路径。
 
-4. **先选来源路径**：旧 Rstar CSV（v4/v1/v2/v3）与旧 6 表 XLSX 走固定适配器 `convert_rstar_legacy_csv.py` / `convert_rstar_legacy_xlsx.py`（`preview` → `confirm` 逐项确认并输入 `CONFIRM` → `run` → `verify`，不接受 `--yes`；命令见 [references/onboarding.md](references/onboarding.md) 第 3 步，表头见 [references/source-mappings.md](references/source-mappings.md)；小星记账待补依据与夹具，`.xls` 不支持）；9 类第三方（微信支付、支付宝、美团、京东、银行对账单、小星记账、钱迹、鲨鱼记账、随手记）走 [references/third-party-headers/README.md](references/third-party-headers/README.md) 的逐表头说明 + `mapping.draft.json` → 本地 `preview`（逐列绑定、全部歧义与前后 20 行）→ 用户逐项 `confirm` 生成 `mapping.confirmed.json` → `safe_convert.py run`/`verify` 重放。不确定就停下来问用户，不猜歧义金额/日期、不编造未出现列；App 不做第三方直导。
+4. **先选来源路径**：旧 Rstar CSV（v4/v1/v2/v3）与旧 6 表 XLSX 走固定适配器 `convert_rstar_legacy_csv.py` / `convert_rstar_legacy_xlsx.py`（`preview` → `confirm` 逐项确认并输入 `CONFIRM` → `run` → `verify`，不接受 `--yes`；命令见 [references/onboarding.md](references/onboarding.md) 第 3 步，表头见 [references/source-mappings.md](references/source-mappings.md)；小星记账待补依据与夹具，`.xls` 不支持）；9 类第三方走 [references/third-party-headers/README.md](references/third-party-headers/README.md) 的逐表头说明 + `mapping.draft.json` → 本地 `preview`（逐列绑定、全部歧义与前后 20 行）→ 用户逐项 `confirm` 生成 `mapping.confirmed.json` → `safe_convert.py run`/`verify` 重放。不确定就停下来问用户，不猜歧义金额/日期、不编造未出现列；App 不做第三方直导。
 
 5. **生成、严格校验、最终重算**：只有用户确认的 mapping 才能 `safe_convert.py run`/`verify`（receipt 在 `work/receipts/`；`verify` 从原始源+确认 mapping+严格 context 重算核对，手写/篡改 receipt 必失败）。命令见 [references/onboarding.md](references/onboarding.md) 第 3–4 步；标准表最终还须过 `validate_ledger_table.py ... --ledger-context ... --json`。图文包为可选流程，build/export/validate 全部带 `--ledger-context`，缺 context 退出 `2` 且不留 ZIP/半成品。
 
@@ -79,16 +77,16 @@ Rstar，App 侧 v2 导入导出由后续卡落地）。还提供 `photo-package-
 
 完整口径见 [references/import-phase1-semantics.md](references/import-phase1-semantics.md)。
 
-- **Q1 边界**：App 只接收 18 列 `standard-ledger-v1` CSV/XLSX 与 `photo-package-v1` 图文包，不做第三方/旧账单直导，也不自动建账户/分类/成员；9 类第三方与旧 Rstar 导出只在转换 Skill 本机离线转换，小星暂非固定适配器、`.xls` 不支持。App 侧 v2 导入导出由后续卡落地，本 Skill 不虚称当前 App 已支持 v2。
+- **Q1 边界**：App 不做第三方/旧账单直导，也不自动建账户/分类/成员；9 类第三方与旧 Rstar 导出只在转换 Skill 本机离线转换，小星暂非固定适配器、`.xls` 不支持。本 Skill 支持 18 列 v1 与 29 列 v2 标准账单，以及按内嵌账本版本识别的 `photo-package-v1`/`photo-package-v2` 图文包；App 端可用性以其发布版本为准。
 - **规范化**：CSV 仅 UTF-8（可带 BOM）/GB18030/GBK 严格解码，非法字节稳定拒绝不替换；金额只按用户确认规则清全角数字、币种符号与合法千分位，歧义列入待确认项（旧适配器遇负号等报 `needs_user_confirmation`），非法保留交 `amount_invalid`；日期规范化为本地墙上时间 `YYYY-MM-DD HH:MM:SS`；XLSX 日期样式数值日期按 1900/1904、序列 0/1 零点、假闰日 60 拒绝、小数秒 half-up 转换（仅 Skill 侧，App 不解析数值日期，遇数值日期提示「日期列需为文本」）。
-- **限额/恶意/缺失项**：CSV/XLSX ≤64 MiB、≤50,000 行、字段 ≤1 MiB、行 ≤4 MiB、CSV ≤256 列与 XLSX 条目/XML 限额；加密/DTD/外链/公式/路径穿越稳定拒绝；`= + - @` 开头文本按普通文本安全往返。`missing-items` 只读输出 `rstar-missing-items.v1` 本地 JSON，不建项、不写 App 库；固定适配器、`safe_convert.py`、`missing-items` 与 v1 输出不承载 `h1:` 或重复/冲突报告。v2 校验与 `import_key.py` 提供 `h1:` 生成/校验/文件内重复报告，只做文件校验，不导出 App 账本、不写 App 数据库、不实现 App 导出前预检或 `photo-package-v2`。
+- **限额/恶意/缺失项**：CSV/XLSX ≤64 MiB、≤50,000 行、字段 ≤1 MiB、行 ≤4 MiB、CSV ≤256 列与 XLSX 条目/XML 限额；加密/DTD/外链/公式/路径穿越稳定拒绝；`= + - @` 开头文本按普通文本安全往返。`missing-items` 只读输出 `rstar-missing-items.v1` 本地 JSON，不建项、不写 App 库；固定适配器、`safe_convert.py`、`missing-items` 与 v1 输出不承载 `h1:` 或重复/冲突报告。v2 校验与 `import_key.py` 提供 `h1:` 生成/校验/文件内重复报告，只做本地文件校验与转换，不导出 App 账本、不写 App 数据库、不实现 App 导出前预检。
 - **隐私**：错误、报告与缺失项摘要不回显源原文、备注、逐行金额、账户/卡号、订单号、名称、绝对路径或损坏 `img_json`；receipt 不回显源原文/备注/逐行金额/账户卡号/订单号/名称/绝对路径，但按设计含行数、排除计数与 `total_amount_cents` 总金额等聚合摘要（分享前请脱敏）；缺项名称仅写入显式本地 JSON；脚本本地离线不上传，模型只提草案、用户确认后脚本重放。
 
 ## 文件导航
 
-- 冻结规范：[references/standard-ledger-v1.md](references/standard-ledger-v1.md)、[references/standard-ledger-v2.md](references/standard-ledger-v2.md)（v2 需新版 Rstar，App 侧 v2 导入导出由后续卡落地）
+- 冻结规范：[references/standard-ledger-v1.md](references/standard-ledger-v1.md)、[references/standard-ledger-v2.md](references/standard-ledger-v2.md)
 - 导入边界、Phase 1 规范化与隐私口径：[references/import-phase1-semantics.md](references/import-phase1-semantics.md)
-- 图文包规范（导入 + 导出）：[references/photo-package-v1.md](references/photo-package-v1.md)
+- 图文包规范（导入 + 导出）：[references/photo-package-v1.md](references/photo-package-v1.md)、[references/photo-package-v2.md](references/photo-package-v2.md)
 - 图文包小白流程：[references/photo-workflow.md](references/photo-workflow.md)
 - 首次使用与第三方 mapping 预览/逐项确认/重放命令：[references/onboarding.md](references/onboarding.md)
 - 排障（错误码 → 原因 → 修复 → 重跑）：[references/troubleshooting.md](references/troubleshooting.md)
@@ -120,8 +118,8 @@ Rstar，App 侧 v2 导入导出由后续卡落地）。还提供 `photo-package-
 
 - 固定适配器（有版本与合成夹具）：自动转换旧 Rstar CSV（v4/v1/v2/v3）、旧 6 表 XLSX；小星记账先补当前基线依据与合成夹具后再纳入固定适配器。
 - 第三方 9 类（逐表头说明 + mapping 草案 + 用户确认 + 脚本重放；App 不做第三方直导）：微信支付、支付宝、美团、京东、银行对账单、小星记账、钱迹、鲨鱼记账、随手记。
-- 能力：standard-ledger-v1 18 列与 standard-ledger-v2 29 列 CSV/XLSX 校验与无损互转（v2 需新版 Rstar，App 侧 v2 导入导出由后续卡实现）；h1: 导入键生成/校验与文件内重复报告（v1 输出不承载 h1:）；固定适配器（有版本与合成夹具）转换旧 Rstar CSV 与旧 6 表 XLSX（小星记账待补依据+夹具）；9 类第三方来源逐表头说明 + mapping 草案 + 用户确认 + 脚本重放；photo-package-v1 图文包制作、导出与离线校验。
-- 限制：模型只提 mapping 草案，未确认草案仅标 draft，不能交付；不猜歧义金额/日期，不编造源文件未出现的列；App 不做第三方直导；v2 只做文件校验与导入键生成，不导出 App 账本、不写 App 数据库、不实现 App 导出前预检或 photo-package-v2；所有表格/photo 校验命令必须带严格 --ledger-context，不保留无 context 通过路径；脚本零第三方依赖、零联网、零子进程、只读输入。
+- 能力：standard-ledger-v1 18 列与 standard-ledger-v2 29 列 CSV/XLSX 校验与无损互转；h1: 导入键生成/校验与文件内重复报告（v1 输出不承载 h1:）；固定适配器（有版本与合成夹具）转换旧 Rstar CSV 与旧 6 表 XLSX（小星记账待补依据+夹具）；9 类第三方来源逐表头说明 + mapping 草案 + 用户确认 + 脚本重放；photo-package-v1 与 photo-package-v2 图文包制作、导出与离线校验（按内嵌账本版本识别，v2 仅普通行可挂图）。
+- 限制：模型只提 mapping 草案，未确认草案仅标 draft，不能交付；不猜歧义金额/日期，不编造源文件未出现的列；App 不做第三方直导；v2 与 photo-package-v2 只做本地文件校验与转换；脚本不导出 App 账本、不写 App 数据库、不实现 App 导出前预检；所有表格/photo 校验命令必须带严格 --ledger-context，不保留无 context 通过路径；脚本零第三方依赖、零联网、零子进程、只读输入。
 
 ## 4 步转换 SOP
 
@@ -200,16 +198,16 @@ python3 skills/rstar-ledger-converter/scripts/safe_convert.py verify --source wo
 
 退出码：`0` 通过、`1` 内容校验失败、`2` 参数/context/IO 错。`validate_ledger_table.py --json` 成功精确输出 `{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}`（`format` 随输入 `csv`/`xlsx`，`rows` 随数据变化；v2 按稳定码、行号、列名脱敏返回），缺 `--ledger-context` 退出 2 并输出 `{"ok":false,"mode":"strict_context","deliverable":false,"errors":[{"code":"context_required","detail":"missing required --ledger-context"}]}`。根据脱敏错误码、`row` 与 `column` 逐项修正并重跑至 `ok: true`（0 错）。
 
-## 图文包 5 步流程（photo-package-v1）
+## 图文包 5 步流程（photo-package-v1/v2）
 
 小白向逐步说明见 [references/photo-workflow.md](references/photo-workflow.md)。核心命令如下：
 
 ```sh
-# 1) 导入制作：标准账单 + 3 列映射 + 图片目录 -> 可导入 App 的图文包（成功输出严格 JSON，如 photos=4）
+# 1) 导入制作：标准账单（v1 或 v2）+ 3 列映射 + 图片目录 -> 按账本版本产出 photo-package-v1/v2（成功输出严格 JSON，如 photos=4）
 python3 scripts/build_photo_package.py --ledger path/to/standard-ledger.csv --mapping path/to/photo-mapping.csv --photos-dir path/to/photos --ledger-context path/to/book-context.json --out path/to/photo-package.zip [--strip-metadata]
-# 2) 导出制作：标准账单（CSV/XLSX）+ 图片目录 + 3 列映射 -> 带 export-manifest.json 的导出包
+# 2) 导出制作：标准账单（v1 或 v2 CSV/XLSX）+ 图片目录 + 3 列映射 -> 带 export-manifest.json 的导出包（format 随账本版本）
 python3 scripts/export_photo_package.py --ledger path/to/standard-ledger.csv --photos-dir path/to/photos --mapping path/to/photo-mapping.csv --ledger-context path/to/book-context.json --out path/to/export-package.zip [--exported-at-ms <i64>]
-# 3) 离线校验（导入包与导出包共用同一校验器，必须带严格 context）
+# 3) 离线校验（v1/v2 导入包与导出包共用同一校验器，必须带严格 context）
 python3 scripts/validate_photo_package.py path/to/photo-package.zip --ledger-context path/to/book-context.json
 ```
 
@@ -217,8 +215,9 @@ Windows 下把 `python3` 换成 `py -3`、路径 `/` 换成 `\`；三条命令�
 
 三个图文包命令成功均输出单行紧凑 JSON（退出码 0）：build 为 `{"ok":true,"mode":"strict_context","deliverable":true,"command":"build","photos":4}`；export 为 `{"ok":true,"mode":"strict_context","deliverable":true,"command":"export","included":4,"missing":0,"unsupported":0,"invalid":0}`；validate 为 `{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}`。缺 `--ledger-context` 均退出 2 并输出 `context_required` 紧凑 JSON，不留下 ZIP/半成品。
 
-关键规则（完整语义以 [references/photo-package-v1.md](references/photo-package-v1.md) 为准）：
+关键规则（完整语义以 [references/photo-package-v1.md](references/photo-package-v1.md) 与 [references/photo-package-v2.md](references/photo-package-v2.md) 为准）：
 
+- **版本与行号**：按内嵌账本识别 v1（18 列）或 v2（标记 + 29 列）；manifest `format` 必须与账本版本一致（否则 `invalid_export_manifest`），未知版本报 `standard_ledger_version_unsupported`；v2 导出写 BOM + 标记 + CRLF 的 29 列 `ledger.csv`。v2 `data_row` 用完整数据行号（含退款行占号），仅 `普通` 行可挂图，指向 `退款子单`/`退款差额` 整包拒绝 `PHOTO_PKG_ERR:photo_row_not_allowed` 且零写入；导出忽略退款行 `img_json`。
 - **固定 3 列映射模板**：`数据行号,图片路径,顺序`（UTF-8；`数据行号` 跳过空行从 1 起，`顺序` 同行从 1 连续；路径相对 `--photos-dir`，禁绝对路径、反斜杠、`..`、控制字符，层级 ≤6、长度 ≤200 字符）。
 - **格式与限额**：仅 JPEG/JPG、PNG、WebP（扩展名 + 魔数双校验；GIF/HEIC 拒绝）；单张 ≤8 MiB、总数 ≤2,000、解压总图 ≤128 MiB、ZIP ≤64 MiB、条目 ≤2,500；压缩比 100:1 只约束 `photos/**`（`ledger.xlsx` 的 XML 不受误拒）。
 - **零图与空账本**：零图包 `photos.csv` 仅表头，`photos/` 可缺省或为空；账单须 ≥1 数据行，0 行报「没有可转换的账目」、退出非 0、不产 ZIP/半成品。
@@ -233,9 +232,9 @@ Windows 下把 `python3` 换成 `py -3`、路径 `/` 换成 `\`；三条命令�
 
 ## 不随标准表格往返的字段（须如实告知用户）
 
-标准 v1 18 列只导入可重建的业务流水；v2 29 列额外承载退款子单/差额、组合组、借贷方向/对方金额/到期还款日/手续费含金额、`是否报销` 与 `h1:` 导入键（默认导出仍为 v1，只有账本含 v1 无法无损表达的内容时整文件导出 v2，App 侧导出与预检由后续卡落地）。两版均不随表格往返：
+标准 v1 18 列只导入可重建的业务流水；v2 29 列额外承载退款子单/差额、组合组、借贷方向/对方金额/到期还款日/手续费含金额、`是否报销` 与 `h1:` 导入键（默认导出仍为 v1，只有账本含 v1 无法无损表达的内容时整文件导出 v2；图文包按内嵌账本版本输出 v1 或 v2）。两版均不随表格往返：
 
-- 照片附件（`img_json` 不随表格本身往返；请用本 Skill 的 `photo-package-v1` 图文包 / `.rstar` 备份 / 照片导出 / 云同步；photo-package-v1 只接受 v1）
+- 照片附件（`img_json` 不随表格本身往返；请用本 Skill 的 `photo-package-v1`/`photo-package-v2` 图文包 / `.rstar` 备份 / 照片导出 / 云同步；v2 中退款行不允许挂图）
 - 系统余额对账调整行（`detail_type = 4`）
 - 拆分/合并血缘、明细关联组、核对标记、周期绑定、成员分摊（v12 已退场）与其它 `.rstar` 整库备份拥有的内容
 
@@ -245,4 +244,4 @@ Windows 下把 `python3` 换成 `py -3`、路径 `/` 换成 `\`；三条命令�
 python3 skills/rstar-ledger-converter/scripts/self_test.py --root .
 ```
 
-自测覆盖：v1/v2/图文包规范校验和与向量、v2 29 列与 `h1:` 生成/校验/重复报告及残留 `bx_state` 归一、图文包导入/导出制作与统一校验器、73+ 条图文包向量（多图/多行/XLSX/空清单/同内容复用/GIF/HEIC 拒绝/EXIF 去除/3 图缺 1 重编往返/三类跳过/单张 >8 MiB/零图两形态/0 行不产包/5,000 与 5,001 边界/manifest >1 MiB/整行损坏固定向量/脱敏 `key`/补图解析/安全负例）。
+自测覆盖：v1/v2/图文包 v1/v2 规范校验和与向量、v2 29 列与 `h1:` 生成/校验/重复报告及残留 `bx_state` 归一、图文包导入/导出制作与统一校验器、106 条图文包向量（多图/多行/XLSX/空清单/同内容复用/GIF/HEIC 拒绝/EXIF 去除/3 图缺 1 重编往返/三类跳过/单张 >8 MiB/零图两形态/0 行不产包/5,000 与 5,001 边界/manifest >1 MiB/整行损坏固定向量/脱敏 `key`/补图解析/v2 退款行拒绝/manifest format 不匹配/未知版本/安全负例）。

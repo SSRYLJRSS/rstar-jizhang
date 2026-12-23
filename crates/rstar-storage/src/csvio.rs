@@ -144,7 +144,7 @@ pub(crate) fn standard_csv_prefix() -> String {
     out
 }
 
-fn standard_v2_csv_prefix() -> String {
+pub(crate) fn standard_v2_csv_prefix() -> String {
     let mut out = String::from(BOM);
     out.push_str(STANDARD_V2_MARKER);
     out.push_str(LINE_END);
@@ -153,7 +153,7 @@ fn standard_v2_csv_prefix() -> String {
     out
 }
 
-/// 序列化一条标准 18 列 CSV 数据行（RFC 4180 转义 + CRLF）。
+/// 序列化一条标准 CSV 数据行（RFC 4180 转义 + CRLF；v1/v2 共用）。
 pub(crate) fn standard_csv_row(fields: &[String]) -> String {
     let mut out = fields
         .iter()

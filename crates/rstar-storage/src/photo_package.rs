@@ -20,7 +20,7 @@ use rusqlite::{Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 use zip::ZipArchive;
 
-use crate::csvio::{parse_csv_records_raw, parse_standard_csv_text};
+use crate::csvio::{parse_csv_records_raw, parse_standard_csv_versioned};
 use crate::migrate::ensure_photo_supplement_schema;
 use crate::photo_sync::{
     all_referenced_keys, current_generation_name, current_generation_state, current_photos_dir,
@@ -30,9 +30,14 @@ use crate::photo_sync::{
 };
 use crate::tabular_import::{
     apply_prepared_commit_in_tx, find_active_import_batch, fingerprint_key, prepare_commit,
-    sha256_hex, validate_header, RowIssue, TabularImportOptions, ERR_PREFIX_CSV, ERR_PREFIX_XLSX,
+    sha256_hex, validate_header, PreparedImport, RowIssue, TabularImportOptions, ERR_PREFIX_CSV,
+    ERR_PREFIX_XLSX,
 };
-use crate::xlsx_import::parse_standard_xlsx_bytes;
+use crate::tabular_v2::{
+    apply_v2_commit_in_tx, prepare_v2_commit, prepare_v2_commit_for_photo_supplement,
+    validate_v2_header, LedgerVersion, PreparedV2Import,
+};
+use crate::xlsx_import::parse_standard_xlsx_versioned;
 use crate::StorageError;
 
 /// 包级错误前缀（Bridge 按 `PHOTO_PKG_ERR:<code>` 映射稳定码/本地化文案）。
@@ -274,6 +279,8 @@ pub struct PackagePhotoRef {
 pub struct PhotoPackageInspection {
     /// 内嵌账单类型。
     pub ledger_kind: PhotoLedgerKind,
+    /// 内嵌账本标准版本（v1 → photo-package-v1；v2 → photo-package-v2）。
+    pub ledger_version: LedgerVersion,
     /// `ledger.*` 原始字节 SHA-256（重复指纹与补图匹配键）。
     pub ledger_sha256: String,
     /// 标准账单数据行数。
@@ -292,12 +299,16 @@ pub struct PhotoPackageInspection {
 pub struct PhotoPackagePreinspection {
     /// 内嵌账单类型。
     pub ledger_kind: PhotoLedgerKind,
+    /// 内嵌账本标准版本。
+    pub ledger_version: LedgerVersion,
     /// `ledger.*` 原始字节 SHA-256（重复指纹与补图匹配键）。
     pub ledger_sha256: String,
     /// `photos/**` 文件条目数（来自中央目录）。
     pub total_photos: i64,
     /// `photos/**` 声明解压字节合计（不含 ledger/photos.csv/manifest）。
     pub total_uncompressed_bytes: i64,
+    /// v2 普通行对应的数据行号（跳过版本标记/表头/空行后 1 起）；v1 为 None。
+    ordinary_rows: Option<Vec<i64>>,
 }
 
 impl PhotoPackageInspection {
@@ -799,9 +810,65 @@ fn parse_ascii_uint(text: &str) -> Option<i64> {
     text.parse::<i64>().ok()
 }
 
+fn v2_role_of_cells(cells: &[String]) -> &str {
+    cells.get(18).map(|cell| cell.trim()).unwrap_or("")
+}
+
+fn v2_is_ordinary_cells(cells: &[String]) -> bool {
+    v2_role_of_cells(cells) == "普通"
+}
+
+fn v2_ordinary_data_rows(rows: &[(i64, Vec<String>)]) -> Vec<i64> {
+    rows.iter()
+        .enumerate()
+        .filter(|(_, (_, cells))| v2_is_ordinary_cells(cells))
+        .filter_map(|(index, _)| i64::try_from(index + 1).ok())
+        .collect()
+}
+
+fn package_format_for(version: LedgerVersion) -> &'static str {
+    match version {
+        LedgerVersion::V1 => "photo-package-v1",
+        LedgerVersion::V2 => "photo-package-v2",
+    }
+}
+
+type VersionedLedgerRows = (LedgerVersion, Vec<(i64, Vec<String>)>);
+
+fn parse_versioned_ledger(
+    ledger_kind: PhotoLedgerKind,
+    ledger_bytes: &[u8],
+) -> Result<VersionedLedgerRows, StorageError> {
+    match ledger_kind {
+        PhotoLedgerKind::Csv => {
+            let text = std::str::from_utf8(ledger_bytes).map_err(|_| {
+                StorageError::Invalid(format!(
+                    "{ERR_PREFIX_CSV}invalid_utf8: 内嵌 ledger.csv 须为 UTF-8"
+                ))
+            })?;
+            let (version, (header, rows)) = parse_standard_csv_versioned(text)?;
+            match version {
+                LedgerVersion::V1 => validate_header(&header, ERR_PREFIX_CSV)?,
+                LedgerVersion::V2 => validate_v2_header(&header, ERR_PREFIX_CSV)?,
+            }
+            Ok((version, rows))
+        }
+        PhotoLedgerKind::Xlsx => {
+            let (version, (header, rows)) = parse_standard_xlsx_versioned(ledger_bytes)?;
+            match version {
+                LedgerVersion::V1 => validate_header(&header, ERR_PREFIX_XLSX)?,
+                LedgerVersion::V2 => validate_v2_header(&header, ERR_PREFIX_XLSX)?,
+            }
+            Ok((version, rows))
+        }
+    }
+}
+
 fn validate_export_manifest(
     bytes: &[u8],
     ledger_kind: PhotoLedgerKind,
+    ledger_version: LedgerVersion,
+    ordinary_rows: Option<&BTreeSet<i64>>,
     actual_ledger_rows: i64,
     actual_photos: i64,
     actual_photo_bytes: i64,
@@ -851,7 +918,7 @@ fn validate_export_manifest(
             _ => None,
         }
     };
-    if as_str("format") != Some("photo-package-v1")
+    if as_str("format") != Some(package_format_for(ledger_version))
         || as_str("kind") != Some("export")
         || as_str("ledger_file") != Some("ledger.csv")
         || ledger_kind != PhotoLedgerKind::Csv
@@ -911,6 +978,14 @@ fn validate_export_manifest(
             };
             if data_row < 1 || data_row > actual_ledger_rows {
                 return Err(err());
+            }
+            if let Some(ordinary) = ordinary_rows {
+                if !ordinary.contains(&data_row) {
+                    return Err(pkg_err(
+                        "photo_row_not_allowed",
+                        "manifest 跳过项数据行号指向退款行",
+                    ));
+                }
             }
             let source_order = match item_field("source_order") {
                 Some(strict_json::Value::Int(n)) if *n >= 1 => Some(*n),
@@ -1291,28 +1366,15 @@ fn validate_package(
         MAX_LEDGER_BYTES,
         "file_too_large",
     )?;
-    let (header, rows) = match ledger_kind {
-        PhotoLedgerKind::Csv => {
-            let text = std::str::from_utf8(&ledger_bytes).map_err(|_| {
-                StorageError::Invalid(format!(
-                    "{ERR_PREFIX_CSV}invalid_utf8: 内嵌 ledger.csv 须为 UTF-8"
-                ))
-            })?;
-            let parsed = parse_standard_csv_text(text)?;
-            validate_header(&parsed.0, ERR_PREFIX_CSV)?;
-            parsed
-        }
-        PhotoLedgerKind::Xlsx => {
-            let parsed = parse_standard_xlsx_bytes(&ledger_bytes)?;
-            validate_header(&parsed.0, ERR_PREFIX_XLSX)?;
-            parsed
-        }
-    };
-    let _ = header;
+    let (ledger_version, rows) = parse_versioned_ledger(ledger_kind, &ledger_bytes)?;
     if rows.is_empty() {
         return Err(pkg_err("no_ledger_rows", "标准账单没有数据行"));
     }
     let ledger_rows = i64::try_from(rows.len()).unwrap_or(i64::MAX);
+    let ordinary_rows: Option<BTreeSet<i64>> = match ledger_version {
+        LedgerVersion::V1 => None,
+        LedgerVersion::V2 => Some(v2_ordinary_data_rows(&rows).into_iter().collect()),
+    };
     let ledger_sha256 = sha256_hex(&ledger_bytes);
     // 2) photos.csv 解析与映射校验。
     let photos_csv_bytes = read_entry_bytes(
@@ -1379,6 +1441,14 @@ fn validate_package(
         let zip_path = fields[2].clone();
         if !validate_photo_path(&zip_path) {
             return Err(pkg_err("unsafe_path", "photos.csv 图片路径不安全"));
+        }
+        if let Some(ordinary) = ordinary_rows.as_ref() {
+            if !ordinary.contains(&data_row) {
+                return Err(pkg_err(
+                    "photo_row_not_allowed",
+                    "photos.csv 映射到退款子单/退款差额行",
+                ));
+            }
         }
         let path_lower = zip_path.to_lowercase();
         if !seen_paths_lower.insert(path_lower) {
@@ -1447,6 +1517,8 @@ fn validate_package(
         validate_export_manifest(
             &bytes,
             ledger_kind,
+            ledger_version,
+            ordinary_rows.as_ref(),
             ledger_rows,
             total_photos,
             i64::try_from(declared_photo_bytes).unwrap_or(i64::MAX),
@@ -1502,6 +1574,7 @@ fn validate_package(
     }
     Ok(PhotoPackageInspection {
         ledger_kind,
+        ledger_version,
         ledger_sha256,
         ledger_rows,
         total_photos,
@@ -1698,6 +1771,7 @@ pub fn preinspect_photo_package(path: &Path) -> Result<PhotoPackagePreinspection
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
     let mut ledger_bytes = 0u64;
+    let mut ledger_buffer: Vec<u8> = Vec::new();
     loop {
         let n = ledger
             .read(&mut buf)
@@ -1709,6 +1783,7 @@ pub fn preinspect_photo_package(path: &Path) -> Result<PhotoPackagePreinspection
         if ledger_bytes > MAX_LEDGER_BYTES {
             return Err(pkg_err("file_too_large", "ledger 条目超过大小上限"));
         }
+        ledger_buffer.extend_from_slice(&buf[..n]);
         hasher.update(&buf[..n]);
     }
     if ledger_bytes != declared_ledger_size {
@@ -1720,11 +1795,19 @@ pub fn preinspect_photo_package(path: &Path) -> Result<PhotoPackagePreinspection
         use std::fmt::Write;
         let _ = write!(&mut ledger_sha256, "{b:02x}");
     }
+    let (ledger_version, ordinary_rows) = match parse_versioned_ledger(ledger_kind, &ledger_buffer)
+    {
+        Ok((LedgerVersion::V2, rows)) => (LedgerVersion::V2, Some(v2_ordinary_data_rows(&rows))),
+        Ok((LedgerVersion::V1, _)) => (LedgerVersion::V1, None),
+        Err(_) => (LedgerVersion::V1, None),
+    };
     Ok(PhotoPackagePreinspection {
         ledger_kind,
+        ledger_version,
         ledger_sha256,
         total_photos: i64::try_from(photo_files.len()).unwrap_or(i64::MAX),
         total_uncompressed_bytes: i64::try_from(total_uncompressed_bytes).unwrap_or(i64::MAX),
+        ordinary_rows,
     })
 }
 
@@ -1751,9 +1834,14 @@ pub fn probe_package_summary(
 ) -> Result<PhotoImportProbe, StorageError> {
     let pre = PhotoPackagePreinspection {
         ledger_kind: inspection.ledger_kind,
+        ledger_version: inspection.ledger_version,
         ledger_sha256: inspection.ledger_sha256.clone(),
         total_photos: inspection.total_photos,
         total_uncompressed_bytes: inspection.total_photo_bytes,
+        ordinary_rows: match inspection.ledger_version {
+            LedgerVersion::V1 => None,
+            LedgerVersion::V2 => Some(v2_ordinary_data_rows(&inspection.rows)),
+        },
     };
     probe_preinspection_summary(conn, book_id, &pre)
 }
@@ -1789,20 +1877,45 @@ pub fn probe_preinspection_summary(
     probe.supplement_target_row_count = i64::try_from(details.len()).unwrap_or(i64::MAX);
     probe.supplement_target_file_name = file_name;
     probe.supplement_target_imported_at_ms = created_ms;
-    for (index, (_detail_id, img_json, _deleted)) in details.iter().enumerate() {
-        let analysis = analyze_img_json(img_json.as_deref());
-        let data_row = i64::try_from(index + 1).unwrap_or(i64::MAX);
-        if analysis.valid_count > 0 {
-            probe.conflict_rows += 1;
-            if probe.conflict_items.len() < MAX_CONFLICT_ITEMS {
-                probe.conflict_items.push(PhotoImportConflictRow {
-                    data_row,
-                    existing_photo_count: analysis.valid_count,
-                });
+    match pre.ordinary_rows.as_deref() {
+        Some(ordinary) => {
+            // v2：仅前 ordinary.len() 个批次明细为普通行（按文件顺序），退款行不参与冲突统计。
+            for (index, data_row) in ordinary.iter().enumerate() {
+                let Some((_detail_id, img_json, _deleted)) = details.get(index) else {
+                    break;
+                };
+                let analysis = analyze_img_json(img_json.as_deref());
+                if analysis.valid_count > 0 {
+                    probe.conflict_rows += 1;
+                    if probe.conflict_items.len() < MAX_CONFLICT_ITEMS {
+                        probe.conflict_items.push(PhotoImportConflictRow {
+                            data_row: *data_row,
+                            existing_photo_count: analysis.valid_count,
+                        });
+                    }
+                }
+                if analysis.invalid {
+                    probe.invalid_img_rows += 1;
+                }
             }
         }
-        if analysis.invalid {
-            probe.invalid_img_rows += 1;
+        None => {
+            for (index, (_detail_id, img_json, _deleted)) in details.iter().enumerate() {
+                let analysis = analyze_img_json(img_json.as_deref());
+                let data_row = i64::try_from(index + 1).unwrap_or(i64::MAX);
+                if analysis.valid_count > 0 {
+                    probe.conflict_rows += 1;
+                    if probe.conflict_items.len() < MAX_CONFLICT_ITEMS {
+                        probe.conflict_items.push(PhotoImportConflictRow {
+                            data_row,
+                            existing_photo_count: analysis.valid_count,
+                        });
+                    }
+                }
+                if analysis.invalid {
+                    probe.invalid_img_rows += 1;
+                }
+            }
         }
     }
     Ok(probe)
@@ -2005,18 +2118,24 @@ fn build_img_jsons(
     inspection: &PhotoPackageInspection,
     book_id: i64,
     row_count: usize,
-    existing: Option<&[(i64, Option<String>, bool)]>,
+    ordinary_rows: Option<&[i64]>,
+    supplement: bool,
 ) -> Vec<Option<String>> {
     let mut per_row: BTreeMap<i64, Vec<String>> = BTreeMap::new();
     for photo in &inspection.photos {
         let key = format!("book_{book_id}/import_{}.{}", photo.sha256, photo.ext);
         per_row.entry(photo.data_row).or_default().push(key);
     }
-    let mut out = Vec::with_capacity(row_count);
-    for index in 0..row_count {
-        let data_row = i64::try_from(index + 1).unwrap_or(i64::MAX);
+    let data_rows: Vec<i64> = match ordinary_rows {
+        Some(ordinary) => ordinary.to_vec(),
+        None => (0..row_count)
+            .filter_map(|index| i64::try_from(index + 1).ok())
+            .collect(),
+    };
+    let mut out = Vec::with_capacity(data_rows.len());
+    for data_row in data_rows {
         let keys = per_row.get(&data_row);
-        if existing.is_some() && keys.is_none_or(|k| k.is_empty()) {
+        if supplement && keys.is_none_or(|k| k.is_empty()) {
             // 补图模式：空映射行不处理。
             out.push(None);
         } else {
@@ -2024,6 +2143,41 @@ fn build_img_jsons(
         }
     }
     out
+}
+
+enum PreparedStage {
+    V1(PreparedImport),
+    V2(PreparedV2Import),
+}
+
+impl PreparedStage {
+    fn total(&self) -> i64 {
+        match self {
+            PreparedStage::V1(prepared) => prepared.total(),
+            PreparedStage::V2(prepared) => prepared.total(),
+        }
+    }
+
+    fn has_errors(&self) -> bool {
+        match self {
+            PreparedStage::V1(prepared) => prepared.has_errors(),
+            PreparedStage::V2(prepared) => prepared.has_errors(),
+        }
+    }
+
+    fn error_count(&self) -> usize {
+        match self {
+            PreparedStage::V1(prepared) => prepared.error_count(),
+            PreparedStage::V2(prepared) => prepared.error_count(),
+        }
+    }
+
+    fn issues(&self) -> &[RowIssue] {
+        match self {
+            PreparedStage::V1(prepared) => prepared.issues(),
+            PreparedStage::V2(prepared) => prepared.issues(),
+        }
+    }
 }
 
 /// 最终短临界区：调用方必须已持有 `CONN` 锁与写门（单次 `with_writable_book_resolved_gate`）。
@@ -2050,6 +2204,11 @@ pub fn apply_staged_photo_package(
         },
     };
     let ledger_rows = staged.inspection.ledger_rows;
+    let ledger_version = staged.inspection.ledger_version;
+    let ordinary_rows: Option<Vec<i64>> = match ledger_version {
+        LedgerVersion::V1 => None,
+        LedgerVersion::V2 => Some(v2_ordinary_data_rows(&staged.inspection.rows)),
+    };
     // 补图：先确认目标批次（不存在/被改动/已有图片均为包级拒绝）。
     let supplement_target = match opts.mode {
         PhotoImportMode::New => None,
@@ -2061,7 +2220,11 @@ pub fn apply_staged_photo_package(
         )?),
     };
     if let Some(target) = &supplement_target {
-        for (_id, img_json, _) in &target.details {
+        let target_details = match ordinary_rows.as_deref() {
+            Some(ordinary) => &target.details[..ordinary.len().min(target.details.len())],
+            None => target.details.as_slice(),
+        };
+        for (_id, img_json, _) in target_details {
             let analysis = analyze_img_json(img_json.as_deref());
             if analysis.valid_count > 0 || analysis.invalid {
                 return Err(pkg_err(
@@ -2073,14 +2236,35 @@ pub fn apply_staged_photo_package(
     }
     // 行级校验/映射只做一次（同一连接锁/写门内，防 TOCTOU）。
     let rows = std::mem::take(&mut staged.inspection.rows);
-    let prepared = prepare_commit(
-        conn,
-        book_id,
-        &staged.inspection.ledger_bytes,
-        rows,
-        &tabular_opts,
-    )?;
-    if prepared.is_empty() {
+    let prepared = match ledger_version {
+        LedgerVersion::V1 => PreparedStage::V1(prepare_commit(
+            conn,
+            book_id,
+            &staged.inspection.ledger_bytes,
+            rows,
+            &tabular_opts,
+        )?),
+        LedgerVersion::V2 => {
+            let prepared = match opts.mode {
+                PhotoImportMode::New => prepare_v2_commit(
+                    conn,
+                    book_id,
+                    &staged.inspection.ledger_bytes,
+                    rows,
+                    &tabular_opts,
+                )?,
+                PhotoImportMode::SupplementExisting => prepare_v2_commit_for_photo_supplement(
+                    conn,
+                    book_id,
+                    &staged.inspection.ledger_bytes,
+                    rows,
+                    &tabular_opts,
+                )?,
+            };
+            PreparedStage::V2(prepared)
+        }
+    };
+    if prepared.total() == 0 {
         return Err(pkg_err("no_ledger_rows", "标准账单没有数据行"));
     }
     if prepared.has_errors() {
@@ -2106,19 +2290,26 @@ pub fn apply_staged_photo_package(
     if hooks.canceled() {
         return Err(pkg_err("canceled", "导入已取消"));
     }
-    // 计算目标明细与待写 img_json。
+    // 计算目标明细与待写 img_json（v2 仅普通行，与 v2 入库普通行顺序一致）。
     let row_count = usize::try_from(ledger_rows).unwrap_or(0);
     let img_jsons = match opts.mode {
-        PhotoImportMode::New => build_img_jsons(&staged.inspection, book_id, row_count, None),
+        PhotoImportMode::New => build_img_jsons(
+            &staged.inspection,
+            book_id,
+            row_count,
+            ordinary_rows.as_deref(),
+            false,
+        ),
         PhotoImportMode::SupplementExisting => {
-            let Some(target) = &supplement_target else {
+            if supplement_target.is_none() {
                 return Err(pkg_err("supplement_batch_not_found", "补图目标缺失"));
-            };
+            }
             build_img_jsons(
                 &staged.inspection,
                 book_id,
                 row_count,
-                Some(target.details.as_slice()),
+                ordinary_rows.as_deref(),
+                true,
             )
         }
     };
@@ -2233,13 +2424,22 @@ pub fn apply_staged_photo_package(
         ensure_photo_supplement_schema(&tx)?;
         let report = match opts.mode {
             PhotoImportMode::New => {
-                let import_report = apply_prepared_commit_in_tx(
-                    &tx,
-                    book_id,
-                    prepared,
-                    &tabular_opts,
-                    Some(&img_jsons),
-                )?;
+                let import_report = match prepared {
+                    PreparedStage::V1(prepared) => apply_prepared_commit_in_tx(
+                        &tx,
+                        book_id,
+                        prepared,
+                        &tabular_opts,
+                        Some(&img_jsons),
+                    )?,
+                    PreparedStage::V2(prepared) => apply_v2_commit_in_tx(
+                        &tx,
+                        book_id,
+                        prepared,
+                        &tabular_opts,
+                        Some(&img_jsons),
+                    )?,
+                };
                 PhotoImportReport {
                     total: import_report.total,
                     imported: import_report.imported,
@@ -2259,8 +2459,12 @@ pub fn apply_staged_photo_package(
                 let Some(target) = &supplement_target else {
                     return Err(pkg_err("supplement_batch_not_found", "补图目标缺失"));
                 };
+                let target_ordinary_details = match ordinary_rows.as_deref() {
+                    Some(ordinary) => &target.details[..ordinary.len().min(target.details.len())],
+                    None => target.details.as_slice(),
+                };
                 // 复检目标行仍未出现图片/异常（prepare 后事务前同一连接锁下再次确认）。
-                for (detail_id, img_json, _) in &target.details {
+                for (detail_id, img_json, _) in target_ordinary_details {
                     let current: Option<Option<String>> = tx
                         .query_row(
                             "SELECT img_json FROM details WHERE id = ?1 AND book_id = ?2 AND deleted = 0",
@@ -2287,7 +2491,7 @@ pub fn apply_staged_photo_package(
                 }
                 let mut affected_rows = 0i64;
                 let mut updates: Vec<(i64, Option<String>, Vec<String>)> = Vec::new();
-                for (index, (detail_id, _old, _)) in target.details.iter().enumerate() {
+                for (index, (detail_id, _old, _)) in target_ordinary_details.iter().enumerate() {
                     let Some(Some(new_json)) = img_jsons.get(index) else {
                         continue;
                     };
@@ -4236,6 +4440,8 @@ mod tests {
         let err = validate_export_manifest(
             ok.as_bytes(),
             PhotoLedgerKind::Xlsx,
+            LedgerVersion::V1,
+            None,
             2,
             1,
             i64::try_from(photo_len).unwrap(),

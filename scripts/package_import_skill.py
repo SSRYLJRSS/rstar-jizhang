@@ -2,7 +2,7 @@
 # Package the Rstar ledger-converter skill as a self-contained deterministic zip (stdlib only).
 # Copies the frozen/v2 spec md/sha bytes verbatim from docs/import/ (requiring byte-identity
 # with skills/rstar-ledger-converter/references/), generates references/SOURCES.md and
-# SHA256SUMS, and verifies spec SHA-256 checksums (v1, photo v1, v2) before packaging.
+# SHA256SUMS, and verifies spec SHA-256 checksums (v1, photo v1, photo v2, v2) before packaging.
 
 import hashlib
 import os
@@ -26,11 +26,14 @@ sys.path.insert(0, os.path.join(SKILL_SRC, "scripts"))
 from ledger_common import (  # noqa: E402
     PHOTO_SPEC_FILENAME,
     PHOTO_SPEC_SHA_FILENAME,
+    PHOTO_SPEC_V2_FILENAME,
+    PHOTO_SPEC_V2_SHA_FILENAME,
     SPEC_FILENAME,
     SPEC_SHA_FILENAME,
     SPEC_V2_FILENAME,
     SPEC_V2_SHA_FILENAME,
     verify_photo_spec_sha,
+    verify_photo_v2_spec_sha,
     verify_spec_sha,
     verify_v2_spec_sha,
 )
@@ -158,6 +161,23 @@ def build_package(stage_root):
     write_bytes(os.path.join(root, "references", PHOTO_SPEC_FILENAME), photo_md_bytes)
     write_bytes(os.path.join(root, "references", PHOTO_SPEC_SHA_FILENAME), photo_sha_bytes)
 
+    photo_v2_md_bytes = read_bytes(os.path.join(DOCS_IMPORT, PHOTO_SPEC_V2_FILENAME))
+    photo_v2_sha_bytes = read_bytes(os.path.join(DOCS_IMPORT, PHOTO_SPEC_V2_SHA_FILENAME))
+    photo_v2_ref_md_bytes = read_bytes(os.path.join(SKILL_SRC, "references", PHOTO_SPEC_V2_FILENAME))
+    photo_v2_ref_sha_bytes = read_bytes(os.path.join(SKILL_SRC, "references", PHOTO_SPEC_V2_SHA_FILENAME))
+    if photo_v2_ref_md_bytes != photo_v2_md_bytes or photo_v2_ref_sha_bytes != photo_v2_sha_bytes:
+        raise PackageError("skills/rstar-ledger-converter/references photo v2 spec copy differs from docs/import")
+    try:
+        photo_v2_sha_text = photo_v2_sha_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        raise PackageError(PHOTO_SPEC_V2_SHA_FILENAME + " is not valid UTF-8")
+    photo_v2_digest = verify_photo_v2_spec_sha(photo_v2_md_bytes, photo_v2_sha_text)
+    if photo_v2_digest is None:
+        raise PackageError(PHOTO_SPEC_V2_FILENAME + " SHA-256 verification failed (or CRLF detected)")
+
+    write_bytes(os.path.join(root, "references", PHOTO_SPEC_V2_FILENAME), photo_v2_md_bytes)
+    write_bytes(os.path.join(root, "references", PHOTO_SPEC_V2_SHA_FILENAME), photo_v2_sha_bytes)
+
     v2_md_bytes = read_bytes(os.path.join(DOCS_IMPORT, SPEC_V2_FILENAME))
     v2_sha_bytes = read_bytes(os.path.join(DOCS_IMPORT, SPEC_V2_SHA_FILENAME))
     v2_ref_md_bytes = read_bytes(os.path.join(SKILL_SRC, "references", SPEC_V2_FILENAME))
@@ -184,6 +204,8 @@ def build_package(stage_root):
         "- `references/standard-ledger-v1.sha256` ← `docs/import/standard-ledger-v1.sha256`（SHA-256 `" + digest + "`）",
         "- `references/photo-package-v1.md` ← `docs/import/photo-package-v1.md`（逐字节一致，固定 LF）",
         "- `references/photo-package-v1.sha256` ← `docs/import/photo-package-v1.sha256`（SHA-256 `" + photo_digest + "`）",
+        "- `references/photo-package-v2.md` ← `docs/import/photo-package-v2.md`（逐字节一致，固定 LF）",
+        "- `references/photo-package-v2.sha256` ← `docs/import/photo-package-v2.sha256`（SHA-256 `" + photo_v2_digest + "`）",
         "- `references/standard-ledger-v2.md` ← `docs/import/standard-ledger-v2.md`（逐字节一致，固定 LF）",
         "- `references/standard-ledger-v2.sha256` ← `docs/import/standard-ledger-v2.sha256`（SHA-256 `" + v2_digest + "`）",
         "- `references/source-mappings.md` ← `skills/rstar-ledger-converter/references/source-mappings.md`",
@@ -302,6 +324,10 @@ def main(argv):
             read_bytes(os.path.join(DOCS_IMPORT, PHOTO_SPEC_FILENAME))
         ).hexdigest()
         sys.stdout.write("photo-package-v1.md sha256: " + photo_digest + "\n")
+        photo_v2_digest = hashlib.sha256(
+            read_bytes(os.path.join(DOCS_IMPORT, PHOTO_SPEC_V2_FILENAME))
+        ).hexdigest()
+        sys.stdout.write("photo-package-v2.md sha256: " + photo_v2_digest + "\n")
         v2_digest = hashlib.sha256(
             read_bytes(os.path.join(DOCS_IMPORT, SPEC_V2_FILENAME))
         ).hexdigest()

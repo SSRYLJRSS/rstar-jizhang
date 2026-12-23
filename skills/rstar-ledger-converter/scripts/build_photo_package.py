@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Build a Rstar photo-package-v1 import package from a standard ledger, a
+# Build a Rstar photo-package-v1/v2 import package from a standard ledger, a
 # 3-column mapping CSV, a strict rstar-book-context.v1 JSON file, and a local
 # photo directory (pure Python 3.8+ standard library, zero network, read-only inputs).
 # Exit codes: 0 success, 1 content/validation error, 2 usage/context/IO error.
@@ -94,17 +94,23 @@ def _load_standard_ledger(path, ledger_ctx):
     fmt = lc.detect_format(path)
     if fmt is None:
         raise lc.LedgerIOError("unsupported_extension", "ledger must be .csv or .xlsx")
-    _fmt, header, rows, legacy_flag = lc.read_tabular_file(path)
+    _fmt, version, header, rows, legacy_flag = lc.read_tabular_file_ex(path)
     if legacy_flag:
         raise lc.LedgerIOError("legacy_xlsx_six_sheets", "legacy 6-sheet XLSX is not accepted")
-    if header != lc.STANDARD_HEADERS:
-        raise lc.LedgerIOError("invalid_header", "ledger header must match the 18 standard columns")
+    expected_header = lc.STANDARD_HEADERS_V2 if version == "v2" else lc.STANDARD_HEADERS
+    if header != expected_header:
+        columns = "29" if version == "v2" else "18"
+        raise lc.LedgerIOError(
+            "invalid_header",
+            "ledger header must match the %s standard columns" % columns,
+        )
     lc.ensure_strict_context_members(ledger_ctx, header, rows)
     result = lc.validate_table(header, rows, ledger_ctx)
     if not result.get("ok"):
         first = result.get("errors", [{}])[0]
         raise lc.LedgerIOError(str(first.get("code", "invalid_row")), "ledger row validation failed")
-    return fmt, len(rows)
+    ordinary_rows = lc.photo_ordinary_data_rows(version, rows)
+    return fmt, len(rows), ordinary_rows
 
 
 def _resolve_photo(photos_dir, rel_path):
@@ -135,7 +141,7 @@ def _read_photo(path):
     return data
 
 
-def _collect_photos(mapping_rows, ledger_rows, photos_dir, strip_metadata):
+def _collect_photos(mapping_rows, ledger_rows, ordinary_rows, photos_dir, strip_metadata):
     parsed = []
     seen_pairs = set()
     by_row = {}
@@ -154,6 +160,11 @@ def _collect_photos(mapping_rows, ledger_rows, photos_dir, strip_metadata):
         ok, _detail = lc.validate_photo_relpath(path, require_photos_prefix=False)
         if not ok:
             raise lc.LedgerIOError("unsafe_path", "mapping image path violates path rules")
+        if data_row not in ordinary_rows:
+            raise lc.LedgerIOError(
+                "photo_row_not_allowed",
+                "mapping data row must reference an ordinary row",
+            )
         pair = (data_row, order)
         if pair in seen_pairs:
             raise lc.LedgerIOError("duplicate_mapping", "duplicate mapping for the same data row and order")
@@ -228,14 +239,14 @@ def _build_zip_bytes(ledger_name, ledger_bytes, photos):
 
 
 def build_package(ledger_path, mapping_path, photos_dir, out_path, ledger_ctx, strip_metadata=False):
-    """Build and atomically write a photo-package-v1 import ZIP."""
+    """Build and atomically write a photo-package-v1/v2 import ZIP."""
     if not os.path.isdir(photos_dir):
         raise lc.LedgerIOError("photos_dir_missing", "photo directory does not exist")
-    fmt, ledger_rows = _load_standard_ledger(ledger_path, ledger_ctx)
+    fmt, ledger_rows, ordinary_rows = _load_standard_ledger(ledger_path, ledger_ctx)
     if ledger_rows == 0:
         raise lc.LedgerIOError("no_ledger_rows", "没有可转换的账目")
     mapping_rows = lc.read_photo_mapping_file(mapping_path)
-    photos = _collect_photos(mapping_rows, ledger_rows, photos_dir, strip_metadata)
+    photos = _collect_photos(mapping_rows, ledger_rows, ordinary_rows, photos_dir, strip_metadata)
     ledger_name = "ledger.csv" if fmt == "csv" else "ledger.xlsx"
     ledger_cap = lc.MAX_CSV_BYTES if fmt == "csv" else lc.MAX_XLSX_ZIP_BYTES
     ledger_bytes = _read_exact_bytes(ledger_path, ledger_cap)

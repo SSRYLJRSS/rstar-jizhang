@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Offline validator for Rstar photo-package-v1 import and export packages.
+# Offline validator for Rstar photo-package-v1/v2 import and export packages.
 # Pure Python 3.8+ standard library, zero network, strictly read-only.
 # Requires a strict rstar-book-context.v1 JSON via --ledger-context.
 # Output: compact strict-context JSON with ok/mode/deliverable/errors.
@@ -173,7 +173,7 @@ def _check_zip_entries(infos, errors):
     return file_entries, dir_entries, seen_case
 
 
-def _parse_photos_csv(raw, ledger_rows, errors):
+def _parse_photos_csv(raw, ledger_rows, ordinary_rows, version, errors):
     if len(raw) > ledger_common.PHOTO_MAX_PACKAGE_ZIP_BYTES:
         _add(errors, "file_too_large", "photos.csv exceeds size limit")
         return []
@@ -217,6 +217,9 @@ def _parse_photos_csv(raw, ledger_rows, errors):
             if not ok:
                 _add(errors, "unsafe_path", "photos.csv image path violates package path rules")
                 continue
+            if version == "v2" and data_row not in ordinary_rows:
+                _add(errors, "photo_row_not_allowed", "photos.csv data row must be an ordinary row")
+                continue
             if not SHA256_RE.match(sha):
                 _add(errors, "hash_mismatch", "photos.csv SHA256 must be 64 lowercase hex characters")
                 continue
@@ -244,16 +247,18 @@ def _parse_photos_csv(raw, ledger_rows, errors):
     return entries
 
 
-def _validate_skip_item(item, ledger_rows, list_name, errors):
+def _validate_skip_item(item, ledger_rows, ordinary_rows, version, list_name, errors):
     if not isinstance(item, dict):
         errors.append("skip item must be an object")
-        return
+        return False
     if tuple(sorted(item.keys())) != tuple(sorted(ledger_common.PHOTO_SKIP_ITEM_KEYS)):
         errors.append("skip item fields do not match the fixed schema")
-        return
+        return False
     data_row = item.get("data_row")
     if not ledger_common.is_strict_int(data_row) or data_row < 1 or data_row > ledger_rows:
         errors.append("skip item data_row out of range")
+    elif version == "v2" and data_row not in ordinary_rows:
+        return True
     source_order = item.get("source_order")
     if source_order is not None:
         if (
@@ -299,6 +304,7 @@ def _validate_skip_item(item, ledger_rows, list_name, errors):
             errors.append("invalid_refs reason is not allowed")
         if reason == "invalid_img_json" and key != "":
             errors.append("invalid_img_json entry must have an empty key")
+    return False
 
 
 def _validate_export_manifest(
@@ -307,16 +313,19 @@ def _validate_export_manifest(
     ledger_rows,
     photos_rows_count,
     total_photo_bytes,
+    ordinary_rows,
+    version,
 ):
     problems = []
+    row_not_allowed = False
     if not isinstance(obj, dict):
         problems.append("manifest must be a JSON object")
-        return problems
+        return problems, row_not_allowed
     if tuple(sorted(obj.keys())) != tuple(sorted(ledger_common.PHOTO_EXPORT_MANIFEST_KEYS)):
         problems.append("manifest fields do not match the fixed schema")
-        return problems
-    if obj.get("format") != ledger_common.PHOTO_PACKAGE_FORMAT:
-        problems.append("format must be photo-package-v1")
+        return problems, row_not_allowed
+    if obj.get("format") != ledger_common.photo_package_format(version):
+        problems.append("format must match the embedded ledger version")
     if obj.get("kind") != "export":
         problems.append("kind must be export")
     if obj.get("ledger_file") != "ledger.csv" or ledger_name != "ledger.csv":
@@ -351,7 +360,8 @@ def _validate_export_manifest(
             if obj.get(count_field) != len(items):
                 problems.append(count_field + " does not match " + list_name + " length")
         for item in items:
-            _validate_skip_item(item, ledger_rows, list_name, problems)
+            if _validate_skip_item(item, ledger_rows, ordinary_rows, version, list_name, problems):
+                row_not_allowed = True
     if (
         ledger_common.is_strict_int(obj.get("missing_count"))
         and ledger_common.is_strict_int(obj.get("unsupported_count"))
@@ -388,11 +398,11 @@ def _validate_export_manifest(
     for data_row, count in whole_rows.items():
         if count != 1 or row_counts.get(data_row, 0) != 1:
             problems.append("whole-row invalid_img_json must be exactly one invalid_refs entry for its data row")
-    return problems
+    return problems, row_not_allowed
 
 
 def validate_photo_package_file(path, ledger_ctx):
-    """Validate one photo-package-v1 ZIP file against a strict context; returns {ok, errors}."""
+    """Validate one photo-package-v1/v2 ZIP file against a strict context; returns {ok, errors}."""
     errors = []
     try:
         size = os.path.getsize(path)
@@ -449,17 +459,25 @@ def validate_photo_package_file(path, ledger_ctx):
         prefix = "CSV_ERR:" if csv_present else "XLSX_ERR:"
         try:
             if csv_present:
-                header, rows = ledger_common.read_csv_bytes(ledger_bytes)
+                version, header, rows = ledger_common.read_csv_bytes_ex(ledger_bytes)
                 legacy_flag = False
             else:
-                _sheet, header, rows, legacy_flag = ledger_common.read_xlsx_bytes(ledger_bytes)
+                _sheet, version, header, rows, legacy_flag = ledger_common.read_xlsx_bytes_ex(ledger_bytes)
         except ledger_common.LedgerIOError as exc:
             errors.append({"code": prefix + exc.code, "detail": exc.detail})
             return {"ok": False, "errors": errors}
+        ordinary_rows = ledger_common.photo_ordinary_data_rows(version, rows)
         if legacy_flag:
             errors.append({"code": prefix + "legacy_xlsx_six_sheets", "detail": "legacy 6-sheet XLSX is not accepted"})
-        if header != ledger_common.STANDARD_HEADERS:
-            errors.append({"code": prefix + "invalid_header", "detail": "ledger header must match the 18 standard columns"})
+        expected_header = (
+            ledger_common.STANDARD_HEADERS_V2 if version == "v2" else ledger_common.STANDARD_HEADERS
+        )
+        if header != expected_header:
+            columns = "29" if version == "v2" else "18"
+            errors.append({
+                "code": prefix + "invalid_header",
+                "detail": "ledger header must match the %s standard columns" % columns,
+            })
         else:
             ledger_common.ensure_strict_context_members(ledger_ctx, header, rows)
             result = ledger_common.validate_table(header, rows, ledger_ctx)
@@ -486,7 +504,7 @@ def validate_photo_package_file(path, ledger_ctx):
             else:
                 _add(errors, "invalid_zip", "photos.csv is unreadable or size does not match ZIP directory")
             return {"ok": False, "errors": errors}
-        photo_rows = _parse_photos_csv(photos_csv_bytes, ledger_rows, errors)
+        photo_rows = _parse_photos_csv(photos_csv_bytes, ledger_rows, ordinary_rows, version, errors)
 
         referenced = set(row["path"] for row in photo_rows)
         photo_file_names = sorted(name for name in file_entries if name.startswith("photos/"))
@@ -545,13 +563,20 @@ def validate_photo_package_file(path, ledger_ctx):
                     if manifest_obj is None:
                         errors.append(_pkg_error("invalid_export_manifest", "manifest is not strict JSON"))
                     else:
-                        problems = _validate_export_manifest(
+                        problems, row_not_allowed = _validate_export_manifest(
                             manifest_obj,
                             ledger_name,
                             ledger_rows,
                             len(photo_rows),
                             total_photo_bytes,
+                            ordinary_rows,
+                            version,
                         )
+                        if row_not_allowed:
+                            errors.append(_pkg_error(
+                                "photo_row_not_allowed",
+                                "manifest skip item data_row must reference an ordinary row",
+                            ))
                         if problems:
                             errors.append(_pkg_error(
                                 "invalid_export_manifest",

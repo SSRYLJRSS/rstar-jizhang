@@ -348,6 +348,29 @@ pub fn prepare_v2_commit(
     rows: Vec<(i64, Vec<String>)>,
     opts: &TabularImportOptions,
 ) -> Result<PreparedV2Import, StorageError> {
+    prepare_v2_commit_inner(conn, book_id, source_bytes, rows, opts, false)
+}
+
+/// 补图预校验：与 [`prepare_v2_commit`] 同口径，但不因目标批次自身的既有
+/// 规范 `h1:` 导入键而判冲突（补图不新增明细，只更新既有批次图片）。
+pub(crate) fn prepare_v2_commit_for_photo_supplement(
+    conn: &Connection,
+    book_id: i64,
+    source_bytes: &[u8],
+    rows: Vec<(i64, Vec<String>)>,
+    opts: &TabularImportOptions,
+) -> Result<PreparedV2Import, StorageError> {
+    prepare_v2_commit_inner(conn, book_id, source_bytes, rows, opts, true)
+}
+
+fn prepare_v2_commit_inner(
+    conn: &Connection,
+    book_id: i64,
+    source_bytes: &[u8],
+    rows: Vec<(i64, Vec<String>)>,
+    opts: &TabularImportOptions,
+    skip_import_key_conflict: bool,
+) -> Result<PreparedV2Import, StorageError> {
     let prefix = opts.err_prefix;
     if rows.len() > MAX_DATA_ROWS {
         return Err(StorageError::Invalid(format!(
@@ -377,7 +400,14 @@ pub fn prepare_v2_commit(
     let cache = load_lookup_cache(conn, book_id)?;
     let total = rows.len() as i64;
 
-    let graph = analyze_v2_graph(conn, book_id, rows, prefix, &cache)?;
+    let graph = analyze_v2_graph(
+        conn,
+        book_id,
+        rows,
+        prefix,
+        &cache,
+        skip_import_key_conflict,
+    )?;
     let raw_rows = graph.raw_rows;
     let combo_names = graph.combo_names;
 
@@ -481,6 +511,7 @@ fn analyze_v2_graph(
     rows: Vec<(i64, Vec<String>)>,
     prefix: &str,
     cache: &LookupCache,
+    skip_import_key_conflict: bool,
 ) -> Result<V2Graph, StorageError> {
     let mut raw_rows: Vec<RawV2Row> = Vec::with_capacity(rows.len());
     let mut row_key_index: HashMap<String, usize> = HashMap::new();
@@ -743,22 +774,24 @@ fn analyze_v2_graph(
         }
     }
 
-    // 导入键与当前账本 live 行冲突（业务重复，整单拒）。
-    for key in seen_import_keys.keys() {
-        let exists: Option<i64> = conn
-            .query_row(
-                "SELECT id FROM details
-                 WHERE book_id = ?1 AND import_row_key = ?2 AND deleted = 0 LIMIT 1",
-                rusqlite::params![book_id, key],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if exists.is_some() {
-            return Err(structural(
-                prefix,
-                "import_key_conflict",
-                "导入键与当前账本现有明细冲突",
-            ));
+    // 导入键与当前账本 live 行冲突（业务重复，整单拒）；补图只更新既有批次图片，跳过。
+    if !skip_import_key_conflict {
+        for key in seen_import_keys.keys() {
+            let exists: Option<i64> = conn
+                .query_row(
+                    "SELECT id FROM details
+                     WHERE book_id = ?1 AND import_row_key = ?2 AND deleted = 0 LIMIT 1",
+                    rusqlite::params![book_id, key],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if exists.is_some() {
+                return Err(structural(
+                    prefix,
+                    "import_key_conflict",
+                    "导入键与当前账本现有明细冲突",
+                ));
+            }
         }
     }
 
@@ -947,7 +980,7 @@ pub(crate) fn scan_v2_rows(
     cache: &LookupCache,
 ) -> Result<V2Scan, StorageError> {
     let prefix = opts.err_prefix;
-    let graph = analyze_v2_graph(conn, book_id, rows, prefix, cache)?;
+    let graph = analyze_v2_graph(conn, book_id, rows, prefix, cache, false)?;
     let base_decimals = cache.book_base.decimals;
     let mut scanned: Vec<V2ScannedRow> = Vec::with_capacity(graph.raw_rows.len());
     for idx in 0..graph.raw_rows.len() {
@@ -1427,16 +1460,21 @@ pub fn apply_v2_commit(
         return Ok(prepared.rejected_report());
     }
     let tx = conn.unchecked_transaction()?;
-    let report = apply_v2_commit_in_tx(&tx, book_id, prepared, opts)?;
+    let report = apply_v2_commit_in_tx(&tx, book_id, prepared, opts, None)?;
     tx.commit()?;
     Ok(report)
 }
 
-fn apply_v2_commit_in_tx(
+/// 在调用方已开启的事务内应用 v2 预校验结果（不提交、不开启新事务）。
+///
+/// `img_jsons` 可选：与普通行（按文件顺序）一一对应时写入新明细的 `img_json`
+/// （v2 图文包挂图用，退款行不挂图）；标准 CSV/XLSX 传 `None`。
+pub(crate) fn apply_v2_commit_in_tx(
     conn: &Connection,
     book_id: i64,
     prepared: PreparedV2Import,
     opts: &TabularImportOptions,
+    img_jsons: Option<&[Option<String>]>,
 ) -> Result<ImportReport, StorageError> {
     let total = prepared.total;
     conn.execute(
@@ -1465,8 +1503,13 @@ fn apply_v2_commit_in_tx(
     let mut key_to_new_id: HashMap<String, i64> = HashMap::new();
     let mut combo_anchors: HashMap<String, i64> = HashMap::new();
 
-    for mut row in ordinary {
+    for (ordinary_index, mut row) in ordinary.into_iter().enumerate() {
         row.detail.import_batch_id = Some(batch_id);
+        if let Some(jsons) = img_jsons {
+            if let Some(Some(json)) = jsons.get(ordinary_index) {
+                row.detail.img_json = Some(json.clone());
+            }
+        }
         if let Some(a) = row.detail.account_id {
             affected_accounts.insert(a);
         }

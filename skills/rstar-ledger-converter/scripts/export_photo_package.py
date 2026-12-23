@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Export a Rstar photo-package-v1 package from a standard ledger, a 3-column
+# Export a Rstar photo-package-v1/v2 package from a standard ledger, a 3-column
 # source mapping, a strict rstar-book-context.v1 JSON file, and a local photo
 # directory (pure Python 3.8+ standard library, zero network, read-only inputs).
 # Exit codes: 0 success, 1 content/validation error, 2 usage/context/IO error.
@@ -101,17 +101,23 @@ def _load_ledger(path, ledger_ctx):
     fmt = lc.detect_format(path)
     if fmt is None:
         raise lc.LedgerIOError("unsupported_extension", "ledger must be .csv or .xlsx")
-    _fmt, header, rows, legacy_flag = lc.read_tabular_file(path)
+    _fmt, version, header, rows, legacy_flag = lc.read_tabular_file_ex(path)
     if legacy_flag:
         raise lc.LedgerIOError("legacy_xlsx_six_sheets", "legacy 6-sheet XLSX is not accepted")
-    if header != lc.STANDARD_HEADERS:
-        raise lc.LedgerIOError("invalid_header", "ledger header must match the 18 standard columns")
+    expected_header = lc.STANDARD_HEADERS_V2 if version == "v2" else lc.STANDARD_HEADERS
+    if header != expected_header:
+        columns = "29" if version == "v2" else "18"
+        raise lc.LedgerIOError(
+            "invalid_header",
+            "ledger header must match the %s standard columns" % columns,
+        )
     lc.ensure_strict_context_members(ledger_ctx, header, rows)
     result = lc.validate_table(header, rows, ledger_ctx)
     if not result.get("ok"):
         first = result.get("errors", [{}])[0]
         raise lc.LedgerIOError(str(first.get("code", "invalid_row")), "ledger row validation failed")
-    return [cells for _row_num, cells in rows]
+    ordinary_rows = lc.photo_ordinary_data_rows(version, rows)
+    return [cells for _row_num, cells in rows], version, ordinary_rows
 
 
 def _skip_item(data_row, source_order, detail_id, source_batch_id, key, reason):
@@ -126,7 +132,7 @@ def _skip_item(data_row, source_order, detail_id, source_batch_id, key, reason):
     }
 
 
-def _parse_mapping(mapping_rows, ledger_rows):
+def _parse_mapping(mapping_rows, ledger_rows, ordinary_rows):
     parsed = []
     seen_pairs = set()
     for index, cells in enumerate(mapping_rows):
@@ -138,6 +144,11 @@ def _parse_mapping(mapping_rows, ledger_rows):
         data_row = int(row_text, 10)
         if data_row < 1 or data_row > ledger_rows:
             raise lc.LedgerIOError("row_out_of_range", "mapping data row is outside ledger range")
+        if data_row not in ordinary_rows:
+            raise lc.LedgerIOError(
+                "photo_row_not_allowed",
+                "mapping data row must reference an ordinary row",
+            )
         source_order = None
         if order_text != "":
             if not UINT_RE.match(order_text):
@@ -278,19 +289,19 @@ def build_export_package(
     ledger_ctx,
     exported_at_ms=0,
 ):
-    """Build and atomically write a photo-package-v1 export ZIP."""
+    """Build and atomically write a photo-package-v1/v2 export ZIP."""
     if not os.path.isdir(photos_dir):
         raise lc.LedgerIOError("photos_dir_missing", "photo directory does not exist")
-    rows = _load_ledger(ledger_path, ledger_ctx)
+    rows, version, ordinary_rows = _load_ledger(ledger_path, ledger_ctx)
     if len(rows) == 0:
         raise lc.LedgerIOError("no_ledger_rows", "没有可转换的账目")
     mapping_rows = lc.read_photo_mapping_file(mapping_path)
-    parsed = _parse_mapping(mapping_rows, len(rows))
+    parsed = _parse_mapping(mapping_rows, len(rows), ordinary_rows)
     photos, missing, unsupported, invalid, photo_bytes = _process_photos(
         parsed, len(rows), photos_dir,
     )
     manifest = {
-        "format": lc.PHOTO_PACKAGE_FORMAT,
+        "format": lc.photo_package_format(version),
         "kind": "export",
         "exported_at_ms": exported_at_ms,
         "ledger_file": "ledger.csv",
@@ -304,12 +315,21 @@ def build_export_package(
         "invalid_refs": invalid,
     }
     manifest_raw = _manifest_bytes(manifest)
-    ledger_csv = lc.write_csv_bytes(
-        lc.STANDARD_HEADERS,
-        rows,
-        include_bom=True,
-        lineterminator="\r\n",
-    )
+    if version == "v2":
+        ledger_csv = lc.write_csv_bytes(
+            lc.STANDARD_HEADERS_V2,
+            rows,
+            include_bom=True,
+            lineterminator="\r\n",
+            leading_rows=[[lc.STANDARD_LEDGER_V2_MARKER]],
+        )
+    else:
+        ledger_csv = lc.write_csv_bytes(
+            lc.STANDARD_HEADERS,
+            rows,
+            include_bom=True,
+            lineterminator="\r\n",
+        )
     photo_rows = [[str(p["data_row"]), str(p["order"]), p["path"], p["sha256"]] for p in photos]
     photos_csv = lc.write_csv_bytes(lc.PHOTO_PHOTOS_HEADERS, photo_rows, include_bom=False)
     entries = [

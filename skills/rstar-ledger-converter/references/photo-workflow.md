@@ -6,7 +6,7 @@
 
 ## 你需要准备什么
 
-1. **标准 18 列账单**：`standard-ledger-v1` 的 CSV 或 XLSX（可先用本 Skill 的转换流程得到）。确认文件已经定稿、不再改动——之后若要“补图”，需要账单文件与首次导入时逐字节完全一致。
+1. **标准账单**：`standard-ledger-v1` 的 18 列 CSV/XLSX，或 `standard-ledger-v2` 的 29 列 CSV/XLSX（含首行 `#rstar-standard-ledger-v2` 标记，可先用本 Skill 的转换/校验流程得到）。确认文件已经定稿、不再改动——之后若要“补图”，需要账单文件与首次导入时逐字节完全一致。
 2. **图片目录**：把要打包的 JPEG / PNG / WebP 放进一个文件夹（可以再分安全子目录）。不要放 GIF、HEIC/HEIF、网页或脚本文件。
 3. **映射表**：复制 [templates/photo-mapping-template.csv](../templates/photo-mapping-template.csv)，固定 3 列：
 
@@ -16,7 +16,7 @@
    2,receipt-2.jpg,1
    ```
 
-   - `数据行号`：标准账单的数据行序号，跳过表头和空行后从 1 开始（不是 Excel 的行号）。
+   - `数据行号`：标准账单的数据行序号，跳过表头和空行后从 1 开始（不是 Excel 的行号）。v2 中退款子单/退款差额也占数据行号；只有 `普通` 行允许挂图，指向退款行会整包拒绝并报 `photo_row_not_allowed`。
    - `图片路径`：相对于 `--photos-dir` 的路径，只能是同目录文件名或安全子目录；不要写绝对路径、反斜杠或 `..`。
    - `顺序`：同一行里图片的展示顺序，必须从 1 连续（1、2、3……），不能跳号或重复。
    - 同一行可以有多张图片，写成多行；没有图片的行不用写。
@@ -24,9 +24,9 @@
 
 ## 5 步操作
 
-### 第 1 步：先把账单转成标准 18 列并定稿
+### 第 1 步：先把账单转成标准 v1/v2 并定稿
 
-按 [SKILL.md](../SKILL.md) 的转换流程生成标准 18 列 CSV/XLSX，并用 `validate_ledger_table.py` 加上完整严格 `--ledger-context` 校验到 0 错。之后保存好，不要再改这份账单（以后补图需要原文件字节一致）；后续图文包制作与校验也都要带同一份严格 context（格式见 [references/book-context-v1.md](book-context-v1.md)，可用 `scripts/make_book_context.py` 向导生成）。
+按 [SKILL.md](../SKILL.md) 的转换流程生成标准 18 列 v1 或 29 列 v2 CSV/XLSX，并用 `validate_ledger_table.py` 加上完整严格 `--ledger-context` 校验到 0 错。之后保存好，不要再改这份账单（以后补图需要原文件字节一致）；后续图文包制作与校验也都要带同一份严格 context（格式见 [references/book-context-v1.md](book-context-v1.md)，可用 `scripts/make_book_context.py` 向导生成）。
 
 ### 第 2 步：准备图片和 3 列映射表
 
@@ -77,6 +77,8 @@ python3 scripts/validate_photo_package.py work/photo-export.zip --ledger-context
 
 把上面的 `examples\...` / `examples/...` 换成自己的标准账单、映射和图片目录即可；`--strip-metadata` 是 build 的可选参数（不修改原图，只在输出副本移除 JPEG APP1 EXIF/XMP、PNG `eXIf`、WebP EXIF/XMP，无法安全解析则拒绝）；`--exported-at-ms 1766300000000` 是 export 的可选参数。
 
+**v1 与 v2 自动识别**：内嵌账本是 18 列 v1 时产出 `photo-package-v1`；是版本标记 + 29 列 v2 时产出 `photo-package-v2`。build 保留原始账本字节写入包内；export 固定写 `ledger.csv`，v2 为 UTF-8 BOM + `#rstar-standard-ledger-v2` + CRLF + 29 列 + CRLF 数据行，manifest `format` 为 `photo-package-v2`（v1 行为与字节不变）。v2 映射/跳过项的 `数据行号` 是完整 v2 数据行号（含退款行占号），只有 `普通` 行可挂图；退款行 `img_json` 在导出时忽略，映射到退款行直接报 `photo_row_not_allowed` 且不产 ZIP。未知版本标记报 `standard_ledger_version_unsupported`；manifest `format` 与账本版本不一致报 `invalid_export_manifest`。
+
 精确成功输出（退出码 `0`，单行紧凑 JSON）：
 
 - build：`{"ok":true,"mode":"strict_context","deliverable":true,"command":"build","photos":4}`
@@ -120,7 +122,7 @@ python3 scripts/validate_photo_package.py path/to/photo-package.zip --ledger-con
   > 其中 N 行已有图片，M 行图片记录异常（无法读取图片记录），本包不能用于补图，可取消或作为新账单导入。
 
   补图成功后可在成功卡片或批次记录里撤销；撤销只移除本次补上的图片引用，未被其他记录引用的新图片文件会从 App 删除，撤销记录会保留供审计。
-- **导出**：App 里新增「导出带图片的账单包（ZIP）」；它和本 Skill 的导出脚本使用同一个 `photo-package-v1` 格式，两边可互导。
+- **导出**：App 里新增「导出带图片的账单包（ZIP）」；它和本 Skill 的导出脚本使用同一套 `photo-package-v1`/`photo-package-v2` 格式（按账本内容决定 v1 或 v2，`format` 随账本版本），两边可互导。
 
 > 导出包去向提醒：App 不会自动上传这个导出包；你选择保存到网盘或同步文件夹时，该位置可能按对应服务设置上传/备份。只想保留在本机请选本地文件夹。
 
@@ -167,6 +169,6 @@ python3 scripts/build_photo_package.py --ledger examples/sample-ledger.csv --map
 
 - 首次使用完整教程：[onboarding.md](onboarding.md)
 - 排障：[troubleshooting.md](troubleshooting.md)
-- 完整规范（导入 + 导出）：[photo-package-v1.md](photo-package-v1.md)（校验和见 `photo-package-v1.sha256`）
+- 完整规范（导入 + 导出）：[photo-package-v1.md](photo-package-v1.md)（校验和见 `photo-package-v1.sha256`）、[photo-package-v2.md](photo-package-v2.md)（校验和见 `photo-package-v2.sha256`）
 - 标准账单规范：[standard-ledger-v1.md](standard-ledger-v1.md)
 - 脚本：`scripts/build_photo_package.py`、`scripts/export_photo_package.py`、`scripts/validate_photo_package.py`

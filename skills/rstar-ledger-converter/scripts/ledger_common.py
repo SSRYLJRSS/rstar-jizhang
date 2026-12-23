@@ -26,6 +26,8 @@ SPEC_V2_FILENAME = "standard-ledger-v2.md"
 SPEC_V2_SHA_FILENAME = "standard-ledger-v2.sha256"
 PHOTO_SPEC_FILENAME = "photo-package-v1.md"
 PHOTO_SPEC_SHA_FILENAME = "photo-package-v1.sha256"
+PHOTO_SPEC_V2_FILENAME = "photo-package-v2.md"
+PHOTO_SPEC_V2_SHA_FILENAME = "photo-package-v2.sha256"
 
 STANDARD_HEADERS = (
     "类型",
@@ -132,6 +134,7 @@ MAX_COLS_SCAN = 256
 MAX_ROW_NUM = 1_000_000
 
 PHOTO_PACKAGE_FORMAT = "photo-package-v1"
+PHOTO_PACKAGE_FORMAT_V2 = "photo-package-v2"
 PHOTO_PACKAGE_LEDGER_FILES = ("ledger.csv", "ledger.xlsx")
 PHOTO_MANIFEST_FILE = "photos.csv"
 PHOTO_EXPORT_MANIFEST_FILE = "export-manifest.json"
@@ -405,6 +408,34 @@ def verify_spec_sha(md_bytes, sha_text):
 def verify_photo_spec_sha(md_bytes, sha_text):
     """Verify raw LF-only photo-package-v1 spec bytes."""
     return verify_named_spec_sha(md_bytes, sha_text, PHOTO_SPEC_FILENAME)
+
+
+def verify_photo_v2_spec_sha(md_bytes, sha_text):
+    """Verify raw LF-only photo-package-v2 spec bytes."""
+    return verify_named_spec_sha(md_bytes, sha_text, PHOTO_SPEC_V2_FILENAME)
+
+
+def photo_package_format(version):
+    """Return the photo package format name for an embedded ledger version."""
+    if version == "v2":
+        return PHOTO_PACKAGE_FORMAT_V2
+    return PHOTO_PACKAGE_FORMAT
+
+
+def photo_ordinary_data_rows(version, rows):
+    """Return 1-based data row numbers that may carry photos.
+
+    v1 allows every row; v2 allows only rows whose 行角色 column is 普通.
+    """
+    ordinary = set()
+    for index, entry in enumerate(rows):
+        cells = entry[1] if isinstance(entry, tuple) else entry
+        if version != "v2":
+            ordinary.add(index + 1)
+            continue
+        if len(cells) >= 19 and cells[18].strip() == "普通":
+            ordinary.add(index + 1)
+    return ordinary
 
 
 def verify_v2_spec_sha(md_bytes, sha_text):

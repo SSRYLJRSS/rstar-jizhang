@@ -1015,6 +1015,320 @@
       "zh_template": "导出的第 {n} 条流水 · {position} · {filename} · {reason}",
       "expect_zh": "导出的第 7 条流水 · 位置未知（图片记录损坏） · 图片 · 图片记录损坏",
       "forbid_zh": "第 位置未知"
+    },
+    {
+      "id": "build-v2-csv-valid",
+      "kind": "build",
+      "ledger_version": "v2",
+      "ledger_rows": 3,
+      "ledger_format": "csv",
+      "photos": {"a.png": "png", "b.jpg": "jpg"},
+      "mapping": [[1, "a.png", 1], [3, "b.jpg", 1]],
+      "expect_ok": true,
+      "expect_photo_count": 2,
+      "expect_photos_orders": [[1, 1], [3, 1]]
+    },
+    {
+      "id": "build-v2-xlsx-valid",
+      "kind": "build",
+      "ledger_version": "v2",
+      "ledger_rows": 2,
+      "ledger_format": "xlsx",
+      "photos": {"a.png": "png"},
+      "mapping": [[1, "a.png", 1]],
+      "expect_ok": true,
+      "expect_photo_count": 1,
+      "expect_photos_orders": [[1, 1]]
+    },
+    {
+      "id": "build-v2-reject-refund-child",
+      "kind": "build",
+      "ledger_version": "v2",
+      "ledger_rows": 3,
+      "ledger_format": "csv",
+      "photos": {"a.png": "png"},
+      "mapping": [[2, "a.png", 1]],
+      "expect_ok": false,
+      "expect_error": "photo_row_not_allowed"
+    },
+    {
+      "id": "build-v2-reject-refund-diff",
+      "kind": "build",
+      "ledger_version": "v2",
+      "ledger_rows": 4,
+      "ledger_format": "csv",
+      "photos": {"a.png": "png"},
+      "mapping": [[4, "a.png", 1]],
+      "expect_ok": false,
+      "expect_error": "photo_row_not_allowed"
+    },
+    {
+      "id": "build-v2-reject-unknown-version",
+      "kind": "build",
+      "ledger_version": "v3",
+      "ledger_rows": 1,
+      "ledger_format": "csv",
+      "photos": {},
+      "mapping": [],
+      "expect_ok": false,
+      "expect_error": "standard_ledger_version_unsupported"
+    },
+    {
+      "id": "export-v2-csv-valid",
+      "kind": "export",
+      "ledger_version": "v2",
+      "ledger_rows": 3,
+      "ledger_format": "csv",
+      "photos": {"a.png": "png", "b.jpg": "jpg"},
+      "mapping": [[1, "a.png", 1], [3, "b.jpg", 1]],
+      "exported_at_ms": 123,
+      "expect_ok": true,
+      "expect_counts": {"photos_included": 2, "missing_count": 0, "unsupported_count": 0, "invalid_count": 0},
+      "expect_photos_orders": [[1, 1], [3, 1]],
+      "expect_photo_bytes_sum": true
+    },
+    {
+      "id": "export-v2-xlsx-valid",
+      "kind": "export",
+      "ledger_version": "v2",
+      "ledger_rows": 2,
+      "ledger_format": "xlsx",
+      "photos": {"a.png": "png"},
+      "mapping": [[1, "a.png", 1]],
+      "exported_at_ms": 123,
+      "expect_ok": true,
+      "expect_counts": {"photos_included": 1, "missing_count": 0, "unsupported_count": 0, "invalid_count": 0},
+      "expect_photos_orders": [[1, 1]]
+    },
+    {
+      "id": "export-v2-missing-row1-row3-reindexed",
+      "kind": "export",
+      "ledger_version": "v2",
+      "ledger_rows": 3,
+      "ledger_format": "csv",
+      "photos": {"b.png": "png", "c.png": "png"},
+      "mapping": [[1, "gone.png", 1], [3, "b.png", 1], [3, "c.png", 2]],
+      "exported_at_ms": 123,
+      "expect_ok": true,
+      "expect_counts": {"photos_included": 2, "missing_count": 1, "unsupported_count": 0, "invalid_count": 0},
+      "expect_missing": [[1, 1, "gone.png", "missing_file"]],
+      "expect_photos_orders": [[3, 1], [3, 2]],
+      "expect_photo_bytes_sum": true
+    },
+    {
+      "id": "export-v2-zero-photo",
+      "kind": "export",
+      "ledger_version": "v2",
+      "ledger_rows": 3,
+      "ledger_format": "csv",
+      "photos": {},
+      "mapping": [],
+      "exported_at_ms": 0,
+      "expect_ok": true,
+      "expect_counts": {"photos_included": 0, "missing_count": 0, "unsupported_count": 0, "invalid_count": 0},
+      "expect_no_photos_entries": true
+    },
+    {
+      "id": "export-v2-reject-refund-child",
+      "kind": "export",
+      "ledger_version": "v2",
+      "ledger_rows": 3,
+      "ledger_format": "csv",
+      "photos": {"a.png": "png"},
+      "mapping": [[2, "a.png", 1]],
+      "exported_at_ms": 123,
+      "expect_ok": false,
+      "expect_error": "photo_row_not_allowed"
+    },
+    {
+      "id": "export-v2-reject-refund-diff",
+      "kind": "export",
+      "ledger_version": "v2",
+      "ledger_rows": 4,
+      "ledger_format": "csv",
+      "photos": {"a.png": "png"},
+      "mapping": [[4, "a.png", 1]],
+      "exported_at_ms": 123,
+      "expect_ok": false,
+      "expect_error": "photo_row_not_allowed"
+    },
+    {
+      "id": "export-v2-unknown-version",
+      "kind": "export",
+      "ledger_version": "v3",
+      "ledger_rows": 1,
+      "ledger_format": "csv",
+      "photos": {},
+      "mapping": [],
+      "exported_at_ms": 123,
+      "expect_ok": false,
+      "expect_error": "standard_ledger_version_unsupported"
+    },
+    {
+      "id": "export-v2-deterministic-and-exported-at",
+      "kind": "export",
+      "ledger_version": "v2",
+      "ledger_rows": 3,
+      "ledger_format": "csv",
+      "photos": {"a.png": "png"},
+      "mapping": [[3, "a.png", 1]],
+      "exported_at_ms": 1700000000000,
+      "expect_ok": true,
+      "expect_counts": {"photos_included": 1, "missing_count": 0, "unsupported_count": 0, "invalid_count": 0},
+      "expect_deterministic": true,
+      "expect_exported_at_changes_bytes": true,
+      "expect_photo_bytes_sum": true
+    },
+    {
+      "id": "validate-v2-import-package-valid",
+      "kind": "validate",
+      "base": {
+        "base_kind": "build",
+        "ledger_version": "v2",
+        "ledger_rows": 3,
+        "photos": {"a.png": "png", "b.jpg": "jpg"},
+        "mapping": [[1, "a.png", 1], [3, "b.jpg", 1]]
+      },
+      "mutation": "none",
+      "expect_ok": true
+    },
+    {
+      "id": "validate-v2-xlsx-import-package-valid",
+      "kind": "validate",
+      "base": {
+        "base_kind": "build",
+        "ledger_version": "v2",
+        "ledger_rows": 2,
+        "ledger_format": "xlsx",
+        "photos": {"a.png": "png"},
+        "mapping": [[1, "a.png", 1]]
+      },
+      "mutation": "none",
+      "expect_ok": true
+    },
+    {
+      "id": "validate-v2-export-package-valid",
+      "kind": "validate",
+      "base": {
+        "base_kind": "export",
+        "ledger_version": "v2",
+        "ledger_rows": 3,
+        "photos": {"a.png": "png", "b.jpg": "jpg"},
+        "mapping": [[1, "a.png", 1], [3, "b.jpg", 1]],
+        "exported_at_ms": 123
+      },
+      "mutation": "none",
+      "expect_ok": true
+    },
+    {
+      "id": "validate-v2-photos-csv-refund-child",
+      "kind": "validate",
+      "base": {
+        "base_kind": "export",
+        "ledger_version": "v2",
+        "ledger_rows": 3,
+        "photos": {"a.png": "png"},
+        "mapping": [[1, "a.png", 1]]
+      },
+      "mutation": "photos-csv-refund-child",
+      "expect_ok": false,
+      "expect_error_code": "PHOTO_PKG_ERR:photo_row_not_allowed"
+    },
+    {
+      "id": "validate-v2-photos-csv-refund-diff",
+      "kind": "validate",
+      "base": {
+        "base_kind": "build",
+        "ledger_version": "v2",
+        "ledger_rows": 4,
+        "photos": {"a.png": "png"},
+        "mapping": [[1, "a.png", 1]]
+      },
+      "mutation": "photos-csv-refund-diff-row",
+      "expect_ok": false,
+      "expect_error_code": "PHOTO_PKG_ERR:photo_row_not_allowed"
+    },
+    {
+      "id": "validate-v2-manifest-format-mismatch",
+      "kind": "validate",
+      "base": {
+        "base_kind": "export",
+        "ledger_version": "v2",
+        "ledger_rows": 3,
+        "photos": {"a.png": "png"},
+        "mapping": [[1, "a.png", 1]]
+      },
+      "mutation": "manifest-format-v1",
+      "expect_ok": false,
+      "expect_error_code": "PHOTO_PKG_ERR:invalid_export_manifest"
+    },
+    {
+      "id": "validate-v2-manifest-skip-refund-row",
+      "kind": "validate",
+      "base": {
+        "base_kind": "export",
+        "ledger_version": "v2",
+        "ledger_rows": 3,
+        "photos": {},
+        "mapping": [[1, "gone.png", 1]]
+      },
+      "mutation": "manifest-skip-refund-row",
+      "expect_ok": false,
+      "expect_error_code": "PHOTO_PKG_ERR:photo_row_not_allowed"
+    },
+    {
+      "id": "validate-v2-ledger-invalid",
+      "kind": "validate",
+      "base": {
+        "base_kind": "export",
+        "ledger_version": "v2",
+        "ledger_rows": 3,
+        "photos": {},
+        "mapping": []
+      },
+      "mutation": "ledger-invalid",
+      "expect_ok": false,
+      "expect_error_code": "CSV_ERR:invalid_date"
+    },
+    {
+      "id": "validate-v2-ledger-unknown-version",
+      "kind": "validate",
+      "base": {
+        "base_kind": "build",
+        "ledger_version": "v2",
+        "ledger_rows": 1,
+        "photos": {},
+        "mapping": []
+      },
+      "mutation": "ledger-unknown-version",
+      "expect_ok": false,
+      "expect_error_code": "CSV_ERR:standard_ledger_version_unsupported"
+    },
+    {
+      "id": "validate-v1-manifest-format-v2",
+      "kind": "validate",
+      "base": {
+        "base_kind": "export",
+        "ledger_rows": 1,
+        "photos": {"a.png": "png"},
+        "mapping": [[1, "a.png", 1]]
+      },
+      "mutation": "manifest-format-v2",
+      "expect_ok": false,
+      "expect_error_code": "PHOTO_PKG_ERR:invalid_export_manifest"
+    },
+    {
+      "id": "validate-v2-zero-photo-empty-dir",
+      "kind": "validate",
+      "base": {
+        "base_kind": "export",
+        "ledger_version": "v2",
+        "ledger_rows": 3,
+        "photos": {},
+        "mapping": []
+      },
+      "mutation": "zero-photo-empty-dir-entry",
+      "expect_ok": true
     }
   ]
 }
