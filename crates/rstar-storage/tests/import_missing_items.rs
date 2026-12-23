@@ -2029,6 +2029,174 @@ fn stale_missing_resolution_limits_and_rollback_injection() {
 }
 
 #[test]
+fn blank_currency_foreign_snapshot_is_q4_invalid_not_missing_item() {
+    let dir = temp_dir("blankcur");
+    let conn = seeded();
+    let usd = find_currency_id(&conn, "USD");
+
+    // 币种为空/全空白且带原币金额与汇率：按原错误码归 Q4 行级错误，不列缺项。
+    let blank_fx = v1_row(
+        "支出",
+        "2026-11-01 08:00:00",
+        "餐饮",
+        "早餐",
+        "71.23",
+        "现金",
+        "",
+        "",
+        " ",
+        "10.00",
+        "7123",
+        "",
+    );
+    let only_text = csv_text(std::slice::from_ref(&blank_fx));
+    let only_path = write_file(&dir, "blank_only.csv", only_text.as_bytes());
+    let only_plan = import_preflight_plan_path(&conn, BOOK, &only_path, NOW_MS, TZ_CN).unwrap();
+    assert_conserved(&only_plan);
+    assert_eq!(
+        (
+            only_plan.total,
+            only_plan.valid_rows,
+            only_plan.needs_mapping_rows,
+            only_plan.invalid_rows
+        ),
+        (1, 0, 0, 1)
+    );
+    assert!(only_plan.missing_items.is_empty());
+    assert_eq!(only_plan.issues.len(), 1);
+    assert_eq!(only_plan.issues[0].line, 2);
+    assert_eq!(only_plan.issues[0].code, "csv_currency_unknown");
+    // 仅该行无可写内容：计划提交拒 no_valid_rows 零写入；附带空币种 resolution 也被拒。
+    assert_err(
+        import_commit_with_plan_path(
+            &conn,
+            BOOK,
+            &only_path,
+            NOW_MS,
+            TZ_CN,
+            false,
+            &only_plan.source_sha256,
+            &[],
+            &[],
+        ),
+        "CSV_ERR:no_valid_rows:",
+    );
+    assert_err(
+        import_commit_with_plan_path(
+            &conn,
+            BOOK,
+            &only_path,
+            NOW_MS,
+            TZ_CN,
+            false,
+            &only_plan.source_sha256,
+            &[map_res("currency", "", 0, "", usd)],
+            &[],
+        ),
+        "CSV_ERR:missing_item_unresolved:",
+    );
+    assert_eq!(count(&conn, "details"), 0);
+    assert_eq!(count(&conn, "import_batches"), 0);
+
+    // 坏行 + 合法行：预检只多一条 Q4 issue；未跳坏行时拒绝且零写入，按 plan 跳过后只导合法行。
+    let valid = expense("2026-11-02 08:00:00", "10.00", "现金");
+    let mixed_text = csv_text(&[blank_fx, valid]);
+    let mixed_path = write_file(&dir, "blank_mixed.csv", mixed_text.as_bytes());
+    let mixed_plan = import_preflight_plan_path(&conn, BOOK, &mixed_path, NOW_MS, TZ_CN).unwrap();
+    assert_conserved(&mixed_plan);
+    assert_eq!(
+        (
+            mixed_plan.total,
+            mixed_plan.valid_rows,
+            mixed_plan.needs_mapping_rows,
+            mixed_plan.invalid_rows
+        ),
+        (2, 1, 0, 1)
+    );
+    assert!(mixed_plan.missing_items.is_empty());
+    assert_eq!(mixed_plan.issues.len(), 1);
+    assert_eq!(mixed_plan.issues[0].line, 2);
+    assert_eq!(mixed_plan.issues[0].code, "csv_currency_unknown");
+    // 附带空币种 resolution 被拒且零写入。
+    assert_err(
+        import_commit_with_plan_path(
+            &conn,
+            BOOK,
+            &mixed_path,
+            NOW_MS,
+            TZ_CN,
+            false,
+            &mixed_plan.source_sha256,
+            &[map_res("currency", "", 0, "", usd)],
+            &[2],
+        ),
+        "CSV_ERR:missing_item_unresolved:",
+    );
+    assert_eq!(count(&conn, "details"), 0);
+    assert_eq!(count(&conn, "import_batches"), 0);
+    // 未跳坏行：返回零导入拒绝报告，不落批次。
+    let rejected = import_commit_with_plan_path(
+        &conn,
+        BOOK,
+        &mixed_path,
+        NOW_MS,
+        TZ_CN,
+        false,
+        &mixed_plan.source_sha256,
+        &[],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(rejected.report.total, 2);
+    assert_eq!(rejected.report.imported, 0);
+    assert_eq!(rejected.report.skipped, 1);
+    assert_eq!(rejected.report.batch_id, 0);
+    assert_eq!(rejected.report.issues[0].code, "csv_currency_unknown");
+    assert_eq!(count(&conn, "details"), 0);
+    assert_eq!(count(&conn, "import_batches"), 0);
+    // 跳过坏行后仅导入合法行。
+    let committed = import_commit_with_plan_path(
+        &conn,
+        BOOK,
+        &mixed_path,
+        NOW_MS,
+        TZ_CN,
+        false,
+        &mixed_plan.source_sha256,
+        &[],
+        &[2],
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            committed.report.total,
+            committed.report.imported,
+            committed.report.skipped
+        ),
+        (2, 1, 1)
+    );
+    assert!(committed.report.batch_id > 0);
+    assert_eq!(committed.report.issues[0].code, "csv_currency_unknown");
+    assert_eq!(
+        (committed.created_accounts, committed.created_categories),
+        (0, 0)
+    );
+    let stored: Vec<(i64, Option<i64>)> = {
+        let mut stmt = conn
+            .prepare("SELECT import_batch_id, account_id FROM details WHERE deleted = 0")
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].0, committed.report.batch_id);
+    assert!(stored[0].1.is_some());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn xlsx_path_works_with_plan_and_commit() {
     let dir = temp_dir("xlsx");
     let conn = seeded();

@@ -322,6 +322,18 @@ fn partition_errors(errors: Vec<CodedError>) -> PartitionedErrors {
     (q4, missing)
 }
 
+fn partition_row_errors(cells: &[String], errors: Vec<CodedError>) -> PartitionedErrors {
+    let (mut q4, mut missing) = partition_errors(errors);
+    // 空币种的外币快照行无法通过缺项映射修复，按原错误码归 Q4 行级错误。
+    if matches!(missing, Some(("csv_currency_unknown", _))) && cell(cells, 13).trim().is_empty() {
+        if q4.is_none() {
+            q4 = missing;
+        }
+        missing = None;
+    }
+    (q4, missing)
+}
+
 fn parse_versioned(bytes: &[u8], container: Container) -> Result<VersionedSource, StorageError> {
     match container {
         Container::Csv => {
@@ -449,7 +461,7 @@ fn scan_rows_with_cache(
                         v2_prepared: None,
                     }),
                     Err(errors) => {
-                        let (q4_error, missing_error) = partition_errors(errors);
+                        let (q4_error, missing_error) = partition_row_errors(cells, errors);
                         scanned.push(ScannedRow {
                             line: *line,
                             cells: stored_cells,
@@ -483,7 +495,7 @@ fn scan_rows_with_cache(
                 if *line != row.line {
                     return Err(StorageError::Invalid("v2 预检行序不一致".into()));
                 }
-                let (q4_error, missing_error) = partition_errors(row.errors);
+                let (q4_error, missing_error) = partition_row_errors(cells, row.errors);
                 let has_errors = q4_error.is_some() || missing_error.is_some();
                 scanned.push(ScannedRow {
                     line: row.line,
@@ -1083,6 +1095,8 @@ fn extract_row_missing_items(
         }
     }
 
+    // 空/全空白币种不列入缺项：历史外币快照缺币种已在扫描阶段按 Q4 行级错误
+    // `csv_currency_unknown` 归入 `invalid_rows`，只能改源文件补币种，不能靠 resolution 修。
     let cur_raw = cell(cells, 13).trim();
     if !cur_raw.is_empty() {
         if let Err((code, _)) = cache.resolve_currency(cur_raw) {
@@ -1100,13 +1114,6 @@ fn extract_row_missing_items(
                 );
             }
         }
-    } else if !cell(cells, 16).trim().is_empty() || !cell(cells, 17).trim().is_empty() {
-        // 历史外币快照缺币种：列入可映射币种缺项，保持计数守恒。
-        add_missing_item(
-            list,
-            index,
-            missing_base("currency", "", 0, "", false, Vec::new()),
-        );
     }
     Ok(())
 }
