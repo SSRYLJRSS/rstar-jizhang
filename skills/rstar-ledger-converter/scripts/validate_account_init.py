@@ -474,9 +474,15 @@ def _print_usage(stream):
 
 
 def _emit_json(payload):
-    sys.stdout.write(
-        json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n"
-    )
+    line = json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n"
+    stream = sys.stdout
+    buffer = getattr(stream, "buffer", None)
+    if buffer is not None:
+        # JSON consumers expect UTF-8 even when Windows pipes default to a locale code page.
+        buffer.write(line.encode("utf-8"))
+        stream.flush()
+    else:
+        stream.write(line)
 
 
 def _emit_text(payload):

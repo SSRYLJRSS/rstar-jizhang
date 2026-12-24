@@ -971,17 +971,75 @@ ACCOUNT_NOCTX_RC=$?
 EXPECT_ACCOUNT_NOCTX_JSON='{"ok":false,"format_version":"rstar-account-init-v1","total":0,"valid_rows":0,"invalid_rows":0,"issues":[{"line":0,"code":"context_required","reason":"missing required --ledger-context"}]}'
 [ "$ACCOUNT_NOCTX_JSON" = "$EXPECT_ACCOUNT_NOCTX_JSON" ] \
   || fail "账户初始化校验缺 context 输出不符：$ACCOUNT_NOCTX_JSON"
-ACCOUNT_IO_JSON=$("${PY_CMD[@]}" "$SKILL_DIR/scripts/validate_account_init.py" \
-  "$WORK_DIR/no-such-account-init.csv" --ledger-context "$CONTEXT" --json)
+ACCOUNT_IO_PATH="$WORK_DIR/no-such-account-init-SECRET.csv"
+ACCOUNT_IO_OUT="$WORK_DIR/account-io-out.json"
+ACCOUNT_IO_ERR="$WORK_DIR/account-io-err.txt"
+"${PY_CMD[@]}" "$SKILL_DIR/scripts/validate_account_init.py" \
+  "$ACCOUNT_IO_PATH" --ledger-context "$CONTEXT" --json \
+  >"$ACCOUNT_IO_OUT" 2>"$ACCOUNT_IO_ERR"
 ACCOUNT_IO_RC=$?
 [ "$ACCOUNT_IO_RC" -eq 2 ] \
   || fail "账户初始化校验缺文件 IO 退出码不是 2：$ACCOUNT_IO_RC"
-EXPECT_ACCOUNT_IO_JSON='{"ok":false,"format_version":"rstar-account-init-v1","total":0,"valid_rows":0,"invalid_rows":0,"issues":[{"line":0,"code":"CSV_ERR:io","reason":"读取账户初始化包失败"}]}'
-[ "$ACCOUNT_IO_JSON" = "$EXPECT_ACCOUNT_IO_JSON" ] \
-  || fail "账户初始化校验缺文件 IO 输出不符：$ACCOUNT_IO_JSON"
-case "$ACCOUNT_IO_JSON" in
-  *no-such-account-init.csv*) fail "账户初始化校验缺文件 IO 回显了路径" ;;
-esac
+[ ! -s "$ACCOUNT_IO_ERR" ] \
+  || fail "账户初始化校验缺文件 IO 不应写 stderr"
+"${PY_CMD[@]}" - "$ACCOUNT_IO_OUT" "$ACCOUNT_IO_PATH" <<'PY' || fail "账户初始化校验缺文件 IO JSON 断言失败"
+import json, os, sys
+
+out_path, input_path = sys.argv[1], sys.argv[2]
+raw = open(out_path, "rb").read()
+try:
+    text = raw.decode("utf-8")
+except UnicodeDecodeError:
+    print("FAIL: account-init IO JSON is not UTF-8")
+    sys.exit(1)
+lines = text.splitlines()
+if len(lines) != 1:
+    print("FAIL: account-init IO JSON must be one line")
+    sys.exit(1)
+payload = json.loads(lines[0])
+if list(payload.keys()) != [
+    "ok",
+    "format_version",
+    "total",
+    "valid_rows",
+    "invalid_rows",
+    "issues",
+]:
+    print("FAIL: account-init IO JSON keys mismatch")
+    sys.exit(1)
+if (
+    payload["ok"] is not False
+    or payload["format_version"] != "rstar-account-init-v1"
+    or payload["total"] != 0
+    or payload["valid_rows"] != 0
+    or payload["invalid_rows"] != 0
+):
+    print("FAIL: account-init IO JSON header mismatch")
+    sys.exit(1)
+issues = payload["issues"]
+if not isinstance(issues, list) or len(issues) != 1:
+    print("FAIL: account-init IO JSON must have one issue")
+    sys.exit(1)
+issue = issues[0]
+if list(issue.keys()) != ["line", "code", "reason"]:
+    print("FAIL: account-init IO issue keys mismatch")
+    sys.exit(1)
+if (
+    issue["line"] != 0
+    or issue["code"] != "CSV_ERR:io"
+    or not isinstance(issue["reason"], str)
+    or not issue["reason"].strip()
+):
+    print("FAIL: account-init IO issue mismatch")
+    sys.exit(1)
+if "\ufffd" in text:
+    print("FAIL: account-init IO JSON contains replacement characters")
+    sys.exit(1)
+if input_path in text or os.path.basename(input_path) in text or os.path.dirname(input_path) in text:
+    print("FAIL: account-init IO JSON echoed input path")
+    sys.exit(1)
+print("account-init missing-file IO JSON shape: ok")
+PY
 echo "account-init template, context_required and CSV_ERR:io negative: ok"
 echo "templates and examples: ok"
 
