@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `account_row_of`, `aggregate_expense_by_day`, `aggregate_expense_by_group`, `aggregate_expense_by_month`, `aggregate_summary`, `app_info_of_book`, `app_info_of`, `apply_counterparty_on`, `apply_detail_options_on`, `apply_extra_amounts_on`, `auto_apps_on`, `auto_settings_on`, `auto_settings_window_on`, `backup_dto`, `budget_bindings`, `budget_row_of`, `budget_spent_cents`, `bump_db_epoch_before_restore`, `chart_summary_on`, `check_detail_split_merge_restore_guard`, `close_global_conn_for_rescue`, `collect_photo_files`, `collect_photo_removal_ops`, `collect_rules_for_backup`, `confirm_pre_detail_inner`, `confirm_pre_detail_on`, `confirm_pre_details_on`, `copy_details_on`, `copy_templates_to_book_on`, `create_expense_on`, `create_income_on`, `create_loan_on`, `create_transfer_on`, `credit_fee_progress_on`, `currency_codes`, `currency_dto_of`, `current_book_id`, `current_photos`, `current_rules_dir`, `cycle_fields_checked`, `cycle_row_of`, `day_groups_on`, `day_groups_range_on`, `delete_currency_on`, `delete_cycle_v2_on`, `delete_detail_refund_on`, `detail_dto_of`, `detail_dtos`, `detail_link_book_id`, `ensure_account`, `ensure_category_group`, `ensure_category`, `ensure_deletable_details`, `ensure_detail_refs_in_book_keeping`, `ensure_detail_refs_in_book`, `ensure_link`, `ensure_no_target_for_single_leg`, `ensure_recycle_row_deleted`, `ensure_recycle_target_writable`, `ensure_transfer_error_prefix`, `execute_cycle_early_on`, `expand_batch_recycle_targets`, `expand_transfer_rows`, `expense_trend_windows_on`, `format_cents_for_decimals`, `format_cents`, `get_config_on`, `get_detail_on`, `hide_system_bills`, `home_summary_on`, `home_summary_window_on`, `import_report_dto`, `insert_account_on`, `insert_book_on`, `insert_budget_in_month_on`, `insert_budget_on`, `insert_category_on`, `insert_cycle_on`, `insert_group_on`, `insert_manual_on`, `insert_member_on`, `insert_template_from_detail_on`, `inspect_categories_on`, `inspect_db_candidate`, `inspect_ledger_internal`, `install_open_connection`, `install_rescued_connection`, `limit_for_kind`, `list_accounts_full_on`, `list_accounts_on`, `list_auto_details_on`, `list_books_on`, `list_budgets_on`, `list_budgets_range_on`, `list_categories_by_group_on`, `list_category_styles_on`, `list_category_tree_on`, `list_combo_parts_on`, `list_currencies_on`, `list_cycles_on`, `list_deleted_ids_for_tab`, `list_detail_links_on`, `list_detail_refunds_on`, `list_groups_on`, `list_import_batches_on`, `list_members_on`, `list_pre_details_on`, `list_recent_on`, `list_recycle_on`, `list_shared_limits_on`, `list_templates_on`, `list_wait_reimburse_on`, `list_wait_reimburse_page_on`, `live_migration_preview`, `map_photo_copy_error`, `map_rstar_bridge_error`, `map_rstar_error`, `member_err`, `merge_details_on`, `migrate_live_db`, `migration_err`, `month_text_of`, `move_category_on`, `move_cycle_on`, `move_group_on`, `move_plan`, `new`, `next_window_start`, `normalize_address`, `normalize_photos_json`, `normalize_rescue_storage_error`, `normalize_rule_error_message`, `now_filename`, `pending_app_info`, `photo_count_of`, `photo_sync_db_path`, `preview_dto_from`, `purge_recycle_batch_on`, `purge_recycle_detail_in_tx`, `purge_recycle_on`, `read_managed_file_for_backup`, `read_sidecar`, `rebuild_snapshot_after_recovery`, `recalc_accounts_checked`, `recent_remarks_on`, `recheck_schema_v13_guards`, `reconcile_account_on`, `reconcile_account_v2_on`, `record_explicit_photo_removals`, `recover_restore_on_open`, `recycle_target_book_id`, `refund_difference_of`, `rename_category_on`, `rename_group_on`, `reorder_accounts_on`, `reorder_categories_on`, `reorder_groups_on`, `require_rules_dir`, `rescue_err`, `resolve_category_name`, `restore_recycle_batch_on`, `restore_recycle_detail_in_tx`, `restore_recycle_on`, `retry_cycle_on`, `row_sign`, `rstar_paths`, `rule_err`, `rule_slot_error`, `run_due_cycles_on`, `run_family_cycle_on`, `run_v12_to_v13_upgrade_body`, `save_account_full_on`, `save_currency_on`, `save_cycle_v2_on`, `save_detail_combo_on`, `save_detail_full_on`, `save_detail_refund_on`, `save_family_cycle_on`, `save_installment_plan_on`, `save_template_on`, `search_details_page_on`, `search_filter_of`, `seed_if_empty`, `set_auto_app_enabled_on`, `set_auto_settings_on`, `set_bx_state_on`, `set_category_style_on`, `set_config_on`, `set_currency_rate_on`, `set_cycle_enabled_on`, `set_detail_photos_on`, `set_details_checked_on`, `set_details_remark_batch_on`, `set_member_avatar_on`, `sidecar_from_json`, `sidecar_path`, `sidecar_to_json`, `silent_upgrade_v12_to_v13_holding_guard`, `silent_upgrade_zero_change_holding_guard`, `soft_delete_account_on`, `soft_delete_book_on`, `soft_delete_budget_on`, `soft_delete_category_items_on`, `soft_delete_category_on`, `soft_delete_combo_on`, `soft_delete_cycle_on`, `soft_delete_detail_on`, `soft_delete_details_on`, `soft_delete_group_on`, `soft_delete_member_on`, `split_detail_on`, `switch_book_on`, `template_dto_of`, `today_window`, `transfer_budget_on`, `transfer_details_to_book_on`, `transfer_err`, `undo_reconcile_on`, `unique_target_name_map`, `update_account_on`, `update_book_icon_on`, `update_book_on`, `update_budget_on`, `update_cycle_on`, `update_detail_on_impl`, `update_detail_on`, `update_details_batch_on`, `update_member_on`, `validate_ledger_staging`, `validate_scope1_internal_tabs`, `wall_clock_ms`, `weekday_index_from_days`, `with_conn_locked`, `with_conn`, `write_detail_snapshot`, `write_sidecar`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BackupRules`, `DbRestoreInspect`, `ExpandedTransferGroup`, `ExpandedTransferRow`, `ExpandedTransfer`, `LedgerInspectInternal`, `LiveMigrationPreview`, `PendingSidecar`, `TransferTargetMaps`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 /// 扫描数据库救援候选（A17 / ADR-0087；响应脱敏不含绝对路径）。
 Future<DbRescueInfoDto> inspectDbRescue({required String dir}) =>
@@ -133,6 +133,49 @@ Future<PlatformInt64> saveDetailRefund({required RefundSaveInput input}) =>
 /// 删除退款子单（软删子单 + 重算父单累计/余额）。
 Future<void> deleteDetailRefund({required PlatformInt64 id}) =>
     RustLib.instance.api.crateApiDeleteDetailRefund(id: id);
+
+/// 只读预检账户初始化包（`rstar-account-init-v1`，按当前账本）。
+///
+/// 不写 DB/config/指纹/批次、不取写门；文件级错误（UTF-8/版本标记/表头/超限/IO）
+/// 返回 `BridgeError`（`CSV_ERR:*` 等，脱敏），行/属性问题返回 `Ok` 供审阅。
+/// 同文件内 trim 后重名、目标账本多个同名存活账户 `account_ambiguous`、非主币
+/// `FX_ERR:currency_invalid`、非信用卡填额度/日期 `account_field_not_allowed` 等
+/// 均进入 `issues` 且不计入有效 `items`；已有账户 `opening_ignored = true`。
+Future<AccountInitPreflightDto> accountInitPreflight({required String path}) =>
+    RustLib.instance.api.crateApiAccountInitPreflight(path: path);
+
+/// 确认提交账户初始化包（当前账本；写门内单事务重读并校验源文件）。
+///
+/// `expected_source_sha256` 与提交时源文件字节不符返回 `preflight_stale` 零写入；
+/// `update_existing_names` 只能包含不重复且 trim 后精确匹配有效行已有账户的名称，
+/// 重复/未知/指向新建行返回 `update_selection_invalid` 零写入。行/属性问题（含
+/// `account_dup_in_file`/`account_ambiguous`/`FX_ERR:currency_invalid`/
+/// `account_field_not_allowed` 等）返回 `Ok(AccountInitReportDto)` 且 `created/updated/kept`
+/// 全 0、`invalid_rows > 0`、数据库零写入；成功满足
+/// `created + updated + kept = total`、`invalid_rows = 0`、`issues` 为空。已有账户默认
+/// 保持不动，`opening_balance_cents`/`balance_cents` 永不因本包改变；任一步 DB 失败
+/// 整包回滚。
+Future<AccountInitReportDto> accountInitCommit({
+  required String path,
+  required String expectedSourceSha256,
+  required List<String> updateExistingNames,
+}) => RustLib.instance.api.crateApiAccountInitCommit(
+  path: path,
+  expectedSourceSha256: expectedSourceSha256,
+  updateExistingNames: updateExistingNames,
+);
+
+/// 导出账本存活账户为 `rstar-account-init-v1` CSV 到 `dir`，返回路径与行数。
+///
+/// 导出前只读检查同账本全部存活账户：任一 `trim(name)` 存在 ≥2 个存活账户时阻止
+/// 导出、零文件，返回字面稳定码 `account_export_duplicate_name`（不加前缀，提示先
+/// 改名/合并）。通过后按 `sort,id` 写出不覆盖已有文件的新 CSV，字段只含标记、表头、
+/// 名称、类型中文 token、图标、账本主币 ISO 币种、期初余额、信用卡额度/账单日/还款日、
+/// 计入净资产；不导出余额、id、卡号、到期日、共享额度组、备注等；不写 DB/config。
+Future<AccountInitExportDto> accountInitExport({
+  required String dir,
+  required PlatformInt64 bookId,
+}) => RustLib.instance.api.crateApiAccountInitExport(dir: dir, bookId: bookId);
 
 /// 某账单类型下的一级分类组列表（复用 `CategoryRepo::list_groups`，无新增 SQL）。
 Future<List<CategoryGroupDto>> listGroups({
@@ -1625,6 +1668,274 @@ class AccountDto {
           name == other.name &&
           kind == other.kind &&
           balanceCents == other.balanceCents;
+}
+
+/// 账户初始化预检行默认动作。
+enum AccountInitActionDto {
+  /// 当前账本无同名存活账户，将新建。
+  create,
+
+  /// 已有账户保持不动。
+  keepExisting,
+
+  /// 已有账户，可作为显式更新候选。
+  updateCandidate,
+}
+
+/// 账户初始化包导出结果。
+class AccountInitExportDto {
+  /// 写出的 CSV 路径。
+  final String path;
+
+  /// 数据行数（存活账户数）。
+  final PlatformInt64 accounts;
+
+  /// 恒为 `"rstar-account-init-v1"`。
+  final String formatVersion;
+
+  const AccountInitExportDto({
+    required this.path,
+    required this.accounts,
+    required this.formatVersion,
+  });
+
+  @override
+  int get hashCode =>
+      path.hashCode ^ accounts.hashCode ^ formatVersion.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AccountInitExportDto &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          accounts == other.accounts &&
+          formatVersion == other.formatVersion;
+}
+
+/// 账户初始化预检有效行（仅含非敏感账户属性）。
+class AccountInitPlanItemDto {
+  /// 源文件行号（1-based）。
+  final PlatformInt64 line;
+
+  /// trim 后账户名。
+  final String name;
+
+  /// 账户类型 0..7。
+  final PlatformInt64 kind;
+
+  /// 图标文本；空=无。
+  final String icon;
+
+  /// 当前账本主币 ISO 代码。
+  final String currencyCode;
+
+  /// 期初余额（分；已有账户仅展示，不写库）。
+  final PlatformInt64 openingBalanceCents;
+
+  /// 信用卡额度（分；0=无或非信用卡）。
+  final PlatformInt64 limitCents;
+
+  /// 账单日（0=无或非信用卡）。
+  final PlatformInt64 billingDate;
+
+  /// 还款日（0=无或非信用卡）。
+  final PlatformInt64 repayDate;
+
+  /// 是否计入净资产。
+  final bool includeInNet;
+
+  /// 预检默认动作。
+  final AccountInitActionDto action;
+
+  /// 已有账户期初列被忽略时为 true。
+  final bool openingIgnored;
+
+  const AccountInitPlanItemDto({
+    required this.line,
+    required this.name,
+    required this.kind,
+    required this.icon,
+    required this.currencyCode,
+    required this.openingBalanceCents,
+    required this.limitCents,
+    required this.billingDate,
+    required this.repayDate,
+    required this.includeInNet,
+    required this.action,
+    required this.openingIgnored,
+  });
+
+  @override
+  int get hashCode =>
+      line.hashCode ^
+      name.hashCode ^
+      kind.hashCode ^
+      icon.hashCode ^
+      currencyCode.hashCode ^
+      openingBalanceCents.hashCode ^
+      limitCents.hashCode ^
+      billingDate.hashCode ^
+      repayDate.hashCode ^
+      includeInNet.hashCode ^
+      action.hashCode ^
+      openingIgnored.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AccountInitPlanItemDto &&
+          runtimeType == other.runtimeType &&
+          line == other.line &&
+          name == other.name &&
+          kind == other.kind &&
+          icon == other.icon &&
+          currencyCode == other.currencyCode &&
+          openingBalanceCents == other.openingBalanceCents &&
+          limitCents == other.limitCents &&
+          billingDate == other.billingDate &&
+          repayDate == other.repayDate &&
+          includeInNet == other.includeInNet &&
+          action == other.action &&
+          openingIgnored == other.openingIgnored;
+}
+
+/// 账户初始化包只读预检结果。
+class AccountInitPreflightDto {
+  /// 目标账本 id（当前账本）。
+  final PlatformInt64 bookId;
+
+  /// 目标账本名（UI 显示「将应用到：账本名」并要求确认）。
+  final String bookName;
+
+  /// 恒为 `"rstar-account-init-v1"`。
+  final String formatVersion;
+
+  /// 源文件字节 SHA-256（提交时通过 `expected_source_sha256` 绑定）。
+  final String sourceSha256;
+
+  /// 非空数据行数。
+  final PlatformInt64 total;
+
+  /// 将新建的有效行数。
+  final PlatformInt64 createCount;
+
+  /// 预检保持计数。
+  final PlatformInt64 keepCount;
+
+  /// 有效行中匹配到已有账户的行数。
+  final PlatformInt64 updateCandidateCount;
+
+  /// 无效行数；`total = create_count + keep_count + update_candidate_count + invalid_rows`。
+  final PlatformInt64 invalidRows;
+
+  /// 脱敏行问题（最多 200 条）。
+  final List<CsvRowIssueDto> issues;
+
+  /// 可解析有效行计划项（无效行仅进 `issues`/`invalid_rows`）。
+  final List<AccountInitPlanItemDto> items;
+
+  const AccountInitPreflightDto({
+    required this.bookId,
+    required this.bookName,
+    required this.formatVersion,
+    required this.sourceSha256,
+    required this.total,
+    required this.createCount,
+    required this.keepCount,
+    required this.updateCandidateCount,
+    required this.invalidRows,
+    required this.issues,
+    required this.items,
+  });
+
+  @override
+  int get hashCode =>
+      bookId.hashCode ^
+      bookName.hashCode ^
+      formatVersion.hashCode ^
+      sourceSha256.hashCode ^
+      total.hashCode ^
+      createCount.hashCode ^
+      keepCount.hashCode ^
+      updateCandidateCount.hashCode ^
+      invalidRows.hashCode ^
+      issues.hashCode ^
+      items.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AccountInitPreflightDto &&
+          runtimeType == other.runtimeType &&
+          bookId == other.bookId &&
+          bookName == other.bookName &&
+          formatVersion == other.formatVersion &&
+          sourceSha256 == other.sourceSha256 &&
+          total == other.total &&
+          createCount == other.createCount &&
+          keepCount == other.keepCount &&
+          updateCandidateCount == other.updateCandidateCount &&
+          invalidRows == other.invalidRows &&
+          issues == other.issues &&
+          items == other.items;
+}
+
+/// 账户初始化包提交结果。
+class AccountInitReportDto {
+  /// 当前账本 id。
+  final PlatformInt64 bookId;
+
+  /// 非空数据行数。
+  final PlatformInt64 total;
+
+  /// 本次新建账户数。
+  final PlatformInt64 created;
+
+  /// 本次显式更新属性账户数。
+  final PlatformInt64 updated;
+
+  /// 本次默认保持不动账户数。
+  final PlatformInt64 kept;
+
+  /// 拒绝时无效行数；成功为 0。
+  final PlatformInt64 invalidRows;
+
+  /// 拒绝时脱敏行问题（最多 200 条）；成功为空。
+  final List<CsvRowIssueDto> issues;
+
+  const AccountInitReportDto({
+    required this.bookId,
+    required this.total,
+    required this.created,
+    required this.updated,
+    required this.kept,
+    required this.invalidRows,
+    required this.issues,
+  });
+
+  @override
+  int get hashCode =>
+      bookId.hashCode ^
+      total.hashCode ^
+      created.hashCode ^
+      updated.hashCode ^
+      kept.hashCode ^
+      invalidRows.hashCode ^
+      issues.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AccountInitReportDto &&
+          runtimeType == other.runtimeType &&
+          bookId == other.bookId &&
+          total == other.total &&
+          created == other.created &&
+          updated == other.updated &&
+          kept == other.kept &&
+          invalidRows == other.invalidRows &&
+          issues == other.issues;
 }
 
 /// 账户行（账户页列表 + 表单回填；余额为缓存值，编辑不改）。

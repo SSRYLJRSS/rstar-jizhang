@@ -30,6 +30,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AccountDto dco_decode_account_dto(dynamic raw);
 
   @protected
+  AccountInitActionDto dco_decode_account_init_action_dto(dynamic raw);
+
+  @protected
+  AccountInitExportDto dco_decode_account_init_export_dto(dynamic raw);
+
+  @protected
+  AccountInitPlanItemDto dco_decode_account_init_plan_item_dto(dynamic raw);
+
+  @protected
+  AccountInitPreflightDto dco_decode_account_init_preflight_dto(dynamic raw);
+
+  @protected
+  AccountInitReportDto dco_decode_account_init_report_dto(dynamic raw);
+
+  @protected
   AccountRowDto dco_decode_account_row_dto(dynamic raw);
 
   @protected
@@ -383,6 +398,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<AccountDto> dco_decode_list_account_dto(dynamic raw);
+
+  @protected
+  List<AccountInitPlanItemDto> dco_decode_list_account_init_plan_item_dto(
+    dynamic raw,
+  );
 
   @protected
   List<AccountRowDto> dco_decode_list_account_row_dto(dynamic raw);
@@ -783,6 +803,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AccountDto sse_decode_account_dto(SseDeserializer deserializer);
+
+  @protected
+  AccountInitActionDto sse_decode_account_init_action_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AccountInitExportDto sse_decode_account_init_export_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AccountInitPlanItemDto sse_decode_account_init_plan_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AccountInitPreflightDto sse_decode_account_init_preflight_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AccountInitReportDto sse_decode_account_init_report_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   AccountRowDto sse_decode_account_row_dto(SseDeserializer deserializer);
@@ -1232,6 +1277,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<AccountDto> sse_decode_list_account_dto(SseDeserializer deserializer);
+
+  @protected
+  List<AccountInitPlanItemDto> sse_decode_list_account_init_plan_item_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<AccountRowDto> sse_decode_list_account_row_dto(
@@ -1744,6 +1794,36 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_account_dto(AccountDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_account_init_action_dto(
+    AccountInitActionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_account_init_export_dto(
+    AccountInitExportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_account_init_plan_item_dto(
+    AccountInitPlanItemDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_account_init_preflight_dto(
+    AccountInitPreflightDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_account_init_report_dto(
+    AccountInitReportDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_account_row_dto(AccountRowDto self, SseSerializer serializer);
@@ -2327,6 +2407,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_account_dto(
     List<AccountDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_account_init_plan_item_dto(
+    List<AccountInitPlanItemDto> self,
     SseSerializer serializer,
   );
 

@@ -71,7 +71,7 @@ total = valid_rows + needs_mapping_rows + invalid_rows
 ## 5. 与导出前预检及账户初始化包的边界
 
 - 导出前预检（[ADR-0095 §7](../adr/ADR-0095-standard-ledger-v2-and-export-preflight.md)）是独立只读路径，不新增公共 `export_preflight` API/DTO，不改导出行为；本 Q2 文档不定义导出字段。
-- 账户初始化包（[ADR-0097](../adr/ADR-0097-account-init-package.md)、`docs/import/rstar-account-init-v1.md`）与本 Q2 建项是顺序工具而非同事务合并：先导账户初始化包再导流水，或导入后手工补期初；不承诺与流水同确认流程合并提交。
+- 账户初始化包（[ADR-0097](../adr/ADR-0097-account-init-package.md)、[`rstar-account-init-v1.md`](rstar-account-init-v1.md)）的 Storage+Bridge API/DTO 已由 93-P2-7 落地，是 Q2 建项的顺序工具而非同事务合并：先导账户初始化包再导流水（流水按名匹配不报缺账户），或先 Q2 流水自动建账户（期初 0）后再导同名初始化包（保持不动、不叠期初）；不承诺与流水同确认流程合并提交。账户初始化 UI/页面 l10n 归 93-P2-11、Skill 归 93-P2-8。
 - Q2 合并后，`import_commit_skipping` 的成功路径仍恒有 `needs_mapping_rows == 0`、`imported = total - skipped`；带缺项又含坏行/整组跳过的确认必须走 `import_commit_with_plan`。
 
 ## 6. 验收归属
@@ -79,4 +79,5 @@ total = valid_rows + needs_mapping_rows + invalid_rows
 - 93-P2-3（已落 Storage 基线）：Q4 预检/跳过/整组原子/批次撤销与 `missing_item_unresolved` seam 守卫见 [`import-preflight-and-skip.md`](import-preflight-and-skip.md) §11。
 - 93-P2-5（已落 Storage 内部，93-P2-6 已接入 Bridge）：Q2 缺项清单、映射/新建、跨父组同名小类冲突、混合/全缺项计数与 `import_commit_with_plan_path`、`import_commit_skipping_q2_path` 遇缺项整单拒 `missing_item_unresolved`、同事务回滚零残留、撤销后建项保留/重导幂等、币种映射与脱敏，集成回归见 `crates/rstar-storage/tests/import_missing_items.rs`（合成数据，按 ADR-0098 §6/ADR-0096 矩阵）。
 - 93-P2-6（已交付 Bridge 公共层）：`ImportPreflightDto` 加法字段与缺项/候选 DTO、`import_commit_with_plan`/`ImportPlanCommitDto`/`ImportItemResolutionDto`、`import_commit_skipping` 切换 Q2 缺项整单拒边界、FRB 重生成、双 ABI `.so`/`native-artifacts.lock`、`format.dart` 稳定码映射 + `l10n.dart` 中英短句 + `l10n_test.dart` 回归；Bridge 回归见 `crates/rstar-bridge/src/api/tests/item93_p2_6_tests.rs` 与更新后的 `item93_p2_4_tests.rs`（合成数据覆盖全缺项 resolution 成功/混合 Q4/Q2 优先级/必跳整组仅缺项成员/no_valid_rows ①②③/跨父组同名小类冲突/币种只映射/歧义候选/错误脱敏/超限/stale）。
-- 93-P2-10/11（待实施）：App 导入确认页/缺项分组/默认属性编辑/冲突消歧 UI 与页面级 l10n 交互按 ADR-0098 与 ADR-0096 测试矩阵验收；UI 未上线前不对外暴露只 toast 或假按钮入口。
+- 93-P2-7（已交付）：账户初始化包 `rstar-account-init-v1` Storage 解析/预检/单事务幂等 upsert/导出与 Bridge `account_init_preflight`/`account_init_commit`/`account_init_export`/DTO、FRB、双 ABI `.so`/lock；文档见 [`rstar-account-init-v1.md`](rstar-account-init-v1.md)，回归见 `crates/rstar-storage/tests/account_init.rs` 与 `crates/rstar-bridge/src/api/tests/item93_p2_7_tests.rs`（含先初始化后流水、先 Q2 建账户后初始化保持期初 0 的顺序衔接）。
+- 93-P2-8/10/11（待实施）：账户初始化 Skill 模板/校验/教程、Q2/Q4 导入确认页与账户初始化页面/其余 UI/l10n 交互按 ADR-0098/0097/0096 测试矩阵验收；UI 未上线前不对外暴露只 toast 或假按钮入口。

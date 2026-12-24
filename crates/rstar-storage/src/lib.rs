@@ -5,6 +5,8 @@
 //! - 仓储：[`repo`]（每聚合一个 Repo，金额 i64 分、时间 i64 毫秒 UTC，ADR-8）；
 //! - 种子：[`seed`]（建账默认数据，移植原 App `c3/h.java` 建账逻辑）。
 
+/// 账户初始化包（rstar-account-init-v1，ADR-0097）。
+pub mod account_init;
 /// 备份与恢复。
 pub mod backup;
 /// B1：便携 `.rstar` 容器（WinZip AES-256 ZIP）。

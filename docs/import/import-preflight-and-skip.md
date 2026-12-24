@@ -204,6 +204,7 @@ Storage 错误以容器前缀 `CSV_ERR:` / `XLSX_ERR:` 输出（如 `CSV_ERR:pre
 - 必跳整组内仅缺 Q2 项的成员仍归 `invalid_rows`，随整组列入 `skipped_lines`、提交响应 `skip_group_member`、不进 `needs_mapping_rows`/`missing_items`、不要求 resolution、不触发建项。
 - `no_valid_rows` 口径按三者守恒：① `valid_rows == 0 && needs_mapping_rows == 0` 拒；② `valid_rows == 0 && needs_mapping_rows > 0` 且提交有效完整 resolution 时允许建项并导入；③ 实际可写行重算 `imported == 0` 拒；`import_commit_skipping` 遇 `needs_mapping_rows > 0` 先拒 `missing_item_unresolved`。
 - 旧 `import_csv`/`import_xlsx` 签名/行为/错误码与 `ImportReportDto` 字段不变；图文包仍整包拒绝、不建项；不新增导出 probe API/DTO。
+- 账户初始化包（[ADR-0097](../adr/ADR-0097-account-init-package.md)、[`rstar-account-init-v1.md`](rstar-account-init-v1.md)）是独立单表 CSV 与独立单事务 API，已由 93-P2-7 交付 Storage+Bridge；与 Q2/Q4 仅顺序衔接（先初始化再流水 / 先 Q2 建账户再初始化保持不叠期初），不与流水同事务合并，也不写 `import_batches`。「已有账户保持」与 Q2 自动建账户固定期初 0 的衔接回归见该文档 §3/§7；页面 UI/l10n 与 Skill 分归 93-P2-11/93-P2-8。
 
 ## 11. 测试
 

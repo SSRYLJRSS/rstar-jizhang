@@ -1392,6 +1392,148 @@ pub struct AccountDto {
     pub balance_cents: i64,
 }
 
+/// 账户初始化预检行默认动作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountInitActionDto {
+    /// 当前账本无同名存活账户，将新建。
+    Create,
+    /// 已有账户保持不动。
+    KeepExisting,
+    /// 已有账户，可作为显式更新候选。
+    UpdateCandidate,
+}
+
+/// 账户初始化预检有效行（仅含非敏感账户属性）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountInitPlanItemDto {
+    /// 源文件行号（1-based）。
+    pub line: i64,
+    /// trim 后账户名。
+    pub name: String,
+    /// 账户类型 0..7。
+    pub kind: i64,
+    /// 图标文本；空=无。
+    pub icon: String,
+    /// 当前账本主币 ISO 代码。
+    pub currency_code: String,
+    /// 期初余额（分；已有账户仅展示，不写库）。
+    pub opening_balance_cents: i64,
+    /// 信用卡额度（分；0=无或非信用卡）。
+    pub limit_cents: i64,
+    /// 账单日（0=无或非信用卡）。
+    pub billing_date: i64,
+    /// 还款日（0=无或非信用卡）。
+    pub repay_date: i64,
+    /// 是否计入净资产。
+    pub include_in_net: bool,
+    /// 预检默认动作。
+    pub action: AccountInitActionDto,
+    /// 已有账户期初列被忽略时为 true。
+    pub opening_ignored: bool,
+}
+
+/// 账户初始化包只读预检结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountInitPreflightDto {
+    /// 目标账本 id（当前账本）。
+    pub book_id: i64,
+    /// 目标账本名（UI 显示「将应用到：账本名」并要求确认）。
+    pub book_name: String,
+    /// 恒为 `"rstar-account-init-v1"`。
+    pub format_version: String,
+    /// 源文件字节 SHA-256（提交时通过 `expected_source_sha256` 绑定）。
+    pub source_sha256: String,
+    /// 非空数据行数。
+    pub total: i64,
+    /// 将新建的有效行数。
+    pub create_count: i64,
+    /// 预检保持计数。
+    pub keep_count: i64,
+    /// 有效行中匹配到已有账户的行数。
+    pub update_candidate_count: i64,
+    /// 无效行数；`total = create_count + keep_count + update_candidate_count + invalid_rows`。
+    pub invalid_rows: i64,
+    /// 脱敏行问题（最多 200 条）。
+    pub issues: Vec<CsvRowIssueDto>,
+    /// 可解析有效行计划项（无效行仅进 `issues`/`invalid_rows`）。
+    pub items: Vec<AccountInitPlanItemDto>,
+}
+
+/// 账户初始化包提交结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountInitReportDto {
+    /// 当前账本 id。
+    pub book_id: i64,
+    /// 非空数据行数。
+    pub total: i64,
+    /// 本次新建账户数。
+    pub created: i64,
+    /// 本次显式更新属性账户数。
+    pub updated: i64,
+    /// 本次默认保持不动账户数。
+    pub kept: i64,
+    /// 拒绝时无效行数；成功为 0。
+    pub invalid_rows: i64,
+    /// 拒绝时脱敏行问题（最多 200 条）；成功为空。
+    pub issues: Vec<CsvRowIssueDto>,
+}
+
+/// 账户初始化包导出结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountInitExportDto {
+    /// 写出的 CSV 路径。
+    pub path: String,
+    /// 数据行数（存活账户数）。
+    pub accounts: i64,
+    /// 恒为 `"rstar-account-init-v1"`。
+    pub format_version: String,
+}
+
+/// 只读预检账户初始化包（`rstar-account-init-v1`，按当前账本）。
+///
+/// 不写 DB/config/指纹/批次、不取写门；文件级错误（UTF-8/版本标记/表头/超限/IO）
+/// 返回 `BridgeError`（`CSV_ERR:*` 等，脱敏），行/属性问题返回 `Ok` 供审阅。
+/// 同文件内 trim 后重名、目标账本多个同名存活账户 `account_ambiguous`、非主币
+/// `FX_ERR:currency_invalid`、非信用卡填额度/日期 `account_field_not_allowed` 等
+/// 均进入 `issues` 且不计入有效 `items`；已有账户 `opening_ignored = true`。
+pub fn account_init_preflight(path: String) -> Result<AccountInitPreflightDto, BridgeError> {
+    crate::api_impl::account_init::account_init_preflight(path)
+}
+
+/// 确认提交账户初始化包（当前账本；写门内单事务重读并校验源文件）。
+///
+/// `expected_source_sha256` 与提交时源文件字节不符返回 `preflight_stale` 零写入；
+/// `update_existing_names` 只能包含不重复且 trim 后精确匹配有效行已有账户的名称，
+/// 重复/未知/指向新建行返回 `update_selection_invalid` 零写入。行/属性问题（含
+/// `account_dup_in_file`/`account_ambiguous`/`FX_ERR:currency_invalid`/
+/// `account_field_not_allowed` 等）返回 `Ok(AccountInitReportDto)` 且 `created/updated/kept`
+/// 全 0、`invalid_rows > 0`、数据库零写入；成功满足
+/// `created + updated + kept = total`、`invalid_rows = 0`、`issues` 为空。已有账户默认
+/// 保持不动，`opening_balance_cents`/`balance_cents` 永不因本包改变；任一步 DB 失败
+/// 整包回滚。
+pub fn account_init_commit(
+    path: String,
+    expected_source_sha256: String,
+    update_existing_names: Vec<String>,
+) -> Result<AccountInitReportDto, BridgeError> {
+    crate::api_impl::account_init::account_init_commit(
+        path,
+        expected_source_sha256,
+        update_existing_names,
+    )
+}
+
+/// 导出账本存活账户为 `rstar-account-init-v1` CSV 到 `dir`，返回路径与行数。
+///
+/// 导出前只读检查同账本全部存活账户：任一 `trim(name)` 存在 ≥2 个存活账户时阻止
+/// 导出、零文件，返回字面稳定码 `account_export_duplicate_name`（不加前缀，提示先
+/// 改名/合并）。通过后按 `sort,id` 写出不覆盖已有文件的新 CSV，字段只含标记、表头、
+/// 名称、类型中文 token、图标、账本主币 ISO 币种、期初余额、信用卡额度/账单日/还款日、
+/// 计入净资产；不导出余额、id、卡号、到期日、共享额度组、备注等；不写 DB/config。
+pub fn account_init_export(dir: String, book_id: i64) -> Result<AccountInitExportDto, BridgeError> {
+    crate::api_impl::account_init::account_init_export(dir, book_id)
+}
+
 /// 某账单类型下的一级分类组列表（复用 `CategoryRepo::list_groups`，无新增 SQL）。
 pub fn list_groups(book_id: i64, detail_type: i64) -> Result<Vec<CategoryGroupDto>, BridgeError> {
     crate::api_impl::category::list_groups(book_id, detail_type)
@@ -7681,6 +7823,7 @@ mod tests {
     mod item74_tests;
     mod item93_p2_4_tests;
     mod item93_p2_6_tests;
+    mod item93_p2_7_tests;
     mod wp07_tests;
     mod wp16_db07_tests;
     mod wp16_tests;
