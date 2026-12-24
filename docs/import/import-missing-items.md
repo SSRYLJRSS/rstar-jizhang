@@ -6,7 +6,7 @@
 ## 1. 目标与范围（ADR-0098）
 
 - 只针对标准 CSV/XLSX（v1/v2）；图文包仍整包拒绝/不自动建项。
-- 预检列出目标账本缺失且可由用户确认后处理的实体：`account`（账户/对方账户）、`group`（大类）、`category`（小类）、`member`（借贷对方成员）；币种不自动新建，未知/重名币种只能映射现有币种或先在币种管理补建后重新预检；币种单元格为空/全空白的历史外币快照行不列缺项、不能靠 resolution 修复，只能改源文件补币种，按 `csv_currency_unknown` 作为 Q4 坏行处理。
+- 预检列出目标账本缺失且可由用户确认后处理的实体：`account`（账户/对方账户）、`group`（大类）、`category`（小类）、`member`（借贷对方成员）；币种不自动新建，未知/重名币种只能映射现有币种或先在币种管理补建后重新预检；币种单元格为空/全空白的历史外币快照行不列缺项、不能靠 resolution 修复，即使同行还缺账户/分类/成员也整行按 `csv_currency_unknown` 作为 Q4 坏行处理，只能改源文件补币种。
 - 用户逐项选择「映射到现有（`map_existing`）」或「按默认属性新建（`create`）」；重名歧义必须显式选候选，不猜、不静默新建；确认前零写库。
 - 新建项与导入明细在同一事务内先建后导、失败全撤；撤销批次只软删明细/派生行，不删除本次新建的账户/大类/小类/成员。
 - 确认页显示「将导入到：<当前账本名>」，目标账本始终是当前账本。
@@ -22,7 +22,7 @@
   - 只读预检计划 `import_preflight_plan_path -> ImportPreflightPlan`：在 Q4 预检字段上追加 `missing_items: Vec<ImportMissingItem>` 与 `missing_items_truncated`；缺项去重键为 `(kind, trim(name), detail_type, trim(parent_group_name))`，候选 `ImportEntityOption` 仅来自当前账本存活项；小类同名跨父组或与当前账本存活小类跨父组同名时置 `name_conflict=true` 并给 `conflicting_parent_groups`；唯一缺项 >200 截断并标记。确认前零写库。
   - 确认计划提交 `import_commit_with_plan_path(conn, book_id, path, now_ms, utc_offset_ms, allow_duplicate, expected_source_sha256, item_resolutions, skipped_lines) -> ImportPlanCommit`：单事务内重读源文件/SHA 校验、完整扫描与 Q2/Q4 优先级复核、跳过选择与整组闭合校验、缺项 resolution 完整性/唯一性/shape 校验、按大类→小类→账户→成员→币种顺序映射或新建、用增广查找缓存对全部行重校验，再写批次/明细/指纹并重算受影响账户余额；任一步失败整单回滚零残留。`ImportPlanCommit` 含沿用 Q4 语义的 `report: ImportReport` 与 `created_accounts/created_groups/created_categories/created_members`。
   - 跳过提交的 Q2 扫描边界 `import_commit_skipping_q2_path -> ImportReport`：以 `NeedsMapping` 策略重扫，存在缺项行即整单拒 `missing_item_unresolved` 零写入，成功路径恒有 `needs_mapping_rows == 0`；旧 `import_commit_skipping_path` 保持 Q4-only 基线，便于 P2-4 回归与后续桥接切换。
-  - `ImportItemResolution` 字段：`kind/name/detail_type/parent_group_name/action/existing_id/create_name/create_account_type/create_icon`；`create` 仅账户/大类/小类/成员可用，币种只能 `map_existing` 且目标须为当前库未删、启用、小数位受支持（0 或 2 且 `decimals_unknown=false`）的币种；空/全空白币种且原币金额或汇率非空的历史外币快照行不进入 `missing_items`（不能靠 resolution 修，只能改源文件补币种），扫描按原错误码 `csv_currency_unknown` 归 Q4 计入 `invalid_rows`/`issues`，不要求 resolution、可按 Q4 跳过。新建账户固定期初 0、主币种、`sort` 接队尾；大类/小类同账本同类型查重、小类唯一域跨父组且父组解析失败拒 `category_parent_unresolved`；成员默认非默认成员。
+  - `ImportItemResolution` 字段：`kind/name/detail_type/parent_group_name/action/existing_id/create_name/create_account_type/create_icon`；`create` 仅账户/大类/小类/成员可用，币种只能 `map_existing` 且目标须为当前库未删、启用、小数位受支持（0 或 2 且 `decimals_unknown=false`）的币种；空/全空白币种且原币金额或汇率非空的历史外币快照行不进入 `missing_items`（不能靠 resolution 修，只能改源文件补币种），即使同行还缺账户/分类/成员也整行按原错误码 `csv_currency_unknown` 归 Q4 计入 `invalid_rows`/`issues`，不要求 resolution、可按 Q4 跳过。新建账户固定期初 0、主币种、`sort` 接队尾；大类/小类同账本同类型查重、小类唯一域跨父组且父组解析失败拒 `category_parent_unresolved`；成员默认非默认成员。
   - 稳定错误码：`missing_item_unresolved`（缺/多/重复/键不匹配 resolution、重校验后仍有未解析缺项）、`missing_item_conflict`（同文件多个小类 `create` 解析到相同 `(detail_type, trim(create_name))`）、`missing_item_choice_invalid`（非法动作/字段、币种 `create`、映射跨账本/已删/类型或父组不符、映射导致行非法）、`missing_item_ambiguous`（重名缺项映射未选候选/选非候选、并发下新建目标出现多条同名存活）、`create_name_duplicate`（重名缺项按原名 `create`、同批多个 `create` 目标同名、小类新建目标已存在但父组不同）、`too_many_missing_items`（唯一缺项 >200）。
   - 报告脱敏：`issues` 仅 Q4/整组跳过问题（`line/code/reason`），缺项名/候选名只出现在 `missing_items` 与错误消息中，不进入 `issues`；缺失/歧义/币种规则与 Q2/Q4 优先级按 ADR-0098 §1–§4。
 - 已交付的 Q4 Bridge 基座（93-P2-4，不含 Q2 能力）：`import_preflight -> ImportPreflightDto` 与 `import_commit_skipping -> ImportReportDto`、`ImportRowGroupDto`、FRB 绑定；详见 [`import-preflight-and-skip.md`](import-preflight-and-skip.md) §2.1/§2.2。

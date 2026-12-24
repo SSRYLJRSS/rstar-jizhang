@@ -323,11 +323,22 @@ fn partition_errors(errors: Vec<CodedError>) -> PartitionedErrors {
 }
 
 fn partition_row_errors(cells: &[String], errors: Vec<CodedError>) -> PartitionedErrors {
+    let blank_currency_fx_unknown = if cell(cells, 13).trim().is_empty()
+        && (!cell(cells, 16).trim().is_empty() || !cell(cells, 17).trim().is_empty())
+    {
+        errors
+            .iter()
+            .find(|(code, _)| *code == "csv_currency_unknown")
+            .copied()
+    } else {
+        None
+    };
     let (mut q4, mut missing) = partition_errors(errors);
-    // 空币种的外币快照行无法通过缺项映射修复，按原错误码归 Q4 行级错误。
-    if matches!(missing, Some(("csv_currency_unknown", _))) && cell(cells, 13).trim().is_empty() {
+    // 空币种的外币快照行无法通过缺项映射修复，即使同行还缺其它 Q2 项也整行按
+    // 原错误码 csv_currency_unknown 归 Q4 行级错误。
+    if let Some(fx_unknown) = blank_currency_fx_unknown {
         if q4.is_none() {
-            q4 = missing;
+            q4 = Some(fx_unknown);
         }
         missing = None;
     }

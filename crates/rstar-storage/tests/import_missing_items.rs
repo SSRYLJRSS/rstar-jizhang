@@ -2197,6 +2197,353 @@ fn blank_currency_foreign_snapshot_is_q4_invalid_not_missing_item() {
 }
 
 #[test]
+fn blank_currency_mixed_missing_items_is_q4_in_v1_and_v2() {
+    let dir = temp_dir("blankcur_mixed");
+    let conn = seeded();
+
+    // v1：空/全空白币种 + 外币快照，同行还缺大类下小类、账户、借贷成员。
+    let v1_bad = v1_row(
+        "借贷",
+        "2026-11-01 08:00:00",
+        "借贷",
+        "缺失小类",
+        "71.23",
+        "缺失账户",
+        "",
+        "缺失成员",
+        " ",
+        "10.00",
+        "7123",
+        "",
+    );
+    let v1_only_text = csv_text(std::slice::from_ref(&v1_bad));
+    let v1_only_path = write_file(&dir, "blank_v1_only.csv", v1_only_text.as_bytes());
+    let v1_only_plan =
+        import_preflight_plan_path(&conn, BOOK, &v1_only_path, NOW_MS, TZ_CN).unwrap();
+    assert_conserved(&v1_only_plan);
+    assert_eq!(
+        (
+            v1_only_plan.total,
+            v1_only_plan.valid_rows,
+            v1_only_plan.needs_mapping_rows,
+            v1_only_plan.invalid_rows
+        ),
+        (1, 0, 0, 1)
+    );
+    assert!(v1_only_plan.missing_items.is_empty());
+    assert_eq!(v1_only_plan.issues.len(), 1);
+    assert_eq!(v1_only_plan.issues[0].line, 2);
+    assert_eq!(v1_only_plan.issues[0].code, "csv_currency_unknown");
+    let complete_v1 = vec![
+        create_res("category", "缺失小类", 3, "借贷", ""),
+        create_res("account", "缺失账户", 0, "", ""),
+        create_res("member", "缺失成员", 0, "", ""),
+    ];
+    // 带完整其它缺项 resolution 仍稳定拒（不出现 choice_invalid），零写入。
+    assert_err(
+        import_commit_with_plan_path(
+            &conn,
+            BOOK,
+            &v1_only_path,
+            NOW_MS,
+            TZ_CN,
+            false,
+            &v1_only_plan.source_sha256,
+            &complete_v1,
+            &[],
+        ),
+        "CSV_ERR:missing_item_unresolved:",
+    );
+    assert_err(
+        import_commit_with_plan_path(
+            &conn,
+            BOOK,
+            &v1_only_path,
+            NOW_MS,
+            TZ_CN,
+            false,
+            &v1_only_plan.source_sha256,
+            &[],
+            &[],
+        ),
+        "CSV_ERR:no_valid_rows:",
+    );
+    assert_eq!(count(&conn, "details"), 0);
+    assert_eq!(count(&conn, "import_batches"), 0);
+    assert_eq!(count_book(&conn, "accounts", BOOK), 1);
+
+    let v1_valid = expense("2026-11-02 08:00:00", "10.00", "现金");
+    let v1_mixed_text = csv_text(&[v1_bad, v1_valid]);
+    let v1_mixed_path = write_file(&dir, "blank_v1_mixed.csv", v1_mixed_text.as_bytes());
+    let v1_mixed_plan =
+        import_preflight_plan_path(&conn, BOOK, &v1_mixed_path, NOW_MS, TZ_CN).unwrap();
+    assert_conserved(&v1_mixed_plan);
+    assert_eq!(
+        (
+            v1_mixed_plan.total,
+            v1_mixed_plan.valid_rows,
+            v1_mixed_plan.needs_mapping_rows,
+            v1_mixed_plan.invalid_rows
+        ),
+        (2, 1, 0, 1)
+    );
+    assert!(v1_mixed_plan.missing_items.is_empty());
+    assert_eq!(v1_mixed_plan.issues[0].code, "csv_currency_unknown");
+    assert_err(
+        import_commit_with_plan_path(
+            &conn,
+            BOOK,
+            &v1_mixed_path,
+            NOW_MS,
+            TZ_CN,
+            false,
+            &v1_mixed_plan.source_sha256,
+            &complete_v1,
+            &[],
+        ),
+        "CSV_ERR:missing_item_unresolved:",
+    );
+    // Q4 规则：未跳坏行拒绝报告零写入；Q2 skip 路径跳过坏行只导合法行。
+    let rejected = import_commit_with_plan_path(
+        &conn,
+        BOOK,
+        &v1_mixed_path,
+        NOW_MS,
+        TZ_CN,
+        false,
+        &v1_mixed_plan.source_sha256,
+        &[],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            rejected.report.total,
+            rejected.report.imported,
+            rejected.report.skipped,
+            rejected.report.batch_id
+        ),
+        (2, 0, 1, 0)
+    );
+    assert_eq!(rejected.report.issues[0].code, "csv_currency_unknown");
+    let q2_rejected = import_commit_skipping_q2_path(
+        &conn,
+        BOOK,
+        &v1_mixed_path,
+        NOW_MS,
+        TZ_CN,
+        false,
+        &v1_mixed_plan.source_sha256,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            q2_rejected.total,
+            q2_rejected.imported,
+            q2_rejected.skipped,
+            q2_rejected.batch_id
+        ),
+        (2, 0, 1, 0)
+    );
+    assert_eq!(q2_rejected.issues[0].code, "csv_currency_unknown");
+    assert_eq!(count(&conn, "details"), 0);
+    assert_eq!(count(&conn, "import_batches"), 0);
+    let q2_skip_v1 = import_commit_skipping_q2_path(
+        &conn,
+        BOOK,
+        &v1_mixed_path,
+        NOW_MS,
+        TZ_CN,
+        false,
+        &v1_mixed_plan.source_sha256,
+        &[2],
+    )
+    .unwrap();
+    assert_eq!(
+        (q2_skip_v1.total, q2_skip_v1.imported, q2_skip_v1.skipped),
+        (2, 1, 1)
+    );
+    assert_eq!(q2_skip_v1.issues[0].code, "csv_currency_unknown");
+    let plan_skip_v1 = import_commit_with_plan_path(
+        &conn,
+        BOOK,
+        &v1_mixed_path,
+        NOW_MS,
+        TZ_CN,
+        true,
+        &v1_mixed_plan.source_sha256,
+        &[],
+        &[2],
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            plan_skip_v1.report.total,
+            plan_skip_v1.report.imported,
+            plan_skip_v1.report.skipped
+        ),
+        (2, 1, 1)
+    );
+    assert_eq!(
+        (
+            plan_skip_v1.created_accounts,
+            plan_skip_v1.created_groups,
+            plan_skip_v1.created_categories,
+            plan_skip_v1.created_members
+        ),
+        (0, 0, 0, 0)
+    );
+    assert_eq!(count_book(&conn, "accounts", BOOK), 1);
+
+    // v2：同样的空币种+外币快照+其它 Q2 缺项混合行。
+    let details_before_v2 = count(&conn, "details");
+    let batches_before_v2 = count(&conn, "import_batches");
+    let mut v2_bad = v2_row(
+        "借贷",
+        "2026-11-01 08:00:00",
+        "借贷",
+        "缺失小类",
+        "71.23",
+        "缺失账户",
+        "",
+    );
+    v2_bad[11] = "缺失成员".into();
+    v2_bad[13] = " ".into();
+    v2_bad[16] = "10.00".into();
+    v2_bad[17] = "7123".into();
+    v2_bad[18] = "普通".into();
+    v2_bad[19] = row_key(1);
+    let v2_only_text = v2_csv(std::slice::from_ref(&v2_bad));
+    let v2_only_path = write_file(&dir, "blank_v2_only.csv", v2_only_text.as_bytes());
+    let v2_only_plan =
+        import_preflight_plan_path(&conn, BOOK, &v2_only_path, NOW_MS, TZ_CN).unwrap();
+    assert_conserved(&v2_only_plan);
+    assert_eq!(
+        (
+            v2_only_plan.total,
+            v2_only_plan.valid_rows,
+            v2_only_plan.needs_mapping_rows,
+            v2_only_plan.invalid_rows
+        ),
+        (1, 0, 0, 1)
+    );
+    assert!(v2_only_plan.missing_items.is_empty());
+    assert_eq!(v2_only_plan.issues.len(), 1);
+    assert_eq!(v2_only_plan.issues[0].line, 3);
+    assert_eq!(v2_only_plan.issues[0].code, "csv_currency_unknown");
+    assert_err(
+        import_commit_with_plan_path(
+            &conn,
+            BOOK,
+            &v2_only_path,
+            NOW_MS,
+            TZ_CN,
+            false,
+            &v2_only_plan.source_sha256,
+            &complete_v1,
+            &[],
+        ),
+        "CSV_ERR:missing_item_unresolved:",
+    );
+    assert_eq!(count(&conn, "details"), details_before_v2);
+    assert_eq!(count(&conn, "import_batches"), batches_before_v2);
+    assert_eq!(count(&conn, "accounts"), 1);
+
+    let mut v2_valid = v2_row(
+        "支出",
+        "2026-11-02 08:00:00",
+        "餐饮",
+        "早餐",
+        "10.00",
+        "现金",
+        "",
+    );
+    v2_valid[18] = "普通".into();
+    v2_valid[19] = row_key(2);
+    let v2_mixed_text = v2_csv(&[v2_bad, v2_valid]);
+    let v2_mixed_path = write_file(&dir, "blank_v2_mixed.csv", v2_mixed_text.as_bytes());
+    let v2_mixed_plan =
+        import_preflight_plan_path(&conn, BOOK, &v2_mixed_path, NOW_MS, TZ_CN).unwrap();
+    assert_conserved(&v2_mixed_plan);
+    assert_eq!(
+        (
+            v2_mixed_plan.total,
+            v2_mixed_plan.valid_rows,
+            v2_mixed_plan.needs_mapping_rows,
+            v2_mixed_plan.invalid_rows
+        ),
+        (2, 1, 0, 1)
+    );
+    assert!(v2_mixed_plan.missing_items.is_empty());
+    assert_eq!(v2_mixed_plan.issues.len(), 1);
+    assert_eq!(v2_mixed_plan.issues[0].line, 3);
+    assert_eq!(v2_mixed_plan.issues[0].code, "csv_currency_unknown");
+    assert_err(
+        import_commit_with_plan_path(
+            &conn,
+            BOOK,
+            &v2_mixed_path,
+            NOW_MS,
+            TZ_CN,
+            false,
+            &v2_mixed_plan.source_sha256,
+            &complete_v1,
+            &[],
+        ),
+        "CSV_ERR:missing_item_unresolved:",
+    );
+    let q2_skip_v2 = import_commit_skipping_q2_path(
+        &conn,
+        BOOK,
+        &v2_mixed_path,
+        NOW_MS,
+        TZ_CN,
+        false,
+        &v2_mixed_plan.source_sha256,
+        &[3],
+    )
+    .unwrap();
+    assert_eq!(
+        (q2_skip_v2.total, q2_skip_v2.imported, q2_skip_v2.skipped),
+        (2, 1, 1)
+    );
+    assert_eq!(q2_skip_v2.issues[0].line, 3);
+    assert_eq!(q2_skip_v2.issues[0].code, "csv_currency_unknown");
+    let plan_skip_v2 = import_commit_with_plan_path(
+        &conn,
+        BOOK,
+        &v2_mixed_path,
+        NOW_MS,
+        TZ_CN,
+        true,
+        &v2_mixed_plan.source_sha256,
+        &[],
+        &[3],
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            plan_skip_v2.report.total,
+            plan_skip_v2.report.imported,
+            plan_skip_v2.report.skipped
+        ),
+        (2, 1, 1)
+    );
+    assert_eq!(
+        (
+            plan_skip_v2.created_accounts,
+            plan_skip_v2.created_groups,
+            plan_skip_v2.created_categories,
+            plan_skip_v2.created_members
+        ),
+        (0, 0, 0, 0)
+    );
+    assert_eq!(count_book(&conn, "accounts", BOOK), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn xlsx_path_works_with_plan_and_commit() {
     let dir = temp_dir("xlsx");
     let conn = seeded();
