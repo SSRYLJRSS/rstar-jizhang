@@ -2334,6 +2334,69 @@ abstract class RstarStrings {
   /// 导出/导入失败。
   String get importExportFailed;
 
+  // ---- 标准表导入预检与确认（93-P2-10） ----
+  String get importPreflightTitle;
+  String get importPreflightChecking;
+  String get importCommitting;
+  String importPreflightTargetBook(String bookName);
+  String get importPreflightConfirmTarget;
+  String get importFormatVersionLabel;
+  String importPreflightFormat(String version);
+  String importPreflightTotal(int count);
+  String importPreflightValid(int count);
+  String importPreflightNeedsMapping(int count);
+  String importPreflightInvalid(int count);
+  String importDuplicateBatch(int batchId);
+  String get importAllowDuplicateAgain;
+  String get importPreflightReportTitle;
+  String get importCopyReport;
+  String get importCopyError;
+  String get importReportCopied;
+  String get importCopyFailed;
+  String importMissingCount(int count);
+  String importBatchId(int batchId);
+  String importCreatedSummary(
+    int accounts,
+    int groups,
+    int categories,
+    int members,
+  );
+  String get importIssuesTruncatedNotice;
+  String get importSkipSectionTitle;
+  String get importSkipSectionHint;
+  String get importGroupKindRefund;
+  String get importGroupKindCombo;
+  String importGroupSummary(String kindLabel, int count, String lines);
+  String get importGroupMemberSkipHint;
+  String get importIssueDetails;
+  String importIssueReasonDetail(String reason);
+  String get importIssueReasonUnavailable;
+  String get importSkipAllHint;
+  String get importConfirmImport;
+  String get importConfirmSkipImport;
+  String get importMissingTruncatedNotice;
+  String importMissingSectionTitle(int count);
+  String importMissingGroupHeader(String kindLabel, int count);
+  String importMissingKindName(String kind);
+  String importMissingItemTitle(String kindLabel, String name);
+  String importMissingTypeLabel(String type);
+  String importMissingParentGroup(String name);
+  String get importMissingActionMap;
+  String get importMissingActionCreate;
+  String get importMissingAmbiguousHint;
+  String get importMissingCurrencyHint;
+  String importMissingNameConflict(String groups);
+  String get importConflictNameRequired;
+  String get importConflictCreateNameDuplicate;
+  String get importMissingCreateName;
+  String get importMissingAccountType;
+  String get importMissingAccountIcon;
+  String get importMissingAccountDefaultsHint;
+  String get importMissingIncompleteHint;
+  String importMissingCandidateOrdinal(int index);
+  String get importRejectedNoWrite;
+  String get importRepreflight;
+
   // ---- 图文包 photo-package-v1（ADR-0092） ----
   /// 导入图文包入口。
   String get photoImportTitle;
@@ -7484,8 +7547,12 @@ class RstarStringsZh extends RstarStrings {
         return '列数不正确（必须为 18 列）';
       case 'type_invalid':
         return '类型无效（仅支持支出/收入/转账/借贷/应付款/应收款）';
+      case 'invalid_type':
+        return '类型值无效';
       case 'date_invalid':
         return '日期格式无效（需 YYYY-MM-DD HH:MM 或 YYYY-MM-DD HH:MM:SS）';
+      case 'invalid_date':
+        return '日期无效';
       case 'group_required':
         return '缺少大类';
       case 'group_ambiguous':
@@ -7524,8 +7591,12 @@ class RstarStringsZh extends RstarStrings {
         return '不计预算标记无效';
       case 'paid_invalid':
         return '收付状态无效';
+      case 'invalid_paid_state':
+        return '收付状态无效';
       case 'paid_not_allowed':
         return '该类型不支持收付状态';
+      case 'paid_state_not_allowed':
+        return '该行不支持收付状态';
       case 'member_ambiguous':
         return '借贷对方成员存在重名，无法唯一匹配';
       case 'member_not_found':
@@ -7571,6 +7642,18 @@ class RstarStringsZh extends RstarStrings {
         return '汇率与金额不一致';
       case 'csv_v2_rate_underflow':
         return '外币金额无法恢复有效汇率';
+      case 'v2_loan_role_invalid':
+        return '借贷方向无效';
+      case 'v2_due_date_not_allowed':
+        return '该行不能填写到期还款日';
+      case 'v2_target_amount_not_allowed':
+        return '该行不能填写对方金额';
+      case 'v2_fee_included_invalid':
+        return '手续费含入标记无效';
+      case 'v2_is_reimburse_invalid':
+        return '是否报销仅允许留空、是或否';
+      case 'skip_group_member':
+        return '随整组跳过';
       default:
         return reason;
     }
@@ -7586,6 +7669,152 @@ class RstarStringsZh extends RstarStrings {
   String exportCsvDone(int rows) => '已导出 $rows 笔';
   @override
   String get importExportFailed => '操作失败';
+  @override
+  String get importPreflightTitle => '导入预检';
+  @override
+  String get importPreflightChecking => '正在检查文件';
+  @override
+  String get importCommitting => '正在导入';
+  @override
+  String importPreflightTargetBook(String bookName) => '将导入到：$bookName';
+  @override
+  String get importPreflightConfirmTarget => '我已确认导入到这个账本';
+  @override
+  String get importFormatVersionLabel => '格式版本';
+  @override
+  String importPreflightFormat(String version) => switch (version) {
+    'v1' => '标准表 v1',
+    'v2' => '标准表 v2',
+    _ => version,
+  };
+  @override
+  String importPreflightTotal(int count) => '总行数：$count 行';
+  @override
+  String importPreflightValid(int count) => '可直接导入：$count 行';
+  @override
+  String importPreflightNeedsMapping(int count) => '待确认缺项：$count 行';
+  @override
+  String importPreflightInvalid(int count) => '问题行：$count 行';
+  @override
+  String importDuplicateBatch(int batchId) => '此文件已导入过（批次 #$batchId）';
+  @override
+  String get importAllowDuplicateAgain => '仍要再导入一次';
+  @override
+  String get importPreflightReportTitle => '导入预检报告';
+  @override
+  String get importCopyReport => '复制报告';
+  @override
+  String get importCopyError => '复制错误';
+  @override
+  String get importReportCopied => '已复制报告';
+  @override
+  String get importCopyFailed => '复制失败，请重试';
+  @override
+  String importMissingCount(int count) => '缺失项：$count 项';
+  @override
+  String importBatchId(int batchId) => '批次 #$batchId';
+  @override
+  String importCreatedSummary(
+    int accounts,
+    int groups,
+    int categories,
+    int members,
+  ) {
+    final parts = <String>[
+      if (accounts > 0) '账户 $accounts',
+      if (groups > 0) '大类 $groups',
+      if (categories > 0) '小类 $categories',
+      if (members > 0) '成员 $members',
+    ];
+    return parts.isEmpty ? '' : '本次新建：${parts.join('、')}';
+  }
+
+  @override
+  String get importIssuesTruncatedNotice =>
+      '待审阅/待跳过行数超过 200，请修复源文件、拆分文件或整张拒绝导入';
+  @override
+  String get importSkipSectionTitle => '问题行与整组跳过';
+  @override
+  String get importSkipSectionHint => '勾选要跳过的行或整组；不勾选则整张拒绝';
+  @override
+  String get importGroupKindRefund => '退款组';
+  @override
+  String get importGroupKindCombo => '组合组';
+  @override
+  String importGroupSummary(String kindLabel, int count, String lines) =>
+      '$kindLabel，共 $count 行：第 $lines 行';
+  @override
+  String get importGroupMemberSkipHint => '组内其余行（含仅缺项的行）会随整组一起跳过';
+  @override
+  String get importIssueDetails => '详情';
+  @override
+  String importIssueReasonDetail(String reason) => '说明：$reason';
+  @override
+  String get importIssueReasonUnavailable => '暂无说明';
+  @override
+  String get importSkipAllHint => '请取消导入或确认跳过全部坏行/整组';
+  @override
+  String get importConfirmImport => '确认导入';
+  @override
+  String get importConfirmSkipImport => '确认跳过并导入';
+  @override
+  String get importMissingTruncatedNotice => '需要处理的缺失项超过 200，请先处理或整张拒绝导入';
+  @override
+  String importMissingSectionTitle(int count) => '需要处理的缺失项（$count）';
+  @override
+  String importMissingGroupHeader(String kindLabel, int count) =>
+      '$kindLabel（$count）';
+  @override
+  String importMissingKindName(String kind) => switch (kind) {
+    'account' => '账户',
+    'group' => '大类',
+    'category' => '小类',
+    'member' => '成员',
+    'currency' => '币种',
+    _ => kind,
+  };
+  @override
+  String importMissingItemTitle(String kindLabel, String name) =>
+      '$kindLabel：$name';
+  @override
+  String importMissingTypeLabel(String type) => '类型：$type';
+  @override
+  String importMissingParentGroup(String name) => '归属大类：$name';
+  @override
+  String get importMissingActionMap => '映射到现有';
+  @override
+  String get importMissingActionCreate => '按默认属性新建';
+  @override
+  String get importMissingAmbiguousHint => '存在重名，请选一个现有项';
+  @override
+  String get importMissingCurrencyHint => '币种只能映射到现有项；没有可选项时请先到币种管理补建再重试';
+  @override
+  String importMissingNameConflict(String groups) {
+    final list = groups.trim();
+    if (list.isEmpty) return '与其它大类下的小类同名，请改用不同名称';
+    return '与其它大类下的小类同名（涉及：$list），请改用不同名称';
+  }
+
+  @override
+  String get importConflictNameRequired => '请改用与原来不同的名称';
+  @override
+  String get importConflictCreateNameDuplicate => '这一批里还有同名的新建小类，请换一个名字';
+  @override
+  String get importMissingCreateName => '新建名称';
+  @override
+  String get importMissingAccountType => '账户类型';
+  @override
+  String get importMissingAccountIcon => '图标（选填）';
+  @override
+  String get importMissingAccountDefaultsHint => '默认期初 0、主币种、排在账户末尾';
+  @override
+  String get importMissingIncompleteHint => '请先处理全部缺失项';
+  @override
+  String importMissingCandidateOrdinal(int index) => '候选 $index';
+  @override
+  String get importRejectedNoWrite => '导入未完成，未写入任何数据';
+  @override
+  String get importRepreflight => '重新预检';
 
   @override
   String get photoImportTitle => '导入带图片的账单包（ZIP）';
@@ -12215,8 +12444,12 @@ class RstarStringsEn extends RstarStrings {
         return 'Invalid column count (expected 18 columns)';
       case 'type_invalid':
         return 'Invalid entry type (expected expense, income, transfer, loan, payable, or receivable)';
+      case 'invalid_type':
+        return 'Invalid entry type';
       case 'date_invalid':
         return 'Invalid date format (expected YYYY-MM-DD HH:MM or YYYY-MM-DD HH:MM:SS)';
+      case 'invalid_date':
+        return 'Invalid date';
       case 'group_required':
         return 'Category group is required';
       case 'group_ambiguous':
@@ -12255,8 +12488,12 @@ class RstarStringsEn extends RstarStrings {
         return 'Invalid exclude-from-budget flag';
       case 'paid_invalid':
         return 'Invalid payment status';
+      case 'invalid_paid_state':
+        return 'Invalid payment status';
       case 'paid_not_allowed':
         return 'Payment status is not allowed for this type';
+      case 'paid_state_not_allowed':
+        return 'Payment status is not allowed on this row';
       case 'member_ambiguous':
         return 'Counterparty member name is ambiguous';
       case 'member_not_found':
@@ -12302,6 +12539,18 @@ class RstarStringsEn extends RstarStrings {
         return 'Rate does not match amounts';
       case 'csv_v2_rate_underflow':
         return 'Cannot recover a valid rate for the foreign amount';
+      case 'v2_loan_role_invalid':
+        return 'Invalid loan direction';
+      case 'v2_due_date_not_allowed':
+        return 'Due date is not allowed on this row';
+      case 'v2_target_amount_not_allowed':
+        return 'Target amount is not allowed on this row';
+      case 'v2_fee_included_invalid':
+        return 'Invalid fee-included flag';
+      case 'v2_is_reimburse_invalid':
+        return 'Reimbursement flag must be blank, yes, or no';
+      case 'skip_group_member':
+        return 'Skipped with group';
       default:
         return reason;
     }
@@ -12319,6 +12568,168 @@ class RstarStringsEn extends RstarStrings {
   String exportCsvDone(int rows) => 'Exported $rows entries';
   @override
   String get importExportFailed => 'Operation failed';
+  @override
+  String get importPreflightTitle => 'Import check';
+  @override
+  String get importPreflightChecking => 'Checking file';
+  @override
+  String get importCommitting => 'Importing';
+  @override
+  String importPreflightTargetBook(String bookName) => 'Import into: $bookName';
+  @override
+  String get importPreflightConfirmTarget =>
+      'I confirm importing into this book';
+  @override
+  String get importFormatVersionLabel => 'Format';
+  @override
+  String importPreflightFormat(String version) => switch (version) {
+    'v1' => 'Standard table v1',
+    'v2' => 'Standard table v2',
+    _ => version,
+  };
+  @override
+  String importPreflightTotal(int count) => 'Total rows: $count';
+  @override
+  String importPreflightValid(int count) => 'Ready to import: $count';
+  @override
+  String importPreflightNeedsMapping(int count) =>
+      'Missing items to confirm: $count rows';
+  @override
+  String importPreflightInvalid(int count) => 'Problem rows: $count';
+  @override
+  String importDuplicateBatch(int batchId) =>
+      'This file was already imported (batch #$batchId)';
+  @override
+  String get importAllowDuplicateAgain => 'Import again anyway';
+  @override
+  String get importPreflightReportTitle => 'Import check report';
+  @override
+  String get importCopyReport => 'Copy report';
+  @override
+  String get importCopyError => 'Copy error';
+  @override
+  String get importReportCopied => 'Report copied';
+  @override
+  String get importCopyFailed => "Couldn't copy. Please try again.";
+  @override
+  String importMissingCount(int count) => 'Missing items: $count';
+  @override
+  String importBatchId(int batchId) => 'Batch #$batchId';
+  @override
+  String importCreatedSummary(
+    int accounts,
+    int groups,
+    int categories,
+    int members,
+  ) {
+    final parts = <String>[
+      if (accounts > 0) 'accounts $accounts',
+      if (groups > 0) 'groups $groups',
+      if (categories > 0) 'subcategories $categories',
+      if (members > 0) 'members $members',
+    ];
+    return parts.isEmpty ? '' : 'Created: ${parts.join(', ')}';
+  }
+
+  @override
+  String get importIssuesTruncatedNotice =>
+      'More than 200 rows need review or skipping. Fix or split the file, or reject the whole import.';
+  @override
+  String get importSkipSectionTitle => 'Problem rows and groups to skip';
+  @override
+  String get importSkipSectionHint =>
+      'Select rows or groups to skip; leave unchecked to reject the whole file';
+  @override
+  String get importGroupKindRefund => 'Refund group';
+  @override
+  String get importGroupKindCombo => 'Combo group';
+  @override
+  String importGroupSummary(String kindLabel, int count, String lines) =>
+      '$kindLabel, $count rows: lines $lines';
+  @override
+  String get importGroupMemberSkipHint =>
+      'Other rows in this group (including rows only missing items) are skipped with it';
+  @override
+  String get importIssueDetails => 'Details';
+  @override
+  String importIssueReasonDetail(String reason) => 'Reason: $reason';
+  @override
+  String get importIssueReasonUnavailable => 'No further details';
+  @override
+  String get importSkipAllHint =>
+      'Cancel the import or select every problem row and group to skip';
+  @override
+  String get importConfirmImport => 'Confirm import';
+  @override
+  String get importConfirmSkipImport => 'Skip selected rows and import';
+  @override
+  String get importMissingTruncatedNotice =>
+      'More than 200 missing items need handling. Handle them first or reject the whole import.';
+  @override
+  String importMissingSectionTitle(int count) =>
+      'Missing items to handle ($count)';
+  @override
+  String importMissingGroupHeader(String kindLabel, int count) =>
+      '$kindLabel ($count)';
+  @override
+  String importMissingKindName(String kind) => switch (kind) {
+    'account' => 'Account',
+    'group' => 'Group',
+    'category' => 'Subcategory',
+    'member' => 'Member',
+    'currency' => 'Currency',
+    _ => kind,
+  };
+  @override
+  String importMissingItemTitle(String kindLabel, String name) =>
+      '$kindLabel: $name';
+  @override
+  String importMissingTypeLabel(String type) => 'Type: $type';
+  @override
+  String importMissingParentGroup(String name) => 'Group: $name';
+  @override
+  String get importMissingActionMap => 'Map to existing';
+  @override
+  String get importMissingActionCreate => 'Create with defaults';
+  @override
+  String get importMissingAmbiguousHint =>
+      'Duplicate names exist; choose an existing one';
+  @override
+  String get importMissingCurrencyHint =>
+      'Currencies can only map to an existing one; if none is available, add it in currency settings and try again';
+  @override
+  String importMissingNameConflict(String groups) {
+    final list = groups.trim();
+    if (list.isEmpty) {
+      return 'Same subcategory name under another group; use a different name';
+    }
+    return 'Same subcategory name under another group ($list); use a different name';
+  }
+
+  @override
+  String get importConflictNameRequired =>
+      'Use a name different from the original';
+  @override
+  String get importConflictCreateNameDuplicate =>
+      'Another new subcategory uses this name; choose a different name';
+  @override
+  String get importMissingCreateName => 'New name';
+  @override
+  String get importMissingAccountType => 'Account type';
+  @override
+  String get importMissingAccountIcon => 'Icon (optional)';
+  @override
+  String get importMissingAccountDefaultsHint =>
+      'Defaults: zero opening balance, book currency, added at the end';
+  @override
+  String get importMissingIncompleteHint => 'Handle all missing items first';
+  @override
+  String importMissingCandidateOrdinal(int index) => 'Option $index';
+  @override
+  String get importRejectedNoWrite =>
+      'Import did not complete; nothing was written';
+  @override
+  String get importRepreflight => 'Check again';
 
   @override
   String get photoImportTitle => 'Import photo package with entries (ZIP)';

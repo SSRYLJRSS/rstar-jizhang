@@ -1273,4 +1273,125 @@ void main() {
       );
     }
   });
+
+  test('Item 93-P2-10 导入预检/跳过/缺失项文案中英成对、固定短语与无技术码', () {
+    final getters = <String, String Function(RstarStrings)>{
+      'importPreflightTitle': (s) => s.importPreflightTitle,
+      'importPreflightChecking': (s) => s.importPreflightChecking,
+      'importCommitting': (s) => s.importCommitting,
+      'importPreflightTargetBook': (s) => s.importPreflightTargetBook('账本A'),
+      'importPreflightConfirmTarget': (s) => s.importPreflightConfirmTarget,
+      'importFormatVersionLabel': (s) => s.importFormatVersionLabel,
+      'importPreflightFormatV1': (s) => s.importPreflightFormat('v1'),
+      'importPreflightFormatV2': (s) => s.importPreflightFormat('v2'),
+      'importPreflightTotal': (s) => s.importPreflightTotal(12),
+      'importPreflightValid': (s) => s.importPreflightValid(7),
+      'importPreflightNeedsMapping': (s) => s.importPreflightNeedsMapping(3),
+      'importPreflightInvalid': (s) => s.importPreflightInvalid(2),
+      'importDuplicateBatch': (s) => s.importDuplicateBatch(7),
+      'importAllowDuplicateAgain': (s) => s.importAllowDuplicateAgain,
+      'importPreflightReportTitle': (s) => s.importPreflightReportTitle,
+      'importCopyReport': (s) => s.importCopyReport,
+      'importCopyError': (s) => s.importCopyError,
+      'importReportCopied': (s) => s.importReportCopied,
+      'importCopyFailed': (s) => s.importCopyFailed,
+      'importMissingCount': (s) => s.importMissingCount(4),
+      'importBatchId': (s) => s.importBatchId(7),
+      'importCreatedSummary': (s) => s.importCreatedSummary(1, 2, 3, 4),
+      'importIssuesTruncatedNotice': (s) => s.importIssuesTruncatedNotice,
+      'importSkipSectionTitle': (s) => s.importSkipSectionTitle,
+      'importSkipSectionHint': (s) => s.importSkipSectionHint,
+      'importGroupKindRefund': (s) => s.importGroupKindRefund,
+      'importGroupKindCombo': (s) => s.importGroupKindCombo,
+      'importGroupSummary': (s) => s.importGroupSummary('组合组', 3, '4, 5, 6'),
+      'importGroupMemberSkipHint': (s) => s.importGroupMemberSkipHint,
+      'importIssueDetails': (s) => s.importIssueDetails,
+      'importIssueReasonDetail': (s) => s.importIssueReasonDetail('原因'),
+      'importIssueReasonUnavailable': (s) => s.importIssueReasonUnavailable,
+      'importSkipAllHint': (s) => s.importSkipAllHint,
+      'importConfirmImport': (s) => s.importConfirmImport,
+      'importConfirmSkipImport': (s) => s.importConfirmSkipImport,
+      'importMissingTruncatedNotice': (s) => s.importMissingTruncatedNotice,
+      'importMissingSectionTitle': (s) => s.importMissingSectionTitle(4),
+      'importMissingGroupHeader': (s) => s.importMissingGroupHeader('小类', 2),
+      'importMissingKindAccount': (s) => s.importMissingKindName('account'),
+      'importMissingKindGroup': (s) => s.importMissingKindName('group'),
+      'importMissingKindCategory': (s) => s.importMissingKindName('category'),
+      'importMissingKindMember': (s) => s.importMissingKindName('member'),
+      'importMissingKindCurrency': (s) => s.importMissingKindName('currency'),
+      'importMissingItemTitle': (s) => s.importMissingItemTitle('账户', '现金'),
+      'importMissingTypeLabel': (s) => s.importMissingTypeLabel('支出'),
+      'importMissingParentGroup': (s) => s.importMissingParentGroup('餐饮'),
+      'importMissingActionMap': (s) => s.importMissingActionMap,
+      'importMissingActionCreate': (s) => s.importMissingActionCreate,
+      'importMissingAmbiguousHint': (s) => s.importMissingAmbiguousHint,
+      'importMissingCurrencyHint': (s) => s.importMissingCurrencyHint,
+      'importMissingNameConflict': (s) => s.importMissingNameConflict('餐饮, 交通'),
+      'importConflictNameRequired': (s) => s.importConflictNameRequired,
+      'importConflictCreateNameDuplicate': (s) =>
+          s.importConflictCreateNameDuplicate,
+      'importMissingCreateName': (s) => s.importMissingCreateName,
+      'importMissingAccountType': (s) => s.importMissingAccountType,
+      'importMissingAccountIcon': (s) => s.importMissingAccountIcon,
+      'importMissingAccountDefaultsHint': (s) =>
+          s.importMissingAccountDefaultsHint,
+      'importMissingIncompleteHint': (s) => s.importMissingIncompleteHint,
+      'importMissingCandidateOrdinal': (s) =>
+          s.importMissingCandidateOrdinal(2),
+      'importRejectedNoWrite': (s) => s.importRejectedNoWrite,
+      'importRepreflight': (s) => s.importRepreflight,
+    };
+    for (final entry in getters.entries) {
+      final zhText = entry.value(zh).trim();
+      final enText = entry.value(en).trim();
+      expect(zhText, isNotEmpty, reason: entry.key);
+      expect(enText, isNotEmpty, reason: entry.key);
+      expect(zhText, isNot(equals(enText)), reason: entry.key);
+      expect(zhText, isNot(contains('_')), reason: entry.key);
+      expect(enText, isNot(contains('_')), reason: entry.key);
+    }
+    expect(zh.importPreflightTargetBook('日常账本'), '将导入到：日常账本');
+    expect(en.importPreflightTargetBook('Daily'), 'Import into: Daily');
+    expect(zh.importDuplicateBatch(7), '此文件已导入过（批次 #7）');
+    expect(en.importDuplicateBatch(7), contains('batch #7'));
+    expect(
+      zh.importIssuesTruncatedNotice,
+      '待审阅/待跳过行数超过 200，请修复源文件、拆分文件或整张拒绝导入',
+    );
+    expect(zh.importIssuesTruncatedNotice, isNot(contains('列表被截断')));
+    expect(zh.importMissingTruncatedNotice, '需要处理的缺失项超过 200，请先处理或整张拒绝导入');
+    expect(zh.importSkipAllHint, '请取消导入或确认跳过全部坏行/整组');
+    expect(zh.importMissingNameConflict('餐饮, 交通'), contains('与其它大类下的小类同名'));
+    expect(zh.importMissingNameConflict('餐饮, 交通'), contains('餐饮, 交通'));
+    expect(zh.importCreatedSummary(0, 0, 0, 0), isEmpty);
+    expect(zh.importCreatedSummary(1, 0, 2, 0), contains('本次新建'));
+    expect(zh.importCreatedSummary(1, 0, 2, 0), contains('账户 1'));
+    expect(zh.importCreatedSummary(1, 0, 2, 0), contains('小类 2'));
+    expect(zh.importPreflightFormat('v1'), contains('v1'));
+    expect(zh.importPreflightFormat('v2'), contains('v2'));
+    expect(en.importPreflightFormat('v2'), contains('v2'));
+
+    final newRowCodes = <String>[
+      'invalid_type',
+      'invalid_date',
+      'invalid_paid_state',
+      'paid_state_not_allowed',
+      'v2_loan_role_invalid',
+      'v2_due_date_not_allowed',
+      'v2_target_amount_not_allowed',
+      'v2_fee_included_invalid',
+      'v2_is_reimburse_invalid',
+      'skip_group_member',
+    ];
+    for (final s in <RstarStrings>[zh, en]) {
+      for (final code in newRowCodes) {
+        final text = s.csvRowIssueText(code);
+        expect(text, isNotEmpty, reason: code);
+        expect(text, isNot(code), reason: code);
+        expect(text, isNot(contains('_')), reason: code);
+      }
+    }
+    expect(zh.csvRowIssueText('skip_group_member'), '随整组跳过');
+    expect(en.csvRowIssueText('skip_group_member'), 'Skipped with group');
+  });
 }

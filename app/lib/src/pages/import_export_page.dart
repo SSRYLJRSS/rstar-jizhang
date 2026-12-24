@@ -9,8 +9,15 @@ library;
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show Int64List;
 import 'package:flutter/services.dart'
-    show MethodChannel, PlatformException, MissingPluginException;
+    show
+        Clipboard,
+        ClipboardData,
+        MethodChannel,
+        PlatformException,
+        MissingPluginException;
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -217,6 +224,10 @@ class PhotoPackageGateway {
     this.cleanupOrphansFn,
     this.nowMsFn,
     this.utcOffsetMsFn,
+    this.pickFileFn,
+    this.importPreflightFn,
+    this.importCommitSkippingFn,
+    this.importCommitWithPlanFn,
   });
 
   final Future<AppInfo> Function()? openDbFn;
@@ -265,8 +276,102 @@ class PhotoPackageGateway {
   final Future<int> Function()? cleanupOrphansFn;
   final int Function()? nowMsFn;
   final int Function()? utcOffsetMsFn;
+  final Future<PickedFile> Function()? pickFileFn;
+  final Future<ImportPreflightDto> Function({
+    required String path,
+    required int nowMs,
+    required int utcOffsetMs,
+  })?
+  importPreflightFn;
+  final Future<ImportReportDto> Function({
+    required String path,
+    required int nowMs,
+    required int utcOffsetMs,
+    bool? allowDuplicate,
+    required String expectedSourceSha256,
+    required Int64List skippedLines,
+  })?
+  importCommitSkippingFn;
+  final Future<ImportPlanCommitDto> Function({
+    required String path,
+    required int nowMs,
+    required int utcOffsetMs,
+    bool? allowDuplicate,
+    required String expectedSourceSha256,
+    required List<ImportItemResolutionDto> itemResolutions,
+    required Int64List skippedLines,
+  })?
+  importCommitWithPlanFn;
 
   Future<AppInfo> openDb() => openDbFn?.call() ?? ensureDb();
+
+  Future<PickedFile> pickFile() =>
+      pickFileFn?.call() ?? PlatformChannel.pickFile();
+
+  Future<ImportPreflightDto> preflightImport({
+    required String path,
+    required int nowMs,
+    required int utcOffsetMs,
+  }) =>
+      importPreflightFn?.call(
+        path: path,
+        nowMs: nowMs,
+        utcOffsetMs: utcOffsetMs,
+      ) ??
+      importPreflight(path: path, nowMs: nowMs, utcOffsetMs: utcOffsetMs);
+
+  Future<ImportReportDto> commitImportSkipping({
+    required String path,
+    required int nowMs,
+    required int utcOffsetMs,
+    bool? allowDuplicate,
+    required String expectedSourceSha256,
+    required Int64List skippedLines,
+  }) =>
+      importCommitSkippingFn?.call(
+        path: path,
+        nowMs: nowMs,
+        utcOffsetMs: utcOffsetMs,
+        allowDuplicate: allowDuplicate,
+        expectedSourceSha256: expectedSourceSha256,
+        skippedLines: skippedLines,
+      ) ??
+      importCommitSkipping(
+        path: path,
+        nowMs: nowMs,
+        utcOffsetMs: utcOffsetMs,
+        allowDuplicate: allowDuplicate,
+        expectedSourceSha256: expectedSourceSha256,
+        skippedLines: skippedLines,
+      );
+
+  Future<ImportPlanCommitDto> commitImportWithPlan({
+    required String path,
+    required int nowMs,
+    required int utcOffsetMs,
+    bool? allowDuplicate,
+    required String expectedSourceSha256,
+    required List<ImportItemResolutionDto> itemResolutions,
+    required Int64List skippedLines,
+  }) =>
+      importCommitWithPlanFn?.call(
+        path: path,
+        nowMs: nowMs,
+        utcOffsetMs: utcOffsetMs,
+        allowDuplicate: allowDuplicate,
+        expectedSourceSha256: expectedSourceSha256,
+        itemResolutions: itemResolutions,
+        skippedLines: skippedLines,
+      ) ??
+      importCommitWithPlan(
+        path: path,
+        nowMs: nowMs,
+        utcOffsetMs: utcOffsetMs,
+        allowDuplicate: allowDuplicate,
+        expectedSourceSha256: expectedSourceSha256,
+        itemResolutions: itemResolutions,
+        skippedLines: skippedLines,
+      );
 
   Future<List<ImportBatchDto>> listBatches(int bookId, int limit) =>
       listBatchesFn?.call(bookId, limit) ??
@@ -435,6 +540,11 @@ class _ImportExportPageState extends State<ImportExportPage> {
   String? _running;
   String? _importName;
   ImportReportDto? _importReport;
+  int _importCreatedAccounts = 0;
+  int _importCreatedGroups = 0;
+  int _importCreatedCategories = 0;
+  int _importCreatedMembers = 0;
+  _StandardImportState? _standardImport;
   List<ImportBatchDto> _batches = const <ImportBatchDto>[];
   String? _error;
   String? _errorDiagnostic;
@@ -473,6 +583,14 @@ class _ImportExportPageState extends State<ImportExportPage> {
   @override
   void dispose() {
     _scrollController.dispose();
+    final standard = _standardImport;
+    _standardImport = null;
+    if (standard != null) {
+      _cleanupCacheCopy(standard.path, standard.cacheCopy);
+      for (final choice in standard.choices) {
+        choice.dispose();
+      }
+    }
     final importId = _photoImportSessionId;
     if (importId != null) {
       unawaited(_g.importCancel(importId).catchError((_) => false));
@@ -772,68 +890,12 @@ class _ImportExportPageState extends State<ImportExportPage> {
     return (picked, 0, 0);
   }
 
-  Future<ImportReportDto> _importStandardFile({
-    required String path,
-    required String displayName,
-  }) async {
-    final lower = displayName.toLowerCase();
-    final isXlsx = lower.endsWith('.xlsx');
-    Future<ImportReportDto> run({bool allowDuplicate = false}) {
-      final nowMs = DateTime.now().millisecondsSinceEpoch;
-      if (isXlsx) {
-        return importXlsx(
-          path: path,
-          nowMs: nowMs,
-          utcOffsetMs: _offsetMs,
-          allowDuplicate: allowDuplicate ? true : null,
-        );
-      }
-      return importCsv(
-        path: path,
-        nowMs: nowMs,
-        utcOffsetMs: _offsetMs,
-        allowDuplicate: allowDuplicate ? true : null,
-      );
-    }
-
-    try {
-      return await run();
-    } catch (e) {
-      final rawMsg = errorText(e);
-      final isDup =
-          rawMsg.contains('duplicate:') ||
-          rawMsg.contains('重复导入') ||
-          rawMsg.contains('CSV_ERR:duplicate') ||
-          rawMsg.contains('XLSX_ERR:duplicate');
-      if (!isDup || !mounted) rethrow;
-      final s = stringsOf(context);
-      final again = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(s.importDuplicateTitle),
-          content: Text(userError(e, s, fallback: s.importDuplicateTitle)),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: Text(s.cancel),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: Text(s.importDuplicateConfirm),
-            ),
-          ],
-        ),
-      );
-      if (again != true) rethrow;
-      return run(allowDuplicate: true);
-    }
-  }
-
   Future<void> _importStandard() async {
+    if (_busy || _standardImport != null) return;
     final s = stringsOf(context);
     setState(() {
       _busy = true;
-      _running = s.importStandardTitle;
+      _running = s.importPreflightChecking;
       _error = null;
       _errorDiagnostic = null;
       _retry = null;
@@ -841,7 +903,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
     String? pickedPath;
     var pickedCacheCopy = false;
     try {
-      final picked = await PlatformChannel.pickFile();
+      final picked = await _g.pickFile();
       if (!mounted || picked.cancelled) return;
       final path = picked.path;
       if (path == null || path.isEmpty) {
@@ -851,40 +913,461 @@ class _ImportExportPageState extends State<ImportExportPage> {
       pickedPath = path;
       pickedCacheCopy = picked.cacheCopy;
       final name = picked.name.isNotEmpty ? picked.name : _fileNameOf(path);
-      if (mounted) {
-        setState(() {
-          _importName = name;
-          _importReport = null;
-        });
-      }
-      final report = await _importStandardFile(path: path, displayName: name);
-      await ensureDb();
+      final preflight = await _g.preflightImport(
+        path: path,
+        nowMs: _g.nowMs(),
+        utcOffsetMs: _g.utcOffsetMs(),
+      );
       if (!mounted) return;
-      setState(() => _importReport = report);
-      await _loadBatches();
-      _toast(s.importCsvReport(report.imported, report.skipped));
+      _clearStandardImport();
+      setState(() {
+        _importName = name;
+        _importReport = null;
+        _resetImportCreated();
+        _standardImport = _StandardImportState(
+          path: path,
+          displayName: name,
+          cacheCopy: pickedCacheCopy,
+          preflight: preflight,
+        );
+      });
+      pickedPath = null;
+      pickedCacheCopy = false;
     } catch (e) {
       if (!mounted) return;
+      final message = userError(e, s, fallback: s.importExportFailed);
       setState(() {
-        _error = userError(e, s);
+        _error = message;
+        _errorDiagnostic = null;
         _retry = _importStandard;
       });
       _revealError();
-      _toast(userError(e, s, fallback: s.importExportFailed));
     } finally {
-      final tmp = pickedPath;
-      if (tmp != null && pickedCacheCopy) {
-        try {
-          final f = File(tmp);
-          if (f.existsSync()) f.deleteSync();
-        } catch (_) {}
-      }
+      _cleanupCacheCopy(pickedPath, pickedCacheCopy);
       if (mounted) {
         setState(() {
           _busy = false;
           _running = null;
         });
       }
+    }
+  }
+
+  Future<void> _repreflightStandard() async {
+    final st = _standardImport;
+    if (st == null || st.submitting || _busy) return;
+    final s = stringsOf(context);
+    final path = st.path;
+    final name = st.displayName;
+    final cacheCopy = st.cacheCopy;
+    setState(() {
+      _busy = true;
+      _running = s.importPreflightChecking;
+    });
+    try {
+      final preflight = await _g.preflightImport(
+        path: path,
+        nowMs: _g.nowMs(),
+        utcOffsetMs: _g.utcOffsetMs(),
+      );
+      if (!mounted) return;
+      _clearStandardImport();
+      setState(() {
+        _importName = name;
+        _importReport = null;
+        _resetImportCreated();
+        _standardImport = _StandardImportState(
+          path: path,
+          displayName: name,
+          cacheCopy: cacheCopy,
+          preflight: preflight,
+        );
+      });
+    } catch (e) {
+      if (!mounted) return;
+      final message = userError(e, s, fallback: s.importExportFailed);
+      setState(() {
+        st.error = message;
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _running = null;
+        });
+      }
+    }
+  }
+
+  void _cancelStandardImport() {
+    final st = _standardImport;
+    if (st == null || st.submitting) return;
+    _cleanupCacheCopy(st.path, st.cacheCopy);
+    _clearStandardImport();
+    if (mounted) setState(() {});
+  }
+
+  void _clearStandardImport() {
+    final old = _standardImport;
+    _standardImport = null;
+    if (old == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final choice in old.choices) {
+        choice.dispose();
+      }
+    });
+  }
+
+  void _resetImportCreated() {
+    _importCreatedAccounts = 0;
+    _importCreatedGroups = 0;
+    _importCreatedCategories = 0;
+    _importCreatedMembers = 0;
+  }
+
+  void _cleanupCacheCopy(String? path, bool cacheCopy) {
+    if (path == null || !cacheCopy || path.isEmpty) return;
+    try {
+      final f = File(path);
+      if (f.existsSync()) f.deleteSync();
+    } catch (_) {}
+  }
+
+  Future<void> _copyText(String text, RstarStrings s) async {
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+      if (!mounted) return;
+      _toast(s.importReportCopied);
+    } catch (_) {
+      if (!mounted) return;
+      _toast(s.importCopyFailed);
+    }
+  }
+
+  void _copyError(RstarStrings s, String? message) {
+    if (message == null) return;
+    unawaited(_copyText('${s.importExportFailed}：$message', s));
+  }
+
+  void _copyPreflightError(RstarStrings s, _StandardImportState st) {
+    final message = st.error;
+    if (message == null) return;
+    unawaited(_copyText('${s.importPreflightTitle}：$message', s));
+  }
+
+  String _preflightCopyText(RstarStrings s, _StandardImportState st) {
+    final pre = st.preflight;
+    final b = StringBuffer()
+      ..writeln(s.importPreflightReportTitle)
+      ..writeln(s.importPreflightTargetBook(pre.bookName))
+      ..writeln('${s.importResultFile}: ${st.displayName}')
+      ..writeln(s.importPreflightFormat(pre.formatVersion))
+      ..writeln(s.importPreflightTotal(pre.total.toInt()))
+      ..writeln(s.importPreflightValid(pre.validRows.toInt()))
+      ..writeln(s.importPreflightNeedsMapping(pre.needsMappingRows.toInt()))
+      ..writeln(s.importPreflightInvalid(pre.invalidRows.toInt()));
+    if (pre.duplicateBatchId.toInt() != 0) {
+      b.writeln(s.importDuplicateBatch(pre.duplicateBatchId.toInt()));
+    }
+    final issues = <CsvRowIssueDto>[...pre.issues]
+      ..sort((a, b) => a.line.toInt().compareTo(b.line.toInt()));
+    for (final issue in issues) {
+      b.writeln(
+        s.importIssueLine(
+          issue.line.toInt(),
+          s.csvRowIssueText(issue.code.isNotEmpty ? issue.code : issue.reason),
+        ),
+      );
+    }
+    if (pre.missingItems.isNotEmpty) {
+      b.writeln(s.importMissingCount(pre.missingItems.length));
+    }
+    return b.toString().trim();
+  }
+
+  String _resultCopyText(RstarStrings s, ImportReportDto report) {
+    final b = StringBuffer()
+      ..writeln(s.importResultTitle)
+      ..writeln(s.importTotalRows(report.total.toInt()))
+      ..writeln(s.importImportedRows(report.imported.toInt()))
+      ..writeln(s.importSkippedRows(report.skipped.toInt()));
+    if (report.batchId.toInt() > 0) {
+      b.writeln(s.importBatchId(report.batchId.toInt()));
+    }
+    final created = s.importCreatedSummary(
+      _importCreatedAccounts,
+      _importCreatedGroups,
+      _importCreatedCategories,
+      _importCreatedMembers,
+    );
+    if (created.isNotEmpty) b.writeln(created);
+    final issues = <CsvRowIssueDto>[...report.issues]
+      ..sort((a, b) => a.line.toInt().compareTo(b.line.toInt()));
+    for (final issue in issues) {
+      b.writeln(
+        s.importIssueLine(
+          issue.line.toInt(),
+          s.csvRowIssueText(issue.code.isNotEmpty ? issue.code : issue.reason),
+        ),
+      );
+    }
+    return b.toString().trim();
+  }
+
+  bool _categoryCreateNameDuplicated(_StandardImportState st, int index) {
+    final choice = st.choices[index];
+    final item = choice.item;
+    if (item.kind != 'category' || choice.action != 'create') return false;
+    final name = choice.nameController.text.trim();
+    if (name.isEmpty) return false;
+    final detailType = item.detailType.toInt();
+    for (var i = 0; i < st.choices.length; i++) {
+      if (i == index) continue;
+      final other = st.choices[i];
+      if (other.action != 'create' || other.item.kind != 'category') continue;
+      if (other.item.detailType.toInt() != detailType) continue;
+      if (other.nameController.text.trim() == name) return true;
+    }
+    return false;
+  }
+
+  String? _missingChoiceError(
+    RstarStrings s,
+    _StandardImportState st,
+    int index,
+  ) {
+    final choice = st.choices[index];
+    final item = choice.item;
+    if (choice.action != 'create') return null;
+    if (item.kind == 'currency' || item.ambiguous) return null;
+    final name = choice.nameController.text.trim();
+    if (name.isEmpty) return s.enterName;
+    if (item.kind == 'category' &&
+        (item.nameConflict || item.conflictingParentGroups.isNotEmpty) &&
+        name == item.name.trim()) {
+      return s.importConflictNameRequired;
+    }
+    if (item.kind == 'category' && _categoryCreateNameDuplicated(st, index)) {
+      return s.importConflictCreateNameDuplicate;
+    }
+    return null;
+  }
+
+  bool _allBadRowsCovered(_StandardImportState st) {
+    final pre = st.preflight;
+    final mandatoryIndexes = <int>[];
+    final mandatoryLines = <int>{};
+    for (var i = 0; i < pre.groups.length; i++) {
+      final group = pre.groups[i];
+      if (!group.hasInvalidLine) continue;
+      mandatoryIndexes.add(i);
+      for (final line in group.lines) {
+        mandatoryLines.add(line.toInt());
+      }
+    }
+    final standalone = pre.issues
+        .where((issue) => !mandatoryLines.contains(issue.line.toInt()))
+        .toList();
+    if (pre.invalidRows.toInt() <= 0 &&
+        mandatoryIndexes.isEmpty &&
+        standalone.isEmpty) {
+      return true;
+    }
+    if (pre.invalidRows.toInt() > 0 &&
+        mandatoryIndexes.isEmpty &&
+        standalone.isEmpty) {
+      return false;
+    }
+    for (final index in mandatoryIndexes) {
+      if (!st.skippedGroupKeys.contains(index)) return false;
+    }
+    for (final issue in standalone) {
+      if (!st.skippedIssueLines.contains(issue.line.toInt())) return false;
+    }
+    return true;
+  }
+
+  bool _allMissingItemsHandled(RstarStrings s, _StandardImportState st) {
+    final pre = st.preflight;
+    if (pre.missingItemsTruncated) return false;
+    for (var i = 0; i < st.choices.length; i++) {
+      final choice = st.choices[i];
+      final item = choice.item;
+      final action = choice.action;
+      if (action == null) return false;
+      if (action == 'map_existing') {
+        final id = choice.candidateId;
+        if (id == null || item.candidates.isEmpty) return false;
+        if (!item.candidates.any((c) => c.id.toInt() == id)) return false;
+      } else if (action == 'create') {
+        if (item.kind == 'currency' || item.ambiguous) return false;
+        if (_missingChoiceError(s, st, i) != null) return false;
+        if (item.kind == 'account' &&
+            (choice.accountType < 0 || choice.accountType > 7)) {
+          return false;
+        }
+      } else {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  bool _canSubmitStandardImport(RstarStrings s, _StandardImportState st) {
+    if (st.submitting || st.error != null) return false;
+    final pre = st.preflight;
+    if (!st.targetConfirmed) return false;
+    if (pre.issuesTruncated || pre.missingItemsTruncated) return false;
+    if (pre.duplicateBatchId.toInt() != 0 && !st.duplicateConfirmed) {
+      return false;
+    }
+    if (!_allBadRowsCovered(st)) return false;
+    if (!_allMissingItemsHandled(s, st)) return false;
+    return true;
+  }
+
+  List<int> _selectedSkippedLines(_StandardImportState st) {
+    final lines = <int>{};
+    final pre = st.preflight;
+    for (final issue in pre.issues) {
+      final line = issue.line.toInt();
+      if (st.skippedIssueLines.contains(line)) lines.add(line);
+    }
+    for (var i = 0; i < pre.groups.length; i++) {
+      final group = pre.groups[i];
+      if (!group.hasInvalidLine) continue;
+      if (!st.skippedGroupKeys.contains(i)) continue;
+      for (final line in group.lines) {
+        lines.add(line.toInt());
+      }
+    }
+    final sorted = lines.toList()..sort();
+    return sorted;
+  }
+
+  List<ImportItemResolutionDto> _buildResolutions(_StandardImportState st) {
+    final out = <ImportItemResolutionDto>[];
+    for (final choice in st.choices) {
+      final item = choice.item;
+      final isCreate = choice.action == 'create';
+      final isMap = choice.action == 'map_existing';
+      out.add(
+        ImportItemResolutionDto(
+          kind: item.kind,
+          name: item.name,
+          detailType: item.detailType,
+          parentGroupName: item.parentGroupName,
+          action: isCreate ? 'create' : 'map_existing',
+          existingId: isMap ? (choice.candidateId ?? 0) : 0,
+          createName: isCreate ? choice.nameController.text.trim() : '',
+          createAccountType: isCreate && item.kind == 'account'
+              ? choice.accountType
+              : 0,
+          createIcon: isCreate && item.kind == 'account'
+              ? choice.iconController.text.trim()
+              : '',
+        ),
+      );
+    }
+    return out;
+  }
+
+  Future<void> _submitStandardImport() async {
+    final st = _standardImport;
+    if (st == null) return;
+    final s = stringsOf(context);
+    if (st.submitting || !_canSubmitStandardImport(s, st)) return;
+    setState(() {
+      st.submitting = true;
+      _busy = true;
+      _running = s.importCommitting;
+      _error = null;
+      _errorDiagnostic = null;
+      _retry = null;
+    });
+    final path = st.path;
+    final cacheCopy = st.cacheCopy;
+    final displayName = st.displayName;
+    final allowDuplicate =
+        st.preflight.duplicateBatchId.toInt() != 0 && st.duplicateConfirmed
+        ? true
+        : null;
+    final skippedLines = _selectedSkippedLines(st);
+    final usePlan =
+        st.preflight.needsMappingRows.toInt() > 0 ||
+        st.preflight.missingItems.isNotEmpty;
+    try {
+      ImportReportDto report;
+      var createdAccounts = 0;
+      var createdGroups = 0;
+      var createdCategories = 0;
+      var createdMembers = 0;
+      if (usePlan) {
+        final result = await _g.commitImportWithPlan(
+          path: path,
+          nowMs: _g.nowMs(),
+          utcOffsetMs: _g.utcOffsetMs(),
+          allowDuplicate: allowDuplicate,
+          expectedSourceSha256: st.preflight.sourceSha256,
+          itemResolutions: _buildResolutions(st),
+          skippedLines: Int64List.fromList(skippedLines),
+        );
+        report = result.report;
+        createdAccounts = result.createdAccounts.toInt();
+        createdGroups = result.createdGroups.toInt();
+        createdCategories = result.createdCategories.toInt();
+        createdMembers = result.createdMembers.toInt();
+      } else {
+        report = await _g.commitImportSkipping(
+          path: path,
+          nowMs: _g.nowMs(),
+          utcOffsetMs: _g.utcOffsetMs(),
+          allowDuplicate: allowDuplicate,
+          expectedSourceSha256: st.preflight.sourceSha256,
+          skippedLines: Int64List.fromList(skippedLines),
+        );
+      }
+      final rejected =
+          report.batchId.toInt() <= 0 || report.imported.toInt() <= 0;
+      if (rejected) {
+        _cleanupCacheCopy(path, cacheCopy);
+        if (!mounted) return;
+        setState(() {
+          st.submitting = false;
+          st.error = s.importRejectedNoWrite;
+          _busy = false;
+          _running = null;
+        });
+        return;
+      }
+      _cleanupCacheCopy(path, cacheCopy);
+      if (!mounted) return;
+      _clearStandardImport();
+      setState(() {
+        _importName = displayName;
+        _importReport = report;
+        _importCreatedAccounts = createdAccounts;
+        _importCreatedGroups = createdGroups;
+        _importCreatedCategories = createdCategories;
+        _importCreatedMembers = createdMembers;
+        _busy = false;
+        _running = null;
+      });
+      await _loadBatches();
+      if (!mounted) return;
+      _toast(
+        s.importCsvReport(report.imported.toInt(), report.skipped.toInt()),
+      );
+    } catch (e) {
+      _cleanupCacheCopy(path, cacheCopy);
+      if (!mounted) return;
+      final message = userError(e, s, fallback: s.importExportFailed);
+      setState(() {
+        st.submitting = false;
+        st.error = message;
+        _busy = false;
+        _running = null;
+      });
     }
   }
 
@@ -1800,7 +2283,9 @@ class _ImportExportPageState extends State<ImportExportPage> {
                       subtitle: s.importStandardHint,
                       subtitleMaxLines: 1,
                       showChevron: true,
-                      onTap: _busy ? null : _importStandard,
+                      onTap: _busy || _standardImport != null
+                          ? null
+                          : _importStandard,
                     ),
                     Padding(
                       padding: const EdgeInsets.fromLTRB(
@@ -1839,18 +2324,26 @@ class _ImportExportPageState extends State<ImportExportPage> {
                       subtitle: s.photoImportHint,
                       subtitleMaxLines: 1,
                       showChevron: true,
-                      onTap: _busy ? null : _importPhotoPackage,
+                      onTap: _busy || _standardImport != null
+                          ? null
+                          : _importPhotoPackage,
                     ),
                     _divider(),
                     GroupedListTile(
                       icon: Icons.cleaning_services_outlined,
                       iconColor: neutral,
                       title: s.photoImportCleanupAction,
-                      onTap: _busy ? null : _cleanupPhotoImportOrphans,
+                      onTap: _busy || _standardImport != null
+                          ? null
+                          : _cleanupPhotoImportOrphans,
                     ),
                   ],
                 ),
               ),
+              if (_standardImport != null) ...<Widget>[
+                const SizedBox(height: Tokens.s8),
+                _standardImportSection(s, _standardImport!),
+              ],
               const SizedBox(height: Tokens.s8),
               _importFormatDetails(s),
               if (_photoImportProbing) ...<Widget>[
@@ -2073,6 +2566,886 @@ class _ImportExportPageState extends State<ImportExportPage> {
     );
   }
 
+  Widget _standardImportSection(RstarStrings s, _StandardImportState st) {
+    final enabled = !st.submitting && !_busy;
+    Widget content;
+    if (st.error != null) {
+      content = _standardErrorCard(s, st);
+    } else {
+      final pre = st.preflight;
+      final canSubmit = _canSubmitStandardImport(s, st);
+      final skipUnits = _skipUnits(st);
+      final hasSkipContent =
+          pre.invalidRows.toInt() > 0 ||
+          pre.issuesTruncated ||
+          skipUnits.isNotEmpty;
+      final hasMissingContent =
+          pre.missingItemsTruncated || pre.missingItems.isNotEmpty;
+      content = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          _standardInfoCard(s, st, enabled: enabled),
+          if (hasSkipContent) ...<Widget>[
+            const SizedBox(height: Tokens.s8),
+            _skipSection(s, st, skipUnits: skipUnits, enabled: enabled),
+          ],
+          if (hasMissingContent) ...<Widget>[
+            const SizedBox(height: Tokens.s8),
+            _missingSection(s, st, enabled: enabled),
+          ],
+          const SizedBox(height: Tokens.s8),
+          _standardActionsCard(
+            s,
+            st,
+            enabled: enabled,
+            canSubmit: canSubmit,
+            skipAllCovered: _allBadRowsCovered(st),
+            missingHandled: _allMissingItemsHandled(s, st),
+          ),
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[SectionHeader(s.importPreflightTitle), content],
+    );
+  }
+
+  Widget _standardInfoCard(
+    RstarStrings s,
+    _StandardImportState st, {
+    required bool enabled,
+  }) {
+    final theme = Theme.of(context);
+    final pre = st.preflight;
+    return AppCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s16,
+              Tokens.s16,
+              Tokens.s16,
+              Tokens.s4,
+            ),
+            child: Text(
+              s.importPreflightTargetBook(pre.bookName),
+              key: const ValueKey<String>('import_preflight_target_book'),
+              style: theme.textTheme.titleMedium?.copyWith(
+                color: theme.colorScheme.primary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s8,
+              0,
+              Tokens.s16,
+              Tokens.s4,
+            ),
+            child: CheckboxListTile(
+              key: const ValueKey<String>('import_preflight_confirm_book'),
+              value: st.targetConfirmed,
+              onChanged: enabled
+                  ? (value) =>
+                        setState(() => st.targetConfirmed = value ?? false)
+                  : null,
+              title: Text(s.importPreflightConfirmTarget),
+              controlAffinity: ListTileControlAffinity.leading,
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+            ),
+          ),
+          _divider(),
+          KeyedSubtree(
+            key: const ValueKey<String>('import_preflight_file_name'),
+            child: _kvRow(s.importResultFile, st.displayName),
+          ),
+          _divider(),
+          KeyedSubtree(
+            key: const ValueKey<String>('import_preflight_format_version'),
+            child: _kvRow(
+              s.importFormatVersionLabel,
+              s.importPreflightFormat(pre.formatVersion),
+            ),
+          ),
+          _divider(),
+          KeyedSubtree(
+            key: const ValueKey<String>('import_preflight_total'),
+            child: _kvRow(s.importPreflightTotal(pre.total.toInt()), ''),
+          ),
+          _divider(),
+          KeyedSubtree(
+            key: const ValueKey<String>('import_preflight_valid'),
+            child: _kvRow(s.importPreflightValid(pre.validRows.toInt()), ''),
+          ),
+          _divider(),
+          KeyedSubtree(
+            key: const ValueKey<String>('import_preflight_needs_mapping'),
+            child: _kvRow(
+              s.importPreflightNeedsMapping(pre.needsMappingRows.toInt()),
+              '',
+            ),
+          ),
+          _divider(),
+          KeyedSubtree(
+            key: const ValueKey<String>('import_preflight_invalid'),
+            child: _kvRow(
+              s.importPreflightInvalid(pre.invalidRows.toInt()),
+              '',
+            ),
+          ),
+          if (pre.duplicateBatchId.toInt() != 0) ...<Widget>[
+            _divider(),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s16,
+                Tokens.s12,
+                Tokens.s16,
+                0,
+              ),
+              child: Text(
+                s.importDuplicateBatch(pre.duplicateBatchId.toInt()),
+                key: const ValueKey<String>('import_duplicate_batch_warning'),
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s8,
+                0,
+                Tokens.s16,
+                Tokens.s4,
+              ),
+              child: CheckboxListTile(
+                key: const ValueKey<String>('import_preflight_allow_duplicate'),
+                value: st.duplicateConfirmed,
+                onChanged: enabled
+                    ? (value) =>
+                          setState(() => st.duplicateConfirmed = value ?? false)
+                    : null,
+                title: Text(s.importAllowDuplicateAgain),
+                controlAffinity: ListTileControlAffinity.leading,
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _standardErrorCard(RstarStrings s, _StandardImportState st) {
+    final theme = Theme.of(context);
+    final message = st.error!;
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Icon(
+                Icons.error_outline,
+                size: Tokens.iconMd,
+                color: theme.colorScheme.error,
+              ),
+              const SizedBox(width: Tokens.s8),
+              Expanded(
+                child: Text(
+                  message,
+                  key: const ValueKey<String>('import_preflight_error'),
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.error,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: Tokens.s8),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: Tokens.s8,
+            runSpacing: Tokens.s4,
+            children: <Widget>[
+              TextButton(
+                key: const ValueKey<String>('import_preflight_error_copy'),
+                onPressed: () => _copyPreflightError(s, st),
+                child: Text(s.importCopyError),
+              ),
+              TextButton(
+                key: const ValueKey<String>('import_preflight_close'),
+                onPressed: _cancelStandardImport,
+                child: Text(s.close),
+              ),
+              FilledButton(
+                key: const ValueKey<String>('import_preflight_repreflight'),
+                onPressed: _repreflightStandard,
+                child: Text(s.importRepreflight),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<_SkipUnit> _skipUnits(_StandardImportState st) {
+    final pre = st.preflight;
+    final mandatoryLines = <int>{};
+    final groupIndexes = <int>[];
+    for (var i = 0; i < pre.groups.length; i++) {
+      final group = pre.groups[i];
+      if (!group.hasInvalidLine) continue;
+      groupIndexes.add(i);
+      for (final line in group.lines) {
+        mandatoryLines.add(line.toInt());
+      }
+    }
+    final units = <_SkipUnit>[];
+    for (final issue in pre.issues) {
+      final line = issue.line.toInt();
+      if (mandatoryLines.contains(line)) continue;
+      units.add(_SkipUnit.issue(issue));
+    }
+    for (final gi in groupIndexes) {
+      final group = pre.groups[gi];
+      final groupLines = group.lines.map((e) => e.toInt()).toSet();
+      final memberIssues =
+          pre.issues
+              .where((issue) => groupLines.contains(issue.line.toInt()))
+              .toList()
+            ..sort((a, b) => a.line.toInt().compareTo(b.line.toInt()));
+      final firstLine = groupLines.isEmpty
+          ? 0
+          : groupLines.reduce((a, b) => a < b ? a : b);
+      units.add(_SkipUnit.group(gi, group, memberIssues, firstLine));
+    }
+    units.sort((a, b) => a.firstLine.compareTo(b.firstLine));
+    return units;
+  }
+
+  Widget _skipSection(
+    RstarStrings s,
+    _StandardImportState st, {
+    required List<_SkipUnit> skipUnits,
+    required bool enabled,
+  }) {
+    final theme = Theme.of(context);
+    final pre = st.preflight;
+    final truncated = pre.issuesTruncated;
+    final interactive = enabled && !truncated;
+    return AppCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s16,
+              Tokens.s16,
+              Tokens.s16,
+              Tokens.s8,
+            ),
+            child: Text(
+              s.importSkipSectionTitle,
+              style: theme.textTheme.titleSmall,
+            ),
+          ),
+          if (truncated)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s16,
+                0,
+                Tokens.s16,
+                Tokens.s8,
+              ),
+              child: Text(
+                s.importIssuesTruncatedNotice,
+                key: const ValueKey<String>('import_issues_truncated_warning'),
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
+              ),
+            )
+          else if (skipUnits.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s16,
+                0,
+                Tokens.s16,
+                Tokens.s8,
+              ),
+              child: Text(
+                s.importSkipSectionHint,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          for (final unit in skipUnits) ...<Widget>[
+            _divider(),
+            if (unit.isGroup)
+              _skipGroupTile(s, st, unit, interactive)
+            else
+              _skipIssueTile(s, st, unit.issue!, interactive),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _skipIssueTile(
+    RstarStrings s,
+    _StandardImportState st,
+    CsvRowIssueDto issue,
+    bool interactive,
+  ) {
+    final line = issue.line.toInt();
+    final checked = st.skippedIssueLines.contains(line);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        Tokens.s8,
+        Tokens.s4,
+        Tokens.s16,
+        Tokens.s4,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Checkbox(
+            key: ValueKey<String>('import_skip_issue_$line'),
+            value: checked,
+            onChanged: interactive
+                ? (value) => setState(() {
+                    if (value == true) {
+                      st.skippedIssueLines.add(line);
+                    } else {
+                      st.skippedIssueLines.remove(line);
+                    }
+                  })
+                : null,
+          ),
+          Expanded(
+            child: _IssueDetailView(issue: issue, keyPrefix: 'import_issue'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _skipGroupTile(
+    RstarStrings s,
+    _StandardImportState st,
+    _SkipUnit unit,
+    bool interactive,
+  ) {
+    final groupIndex = unit.groupIndex!;
+    final group = unit.group!;
+    final checked = st.skippedGroupKeys.contains(groupIndex);
+    final kindLabel = group.kind == 'combo'
+        ? s.importGroupKindCombo
+        : s.importGroupKindRefund;
+    final lines = group.lines.map((e) => e.toInt()).toList()..sort();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        CheckboxListTile(
+          key: ValueKey<String>('import_skip_group_$groupIndex'),
+          value: checked,
+          onChanged: interactive
+              ? (value) => setState(() {
+                  if (value == true) {
+                    st.skippedGroupKeys.add(groupIndex);
+                  } else {
+                    st.skippedGroupKeys.remove(groupIndex);
+                  }
+                })
+              : null,
+          controlAffinity: ListTileControlAffinity.leading,
+          contentPadding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
+          title: Text(
+            s.importGroupSummary(kindLabel, lines.length, lines.join(', ')),
+          ),
+          subtitle: Text(s.importGroupMemberSkipHint),
+        ),
+        for (final issue in unit.memberIssues)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s32,
+              Tokens.s4,
+              Tokens.s16,
+              Tokens.s4,
+            ),
+            child: _IssueDetailView(
+              issue: issue,
+              keyPrefix: 'import_group_$groupIndex',
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _missingSection(
+    RstarStrings s,
+    _StandardImportState st, {
+    required bool enabled,
+  }) {
+    final theme = Theme.of(context);
+    final pre = st.preflight;
+    if (pre.missingItemsTruncated) {
+      return AppCard(
+        child: Text(
+          s.importMissingTruncatedNotice,
+          key: const ValueKey<String>('import_missing_truncated_warning'),
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: theme.colorScheme.error,
+          ),
+        ),
+      );
+    }
+    const order = <String>[
+      'account',
+      'group',
+      'category',
+      'member',
+      'currency',
+    ];
+    final grouped = <String, List<int>>{};
+    for (var i = 0; i < pre.missingItems.length; i++) {
+      final kind = pre.missingItems[i].kind;
+      grouped.putIfAbsent(kind, () => <int>[]).add(i);
+    }
+    final kinds = <String>[
+      ...order.where(grouped.containsKey),
+      ...grouped.keys.where((kind) => !order.contains(kind)),
+    ];
+    return AppCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s16,
+              Tokens.s16,
+              Tokens.s16,
+              Tokens.s4,
+            ),
+            child: Text(
+              s.importMissingSectionTitle(pre.missingItems.length),
+              style: theme.textTheme.titleSmall,
+            ),
+          ),
+          for (var ki = 0; ki < kinds.length; ki++) ...<Widget>[
+            if (ki > 0) _divider(),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s16,
+                Tokens.s12,
+                Tokens.s16,
+                Tokens.s4,
+              ),
+              child: Text(
+                s.importMissingGroupHeader(
+                  s.importMissingKindName(kinds[ki]),
+                  grouped[kinds[ki]]!.length,
+                ),
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            for (var j = 0; j < grouped[kinds[ki]]!.length; j++) ...<Widget>[
+              if (j > 0) _divider(),
+              _missingItemCard(s, st, grouped[kinds[ki]]![j], enabled),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _missingItemCard(
+    RstarStrings s,
+    _StandardImportState st,
+    int index,
+    bool enabled,
+  ) {
+    final theme = Theme.of(context);
+    final choice = st.choices[index];
+    final item = choice.item;
+    final canMap = item.candidates.isNotEmpty;
+    final canCreate = item.kind != 'currency' && !item.ambiguous;
+    final conflict =
+        item.kind == 'category' &&
+        (item.nameConflict || item.conflictingParentGroups.isNotEmpty);
+    final meta = _missingItemMeta(s, item);
+    final choiceError = _missingChoiceError(s, st, index);
+    return Padding(
+      key: ValueKey<String>('import_missing_item_$index'),
+      padding: const EdgeInsets.fromLTRB(
+        Tokens.s16,
+        Tokens.s8,
+        Tokens.s16,
+        Tokens.s12,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(
+            s.importMissingItemTitle(
+              s.importMissingKindName(item.kind),
+              item.name,
+            ),
+            key: ValueKey<String>('import_missing_item_title_$index'),
+            style: theme.textTheme.bodyLarge,
+          ),
+          if (meta.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: Tokens.s4),
+              child: Text(
+                meta,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          if (item.ambiguous)
+            Padding(
+              padding: const EdgeInsets.only(top: Tokens.s4),
+              child: Text(
+                s.importMissingAmbiguousHint,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          if (item.kind == 'currency')
+            Padding(
+              padding: const EdgeInsets.only(top: Tokens.s4),
+              child: Text(
+                s.importMissingCurrencyHint,
+                key: ValueKey<String>('import_missing_currency_hint_$index'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          if (conflict)
+            Padding(
+              padding: const EdgeInsets.only(top: Tokens.s4),
+              child: Text(
+                s.importMissingNameConflict(
+                  item.conflictingParentGroups.join(', '),
+                ),
+                key: ValueKey<String>('import_missing_conflict_$index'),
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
+              ),
+            ),
+          const SizedBox(height: Tokens.s8),
+          Wrap(
+            spacing: Tokens.s8,
+            runSpacing: Tokens.s4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: <Widget>[
+              ChoiceChip(
+                key: ValueKey<String>('import_missing_map_$index'),
+                label: Text(s.importMissingActionMap),
+                selected: choice.action == 'map_existing',
+                onSelected: enabled && canMap
+                    ? (selected) => setState(() {
+                        choice.action = selected ? 'map_existing' : null;
+                      })
+                    : null,
+              ),
+              ChoiceChip(
+                key: ValueKey<String>('import_missing_create_$index'),
+                label: Text(s.importMissingActionCreate),
+                selected: choice.action == 'create',
+                onSelected: enabled && canCreate
+                    ? (selected) => setState(() {
+                        choice.action = selected ? 'create' : null;
+                      })
+                    : null,
+              ),
+              if (choice.action != null)
+                TextButton(
+                  key: ValueKey<String>('import_missing_reset_$index'),
+                  onPressed: enabled
+                      ? () => setState(() => choice.reset())
+                      : null,
+                  child: Text(s.reset),
+                ),
+            ],
+          ),
+          if (choice.action == 'map_existing') ...<Widget>[
+            const SizedBox(height: Tokens.s4),
+            AbsorbPointer(
+              absorbing: !enabled,
+              child: RadioGroup<int>(
+                groupValue: choice.candidateId ?? 0,
+                onChanged: (value) {
+                  if (!enabled) return;
+                  setState(() {
+                    choice.candidateId = value == null || value == 0
+                        ? null
+                        : value;
+                  });
+                },
+                child: Column(
+                  children: <Widget>[
+                    for (var ci = 0; ci < item.candidates.length; ci++)
+                      RadioListTile<int>(
+                        key: ValueKey<String>(
+                          'import_missing_candidate_${index}_${item.candidates[ci].id.toInt()}',
+                        ),
+                        value: item.candidates[ci].id.toInt(),
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          _candidateLabel(
+                            s,
+                            item.candidates[ci],
+                            ci,
+                            item.candidates.length,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          if (choice.action == 'create') ...<Widget>[
+            const SizedBox(height: Tokens.s8),
+            TextField(
+              key: ValueKey<String>('import_missing_name_$index'),
+              controller: choice.nameController,
+              enabled: enabled,
+              decoration: InputDecoration(
+                labelText: s.importMissingCreateName,
+                errorText: choiceError,
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            if (item.kind == 'account') ...<Widget>[
+              const SizedBox(height: Tokens.s8),
+              Row(
+                children: <Widget>[
+                  Text(
+                    s.importMissingAccountType,
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                  const SizedBox(width: Tokens.s12),
+                  Expanded(
+                    child: DropdownButton<int>(
+                      key: ValueKey<String>(
+                        'import_missing_account_type_$index',
+                      ),
+                      value: choice.accountType,
+                      isExpanded: true,
+                      onChanged: enabled
+                          ? (value) => setState(() {
+                              if (value != null) choice.accountType = value;
+                            })
+                          : null,
+                      items: <DropdownMenuItem<int>>[
+                        for (var kind = 0; kind < 8; kind++)
+                          DropdownMenuItem<int>(
+                            value: kind,
+                            child: Text(s.accountKindName(kind)),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: Tokens.s8),
+              TextField(
+                key: ValueKey<String>('import_missing_icon_$index'),
+                controller: choice.iconController,
+                enabled: enabled,
+                maxLength: 64,
+                decoration: InputDecoration(
+                  labelText: s.importMissingAccountIcon,
+                  counterText: '',
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
+              const SizedBox(height: Tokens.s4),
+              Text(
+                s.importMissingAccountDefaultsHint,
+                key: ValueKey<String>('import_missing_account_hint_$index'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  String _missingItemMeta(RstarStrings s, ImportMissingItemDto item) {
+    final parts = <String>[];
+    final detailType = item.detailType.toInt();
+    if ((item.kind == 'group' || item.kind == 'category') &&
+        detailType >= 0 &&
+        detailType <= 3) {
+      parts.add(s.importMissingTypeLabel(detailTypeName(detailType, s)));
+    }
+    if (item.kind == 'category' && item.parentGroupName.trim().isNotEmpty) {
+      parts.add(s.importMissingParentGroup(item.parentGroupName.trim()));
+    }
+    return parts.join(' · ');
+  }
+
+  String _candidateLabel(
+    RstarStrings s,
+    ImportEntityOptionDto option,
+    int index,
+    int total,
+  ) {
+    final parts = <String>[option.name, s.importMissingKindName(option.kind)];
+    final detailType = option.detailType.toInt();
+    if ((option.kind == 'group' || option.kind == 'category') &&
+        detailType >= 0 &&
+        detailType <= 3) {
+      parts.add(detailTypeName(detailType, s));
+    }
+    if (option.kind == 'category' && option.parentGroupName.trim().isNotEmpty) {
+      parts.add(s.importMissingParentGroup(option.parentGroupName.trim()));
+    }
+    if (total > 1) parts.add(s.importMissingCandidateOrdinal(index + 1));
+    return parts.join(' · ');
+  }
+
+  Widget _standardActionsCard(
+    RstarStrings s,
+    _StandardImportState st, {
+    required bool enabled,
+    required bool canSubmit,
+    required bool skipAllCovered,
+    required bool missingHandled,
+  }) {
+    final theme = Theme.of(context);
+    final pre = st.preflight;
+    final hasBad = pre.invalidRows.toInt() > 0;
+    String? hint;
+    if (!pre.issuesTruncated && !pre.missingItemsTruncated) {
+      if (hasBad && !skipAllCovered) {
+        hint = s.importSkipAllHint;
+      } else if (!missingHandled) {
+        hint = s.importMissingIncompleteHint;
+      }
+    }
+    final confirmLabel = hasBad
+        ? s.importConfirmSkipImport
+        : s.importConfirmImport;
+    final showSkipHint = hasBad && !skipAllCovered;
+    return AppCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          if (st.submitting)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s16,
+                Tokens.s12,
+                Tokens.s16,
+                0,
+              ),
+              child: Row(
+                children: <Widget>[
+                  const SizedBox(
+                    width: Tokens.iconMd,
+                    height: Tokens.iconMd,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  const SizedBox(width: Tokens.s12),
+                  Expanded(
+                    child: Text(
+                      '${s.importCommitting}…',
+                      key: const ValueKey<String>(
+                        'import_preflight_submitting',
+                      ),
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          if (hint != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s16,
+                Tokens.s12,
+                Tokens.s16,
+                0,
+              ),
+              child: Text(
+                hint,
+                key: ValueKey<String>(
+                  showSkipHint
+                      ? 'import_skip_all_hint'
+                      : 'import_missing_incomplete_hint',
+                ),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s8,
+              Tokens.s4,
+              Tokens.s8,
+              Tokens.s8,
+            ),
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              spacing: Tokens.s8,
+              runSpacing: Tokens.s4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
+                TextButton(
+                  key: const ValueKey<String>('import_preflight_copy'),
+                  onPressed: enabled
+                      ? () => unawaited(_copyText(_preflightCopyText(s, st), s))
+                      : null,
+                  child: Text(s.importCopyReport),
+                ),
+                TextButton(
+                  key: const ValueKey<String>('import_preflight_cancel'),
+                  onPressed: enabled ? _cancelStandardImport : null,
+                  child: Text(s.cancel),
+                ),
+                FilledButton(
+                  key: const ValueKey<String>('import_preflight_confirm'),
+                  onPressed: canSubmit ? _submitStandardImport : null,
+                  child: Text(confirmLabel),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _runningCard(RstarStrings s) {
     final theme = Theme.of(context);
     return AppCard(
@@ -2118,15 +3491,32 @@ class _ImportExportPageState extends State<ImportExportPage> {
                       ?.copyWith(color: scheme.error),
                 ),
               ),
-              TextButton(
-                onPressed: _busy ? null : _retry,
-                style: TextButton.styleFrom(
-                  minimumSize: const Size(0, Tokens.touchTarget),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                child: Text(s.retry),
-              ),
             ],
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: Wrap(
+              spacing: Tokens.s4,
+              children: <Widget>[
+                TextButton(
+                  key: const ValueKey<String>('import_error_copy'),
+                  onPressed: _busy ? null : () => _copyError(s, message),
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(0, Tokens.touchTarget),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Text(s.importCopyError),
+                ),
+                TextButton(
+                  onPressed: _busy ? null : _retry,
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(0, Tokens.touchTarget),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Text(s.retry),
+                ),
+              ],
+            ),
           ),
           if (_errorDiagnostic != null)
             Padding(
@@ -2770,6 +4160,12 @@ class _ImportExportPageState extends State<ImportExportPage> {
   Widget _importResultCard(RstarStrings s, ImportReportDto report) {
     final theme = Theme.of(context);
     final name = _importName;
+    final created = s.importCreatedSummary(
+      _importCreatedAccounts,
+      _importCreatedGroups,
+      _importCreatedCategories,
+      _importCreatedMembers,
+    );
     return AppCard(
       padding: EdgeInsets.zero,
       child: Column(
@@ -2783,6 +4179,20 @@ class _ImportExportPageState extends State<ImportExportPage> {
           _kvRow(s.importImportedRows(report.imported.toInt()), ''),
           _divider(),
           _kvRow(s.importSkippedRows(report.skipped.toInt()), ''),
+          if (report.batchId.toInt() > 0) ...<Widget>[
+            _divider(),
+            KeyedSubtree(
+              key: const ValueKey<String>('import_result_batch_id'),
+              child: _kvRow(s.importBatchId(report.batchId.toInt()), ''),
+            ),
+          ],
+          if (created.isNotEmpty) ...<Widget>[
+            _divider(),
+            KeyedSubtree(
+              key: const ValueKey<String>('import_result_created'),
+              child: _kvRow(created, ''),
+            ),
+          ],
           if (report.issues.isNotEmpty) ...<Widget>[
             Padding(
               padding: const EdgeInsets.fromLTRB(
@@ -2843,6 +4253,23 @@ class _ImportExportPageState extends State<ImportExportPage> {
                 ),
               ),
             ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s8,
+              Tokens.s4,
+              Tokens.s8,
+              Tokens.s4,
+            ),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                key: const ValueKey<String>('import_result_copy'),
+                onPressed: () =>
+                    unawaited(_copyText(_resultCopyText(s, report), s)),
+                child: Text(s.importCopyReport),
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -3511,6 +4938,148 @@ class _DiagnosticsExpansionState extends State<_DiagnosticsExpansion> {
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
               fontFamily: 'monospace',
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _StandardImportState {
+  _StandardImportState({
+    required this.path,
+    required this.displayName,
+    required this.cacheCopy,
+    required this.preflight,
+  }) : choices = <_MissingItemChoice>[
+         for (final item in preflight.missingItems) _MissingItemChoice(item),
+       ];
+
+  final String path;
+  final String displayName;
+  final bool cacheCopy;
+  final ImportPreflightDto preflight;
+  final List<_MissingItemChoice> choices;
+  final Set<int> skippedIssueLines = <int>{};
+  final Set<int> skippedGroupKeys = <int>{};
+  bool targetConfirmed = false;
+  bool duplicateConfirmed = false;
+  bool submitting = false;
+  String? error;
+}
+
+class _MissingItemChoice {
+  _MissingItemChoice(this.item)
+    : nameController = TextEditingController(text: item.name),
+      iconController = TextEditingController();
+
+  final ImportMissingItemDto item;
+  final TextEditingController nameController;
+  final TextEditingController iconController;
+  String? action;
+  int? candidateId;
+  int accountType = 0;
+
+  void reset() {
+    action = null;
+    candidateId = null;
+    nameController.text = item.name;
+    accountType = 0;
+    iconController.clear();
+  }
+
+  void dispose() {
+    nameController.dispose();
+    iconController.dispose();
+  }
+}
+
+class _SkipUnit {
+  _SkipUnit._({
+    this.issue,
+    this.groupIndex,
+    this.group,
+    this.memberIssues = const <CsvRowIssueDto>[],
+    required this.firstLine,
+  });
+
+  factory _SkipUnit.issue(CsvRowIssueDto issue) =>
+      _SkipUnit._(issue: issue, firstLine: issue.line.toInt());
+
+  factory _SkipUnit.group(
+    int groupIndex,
+    ImportRowGroupDto group,
+    List<CsvRowIssueDto> memberIssues,
+    int firstLine,
+  ) => _SkipUnit._(
+    groupIndex: groupIndex,
+    group: group,
+    memberIssues: memberIssues,
+    firstLine: firstLine,
+  );
+
+  final CsvRowIssueDto? issue;
+  final int? groupIndex;
+  final ImportRowGroupDto? group;
+  final List<CsvRowIssueDto> memberIssues;
+  final int firstLine;
+
+  bool get isGroup => group != null;
+}
+
+class _IssueDetailView extends StatefulWidget {
+  const _IssueDetailView({required this.issue, required this.keyPrefix});
+
+  final CsvRowIssueDto issue;
+  final String keyPrefix;
+
+  @override
+  State<_IssueDetailView> createState() => _IssueDetailViewState();
+}
+
+class _IssueDetailViewState extends State<_IssueDetailView> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = stringsOf(context);
+    final theme = Theme.of(context);
+    final line = widget.issue.line.toInt();
+    final localized = s.csvRowIssueText(
+      widget.issue.code.isNotEmpty ? widget.issue.code : widget.issue.reason,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.only(top: Tokens.s12),
+          child: Text(
+            s.importIssueLine(line, localized),
+            key: ValueKey<String>('${widget.keyPrefix}_title_$line'),
+            style: theme.textTheme.bodyMedium,
+          ),
+        ),
+        TextButton(
+          key: ValueKey<String>('${widget.keyPrefix}_toggle_$line'),
+          onPressed: () => setState(() => _expanded = !_expanded),
+          style: TextButton.styleFrom(
+            padding: EdgeInsets.zero,
+            minimumSize: const Size(0, Tokens.touchTarget),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          child: Text(s.importIssueDetails),
+        ),
+        if (_expanded)
+          Padding(
+            padding: const EdgeInsets.only(bottom: Tokens.s4),
+            child: Text(
+              widget.issue.reason.isEmpty
+                  ? s.importIssueReasonUnavailable
+                  : s.importIssueReasonDetail(widget.issue.reason),
+              key: ValueKey<String>('${widget.keyPrefix}_reason_$line'),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
           ),
       ],
