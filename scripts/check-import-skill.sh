@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# 账单转换 Skill（standard-ledger-v1/v2 + photo-package-v1/v2）门禁：
+# 账单转换 Skill（standard-ledger-v1/v2 + photo-package-v1/v2 + rstar-account-init-v1）门禁：
 # 1) 定位可用 Python 3.8+；
-# 2) 先按固定不可变摘要断言 docs/import/standard-ledger-v1.md/.sha256、standard-ledger-v2.md/.sha256、photo-package-v1.md/.sha256 与 photo-package-v2.md/.sha256，再做四份规范副本 cmp 与校验和验证；
+# 2) 先按固定不可变摘要断言 docs/import/standard-ledger-v1.md/.sha256、standard-ledger-v2.md/.sha256、photo-package-v1.md/.sha256 与 photo-package-v2.md/.sha256，再做四份冻结规范副本及非冻结 rstar-account-init-v1.md 副本 cmp 与校验和验证；
 # 3) 静态检查 skills/rstar-ledger-converter/**/*.md 相对链接（内联/尖括号/引用式定义/URL 编码）及 Python 语法；
 # 4) 连续打包两次断言 zip 原始字节确定；用临时嵌套文件/符号链接验证递归复制与拒绝特殊项；
 # 5) 解压后断言顶层、全量源/包字节对应、不允许额外文件与内容篡改负例、SHA256SUMS、包内链接、规范 sha256；
 # 6) package_skillhub.py 生成确定性目录与 ZIP：两次 ZIP 原始字节 cmp、解压后校验
 #    frontmatter/必填字段/版本/SHA256SUMS/包内链接/self_test、metadata 负例；
 # 7) CRLF 规范 md 负例必须被 verify_spec_sha / verify_v2_spec_sha / verify_photo_spec_sha / verify_photo_v2_spec_sha 与 self_test 拒绝；
-# 8) 校验模板、v1/v2 合成示例与 import_key.py；运行仓库根与解压包内 self_test.py。
+# 8) 校验模板、v1/v2 合成示例、校验 import_key.py 与账户初始化模板/context 缺失负例；运行仓库根与解压包内 self_test.py。
 set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 
@@ -107,6 +107,8 @@ cmp -s "docs/import/standard-ledger-v2.md" "$SKILL_DIR/references/standard-ledge
   || fail "references/standard-ledger-v2.md 与 docs/import 副本字节不一致"
 cmp -s "docs/import/standard-ledger-v2.sha256" "$SKILL_DIR/references/standard-ledger-v2.sha256" \
   || fail "references/standard-ledger-v2.sha256 与 docs/import 副本字节不一致"
+cmp -s "docs/import/rstar-account-init-v1.md" "$SKILL_DIR/references/rstar-account-init-v1.md" \
+  || fail "references/rstar-account-init-v1.md 与 docs/import 副本字节不一致"
 "${PY_CMD[@]}" - <<'PY' || fail "photo-package-v1 规范校验和验证失败"
 import os, sys
 sys.path.insert(0, os.path.join(os.getcwd(), "skills", "rstar-ledger-converter", "scripts"))
@@ -163,6 +165,7 @@ for dirpath, _dirnames, filenames in os.walk(skill_dir):
         if not name.endswith(".md"):
             continue
         path = os.path.join(dirpath, name)
+        rel = os.path.relpath(path, os.getcwd()).replace(os.sep, "/")
         text = open(path, encoding="utf-8").read()
         for target in package_skillhub.markdown_link_targets(text):
             if target.startswith(("#", "http://", "https://", "mailto:", "tel:", "data:")):
@@ -173,7 +176,12 @@ for dirpath, _dirnames, filenames in os.walk(skill_dir):
             target_path = target.split("#", 1)[0]
             if not target_path:
                 continue
-            resolved = os.path.normpath(os.path.join(dirpath, urllib.parse.unquote(target_path)))
+            base_dir = dirpath
+            if rel == "skills/rstar-ledger-converter/references/rstar-account-init-v1.md":
+                # This reference is a byte-identical docs/import spec copy; its
+                # links point at repository docs, so resolve them at the source.
+                base_dir = os.path.join("docs", "import")
+            resolved = os.path.normpath(os.path.join(base_dir, urllib.parse.unquote(target_path)))
             if not os.path.exists(resolved):
                 violations.append(path.replace(os.sep, "/") + " -> " + target)
 if violations:
@@ -234,6 +242,16 @@ for snippet in (
     "standard_ledger_version_unsupported",
     "v2_import_key_duplicate",
     "v2_combo_invalid",
+    "rstar-account-init-v1.md",
+    "validate_account_init.py",
+    "rstar-account-init-v1.csv",
+    "account_vectors=118",
+    "CSV_ERR:account_init_version_unsupported",
+    "account_dup_in_file",
+    "account_opening_invalid",
+    "FX_ERR:currency_invalid",
+    '{"ok":true,"format_version":"rstar-account-init-v1","total":8,"valid_rows":8,"invalid_rows":0,"issues":[]}',
+    '{"ok":false,"format_version":"rstar-account-init-v1","total":0,"valid_rows":0,"invalid_rows":0,"issues":[{"line":0,"code":"context_required","reason":"missing required --ledger-context"}]}',
     "standard-ledger-v2.md sha256: 1ed8930ea0682a9993068479d77de53548f69adf10ee7559b1ec2d09e117d900",
     "photo-package-v2.md sha256: d79d0164d54d4c2ec85bda29857a7072fea4354a89bd28d6548db08fee4a1387",
     '{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}',
@@ -252,6 +270,24 @@ for snippet in (
     "PHOTO_PKG_ERR",
     "PHOTO_PKG_ERR:photo_row_not_allowed",
     "photo-package-v2.md",
+    "rstar-account-init-v1.md",
+    "rstar-account-init-v1.csv",
+    "validate_account_init.py",
+    "CSV_ERR:account_init_version_unsupported",
+    "CSV_ERR:invalid_header",
+    "CSV_ERR:invalid_csv",
+    "account_dup_in_file",
+    "account_opening_invalid",
+    "account_limit_invalid",
+    "account_billing_date_invalid",
+    "account_repay_date_invalid",
+    "account_field_not_allowed",
+    "include_in_net_invalid",
+    "account_ambiguous",
+    "account_export_duplicate_name",
+    "FX_ERR:currency_invalid",
+    '{"ok":true,"format_version":"rstar-account-init-v1","total":8,"valid_rows":8,"invalid_rows":0,"issues":[]}',
+    '{"ok":false,"format_version":"rstar-account-init-v1","total":0,"valid_rows":0,"invalid_rows":0,"issues":[{"line":0,"code":"context_required","reason":"missing required --ledger-context"}]}',
     "needs_user_confirmation",
     "missing-items",
     "unsupported_encoding",
@@ -269,7 +305,7 @@ for snippet in (
 ):
     require(snippet in troubleshooting, "troubleshooting.md missing: " + snippet)
 source_mappings = open("skills/rstar-ledger-converter/references/source-mappings.md", encoding="utf-8").read()
-for snippet in ('"mode":"auto"', "rstar-missing-items.v1", "unsupported_encoding", "external_link_forbidden", "too_many_columns", "ambiguous:true", "standard-ledger-v2.md", "import_key.py", "standard_ledger_version_unsupported"):
+for snippet in ('"mode":"auto"', "rstar-missing-items.v1", "unsupported_encoding", "external_link_forbidden", "too_many_columns", "ambiguous:true", "standard-ledger-v2.md", "import_key.py", "standard_ledger_version_unsupported", "rstar-account-init-v1.md", "validate_account_init.py", "account_export_duplicate_name"):
     require(snippet in source_mappings, "source-mappings.md missing: " + snippet)
 for snippet in (
     '{"ok":true,"warnings":[]}',
@@ -279,6 +315,12 @@ for snippet in (
     "photo-package-v2",
     "photo_row_not_allowed",
     "import_key.py",
+    "rstar-account-init-v1",
+    "validate_account_init.py",
+    "rstar-account-init-v1.csv",
+    "account_vectors=118",
+    "account_export_duplicate_name",
+    '{"ok":true,"format_version":"rstar-account-init-v1","total":8,"valid_rows":8,"invalid_rows":0,"issues":[]}',
     '{"ok":true,"mode":"strict_context","deliverable":true,"command":"build","photos":4}',
     '{"ok":true,"mode":"strict_context","deliverable":true,"command":"export","included":4,"missing":0,"unsupported":0,"invalid":0}',
 ):
@@ -502,6 +544,7 @@ required = [
     "references/photo-package-v1.sha256",
     "references/photo-package-v2.md",
     "references/photo-package-v2.sha256",
+    "references/rstar-account-init-v1.md",
     "references/photo-workflow.md",
     "references/book-context-v1.md",
     "references/onboarding.md",
@@ -521,6 +564,7 @@ required = [
     "templates/standard-ledger-template.csv",
     "templates/book-context.v1.json",
     "templates/photo-mapping-template.csv",
+    "templates/rstar-account-init-v1.csv",
     "examples/sample-ledger.csv",
     "examples/sample-ledger.xlsx",
     "examples/sample-ledger-v2.csv",
@@ -543,6 +587,7 @@ required = [
     "test-vectors/validation-cases.json",
     "test-vectors/photo-cases.json",
     "test-vectors/v2-cases.json",
+    "test-vectors/account-init-cases.json",
     "test-vectors/legacy-adapter-cases.json",
     "test-vectors/third-party-header-cases.json",
     "test-vectors/mapping-cases.json",
@@ -559,6 +604,7 @@ required = [
     "scripts/build_photo_package.py",
     "scripts/export_photo_package.py",
     "scripts/validate_photo_package.py",
+    "scripts/validate_account_init.py",
     "scripts/self_test.py",
 ]
 for rel in required:
@@ -600,6 +646,7 @@ def expected_converter_package_files():
     expected["references/photo-package-v2.sha256"] = open("docs/import/photo-package-v2.sha256", "rb").read()
     expected["references/standard-ledger-v2.md"] = open("docs/import/standard-ledger-v2.md", "rb").read()
     expected["references/standard-ledger-v2.sha256"] = open("docs/import/standard-ledger-v2.sha256", "rb").read()
+    expected["references/rstar-account-init-v1.md"] = open("docs/import/rstar-account-init-v1.md", "rb").read()
     expected["SKILL.md"] = open("skills/rstar-ledger-converter/SKILL.md", "rb").read()
     expected["VERSION"] = open("skills/rstar-ledger-converter/VERSION", "rb").read()
     expected["LICENSE"] = open("LICENSE", "rb").read()
@@ -755,6 +802,8 @@ cmp -s "$PACKED_ROOT/references/standard-ledger-v2.md" "docs/import/standard-led
   || fail "包内 standard-ledger-v2.md 与 docs/import/standard-ledger-v2.md 字节不一致"
 cmp -s "$PACKED_ROOT/references/standard-ledger-v2.sha256" "docs/import/standard-ledger-v2.sha256" \
   || fail "包内 standard-ledger-v2.sha256 与 docs/import/standard-ledger-v2.sha256 字节不一致"
+cmp -s "$PACKED_ROOT/references/rstar-account-init-v1.md" "docs/import/rstar-account-init-v1.md" \
+  || fail "包内 rstar-account-init-v1.md 与 docs/import/rstar-account-init-v1.md 字节不一致"
 
 # 5) CRLF 负例拒绝
 echo "== crlf negative check"
@@ -906,6 +955,21 @@ PHOTO_JSON=$("${PY_CMD[@]}" "$SKILL_DIR/scripts/validate_photo_package.py" \
 EXPECT_PHOTO_JSON='{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}'
 [ "$PHOTO_JSON" = "$EXPECT_PHOTO_JSON" ] \
   || fail "photo-package 示例校验输出不符：$PHOTO_JSON"
+ACCOUNT_TEMPLATE_JSON=$("${PY_CMD[@]}" "$SKILL_DIR/scripts/validate_account_init.py" \
+  "$SKILL_DIR/templates/rstar-account-init-v1.csv" --ledger-context "$CONTEXT" --json) \
+  || fail "账户初始化模板校验失败"
+EXPECT_ACCOUNT_TEMPLATE_JSON='{"ok":true,"format_version":"rstar-account-init-v1","total":8,"valid_rows":8,"invalid_rows":0,"issues":[]}'
+[ "$ACCOUNT_TEMPLATE_JSON" = "$EXPECT_ACCOUNT_TEMPLATE_JSON" ] \
+  || fail "账户初始化模板校验输出不符：$ACCOUNT_TEMPLATE_JSON"
+ACCOUNT_NOCTX_JSON=$("${PY_CMD[@]}" "$SKILL_DIR/scripts/validate_account_init.py" \
+  "$SKILL_DIR/templates/rstar-account-init-v1.csv" --json 2>/dev/null)
+ACCOUNT_NOCTX_RC=$?
+[ "$ACCOUNT_NOCTX_RC" -eq 2 ] \
+  || fail "账户初始化校验缺 --ledger-context 退出码不是 2：$ACCOUNT_NOCTX_RC"
+EXPECT_ACCOUNT_NOCTX_JSON='{"ok":false,"format_version":"rstar-account-init-v1","total":0,"valid_rows":0,"invalid_rows":0,"issues":[{"line":0,"code":"context_required","reason":"missing required --ledger-context"}]}'
+[ "$ACCOUNT_NOCTX_JSON" = "$EXPECT_ACCOUNT_NOCTX_JSON" ] \
+  || fail "账户初始化校验缺 context 输出不符：$ACCOUNT_NOCTX_JSON"
+echo "account-init template and context_required negative: ok"
 echo "templates and examples: ok"
 
 # 7) 自测（仓库根 + 解压包根），并锁定教程中的精确 PASS 行

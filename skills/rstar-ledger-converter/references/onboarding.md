@@ -2,9 +2,9 @@
 
 本文件是 `rstar-ledger-converter` 的首启文字入口与完整教程，不依赖 Bash、不含截图（截图按 owner 决定等界面定稿后另做）。安装包顶层另有 `QUICKSTART.md`（由仓库 `docs/skills/quick-start.md` 适配复制进安装包）；源树中没有 `QUICKSTART.md` 文件，所以本页只以文字说明，不建立指向它的相对链接。
 
-规范语义以 [standard-ledger-v1.md](standard-ledger-v1.md)、[standard-ledger-v2.md](standard-ledger-v2.md)、[photo-package-v1.md](photo-package-v1.md)、[photo-package-v2.md](photo-package-v2.md) 为准；严格上下文见 [book-context-v1.md](book-context-v1.md)；源格式与第三方表头见 [source-mappings.md](source-mappings.md) 和 [third-party-headers/README.md](third-party-headers/README.md)；图文包流程见 [photo-workflow.md](photo-workflow.md)；导入边界、Phase 1 规范化与隐私口径见 [import-phase1-semantics.md](import-phase1-semantics.md)；错误恢复见 [troubleshooting.md](troubleshooting.md)。
+规范语义以 [standard-ledger-v1.md](standard-ledger-v1.md)、[standard-ledger-v2.md](standard-ledger-v2.md)、[photo-package-v1.md](photo-package-v1.md)、[photo-package-v2.md](photo-package-v2.md) 为准；账户初始化包见 [rstar-account-init-v1.md](rstar-account-init-v1.md)；严格上下文见 [book-context-v1.md](book-context-v1.md)；源格式与第三方表头见 [source-mappings.md](source-mappings.md) 和 [third-party-headers/README.md](third-party-headers/README.md)；图文包流程见 [photo-workflow.md](photo-workflow.md)；导入边界、Phase 1 规范化与隐私口径见 [import-phase1-semantics.md](import-phase1-semantics.md)；错误恢复见 [troubleshooting.md](troubleshooting.md)。
 
-隐私底线：教程与示例全部是 100% 合成数据；不要把真实账单、真实截图、账户/卡号、商户、订单号、个人路径或令牌写进仓库、示例、草稿、对话或提交。需要云端模型处理真实数据前先取得数据主人明确同意并脱敏；优先本地离线模型与本地脚本。脚本零联网、零第三方依赖、零子进程、只读输入。错误、报告与缺失项摘要不回显源原文、备注、逐行金额、账户/卡号、订单号、名称、个人/绝对路径或损坏 `img_json`；缺失项名称只写入显式本地 JSON。receipt 不回显源原文/备注/逐行金额/账户卡号/订单号/名称/绝对路径，但按设计含行数、排除计数与 `total_amount_cents` 总金额等聚合摘要，分享前请脱敏。
+隐私底线：教程与示例全部是 100% 合成数据；不要把真实账单、真实截图、账户/卡号、商户、订单号、个人路径或令牌写进仓库、示例、草稿、对话或提交。需要云端模型处理真实数据前先取得数据主人明确同意并脱敏；优先本地离线模型与本地脚本。脚本零联网、零第三方依赖、零子进程、只读输入。错误、报告与缺失项摘要不回显源原文、备注、逐行金额、账户/卡号、订单号、名称、个人/绝对路径或损坏 `img_json`；账户初始化校验问题只给行号、稳定码与脱敏短句，不回显名称/金额/图标原文/路径；缺失项名称只写入显式本地 JSON。receipt 不回显源原文/备注/逐行金额/账户卡号/订单号/名称/绝对路径，但按设计含行数、排除计数与 `total_amount_cents` 总金额等聚合摘要，分享前请脱敏。
 
 ## 导入边界与 Phase 1 口径（必读）
 
@@ -40,6 +40,7 @@ cd C:\rstar-demo\rstar-ledger-converter
 py -3 scripts\self_test.py --root .
 py -3 scripts\validate_ledger_table.py examples\sample-ledger.csv --ledger-context examples\sample-ledger-context.json --json
 py -3 scripts\validate_photo_package.py examples\photo-package-sample.zip --ledger-context examples\sample-ledger-context.json
+py -3 scripts\validate_account_init.py templates\rstar-account-init-v1.csv --ledger-context examples\sample-ledger-context.json --json
 ```
 
 CMD：
@@ -49,6 +50,7 @@ cd /d C:\rstar-demo\rstar-ledger-converter
 py -3 scripts\self_test.py --root .
 py -3 scripts\validate_ledger_table.py examples\sample-ledger.csv --ledger-context examples\sample-ledger-context.json --json
 py -3 scripts\validate_photo_package.py examples\photo-package-sample.zip --ledger-context examples\sample-ledger-context.json
+py -3 scripts\validate_account_init.py templates\rstar-account-init-v1.csv --ledger-context examples\sample-ledger-context.json --json
 ```
 
 macOS / Linux：
@@ -58,6 +60,7 @@ cd /tmp/rstar-demo/rstar-ledger-converter
 python3 scripts/self_test.py --root .
 python3 scripts/validate_ledger_table.py examples/sample-ledger.csv --ledger-context examples/sample-ledger-context.json --json
 python3 scripts/validate_photo_package.py examples/photo-package-sample.zip --ledger-context examples/sample-ledger-context.json
+python3 scripts/validate_account_init.py templates/rstar-account-init-v1.csv --ledger-context examples/sample-ledger-context.json --json
 ```
 
 成功判据（按命令逐一核对，不要只找 `PASS` 字样）：
@@ -71,7 +74,7 @@ python3 scripts/validate_photo_package.py examples/photo-package-sample.zip --le
    photo-package-v1.md sha256: 86531657fa95d7fc62b98f65890a256d9b3d5a796602037d2a796d041ebfa4d7
    photo-package-v2.md sha256: d79d0164d54d4c2ec85bda29857a7072fea4354a89bd28d6548db08fee4a1387
    standard-ledger-v2.md sha256: 1ed8930ea0682a9993068479d77de53548f69adf10ee7559b1ec2d09e117d900
-   self_test (packed): PASS (scripts=13, samples=5, vectors=106, security=179, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=106)
+   self_test (packed): PASS (scripts=14, samples=5, vectors=106, security=179, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=106, account_vectors=118)
    ```
 
    仓库根（repo）：
@@ -81,7 +84,7 @@ python3 scripts/validate_photo_package.py examples/photo-package-sample.zip --le
    photo-package-v1.md sha256: 86531657fa95d7fc62b98f65890a256d9b3d5a796602037d2a796d041ebfa4d7
    photo-package-v2.md sha256: d79d0164d54d4c2ec85bda29857a7072fea4354a89bd28d6548db08fee4a1387
    standard-ledger-v2.md sha256: 1ed8930ea0682a9993068479d77de53548f69adf10ee7559b1ec2d09e117d900
-   self_test (repo): PASS (scripts=13, samples=5, vectors=106, security=179, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=106)
+   self_test (repo): PASS (scripts=14, samples=5, vectors=106, security=179, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=106, account_vectors=118)
    ```
 
 2. `validate_ledger_table.py ... --json` 退出码 `0` 且精确输出（`format` 随输入为 `"csv"` 或 `"xlsx"`，`rows` 随数据变化）：
@@ -98,7 +101,15 @@ python3 scripts/validate_photo_package.py examples/photo-package-sample.zip --le
    {"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}
    ```
 
-4. 反向核对：去掉 `--ledger-context` 时上述两个校验命令都退出 `2`，stdout 精确输出以下单行紧凑 JSON，不输出 `ok:true`；`validate_ledger_table.py` 不带 `--json` 时在 stderr 输出 `error: context_required: missing required --ledger-context` 与 usage：
+4. `validate_account_init.py templates/rstar-account-init-v1.csv --ledger-context examples/sample-ledger-context.json --json` 退出码 `0` 且精确输出（该模板为 8 行合成示例）：
+
+   ```json
+   {"ok":true,"format_version":"rstar-account-init-v1","total":8,"valid_rows":8,"invalid_rows":0,"issues":[]}
+   ```
+
+   缺 `--ledger-context` 时退出 `2`，`--json` 精确输出 `{"ok":false,"format_version":"rstar-account-init-v1","total":0,"valid_rows":0,"invalid_rows":0,"issues":[{"line":0,"code":"context_required","reason":"missing required --ledger-context"}]}`；不带 `--json` 时在 stderr 输出 `error: context_required: missing required --ledger-context` 与 usage。
+
+5. 反向核对：去掉 `--ledger-context` 时上述表格/photo 两个校验命令都退出 `2`，stdout 精确输出以下单行紧凑 JSON，不输出 `ok:true`；`validate_ledger_table.py` 不带 `--json` 时在 stderr 输出 `error: context_required: missing required --ledger-context` 与 usage：
 
    ```json
    {"ok":false,"mode":"strict_context","deliverable":false,"errors":[{"code":"context_required","detail":"missing required --ledger-context"}]}
@@ -158,7 +169,7 @@ python3 scripts/make_book_context.py --out work/book-context.v1.json
 
 - `currencies` 允许列出停用、已删、3 位小数或 `decimals_unknown=true` 的币种；只有输出行实际引用该币种时才报 `currency_disabled` / `currency_unknown` / `currency_decimals_unsupported`。
 - `members` 只在某条借贷行 `借贷对方` 非空时才需要校验：此时 `members` 键必须显式存在（允许 `[]`）；缺失键报 `context_incomplete`，引用找不到报 `member_missing`，重名报 `member_ambiguous`。
-- 四个表格/图文命令（`validate_ledger_table.py`、`build_photo_package.py`、`export_photo_package.py`、`validate_photo_package.py`）使用 `--ledger-context <ctx.json>`；`safe_convert.py` 的 `preview`/`confirm`/`run`/`verify` 使用 `--context <ctx.json>`。两者不是同一个参数名，但加载的是同一套严格校验器。
+- 五个表格/图文/账户初始化校验命令（`validate_ledger_table.py`、`build_photo_package.py`、`export_photo_package.py`、`validate_photo_package.py`、`validate_account_init.py`）使用 `--ledger-context <ctx.json>`；`safe_convert.py` 的 `preview`/`confirm`/`run`/`verify` 使用 `--context <ctx.json>`。两者不是同一个参数名，但加载的是同一套严格校验器。账户初始化校验只从 context 读取主币代码、名称与小数位（0 或 2）。
 - 推荐用本地缺失项清单（只读、不建项/不写 App 库；账户/大类/小类/成员/币种缺项与跨父组同名冲突列在显式本地 JSON，名称不回显到错误/receipt）：`python3 scripts/safe_convert.py missing-items --source <源文件> --mapping <draft-or-confirmed.json> --context work/book-context.v1.json --out work/receipts/missing-items.json`。
 - 缺 `--ledger-context` 退出 `2` 且错误码 `context_required`（detail 为 `missing required --ledger-context`）；缺 `--context` 同样退出 `2` 且 detail 为 `missing required --context`。`validate_ledger_table.py` 的 `--book-base`/`--book-decimals` 不能替代 context：只传它们仍因缺少 `--ledger-context` 失败，与严格 context 同时传入报 `context_option_conflict`。
 
@@ -386,7 +397,7 @@ python3 scripts/import_key.py report --ledger work/output/ledger-v2.csv
 
 先让标准表严格校验通过并定稿（补图要求账单字节完全一致），再备份；图文包映射仍是固定 3 列 `数据行号,图片路径,顺序`（数据行号跳过表头和空行后从 1 起，v2 中包含退款行占号且只允许指向 `普通` 行；路径相对 `--photos-dir`，禁止绝对路径、反斜杠、`..` 与控制字符；顺序同一行从 1 连续）。可选本地 HTML/Markdown 复核页只用于你人工核对“行号↔图片/顺序”（不随包提供模板；以 [photo-workflow.md](photo-workflow.md) 与 [photo-package-v1.md](photo-package-v1.md)/[photo-package-v2.md](photo-package-v2.md) 的既有规则为准），不让云端模型默认读取真实截图；确认后由脚本冻结 mapping 哈希。
 
-四个表格/图文命令都使用 `--ledger-context`（不是 `--context`），缺 context 退出 `2` 且精确输出 `context_required` 紧凑 JSON，不产出可交付文件。合成示例四命令（4 张示例图，使用 `examples/sample-ledger.csv`、`examples/photo-mapping-sample.csv`、`examples/photos-sample` 与严格 context）：
+五个表格/图文/账户初始化命令都使用 `--ledger-context`（不是 `--context`），缺 context 退出 `2` 且精确输出 `context_required` 紧凑 JSON，不产出可交付文件（账户初始化输出形状见第 1 步；不含任何交付文件）。合成示例四命令（4 张示例图，使用 `examples/sample-ledger.csv`、`examples/photo-mapping-sample.csv`、`examples/photos-sample` 与严格 context）：
 
 PowerShell：
 
@@ -423,7 +434,7 @@ python3 scripts/validate_photo_package.py work/photo-export.zip --ledger-context
 
 失败与缺 context 精确形状：
 
-- 缺 `--ledger-context`（四个表格/图文命令通用；退出码 `2`，build/export 不创建输出 ZIP 或 `.part`）：
+- 缺 `--ledger-context`（表格/photo 命令通用；退出码 `2`，build/export 不创建输出 ZIP 或 `.part`）：
 
   ```json
   {"ok":false,"mode":"strict_context","deliverable":false,"errors":[{"code":"context_required","detail":"missing required --ledger-context"}]}
@@ -433,11 +444,30 @@ python3 scripts/validate_photo_package.py work/photo-export.zip --ledger-context
 
 图文包细节见 [photo-workflow.md](photo-workflow.md) 与冻结规范 [photo-package-v1.md](photo-package-v1.md)、[photo-package-v2.md](photo-package-v2.md)：单张 ≤8 MiB、总数 ≤2,000、解压图 ≤128 MiB、ZIP ≤64 MiB、条目 ≤2,500；导出三类跳过（缺图 `missing_photos`、不可打包 `unsupported_photos`、损坏引用 `invalid_refs`）合计 ≤5,000 且 `export-manifest.json` ≤1 MiB，超限报 `export_limit_exceeded` 不截断；空账单 0 行不产包；`--strip-metadata` 只去元数据，不等于画面脱敏；receipt 不会写进 App ZIP，build/export 的输出字节不因 receipt 生成变化。v2 内嵌 29 列账本与版本标记，manifest `format` 随账本版本为 `photo-package-v2`，退款行不允许挂图并返回 `PHOTO_PKG_ERR:photo_row_not_allowed`；v1 行为与字节不变。
 
+## 账户初始化包（rstar-account-init-v1）使用教程
+
+账户初始化包是独立单表 CSV，用于在新账本/换机时按用户确认建立账户及期初、类型、图标、信用卡额度/账单日/还款日、计入净资产；它**只处理账户实体**，不是流水表，也不是第三方账单映射，不导流水/分类/成员/币种定义/预算。完整格式与接口见 [rstar-account-init-v1.md](rstar-account-init-v1.md)，合成模板见 [../templates/rstar-account-init-v1.csv](../templates/rstar-account-init-v1.csv)，正负向量见 [../test-vectors/account-init-cases.json](../test-vectors/account-init-cases.json)。
+
+小白照做步骤：
+
+1. **生成/准备清单**：从模板复制一份到 `work/account-init.csv`（模板已含严格首行 `#rstar-account-init-v1` 与精确 9 列表头 `名称,类型,图标,币种,期初余额,信用卡额度,账单日,还款日,计入净资产`），只填账户实体字段。`类型` 仅 `现金`/`储蓄卡`/`信用卡`/`净资产`/`投资`/`储值卡`/`虚拟`/`借款负债`；`图标` 按 Unicode 字符数 ≤64；`币种` 留空或填目标账本主币 ISO/名称；期初与额度按主币小数位（0 或 2）严格定点，允许前导负号、`|cents| <= 1e13`；仅 `信用卡` 可填非零额度/账单日/还款日（日期 1..31，0 或空=无）；`计入净资产` 留空/`是`/`否`（空默认是）。不要编造卡号、到期日、共享额度组等未支持列，不要填真实个人数据；试用只用合成示例。文件名不强制，App 按内容识别。
+2. **准备严格 context**：使用第 2 步同一份 `work/book-context.v1.json`（主币 `base_currency` 的 `name`/`decimals` 用于校验币种与金额；不支持多币种，也不自动创建币种）。没有 context 的校验无法通过，缺 `--ledger-context` 退出 `2` 并报 `context_required`。
+3. **离线校验**（在 Skill 根目录执行，每条单行；Windows 用 `py -3` 与 `\`）：
+
+   ```sh
+   python3 scripts/validate_account_init.py work/account-init.csv --ledger-context work/book-context.v1.json --json
+   ```
+
+   成功精确输出 `{"ok":true,"format_version":"rstar-account-init-v1","total":8,"valid_rows":8,"invalid_rows":0,"issues":[]}`（计数随行数变化；模板 8 行）。有效退出 `0`；格式/坏行拒绝退出 `1` 但 JSON 仍输出 `ok:false`、`total`/`valid_rows`/`invalid_rows` 与最多 200 条脱敏 `issues`（`line`/`code`/`reason`，不回显名称/金额/图标原文/路径）；context/参数错误退出 `2`。按错误码表（[troubleshooting.md](troubleshooting.md) 的账户初始化段）修正后反复重跑至 `ok:true`。
+4. **回 App 审阅确认**：在提供账户初始化入口的 App 版本中，回到 App 选择该 CSV 审阅确认（页面入口与页面级文案归后续 UI 交付、以当前发布版本为准；本 Skill 只做本地文件校验，不实现 App 预检/提交/导出，不写 App 数据库）。App 会展示目标账本并校验；行/属性问题整包拒绝、零写入。已有同名存活账户默认保持不动且**不叠加期初**（`opening_ignored=true`）；如需更新既有属性由 App 显式点名更新名单。同名同账本存活账户重名由 App 导出前阻断（`account_export_duplicate_name`），先改名/合并。
+5. **顺序导入流水**：账户初始化包与流水不能同事务合并，也没有合并 API/联动一键撤销批次。两种顺序：先导账户初始化包，再导流水（流水按名匹配已有账户）；或先经 Q2 流水确认自动建账户（期初固定 0），之后再导同名初始化包（默认保持不动、不叠加期初）。写入不落 `import_batches`，需要调整/撤销时到账户管理页手工处理。
+6. **不改多币种**：v1 仅支持当前账本主币，不能新建/更新多币种账户或自动建币种；`币种` 非空且不是主币 ISO/名称报 `FX_ERR:currency_invalid`。错误、issues 与输出只给源行号、稳定码、脱敏短句，不回显账户名、金额、图标原文、路径或卡号；不要把真实账户清单或名称贴进对话。
+
 ## 第 6 步：导入前验收与常见错误
 
 导入 App 前逐项核对：
 
-- [ ] 四个表格/图文校验命令都带完整严格 `--ledger-context`，无 `context_required`/`context_incomplete`/`context_unknown_field` 等 context 错误；严格校验 `total_errors:0`。
+- [ ] 五个表格/图文/账户初始化校验命令都带完整严格 `--ledger-context`，无 `context_required`/`context_incomplete`/`context_unknown_field` 等 context 错误；表格/photo 校验 `total_errors:0`，账户初始化校验 `ok:true` 且 `invalid_rows:0`。
 - [ ] `safe_convert.py verify` 退出 `0` 且 `verdict:"ok"`、`output_sha256` 与 `run` 一致；receipt 明确最终结果，行数守恒 `input_data_rows = output_data_rows + excluded_count`；有源总计时整数分对账通过。
 - [ ] 源文件 SHA-256 未变（只读输入未被改写）；`draft`、无 receipt、缺 context 的失败产物、手改的 receipt/金额/日期都不进 App。
 - [ ] 图文包可选流程的 build/export/validate 都通过；没有把 receipt、mapping 或 `photos.csv` 放进 App 导入物。
@@ -450,7 +480,8 @@ python3 scripts/validate_photo_package.py work/photo-export.zip --ledger-context
 |---|---|---|
 | Python 找不到 | 未安装或 PATH 未更新 | 取得用户明确请求后安装 Python 3.8+，新开终端再试 |
 | `invalid_header` 或 `--allow-nonstandard-header` 报未知参数 | 源不是标准 18 列，或试图用已删除参数 | 该参数已删除；走固定适配器/确认 generic mapping 生成标准表 |
-| `context_required` / `context_unreadable` | 漏带 `--ledger-context`/`--context`，或 context 文件不存在/不可读 | 用 `make_book_context.py` 准备严格 context，给四个校验/photo 命令加 `--ledger-context`、给 `safe_convert.py` 加 `--context` 重跑；没有无 context 自检路径 |
+| `context_required` / `context_unreadable` | 漏带 `--ledger-context`/`--context`，或 context 文件不存在/不可读 | 用 `make_book_context.py` 准备严格 context，给五个校验/photo/账户初始化命令加 `--ledger-context`、给 `safe_convert.py` 加 `--context` 重跑；没有无 context 自检路径 |
+| `account_dup_in_file` / `account_opening_invalid` / `account_field_not_allowed` / `CSV_ERR:account_init_version_unsupported` / `FX_ERR:currency_invalid` | 账户初始化包行内重复名、期初/额度格式、非信用卡填额度/日期、未知版本标记或非主币币种 | 按 [rstar-account-init-v1.md](rstar-account-init-v1.md) 与 [troubleshooting.md](troubleshooting.md) 的账户初始化错误码表修正 CSV（不改模板标记/9 列表头），重新运行 `validate_account_init.py ... --ledger-context ... --json` 至 `ok:true`；不写 App 库、不猜多币种 |
 | `context_incomplete` / `context_unknown_field` / `context_schema_unsupported` | 严格 JSON 缺必需 key、空数组、未知字段、`schema` 不符 | 用向导补全或修正为 `rstar-book-context.v1`，不删检查、不让模型猜 |
 | `account_missing` / `category_missing` / `member_missing` | 目标账本无此存活项、重名或借贷成员未确认 | 回到 Rstar 确认存活项，更新 context 重跑；不自动新建 |
 | `currency_disabled` / `currency_unknown` / `currency_decimals_unsupported` | 输出行引用了停用/已删/3 位小数/未知小数位币种 | 改用主币或受支持币种，或先在账本处理币种；context 里列出这些币种本身不报错 |

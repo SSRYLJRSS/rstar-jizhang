@@ -1,17 +1,18 @@
 # 严格账本上下文 `rstar-book-context.v1`
 
-四个表格/图文包校验命令都必须带完整严格 `--ledger-context <ctx.json>`：
+五个表格/图文包/账户初始化校验命令都必须带完整严格 `--ledger-context <ctx.json>`：
 
 - `scripts/validate_ledger_table.py`
 - `scripts/build_photo_package.py`
 - `scripts/export_photo_package.py`
 - `scripts/validate_photo_package.py`
+- `scripts/validate_account_init.py`（只从 context 取主币 `base_currency` 的 `name`/`decimals`；仅支持主币，`decimals` 必须为 0 或 2）
 
 `scripts/safe_convert.py`（`preview`/`confirm`/`run`/`verify`）使用同一严格加载器，参数名为 `--context <ctx.json>`。
 
 首次使用步骤见 [onboarding.md](onboarding.md)，错误恢复见 [troubleshooting.md](troubleshooting.md)，导入边界、Phase 1 规范化与隐私口径见 [import-phase1-semantics.md](import-phase1-semantics.md)。
 
-不再存在无 context 的通过路径；`validate_ledger_table.py` 的旧参数 `--book-base`/`--book-decimals` 已被拒绝：只传它们仍因缺少 `--ledger-context` 失败，与严格 context 同时传入会报 `context_option_conflict`，不存在替代路径。
+不再存在无 context 的通过路径；`validate_ledger_table.py` 与 `validate_account_init.py` 的旧参数 `--book-base`/`--book-decimals` 已被拒绝：只传它们仍因缺少 `--ledger-context` 失败，与严格 context 同时传入会报 `context_option_conflict`，不存在替代路径。
 
 ## 文件格式
 
@@ -97,18 +98,19 @@ Windows 上 `python3` 不可用时改用 `python` 或 `py -3`。向导只询问�
 
 ## 退出码与输出形状
 
-四个校验/photo 命令统一要求严格 context：
+五个校验/photo/账户初始化命令统一要求严格 context：
 
 - 缺 `--ledger-context`：退出码 `2`，不输出 `ok:true`、不产出任何交付物；`validate_ledger_table.py --json` 与三个 photo 命令在 stdout 输出单行紧凑 JSON：
   `{"ok":false,"mode":"strict_context","deliverable":false,"errors":[{"code":"context_required","detail":"missing required --ledger-context"}]}`
-  `validate_ledger_table.py` 不带 `--json` 时在 stderr 输出 `error: context_required: missing required --ledger-context` 与 usage。
+  `validate_account_init.py --json` 在 stdout 输出 `{"ok":false,"format_version":"rstar-account-init-v1","total":0,"valid_rows":0,"invalid_rows":0,"issues":[{"line":0,"code":"context_required","reason":"missing required --ledger-context"}]}`；两者不带 `--json` 时在 stderr 输出 `error: context_required: missing required --ledger-context` 与 usage。
 - context 文件不存在/不可读：退出码 `2`，错误码 `context_unreadable`；JSON 不可解析报 `context_invalid_json`；结构错误沿用上述失败形状并给稳定码。
 - 内容行错误（如缺少账户/分类、引用不可用币种）：退出码 `1`，失败形状为 `"ok":false,"mode":"strict_context","deliverable":false` 且 `errors` 非空。
 - 通过：退出码 `0`；成功 JSON 固定为单行紧凑 JSON，顶层键序 `ok,mode,deliverable,...`，其中 `"mode":"strict_context","deliverable":true`。合成示例的精确成功输出：
   - `validate_ledger_table.py <csv> --ledger-context <ctx> --json`：`{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}`（XLSX 输入时 `"format":"xlsx"`，`rows` 随数据变化）；
   - `validate_photo_package.py <zip> --ledger-context <ctx>`：`{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}`；
   - `build_photo_package.py ... --ledger-context <ctx>`：`{"ok":true,"mode":"strict_context","deliverable":true,"command":"build","photos":4}`；
-  - `export_photo_package.py ... --ledger-context <ctx>`：`{"ok":true,"mode":"strict_context","deliverable":true,"command":"export","included":4,"missing":0,"unsupported":0,"invalid":0}`。
+  - `export_photo_package.py ... --ledger-context <ctx>`：`{"ok":true,"mode":"strict_context","deliverable":true,"command":"export","included":4,"missing":0,"unsupported":0,"invalid":0}`；
+  - `validate_account_init.py <csv> --ledger-context <ctx> --json`：`{"ok":true,"format_version":"rstar-account-init-v1","total":8,"valid_rows":8,"invalid_rows":0,"issues":[]}`（模板 8 行；计数随数据变化；issues 最多 200 条且只含 line/code/reason）。
 - 内容错误（退出码 `1`）的失败形状为 `"ok":false,"mode":"strict_context","deliverable":false` 且 `errors` 非空；例如把示例账单的一个账户名改成不存在的账户后，`validate_ledger_table.py ... --json` 精确输出：
 
   ```json

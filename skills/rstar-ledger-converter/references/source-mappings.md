@@ -8,6 +8,8 @@
 >
 > **工具边界**：`scripts/csv_xlsx_convert.py` **仅用于在 18 列标准 CSV 与标准 XLSX（工作表名 `账单`）之间无损互转**，不直接解析旧 6 表 XLSX 或第三方格式。旧 Rstar CSV/旧 6 表由固定适配器按版本与合成夹具确定性转换；小星与第三方按表头说明生成 `mapping.draft.json`，用户逐项确认后由本地工具生成 `mapping.confirmed.json`，再由 `safe_convert.py run/verify` 重放；所有校验命令均须带完整严格 `--ledger-context`（以当前脚本与门禁口径为准）。
 >
+> **账户初始化包不是第三方映射**：`rstar-account-init-v1` 是独立的 9 列账户清单 CSV（账户实体，不是流水表、不导分类/成员/币种/预算，也不走 `rstar-mapping.v1` 或固定适配器）；规范见 [rstar-account-init-v1.md](rstar-account-init-v1.md)，模板 `templates/rstar-account-init-v1.csv`，离线校验用 `scripts/validate_account_init.py <csv> --ledger-context <ctx.json> --json`。不要把它当第三方表头映射，也不要编造卡号、到期日、共享额度组等未支持列；v1 仅支持主币，不新建/更新多币种账户，导出同名阻断（`account_export_duplicate_name`）与顺序导入边界由 App 处理。
+>
 > 隐私：本文件与同目录示例/夹具/向量只用合成表头与合成值；真实账单原文、真实账户/商户/订单号、个人路径不得进入仓库、示例、草稿或对话。Phase 1 完整边界、规范化与隐私口径见 [import-phase1-semantics.md](import-phase1-semantics.md)。
 
 ## 目录
@@ -25,6 +27,7 @@
 - **generic mapping 层**（9 类第三方）：显式允许改名/重排，但必须满足：mapping 的头部哈希等于实际表头；每个目标数据相关列有绑定；每个有数据作用的源列必须被绑定或列入 `ignored_columns` 并说明原因；未绑定但有作用的源列、重复绑定、冲突映射、未知枚举一律拒绝（如 `mapping_header_hash_mismatch`/`mapping_unbound_column`/`mapping_duplicate_target`）。实际表头未出现的列绝不能写入绑定。
 - **确认与重放**：模型只生成 `work/receipts/mapping.draft.json`（`status: "draft"`、`confirmations: []`）；用户通过本地向导预览前 20 行、逐列绑定与全部歧义项并逐项确认后，生成 `work/receipts/mapping.confirmed.json`；随后由 `safe_convert.py run/verify` 确定性重放与验收。未确认草案不能当 final 交付；用户未答复时必须暂停，不猜默认。
 - 两类的正/负测试向量分开记录；不能把「表头改名/重排」同时写成固定适配器负例和 generic mapping 通过前置条件。
+- **账户初始化包不在上述两层内**：`rstar-account-init-v1` 只做账户实体清单（严格 `#rstar-account-init-v1` 标记 + 精确 9 列 `名称,类型,图标,币种,期初余额,信用卡额度,账单日,还款日,计入净资产`），没有第三方逐表头 mapping 草案/确认流程；只允许主币、不编造卡号/到期日/共享额度组等未支持列，不使用 `csv_xlsx_convert.py` 改写标记/表头，也不与流水同事务合并导入。
 
 ### `rstar-mapping.v1` 草案 / 确认文件 schema（generic mapping）
 

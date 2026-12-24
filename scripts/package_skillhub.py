@@ -418,8 +418,9 @@ def render_description(skill_key, manifest):
         return (
             "把第三方账单和旧版 Rstar 导出转换为冻结的 18 列 standard-ledger-v1 CSV/XLSX，"
             "支持 29 列 standard-ledger-v2 离线校验、无损互转与 h1: 导入键生成，"
-            "并提供 photo-package-v1 与 photo-package-v2 图文包的导入制作、导出制作与离线校验"
-            "（本地离线、Python 3.8+ 零依赖）。两条路径：固定适配器（有版本与合成夹具）自动转换"
+            "并提供 photo-package-v1 与 photo-package-v2 图文包的导入制作、导出制作与离线校验，"
+            "以及 rstar-account-init-v1 账户初始化包模板与离线校验（只处理账户实体，不导流水、不写账本、"
+            "不支持多币种；本地离线、Python 3.8+ 零依赖）。两条路径：固定适配器（有版本与合成夹具）自动转换"
             + fixed
             + "；"
             + pending["label"]
@@ -894,6 +895,12 @@ def markdown_link_targets(text):
     return targets
 
 
+# Verbatim docs/import spec copies whose relative links intentionally point to
+# repository docs that are not shipped inside the skill package. Their links are
+# still checked at the docs/import source path by check-import-skill.sh.
+VERBATIM_REPO_LINK_DOCS = ("references/rstar-account-init-v1.md",)
+
+
 def verify_markdown_links(root):
     root_abs = os.path.abspath(root)
     for dirpath, dirnames, filenames in os.walk(root):
@@ -904,6 +911,8 @@ def verify_markdown_links(root):
             path = os.path.join(dirpath, filename)
             text = read_text(path, "markdown file")
             rel_doc = os.path.relpath(path, root).replace(os.sep, "/")
+            if rel_doc in VERBATIM_REPO_LINK_DOCS:
+                continue
             for target in markdown_link_targets(text):
                 if target.startswith(("#", "http://", "https://", "mailto:", "tel:", "data:")):
                     continue

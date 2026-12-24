@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # Package the Rstar ledger-converter skill as a self-contained deterministic zip (stdlib only).
 # Copies the frozen/v2 spec md/sha bytes verbatim from docs/import/ (requiring byte-identity
-# with skills/rstar-ledger-converter/references/), generates references/SOURCES.md and
-# SHA256SUMS, and verifies spec SHA-256 checksums (v1, photo v1, photo v2, v2) before packaging.
+# with skills/rstar-ledger-converter/references/), copies the non-frozen account-init spec
+# byte-identically, generates references/SOURCES.md and SHA256SUMS, and verifies spec
+# SHA-256 checksums (v1, photo v1, photo v2, v2) before packaging.
 
 import hashlib
 import os
@@ -39,6 +40,7 @@ from ledger_common import (  # noqa: E402
 )
 
 TOP_NAME = "rstar-ledger-converter"
+ACCOUNT_INIT_SPEC_FILENAME = "rstar-account-init-v1.md"
 SEMVER_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 
 
@@ -195,6 +197,21 @@ def build_package(stage_root):
     write_bytes(os.path.join(root, "references", SPEC_V2_FILENAME), v2_md_bytes)
     write_bytes(os.path.join(root, "references", SPEC_V2_SHA_FILENAME), v2_sha_bytes)
 
+    account_init_doc_bytes = read_bytes(
+        os.path.join(DOCS_IMPORT, ACCOUNT_INIT_SPEC_FILENAME)
+    )
+    account_init_ref_bytes = read_bytes(
+        os.path.join(SKILL_SRC, "references", ACCOUNT_INIT_SPEC_FILENAME)
+    )
+    if account_init_ref_bytes != account_init_doc_bytes:
+        raise PackageError(
+            "skills/rstar-ledger-converter/references account-init spec copy differs from docs/import"
+        )
+    write_bytes(
+        os.path.join(root, "references", ACCOUNT_INIT_SPEC_FILENAME),
+        account_init_doc_bytes,
+    )
+
     sources = [
         "# 来源与校验和（SOURCES）",
         "",
@@ -208,6 +225,7 @@ def build_package(stage_root):
         "- `references/photo-package-v2.sha256` ← `docs/import/photo-package-v2.sha256`（SHA-256 `" + photo_v2_digest + "`）",
         "- `references/standard-ledger-v2.md` ← `docs/import/standard-ledger-v2.md`（逐字节一致，固定 LF）",
         "- `references/standard-ledger-v2.sha256` ← `docs/import/standard-ledger-v2.sha256`（SHA-256 `" + v2_digest + "`）",
+        "- `references/rstar-account-init-v1.md` ← `docs/import/rstar-account-init-v1.md`（逐字节一致，非冻结账户初始化包规范）",
         "- `references/source-mappings.md` ← `skills/rstar-ledger-converter/references/source-mappings.md`",
         "- `references/photo-workflow.md` ← `skills/rstar-ledger-converter/references/photo-workflow.md`",
         "- `references/book-context-v1.md` ← `skills/rstar-ledger-converter/references/book-context-v1.md`",
@@ -215,9 +233,9 @@ def build_package(stage_root):
         "- `references/troubleshooting.md` ← `skills/rstar-ledger-converter/references/troubleshooting.md`",
         "- `references/third-party-headers/` ← `skills/rstar-ledger-converter/references/third-party-headers/`（9 类第三方逐表头说明）",
         "- `examples/` ← `skills/rstar-ledger-converter/examples/`（100% 合成数据；含 `legacy-fixtures/` 与 `third-party-synthetic/`）",
-        "- `templates/` ← `skills/rstar-ledger-converter/templates/`（100% 合成数据；含 `book-context.v1.json`）",
-        "- `test-vectors/` ← `skills/rstar-ledger-converter/test-vectors/`（100% 合成数据；含 v1/v2、legacy/mapping/third-party 向量）",
-        "- `scripts/` ← `skills/rstar-ledger-converter/scripts/`（Python 3.8+ 纯标准库，零联网；含 v1/v2 校验、h1 导入键助手、固定 legacy 适配器、严格 context 向导与 safe_convert）",
+        "- `templates/` ← `skills/rstar-ledger-converter/templates/`（100% 合成数据；含 `book-context.v1.json` 与 `rstar-account-init-v1.csv`）",
+        "- `test-vectors/` ← `skills/rstar-ledger-converter/test-vectors/`（100% 合成数据；含 v1/v2、photo、account-init、legacy/mapping/third-party 向量）",
+        "- `scripts/` ← `skills/rstar-ledger-converter/scripts/`（Python 3.8+ 纯标准库，零联网；含 v1/v2 校验、账户初始化包校验、h1 导入键助手、固定 legacy 适配器、严格 context 向导与 safe_convert）",
         "- `SKILL.md` ← `skills/rstar-ledger-converter/SKILL.md`",
         "- `VERSION` ← `skills/rstar-ledger-converter/VERSION`",
         "- `LICENSE` ← 仓库根 `LICENSE`（逐字节原样复制，MIT）",

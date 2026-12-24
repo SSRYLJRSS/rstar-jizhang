@@ -31,6 +31,7 @@ import validate_ledger_table  # noqa: E402
 import build_photo_package  # noqa: E402
 import export_photo_package  # noqa: E402
 import validate_photo_package  # noqa: E402
+import validate_account_init  # noqa: E402
 import make_book_context  # noqa: E402
 import safe_convert  # noqa: E402
 import convert_legacy_common  # noqa: E402
@@ -6148,6 +6149,253 @@ def test_legacy_adapters(layout):
     return steps
 
 
+def _account_issue_pairs(issues):
+    pairs = []
+    for item in issues:
+        _assert(isinstance(item, dict), "account issue must be an object")
+        _assert(
+            list(item.keys()) == ["line", "code", "reason"],
+            "account issue keys/order mismatch: %r" % (list(item.keys()),),
+        )
+        _assert(
+            isinstance(item["line"], int) and not isinstance(item["line"], bool) and item["line"] >= 0,
+            "account issue line must be a non-negative integer",
+        )
+        _assert(
+            isinstance(item["code"], str) and item["code"] != "",
+            "account issue code must be a non-empty string",
+        )
+        _assert(
+            isinstance(item["reason"], str) and item["reason"] != "",
+            "account issue reason must be a non-empty string",
+        )
+        pairs.append({"line": item["line"], "code": item["code"]})
+    return pairs
+
+
+def test_account_init(layout):
+    skill_dir = layout["skill_dir"]
+    ref_path = os.path.join(skill_dir, "references", "rstar-account-init-v1.md")
+    _assert(os.path.isfile(ref_path), "missing references/rstar-account-init-v1.md")
+    with open(ref_path, "rb") as handle:
+        ref_bytes = handle.read()
+    _assert(b"\r" not in ref_bytes, "references/rstar-account-init-v1.md must use LF")
+    if layout["mode"] == "repo":
+        repo_root = os.path.dirname(os.path.dirname(skill_dir))
+        doc_path = os.path.join(repo_root, "docs", "import", "rstar-account-init-v1.md")
+        with open(doc_path, "rb") as handle:
+            doc_bytes = handle.read()
+        _assert(
+            ref_bytes == doc_bytes,
+            "references/rstar-account-init-v1.md differs from docs/import",
+        )
+    _assert(
+        validate_account_init.FORMAT_VERSION == "rstar-account-init-v1",
+        "account init format version mismatch",
+    )
+    _assert(
+        validate_account_init.FILE_MARKER == "#rstar-account-init-v1",
+        "account init marker mismatch",
+    )
+    _assert(
+        validate_account_init.HEADER_LINE
+        == "名称,类型,图标,币种,期初余额,信用卡额度,账单日,还款日,计入净资产",
+        "account init header mismatch",
+    )
+    _assert(
+        validate_account_init.MAX_FILE_BYTES == 64 * 1024 * 1024,
+        "account init 64 MiB limit mismatch",
+    )
+    _assert(validate_account_init.MAX_DATA_ROWS == 2000, "account init row limit mismatch")
+
+    template_path = os.path.join(skill_dir, "templates", "rstar-account-init-v1.csv")
+    _assert(os.path.isfile(template_path), "missing templates/rstar-account-init-v1.csv")
+    for ctx_rel in (
+        os.path.join("templates", "book-context.v1.json"),
+        os.path.join("examples", "sample-ledger-context.json"),
+    ):
+        ctx_obj = ledger_common.load_strict_context(os.path.join(skill_dir, ctx_rel))
+        result = validate_account_init.validate_account_init_file(template_path, ctx_obj)
+        _assert(
+            result["ok"] is True
+            and result["total"] == 8
+            and result["valid_rows"] == 8
+            and result["invalid_rows"] == 0
+            and result["issues"] == [],
+            "account init template failed validation with " + ctx_rel,
+        )
+
+    vec_path = os.path.join(skill_dir, "test-vectors", "account-init-cases.json")
+    _assert(os.path.isfile(vec_path), "missing test-vectors/account-init-cases.json")
+    with open(vec_path, "r", encoding="utf-8") as handle:
+        data = json.load(handle)
+    _assert(
+        data.get("schema") == "rstar-account-init-vectors-v1",
+        "account-init-cases.json schema mismatch",
+    )
+    contexts = data.get("contexts")
+    _assert(isinstance(contexts, dict), "account-init-cases.json missing contexts")
+    for ctx_name, ctx_data in contexts.items():
+        ledger_common.validate_strict_context(ctx_data)
+    cases = data.get("cases", [])
+    _assert(len(cases) >= 35, "expected >= 35 account init vectors, got %d" % len(cases))
+    seen_ids = set()
+    tmp = tempfile.mkdtemp(prefix="rstar-account-init-selftest-")
+    try:
+        input_path = os.path.join(tmp, "input-sensitive-SECRET.csv")
+        ctx_path = os.path.join(tmp, "ctx-sensitive-SECRET.json")
+        for index, case in enumerate(cases):
+            cid = case["id"]
+            _assert(cid not in seen_ids, "duplicate account vector id: " + cid)
+            seen_ids.add(cid)
+            if case.get("input_missing"):
+                if os.path.isfile(input_path):
+                    os.remove(input_path)
+            else:
+                if "content_source" in case:
+                    source_rel = case["content_source"].split("/")
+                    source_path = os.path.join(skill_dir, *source_rel)
+                    with open(source_path, "rb") as handle:
+                        payload_bytes = handle.read()
+                elif "content_base64" in case:
+                    payload_bytes = base64.b64decode(case["content_base64"])
+                else:
+                    _assert("content" in case, "vector %s missing content" % cid)
+                    payload_bytes = case["content"].encode("utf-8")
+                with open(input_path, "wb") as handle:
+                    handle.write(payload_bytes)
+            args = [input_path]
+            if not case.get("omit_context"):
+                if case.get("context_missing_file"):
+                    if os.path.isfile(ctx_path):
+                        os.remove(ctx_path)
+                elif "raw_context" in case:
+                    with open(ctx_path, "wb") as handle:
+                        handle.write(case["raw_context"].encode("utf-8"))
+                else:
+                    ctx_name = case.get("context", "cny")
+                    _assert(ctx_name in contexts, "vector %s unknown context" % cid)
+                    with open(ctx_path, "wb") as handle:
+                        handle.write(
+                            (
+                                json.dumps(
+                                    contexts[ctx_name],
+                                    ensure_ascii=False,
+                                    separators=(",", ":"),
+                                )
+                                + "\n"
+                            ).encode("utf-8")
+                        )
+                args.extend(["--ledger-context", ctx_path])
+            args.extend(case.get("extra_args", []))
+            args.append("--json")
+            override = case.get("override_max_file_bytes")
+            if override is not None:
+                saved_limit = validate_account_init.MAX_FILE_BYTES
+                validate_account_init.MAX_FILE_BYTES = override
+            try:
+                rc, out, err = _run_cli(validate_account_init.main, args)
+            finally:
+                if override is not None:
+                    validate_account_init.MAX_FILE_BYTES = saved_limit
+            _assert(rc == case["expect_rc"], "vector %s rc=%d expected %d: %s" % (cid, rc, case["expect_rc"], out + err))
+            _assert(err == "", "vector %s unexpected stderr: %r" % (cid, err))
+            lines = out.splitlines()
+            _assert(len(lines) == 1, "vector %s output must be one JSON line" % cid)
+            try:
+                result = json.loads(lines[0])
+            except ValueError:
+                raise TestFailure("vector %s output is not JSON" % cid)
+            _assert(
+                list(result.keys())
+                == ["ok", "format_version", "total", "valid_rows", "invalid_rows", "issues"],
+                "vector %s JSON keys/order mismatch" % cid,
+            )
+            _assert(
+                result["format_version"] == "rstar-account-init-v1",
+                "vector %s format_version mismatch" % cid,
+            )
+            _assert(
+                result["ok"] is case["expect_ok"],
+                "vector %s ok mismatch" % cid,
+            )
+            for key in ("total", "valid_rows", "invalid_rows"):
+                if key in case:
+                    _assert(
+                        result[key] == case[key],
+                        "vector %s %s=%r expected %r" % (cid, key, result[key], case[key]),
+                    )
+            _assert(
+                result["valid_rows"] + result["invalid_rows"] == result["total"],
+                "vector %s valid+invalid != total" % cid,
+            )
+            issues = result["issues"]
+            _assert(isinstance(issues, list) and len(issues) <= 200, "vector %s issues invalid count" % cid)
+            pairs = _account_issue_pairs(issues)
+            if "expect_issues" in case:
+                _assert(
+                    pairs == case["expect_issues"],
+                    "vector %s issues=%r expected %r" % (cid, pairs, case["expect_issues"]),
+                )
+            if "expect_issue_count" in case:
+                _assert(
+                    len(issues) == case["expect_issue_count"],
+                    "vector %s issue count=%d expected %d" % (cid, len(issues), case["expect_issue_count"]),
+                )
+            if "expect_first_issue" in case:
+                _assert(
+                    pairs and pairs[0] == case["expect_first_issue"],
+                    "vector %s first issue mismatch" % cid,
+                )
+            if "expect_last_issue" in case:
+                _assert(
+                    pairs and pairs[-1] == case["expect_last_issue"],
+                    "vector %s last issue mismatch" % cid,
+                )
+            combined = out + err
+            for forbidden in (input_path, ctx_path, os.path.basename(input_path), os.path.basename(ctx_path)):
+                _assert(
+                    forbidden not in combined,
+                    "vector %s echoed sensitive path" % cid,
+                )
+            for token in case.get("forbidden", []):
+                _assert(
+                    token not in combined,
+                    "vector %s echoed sensitive value" % cid,
+                )
+
+        # Minimal CLI behavior outside the vectors: usage, missing input, non-JSON.
+        rc, out, err = _run_cli(validate_account_init.main, ["--help"])
+        _assert(rc == 0 and "validate_account_init.py" in out and err == "", "account init --help failed")
+        rc, out, err = _run_cli(validate_account_init.main, ["--unknown-option"])
+        _assert(rc == 2 and out == "" and "error: unknown option" in err, "account init unknown option failed")
+        valid_ctx_path = os.path.join(skill_dir, "examples", "sample-ledger-context.json")
+        rc, out, err = _run_cli(
+            validate_account_init.main, ["--ledger-context", valid_ctx_path, "--json"]
+        )
+        _assert(rc == 2 and out == "" and "missing input file path" in err, "account init missing input failed")
+        rc, out, err = _run_cli(
+            validate_account_init.main, [template_path, "--ledger-context", valid_ctx_path]
+        )
+        _assert(
+            rc == 0
+            and out == "OK rstar-account-init-v1 total=8 valid_rows=8 invalid_rows=0\n"
+            and err == "",
+            "account init non-JSON success output mismatch",
+        )
+        rc, out, err = _run_cli(validate_account_init.main, [template_path])
+        _assert(
+            rc == 2
+            and out == ""
+            and "context_required" in err
+            and "usage: validate_account_init.py" in err,
+            "account init non-JSON missing context output mismatch",
+        )
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return len(cases)
+
+
 def main(argv):
     root = os.getcwd()
     idx = 0
@@ -6194,6 +6442,7 @@ def main(argv):
         n_legacy = test_legacy_adapters(layout)
         n_photo_examples = test_photo_examples(layout)
         n_photo_vectors = test_photo_vectors(layout)
+        n_account_vectors = test_account_init(layout)
     except TestFailure as exc:
         sys.stderr.write("FAIL: " + str(exc) + "\n")
         return 1
@@ -6206,7 +6455,7 @@ def main(argv):
     sys.stdout.write("photo-package-v2.md sha256: %s\n" % photo_v2_digest)
     sys.stdout.write("standard-ledger-v2.md sha256: %s\n" % v2_digest)
     sys.stdout.write(
-        "self_test (%s): PASS (scripts=%d, samples=%d, vectors=%d, security=%d, roundtrip_privacy=%d, strict_context=%d, wizard=%d, safe_convert=%d, legacy_adapters=%d, photo_examples=%d, photo_vectors=%d)\n"
+        "self_test (%s): PASS (scripts=%d, samples=%d, vectors=%d, security=%d, roundtrip_privacy=%d, strict_context=%d, wizard=%d, safe_convert=%d, legacy_adapters=%d, photo_examples=%d, photo_vectors=%d, account_vectors=%d)\n"
         % (
             layout["mode"],
             n_scripts,
@@ -6220,6 +6469,7 @@ def main(argv):
             n_legacy,
             n_photo_examples,
             n_photo_vectors,
+            n_account_vectors,
         )
     )
     return 0

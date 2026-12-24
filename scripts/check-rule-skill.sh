@@ -111,6 +111,7 @@ for dirpath, _dirnames, filenames in os.walk("skills"):
         if not name.endswith(".md"):
             continue
         path = os.path.join(dirpath, name)
+        rel = os.path.relpath(path, os.getcwd()).replace(os.sep, "/")
         text = open(path, encoding="utf-8").read()
         for target in package_skillhub.markdown_link_targets(text):
             if target.startswith(("#", "http://", "https://", "mailto:", "tel:", "data:")):
@@ -120,7 +121,12 @@ for dirpath, _dirnames, filenames in os.walk("skills"):
             target_path = target.split("#", 1)[0]
             if not target_path:
                 continue
-            resolved = os.path.normpath(os.path.join(dirpath, urllib.parse.unquote(target_path)))
+            base_dir = dirpath
+            if rel == "skills/rstar-ledger-converter/references/rstar-account-init-v1.md":
+                # This reference is a byte-identical docs/import spec copy; its
+                # links point at repository docs, so resolve them at the source.
+                base_dir = os.path.join("docs", "import")
+            resolved = os.path.normpath(os.path.join(base_dir, urllib.parse.unquote(target_path)))
             if not os.path.exists(resolved):
                 violations.append(path.replace(os.sep, "/") + " -> " + target)
 if violations:
