@@ -1,6 +1,6 @@
 # 账户初始化包规范与接口（rstar-account-init-v1）
 
-- 状态：合同依据 [ADR-0097](../adr/ADR-0097-account-init-package.md) 已批；**Storage 解析/预检/单事务 upsert/导出与 Bridge API/DTO、FRB 绑定、双 ABI `.so` 已由 93-P2-7 落地**。账户初始化页面与其余页面级 l10n 归 93-P2-11，Skill 模板/校验/教程归 93-P2-8；**页面 UI 与 Skill 尚未交付，不表示入口已上线**。
+- 状态：合同依据 [ADR-0097](../adr/ADR-0097-account-init-package.md) 已批；**Storage 解析/预检/单事务 upsert/导出与 Bridge API/DTO、FRB 绑定、双 ABI `.so` 已由 93-P2-7 落地**。**账户初始化页面的导入审阅/确认、导出入口与页面级 l10n 已由 93-P2-11 落地**（`app/lib/src/pages/import_export_page.dart`、`app/lib/src/l10n.dart`），Skill 模板/校验/教程归 93-P2-8；本次无连接设备/模拟器，未执行真机截图验收。
 - 互引：[`import-missing-items.md`](import-missing-items.md)（Q2 缺项确认建项）、[`import-preflight-and-skip.md`](import-preflight-and-skip.md)（Q4 预检/坏行跳过）、[ADR-0097](../adr/ADR-0097-account-init-package.md)、[ADR-0098](../adr/ADR-0098-import-missing-items-confirm-and-create.md)。
 - 本文件是非冻结格式与接口文档；不改 `standard-ledger-v1*`、`standard-ledger-v2*`、`photo-package-v1*` 等冻结规范字节，也不新增 schema 迁移/表。
 
@@ -154,9 +154,16 @@ pub fn account_init_export(dir: String, book_id: i64)
 
 - 示例仅演示格式；名称含逗号/引号/换行时必须按 RFC 4180 加引号并双写引号，例如 `"餐饮,账户"`。
 - 导入前 App 必须展示目标账本名并要求用户确认；预览中的名称/图标等仅用于本地确认页，不写日志/外部。
+- **App 审阅/确认/导出 UI（93-P2-11 已落地）**：
+  - 「导入账户初始化清单」选文件后只读调用 `accountInitPreflight`，确认前不调用提交、不写库/批次/指纹；审阅页显示「将应用到：<账本名>」（取预检返回的当前账本名）与默认未勾选的目标确认、文件名、`total/createCount/keepCount/updateCandidateCount/invalidRows` 五计数；`items` 以虚拟滚动列表展示行号、名称、账户类型短标签、图标（空不显示占位）、币种、期初与信用卡额度（整数分格式化，0 额度显示「无」）、账单日/还款日（0 显示「无」）、是否计入净资产与动作标签；`openingIgnored=true` 的已有账户显著提示「已有账户：期初不修改」。
+  - 只有 `UpdateCandidate` 行显示默认未勾选的「更新此账户属性」复选框；提交 `accountInitCommit(path, expectedSourceSha256, updateExistingNames)` 时名单按 `items` 顺序取 trim 后名称去重，只含已勾选且有效的已有账户。`invalidRows>0` 显示「清单有错误，修正源文件后重新导入」与脱敏 `issues`（行号+本地化短句、可展开 `reason`，最多 200 条，不提供跳过勾选）并禁用提交；`total<=0` 或 `items` 为空提示无账户并禁用提交。页面仅显示顺序流程提示，不承诺与流水同事务合并，不提供撤销账户初始化按钮。
+  - 仅目标已确认、`invalidRows==0`、`total>0` 且列表非空时可确认；提交中显示进度并禁用操作。成功显示「新建 X，更新 Y，保持不动 Z」与总数、轻提示成功并关闭审阅，不调用批次刷新、不写导入批次、不提供撤销；仅 `cacheCopy=true` 的缓存副本在取消/成功/离页时清理，用户源文件不删。
+  - 提交返回 `invalidRows>0` 报告按失败零写入处理（显示本地化 issues、不显示成功）；`preflight_stale`（「文件已变化，请重新预检后再确认」+ 重新预检）、`update_selection_invalid`、各文件/行/FX 错误、`*_version_unsupported`（「此文件需要新版 Rstar，请升级后再导入」）与未知码均映射本地化短句，不回显原始码/路径/异常原文。
+  - 「导出账户初始化清单」只读调用 `accountInitExport(dir, bookId)`（当前账本 id、现有备份目录与 SAF 保存，建议名 `rstar-account-init-v1.csv`）；成功提示已导出账户数，取消保存提示已取消并清理临时文件；`account_export_duplicate_name` 字面码本地化提示「有同名存活账户，请先到账户管理改名或合并后再导出」，零文件、不调用保存；其它导出错误本地化兜底。
+  - 回归见 `app/test/account_init_ui_test.dart`、`app/test/export_notice_ui_test.dart`、`app/test/l10n_test.dart`；真机/模拟器截图因本次无设备未执行（如实记录）。
 
 ## 7. 验收与测试位置
 
 - Storage 回归：`crates/rstar-storage/tests/account_init.rs`（8 类型/字段/主币/负零期初、已有默认保持与显式更新、幂等重跑、行级与文件级负例零写入、SHA/更新名单错误、SQLite trigger 注入 insert/update 回滚、导出往返与脱敏/同名阻断/软删与跨账本隔离、零位小数币种）。
 - Bridge 回归：`crates/rstar-bridge/src/api/tests/item93_p2_7_tests.rs`（当前账本预检只读/提交/幂等、行错报告零写入、无效名单与文件错误前缀、导出/同名字面错误零文件/空账本往返/隐私字段省略、先初始化再流水与先 Q2 建账户再初始化顺序衔接、当前账本切换与旧外币只读写门拒绝）。
-- FRB 生成物、双 ABI `.so` 与 `scripts/native-artifacts.lock` 随本卡刷新；`scripts/test-floor.txt` 只升。UI/截图与中英文案接线归 93-P2-11，Skill 模板/校验/教程归 93-P2-8。
+- FRB 生成物、双 ABI `.so` 与 `scripts/native-artifacts.lock` 随本卡刷新；`scripts/test-floor.txt` 只升。页面 UI 与中英文案接线已由 93-P2-11 落地（见 §6 与上述回归），Skill 模板/校验/教程归 93-P2-8；真机截图因无设备未执行。

@@ -26,6 +26,7 @@ import '../calendar.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/grouped_list_tile.dart';
+import '../design/components/money_text.dart';
 import '../design/components/picker_sheet.dart';
 import '../design/components/section_header.dart';
 import '../design/tokens.dart';
@@ -65,7 +66,7 @@ Future<bool?> runExportWithTempCleanup({
     if (tmp != null && tmp.isNotEmpty) {
       try {
         final f = File(tmp);
-        if (await f.exists()) await f.delete();
+        if (f.existsSync()) f.deleteSync();
       } catch (_) {}
     }
   }
@@ -183,6 +184,120 @@ int? _duplicateBatchId(Object error) {
   return code == null ? null : int.tryParse(code.group(1)!);
 }
 
+/// 推荐导出文件名（账户初始化包）。
+const String kAccountInitExportFileName = 'rstar-account-init-v1.csv';
+
+String _firstErrorCode(String message) {
+  final prefixed = RegExp(r'(?:CSV_ERR|XLSX_ERR|FX_ERR):([a-z0-9_]+)')
+      .firstMatch(message);
+  if (prefixed != null) return prefixed.group(1)!;
+  final bare = RegExp(r'^\s*([a-z0-9_]+)(?::|\s|(?![a-z0-9_]))')
+      .firstMatch(message);
+  return bare?.group(1) ?? '';
+}
+
+bool _isVersionUnsupportedCode(String code) =>
+    code == 'account_init_version_unsupported' ||
+    code == 'standard_ledger_version_unsupported' ||
+    code.endsWith('_version_unsupported');
+
+String? _accountInitCodeText(String code, RstarStrings s) => switch (code) {
+  'account_init_version_unsupported' ||
+  'standard_ledger_version_unsupported' => s.accountInitErrVersionUnsupported,
+  'account_export_duplicate_name' => s.accountInitErrExportDuplicateName,
+  'preflight_stale' => s.accountInitErrPreflightStale,
+  'update_selection_invalid' => s.accountInitErrUpdateSelectionInvalid,
+  'invalid_header' => s.accountInitErrInvalidHeader,
+  'invalid_utf8' => s.accountInitErrInvalidUtf8,
+  'too_many_rows' => s.accountInitErrTooManyRows,
+  'invalid_csv' => s.accountInitErrInvalidCsv,
+  'io' => s.accountInitErrIo,
+  'currency_invalid' => s.accountInitErrCurrencyInvalid,
+  'account_name_invalid' => s.accountInitErrNameInvalid,
+  'account_dup_in_file' => s.accountInitErrDupInFile,
+  'account_type_invalid' => s.accountInitErrTypeInvalid,
+  'account_icon_too_long' => s.accountInitErrIconTooLong,
+  'account_opening_invalid' => s.accountInitErrOpeningInvalid,
+  'account_limit_invalid' => s.accountInitErrLimitInvalid,
+  'account_billing_date_invalid' => s.accountInitErrBillingDateInvalid,
+  'account_repay_date_invalid' => s.accountInitErrRepayDateInvalid,
+  'account_field_not_allowed' => s.accountInitErrFieldNotAllowed,
+  'include_in_net_invalid' => s.accountInitErrIncludeInNetInvalid,
+  'account_ambiguous' => s.accountInitErrAmbiguous,
+  'column_count' => s.accountInitErrColumnCount,
+  _ => null,
+};
+
+/// 账户初始化行级问题短句；未知码回退后端脱敏说明或通用短句，不回显原始码。
+@visibleForTesting
+String accountInitIssueText(String code, String reason, RstarStrings s) {
+  final raw = code.trim();
+  final normalized = raw.contains(':') ? raw.split(':').last.trim() : raw;
+  final mapped = _accountInitCodeText(normalized, s);
+  if (mapped != null) return mapped;
+  final trimmedReason = reason.trim();
+  if (trimmedReason.isNotEmpty &&
+      trimmedReason != raw &&
+      trimmedReason != normalized) {
+    return trimmedReason;
+  }
+  return s.accountInitErrGeneric;
+}
+
+/// 账户初始化预检/提交/导出异常短句；不把原始异常或路径透给用户。
+@visibleForTesting
+String accountInitErrorText(Object error, RstarStrings s, {String? fallback}) {
+  final message = errorText(error);
+  final code = _firstErrorCode(message);
+  final mapped = _accountInitCodeText(code, s);
+  if (mapped != null) return mapped;
+  if (_isVersionUnsupportedCode(code) ||
+      message.contains('version_unsupported')) {
+    return s.accountInitErrVersionUnsupported;
+  }
+  if (message.contains('FX_ERR:')) return fxErrorText(error, s);
+  return fallback ?? s.accountInitErrGeneric;
+}
+
+/// 标准表导入预检/提交异常短句：版本拒绝优先，其余沿用既有 userError 映射。
+@visibleForTesting
+String pageImportErrorText(Object error, RstarStrings s, {String? fallback}) {
+  final message = errorText(error);
+  final code = _firstErrorCode(message);
+  if (_isVersionUnsupportedCode(code) ||
+      message.contains('version_unsupported')) {
+    return s.accountInitErrVersionUnsupported;
+  }
+  return userError(error, s, fallback: fallback);
+}
+
+/// v2 导出触发原因短句；未知码兜底通用短句，不回显原始码。
+@visibleForTesting
+String exportV2ReasonText(String code, RstarStrings s) => switch (code.trim()) {
+  'v2_trigger_refund' => s.v2ReasonRefund,
+  'v2_trigger_refund_diff' => s.v2ReasonRefundDiff,
+  'v2_trigger_target_amount' => s.v2ReasonTargetAmount,
+  'v2_trigger_combo' => s.v2ReasonCombo,
+  'v2_trigger_due_date' => s.v2ReasonDueDate,
+  'v2_trigger_fee_included' => s.v2ReasonFeeIncluded,
+  'v2_trigger_import_key' => s.v2ReasonImportKey,
+  'v2_trigger_is_reimburse' => s.v2ReasonIsReimburse,
+  'v2_trigger_loan_role' => s.exportWarningLoanRoleCustom,
+  _ => s.exportV2ReasonUnknown,
+};
+
+/// 导出预检 warning 短句；未知码兜底通用短句，不回显原始码。
+@visibleForTesting
+String exportWarningText(String code, RstarStrings s) => switch (code.trim()) {
+  'export_transfer_category_ignored' => s.exportWarningTransferCategoryIgnored,
+  'export_category_missing' => s.exportWarningCategoryMissing,
+  'export_import_key_plaintext_omitted' =>
+    s.exportWarningImportKeyPlaintextOmitted,
+  'export_refund_group_out_of_scope' => s.exportWarningRefundGroupOutOfScope,
+  'v2_trigger_loan_role' => s.exportWarningLoanRoleCustom,
+  _ => s.exportWarningUnknown,
+};
+
 bool _isPhotoErrorCode(Object error, String code) =>
     errorText(error).contains('PHOTO_PKG_ERR:$code') ||
     errorText(error).contains('PHOTO_EXPORT_ERR:$code');
@@ -228,6 +343,12 @@ class PhotoPackageGateway {
     this.importPreflightFn,
     this.importCommitSkippingFn,
     this.importCommitWithPlanFn,
+    this.backupDirFn,
+    this.exportCsvFn,
+    this.exportXlsxFn,
+    this.accountInitPreflightFn,
+    this.accountInitCommitFn,
+    this.accountInitExportFn,
   });
 
   final Future<AppInfo> Function()? openDbFn;
@@ -302,6 +423,36 @@ class PhotoPackageGateway {
     required Int64List skippedLines,
   })?
   importCommitWithPlanFn;
+  final Future<String> Function()? backupDirFn;
+  final Future<CsvExportDto> Function({
+    required String dir,
+    required int bookId,
+    required int startMs,
+    required int endMs,
+    required int utcOffsetMs,
+  })?
+  exportCsvFn;
+  final Future<ExportFileDto> Function({
+    required String dir,
+    required int bookId,
+    required int startMs,
+    required int endMs,
+    required int utcOffsetMs,
+  })?
+  exportXlsxFn;
+  final Future<AccountInitPreflightDto> Function(String path)?
+  accountInitPreflightFn;
+  final Future<AccountInitReportDto> Function({
+    required String path,
+    required String expectedSourceSha256,
+    required List<String> updateExistingNames,
+  })?
+  accountInitCommitFn;
+  final Future<AccountInitExportDto> Function({
+    required String dir,
+    required int bookId,
+  })?
+  accountInitExportFn;
 
   Future<AppInfo> openDb() => openDbFn?.call() ?? ensureDb();
 
@@ -372,6 +523,80 @@ class PhotoPackageGateway {
         itemResolutions: itemResolutions,
         skippedLines: skippedLines,
       );
+
+  Future<String> backupDir() async =>
+      backupDirFn != null ? backupDirFn!() : BackupService.backupDir();
+
+  Future<CsvExportDto> exportCsvFile({
+    required String dir,
+    required int bookId,
+    required int startMs,
+    required int endMs,
+    required int utcOffsetMs,
+  }) =>
+      exportCsvFn?.call(
+        dir: dir,
+        bookId: bookId,
+        startMs: startMs,
+        endMs: endMs,
+        utcOffsetMs: utcOffsetMs,
+      ) ??
+      exportCsv(
+        dir: dir,
+        bookId: bookId,
+        startMs: startMs,
+        endMs: endMs,
+        utcOffsetMs: utcOffsetMs,
+      );
+
+  Future<ExportFileDto> exportXlsxFile({
+    required String dir,
+    required int bookId,
+    required int startMs,
+    required int endMs,
+    required int utcOffsetMs,
+  }) =>
+      exportXlsxFn?.call(
+        dir: dir,
+        bookId: bookId,
+        startMs: startMs,
+        endMs: endMs,
+        utcOffsetMs: utcOffsetMs,
+      ) ??
+      exportXlsx(
+        dir: dir,
+        bookId: bookId,
+        startMs: startMs,
+        endMs: endMs,
+        utcOffsetMs: utcOffsetMs,
+      );
+
+  Future<AccountInitPreflightDto> preflightAccountInit({
+    required String path,
+  }) => accountInitPreflightFn?.call(path) ?? accountInitPreflight(path: path);
+
+  Future<AccountInitReportDto> commitAccountInit({
+    required String path,
+    required String expectedSourceSha256,
+    required List<String> updateExistingNames,
+  }) =>
+      accountInitCommitFn?.call(
+        path: path,
+        expectedSourceSha256: expectedSourceSha256,
+        updateExistingNames: updateExistingNames,
+      ) ??
+      accountInitCommit(
+        path: path,
+        expectedSourceSha256: expectedSourceSha256,
+        updateExistingNames: updateExistingNames,
+      );
+
+  Future<AccountInitExportDto> exportAccountInit({
+    required String dir,
+    required int bookId,
+  }) =>
+      accountInitExportFn?.call(dir: dir, bookId: bookId) ??
+      accountInitExport(dir: dir, bookId: bookId);
 
   Future<List<ImportBatchDto>> listBatches(int bookId, int limit) =>
       listBatchesFn?.call(bookId, limit) ??
@@ -545,6 +770,10 @@ class _ImportExportPageState extends State<ImportExportPage> {
   int _importCreatedCategories = 0;
   int _importCreatedMembers = 0;
   _StandardImportState? _standardImport;
+  _AccountInitState? _accountInit;
+  AccountInitReportDto? _accountInitResult;
+  String? _accountInitResultName;
+  _ExportNotice? _exportNotice;
   List<ImportBatchDto> _batches = const <ImportBatchDto>[];
   String? _error;
   String? _errorDiagnostic;
@@ -590,6 +819,11 @@ class _ImportExportPageState extends State<ImportExportPage> {
       for (final choice in standard.choices) {
         choice.dispose();
       }
+    }
+    final accountInit = _accountInit;
+    _accountInit = null;
+    if (accountInit != null) {
+      _cleanupCacheCopy(accountInit.path, accountInit.cacheCopy);
     }
     final importId = _photoImportSessionId;
     if (importId != null) {
@@ -670,9 +904,6 @@ class _ImportExportPageState extends State<ImportExportPage> {
     });
   }
 
-  Future<bool?> _saveFileAsDetailed(String srcPath, String name) =>
-      _saveFileAsTriState(srcPath, name);
-
   int get _offsetMs => DateTime.now().timeZoneOffset.inMilliseconds;
 
   TimeWindow _monthWindow(int monthStart) =>
@@ -692,6 +923,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
   }
 
   Future<void> _exportCsv() async {
+    if (_busy) return;
     final s = stringsOf(context);
     final picked = await _pickExportRange(s.exportCsvTitle);
     if (picked == null || !mounted) return;
@@ -702,10 +934,11 @@ class _ImportExportPageState extends State<ImportExportPage> {
       _error = null;
       _errorDiagnostic = null;
       _retry = null;
+      _exportNotice = null;
     });
     try {
-      final info = await ensureDb();
-      final dir = await BackupService.backupDir();
+      final info = await _g.openDb();
+      final dir = await _g.backupDir();
       final rangeLabel = switch (rangeKind) {
         0 => s.exportRangeMonth,
         1 => s.exportRangeYear,
@@ -715,21 +948,31 @@ class _ImportExportPageState extends State<ImportExportPage> {
       final suggested =
           '${s.appName}-$rangeLabel-${DateTime.now().millisecondsSinceEpoch}.csv';
       var rows = 0;
+      CsvExportDto? resultDto;
       final saved = await runExportWithTempCleanup(
         exportTempFile: () async {
-          final result = await exportCsv(
+          final result = await _g.exportCsvFile(
             dir: dir,
-            bookId: info.bookId,
+            bookId: info.bookId.toInt(),
             startMs: start,
             endMs: end,
             utcOffsetMs: _offsetMs,
           );
-          rows = result.rows;
+          resultDto = result;
+          rows = result.rows.toInt();
           return result.path;
         },
-        saveFile: (path) => _saveFileAsDetailed(path, suggested),
+        saveFile: (path) => _g.saveFileAs(path, suggested),
       );
       if (!mounted) return;
+      if (saved == true && resultDto != null) {
+        final notice = _ExportNotice.fromCsv(resultDto!, suggested);
+        if (notice.hasNotice) {
+          setState(() {
+            _exportNotice = notice;
+          });
+        }
+      }
       _toast(
         saved == true
             ? s.exportCsvDone(rows)
@@ -739,9 +982,11 @@ class _ImportExportPageState extends State<ImportExportPage> {
       );
     } catch (e) {
       if (!mounted) return;
+      final message = userError(e, s);
       setState(() {
-        _error = userError(e, s);
+        _error = message;
         _retry = _exportCsv;
+        _exportNotice = null;
       });
       _revealError();
       _toast(userError(e, s, fallback: s.importExportFailed));
@@ -756,6 +1001,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
   }
 
   Future<void> _exportXlsx() async {
+    if (_busy) return;
     final s = stringsOf(context);
     final picked = await _pickExportRange(s.exportXlsxTitle);
     if (picked == null || !mounted) return;
@@ -766,28 +1012,39 @@ class _ImportExportPageState extends State<ImportExportPage> {
       _error = null;
       _errorDiagnostic = null;
       _retry = null;
+      _exportNotice = null;
     });
     try {
-      final info = await ensureDb();
-      final dir = await BackupService.backupDir();
+      final info = await _g.openDb();
+      final dir = await _g.backupDir();
       final suggested =
           '${s.appName}-${DateTime.now().millisecondsSinceEpoch}.xlsx';
       var rows = 0;
+      ExportFileDto? resultDto;
       final saved = await runExportWithTempCleanup(
         exportTempFile: () async {
-          final result = await exportXlsx(
+          final result = await _g.exportXlsxFile(
             dir: dir,
-            bookId: info.bookId,
+            bookId: info.bookId.toInt(),
             startMs: start,
             endMs: end,
             utcOffsetMs: _offsetMs,
           );
-          rows = result.rows;
+          resultDto = result;
+          rows = result.rows.toInt();
           return result.path;
         },
-        saveFile: (path) => _saveFileAsDetailed(path, suggested),
+        saveFile: (path) => _g.saveFileAs(path, suggested),
       );
       if (!mounted) return;
+      if (saved == true && resultDto != null) {
+        final notice = _ExportNotice.fromXlsx(resultDto!, suggested);
+        if (notice.hasNotice) {
+          setState(() {
+            _exportNotice = notice;
+          });
+        }
+      }
       _toast(
         saved == true
             ? s.exportCsvDone(rows)
@@ -797,9 +1054,11 @@ class _ImportExportPageState extends State<ImportExportPage> {
       );
     } catch (e) {
       if (!mounted) return;
+      final message = userError(e, s);
       setState(() {
-        _error = userError(e, s);
+        _error = message;
         _retry = _exportXlsx;
+        _exportNotice = null;
       });
       _revealError();
       _toast(userError(e, s, fallback: s.importExportFailed));
@@ -817,7 +1076,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
     final s = stringsOf(context);
     var monthStart = 1;
     try {
-      final info = await ensureDb();
+      final info = await _g.openDb();
       monthStart = info.monthStart;
     } catch (_) {
       // 未打开 DB 时回退自然月 1 日，避免弹层阻塞。
@@ -935,7 +1194,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
       pickedCacheCopy = false;
     } catch (e) {
       if (!mounted) return;
-      final message = userError(e, s, fallback: s.importExportFailed);
+      final message = pageImportErrorText(e, s, fallback: s.importExportFailed);
       setState(() {
         _error = message;
         _errorDiagnostic = null;
@@ -985,7 +1244,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
       });
     } catch (e) {
       if (!mounted) return;
-      final message = userError(e, s, fallback: s.importExportFailed);
+      final message = pageImportErrorText(e, s, fallback: s.importExportFailed);
       setState(() {
         st.error = message;
       });
@@ -1018,6 +1277,271 @@ class _ImportExportPageState extends State<ImportExportPage> {
     });
   }
 
+  Future<void> _importAccountInit() async {
+    if (_busy || _standardImport != null || _accountInit != null) return;
+    final s = stringsOf(context);
+    setState(() {
+      _busy = true;
+      _running = s.accountInitChecking;
+      _error = null;
+      _errorDiagnostic = null;
+      _retry = null;
+      _accountInitResult = null;
+      _accountInitResultName = null;
+    });
+    String? pickedPath;
+    var pickedCacheCopy = false;
+    try {
+      final picked = await _g.pickFile();
+      if (!mounted || picked.cancelled) return;
+      final path = picked.path;
+      if (path == null || path.isEmpty) {
+        _toast('${s.pickFileFailed}（${picked.errorCode}）');
+        return;
+      }
+      pickedPath = path;
+      pickedCacheCopy = picked.cacheCopy;
+      final name = picked.name.isNotEmpty ? picked.name : _fileNameOf(path);
+      final preflight = await _g.preflightAccountInit(path: path);
+      if (!mounted) return;
+      _clearAccountInit();
+      setState(() {
+        _accountInit = _AccountInitState(
+          path: path,
+          displayName: name,
+          cacheCopy: pickedCacheCopy,
+          preflight: preflight,
+        );
+      });
+      pickedPath = null;
+      pickedCacheCopy = false;
+    } catch (e) {
+      if (!mounted) return;
+      final message = accountInitErrorText(e, s);
+      setState(() {
+        _error = message;
+        _errorDiagnostic = null;
+        _retry = _importAccountInit;
+      });
+      _revealError();
+    } finally {
+      _cleanupCacheCopy(pickedPath, pickedCacheCopy);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _running = null;
+        });
+      }
+    }
+  }
+
+  Future<void> _repreflightAccountInit() async {
+    final st = _accountInit;
+    if (st == null || st.submitting || _busy) return;
+    final s = stringsOf(context);
+    final path = st.path;
+    final name = st.displayName;
+    final cacheCopy = st.cacheCopy;
+    setState(() {
+      _busy = true;
+      _running = s.accountInitChecking;
+      _error = null;
+      _errorDiagnostic = null;
+      _retry = null;
+    });
+    try {
+      final preflight = await _g.preflightAccountInit(path: path);
+      if (!mounted) return;
+      _clearAccountInit();
+      setState(() {
+        _accountInit = _AccountInitState(
+          path: path,
+          displayName: name,
+          cacheCopy: cacheCopy,
+          preflight: preflight,
+        );
+      });
+    } catch (e) {
+      if (!mounted) return;
+      final message = accountInitErrorText(e, s);
+      setState(() {
+        st.error = message;
+        st.errorIssues = const <CsvRowIssueDto>[];
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _running = null;
+        });
+      }
+    }
+  }
+
+  void _cancelAccountInit() {
+    final st = _accountInit;
+    if (st == null || st.submitting) return;
+    _cleanupCacheCopy(st.path, st.cacheCopy);
+    _clearAccountInit();
+    if (mounted) setState(() {});
+  }
+
+  void _clearAccountInit() {
+    _accountInit = null;
+  }
+
+  bool _canSubmitAccountInit(RstarStrings s, _AccountInitState st) {
+    if (st.submitting || _busy || st.error != null) return false;
+    final pre = st.preflight;
+    if (!st.targetConfirmed) return false;
+    if (pre.invalidRows.toInt() > 0) return false;
+    if (pre.total.toInt() <= 0 || pre.items.isEmpty) return false;
+    return true;
+  }
+
+  List<String> _selectedAccountInitUpdates(_AccountInitState st) {
+    final picked = <String>{};
+    final out = <String>[];
+    for (final item in st.preflight.items) {
+      if (item.action != AccountInitActionDto.updateCandidate) continue;
+      final name = item.name.trim();
+      if (name.isEmpty || !st.selectedUpdateNames.contains(name)) continue;
+      if (picked.add(name)) out.add(name);
+    }
+    return out;
+  }
+
+  Future<void> _submitAccountInit() async {
+    final st = _accountInit;
+    if (st == null) return;
+    final s = stringsOf(context);
+    if (st.submitting || !_canSubmitAccountInit(s, st)) return;
+    setState(() {
+      st.submitting = true;
+      st.error = null;
+      st.errorIssues = const <CsvRowIssueDto>[];
+      _busy = true;
+      _running = s.accountInitApplying;
+      _error = null;
+      _errorDiagnostic = null;
+      _retry = null;
+    });
+    final path = st.path;
+    final cacheCopy = st.cacheCopy;
+    final displayName = st.displayName;
+    final expectedSha = st.preflight.sourceSha256;
+    final updates = _selectedAccountInitUpdates(st);
+    try {
+      final report = await _g.commitAccountInit(
+        path: path,
+        expectedSourceSha256: expectedSha,
+        updateExistingNames: updates,
+      );
+      if (!mounted) return;
+      if (report.invalidRows.toInt() > 0) {
+        setState(() {
+          st.submitting = false;
+          st.error = s.accountInitRejected;
+          st.errorIssues = report.issues;
+          _busy = false;
+          _running = null;
+        });
+        return;
+      }
+      _cleanupCacheCopy(path, cacheCopy);
+      if (_accountInit == st) _clearAccountInit();
+      setState(() {
+        _accountInitResult = report;
+        _accountInitResultName = displayName;
+        _busy = false;
+        _running = null;
+      });
+      _toast(
+        s.accountInitDone(
+          report.created.toInt(),
+          report.updated.toInt(),
+          report.kept.toInt(),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      final message = accountInitErrorText(e, s);
+      setState(() {
+        st.submitting = false;
+        st.error = message;
+        st.errorIssues = const <CsvRowIssueDto>[];
+        _busy = false;
+        _running = null;
+      });
+    }
+  }
+
+  void _dismissAccountInitResult() {
+    if (mounted) {
+      setState(() {
+        _accountInitResult = null;
+        _accountInitResultName = null;
+      });
+    }
+  }
+
+  Future<void> _exportAccountInit() async {
+    if (_busy) return;
+    final s = stringsOf(context);
+    setState(() {
+      _busy = true;
+      _running = s.accountInitExporting;
+      _error = null;
+      _errorDiagnostic = null;
+      _retry = null;
+    });
+    try {
+      final info = await _g.openDb();
+      final dir = await _g.backupDir();
+      var accounts = 0;
+      final saved = await runExportWithTempCleanup(
+        exportTempFile: () async {
+          final result = await _g.exportAccountInit(
+            dir: dir,
+            bookId: info.bookId.toInt(),
+          );
+          accounts = result.accounts.toInt();
+          return result.path;
+        },
+        saveFile: (path) => _g.saveFileAs(path, kAccountInitExportFileName),
+      );
+      if (!mounted) return;
+      if (saved == true) {
+        _toast(s.accountInitExportDone(accounts));
+      } else if (saved == false) {
+        _toast(s.exportCancelled);
+      } else {
+        _toast(s.backupSaveFailed);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      final message = accountInitErrorText(
+        e,
+        s,
+        fallback: s.accountInitExportFailed,
+      );
+      setState(() {
+        _error = message;
+        _errorDiagnostic = null;
+        _retry = _exportAccountInit;
+      });
+      _revealError();
+      _toast(message);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _running = null;
+        });
+      }
+    }
+  }
+
   void _resetImportCreated() {
     _importCreatedAccounts = 0;
     _importCreatedGroups = 0;
@@ -1033,11 +1557,15 @@ class _ImportExportPageState extends State<ImportExportPage> {
     } catch (_) {}
   }
 
-  Future<void> _copyText(String text, RstarStrings s) async {
+  Future<void> _copyText(
+    String text,
+    RstarStrings s, {
+    String? copiedToast,
+  }) async {
     try {
       await Clipboard.setData(ClipboardData(text: text));
       if (!mounted) return;
-      _toast(s.importReportCopied);
+      _toast(copiedToast ?? s.importReportCopied);
     } catch (_) {
       if (!mounted) return;
       _toast(s.importCopyFailed);
@@ -1046,8 +1574,37 @@ class _ImportExportPageState extends State<ImportExportPage> {
 
   void _copyError(RstarStrings s, String? message) {
     if (message == null) return;
-    unawaited(_copyText('${s.importExportFailed}：$message', s));
+    final text = _isBareErrorText(s, message)
+        ? message
+        : '${s.importExportFailed}：$message';
+    unawaited(_copyText(text, s));
   }
+
+  bool _isBareErrorText(RstarStrings s, String message) =>
+      message == s.accountInitErrVersionUnsupported ||
+      message == s.accountInitErrExportDuplicateName ||
+      message == s.accountInitExportFailed ||
+      message == s.accountInitErrPreflightStale ||
+      message == s.accountInitErrUpdateSelectionInvalid ||
+      message == s.accountInitErrInvalidHeader ||
+      message == s.accountInitErrInvalidUtf8 ||
+      message == s.accountInitErrTooManyRows ||
+      message == s.accountInitErrInvalidCsv ||
+      message == s.accountInitErrIo ||
+      message == s.accountInitErrNameInvalid ||
+      message == s.accountInitErrDupInFile ||
+      message == s.accountInitErrTypeInvalid ||
+      message == s.accountInitErrIconTooLong ||
+      message == s.accountInitErrCurrencyInvalid ||
+      message == s.accountInitErrOpeningInvalid ||
+      message == s.accountInitErrLimitInvalid ||
+      message == s.accountInitErrBillingDateInvalid ||
+      message == s.accountInitErrRepayDateInvalid ||
+      message == s.accountInitErrFieldNotAllowed ||
+      message == s.accountInitErrIncludeInNetInvalid ||
+      message == s.accountInitErrAmbiguous ||
+      message == s.accountInitErrColumnCount ||
+      message == s.accountInitErrGeneric;
 
   void _copyPreflightError(RstarStrings s, _StandardImportState st) {
     final message = st.error;
@@ -1361,7 +1918,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
     } catch (e) {
       _cleanupCacheCopy(path, cacheCopy);
       if (!mounted) return;
-      final message = userError(e, s, fallback: s.importExportFailed);
+      final message = pageImportErrorText(e, s, fallback: s.importExportFailed);
       setState(() {
         st.submitting = false;
         st.error = message;
@@ -2283,7 +2840,10 @@ class _ImportExportPageState extends State<ImportExportPage> {
                       subtitle: s.importStandardHint,
                       subtitleMaxLines: 1,
                       showChevron: true,
-                      onTap: _busy || _standardImport != null
+                      onTap:
+                          _busy ||
+                              _standardImport != null ||
+                              _accountInit != null
                           ? null
                           : _importStandard,
                     ),
@@ -2318,13 +2878,32 @@ class _ImportExportPageState extends State<ImportExportPage> {
                     ),
                     _divider(),
                     GroupedListTile(
+                      key: const ValueKey<String>('account_init_import_entry'),
+                      icon: Icons.account_balance_wallet_outlined,
+                      iconColor: neutral,
+                      title: s.accountInitImportTitle,
+                      subtitle: s.accountInitImportHint,
+                      subtitleMaxLines: 1,
+                      showChevron: true,
+                      onTap:
+                          _busy ||
+                              _standardImport != null ||
+                              _accountInit != null
+                          ? null
+                          : _importAccountInit,
+                    ),
+                    _divider(),
+                    GroupedListTile(
                       icon: Icons.photo_library_outlined,
                       iconColor: neutral,
                       title: s.photoImportTitle,
                       subtitle: s.photoImportHint,
                       subtitleMaxLines: 1,
                       showChevron: true,
-                      onTap: _busy || _standardImport != null
+                      onTap:
+                          _busy ||
+                              _standardImport != null ||
+                              _accountInit != null
                           ? null
                           : _importPhotoPackage,
                     ),
@@ -2333,7 +2912,10 @@ class _ImportExportPageState extends State<ImportExportPage> {
                       icon: Icons.cleaning_services_outlined,
                       iconColor: neutral,
                       title: s.photoImportCleanupAction,
-                      onTap: _busy || _standardImport != null
+                      onTap:
+                          _busy ||
+                              _standardImport != null ||
+                              _accountInit != null
                           ? null
                           : _cleanupPhotoImportOrphans,
                     ),
@@ -2343,6 +2925,14 @@ class _ImportExportPageState extends State<ImportExportPage> {
               if (_standardImport != null) ...<Widget>[
                 const SizedBox(height: Tokens.s8),
                 _standardImportSection(s, _standardImport!),
+              ],
+              if (_accountInit != null) ...<Widget>[
+                const SizedBox(height: Tokens.s8),
+                _accountInitSection(s, _accountInit!),
+              ],
+              if (_accountInitResult != null) ...<Widget>[
+                const SizedBox(height: Tokens.s8),
+                _accountInitResultCard(s, _accountInitResult!),
               ],
               const SizedBox(height: Tokens.s8),
               _importFormatDetails(s),
@@ -2399,6 +2989,17 @@ class _ImportExportPageState extends State<ImportExportPage> {
                     ),
                     _divider(),
                     GroupedListTile(
+                      key: const ValueKey<String>('account_init_export_entry'),
+                      icon: Icons.account_balance_wallet_outlined,
+                      iconColor: neutral,
+                      title: s.accountInitExportTitle,
+                      subtitle: s.accountInitExportHint,
+                      subtitleMaxLines: 1,
+                      showChevron: true,
+                      onTap: _busy ? null : _exportAccountInit,
+                    ),
+                    _divider(),
+                    GroupedListTile(
                       icon: Icons.photo_library_outlined,
                       iconColor: neutral,
                       title: s.exportPhotosZip,
@@ -2420,6 +3021,10 @@ class _ImportExportPageState extends State<ImportExportPage> {
                   ],
                 ),
               ),
+              if (_exportNotice != null) ...<Widget>[
+                const SizedBox(height: Tokens.s8),
+                _exportNoticeCard(s, _exportNotice!),
+              ],
               if (_photoExportProgress != null) ...<Widget>[
                 const SizedBox(height: Tokens.s8),
                 _photoExportProgressCard(s, _photoExportProgress!),
@@ -2758,11 +3363,16 @@ class _ImportExportPageState extends State<ImportExportPage> {
               ),
               const SizedBox(width: Tokens.s8),
               Expanded(
-                child: Text(
-                  message,
-                  key: const ValueKey<String>('import_preflight_error'),
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.error,
+                child: KeyedSubtree(
+                  key: message == s.accountInitErrVersionUnsupported
+                      ? const ValueKey<String>('version_rejected_notice')
+                      : null,
+                  child: Text(
+                    message,
+                    key: const ValueKey<String>('import_preflight_error'),
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
                   ),
                 ),
               ),
@@ -3446,6 +4056,691 @@ class _ImportExportPageState extends State<ImportExportPage> {
     );
   }
 
+  Widget _accountInitSection(RstarStrings s, _AccountInitState st) {
+    final enabled = !st.submitting && !_busy;
+    final Widget content;
+    if (st.error != null) {
+      content = _accountInitErrorCard(s, st, enabled: enabled);
+    } else {
+      final pre = st.preflight;
+      final canSubmit = _canSubmitAccountInit(s, st);
+      content = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          _accountInitInfoCard(s, st, enabled: enabled),
+          if (pre.invalidRows.toInt() > 0) ...<Widget>[
+            const SizedBox(height: Tokens.s8),
+            _accountInitIssuesCard(s, pre.issues),
+          ],
+          if (pre.items.isNotEmpty) ...<Widget>[
+            const SizedBox(height: Tokens.s8),
+            _accountInitItemsCard(s, st, enabled: enabled),
+          ],
+          const SizedBox(height: Tokens.s8),
+          _accountInitActionsCard(
+            s,
+            st,
+            enabled: enabled,
+            canSubmit: canSubmit,
+          ),
+        ],
+      );
+    }
+    return Column(
+      key: const ValueKey<String>('account_init_review_section'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[SectionHeader(s.accountInitReviewTitle), content],
+    );
+  }
+
+  Widget _accountInitInfoCard(
+    RstarStrings s,
+    _AccountInitState st, {
+    required bool enabled,
+  }) {
+    final theme = Theme.of(context);
+    final pre = st.preflight;
+    return AppCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s16,
+              Tokens.s16,
+              Tokens.s16,
+              Tokens.s4,
+            ),
+            child: Text(
+              s.accountInitTargetBook(pre.bookName),
+              key: const ValueKey<String>('account_init_target_book'),
+              style: theme.textTheme.titleMedium?.copyWith(
+                color: theme.colorScheme.primary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s8,
+              0,
+              Tokens.s16,
+              Tokens.s4,
+            ),
+            child: CheckboxListTile(
+              key: const ValueKey<String>('account_init_confirm_target'),
+              value: st.targetConfirmed,
+              onChanged: enabled
+                  ? (value) =>
+                        setState(() => st.targetConfirmed = value ?? false)
+                  : null,
+              title: Text(s.accountInitConfirmTarget),
+              controlAffinity: ListTileControlAffinity.leading,
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+            ),
+          ),
+          _divider(),
+          KeyedSubtree(
+            key: const ValueKey<String>('account_init_file_name'),
+            child: _kvRow(s.importResultFile, st.displayName),
+          ),
+          _divider(),
+          KeyedSubtree(
+            key: const ValueKey<String>('account_init_count_total'),
+            child: _kvRow(s.accountInitTotalCount(pre.total.toInt()), ''),
+          ),
+          _divider(),
+          KeyedSubtree(
+            key: const ValueKey<String>('account_init_count_create'),
+            child: _kvRow(
+              s.accountInitCreateCount(pre.createCount.toInt()),
+              '',
+            ),
+          ),
+          _divider(),
+          KeyedSubtree(
+            key: const ValueKey<String>('account_init_count_keep'),
+            child: _kvRow(s.accountInitKeepCount(pre.keepCount.toInt()), ''),
+          ),
+          _divider(),
+          KeyedSubtree(
+            key: const ValueKey<String>('account_init_count_update_candidate'),
+            child: _kvRow(
+              s.accountInitUpdateCount(pre.updateCandidateCount.toInt()),
+              '',
+            ),
+          ),
+          _divider(),
+          KeyedSubtree(
+            key: const ValueKey<String>('account_init_count_invalid'),
+            child: _kvRow(
+              s.accountInitInvalidCount(pre.invalidRows.toInt()),
+              '',
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s16,
+              Tokens.s12,
+              Tokens.s16,
+              Tokens.s12,
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Icon(
+                  Icons.info_outline,
+                  size: Tokens.iconSm,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: Tokens.s8),
+                Expanded(
+                  child: Text(
+                    s.accountInitSequentialHint,
+                    key: const ValueKey<String>('account_init_sequential_hint'),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (pre.invalidRows.toInt() > 0)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s16,
+                0,
+                Tokens.s16,
+                Tokens.s12,
+              ),
+              child: Text(
+                s.accountInitInvalidNotice,
+                key: const ValueKey<String>('account_init_invalid_notice'),
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
+              ),
+            ),
+          if (pre.total.toInt() <= 0 || pre.items.isEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s16,
+                0,
+                Tokens.s16,
+                Tokens.s12,
+              ),
+              child: Text(
+                s.accountInitEmptyNotice,
+                key: const ValueKey<String>('account_init_empty_notice'),
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _accountInitIssuesCard(RstarStrings s, List<CsvRowIssueDto> issues) {
+    final theme = Theme.of(context);
+    return AppCard(
+      key: const ValueKey<String>('account_init_issues_card'),
+      padding: EdgeInsets.zero,
+      child: Column(
+        key: const ValueKey<String>('account_init_issues_list'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s16,
+              Tokens.s12,
+              Tokens.s16,
+              Tokens.s4,
+            ),
+            child: Text(
+              s.accountInitInvalidCount(issues.length),
+              style: theme.textTheme.titleSmall,
+            ),
+          ),
+          for (var i = 0; i < issues.length && i < 200; i++)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
+              child: _AccountInitIssueDetail(issue: issues[i]),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _accountInitItemsCard(
+    RstarStrings s,
+    _AccountInitState st, {
+    required bool enabled,
+  }) {
+    final theme = Theme.of(context);
+    final items = st.preflight.items;
+    final height = (items.length * 230.0).clamp(140.0, 420.0);
+    return AppCard(
+      key: const ValueKey<String>('account_init_items_card'),
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s16,
+              Tokens.s16,
+              Tokens.s16,
+              Tokens.s8,
+            ),
+            child: Text(
+              s.accountInitItemsTitle(items.length),
+              key: const ValueKey<String>('account_init_items_title'),
+              style: theme.textTheme.titleSmall,
+            ),
+          ),
+          SizedBox(
+            height: height,
+            child: ListView.builder(
+              key: const ValueKey<String>('account_init_items_list'),
+              primary: false,
+              padding: EdgeInsets.zero,
+              itemCount: items.length,
+              itemBuilder: (context, index) {
+                final item = items[index];
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    if (index > 0) _divider(),
+                    _accountInitItemRow(s, st, item, enabled: enabled),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _accountInitItemRow(
+    RstarStrings s,
+    _AccountInitState st,
+    AccountInitPlanItemDto item, {
+    required bool enabled,
+  }) {
+    final theme = Theme.of(context);
+    final line = item.line.toInt();
+    final name = item.name.trim();
+    final kind = item.kind.toInt();
+    final icon = item.icon.trim();
+    final actionText = switch (item.action) {
+      AccountInitActionDto.create => s.accountInitActionCreate,
+      AccountInitActionDto.keepExisting => s.accountInitActionKeep,
+      AccountInitActionDto.updateCandidate => s.accountInitActionUpdate,
+    };
+    final opening = moneyInputTextOf(item.openingBalanceCents.toInt());
+    final limitCents = item.limitCents.toInt();
+    final limit = limitCents == 0
+        ? s.accountInitNone
+        : moneyInputTextOf(limitCents);
+    final selected = st.selectedUpdateNames.contains(name);
+    final metaStyle = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    return Padding(
+      key: ValueKey<String>('account_init_item_$line'),
+      padding: const EdgeInsets.fromLTRB(
+        Tokens.s16,
+        Tokens.s12,
+        Tokens.s16,
+        Tokens.s12,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              if (icon.isNotEmpty) ...<Widget>[
+                Container(
+                  padding: const EdgeInsets.all(Tokens.s4),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHighest,
+                    borderRadius: Tokens.br8,
+                  ),
+                  child: Text(
+                    icon,
+                    key: ValueKey<String>('account_init_item_icon_$line'),
+                    style: theme.textTheme.titleSmall,
+                  ),
+                ),
+                const SizedBox(width: Tokens.s8),
+              ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      name,
+                      key: ValueKey<String>('account_init_item_name_$line'),
+                      style: theme.textTheme.bodyLarge,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      s.accountInitItemLine(line),
+                      key: ValueKey<String>('account_init_item_line_$line'),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: Tokens.s8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: Tokens.s8,
+                  vertical: 2,
+                ),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.secondaryContainer,
+                  borderRadius: Tokens.br8,
+                ),
+                child: Text(
+                  actionText,
+                  key: ValueKey<String>('account_init_action_$line'),
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSecondaryContainer,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: Tokens.s8),
+          Wrap(
+            spacing: Tokens.s12,
+            runSpacing: Tokens.s4,
+            children: <Widget>[
+              Text(
+                s.accountKindName(kind),
+                key: ValueKey<String>('account_init_item_kind_$line'),
+                style: metaStyle,
+              ),
+              Text(
+                s.accountInitCurrency(item.currencyCode),
+                key: ValueKey<String>('account_init_item_currency_$line'),
+                style: metaStyle,
+              ),
+              Text(
+                s.accountInitOpeningLabel(opening),
+                key: ValueKey<String>('account_init_item_opening_$line'),
+                style: metaStyle,
+              ),
+              Text(
+                s.accountInitLimitLabel(limit),
+                key: ValueKey<String>('account_init_item_limit_$line'),
+                style: metaStyle,
+              ),
+              Text(
+                s.accountInitBillingDay(item.billingDate.toInt()),
+                key: ValueKey<String>('account_init_item_billing_$line'),
+                style: metaStyle,
+              ),
+              Text(
+                s.accountInitRepayDay(item.repayDate.toInt()),
+                key: ValueKey<String>('account_init_item_repay_$line'),
+                style: metaStyle,
+              ),
+              Text(
+                s.accountInitIncludeInNet(item.includeInNet),
+                key: ValueKey<String>('account_init_item_in_net_$line'),
+                style: metaStyle,
+              ),
+            ],
+          ),
+          if (item.openingIgnored)
+            Padding(
+              padding: const EdgeInsets.only(top: Tokens.s8),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: Tokens.s8,
+                  vertical: Tokens.s4,
+                ),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.errorContainer.withValues(
+                    alpha: 0.45,
+                  ),
+                  borderRadius: Tokens.br8,
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Icon(
+                      Icons.warning_amber_outlined,
+                      size: Tokens.iconSm,
+                      color: theme.colorScheme.error,
+                    ),
+                    const SizedBox(width: Tokens.s4),
+                    Expanded(
+                      child: Text(
+                        s.accountInitOpeningIgnored,
+                        key: ValueKey<String>(
+                          'account_init_opening_ignored_$line',
+                        ),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.error,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          if (item.action == AccountInitActionDto.updateCandidate)
+            CheckboxListTile(
+              key: ValueKey<String>('account_init_update_$line'),
+              value: selected,
+              onChanged: enabled
+                  ? (value) => setState(() {
+                      if (value == true) {
+                        st.selectedUpdateNames.add(name);
+                      } else {
+                        st.selectedUpdateNames.remove(name);
+                      }
+                    })
+                  : null,
+              title: Text(s.accountInitUpdateExisting),
+              controlAffinity: ListTileControlAffinity.leading,
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _accountInitActionsCard(
+    RstarStrings s,
+    _AccountInitState st, {
+    required bool enabled,
+    required bool canSubmit,
+  }) {
+    final theme = Theme.of(context);
+    return AppCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          if (st.submitting)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                Tokens.s16,
+                Tokens.s12,
+                Tokens.s16,
+                0,
+              ),
+              child: Row(
+                children: <Widget>[
+                  const SizedBox(
+                    width: Tokens.iconMd,
+                    height: Tokens.iconMd,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  const SizedBox(width: Tokens.s12),
+                  Expanded(
+                    child: Text(
+                      '${s.accountInitApplying}…',
+                      key: const ValueKey<String>('account_init_submitting'),
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s8,
+              Tokens.s4,
+              Tokens.s8,
+              Tokens.s8,
+            ),
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              spacing: Tokens.s8,
+              runSpacing: Tokens.s4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
+                TextButton(
+                  key: const ValueKey<String>('account_init_repreflight'),
+                  onPressed: enabled ? _repreflightAccountInit : null,
+                  child: Text(s.importRepreflight),
+                ),
+                TextButton(
+                  key: const ValueKey<String>('account_init_cancel'),
+                  onPressed: enabled ? _cancelAccountInit : null,
+                  child: Text(s.cancel),
+                ),
+                FilledButton(
+                  key: const ValueKey<String>('account_init_confirm'),
+                  onPressed: canSubmit ? _submitAccountInit : null,
+                  child: Text(s.accountInitApply),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _accountInitErrorCard(
+    RstarStrings s,
+    _AccountInitState st, {
+    required bool enabled,
+  }) {
+    final theme = Theme.of(context);
+    final message = st.error!;
+    final versionRejected = message == s.accountInitErrVersionUnsupported;
+    return AppCard(
+      key: const ValueKey<String>('account_init_error_card'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Icon(
+                Icons.error_outline,
+                size: Tokens.iconMd,
+                color: theme.colorScheme.error,
+              ),
+              const SizedBox(width: Tokens.s8),
+              Expanded(
+                child: KeyedSubtree(
+                  key: versionRejected
+                      ? const ValueKey<String>('version_rejected_notice')
+                      : null,
+                  child: Text(
+                    message,
+                    key: const ValueKey<String>('account_init_error'),
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (st.errorIssues.isNotEmpty) ...<Widget>[
+            const SizedBox(height: Tokens.s8),
+            _AccountInitIssueList(issues: st.errorIssues),
+          ],
+          const SizedBox(height: Tokens.s8),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: Tokens.s8,
+            runSpacing: Tokens.s4,
+            children: <Widget>[
+              TextButton(
+                key: const ValueKey<String>('account_init_error_copy'),
+                onPressed: enabled
+                    ? () => unawaited(
+                        _copyText('${s.accountInitReviewTitle}：$message', s),
+                      )
+                    : null,
+                child: Text(s.importCopyError),
+              ),
+              TextButton(
+                key: const ValueKey<String>('account_init_close'),
+                onPressed: enabled ? _cancelAccountInit : null,
+                child: Text(s.close),
+              ),
+              FilledButton(
+                key: const ValueKey<String>('account_init_repreflight'),
+                onPressed: enabled ? _repreflightAccountInit : null,
+                child: Text(s.importRepreflight),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _accountInitResultCard(RstarStrings s, AccountInitReportDto report) {
+    final theme = Theme.of(context);
+    final name = _accountInitResultName;
+    return AppCard(
+      key: const ValueKey<String>('account_init_result_card'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Icon(
+                Icons.check_circle_outline,
+                size: Tokens.iconMd,
+                color: theme.colorScheme.primary,
+              ),
+              const SizedBox(width: Tokens.s8),
+              Expanded(
+                child: Text(
+                  s.accountInitResultTitle,
+                  key: const ValueKey<String>('account_init_result_title'),
+                  style: theme.textTheme.titleMedium,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: Tokens.s8),
+          Text(
+            s.accountInitResultSummary(
+              report.created.toInt(),
+              report.updated.toInt(),
+              report.kept.toInt(),
+            ),
+            key: const ValueKey<String>('account_init_result_summary'),
+            style: theme.textTheme.bodyLarge,
+          ),
+          const SizedBox(height: Tokens.s4),
+          Text(
+            s.accountInitResultTotal(report.total.toInt()),
+            key: const ValueKey<String>('account_init_result_total'),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          if (name != null && name.isNotEmpty) ...<Widget>[
+            const SizedBox(height: Tokens.s4),
+            Text(
+              s.exportNoticeFile(name),
+              key: const ValueKey<String>('account_init_result_file'),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              key: const ValueKey<String>('account_init_result_close'),
+              onPressed: _dismissAccountInitResult,
+              child: Text(s.close),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _runningCard(RstarStrings s) {
     final theme = Theme.of(context);
     return AppCard(
@@ -3472,6 +4767,10 @@ class _ImportExportPageState extends State<ImportExportPage> {
 
   Widget _errorCard(RstarStrings s, String message) {
     final scheme = Theme.of(context).colorScheme;
+    final versionRejected = message == s.accountInitErrVersionUnsupported;
+    final display = _isBareErrorText(s, message)
+        ? message
+        : '${s.importExportFailed}：$message';
     return AppCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -3485,10 +4784,16 @@ class _ImportExportPageState extends State<ImportExportPage> {
               ),
               const SizedBox(width: Tokens.s8),
               Expanded(
-                child: Text(
-                  '${s.importExportFailed}：$message',
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: scheme.error),
+                child: KeyedSubtree(
+                  key: versionRejected
+                      ? const ValueKey<String>('version_rejected_notice')
+                      : null,
+                  child: Text(
+                    display,
+                    key: const ValueKey<String>('page_error_message'),
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: scheme.error),
+                  ),
                 ),
               ),
             ],
@@ -3573,6 +4878,197 @@ class _ImportExportPageState extends State<ImportExportPage> {
           ),
           const SizedBox(width: Tokens.s8),
           Expanded(child: Text(message, style: theme.textTheme.bodyMedium)),
+        ],
+      ),
+    );
+  }
+
+  String _exportNoticeCopyText(RstarStrings s, _ExportNotice notice) {
+    final b = StringBuffer()
+      ..writeln(s.exportNoticesTitle)
+      ..writeln(s.exportNoticeFile(notice.fileName));
+    if (notice.formatVersion.trim().isNotEmpty) {
+      b.writeln(s.exportNoticeFormat(notice.formatVersion));
+    }
+    if (notice.needsV2) {
+      b.writeln(s.exportNeedsNewRstar);
+      if (notice.v2Reasons.isNotEmpty) {
+        b.writeln(s.exportV2ReasonsTitle);
+        for (final code in notice.v2Reasons) {
+          b.writeln('- ${exportV2ReasonText(code, s)}');
+        }
+      }
+    }
+    if (notice.warnings.isNotEmpty) {
+      b.writeln(s.exportWarningsTitle);
+      for (final warning in notice.warnings) {
+        final count = warning.count > 0
+            ? '（${s.exportWarningCount(warning.count)}）'
+            : '';
+        b.writeln('- ${exportWarningText(warning.code, s)}$count');
+      }
+    }
+    if (notice.issuesTruncated) b.writeln(s.exportIssuesTruncatedNotice);
+    if (!notice.reimportable) b.writeln(s.exportNotReimportable);
+    return b.toString().trim();
+  }
+
+  Widget _exportNoticeCard(RstarStrings s, _ExportNotice notice) {
+    final theme = Theme.of(context);
+    final neutral = theme.colorScheme.onSurfaceVariant;
+    return AppCard(
+      key: const ValueKey<String>('export_notice_card'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Icon(
+                notice.needsV2
+                    ? Icons.warning_amber_outlined
+                    : Icons.info_outline,
+                size: Tokens.iconMd,
+                color: notice.needsV2 ? theme.colorScheme.error : neutral,
+              ),
+              const SizedBox(width: Tokens.s8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      s.exportNoticesTitle,
+                      style: theme.textTheme.titleSmall,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      s.exportNoticeFile(notice.fileName),
+                      key: const ValueKey<String>('export_notice_file'),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: neutral,
+                      ),
+                    ),
+                    if (notice.formatVersion.trim().isNotEmpty)
+                      Text(
+                        s.exportNoticeFormat(notice.formatVersion),
+                        key: const ValueKey<String>('export_notice_format'),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: neutral,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (notice.needsV2) ...<Widget>[
+            const SizedBox(height: Tokens.s8),
+            Text(
+              s.exportNeedsNewRstar,
+              key: const ValueKey<String>('export_notice_needs_v2'),
+              style: theme.textTheme.titleSmall?.copyWith(
+                color: theme.colorScheme.error,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            if (notice.v2Reasons.isNotEmpty) ...<Widget>[
+              const SizedBox(height: Tokens.s4),
+              Text(
+                s.exportV2ReasonsTitle,
+                key: const ValueKey<String>('export_notice_v2_reasons_title'),
+                style: theme.textTheme.labelLarge,
+              ),
+              for (var i = 0; i < notice.v2Reasons.length; i++)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(
+                    '• ${exportV2ReasonText(notice.v2Reasons[i], s)}',
+                    key: ValueKey<String>('export_notice_reason_$i'),
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
+            ],
+          ],
+          if (notice.warnings.isNotEmpty) ...<Widget>[
+            const SizedBox(height: Tokens.s8),
+            Text(
+              s.exportWarningsTitle,
+              key: const ValueKey<String>('export_notice_warnings_title'),
+              style: theme.textTheme.labelLarge,
+            ),
+            for (var i = 0; i < notice.warnings.length; i++)
+              Padding(
+                padding: const EdgeInsets.only(top: Tokens.s4),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        exportWarningText(notice.warnings[i].code, s),
+                        key: ValueKey<String>('export_notice_warning_$i'),
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ),
+                    if (notice.warnings[i].count > 0) ...<Widget>[
+                      const SizedBox(width: Tokens.s8),
+                      Text(
+                        s.exportWarningCount(notice.warnings[i].count),
+                        key: ValueKey<String>('export_notice_warning_count_$i'),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: neutral,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+          ],
+          if (notice.issuesTruncated)
+            Padding(
+              padding: const EdgeInsets.only(top: Tokens.s8),
+              child: Text(
+                s.exportIssuesTruncatedNotice,
+                key: const ValueKey<String>('export_notice_truncated'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
+              ),
+            ),
+          if (!notice.reimportable)
+            Padding(
+              padding: const EdgeInsets.only(top: Tokens.s8),
+              child: Text(
+                s.exportNotReimportable,
+                key: const ValueKey<String>('export_notice_not_reimportable'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.error,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          const SizedBox(height: Tokens.s4),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: Tokens.s8,
+            children: <Widget>[
+              TextButton(
+                key: const ValueKey<String>('export_notice_copy'),
+                onPressed: () => unawaited(
+                  _copyText(
+                    _exportNoticeCopyText(s, notice),
+                    s,
+                    copiedToast: s.exportNoticeCopied,
+                  ),
+                ),
+                child: Text(s.exportCopyNotice),
+              ),
+              TextButton(
+                key: const ValueKey<String>('export_notice_close'),
+                onPressed: () => setState(() => _exportNotice = null),
+                child: Text(s.close),
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -4938,6 +6434,166 @@ class _DiagnosticsExpansionState extends State<_DiagnosticsExpansion> {
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
               fontFamily: 'monospace',
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _AccountInitState {
+  _AccountInitState({
+    required this.path,
+    required this.displayName,
+    required this.cacheCopy,
+    required this.preflight,
+  });
+
+  final String path;
+  final String displayName;
+  final bool cacheCopy;
+  final AccountInitPreflightDto preflight;
+  final Set<String> selectedUpdateNames = <String>{};
+  bool targetConfirmed = false;
+  bool submitting = false;
+  String? error;
+  List<CsvRowIssueDto> errorIssues = const <CsvRowIssueDto>[];
+}
+
+class _ExportWarning {
+  const _ExportWarning({required this.code, required this.count});
+
+  final String code;
+  final int count;
+}
+
+class _ExportNotice {
+  const _ExportNotice({
+    required this.fileName,
+    required this.formatVersion,
+    required this.needsV2,
+    required this.v2Reasons,
+    required this.warnings,
+    required this.issuesTruncated,
+    required this.reimportable,
+  });
+
+  factory _ExportNotice.fromCsv(CsvExportDto dto, String fileName) =>
+      _ExportNotice(
+        fileName: fileName,
+        formatVersion: dto.formatVersion,
+        needsV2: dto.needsV2,
+        v2Reasons: dto.v2Reasons,
+        warnings: <_ExportWarning>[
+          for (final issue in dto.issues)
+            _ExportWarning(code: issue.code, count: issue.count.toInt()),
+        ],
+        issuesTruncated: dto.issuesTruncated,
+        reimportable: dto.reimportable,
+      );
+
+  factory _ExportNotice.fromXlsx(ExportFileDto dto, String fileName) =>
+      _ExportNotice(
+        fileName: fileName,
+        formatVersion: dto.formatVersion,
+        needsV2: dto.needsV2,
+        v2Reasons: dto.v2Reasons,
+        warnings: <_ExportWarning>[
+          for (final issue in dto.issues)
+            _ExportWarning(code: issue.code, count: issue.count.toInt()),
+        ],
+        issuesTruncated: dto.issuesTruncated,
+        reimportable: dto.reimportable,
+      );
+
+  final String fileName;
+  final String formatVersion;
+  final bool needsV2;
+  final List<String> v2Reasons;
+  final List<_ExportWarning> warnings;
+  final bool issuesTruncated;
+  final bool reimportable;
+
+  bool get hasNotice =>
+      needsV2 || warnings.isNotEmpty || issuesTruncated || !reimportable;
+}
+
+class _AccountInitIssueList extends StatelessWidget {
+  const _AccountInitIssueList({required this.issues});
+
+  final List<CsvRowIssueDto> issues;
+
+  @override
+  Widget build(BuildContext context) {
+    final sorted = <CsvRowIssueDto>[...issues]
+      ..sort((a, b) => a.line.toInt().compareTo(b.line.toInt()));
+    return Column(
+      key: const ValueKey<String>('account_init_issues_list'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        for (var i = 0; i < sorted.length && i < 200; i++)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Tokens.s4),
+            child: _AccountInitIssueDetail(issue: sorted[i]),
+          ),
+      ],
+    );
+  }
+}
+
+class _AccountInitIssueDetail extends StatefulWidget {
+  const _AccountInitIssueDetail({required this.issue});
+
+  final CsvRowIssueDto issue;
+
+  @override
+  State<_AccountInitIssueDetail> createState() =>
+      _AccountInitIssueDetailState();
+}
+
+class _AccountInitIssueDetailState extends State<_AccountInitIssueDetail> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = stringsOf(context);
+    final theme = Theme.of(context);
+    final line = widget.issue.line.toInt();
+    final code = widget.issue.code.trim();
+    final localized = accountInitIssueText(code, widget.issue.reason, s);
+    final reason = widget.issue.reason.trim();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.only(top: Tokens.s8),
+          child: Text(
+            s.importIssueLine(line, localized),
+            key: ValueKey<String>('account_init_issue_title_$line'),
+            style: theme.textTheme.bodyMedium,
+          ),
+        ),
+        TextButton(
+          key: ValueKey<String>('account_init_issue_toggle_$line'),
+          onPressed: () => setState(() => _expanded = !_expanded),
+          style: TextButton.styleFrom(
+            padding: EdgeInsets.zero,
+            minimumSize: const Size(0, Tokens.touchTarget),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          child: Text(s.importIssueDetails),
+        ),
+        if (_expanded)
+          Padding(
+            padding: const EdgeInsets.only(bottom: Tokens.s4),
+            child: Text(
+              reason.isEmpty
+                  ? s.importIssueReasonUnavailable
+                  : s.importIssueReasonDetail(reason),
+              key: ValueKey<String>('account_init_issue_reason_$line'),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
           ),
       ],

@@ -1,6 +1,6 @@
 # 导入缺失项确认与建项（Q2）
 
-- 状态：合同依据 [ADR-0098](../adr/ADR-0098-import-missing-items-confirm-and-create.md) 已批；**Q2 Storage 内部链路（缺项清单、同事务建项/映射/重校验/回滚/幂等）已由 93-P2-5 落地，Q2 的 Bridge 公共 API/DTO、FRB 绑定、`import_commit_skipping` Q2 边界与 Dart 错误码/ l10n 映射已由 93-P2-6 落地**（`import_preflight` 追加缺项字段、新增 `import_commit_with_plan`）；**标准 CSV/XLSX 导入预检/确认页 UI（含缺项映射/新建、跨父组同名小类改名、整组跳过与截断守卫）与对应 l10n 已由 93-P2-10 落地**。账户初始化包（[`rstar-account-init-v1.md`](rstar-account-init-v1.md)）页面审阅/确认交互与 v2 导出原因提示等其余 UI/l10n 仍归 93-P2-11。Q4 的 Storage 预检/跳过与 Bridge `import_preflight`/`import_commit_skipping` 已分别由 93-P2-3/93-P2-4 落地。
+- 状态：合同依据 [ADR-0098](../adr/ADR-0098-import-missing-items-confirm-and-create.md) 已批；**Q2 Storage 内部链路（缺项清单、同事务建项/映射/重校验/回滚/幂等）已由 93-P2-5 落地，Q2 的 Bridge 公共 API/DTO、FRB 绑定、`import_commit_skipping` Q2 边界与 Dart 错误码/ l10n 映射已由 93-P2-6 落地**（`import_preflight` 追加缺项字段、新增 `import_commit_with_plan`）；**标准 CSV/XLSX 导入预检/确认页 UI（含缺项映射/新建、跨父组同名小类改名、整组跳过与截断守卫）与对应 l10n 已由 93-P2-10 落地**。账户初始化包（[`rstar-account-init-v1.md`](rstar-account-init-v1.md)）页面审阅/确认/导出交互与 v2 导出原因/提示、导出预检阻塞、版本拒绝等其余页面 UI/l10n 已由 93-P2-11 落地。Q4 的 Storage 预检/跳过与 Bridge `import_preflight`/`import_commit_skipping` 已分别由 93-P2-3/93-P2-4 落地。
 - 互引：[`import-preflight-and-skip.md`](import-preflight-and-skip.md)（Q4 预检/跳过/批次撤销及 Bridge API+DTO，已同步 `import_commit_skipping` 的 Q2 缺项整单拒边界）、[ADR-0098](../adr/ADR-0098-import-missing-items-confirm-and-create.md)、[ADR-0096](../adr/ADR-0096-import-row-skip-and-batch-undo.md)、[ADR-0095](../adr/ADR-0095-standard-ledger-v2-and-export-preflight.md)（v2 结构与 §7 导出前预检，与本 Q2 进口流程独立；既有导出响应加法字段与 `EXPORT_ERR:` 已在 93-P2-4 落地）、[ADR-0097](../adr/ADR-0097-account-init-package.md)（账户初始化包，顺序流程工具）。
 
 ## 1. 目标与范围（ADR-0098）
@@ -37,11 +37,11 @@
   - 提交按 `needsMappingRows > 0 || missingItems.isNotEmpty` 调用 `importCommitWithPlan`（按原顺序组装 `itemResolutions`，`existingId=0`/`createName=''`/非账户 `createAccountType=0`/`createIcon=''` 等字段按合同），否则调用 `importCommitSkipping`；透传 `allowDuplicate`（未勾选确认时必须为 `null`；确认重复后为 `true`）、`expectedSourceSha256` 与升序去重 `skippedLines`（含整组全部成员）。
   - 成功显示报告（总/导入/跳过/批次 id、可选本次新建计数）、刷新批次、toast、重置预检；拒绝报告或提交抛错显示本地化短句、不弹成功 toast、零写入提示，可关闭/重新预检/复制错误；提交失败/拒绝同样清理缓存副本。确认页期间源文件入口锁定；提交中禁用全部操作防重复提交。
   - 回归：`app/test/import_preflight_ui_test.dart`（16 用例，合成数据/注入网关）与 `app/test/l10n_test.dart` 新增文案成对/固定短语/无技术码检查。
-- 仍未交付（后续 93-P2-11）：
-  - 账户初始化包（[`rstar-account-init-v1.md`](rstar-account-init-v1.md)）页面审阅/确认/更新已有账户名 UI 及对应页面级 l10n；
-  - v2 导出原因/提示等其余页面级 l10n 接线（导出预检字段与映射基座已在 93-P2-4/93-P2-6 就绪）；
-  - App 侧截图验收（`drafts/device/item93-*.png`，不进仓库）与真机空白设备启动验收；在其余入口接入前不对外暴露只 toast 或假按钮入口。
-- 本文档不把 93-P2-11 未交付 UI 项写成已完成能力；标准表导入确认页已按上述范围上线。
+- 已交付（93-P2-11，`app/lib/src/pages/import_export_page.dart` + `app/lib/src/l10n.dart`）：
+  - 账户初始化包（[`rstar-account-init-v1.md`](rstar-account-init-v1.md)）导入审阅/确认与导出入口：只读预检、目标账本确认、五计数、虚拟滚动账户清单（含 `openingIgnored`「已有账户：期初不修改」与仅 `UpdateCandidate` 的默认未勾选「更新此账户属性」）、`invalidRows>0` 脱敏 issues/禁用提交、空清单禁用、顺序流程提示且无同事务合并/撤销承诺、`accountInitCommit(path, expectedSourceSha256, updateExistingNames)` 精确提交与成功「新建 X，更新 Y，保持不动 Z」/不建批次/无撤销、失败与版本拒绝本地化、导出 `rstar-account-init-v1.csv` 与 `account_export_duplicate_name` 零保存零文件；
+  - v2 导出原因/提示卡（`needsV2`「此文件需新版 Rstar」+本地化原因、warnings 映射/数量、`issuesTruncated`、`reimportable=false`、复制/关闭）、`EXPORT_ERR:` 阻塞本地化（不保存、无提示/成功）、保存取消不弹提示且清理临时文件；
+  - 标准导入 `CSV_ERR:/XLSX_ERR:standard_ledger_version_unsupported` 与账户初始化版本拒绝统一短提示「此文件需要新版 Rstar，请升级后再导入」，不显示原始码/路径；回归见 `app/test/account_init_ui_test.dart`、`app/test/export_notice_ui_test.dart` 与 `app/test/l10n_test.dart`。
+  - 本次无连接设备/模拟器：真机空白设备启动验收与 App 侧截图（`drafts/device/item93-*.png`，不进仓库）未执行，如实记录；未暴露只 toast 或假按钮入口。
 
 ## 3. 与 Q4 坏行跳过的优先级（定死，ADR-0096/0098）
 
@@ -74,12 +74,12 @@ total = valid_rows + needs_mapping_rows + invalid_rows
 - `no_valid_rows` 口径：① `valid_rows == 0 && needs_mapping_rows == 0`（全坏、全被必跳整组跳过等）零写入拒；② `valid_rows == 0 && needs_mapping_rows > 0` 且提交全部缺项的有效完整 resolution 时允许建项并导入（`imported > 0`），不误判；缺失/无效 resolution 按 `missing_item_unresolved`/`missing_item_choice_invalid` 拒；③ 任一步后按实际可写行重算 `imported == 0` 仍拒，不建空批次/指纹。
 - 小类唯一域 `(book_id, detail_type, trim(name))`（跨父组唯一；`parent_group_name` 只作挂靠/上下文）；跨父组同名缺项须标 `name_conflict=true` 与 `conflicting_parent_groups`，让用户改不同 `create_name` 或映射匹配父组的既有小类，不静默复用/改挂靠；同批两个按原名 `create` 拒 `missing_item_conflict`；与既有存活小类跨父组同名拒 `create_name_duplicate`。小类排序/创建与父组引用口径沿用 Storage。
 - 账户/大类/小类/成员默认属性与新建/映射校验见 ADR-0098 §2/§3；币种只允许 `map_existing` 且须指向当前库未删、启用、小数位受支持的现有币种（`create` 拒 `missing_item_choice_invalid`）。
-- 撤销 `undo_import_batch` 只软删该批明细（含 v2 子单/差额），本次新建的账户/分类/成员保留，不删用户可能已改名/在用的项；重导复用新建项。App 标准表导入确认页交互与上述 Q2 映射/新建/冲突改名已由 93-P2-10 落地（账户初始化包审阅 UI 与其余页面级 l10n 归 93-P2-11）。
+- 撤销 `undo_import_batch` 只软删该批明细（含 v2 子单/差额），本次新建的账户/分类/成员保留，不删用户可能已改名/在用的项；重导复用新建项。App 标准表导入确认页交互与上述 Q2 映射/新建/冲突改名已由 93-P2-10 落地；账户初始化包审阅/确认/导出 UI 与 v2 导出提示等页面级 l10n 已由 93-P2-11 落地。
 
 ## 5. 与导出前预检及账户初始化包的边界
 
 - 导出前预检（[ADR-0095 §7](../adr/ADR-0095-standard-ledger-v2-and-export-preflight.md)）是独立只读路径，不新增公共 `export_preflight` API/DTO，不改导出行为；本 Q2 文档不定义导出字段。
-- 账户初始化包（[ADR-0097](../adr/ADR-0097-account-init-package.md)、[`rstar-account-init-v1.md`](rstar-account-init-v1.md)）的 Storage+Bridge API/DTO 已由 93-P2-7 落地，是 Q2 建项的顺序工具而非同事务合并：先导账户初始化包再导流水（流水按名匹配不报缺账户），或先 Q2 流水自动建账户（期初 0）后再导同名初始化包（保持不动、不叠期初）；不承诺与流水同确认流程合并提交。账户初始化包页面审阅/确认 UI 与页面 l10n 归 93-P2-11、Skill 归 93-P2-8；标准表导入的 Q2/Q4 确认页已由 93-P2-10 接入。
+- 账户初始化包（[ADR-0097](../adr/ADR-0097-account-init-package.md)、[`rstar-account-init-v1.md`](rstar-account-init-v1.md)）的 Storage+Bridge API/DTO 已由 93-P2-7 落地，是 Q2 建项的顺序工具而非同事务合并：先导账户初始化包再导流水（流水按名匹配不报缺账户），或先 Q2 流水自动建账户（期初 0）后再导同名初始化包（保持不动、不叠期初）；不承诺与流水同确认流程合并提交。账户初始化包页面审阅/确认/导出 UI 与页面 l10n 已由 93-P2-11 落地、Skill 归 93-P2-8；标准表导入的 Q2/Q4 确认页已由 93-P2-10 接入；v2 导出提示/阻塞/版本拒绝页面提示由 93-P2-11 接入。
 - Q2 合并后，`import_commit_skipping` 的成功路径仍恒有 `needs_mapping_rows == 0`、`imported = total - skipped`；带缺项又含坏行/整组跳过的确认必须走 `import_commit_with_plan`。
 
 ## 6. 验收归属
@@ -90,4 +90,4 @@ total = valid_rows + needs_mapping_rows + invalid_rows
 - 93-P2-7（已交付）：账户初始化包 `rstar-account-init-v1` Storage 解析/预检/单事务幂等 upsert/导出与 Bridge `account_init_preflight`/`account_init_commit`/`account_init_export`/DTO、FRB、双 ABI `.so`/lock；文档见 [`rstar-account-init-v1.md`](rstar-account-init-v1.md)，回归见 `crates/rstar-storage/tests/account_init.rs` 与 `crates/rstar-bridge/src/api/tests/item93_p2_7_tests.rs`（含先初始化后流水、先 Q2 建账户后初始化保持期初 0 的顺序衔接）。
 - 93-P2-8（已交付 Skill 侧）：账户初始化 Skill 模板/校验/教程与 `rstar-account-init-v1` 对齐，见 [`rstar-account-init-v1.md`](rstar-account-init-v1.md)。
 - 93-P2-10（已交付 App 标准表导入确认页）：预检只读/目标账本确认/四计数/重复确认、Q4 单行与必跳整组跳过/`issues_truncated`、Q2 缺项分组/映射/新建/歧义/币种只映射/跨父组同名小类改名/同批同名/`missingItemsTruncated`、`importCommitWithPlan`/`importCommitSkipping` 分发与精确实参、成功/拒绝/异常报告、复制脱敏与缓存副本清理；回归见 `app/test/import_preflight_ui_test.dart` 与 `app/test/l10n_test.dart`（合成数据，覆盖中英成对与固定短语）。
-- 93-P2-11（待实施）：账户初始化包页面审阅/确认/更新已有账户名 UI、v2 导出原因提示等其余页面级 l10n 交互与真机截图验收；相关入口接入前不对外暴露只 toast 或假按钮。
+- 93-P2-11（已交付 App 账户初始化包审阅/确认/导出与 v2 导出提示/阻塞/版本拒绝 UI）：只读预检/目标确认/五计数/虚拟滚动 items/`openingIgnored`/仅 `UpdateCandidate` 更新勾选（trim/去重/items 顺序）/invalidRows 脱敏 issues 与禁用/空清单禁用/顺序提示无合并撤销/精确提交成功与失败零写入/版本拒绝/导出同名阻断与临时清理；CSV/XLSX 导出 `needsV2` 提示与原因、warnings/数量/截断/不可重导、复制关闭、无提示仅 toast、保存取消、`EXPORT_ERR:` 阻塞零保存、`standard_ledger_version_unsupported` 两前缀短句；中英文案成对；回归见 `app/test/account_init_ui_test.dart`、`app/test/export_notice_ui_test.dart` 与 `app/test/l10n_test.dart`（合成数据/注入网关）。本次无设备/模拟器，真机截图验收未执行；相关入口不暴露只 toast 或假按钮。

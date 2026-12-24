@@ -2397,6 +2397,84 @@ abstract class RstarStrings {
   String get importRejectedNoWrite;
   String get importRepreflight;
 
+  // ---- 账户初始化清单与 v2 导出提示（93-P2-11） ----
+  String get accountInitImportTitle;
+  String get accountInitImportHint;
+  String get accountInitExportTitle;
+  String get accountInitExportHint;
+  String get accountInitReviewTitle;
+  String get accountInitChecking;
+  String get accountInitApplying;
+  String get accountInitExporting;
+  String accountInitTargetBook(String bookName);
+  String get accountInitConfirmTarget;
+  String accountInitTotalCount(int count);
+  String accountInitCreateCount(int count);
+  String accountInitKeepCount(int count);
+  String accountInitUpdateCount(int count);
+  String accountInitInvalidCount(int count);
+  String accountInitItemsTitle(int count);
+  String accountInitItemLine(int line);
+  String get accountInitActionCreate;
+  String get accountInitActionKeep;
+  String get accountInitActionUpdate;
+  String accountInitCurrency(String code);
+  String accountInitOpeningLabel(String amount);
+  String accountInitLimitLabel(String amount);
+  String get accountInitNone;
+  String accountInitBillingDay(int day);
+  String accountInitRepayDay(int day);
+  String accountInitIncludeInNet(bool include);
+  String get accountInitOpeningIgnored;
+  String get accountInitUpdateExisting;
+  String get accountInitInvalidNotice;
+  String get accountInitEmptyNotice;
+  String get accountInitSequentialHint;
+  String get accountInitApply;
+  String get accountInitResultTitle;
+  String accountInitResultSummary(int created, int updated, int kept);
+  String accountInitResultTotal(int total);
+  String accountInitDone(int created, int updated, int kept);
+  String get accountInitRejected;
+  String accountInitExportDone(int accounts);
+  String get accountInitExportFailed;
+  String get accountInitErrVersionUnsupported;
+  String get accountInitErrExportDuplicateName;
+  String get accountInitErrPreflightStale;
+  String get accountInitErrUpdateSelectionInvalid;
+  String get accountInitErrInvalidHeader;
+  String get accountInitErrInvalidUtf8;
+  String get accountInitErrTooManyRows;
+  String get accountInitErrInvalidCsv;
+  String get accountInitErrIo;
+  String get accountInitErrNameInvalid;
+  String get accountInitErrDupInFile;
+  String get accountInitErrTypeInvalid;
+  String get accountInitErrIconTooLong;
+  String get accountInitErrCurrencyInvalid;
+  String get accountInitErrOpeningInvalid;
+  String get accountInitErrLimitInvalid;
+  String get accountInitErrBillingDateInvalid;
+  String get accountInitErrRepayDateInvalid;
+  String get accountInitErrFieldNotAllowed;
+  String get accountInitErrIncludeInNetInvalid;
+  String get accountInitErrAmbiguous;
+  String get accountInitErrColumnCount;
+  String get accountInitErrGeneric;
+  String get exportNeedsNewRstar;
+  String get exportNoticesTitle;
+  String exportNoticeFormat(String version);
+  String exportNoticeFile(String name);
+  String get exportV2ReasonsTitle;
+  String get exportV2ReasonUnknown;
+  String get exportWarningsTitle;
+  String exportWarningCount(int count);
+  String get exportWarningUnknown;
+  String get exportIssuesTruncatedNotice;
+  String get exportNotReimportable;
+  String get exportCopyNotice;
+  String get exportNoticeCopied;
+
   // ---- 图文包 photo-package-v1（ADR-0092） ----
   /// 导入图文包入口。
   String get photoImportTitle;
@@ -7815,6 +7893,162 @@ class RstarStringsZh extends RstarStrings {
   String get importRejectedNoWrite => '导入未完成，未写入任何数据';
   @override
   String get importRepreflight => '重新预检';
+  @override
+  String get accountInitImportTitle => '导入账户初始化清单';
+  @override
+  String get accountInitImportHint => '建立账户类型、期初与信用卡额度';
+  @override
+  String get accountInitExportTitle => '导出账户初始化清单';
+  @override
+  String get accountInitExportHint => '按清单格式导出当前账本账户';
+  @override
+  String get accountInitReviewTitle => '账户初始化审阅';
+  @override
+  String get accountInitChecking => '正在检查账户清单';
+  @override
+  String get accountInitApplying => '正在应用账户清单';
+  @override
+  String get accountInitExporting => '正在导出账户清单';
+  @override
+  String accountInitTargetBook(String bookName) => '将应用到：$bookName';
+  @override
+  String get accountInitConfirmTarget => '我已确认应用到当前账本';
+  @override
+  String accountInitTotalCount(int count) => '总账户数：$count 个';
+  @override
+  String accountInitCreateCount(int count) => '新建：$count 个';
+  @override
+  String accountInitKeepCount(int count) => '保持不动：$count 个';
+  @override
+  String accountInitUpdateCount(int count) => '可更新：$count 个';
+  @override
+  String accountInitInvalidCount(int count) => '问题行：$count 行';
+  @override
+  String accountInitItemsTitle(int count) => '账户清单（$count）';
+  @override
+  String accountInitItemLine(int line) => '第 $line 行';
+  @override
+  String get accountInitActionCreate => '新建';
+  @override
+  String get accountInitActionKeep => '保持不动';
+  @override
+  String get accountInitActionUpdate => '可更新';
+  @override
+  String accountInitCurrency(String code) => '币种：$code';
+  @override
+  String accountInitOpeningLabel(String amount) => '期初：$amount';
+  @override
+  String accountInitLimitLabel(String amount) => '信用卡额度：$amount';
+  @override
+  String get accountInitNone => '无';
+  @override
+  String accountInitBillingDay(int day) => day <= 0 ? '账单日：无' : '账单日：$day';
+  @override
+  String accountInitRepayDay(int day) => day <= 0 ? '还款日：无' : '还款日：$day';
+  @override
+  String accountInitIncludeInNet(bool include) =>
+      '计入净资产：${include ? '是' : '否'}';
+  @override
+  String get accountInitOpeningIgnored => '已有账户：期初不修改';
+  @override
+  String get accountInitUpdateExisting => '更新此账户属性';
+  @override
+  String get accountInitInvalidNotice => '清单有错误，修正源文件后重新导入';
+  @override
+  String get accountInitEmptyNotice => '清单里没有账户，无法导入';
+  @override
+  String get accountInitSequentialHint =>
+      '先导入账户初始化清单，再导入标准流水；账户清单单独提交，不会和流水合并在一起';
+  @override
+  String get accountInitApply => '确认应用账户';
+  @override
+  String get accountInitResultTitle => '账户初始化已完成';
+  @override
+  String accountInitResultSummary(int created, int updated, int kept) =>
+      '新建 $created，更新 $updated，保持不动 $kept';
+  @override
+  String accountInitResultTotal(int total) => '清单共 $total 个账户';
+  @override
+  String accountInitDone(int created, int updated, int kept) =>
+      '账户清单已应用：新建 $created，更新 $updated，保持不动 $kept';
+  @override
+  String get accountInitRejected => '清单有错误，未写入任何账户';
+  @override
+  String accountInitExportDone(int accounts) => '已导出 $accounts 个账户';
+  @override
+  String get accountInitExportFailed => '导出账户清单失败，请重试';
+  @override
+  String get accountInitErrVersionUnsupported => '此文件需要新版 Rstar，请升级后再导入';
+  @override
+  String get accountInitErrExportDuplicateName => '有同名存活账户，请先到账户管理改名或合并后再导出';
+  @override
+  String get accountInitErrPreflightStale => '文件已变化，请重新预检后再确认';
+  @override
+  String get accountInitErrUpdateSelectionInvalid => '更新选择已无效，请重新预检后再确认';
+  @override
+  String get accountInitErrInvalidHeader => '清单表头或格式不正确，请使用账户初始化清单模板';
+  @override
+  String get accountInitErrInvalidUtf8 => '文件不是有效的 UTF-8 文本';
+  @override
+  String get accountInitErrTooManyRows => '清单账户行数超过上限，请拆分后分批导入';
+  @override
+  String get accountInitErrInvalidCsv => '文件不是有效的 CSV 文本';
+  @override
+  String get accountInitErrIo => '无法读取文件，请检查文件是否仍可访问';
+  @override
+  String get accountInitErrNameInvalid => '账户名称无效（不能为空或包含非法字符）';
+  @override
+  String get accountInitErrDupInFile => '清单里有重复的账户名称，请改名或删除重复行';
+  @override
+  String get accountInitErrTypeInvalid => '账户类型无效，请使用模板里的中文类型';
+  @override
+  String get accountInitErrIconTooLong => '账户图标太长（最多 64 个字符）';
+  @override
+  String get accountInitErrCurrencyInvalid => '币种必须是当前账本的主币';
+  @override
+  String get accountInitErrOpeningInvalid => '期初余额格式或数值无效';
+  @override
+  String get accountInitErrLimitInvalid => '信用卡额度无效';
+  @override
+  String get accountInitErrBillingDateInvalid => '账单日无效（应为 0 或 1 到 31）';
+  @override
+  String get accountInitErrRepayDateInvalid => '还款日无效（应为 0 或 1 到 31）';
+  @override
+  String get accountInitErrFieldNotAllowed => '该账户类型不支持填写这项属性';
+  @override
+  String get accountInitErrIncludeInNetInvalid => '“计入净资产”只能填是、否或留空';
+  @override
+  String get accountInitErrAmbiguous => '账本里有多个同名存活账户，请先改名或合并';
+  @override
+  String get accountInitErrColumnCount => '列数与模板不一致';
+  @override
+  String get accountInitErrGeneric => '账户初始化失败，请检查清单后重试';
+  @override
+  String get exportNeedsNewRstar => '此文件需新版 Rstar';
+  @override
+  String get exportNoticesTitle => '导出提示';
+  @override
+  String exportNoticeFormat(String version) => '格式版本：$version';
+  @override
+  String exportNoticeFile(String name) => '文件：$name';
+  @override
+  String get exportV2ReasonsTitle => '使用新版格式的原因';
+  @override
+  String get exportV2ReasonUnknown => '含新版格式专属内容，文件将使用新版格式';
+  @override
+  String get exportWarningsTitle => '提示事项';
+  @override
+  String exportWarningCount(int count) => '影响 $count 行/组';
+  @override
+  String get exportWarningUnknown => '有部分内容可能无法完整保留，请留意';
+  @override
+  String get exportIssuesTruncatedNotice => '还有更多提示未显示';
+  @override
+  String get exportNotReimportable => '此文件可能无法完整重导';
+  @override
+  String get exportCopyNotice => '复制提示';
+  @override
+  String get exportNoticeCopied => '已复制提示';
 
   @override
   String get photoImportTitle => '导入带图片的账单包（ZIP）';
@@ -12730,6 +12964,193 @@ class RstarStringsEn extends RstarStrings {
       'Import did not complete; nothing was written';
   @override
   String get importRepreflight => 'Check again';
+  @override
+  String get accountInitImportTitle => 'Import account setup list';
+  @override
+  String get accountInitImportHint =>
+      'Set up account types, opening balances, and credit limits';
+  @override
+  String get accountInitExportTitle => 'Export account setup list';
+  @override
+  String get accountInitExportHint =>
+      'Export this book as an account setup list';
+  @override
+  String get accountInitReviewTitle => 'Review account setup';
+  @override
+  String get accountInitChecking => 'Checking account list';
+  @override
+  String get accountInitApplying => 'Applying account list';
+  @override
+  String get accountInitExporting => 'Exporting account list';
+  @override
+  String accountInitTargetBook(String bookName) => 'Apply to: $bookName';
+  @override
+  String get accountInitConfirmTarget =>
+      'I confirm applying this to the current book';
+  @override
+  String accountInitTotalCount(int count) => 'Total accounts: $count';
+  @override
+  String accountInitCreateCount(int count) => 'To create: $count';
+  @override
+  String accountInitKeepCount(int count) => 'Keep unchanged: $count';
+  @override
+  String accountInitUpdateCount(int count) => 'Update candidates: $count';
+  @override
+  String accountInitInvalidCount(int count) => 'Problem rows: $count';
+  @override
+  String accountInitItemsTitle(int count) => 'Accounts ($count)';
+  @override
+  String accountInitItemLine(int line) => 'Row $line';
+  @override
+  String get accountInitActionCreate => 'Create';
+  @override
+  String get accountInitActionKeep => 'Keep unchanged';
+  @override
+  String get accountInitActionUpdate => 'Update available';
+  @override
+  String accountInitCurrency(String code) => 'Currency: $code';
+  @override
+  String accountInitOpeningLabel(String amount) => 'Opening: $amount';
+  @override
+  String accountInitLimitLabel(String amount) => 'Credit limit: $amount';
+  @override
+  String get accountInitNone => 'None';
+  @override
+  String accountInitBillingDay(int day) =>
+      day <= 0 ? 'Billing day: None' : 'Billing day: $day';
+  @override
+  String accountInitRepayDay(int day) =>
+      day <= 0 ? 'Repayment day: None' : 'Repayment day: $day';
+  @override
+  String accountInitIncludeInNet(bool include) =>
+      'In net assets: ${include ? 'Yes' : 'No'}';
+  @override
+  String get accountInitOpeningIgnored =>
+      'Existing account: opening balance stays unchanged';
+  @override
+  String get accountInitUpdateExisting => "Update this account's details";
+  @override
+  String get accountInitInvalidNotice =>
+      'The list has errors. Fix the source file and import again.';
+  @override
+  String get accountInitEmptyNotice => 'The list has no accounts to import.';
+  @override
+  String get accountInitSequentialHint =>
+      'Import the account setup list first, then the standard entries. The account list is submitted on its own and is not combined with entries.';
+  @override
+  String get accountInitApply => 'Apply accounts';
+  @override
+  String get accountInitResultTitle => 'Account setup complete';
+  @override
+  String accountInitResultSummary(int created, int updated, int kept) =>
+      'Created $created, updated $updated, kept $kept';
+  @override
+  String accountInitResultTotal(int total) => 'Total accounts in list: $total';
+  @override
+  String accountInitDone(int created, int updated, int kept) =>
+      'Account list applied: created $created, updated $updated, kept $kept';
+  @override
+  String get accountInitRejected =>
+      'The list has errors; no accounts were written.';
+  @override
+  String accountInitExportDone(int accounts) => 'Exported $accounts accounts';
+  @override
+  String get accountInitExportFailed =>
+      'Could not export the account list. Please try again.';
+  @override
+  String get accountInitErrVersionUnsupported =>
+      'This file needs a newer Rstar. Update the app, then import again.';
+  @override
+  String get accountInitErrExportDuplicateName =>
+      'There are live accounts with the same name. Rename or merge them in account settings before exporting.';
+  @override
+  String get accountInitErrPreflightStale =>
+      'The file has changed. Check it again before confirming.';
+  @override
+  String get accountInitErrUpdateSelectionInvalid =>
+      'The update selection is no longer valid. Check the file again before confirming.';
+  @override
+  String get accountInitErrInvalidHeader =>
+      'The list header or format is incorrect. Use the account setup list template.';
+  @override
+  String get accountInitErrInvalidUtf8 => 'The file is not valid UTF-8 text.';
+  @override
+  String get accountInitErrTooManyRows =>
+      'The list has too many account rows. Split it and import in batches.';
+  @override
+  String get accountInitErrInvalidCsv => 'The file is not valid CSV text.';
+  @override
+  String get accountInitErrIo =>
+      'Could not read the file. Check that it is still available.';
+  @override
+  String get accountInitErrNameInvalid =>
+      'The account name is invalid. It cannot be empty or contain unsupported characters.';
+  @override
+  String get accountInitErrDupInFile =>
+      'The list has duplicate account names. Rename or remove the repeated rows.';
+  @override
+  String get accountInitErrTypeInvalid =>
+      'The account type is invalid. Use a type from the template.';
+  @override
+  String get accountInitErrIconTooLong =>
+      'The account icon is too long (64 characters at most).';
+  @override
+  String get accountInitErrCurrencyInvalid =>
+      "The currency must match this book's main currency.";
+  @override
+  String get accountInitErrOpeningInvalid =>
+      'The opening balance format or value is invalid.';
+  @override
+  String get accountInitErrLimitInvalid => 'The credit limit is invalid.';
+  @override
+  String get accountInitErrBillingDateInvalid =>
+      'The billing day is invalid (use 0 or 1 to 31).';
+  @override
+  String get accountInitErrRepayDateInvalid =>
+      'The repayment day is invalid (use 0 or 1 to 31).';
+  @override
+  String get accountInitErrFieldNotAllowed =>
+      'This attribute is not allowed for this account type.';
+  @override
+  String get accountInitErrIncludeInNetInvalid =>
+      '"Include in net assets" must be yes, no, or blank.';
+  @override
+  String get accountInitErrAmbiguous =>
+      'The book has more than one live account with this name. Rename or merge them first.';
+  @override
+  String get accountInitErrColumnCount =>
+      'The number of columns does not match the template.';
+  @override
+  String get accountInitErrGeneric =>
+      'Account setup failed. Check the list and try again.';
+  @override
+  String get exportNeedsNewRstar => 'This file needs a newer Rstar';
+  @override
+  String get exportNoticesTitle => 'Export notice';
+  @override
+  String exportNoticeFormat(String version) => 'Format: $version';
+  @override
+  String exportNoticeFile(String name) => 'File: $name';
+  @override
+  String get exportV2ReasonsTitle => 'Why the new format is used';
+  @override
+  String get exportV2ReasonUnknown =>
+      'Contains content that needs the new format. The file will use the new format.';
+  @override
+  String get exportWarningsTitle => 'Notices to review';
+  @override
+  String exportWarningCount(int count) => 'Affects $count rows/groups';
+  @override
+  String get exportWarningUnknown =>
+      'Some content may not be kept in full. Please review.';
+  @override
+  String get exportIssuesTruncatedNotice => 'More notices are not shown.';
+  @override
+  String get exportNotReimportable => 'This file may not import back in full.';
+  @override
+  String get exportCopyNotice => 'Copy notice';
+  @override
+  String get exportNoticeCopied => 'Notice copied';
 
   @override
   String get photoImportTitle => 'Import photo package with entries (ZIP)';

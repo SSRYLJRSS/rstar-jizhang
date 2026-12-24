@@ -1394,4 +1394,145 @@ void main() {
     expect(zh.csvRowIssueText('skip_group_member'), '随整组跳过');
     expect(en.csvRowIssueText('skip_group_member'), 'Skipped with group');
   });
+
+  test('Item 93-P2-11 账户初始化与 v2 导出提示文案中英成对、固定短语与无技术码', () {
+    final getters = <String, String Function(RstarStrings)>{
+      'accountInitImportTitle': (s) => s.accountInitImportTitle,
+      'accountInitImportHint': (s) => s.accountInitImportHint,
+      'accountInitExportTitle': (s) => s.accountInitExportTitle,
+      'accountInitExportHint': (s) => s.accountInitExportHint,
+      'accountInitReviewTitle': (s) => s.accountInitReviewTitle,
+      'accountInitChecking': (s) => s.accountInitChecking,
+      'accountInitApplying': (s) => s.accountInitApplying,
+      'accountInitExporting': (s) => s.accountInitExporting,
+      'accountInitTargetBook': (s) => s.accountInitTargetBook('日常账本'),
+      'accountInitConfirmTarget': (s) => s.accountInitConfirmTarget,
+      'accountInitTotalCount': (s) => s.accountInitTotalCount(4),
+      'accountInitCreateCount': (s) => s.accountInitCreateCount(1),
+      'accountInitKeepCount': (s) => s.accountInitKeepCount(1),
+      'accountInitUpdateCount': (s) => s.accountInitUpdateCount(2),
+      'accountInitInvalidCount': (s) => s.accountInitInvalidCount(3),
+      'accountInitItemsTitle': (s) => s.accountInitItemsTitle(5),
+      'accountInitItemLine': (s) => s.accountInitItemLine(7),
+      'accountInitActionCreate': (s) => s.accountInitActionCreate,
+      'accountInitActionKeep': (s) => s.accountInitActionKeep,
+      'accountInitActionUpdate': (s) => s.accountInitActionUpdate,
+      'accountInitCurrency': (s) => s.accountInitCurrency('CNY'),
+      'accountInitOpeningLabel': (s) => s.accountInitOpeningLabel('12.34'),
+      'accountInitLimitLabel': (s) => s.accountInitLimitLabel('500.00'),
+      'accountInitNone': (s) => s.accountInitNone,
+      'accountInitBillingDayZero': (s) => s.accountInitBillingDay(0),
+      'accountInitBillingDay': (s) => s.accountInitBillingDay(12),
+      'accountInitRepayDayZero': (s) => s.accountInitRepayDay(0),
+      'accountInitRepayDay': (s) => s.accountInitRepayDay(25),
+      'accountInitIncludeInNetYes': (s) => s.accountInitIncludeInNet(true),
+      'accountInitIncludeInNetNo': (s) => s.accountInitIncludeInNet(false),
+      'accountInitOpeningIgnored': (s) => s.accountInitOpeningIgnored,
+      'accountInitUpdateExisting': (s) => s.accountInitUpdateExisting,
+      'accountInitInvalidNotice': (s) => s.accountInitInvalidNotice,
+      'accountInitEmptyNotice': (s) => s.accountInitEmptyNotice,
+      'accountInitSequentialHint': (s) => s.accountInitSequentialHint,
+      'accountInitApply': (s) => s.accountInitApply,
+      'accountInitResultTitle': (s) => s.accountInitResultTitle,
+      'accountInitResultSummary': (s) => s.accountInitResultSummary(1, 2, 3),
+      'accountInitResultTotal': (s) => s.accountInitResultTotal(6),
+      'accountInitDone': (s) => s.accountInitDone(1, 2, 3),
+      'accountInitRejected': (s) => s.accountInitRejected,
+      'accountInitExportDone': (s) => s.accountInitExportDone(3),
+      'accountInitExportFailed': (s) => s.accountInitExportFailed,
+      'accountInitErrVersionUnsupported': (s) =>
+          s.accountInitErrVersionUnsupported,
+      'accountInitErrExportDuplicateName': (s) =>
+          s.accountInitErrExportDuplicateName,
+      'accountInitErrPreflightStale': (s) => s.accountInitErrPreflightStale,
+      'accountInitErrUpdateSelectionInvalid': (s) =>
+          s.accountInitErrUpdateSelectionInvalid,
+      'accountInitErrInvalidHeader': (s) => s.accountInitErrInvalidHeader,
+      'accountInitErrInvalidUtf8': (s) => s.accountInitErrInvalidUtf8,
+      'accountInitErrTooManyRows': (s) => s.accountInitErrTooManyRows,
+      'accountInitErrInvalidCsv': (s) => s.accountInitErrInvalidCsv,
+      'accountInitErrIo': (s) => s.accountInitErrIo,
+      'accountInitErrNameInvalid': (s) => s.accountInitErrNameInvalid,
+      'accountInitErrDupInFile': (s) => s.accountInitErrDupInFile,
+      'accountInitErrTypeInvalid': (s) => s.accountInitErrTypeInvalid,
+      'accountInitErrIconTooLong': (s) => s.accountInitErrIconTooLong,
+      'accountInitErrCurrencyInvalid': (s) => s.accountInitErrCurrencyInvalid,
+      'accountInitErrOpeningInvalid': (s) => s.accountInitErrOpeningInvalid,
+      'accountInitErrLimitInvalid': (s) => s.accountInitErrLimitInvalid,
+      'accountInitErrBillingDateInvalid': (s) =>
+          s.accountInitErrBillingDateInvalid,
+      'accountInitErrRepayDateInvalid': (s) => s.accountInitErrRepayDateInvalid,
+      'accountInitErrFieldNotAllowed': (s) => s.accountInitErrFieldNotAllowed,
+      'accountInitErrIncludeInNetInvalid': (s) =>
+          s.accountInitErrIncludeInNetInvalid,
+      'accountInitErrAmbiguous': (s) => s.accountInitErrAmbiguous,
+      'accountInitErrColumnCount': (s) => s.accountInitErrColumnCount,
+      'accountInitErrGeneric': (s) => s.accountInitErrGeneric,
+      'exportNeedsNewRstar': (s) => s.exportNeedsNewRstar,
+      'exportNoticesTitle': (s) => s.exportNoticesTitle,
+      'exportNoticeFormat': (s) => s.exportNoticeFormat('v2'),
+      'exportNoticeFile': (s) => s.exportNoticeFile('a.csv'),
+      'exportV2ReasonsTitle': (s) => s.exportV2ReasonsTitle,
+      'exportV2ReasonUnknown': (s) => s.exportV2ReasonUnknown,
+      'exportWarningsTitle': (s) => s.exportWarningsTitle,
+      'exportWarningCount': (s) => s.exportWarningCount(3),
+      'exportWarningUnknown': (s) => s.exportWarningUnknown,
+      'exportIssuesTruncatedNotice': (s) => s.exportIssuesTruncatedNotice,
+      'exportNotReimportable': (s) => s.exportNotReimportable,
+      'exportCopyNotice': (s) => s.exportCopyNotice,
+      'exportNoticeCopied': (s) => s.exportNoticeCopied,
+    };
+    for (final entry in getters.entries) {
+      final zhText = entry.value(zh).trim();
+      final enText = entry.value(en).trim();
+      expect(zhText, isNotEmpty, reason: entry.key);
+      expect(enText, isNotEmpty, reason: entry.key);
+      expect(zhText, isNot(equals(enText)), reason: entry.key);
+      expect(zhText, isNot(contains('_')), reason: entry.key);
+      expect(enText, isNot(contains('_')), reason: entry.key);
+    }
+
+    expect(zh.accountInitTargetBook('日常账本'), '将应用到：日常账本');
+    expect(zh.accountInitOpeningIgnored, '已有账户：期初不修改');
+    expect(zh.accountInitUpdateExisting, '更新此账户属性');
+    expect(zh.accountInitInvalidNotice, '清单有错误，修正源文件后重新导入');
+    expect(
+      zh.accountInitSequentialHint,
+      '先导入账户初始化清单，再导入标准流水；账户清单单独提交，不会和流水合并在一起',
+    );
+    expect(zh.accountInitResultSummary(1, 2, 3), '新建 1，更新 2，保持不动 3');
+    expect(zh.accountInitResultTotal(6), '清单共 6 个账户');
+    expect(zh.accountInitDone(1, 2, 3), contains('新建 1，更新 2，保持不动 3'));
+    expect(zh.accountInitExportDone(3), '已导出 3 个账户');
+    expect(zh.accountInitErrVersionUnsupported, '此文件需要新版 Rstar，请升级后再导入');
+    expect(zh.accountInitErrExportDuplicateName, '有同名存活账户，请先到账户管理改名或合并后再导出');
+    expect(zh.accountInitErrPreflightStale, '文件已变化，请重新预检后再确认');
+    expect(zh.exportNeedsNewRstar, '此文件需新版 Rstar');
+    expect(zh.exportIssuesTruncatedNotice, '还有更多提示未显示');
+    expect(zh.exportNotReimportable, '此文件可能无法完整重导');
+    expect(zh.exportWarningCount(3), '影响 3 行/组');
+    expect(zh.accountInitImportHint, isNot(contains('_')));
+    expect(zh.accountInitActionCreate, '新建');
+    expect(zh.accountInitActionKeep, '保持不动');
+    expect(zh.accountInitActionUpdate, '可更新');
+    expect(zh.accountInitBillingDay(0), contains('无'));
+    expect(zh.accountInitRepayDay(0), contains('无'));
+    expect(zh.accountInitBillingDay(12), contains('12'));
+    expect(zh.accountInitRepayDay(25), contains('25'));
+    for (final text in <String>[
+      zh.accountInitErrVersionUnsupported,
+      zh.accountInitErrExportDuplicateName,
+      zh.accountInitErrPreflightStale,
+      zh.accountInitInvalidNotice,
+      zh.accountInitInvalidNotice,
+      zh.exportNeedsNewRstar,
+      zh.exportIssuesTruncatedNotice,
+      zh.exportNotReimportable,
+      zh.accountInitSequentialHint,
+    ]) {
+      expect(text, isNot(contains('_')));
+      expect(text, isNot(contains('CSV_ERR')));
+      expect(text, isNot(contains('FX_ERR')));
+    }
+  });
 }
