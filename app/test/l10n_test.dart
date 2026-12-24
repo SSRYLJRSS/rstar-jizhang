@@ -1203,4 +1203,74 @@ void main() {
       }
     }
   });
+
+  test('Item 93-P2-6 导入预检/计划提交稳定码中英映射、成对与未知码回退', () {
+    final cases = <String, String Function(RstarStrings)>{
+      'preflight_stale': (s) => s.importErrPreflightStale,
+      'skip_selection_invalid': (s) => s.importErrSkipSelectionInvalid,
+      'skip_group_incomplete': (s) => s.importErrSkipGroupIncomplete,
+      'skip_line_not_invalid': (s) => s.importErrSkipLineNotInvalid,
+      'too_many_invalid_rows': (s) => s.importErrTooManyInvalidRows,
+      'no_valid_rows': (s) => s.importErrNoValidRows,
+      'missing_item_unresolved': (s) => s.importErrMissingItemUnresolved,
+      'missing_item_choice_invalid': (s) => s.importErrMissingItemChoiceInvalid,
+      'missing_item_ambiguous': (s) => s.importErrMissingItemAmbiguous,
+      'create_name_duplicate': (s) => s.importErrCreateNameDuplicate,
+      'missing_item_conflict': (s) => s.importErrMissingItemConflict,
+      'category_parent_unresolved': (s) => s.importErrCategoryParentUnresolved,
+      'too_many_missing_items': (s) => s.importErrTooManyMissingItems,
+    };
+    for (final entry in cases.entries) {
+      final zhText = entry.value(zh).trim();
+      final enText = entry.value(en).trim();
+      expect(zhText, isNotEmpty, reason: entry.key);
+      expect(enText, isNotEmpty, reason: entry.key);
+      expect(zhText, isNot(equals(enText)), reason: entry.key);
+      expect(zhText, isNot(contains(entry.key)), reason: entry.key);
+      expect(enText, isNot(contains(entry.key)), reason: entry.key);
+      expect(zhText, isNot(contains('_')), reason: entry.key);
+      expect(enText, isNot(contains('_')), reason: entry.key);
+      for (final s in <RstarStrings>[zh, en]) {
+        for (final message in <String>[
+          'CSV_ERR:${entry.key}: secret detail 3',
+          '非法数据: CSV_ERR:${entry.key}: secret detail 3',
+          'XLSX_ERR:${entry.key}: secret detail 3',
+          '非法数据: XLSX_ERR:${entry.key}: secret detail 3',
+        ]) {
+          final error = BridgeError(message: message);
+          final text = message.contains('CSV_ERR')
+              ? csvErrorText(error, s)
+              : xlsxErrorText(error, s);
+          expect(text, entry.value(s), reason: '$message / ${s.runtimeType}');
+          expect(text, isNot(contains('secret detail')));
+          expect(text, isNot(contains(entry.key)));
+          expect(userError(error, s), entry.value(s), reason: message);
+        }
+      }
+    }
+    for (final s in <RstarStrings>[zh, en]) {
+      expect(
+        csvErrorText(
+          const BridgeError(message: 'CSV_ERR:unknown_q2_code: raw'),
+          s,
+        ),
+        s.csvErrGeneric,
+      );
+      expect(
+        xlsxErrorText(
+          const BridgeError(message: 'XLSX_ERR:unknown_q2_code: raw'),
+          s,
+        ),
+        s.importExportFailed,
+      );
+      // 既有 CSV 稳定码不被新增分派篡改。
+      expect(
+        csvErrorText(
+          const BridgeError(message: 'CSV_ERR:legacy_removed_columns: x'),
+          s,
+        ),
+        s.csvLegacyRemovedColumns,
+      );
+    }
+  });
 }

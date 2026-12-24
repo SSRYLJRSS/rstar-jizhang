@@ -201,9 +201,33 @@ String migrationErrorText(Object e, RstarStrings s) {
   };
 }
 
+/// Q2/Q4 导入预检与确认提交稳定码 → 本地化短句（CSV/XLSX 共用）。
+///
+/// 仅识别导入预检/计划提交/跳过提交的稳定码；未知码返回空串，由调用方各自回退。
+String _importCommitErrorText(String code, RstarStrings s) {
+  return switch (code) {
+    'preflight_stale' => s.importErrPreflightStale,
+    'skip_selection_invalid' => s.importErrSkipSelectionInvalid,
+    'skip_group_incomplete' => s.importErrSkipGroupIncomplete,
+    'skip_line_not_invalid' => s.importErrSkipLineNotInvalid,
+    'too_many_invalid_rows' => s.importErrTooManyInvalidRows,
+    'no_valid_rows' => s.importErrNoValidRows,
+    'missing_item_unresolved' => s.importErrMissingItemUnresolved,
+    'missing_item_choice_invalid' => s.importErrMissingItemChoiceInvalid,
+    'missing_item_ambiguous' => s.importErrMissingItemAmbiguous,
+    'create_name_duplicate' => s.importErrCreateNameDuplicate,
+    'missing_item_conflict' => s.importErrMissingItemConflict,
+    'category_parent_unresolved' => s.importErrCategoryParentUnresolved,
+    'too_many_missing_items' => s.importErrTooManyMissingItems,
+    _ => '',
+  };
+}
+
 /// CSV 导入错误 → 本地化文案（`CSV_ERR:<code>:`）。
 String csvErrorText(Object e, RstarStrings s) {
   final code = _stableCode(e, 'CSV_ERR:');
+  final commitText = _importCommitErrorText(code, s);
+  if (commitText.isNotEmpty) return commitText;
   return switch (code) {
     'legacy_removed_columns' => s.csvLegacyRemovedColumns,
     'v3_unsupported' => s.csvV3Unsupported,
@@ -218,6 +242,8 @@ String csvErrorText(Object e, RstarStrings s) {
 /// 复用现有导入/存储/UTF-8 文案；未知码回退操作失败。
 String xlsxErrorText(Object e, RstarStrings s) {
   final code = _stableCode(e, 'XLSX_ERR:');
+  final commitText = _importCommitErrorText(code, s);
+  if (commitText.isNotEmpty) return commitText;
   return switch (code) {
     'io' => s.pickFileFailed,
     'size_limit' || 'zip_limit' || 'too_many_rows' => s.importExportFailed,

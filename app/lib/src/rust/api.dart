@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `account_row_of`, `aggregate_expense_by_day`, `aggregate_expense_by_group`, `aggregate_expense_by_month`, `aggregate_summary`, `app_info_of_book`, `app_info_of`, `apply_counterparty_on`, `apply_detail_options_on`, `apply_extra_amounts_on`, `auto_apps_on`, `auto_settings_on`, `auto_settings_window_on`, `backup_dto`, `budget_bindings`, `budget_row_of`, `budget_spent_cents`, `bump_db_epoch_before_restore`, `chart_summary_on`, `check_detail_split_merge_restore_guard`, `close_global_conn_for_rescue`, `collect_photo_files`, `collect_photo_removal_ops`, `collect_rules_for_backup`, `confirm_pre_detail_inner`, `confirm_pre_detail_on`, `confirm_pre_details_on`, `copy_details_on`, `copy_templates_to_book_on`, `create_expense_on`, `create_income_on`, `create_loan_on`, `create_transfer_on`, `credit_fee_progress_on`, `currency_codes`, `currency_dto_of`, `current_book_id`, `current_photos`, `current_rules_dir`, `cycle_fields_checked`, `cycle_row_of`, `day_groups_on`, `day_groups_range_on`, `delete_currency_on`, `delete_cycle_v2_on`, `delete_detail_refund_on`, `detail_dto_of`, `detail_dtos`, `detail_link_book_id`, `ensure_account`, `ensure_category_group`, `ensure_category`, `ensure_deletable_details`, `ensure_detail_refs_in_book_keeping`, `ensure_detail_refs_in_book`, `ensure_link`, `ensure_no_target_for_single_leg`, `ensure_recycle_row_deleted`, `ensure_recycle_target_writable`, `ensure_transfer_error_prefix`, `execute_cycle_early_on`, `expand_batch_recycle_targets`, `expand_transfer_rows`, `expense_trend_windows_on`, `format_cents_for_decimals`, `format_cents`, `get_config_on`, `get_detail_on`, `hide_system_bills`, `home_summary_on`, `home_summary_window_on`, `import_report_dto`, `insert_account_on`, `insert_book_on`, `insert_budget_in_month_on`, `insert_budget_on`, `insert_category_on`, `insert_cycle_on`, `insert_group_on`, `insert_manual_on`, `insert_member_on`, `insert_template_from_detail_on`, `inspect_categories_on`, `inspect_db_candidate`, `inspect_ledger_internal`, `install_open_connection`, `install_rescued_connection`, `limit_for_kind`, `list_accounts_full_on`, `list_accounts_on`, `list_auto_details_on`, `list_books_on`, `list_budgets_on`, `list_budgets_range_on`, `list_categories_by_group_on`, `list_category_styles_on`, `list_category_tree_on`, `list_combo_parts_on`, `list_currencies_on`, `list_cycles_on`, `list_deleted_ids_for_tab`, `list_detail_links_on`, `list_detail_refunds_on`, `list_groups_on`, `list_import_batches_on`, `list_members_on`, `list_pre_details_on`, `list_recent_on`, `list_recycle_on`, `list_shared_limits_on`, `list_templates_on`, `list_wait_reimburse_on`, `list_wait_reimburse_page_on`, `live_migration_preview`, `map_photo_copy_error`, `map_rstar_bridge_error`, `map_rstar_error`, `member_err`, `merge_details_on`, `migrate_live_db`, `migration_err`, `month_text_of`, `move_category_on`, `move_cycle_on`, `move_group_on`, `move_plan`, `new`, `next_window_start`, `normalize_address`, `normalize_photos_json`, `normalize_rescue_storage_error`, `normalize_rule_error_message`, `now_filename`, `pending_app_info`, `photo_count_of`, `photo_sync_db_path`, `preview_dto_from`, `purge_recycle_batch_on`, `purge_recycle_detail_in_tx`, `purge_recycle_on`, `read_managed_file_for_backup`, `read_sidecar`, `rebuild_snapshot_after_recovery`, `recalc_accounts_checked`, `recent_remarks_on`, `recheck_schema_v13_guards`, `reconcile_account_on`, `reconcile_account_v2_on`, `record_explicit_photo_removals`, `recover_restore_on_open`, `recycle_target_book_id`, `refund_difference_of`, `rename_category_on`, `rename_group_on`, `reorder_accounts_on`, `reorder_categories_on`, `reorder_groups_on`, `require_rules_dir`, `rescue_err`, `resolve_category_name`, `restore_recycle_batch_on`, `restore_recycle_detail_in_tx`, `restore_recycle_on`, `retry_cycle_on`, `row_sign`, `rstar_paths`, `rule_err`, `rule_slot_error`, `run_due_cycles_on`, `run_family_cycle_on`, `run_v12_to_v13_upgrade_body`, `save_account_full_on`, `save_currency_on`, `save_cycle_v2_on`, `save_detail_combo_on`, `save_detail_full_on`, `save_detail_refund_on`, `save_family_cycle_on`, `save_installment_plan_on`, `save_template_on`, `search_details_page_on`, `search_filter_of`, `seed_if_empty`, `set_auto_app_enabled_on`, `set_auto_settings_on`, `set_bx_state_on`, `set_category_style_on`, `set_config_on`, `set_currency_rate_on`, `set_cycle_enabled_on`, `set_detail_photos_on`, `set_details_checked_on`, `set_details_remark_batch_on`, `set_member_avatar_on`, `sidecar_from_json`, `sidecar_path`, `sidecar_to_json`, `silent_upgrade_v12_to_v13_holding_guard`, `silent_upgrade_zero_change_holding_guard`, `soft_delete_account_on`, `soft_delete_book_on`, `soft_delete_budget_on`, `soft_delete_category_items_on`, `soft_delete_category_on`, `soft_delete_combo_on`, `soft_delete_cycle_on`, `soft_delete_detail_on`, `soft_delete_details_on`, `soft_delete_group_on`, `soft_delete_member_on`, `split_detail_on`, `switch_book_on`, `template_dto_of`, `today_window`, `transfer_budget_on`, `transfer_details_to_book_on`, `transfer_err`, `undo_reconcile_on`, `unique_target_name_map`, `update_account_on`, `update_book_icon_on`, `update_book_on`, `update_budget_on`, `update_cycle_on`, `update_detail_on_impl`, `update_detail_on`, `update_details_batch_on`, `update_member_on`, `validate_ledger_staging`, `validate_scope1_internal_tabs`, `wall_clock_ms`, `weekday_index_from_days`, `with_conn_locked`, `with_conn`, `write_detail_snapshot`, `write_sidecar`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BackupRules`, `DbRestoreInspect`, `ExpandedTransferGroup`, `ExpandedTransferRow`, `ExpandedTransfer`, `LedgerInspectInternal`, `LiveMigrationPreview`, `PendingSidecar`, `TransferTargetMaps`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 /// 扫描数据库救援候选（A17 / ADR-0087；响应脱敏不含绝对路径）。
 Future<DbRescueInfoDto> inspectDbRescue({required String dir}) =>
@@ -1052,15 +1052,17 @@ Future<ExportFileDto> exportXlsx({
 ///
 /// 不写 DB/config/批次/明细/指纹、不取写门；返回计数守恒
 /// `total = valid_rows + needs_mapping_rows + invalid_rows`、目标账本 id/名、源文件
-/// SHA-256、`groups` 行组关系、`duplicate_batch_id` 与脱敏 `issues`（≤200）。
+/// SHA-256、`groups` 行组关系、`duplicate_batch_id`、脱敏 `issues`（≤200）与
+/// `missing_items`（≤200，`missing_items_truncated` 表示唯一缺项超限）。
 /// `issues_truncated` 按 `invalid_rows > 200` 判定（含必跳整组非坏成员，可能
 /// `issues.len() = 1` 仍为 true）。
 ///
-/// Q4-only 基线恒有 `needs_mapping_rows == 0`，缺项按旧行级码计入 `invalid_rows`
-/// 且不可跳过；本接口不实现 Q2 映射/建项。Q2 合流后若 `needs_mapping_rows > 0`，
-/// [`import_commit_skipping`] 整单拒绝 `missing_item_unresolved`（零写入、不建批次/
-/// 指纹）并提示改走 `import_commit_with_plan`；不得只导 `valid_rows` 或把缺项计入
-/// `skipped`/`imported`。Q2 成功时 `needs_mapping_rows == 0` 且 `imported = total - skipped`。
+/// 缺项类旧码（`account_not_found`/`group_not_found`/`category_not_found`/
+/// `member_not_found`/`*_ambiguous`/`csv_currency_unknown` 等）不进入 `issues`，
+/// 改为 `needs_mapping_rows` + `missing_items`。混合行与必跳整组全部成员归 Q4，
+/// 不进 `missing_items`。若 `needs_mapping_rows > 0`，[`import_commit_skipping`]
+/// 整单拒绝 `missing_item_unresolved`（零写入、不建批次/指纹），应改走
+/// [`import_commit_with_plan`]；不得只导 `valid_rows` 或把缺项计入 `skipped`/`imported`。
 /// 文件级错误沿用既有稳定码（如 `CSV_ERR:invalid_header`、`XLSX_ERR:size_limit`）。
 Future<ImportPreflightDto> importPreflight({
   required String path,
@@ -1074,22 +1076,23 @@ Future<ImportPreflightDto> importPreflight({
 
 /// 确认跳过坏行后提交标准 CSV/XLSX 导入（按当前账本；写门内重读源文件并完整重校验）。
 ///
-/// `expected_source_sha256` 必须等于提交时源文件字节 SHA-256，否则 `preflight_stale`
-/// 零写入；`skipped_lines` 必须严格升序、无重复且落在数据行范围，否则
-/// `skip_selection_invalid`。只允许跳过纯行级 Q4 坏行与完整必跳整组（退款组/组合组）：
-/// 跳过好行、缺项旧码行或不完整的组分别返回 `skip_line_not_invalid` /
-/// `skip_group_incomplete`；`invalid_rows > 200` 返回 `too_many_invalid_rows`；无实际
-/// 可写行返回 `no_valid_rows`；结构/业务重复错误整单稳定拒绝、不进入可跳列表。
+/// 本接口不接受缺项 resolution。`expected_source_sha256` 必须等于提交时源文件字节
+/// SHA-256，否则 `preflight_stale` 零写入；`skipped_lines` 必须严格升序、无重复且落在
+/// 数据行范围，否则 `skip_selection_invalid`。只允许跳过纯行级 Q4 坏行与完整必跳整组
+/// （退款组/组合组）：跳过好行、不属必跳整组的纯缺项行或不完整的组分别返回
+/// `skip_line_not_invalid` / `skip_group_incomplete`；`invalid_rows > 200` 返回
+/// `too_many_invalid_rows`；无实际可写行返回 `no_valid_rows`；结构/业务重复错误整单
+/// 稳定拒绝、不进入可跳列表。
+///
+/// Q2 合并后若重校验 `needs_mapping_rows > 0`（含混合/全缺项文件、`missing_items`
+/// 非空），必须整单稳定拒绝 `missing_item_unresolved`（零写入、不建批次/指纹），
+/// 提示改走 [`import_commit_with_plan`]；不得只导 `valid_rows`、静默跳过缺项行或把
+/// 缺项行计入 `skipped`/`imported`。成功路径恒有 `needs_mapping_rows == 0` 且
+/// `imported = total - skipped`。
 ///
 /// 成功复用 [`ImportReportDto`]：`imported = 实际写入数`、`skipped = 确认跳过数`、
 /// `issues` 为被跳过行（含整组跳过的非坏成员码 `skip_group_member`，按行号升序 ≤200）；
 /// 失败不回显原文/路径/订单号/名称。
-///
-/// Q4-only 基线 `needs_mapping_rows == 0`、缺项不可跳过；Q2 合流后本接口无 resolution
-/// 能力，若重校验 `needs_mapping_rows > 0`（含混合/全缺项文件、`missing_items` 非空）
-/// 必须整单稳定拒绝 `missing_item_unresolved`（零写入、不建批次/指纹），提示改走
-/// `import_commit_with_plan`；该路径成功时恒有 `needs_mapping_rows == 0` 且
-/// `imported = total - skipped`。
 Future<ImportReportDto> importCommitSkipping({
   required String path,
   required PlatformInt64 nowMs,
@@ -1103,6 +1106,42 @@ Future<ImportReportDto> importCommitSkipping({
   utcOffsetMs: utcOffsetMs,
   allowDuplicate: allowDuplicate,
   expectedSourceSha256: expectedSourceSha256,
+  skippedLines: skippedLines,
+);
+
+/// Q2 确认计划提交：同一事务内按 `item_resolutions` 映射/新建缺项并导入，可同时按
+/// `skipped_lines` 跳过 Q4 坏行与完整必跳整组（退款组/组合组）。
+///
+/// 写门内重新读取源文件、重算 SHA-256、完整重解析与重校验，不信任客户端预检结论：
+/// `expected_source_sha256` 不符返回 `preflight_stale`；缺项选择缺失/多余/重复/键不匹配
+/// 返回 `missing_item_unresolved`；非法动作、币种 `create`、跨账本/已删/类型或父组不符
+/// 映射返回 `missing_item_choice_invalid`；歧义缺项未选候选返回 `missing_item_ambiguous`；
+/// 新建名与当前账本同类存活项重名或小类跨父组同名返回 `create_name_duplicate`；同批
+/// 多个小类 `create` 解析到相同 `(detail_type, create_name)` 返回 `missing_item_conflict`；
+/// 小类父组未解析返回 `category_parent_unresolved`；唯一缺项超过 200 返回
+/// `too_many_missing_items`；跳过/整组/上限/无有效行规则沿用 [`import_commit_skipping`]。
+/// 任何错误整单零写入（不建项/明细/批次/指纹），错误消息不回显缺项名、新建名、原文、
+/// 路径或订单号。
+///
+/// 成功返回 [`ImportPlanCommitDto`]：`report` 复用 Q4 `ImportReportDto` 语义（成功有
+/// 跳过时按 Q4，无跳过则 `skipped = 0`；`imported = total - skipped`），`created_*` 只计
+/// 本次事务实际新建数（映射/复用不计）。账户/大类/小类/成员创建默认属性、撤销保留
+/// 新建项等口径见 ADR-0098；币种不能自动新建，只能 `map_existing`。
+Future<ImportPlanCommitDto> importCommitWithPlan({
+  required String path,
+  required PlatformInt64 nowMs,
+  required PlatformInt64 utcOffsetMs,
+  bool? allowDuplicate,
+  required String expectedSourceSha256,
+  required List<ImportItemResolutionDto> itemResolutions,
+  required Int64List skippedLines,
+}) => RustLib.instance.api.crateApiImportCommitWithPlan(
+  path: path,
+  nowMs: nowMs,
+  utcOffsetMs: utcOffsetMs,
+  allowDuplicate: allowDuplicate,
+  expectedSourceSha256: expectedSourceSha256,
+  itemResolutions: itemResolutions,
   skippedLines: skippedLines,
 );
 
@@ -6210,23 +6249,246 @@ class ImportBatchDto {
           status == other.status;
 }
 
-/// 标准 CSV/XLSX 导入只读预检报告。
+/// 缺项候选实体（仅本地预检/确认页展示，不写日志或外部服务）。
+class ImportEntityOptionDto {
+  /// 当前账本存活项 id
+  final PlatformInt64 id;
+
+  /// 候选名称（trim 后）
+  final String name;
+
+  /// `account` / `group` / `category` / `member` / `currency`
+  final String kind;
+
+  /// 分类类实体的账单类型（0..3）；其余为 0
+  final PlatformInt64 detailType;
+
+  /// 小类候选的所属大类名；其余为空
+  final String parentGroupName;
+
+  const ImportEntityOptionDto({
+    required this.id,
+    required this.name,
+    required this.kind,
+    required this.detailType,
+    required this.parentGroupName,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      kind.hashCode ^
+      detailType.hashCode ^
+      parentGroupName.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ImportEntityOptionDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          kind == other.kind &&
+          detailType == other.detailType &&
+          parentGroupName == other.parentGroupName;
+}
+
+/// 单个缺项的用户选择（`map_existing` 或 `create`）。
+class ImportItemResolutionDto {
+  /// `account` / `group` / `category` / `member` / `currency`
+  final String kind;
+
+  /// 预检缺项键名（trim 后）
+  final String name;
+
+  /// 预检缺项键的账单类型（非分类类为 0）
+  final PlatformInt64 detailType;
+
+  /// 预检缺项键的父大类名（仅小类使用）
+  final String parentGroupName;
+
+  /// `map_existing` 或 `create`
+  final String action;
+
+  /// 映射目标 id（`map_existing` 必填 >0；`create` 传 0）
+  final PlatformInt64 existingId;
+
+  /// 新建名称（空 = 同 `name`）
+  final String createName;
+
+  /// 新建账户类型（0..7，默认 0）
+  final PlatformInt64 createAccountType;
+
+  /// 新建图标（可选，≤64 字符）
+  final String createIcon;
+
+  const ImportItemResolutionDto({
+    required this.kind,
+    required this.name,
+    required this.detailType,
+    required this.parentGroupName,
+    required this.action,
+    required this.existingId,
+    required this.createName,
+    required this.createAccountType,
+    required this.createIcon,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      name.hashCode ^
+      detailType.hashCode ^
+      parentGroupName.hashCode ^
+      action.hashCode ^
+      existingId.hashCode ^
+      createName.hashCode ^
+      createAccountType.hashCode ^
+      createIcon.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ImportItemResolutionDto &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          name == other.name &&
+          detailType == other.detailType &&
+          parentGroupName == other.parentGroupName &&
+          action == other.action &&
+          existingId == other.existingId &&
+          createName == other.createName &&
+          createAccountType == other.createAccountType &&
+          createIcon == other.createIcon;
+}
+
+/// 导入预检中的缺失/歧义/冲突实体键（仅本地预检/确认页展示，不写日志或外部服务）。
+class ImportMissingItemDto {
+  /// `account` / `group` / `category` / `member` / `currency`
+  final String kind;
+
+  /// 缺项名称（trim 后）
+  final String name;
+
+  /// 大类/小类用 0..3；账户/成员/币种为 0
+  final PlatformInt64 detailType;
+
+  /// 小类上下文所属大类名；其余为空
+  final String parentGroupName;
+
+  /// 当前账本存在多个同名存活项，须显式从候选选择
+  final bool ambiguous;
+
+  /// `ambiguous = true` 时的当前账本候选（按 id 升序）
+  final List<ImportEntityOptionDto> candidates;
+
+  /// 小类同名跨父组或与既有存活小类冲突，不能按原名新建
+  final bool nameConflict;
+
+  /// `name_conflict = true` 时涉及的父组名（升序去重）
+  final List<String> conflictingParentGroups;
+
+  const ImportMissingItemDto({
+    required this.kind,
+    required this.name,
+    required this.detailType,
+    required this.parentGroupName,
+    required this.ambiguous,
+    required this.candidates,
+    required this.nameConflict,
+    required this.conflictingParentGroups,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      name.hashCode ^
+      detailType.hashCode ^
+      parentGroupName.hashCode ^
+      ambiguous.hashCode ^
+      candidates.hashCode ^
+      nameConflict.hashCode ^
+      conflictingParentGroups.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ImportMissingItemDto &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          name == other.name &&
+          detailType == other.detailType &&
+          parentGroupName == other.parentGroupName &&
+          ambiguous == other.ambiguous &&
+          candidates == other.candidates &&
+          nameConflict == other.nameConflict &&
+          conflictingParentGroups == other.conflictingParentGroups;
+}
+
+/// Q2 确认计划提交结果（同一事务内建项计数 + 复用既有导入报告）。
+class ImportPlanCommitDto {
+  /// 统一导入报告（沿用 Q4 报告语义与字段）
+  final ImportReportDto report;
+
+  /// 本次事务实际新建账户数（复用/映射不计）
+  final PlatformInt64 createdAccounts;
+
+  /// 本次事务实际新建大类数
+  final PlatformInt64 createdGroups;
+
+  /// 本次事务实际新建小类数
+  final PlatformInt64 createdCategories;
+
+  /// 本次事务实际新建成员数
+  final PlatformInt64 createdMembers;
+
+  const ImportPlanCommitDto({
+    required this.report,
+    required this.createdAccounts,
+    required this.createdGroups,
+    required this.createdCategories,
+    required this.createdMembers,
+  });
+
+  @override
+  int get hashCode =>
+      report.hashCode ^
+      createdAccounts.hashCode ^
+      createdGroups.hashCode ^
+      createdCategories.hashCode ^
+      createdMembers.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ImportPlanCommitDto &&
+          runtimeType == other.runtimeType &&
+          report == other.report &&
+          createdAccounts == other.createdAccounts &&
+          createdGroups == other.createdGroups &&
+          createdCategories == other.createdCategories &&
+          createdMembers == other.createdMembers;
+}
+
+/// 标准 CSV/XLSX 导入只读预检报告（Q2 缺项与 Q4 坏行共用入口）。
 ///
 /// 只读：不建批次、不写指纹/明细/config，不取写门。计数守恒：
 /// `total = valid_rows + needs_mapping_rows + invalid_rows`。
 ///
-/// Q4-only 基线（当前实现）恒有 `needs_mapping_rows == 0`，缺项按旧行级码计入
-/// `invalid_rows` 且不可跳过；本接口不建项、不实现 Q2 映射。Q2 合流后若
-/// `needs_mapping_rows > 0`，调用 [`import_commit_skipping`] 会整单稳定拒绝
-/// `missing_item_unresolved`（零写入、不建批次/指纹），调用方必须改走 Q2 的
-/// `import_commit_with_plan`，不得只导 `valid_rows`、静默跳过缺项行或把缺项行计入
-/// `skipped`/`imported`；Q2 成功路径满足 `needs_mapping_rows == 0` 且
-/// `imported = total - skipped`。
+/// 不属于必跳整组的纯 Q2 缺项行计入 `needs_mapping_rows`，缺项/歧义/跨父组冲突实体
+/// 列在 `missing_items`（最多 200 条；`missing_items_truncated` 表示唯一缺项超限，
+/// 此时确认必拒 `too_many_missing_items`）。Q4 行级错误与必跳整组全部成员计入
+/// `invalid_rows`，不进 `missing_items`、不要求 resolution；混合行整行归 Q4。
+/// 若 `needs_mapping_rows > 0`，调用 [`import_commit_skipping`] 会整单稳定拒绝
+/// `missing_item_unresolved`（零写入、不建批次/指纹），调用方必须改走
+/// [`import_commit_with_plan`] 并提交完整 `item_resolutions`；不得只导 `valid_rows`、
+/// 静默跳过缺项行或把缺项行计入 `skipped`/`imported`。
 class ImportPreflightDto {
   /// 目标账本 id（当前账本）
   final PlatformInt64 bookId;
 
-  /// 目标账本名（UI 必须显示「将导入到：`book_name`」并要求确认）
+  /// 目标账本名（UI 必须显示「将导入到：账本名」并要求确认）
   final String bookName;
 
   /// `"v1"` 或 `"v2"`
@@ -6241,7 +6503,7 @@ class ImportPreflightDto {
   /// 完全合法且可直接写入的有效行数（不含坏行、缺项行与必跳整组成员）
   final PlatformInt64 validRows;
 
-  /// 需 Q2 映射/建项且不属必跳整组的纯缺项行数；Q4-only 基线恒为 0
+  /// 仅缺 Q2 项且不属必跳整组的纯缺项行数
   final PlatformInt64 needsMappingRows;
 
   /// Q4 行级错误行数 + 必跳整组全部成员行数
@@ -6253,11 +6515,17 @@ class ImportPreflightDto {
   /// v2 引用组关系（v1 为空，按组内最小行号升序）
   final List<ImportRowGroupDto> groups;
 
-  /// 脱敏坏行明细（最多 200 条；行号 1-based）
+  /// 脱敏坏行明细（最多 200 条；行号 1-based；只含 Q4 坏行与整组成员）
   final List<CsvRowIssueDto> issues;
 
   /// `invalid_rows > 200` 时为 true（含必跳整组非坏成员；此时不可确认跳过）
   final bool issuesTruncated;
+
+  /// 缺失/歧义/冲突实体去重列表（最多 200 条；仅本地预检/确认页展示）
+  final List<ImportMissingItemDto> missingItems;
+
+  /// 唯一缺项总数超过 200 时为 true（确认必拒 `too_many_missing_items`）
+  final bool missingItemsTruncated;
 
   const ImportPreflightDto({
     required this.bookId,
@@ -6272,6 +6540,8 @@ class ImportPreflightDto {
     required this.groups,
     required this.issues,
     required this.issuesTruncated,
+    required this.missingItems,
+    required this.missingItemsTruncated,
   });
 
   @override
@@ -6287,7 +6557,9 @@ class ImportPreflightDto {
       duplicateBatchId.hashCode ^
       groups.hashCode ^
       issues.hashCode ^
-      issuesTruncated.hashCode;
+      issuesTruncated.hashCode ^
+      missingItems.hashCode ^
+      missingItemsTruncated.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -6305,7 +6577,9 @@ class ImportPreflightDto {
           duplicateBatchId == other.duplicateBatchId &&
           groups == other.groups &&
           issues == other.issues &&
-          issuesTruncated == other.issuesTruncated;
+          issuesTruncated == other.issuesTruncated &&
+          missingItems == other.missingItems &&
+          missingItemsTruncated == other.missingItemsTruncated;
 }
 
 /// CSV 导入报告。

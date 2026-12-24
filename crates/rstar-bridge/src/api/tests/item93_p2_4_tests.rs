@@ -306,7 +306,8 @@ fn import_preflight_q4_missing_item_not_skippable_and_limits() {
     let dir = tmp_dir("bridge-preflight-limits");
     let _guard = bridge_guard_with_dir(dir.clone());
 
-    // Q4-only 基线：缺项旧码计入 invalid_rows 且不可跳过。
+    // Q2 合并后：纯缺项行计入 needs_mapping_rows 与 missing_items，不进 invalid_rows/issues；
+    // 无 resolution 的跳过入口整单拒 missing_item_unresolved 且零写入。
     let missing = v1_csv(&[v1_row("2026-11-01 08:00:00", "10.00", "无此账户", "x")]);
     let missing_path = write_file(&dir, "missing.csv", &missing);
     let pre = import_preflight(missing_path.clone(), NOW_MS, TZ_CN).unwrap();
@@ -317,12 +318,16 @@ fn import_preflight_q4_missing_item_not_skippable_and_limits() {
             pre.needs_mapping_rows,
             pre.invalid_rows
         ),
-        (1, 0, 0, 1)
+        (1, 0, 1, 0)
     );
-    assert_eq!(pre.issues.len(), 1);
-    assert_eq!(pre.issues[0].code, "account_not_found");
+    assert!(pre.issues.is_empty());
+    assert_eq!(pre.missing_items.len(), 1);
+    assert_eq!(pre.missing_items[0].kind, "account");
+    assert_eq!(pre.missing_items[0].name, "无此账户");
+    assert!(!pre.missing_items[0].ambiguous);
+    assert!(!pre.missing_items_truncated);
     let err = import_commit_skipping(
-        missing_path,
+        missing_path.clone(),
         NOW_MS,
         TZ_CN,
         Some(false),
@@ -330,7 +335,24 @@ fn import_preflight_q4_missing_item_not_skippable_and_limits() {
         vec![2],
     )
     .unwrap_err();
-    assert!(err.message.starts_with("CSV_ERR:skip_line_not_invalid:"));
+    assert!(
+        err.message.starts_with("CSV_ERR:missing_item_unresolved:"),
+        "{}",
+        err.message
+    );
+    // 不传 skipped_lines 也同样整单拒 missing_item_unresolved（不落入 no_valid_rows）。
+    let err_no_skip = import_commit_skipping(
+        missing_path,
+        NOW_MS,
+        TZ_CN,
+        Some(false),
+        pre.source_sha256.clone(),
+        vec![],
+    )
+    .unwrap_err();
+    assert!(err_no_skip
+        .message
+        .starts_with("CSV_ERR:missing_item_unresolved:"));
     assert_eq!(table_count("details"), 0);
     assert_eq!(table_count("import_batches"), 0);
 

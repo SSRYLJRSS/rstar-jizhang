@@ -1,7 +1,7 @@
 # 导入缺失项确认与建项（Q2）
 
-- 状态：合同依据 [ADR-0098](../adr/ADR-0098-import-missing-items-confirm-and-create.md) 已批；**Q2 Storage 内部链路（缺项清单、同事务建项/映射/重校验/回滚/幂等）已由 93-P2-5 落地（`rstar-storage` 新入口，无 Bridge/FRB/App 公共契约变更）**；Q2 的 Bridge 公共 API/DTO、FRB 重生成与 App 确认页仍待 93-P2-6/10/11。Q4 的 Storage 预检/跳过与 Bridge `import_preflight`/`import_commit_skipping` 已分别由 93-P2-3/93-P2-4 落地，但**不表示 Q2 已完成**。本文件记录 Q2 边界、已落地 Storage 入口与待联调接口。
-- 互引：[`import-preflight-and-skip.md`](import-preflight-and-skip.md)（Q4 预检/跳过/批次撤销及 Bridge API+DTO）、[ADR-0098](../adr/ADR-0098-import-missing-items-confirm-and-create.md)、[ADR-0096](../adr/ADR-0096-import-row-skip-and-batch-undo.md)、[ADR-0095](../adr/ADR-0095-standard-ledger-v2-and-export-preflight.md)（v2 结构与 §7 导出前预检，与本 Q2 进口流程独立；既有导出响应加法字段与 `EXPORT_ERR:` 已在 93-P2-4 落地）、[ADR-0097](../adr/ADR-0097-account-init-package.md)（账户初始化包，顺序流程工具）。
+- 状态：合同依据 [ADR-0098](../adr/ADR-0098-import-missing-items-confirm-and-create.md) 已批；**Q2 Storage 内部链路（缺项清单、同事务建项/映射/重校验/回滚/幂等）已由 93-P2-5 落地，Q2 的 Bridge 公共 API/DTO、FRB 绑定、`import_commit_skipping` Q2 边界与 Dart 错误码/ l10n 映射已由 93-P2-6 落地**（`import_preflight` 追加缺项字段、新增 `import_commit_with_plan`）；**Q2 导入确认页与其余 UI/l10n 交互仍待 93-P2-10/11，不表示 UI 已上线**。Q4 的 Storage 预检/跳过与 Bridge `import_preflight`/`import_commit_skipping` 已分别由 93-P2-3/93-P2-4 落地。
+- 互引：[`import-preflight-and-skip.md`](import-preflight-and-skip.md)（Q4 预检/跳过/批次撤销及 Bridge API+DTO，已同步 `import_commit_skipping` 的 Q2 缺项整单拒边界）、[ADR-0098](../adr/ADR-0098-import-missing-items-confirm-and-create.md)、[ADR-0096](../adr/ADR-0096-import-row-skip-and-batch-undo.md)、[ADR-0095](../adr/ADR-0095-standard-ledger-v2-and-export-preflight.md)（v2 结构与 §7 导出前预检，与本 Q2 进口流程独立；既有导出响应加法字段与 `EXPORT_ERR:` 已在 93-P2-4 落地）、[ADR-0097](../adr/ADR-0097-account-init-package.md)（账户初始化包，顺序流程工具）。
 
 ## 1. 目标与范围（ADR-0098）
 
@@ -11,25 +11,29 @@
 - 新建项与导入明细在同一事务内先建后导、失败全撤；撤销批次只软删明细/派生行，不删除本次新建的账户/大类/小类/成员。
 - 确认页显示「将导入到：<当前账本名>」，目标账本始终是当前账本。
 
-## 2. 当前实现边界（93-P2-5 后可核对的事实）
+## 2. 当前实现边界（93-P2-6 后可核对的事实）
 
-- 已交付的 Q4 基线（Storage 内部，`crates/rstar-storage/src/import_preflight.rs`）：
-  - 只读预检 `import_preflight_path` 返回 `ImportPreflight`：`total/valid_rows/needs_mapping_rows/invalid_rows` 守恒，`groups` 返回退款组/组合组行关系与 `has_invalid_line`，`issues` 脱敏 ≤200，`issues_truncated = invalid_rows > 200`，`duplicate_batch_id` 只读返回。
-  - 确认跳过 `import_commit_skipping_path`：重读源文件/校验 SHA、完整重校验、整组闭合、批次 `total/imported/skipped`、跳过行不落库、指纹与撤销沿用既有语义。
-  - 缺项类旧码（`account_not_found`/`target_account_not_found`/`group_not_found`/`category_not_found`/`member_not_found`/`*_ambiguous`/`csv_currency_unknown`）在基线计入 `invalid_rows` 且**不可跳过**（列入 `skipped_lines` 返回 `skip_line_not_invalid`）。
-  - 内部 `MissingItemPolicy` seam：`NeedsMapping` 策略把不属必跳整组的纯缺项行计入 `needs_mapping_rows` 而不进 `invalid_rows`/`issues`，并让跳过提交遇 `needs_mapping_rows > 0` 整单拒 `missing_item_unresolved`（零写入、不建批次/指纹、不落入 `no_valid_rows`）。
-- 已交付的 Q2 Storage 入口（93-P2-5，均不写弱化旧入口语义；供 93-P2-6 Bridge 接入）：
+- 已交付的 Q4 Storage 基线与内部策略（`crates/rstar-storage/src/import_preflight.rs`）：
+  - Q4 只读预检 `import_preflight_path` 返回 `ImportPreflight`：`total/valid_rows/needs_mapping_rows/invalid_rows` 守恒，`groups` 返回退款组/组合组行关系与 `has_invalid_line`，`issues` 脱敏 ≤200，`issues_truncated = invalid_rows > 200`，`duplicate_batch_id` 只读返回。
+  - 旧 Q4-only 跳过提交 `import_commit_skipping_path`（缺项旧码计入 `invalid_rows` 且不可跳过）仅保留为 Storage 内部基线入口与旧回归；**公共 Bridge `import_commit_skipping` 已切换到 `import_commit_skipping_q2_path`**（见下）。
+  - 内部 `MissingItemPolicy::NeedsMapping` 把不属必跳整组的纯缺项行计入 `needs_mapping_rows` 而不进 `invalid_rows`/`issues`，并让跳过提交遇 `needs_mapping_rows > 0` 整单拒 `missing_item_unresolved`（零写入、不建批次/指纹、不落入 `no_valid_rows`）。
+- 已交付的 Q2 Storage 入口（93-P2-5，仍保留旧入口语义，供公共 Bridge 接入）：
   - 只读预检计划 `import_preflight_plan_path -> ImportPreflightPlan`：在 Q4 预检字段上追加 `missing_items: Vec<ImportMissingItem>` 与 `missing_items_truncated`；缺项去重键为 `(kind, trim(name), detail_type, trim(parent_group_name))`，候选 `ImportEntityOption` 仅来自当前账本存活项；小类同名跨父组或与当前账本存活小类跨父组同名时置 `name_conflict=true` 并给 `conflicting_parent_groups`；唯一缺项 >200 截断并标记。确认前零写库。
   - 确认计划提交 `import_commit_with_plan_path(conn, book_id, path, now_ms, utc_offset_ms, allow_duplicate, expected_source_sha256, item_resolutions, skipped_lines) -> ImportPlanCommit`：单事务内重读源文件/SHA 校验、完整扫描与 Q2/Q4 优先级复核、跳过选择与整组闭合校验、缺项 resolution 完整性/唯一性/shape 校验、按大类→小类→账户→成员→币种顺序映射或新建、用增广查找缓存对全部行重校验，再写批次/明细/指纹并重算受影响账户余额；任一步失败整单回滚零残留。`ImportPlanCommit` 含沿用 Q4 语义的 `report: ImportReport` 与 `created_accounts/created_groups/created_categories/created_members`。
-  - 跳过提交的 Q2 扫描边界 `import_commit_skipping_q2_path -> ImportReport`：以 `NeedsMapping` 策略重扫，存在缺项行即整单拒 `missing_item_unresolved` 零写入，成功路径恒有 `needs_mapping_rows == 0`；旧 `import_commit_skipping_path` 保持 Q4-only 基线，便于 P2-4 回归与后续桥接切换。
+  - 跳过提交的 Q2 扫描边界 `import_commit_skipping_q2_path -> ImportReport`：以 `NeedsMapping` 策略重扫，存在缺项行即整单拒 `missing_item_unresolved` 零写入，成功路径恒有 `needs_mapping_rows == 0`；旧 `import_commit_skipping_path` 保持 Q4-only 基线供旧回归、不对外暴露，公共 Bridge 已使用本入口。
   - `ImportItemResolution` 字段：`kind/name/detail_type/parent_group_name/action/existing_id/create_name/create_account_type/create_icon`；`create` 仅账户/大类/小类/成员可用，币种只能 `map_existing` 且目标须为当前库未删、启用、小数位受支持（0 或 2 且 `decimals_unknown=false`）的币种；空/全空白币种且原币金额或汇率非空的历史外币快照行不进入 `missing_items`（不能靠 resolution 修，只能改源文件补币种），即使同行还缺账户/分类/成员也整行按原错误码 `csv_currency_unknown` 归 Q4 计入 `invalid_rows`/`issues`，不要求 resolution、可按 Q4 跳过。新建账户固定期初 0、主币种、`sort` 接队尾；大类/小类同账本同类型查重、小类唯一域跨父组且父组解析失败拒 `category_parent_unresolved`；成员默认非默认成员。
   - 稳定错误码：`missing_item_unresolved`（缺/多/重复/键不匹配 resolution、重校验后仍有未解析缺项）、`missing_item_conflict`（同文件多个小类 `create` 解析到相同 `(detail_type, trim(create_name))`）、`missing_item_choice_invalid`（非法动作/字段、币种 `create`、映射跨账本/已删/类型或父组不符、映射导致行非法）、`missing_item_ambiguous`（重名缺项映射未选候选/选非候选、并发下新建目标出现多条同名存活）、`create_name_duplicate`（重名缺项按原名 `create`、同批多个 `create` 目标同名、小类新建目标已存在但父组不同）、`too_many_missing_items`（唯一缺项 >200）。
   - 报告脱敏：`issues` 仅 Q4/整组跳过问题（`line/code/reason`），缺项名/候选名只出现在 `missing_items` 与错误消息中，不进入 `issues`；缺失/歧义/币种规则与 Q2/Q4 优先级按 ADR-0098 §1–§4。
-- 已交付的 Q4 Bridge 基座（93-P2-4，不含 Q2 能力）：`import_preflight -> ImportPreflightDto` 与 `import_commit_skipping -> ImportReportDto`、`ImportRowGroupDto`、FRB 绑定；详见 [`import-preflight-and-skip.md`](import-preflight-and-skip.md) §2.1/§2.2。
-- 未交付（后续 Q2 实施卡 93-P2-6/10/11）：
-  - Bridge 侧 `ImportPreflightDto` 加法字段（`missing_items`/`missing_items_truncated` 及缺项/候选 DTO）、`import_commit_with_plan` 公共 API 与 `ImportPlanCommitDto`、`import_commit_skipping` 切换到 Q2 缺项整单拒边界（Storage 入口与内部测试已就绪）；
-  - FRB 重生成、App 确认页与 l10n、Q2 UI 交互（Q4 公共 API/FRB 已由 93-P2-4 落地）。
-- 本文档不把上述未交付项写成已完成能力；实现前不得对外暴露只 toast 或假按钮入口。
+- 已交付的 Q2 Bridge 公共层（93-P2-6，接 Storage 93-P2-5）：
+  - `import_preflight` 改用 `import_preflight_plan_path`，`ImportPreflightDto` 追加 `missing_items: Vec<ImportMissingItemDto>` 与 `missing_items_truncated: bool`；新增 `ImportMissingItemDto`（`kind/name/detail_type/parent_group_name/ambiguous/candidates/name_conflict/conflicting_parent_groups`）与 `ImportEntityOptionDto`（`id/name/kind/detail_type/parent_group_name`）。纯缺项行计 `needs_mapping_rows`、不列 `issues`；混合行与必跳整组全部成员计 `invalid_rows`、不进 `missing_items`、不要求 resolution。
+  - 新增 `import_commit_with_plan(path, now_ms, utc_offset_ms, allow_duplicate, expected_source_sha256, item_resolutions, skipped_lines) -> ImportPlanCommitDto`，接 `import_commit_with_plan_path`；`ImportItemResolutionDto`（`kind/name/detail_type/parent_group_name/action/existing_id/create_name/create_account_type/create_icon`）与 `ImportPlanCommitDto`（`report: ImportReportDto` + `created_accounts/created_groups/created_categories/created_members`）。同一事务建项/映射并导入，失败整单回滚；`allow_duplicate` 透传、可同时带 `skipped_lines`。
+  - `import_commit_skipping` 函数名/参数/`ImportReportDto` 响应不变，但调用切换到 `import_commit_skipping_q2_path`：重校验发现 `needs_mapping_rows > 0`（含混合与全缺项文件）整单稳定拒 `missing_item_unresolved`（零写入、不建批次/指纹、不落 `no_valid_rows`），提示改走 `import_commit_with_plan`；成功路径恒有 `needs_mapping_rows == 0` 且 `imported = total - skipped`。
+  - 旧 `import_csv`/`import_xlsx` 签名、整单原子行为与旧错误码不变；图文包仍整包拒绝/不自动建项；不新增导出 probe API/DTO。
+  - FRB 绑定由 `flutter_rust_bridge_codegen generate` 重生成，双 ABI `.so` 重编并刷新 `scripts/native-artifacts.lock`；Dart `format.dart` 在 `CSV_ERR:`/`XLSX_ERR:` 解析下映射 Q2/Q4 导入稳定码，`l10n.dart` 中英成对短句与 `app/test/l10n_test.dart` 映射/未知码兜底回归已补；Item 90 冻结 key/断言不变。
+- 未交付（后续 Q2 实施卡 93-P2-10/11）：
+  - 导入预检/确认页 UI（缺项分组、候选选择、默认属性编辑、跨父组同名小类不同 `create_name` 编辑、目标账本确认）与其余页面级 l10n 接线；
+  - App 侧截图验收（`drafts/device/item93-*.png`，不进仓库）；在 UI 接入前不对外暴露只 toast 或假按钮入口。
+- 本文档不把上述未交付 UI 项写成已完成能力；公共 API/DTO 与 l10n 已就绪不等于页面已上线。
 
 ## 3. 与 Q4 坏行跳过的优先级（定死，ADR-0096/0098）
 
@@ -53,12 +57,16 @@ total = valid_rows + needs_mapping_rows + invalid_rows
 - `no_valid_rows`：`valid_rows == 0 && needs_mapping_rows == 0`（全坏/全被整组跳过）拒；`valid_rows == 0 && needs_mapping_rows > 0` 在计划提交提供完整有效 resolution 时允许建项并导入，不误判；任何路径按实际可写行重算 `imported == 0` 仍拒。
 - `import_commit_skipping` 无 `item_resolutions` 能力：仅当重校验 `needs_mapping_rows == 0` 且无未解析缺项时可用；存在缺项（无论 `valid_rows` 是否 > 0、含全缺项文件）必须整单拒 `missing_item_unresolved` 零写入、不建批次/指纹，提示改走 `import_commit_with_plan`；不得只导 `valid_rows`、静默跳过缺项行或把缺项行计入 `skipped`/`imported`。
 
-## 4. 预期的 Q2 Bridge 合同（待实现，归 93-P2-6，见 ADR-0098）
+## 4. Q2 Bridge 公共合同（93-P2-6 已交付，接 ADR-0098 §3）
 
-- `import_preflight` 在已落地的 Q4 `ImportPreflightDto` 字段上追加 `missing_items`、`missing_items_truncated`（缺项 DTO 对应 Storage `ImportMissingItem`/`ImportEntityOption`）；不改变 Q4 已定字段语义。
-- `import_commit_with_plan(path, now_ms, utc_offset_ms, allow_duplicate, expected_source_sha256, item_resolutions, skipped_lines)`：沿用源 SHA 绑定、完整重校验、整组闭合；同一事务内建项/映射后写明细、批次、指纹与余额重算；失败全回滚零残留；返回报告与 `created_*` 计数（桥接 Storage `import_commit_with_plan_path` 与 `ImportPlanCommit`）。
-- 小类唯一域 `(book_id, detail_type, trim(name))`（跨父组唯一；`parent_group_name` 只作挂靠/上下文）；跨父组同名缺项须标冲突并让用户改不同 `create_name` 或映射匹配父组的既有小类，不静默复用/改挂靠。
-- 账户/大类/小类/成员默认属性与新建/映射校验见 ADR-0098 §2/§3；币种只允许 `map_existing` 且须指向启用未删币种。
+- `import_preflight` 在已落地的 Q4 `ImportPreflightDto` 字段上追加 `missing_items`、`missing_items_truncated`（对应 Storage `ImportMissingItem`/`ImportEntityOption`）；不改变 Q4 已定字段语义。`missing_items` 最多 200 条，唯一缺项 >200 时截断并置 `missing_items_truncated=true`，计划提交必拒 `too_many_missing_items`；纯缺项行不列 `issues`，混合行/必跳整组不进 `missing_items`、不要求 resolution。
+- `import_commit_with_plan(path, now_ms, utc_offset_ms, allow_duplicate, expected_source_sha256, item_resolutions, skipped_lines) -> ImportPlanCommitDto`：沿用源 SHA 绑定、完整重校验、整组闭合；同一事务内建项/映射后写明细、批次、指纹与余额重算；失败全回滚零残留；`report` 复用 `ImportReportDto`（无跳过时 `skipped=0`，成功恒有 `imported = total - skipped`）并返回 `created_accounts/created_groups/created_categories/created_members`（仅计本次实际新建；映射/复用不计）。`allow_duplicate=Some(true)` 才允许显式重复导入。
+- 稳定错误码（`CSV_ERR:`/`XLSX_ERR:` 容器前缀归一化，不带「非法数据: 」外壳）：`preflight_stale`（源文件变化）、`missing_item_unresolved`（缺/多/重复/键不匹配 resolution、重校验仍有缺项；亦为 `import_commit_skipping` 遇 `needs_mapping_rows > 0` 的整单拒码）、`missing_item_choice_invalid`（非法动作/字段、币种 `create`、映射跨账本/已删/类型或父组不符）、`missing_item_ambiguous`（歧义缺项未选候选/选非候选/重名目标多条存活）、`create_name_duplicate`（新建名与存活项重名、小类跨父组同名或挂靠父组不一致、同批多个 `create` 目标同名）、`missing_item_conflict`（同批多个小类 `create` 解析到相同 `(detail_type, create_name)`）、`category_parent_unresolved`（小类父组未解析或类型不符）、`too_many_missing_items`（唯一缺项 >200）；Q4 跳过码 `skip_selection_invalid`/`skip_group_incomplete`/`skip_line_not_invalid`/`too_many_invalid_rows`/`no_valid_rows` 沿用。错误消息与报告不回显缺项名、新建名、原文、备注、路径或订单号；缺项/候选名只在本地预检/确认响应中给用户看。
+- `import_commit_skipping` 无 resolution 能力：存在未解析缺项行（`needs_mapping_rows > 0`，含 `valid_rows > 0` 的混合文件与全缺项文件）必须整单拒 `missing_item_unresolved` 零写入，不建批次/指纹，不落入 `no_valid_rows`；须改走 `import_commit_with_plan` 并提交完整 `item_resolutions`（可同时带 `skipped_lines`）。
+- `no_valid_rows` 口径：① `valid_rows == 0 && needs_mapping_rows == 0`（全坏、全被必跳整组跳过等）零写入拒；② `valid_rows == 0 && needs_mapping_rows > 0` 且提交全部缺项的有效完整 resolution 时允许建项并导入（`imported > 0`），不误判；缺失/无效 resolution 按 `missing_item_unresolved`/`missing_item_choice_invalid` 拒；③ 任一步后按实际可写行重算 `imported == 0` 仍拒，不建空批次/指纹。
+- 小类唯一域 `(book_id, detail_type, trim(name))`（跨父组唯一；`parent_group_name` 只作挂靠/上下文）；跨父组同名缺项须标 `name_conflict=true` 与 `conflicting_parent_groups`，让用户改不同 `create_name` 或映射匹配父组的既有小类，不静默复用/改挂靠；同批两个按原名 `create` 拒 `missing_item_conflict`；与既有存活小类跨父组同名拒 `create_name_duplicate`。小类排序/创建与父组引用口径沿用 Storage。
+- 账户/大类/小类/成员默认属性与新建/映射校验见 ADR-0098 §2/§3；币种只允许 `map_existing` 且须指向当前库未删、启用、小数位受支持的现有币种（`create` 拒 `missing_item_choice_invalid`）。
+- 撤销 `undo_import_batch` 只软删该批明细（含 v2 子单/差额），本次新建的账户/分类/成员保留，不删用户可能已改名/在用的项；重导复用新建项。App 确认页/UI 交互待 93-P2-10/11。
 
 ## 5. 与导出前预检及账户初始化包的边界
 
@@ -69,5 +77,6 @@ total = valid_rows + needs_mapping_rows + invalid_rows
 ## 6. 验收归属
 
 - 93-P2-3（已落 Storage 基线）：Q4 预检/跳过/整组原子/批次撤销与 `missing_item_unresolved` seam 守卫见 [`import-preflight-and-skip.md`](import-preflight-and-skip.md) §11。
-- 93-P2-5（已落 Storage 内部，93-P2-6 接入 Bridge）：Q2 缺项清单、映射/新建、跨父组同名小类冲突、混合/全缺项计数与 `import_commit_with_plan_path`、`import_commit_skipping_q2_path` 遇缺项整单拒 `missing_item_unresolved`、同事务回滚零残留、撤销后建项保留/重导幂等、币种映射与脱敏，集成回归见 `crates/rstar-storage/tests/import_missing_items.rs`（合成数据，按 ADR-0098 §6/ADR-0096 矩阵）。
-- 93-P2-6/10/11（待实施）：Bridge 公共 API/DTO 扩展与 FRB、`import_commit_skipping` 切换 Q2 边界、App 确认页/l10n/UI 交互按 ADR-0098 与 ADR-0096 测试矩阵验收；本阶段不改 Bridge 签名、FRB 生成物、App 或 `.so`。
+- 93-P2-5（已落 Storage 内部，93-P2-6 已接入 Bridge）：Q2 缺项清单、映射/新建、跨父组同名小类冲突、混合/全缺项计数与 `import_commit_with_plan_path`、`import_commit_skipping_q2_path` 遇缺项整单拒 `missing_item_unresolved`、同事务回滚零残留、撤销后建项保留/重导幂等、币种映射与脱敏，集成回归见 `crates/rstar-storage/tests/import_missing_items.rs`（合成数据，按 ADR-0098 §6/ADR-0096 矩阵）。
+- 93-P2-6（已交付 Bridge 公共层）：`ImportPreflightDto` 加法字段与缺项/候选 DTO、`import_commit_with_plan`/`ImportPlanCommitDto`/`ImportItemResolutionDto`、`import_commit_skipping` 切换 Q2 缺项整单拒边界、FRB 重生成、双 ABI `.so`/`native-artifacts.lock`、`format.dart` 稳定码映射 + `l10n.dart` 中英短句 + `l10n_test.dart` 回归；Bridge 回归见 `crates/rstar-bridge/src/api/tests/item93_p2_6_tests.rs` 与更新后的 `item93_p2_4_tests.rs`（合成数据覆盖全缺项 resolution 成功/混合 Q4/Q2 优先级/必跳整组仅缺项成员/no_valid_rows ①②③/跨父组同名小类冲突/币种只映射/歧义候选/错误脱敏/超限/stale）。
+- 93-P2-10/11（待实施）：App 导入确认页/缺项分组/默认属性编辑/冲突消歧 UI 与页面级 l10n 交互按 ADR-0098 与 ADR-0096 测试矩阵验收；UI 未上线前不对外暴露只 toast 或假按钮入口。

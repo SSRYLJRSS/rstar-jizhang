@@ -974,6 +974,19 @@ abstract class RstarStrings {
   String get csvLegacyRemovedColumns;
   String get csvV3Unsupported;
   String get csvErrGeneric;
+  String get importErrPreflightStale;
+  String get importErrSkipSelectionInvalid;
+  String get importErrSkipGroupIncomplete;
+  String get importErrSkipLineNotInvalid;
+  String get importErrTooManyInvalidRows;
+  String get importErrNoValidRows;
+  String get importErrMissingItemUnresolved;
+  String get importErrMissingItemChoiceInvalid;
+  String get importErrMissingItemAmbiguous;
+  String get importErrCreateNameDuplicate;
+  String get importErrMissingItemConflict;
+  String get importErrCategoryParentUnresolved;
+  String get importErrTooManyMissingItems;
   String get exportErrGeneric;
   String get exportErrRefDeleted;
   String get exportErrCurrencyUnusable;
@@ -6143,6 +6156,33 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get csvErrGeneric => 'CSV 文件不受支持';
   @override
+  String get importErrPreflightStale => '文件已变化，请重新预检后再确认';
+  @override
+  String get importErrSkipSelectionInvalid => '跳过行选择无效，请重新预检后确认';
+  @override
+  String get importErrSkipGroupIncomplete => '退款组或组合组需要整组跳过，请重新选择';
+  @override
+  String get importErrSkipLineNotInvalid => '所选行不能跳过，请只选择有问题的行';
+  @override
+  String get importErrTooManyInvalidRows => '待跳过的行超过 200 行，请修正文件或拆分后再试';
+  @override
+  String get importErrNoValidRows => '没有可以导入的有效行，请检查文件内容';
+  @override
+  String get importErrMissingItemUnresolved =>
+      '还有缺失项未确认映射或新建，请补全缺项选择，或改用确认建项导入';
+  @override
+  String get importErrMissingItemChoiceInvalid => '缺项选择无效，请重新选择现有项或检查新建信息';
+  @override
+  String get importErrMissingItemAmbiguous => '有多个同名项，请明确选择一个现有项';
+  @override
+  String get importErrCreateNameDuplicate => '新建名称与现有项重名或所属分类不一致，请改用其他名称';
+  @override
+  String get importErrMissingItemConflict => '同名小类新建冲突，请给其中一个改用不同名称或映射到现有小类';
+  @override
+  String get importErrCategoryParentUnresolved => '小类所属大类未确定，请先选择或新建对应大类';
+  @override
+  String get importErrTooManyMissingItems => '待处理的缺项超过 200 个，请先补齐或拆分文件后再试';
+  @override
   String get exportErrGeneric => '导出被阻止，请检查数据后重试';
   @override
   String get exportErrRefDeleted => '有账户、分类或成员已被删除或不存在，请先恢复或修正流水后再导出';
@@ -10718,6 +10758,45 @@ class RstarStringsEn extends RstarStrings {
       'CSV v3 is no longer supported; export again with this version';
   @override
   String get csvErrGeneric => 'Unsupported CSV file';
+  @override
+  String get importErrPreflightStale =>
+      'The file changed. Run the precheck again before confirming.';
+  @override
+  String get importErrSkipSelectionInvalid =>
+      'The skipped-row selection is invalid. Run the precheck again and confirm.';
+  @override
+  String get importErrSkipGroupIncomplete =>
+      'Refund groups and combo groups must be skipped as a whole. Choose the full group again.';
+  @override
+  String get importErrSkipLineNotInvalid =>
+      'One of the selected rows cannot be skipped. Choose only rows with problems.';
+  @override
+  String get importErrTooManyInvalidRows =>
+      'More than 200 rows need to be skipped. Fix the file or split it and try again.';
+  @override
+  String get importErrNoValidRows =>
+      'No valid rows can be imported. Check the file contents.';
+  @override
+  String get importErrMissingItemUnresolved =>
+      'Some missing items still need a mapping or creation choice. Complete the choices or use the import confirmation plan instead.';
+  @override
+  String get importErrMissingItemChoiceInvalid =>
+      'A missing-item choice is invalid. Pick an existing item again or adjust the creation details.';
+  @override
+  String get importErrMissingItemAmbiguous =>
+      'Several items share this name. Choose one existing item explicitly.';
+  @override
+  String get importErrCreateNameDuplicate =>
+      'The new name conflicts with an existing item or category group. Use another name.';
+  @override
+  String get importErrMissingItemConflict =>
+      'Two new subcategories would share the same name. Give one a different name or map it to an existing subcategory.';
+  @override
+  String get importErrCategoryParentUnresolved =>
+      'The parent category group for a subcategory is unresolved. Choose or create the group first.';
+  @override
+  String get importErrTooManyMissingItems =>
+      'More than 200 missing items need attention. Add them first or split the file and try again.';
   @override
   String get exportErrGeneric =>
       'Export was blocked. Check the data and try again.';

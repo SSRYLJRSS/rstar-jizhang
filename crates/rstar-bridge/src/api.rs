@@ -5698,23 +5698,98 @@ pub struct ImportRowGroupDto {
     pub has_invalid_line: bool,
 }
 
-/// 标准 CSV/XLSX 导入只读预检报告。
+/// 缺项候选实体（仅本地预检/确认页展示，不写日志或外部服务）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportEntityOptionDto {
+    /// 当前账本存活项 id
+    pub id: i64,
+    /// 候选名称（trim 后）
+    pub name: String,
+    /// `account` / `group` / `category` / `member` / `currency`
+    pub kind: String,
+    /// 分类类实体的账单类型（0..3）；其余为 0
+    pub detail_type: i64,
+    /// 小类候选的所属大类名；其余为空
+    pub parent_group_name: String,
+}
+
+/// 导入预检中的缺失/歧义/冲突实体键（仅本地预检/确认页展示，不写日志或外部服务）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportMissingItemDto {
+    /// `account` / `group` / `category` / `member` / `currency`
+    pub kind: String,
+    /// 缺项名称（trim 后）
+    pub name: String,
+    /// 大类/小类用 0..3；账户/成员/币种为 0
+    pub detail_type: i64,
+    /// 小类上下文所属大类名；其余为空
+    pub parent_group_name: String,
+    /// 当前账本存在多个同名存活项，须显式从候选选择
+    pub ambiguous: bool,
+    /// `ambiguous = true` 时的当前账本候选（按 id 升序）
+    pub candidates: Vec<ImportEntityOptionDto>,
+    /// 小类同名跨父组或与既有存活小类冲突，不能按原名新建
+    pub name_conflict: bool,
+    /// `name_conflict = true` 时涉及的父组名（升序去重）
+    pub conflicting_parent_groups: Vec<String>,
+}
+
+/// 单个缺项的用户选择（`map_existing` 或 `create`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportItemResolutionDto {
+    /// `account` / `group` / `category` / `member` / `currency`
+    pub kind: String,
+    /// 预检缺项键名（trim 后）
+    pub name: String,
+    /// 预检缺项键的账单类型（非分类类为 0）
+    pub detail_type: i64,
+    /// 预检缺项键的父大类名（仅小类使用）
+    pub parent_group_name: String,
+    /// `map_existing` 或 `create`
+    pub action: String,
+    /// 映射目标 id（`map_existing` 必填 >0；`create` 传 0）
+    pub existing_id: i64,
+    /// 新建名称（空 = 同 `name`）
+    pub create_name: String,
+    /// 新建账户类型（0..7，默认 0）
+    pub create_account_type: i64,
+    /// 新建图标（可选，≤64 字符）
+    pub create_icon: String,
+}
+
+/// Q2 确认计划提交结果（同一事务内建项计数 + 复用既有导入报告）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportPlanCommitDto {
+    /// 统一导入报告（沿用 Q4 报告语义与字段）
+    pub report: ImportReportDto,
+    /// 本次事务实际新建账户数（复用/映射不计）
+    pub created_accounts: i64,
+    /// 本次事务实际新建大类数
+    pub created_groups: i64,
+    /// 本次事务实际新建小类数
+    pub created_categories: i64,
+    /// 本次事务实际新建成员数
+    pub created_members: i64,
+}
+
+/// 标准 CSV/XLSX 导入只读预检报告（Q2 缺项与 Q4 坏行共用入口）。
 ///
 /// 只读：不建批次、不写指纹/明细/config，不取写门。计数守恒：
 /// `total = valid_rows + needs_mapping_rows + invalid_rows`。
 ///
-/// Q4-only 基线（当前实现）恒有 `needs_mapping_rows == 0`，缺项按旧行级码计入
-/// `invalid_rows` 且不可跳过；本接口不建项、不实现 Q2 映射。Q2 合流后若
-/// `needs_mapping_rows > 0`，调用 [`import_commit_skipping`] 会整单稳定拒绝
-/// `missing_item_unresolved`（零写入、不建批次/指纹），调用方必须改走 Q2 的
-/// `import_commit_with_plan`，不得只导 `valid_rows`、静默跳过缺项行或把缺项行计入
-/// `skipped`/`imported`；Q2 成功路径满足 `needs_mapping_rows == 0` 且
-/// `imported = total - skipped`。
+/// 不属于必跳整组的纯 Q2 缺项行计入 `needs_mapping_rows`，缺项/歧义/跨父组冲突实体
+/// 列在 `missing_items`（最多 200 条；`missing_items_truncated` 表示唯一缺项超限，
+/// 此时确认必拒 `too_many_missing_items`）。Q4 行级错误与必跳整组全部成员计入
+/// `invalid_rows`，不进 `missing_items`、不要求 resolution；混合行整行归 Q4。
+/// 若 `needs_mapping_rows > 0`，调用 [`import_commit_skipping`] 会整单稳定拒绝
+/// `missing_item_unresolved`（零写入、不建批次/指纹），调用方必须改走
+/// [`import_commit_with_plan`] 并提交完整 `item_resolutions`；不得只导 `valid_rows`、
+/// 静默跳过缺项行或把缺项行计入 `skipped`/`imported`。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportPreflightDto {
     /// 目标账本 id（当前账本）
     pub book_id: i64,
-    /// 目标账本名（UI 必须显示「将导入到：`book_name`」并要求确认）
+    /// 目标账本名（UI 必须显示「将导入到：账本名」并要求确认）
     pub book_name: String,
     /// `"v1"` 或 `"v2"`
     pub format_version: String,
@@ -5724,7 +5799,7 @@ pub struct ImportPreflightDto {
     pub total: i64,
     /// 完全合法且可直接写入的有效行数（不含坏行、缺项行与必跳整组成员）
     pub valid_rows: i64,
-    /// 需 Q2 映射/建项且不属必跳整组的纯缺项行数；Q4-only 基线恒为 0
+    /// 仅缺 Q2 项且不属必跳整组的纯缺项行数
     pub needs_mapping_rows: i64,
     /// Q4 行级错误行数 + 必跳整组全部成员行数
     pub invalid_rows: i64,
@@ -5732,10 +5807,14 @@ pub struct ImportPreflightDto {
     pub duplicate_batch_id: i64,
     /// v2 引用组关系（v1 为空，按组内最小行号升序）
     pub groups: Vec<ImportRowGroupDto>,
-    /// 脱敏坏行明细（最多 200 条；行号 1-based）
+    /// 脱敏坏行明细（最多 200 条；行号 1-based；只含 Q4 坏行与整组成员）
     pub issues: Vec<CsvRowIssueDto>,
     /// `invalid_rows > 200` 时为 true（含必跳整组非坏成员；此时不可确认跳过）
     pub issues_truncated: bool,
+    /// 缺失/歧义/冲突实体去重列表（最多 200 条；仅本地预检/确认页展示）
+    pub missing_items: Vec<ImportMissingItemDto>,
+    /// 唯一缺项总数超过 200 时为 true（确认必拒 `too_many_missing_items`）
+    pub missing_items_truncated: bool,
 }
 
 /// CSV 导入报告。
@@ -6408,15 +6487,17 @@ pub fn export_xlsx(
 ///
 /// 不写 DB/config/批次/明细/指纹、不取写门；返回计数守恒
 /// `total = valid_rows + needs_mapping_rows + invalid_rows`、目标账本 id/名、源文件
-/// SHA-256、`groups` 行组关系、`duplicate_batch_id` 与脱敏 `issues`（≤200）。
+/// SHA-256、`groups` 行组关系、`duplicate_batch_id`、脱敏 `issues`（≤200）与
+/// `missing_items`（≤200，`missing_items_truncated` 表示唯一缺项超限）。
 /// `issues_truncated` 按 `invalid_rows > 200` 判定（含必跳整组非坏成员，可能
 /// `issues.len() = 1` 仍为 true）。
 ///
-/// Q4-only 基线恒有 `needs_mapping_rows == 0`，缺项按旧行级码计入 `invalid_rows`
-/// 且不可跳过；本接口不实现 Q2 映射/建项。Q2 合流后若 `needs_mapping_rows > 0`，
-/// [`import_commit_skipping`] 整单拒绝 `missing_item_unresolved`（零写入、不建批次/
-/// 指纹）并提示改走 `import_commit_with_plan`；不得只导 `valid_rows` 或把缺项计入
-/// `skipped`/`imported`。Q2 成功时 `needs_mapping_rows == 0` 且 `imported = total - skipped`。
+/// 缺项类旧码（`account_not_found`/`group_not_found`/`category_not_found`/
+/// `member_not_found`/`*_ambiguous`/`csv_currency_unknown` 等）不进入 `issues`，
+/// 改为 `needs_mapping_rows` + `missing_items`。混合行与必跳整组全部成员归 Q4，
+/// 不进 `missing_items`。若 `needs_mapping_rows > 0`，[`import_commit_skipping`]
+/// 整单拒绝 `missing_item_unresolved`（零写入、不建批次/指纹），应改走
+/// [`import_commit_with_plan`]；不得只导 `valid_rows` 或把缺项计入 `skipped`/`imported`。
 /// 文件级错误沿用既有稳定码（如 `CSV_ERR:invalid_header`、`XLSX_ERR:size_limit`）。
 pub fn import_preflight(
     path: String,
@@ -6428,22 +6509,23 @@ pub fn import_preflight(
 
 /// 确认跳过坏行后提交标准 CSV/XLSX 导入（按当前账本；写门内重读源文件并完整重校验）。
 ///
-/// `expected_source_sha256` 必须等于提交时源文件字节 SHA-256，否则 `preflight_stale`
-/// 零写入；`skipped_lines` 必须严格升序、无重复且落在数据行范围，否则
-/// `skip_selection_invalid`。只允许跳过纯行级 Q4 坏行与完整必跳整组（退款组/组合组）：
-/// 跳过好行、缺项旧码行或不完整的组分别返回 `skip_line_not_invalid` /
-/// `skip_group_incomplete`；`invalid_rows > 200` 返回 `too_many_invalid_rows`；无实际
-/// 可写行返回 `no_valid_rows`；结构/业务重复错误整单稳定拒绝、不进入可跳列表。
+/// 本接口不接受缺项 resolution。`expected_source_sha256` 必须等于提交时源文件字节
+/// SHA-256，否则 `preflight_stale` 零写入；`skipped_lines` 必须严格升序、无重复且落在
+/// 数据行范围，否则 `skip_selection_invalid`。只允许跳过纯行级 Q4 坏行与完整必跳整组
+/// （退款组/组合组）：跳过好行、不属必跳整组的纯缺项行或不完整的组分别返回
+/// `skip_line_not_invalid` / `skip_group_incomplete`；`invalid_rows > 200` 返回
+/// `too_many_invalid_rows`；无实际可写行返回 `no_valid_rows`；结构/业务重复错误整单
+/// 稳定拒绝、不进入可跳列表。
+///
+/// Q2 合并后若重校验 `needs_mapping_rows > 0`（含混合/全缺项文件、`missing_items`
+/// 非空），必须整单稳定拒绝 `missing_item_unresolved`（零写入、不建批次/指纹），
+/// 提示改走 [`import_commit_with_plan`]；不得只导 `valid_rows`、静默跳过缺项行或把
+/// 缺项行计入 `skipped`/`imported`。成功路径恒有 `needs_mapping_rows == 0` 且
+/// `imported = total - skipped`。
 ///
 /// 成功复用 [`ImportReportDto`]：`imported = 实际写入数`、`skipped = 确认跳过数`、
 /// `issues` 为被跳过行（含整组跳过的非坏成员码 `skip_group_member`，按行号升序 ≤200）；
 /// 失败不回显原文/路径/订单号/名称。
-///
-/// Q4-only 基线 `needs_mapping_rows == 0`、缺项不可跳过；Q2 合流后本接口无 resolution
-/// 能力，若重校验 `needs_mapping_rows > 0`（含混合/全缺项文件、`missing_items` 非空）
-/// 必须整单稳定拒绝 `missing_item_unresolved`（零写入、不建批次/指纹），提示改走
-/// `import_commit_with_plan`；该路径成功时恒有 `needs_mapping_rows == 0` 且
-/// `imported = total - skipped`。
 pub fn import_commit_skipping(
     path: String,
     now_ms: i64,
@@ -6458,6 +6540,45 @@ pub fn import_commit_skipping(
         utc_offset_ms,
         allow_duplicate,
         expected_source_sha256,
+        skipped_lines,
+    )
+}
+
+/// Q2 确认计划提交：同一事务内按 `item_resolutions` 映射/新建缺项并导入，可同时按
+/// `skipped_lines` 跳过 Q4 坏行与完整必跳整组（退款组/组合组）。
+///
+/// 写门内重新读取源文件、重算 SHA-256、完整重解析与重校验，不信任客户端预检结论：
+/// `expected_source_sha256` 不符返回 `preflight_stale`；缺项选择缺失/多余/重复/键不匹配
+/// 返回 `missing_item_unresolved`；非法动作、币种 `create`、跨账本/已删/类型或父组不符
+/// 映射返回 `missing_item_choice_invalid`；歧义缺项未选候选返回 `missing_item_ambiguous`；
+/// 新建名与当前账本同类存活项重名或小类跨父组同名返回 `create_name_duplicate`；同批
+/// 多个小类 `create` 解析到相同 `(detail_type, create_name)` 返回 `missing_item_conflict`；
+/// 小类父组未解析返回 `category_parent_unresolved`；唯一缺项超过 200 返回
+/// `too_many_missing_items`；跳过/整组/上限/无有效行规则沿用 [`import_commit_skipping`]。
+/// 任何错误整单零写入（不建项/明细/批次/指纹），错误消息不回显缺项名、新建名、原文、
+/// 路径或订单号。
+///
+/// 成功返回 [`ImportPlanCommitDto`]：`report` 复用 Q4 `ImportReportDto` 语义（成功有
+/// 跳过时按 Q4，无跳过则 `skipped = 0`；`imported = total - skipped`），`created_*` 只计
+/// 本次事务实际新建数（映射/复用不计）。账户/大类/小类/成员创建默认属性、撤销保留
+/// 新建项等口径见 ADR-0098；币种不能自动新建，只能 `map_existing`。
+#[allow(clippy::too_many_arguments)]
+pub fn import_commit_with_plan(
+    path: String,
+    now_ms: i64,
+    utc_offset_ms: i64,
+    allow_duplicate: Option<bool>,
+    expected_source_sha256: String,
+    item_resolutions: Vec<ImportItemResolutionDto>,
+    skipped_lines: Vec<i64>,
+) -> Result<ImportPlanCommitDto, BridgeError> {
+    crate::api_impl::backup::import_commit_with_plan(
+        path,
+        now_ms,
+        utc_offset_ms,
+        allow_duplicate,
+        expected_source_sha256,
+        item_resolutions,
         skipped_lines,
     )
 }
@@ -7559,6 +7680,7 @@ mod tests {
 
     mod item74_tests;
     mod item93_p2_4_tests;
+    mod item93_p2_6_tests;
     mod wp07_tests;
     mod wp16_db07_tests;
     mod wp16_tests;

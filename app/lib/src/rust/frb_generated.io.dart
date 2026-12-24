@@ -344,6 +344,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ImportBatchDto dco_decode_import_batch_dto(dynamic raw);
 
   @protected
+  ImportEntityOptionDto dco_decode_import_entity_option_dto(dynamic raw);
+
+  @protected
+  ImportItemResolutionDto dco_decode_import_item_resolution_dto(dynamic raw);
+
+  @protected
+  ImportMissingItemDto dco_decode_import_missing_item_dto(dynamic raw);
+
+  @protected
+  ImportPlanCommitDto dco_decode_import_plan_commit_dto(dynamic raw);
+
+  @protected
   ImportPreflightDto dco_decode_import_preflight_dto(dynamic raw);
 
   @protected
@@ -465,6 +477,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ImportBatchDto> dco_decode_list_import_batch_dto(dynamic raw);
+
+  @protected
+  List<ImportEntityOptionDto> dco_decode_list_import_entity_option_dto(
+    dynamic raw,
+  );
+
+  @protected
+  List<ImportItemResolutionDto> dco_decode_list_import_item_resolution_dto(
+    dynamic raw,
+  );
+
+  @protected
+  List<ImportMissingItemDto> dco_decode_list_import_missing_item_dto(
+    dynamic raw,
+  );
 
   @protected
   List<ImportRowGroupDto> dco_decode_list_import_row_group_dto(dynamic raw);
@@ -1150,6 +1177,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ImportBatchDto sse_decode_import_batch_dto(SseDeserializer deserializer);
 
   @protected
+  ImportEntityOptionDto sse_decode_import_entity_option_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ImportItemResolutionDto sse_decode_import_item_resolution_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ImportMissingItemDto sse_decode_import_missing_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ImportPlanCommitDto sse_decode_import_plan_commit_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ImportPreflightDto sse_decode_import_preflight_dto(
     SseDeserializer deserializer,
   );
@@ -1317,6 +1364,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ImportBatchDto> sse_decode_list_import_batch_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ImportEntityOptionDto> sse_decode_list_import_entity_option_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ImportItemResolutionDto> sse_decode_list_import_item_resolution_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ImportMissingItemDto> sse_decode_list_import_missing_item_dto(
     SseDeserializer deserializer,
   );
 
@@ -2195,6 +2257,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_import_entity_option_dto(
+    ImportEntityOptionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_import_item_resolution_dto(
+    ImportItemResolutionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_import_missing_item_dto(
+    ImportMissingItemDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_import_plan_commit_dto(
+    ImportPlanCommitDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_import_preflight_dto(
     ImportPreflightDto self,
     SseSerializer serializer,
@@ -2416,6 +2502,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_import_batch_dto(
     List<ImportBatchDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_import_entity_option_dto(
+    List<ImportEntityOptionDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_import_item_resolution_dto(
+    List<ImportItemResolutionDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_import_missing_item_dto(
+    List<ImportMissingItemDto> self,
     SseSerializer serializer,
   );
 

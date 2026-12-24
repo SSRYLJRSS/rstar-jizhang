@@ -1117,6 +1117,56 @@ pub(crate) fn import_xlsx(
     )
 }
 
+/// 缺项候选实体映射（storage → bridge DTO）。
+fn import_entity_option_dto(
+    option: rstar_storage::import_preflight::ImportEntityOption,
+) -> ImportEntityOptionDto {
+    ImportEntityOptionDto {
+        id: option.id,
+        name: option.name,
+        kind: option.kind,
+        detail_type: option.detail_type,
+        parent_group_name: option.parent_group_name,
+    }
+}
+
+/// 预检缺项项映射（storage → bridge DTO）。
+fn import_missing_item_dto(
+    item: rstar_storage::import_preflight::ImportMissingItem,
+) -> ImportMissingItemDto {
+    ImportMissingItemDto {
+        kind: item.kind,
+        name: item.name,
+        detail_type: item.detail_type,
+        parent_group_name: item.parent_group_name,
+        ambiguous: item.ambiguous,
+        candidates: item
+            .candidates
+            .into_iter()
+            .map(import_entity_option_dto)
+            .collect(),
+        name_conflict: item.name_conflict,
+        conflicting_parent_groups: item.conflicting_parent_groups,
+    }
+}
+
+/// 用户确认选择映射（bridge DTO → storage）。
+fn import_item_resolution(
+    resolution: ImportItemResolutionDto,
+) -> rstar_storage::import_preflight::ImportItemResolution {
+    rstar_storage::import_preflight::ImportItemResolution {
+        kind: resolution.kind,
+        name: resolution.name,
+        detail_type: resolution.detail_type,
+        parent_group_name: resolution.parent_group_name,
+        action: resolution.action,
+        existing_id: resolution.existing_id,
+        create_name: resolution.create_name,
+        create_account_type: resolution.create_account_type,
+        create_icon: resolution.create_icon,
+    }
+}
+
 /// 只读导入预检（当前账本；不取写门、不写 DB/config/批次/指纹）。
 pub(crate) fn import_preflight(
     path: String,
@@ -1126,7 +1176,7 @@ pub(crate) fn import_preflight(
     let path = std::path::PathBuf::from(path);
     let result = with_conn(|conn| {
         let book_id = current_book_id(conn);
-        let pre = rstar_storage::import_preflight::import_preflight_path(
+        let pre = rstar_storage::import_preflight::import_preflight_plan_path(
             conn,
             book_id,
             &path,
@@ -1163,12 +1213,21 @@ pub(crate) fn import_preflight(
                 })
                 .collect(),
             issues_truncated: pre.issues_truncated,
+            missing_items: pre
+                .missing_items
+                .into_iter()
+                .map(import_missing_item_dto)
+                .collect(),
+            missing_items_truncated: pre.missing_items_truncated,
         })
     });
     result.map_err(normalize_import_error)
 }
 
 /// 确认跳过坏行后提交导入（当前账本；写门内重读源文件并完整重校验）。
+///
+/// 使用 Q2 合并后的跳过路径：`needs_mapping_rows > 0` 时整单拒
+/// `missing_item_unresolved` 零写入，成功路径恒有 `needs_mapping_rows == 0`。
 pub(crate) fn import_commit_skipping(
     path: String,
     now_ms: i64,
@@ -1181,7 +1240,7 @@ pub(crate) fn import_commit_skipping(
         |conn| Ok(current_book_id(conn)),
         |conn| {
             let book_id = current_book_id(conn);
-            let report = rstar_storage::import_preflight::import_commit_skipping_path(
+            let report = rstar_storage::import_preflight::import_commit_skipping_q2_path(
                 conn,
                 book_id,
                 std::path::Path::new(&path),
@@ -1192,6 +1251,48 @@ pub(crate) fn import_commit_skipping(
                 &skipped_lines,
             )?;
             Ok(import_report_dto(report))
+        },
+    );
+    result.map_err(normalize_import_error)
+}
+
+/// Q2 确认计划提交（当前账本；写门内同事务建项/映射并导入，失败整单回滚）。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn import_commit_with_plan(
+    path: String,
+    now_ms: i64,
+    utc_offset_ms: i64,
+    allow_duplicate: Option<bool>,
+    expected_source_sha256: String,
+    item_resolutions: Vec<ImportItemResolutionDto>,
+    skipped_lines: Vec<i64>,
+) -> Result<ImportPlanCommitDto, BridgeError> {
+    let resolutions: Vec<rstar_storage::import_preflight::ImportItemResolution> = item_resolutions
+        .into_iter()
+        .map(import_item_resolution)
+        .collect();
+    let result = with_writable_book_resolved_gate(
+        |conn| Ok(current_book_id(conn)),
+        |conn| {
+            let book_id = current_book_id(conn);
+            let commit = rstar_storage::import_preflight::import_commit_with_plan_path(
+                conn,
+                book_id,
+                std::path::Path::new(&path),
+                now_ms,
+                utc_offset_ms,
+                allow_duplicate.unwrap_or(false),
+                &expected_source_sha256,
+                &resolutions,
+                &skipped_lines,
+            )?;
+            Ok(ImportPlanCommitDto {
+                report: import_report_dto(commit.report),
+                created_accounts: commit.created_accounts,
+                created_groups: commit.created_groups,
+                created_categories: commit.created_categories,
+                created_members: commit.created_members,
+            })
         },
     );
     result.map_err(normalize_import_error)
