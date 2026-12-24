@@ -1811,8 +1811,8 @@
     },
     {
       "id": "file-io-missing",
-      "description": "不存在文件报 CSV_ERR:io 不回显路径",
-      "expect_rc": 1,
+      "description": "不存在文件报 CSV_ERR:io、退出 2 且不回显路径",
+      "expect_rc": 2,
       "expect_ok": false,
       "expect_total": 0,
       "expect_valid_rows": 0,
@@ -1824,6 +1824,22 @@
         }
       ],
       "input_missing": true
+    },
+    {
+      "id": "file-io-directory",
+      "description": "输入路径是目录报 CSV_ERR:io、退出 2 且不回显路径",
+      "expect_rc": 2,
+      "expect_ok": false,
+      "expect_total": 0,
+      "expect_valid_rows": 0,
+      "expect_invalid_rows": 0,
+      "expect_issues": [
+        {
+          "line": 0,
+          "code": "CSV_ERR:io"
+        }
+      ],
+      "input_directory": true
     },
     {
       "id": "invalid-issues-truncated-at-200",

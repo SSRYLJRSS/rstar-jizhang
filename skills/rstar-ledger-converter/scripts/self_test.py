@@ -6248,10 +6248,17 @@ def test_account_init(layout):
             cid = case["id"]
             _assert(cid not in seen_ids, "duplicate account vector id: " + cid)
             seen_ids.add(cid)
-            if case.get("input_missing"):
-                if os.path.isfile(input_path):
-                    os.remove(input_path)
-            else:
+            _assert(
+                not (case.get("input_missing") and case.get("input_directory")),
+                "vector %s cannot be both missing and a directory" % cid,
+            )
+            if os.path.isdir(input_path):
+                shutil.rmtree(input_path)
+            elif os.path.lexists(input_path):
+                os.remove(input_path)
+            if case.get("input_directory"):
+                os.makedirs(input_path)
+            elif not case.get("input_missing"):
                 if "content_source" in case:
                     source_rel = case["content_source"].split("/")
                     source_path = os.path.join(skill_dir, *source_rel)
@@ -6364,16 +6371,129 @@ def test_account_init(layout):
                     "vector %s echoed sensitive value" % cid,
                 )
 
-        # Minimal CLI behavior outside the vectors: usage, missing input, non-JSON.
+        # Minimal CLI behavior outside the vectors: usage, IO, non-JSON.
         rc, out, err = _run_cli(validate_account_init.main, ["--help"])
         _assert(rc == 0 and "validate_account_init.py" in out and err == "", "account init --help failed")
         rc, out, err = _run_cli(validate_account_init.main, ["--unknown-option"])
-        _assert(rc == 2 and out == "" and "error: unknown option" in err, "account init unknown option failed")
+        _assert(
+            rc == 2
+            and out == ""
+            and "error: unknown option" in err
+            and "usage: validate_account_init.py" in err,
+            "account init unknown option failed",
+        )
+        rc, out, err = _run_cli(validate_account_init.main, ["--json", "--unknown-option"])
+        _assert(
+            rc == 2 and out == "" and "error: unknown option" in err,
+            "account init usage error with --json must stay on stderr",
+        )
         valid_ctx_path = os.path.join(skill_dir, "examples", "sample-ledger-context.json")
+        rc, out, err = _run_cli(
+            validate_account_init.main, [template_path, "--ledger-context"]
+        )
+        _assert(
+            rc == 2
+            and out == ""
+            and "error: missing value for --ledger-context" in err,
+            "account init missing option value failed",
+        )
+        rc, out, err = _run_cli(
+            validate_account_init.main,
+            [
+                template_path,
+                "--ledger-context",
+                valid_ctx_path,
+                "--ledger-context",
+                valid_ctx_path,
+                "--json",
+            ],
+        )
+        _assert(
+            rc == 2
+            and out == ""
+            and "error: duplicate option --ledger-context" in err,
+            "account init duplicate option failed",
+        )
+        rc, out, err = _run_cli(
+            validate_account_init.main, [template_path, "--book-decimals", "3", "--json"]
+        )
+        _assert(
+            rc == 2
+            and out == ""
+            and "error: --book-decimals must be 0 or 2" in err,
+            "account init bad legacy decimal option failed",
+        )
         rc, out, err = _run_cli(
             validate_account_init.main, ["--ledger-context", valid_ctx_path, "--json"]
         )
-        _assert(rc == 2 and out == "" and "missing input file path" in err, "account init missing input failed")
+        _assert(
+            rc == 2 and out == "" and "missing input file path" in err,
+            "account init missing input failed",
+        )
+        expected_io_issue = {
+            "line": 0,
+            "code": "CSV_ERR:io",
+            "reason": "读取账户初始化包失败",
+        }
+        missing_io_path = os.path.join(tmp, "missing-io-SECRET.csv")
+        rc, out, err = _run_cli(
+            validate_account_init.main,
+            [missing_io_path, "--ledger-context", valid_ctx_path, "--json"],
+        )
+        _assert(
+            rc == 2 and err == "" and len(out.splitlines()) == 1,
+            "account init missing file IO must exit 2 with single-line JSON",
+        )
+        io_payload = json.loads(out)
+        _assert(
+            list(io_payload.keys())
+            == ["ok", "format_version", "total", "valid_rows", "invalid_rows", "issues"]
+            and io_payload["ok"] is False
+            and io_payload["format_version"] == "rstar-account-init-v1"
+            and io_payload["total"] == 0
+            and io_payload["valid_rows"] == 0
+            and io_payload["invalid_rows"] == 0
+            and io_payload["issues"] == [expected_io_issue],
+            "account init missing file IO JSON mismatch",
+        )
+        _assert(
+            missing_io_path not in out
+            and os.path.basename(missing_io_path) not in out,
+            "account init missing file IO echoed path",
+        )
+        rc, out, err = _run_cli(
+            validate_account_init.main,
+            [missing_io_path, "--ledger-context", valid_ctx_path],
+        )
+        _assert(
+            rc == 2
+            and out == ""
+            and err.startswith("ERROR line=0 CSV_ERR:io: ")
+            and missing_io_path not in err
+            and os.path.basename(missing_io_path) not in err,
+            "account init missing file non-JSON IO output mismatch",
+        )
+        dir_io_path = os.path.join(tmp, "dir-io-SECRET")
+        os.makedirs(dir_io_path)
+        rc, out, err = _run_cli(
+            validate_account_init.main,
+            [dir_io_path, "--ledger-context", valid_ctx_path, "--json"],
+        )
+        _assert(
+            rc == 2 and err == "" and len(out.splitlines()) == 1,
+            "account init directory IO must exit 2 with single-line JSON",
+        )
+        dir_io_payload = json.loads(out)
+        _assert(
+            dir_io_payload["ok"] is False
+            and dir_io_payload["total"] == 0
+            and dir_io_payload["issues"] == [expected_io_issue],
+            "account init directory IO JSON mismatch",
+        )
+        _assert(
+            dir_io_path not in out and os.path.basename(dir_io_path) not in out,
+            "account init directory IO echoed path",
+        )
         rc, out, err = _run_cli(
             validate_account_init.main, [template_path, "--ledger-context", valid_ctx_path]
         )

@@ -3,7 +3,7 @@
 # Pure Python 3.8+ standard library, zero network, zero subprocess, read-only.
 # Mirrors crates/rstar-storage/src/account_init.rs parsing/validation/error codes.
 # Requires a strict rstar-book-context.v1 JSON via --ledger-context.
-# Exit codes: 0 valid, 1 format/row rejection, 2 usage/context error.
+# Exit codes: 0 valid, 1 format/row rejection, 2 usage/context/IO error.
 # Issues only contain source line number, stable code, and desensitized reason.
 
 import json
@@ -34,6 +34,7 @@ MAX_FILE_BYTES = 64 * 1024 * 1024
 MAX_DATA_ROWS = 2000
 MAX_ISSUES = 200
 CURRENCY_INVALID_CODE = "FX_ERR:currency_invalid"
+IO_INVALID_CODE = "CSV_ERR:io"
 CREDIT_CARD_KIND = 2
 I64_MAX = (1 << 63) - 1
 MAX_CONVERT_AMOUNT_CENTS = ledger_common.MAX_CONVERT_AMOUNT_CENTS
@@ -283,11 +284,11 @@ def _parse_csv_records_raw(text):
 
 def _read_source_bytes(path):
     if not isinstance(path, str) or path == "":
-        raise _AccountInitFileError("CSV_ERR:io", "读取账户初始化包失败")
+        raise _AccountInitFileError(IO_INVALID_CODE, "读取账户初始化包失败")
     try:
         stat_result = os.stat(path)
     except OSError:
-        raise _AccountInitFileError("CSV_ERR:io", "读取账户初始化包失败")
+        raise _AccountInitFileError(IO_INVALID_CODE, "读取账户初始化包失败")
     if stat_result.st_size > MAX_FILE_BYTES:
         raise _AccountInitFileError(
             "CSV_ERR:too_many_rows", "账户初始化包超过 64 MiB 上限"
@@ -296,7 +297,7 @@ def _read_source_bytes(path):
         with open(path, "rb") as handle:
             data = handle.read()
     except OSError:
-        raise _AccountInitFileError("CSV_ERR:io", "读取账户初始化包失败")
+        raise _AccountInitFileError(IO_INVALID_CODE, "读取账户初始化包失败")
     if len(data) > MAX_FILE_BYTES:
         raise _AccountInitFileError(
             "CSV_ERR:too_many_rows", "账户初始化包超过 64 MiB 上限"
@@ -543,6 +544,15 @@ def _parse_args(argv):
     return opts, None
 
 
+def _exit_code(result):
+    if result["ok"]:
+        return 0
+    if any(issue.get("code") == IO_INVALID_CODE for issue in result["issues"]):
+        # File-open/read failures are IO errors (exit 2), not row violations.
+        return 2
+    return 1
+
+
 def main(argv):
     opts, error = _parse_args(argv)
     if opts == "HELP":
@@ -594,7 +604,7 @@ def main(argv):
         _emit_json(result)
     else:
         _emit_text(result)
-    return 0 if result["ok"] else 1
+    return _exit_code(result)
 
 
 if __name__ == "__main__":

@@ -74,7 +74,7 @@ python3 scripts/validate_account_init.py templates/rstar-account-init-v1.csv --l
    photo-package-v1.md sha256: 86531657fa95d7fc62b98f65890a256d9b3d5a796602037d2a796d041ebfa4d7
    photo-package-v2.md sha256: d79d0164d54d4c2ec85bda29857a7072fea4354a89bd28d6548db08fee4a1387
    standard-ledger-v2.md sha256: 1ed8930ea0682a9993068479d77de53548f69adf10ee7559b1ec2d09e117d900
-   self_test (packed): PASS (scripts=14, samples=5, vectors=106, security=179, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=106, account_vectors=118)
+   self_test (packed): PASS (scripts=14, samples=5, vectors=106, security=179, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=106, account_vectors=119)
    ```
 
    仓库根（repo）：
@@ -84,7 +84,7 @@ python3 scripts/validate_account_init.py templates/rstar-account-init-v1.csv --l
    photo-package-v1.md sha256: 86531657fa95d7fc62b98f65890a256d9b3d5a796602037d2a796d041ebfa4d7
    photo-package-v2.md sha256: d79d0164d54d4c2ec85bda29857a7072fea4354a89bd28d6548db08fee4a1387
    standard-ledger-v2.md sha256: 1ed8930ea0682a9993068479d77de53548f69adf10ee7559b1ec2d09e117d900
-   self_test (repo): PASS (scripts=14, samples=5, vectors=106, security=179, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=106, account_vectors=118)
+   self_test (repo): PASS (scripts=14, samples=5, vectors=106, security=179, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=106, account_vectors=119)
    ```
 
 2. `validate_ledger_table.py ... --json` 退出码 `0` 且精确输出（`format` 随输入为 `"csv"` 或 `"xlsx"`，`rows` 随数据变化）：
@@ -458,7 +458,7 @@ python3 scripts/validate_photo_package.py work/photo-export.zip --ledger-context
    python3 scripts/validate_account_init.py work/account-init.csv --ledger-context work/book-context.v1.json --json
    ```
 
-   成功精确输出 `{"ok":true,"format_version":"rstar-account-init-v1","total":8,"valid_rows":8,"invalid_rows":0,"issues":[]}`（计数随行数变化；模板 8 行）。有效退出 `0`；格式/坏行拒绝退出 `1` 但 JSON 仍输出 `ok:false`、`total`/`valid_rows`/`invalid_rows` 与最多 200 条脱敏 `issues`（`line`/`code`/`reason`，不回显名称/金额/图标原文/路径）；context/参数错误退出 `2`。按错误码表（[troubleshooting.md](troubleshooting.md) 的账户初始化段）修正后反复重跑至 `ok:true`。
+   成功精确输出 `{"ok":true,"format_version":"rstar-account-init-v1","total":8,"valid_rows":8,"invalid_rows":0,"issues":[]}`（计数随行数变化；模板 8 行）。有效退出 `0`；格式/坏行拒绝退出 `1` 但 JSON 仍输出 `ok:false`、`total`/`valid_rows`/`invalid_rows` 与最多 200 条脱敏 `issues`（`line`/`code`/`reason`，不回显名称/金额/图标原文/路径）；严格 context 错误或输入文件读取失败（`CSV_ERR:io`，如缺文件/目录/不可读）退出 `2`，带 `--json` 时仍输出同形状 6 键 JSON（不带 `--json` 时写 stderr）；纯参数/用法错误（未知选项、选项缺值、重复选项、非法 `--book-decimals`，以及在已给严格 context 时缺输入位置参数）退出 `2` 且仅 stderr 报错+usage、不输出 JSON。按错误码表（[troubleshooting.md](troubleshooting.md) 的账户初始化段）修正后反复重跑至 `ok:true`。
 4. **回 App 审阅确认**：在提供账户初始化入口的 App 版本中，回到 App 选择该 CSV 审阅确认（页面入口与页面级文案归后续 UI 交付、以当前发布版本为准；本 Skill 只做本地文件校验，不实现 App 预检/提交/导出，不写 App 数据库）。App 会展示目标账本并校验；行/属性问题整包拒绝、零写入。已有同名存活账户默认保持不动且**不叠加期初**（`opening_ignored=true`）；如需更新既有属性由 App 显式点名更新名单。同名同账本存活账户重名由 App 导出前阻断（`account_export_duplicate_name`），先改名/合并。
 5. **顺序导入流水**：账户初始化包与流水不能同事务合并，也没有合并 API/联动一键撤销批次。两种顺序：先导账户初始化包，再导流水（流水按名匹配已有账户）；或先经 Q2 流水确认自动建账户（期初固定 0），之后再导同名初始化包（默认保持不动、不叠加期初）。写入不落 `import_batches`，需要调整/撤销时到账户管理页手工处理。
 6. **不改多币种**：v1 仅支持当前账本主币，不能新建/更新多币种账户或自动建币种；`币种` 非空且不是主币 ISO/名称报 `FX_ERR:currency_invalid`。错误、issues 与输出只给源行号、稳定码、脱敏短句，不回显账户名、金额、图标原文、路径或卡号；不要把真实账户清单或名称贴进对话。

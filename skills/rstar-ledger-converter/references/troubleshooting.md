@@ -25,7 +25,7 @@
 
     `validate_ledger_table.py` 不带 `--json` 时在 stderr 输出 `error: context_required: missing required --ledger-context` 与 usage，退出码 `2`。
 - `safe_convert.py` 的 `preview`/`confirm`/`run`/`verify` 使用 `--context`（不是 `--ledger-context`）；缺 `--context` 时 stdout 输出 `{"ok":false,"mode":"strict_context","deliverable":false,"errors":[{"code":"context_required","detail":"missing required --context"}]}` 并退出 `2`。
-- `validate_account_init.py <csv> --ledger-context <ctx> [--json]` 使用独立 JSON 形状：顶层固定 `ok`/`format_version`/`total`/`valid_rows`/`invalid_rows`/`issues`（`format_version` 恒 `"rstar-account-init-v1"`）；成功退出 `0`，格式/坏行拒绝退出 `1`（`ok:false` 仍含计数与最多 200 条 `issues`，每条 `line`/`code`/`reason`），缺 context/参数错误退出 `2`（`--json` 时仍输出同形状，`issues[0].code` 为 `context_required` 等）。缺 `--ledger-context` 且带 `--json` 时精确输出 `{"ok":false,"format_version":"rstar-account-init-v1","total":0,"valid_rows":0,"invalid_rows":0,"issues":[{"line":0,"code":"context_required","reason":"missing required --ledger-context"}]}`。文件级错误 `line=0`（`invalid_csv` 带出错行号）。
+- `validate_account_init.py <csv> --ledger-context <ctx> [--json]` 使用独立 JSON 形状：顶层固定 `ok`/`format_version`/`total`/`valid_rows`/`invalid_rows`/`issues`（`format_version` 恒 `"rstar-account-init-v1"`）；成功退出 `0`，格式/坏行拒绝退出 `1`（`ok:false` 仍含计数与最多 200 条 `issues`，每条 `line`/`code`/`reason`），严格 context 错误（如 `context_required`、`context_option_conflict`、`context_*`、`currency_*`）或输入文件读取失败（`CSV_ERR:io`，缺文件/目录/不可读等）退出 `2`；这些 context/IO 错误带 `--json` 时仍输出同形状 6 键 JSON（`issues[0].code` 为对应稳定码），不带 `--json` 时写 stderr。纯参数/用法错误（未知选项、选项缺值、重复选项、多余位置参数、非法 `--book-decimals`，以及在已给严格 context 时缺输入位置参数）即使带 `--json` 也只写 stderr `error: ...` 与 usage、不输出 JSON，退出 `2`。缺 `--ledger-context` 且带 `--json` 时精确输出 `{"ok":false,"format_version":"rstar-account-init-v1","total":0,"valid_rows":0,"invalid_rows":0,"issues":[{"line":0,"code":"context_required","reason":"missing required --ledger-context"}]}`。文件级错误 `line=0`（`invalid_csv` 带出错行号）。
 - 以下表格/photo 命令的成功精确输出（合成示例数据）：
 
 | 命令 | 成功精确输出（退出码 `0`） |
@@ -60,9 +60,9 @@
 | `CSV_ERR:invalid_header` | 空文件/缺标记/缺表头/表头不匹配/首行不是 `#rstar-account-init-v1` | 从 `templates/rstar-account-init-v1.csv` 复制，保留第一行精确 `#rstar-account-init-v1` 与第二行精确 9 列表头，不增删/改名/重排 |
 | `CSV_ERR:account_init_version_unsupported` | 首条非空记录以 `#rstar-account-init-` 开头但版本未知（含标记尾随空格的 Storage 既有行为） | 此文件需新版 Rstar；用当前模板/支持的 v1 标记，去掉标记尾随空格后重跑 |
 | `CSV_ERR:invalid_csv` | RFC 4180 解析失败：未转义引号、引号闭合后多余字符、未闭合引号 | 含逗号/双引号/换行的字段按 RFC 4180 用双引号包裹并把内部 `"` 写成 `""`；检查引号闭合后重跑 |
-| `CSV_ERR:invalid_utf8` 之外的编码问题 | UTF-16/32、其它编码或损坏文件 | 先另存为严格 UTF-8；本校验器不解密、不转码 |
+| `CSV_ERR:invalid_utf8`（UTF-16/32 等非 UTF-8） | 本校验器只按 UTF-8 严格解码；带 BOM 的 UTF-16/32 等非 UTF-8 字节同样报 `CSV_ERR:invalid_utf8`（不转码、不解密；字节若恰好是合法 UTF-8 则继续按表头/内容报稳定码） | 在本地另存为严格 UTF-8（可带 BOM）后重跑 |
 | `CSV_ERR:too_many_rows` | 文件 >64 MiB 或非空数据行 >2,000 | 拆分账户清单或精简空行；单文件 ≤64 MiB、数据行 ≤2,000，空行跳过但文件字节上限仍生效 |
-| `CSV_ERR:io` | 文件不存在、目录或无权限读取 | 确认路径是本地可读普通 CSV 文件后重跑；错误不回显路径 |
+| `CSV_ERR:io` | 文件不存在、路径是目录、不可读或无权限等读取失败 | 确认路径是本地可读普通 CSV 文件后重跑；退出码 `2`（带 `--json` 输出上述 6 键错误 JSON，`line=0`），错误不回显路径 |
 | `FX_ERR:currency_invalid` | `币种` 非空且既不是主币 ISO（ASCII 大小写不敏感）也不是主币名称（含已有非主币账户场景） | 改为留空、目标账本主币 ISO（如 `CNY`/`JPY`）或主币名称；v1 不支持多币种/自动建币种 |
 | `column_count` | 某数据行列数不等于 9 | 修正该行到精确 9 列（含空列），不要省略尾随逗号 |
 | `account_name_invalid` | `名称` trim 后为空或含 NUL | 填非空账户名并去掉非法 NUL 字符 |

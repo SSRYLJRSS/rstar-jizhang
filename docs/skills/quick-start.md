@@ -112,7 +112,7 @@ python3 scripts/validate_account_init.py templates/rstar-account-init-v1.csv --l
 python3 scripts/validate_rule_pack.py templates/minimal.json --lint
 
 # 任一 Skill：跑完整自测（预期退出码 0）
-# 转换 Skill 在解压后的 Skill 根先输出四行规范 SHA（v1 6776d8b6...ef1bc / photo v1 86531657...fa4d7 / photo v2 d79d0164...1387 / v2 1ed8930e...d900），再输出 self_test (packed): PASS (scripts=14, samples=5, vectors=106, security=179, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=106, account_vectors=118)；仓库根输出 self_test (repo): PASS (同计数)
+# 转换 Skill 在解压后的 Skill 根先输出四行规范 SHA（v1 6776d8b6...ef1bc / photo v1 86531657...fa4d7 / photo v2 d79d0164...1387 / v2 1ed8930e...d900），再输出 self_test (packed): PASS (scripts=14, samples=5, vectors=106, security=179, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=106, account_vectors=119)；仓库根输出 self_test (repo): PASS (同计数)
 # 规则作者 Skill 退出 0 并输出规范 SHA 与 validation: 130 cases / simulate: 55 cases / override: 21 cases (envelope only) / examples: 2（没有 PASS 行，也没有 {"ok":true}）
 python3 scripts/self_test.py --root .
 ```
@@ -213,7 +213,7 @@ python3 scripts/convert_rstar_legacy_xlsx.py verify --source examples/legacy-fix
 | 生成规则包 JSON、标准账单 CSV/XLSX、图文包和导出清单 | 不收集或保存真实账单、截图、商户、订单号、账户、令牌 |
 | 由包内 `self_test.py` 复核示例与规范校验和 | 不修改你的源账单文件，不直接操作 R星记账 App 的账本 |
 
-### 带图片账单包（photo-package-v1/v2）怎么用（转换 Skill 1.3.0）
+### 带图片账单包（photo-package-v1/v2）怎么用（转换 Skill 1.4.0）
 
 - **在 App 里导入**：打开导入/导出页的「导入带图片的账单包（ZIP）」。App 会先只读检查包内图片张数、解压后大小和可用空间，再让你确认。可以把它当作一份新账单导入；如果之前导入过字节完全相同的标准账单，也可以选择给已有账单补图。补图成功后可在成功卡片或批次记录里撤销，撤销只移除这次补上的图片，未被其他记录引用的新图片文件会从 App 删除，撤销记录会保留供审计。
 - **在 App 里导出**：打开「导出带图片的账单包（ZIP）」。它会导出当前账本的全部业务流水（包括不计收支、转账和借贷），不导出已删除与系统对账行；v2 账本中退款子单/退款差额随父单进入账本但不挂图片。账本一条业务流水都没有时，App 会提示「无业务流水可导出」，不调用写入也不生成空包；有业务流水但没有图片时，可以导出合法的零图包。
@@ -221,7 +221,7 @@ python3 scripts/convert_rstar_legacy_xlsx.py verify --source examples/legacy-fix
 - **原来排第几张与包里排第几张**：`photos.csv` 的「图片顺序」按实际放进包的图片，每行从 1 连续重排为 `1..M`，不沿用缺图留下的断号。原位置只写在 `export-manifest.json` 的可空 `source_order`（原图片记录里的顺序，从 1 起）；如果是非法/损坏元素且还能确定数组下标，再记可空 `source_index`（从 0 起）。整行 `img_json` 语法损坏时，固定只记 1 条 `invalid_refs`：`source_order` 和 `source_index` 都为空、`key` 为空串、`reason` 为 `invalid_img_json`。
 - **损坏位置的显示**：普通明细显示「导出的第 N 条流水 · 第 K 张 · 文件名 · 原因」，其中 K 优先取 `source_order`，其次取 `source_index + 1`。整行图片记录损坏、位置确实不知道时，整句固定为「导出的第 N 条流水 · 位置未知（图片记录损坏） · 文件名 · 原因」，不会写成「第 位置未知… 张」。
 - **5,000 条是所有跳过清单的共同上限**：缺图、不可打包、图片记录损坏三类合计不能超过 5,000 条，`export-manifest.json` 最终严格 JSON 不能超过 1 MiB；导入和导出使用同一上限，恰好 5,000 条允许，5,001 条不允许。导出超限会报 `export_limit_exceeded` 且不留下文件或半成品；导入或离线校验遇到超限或非法清单会报 `PHOTO_PKG_ERR:invalid_export_manifest`。空账本 0 行不产包：App 提示「无业务流水可导出」，Skill 报「没有可转换的账目」。
-- **Skill 1.3.0 的用法**：转换 Skill 1.3.0（1.1.0 起提供图文包命令）内置 `build_photo_package.py`（做导入包）、`export_photo_package.py`（做可再导入的导出包）和 `validate_photo_package.py`（导入/导出统一校验），三个命令都必须带严格 `--ledger-context`；规则作者 Skill 仍是 `1.0.0`。按内嵌账本自动识别 v1（18 列）或 v2（版本标记 + 29 列）：v2 包 manifest `format` 为 `photo-package-v2`，`数据行号` 含退款行占号且只有 `普通` 行可挂图（指向退款行报 `PHOTO_PKG_ERR:photo_row_not_allowed`），manifest `format` 与账本版本不一致报 `invalid_export_manifest`，未知版本报 `standard_ledger_version_unsupported`；v1 包行为与字节不变。用 Skill 导出时，同样把缺图、不可打包、损坏引用写进清单，不截断、不放宽；校验器输出 `{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}` 才算通过；缺 context 退出码 2 并输出 `context_required`。脚本只在本机读写，不联网、不上传。
+- **Skill 1.4.0 的用法**：转换 Skill 1.4.0（1.1.0 起提供图文包命令，1.3.0 起兼容 photo-package-v2）内置 `build_photo_package.py`（做导入包）、`export_photo_package.py`（做可再导入的导出包）和 `validate_photo_package.py`（导入/导出统一校验），三个命令都必须带严格 `--ledger-context`；规则作者 Skill 仍是 `1.0.0`。按内嵌账本自动识别 v1（18 列）或 v2（版本标记 + 29 列）：v2 包 manifest `format` 为 `photo-package-v2`，`数据行号` 含退款行占号且只有 `普通` 行可挂图（指向退款行报 `PHOTO_PKG_ERR:photo_row_not_allowed`），manifest `format` 与账本版本不一致报 `invalid_export_manifest`，未知版本报 `standard_ledger_version_unsupported`；v1 包行为与字节不变。用 Skill 导出时，同样把缺图、不可打包、损坏引用写进清单，不截断、不放宽；校验器输出 `{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}` 才算通过；缺 context 退出码 2 并输出 `context_required`。脚本只在本机读写，不联网、不上传。
 - **保存位置与隐私**：导入后原图会保存在本机；如果已开启云盘照片同步，会按现有设置上传，导入前可在设置里检查或关闭。导出包不会自动上传；你选择保存到网盘或同步文件夹时，该位置可能按对应服务设置上传/备份。只想保留在本机请选本地文件夹。图片文件里的 EXIF/GPS 不会由 App 自动移除，分享前请自行检查；PNG/JPEG/WebP 以外的格式（如 GIF、HEIC）不会入包。
 
 ### 账户初始化包（rstar-account-init-v1）怎么用
@@ -234,7 +234,7 @@ python3 scripts/convert_rstar_legacy_xlsx.py verify --source examples/legacy-fix
   # 精确输出（模板 8 行）：{"ok":true,"format_version":"rstar-account-init-v1","total":8,"valid_rows":8,"invalid_rows":0,"issues":[]}
   ```
 
-  JSON 顶层固定 `ok`/`format_version`/`total`/`valid_rows`/`invalid_rows`/`issues`；`issues` 最多 200 条且每条只有 `line`/`code`/`reason`（脱敏短句，不回显账户名、金额、图标原文、路径或卡号）。有效退出 `0`；格式/坏行拒绝退出 `1`（仍输出 `ok:false` 与计数/码）；缺 `--ledger-context` 或参数错误退出 `2`（`--json` 输出 `{"ok":false,"format_version":"rstar-account-init-v1","total":0,"valid_rows":0,"invalid_rows":0,"issues":[{"line":0,"code":"context_required","reason":"missing required --ledger-context"}]}`）。错误码表见包内 `references/troubleshooting.md`。
+  JSON 顶层固定 `ok`/`format_version`/`total`/`valid_rows`/`invalid_rows`/`issues`；`issues` 最多 200 条且每条只有 `line`/`code`/`reason`（脱敏短句，不回显账户名、金额、图标原文、路径或卡号）。有效退出 `0`；格式/坏行拒绝退出 `1`（仍输出 `ok:false` 与计数/码）；严格 context 错误或输入读取失败（`CSV_ERR:io`，如缺文件/目录/不可读）退出 `2`，带 `--json` 时仍输出同形状 6 键 JSON（缺 `--ledger-context` 且带 `--json` 时精确输出 `{"ok":false,"format_version":"rstar-account-init-v1","total":0,"valid_rows":0,"invalid_rows":0,"issues":[{"line":0,"code":"context_required","reason":"missing required --ledger-context"}]}`）；纯参数/用法错误（未知选项、选项缺值、重复选项、非法 `--book-decimals`，以及在已给严格 context 时缺输入位置参数）退出 `2` 且仅 stderr 报错+usage、不输出 JSON（即使带 `--json`）。错误码表见包内 `references/troubleshooting.md`。
 - **边界与顺序**：`validate_account_init.py` 只做本地文件校验，不写 App 数据库/账本、不建账户、不实现 App 预检/提交/导出、不做多币种。App 端账户初始化入口以发布版本为准；在支持的版本中由 App 展示目标账本并审阅确认，已有同名存活账户默认保持不动且**不叠加期初**，显式更新名单由 App 提交；App 导出遇同账本存活同名阻断 `account_export_duplicate_name`。仅顺序流程：先导账户初始化包再导流水；或先经 Q2 流水自动建账户（期初 0）后再导同名初始化包（默认保持不动）。不承诺与流水同事务合并，不提供合并 API 或一键撤销批次；只改当前账本主币，不支持多币种。
 - **隐私**：模板与示例为 100% 合成；错误/报告不回显账户名、金额、图标原文、路径或卡号等原始值；真实账户清单只在本地处理，不要上传或粘贴给云端模型。
 

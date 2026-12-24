@@ -245,7 +245,8 @@ for snippet in (
     "rstar-account-init-v1.md",
     "validate_account_init.py",
     "rstar-account-init-v1.csv",
-    "account_vectors=118",
+    "account_vectors=119",
+    "CSV_ERR:io",
     "CSV_ERR:account_init_version_unsupported",
     "account_dup_in_file",
     "account_opening_invalid",
@@ -273,6 +274,7 @@ for snippet in (
     "rstar-account-init-v1.md",
     "rstar-account-init-v1.csv",
     "validate_account_init.py",
+    "CSV_ERR:io",
     "CSV_ERR:account_init_version_unsupported",
     "CSV_ERR:invalid_header",
     "CSV_ERR:invalid_csv",
@@ -318,7 +320,7 @@ for snippet in (
     "rstar-account-init-v1",
     "validate_account_init.py",
     "rstar-account-init-v1.csv",
-    "account_vectors=118",
+    "account_vectors=119",
     "account_export_duplicate_name",
     '{"ok":true,"format_version":"rstar-account-init-v1","total":8,"valid_rows":8,"invalid_rows":0,"issues":[]}',
     '{"ok":true,"mode":"strict_context","deliverable":true,"command":"build","photos":4}',
@@ -969,7 +971,18 @@ ACCOUNT_NOCTX_RC=$?
 EXPECT_ACCOUNT_NOCTX_JSON='{"ok":false,"format_version":"rstar-account-init-v1","total":0,"valid_rows":0,"invalid_rows":0,"issues":[{"line":0,"code":"context_required","reason":"missing required --ledger-context"}]}'
 [ "$ACCOUNT_NOCTX_JSON" = "$EXPECT_ACCOUNT_NOCTX_JSON" ] \
   || fail "账户初始化校验缺 context 输出不符：$ACCOUNT_NOCTX_JSON"
-echo "account-init template and context_required negative: ok"
+ACCOUNT_IO_JSON=$("${PY_CMD[@]}" "$SKILL_DIR/scripts/validate_account_init.py" \
+  "$WORK_DIR/no-such-account-init.csv" --ledger-context "$CONTEXT" --json)
+ACCOUNT_IO_RC=$?
+[ "$ACCOUNT_IO_RC" -eq 2 ] \
+  || fail "账户初始化校验缺文件 IO 退出码不是 2：$ACCOUNT_IO_RC"
+EXPECT_ACCOUNT_IO_JSON='{"ok":false,"format_version":"rstar-account-init-v1","total":0,"valid_rows":0,"invalid_rows":0,"issues":[{"line":0,"code":"CSV_ERR:io","reason":"读取账户初始化包失败"}]}'
+[ "$ACCOUNT_IO_JSON" = "$EXPECT_ACCOUNT_IO_JSON" ] \
+  || fail "账户初始化校验缺文件 IO 输出不符：$ACCOUNT_IO_JSON"
+case "$ACCOUNT_IO_JSON" in
+  *no-such-account-init.csv*) fail "账户初始化校验缺文件 IO 回显了路径" ;;
+esac
+echo "account-init template, context_required and CSV_ERR:io negative: ok"
 echo "templates and examples: ok"
 
 # 7) 自测（仓库根 + 解压包根），并锁定教程中的精确 PASS 行
