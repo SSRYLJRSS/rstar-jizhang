@@ -1954,11 +1954,6 @@ class _V2Budget(object):
             raise _V2BudgetError("rule")
 
 
-class _V2NoopBudget(object):
-    def charge(self, count=1):
-        return None
-
-
 def _v2_i64(value):
     if isinstance(value, bool):
         return None
@@ -3215,11 +3210,12 @@ def _v2_eval_table_kernel(table, text, budget=None):
     return "value", fallback
 
 
-def _v2_table_lookup(table, text):
+def _v2_table_lookup(table, text, budget=None):
     match = table.get("match", "exact")
     ci = bool(table.get("asciiCaseInsensitive", False))
     needle = _v2_ascii_fold(text) if ci else text
     for key, value in table.get("entries", []):
+        _v2_charge(budget)
         compare = _v2_ascii_fold(key) if ci else key
         if match == "exact":
             hit = needle == compare
@@ -3230,7 +3226,7 @@ def _v2_table_lookup(table, text):
         elif match == "suffix":
             hit = needle.endswith(compare)
         elif match == "token":
-            hit = _v2_match_tokens_budget(text, key, ci, None)
+            hit = _v2_match_tokens_budget(text, key, ci, budget)
         else:
             hit = False
         if hit:
@@ -3438,56 +3434,62 @@ def _v2_find_label_occurrence(text, label, ci):
     return True, (remainder if remainder else None)
 
 
-def _v2_same_row_right_info(ordered, label_index, budget):
+def _v2_same_row_right_core(ordered, label_index):
     fields = ordered.fields
-    line = fields["lines"][label_index]
-    label_height = _v2_line_height(line)
+    lines = fields["lines"]
+    label = lines[label_index]
+    label_height = _v2_line_height(label)
     label_row = fields["rowOf"][label_index]
     candidates = []
     for index in fields["rows"][label_row]:
         if index == label_index:
             continue
-        other = fields["lines"][index]
-        if other["left"] >= line["right"] - label_height and _v2_u_trim(other["text"]):
-            candidates.append((other["left"], index, other["text"]))
+        other = lines[index]
+        if other["left"] >= label["right"] - label_height and _v2_u_trim(other["text"]):
+            candidates.append(index)
     if not candidates:
         return None, []
-    candidates.sort(key=lambda item: (item[0], item[1]))
+    candidates.sort(key=lambda index: (lines[index]["left"], index))
+    text = " ".join(_v2_u_trim(lines[index]["text"]) for index in candidates)
+    return text, candidates
+
+
+def _v2_same_row_right_info(ordered, label_index, budget):
+    text, candidates = _v2_same_row_right_core(ordered, label_index)
+    if text is None:
+        return None, []
     budget.charge(len(candidates))
-    return " ".join(item[2] for item in candidates), [item[1] for item in candidates]
+    return text, candidates
 
 
-def _v2_next_line_below_info(ordered, label_index, budget):
+def _v2_next_line_below_core(ordered, label_index):
     fields = ordered.fields
     lines = fields["lines"]
     label = lines[label_index]
     height = _v2_line_height(label)
+    label_width = max(label["right"] - label["left"], 1)
     label_row = fields["rowOf"][label_index]
-    threshold = label["top"] + height // 2
     for row_index in range(label_row + 1, len(fields["rows"])):
         members = fields["rows"][row_index]
         row_top = min(lines[index]["top"] for index in members)
-        if row_top < threshold:
+        if row_top < label["top"] + height // 2:
             continue
         best = None
         for index in members:
             candidate = lines[index]
             if not _v2_u_trim(candidate["text"]):
                 continue
+            candidate_width = max(candidate["right"] - candidate["left"], 1)
             overlap = min(label["right"], candidate["right"]) - max(
                 label["left"], candidate["left"]
             )
-            if overlap < 0:
-                overlap = 0
             center_diff = abs(
                 candidate["left"]
                 + candidate["right"]
                 - label["left"]
                 - label["right"]
             )
-            label_width = label["right"] - label["left"]
-            candidate_width = candidate["right"] - candidate["left"]
-            degenerate = candidate_width <= 0
+            degenerate = label["left"] == 0 and label["right"] == 0
             if not (
                 degenerate
                 or overlap > 0
@@ -3495,41 +3497,19 @@ def _v2_next_line_below_info(ordered, label_index, budget):
             ):
                 continue
             score = min(-overlap, center_diff)
-            key = (score, candidate["left"], index)
-            if best is None or key < best[0]:
-                best = (key, candidate["text"], index)
+            if best is None or score < best[0]:
+                best = (score, index)
         if best is not None:
-            budget.charge(1)
-            return best[1], [best[2]]
+            index = best[1]
+            return _v2_u_trim(lines[index]["text"]), [index]
     return None, []
 
 
-def _v2_extract_label_candidates(ordered, label, ci, budget):
-    fields = ordered.fields
-    out = []
-    for label_index in fields["order"]:
-        line = fields["lines"][label_index]
-        matched, inline = _v2_find_label_occurrence(line["text"], label, ci)
+def _v2_next_line_below_info(ordered, label_index, budget):
+    text, indices = _v2_next_line_below_core(ordered, label_index)
+    if text is not None:
         budget.charge(1)
-        if not matched:
-            continue
-        if inline:
-            out.append({"text": inline, "label_idx": label_index, "value_indices": []})
-            continue
-        text, value_indices = _v2_same_row_right_info(ordered, label_index, budget)
-        if not text:
-            text, value_indices = _v2_next_line_below_info(
-                ordered, label_index, budget
-            )
-        if text:
-            out.append(
-                {
-                    "text": text,
-                    "label_idx": label_index,
-                    "value_indices": value_indices,
-                }
-            )
-    return out
+    return text, indices
 
 
 def _v2_extend_continuation(
@@ -3673,26 +3653,24 @@ def _v2_extract_standalone_amount(text):
     return _v2_ocr_signed_amount_raw(normalized)
 
 
-def _v2_build_generic_excluded(ordered, budget):
+def _v2_build_generic_excluded(ordered, budget=None):
+    del budget
     count = len(ordered.fields["lines"])
     excluded = [False] * count
     for label in _V2_NON_CURRENCY_LABELS:
         for label_index in ordered.fields["order"]:
-            if excluded[label_index]:
+            if label_index >= count or excluded[label_index]:
                 continue
             line = ordered.fields["lines"][label_index]
             matched, inline = _v2_find_label_occurrence(line["text"], label, True)
-            budget.charge(1)
             if not matched:
                 continue
             excluded[label_index] = True
             if inline is None:
-                _text, value_indices = _v2_same_row_right_info(
-                    ordered, label_index, budget
-                )
+                _text, value_indices = _v2_same_row_right_core(ordered, label_index)
                 if not value_indices:
-                    _text, value_indices = _v2_next_line_below_info(
-                        ordered, label_index, budget
+                    _text, value_indices = _v2_next_line_below_core(
+                        ordered, label_index
                     )
                 for index in value_indices:
                     if 0 <= index < count:
@@ -4604,21 +4582,22 @@ def _v2_label_anchor_occurrences(seq, label, ctx):
     if ctx.mode == "ocr" and seq and any(
         isinstance(item, _V2Record) and item.kind == "ocrLine" for _orig, item in seq
     ):
+        is_ascii = all(ord(ch) < 128 for ch in label)
         for seq_pos, (orig_idx, item) in enumerate(seq):
+            ctx.budget.charge(1)
             text = _v2_text_for_anchor(item)
             if text is V2_MISSING:
                 continue
-            matched, inline = _v2_find_label_occurrence(text, label, False)
-            ctx.budget.charge(1)
+            matched, inline = _v2_find_label_occurrence(text, label, is_ascii)
             if matched:
                 occurrences.append((seq_pos, orig_idx, inline))
         return occurrences
     wanted = _v2_ascii_trim(label)
     for seq_pos, (orig_idx, item) in enumerate(seq):
+        ctx.budget.charge(1)
         text = _v2_text_for_anchor(item)
         if text is V2_MISSING:
             continue
-        ctx.budget.charge(1)
         trimmed = _v2_ascii_trim(text)
         inline = None
         matched = False
@@ -4756,7 +4735,6 @@ def _v2_step_select(step, ctx, frame, defs):
             frame[step["matchedIndex"]] = V2_MISSING
         return
     indexed = list(enumerate(source))
-    ctx.budget.charge(max(1, len(indexed)))
     if effective.get("sort") == "ocrRows":
         if indexed and all(
             isinstance(item, _V2Record) and item.kind == "ocrLine"
@@ -4780,32 +4758,35 @@ def _v2_step_select(step, ctx, frame, defs):
             if orig_idx > after_index
         ]
     where = effective.get("where")
+    where_kind = None
     if isinstance(where, dict) and len(where) == 1 and "kind" in where:
-        kind = where["kind"]
-        filtered = []
-        for orig_idx, item in indexed:
-            ctx.budget.charge(1)
+        where_kind = where["kind"]
+    filtered = []
+    for orig_idx, item in indexed:
+        ctx.budget.charge(1)
+        if where_kind is not None:
             text = _v2_element_text(item)
             hit = False
             if isinstance(text, str):
-                if kind == "dotTwo":
+                if where_kind == "dotTwo":
                     hit = _v2_kernel_dot_two(text, budget=ctx.budget) is not None
-                elif kind == "bareCents":
+                elif where_kind == "bareCents":
                     hit = _v2_kernel_bare_cents(text, budget=ctx.budget) is not None
-                elif kind == "unionpayMixedNode":
+                elif where_kind == "unionpayMixedNode":
+                    ctx.budget.charge(1)
                     hit = _v2_kernel_unionpay_mixed_node(text)
+            else:
+                ctx.budget.charge(1)
             if hit:
                 filtered.append((orig_idx, item))
-        indexed = filtered
-    elif isinstance(where, dict):
-        ctx.budget.charge(1)
-        indexed = [
-            (orig_idx, item)
-            for orig_idx, item in indexed
+        elif isinstance(where, dict):
             if _v2_eval_when(
                 where, ctx, frame, element=item, elem_only=True
-            )
-        ]
+            ):
+                filtered.append((orig_idx, item))
+        else:
+            filtered.append((orig_idx, item))
+    indexed = filtered
 
     anchor = effective.get("anchor")
     has_anchor = isinstance(anchor, dict)
@@ -5177,21 +5158,22 @@ def _v2_step_map(step, ctx, frame, defs):
     has_table = "table" in step
     has_by_hour = "byHour" in step
     if step.get("source") == "literal":
-        original = step.get("value")
+        effective = step.get("value")
     elif "source" in step:
-        original = _v2_source_value(
+        effective = _v2_source_value(
             step["source"], ctx, frame, V2_MISSING, False
         )
-    elif has_by_hour:
-        original = ctx.hour
     else:
-        original = V2_MISSING
-    trimmed = original
-    if isinstance(original, str):
-        ctx.budget.charge(max(1, len(original)))
-        trimmed = _v2_transform_trim(original, step.get("trim", "none"))
-    elif original is not V2_MISSING and has_table:
-        trimmed = V2_MISSING
+        effective = V2_MISSING
+    if not has_table:
+        if isinstance(effective, int) and not isinstance(effective, bool):
+            hour_for_by_hour = effective
+        elif effective is V2_MISSING and "source" not in step:
+            hour_for_by_hour = ctx.hour
+        else:
+            hour_for_by_hour = None
+    else:
+        hour_for_by_hour = ctx.hour
 
     table = None
     if has_table:
@@ -5200,27 +5182,36 @@ def _v2_step_map(step, ctx, frame, defs):
         if not isinstance(table, dict):
             table = None
 
+    original_str = effective if isinstance(effective, str) else None
+    trimmed_input = None
+    if original_str is not None:
+        trim_mode = step.get("trim", "none")
+        if trim_mode != "none":
+            ctx.budget.charge(max(1, len(original_str)))
+        trimmed_input = _v2_transform_trim(original_str, trim_mode)
+
     def lookup_table():
-        if table is None or trimmed is V2_MISSING:
+        if table is None or trimmed_input is None:
             return None
-        ctx.budget.charge(len(table.get("entries", [])))
-        return _v2_table_lookup(table, trimmed)
+        return _v2_table_lookup(table, trimmed_input, ctx.budget)
 
     def table_fallback():
         if table is None:
             return None
         fallback = table.get("fallback", "empty")
         if fallback == "keep":
-            return original
+            return original_str
         if fallback == "empty":
             return None
         return fallback
 
-    hour_entries = step.get("byHour")
+    hour_entries = step.get("byHour", [])
+    by_hour_arg = hour_for_by_hour if hour_for_by_hour is not None else V2_MISSING
     mode = step.get("byHourMode", "fallback")
     result = None
-    if mode == "override" and has_by_hour:
-        result = _v2_by_hour_value(hour_entries, ctx.hour, ctx)
+    if mode == "override":
+        if has_by_hour:
+            result = _v2_by_hour_value(hour_entries, by_hour_arg, ctx)
         if result is None and has_table:
             result = lookup_table()
             if result is None:
@@ -5229,7 +5220,7 @@ def _v2_step_map(step, ctx, frame, defs):
         if has_table:
             result = lookup_table()
         if result is None and has_by_hour:
-            result = _v2_by_hour_value(hour_entries, ctx.hour, ctx)
+            result = _v2_by_hour_value(hour_entries, by_hour_arg, ctx)
         if result is None and has_table:
             result = table_fallback()
     _v2_bind_value(
@@ -5252,7 +5243,17 @@ def _v2_ocr_line_matches_phrase(text, phrase, english, guarded):
     return _v2_contains_token_sequence(tokens, phrase_tokens)
 
 
-def _v2_direction_ocr(ctx, source_value):
+_V2_DIRECTION_RULE_SETS = {
+    "wechat.ocr.merchant_transfer": "merchant",
+    "wechat.ocr.pay_detail_en": "en",
+    "wechat.ocr.receive_detail_en": "en",
+    "wechat.ocr.pay_detail": "zh",
+    "wechat.ocr.bill_detail": "zh",
+    "alipay.ocr.bill_detail": "zh",
+}
+
+
+def _v2_direction_ocr(ctx, source_value, rule=None):
     sign = "none"
     if isinstance(source_value, str) and source_value in ("plus", "minus"):
         sign = source_value
@@ -5260,25 +5261,34 @@ def _v2_direction_ocr(ctx, source_value):
         ordered = ctx.ordered
         lines = ordered.fields["lines"]
         order = ordered.fields["order"]
-        excluded = _v2_build_generic_excluded(ordered, _V2NoopBudget())
+        excluded = _v2_build_generic_excluded(ordered)
     else:
         lines = [{"text": text} for text in ctx.texts]
         order = list(range(len(lines)))
         excluded = [False] * len(lines)
-    active_indices = [index for index in order if not excluded[index]]
-    has_merchant_transfer = any(
-        "商家转账" in lines[index]["text"] for index in active_indices
-    )
-    has_english_anchor = any(
-        _v2_ocr_line_matches_phrase(lines[index]["text"], anchor, True, True)
-        for index in active_indices
-        for anchor in _V2_EN_EXPENSE_ANCHORS + _V2_EN_INCOME_ANCHORS
-    )
-    if has_merchant_transfer:
+    rule_id = rule.get("id") if isinstance(rule, dict) else None
+    selected = _V2_DIRECTION_RULE_SETS.get(rule_id)
+    if selected is None:
+        active_indices = [index for index in order if not excluded[index]]
+        has_merchant_transfer = any(
+            "商家转账" in lines[index]["text"] for index in active_indices
+        )
+        has_english_anchor = any(
+            _v2_ocr_line_matches_phrase(lines[index]["text"], anchor, True, True)
+            for index in active_indices
+            for anchor in _V2_EN_EXPENSE_ANCHORS + _V2_EN_INCOME_ANCHORS
+        )
+        if has_merchant_transfer:
+            selected = "merchant"
+        elif has_english_anchor:
+            selected = "en"
+        else:
+            selected = "zh"
+    if selected == "merchant":
         expense_anchors = _V2_ZH_EXPENSE_ANCHORS
         income_anchors = _V2_MERCHANT_TRANSFER_ANCHORS
         english = False
-    elif has_english_anchor:
+    elif selected == "en":
         expense_anchors = _V2_EN_EXPENSE_ANCHORS
         income_anchors = _V2_EN_INCOME_ANCHORS
         english = True
@@ -5291,9 +5301,9 @@ def _v2_direction_ocr(ctx, source_value):
     income = False
     lines_hit = []
     for index in order:
-        ctx.budget.charge(1)
         if excluded[index]:
             continue
+        ctx.budget.charge(1)
         text = lines[index]["text"]
         line_hit = False
         for anchor in expense_anchors:
@@ -5342,14 +5352,16 @@ def _v2_direction_tokens(value, defs):
     return []
 
 
-def _v2_step_direction(step, ctx, frame, defs):
+def _v2_step_direction(step, ctx, frame, defs, rule=None):
     name = step["as"]
     strategy = step["strategy"]
     missing_reason = None
     result = None
     if strategy == "fixed":
+        ctx.budget.charge(1)
         result = step["target"]
     elif strategy == "page":
+        ctx.budget.charge(1)
         page = ctx.fixture.get("page_kind") or ctx.active_page_kind
         result = {
             "PaySuccess": "expense",
@@ -5359,6 +5371,7 @@ def _v2_step_direction(step, ctx, frame, defs):
         if result is None:
             missing_reason = "direction_missing"
     elif strategy == "sign":
+        ctx.budget.charge(1)
         source = _v2_source_value(
             step.get("source"), ctx, frame, V2_MISSING, False
         )
@@ -5380,7 +5393,7 @@ def _v2_step_direction(step, ctx, frame, defs):
             source = _v2_source_value(
                 step["source"], ctx, frame, V2_MISSING, False
             )
-        result, missing_reason = _v2_direction_ocr(ctx, source)
+        result, missing_reason = _v2_direction_ocr(ctx, source, rule)
     elif strategy == "tokenScan":
         source = _v2_source_value(
             step.get("source"), ctx, frame, V2_MISSING, False
@@ -5398,33 +5411,25 @@ def _v2_step_direction(step, ctx, frame, defs):
             )
         hits = []
         if isinstance(source, list):
-            index = 0
-            while index < len(source):
-                node = source[index]
-                if not isinstance(node, str):
-                    index += 1
-                    continue
+            skip_next_non_empty = False
+            for node in source:
                 ctx.budget.charge(1)
+                if not isinstance(node, str):
+                    continue
+                if skip_next_non_empty:
+                    if _v2_ascii_trim(node):
+                        skip_next_non_empty = False
+                    continue
                 if any(needle in node for needle in skip_nodes):
-                    index += 1
                     continue
                 trimmed = _v2_ascii_trim(node)
                 if any(trimmed == label for label in skip_labels):
                     if step.get("skipValuesOfLabels", True):
-                        index += 1
-                        while index < len(source):
-                            candidate = source[index]
-                            if isinstance(candidate, str) and _v2_u_trim(candidate):
-                                index += 1
-                                break
-                            index += 1
-                    else:
-                        index += 1
+                        skip_next_non_empty = True
                     continue
                 for direction in ("expense", "income", "transfer"):
                     if any(token in node for token in token_map[direction]):
                         hits.append(direction)
-                index += 1
         distinct = []
         for item in hits:
             if item not in distinct:
@@ -5444,11 +5449,13 @@ def _v2_step_direction(step, ctx, frame, defs):
                     "direction_conflict", ocr_error="DirectionAmbiguous"
                 )
     if result is None:
+        if strategy == "ocr":
+            raise _V2Failure("direction_ambiguous", ocr_error="DirectionAmbiguous")
         if step.get("onMissing", "reject") == "default":
             result = step.get("default")
+            if result is None:
+                raise _V2Failure(missing_reason or "direction_missing")
         else:
-            if strategy == "ocr":
-                raise _V2Failure("direction_ambiguous", ocr_error="DirectionAmbiguous")
             raise _V2Failure(missing_reason or "direction_missing")
     frame[name] = result
 
@@ -5541,8 +5548,70 @@ def _v2_parse_builtin_page_time(raw, offset_ms):
     )
 
 
+def _v2_days_in_month(year, month):
+    if month in (1, 3, 5, 7, 8, 10, 12):
+        return 31
+    if month in (4, 6, 9, 11):
+        return 30
+    if month == 2:
+        leap = (year % 4 == 0 and year % 100 != 0) or year % 400 == 0
+        return 29 if leap else 28
+    return 0
+
+
+def _v2_normalize_fullwidth_digits(text):
+    out = []
+    for ch in text:
+        code = ord(ch)
+        if 0xFF10 <= code <= 0xFF19:
+            out.append(chr(code - 0xFF10 + 0x30))
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _v2_parse_v1_datetime_utc8(raw):
+    text = _v2_u_trim(raw)
+    if len(text) != 19:
+        return None
+    if (
+        text[4] != "-"
+        or text[7] != "-"
+        or text[10] != " "
+        or text[13] != ":"
+        or text[16] != ":"
+    ):
+        return None
+    for position in (0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18):
+        if not _v2_is_ascii_digit(text[position]):
+            return None
+    year = int(text[0:4], 10)
+    month = int(text[5:7], 10)
+    day = int(text[8:10], 10)
+    hour = int(text[11:13], 10)
+    minute = int(text[14:16], 10)
+    second = int(text[17:19], 10)
+    if (
+        year < 1900
+        or year > 2100
+        or month < 1
+        or month > 12
+        or day == 0
+        or day > _v2_days_in_month(year, month)
+        or hour > 23
+        or minute > 59
+        or second > 59
+    ):
+        return None
+    return _v2_page_local_datetime_to_epoch(
+        year, month, day, hour, minute, second, 28800000
+    )
+
+
 def _v2_parse_english_time(raw, offset_ms):
-    chars = list(_v2_u_trim(_v2_normalize_fullwidth_ascii(raw)))
+    chars = list(_v2_normalize_fullwidth_digits(raw))
+    if chars and chars[0].isspace():
+        return None
     index = 0
     year, index = _v2_datetime_read_uint(chars, index, 4, 4)
     if year is None or year < 1900 or year > 2100:
@@ -5556,66 +5625,40 @@ def _v2_parse_english_time(raw, offset_ms):
         return None
     index += 1
     day, index = _v2_datetime_read_uint(chars, index, 1, 2)
-    if day is None or month < 1 or month > 12 or day < 1 or day > 31:
+    if (
+        day is None
+        or month < 1
+        or month > 12
+        or day == 0
+        or day > _v2_days_in_month(year, month)
+    ):
         return None
-    while index < len(chars) and chars[index] in " \u3000\tT":
-        index += 1
-    if index >= len(chars):
+    if index >= len(chars) or chars[index] != " ":
         return None
+    index += 1
     hour, index = _v2_datetime_read_uint(chars, index, 1, 2)
     if hour is None or index >= len(chars) or chars[index] != ":":
         return None
     index += 1
-    minute, index = _v2_datetime_read_uint(chars, index, 2, 2)
+    minute, index = _v2_datetime_read_uint(chars, index, 1, 2)
     if minute is None:
         return None
     second = 0
     if index < len(chars) and chars[index] == ":":
         index += 1
-        second, index = _v2_datetime_read_uint(chars, index, 2, 2)
+        second, index = _v2_datetime_read_uint(chars, index, 1, 2)
         if second is None:
             return None
-    if any(not ch.isspace() for ch in chars[index:]):
-        return None
     if hour > 23 or minute > 59 or second > 59:
+        return None
+    if any(not ch.isspace() for ch in chars[index:]):
         return None
     return _v2_page_local_datetime_to_epoch(
         year, month, day, hour, minute, second, offset_ms
     )
 
 
-def _v2_chinese_time_lines(ordered, labels):
-    lines = []
-    order = ordered.fields["order"]
-    all_lines = ordered.fields["lines"]
-    for pos, idx in enumerate(order):
-        text = _v2_u_trim(all_lines[idx]["text"])
-        for label in labels:
-            if text == label:
-                rest = ""
-            elif text.startswith(label):
-                after = text[len(label) :]
-                starts_value = (
-                    not after
-                    or after[0] in ":： \u3000\t"
-                    or _v2_is_ascii_digit(after[0])
-                )
-                if not starts_value:
-                    continue
-                rest = after
-            else:
-                continue
-            lines.append(idx)
-            if all(ch in ":： \u3000\t" for ch in rest):
-                for next_idx in order[pos + 1 :]:
-                    if _v2_u_trim(all_lines[next_idx]["text"]):
-                        lines.append(next_idx)
-                        break
-            break
-    return lines
-
-
-def _v2_page_time_from_texts(texts, labels, offset_ms, budget):
+def _v2_find_builtin_page_time_with_lines(texts, labels, offset_ms, budget):
     for index, raw in enumerate(texts):
         budget.charge(1)
         trimmed = _v2_u_trim(raw)
@@ -5634,42 +5677,75 @@ def _v2_page_time_from_texts(texts, labels, offset_ms, budget):
                     rest = rest[1:]
                 parsed = _v2_parse_builtin_page_time(rest, offset_ms)
                 if parsed is not None:
-                    return parsed
+                    return parsed, [index]
         bare = trimmed
         while bare and bare[-1] in ":： \u3000\t":
             bare = bare[:-1]
         if bare in labels:
-            for next_raw in texts[index + 1 :]:
-                next_trimmed = _v2_u_trim(next_raw)
+            for next_index in range(index + 1, len(texts)):
+                next_trimmed = _v2_u_trim(texts[next_index])
                 if not next_trimmed:
                     continue
                 parsed = _v2_parse_builtin_page_time(next_trimmed, offset_ms)
                 if parsed is not None:
-                    return parsed
+                    return parsed, [index, next_index]
                 break
-    return None
+    return None, []
 
 
-def _v2_time_text_pairs(source, ctx):
-    if source is V2_MISSING:
-        return []
-    if isinstance(source, int) and not isinstance(source, bool):
-        return [(source, None)]
-    if isinstance(source, str):
-        return [(source, None)]
-    if isinstance(source, _V2Record) and source.kind == "ocrLine":
-        return [(source.fields.get("text", ""), None)]
-    if isinstance(source, list):
+def _v2_page_time_from_texts(texts, labels, offset_ms, budget):
+    parsed, _lines = _v2_find_builtin_page_time_with_lines(
+        texts, labels, offset_ms, budget
+    )
+    return parsed
+
+
+def _v2_find_english_ocr_time_in_texts(texts, labels, offset_ms, budget):
+    for index, raw in enumerate(texts):
+        budget.charge(1)
+        trimmed = _v2_u_trim(raw)
+        lowered = _v2_ascii_fold(trimmed)
+        for label in labels:
+            label_low = _v2_ascii_fold(label)
+            if not lowered.startswith(label_low):
+                continue
+            after = trimmed[len(label) :]
+            while after and after[0] in ":： \u3000\t":
+                after = after[1:]
+            if after:
+                parsed = _v2_parse_english_time(after, offset_ms)
+                if parsed is not None:
+                    return parsed, [index]
+            elif index + 1 < len(texts):
+                parsed = _v2_parse_english_time(
+                    _v2_u_trim(texts[index + 1]), offset_ms
+                )
+                if parsed is not None:
+                    return parsed, [index, index + 1]
+    return None, []
+
+
+def _v2_extract_labeled_texts(value):
+    if isinstance(value, list):
         out = []
-        for index, item in enumerate(source):
-            if isinstance(item, int) and not isinstance(item, bool):
-                out.append((item, index))
-            else:
-                text = _v2_element_text(item)
-                if text is not V2_MISSING:
-                    out.append((text, index))
+        for item in value:
+            if isinstance(item, str):
+                out.append(item)
+            elif isinstance(item, _V2Record) and item.kind == "ocrLine":
+                out.append(item.fields["text"])
         return out
+    if isinstance(value, str):
+        return [value]
     return []
+
+
+def _v2_saturating_sub_i64(left, right):
+    difference = left - right
+    if difference < _V2_I64_MIN:
+        return _V2_I64_MIN
+    if difference > _V2_I64_MAX:
+        return _V2_I64_MAX
+    return difference
 
 
 def _v2_step_time(step, ctx, frame, defs):
@@ -5677,129 +5753,83 @@ def _v2_step_time(step, ctx, frame, defs):
     source = _v2_source_value(
         step.get("source"), ctx, frame, V2_MISSING, False
     )
+    ctx.budget.charge(1)
     kind = step["kind"]
-    pairs = _v2_time_text_pairs(source, ctx)
     parsed_epoch = None
     parsed_items = []
     if kind == "now":
         parsed_epoch = ctx.now_ms
-        parsed_items = []
     elif kind == "epochMs":
-        for item, item_index in pairs:
-            ctx.budget.charge(1)
-            if isinstance(item, int) and not isinstance(item, bool):
-                parsed_epoch = item
-            elif isinstance(item, str):
-                parsed_epoch = parse_i64_ascii(_v2_ascii_trim(item))
-            if parsed_epoch is not None:
-                parsed_items = [item_index] if item_index is not None else []
-                break
+        if isinstance(source, int) and not isinstance(source, bool):
+            parsed_epoch = source
+        elif isinstance(source, str):
+            parsed_epoch = parse_i64_ascii(_v2_u_trim(source))
     elif kind == "v1DateTime":
-        for item, item_index in pairs:
-            ctx.budget.charge(1)
-            if isinstance(item, str):
-                text = _v2_ascii_trim(item)
-                if len(text) == 19 and text[4] == "-" and text[10] == " ":
-                    parsed_epoch = parse_epoch_ms(text)
-            if parsed_epoch is not None:
-                parsed_items = [item_index] if item_index is not None else []
-                break
+        if isinstance(source, str):
+            parsed_epoch = _v2_parse_v1_datetime_utc8(source)
     elif kind == "builtinPage":
         labels = _v2_resolve_string_list(
             step.get("labels", list(_V2_ZH_TIME_LABELS)), defs
         )
         if labels is V2_MISSING:
             labels = list(_V2_ZH_TIME_LABELS)
-        ordered = None
-        if ctx.mode == "ocr" and source is not V2_MISSING:
-            ordered = _v2_ordered_from_value(source, None)
-        if ordered is not None:
-            ordered_texts = [
-                ordered.fields["lines"][index]["text"]
-                for index in ordered.fields["order"]
-            ]
-            parsed_epoch = _v2_page_time_from_texts(
-                ordered_texts, labels, ctx.offset_ms, ctx.budget
-            )
-            if parsed_epoch is not None:
-                parsed_items = _v2_chinese_time_lines(ordered, labels)
-        else:
-            string_items = [
-                item for item, _index in pairs if isinstance(item, str)
-            ]
-            parsed_epoch = _v2_page_time_from_texts(
-                string_items, labels, ctx.offset_ms, ctx.budget
-            )
+        parsed_epoch, parsed_items = _v2_find_builtin_page_time_with_lines(
+            _v2_extract_labeled_texts(source),
+            labels,
+            ctx.offset_ms,
+            ctx.budget,
+        )
     elif kind == "englishOcrTime":
         labels = _v2_resolve_string_list(
             step.get("labels", list(_V2_EN_TIME_LABELS)), defs
         )
         if labels is V2_MISSING:
             labels = list(_V2_EN_TIME_LABELS)
-        if ctx.mode == "ocr" and source is not V2_MISSING and isinstance(source, list):
-            ordered = _v2_ordered_from_value(source, ctx.ordered)
-            if ordered is not None:
-                for label in labels:
-                    candidates = _v2_extract_label_candidates(
-                        ordered, label, True, ctx.budget
-                    )
-                    for candidate in candidates:
-                        parsed_epoch = _v2_parse_english_time(
-                            candidate["text"], ctx.offset_ms
-                        )
-                        if parsed_epoch is not None:
-                            parsed_items.extend([candidate["label_idx"]])
-                            parsed_items.extend(candidate["value_indices"])
-                            break
-                    if parsed_epoch is not None:
-                        break
-        if parsed_epoch is None:
-            for item, item_index in pairs:
-                ctx.budget.charge(1)
-                if isinstance(item, str):
-                    parsed_epoch = _v2_parse_english_time(item, ctx.offset_ms)
-                if parsed_epoch is not None:
-                    parsed_items = [item_index] if item_index is not None else []
-                    break
-    else:
-        parsed_epoch = None
-    fallback = step.get(
-        "fallback", "reject" if ctx.mode == "ocr" else "none"
-    )
-    stale = step.get("stale")
-    stale_reject = False
-    stale_clear = False
-    if isinstance(stale, dict):
-        only_present = stale.get("onlyIfTimePresent", True)
-        if parsed_epoch is None:
-            if only_present is False:
-                stale_reject = stale.get("onStale", "reject") == "reject"
-                stale_clear = stale.get("onStale", "reject") == "clear"
-        elif ctx.now_ms - parsed_epoch > stale["maxAgeMs"]:
-            stale_reject = stale.get("onStale", "reject") == "reject"
-            stale_clear = stale.get("onStale", "reject") == "clear"
-    if stale_reject:
-        raise _V2Failure("detail_stale")
-    if stale_clear:
-        frame[name] = V2_MISSING
-        return
-    if parsed_epoch is None:
-        if fallback == "now":
-            parsed_epoch = ctx.now_ms
-        elif fallback == "reject":
-            raise _V2Failure("time_invalid", ocr_error="NoTime")
+        if isinstance(source, str):
+            parsed_epoch = _v2_parse_english_time(source, ctx.offset_ms)
         else:
-            _v2_bind_value(step, frame, name, V2_MISSING, "time_invalid", ctx)
-            return
-    if ctx.hour is not V2_MISSING:
-        hour = ctx.hour
-    else:
-        hour_offset = 28800000 if kind == "v1DateTime" else ctx.offset_ms
-        hour = _v2_hour_from_epoch(parsed_epoch, hour_offset)
+            parsed_epoch, parsed_items = _v2_find_english_ocr_time_in_texts(
+                _v2_extract_labeled_texts(source),
+                labels,
+                ctx.offset_ms,
+                ctx.budget,
+            )
+    stale = step.get("stale")
+    if isinstance(stale, dict):
+        if parsed_epoch is not None:
+            is_stale = (
+                _v2_saturating_sub_i64(ctx.now_ms, parsed_epoch)
+                > stale["maxAgeMs"]
+            )
+        else:
+            is_stale = stale.get("onlyIfTimePresent", True) is False
+        if is_stale:
+            if stale.get("onStale", "reject") == "clear":
+                if ctx.mode == "ocr":
+                    ctx.participate(parsed_items)
+                frame[name] = V2_MISSING
+                return
+            raise _V2Failure("detail_stale")
+    if parsed_epoch is not None:
+        hour = _v2_hour_from_epoch(parsed_epoch, ctx.offset_ms)
+        if ctx.mode == "ocr":
+            ctx.participate(parsed_items)
+        value = _V2Record("timeValue", {"epochMs": parsed_epoch, "hour": hour})
+        _v2_bind_value(step, frame, name, value, "time_invalid", ctx)
+        return
+    fallback = "reject" if ctx.mode == "ocr" else step.get("fallback", "none")
+    if fallback == "now":
+        hour = _v2_hour_from_epoch(ctx.now_ms, ctx.offset_ms)
+        if ctx.mode == "ocr":
+            ctx.participate(parsed_items)
+        value = _V2Record("timeValue", {"epochMs": ctx.now_ms, "hour": hour})
+        _v2_bind_value(step, frame, name, value, "time_invalid", ctx)
+        return
+    if fallback == "reject":
+        raise _V2Failure("time_invalid", ocr_error="NoTime")
     if ctx.mode == "ocr":
         ctx.participate(parsed_items)
-    value = _V2Record("timeValue", {"epochMs": parsed_epoch, "hour": hour})
-    _v2_bind_value(step, frame, name, value, "time_invalid", ctx)
+    _v2_bind_value(step, frame, name, V2_MISSING, "time_invalid", ctx)
 
 
 def _v2_scan_integer_candidates(text):
@@ -5958,7 +5988,7 @@ def _v2_resolve_ocr_pairs(raw_pairs, frame, ctx):
 
 
 def _v2_extract_oc_continuation(step, source, ctx, frame, defs):
-    ordered = _v2_ordered_from_value(source, None)
+    ordered = _v2_extract_ordered_from_value(source)
     if ordered is None:
         return None
     params = step.get("params") or {}
@@ -5985,82 +6015,201 @@ def _v2_extract_oc_continuation(step, source, ctx, frame, defs):
     )
 
 
-def _v2_extract_standalone(step, source, ctx, frame, defs):
-    ordered = _v2_ordered_from_value(source, None)
-    if ordered is None:
-        return None, None
-    params = step.get("params") or {}
-    excluded = _v2_build_generic_excluded(ordered, ctx.budget)
-    for pair in _v2_resolve_ocr_pairs(params.get("excludePairs", []), frame, ctx):
-        label_index = pair["label_line"]
-        if (
-            isinstance(label_index, int)
-            and not isinstance(label_index, bool)
-            and 0 <= label_index < len(excluded)
-        ):
-            excluded[label_index] = True
-        for index in pair["value_lines"]:
-            if (
-                isinstance(index, int)
-                and not isinstance(index, bool)
-                and 0 <= index < len(excluded)
+def _v2_geo_same_row(left, right):
+    minimum = min(_v2_line_height(left), _v2_line_height(right))
+    overlap = min(left["bottom"], right["bottom"]) - max(left["top"], right["top"])
+    doubled = overlap * 2
+    if doubled < _V2_I64_MIN:
+        doubled = _V2_I64_MIN
+    elif doubled > _V2_I64_MAX:
+        doubled = _V2_I64_MAX
+    center_diff = abs(
+        (left["top"] + left["bottom"]) - (right["top"] + right["bottom"])
+    ) // 2
+    return doubled >= minimum or center_diff <= minimum
+
+
+def _v2_make_geo_ordered(lines):
+    count = len(lines)
+    by_y = sorted(
+        range(count),
+        key=lambda index: (
+            lines[index]["top"],
+            lines[index]["bottom"],
+            lines[index]["left"],
+            index,
+        ),
+    )
+    row_lists = []
+    for index in by_y:
+        placed = False
+        for members in row_lists:
+            if any(_v2_geo_same_row(lines[member], lines[index]) for member in members):
+                members.append(index)
+                placed = True
+                break
+        if not placed:
+            row_lists.append([index])
+    row_lists.sort(
+        key=lambda members: min(
+            (
+                lines[index]["top"],
+                lines[index]["bottom"],
+                lines[index]["left"],
+                index,
+            )
+            for index in members
+        )
+    )
+    rows = []
+    row_of = [0] * count
+    order = []
+    for row_index, members in enumerate(row_lists):
+        members.sort(
+            key=lambda index: (lines[index]["left"], lines[index]["top"], index)
+        )
+        rows.append(list(members))
+        for index in members:
+            row_of[index] = row_index
+            order.append(index)
+    return _V2Record(
+        "orderedLines",
+        {"lines": lines, "rows": rows, "order": order, "rowOf": row_of},
+    )
+
+
+def _v2_extract_ordered_from_value(value):
+    if isinstance(value, _V2Record) and value.kind == "orderedLines":
+        return value
+    if isinstance(value, list):
+        lines = []
+        for item in value:
+            if isinstance(item, _V2Record) and item.kind == "ocrLine":
+                lines.append(item.fields)
+            elif isinstance(item, dict) and all(
+                key in item for key in ("text", "left", "top", "right", "bottom")
             ):
-                excluded[index] = True
+                lines.append(item)
+        return _v2_make_geo_ordered(lines)
+    return None
+
+
+def _v2_apply_exclude_pairs(excluded, raw_pairs, frame, ctx):
+    count = len(excluded)
+    for pair in raw_pairs or []:
+        if not isinstance(pair, dict):
+            continue
+        label_raw = pair.get("labelLine")
+        if isinstance(label_raw, int) and not isinstance(label_raw, bool):
+            ctx.budget.charge(1)
+            if 0 <= label_raw < count:
+                excluded[label_raw] = True
+        elif isinstance(label_raw, str):
+            resolved = _v2_resolve_value_source(label_raw, frame, ctx.now_ms)
+            if isinstance(resolved, int) and not isinstance(resolved, bool):
+                ctx.budget.charge(1)
+                if 0 <= resolved < count:
+                    excluded[resolved] = True
+        value_raw = pair.get("valueLines")
+        if isinstance(value_raw, list):
+            for index in value_raw:
+                ctx.budget.charge(1)
+                if (
+                    isinstance(index, int)
+                    and not isinstance(index, bool)
+                    and 0 <= index < count
+                ):
+                    excluded[index] = True
+        elif isinstance(value_raw, str):
+            resolved = _v2_resolve_value_source(value_raw, frame, ctx.now_ms)
+            if isinstance(resolved, list):
+                for index in resolved:
+                    ctx.budget.charge(1)
+                    if (
+                        isinstance(index, int)
+                        and not isinstance(index, bool)
+                        and 0 <= index < count
+                    ):
+                        excluded[index] = True
+            elif isinstance(resolved, int) and not isinstance(resolved, bool):
+                ctx.budget.charge(1)
+                if 0 <= resolved < count:
+                    excluded[resolved] = True
+
+
+def _v2_has_standalone_amount_context(ordered, anchors, budget):
+    if not anchors:
+        return False
+    for line in ordered.fields["lines"]:
+        budget.charge(1)
+        if any(anchor in line["text"] for anchor in anchors):
+            return True
+    return False
+
+
+def _v2_extract_standalone(step, source, ctx, frame, defs):
+    params = step.get("params") or {}
     if "contextAnchors" in params:
         anchors = _v2_resolve_string_list(params["contextAnchors"], defs)
     else:
         anchors = list(_V2_STANDALONE_CONTEXT_ANCHORS)
     if anchors is V2_MISSING or not isinstance(anchors, list):
         anchors = []
-    has_context = False
-    for line in ordered.fields["lines"]:
-        for anchor in anchors:
-            ctx.budget.charge(1)
-            if anchor in line["text"]:
-                has_context = True
-                break
-        if has_context:
-            break
+    ordered = _v2_extract_ordered_from_value(source)
+    if ordered is None:
+        if step.get("required") is True:
+            raise _V2Failure("amount_invalid", ocr_error="NoAmount")
+        if ctx.mode == "ocr":
+            ctx.pending_slots.append((3, "NoAmount", "amount_invalid", None))
+        return None, None
+    excluded = _v2_build_generic_excluded(ordered)
+    _v2_apply_exclude_pairs(excluded, params.get("excludePairs", []), frame, ctx)
     hits = []
     for index in ordered.fields["order"]:
+        ctx.budget.charge(1)
         if excluded[index]:
             continue
-        ctx.budget.charge(1)
         value = _v2_extract_standalone_amount(ordered.fields["lines"][index]["text"])
         if value is not None:
             hits.append((index, value))
     if len(hits) > 1:
-        raise _V2Failure(
-            "extract_ambiguous", ocr_error="MultipleAmounts"
-        )
+        raise _V2Failure("extract_ambiguous", ocr_error="MultipleAmounts")
+    has_context = _v2_has_standalone_amount_context(ordered, anchors, ctx.budget)
     if len(hits) == 0 or not has_context:
         if step.get("required") is True:
             raise _V2Failure("amount_invalid", ocr_error="NoAmount")
         if ctx.mode == "ocr":
-            ctx.pending_slots.append(
-                (
-                    3,
-                    "NoAmount",
-                    "amount_invalid",
-                    None,
-                )
-            )
+            ctx.pending_slots.append((3, "NoAmount", "amount_invalid", None))
         return None, None
     index, value = hits[0]
     ctx.participate([index])
     return value, index
 
 
+def _v2_collect_texts(value):
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list):
+        out = []
+        for item in value:
+            if isinstance(item, str):
+                out.append(item)
+            elif isinstance(item, _V2Record) and item.kind == "ocrLine":
+                out.append(item.fields["text"])
+        return out
+    return []
+
+
 def _v2_extract_candidates(step, source, ctx, frame, defs):
     kind = step["kind"]
     params = step.get("params") or {}
     source = _v2_resolve_value_ref(source, defs)
-    if source is V2_MISSING:
-        return []
     if kind == "int":
+        ctx.budget.charge(1)
+        if not isinstance(source, str):
+            return []
         candidates = []
         for number, _start, _end in _v2_scan_integer_candidates(source):
-            ctx.budget.charge(1)
             if "min" in params and number < params["min"]:
                 continue
             if "max" in params and number > params["max"]:
@@ -6072,12 +6221,24 @@ def _v2_extract_candidates(step, source, ctx, frame, defs):
             candidates.append(number)
         return candidates
     if kind == "decimal":
+        ctx.budget.charge(1)
+        if not isinstance(source, str):
+            return []
         return _v2_scan_decimal_candidates(source)
     if kind == "digits":
+        ctx.budget.charge(1)
+        if not isinstance(source, str):
+            return []
         return _v2_scan_digits(source, params.get("minLen"), params.get("maxLen"))
     if kind == "between":
+        ctx.budget.charge(1)
+        if not isinstance(source, str):
+            return []
         return _v2_extract_between(source, params)
     if kind == "orderId":
+        ctx.budget.charge(1)
+        if not isinstance(source, str):
+            return []
         value = _v2_sanitize_order_id(source)
         return [] if value is None else [value]
     if kind == "ocrOrderId":
@@ -6085,34 +6246,49 @@ def _v2_extract_candidates(step, source, ctx, frame, defs):
             value = _v2_kernel_ocr_order_id(source, budget=ctx.budget)
             return [] if value is None else [value]
         if isinstance(source, list):
-            ordered = _v2_make_ordered(
-                [item.fields for item in source if isinstance(item, _V2Record) and item.kind == "ocrLine"]
-            )
-            labels = _v2_resolve_string_list(params.get("labels", []), defs)
-            if labels is V2_MISSING or not labels:
+            ordered = _v2_extract_ordered_from_value(source)
+            if "labels" in params and params.get("labels") is not None:
+                labels = _v2_resolve_string_list(params["labels"], defs)
+                if labels is V2_MISSING:
+                    labels = []
+            else:
                 labels = list(_V2_ZH_ORDER_LABELS) + list(_V2_EN_ORDER_LABELS)
-            out = []
             for label in labels:
-                for candidate in _v2_extract_label_candidates(
-                    ordered, label, True, ctx.budget
-                ):
-                    value = _v2_kernel_ocr_order_id(
-                        candidate["text"], budget=ctx.budget
+                is_ascii = all(ord(ch) < 128 for ch in label)
+                for index in ordered.fields["order"]:
+                    ctx.budget.charge(1)
+                    line = ordered.fields["lines"][index]
+                    matched, inline = _v2_find_label_occurrence(
+                        line["text"], label, is_ascii
                     )
-                    if value is not None:
-                        out.append(value)
-                        ctx.participate(
-                            [candidate["label_idx"]] + candidate["value_indices"]
-                        )
-            return out
+                    if not matched:
+                        continue
+                    if inline is not None:
+                        text, value_indices = inline, [index]
+                    else:
+                        text, value_indices = _v2_same_row_right_core(ordered, index)
+                        if text is None:
+                            text, value_indices = _v2_next_line_below_core(
+                                ordered, index
+                            )
+                    if text is not None:
+                        value = _v2_kernel_ocr_order_id(text, budget=ctx.budget)
+                        if value is not None:
+                            ctx.participate([index] + list(value_indices))
+                            return [value]
+            return []
         return []
     if kind == "ocrContinuation":
         value = _v2_extract_oc_continuation(step, source, ctx, frame, defs)
         return [] if value is None else [value]
     if kind == "bareCents":
+        if not isinstance(source, str):
+            return []
         value = _v2_kernel_bare_cents(source, budget=ctx.budget)
         return [] if value is None else [_V2Amount(value)]
     if kind == "dotTwo":
+        if not isinstance(source, str):
+            return []
         value = _v2_kernel_dot_two(
             source, params.get("signed", True), budget=ctx.budget
         )
@@ -6127,22 +6303,32 @@ def _v2_extract_candidates(step, source, ctx, frame, defs):
                 if resolved is not V2_MISSING:
                     resolved_params[key] = resolved
         value = _v2_kernel_builtin_money(
-            source, resolved_params, budget=ctx.budget
+            _v2_collect_texts(source), resolved_params, budget=ctx.budget
         )
         return [] if value is None else [value]
     if kind == "notificationAmount":
-        value = _v2_kernel_notification_amount(source, budget=ctx.budget)
+        value = _v2_kernel_notification_amount(
+            _v2_collect_texts(source), budget=ctx.budget
+        )
         return [] if value is None else [value]
     if kind == "extractNumber":
+        if not isinstance(source, str):
+            return []
         value = _v2_kernel_extract_number(source, budget=ctx.budget)
         return [] if value is None else [value]
     if kind == "toCents":
+        if not isinstance(source, str):
+            return []
         value = _v2_kernel_to_cents(source, budget=ctx.budget)
         return [] if value is None else [_V2Amount(value)]
     if kind == "ocrSignedAmount":
+        if not isinstance(source, str):
+            return []
         value = _v2_kernel_ocr_signed_amount(source, budget=ctx.budget)
         return [] if value is None else [value]
     if kind == "groupTotal":
+        if not isinstance(source, str):
+            return []
         value = _v2_kernel_group_total(
             source, params["marker"], budget=ctx.budget
         )
@@ -6154,15 +6340,19 @@ def _v2_extract_candidates(step, source, ctx, frame, defs):
                 params["accountName"], frame, ctx.now_ms
             )
         value = _v2_kernel_merchant_guess(
-            source,
+            _v2_collect_texts(source),
             account if isinstance(account, str) else None,
             budget=ctx.budget,
         )
         return [] if value is None else [value]
     if kind == "packetSender":
-        value = _v2_kernel_packet_sender(source, budget=ctx.budget)
+        value = _v2_kernel_packet_sender(
+            _v2_collect_texts(source), budget=ctx.budget
+        )
         return [] if value is None else [value]
     if kind == "unionpaySplitNode":
+        if not isinstance(source, str):
+            return []
         state = V2_MISSING
         if "state" in params:
             state = _v2_resolve_value_source(
@@ -6178,9 +6368,13 @@ def _v2_extract_candidates(step, source, ctx, frame, defs):
                 raw_index, frame, ctx.now_ms
             )
         return [
-            _v2_kernel_pdd_split_pay(source, label_index, budget=ctx.budget)
+            _v2_kernel_pdd_split_pay(
+                _v2_collect_texts(source), label_index, budget=ctx.budget
+            )
         ]
     if kind == "categoryFor":
+        if not isinstance(source, str):
+            return []
         hour = V2_MISSING
         if params.get("hour") == "event.hour":
             hour = ctx.hour
@@ -6220,7 +6414,11 @@ def _v2_step_extract(step, ctx, frame, defs):
             step, source, ctx, frame, defs
         )
         if value is None:
-            _v2_bind_value(step, frame, name, V2_MISSING, "amount_invalid", ctx)
+            if (
+                step.get("required") is not True
+                and step.get("onMissing", "empty") != "keep"
+            ):
+                frame[name] = V2_MISSING
             return
         frame[name] = value
         return
@@ -6708,7 +6906,7 @@ def _v2_eval_step_sequence(steps, rule, pack, ctx, frame, defs, version_unknown)
         elif op == "map":
             _v2_step_map(step, ctx, frame, defs)
         elif op == "direction":
-            _v2_step_direction(step, ctx, frame, defs)
+            _v2_step_direction(step, ctx, frame, defs, rule)
         elif op == "time":
             _v2_step_time(step, ctx, frame, defs)
         elif op == "ocr":
@@ -7561,12 +7759,30 @@ def _v2_self_check():
         "page time day 31 without calendar check",
     )
     check(
-        _v2_parse_english_time("\uFF12\uFF10\uFF12\uFF15-\uFF11-\uFF12T\uFF11\uFF10\uFF1A\uFF10\uFF10", 0)
+        _v2_parse_english_time(
+            "\uFF12\uFF10\uFF12\uFF15-\uFF11-\uFF12 \uFF11\uFF10:\uFF10\uFF10", 0
+        )
         == epoch,
-        "english time fullwidth",
+        "english time fullwidth digits",
     )
     check(_v2_parse_english_time("2025-01-02 10:00junk", 0) is None, "english time trailing")
     check(_v2_parse_english_time("2025-01-02", 0) is None, "english time needs clock")
+    check(_v2_parse_english_time(" 2025-01-02 10:00", 0) is None, "english time leading space")
+    check(_v2_parse_english_time("2025-01-02T10:00", 0) is None, "english time T separator")
+    check(_v2_parse_english_time("2025-01-02  10:00", 0) is None, "english time double space")
+    check(_v2_parse_english_time("2025-01-02 10\uff1a00", 0) is None, "english time fullwidth colon")
+    check(_v2_parse_english_time("2025\u221201\u221202 10:00", 0) is None, "english time unicode minus")
+    check(_v2_parse_english_time("2025/01/02 10:00", 0) == epoch, "english time slash")
+    check(_v2_parse_english_time("2025-01/02 10:00", 0) is None, "english time mixed separator")
+    check(_v2_parse_english_time("2025-02-30 10:00", 0) is None, "english time calendar")
+    check(_v2_parse_english_time("2024-02-29 10:00", 0) is not None, "english time leap day")
+    check(_v2_parse_english_time("2025-01-02 9:5", 0) is not None, "english time short clock")
+    check(_v2_parse_english_time("1899-01-02 10:00", 0) is None, "english time year lower")
+    check(_v2_parse_english_time("2101-01-02 10:00", 0) is None, "english time year upper")
+    check(_v2_parse_english_time("2025-01-02 10:00  ", 0) == epoch, "english time trailing spaces")
+    check(_v2_parse_v1_datetime_utc8("2024-02-29 12:30:45") is not None, "v1 datetime leap day")
+    check(_v2_parse_v1_datetime_utc8("2025-02-29 12:30:45") is None, "v1 datetime non-leap")
+    check(_v2_parse_v1_datetime_utc8("2026-01-02 03:04") is None, "v1 datetime needs seconds")
     check(
         _v2_normalize_fullwidth_ascii("\u2212\u2014\u2013\uFF0D\uFF0B\uFF11\uFF12\uFF0E\uFF13\uFF14")
         == "----+12.34",
@@ -7752,4 +7968,215 @@ def _v2_self_check():
         [line("\u5546\u5bb6\u8f6c\u8d26", 0, conf=400), line("\u6536\u6b3e\u6210\u529f", 100, conf=900)]
     )
     check(result == "income" and participating == {0, 1}, "direction participation")
+
+    holder = DirectionCtx(
+        [
+            line("\u5546\u6237\u540d\u79f0", 0, 0, 80),
+            line("\u5546\u6237A", 0, 100, 200),
+            line("\u652f\u4ed8\u6210\u529f", 100, 0, 80),
+        ]
+    )
+    check(
+        _v2_direction_ocr(holder, V2_MISSING)[0] == "expense"
+        and holder.budget.rule_used == 1,
+        "direction ocr skips excluded without charge",
+    )
+    holder = DirectionCtx([line("Payment Successful")])
+    check(
+        _v2_direction_ocr(holder, V2_MISSING, {"id": "wechat.ocr.pay_detail_en"})[0]
+        == "expense",
+        "direction official en rule set",
+    )
+
+    class MinimalCtx(object):
+        def __init__(self, mode="ocr", texts=None, lines=None, ordered=None, fixture=None):
+            self.mode = mode
+            self.texts = texts or []
+            self.lines = lines or []
+            self.ordered = ordered if ordered is not None else _v2_make_ordered([])
+            self.budget = _V2Budget()
+            self.participating = set()
+            self.pending_slots = []
+            self.hour = V2_MISSING
+            self.offset_ms = 0
+            self.now_ms = 1767344700000
+            self.fixture = fixture or {}
+            self.active_page_kind = None
+            self.package = "com.tencent.mm"
+            self.activity = ""
+
+        def participate(self, indices):
+            self.participating.update(indices)
+
+    defs = {"tables": {}, "values": {}, "selectors": {}, "templates": {}}
+
+    for strategy, step, fixture in (
+        ("fixed", {"as": "d", "strategy": "fixed", "target": "expense"}, {}),
+        ("page", {"as": "d", "strategy": "page"}, {"page_kind": "PaySuccess"}),
+        ("sign", {"as": "d", "strategy": "sign", "source": "value:s"}, {}),
+    ):
+        dctx = MinimalCtx(mode="a11y", fixture=fixture)
+        _v2_step_direction(step, dctx, {"s": "-1.00"}, defs)
+        check(dctx.budget.rule_used == 1, "direction base budget " + strategy)
+
+    sctx = MinimalCtx(mode="a11y", texts=["12.34"])
+    _v2_step_select(
+        {"as": "x", "source": "a11y.texts", "where": {"kind": "dotTwo"}, "take": "first"},
+        sctx,
+        {},
+        defs,
+    )
+    check(sctx.budget.rule_used == 2, "select where kind budget")
+
+    tctx = MinimalCtx(mode="a11y")
+    _v2_step_time({"as": "t", "source": "now", "kind": "now"}, tctx, {}, defs)
+    check(tctx.budget.rule_used == 1, "time base budget")
+
+    mctx = MinimalCtx(mode="a11y")
+    mframe = {}
+    _v2_step_map(
+        {
+            "as": "m",
+            "source": "literal",
+            "value": "x",
+            "table": {
+                "match": "exact",
+                "entries": [["a", "1"], ["x", "2"]],
+                "fallback": "empty",
+            },
+            "trim": "none",
+            "onMissing": "empty",
+        },
+        mctx,
+        mframe,
+        defs,
+    )
+    check(
+        mframe.get("m") == "2" and mctx.budget.rule_used == 2,
+        "map trim none and first hit budget",
+    )
+
+    bctx = MinimalCtx(mode="ocr", lines=[line("Payment Successful"), line("2025-01-02 10:00", 100)])
+    try:
+        _v2_step_time(
+            {"as": "t", "source": "ocr.lines", "kind": "englishOcrTime"},
+            bctx,
+            {},
+            defs,
+        )
+        raised = False
+    except _V2Failure as exc:
+        raised = exc.reason_code == "time_invalid" and exc.ocr_error == "NoTime"
+    check(raised and bctx.budget.rule_used == 3, "english ocr time label only")
+
+    ectx = MinimalCtx(
+        mode="ocr",
+        lines=[line("Payment Time", 0), line("2020-01-02 09:05", 50, conf=400)],
+    )
+    eframe = {}
+    _v2_step_time(
+        {
+            "as": "t",
+            "source": "ocr.lines",
+            "kind": "englishOcrTime",
+            "stale": {"maxAgeMs": 1000, "onStale": "clear", "onlyIfTimePresent": True},
+        },
+        ectx,
+        eframe,
+        defs,
+    )
+    check(
+        eframe.get("t") is V2_MISSING and ectx.participating == {0, 1},
+        "time stale clear participation",
+    )
+
+    def ocr_records(texts, top_step=30):
+        return [
+            _V2Record("ocrLine", line(text, index * top_step))
+            for index, text in enumerate(texts)
+        ]
+
+    sa_lines = ["账单详情", "¥128.88"] + ["普通行 %d" % i for i in range(2, 256)]
+    sa_step = {
+        "required": False,
+        "params": {
+            "excludePairs": [
+                {"field": "remark", "labelLine": 99, "valueLines": [10, 20]}
+            ],
+            "contextAnchors": ["账单详情"],
+        },
+    }
+
+    def run_standalone(precharge):
+        ctx = MinimalCtx(
+            mode="ocr",
+            ordered=_v2_make_ordered(
+                [line(text, index * 30) for index, text in enumerate(sa_lines)]
+            ),
+        )
+        if precharge:
+            ctx.budget.charge(precharge)
+        try:
+            value, _index = _v2_extract_standalone(
+                sa_step, ocr_records(sa_lines), ctx, {}, defs
+            )
+            return value is not None, ctx.budget.rule_used, False
+        except _V2BudgetError:
+            return False, ctx.budget.rule_used, True
+
+    ok_value, used, exceeded = run_standalone(0)
+    check(
+        ok_value and used == 260 and not exceeded,
+        "standalone 256 line exact budget",
+    )
+    ok_value, used, exceeded = run_standalone(9740)
+    check(ok_value and used == 10000 and not exceeded, "standalone budget 10000 boundary")
+    _ok_value, _used, exceeded = run_standalone(9741)
+    check(exceeded, "standalone budget 10001 overflow")
+
+    oid_lines = [
+        _V2Record("ocrLine", line("交易单号 42000012345678", 0)),
+        _V2Record("ocrLine", line("订单编号 42000087654321", 100)),
+    ]
+    octx = MinimalCtx(mode="ocr")
+    oid = _v2_extract_candidates(
+        {"kind": "ocrOrderId", "params": {"labels": ["交易单号", "订单编号"]}},
+        oid_lines,
+        octx,
+        {},
+        defs,
+    )
+    check(
+        oid == ["42000012345678"] and octx.budget.rule_used == 2,
+        "ocrOrderId first valid id",
+    )
+    octx = MinimalCtx(mode="ocr")
+    oid = _v2_extract_candidates(
+        {"kind": "ocrOrderId", "params": {"labels": []}}, oid_lines, octx, {}, defs
+    )
+    check(oid == [] and octx.budget.rule_used == 0, "ocrOrderId explicit empty labels")
+
+    ictx = MinimalCtx(mode="a11y")
+    ints = _v2_extract_candidates(
+        {"kind": "int", "params": {}}, "a1 b2", ictx, {}, defs
+    )
+    check(ints == [1, 2] and ictx.budget.rule_used == 1, "extract int base budget")
+    bctx = MinimalCtx(mode="a11y")
+    check(
+        _v2_extract_candidates({"kind": "bareCents", "params": {}}, 12, bctx, {}, defs)
+        == []
+        and bctx.budget.rule_used == 0,
+        "extract bareCents type guard",
+    )
+
+    geo_ordered = _v2_make_ordered(
+        [line(" 商户名称 ", 0, 0, 80), line("  商户A  ", 0, 100, 200)]
+    )
+    text, indices = _v2_same_row_right_core(geo_ordered, 0)
+    check(text == "商户A" and indices == [1], "same row right trimmed")
+    geo_ordered = _v2_make_ordered(
+        [line("商户名称", 0, 0, 80), line("  商户A  ", 100, 0, 80)]
+    )
+    text, indices = _v2_next_line_below_core(geo_ordered, 0)
+    check(text == "商户A" and indices == [1], "next line below trimmed")
     return True
