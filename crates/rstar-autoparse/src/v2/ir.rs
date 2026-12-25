@@ -750,6 +750,10 @@ pub(crate) enum V2TimeKind {
 }
 
 /// `time.fallback`。
+///
+/// 注意（I1 N3）：当前静态校验对 OCR 规则省略 `time.fallback` 不报错，
+/// 降级缺省为 `V2TimeFallback::None`；计划 §2.1 要求 OCR 规则 `fallback` 必为 `"reject"`，
+/// 由 I3 运行期按规则 `mode == RuleMode::Ocr` 归一为 `Reject`（本卡不改规范与静态校验）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum V2TimeFallback {
     Now,
@@ -849,6 +853,14 @@ pub(crate) enum V2OnFail {
     Stop,
 }
 
+/// `validate.checks[].values`（`kind == "match"`）列表引用，支持字符串/整数数组与 `valueRef`。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum V2MatchValues {
+    Strings(Vec<String>),
+    Ints(Vec<i64>),
+    ValueRef(String),
+}
+
 /// `validate.checks[]` 变体。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum V2Check {
@@ -887,7 +899,7 @@ pub(crate) enum V2Check {
     },
     Match {
         reference: VarPath,
-        values: V2StringListRef,
+        values: V2MatchValues,
     },
 }
 

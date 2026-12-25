@@ -5144,6 +5144,37 @@ fn lower_operand_value_or_lit(v: &JsonValue) -> V2Operand {
     V2Operand::StrLit(String::new())
 }
 
+fn lower_literal_operand(v: &JsonValue) -> V2Operand {
+    if let Some(n) = v.as_i64() {
+        return V2Operand::IntLit(n);
+    }
+    if let Some(b) = v.as_bool() {
+        return V2Operand::BoolLit(b);
+    }
+    if let Some(s) = v.as_str() {
+        return V2Operand::StrLit(s.to_string());
+    }
+    V2Operand::StrLit(String::new())
+}
+
+fn lower_match_values(v: &JsonValue) -> V2MatchValues {
+    if let Some(k) = v.get("valueRef").and_then(JsonValue::as_str) {
+        return V2MatchValues::ValueRef(k.to_string());
+    }
+    if let Some(arr) = v.as_array() {
+        if arr.first().and_then(JsonValue::as_i64).is_some() {
+            return V2MatchValues::Ints(arr.iter().filter_map(JsonValue::as_i64).collect());
+        }
+        return V2MatchValues::Strings(
+            arr.iter()
+                .filter_map(JsonValue::as_str)
+                .map(str::to_string)
+                .collect(),
+        );
+    }
+    V2MatchValues::Strings(Vec::new())
+}
+
 fn lower_var_path_from_value(v: &JsonValue) -> VarPath {
     let raw = v.as_str().unwrap_or("");
     let p = raw.strip_prefix("value:").unwrap_or(raw);
@@ -6112,7 +6143,7 @@ fn lower_validate(step: &JsonValue) -> V2ValidateSpec {
                                         segments: Vec::new(),
                                     }))
                                 } else {
-                                    lower_operand_value_or_lit(rv)
+                                    lower_literal_operand(rv)
                                 };
                             V2Check::Equals {
                                 left: lower_var_path_from_value(chk.get("left")?),
@@ -6161,8 +6192,8 @@ fn lower_validate(step: &JsonValue) -> V2ValidateSpec {
                             reference: lower_var_path_from_value(chk.get("ref")?),
                             values: chk
                                 .get("values")
-                                .map(lower_string_list_ref)
-                                .unwrap_or_else(|| V2StringListRef::Inline(Vec::new())),
+                                .map(lower_match_values)
+                                .unwrap_or_else(|| V2MatchValues::Strings(Vec::new())),
                         },
                     })
                 })
@@ -6344,5 +6375,152 @@ mod ir_tests {
             &a11y_rule.steps[0],
             V2Step::Select(sel) if sel.source == V2SourceSpec::A11yTexts && sel.where_clause.is_some()
         ));
+    }
+
+    #[test]
+    fn lowers_validate_match_ints_equals_literal_branch_emit_mode_and_where_kind() {
+        let json = r#"{
+          "schema": 2, "id": "example.v2.ir2", "name": "IR2 test", "version": 1, "minEngine": 2,
+          "defs": {
+            "values": { "codes": [100, 200] },
+            "selectors": {
+              "child": { "source": "a11y.texts", "where": { "op": "contains", "text": "实付" } },
+              "parent": { "where": { "def": "child" }, "anchor": { "at": 0 } }
+            }
+          },
+          "apps": [
+            {
+              "packageNames": ["com.eg.android.AlipayGphone"],
+              "scenes": [{ "id": "s_a11y", "name": "A11y" }],
+              "rules": [{
+                "id": "r_a11y", "mode": "a11y", "scene": "s_a11y", "when": {},
+                "steps": [
+                  { "op": "select", "as": "picked", "where": { "def": "parent" } },
+                  { "op": "select", "as": "dot", "source": "notice.texts", "where": { "kind": "dotTwo" } },
+                  { "op": "extract", "as": "amount", "source": "a11y.texts", "kind": "builtinMoney" },
+                  {
+                    "op": "validate",
+                    "checks": [
+                      { "kind": "match", "ref": "amount", "values": [100, 200] },
+                      { "kind": "match", "ref": "amount", "values": { "valueRef": "codes" } },
+                      { "kind": "match", "ref": "picked", "values": ["实付"] },
+                      { "kind": "equals", "left": "picked", "right": "value:amount" },
+                      { "kind": "equals", "left": "picked", "right": { "ref": "dot" } }
+                    ]
+                  }
+                ],
+                "emit": { "type": "expense", "empty": true }
+              }]
+            },
+            {
+              "packageNames": ["com.tencent.mm"],
+              "scenes": [{ "id": "s_ocr", "name": "OCR" }],
+              "rules": [{
+                "id": "r_ocr", "mode": "ocr", "scene": "s_ocr", "when": {},
+                "steps": [
+                  { "op": "ocr", "as": "cur", "action": "classifyCurrency", "template": "CNY" },
+                  {
+                    "op": "branch",
+                    "when": {},
+                    "then": [
+                      { "op": "emit", "emit": { "type": "expense", "empty": true, "timeFallback": "reject" } }
+                    ]
+                  }
+                ],
+                "emit": { "type": "expense", "empty": true, "timeFallback": "reject" }
+              }]
+            }
+          ]
+        }"#;
+        let pack = compile_v2_pack(&crate::v1json::parse(json).unwrap()).unwrap();
+        let a11y = &pack.apps[0].rules[0];
+        // def expansion inherited fields + omitted defaults
+        match &a11y.steps[0] {
+            V2Step::Select(sel) => {
+                assert_eq!(sel.source, V2SourceSpec::A11yTexts);
+                assert_eq!(
+                    sel.anchor,
+                    Some(V2Anchor::Index {
+                        at: V2AnchorAt::Index(0)
+                    })
+                );
+                assert_eq!(sel.after_index_missing, V2AfterIndexMissing::Start);
+                assert_eq!(sel.sort, V2SelectSort::Input);
+                assert_eq!(sel.on_missing, V2OnMissing::Empty);
+                assert!(matches!(
+                    &sel.where_clause,
+                    Some(V2Where::Atom(a))
+                        if matches!(
+                            a.as_ref(),
+                            V2WhenAtom::Text { op: V2TextPredOp::Contains, text, .. } if text == "实付"
+                        )
+                ));
+            }
+            other => panic!("expected Select, got {other:?}"),
+        }
+        // step-explicit source + where.kind
+        match &a11y.steps[1] {
+            V2Step::Select(sel) => {
+                assert_eq!(sel.source, V2SourceSpec::NoticeTexts);
+                assert_eq!(sel.where_clause, Some(V2Where::Kind(V2WhereKind::DotTwo)));
+            }
+            other => panic!("expected Select dotTwo, got {other:?}"),
+        }
+        // validate match (ints / valueRef / strings) and equals (literal "value:amount" vs {ref})
+        match &a11y.steps[3] {
+            V2Step::Validate(val) => {
+                assert_eq!(val.checks.len(), 5);
+                assert!(matches!(
+                    &val.checks[0],
+                    V2Check::Match { values: V2MatchValues::Ints(nums), .. } if nums == &[100, 200]
+                ));
+                assert!(matches!(
+                    &val.checks[1],
+                    V2Check::Match { values: V2MatchValues::ValueRef(k), .. } if k == "codes"
+                ));
+                assert!(matches!(
+                    &val.checks[2],
+                    V2Check::Match { values: V2MatchValues::Strings(ss), .. } if ss == &["实付"]
+                ));
+                assert!(matches!(
+                    &val.checks[3],
+                    V2Check::Equals { right: V2Operand::StrLit(s), .. } if s == "value:amount"
+                ));
+                assert!(matches!(
+                    &val.checks[4],
+                    V2Check::Equals { right: V2Operand::Path(p), .. } if p.root == "dot"
+                ));
+            }
+            other => panic!("expected Validate, got {other:?}"),
+        }
+        // branch nested emit preserves RuleMode::Ocr timeFallback (explicit reject in validated pack,
+        // and default Reject vs Now when lowered directly without timeFallback)
+        let ocr = &pack.apps[1].rules[0];
+        match &ocr.steps[1] {
+            V2Step::Branch(br) => match &br.then_steps[0] {
+                V2Step::Emit(em) => assert_eq!(em.time_fallback, V2EmitTimeFallback::Reject),
+                other => panic!("expected Emit in branch, got {other:?}"),
+            },
+            other => panic!("expected Branch, got {other:?}"),
+        }
+        let branch_no_fb = crate::v1json::parse(
+            r#"{ "op": "branch", "when": {}, "then": [ { "op": "emit", "emit": { "type": "expense", "empty": true } } ] }"#,
+        )
+        .unwrap();
+        let empty_defs = DefsEnv::empty();
+        match lower_step(&branch_no_fb, RuleMode::Ocr, &empty_defs).unwrap() {
+            V2Step::Branch(br) => match &br.then_steps[0] {
+                V2Step::Emit(em) => assert_eq!(em.time_fallback, V2EmitTimeFallback::Reject),
+                other => panic!("expected Emit in OCR branch, got {other:?}"),
+            },
+            other => panic!("expected Branch, got {other:?}"),
+        }
+        match lower_step(&branch_no_fb, RuleMode::A11y, &empty_defs).unwrap() {
+            V2Step::Branch(br) => match &br.then_steps[0] {
+                V2Step::Emit(em) => assert_eq!(em.time_fallback, V2EmitTimeFallback::Now),
+                other => panic!("expected Emit in A11y branch, got {other:?}"),
+            },
+            other => panic!("expected Branch, got {other:?}"),
+        }
     }
 }
