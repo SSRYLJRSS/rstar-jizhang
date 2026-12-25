@@ -472,7 +472,7 @@ void main() {
       ),
       SkillDownloadLink(
         kind: SkillKind.ledgerConverter,
-        version: '1.1.0',
+        version: '1.4.0',
         githubUrl: null,
         skillHubUrl: null,
       ),
@@ -498,7 +498,7 @@ void main() {
     expect(find.text(s.skillRuleAuthorTitle), findsOneWidget);
     expect(find.text(s.skillLedgerConverterTitle), findsOneWidget);
     expect(find.text('v1.0.0'), findsOneWidget);
-    expect(find.text('v1.1.0'), findsOneWidget);
+    expect(find.text('v1.4.0'), findsOneWidget);
     expect(
       find.textContaining(s.skillSourcePreparing('GitHub')),
       findsNWidgets(2),
@@ -519,6 +519,65 @@ void main() {
       expect(button.onPressed, isNull, reason: key);
     }
     expect(copyCalls, 0);
+  });
+
+  testWidgets('导入页默认 Skill 入口：GitHub 链接可用并复制常量 URL，SkillHub 保持禁用', (
+    tester,
+  ) async {
+    const s = RstarStringsEn();
+    final dir = Directory.systemTemp.createTempSync('rstar-skill-default-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final copied = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildLightTheme(),
+        home: ImportExportPage(
+          gateway: _gateway(tempDir: dir.path),
+          copySkillLink: (url) async {
+            copied.add(url);
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+    await _scrollTo(tester, find.text(s.skillDownloadTitle));
+
+    expect(find.text('v1.0.0'), findsOneWidget);
+    expect(find.text('v1.4.0'), findsOneWidget);
+    expect(find.textContaining(s.skillSourcePreparing('GitHub')), findsNothing);
+    expect(
+      find.textContaining(s.skillSourcePreparing('SkillHub')),
+      findsNWidgets(2),
+    );
+
+    final ruleGithub = find.byKey(
+      const ValueKey<String>('skill_link_ruleAuthor_github'),
+    );
+    final convGithub = find.byKey(
+      const ValueKey<String>('skill_link_ledgerConverter_github'),
+    );
+    expect(tester.widget<OutlinedButton>(ruleGithub).onPressed, isNotNull);
+    expect(tester.widget<OutlinedButton>(convGithub).onPressed, isNotNull);
+    await _scrollTo(tester, ruleGithub);
+    await tester.tap(ruleGithub);
+    await tester.pump();
+    await _scrollTo(tester, convGithub);
+    await tester.tap(convGithub);
+    await tester.pump();
+    expect(copied, <String>[
+      kRuleAuthorSkillGithubUrl,
+      kLedgerConverterSkillGithubUrl,
+    ]);
+
+    for (final key in <String>[
+      'skill_link_ruleAuthor_skillhub',
+      'skill_link_ledgerConverter_skillhub',
+    ]) {
+      final button = tester.widget<OutlinedButton>(
+        find.byKey(ValueKey<String>(key)),
+      );
+      expect(button.onPressed, isNull, reason: key);
+    }
   });
 
   testWidgets('pickFile cacheCopy=false 不删除用户原文件，cacheCopy=true 删除缓存副本', (

@@ -253,7 +253,7 @@ v12 起是不可逆的清理式迁移，旧版 App 完全不能打开 v12 库或
 
 > 本节约定自 item 78-A 起生效；实际发布只在仓库 owner 明确请求后执行，worker 不建 tag/Release、不操作 SkillHub 账号。
 
-- **版本源与版本关系**：`skills/rstar-rule-author/VERSION`、`skills/rstar-ledger-converter/VERSION` 是唯一版本源（SemVer `MAJOR.MINOR.PATCH`，单行 + LF）。`scripts/skill-distribution.json` 记录每个 Skill 的 `slug`、`displayName`、`version`、`license`、`homepage`、`tags`、`summary`、`skillDir`、`entry`、`file`；`version` 必须与 `VERSION` 逐字符相等，`file` 必须是 `<slug>-skill-<version>.zip`。规则作者 Skill 发布 `1.0.0`；转换 Skill 在 item 78-A 是未发布的基线 `1.0.0`（**不发布、不建 1.0.0 tag/Release**），**item 79-A 已将其升为 `1.1.0`**（含 `photo-package-v1` 图文包导入+导出；仍未发布），最终与规则 `1.0.0` 一次发布。门禁只断言 `VERSION`/JSON/frontmatter/ZIP 文件名彼此一致且为合法 SemVer，不硬编码具体发布版本；发布前由发布检查/发布清单确认规则 `1.0.0`、转换 `1.1.0` 的最终基线。
+- **版本源与版本关系**：`skills/rstar-rule-author/VERSION`、`skills/rstar-ledger-converter/VERSION` 是唯一版本源（SemVer `MAJOR.MINOR.PATCH`，单行 + LF）。`scripts/skill-distribution.json` 记录每个 Skill 的 `slug`、`displayName`、`version`、`license`、`homepage`、`tags`、`summary`、`skillDir`、`entry`、`file`；`version` 必须与 `VERSION` 逐字符相等，`file` 必须是 `<slug>-skill-<version>.zip`。规则作者 Skill 发布 `1.0.0`（`rule-pack-v2` 落地后再升 `1.1.0`）；转换 Skill 在 item 78-A 是未发布的基线 `1.0.0`（**不发布、不建 1.0.0 tag/Release**），item 79-A 曾升为 `1.1.0`（含 `photo-package-v1` 图文包导入+导出），截至 item 78-B 实际发布版本为 **`1.4.0`**（含 `standard-ledger-v2`、`photo-package-v2` 与 `rstar-account-init-v1`）。门禁只断言 `VERSION`/JSON/frontmatter/ZIP 文件名彼此一致且为合法 SemVer，不硬编码具体发布版本；发布前由发布检查/发布清单确认规则 `1.0.0`、转换 `1.4.0` 的最终基线（历史 79-A/79-D 段记录的 `1.1.0` 为当时时点值，已由 5.10 发布记录替代）。
 - **发布包内容**：两个打包器生成确定性 ZIP，顶层分别为 `rstar-rule-author/`、`rstar-ledger-converter/`；按名称排序递归复制全部源目录（嵌套目录纳入，符号链接/junction/其他 reparse point/特殊文件直接报错拒绝；Windows 上用 `lstat` 的 `FILE_ATTRIBUTE_REPARSE_POINT` 识别 junction，兼容 Python 3.8–3.11，`os.path.isjunction`/`islink` 仅作补充），包含 `SKILL.md`、`VERSION`、`LICENSE`（仓库 MITNC-1.0 原样复制）、`README.md`、`QUICKSTART.md`（由 `docs/skills/quick-start.md` 复制，仅把相对链接改写为包内路径或仓库地址）、`SHA256SUMS`（覆盖包内除自身外全部文件，格式 `<sha256>  <path>`）、`references/`、`scripts/`、`templates/`、`examples/`、`test-vectors/`；规则包另含 `references/rule-pack-v1.md`/`.sha256`（从 `docs/rules/` 逐字节复制）与 `references/SOURCES.md`；转换包含 `references/standard-ledger-v1.md`/`.sha256` 与 `references/photo-package-v1.md`/`.sha256`（均与 `docs/import/` 逐字节一致）、`references/photo-workflow.md`、图文包脚本（`build_photo_package.py`/`export_photo_package.py`/`validate_photo_package.py`）、映射模板/合成示例/`photo-cases.json` 与 `references/SOURCES.md`。冻结规范/向量逐字节不改：`docs/rules/**` 与 `docs/import/standard-ledger-v1.*` 的期望值固定在 `scripts/check-rule-skill.sh`/`scripts/check-import-skill.sh` 的不可变摘要清单中，先断言基线再做 `cmp`/全量源包比较，不能靠同工作树可改的 `.sha256` 自证；`photo-package-v1.sha256` 由校验器按原始 LF 字节验证且仓库/包内副本逐字节 `cmp`。
 - **SkillHub 变体**：`python3 scripts/package_skillhub.py --skill rule-author|ledger-converter` 复用 `scripts/package_rule_skill.py`/`scripts/package_import_skill.py` 的构建，然后在生成副本根 `SKILL.md` 注入 SkillHub frontmatter（`slug`、`version`、`displayName`，保留 `name`/`description`，并带 `summary`/`license`/`homepage`/`tags`），保留 `LICENSE`/`QUICKSTART.md` 并重算 `SHA256SUMS`，运行包内自测与链接检查。默认同时输出临时目录 `dist/skillhub/<slug>/` 与确定性 ZIP `dist/skillhub/<slug>-skillhub-<version>.zip`（`dist/` 忽略，不提交）；可用 `--out <dir>` / `--zip <zip>` 覆盖（仅给 `--out` 时 ZIP 默认为 `<dir>.zip`）。三个打包器共用同一固定时间戳/权限、按路径排序的确定性 ZIP 写入器。平台专有字段不得写回仓库源 `skills/**/SKILL.md`；frontmatter 的 `version` 取自 `VERSION`（与 JSON 不一致直接失败）。
 - **本机准备与验证（发布前交接物）**：仓库根先跑 `bash scripts/gate.sh` 全绿，再执行 `python3 scripts/package_rule_skill.py`、`python3 scripts/package_import_skill.py`、`python3 scripts/package_skillhub.py --skill rule-author`、`python3 scripts/package_skillhub.py --skill ledger-converter`。对 GitHub 发布 ZIP 解压后，在包根运行 `sha256sum -c SHA256SUMS` 与 `python3 scripts/self_test.py --root .`（Windows 可用 `python`/`py -3`，`sha256sum` 用 Git Bash 或 `certutil` 等价命令）。`scripts/gate.sh` 已含 `check-skill-metadata`、`check-rule-skill`、`check-import-skill` 与 `check-photo-package`：检查确定性（含 SkillHub ZIP 原始字节两次 `cmp` + 解压校验）、版本一致、冻结基线摘要、两套规范副本与校验和、全量源/包逐文件字节比较、无额外文件集合断言与篡改/多余文件/嵌套/符号链接/junction/reparse 负例、深层嵌套 Markdown 链接改写正负例、`QUICKSTART.md` 一致性与链接（含引用式/带空格/URL 编码解析）。
@@ -302,7 +302,28 @@ v12 起是不可逆的清理式迁移，旧版 App 完全不能打开 v12 库或
 - **通知 owner 同步 SkillHub**：GitHub 资产实测 200 后通知 owner，由 owner 用其已注册的 SkillHub 账号/页面/同步入口或已授权 CLI 发布上述两个版本，并回传 SkillHub 页面与教程页链接。worker 不接触账号、不代填凭据，`skh_...` 不得出现在命令行、脚本、仓库、文档或对话中。
 - **回链核验后才回填 App**：owner 回传链接后逐一实测 HTTP 200、页面可读且内容包含快速上手/教程、slug/版本/链接与 GitHub Release 一致。只有全部核验通过后，才把 SkillHub 页面/教程 URL 写入 `app/lib/src/skill_links.dart`，随后重新运行 `flutter test`、`flutter analyze` 与 `bash scripts/gate.sh`，并在 App 真机确认按钮打开的是已核验链接。
 - **回链前的兜底与红线**：未收到链接、审核中、被拒、超时或实测非 200 时，对应入口保持 `null` 隐藏，不显示占位页、假按钮或「即将上线」。可先使用已实测 200 的 GitHub 文档/Release 页面作为兜底；只有同样实测 200 的链接才可展示。不得在页面、文档或发布说明中把 SkillHub 写成已上线或已实测 200，也不得把本卡工作中的本地打包结果当成已发布。
-- **交接记录**：发布执行者留证 commit SHA、两个 tag/Release 资产 URL 与 ZIP SHA-256、包内自测/确定性检查结果、SkillHub 回传链接与 HTTP 状态、App 常量改动 commit 及复验结果。任何一步失败都停止后续步骤；未发布时保持本节「未执行」状态。
+- **交接记录**：发布执行者留证 commit SHA、两个 tag/Release 资产 URL 与 ZIP SHA-256、包内自测/确定性检查结果、SkillHub 回传链接与 HTTP 状态、App 常量改动 commit 及复验结果。任何一步失败都停止后续步骤；本节为 79-D 时点的未发布清单，实际 GitHub 发布结果见 5.10。
+
+### 5.10 GitHub 已发布记录与 SkillHub 待同步（item 78-B；2026-12-25）
+
+> owner 已于 2026-12-25 明确授权发布两个 Skill 到 GitHub。两个 Release 均以 `--latest=false` 发布，已确认仓库 `releases/latest` 仍为 App `v1.91`。
+
+- **目标 commit**：`103d40c5b507ebdb431e1cf7c53dbc784d0edd51`（`origin/main`）
+- **发布版本**：规则作者 Skill `1.0.0`（`rule-pack-v2` 落地后再升 `1.1.0`）；账单转换 Skill `1.4.0`（取代 79-A 时点的旧 `1.1.0`；不发布转换 `1.0.0` 或 `1.1.0` tag/Release）。
+- **门禁与健康检查**：`scripts/package_skillhub.py --check`、`check-rule-skill.sh`、`check-import-skill.sh`、`validate_photo_package.py` 全过；`SKILL.md` 体量预算（32768 B / 500 行）已由 `scripts/package_skillhub.py` 的 `assert_skill_md_budget` 强制覆盖（规则 `20358 B / 222 行`，转换 `32094 B / 184 行`）；两次独立打包字节确定。
+- **GitHub Releases 与实测（均 HTTP 200；下载后与本地 `dist/` 逐字节一致）**：
+
+| Skill | Tag | Release 页面 | ZIP 资产 | 大小 (B) | ZIP SHA-256 | 资产 `SHA256SUMS` SHA-256 |
+|---|---|---|---|---:|---|---|
+| 规则作者 `1.0.0` | `rstar-rule-author-v1.0.0` | `https://github.com/SSRYLJRSS/rstar-jizhang/releases/tag/rstar-rule-author-v1.0.0` | `https://github.com/SSRYLJRSS/rstar-jizhang/releases/download/rstar-rule-author-v1.0.0/rstar-rule-author-skill-1.0.0.zip` | 186228 | `222e2051d74e747f639158d6ef4bac727ea8ca9fa9d4ffdbf6396bf6a07c3c0e` | `b0576fe7b8b650874f060bf3dcb8e42d6eebde272160789f58d6305067f93ae3` |
+| 账单转换 `1.4.0` | `rstar-ledger-converter-v1.4.0` | `https://github.com/SSRYLJRSS/rstar-jizhang/releases/tag/rstar-ledger-converter-v1.4.0` | `https://github.com/SSRYLJRSS/rstar-jizhang/releases/download/rstar-ledger-converter-v1.4.0/rstar-ledger-converter-skill-1.4.0.zip` | 478889 | `2f600414ec7679831e6e857f19ae792f4a48a7a3b3ceb2412ddf9b4702ea1d1a` | `0ff2c4e5e871c13ec26bbef056c07c9b4c1ae31de7acdea87f0cf9d40ebe0538` |
+
+- **快速上手文档**：`https://github.com/SSRYLJRSS/rstar-jizhang/blob/main/docs/skills/quick-start.md`（实测 HTTP 200）。
+- **App 接线口径**：`app/lib/src/skill_links.dart` 维持「只复制链接、不打开、不联网」设计；版本同步为 `1.0.0` / `1.4.0`（`skill_links_test.dart` 直接校验 `skills/*/VERSION`）。`kRuleAuthorSkillGithubUrl` 与 `kLedgerConverterSkillGithubUrl` 写入上表 **Release 页面 URL**（页内含功能说明、校验值、快速上手链接与 ZIP / `SHA256SUMS` 资产）。SkillHub 两个常量保持 `null`（按钮禁用「链接准备中」）。
+- **SkillHub 同步状态（待 owner 操作）**：GitHub 已发布；SkillHub 尚未同步。本机已验证 `package_skillhub.py` 确定性变体：
+  - `rstar-rule-author` `1.0.0`：`dist/skillhub/rstar-rule-author-skillhub-1.0.0.zip`（SHA-256 `6f6d39b617d3a9caa6a53ce5b504c642677eacf26ee323f1af65a1fee385e303`）
+  - `rstar-ledger-converter` `1.4.0`：`dist/skillhub/rstar-ledger-converter-skillhub-1.4.0.zip`（SHA-256 `2f6e14a8c11f67cc2da923306a65c48ffcc62e58e2651ca182ff383d6a4a0264`）
+  owner 在 SkillHub 同步上述两个版本并回传核验后的 SkillHub 页面链接后，再另行回填 `kRuleAuthorSkillSkillHubUrl` / `kLedgerConverterSkillSkillHubUrl`。
 
 ## 6. 回滚
 

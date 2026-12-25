@@ -41,11 +41,13 @@ class SkillDownloadLink {
   final String? skillHubUrl;
 }
 
-/// GitHub 规则 Skill 链接；owner 发布并实测前保持空值，避免暴露源码目录或假链接。
-const String? kRuleAuthorSkillGithubUrl = null;
+/// GitHub 规则 Skill Release 页面链接（含说明、校验值、快速上手链接与 ZIP / SHA256SUMS 资产）。
+const String kRuleAuthorSkillGithubUrl =
+    'https://github.com/SSRYLJRSS/rstar-jizhang/releases/tag/rstar-rule-author-v1.0.0';
 
-/// GitHub 转换 Skill 链接；owner 发布并实测前保持空值，避免暴露源码目录或假链接。
-const String? kLedgerConverterSkillGithubUrl = null;
+/// GitHub 转换 Skill Release 页面链接（含说明、校验值、快速上手链接与 ZIP / SHA256SUMS 资产）。
+const String kLedgerConverterSkillGithubUrl =
+    'https://github.com/SSRYLJRSS/rstar-jizhang/releases/tag/rstar-ledger-converter-v1.4.0';
 
 /// SkillHub 回链核验前保持空值，避免暴露猜测的页面。
 const String? kRuleAuthorSkillSkillHubUrl = null;
@@ -53,7 +55,7 @@ const String? kRuleAuthorSkillSkillHubUrl = null;
 /// SkillHub 回链核验前保持空值，避免暴露猜测的页面。
 const String? kLedgerConverterSkillSkillHubUrl = null;
 
-/// 导入导出页展示的两个 Skill 入口。
+/// 导入导出页展示的两个 Skill 入口（版本须与 skills/*/VERSION 保持一致）。
 const List<SkillDownloadLink> kSkillDownloadLinks = <SkillDownloadLink>[
   SkillDownloadLink(
     kind: SkillKind.ruleAuthor,
@@ -63,7 +65,7 @@ const List<SkillDownloadLink> kSkillDownloadLinks = <SkillDownloadLink>[
   ),
   SkillDownloadLink(
     kind: SkillKind.ledgerConverter,
-    version: '1.1.0',
+    version: '1.4.0',
     githubUrl: kLedgerConverterSkillGithubUrl,
     skillHubUrl: kLedgerConverterSkillSkillHubUrl,
   ),

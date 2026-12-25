@@ -1,10 +1,25 @@
 // Skill 下载入口：集中常量、URL 可空规则、复制反馈与中英文展示。
 
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/skill_links.dart';
+
+String _readSkillVersion(String slug) {
+  for (final candidate in <String>[
+    '../skills/$slug/VERSION',
+    '../../skills/$slug/VERSION',
+  ]) {
+    final file = File(candidate);
+    if (file.existsSync()) {
+      return file.readAsStringSync().trim();
+    }
+  }
+  throw StateError('Missing skills/$slug/VERSION');
+}
 
 const List<SkillDownloadLink> _emptyLinks = <SkillDownloadLink>[
   SkillDownloadLink(
@@ -15,7 +30,7 @@ const List<SkillDownloadLink> _emptyLinks = <SkillDownloadLink>[
   ),
   SkillDownloadLink(
     kind: SkillKind.ledgerConverter,
-    version: '1.1.0',
+    version: '1.4.0',
     githubUrl: null,
     skillHubUrl: null,
   ),
@@ -30,7 +45,7 @@ const List<SkillDownloadLink> _filledLinks = <SkillDownloadLink>[
   ),
   SkillDownloadLink(
     kind: SkillKind.ledgerConverter,
-    version: '1.1.0',
+    version: '1.4.0',
     githubUrl: 'https://example.test/github/converter',
     skillHubUrl: 'https://example.test/skillhub/converter',
   ),
@@ -71,24 +86,33 @@ void main() {
       'https://example.test/skill',
     );
 
-    expect(kRuleAuthorSkillGithubUrl, isNull);
+    expect(
+      kRuleAuthorSkillGithubUrl,
+      'https://github.com/SSRYLJRSS/rstar-jizhang/releases/tag/rstar-rule-author-v1.0.0',
+    );
     expect(kRuleAuthorSkillSkillHubUrl, isNull);
-    expect(kLedgerConverterSkillGithubUrl, isNull);
+    expect(
+      kLedgerConverterSkillGithubUrl,
+      'https://github.com/SSRYLJRSS/rstar-jizhang/releases/tag/rstar-ledger-converter-v1.4.0',
+    );
     expect(kLedgerConverterSkillSkillHubUrl, isNull);
     expect(kSkillDownloadLinks.length, 2);
     final rule = kSkillDownloadLinks[0];
     expect(rule.kind, SkillKind.ruleAuthor);
-    expect(rule.version, '1.0.0');
-    expect(rule.githubUrl, isNull);
+    expect(rule.version, _readSkillVersion('rstar-rule-author'));
+    expect(rule.githubUrl, kRuleAuthorSkillGithubUrl);
     expect(rule.skillHubUrl, isNull);
-    expect(skillDownloadUrlOrNull(rule.githubUrl), isNull);
+    expect(skillDownloadUrlOrNull(rule.githubUrl), kRuleAuthorSkillGithubUrl);
 
     final converter = kSkillDownloadLinks[1];
     expect(converter.kind, SkillKind.ledgerConverter);
-    expect(converter.version, '1.1.0');
-    expect(converter.githubUrl, isNull);
+    expect(converter.version, _readSkillVersion('rstar-ledger-converter'));
+    expect(converter.githubUrl, kLedgerConverterSkillGithubUrl);
     expect(converter.skillHubUrl, isNull);
-    expect(skillDownloadUrlOrNull(converter.githubUrl), isNull);
+    expect(
+      skillDownloadUrlOrNull(converter.githubUrl),
+      kLedgerConverterSkillGithubUrl,
+    );
   });
 
   for (final (locale, strings) in <(Locale, RstarStrings)>[
@@ -111,7 +135,7 @@ void main() {
       expect(find.text(strings.skillRuleAuthorTitle), findsOneWidget);
       expect(find.text(strings.skillLedgerConverterTitle), findsOneWidget);
       expect(find.text('v1.0.0'), findsOneWidget);
-      expect(find.text('v1.1.0'), findsOneWidget);
+      expect(find.text('v1.4.0'), findsOneWidget);
       expect(
         find.textContaining(strings.skillSourcePreparing('GitHub')),
         findsNWidgets(2),
@@ -186,7 +210,7 @@ void main() {
     }
   });
 
-  testWidgets('默认两个来源均未配置：四个按钮禁用、显示链接准备中且不复制', (tester) async {
+  testWidgets('默认常量：GitHub 按钮可用并复制真实 Release 链接，SkillHub 保持禁用', (tester) async {
     const strings = RstarStringsZh();
     final copied = <String>[];
     await _pumpCard(
@@ -198,10 +222,36 @@ void main() {
       },
     );
 
+    expect(find.text('v1.0.0'), findsOneWidget);
+    expect(find.text('v1.4.0'), findsOneWidget);
+    expect(
+      find.textContaining(strings.skillSourcePreparing('GitHub')),
+      findsNothing,
+    );
+    expect(
+      find.textContaining(strings.skillSourcePreparing('SkillHub')),
+      findsNWidgets(2),
+    );
+
+    final githubExpected = <String, String>{
+      'skill_link_ruleAuthor_github': kRuleAuthorSkillGithubUrl,
+      'skill_link_ledgerConverter_github': kLedgerConverterSkillGithubUrl,
+    };
+    for (final entry in githubExpected.entries) {
+      final finder = find.byKey(ValueKey<String>(entry.key));
+      final button = tester.widget<OutlinedButton>(finder);
+      expect(button.onPressed, isNotNull, reason: entry.key);
+      await tester.ensureVisible(finder);
+      await tester.tap(finder);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(copied.last, entry.value, reason: entry.key);
+      expect(find.text(strings.skillLinkCopied), findsOneWidget);
+    }
+    expect(copied.length, 2);
+
     for (final key in <String>[
-      'skill_link_ruleAuthor_github',
       'skill_link_ruleAuthor_skillhub',
-      'skill_link_ledgerConverter_github',
       'skill_link_ledgerConverter_skillhub',
     ]) {
       final button = tester.widget<OutlinedButton>(
@@ -211,15 +261,7 @@ void main() {
       await tester.tap(find.byKey(ValueKey<String>(key)), warnIfMissed: false);
     }
     await tester.pump();
-    expect(copied, isEmpty);
-    expect(
-      find.textContaining(strings.skillSourcePreparing('GitHub')),
-      findsNWidgets(2),
-    );
-    expect(
-      find.textContaining(strings.skillSourcePreparing('SkillHub')),
-      findsNWidgets(2),
-    );
+    expect(copied.length, 2);
   });
 
   testWidgets('剪贴板写入失败时显示失败提示，不假装复制成功', (tester) async {
