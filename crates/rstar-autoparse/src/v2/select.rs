@@ -231,13 +231,16 @@ fn resolve_missing(spec: &V2SelectSpec, code: ReasonCode) -> Result<SelectOutput
 }
 
 /// OCR 几何锚点回调签名（I4 接入 `ocr.rs` 几何函数）。
-pub(crate) type OcrAnchorFn<'a> = &'a mut dyn FnMut(
-    V2OcrAnchorKind,
-    i64,
-    Option<&V2When>,
-    &mut Budget,
-)
-    -> Result<Option<(usize, String)>, BudgetScope>;
+///
+/// 返回 `(matched_index, participating_lines, text)`，其中下标均为原始 `ocr.lines` 0-based 下标：
+/// `matched_index` 对齐参考实现取 `ref`，`participating_lines` 包含 `ref` 及全部命中的值行。
+pub(crate) type OcrAnchorFn<'a> =
+    &'a mut dyn FnMut(
+        V2OcrAnchorKind,
+        i64,
+        Option<&V2When>,
+        &mut Budget,
+    ) -> Result<Option<(usize, Vec<usize>, String)>, BudgetScope>;
 
 /// 执行 P2 `select` 步骤。
 ///
@@ -508,7 +511,10 @@ pub(crate) fn exec_select(
             let candidates = match (ref_idx, ocr_anchor) {
                 (Some(idx), Some(cb)) => {
                     match cb(*ocr, idx, terminal.as_deref(), budget).map_err(StepAbort::Budget)? {
-                        Some((orig_idx, text)) => vec![(orig_idx, V2Value::String(text))],
+                        Some((matched_orig_idx, parts, text)) => {
+                            anchor_participating.extend(parts);
+                            vec![(matched_orig_idx, V2Value::String(text))]
+                        }
                         None => Vec::new(),
                     }
                 }
@@ -906,5 +912,78 @@ mod tests {
         assert_eq!(out.matched_index, Some(2));
         // 标签行(1)与值行(2)均须计入 participating_lines
         assert_eq!(out.participating_lines, vec![1, 2]);
+    }
+
+    #[test]
+    fn ocr_anchor_participating_lines_and_matched_index_b2r() {
+        let items = vec![
+            V2Value::String("标签".into()),
+            V2Value::String("右1".into()),
+            V2Value::String("右2".into()),
+        ];
+        let spec = V2SelectSpec {
+            anchor: Some(V2Anchor::Ocr {
+                ocr: V2OcrAnchorKind::SameRowRight,
+                reference: crate::v2::ir::V2IndexOrVar::Lit(0),
+                terminal: None,
+            }),
+            ..base_select()
+        };
+        let frame = BTreeMap::new();
+        let ctx = V2RuntimeCtx::default();
+        let mut b = Budget::new_event();
+        let mut cb = |_: V2OcrAnchorKind,
+                      idx: i64,
+                      _: Option<&V2When>,
+                      _: &mut Budget|
+         -> Result<Option<(usize, Vec<usize>, String)>, BudgetScope> {
+            let u = usize::try_from(idx).unwrap();
+            Ok(Some((u, vec![u, 1, 2], "右1 右2".into())))
+        };
+        let out = exec_select(
+            &spec,
+            &items,
+            &frame,
+            &ctx,
+            &mut b,
+            |_, _, _| Ok(true),
+            Some(&mut cb),
+        )
+        .unwrap();
+        assert_eq!(out.value, Some(V2Value::String("右1 右2".into())));
+        assert_eq!(out.matched_index, Some(0));
+        assert_eq!(out.participating_lines, vec![0, 1, 2]);
+
+        // missing ref -> None，不写入 participating_lines
+        let spec_missing = V2SelectSpec {
+            anchor: Some(V2Anchor::Ocr {
+                ocr: V2OcrAnchorKind::NextLineBelow,
+                reference: crate::v2::ir::V2IndexOrVar::Var(root("no_such_var")),
+                terminal: None,
+            }),
+            required: false,
+            ..base_select()
+        };
+        let mut b2 = Budget::new_event();
+        let mut cb_none = |_: V2OcrAnchorKind,
+                           _: i64,
+                           _: Option<&V2When>,
+                           _: &mut Budget|
+         -> Result<Option<(usize, Vec<usize>, String)>, BudgetScope> {
+            panic!("should not invoke callback when ref is missing");
+        };
+        let out_m = exec_select(
+            &spec_missing,
+            &items,
+            &frame,
+            &ctx,
+            &mut b2,
+            |_, _, _| Ok(true),
+            Some(&mut cb_none),
+        )
+        .unwrap();
+        assert_eq!(out_m.value, Some(V2Value::Missing));
+        assert_eq!(out_m.matched_index, None);
+        assert!(out_m.participating_lines.is_empty());
     }
 }

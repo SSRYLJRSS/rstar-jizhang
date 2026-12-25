@@ -18,7 +18,7 @@ use crate::v2::direction::{exec_direction, OcrDirectionCtx};
 use crate::v2::emit::{exec_emit, EmitContext, V2EvalResult};
 use crate::v2::extract::{exec_extract, extend_continuation_lines};
 use crate::v2::ir::{
-    V2Cmp, V2CompiledApp, V2CompiledDefs, V2CompiledPack, V2CompiledRule, V2DefValue,
+    V2Anchor, V2Cmp, V2CompiledApp, V2CompiledDefs, V2CompiledPack, V2CompiledRule, V2DefValue,
     V2ExtractKind, V2InValues, V2OcrAction, V2OcrAnchorKind, V2Operand, V2SelectSort, V2SourceSpec,
     V2Step, V2TextPredOp, V2When, V2WhenAtom, V2WhenComb, V2WhenV1, V2WhenV1Cond,
 };
@@ -944,7 +944,7 @@ fn eval_steps(
                                   idx_i64: i64,
                                   term: Option<&V2When>,
                                   b: &mut Budget|
-                 -> Result<Option<(usize, String)>, BudgetScope> {
+                 -> Result<Option<(usize, Vec<usize>, String)>, BudgetScope> {
                     if ev.mode != RuleMode::Ocr || ev.ocr_lines.is_empty() {
                         return Ok(None);
                     }
@@ -960,7 +960,10 @@ fn eval_steps(
                             if let Some((t, ls)) = same_row_right_text(&ord, idx) {
                                 let units = u32::try_from(ls.len()).unwrap_or(u32::MAX);
                                 b.charge(units)?;
-                                Ok(Some((ls.first().copied().unwrap_or(idx), t)))
+                                let mut parts = Vec::with_capacity(1 + ls.len());
+                                parts.push(idx);
+                                parts.extend(ls);
+                                Ok(Some((idx, parts, t)))
                             } else {
                                 Ok(None)
                             }
@@ -968,7 +971,10 @@ fn eval_steps(
                         V2OcrAnchorKind::NextLineBelow => {
                             if let Some((t, ls)) = next_line_below(&ord, idx) {
                                 b.charge(1)?;
-                                Ok(Some((ls.first().copied().unwrap_or(idx), t)))
+                                let mut parts = Vec::with_capacity(1 + ls.len());
+                                parts.push(idx);
+                                parts.extend(ls);
+                                Ok(Some((idx, parts, t)))
                             } else {
                                 Ok(None)
                             }
@@ -987,7 +993,10 @@ fn eval_steps(
                                     eval_when(cond, Some(&lv), ev, defs, frame, inner_b)
                                 },
                             )?;
-                            Ok(res.map(|(t, ls)| (ls.first().copied().unwrap_or(idx), t)))
+                            Ok(res.map(|(t, ls)| {
+                                let parts = if ls.is_empty() { vec![idx] } else { ls };
+                                (idx, parts, t)
+                            }))
                         }
                     }
                 };
@@ -1006,13 +1015,16 @@ fn eval_steps(
                     |atom, elem, b| eval_when_atom(atom, Some(elem), ev, defs, &frame_ro, b),
                     cb_opt,
                 );
+                let is_ocr_anchor = matches!(spec.anchor, Some(V2Anchor::Ocr { .. }));
                 match res {
                     Ok(out) => {
                         if let Some(val) = out.value {
                             frame.insert(spec.as_name.clone(), val);
                         }
                         let mapped_idx = out.matched_index.and_then(|i| {
-                            if let Some(ref map) = orig_map {
+                            if is_ocr_anchor {
+                                Some(i)
+                            } else if let Some(ref map) = orig_map {
                                 usize::try_from(i)
                                     .ok()
                                     .and_then(|u| map.get(u))
@@ -1028,10 +1040,14 @@ fn eval_steps(
                             );
                         }
                         for p in out.participating_lines {
-                            let orig = orig_map
-                                .as_ref()
-                                .and_then(|m| m.get(p).copied())
-                                .unwrap_or(p);
+                            let orig = if is_ocr_anchor {
+                                p
+                            } else {
+                                orig_map
+                                    .as_ref()
+                                    .and_then(|m| m.get(p).copied())
+                                    .unwrap_or(p)
+                            };
                             participating.push(orig);
                         }
                     }
@@ -2688,5 +2704,202 @@ mod tests {
             &mut b
         )
         .unwrap());
+    }
+
+    #[test]
+    fn eval_ocr_select_anchor_ocr_participating_and_matched_index_b2r() {
+        // 故意打乱数组存储序与几何顺序，验证 sort:ocrRows 下 matchedIndex 与 participating 仍保持原数组 0-based 下标
+        let json = r#"{
+          "schema": 2, "id": "test.ocr.anchor_b2r", "name": "B2R", "version": 1, "minEngine": 2,
+          "apps": [{
+            "packageNames": ["com.tencent.mm"],
+            "scenes": [{ "id": "s_ocr", "name": "OCR" }],
+            "rules": [{
+              "id": "r_srr", "mode": "ocr", "scene": "s_ocr",
+              "when": {},
+              "steps": [
+                {
+                  "op": "select", "as": "m", "matchedIndex": "mIdx",
+                  "source": "ocr.lines", "sort": "ocrRows",
+                  "anchor": { "ocr": "sameRowRight", "ref": 1 }
+                },
+                {
+                  "op": "select", "as": "nl", "matchedIndex": "nlIdx",
+                  "source": "ocr.lines",
+                  "anchor": { "ocr": "nextLineBelow", "ref": 1 }
+                },
+                {
+                  "op": "select", "as": "ct", "matchedIndex": "ctIdx",
+                  "source": "ocr.lines",
+                  "anchor": { "ocr": "continuation", "ref": 4 }
+                },
+                {
+                  "op": "select", "as": "miss", "matchedIndex": "missIdx",
+                  "source": "ocr.lines",
+                  "required": false,
+                  "anchor": { "ocr": "sameRowRight", "ref": 99 }
+                },
+                {
+                  "op": "validate",
+                  "checks": [
+                    { "kind": "present", "cond": { "op": "intCmp", "left": "value:mIdx", "cmp": "eq", "right": 1 } },
+                    { "kind": "present", "cond": { "op": "intCmp", "left": "value:nlIdx", "cmp": "eq", "right": 1 } },
+                    { "kind": "present", "cond": { "op": "intCmp", "left": "value:ctIdx", "cmp": "eq", "right": 4 } }
+                  ],
+                  "onFail": "continue"
+                }
+              ],
+              "emit": {
+                "type": "expense",
+                "empty": true,
+                "currency": "CNY",
+                "timeFallback": "reject",
+                "merchant": "{m}",
+                "orderId": "{ct}",
+                "note": "{mIdx}|{nlIdx}|{ctIdx}|{missIdx}|{nl}"
+              }
+            }]
+          }]
+        }"#;
+        let pack = compile_v2_pack(&crate::v1json::parse(json).unwrap()).unwrap();
+        let lines = vec![
+            // index 0: 位于右侧第二个 value 行（置信度 510，必须被 sameRowRight 计入 minConfPermille）
+            OcrLine {
+                text: "有限公司".into(),
+                left: 160,
+                top: 0,
+                right: 260,
+                bottom: 20,
+                conf_permille: 510,
+            },
+            // index 1: 标签行（ref = 1，置信度 880）
+            OcrLine {
+                text: "商户".into(),
+                left: 0,
+                top: 0,
+                right: 60,
+                bottom: 20,
+                conf_permille: 880,
+            },
+            // index 2: 右侧第一个 value 行（置信度 900）
+            OcrLine {
+                text: "星巴克".into(),
+                left: 80,
+                top: 0,
+                right: 150,
+                bottom: 20,
+                conf_permille: 900,
+            },
+            // index 3: nextLineBelow 目标行（置信度 750）
+            OcrLine {
+                text: "咖啡厅".into(),
+                left: 0,
+                top: 40,
+                right: 100,
+                bottom: 60,
+                conf_permille: 750,
+            },
+            // index 4: continuation 起始行（ref = 4，置信度 920）
+            OcrLine {
+                text: "123456".into(),
+                left: 0,
+                top: 100,
+                right: 100,
+                bottom: 120,
+                conf_permille: 920,
+            },
+            // index 5: continuation 续行（置信度 480，必须被 continuation 计入 minConfPermille）
+            OcrLine {
+                text: "789012".into(),
+                left: 0,
+                top: 125,
+                right: 100,
+                bottom: 145,
+                conf_permille: 480,
+            },
+        ];
+        let input = OcrInput {
+            package: "com.tencent.mm",
+            version: VersionInfo::default(),
+            lines: &lines,
+            now_ms: 1_760_000_000_000,
+            utc_offset_ms: 28_800_000,
+            hour: 10,
+        };
+        let mut b = Budget::new_event();
+        match eval_ocr(&pack, &input, &Overrides::default(), &mut b) {
+            V2OcrEvalOutcome::Matched(r) => {
+                // sameRowRight(1) 必须包含 ref=1 及全部 value 行 2,0
+                assert!(r.participating_lines.contains(&1));
+                assert!(r.participating_lines.contains(&2));
+                assert!(r.participating_lines.contains(&0));
+                // nextLineBelow(1) 必须包含 1,3
+                assert!(r.participating_lines.contains(&3));
+                // continuation(4) 必须包含 4,5
+                assert!(r.participating_lines.contains(&4));
+                assert!(r.participating_lines.contains(&5));
+                assert_eq!(r.min_conf_permille, 480);
+                assert!(r.low_confidence);
+                assert_eq!(r.merchant.as_deref(), Some("星巴克 有限公司"));
+                assert_eq!(r.order_id.as_deref(), Some("123456789012"));
+            }
+            other => panic!("expected Matched, got {other:?}"),
+        }
+
+        // 单独验证 sameRowRight 多值行（无 continuation 干扰）：index 0 的 510 必被计入
+        let json_srr = r#"{
+          "schema": 2, "id": "test.ocr.anchor_srr", "name": "SRR", "version": 1, "minEngine": 2,
+          "apps": [{
+            "packageNames": ["com.tencent.mm"],
+            "scenes": [{ "id": "s_ocr", "name": "OCR" }],
+            "rules": [{
+              "id": "r_srr_only", "mode": "ocr", "scene": "s_ocr",
+              "when": {},
+              "steps": [
+                {
+                  "op": "select", "as": "m", "matchedIndex": "mIdx",
+                  "source": "ocr.lines", "sort": "ocrRows",
+                  "anchor": { "ocr": "sameRowRight", "ref": 1 }
+                },
+                {
+                  "op": "validate",
+                  "checks": [{ "kind": "present", "cond": { "op": "intCmp", "left": "value:mIdx", "cmp": "eq", "right": 1 } }],
+                  "onFail": "continue"
+                }
+              ],
+              "emit": {
+                "type": "expense", "empty": true, "currency": "CNY", "timeFallback": "reject",
+                "merchant": "{m}"
+              }
+            }]
+          }]
+        }"#;
+        let pack_srr = compile_v2_pack(&crate::v1json::parse(json_srr).unwrap()).unwrap();
+        let mut b2 = Budget::new_event();
+        match eval_ocr(&pack_srr, &input, &Overrides::default(), &mut b2) {
+            V2OcrEvalOutcome::Matched(r) => {
+                assert_eq!(r.participating_lines, vec![1, 2, 0]);
+                assert_eq!(r.min_conf_permille, 510);
+                assert!(r.low_confidence);
+                assert_eq!(r.merchant.as_deref(), Some("星巴克 有限公司"));
+            }
+            other => panic!("expected Matched for srr_only with mIdx==1, got {other:?}"),
+        }
+
+        // ref 行自身低置信度也必须计入
+        let mut lines_ref_low = lines.clone();
+        lines_ref_low[1].conf_permille = 350;
+        let in_low = OcrInput {
+            lines: &lines_ref_low,
+            ..input
+        };
+        let mut b3 = Budget::new_event();
+        match eval_ocr(&pack_srr, &in_low, &Overrides::default(), &mut b3) {
+            V2OcrEvalOutcome::Matched(r) => {
+                assert_eq!(r.min_conf_permille, 350);
+                assert!(r.low_confidence);
+            }
+            other => panic!("expected Matched with ref low conf, got {other:?}"),
+        }
     }
 }
