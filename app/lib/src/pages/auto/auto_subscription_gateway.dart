@@ -66,6 +66,33 @@ abstract class AutoSubscriptionGateway {
   });
 }
 
+/// 官方规则链调度所需的底层订阅写入边界（77-A）。
+///
+/// 与 [AutoSubscriptionGateway] 分开，避免破坏既有测试替身；真实网关同时实现两者。
+abstract class OfficialRulesGateway implements AutoSubscriptionGateway {
+  /// 仅首次导入官方订阅（不自动 reload；由调度器在代次复检后调用）。
+  Future<void> importOfficialPack({
+    required List<int> packBytes,
+    required String displayName,
+    required String sourceUrl,
+  });
+
+  /// 严格前进替换官方订阅包（版本/元数据由 Rust 校验并保留）。
+  Future<void> replaceOfficialPack(List<int> packBytes);
+
+  /// 回滚首次导入：删除指定订阅。
+  Future<void> deleteOfficialSubscription(String id);
+
+  /// 重载订阅快照并返回 warnings/version。
+  Future<SubscriptionMutationResult> reloadOfficialState();
+
+  /// 读取 wrapper 原始字节（用于在途撤回/失败回滚）。
+  Future<List<int>?> readSubscriptionWrapperBytes(String fileKey);
+
+  /// 原子写回 wrapper 原始字节（仅回滚用）。
+  Future<void> writeSubscriptionWrapperBytes(String fileKey, List<int> bytes);
+}
+
 /// 在 wrapper JSON 顶层替换 `updateBaseUrl` 值（其余字节原样保留，避免重编码
 /// `pack` 破坏 `packSha256`）；字段缺失时返回原字节。
 List<int> setWrapperUpdateBaseUrl(List<int> wrapperBytes, String? newUrl) {
@@ -470,7 +497,7 @@ class AutoSubscriptionUpdater {
 }
 
 /// 真实订阅网关（bridge + filesDir + HttpClient）。
-class BridgeAutoSubscriptionGateway implements AutoSubscriptionGateway {
+class BridgeAutoSubscriptionGateway implements OfficialRulesGateway {
   /// 创建网关；依赖可注入（测试用临时目录与假 bridge/抓取器）。
   BridgeAutoSubscriptionGateway({
     Future<String> Function()? rulesDirProvider,
@@ -661,6 +688,76 @@ class BridgeAutoSubscriptionGateway implements AutoSubscriptionGateway {
   Future<SubscriptionMutationResult> deleteCorruptSubscription({
     required String fileKey,
   }) => _runMutation(() => _corruptDeleter(fileKey: fileKey));
+
+  @override
+  Future<void> importOfficialPack({
+    required List<int> packBytes,
+    required String displayName,
+    required String sourceUrl,
+  }) async {
+    try {
+      await _importer(
+        packBytes: packBytes,
+        displayName: displayName,
+        sourceKind: 'link',
+        sourceUrl: sourceUrl,
+        sourceFileName: null,
+        forceUpdate: false,
+      );
+    } catch (e) {
+      final code = errorCodeOf(e);
+      throw AutoSubException(code.isEmpty ? 'storage_error' : code);
+    }
+  }
+
+  @override
+  Future<void> replaceOfficialPack(List<int> packBytes) async {
+    try {
+      await _updater(packBytes: packBytes);
+    } catch (e) {
+      final code = errorCodeOf(e);
+      throw AutoSubException(code.isEmpty ? 'storage_error' : code);
+    }
+  }
+
+  @override
+  Future<void> deleteOfficialSubscription(String id) async {
+    try {
+      await _deleter(id: id);
+    } catch (e) {
+      final code = errorCodeOf(e);
+      throw AutoSubException(code.isEmpty ? 'storage_error' : code);
+    }
+  }
+
+  @override
+  Future<SubscriptionMutationResult> reloadOfficialState() => _reload();
+
+  Future<String> _rulesDirOrThrow() async {
+    try {
+      return await _rulesDirProvider();
+    } catch (_) {
+      throw const AutoSubException('storage_error');
+    }
+  }
+
+  @override
+  Future<List<int>?> readSubscriptionWrapperBytes(String fileKey) async {
+    final rulesDir = await _rulesDirOrThrow();
+    final file = File(_wrapperPath(rulesDir, fileKey));
+    if (!await file.exists()) return null;
+    return file.readAsBytes();
+  }
+
+  @override
+  Future<void> writeSubscriptionWrapperBytes(
+    String fileKey,
+    List<int> bytes,
+  ) async {
+    final rulesDir = await _rulesDirOrThrow();
+    final file = File(_wrapperPath(rulesDir, fileKey));
+    await _replaceFileAtomic(file, bytes);
+  }
 
   @override
   Future<SubscriptionUpdateResult> updateSubscription(

@@ -1,0 +1,863 @@
+{
+  "schema": 1,
+  "id": "rstar.official",
+  "name": "Rstar 官方规则",
+  "version": 1,
+  "minEngine": 1,
+  "checkUpdateUrl": "official.check.json",
+  "author": "Rstar",
+  "apps": [
+    {
+      "packageNames": [
+        "com.eg.android.AlipayGphone"
+      ],
+      "name": "支付宝",
+      "scenes": [
+        {
+          "id": "alipay.pay_success",
+          "name": "支付成功",
+          "nameEn": "Payment Success",
+          "aliases": [
+            "支付成功"
+          ]
+        }
+      ],
+      "rules": [
+        {
+          "id": "alipay.a11y.pay_success.yen.trade_method",
+          "name": "支付宝支付成功（¥，交易方式）",
+          "mode": "a11y",
+          "scene": "alipay.pay_success",
+          "when": {
+            "all": [
+              {
+                "text": "支付成功"
+              },
+              {
+                "text": "完成"
+              },
+              {
+                "text": "¥"
+              },
+              {
+                "text": "交易方式"
+              }
+            ],
+            "none": [
+              {
+                "text": "提现成功"
+              },
+              {
+                "text": "转出中，提现申请已提交"
+              },
+              {
+                "text": "还款信用卡"
+              },
+              {
+                "text": "还款金额"
+              }
+            ]
+          },
+          "extract": {
+            "amount": {
+              "from": "label",
+              "label": "¥",
+              "take": "sameLine",
+              "type": "decimal"
+            },
+            "account": {
+              "from": "label",
+              "label": "交易方式",
+              "take": "nextLine",
+              "type": "string",
+              "optional": true
+            }
+          },
+          "emit": {
+            "type": "expense",
+            "amount": "{amount}",
+            "accountFrom": "{account?}"
+          },
+          "examples": [
+            {
+              "name": "generic pay success",
+              "texts": [
+                "支付成功",
+                "¥23.45",
+                "交易方式",
+                "支付宝余额",
+                "完成"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "alipay.a11y.pay_success.yen.pay_method",
+          "name": "支付宝支付成功（¥，付款方式）",
+          "mode": "a11y",
+          "scene": "alipay.pay_success",
+          "when": {
+            "all": [
+              {
+                "text": "支付成功"
+              },
+              {
+                "text": "完成"
+              },
+              {
+                "text": "¥"
+              },
+              {
+                "text": "付款方式"
+              }
+            ],
+            "none": [
+              {
+                "text": "提现成功"
+              },
+              {
+                "text": "转出中，提现申请已提交"
+              },
+              {
+                "text": "还款信用卡"
+              },
+              {
+                "text": "还款金额"
+              }
+            ]
+          },
+          "extract": {
+            "amount": {
+              "from": "label",
+              "label": "¥",
+              "take": "sameLine",
+              "type": "decimal"
+            },
+            "account": {
+              "from": "label",
+              "label": "付款方式",
+              "take": "nextLine",
+              "type": "string",
+              "optional": true
+            }
+          },
+          "emit": {
+            "type": "expense",
+            "amount": "{amount}",
+            "accountFrom": "{account?}"
+          },
+          "examples": [
+            {
+              "name": "pay method variant",
+              "texts": [
+                "支付成功",
+                "¥23.45",
+                "付款方式",
+                "支付宝余额",
+                "完成"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "alipay.a11y.pay_success.yen.pay_channel",
+          "name": "支付宝支付成功（¥，支付方式）",
+          "mode": "a11y",
+          "scene": "alipay.pay_success",
+          "when": {
+            "all": [
+              {
+                "text": "支付成功"
+              },
+              {
+                "text": "完成"
+              },
+              {
+                "text": "¥"
+              },
+              {
+                "text": "支付方式"
+              }
+            ],
+            "none": [
+              {
+                "text": "提现成功"
+              },
+              {
+                "text": "转出中，提现申请已提交"
+              },
+              {
+                "text": "还款信用卡"
+              },
+              {
+                "text": "还款金额"
+              }
+            ]
+          },
+          "extract": {
+            "amount": {
+              "from": "label",
+              "label": "¥",
+              "take": "sameLine",
+              "type": "decimal"
+            },
+            "account": {
+              "from": "label",
+              "label": "支付方式",
+              "take": "nextLine",
+              "type": "string",
+              "optional": true
+            }
+          },
+          "emit": {
+            "type": "expense",
+            "amount": "{amount}",
+            "accountFrom": "{account?}"
+          },
+          "examples": [
+            {
+              "name": "pay channel variant",
+              "texts": [
+                "支付成功",
+                "¥23.45",
+                "支付方式",
+                "支付宝余额",
+                "完成"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "alipay.a11y.pay_success.yuan.trade_method",
+          "name": "支付宝支付成功（￥，交易方式）",
+          "mode": "a11y",
+          "scene": "alipay.pay_success",
+          "when": {
+            "all": [
+              {
+                "text": "支付成功"
+              },
+              {
+                "text": "完成"
+              },
+              {
+                "text": "￥"
+              },
+              {
+                "text": "交易方式"
+              }
+            ],
+            "none": [
+              {
+                "text": "提现成功"
+              },
+              {
+                "text": "转出中，提现申请已提交"
+              },
+              {
+                "text": "还款信用卡"
+              },
+              {
+                "text": "还款金额"
+              }
+            ]
+          },
+          "extract": {
+            "amount": {
+              "from": "label",
+              "label": "￥",
+              "take": "sameLine",
+              "type": "decimal"
+            },
+            "account": {
+              "from": "label",
+              "label": "交易方式",
+              "take": "nextLine",
+              "type": "string",
+              "optional": true
+            }
+          },
+          "emit": {
+            "type": "expense",
+            "amount": "{amount}",
+            "accountFrom": "{account?}"
+          },
+          "examples": [
+            {
+              "name": "fullwidth yuan symbol",
+              "texts": [
+                "支付成功",
+                "￥23.45",
+                "交易方式",
+                "支付宝余额",
+                "完成"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "alipay.a11y.pay_success.yuan.pay_method",
+          "name": "支付宝支付成功（￥，付款方式）",
+          "mode": "a11y",
+          "scene": "alipay.pay_success",
+          "when": {
+            "all": [
+              {
+                "text": "支付成功"
+              },
+              {
+                "text": "完成"
+              },
+              {
+                "text": "￥"
+              },
+              {
+                "text": "付款方式"
+              }
+            ],
+            "none": [
+              {
+                "text": "提现成功"
+              },
+              {
+                "text": "转出中，提现申请已提交"
+              },
+              {
+                "text": "还款信用卡"
+              },
+              {
+                "text": "还款金额"
+              }
+            ]
+          },
+          "extract": {
+            "amount": {
+              "from": "label",
+              "label": "￥",
+              "take": "sameLine",
+              "type": "decimal"
+            },
+            "account": {
+              "from": "label",
+              "label": "付款方式",
+              "take": "nextLine",
+              "type": "string",
+              "optional": true
+            }
+          },
+          "emit": {
+            "type": "expense",
+            "amount": "{amount}",
+            "accountFrom": "{account?}"
+          },
+          "examples": [
+            {
+              "name": "fullwidth yuan pay method",
+              "texts": [
+                "支付成功",
+                "￥23.45",
+                "付款方式",
+                "支付宝余额",
+                "完成"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "alipay.a11y.pay_success.yuan.pay_channel",
+          "name": "支付宝支付成功（￥，支付方式）",
+          "mode": "a11y",
+          "scene": "alipay.pay_success",
+          "when": {
+            "all": [
+              {
+                "text": "支付成功"
+              },
+              {
+                "text": "完成"
+              },
+              {
+                "text": "￥"
+              },
+              {
+                "text": "支付方式"
+              }
+            ],
+            "none": [
+              {
+                "text": "提现成功"
+              },
+              {
+                "text": "转出中，提现申请已提交"
+              },
+              {
+                "text": "还款信用卡"
+              },
+              {
+                "text": "还款金额"
+              }
+            ]
+          },
+          "extract": {
+            "amount": {
+              "from": "label",
+              "label": "￥",
+              "take": "sameLine",
+              "type": "decimal"
+            },
+            "account": {
+              "from": "label",
+              "label": "支付方式",
+              "take": "nextLine",
+              "type": "string",
+              "optional": true
+            }
+          },
+          "emit": {
+            "type": "expense",
+            "amount": "{amount}",
+            "accountFrom": "{account?}"
+          },
+          "examples": [
+            {
+              "name": "fullwidth yuan pay channel",
+              "texts": [
+                "支付成功",
+                "￥23.45",
+                "支付方式",
+                "支付宝余额",
+                "完成"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "packageNames": [
+        "com.mybank.android.phone"
+      ],
+      "name": "网商银行",
+      "scenes": [
+        {
+          "id": "mybank.pay_success",
+          "name": "支付成功",
+          "nameEn": "Payment Success",
+          "aliases": [
+            "支付成功"
+          ]
+        }
+      ],
+      "rules": [
+        {
+          "id": "mybank.a11y.pay_success.yen.trade_method",
+          "name": "网商银行支付成功（¥，交易方式）",
+          "mode": "a11y",
+          "scene": "mybank.pay_success",
+          "when": {
+            "all": [
+              {
+                "text": "支付成功"
+              },
+              {
+                "text": "完成"
+              },
+              {
+                "text": "¥"
+              },
+              {
+                "text": "交易方式"
+              }
+            ],
+            "none": [
+              {
+                "text": "提现成功"
+              },
+              {
+                "text": "转出中，提现申请已提交"
+              },
+              {
+                "text": "还款信用卡"
+              },
+              {
+                "text": "还款金额"
+              }
+            ]
+          },
+          "extract": {
+            "amount": {
+              "from": "label",
+              "label": "¥",
+              "take": "sameLine",
+              "type": "decimal"
+            },
+            "account": {
+              "from": "label",
+              "label": "交易方式",
+              "take": "nextLine",
+              "type": "string",
+              "optional": true
+            }
+          },
+          "emit": {
+            "type": "expense",
+            "amount": "{amount}",
+            "accountFrom": "{account?}"
+          },
+          "examples": [
+            {
+              "name": "mybank pay success",
+              "texts": [
+                "支付成功",
+                "¥23.45",
+                "交易方式",
+                "支付宝余额",
+                "完成"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "mybank.a11y.pay_success.yen.pay_method",
+          "name": "网商银行支付成功（¥，付款方式）",
+          "mode": "a11y",
+          "scene": "mybank.pay_success",
+          "when": {
+            "all": [
+              {
+                "text": "支付成功"
+              },
+              {
+                "text": "完成"
+              },
+              {
+                "text": "¥"
+              },
+              {
+                "text": "付款方式"
+              }
+            ],
+            "none": [
+              {
+                "text": "提现成功"
+              },
+              {
+                "text": "转出中，提现申请已提交"
+              },
+              {
+                "text": "还款信用卡"
+              },
+              {
+                "text": "还款金额"
+              }
+            ]
+          },
+          "extract": {
+            "amount": {
+              "from": "label",
+              "label": "¥",
+              "take": "sameLine",
+              "type": "decimal"
+            },
+            "account": {
+              "from": "label",
+              "label": "付款方式",
+              "take": "nextLine",
+              "type": "string",
+              "optional": true
+            }
+          },
+          "emit": {
+            "type": "expense",
+            "amount": "{amount}",
+            "accountFrom": "{account?}"
+          },
+          "examples": [
+            {
+              "name": "mybank pay method",
+              "texts": [
+                "支付成功",
+                "¥23.45",
+                "付款方式",
+                "支付宝余额",
+                "完成"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "mybank.a11y.pay_success.yen.pay_channel",
+          "name": "网商银行支付成功（¥，支付方式）",
+          "mode": "a11y",
+          "scene": "mybank.pay_success",
+          "when": {
+            "all": [
+              {
+                "text": "支付成功"
+              },
+              {
+                "text": "完成"
+              },
+              {
+                "text": "¥"
+              },
+              {
+                "text": "支付方式"
+              }
+            ],
+            "none": [
+              {
+                "text": "提现成功"
+              },
+              {
+                "text": "转出中，提现申请已提交"
+              },
+              {
+                "text": "还款信用卡"
+              },
+              {
+                "text": "还款金额"
+              }
+            ]
+          },
+          "extract": {
+            "amount": {
+              "from": "label",
+              "label": "¥",
+              "take": "sameLine",
+              "type": "decimal"
+            },
+            "account": {
+              "from": "label",
+              "label": "支付方式",
+              "take": "nextLine",
+              "type": "string",
+              "optional": true
+            }
+          },
+          "emit": {
+            "type": "expense",
+            "amount": "{amount}",
+            "accountFrom": "{account?}"
+          },
+          "examples": [
+            {
+              "name": "mybank pay channel",
+              "texts": [
+                "支付成功",
+                "¥23.45",
+                "支付方式",
+                "支付宝余额",
+                "完成"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "mybank.a11y.pay_success.yuan.trade_method",
+          "name": "网商银行支付成功（￥，交易方式）",
+          "mode": "a11y",
+          "scene": "mybank.pay_success",
+          "when": {
+            "all": [
+              {
+                "text": "支付成功"
+              },
+              {
+                "text": "完成"
+              },
+              {
+                "text": "￥"
+              },
+              {
+                "text": "交易方式"
+              }
+            ],
+            "none": [
+              {
+                "text": "提现成功"
+              },
+              {
+                "text": "转出中，提现申请已提交"
+              },
+              {
+                "text": "还款信用卡"
+              },
+              {
+                "text": "还款金额"
+              }
+            ]
+          },
+          "extract": {
+            "amount": {
+              "from": "label",
+              "label": "￥",
+              "take": "sameLine",
+              "type": "decimal"
+            },
+            "account": {
+              "from": "label",
+              "label": "交易方式",
+              "take": "nextLine",
+              "type": "string",
+              "optional": true
+            }
+          },
+          "emit": {
+            "type": "expense",
+            "amount": "{amount}",
+            "accountFrom": "{account?}"
+          },
+          "examples": [
+            {
+              "name": "mybank fullwidth yuan",
+              "texts": [
+                "支付成功",
+                "￥23.45",
+                "交易方式",
+                "支付宝余额",
+                "完成"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "mybank.a11y.pay_success.yuan.pay_method",
+          "name": "网商银行支付成功（￥，付款方式）",
+          "mode": "a11y",
+          "scene": "mybank.pay_success",
+          "when": {
+            "all": [
+              {
+                "text": "支付成功"
+              },
+              {
+                "text": "完成"
+              },
+              {
+                "text": "￥"
+              },
+              {
+                "text": "付款方式"
+              }
+            ],
+            "none": [
+              {
+                "text": "提现成功"
+              },
+              {
+                "text": "转出中，提现申请已提交"
+              },
+              {
+                "text": "还款信用卡"
+              },
+              {
+                "text": "还款金额"
+              }
+            ]
+          },
+          "extract": {
+            "amount": {
+              "from": "label",
+              "label": "￥",
+              "take": "sameLine",
+              "type": "decimal"
+            },
+            "account": {
+              "from": "label",
+              "label": "付款方式",
+              "take": "nextLine",
+              "type": "string",
+              "optional": true
+            }
+          },
+          "emit": {
+            "type": "expense",
+            "amount": "{amount}",
+            "accountFrom": "{account?}"
+          },
+          "examples": [
+            {
+              "name": "mybank fullwidth yuan pay method",
+              "texts": [
+                "支付成功",
+                "￥23.45",
+                "付款方式",
+                "支付宝余额",
+                "完成"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "mybank.a11y.pay_success.yuan.pay_channel",
+          "name": "网商银行支付成功（￥，支付方式）",
+          "mode": "a11y",
+          "scene": "mybank.pay_success",
+          "when": {
+            "all": [
+              {
+                "text": "支付成功"
+              },
+              {
+                "text": "完成"
+              },
+              {
+                "text": "￥"
+              },
+              {
+                "text": "支付方式"
+              }
+            ],
+            "none": [
+              {
+                "text": "提现成功"
+              },
+              {
+                "text": "转出中，提现申请已提交"
+              },
+              {
+                "text": "还款信用卡"
+              },
+              {
+                "text": "还款金额"
+              }
+            ]
+          },
+          "extract": {
+            "amount": {
+              "from": "label",
+              "label": "￥",
+              "take": "sameLine",
+              "type": "decimal"
+            },
+            "account": {
+              "from": "label",
+              "label": "支付方式",
+              "take": "nextLine",
+              "type": "string",
+              "optional": true
+            }
+          },
+          "emit": {
+            "type": "expense",
+            "amount": "{amount}",
+            "accountFrom": "{account?}"
+          },
+          "examples": [
+            {
+              "name": "mybank fullwidth yuan pay channel",
+              "texts": [
+                "支付成功",
+                "￥23.45",
+                "支付方式",
+                "支付宝余额",
+                "完成"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

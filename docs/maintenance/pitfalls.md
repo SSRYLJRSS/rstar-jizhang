@@ -379,3 +379,12 @@ bash scripts/check-rule-skill.sh
 - **损坏位置整句不能在 UI 拼接错**：`photoExportSkipLineText` 对整行损坏用 `位置未知（图片记录损坏）`/`Position unknown (photo record damaged)` 整段替换「第 K 张」，最终中文为「导出的第 N 条流水 · 位置未知（图片记录损坏） · 文件名 · 原因」；测试同时断言不出现「第 位置未知… 张」，正常项仍按 `source_order` 优先、否则 `source_index+1`。主界面不显示原始 `key`/`reason` 码/内部 ID，原因码转成本地化短句。
 - **补图冲突 200/201 不要造假 DTO**：probe 的 `conflict_items` 最多 200 条，主文案 N 取 `conflict_rows` 总数（201 行时是 201/200，不是列表长度）；只有 `conflict_rows > 200` 才显示「仅列前 200 行」，恰好 200 不显示。混合行 `{"s":["有效键","/绝对路径"]}` 会让 `conflict_rows` 与 `invalid_img_rows` 各 +1；`{"s":[]}`、空串、`NULL` 不计数。界面只给 M 总数，不出现异常行号或异常明细；begin 竞争命中冲突用 `photoSupplementConflictFallback`，不伪造 N/M。
 - **发布前检查顺序**：先 `bash scripts/gate.sh`、`bash scripts/check-import-skill.sh`、`bash scripts/check-rule-skill.sh`、`python scripts/package_skillhub.py --check` 全绿，再检查 `VERSION`/`skill-distribution.json`（规则 `1.0.0`、转换 `1.1.0`）、两个 GitHub 打包器与 SkillHub 打包器的两次字节一致性和包内 `self_test.py`。Windows 上 `flutter pub get` 可能按镜像重写 `app/pubspec.lock`，提交前恢复该锁文件；真实账单/截图/导出包禁止进入夹具或发布包。未收到 SkillHub 回链并实测 200 前不显示假入口、不提前回填 App 常量，也不执行发布动作。
+
+## 12. 官方规则源、审计与 77-A 门禁
+
+- **生成物禁止手改**：`rules-feed/v1/**` 由 `python scripts/build-rules-feed.py` 从 `rules-source/official-v1.json` 确定性生成；改了源或脚本必须重生成并让 `bash scripts/check-rules-feed.sh` 通过（会临时重建逐字节 `cmp`、校验 `sha256sum`、`validate_rule_pack.py --lint --json` 零 warning、Skill `self_test.py`、非 `v1export`、APK 不打包 feed、Dart/Rust 常量与 Release 资产清单）。
+- **本地门禁不跑 `--remote`**：`check-rules-feed.sh --remote` 只在 Release 双通道发布后经 owner 授权执行（GET-only）；本地或 CI 离线环境执行会因网络失败。
+- **常量一致性扫描细节**：`check-rules-feed.sh` 从 `auto_feed_defaults.dart` 源码提取 4 条 URL 字面量（当前要求 URL 以完整字面量列出，不能用别名变量），并扫描 `app/lib`、`crates`、`rules-feed`、`rules-source`、`scripts` 禁止未选镜像/域名 token（含 npm/npmmirror/Gitee/R2 等）出现；文档/测试不在该扫描范围。
+- **审计第三类阻塞 77-C**：`scripts/audit-v1-expressiveness.py --check` 与 `check-rules-feed.sh` 都检查 `rules-source/expressiveness-audit-result.json`：当前 36 个无法表达项处于 `pending_owner_confirmation`（A1 升级规则包 / A2 最小系统引擎 / A3 缩小官方覆盖），且官方包覆盖必须恰好等于 `v1Covered`。owner 未在结果文件与报告更新确认前，不得执行 77-C 删除内置或自动降级为保留整版内置兜底；确认后更新结果文件/报告并重跑审计与门禁。
+- **Windows 行号/编码/缓存**：门禁设 `PYTHONDONTWRITEBYTECODE=1`；本地手工运行脚本后若留下 `scripts/__pycache__` 或 `skills/**/__pycache__` 不要提交。`sha256sum` 由 Git Bash 提供；Windows PowerShell 直接跑 `.sh` 可能失败，使用 Git Bash。
+- **状态文件边界**：`rules_update_state.json` 在 `<application support dir>`，不进 SQLite/configs、不进 `.rstar` 备份/恢复、不随云同步；损坏时尽量改名 `.corrupt` 并回落安全默认。测试请注入 `RulesUpdateStateStore` 路径或内存替身，不要触碰真实用户目录/网络；`useNetworkGateForTest` 默认开，关闭态测试用 `overrideForTest(enabled: false)` 并注册复位。

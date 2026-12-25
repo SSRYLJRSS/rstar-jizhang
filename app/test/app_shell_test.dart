@@ -15,10 +15,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/fx/fx_service.dart';
 import 'package:rstar_flutter/src/network_gate.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_feed_defaults.dart';
+import 'package:rstar_flutter/src/pages/auto/rules_update_state.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/rust/frb_generated.dart';
 import 'package:rstar_flutter/src/shell/app_shell.dart';
 
+import 'rules_feed_scheduler_test.dart' as sched;
 import 'support/fx_test_support.dart';
 import 'support/network_gate_test_support.dart';
 
@@ -36,6 +39,25 @@ BookDto _book(int id, String name, {bool current = false}) => BookDto(
   currencyAudit: 0,
   legacyAuditReadOnly: false,
 );
+
+class _MemoryRulesStore extends RulesUpdateStateStore {
+  _MemoryRulesStore([RulesUpdateState? initial])
+    : state = (initial ?? RulesUpdateState.defaults()).copy();
+
+  RulesUpdateState state;
+
+  @override
+  Future<String> stateFilePath() async => 'memory://rules_update_state.json';
+
+  @override
+  Future<RulesUpdateLoadResult> load() async =>
+      RulesUpdateLoadResult(state: state.copy());
+
+  @override
+  Future<void> save(RulesUpdateState next) async {
+    state = next.copy();
+  }
+}
 
 Widget _host(Widget child) => MaterialApp(
   locale: const Locale('zh'),
@@ -367,6 +389,262 @@ void main() {
       expect(find.text('应收应付'), findsOneWidget);
       expect(find.text('帮助与反馈'), findsNothing);
       expect(find.text('设置'), findsOneWidget);
+    });
+  });
+
+  group('规则联网启动/恢复生命周期', () {
+    testWidgets('启动同意后自动拉取导入官方订阅；只问一次', (tester) async {
+      NetworkGate.instance.overrideForTest(enabled: true);
+      final store = _MemoryRulesStore();
+      final h = sched.Harness(storeOverride: store);
+      addTearDown(h.dispose);
+      h.allMirrors(sched.officialPackBytes(2));
+      var consentCalls = 0;
+      late BuildContext ctx;
+      await tester.pumpWidget(
+        _host(
+          Builder(
+            builder: (BuildContext context) {
+              ctx = context;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      await runRulesFeedLifecycleFlow(
+        context: ctx,
+        scheduler: h.scheduler,
+        showConsent: (BuildContext _) async {
+          consentCalls++;
+          return true;
+        },
+      );
+      expect(consentCalls, 1);
+      expect(h.fetcher.urls, kOfficialFeedUrls);
+      expect(h.gateway.importBytes, hasLength(1));
+      expect(h.gateway.importSourceUrls.single, officialUrl);
+      expect(store.state.consentDecision, 'agreed');
+      expect(store.state.consentGeneration, 1);
+      expect(store.state.official.installed, isTrue);
+      expect(store.state.official.importedVersion, 2);
+
+      // 再次启动不重复弹窗、不重复导入（官方已完成且未到期）。
+      final urlsBefore = h.fetcher.urls.length;
+      await runRulesFeedLifecycleFlow(
+        context: ctx,
+        scheduler: h.scheduler,
+        showConsent: (BuildContext _) async {
+          consentCalls++;
+          return false;
+        },
+      );
+      expect(consentCalls, 1);
+      expect(h.fetcher.urls.length, urlsBefore);
+      expect(h.gateway.importBytes, hasLength(1));
+    });
+
+    testWidgets('拒绝记录当前版本；重启不重复弹窗且零网络', (tester) async {
+      NetworkGate.instance.overrideForTest(enabled: true);
+      final store = _MemoryRulesStore();
+      final h = sched.Harness(storeOverride: store);
+      addTearDown(h.dispose);
+      var consentCalls = 0;
+      late BuildContext ctx;
+      await tester.pumpWidget(
+        _host(
+          Builder(
+            builder: (BuildContext context) {
+              ctx = context;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      await runRulesFeedLifecycleFlow(
+        context: ctx,
+        scheduler: h.scheduler,
+        showConsent: (BuildContext _) async {
+          consentCalls++;
+          return false;
+        },
+      );
+      expect(consentCalls, 1);
+      expect(h.fetcher.urls, isEmpty);
+      expect(store.state.consentDecision, 'declined');
+      expect(store.state.consentVersion, kRulesFeedConsentVersion);
+      expect(store.state.consentGeneration, 0);
+
+      await runRulesFeedLifecycleFlow(
+        context: ctx,
+        scheduler: h.scheduler,
+        showConsent: (BuildContext _) async {
+          consentCalls++;
+          return true;
+        },
+      );
+      expect(consentCalls, 1);
+      expect(h.fetcher.urls, isEmpty);
+      expect(h.gateway.importBytes, isEmpty);
+    });
+
+    testWidgets('总开关关闭：不弹窗、不请求、不写状态/不推进退避', (tester) async {
+      final store = _MemoryRulesStore();
+      final h = sched.Harness(storeOverride: store);
+      addTearDown(h.dispose);
+      late BuildContext ctx;
+      await tester.pumpWidget(
+        _host(
+          Builder(
+            builder: (BuildContext context) {
+              ctx = context;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      await runRulesFeedLifecycleFlow(
+        context: ctx,
+        scheduler: h.scheduler,
+        isNetworkEnabled: () => false,
+        showConsent: (BuildContext _) async => throw StateError('总开关关闭不应弹同意'),
+      );
+      expect(h.fetcher.urls, isEmpty);
+      expect(store.state.consentDecision, 'none');
+      expect(store.state.consentVersion, 0);
+      expect(store.state.lastAttemptMs, 0);
+
+      // 已同意且到期但总开关关闭：不跑调度、不写失败/重试。
+      final agreed = RulesUpdateState.defaults().withConsentAgreed(
+        1000,
+        kRulesFeedConsentVersion,
+      );
+      agreed.official.installed = true;
+      agreed.official.importedVersion = 1;
+      agreed.official.firstImportPending = false;
+      await store.save(agreed);
+      h.gateway.entries.add(
+        sched.entryOf(
+          fileKey: 'third-key',
+          id: 'example.pack',
+          sourceUrl: 'https://example.com/rules.json',
+          version: 1,
+        ),
+      );
+      await runRulesFeedLifecycleFlow(
+        context: ctx,
+        scheduler: h.scheduler,
+        isResume: true,
+        isNetworkEnabled: () => false,
+        showConsent: (BuildContext _) async => throw StateError('总开关关闭不应弹同意'),
+      );
+      expect(h.gateway.updatedEntries, isEmpty);
+      expect(store.state.subscriptionFor('example.pack').lastAttemptMs, 0);
+      expect(store.state.subscriptionFor('example.pack').failureCount, 0);
+    });
+
+    testWidgets('已撤回不自动弹窗/不联网；版本升级已同意旧版需重新确认', (tester) async {
+      NetworkGate.instance.overrideForTest(enabled: true);
+      final agreed = RulesUpdateState.defaults().withConsentAgreed(
+        1000,
+        kRulesFeedConsentVersion,
+      );
+      agreed.official.installed = true;
+      agreed.official.importedVersion = 3;
+      agreed.official.firstImportPending = false;
+      final withdrawn = agreed.withConsentWithdrawn(2000);
+      final store = _MemoryRulesStore(withdrawn);
+      final h = sched.Harness(storeOverride: store);
+      addTearDown(h.dispose);
+      late BuildContext ctx;
+      await tester.pumpWidget(
+        _host(
+          Builder(
+            builder: (BuildContext context) {
+              ctx = context;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      await runRulesFeedLifecycleFlow(
+        context: ctx,
+        scheduler: h.scheduler,
+        showConsent: (BuildContext _) async => throw StateError('已撤回不应自动弹窗'),
+      );
+      expect(h.fetcher.urls, isEmpty);
+      expect(store.state.consentDecision, 'withdrawn');
+      expect(store.state.consentGeneration, 2);
+
+      // 旧版本同意（consentVersion=0 < 当前 1）需重新确认一次。
+      final old = RulesUpdateState.defaults().withConsentAgreed(500, 0);
+      old.official.installed = true;
+      old.official.importedVersion = 3;
+      final store2 = _MemoryRulesStore(old);
+      final h2 = sched.Harness(storeOverride: store2);
+      addTearDown(h2.dispose);
+      var calls = 0;
+      await runRulesFeedLifecycleFlow(
+        context: ctx,
+        scheduler: h2.scheduler,
+        showConsent: (BuildContext _) async {
+          calls++;
+          return false;
+        },
+      );
+      expect(calls, 1);
+      expect(h2.fetcher.urls, isEmpty);
+      expect(store2.state.consentDecision, 'declined');
+      expect(store2.state.consentVersion, kRulesFeedConsentVersion);
+    });
+
+    testWidgets('恢复时 runDue 处理到期第三方自动更新；不弹同意', (tester) async {
+      NetworkGate.instance.overrideForTest(enabled: true);
+      final store = _MemoryRulesStore();
+      final h = sched.Harness(storeOverride: store);
+      addTearDown(h.dispose);
+      final state = RulesUpdateState.defaults().withConsentAgreed(
+        h.now,
+        kRulesFeedConsentVersion,
+      );
+      state.official.installed = true;
+      state.official.importedVersion = 3;
+      state.official.firstImportPending = false;
+      state.official.lastSuccessMs = h.now;
+      state.lastAttemptMs = h.now;
+      state.lastSuccessMs = h.now;
+      state.subscriptions[kOfficialPackId] = const SubscriptionUpdateState(
+        autoUpdate: false,
+      );
+      await h.saveState(state);
+      h.gateway.entries.add(
+        sched.entryOf(
+          fileKey: 'third-key',
+          id: 'example.pack',
+          sourceUrl: 'https://example.com/rules.json',
+          version: 1,
+        ),
+      );
+      late BuildContext ctx;
+      await tester.pumpWidget(
+        _host(
+          Builder(
+            builder: (BuildContext context) {
+              ctx = context;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      await runRulesFeedLifecycleFlow(
+        context: ctx,
+        scheduler: h.scheduler,
+        isResume: true,
+        showConsent: (BuildContext _) async => throw StateError('已同意不应自动弹窗'),
+      );
+      expect(h.gateway.updatedEntries, hasLength(1));
+      expect(h.fetcher.urls, isEmpty);
+      final after = await h.loadState();
+      expect(after.subscriptionFor('example.pack').lastSuccessMs, h.now);
     });
   });
 }

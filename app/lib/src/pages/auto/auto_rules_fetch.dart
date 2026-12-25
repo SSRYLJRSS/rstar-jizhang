@@ -11,6 +11,7 @@ import 'dart:typed_data' show BytesBuilder;
 
 import '../../network_gate.dart';
 import '../../platform/channel.dart';
+import 'auto_feed_defaults.dart';
 import 'strict_json.dart';
 
 /// 抓取结果：成功时 `errorCode == null` 且带 HTTP 状态；传输失败带稳定错误码。
@@ -49,6 +50,7 @@ class HttpSubscriptionFetcher implements SubscriptionFetcher {
     this.overallTimeout = const Duration(seconds: 20),
     this.maxRedirects = 3,
     this.maxBytes = 1024 * 1024,
+    this.httpClientFactory,
   });
 
   /// 连接超时。
@@ -63,6 +65,9 @@ class HttpSubscriptionFetcher implements SubscriptionFetcher {
   /// 响应体字节上限。
   final int maxBytes;
 
+  /// HttpClient 工厂（仅测试注入以断言请求方法与显式请求头）。
+  final HttpClient Function()? httpClientFactory;
+
   static const Set<int> _redirectStatuses = <int>{301, 302, 303, 307, 308};
 
   @override
@@ -72,7 +77,7 @@ class HttpSubscriptionFetcher implements SubscriptionFetcher {
     } on NetworkDisabledException {
       return const FetchedBytes(errorCode: 'network_disabled');
     }
-    final client = HttpClient()
+    final client = (httpClientFactory?.call() ?? HttpClient())
       ..connectionTimeout = connectTimeout
       ..autoUncompress = true;
     try {
@@ -104,6 +109,10 @@ class HttpSubscriptionFetcher implements SubscriptionFetcher {
       await NetworkGate.instance.guard();
       final request = await client.getUrl(current);
       request.followRedirects = false;
+      // 规则抓取只发 GET，应用显式设置的请求头只有固定 UA 与 Accept；
+      // 不带版本/设备/账户/安装 ID、Cookie、Authorization、Referer 或条件头。
+      request.headers.set(HttpHeaders.userAgentHeader, kRulesFeedUserAgent);
+      request.headers.set(HttpHeaders.acceptHeader, kRulesFeedAccept);
       final response = await request.close();
       if (_redirectStatuses.contains(response.statusCode)) {
         final location = response.headers.value(HttpHeaders.locationHeader);

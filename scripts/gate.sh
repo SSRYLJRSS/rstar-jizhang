@@ -203,6 +203,22 @@ step "check-rule-skill" \
   "bash scripts/check-rule-skill.sh" \
   bash scripts/check-rule-skill.sh
 
+check_v1_audit() {
+  if [ "${#PY_CMD[@]}" -eq 0 ]; then
+    echo "FAIL: 未找到可用的 Python 3.8+（尝试 python3 / python / py -3）"
+    return 1
+  fi
+  "${PY_CMD[@]}" scripts/audit-v1-expressiveness.py --check
+}
+
+step "v1 expressiveness audit" \
+  "python scripts/audit-v1-expressiveness.py --check" \
+  check_v1_audit
+
+step "check-rules-feed" \
+  "bash scripts/check-rules-feed.sh" \
+  bash scripts/check-rules-feed.sh
+
 step "check-import-skill" \
   "bash scripts/check-import-skill.sh" \
   bash scripts/check-import-skill.sh

@@ -110,6 +110,19 @@ SubscriptionPackMeta packMetaFromWrapperBytes(List<int> bytes) {
   }
 }
 
+/// 从 wrapper JSON 提取顶层 `packSha256`（64 位小写 hex）；解析失败返回 null。
+String? wrapperPackSha256(List<int> bytes) {
+  try {
+    final decoded = decodeStrictJsonBytes(bytes, maxBytes: kMaxWrapperBytes);
+    if (decoded is! Map) return null;
+    final value = decoded['packSha256'];
+    if (value is! String || value.length != 64) return null;
+    return value;
+  } catch (_) {
+    return null;
+  }
+}
+
 /// 订阅列表条目视图模型（有效或损坏）。
 class SubscriptionEntry {
   /// 创建条目。
