@@ -418,7 +418,7 @@ ocr=com.tencent.mm
   - `files/rules/` 之外任何文件（含外部 `auto_rules.ini`、DB `configs` 等）：不纳入；DB 仍按既有规则清洗 `alipan_*` 凭据。
 - **受管集合语义（冻结）**：受管文件仅为 `files/rules/auto_overrides.ini`（若为普通文件）与 `files/rules/subscriptions/` 下匹配 `^[0-9a-f]{64}\.json$` 的普通文件。`subscriptions/` 下未知/临时/非匹配文件（如 `unknown.tmp`、失败导入残留、日志）**永远原位保留**，不进入备份、不被恢复/回滚/安全副本移动或删除；**不整体移动/删除/替换 `subscriptions/` 目录**。`auto_rules.ini` 不受影响；`watched_snapshot.txt` 仅作为派生缓存按 §7.5/§6 在恢复/回滚时删除重建；`.restore-new-*`/`.restore-rollback-*` 仅由恢复协议按白名单创建/清理。
 - **备份读取安全**：以 `symlink_metadata` 检查，仅普通文件；匹配白名单的文件若为符号链接/特殊文件或超限/不可读 → 备份失败并给稳定错误码（不静默跳过可能带走不完整规则）；非匹配名字忽略。每个受管文件只打开读取一次，以同一份字节计算大小/哈希并原样写给 `write_package`（manifest 与 ZIP 条目来自同一缓冲；读取前后检查普通文件与长度，变更/短读即失败），不生成清单与条目不一致的半包。
-- **系统备份（Android）边界**：`res/xml/backup_rules.xml` 与 `res/xml/data_extraction_rules.xml` 均追加 `<exclude domain="file" path="rules/" />`（同时保留 `auto_prefs.xml` 排除），系统云备份/设备迁移不携带规则/订阅 URL；只有用户显式创建/上传的 `.rstar` v3/v4 携带规则。
+- **系统备份（Android）边界**：`res/xml/backup_rules.xml` 与 `res/xml/data_extraction_rules.xml` 均追加 `<exclude domain="file" path="rules/" />`（同时保留 `auto_prefs.xml` 排除，并排除 `ledger.db`/伴生文件、`rstar-photos/`、`quarantine/`；manifest 设 `android:allowBackup="false"`），系统云备份/设备迁移不携带规则/订阅 URL、账本库与私有照片；只有用户显式创建/上传的 `.rstar` v3/v4 携带规则。
 
 #### 7.2 包格式与版本（v3 加密 / v4 明文）
 

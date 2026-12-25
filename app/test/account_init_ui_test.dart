@@ -10,6 +10,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/currency.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/pages/import_export_page.dart';
@@ -228,11 +229,13 @@ Future<void> _pumpPage(
   PhotoPackageGateway gateway, {
   String locale = 'zh',
   Size size = const Size(1100, 4000),
+  CurrencyInfo? currency,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
+  final page = ImportExportPage(gateway: gateway);
   await tester.pumpWidget(
     MaterialApp(
       key: UniqueKey(),
@@ -240,7 +243,13 @@ Future<void> _pumpPage(
       supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       theme: buildLightTheme(),
-      home: ImportExportPage(gateway: gateway),
+      home: currency == null
+          ? page
+          : CurrencyScope(
+              currency: currency,
+              legacyAuditReadOnly: false,
+              child: page,
+            ),
     ),
   );
   await tester.pump();
@@ -271,8 +280,15 @@ Future<void> _openAccountReview(
   PhotoPackageGateway gateway, {
   String locale = 'zh',
   Size size = const Size(1100, 4000),
+  CurrencyInfo? currency,
 }) async {
-  await _pumpPage(tester, gateway, locale: locale, size: size);
+  await _pumpPage(
+    tester,
+    gateway,
+    locale: locale,
+    size: size,
+    currency: currency,
+  );
   await _tapKey(tester, 'account_init_import_entry');
   await tester.pump();
   await tester.pump();
@@ -1147,6 +1163,36 @@ void main() {
     expect(find.textContaining('account_export_duplicate_name'), findsNothing);
     expect(find.text(zh.accountInitExportDone(0)), findsNothing);
 
+    // 非主币存活账户阻断：字面码无前缀 -> 本地化短句；不调保存、不显示成功。
+    final cap3b = _Capture();
+    final gateway3b = _gateway(
+      cap3b,
+      backupDir: backup.path,
+      exportAccountInit: (call) async =>
+          throw const BridgeError(message: 'account_export_foreign_currency'),
+    );
+    await _openExportTab(tester, gateway3b);
+    await _tapKey(tester, 'account_init_export_entry');
+    await _flush(tester);
+    expect(cap3b.exportCalls, hasLength(1));
+    expect(cap3b.saveCalls, 0);
+    expect(
+      tester.widget<Text>(_key('page_error_message')).data,
+      zh.accountInitErrExportForeignCurrency,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(SnackBar),
+        matching: find.text(zh.accountInitErrExportForeignCurrency),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('account_export_foreign_currency'),
+      findsNothing,
+    );
+    expect(find.text(zh.accountInitExportDone(0)), findsNothing);
+
     // 其他导出错误兜底本地化短句，不回显原始异常/路径。
     final cap4 = _Capture();
     final gateway4 = _gateway(
@@ -1230,6 +1276,63 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('0 位币种（JPY/KRW）审阅列表的期初与额度按整数主单位展示', (tester) async {
+    for (final entry in <(String, String)>[('JPY', '¥'), ('KRW', '₩')]) {
+      final dir = _tempDir('rstar-account-init-zero-');
+      final file = _syntheticFile(dir, '零位币种.csv');
+      final cap = _Capture();
+      final currency = CurrencyInfo(
+        id: 7,
+        code: entry.$1,
+        symbol: entry.$2,
+        decimals: 0,
+      );
+      final pre = _preflight(
+        total: 1,
+        createCount: 1,
+        keepCount: 0,
+        updateCandidateCount: 0,
+        items: <AccountInitPlanItemDto>[
+          _item(
+            3,
+            '日元现金',
+            kind: 0,
+            opening: 1234500,
+            limit: 0,
+            includeInNet: true,
+            action: AccountInitActionDto.create,
+          ),
+          _item(
+            4,
+            '日元卡',
+            kind: 2,
+            opening: -5000,
+            limit: 5000000,
+            billing: 5,
+            repay: 25,
+            currencyCode: entry.$1,
+            action: AccountInitActionDto.create,
+          ),
+        ],
+      );
+      final gateway = _gateway(
+        cap,
+        pickFile: () async => _pick(file.path),
+        preflight: (path) async => pre,
+      );
+      await _openAccountReview(tester, gateway, currency: currency);
+      final opening3 = tester.widget<Text>(_key('account_init_item_opening_3'));
+      expect(opening3.data, contains('12345'), reason: entry.$1);
+      expect(opening3.data, isNot(contains('.00')), reason: entry.$1);
+      final opening4 = tester.widget<Text>(_key('account_init_item_opening_4'));
+      expect(opening4.data, contains('-50'), reason: entry.$1);
+      expect(opening4.data, isNot(contains('.00')), reason: entry.$1);
+      final limit4 = tester.widget<Text>(_key('account_init_item_limit_4'));
+      expect(limit4.data, contains('50000'), reason: entry.$1);
+      expect(limit4.data, isNot(contains('.00')), reason: entry.$1);
+    }
+  });
+
   test('账户初始化问题/错误映射收敛到本地化短句且不回显原始码', () {
     expect(accountInitIssueText('unknown_code', '后端脱敏说明', zh), '后端脱敏说明');
     expect(
@@ -1264,6 +1367,13 @@ void main() {
         en,
       ),
       en.accountInitErrExportDuplicateName,
+    );
+    expect(
+      accountInitErrorText(
+        const BridgeError(message: 'account_export_foreign_currency'),
+        en,
+      ),
+      en.accountInitErrExportForeignCurrency,
     );
     final unknown = accountInitErrorText(
       const BridgeError(message: 'CSV_ERR:totally_unknown: /secret/path'),

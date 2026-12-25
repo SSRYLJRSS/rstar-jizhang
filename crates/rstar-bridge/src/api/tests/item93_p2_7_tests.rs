@@ -527,6 +527,56 @@ fn account_init_export_roundtrip_duplicate_zero_file_and_privacy() {
 }
 
 #[test]
+fn account_init_export_blocks_foreign_currency_literal_and_zero_file() {
+    let dir = tmp_dir("export-foreign");
+    let _guard = bridge_guard_with_dir(dir.clone());
+    with_conn_test(|conn| {
+        conn.execute("UPDATE books SET currency_audit = 0 WHERE id = ?1", [BOOK])
+            .unwrap();
+    });
+    let out_dir = dir.join("out");
+    std::fs::create_dir_all(&out_dir).unwrap();
+
+    // 主币账本若存在非主币存活账户，字面稳定码阻断且零文件（无容器前缀）。
+    let foreign_id = with_conn_test(|conn| {
+        conn.execute(
+            "INSERT INTO currencies(code, name, symbol, decimals) VALUES ('USD', '美元', '$', 2)",
+            [],
+        )
+        .unwrap();
+        let usd_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO accounts(book_id, name, currency_id, sort) VALUES (?1, '美元账户', ?2, 99)",
+            rusqlite::params![BOOK, usd_id],
+        )
+        .unwrap();
+        conn.last_insert_rowid()
+    });
+    let err = account_init_export(out_dir.to_string_lossy().into_owned(), BOOK).unwrap_err();
+    assert_eq!(err.message, "account_export_foreign_currency");
+    assert!(!err.message.starts_with("非法数据"), "{}", err.message);
+    assert_eq!(std::fs::read_dir(&out_dir).unwrap().count(), 0);
+
+    // 软删该外币账户后导出恢复；currency_audit=1 也不阻断。
+    with_conn_test(|conn| {
+        conn.execute(
+            "UPDATE accounts SET deleted = 1 WHERE id = ?1",
+            [foreign_id],
+        )
+        .unwrap();
+        conn.execute("UPDATE books SET currency_audit = 1 WHERE id = ?1", [BOOK])
+            .unwrap();
+    });
+    let exported = account_init_export(out_dir.to_string_lossy().into_owned(), BOOK).unwrap();
+    assert!(exported.accounts >= 1);
+    assert!(std::path::Path::new(&exported.path).is_file());
+    with_conn_test(|conn| {
+        conn.execute("UPDATE books SET currency_audit = 0 WHERE id = ?1", [BOOK])
+            .unwrap();
+    });
+}
+
+#[test]
 fn account_init_sequential_before_ledger_import_and_after_q2_create() {
     let dir = tmp_dir("sequential");
     let _guard = bridge_guard_with_dir(dir.clone());

@@ -17,6 +17,7 @@ fn normalize_account_init_error(e: BridgeError) -> BridgeError {
             || rest.starts_with("preflight_stale:")
             || rest.starts_with("update_selection_invalid:")
             || rest == "account_export_duplicate_name"
+            || rest == "account_export_foreign_currency"
         {
             return BridgeError {
                 message: rest.to_string(),

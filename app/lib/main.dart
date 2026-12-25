@@ -159,10 +159,13 @@ class _RstarAppState extends State<RstarApp> {
     _checkMigrationGate();
   }
 
-  /// DB 就绪后的统一收尾：先加载联网总开关并启动更新调度，再发布主界面就绪。
+  /// DB 就绪后的统一收尾：先加载联网总开关、主题/语言/字号设置并启动更新调度，
+  /// 再发布主界面就绪。
   ///
   /// 为什么必须先 await 再 setState：AppShell 挂载后立即跑启动提示（含首次
   /// FX 同意），若 gate 仍在 `_loading`，`enabled` 为 false 会把首次同意跳过。
+  /// 主题同理：启动落在迁移确认/救援时首轮读取会因 DB 未就绪失败，必须在这里
+  /// 重试并等它落地后再发布主界面，避免首帧沿用默认主题/语言/字号。
   /// pendingMigration 时 DB 尚未就绪，不能 attach/读配置/启动调度。
   Future<void> _afterDbReady(AppInfo info) async {
     if (!mounted) return;
@@ -172,6 +175,7 @@ class _RstarAppState extends State<RstarApp> {
     if (!pending) {
       // attach 内部吞读异常：读失败仍正常进应用、effective 关。
       await NetworkGate.instance.attachStoreAndReload();
+      await ThemeController.instance.load();
       UpdateFlow.instance.start();
     }
     if (!mounted) return;

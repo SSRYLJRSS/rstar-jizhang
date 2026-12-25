@@ -1,11 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- ADR-0069：入口/暂停/镜像属于设备本地通知状态，不让系统自动备份带走。
      ADR-0082：规则覆盖/订阅/动态白名单快照随 rules/ 一起排除，仅在显式 .rstar v3/v4 中携带。
+     账本库（ledger.db 及 SQLite 伴生文件）含云盘 OAuth 凭据与私密明细、rstar-photos/ 为
+     私有原图；manifest 已设 allowBackup=false，这里再显式排除作为兜底（迁移/救援产生的
+     隐藏回滚库名不固定，由 allowBackup=false 一并兜住）。
      API 30 及以下走 fullBackupContent；API 31+ 的文件见 data_extraction_rules.xml。 -->
 <full-backup-content>
     <exclude
         domain="sharedpref"
         path="auto_prefs.xml" />
+    <exclude
+        domain="file"
+        path="ledger.db" />
+    <exclude
+        domain="file"
+        path="ledger.db-wal" />
+    <exclude
+        domain="file"
+        path="ledger.db-shm" />
+    <exclude
+        domain="file"
+        path="ledger.db-journal" />
+    <exclude
+        domain="file"
+        path=".ledger.db.restore-journal" />
+    <exclude
+        domain="file"
+        path="rstar-photos/" />
+    <exclude
+        domain="file"
+        path="quarantine/" />
     <exclude
         domain="file"
         path="rules/" />

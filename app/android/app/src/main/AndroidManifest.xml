@@ -13,11 +13,15 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <!-- v8：自定义提醒/还款日按用户所选分钟触发（ADR-0053）；无授权时自动降级为不精确 -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
+    <!-- 账本库含云盘 OAuth 凭据与私密明细、照片目录为私有原图、rules/ 为设备本地规则：
+         关闭 Android Auto Backup 并保留两份显式排除规则作为云备份/换机迁移的兜底，
+         只允许用户显式创建的 .rstar 包完整备份。 -->
     <application
         android:label="@string/app_name"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
+        android:allowBackup="false"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules">
         <activity

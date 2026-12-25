@@ -1,12 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- ADR-0069：云备份与设备迁移都排除 auto_prefs，避免新设备继承旧机的暂停/入口状态。
-      ADR-0082：规则覆盖/订阅/动态白名单快照随 rules/ 一并排除，不随系统云备份/设备迁移。
-      Rust 账务配置（configs.auto_bookkeeping）仍随 .rstar 备份，由镜像同步反映。 -->
+     ADR-0082：规则覆盖/订阅/动态白名单快照随 rules/ 一并排除，不随系统云备份/设备迁移。
+     manifest 已设 allowBackup=false；账本库（ledger.db*）含云盘 OAuth 凭据与私密明细，
+     rstar-photos/ 为私有原图，这里在两路都显式排除作为兜底（迁移/救援隐藏回滚库名不固定，
+     由 allowBackup=false 一并兜住）。Rust 账务配置仍随 .rstar 备份，由镜像同步反映。 -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude
             domain="sharedpref"
             path="auto_prefs.xml" />
+        <exclude
+            domain="file"
+            path="ledger.db" />
+        <exclude
+            domain="file"
+            path="ledger.db-wal" />
+        <exclude
+            domain="file"
+            path="ledger.db-shm" />
+        <exclude
+            domain="file"
+            path="ledger.db-journal" />
+        <exclude
+            domain="file"
+            path=".ledger.db.restore-journal" />
+        <exclude
+            domain="file"
+            path="rstar-photos/" />
+        <exclude
+            domain="file"
+            path="quarantine/" />
         <exclude
             domain="file"
             path="rules/" />
@@ -15,6 +38,27 @@
         <exclude
             domain="sharedpref"
             path="auto_prefs.xml" />
+        <exclude
+            domain="file"
+            path="ledger.db" />
+        <exclude
+            domain="file"
+            path="ledger.db-wal" />
+        <exclude
+            domain="file"
+            path="ledger.db-shm" />
+        <exclude
+            domain="file"
+            path="ledger.db-journal" />
+        <exclude
+            domain="file"
+            path=".ledger.db.restore-journal" />
+        <exclude
+            domain="file"
+            path="rstar-photos/" />
+        <exclude
+            domain="file"
+            path="quarantine/" />
         <exclude
             domain="file"
             path="rules/" />

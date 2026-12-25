@@ -1444,6 +1444,8 @@ void main() {
           s.accountInitErrVersionUnsupported,
       'accountInitErrExportDuplicateName': (s) =>
           s.accountInitErrExportDuplicateName,
+      'accountInitErrExportForeignCurrency': (s) =>
+          s.accountInitErrExportForeignCurrency,
       'accountInitErrPreflightStale': (s) => s.accountInitErrPreflightStale,
       'accountInitErrUpdateSelectionInvalid': (s) =>
           s.accountInitErrUpdateSelectionInvalid,
@@ -1506,6 +1508,10 @@ void main() {
     expect(zh.accountInitExportDone(3), '已导出 3 个账户');
     expect(zh.accountInitErrVersionUnsupported, '此文件需要新版 Rstar，请升级后再导入');
     expect(zh.accountInitErrExportDuplicateName, '有同名存活账户，请先到账户管理改名或合并后再导出');
+    expect(
+      zh.accountInitErrExportForeignCurrency,
+      '有非账本主币的存活账户，请先到账户管理删除或停用后再导出',
+    );
     expect(zh.accountInitErrPreflightStale, '文件已变化，请重新预检后再确认');
     expect(zh.exportNeedsNewRstar, '此文件需新版 Rstar');
     expect(zh.exportIssuesTruncatedNotice, '还有更多提示未显示');
@@ -1522,6 +1528,7 @@ void main() {
     for (final text in <String>[
       zh.accountInitErrVersionUnsupported,
       zh.accountInitErrExportDuplicateName,
+      zh.accountInitErrExportForeignCurrency,
       zh.accountInitErrPreflightStale,
       zh.accountInitInvalidNotice,
       zh.accountInitInvalidNotice,

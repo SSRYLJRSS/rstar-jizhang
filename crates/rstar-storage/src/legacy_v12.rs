@@ -15,6 +15,7 @@ use rusqlite::Connection;
 use sha2::{Digest, Sha256};
 
 use crate::seed::{DEFAULT_BOOK_ID, SEED_DEFAULT_GROUP_NAME};
+use crate::tabular_import::format_amount_by_decimals;
 use crate::StorageError;
 
 /// 公告清理清单项（稳定 `kind` 码；只输出 `count > 0` 的项）。
@@ -889,18 +890,27 @@ struct DetailRow {
 #[derive(Debug, Default)]
 struct Maps {
     books: HashMap<i64, String>,
+    book_currencies: HashMap<i64, i64>,
     accounts: HashMap<i64, String>,
     groups: HashMap<i64, String>,
     categories: HashMap<i64, String>,
     currencies: HashMap<i64, String>,
+    currency_decimals: HashMap<i64, i64>,
 }
 
 fn load_maps(conn: &Connection) -> Result<Maps, StorageError> {
     let mut maps = Maps::default();
-    let mut stmt = conn.prepare("SELECT id, name FROM books")?;
-    for row in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
-        let (id, name) = row?;
+    let mut stmt = conn.prepare("SELECT id, name, currency_id FROM books")?;
+    for row in stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, i64>(2)?,
+        ))
+    })? {
+        let (id, name, currency_id) = row?;
         maps.books.insert(id, name);
+        maps.book_currencies.insert(id, currency_id);
     }
     let mut stmt = conn.prepare("SELECT id, name FROM accounts")?;
     for row in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
@@ -917,10 +927,17 @@ fn load_maps(conn: &Connection) -> Result<Maps, StorageError> {
         let (id, name) = row?;
         maps.categories.insert(id, name);
     }
-    let mut stmt = conn.prepare("SELECT id, name FROM currencies")?;
-    for row in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
-        let (id, name) = row?;
+    let mut stmt = conn.prepare("SELECT id, name, decimals FROM currencies")?;
+    for row in stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, i64>(2)?,
+        ))
+    })? {
+        let (id, name, decimals) = row?;
         maps.currencies.insert(id, name);
+        maps.currency_decimals.insert(id, decimals);
     }
     Ok(maps)
 }
@@ -1416,7 +1433,7 @@ pub fn classify_v11(conn: &Connection) -> Result<V11Classification, StorageError
             deleted_with_photos_count += 1;
         }
         let rels = relations.get(&d.id).map(Vec::as_slice).unwrap_or(&[]);
-        let share_summary = build_share_summary(d, rels, &members);
+        let share_summary = build_share_summary(d, rels, &members, detail_decimals(d, &maps));
         deleted_details.push(DeletedDetailInfo {
             id: d.id,
             book_name: book_name(d.book_id),
@@ -1644,10 +1661,38 @@ fn is_seed_default_group(
     Ok(same_name == 1)
 }
 
+/// 解析成员分摊展示金额应使用的小数位。
+///
+/// v12 预览来自旧 v11 库：账本主币由 `books.currency_id` 指定，明细 `currency_id = 0`
+/// 表示跟随账本主币；其余取该币种的 `decimals`。旧库缺列/未知/非法值时先回退账本
+/// 主币，再回退两位，避免把 0 位币种误当两位小数展示。ADR-0077 下分摊金额本体按
+/// 账本主币存储；按明细币种解析也覆盖历史/合成数据里分摊跟随明细币种的 0 位场景。
+fn detail_decimals(d: &DetailRow, maps: &Maps) -> i64 {
+    let valid = |value: i64| value == 0 || value == 2;
+    let book_main = maps.book_currencies.get(&d.book_id).copied().unwrap_or(0);
+    let currency_id = if d.currency_id == 0 {
+        book_main
+    } else {
+        d.currency_id
+    };
+    maps.currency_decimals
+        .get(&currency_id)
+        .copied()
+        .filter(|v| valid(*v))
+        .or_else(|| {
+            maps.currency_decimals
+                .get(&book_main)
+                .copied()
+                .filter(|v| valid(*v))
+        })
+        .unwrap_or(2)
+}
+
 fn build_share_summary(
     d: &DetailRow,
     rels: &[RelRow],
     members: &HashMap<i64, MemberRow>,
+    decimals: i64,
 ) -> String {
     let mut parts: Vec<String> = Vec::new();
     if !rels.is_empty() {
@@ -1656,7 +1701,10 @@ fn build_share_summary(
                 .get(&rel.member_id)
                 .map(|m| m.name.clone())
                 .unwrap_or_else(|| format!("#{}", rel.member_id));
-            parts.push(format!("{name}:{}", rel.amount_cents));
+            parts.push(format!(
+                "{name}:{}",
+                format_amount_by_decimals(rel.amount_cents, decimals)
+            ));
         }
         return parts.join(", ");
     }
@@ -1669,7 +1717,10 @@ fn build_share_summary(
                             .get(&member_id)
                             .map(|m| m.name.clone())
                             .unwrap_or_else(|| format!("#{member_id}"));
-                        parts.push(format!("{name}:{amount}"));
+                        parts.push(format!(
+                            "{name}:{}",
+                            format_amount_by_decimals(amount, decimals)
+                        ));
                     }
                     None => parts.push("?".to_string()),
                 }

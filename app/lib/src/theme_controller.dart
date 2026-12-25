@@ -345,16 +345,24 @@ class ThemeController {
     return order;
   }
 
-  /// 启动读取只跑一次（避免每次重建重复查询）。
+  /// 启动读取结果是否已成功载入（成功后再调 [load] 不再重复读取配置）。
+  bool _loaded = false;
+
+  /// 进行中的读取（并发调用共享，避免每次重建重复查询；失败时清空以便重试）。
   Future<void>? _loading;
 
-  /// 从 `configs` 读一次全部设置；失败时保留默认值并打日志（不阻塞启动）。
+  /// 从 `configs` 读一次全部设置；失败时保留默认值并清空缓存打日志（不阻塞启动）。
   ///
-  /// 由 [settings] 的首个监听者自动触发；设置页如需强制刷新可调 [reload]。
-  Future<void> load() => _loading ??= _readAll();
+  /// 由 [settings] 的首个监听者自动触发；DB 就绪后的统一收尾会 await 它，
+  /// 设置页如需强制刷新可调 [reload]。
+  Future<void> load() {
+    if (_loaded) return Future<void>.value();
+    return _loading ??= _readAll();
+  }
 
   /// 强制重新读取（丢弃上次结果）。
   Future<void> reload() {
+    _loaded = false;
     _loading = null;
     return load();
   }
@@ -511,11 +519,15 @@ class ThemeController {
         seedColor: seedRaw,
         appLanguage: appLanguage,
       );
+      _loaded = true;
       // 启动读取后同步原生语言：Android 13+ 应用级 LocaleManager 覆盖，
       // system 清空覆盖；低版本原生通知跟随系统语言。
       unawaited(PlatformChannel.setApplicationLanguage(appLanguage));
     } catch (error) {
-      // 读失败不阻塞启动：沿用默认值（固定中档 + 默认展示项），下次进设置页可重试。
+      // 读失败不阻塞启动：沿用默认值（固定中档 + 默认展示项）；清掉缓存让
+      // DB 就绪后的重试（如迁移确认/救援完成）可以重新读取并生效。
+      _loading = null;
+      _loaded = false;
       debugPrint('ThemeController.load failed: $error');
     }
   }

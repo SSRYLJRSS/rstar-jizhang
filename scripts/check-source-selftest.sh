@@ -25,11 +25,16 @@ run_case() {
   local expected=$1
   local label=$2
   local content=$3
+  local rel=${4:-lib/probe.dart}
+  local expect_pattern=${5:-}
+  local forbid_pattern=${6:-}
   local rc output
 
   git -C "$WORK_DIR" reset --hard -q "$base"
-  printf '%s\n' "$content" >"$WORK_DIR/lib/probe.dart"
-  git -C "$WORK_DIR" add lib/probe.dart
+  git -C "$WORK_DIR" clean -fdq
+  mkdir -p "$WORK_DIR/$(dirname "$rel")"
+  printf '%s\n' "$content" >"$WORK_DIR/$rel"
+  git -C "$WORK_DIR" add "$rel"
 
   if output=$(cd "$WORK_DIR" && CHECK_BASE="$base" bash "$CHECKER" 2>&1); then
     rc=0
@@ -55,6 +60,18 @@ run_case() {
     failed=$((failed + 1))
     return
   fi
+  if [ -n "$expect_pattern" ] && ! printf '%s\n' "$output" | grep -qF -- "$expect_pattern"; then
+    echo "FAIL: $label（缺少输出：$expect_pattern）"
+    printf '%s\n' "$output"
+    failed=$((failed + 1))
+    return
+  fi
+  if [ -n "$forbid_pattern" ] && printf '%s\n' "$output" | grep -qF -- "$forbid_pattern"; then
+    echo "FAIL: $label（不应出现输出：$forbid_pattern）"
+    printf '%s\n' "$output"
+    failed=$((failed + 1))
+    return
+  fi
 
   passed=$((passed + 1))
 }
@@ -68,6 +85,12 @@ run_case 1 '#[ignore] 拦截' '#[ignore]'
 run_case 1 '@Ignore 拦截' '@Ignore'
 run_case 1 'assert!(true) 拦截' 'assert!(true);'
 run_case 1 'amount_cents= 拦截' 'let amount_cents= 1;'
+run_case 0 'CJK 字面量在普通 Dart 文件告警' '// 中文注释' app/lib/probe.dart 'WARN: 1 处新增 CJK 字面量'
+run_case 0 'CJK 字面量在普通 Rust 文件告警' 'let note = "中文";' crates/rstar-core/src/probe.rs 'WARN: 1 处新增 CJK 字面量'
+run_case 0 'CJK 边界字符 U+4E00/U+9FFF 告警' '// 一鿿' app/lib/probe.dart 'WARN: 1 处新增 CJK 字面量'
+run_case 0 'CJK 范围外字符不告警' '// あいう カタカナ' app/lib/probe.dart '' 'WARN:'
+run_case 0 'i18n.rs 豁免 CJK 告警' 'pub const X: &str = "中文";' crates/rstar-core/src/i18n.rs '' 'WARN:'
+run_case 0 'l10n.dart 豁免 CJK 告警' 'const x = "中文";' app/lib/src/l10n.dart '' 'WARN:'
 
 if [ "$failed" -ne 0 ]; then
   echo "check-source selftest: FAIL（$failed 个失败，$passed 个通过）"

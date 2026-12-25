@@ -1,9 +1,5 @@
-// 账单导入与导出页（ADR-0088 / standard-ledger-v1）：
-// 单一「导入标准账单（CSV / XLSX）」入口与同构 18 列标准表导出。
-//
-// 明确不随标准表往返：照片附件（走 .rstar 备份 / 图片导出 / 云同步）、
-// 退款子单/差额行（from_src=5）、系统对账行（detail_type=4）、组合分组、
-// 拆分/合并血缘、明细关联组、核对标记、周期绑定与借贷双币种异额。
+// 账单导入导出页：标准账单 CSV/XLSX（standard-ledger-v1/v2）导入导出与导出提示，
+// 以及图文账单包（photo-package-v1/v2）、账户初始化包（rstar-account-init-v1）的导入/导出。
 library;
 
 import 'dart:async';
@@ -23,6 +19,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../backup_service.dart';
 import '../calendar.dart';
+import '../currency.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/grouped_list_tile.dart';
@@ -205,6 +202,7 @@ String? _accountInitCodeText(String code, RstarStrings s) => switch (code) {
   'account_init_version_unsupported' ||
   'standard_ledger_version_unsupported' => s.accountInitErrVersionUnsupported,
   'account_export_duplicate_name' => s.accountInitErrExportDuplicateName,
+  'account_export_foreign_currency' => s.accountInitErrExportForeignCurrency,
   'preflight_stale' => s.accountInitErrPreflightStale,
   'update_selection_invalid' => s.accountInitErrUpdateSelectionInvalid,
   'invalid_header' => s.accountInitErrInvalidHeader,
@@ -1583,6 +1581,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
   bool _isBareErrorText(RstarStrings s, String message) =>
       message == s.accountInitErrVersionUnsupported ||
       message == s.accountInitErrExportDuplicateName ||
+      message == s.accountInitErrExportForeignCurrency ||
       message == s.accountInitExportFailed ||
       message == s.accountInitErrPreflightStale ||
       message == s.accountInitErrUpdateSelectionInvalid ||
@@ -4343,11 +4342,15 @@ class _ImportExportPageState extends State<ImportExportPage> {
       AccountInitActionDto.keepExisting => s.accountInitActionKeep,
       AccountInitActionDto.updateCandidate => s.accountInitActionUpdate,
     };
-    final opening = moneyInputTextOf(item.openingBalanceCents.toInt());
+    final currency = CurrencyScope.maybeCurrencyOf(context);
+    final opening = moneyInputTextOf(
+      item.openingBalanceCents.toInt(),
+      currency: currency,
+    );
     final limitCents = item.limitCents.toInt();
     final limit = limitCents == 0
         ? s.accountInitNone
-        : moneyInputTextOf(limitCents);
+        : moneyInputTextOf(limitCents, currency: currency);
     final selected = st.selectedUpdateNames.contains(name);
     final metaStyle = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,

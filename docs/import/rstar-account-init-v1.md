@@ -126,19 +126,19 @@ pub fn account_init_export(dir: String, book_id: i64)
 
 - **`account_init_preflight(path)`（只读）**：按当前账本（`current_book_id`）读取账本名/主币/存活账户，不取写门、不写 DB/config/指纹/批次。`format_version` 恒 `"rstar-account-init-v1"`；`source_sha256` 为源文件字节 SHA-256，提交时绑定。0/空额度日期用 0 表示；`currency_code` 为账本主币 ISO；`opening_ignored=true` 仅已有匹配行。有效行 `action` 为 `Create`（新建）或 `UpdateCandidate`（已有匹配、可被 `update_existing_names` 点名）；预设计数满足 `create_count + keep_count + update_candidate_count + invalid_rows == total`：`create_count` 为新建行数、`update_candidate_count` 为有效行中匹配已有账户的行数、`keep_count` 为预检保持计数（有效已有行计入 `update_candidate_count`，预检默认 0）；selection 仅提交使用。`issues` 最多 200 条且只含脱敏短句；`items` 为全部可解析有效行（≤2,000）按源行顺序。
 - **`account_init_commit(path, expected_source_sha256, update_existing_names)`**：走现有写门（`with_writable_book_resolved_gate` 绑定当前账本）并在单事务内重读源文件、先核对源字节 SHA-256 再完整重解析/校验并应用，不信任客户端预览字段。`expected_source_sha256` 不一致返回 `Err(preflight_stale)`（字面稳定码，不加容器前缀，零写入）；`update_existing_names` 每一项 trim 后必须精确对应有效行中匹配到已有账户的名称，重复（去空格后相同也算）/未知/指向新建行或空值返回 `Err(update_selection_invalid)`（零写入）。文件级错误返回 `Err(CSV_ERR:* 或 FX_ERR:*)`；写门拒绝沿用 `FX_ERR:*`；行/属性错误（含 `account_dup_in_file`/`account_ambiguous`/`FX_ERR:currency_invalid`/`account_field_not_allowed` 等）返回 `Ok(AccountInitReportDto { invalid_rows > 0, issues, created:0, updated:0, kept:0 })` 且事务回滚/零写入。成功时 `invalid_rows=0`、`issues=[]` 且 `created + updated + kept = total`；任一步 DB 失败整包回滚零残留，返回 `Err`。
-- **`account_init_export(dir, book_id)`**：只读导出指定账本。先只读检查该账本全部存活账户的 `trim(name)`；若存在 ≥2 条相同 → 阻止导出、零文件，返回 `Err(BridgeError)` 且 `message` 字面为 `account_export_duplicate_name`（不加 `CSV_ERR:` 等前缀；页面文案提示先在账户管理改名/合并，不猜选、不改名、不漏导，报告不回显同名清单）。检查通过后生成严格同格式 CSV（标记 + 表头 + 按 `sort,id` 的存活账户），写到 `dir` 下不覆盖已有文件的新 CSV（失败清理残留；返回 `path`/`accounts`/`format_version`）；导出不写 DB/config/批次。
+- **`account_init_export(dir, book_id)`**：只读导出指定账本。先只读检查该账本全部存活账户的币种：任一存活账户 `currency_id != book.currency_id` → 阻止导出、零文件，返回 `Err(BridgeError)` 且 `message` 字面为 `account_export_foreign_currency`（不加 `CSV_ERR:` 等前缀；页面提示先在账户管理删除或停用非主币账户，因为导出格式只写账本主币）。随后检查同账本全部存活账户的 `trim(name)`；若存在 ≥2 条相同 → 阻止导出、零文件，返回字面 `account_export_duplicate_name`（先检查外币，因为币种是格式前提；页面文案提示先在账户管理改名/合并，不猜选、不改名、不漏导，报告不回显同名清单）。软删账户不计入两项阻断，跨账本同名/外币不影响；`books.currency_audit=1` 也不作为阻断依据（该标记可能由已软删外币账户、外币明细或汇率触发，必须按当前存活账户行判断）。检查通过后生成严格同格式 CSV（标记 + 表头 + 按 `sort,id` 的存活账户），写到 `dir` 下不覆盖已有文件的新 CSV（失败清理残留；返回 `path`/`accounts`/`format_version`）；导出不写 DB/config/批次。
 - **错误与稳定码**：
   - 文件级：`CSV_ERR:invalid_utf8`、`CSV_ERR:invalid_header`、`CSV_ERR:account_init_version_unsupported`、`CSV_ERR:too_many_rows`、`CSV_ERR:invalid_csv`、`CSV_ERR:io`。
   - 提交/选择：`preflight_stale`、`update_selection_invalid`、写门 `FX_ERR:book_not_found`/`FX_ERR:book_deleted`/`FX_ERR:legacy_audit_pending` 等既有码。
   - 行级 `issues[].code`：`column_count`、`account_name_invalid`、`account_dup_in_file`、`account_type_invalid`、`account_icon_too_long`、`FX_ERR:currency_invalid`、`account_opening_invalid`、`account_limit_invalid`、`account_field_not_allowed`、`account_billing_date_invalid`、`account_repay_date_invalid`、`include_in_net_invalid`、`account_ambiguous`。`issues[].reason` 与错误文本只给短句，不含原始行、路径、卡号、备注或金额原文。
-  - 导出：`account_export_duplicate_name`（字面 `BridgeError.message`，不加前缀/冒号；文档提示用户先到账户管理改名或合并）。
+  - 导出：`account_export_foreign_currency`（存在非账本主币存活账户；字面 `BridgeError.message`，不加前缀/冒号；文档提示用户先到账户管理删除或停用）、`account_export_duplicate_name`（字面 `BridgeError.message`，不加前缀/冒号；文档提示用户先到账户管理改名或合并），均零文件。
 
 ## 5. 导出格式
 
 - 严格同文件格式：UTF-8 BOM（可选容忍）+ 第一行 `#rstar-account-init-v1` + 第二行固定表头 + 每个存活账户一行，按 `sort,id` 升序；RFC 4180 转义。
-- 每列取值：`名称` 写账户名；`类型` 写对应中文 token；`图标` 写账户图标文本（空则空）；`币种` 写账本主币 ISO 代码；`期初余额` 写 `opening_balance_cents`（按主币小数位，含负数）；`信用卡额度` 仅信用卡且 >0 写，否则空；`账单日`/`还款日` 仅信用卡且 1..31 写，否则空；`计入净资产` 写 `是`/`否`。
+- 每列取值：`名称` 写账户名；`类型` 写对应中文 token；`图标` 写账户图标文本（空则空）；`币种` 写账本主币 ISO 代码（导出仅支持全部存活账户均为账本主币，否则先以 `account_export_foreign_currency` 阻断，避免把外币账户静默标成主币或错用小数位）；`期初余额` 写 `opening_balance_cents`（按主币小数位，含负数）；`信用卡额度` 仅信用卡且 >0 写，否则空；`账单日`/`还款日` 仅信用卡且 1..31 写，否则空；`计入净资产` 写 `是`/`否`。
 - **不导出**余额、账户 id、卡号、到期日、共享额度组、备注、其它信息等字段；不写其它账本数据。
-- 阻断边界：只检查同账本存活账户，`trim(name)` 相同 ≥2 即阻断；软删账号不计数，跨账本同名不影响；改名/合并后重新导出通过。导出→空账本导入可一次建齐（在无同名阻断前提下）；导出→同账本再导入默认全部保持不动、不叠加期初。
+- 阻断边界：只检查同账本存活账户；任一存活账户币种非账本主币先以 `account_export_foreign_currency` 阻断（优先于同名），`trim(name)` 相同 ≥2 以 `account_export_duplicate_name` 阻断，均零文件；软删账户不计数，软删外币账户或仅 `books.currency_audit=1` 不阻断，跨账本同名/外币不影响；改名/合并或处理非主币账户后重新导出通过。导出→空账本导入可一次建齐（在无阻断前提下）；导出→同账本再导入默认全部保持不动、不叠加期初。
 - 导出格式表头不是 18/29 列标准流水表头，旧流水导入不会误认，只会返回 `CSV_ERR:invalid_header`。
 
 ## 6. 合成示例 CSV
@@ -155,15 +155,15 @@ pub fn account_init_export(dir: String, book_id: i64)
 - 示例仅演示格式；名称含逗号/引号/换行时必须按 RFC 4180 加引号并双写引号，例如 `"餐饮,账户"`。
 - 导入前 App 必须展示目标账本名并要求用户确认；预览中的名称/图标等仅用于本地确认页，不写日志/外部。
 - **App 审阅/确认/导出 UI（93-P2-11 已落地）**：
-  - 「导入账户初始化清单」选文件后只读调用 `accountInitPreflight`，确认前不调用提交、不写库/批次/指纹；审阅页显示「将应用到：<账本名>」（取预检返回的当前账本名）与默认未勾选的目标确认、文件名、`total/createCount/keepCount/updateCandidateCount/invalidRows` 五计数；`items` 以虚拟滚动列表展示行号、名称、账户类型短标签、图标（空不显示占位）、币种、期初与信用卡额度（整数分格式化，0 额度显示「无」）、账单日/还款日（0 显示「无」）、是否计入净资产与动作标签；`openingIgnored=true` 的已有账户显著提示「已有账户：期初不修改」。
+  - 「导入账户初始化清单」选文件后只读调用 `accountInitPreflight`，确认前不调用提交、不写库/批次/指纹；审阅页显示「将应用到：<账本名>」（取预检返回的当前账本名）与默认未勾选的目标确认、文件名、`total/createCount/keepCount/updateCandidateCount/invalidRows` 五计数；`items` 以虚拟滚动列表展示行号、名称、账户类型短标签、图标（空不显示占位）、币种、期初与信用卡额度（按当前 `CurrencyScope` 币种小数位格式化，0 位币种如 JPY/KRW 输出整数主单位、2 位输出两位小数；0 额度显示「无」）、账单日/还款日（0 显示「无」）、是否计入净资产与动作标签；`openingIgnored=true` 的已有账户显著提示「已有账户：期初不修改」。
   - 只有 `UpdateCandidate` 行显示默认未勾选的「更新此账户属性」复选框；提交 `accountInitCommit(path, expectedSourceSha256, updateExistingNames)` 时名单按 `items` 顺序取 trim 后名称去重，只含已勾选且有效的已有账户。`invalidRows>0` 显示「清单有错误，修正源文件后重新导入」与脱敏 `issues`（行号+本地化短句、可展开 `reason`，最多 200 条，不提供跳过勾选）并禁用提交；`total<=0` 或 `items` 为空提示无账户并禁用提交。页面仅显示顺序流程提示，不承诺与流水同事务合并，不提供撤销账户初始化按钮。
   - 仅目标已确认、`invalidRows==0`、`total>0` 且列表非空时可确认；提交中显示进度并禁用操作。成功显示「新建 X，更新 Y，保持不动 Z」与总数、轻提示成功并关闭审阅，不调用批次刷新、不写导入批次、不提供撤销；仅 `cacheCopy=true` 的缓存副本在取消/成功/离页时清理，用户源文件不删。
   - 提交返回 `invalidRows>0` 报告按失败零写入处理（显示本地化 issues、不显示成功）；`preflight_stale`（「文件已变化，请重新预检后再确认」+ 重新预检）、`update_selection_invalid`、各文件/行/FX 错误、`*_version_unsupported`（「此文件需要新版 Rstar，请升级后再导入」）与未知码均映射本地化短句，不回显原始码/路径/异常原文。
-  - 「导出账户初始化清单」只读调用 `accountInitExport(dir, bookId)`（当前账本 id、现有备份目录与 SAF 保存，建议名 `rstar-account-init-v1.csv`）；成功提示已导出账户数，取消保存提示已取消并清理临时文件；`account_export_duplicate_name` 字面码本地化提示「有同名存活账户，请先到账户管理改名或合并后再导出」，零文件、不调用保存；其它导出错误本地化兜底。
+  - 「导出账户初始化清单」只读调用 `accountInitExport(dir, bookId)`（当前账本 id、现有备份目录与 SAF 保存，建议名 `rstar-account-init-v1.csv`）；成功提示已导出账户数，取消保存提示已取消并清理临时文件；`account_export_foreign_currency` 字面码本地化提示「有非账本主币的存活账户，请先到账户管理删除或停用后再导出」、`account_export_duplicate_name` 字面码本地化提示「有同名存活账户，请先到账户管理改名或合并后再导出」（错误页与轻提示一致，不回显原始码），零文件、不调用保存；其它导出错误本地化兜底。
   - 回归见 `app/test/account_init_ui_test.dart`、`app/test/export_notice_ui_test.dart`、`app/test/l10n_test.dart`；真机/模拟器截图因本次无设备未执行（如实记录）。
 
 ## 7. 验收与测试位置
 
-- Storage 回归：`crates/rstar-storage/tests/account_init.rs`（8 类型/字段/主币/负零期初、已有默认保持与显式更新、幂等重跑、行级与文件级负例零写入、SHA/更新名单错误、SQLite trigger 注入 insert/update 回滚、导出往返与脱敏/同名阻断/软删与跨账本隔离、零位小数币种）。
-- Bridge 回归：`crates/rstar-bridge/src/api/tests/item93_p2_7_tests.rs`（当前账本预检只读/提交/幂等、行错报告零写入、无效名单与文件错误前缀、导出/同名字面错误零文件/空账本往返/隐私字段省略、先初始化再流水与先 Q2 建账户再初始化顺序衔接、当前账本切换与旧外币只读写门拒绝）。
+- Storage 回归：`crates/rstar-storage/tests/account_init.rs`（8 类型/字段/主币/负零期初、已有默认保持与显式更新、幂等重跑、行级与文件级负例零写入、SHA/更新名单错误、SQLite trigger 注入 insert/update 回滚、导出往返与脱敏/同名阻断/软删与跨账本隔离、外币存活账户阻断与软删/`currency_audit=1`/跨账本不阻断、零位小数币种）。
+- Bridge 回归：`crates/rstar-bridge/src/api/tests/item93_p2_7_tests.rs`（当前账本预检只读/提交/幂等、行错报告零写入、无效名单与文件错误前缀、导出/同名字面错误零文件/空账本往返/隐私字段省略、外币字面码无前缀零文件且软删后导出恢复、先初始化再流水与先 Q2 建账户再初始化顺序衔接、当前账本切换与旧外币只读写门拒绝）。
 - FRB 生成物、双 ABI `.so` 与 `scripts/native-artifacts.lock` 随本卡刷新；`scripts/test-floor.txt` 只升。页面 UI 与中英文案接线已由 93-P2-11 落地（见 §6 与上述回归），Skill 模板/校验/教程归 93-P2-8；真机截图因无设备未执行。

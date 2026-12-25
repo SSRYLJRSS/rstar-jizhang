@@ -1119,3 +1119,86 @@ fn zero_decimal_book_currency_uses_strict_whole_units() {
     assert_eq!(roundtrip.currency_id, jpy_id);
     assert_eq!(roundtrip.opening_balance_cents, 12_300);
 }
+
+#[test]
+fn export_blocks_live_foreign_currency_account_and_ignores_deleted_or_other_books() {
+    let conn = seeded();
+    let usd_id: i64 = conn
+        .query_row(
+            "SELECT id FROM currencies WHERE code = 'USD' AND deleted = 0",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let book_a = empty_book(&conn, "主币账本", 0);
+    let book_b = empty_book(&conn, "外币账本", 0);
+    let home_id = AccountRepo::new(&conn)
+        .insert(&Account {
+            book_id: book_a,
+            name: "同名".to_string(),
+            currency_id: 0,
+            ..Default::default()
+        })
+        .unwrap();
+    // 跨账本的外币账户不影响 book_a。
+    AccountRepo::new(&conn)
+        .insert(&Account {
+            book_id: book_b,
+            name: "别账本美元".to_string(),
+            currency_id: usd_id,
+            ..Default::default()
+        })
+        .unwrap();
+    let foreign_id = AccountRepo::new(&conn)
+        .insert(&Account {
+            book_id: book_a,
+            name: "美元账户".to_string(),
+            currency_id: usd_id,
+            ..Default::default()
+        })
+        .unwrap();
+    // 同时有同名存活账户时先报外币阻断（币种是格式前提）。
+    AccountRepo::new(&conn)
+        .insert(&Account {
+            book_id: book_a,
+            name: " 同名 ".to_string(),
+            currency_id: 0,
+            ..Default::default()
+        })
+        .unwrap();
+    let err = err_text(account_init_csv(&conn, book_a));
+    assert!(err.contains("account_export_foreign_currency"), "{err}");
+    assert!(!err.contains("account_export_duplicate_name"), "{err}");
+
+    // 软删外币与软删重名后，即便 currency_audit=1 也不阻断导出。
+    AccountRepo::new(&conn).soft_delete(foreign_id).unwrap();
+    conn.execute(
+        "UPDATE accounts SET deleted = 1 WHERE book_id = ?1 AND name = ' 同名 '",
+        [book_a],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE books SET currency_audit = 1 WHERE id = ?1",
+        [book_a],
+    )
+    .unwrap();
+    let (content, count) = account_init_csv(&conn, book_a).unwrap();
+    assert_eq!(count, 1);
+    assert!(content.contains("同名,现金"), "{content}");
+    assert_eq!(AccountRepo::new(&conn).get(home_id).unwrap().currency_id, 0);
+
+    // 该外币账号仍存活时（仅 currency_audit=0）同样阻断，证明不依赖 audit 标记。
+    let book_c = empty_book(&conn, "审计零账本", 0);
+    AccountRepo::new(&conn)
+        .insert(&Account {
+            book_id: book_c,
+            name: "美元账户C".to_string(),
+            currency_id: usd_id,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_err(
+        account_init_csv(&conn, book_c),
+        "account_export_foreign_currency",
+    );
+}

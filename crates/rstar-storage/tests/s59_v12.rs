@@ -790,3 +790,89 @@ fn v12_confirm_migration_flow_fk_and_token() {
     schema_db.execute_batch("COMMIT;").unwrap();
     assert_eq!(current_version(&schema_db).unwrap(), 11);
 }
+
+#[test]
+fn v12_preview_share_summary_formats_by_currency_decimals() {
+    // 默认 CNY 两位：relation 与 legacy JSON 分摊都按元展示。
+    let conn = v11_fixture();
+    add_detail(&conn, 10, 0, 10000, "NULL, NULL, 0, NULL");
+    add_rel(&conn, 10, 1, 5000);
+    add_rel(&conn, 10, 2, 5000);
+    add_detail(&conn, 11, 0, 3000, "NULL, NULL, 0, NULL");
+    conn.execute(
+        "UPDATE details SET member_amount_json='{\"data\":[{\"memberId\":1,\"amount\":2500},{\"memberId\":2}]}' WHERE id=11",
+        [],
+    )
+    .unwrap();
+    add_detail(&conn, 12, 0, 4000, "NULL, NULL, 0, NULL");
+    conn.execute(
+        "UPDATE details SET member_amount_json='not json' WHERE id=12",
+        [],
+    )
+    .unwrap();
+    let cls = classify_v11(&conn).unwrap();
+    let summary = |id: i64| -> String {
+        cls.preview
+            .deleted_details
+            .iter()
+            .find(|d| d.id == id)
+            .map(|d| d.share_summary.clone())
+            .unwrap()
+    };
+    assert_eq!(summary(10), "自己:50.00, 家人:50.00");
+    assert_eq!(summary(11), "自己:25.00, ?");
+    assert_eq!(summary(12), "");
+    assert_eq!(
+        cls.preview
+            .deleted_details
+            .iter()
+            .find(|d| d.id == 12)
+            .unwrap()
+            .reason_code,
+        "corrupt_share"
+    );
+
+    // 0 位币种（JPY 账本主币）：currency_id=0 跟主币，显式币种同样 0 位；
+    // 缺失币种记录时回退账本主币，再回退两位。
+    let jpy = v11_fixture();
+    jpy.execute(
+        "INSERT INTO currencies(id, code, name, decimals) VALUES (2, 'JPY', '日元', 0), (3, 'USD', '美元', 2)",
+        [],
+    )
+    .unwrap();
+    jpy.execute("UPDATE books SET currency_id = 2 WHERE id = 1", [])
+        .unwrap();
+    add_detail(&jpy, 20, 0, 12300, "NULL, NULL, 0, NULL");
+    add_rel(&jpy, 20, 1, 12300);
+    add_rel(&jpy, 20, 2, 0);
+    add_detail(&jpy, 21, 0, 12300, "NULL, NULL, 0, NULL");
+    jpy.execute("UPDATE details SET currency_id = 2 WHERE id = 21", [])
+        .unwrap();
+    add_rel(&jpy, 21, 1, 12300);
+    add_rel(&jpy, 21, 2, 0);
+    add_detail(&jpy, 22, 0, 12300, "NULL, NULL, 0, NULL");
+    jpy.execute("UPDATE details SET currency_id = 999 WHERE id = 22", [])
+        .unwrap();
+    add_rel(&jpy, 22, 1, 12300);
+    add_rel(&jpy, 22, 2, 0);
+    // 显式 USD 两位币种仍按两位展示。
+    add_detail(&jpy, 23, 0, 12300, "NULL, NULL, 0, NULL");
+    jpy.execute("UPDATE details SET currency_id = 3 WHERE id = 23", [])
+        .unwrap();
+    add_rel(&jpy, 23, 1, 12300);
+    add_rel(&jpy, 23, 2, 0);
+    let jpy_cls = classify_v11(&jpy).unwrap();
+    let jpy_summary = |id: i64| -> String {
+        jpy_cls
+            .preview
+            .deleted_details
+            .iter()
+            .find(|d| d.id == id)
+            .map(|d| d.share_summary.clone())
+            .unwrap()
+    };
+    assert_eq!(jpy_summary(20), "自己:123, 家人:0");
+    assert_eq!(jpy_summary(21), "自己:123, 家人:0");
+    assert_eq!(jpy_summary(22), "自己:123, 家人:0");
+    assert_eq!(jpy_summary(23), "自己:123.00, 家人:0.00");
+}

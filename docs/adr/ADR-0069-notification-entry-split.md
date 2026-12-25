@@ -69,7 +69,11 @@ owner 2026-12-12 定下语义：通知栏入口与自动记账拆成两个开关
    行，`contentTitle` 仍用完整标题供 TalkBack 与 `dumpsys` 判定。
 10. **系统备份排除 `auto_prefs`**：入口/暂停/镜像是设备本地通知状态，被自动
     备份带到新设备会出现「新设备默认暂停/入口关闭」；API 30 及以下用
-    `fullBackupContent`，API 31+ 用 `data_extraction_rules`。
+    `fullBackupContent`，API 31+ 用 `data_extraction_rules`。账本库
+    `files/ledger.db`（及 SQLite 伴生文件，含云盘 OAuth 凭据与私密明细）、
+    `files/rstar-photos/`、`files/quarantine/` 同样不随系统云备份/换机迁移：
+    manifest 设 `android:allowBackup="false"` 关掉自动备份，并在两套规则文件里
+    显式排除作为兜底（隐藏回滚/救援文件名不固定，由关闭自动备份兜住）。
 11. **单点写入**：平台通道、接收器都只调用 `AutoStateBridge`；写偏好后由它刷新
     id=2 卡片。`RstarAccessibilityService` 只把 `sInstance` 改为包内可见，行数仍为 209。
 

@@ -520,6 +520,7 @@ String detailTypeName(int detailType, RstarStrings s) => switch (detailType) {
   1 => s.kindIncome,
   2 => s.kindTransfer,
   3 => s.kindLoan,
+  4 => s.refundLabel,
   _ => s.kindExpense, // 系统行正常不会出现在记账流；兜底无碍
 };
 

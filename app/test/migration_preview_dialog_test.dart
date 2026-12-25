@@ -56,6 +56,7 @@ MigrationPreviewDto _preview({
 
 DeletedDetailDto _deleted({
   int id = 9,
+  int detailType = 0,
   int amountCents = 1500,
   String bookName = '合成账本',
   String currencyName = '',
@@ -65,7 +66,7 @@ DeletedDetailDto _deleted({
   id: id,
   bookName: bookName,
   timeMs: DateTime(2026, 12, 1, 12, 30).millisecondsSinceEpoch,
-  detailType: 0,
+  detailType: detailType,
   amountCents: amountCents,
   currencyId: 0,
   currencyName: currencyName,
@@ -159,6 +160,47 @@ Future<void> _saveShot(WidgetTester tester, GlobalKey key, String name) async {
 void main() {
   setUp(() {
     useNetworkGateForTest();
+  });
+
+  testWidgets('退款子单显示退款标签，分摊金额按已格式化文本展示', (tester) async {
+    final preview = _preview(
+      deleted: <DeletedDetailDto>[
+        _deleted(
+          detailType: 4,
+          amountCents: 2000,
+          shareSummary: '自己:50.00, 朋友:50.00',
+          reasonCode: 'refund_cascade',
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      _host(
+        MigrationPreviewDialog(
+          preview: preview,
+          onConfirm: () async {},
+          onCancel: () async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('退款 ·'), findsOneWidget);
+    expect(find.textContaining('自己:50.00, 朋友:50.00'), findsOneWidget);
+    expect(find.textContaining('支出 ·'), findsNothing);
+
+    await tester.pumpWidget(
+      _host(
+        MigrationPreviewDialog(
+          key: UniqueKey(),
+          preview: preview,
+          onConfirm: () async {},
+          onCancel: () async {},
+        ),
+        locale: const Locale('en'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Refund ·'), findsOneWidget);
+    expect(find.textContaining('Expense ·'), findsNothing);
   });
 
   testWidgets('仅标签清理的用户也弹公告，只显示标签商家分区', (tester) async {

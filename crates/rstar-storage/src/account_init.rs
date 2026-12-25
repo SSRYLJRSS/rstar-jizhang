@@ -26,6 +26,8 @@ pub const FILE_MARKER: &str = "#rstar-account-init-v1";
 pub const HEADER_LINE: &str = "名称,类型,图标,币种,期初余额,信用卡额度,账单日,还款日,计入净资产";
 /// 导出前同账本存活同名阻断的稳定错误码（字面值，不加容器前缀）。
 pub const EXPORT_DUPLICATE_NAME: &str = "account_export_duplicate_name";
+/// 导出前存在非账本主币存活账户的稳定错误码（字面值，不加容器前缀）。
+pub const EXPORT_FOREIGN_CURRENCY: &str = "account_export_foreign_currency";
 /// 账户初始化包大小上限（64 MiB）。
 pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// 数据行上限；空行不计数。
@@ -726,13 +728,21 @@ fn account_csv_row(account: &Account, main: &MainCurrency) -> Result<String, Sto
     Ok(out)
 }
 
-/// 生成当前账本账户初始化包 CSV；存在 trim 后同名存活账户时零文件阻断。
+/// 生成当前账本账户初始化包 CSV；存在非主币存活账户或 trim 后同名存活账户时零文件阻断。
 ///
 /// 返回 `(CSV 文本, 数据行数)`。只读，不写 DB/config/批次；不含余额、id、卡号等字段。
+/// 导出格式只写账本主币，故非主币存活账户必须先阻断；指向已软删账户/其他账本的
+/// 币种差异不阻断。`books.currency_audit` 也可能由已删除的币种明细或汇率触发，
+/// 不能代表当前存活账户的币种构成，这里只按存活账户行判断。
 pub fn account_init_csv(conn: &Connection, book_id: i64) -> Result<(String, usize), StorageError> {
     let book = BookRepo::new(conn).get(book_id)?;
     let main = load_main_currency(conn, &book)?;
     let accounts = AccountRepo::new(conn).list_by_book(book_id)?;
+    for account in &accounts {
+        if account.currency_id != main.id {
+            return Err(StorageError::Invalid(EXPORT_FOREIGN_CURRENCY.to_string()));
+        }
+    }
     let mut counts: HashMap<&str, usize> = HashMap::new();
     for account in &accounts {
         let key = account.name.trim();

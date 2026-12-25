@@ -203,6 +203,36 @@ mod tests {
     }
 
     #[test]
+    fn dot_terminated_prefix_overrides_match_package_boundary() {
+        let o = Overrides {
+            loaded: true,
+            apps: vec![AppOverride {
+                pkg_spec: "com.ss.android.ugc.".to_string(),
+                ignore_version: true,
+            }],
+            scenes: vec![SceneOverride {
+                pkg_spec: "com.ss.android.ugc.".to_string(),
+                scene_id: "douyin.bill_detail".to_string(),
+                enabled: Some(false),
+                modes_off: vec![RuleMode::A11y],
+            }],
+            version_groups: vec![],
+        };
+        assert!(o.ignore_version("com.ss.android.ugc.aweme"));
+        assert!(o.ignore_version("com.ss.android.ugc.aweme.lite"));
+        assert!(!o.ignore_version("com.ss.android.ugc"));
+        assert!(!o.ignore_version("com.ss.android.ugcx"));
+        assert!(!o.scene_enabled("com.ss.android.ugc.aweme", "douyin.bill_detail"));
+        assert!(!o.mode_enabled(
+            "com.ss.android.ugc.aweme",
+            "douyin.bill_detail",
+            RuleMode::A11y
+        ));
+        assert!(o.scene_enabled("com.ss.android.ugc", "douyin.bill_detail"));
+        assert!(o.scene_enabled("com.ss.android.ugc.aweme", "other.scene"));
+    }
+
+    #[test]
     fn exact_package_case_is_preserved() {
         let o = Overrides {
             loaded: true,

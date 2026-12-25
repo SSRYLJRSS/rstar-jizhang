@@ -2493,9 +2493,12 @@ void main() {
       await tester.tap(find.text('open-fee'));
       await tester.pumpAndSettle();
       await _scrollThrough(tester, reason: '英文年费 Sheet');
+      await tester.ensureVisible(find.text(en.annualFeeTypeCount));
+      await tester.pumpAndSettle();
       await tester.tap(find.text(en.annualFeeTypeCount));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: '英文年费 Sheet 切换类型');
+      expect(find.text(en.annualFeeCount), findsOneWidget);
 
       api.config[kReportViewsKey] = jsonEncode(<Map<String, Object?>>[
         <String, Object?>{

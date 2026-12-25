@@ -2440,6 +2440,7 @@ abstract class RstarStrings {
   String get accountInitExportFailed;
   String get accountInitErrVersionUnsupported;
   String get accountInitErrExportDuplicateName;
+  String get accountInitErrExportForeignCurrency;
   String get accountInitErrPreflightStale;
   String get accountInitErrUpdateSelectionInvalid;
   String get accountInitErrInvalidHeader;
@@ -7982,6 +7983,9 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get accountInitErrExportDuplicateName => '有同名存活账户，请先到账户管理改名或合并后再导出';
   @override
+  String get accountInitErrExportForeignCurrency =>
+      '有非账本主币的存活账户，请先到账户管理删除或停用后再导出';
+  @override
   String get accountInitErrPreflightStale => '文件已变化，请重新预检后再确认';
   @override
   String get accountInitErrUpdateSelectionInvalid => '更新选择已无效，请重新预检后再确认';
@@ -13063,6 +13067,9 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get accountInitErrExportDuplicateName =>
       'There are live accounts with the same name. Rename or merge them in account settings before exporting.';
+  @override
+  String get accountInitErrExportForeignCurrency =>
+      'There are live accounts in a currency other than the book currency. Delete or disable them in account settings before exporting.';
   @override
   String get accountInitErrPreflightStale =>
       'The file has changed. Check it again before confirming.';

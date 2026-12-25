@@ -90,7 +90,7 @@ const MEITUAN_PKGS: &[PackageSpec] = &[
     PackageSpec::Prefix("com.sankuai."),
     PackageSpec::Exact("com.dianping.v1"),
 ];
-const DOUYIN_PKGS: &[PackageSpec] = &[PackageSpec::Prefix("com.ss.android.ugc")];
+const DOUYIN_PKGS: &[PackageSpec] = &[PackageSpec::Prefix("com.ss.android.ugc.")];
 const PDD_PKGS: &[PackageSpec] = &[PackageSpec::Exact("com.xunmeng.pinduoduo")];
 const DCEP_PKGS: &[PackageSpec] = &[PackageSpec::Exact("cn.gov.pbc.dcep")];
 const UNIONPAY_PKGS: &[PackageSpec] = &[PackageSpec::Exact("com.unionpay")];
@@ -155,7 +155,7 @@ pub static CANONICAL_APPS: &[AppSpec] = &[
         key: "douyin",
         packages: DOUYIN_PKGS,
         probe_packages: &["com.ss.android.ugc.aweme"],
-        override_keys: &["com.ss.android.ugc"],
+        override_keys: &["com.ss.android.ugc."],
     },
     AppSpec {
         key: "mybank",
@@ -839,6 +839,54 @@ mod tests {
         );
         assert_eq!(app_key_for_pkg("com.tencent.mm"), Some("wechat"));
         assert_eq!(watched_app_key_for_pkg("com.tencent.mm"), Some("wechat"));
+    }
+
+    #[test]
+    fn prefix_packages_end_with_dot_and_match_package_boundary() {
+        for app in CANONICAL_APPS {
+            for spec in app.packages {
+                if let PackageSpec::Prefix(p) = spec {
+                    assert!(
+                        p.ends_with('.'),
+                        "{} prefix must end with dot: {p}",
+                        app.key
+                    );
+                    assert!(spec.matches(&format!("{p}aweme")), "{}", app.key);
+                    assert!(
+                        !spec.matches(p.trim_end_matches('.')),
+                        "{} bare prefix must not match",
+                        app.key
+                    );
+                    assert!(
+                        !spec.matches(&format!("{}x", p.trim_end_matches('.'))),
+                        "{} adjacent package name must not match",
+                        app.key
+                    );
+                }
+            }
+            for key in app.override_keys {
+                let matches_pkg = app.packages.iter().any(|spec| match spec {
+                    PackageSpec::Exact(p) => p == key,
+                    PackageSpec::Prefix(p) => p == key,
+                });
+                assert!(
+                    matches_pkg,
+                    "{} override key not in packages: {key}",
+                    app.key
+                );
+            }
+        }
+        assert_eq!(app_key_for_pkg("com.ss.android.ugc.aweme"), Some("douyin"));
+        assert_eq!(app_key_for_pkg("com.ss.android.ugc"), None);
+        assert_eq!(app_key_for_pkg("com.ss.android.ugcx"), None);
+        let Some(douyin) = canonical_app("douyin") else {
+            panic!("douyin missing from canonical catalog");
+        };
+        assert_eq!(douyin.override_keys, &["com.ss.android.ugc."]);
+        assert!(douyin
+            .packages
+            .iter()
+            .all(|spec| spec.matches("com.ss.android.ugc.aweme")));
     }
 
     #[test]
