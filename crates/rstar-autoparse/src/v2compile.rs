@@ -1167,7 +1167,7 @@ fn parse_examples(value: &JsonValue, base: &str) -> Result<(), V1RuleError> {
             return Err(err_at("invalid_json", &tf, "texts length out of range"));
         }
         for (ti, tv) in texts.iter().enumerate() {
-            check_original_string(tv, &format!("{tf}[{ti}]"), 1, 4096)?;
+            check_original_string(tv, &format!("{tf}[{ti}]"), 1, 512)?;
         }
     }
     Ok(())
@@ -1335,7 +1335,7 @@ fn parse_condition_v1(
         return Err(err_at("invalid_json", base, "selector limit exceeded"));
     }
     if let Some(tv) = value.get("text") {
-        check_original_string(tv, &format!("{base}.text"), 1, 4096)?;
+        check_original_string(tv, &format!("{base}.text"), 1, 512)?;
         return Ok(());
     }
     if let Some(pv) = value.get("pair") {
@@ -2290,6 +2290,7 @@ fn parse_ocr_ref(value: &JsonValue, field: &str, frame: &VarFrame) -> Result<(),
 
 #[derive(Default)]
 struct ExpandedSelector {
+    source: Option<String>,
     has_anchor: bool,
     has_anchor_ocr: bool,
     has_anchor_offset: bool,
@@ -2323,6 +2324,9 @@ fn expand_selector_def_info(
     } else {
         ExpandedSelector::default()
     };
+    if let Some(src) = obj.get("source").and_then(JsonValue::as_str) {
+        out.source = Some(src.to_string());
+    }
     if let Some(anchor) = obj.get("anchor") {
         out.has_anchor = true;
         out.has_anchor_ocr = anchor.get("ocr").is_some();
@@ -2368,15 +2372,33 @@ fn parse_step_select(
 
     let as_name = require_var_name(step.get("as"), &format!("{base}.as"))?;
     let sf = format!("{base}.source");
+    // §6.11 ④：若 step 省略 source，先从 where.def 提升合并 source。
+    let mut def_exp = ExpandedSelector::default();
+    let src_val_owned: Option<JsonValue> = if step.get("source").is_some() {
+        None
+    } else if let Some(wv) = step.get("where") {
+        if let Some(def_key) = as_single_key_str(wv, "def") {
+            if defs.selectors.contains_key(def_key) {
+                def_exp = expand_selector_def_info(def_key, defs, 0, &format!("{base}.where.def"))?;
+                def_exp.source.clone().map(JsonValue::String)
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let sv = step
         .get("source")
+        .or(src_val_owned.as_ref())
         .ok_or_else(|| err_at("invalid_json", &sf, "missing select source"))?;
     let src_ty = parse_source_type(sv, &sf, defs, frame, false)?;
     let Some(elem_base) = src_ty.elem_type().cloned() else {
         return Err(err_at("invalid_json", &sf, "select requires array source"));
     };
 
-    let mut def_exp = ExpandedSelector::default();
     if let Some(wv) = step.get("where") {
         if let Some(def_key) =
             parse_select_where(wv, &format!("{base}.where"), defs, frame, stats, false)?
@@ -3577,7 +3599,7 @@ fn parse_step_direction(
                         return Err(err_at("invalid_json", &kf, "tokens array too long"));
                     }
                     for (i, item) in arr.iter().enumerate() {
-                        check_original_string(item, &format!("{kf}[{i}]"), 1, MAX_TABLE_SCALARS)?;
+                        check_original_string(item, &format!("{kf}[{i}]"), 1, 4096)?;
                     }
                     if !arr.is_empty() {
                         tokens_non_empty = true;

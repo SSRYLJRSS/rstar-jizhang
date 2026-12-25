@@ -1674,6 +1674,7 @@ def _v2_expand_selector_info(def_key, defs, depth, field):
     obj = defs["selectors"].get(def_key)
     if obj is None:
         raise RuleError("invalid_json", field, "undefined selector def")
+    source_val = None
     has_anchor = False
     has_anchor_ocr = False
     has_anchor_offset = False
@@ -1687,6 +1688,7 @@ def _v2_expand_selector_info(def_key, defs, depth, field):
         nxt = _v2_single_key_str(obj["where"], "def")
         if nxt is not None:
             (
+                source_val,
                 has_anchor,
                 has_anchor_ocr,
                 has_anchor_offset,
@@ -1697,6 +1699,8 @@ def _v2_expand_selector_info(def_key, defs, depth, field):
                 after_index_var,
                 anchor_ocr_ref_var,
             ) = _v2_expand_selector_info(nxt, defs, depth + 1, field)
+    if "source" in obj:
+        source_val = jstr(obj.get("source"))
     if "anchor" in obj:
         has_anchor = True
         anc = obj["anchor"]
@@ -1714,6 +1718,7 @@ def _v2_expand_selector_info(def_key, defs, depth, field):
     if "sort" in obj:
         sort_val = jstr(obj.get("sort"))
     return (
+        source_val,
         has_anchor,
         has_anchor_ocr,
         has_anchor_offset,
@@ -2173,13 +2178,7 @@ def _v2_step_select(entries, base, mode, defs, frame, stats):
     _v2_count_selector(stats, base)
     as_name = _v2_require_var(entries, "as", base + ".as")
     sf = base + ".source"
-    if "source" not in entries:
-        raise RuleError("invalid_json", sf, "missing select source")
-    sb, _ = _v2_source_type(entries["source"], sf, defs, frame, False)
-    if not _v2_is_array(sb):
-        raise RuleError("invalid_json", sf, "select requires array source")
-    elem = sb[1]
-
+    def_source_val = None
     def_has_anchor = False
     def_has_anchor_ocr = False
     def_has_anchor_offset = False
@@ -2189,10 +2188,38 @@ def _v2_step_select(entries, base, mode, defs, frame, stats):
     def_sort = None
     def_after_index_var = None
     def_anchor_ocr_ref_var = None
+    if "source" in entries:
+        src_val = entries["source"]
+    else:
+        src_val = None
+        if "where" in entries:
+            peek_dk = _v2_single_key_str(entries["where"], "def")
+            if peek_dk is not None and peek_dk in defs["selectors"]:
+                (
+                    def_source_val,
+                    def_has_anchor,
+                    def_has_anchor_ocr,
+                    def_has_anchor_offset,
+                    def_has_top_offset,
+                    def_take,
+                    def_has_occ,
+                    def_sort,
+                    def_after_index_var,
+                    def_anchor_ocr_ref_var,
+                ) = _v2_expand_selector_info(peek_dk, defs, 0, base + ".where.def")
+                src_val = def_source_val
+        if src_val is None:
+            raise RuleError("invalid_json", sf, "missing select source")
+    sb, _ = _v2_source_type(src_val, sf, defs, frame, False)
+    if not _v2_is_array(sb):
+        raise RuleError("invalid_json", sf, "select requires array source")
+    elem = sb[1]
+
     if "where" in entries:
         dk = _v2_parse_select_where(entries["where"], base + ".where", defs, frame, stats, False)
         if dk is not None:
             (
+                def_source_val,
                 def_has_anchor,
                 def_has_anchor_ocr,
                 def_has_anchor_offset,
@@ -2779,7 +2806,7 @@ def _v2_step_direction(entries, base, mode, defs, frame):
                     if len(val) > V2_MAX_TABLE_ENTRIES:
                         raise RuleError("invalid_json", kf, "tokens array too long")
                     for i, item in enumerate(val):
-                        check_original_string_range(item, "%s[%d]" % (kf, i), 1, V2_MAX_TABLE_SCALARS)
+                        check_original_string_range(item, "%s[%d]" % (kf, i), 1, 4096)
                     if len(val) > 0:
                         any_non_empty = True
                 else:
