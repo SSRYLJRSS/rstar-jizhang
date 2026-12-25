@@ -6,6 +6,7 @@
 pub(crate) mod budget;
 pub(crate) mod defs;
 pub(crate) mod ir;
+pub(crate) mod kernels;
 pub(crate) mod source;
 pub(crate) mod value;
 
@@ -18,6 +19,13 @@ pub(crate) use budget::{
 pub(crate) use defs::{eval_table, lookup_def_value, match_tokens, TableMatch};
 #[allow(unused_imports)]
 pub(crate) use ir::*;
+#[allow(unused_imports)]
+pub(crate) use kernels::{
+    bare_cents, builtin_money, category_for_v2, dot_two, extract_number, group_total,
+    meal_category_by_hour_v2, merchant_guess, notification_amount, ocr_order_id_str,
+    ocr_signed_amount, packet_sender, pdd_split_pay, to_cents, unionpay_mixed_node,
+    unionpay_split_node, BuiltinMoneyParams, PddSplitPayState, SignKind, UnionpayState,
+};
 #[allow(unused_imports)]
 pub(crate) use source::{derive_source, OFFICIAL_PACK_ID};
 #[allow(unused_imports)]

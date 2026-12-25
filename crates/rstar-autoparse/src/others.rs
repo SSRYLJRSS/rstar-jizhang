@@ -3025,3 +3025,140 @@ mod tests {
         assert!(!is_other_package("com.eg.android.AlipayGphone"));
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod v2_kernel_parity_tests {
+    use super::*;
+    use crate::v2::budget::Budget;
+    use crate::v2::kernels::{self, UnionpayState};
+
+    fn vs(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn to_cents_and_extract_number_match_builtin() {
+        let mut b = Budget::new_event();
+        for s in [
+            "0.00",
+            "0",
+            "-0.00",
+            "12.34",
+            "-12.34",
+            "+5.60",
+            "12.345",
+            "9999999.00",
+            "10000000.00",
+            "1,234.56",
+            "abc",
+            "",
+        ] {
+            assert_eq!(
+                kernels::to_cents(s, &mut b).unwrap(),
+                to_cents(s),
+                "to_cents({s:?})"
+            );
+        }
+        for s in [
+            "",
+            "0.00",
+            "¥1,234.56元",
+            "共 12 件 3.45 元",
+            "12..3",
+            "123.",
+            ".5",
+            "a12b34.56c",
+            "无数字",
+            "99999999999.99",
+        ] {
+            assert_eq!(
+                kernels::extract_number(s, &mut b).unwrap(),
+                extract_number(s),
+                "extract_number({s:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn pdd_split_pay_matches_builtin() {
+        let mut b = Budget::new_event();
+        let cases: &[(Vec<&str>, usize)] = &[
+            (vec!["支付方式", "多多钱包：¥10.00\n微信支付：¥5.00"], 0),
+            (vec!["支付方式", "多多钱包：¥10.00", "微信支付：¥5.00"], 0),
+            (vec!["支付方式", "多多钱包：¥10.00"], 0),
+            (vec!["支付方式", "多多钱包：10.00\n微信支付：¥5.00"], 0),
+            (vec!["支付方式", "招商银行储蓄卡"], 0),
+            (vec!["支付方式"], 0),
+            (vec!["支付方式", "支付宝"], 5),
+        ];
+        for (items, idx) in cases {
+            let t = vs(items);
+            let (acct, multi) = pdd_split_pay(&t, *idx);
+            let st = kernels::pdd_split_pay(&t, Some(*idx as i64), &mut b).unwrap();
+            assert_eq!(st.account, acct, "pdd_split_pay account ({items:?}, {idx})");
+            assert_eq!(st.multi, multi, "pdd_split_pay multi ({items:?}, {idx})");
+        }
+        // 负索引 / None 边界
+        let t = vs(&["支付方式", "支付宝"]);
+        let st_neg = kernels::pdd_split_pay(&t, Some(-1), &mut b).unwrap();
+        assert!(!st_neg.multi && st_neg.account.is_none());
+        let st_none = kernels::pdd_split_pay(&t, None, &mut b).unwrap();
+        assert!(!st_none.multi && st_none.account.is_none());
+    }
+
+    #[test]
+    fn unionpay_split_node_matches_builtin_including_25_field_order() {
+        let mut b = Budget::new_event();
+        let sequences: &[&[&str]] = &[
+            &[
+                "交易状态成功 交易类型消费 商户名称星巴克 订单时间 2026-01-01 付款卡号6222****1234 -¥32.50",
+            ],
+            &[
+                "交易状态成功 交易类型信用卡还款 信用卡卡号4321 扣款时间 12:00 交易金额 ¥100.00",
+            ],
+            &[
+                "交易状态成功 乘车线路地铁1号线 支付方式云闪付 交易时间 08:30 ¥4.00",
+            ],
+            // 跨段状态延续 + 收入触发收款卡
+            &[
+                "交易状态成功 +¥200.00",
+                "收款卡招商银行",
+            ],
+            // 付款卡号 与 付款卡 顺序副作用（25 字段链）
+            &[
+                "交易状态成功 付款卡号1111",
+                "付款卡2222 订单编号999 订单金额¥5.00",
+            ],
+            &[
+                "交易状态成功 交易类型转账 商户名称店名 优惠抵扣¥1.00 银行名称工行 交易流水号123 付款凭证号456 手机号码138 面值10 用户号789 转入卡号000 转出金额10 收款方附言hi",
+            ],
+        ];
+        for seq in sequences {
+            let mut p = OtherParsed::new(BillKind::Expense);
+            let mut found = false;
+            let mut st: Option<UnionpayState> = None;
+            for node in *seq {
+                unionpay_split_node(node, &mut p, &mut found);
+                st = Some(kernels::unionpay_split_node(node, st, &mut b).unwrap());
+                assert_eq!(
+                    kernels::unionpay_mixed_node(node),
+                    node.contains("交易") && node.contains("状态") && node.contains("时间")
+                );
+            }
+            let st = st.unwrap();
+            let expected_kind = match p.kind {
+                BillKind::Expense => "expense",
+                BillKind::Income => "income",
+                BillKind::Transfer => "transfer",
+            };
+            assert_eq!(st.kind, expected_kind, "kind seq={seq:?}");
+            assert_eq!(st.account, p.account, "account seq={seq:?}");
+            assert_eq!(st.account2, p.account2, "account2 seq={seq:?}");
+            assert_eq!(st.remark, p.remark, "remark seq={seq:?}");
+            assert_eq!(st.shop, p.shop, "shop seq={seq:?}");
+            assert_eq!(st.amount, p.amount_cents, "amount seq={seq:?}");
+            assert_eq!(st.found, found, "found seq={seq:?}");
+        }
+    }
+}
