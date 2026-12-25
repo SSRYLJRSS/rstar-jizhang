@@ -241,8 +241,12 @@ pub(crate) type OcrAnchorFn<'a> = &'a mut dyn FnMut(
 
 /// 执行 P2 `select` 步骤。
 ///
-/// 严格遵循 §6.2：`afterIndex` → `where` → `anchor` → `offset` → `take`/`occurrence`/`require`，
+/// 严格遵循 §6.2：`afterIndex` → `where` → `anchor` → `take`/`occurrence`/`require` → `offset`，
 /// 全程保留原 `source` 数组的 0-based `orig_idx`。
+///
+/// - **N3 (`sort: "ocrRows"`) 契约**：由 I4 source 层按几何 `OrderedLines.order` 排序后传入，
+///   并在需要时把 `matched_index`/`participating_lines` 映射回原始 `ocr.lines` 下标。
+/// - **N10 原因码**：`exact:N` 不符固定报 `selector_ambiguous`；`anchor` + `require:"one"` 多命中固定报 `anchor_ambiguous`。
 pub(crate) fn exec_select(
     spec: &V2SelectSpec,
     source_items: &[V2Value],
@@ -302,43 +306,77 @@ pub(crate) fn exec_select(
         filtered.push((orig_idx, elem.clone()));
     }
 
-    // 2. anchor 查找
-    let mut ambig_code = ReasonCode::SelectorAmbiguous;
-    let candidates: Vec<(usize, V2Value)> = match &spec.anchor {
+    // 2. anchor 查找与 take/occurrence/require 结算（B1/B2）
+    let missing_code = match &spec.anchor {
+        Some(_) => ReasonCode::AnchorNotFound,
+        None => ReasonCode::SelectorMissing,
+    };
+    let (selected, ambig_code): (SelectOutcome, ReasonCode) = match &spec.anchor {
         None => {
-            if let Some(off) = spec.offset {
-                filtered
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(pos, _)| {
-                        apply_offset(pos, filtered.len(), off).map(|t| filtered[t].clone())
-                    })
-                    .collect()
-            } else {
-                filtered
-            }
-        }
-        Some(V2Anchor::Index { at }) => {
-            ambig_code = ReasonCode::AnchorAmbiguous;
-            let base = match at {
-                V2AnchorAt::Index(i) => {
-                    if *i < filtered.len() {
-                        Some(*i)
+            // B1：先在未平移候选上按 take/occurrence/require 求 base，再对目标叠加 offset 并检查越界。
+            let indexed: Vec<(usize, V2Value)> = filtered
+                .iter()
+                .enumerate()
+                .map(|(pos, (_, v))| (pos, v.clone()))
+                .collect();
+            let outcome = finalize_take(indexed, spec, ReasonCode::SelectorAmbiguous);
+            let shifted = match outcome {
+                SelectOutcome::Found(picked) => {
+                    if let Some(off) = spec.offset {
+                        if spec.take == Some(V2SelectTake::All) {
+                            let res: Vec<(usize, V2Value)> = picked
+                                .into_iter()
+                                .filter_map(|(pos, _)| {
+                                    apply_offset(pos, filtered.len(), off)
+                                        .map(|t| filtered[t].clone())
+                                })
+                                .collect();
+                            if res.is_empty() {
+                                SelectOutcome::NotFound
+                            } else {
+                                SelectOutcome::Found(res)
+                            }
+                        } else {
+                            let (base_pos, _) = &picked[0];
+                            match apply_offset(*base_pos, filtered.len(), off) {
+                                Some(t) => SelectOutcome::Found(vec![filtered[t].clone()]),
+                                None => SelectOutcome::NotFound,
+                            }
+                        }
                     } else {
-                        None
+                        SelectOutcome::Found(
+                            picked
+                                .into_iter()
+                                .map(|(pos, _)| filtered[pos].clone())
+                                .collect(),
+                        )
                     }
                 }
+                other => other,
+            };
+            (shifted, ReasonCode::SelectorAmbiguous)
+        }
+        Some(V2Anchor::Index { at }) => {
+            let base = match at {
+                V2AnchorAt::Index(i) => (*i < filtered.len()).then_some(*i),
                 V2AnchorAt::Last => filtered.len().checked_sub(1),
             };
-            match base.and_then(|b| apply_offset(b, filtered.len(), spec.offset.unwrap_or(0))) {
+            let candidates = match base
+                .and_then(|b| apply_offset(b, filtered.len(), spec.offset.unwrap_or(0)))
+            {
                 Some(t) => vec![filtered[t].clone()],
                 None => Vec::new(),
-            }
+            };
+            (
+                finalize_take(candidates, spec, ReasonCode::AnchorAmbiguous),
+                ReasonCode::AnchorAmbiguous,
+            )
         }
         Some(V2Anchor::Label { label, dir, offset }) => {
-            ambig_code = ReasonCode::AnchorAmbiguous;
+            // B2：保留全部标签命中位置 (pos, inline_remainder)，先结算 occurrence/require，
+            // 再解析目标位置（越界或无后续非空节点 -> NotFound，不静默丢弃前序命中）。
             let eff_off = offset.or(spec.offset).unwrap_or(0);
-            let mut hits = Vec::new();
+            let mut occurrences: Vec<(usize, V2Value)> = Vec::new();
             for (pos, (orig_idx, elem)) in filtered.iter().enumerate() {
                 budget.charge(1).map_err(StepAbort::Budget)?;
                 let Some(text) = elem_text(elem) else {
@@ -352,50 +390,107 @@ pub(crate) fn exec_select(
                 let Some(inline) = matched else {
                     continue;
                 };
-                let hit = match dir {
-                    V2AnchorDir::Next => pos
-                        .checked_add(1)
-                        .and_then(|b| apply_offset(b, filtered.len(), eff_off))
-                        .map(|t| filtered[t].clone()),
-                    V2AnchorDir::Prev => pos
-                        .checked_sub(1)
-                        .and_then(|b| apply_offset(b, filtered.len(), eff_off))
-                        .map(|t| filtered[t].clone()),
-                    V2AnchorDir::NextNonEmpty => {
-                        if let Some(rem) = inline {
-                            if eff_off == 0 {
-                                Some((*orig_idx, V2Value::String(rem)))
+                let encoded = match inline {
+                    Some(rem) => V2Value::String(rem),
+                    None => V2Value::Missing,
+                };
+                occurrences.push((
+                    pos,
+                    V2Value::Array(vec![
+                        V2Value::Int(i64::try_from(*orig_idx).unwrap_or(0)),
+                        encoded,
+                    ]),
+                ));
+            }
+            let picked = finalize_take(occurrences, spec, ReasonCode::AnchorAmbiguous);
+            let resolve_label_target =
+                |pos: usize, inline_opt: Option<&str>| -> Option<(usize, V2Value)> {
+                    let (orig_idx, _) = &filtered[pos];
+                    match dir {
+                        V2AnchorDir::Next => pos
+                            .checked_add(1)
+                            .and_then(|b| apply_offset(b, filtered.len(), eff_off))
+                            .map(|t| filtered[t].clone()),
+                        V2AnchorDir::Prev => pos
+                            .checked_sub(1)
+                            .and_then(|b| apply_offset(b, filtered.len(), eff_off))
+                            .map(|t| filtered[t].clone()),
+                        V2AnchorDir::NextNonEmpty => {
+                            if let Some(rem) = inline_opt {
+                                if eff_off == 0 {
+                                    Some((*orig_idx, V2Value::String(rem.to_string())))
+                                } else {
+                                    apply_offset(pos, filtered.len(), eff_off)
+                                        .map(|t| filtered[t].clone())
+                                }
                             } else {
-                                apply_offset(pos, filtered.len(), eff_off)
+                                let next_ne = filtered
+                                    .iter()
+                                    .enumerate()
+                                    .skip(pos + 1)
+                                    .find(|(_, (_, e))| {
+                                        elem_text(e).is_some_and(|s| !s.trim().is_empty())
+                                    })
+                                    .map(|(idx, _)| idx);
+                                next_ne
+                                    .and_then(|b| apply_offset(b, filtered.len(), eff_off))
                                     .map(|t| filtered[t].clone())
                             }
-                        } else {
-                            let next_ne = filtered
-                                .iter()
-                                .enumerate()
-                                .skip(pos + 1)
-                                .find(|(_, (_, e))| {
-                                    elem_text(e).is_some_and(|s| !s.trim().is_empty())
-                                })
-                                .map(|(idx, _)| idx);
-                            next_ne
-                                .and_then(|b| apply_offset(b, filtered.len(), eff_off))
-                                .map(|t| filtered[t].clone())
                         }
                     }
                 };
-                if let Some(h) = hit {
-                    hits.push(h);
+            let resolved = match picked {
+                SelectOutcome::Found(items) => {
+                    if spec.take == Some(V2SelectTake::All) {
+                        if items.len() > MAX_TAKE_ALL {
+                            budget.mark_exceeded();
+                            return Err(StepAbort::Reason {
+                                code: ReasonCode::BudgetExceeded,
+                                text: None,
+                            });
+                        }
+                        let mut out = Vec::new();
+                        for (pos, meta) in items {
+                            let inline_opt = match &meta {
+                                V2Value::Array(pair) => match pair.get(1) {
+                                    Some(V2Value::String(s)) => Some(s.as_str()),
+                                    _ => None,
+                                },
+                                _ => None,
+                            };
+                            if let Some(h) = resolve_label_target(pos, inline_opt) {
+                                out.push(h);
+                            }
+                        }
+                        if out.is_empty() {
+                            SelectOutcome::NotFound
+                        } else {
+                            SelectOutcome::Found(out)
+                        }
+                    } else {
+                        let (pos, meta) = &items[0];
+                        let inline_opt = match meta {
+                            V2Value::Array(pair) => match pair.get(1) {
+                                Some(V2Value::String(s)) => Some(s.as_str()),
+                                _ => None,
+                            },
+                            _ => None,
+                        };
+                        match resolve_label_target(*pos, inline_opt) {
+                            Some(h) => SelectOutcome::Found(vec![h]),
+                            None => SelectOutcome::NotFound,
+                        }
+                    }
                 }
-            }
-            hits
+                other => other,
+            };
+            (resolved, ReasonCode::AnchorAmbiguous)
         }
         Some(V2Anchor::Ocr {
             ocr,
             reference,
             terminal,
         }) => {
-            ambig_code = ReasonCode::AnchorAmbiguous;
             let ref_idx = match reference {
                 crate::v2::ir::V2IndexOrVar::Lit(n) => Some(*n),
                 crate::v2::ir::V2IndexOrVar::Var(p) => match resolve_path(frame, ctx, p) {
@@ -403,7 +498,7 @@ pub(crate) fn exec_select(
                     _ => None,
                 },
             };
-            match (ref_idx, ocr_anchor) {
+            let candidates = match (ref_idx, ocr_anchor) {
                 (Some(idx), Some(cb)) => {
                     match cb(*ocr, idx, terminal.as_deref(), budget).map_err(StepAbort::Budget)? {
                         Some((orig_idx, text)) => vec![(orig_idx, V2Value::String(text))],
@@ -411,16 +506,17 @@ pub(crate) fn exec_select(
                     }
                 }
                 _ => Vec::new(),
-            }
+            };
+            (
+                finalize_take(candidates, spec, ReasonCode::AnchorAmbiguous),
+                ReasonCode::AnchorAmbiguous,
+            )
         }
     };
+    let _ = ambig_code;
 
-    // 3. take / occurrence / require 收敛
-    let missing_code = match &spec.anchor {
-        Some(_) => ReasonCode::AnchorNotFound,
-        None => ReasonCode::SelectorMissing,
-    };
-    match finalize_take(candidates, spec, ambig_code) {
+    // 3. 输出收敛
+    match selected {
         SelectOutcome::NotFound => resolve_missing(spec, missing_code),
         SelectOutcome::Ambiguous(code) => Err(StepAbort::Reason { code, text: None }),
         SelectOutcome::Found(items) => {
@@ -562,6 +658,133 @@ mod tests {
             exec_select(
                 &rej_miss,
                 &items,
+                &frame,
+                &ctx,
+                &mut b,
+                |_, _, _| Ok(true),
+                None
+            )
+            .unwrap()
+            .value,
+            Some(V2Value::Missing)
+        );
+    }
+
+    #[test]
+    fn offset_without_anchor_and_label_anchor_occurrence_b1_b2() {
+        let frame = BTreeMap::new();
+        let ctx = V2RuntimeCtx::default();
+        let abc: Vec<V2Value> = ["A", "B", "C"]
+            .into_iter()
+            .map(|s| V2Value::String(s.into()))
+            .collect();
+
+        // B1：[A,B,C]、offset=-1、take=first -> b=0, target=-1 -> missing
+        let mut b = Budget::new_event();
+        let neg_first = V2SelectSpec {
+            offset: Some(-1),
+            ..base_select()
+        };
+        assert_eq!(
+            exec_select(
+                &neg_first,
+                &abc,
+                &frame,
+                &ctx,
+                &mut b,
+                |_, _, _| Ok(true),
+                None
+            )
+            .unwrap()
+            .value,
+            Some(V2Value::Missing)
+        );
+        // B1：[A,B,C]、offset=+1、take=last -> b=2, target=3 -> missing
+        let pos_last = V2SelectSpec {
+            offset: Some(1),
+            take: Some(V2SelectTake::Last),
+            ..base_select()
+        };
+        assert_eq!(
+            exec_select(
+                &pos_last,
+                &abc,
+                &frame,
+                &ctx,
+                &mut b,
+                |_, _, _| Ok(true),
+                None
+            )
+            .unwrap()
+            .value,
+            Some(V2Value::Missing)
+        );
+        // B1：[A,B,C]、occurrence=2、offset=-1 -> b=1, target=0 -> A
+        let occ_off = V2SelectSpec {
+            occurrence: Some(2),
+            offset: Some(-1),
+            ..base_select()
+        };
+        assert_eq!(
+            exec_select(
+                &occ_off,
+                &abc,
+                &frame,
+                &ctx,
+                &mut b,
+                |_, _, _| Ok(true),
+                None
+            )
+            .unwrap()
+            .value,
+            Some(V2Value::String("A".into()))
+        );
+
+        // B2：标签命中 2 次，其中第 1 次在末尾无 next ->
+        // require: one 仍判 AnchorAmbiguous；take: first 取第 1 个命中并因越界返回 Missing；occurrence: 2 取第 2 个命中
+        let label_items: Vec<V2Value> = ["标签", "值1", "标签"]
+            .into_iter()
+            .map(|s| V2Value::String(s.into()))
+            .collect();
+        let lbl_one = V2SelectSpec {
+            anchor: Some(V2Anchor::Label {
+                label: "标签".into(),
+                dir: V2AnchorDir::Next,
+                offset: None,
+            }),
+            require: Some(V2SelectRequire::One),
+            ..base_select()
+        };
+        assert_eq!(
+            exec_select(
+                &lbl_one,
+                &label_items,
+                &frame,
+                &ctx,
+                &mut b,
+                |_, _, _| Ok(true),
+                None
+            )
+            .unwrap_err(),
+            StepAbort::Reason {
+                code: ReasonCode::AnchorAmbiguous,
+                text: None
+            }
+        );
+        // 第 1 个命中在 index 0（有值 "值1"），第 2 个命中在 index 2（越界 -> Missing）
+        let lbl_occ2 = V2SelectSpec {
+            anchor: Some(V2Anchor::Label {
+                label: "标签".into(),
+                dir: V2AnchorDir::Next,
+                offset: None,
+            }),
+            occurrence: Some(2),
+            ..base_select()
+        };
+        assert_eq!(
+            exec_select(
+                &lbl_occ2,
+                &label_items,
                 &frame,
                 &ctx,
                 &mut b,

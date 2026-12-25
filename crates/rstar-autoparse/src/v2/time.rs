@@ -76,15 +76,13 @@ fn read_uint(chars: &[char], i: &mut usize, min: usize, max: usize) -> Option<u3
     Some(v)
 }
 
-fn normalize_fullwidth_time(s: &str) -> String {
+/// §6.7 `englishOcrTime` 全角数字归一（B6：仅归一全角数字，不改破折号/冒号/斜杠）。
+fn normalize_fullwidth_digits(s: &str) -> String {
     s.chars()
         .map(|c| match c {
             '\u{FF10}'..='\u{FF19}' => {
                 char::from_u32(c as u32 - 0xFF10 + u32::from(b'0')).unwrap_or(c)
             }
-            '\u{FF0D}' | '−' | '—' | '–' => '-',
-            '\u{FF1A}' => ':',
-            '\u{FF0F}' => '/',
             _ => c,
         })
         .collect()
@@ -144,11 +142,15 @@ pub(crate) fn parse_v1_datetime_utc8(s: &str) -> Option<i64> {
     local_ms.checked_sub(UTC_PLUS_8_MS)
 }
 
-/// §6.7 `englishOcrTime`：要求日期 + `HH:MM`（秒可选），分隔符 `-`/`/` 一致，
-/// 全角数字归一，仅允许尾随空白，年份 `1900..=2100`。
+/// §6.7 `englishOcrTime`：要求日期 + 单个 ASCII 空格 + `HH:MM`（秒可选），
+/// 分隔符 `-`/`/` 一致，仅归一全角数字，**拒绝前导空白/`T`/多空格/全角 `:`/`/`/`−`**，
+/// 仅允许尾随空白，年份 `1900..=2100`。
 pub(crate) fn parse_english_ocr_time(s: &str, utc_offset_ms: i64) -> Option<i64> {
-    let normalized = normalize_fullwidth_time(s);
-    let chars: Vec<char> = normalized.trim_start().chars().collect();
+    let normalized = normalize_fullwidth_digits(s);
+    let chars: Vec<char> = normalized.chars().collect();
+    if chars.first().is_some_and(|c| c.is_whitespace()) {
+        return None;
+    }
     let mut i = 0usize;
     let year = i64::from(read_uint(&chars, &mut i, 4, 4)?);
     if !(1900..=2100).contains(&year) {
@@ -168,13 +170,10 @@ pub(crate) fn parse_english_ocr_time(s: &str, utc_offset_ms: i64) -> Option<i64>
     if !(1..=12).contains(&month) || day == 0 || day > days_in_month(year, month) {
         return None;
     }
-    let before_time = i;
-    while matches!(chars.get(i), Some(' ' | '\u{3000}' | '\t' | 'T')) {
-        i += 1;
-    }
-    if i == before_time {
+    if chars.get(i) != Some(&' ') {
         return None;
     }
+    i += 1;
     let hour = i64::from(read_uint(&chars, &mut i, 1, 2)?);
     if chars.get(i) != Some(&':') {
         return None;
@@ -262,7 +261,69 @@ fn find_english_ocr_time_in_texts(
     Ok(None)
 }
 
-fn find_custom_labeled_builtin_time(
+/// 逐字等价 `common::page_time_ms` 且额外采集命中 OCR 行下标（B5）。
+fn parse_local_datetime_builtin(s: &str, utc_offset_ms: i64) -> Option<i64> {
+    let chars: Vec<char> = s.trim().chars().collect();
+    let mut i = 0usize;
+    let year = i64::from(read_uint(&chars, &mut i, 4, 4)?);
+    if !(1900..=2100).contains(&year) {
+        return None;
+    }
+    let sep = *chars.get(i)?;
+    i += 1;
+    let (month, day) = if sep == '年' {
+        let m = read_uint(&chars, &mut i, 1, 2)?;
+        if chars.get(i) != Some(&'月') {
+            return None;
+        }
+        i += 1;
+        let d = read_uint(&chars, &mut i, 1, 2)?;
+        if chars.get(i) != Some(&'日') {
+            return None;
+        }
+        i += 1;
+        (m, d)
+    } else if sep == '-' || sep == '/' {
+        let m = read_uint(&chars, &mut i, 1, 2)?;
+        if chars.get(i) != Some(&sep) {
+            return None;
+        }
+        i += 1;
+        let d = read_uint(&chars, &mut i, 1, 2)?;
+        (m, d)
+    } else {
+        return None;
+    };
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    while matches!(chars.get(i), Some(' ' | '\u{3000}' | '\t' | 'T')) {
+        i += 1;
+    }
+    let (mut hour, mut minute, mut second) = (0i64, 0i64, 0i64);
+    if i < chars.len() {
+        hour = i64::from(read_uint(&chars, &mut i, 1, 2)?);
+        if chars.get(i) != Some(&':') {
+            return None;
+        }
+        i += 1;
+        minute = i64::from(read_uint(&chars, &mut i, 1, 2)?);
+        if chars.get(i) == Some(&':') {
+            i += 1;
+            second = i64::from(read_uint(&chars, &mut i, 1, 2)?);
+        }
+    }
+    if hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    let days = days_from_civil(year, month, day);
+    let local_ms = days
+        .checked_mul(86_400_000)?
+        .checked_add((hour * 3600 + minute * 60 + second) * 1000)?;
+    local_ms.checked_sub(utc_offset_ms)
+}
+
+fn find_builtin_page_time_with_lines(
     texts: &[String],
     labels: &[&str],
     utc_offset_ms: i64,
@@ -278,8 +339,7 @@ fn find_custom_labeled_builtin_time(
                     || after.starts_with(|c: char| c.is_ascii_digit());
                 if starts_value {
                     let rest = after.trim_start_matches([':', '：', ' ', '\u{3000}', '\t']);
-                    let probe = [format!("支付时间 {rest}")];
-                    if let Some(ms) = crate::common::page_time_ms(&probe, utc_offset_ms) {
+                    if let Some(ms) = parse_local_datetime_builtin(rest, utc_offset_ms) {
                         return Ok(Some((ms, vec![i])));
                     }
                 }
@@ -292,8 +352,7 @@ fn find_custom_labeled_builtin_time(
                 if n.is_empty() {
                     continue;
                 }
-                let probe = [format!("支付时间 {n}")];
-                if let Some(ms) = crate::common::page_time_ms(&probe, utc_offset_ms) {
+                if let Some(ms) = parse_local_datetime_builtin(n, utc_offset_ms) {
                     return Ok(Some((ms, vec![i, j])));
                 }
                 break;
@@ -344,16 +403,10 @@ pub(crate) fn exec_time(
         },
         V2TimeKind::BuiltinPage => {
             let texts = extract_labeled_texts(input);
-            if spec.labels.is_none() {
-                let ms = crate::common::page_time_ms(&texts, ctx.utc_offset_ms);
-                (ms, Vec::new())
-            } else {
-                let labels = resolve_labels(spec.labels.as_ref(), defs, DETAIL_TIME_LABELS);
-                match find_custom_labeled_builtin_time(&texts, &labels, ctx.utc_offset_ms, budget)?
-                {
-                    Some((ms, ls)) => (Some(ms), ls),
-                    None => (None, Vec::new()),
-                }
+            let labels = resolve_labels(spec.labels.as_ref(), defs, DETAIL_TIME_LABELS);
+            match find_builtin_page_time_with_lines(&texts, &labels, ctx.utc_offset_ms, budget)? {
+                Some((ms, ls)) => (Some(ms), ls),
+                None => (None, Vec::new()),
             }
         }
         V2TimeKind::EnglishOcrTime => {
@@ -507,11 +560,58 @@ mod tests {
         assert!(parse_v1_datetime_utc8("2024-02-29 12:30:45").is_some());
         assert!(parse_v1_datetime_utc8("2025-02-29 12:30:45").is_none());
         assert!(parse_v1_datetime_utc8("2026-01-02 03:04").is_none());
-        assert!(
-            parse_english_ocr_time("２０２６／０１／０２ ０９：０５  ", UTC_PLUS_8_MS).is_some()
-        );
+        // B6：仅归一全角数字，仅允许尾随空白，仅单个 ASCII 空格分隔
+        assert!(parse_english_ocr_time("２０２６/０１/０２ ０９:０５  ", UTC_PLUS_8_MS).is_some());
+        assert!(parse_english_ocr_time("2026-01-02 09:05:30", UTC_PLUS_8_MS).is_some());
+        assert!(parse_english_ocr_time(" 2026-01-02 09:05", UTC_PLUS_8_MS).is_none());
+        assert!(parse_english_ocr_time("2026-01-02T09:05", UTC_PLUS_8_MS).is_none());
+        assert!(parse_english_ocr_time("2026-01-02  09:05", UTC_PLUS_8_MS).is_none());
+        assert!(parse_english_ocr_time("2026／01／02 09:05", UTC_PLUS_8_MS).is_none());
+        assert!(parse_english_ocr_time("2026−01−02 09:05", UTC_PLUS_8_MS).is_none());
+        assert!(parse_english_ocr_time("2026-01-02 09：05", UTC_PLUS_8_MS).is_none());
         assert!(parse_english_ocr_time("2026-01/02 09:05", UTC_PLUS_8_MS).is_none());
         assert!(parse_english_ocr_time("2026-01-02 09:05 trailing", UTC_PLUS_8_MS).is_none());
+        assert!(parse_english_ocr_time("1899-01-02 09:05", UTC_PLUS_8_MS).is_none());
+
+        // B5：BuiltinPage 默认 labels 与 common::page_time_ms 一致并返回 participating_lines
+        let page_texts = vec![
+            "标题".to_string(),
+            "支付时间".to_string(),
+            "2026-01-02 10:00:00".to_string(),
+        ];
+        let bp_spec = V2TimeSpec {
+            as_name: "t".into(),
+            source: V2SourceSpec::OcrLines,
+            kind: V2TimeKind::BuiltinPage,
+            labels: None,
+            fallback: V2TimeFallback::Reject,
+            stale: None,
+            on_missing: V2OnMissing::Empty,
+            required: false,
+        };
+        let mut pb = Budget::new_event();
+        let bp_out = exec_time(
+            &bp_spec,
+            &V2Value::Array(page_texts.iter().cloned().map(V2Value::String).collect()),
+            RuleMode::Ocr,
+            &V2CompiledDefs::default(),
+            &V2RuntimeCtx {
+                now_ms: 0,
+                event_hour: None,
+                utc_offset_ms: UTC_PLUS_8_MS,
+            },
+            &mut pb,
+        )
+        .unwrap();
+        assert_eq!(bp_out.participating_lines, vec![1, 2]);
+        let expected_ms = crate::common::page_time_ms(&page_texts, UTC_PLUS_8_MS).unwrap();
+        assert_eq!(
+            bp_out.value,
+            Some(V2Value::Record(Box::new(V2Record::TimeValue {
+                epoch_ms: expected_ms,
+                hour: 10
+            })))
+        );
 
         let t0 = parse_v1_datetime_utc8("2026-01-02 10:00:00").unwrap();
         assert_eq!(local_hour(t0, UTC_PLUS_8_MS), 10);

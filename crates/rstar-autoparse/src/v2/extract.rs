@@ -431,16 +431,97 @@ fn is_standalone_symbol(c: char) -> bool {
     )
 }
 
-/// §8.3 `extract_standalone_amount` 自包含实现。
-fn extract_standalone_amount(
-    text: &str,
-    budget: &mut Budget,
-) -> Result<Option<(i64, SignKind)>, BudgetScope> {
+/// 无记账版 `ocrSignedAmount` 内部辅助（供 `standaloneAmount` 避免重复记账，B7）。
+fn ocr_signed_amount_raw(text: &str) -> Option<(i64, SignKind)> {
+    let normalized = normalize_fullwidth_ascii(text);
+    let mut saw_plus = false;
+    let mut saw_minus = false;
+    let mut runs: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut started = false;
+    for ch in normalized.chars() {
+        if ch.is_ascii_digit() || ch == '.' || ch == ',' {
+            started = true;
+            cur.push(ch);
+        } else {
+            if ch == '+' {
+                saw_plus = true;
+            } else if ch == '-' {
+                saw_minus = true;
+            }
+            if started && !cur.is_empty() {
+                runs.push(std::mem::take(&mut cur));
+                started = false;
+            }
+        }
+    }
+    if !cur.is_empty() {
+        runs.push(cur);
+    }
+    if saw_plus && saw_minus {
+        return None;
+    }
+    let sign = if saw_plus {
+        SignKind::Plus
+    } else if saw_minus {
+        SignKind::Minus
+    } else {
+        SignKind::None
+    };
+    if runs.len() != 1 {
+        return None;
+    }
+    let cleaned: String = runs
+        .into_iter()
+        .next()?
+        .chars()
+        .filter(|c| *c != ',')
+        .collect();
+    if cleaned.is_empty() || cleaned == "." {
+        return None;
+    }
+    let (int_part, frac_part) = match cleaned.split_once('.') {
+        Some((i, f)) => {
+            if f.contains('.') {
+                return None;
+            }
+            (i, f)
+        }
+        None => (cleaned.as_str(), ""),
+    };
+    if (int_part.is_empty() || !int_part.bytes().all(|b| b.is_ascii_digit()))
+        && !(int_part.is_empty() && !frac_part.is_empty())
+    {
+        return None;
+    }
+    if (int_part.is_empty() && frac_part.is_empty())
+        || !frac_part.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let yuan: i64 = if int_part.is_empty() {
+        0
+    } else {
+        int_part.parse::<i64>().ok()?
+    };
+    let mut chars = frac_part.chars();
+    let d1 = i64::from(chars.next().and_then(|c| c.to_digit(10)).unwrap_or(0));
+    let d2 = i64::from(chars.next().and_then(|c| c.to_digit(10)).unwrap_or(0));
+    let d3 = i64::from(chars.next().and_then(|c| c.to_digit(10)).unwrap_or(0));
+    let mut cents = d1 * 10 + d2;
+    if d3 >= 5 {
+        cents += 1;
+    }
+    let total = yuan.checked_mul(100)?.checked_add(cents)?;
+    (total > 0).then_some((total, sign))
+}
+
+/// §8.3 `extract_standalone_amount` 自包含无记账实现（预算由调用方按冻结公式统一记账，B7）。
+fn extract_standalone_amount_raw(text: &str) -> Option<(i64, SignKind)> {
     let normalized = normalize_fullwidth_ascii(text);
     let mut s = normalized.trim();
     if s.is_empty() {
-        budget.charge(1)?;
-        return Ok(None);
+        return None;
     }
     let mut has_sign = false;
     let mut saw_symbol = false;
@@ -481,38 +562,28 @@ fn extract_standalone_amount(
         }
     }
     let body = body.trim();
-    let Some((int_part, frac_part)) = body.split_once('.') else {
-        budget.charge(1)?;
-        return Ok(None);
-    };
+    let (int_part, frac_part) = body.split_once('.')?;
     if int_part.is_empty()
         || frac_part.chars().count() != 2
         || !frac_part.bytes().all(|b| b.is_ascii_digit())
     {
-        budget.charge(1)?;
-        return Ok(None);
+        return None;
     }
     if int_part.contains(',') {
         let mut groups = int_part.split(',');
-        let Some(first) = groups.next() else {
-            budget.charge(1)?;
-            return Ok(None);
-        };
+        let first = groups.next()?;
         if first.is_empty() || first.len() > 3 || !first.bytes().all(|b| b.is_ascii_digit()) {
-            budget.charge(1)?;
-            return Ok(None);
+            return None;
         }
         for group in groups {
             if group.len() != 3 || !group.bytes().all(|b| b.is_ascii_digit()) {
-                budget.charge(1)?;
-                return Ok(None);
+                return None;
             }
         }
     } else if !int_part.bytes().all(|b| b.is_ascii_digit()) {
-        budget.charge(1)?;
-        return Ok(None);
+        return None;
     }
-    kernels::ocr_signed_amount(&normalized, budget)
+    ocr_signed_amount_raw(&normalized)
 }
 
 fn build_generic_excluded(ordered: &GeoOrdered) -> Vec<bool> {
@@ -549,6 +620,8 @@ fn build_generic_excluded(ordered: &GeoOrdered) -> Vec<bool> {
     excluded
 }
 
+/// B7：按 plan §6.1 冻结公式记账 `excludePairs` 扫描行数（每个 `labelLine` 与 `valueLines` 元素计 1）。
+/// `build_generic_excluded` 属引擎固定前置排除集合，不列入 §6.1 `standaloneAmount` 规则级公式。
 fn apply_exclude_pairs(
     excluded: &mut [bool],
     pairs: &[V2OcrPairSpec],
@@ -558,8 +631,8 @@ fn apply_exclude_pairs(
 ) -> Result<(), BudgetScope> {
     let n = excluded.len();
     for pair in pairs {
-        budget.charge(1)?;
         if let Some(lbl) = resolve_index_opt(&pair.label_line, frame, ctx) {
+            budget.charge(1)?;
             if let Ok(idx) = usize::try_from(lbl) {
                 if idx < n {
                     excluded[idx] = true;
@@ -569,6 +642,7 @@ fn apply_exclude_pairs(
         match &pair.value_lines {
             V2OcrValueLines::Indices(indices) => {
                 for &vi in indices {
+                    budget.charge(1)?;
                     if let Ok(idx) = usize::try_from(vi) {
                         if idx < n {
                             excluded[idx] = true;
@@ -578,6 +652,7 @@ fn apply_exclude_pairs(
             }
             V2OcrValueLines::Var(path) => match resolve_path(frame, ctx, path) {
                 V2Value::Int(vi) => {
+                    budget.charge(1)?;
                     if let Ok(idx) = usize::try_from(vi) {
                         if idx < n {
                             excluded[idx] = true;
@@ -586,6 +661,7 @@ fn apply_exclude_pairs(
                 }
                 V2Value::Array(arr) => {
                     for item in arr {
+                        budget.charge(1)?;
                         if let V2Value::Int(vi) = item {
                             if let Ok(idx) = usize::try_from(vi) {
                                 if idx < n {
@@ -604,13 +680,13 @@ fn apply_exclude_pairs(
 
 /// §8.3 `has_standalone_amount_context` 逐字实现：
 /// 遍历**全部 `ordered.lines`（含被排除行）**，大小写敏感 `line.text.contains(anchor)` 短路返回。
+/// 预算记账严格等于实际检查行数（`anchors.is_empty()` 时检查 0 行）。
 fn has_standalone_amount_context(
     ordered: &GeoOrdered,
     anchors: &[&str],
     budget: &mut Budget,
 ) -> Result<bool, BudgetScope> {
     if anchors.is_empty() {
-        budget.charge(1)?;
         return Ok(false);
     }
     for line in &ordered.lines {
@@ -1106,51 +1182,16 @@ pub(crate) fn exec_extract(
                 None => handle_missing(spec),
             }
         }
+        // N5：`StandaloneAmount` 在 `required == true` 且 0 命中/缺上下文时返回
+        // `Err(StepAbort::Reason { code: ReasonCode::AmountInvalid, text: None })`，
+        // 由 I4 按 step `kind == StandaloneAmount` 重建 `(OcrParseError::NoAmount, ReasonCode::AmountInvalid)` 槽位。
+        // N9：`ocrOrderId` 严格按 §6.4.1 不自动调用续行（续行由规则显式组合 `ocrContinuation`）。
         V2ExtractKind::StandaloneAmount {
             exclude_pairs,
             context_anchors,
         } => {
             let Some(ordered) = GeoOrdered::from_value(input) else {
-                // 非法输入同样按缺金额处理，写入 (NoAmount, AmountInvalid) 槽位
-                return if spec.required {
-                    Err(StepAbort::Reason {
-                        code: ReasonCode::AmountInvalid,
-                        text: None,
-                    })
-                } else {
-                    Ok(ExtractOutput {
-                        value: Some(V2Value::Missing),
-                        participating_lines: Vec::new(),
-                        ocr_slot: Some((OcrParseError::NoAmount, ReasonCode::AmountInvalid)),
-                    })
-                };
-            };
-            let anchors: Vec<&str> = match context_anchors {
-                None => STANDALONE_AMOUNT_CONTEXT_ANCHORS.to_vec(),
-                Some(r) => resolve_str_list(r, defs),
-            };
-            let mut excluded = build_generic_excluded(&ordered);
-            apply_exclude_pairs(&mut excluded, exclude_pairs, frame, ctx, budget)
-                .map_err(StepAbort::Budget)?;
-
-            let mut hits: Vec<(usize, i64, SignKind)> = Vec::new();
-            for &idx in &ordered.order {
-                if excluded.get(idx).copied().unwrap_or(false) {
-                    budget.charge(1).map_err(StepAbort::Budget)?;
-                    continue;
-                }
-                if let Some((cents, sign)) =
-                    extract_standalone_amount(&ordered.lines[idx].text, budget)
-                        .map_err(StepAbort::Budget)?
-                {
-                    hits.push((idx, cents, sign));
-                }
-            }
-            let has_ctx = has_standalone_amount_context(&ordered, &anchors, budget)
-                .map_err(StepAbort::Budget)?;
-
-            if !has_ctx || hits.is_empty() {
-                // 冻结契约：0 命中或缺上下文锚点固定成对记 (NoAmount, AmountInvalid)
+                // N5：非法输入与 0 命中统一遵循 onMissing/required 口径，且写入 (NoAmount, AmountInvalid) 槽位
                 return if spec.required {
                     Err(StepAbort::Reason {
                         code: ReasonCode::AmountInvalid,
@@ -1167,13 +1208,55 @@ pub(crate) fn exec_extract(
                         ocr_slot: Some((OcrParseError::NoAmount, ReasonCode::AmountInvalid)),
                     })
                 };
+            };
+            let anchors: Vec<&str> = match context_anchors {
+                None => STANDALONE_AMOUNT_CONTEXT_ANCHORS.to_vec(),
+                Some(r) => resolve_str_list(r, defs),
+            };
+            // B7：build_generic_excluded 属固定前置排除集合，不计入 §6.1 规则级公式；
+            // 公式严格 = excludePairs 扫描行数 + ordered.order.len() + context 锚点扫描行数（命中短路）。
+            let mut excluded = build_generic_excluded(&ordered);
+            apply_exclude_pairs(&mut excluded, exclude_pairs, frame, ctx, budget)
+                .map_err(StepAbort::Budget)?;
+
+            let mut hits: Vec<(usize, i64, SignKind)> = Vec::new();
+            for &idx in &ordered.order {
+                budget.charge(1).map_err(StepAbort::Budget)?;
+                if excluded.get(idx).copied().unwrap_or(false) {
+                    continue;
+                }
+                if let Some((cents, sign)) = extract_standalone_amount_raw(&ordered.lines[idx].text)
+                {
+                    hits.push((idx, cents, sign));
+                }
             }
+            // 对齐 ocr.rs:3415-3425：>1 命中先判 MultipleAmounts，再检查 0 命中与上下文锚点
             if hits.len() > 1 {
-                // 冻结契约：>1 命中固定记 (MultipleAmounts, ExtractAmbiguous) 并结束当前规则
                 return Err(StepAbort::Reason {
                     code: ReasonCode::ExtractAmbiguous,
                     text: None,
                 });
+            }
+            let has_ctx = has_standalone_amount_context(&ordered, &anchors, budget)
+                .map_err(StepAbort::Budget)?;
+
+            if !has_ctx || hits.is_empty() {
+                return if spec.required {
+                    Err(StepAbort::Reason {
+                        code: ReasonCode::AmountInvalid,
+                        text: None,
+                    })
+                } else {
+                    let out_val = match spec.on_missing {
+                        V2OnMissing::Keep => None,
+                        _ => Some(V2Value::Missing),
+                    };
+                    Ok(ExtractOutput {
+                        value: out_val,
+                        participating_lines: Vec::new(),
+                        ocr_slot: Some((OcrParseError::NoAmount, ReasonCode::AmountInvalid)),
+                    })
+                };
             }
             let (idx, cents, sign) = hits[0];
             Ok(ExtractOutput {
@@ -1482,7 +1565,7 @@ mod tests {
     }
 
     #[test]
-    fn stress_256_ocr_lines_standalone_amount_within_rule_budget() {
+    fn stress_256_ocr_lines_standalone_amount_exact_budget_and_overflow_n4() {
         let mut arr = Vec::with_capacity(256);
         arr.push(ocr_line("账单详情", 0));
         arr.push(ocr_line("¥128.88", 30));
@@ -1493,9 +1576,16 @@ mod tests {
         let defs = V2CompiledDefs::default();
         let frame = BTreeMap::new();
         let ctx = V2RuntimeCtx::default();
+
+        // B7 精确公式：excludePairs 扫描行数(3: label=99 + values=[10,20]) + order.len()(256) + context 短路(1) = 260
+        let pair = V2OcrPairSpec {
+            field: V2OcrPairField::Remark,
+            label_line: V2IndexOrVar::Lit(99),
+            value_lines: V2OcrValueLines::Indices(vec![10, 20]),
+        };
         let mut b = Budget::new_event();
         let out = exec_extract(
-            &sa_spec(Vec::new(), None, false),
+            &sa_spec(vec![pair.clone()], None, false),
             &input,
             &defs,
             &frame,
@@ -1505,7 +1595,38 @@ mod tests {
         )
         .unwrap();
         assert_eq!(out.participating_lines, vec![1]);
-        assert!(b.rule_used < crate::v2::budget::BUDGET_RULE);
+        assert_eq!(b.rule_used, 3 + 256 + 1);
+
+        // 10k 边界：预扣 9740 后恰达 10000 通过；预扣 9741 后超限报 BudgetScope::Rule
+        let mut b_ok = Budget::new_event();
+        b_ok.charge(9740).unwrap();
+        assert!(exec_extract(
+            &sa_spec(vec![pair.clone()], None, false),
+            &input,
+            &defs,
+            &frame,
+            &ctx,
+            &mut b_ok,
+            |_, _, _| Ok(false),
+        )
+        .is_ok());
+        assert_eq!(b_ok.rule_used, 10_000);
+
+        let mut b_over = Budget::new_event();
+        b_over.charge(9741).unwrap();
+        assert_eq!(
+            exec_extract(
+                &sa_spec(vec![pair], None, false),
+                &input,
+                &defs,
+                &frame,
+                &ctx,
+                &mut b_over,
+                |_, _, _| Ok(false),
+            )
+            .unwrap_err(),
+            StepAbort::Budget(BudgetScope::Rule)
+        );
     }
 
     #[test]

@@ -101,8 +101,12 @@ fn ocr_line_matches(text: &str, phrase: &str, english: bool) -> bool {
 }
 
 /// §8.2 `resolve_direction_rule` 自包含冻结实现（供 I4/I5 与 P6 `direction(strategy:"ocr")` 调用）。
+///
+/// B4：支持 `excluded` 与可选 `order`（几何遍历序），跳过被排除行且 `lines_hit` 返回原始行下标。
 pub(crate) fn resolve_direction_ocr(
     texts: &[String],
+    excluded: &[bool],
+    order: Option<&[usize]>,
     expense_anchors: &[&str],
     income_anchors: &[&str],
     english: bool,
@@ -114,7 +118,22 @@ pub(crate) fn resolve_direction_ocr(
     let mut income = false;
     let mut lines_hit = Vec::new();
 
-    for (idx, text) in texts.iter().enumerate() {
+    let default_order: Vec<usize>;
+    let iter_order: &[usize] = match order {
+        Some(o) => o,
+        None => {
+            default_order = (0..texts.len()).collect();
+            &default_order
+        }
+    };
+
+    for &idx in iter_order {
+        if excluded.get(idx).copied().unwrap_or(false) {
+            continue;
+        }
+        let Some(text) = texts.get(idx) else {
+            continue;
+        };
         budget.charge(1).map_err(StepAbort::Budget)?;
         let mut hit = false;
         for anchor in expense_anchors {
@@ -181,10 +200,12 @@ pub(crate) fn resolve_direction_ocr(
     Ok((dir, lines_hit))
 }
 
-/// OCR 方向上下文（`strategy == "ocr"` 时由调用方提供锚点与行文本）。
+/// OCR 方向上下文（`strategy == "ocr"` 时由调用方提供锚点、行文本、排除表与几何序）。
 #[derive(Debug, Clone, Default)]
 pub(crate) struct OcrDirectionCtx<'a> {
     pub(crate) ordered_texts: &'a [String],
+    pub(crate) excluded: &'a [bool],
+    pub(crate) order: Option<&'a [usize]>,
     pub(crate) expense_anchors: &'a [&'a str],
     pub(crate) income_anchors: &'a [&'a str],
     pub(crate) english: bool,
@@ -206,9 +227,9 @@ pub(crate) fn exec_direction(
     ocr_ctx: Option<&OcrDirectionCtx<'_>>,
     budget: &mut Budget,
 ) -> Result<DirectionOutput, StepAbort> {
-    budget.charge(1).map_err(StepAbort::Budget)?;
     match spec.strategy {
         V2DirectionStrategy::Fixed => {
+            budget.charge(1).map_err(StepAbort::Budget)?;
             let target = spec.target.ok_or(StepAbort::Reason {
                 code: ReasonCode::DirectionMissing,
                 text: None,
@@ -219,6 +240,7 @@ pub(crate) fn exec_direction(
             })
         }
         V2DirectionStrategy::Page => {
+            budget.charge(1).map_err(StepAbort::Budget)?;
             let target = match page_kind {
                 PageKind::PaySuccess => V2DirectionTarget::Expense,
                 PageKind::ReceiveSuccess => V2DirectionTarget::Income,
@@ -238,6 +260,7 @@ pub(crate) fn exec_direction(
             })
         }
         V2DirectionStrategy::Sign => {
+            budget.charge(1).map_err(StepAbort::Budget)?;
             let first = match source_val {
                 Some(V2Value::String(s)) => s.chars().find(|c| !c.is_whitespace()),
                 _ => None,
@@ -333,6 +356,8 @@ pub(crate) fn exec_direction(
             if let Some(ctx) = ocr_ctx {
                 let (target, participating_lines) = resolve_direction_ocr(
                     ctx.ordered_texts,
+                    ctx.excluded,
+                    ctx.order,
                     ctx.expense_anchors,
                     ctx.income_anchors,
                     ctx.english,
@@ -344,6 +369,7 @@ pub(crate) fn exec_direction(
                     participating_lines,
                 });
             }
+            budget.charge(1).map_err(StepAbort::Budget)?;
             // 无几何上下文时仅依据显式符号判定（供单步独立求值）。
             let target = match sign_str {
                 Some("minus") => V2DirectionTarget::Expense,
@@ -509,11 +535,13 @@ mod tests {
     }
 
     #[test]
-    fn ocr_direction_negation_guard_and_conflict() {
+    fn ocr_direction_negation_guard_excluded_and_table_driven_n7() {
         let mut b = Budget::new_event();
         let texts = vec!["Payment Failed".to_string(), "Payment Received".to_string()];
         let err = resolve_direction_ocr(
             &texts,
+            &[],
+            None,
             &["Payment Successful"],
             &["Payment Received"],
             true,
@@ -528,13 +556,87 @@ mod tests {
                 text: None
             }
         );
-        // 否定守卫：Payment Failed Not Received 不命中英文正向锚点
+        // 英文显式 plus + expense_strong 歧义
+        let exp_texts = vec!["Payment Successful".to_string()];
+        assert_eq!(
+            resolve_direction_ocr(
+                &exp_texts,
+                &[],
+                None,
+                &["Payment Successful"],
+                &["Payment Received"],
+                true,
+                Some("plus"),
+                &mut b,
+            )
+            .unwrap_err(),
+            StepAbort::Reason {
+                code: ReasonCode::DirectionAmbiguous,
+                text: None
+            }
+        );
+        // B4：excluded 行不参与方向判定，order 下标原样返回
+        let zh_texts = vec![
+            "交易成功".to_string(), // 被排除备注行
+            "已到账".to_string(),   // 原始 index 1
+        ];
+        let excluded = [true, false];
+        let order = [1usize, 0usize];
+        let (dir, lines) = resolve_direction_ocr(
+            &zh_texts,
+            &excluded,
+            Some(&order),
+            &["交易成功", "支付成功"],
+            &["已到账", "收款成功"],
+            false,
+            None,
+            &mut b,
+        )
+        .unwrap();
+        assert_eq!(dir, V2DirectionTarget::Income);
+        assert_eq!(lines, vec![1]);
+        // 中文 strong expense 优先于 generic，None 冲突 -> Ambiguous
+        let zh_strong = vec!["支付成功".to_string(), "交易成功".to_string()];
+        let (d2, l2) = resolve_direction_ocr(
+            &zh_strong,
+            &[],
+            None,
+            &["支付成功", "交易成功"],
+            &["已到账"],
+            false,
+            None,
+            &mut b,
+        )
+        .unwrap();
+        assert_eq!(d2, V2DirectionTarget::Expense);
+        assert_eq!(l2, vec![0, 1]);
+        let zh_conflict = vec!["支付成功".to_string(), "已到账".to_string()];
+        assert_eq!(
+            resolve_direction_ocr(
+                &zh_conflict,
+                &[],
+                None,
+                &["支付成功"],
+                &["已到账"],
+                false,
+                None,
+                &mut b,
+            )
+            .unwrap_err(),
+            StepAbort::Reason {
+                code: ReasonCode::DirectionAmbiguous,
+                text: None
+            }
+        );
+        // 否定守卫：Payment Failed 不命中英文正向锚点
         let guarded = vec![
             "Payment Failed".to_string(),
             "Payment Successful".to_string(),
         ];
         let (dir, lines) = resolve_direction_ocr(
             &guarded,
+            &[],
+            None,
             &["Payment Successful"],
             &["Payment Received"],
             true,

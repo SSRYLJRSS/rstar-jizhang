@@ -261,7 +261,7 @@ fn eval_check(
             budget.charge(u32::try_from(items.len()).unwrap_or(u32::MAX))?;
             for i in 0..items.len() {
                 for j in (i + 1)..items.len() {
-                    if items[i] == items[j] {
+                    if values_equal(&items[i], &items[j]) {
                         return Ok(false);
                     }
                 }
@@ -536,6 +536,38 @@ mod tests {
             on_fail: V2OnFail::Continue,
             reason: None,
         };
+        // N6 边界：unique 规范化等值（Int(100) == AmountCents(100)）、countEq(Missing)==0、
+        // allSame 非空数组全 Missing 投影返回 false
+        frame.insert(
+            "mixed_dup".into(),
+            V2Value::Array(vec![V2Value::Int(100), V2Value::AmountCents(100)]),
+        );
+        let n6_uniq = V2ValidateSpec {
+            checks: vec![V2Check::Unique {
+                reference: root_path("mixed_dup"),
+            }],
+            on_fail: V2OnFail::Continue,
+            reason: None,
+        };
+        assert!(matches!(
+            exec_validate(&n6_uniq, &defs, &frame, &ctx, &mut b, |_, _| Ok(false)).unwrap(),
+            ValidateOutcome::Continue {
+                reason_code: ReasonCode::ValidationFailed,
+                ..
+            }
+        ));
+        let n6_count = V2ValidateSpec {
+            checks: vec![V2Check::CountEq {
+                reference: root_path("no_such_arr"),
+                value: 0,
+            }],
+            on_fail: V2OnFail::Continue,
+            reason: None,
+        };
+        assert_eq!(
+            exec_validate(&n6_count, &defs, &frame, &ctx, &mut b, |_, _| Ok(false)).unwrap(),
+            ValidateOutcome::Passed
+        );
         assert_eq!(
             exec_validate(&extra, &defs, &frame, &ctx, &mut b, |_, _| Ok(false)).unwrap(),
             ValidateOutcome::Passed

@@ -3,9 +3,10 @@
 #![allow(dead_code)]
 
 use crate::v2::budget::{Budget, BudgetScope, ReasonCode};
-use crate::v2::defs::{eval_table, TableMatch};
+use crate::v2::defs::match_tokens;
 use crate::v2::ir::{
-    V2ByHourMode, V2ByHourRange, V2CompiledDefs, V2MapLiteral, V2MapSpec, V2OnMissing, V2TableRef,
+    V2ByHourMode, V2ByHourRange, V2CompiledDefs, V2MapLiteral, V2MapSpec, V2OnMissing, V2TableDef,
+    V2TableFallback, V2TableMatch, V2TableRef, V2TrimMode,
 };
 use crate::v2::transform::apply_trim;
 use crate::v2::value::{check_scalar_len, StepAbort, V2RuntimeCtx, V2Value};
@@ -33,20 +34,58 @@ fn check_out(s: String) -> Result<V2Value, StepAbort> {
     Ok(V2Value::String(s))
 }
 
-fn eval_table_ref(
-    table_ref: &V2TableRef,
+fn fold_ascii(s: &str, ci: bool) -> String {
+    if ci {
+        s.to_ascii_lowercase()
+    } else {
+        s.to_string()
+    }
+}
+
+/// 仅匹配表项（不应用 `table.fallback`），以便 `byHourMode:"fallback"` 按
+/// `table 命中 → byHour → table.fallback → onMissing` 精确顺序求值（B3）。
+fn match_table_entry_only(
+    table: &V2TableDef,
     input: &str,
-    defs: &V2CompiledDefs,
     budget: &mut Budget,
-) -> Result<TableMatch, StepAbort> {
-    let table = match table_ref {
-        V2TableRef::Def(k) => match defs.tables.get(k) {
-            Some(t) => t,
-            None => return Ok(TableMatch::Empty),
-        },
-        V2TableRef::Inline(t) => t,
-    };
-    eval_table(table, input, budget).map_err(StepAbort::Budget)
+) -> Result<Option<String>, BudgetScope> {
+    let ci = table.ascii_case_insensitive;
+    let hay = fold_ascii(input, ci);
+    for (k, v) in &table.entries {
+        budget.charge(1)?;
+        let matched = match table.match_kind {
+            V2TableMatch::Exact => hay == fold_ascii(k, ci),
+            V2TableMatch::Contains => hay.contains(&fold_ascii(k, ci)),
+            V2TableMatch::Prefix => hay.starts_with(&fold_ascii(k, ci)),
+            V2TableMatch::Suffix => hay.ends_with(&fold_ascii(k, ci)),
+            V2TableMatch::Token => match_tokens(input, k, ci, budget)?,
+        };
+        if matched {
+            return Ok(Some(v.clone()));
+        }
+    }
+    Ok(None)
+}
+
+fn resolve_table<'a>(
+    table_ref: &'a V2TableRef,
+    defs: &'a V2CompiledDefs,
+) -> Option<&'a V2TableDef> {
+    match table_ref {
+        V2TableRef::Def(k) => defs.tables.get(k),
+        V2TableRef::Inline(t) => Some(t),
+    }
+}
+
+fn apply_table_fallback(
+    table: Option<&V2TableDef>,
+    original_input: Option<&str>,
+) -> Option<String> {
+    match table.map(|t| &t.fallback) {
+        Some(V2TableFallback::Literal(lit)) => Some(lit.clone()),
+        Some(V2TableFallback::Keep) => original_input.map(str::to_string),
+        Some(V2TableFallback::Empty) | None => None,
+    }
 }
 
 /// 执行 P5 `map` 步骤。
@@ -64,14 +103,30 @@ pub(crate) fn exec_map(
         Some(V2MapLiteral::Int(n)) => V2Value::Int(*n),
         None => input,
     };
-    let hour_for_by_hour = match &effective {
-        V2Value::Int(h) if spec.table.is_none() => Some(*h),
-        V2Value::Missing if spec.table.is_none() => ctx.event_hour,
-        _ => ctx.event_hour,
+    // B3：仅当 source 缺省（仅 byHour 且省略 source）时默认 event.hour；
+    // 显式 source 解析为 Missing 时不得回落 event.hour。
+    let hour_for_by_hour = if spec.table.is_none() {
+        match (&effective, &spec.source) {
+            (V2Value::Int(h), _) => Some(*h),
+            (V2Value::Missing, None) => ctx.event_hour,
+            _ => None,
+        }
+    } else {
+        ctx.event_hour
     };
-    let trimmed_input = match &effective {
-        V2Value::String(s) => Some(apply_trim(s, spec.trim).to_string()),
+    let original_str = match &effective {
+        V2Value::String(s) => Some(s.as_str()),
         _ => None,
+    };
+    let trimmed_input = match original_str {
+        Some(s) => {
+            if spec.trim != V2TrimMode::None {
+                let units = u32::try_from(s.chars().count().max(1)).unwrap_or(u32::MAX);
+                budget.charge(units).map_err(StepAbort::Budget)?;
+            }
+            Some(apply_trim(s, spec.trim).to_string())
+        }
+        None => None,
     };
 
     let apply_missing =
@@ -91,47 +146,39 @@ pub(crate) fn exec_map(
             }
         };
 
+    let table_def = spec.table.as_ref().and_then(|tr| resolve_table(tr, defs));
     let result = match spec.by_hour_mode {
         V2ByHourMode::Override => {
+            // 顺序：byHour -> table 命中 -> table.fallback -> onMissing
             if let Some(v) = match_by_hour(&spec.by_hour, hour_for_by_hour, budget)? {
                 return check_out(v).map(Some);
             }
-            if let Some(table_ref) = &spec.table {
-                let Some(s) = trimmed_input.as_deref() else {
-                    return apply_missing(spec.on_missing, spec.required);
+            if let Some(table) = table_def {
+                let hit = match trimmed_input.as_deref() {
+                    Some(s) => {
+                        match_table_entry_only(table, s, budget).map_err(StepAbort::Budget)?
+                    }
+                    None => None,
                 };
-                match eval_table_ref(table_ref, s, defs, budget)? {
-                    TableMatch::Value(v) => Some(v),
-                    TableMatch::Keep => Some(s.to_string()),
-                    TableMatch::Empty => None,
-                }
+                hit.or_else(|| apply_table_fallback(Some(table), original_str))
             } else {
                 None
             }
         }
         V2ByHourMode::Fallback => {
-            let mut from_table: Option<TableMatch> = None;
-            if let Some(table_ref) = &spec.table {
-                if let Some(s) = trimmed_input.as_deref() {
-                    from_table = Some(eval_table_ref(table_ref, s, defs, budget)?);
+            // B3 顺序：table 命中 -> byHour -> table.fallback -> onMissing
+            let entry_hit = match (table_def, trimmed_input.as_deref()) {
+                (Some(table), Some(s)) => {
+                    match_table_entry_only(table, s, budget).map_err(StepAbort::Budget)?
                 }
-            }
-            match from_table {
-                Some(TableMatch::Value(v)) => {
-                    // 注意：如果表定义了显式字面量 fallback，eval_table 也返回 TableMatch::Value，
-                    // 而未命中且 fallback == "empty" 返回 TableMatch::Empty 才会继续走 byHour。
-                    Some(v)
-                }
-                Some(TableMatch::Keep) => {
-                    if let Some(v) = match_by_hour(&spec.by_hour, hour_for_by_hour, budget)? {
-                        Some(v)
-                    } else {
-                        trimmed_input.clone()
-                    }
-                }
-                Some(TableMatch::Empty) | None => {
-                    match_by_hour(&spec.by_hour, hour_for_by_hour, budget)?
-                }
+                _ => None,
+            };
+            if let Some(v) = entry_hit {
+                Some(v)
+            } else if let Some(v) = match_by_hour(&spec.by_hour, hour_for_by_hour, budget)? {
+                Some(v)
+            } else {
+                apply_table_fallback(table_def, original_str)
             }
         }
     };
@@ -276,6 +323,99 @@ mod tests {
                 code: ReasonCode::MapMissing,
                 text: None
             }
+        );
+
+        // B3：① fallback 字面量不跳过 byHour
+        let lit_fb_table = V2TableRef::Inline(V2TableDef {
+            match_kind: V2TableMatch::Contains,
+            ascii_case_insensitive: false,
+            entries: vec![("咖啡".into(), "饮料".into())],
+            fallback: V2TableFallback::Literal("其他".into()),
+        });
+        let lit_fb_spec = V2MapSpec {
+            table: Some(lit_fb_table),
+            by_hour: ranges.clone(),
+            by_hour_mode: V2ByHourMode::Fallback,
+            on_missing: V2OnMissing::Empty,
+            ..rej.clone()
+        };
+        assert_eq!(
+            exec_map(
+                &lit_fb_spec,
+                V2Value::String("包子".into()),
+                &defs,
+                &ctx,
+                &mut b
+            )
+            .unwrap(),
+            Some(V2Value::String("早餐".into()))
+        );
+        // byHour 缺失时才落 table.fallback 字面量
+        let no_hour_ctx = V2RuntimeCtx {
+            now_ms: 0,
+            event_hour: None,
+            utc_offset_ms: 0,
+        };
+        assert_eq!(
+            exec_map(
+                &lit_fb_spec,
+                V2Value::String("包子".into()),
+                &defs,
+                &no_hour_ctx,
+                &mut b
+            )
+            .unwrap(),
+            Some(V2Value::String("其他".into()))
+        );
+
+        // B3：② fallback: keep 返回原始未 trim 字符串（且 trim 计预算）
+        let keep_table = V2TableRef::Inline(V2TableDef {
+            match_kind: V2TableMatch::Exact,
+            ascii_case_insensitive: false,
+            entries: vec![("咖啡".into(), "饮料".into())],
+            fallback: V2TableFallback::Keep,
+        });
+        let keep_spec = V2MapSpec {
+            table: Some(keep_table),
+            by_hour: Vec::new(),
+            trim: V2TrimMode::Unicode,
+            on_missing: V2OnMissing::Empty,
+            ..rej.clone()
+        };
+        let mut kb = Budget::new_event();
+        assert_eq!(
+            exec_map(
+                &keep_spec,
+                V2Value::String("  未命中  ".into()),
+                &defs,
+                &ctx,
+                &mut kb
+            )
+            .unwrap(),
+            Some(V2Value::String("  未命中  ".into()))
+        );
+        assert!(kb.rule_used >= "  未命中  ".chars().count() as u32);
+
+        // B3：③ 仅 byHour 且显式 source 为 Missing 时不得回落 ctx.event_hour
+        let explicit_missing = V2MapSpec {
+            source: Some(crate::v2::ir::V2SourceSpec::EventHour),
+            table: None,
+            by_hour: ranges.clone(),
+            on_missing: V2OnMissing::Empty,
+            ..rej.clone()
+        };
+        assert_eq!(
+            exec_map(&explicit_missing, V2Value::Missing, &defs, &ctx, &mut b).unwrap(),
+            Some(V2Value::Missing)
+        );
+        // 省略 source 时才默认 ctx.event_hour
+        let default_hour = V2MapSpec {
+            source: None,
+            ..explicit_missing
+        };
+        assert_eq!(
+            exec_map(&default_hour, V2Value::Missing, &defs, &ctx, &mut b).unwrap(),
+            Some(V2Value::String("早餐".into()))
         );
     }
 }

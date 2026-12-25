@@ -14,9 +14,9 @@ pub(crate) fn trim_ascii(s: &str) -> &str {
     s.trim_matches(|c: char| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0B' | '\x0C'))
 }
 
-/// §3.5 冻结 Unicode 空白集合：`trim_ascii` 并集常见 CJK/NBSP/ZW 空白。
+/// §3.5 冻结 Unicode 空白集合（恰等价 `char::is_whitespace()`，不含 `U+FEFF`）。
 pub(crate) fn trim_unicode(s: &str) -> &str {
-    s.trim_matches(|c: char| c.is_whitespace() || matches!(c, '\u{00A0}' | '\u{3000}' | '\u{FEFF}'))
+    s.trim_matches(char::is_whitespace)
 }
 
 /// 按 `V2TrimMode` 清洗字符串首尾空白。
@@ -305,7 +305,13 @@ fn exec_op(
             min_index,
             fallback,
         } => match cur {
-            V2Value::Missing => Ok(V2Value::Missing),
+            V2Value::Missing => {
+                *matched_index = None;
+                Ok(match fallback {
+                    V2SliceFallback::Empty => V2Value::Array(Vec::new()),
+                    V2SliceFallback::All => V2Value::Missing,
+                })
+            }
             V2Value::Array(items) => {
                 let Some(title_list) = resolve_string_list(titles, defs) else {
                     return Err(StepAbort::Reason {
@@ -658,6 +664,34 @@ mod tests {
                 code: ReasonCode::ValueTooLong,
                 text: None
             }
+        );
+
+        // B8：trim_unicode 不裁剪 U+FEFF（仅冻结集合 / char::is_whitespace()）
+        assert_eq!(trim_unicode("\u{FEFF}abc\u{3000}"), "\u{FEFF}abc");
+        assert_eq!(trim_unicode("\u{00A0}x\u{2009}"), "x");
+
+        // N2：sliceFromNode 输入 Missing 且 fallback: empty -> []；all -> Missing
+        let slice_empty = spec_with(vec![V2TransformOp::SliceFromNode {
+            titles: V2StringListRef::Inline(vec!["账单详情".into()]),
+            min_index: 1,
+            fallback: V2SliceFallback::Empty,
+        }]);
+        assert_eq!(
+            exec_transform(&slice_empty, V2Value::Missing, &defs, &mut b)
+                .unwrap()
+                .value,
+            Some(V2Value::Array(Vec::new()))
+        );
+        let slice_all = spec_with(vec![V2TransformOp::SliceFromNode {
+            titles: V2StringListRef::Inline(vec!["账单详情".into()]),
+            min_index: 1,
+            fallback: V2SliceFallback::All,
+        }]);
+        assert_eq!(
+            exec_transform(&slice_all, V2Value::Missing, &defs, &mut b)
+                .unwrap()
+                .value,
+            Some(V2Value::Missing)
         );
 
         // require:true 未命中 -> transform_failed
