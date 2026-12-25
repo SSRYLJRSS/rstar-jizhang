@@ -1513,7 +1513,7 @@ pub fn is_iso_currency_code(code: &str) -> bool {
     ISO_4217_ACTIVE.contains(&code)
 }
 
-fn iso_by_code(code: &str) -> Option<&'static str> {
+pub(crate) fn iso_by_code(code: &str) -> Option<&'static str> {
     ISO_4217_ACTIVE.iter().copied().find(|c| *c == code)
 }
 
@@ -1637,7 +1637,7 @@ const EN_ORDER_LABELS: &[&str] = &[
     "Order Number",
 ];
 
-const NEGATION_TOKENS: &[&str] = &[
+pub(crate) const NEGATION_TOKENS: &[&str] = &[
     "not",
     "no",
     "never",
@@ -1675,15 +1675,15 @@ fn same_row(a: &OcrLine, b: &OcrLine) -> bool {
     center2_diff <= min_h
 }
 
-struct OrderedLines<'a> {
-    lines: &'a [OcrLine],
-    rows: Vec<Vec<usize>>,
-    row_of: Vec<usize>,
-    order: Vec<usize>,
+pub(crate) struct OrderedLines<'a> {
+    pub(crate) lines: &'a [OcrLine],
+    pub(crate) rows: Vec<Vec<usize>>,
+    pub(crate) row_of: Vec<usize>,
+    pub(crate) order: Vec<usize>,
 }
 
 impl<'a> OrderedLines<'a> {
-    fn new(lines: &'a [OcrLine]) -> Self {
+    pub(crate) fn new(lines: &'a [OcrLine]) -> Self {
         let n = lines.len();
         let mut indices: Vec<usize> = (0..n).collect();
         indices.sort_by_key(|&i| {
@@ -1728,7 +1728,7 @@ impl<'a> OrderedLines<'a> {
         }
     }
 
-    fn ordered_texts(&self) -> Vec<String> {
+    pub(crate) fn ordered_texts(&self) -> Vec<String> {
         self.order
             .iter()
             .map(|&i| self.lines[i].text.clone())
@@ -1736,7 +1736,7 @@ impl<'a> OrderedLines<'a> {
     }
 }
 
-fn find_label_occurrence(
+pub(crate) fn find_label_occurrence(
     text: &str,
     label: &str,
     case_insensitive: bool,
@@ -1797,7 +1797,7 @@ fn find_label_occurrence(
     }
 }
 
-fn same_row_right_text(
+pub(crate) fn same_row_right_text(
     ordered: &OrderedLines<'_>,
     label_idx: usize,
 ) -> Option<(String, Vec<usize>)> {
@@ -1833,7 +1833,10 @@ fn x_overlap(a: &OcrLine, b: &OcrLine) -> i32 {
     a.right.min(b.right) - a.left.max(b.left)
 }
 
-fn next_line_below(ordered: &OrderedLines<'_>, label_idx: usize) -> Option<(String, Vec<usize>)> {
+pub(crate) fn next_line_below(
+    ordered: &OrderedLines<'_>,
+    label_idx: usize,
+) -> Option<(String, Vec<usize>)> {
     let label = &ordered.lines[label_idx];
     let lh = height(label);
     let label_row = ordered.row_of[label_idx];
@@ -1878,13 +1881,13 @@ fn next_line_below(ordered: &OrderedLines<'_>, label_idx: usize) -> Option<(Stri
 }
 
 #[derive(Clone)]
-struct LabelValue {
-    label_line: usize,
-    value_text: String,
-    value_lines: Vec<usize>,
+pub(crate) struct LabelValue {
+    pub(crate) label_line: usize,
+    pub(crate) value_text: String,
+    pub(crate) value_lines: Vec<usize>,
 }
 
-fn extract_label_candidates(
+pub(crate) fn extract_label_candidates(
     ordered: &OrderedLines<'_>,
     label: &str,
     case_insensitive: bool,
@@ -1926,11 +1929,11 @@ fn extract_label_candidates(
 }
 
 #[derive(Clone)]
-struct PairMatch {
-    field: PairField,
-    label_line: usize,
-    value_text: String,
-    value_lines: Vec<usize>,
+pub(crate) struct PairMatch {
+    pub(crate) field: PairField,
+    pub(crate) label_line: usize,
+    pub(crate) value_text: String,
+    pub(crate) value_lines: Vec<usize>,
 }
 
 fn clean_pair_value(raw: &str) -> String {
@@ -2054,7 +2057,7 @@ fn english_phrase_match(text: &str, phrase: &str) -> bool {
     phrase_in_tokens(&tokens, &phrase_tokens)
 }
 
-fn normalize_fullwidth_ascii(input: &str) -> String {
+pub(crate) fn normalize_fullwidth_ascii(input: &str) -> String {
     input
         .chars()
         .map(|c| match c {
@@ -2072,7 +2075,7 @@ fn normalize_fullwidth_ascii(input: &str) -> String {
         .collect()
 }
 
-fn normalize_order_value(raw: &str) -> Option<String> {
+pub(crate) fn normalize_order_value(raw: &str) -> Option<String> {
     let normalized = normalize_fullwidth_ascii(raw);
     let mut digits = String::new();
     for ch in normalized.chars() {
@@ -2240,7 +2243,7 @@ fn is_standalone_amount_symbol(c: char) -> bool {
 
 /// 解析独立/无标签金额行：整行只能是可选符号/货币符号 + 数字 + 恰好两位小数 + 可选 `元`，
 /// 可带千分位；日期、订单号、商品说明等含其他字符的行一律拒绝。
-fn extract_standalone_amount(text: &str) -> Option<(i64, Option<AmountSign>)> {
+pub(crate) fn extract_standalone_amount(text: &str) -> Option<(i64, Option<AmountSign>)> {
     let normalized = normalize_fullwidth_ascii(text);
     let mut s = normalized.trim();
     if s.is_empty() {
@@ -2312,7 +2315,7 @@ fn extract_standalone_amount(text: &str) -> Option<(i64, Option<AmountSign>)> {
     extract_signed_amount(&normalized)
 }
 
-fn resolve_direction_rule(
+pub(crate) fn resolve_direction_rule(
     ordered: &OrderedLines<'_>,
     rule: &DirectionRule,
     explicit_sign: Option<AmountSign>,
@@ -2853,7 +2856,7 @@ fn extract_time(
     }
 }
 
-fn build_generic_excluded(ordered: &OrderedLines<'_>) -> Vec<bool> {
+pub(crate) fn build_generic_excluded(ordered: &OrderedLines<'_>) -> Vec<bool> {
     let n = ordered.lines.len();
     let mut excluded = vec![false; n];
     for label in NON_CURRENCY_LABELS {
@@ -2883,7 +2886,7 @@ fn build_generic_excluded(ordered: &OrderedLines<'_>) -> Vec<bool> {
     excluded
 }
 
-fn build_currency_context(
+pub(crate) fn build_currency_context(
     ordered: &OrderedLines<'_>,
     rule_pairs: Option<&[PairMatch]>,
     excluded: &[bool],
@@ -3102,7 +3105,7 @@ fn scan_chinese_words(text: &str, explicit: &mut Vec<&'static str>, ambiguous_wo
     }
 }
 
-fn classify_currency_internal(
+pub(crate) fn classify_currency_internal(
     ordered: &OrderedLines<'_>,
     rule_pairs: Option<&[PairMatch]>,
     template: Option<&'static str>,
@@ -3186,7 +3189,7 @@ fn rule_source(id: &'static str) -> String {
     }
 }
 
-const STANDALONE_AMOUNT_CONTEXT_ANCHORS: &[&str] = &[
+pub(crate) const STANDALONE_AMOUNT_CONTEXT_ANCHORS: &[&str] = &[
     "账单详情",
     "商家转账",
     "支付时间",
@@ -3250,7 +3253,7 @@ fn scene_for_ocr_rule(rule_id: &str) -> crate::catalog::SceneId {
     }
 }
 
-fn spec_matches_pkg(spec: &str, pkg: &str) -> bool {
+pub(crate) fn spec_matches_pkg(spec: &str, pkg: &str) -> bool {
     if spec.ends_with('.') {
         pkg.starts_with(spec)
     } else {
@@ -3275,12 +3278,38 @@ pub fn parse_ocr_with_overrides(
     parse_ocr_candidates_with_overrides(input, &OcrCandidates::builtin_only(), overrides)
 }
 
-/// OCR 候选解析：订阅优先、内置兜底，并应用场景/方式覆盖（ADR-0082）。
-pub fn parse_ocr_candidates_with_overrides(
+/// OCR 解析伴随诊断（不改 `OcrParsed` 公共结构，ADR-0103）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OcrEvalDiag {
+    /// 命中规则 id（内置静态 id 或订阅动态 id）。
+    pub rule_id: Option<String>,
+    /// 参与行最低置信度（0..=1000，无参与行则 1000）。
+    pub min_conf_permille: i32,
+    /// 是否低置信度（`min_conf_permille < 600`，仅写诊断不拒绝）。
+    pub low_confidence: bool,
+    /// 是否触发三级预算超限（仅诊断）。
+    pub budget_exceeded: bool,
+    /// 内部原因码（仅诊断，不改变 `OcrParseError`）。
+    pub reason: Option<String>,
+}
+
+/// OCR 候选解析完整结果（原样 `OcrParsed` + 伴随诊断）。
+#[derive(Debug)]
+pub struct OcrParsedWithDiag {
+    /// 未修改的既有公共结构。
+    pub parsed: OcrParsed,
+    /// 伴随诊断记录。
+    pub diag: OcrEvalDiag,
+}
+
+/// Additive OCR 候选解析入口：供 `auto_jni` 与 V2-4/V2-5 golden 读取动态订阅 `rule_id` 与置信度诊断。
+///
+/// 本卡（I4）保持现有 v1 订阅与内置行为不变；I5 在此入口接入 v2 候选求值与唯一 `Budget`。
+pub fn parse_ocr_candidates_with_diag(
     input: &OcrInput<'_>,
     candidates: &OcrCandidates<'_>,
     overrides: &crate::overrides::Overrides,
-) -> OcrOutcome {
+) -> Result<OcrParsedWithDiag, OcrParseError> {
     if input.lines.iter().all(|l| l.text.trim().is_empty()) {
         return Err(OcrParseError::NoText);
     }
@@ -3329,7 +3358,7 @@ pub fn parse_ocr_candidates_with_overrides(
                 order_id: result.order_id,
                 blocked: None,
             };
-            return Ok(OcrParsed {
+            let parsed = OcrParsed {
                 outcome,
                 currency: result.currency.unwrap_or_else(|| "CNY".to_string()),
                 notes: OcrParseNotes {
@@ -3339,13 +3368,40 @@ pub fn parse_ocr_candidates_with_overrides(
                 rule_id: None,
                 min_conf_permille: 1000,
                 scene_id,
+            };
+            return Ok(OcrParsedWithDiag {
+                parsed,
+                diag: OcrEvalDiag {
+                    rule_id: None,
+                    min_conf_permille: 1000,
+                    low_confidence: false,
+                    budget_exceeded: false,
+                    reason: None,
+                },
             });
         }
     }
     if builtin_supports {
-        return parse_ocr_builtin_with_rules(input, candidates.builtin, overrides);
+        let parsed = parse_ocr_builtin_with_rules(input, candidates.builtin, overrides)?;
+        let diag = OcrEvalDiag {
+            rule_id: parsed.rule_id.map(str::to_string),
+            min_conf_permille: parsed.min_conf_permille,
+            low_confidence: parsed.notes.low_confidence,
+            budget_exceeded: false,
+            reason: None,
+        };
+        return Ok(OcrParsedWithDiag { parsed, diag });
     }
     Err(OcrParseError::NoRule)
+}
+
+/// OCR 候选解析：订阅优先、内置兜底，并应用场景/方式覆盖（ADR-0082）。
+pub fn parse_ocr_candidates_with_overrides(
+    input: &OcrInput<'_>,
+    candidates: &OcrCandidates<'_>,
+    overrides: &crate::overrides::Overrides,
+) -> OcrOutcome {
+    parse_ocr_candidates_with_diag(input, candidates, overrides).map(|r| r.parsed)
 }
 
 fn parse_ocr_builtin_with_rules(
@@ -3558,3 +3614,53 @@ fn parse_ocr_builtin_with_rules(
 #[cfg(test)]
 #[path = "ocr_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod v2_ocr_helper_parity_tests {
+    use super::*;
+    use crate::v2::budget::Budget;
+
+    #[test]
+    fn ocr_order_id_str_matches_normalize_order_value_i2_n1() {
+        let mut b = Budget::new_event();
+        for s in [
+            "4200001234567890",
+            "４２００－００１２ 3456",
+            "  1234-5678  ",
+            "1234567",
+            "12345678A",
+            "订单号12345678",
+            "--------",
+            "",
+        ] {
+            assert_eq!(
+                crate::v2::kernels::ocr_order_id_str(s, &mut b).unwrap(),
+                normalize_order_value(s),
+                "raw={s:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn find_label_occurrence_and_iso_4217_parity() {
+        assert_eq!(ISO_4217_ACTIVE.len(), 163);
+        let mut uniq = std::collections::BTreeSet::new();
+        for code in ISO_4217_ACTIVE {
+            assert!(uniq.insert(*code), "duplicate ISO code: {code}");
+        }
+        for (text, label, ci) in [
+            ("实付: ¥23.45  ", "实付", false),
+            ("实付：", "实付", false),
+            ("Transaction No. 123456", "Transaction No.", true),
+            ("Amount USD 12", "Amount", true),
+            ("无匹配", "实付", false),
+        ] {
+            assert_eq!(
+                crate::v2::select::find_label_occurrence(text, label, ci),
+                find_label_occurrence(text, label, ci),
+                "({text:?}, {label:?}, {ci})"
+            );
+        }
+    }
+}
