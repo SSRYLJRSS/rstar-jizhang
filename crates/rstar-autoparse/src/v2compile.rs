@@ -1,73 +1,19 @@
-//! 规则包 v2（`schema: 2`、`minEngine: 2`）静态校验器与编译器占位。
+//! 规则包 v2（`schema: 2`、`minEngine: 2`）静态校验器与 IR 编译器。
 //!
-//! 规范唯一事实源：`docs/rules/v2/rule-pack-v2.md`（冻结）。
-//! 本卡（V2-1）只实现静态校验与编译期类型/DAG/上限/策略检查；`V2CompiledPack` 为最小占位，
-//! 不实现运行期求值器（归属 V2-2）。
+//! 规范唯一事实源：`docs/rules/v2/rule-pack-v2.md`（冻结，含 ADR-0103）。
+//! 本模块在完成全部静态校验/类型/DAG/上限/策略检查后，将已校验 JSON 降级为
+//! `crate::v2::ir::V2CompiledPack` 可执行 IR（运行期求值归属 V2-2 I2–I5）。
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::catalog::{self, RuleMode};
 use crate::v1json::JsonValue;
 use crate::v1rules::V1RuleError;
+use crate::v2::ir::*;
 use crate::v2schema::*;
+use crate::PageKind;
 
-/// 编译后的 v2 规则包（V2-1 最小占位，仅承载封套元数据供 `V1RulePack` 对接）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct V2CompiledPack {
-    /// 规则格式版本（== 2）。
-    pub schema: u32,
-    /// 包稳定 id。
-    pub id: String,
-    /// 包展示名（`trimAscii` 后）。
-    pub name: String,
-    /// 包版本。
-    pub version: u32,
-    /// 最低引擎版本（== 2）。
-    pub min_engine: u32,
-    /// 编译后的应用元数据列表。
-    pub apps: Vec<V2CompiledApp>,
-}
-
-/// 编译后的 v2 应用元数据占位。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct V2CompiledApp {
-    /// canonical 包名或前缀 spec 列表。
-    pub package_names: Vec<String>,
-    /// 应用展示名（可选）。
-    pub name: Option<String>,
-    /// 被至少一条规则引用的场景元数据。
-    pub scenes: Vec<V2CompiledScene>,
-    /// 规则元数据列表。
-    pub rules: Vec<V2CompiledRule>,
-}
-
-/// 编译后的 v2 场景元数据占位。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct V2CompiledScene {
-    /// 场景 id。
-    pub id: String,
-    /// 中文/默认名。
-    pub name: Option<String>,
-    /// 英文名。
-    pub name_en: Option<String>,
-    /// 别名列表。
-    pub aliases: Vec<String>,
-}
-
-/// 编译后的 v2 规则元数据占位。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct V2CompiledRule {
-    /// 规则 id。
-    pub id: String,
-    /// 规则展示名。
-    pub name: Option<String>,
-    /// 模式。
-    pub mode: RuleMode,
-    /// 场景 id。
-    pub scene: String,
-    /// 版本约束。
-    pub version: crate::v1rules::V1VersionConstraint,
-}
+pub use crate::v2::ir::{V2CompiledApp, V2CompiledPack, V2CompiledRule, V2CompiledScene};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum DefValueKind {
@@ -317,6 +263,7 @@ pub fn compile_v2_pack(root: &JsonValue) -> Result<V2CompiledPack, V1RuleError> 
         check_url_string(v, "supportUri")?;
     }
 
+    let compiled_defs = lower_defs(&defs);
     Ok(V2CompiledPack {
         schema: 2,
         id: id_str.to_string(),
@@ -324,6 +271,7 @@ pub fn compile_v2_pack(root: &JsonValue) -> Result<V2CompiledPack, V1RuleError> 
         version,
         min_engine,
         apps,
+        defs: compiled_defs,
     })
 }
 
@@ -1060,12 +1008,30 @@ fn parse_rule(
         parse_examples(ex, &format!("{base}.examples"))?;
     }
 
+    let version_group_id = crate::v1rules::version_constraint_id(&version);
+    let ir_when = lower_when(when_val);
+    let ir_steps = match value.get("steps") {
+        None => Vec::new(),
+        Some(steps_val) => lower_steps(steps_val, mode, defs),
+    };
+    let ir_emit = lower_emit(emit_val, mode);
+    let auto_currency_var = if mode == RuleMode::Ocr && emit_val.get("currency").is_none() {
+        stats.classify_currency_vars.first().cloned()
+    } else {
+        None
+    };
+
     Ok(V2CompiledRule {
         id: id.to_string(),
         name,
         mode,
         scene: scene.to_string(),
         version,
+        version_group_id,
+        when: ir_when,
+        steps: ir_steps,
+        emit: ir_emit,
+        auto_currency_var,
     })
 }
 
@@ -4860,4 +4826,1523 @@ fn parse_emit_template_or_ref(
         }
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Post-validation IR lowering (all inputs already passed static validation)
+// ---------------------------------------------------------------------------
+
+fn lower_defs(defs: &DefsEnv<'_>) -> V2CompiledDefs {
+    let mut tables = BTreeMap::new();
+    for (k, v) in &defs.tables {
+        if let Some(t) = lower_table(v) {
+            tables.insert(k.clone(), t);
+        }
+    }
+    let mut values = BTreeMap::new();
+    for (k, v) in &defs.value_raw {
+        if let Some(dv) = lower_def_value(v) {
+            values.insert(k.clone(), dv);
+        }
+    }
+    let mut templates = BTreeMap::new();
+    for (k, raw) in &defs.templates {
+        templates.insert(k.clone(), lower_template(raw));
+    }
+    V2CompiledDefs {
+        tables,
+        values,
+        templates,
+    }
+}
+
+fn lower_def_value(v: &JsonValue) -> Option<V2DefValue> {
+    if let Some(s) = v.as_str() {
+        return Some(V2DefValue::String(s.to_string()));
+    }
+    if let Some(n) = v.as_i64() {
+        return Some(V2DefValue::Int(n));
+    }
+    if let Some(arr) = v.as_array() {
+        if arr.is_empty() || arr.first().and_then(JsonValue::as_str).is_some() {
+            let items = arr
+                .iter()
+                .filter_map(JsonValue::as_str)
+                .map(str::to_string)
+                .collect();
+            return Some(V2DefValue::StringArray(items));
+        }
+        let items = arr.iter().filter_map(JsonValue::as_i64).collect();
+        return Some(V2DefValue::IntArray(items));
+    }
+    None
+}
+
+fn lower_table(v: &JsonValue) -> Option<V2TableDef> {
+    let match_kind = match v.get("match").and_then(JsonValue::as_str)? {
+        "exact" => V2TableMatch::Exact,
+        "contains" => V2TableMatch::Contains,
+        "prefix" => V2TableMatch::Prefix,
+        "suffix" => V2TableMatch::Suffix,
+        "token" => V2TableMatch::Token,
+        _ => return None,
+    };
+    let ascii_case_insensitive = v
+        .get("asciiCaseInsensitive")
+        .and_then(JsonValue::as_bool)
+        .unwrap_or(false);
+    let mut entries = Vec::new();
+    if let Some(arr) = v.get("entries").and_then(JsonValue::as_array) {
+        for pair in arr {
+            if let Some(pa) = pair.as_array() {
+                if let (Some(k), Some(val)) = (
+                    pa.first().and_then(JsonValue::as_str),
+                    pa.get(1).and_then(JsonValue::as_str),
+                ) {
+                    entries.push((k.to_string(), val.to_string()));
+                }
+            }
+        }
+    }
+    let fallback = match v.get("fallback").and_then(JsonValue::as_str) {
+        None | Some("empty") => V2TableFallback::Empty,
+        Some("keep") => V2TableFallback::Keep,
+        Some(lit) => V2TableFallback::Literal(lit.to_string()),
+    };
+    Some(V2TableDef {
+        match_kind,
+        ascii_case_insensitive,
+        entries,
+        fallback,
+    })
+}
+
+fn lower_template(raw: &str) -> V2Template {
+    let mut segments = Vec::new();
+    let mut pos = 0usize;
+    let bytes = raw.as_bytes();
+    while pos < bytes.len() {
+        if bytes[pos] == b'{' {
+            let start = pos + 1;
+            let Some(rel_close) = raw[start..].find('}') else {
+                break;
+            };
+            let content = &raw[start..start + rel_close];
+            let (path_str, optional) = match content.strip_suffix('?') {
+                Some(rest) => (rest, true),
+                None => (content, false),
+            };
+            if let Some(path) = parse_var_path(path_str) {
+                segments.push(V2TemplateSeg::Placeholder { path, optional });
+            }
+            pos = start + rel_close + 1;
+        } else {
+            let next_open = raw[pos..].find('{').map(|i| pos + i);
+            let next_close = raw[pos..].find('}').map(|i| pos + i);
+            let end = match (next_open, next_close) {
+                (Some(a), Some(b)) => a.min(b),
+                (Some(a), None) => a,
+                (None, Some(b)) => b,
+                (None, None) => bytes.len(),
+            };
+            if end > pos {
+                segments.push(V2TemplateSeg::Lit(raw[pos..end].to_string()));
+            }
+            pos = if end == pos { pos + 1 } else { end };
+        }
+    }
+    V2Template {
+        raw: raw.to_string(),
+        segments,
+    }
+}
+
+fn lower_template_ref(v: &JsonValue) -> Option<V2TemplateRef> {
+    if let Some(s) = v.as_str() {
+        return Some(V2TemplateRef::Inline(lower_template(s)));
+    }
+    if let Some(k) = v.get("templateRef").and_then(JsonValue::as_str) {
+        return Some(V2TemplateRef::Def(k.to_string()));
+    }
+    None
+}
+
+fn lower_source(v: &JsonValue) -> V2SourceSpec {
+    let s = v.as_str().unwrap_or("");
+    match s {
+        "a11y.texts" => V2SourceSpec::A11yTexts,
+        "a11y.activity" => V2SourceSpec::A11yActivity,
+        "a11y.extraActivities" => V2SourceSpec::A11yExtraActivities,
+        "a11y.package" => V2SourceSpec::A11yPackage,
+        "notice.texts" => V2SourceSpec::NoticeTexts,
+        "notice.title" => V2SourceSpec::NoticeTitle,
+        "notice.body" => V2SourceSpec::NoticeBody,
+        "ocr.lines" => V2SourceSpec::OcrLines,
+        "ocr.rows" => V2SourceSpec::OcrRows,
+        "now" => V2SourceSpec::Now,
+        "event.hour" => V2SourceSpec::EventHour,
+        "event.utcOffsetMs" => V2SourceSpec::EventUtcOffsetMs,
+        "literal" => V2SourceSpec::Literal,
+        _ if s.starts_with("value:") => {
+            V2SourceSpec::Value(parse_var_path(&s["value:".len()..]).unwrap_or(VarPath {
+                root: String::new(),
+                segments: Vec::new(),
+            }))
+        }
+        _ if s.starts_with("defValues:") => {
+            V2SourceSpec::DefValues(s["defValues:".len()..].to_string())
+        }
+        _ => V2SourceSpec::A11yTexts,
+    }
+}
+
+fn lower_string_list_ref(v: &JsonValue) -> V2StringListRef {
+    if let Some(k) = v.get("valueRef").and_then(JsonValue::as_str) {
+        return V2StringListRef::ValueRef(k.to_string());
+    }
+    let items = v
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(JsonValue::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    V2StringListRef::Inline(items)
+}
+
+fn lower_in_values(v: &JsonValue) -> V2InValues {
+    if let Some(k) = v.get("valueRef").and_then(JsonValue::as_str) {
+        return V2InValues::ValueRef(k.to_string());
+    }
+    if let Some(src) = v.get("source") {
+        return V2InValues::DynamicSource(lower_source(src));
+    }
+    let items = v
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(JsonValue::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    V2InValues::Static(items)
+}
+
+fn lower_cmp(v: Option<&JsonValue>) -> V2Cmp {
+    match v.and_then(JsonValue::as_str) {
+        Some("eq") => V2Cmp::Eq,
+        Some("ne") => V2Cmp::Ne,
+        Some("lt") => V2Cmp::Lt,
+        Some("le") => V2Cmp::Le,
+        Some("gt") => V2Cmp::Gt,
+        Some("ge") => V2Cmp::Ge,
+        _ => V2Cmp::Eq,
+    }
+}
+
+fn lower_page_kind(s: &str) -> PageKind {
+    match s {
+        "PaySuccess" => PageKind::PaySuccess,
+        "ReceiveSuccess" => PageKind::ReceiveSuccess,
+        "TransferSuccess" => PageKind::TransferSuccess,
+        "BillDetail" => PageKind::BillDetail,
+        _ => PageKind::Unknown,
+    }
+}
+
+fn lower_v1_cond(v: &JsonValue) -> Option<V2WhenV1Cond> {
+    if let Some(s) = v.get("text").and_then(JsonValue::as_str) {
+        return Some(V2WhenV1Cond::Text(s.to_string()));
+    }
+    if let Some(pair) = v.get("pair") {
+        let label = pair.get("label").and_then(JsonValue::as_str)?.to_string();
+        let value = pair
+            .get("value")
+            .and_then(JsonValue::as_str)
+            .map(str::to_string);
+        return Some(V2WhenV1Cond::Pair { label, value });
+    }
+    None
+}
+
+fn lower_when(v: &JsonValue) -> V2When {
+    let Some(entries) = v.as_object() else {
+        return V2When::AlwaysTrue;
+    };
+    if entries.is_empty() {
+        return V2When::AlwaysTrue;
+    }
+    let (has_v1, has_v2) = detect_when_signals(v);
+    if has_v1 && !has_v2 {
+        let str_arr = |k: &str| {
+            v.get(k)
+                .and_then(JsonValue::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(JsonValue::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let cond_arr = |k: &str| {
+            v.get(k)
+                .and_then(JsonValue::as_array)
+                .map(|a| a.iter().filter_map(lower_v1_cond).collect())
+                .unwrap_or_default()
+        };
+        return V2When::V1(V2WhenV1 {
+            activity_ids: str_arr("activityIds"),
+            exclude_activity_ids: str_arr("excludeActivityIds"),
+            all: cond_arr("all"),
+            any: cond_arr("any"),
+            none: cond_arr("none"),
+            page_kind: v
+                .get("pageKind")
+                .and_then(JsonValue::as_str)
+                .map(lower_page_kind),
+        });
+    }
+    let has_comb = entries
+        .iter()
+        .any(|(k, _)| V2_WHEN_COMBINATOR_KEYS.contains(&k.as_str()));
+    if has_comb {
+        let sub_arr = |k: &str| {
+            v.get(k)
+                .and_then(JsonValue::as_array)
+                .map(|a| a.iter().map(lower_when).collect())
+                .unwrap_or_default()
+        };
+        return V2When::Comb(V2WhenComb {
+            all: sub_arr("all"),
+            any: sub_arr("any"),
+            none: sub_arr("none"),
+            not: v.get("not").map(|n| Box::new(lower_when(n))),
+        });
+    }
+    V2When::Atom(Box::new(lower_when_atom(v)))
+}
+
+fn lower_operand_value_or_lit(v: &JsonValue) -> V2Operand {
+    if let Some(n) = v.as_i64() {
+        return V2Operand::IntLit(n);
+    }
+    if let Some(b) = v.as_bool() {
+        return V2Operand::BoolLit(b);
+    }
+    if let Some(s) = v.as_str() {
+        if let Some(p) = s.strip_prefix("value:") {
+            if let Some(vp) = parse_var_path(p) {
+                return V2Operand::Path(vp);
+            }
+        }
+        return V2Operand::StrLit(s.to_string());
+    }
+    V2Operand::StrLit(String::new())
+}
+
+fn lower_var_path_from_value(v: &JsonValue) -> VarPath {
+    let raw = v.as_str().unwrap_or("");
+    let p = raw.strip_prefix("value:").unwrap_or(raw);
+    parse_var_path(p).unwrap_or(VarPath {
+        root: String::new(),
+        segments: Vec::new(),
+    })
+}
+
+fn lower_when_atom(v: &JsonValue) -> V2WhenAtom {
+    let op = v
+        .get("op")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("contains");
+    match op {
+        "exact" | "contains" | "prefix" | "suffix" | "absentExact" | "absentContains"
+        | "absentPrefix" | "notPrefix" | "notContains" | "token" | "tokenGuarded" => {
+            let text_op = match op {
+                "exact" => V2TextPredOp::Exact,
+                "contains" => V2TextPredOp::Contains,
+                "prefix" => V2TextPredOp::Prefix,
+                "suffix" => V2TextPredOp::Suffix,
+                "absentExact" => V2TextPredOp::AbsentExact,
+                "absentContains" => V2TextPredOp::AbsentContains,
+                "absentPrefix" => V2TextPredOp::AbsentPrefix,
+                "notPrefix" => V2TextPredOp::NotPrefix,
+                "notContains" => V2TextPredOp::NotContains,
+                "token" => V2TextPredOp::Token,
+                _ => V2TextPredOp::TokenGuarded,
+            };
+            V2WhenAtom::Text {
+                source: v.get("source").map(lower_source),
+                op: text_op,
+                text: v
+                    .get("text")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                ascii_case_insensitive: v
+                    .get("asciiCaseInsensitive")
+                    .and_then(JsonValue::as_bool)
+                    .unwrap_or(false),
+                ocr_negation_guard: op == "tokenGuarded"
+                    || v.get("guard").and_then(JsonValue::as_str) == Some("ocrNegation"),
+            }
+        }
+        "in" | "notIn" => V2WhenAtom::InList {
+            source: v
+                .get("source")
+                .map(lower_source)
+                .unwrap_or(V2SourceSpec::A11yActivity),
+            negated: op == "notIn",
+            values: v
+                .get("values")
+                .map(lower_in_values)
+                .unwrap_or_else(|| V2InValues::Static(Vec::new())),
+        },
+        "count" => V2WhenAtom::Count {
+            source: v
+                .get("source")
+                .map(lower_source)
+                .unwrap_or(V2SourceSpec::A11yTexts),
+            filter: v.get("where").map(|w| Box::new(lower_when_atom(w))),
+            cmp: lower_cmp(v.get("cmp")),
+            value: v.get("value").and_then(JsonValue::as_i64).unwrap_or(0),
+        },
+        "first" => V2WhenAtom::First {
+            source: v
+                .get("source")
+                .map(lower_source)
+                .unwrap_or(V2SourceSpec::A11yTexts),
+            cond: Box::new(v.get("cond").map(lower_when).unwrap_or(V2When::AlwaysTrue)),
+        },
+        "nth" => V2WhenAtom::Nth {
+            source: v
+                .get("source")
+                .map(lower_source)
+                .unwrap_or(V2SourceSpec::A11yTexts),
+            index: v
+                .get("index")
+                .and_then(JsonValue::as_i64)
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(0),
+            cond: Box::new(v.get("cond").map(lower_when).unwrap_or(V2When::AlwaysTrue)),
+        },
+        "unique" => V2WhenAtom::Unique {
+            source: v
+                .get("source")
+                .map(lower_source)
+                .unwrap_or(V2SourceSpec::A11yTexts),
+            filter: Box::new(
+                v.get("where")
+                    .map(lower_when_atom)
+                    .unwrap_or(V2WhenAtom::Text {
+                        source: None,
+                        op: V2TextPredOp::Contains,
+                        text: String::new(),
+                        ascii_case_insensitive: false,
+                        ocr_negation_guard: false,
+                    }),
+            ),
+        },
+        "intCmp" => V2WhenAtom::IntCmp {
+            left: v
+                .get("left")
+                .map(lower_var_path_from_value)
+                .unwrap_or(VarPath {
+                    root: String::new(),
+                    segments: Vec::new(),
+                }),
+            cmp: lower_cmp(v.get("cmp")),
+            right: v
+                .get("right")
+                .map(lower_operand_value_or_lit)
+                .unwrap_or(V2Operand::IntLit(0)),
+        },
+        _ => V2WhenAtom::ValueEq {
+            left: v
+                .get("left")
+                .map(lower_var_path_from_value)
+                .unwrap_or(VarPath {
+                    root: String::new(),
+                    segments: Vec::new(),
+                }),
+            right: v
+                .get("right")
+                .map(lower_operand_value_or_lit)
+                .unwrap_or(V2Operand::StrLit(String::new())),
+        },
+    }
+}
+
+fn lower_on_missing(v: Option<&JsonValue>, required: bool) -> V2OnMissing {
+    if required {
+        return V2OnMissing::Reject;
+    }
+    match v.and_then(JsonValue::as_str) {
+        Some("keep") => V2OnMissing::Keep,
+        Some("reject") => V2OnMissing::Reject,
+        _ => V2OnMissing::Empty,
+    }
+}
+
+fn lower_trim(v: Option<&JsonValue>) -> V2TrimMode {
+    match v.and_then(JsonValue::as_str) {
+        Some("ascii") => V2TrimMode::Ascii,
+        Some("unicode") => V2TrimMode::Unicode,
+        _ => V2TrimMode::None,
+    }
+}
+
+fn lower_index_or_var(v: &JsonValue) -> V2IndexOrVar {
+    if let Some(n) = v.as_i64() {
+        return V2IndexOrVar::Lit(n);
+    }
+    V2IndexOrVar::Var(lower_var_path_from_value(v))
+}
+
+fn lower_i32_opt(v: Option<&JsonValue>) -> Option<i32> {
+    v.and_then(JsonValue::as_i64)
+        .and_then(|n| i32::try_from(n).ok())
+}
+
+fn lower_anchor(v: &JsonValue) -> V2Anchor {
+    if let Some(at_v) = v.get("at") {
+        let at = if at_v.as_str() == Some("last") {
+            V2AnchorAt::Last
+        } else {
+            V2AnchorAt::Index(
+                at_v.as_i64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .unwrap_or(0),
+            )
+        };
+        return V2Anchor::Index { at };
+    }
+    if let Some(ocr_s) = v.get("ocr").and_then(JsonValue::as_str) {
+        let ocr = match ocr_s {
+            "sameRowRight" => V2OcrAnchorKind::SameRowRight,
+            "nextLineBelow" => V2OcrAnchorKind::NextLineBelow,
+            _ => V2OcrAnchorKind::Continuation,
+        };
+        return V2Anchor::Ocr {
+            ocr,
+            reference: v
+                .get("ref")
+                .map(lower_index_or_var)
+                .unwrap_or(V2IndexOrVar::Lit(0)),
+            terminal: v.get("terminal").map(|t| Box::new(lower_when(t))),
+        };
+    }
+    let dir = match v.get("dir").and_then(JsonValue::as_str) {
+        Some("prev") => V2AnchorDir::Prev,
+        Some("nextNonEmpty") => V2AnchorDir::NextNonEmpty,
+        _ => V2AnchorDir::Next,
+    };
+    V2Anchor::Label {
+        label: v
+            .get("label")
+            .and_then(JsonValue::as_str)
+            .unwrap_or("")
+            .to_string(),
+        dir,
+        offset: lower_i32_opt(v.get("offset")),
+    }
+}
+
+/// 按 §6.11 ④ 展开 `defs.selectors` 链到调用点 `select` 的有效字段集合。
+fn collect_selector_def_fields<'a>(
+    key: &str,
+    defs: &'a DefsEnv<'a>,
+    depth: usize,
+) -> BTreeMap<&'a str, &'a JsonValue> {
+    let mut out = BTreeMap::new();
+    if depth > MAX_DEFS_DAG_DEPTH {
+        return out;
+    }
+    let Some(def_obj) = defs.selectors.get(key) else {
+        return out;
+    };
+    // 先取子 def（若 where 为 {def}）
+    if let Some(child_key) = def_obj
+        .get("where")
+        .and_then(|w| w.get("def"))
+        .and_then(JsonValue::as_str)
+    {
+        out = collect_selector_def_fields(child_key, defs, depth + 1);
+    }
+    if let Some(entries) = def_obj.as_object() {
+        for (k, v) in entries {
+            if k == "where" && v.get("def").is_some() {
+                continue;
+            }
+            out.insert(k.as_str(), v);
+        }
+    }
+    out
+}
+
+fn lower_select_where(v: &JsonValue) -> V2Where {
+    if let Some(kind_s) = v.get("kind").and_then(JsonValue::as_str) {
+        let k = match kind_s {
+            "dotTwo" => V2WhereKind::DotTwo,
+            "bareCents" => V2WhereKind::BareCents,
+            _ => V2WhereKind::UnionpayMixedNode,
+        };
+        return V2Where::Kind(k);
+    }
+    V2Where::Atom(Box::new(lower_when_atom(v)))
+}
+
+fn lower_steps(v: &JsonValue, mode: RuleMode, defs: &DefsEnv<'_>) -> Vec<V2Step> {
+    let Some(arr) = v.as_array() else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(|step| lower_step(step, mode, defs))
+        .collect()
+}
+
+fn lower_step(step: &JsonValue, mode: RuleMode, defs: &DefsEnv<'_>) -> Option<V2Step> {
+    let op = step.get("op").and_then(JsonValue::as_str)?;
+    match op {
+        "select" => {
+            let mut merged = match step
+                .get("where")
+                .and_then(|w| w.get("def"))
+                .and_then(JsonValue::as_str)
+            {
+                Some(dk) => collect_selector_def_fields(dk, defs, 0),
+                None => BTreeMap::new(),
+            };
+            if let Some(entries) = step.as_object() {
+                for (k, v) in entries {
+                    if k == "where" && v.get("def").is_some() {
+                        continue;
+                    }
+                    merged.insert(k.as_str(), v);
+                }
+            }
+            let required = step
+                .get("required")
+                .and_then(JsonValue::as_bool)
+                .unwrap_or(false);
+            let source = merged
+                .get("source")
+                .copied()
+                .map(lower_source)
+                .unwrap_or(V2SourceSpec::A11yTexts);
+            let where_clause = merged.get("where").copied().map(lower_select_where);
+            let anchor = merged.get("anchor").copied().map(lower_anchor);
+            let offset = lower_i32_opt(merged.get("offset").copied());
+            let after_index = merged.get("afterIndex").copied().map(|av| {
+                if let Some(n) = av.as_i64() {
+                    V2AfterIndex::Lit(n)
+                } else {
+                    V2AfterIndex::Var(lower_var_path_from_value(av))
+                }
+            });
+            let after_index_missing = match merged.get("afterIndexMissing").and_then(|v| v.as_str())
+            {
+                Some("reject") => V2AfterIndexMissing::Reject,
+                _ => V2AfterIndexMissing::Start,
+            };
+            let take = merged
+                .get("take")
+                .and_then(|v| v.as_str())
+                .map(|s| match s {
+                    "last" => V2SelectTake::Last,
+                    "all" => V2SelectTake::All,
+                    _ => V2SelectTake::First,
+                });
+            let occurrence = merged
+                .get("occurrence")
+                .and_then(|v| v.as_i64())
+                .and_then(|n| usize::try_from(n).ok());
+            let require = merged
+                .get("require")
+                .and_then(|v| v.as_str())
+                .map(|s| match s {
+                    "one" => V2SelectRequire::One,
+                    "some" => V2SelectRequire::Some,
+                    _ => {
+                        let n = s
+                            .strip_prefix("exact:")
+                            .and_then(|r| r.parse::<usize>().ok())
+                            .unwrap_or(0);
+                        V2SelectRequire::Exact(n)
+                    }
+                });
+            let sort = match merged.get("sort").and_then(|v| v.as_str()) {
+                Some("ocrRows") => V2SelectSort::OcrRows,
+                _ => V2SelectSort::Input,
+            };
+            Some(V2Step::Select(Box::new(V2SelectSpec {
+                as_name: step
+                    .get("as")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                source,
+                where_clause,
+                anchor,
+                offset,
+                after_index,
+                after_index_missing,
+                matched_index: step
+                    .get("matchedIndex")
+                    .and_then(JsonValue::as_str)
+                    .map(str::to_string),
+                take,
+                occurrence,
+                require,
+                sort,
+                on_missing: lower_on_missing(merged.get("onMissing").copied(), required),
+                required,
+            })))
+        }
+        "transform" => {
+            let required = step
+                .get("required")
+                .and_then(JsonValue::as_bool)
+                .unwrap_or(false);
+            let ops = step
+                .get("ops")
+                .and_then(JsonValue::as_array)
+                .map(|arr| arr.iter().filter_map(lower_transform_op).collect())
+                .unwrap_or_default();
+            Some(V2Step::Transform(V2TransformSpec {
+                as_name: step
+                    .get("as")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                source: step
+                    .get("source")
+                    .map(lower_source)
+                    .unwrap_or(V2SourceSpec::Literal),
+                literal_value: step
+                    .get("value")
+                    .and_then(JsonValue::as_str)
+                    .map(str::to_string),
+                ops,
+                matched_index: step
+                    .get("matchedIndex")
+                    .and_then(JsonValue::as_str)
+                    .map(str::to_string),
+                on_missing: lower_on_missing(step.get("onMissing"), required),
+                required,
+            }))
+        }
+        "extract" => Some(V2Step::Extract(Box::new(lower_extract(step)))),
+        "map" => Some(V2Step::Map(lower_map(step))),
+        "direction" => Some(V2Step::Direction(lower_direction(step))),
+        "time" => Some(V2Step::Time(lower_time(step))),
+        "ocr" => Some(V2Step::Ocr(Box::new(lower_ocr(step)))),
+        "validate" => Some(V2Step::Validate(lower_validate(step))),
+        "branch" => Some(V2Step::Branch(V2BranchSpec {
+            when: step
+                .get("when")
+                .map(lower_when)
+                .unwrap_or(V2When::AlwaysTrue),
+            then_steps: step
+                .get("then")
+                .map(|t| lower_steps(t, mode, defs))
+                .unwrap_or_default(),
+            else_steps: step
+                .get("else")
+                .map(|e| lower_steps(e, mode, defs))
+                .unwrap_or_default(),
+        })),
+        "emit" => {
+            let emit_v = step.get("emit")?;
+            Some(V2Step::Emit(Box::new(lower_emit(emit_v, mode))))
+        }
+        _ => None,
+    }
+}
+
+fn lower_transform_op(v: &JsonValue) -> Option<V2TransformOp> {
+    let op = v.get("op").and_then(JsonValue::as_str)?;
+    let get_str = |k: &str| {
+        v.get(k)
+            .and_then(JsonValue::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    Some(match op {
+        "trim" => V2TransformOp::Trim,
+        "trimAscii" => V2TransformOp::TrimAscii,
+        "stripPrefix" => V2TransformOp::StripPrefix {
+            text: get_str("text"),
+            require: v
+                .get("require")
+                .and_then(JsonValue::as_bool)
+                .unwrap_or(false),
+        },
+        "stripSuffix" => V2TransformOp::StripSuffix {
+            text: get_str("text"),
+            require: v
+                .get("require")
+                .and_then(JsonValue::as_bool)
+                .unwrap_or(false),
+        },
+        "removeLiteral" => V2TransformOp::RemoveLiteral {
+            text: get_str("text"),
+        },
+        "removeChars" => V2TransformOp::RemoveChars {
+            chars: get_str("chars"),
+        },
+        "replace" => {
+            let pairs = match v.get("pairs") {
+                Some(pv) if pv.get("valueRef").is_some() => V2ReplacePairsRef::ValueRef(
+                    pv.get("valueRef")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                ),
+                Some(pv) => {
+                    let list = pv
+                        .as_array()
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|item| {
+                                    let pa = item.as_array()?;
+                                    Some((
+                                        pa.first()?.as_str()?.to_string(),
+                                        pa.get(1)?.as_str()?.to_string(),
+                                    ))
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    V2ReplacePairsRef::Inline(list)
+                }
+                None => V2ReplacePairsRef::Inline(Vec::new()),
+            };
+            V2TransformOp::Replace { pairs }
+        }
+        "split" => {
+            let take = v.get("take").map(|tv| match tv.as_str() {
+                Some("first") => V2SplitTake::First,
+                Some("last") => V2SplitTake::Last,
+                _ => V2SplitTake::Index(
+                    tv.as_i64()
+                        .and_then(|n| usize::try_from(n).ok())
+                        .unwrap_or(0),
+                ),
+            });
+            V2TransformOp::Split {
+                sep: get_str("sep"),
+                take,
+                trim: lower_trim(v.get("trim")),
+            }
+        }
+        "slice" => V2TransformOp::Slice {
+            start: v.get("start").and_then(JsonValue::as_i64).unwrap_or(0),
+            end: v.get("end").and_then(JsonValue::as_i64),
+        },
+        "sliceFromNode" => V2TransformOp::SliceFromNode {
+            titles: v
+                .get("titles")
+                .map(lower_string_list_ref)
+                .unwrap_or_else(|| V2StringListRef::Inline(Vec::new())),
+            min_index: v
+                .get("minIndex")
+                .and_then(JsonValue::as_i64)
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(1),
+            fallback: match v.get("fallback").and_then(JsonValue::as_str) {
+                Some("empty") => V2SliceFallback::Empty,
+                _ => V2SliceFallback::All,
+            },
+        },
+        "afterAnyKey" => V2TransformOp::AfterAnyKey {
+            keys: v
+                .get("keys")
+                .map(lower_string_list_ref)
+                .unwrap_or_else(|| V2StringListRef::Inline(Vec::new())),
+            strip_colon: v
+                .get("stripColon")
+                .and_then(JsonValue::as_bool)
+                .unwrap_or(true),
+        },
+        "truncateBefore" => V2TransformOp::TruncateBefore {
+            text: get_str("text"),
+        },
+        "join" => V2TransformOp::Join {
+            sep: get_str("sep"),
+        },
+        "normalizeWidth" => V2TransformOp::NormalizeWidth,
+        "dropTrailing" => V2TransformOp::DropTrailing {
+            suffixes: v
+                .get("suffixes")
+                .map(lower_string_list_ref)
+                .unwrap_or_else(|| V2StringListRef::Inline(Vec::new())),
+        },
+        "asciiLower" => V2TransformOp::AsciiLower,
+        "asciiUpper" => V2TransformOp::AsciiUpper,
+        _ => return None,
+    })
+}
+
+fn lower_ocr_pair_field(s: &str) -> V2OcrPairField {
+    match s {
+        "amount" => V2OcrPairField::Amount,
+        "merchant" => V2OcrPairField::Merchant,
+        "remark" => V2OcrPairField::Remark,
+        "status" => V2OcrPairField::Status,
+        "account" => V2OcrPairField::Account,
+        "time" => V2OcrPairField::Time,
+        _ => V2OcrPairField::OrderId,
+    }
+}
+
+fn lower_ocr_pairs(v: Option<&JsonValue>) -> Vec<V2OcrPairSpec> {
+    let Some(arr) = v.and_then(JsonValue::as_array) else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(|item| {
+            let field = lower_ocr_pair_field(item.get("field").and_then(JsonValue::as_str)?);
+            let label_line = lower_index_or_var(item.get("labelLine")?);
+            let vlv = item.get("valueLines")?;
+            let value_lines = if let Some(varr) = vlv.as_array() {
+                V2OcrValueLines::Indices(varr.iter().filter_map(JsonValue::as_i64).collect())
+            } else {
+                V2OcrValueLines::Var(lower_var_path_from_value(vlv))
+            };
+            Some(V2OcrPairSpec {
+                field,
+                label_line,
+                value_lines,
+            })
+        })
+        .collect()
+}
+
+fn lower_extract(step: &JsonValue) -> V2ExtractSpec {
+    let p = step.get("params");
+    let kind_s = step.get("kind").and_then(JsonValue::as_str).unwrap_or("");
+    let kind = match kind_s {
+        "int" => V2ExtractKind::Int {
+            min: p.and_then(|o| o.get("min")).and_then(JsonValue::as_i64),
+            max: p.and_then(|o| o.get("max")).and_then(JsonValue::as_i64),
+            exclude_min: p
+                .and_then(|o| o.get("excludeMin"))
+                .and_then(JsonValue::as_i64),
+            exclude_max: p
+                .and_then(|o| o.get("excludeMax"))
+                .and_then(JsonValue::as_i64),
+        },
+        "decimal" => V2ExtractKind::Decimal,
+        "digits" => V2ExtractKind::Digits {
+            min_len: p.and_then(|o| o.get("minLen")).and_then(JsonValue::as_i64),
+            max_len: p.and_then(|o| o.get("maxLen")).and_then(JsonValue::as_i64),
+        },
+        "between" => V2ExtractKind::Between {
+            starts_after: p
+                .and_then(|o| o.get("startsAfter"))
+                .and_then(JsonValue::as_str)
+                .map(str::to_string),
+            ends_before: p
+                .and_then(|o| o.get("endsBefore"))
+                .and_then(JsonValue::as_str)
+                .map(str::to_string),
+            trim: lower_trim(p.and_then(|o| o.get("trim"))),
+        },
+        "orderId" => V2ExtractKind::OrderId,
+        "ocrOrderId" => V2ExtractKind::OcrOrderId {
+            labels: p.and_then(|o| o.get("labels")).map(lower_string_list_ref),
+        },
+        "ocrContinuation" => V2ExtractKind::OcrContinuation {
+            reference: p
+                .and_then(|o| o.get("ref"))
+                .map(lower_index_or_var)
+                .unwrap_or(V2IndexOrVar::Lit(0)),
+            terminal: p
+                .and_then(|o| o.get("terminal"))
+                .map(|t| Box::new(lower_when(t))),
+            max_lines: p
+                .and_then(|o| o.get("maxLines"))
+                .and_then(JsonValue::as_i64)
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(MAX_CONTINUATION_LINES as usize),
+        },
+        "bareCents" => V2ExtractKind::BareCents,
+        "dotTwo" => V2ExtractKind::DotTwo {
+            signed: p
+                .and_then(|o| o.get("signed"))
+                .and_then(JsonValue::as_bool)
+                .unwrap_or(true),
+        },
+        "builtinMoney" => V2ExtractKind::BuiltinMoney {
+            priority_labels: p
+                .and_then(|o| o.get("priorityLabels"))
+                .map(lower_string_list_ref),
+            amount_labels: p
+                .and_then(|o| o.get("amountLabels"))
+                .map(lower_string_list_ref),
+            order_hints: p
+                .and_then(|o| o.get("orderHints"))
+                .map(lower_string_list_ref),
+            pay_context: p
+                .and_then(|o| o.get("payContext"))
+                .map(lower_string_list_ref),
+            max_abs_cents: p
+                .and_then(|o| o.get("maxAbsCents"))
+                .and_then(JsonValue::as_i64),
+        },
+        "notificationAmount" => V2ExtractKind::NotificationAmount,
+        "extractNumber" => V2ExtractKind::ExtractNumber,
+        "toCents" => V2ExtractKind::ToCents,
+        "ocrSignedAmount" => V2ExtractKind::OcrSignedAmount,
+        "standaloneAmount" => V2ExtractKind::StandaloneAmount {
+            exclude_pairs: lower_ocr_pairs(p.and_then(|o| o.get("excludePairs"))),
+            context_anchors: p
+                .and_then(|o| o.get("contextAnchors"))
+                .map(lower_string_list_ref),
+        },
+        "groupTotal" => V2ExtractKind::GroupTotal {
+            marker: p
+                .and_then(|o| o.get("marker"))
+                .and_then(JsonValue::as_str)
+                .unwrap_or("")
+                .to_string(),
+        },
+        "merchantGuess" => V2ExtractKind::MerchantGuess {
+            account_name: p
+                .and_then(|o| o.get("accountName"))
+                .map(lower_var_path_from_value),
+        },
+        "packetSender" => V2ExtractKind::PacketSender,
+        "unionpaySplitNode" => V2ExtractKind::UnionpaySplitNode {
+            state: p
+                .and_then(|o| o.get("state"))
+                .map(lower_var_path_from_value),
+        },
+        "pddSplitPay" => V2ExtractKind::PddSplitPay {
+            label_index: p
+                .and_then(|o| o.get("labelIndex"))
+                .map(lower_index_or_var)
+                .unwrap_or(V2IndexOrVar::Lit(0)),
+        },
+        _ => V2ExtractKind::CategoryFor {
+            kind: p
+                .and_then(|o| o.get("kind"))
+                .and_then(JsonValue::as_str)
+                .unwrap_or("expense")
+                .to_string(),
+            hour: p.and_then(|o| o.get("hour")).map(|hv| {
+                if hv.as_str() == Some("event.hour") {
+                    V2CategoryHour::EventHour
+                } else {
+                    V2CategoryHour::Var(lower_var_path_from_value(hv))
+                }
+            }),
+            incoming: p
+                .and_then(|o| o.get("incoming"))
+                .and_then(JsonValue::as_bool)
+                .unwrap_or(false),
+        },
+    };
+    let on_multiple = match step.get("onMultiple").and_then(JsonValue::as_str) {
+        Some("first") => V2OnMultiple::First,
+        Some("last") => V2OnMultiple::Last,
+        Some("allSame") => V2OnMultiple::AllSame,
+        _ => V2OnMultiple::Reject,
+    };
+    let required = step
+        .get("required")
+        .and_then(JsonValue::as_bool)
+        .unwrap_or(false);
+    V2ExtractSpec {
+        as_name: step
+            .get("as")
+            .and_then(JsonValue::as_str)
+            .unwrap_or("")
+            .to_string(),
+        source: step
+            .get("source")
+            .map(lower_source)
+            .unwrap_or(V2SourceSpec::A11yTexts),
+        kind,
+        on_multiple,
+        on_missing: lower_on_missing(step.get("onMissing"), required),
+        required,
+    }
+}
+
+fn lower_map(step: &JsonValue) -> V2MapSpec {
+    let required = step
+        .get("required")
+        .and_then(JsonValue::as_bool)
+        .unwrap_or(false);
+    let table = step.get("table").and_then(|tv| {
+        if let Some(name) = tv.as_str() {
+            Some(V2TableRef::Def(name.to_string()))
+        } else {
+            lower_table(tv).map(V2TableRef::Inline)
+        }
+    });
+    let by_hour = step
+        .get("byHour")
+        .and_then(JsonValue::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    Some(V2ByHourRange {
+                        from: item.get("from")?.as_i64()?,
+                        to: item.get("to")?.as_i64()?,
+                        value: item.get("value")?.as_str()?.to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let literal_value = step.get("value").and_then(|vv| {
+        if let Some(s) = vv.as_str() {
+            Some(V2MapLiteral::Str(s.to_string()))
+        } else {
+            vv.as_i64().map(V2MapLiteral::Int)
+        }
+    });
+    V2MapSpec {
+        as_name: step
+            .get("as")
+            .and_then(JsonValue::as_str)
+            .unwrap_or("")
+            .to_string(),
+        source: step.get("source").map(lower_source),
+        literal_value,
+        table,
+        by_hour,
+        by_hour_mode: match step.get("byHourMode").and_then(JsonValue::as_str) {
+            Some("override") => V2ByHourMode::Override,
+            _ => V2ByHourMode::Fallback,
+        },
+        trim: lower_trim(step.get("trim")),
+        on_missing: lower_on_missing(step.get("onMissing"), required),
+        required,
+    }
+}
+
+fn lower_direction_target(s: &str) -> V2DirectionTarget {
+    match s {
+        "income" => V2DirectionTarget::Income,
+        "transfer" => V2DirectionTarget::Transfer,
+        _ => V2DirectionTarget::Expense,
+    }
+}
+
+fn lower_token_list_ref(v: &JsonValue) -> V2TokenListRef {
+    if let Some(s) = v.as_str() {
+        return V2TokenListRef::TableRef(s.to_string());
+    }
+    let list = v
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(JsonValue::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    V2TokenListRef::Inline(list)
+}
+
+fn lower_direction(step: &JsonValue) -> V2DirectionSpec {
+    let strategy = match step.get("strategy").and_then(JsonValue::as_str) {
+        Some("sign") => V2DirectionStrategy::Sign,
+        Some("tokenScan") => V2DirectionStrategy::TokenScan,
+        Some("page") => V2DirectionStrategy::Page,
+        Some("ocr") => V2DirectionStrategy::Ocr,
+        _ => V2DirectionStrategy::Fixed,
+    };
+    let tokens = step.get("tokens").map(|tv| V2DirectionTokens {
+        expense: tv.get("expense").map(lower_token_list_ref),
+        income: tv.get("income").map(lower_token_list_ref),
+        transfer: tv.get("transfer").map(lower_token_list_ref),
+    });
+    V2DirectionSpec {
+        as_name: step
+            .get("as")
+            .and_then(JsonValue::as_str)
+            .unwrap_or("")
+            .to_string(),
+        strategy,
+        target: step
+            .get("target")
+            .and_then(JsonValue::as_str)
+            .map(lower_direction_target),
+        source: step.get("source").map(lower_source),
+        tokens,
+        skip_labels: step.get("skipLabels").map(lower_string_list_ref),
+        skip_values_of_labels: step
+            .get("skipValuesOfLabels")
+            .and_then(JsonValue::as_bool)
+            .unwrap_or(true),
+        skip_nodes: step.get("skipNodes").map(lower_string_list_ref),
+        conflict: match step.get("conflict").and_then(JsonValue::as_str) {
+            Some("first") => V2DirectionConflict::First,
+            Some("last") => V2DirectionConflict::Last,
+            _ => V2DirectionConflict::Reject,
+        },
+        on_missing: match step.get("onMissing").and_then(JsonValue::as_str) {
+            Some("default") => V2DirectionOnMissing::Default,
+            _ => V2DirectionOnMissing::Reject,
+        },
+        default_target: step
+            .get("default")
+            .and_then(JsonValue::as_str)
+            .map(lower_direction_target),
+    }
+}
+
+fn lower_time(step: &JsonValue) -> V2TimeSpec {
+    let required = step
+        .get("required")
+        .and_then(JsonValue::as_bool)
+        .unwrap_or(false);
+    let kind = match step.get("kind").and_then(JsonValue::as_str) {
+        Some("epochMs") => V2TimeKind::EpochMs,
+        Some("v1DateTime") => V2TimeKind::V1DateTime,
+        Some("englishOcrTime") => V2TimeKind::EnglishOcrTime,
+        Some("now") => V2TimeKind::Now,
+        _ => V2TimeKind::BuiltinPage,
+    };
+    let fallback = match step.get("fallback").and_then(JsonValue::as_str) {
+        Some("now") => V2TimeFallback::Now,
+        Some("reject") => V2TimeFallback::Reject,
+        _ => V2TimeFallback::None,
+    };
+    let stale = step.get("stale").map(|sv| V2TimeStale {
+        max_age_ms: sv.get("maxAgeMs").and_then(JsonValue::as_i64).unwrap_or(0),
+        on_stale: match sv.get("onStale").and_then(JsonValue::as_str) {
+            Some("clear") => V2StaleAction::Clear,
+            _ => V2StaleAction::Reject,
+        },
+        only_if_time_present: sv
+            .get("onlyIfTimePresent")
+            .and_then(JsonValue::as_bool)
+            .unwrap_or(true),
+    });
+    V2TimeSpec {
+        as_name: step
+            .get("as")
+            .and_then(JsonValue::as_str)
+            .unwrap_or("")
+            .to_string(),
+        source: step
+            .get("source")
+            .map(lower_source)
+            .unwrap_or(V2SourceSpec::Now),
+        kind,
+        labels: step.get("labels").map(lower_string_list_ref),
+        fallback,
+        stale,
+        on_missing: lower_on_missing(step.get("onMissing"), required),
+        required,
+    }
+}
+
+fn lower_ocr(step: &JsonValue) -> V2OcrSpec {
+    let action_s = step.get("action").and_then(JsonValue::as_str).unwrap_or("");
+    let action = match action_s {
+        "orderLines" => V2OcrAction::OrderLines {
+            lines: step.get("lines").map(lower_source),
+        },
+        "classifyCurrency" => V2OcrAction::ClassifyCurrency {
+            template: step
+                .get("template")
+                .and_then(JsonValue::as_str)
+                .map(str::to_string),
+            lines: step.get("lines").map(lower_source),
+            pairs: lower_ocr_pairs(step.get("pairs")),
+        },
+        "sameRowRight" => V2OcrAction::SameRowRight {
+            reference: step
+                .get("ref")
+                .map(lower_index_or_var)
+                .unwrap_or(V2IndexOrVar::Lit(0)),
+        },
+        "nextLineBelow" => V2OcrAction::NextLineBelow {
+            reference: step
+                .get("ref")
+                .map(lower_index_or_var)
+                .unwrap_or(V2IndexOrVar::Lit(0)),
+        },
+        _ => V2OcrAction::Continuation {
+            reference: step
+                .get("ref")
+                .map(lower_index_or_var)
+                .unwrap_or(V2IndexOrVar::Lit(0)),
+            terminal: step.get("terminal").map(|t| Box::new(lower_when(t))),
+        },
+    };
+    V2OcrSpec {
+        as_name: step
+            .get("as")
+            .and_then(JsonValue::as_str)
+            .unwrap_or("")
+            .to_string(),
+        action,
+    }
+}
+
+fn lower_validate(step: &JsonValue) -> V2ValidateSpec {
+    let checks = step
+        .get("checks")
+        .and_then(JsonValue::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|chk| {
+                    let kind = chk.get("kind").and_then(JsonValue::as_str)?;
+                    Some(match kind {
+                        "required" => V2Check::Required {
+                            reference: lower_var_path_from_value(chk.get("ref")?),
+                        },
+                        "equals" => {
+                            let rv = chk.get("right")?;
+                            let right =
+                                if let Some(ref_s) = rv.get("ref").and_then(JsonValue::as_str) {
+                                    V2Operand::Path(parse_var_path(ref_s).unwrap_or(VarPath {
+                                        root: String::new(),
+                                        segments: Vec::new(),
+                                    }))
+                                } else {
+                                    lower_operand_value_or_lit(rv)
+                                };
+                            V2Check::Equals {
+                                left: lower_var_path_from_value(chk.get("left")?),
+                                right,
+                            }
+                        }
+                        "allSame" => V2Check::AllSame {
+                            reference: lower_var_path_from_value(chk.get("ref")?),
+                            field: chk
+                                .get("field")
+                                .and_then(JsonValue::as_str)
+                                .map(str::to_string),
+                            require_non_empty: chk
+                                .get("requireNonEmpty")
+                                .and_then(JsonValue::as_bool)
+                                .unwrap_or(false),
+                        },
+                        "unique" => V2Check::Unique {
+                            reference: lower_var_path_from_value(chk.get("ref")?),
+                        },
+                        "countEq" => V2Check::CountEq {
+                            reference: lower_var_path_from_value(chk.get("ref")?),
+                            value: chk.get("value").and_then(JsonValue::as_i64).unwrap_or(0),
+                        },
+                        "min" => V2Check::Min {
+                            reference: lower_var_path_from_value(chk.get("ref")?),
+                            value: chk.get("value").and_then(JsonValue::as_i64).unwrap_or(0),
+                        },
+                        "max" => V2Check::Max {
+                            reference: lower_var_path_from_value(chk.get("ref")?),
+                            value: chk.get("value").and_then(JsonValue::as_i64).unwrap_or(0),
+                        },
+                        "present" => V2Check::Present {
+                            cond: chk
+                                .get("cond")
+                                .map(lower_when)
+                                .unwrap_or(V2When::AlwaysTrue),
+                        },
+                        "absent" => V2Check::Absent {
+                            cond: chk
+                                .get("cond")
+                                .map(lower_when)
+                                .unwrap_or(V2When::AlwaysTrue),
+                        },
+                        _ => V2Check::Match {
+                            reference: lower_var_path_from_value(chk.get("ref")?),
+                            values: chk
+                                .get("values")
+                                .map(lower_string_list_ref)
+                                .unwrap_or_else(|| V2StringListRef::Inline(Vec::new())),
+                        },
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    V2ValidateSpec {
+        checks,
+        on_fail: match step.get("onFail").and_then(JsonValue::as_str) {
+            Some("stop") => V2OnFail::Stop,
+            _ => V2OnFail::Continue,
+        },
+        reason: step
+            .get("reason")
+            .and_then(JsonValue::as_str)
+            .map(str::to_string),
+    }
+}
+
+fn lower_emit(v: &JsonValue, mode: RuleMode) -> V2EmitSpec {
+    let target_type = lower_direction_target(
+        v.get("type")
+            .and_then(JsonValue::as_str)
+            .unwrap_or("expense"),
+    );
+    let page_kind = match v.get("pageKind").and_then(JsonValue::as_str) {
+        Some(pk) => lower_page_kind(pk),
+        None => match target_type {
+            V2DirectionTarget::Expense => PageKind::PaySuccess,
+            V2DirectionTarget::Income => PageKind::ReceiveSuccess,
+            V2DirectionTarget::Transfer => PageKind::TransferSuccess,
+        },
+    };
+    let time_fallback = match v.get("timeFallback").and_then(JsonValue::as_str) {
+        Some("reject") => V2EmitTimeFallback::Reject,
+        Some("now") => V2EmitTimeFallback::Now,
+        _ if mode == RuleMode::Ocr => V2EmitTimeFallback::Reject,
+        _ => V2EmitTimeFallback::Now,
+    };
+    let source_policy = match v.get("sourcePolicy").and_then(JsonValue::as_str) {
+        Some("redPacketIn") => V2SourcePolicy::RedPacketIn,
+        Some("redPacketOut") => V2SourcePolicy::RedPacketOut,
+        _ => V2SourcePolicy::Default,
+    };
+    let fb_arr = |k: &str| {
+        v.get("fallbacks")
+            .and_then(|f| f.get(k))
+            .and_then(JsonValue::as_array)
+            .map(|a| a.iter().map(lower_var_path_from_value).collect())
+            .unwrap_or_default()
+    };
+    V2EmitSpec {
+        target_type,
+        amount: v
+            .get("amount")
+            .and_then(JsonValue::as_str)
+            .map(lower_template),
+        currency: v
+            .get("currency")
+            .and_then(JsonValue::as_str)
+            .map(lower_template),
+        time: v
+            .get("time")
+            .and_then(JsonValue::as_str)
+            .map(lower_template),
+        time_fallback,
+        merchant: v.get("merchant").and_then(lower_template_ref),
+        note: v.get("note").and_then(lower_template_ref),
+        account_from: v.get("accountFrom").and_then(lower_template_ref),
+        account_to: v.get("accountTo").and_then(lower_template_ref),
+        order_id: v.get("orderId").and_then(lower_template_ref),
+        category_hint: v.get("categoryHint").and_then(lower_template_ref),
+        page_kind,
+        source_policy,
+        empty: v.get("empty").and_then(JsonValue::as_bool).unwrap_or(false),
+        fallbacks: V2EmitFallbacks {
+            merchant: fb_arr("merchant"),
+            note: fb_arr("note"),
+            account_from: fb_arr("accountFrom"),
+            account_to: fb_arr("accountTo"),
+            order_id: fb_arr("orderId"),
+            category_hint: fb_arr("categoryHint"),
+        },
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod ir_tests {
+    use super::*;
+
+    #[test]
+    fn compiles_examples_into_populated_ir() {
+        let minimal = include_str!("../../../docs/rules/v2/examples/minimal.json");
+        let pack = compile_v2_pack(&crate::v1json::parse(minimal).unwrap()).unwrap();
+        assert_eq!(pack.apps.len(), 1);
+        let rule = &pack.apps[0].rules[0];
+        assert!(!rule.steps.is_empty());
+        assert!(!rule.version_group_id.is_empty());
+
+        let full = include_str!("../../../docs/rules/v2/examples/full-features.json");
+        let full_pack = compile_v2_pack(&crate::v1json::parse(full).unwrap()).unwrap();
+        assert!(!full_pack.defs.tables.is_empty() || !full_pack.defs.values.is_empty());
+        assert!(full_pack
+            .apps
+            .iter()
+            .flat_map(|a| a.rules.iter())
+            .any(|r| !r.steps.is_empty()));
+    }
+
+    #[test]
+    fn lowers_standalone_amount_and_extra_activities_and_def_expansion() {
+        let ocr_json = r#"{
+          "schema": 2, "id": "example.v2.ir", "name": "IR test", "version": 1, "minEngine": 2,
+          "defs": {
+            "values": { "anchors": ["账单详情", "支付时间"] },
+            "selectors": { "base": { "source": "a11y.texts", "where": { "op": "contains", "text": "实付" } } }
+          },
+          "apps": [
+            {
+              "packageNames": ["com.tencent.mm"],
+              "scenes": [{ "id": "s_ocr", "name": "OCR" }],
+              "rules": [{
+                "id": "r_ocr", "mode": "ocr", "scene": "s_ocr", "when": {},
+                "steps": [
+                  { "op": "ocr", "as": "cur", "action": "classifyCurrency", "template": "CNY" },
+                  {
+                    "op": "extract", "as": "amt", "source": "ocr.lines", "kind": "standaloneAmount",
+                    "params": {
+                      "excludePairs": [{ "field": "merchant", "labelLine": 0, "valueLines": [1] }],
+                      "contextAnchors": { "valueRef": "anchors" }
+                    },
+                    "onMultiple": "reject"
+                  }
+                ],
+                "emit": { "type": "expense", "empty": true, "timeFallback": "reject" }
+              }]
+            },
+            {
+              "packageNames": ["com.eg.android.AlipayGphone"],
+              "scenes": [{ "id": "s_a11y", "name": "A11y" }],
+              "rules": [{
+                "id": "r_a11y", "mode": "a11y", "scene": "s_a11y",
+                "when": { "source": "a11y.activity", "op": "in", "values": { "source": "a11y.extraActivities" } },
+                "steps": [{ "op": "select", "as": "line", "where": { "def": "base" } }],
+                "emit": { "type": "expense", "empty": true }
+              }]
+            }
+          ]
+        }"#;
+        let pack = compile_v2_pack(&crate::v1json::parse(ocr_json).unwrap()).unwrap();
+        let ocr_rule = &pack.apps[0].rules[0];
+        assert_eq!(ocr_rule.auto_currency_var.as_deref(), Some("cur"));
+        assert!(matches!(
+            &ocr_rule.steps[1],
+            V2Step::Extract(spec)
+                if matches!(
+                    &spec.kind,
+                    V2ExtractKind::StandaloneAmount {
+                        exclude_pairs,
+                        context_anchors: Some(V2StringListRef::ValueRef(k)),
+                    } if exclude_pairs.len() == 1 && k == "anchors"
+                )
+        ));
+        let a11y_rule = &pack.apps[1].rules[0];
+        assert!(matches!(
+            &a11y_rule.when,
+            V2When::Atom(atom)
+                if matches!(
+                    atom.as_ref(),
+                    V2WhenAtom::InList {
+                        negated: false,
+                        values: V2InValues::DynamicSource(V2SourceSpec::A11yExtraActivities),
+                        ..
+                    }
+                )
+        ));
+        assert!(matches!(
+            &a11y_rule.steps[0],
+            V2Step::Select(sel) if sel.source == V2SourceSpec::A11yTexts && sel.where_clause.is_some()
+        ));
+    }
 }

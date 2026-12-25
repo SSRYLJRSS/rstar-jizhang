@@ -17,6 +17,7 @@ pub mod source_priority;
 pub mod v1export;
 pub mod v1json;
 pub mod v1rules;
+pub(crate) mod v2;
 pub mod v2compile;
 pub mod v2schema;
 mod wechat;
