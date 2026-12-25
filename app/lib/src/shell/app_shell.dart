@@ -38,6 +38,9 @@ import '../pages/books/book_form_sheet.dart';
 import '../photo_store.dart';
 import '../platform/channel.dart';
 import '../pages/charts_page.dart';
+import '../pages/auto/auto_feed_defaults.dart';
+import '../pages/auto/auto_subscription_page.dart' show showRulesConsentDialog;
+import '../pages/auto/rules_feed_scheduler.dart';
 import '../pages/home_page.dart';
 import '../rust/api.dart';
 import '../theme_controller.dart';
@@ -105,6 +108,45 @@ Future<void> showStartupNoticesSequence({
     await showFxConsent();
   } catch (_) {
     // 启动提示失败不阻塞其余启动步骤。
+  }
+}
+
+/// 规则联网生命周期流：启动/回前台时检查版本化同意，再触发到期调度。
+///
+/// 总开关关闭时在弹窗与任何状态写入前直接返回；同意只恢复规则联网同意，
+/// 不会打开联网总开关或自动更新开关。失败静默，不阻塞其余启动步骤。
+@visibleForTesting
+Future<void> runRulesFeedLifecycleFlow({
+  required BuildContext context,
+  required RulesFeedScheduler scheduler,
+  bool isResume = false,
+  bool Function()? isNetworkEnabled,
+  Future<bool> Function(BuildContext context)? showConsent,
+}) async {
+  try {
+    bool gateOn() => isNetworkEnabled?.call() ?? NetworkGate.instance.enabled;
+    if (!gateOn()) return;
+    final state = await scheduler.ensureLoaded();
+    if (!gateOn()) return;
+    final needsConsent =
+        state.consentVersion < kRulesFeedConsentVersion &&
+        state.consentDecision != 'withdrawn';
+    if (needsConsent) {
+      if (!context.mounted) return;
+      final agree =
+          await (showConsent?.call(context) ?? showRulesConsentDialog(context));
+      if (!gateOn()) return;
+      if (agree) {
+        await scheduler.acceptConsent(triggerImport: true);
+        await (isResume ? scheduler.onResume() : scheduler.onLaunch());
+      } else {
+        await scheduler.declineConsent();
+      }
+    } else {
+      await (isResume ? scheduler.onResume() : scheduler.onLaunch());
+    }
+  } catch (_) {
+    // 规则联网调度失败不阻塞启动/恢复其余步骤。
   }
 }
 
@@ -308,7 +350,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     // 原生面板保存照片时由 Rust 创建/切换照片代；启动后刷新缓存，首页/明细才能立即解析新代。
     await refreshPhotoPathCacheFromPlatform();
     // 一次性升级提示不阻塞周期补跑/自动备份；两者串行展示，避免弹窗叠加。
-    unawaited(_showStartupNotices());
+    // 规则联网同意在启动提示之后检查，不阻塞其余启动步骤。
+    unawaited(
+      _showStartupNotices().then((_) => _runRulesFeedFlow(isResume: false)),
+    );
     await _syncAutoMirror();
     await _runDueCycles();
     await _autoBackupTick();
@@ -353,6 +398,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> _runRulesFeedFlow({required bool isResume}) async {
+    if (!mounted) return;
+    await runRulesFeedLifecycleFlow(
+      context: context,
+      scheduler: rulesFeedScheduler,
+      isResume: isResume,
+    );
+  }
+
   @override
   void dispose() {
     PlatformChannel.onSystemDateChanged = null;
@@ -363,6 +417,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      unawaited(_runRulesFeedFlow(isResume: true));
       unawaited(_syncAutoMirror());
       unawaited(_runDueCycles().then((_) => _autoBackupTick()));
       unawaited(refreshPhotoPathCacheFromPlatform());

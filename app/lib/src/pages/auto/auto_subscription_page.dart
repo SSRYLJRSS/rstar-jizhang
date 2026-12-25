@@ -15,14 +15,18 @@ import '../../design/components/app_card.dart';
 import '../../design/components/empty_state.dart';
 import '../../design/components/section_header.dart';
 import '../../design/tokens.dart';
+import '../../format.dart';
 import '../../l10n.dart';
 import '../../network_gate.dart';
 import '../../platform/channel.dart';
 import '../network_control_page.dart';
+import 'auto_feed_defaults.dart';
 import 'auto_rules_fetch.dart';
 import 'auto_subscription_gateway.dart';
 import 'auto_subscription_models.dart';
 import 'auto_subscription_parser.dart';
+import 'rules_feed_scheduler.dart';
+import 'rules_update_state.dart';
 
 /// 规则管理页「订阅」页签。
 class AutoSubscriptionTab extends StatefulWidget {
@@ -32,10 +36,14 @@ class AutoSubscriptionTab extends StatefulWidget {
     required this.gateway,
     required this.onImported,
     required this.onChanged,
+    this.scheduler,
   });
 
   /// 订阅数据与写入边界。
   final AutoSubscriptionGateway gateway;
+
+  /// 规则联网调度器（仅测试注入；null 时真实网关复用进程单例）。
+  final RulesFeedScheduler? scheduler;
 
   /// 导入成功：父页切回应用页签并刷新规则目录/已装列表。
   final Future<void> Function() onImported;
@@ -55,16 +63,55 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
   final Map<String, String> _lastErrors = <String, String>{};
   final Set<String> _expanded = <String>{};
   List<String> _warnings = const <String>[];
+  RulesFeedScheduler? _scheduler;
+  bool _officialBusy = false;
+  bool _officialDetailsExpanded = false;
+  bool _officialHistoryExpanded = false;
+  String? _officialActionError;
 
   @override
   void initState() {
     super.initState();
     NetworkGate.instance.addListener(_onNetworkGateChanged);
+    _initScheduler();
     unawaited(_load());
+  }
+
+  void _initScheduler() {
+    final injected = widget.scheduler;
+    RulesFeedScheduler? scheduler;
+    if (injected != null) {
+      scheduler = injected;
+    } else if (widget.gateway is BridgeAutoSubscriptionGateway) {
+      scheduler = rulesFeedScheduler;
+    } else if (widget.gateway is OfficialRulesGateway) {
+      scheduler = RulesFeedScheduler(
+        gateway: widget.gateway as OfficialRulesGateway,
+      );
+    }
+    _scheduler = scheduler;
+    if (scheduler != null) {
+      scheduler.addListener(_onSchedulerChanged);
+      unawaited(_loadSchedulerState(scheduler));
+    }
+  }
+
+  Future<void> _loadSchedulerState(RulesFeedScheduler scheduler) async {
+    try {
+      await scheduler.ensureLoaded();
+    } catch (_) {
+      // 状态文件不可用时回落默认值；卡片仍可展示安全默认态。
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _onSchedulerChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    _scheduler?.removeListener(_onSchedulerChanged);
     NetworkGate.instance.removeListener(_onNetworkGateChanged);
     super.dispose();
   }
@@ -142,7 +189,9 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(
-                  s.autoSubNetworkDisabledBanner,
+                  _scheduler != null
+                      ? s.rulesNetworkPaused
+                      : s.autoSubNetworkDisabledBanner,
                   style: theme.textTheme.bodySmall?.copyWith(color: neutral),
                 ),
                 TextButton(
@@ -209,6 +258,16 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
         ],
       );
     }
+    // 官方订阅由官方卡单独呈现（主文案不暴露 host；完整来源进可展开细节）；
+    // 第三方订阅仍按原列表卡片展示。
+    final listEntries = _scheduler == null
+        ? entries
+        : entries
+              .where(
+                (SubscriptionEntry e) =>
+                    !(e.valid && isOfficialSubscription(e.id, e.sourceUrl)),
+              )
+              .toList(growable: false);
     return RefreshIndicator(
       onRefresh: () => _load(silent: true),
       child: ListView(
@@ -222,12 +281,13 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
         children: <Widget>[
           if (_refreshing) const LinearProgressIndicator(minHeight: 2),
           if (!NetworkGate.instance.enabled) _networkDisabledBanner(context, s),
+          if (_scheduler != null) _officialCard(context, s, _scheduler!),
           _introCard(s),
           if (_warnings.isNotEmpty) ...<Widget>[
             const SizedBox(height: Tokens.s12),
             _warningCard(context, s.autoSubWarnings(_warnings.join('; '))),
           ],
-          if (entries.isEmpty) ...<Widget>[
+          if (listEntries.isEmpty) ...<Widget>[
             const SizedBox(height: Tokens.s24),
             EmptyState(
               illustration: Icon(
@@ -239,9 +299,577 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
             ),
           ] else ...<Widget>[
             SectionHeader(s.autoSubSectionImported),
-            for (final entry in entries) _entryCard(context, s, entry),
+            for (final entry in listEntries) _entryCard(context, s, entry),
           ],
         ],
+      ),
+    );
+  }
+
+  Future<void> _setSubscriptionAutoUpdate(String packId, bool enabled) async {
+    final scheduler = _scheduler;
+    if (scheduler == null) return;
+    setState(() => _officialActionError = null);
+    try {
+      await scheduler.setSubscriptionAutoUpdate(packId, enabled);
+    } catch (e) {
+      if (mounted) {
+        setState(
+          () => _officialActionError = rulesFeedErrorText(
+            errorCodeOf(e),
+            stringsOf(context),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _setGlobalAutoUpdate(bool enabled) async {
+    final scheduler = _scheduler;
+    if (scheduler == null) return;
+    setState(() => _officialActionError = null);
+    try {
+      await scheduler.setAutoUpdate(enabled);
+    } catch (e) {
+      if (mounted) {
+        setState(
+          () => _officialActionError = rulesFeedErrorText(
+            errorCodeOf(e),
+            stringsOf(context),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _openConsentDialog(RulesFeedScheduler scheduler) async {
+    if (_officialBusy || scheduler.isBusy) return;
+    final agree = await showRulesConsentDialog(context);
+    if (!mounted) return;
+    setState(() {
+      _officialBusy = true;
+      _officialActionError = null;
+    });
+    try {
+      if (agree) {
+        await scheduler.acceptConsent(triggerImport: true);
+        if (!mounted) return;
+        widget.onChanged();
+        await _load(silent: true);
+      } else {
+        await scheduler.declineConsent();
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(
+          () => _officialActionError = rulesFeedErrorText(
+            errorCodeOf(e),
+            stringsOf(context),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _officialBusy = false);
+    }
+  }
+
+  Future<void> _manualOfficialCheck(RulesFeedScheduler scheduler) async {
+    if (_officialBusy || scheduler.isBusy) return;
+    if (!NetworkGate.instance.enabled) return;
+    setState(() {
+      _officialBusy = true;
+      _officialActionError = null;
+    });
+    try {
+      final result = await scheduler.checkOfficial(manual: true);
+      if (!mounted) return;
+      if (result.isSuccess) {
+        widget.onChanged();
+        await _load(silent: true);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(
+          () => _officialActionError = rulesFeedErrorText(
+            errorCodeOf(e),
+            stringsOf(context),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _officialBusy = false);
+    }
+  }
+
+  Future<void> _withdrawRulesConsent(RulesFeedScheduler scheduler) async {
+    if (_officialBusy || scheduler.isBusy) return;
+    setState(() {
+      _officialBusy = true;
+      _officialActionError = null;
+    });
+    try {
+      await scheduler.withdrawConsent();
+      if (!mounted) return;
+      widget.onChanged();
+      await _load(silent: true);
+    } catch (e) {
+      if (mounted) {
+        setState(
+          () => _officialActionError = rulesFeedErrorText(
+            errorCodeOf(e),
+            stringsOf(context),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _officialBusy = false);
+    }
+  }
+
+  Widget _officialCard(
+    BuildContext context,
+    RstarStrings s,
+    RulesFeedScheduler scheduler,
+  ) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final state = scheduler.state;
+    final gateOn = NetworkGate.instance.enabled;
+    final loadResult = scheduler.loadResult;
+    final children = <Widget>[
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Icon(
+            Icons.cloud_download_outlined,
+            size: Tokens.iconLg,
+            color: scheme.primary,
+          ),
+          const SizedBox(width: Tokens.s12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  s.rulesOfficialCardTitle,
+                  style: theme.textTheme.titleMedium,
+                ),
+                const SizedBox(height: Tokens.s4),
+                Text(
+                  s.rulesOfficialPackName,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: Tokens.s8),
+    ];
+    if (state == null) {
+      children.add(const LinearProgressIndicator(minHeight: 2));
+      return AppCard(
+        key: const ValueKey<String>('official_rules_card'),
+        margin: const EdgeInsets.only(bottom: Tokens.s12),
+        padding: const EdgeInsets.all(Tokens.s16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: children,
+        ),
+      );
+    }
+
+    final decision = state.consentDecision;
+    final agreed = state.hasCurrentConsent;
+    final withdrawn = decision == 'withdrawn';
+    final installed = state.official.installed;
+    final firstPending = state.official.firstImportPending;
+    final importedVersion = state.official.importedVersion;
+    final busy = _officialBusy || scheduler.isBusy;
+    final lastError = state.lastErrorCode.trim();
+    final history = state.official.updateHistory;
+    final latest = history.isEmpty ? null : history.last;
+    final latestSourceHost = latest?.sourceHost ?? '';
+    final latestVisited = latest?.visitedHosts ?? const <String>[];
+
+    if (withdrawn) {
+      children.add(
+        Text(
+          s.rulesOfficialWithdrawnStatus,
+          key: const ValueKey<String>('rules_official_withdrawn_status'),
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+      );
+      children.add(const SizedBox(height: Tokens.s4));
+      children.add(
+        Text(
+          s.rulesWithdrawInFlight,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+      );
+    } else if (!installed) {
+      children.add(
+        Text(
+          s.rulesOfficialNotInstalled,
+          key: const ValueKey<String>('rules_official_not_installed'),
+          style: theme.textTheme.bodyMedium,
+        ),
+      );
+      if (firstPending) {
+        children.add(const SizedBox(height: Tokens.s4));
+        children.add(
+          Text(
+            s.rulesOfficialFirstImportPending,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        );
+      }
+    } else {
+      children.add(
+        Text(
+          s.rulesOfficialInstalledVersion('$importedVersion'),
+          key: const ValueKey<String>('rules_official_installed_version'),
+          style: theme.textTheme.bodyMedium,
+        ),
+      );
+      if (state.official.lastSuccessMs > 0) {
+        children.add(const SizedBox(height: Tokens.s4));
+        children.add(
+          Text(
+            s.rulesOfficialLastSuccess(
+              localMmddHhmm(state.official.lastSuccessMs),
+            ),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        );
+      }
+    }
+
+    if (lastError.isNotEmpty && state.failureCount > 0) {
+      children.add(const SizedBox(height: Tokens.s8));
+      children.add(
+        Text(
+          rulesFeedErrorText(lastError, s),
+          key: const ValueKey<String>('rules_official_error_text'),
+          style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+        ),
+      );
+    } else if (latest != null && !withdrawn) {
+      final daily = rulesHistoryDailyText(latest, importedVersion, s);
+      if (latest.result == 'up_to_date' &&
+          latest.version != null &&
+          latest.version! < importedVersion) {
+        children.add(const SizedBox(height: Tokens.s8));
+        children.add(
+          Text(
+            daily,
+            key: const ValueKey<String>('rules_official_stale_notice'),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        );
+      }
+    }
+    if (_officialActionError != null) {
+      children.add(const SizedBox(height: Tokens.s8));
+      children.add(
+        Text(
+          _officialActionError!,
+          style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+        ),
+      );
+    }
+
+    if (!agreed && !withdrawn) {
+      children.add(const SizedBox(height: Tokens.s12));
+      children.add(
+        Align(
+          alignment: Alignment.centerLeft,
+          child: FilledButton(
+            key: const ValueKey<String>('rules_consent_open'),
+            onPressed: busy
+                ? null
+                : () => unawaited(_openConsentDialog(scheduler)),
+            child: Text(s.rulesOfficialConsentOpen),
+          ),
+        ),
+      );
+    }
+
+    if (withdrawn) {
+      children.add(const SizedBox(height: Tokens.s12));
+      children.add(
+        Align(
+          alignment: Alignment.centerLeft,
+          child: FilledButton(
+            key: const ValueKey<String>('rules_official_reagree'),
+            onPressed: busy
+                ? null
+                : () => unawaited(_openConsentDialog(scheduler)),
+            child: Text(s.rulesOfficialReagree),
+          ),
+        ),
+      );
+      children.add(const SizedBox(height: Tokens.s4));
+      children.add(
+        Text(
+          s.rulesReagreeKeepSwitches,
+          key: const ValueKey<String>('rules_official_reagree_note'),
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+      );
+    }
+
+    if (agreed) {
+      children.add(const SizedBox(height: Tokens.s12));
+      final canCheck = gateOn && !busy;
+      children.add(
+        Wrap(
+          spacing: Tokens.s8,
+          runSpacing: Tokens.s8,
+          children: <Widget>[
+            FilledButton(
+              key: const ValueKey<String>('rules_official_check_update'),
+              onPressed: canCheck
+                  ? () => unawaited(_manualOfficialCheck(scheduler))
+                  : null,
+              child: Text(
+                busy
+                    ? s.rulesOfficialUpdating
+                    : (lastError.isNotEmpty
+                          ? s.rulesOfficialRetry
+                          : s.rulesOfficialCheckUpdate),
+              ),
+            ),
+            OutlinedButton(
+              key: const ValueKey<String>('rules_official_withdraw'),
+              onPressed: busy
+                  ? null
+                  : () => unawaited(_withdrawRulesConsent(scheduler)),
+              child: Text(s.rulesOfficialWithdraw),
+            ),
+          ],
+        ),
+      );
+      if (!gateOn) {
+        children.add(const SizedBox(height: Tokens.s4));
+        children.add(
+          Text(
+            s.rulesOfficialManualDisabledOffline,
+            key: const ValueKey<String>('rules_official_manual_disabled'),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        );
+      }
+    }
+
+    children.add(const SizedBox(height: Tokens.s8));
+    children.add(
+      Row(
+        children: <Widget>[
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  s.rulesOfficialGlobalAutoUpdate,
+                  style: theme.textTheme.bodyMedium,
+                ),
+                Text(
+                  s.rulesOfficialGlobalAutoUpdateSubtitle,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Switch(
+            key: const ValueKey<String>('rules_global_auto_update'),
+            value: state.autoUpdate,
+            onChanged: busy
+                ? null
+                : (bool v) => unawaited(_setGlobalAutoUpdate(v)),
+          ),
+        ],
+      ),
+    );
+    children.add(const SizedBox(height: Tokens.s4));
+    children.add(
+      Row(
+        children: <Widget>[
+          Expanded(
+            child: Text(
+              s.rulesOfficialSubAutoUpdate,
+              style: theme.textTheme.bodyMedium,
+            ),
+          ),
+          Switch(
+            key: const ValueKey<String>('auto_sub_auto_update_official'),
+            value: state.subscriptionFor(kOfficialPackId).autoUpdate,
+            onChanged: busy
+                ? null
+                : (bool v) =>
+                      unawaited(_setSubscriptionAutoUpdate(kOfficialPackId, v)),
+          ),
+        ],
+      ),
+    );
+
+    children.add(
+      Row(
+        children: <Widget>[
+          TextButton(
+            key: const ValueKey<String>('rules_official_history_toggle'),
+            onPressed: () => setState(
+              () => _officialHistoryExpanded = !_officialHistoryExpanded,
+            ),
+            child: Text(s.rulesOfficialHistoryTitle),
+          ),
+          Icon(
+            _officialHistoryExpanded ? Icons.expand_less : Icons.expand_more,
+            size: Tokens.iconSm,
+          ),
+        ],
+      ),
+    );
+    if (_officialHistoryExpanded) {
+      if (history.isEmpty) {
+        children.add(
+          Text(
+            s.rulesOfficialHistoryEmpty,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        );
+      } else {
+        for (var i = 0; i < history.length; i++) {
+          final entry = history[history.length - 1 - i];
+          children.add(
+            Padding(
+              padding: const EdgeInsets.only(bottom: Tokens.s4),
+              child: Text(
+                '${localMmddHhmm(entry.atMs)} · '
+                '${rulesHistoryDailyText(entry, importedVersion, s)}',
+                key: ValueKey<String>('rules_official_history_$i'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          );
+        }
+      }
+    }
+
+    children.add(
+      Row(
+        children: <Widget>[
+          TextButton(
+            key: const ValueKey<String>('rules_official_details_toggle'),
+            onPressed: () => setState(
+              () => _officialDetailsExpanded = !_officialDetailsExpanded,
+            ),
+            child: Text(
+              _officialDetailsExpanded
+                  ? s.rulesOfficialDetailsHide
+                  : s.rulesOfficialDetailsToggle,
+            ),
+          ),
+        ],
+      ),
+    );
+    if (_officialDetailsExpanded) {
+      children.addAll(_rulesPrivacyDetailsChildren(s));
+      children.add(const SizedBox(height: Tokens.s8));
+      children.add(
+        Text(
+          s.rulesOfficialDiagnosticsTitle,
+          style: theme.textTheme.bodySmall?.copyWith(
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      );
+      if (lastError.isNotEmpty) {
+        children.add(
+          Text(
+            s.rulesOfficialDiagnosticsErrorCode(lastError),
+            key: const ValueKey<String>('rules_official_diag_error_code'),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        );
+      }
+      if (latest != null && latest.errorCode.isNotEmpty) {
+        children.add(
+          Text(
+            s.rulesOfficialDiagnosticsErrorCode(latest.errorCode),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        );
+      }
+      if (latestSourceHost.isNotEmpty) {
+        children.add(
+          Text(
+            s.rulesOfficialDiagnosticsSourceHost(latestSourceHost),
+            key: const ValueKey<String>('rules_official_diag_source_host'),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        );
+      }
+      if (latestVisited.isNotEmpty) {
+        children.add(
+          Text(
+            s.rulesOfficialDiagnosticsVisitedHosts(latestVisited.join(', ')),
+            key: const ValueKey<String>('rules_official_diag_visited_hosts'),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        );
+      }
+    }
+    if (loadResult?.corrupt == true) {
+      children.add(const SizedBox(height: Tokens.s8));
+      children.add(
+        Text(
+          s.rulesStateCorruptNotice,
+          key: const ValueKey<String>('rules_official_corrupt_notice'),
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+      );
+    }
+
+    return AppCard(
+      key: const ValueKey<String>('official_rules_card'),
+      margin: const EdgeInsets.only(bottom: Tokens.s12),
+      padding: const EdgeInsets.all(Tokens.s16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: children,
       ),
     );
   }
@@ -573,6 +1201,33 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
               ),
             ],
           ),
+          if (_scheduler != null && !corrupt && entry.id != null) ...<Widget>[
+            const SizedBox(height: Tokens.s4),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    s.rulesOfficialSubAutoUpdate,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                Switch(
+                  key: ValueKey<String>(
+                    'auto_sub_auto_update_${entry.fileKey}',
+                  ),
+                  value:
+                      _scheduler!.state
+                          ?.subscriptionFor(entry.id!)
+                          .autoUpdate ??
+                      true,
+                  onChanged: (bool v) =>
+                      unawaited(_setSubscriptionAutoUpdate(entry.id!, v)),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -1343,6 +1998,122 @@ class _LinkImportSheetState extends State<_LinkImportSheet> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 展示版本化规则联网说明弹窗；返回 true=同意并继续，false=暂不同意。
+///
+/// 首页只用日常语言写清关键事实；host/缓存/请求头等细节仅在可展开区域显示。
+Future<bool> showRulesConsentDialog(BuildContext context) async {
+  final agreed = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (BuildContext _) => const _RulesConsentDialog(),
+  );
+  return agreed ?? false;
+}
+
+List<Widget> _rulesPrivacyDetailsChildren(RstarStrings s) {
+  const small = TextStyle(fontSize: 12);
+  return <Widget>[
+    Text(
+      s.rulesOfficialSourceDetailsTitle,
+      style: small.copyWith(fontWeight: FontWeight.w600),
+    ),
+    const SizedBox(height: 4),
+    Text(s.rulesOfficialMirrorListTitle, style: small),
+    for (var i = 0; i < kOfficialFeedUrls.length; i++)
+      Padding(
+        padding: const EdgeInsets.only(top: 2),
+        child: Text(
+          '${i + 1}. ${kOfficialFeedUrls[i]}',
+          key: ValueKey<String>('rules_official_mirror_$i'),
+          style: small,
+        ),
+      ),
+    const SizedBox(height: 6),
+    Text(s.rulesOfficialCacheNote, style: small),
+    const SizedBox(height: 4),
+    Text(s.rulesOfficialRequestNote, style: small),
+    const SizedBox(height: 4),
+    Text(s.rulesOfficialRequestNoIds, style: small),
+    const SizedBox(height: 4),
+    Text(
+      'User-Agent: $kRulesFeedUserAgent',
+      key: const ValueKey<String>('rules_official_user_agent'),
+      style: small,
+    ),
+    Text('Accept: $kRulesFeedAccept', style: small),
+    const SizedBox(height: 4),
+    Text(s.rulesOfficialStorageNote, style: small),
+  ];
+}
+
+class _RulesConsentDialog extends StatefulWidget {
+  const _RulesConsentDialog();
+
+  @override
+  State<_RulesConsentDialog> createState() => _RulesConsentDialogState();
+}
+
+class _RulesConsentDialogState extends State<_RulesConsentDialog> {
+  bool _details = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = stringsOf(context);
+    final theme = Theme.of(context);
+    return AlertDialog(
+      key: const ValueKey<String>('rules_consent_dialog'),
+      scrollable: true,
+      title: Text(s.rulesConsentTitle),
+      content: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(s.rulesConsentSummary),
+            const SizedBox(height: 8),
+            Text(s.rulesStopSemantics),
+            const SizedBox(height: 8),
+            Text(
+              s.rulesConsentThirdPartyNotice,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 4),
+            TextButton(
+              key: const ValueKey<String>('rules_consent_details_toggle'),
+              style: TextButton.styleFrom(
+                padding: EdgeInsets.zero,
+                minimumSize: const Size(0, Tokens.touchTarget),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              onPressed: () => setState(() => _details = !_details),
+              child: Text(
+                _details
+                    ? s.rulesOfficialDetailsHide
+                    : s.rulesOfficialDetailsToggle,
+              ),
+            ),
+            if (_details) ..._rulesPrivacyDetailsChildren(s),
+          ],
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          key: const ValueKey<String>('rules_consent_decline'),
+          onPressed: () => Navigator.of(context).pop(false),
+          child: Text(s.rulesConsentDecline),
+        ),
+        FilledButton(
+          key: const ValueKey<String>('rules_consent_agree'),
+          onPressed: () => Navigator.of(context).pop(true),
+          child: Text(s.rulesConsentAgree),
+        ),
+      ],
     );
   }
 }

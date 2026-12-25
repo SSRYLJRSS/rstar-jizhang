@@ -360,6 +360,62 @@ abstract class RstarStrings {
   /// 联网总开关关闭时的规则检查暂停提示。
   String get rulesNetworkPaused;
 
+  // ---- 官方规则订阅卡、同意说明与自动更新（77-A） ----
+  String get rulesOfficialCardTitle;
+  String get rulesOfficialPackName;
+  String get rulesOfficialNotInstalled;
+  String get rulesOfficialFirstImportPending;
+  String rulesOfficialInstalledVersion(String version);
+  String get rulesOfficialCheckUpdate;
+  String get rulesOfficialRetry;
+  String get rulesOfficialConsentOpen;
+  String get rulesOfficialWithdraw;
+  String get rulesOfficialWithdrawnStatus;
+  String get rulesOfficialReagree;
+  String get rulesOfficialGlobalAutoUpdate;
+  String get rulesOfficialGlobalAutoUpdateSubtitle;
+  String get rulesOfficialSubAutoUpdate;
+  String get rulesOfficialManualDisabledOffline;
+  String get rulesOfficialManualDisabledWithdrawn;
+  String get rulesOfficialUpdating;
+  String rulesOfficialUpdatedTo(String version);
+  String rulesOfficialImportedVersion(String version);
+  String get rulesOfficialMirrorStaleNotice;
+  String get rulesOfficialHistoryTitle;
+  String get rulesOfficialHistoryEmpty;
+  String get rulesOfficialDetailsToggle;
+  String get rulesOfficialDetailsHide;
+  String get rulesOfficialSourceDetailsTitle;
+  String get rulesOfficialMirrorListTitle;
+  String get rulesOfficialCacheNote;
+  String get rulesOfficialRequestNote;
+  String get rulesOfficialRequestNoIds;
+  String get rulesOfficialStorageNote;
+  String get rulesOfficialDiagnosticsTitle;
+  String rulesOfficialDiagnosticsErrorCode(String code);
+  String rulesOfficialDiagnosticsSourceHost(String host);
+  String rulesOfficialDiagnosticsVisitedHosts(String hosts);
+  String rulesOfficialLastSuccess(String time);
+  String rulesHistoryImported(String version);
+  String get rulesHistoryImportedNoVersion;
+  String rulesHistoryUpdated(String version);
+  String get rulesHistoryUpdatedNoVersion;
+  String rulesHistoryRestored(String version);
+  String get rulesHistoryRestoredNoVersion;
+  String rulesHistoryFailed(String reason);
+  String get rulesStateCorruptNotice;
+  String get rulesConsentTitle;
+  String get rulesConsentAgree;
+  String get rulesConsentDecline;
+  String get rulesConsentThirdPartyNotice;
+  String get rulesErrorMirrorInconsistent;
+  String get rulesErrorNetwork;
+  String get rulesErrorIdSourceConflict;
+  String get rulesErrorUnsupportedPack;
+  String get rulesErrorInvalidPack;
+  String get rulesErrorStorage;
+  String get rulesErrorGeneric;
+
   // ---- 联网总开关关闭：汇率更新与外链（76c） ----
   String get fxErrorNetworkDisabled; // 联网总开关已关闭（汇率专用）
   String get fxNetworkDisabledBanner; // 账本管理汇率卡关闭横幅
@@ -5578,6 +5634,121 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get rulesNetworkPaused => '联网总开关已关闭，规则检查已暂停，不会发起请求或推进重试。';
 
+  // ---- 官方规则订阅卡、同意说明与自动更新（77-A） ----
+  @override
+  String get rulesOfficialCardTitle => '官方规则订阅';
+  @override
+  String get rulesOfficialPackName => 'Rstar 官方规则';
+  @override
+  String get rulesOfficialNotInstalled => '未安装官方规则，需联网同意下载官方规则后才能自动记账。';
+  @override
+  String get rulesOfficialFirstImportPending => '官方规则下载尚未完成，联网后将按计划自动重试。';
+  @override
+  String rulesOfficialInstalledVersion(String version) => '已安装版本 $version';
+  @override
+  String get rulesOfficialCheckUpdate => '检查更新';
+  @override
+  String get rulesOfficialRetry => '重试';
+  @override
+  String get rulesOfficialConsentOpen => '查看说明并同意';
+  @override
+  String get rulesOfficialWithdraw => '撤回规则联网同意';
+  @override
+  String get rulesOfficialWithdrawnStatus => '已撤回同意，规则不联网更新';
+  @override
+  String get rulesOfficialReagree => '重新同意并开启';
+  @override
+  String get rulesOfficialGlobalAutoUpdate => '自动更新规则订阅';
+  @override
+  String get rulesOfficialGlobalAutoUpdateSubtitle => '关闭后只停止定时检查；手动检查仍可联网。';
+  @override
+  String get rulesOfficialSubAutoUpdate => '自动更新这个订阅';
+  @override
+  String get rulesOfficialManualDisabledOffline => '联网总开关已关闭，暂不能检查更新。';
+  @override
+  String get rulesOfficialManualDisabledWithdrawn => '已撤回规则联网同意，不再发起规则请求。';
+  @override
+  String get rulesOfficialUpdating => '正在检查更新…';
+  @override
+  String rulesOfficialUpdatedTo(String version) => '已更新到版本 $version';
+  @override
+  String rulesOfficialImportedVersion(String version) => '已导入版本 $version';
+  @override
+  String get rulesOfficialMirrorStaleNotice => '镜像尚未同步到当前版本';
+  @override
+  String get rulesOfficialHistoryTitle => '更新记录';
+  @override
+  String get rulesOfficialHistoryEmpty => '暂无更新记录';
+  @override
+  String get rulesOfficialDetailsToggle => '查看来源与隐私细节';
+  @override
+  String get rulesOfficialDetailsHide => '收起来源与隐私细节';
+  @override
+  String get rulesOfficialSourceDetailsTitle => '来源与隐私细节';
+  @override
+  String get rulesOfficialMirrorListTitle => '按顺序尝试以下 4 个下载服务（不隐藏镜像）：';
+  @override
+  String get rulesOfficialCacheNote =>
+      '镜像可能缓存约 12 小时，不承诺即时更新；自动检查约每 24 小时一次（前台启动/恢复触发，也可手动检查），失败保留本地 last-good 并自动重试。';
+  @override
+  String get rulesOfficialRequestNote =>
+      '规则抓取只发送 GET 请求；应用显式设置的请求头只有固定 User-Agent 与 Accept。';
+  @override
+  String get rulesOfficialRequestNoIds =>
+      '不带 App 版本、设备/安装 ID、账户、Cookie、Authorization、Referer 或条件请求头；第三方服务能看到你的 IP 地址、请求时间与这个固定标识。';
+  @override
+  String get rulesOfficialStorageNote =>
+      '规则包与更新状态保存在 App 私有目录，不读取账单、账户或截图，也不会发送这些内容。';
+  @override
+  String get rulesOfficialDiagnosticsTitle => '详情/诊断信息';
+  @override
+  String rulesOfficialDiagnosticsErrorCode(String code) => '错误码：$code';
+  @override
+  String rulesOfficialDiagnosticsSourceHost(String host) => '采纳来源：$host';
+  @override
+  String rulesOfficialDiagnosticsVisitedHosts(String hosts) => '访问过的镜像：$hosts';
+  @override
+  String rulesOfficialLastSuccess(String time) => '最近成功：$time';
+  @override
+  String rulesHistoryImported(String version) => '已导入版本 $version';
+  @override
+  String get rulesHistoryImportedNoVersion => '已导入官方规则';
+  @override
+  String rulesHistoryUpdated(String version) => '已更新到版本 $version';
+  @override
+  String get rulesHistoryUpdatedNoVersion => '已更新官方规则';
+  @override
+  String rulesHistoryRestored(String version) => '已恢复版本 $version';
+  @override
+  String get rulesHistoryRestoredNoVersion => '已恢复官方规则';
+  @override
+  String rulesHistoryFailed(String reason) => '未更新：$reason';
+  @override
+  String get rulesStateCorruptNotice => '规则更新状态文件已损坏，已回落默认设置。';
+  @override
+  String get rulesConsentTitle => '官方规则联网说明';
+  @override
+  String get rulesConsentAgree => '同意并继续';
+  @override
+  String get rulesConsentDecline => '暂不同意';
+  @override
+  String get rulesConsentThirdPartyNotice =>
+      '同意后同时覆盖已添加的第三方 HTTPS 规则订阅自动更新；可在订阅列表中逐个关闭。';
+  @override
+  String get rulesErrorMirrorInconsistent => '官方规则来源不一致，已保留当前规则，可稍后重试';
+  @override
+  String get rulesErrorNetwork => '网络不可用，已保留当前规则，可稍后重试';
+  @override
+  String get rulesErrorIdSourceConflict => '已有同名的非官方订阅，未覆盖；请先迁移或删除旧订阅';
+  @override
+  String get rulesErrorUnsupportedPack => '当前 App 版本暂不支持这个官方规则包';
+  @override
+  String get rulesErrorInvalidPack => '官方规则包格式无效，已保留当前规则';
+  @override
+  String get rulesErrorStorage => '保存规则更新状态失败，请稍后重试';
+  @override
+  String get rulesErrorGeneric => '检查未完成，已保留当前规则，可稍后重试';
+
   // ---- 联网总开关关闭：汇率更新与外链（76c） ----
   @override
   String get fxErrorNetworkDisabled => '联网总开关已关闭，暂不能更新汇率。可在「设置 → 联网控制」开启。';
@@ -10457,6 +10628,142 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get rulesNetworkPaused =>
       'The main Network switch is off. Rule checks are paused and will not send requests or advance retries.';
+
+  // ---- Official rules card, consent notice, and auto-update (77-A) ----
+  @override
+  String get rulesOfficialCardTitle => 'Official rules subscription';
+  @override
+  String get rulesOfficialPackName => 'Rstar Official Rules';
+  @override
+  String get rulesOfficialNotInstalled =>
+      'Official rules are not installed. Agree to download them when online before automatic bookkeeping can start.';
+  @override
+  String get rulesOfficialFirstImportPending =>
+      'The official rules download is not finished yet; it will retry on schedule when online.';
+  @override
+  String rulesOfficialInstalledVersion(String version) =>
+      'Installed version $version';
+  @override
+  String get rulesOfficialCheckUpdate => 'Check for updates';
+  @override
+  String get rulesOfficialRetry => 'Retry';
+  @override
+  String get rulesOfficialConsentOpen => 'Review and agree';
+  @override
+  String get rulesOfficialWithdraw => 'Withdraw rule-network consent';
+  @override
+  String get rulesOfficialWithdrawnStatus =>
+      'Consent withdrawn. Rules will not update online';
+  @override
+  String get rulesOfficialReagree => 'Agree again and enable';
+  @override
+  String get rulesOfficialGlobalAutoUpdate => 'Auto-update rule subscriptions';
+  @override
+  String get rulesOfficialGlobalAutoUpdateSubtitle =>
+      'Turning this off only stops scheduled checks; manual checks can still use the network.';
+  @override
+  String get rulesOfficialSubAutoUpdate => 'Auto-update this subscription';
+  @override
+  String get rulesOfficialManualDisabledOffline =>
+      'The main Network switch is off, so updates cannot be checked now.';
+  @override
+  String get rulesOfficialManualDisabledWithdrawn =>
+      'Rule-network consent is withdrawn; no new rule requests will be sent.';
+  @override
+  String get rulesOfficialUpdating => 'Checking for updates…';
+  @override
+  String rulesOfficialUpdatedTo(String version) =>
+      'Updated to version $version';
+  @override
+  String rulesOfficialImportedVersion(String version) =>
+      'Imported version $version';
+  @override
+  String get rulesOfficialMirrorStaleNotice =>
+      'Mirrors have not synced to the installed version yet';
+  @override
+  String get rulesOfficialHistoryTitle => 'Update history';
+  @override
+  String get rulesOfficialHistoryEmpty => 'No update history yet';
+  @override
+  String get rulesOfficialDetailsToggle => 'View source and privacy details';
+  @override
+  String get rulesOfficialDetailsHide => 'Hide source and privacy details';
+  @override
+  String get rulesOfficialSourceDetailsTitle => 'Source and privacy details';
+  @override
+  String get rulesOfficialMirrorListTitle =>
+      'Four download services are tried in this order (mirrors are not hidden):';
+  @override
+  String get rulesOfficialCacheNote =>
+      'Mirrors may cache for about 12 hours and are not instantaneous. Automatic checks run about once every 24 hours (on foreground launch/resume, plus manual checks). Failures keep the local last-good pack and retry automatically.';
+  @override
+  String get rulesOfficialRequestNote =>
+      'Rule fetches send GET only; the only explicit request headers are a fixed User-Agent and Accept.';
+  @override
+  String get rulesOfficialRequestNoIds =>
+      'No app version, device/install ID, account, Cookie, Authorization, Referer, or conditional headers are sent. Third-party services can see your IP address, request time and this fixed identifier.';
+  @override
+  String get rulesOfficialStorageNote =>
+      'Rule packs and update state are stored in app-private storage. Rule checks do not read or send your ledgers, accounts, or screenshots.';
+  @override
+  String get rulesOfficialDiagnosticsTitle => 'Details / diagnostics';
+  @override
+  String rulesOfficialDiagnosticsErrorCode(String code) => 'Error code: $code';
+  @override
+  String rulesOfficialDiagnosticsSourceHost(String host) =>
+      'Adopted host: $host';
+  @override
+  String rulesOfficialDiagnosticsVisitedHosts(String hosts) =>
+      'Visited mirrors: $hosts';
+  @override
+  String rulesOfficialLastSuccess(String time) => 'Last success: $time';
+  @override
+  String rulesHistoryImported(String version) => 'Imported version $version';
+  @override
+  String get rulesHistoryImportedNoVersion => 'Official rules imported';
+  @override
+  String rulesHistoryUpdated(String version) => 'Updated to version $version';
+  @override
+  String get rulesHistoryUpdatedNoVersion => 'Official rules updated';
+  @override
+  String rulesHistoryRestored(String version) => 'Restored version $version';
+  @override
+  String get rulesHistoryRestoredNoVersion => 'Official rules restored';
+  @override
+  String rulesHistoryFailed(String reason) => 'Not updated: $reason';
+  @override
+  String get rulesStateCorruptNotice =>
+      'The rule update state file was damaged and has fallen back to defaults.';
+  @override
+  String get rulesConsentTitle => 'Official rules network notice';
+  @override
+  String get rulesConsentAgree => 'Agree and continue';
+  @override
+  String get rulesConsentDecline => 'Not now';
+  @override
+  String get rulesConsentThirdPartyNotice =>
+      'Agreeing also covers auto-updates for any third-party HTTPS rule subscriptions you added; you can turn each one off in the subscription list.';
+  @override
+  String get rulesErrorMirrorInconsistent =>
+      'Official rule mirrors disagree. The current rules were kept; try again later';
+  @override
+  String get rulesErrorNetwork =>
+      'Network unavailable. The current rules were kept; try again later';
+  @override
+  String get rulesErrorIdSourceConflict =>
+      'A non-official subscription with the same identity exists and was not overwritten. Move or delete the old subscription first';
+  @override
+  String get rulesErrorUnsupportedPack =>
+      'This app version does not support that official rules pack yet';
+  @override
+  String get rulesErrorInvalidPack =>
+      'The official rules pack is invalid. The current rules were kept';
+  @override
+  String get rulesErrorStorage =>
+      'Could not save rule update state; try again later';
+  @override
+  String get rulesErrorGeneric =>
+      'The check did not finish. The current rules were kept; try again later';
 
   // ---- Network master switch off: exchange rates and external links (76c) ----
   @override
