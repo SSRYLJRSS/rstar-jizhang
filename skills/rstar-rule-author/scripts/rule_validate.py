@@ -2209,10 +2209,14 @@ def _v2_step_select(entries, base, mode, defs, frame, stats):
     if "anchor" in entries:
         has_anchor = True
         anc = entries["anchor"]
-        has_anchor_ocr = isinstance(anc, dict) and "ocr" in anc
         has_anchor_offset = _v2_parse_anchor(
             anc, base + ".anchor", mode == "ocr", frame, stats, False
         )
+    elif has_anchor_ocr:
+        if mode != "ocr":
+            raise RuleError("invalid_json", base + ".where.def", "ocr anchor only allowed in ocr mode")
+        if def_anchor_ocr_ref_var is not None:
+            _v2_parse_ocr_ref(def_anchor_ocr_ref_var, base + ".anchor.ref", frame)
     if "offset" in entries:
         offf = base + ".offset"
         n = require_i64(entries["offset"], offf)
@@ -2221,6 +2225,8 @@ def _v2_step_select(entries, base, mode, defs, frame, stats):
     has_top_offset = "offset" in entries or def_has_top_offset
     if "afterIndex" in entries:
         _v2_parse_index_or_var(entries["afterIndex"], base + ".afterIndex", frame)
+    elif def_after_index_var is not None:
+        _v2_parse_index_or_var(def_after_index_var, base + ".afterIndex", frame)
     if "afterIndexMissing" in entries:
         if jstr(entries["afterIndexMissing"]) not in ("start", "reject"):
             raise RuleError("invalid_json", base + ".afterIndexMissing", "invalid afterIndexMissing")
@@ -2250,14 +2256,7 @@ def _v2_step_select(entries, base, mode, defs, frame, stats):
         explicit_sort = s
     req, on_m = _v2_check_on_missing(entries, base)
 
-    # Cross-field and post-expansion checks
-    if has_anchor_ocr and mode != "ocr":
-        err_f = base + ".anchor.ocr" if "anchor" in entries else base + ".where.def"
-        raise RuleError("invalid_json", err_f, "ocr anchor only allowed in ocr mode")
-    if "anchor" not in entries and def_anchor_ocr_ref_var is not None:
-        _v2_parse_ocr_ref(def_anchor_ocr_ref_var, base + ".anchor.ref", frame)
-    if "afterIndex" not in entries and def_after_index_var is not None:
-        _v2_parse_index_or_var(def_after_index_var, base + ".afterIndex", frame)
+    # Cross-field and post-expansion checks (def anchor/afterIndex already checked at field position)
     if has_anchor_offset and has_top_offset:
         raise RuleError("invalid_json", base + ".offset", "offset conflicts with anchor.offset")
     eff_take = explicit_take if explicit_take is not None else def_take

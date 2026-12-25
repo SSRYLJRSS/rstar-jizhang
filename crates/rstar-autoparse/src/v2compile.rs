@@ -2386,11 +2386,10 @@ fn parse_step_select(
     }
 
     let mut has_anchor = def_exp.has_anchor;
-    let mut has_anchor_ocr = def_exp.has_anchor_ocr;
+    let has_anchor_ocr = def_exp.has_anchor_ocr;
     let mut has_anchor_offset = def_exp.has_anchor_offset;
     if let Some(av) = step.get("anchor") {
         has_anchor = true;
-        has_anchor_ocr = av.get("ocr").is_some();
         has_anchor_offset = parse_anchor(
             av,
             &format!("{base}.anchor"),
@@ -2399,6 +2398,21 @@ fn parse_step_select(
             stats,
             false,
         )?;
+    } else if has_anchor_ocr {
+        if mode != RuleMode::Ocr {
+            return Err(err_at(
+                "invalid_json",
+                format!("{base}.where.def"),
+                "ocr anchor only allowed in ocr mode",
+            ));
+        }
+        if let Some(ref_str) = def_exp.anchor_ocr_ref_var.as_deref() {
+            parse_ocr_ref(
+                &JsonValue::String(ref_str.to_string()),
+                &format!("{base}.anchor.ref"),
+                frame,
+            )?;
+        }
     }
 
     if let Some(ov) = step.get("offset") {
@@ -2412,6 +2426,12 @@ fn parse_step_select(
 
     if let Some(ai) = step.get("afterIndex") {
         parse_index_or_var(ai, &format!("{base}.afterIndex"), frame)?;
+    } else if let Some(ai_str) = def_exp.after_index_var.as_deref() {
+        parse_index_or_var(
+            &JsonValue::String(ai_str.to_string()),
+            &format!("{base}.afterIndex"),
+            frame,
+        )?;
     }
 
     if let Some(aim) = step.get("afterIndexMissing") {
@@ -2478,36 +2498,7 @@ fn parse_step_select(
         Some(v) => Some(require_bool(v, &format!("{base}.required"))?),
     };
 
-    // 跨字段与 def 展开后互斥/适用性校验（规范 §6.2、§6.11）。
-    if has_anchor_ocr && mode != RuleMode::Ocr {
-        return Err(err_at(
-            "invalid_json",
-            if step.get("anchor").is_some() {
-                format!("{base}.anchor.ocr")
-            } else {
-                format!("{base}.where.def")
-            },
-            "ocr anchor only allowed in ocr mode",
-        ));
-    }
-    if step.get("anchor").is_none() {
-        if let Some(ref_str) = def_exp.anchor_ocr_ref_var.as_deref() {
-            parse_ocr_ref(
-                &JsonValue::String(ref_str.to_string()),
-                &format!("{base}.anchor.ref"),
-                frame,
-            )?;
-        }
-    }
-    if step.get("afterIndex").is_none() {
-        if let Some(ai_str) = def_exp.after_index_var.as_deref() {
-            parse_index_or_var(
-                &JsonValue::String(ai_str.to_string()),
-                &format!("{base}.afterIndex"),
-                frame,
-            )?;
-        }
-    }
+    // 跨字段与 def 展开后互斥校验（规范 §6.2、§6.11）；def anchor/afterIndex 已在各自字段位置短路校验。
     if has_anchor_offset && has_top_offset {
         return Err(err_at(
             "invalid_json",

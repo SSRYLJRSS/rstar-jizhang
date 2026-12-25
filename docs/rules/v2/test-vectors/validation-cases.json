@@ -21011,6 +21011,240 @@
         "code": "invalid_json",
         "field": "apps[0].rules[0].steps[2]"
       }
+    },
+    {
+      "id": "v2-r3-def-anchor-ocr-ref-before-take",
+      "parser": "v2",
+      "description": "R3-B1: def anchor.ocr.ref 非法+step take 非法应先报 .anchor.ref",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "ocr",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "select",
+                    "as": "s",
+                    "source": "ocr.lines",
+                    "where": {
+                      "def": "or1"
+                    },
+                    "take": "bad"
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "empty": true,
+                  "currency": "CNY",
+                  "timeFallback": "reject"
+                }
+              }
+            ]
+          }
+        ],
+        "defs": {
+          "selectors": {
+            "or1": {
+              "anchor": {
+                "ocr": "sameRowRight",
+                "ref": "value:nope"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[0].anchor.ref"
+      }
+    },
+    {
+      "id": "v2-r3-def-afterindex-before-take",
+      "parser": "v2",
+      "description": "R3-B1: def afterIndex 非法+step take 非法应先报 .afterIndex",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "a11y",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true
+                  },
+                  {
+                    "op": "select",
+                    "as": "s",
+                    "source": "a11y.texts",
+                    "where": {
+                      "def": "ai"
+                    },
+                    "take": "bad"
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "amount": "{amt}",
+                  "pageKind": "PaySuccess",
+                  "sourcePolicy": "default"
+                }
+              }
+            ]
+          }
+        ],
+        "defs": {
+          "selectors": {
+            "ai": {
+              "where": {
+                "op": "contains",
+                "text": "x"
+              },
+              "afterIndex": "value:nope"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[1].afterIndex"
+      }
+    },
+    {
+      "id": "v2-r3-def-anchor-ocr-mode-before-take",
+      "parser": "v2",
+      "description": "R3-B1: a11y 复用 def anchor.ocr+step take 非法应先报 .where.def",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "a11y",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true
+                  },
+                  {
+                    "op": "select",
+                    "as": "s",
+                    "source": "a11y.texts",
+                    "where": {
+                      "def": "ocrSel"
+                    },
+                    "take": "bad"
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "amount": "{amt}",
+                  "pageKind": "PaySuccess",
+                  "sourcePolicy": "default"
+                }
+              }
+            ]
+          }
+        ],
+        "defs": {
+          "selectors": {
+            "ocrSel": {
+              "anchor": {
+                "ocr": "sameRowRight",
+                "ref": 0
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[1].where.def"
+      }
     }
   ]
 }
