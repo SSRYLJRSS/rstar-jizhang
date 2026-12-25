@@ -167,9 +167,11 @@ Future<AccountInitReportDto> accountInitCommit({
 
 /// 导出账本存活账户为 `rstar-account-init-v1` CSV 到 `dir`，返回路径与行数。
 ///
-/// 导出前只读检查同账本全部存活账户：任一 `trim(name)` 存在 ≥2 个存活账户时阻止
-/// 导出、零文件，返回字面稳定码 `account_export_duplicate_name`（不加前缀，提示先
-/// 改名/合并）。通过后按 `sort,id` 写出不覆盖已有文件的新 CSV，字段只含标记、表头、
+/// 导出前只读检查同账本全部存活账户：存在非账本主币的存活账户时阻止导出、零文件，
+/// 返回字面稳定码 `account_export_foreign_currency`；任一 `trim(name)` 存在 ≥2 个
+/// 存活账户时阻止导出、零文件，返回字面稳定码 `account_export_duplicate_name`
+/// （均不加前缀；前者提示先处理非主币账户，后者提示先改名/合并）。通过后按
+/// `sort,id` 写出不覆盖已有文件的新 CSV，字段只含标记、表头、
 /// 名称、类型中文 token、图标、账本主币 ISO 币种、期初余额、信用卡额度/账单日/还款日、
 /// 计入净资产；不导出余额、id、卡号、到期日、共享额度组、备注等；不写 DB/config。
 Future<AccountInitExportDto> accountInitExport({
