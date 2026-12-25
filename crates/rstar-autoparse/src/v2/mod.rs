@@ -14,6 +14,8 @@ pub(crate) mod kernels;
 pub(crate) mod map;
 pub(crate) mod ocr;
 pub(crate) mod select;
+#[cfg(test)]
+mod simulate_parity;
 pub(crate) mod source;
 pub(crate) mod time;
 pub(crate) mod transform;

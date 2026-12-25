@@ -2002,6 +2002,22 @@ fn package_matches(spec: &str, pkg: &str) -> bool {
     }
 }
 
+/// 判断 v2 规则包是否存在匹配运行时包名且含指定模式规则的 App（ADR-0103）。
+///
+/// 无关 pack 或当前模式无规则时返回 `false`，跳过 v2 专属阶段 1/2 闸门以免阻断后续 v1/builtin。
+pub(crate) fn has_applicable_v2_rule(
+    pack: &crate::v2compile::V2CompiledPack,
+    pkg: &str,
+    mode: RuleMode,
+) -> bool {
+    pack.apps.iter().any(|app| {
+        app.package_names
+            .iter()
+            .any(|spec| package_matches(spec, pkg))
+            && app.rules.iter().any(|r| r.mode == mode)
+    })
+}
+
 /// a11y 候选求值（按订阅顺序由调用方循环）。
 pub fn eval_a11y(
     pack: &V1RulePack,
