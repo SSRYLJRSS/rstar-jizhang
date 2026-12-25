@@ -6375,11 +6375,11 @@ def _v2_extract_candidates(step, source, ctx, frame, defs):
     if kind == "categoryFor":
         if not isinstance(source, str):
             return []
-        hour = V2_MISSING
-        if params.get("hour") == "event.hour":
+        hour_param = params.get("hour")
+        if hour_param is None or hour_param == "event.hour":
             hour = ctx.hour
-        elif "hour" in params:
-            hour = _v2_resolve_value_source(params["hour"], frame, ctx.now_ms)
+        else:
+            hour = _v2_resolve_value_source(hour_param, frame, ctx.now_ms)
         value = _v2_kernel_category_for(
             source,
             params["kind"],
@@ -8009,6 +8009,29 @@ def _v2_self_check():
             self.participating.update(indices)
 
     defs = {"tables": {}, "values": {}, "selectors": {}, "templates": {}}
+
+    cctx = MinimalCtx(mode="a11y")
+    cctx.hour = 12
+    cats = _v2_extract_candidates(
+        {"kind": "categoryFor", "params": {"kind": "expense"}},
+        "\u9910",
+        cctx,
+        {},
+        defs,
+    )
+    check(cats == ["\u5348\u9910"], "categoryFor omitted hour uses event hour")
+    cctx = MinimalCtx(mode="a11y")
+    cats = _v2_extract_candidates(
+        {"kind": "categoryFor", "params": {"kind": "expense"}},
+        "\u9910",
+        cctx,
+        {},
+        defs,
+    )
+    check(
+        cats == ["\u591c\u5bb5"],
+        "categoryFor missing event hour falls to night snack",
+    )
 
     for strategy, step, fixture in (
         ("fixed", {"as": "d", "strategy": "fixed", "target": "expense"}, {}),
