@@ -39,7 +39,6 @@ Future<void> _pumpPage(
         // 只渲染本地卡片；云端摘要同步给出，避免额外异步与网络。
         loadSnapshot: () async => const BackupSnapshot(
           dir: '/tmp/backups',
-          legacyDir: '',
           files: <BackupFileDto>[],
           auto: false,
           intervalHours: 24,

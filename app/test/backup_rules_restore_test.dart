@@ -141,7 +141,6 @@ void _tallSurface(WidgetTester tester) {
 BackupSnapshot _snapshot({String bundlePath = '/tmp/backup.rstar'}) =>
     BackupSnapshot(
       dir: '/tmp/backups',
-      legacyDir: '',
       files: const <BackupFileDto>[],
       auto: false,
       intervalHours: 24,

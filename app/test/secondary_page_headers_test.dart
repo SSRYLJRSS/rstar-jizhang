@@ -60,7 +60,6 @@ void _expectMainPadding16(WidgetTester tester) {
 
 BackupSnapshot _backupSnapshot() => const BackupSnapshot(
   dir: '/tmp/backups',
-  legacyDir: '',
   files: <BackupFileDto>[],
   auto: false,
   intervalHours: 24,

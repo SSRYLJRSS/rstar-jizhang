@@ -266,7 +266,6 @@ class AlipanCloud implements PhotoCloud, CloudRestoreSource {
               name: file.name,
               size: file.size,
               createdAt: file.createdAt,
-              legacyFolder: file.legacyFolder,
             ),
       ];
     } catch (e) {

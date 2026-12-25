@@ -914,7 +914,6 @@ void main() {
         BackupPage(
           loadSnapshot: () async => const BackupSnapshot(
             dir: '/tmp/backups',
-            legacyDir: '',
             files: <BackupFileDto>[],
             auto: false,
             intervalHours: 24,

@@ -189,7 +189,6 @@ void main() {
             snapshotLoads++;
             return const BackupSnapshot(
               dir: '/tmp/backups',
-              legacyDir: '',
               files: <BackupFileDto>[],
               auto: false,
               intervalHours: 24,
