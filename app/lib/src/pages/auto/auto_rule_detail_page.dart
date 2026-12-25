@@ -5,6 +5,8 @@
 // 所有写入以 rule_catalog 读回结果为准。
 library;
 
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../design/components/app_card.dart';
@@ -29,6 +31,8 @@ class AutoRuleDetailPage extends StatefulWidget {
     this.installed,
     this.initialAutoDisabled = false,
     this.initialOverridesWarning,
+    this.sourceCandidates = const <RuleSourceCandidate>[],
+    this.initialSourcePreferences,
   });
 
   /// 数据与写入边界。
@@ -46,6 +50,12 @@ class AutoRuleDetailPage extends StatefulWidget {
   /// 覆盖文件 warning（页顶提示）。
   final String? initialOverridesWarning;
 
+  /// 覆盖该 App 的订阅来源候选（两层选择中的来源层）。
+  final List<RuleSourceCandidate> sourceCandidates;
+
+  /// 已加载的来源偏好（null 时页面自行通过网关读取）。
+  final RuleSourcePreferenceDto? initialSourcePreferences;
+
   @override
   State<AutoRuleDetailPage> createState() => _AutoRuleDetailPageState();
 }
@@ -54,7 +64,87 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
   late RuleAppDto _app = widget.app;
   late bool _autoDisabled = widget.initialAutoDisabled;
   late String? _overridesWarning = widget.initialOverridesWarning;
+  RuleSourcePreferenceDto _sourcePrefs = const RuleSourcePreferenceDto(
+    preferred: <RuleSourcePreferenceItemDto>[],
+    warnings: <String>[],
+  );
+  bool _sourceBusy = false;
+  bool _sourceDetailsExpanded = false;
   bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialSourcePreferences;
+    if (initial != null) {
+      _sourcePrefs = initial;
+    } else {
+      unawaited(_loadSourcePrefs());
+    }
+  }
+
+  Future<void> _loadSourcePrefs() async {
+    final raw = widget.gateway;
+    if (raw is! RuleSourcePreferenceGateway) return;
+    final RuleSourcePreferenceGateway gateway =
+        raw as RuleSourcePreferenceGateway;
+    try {
+      final prefs = await gateway.loadSourcePreferences();
+      if (mounted) setState(() => _sourcePrefs = prefs);
+    } catch (_) {
+      // 偏好读取失败按自动顺序展示；不阻断规则详情。
+    }
+  }
+
+  String? get _selectedSourcePackId =>
+      selectedSourcePackIdForApp(_app, _sourcePrefs.preferred);
+
+  String? get _effectiveSourcePackId {
+    final stored = _selectedSourcePackId;
+    if (stored == null) return null;
+    for (final candidate in widget.sourceCandidates) {
+      if (candidate.packId == stored) {
+        return candidate.usable ? stored : null;
+      }
+    }
+    return null;
+  }
+
+  bool get _sourceCardVisible =>
+      widget.sourceCandidates.isNotEmpty || _selectedSourcePackId != null;
+
+  Future<void> _selectSource(String? packId) async {
+    if (_sourceBusy) return;
+    final keys = packId == null
+        ? sourcePreferenceKeysToClear(_app, _sourcePrefs.preferred)
+              .where(
+                (key) =>
+                    _sourcePrefs.preferred.any((item) => item.pkgKey == key),
+              )
+              .toList(growable: false)
+        : sourcePreferenceKeysForApp(_app);
+    if (keys.isEmpty) return;
+    final raw = widget.gateway;
+    if (raw is! RuleSourcePreferenceGateway) return;
+    final RuleSourcePreferenceGateway gateway =
+        raw as RuleSourcePreferenceGateway;
+    setState(() => _sourceBusy = true);
+    try {
+      RuleSourcePreferenceDto? latest;
+      for (final key in keys) {
+        latest = await gateway.setSourcePreference(pkgKey: key, packId: packId);
+      }
+      if (!mounted) return;
+      setState(() {
+        if (latest != null) _sourcePrefs = latest;
+        _sourceBusy = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _sourceBusy = false);
+      _toast(stringsOf(context).autoRulesSourceWriteFailed);
+    }
+  }
 
   Map<String, SceneOverrideValue> _currentSceneValues() =>
       <String, SceneOverrideValue>{
@@ -209,6 +299,10 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
               const SizedBox(height: Tokens.s12),
             ],
             _ignoreVersionCard(context, s),
+            if (_sourceCardVisible) ...<Widget>[
+              const SizedBox(height: Tokens.s12),
+              _sourceCard(context, s),
+            ],
             if (_showVersionGroupCard) ...<Widget>[
               const SizedBox(height: Tokens.s12),
               _versionGroupCard(context, s),
@@ -348,6 +442,241 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
             onChanged: _busy ? null : _toggleIgnoreVersion,
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _sourceCard(BuildContext context, RstarStrings s) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final candidates = widget.sourceCandidates;
+    final selected = _selectedSourcePackId;
+    final effective = _effectiveSourcePackId;
+    final usableCount = candidates
+        .where((RuleSourceCandidate c) => c.usable)
+        .length;
+    return AppCard(
+      key: const ValueKey<String>('auto_rules_source_card'),
+      padding: const EdgeInsets.fromLTRB(
+        Tokens.s16,
+        Tokens.s12,
+        Tokens.s16,
+        Tokens.s12,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(s.autoRulesSourceTitle, style: theme.textTheme.titleMedium),
+          const SizedBox(height: Tokens.s4),
+          Text(
+            s.autoRulesSourceSubtitle,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          if (_sourcePrefs.warnings.isNotEmpty) ...<Widget>[
+            const SizedBox(height: Tokens.s4),
+            Text(
+              s.autoRulesSourceWarning,
+              key: const ValueKey<String>('auto_rules_source_warning'),
+              style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+            ),
+          ],
+          if (usableCount >= 2) ...<Widget>[
+            const SizedBox(height: Tokens.s4),
+            Text(
+              s.autoRulesSourceConflict(usableCount),
+              key: const ValueKey<String>('auto_rules_source_conflict_hint'),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+          const SizedBox(height: Tokens.s8),
+          _sourceRow(
+            context,
+            key: const ValueKey<String>('auto_rules_source_auto'),
+            title: s.autoRulesSourceAuto,
+            subtitle: s.autoRulesSourceAutoHint,
+            selected: effective == null,
+            enabled: !_sourceBusy,
+            onTap: _sourceBusy ? null : () => unawaited(_selectSource(null)),
+          ),
+          if (selected != null && effective == null)
+            Padding(
+              key: const ValueKey<String>('auto_rules_source_fallback'),
+              padding: const EdgeInsets.only(
+                left: Tokens.s24,
+                bottom: Tokens.s4,
+              ),
+              child: Text(
+                s.autoRulesSourceFallback,
+                style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+              ),
+            ),
+          for (final candidate in candidates)
+            _sourceCandidateRow(context, s, candidate, effective),
+          Row(
+            children: <Widget>[
+              TextButton(
+                key: const ValueKey<String>('auto_rules_source_details_toggle'),
+                onPressed: () => setState(
+                  () => _sourceDetailsExpanded = !_sourceDetailsExpanded,
+                ),
+                child: Text(
+                  _sourceDetailsExpanded
+                      ? s.autoRulesSourceDetailsHide
+                      : s.autoRulesSourceDetailsToggle,
+                ),
+              ),
+              Icon(
+                _sourceDetailsExpanded ? Icons.expand_less : Icons.expand_more,
+                size: Tokens.iconSm,
+              ),
+            ],
+          ),
+          if (_sourceDetailsExpanded) ...<Widget>[
+            for (final candidate in candidates)
+              Padding(
+                padding: const EdgeInsets.only(bottom: Tokens.s4),
+                child: Text(
+                  s.autoRulesSourceInternalId(candidate.packId),
+                  key: ValueKey<String>(
+                    'auto_rules_source_id_${candidate.packId}',
+                  ),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            if (selected != null &&
+                !candidates.any(
+                  (RuleSourceCandidate c) => c.packId == selected,
+                ))
+              Padding(
+                padding: const EdgeInsets.only(bottom: Tokens.s4),
+                child: Text(
+                  s.autoRulesSourceInternalId(selected),
+                  key: const ValueKey<String>('auto_rules_source_selected_id'),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            const SizedBox(height: Tokens.s4),
+          ],
+          Text(
+            s.autoRulesSourceBackupNote,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _sourceCandidateRow(
+    BuildContext context,
+    RstarStrings s,
+    RuleSourceCandidate candidate,
+    String? effective,
+  ) {
+    final parts = <String>[];
+    if (candidate.author.isNotEmpty) {
+      parts.add(s.autoRulesSourceAuthor(candidate.author));
+    }
+    parts.add(s.autoRulesSourceVersion(candidate.version));
+    if (!candidate.valid) {
+      parts.add(s.autoRulesSourceStatusInvalid);
+    } else {
+      parts.add(
+        candidate.enabled
+            ? s.autoRulesSourceStatusEnabled
+            : s.autoRulesSourceStatusDisabled,
+      );
+    }
+    final availability = candidate.installedVersionAvailable == true
+        ? s.autoRulesSourceVersionAvailable
+        : (candidate.installedVersionAvailable == false
+              ? s.autoRulesSourceVersionUnavailable
+              : s.autoRulesSourceVersionUnknown);
+    parts.add(availability);
+    final enabled = !_sourceBusy && candidate.usable;
+    return _sourceRow(
+      context,
+      key: ValueKey<String>('auto_rules_source_${candidate.packId}'),
+      title: candidate.displayName,
+      subtitle: parts.join(' · '),
+      selected: effective == candidate.packId,
+      enabled: enabled,
+      onTap: enabled ? () => unawaited(_selectSource(candidate.packId)) : null,
+    );
+  }
+
+  Widget _sourceRow(
+    BuildContext context, {
+    required Key key,
+    required String title,
+    required String subtitle,
+    required bool selected,
+    required bool enabled,
+    required VoidCallback? onTap,
+  }) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final titleColor = enabled ? scheme.onSurface : scheme.onSurfaceVariant;
+    final subtitleColor = enabled
+        ? scheme.onSurfaceVariant
+        : scheme.onSurfaceVariant.withValues(alpha: 0.7);
+    return InkWell(
+      key: key,
+      borderRadius: Tokens.br8,
+      onTap: enabled ? onTap : null,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: Tokens.touchTarget),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Icon(
+                  selected
+                      ? Icons.radio_button_checked
+                      : Icons.radio_button_unchecked,
+                  size: Tokens.iconMd,
+                  color: enabled
+                      ? (selected ? scheme.primary : scheme.onSurfaceVariant)
+                      : scheme.onSurfaceVariant.withValues(alpha: 0.5),
+                ),
+              ),
+              const SizedBox(width: Tokens.s8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      title,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: titleColor,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: subtitleColor,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

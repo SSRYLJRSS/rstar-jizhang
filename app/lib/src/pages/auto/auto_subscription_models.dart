@@ -54,6 +54,14 @@ String subscriptionErrorText(String? code, RstarStrings s) {
     'too_many_rules' => s.autoSubErrorTooManyRules,
     'id_mismatch' => s.autoSubErrorIdMismatch,
     'invalid_display_name' => s.autoSubErrorInvalidName,
+    'official_source_migration_not_allowed' =>
+      s.autoSubErrorOfficialMigrationNotAllowed,
+    'official_id_source_conflict' => s.autoSubErrorOfficialIdConflict,
+    'official_archive_not_allowed' => s.autoSubErrorOfficialArchiveNotAllowed,
+    'archive_not_found' => s.autoSubErrorArchiveNotFound,
+    'archive_corrupt' => s.autoSubErrorArchiveCorrupt,
+    'invalid_pkg_key' => s.autoRulesSourceWriteFailed,
+    'invalid_pack_id' => s.autoRulesSourceWriteFailed,
     'not_found' => s.autoSubErrorNotFound,
     'invalid_url' => s.autoSubInvalidUrl,
     _ => s.autoSubErrorGeneric,
@@ -392,4 +400,332 @@ String sanitizeSourceFileName(String raw) {
   ).trim();
   if (name.isEmpty || name == '.' || name == '..') name = 'rules.json';
   return truncateRunes(name, 100);
+}
+
+/// 来源优先选择候选（跨 pack，两层选择中的来源层；ADR-0100 覆盖层）。
+class RuleSourceCandidate {
+  /// 创建候选来源。
+  const RuleSourceCandidate({
+    required this.packId,
+    required this.displayName,
+    required this.author,
+    required this.version,
+    required this.enabled,
+    required this.valid,
+    required this.installedVersionAvailable,
+  });
+
+  /// 订阅 pack id（内部标识，只在展开详情展示）。
+  final String packId;
+
+  /// 订阅显示名。
+  final String displayName;
+
+  /// 作者（空表示包内未声明）。
+  final String author;
+
+  /// 订阅包版本。
+  final int version;
+
+  /// 是否启用。
+  final bool enabled;
+
+  /// 是否有效。
+  final bool valid;
+
+  /// 当前已安装版本是否可用；null 表示未检测到安装/版本未知。
+  final bool? installedVersionAvailable;
+
+  /// 是否可作为有效候选（启用、有效且适用于已装版本）。
+  bool get usable => enabled && valid && installedVersionAvailable != false;
+}
+
+/// `pkg_key` 与 Rust 同口径校验：`[A-Za-z0-9_.-]{1,128}`，禁止 `.` 开头或 `..`。
+bool isValidSourcePkgKey(String key) {
+  if (key.isEmpty ||
+      key.length > 128 ||
+      key.startsWith('.') ||
+      key.contains('..')) {
+    return false;
+  }
+  for (final c in key.codeUnits) {
+    final ok =
+        (c >= 0x30 && c <= 0x39) ||
+        (c >= 0x41 && c <= 0x5a) ||
+        (c >= 0x61 && c <= 0x7a) ||
+        c == 0x2e ||
+        c == 0x5f ||
+        c == 0x2d;
+    if (!ok) return false;
+  }
+  return true;
+}
+
+/// 运行时包名 spec 匹配：精确相等或以 `.` 结尾前缀（大小写敏感）。
+bool packageSpecMatchesPkg(String spec, String pkg) {
+  if (spec.endsWith('.')) return pkg.startsWith(spec);
+  return spec == pkg;
+}
+
+/// 两个包名 spec 是否有覆盖交集（用于列出覆盖 App 的来源）。
+bool packageSpecsOverlap(String a, String b) {
+  if (a == b) return true;
+  if (packageSpecMatchesPkg(a, b)) return true;
+  if (packageSpecMatchesPkg(b, a)) return true;
+  if (a.endsWith('.') && b.endsWith('.')) {
+    return a.startsWith(b) || b.startsWith(a);
+  }
+  return false;
+}
+
+/// App 对应的来源偏好 `pkg_key` 列表（优先包名 spec，空时回退覆盖键）。
+List<String> sourcePreferenceKeysForApp(RuleAppDto app) {
+  final out = <String>[];
+  void addAll(Iterable<String> values) {
+    for (final raw in values) {
+      final key = raw.trim();
+      if (isValidSourcePkgKey(key) && !out.contains(key)) out.add(key);
+    }
+  }
+
+  addAll(app.packages);
+  if (out.isEmpty) addAll(app.overrideKeys);
+  if (out.isEmpty && isValidSourcePkgKey(app.key)) out.add(app.key);
+  return out;
+}
+
+/// 按运行时包名查找优先 pack id：精确 key 优先，否则最长 `.` 前缀 key。
+String? preferredPackIdForPackage(
+  List<RuleSourcePreferenceItemDto> preferred,
+  String pkg,
+) {
+  for (final item in preferred) {
+    if (isValidSourcePkgKey(item.pkgKey) && item.pkgKey == pkg) {
+      return item.packId;
+    }
+  }
+  String? bestId;
+  var bestLen = -1;
+  for (final item in preferred) {
+    final key = item.pkgKey;
+    if (!isValidSourcePkgKey(key) ||
+        !key.endsWith('.') ||
+        !pkg.startsWith(key)) {
+      continue;
+    }
+    if (key.length > bestLen) {
+      bestLen = key.length;
+      bestId = item.packId;
+    }
+  }
+  return bestId;
+}
+
+/// 从偏好里解析某 App 当前选中的来源 pack id；未选返回 null（自动）。
+String? selectedSourcePackIdForApp(
+  RuleAppDto app,
+  List<RuleSourcePreferenceItemDto> preferred,
+) {
+  for (final key in sourcePreferenceKeysForApp(app)) {
+    final packId = preferredPackIdForPackage(preferred, key);
+    if (packId != null) return packId;
+  }
+  return null;
+}
+
+/// 需要在「自动」时清除的偏好 key：App 自身 key + 当前影响这些 key 的已有前缀键。
+List<String> sourcePreferenceKeysToClear(
+  RuleAppDto app,
+  List<RuleSourcePreferenceItemDto> preferred,
+) {
+  final keys = sourcePreferenceKeysForApp(app);
+  for (final item in preferred) {
+    final existing = item.pkgKey;
+    if (!isValidSourcePkgKey(existing)) continue;
+    final affects = keys.any(
+      (key) =>
+          existing == key ||
+          packageSpecMatchesPkg(existing, key) ||
+          packageSpecMatchesPkg(key, existing),
+    );
+    if (affects && !keys.contains(existing)) keys.add(existing);
+  }
+  return keys;
+}
+
+int? _asIntValue(Object? value) {
+  if (value is int) return value;
+  if (value is BigInt) return value.toInt();
+  if (value is num) return value.toInt();
+  if (value is String) return int.tryParse(value);
+  return null;
+}
+
+bool _constraintMatchesVersion({
+  required List<String> namesAny,
+  required String? prefix,
+  required int? codesMin,
+  required int? codesMax,
+  required Iterable<Object?> codesAny,
+  required Iterable<Object?> excludeCodes,
+  required String versionName,
+  required int? versionCode,
+}) {
+  final hasName = versionName.trim().isNotEmpty;
+  final name = versionName.trim();
+  final hasCode = versionCode != null && versionCode >= 0;
+  final code = hasCode ? versionCode : null;
+  final anyCodes = codesAny.map(_asIntValue).toSet();
+  final excluded = excludeCodes.map(_asIntValue).toSet();
+  final anyDeclared =
+      namesAny.isNotEmpty ||
+      prefix != null ||
+      codesMin != null ||
+      codesMax != null ||
+      anyCodes.isNotEmpty ||
+      excluded.isNotEmpty;
+  if (!anyDeclared) return true;
+  if (namesAny.isNotEmpty) {
+    if (!hasName || !namesAny.contains(name)) return false;
+  }
+  if (prefix != null) {
+    if (!hasName || !name.startsWith(prefix)) return false;
+  }
+  if (codesMin != null) {
+    if (code == null || code < codesMin) return false;
+  }
+  if (codesMax != null) {
+    if (code == null || code > codesMax) return false;
+  }
+  if (anyCodes.isNotEmpty) {
+    if (code == null || !anyCodes.contains(code)) return false;
+  }
+  if (excluded.isNotEmpty) {
+    if (code == null || excluded.contains(code)) return false;
+  }
+  return true;
+}
+
+bool _versionGroupMatchesInstalled(
+  RuleVersionGroupDto group, {
+  required String versionName,
+  required int? versionCode,
+}) => _constraintMatchesVersion(
+  namesAny: group.namesAny,
+  prefix: group.prefix,
+  codesMin: group.codesMin?.toInt(),
+  codesMax: group.codesMax?.toInt(),
+  codesAny: group.codesAny,
+  excludeCodes: group.excludeCodes,
+  versionName: versionName,
+  versionCode: versionCode,
+);
+
+bool _versionDtoMatchesInstalled(
+  RuleVersionDto version, {
+  required String versionName,
+  required int? versionCode,
+}) => _constraintMatchesVersion(
+  namesAny: version.namesAny,
+  prefix: version.prefix,
+  codesMin: version.codesMin?.toInt(),
+  codesMax: version.codesMax?.toInt(),
+  codesAny: version.codesAny,
+  excludeCodes: version.excludeCodes,
+  versionName: versionName,
+  versionCode: versionCode,
+);
+
+/// 当前已安装版本对该订阅 App 是否可用；未检测/缺版本证据返回 null。
+bool? installedVersionAvailableForApp(
+  RuleAppDto app, {
+  required bool installed,
+  String? versionName,
+  int? versionCode,
+}) {
+  if (!installed) return null;
+  if (app.ignoreVersion) return true;
+  if (app.versionGroups.isNotEmpty) {
+    if (app.selectedVersionGroup != null &&
+        !app.versionGroupFallback &&
+        app.versionGroups.any((g) => g.id == app.selectedVersionGroup)) {
+      return true;
+    }
+    final name = (versionName ?? '').trim();
+    final hasName = name.isNotEmpty;
+    final hasCode = versionCode != null && versionCode >= 0;
+    if (!hasName && !hasCode) return null;
+    return app.versionGroups.any(
+      (g) => _versionGroupMatchesInstalled(
+        g,
+        versionName: name,
+        versionCode: versionCode,
+      ),
+    );
+  }
+  if (!app.hasVersionConstraints) return true;
+  final name = (versionName ?? '').trim();
+  final hasName = name.isNotEmpty;
+  final hasCode = versionCode != null && versionCode >= 0;
+  if (!hasName && !hasCode) return null;
+  final constraints = <RuleVersionDto>[];
+  for (final scene in app.scenes) {
+    for (final v in scene.versions) {
+      if (v.kind != 'none') constraints.add(v);
+    }
+  }
+  if (constraints.isEmpty) return true;
+  return constraints.any(
+    (v) => _versionDtoMatchesInstalled(
+      v,
+      versionName: name,
+      versionCode: versionCode,
+    ),
+  );
+}
+
+/// 列出覆盖目标 App 的所有订阅来源（按目录来源顺序，去重 pack id）。
+List<RuleSourceCandidate> buildRuleSourceCandidates({
+  required RuleAppDto app,
+  required List<RuleAppDto> catalogApps,
+  required List<SubscriptionEntry> entries,
+  required bool installed,
+  String? versionName,
+  int? versionCode,
+}) {
+  final targetKeys = sourcePreferenceKeysForApp(app);
+  if (targetKeys.isEmpty) return const <RuleSourceCandidate>[];
+  final entriesById = <String, SubscriptionEntry>{
+    for (final entry in entries)
+      if (entry.valid && entry.id != null) entry.id!: entry,
+  };
+  final out = <RuleSourceCandidate>[];
+  final seen = <String>{};
+  for (final subApp in catalogApps) {
+    final packId = subApp.subscriptionId;
+    if (packId == null || packId.isEmpty || !seen.add(packId)) continue;
+    final covers = subApp.packages.any(
+      (spec) => targetKeys.any((key) => packageSpecsOverlap(spec, key)),
+    );
+    if (!covers) continue;
+    final entry = entriesById[packId];
+    final rawName = (entry?.displayName ?? subApp.displayName ?? '').trim();
+    out.add(
+      RuleSourceCandidate(
+        packId: packId,
+        displayName: rawName.isEmpty ? packId : rawName,
+        author: (entry?.meta.author ?? '').trim(),
+        version: entry?.version ?? 0,
+        enabled: entry?.enabled ?? true,
+        valid: entry?.valid ?? true,
+        installedVersionAvailable: installedVersionAvailableForApp(
+          subApp,
+          installed: installed,
+          versionName: versionName,
+          versionCode: versionCode,
+        ),
+      ),
+    );
+  }
+  return out;
 }

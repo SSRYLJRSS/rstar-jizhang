@@ -14,9 +14,11 @@ import 'package:path_provider/path_provider.dart';
 import '../../network_gate.dart';
 import '../../platform/channel.dart';
 import '../../rust/api.dart';
+import '../../rust/api.dart' as rust_api;
 import 'auto_rules_fetch.dart';
 import 'auto_subscription_models.dart';
 import 'auto_subscription_parser.dart';
+import 'rules_update_state.dart';
 
 /// 订阅页签网关接口。
 abstract class AutoSubscriptionGateway {
@@ -91,6 +93,28 @@ abstract class OfficialRulesGateway implements AutoSubscriptionGateway {
 
   /// 原子写回 wrapper 原始字节（仅回滚用）。
   Future<void> writeSubscriptionWrapperBytes(String fileKey, List<int> bytes);
+}
+
+/// 官方订阅来源迁移与历史归档恢复边界（77-B）。
+///
+/// 与 [OfficialRulesGateway] 分开，既有测试替身无需实现；真实网关同时实现两者。
+abstract class OfficialArchiveGateway {
+  /// 官方订阅来源迁移（仅官方 id 且旧/新 URL 都在白名单内）。
+  Future<SubscriptionMutationResult> migrateOfficialSubscriptionSource({
+    required String packId,
+    required String newSourceUrl,
+  });
+
+  /// 列出官方订阅可恢复的历史版本归档（版本降序）。
+  Future<List<RuleSubscriptionArchiveDto>> listOfficialSubscriptionArchives({
+    required String packId,
+  });
+
+  /// 恢复官方订阅归档旧版：保留元数据/覆盖/版本偏好，默认暂挂官方自动更新并记历史。
+  Future<SubscriptionMutationResult> restoreOfficialSubscriptionArchive({
+    required String packId,
+    required int version,
+  });
 }
 
 /// 在 wrapper JSON 顶层替换 `updateBaseUrl` 值（其余字节原样保留，避免重编码
@@ -497,7 +521,8 @@ class AutoSubscriptionUpdater {
 }
 
 /// 真实订阅网关（bridge + filesDir + HttpClient）。
-class BridgeAutoSubscriptionGateway implements OfficialRulesGateway {
+class BridgeAutoSubscriptionGateway
+    implements OfficialRulesGateway, OfficialArchiveGateway {
   /// 创建网关；依赖可注入（测试用临时目录与假 bridge/抓取器）。
   BridgeAutoSubscriptionGateway({
     Future<String> Function()? rulesDirProvider,
@@ -527,6 +552,19 @@ class BridgeAutoSubscriptionGateway implements OfficialRulesGateway {
     Future<void> Function({required String fileKey})? corruptDeleter,
     Future<SubscriptionsReloadDto> Function()? reloader,
     SubscriptionFetcher? fetcher,
+    Future<RuleSubscriptionDto> Function({
+      required String packId,
+      required String newSourceUrl,
+    })?
+    officialMigrator,
+    Future<List<RuleSubscriptionArchiveDto>> Function({required String packId})?
+    archivesLister,
+    Future<RuleSubscriptionDto> Function({
+      required String packId,
+      required int version,
+    })?
+    archiveRestorer,
+    RulesUpdateStateStore? updateStateStoreOverride,
   }) : _rulesDirProvider = rulesDirProvider ?? _defaultRulesDir,
        _listDtos = listDtos ?? ruleSubscriptions,
        _importer = importer ?? importRuleSubscription,
@@ -536,7 +574,14 @@ class BridgeAutoSubscriptionGateway implements OfficialRulesGateway {
        _deleter = deleter ?? deleteRuleSubscription,
        _corruptDeleter = corruptDeleter ?? deleteRuleSubscriptionFile,
        _reloader = reloader ?? reloadSubscriptions,
-       _fetcher = fetcher ?? HttpSubscriptionFetcher();
+       _fetcher = fetcher ?? HttpSubscriptionFetcher(),
+       _officialMigrator =
+           officialMigrator ?? rust_api.migrateOfficialSubscriptionSource,
+       _archivesLister =
+           archivesLister ?? rust_api.listOfficialSubscriptionArchives,
+       _archiveRestorer =
+           archiveRestorer ?? rust_api.restoreOfficialSubscriptionArchive,
+       _updateStateStore = updateStateStoreOverride;
 
   final Future<String> Function() _rulesDirProvider;
   final Future<List<RuleSubscriptionDto>> Function() _listDtos;
@@ -565,6 +610,21 @@ class BridgeAutoSubscriptionGateway implements OfficialRulesGateway {
   final Future<void> Function({required String fileKey}) _corruptDeleter;
   final Future<SubscriptionsReloadDto> Function() _reloader;
   final SubscriptionFetcher _fetcher;
+  final Future<RuleSubscriptionDto> Function({
+    required String packId,
+    required String newSourceUrl,
+  })
+  _officialMigrator;
+  final Future<List<RuleSubscriptionArchiveDto>> Function({
+    required String packId,
+  })
+  _archivesLister;
+  final Future<RuleSubscriptionDto> Function({
+    required String packId,
+    required int version,
+  })
+  _archiveRestorer;
+  final RulesUpdateStateStore? _updateStateStore;
 
   static Future<String> _defaultRulesDir() async {
     final dir = await getApplicationSupportDirectory();
@@ -757,6 +817,81 @@ class BridgeAutoSubscriptionGateway implements OfficialRulesGateway {
     final rulesDir = await _rulesDirOrThrow();
     final file = File(_wrapperPath(rulesDir, fileKey));
     await _replaceFileAtomic(file, bytes);
+  }
+
+  @override
+  Future<SubscriptionMutationResult> migrateOfficialSubscriptionSource({
+    required String packId,
+    required String newSourceUrl,
+  }) async {
+    try {
+      await _officialMigrator(packId: packId, newSourceUrl: newSourceUrl);
+    } catch (e) {
+      final code = errorCodeOf(e);
+      throw AutoSubException(code.isEmpty ? 'storage_error' : code);
+    }
+    return _reload();
+  }
+
+  @override
+  Future<List<RuleSubscriptionArchiveDto>> listOfficialSubscriptionArchives({
+    required String packId,
+  }) async {
+    try {
+      return await _archivesLister(packId: packId);
+    } catch (e) {
+      final code = errorCodeOf(e);
+      throw AutoSubException(code.isEmpty ? 'storage_error' : code);
+    }
+  }
+
+  @override
+  Future<SubscriptionMutationResult> restoreOfficialSubscriptionArchive({
+    required String packId,
+    required int version,
+  }) async {
+    RuleSubscriptionDto restored;
+    try {
+      restored = await _archiveRestorer(packId: packId, version: version);
+    } catch (e) {
+      final code = errorCodeOf(e);
+      throw AutoSubException(code.isEmpty ? 'storage_error' : code);
+    }
+    // 恢复是显式用户动作：默认暂挂官方订阅自动更新并记录 restored 历史，
+    // 下次到期不会自动把旧版换回远端最新版；用户可在官方卡重新开启。
+    try {
+      final rulesDir = await _rulesDirOrThrow();
+      final store = await _stateStoreFor(rulesDir);
+      final loaded = await store.load();
+      final next = loaded.state.copy();
+      next.official.installed = true;
+      next.official.firstImportPending = false;
+      next.official.importedVersion = restored.version;
+      next.subscriptions[packId] = next
+          .subscriptionFor(packId)
+          .copyWith(autoUpdate: false);
+      next.official.appendHistory(
+        OfficialUpdateHistoryEntry(
+          atMs: DateTime.now().millisecondsSinceEpoch,
+          result: 'restored',
+          version: restored.version,
+        ),
+      );
+      await store.save(next);
+    } catch (_) {
+      throw const AutoSubException('storage_error');
+    }
+    return _reload();
+  }
+
+  Future<RulesUpdateStateStore> _stateStoreFor(String rulesDir) async {
+    final injected = _updateStateStore;
+    if (injected != null) return injected;
+    final parent = Directory(rulesDir).parent.path;
+    return RulesUpdateStateStore(
+      filePathProvider: () async =>
+          '$parent${Platform.pathSeparator}$kRulesUpdateStateFileName',
+    );
   }
 
   @override

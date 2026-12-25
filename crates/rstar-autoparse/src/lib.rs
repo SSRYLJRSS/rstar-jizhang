@@ -13,6 +13,7 @@ mod mapping;
 pub mod ocr;
 mod others;
 pub mod overrides;
+pub mod source_priority;
 pub mod v1export;
 pub mod v1json;
 pub mod v1rules;
@@ -226,6 +227,8 @@ pub struct RuleCandidates<'a> {
     pub builtin: Option<&'a Ruleset>,
     /// 启用订阅的已编译规则包。
     pub subscriptions: &'a [V1RulePack],
+    /// 当前事件包名对应的有效首选 pack id（ADR-0100 覆盖层，仅重排候选顺序）。
+    pub preferred_pack_id: Option<&'a str>,
 }
 
 impl<'a> RuleCandidates<'a> {
@@ -234,6 +237,7 @@ impl<'a> RuleCandidates<'a> {
         Self {
             builtin: Some(rules),
             subscriptions: &[],
+            preferred_pack_id: None,
         }
     }
 }
@@ -287,7 +291,11 @@ pub fn parse_candidates_with_overrides(
     {
         return unknown();
     }
-    for pack in candidates.subscriptions {
+    for pack in source_priority::ordered_packs(
+        candidates.subscriptions,
+        candidates.preferred_pack_id,
+        package,
+    ) {
         if let Some(result) = v1rules::eval_a11y(pack, &input, overrides) {
             let outcome = ParseOutcome {
                 page: result.page,
@@ -793,6 +801,7 @@ pub fn parse_notification_with_overrides(
         &RuleCandidates {
             builtin: None,
             subscriptions: &[],
+            preferred_pack_id: None,
         },
         overrides,
     )
@@ -814,7 +823,11 @@ pub fn parse_notification_candidates_with_overrides(
     let title = ascii_trim_v1(&texts[0]);
     let body = texts[1..].join(" ");
     let joined = format!("{title} {body}");
-    for pack in candidates.subscriptions {
+    for pack in source_priority::ordered_packs(
+        candidates.subscriptions,
+        candidates.preferred_pack_id,
+        package,
+    ) {
         if !subscription_notification_content_allowed(&joined) {
             break;
         }
@@ -2616,6 +2629,7 @@ mod tests {
         let candidates = RuleCandidates {
             builtin: None,
             subscriptions: &packs,
+            preferred_pack_id: None,
         };
         let out = parse_candidates_with_overrides(
             input.clone(),
@@ -2701,6 +2715,7 @@ mod tests {
         let candidates = RuleCandidates {
             builtin: None,
             subscriptions: &packs,
+            preferred_pack_id: None,
         };
         let out = parse_notification_candidates_with_overrides(
             "com.example.pay",

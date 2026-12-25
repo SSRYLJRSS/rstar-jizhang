@@ -242,6 +242,9 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeOnE
     let rules_dir = dir.join("rules");
     let overrides = crate::overrides::load_overrides(&rules_dir);
     let packs = crate::subscription::active_packs(&rules_dir);
+    let source_prefs = crate::source_priority::load_source_priority(&rules_dir);
+    let preferred_pack =
+        rstar_autoparse::source_priority::preferred_pack_id(&source_prefs.preferred, &pkg);
     // 详情页本地时间换算 UTC 需要当前时区偏移（不新增 JNI 签名，直接查 Java 默认时区）。
     let utc_offset_ms = local_utc_offset_ms(&mut env, now);
     // 规则引擎解析（引擎内部对 own UI / 忽略页再兜一次）
@@ -258,6 +261,7 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeOnE
     let candidates = rstar_autoparse::RuleCandidates {
         builtin: Some(&rules),
         subscriptions: &packs,
+        preferred_pack_id: preferred_pack.as_deref(),
     };
     let outcome = rstar_autoparse::parse_candidates_with_overrides(input, &candidates, &overrides);
     if let Some(reason) = outcome.blocked {
@@ -454,9 +458,13 @@ pub extern "system" fn Java_com_cxincx_rstar_AutoOcr_nativeOnOcr<'local>(
     let rules_dir = dir.join("rules");
     let overrides = crate::overrides::load_overrides(&rules_dir);
     let packs = crate::subscription::active_packs(&rules_dir);
+    let source_prefs = crate::source_priority::load_source_priority(&rules_dir);
+    let preferred_pack =
+        rstar_autoparse::source_priority::preferred_pack_id(&source_prefs.preferred, &pkg);
     let candidates = rstar_autoparse::ocr::OcrCandidates {
         builtin: rstar_autoparse::ocr::OCR_RULES,
         subscriptions: &packs,
+        preferred_pack_id: preferred_pack.as_deref(),
     };
     let parsed = match rstar_autoparse::ocr::parse_ocr_candidates_with_overrides(
         &input,
@@ -668,9 +676,13 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarNotificationListener_nativeOnN
     let rules_dir = dir.join("rules");
     let overrides = crate::overrides::load_overrides(&rules_dir);
     let packs = crate::subscription::active_packs(&rules_dir);
+    let source_prefs = crate::source_priority::load_source_priority(&rules_dir);
+    let preferred_pack =
+        rstar_autoparse::source_priority::preferred_pack_id(&source_prefs.preferred, &pkg);
     let candidates = rstar_autoparse::RuleCandidates {
         builtin: None,
         subscriptions: &packs,
+        preferred_pack_id: preferred_pack.as_deref(),
     };
     let outcome = rstar_autoparse::parse_notification_candidates_with_overrides(
         &pkg,
