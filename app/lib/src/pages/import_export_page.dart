@@ -902,13 +902,13 @@ class _ImportExportPageState extends State<ImportExportPage> {
     });
   }
 
-  int get _offsetMs => DateTime.now().timeZoneOffset.inMilliseconds;
-
-  TimeWindow _monthWindow(int monthStart) =>
-      exportBillingMonthWindow(DateTime.now(), monthStart);
+  TimeWindow _monthWindow(int monthStart) => exportBillingMonthWindow(
+    DateTime.fromMillisecondsSinceEpoch(_g.nowMs()),
+    monthStart,
+  );
 
   (int, int) _yearWindow() {
-    final now = DateTime.now();
+    final now = DateTime.fromMillisecondsSinceEpoch(_g.nowMs());
     return (
       DateTime(now.year).millisecondsSinceEpoch,
       DateTime(now.year + 1).millisecondsSinceEpoch,
@@ -943,8 +943,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
         3 => s.exportRangeCustom,
         _ => s.exportRangeAll,
       };
-      final suggested =
-          '${s.appName}-$rangeLabel-${DateTime.now().millisecondsSinceEpoch}.csv';
+      final suggested = '${s.appName}-$rangeLabel-${_g.nowMs()}.csv';
       var rows = 0;
       CsvExportDto? resultDto;
       final saved = await runExportWithTempCleanup(
@@ -954,7 +953,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
             bookId: info.bookId.toInt(),
             startMs: start,
             endMs: end,
-            utcOffsetMs: _offsetMs,
+            utcOffsetMs: _g.utcOffsetMs(),
           );
           resultDto = result;
           rows = result.rows.toInt();
@@ -1015,8 +1014,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
     try {
       final info = await _g.openDb();
       final dir = await _g.backupDir();
-      final suggested =
-          '${s.appName}-${DateTime.now().millisecondsSinceEpoch}.xlsx';
+      final suggested = '${s.appName}-${_g.nowMs()}.xlsx';
       var rows = 0;
       ExportFileDto? resultDto;
       final saved = await runExportWithTempCleanup(
@@ -1026,7 +1024,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
             bookId: info.bookId.toInt(),
             startMs: start,
             endMs: end,
-            utcOffsetMs: _offsetMs,
+            utcOffsetMs: _g.utcOffsetMs(),
           );
           resultDto = result;
           rows = result.rows.toInt();
@@ -1127,7 +1125,8 @@ class _ImportExportPageState extends State<ImportExportPage> {
       final range = await showDateRangePicker(
         context: context,
         firstDate: DateTime(2000),
-        lastDate: DateTime.now().add(const Duration(days: 1)),
+        lastDate: DateTime.fromMillisecondsSinceEpoch(_g.nowMs())
+            .add(const Duration(days: 1)),
       );
       if (range == null || !mounted) return null;
       return (
@@ -1945,7 +1944,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
       final bookDir = '${gen.path}/photos/book_$bookId';
       final out =
           '${docs.path}/rstar-photos-$bookId-'
-          '${DateTime.now().millisecondsSinceEpoch}.zip';
+          '${_g.nowMs()}.zip';
       tmpPath = out;
       final result = await exportPhotosZip(
         bookId: bookId,

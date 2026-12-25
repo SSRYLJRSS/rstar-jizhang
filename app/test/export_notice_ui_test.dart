@@ -117,6 +117,7 @@ PhotoPackageGateway _gateway(
   Future<bool?> Function(String path, String name)? saveFileAs,
   Future<ImportPreflightDto> Function(String path)? preflight,
   Future<PickedFile> Function()? pickFile,
+  int utcOffsetMs = _offsetMs,
 }) => PhotoPackageGateway(
   openDbFn: () async => _appInfo(),
   listBatchesFn: (bookId, limit) async {
@@ -181,7 +182,7 @@ PhotoPackageGateway _gateway(
     return handler(path, name);
   },
   nowMsFn: () => _fixedNow,
-  utcOffsetMsFn: () => _offsetMs,
+  utcOffsetMsFn: () => utcOffsetMs,
 );
 
 Future<void> _pumpPage(
@@ -469,6 +470,7 @@ void main() {
     await _startExport(tester, gateway, csv: false);
     expect(cap.xlsxCalls, hasLength(1));
     expect(cap.xlsxCalls.single.bookId, 42);
+    expect(cap.xlsxCalls.single.utcOffsetMs, _offsetMs);
     expect(cap.saveCalls, 1);
     expect(cap.saveNames.single, endsWith('.xlsx'));
     expect(_key('export_notice_card'), findsOneWidget);
@@ -519,6 +521,48 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('CSV/XLSX 导出传入注入时区而非本机时区', (tester) async {
+    final backup = _tempDir('rstar-offset-backup-');
+    final outDir = _tempDir('rstar-offset-out-');
+    final localOffset = DateTime.now().timeZoneOffset.inMilliseconds;
+    final injected = localOffset == _offsetMs ? -5 * 3600 * 1000 : _offsetMs;
+    expect(injected, isNot(localOffset));
+
+    final csvCap = _Capture();
+    final csvGateway = _gateway(
+      csvCap,
+      backupDir: backup.path,
+      utcOffsetMs: injected,
+      exportCsvFn: (call) async {
+        final path = '${outDir.path}${Platform.pathSeparator}offset.csv';
+        File(path).writeAsStringSync('synthetic csv');
+        return _csvDto(path, rows: 2);
+      },
+      exportXlsxFn: (call) async => throw StateError('unexpected xlsx'),
+    );
+    await _startExport(tester, csvGateway, csv: true);
+    expect(csvCap.csvCalls, hasLength(1));
+    expect(csvCap.csvCalls.single.utcOffsetMs, injected);
+    expect(csvCap.csvCalls.single.utcOffsetMs, isNot(localOffset));
+
+    final xlsxCap = _Capture();
+    final xlsxGateway = _gateway(
+      xlsxCap,
+      backupDir: backup.path,
+      utcOffsetMs: injected,
+      exportCsvFn: (call) async => throw StateError('unexpected csv'),
+      exportXlsxFn: (call) async {
+        final path = '${outDir.path}${Platform.pathSeparator}offset.xlsx';
+        File(path).writeAsStringSync('synthetic xlsx');
+        return _xlsxDto(path, rows: 2);
+      },
+    );
+    await _startExport(tester, xlsxGateway, csv: false);
+    expect(xlsxCap.xlsxCalls, hasLength(1));
+    expect(xlsxCap.xlsxCalls.single.utcOffsetMs, injected);
+    expect(xlsxCap.xlsxCalls.single.utcOffsetMs, isNot(localOffset));
   });
 
   testWidgets('保存取消时不显示新版/警告提示，临时文件仍被清理', (tester) async {
