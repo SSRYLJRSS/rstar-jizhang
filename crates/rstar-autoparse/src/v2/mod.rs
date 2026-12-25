@@ -5,9 +5,16 @@
 
 pub(crate) mod budget;
 pub(crate) mod defs;
+pub(crate) mod direction;
+pub(crate) mod extract;
 pub(crate) mod ir;
 pub(crate) mod kernels;
+pub(crate) mod map;
+pub(crate) mod select;
 pub(crate) mod source;
+pub(crate) mod time;
+pub(crate) mod transform;
+pub(crate) mod validate;
 pub(crate) mod value;
 
 #[allow(unused_imports)]
@@ -18,6 +25,12 @@ pub(crate) use budget::{
 #[allow(unused_imports)]
 pub(crate) use defs::{eval_table, lookup_def_value, match_tokens, TableMatch};
 #[allow(unused_imports)]
+pub(crate) use direction::{
+    exec_direction, resolve_direction_ocr, DirectionOutput, OcrDirectionCtx,
+};
+#[allow(unused_imports)]
+pub(crate) use extract::{exec_extract, extend_continuation_lines, reduce_multiple, ExtractOutput};
+#[allow(unused_imports)]
 pub(crate) use ir::*;
 #[allow(unused_imports)]
 pub(crate) use kernels::{
@@ -27,7 +40,21 @@ pub(crate) use kernels::{
     unionpay_split_node, BuiltinMoneyParams, PddSplitPayState, SignKind, UnionpayState,
 };
 #[allow(unused_imports)]
+pub(crate) use map::{exec_map, match_by_hour};
+#[allow(unused_imports)]
+pub(crate) use select::{exec_select, find_label_occurrence, OcrAnchorFn, SelectOutput};
+#[allow(unused_imports)]
 pub(crate) use source::{derive_source, OFFICIAL_PACK_ID};
+#[allow(unused_imports)]
+pub(crate) use time::{
+    exec_time, local_hour, parse_english_ocr_time, parse_v1_datetime_utc8, TimeOutput,
+};
+#[allow(unused_imports)]
+pub(crate) use transform::{
+    apply_trim, exec_transform, normalize_width, trim_ascii, trim_unicode, TransformOutput,
+};
+#[allow(unused_imports)]
+pub(crate) use validate::{exec_validate, parse_ocr_diag_token, ValidateOutcome, OCR_DIAG_TOKENS};
 #[allow(unused_imports)]
 pub(crate) use value::{
     check_scalar_len, format_amount_cents, render_template, resolve_path, StepAbort, V2Record,
