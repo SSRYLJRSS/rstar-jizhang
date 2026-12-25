@@ -15,6 +15,15 @@
         ],
         "fallback": "keep"
       },
+      "categoryExpense": {
+        "match": "contains",
+        "entries": [
+          ["咖啡", "饮料"],
+          ["地铁", "地铁"],
+          ["饭", "$meal"]
+        ],
+        "fallback": "empty"
+      },
       "expenseKeywords": {
         "match": "contains",
         "entries": [
@@ -26,29 +35,7 @@
     },
     "values": {
       "detailTitles": ["云闪付交易详情", "账单详情", "交易详情"],
-      "rechargeKeys": ["充值金额", "提现金额"],
-      "enTimeLabels": ["Payment Time", "Transaction Time", "Created Time"],
-      "enNegationTokens": [
-        "not",
-        "no",
-        "never",
-        "unpaid",
-        "unreceived",
-        "failed",
-        "fail",
-        "failure",
-        "pending",
-        "waiting",
-        "cancelled",
-        "canceled",
-        "refunded",
-        "refund",
-        "declined",
-        "expired",
-        "closed",
-        "void",
-        "voided"
-      ]
+      "enTimeLabels": ["Payment Time", "Transaction Time", "Created Time"]
     },
     "selectors": {
       "enAmountSelector": {
@@ -61,7 +48,7 @@
       }
     },
     "templates": {
-      "transferNote": "转账给{party}"
+      "merchantNote": "{merchantRaw?}"
     }
   },
   "apps": [
@@ -105,11 +92,14 @@
               "ops": [
                 {
                   "op": "sliceFromNode",
-                  "titles": ["云闪付交易详情", "账单详情", "交易详情"],
+                  "titles": {
+                    "valueRef": "detailTitles"
+                  },
                   "minIndex": 1,
                   "fallback": "all"
                 }
-              ]
+              ],
+              "matchedIndex": "sliceIdx"
             },
             {
               "op": "select",
@@ -127,10 +117,12 @@
               "as": "yenNode",
               "source": "value:sliced",
               "where": {
+                "source": "a11y.texts",
                 "op": "contains",
                 "text": "¥"
               },
               "afterIndex": "value:mixedIdx",
+              "afterIndexMissing": "start",
               "matchedIndex": "yenIdx",
               "take": "first",
               "onMissing": "empty"
@@ -148,6 +140,9 @@
               "as": "yenCleaned",
               "source": "value:yenNode",
               "kind": "dotTwo",
+              "params": {
+                "signed": true
+              },
               "onMissing": "empty"
             },
             {
@@ -186,7 +181,7 @@
             {
               "op": "time",
               "as": "billTime",
-              "source": "page",
+              "source": "a11y.texts",
               "kind": "builtinPage",
               "fallback": "now"
             },
@@ -202,6 +197,7 @@
                 { "from": 21, "to": 23, "value": "夜宵" },
                 { "from": 0, "to": 3, "value": "夜宵" }
               ],
+              "byHourMode": "fallback",
               "onMissing": "empty"
             },
             {
@@ -231,7 +227,9 @@
                     "amount": "{splitState.amount}",
                     "time": "{billTime.epochMs}",
                     "merchant": "{merchantRaw?}",
-                    "note": "{merchantRaw?}",
+                    "note": {
+                      "templateRef": "merchantNote"
+                    },
                     "accountFrom": "{accountNorm?}",
                     "categoryHint": "{mealOrCat?}",
                     "pageKind": "BillDetail",
@@ -291,7 +289,7 @@
       "rules": [
         {
           "id": "example.v2.wechat.notice.pay",
-          "name": "全特性 notice 示例（notificationAmount + categoryFor + groupTotal）",
+          "name": "全特性 notice 示例（notice.texts + notificationAmount + categoryFor）",
           "mode": "notice",
           "scene": "wechat.pay_success",
           "when": {
@@ -312,37 +310,29 @@
             {
               "op": "select",
               "as": "nTitle",
-              "source": "notice.title",
+              "source": "notice.texts",
+              "anchor": {
+                "at": 0
+              },
               "take": "first",
               "onMissing": "empty"
             },
             {
               "op": "extract",
               "as": "nAmount",
-              "source": "notice.body",
+              "source": "notice.texts",
               "kind": "notificationAmount",
               "required": true
             },
             {
               "op": "extract",
               "as": "cat",
-              "source": "notice.body",
+              "source": "value:nTitle",
               "kind": "categoryFor",
               "params": {
                 "kind": "expense",
                 "hour": "event.hour"
               },
-              "onMissing": "empty"
-            },
-            {
-              "op": "extract",
-              "as": "totals",
-              "source": "notice.body",
-              "kind": "groupTotal",
-              "params": {
-                "marker": "个红包共"
-              },
-              "onMultiple": "allSame",
               "onMissing": "empty"
             },
             {
@@ -376,7 +366,7 @@
         },
         {
           "id": "example.v2.wechat.ocr.pay_detail_en",
-          "name": "全特性 OCR 示例（保守 currency:null + 整行否定守卫）",
+          "name": "全特性 OCR 示例（保守 currency:null + 整行否定守卫 + 几何动作）",
           "mode": "ocr",
           "scene": "wechat.ocr_pay_en",
           "version": {
@@ -415,13 +405,24 @@
               "action": "orderLines"
             },
             {
+              "op": "ocr",
+              "as": "sameRowProbe",
+              "action": "sameRowRight",
+              "ref": 0
+            },
+            {
+              "op": "ocr",
+              "as": "nextLineProbe",
+              "action": "nextLineBelow",
+              "ref": 0
+            },
+            {
               "op": "select",
               "as": "amountRaw",
               "source": "ocr.lines",
               "where": {
                 "def": "enAmountSelector"
               },
-              "take": "first",
               "sort": "ocrRows",
               "required": true
             },
@@ -437,6 +438,9 @@
               "as": "paidTime",
               "source": "ocr.lines",
               "kind": "englishOcrTime",
+              "labels": {
+                "valueRef": "enTimeLabels"
+              },
               "fallback": "reject"
             },
             {
@@ -510,7 +514,7 @@
       "rules": [
         {
           "id": "example.v2.pdd.bill_detail",
-          "name": "拼多多示例（pddSplitPay + 同名覆盖）",
+          "name": "拼多多示例（pddSplitPay）",
           "mode": "a11y",
           "scene": "pdd.bill_detail",
           "when": {

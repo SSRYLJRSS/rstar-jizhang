@@ -17,7 +17,7 @@ rule-pack: v2 frozen (checksum in rule-pack-v2.sha256)
   - `schema == 1` → 沿用 v1 规范与求值器。
   - `schema == 2` → 走本规范。`minEngine` 缺省或 `< 2` → `min_engine_required`；`minEngine > 2` → `min_engine_too_new`；`minEngine == 2` → 编译为 v2。
   - `schema` 为 `0`/`3` 等其它整数 → `unsupported_schema`。
-- **单轨官方源（r3）**：官方托管规则源只维护 `rules-feed/v2/**`（4 条 v2 URL、Release tag `rules-feed-v2`、`kRulesFeedConsentVersion = 1`、无迁移 API、仅保留 v2 三版本归档），详见 §11。
+- **单轨官方源（r3）**：官方托管规则源只维护 `rules-feed/v2/**`（4 条 v2 URL、Release tag `rules-feed-v2`、`kRulesFeedConsentVersion = 1`、无迁移 API、官方归档仅接受 `schema == 2` 且 `minEngine == 2`），详见 §11。
 - **Dart 边界**：Dart 侧仅做 schema2 最小封套解析（严格 JSON、大小、顶层字段顺序、`id`/`version`/`schema`/`minEngine` 及目录展示所需的 `apps`/`scenes`/`rules` 元数据），不复制完整 v2 静态校验表；语义编译以 Rust `compile_pack` 为权威。导入/更新写盘前必须通过 Rust 校验，拒绝不半存。
 
 ---
@@ -32,19 +32,20 @@ rule-pack: v2 frozen (checksum in rule-pack-v2.sha256)
    - 非法 UTF-8 → `invalid_utf8`。仅允许文件开头单个 BOM（`EF BB BF`），其它位置 BOM → `invalid_json`。
    - 字符串感知 JSON5 探针（`//`、`/*`、单引号、无引号键、尾逗号）→ `json5_unsupported`。
    - 严格 JSON（RFC 8259 收紧）：拒绝 `NaN`/`Infinity`、重复键（按解码后键判）、孤立代理、指数记法、`+` 前缀、前导零（`01`/`-01`）、`.5`、`1.`、未转义控制字符、尾垃圾；顶层必须是对象。
-2. **容器与值限额**：对象成员数 ≤ 2000、数组元素数 ≤ 2000；解码字符串（键与值）UTF-8 字节 ≤ 4096；容器深度 ≤ 32（根容器为第 1 层）；数字 token ≤ 64 字节；`-0` = `0`，`1.0` = `1`；bool≠int；`null` 不可替代可选字段缺省（**例外**：OCR 规则 `currency.template` 允许显式 `null` 表示无模板回退，见 §8.1）。
+2. **容器与值限额**：对象成员数 ≤ 2000、数组元素数 ≤ 2000；解码字符串（键与值）UTF-8 字节 ≤ 4096；容器深度 ≤ 32（根容器为第 1 层）；数字 token ≤ 64 字节；`-0` = `0`，`1.0` = `1`；bool≠int；`null` 不可替代可选字段缺省（**唯一例外**：OCR 步骤 `ocr.template` 在 `action == "classifyCurrency"` 时允许显式 `null` 表示无模板回退，见 §8.1）。
 3. **控制字符与空白**：解码字符串中出现 C0（`U+0000–U+001F`）或 `U+007F–U+009F` → `invalid_json`。JSON token 间空白仅限 `0x20`/`0x09`/`0x0A`/`0x0D`。
 4. **两套冻结 trim 集合**：
    - `trimAscii`：`{U+0009, U+000A, U+000B, U+000C, U+000D, U+0020}`（与 v1 一致，不 trim `U+3000`）。
    - `trim`（Unicode 冻结集合）：`U+0009–U+000D`、`U+0020`、`U+0085`、`U+00A0`、`U+1680`、`U+2000–U+200A`、`U+2028`、`U+2029`、`U+202F`、`U+205F`、`U+3000`。
    - 不做 NFC/NFKC；大小写折叠仅限 ASCII（`A–Z` ↔ `a–z`）。
-5. **未知键与首错顺序**：每个对象先按输入文档顺序扫描未知键，首个未列出键 → `unsupported_rule_feature`；再按 §3.1 固定字段顺序校验类型/必填/长度/枚举并短路返回首个错误；数组按元素顺序短路；最后做跨字段关系（scene 未声明/跨 App → `invalid_scene`；包内重复 rule id → `invalid_json`；App > 50 或总规则 > 200 → `too_many_rules`）。
+5. **未知键与首错顺序**：**本规范声明的每一个 JSON 对象**（含全部嵌套对象，见 §3.6）都先按输入文档顺序扫描未知键，首个未列出键 → `unsupported_rule_feature`；再按该对象的固定字段顺序校验必填/类型/长度/枚举并短路返回首个错误；数组按元素顺序短路；最后做跨字段关系（scene 未声明/跨 App → `invalid_scene`；包内重复 rule id → `invalid_json`；App > 50 或总规则 > 200 → `too_many_rules`）。
+   - **顶层 `schema`/`minEngine` 顺序**：顶层仍先未知键扫描，再按 `schema → id → name → version → minEngine → ...` 短路。因此 `schema == 2` 缺省 `minEngine` 或 `< 2` 在 `minEngine` 位置报 `min_engine_required`（前提是其前 `schema`/`id`/`name`/`version` 均合法）。
 
 ---
 
-## 3. 结构、固定字段顺序与静态限额
+## 3. 结构、全对象白名单、固定字段顺序与静态限额
 
-### 3.1 固定字段顺序
+### 3.1 顶层与主干对象固定字段顺序
 
 - 顶层：`schema → id → name → version → minEngine → defs → apps → updateUrl → checkUpdateUrl → author → supportUri`
 - `defs`：`tables → values → selectors → templates`
@@ -52,8 +53,7 @@ rule-pack: v2 frozen (checksum in rule-pack-v2.sha256)
 - `scenes[]`：`id → name → nameEn → aliases`
 - `rules[]`：`id → name → mode → scene → version → when → steps → emit → examples`
 - `version`：`names → codes → excludeCodes`（同 v1 §3.6：`names` 内 `prefix → any`；`codes` 内 `min → max → any`）
-- `when`：v2 条件树（§6.1）或 v1 兼容对象（`activityIds → excludeActivityIds → all → any → none → pageKind`）；**同一 `when` 对象内禁止混用 v1 键（`activityIds`/`excludeActivityIds`/`pageKind` 或原子 `text`/`pair`）与 v2 键（`source`/`op`/`left`/`right`/`not`）**，混用 → `invalid_json`（旧 v1 客户端在未知键扫描时先报 `unsupported_rule_feature`）。
-- `steps[]`：按 `op` 各自固定字段顺序（见 §6）。
+- `steps[]`：按 `op` 各自固定字段顺序（见 §3.6 与 §6）
 - `emit`：`type → amount → currency → time → timeFallback → merchant → note → accountFrom → accountTo → orderId → categoryHint → pageKind → sourcePolicy → empty → fallbacks`
 - `examples[]`：`name → texts`
 
@@ -67,7 +67,7 @@ rule-pack: v2 frozen (checksum in rule-pack-v2.sha256)
 | `version` | 是 | 整数 `0..4294967295`（u32） | 官方 v2 包从 `2` 起；更新要求严格前进 |
 | `minEngine` | 是 | 非负整数（i64） | 缺省或 `< 2` → `min_engine_required`；`> 2` → `min_engine_too_new`；须为 `2` |
 | `defs` | 否 | 对象，键仅 `tables`/`values`/`selectors`/`templates` | 复用 DAG（§6.11）；省略等同空对象 |
-| `apps` | 是 | 数组 1..50 个对象 | `> 50` → `too_many_rules`；总规则数 1..200 |
+| `apps` | 是 | 数组 1..50 个对象 | `> 50` → `too_many_rules`；总规则数 1..200；空数组 → `invalid_json` |
 | `updateUrl` | 否 | 字符串 1..2048，原样不 trim，首尾 ASCII 空白拒 | 协议/host 留给更新流程 |
 | `checkUpdateUrl` | 否 | 字符串 1..2048，原样不 trim，首尾 ASCII 空白拒 | 官方包固定相对 `"official.check.json"` |
 | `author` | 否 | 字符串，`trimAscii` 后 1..100 标量 | 展示元数据 |
@@ -93,7 +93,7 @@ rule-pack: v2 frozen (checksum in rule-pack-v2.sha256)
 | `version` | 否 | 对象（同 v1 §3.6） | 省略=`none` 组；不可为 `null` 或 `{}` |
 | `when` | 是 | 对象（可为空 `{}`） | 条件树（§6.1） |
 | `steps` | 否 | 数组 0..192 个步骤对象（含 `branch` 展开计数） | 省略等同 `[]`；超限 → `invalid_json`（子码 `step_limit_exceeded`） |
-| `emit` | 是 | 对象（§6.10） | 输出契约；支持 `empty:true` 页级空草稿 |
+| `emit` | 是 | 对象（§6.10） | 输出契约；`empty: true` 为页级空草稿 |
 | `examples` | 否 | 数组 0..5 个对象（同 v1 §3.5） | 仅文档与自测，不参与运行 |
 
 ### 3.5 上限与运行预算（含 V2-S 调整）
@@ -116,13 +116,50 @@ rule-pack: v2 frozen (checksum in rule-pack-v2.sha256)
 
 工作单位计数规则：每次节点/行扫描、表项比较、`transform` 单字符操作、内核段处理计 1 单位；规则超限只拒该规则；包级超限跳过该包余下规则并记一次诊断；全局超限停止余下包求值并记一次诊断。所有算法为线性或 `O(n log n)`（OCR ≤ 256 行），无正则、无回溯、无递归。
 
+### 3.6 全嵌套对象允许键与固定字段顺序表
+
+除 §3.1 主干对象外，以下全部嵌套对象同样执行「先文档序扫未知键 → `unsupported_rule_feature`，再按固定顺序校验并短路首错」：
+
+| 对象 | 允许键与固定顺序 | 必填/互斥说明 |
+|---|---|---|
+| `defs.tables.<k>` | `match → asciiCaseInsensitive → entries → fallback` | `match`、`entries` 必填；`entries` 为 `[[k, v]...]` 二元字符串数组 |
+| `defs.selectors.<k>` | `source → where → anchor → offset → afterIndex → afterIndexMissing → take → occurrence → require → sort → onMissing` | **禁止** `op`/`as`/`matchedIndex`/`required`；至少含 `where` 或 `anchor` 之一 |
+| `when`（v1 兼容根） | `activityIds → excludeActivityIds → all → any → none → pageKind` | 原子 `{ "text": str }` 或 `{ "pair": { "label": str, "value"?: str } }` |
+| `when`（v2 组合根） | `all → any → none → not` | `all`/`any`/`none` 可并存（隐式 AND）；`not` 与 `all`/`any`/`none` 及原子键互斥 |
+| `when`（v2 原子） | 按 `op` 见 §6.1.2 原子键表 | 禁止与 `all`/`any`/`none`/`not` 同对象并存 |
+| `select` step | `op → as → source → where → anchor → offset → afterIndex → afterIndexMissing → matchedIndex → take → occurrence → require → sort → onMissing → required` | `op`、`as`、`source` 必填；`take` 与 `occurrence` 互斥；`take:"all"` 与 `matchedIndex` 互斥 |
+| `select.where`（def 引用） | `def` | 单键；值必须为 `defs.selectors` 中已定义键 |
+| `select.where`（内核匹配器） | `kind` | 单键；值限 `dotTwo` / `bareCents` / `unionpayMixedNode`（见 §6.2） |
+| `select.anchor`（label 型） | `label → dir → offset` | `label`、`dir` 必填；`dir` 枚举 `next|prev|nextNonEmpty`；`offset` 可选 `i32` |
+| `select.anchor`（index 型） | `at` | 单键；非负整数 `0..1023` 或 `"last"` |
+| `select.anchor`（OCR 型） | `ocr → ref → terminal` | `ocr`、`ref` 必填；`ocr` 枚举 `sameRowRight|nextLineBelow|continuation`；`terminal` 仅 `continuation` 允许（Cond） |
+| `transform` step | `op → as → source → value → ops → matchedIndex → onMissing → required` | `op`、`as`、`source`、`ops` 必填；`value` 仅 `source=="literal"` 必填；`matchedIndex` 仅 `ops` 含 `sliceFromNode` 时允许 |
+| `transform.ops[]` | 按 `op` 见 §6.3.1 操作键表 | 每项必须含 `op` |
+| `extract` step | `op → as → source → kind → params → onMultiple → onMissing → required` | `op`、`as`、`source`、`kind` 必填；`params` 按 `kind` 见 §6.4.1 |
+| `map` step | `op → as → source → value → table → byHour → byHourMode → trim → onMissing → required` | `op`、`as`、`source` 必填；`table` 与 `byHour` 至少其一 |
+| `map.table`（内联） | `match → asciiCaseInsensitive → entries → fallback` | 同 `defs.tables.<k>` |
+| `map.byHour[]` | `from → to → value` | 三键均必填；`0 <= from <= to <= 23` 且互不重叠 |
+| `direction` step | `op → as → strategy → target → source → tokens → skipLabels → skipValuesOfLabels → skipNodes → precedence → conflict → onMissing → default` | `op`、`as`、`strategy` 必填 |
+| `direction.tokens` | `expense → income → transfer` | 值为 `defs.tables` 键名或字符串数组（≤ 256） |
+| `time` step | `op → as → source → kind → labels → fallback → stale → onMissing → required` | `op`、`as`、`source`、`kind` 必填 |
+| `time.stale` | `maxAgeMs → onStale → onlyIfTimePresent` | `maxAgeMs` 必填非负整数；`onStale` 枚举 `reject|clear`（缺省 `reject`） |
+| `ocr` step | `op → as → action → template → lines → pairs → ref → terminal` | `op`、`as`、`action` 必填；仅 `mode=="ocr"` |
+| `validate` step | `op → checks → onFail → reason` | `op`、`checks` 必填；`checks` 1..32 项 |
+| `validate.checks[]` | 按 `kind` 见 §6.9.1 检查键表 | 每项必须含 `kind` |
+| `branch` step | `op → when → then → else` | `op`、`when`、`then` 必填；`else` 可选 |
+| `emit` step | `op → emit` | 双键必填（仅允许在 `branch` 的 `then`/`else` 内使用） |
+| `emit.fallbacks` | `merchant → note → accountFrom → accountTo → orderId → categoryHint` | 每项为字符串数组（元素为 §4.4 变量路径） |
+| `valueRef` 包装对象 | `valueRef` | 单键；值必须为 `defs.values` 中已定义键（§6.11） |
+| `templateRef` 包装对象 | `templateRef` | 单键；值必须为 `defs.templates` 中已定义键（§6.11） |
+| `examples[]` | `name → texts` | `texts` 必填 1..50 项 |
+
 ---
 
 ## 4. 类型系统、变量作用域与模板文法
 
 ### 4.1 值类型
 
-v2 运行期所有绑定变量与字面量严格归入以下 7 种类型（禁浮点）：
+v2 运行期所有绑定变量与字面量严格归入以下 7 种基础类型（禁浮点；OCR 几何结构使用 `record` 组合表达，不增第 8 种类型）：
 
 | 类型 | 表示与约束 | 序列化（进模板时） |
 |---|---|---|
@@ -130,45 +167,54 @@ v2 运行期所有绑定变量与字面量严格归入以下 7 种类型（禁�
 | `int` | checked `i64`（索引、计数、毫秒、小时） | 十进制（`-0` 归一为 `0`） |
 | `amountCents` | checked `i64` 分（符号仅表示方向，入库取 `.abs()`） | 固定两位小数 `X.XX`（保留负号，如 `-1235` → `"-12.35"`，`5` → `"0.05"`） |
 | `bool` | `true` / `false` | 不允许直接插值进文本模板（静态 `invalid_json`） |
-| `array<T>` | 同构数组，长度 ≤ 256（或输入节点视图 ≤ 1024） | 不允许直接插值进文本模板，须用下标 `[i]` |
-| `record{...}` | 具名字段记录（如 `groupTotal` 的 `{count, amountCents}`、`time` 的 `{epochMs, hour}`、`ocrSignedAmount` 的 `{cents, sign}`、`pddSplitPay` 的 `{multi, account}`） | 不允许直接插值整条记录，须访问字段 `.field` |
+| `array<T>` | 同构数组，长度 ≤ 256（输入视图 `a11y.texts` ≤ 1024、`ocr.lines` ≤ 256） | 不允许直接插值进文本模板，须用下标 `[i]` |
+| `record{...}` | 具名字段记录（见下） | 不允许直接插值整条记录，须访问字段 `.field` |
 | `missing` | 缺失值 | `{var}` 触发模板失败；`{var?}` 展开为 `""` |
+
+**固定内置记录形状**：
+- `ocrLine`: `record{ text: string, left: int, top: int, right: int, bottom: int, confPermille: int }`
+- `orderedLines`: `record{ lines: array<ocrLine>, rows: array<array<int>>, order: array<int>, rowOf: array<int> }`
+- `ocrSignedAmount`: `record{ cents: amountCents, sign: string }`（`sign` ∈ `"plus"|"minus"|"none"`）
+- `groupTotal`: `record{ count: int, amountCents: amountCents }`
+- `timeValue`: `record{ epochMs: int, hour: int }`
+- `unionpayState`: `record{ kind: string, account: string|missing, account2: string|missing, remark: string|missing, shop: string|missing, amount: amountCents|missing, found: bool }`
+- `pddSplitPay`: `record{ multi: bool, account: string|missing }`
 
 ### 4.2 变量作用域与同名后写覆盖
 
 - 每个步骤通过 `as: "<name>"`（正则 `^[a-z][A-Za-z0-9_]{0,63}$`）绑定变量到当前规则帧；禁止保留名 `now`、`true`、`false`、`null`。
-- **允许同名 `as` 后写覆盖**（V2-S 确认，支撑拼多多 `充值金额`/`提现金额` 与云闪付标签金额后写）：后执行的步骤写入同名 `as` 时替换旧绑定；若新值为 `missing` 且步骤显式 `onMissing: "keep"`，则保留旧绑定；默认 `onMissing: "empty"` 会把绑定覆盖为 `missing`（若需不覆盖，规则作者应把写操作放在 `branch` 内或用 `onMissing: "keep"`）。
-- `branch` 内写入的绑定在 `branch` 结束后可见于后续步骤（作用域为单规则扁平帧，不嵌套词法块）。
-- 静态校验阶段追踪每变量可能类型与 `defs` 引用；引用未曾声明的变量或类型不兼容 → `invalid_json`。
-- 特殊只读上下文变量：`now`（`int`，事件 `nowMs`）、`event.hour`（`int` 或 `missing`，来自 `PageInput.hour`）、`event.utcOffsetMs`（`int`，来自 `PageInput.utc_offset_ms`）。
+- **允许同名 `as` 后写覆盖**（V2-S 确认，支撑拼多多 `充值金额`/`提现金额` 与云闪付标签金额后写）：后执行的步骤写入同名 `as` 时替换旧绑定；若新值为 `missing` 且步骤显式 `onMissing: "keep"`，则保留旧绑定；默认 `onMissing: "empty"` 会把绑定覆盖为 `missing`。
+- **`required` 与 `onMissing` 优先级**：静态禁止 `required: true` 同时写 `onMissing: "empty"` 或 `"keep"`（→ `invalid_json`）；`required: true` 单独出现时等价 `onMissing: "reject"`；`required: false` 或省略时按 `onMissing`（默认 `"empty"`）执行。
+- `branch` 内写入的绑定在 `branch` 结束后可见于后续步骤（单规则扁平帧）。
+- 引用未曾声明的变量或类型不兼容 → 静态 `invalid_json`。
+- 特殊只读上下文变量：`now`（`int`，事件 `nowMs`）、`event.hour`（`int|missing`，来自 `PageInput.hour`）、`event.utcOffsetMs`（`int`，来自 `PageInput.utc_offset_ms`）。
 
 ### 4.3 `emit.amount` 单位铁律
 
-- `emit.amount` **只接受 `amountCents` 类型变量引用**（如 `"{amount}"` 或 `"{totals[0].amountCents}"` 或 `"{parsed.cents}"`），**禁止**把已为分的值再次交给 `parse`/`builtinMoney`/`decimal` 解析（杜绝 100 倍错账）。
-- 若 `emit.amount` 指向 `string`/`int` 或含多余字面拼接（如 `"¥{amount}"`）→ 静态 `invalid_json`。
-- 当 `emit.empty == true` 时，`emit.amount` 允许省略或指向 `missing`（详见 §6.10）。
+- `emit.amount` **只接受 `amountCents` 类型占位符**（如 `"{amount}"`、`"{totals[0].amountCents}"`、`"{amountParsed.cents}"`、`"{splitState.amount}"`），**禁止**把已为分的值再次交给 `parse`/`builtinMoney`/`decimal`，也禁止多余字面拼接（如 `"¥{amount}"`）或指向 `string`/`int` → 静态 `invalid_json`。
+- **`emit.empty: true` 时严禁出现 `emit.amount`**（静态 `invalid_json`，字段 `emit.amount`），见 §6.10。
 - 运行期入库要求 `amountCents != 0`：若 `== 0` 或 `missing` → `amount_invalid`（非 `empty` 分支）；最终草稿金额取 checked `.abs()`（`i64::MIN` 溢出 → `number_overflow`）。
 
 ### 4.4 模板文法（EBNF）
 
 ```ebnf
-template   = { literal | placeholder } ;
-literal    = ? 任意不含 '{' 与 '}' 的 Unicode 标量串 ? ;
-placeholder= "{" path [ "?" ] "}" ;
-path       = ident { "." ident | "[" index "]" } ;
-ident      = [a-z] { [A-Za-z0-9_] } ;   (* 长度 1..64 *)
-index      = "0" | [1-9] { [0-9] } ;    (* 非负十进制整数，0..255，禁止前导零/空格/负号 *)
+template    = { literal | placeholder } ;
+literal     = ? 任意不含 '{' 与 '}' 的 Unicode 标量串 ? ;
+placeholder = "{" path [ "?" ] "}" ;
+path        = ident { "." ident | "[" index "]" } ;
+ident       = [a-z] { [A-Za-z0-9_] } ;   (* 长度 1..64 *)
+index       = "0" | [1-9] { [0-9] } ;    (* 非负十进制整数，0..255，禁止前导零/空格/负号 *)
 ```
 
 - 整体模板长度 1..512 Unicode 标量；不支持转义花括号、不支持嵌套花括号、花括号内禁空白。
 - `{now}` 始终合法，`{now?}` 静态拒绝（`invalid_json`）。
 - 路径解析语义：
-  - 根标识符必须是已声明变量或 `now`。
+  - 根标识符必须是当前规则已声明变量或 `now`。
   - `.field` 要求左侧编译期类型为含 `field` 的 `record`；否则静态 `invalid_json`。
   - `[i]` 要求左侧为 `array<T>`；运行期若数组长度 `<= i`（越界）则结果为 `missing`（无 `?` → `template_failed`；有 `?` → `""`）。
   - 任意中间节点为 `missing` → 整条占位符求值为 `missing`。
-- 空串规则：除 `emit.note` 允许最终空串 `""` 外，占位符展开为 `""` 或整模板结果为空串一律视作缺失（在必填字段如 `emit.amount` 报 `template_failed`；在可选字段如 `merchant`/`accountFrom`/`accountTo`/`orderId`/`categoryHint` 按回退链跳过或落 `null`）。
-- **`emit.merchant`/`accountFrom`/`accountTo` 空串归一**：`Some("")` 在输出侧按 `None`（JSON `null`）处理（对齐 `parse_other` 的 `.filter(!empty)`）；`emit.note` 允许 `""`。
+- 空串规则：除 `emit.note` 允许最终空串 `""` 外，占位符展开为 `""` 或整模板结果为空串一律视作缺失。
+- **`emit.merchant`/`accountFrom`/`accountTo`/`orderId`/`categoryHint` 空串归一**：`Some("")` 在输出侧按 `None`（JSON `null`）处理；`emit.note` 允许 `""`。
 
 ---
 
@@ -185,23 +231,21 @@ EvalOutcome = Continue | Matched(V1EvalResult) | Stop(reason)
 - **`Stop` 作用域规则（不预扫描）**：
   1. `validate` 的 `onFail: "stop"` 是 v2 唯一规则级 `Stop` 入口；规则 `when` 为假或未执行到 `stop` 时一律为 `Continue`。
   2. `Stop` **仅终止同一事件中其后的候选**（包含同包后续规则、后续订阅包及 builtin 兜底），不产出草稿，不跨事件泄漏；不做全包预扫描。
-  3. 同一候选内若先命中 `Matched` 则立即返回，不评估其后规则（含其后的 `Stop`）。
+  3. 同一候选内若先命中 `Matched`（含 `emit.empty: true`）则立即返回，不评估其后规则（含其后的 `Stop`）。
   4. builtin 拒绝（退款/月付/红包异常等返回 `None`/`unknown()`）语义为 `Continue`，不是 `Stop`。
-  5. 覆盖/禁用先于 `Stop`：被场景/方式禁用的规则**不参与 `Stop`**；若某规则先产出 `Matched`（含 `emit.empty: true`），随后被 `apply_override_block` 阻断，则保持“不切换来源”（返回 `blocked`、`draft: null`），不视为 `Stop`。
+  5. 覆盖/禁用先于 `Stop`：被场景/方式禁用的规则**不参与 `Stop`**；若某规则先产出 `Matched`，随后被 `apply_override_block` 阻断，则保持“不切换来源”（返回 `blocked`、`draft: null`），不视为 `Stop`。
   6. 允许第三方包使用 `stop`，但仅作用于按 `ordered_packs` 排在其后的候选。
 
 ### 5.2 v2 引擎不可关闭闸门（先于规则与 `validate stop`）
-
-以下闸门由引擎强制执行，规则无法关闭或绕过（v1 保持现状不改）：
 
 | 模式 | 不可关闭闸门 | 命中行为 |
 |---|---|---|
 | `a11y` | 文本为空或全部 `trimAscii` 后为空 | `unknown()`（`no_text`） |
 | `a11y` | `common::is_own_ui(texts)` 或 `common::is_ignored_page(package, activity, texts)` | `unknown()`（`own_ui` / `ignored_page`） |
-| `a11y` | v2 详情页退款闸门：结果 `pageKind == BillDetail` 或文本含 `收款详情` 时执行 `common::is_refund_marker(texts)`（不收裸 `"退款"`，避免误杀 `"申请退款"` 按钮） | 无草稿（`draft: null`，保留 `page`/`scene_id` 与前置字段，不产出账单） |
-| `a11y` | v2 详情页过旧闸门：`pageKind == BillDetail` 或文本含 `收款详情` 时用 `common::page_time_ms(texts, utcOffsetMs)` 取页面时间；仅当**存在可解析时间**且 `nowMs - t > DETAIL_STALE_MS`（`1_800_000` ms = 30 分钟）判过旧（无时间不过旧；未来时间 `nowMs < t` 不过旧） | 无草稿（`draft: null`，诊断 `detail_stale`） |
+| `a11y` | v2 详情页退款闸门：结果 `pageKind == BillDetail` 或文本含 `收款详情` 时执行 `common::is_refund_marker(texts)`（不收裸 `"退款"`） | 无草稿（`draft: null`，保留 `page`/`scene_id` 与前置字段） |
+| `a11y` | v2 详情页过旧闸门：`pageKind == BillDetail` 或文本含 `收款详情` 时用 `common::page_time_ms(texts, utcOffsetMs)` 取时间；仅当**存在可解析时间**且 `nowMs - t > DETAIL_STALE_MS`（`1_800_000` ms = 30 分钟）判过旧（无时间不过旧；未来时间不过旧） | 无草稿（`draft: null`，诊断 `detail_stale`） |
 | `notice` | 文本为空或全部 `trimAscii` 后为空（允许空标题 + 非空正文） | `unknown()`（`no_text`） |
-| `notice` | `subscription_notification_content_allowed(&joined)`（拒绝 `NOTIF_DENY_STATUS`；无支出词时拒绝 `NOTIF_DENY_MARKETING`） | `unknown()`（`notification_gate`） |
+| `notice` | `subscription_notification_content_allowed(&joined)`（拒绝 §7.15 `NOTIF_DENY_STATUS`；无 `NOTIF_EXPENSE` 词时拒绝 `NOTIF_DENY_MARKETING`） | `unknown()`（`notification_gate`） |
 | `ocr` | 所有行 `text.trim().is_empty()` | `Err(OcrParseError::NoText)` |
 | `ocr` | 包不在内置 OCR 与已启用订阅声明内 | `Err(OcrParseError::UnsupportedPackage)` |
 | `ocr` | `is_list_page(lines)` | `Err(OcrParseError::ListPage)` |
@@ -209,259 +253,489 @@ EvalOutcome = Continue | Matched(V1EvalResult) | Stop(reason)
 
 ---
 
-## 6. 11 个原语族与有界 `branch`
+## 6. 输入源类型表、11 个原语族与有界 `branch`
 
-`steps[]` 支持以下 11 族中的执行型原语及有界控制节点 `branch`；`when` 为规则入口条件，`defs` 为包级静态定义。
+### 6.0 Source 运行值类型表与逐 Op 输入/输出类型表
+
+**内置 Source 运行值类型（固定，无隐式标量↔数组包装）**：
+
+| `source` 标识 | 运行值类型 | 缺失/空值语义 |
+|---|---|---|
+| `a11y.texts` | `array<string>` | 入口已保证非空且非全空白 |
+| `a11y.activity` | `string \| missing` | 无 activity 时为 `missing` |
+| `a11y.package` | `string` | 运行时包名，恒非空 |
+| `notice.texts` | `array<string>` | `[title, ...bodyLines]`，与 Rust `notification_amount` 入参同构；空标题保留 `""` |
+| `notice.title` | `string \| missing` | `texts[0]`（若 `texts` 空则 `missing`；空标题为 `""`） |
+| `notice.body` | `string \| missing` | 若 `texts.len() > 1` 取 `texts[1..]` 以单个 ASCII 空格连接，否则 `missing` |
+| `ocr.lines` | `array<ocrLine>` | 原始行序；按 `sort:"ocrRows"` 或 `orderLines` 转为几何序 |
+| `ocr.rows` | `array<array<int>>` | 冻结几何 `OrderedLines.rows` 行索引数组 |
+| `value:<path>` | `<path>` 编译期类型 | 未声明/路径类型不符 → 静态 `invalid_json` |
+| `defValues:<key>` | `string \| int \| array<string> \| array<int>` | 引用 `defs.values.<key>` |
+| `literal` | `value` 字段字面量类型 | 仅允许在 `transform`/`extract`/`map` 显式 `source:"literal"` 使用 |
+| `now` | `int` | 事件 `nowMs`（仅 `time` 与模板 `{now}`） |
+| `event.hour` | `int \| missing` | 来自 `PageInput.hour`（0..23） |
+| `event.utcOffsetMs` | `int` | 来自 `PageInput.utc_offset_ms` |
+
+**逐 Op 输入 / 输出类型表**：
+
+| Op | 允许输入 `source` 类型 | 输出绑定 `as` 类型 |
+|---|---|---|
+| `select` | **仅数组源**：`array<string>` / `array<ocrLine>` / `array<array<int>>`（`a11y.texts`、`notice.texts`、`ocr.lines`、`ocr.rows`、`value:<array>`）；禁止传 `notice.title`/`notice.body` 等标量源 | `take:"all"` → `array<T>`；其余 → `T \| missing`（`ocrLine` 锚点选择输出 `string \| missing`）；`matchedIndex` 固定 `int \| missing` |
+| `transform` | `string`、`array<string>` 或 `missing`（按 `ops[0]` 要求） | 随最后一个 op：默认 `string`；`split`（无 `take`）或 `sliceFromNode` 为 `array<string>`；输入为 `missing` → 输出 `missing` |
+| `extract` | 按 `kind` 见 §6.4.1（严禁标量传给数组内核） | 按 `kind` 见 §6.4.1（`onMultiple` 见下） |
+| `map` | `string \| missing`（或仅 `byHour` 时可省略源值并传 `"event.hour"`） | `string \| missing` |
+| `direction` | 可选 `string \| missing`（`ocr` 传 `amountParsed.sign`；`sign` 传金额文本） | `string`（`"expense"\|"income"\|"transfer"`） |
+| `time` | `"a11y.texts"` (`array<string>`) / `"ocr.lines"` (`array<ocrLine>`) / `"notice.texts"` (`array<string>`) / `"value:<string\|int>"` / `"now"` (`int`) | `record{ epochMs: int, hour: int } \| missing`（`hour` 取本地小时或 `PageInput.hour`） |
+| `ocr` `orderLines` | 隐式读取当前 OCR 事件行（可省略 `lines`） | `orderedLines` record |
+| `ocr` `classifyCurrency` | 隐式读取当前 OCR 事件行（可省略 `lines`/`pairs` 或传 `value:<orderedLines>`） | `string`（ISO-4217 大写）或触发 `CurrencyAmbiguous` |
+| `ocr` `sameRowRight`/`nextLineBelow`/`continuation` | `ref` 须为 `int`（行索引）或 `ocrLine` | `string \| missing` |
+| `validate` | 各 `check.ref`/`left`/`right` 见 §6.9.1 | 无绑定（控制 `Continue`/`Stop`） |
+| `branch` | `when` 布尔条件 | 无直接绑定；内层绑定在后续步骤可见 |
+| `emit` | 各模板/字段见 §6.10 | 终止当前规则并产出 `Matched` |
+
+- **`extract.onMultiple` 返回语义**（用于可能产多候选的 `kind`：`int`/`decimal`/`digits`/`between`/`dotTwo`/`bareCents`/`groupTotal`）：
+  - `"first"` → 取首个匹配（单值 `T`）。
+  - `"last"` → 取末个匹配（单值 `T`）。
+  - `"allSame"` → 若所有匹配值规范化后全等，返回该**单值 `T`**；若存在不同值 → `extract_ambiguous`；零匹配 → `missing`。
+  - `"reject"`（默认）→ 恰 1 个匹配返回该**单值 `T`**；`> 1` → `extract_ambiguous`；零匹配 → `missing`。
 
 ### 6.1 P1 `when`（条件树）
 
-- 组合节点：`{ "all": [Cond...] }`、`{ "any": [Cond...] }`、`{ "none": [Cond...] }`、`{ "not": Cond }`（数组非空，单层 ≤ 32，嵌套深度 ≤ 4）。
-- v1 兼容对象：`{ "activityIds"?, "excludeActivityIds"?, "all"?, "any"?, "none"?, "pageKind"? }`（原子 `{ "text": ... }` 与 `{ "pair": ... }` 同 v1 §3.7/§4.3），不得与 v2 键混用。
-- v2 原子节点字段：`source → op → text / values / index / cond / left / right / asciiCaseInsensitive / guard`。
-  - `source` 枚举：`"a11y.texts"`（默认）、`"a11y.activity"`、`"a11y.package"`、`"notice.title"`、`"notice.body"`、`"ocr.lines"`、`"ocr.rows"`、`"value:<ident>"`。
-  - 文本谓词 `op`：`"exact"`、`"contains"`、`"prefix"`、`"suffix"`、`"token"`（按非 ASCII 字母数字分词；支持 `asciiCaseInsensitive: bool`，缺省 `false`；支持 `guard: "ocrNegation"` 做整行 `NEGATION_TOKENS` 否定守卫）、`"tokenGuarded"`（等价 `token` + `guard:"ocrNegation"`）、`"absentExact"`、`"absentContains"`、`"absentPrefix"`。
-  - activity 谓词（`source: "a11y.activity"`）：`"in"`、`"prefix"`、`"contains"`、`"suffix"`、`"notIn"`、`"notPrefix"`、`"notContains"`；activity 缺失时正向为 `false`、负向为 `true`。
-  - 集合谓词：`"count"`（配 `where`? + `cmp: eq|ne|lt|le|gt|ge` + `value: 0..256`）、`"first"`（首非空项满足 `cond`）、`"nth"`（`index: 0..255`，越界为 `false`）、`"unique"`（恰好 1 项满足 `where`）。
-  - **整数比较谓词（V2-S 新增）**：`{ "op": "intCmp", "left": "value:<intVar>", "cmp": "eq|ne|lt|le|gt|ge", "right": "value:<intVar>" | <i64> }`，用于比较 `select.matchedIndex` 或其他 `int` 变量以实现文档扫描顺序判定（例如判断 `rechargeIdx > goodsIdx`）。两侧编译期必须为 `int`；任一为 `missing` 时结果为 `false`。
-  - **字符串等值/引用比较**：`{ "op": "valueEq", "left": "value:<strVar>", "right": "value:<strVar>" | "<literal>" }`（任一为 `missing` 时 `false`）。
-- 失败：规则条件为 `false` → `Continue`（非错误）。
+#### 6.1.1 v1 / v2 判定规则与组合键语义
+
+- **判定规则（消除 `text` 键歧义）**：
+  - 一个 `when` 根对象为 **v1 兼容对象**，当且仅当：① 包含 `activityIds`、`excludeActivityIds`、`pageKind` 任一键，或 ② 其 `all`/`any`/`none` 内出现仅含 `"text"` 或仅含 `"pair"` 键的子对象。
+  - 一个 `when` 根对象为 **v2 对象**，当且仅当：自身或子对象包含 `source`/`op`/`left`/`right`/`not` 任一键。
+  - 若同一 `when` 根对象**同时**满足 v1 与 v2 条件 → 静态 `invalid_json`（旧 v1 客户端先在未知键扫描报 `unsupported_rule_feature`）。
+- **组合键共存语义**：在 v2 组合对象中，`all`、`any`、`none` **允许同时出现**，按隐式 **AND** 求值（全部存在键均须为 `true`），校验顺序固定 `all → any → none`；`not` 必须单独成对象（与 `all`/`any`/`none` 及原子键互斥，违者 `invalid_json`）。组合数组不可为空（≤ 32 项，嵌套深度 ≤ 4）。
+
+#### 6.1.2 v2 原子谓词允许键与固定顺序
+
+| `op` | 允许键与固定顺序 | 语义 |
+|---|---|---|
+| `"exact"` / `"contains"` / `"prefix"` / `"suffix"` / `"absentExact"` / `"absentContains"` / `"absentPrefix"` | `source → op → text → asciiCaseInsensitive` | 对 `string` 直接判；对 `array<string>`/`array<ocrLine>`（取 `.text`）存在任一匹配（`absent*` 为无一匹配）。`source` 缺省 `"a11y.texts"` |
+| `"token"` / `"tokenGuarded"` | `source → op → text → asciiCaseInsensitive → guard` | 按非 ASCII 字母数字分词匹配连续 token；`tokenGuarded` 等价 `guard: "ocrNegation"`（整行含 §8.2 `NEGATION_TOKENS` 任一词则判假） |
+| `"in"` / `"notIn"` | `source → op → values` | `source` 须为 `string\|missing`（常用 `"a11y.activity"`）；缺失时正向 `false`、负向 `true` |
+| `"notPrefix"` / `"notContains"` | `source → op → text → asciiCaseInsensitive` | `source` 缺失时返回 `true` |
+| `"count"` | `source → op → where → cmp → value` | `where` 可选（原子 Cond）；`cmp` ∈ `eq\|ne\|lt\|le\|gt\|ge`；`value` 整数 `0..256` |
+| `"first"` | `source → op → cond` | 首个非空项满足 `cond` |
+| `"nth"` | `source → op → index → cond` | `index` 整数 `0..255`，越界为 `false` |
+| `"unique"` | `source → op → where` | 恰有 1 项满足 `where` |
+| `"intCmp"` | `op → left → cmp → right` | `left` 须为 `"value:<intPath>"`；`right` 为 `"value:<intPath>"` 或 `i64` 常量；`cmp` ∈ `eq\|ne\|lt\|le\|gt\|ge`；任一 `missing` → `false` |
+| `"valueEq"` | `op → left → right` | `left` 须为 `"value:<strPath>"`；`right` 为 `"value:<strPath>"` 或字符串常量；任一 `missing` → `false` |
 
 ### 6.2 P2 `select`（有序选择 + V2-S 索引与扫描顺序）
 
-- 字段顺序：`op → as → source → where → anchor → offset → afterIndex → matchedIndex → take → occurrence → require → sort → onMissing → required`
-- `op`: `"select"`。
-- `source`: `"a11y.texts"` | `"ocr.lines"` | `"ocr.rows"` | `"notice.title"` | `"notice.body"` | `"value:<arrayVar>"`。
-- `sort`: 仅 OCR 有效，缺省 `"input"`，可选 `"ocrRows"`（使用 §8.3 `OrderedLines` 冻结几何序）。
-- `where`: `when` 原子谓词，或命名选择器引用 `{ "def": "<selectors 键>" }`，或内核匹配器（如 `{ "kind": "dotTwo" }`、`{ "kind": "unionpayMixedNode" }`）。
-- `anchor`: `{ "label": "<str>", "dir": "next|prev|nextNonEmpty", "offset"?: i32 }` | `{ "at": <int| "last"> }` | OCR 几何锚点 `{ "ocr": "sameRowRight" | "nextLineBelow" | "continuation", "ref": "<rowOrLineVar>", "terminal"?: Cond }`。
+- 字段顺序（完整白名单）：`op → as → source → where → anchor → offset → afterIndex → afterIndexMissing → matchedIndex → take → occurrence → require → sort → onMissing → required`
+- `source`: **仅数组源**（见 §6.0）。
+- `sort`: 仅 OCR 有效，缺省 `"input"`，可选 `"ocrRows"`（使用 §8.3 `OrderedLines` 几何序）。
+- `where`:
+  - v2 原子谓词（§6.1.2）；作为逐元素谓词使用时，`where.source` 可省略（默认对当前元素字符串/行的 `.text` 求值）；或
+  - 命名选择器引用 `{ "def": "<selectors 键>" }`（合并规则见 §6.11）；或
+  - **内核布尔匹配器 `{ "kind": "<name>" }`**，允许值精确封闭为 3 项：
+    1. `"dotTwo"`：对字符串节点，返回 `dotTwo(node) != missing`；
+    2. `"bareCents"`：对字符串节点，返回 `bareCents(node) != missing`；
+    3. `"unionpayMixedNode"`：对字符串节点，返回 `node.contains("交易") && node.contains("状态") && node.contains("时间")`。
+- `anchor`: 见 §3.6 三种变体。
 - `offset`: `i32` 相对命中位置偏移（0=命中本身，1=其后第 1 项，-1=其前第 1 项；越界 → `missing`）。
-- **`afterIndex`（V2-S 新增）**：`"value:<intVar>"` 或非负整数常量；仅扫描索引严格大于 `afterIndex` 的节点/行（`idx > afterIndex`）。若引用变量为 `missing` → 视作无下界（从索引 0 开始）或按 `onMissing` 处理（显式 `afterIndexMissing: "start"|"reject"`，缺省 `"start"`）。
-- **`matchedIndex`（V2-S 新增）**：可选变量名（`^[a-z][A-Za-z0-9_]{0,63}$`），把最终命中节点的 0-based 原始索引以 `int` 类型绑定到该变量；若未命中或 `take: "all"`（多元素）→ 绑定为 `missing`（静态禁止 `take: "all"` 同时配 `matchedIndex`）。
-- `take`: `"first"` | `"last"` | `"all"`（缺省 `"first"`）；`occurrence`: `1..64`（与 `take:"all"` 互斥）。
-- `require`: `"one"` | `"some"` | `"exact:<N>"`；`require:"one"` 且候选 > 1 且未指定 `take`/`occurrence` → `selector_ambiguous`。
-- `onMissing`: `"empty"`（默认，写 `missing`） | `"keep"`（保留同名旧绑定） | `"reject"`（规则返回 `Continue`）。
-- `required`: 布尔，缺省 `false`（`true` 等价 `onMissing: "reject"`）。
+- `afterIndex`: `"value:<intPath>"` 或非负整数常量；仅扫描索引严格大于 `afterIndex` 的节点/行（`idx > afterIndex`）。
+- `afterIndexMissing`: 枚举 `"start"`（缺省，若 `afterIndex` 变量为 `missing` 则从索引 0 开始） | `"reject"`（若 `afterIndex` 变量为 `missing` 则视作未命中并按 `onMissing` 处理）。
+- `matchedIndex`: 可选变量名，把最终命中节点的 0-based 原始索引以 `int` 类型绑定；未命中时绑定 `missing`；静态禁止与 `take: "all"` 并存。
+- **`take` / `occurrence` / `require` 精确优先级**：
+  - `take` 与 `occurrence` 互斥（同时出现 → `invalid_json`）。
+  - **区分「显式传入 `take`」与「省略 `take`」**：
+    - `require == "one"` 且 `take` 与 `occurrence` 均**省略**：候选 > 1 → `selector_ambiguous`；候选 == 1 → 返回该项；候选 == 0 → 缺失。
+    - `require == "some"`：候选 >= 1 时按 `take`（缺省 `"first"`）返回；候选 == 0 → 缺失。
+    - `require == "exact:<N>"`（`0..256`）：候选数 `!= N` → `selector_ambiguous`（或 `N==0` 缺失）；相等时按 `take` 返回。
+    - `require` 省略且 `take` 省略：有效 `take` 为 `"first"`。
+    - 显式 `take: "first"|"last"|"all"` 或 `occurrence: k`（1-based）：直接按指定取值，不因多候选报 `selector_ambiguous`（`occurrence > len` 为缺失）。
+- 超过 `take:"all"` 上限 256 → `budget_exceeded`（不截断）。
 
 ### 6.3 P3 `transform`（有界字面清洗 + V2-S 数组切片）
 
-- 字段顺序：`op → as → source → value → ops → onMissing → required`
-- `source`: `"a11y.texts"` | `"ocr.lines"` | `"ocr.rows"` | `"notice.title"` | `"notice.body"` | `"value:<path>"` | `"literal"`（配 `value`）；其中 `<path>` 遵循 §4.4 路径文法（`ident { "." ident | "[" index "]" }`）。输出类型随最后一步操作决定（默认 `string`；`split` 全量/`sliceFromNode` 为 `array<string>`）。
-- 单步 `ops[]`（≤ 16 步，全部无正则、无 locale）：
-  - `trim`（Unicode 冻结集合） / `trimAscii`（ASCII 集合）
-  - `stripPrefix` / `stripSuffix`（字面 `text`，可选 `require: bool`）
-  - `removeLiteral`（删所有非重叠字面 `text`） / `removeChars`（删码点集 `chars`）
-  - `replace`（`pairs: [[from, to]...]`，≤ 32 对，顺序执行，空 `from` 静态拒绝）
-  - `split`（`sep`，可选 `take: "first"|"last"|<index>`、`trim: "ascii"|"unicode"|"none"`）
-  - `slice`（标量下标 `[start, end)`，负数为从尾，越界饱和）
-  - **`sliceFromNode`（V2-S 新增，节点数组切片）**：输入必须为 `array<string>`；字段 `titles: [<str>...]`（按优先级顺序查找）、`minIndex: 0..255`（缺省 `1`，用于跳过 index 0 标题）、`fallback: "all"|"empty"`（缺省 `"all"`）。语义：按 `titles` 优先级顺序依次扫描数组，寻找**首个满足 `idx >= minIndex && arr[idx] == title`** 的索引 `ix`；找到则返回 `arr[ix..]`（新 `array<string>`），找不到则按 `fallback` 返回全量或空数组。若需同时记录切片起始索引，可配合 `matchedIndex` 字段。
-  - **`afterAnyKey`（V2-S 新增）**：输入为 `string`；字段 `keys: [<str>...]`（顺序敏感）与可选 `stripColon: bool`（缺省 `true`）。寻找首个在输入中出现的 `key`，取其后余串并按 `trim`（及可选前导 `:`/`：`/空白）剥离；未命中返回 `missing`。
-  - `truncateBefore`（截到首个字面 `text` 之前，不含）
-  - `join`（`array<string>` 按字面 `sep` 连接）
-  - `normalizeWidth`（`U+FF01–FF5E` → ASCII `0x21–0x7E`、`U+3000` → `0x20`）
-  - `dropTrailing`（按有序字面后缀表剥除，首命中即止）
-  - `asciiLower` / `asciiUpper`（仅 ASCII）
+- 字段顺序：`op → as → source → value → ops → matchedIndex → onMissing → required`
+- `matchedIndex`: 可选，仅当 `ops` 中存在 `sliceFromNode` 时允许；绑定切片命中的 0-based 起始索引（`int | missing`，未命中回退时为 `missing`）。
+
+#### 6.3.1 `transform.ops[]` 完整白名单与固定字段顺序
+
+| `op` | 允许键与固定顺序 | 输入 → 输出类型 | 语义 |
+|---|---|---|---|
+| `"trim"` | `op` | `string → string` | 去首尾 Unicode 冻结空白集合 |
+| `"trimAscii"` | `op` | `string → string` | 去首尾 ASCII 冻结空白集合 |
+| `"stripPrefix"` | `op → text → require` | `string → string` | 剥除字面 `text` 前缀一次；`require:true` 未命中 → `transform_failed` |
+| `"stripSuffix"` | `op → text → require` | `string → string` | 剥除字面 `text` 后缀一次 |
+| `"removeLiteral"` | `op → text` | `string → string` | 删除所有非重叠字面 `text` |
+| `"removeChars"` | `op → chars` | `string → string` | 删除 `chars` 字符串内的任意码点 |
+| `"replace"` | `op → pairs` | `string → string` | `pairs` 为 `[[from, to]...]`（≤ 32 对，空 `from` 静态拒绝）或 `valueRef`；顺序全量字面替换 |
+| `"split"` | `op → sep → take → trim` | `string → string \| array<string>` | 按字面 `sep` 拆分；`take` 省略返回 `array<string>`，或 `"first"\|"last"\|<non-neg int>` 返回 `string\|missing`；`trim` 枚举 `"ascii"\|"unicode"\|"none"`（缺省 `"none"`） |
+| `"slice"` | `op → start → end` | `string → string` | 标量下标 `[start, end)`（`start`/`end` 为 `i64`，负数从尾，越界饱和；`end` 可省略=到尾） |
+| `"sliceFromNode"` | `op → titles → minIndex → fallback` | `array<string> → array<string>` | `titles` 为非空 `string[]` 或 `valueRef`；`minIndex` 整数 `0..255`（缺省 `1`）；`fallback` `"all"\|"empty"`（缺省 `"all"`）。按 `titles` 优先级找首个 `idx >= minIndex && arr[idx] == title` 并返回 `arr[idx..]` |
+| `"afterAnyKey"` | `op → keys → stripColon` | `string → string \| missing` | `keys` 为非空 `string[]` 或 `valueRef`（顺序敏感）；`stripColon` 布尔（缺省 `true`）。找首个出现 `key`，取其后余串并按 `trim`（及可选前导 `:`/`：`/空白）剥离；未命中返回 `missing` |
+| `"truncateBefore"` | `op → text` | `string → string` | 截到首个字面 `text` 之前（不含）；未命中不变 |
+| `"join"` | `op → sep` | `array<string> → string` | 按字面 `sep` 连接 |
+| `"normalizeWidth"` | `op` | `string → string` | `U+FF01–FF5E` → `0x21–0x7E`、`U+3000` → `0x20` |
+| `"dropTrailing"` | `op → suffixes` | `string → string` | `suffixes` 为非空 `string[]` 或 `valueRef`；按顺序剥除首个命中后缀 |
+| `"asciiLower"` | `op` | `string → string` | 仅 ASCII 大写→小写 |
+| `"asciiUpper"` | `op` | `string → string` | 仅 ASCII 小写→大写 |
+
 - 任一中间/输出字符串 > 4096 标量 → `value_too_long`（不截断）。
 
 ### 6.4 P4 `extract`（结构化提取与冻结内核）
 
 - 字段顺序：`op → as → source → kind → params → onMultiple → onMissing → required`
-- `source`: `"a11y.texts"` | `"ocr.lines"` | `"notice.title"` | `"notice.body"` | `"value:<path>"` | `"literal"`。
-- `params`: 可选对象，传递给对应 `kind` 的冻结参数（如 `groupTotal` 的 `{ "marker": "个红包共" }`、`categoryFor` 的 `{ "kind": "expense|income|transfer", "hour"?: "event.hour" }`、`pddSplitPay` 的 `{ "labelIndex": "value:<intVar>" }`、`builtinMoney` 的 `defs` 表引用、`int` 的 `min`/`max`/`excludeRange`、`digits` 的 `minLen`/`maxLen`、`between` 的 `startsAfter`/`endsBefore`、`merchantGuess` 的 `{ "accountName"?: "value:<strVar>" }`、`unionpaySplitNode` 的 `{ "state"?: "value:<recordVar>" }`）。
-- 通用 `kind`（返回精确类型，禁二义）：
-  - `"int"` → `int`（`[+-]?[0-9]+`，checked `i64`，可配 `min`/`max`/`excludeRange`）
-  - `"decimal"` → `amountCents`（v1 `parse_v1_amount` 口径，第三位四舍五入，checked `i64`，无符号上限）
-  - `"digits"` → `string`（连续 ASCII 数字，可选长度范围 `minLen`/`maxLen`）
-  - `"between"` → `string`（`startsAfter` 与 `endsBefore` 字面之间）
-  - `"orderId"` → `string`（v1 `sanitize_v1_order_id`：`trimAscii`、1..128、`[A-Za-z0-9._:-]`；不合法则 `missing`）
-  - `"ocrOrderId"` → `string`（§7.8 `normalize_order_value`：全角归一、去空白与 `-`、纯 ASCII 数字且长度 ≥ 8；不合法则 `missing`）
-  - `"ocrContinuation"` → `string`（§8.3 续行拼接，≤ 8 行）
-- 命名冻结内核 `kind`（语义完整锁定于 §7）：
-  - `"bareCents"` → `amountCents`
-  - `"dotTwo"` → `amountCents`
-  - `"builtinMoney"` → `amountCents`
-  - `"notificationAmount"` → `amountCents`
-  - `"extractNumber"` → `string`（无符号、首个小数否则整数、无上限）
-  - `"toCents"` → `amountCents`（`is_amount_text` + `parse_amount`，上限 `999,999,900` 分）
-  - `"ocrSignedAmount"` → `record{ cents: amountCents, sign: string }`（`"plus"|"minus"|"none"`，无 `999,999,900` 上限）
-  - `"groupTotal"` → `record{ count: int, amountCents: amountCents }`
-  - `"merchantGuess"` → `string`
-  - `"packetSender"` → `string`
-  - `"unionpaySplitNode"` → `record{ kind: string, account: string|missing, account2: string|missing, remark: string|missing, shop: string|missing, amount: amountCents|missing, found: bool }`
-  - `"pddSplitPay"` → `record{ multi: bool, account: string|missing }`
-  - `"categoryFor"` → `string`
-- `onMultiple`: `"first"` | `"last"` | `"allSame"` | `"reject"`（缺省 `"reject"`）。
+
+#### 6.4.1 `extract.kind` 输入/输出类型与 `params` 白名单表
+
+| `kind` | 输入 `source` 类型 | 输出 `as` 类型 | `params` 允许键与固定顺序 |
+|---|---|---|---|
+| `"int"` | `string` | `int` | `min → max → excludeMin → excludeMax`（全可选 `i64`） |
+| `"decimal"` | `string` | `amountCents` | 空或省略（v1 `parse_v1_amount` 口径） |
+| `"digits"` | `string` | `string` | `minLen → maxLen`（可选非负 `i64`） |
+| `"between"` | `string` | `string` | `startsAfter → endsBefore → trim`（`startsAfter`/`endsBefore` 可选 `string`；`trim`: `"ascii"\|"unicode"\|"none"`） |
+| `"orderId"` | `string` | `string` | 空或省略（v1 `sanitize_v1_order_id`） |
+| `"ocrOrderId"` | `string \| array<ocrLine>` | `string` | `labels`（可选 `string[]` 或 `valueRef`；输入为数组时按 `extract_label_candidates` 取候选再调 `ocrOrderId`） |
+| `"ocrContinuation"` | `orderedLines` | `string` | `ref → terminal → maxLines`（`ref`: `int` 索引；`terminal`: Cond；`maxLines`: `1..8` 缺省 `8`） |
+| `"bareCents"` | `string` | `amountCents` | 空或省略（§7.1） |
+| `"dotTwo"` | `string` | `amountCents` | `signed`（可选 `bool`，缺省 `true`，§7.2） |
+| `"builtinMoney"` | `array<string>` | `amountCents` | `priorityLabels → amountLabels → orderHints → payContext → maxAbsCents`（全可选，缺省使用 §7.3 冻结默认值） |
+| `"notificationAmount"` | `array<string>` | `amountCents` | 空或省略（§7.4） |
+| `"extractNumber"` | `string` | `string` | 空或省略（§7.5） |
+| `"toCents"` | `string` | `amountCents` | 空或省略（§7.6） |
+| `"ocrSignedAmount"` | `string` | `record{ cents: amountCents, sign: string }` | 空或省略（§7.7） |
+| `"groupTotal"` | `string` | `record{ count: int, amountCents: amountCents }` | `marker`（必填非空 `string`，如 `"个红包共"`，§7.8） |
+| `"merchantGuess"` | `array<string>` | `string` | `accountName`（可选 `"value:<strPath>"`，§7.10） |
+| `"packetSender"` | `array<string>` | `string` | 空或省略（§7.11） |
+| `"unionpaySplitNode"` | `string` | `unionpayState` record | `state`（可选 `"value:<unionpayStatePath>"`，省略时使用 §7.12 默认初始 `state`） |
+| `"pddSplitPay"` | `array<string>` | `pddSplitPay` record | `labelIndex`（必填 `"value:<intPath>"` 或非负 `i64`，§7.13） |
+| `"categoryFor"` | `string` | `string` | `kind → hour → incoming`（`kind` 必填 `"expense"\|"income"\|"transfer"\|"borrow"`；`hour` 可选 `"event.hour"` 或 `"value:<intPath>"`；`incoming` 可选 `bool` 缺省 `false`；绑定表见 §7.14） |
 
 ### 6.5 P5 `map`（有序表映射）
 
-- 字段顺序：`op → as → source → table → byHour → trim → onMissing`
-- `source`: `"value:<path>"` 或 `"literal"`（配 `value`）；`<path>` 遵循 §4.4。
-- `table`: `defs.tables` 键名或内联表 `{ "match": "exact|contains|prefix|suffix|token", "asciiCaseInsensitive"?: bool, "entries": [[k, v]...], "fallback"?: "keep"|"empty"|"<literal>" }`。
-- `entries` 顺序敏感，**首匹配胜**；空键静态拒绝；`exact` 模式下重复键静态拒绝；表项 ≤ 256，键/值 ≤ 128 标量。
-- `byHour`: `[{ "from": 0..23, "to": 0..23, "value": "<str>" }...]`（闭区间，不重叠，最多 24 条）；时间源冻结为事件 `PageInput.hour`（`missing` 时按 `fallback` / `onMissing` 处理，不重算）。
+- 字段顺序：`op → as → source → value → table → byHour → byHourMode → trim → onMissing → required`
+- `table`: `defs.tables` 键名或内联表 `{ "match", "asciiCaseInsensitive"?, "entries", "fallback"? }`；`entries` 顺序敏感、**首匹配胜**；空键或 `exact` 下重复键静态拒绝；表项 ≤ 256，键/值 ≤ 128 标量。
+- `byHour`: `[{ "from": 0..23, "to": 0..23, "value": "<str>" }...]`（闭区间，不重叠，最多 24 条）；时间源冻结为事件 `PageInput.hour`。
+- **`byHourMode`（消除 `table` + `byHour` 组合歧义）**：枚举 `"fallback"`（**缺省**） | `"override"`：
+  - `"fallback"`：先查 `table`；命中则返回 `table` 值；仅当 `table` 省略或未命中时查 `byHour`（`event.hour` 为 `missing` 或无命中则落 `table.fallback` → `onMissing`）。
+  - `"override"`：先查 `byHour`；命中直接返回；未命中或 `event.hour` 为 `missing` 再查 `table` → `table.fallback` → `onMissing`。
+- `trim`: `"ascii"` | `"unicode"` | `"none"`（缺省 `"none"`）。
 - `onMissing`: `"empty"`（默认 → `missing`） | `"keep"`（保留原值） | `"reject"`（返回 `Continue`）。
 
 ### 6.6 P6 `direction`（方向判定）
 
 - 字段顺序：`op → as → strategy → target → source → tokens → skipLabels → skipValuesOfLabels → skipNodes → precedence → conflict → onMissing → default`
-- `source`: 可选，`"value:<path>"`（如 `"value:amountParsed.sign"`）。
 - `strategy`:
-  - `"sign"`：仅看选定金额符号（`-`/`−`/`－` → `expense`，`+`/`＋` → `income`）。
-  - `"tokenScan"`：按源顺序扫描；命中 `skipLabels` 时跳过标签节点及其值节点（`skipValuesOfLabels` 默认 `true`）；否则查 `tokens.{expense,income,transfer}` 表；`conflict: "reject"|"first"|"last"`。
+  - `"sign"`：仅看 `source`（`string`）首个非空白字符（`-`/`−`/`－` → `expense`，`+`/`＋` → `income`）。
+  - `"tokenScan"`：按 `source`（`array<string>`）顺序扫描；命中 `skipLabels` 时跳过标签节点及其值节点（`skipValuesOfLabels` 默认 `true`）；否则查 `tokens.{expense,income,transfer}` 表；`conflict: "reject"|"first"|"last"`。
   - `"fixed"`：直接输出 `target`（`"expense"|"income"|"transfer"`）。
-  - `"page"`：按 `pageKind` 派生（v1 兼容）。
-  - `"ocr"`：调用 §8.2 `resolve_direction_rule` 冻结公式（强支出/收入/通用支出优先级与英文符号冲突规则）。
-- 输出类型为 `string`（枚举 `"expense"|"income"|"transfer"`）。
+  - `"page"`：按 `pageKind` 派生（`PaySuccess`→`expense`、`ReceiveSuccess`→`income`、`TransferSuccess`→`transfer`）。
+  - `"ocr"`：调用 §8.2 `resolve_direction_rule` 冻结公式（`source` 可传 `"value:<signPath>"`，取 `"plus"|"minus"|"none"`）。
+- 输出类型：`"expense"|"income"|"transfer"`（`string`）。
 
 ### 6.7 P7 `time`（时间解析）
 
-- 字段顺序：`op → as → source → kind → labels → fallback → stale`
+- 字段顺序：`op → as → source → kind → labels → fallback → stale → onMissing → required`
+- `source`: 见 §6.0（`"a11y.texts"` | `"ocr.lines"` | `"notice.texts"` | `"value:<path>"` | `"now"`）。
 - `kind`:
-  - `"epochMs"`：纯 i64 毫秒（同 v1 §4.6）。
+  - `"epochMs"`：纯 `i64` 毫秒（同 v1 §4.6）。
   - `"v1DateTime"`：严格 `YYYY-MM-DD HH:MM:SS`（固定 UTC+8，同 v1 §4.6）。
-  - `"builtinPage"`：`common::page_time_ms`（按事件 `utcOffsetMs`，支持 `YYYY-MM-DD`/`YYYY/MM/DD`/`YYYY年M月D日`/可选秒；可由 `labels` 指定标签表）。
-  - `"englishOcrTime"`：要求日期 + `HH:MM`（秒可选），分隔符 `-` 或 `/` 前后一致，全角数字归一，仅允许尾随空白，年份 `1900..=2100`；缺失/非法 → `NoTime`。
+  - `"builtinPage"`：`common::page_time_ms`（按事件 `utcOffsetMs`，支持 `YYYY-MM-DD`/`YYYY/MM/DD`/`YYYY年M月D日`/可选秒；`labels` 缺省 `DETAIL_TIME_LABELS = ["支付时间","交易时间","付款时间","创建时间","下单时间","转账时间"]`）。
+  - `"englishOcrTime"`：要求日期 + `HH:MM`（秒可选），分隔符 `-` 或 `/` 前后一致，全角数字归一，仅允许尾随空白，年份 `1900..=2100`；`labels` 缺省 §8.3 `EN_TIME_LABELS`；缺失/非法 → `OcrParseError::NoTime`。
   - `"now"`：事件 `nowMs`。
-- 输出类型：`record{ epochMs: int, hour: int }`（当 `utcOffsetMs` 存在时 `hour` 按 `(epochMs + utcOffsetMs)` 本地日历小时计算，否则取 `PageInput.hour`）。
-- OCR 路径时间必需（缺失/非法 → `OcrParseError::NoTime`），不做 30 分钟过旧；a11y 详情过旧由引擎层 §5.2 闸门统一执行。
+- 输出类型：`timeValue` record（`{ epochMs: int, hour: int }`）。
+- `fallback`: `"now"` | `"none"` | `"reject"`（OCR 路径固定 `"reject"`）。
+- `stale`: 可选对象 `{ maxAgeMs, onStale: "reject"|"clear", onlyIfTimePresent?: bool }`。
 
 ### 6.8 P8 `ocr`（OCR 几何与币种）
 
 - 仅 `mode == "ocr"` 可用；非 OCR 规则使用 → 静态 `invalid_json`。
 - 字段顺序：`op → as → action → template → lines → pairs → ref → terminal`
 - `action`:
-  - `"classifyCurrency"` → 输出 `string`（大写 ISO-4217 代码）或失败 `CurrencyAmbiguous`；`template` 为 `"CNY"` 等合法 ISO 字符串或显式 `null`（**无全局默认 CNY**，见 §8.1）。
-  - `"orderLines"` → 按 §8.3 冻结几何构建 `OrderedLines`。
-  - `"sameRowRight"` / `"nextLineBelow"` / `"continuation"` → 几何候选选择。
+  - `"orderLines"` → 输出 `orderedLines` record（§8.3）。
+  - `"classifyCurrency"` → 输出 `string`（大写 ISO-4217 代码）或失败 `CurrencyAmbiguous`；`template` 必填（合法 `ISO_4217_ACTIVE` 3 位大写代码字符串，或显式 `null`，**无全局默认 CNY**，见 §8.1）。
+  - `"sameRowRight"` → `ref` 必填（`int` 行索引），输出 `string | missing`（§8.3）。
+  - `"nextLineBelow"` → `ref` 必填（`int` 行索引），输出 `string | missing`（§8.3）。
+  - `"continuation"` → `ref` 必填（`int` 行索引）、`terminal` 可选（Cond），输出 `string | missing`（续行 ≤ 8）。
 
 ### 6.9 P9 `validate`（跨字段校验与 `stop`）
 
 - 字段顺序：`op → checks → onFail → reason`
-- `checks[]`（≤ 32 项），顺序短路，首个失败触发 `onFail`。各检查中的 `ref` 与 `equals.left` 直接使用 §4.4 变量路径（不加 `value:` 前缀）；`equals.right` 可为字面标量或 `{ "ref": "<path>" }`：
-  - `required`（`ref` 不为 `missing` 且对 string 非空）
-  - `equals`（`left`、`right` 规范化等值；`amountCents` 按 `i64` 分）
-  - `allSame`（`ref` 数组内元素全等；可配 `field` 如 `amountCents`，`requireNonEmpty` 默认 `false`）
-  - `unique`（`ref` 数组内无重复）
-  - `countEq`（`ref` 数组长度 `== value`）
-  - `min` / `max`（`int`/`amountCents` 范围）
-  - `present` / `absent`（`cond` 为 `when` 条件）
-  - `match`（`ref` 值在字面量 `values[]` 中）
 - `onFail`: `"continue"`（默认，返回 `Continue`） | `"stop"`（返回 `Stop(reason)`，终止同一事件后续候选）。
 
-### 6.10 P10 `emit`（输出映射、`sourcePolicy` 与页级空草稿）
+#### 6.9.1 `validate.checks[]` 完整白名单与固定字段顺序
 
-- 字段顺序：`type → amount → currency → time → timeFallback → merchant → note → accountFrom → accountTo → orderId → categoryHint → pageKind → sourcePolicy → empty → fallbacks`
-- `type`: **必填字面量** `"expense"` | `"income"` | `"transfer"`（禁止模板；多方向须用 `branch` 分路 `emit`）。
-- `pageKind`: 可选 `"PaySuccess"|"ReceiveSuccess"|"TransferSuccess"|"BillDetail"|"Unknown"`；缺省由 `type` 派生：`expense`→`PaySuccess`、`income`→`ReceiveSuccess`、`transfer`→`TransferSuccess`。
-- `amount`: `amountCents` 类型占位符（如 `"{amount}"`）；`empty != true` 时必填且运行期必须非 0（否则 `amount_invalid`），入库取 `.abs()`。
-- **`empty`（V2-S 新增，页级空草稿）**：布尔，缺省 `false`。设为 `true` 时产出 `Matched` 但 `draft: null`，保留 `page`/`scene_id` 与本次已解析的 `accountFrom`/`accountTo`/`categoryHint`/`merchant`（hints），短路后续候选（对齐云闪付/拼多多无金额或门控失败时的内置 `ParseOutcome`）。不得与非空 `amount` 混淆：若 `empty: true` 且 `amount` 存在且不为 `missing` → 静态允许仅在 `branch` 的失败/缺金额分支内使用，推荐不填 `amount`。
-- **`sourcePolicy`（安全，取代自由字面量 `emit.source`）**：枚举 `"default"`（缺省） | `"redPacketIn"` | `"redPacketOut"`。
-  - **非 `rstar.official` 包**：只允许 `"default"`；写入 `"redPacketIn"`/`"redPacketOut"` 或其他任意值 → 静态 **`invalid_json`**（字段 `emit.sourcePolicy`）。
-  - **固定来源派生表**：
+各检查中的 `ref` 与 `equals.left` 直接使用 §4.4 变量路径（不加 `value:` 前缀）。
 
-| 包身份 | `sourcePolicy` | mode | 派生 `DraftBill.source` |
-|---|---|---|---|
-| 非 `rstar.official` | `"default"` | 任意 | `auto:sub:<packId>:<ruleId>` |
-| `rstar.official` | `"default"` | `a11y` | `auto:<short_pkg(package)>:<pageKind 中文名>`（`short_pkg` = 包名最后 `.` 段；`pageKind` 中文名：`支付成功`/`收款成功`/`转账`/`账单详情`/`未识别`） |
-| `rstar.official` | `"default"` | `notice` | `auto:<short_pkg(package)>:notification`（如 `auto:mm:notification`） |
-| `rstar.official` | `"default"` | `ocr` | `auto:<ruleIdApp>:<ruleId 剩余段以 _ 连接>`（如 `auto:wechat:ocr_pay_detail_en`） |
-| `rstar.official` | `"redPacketIn"` | `a11y` | `auto:wechat:redpacket_in`（仅允许微信收红包规则） |
-| `rstar.official` | `"redPacketOut"` | `a11y` | `auto:wechat:redpacket_out`（仅允许微信发红包规则） |
+| `kind` | 允许键与固定顺序 | 语义 |
+|---|---|---|
+| `"required"` | `kind → ref` | `ref` 不为 `missing` 且对 `string` 非空 |
+| `"equals"` | `kind → left → right` | `right` 为字面标量（`string`/`int`/`bool`）或 `{ "ref": "<path>" }`；规范化等值（`amountCents` 按 `i64` 分） |
+| `"allSame"` | `kind → ref → field → requireNonEmpty` | `ref` 为数组（若 `missing` 且 `!requireNonEmpty` 则通过）；`field` 可选 record 字段名；`requireNonEmpty` 默认 `false` |
+| `"unique"` | `kind → ref` | `ref` 数组内元素无重复（空/missing 通过） |
+| `"countEq"` | `kind → ref → value` | `ref` 数组长度 `== value`（非负整数） |
+| `"min"` / `"max"` | `kind → ref → value` | `ref` 为 `int`/`amountCents`；`value` 为 `i64` |
+| `"present"` / `"absent"` | `kind → cond` | `cond` 为 `when` 条件 |
+| `"match"` | `kind → ref → values` | `ref` 值在字面量 `values[]`（或 `valueRef`）中 |
 
-  - bridge `auto.rs::is_red_packet_source`（前缀 `auto:wechat:redpacket`）不改；安全性由仅官方包可使用红包策略保证。
-- `time` / `timeFallback`: 缺省 `"now"`，可选 `"reject"`（OCR 规则固定 `"reject"`）。
-- `fallbacks`: 可选对象，指定 `note`/`merchant`/`accountFrom`/`accountTo`/`orderId` 的回退变量名数组（顺序取首个非空）。
-- `orderId`: 经 `sanitize_v1_order_id`（a11y/notice）或 `ocrOrderId`（OCR）校验，不合法 → `null`（不再试其他来源）。
-- `merchant`/`accountFrom`/`accountTo`: 空串归一为 `null`；`note` 允许 `""`。
+### 6.10 P10 `emit`（输出映射、全字段表、`sourcePolicy` 与页级空草稿）
+
+- 固定字段顺序：`type → amount → currency → time → timeFallback → merchant → note → accountFrom → accountTo → orderId → categoryHint → pageKind → sourcePolicy → empty → fallbacks`
+
+| 字段 | 必填 | 允许形态 / 类型 | 缺省 / 回退 / 空串语义 | 失败码 |
+|---|---|---|---|---|
+| `type` | 是 | 字面量 `"expense"\|"income"\|"transfer"` | 禁模板；多方向用 `branch` 分路 `emit` | `invalid_json` |
+| `amount` | `empty!=true` 时必填 | 仅单一 `amountCents` 占位符模板（如 `"{amount}"`） | **`empty == true` 时严禁出现**；非 0 校验后取 checked `.abs()` | 静态 `invalid_json`；运行 `template_failed`/`amount_invalid`/`number_overflow` |
+| `currency` | 否 | 字符串字面量或单模板（解析为 `string`） | 仅 OCR 读取（a11y/notice 忽略）；省略时 OCR 用规则 `classifyCurrency` 结果（仍须 ∈ `ISO_4217_ACTIVE` 且与账本主币一致） | `CurrencyAmbiguous` / `OCR_STORAGE_ERROR(8)` / `OCR_CURRENCY_MISMATCH(10)` |
+| `time` | 否 | 模板（须指向 `int` 毫秒值如 `"{billTime.epochMs}"` 或 `"{now}"`）或 `v1DateTime` 字符串模板 | 省略/缺失/解析失败按 `timeFallback` 处理 | 按 `timeFallback` |
+| `timeFallback` | 否 | 枚举 `"now"\|"reject"` | 缺省 `"now"`（回退事件 `nowMs`）；OCR 规则必须为 `"reject"`（缺失/非法 → `NoTime`） | `NoTime` / `time_invalid` |
+| `merchant` | 否 | 模板（`string` 或 `{ "templateRef": "<k>" }`） | 缺失/`""` → 试 `fallbacks.merchant` → `null` | `invalid_json`（静态语法错） |
+| `note` | 否 | 模板（`string` 或 `templateRef`） | 缺失/`""` → 试 `fallbacks.note` → `merchant` → `""`（唯一允许最终 `""` 的字段） | `invalid_json` |
+| `accountFrom` | 否 | 模板（`string` 或 `templateRef`） | 缺失/`""` → 试 `fallbacks.accountFrom` → `null` | `invalid_json` |
+| `accountTo` | 否 | 模板（`string` 或 `templateRef`） | 缺失/`""` → 试 `fallbacks.accountTo` → `null`（`transfer` 目标缺失由桥接层按 `SkippedTransfer` 处理） | `invalid_json` |
+| `orderId` | 否 | 模板（`string`） | 缺失/`""` → 试 `fallbacks.orderId` → 经 `sanitize_v1_order_id`（a11y/notice）或 `ocrOrderId`（OCR）；不合法 → `null`（不再回退） | `invalid_json` |
+| `categoryHint` | 否 | 模板（`string`） | 缺失/`""` → 试 `fallbacks.categoryHint` → `null` | `invalid_json` |
+| `pageKind` | 否 | 字面量 `"PaySuccess"\|"ReceiveSuccess"\|"TransferSuccess"\|"BillDetail"\|"Unknown"` | 缺省按 `type` 派生：`expense`→`PaySuccess`、`income`→`ReceiveSuccess`、`transfer`→`TransferSuccess` | `invalid_json` |
+| `sourcePolicy` | 否 | 字面量 `"default"\|"redPacketIn"\|"redPacketOut"` | 缺省 `"default"`；精确白名单见下 | `invalid_json`（字段 `emit.sourcePolicy`） |
+| `empty` | 否 | 布尔（`true\|false`） | 缺省 `false`。设为 `true` 时**严禁**出现 `amount`；运行期产出 `Matched` 且 `draft: null`，保留 `page`/`scene_id` 与本次已解析的 hints（`merchant`/`accountFrom`/`accountTo`/`categoryHint`/`orderId`），并短路后续候选 | 静态 `invalid_json` |
+| `fallbacks` | 否 | 对象（键仅 `merchant`/`note`/`accountFrom`/`accountTo`/`orderId`/`categoryHint`） | 每项为 §4.4 变量路径数组；仅当对应字段自身模板缺失/`""` 时按顺序取首个非空 `string` | `invalid_json` |
+
+- **`sourcePolicy` 精确静态谓词与派生表**：
+  - `"redPacketIn"`：仅当 `pack.id == "rstar.official"` ∧ `rule.mode == "a11y"` ∧ `app.packageNames == ["com.tencent.mm"]` ∧ `rule.scene == "wechat.red_packet_receive"` ∧ `rule.id == "wechat.a11y.red_packet_receive"` 时合法，派生 `"auto:wechat:redpacket_in"`。
+  - `"redPacketOut"`：仅当 `pack.id == "rstar.official"` ∧ `rule.mode == "a11y"` ∧ `app.packageNames == ["com.tencent.mm"]` ∧ `rule.scene == "wechat.red_packet_send"` ∧ `rule.id == "wechat.a11y.red_packet_send"` 时合法，派生 `"auto:wechat:redpacket_out"`。
+  - 其它任一包/规则写 `"redPacketIn"`/`"redPacketOut"` 或未知枚举值 → 静态 `invalid_json`（字段 `emit.sourcePolicy`）。
+  - `"default"`：非 `rstar.official` 恒为 `auto:sub:<packId>:<ruleId>`；`rstar.official` 为：
+    - `a11y` → `auto:<short_pkg(package)>:<pageKind 中文名>`（`支付成功`/`收款成功`/`转账`/`账单详情`/`未识别`）
+    - `notice` → `auto:<short_pkg(package)>:notification`
+    - `ocr` → `auto:<ruleIdApp>:<ruleId 剩余段以 _ 连接>`
 
 ### 6.11 P11 `defs`（静态复用 DAG）与 `branch` 控制节点
 
-- `defs` 四类键名须匹配 `^[a-z][A-Za-z0-9_]{0,63}$`：`tables`（P5 表）、`values`（标量/标量数组常量）、`selectors`（P2/P4 可复用选择器配置）、`templates`（静态模板片段）。编译期拓扑展开，禁止环、前向未定义、跨命名空间歧义，DAG 深度 ≤ 8。
-- **`branch`（有界分支，非第 12 原语）**：`{ "op": "branch", "when": Cond, "then": [Step...], "else"?: [Step...] }`，分支内允许 `{ "op": "emit", "emit": EmitObj }` 提前产出并结束当前规则。深度 ≤ 4、单规则 `branch` 节点总数 ≤ 16；无循环、无递归、无 `goto`。
+- 四类键名正则：`^[a-z][A-Za-z0-9_]{0,63}$`。编译期拓扑展开，禁止环、前向未定义、跨命名空间歧义，DAG 深度 ≤ 8。
+  1. **`defs.tables`**：供 `map.table` 与 `direction.tokens` 按键名字符串引用；**保留键名**供 `categoryFor` 使用（见 §7.14）。
+  2. **`defs.values`**：标量或标量数组常量；在支持 `valueRef` 的字段位置以 `{ "valueRef": "<key>" }` 引用，或在 `source` 中用 `"defValues:<key>"` 引用。
+  3. **`defs.selectors`**：在 `select.where` 中以 `{ "def": "<key>" }` 引用。**合并优先级**：`step` 自身显式字段 > `def` 字段；`defs.selectors` 禁止含 `op`/`as`/`matchedIndex`/`required`。
+  4. **`defs.templates`**：静态模板片段；在 `emit` 的 `merchant`/`note`/`accountFrom`/`accountTo`/`orderId`/`categoryHint` 中以 `{ "templateRef": "<key>" }` 引用。**静态校验在调用点按调用规则的变量帧展开校验**；未被引用的 `defs.templates` 仅检查 EBNF 语法与长度（允许定义带占位符的模板片段供多规则复用）。
+- **`branch`（有界分支，非第 12 原语）**：固定键序 `op → when → then → else`。分支内允许 `{ "op": "emit", "emit": EmitObj }` 提前产出并结束当前规则。嵌套深度 ≤ 4、单规则 `branch` 节点总数 ≤ 16；无循环、无递归、无 `goto`。
 
 ---
 
-## 7. 命名冻结内核精确契约
+## 7. 命名冻结内核精确契约（逐项可执行）
 
-以下内核由引擎以确定性代码实现（Rust + Python 双端向量锁定），规则作者只可调用，不可改写其内部公式：
+以下内核由引擎以确定性代码实现（Rust + Python 双端向量锁定），规则作者只可调用，不可改写其内部公式。
 
-1. **`bareCents(text: string) -> amountCents | missing`**（对应 `wechat.rs::bare_cents`）：`trim` 后整节点必须恰匹配 `^\d+\.\d{2}$`（无符号、无千分位），`parse_amount(s)` 且结果 **严格 `> 0`**；`-1.00`/`0.00` 返回 `missing`。
-2. **`dotTwo(text: string) -> amountCents | missing`**：输入须经前置 `transform` 去货币符号/千分位/空白；整串必须恰有两位小数尾（`dot_tail_len == 3`，即 `^\d+\.\d{2}$` 或带 `+`/`-` 号），按 `toCents` 转分并保留符号语义；`0` 按调用方过滤。
-3. **`builtinMoney(texts: array<string>, defsParams) -> amountCents | missing`**（对应 `alipay.rs::find_amount` + `common.rs::is_amount_text`/`parse_amount`）：
-   - 分层：① 优先标签（`实付`/`付款金额`/`支付金额`/`订单金额`/`实付金额`）→ ② 带 `¥`/`￥`（跳过 0 元延后兜底，去 `,` 与尾 `元`）→ ③ 带小数点（可带 `元`）→ ④ 裸整数（仅当有金额标签、带 `元` 或处于支付成功上下文，排除 4 位年份 `1900..=2100` 及相邻单号/流水/尾号/时间/日期节点）。
-   - `parse_amount`：第三位小数 `>= '5'` 按绝对值进 1 分，checked `i64`；`is_amount_text` 限定 `|cents| <= 999_999_900`。只有 0 元时延后到后续层均无非零候选才返回 `0`。
-4. **`notificationAmount(texts: array<string>) -> amountCents | missing`**（V2-S 新增独立核）：
-   - 与 `builtinMoney` 不同，固定三层，跳过词表 = `[优惠, 立减, 满减, 抵扣, 券, 红包, 积分, 额度, 原价]`：
-     1. 标签优先（顺序：`实付`, `付款金额`, `支付金额`, `订单金额`, `实付金额`）：文本内找到标签取其后 `leading_amount`（跳过 `:`/`：`/空白/`¥`/`￥`，取 `[0-9,.]+` 去逗号须满足 `is_amount_text`），或全角/空白 trim 后整节点等于标签取下一节点 `leading_amount`；需 `|parse_amount| > 0`。
-     2. 货币符号：仅 `¥`/`￥`（不含 `$`），逐出现位置检查 `segment_before`（自上一 `，,。;；\n|、` 起）与 `segment_after` 均不含跳过词，且数字有效且 `|parse_amount| > 0`。
-     3. 小数兜底：含 `.` 且 `is_amount_text` 的候选，前后段均无跳过词、前一字符非 ASCII 字母、后一字符非 `年`/`月`/`日`/`版`/`%`、`segment_before` 不含 `日期`/`时间`/`版本`。
-   - 均无或仅 0 元 → `missing`。
-5. **`extractNumber(text: string) -> string | missing`**（对应 `others::extract_number`）：提取首个带小数点否则首个连续整数数字串；无符号、无 `999,999,900` 上限。
-6. **`toCents(text: string) -> amountCents | missing`**（对应 `others::to_cents`）：须满足 `common::is_amount_text`（含 `999,999,900` 上限）并返回 `common::parse_amount`。
-7. **`ocrSignedAmount(text: string) -> record{ cents: amountCents, sign: string } | missing`**：OCR 独立符号/逗号/四舍五入核，**无 `999,999,900` 上限**。
-8. **`groupTotal(text: string, marker: string) -> record{ count: int, amountCents: amountCents } | missing`**（对应 `wechat.rs::group_total`）：如 `marker="个红包共"`，匹配 `<正整数 N><marker><空白><连续数字/逗号/小数点>`，`N > 0` 且金额可解析为分；允许尾部状态文本。
-9. **`ocrOrderId(raw: string) -> string | missing`**（对应 `ocr.rs::normalize_order_value`）：全角 ASCII 归一，忽略空白与 `-`，其余字符须全为 ASCII 数字且长度 `>= 8`；与 v1 `sanitize_v1_order_id`（`[A-Za-z0-9._:-]{1,128}`）明确分离。
-10. **`merchantGuess(texts: array<string>, accountName: string|missing) -> string | missing`**（对应 `lib.rs::merchant_guess`）：遍历前 8 节点，跳过空节点、`METHOD_KEYS` 及其后 1 个值节点、`¥`/`￥` 开头、金额节点、噪声关键词与等于 `accountName` 的节点；返回首个长度 `<= 20` 标量的节点。
-11. **`packetSender(texts: array<string>) -> string | missing`**（对应 `wechat.rs::packet_sender`）：首个 `trim` 后以 `"的红包"` 结尾且前缀非空的节点，返回去掉后缀的前缀。
-12. **`unionpaySplitNode(node: string, state: record) -> record`**（V2-S 冻结，对应 `others.rs` 云闪付混排节点拆分）：
-    - 顺序敏感 `FIELDS`（25 项）：`[交易类型, 商户名称, 乘车线路, 订单时间, 扣款时间, 交易时间, 付款卡号, 支付方式, 付款卡, 收款卡, 信用卡卡号, 订单金额, 订单编号, 订单状态, 商户订单号, 优惠抵扣, 银行名称, 交易流水号, 付款凭证号, 手机号码, 面值, 用户号, 转入卡号, 转出金额, 收款方附言]`。
-    - 按顺序逐项执行字面全量替换 `s = s.replace(f, " " + f)`（保留顺序副作用，如先 `付款卡号` 再 `付款卡` 产生 `"  付款卡号"`）。
-    - `parts = s.split(' ')`（保留空段），`skipNext = false`。逐 `(idx, part)` 首匹配分支：
-      - `skipNext` → 置 `false` 并 `continue`；
-      - 含 `商户名称` → `remark = strip("商户名称")`；
-      - 含 `乘车线路` → `remark = strip("乘车线路")`, `shop = "公交"`；
-      - 含 `订单时间|扣款时间|交易时间` 且 `idx + 1 < len` → `skipNext = true`；
-      - 含 `付款卡号` → `account = strip("付款卡号")`；
-      - 含 `支付方式` → `account = strip("支付方式")`；
-      - 含 `付款卡` → `account = strip("付款卡")`；
-      - 含 `收款卡` 且 `kind == "income"` → `account = strip("收款卡")`；
-      - 含 `交易类型` → `v = strip("交易类型")`; 若 `remark` 缺失则 `remark = v`; 若 `v == "信用卡还款"` 则 `kind = "transfer"`；
-      - 含 `信用卡卡号` → `account2 = strip("信用卡卡号")`; 若 `account` 缺失则 `account = ""`；
-      - 否则若 `!found && part` 含 `'¥'` → 去掉 `¥`/`-`/`+`/`,` 后 `toCents`；成功则 `amount = c`, `found = true`, `part` 以 `'+'` 开头时 `kind = "income"`。
-    - **关键约束**：金额必须位于独立段（`订单金额 ¥88.80` 有效；`订单金额¥88.80` 因含中文段导致 `toCents` 失败、`found` 保持 `false`）。
-13. **`pddSplitPay(texts: array<string>, labelIndex: int) -> record{ multi: bool, account: string|missing }`**（V2-S 冻结）：
-    - 若 `texts[labelIndex + 1]` 缺失 → `{multi:false, account:missing}`。
-    - 设 `s = texts[labelIndex + 1]`。若 `s` 含 `'：'`：若 `s` 含 `'\n'` 则 `rows = s.split('\n')`，否则若 `texts[labelIndex + 2]` 存在且含 `'：'` 则 `rows = [s, texts[labelIndex + 2]]`，否则 `rows = []`。当 `rows.len() == 2` 且每行 `split('：')` 后第 2 段存在、以 `'¥'` 开头且 `is_amount_text(extractNumber(该段))` 为真 → 返回 `{multi:true, account:missing}`。
-    - 否则返回 `{multi:false, account:s}`（单行 `"名称：¥金额"` 原样保留为账户）。
-    - **调用方契约**：`multi == true` 时仅放弃赋值账户，**不得清空已有账户、不得阻断草稿、不得写成 `validate stop`**。
-14. **`categoryFor(text: string, kind: string, hour: int|missing) -> string | missing`**（对应 `mapping.rs::category_for`）：
-    - 消费 `defs` 中按源码顺序排列的 `transfer`/`borrow`/`income`/`expense` 关键词表（顺序敏感，先匹配先得）。
-    - 餐饮时段规则：`hour` 为 `4..=9` → `"早餐"`、`10..=14` → `"午餐"`、`15..=20` → `"晚餐"`、其余（`21..=23`/`0..=3`）→ `"夜宵"`。
-    - 输入文本来源：a11y `BillDetail` 优先 `商品`/`商品名称`/`交易说明` 否则 `note`；通知取 `note`；微信红包固定 `"红包"` / `"礼金红包"`。
+### 7.1 `bareCents(text: string) -> amountCents | missing`
+
+对应 `wechat.rs::bare_cents`：`trim` 后整节点必须恰匹配 `^\d+\.\d{2}$`（无符号、无千分位），按 `common::parse_amount` 解析且结果 **严格 `> 0`**；`-1.00`/`0.00` 返回 `missing`。
+
+### 7.2 `dotTwo(text: string, signed: bool = true) -> amountCents | missing`
+
+消除符号与上限矛盾：先对输入做 `trim`；若 `signed == true`，剥离至多 1 个前导符号（`'-'`/`'−'`/`'－'` 记负，`'+'`/`'＋'` 记正）；对剩余无符号主体校验恰含一个 `.` 且小数段恰 2 位 ASCII 数字（整数段为 1+ ASCII 数字），随后调用 `toCents(无符号主体)`（**受 `is_amount_text` 上限 `999,999,900` 分约束**）。若结果有效且原负号为真，返回 `-cents`；否则返回 `cents`。`signed == false` 时拒绝任何前导符号。
+
+### 7.3 `builtinMoney(texts: array<string>, params?) -> amountCents | missing`
+
+对应 `alipay.rs::find_amount` + `common.rs::labeled_amount` / `is_amount_text` / `parse_amount`：
+- 冻结默认词表：
+  - `PRIORITY_LABELS` = `["实付", "付款金额", "支付金额", "订单金额", "实付金额"]`
+  - `AMOUNT_LABELS` = `["金额", "实付", "应付", "合计", "需付款", "付款金额", "订单金额", "支付金额", "收款金额"]`
+  - `ORDER_HINTS` = `["单号", "流水", "尾号", "时间", "日期"]`
+  - `PAY_CONTEXT` = `["支付成功", "付款成功", "收款成功", "转账成功"]`
+  - `maxAbsCents` = `999_999_900`
+- `labeled_amount(texts, labels)`：
+  1. 逐 `label` 扫 `texts`：`t = raw.trim()` 含 `label`，取 `label` 后余串调 `leading_amount_in`（剥除前导 `:： \u3000\t¥￥`，取连续 `[0-9,.]` 去 `,`，须满足 `is_amount_text`）。
+  2. 若无命中，逐 `label` 扫 `texts`：`raw.trim()` 去尾 `:： \u3000` 再 `trim` 后等于 `label`，取下一节点 `leading_amount_in`。
+- 四层顺序：
+  0. `labeled_amount(texts, PRIORITY_LABELS)` 命中即返回。
+  1. 带 `¥`/`￥` 前缀节点：去前缀、`trim`、去 `,`、去尾 `元`；须 `is_amount_text`；`> 0` 立即返回，`== 0` 仅记首个 `zero` 延后兜底。
+  2. 含 `.` 节点：`trim`、去 `,`、去尾 `元`；须 `is_amount_text`。
+  3. 裸整数：不含 `.`、`is_amount_text`、非 4 位年份（`1900..=2100`）、`body.len() <= 7`、前一/当前/后一节点均不含 `ORDER_HINTS`，且满足 `with_yuan || prev 含 AMOUNT_LABELS || 全页含 PAY_CONTEXT`。
+  4. 均未命中返回 `zero`（`0` 或 `missing`）。
+- `parse_amount`：第三位小数 `>= '5'` 按绝对值进 1 分，checked `i64`。
+
+### 7.4 `notificationAmount(texts: array<string>) -> amountCents | missing`
+
+对应 `lib.rs::notification_amount`（独立于 `builtinMoney`）：
+- `NOTIF_AMOUNT_LABELS` = `["实付", "付款金额", "支付金额", "订单金额", "实付金额"]`
+- `AMOUNT_SKIP_WORDS` = `["优惠", "立减", "满减", "抵扣", "券", "红包", "积分", "额度", "原价"]`
+- 分句标点集合 = `{'，', ',', '。', ';', '；', '\n', '|', '、'}`；`segment_before(s, idx)` 取 `idx` 之前最近分句标点之后到 `idx` 的切片；`segment_after(s, idx)` 取 `idx` 到之后最近分句标点（或末尾）的切片。
+- `numeric_candidates(s)`：扫描所有连续 `[0-9.,]+` 片段（去掉 `,`），记录原始字节范围 `(buf, start, end)`。
+- `number_at(s, pos)`：从 `pos` 跳过前导 `' '/'\u3000'/'\t'/':'/'：'/'¥'/'￥'`，取 `numeric_candidates` 首个且 `rel_start == 0` 并满足 `is_amount_text`。
+- 三层顺序：
+  1. `labeled_amount(texts, NOTIF_AMOUNT_LABELS)` → `|parse_amount| > 0`；
+  2. 逐节点找 `'¥'`/`'￥'`（不含 `'$'`）：`segment_before` 与 `segment_after` 均不含 `AMOUNT_SKIP_WORDS`，`number_at` 有效且 `|parse_amount| > 0`；
+  3. 逐节点 `numeric_candidates`：含 `'.'`、`is_amount_text`、前后分句均不含 `AMOUNT_SKIP_WORDS`、前字符非 ASCII 字母、后字符非 `'年'|'月'|'日'|'版'|'%'`、`segment_before` 不含 `"日期"|"时间"|"版本"` → `|parse_amount| > 0`。
+- 均无返回 `missing`。
+
+### 7.5 `extractNumber(text: string) -> string | missing`
+
+对应 `others.rs::extract_number`：去 `,` 后优先返回首个 `\d+\.\d+` 子串，否则返回首个 `\d+` 子串；无符号、无 `999,999,900` 上限。
+
+### 7.6 `toCents(text: string) -> amountCents | missing`
+
+对应 `others.rs::to_cents`：须满足 `common::is_amount_text`（含 `|cents| <= 999_999_900`）并返回 `common::parse_amount(text).abs()`。
+
+### 7.7 `ocrSignedAmount(text: string) -> record{ cents: amountCents, sign: string } | missing`
+
+对应 `ocr.rs::extract_signed_amount`（**无 `999,999,900` 上限**）：
+1. 对输入做 `normalize_fullwidth_ascii`。
+2. 逐字符扫描：连续 `is_ascii_digit() | '.' | ','` 收集为数字段 `runs[]`；段外遇到 `'+'` 置 `saw_plus = true`，遇到 `'-'` 置 `saw_minus = true`。
+3. 若 `saw_plus && saw_minus` 或 `runs.len() != 1` → 返回 `missing`。
+4. 去 `,` 后若为空、等于 `"."`、含超过一个 `'.'`、或 `int_part`（非空时全 ASCII 数字）/`frac_part`（全 ASCII 数字）非法 → 返回 `missing`。
+5. `yuan = int_part` 解析为 `i64`（空为 `0`）；小数取前 3 位 `d1, d2, d3`（缺补 0），`cents = d1*10 + d2 + (1 if d3 >= 5 else 0)`；`total = yuan.checked_mul(100)?.checked_add(cents)?`。
+6. 若 `total <= 0` 返回 `missing`；返回 `{ cents: total, sign: "plus" if saw_plus else ("minus" if saw_minus else "none") }`。
+
+### 7.8 `groupTotal(text: string, marker: string) -> record{ count: int, amountCents: amountCents } | missing`
+
+对应 `wechat.rs::group_total`：`trim` 后按首个 `marker`（如 `"个红包共"`）拆为 `(count, rest)`；`count.trim()` 须为纯 ASCII 数字且 `parse::<u32>() > 0`；`rest.trim_start()` 取连续 `[0-9,.]` 去掉 `,` 后调用 `common::parse_amount`（须成功且 `> 0`）；允许后续状态尾巴。
+
+### 7.9 `ocrOrderId(raw: string) -> string | missing`
+
+对应 `ocr.rs::normalize_order_value`：对 `raw` 做 `normalize_fullwidth_ascii`，忽略空白与 `'-'`，其余字符必须全为 ASCII 数字且总长度 `>= 8`；否则返回 `missing`。与 v1 `sanitize_v1_order_id`（`[A-Za-z0-9._:-]{1,128}`）分离。
+
+### 7.10 `merchantGuess(texts: array<string>, accountName: string|missing) -> string | missing`
+
+对应 `lib.rs::merchant_guess`：
+- `METHOD_KEYS` = `["交易方式", "付款方式", "支付方式", "资金渠道", "支付工具"]`
+- `NOISE_KEYS` = `["支付成功", "付款成功", "交易方式", "付款方式", "支付方式", "资金渠道", "支付工具", "完成", "返回", "查看订单", "当前状态", "商户单号", "交易单号", "向商家付款", "二维码收款", "更改", "已选择"]`
+- 遍历 `texts.take(8)`，`tt = t.trim()`：跳过空串；命中 `METHOD_KEYS` 精确相等则跳过下一非空节点；跳过 `tt` 以 `'¥'`/`'￥'` 开头、`is_amount_text(tt.replace(",", ""))`、含任一 `NOISE_KEYS` 或等于 `accountName` 的节点；返回首个 Unicode 标量数 `<= 20` 的 `tt`。
+
+### 7.11 `packetSender(texts: array<string>) -> string | missing`
+
+对应 `wechat.rs::packet_sender`：首个 `trim()` 后以 `"的红包"` 结尾且去掉后缀非空的节点，返回去掉后缀的前缀。
+
+### 7.12 `unionpaySplitNode(node: string, state?: unionpayState) -> unionpayState`
+
+对应 `others.rs::unionpay_split_node`：
+- **默认初始 `state`（当 `params.state` 省略或为 `missing`）**：`{ kind: "expense", account: missing, account2: missing, remark: missing, shop: missing, amount: missing, found: false }`。
+- **`strip(part, f)` 精确语义**：字面全量移除 `part.replace(f, "")`（不做 trim、不去冒号）。
+- 顺序敏感 `FIELDS`（25 项）：`[交易类型, 商户名称, 乘车线路, 订单时间, 扣款时间, 交易时间, 付款卡号, 支付方式, 付款卡, 收款卡, 信用卡卡号, 订单金额, 订单编号, 订单状态, 商户订单号, 优惠抵扣, 银行名称, 交易流水号, 付款凭证号, 手机号码, 面值, 用户号, 转入卡号, 转出金额, 收款方附言]`。
+- 逐项 `s = s.replace(f, " " + f)`（保留顺序副作用，如先 `付款卡号` 再 `付款卡` 得 `"  付款卡号"`）。
+- `parts = s.split(' ')`（保留空段），`skipNext = false`。逐 `(idx, part)` 首匹配分支：
+  - `skipNext` → `false; continue`；
+  - 含 `商户名称` → `remark = part.replace("商户名称", "")`；
+  - 含 `乘车线路` → `remark = part.replace("乘车线路", "")`, `shop = "公交"`；
+  - 含 `订单时间|扣款时间|交易时间` 且 `idx + 1 < parts.len()` → `skipNext = true`；
+  - 含 `付款卡号` → `account = part.replace("付款卡号", "")`；
+  - 含 `支付方式` → `account = part.replace("支付方式", "")`；
+  - 含 `付款卡` → `account = part.replace("付款卡", "")`；
+  - 含 `收款卡` 且 `kind == "income"` → `account = part.replace("收款卡", "")`；
+  - 含 `交易类型` → `v = part.replace("交易类型", "")`; 若 `remark` 为 `missing` 则 `remark = v`; 若 `v == "信用卡还款"` 则 `kind = "transfer"`；
+  - 含 `信用卡卡号` → `account2 = part.replace("信用卡卡号", "")`; 若 `account` 为 `missing` 则 `account = ""`；
+  - 否则若 `!found && part` 含 `'¥'` → `s2 = part.replace(['¥','-','+',','], "")`，`toCents(s2)` 成功则 `amount = c`, `found = true`, `part` 以 `'+'` 开头时 `kind = "income"`。
+- 混排节点布尔谓词 `unionpayMixedNode(node)`：`node.contains("交易") && node.contains("状态") && node.contains("时间")`。
+
+### 7.13 `pddSplitPay(texts: array<string>, labelIndex: int|missing) -> pddSplitPay`
+
+- 若 `labelIndex` 为 `missing`、`< 0` 或 `labelIndex + 1 >= texts.len()` → 返回 `{ multi: false, account: missing }`。
+- 设 `s = texts[labelIndex + 1]`。若 `s` 含 `'：'`：若 `s` 含 `'\n'` 则 `rows = s.split('\n')`；否则若 `labelIndex + 2 < texts.len()` 且 `texts[labelIndex + 2]` 含 `'：'` 则 `rows = [s, texts[labelIndex + 2]]`；否则 `rows = []`。当 `rows.len() == 2` 且每行 `split('：')` 后第 2 段存在、以 `'¥'` 开头且 `is_amount_text(extractNumber(该段))` 为真 → 返回 `{ multi: true, account: missing }`。
+- 否则返回 `{ multi: false, account: s }`（单行 `"名称：¥金额"` 原样保留为 `account`）。
+- 调用方契约：`multi == true` 时仅放弃赋值账户，**不得清空已有账户、不得阻断草稿、不得写成 `validate stop`**。
+
+### 7.14 `categoryFor(text: string, kind: string, hour: int|missing, incoming: bool = false) -> string | missing`
+
+对应 `mapping.rs::category_for`：
+- **绑定 `defs.tables` 保留键（形状为 §3.6 标准 `match:"contains"` 表，顺序敏感，先命中胜）**：
+  - `kind == "transfer"` → 消费 `defs.tables.categoryTransfer`（默认：含 `还`/`白条`/`花呗`/`月付` → `"信用还款"`，否则回退 `"账户互转"`）。
+  - `kind == "borrow"` → 消费 `defs.tables.categoryBorrow`（默认：含 `"备用金取出"` → `"借入"`；含 `"备用金归还"` → `"还款"`；否则 `incoming ? "借入" : "借出"`）。
+  - `kind == "income"` → 消费 `defs.tables.categoryIncome`（默认：含 `退`/`返` → `"退款返款"`；`工资`/`薪` → `"工资薪水"`；含 `收款` 且不含 `群收款` → `"营业收入"`；`补偿` → `"福利补贴"`；`收益` → `"利息"`；否则 `missing`）。
+  - `kind == "expense"` → 按顺序执行：
+    1. 消费 `defs.tables.categoryExpense`（对应 `mapping.rs::expense_category` `TABLE` 全量顺序敏感条目；条目值为 `"$meal"` 时按餐时分派：`hour` 在 `4..=9` → `"早餐"`、`10..=14` → `"午餐"`、`15..=20` → `"晚餐"`、其余 → `"夜宵"`；注：`充值 → 虚拟充值` 在公交/通卡分支之前，因此 `"深圳通充值"` 命中 `"虚拟充值"`）。
+    2. 若未命中且含以下 25 个公交/通卡词之一：`乘车, 公共交通, 公交, 通卡, 交通卡, 交通联合, 城市通, 交通汽运, 琴岛通, 燕赵通, 武汉通, 明珠卡, 盛京通, 长安通, 吉林通, 潇湘卡, 深圳通, 赣州通, 岭南通, 泉城通, 绍兴通, 绿城通, 天府通, 甬城通, 东莞通` → 若含 `"充"` 返回 `"公交卡充值"`，否则若含 `"地铁"`/`"轨道"` 且不含 `"公交"` 返回 `"地铁"`，否则返回 `"公交"`。
+    3. 若未命中且含 `便利, 超市, 京东, 拼多多, 天猫, 淘宝, 闲鱼` → 返回 `"购物其它"`。
+    4. 否则返回 `missing`。
+- 若 `defs.tables` 未声明上述保留键，引擎直接使用内置冻结表（语义与 `mapping.rs` 逐字一致）；若声明则须为标准表结构且以声明序求值。
+- 输入文本来源：a11y `BillDetail` 优先 `商品`/`商品名称`/`交易说明` 否则 `note`；通知取 `note`；微信红包固定 `"红包"` / `"礼金红包"`。
+
+### 7.15 通知闸门冻结词表（`lib.rs`）
+
+- `NOTIF_EXPENSE` = `["支付成功", "付款成功", "成功付款", "已成功付款", "扣款成功", "交易成功", "已支付", "购买成功", "支出"]`
+- `NOTIF_INCOME` = `["收款到账", "收款成功", "入账", "的收入"]`
+- `NOTIF_DENY_STATUS` = `["退款", "退回", "待支付", "待付款", "未支付", "支付失败", "付款失败", "交易失败", "交易关闭", "订单已关闭", "已取消", "验证码", "物流", "派送", "签收", "发货", "账单提醒", "还款", "提现", "转出", "取出", "充值", "转入", "提额", "额度", "报告", "收益", "先用后付"]`
+- `NOTIF_DENY_MARKETING` = `["优惠券", "消费券", "红包", "立减", "满减", "抽奖", "积分"]`
 
 ---
 
-## 8. OCR 专属契约（保守币种、方向、几何、诊断）
+## 8. OCR 专属契约（全量冻结词表、几何候选与诊断）
 
-### 8.1 保守币种分类
+### 8.1 保守币种分类与冻结 `ISO_4217_ACTIVE`
 
-- **无全局默认 CNY**：每条 OCR 规则必须显式声明 `currency.template`（合法 ISO-4217 活跃 3 位大写代码或显式 `null`）。官方 v2 配置：`wechat.ocr.pay_detail`、`wechat.ocr.merchant_transfer`、`wechat.ocr.bill_detail`、`alipay.ocr.bill_detail` 为 `"CNY"`；英文 `wechat.ocr.pay_detail_en`、`wechat.ocr.receive_detail_en` 为 `null`。
-- **扫描规则（与 `ocr.rs` 一致）**：
-  - `scan_symbols`：`$ € £ 円 ₩ ฿ ₹ ₽ ₺`。**`¥`/`￥` 不参与符号扫描**（中文规则依赖 `template: "CNY"`；英文 `template: null` + `¥12.34` → `CurrencyAmbiguous`）。
-  - `$` 前缀映射（`dollar_prefix_iso`，大小写不敏感、左边界非 ASCII 字母数字）：`US$`→`USD`、`HK$`→`HKD`、`NT$`→`TWD`、`AU$`/`A$`→`AUD`、`CA$`/`C$`→`CAD`、`SG$`/`S$`→`SGD`；裸 `$` 标记 `bare_dollar = true` → `CurrencyAmbiguous`。
-  - `scan_iso_tokens`：连续 3 位大写 ASCII 且左右非 ASCII 字母；`RMB` → `CNY`；其余仅收集 `ISO_4217_ACTIVE` 白名单内代码，**未知三字母 ISO（如 `XYZ`）直接忽略**。
-  - `scan_rm`：独立 `RM` → `MYR`。
-  - 拉丁词与中文词（仅在 currency context 行扫描中文词；`外币`/`比索`/`里亚尔` 置 `ambiguous_word = true`）。
-- **判定顺序**：`bare_dollar || ambiguous_word || explicit.len() > 1` → `CurrencyAmbiguous`；`explicit.len() == 1` → 返回该 ISO；`explicit.is_empty()` → 取 `template`（须在 `ISO_4217_ACTIVE` 内，否则或 `template == null` → `CurrencyAmbiguous`）。
-- **不引入 `currency_invalid` 运行原因**；账本主币不符/非法沿用既有 `OCR_STORAGE_ERROR(8)` / `OCR_CURRENCY_MISMATCH(10)`，不改/不增 0–10 结果码。
+- **无全局默认 CNY**：每条 OCR 规则必须显式声明 `template`（合法 `ISO_4217_ACTIVE` 3 位大写代码或显式 `null`）。官方 v2 配置：4 条中文规则 `"CNY"`；2 条英文规则（`wechat.ocr.pay_detail_en`、`wechat.ocr.receive_detail_en`）`null`。
+- **冻结 `ISO_4217_ACTIVE`（163 项，与 `ocr.rs` 逐字一致，去旧 `HRK`，`PKR` 唯一）**：
+  ```text
+  AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BOV
+  BRL BSD BTN BWP BYN BZD CAD CDF CHE CHF CHW CLP CNY COP COU CRC CUP CVE CZK DJF
+  DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG
+  HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK
+  LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MXV MYR MZN
+  NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR
+  SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY
+  TTD TWD TZS UAH UGX USD USN UYU UZS VED VES VND VUV WST XAF XCD XCG XOF XPF YER
+  ZAR ZMW ZWG
+  ```
+- **符号扫描 `scan_symbols`（`¥`/`￥` 明确不参与扫描）**：
+  - `€`→`EUR`、`£`→`GBP`、`円`→`JPY`、`₩`→`KRW`、`฿`→`THB`、`₹`→`INR`、`₽`→`RUB`、`₺`→`TRY`。
+  - `$` 前缀（大小写不敏感、左边界非 ASCII 字母数字）：`US$`→`USD`、`HK$`→`HKD`、`NT$`→`TWD`、`AU$`/`A$`→`AUD`、`CA$`/`C$`→`CAD`、`SG$`/`S$`→`SGD`；无匹配前缀置 `bare_dollar = true` → `CurrencyAmbiguous`。
+- **ISO / `RM` 扫描**：连续 3 位大写 ASCII 且左右非 ASCII 字母：`RMB`→`CNY`，其余仅收集 `ISO_4217_ACTIVE` 内代码，**未知三字母 ISO（如 `XYZ`）直接忽略**；独立 `RM`（左右非 ASCII 字母）→ `MYR`。
+- **拉丁币种词表 `LATIN_CURRENCY_WORDS`**（按 ASCII 小写分词连续子序列匹配）：
+  - `us dollar` / `us dollars` → `USD`；`hong kong dollar` / `hong kong dollars` → `HKD`；`japanese yen` → `JPY`；`euro` / `euros` → `EUR`；`british pound` / `british pounds` → `GBP`；`chinese yuan` / `renminbi` → `CNY`。
+- **中文币种词表 `ZH_CURRENCY_WORDS`（24 对，仅在 currency context 行扫描）**：
+  - `瑞士法郎→CHF`、`新加坡元→SGD`、`印度卢比→INR`、`澳门元→MOP`、`新台币→TWD`、`人民币→CNY`、`美元→USD`、`日元→JPY`、`日币→JPY`、`港元→HKD`、`港币→HKD`、`欧元→EUR`、`英镑→GBP`、`韩元→KRW`、`澳元→AUD`、`加元→CAD`、`瑞郎→CHF`、`卢布→RUB`、`台币→TWD`、`泰铢→THB`、`越南盾→VND`、`印尼盾→IDR`、`林吉特→MYR`、`迪拉姆→AED`。
+  - `ZH_AMBIGUOUS_WORDS` = `["外币", "比索", "里亚尔"]`（命中置 `ambiguous_word = true`）。
+- **`NON_CURRENCY_LABELS`（47 项）**：`商户全称, 商户名称, 商户, 付款商家, 付款备注, 备注, 说明, 交易说明, 商品, 商品名称, 商品说明, 收款方, 付款方, 收款人, 付款人, 对方账号, 对方, 支付方式, 付款方式, 收款方式, 账户, 交易时间, 支付时间, 付款时间, 创建时间, 下单时间, 转账时间, 交易单号, 交易订单号, 商户单号, 付款单号, 订单编号, Merchant, Remark, Note, Memo, Description, Payee, Payer, Payment Method, Transaction No., Transaction No, Transaction ID, Order Number, Payment Time, Transaction Time, Created Time`。
+- **`CURRENCY_LABELS`（5 项）**：`币种, 货币, Currency, Currency Type, 结算币种`。
+- **`build_generic_excluded(ordered)`**：对每个 `label ∈ NON_CURRENCY_LABELS`（ASCII 标签大小写不敏感）按 `ordered.order` 查找 `find_label_occurrence`：命中则排除标签行；若无 inline 值，再排除 `same_row_right_text`（否则 `next_line_below`）的值行。规则非 `Amount` 的 pair 标签与值行同样加入 `excluded`。
+- **`build_currency_context(ordered, rule_pairs, excluded)`**：
+  1. `seed` 集合 = 未排除且符合任一条件的行：`Amount` pair 的 label/value 行、含任意 ASCII 数字（经全角归一）的 `amount_like` 行、或 `CURRENCY_LABELS` 候选的 label/value 行。
+  2. 对每个含 `seed` 行的几何行 `r`：行 `r` 内未排除且 `trim` 标量数 `<= 40` 的行置 `context = true`；相邻行 `r±1` 内未排除且 `trim` 标量数 `<= 24` 的行置 `context = true`。
+  3. 若全页无任何 `amount_like` 行，所有未排除且 `trim` 标量数 `<= 32` 的行置 `context = true`。
+- **判定顺序**：`bare_dollar || ambiguous_word || explicit.len() > 1` → `CurrencyAmbiguous`；`explicit.len() == 1` → 返回该 ISO；`explicit.is_empty()` → 取 `template`（须在 `ISO_4217_ACTIVE` 内，否则或 `null` → `CurrencyAmbiguous`）。**不引入 `currency_invalid` 运行原因**；账本主币不符/非法沿用既有 `OCR_STORAGE_ERROR(8)` / `OCR_CURRENCY_MISMATCH(10)`。
 
-### 8.2 失败/否定顺序与方向规则
+### 8.2 锚点、失败/否定顺序与方向规则
 
 - **状态与否定顺序**：先评估 `all_text` 与 `status_any`，命中后才检查 `none_text`。仅出现失败/待处理状态且无成功锚点时返回 `NoRule`（非 `FailedPage`）；成功状态命中且另行含否定词时返回 `FailedPage`。
-- **英文整行否定守卫**：`NEGATION_TOKENS`（19 词）= `not, no, never, unpaid, unreceived, failed, fail, failure, pending, waiting, cancelled, canceled, refunded, refund, declined, expired, closed, void, voided`。同一行出现任一词即令正向锚点失效；`none_text` 使用无守卫 token 子序列匹配。
-- **`resolve_direction_rule`**：按 `expense_anchors`（区分强支出与 `GENERIC_EXPENSE_ANCHORS` 通用支出）与 `income_anchors` 扫描（带整行守卫）：
+- **英文整行否定守卫 `NEGATION_TOKENS`（19 词）**：`not, no, never, unpaid, unreceived, failed, fail, failure, pending, waiting, cancelled, canceled, refunded, refund, declined, expired, closed, void, voided`。同一行出现任一词即令正向锚点失效；`none_text` 使用无守卫 token 子序列匹配。
+- **冻结方向锚点集合**：
+  - `GENERIC_EXPENSE_ANCHORS` = `["交易成功"]`
+  - `ZH_EXPENSE_ANCHORS` = `["支付成功", "付款成功", "扣款成功", "消费成功", "已支付", "交易成功", "付款完成"]`
+  - `ZH_INCOME_ANCHORS` = `["收款成功", "收款到账", "已到账", "已收款", "已存入零钱"]`
+  - `ZH_ANY_SUCCESS_ANCHORS` = `ZH_EXPENSE_ANCHORS ∪ ZH_INCOME_ANCHORS`
+  - `MERCHANT_TRANSFER_DIRECTION`：`expense_anchors = ZH_EXPENSE_ANCHORS`，`income_anchors = ["商家转账"] ∪ ZH_INCOME_ANCHORS`，`english = false`
+  - `EN_DIRECTION`：`expense_anchors = ["Payment Successful", "Payment Completed"]`，`income_anchors = ["Payment Received", "Payment Received Successfully"]`，`english = true`
+- **6 条官方 OCR 规则基准参数（`ocr.rs::OCR_RULES`）**：
+
+| `id` | `version_prefix` | `all_text` | `status_any` | `currency` | `page_kind` | `emit_kind` | `locale` |
+|---|---|---|---|---|---|---|---|
+| `wechat.ocr.pay_detail` | `"8.0."` | `["支付成功"]` | `[]` | `"CNY"` | `PaySuccess` | `expense` | `zh` |
+| `wechat.ocr.merchant_transfer` | `"8.0."` | `["商家转账"]` | `[]` | `"CNY"` | `TransferSuccess` | `income` | `zh` |
+| `wechat.ocr.bill_detail` | `"8.0."` | `["账单详情"]` | `[]` | `"CNY"` | `BillDetail` | 按方向 | `zh` |
+| `alipay.ocr.bill_detail` | `null` | `[]` | `["账单详情", "支付成功"]` | `"CNY"` | `BillDetail` | 按方向 | `zh` |
+| `wechat.ocr.pay_detail_en` | `"8.0."` | `["Amount"]` | `["Payment Successful", "Payment Completed"]` | `null` | `PaySuccess` | `expense` | `en` |
+| `wechat.ocr.receive_detail_en` | `"8.0."` | `["Amount"]` | `["Payment Received", "Payment Received Successfully"]` | `null` | `ReceiveSuccess` | `income` | `en` |
+
+- **`resolve_direction_rule`**：
   - `explicit_sign == Minus`：英文模式下若同时命中 `income` → `DirectionAmbiguous`，否则 `Expense`。
   - `explicit_sign == Plus`：英文模式下若同时命中 `expense_strong` → `DirectionAmbiguous`，否则 `Income`。
-  - `explicit_sign == None`：强支出与收入同时命中 → `DirectionAmbiguous`；否则优先级为 `expense_strong > income > expense_generic`；均无 → `DirectionAmbiguous`。
-- **备注拼接**：`merge_merchant_remark_note(merchant, remark)` 在两者均非空且不同时以 `" · "` 连接；英文无备注/商户均空时 `note = ""`。
+  - `explicit_sign == None`：强支出与收入同时命中 → `DirectionAmbiguous`；否则优先级 `expense_strong > income > expense_generic`；均无 → `DirectionAmbiguous`。
+- **备注拼接**：`merge_merchant_remark_note(merchant, remark)` 在两者均非空且不同时以 `" · "` 连接；两者均空时 `note = ""`。
 
-### 8.3 几何、时间与诊断
+### 8.3 几何排序、标签候选提取、独立金额行与诊断
 
-- `OrderedLines`：`height = max(bottom - top, 1)`；`sameRow` = 垂直重叠×2 ≥ `min(height)` 或 `|centerY1 - centerY2| ≤ min(height)`；行序按 `(top + bottom, left, top, index)` 稳定排序，行内按 `(left, index)`。
-- 诊断字段（不改 `OcrParsed` 公共结构，订阅路径须填真实值）：
-  - `min_conf_permille`：参与行最低 `conf_permille` 经 `clamp(0, 1000)`。参与行集合 = `all_text` 行 + `status` 行 + 全部 pair 的 label/value 行 + 独立金额行 + 时间行 + 方向行 + 订单行。
+- **`OrderedLines`**：`height = max(bottom - top, 1)`；`sameRow` = 垂直重叠×2 ≥ `min(height)` 或 `|centerY1 - centerY2| ≤ min(height)`；行序按 `(top + bottom, left, top, index)` 稳定排序，行内按 `(left, index)`。
+- **`find_label_occurrence(text, label, ci)`**：对 `t = text.trim()` 做前缀匹配（`ci` 时 ASCII 小写比较）；余串为空或全由 `[:： \u3000\t]` 组成返回 `Some(None)`；首字符须属于分隔符（`:： \u3000\t`）、值首字符（ASCII 数字或 `+-−－＋$¥￥€£₩฿₹₽₺`）或 `label` 以 `'.'` 结尾且首字符 ASCII 字母数字；去前导 `[:：. \u3000\t]` 后返回 `Some(Some(remainder))` 或 `Some(None)`。
+- **`same_row_right_text(ordered, label_idx)`**：同行其他非空行中满足 `o.left >= label.right - lh` 者按 `(left, idx)` 排序以单空格拼接。
+- **`next_line_below(ordered, label_idx)`**：从 `label_row + 1` 起找 `row_top >= label.top + lh / 2` 的行；行内候选须非空且满足 `degenerate || overlap > 0 || center_diff <= max(label_w + cand_w, lh * 3)`（`center_diff = |cand.left + cand.right - (label.left + label.right)|`）；取 `score = min(-overlap, center_diff)` 最小者。
+- **`extract_label_candidates(ordered, label, ci)`**：按 `ordered.order` 逐行优先级：**inline（非空） → `same_row_right_text` → `next_line_below`**。
+- **时间与订单标签**：
+  - `ZH_TIME_LABELS` = `["支付时间", "交易时间", "付款时间", "创建时间", "下单时间", "转账时间"]`
+  - `EN_TIME_LABELS` = `["Payment Time", "Transaction Time", "Created Time"]`
+  - `ZH_ORDER_LABELS` = `["交易单号", "交易订单号", "交易号", "商户单号", "订单编号", "付款单号"]`
+  - `EN_ORDER_LABELS` = `["Transaction No.", "Transaction No", "Transaction ID", "Order Number"]`
+- **独立金额行**：
+  - `STANDALONE_AMOUNT_CONTEXT_ANCHORS`（23 项）= `["账单详情", "商家转账", "支付时间", "交易时间", "付款时间", "下单时间", "转账时间", "付款方式", "支付方式", "收款方式", "商品说明", "当前状态", "商户名称", "商户全称", "付款商家", "收款方", "转账金额", "交易单号", "交易订单号", "商户单号", "付款单号", "订单编号", "付款备注"]`。
+  - `extract_standalone_amount(text)`：经全角归一后，仅允许可选符号（`+`/`-`）+ 可选币种符号（`¥￥$€£₩฿₹₽₺`）+ 整数（可标准 3 位千分位）+ `.` + 恰 2 位小数 + 可选尾 `元`/货币符号；再调用 `extract_signed_amount`。
+- **诊断字段（不改 `OcrParsed` 公共结构，v2 订阅路径须填真实值）**：
+  - 参与行集合（从 v2 规则执行踪迹收集）：`when` 命中的 `all_text`/`status` 行 + 规则内 `select`/`ocr` 命中的全部 label 行与 value 行 + 独立金额行 + `time` 命中的时间行 + `direction` 命中的方向行 + `ocrOrderId` 命中的订单行。
+  - `min_conf_permille`：参与行最低 `conf_permille` 经 `clamp(0, 1000)`（无参与行则 1000）。
   - `low_confidence`：`min_conf_permille < 600`；仅作诊断 note，不拒绝。
-  - `rule_id`：命中规则的稳定 `id`。
-  - `version_unknown`：沿用 v1 §4.9 收窄语义（空版本放行并标记）。
+  - `rule_id`：命中规则的稳定 `id`；`version_unknown`：沿用 v1 §4.9 收窄语义。
 
 ---
 
@@ -497,7 +771,7 @@ EvalOutcome = Continue | Matched(V1EvalResult) | Stop(reason)
 
 ---
 
-## 10. 错误码矩阵与旧客户端拒码
+## 10. 错误码矩阵、旧客户端拒码与运行原因映射
 
 ### 10.1 静态校验稳定错误码
 
@@ -517,20 +791,24 @@ EvalOutcome = Continue | Matched(V1EvalResult) | Stop(reason)
 | 新引擎 | `schema: 1` 内混入 v2 键 | `unsupported_rule_feature` | 首个未知键 |
 | 新引擎 | `schema: 2` 且 `minEngine` 缺省或 `< 2` | `min_engine_required` | `minEngine` |
 | 新引擎 | `schema: 2` 且 `minEngine > 2` | `min_engine_too_new` | `minEngine` |
-| 新引擎 | 非官方包 `emit.sourcePolicy != "default"` | `invalid_json` | `emit.sourcePolicy` |
+| 新引擎 | 完整 `schema: 2` 非官方包 `emit.sourcePolicy != "default"` | `invalid_json` | `apps[0].rules[0].emit.sourcePolicy` |
 
 ### 10.3 运行期内部原因码（仅诊断/模拟器，不改公共结果码）
 
-```text
-no_match, no_text, own_ui, ignored_page, unsupported_package, list_page,
-notification_gate, disabled_by_override, scene_disabled, mode_disabled,
-selector_missing, selector_ambiguous, anchor_not_found, anchor_ambiguous,
-transform_failed, value_too_long,
-extract_missing, extract_ambiguous, number_overflow, amount_invalid, template_failed,
-map_missing, direction_missing, direction_ambiguous, direction_conflict,
-time_invalid, detail_stale, ocr_anchor_missing, currency_ambiguous,
-validation_failed, stopped_by_rule, budget_exceeded
-```
+| 原因码 | 触发点 |
+|---|---|
+| `no_match` / `no_rule_matched` | 条件未命中或无候选规则 |
+| `no_text` / `own_ui` / `ignored_page` / `unsupported_package` / `list_page` / `notification_gate` | §5.2 模式前置不可关闭闸门 |
+| `disabled_by_override` / `scene_disabled` / `mode_disabled` | 覆盖/禁用阻断 |
+| `selector_missing` / `selector_ambiguous` / `anchor_not_found` / `anchor_ambiguous` | `select` 未命中或 `require` 歧义 |
+| `transform_failed` / `value_too_long` | `transform` `require:true` 未命中或标量 > 4096 |
+| `extract_missing` / `extract_ambiguous` / `number_overflow` / `amount_invalid` / `template_failed` | `extract`/模板/金额校验失败 |
+| `map_missing` | `map` `onMissing:"reject"` |
+| `direction_missing` / `direction_ambiguous` / `direction_conflict` | `direction` 缺失/冲突 |
+| `time_invalid` / `detail_stale` | `time` 非法或详情 > `DETAIL_STALE_MS` |
+| `ocr_anchor_missing` / `currency_ambiguous` | OCR 锚点缺失或 §8.1 币种歧义（无 `currency_invalid`） |
+| `validation_failed` / `stopped_by_rule` | `validate` 失败（`onFail:"continue"` / `"stop"`） |
+| `budget_exceeded` | 规则/包/全局预算或 `take:"all"` 超 256 |
 
 ---
 
@@ -544,8 +822,8 @@ validation_failed, stopped_by_rule, budget_exceeded
 - **`official.check.json`**：单行 `{"id":"rstar.official","version":<n>}\n`（≤ 64 KiB，不含 `schema`/`minEngine`/sha）；`official.json` 的 `checkUpdateUrl` 固定为相对 `"official.check.json"`。官方 v2 包 `version` 从 `2` 起；Release tag 固定 `rules-feed-v2`（5 资产 + `release-assets.sha256`）。
 - **同意版本（r3 + P2=A）**：`kRulesFeedConsentVersion = 1`；首次启动提示后弹一次 v2 同意说明；拒绝/撤回不请求 v2 URL，随包种子或本地已有 v2 包仍可离线使用。
 - **随包官方 v2 种子（O3①，V2-6S 必做）**：APK 随包携带与 `rules-feed/v2/official.json` 同字节的种子资产 + `.sha256`；仅在无有效官方订阅时校验 SHA 并本地安装一次，不覆盖更高版本，不撤销用户主动删除/停用。
-- **无迁移 API / 仅 v2 归档（r3 + P1=A + O4）**：无 `migrate_official_subscription_source`；保留 `official_id_source_conflict`（占用官方 ID 的非官方订阅提示删除后重装）；归档上限 `OFFICIAL_ARCHIVE_MAX = 3`，仅 v2 版本，恢复默认暂挂自动更新。行为回滚 = 发布更高版本 v2 修复包或恢复上一 v2 归档。
-- **V2-7（77-C）硬前置**：`rules-feed/v2/**` 与 Release `rules-feed-v2` 已发布、owner 授权 `--remote` 通过、V2-4 真实内置 oracle 审计与 V2-5 golden/分支覆盖矩阵/独立复核通过、升级矩阵与回滚演练通过。
+- **无迁移 API / 仅 v2 归档（r3 + P1=A + O4）**：无 `migrate_official_subscription_source`；保留 `official_id_source_conflict`（占用官方 ID 的非官方订阅提示删除后重装）；归档上限 `OFFICIAL_ARCHIVE_MAX = 3`，**归档恢复仅接受 `schema == 2` 且 `minEngine == 2`（非 schema 2 按 `unsupported_schema` 拒绝）**，恢复默认暂挂自动更新。行为回滚 = 发布更高版本 v2 修复包或恢复上一 v2 归档。
+- **V2-7（77-C）硬前置（执行前必须满足）**：`rules-feed/v2/**` 与 Release `rules-feed-v2` 已发布、owner 授权 `--remote` 通过、V2-4 真实内置 oracle 审计与 V2-5 golden/分支覆盖矩阵/独立复核通过、升级矩阵与回滚演练通过。
 
 ---
 
