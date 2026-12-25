@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Audit v1 rule-pack expressiveness against the built-in rule baseline.
+"""Audit v1 rule-pack expressiveness against the real Rust built-in baseline.
 
-Standard library only. Reuses the shared skill validator/simulator modules
-(`skills/rstar-rule-author/scripts/rule_common.py`, `rule_validate.py`,
-`rule_sim.py`) so validation and evaluation semantics are the frozen v1 ones.
+Standard library only. Executes the real `rstar-autoparse` oracle test
+(`crates/rstar-autoparse/tests/expressiveness_oracle.rs`, covering a11y/notice/OCR)
+and reuses the shared skill validator/simulator modules so validation and
+evaluation semantics are the frozen v1 ones.
 
 Usage:
   python scripts/audit-v1-expressiveness.py --check
@@ -13,6 +14,7 @@ Usage:
 
 import json
 import os
+import subprocess
 import sys
 
 sys.dont_write_bytecode = True
@@ -57,6 +59,43 @@ def json_bytes(value):
     return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
+def run_rust_oracle():
+    """Run real rstar-autoparse built-in oracle (a11y/notice/OCR) and return map."""
+    env = os.environ.copy()
+    env["RSTAR_ORACLE_DUMP"] = "1"
+    proc = subprocess.run(
+        [
+            "cargo",
+            "test",
+            "-p",
+            "rstar-autoparse",
+            "--test",
+            "expressiveness_oracle",
+            "--",
+            "--nocapture",
+        ],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if proc.returncode != 0:
+        sys.stderr.write("FAIL real Rust built-in oracle failed (exit %d)\n" % proc.returncode)
+        if proc.stdout:
+            sys.stderr.write(proc.stdout[-4000:] + "\n")
+        if proc.stderr:
+            sys.stderr.write(proc.stderr[-4000:] + "\n")
+        raise SystemExit(1)
+    oracle = {}
+    for line in proc.stdout.splitlines():
+        if line.startswith("ORACLE_JSON:"):
+            obj = json.loads(line[len("ORACLE_JSON:"):])
+            oracle[obj["caseId"]] = obj["expect"]
+    return oracle
+
+
 def load_cases():
     doc = read_json(CASES_PATH)
     if not isinstance(doc, dict):
@@ -80,19 +119,23 @@ def load_cases():
         scenes.add(case.get("sceneId"))
         cls = case.get("classification")
         v1cls = case.get("v1Class")
+        is_partial = bool(case.get("partialOfficialV1"))
         if cls not in ("covered", "excluded"):
             raise SystemExit("%s invalid classification" % case_id)
         if cls == "covered" and v1cls != "组合可行":
             raise SystemExit("%s covered must be v1Class=组合可行" % case_id)
-        if cls == "excluded" and v1cls != "无法表达":
-            raise SystemExit("%s excluded must be v1Class=无法表达" % case_id)
+        if cls == "excluded":
+            if is_partial and v1cls != "部分覆盖":
+                raise SystemExit("%s partial excluded must be v1Class=部分覆盖" % case_id)
+            if not is_partial and v1cls != "无法表达":
+                raise SystemExit("%s excluded must be v1Class=无法表达" % case_id)
         if not isinstance(case.get("fixture"), dict) or not isinstance(case.get("expect"), dict):
             raise SystemExit("%s missing fixture/expect" % case_id)
         if not isinstance(case.get("reasons"), list) or not case["reasons"]:
             raise SystemExit("%s missing reasons" % case_id)
         if not isinstance(case.get("v1Gaps"), list) or not case["v1Gaps"]:
             raise SystemExit("%s missing v1Gaps" % case_id)
-        if cls == "covered":
+        if cls == "covered" or is_partial:
             rules = case.get("officialRuleIds")
             if not isinstance(rules, list) or not rules:
                 raise SystemExit("%s missing officialRuleIds" % case_id)
@@ -121,12 +164,15 @@ def load_official_source():
     return value, pack
 
 
-def simulate_case(compiled, case):
-    raw = json.dumps({"fixture": case["fixture"]}, ensure_ascii=False).encode("utf-8")
+def simulate_fixture(compiled, fixture_dict):
+    raw = json.dumps({"fixture": fixture_dict}, ensure_ascii=False).encode("utf-8")
     fixture_value = parse_raw(raw, MAX_JSON_BYTES)
     fixture = parse_fixture_value(fixture_value["fixture"])
-    # Fixtures only carry the frozen fixture shape; no overrides are used.
     return simulate_packs([(0, compiled)], fixture, empty_overrides())
+
+
+def simulate_case(compiled, case):
+    return simulate_fixture(compiled, case["fixture"])
 
 
 def empty_overrides():
@@ -135,7 +181,7 @@ def empty_overrides():
     return impl()
 
 
-def compare_covered(case, result):
+def compare_match(case, result):
     exp = case["expect"]
     problems = []
     if result.get("matchedPackId") != "rstar.official":
@@ -153,19 +199,59 @@ def compare_covered(case, result):
     return problems
 
 
+def verify_partial_counterexamples(compiled, case):
+    """Prove why partialOfficialV1 cases are NOT full-semantics equivalent."""
+    base = case["fixture"]
+    problems = []
+
+    def sim_texts(texts):
+        fx = dict(base)
+        fx["texts"] = texts
+        return simulate_fixture(compiled, fx)
+
+    # 1) 余额 normalization mismatch: built-in emits 支付宝, v1 emits 余额.
+    r1 = sim_texts(["支付成功", "¥23.45", "交易方式", "余额", "完成"])
+    if not r1.get("draft") or r1["draft"].get("accountName") != "余额":
+        problems.append("counterexample 1 unexpected: %r" % (r1.get("draft"),))
+
+    # 2) 元 suffix mismatch: built-in parses 2345, v1 fails to parse.
+    r2 = sim_texts(["支付成功", "¥23.45元", "交易方式", "支付宝余额", "完成"])
+    if r2.get("draft") is not None:
+        problems.append("counterexample 2 unexpectedly matched: %r" % (r2.get("draft"),))
+
+    # 3) refund/pending marker mismatch: built-in rejects, v1 still emits draft.
+    for word in ("退款金额", "处理中"):
+        r3 = sim_texts(["支付成功", "¥23.45", "交易方式", "支付宝余额", "完成", word])
+        if r3.get("draft") is None:
+            problems.append("counterexample 3 (%s) no longer diverges" % word)
+
+    # 4) 支付方式 alone: built-in rejects, v1 still emits draft.
+    r4 = sim_texts(["支付成功", "¥23.45", "支付方式", "支付宝余额", "完成"])
+    if r4.get("draft") is None:
+        problems.append("counterexample 4 (支付方式) no longer diverges")
+
+    # 5) substring match: built-in rejects 订单支付成功通知, v1 matches.
+    r5 = sim_texts(["订单支付成功通知", "¥23.45", "交易方式", "支付宝余额", "完成"])
+    if r5.get("draft") is None:
+        problems.append("counterexample 5 (substring) no longer diverges")
+
+    return problems
+
+
 def validate_official_coverage(pack, cases, result):
     covered = [c for c in cases if c["classification"] == "covered"]
+    partial = [c for c in cases if c.get("partialOfficialV1")]
     excluded = [c for c in cases if c["classification"] == "excluded"]
-    covered_keys = set()
-    for case in covered:
+    zero_cov = [c for c in excluded if not c.get("partialOfficialV1")]
+
+    declared_keys = set()
+    for case in covered + partial:
         app_matches = [
             app
             for app in pack["apps"]
             if set(app["package_names"] if "package_names" in app else [])
             == set(case["packageNames"])
         ]
-        # compile_pack normalizes key names to Python snake_case in some places;
-        # fall back to the raw source for field lookup if needed.
         if not app_matches:
             raise SystemExit("%s: no official app with packageNames %r" % (case["caseId"], case["packageNames"]))
         for app in app_matches:
@@ -179,32 +265,38 @@ def validate_official_coverage(pack, cases, result):
                     raise SystemExit("%s: official rule %s missing" % (case["caseId"], rule_id))
                 if rule["mode"] != case["mode"] or rule["scene"] != case["sceneId"]:
                     raise SystemExit("%s: official rule %s mode/scene mismatch" % (case["caseId"], rule_id))
-                covered_keys.add((tuple(sorted(case["packageNames"])), case["sceneId"], case["mode"], rule_id))
-    # No official rule may exist outside the declared v1Covered mapping.
+                declared_keys.add((tuple(sorted(case["packageNames"])), case["sceneId"], case["mode"], rule_id))
+
+    # Every rule in official-v1.json must be declared in v1Covered or partialOfficialV1.
     for app in pack["apps"]:
         pkgs = tuple(sorted(app["package_names"]))
         for rule in app["rules"]:
             key = (pkgs, rule["scene"], rule["mode"], rule["id"])
-            if key not in covered_keys:
-                raise SystemExit("official rule not covered by v1Covered: %s" % rule["id"])
-    # Excluded items must not have an official rule for the same scene+mode
-    # (unless another covered entry covers that exact pair, which would be a
-    # classification conflict).
-    covered_pairs = {(c["sceneId"], c["mode"]) for c in covered}
+            if key not in declared_keys:
+                raise SystemExit("official rule not mapped to v1Covered/partialCoverage: %s" % rule["id"])
+
+    # Zero-coverage excluded items must never be matched by any official rule.
+    declared_pairs = {(c["sceneId"], c["mode"]) for c in covered + partial}
     excluded_result = {item["id"]: item for item in result.get("excludedOrMinimalEngine", [])}
     for case in excluded:
-        pair = (case["sceneId"], case["mode"])
-        if pair in covered_pairs:
-            raise SystemExit("case %s is excluded but scene+mode is covered" % case["caseId"])
         entry = excluded_result.get(case["caseId"])
         if entry is None or entry.get("decisionId") != DECISION_ID:
             raise SystemExit("%s missing decisionId %s" % (case["caseId"], DECISION_ID))
+    for case in zero_cov:
+        pair = (case["sceneId"], case["mode"])
+        if pair in declared_pairs:
+            raise SystemExit("zero-coverage excluded case %s shares scene+mode with official rule" % case["caseId"])
         for app in pack["apps"]:
             for rule in app["rules"]:
                 if rule["scene"] == case["sceneId"] and rule["mode"] == case["mode"]:
                     raise SystemExit(
-                        "excluded case %s matched by official rule %s" % (case["caseId"], rule["id"])
+                        "zero-coverage excluded case %s matched by official rule %s" % (case["caseId"], rule["id"])
                     )
+
+    partial_result = result.get("partialCoverage", [])
+    if [item.get("id") for item in partial_result] != [c["caseId"] for c in partial]:
+        raise SystemExit("partialCoverage list mismatch")
+
     decisions = result.get("thirdCategoryDecisions")
     if not isinstance(decisions, list) or not decisions:
         raise SystemExit("result missing thirdCategoryDecisions")
@@ -215,6 +307,35 @@ def validate_official_coverage(pack, cases, result):
     excluded_ids = [c["caseId"] for c in excluded]
     if affected != excluded_ids:
         raise SystemExit("third category affectedCaseIds mismatch")
+
+    # Verify exact B3 counts in summary and thirdCategoryDecisions.
+    expected_counts = compute_counts(cases)
+    summary = result.get("summary", {})
+    for key in (
+        "caseCount",
+        "appCount",
+        "sceneCount",
+        "sceneModeCount",
+        "coveredCount",
+        "partialCoverageCount",
+        "excludedCount",
+        "zeroCoverageCount",
+    ):
+        if summary.get(key) != expected_counts[key]:
+            raise SystemExit("summary.%s mismatch: %r != %r" % (key, summary.get(key), expected_counts[key]))
+    for key in (
+        "affectedAppCount",
+        "affectedCaseCount",
+        "affectedSceneCount",
+        "affectedSceneModeCount",
+        "zeroCoverageCaseCount",
+        "zeroCoverageSceneCount",
+        "zeroCoverageSceneModeCount",
+        "partialCoverageCaseCount",
+    ):
+        if decision.get(key) != expected_counts[key]:
+            raise SystemExit("decision.%s mismatch: %r != %r" % (key, decision.get(key), expected_counts[key]))
+
     options = decision.get("options")
     if not isinstance(options, list) or [o.get("id") for o in options] != ["A1", "A2", "A3"]:
         raise SystemExit("third category must list A1/A2/A3 options")
@@ -225,8 +346,34 @@ def validate_official_coverage(pack, cases, result):
         raise SystemExit("result missing confirmedBy/confirmedAt")
 
 
+def compute_counts(cases):
+    covered = [c for c in cases if c["classification"] == "covered"]
+    excluded = [c for c in cases if c["classification"] == "excluded"]
+    partial = [c for c in excluded if c.get("partialOfficialV1")]
+    zero_cov = [c for c in excluded if not c.get("partialOfficialV1")]
+    return {
+        "caseCount": len(cases),
+        "appCount": len({c["appKey"] for c in cases}),
+        "sceneCount": len({c["sceneId"] for c in cases}),
+        "sceneModeCount": len({(c["sceneId"], c["mode"]) for c in cases}),
+        "coveredCount": len(covered),
+        "partialCoverageCount": len(partial),
+        "excludedCount": len(excluded),
+        "zeroCoverageCount": len(zero_cov),
+        "affectedAppCount": len({c["appKey"] for c in excluded}),
+        "affectedCaseCount": len(excluded),
+        "affectedSceneCount": len({c["sceneId"] for c in excluded}),
+        "affectedSceneModeCount": len({(c["sceneId"], c["mode"]) for c in excluded}),
+        "zeroCoverageCaseCount": len(zero_cov),
+        "zeroCoverageSceneCount": len({c["sceneId"] for c in zero_cov}),
+        "zeroCoverageSceneModeCount": len({(c["sceneId"], c["mode"]) for c in zero_cov}),
+        "partialCoverageCaseCount": len(partial),
+    }
+
+
 def build_result(cases):
     covered = []
+    partial = []
     excluded = []
     for case in cases:
         if case["classification"] == "covered":
@@ -246,59 +393,132 @@ def build_result(cases):
                 }
             )
         else:
-            excluded.append(
-                {
-                    "id": case["caseId"],
-                    "appKey": case["appKey"],
-                    "packageNames": case["packageNames"],
-                    "sceneId": case["sceneId"],
-                    "mode": case["mode"],
-                    "builtinRuleId": case["builtinRuleId"],
-                    "classification": case["v1Class"],
-                    "reasons": case["reasons"],
-                    "v1Gaps": case["v1Gaps"],
-                    "builtinRefs": case["builtinRefs"],
-                    "decisionId": DECISION_ID,
-                }
-            )
+            is_partial = bool(case.get("partialOfficialV1"))
+            item = {
+                "id": case["caseId"],
+                "appKey": case["appKey"],
+                "packageNames": case["packageNames"],
+                "sceneId": case["sceneId"],
+                "mode": case["mode"],
+                "builtinRuleId": case["builtinRuleId"],
+                "classification": case["v1Class"],
+                "partialOfficialV1": is_partial,
+                "reasons": case["reasons"],
+                "v1Gaps": case["v1Gaps"],
+                "builtinRefs": case["builtinRefs"],
+                "decisionId": DECISION_ID,
+            }
+            if is_partial:
+                item["officialRuleIds"] = case["officialRuleIds"]
+                item["risk"] = case["risk"]
+                partial.append(
+                    {
+                        "id": case["caseId"],
+                        "appKey": case["appKey"],
+                        "packageNames": case["packageNames"],
+                        "sceneId": case["sceneId"],
+                        "mode": case["mode"],
+                        "builtinRuleId": case["builtinRuleId"],
+                        "officialRuleIds": case["officialRuleIds"],
+                        "combination": case["combination"],
+                        "risk": case["risk"],
+                        "reason": case["reasons"][0],
+                    }
+                )
+            excluded.append(item)
+
+    counts = compute_counts(cases)
     excluded_ids = [item["id"] for item in excluded]
     decision = {
         "id": DECISION_ID,
         "status": "pending_owner_confirmation",
         "question": "Q77-2 A1/A2/A3 third-category confirmation required before 77-C built-in removal",
-        "affectedAppCount": len({item["appKey"] for item in excluded}),
-        "affectedSceneModeCount": len(excluded),
+        "affectedAppCount": counts["affectedAppCount"],
+        "affectedCaseCount": counts["affectedCaseCount"],
+        "affectedSceneCount": counts["affectedSceneCount"],
+        "affectedSceneModeCount": counts["affectedSceneModeCount"],
+        "zeroCoverageCaseCount": counts["zeroCoverageCaseCount"],
+        "zeroCoverageSceneCount": counts["zeroCoverageSceneCount"],
+        "zeroCoverageSceneModeCount": counts["zeroCoverageSceneModeCount"],
+        "partialCoverageCaseCount": counts["partialCoverageCaseCount"],
         "affectedCaseIds": excluded_ids,
-        "note": "Q77-2=A remains recorded (no full built-in fallback in release); because 无法表达 items exist, 77-C is paused until the owner selects one of A1/A2/A3 per scope below.",
+        "note": (
+            "Q77-2=A remains recorded (no full built-in fallback in release); real Rust built-in "
+            "oracle shows 0/38 full-semantics equivalent items in v1 (2 standard-layout partial "
+            "coverage items + 36 zero-coverage items). 77-C is paused until owner confirms A1/A2/A3."
+        ),
         "options": [
             {
                 "id": "A1",
                 "title": "升级规则包版本并新增 v1 无法表达的声明式原语（先改 ADR/冻结规范，升级后重跑审计/77-C0）",
-                "cost": "需要新 ADR 与 rule-pack-v2 规范/三端实现/校验器/模拟器/向量与 Skill 副本同步，工作量大且破坏 v1 冻结；新增原语至少包括节点数量/首节点/下标偏移、前后缀与子串数字提取、字符替换/split/清洗、activity 子串族、OCR 版式位置/置信度、通知正文子串金额/商户提取与输出映射。",
-                "impact": "77-C0 与 77-C 延后到 v2 规范与重跑审计完成；旧订阅包与已装官方包需兼容迁移；不建议在 77-A 当期直接走。",
+                "cost": (
+                    "需要新 ADR 与 rule-pack-v2 规范/三端实现/校验器/模拟器/向量与 Skill 副本同步；"
+                    "覆盖全部 %d 个 case（%d App / %d 唯一 scene / %d 唯一 scene+mode）。"
+                    % (
+                        counts["affectedCaseCount"],
+                        counts["affectedAppCount"],
+                        counts["affectedSceneCount"],
+                        counts["affectedSceneModeCount"],
+                    )
+                ),
+                "impact": "77-C0 与 77-C 延后到 v2 规范与重跑审计完成；能实现全量 38/38 声明式等价承接。",
             },
             {
                 "id": "A2",
                 "title": "保留最小系统规则引擎仅承接排除清单（不是整版内置兜底）",
-                "cost": "在 Rust 侧仅为 excluded 的 10 App/27 场景/36 规则条目保留命令式判定/提取代码（OR 更小：按 App/场景裁剪不保留整版），另立 ADR 写明保留边界/退出条件；测试/文档需同时维护 v1 官方包与最小引擎两套规则与 goldens，长期双轨成本最高。",
-                "impact": "77-C 不能删除 excluded 相关 Rust 规则、catalog 元数据与对应 fixtures；只删除 v1Covered 对应的内置分支；离线首启仍有最小引擎兜底（对 excluded 场景），与 Q77-2 A 的“不保留内置兜底”目标存在偏离，需 owner 明确接受。",
+                "cost": (
+                    "在 Rust 侧为未等价的 %d 个 case（%d App / %d 唯一 scene / %d 唯一 scene+mode，"
+                    "其中 %d 个零覆盖 case / %d 唯一 scene / %d 唯一 scene+mode，%d 个仅部分覆盖）"
+                    "保留命令式判定/提取代码并另立 ADR。"
+                    % (
+                        counts["affectedCaseCount"],
+                        counts["affectedAppCount"],
+                        counts["affectedSceneCount"],
+                        counts["affectedSceneModeCount"],
+                        counts["zeroCoverageCaseCount"],
+                        counts["zeroCoverageSceneCount"],
+                        counts["zeroCoverageSceneModeCount"],
+                        counts["partialCoverageCaseCount"],
+                    )
+                ),
+                "impact": "长期双轨成本高，且与 Q77-2 A 目标存在偏离，需 owner 明确接受。",
             },
             {
                 "id": "A3",
-                "title": "缩小官方包首发覆盖，明确列出不自动记账的 App/场景与影响（UI/发布说明告知）",
-                "cost": "官方包首版只覆盖 v1Covered（alipay/mybank a11y pay_success 标准版式）；excluded 的 27 场景在 77-C 删除内置后不自动记账，需在订阅页/发布说明/离线首启 UI 明示影响并给出手动记账指引；用户覆盖感下降，但实现成本最低、忠实 v1 冻结与 Q77-2 A。",
-                "impact": "77-C 按审计结果删除 v1Covered 对应内置实现与其余 excluded 内置实现（不再保留整版内置），并在 UI/发布说明明确哪些 App/场景不自动记账；这是与 Q77-2 A 最一致的建议路径，仍须 owner 确认。",
+                "title": "缩小官方包首发覆盖，明确列出不自动记账或仅部分覆盖的 App/场景与影响",
+                "cost": (
+                    "v1 条件下无等价项（v1Covered=%d）；仅 %d 个标准版式部分覆盖项"
+                    "（alipay/mybank a11y pay_success），其余 %d 个零覆盖 case（%d App / %d 唯一 scene / %d 唯一 scene+mode）"
+                    "在删除内置后不自动记账，全部 %d 个 case（%d App / %d 唯一 scene / %d 唯一 scene+mode）"
+                    "均需在 UI/发布说明告知影响。"
+                    % (
+                        counts["coveredCount"],
+                        counts["partialCoverageCaseCount"],
+                        counts["zeroCoverageCaseCount"],
+                        counts["affectedAppCount"],
+                        counts["zeroCoverageSceneCount"],
+                        counts["zeroCoverageSceneModeCount"],
+                        counts["affectedCaseCount"],
+                        counts["affectedAppCount"],
+                        counts["affectedSceneCount"],
+                        counts["affectedSceneModeCount"],
+                    )
+                ),
+                "impact": "实现成本最低、忠实 v1 冻结，但自动记账覆盖大幅下降，须 owner 确认。",
             },
         ],
         "recommendedOption": "A3",
     }
     summary = {
         "engineVersion": 1,
-        "caseCount": len(cases),
-        "appCount": len({c["appKey"] for c in cases}),
-        "sceneCount": len({c["sceneId"] for c in cases}),
-        "coveredCount": len(covered),
-        "excludedCount": len(excluded),
+        "caseCount": counts["caseCount"],
+        "appCount": counts["appCount"],
+        "sceneCount": counts["sceneCount"],
+        "sceneModeCount": counts["sceneModeCount"],
+        "coveredCount": counts["coveredCount"],
+        "partialCoverageCount": counts["partialCoverageCount"],
+        "excludedCount": counts["excludedCount"],
+        "zeroCoverageCount": counts["zeroCoverageCount"],
         "hasThirdCategory": bool(excluded),
         "thirdCategoryStatus": "pending_owner_confirmation" if excluded else "none",
     }
@@ -317,6 +537,7 @@ def build_result(cases):
         },
         "summary": summary,
         "v1Covered": covered,
+        "partialCoverage": partial,
         "excludedOrMinimalEngine": excluded,
         "thirdCategoryDecisions": [decision],
     }
@@ -327,15 +548,36 @@ def check_report(cases):
         raise SystemExit("audit report missing: %s" % os.path.relpath(REPORT_PATH, ROOT))
     with open(REPORT_PATH, "r", encoding="utf-8") as handle:
         text = handle.read()
-    required = ["Q77-2", "A1", "A2", "A3", "pending", "无法表达"]
+    counts = compute_counts(cases)
+    required = [
+        "Q77-2",
+        "A1",
+        "A2",
+        "A3",
+        "pending_owner_confirmation",
+        "无法表达",
+        "部分覆盖",
+        "case=%d" % counts["affectedCaseCount"],
+        "App=%d" % counts["affectedAppCount"],
+        "unique scene=%d" % counts["affectedSceneCount"],
+        "unique scene+mode=%d" % counts["affectedSceneModeCount"],
+        "case=%d" % counts["zeroCoverageCaseCount"],
+        "unique scene=%d" % counts["zeroCoverageSceneCount"],
+        "unique scene+mode=%d" % counts["zeroCoverageSceneModeCount"],
+        "v1Covered=%d" % counts["coveredCount"],
+        "partial=%d" % counts["partialCoverageCaseCount"],
+        "expressiveness_oracle.rs",
+    ]
     for token in required:
         if token not in text:
-            raise SystemExit("audit report missing token: %s" % token)
+            raise SystemExit("audit report missing required token/count: %s" % token)
     for case in cases:
         if case["appKey"] not in text:
             raise SystemExit("audit report missing appKey: %s" % case["appKey"])
         if case["sceneId"] not in text:
             raise SystemExit("audit report missing sceneId: %s" % case["sceneId"])
+        if case["builtinRuleId"] not in text:
+            raise SystemExit("audit report missing builtinRuleId: %s" % case["builtinRuleId"])
 
 
 def main(argv):
@@ -343,26 +585,43 @@ def main(argv):
         sys.stderr.write("usage: audit-v1-expressiveness.py [--check|--write|--check-official-coverage]\n")
         return 2
     mode = argv[0] if argv else "--check"
-    doc, cases = load_cases()
+    _, cases = load_cases()
     _, pack = load_official_source()
-    compiled = pack
+    oracle = run_rust_oracle()
+    if len(oracle) != len(cases):
+        sys.stderr.write("FAIL oracle returned %d cases, expected %d\n" % (len(oracle), len(cases)))
+        return 1
+
     failures = []
     for case in cases:
-        result = simulate_case(compiled, case)
+        cid = case["caseId"]
+        if cid not in oracle:
+            failures.append("%s: missing from Rust built-in oracle" % cid)
+            continue
+        if oracle[cid] != case["expect"]:
+            failures.append("%s: expect mismatch vs Rust built-in oracle" % cid)
+            continue
+        result = simulate_case(pack, case)
         if case["classification"] == "covered":
-            problems = compare_covered(case, result)
+            problems = compare_match(case, result)
             if problems:
-                failures.append("%s: %s" % (case["caseId"], "; ".join(problems)))
+                failures.append("%s: %s" % (cid, "; ".join(problems)))
+        elif case.get("partialOfficialV1"):
+            problems = compare_match(case, result)
+            problems.extend(verify_partial_counterexamples(pack, case))
+            if problems:
+                failures.append("%s (partial): %s" % (cid, "; ".join(problems)))
         else:
             if result.get("draft") is not None:
                 failures.append(
-                    "%s: excluded case unexpectedly matched %s"
-                    % (case["caseId"], result.get("matchedRuleId"))
+                    "%s: zero-coverage excluded case unexpectedly matched %s"
+                    % (cid, result.get("matchedRuleId"))
                 )
     if failures:
         for line in failures:
             sys.stderr.write("FAIL %s\n" % line)
         return 1
+
     if mode == "--write":
         generated = build_result(cases)
         validate_official_coverage(pack, cases, generated)
@@ -386,13 +645,15 @@ def main(argv):
         check_report(cases)
     counts = committed["summary"]
     sys.stdout.write(
-        "audit ok: %d cases (%d apps / %d scenes), %d v1Covered, %d excluded, third category=%s\n"
+        "audit ok: %d cases (%d apps / %d scenes / %d scene+mode), %d v1Covered, %d partial, %d zero-coverage excluded, third category=%s\n"
         % (
             counts["caseCount"],
             counts["appCount"],
             counts["sceneCount"],
+            counts["sceneModeCount"],
             counts["coveredCount"],
-            counts["excludedCount"],
+            counts["partialCoverageCount"],
+            counts["zeroCoverageCount"],
             counts["thirdCategoryStatus"],
         )
     )

@@ -130,14 +130,56 @@ def extract_url_list(text, name):
         raise SystemExit("Dart constant %s not found" % name)
     return re.findall(r"https?://[^'\"\s]+", match.group(1))
 
+def extract_known_urls(text):
+    match = re.search(r"kKnownOfficialSourceUrls\s*=\s*(?:const\s*)?(?:<String>)?(?:\[|\{)(.*?)(?:\]|\})\s*;", text, re.S)
+    if not match:
+        raise ValueError("Dart kKnownOfficialSourceUrls not found")
+    return re.findall(r"https?://[^'\"\s]+", match.group(1))
+
+def verify_dart_known_urls(text, expected):
+    urls = extract_known_urls(text)
+    if not urls or len(urls) != len(expected) or sorted(urls) != sorted(expected):
+        raise ValueError("Dart kKnownOfficialSourceUrls differs: %r" % (urls,))
+
+def verify_rust_urls(text, name, expected, ordered):
+    match = re.search(r"%s[^=]*=\s*\[(.*?)\];" % re.escape(name), text, re.S)
+    if not match:
+        raise ValueError("Rust %s block not found" % name)
+    urls = re.findall(r"https?://[^'\"\s]+", match.group(1))
+    if not urls or len(urls) != len(expected):
+        raise ValueError("Rust %s length mismatch: %r" % (name, urls))
+    if ordered:
+        if urls != expected:
+            raise ValueError("Rust %s differs from whitelist order: %r" % (name, urls))
+    elif sorted(urls) != sorted(expected):
+        raise ValueError("Rust %s differs from whitelist set: %r" % (name, urls))
+
+# Negative self-test: empty / missing / extra / duplicate whitelists must fail.
+for bad_dart in [
+    "const List<String> kKnownOfficialSourceUrls = <String>[];",
+    "const List<String> kKnownOfficialSourceUrls = <String>['%s'];" % expected_urls[0],
+    "const List<String> kKnownOfficialSourceUrls = <String>[%s];" % ",".join("'%s'" % u for u in expected_urls + ["https://example.com/extra.json"]),
+    "const List<String> kKnownOfficialSourceUrls = <String>[%s];" % ",".join("'%s'" % u for u in expected_urls[:3] + [expected_urls[0]]),
+]:
+    try:
+        verify_dart_known_urls(bad_dart, expected_urls)
+    except ValueError:
+        pass
+    else:
+        raise SystemExit("selftest failed: accepted bad Dart whitelist: %s" % bad_dart)
+try:
+    verify_rust_urls("const KNOWN_OFFICIAL_SOURCE_URLS: &[&str] = &[];", "KNOWN_OFFICIAL_SOURCE_URLS", expected_urls, False)
+except ValueError:
+    pass
+else:
+    raise SystemExit("selftest failed: accepted empty Rust KNOWN_OFFICIAL_SOURCE_URLS")
+
 if extract_url_list(dart, "kOfficialFeedUrls") != expected_urls:
     raise SystemExit("Dart kOfficialFeedUrls differs from whitelist order: %r" % extract_url_list(dart, "kOfficialFeedUrls"))
-known_match = re.search(r"kKnownOfficialSourceUrls\s*=\s*(?:const\s*)?(?:<String>)?(?:\[|\{)(.*?)(?:\]|\};)", dart, re.S)
-if not known_match:
-    raise SystemExit("Dart kKnownOfficialSourceUrls not found")
-known_urls = re.findall(r"https?://[^'\"\s]+", known_match.group(1))
-if known_urls and sorted(known_urls) != sorted(expected_urls):
-    raise SystemExit("Dart kKnownOfficialSourceUrls differs: %r" % known_urls)
+try:
+    verify_dart_known_urls(dart, expected_urls)
+except ValueError as exc:
+    raise SystemExit(str(exc))
 if not re.search(r"officialUrl\s*=\s*'%s'" % re.escape(official_url), dart):
     raise SystemExit("Dart officialUrl must equal canonical raw URL")
 if "Rstar-Android (SSRYLJRSS/rstar-jizhang)" not in dart:
@@ -150,18 +192,11 @@ rust = root / "crates" / "rstar-bridge" / "src" / "subscription.rs"
 if not rust.exists():
     raise SystemExit("Rust subscription.rs not found (requires official constants)")
 rtext = rust.read_text(encoding="utf-8")
-feed_block = re.search(r"OFFICIAL_FEED_URLS[^=]*=\s*\[(.*?)\];", rtext, re.S)
-if not feed_block:
-    raise SystemExit("Rust OFFICIAL_FEED_URLS block not found")
-feed_urls = re.findall(r"https?://[^'\"\s]+", feed_block.group(1))
-if feed_urls != expected_urls:
-    raise SystemExit("Rust OFFICIAL_FEED_URLS differs from Dart/whitelist: %r" % feed_urls)
-known_block = re.search(r"KNOWN_OFFICIAL_SOURCE_URLS[^=]*=\s*\[(.*?)\];", rtext, re.S)
-if not known_block:
-    raise SystemExit("Rust KNOWN_OFFICIAL_SOURCE_URLS block not found")
-known_rust = re.findall(r"https?://[^'\"\s]+", known_block.group(1))
-if sorted(known_rust) != sorted(expected_urls):
-    raise SystemExit("Rust KNOWN_OFFICIAL_SOURCE_URLS differs: %r" % known_rust)
+try:
+    verify_rust_urls(rtext, "OFFICIAL_FEED_URLS", expected_urls, True)
+    verify_rust_urls(rtext, "KNOWN_OFFICIAL_SOURCE_URLS", expected_urls, False)
+except ValueError as exc:
+    raise SystemExit(str(exc))
 
 # Reject unselected mirror/npm/self-hosted host constants in code/data/scripts.
 forbidden = ["npmmirror", "registry.npmjs.org", "gitee.com", "r2.dev", "testingcf.jsdelivr.net", "fastly.jsdelivr.net"]

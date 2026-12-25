@@ -95,7 +95,6 @@
 | [0096](ADR-0096-import-row-skip-and-batch-undo.md) | 导入预检确认后的坏行跳过与批次撤销修订：只读预检/逐项确认跳过、引用组整组闭合与 `skip_group_incomplete`、计数守恒、批次与整批撤销兼容、旧接口整单原子不变 | 已接受（Accepted，owner 2026-12-22 拍板 Q4 选项 B 批准入库；实施按 Item 93 后续卡） |
 | [0097](ADR-0097-account-init-package.md) | 账户初始化包 `rstar-account-init-v1`：严格 CSV 9 列、同名已有账户保持不动且不叠加期初、幂等 upsert、预览/确认接口、导出前同名存活账户阻断、v1 仅顺序流程 | 已接受（Accepted，owner 2026-12-22 拍板 Q5 选项 A 批准入库；93-P2-7 已落 Storage+Bridge API/DTO/FRB/导出，说明见 [`rstar-account-init-v1.md`](../import/rstar-account-init-v1.md)；Skill/UI 归 93-P2-8/11） |
 | [0098](ADR-0098-import-missing-items-confirm-and-create.md) | 导入预检缺失项确认后自动新建（账户/分类/成员）：`missing_items` 逐项映射/默认属性新建、同一事务先建后导、幂等与重名消歧、跨父组同名小类冲突、计数守恒、撤销批次保留新建项 | 已接受（Accepted，owner 2026-12-22 拍板 Q2 选项 A 批准入库；实施按 Item 93 后续卡） |
-
 | [0099](ADR-0099-official-rule-mirror-fallback.md) | 官方规则多镜像链、双通道发布与版本化联网同意：四白名单 URL 顺序/canonical `officialUrl`/4 镜像身份、GET+固定 UA/Accept、取最高合法版本/分叉失败/阻止降级/旧版 `up_to_date`、撤回代次复检与回滚、状态文件与三态停止语义、UI 分层披露、单一源生成流水线与 77-A 审计/门禁 | 已接受（owner 2026-12-21 拍板 Q77-1/Q77-2；77-A 实施；第三类 A1/A2/A3 待 owner 确认后再执行 77-C） |
 | [0100](ADR-0100-rule-source-priority-overlay.md) | 规则来源优先覆盖层与多来源/官方迁移/归档恢复：不冻结 v1 的 `source_priority.json` 精确+最长前缀偏好、运行时候选重排/禁用不切换、不进备份、多来源两层 UI 与冲突提示、duplicate/official 身份与重复边界、官方白名单迁移、最多 3 份归档与允许降级恢复（默认暂挂自动更新） | 已接受（覆盖层方案二；77-B 实施） |
 

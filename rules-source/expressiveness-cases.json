@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "spec": "rule-pack-v1",
-  "description": "Synthetic expressiveness audit cases for the 10 built-in apps / 29 scenes / all mode rules. Each case carries the built-in baseline expectation derived from crates/rstar-autoparse fixtures/unit tests; covered cases are additionally simulated against rules-source/official-v1.json by scripts/audit-v1-expressiveness.py.",
+  "description": "Synthetic expressiveness audit cases for the 10 built-in apps / 29 scenes / 38 mode rules. Each case carries the real built-in expectation verified field-for-field by crates/rstar-autoparse/tests/expressiveness_oracle.rs; official-v1.json rules are cross-checked by scripts/audit-v1-expressiveness.py.",
   "cases": [
     {
       "caseId": "wechat.a11y.pay_success",
@@ -194,21 +194,10 @@
         "ledgerCurrency": "CNY"
       },
       "expect": {
-        "sceneId": "wechat.pay_success",
-        "page": "PaySuccess",
-        "draft": {
-          "kind": "expense",
-          "amountCents": 2345,
-          "occurredAtMs": 1760000000000,
-          "note": "",
-          "merchant": "",
-          "accountName": "微信零钱",
-          "targetAccountName": "",
-          "categoryName": "",
-          "orderId": null,
-          "currency": null
-        },
-        "reason": null
+        "sceneId": "",
+        "page": null,
+        "draft": null,
+        "reason": "NoAmount"
       }
     },
     {
@@ -281,21 +270,10 @@
         "ledgerCurrency": "CNY"
       },
       "expect": {
-        "sceneId": "wechat.pay_success",
-        "page": "PaySuccess",
-        "draft": {
-          "kind": "expense",
-          "amountCents": 2345,
-          "occurredAtMs": 1760000000000,
-          "note": "",
-          "merchant": "",
-          "accountName": "微信零钱",
-          "targetAccountName": "",
-          "categoryName": "",
-          "orderId": null,
-          "currency": null
-        },
-        "reason": null
+        "sceneId": "",
+        "page": null,
+        "draft": null,
+        "reason": "NoRule"
       }
     },
     {
@@ -348,11 +326,11 @@
           "kind": "income",
           "amountCents": 1234,
           "occurredAtMs": 1760000000000,
-          "note": "",
-          "merchant": "",
+          "note": "收款详情",
+          "merchant": "收款详情",
           "accountName": "",
           "targetAccountName": "",
-          "categoryName": "",
+          "categoryName": "营业收入",
           "orderId": null,
           "currency": null
         },
@@ -409,7 +387,7 @@
           "merchant": "",
           "accountName": "",
           "targetAccountName": "",
-          "categoryName": "",
+          "categoryName": "营业收入",
           "orderId": null,
           "currency": null
         },
@@ -476,21 +454,10 @@
         "ledgerCurrency": "CNY"
       },
       "expect": {
-        "sceneId": "wechat.receive",
-        "page": "ReceiveSuccess",
-        "draft": {
-          "kind": "income",
-          "amountCents": 1234,
-          "occurredAtMs": 1760000000000,
-          "note": "",
-          "merchant": "",
-          "accountName": "",
-          "targetAccountName": "",
-          "categoryName": "",
-          "orderId": null,
-          "currency": null
-        },
-        "reason": null
+        "sceneId": "",
+        "page": null,
+        "draft": null,
+        "reason": "NoRule"
       }
     },
     {
@@ -666,11 +633,11 @@
           "kind": "transfer",
           "amountCents": 10000,
           "occurredAtMs": 1760000000000,
-          "note": "",
-          "merchant": "",
+          "note": "转账给转账详情",
+          "merchant": "转账详情",
           "accountName": "",
           "targetAccountName": "",
-          "categoryName": "",
+          "categoryName": "账户互转",
           "orderId": null,
           "currency": null
         },
@@ -726,10 +693,10 @@
         "ledgerCurrency": "CNY"
       },
       "expect": {
-        "sceneId": "wechat.bill_detail",
-        "page": "None",
+        "sceneId": "",
+        "page": "Unknown",
         "draft": null,
-        "reason": "refund_ignored"
+        "reason": null
       }
     },
     {
@@ -808,21 +775,10 @@
         "ledgerCurrency": "CNY"
       },
       "expect": {
-        "sceneId": "wechat.bill_detail",
-        "page": "BillDetail",
-        "draft": {
-          "kind": "expense",
-          "amountCents": 1234,
-          "occurredAtMs": 1760000000000,
-          "note": "测试商户",
-          "merchant": "测试商户",
-          "accountName": "",
-          "targetAccountName": "",
-          "categoryName": "",
-          "orderId": null,
-          "currency": null
-        },
-        "reason": null
+        "sceneId": "",
+        "page": null,
+        "draft": null,
+        "reason": "NoRule"
       }
     },
     {
@@ -885,21 +841,10 @@
         "ledgerCurrency": "CNY"
       },
       "expect": {
-        "sceneId": "wechat.merchant_transfer",
-        "page": "BillDetail",
-        "draft": {
-          "kind": "expense",
-          "amountCents": 1234,
-          "occurredAtMs": 1760000000000,
-          "note": "",
-          "merchant": "",
-          "accountName": "",
-          "targetAccountName": "",
-          "categoryName": "",
-          "orderId": null,
-          "currency": null
-        },
-        "reason": null
+        "sceneId": "",
+        "page": null,
+        "draft": null,
+        "reason": "NoRule"
       }
     },
     {
@@ -917,17 +862,17 @@
         "crates/rstar-autoparse/src/alipay.rs:find_account",
         "crates/rstar-autoparse/src/lib.rs:merchant_guess"
       ],
-      "classification": "covered",
-      "v1Class": "组合可行",
+      "classification": "excluded",
+      "v1Class": "部分覆盖",
       "reasons": [
-        "以多条规则按金额标签/货币符号与方式标签组合：when.all 固定“支付成功+完成+任一方式字段”，extract 用 label 取 ¥/￥ 后金额与方式下一行账户，emit expense/accountFrom",
-        "组合限制与风险：只承接标准 a11y 成功页的 ¥/￥+方式标签版式；不覆盖元后缀、find_amount 标签优先级/年份邻行排除、余额→支付宝归一、内联“支付方式，xxx/已选择”变体与自定义 extra_ali_activities（在审计报告列为残余风险，由 77-C0 等价向量固化范围）"
+        "与真实内置 rstar-autoparse 不满足全字段等价，已从等价 v1Covered 移出为标准版式部分覆盖：① 余额归一（内置 余额→支付宝，v1 原样输出 余额）；② 元后缀（内置 ¥23.45元→2345，v1 decimal 无法解析）；③ 失败/退款词拦截（内置拒绝 退款金额/处理中，v1 仅排除提现/还款仍产出草稿）；④ 仅 支付方式 节点（内置 is_bill_page 返回 false，v1 仍产出草稿）；⑤ 精确节点 vs 子串（内置拒绝 订单支付成功通知，v1 子串匹配产出草稿）",
+        "以多条规则按金额标签/货币符号与方式标签组合：when.all 固定“支付成功+完成+任一方式字段”，extract 用 label 取 ¥/￥ 后金额与方式下一行账户，emit expense/accountFrom"
       ],
       "v1Gaps": [
-        "v1 缺少 find_amount 后缀剥离/年份排除与账户归一；本项按“组合可行”承接标准版式，风险显式记录"
+        "v1 缺乏精确节点匹配、元后缀剥离、账户归一与完整失败/退款拦截；official-v1.json 保留 12 条标准版式规则仅作部分覆盖与 feed 通道验证（v1 规范禁止空 apps），不得作为 77-C0 等价依据"
       ],
       "combination": "6 条 a11y 规则覆盖 ¥/￥ × 交易方式/付款方式/支付方式；when 条件限定成功终态，label 同/下一行取值",
-      "risk": "未覆盖 find_amount 元后缀/标签优先级/年份排除、账户归一与内联方式变体；77-C0 向量只固定 v1Covered 声明范围",
+      "risk": "仅标准版式（¥/￥ + 交易方式/付款方式/支付方式 + 完成 + 精确示例节点）命中；5 类已验证反例与真实内置行为不一致，不得用于 77-C0 全量等价宣称",
       "officialRuleIds": [
         "alipay.a11y.pay_success.yen.trade_method",
         "alipay.a11y.pay_success.yen.pay_method",
@@ -971,7 +916,8 @@
           "currency": null
         },
         "reason": null
-      }
+      },
+      "partialOfficialV1": true
     },
     {
       "caseId": "alipay.notice.pay_success",
@@ -1084,7 +1030,7 @@
           "merchant": "提现成功",
           "accountName": "支付宝",
           "targetAccountName": "",
-          "categoryName": "",
+          "categoryName": "账户互转",
           "orderId": null,
           "currency": null
         },
@@ -1147,7 +1093,7 @@
           "merchant": "汉堡王",
           "accountName": "支付宝",
           "targetAccountName": "",
-          "categoryName": "",
+          "categoryName": "午餐",
           "orderId": null,
           "currency": null
         },
@@ -1162,7 +1108,7 @@
       ],
       "sceneId": "alipay.receive",
       "mode": "notice",
-      "builtinRuleId": "alipay.receive",
+      "builtinRuleId": "alipay.notice.receive",
       "builtinRefs": [
         "crates/rstar-autoparse/src/lib.rs:parse_notification_builtin",
         "crates/rstar-autoparse/src/lib.rs:notification_amount"
@@ -1278,21 +1224,10 @@
         "ledgerCurrency": "CNY"
       },
       "expect": {
-        "sceneId": "alipay.ocr_detail",
-        "page": "BillDetail",
-        "draft": {
-          "kind": "expense",
-          "amountCents": 2345,
-          "occurredAtMs": 1760000000000,
-          "note": "测试商户",
-          "merchant": "测试商户",
-          "accountName": "",
-          "targetAccountName": "",
-          "categoryName": "",
-          "orderId": null,
-          "currency": null
-        },
-        "reason": null
+        "sceneId": "",
+        "page": null,
+        "draft": null,
+        "reason": "NoTime"
       }
     },
     {
@@ -1344,11 +1279,11 @@
           "kind": "expense",
           "amountCents": 2345,
           "occurredAtMs": 1760000000000,
-          "note": "",
-          "merchant": "",
+          "note": "京东订单",
+          "merchant": "京东订单",
           "accountName": "京东支付",
           "targetAccountName": "",
-          "categoryName": "",
+          "categoryName": "购物其它",
           "orderId": null,
           "currency": null
         },
@@ -1406,7 +1341,7 @@
           "merchant": "",
           "accountName": "京东支付",
           "targetAccountName": "",
-          "categoryName": "",
+          "categoryName": "购物其它",
           "orderId": null,
           "currency": null
         },
@@ -1459,9 +1394,9 @@
       },
       "expect": {
         "sceneId": "jd.bill_detail",
-        "page": "None",
+        "page": "BillDetail",
         "draft": null,
-        "reason": "repay_or_refund_ignored"
+        "reason": null
       }
     },
     {
@@ -1474,7 +1409,7 @@
       ],
       "sceneId": "jd.receive",
       "mode": "notice",
-      "builtinRuleId": "jd.receive",
+      "builtinRuleId": "jd.notice.receive",
       "builtinRefs": [
         "crates/rstar-autoparse/src/lib.rs:parse_notification_builtin",
         "crates/rstar-autoparse/src/lib.rs:notification_amount"
@@ -1570,11 +1505,11 @@
           "kind": "expense",
           "amountCents": 2345,
           "occurredAtMs": 1760000000000,
-          "note": "",
-          "merchant": "",
+          "note": "美团订单",
+          "merchant": "美团订单",
           "accountName": "美团支付-零钱",
           "targetAccountName": "",
-          "categoryName": "",
+          "categoryName": "午餐",
           "orderId": null,
           "currency": null
         },
@@ -1630,7 +1565,7 @@
           "merchant": "",
           "accountName": "",
           "targetAccountName": "",
-          "categoryName": "",
+          "categoryName": "午餐",
           "orderId": null,
           "currency": null
         },
@@ -1646,7 +1581,7 @@
       ],
       "sceneId": "meituan.receive",
       "mode": "notice",
-      "builtinRuleId": "meituan.receive",
+      "builtinRuleId": "meituan.notice.receive",
       "builtinRefs": [
         "crates/rstar-autoparse/src/lib.rs:parse_notification_builtin",
         "crates/rstar-autoparse/src/lib.rs:notification_amount"
@@ -1740,11 +1675,11 @@
           "kind": "expense",
           "amountCents": 2345,
           "occurredAtMs": 1760000000000,
-          "note": "",
-          "merchant": "",
+          "note": "淘宝购物",
+          "merchant": "淘宝",
           "accountName": "",
           "targetAccountName": "",
-          "categoryName": "",
+          "categoryName": "购物其它",
           "orderId": null,
           "currency": null
         },
@@ -1800,8 +1735,8 @@
           "kind": "expense",
           "amountCents": 6600,
           "occurredAtMs": 1760000000000,
-          "note": "",
-          "merchant": "",
+          "note": "抖音订单",
+          "merchant": "抖音订单",
           "accountName": "抖音月付",
           "targetAccountName": "",
           "categoryName": "",
@@ -1864,7 +1799,7 @@
           "merchant": "测试零食店",
           "accountName": "",
           "targetAccountName": "",
-          "categoryName": "",
+          "categoryName": "午餐",
           "orderId": null,
           "currency": null
         },
@@ -1879,7 +1814,7 @@
       ],
       "sceneId": "douyin.receive",
       "mode": "notice",
-      "builtinRuleId": "douyin.receive",
+      "builtinRuleId": "douyin.notice.receive",
       "builtinRefs": [
         "crates/rstar-autoparse/src/lib.rs:parse_notification_builtin",
         "crates/rstar-autoparse/src/lib.rs:notification_amount"
@@ -1973,18 +1908,7 @@
       "expect": {
         "sceneId": "pdd.bill_detail",
         "page": "BillDetail",
-        "draft": {
-          "kind": "expense",
-          "amountCents": 1234,
-          "occurredAtMs": 1760000000000,
-          "note": "测试店铺",
-          "merchant": "测试店铺",
-          "accountName": "",
-          "targetAccountName": "",
-          "categoryName": "",
-          "orderId": null,
-          "currency": null
-        },
+        "draft": null,
         "reason": null
       }
     },
@@ -2095,7 +2019,7 @@
         "draft": {
           "kind": "expense",
           "amountCents": 1234,
-          "occurredAtMs": 1760000000000,
+          "occurredAtMs": 1798192800000,
           "note": "测试商户",
           "merchant": "测试商户",
           "accountName": "数字钱包",
@@ -2241,17 +2165,17 @@
         "crates/rstar-autoparse/src/alipay.rs:find_account",
         "crates/rstar-autoparse/src/lib.rs:merchant_guess"
       ],
-      "classification": "covered",
-      "v1Class": "组合可行",
+      "classification": "excluded",
+      "v1Class": "部分覆盖",
       "reasons": [
-        "与支付宝 a11y 支付成功同一组合：多条规则按 ¥/￥ 与方式标签组合提取金额与账户，when 限定“支付成功+完成+方式字段”；emit expense/accountFrom",
-        "组合限制与风险：与支付宝相同，只承接标准 ¥/￥+方式标签版式，不覆盖元后缀/标签优先级/余额归一/内联变体与 extra_ali_activities"
+        "与真实内置 rstar-autoparse 不满足全字段等价，已从等价 v1Covered 移出为标准版式部分覆盖：① 余额归一（内置 余额→支付宝，v1 原样输出 余额）；② 元后缀（内置 ¥23.45元→2345，v1 decimal 无法解析）；③ 失败/退款词拦截（内置拒绝 退款金额/处理中，v1 仅排除提现/还款仍产出草稿）；④ 仅 支付方式 节点（内置 is_bill_page 返回 false，v1 仍产出草稿）；⑤ 精确节点 vs 子串（内置拒绝 订单支付成功通知，v1 子串匹配产出草稿）",
+        "与支付宝 a11y 支付成功同一组合：多条规则按 ¥/￥ 与方式标签组合提取金额与账户，when 限定“支付成功+完成+方式字段”；emit expense/accountFrom"
       ],
       "v1Gaps": [
-        "v1 缺少 find_amount 后缀剥离/年份排除与账户归一；按“组合可行”承接标准版式并记录残余风险"
+        "v1 缺乏精确节点匹配、元后缀剥离、账户归一与完整失败/退款拦截；official-v1.json 保留 12 条标准版式规则仅作部分覆盖与 feed 通道验证（v1 规范禁止空 apps），不得作为 77-C0 等价依据"
       ],
       "combination": "6 条 a11y 规则覆盖 ¥/￥ × 交易方式/付款方式/支付方式",
-      "risk": "未覆盖元后缀/标签优先级/年份排除/账户归一与内联方式变体；77-C0 向量只固定声明范围",
+      "risk": "仅标准版式（¥/￥ + 交易方式/付款方式/支付方式 + 完成 + 精确示例节点）命中；5 类已验证反例与真实内置行为不一致，不得用于 77-C0 全量等价宣称",
       "officialRuleIds": [
         "mybank.a11y.pay_success.yen.trade_method",
         "mybank.a11y.pay_success.yen.pay_method",
@@ -2295,7 +2219,8 @@
           "currency": null
         },
         "reason": null
-      }
+      },
+      "partialOfficialV1": true
     },
     {
       "caseId": "mybank.a11y.transfer",
@@ -2351,7 +2276,7 @@
           "merchant": "提现成功",
           "accountName": "支付宝",
           "targetAccountName": "",
-          "categoryName": "",
+          "categoryName": "账户互转",
           "orderId": null,
           "currency": null
         },

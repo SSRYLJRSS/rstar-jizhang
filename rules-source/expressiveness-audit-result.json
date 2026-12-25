@@ -16,12 +16,16 @@
     "caseCount": 38,
     "appCount": 10,
     "sceneCount": 29,
-    "coveredCount": 2,
-    "excludedCount": 36,
+    "sceneModeCount": 37,
+    "coveredCount": 0,
+    "partialCoverageCount": 2,
+    "excludedCount": 38,
+    "zeroCoverageCount": 36,
     "hasThirdCategory": true,
     "thirdCategoryStatus": "pending_owner_confirmation"
   },
-  "v1Covered": [
+  "v1Covered": [],
+  "partialCoverage": [
     {
       "id": "alipay.a11y.pay_success",
       "appKey": "alipay",
@@ -30,7 +34,6 @@
       ],
       "sceneId": "alipay.pay_success",
       "mode": "a11y",
-      "classification": "组合可行",
       "builtinRuleId": "alipay.a11y.pay_success",
       "officialRuleIds": [
         "alipay.a11y.pay_success.yen.trade_method",
@@ -41,11 +44,8 @@
         "alipay.a11y.pay_success.yuan.pay_channel"
       ],
       "combination": "6 条 a11y 规则覆盖 ¥/￥ × 交易方式/付款方式/支付方式；when 条件限定成功终态，label 同/下一行取值",
-      "risk": "未覆盖 find_amount 元后缀/标签优先级/年份排除、账户归一与内联方式变体；77-C0 向量只固定 v1Covered 声明范围",
-      "notes": [
-        "以多条规则按金额标签/货币符号与方式标签组合：when.all 固定“支付成功+完成+任一方式字段”，extract 用 label 取 ¥/￥ 后金额与方式下一行账户，emit expense/accountFrom",
-        "组合限制与风险：只承接标准 a11y 成功页的 ¥/￥+方式标签版式；不覆盖元后缀、find_amount 标签优先级/年份邻行排除、余额→支付宝归一、内联“支付方式，xxx/已选择”变体与自定义 extra_ali_activities（在审计报告列为残余风险，由 77-C0 等价向量固化范围）"
-      ]
+      "risk": "仅标准版式（¥/￥ + 交易方式/付款方式/支付方式 + 完成 + 精确示例节点）命中；5 类已验证反例与真实内置行为不一致，不得用于 77-C0 全量等价宣称",
+      "reason": "与真实内置 rstar-autoparse 不满足全字段等价，已从等价 v1Covered 移出为标准版式部分覆盖：① 余额归一（内置 余额→支付宝，v1 原样输出 余额）；② 元后缀（内置 ¥23.45元→2345，v1 decimal 无法解析）；③ 失败/退款词拦截（内置拒绝 退款金额/处理中，v1 仅排除提现/还款仍产出草稿）；④ 仅 支付方式 节点（内置 is_bill_page 返回 false，v1 仍产出草稿）；⑤ 精确节点 vs 子串（内置拒绝 订单支付成功通知，v1 子串匹配产出草稿）"
     },
     {
       "id": "mybank.a11y.pay_success",
@@ -55,7 +55,6 @@
       ],
       "sceneId": "mybank.pay_success",
       "mode": "a11y",
-      "classification": "组合可行",
       "builtinRuleId": "mybank.a11y.pay_success",
       "officialRuleIds": [
         "mybank.a11y.pay_success.yen.trade_method",
@@ -66,11 +65,8 @@
         "mybank.a11y.pay_success.yuan.pay_channel"
       ],
       "combination": "6 条 a11y 规则覆盖 ¥/￥ × 交易方式/付款方式/支付方式",
-      "risk": "未覆盖元后缀/标签优先级/年份排除/账户归一与内联方式变体；77-C0 向量只固定声明范围",
-      "notes": [
-        "与支付宝 a11y 支付成功同一组合：多条规则按 ¥/￥ 与方式标签组合提取金额与账户，when 限定“支付成功+完成+方式字段”；emit expense/accountFrom",
-        "组合限制与风险：与支付宝相同，只承接标准 ¥/￥+方式标签版式，不覆盖元后缀/标签优先级/余额归一/内联变体与 extra_ali_activities"
-      ]
+      "risk": "仅标准版式（¥/￥ + 交易方式/付款方式/支付方式 + 完成 + 精确示例节点）命中；5 类已验证反例与真实内置行为不一致，不得用于 77-C0 全量等价宣称",
+      "reason": "与真实内置 rstar-autoparse 不满足全字段等价，已从等价 v1Covered 移出为标准版式部分覆盖：① 余额归一（内置 余额→支付宝，v1 原样输出 余额）；② 元后缀（内置 ¥23.45元→2345，v1 decimal 无法解析）；③ 失败/退款词拦截（内置拒绝 退款金额/处理中，v1 仅排除提现/还款仍产出草稿）；④ 仅 支付方式 节点（内置 is_bill_page 返回 false，v1 仍产出草稿）；⑤ 精确节点 vs 子串（内置拒绝 订单支付成功通知，v1 子串匹配产出草稿）"
     }
   ],
   "excludedOrMinimalEngine": [
@@ -84,6 +80,7 @@
       "mode": "a11y",
       "builtinRuleId": "wechat.a11y.pay_success",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "微信支付成功判定依赖 activity 子串族（ChattingUI/LauncherUI/WebView）与订单号证据或非聊天 activity 的组合；v1 只能列精确 activityIds/excludeActivityIds，不能按子串排除聊天页",
         "金额优先走 alipay::find_amount 分层提取与元后缀/年份过滤，账号走 wechat::find_account 的 split/replace/“更改”回退，v1 声明式 label 提取不等价"
@@ -110,6 +107,7 @@
       "mode": "notice",
       "builtinRuleId": "wechat.notice.pay_success",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "通知只接受标题含“微信支付/微信收款助手/微信支付凭证”，且金额从合并正文内货币符号/小数候选截取（notification_amount），v1 只能整段 notice.text 做 decimal 解析，无法从任意混合文本截金额",
         "通知账户/商户依赖关键词到规范化名映射（零钱通→微信零钱通等），v1 无映射原语"
@@ -136,6 +134,7 @@
       "mode": "ocr",
       "builtinRuleId": "wechat.ocr.pay_detail",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "内置微信 OCR 规则覆盖多版式文本组合、边界/位置与版本前缀 8.0.，并含金额/商户/账户清洗；v1 只有 label/pair 声明式提取，无法表达 OCR_RULES 中的位置与正则式条件",
         "v1 无法在规则内约束 OCR 行置信度阈值"
@@ -160,6 +159,7 @@
       "mode": "ocr",
       "builtinRuleId": "wechat.ocr.pay_detail_en",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "英文微信支付 OCR 版式与多关键词组合无法用单条声明式 when 完整覆盖，且金额/时间/账户清洗仍依赖命令式逻辑",
         "版本前缀 8.0. 可由 version.names.prefix 表达，但其余条件不等价"
@@ -184,6 +184,7 @@
       "mode": "a11y",
       "builtinRuleId": "wechat.a11y.receive",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "收款详情判定要求 has_prefix(texts, \"群收款\") 的前缀排除与“到账”子串宽匹配，v1 的 when.none 只能表达整段子串不出现，不能表达首节点前缀排除",
         "金额/账户/商户仍走 find_amount/find_account/merchant_guess 命令式提取"
@@ -209,6 +210,7 @@
       "mode": "notice",
       "builtinRuleId": "wechat.notice.receive",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "通知正文内金额提取与微信标题来源闸门无法用 v1 整段解析表达",
         "通知方向关键词与否定状态表是内置常量组合，v1 需要穷举规则且金额仍无法从混排正文提取"
@@ -233,6 +235,7 @@
       "mode": "ocr",
       "builtinRuleId": "wechat.ocr.receive_detail_en",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "英文收款 OCR 规则的版式关键词/位置组合与清洗无法用 v1 原语完整表达"
       ],
@@ -255,6 +258,7 @@
       "mode": "a11y",
       "builtinRuleId": "wechat.a11y.red_packet_receive",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "红包页判定依赖 activity 前缀 is_lucky_money_activity 以及“已存入零钱(通)”+唯一独立小数节点计数；v1 不能按节点数量或 activity 前缀匹配，也不能去掉“的红包”后缀生成备注",
         "红包方向强标记冲突/过期/多金额异常页必须不记账，声明式规则无法表达“金额节点恰好一个”"
@@ -281,6 +285,7 @@
       "mode": "a11y",
       "builtinRuleId": "wechat.a11y.red_packet_send",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "发出红包金额由“N个红包共X元”合并句抽取（前缀计数校验+千分位/尾部容忍），v1 无正则/前缀计数/后缀剥离提取；多合并句一致性校验也无法表达"
       ],
@@ -304,6 +309,7 @@
       "mode": "a11y",
       "builtinRuleId": "wechat.a11y.transfer",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "转账判定依赖 activity 精确名单+contains(Remittance)+结束终态集合，且零钱通/零钱提现还有 activity/text 组合；金额仍走 find_amount，备注“转账给…”与商户猜测来自命令式分支"
       ],
@@ -328,6 +334,7 @@
       "mode": "a11y",
       "builtinRuleId": "wechat.a11y.bill_detail",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "微信账单详情判定含 texts.len()<4 长度闸门、多个“单号”组合分支；v1 无文本数量条件，无法排除节点不足页面",
         "方向由 detail_kind 逐节点扫描 TRANSFER/INCOME 关键词并跳过收款方/付款方标签值，且详情页有 30 分钟过旧抑制；v1 无标签停用词扫描与旧详情时间抑制原语"
@@ -354,6 +361,7 @@
       "mode": "ocr",
       "builtinRuleId": "wechat.ocr.bill_detail",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "OCR 账单详情规则的版式组合、金额符号/方向推断与清洗无法用 v1 声明式原语完整表达"
       ],
@@ -376,6 +384,7 @@
       "mode": "ocr",
       "builtinRuleId": "wechat.ocr.merchant_transfer",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "微信商家转账 OCR 规则依赖版式关键词、位置及账户/金额清洗，v1 无位置与清洗原语"
       ],
@@ -389,6 +398,41 @@
       "decisionId": "third-77-A-001"
     },
     {
+      "id": "alipay.a11y.pay_success",
+      "appKey": "alipay",
+      "packageNames": [
+        "com.eg.android.AlipayGphone"
+      ],
+      "sceneId": "alipay.pay_success",
+      "mode": "a11y",
+      "builtinRuleId": "alipay.a11y.pay_success",
+      "classification": "部分覆盖",
+      "partialOfficialV1": true,
+      "reasons": [
+        "与真实内置 rstar-autoparse 不满足全字段等价，已从等价 v1Covered 移出为标准版式部分覆盖：① 余额归一（内置 余额→支付宝，v1 原样输出 余额）；② 元后缀（内置 ¥23.45元→2345，v1 decimal 无法解析）；③ 失败/退款词拦截（内置拒绝 退款金额/处理中，v1 仅排除提现/还款仍产出草稿）；④ 仅 支付方式 节点（内置 is_bill_page 返回 false，v1 仍产出草稿）；⑤ 精确节点 vs 子串（内置拒绝 订单支付成功通知，v1 子串匹配产出草稿）",
+        "以多条规则按金额标签/货币符号与方式标签组合：when.all 固定“支付成功+完成+任一方式字段”，extract 用 label 取 ¥/￥ 后金额与方式下一行账户，emit expense/accountFrom"
+      ],
+      "v1Gaps": [
+        "v1 缺乏精确节点匹配、元后缀剥离、账户归一与完整失败/退款拦截；official-v1.json 保留 12 条标准版式规则仅作部分覆盖与 feed 通道验证（v1 规范禁止空 apps），不得作为 77-C0 等价依据"
+      ],
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/alipay.rs:is_bill_page",
+        "crates/rstar-autoparse/src/alipay.rs:find_amount",
+        "crates/rstar-autoparse/src/alipay.rs:find_account",
+        "crates/rstar-autoparse/src/lib.rs:merchant_guess"
+      ],
+      "decisionId": "third-77-A-001",
+      "officialRuleIds": [
+        "alipay.a11y.pay_success.yen.trade_method",
+        "alipay.a11y.pay_success.yen.pay_method",
+        "alipay.a11y.pay_success.yen.pay_channel",
+        "alipay.a11y.pay_success.yuan.trade_method",
+        "alipay.a11y.pay_success.yuan.pay_method",
+        "alipay.a11y.pay_success.yuan.pay_channel"
+      ],
+      "risk": "仅标准版式（¥/￥ + 交易方式/付款方式/支付方式 + 完成 + 精确示例节点）命中；5 类已验证反例与真实内置行为不一致，不得用于 77-C0 全量等价宣称"
+    },
+    {
       "id": "alipay.notice.pay_success",
       "appKey": "alipay",
       "packageNames": [
@@ -398,6 +442,7 @@
       "mode": "notice",
       "builtinRuleId": "alipay.notice.pay_success",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "支付宝通知需标题/正文方向闸门与正文内金额截取（“你已成功付款 12.00元”），v1 无法从整段 notice.text 中截取子串金额",
         "账户固定映射“支付宝”，v1 可字面 emit 但金额/商户仍不表达"
@@ -422,6 +467,7 @@
       "mode": "a11y",
       "builtinRuleId": "alipay.a11y.transfer",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "转账场景由 is_bill_page 成功页 + “还款信用卡/还款金额”或“提现成功/转出中…”关键词切换，金额/商户仍依赖 find_amount 与 merchant_guess，备注拼接“转账给”含命令式分支"
       ],
@@ -446,6 +492,7 @@
       "mode": "a11y",
       "builtinRuleId": "alipay.a11y.bill_detail",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "详情页方向由 detail_kind 扫描并跳过收款方/付款方字段值，商户优先 labeled_party/labeled_value，且详情页有 30 分钟过旧抑制与退款过滤；v1 无字段标签停用/扫描、时间解析与过旧抑制原语"
       ],
@@ -469,8 +516,9 @@
       ],
       "sceneId": "alipay.receive",
       "mode": "notice",
-      "builtinRuleId": "alipay.receive",
+      "builtinRuleId": "alipay.notice.receive",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "支付宝收款通知金额由正文子串提取，v1 无法解析混排正文金额；通知标题/方向词闸门也不等价"
       ],
@@ -494,6 +542,7 @@
       "mode": "ocr",
       "builtinRuleId": "alipay.ocr.bill_detail",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "支付宝 OCR 账单详情依赖版式关键词/位置与金额方向/时间提取，v1 无 OCR 位置/版式原语"
       ],
@@ -518,6 +567,7 @@
       "mode": "a11y",
       "builtinRuleId": "jd.a11y.pay_success",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "is_jd_pay 含 texts.len()<3 闸门、“查看订单”整节点、activity 精确名单与付款成功子串组合；parse_jd_pay 依赖固定下标/邻行动态截取金额、商户、账户与多分支顺序，v1 无数量闸门与位置截取原语"
       ],
@@ -543,6 +593,7 @@
       "mode": "notice",
       "builtinRuleId": "jd.notice.pay_success",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "京东通知金额/商户来自正文子串提取与标签优先；v1 无法从混排 notice.text 提取金额"
       ],
@@ -568,6 +619,7 @@
       "mode": "a11y",
       "builtinRuleId": "jd.a11y.bill_detail",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "is_jd_detail 依赖“不存在整节点”排除（订单详情/实付款等）与创建时间/订单编号组合；parse_jd_detail 含位置截取与还款/白条内部划转抑制，v1 无整节点不存在/位置条件"
       ],
@@ -591,8 +643,9 @@
       ],
       "sceneId": "jd.receive",
       "mode": "notice",
-      "builtinRuleId": "jd.receive",
+      "builtinRuleId": "jd.notice.receive",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "京东收款通知金额/账户提取依赖正文子串与固定映射，v1 无法解析混排正文金额"
       ],
@@ -616,6 +669,7 @@
       "mode": "a11y",
       "builtinRuleId": "meituan.a11y.bill_detail",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "is_meituan_page 含 texts.len()<3、texts[0]==钱包/含钱包小秘书前缀排除、支付成功/交易成功+排除订单跟踪/消费详情/还款详情等组合；parse_meituan 依赖上一节点/上上节点动态取金额与备注，并区分月付还款/先用后付",
         "v1 无 text 数量、首节点判断与邻行位置提取原语"
@@ -642,6 +696,7 @@
       "mode": "notice",
       "builtinRuleId": "meituan.notice.bill_detail",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "美团通知依赖标题含美团/大众点评、正文金额子串提取与否定状态词，v1 无法解析混排正文金额"
       ],
@@ -663,8 +718,9 @@
       ],
       "sceneId": "meituan.receive",
       "mode": "notice",
-      "builtinRuleId": "meituan.receive",
+      "builtinRuleId": "meituan.notice.receive",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "美团收款通知金额/商户依赖正文子串提取与标题闸门，v1 不等价"
       ],
@@ -688,6 +744,7 @@
       "mode": "a11y",
       "builtinRuleId": "taobao.a11y.pay_success",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "淘宝支付成功强终态含“首节点是否金额文本/¥”判断与“支付宝账号/云闪付+付款成功/正在付款...”组合；parse_taobao_body 读取预存“合计:/需付款”下一节点并区分天猫/淘宝账户清洗，v1 无首节点/位置与子串清洗原语"
       ],
@@ -711,6 +768,7 @@
       "mode": "a11y",
       "builtinRuleId": "douyin.a11y.pay_success",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "is_douyin_pay 含 texts.len()>=3 数量闸门、含¥子串、支付成功/购买成功整节点与完成/返回任一条件；parse_douyin_pay/douyin_clean_account 依赖位置、remove/strip 清洗与 ￥ 截断，v1 无数量/位置/清洗原语"
       ],
@@ -735,6 +793,7 @@
       "mode": "a11y",
       "builtinRuleId": "douyin.a11y.bill_detail",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "抖音详情判定含付款/退款/月付多族条件与 has_prefix(“对账单有疑问”)、整节点“充值详情”+不含“收益兑换”；parse_douyin_detail 依赖位置与噪声词表，v1 无节点前缀与位置提取原语"
       ],
@@ -756,8 +815,9 @@
       ],
       "sceneId": "douyin.receive",
       "mode": "notice",
-      "builtinRuleId": "douyin.receive",
+      "builtinRuleId": "douyin.notice.receive",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "抖音通知依赖标题含抖音与正文金额子串提取，v1 无法解析混排正文金额"
       ],
@@ -781,6 +841,7 @@
       "mode": "a11y",
       "builtinRuleId": "pdd.a11y.bill_detail",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "parse_pdd 需遍历节点、按小数点后恰两位（dot_tail_len）找金额、replace('+','-',',')，取上一节点作备注并处理余额充提/多账户分摊；v1 无小数点位数/位置/字符清洗原语"
       ],
@@ -804,6 +865,7 @@
       "mode": "a11y",
       "builtinRuleId": "dcep.a11y.pay_success",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "is_dcep_pay 含 texts.len()<3 长度闸门、整节点“对此订单有疑问”否定与“转钱成功/存银行成功/充钱包成功”成功词集合；parse_dcep 取成功词后固定 i+2 金额与 i+3 备注，v1 无数量闸门与固定偏移提取"
       ],
@@ -827,6 +889,7 @@
       "mode": "a11y",
       "builtinRuleId": "dcep.a11y.bill_detail",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "parse_dcep 详情分支通过 startsWith/endsWith（“支出/收入…元”）、replace('点','.')、extract_number 子串、前节点商户、钱包名去连字符/空格清洗；v1 无起止前后缀、字符替换与邻行/子串提取原语"
       ],
@@ -851,6 +914,7 @@
       "mode": "a11y",
       "builtinRuleId": "unionpay.a11y.pay_success",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "is_unionpay_pay 依赖 activity 精确两项或“支付成功+付款方式”或“订单信息+付款方式+含¥”；parse_unionpay_pay 金额节点需 replace('¥','') 后整串校验，账户需拼接最多两个节点（方括号结尾）并跳过节点，v1 无替换/多节点拼接/位置跳跃原语"
       ],
@@ -874,6 +938,7 @@
       "mode": "a11y",
       "builtinRuleId": "unionpay.a11y.bill_detail",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "is_unionpay_detail 含多组标签/包含词组合；parse_unionpay_detail 从标题节点截取子数组、replace 链清洗金额、按标题 i+2 取金额、多字段拼接/交换/混排节点拆分；v1 无子数组截取、位置 i+2、字符串 replace/拆分原语"
       ],
@@ -889,6 +954,41 @@
       "decisionId": "third-77-A-001"
     },
     {
+      "id": "mybank.a11y.pay_success",
+      "appKey": "mybank",
+      "packageNames": [
+        "com.mybank.android.phone"
+      ],
+      "sceneId": "mybank.pay_success",
+      "mode": "a11y",
+      "builtinRuleId": "mybank.a11y.pay_success",
+      "classification": "部分覆盖",
+      "partialOfficialV1": true,
+      "reasons": [
+        "与真实内置 rstar-autoparse 不满足全字段等价，已从等价 v1Covered 移出为标准版式部分覆盖：① 余额归一（内置 余额→支付宝，v1 原样输出 余额）；② 元后缀（内置 ¥23.45元→2345，v1 decimal 无法解析）；③ 失败/退款词拦截（内置拒绝 退款金额/处理中，v1 仅排除提现/还款仍产出草稿）；④ 仅 支付方式 节点（内置 is_bill_page 返回 false，v1 仍产出草稿）；⑤ 精确节点 vs 子串（内置拒绝 订单支付成功通知，v1 子串匹配产出草稿）",
+        "与支付宝 a11y 支付成功同一组合：多条规则按 ¥/￥ 与方式标签组合提取金额与账户，when 限定“支付成功+完成+方式字段”；emit expense/accountFrom"
+      ],
+      "v1Gaps": [
+        "v1 缺乏精确节点匹配、元后缀剥离、账户归一与完整失败/退款拦截；official-v1.json 保留 12 条标准版式规则仅作部分覆盖与 feed 通道验证（v1 规范禁止空 apps），不得作为 77-C0 等价依据"
+      ],
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/alipay.rs:classify_scene",
+        "crates/rstar-autoparse/src/alipay.rs:find_amount",
+        "crates/rstar-autoparse/src/alipay.rs:find_account",
+        "crates/rstar-autoparse/src/lib.rs:merchant_guess"
+      ],
+      "decisionId": "third-77-A-001",
+      "officialRuleIds": [
+        "mybank.a11y.pay_success.yen.trade_method",
+        "mybank.a11y.pay_success.yen.pay_method",
+        "mybank.a11y.pay_success.yen.pay_channel",
+        "mybank.a11y.pay_success.yuan.trade_method",
+        "mybank.a11y.pay_success.yuan.pay_method",
+        "mybank.a11y.pay_success.yuan.pay_channel"
+      ],
+      "risk": "仅标准版式（¥/￥ + 交易方式/付款方式/支付方式 + 完成 + 精确示例节点）命中；5 类已验证反例与真实内置行为不一致，不得用于 77-C0 全量等价宣称"
+    },
+    {
       "id": "mybank.a11y.transfer",
       "appKey": "mybank",
       "packageNames": [
@@ -898,6 +998,7 @@
       "mode": "a11y",
       "builtinRuleId": "mybank.a11y.transfer",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "网商转账分支复用 alipay is_bill_page 的成功页+提现/还款关键词切换与 find_amount/merchant_guess，v1 无分层金额与命令式备注",
         "缺少 find_amount/merchant_guess"
@@ -922,6 +1023,7 @@
       "mode": "a11y",
       "builtinRuleId": "mybank.a11y.bill_detail",
       "classification": "无法表达",
+      "partialOfficialV1": false,
       "reasons": [
         "复用支付宝详情页：detail_kind 方向扫描/标签值跳过、labeled_party 商户、page_time_ms 过旧抑制与退款过滤，v1 无上述命令式原语"
       ],
@@ -944,7 +1046,13 @@
       "status": "pending_owner_confirmation",
       "question": "Q77-2 A1/A2/A3 third-category confirmation required before 77-C built-in removal",
       "affectedAppCount": 10,
-      "affectedSceneModeCount": 36,
+      "affectedCaseCount": 38,
+      "affectedSceneCount": 29,
+      "affectedSceneModeCount": 37,
+      "zeroCoverageCaseCount": 36,
+      "zeroCoverageSceneCount": 28,
+      "zeroCoverageSceneModeCount": 35,
+      "partialCoverageCaseCount": 2,
       "affectedCaseIds": [
         "wechat.a11y.pay_success",
         "wechat.notice.pay_success",
@@ -959,6 +1067,7 @@
         "wechat.a11y.bill_detail",
         "wechat.ocr.bill_detail",
         "wechat.ocr.merchant_transfer",
+        "alipay.a11y.pay_success",
         "alipay.notice.pay_success",
         "alipay.a11y.transfer",
         "alipay.a11y.bill_detail",
@@ -980,28 +1089,29 @@
         "dcep.a11y.bill_detail",
         "unionpay.a11y.pay_success",
         "unionpay.a11y.bill_detail",
+        "mybank.a11y.pay_success",
         "mybank.a11y.transfer",
         "mybank.a11y.bill_detail"
       ],
-      "note": "Q77-2=A remains recorded (no full built-in fallback in release); because 无法表达 items exist, 77-C is paused until the owner selects one of A1/A2/A3 per scope below.",
+      "note": "Q77-2=A remains recorded (no full built-in fallback in release); real Rust built-in oracle shows 0/38 full-semantics equivalent items in v1 (2 standard-layout partial coverage items + 36 zero-coverage items). 77-C is paused until owner confirms A1/A2/A3.",
       "options": [
         {
           "id": "A1",
           "title": "升级规则包版本并新增 v1 无法表达的声明式原语（先改 ADR/冻结规范，升级后重跑审计/77-C0）",
-          "cost": "需要新 ADR 与 rule-pack-v2 规范/三端实现/校验器/模拟器/向量与 Skill 副本同步，工作量大且破坏 v1 冻结；新增原语至少包括节点数量/首节点/下标偏移、前后缀与子串数字提取、字符替换/split/清洗、activity 子串族、OCR 版式位置/置信度、通知正文子串金额/商户提取与输出映射。",
-          "impact": "77-C0 与 77-C 延后到 v2 规范与重跑审计完成；旧订阅包与已装官方包需兼容迁移；不建议在 77-A 当期直接走。"
+          "cost": "需要新 ADR 与 rule-pack-v2 规范/三端实现/校验器/模拟器/向量与 Skill 副本同步；覆盖全部 38 个 case（10 App / 29 唯一 scene / 37 唯一 scene+mode）。",
+          "impact": "77-C0 与 77-C 延后到 v2 规范与重跑审计完成；能实现全量 38/38 声明式等价承接。"
         },
         {
           "id": "A2",
           "title": "保留最小系统规则引擎仅承接排除清单（不是整版内置兜底）",
-          "cost": "在 Rust 侧仅为 excluded 的 10 App/27 场景/36 规则条目保留命令式判定/提取代码（OR 更小：按 App/场景裁剪不保留整版），另立 ADR 写明保留边界/退出条件；测试/文档需同时维护 v1 官方包与最小引擎两套规则与 goldens，长期双轨成本最高。",
-          "impact": "77-C 不能删除 excluded 相关 Rust 规则、catalog 元数据与对应 fixtures；只删除 v1Covered 对应的内置分支；离线首启仍有最小引擎兜底（对 excluded 场景），与 Q77-2 A 的“不保留内置兜底”目标存在偏离，需 owner 明确接受。"
+          "cost": "在 Rust 侧为未等价的 38 个 case（10 App / 29 唯一 scene / 37 唯一 scene+mode，其中 36 个零覆盖 case / 28 唯一 scene / 35 唯一 scene+mode，2 个仅部分覆盖）保留命令式判定/提取代码并另立 ADR。",
+          "impact": "长期双轨成本高，且与 Q77-2 A 目标存在偏离，需 owner 明确接受。"
         },
         {
           "id": "A3",
-          "title": "缩小官方包首发覆盖，明确列出不自动记账的 App/场景与影响（UI/发布说明告知）",
-          "cost": "官方包首版只覆盖 v1Covered（alipay/mybank a11y pay_success 标准版式）；excluded 的 27 场景在 77-C 删除内置后不自动记账，需在订阅页/发布说明/离线首启 UI 明示影响并给出手动记账指引；用户覆盖感下降，但实现成本最低、忠实 v1 冻结与 Q77-2 A。",
-          "impact": "77-C 按审计结果删除 v1Covered 对应内置实现与其余 excluded 内置实现（不再保留整版内置），并在 UI/发布说明明确哪些 App/场景不自动记账；这是与 Q77-2 A 最一致的建议路径，仍须 owner 确认。"
+          "title": "缩小官方包首发覆盖，明确列出不自动记账或仅部分覆盖的 App/场景与影响",
+          "cost": "v1 条件下无等价项（v1Covered=0）；仅 2 个标准版式部分覆盖项（alipay/mybank a11y pay_success），其余 36 个零覆盖 case（10 App / 28 唯一 scene / 35 唯一 scene+mode）在删除内置后不自动记账，全部 38 个 case（10 App / 29 唯一 scene / 37 唯一 scene+mode）均需在 UI/发布说明告知影响。",
+          "impact": "实现成本最低、忠实 v1 冻结，但自动记账覆盖大幅下降，须 owner 确认。"
         }
       ],
       "recommendedOption": "A3"

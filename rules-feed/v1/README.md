@@ -24,5 +24,5 @@ App 每次按顺序逐一尝试全部地址（首条成功不提前停止，以�
 - 仅 `GET` HTTPS；应用显式请求头仅 `User-Agent: Rstar-Android (SSRYLJRSS/rstar-jizhang)` 与 `Accept: application/json`（不带 App 版本、设备/安装 ID、账户、Cookie、Authorization、Referer 或条件请求头）。
 - 第三方 CDN/代理可见 IP 地址、请求时间与该固定 UA；规则检查不会读取账单、账户或截图，也不会把这些内容发送给上述服务。
 - 自动检查约每 24 小时一次（前台启动/恢复触发 + 手动检查）；用户可关闭自动更新、关闭联网总开关或撤回规则联网同意。
-- `official.sha256` 仅校验和不是签名；不再保留整版内置规则作为兜底（排除清单与第三类去向以审计结果/owner 确认为准）。
+- `official.sha256` 仅校验和不是签名；目标为发布版不保留整版内置规则作为兜底（当前 77-C 待 owner 确认后执行；排除清单与第三类去向以审计结果/owner 确认为准）。
 - 同一批 5 个文件同时发布到默认分支 `rules-feed/v1/**` 与 `rules-feed-v1` Release 资产，内容逐字节一致。

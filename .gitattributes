@@ -5,3 +5,6 @@ scripts/native-artifacts.lock -text
 docs/rules/** -text
 docs/import/** -text
 skills/** -text
+# 官方规则源与生成的 Feed 目录必须保持 LF，避免 Windows autocrlf 导致确定性重建/哈希失败。
+rules-feed/** text eol=lf
+rules-source/** text eol=lf
