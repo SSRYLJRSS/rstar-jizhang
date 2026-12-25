@@ -6,10 +6,13 @@
 pub(crate) mod budget;
 pub(crate) mod defs;
 pub(crate) mod direction;
+pub(crate) mod emit;
+pub(crate) mod eval;
 pub(crate) mod extract;
 pub(crate) mod ir;
 pub(crate) mod kernels;
 pub(crate) mod map;
+pub(crate) mod ocr;
 pub(crate) mod select;
 pub(crate) mod source;
 pub(crate) mod time;
@@ -29,6 +32,14 @@ pub(crate) use direction::{
     exec_direction, resolve_direction_ocr, DirectionOutput, OcrDirectionCtx,
 };
 #[allow(unused_imports)]
+pub(crate) use emit::{apply_category_overrides, exec_emit, EmitContext, V2EvalResult};
+#[allow(unused_imports)]
+pub(crate) use eval::{
+    eval_a11y, eval_a11y_with_trace, eval_notification, eval_notification_with_trace, eval_ocr,
+    eval_ocr_with_trace, eval_when, EvalOutcome, EventView, V2DiagEvent, V2EvalTrace,
+    V2OcrEvalOutcome,
+};
+#[allow(unused_imports)]
 pub(crate) use extract::{exec_extract, extend_continuation_lines, reduce_multiple, ExtractOutput};
 #[allow(unused_imports)]
 pub(crate) use ir::*;
@@ -41,6 +52,12 @@ pub(crate) use kernels::{
 };
 #[allow(unused_imports)]
 pub(crate) use map::{exec_map, match_by_hour};
+#[allow(unused_imports)]
+pub(crate) use ocr::{
+    build_ocr_diag, build_ordered_lines_record, compute_min_conf_permille, exec_ocr_step,
+    ocr_error_default_reason, ocr_error_diag_name, ocr_error_priority, record_ocr_error_slot,
+    OcrStepOutput,
+};
 #[allow(unused_imports)]
 pub(crate) use select::{exec_select, find_label_occurrence, OcrAnchorFn, SelectOutput};
 #[allow(unused_imports)]
