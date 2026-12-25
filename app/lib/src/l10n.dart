@@ -2153,9 +2153,6 @@ abstract class RstarStrings {
   /// 云端恢复密码框：密码只保存在原手机。
   String get cloudRestorePasswordHint;
 
-  /// 记录来源：旧目录。
-  String get cloudRecordLegacy;
-
   /// 云端 `.db` 无 meta。
   String get cloudRecordNoMeta;
 
@@ -2376,9 +2373,6 @@ abstract class RstarStrings {
 
   /// 明确不随标准表往返的字段说明。
   String get importStandardNotRoundTrippedBody;
-
-  /// 历史小星导入批次只读标记。
-  String get importLegacyReadOnlyBatch;
 
   /// 跳过行明细标题。
   String importIssuesTitle(int count);
@@ -7709,8 +7703,6 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get cloudRestorePasswordHint => '密码只保存在原手机；换机后需手动输入。忘记密码无法找回。';
   @override
-  String get cloudRecordLegacy => '旧目录';
-  @override
   String get cloudRecordNoMeta => '无 meta';
   @override
   String get cloudReading => '正在读取云端备份…';
@@ -7875,8 +7867,6 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get importStandardNotRoundTrippedBody =>
       '照片、退款子单、系统对账和拆分/合并关系不随标准表往返；保存这些内容请用 .rstar 备份或图文包。';
-  @override
-  String get importLegacyReadOnlyBatch => '历史归档（只读）';
   @override
   String importIssuesTitle(int count) => '跳过行明细（$count）';
   @override
@@ -12987,8 +12977,6 @@ class RstarStringsEn extends RstarStrings {
       'The password is stored only on the original phone; enter it manually '
       'after switching devices. A forgotten password cannot be recovered.';
   @override
-  String get cloudRecordLegacy => 'Legacy folder';
-  @override
   String get cloudRecordNoMeta => 'No meta';
   @override
   String get cloudReading => 'Reading cloud backups…';
@@ -13164,8 +13152,6 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get importStandardNotRoundTrippedBody =>
       'Photos, refund child rows, system adjustments, and split/merge links do not round-trip via standard tables; use .rstar backup or a photo package.';
-  @override
-  String get importLegacyReadOnlyBatch => 'Legacy archive (read-only)';
   @override
   String importIssuesTitle(int count) => 'Skipped rows ($count)';
   @override

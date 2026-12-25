@@ -34,7 +34,7 @@ class CloudRestoreTemp {
   /// 为一次下载分配副本路径。
   ///
   /// 文件名固定 `cloud-<ms>-<rand>.<ext>`，**不用** `rstar-` 前缀：备份列表只认
-  /// `rstar-` / `xxjz-` 前缀，这样副本不会出现在记录/prune 里。
+  /// `rstar-` 前缀，这样副本不会出现在记录/prune 里。
   static Future<String> allocate(String extension) async {
     final dir = await directory();
     final random = Random.secure().nextInt(0x7fffffff).toRadixString(16);

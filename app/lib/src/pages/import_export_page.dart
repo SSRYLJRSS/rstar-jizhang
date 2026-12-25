@@ -3052,17 +3052,12 @@ class _ImportExportPageState extends State<ImportExportPage> {
                       Builder(
                         builder: (_) {
                           final batch = _batches[i];
-                          final legacyReadOnly = batch.source.startsWith(
-                            'xxjz-',
-                          );
                           final title = batch.fileName.isEmpty
                               ? batch.source
                               : batch.fileName;
-                          final statusNote = legacyReadOnly
-                              ? ' · ${s.importLegacyReadOnlyBatch}'
-                              : (batch.status == 2
-                                    ? ' · ${s.batchUndone}'
-                                    : '');
+                          final statusNote = batch.status == 2
+                              ? ' · ${s.batchUndone}'
+                              : '';
                           return GroupedListTile(
                             icon: Icons.inventory_2_outlined,
                             iconColor: neutral,
@@ -3073,7 +3068,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
                             onTap: _busy
                                 ? null
                                 : () => _showPhotoSupplements(batch),
-                            trailing: (!legacyReadOnly && batch.status == 1)
+                            trailing: batch.status == 1
                                 ? ConstrainedBox(
                                     constraints: const BoxConstraints(
                                       maxWidth: 112,

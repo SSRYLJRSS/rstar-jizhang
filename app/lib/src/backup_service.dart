@@ -46,9 +46,6 @@ const String kBackupLastErrorKey = 'backup_last_error';
 /// 备份目录名（作品牌可读目录；新数据落在 R星记账 目录）。
 const String kBackupDirName = 'R星记账备份';
 
-/// 旧品牌目录：只读扫描，改名前的历史备份仍可恢复（新备份不写入）。
-const String kBackupLegacyDirName = '小星记账备份';
-
 /// 自动上传开关。
 const String kAlipanUploadModeKey = 'alipan_upload_mode';
 
@@ -124,19 +121,6 @@ class BackupService {
     }
     _cachedDir = dir.path;
     return dir.path;
-  }
-
-  /// 旧品牌备份目录（存在才返回；只读，供改名前的备份恢复/删除）。
-  static Future<String> legacyBackupDir() async {
-    Directory? base;
-    try {
-      base = await getExternalStorageDirectory();
-    } catch (_) {
-      base = null;
-    }
-    base ??= await getApplicationSupportDirectory();
-    final dir = Directory('${base.path}/$kBackupLegacyDirName');
-    return await dir.exists() ? dir.path : '';
   }
 
   /// 扫描目录内 `.rstar` 文件（只读中央目录探测加密态，不解密内容）。

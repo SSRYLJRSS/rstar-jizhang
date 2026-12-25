@@ -537,7 +537,7 @@ void main() {
       );
     });
 
-    testWidgets('最新记录行有恢复按钮；旧目录行不提供删除', (tester) async {
+    testWidgets('最新记录行有恢复按钮；不再并入旧品牌目录，非最新行支持删除', (tester) async {
       _tallSurface(tester);
       await tester.pumpWidget(
         _app(
@@ -552,7 +552,7 @@ void main() {
               lastMs: 1764000000000,
               bundles: const <RstarFileInfo>[
                 RstarFileInfo(
-                  path: '/tmp/legacy/rstar-20200101-000000.rstar',
+                  path: '/tmp/backups/rstar-20200101-000000.rstar',
                   name: 'rstar-20200101-000000.rstar',
                   sizeBytes: 128,
                   createdMs: 1577836800000,
@@ -570,15 +570,14 @@ void main() {
         find.byKey(const Key('backup-record-restore-latest')),
         findsOneWidget,
       );
-      expect(find.textContaining('Legacy folder'), findsOneWidget);
+      expect(find.textContaining('Legacy folder'), findsNothing);
 
-      // 旧目录行只有恢复，没有删除。
       final menus = find.byType(PopupMenuButton<String>);
       expect(menus, findsOneWidget);
       await tester.tap(menus);
       await tester.pumpAndSettle();
       expect(find.text('Restore'), findsWidgets);
-      expect(find.text('Delete'), findsNothing);
+      expect(find.text('Delete'), findsOneWidget);
     });
   });
 

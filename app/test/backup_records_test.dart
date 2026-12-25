@@ -36,7 +36,7 @@ void main() {
     test('非法日期与无时间戳返回 null', () {
       expect(parseBackupNameMs('rstar-20261340-000000.rstar'), isNull);
       expect(parseBackupNameMs('rstar-backup.rstar'), isNull);
-      expect(parseBackupNameMs('xxjz-20260102-030405.db'), isNotNull);
+      expect(parseBackupNameMs('rstar-20260102-030405.db'), isNotNull);
     });
 
     test('云端 created_at 支持 RFC3339 与空格分隔', () {

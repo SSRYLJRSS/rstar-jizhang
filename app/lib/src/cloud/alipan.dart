@@ -63,9 +63,6 @@ const String kAlipanLastAttemptMsKey = 'alipan_last_attempt_ms';
 /// 云端备份目录名（阿里云盘根目录下；新上传只写这里）。
 const String kAlipanFolderName = 'R星记账备份';
 
-/// 旧品牌云端目录：只读并入列表，改名前的云端备份仍可下载恢复。
-const String kAlipanLegacyFolderName = '小星记账备份';
-
 /// 内置应用凭据（开放平台应用，构建时注入）。
 ///
 /// 终端用户不需要申请自己的 client_id/secret；取值优先级：
@@ -146,16 +143,6 @@ class AlipanFile {
 
   /// 是否目录。
   bool get isFolder => type == 'folder';
-
-  /// 标记为旧目录文件（保留其余元数据）。
-  AlipanFile asLegacy() => AlipanFile(
-    fileId: fileId,
-    name: name,
-    size: size,
-    createdAt: createdAt,
-    type: type,
-    legacyFolder: true,
-  );
 }
 
 /// 一次授权会话：授权地址 + 一次性 state。
@@ -1127,16 +1114,13 @@ class AlipanClient {
     return result();
   }
 
-  /// 列出备份目录内的文件（新→旧）。
-  ///
-  /// 新目录为 `R星记账备份`；旧 `小星记账备份` 目录存在时只读并入（改名兼容，
-  /// 改名前的云端快照仍可恢复），按 file_id 去重后按创建时间倒序。
+  /// 列出备份目录内的文件（新→旧），按 file_id 去重后按创建时间倒序。
   static Future<List<AlipanFile>> listFiles({
     AlipanTransport? transport,
   }) async {
     final token = await _token();
     final drive = await driveId(transport: transport);
-    // 新目录：缓存按路径复核，避免旧手机 folder_id 跨机污染。
+    // 缓存按路径复核，避免旧手机 folder_id 跨机污染。
     final folder = await ensureFolder(transport: transport, verifyCached: true);
     final all = <AlipanFile>[
       ...await listFolderWith(
@@ -1146,32 +1130,6 @@ class AlipanClient {
         folder: folder,
       ),
     ];
-    // 旧品牌目录只读并入（只列 .db/.rstar，打 legacy 标记，不可删、prune 不碰）。
-    final legacy = await getByPath(
-      '/$kAlipanLegacyFolderName',
-      transport: transport,
-      token: token,
-      drive: drive,
-    );
-    if (legacy != null && legacy.isFolder) {
-      try {
-        final files = await listFolderWith(
-          transport ?? debugTransport ?? defaultTransport,
-          token: token,
-          drive: drive,
-          folder: legacy.fileId,
-        );
-        for (final file in files) {
-          final lower = file.name.toLowerCase();
-          if (lower.endsWith('.db') || lower.endsWith('.rstar')) {
-            all.add(file.asLegacy());
-          }
-        }
-      } on AlipanException catch (e) {
-        // 目录在查询与列举之间消失：跳过；其它错误照常上报。
-        if (!isNotFound(e)) rethrow;
-      }
-    }
     return mergeFiles(all);
   }
 
@@ -1403,7 +1361,6 @@ class AlipanClient {
 
   /// 按保留份数清理云端旧备份：`.db` 快照与 `.rstar` 包**分池**，各保留 [keep]。
   ///
-  /// - 旧品牌目录（`legacyFolder`）只读并入，永不参与计数/删除；
   /// - 删除 `.db` 时成对删 `meta/<base>.meta.json`（存在才删，缺失忽略）；
   /// - 分池避免即时上传的快照把手工/加密包挤出保留池。
   static Future<void> prune(int keep) async {
