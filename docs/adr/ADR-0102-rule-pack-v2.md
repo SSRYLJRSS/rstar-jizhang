@@ -2,15 +2,15 @@
 
 - 状态：**已接受（Accepted，2026-12-25）**。owner 已批准 r2 O1–O7 方向及 r3 精简定调（未发版功能不做兼容/迁移/双轨；仅保留已发布 v1.91 公开版升级兼容），并已明确 P1（不做专门迁移，保留官方 ID 冲突防护）与 P2（首次启动提示后弹一次 v2 同意说明，`kRulesFeedConsentVersion` 从 1 起）。
 - 日期：2026-12-25
-- 基线：`origin/main` `103d40c5`（含 77-A `5636d577`、77-B `09617905`、B1–B8/NB1–5 修复、V2-S 报告 `docs/reports/v2-hard-branch-spike.md`）
-- 关联：[ADR-0082](ADR-0082-auto-rule-catalog-and-overrides.md)（规则目录/订阅/覆盖）、[ADR-0084](ADR-0084-rule-pack-v1-freeze-version-binding-and-format-errors.md)（v1 冻结/版本组/格式错误）、[ADR-0099](ADR-0099-official-rule-mirror-fallback.md)（镜像链/同意/自动更新）、[ADR-0100](ADR-0100-rule-source-priority-overlay.md)（来源优先覆盖层与归档恢复）；77-C 预留 ADR-0101；规范正文见 [`docs/rules/v2/rule-pack-v2.md`](../rules/v2/rule-pack-v2.md)；V2-S 报告见 [`docs/reports/v2-hard-branch-spike.md`](../reports/v2-hard-branch-spike.md)。
+- 基线：`origin/main` `103d40c5`（含 77-A `5636d577`、77-B `09617905`、B1–B8/NB1–5 修复与 V2-S 最难题分支验证结论）
+- 关联：[ADR-0082](ADR-0082-auto-rule-catalog-and-overrides.md)（规则目录/订阅/覆盖）、[ADR-0084](ADR-0084-rule-pack-v1-freeze-version-binding-and-format-errors.md)（v1 冻结/版本组/格式错误）、[ADR-0099](ADR-0099-official-rule-mirror-fallback.md)（镜像链/同意/自动更新）、[ADR-0100](ADR-0100-rule-source-priority-overlay.md)（来源优先覆盖层与归档恢复）；77-C 预留 ADR-0101；规范正文见 [`docs/rules/v2/rule-pack-v2.md`](../rules/v2/rule-pack-v2.md)。
 
 ## 背景
 
 1. 77-A 对内置规则（10 App / 29 场景 / 38 规则：23 a11y / 9 notice / 6 OCR）的表达能力审计显示，v1 规则包仅能表达其中 2 条（`alipay.a11y.pay_success`、`mybank.a11y.pay_success` 的标准组合子集），其余 36 条（跨 28 个场景）超出 v1 能力边界。v2 的目标是提供确定性、无脚本、无正则的规则包格式 `rule-pack-v2`，以便在 V2-4 以真实内置为 oracle 重跑 38/38 审计与等价验证（**本 ADR 定稿时尚未执行 v2 审计，不声称 38/38 已完成实测等价**）。
 2. v1 规则包规范及其 9 个冻结文件（`docs/rules/README.md`、`docs/rules/rule-pack-v1.md`、`rule-pack-v1.sha256`、`CHANGELOG.md`、`examples/*`、`test-vectors/*`）与 Skill v1 冻结拷贝属于 v1.91 已发布契约，由 `scripts/check-rule-skill.sh` 固定摘要保护，必须逐字节保持不变。
 3. 77-A 与 77-B 尚未作为公开版本发布给终端用户；真正已发布的旧版本只有 **v1.91 公开版**（无官方订阅、无 `rules_update_state.json`、无规则联网同意、无 v1 官方归档）。owner 2026-12-25 定调（r3）：未发版功能不做兼容、迁移或双轨维护，直接收敛为单轨 v2。
-4. V2-S（`docs/reports/v2-hard-branch-spike.md`）对 3 个最难分支（微信英文 OCR `wechat.ocr.pay_detail_en`、云闪付 25 字段混排详情 `unionpay.a11y.bill_detail`、拼多多后写覆盖/多账户 + 微信通知金额 + `stop` 顺序）完成原型验证，结论为 **ADJUST（采纳方案 A）**：无正则/脚本/未冻结隐式常量需求，需冻结命名内核公式、补充索引扫描/整数比较/节点数组切片/页级 `emit` 语义，并把每规则上限从 `steps ≤ 64`/`selectors ≤ 32` 调整为 `steps ≤ 192`/`selectors ≤ 64`（不改 1 MiB / 200 规则等公共上限）。
+4. V2-S 对 3 个最难分支（微信英文 OCR `wechat.ocr.pay_detail_en`、云闪付 25 字段混排详情 `unionpay.a11y.bill_detail`、拼多多后写覆盖/多账户 + 微信通知金额 + `stop` 顺序）完成原型验证，结论为 **ADJUST（采纳方案 A）**：无正则/脚本/未冻结隐式常量需求，需冻结命名内核公式、补充索引扫描/整数比较/节点数组切片/页级 `emit` 语义，并把每规则上限从 `steps ≤ 64`/`selectors ≤ 32` 调整为 `steps ≤ 192`/`selectors ≤ 64`（不改 1 MiB / 200 规则等公共上限）。
 
 ## 决策
 

@@ -2,7 +2,7 @@
 
 rule-pack: v2 frozen (checksum in rule-pack-v2.sha256)
 
-本文件是 R星记账规则包 v2（`schema: 2`、`minEngine: 2`）的冻结规范正文，也是规则作者、Rust 运行时、Dart 最小封套解析器、Python 校验器/模拟器与共享测试向量的唯一事实源。配套决策见 [ADR-0102](../../adr/ADR-0102-rule-pack-v2.md) 与 V2-S 验证报告 [v2-hard-branch-spike.md](../../reports/v2-hard-branch-spike.md)。
+本文件是 R星记账规则包 v2（`schema: 2`、`minEngine: 2`）的冻结规范正文，也是规则作者、Rust 运行时、Dart 最小封套解析器、Python 校验器/模拟器与共享测试向量的唯一事实源。配套决策见 [ADR-0102](../../adr/ADR-0102-rule-pack-v2.md)（V2-S 最难题分支验证结论已并入 ADR 与本文）。
 
 规范变更须新 ADR（必要时新 `schema` 版本），不得原地改写已冻结语义。修改本文件字节须同步更新同目录 `rule-pack-v2.sha256`（格式：`<64 位小写 hex>  rule-pack-v2.md`，仅 LF 行尾）。本规范不含任何真实账单、商户、截图、凭据或个人数据。
 

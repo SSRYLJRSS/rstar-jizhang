@@ -20,6 +20,6 @@
 ## 关联文档与后续卡片
 
 - 决策记录：[ADR-0102](../../adr/ADR-0102-rule-pack-v2.md)
-- 最难题分支验证：[V2-S spike 报告](../../reports/v2-hard-branch-spike.md)
+- 最难题分支验证：V2-S 结论已并入 [ADR-0102](../../adr/ADR-0102-rule-pack-v2.md) 与规范正文
 - 实施顺序（串行）：V2-0（本目录定稿）→ V2-1（Rust/Python 校验器与 `validation-cases.json`）→ V2-1D（Dart 最小封套）→ V2-2（求值器/内核/闸门与 `simulate-cases.json`）→ V2-3（Skill 1.1.0）→ V2-4（单轨官方 v2 源与 38/38 真实内置 oracle 审计）→ V2-5（golden/分支矩阵/`gate.sh` 接入）→ V2-6（4 条 v2 URL/consent 1/删迁移 API/FRB 与 `.so`）→ V2-6S（随包官方 v2 种子）→ V2-7（77-C 删内置）。
 - 门禁接入：`scripts/check-rule-skill.sh` 已把本目录全部文件纳入 `FROZEN` 固定摘要清单；9 个 v1 冻结文件摘要保持不变。
