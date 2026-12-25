@@ -87,10 +87,10 @@ class BackupSnapshot {
   /// 当前备份目录。
   final String dir;
 
-  /// 旧品牌备份目录（空 = 不存在）。
+  /// 保留字段（兼容既有测试构造参数，不再扫描旧品牌目录）。
   final String legacyDir;
 
-  /// 本地 `.db` 备份记录（新目录 + 旧目录，时间倒序）。
+  /// 本地 `.db` 备份记录（时间倒序）。
   final List<BackupFileDto> files;
 
   /// 是否开启自动备份。
@@ -332,15 +332,6 @@ class _BackupPageState extends State<BackupPage> {
   Future<BackupSnapshot> _loadFromBridge() async {
     final dir = await BackupService.backupDir();
     final list = await listBackups(dir: dir);
-    // 改名兼容：旧「小星记账备份」目录只读并入列表，历史快照可直接恢复/删除
-    final legacy = await BackupService.legacyBackupDir();
-    if (legacy.isNotEmpty) {
-      final old = await listBackups(dir: legacy);
-      if (old.isNotEmpty) {
-        list.addAll(old);
-        list.sort((a, b) => b.createdMs.compareTo(a.createdMs));
-      }
-    }
     final bundles = await BackupService.listRstarFiles(dir);
     final auto = await getConfig(key: kAutoBackupKey);
     final interval =
@@ -370,7 +361,7 @@ class _BackupPageState extends State<BackupPage> {
     }
     return BackupSnapshot(
       dir: dir,
-      legacyDir: legacy,
+      legacyDir: '',
       files: list,
       auto: auto == '1',
       intervalHours: interval,
@@ -1095,10 +1086,7 @@ class _BackupPageState extends State<BackupPage> {
         final result = await _commitDbFromPath(
           path: record.path,
           name: record.name,
-          dirs: <String>[
-            snap.dir,
-            if (snap.legacyDir.isNotEmpty) snap.legacyDir,
-          ],
+          dirs: <String>[snap.dir],
         );
         if (!result.ok) return;
         noticeKey = result.noticeKey;
@@ -1235,10 +1223,7 @@ class _BackupPageState extends State<BackupPage> {
       } else if (record.isRstar) {
         await BackupService.deleteRstarFile(record.path);
       } else {
-        await deleteBackup(
-          dir: record.legacy ? snap.legacyDir : snap.dir,
-          path: record.path,
-        );
+        await deleteBackup(dir: snap.dir, path: record.path);
       }
       await _refreshAll();
     } catch (e) {
@@ -1344,7 +1329,6 @@ class _BackupPageState extends State<BackupPage> {
     localBundles: snap.bundles,
     localDbs: snap.files,
     cloudFiles: _cloud?.files ?? const <AlipanFile>[],
-    legacyDir: snap.legacyDir,
   );
 
   String _recordSubtitle(RstarStrings s, BackupRecord record) {
@@ -1358,7 +1342,6 @@ class _BackupPageState extends State<BackupPage> {
                 : s.backupRecordBundle)
           : s.backupRecordDbSnapshot,
       if (record.isDb) s.cloudRecordLedgerOnly,
-      if (record.legacy) s.cloudRecordLegacy,
       if (record.sizeBytes > 0) _sizeText(record.sizeBytes),
       if (record.detailCount != null) s.backupDetailCount(record.detailCount!),
       if (!record.valid) s.backupFileInvalid,
@@ -1701,7 +1684,6 @@ class _BackupPageState extends State<BackupPage> {
                     value: 'save',
                     child: Text(s.backupSaveAs),
                   ),
-                // 旧目录只读兼容：可恢复，不提供删除
                 if (record.deletable)
                   PopupMenuItem<String>(value: 'delete', child: Text(s.delete)),
               ],

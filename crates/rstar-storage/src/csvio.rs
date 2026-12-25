@@ -614,14 +614,12 @@ fn plan_undo_batch(
 }
 
 /// 撤销一次导入批次（软删该批次明细与其拆分/合并派生行，并重算余额）。
-///
-/// 历史 `source LIKE 'xxjz-%'` 批次为只读历史归档，明确拒绝撤销（ADR-0088）。
 pub fn undo_import_batch(
     conn: &Connection,
     book_id: i64,
     batch_id: i64,
 ) -> Result<usize, StorageError> {
-    let (batch_book, source): (i64, String) = conn
+    let (batch_book, _source): (i64, String) = conn
         .query_row(
             "SELECT book_id, source FROM import_batches WHERE id = ?1 AND deleted = 0",
             [batch_id],
@@ -630,11 +628,6 @@ pub fn undo_import_batch(
         .map_err(|_| StorageError::Invalid("导入批次不存在或已撤销".into()))?;
     if batch_book != book_id {
         return Err(StorageError::Invalid("导入批次不属于当前账本".into()));
-    }
-    if source.starts_with("xxjz-") {
-        return Err(StorageError::Invalid(
-            "历史小星导入批次为只读归档，不支持撤销".into(),
-        ));
     }
     let seed_ids: Vec<i64> = {
         let mut stmt = conn.prepare(

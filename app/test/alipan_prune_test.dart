@@ -97,14 +97,6 @@ void main() {
             type: 'folder',
           );
         }
-        if (filePath == '/$kAlipanLegacyFolderName') {
-          return _file(
-            'legacy-folder',
-            kAlipanLegacyFolderName,
-            createdAt: '',
-            type: 'folder',
-          );
-        }
         if (filePath ==
             '/$kAlipanFolderName/meta/rstar-20260101-000000.meta.json') {
           return _file(
@@ -154,18 +146,6 @@ void main() {
             'next_marker': '',
           };
         }
-        if (parent == 'legacy-folder') {
-          return <String, dynamic>{
-            'items': <Map<String, dynamic>>[
-              _file(
-                'legacy-db-id',
-                'rstar-20251231-000000.db',
-                createdAt: '2025-12-31T00:00:00Z',
-              ),
-            ],
-            'next_marker': '',
-          };
-        }
         return <String, dynamic>{'items': const <dynamic>[], 'next_marker': ''};
       }
       if (path.endsWith('/openFile/delete')) {
@@ -181,7 +161,7 @@ void main() {
     RustLib.dispose();
   });
 
-  test('prune 分池保留：快照与加密包各留 keep 份，旧目录永不删除', () async {
+  test('prune 分池保留：快照与加密包各留 keep 份', () async {
     await AlipanClient.prune(2);
 
     // 两池各自只删最旧的 1 份；删除旧 .db 时成对删 meta。
@@ -190,8 +170,6 @@ void main() {
       'bundle-old-id',
       'meta-old-id',
     });
-    // 旧品牌目录（仅只读并入）不参与计数，也绝不删除。
-    expect(transport.deleted, isNot(contains('legacy-db-id')));
     // 新目录里保留的 2+2 份不被误删。
     expect(transport.deleted, isNot(contains('db-new-id')));
     expect(transport.deleted, isNot(contains('bundle-new-id')));

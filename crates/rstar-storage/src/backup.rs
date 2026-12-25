@@ -17,10 +17,8 @@ use crate::migrate::{current_version, SCHEMA_VERSION};
 use crate::timeutil::{civil_from_days, DAY_MS};
 use crate::StorageError;
 
-/// 备份文件前缀（新备份使用；列表同时识别旧前缀）。
+/// 备份文件前缀。
 pub const BACKUP_PREFIX: &str = "rstar-";
-/// 旧品牌前缀：改名前的备份仍可列出/恢复（只读兼容）。
-pub const LEGACY_BACKUP_PREFIX: &str = "xxjz-";
 /// 恢复前安全副本前缀。
 pub const SAFETY_PREFIX: &str = "rstar-before-restore-";
 /// v12 迁移前安全备份前缀（与恢复安全副本一起排除在备份列表外）。
@@ -29,8 +27,6 @@ pub const V12_SAFETY_PREFIX: &str = "rstar-before-v12-";
 pub const V13_SAFETY_PREFIX: &str = "rstar-v13-safety-";
 /// 待确认迁移 sidecar（与主库同目录；pending 状态由 bridge 写入/清理）。
 pub const MIGRATION_SIDECAR_FILE: &str = "rstar-v12-migration-preview.json";
-/// 旧品牌安全副本前缀（不进列表）。
-pub const LEGACY_SAFETY_PREFIX: &str = "xxjz-before-restore-";
 /// 毫秒/小时/分钟。
 const HOUR_MS: i64 = 3_600_000;
 const MIN_MS: i64 = 60_000;
@@ -537,14 +533,13 @@ pub fn list_snapshots(dir: &Path) -> Result<Vec<BackupInfo>, StorageError> {
     for entry in read {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().to_string();
-        // 只列正式备份（新/旧品牌前缀都识别）；安全副本不进列表
-        let is_backup = name.starts_with(BACKUP_PREFIX) || name.starts_with(LEGACY_BACKUP_PREFIX);
+        // 只列正式备份；安全副本不进列表
+        let is_backup = name.starts_with(BACKUP_PREFIX);
         if !is_backup
             || !name.ends_with(".db")
             || name.starts_with(SAFETY_PREFIX)
             || name.starts_with(V12_SAFETY_PREFIX)
             || name.starts_with(V13_SAFETY_PREFIX)
-            || name.starts_with(LEGACY_SAFETY_PREFIX)
         {
             continue;
         }
@@ -1264,7 +1259,7 @@ fn read_meta(path: &Path, created_ms_hint: i64) -> Result<BackupInfo, StorageErr
     let created = parse_stamp(&name).unwrap_or(created_ms_hint);
     Ok(BackupInfo {
         path: path.to_path_buf(),
-        legacy: name.starts_with(LEGACY_BACKUP_PREFIX),
+        legacy: false,
         name,
         size_bytes: size,
         created_ms: created,
@@ -1506,8 +1501,8 @@ mod tests {
     }
 
     #[test]
-    fn list_snapshots_accepts_legacy_prefix() {
-        // 改名兼容：旧品牌 `xxjz-*.db` 仍能列出；旧安全副本 `xxjz-before-restore-*` 不列
+    fn list_snapshots_rejects_legacy_prefix() {
+        // 旧品牌 `xxjz-*.db` 与旧安全副本 `xxjz-before-restore-*` 均不再列出
         let conn = seeded_conn();
         let dir = temp_dir("legacy_prefix");
         let info = create_snapshot(&conn, &dir, 1_764_000_000_000, "test").unwrap();
@@ -1519,10 +1514,10 @@ mod tests {
         .unwrap();
         let list = list_snapshots(&dir).unwrap();
         let names: Vec<&str> = list.iter().map(|b| b.name.as_str()).collect();
-        assert!(names.contains(&"xxjz-20250101-000000.db"), "旧前缀应可列出");
+        assert!(names.contains(&info.name.as_str()), "现行前缀应可列出");
         assert!(
-            !names.iter().any(|n| n.starts_with("xxjz-before-restore-")),
-            "旧安全副本不应进列表"
+            !names.iter().any(|n| n.starts_with("xxjz-")),
+            "旧品牌前缀及旧安全副本均不应进列表"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1895,7 +1890,7 @@ mod tests {
         let conn = seeded_conn();
         ConfigRepo::new(&conn).set("rp12_probe", "backup").unwrap();
         let src = snapshot_of(&conn, &legacy, "legacy");
-        let legacy_path = legacy.join("xxjz-20250101-000000.db");
+        let legacy_path = legacy.join("rstar-20250101-000000.db");
         std::fs::copy(&src, &legacy_path).unwrap();
         assert!(ensure_inside_roots(&[dir.clone(), legacy.clone()], &legacy_path).is_ok());
         assert!(ensure_inside_roots(std::slice::from_ref(&dir), &legacy_path).is_err());
@@ -1925,17 +1920,13 @@ mod tests {
     }
 
     #[test]
-    fn legacy_snapshot_is_marked_read_only_source() {
+    fn legacy_snapshot_is_excluded_from_listing() {
         let conn = seeded_conn();
         let dir = temp_dir("rp12_legacy_flag");
         let info = create_snapshot(&conn, &dir, 1_764_000_000_000, "t").unwrap();
         std::fs::copy(&info.path, dir.join("xxjz-20250101-000000.db")).unwrap();
-        let legacy = list_snapshots(&dir)
-            .unwrap()
-            .into_iter()
-            .find(|b| b.name.starts_with("xxjz-"))
-            .unwrap();
-        assert!(legacy.legacy);
+        let listed = list_snapshots(&dir).unwrap();
+        assert!(!listed.iter().any(|b| b.name.starts_with("xxjz-")));
         assert!(!info.legacy);
         let _ = std::fs::remove_dir_all(&dir);
     }

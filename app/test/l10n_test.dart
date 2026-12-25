@@ -769,8 +769,6 @@ void main() {
     );
     expect(zh.importStandardTitle, '导入标准账单（CSV / XLSX）');
     expect(en.importStandardTitle, 'Import standard entries (CSV / XLSX)');
-    expect(zh.importLegacyReadOnlyBatch, '历史归档（只读）');
-    expect(en.importLegacyReadOnlyBatch, 'Legacy archive (read-only)');
   });
   test('C4 版本规则卡文案中英成对，无旧格式残留', () {
     expect(zh.autoRulesVersionGroupTitle, '版本规则');

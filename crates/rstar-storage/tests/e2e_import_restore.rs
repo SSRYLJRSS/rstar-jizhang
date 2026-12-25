@@ -236,9 +236,9 @@ fn photo_scan_first_round_no_deletes() {
     let _ = std::fs::remove_dir_all(&photo_root);
 }
 
-/// ⑤ 标准导入批次撤销后，明细软删且余额回零；历史 `xxjz-*` 批次保持只读不可撤销。
+/// ⑤ 标准导入批次撤销后，明细软删且余额回零；不再对 `xxjz-*` 来源做特殊只读拦截。
 #[test]
-fn undo_standard_import_and_keep_legacy_xxjz_readonly() {
+fn undo_standard_import_and_legacy_source_not_blocked() {
     let conn = open_memory().unwrap();
     seed::seed_default_data(&conn).unwrap();
 
@@ -266,7 +266,7 @@ fn undo_standard_import_and_keep_legacy_xxjz_readonly() {
         0
     );
 
-    // 历史 xxjz-* 批次只读保留，不可撤销。
+    // 旧来源名不再特殊拦截为只读归档，按普通批次撤销。
     conn.execute(
         "INSERT INTO import_batches(book_id, source, file_name, created_ms, total, imported, skipped, status, deleted)
          VALUES (?1, 'xxjz-xls', 'legacy.xls', ?2, 1, 1, 0, 1, 0)",
@@ -285,10 +285,8 @@ fn undo_standard_import_and_keep_legacy_xxjz_readonly() {
         ],
     )
     .unwrap();
-    let err = undo_import_batch(&conn, seed::DEFAULT_BOOK_ID, legacy_batch)
-        .unwrap_err()
-        .to_string();
-    assert!(err.contains("只读"), "{err}");
+    let undone_legacy = undo_import_batch(&conn, seed::DEFAULT_BOOK_ID, legacy_batch).unwrap();
+    assert_eq!(undone_legacy, 1);
     let still_live: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM details WHERE import_batch_id = ?1 AND deleted = 0",
@@ -296,7 +294,7 @@ fn undo_standard_import_and_keep_legacy_xxjz_readonly() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(still_live, 1);
+    assert_eq!(still_live, 0);
 }
 
 /// ⑥ 批量软删 → 回收站恢复 → 月度支出合计回到删除前。

@@ -564,7 +564,7 @@ class _FeeApi extends FakeFxApi {
           ),
           ImportBatchDto(
             id: 2,
-            source: 'xxjz-lch',
+            source: 'csv',
             fileName: '',
             createdMs: 1764000000000,
             total: 2,
