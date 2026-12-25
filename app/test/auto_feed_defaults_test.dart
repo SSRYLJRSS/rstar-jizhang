@@ -58,6 +58,27 @@ void main() {
       expect(normalizeOfficialUrl(''), isNull);
       expect(normalizeOfficialUrl(null), isNull);
       expect(normalizeOfficialUrl('https://example.com/${'a' * 2048}'), isNull);
+      // 含 userinfo（@）的 URL 必须拒绝，不能剥离后伪装成官方同源（N2）。
+      expect(
+        normalizeOfficialUrl(
+          'https://attacker@raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v1/official.json',
+        ),
+        isNull,
+      );
+      expect(
+        normalizeOfficialUrl(
+          'https://user:pass@cdn.jsdelivr.net/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v1/official.json',
+        ),
+        isNull,
+      );
+      expect(normalizeOfficialUrl('https://@example.com/a.json'), isNull);
+      expect(
+        isOfficialSubscription(
+          kOfficialPackId,
+          'https://attacker@raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v1/official.json',
+        ),
+        isFalse,
+      );
       // 非白名单（http、其它 host、额外 query/fragment）不得识别为官方源。
       expect(isKnownOfficialSourceUrl('http://cdn.jsdelivr.net/x'), isFalse);
       expect(

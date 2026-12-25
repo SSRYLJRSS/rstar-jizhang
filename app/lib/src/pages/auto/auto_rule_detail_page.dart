@@ -129,10 +129,19 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
     final RuleSourcePreferenceGateway gateway =
         raw as RuleSourcePreferenceGateway;
     setState(() => _sourceBusy = true);
+    final previousByKey = <String, String?>{
+      for (final key in keys)
+        key: _sourcePrefs.preferred
+            .where((item) => item.pkgKey == key)
+            .map((item) => item.packId)
+            .firstOrNull,
+    };
+    final writtenKeys = <String>[];
     try {
       RuleSourcePreferenceDto? latest;
       for (final key in keys) {
         latest = await gateway.setSourcePreference(pkgKey: key, packId: packId);
+        writtenKeys.add(key);
       }
       if (!mounted) return;
       setState(() {
@@ -140,8 +149,23 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
         _sourceBusy = false;
       });
     } catch (_) {
+      // 多包名顺序写失败时尽力回滚已写入的 key，降低部分生效窗口。
+      RuleSourcePreferenceDto? rolledBack;
+      for (final key in writtenKeys.reversed) {
+        try {
+          rolledBack = await gateway.setSourcePreference(
+            pkgKey: key,
+            packId: previousByKey[key],
+          );
+        } catch (_) {
+          // 保留原失败错误并尽力继续回滚其余 key。
+        }
+      }
       if (!mounted) return;
-      setState(() => _sourceBusy = false);
+      setState(() {
+        if (rolledBack != null) _sourcePrefs = rolledBack;
+        _sourceBusy = false;
+      });
       _toast(stringsOf(context).autoRulesSourceWriteFailed);
     }
   }

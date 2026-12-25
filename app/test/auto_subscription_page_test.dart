@@ -1,4 +1,7 @@
 // 订阅页官方规则卡、同意说明分层、撤回/重同意与导航 widget 测试（77-A）。
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
@@ -995,4 +998,180 @@ void main() {
       before.subscriptionFor(kOfficialPackId).autoUpdate,
     );
   });
+
+  testWidgets('B5: 总开关关闭时同意/重新同意按钮禁用且不弹同意框', (WidgetTester tester) async {
+    NetworkGate.instance.overrideForTest(enabled: false);
+    final h1 = _ArchiveHarness(initial: RulesUpdateState.defaults());
+    await tester.pumpWidget(_app(_archiveTab(h1)));
+    await tester.pumpAndSettle();
+    final consentBtn = tester.widget<FilledButton>(
+      find.byKey(const ValueKey<String>('rules_consent_open')),
+    );
+    expect(consentBtn.onPressed, isNull);
+    expect(
+      find.byKey(const ValueKey<String>('rules_consent_disabled_offline')),
+      findsOneWidget,
+    );
+
+    final withdrawn = RulesUpdateState.defaults()
+      ..consentDecision = 'withdrawn'
+      ..consentVersion = kRulesFeedConsentVersion
+      ..consentGeneration = 2;
+    final h2 = _ArchiveHarness(initial: withdrawn);
+    await tester.pumpWidget(
+      _app(_archiveTab(h2, key: const ValueKey<String>('withdrawn-gate-off'))),
+    );
+    await tester.pumpAndSettle();
+    final reagreeBtn = tester.widget<FilledButton>(
+      find.byKey(const ValueKey<String>('rules_official_reagree')),
+    );
+    expect(reagreeBtn.onPressed, isNull);
+    expect(
+      find.byKey(const ValueKey<String>('rules_reagree_disabled_offline')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('B6: 在途检查时撤回按钮仍可点击并落盘真实 store', (WidgetTester tester) async {
+    late Directory dir;
+    late RulesUpdateStateStore store;
+    final initial = _agreedInstalled(version: 1);
+    await tester.runAsync(() async {
+      dir = await Directory.systemTemp.createTemp('rstar-b6-widget-');
+      store = RulesUpdateStateStore(
+        filePathProvider: () async => '${dir.path}/rules_update_state.json',
+      );
+      await store.save(initial);
+    });
+    addTearDown(() async {
+      await tester.runAsync(() async {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      });
+    });
+    final gateway = sched.FakeOfficialGateway();
+    final gate = Completer<FetchedBytes>();
+    final fetcher = _CompleterFetcher(gate.future);
+    final scheduler = RulesFeedScheduler(
+      gateway: gateway,
+      store: store,
+      fetcher: fetcher,
+      nowMsProvider: () async => 1760000000000,
+    );
+    await tester.runAsync(() => scheduler.ensureLoaded());
+    await tester.pumpWidget(
+      _app(
+        AutoSubscriptionTab(
+          gateway: gateway,
+          scheduler: scheduler,
+          onImported: () async {},
+          onChanged: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('rules_official_check_update')),
+    );
+    await tester.pump();
+    expect(scheduler.isBusy, isTrue);
+    final withdrawBtn = tester.widget<OutlinedButton>(
+      find.byKey(const ValueKey<String>('rules_official_withdraw')),
+    );
+    expect(withdrawBtn.onPressed, isNotNull);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('rules_official_withdraw')),
+    );
+    await tester.pump();
+    expect(scheduler.state?.consentDecision, 'withdrawn');
+    for (var i = 0; i < 40; i++) {
+      await tester.pump();
+      final done = await tester.runAsync(() async {
+        final ok = (await store.load()).state.consentDecision == 'withdrawn';
+        if (!ok) await Future<void>.delayed(const Duration(milliseconds: 25));
+        return ok;
+      });
+      if (done == true) break;
+    }
+    gate.complete(const FetchedBytes(errorCode: 'network_error'));
+    await tester.pumpAndSettle();
+    final persisted = await tester.runAsync(
+      () async => (await store.load()).state,
+    );
+    expect(persisted!.consentDecision, 'withdrawn');
+    expect(persisted.consentGeneration, initial.consentGeneration + 1);
+    expect(persisted.official.updateHistory, isEmpty);
+  });
+
+  testWidgets('B7: 未同意/已撤回时禁用链接导入与第三方检查更新菜单', (WidgetTester tester) async {
+    final h = _ArchiveHarness(initial: RulesUpdateState.defaults());
+    h.gateway.entries.add(
+      sched.entryOf(
+        fileKey: 'third-key',
+        id: 'third.pack',
+        sourceUrl: 'https://example.com/third.json',
+        version: 1,
+      ),
+    );
+    await tester.pumpWidget(_app(_archiveTab(h)));
+    await tester.pumpAndSettle();
+    final linkBtn = tester.widget<OutlinedButton>(
+      find.byKey(const ValueKey<String>('auto_sub_import_link')),
+    );
+    expect(linkBtn.onPressed, isNull);
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_link_disabled_reason')),
+      findsOneWidget,
+    );
+    final menuFinder = find.byKey(
+      const ValueKey<String>('auto_sub_menu_third-key'),
+    );
+    await tester.ensureVisible(menuFinder);
+    await tester.pumpAndSettle();
+    await tester.tap(menuFinder);
+    await tester.pumpAndSettle();
+    final menuItem = tester.widget<PopupMenuItem<dynamic>>(
+      find.byKey(const ValueKey<String>('auto_sub_check_update_third-key')),
+    );
+    expect(menuItem.enabled, isFalse);
+  });
+
+  testWidgets('NB-3: 非白名单官方来源不展示归档恢复按钮', (WidgetTester tester) async {
+    final h = _ArchiveHarness(initial: _agreedInstalled(version: 3));
+    h.gateway.entries.add(
+      sched.entryOf(
+        fileKey: 'official-key',
+        id: kOfficialPackId,
+        sourceUrl: 'https://example.com/old-official.json',
+        version: 3,
+      ),
+    );
+    h.gateway.archives = const <RuleSubscriptionArchiveDto>[
+      RuleSubscriptionArchiveDto(
+        version: 2,
+        packName: 'Official',
+        packSha256: 'b',
+        appCount: 2,
+        ruleCount: 12,
+      ),
+    ];
+    await tester.pumpWidget(_app(_archiveTab(h)));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('rules_official_stale_source_warning')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('rules_official_archives_toggle')),
+      findsNothing,
+    );
+  });
+}
+
+class _CompleterFetcher implements SubscriptionFetcher {
+  _CompleterFetcher(this.future);
+
+  final Future<FetchedBytes> future;
+
+  @override
+  Future<FetchedBytes> fetch(String url) => future;
 }

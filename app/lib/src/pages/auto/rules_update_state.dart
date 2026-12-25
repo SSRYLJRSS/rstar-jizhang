@@ -462,6 +462,9 @@ class RulesUpdateStateStore {
   /// 状态文件路径提供器（仅测试注入；null 用应用 support 目录）。
   final Future<String> Function()? filePathProvider;
 
+  Future<void> _saveQueue = Future<void>.value();
+  static int _saveSeq = 0;
+
   /// 取状态文件路径。
   Future<String> stateFilePath() async {
     final custom = filePathProvider;
@@ -566,13 +569,21 @@ class RulesUpdateStateStore {
     }
   }
 
-  /// 原子写状态：临时文件 + rename；失败保留旧文件。
-  Future<void> save(RulesUpdateState state) async {
+  /// 原子写状态：串行队列 + 唯一临时文件 + rename；失败保留旧文件。
+  Future<void> save(RulesUpdateState state) {
+    final run = _saveQueue.then((_) => _saveUnsafe(state));
+    _saveQueue = run.catchError((_) {});
+    return run;
+  }
+
+  Future<void> _saveUnsafe(RulesUpdateState state) async {
     final path = await stateFilePath();
     final target = File(path);
     final parent = target.parent;
     await parent.create(recursive: true);
-    final tmp = File('$path.tmp');
+    final tmp = File(
+      '$path.${DateTime.now().microsecondsSinceEpoch}.${_saveSeq++}.tmp',
+    );
     final payload = utf8.encode(
       '${const JsonEncoder.withIndent('  ').convert(state.toJson())}\n',
     );
@@ -582,10 +593,9 @@ class RulesUpdateStateStore {
       await tmp.rename(target.path);
       return;
     }
-    final bak = File('$path.bak');
-    try {
-      if (await bak.exists()) await bak.delete();
-    } catch (_) {}
+    final bak = File(
+      '$path.${DateTime.now().microsecondsSinceEpoch}.${_saveSeq++}.bak',
+    );
     await target.rename(bak.path);
     try {
       await tmp.rename(target.path);

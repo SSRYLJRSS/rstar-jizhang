@@ -127,6 +127,7 @@ class FakeOfficialGateway implements OfficialRulesGateway {
   final List<SubscriptionEntry> updatedEntries = <SubscriptionEntry>[];
   int listCalls = 0;
   int reloadCalls = 0;
+  Object? listError;
   SubscriptionUpdateResult updateResult =
       const SubscriptionUpdateResult.upToDate();
 
@@ -141,6 +142,7 @@ class FakeOfficialGateway implements OfficialRulesGateway {
   @override
   Future<List<SubscriptionEntry>> listSubscriptions() async {
     listCalls++;
+    if (listError != null) throw listError!;
     return List<SubscriptionEntry>.of(entries);
   }
 
@@ -1277,6 +1279,100 @@ void main() {
       expect(sub.lastErrorCode, '');
       expect(sub.lastSuccessMs, h.now);
       expect(sub.nextRetryMs, rulesFeedNormalNextMs(h.now, 'example.pack'));
+    });
+
+    test('B5: 总开关关闭时 acceptConsent/declineConsent 零写入零请求', () async {
+      final h = Harness();
+      addTearDown(h.dispose);
+      NetworkGate.instance.overrideForTest(enabled: false);
+      final beforeAgreed = await h.scheduler.acceptConsent(triggerImport: true);
+      expect(beforeAgreed.consentDecision, 'none');
+      expect(beforeAgreed.consentGeneration, 0);
+      expect(h.fetcher.urls, isEmpty);
+      final afterDecline = await h.scheduler.declineConsent();
+      expect(afterDecline.consentDecision, 'none');
+      expect(afterDecline.consentGeneration, 0);
+      expect(await File(h.path).exists(), isFalse);
+    });
+
+    test('B6: 并发 store.save 串行无临时文件残留', () async {
+      final h = Harness();
+      addTearDown(h.dispose);
+      await Future.wait(<Future<void>>[
+        for (var i = 0; i < 10; i++)
+          h.store.save(
+            RulesUpdateState.defaults()
+              ..consentDecision = i == 9 ? 'withdrawn' : 'agreed'
+              ..consentGeneration = i + 1,
+          ),
+      ]);
+      final persisted = (await h.store.load()).state;
+      expect(persisted.consentDecision, 'withdrawn');
+      expect(persisted.consentGeneration, 10);
+      final leftovers = h.dir
+          .listSync()
+          .where((e) => e.path.endsWith('.tmp') || e.path.endsWith('.bak'))
+          .toList();
+      expect(leftovers, isEmpty);
+    });
+
+    test('B8: 官方订阅禁用/损坏/列出失败时 runDue 零请求 fail-closed', () async {
+      final h = Harness();
+      addTearDown(h.dispose);
+      await h.seedAgreed(officialInstalled: true, officialAutoUpdate: true);
+      h.gateway.entries.add(
+        entryOf(
+          fileKey: 'official-key',
+          id: kOfficialPackId,
+          sourceUrl: officialUrl,
+          version: 1,
+          enabled: false,
+        ),
+      );
+      expect(await h.scheduler.runDue(), 0);
+      expect(h.fetcher.urls, isEmpty);
+
+      // 官方 wrapper 损坏同样不自动请求。
+      h.gateway.entries
+        ..clear()
+        ..add(
+          const SubscriptionEntry(
+            fileKey: 'official-key',
+            valid: false,
+            errorCode: 'invalid_json',
+            id: kOfficialPackId,
+            displayName: '',
+            packName: '',
+            version: 0,
+            enabled: true,
+            sourceKind: 'link',
+            sourceUrl: officialUrl,
+            sourceFileName: null,
+            updateBaseUrl: null,
+            importedAtMs: 0,
+            updatedAtMs: 0,
+            appCount: 0,
+            ruleCount: 0,
+          ),
+        );
+      expect(await h.scheduler.runDue(), 0);
+      expect(h.fetcher.urls, isEmpty);
+
+      // listSubscriptions 抛错 → fail-closed，官方与第三方都不跑。
+      h.gateway.listError = const AutoSubException('storage_error');
+      h.gateway.entries
+        ..clear()
+        ..add(
+          entryOf(
+            fileKey: 'official-key',
+            id: kOfficialPackId,
+            sourceUrl: officialUrl,
+            version: 1,
+            enabled: true,
+          ),
+        );
+      expect(await h.scheduler.runDue(), 0);
+      expect(h.fetcher.urls, isEmpty);
     });
   });
 }

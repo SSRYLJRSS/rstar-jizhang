@@ -89,12 +89,10 @@ pub fn normalize_official_url(raw: &str) -> Option<String> {
     let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let authority = &rest[..authority_end];
     let after = &rest[authority_end..];
-    if authority.is_empty() {
+    if authority.is_empty() || authority.contains('@') {
         return None;
     }
-    let hostport = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host)| host);
+    let hostport = authority;
     if hostport.starts_with('[') {
         let close = hostport.find(']')?;
         let host = hostport[..=close].to_ascii_lowercase();
@@ -670,6 +668,23 @@ pub fn list_official_subscription_archives(
     if pack_id != OFFICIAL_PACK_ID {
         return Err("official_archive_not_allowed".to_string());
     }
+    let target = wrapper_path(rules_dir, pack_id);
+    match std::fs::read(&target) {
+        Ok(bytes) => {
+            let Ok(old) = parse_wrapper_bytes(&bytes) else {
+                return Err("official_archive_not_allowed".to_string());
+            };
+            if old.pack.id != pack_id
+                || !is_official_subscription(&old.pack.id, old.source_url.as_deref())
+            {
+                return Err("official_archive_not_allowed".to_string());
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Vec::new());
+        }
+        Err(_) => return Err("storage_conflict".to_string()),
+    }
     let mut out = Vec::new();
     for (version, path) in archive_versions(rules_dir, pack_id) {
         let Ok(meta) = std::fs::symlink_metadata(&path) else {
@@ -1122,6 +1137,12 @@ pub fn update_pack(
     let text = serialize_wrapper(&wrapper);
     validate_limits(rules_dir, &target, text.len())?;
     replace_file_atomic(&target, text.as_bytes())?;
+    let read_back =
+        parse_wrapper_bytes(&std::fs::read(&target).map_err(|_| "storage_error".to_string())?)
+            .map_err(|_| "storage_error".to_string())?;
+    if read_back != wrapper {
+        return Err("storage_error".to_string());
+    }
     archive_official_wrapper(rules_dir, &wrapper);
     clear_subscription_caches();
     Ok(wrapper)
@@ -3262,6 +3283,22 @@ mod tests {
             Some("https://example.com/a/b?x=1#f")
         );
         assert_eq!(normalize_official_url("http://example.com/a"), None);
+        assert_eq!(
+            normalize_official_url(
+                "https://attacker@raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v1/official.json"
+            ),
+            None
+        );
+        assert_eq!(
+            normalize_official_url(
+                "https://user:pass@cdn.jsdelivr.net/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v1/official.json"
+            ),
+            None
+        );
+        assert_eq!(
+            normalize_official_url("https://@example.com/official.json"),
+            None
+        );
     }
 
     #[test]
@@ -3666,5 +3703,39 @@ mod tests {
             .map(|a| a.version)
             .collect();
         assert_eq!(versions, vec![2, 1]);
+    }
+
+    #[test]
+    fn list_official_archives_matches_restore_official_source_guard() {
+        reset_watched_state_for_tests();
+        let dir = temp_dir("official-archive-guard");
+        // 未安装官方订阅时返回空列表（避免首次加载噪音错误）。
+        assert!(list_official_subscription_archives(&dir, OFFICIAL_PACK_ID)
+            .unwrap()
+            .is_empty());
+        // 非白名单来源占用官方 ID 时，list 与 restore 一致返回 official_archive_not_allowed。
+        let stale = official_pack_json(1);
+        let (pack, pack_json, pack_sha256) = parse_pack_raw(stale.as_bytes()).unwrap();
+        let wrapper = SubscriptionWrapper {
+            storage_version: 1,
+            enabled: true,
+            imported_at_ms: 1000,
+            updated_at_ms: 1000,
+            source_kind: "link".to_string(),
+            source_url: Some("https://example.com/old-official.json".to_string()),
+            source_file_name: None,
+            update_base_url: None,
+            display_name: Some("Old Official".to_string()),
+            pack,
+            pack_json,
+            pack_sha256,
+        };
+        let target = wrapper_path(&dir, OFFICIAL_PACK_ID);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(&target, serialize_wrapper(&wrapper)).unwrap();
+        assert_eq!(
+            list_official_subscription_archives(&dir, OFFICIAL_PACK_ID).unwrap_err(),
+            "official_archive_not_allowed"
+        );
     }
 }

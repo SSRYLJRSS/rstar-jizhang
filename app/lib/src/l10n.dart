@@ -377,6 +377,7 @@ abstract class RstarStrings {
   String get rulesOfficialSubAutoUpdate;
   String get rulesOfficialManualDisabledOffline;
   String get rulesOfficialManualDisabledWithdrawn;
+  String get rulesConsentRequiredForNetwork;
   String get rulesOfficialUpdating;
   String rulesOfficialUpdatedTo(String version);
   String rulesOfficialImportedVersion(String version);
@@ -5728,6 +5729,8 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get rulesOfficialManualDisabledWithdrawn => '已撤回规则联网同意，不再发起规则请求。';
   @override
+  String get rulesConsentRequiredForNetwork => '请先在官方规则卡片查看说明并同意，再进行联网检查或链接导入。';
+  @override
   String get rulesOfficialUpdating => '正在检查更新…';
   @override
   String rulesOfficialUpdatedTo(String version) => '已更新到版本 $version';
@@ -10824,6 +10827,9 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get rulesOfficialManualDisabledWithdrawn =>
       'Rule-network consent is withdrawn; no new rule requests will be sent.';
+  @override
+  String get rulesConsentRequiredForNetwork =>
+      'Review and agree in the official rules card before checking updates or importing links.';
   @override
   String get rulesOfficialUpdating => 'Checking for updates…';
   @override

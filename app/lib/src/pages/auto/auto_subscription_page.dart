@@ -66,6 +66,7 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
   List<String> _warnings = const <String>[];
   RulesFeedScheduler? _scheduler;
   bool _officialBusy = false;
+  bool _withdrawing = false;
   bool _officialDetailsExpanded = false;
   bool _officialHistoryExpanded = false;
   bool _officialArchivesExpanded = false;
@@ -566,8 +567,10 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
 
   Future<void> _openConsentDialog(RulesFeedScheduler scheduler) async {
     if (_officialBusy || scheduler.isBusy) return;
+    if (!NetworkGate.instance.enabled) return;
     final agree = await showRulesConsentDialog(context);
     if (!mounted) return;
+    if (!NetworkGate.instance.enabled) return;
     setState(() {
       _officialBusy = true;
       _officialActionError = null;
@@ -624,9 +627,9 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
   }
 
   Future<void> _withdrawRulesConsent(RulesFeedScheduler scheduler) async {
-    if (_officialBusy || scheduler.isBusy) return;
+    if (_withdrawing) return;
     setState(() {
-      _officialBusy = true;
+      _withdrawing = true;
       _officialActionError = null;
     });
     try {
@@ -644,8 +647,30 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
         );
       }
     } finally {
-      if (mounted) setState(() => _officialBusy = false);
+      if (mounted) setState(() => _withdrawing = false);
     }
+  }
+
+  bool get _rulesConsentActive {
+    final scheduler = _scheduler;
+    if (scheduler == null) return true;
+    return scheduler.state?.hasCurrentConsent ?? false;
+  }
+
+  String _rulesConsentBlockedCode() {
+    final scheduler = _scheduler;
+    if (scheduler == null) return '';
+    final state = scheduler.state;
+    if (state != null && state.consentDecision == 'withdrawn') {
+      return 'withdrawn';
+    }
+    return state?.hasCurrentConsent == true ? '' : 'not_agreed';
+  }
+
+  ConsentGuard? _manualConsentGuard() {
+    final scheduler = _scheduler;
+    if (scheduler == null) return null;
+    return scheduler.createConsentGuard();
   }
 
   Widget _officialCard(
@@ -874,13 +899,25 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
           alignment: Alignment.centerLeft,
           child: FilledButton(
             key: const ValueKey<String>('rules_consent_open'),
-            onPressed: busy
-                ? null
-                : () => unawaited(_openConsentDialog(scheduler)),
+            onPressed: gateOn && !busy
+                ? () => unawaited(_openConsentDialog(scheduler))
+                : null,
             child: Text(s.rulesOfficialConsentOpen),
           ),
         ),
       );
+      if (!gateOn) {
+        children.add(const SizedBox(height: Tokens.s4));
+        children.add(
+          Text(
+            s.rulesOfficialManualDisabledOffline,
+            key: const ValueKey<String>('rules_consent_disabled_offline'),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        );
+      }
     }
 
     if (withdrawn) {
@@ -890,13 +927,25 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
           alignment: Alignment.centerLeft,
           child: FilledButton(
             key: const ValueKey<String>('rules_official_reagree'),
-            onPressed: busy
-                ? null
-                : () => unawaited(_openConsentDialog(scheduler)),
+            onPressed: gateOn && !busy
+                ? () => unawaited(_openConsentDialog(scheduler))
+                : null,
             child: Text(s.rulesOfficialReagree),
           ),
         ),
       );
+      if (!gateOn) {
+        children.add(const SizedBox(height: Tokens.s4));
+        children.add(
+          Text(
+            s.rulesOfficialManualDisabledOffline,
+            key: const ValueKey<String>('rules_reagree_disabled_offline'),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        );
+      }
       children.add(const SizedBox(height: Tokens.s4));
       children.add(
         Text(
@@ -932,7 +981,7 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
             ),
             OutlinedButton(
               key: const ValueKey<String>('rules_official_withdraw'),
-              onPressed: busy
+              onPressed: _withdrawing
                   ? null
                   : () => unawaited(_withdrawRulesConsent(scheduler)),
               child: Text(s.rulesOfficialWithdraw),
@@ -1055,6 +1104,7 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     }
 
     if (installed &&
+        !staleOfficial &&
         widget.gateway is OfficialArchiveGateway &&
         _officialArchives.isNotEmpty) {
       children.add(
@@ -1227,6 +1277,9 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
 
   Widget _introCard(BuildContext context, RstarStrings s) {
     final theme = Theme.of(context);
+    final gateOn = NetworkGate.instance.enabled;
+    final consentOk = _rulesConsentActive;
+    final blockedCode = _rulesConsentBlockedCode();
     return AppCard(
       padding: const EdgeInsets.all(Tokens.s16),
       child: Column(
@@ -1244,7 +1297,7 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
               ),
               OutlinedButton.icon(
                 key: const ValueKey<String>('auto_sub_import_link'),
-                onPressed: NetworkGate.instance.enabled
+                onPressed: gateOn && consentOk
                     ? () => unawaited(_importFromLink())
                     : null,
                 icon: const Icon(Icons.link_outlined, size: Tokens.iconMd),
@@ -1252,6 +1305,16 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
               ),
             ],
           ),
+          if (gateOn && !consentOk && blockedCode.isNotEmpty) ...<Widget>[
+            const SizedBox(height: Tokens.s8),
+            Text(
+              subscriptionErrorText(blockedCode, s),
+              key: const ValueKey<String>('auto_sub_link_disabled_reason'),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
           const SizedBox(height: Tokens.s8),
           Text(
             s.autoSubSourcePriorityBackupNote,
@@ -1550,7 +1613,9 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
                             'auto_sub_check_update_${entry.fileKey}',
                           ),
                           value: _SubMenuAction.checkUpdate,
-                          enabled: NetworkGate.instance.enabled,
+                          enabled:
+                              NetworkGate.instance.enabled &&
+                              _rulesConsentActive,
                           child: Text(s.autoSubMenuCheckUpdate),
                         ),
                       if (!corrupt)
@@ -1718,12 +1783,33 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
       _toast(s.autoSubErrorNetworkDisabled);
       return;
     }
+    final guard = _manualConsentGuard();
+    if (guard != null) {
+      final block = await guard();
+      if (!mounted) return;
+      if (block != null) {
+        _toast(subscriptionErrorText(block, s));
+        return;
+      }
+    }
     setState(() => _busyKeys.add(entry.fileKey));
     try {
-      final result = await widget.gateway.updateSubscription(
-        entry,
-        confirmAnchor: _confirmAnchor,
-      );
+      final raw = widget.gateway;
+      final SubscriptionUpdateResult result;
+      if (guard != null && raw is ConsentAwareUpdateGateway) {
+        final ConsentAwareUpdateGateway consentGateway =
+            raw as ConsentAwareUpdateGateway;
+        result = await consentGateway.updateSubscriptionWithConsent(
+          entry,
+          confirmAnchor: _confirmAnchor,
+          consentGuard: guard,
+        );
+      } else {
+        result = await widget.gateway.updateSubscription(
+          entry,
+          confirmAnchor: _confirmAnchor,
+        );
+      }
       if (!mounted) return;
       switch (result.outcome) {
         case UpdateOutcome.upToDate:
@@ -1745,8 +1831,10 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
             _lastErrors[entry.fileKey] = code;
           });
           _toast(
-            code == 'network_disabled'
-                ? s.autoSubErrorNetworkDisabled
+            code == 'network_disabled' ||
+                    code == 'withdrawn' ||
+                    code == 'not_agreed'
+                ? subscriptionErrorText(code, s)
                 : s.autoSubUpdateFailed,
           );
       }
@@ -1757,8 +1845,10 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
         _lastErrors[entry.fileKey] = code;
       });
       _toast(
-        code == 'network_disabled'
-            ? s.autoSubErrorNetworkDisabled
+        code == 'network_disabled' ||
+                code == 'withdrawn' ||
+                code == 'not_agreed'
+            ? subscriptionErrorText(code, s)
             : s.autoSubUpdateFailed,
       );
     } finally {
@@ -1973,6 +2063,15 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
       _toast(s.autoSubErrorNetworkDisabled);
       return;
     }
+    final guard = _manualConsentGuard();
+    if (guard != null) {
+      final block = await guard();
+      if (!mounted) return;
+      if (block != null) {
+        _toast(subscriptionErrorText(block, s));
+        return;
+      }
+    }
     final imported = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -1992,6 +2091,14 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     if (!NetworkGate.instance.enabled) {
       return _ImportSubmit.error(s.autoSubErrorNetworkDisabled);
     }
+    final guard = _manualConsentGuard();
+    if (guard != null) {
+      final block = await guard();
+      if (!mounted) return const _ImportSubmit.stay();
+      if (block != null) {
+        return _ImportSubmit.error(subscriptionErrorText(block, s));
+      }
+    }
     final url = rawUrl.trim();
     if (!isValidHttpsUrl(url)) {
       return _ImportSubmit.error(s.autoSubInvalidUrl);
@@ -2002,13 +2109,30 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     }
     ParsedPack parsed;
     try {
-      parsed = await widget.gateway.fetchLinkPack(url);
+      final raw = widget.gateway;
+      if (guard != null && raw is ConsentAwareUpdateGateway) {
+        final ConsentAwareUpdateGateway consentGateway =
+            raw as ConsentAwareUpdateGateway;
+        parsed = await consentGateway.fetchLinkPackWithConsent(
+          url,
+          consentGuard: guard,
+        );
+      } else {
+        parsed = await widget.gateway.fetchLinkPack(url);
+      }
     } catch (e) {
       return _ImportSubmit.error(subscriptionErrorText(errorCodeOf(e), s));
     }
     if (!mounted) return const _ImportSubmit.stay();
     if (!NetworkGate.instance.enabled) {
       return _ImportSubmit.error(s.autoSubErrorNetworkDisabled);
+    }
+    if (guard != null) {
+      final block = await guard();
+      if (!mounted) return const _ImportSubmit.stay();
+      if (block != null) {
+        return _ImportSubmit.error(subscriptionErrorText(block, s));
+      }
     }
     if (parsed.id == kOfficialPackId && !isKnownOfficialSourceUrl(url)) {
       return _ImportSubmit.error(s.autoSubOfficialConflict);
@@ -2040,6 +2164,13 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     if (!mounted) return const _ImportSubmit.stay();
     if (!NetworkGate.instance.enabled) {
       return _ImportSubmit.error(s.autoSubErrorNetworkDisabled);
+    }
+    if (guard != null) {
+      final block = await guard();
+      if (!mounted) return const _ImportSubmit.stay();
+      if (block != null) {
+        return _ImportSubmit.error(subscriptionErrorText(block, s));
+      }
     }
     try {
       final result = await widget.gateway.importPack(

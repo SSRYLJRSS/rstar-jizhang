@@ -1412,4 +1412,67 @@ void main() {
       ),
     );
   });
+
+  test(
+    'B7: 真实 AutoSubscriptionUpdater 在途撤回时零写入/不 replacePack/不 reload',
+    () async {
+      var consentBlock = null as String?;
+      var replaceCalls = 0;
+      var reloadCalls = 0;
+      final wroteWrappers = <List<int>>[];
+      final initialWrapper = utf8.encode(_wrapper(updateBaseUrl: 'null'));
+      final entry = _entry(
+        sourceKind: 'file',
+        sourceUrl: null,
+        sourceFileName: 'rules.json',
+        updateUrl: 'https://example.com/rules.json',
+      );
+      final fetcher = _DelayedConsentFetcher(
+        bytes: _packBytes(_pack(version: 2)),
+        onFetch: () => consentBlock = 'withdrawn',
+      );
+      final updater = AutoSubscriptionUpdater(
+        readWrapperBytes: (String _) async => List<int>.of(initialWrapper),
+        writeWrapperBytes: (String _, List<int> bytes) async {
+          wroteWrappers.add(List<int>.of(bytes));
+        },
+        replacePack: (List<int> _) async {
+          replaceCalls++;
+        },
+        reload: () async {
+          reloadCalls++;
+          return const SubscriptionMutationResult(
+            warnings: <String>[],
+            snapshotVersion: 2,
+          );
+        },
+        fetcher: fetcher,
+        consentGuard: () async => consentBlock,
+      );
+      final result = await updater.update(
+        entry,
+        confirmAnchor: (UpdateAnchorPrompt _) async => true,
+      );
+      expect(result.outcome, UpdateOutcome.failed);
+      expect(result.errorCode, 'withdrawn');
+      expect(replaceCalls, 0);
+      expect(reloadCalls, 0);
+      // 锚点写入后若在途撤回，必须回滚到初始 wrapper 字节。
+      expect(wroteWrappers.last, initialWrapper);
+    },
+  );
+}
+
+class _DelayedConsentFetcher implements SubscriptionFetcher {
+  _DelayedConsentFetcher({required this.bytes, required this.onFetch});
+
+  final List<int> bytes;
+  final void Function() onFetch;
+
+  @override
+  Future<FetchedBytes> fetch(String url) async {
+    await Future<void>.delayed(Duration.zero);
+    onFetch();
+    return FetchedBytes(status: 200, bytes: bytes);
+  }
 }

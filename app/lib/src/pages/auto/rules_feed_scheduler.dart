@@ -231,6 +231,8 @@ class RulesFeedScheduler extends ChangeNotifier {
   RulesUpdateState? _state;
   RulesUpdateLoadResult? _loadResult;
   bool _opBusy = false;
+  int _withdrawInFlight = 0;
+  Future<void> _stateQueue = Future<void>.value();
 
   /// 当前内存状态（未载入前 null）。
   RulesUpdateState? get state => _state;
@@ -242,6 +244,19 @@ class RulesFeedScheduler extends ChangeNotifier {
   bool get isBusy => _opBusy;
 
   Future<int> _nowMs() => _nowMsProvider();
+
+  Future<T> _serializeState<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    final next = _stateQueue.then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    _stateQueue = next.catchError((_) {});
+    return completer.future;
+  }
 
   /// 载入状态（幂等；首次失败也回落默认，不抛出）。
   Future<RulesUpdateState> ensureLoaded() async {
@@ -268,11 +283,22 @@ class RulesFeedScheduler extends ChangeNotifier {
     return ensureLoaded();
   }
 
-  Future<void> _persist(RulesUpdateState next) async {
-    _state = next;
-    notifyListeners();
-    await _store.save(next);
-  }
+  Future<bool> _persist(RulesUpdateState next, {int? expectedGeneration}) =>
+      _serializeState<bool>(() async {
+        if (expectedGeneration != null) {
+          if (_withdrawInFlight > 0) return false;
+          final current = _state;
+          if (current == null ||
+              !current.hasCurrentConsent ||
+              current.consentGeneration != expectedGeneration) {
+            return false;
+          }
+        }
+        _state = next;
+        notifyListeners();
+        await _store.save(next);
+        return true;
+      });
 
   bool get _gateEnabled => NetworkGate.instance.enabled;
 
@@ -288,8 +314,26 @@ class RulesFeedScheduler extends ChangeNotifier {
     }
   }
 
+  /// 创建供第三方联网/更新使用的同意与代次复检守卫。
+  ConsentGuard createConsentGuard({int? pinnedGeneration}) {
+    final captured = pinnedGeneration ?? _state?.consentGeneration;
+    return () async {
+      if (!await _guardNetwork()) return 'network_disabled';
+      if (_withdrawInFlight > 0) return 'withdrawn';
+      final current = _state;
+      if (current == null) return 'not_agreed';
+      if (current.consentDecision == 'withdrawn') return 'withdrawn';
+      if (!current.hasCurrentConsent) return 'not_agreed';
+      if (captured != null && current.consentGeneration != captured) {
+        return 'withdrawn';
+      }
+      return null;
+    };
+  }
+
   Future<bool> _active(int generation) async {
     if (!await _guardNetwork()) return false;
+    if (_withdrawInFlight > 0) return false;
     final current = _state;
     return current != null &&
         current.hasCurrentConsent &&
@@ -354,10 +398,35 @@ class RulesFeedScheduler extends ChangeNotifier {
       if (!await _guardNetwork()) return 0;
       if (!await _active(gen)) return 0;
       final now = await _nowMs();
+      // 先读取实际订阅 wrapper 并 fail-closed：无法列出/验证时不做任何自动更新（B8）。
+      List<SubscriptionEntry> entries;
+      try {
+        entries = await gateway.listSubscriptions();
+      } catch (_) {
+        return 0;
+      }
+      if (!await _active(gen)) return 0;
+      SubscriptionEntry? officialEntry;
+      for (final entry in entries) {
+        if (entry.id == kOfficialPackId) {
+          officialEntry = entry;
+          break;
+        }
+      }
       final items = <_DueItem>[];
       final officialSub = initial.subscriptionFor(kOfficialPackId);
+      final bool officialWrapperOk = officialEntry != null
+          ? officialEntry.valid &&
+                officialEntry.enabled &&
+                isOfficialSubscription(
+                  officialEntry.id,
+                  officialEntry.sourceUrl,
+                )
+          : (!initial.official.installed &&
+                initial.official.firstImportPending);
       final officialEligible =
           officialSub.autoUpdate &&
+          officialWrapperOk &&
           (initial.official.firstImportPending || initial.official.installed);
       if (officialEligible) {
         final due = rulesFeedNextDueMs(
@@ -379,13 +448,6 @@ class RulesFeedScheduler extends ChangeNotifier {
           );
         }
       }
-      List<SubscriptionEntry> entries = const <SubscriptionEntry>[];
-      try {
-        entries = await gateway.listSubscriptions();
-      } catch (_) {
-        entries = const <SubscriptionEntry>[];
-      }
-      if (!await _active(gen)) return 0;
       for (final entry in entries) {
         final id = entry.id;
         if (id == null ||
@@ -464,12 +526,24 @@ class RulesFeedScheduler extends ChangeNotifier {
       preWrapper = null;
     }
     if (!await _active(generation)) return;
+    final guard = createConsentGuard(pinnedGeneration: generation);
     SubscriptionUpdateResult result;
     try {
-      result = await gateway.updateSubscription(
-        entry,
-        confirmAnchor: (UpdateAnchorPrompt _) async => false,
-      );
+      final raw = gateway;
+      if (raw is ConsentAwareUpdateGateway) {
+        final ConsentAwareUpdateGateway consentGateway =
+            raw as ConsentAwareUpdateGateway;
+        result = await consentGateway.updateSubscriptionWithConsent(
+          entry,
+          confirmAnchor: (UpdateAnchorPrompt _) async => false,
+          consentGuard: guard,
+        );
+      } else {
+        result = await gateway.updateSubscription(
+          entry,
+          confirmAnchor: (UpdateAnchorPrompt _) async => false,
+        );
+      }
     } catch (e) {
       result = SubscriptionUpdateResult.failed(errorCodeOf(e));
     }
@@ -496,12 +570,19 @@ class RulesFeedScheduler extends ChangeNotifier {
           nextRetryMs: rulesFeedNormalNextMs(now, id),
           lastErrorCode: '',
         );
-        await _persist(next);
+        final saved = await _persist(next, expectedGeneration: generation);
+        if (!saved) {
+          await _restoreWrapper(entry.fileKey, preWrapper);
+        }
       case UpdateOutcome.cancelled:
         break;
       case UpdateOutcome.failed:
         final code = result.errorCode ?? 'storage_error';
-        if (code == 'network_disabled') break;
+        if (code == 'network_disabled' ||
+            code == 'withdrawn' ||
+            code == 'not_agreed') {
+          break;
+        }
         final nextCount = sub.failureCount + 1;
         next.subscriptions[id] = sub.copyWith(
           autoUpdate: sub.autoUpdate,
@@ -513,7 +594,7 @@ class RulesFeedScheduler extends ChangeNotifier {
               : 0,
           lastErrorCode: code,
         );
-        await _persist(next);
+        await _persist(next, expectedGeneration: generation);
     }
   }
 
@@ -843,7 +924,11 @@ class RulesFeedScheduler extends ChangeNotifier {
       nextRetryMs: next.nextRetryMs,
       lastErrorCode: '',
     );
-    await _persist(next);
+    final saved = await _persist(next, expectedGeneration: generation);
+    if (!saved) {
+      if (rollbackOnInactive != null) await rollbackOnInactive();
+      return _inactiveResult();
+    }
     return RulesFeedUpdateResult(
       outcome: result,
       version: historyVersion,
@@ -892,7 +977,8 @@ class RulesFeedScheduler extends ChangeNotifier {
       nextRetryMs: next.nextRetryMs,
       lastErrorCode: code,
     );
-    await _persist(next);
+    final saved = await _persist(next, expectedGeneration: generation);
+    if (!saved) return _inactiveResult();
     return RulesFeedUpdateResult(
       outcome: 'failed',
       errorCode: code,
@@ -902,50 +988,84 @@ class RulesFeedScheduler extends ChangeNotifier {
     );
   }
 
-  /// 写入同意（先原子落盘，再尝试自动导入/检查；总开关关闭时不发起请求）。
+  /// 写入同意（先检查总开关，再原子落盘并尝试自动导入/检查）。
+  ///
+  /// 总开关关闭时零写入、零网络，原样返回当前状态（B5）。
   Future<RulesUpdateState> acceptConsent({bool triggerImport = true}) async {
     await ensureLoaded();
+    if (!_gateEnabled) return _state!;
     final now = await _nowMs();
-    final next = _state!.withConsentAgreed(now, kRulesFeedConsentVersion);
-    await _persist(next);
-    if (triggerImport) {
+    if (!_gateEnabled) return _state!;
+    final saved = await _serializeState<RulesUpdateState>(() async {
+      if (!_gateEnabled) return _state!;
+      final next = _state!.withConsentAgreed(now, kRulesFeedConsentVersion);
+      _state = next;
+      notifyListeners();
+      await _store.save(next);
+      return next;
+    });
+    if (triggerImport && saved.hasCurrentConsent && _gateEnabled) {
       await checkOfficial();
     }
     return _state!;
   }
 
-  /// 写入拒绝（当前版本不再自动弹窗；零网络）。
+  /// 写入拒绝（当前版本不再自动弹窗；总开关关闭时零写入、零网络）。
   Future<RulesUpdateState> declineConsent() async {
     await ensureLoaded();
+    if (!_gateEnabled) return _state!;
     final now = await _nowMs();
-    final next = _state!.withConsentDeclined(now, kRulesFeedConsentVersion);
-    await _persist(next);
-    return _state!;
+    if (!_gateEnabled) return _state!;
+    return _serializeState<RulesUpdateState>(() async {
+      if (!_gateEnabled) return _state!;
+      final next = _state!.withConsentDeclined(now, kRulesFeedConsentVersion);
+      _state = next;
+      notifyListeners();
+      await _store.save(next);
+      return next;
+    });
   }
 
-  /// 撤回规则联网同意（代次递增；不删除 last-good/历史；在途请求随即作废）。
+  /// 撤回规则联网同意（代次递增；不删除 last-good/历史；在途请求立即作废）。
   Future<RulesUpdateState> withdrawConsent() async {
-    await ensureLoaded();
-    final now = await _nowMs();
-    final next = _state!.withConsentWithdrawn(now);
-    await _persist(next);
-    return _state!;
+    _withdrawInFlight++;
+    try {
+      await ensureLoaded();
+      final now = await _nowMs();
+      return await _serializeState<RulesUpdateState>(() async {
+        final next = _state!.withConsentWithdrawn(now);
+        _state = next;
+        notifyListeners();
+        await _store.save(next);
+        return next;
+      });
+    } finally {
+      _withdrawInFlight--;
+    }
   }
 
   /// 全局自动更新开关（只影响定时检查，不影响手动检查/不撤回同意）。
   Future<void> setAutoUpdate(bool enabled) async {
     await ensureLoaded();
-    final next = _state!.copy()..autoUpdate = enabled;
-    await _persist(next);
+    await _serializeState<void>(() async {
+      final next = _state!.copy()..autoUpdate = enabled;
+      _state = next;
+      notifyListeners();
+      await _store.save(next);
+    });
   }
 
   /// 单订阅自动更新开关。
   Future<void> setSubscriptionAutoUpdate(String packId, bool enabled) async {
     await ensureLoaded();
-    final next = _state!.copy();
-    final sub = next.subscriptionFor(packId);
-    next.subscriptions[packId] = sub.copyWith(autoUpdate: enabled);
-    await _persist(next);
+    await _serializeState<void>(() async {
+      final next = _state!.copy();
+      final sub = next.subscriptionFor(packId);
+      next.subscriptions[packId] = sub.copyWith(autoUpdate: enabled);
+      _state = next;
+      notifyListeners();
+      await _store.save(next);
+    });
   }
 }
 

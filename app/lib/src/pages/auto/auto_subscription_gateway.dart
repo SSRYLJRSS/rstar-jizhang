@@ -95,6 +95,28 @@ abstract class OfficialRulesGateway implements AutoSubscriptionGateway {
   Future<void> writeSubscriptionWrapperBytes(String fileKey, List<int> bytes);
 }
 
+/// 规则联网同意/代次守卫：返回 null 表示允许继续，否则返回稳定阻断码
+/// （`network_disabled` / `withdrawn` / `not_agreed`）。
+typedef ConsentGuard = Future<String?> Function();
+
+/// 支持同意代次复检的订阅联网网关（77-A B7）。
+///
+/// 与 [AutoSubscriptionGateway] 分离，避免破坏既有测试替身；真实网关同时实现。
+abstract class ConsentAwareUpdateGateway {
+  /// 带同意/代次守卫的链接拉取（请求前与返回后复检）。
+  Future<ParsedPack> fetchLinkPackWithConsent(
+    String url, {
+    required ConsentGuard consentGuard,
+  });
+
+  /// 带同意/代次守卫的订阅检查/更新（每个 await、写锚点、replacePack、reload 前复检）。
+  Future<SubscriptionUpdateResult> updateSubscriptionWithConsent(
+    SubscriptionEntry entry, {
+    required AnchorConfirm confirmAnchor,
+    required ConsentGuard consentGuard,
+  });
+}
+
 /// 官方订阅来源迁移与历史归档恢复边界（77-B）。
 ///
 /// 与 [OfficialRulesGateway] 分开，既有测试替身无需实现；真实网关同时实现两者。
@@ -241,6 +263,7 @@ class AutoSubscriptionUpdater {
     required this.replacePack,
     required this.reload,
     required this.fetcher,
+    this.consentGuard,
   });
 
   /// 读取 wrapper 原始字节。
@@ -259,10 +282,13 @@ class AutoSubscriptionUpdater {
   /// 订阅抓取器。
   final SubscriptionFetcher fetcher;
 
+  /// 可选的同意状态与代次复检守卫；生效时每个 await/写入/reload 前复检。
+  final ConsentGuard? consentGuard;
+
   /// 执行检查/全量更新；replacePack 之前失败保留旧包与旧锚点。
   ///
-  /// replacePack 成功后包已经是本地已提交状态，之后的本地 reload 不再因总开关
-  /// 翻转而把 wrapper 回滚，否则会出现“报失败但新包已生效”的不一致。
+  /// 仅当未注入 [consentGuard] 且 replacePack 已成功后，本地 reload 不再因
+  /// 总开关翻转回滚；注入 [consentGuard] 时在 reload 前仍复检同意与代次。
   Future<SubscriptionUpdateResult> update(
     SubscriptionEntry entry, {
     required AnchorConfirm confirmAnchor,
@@ -271,6 +297,12 @@ class AutoSubscriptionUpdater {
       await NetworkGate.instance.guard();
     } on NetworkDisabledException {
       return const SubscriptionUpdateResult.failed('network_disabled');
+    }
+    if (consentGuard != null) {
+      final initialBlock = await consentGuard!();
+      if (initialBlock != null) {
+        return SubscriptionUpdateResult.failed(initialBlock);
+      }
     }
     if (!entry.valid || entry.id == null) {
       return const SubscriptionUpdateResult.failed('not_found');
@@ -284,10 +316,14 @@ class AutoSubscriptionUpdater {
       return const SubscriptionUpdateResult.failed('storage_error');
     }
     List<int>? preRequestWrapper;
+    final List<int>? initialWrapperSnapshot = wrapperBytes == null
+        ? null
+        : List<int>.of(wrapperBytes);
     var currentAnchor = entry.updateBaseUrl;
 
-    Future<void> restorePreRequest() async {
-      final previous = preRequestWrapper;
+    Future<void> restorePreRequest({bool includeInitial = false}) async {
+      final previous =
+          preRequestWrapper ?? (includeInitial ? initialWrapperSnapshot : null);
       if (previous == null) return;
       try {
         await writeWrapperBytes(entry.fileKey, previous);
@@ -296,12 +332,21 @@ class AutoSubscriptionUpdater {
       }
     }
 
-    Future<SubscriptionUpdateResult?> requireNetwork() async {
+    Future<SubscriptionUpdateResult?> requireNetwork({
+      bool includeInitial = false,
+    }) async {
       try {
         await NetworkGate.instance.guard();
       } on NetworkDisabledException {
-        await restorePreRequest();
+        await restorePreRequest(includeInitial: includeInitial);
         return const SubscriptionUpdateResult.failed('network_disabled');
+      }
+      if (consentGuard != null) {
+        final block = await consentGuard!();
+        if (block != null) {
+          await restorePreRequest(includeInitial: includeInitial);
+          return SubscriptionUpdateResult.failed(block);
+        }
       }
       return null;
     }
@@ -508,6 +553,10 @@ class AutoSubscriptionUpdater {
       }
       return SubscriptionUpdateResult.failed(errorCodeOf(e));
     }
+    if (consentGuard != null) {
+      final blockedBeforeReload = await requireNetwork(includeInitial: true);
+      if (blockedBeforeReload != null) return blockedBeforeReload;
+    }
     try {
       final mutation = await reload();
       return SubscriptionUpdateResult.updated(
@@ -522,7 +571,10 @@ class AutoSubscriptionUpdater {
 
 /// 真实订阅网关（bridge + filesDir + HttpClient）。
 class BridgeAutoSubscriptionGateway
-    implements OfficialRulesGateway, OfficialArchiveGateway {
+    implements
+        OfficialRulesGateway,
+        OfficialArchiveGateway,
+        ConsentAwareUpdateGateway {
   /// 创建网关；依赖可注入（测试用临时目录与假 bridge/抓取器）。
   BridgeAutoSubscriptionGateway({
     Future<String> Function()? rulesDirProvider,
@@ -671,16 +723,36 @@ class BridgeAutoSubscriptionGateway
   Future<PickedFile> pickFile() => PlatformChannel.pickFile();
 
   @override
-  Future<ParsedPack> fetchLinkPack(String url) async {
+  Future<ParsedPack> fetchLinkPack(String url) =>
+      _fetchLinkPackInternal(url, consentGuard: null);
+
+  @override
+  Future<ParsedPack> fetchLinkPackWithConsent(
+    String url, {
+    required ConsentGuard consentGuard,
+  }) => _fetchLinkPackInternal(url, consentGuard: consentGuard);
+
+  Future<ParsedPack> _fetchLinkPackInternal(
+    String url, {
+    required ConsentGuard? consentGuard,
+  }) async {
     await _guardSubscriptionNetwork();
+    if (consentGuard != null) {
+      final block = await consentGuard();
+      if (block != null) throw AutoSubException(block);
+    }
     final trimmed = url.trim();
     if (!isValidHttpsUrl(trimmed)) {
       throw const AutoSubException('invalid_url');
     }
     final fetched = await _fetcher.fetch(trimmed);
+    await _guardSubscriptionNetwork();
+    if (consentGuard != null) {
+      final block = await consentGuard();
+      if (block != null) throw AutoSubException(block);
+    }
     final error = fetchErrorCode(fetched);
     if (error != null) throw AutoSubException(error);
-    await _guardSubscriptionNetwork();
     return parseSubscriptionPack(fetched.bytes);
   }
 
@@ -850,6 +922,25 @@ class BridgeAutoSubscriptionGateway
     required String packId,
     required int version,
   }) async {
+    // 跨文件一致性（NB-2）：恢复前尽力快照 wrapper，状态文件写入失败时回滚 wrapper。
+    String? rulesDir;
+    File? wrapperFile;
+    List<int>? preWrapper;
+    try {
+      rulesDir = await _rulesDirOrThrow();
+      final dtos = await _listDtos();
+      for (final dto in dtos) {
+        if (dto.id == packId) {
+          wrapperFile = File(_wrapperPath(rulesDir, dto.fileKey));
+          if (await wrapperFile.exists()) {
+            preWrapper = await wrapperFile.readAsBytes();
+          }
+          break;
+        }
+      }
+    } catch (_) {
+      preWrapper = null;
+    }
     RuleSubscriptionDto restored;
     try {
       restored = await _archiveRestorer(packId: packId, version: version);
@@ -860,8 +951,8 @@ class BridgeAutoSubscriptionGateway
     // 恢复是显式用户动作：默认暂挂官方订阅自动更新并记录 restored 历史，
     // 下次到期不会自动把旧版换回远端最新版；用户可在官方卡重新开启。
     try {
-      final rulesDir = await _rulesDirOrThrow();
-      final store = await _stateStoreFor(rulesDir);
+      final effectiveRulesDir = rulesDir ?? await _rulesDirOrThrow();
+      final store = await _stateStoreFor(effectiveRulesDir);
       final loaded = await store.load();
       final next = loaded.state.copy();
       next.official.installed = true;
@@ -879,6 +970,14 @@ class BridgeAutoSubscriptionGateway
       );
       await store.save(next);
     } catch (_) {
+      if (wrapperFile != null && preWrapper != null) {
+        try {
+          await _replaceFileAtomic(wrapperFile, preWrapper);
+          await _reloader();
+        } catch (_) {
+          // 尽力回滚；保留原 storage_error。
+        }
+      }
       throw const AutoSubException('storage_error');
     }
     return _reload();
@@ -898,6 +997,27 @@ class BridgeAutoSubscriptionGateway
   Future<SubscriptionUpdateResult> updateSubscription(
     SubscriptionEntry entry, {
     required AnchorConfirm confirmAnchor,
+  }) => _updateSubscriptionInternal(
+    entry,
+    confirmAnchor: confirmAnchor,
+    consentGuard: null,
+  );
+
+  @override
+  Future<SubscriptionUpdateResult> updateSubscriptionWithConsent(
+    SubscriptionEntry entry, {
+    required AnchorConfirm confirmAnchor,
+    required ConsentGuard consentGuard,
+  }) => _updateSubscriptionInternal(
+    entry,
+    confirmAnchor: confirmAnchor,
+    consentGuard: consentGuard,
+  );
+
+  Future<SubscriptionUpdateResult> _updateSubscriptionInternal(
+    SubscriptionEntry entry, {
+    required AnchorConfirm confirmAnchor,
+    required ConsentGuard? consentGuard,
   }) async {
     String rulesDir;
     try {
@@ -920,6 +1040,7 @@ class BridgeAutoSubscriptionGateway
       },
       reload: _reload,
       fetcher: _fetcher,
+      consentGuard: consentGuard,
     );
     return updater.update(entry, confirmAnchor: confirmAnchor);
   }
@@ -933,17 +1054,21 @@ Future<void> _guardSubscriptionNetwork() async {
   }
 }
 
+int _replaceAtomicSeq = 0;
+
 Future<void> _replaceFileAtomic(File target, List<int> bytes) async {
   final parent = target.parent;
   await parent.create(recursive: true);
-  final tmp = File('${target.path}.tmp');
+  final suffix =
+      '${DateTime.now().microsecondsSinceEpoch}.${_replaceAtomicSeq++}';
+  final tmp = File('${target.path}.$suffix.tmp');
   await tmp.writeAsBytes(bytes, flush: true);
   final hadOld = await target.exists();
   if (!hadOld) {
     await tmp.rename(target.path);
     return;
   }
-  final bak = File('${target.path}.bak');
+  final bak = File('${target.path}.$suffix.bak');
   try {
     if (await bak.exists()) await bak.delete();
   } catch (_) {}

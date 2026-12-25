@@ -62,6 +62,8 @@ String subscriptionErrorText(String? code, RstarStrings s) {
     'archive_corrupt' => s.autoSubErrorArchiveCorrupt,
     'invalid_pkg_key' => s.autoRulesSourceWriteFailed,
     'invalid_pack_id' => s.autoRulesSourceWriteFailed,
+    'withdrawn' => s.rulesOfficialManualDisabledWithdrawn,
+    'not_agreed' => s.rulesConsentRequiredForNetwork,
     'not_found' => s.autoSubErrorNotFound,
     'invalid_url' => s.autoSubInvalidUrl,
     _ => s.autoSubErrorGeneric,

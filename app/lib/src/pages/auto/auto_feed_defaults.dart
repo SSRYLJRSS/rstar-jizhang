@@ -41,14 +41,21 @@ const String kRulesFeedAccept = 'application/json';
 
 /// 归一化官方 URL：trim、scheme/host 小写、去默认 443 端口，保留精确 path/query/fragment。
 ///
-/// 非法/非 https 返回 null；不猜别名、不改写重定向后的 URL。
+/// 非法、非 https 或含 userinfo（`@`）返回 null；不猜别名、不改写重定向后的 URL。
 String? normalizeOfficialUrl(String? raw) {
   if (raw == null) return null;
   final trimmed = raw.trim();
   if (trimmed.isEmpty || trimmed.length > 2048) return null;
+  final schemeEnd = trimmed.indexOf('://');
+  if (schemeEnd <= 0) return null;
+  final rest = trimmed.substring(schemeEnd + 3);
+  final authorityEnd = rest.indexOf(RegExp(r'[/?#]'));
+  final authority = authorityEnd < 0 ? rest : rest.substring(0, authorityEnd);
+  if (authority.isEmpty || authority.contains('@')) return null;
   final uri = Uri.tryParse(trimmed);
   if (uri == null) return null;
   if (uri.scheme.toLowerCase() != 'https' || uri.host.isEmpty) return null;
+  if (uri.userInfo.isNotEmpty) return null;
   final host = uri.host.toLowerCase();
   final port = uri.hasPort && uri.port != 443 ? ':${uri.port}' : '';
   final path = uri.path;
