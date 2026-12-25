@@ -31,7 +31,7 @@
 2. **类型与来源输入**：`emit.amount` 只接受 `amountCents` 类型变量（禁止把已为分的值二次交 `parse`/`builtinMoney`，杜绝 100 倍错账）。模板 `{var}` 必需、缺失失败；`{var?}` 缺失展开为空串；支持 `{var.field}` 与 `{var[i].field}`（完整文法、下标类型与越界语义见规范正文）；`amountCents` 序列化为固定两位小数 `X.XX`（保留负号），`int` 为十进制。每个 `source` 的运行值类型（含 `notice.texts: array<string>` 与 `notice.title`/`notice.body: string|missing`）与每个 `op` 的输入/输出类型表均在规范正文逐项冻结。
 3. **命名冻结内核（双端向量锁定，规则不可改语义）**：
    - `bareCents`：整节点 `^\d+\.\d{2}$`、无符号、严格正数（微信红包独立金额）。
-   - `dotTwo`：整节点恰两位小数尾（前置清洗由规则 `transform` 完成）。
+   - `dotTwo`：自身先 `trim` 并剥离可选前导符号（`-`/`−`/`－` 或 `+`/`＋`），校验无符号主体恰两位小数尾后调用 `toCents`（受 `999,999,900` 分上限约束）。
    - `builtinMoney`：`alipay.rs::find_amount` + `common.rs::is_amount_text`/`parse_amount`（标签优先→符号/小数→裸整数；年份/单号邻行排除；0 元延后；四舍五入；绝对值上限 `999,999,900` 分）。
    - `notificationAmount`：通知独立分层金额核（标签优先→仅 `¥`/`￥` 符号且前后段无跳过词→小数兜底；无标点段内跳过词会否决该段金额；V2-S 实证不可混用 `builtinMoney`）。
    - `extractNumber`（`others::extract_number`：首个小数否则整数，无符号、无上限）与 `toCents`（`others::to_cents`/`is_amount_text`）分别命名。
@@ -42,7 +42,7 @@
    - `packetSender`：去尾 `"的红包"` 且非空。
    - `unionpaySplitNode`：顺序敏感的 25 字段词表、`replace(f, " " + f)` 切分、`skipNext`、段分支优先级与跨段状态 `{kind,account,account2,remark,shop,amount,found}`；金额须为独立段。
    - `pddSplitPay`：基于 `labelIndex` 检查 2 行 `名称：¥金额`，`multi=true` 时仅放弃赋值账户，**不得清空既有账户、不得阻断草稿、不得写成 `validate stop`**。
-   - `categoryFor`：消费 `defs` 中的 `mapping.rs` 全量顺序敏感分类表（transfer/borrow/income/expense）与餐时分派（`4..=9` 早餐、`10..=14` 午餐、`15..=20` 晚餐、其余 夜宵）。
+   - `categoryFor`：优先消费 `defs.tables` 保留键中的顺序敏感分类表，未声明时使用规范附录冻结的默认表（含 `category-expense-default.md` 147 条全量顺序表）与餐时分派（`4..=9` 早餐、`10..=14` 午餐、`15..=20` 晚餐、其余 夜宵）。
 4. **账户归一发生点**：golden 以 `ParseOutcome` 全字段比较，规则须复刻内置归一发生点——支付宝/网商在规则 `map` 内归一（如 `余额`/`账户余额` → `支付宝`）；微信通用规则保留 `find_account` 原值（`零钱`/`零钱通`，归一在 bridge `auto.rs::canonical_account_name`）；微信红包直接输出长名（`微信零钱`/`微信零钱通`）；拼多多收尾 `多多钱包余额` → `多多钱包`。
 5. **`emit.type` / `pageKind` / `hour`**：`emit.type` 保持字面量（`expense|income|transfer`），多方向用 `branch` 分路 `emit`；`pageKind` 缺省由 `type` 派生；`byHour` 时间源冻结为事件 `PageInput.hour`（v2 不重算）。
 

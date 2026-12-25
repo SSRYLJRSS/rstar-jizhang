@@ -76,11 +76,12 @@ FROZEN = {
     "test-vectors/simulate-cases.json": "879aa8d06833a5e0f37f6a5bf1998e3cad7d71e72ebdda39d77182eb94a875c3",
     "test-vectors/validation-cases.json": "53b015dc8679258ccc65cd39f5c92996b8fad7e0786dcbac4ebe742c2838850f",
     # V2-0 rule-pack-v2 frozen baseline (9 v1 entries above unchanged)
-    "v2/README.md": "d138e9a2f929d324e96fab94402512eb7da9c6f193b04bb95448df168e4d9461",
-    "v2/rule-pack-v2.md": "d1002fd8f9d1fb679f4f8abda5ca322723de96c786f31bf8cce87d49cada0154",
-    "v2/rule-pack-v2.sha256": "2050b87ab419814478b072f454c6394f6980d7e473371f7acd89940be1a4a198",
-    "v2/examples/full-features.json": "b79a8b2b902142fccb5bd9b0c5523a1004e4c1c7a86abb5c5380810bcf533d91",
+    "v2/README.md": "8908d7b24db06a3f8616477fab3ff8d162ac050ae3b8b287df8a4cb52848416f",
+    "v2/rule-pack-v2.md": "5f5214b773ca27a37cc221c5e94789b0cbd02a7b534c955de7121f893396ea77",
+    "v2/rule-pack-v2.sha256": "654703bbbcb5a60552d0706e2ce5ab9bfd62173b41567432865532892c32bbc3",
+    "v2/examples/full-features.json": "1c594f11333659f4680353d351e3539eb989827ea835ef016670030c06c70858",
     "v2/examples/minimal.json": "1dcf74b00572ac583296ec196a5ca18ed087446a89730b486c2697ad84e10603",
+    "v2/references/category-expense-default.md": "8db990c239524ae5489b39b5557bdf9f8c6f055d71029dba1871c2d4693803b6",
     "v2/test-vectors/README.md": "6af4bdff75013d94a93c8d7f2e1e1c1c4888aa29ce83c9cc07849302e6637fa4",
     "v2/test-vectors/schema-cases.skeleton.json": "b06a559ce7c913936b16e5c18b543a4ccc75f96f94bd4599c8f41112fd5bdc88",
 }

@@ -11,6 +11,7 @@
 - [`examples/minimal.json`](examples/minimal.json)：最小可用 `schema: 2` 合成示例（单 App、单场景、单 `a11y` 规则）。
 - [`examples/full-features.json`](examples/full-features.json)：全特性合成示例，覆盖全部 11 原语族、有界 `branch`、命名冻结内核引用、`afterIndex`/`matchedIndex`/`intCmp`/`sliceFromNode`/`afterAnyKey`、`emit.empty`、`emit.sourcePolicy`、`a11y`/`notice`/`ocr` 三模式及嵌套模板路径。
 - [`test-vectors/README.md`](test-vectors/README.md) 与 [`test-vectors/schema-cases.skeleton.json`](test-vectors/schema-cases.skeleton.json)：测试向量骨架，指向 V2-1 产出的 `validation-cases.json` 与 V2-2 产出的 `simulate-cases.json`。
+- [`references/category-expense-default.md`](references/category-expense-default.md)：`categoryFor` 冻结默认 `categoryExpense` 顺序表（147 条全量，供 Rust/Python 双端与 V2-4 审计直接使用）。
 
 ## 合成数据与包名说明
 
