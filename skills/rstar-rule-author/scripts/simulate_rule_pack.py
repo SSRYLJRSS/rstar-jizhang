@@ -16,6 +16,7 @@ from rule_common import (  # noqa: E402
     MAX_FIXTURE_BYTES,
     MAX_JSON_BYTES,
     RuleError,
+    ji64,
     parse_error_detail,
     parse_raw,
 )
@@ -24,8 +25,9 @@ from rule_sim import (  # noqa: E402
     parse_fixture_value,
     parse_overrides_value,
     simulate_packs,
+    simulate_v2_packs,
 )
-from rule_validate import compile_pack  # noqa: E402
+from rule_validate import compile_pack, compile_v2_pack  # noqa: E402
 
 USAGE = "usage: simulate_rule_pack.py --pack <file> --fixture <file> [--overrides <file>] [--json]"
 
@@ -134,7 +136,19 @@ def main(argv):
 
     try:
         pack_value = parse_raw(pack_raw, MAX_JSON_BYTES)
-        compiled = compile_pack(pack_value)
+        schema_value = (
+            pack_value.get("schema") if isinstance(pack_value, dict) else None
+        )
+        is_v2 = ji64(schema_value) == 2 or (
+            isinstance(schema_value, int)
+            and not isinstance(schema_value, bool)
+            and schema_value == 2
+        )
+        if is_v2:
+            compile_v2_pack(pack_value)
+            compiled = None
+        else:
+            compiled = compile_pack(pack_value)
     except RuleError as exc:
         emit_content_error(exc.code, exc.field, exc.detail, as_json)
         return 1
@@ -145,7 +159,11 @@ def main(argv):
             raise RuleError("invalid_json", "fixture", "fixture case must be object")
         if "fixture" not in fixture_value:
             raise RuleError("invalid_json", "fixture", "missing fixture object")
-        fixture = parse_fixture_value(fixture_value["fixture"])
+        fixture = (
+            fixture_value["fixture"]
+            if is_v2
+            else parse_fixture_value(fixture_value["fixture"])
+        )
 
         if overrides_raw is not None:
             overrides_value = parse_raw(overrides_raw, MAX_FIXTURE_BYTES)
@@ -160,7 +178,16 @@ def main(argv):
         emit_content_error(exc.code, exc.field, exc.detail, as_json)
         return 1
 
-    result = simulate_packs([(0, compiled)], fixture, overrides)
+    try:
+        if is_v2:
+            result = simulate_v2_packs(
+                [(0, pack_value)], fixture, overrides
+            )
+        else:
+            result = simulate_packs([(0, compiled)], fixture, overrides)
+    except RuleError as exc:
+        emit_content_error(exc.code, exc.field, exc.detail, as_json)
+        return 1
     if as_json:
         write_stdout(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
     else:

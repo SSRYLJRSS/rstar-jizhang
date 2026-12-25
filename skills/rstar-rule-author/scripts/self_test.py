@@ -35,6 +35,7 @@ from rule_sim import (  # noqa: E402
     parse_fixture_value,
     parse_overrides_value,
     simulate_packs,
+    simulate_v2_packs,
 )
 from rule_validate import compile_pack, compile_v2_pack, lint_warnings  # noqa: E402
 
@@ -1525,6 +1526,123 @@ def run_v2_validation_if_present(root, kind):
     return (v2_digest, len(cases))
 
 
+def _v2_plain_json(value):
+    if value is None or isinstance(value, (str, bool)):
+        return value
+    number = ji64(value)
+    if number is not None:
+        return number
+    if isinstance(value, list):
+        return [_v2_plain_json(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _v2_plain_json(item) for key, item in value.items()}
+    return value
+
+
+def _v2_strict_equal(expected, actual, path="$"):
+    if isinstance(expected, bool) or isinstance(actual, bool):
+        if type(expected) is not type(actual) or expected != actual:
+            return path
+        return None
+    if expected is None or actual is None:
+        return None if expected is actual else path
+    if isinstance(expected, int) and isinstance(actual, int):
+        return None if expected == actual else path
+    if isinstance(expected, str) and isinstance(actual, str):
+        return None if expected == actual else path
+    if isinstance(expected, list) and isinstance(actual, list):
+        if len(expected) != len(actual):
+            return path
+        for index, (left, right) in enumerate(zip(expected, actual)):
+            mismatch = _v2_strict_equal(
+                left, right, "%s[%d]" % (path, index)
+            )
+            if mismatch is not None:
+                return mismatch
+        return None
+    if isinstance(expected, dict) and isinstance(actual, dict):
+        if set(expected.keys()) != set(actual.keys()):
+            return path
+        for key in expected:
+            mismatch = _v2_strict_equal(
+                expected[key], actual[key], path + "." + key
+            )
+            if mismatch is not None:
+                return mismatch
+        return None
+    return path
+
+
+def run_v2_simulation_if_present(root, kind):
+    if kind != "repo":
+        return None
+    path = os.path.join(
+        root,
+        "docs",
+        "rules",
+        "v2",
+        "test-vectors",
+        "simulate-cases.json",
+    )
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+    except OSError:
+        fail_and_exit("v2-simulate: unreadable")
+    if len(raw) > MAX_JSON_BYTES:
+        fail_and_exit("v2-simulate: file_too_large")
+    try:
+        doc = parse_fixture_text(
+            raw.decode("utf-8"), relaxed_string_limit=True
+        )
+    except (UnicodeDecodeError, RuleError):
+        fail_and_exit("v2-simulate: vector_unreadable")
+    if not isinstance(doc, dict):
+        fail_and_exit("v2-simulate: envelope")
+    if (
+        ji64(doc.get("vectorSchema")) != 2
+        or doc.get("suite") != "simulate"
+        or doc.get("spec") != "rule-pack-v2"
+    ):
+        fail_and_exit("v2-simulate: envelope")
+    cases = doc.get("cases")
+    if not isinstance(cases, list):
+        fail_and_exit("v2-simulate: cases")
+    seen = set()
+    for index, case in enumerate(cases):
+        if not isinstance(case, dict):
+            fail_and_exit("v2-simulate: case_not_object_" + str(index))
+        case_id = case.get("id")
+        if not is_kebab_id(case_id) or case_id in seen:
+            fail_and_exit(
+                "v2-simulate: invalid_or_dup_id_" + str(case_id)
+            )
+        seen.add(case_id)
+        if "packs" not in case or "fixture" not in case or "expect" not in case:
+            fail_and_exit("v2-simulate " + case_id + ": missing_input")
+        try:
+            actual = simulate_v2_packs(
+                case.get("packs"),
+                case.get("fixture"),
+                case.get("overrides"),
+                preferred_pack_id=case.get("preferredPackId"),
+                ruleset=case.get("ruleset"),
+            )
+        except RuleError as exc:
+            fail_and_exit(
+                "v2-simulate " + case_id + ": " + exc.code
+            )
+        expected = _v2_plain_json(case.get("expect"))
+        mismatch = _v2_strict_equal(expected, actual)
+        if mismatch is not None:
+            fail_and_exit(
+                "v2-simulate " + case_id + ": mismatch_at_" + mismatch
+            )
+    return len(cases)
+
+
 def main(argv):
     explicit_root = None
     show_v2 = False
@@ -1560,6 +1678,9 @@ def main(argv):
     assert_evidence_self_tests()
 
     v2_info = run_v2_validation_if_present(root, kind)
+    v2_sim_info = (
+        run_v2_simulation_if_present(root, kind) if show_v2 else None
+    )
 
     write_stdout("rule-pack-v1.md sha256: " + digest)
     write_stdout("validation: %d cases" % len(validation_cases))
@@ -1569,6 +1690,11 @@ def main(argv):
     if show_v2 and v2_info is not None:
         write_stdout("rule-pack-v2.md sha256: " + v2_info[0])
         write_stdout("v2-validation: %d cases" % v2_info[1])
+    if show_v2:
+        if v2_sim_info is None:
+            write_stdout("v2-simulate: skip")
+        else:
+            write_stdout("v2-simulate: %d cases" % v2_sim_info)
     return 0
 
 
