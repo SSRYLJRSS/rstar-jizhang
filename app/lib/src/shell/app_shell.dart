@@ -111,8 +111,14 @@ Future<void> showStartupNoticesSequence({
   }
 }
 
+final Expando<Future<void>> _rulesFeedFlowByScheduler = Expando<Future<void>>(
+  'rulesFeedFlow',
+);
+
 /// 规则联网生命周期流：启动/回前台时检查版本化同意，再触发到期调度。
 ///
+/// 按调度器单飞防重（回前台 `resumed` 不会叠弹同意框），并在弹窗返回后复检
+/// 同意版本与决定状态，避免后返回的弹窗覆写已写入的同意/拒绝/撤回。
 /// 总开关关闭时在弹窗与任何状态写入前直接返回；同意只恢复规则联网同意，
 /// 不会打开联网总开关或自动更新开关。失败静默，不阻塞其余启动步骤。
 @visibleForTesting
@@ -120,6 +126,30 @@ Future<void> runRulesFeedLifecycleFlow({
   required BuildContext context,
   required RulesFeedScheduler scheduler,
   bool isResume = false,
+  bool Function()? isNetworkEnabled,
+  Future<bool> Function(BuildContext context)? showConsent,
+}) {
+  final existing = _rulesFeedFlowByScheduler[scheduler];
+  if (existing != null) return existing;
+  final flow = _runRulesFeedLifecycleFlowInner(
+    context: context,
+    scheduler: scheduler,
+    isResume: isResume,
+    isNetworkEnabled: isNetworkEnabled,
+    showConsent: showConsent,
+  );
+  _rulesFeedFlowByScheduler[scheduler] = flow;
+  return flow.whenComplete(() {
+    if (identical(_rulesFeedFlowByScheduler[scheduler], flow)) {
+      _rulesFeedFlowByScheduler[scheduler] = null;
+    }
+  });
+}
+
+Future<void> _runRulesFeedLifecycleFlowInner({
+  required BuildContext context,
+  required RulesFeedScheduler scheduler,
+  required bool isResume,
   bool Function()? isNetworkEnabled,
   Future<bool> Function(BuildContext context)? showConsent,
 }) async {
@@ -136,6 +166,12 @@ Future<void> runRulesFeedLifecycleFlow({
       final agree =
           await (showConsent?.call(context) ?? showRulesConsentDialog(context));
       if (!gateOn()) return;
+      // 弹窗等待期间可能已由其他入口写入同意/拒绝/撤回，不得再用旧弹窗结果覆写。
+      final latest = await scheduler.ensureLoaded();
+      final stillNeedsConsent =
+          latest.consentVersion < kRulesFeedConsentVersion &&
+          latest.consentDecision != 'withdrawn';
+      if (!stillNeedsConsent) return;
       if (agree) {
         await scheduler.acceptConsent(triggerImport: true);
         await (isResume ? scheduler.onResume() : scheduler.onLaunch());
@@ -398,13 +434,23 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _runRulesFeedFlow({required bool isResume}) async {
-    if (!mounted) return;
-    await runRulesFeedLifecycleFlow(
+  Future<void>? _rulesFeedFlowInFlight;
+
+  Future<void> _runRulesFeedFlow({required bool isResume}) {
+    if (!mounted) return Future<void>.value();
+    final existing = _rulesFeedFlowInFlight;
+    if (existing != null) return existing;
+    final flow = runRulesFeedLifecycleFlow(
       context: context,
       scheduler: rulesFeedScheduler,
       isResume: isResume,
     );
+    _rulesFeedFlowInFlight = flow;
+    return flow.whenComplete(() {
+      if (identical(_rulesFeedFlowInFlight, flow)) {
+        _rulesFeedFlowInFlight = null;
+      }
+    });
   }
 
   @override

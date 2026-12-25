@@ -114,6 +114,7 @@ class _ArchiveFakeGateway extends sched.FakeOfficialGateway
       const <RuleSubscriptionArchiveDto>[];
   Object? migrationError;
   Object? restoreError;
+  Completer<void>? restoreGate;
   final List<({String packId, String newSourceUrl})> migrationCalls =
       <({String packId, String newSourceUrl})>[];
   final List<({String packId, int version})> restoreCalls =
@@ -152,6 +153,7 @@ class _ArchiveFakeGateway extends sched.FakeOfficialGateway
     required int version,
   }) async {
     restoreCalls.add((packId: packId, version: version));
+    if (restoreGate != null) await restoreGate!.future;
     if (restoreError != null) throw restoreError!;
     final idx = entries.indexWhere((SubscriptionEntry e) => e.id == packId);
     if (idx >= 0) {
@@ -814,7 +816,7 @@ void main() {
       find.byKey(const ValueKey<String>('rules_official_migrate_prompt')),
       findsNothing,
     );
-    expect(find.text(zh.rulesOfficialMigrateDone), findsOneWidget);
+    expect(find.text(zh.rulesOfficialMigrateDoneUpdated), findsOneWidget);
   });
 
   testWidgets('官方迁移拒绝显示本地化短句；非白名单旧来源显示失效提示且无迁移按钮', (tester) async {
@@ -863,10 +865,14 @@ void main() {
       find.byKey(const ValueKey<String>('rules_official_migrate_action')),
       findsNothing,
     );
-    // 失效官方订阅不在普通列表重复暴露。
+    // 来源异常的官方订阅必须留在普通列表以便用户按提示删除。
     expect(
       find.byKey(const ValueKey<String>('auto_sub_switch_official-key')),
-      findsNothing,
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_menu_official-key')),
+      findsOneWidget,
     );
   });
 
@@ -1163,6 +1169,270 @@ void main() {
     expect(
       find.byKey(const ValueKey<String>('rules_official_archives_toggle')),
       findsNothing,
+    );
+  });
+
+  testWidgets('P1-2: 磁盘官方订阅为第一事实源（链接导入/备份恢复后不误显未安装）且异常来源可删', (tester) async {
+    _tall(tester);
+    // 状态文件未记录 installed/importedVersion，但磁盘上存在合法官方订阅 v5（旧镜像来源）。
+    final h = _ArchiveHarness(initial: RulesUpdateState.defaults());
+    h.gateway.entries.add(
+      sched.entryOf(version: 5, sourceUrl: kOfficialFeedUrls[0]),
+    );
+    h.gateway.archives = const <RuleSubscriptionArchiveDto>[
+      RuleSubscriptionArchiveDto(
+        version: 5,
+        packName: 'Official Rules',
+        packSha256:
+            'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        appCount: 1,
+        ruleCount: 2,
+      ),
+      RuleSubscriptionArchiveDto(
+        version: 4,
+        packName: 'Official Rules',
+        packSha256:
+            'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+        appCount: 1,
+        ruleCount: 2,
+      ),
+    ];
+    await tester.pumpWidget(_app(_archiveTab(h)));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('rules_official_not_installed')),
+      findsNothing,
+    );
+    expect(
+      tester
+          .widget<Text>(
+            find.byKey(
+              const ValueKey<String>('rules_official_installed_version'),
+            ),
+          )
+          .data,
+      contains('5'),
+    );
+    expect(
+      find.byKey(const ValueKey<String>('rules_official_migrate_prompt')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('rules_official_archives_toggle')),
+      findsOneWidget,
+    );
+    // 合法官方订阅不在普通列表重复出现。
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_menu_official-key')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('P2-1: 归档恢复期间退出页面，调度器仍串行重载内存态', (tester) async {
+    _tall(tester);
+    final h = _ArchiveHarness(initial: _agreedInstalled(version: 3));
+    h.gateway.entries.add(sched.entryOf(version: 3));
+    h.gateway.archives = const <RuleSubscriptionArchiveDto>[
+      RuleSubscriptionArchiveDto(
+        version: 2,
+        packName: 'Official Rules',
+        packSha256:
+            'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
+        appCount: 1,
+        ruleCount: 1,
+      ),
+    ];
+    final restoreGate = Completer<void>();
+    h.gateway.restoreGate = restoreGate;
+    await tester.pumpWidget(_app(_archiveTab(h)));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('rules_official_archives_toggle')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('rules_official_restore_2')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('rules_official_restore_confirm')),
+    );
+    await tester.pump();
+    // 恢复异步进行中模拟用户退页销毁页面。
+    await tester.pumpWidget(_app(const SizedBox.shrink()));
+    await tester.pump();
+    restoreGate.complete();
+    await tester.pumpAndSettle();
+    expect(h.scheduler.state?.official.importedVersion, 2);
+    expect(
+      h.scheduler.state?.subscriptionFor(kOfficialPackId).autoUpdate,
+      isFalse,
+    );
+  });
+
+  testWidgets('P2-2: 归档列表禁用当前版本并标注「当前版本」', (tester) async {
+    _tall(tester);
+    final h = _ArchiveHarness(initial: _agreedInstalled(version: 3));
+    h.gateway.entries.add(sched.entryOf(version: 3));
+    h.gateway.archives = const <RuleSubscriptionArchiveDto>[
+      RuleSubscriptionArchiveDto(
+        version: 3,
+        packName: 'Official Rules',
+        packSha256:
+            'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        appCount: 1,
+        ruleCount: 1,
+      ),
+      RuleSubscriptionArchiveDto(
+        version: 2,
+        packName: 'Official Rules',
+        packSha256:
+            'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+        appCount: 1,
+        ruleCount: 1,
+      ),
+    ];
+    await tester.pumpWidget(_app(_archiveTab(h)));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('rules_official_archives_toggle')),
+    );
+    await tester.pumpAndSettle();
+    final currentBtn = tester.widget<TextButton>(
+      find.byKey(const ValueKey<String>('rules_official_restore_3')),
+    );
+    expect(currentBtn.onPressed, isNull);
+    expect(find.text(zh.rulesOfficialArchiveCurrent), findsOneWidget);
+    final olderBtn = tester.widget<TextButton>(
+      find.byKey(const ValueKey<String>('rules_official_restore_2')),
+    );
+    expect(olderBtn.onPressed, isNotNull);
+  });
+
+  testWidgets('P2-3: 离线/未同意/更新失败时迁移成功提示延后检查更新', (tester) async {
+    _tall(tester);
+    // 离线迁移：不调 fetcher，提示 deferred。
+    NetworkGate.instance.overrideForTest(enabled: false);
+    final h1 = _ArchiveHarness(initial: _agreedInstalled(version: 3));
+    h1.gateway.entries.add(
+      sched.entryOf(version: 3, sourceUrl: kOfficialFeedUrls[0]),
+    );
+    await tester.pumpWidget(
+      _app(_archiveTab(h1, key: const ValueKey<String>('mig-offline'))),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('rules_official_migrate_action')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('rules_official_migrate_confirm')),
+    );
+    await tester.pumpAndSettle();
+    expect(h1.fetcher.urls, isEmpty);
+    expect(find.text(zh.rulesOfficialMigrateDoneDeferred), findsOneWidget);
+
+    // 在线但未同意：不调 fetcher，提示 deferred。
+    NetworkGate.instance.overrideForTest(enabled: true);
+    final h2 = _ArchiveHarness(initial: RulesUpdateState.defaults());
+    h2.gateway.entries.add(
+      sched.entryOf(version: 3, sourceUrl: kOfficialFeedUrls[0]),
+    );
+    await tester.pumpWidget(
+      _app(_archiveTab(h2, key: const ValueKey<String>('mig-noconsent'))),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('rules_official_migrate_action')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('rules_official_migrate_confirm')),
+    );
+    await tester.pumpAndSettle();
+    expect(h2.fetcher.urls, isEmpty);
+    expect(find.text(zh.rulesOfficialMigrateDoneDeferred), findsOneWidget);
+
+    // 在线且已同意但检查失败：提示 deferred。
+    final h3 = _ArchiveHarness(initial: _agreedInstalled(version: 3));
+    h3.gateway.entries.add(
+      sched.entryOf(version: 3, sourceUrl: kOfficialFeedUrls[0]),
+    );
+    for (final url in kOfficialFeedUrls) {
+      h3.fetcher.responses[url] = const FetchedBytes(
+        errorCode: 'network_error',
+      );
+    }
+    await tester.pumpWidget(
+      _app(_archiveTab(h3, key: const ValueKey<String>('mig-fail'))),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('rules_official_migrate_action')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('rules_official_migrate_confirm')),
+    );
+    await tester.pumpAndSettle();
+    expect(h3.fetcher.urls, kOfficialFeedUrls);
+    expect(find.text(zh.rulesOfficialMigrateDoneDeferred), findsOneWidget);
+  });
+
+  testWidgets('P2-4: 诊断区同一错误码去重只渲染一条，不同错误码均渲染', (tester) async {
+    _tall(tester);
+    final dup = _agreedInstalled(version: 3)
+      ..lastErrorCode = 'network_error'
+      ..failureCount = 1;
+    dup.official.appendHistory(
+      const OfficialUpdateHistoryEntry(
+        atMs: 1700000000000,
+        result: 'failed',
+        errorCode: 'network_error',
+      ),
+    );
+    final h1 = _ArchiveHarness(initial: dup);
+    h1.gateway.entries.add(sched.entryOf(version: 3));
+    await tester.pumpWidget(
+      _app(_archiveTab(h1, key: const ValueKey<String>('diag-dup'))),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('rules_official_details_toggle')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.text(zh.rulesOfficialDiagnosticsErrorCode('network_error')),
+      findsOneWidget,
+    );
+
+    final diff = _agreedInstalled(version: 3)
+      ..lastErrorCode = 'network_error'
+      ..failureCount = 1;
+    diff.official.appendHistory(
+      const OfficialUpdateHistoryEntry(
+        atMs: 1700000000000,
+        result: 'failed',
+        errorCode: 'timeout',
+      ),
+    );
+    final h2 = _ArchiveHarness(initial: diff);
+    h2.gateway.entries.add(sched.entryOf(version: 3));
+    await tester.pumpWidget(
+      _app(_archiveTab(h2, key: const ValueKey<String>('diag-diff'))),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('rules_official_details_toggle')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.text(zh.rulesOfficialDiagnosticsErrorCode('network_error')),
+      findsOneWidget,
+    );
+    expect(
+      find.text(zh.rulesOfficialDiagnosticsErrorCode('timeout')),
+      findsOneWidget,
     );
   });
 }

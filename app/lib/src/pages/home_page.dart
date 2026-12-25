@@ -967,7 +967,7 @@ class HomePageState extends State<HomePage> {
     final marks = <String>[
       if (detail.bxState == 1) s.bxPending,
       if (detail.detailType != 0 && detail.detailType != 1)
-        detailTypeName(detail.detailType, s),
+        detailTypeName(detail.detailType, s, fromSrc: detail.fromSrc.toInt()),
     ];
     final colorId = detail.categoryId != 0 ? detail.categoryId : detail.groupId;
     final style = _catStyles[detail.categoryId.toInt()];

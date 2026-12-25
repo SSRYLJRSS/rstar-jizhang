@@ -401,10 +401,13 @@ abstract class RstarStrings {
   String get rulesOfficialMigratePrompt;
   String get rulesOfficialMigrateAction;
   String get rulesOfficialMigrateDone;
+  String get rulesOfficialMigrateDoneUpdated;
+  String get rulesOfficialMigrateDoneDeferred;
   String get rulesOfficialStaleSourceWarning;
   String get rulesOfficialArchivesTitle;
   String rulesOfficialArchiveVersion(String version);
   String rulesOfficialArchiveSummary(int appCount, int ruleCount);
+  String get rulesOfficialArchiveCurrent;
   String get rulesOfficialRestoreAction;
   String get rulesOfficialRestoreTitle;
   String rulesOfficialRestoreConfirm(String current, String target);
@@ -5776,6 +5779,10 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get rulesOfficialMigrateDone => '已切换官方规则来源';
   @override
+  String get rulesOfficialMigrateDoneUpdated => '已切换官方规则来源并完成更新检查';
+  @override
+  String get rulesOfficialMigrateDoneDeferred => '已切换官方规则来源；当前离线或未同意联网，稍后可手动检查';
+  @override
   String get rulesOfficialStaleSourceWarning =>
       '已安装的官方规则订阅来源不在当前官方白名单内；无法自动切换，请删除后重新添加官方规则。';
   @override
@@ -5785,6 +5792,8 @@ class RstarStringsZh extends RstarStrings {
   @override
   String rulesOfficialArchiveSummary(int appCount, int ruleCount) =>
       '$appCount 个应用 · $ruleCount 条规则';
+  @override
+  String get rulesOfficialArchiveCurrent => '当前版本';
   @override
   String get rulesOfficialRestoreAction => '恢复此版本';
   @override
@@ -10878,6 +10887,12 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get rulesOfficialMigrateDone => 'Official rules source switched';
   @override
+  String get rulesOfficialMigrateDoneUpdated =>
+      'Official rules source switched and checked for updates';
+  @override
+  String get rulesOfficialMigrateDoneDeferred =>
+      'Official rules source switched; offline or not consented, check manually later';
+  @override
   String get rulesOfficialStaleSourceWarning =>
       'The installed official rules source is not in the current official whitelist and cannot be switched automatically. Delete it, then add the official rules again.';
   @override
@@ -10887,6 +10902,8 @@ class RstarStringsEn extends RstarStrings {
   @override
   String rulesOfficialArchiveSummary(int appCount, int ruleCount) =>
       '$appCount apps · $ruleCount rules';
+  @override
+  String get rulesOfficialArchiveCurrent => 'Current version';
   @override
   String get rulesOfficialRestoreAction => 'Restore this version';
   @override

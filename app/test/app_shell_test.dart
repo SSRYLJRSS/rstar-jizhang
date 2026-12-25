@@ -646,5 +646,86 @@ void main() {
       final after = await h.loadState();
       expect(after.subscriptionFor('example.pack').lastSuccessMs, h.now);
     });
+
+    testWidgets('P1-1: resumed 并发调用单飞防重，不会叠弹同意框', (tester) async {
+      NetworkGate.instance.overrideForTest(enabled: true);
+      final store = _MemoryRulesStore();
+      final h = sched.Harness(storeOverride: store);
+      addTearDown(h.dispose);
+      h.allMirrors(sched.officialPackBytes(2));
+      late BuildContext ctx;
+      await tester.pumpWidget(
+        _host(
+          Builder(
+            builder: (BuildContext context) {
+              ctx = context;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      final dialogGate = Completer<bool>();
+      var consentCalls = 0;
+      final first = runRulesFeedLifecycleFlow(
+        context: ctx,
+        scheduler: h.scheduler,
+        isResume: false,
+        showConsent: (BuildContext _) {
+          consentCalls++;
+          return dialogGate.future;
+        },
+      );
+      await tester.pump();
+      // 弹窗等待期间回前台触发 resumed：必须复用在途流，不再弹第二个框。
+      final second = runRulesFeedLifecycleFlow(
+        context: ctx,
+        scheduler: h.scheduler,
+        isResume: true,
+        showConsent: (BuildContext _) async {
+          consentCalls++;
+          return false;
+        },
+      );
+      await tester.pump();
+      expect(consentCalls, 1);
+      dialogGate.complete(true);
+      await Future.wait(<Future<void>>[first, second]);
+      expect(consentCalls, 1);
+      expect(store.state.consentDecision, 'agreed');
+      expect(store.state.consentVersion, kRulesFeedConsentVersion);
+    });
+
+    testWidgets('P1-1: 弹窗等待期间已同意，返回 false 不得覆写为 declined', (tester) async {
+      NetworkGate.instance.overrideForTest(enabled: true);
+      final store = _MemoryRulesStore();
+      final h = sched.Harness(storeOverride: store);
+      addTearDown(h.dispose);
+      late BuildContext ctx;
+      await tester.pumpWidget(
+        _host(
+          Builder(
+            builder: (BuildContext context) {
+              ctx = context;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      final dialogGate = Completer<bool>();
+      final flow = runRulesFeedLifecycleFlow(
+        context: ctx,
+        scheduler: h.scheduler,
+        showConsent: (BuildContext _) => dialogGate.future,
+      );
+      await tester.pump();
+      // 模拟用户已从其他入口同意。
+      await h.scheduler.acceptConsent(triggerImport: false);
+      expect(store.state.consentDecision, 'agreed');
+      // 旧弹窗返回「暂不同意」，不得覆写已同意状态。
+      dialogGate.complete(false);
+      await flow;
+      expect(store.state.consentDecision, 'agreed');
+      expect(store.state.consentVersion, kRulesFeedConsentVersion);
+    });
   });
 }

@@ -812,6 +812,56 @@ void main() {
     expect(reloadCalls, 2);
   });
 
+  test('P2-2: 同版本归档恢复不关闭自动更新且不追加 restored 历史', () async {
+    const dto = RuleSubscriptionDto(
+      id: kOfficialPackId,
+      fileKey: 'official-key',
+      displayName: kOfficialPackDisplayName,
+      packName: 'Official Rules',
+      version: 3,
+      enabled: true,
+      valid: true,
+      errorCode: null,
+      sourceKind: 'link',
+      sourceUrl: officialUrl,
+      sourceFileName: null,
+      updateBaseUrl: null,
+      importedAtMs: 100,
+      updatedAtMs: 200,
+      appCount: 1,
+      ruleCount: 1,
+    );
+    final store = _MemoryStore(
+      RulesUpdateState.defaults()
+        ..official.installed = true
+        ..official.importedVersion = 3
+        ..subscriptions[kOfficialPackId] = const SubscriptionUpdateState(
+          autoUpdate: true,
+        ),
+    );
+    final gateway = BridgeAutoSubscriptionGateway(
+      rulesDirProvider: () async => 'C:/synthetic/rules',
+      archiveRestorer: ({required String packId, required int version}) async =>
+          dto,
+      reloader: () async => SubscriptionsReloadDto(
+        snapshotVersion: BigInt.from(10),
+        packCount: 1,
+        watch: const <String>[],
+        notice: const <String>[],
+        ocr: const <String>[],
+        warnings: const <String>[],
+      ),
+      updateStateStoreOverride: store,
+    );
+    final res = await gateway.restoreOfficialSubscriptionArchive(
+      packId: kOfficialPackId,
+      version: 3,
+    );
+    expect(res.snapshotVersion, 10);
+    expect(store.state.subscriptionFor(kOfficialPackId).autoUpdate, isTrue);
+    expect(store.state.official.updateHistory, isEmpty);
+  });
+
   test('BridgeAutoSubscriptionGateway 恢复/迁移/归档错误码透传', () async {
     final gateway = BridgeAutoSubscriptionGateway(
       rulesDirProvider: () async => 'C:/synthetic/rules',

@@ -257,10 +257,22 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
       if (!mounted) return;
       widget.onChanged();
       await _load(silent: true);
-      await scheduler.reloadFromDisk();
-      await scheduler.checkOfficial(manual: true);
+      final state = await scheduler.reloadFromDisk();
       if (!mounted) return;
-      _toast(s.rulesOfficialMigrateDone);
+      if (NetworkGate.instance.enabled && state.hasCurrentConsent) {
+        final result = await scheduler.checkOfficial(manual: true);
+        if (!mounted) return;
+        if (result.isSuccess) {
+          widget.onChanged();
+          await _load(silent: true);
+          if (!mounted) return;
+          _toast(s.rulesOfficialMigrateDoneUpdated);
+        } else {
+          _toast(s.rulesOfficialMigrateDoneDeferred);
+        }
+      } else {
+        _toast(s.rulesOfficialMigrateDoneDeferred);
+      }
     } catch (e) {
       if (mounted) {
         setState(
@@ -281,6 +293,7 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     RuleSubscriptionArchiveDto archive,
   ) async {
     if (_officialBusy || scheduler.isBusy) return;
+    if (currentVersion > 0 && archive.version == currentVersion) return;
     final rawGateway = widget.gateway;
     if (rawGateway is! OfficialArchiveGateway) return;
     final OfficialArchiveGateway gateway = rawGateway as OfficialArchiveGateway;
@@ -316,12 +329,11 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
       _officialActionError = null;
     });
     try {
-      await gateway.restoreOfficialSubscriptionArchive(
-        packId: kOfficialPackId,
+      await scheduler.restoreOfficialArchive(
+        archiveGateway: gateway,
         version: archive.version,
       );
       if (!mounted) return;
-      await scheduler.reloadFromDisk();
       widget.onChanged();
       await _load(silent: true);
       if (!mounted) return;
@@ -482,13 +494,16 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
         ],
       );
     }
-    // 官方订阅由官方卡单独呈现（主文案不暴露 host；完整来源进可展开细节）；
-    // 第三方订阅仍按原列表卡片展示。
+    // 仅隐藏来源合法的官方订阅（由官方卡单独呈现）；来源异常的同 id 条目留在
+    // 下方列表，确保「请删除」提示下用户能找到删除入口。
     final listEntries = _scheduler == null
         ? entries
         : entries
               .where(
-                (SubscriptionEntry e) => !(e.valid && e.id == kOfficialPackId),
+                (SubscriptionEntry e) =>
+                    !(e.valid &&
+                        e.id == kOfficialPackId &&
+                        isOfficialSubscription(e.id, e.sourceUrl)),
               )
               .toList(growable: false);
     return RefreshIndicator(
@@ -731,9 +746,7 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     final decision = state.consentDecision;
     final agreed = state.hasCurrentConsent;
     final withdrawn = decision == 'withdrawn';
-    final installed = state.official.installed;
     final firstPending = state.official.firstImportPending;
-    final importedVersion = state.official.importedVersion;
     final busy = _officialBusy || scheduler.isBusy;
     final lastError = state.lastErrorCode.trim();
     final history = state.official.updateHistory;
@@ -741,6 +754,15 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     final latestSourceHost = latest?.sourceHost ?? '';
     final latestVisited = latest?.visitedHosts ?? const <String>[];
     final officialEntry = _officialEntry();
+    final validOfficialEntry =
+        officialEntry != null &&
+        isOfficialSubscription(officialEntry.id, officialEntry.sourceUrl);
+    // 官方安装态与版本以磁盘 officialEntry 为第一事实源（链接导入或备份恢复后
+    // rules_update_state.json 可能尚未记录 installed/importedVersion）。
+    final installed = validOfficialEntry || state.official.installed;
+    final importedVersion = validOfficialEntry
+        ? officialEntry.version
+        : state.official.importedVersion;
     final migrateNeeded = _needsOfficialMigration(officialEntry);
     final staleOfficial = _hasStaleOfficialSource(officialEntry);
 
@@ -1126,6 +1148,8 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
       );
       if (_officialArchivesExpanded) {
         for (final archive in _officialArchives) {
+          final isCurrent =
+              importedVersion > 0 && archive.version == importedVersion;
           children.add(
             Padding(
               padding: const EdgeInsets.only(bottom: Tokens.s4),
@@ -1160,7 +1184,7 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
                     key: ValueKey<String>(
                       'rules_official_restore_${archive.version}',
                     ),
-                    onPressed: busy
+                    onPressed: busy || isCurrent
                         ? null
                         : () => unawaited(
                             _confirmOfficialRestore(
@@ -1169,7 +1193,11 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
                               archive,
                             ),
                           ),
-                    child: Text(s.rulesOfficialRestoreAction),
+                    child: Text(
+                      isCurrent
+                          ? s.rulesOfficialArchiveCurrent
+                          : s.rulesOfficialRestoreAction,
+                    ),
                   ),
                 ],
               ),
@@ -1218,7 +1246,9 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
           ),
         );
       }
-      if (latest != null && latest.errorCode.isNotEmpty) {
+      if (latest != null &&
+          latest.errorCode.isNotEmpty &&
+          latest.errorCode != lastError) {
         children.add(
           Text(
             s.rulesOfficialDiagnosticsErrorCode(latest.errorCode),

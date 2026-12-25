@@ -120,7 +120,7 @@ class _MigrationPreviewDialogState extends State<MigrationPreviewDialog> {
         : '${d.accountName} → ${d.targetAccountName}';
     final parts = <String>[
       localMmddHhmm(d.timeMs.toInt()),
-      detailTypeName(d.detailType.toInt(), s),
+      detailTypeName(d.detailType.toInt(), s, reasonCode: d.reasonCode),
       amount,
       if (account.trim().isNotEmpty) account,
       if (category.trim().isNotEmpty) category,

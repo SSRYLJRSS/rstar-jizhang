@@ -757,6 +757,10 @@ pub fn restore_official_subscription_archive(
     {
         return Err("official_archive_not_allowed".to_string());
     }
+    // 同版本恢复属于无操作，避免无意义覆盖并改写 updated_at_ms。
+    if old.pack.version == version {
+        return Ok(old);
+    }
     // 先保留当前版本，再恢复目标版本（目标版本本身已存在，保留它）。
     let _ = save_archive_pack(
         rules_dir,
@@ -3663,6 +3667,14 @@ mod tests {
         let current = scan_subscriptions(&dir).wrappers[0].clone();
         assert_eq!(current.pack.version, 2);
         assert_eq!(current.updated_at_ms, 50_000);
+
+        // 同版本恢复为无操作，updated_at_ms 不变。
+        let same =
+            restore_official_subscription_archive(&dir, OFFICIAL_PACK_ID, 2, 70_000).unwrap();
+        assert_eq!(same.pack.version, 2);
+        assert_eq!(same.updated_at_ms, 50_000);
+        let current_after_same = scan_subscriptions(&dir).wrappers[0].clone();
+        assert_eq!(current_after_same.updated_at_ms, 50_000);
     }
 
     fn name_and_enable_fixture(dir: &std::path::Path) {

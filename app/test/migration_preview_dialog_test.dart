@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/currency.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
+import 'package:rstar_flutter/src/format.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/migration_preview_dialog.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
@@ -201,6 +202,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Refund ·'), findsOneWidget);
     expect(find.textContaining('Expense ·'), findsNothing);
+  });
+
+  test('P2-7: detailTypeName(4) 仅在退款语义下标退款，其余显示系统', () {
+    const zh = RstarStringsZh();
+    const en = RstarStringsEn();
+    // 回收站 / 无来源字段的系统行不被误标为退款。
+    expect(detailTypeName(4, zh), zh.typeSystem);
+    expect(detailTypeName(4, en), en.typeSystem);
+    // 首页对账差额等非退款系统行（fromSrc != 5）不被误标为退款。
+    expect(detailTypeName(4, zh, fromSrc: 7), zh.typeSystem);
+    expect(detailTypeName(4, en, fromSrc: 0), en.typeSystem);
+    // 明确退款语义仍显示退款。
+    expect(detailTypeName(4, zh, fromSrc: 5), zh.refundLabel);
+    expect(detailTypeName(4, en, fromSrc: 5), en.refundLabel);
+    expect(detailTypeName(4, zh, reasonCode: 'refund_cascade'), zh.refundLabel);
+    expect(detailTypeName(4, en, reasonCode: 'refund_cascade'), en.refundLabel);
   });
 
   testWidgets('仅标签清理的用户也弹公告，只显示标签商家分区', (tester) async {

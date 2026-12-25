@@ -515,13 +515,25 @@ String monthTitle(int year, int month) => '$year-${two(month)}';
 String dayHeaderText(int month, int day) => '${two(month)}-${two(day)}';
 
 /// 明细类型 → 类型标签（口径同旧 UI `list::type_label`）。
-String detailTypeName(int detailType, RstarStrings s) => switch (detailType) {
+///
+/// 类型 4 既可能是退款子单，也可能是系统余额对账调整行；仅在明确传入退款语义
+/// （`fromSrc == 5` 或 `reasonCode == 'refund_cascade'`）时显示退款标签，
+/// 其余统一显示系统类型，避免非退款系统行被误标。
+String detailTypeName(
+  int detailType,
+  RstarStrings s, {
+  int? fromSrc,
+  String? reasonCode,
+}) => switch (detailType) {
   0 => s.kindExpense,
   1 => s.kindIncome,
   2 => s.kindTransfer,
   3 => s.kindLoan,
-  4 => s.refundLabel,
-  _ => s.kindExpense, // 系统行正常不会出现在记账流；兜底无碍
+  4 =>
+    (fromSrc == 5 || reasonCode == 'refund_cascade')
+        ? s.refundLabel
+        : s.typeSystem,
+  _ => s.kindExpense,
 };
 
 /// 明细行是否可进编辑流（支出/收入/转账/借贷可编辑；系统行 4 只读）。

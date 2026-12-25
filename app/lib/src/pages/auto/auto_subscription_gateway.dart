@@ -926,11 +926,13 @@ class BridgeAutoSubscriptionGateway
     String? rulesDir;
     File? wrapperFile;
     List<int>? preWrapper;
+    int? preVersion;
     try {
       rulesDir = await _rulesDirOrThrow();
       final dtos = await _listDtos();
       for (final dto in dtos) {
         if (dto.id == packId) {
+          preVersion = dto.version;
           wrapperFile = File(_wrapperPath(rulesDir, dto.fileKey));
           if (await wrapperFile.exists()) {
             preWrapper = await wrapperFile.readAsBytes();
@@ -948,27 +950,35 @@ class BridgeAutoSubscriptionGateway
       final code = errorCodeOf(e);
       throw AutoSubException(code.isEmpty ? 'storage_error' : code);
     }
+    // 同版本恢复属于无操作：不得把 autoUpdate 置 false 或追加虚假 restored 历史。
+    if (preVersion != null && restored.version == preVersion) {
+      return _reload();
+    }
     // 恢复是显式用户动作：默认暂挂官方订阅自动更新并记录 restored 历史，
     // 下次到期不会自动把旧版换回远端最新版；用户可在官方卡重新开启。
     try {
       final effectiveRulesDir = rulesDir ?? await _rulesDirOrThrow();
       final store = await _stateStoreFor(effectiveRulesDir);
       final loaded = await store.load();
-      final next = loaded.state.copy();
-      next.official.installed = true;
-      next.official.firstImportPending = false;
-      next.official.importedVersion = restored.version;
-      next.subscriptions[packId] = next
-          .subscriptionFor(packId)
-          .copyWith(autoUpdate: false);
-      next.official.appendHistory(
-        OfficialUpdateHistoryEntry(
-          atMs: DateTime.now().millisecondsSinceEpoch,
-          result: 'restored',
-          version: restored.version,
-        ),
-      );
-      await store.save(next);
+      final currentVersion =
+          preVersion ?? loaded.state.official.importedVersion;
+      if (!(currentVersion > 0 && restored.version == currentVersion)) {
+        final next = loaded.state.copy();
+        next.official.installed = true;
+        next.official.firstImportPending = false;
+        next.official.importedVersion = restored.version;
+        next.subscriptions[packId] = next
+            .subscriptionFor(packId)
+            .copyWith(autoUpdate: false);
+        next.official.appendHistory(
+          OfficialUpdateHistoryEntry(
+            atMs: DateTime.now().millisecondsSinceEpoch,
+            result: 'restored',
+            version: restored.version,
+          ),
+        );
+        await store.save(next);
+      }
     } catch (_) {
       if (wrapperFile != null && preWrapper != null) {
         try {

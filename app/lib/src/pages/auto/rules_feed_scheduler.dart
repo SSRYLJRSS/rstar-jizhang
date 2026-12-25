@@ -277,10 +277,48 @@ class RulesFeedScheduler extends ChangeNotifier {
     return _state!;
   }
 
-  /// 强制从磁盘重新载入。
-  Future<RulesUpdateState> reloadFromDisk() async {
-    _state = null;
-    return ensureLoaded();
+  Future<RulesUpdateState> _reloadFromDiskUnlocked() async {
+    try {
+      final result = await _store.load();
+      _loadResult = result;
+      _state = result.state;
+    } catch (_) {
+      _state = RulesUpdateState.defaults();
+      _loadResult = RulesUpdateLoadResult(
+        state: RulesUpdateState(),
+        corrupt: true,
+      );
+    }
+    notifyListeners();
+    return _state!;
+  }
+
+  /// 强制从磁盘重新载入（经状态队列串行，避免与并发写竞争）。
+  Future<RulesUpdateState> reloadFromDisk() =>
+      _serializeState<RulesUpdateState>(_reloadFromDiskUnlocked);
+
+  /// 串行执行官方归档恢复并重载内存态（不依赖调用方页面是否仍挂载）。
+  Future<SubscriptionMutationResult> restoreOfficialArchive({
+    required OfficialArchiveGateway archiveGateway,
+    required int version,
+  }) async {
+    await ensureLoaded();
+    if (_opBusy) throw const AutoSubException('busy');
+    _opBusy = true;
+    notifyListeners();
+    try {
+      return await _serializeState<SubscriptionMutationResult>(() async {
+        final result = await archiveGateway.restoreOfficialSubscriptionArchive(
+          packId: kOfficialPackId,
+          version: version,
+        );
+        await _reloadFromDiskUnlocked();
+        return result;
+      });
+    } finally {
+      _opBusy = false;
+      notifyListeners();
+    }
   }
 
   Future<bool> _persist(RulesUpdateState next, {int? expectedGeneration}) =>

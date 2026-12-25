@@ -37,6 +37,7 @@ pub(crate) fn invalidate_rule_caches() -> Result<RuleCatalogDto, BridgeError> {
     let dir = require_rules_dir().map_err(rule_err)?;
     crate::rules::clear_rules_cache();
     crate::overrides::clear_overrides_cache();
+    crate::source_priority::clear_source_priority_cache();
     crate::subscription::clear_subscription_caches();
     crate::subscription::refresh_watched(&dir, false).map_err(rule_err)?;
     Ok(crate::subscription::rule_catalog_at(Some(&dir)))
@@ -47,6 +48,7 @@ pub(crate) fn reload_subscriptions() -> Result<SubscriptionsReloadDto, BridgeErr
     let dir = require_rules_dir().map_err(rule_err)?;
     crate::subscription::clear_subscription_caches();
     crate::overrides::clear_overrides_cache();
+    crate::source_priority::clear_source_priority_cache();
     let refresh = crate::subscription::refresh_watched(&dir, false).map_err(rule_err)?;
     Ok(SubscriptionsReloadDto {
         snapshot_version: refresh.version,
