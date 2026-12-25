@@ -135,15 +135,18 @@ impl VarFrame {
         self.vars.insert(name, ty);
     }
 
-    fn merge_from(&mut self, other: &VarFrame) {
+    fn merge_from(&mut self, other: &VarFrame, field: &str) -> Result<(), V1RuleError> {
         for (k, v) in &other.vars {
             match self.vars.get_mut(k) {
                 Some(existing) => {
-                    if existing.base == v.base {
-                        existing.nullable = existing.nullable || v.nullable;
-                    } else {
-                        *existing = v.clone();
+                    if existing.base != v.base {
+                        return Err(err_at(
+                            "invalid_json",
+                            field,
+                            "branch variable type mismatch on merge",
+                        ));
                     }
+                    existing.nullable = existing.nullable || v.nullable;
                 }
                 None => {
                     let mut nv = v.clone();
@@ -152,6 +155,7 @@ impl VarFrame {
                 }
             }
         }
+        Ok(())
     }
 }
 
@@ -369,11 +373,12 @@ fn parse_defs<'a>(value: &'a JsonValue, base: &str) -> Result<DefsEnv<'a>, V1Rul
             let kf = join_path(&field, k);
             parse_def_selector_shape(v, &kf, &env)?;
         }
-        // 第二遍：检查 DAG 环与最大深度 ≤ 8。
+        // 第二遍：检查 DAG 环与最大深度 ≤ 8，并校验展开后跨 def 互斥。
         for (k, _) in s_entries {
             let kf = join_path(&field, k);
             let mut visiting = BTreeSet::new();
             check_selector_dag(k, &env, &mut visiting, 0, &kf)?;
+            expand_selector_def_info(k, &env, 0, &kf)?;
         }
     }
 
@@ -483,7 +488,7 @@ fn parse_table(value: &JsonValue, base: &str, require_contains: bool) -> Result<
 
 fn parse_def_value(value: &JsonValue, field: &str) -> Result<DefValueKind, V1RuleError> {
     if value.as_str().is_some() {
-        check_original_string(value, field, 0, MAX_TEMPLATE_SCALARS)?;
+        check_original_string(value, field, 0, 4096)?;
         return Ok(DefValueKind::String);
     }
     if value.as_i64().is_some() {
@@ -498,7 +503,7 @@ fn parse_def_value(value: &JsonValue, field: &str) -> Result<DefValueKind, V1Rul
         }
         if arr[0].as_str().is_some() {
             for (i, item) in arr.iter().enumerate() {
-                check_original_string(item, &format!("{field}[{i}]"), 0, MAX_TEMPLATE_SCALARS)?;
+                check_original_string(item, &format!("{field}[{i}]"), 0, 4096)?;
             }
             return Ok(DefValueKind::StringArray);
         }
@@ -1942,6 +1947,7 @@ fn parse_steps(
             return Err(err_at("invalid_json", &sb, "step limit exceeded"));
         }
         let entries = require_object(step, &sb, "step must be object")?;
+        check_unknown_keys(entries, V2_STEP_ALL_KEYS, &sb)?;
         let op_str = step.get("op").and_then(JsonValue::as_str);
         match op_str {
             Some("select") => parse_step_select(step, entries, &sb, mode, defs, frame, stats)?,
@@ -2018,9 +2024,9 @@ fn parse_steps(
                         next_depth,
                     )?;
                 }
-                frame.merge_from(&then_frame);
+                frame.merge_from(&then_frame, &sb)?;
                 if step.get("else").is_some() {
-                    frame.merge_from(&else_frame);
+                    frame.merge_from(&else_frame, &sb)?;
                 }
             }
             Some("emit") => {
@@ -2259,13 +2265,23 @@ fn parse_ocr_ref(value: &JsonValue, field: &str, frame: &VarFrame) -> Result<(),
     Ok(())
 }
 
+#[derive(Default)]
+struct ExpandedSelector {
+    has_anchor: bool,
+    has_anchor_ocr: bool,
+    has_anchor_offset: bool,
+    has_top_offset: bool,
+    take: Option<String>,
+    has_occurrence: bool,
+    sort: Option<String>,
+}
+
 fn expand_selector_def_info(
     def_key: &str,
     defs: &DefsEnv<'_>,
     depth: usize,
     field: &str,
-) -> Result<(bool, bool, Option<String>, bool), V1RuleError> {
-    // 返回 (has_anchor, has_anchor_offset, take_value, has_top_offset)
+) -> Result<ExpandedSelector, V1RuleError> {
     if depth > MAX_DEFS_DAG_DEPTH {
         return Err(err_at("invalid_json", field, "selector def depth exceeded"));
     }
@@ -2273,25 +2289,47 @@ fn expand_selector_def_info(
         .selectors
         .get(def_key)
         .ok_or_else(|| err_at("invalid_json", field, "undefined selector def"))?;
-    let mut has_anchor = obj.get("anchor").is_some();
-    let mut has_anchor_offset = obj.get("anchor").and_then(|a| a.get("offset")).is_some();
-    let mut take_val = obj
-        .get("take")
-        .and_then(JsonValue::as_str)
-        .map(String::from);
-    let mut has_top_offset = obj.get("offset").is_some();
-    if let Some(w) = obj.get("where") {
+    let mut out = if let Some(w) = obj.get("where") {
         if let Some(next) = as_single_key_str(w, "def") {
-            let (a, ao, tk, to) = expand_selector_def_info(next, defs, depth + 1, field)?;
-            has_anchor |= a;
-            has_anchor_offset |= ao;
-            if take_val.is_none() {
-                take_val = tk;
-            }
-            has_top_offset |= to;
+            expand_selector_def_info(next, defs, depth + 1, field)?
+        } else {
+            ExpandedSelector::default()
         }
+    } else {
+        ExpandedSelector::default()
+    };
+    if let Some(anchor) = obj.get("anchor") {
+        out.has_anchor = true;
+        out.has_anchor_ocr = anchor.get("ocr").is_some();
+        out.has_anchor_offset = anchor.get("offset").is_some();
     }
-    Ok((has_anchor, has_anchor_offset, take_val, has_top_offset))
+    if obj.get("offset").is_some() {
+        out.has_top_offset = true;
+    }
+    if let Some(tk) = obj.get("take").and_then(JsonValue::as_str) {
+        out.take = Some(tk.to_string());
+    }
+    if obj.get("occurrence").is_some() {
+        out.has_occurrence = true;
+    }
+    if let Some(s) = obj.get("sort").and_then(JsonValue::as_str) {
+        out.sort = Some(s.to_string());
+    }
+    if out.has_anchor_offset && out.has_top_offset {
+        return Err(err_at(
+            "invalid_json",
+            field,
+            "expanded selector def conflicts on anchor.offset and offset",
+        ));
+    }
+    if out.take.is_some() && out.has_occurrence {
+        return Err(err_at(
+            "invalid_json",
+            field,
+            "expanded selector def conflicts on take and occurrence",
+        ));
+    }
+    Ok(out)
 }
 
 fn parse_step_select(
@@ -2316,26 +2354,21 @@ fn parse_step_select(
         return Err(err_at("invalid_json", &sf, "select requires array source"));
     };
 
-    let mut def_has_anchor = false;
-    let mut def_has_anchor_offset = false;
-    let mut def_take: Option<String> = None;
-    let mut def_has_top_offset = false;
+    let mut def_exp = ExpandedSelector::default();
     if let Some(wv) = step.get("where") {
         if let Some(def_key) =
             parse_select_where(wv, &format!("{base}.where"), defs, frame, stats, false)?
         {
-            let info = expand_selector_def_info(&def_key, defs, 1, &format!("{base}.where.def"))?;
-            def_has_anchor = info.0;
-            def_has_anchor_offset = info.1;
-            def_take = info.2;
-            def_has_top_offset = info.3;
+            def_exp = expand_selector_def_info(&def_key, defs, 0, &format!("{base}.where.def"))?;
         }
     }
 
-    let mut has_anchor = def_has_anchor;
-    let mut has_anchor_offset = def_has_anchor_offset;
+    let mut has_anchor = def_exp.has_anchor;
+    let mut has_anchor_ocr = def_exp.has_anchor_ocr;
+    let mut has_anchor_offset = def_exp.has_anchor_offset;
     if let Some(av) = step.get("anchor") {
         has_anchor = true;
+        has_anchor_ocr = av.get("ocr").is_some();
         has_anchor_offset = parse_anchor(
             av,
             &format!("{base}.anchor"),
@@ -2352,20 +2385,8 @@ fn parse_step_select(
         if !(i64::from(i32::MIN)..=i64::from(i32::MAX)).contains(&n) {
             return Err(err_at("invalid_json", &off_f, "offset out of i32 range"));
         }
-        if has_anchor_offset {
-            return Err(err_at(
-                "invalid_json",
-                &off_f,
-                "offset conflicts with anchor.offset",
-            ));
-        }
-    } else if def_has_top_offset && step.get("anchor").and_then(|a| a.get("offset")).is_some() {
-        return Err(err_at(
-            "invalid_json",
-            format!("{base}.offset"),
-            "offset conflicts with anchor.offset",
-        ));
     }
+    let has_top_offset = step.get("offset").is_some() || def_exp.has_top_offset;
 
     if let Some(ai) = step.get("afterIndex") {
         parse_index_or_var(ai, &format!("{base}.afterIndex"), frame)?;
@@ -2399,26 +2420,13 @@ fn parse_step_select(
             Some(s)
         }
     };
-    let effective_take = explicit_take.or(def_take.as_deref());
-    if effective_take == Some("all") && matched_index.is_some() {
-        return Err(err_at(
-            "invalid_json",
-            format!("{base}.matchedIndex"),
-            "matchedIndex conflicts with take=all",
-        ));
-    }
-
     if let Some(occ) = step.get("occurrence") {
         let f = format!("{base}.occurrence");
-        if explicit_take.is_some() {
-            return Err(err_at("invalid_json", &f, "occurrence conflicts with take"));
-        }
         let n = require_i64(occ, &f)?;
         if !(1..=MAX_SELECT_OCCURRENCE).contains(&n) {
             return Err(err_at("invalid_json", &f, "occurrence out of range"));
         }
     }
-
     if let Some(req) = step.get("require") {
         let f = format!("{base}.require");
         let s = req
@@ -2428,29 +2436,70 @@ fn parse_step_select(
             return Err(err_at("invalid_json", &f, "invalid select require"));
         }
     }
-
-    if let Some(sort) = step.get("sort") {
-        let f = format!("{base}.sort");
-        let s = sort
-            .as_str()
-            .ok_or_else(|| err_at("invalid_json", &f, "sort must be string"))?;
-        if !matches!(s, "input" | "ocrRows") {
-            return Err(err_at("invalid_json", &f, "invalid sort"));
+    let explicit_sort = match step.get("sort") {
+        None => None,
+        Some(sort) => {
+            let f = format!("{base}.sort");
+            let s = sort
+                .as_str()
+                .ok_or_else(|| err_at("invalid_json", &f, "sort must be string"))?;
+            if !matches!(s, "input" | "ocrRows") {
+                return Err(err_at("invalid_json", &f, "invalid sort"));
+            }
+            Some(s)
         }
-        if s == "ocrRows" && mode != RuleMode::Ocr {
-            return Err(err_at(
-                "invalid_json",
-                &f,
-                "sort=ocrRows only valid in ocr mode",
-            ));
-        }
-    }
+    };
 
     let on_missing = parse_on_missing(step.get("onMissing"), &format!("{base}.onMissing"))?;
     let required = match step.get("required") {
         None => None,
         Some(v) => Some(require_bool(v, &format!("{base}.required"))?),
     };
+
+    // 跨字段与 def 展开后互斥/适用性校验（规范 §6.2、§6.11）。
+    if has_anchor_ocr && mode != RuleMode::Ocr {
+        return Err(err_at(
+            "invalid_json",
+            if step.get("anchor").is_some() {
+                format!("{base}.anchor.ocr")
+            } else {
+                format!("{base}.where.def")
+            },
+            "ocr anchor only allowed in ocr mode",
+        ));
+    }
+    if has_anchor_offset && has_top_offset {
+        return Err(err_at(
+            "invalid_json",
+            format!("{base}.offset"),
+            "offset conflicts with anchor.offset",
+        ));
+    }
+    let effective_take = explicit_take.or(def_exp.take.as_deref());
+    let has_any_take = effective_take.is_some();
+    let has_any_occ = step.get("occurrence").is_some() || def_exp.has_occurrence;
+    if has_any_take && has_any_occ {
+        return Err(err_at(
+            "invalid_json",
+            format!("{base}.occurrence"),
+            "occurrence conflicts with take",
+        ));
+    }
+    if effective_take == Some("all") && matched_index.is_some() {
+        return Err(err_at(
+            "invalid_json",
+            format!("{base}.matchedIndex"),
+            "matchedIndex conflicts with take=all",
+        ));
+    }
+    let effective_sort = explicit_sort.or(def_exp.sort.as_deref());
+    if effective_sort == Some("ocrRows") && mode != RuleMode::Ocr {
+        return Err(err_at(
+            "invalid_json",
+            format!("{base}.sort"),
+            "sort=ocrRows only valid in ocr mode",
+        ));
+    }
     check_required_on_missing(
         required,
         on_missing.as_deref(),
@@ -2526,6 +2575,7 @@ fn parse_step_transform(
     for (i, op_val) in ops.iter().enumerate() {
         let ob = format!("{ops_field}[{i}]");
         let oe = require_object(op_val, &ob, "transform op must be object")?;
+        check_unknown_keys(oe, V2_TRANSFORM_OP_ALL_KEYS, &ob)?;
         let op_name = op_val.get("op").and_then(JsonValue::as_str);
         match op_name {
             Some("trim" | "trimAscii" | "normalizeWidth" | "asciiLower" | "asciiUpper") => {
@@ -2631,7 +2681,7 @@ fn parse_step_transform(
                 let sepv = op_val
                     .get("sep")
                     .ok_or_else(|| err_at("invalid_json", &sepf, "missing sep"))?;
-                check_original_string(sepv, &sepf, 1, 128)?;
+                check_original_string(sepv, &sepf, 1, 4096)?;
                 let has_take = if let Some(tkv) = op_val.get("take") {
                     let tf = format!("{ob}.take");
                     if let Some(s) = tkv.as_str() {
@@ -2732,7 +2782,7 @@ fn parse_step_transform(
                 let sepv = op_val
                     .get("sep")
                     .ok_or_else(|| err_at("invalid_json", &sepf, "missing sep"))?;
-                check_original_string(sepv, &sepf, 0, 128)?;
+                check_original_string(sepv, &sepf, 0, 4096)?;
                 cur_ty = V2Type::non_null(BaseType::String);
             }
             Some("dropTrailing") => {
@@ -2839,6 +2889,12 @@ fn parse_step_extract(
                     .get("max")
                     .map(|v| require_i64(v, &format!("{pf}.max")))
                     .transpose()?;
+                if let Some(v) = pv.get("excludeMin") {
+                    require_i64(v, &format!("{pf}.excludeMin"))?;
+                }
+                if let Some(v) = pv.get("excludeMax") {
+                    require_i64(v, &format!("{pf}.excludeMax"))?;
+                }
                 if let (Some(a), Some(b)) = (min_v, max_v) {
                     if a > b {
                         return Err(err_at(
@@ -2847,12 +2903,6 @@ fn parse_step_extract(
                             "min must be <= max",
                         ));
                     }
-                }
-                if let Some(v) = pv.get("excludeMin") {
-                    require_i64(v, &format!("{pf}.excludeMin"))?;
-                }
-                if let Some(v) = pv.get("excludeMax") {
-                    require_i64(v, &format!("{pf}.excludeMax"))?;
                 }
             }
             BaseType::Int
@@ -3029,10 +3079,7 @@ fn parse_step_extract(
                 }
                 if let Some(mv) = pv.get("maxAbsCents") {
                     let mf = format!("{pf}.maxAbsCents");
-                    let n = require_i64(mv, &mf)?;
-                    if n <= 0 {
-                        return Err(err_at("invalid_json", &mf, "maxAbsCents must be positive"));
-                    }
+                    require_i64(mv, &mf)?;
                 }
             }
             BaseType::AmountCents
@@ -3074,7 +3121,7 @@ fn parse_step_extract(
             let mv = pv
                 .get("marker")
                 .ok_or_else(|| err_at("invalid_json", &mf, "missing marker"))?;
-            check_original_string(mv, &mf, 1, 128)?;
+            check_original_string(mv, &mf, 1, 4096)?;
             BaseType::Record(RecordKind::GroupTotal)
         }
         "merchantGuess" => {
@@ -3251,49 +3298,31 @@ fn parse_step_map(
     let as_name = require_var_name(step.get("as"), &format!("{base}.as"))?;
     let has_table = step.get("table").is_some();
     let has_by_hour = step.get("byHour").is_some();
-    if !has_table && !has_by_hour {
-        return Err(err_at("invalid_json", base, "map requires table or byHour"));
-    }
 
     let sf = format!("{base}.source");
     let is_literal = step.get("source").and_then(JsonValue::as_str) == Some("literal");
-    if has_table {
-        let sv = step
-            .get("source")
-            .ok_or_else(|| err_at("invalid_json", &sf, "map with table requires source"))?;
+    if let Some(sv) = step.get("source") {
         if is_literal {
             let vf = format!("{base}.value");
             let vv = step
                 .get("value")
                 .ok_or_else(|| err_at("invalid_json", &vf, "missing value for literal source"))?;
-            check_original_string(vv, &vf, 0, MAX_TEMPLATE_SCALARS)?;
+            if has_table {
+                check_original_string(vv, &vf, 0, MAX_TEMPLATE_SCALARS)?;
+            } else {
+                require_i64(vv, &vf)?;
+            }
         } else {
             let ty = parse_source_type(sv, &sf, defs, frame, false)?;
-            if ty.base != BaseType::String {
-                return Err(err_at(
-                    "invalid_json",
-                    &sf,
-                    "map table requires string source",
-                ));
-            }
-            if step.get("value").is_some() {
-                return Err(err_at(
-                    "invalid_json",
-                    format!("{base}.value"),
-                    "value only allowed when source=literal",
-                ));
-            }
-        }
-    } else if let Some(sv) = step.get("source") {
-        if is_literal {
-            let vf = format!("{base}.value");
-            let vv = step
-                .get("value")
-                .ok_or_else(|| err_at("invalid_json", &vf, "missing value for literal source"))?;
-            require_i64(vv, &vf)?;
-        } else {
-            let ty = parse_source_type(sv, &sf, defs, frame, false)?;
-            if ty.base != BaseType::Int {
+            if has_table {
+                if ty.base != BaseType::String {
+                    return Err(err_at(
+                        "invalid_json",
+                        &sf,
+                        "map table requires string source",
+                    ));
+                }
+            } else if has_by_hour && ty.base != BaseType::Int {
                 return Err(err_at(
                     "invalid_json",
                     &sf,
@@ -3364,7 +3393,7 @@ fn parse_step_map(
             let vv = item
                 .get("value")
                 .ok_or_else(|| err_at("invalid_json", &vf, "missing value"))?;
-            check_original_string(vv, &vf, 1, MAX_TABLE_SCALARS)?;
+            check_original_string(vv, &vf, 0, 4096)?;
         }
     }
 
@@ -3384,6 +3413,16 @@ fn parse_step_map(
         None => None,
         Some(v) => Some(require_bool(v, &format!("{base}.required"))?),
     };
+    if !has_table && !has_by_hour {
+        return Err(err_at("invalid_json", base, "map requires table or byHour"));
+    }
+    if has_table && step.get("source").is_none() {
+        return Err(err_at(
+            "invalid_json",
+            &sf,
+            "map with table requires source",
+        ));
+    }
     check_required_on_missing(
         required,
         on_missing.as_deref(),
@@ -3417,7 +3456,115 @@ fn parse_step_direction(
         .ok_or_else(|| err_at("invalid_json", &stf, "missing strategy"))?
         .as_str()
         .ok_or_else(|| err_at("invalid_json", &stf, "strategy must be string"))?;
+    if !matches!(strategy, "sign" | "tokenScan" | "fixed" | "page" | "ocr") {
+        return Err(err_at("invalid_json", &stf, "invalid direction strategy"));
+    }
 
+    // 先按固定字段顺序校验各字段本身（target → source → tokens → skipLabels → skipValuesOfLabels → skipNodes → conflict → onMissing → default）。
+    if let Some(tv) = step.get("target") {
+        let tf = format!("{base}.target");
+        let ts = tv
+            .as_str()
+            .ok_or_else(|| err_at("invalid_json", &tf, "target must be string"))?;
+        if !matches!(ts, "expense" | "income" | "transfer") {
+            return Err(err_at("invalid_json", &tf, "invalid target"));
+        }
+    }
+    let src_ty = if let Some(sv) = step.get("source") {
+        Some(parse_source_type(
+            sv,
+            &format!("{base}.source"),
+            defs,
+            frame,
+            false,
+        )?)
+    } else {
+        None
+    };
+    let mut tokens_non_empty = false;
+    if let Some(tkv) = step.get("tokens") {
+        let tkf = format!("{base}.tokens");
+        let tke = require_object(tkv, &tkf, "tokens must be object")?;
+        check_unknown_keys(tke, V2_DIRECTION_TOKENS_KEYS, &tkf)?;
+        for key in V2_DIRECTION_TOKENS_KEYS {
+            if let Some(v) = tkv.get(key) {
+                let kf = format!("{tkf}.{key}");
+                if let Some(name) = v.as_str() {
+                    if !defs.tables.contains_key(name) {
+                        return Err(err_at("invalid_json", &kf, "undefined defs.tables key"));
+                    }
+                    tokens_non_empty = true;
+                } else {
+                    let arr = v.as_array().ok_or_else(|| {
+                        err_at("invalid_json", &kf, "expected array or table ref")
+                    })?;
+                    if arr.len() > MAX_TABLE_ENTRIES {
+                        return Err(err_at("invalid_json", &kf, "tokens array too long"));
+                    }
+                    for (i, item) in arr.iter().enumerate() {
+                        check_original_string(item, &format!("{kf}[{i}]"), 1, MAX_TABLE_SCALARS)?;
+                    }
+                    if !arr.is_empty() {
+                        tokens_non_empty = true;
+                    }
+                }
+            }
+        }
+    }
+    if let Some(sl) = step.get("skipLabels") {
+        parse_string_list_or_ref(
+            sl,
+            &format!("{base}.skipLabels"),
+            defs,
+            0,
+            MAX_DIRECTION_SKIP_ITEMS,
+        )?;
+    }
+    if let Some(svol) = step.get("skipValuesOfLabels") {
+        require_bool(svol, &format!("{base}.skipValuesOfLabels"))?;
+    }
+    if let Some(sn) = step.get("skipNodes") {
+        parse_string_list_or_ref(
+            sn,
+            &format!("{base}.skipNodes"),
+            defs,
+            0,
+            MAX_DIRECTION_SKIP_ITEMS,
+        )?;
+    }
+    if let Some(cf) = step.get("conflict") {
+        let cff = format!("{base}.conflict");
+        let s = cf
+            .as_str()
+            .ok_or_else(|| err_at("invalid_json", &cff, "conflict must be string"))?;
+        if !matches!(s, "reject" | "first" | "last") {
+            return Err(err_at("invalid_json", &cff, "invalid conflict"));
+        }
+    }
+    let on_missing = match step.get("onMissing") {
+        None => None,
+        Some(v) => {
+            let f = format!("{base}.onMissing");
+            let s = v
+                .as_str()
+                .ok_or_else(|| err_at("invalid_json", &f, "onMissing must be string"))?;
+            if !matches!(s, "reject" | "default") {
+                return Err(err_at("invalid_json", &f, "invalid direction onMissing"));
+            }
+            Some(s)
+        }
+    };
+    if let Some(dv) = step.get("default") {
+        let f = format!("{base}.default");
+        let s = dv
+            .as_str()
+            .ok_or_else(|| err_at("invalid_json", &f, "default must be string"))?;
+        if !matches!(s, "expense" | "income" | "transfer") {
+            return Err(err_at("invalid_json", &f, "invalid direction default"));
+        }
+    }
+
+    // 跨字段：按 strategy 检查必填/禁填与类型约束。
     let forbid = |keys: &[&str]| -> Result<(), V1RuleError> {
         for k in keys {
             if step.get(k).is_some() {
@@ -3430,7 +3577,6 @@ fn parse_step_direction(
         }
         Ok(())
     };
-
     match strategy {
         "sign" => {
             forbid(&[
@@ -3442,10 +3588,7 @@ fn parse_step_direction(
                 "conflict",
             ])?;
             let sf = format!("{base}.source");
-            let sv = step
-                .get("source")
-                .ok_or_else(|| err_at("invalid_json", &sf, "sign requires source"))?;
-            let ty = parse_source_type(sv, &sf, defs, frame, false)?;
+            let ty = src_ty.ok_or_else(|| err_at("invalid_json", &sf, "sign requires source"))?;
             if ty.base != BaseType::String {
                 return Err(err_at("invalid_json", &sf, "sign requires string source"));
             }
@@ -3453,10 +3596,8 @@ fn parse_step_direction(
         "tokenScan" => {
             forbid(&["target"])?;
             let sf = format!("{base}.source");
-            let sv = step
-                .get("source")
-                .ok_or_else(|| err_at("invalid_json", &sf, "tokenScan requires source"))?;
-            let ty = parse_source_type(sv, &sf, defs, frame, false)?;
+            let ty =
+                src_ty.ok_or_else(|| err_at("invalid_json", &sf, "tokenScan requires source"))?;
             if ty.base != BaseType::Array(Box::new(BaseType::String)) {
                 return Err(err_at(
                     "invalid_json",
@@ -3465,80 +3606,25 @@ fn parse_step_direction(
                 ));
             }
             let tkf = format!("{base}.tokens");
-            let tkv = step
-                .get("tokens")
-                .ok_or_else(|| err_at("invalid_json", &tkf, "tokenScan requires tokens"))?;
-            let tke = require_object(tkv, &tkf, "tokens must be object")?;
-            check_unknown_keys(tke, V2_DIRECTION_TOKENS_KEYS, &tkf)?;
-            let mut any_non_empty = false;
-            for key in V2_DIRECTION_TOKENS_KEYS {
-                if let Some(v) = tkv.get(key) {
-                    let kf = format!("{tkf}.{key}");
-                    if let Some(name) = v.as_str() {
-                        if !defs.tables.contains_key(name) {
-                            return Err(err_at("invalid_json", &kf, "undefined defs.tables key"));
-                        }
-                        any_non_empty = true;
-                    } else {
-                        let arr = v.as_array().ok_or_else(|| {
-                            err_at("invalid_json", &kf, "expected array or table ref")
-                        })?;
-                        if arr.len() > MAX_TABLE_ENTRIES {
-                            return Err(err_at("invalid_json", &kf, "tokens array too long"));
-                        }
-                        for (i, item) in arr.iter().enumerate() {
-                            check_original_string(
-                                item,
-                                &format!("{kf}[{i}]"),
-                                1,
-                                MAX_TABLE_SCALARS,
-                            )?;
-                        }
-                        if !arr.is_empty() {
-                            any_non_empty = true;
-                        }
-                    }
-                }
+            if step.get("tokens").is_none() {
+                return Err(err_at("invalid_json", &tkf, "tokenScan requires tokens"));
             }
-            if !any_non_empty {
+            if !tokens_non_empty {
                 return Err(err_at(
                     "invalid_json",
                     &tkf,
                     "tokens must declare at least one non-empty direction list",
                 ));
             }
-            if let Some(sl) = step.get("skipLabels") {
-                parse_string_list_or_ref(
-                    sl,
-                    &format!("{base}.skipLabels"),
-                    defs,
-                    0,
-                    MAX_DIRECTION_SKIP_ITEMS,
-                )?;
-            }
-            if let Some(svol) = step.get("skipValuesOfLabels") {
-                require_bool(svol, &format!("{base}.skipValuesOfLabels"))?;
-            }
-            if let Some(sn) = step.get("skipNodes") {
-                parse_string_list_or_ref(
-                    sn,
-                    &format!("{base}.skipNodes"),
-                    defs,
-                    0,
-                    MAX_DIRECTION_SKIP_ITEMS,
-                )?;
-            }
-            if let Some(cf) = step.get("conflict") {
-                let cff = format!("{base}.conflict");
-                let s = cf
-                    .as_str()
-                    .ok_or_else(|| err_at("invalid_json", &cff, "conflict must be string"))?;
-                if !matches!(s, "reject" | "first" | "last") {
-                    return Err(err_at("invalid_json", &cff, "invalid conflict"));
-                }
-            }
         }
         "fixed" => {
+            if step.get("target").is_none() {
+                return Err(err_at(
+                    "invalid_json",
+                    format!("{base}.target"),
+                    "fixed requires target",
+                ));
+            }
             forbid(&[
                 "source",
                 "tokens",
@@ -3547,15 +3633,6 @@ fn parse_step_direction(
                 "skipNodes",
                 "conflict",
             ])?;
-            let tf = format!("{base}.target");
-            let ts = step
-                .get("target")
-                .ok_or_else(|| err_at("invalid_json", &tf, "fixed requires target"))?
-                .as_str()
-                .ok_or_else(|| err_at("invalid_json", &tf, "target must be string"))?;
-            if !matches!(ts, "expense" | "income" | "transfer") {
-                return Err(err_at("invalid_json", &tf, "invalid target"));
-            }
         }
         "page" => {
             forbid(&[
@@ -3584,43 +3661,19 @@ fn parse_step_direction(
                 "skipNodes",
                 "conflict",
             ])?;
-            if let Some(sv) = step.get("source") {
-                let sf = format!("{base}.source");
-                let ty = parse_source_type(sv, &sf, defs, frame, false)?;
+            if let Some(ty) = src_ty {
                 if ty.base != BaseType::String {
                     return Err(err_at(
                         "invalid_json",
-                        &sf,
+                        format!("{base}.source"),
                         "ocr direction source must be string",
                     ));
                 }
             }
         }
-        _ => return Err(err_at("invalid_json", &stf, "invalid direction strategy")),
+        _ => {}
     }
-
-    let on_missing = match step.get("onMissing") {
-        None => None,
-        Some(v) => {
-            let f = format!("{base}.onMissing");
-            let s = v
-                .as_str()
-                .ok_or_else(|| err_at("invalid_json", &f, "onMissing must be string"))?;
-            if !matches!(s, "reject" | "default") {
-                return Err(err_at("invalid_json", &f, "invalid direction onMissing"));
-            }
-            Some(s)
-        }
-    };
-    if let Some(dv) = step.get("default") {
-        let f = format!("{base}.default");
-        let s = dv
-            .as_str()
-            .ok_or_else(|| err_at("invalid_json", &f, "default must be string"))?;
-        if !matches!(s, "expense" | "income" | "transfer") {
-            return Err(err_at("invalid_json", &f, "invalid direction default"));
-        }
-    } else if on_missing == Some("default") {
+    if on_missing == Some("default") && step.get("default").is_none() {
         return Err(err_at(
             "invalid_json",
             format!("{base}.default"),
@@ -3785,13 +3838,6 @@ fn parse_step_ocr(
             V2Type::non_null(BaseType::Record(RecordKind::OrderedLines))
         }
         "classifyCurrency" => {
-            if step.get("terminal").is_some() {
-                return Err(err_at(
-                    "invalid_json",
-                    format!("{base}.terminal"),
-                    "terminal only for continuation",
-                ));
-            }
             let tf = format!("{base}.template");
             let tv = step.get("template").ok_or_else(|| {
                 err_at(
@@ -3878,6 +3924,13 @@ fn parse_step_ocr(
                     }
                 }
             }
+            if step.get("terminal").is_some() {
+                return Err(err_at(
+                    "invalid_json",
+                    format!("{base}.terminal"),
+                    "terminal only for continuation",
+                ));
+            }
             stats.classify_currency_vars.push(as_name.clone());
             V2Type::non_null(BaseType::String)
         }
@@ -3896,6 +3949,11 @@ fn parse_step_ocr(
                     "pairs only for classifyCurrency",
                 ));
             }
+            let rf = format!("{base}.ref");
+            let rv = step
+                .get("ref")
+                .ok_or_else(|| err_at("invalid_json", &rf, "missing ref"))?;
+            parse_ocr_ref(rv, &rf, frame)?;
             if step.get("terminal").is_some() {
                 return Err(err_at(
                     "invalid_json",
@@ -3903,11 +3961,6 @@ fn parse_step_ocr(
                     "terminal only for continuation",
                 ));
             }
-            let rf = format!("{base}.ref");
-            let rv = step
-                .get("ref")
-                .ok_or_else(|| err_at("invalid_json", &rf, "missing ref"))?;
-            parse_ocr_ref(rv, &rf, frame)?;
             V2Type::nullable(BaseType::String)
         }
         "continuation" => {
@@ -3980,6 +4033,7 @@ fn parse_step_validate(
             ));
         }
         let ce = require_object(chk, &cb, "check must be object")?;
+        check_unknown_keys(ce, V2_VALIDATE_CHECK_ALL_KEYS, &cb)?;
         let kind = chk.get("kind").and_then(JsonValue::as_str);
         match kind {
             Some("required") => {
@@ -4000,7 +4054,7 @@ fn parse_step_validate(
                     .ok_or_else(|| err_at("invalid_json", &lf, "missing left"))?
                     .as_str()
                     .ok_or_else(|| err_at("invalid_json", &lf, "left must be string"))?;
-                parse_var_path_in_frame(ls, &lf, frame)?;
+                let lt = parse_var_path_in_frame(ls, &lf, frame)?;
                 let rf = format!("{cb}.right");
                 let rv = chk
                     .get("right")
@@ -4011,11 +4065,39 @@ fn parse_step_validate(
                         .first()
                         .and_then(|(k, v)| if k == "ref" { v.as_str() } else { None })
                         .ok_or_else(|| err_at("invalid_json", &rf, "expected ref"))?;
-                    parse_var_path_in_frame(rs, &format!("{rf}.ref"), frame)?;
+                    let rt = parse_var_path_in_frame(rs, &format!("{rf}.ref"), frame)?;
+                    if lt.base != rt.base {
+                        return Err(err_at(
+                            "invalid_json",
+                            format!("{rf}.ref"),
+                            "equals operand types incompatible",
+                        ));
+                    }
                 } else if rv.as_str().is_some() {
                     check_original_string(rv, &rf, 0, MAX_TEMPLATE_SCALARS)?;
-                } else if rv.as_i64().is_some() || rv.as_bool().is_some() {
-                    // ok
+                    if lt.base != BaseType::String {
+                        return Err(err_at(
+                            "invalid_json",
+                            &rf,
+                            "equals string literal requires string left",
+                        ));
+                    }
+                } else if rv.as_i64().is_some() {
+                    if !matches!(lt.base, BaseType::Int | BaseType::AmountCents) {
+                        return Err(err_at(
+                            "invalid_json",
+                            &rf,
+                            "equals integer literal requires int or amountCents left",
+                        ));
+                    }
+                } else if rv.as_bool().is_some() {
+                    if lt.base != BaseType::Bool {
+                        return Err(err_at(
+                            "invalid_json",
+                            &rf,
+                            "equals bool literal requires bool left",
+                        ));
+                    }
                 } else {
                     return Err(err_at(
                         "invalid_json",
@@ -4127,7 +4209,7 @@ fn parse_step_validate(
                     .ok_or_else(|| err_at("invalid_json", &rf, "missing ref"))?
                     .as_str()
                     .ok_or_else(|| err_at("invalid_json", &rf, "ref must be string"))?;
-                parse_var_path_in_frame(rs, &rf, frame)?;
+                let rt = parse_var_path_in_frame(rs, &rf, frame)?;
                 let vf = format!("{cb}.values");
                 let vv = chk
                     .get("values")
@@ -4138,15 +4220,32 @@ fn parse_step_validate(
                         .first()
                         .and_then(|(k, v)| if k == "valueRef" { v.as_str() } else { None })
                         .ok_or_else(|| err_at("invalid_json", &vf, "expected valueRef"))?;
-                    if !matches!(
-                        defs.values.get(key),
-                        Some(DefValueKind::StringArray | DefValueKind::IntArray)
-                    ) {
-                        return Err(err_at(
-                            "invalid_json",
-                            format!("{vf}.valueRef"),
-                            "valueRef must refer to array in defs.values",
-                        ));
+                    match defs.values.get(key) {
+                        Some(DefValueKind::StringArray) => {
+                            if rt.base != BaseType::String {
+                                return Err(err_at(
+                                    "invalid_json",
+                                    format!("{vf}.valueRef"),
+                                    "match string valueRef requires string ref",
+                                ));
+                            }
+                        }
+                        Some(DefValueKind::IntArray) => {
+                            if !matches!(rt.base, BaseType::Int | BaseType::AmountCents) {
+                                return Err(err_at(
+                                    "invalid_json",
+                                    format!("{vf}.valueRef"),
+                                    "match int valueRef requires int or amountCents ref",
+                                ));
+                            }
+                        }
+                        _ => {
+                            return Err(err_at(
+                                "invalid_json",
+                                format!("{vf}.valueRef"),
+                                "valueRef must refer to array in defs.values",
+                            ));
+                        }
                     }
                 } else {
                     let arr = vv.as_array().ok_or_else(|| {
@@ -4163,8 +4262,21 @@ fn parse_step_validate(
                                 0,
                                 MAX_TEMPLATE_SCALARS,
                             )?;
+                            if rt.base != BaseType::String {
+                                return Err(err_at(
+                                    "invalid_json",
+                                    format!("{vf}[{vi}]"),
+                                    "match string value requires string ref",
+                                ));
+                            }
                         } else if item.as_i64().is_some() {
-                            // ok
+                            if !matches!(rt.base, BaseType::Int | BaseType::AmountCents) {
+                                return Err(err_at(
+                                    "invalid_json",
+                                    format!("{vf}[{vi}]"),
+                                    "match integer value requires int or amountCents ref",
+                                ));
+                            }
                         } else {
                             return Err(err_at(
                                 "invalid_json",
@@ -4195,7 +4307,7 @@ fn parse_step_validate(
         }
     }
     if let Some(rv) = step.get("reason") {
-        check_original_string(rv, &format!("{base}.reason"), 1, 64)?;
+        check_original_string(rv, &format!("{base}.reason"), 0, 4096)?;
     }
     Ok(())
 }
@@ -4235,25 +4347,9 @@ fn parse_emit(
         ));
     }
 
-    let is_empty = match value.get("empty") {
-        None => false,
-        Some(v) => require_bool(v, &format!("{base}.empty"))?,
-    };
-
-    // amount
+    // 固定字段顺序：type → amount → currency → time → timeFallback → merchant → note → accountFrom → accountTo → orderId → categoryHint → pageKind → sourcePolicy → empty → fallbacks
     let af = format!("{base}.amount");
-    if is_empty {
-        if value.get("amount").is_some() {
-            return Err(err_at(
-                "invalid_json",
-                &af,
-                "emit.amount forbidden when emit.empty=true",
-            ));
-        }
-    } else {
-        let av = value
-            .get("amount")
-            .ok_or_else(|| err_at("invalid_json", &af, "missing emit amount"))?;
+    if let Some(av) = value.get("amount") {
         let raw = av
             .as_str()
             .ok_or_else(|| err_at("invalid_json", &af, "emit.amount must be string"))?;
@@ -4276,7 +4372,7 @@ fn parse_emit(
         }
     }
 
-    // currency
+    // currency（仅 OCR 规则强制 ISO-4217 白名单，a11y/notice 忽略该字段）
     if let Some(cv) = value.get("currency") {
         let cf = format!("{base}.currency");
         let raw = cv
@@ -4284,7 +4380,7 @@ fn parse_emit(
             .ok_or_else(|| err_at("invalid_json", &cf, "currency must be string"))?;
         let (phs, is_single) = parse_template(raw, &cf)?;
         if phs.is_empty() {
-            if !is_iso_4217_active(raw) {
+            if mode == RuleMode::Ocr && !is_iso_4217_active(raw) {
                 return Err(err_at(
                     "invalid_json",
                     &cf,
@@ -4308,12 +4404,6 @@ fn parse_emit(
                 ));
             }
         }
-    } else if mode == RuleMode::Ocr && !is_empty && stats.classify_currency_vars.len() != 1 {
-        return Err(err_at(
-            "invalid_json",
-            format!("{base}.currency"),
-            "ocr rule omitting emit.currency requires exactly one classifyCurrency step",
-        ));
     }
 
     // time
@@ -4356,12 +4446,6 @@ fn parse_emit(
                 "ocr emit.timeFallback must be reject",
             ));
         }
-    } else if mode == RuleMode::Ocr && !is_empty {
-        return Err(err_at(
-            "invalid_json",
-            format!("{base}.timeFallback"),
-            "ocr rule must set emit.timeFallback=reject",
-        ));
     }
 
     // text / templateRef fields
@@ -4437,7 +4521,13 @@ fn parse_emit(
         }
     }
 
-    // fallbacks
+    // empty
+    let is_empty = match value.get("empty") {
+        None => false,
+        Some(v) => require_bool(v, &format!("{base}.empty"))?,
+    };
+
+    // fallbacks（仅接受 string 变量路径）
     if let Some(fbv) = value.get("fallbacks") {
         let fbf = format!("{base}.fallbacks");
         let fbe = require_object(fbv, &fbf, "fallbacks must be object")?;
@@ -4461,16 +4551,46 @@ fn parse_emit(
                         err_at("invalid_json", &iff, "fallback path must be string")
                     })?;
                     let ty = parse_var_path_in_frame(ps, &iff, frame)?;
-                    if !ty.can_interpolate() {
+                    if ty.base != BaseType::String {
                         return Err(err_at(
                             "invalid_json",
                             &iff,
-                            "fallback path must resolve to string/int/amountCents",
+                            "fallback path must resolve to string",
                         ));
                     }
                 }
             }
         }
+    }
+
+    // 跨字段检查：empty 与 amount 互斥/必填；OCR 币种绑定与 timeFallback 不被 empty 免除。
+    if is_empty {
+        if value.get("amount").is_some() {
+            return Err(err_at(
+                "invalid_json",
+                &af,
+                "emit.amount forbidden when emit.empty=true",
+            ));
+        }
+    } else if value.get("amount").is_none() {
+        return Err(err_at("invalid_json", &af, "missing emit amount"));
+    }
+    if mode == RuleMode::Ocr
+        && value.get("currency").is_none()
+        && stats.classify_currency_vars.len() != 1
+    {
+        return Err(err_at(
+            "invalid_json",
+            format!("{base}.currency"),
+            "ocr rule omitting emit.currency requires exactly one classifyCurrency step",
+        ));
+    }
+    if mode == RuleMode::Ocr && value.get("timeFallback").is_none() {
+        return Err(err_at(
+            "invalid_json",
+            format!("{base}.timeFallback"),
+            "ocr rule must set emit.timeFallback=reject",
+        ));
     }
 
     Ok(())

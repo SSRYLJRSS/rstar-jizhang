@@ -3,7 +3,7 @@
 本目录是 `rule-pack-v2` 共享测试向量的存放位置，在 V2-0 阶段只提供骨架文件与约定说明：
 
 - [`schema-cases.skeleton.json`](schema-cases.skeleton.json)：V2-0 骨架用例清单（覆盖合法最小包、缺省 `minEngine` 与 `minEngine: 1` 均报 `min_engine_required`、`schema: 3` 报 `unsupported_schema`、旧 v1 解析器读真实 v2 包报 `unsupported_rule_feature`、完整第三方 `schema: 2` 包写 `redPacketIn` 在 `apps[0].rules[0].emit.sourcePolicy` 报 `invalid_json`）。仅作结构占位与 V2-1 编写依据；所有样本均为完整可按规范推导首错的合成对象。
-- [`validation-cases.json`](validation-cases.json)（V2-1 产出）：正式共享静态校验向量（115 条，覆盖全部 11 个稳定错误码、首错字段顺序、严格 JSON、上限边界、`defs` DAG/环、`emit.sourcePolicy`、OCR/模板/类型约束及旧 v1 解析器拒码向量），供 Rust（`v2schema.rs`/`v2compile.rs`）、Python（`rule_validate.py`）、`scripts/check-rule-v2-parity.py --validation` 与 Dart 子集（V2-1D）消费。
+- [`validation-cases.json`](validation-cases.json)（V2-1 产出）：正式共享静态校验向量（144 条，覆盖全部 11 个稳定错误码、首错字段顺序、严格 JSON、上限边界、`defs` DAG/环、`emit.sourcePolicy`、OCR/模板/类型约束、Codex B1–B8 与 OpenCode B1–B7 回归反例及旧 v1 解析器拒码向量），供 Rust（`v2schema.rs`/`v2compile.rs`）、Python（`rule_validate.py`）、`scripts/check-rule-v2-parity.py --validation` 与 Dart 子集（V2-1D）消费。
 - `simulate-cases.json`（**待 V2-2 产出**）：正式共享运行期模拟向量，覆盖 11 原语族、命名冻结内核、V2-S 扫描顺序/索引/页级 `emit`、`stop` 三态、不可关闭闸门、OCR 币种/否定/诊断与 `emit.sourcePolicy`。
 
 ## 信封约定

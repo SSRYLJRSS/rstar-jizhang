@@ -1462,7 +1462,7 @@
       "id": "v2-raw-duplicate-key",
       "parser": "v2",
       "description": "重复键报 invalid_json",
-      "rawBase64": "eyJzY2hlbWEiOjIsInNjaGVtYSI6Mn0=",
+      "rawBase64": "IHsic2NoZW1hIjoyLCJzY2hlbWEiOjJ9",
       "expect": {
         "ok": false,
         "code": "invalid_json",
@@ -1473,7 +1473,7 @@
       "id": "v2-raw-duplicate-key-escape",
       "parser": "v2",
       "description": "转义后重复键报 invalid_json",
-      "rawBase64": "eyJzY2hlbWEiOjIsIlx1MDA3M2NoZW1hIjoyfQ==",
+      "rawBase64": "IHsic2NoZW1hIjoyLCJcdTAwNzNjaGVtYSI6Mn0=",
       "expect": {
         "ok": false,
         "code": "invalid_json",
@@ -1484,7 +1484,7 @@
       "id": "v2-raw-exponent-reject",
       "parser": "v2",
       "description": "科学计数法报 invalid_json",
-      "rawBase64": "eyJzY2hlbWEiOjIsInZlcnNpb24iOjFlMn0=",
+      "rawBase64": "IHsic2NoZW1hIjoyLCJ2ZXJzaW9uIjoxZTJ9",
       "expect": {
         "ok": false,
         "code": "invalid_json",
@@ -1495,7 +1495,7 @@
       "id": "v2-raw-leading-zero-reject",
       "parser": "v2",
       "description": "前导零报 invalid_json",
-      "rawBase64": "eyJzY2hlbWEiOjIsInZlcnNpb24iOjAxfQ==",
+      "rawBase64": "IHsic2NoZW1hIjoyLCJ2ZXJzaW9uIjowMX0=",
       "expect": {
         "ok": false,
         "code": "invalid_json",
@@ -1506,7 +1506,7 @@
       "id": "v2-raw-control-char-reject",
       "parser": "v2",
       "description": "字符串内控制字符报 invalid_json",
-      "rawBase64": "eyJzY2hlbWEiOjIsImlkIjoiYQFiIn0=",
+      "rawBase64": "IHsic2NoZW1hIjoyLCJpZCI6ImEBYiJ9",
       "expect": {
         "ok": false,
         "code": "invalid_json",
@@ -1528,7 +1528,7 @@
       "id": "v2-raw-schema-2-0-ok",
       "parser": "v2",
       "description": "数学整数 2.0 合法（minEngine 2.0）",
-      "rawBase64": "eyJzY2hlbWEiOiAyLjAsICJpZCI6ICJleGFtcGxlLnYyLnRlc3QiLCAibmFtZSI6ICJcdTU0MDhcdTYyMTBcdTZkNGJcdThiZDVcdTUzMDUgdjIiLCAidmVyc2lvbiI6IDIsICJtaW5FbmdpbmUiOiAyLjAsICJhcHBzIjogW3sicGFja2FnZU5hbWVzIjogWyJjb20uZWcuYW5kcm9pZC5BbGlwYXlHcGhvbmUiXSwgInNjZW5lcyI6IFt7ImlkIjogImFsaXBheS5wYXlfc3VjY2VzcyIsICJuYW1lIjogIlx1NjUyZlx1NGVkOFx1NjIxMFx1NTI5ZiJ9XSwgInJ1bGVzIjogW3siaWQiOiAiZXhhbXBsZS52Mi5yMSIsICJtb2RlIjogImExMXkiLCAic2NlbmUiOiAiYWxpcGF5LnBheV9zdWNjZXNzIiwgIndoZW4iOiB7ImFsbCI6IFt7InNvdXJjZSI6ICJhMTF5LnRleHRzIiwgIm9wIjogImNvbnRhaW5zIiwgInRleHQiOiAiXHU2NTJmXHU0ZWQ4XHU2MjEwXHU1MjlmIn1dfSwgInN0ZXBzIjogW3sib3AiOiAiZXh0cmFjdCIsICJhcyI6ICJhbXQiLCAic291cmNlIjogImExMXkudGV4dHMiLCAia2luZCI6ICJidWlsdGluTW9uZXkiLCAicmVxdWlyZWQiOiB0cnVlfV0sICJlbWl0IjogeyJ0eXBlIjogImV4cGVuc2UiLCAiYW1vdW50IjogInthbXR9IiwgInBhZ2VLaW5kIjogIlBheVN1Y2Nlc3MiLCAic291cmNlUG9saWN5IjogImRlZmF1bHQifX1dfV19",
+      "rawBase64": "ewogICJzY2hlbWEiOiAyLjAsCiAgImlkIjogImV4YW1wbGUudjIudGVzdCIsCiAgIm5hbWUiOiAi5ZCI5oiQ5rWL6K+V5YyFIHYyIiwKICAidmVyc2lvbiI6IDIsCiAgIm1pbkVuZ2luZSI6IDIuMCwKICAiYXBwcyI6IFsKICAgIHsKICAgICAgInBhY2thZ2VOYW1lcyI6IFsKICAgICAgICAiY29tLmVnLmFuZHJvaWQuQWxpcGF5R3Bob25lIgogICAgICBdLAogICAgICAic2NlbmVzIjogWwogICAgICAgIHsKICAgICAgICAgICJpZCI6ICJhbGlwYXkucGF5X3N1Y2Nlc3MiLAogICAgICAgICAgIm5hbWUiOiAi5pSv5LuY5oiQ5YqfIgogICAgICAgIH0KICAgICAgXSwKICAgICAgInJ1bGVzIjogWwogICAgICAgIHsKICAgICAgICAgICJpZCI6ICJleGFtcGxlLnYyLnIxIiwKICAgICAgICAgICJtb2RlIjogImExMXkiLAogICAgICAgICAgInNjZW5lIjogImFsaXBheS5wYXlfc3VjY2VzcyIsCiAgICAgICAgICAid2hlbiI6IHsKICAgICAgICAgICAgImFsbCI6IFsKICAgICAgICAgICAgICB7CiAgICAgICAgICAgICAgICAic291cmNlIjogImExMXkudGV4dHMiLAogICAgICAgICAgICAgICAgIm9wIjogImNvbnRhaW5zIiwKICAgICAgICAgICAgICAgICJ0ZXh0IjogIuaUr+S7mOaIkOWKnyIKICAgICAgICAgICAgICB9CiAgICAgICAgICAgIF0KICAgICAgICAgIH0sCiAgICAgICAgICAic3RlcHMiOiBbCiAgICAgICAgICAgIHsKICAgICAgICAgICAgICAib3AiOiAiZXh0cmFjdCIsCiAgICAgICAgICAgICAgImFzIjogImFtdCIsCiAgICAgICAgICAgICAgInNvdXJjZSI6ICJhMTF5LnRleHRzIiwKICAgICAgICAgICAgICAia2luZCI6ICJidWlsdGluTW9uZXkiLAogICAgICAgICAgICAgICJyZXF1aXJlZCI6IHRydWUKICAgICAgICAgICAgfQogICAgICAgICAgXSwKICAgICAgICAgICJlbWl0IjogewogICAgICAgICAgICAidHlwZSI6ICJleHBlbnNlIiwKICAgICAgICAgICAgImFtb3VudCI6ICJ7YW10fSIsCiAgICAgICAgICAgICJwYWdlS2luZCI6ICJQYXlTdWNjZXNzIiwKICAgICAgICAgICAgInNvdXJjZVBvbGljeSI6ICJkZWZhdWx0IgogICAgICAgICAgfQogICAgICAgIH0KICAgICAgXQogICAgfQogIF0KfQ==",
       "expect": {
         "ok": true,
         "code": null,
@@ -13213,6 +13213,2215 @@
         "ok": false,
         "code": "invalid_json",
         "field": "apps[0].rules[0].steps[4].terminal.source"
+      }
+    },
+    {
+      "id": "v2-b1-step-unknown-before-op",
+      "parser": "v2",
+      "description": "B1: step 无 op 但含未知键 zzz 必须先报 .zzz unsupported_rule_feature",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "a11y",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true
+                  },
+                  {
+                    "zzz": 1
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "amount": "{amt}",
+                  "pageKind": "PaySuccess",
+                  "sourcePolicy": "default"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "unsupported_rule_feature",
+        "field": "apps[0].rules[0].steps[1].zzz"
+      }
+    },
+    {
+      "id": "v2-b1-check-unknown-before-kind",
+      "parser": "v2",
+      "description": "B1: validate check 无 kind 但含未知键 zzz 必须先报 .zzz unsupported_rule_feature",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "a11y",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true
+                  },
+                  {
+                    "op": "validate",
+                    "checks": [
+                      {
+                        "zzz": 1
+                      }
+                    ]
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "amount": "{amt}",
+                  "pageKind": "PaySuccess",
+                  "sourcePolicy": "default"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "unsupported_rule_feature",
+        "field": "apps[0].rules[0].steps[1].checks[0].zzz"
+      }
+    },
+    {
+      "id": "v2-b2-emit-amount-before-empty",
+      "parser": "v2",
+      "description": "B2: emit 同时有非法 amount 与非法 empty 应先报 .amount",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "a11y",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "amount": "bad",
+                  "pageKind": "PaySuccess",
+                  "sourcePolicy": "default",
+                  "empty": "yes"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].emit.amount"
+      }
+    },
+    {
+      "id": "v2-b2-extract-int-exclude-before-minmax",
+      "parser": "v2",
+      "description": "B2: extract int 应先校验 excludeMin 再做 min<=max 交叉检查",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "a11y",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true
+                  },
+                  {
+                    "op": "select",
+                    "as": "s",
+                    "source": "a11y.texts",
+                    "take": "first"
+                  },
+                  {
+                    "op": "extract",
+                    "as": "n",
+                    "source": "value:s",
+                    "kind": "int",
+                    "params": {
+                      "min": 10,
+                      "max": 1,
+                      "excludeMin": "bad"
+                    }
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "amount": "{amt}",
+                  "pageKind": "PaySuccess",
+                  "sourcePolicy": "default"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[2].params.excludeMin"
+      }
+    },
+    {
+      "id": "v2-b2-map-source-before-missing-table",
+      "parser": "v2",
+      "description": "B2: map 缺 table/byHour 但 source 非法应先报 .source",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "a11y",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true
+                  },
+                  {
+                    "op": "map",
+                    "as": "m",
+                    "source": "bogus.src"
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "amount": "{amt}",
+                  "pageKind": "PaySuccess",
+                  "sourcePolicy": "default"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[1].source"
+      }
+    },
+    {
+      "id": "v2-b2-direction-target-before-source",
+      "parser": "v2",
+      "description": "B2: direction.fixed 同时有非法 target 与禁填 source 应先报 .target",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "a11y",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true
+                  },
+                  {
+                    "op": "direction",
+                    "as": "d",
+                    "strategy": "fixed",
+                    "target": "bad",
+                    "source": "a11y.texts"
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "amount": "{amt}",
+                  "pageKind": "PaySuccess",
+                  "sourcePolicy": "default"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[1].target"
+      }
+    },
+    {
+      "id": "v2-b3-ocr-empty-requires-currency",
+      "parser": "v2",
+      "description": "B3: OCR emit.empty=true 无 classifyCurrency 且省略 currency 仍须拒绝",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.ocr",
+        "name": "合成 OCR 包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.tencent.mm"
+            ],
+            "scenes": [
+              {
+                "id": "wechat.ocr_pay",
+                "name": "OCR 支付"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.ocr.r1",
+                "mode": "ocr",
+                "scene": "wechat.ocr_pay",
+                "when": {
+                  "all": [
+                    {
+                      "source": "ocr.lines",
+                      "op": "token",
+                      "text": "Payment",
+                      "asciiCaseInsensitive": true
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "ocr",
+                    "as": "ordered",
+                    "action": "orderLines"
+                  },
+                  {
+                    "op": "select",
+                    "as": "amtRaw",
+                    "source": "ocr.lines",
+                    "anchor": {
+                      "label": "Amount",
+                      "dir": "nextNonEmpty"
+                    },
+                    "required": true
+                  },
+                  {
+                    "op": "extract",
+                    "as": "amtParsed",
+                    "source": "value:amtRaw",
+                    "kind": "ocrSignedAmount",
+                    "required": true
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "empty": true,
+                  "timeFallback": "reject"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].emit.currency"
+      }
+    },
+    {
+      "id": "v2-b3-ocr-empty-requires-timefallback",
+      "parser": "v2",
+      "description": "B3: OCR emit.empty=true 缺少 timeFallback=reject 仍须拒绝",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.ocr",
+        "name": "合成 OCR 包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.tencent.mm"
+            ],
+            "scenes": [
+              {
+                "id": "wechat.ocr_pay",
+                "name": "OCR 支付"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.ocr.r1",
+                "mode": "ocr",
+                "scene": "wechat.ocr_pay",
+                "when": {
+                  "all": [
+                    {
+                      "source": "ocr.lines",
+                      "op": "token",
+                      "text": "Payment",
+                      "asciiCaseInsensitive": true
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "ocr",
+                    "as": "ordered",
+                    "action": "orderLines"
+                  },
+                  {
+                    "op": "select",
+                    "as": "amtRaw",
+                    "source": "ocr.lines",
+                    "anchor": {
+                      "label": "Amount",
+                      "dir": "nextNonEmpty"
+                    },
+                    "required": true
+                  },
+                  {
+                    "op": "extract",
+                    "as": "amtParsed",
+                    "source": "value:amtRaw",
+                    "kind": "ocrSignedAmount",
+                    "required": true
+                  },
+                  {
+                    "op": "ocr",
+                    "as": "cur",
+                    "action": "classifyCurrency",
+                    "template": null
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "empty": true,
+                  "currency": "{cur}"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].emit.timeFallback"
+      }
+    },
+    {
+      "id": "v2-b4-def-cross-offset-conflict",
+      "parser": "v2",
+      "description": "B4: 跨 def 组合 anchor.offset 与顶层 offset 必须拒绝",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "a11y",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "amount": "{amt}",
+                  "pageKind": "PaySuccess",
+                  "sourcePolicy": "default"
+                }
+              }
+            ]
+          }
+        ],
+        "defs": {
+          "selectors": {
+            "b": {
+              "anchor": {
+                "label": "金额",
+                "dir": "next",
+                "offset": 0
+              }
+            },
+            "a": {
+              "where": {
+                "def": "b"
+              },
+              "offset": 1
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "defs.selectors.a"
+      }
+    },
+    {
+      "id": "v2-b4-def-cross-take-occurrence-conflict",
+      "parser": "v2",
+      "description": "B4: 跨 def 组合 take 与 occurrence 必须拒绝",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "a11y",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "amount": "{amt}",
+                  "pageKind": "PaySuccess",
+                  "sourcePolicy": "default"
+                }
+              }
+            ]
+          }
+        ],
+        "defs": {
+          "selectors": {
+            "b": {
+              "where": {
+                "op": "contains",
+                "text": "x"
+              },
+              "take": "first"
+            },
+            "a": {
+              "where": {
+                "def": "b"
+              },
+              "occurrence": 1
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "defs.selectors.a"
+      }
+    },
+    {
+      "id": "v2-b4-def-ocr-anchor-in-a11y-reject",
+      "parser": "v2",
+      "description": "B4: def 中含 OCR anchor 被 a11y 规则复用必须拒绝",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "a11y",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true
+                  },
+                  {
+                    "op": "select",
+                    "as": "x",
+                    "source": "a11y.texts",
+                    "where": {
+                      "def": "ocrSel"
+                    }
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "amount": "{amt}",
+                  "pageKind": "PaySuccess",
+                  "sourcePolicy": "default"
+                }
+              }
+            ]
+          }
+        ],
+        "defs": {
+          "selectors": {
+            "ocrSel": {
+              "anchor": {
+                "ocr": "sameRowRight",
+                "ref": 0
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[1].where.def"
+      }
+    },
+    {
+      "id": "v2-b5-branch-merge-type-mismatch",
+      "parser": "v2",
+      "description": "B5: branch then/else 对同名变量写入不同类型必须拒绝",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "a11y",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true
+                  },
+                  {
+                    "op": "branch",
+                    "when": {},
+                    "then": [
+                      {
+                        "op": "select",
+                        "as": "v",
+                        "source": "a11y.texts",
+                        "take": "first"
+                      }
+                    ],
+                    "else": [
+                      {
+                        "op": "extract",
+                        "as": "v",
+                        "source": "a11y.texts",
+                        "kind": "builtinMoney"
+                      }
+                    ]
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "amount": "{amt}",
+                  "pageKind": "PaySuccess",
+                  "sourcePolicy": "default"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[1]"
+      }
+    },
+    {
+      "id": "v2-b6-fallback-non-string-reject",
+      "parser": "v2",
+      "description": "B6: emit.fallbacks 引用 amountCents/int 非 string 路径必须拒绝",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "a11y",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "amount": "{amt}",
+                  "pageKind": "PaySuccess",
+                  "sourcePolicy": "default",
+                  "fallbacks": {
+                    "merchant": [
+                      "amt"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].emit.fallbacks.merchant[0]"
+      }
+    },
+    {
+      "id": "v2-b7-non-ocr-currency-ignored-ok",
+      "parser": "v2",
+      "description": "B7: a11y emit.currency 非 ISO 字面量不强制校验（仅 OCR 读取）",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "a11y",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "amount": "{amt}",
+                  "pageKind": "PaySuccess",
+                  "sourcePolicy": "default",
+                  "currency": "NOT_ISO"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": true,
+        "code": null,
+        "field": null
+      }
+    },
+    {
+      "id": "v2-b7-validate-long-reason-ok",
+      "parser": "v2",
+      "description": "B7: validate.reason > 64 标量应允许",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "a11y",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true
+                  },
+                  {
+                    "op": "validate",
+                    "checks": [
+                      {
+                        "kind": "required",
+                        "ref": "amt"
+                      }
+                    ],
+                    "reason": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "amount": "{amt}",
+                  "pageKind": "PaySuccess",
+                  "sourcePolicy": "default"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": true,
+        "code": null,
+        "field": null
+      }
+    },
+    {
+      "id": "v2-b7-byhour-long-value-ok",
+      "parser": "v2",
+      "description": "B7: byHour.value > 128 标量应允许",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "a11y",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true
+                  },
+                  {
+                    "op": "map",
+                    "as": "m",
+                    "byHour": [
+                      {
+                        "from": 0,
+                        "to": 23,
+                        "value": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"
+                      }
+                    ]
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "amount": "{amt}",
+                  "pageKind": "PaySuccess",
+                  "sourcePolicy": "default"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": true,
+        "code": null,
+        "field": null
+      }
+    },
+    {
+      "id": "v2-b7-split-join-long-sep-ok",
+      "parser": "v2",
+      "description": "B7: split/join sep > 128 标量应允许",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "a11y",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true
+                  },
+                  {
+                    "op": "transform",
+                    "as": "t",
+                    "source": "literal",
+                    "value": "a",
+                    "ops": [
+                      {
+                        "op": "split",
+                        "sep": "ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss"
+                      },
+                      {
+                        "op": "join",
+                        "sep": "jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj"
+                      }
+                    ]
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "amount": "{amt}",
+                  "pageKind": "PaySuccess",
+                  "sourcePolicy": "default"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": true,
+        "code": null,
+        "field": null
+      }
+    },
+    {
+      "id": "v2-b7-group-total-long-marker-ok",
+      "parser": "v2",
+      "description": "B7: groupTotal.marker > 128 标量应允许",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "a11y",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true
+                  },
+                  {
+                    "op": "select",
+                    "as": "s",
+                    "source": "a11y.texts",
+                    "take": "first"
+                  },
+                  {
+                    "op": "extract",
+                    "as": "g",
+                    "source": "value:s",
+                    "kind": "groupTotal",
+                    "params": {
+                      "marker": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+                    }
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "amount": "{amt}",
+                  "pageKind": "PaySuccess",
+                  "sourcePolicy": "default"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": true,
+        "code": null,
+        "field": null
+      }
+    },
+    {
+      "id": "v2-b8-equals-string-int-mismatch",
+      "parser": "v2",
+      "description": "B8: validate.equals string 与 int 常量类型不兼容必须拒绝",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "a11y",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true
+                  },
+                  {
+                    "op": "select",
+                    "as": "s",
+                    "source": "a11y.texts",
+                    "take": "first"
+                  },
+                  {
+                    "op": "validate",
+                    "checks": [
+                      {
+                        "kind": "equals",
+                        "left": "s",
+                        "right": 123
+                      }
+                    ]
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "amount": "{amt}",
+                  "pageKind": "PaySuccess",
+                  "sourcePolicy": "default"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[2].checks[0].right"
+      }
+    },
+    {
+      "id": "v2-b8-equals-ref-type-mismatch",
+      "parser": "v2",
+      "description": "B8: validate.equals 引用类型不兼容必须拒绝",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "a11y",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true
+                  },
+                  {
+                    "op": "select",
+                    "as": "s",
+                    "source": "a11y.texts",
+                    "take": "first"
+                  },
+                  {
+                    "op": "validate",
+                    "checks": [
+                      {
+                        "kind": "equals",
+                        "left": "s",
+                        "right": {
+                          "ref": "amt"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "amount": "{amt}",
+                  "pageKind": "PaySuccess",
+                  "sourcePolicy": "default"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[2].checks[0].right.ref"
+      }
+    },
+    {
+      "id": "v2-b8-match-type-mismatch",
+      "parser": "v2",
+      "description": "B8: validate.match string ref 与 int values 类型不兼容必须拒绝",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "a11y",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true
+                  },
+                  {
+                    "op": "select",
+                    "as": "s",
+                    "source": "a11y.texts",
+                    "take": "first"
+                  },
+                  {
+                    "op": "validate",
+                    "checks": [
+                      {
+                        "kind": "match",
+                        "ref": "s",
+                        "values": [
+                          1,
+                          2
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "amount": "{amt}",
+                  "pageKind": "PaySuccess",
+                  "sourcePolicy": "default"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[2].checks[0].values[0]"
+      }
+    },
+    {
+      "id": "v2-oc-defs-depth-8-ok",
+      "parser": "v2",
+      "description": "OC-B2: defs.selectors 8 边链（9 节点）被 select 调用应通过",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "a11y",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true
+                  },
+                  {
+                    "op": "select",
+                    "as": "s",
+                    "source": "a11y.texts",
+                    "where": {
+                      "def": "d0"
+                    }
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "amount": "{amt}",
+                  "pageKind": "PaySuccess",
+                  "sourcePolicy": "default"
+                }
+              }
+            ]
+          }
+        ],
+        "defs": {
+          "selectors": {
+            "d0": {
+              "where": {
+                "def": "d1"
+              }
+            },
+            "d1": {
+              "where": {
+                "def": "d2"
+              }
+            },
+            "d2": {
+              "where": {
+                "def": "d3"
+              }
+            },
+            "d3": {
+              "where": {
+                "def": "d4"
+              }
+            },
+            "d4": {
+              "where": {
+                "def": "d5"
+              }
+            },
+            "d5": {
+              "where": {
+                "def": "d6"
+              }
+            },
+            "d6": {
+              "where": {
+                "def": "d7"
+              }
+            },
+            "d7": {
+              "where": {
+                "def": "d8"
+              }
+            },
+            "d8": {
+              "where": {
+                "op": "contains",
+                "text": "pay"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "code": null,
+        "field": null
+      }
+    },
+    {
+      "id": "v2-oc-defs-depth-9-reject",
+      "parser": "v2",
+      "description": "OC-B2: defs.selectors 9 边链（10 节点）必须拒绝",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "a11y",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true
+                  },
+                  {
+                    "op": "select",
+                    "as": "s",
+                    "source": "a11y.texts",
+                    "where": {
+                      "def": "d0"
+                    }
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "amount": "{amt}",
+                  "pageKind": "PaySuccess",
+                  "sourcePolicy": "default"
+                }
+              }
+            ]
+          }
+        ],
+        "defs": {
+          "selectors": {
+            "d0": {
+              "where": {
+                "def": "d1"
+              }
+            },
+            "d1": {
+              "where": {
+                "def": "d2"
+              }
+            },
+            "d2": {
+              "where": {
+                "def": "d3"
+              }
+            },
+            "d3": {
+              "where": {
+                "def": "d4"
+              }
+            },
+            "d4": {
+              "where": {
+                "def": "d5"
+              }
+            },
+            "d5": {
+              "where": {
+                "def": "d6"
+              }
+            },
+            "d6": {
+              "where": {
+                "def": "d7"
+              }
+            },
+            "d7": {
+              "where": {
+                "def": "d8"
+              }
+            },
+            "d8": {
+              "where": {
+                "def": "d9"
+              }
+            },
+            "d9": {
+              "where": {
+                "op": "contains",
+                "text": "pay"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "defs.selectors.d0"
+      }
+    },
+    {
+      "id": "v2-oc-def-take-step-occurrence-conflict",
+      "parser": "v2",
+      "description": "OC-B2: def.take 与 step.occurrence 跨边界冲突必须拒绝",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "a11y",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true
+                  },
+                  {
+                    "op": "select",
+                    "as": "s",
+                    "source": "a11y.texts",
+                    "where": {
+                      "def": "tk"
+                    },
+                    "occurrence": 1
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "amount": "{amt}",
+                  "pageKind": "PaySuccess",
+                  "sourcePolicy": "default"
+                }
+              }
+            ]
+          }
+        ],
+        "defs": {
+          "selectors": {
+            "tk": {
+              "where": {
+                "op": "contains",
+                "text": "x"
+              },
+              "take": "first"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[1].occurrence"
+      }
+    },
+    {
+      "id": "v2-oc-def-ocr-sort-in-a11y-reject",
+      "parser": "v2",
+      "description": "OC-B2: a11y 复用含 sort=ocrRows 的 def 必须拒绝",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "a11y",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true
+                  },
+                  {
+                    "op": "select",
+                    "as": "s",
+                    "source": "a11y.texts",
+                    "where": {
+                      "def": "os"
+                    }
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "amount": "{amt}",
+                  "pageKind": "PaySuccess",
+                  "sourcePolicy": "default"
+                }
+              }
+            ]
+          }
+        ],
+        "defs": {
+          "selectors": {
+            "os": {
+              "where": {
+                "op": "contains",
+                "text": "x"
+              },
+              "sort": "ocrRows"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[1].sort"
+      }
+    },
+    {
+      "id": "v2-oc-transform-op-unknown-before-op",
+      "parser": "v2",
+      "description": "OC-B3: transform.ops 未知键优先于 op 校验",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "a11y",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true
+                  },
+                  {
+                    "op": "transform",
+                    "as": "t",
+                    "source": "literal",
+                    "value": "a",
+                    "ops": [
+                      {
+                        "zzz": 1
+                      }
+                    ]
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "amount": "{amt}",
+                  "pageKind": "PaySuccess",
+                  "sourcePolicy": "default"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "unsupported_rule_feature",
+        "field": "apps[0].rules[0].steps[1].ops[0].zzz"
+      }
+    },
+    {
+      "id": "v2-oc-defs-values-long-string-ok",
+      "parser": "v2",
+      "description": "OC-B6: defs.values 字符串 > 512 标量应允许（仅全局 4096）",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "a11y",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "amount": "{amt}",
+                  "pageKind": "PaySuccess",
+                  "sourcePolicy": "default"
+                }
+              }
+            ]
+          }
+        ],
+        "defs": {
+          "values": {
+            "longStr": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "code": null,
+        "field": null
+      }
+    },
+    {
+      "id": "v2-oc-maxabs-zero-ok",
+      "parser": "v2",
+      "description": "OC-B6: builtinMoney.params.maxAbsCents=0 应允许",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "a11y",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true,
+                    "params": {
+                      "maxAbsCents": 0
+                    }
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "amount": "{amt}",
+                  "pageKind": "PaySuccess",
+                  "sourcePolicy": "default"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": true,
+        "code": null,
+        "field": null
+      }
+    },
+    {
+      "id": "v2-oc-ocr-classify-template-before-terminal",
+      "parser": "v2",
+      "description": "OC-B7: ocr.classifyCurrency 缺 template 与多余 terminal 同时出现先报 template",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.test",
+        "name": "合成测试包 v2",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "alipay.pay_success",
+                "name": "支付成功"
+              }
+            ],
+            "rules": [
+              {
+                "id": "example.v2.r1",
+                "mode": "ocr",
+                "scene": "alipay.pay_success",
+                "when": {
+                  "all": [
+                    {
+                      "source": "a11y.texts",
+                      "op": "contains",
+                      "text": "支付成功"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "ocr",
+                    "as": "cur",
+                    "action": "classifyCurrency",
+                    "terminal": {
+                      "op": "contains",
+                      "text": "x"
+                    }
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "empty": true,
+                  "timeFallback": "reject"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[0].template"
       }
     }
   ]
