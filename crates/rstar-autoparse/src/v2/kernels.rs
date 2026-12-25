@@ -685,7 +685,7 @@ pub(crate) fn dot_two(
     if !all_ascii_digits(int_part) || frac.len() != 2 || !frac.bytes().all(|b| b.is_ascii_digit()) {
         return Ok(None);
     }
-    let Some(cents) = to_cents(unsigned, budget)? else {
+    let Some(cents) = to_cents_raw(unsigned) else {
         return Ok(None);
     };
     Ok(Some(if neg && cents > 0 { -cents } else { cents }))
@@ -823,25 +823,17 @@ pub(crate) fn notification_amount(
             {
                 continue;
             }
-            if let Some(v) = parse_amount_raw(&cand).and_then(i64::checked_abs) {
-                if v > 0 {
-                    return Ok(Some(v));
-                }
-            }
+            return Ok(parse_amount_raw(&cand)
+                .and_then(i64::checked_abs)
+                .filter(|v| *v > 0));
         }
     }
     Ok(None)
 }
 
-/// #5 `extractNumber`（§7.5，对应 `others.rs::extract_number`）：
-/// 去 `,` 后首个 `\d+\.\d+`，否则首个 `\d+`；无符号、无上限。
-pub(crate) fn extract_number(
-    text: &str,
-    budget: &mut Budget,
-) -> Result<Option<String>, BudgetScope> {
-    budget.charge(1)?;
+fn extract_number_raw(text: &str) -> Option<String> {
     if text.is_empty() {
-        return Ok(None);
+        return None;
     }
     let cleaned = text.replace(',', "");
     let chars: Vec<char> = cleaned.chars().collect();
@@ -857,7 +849,7 @@ pub(crate) fn extract_number(
                 while k < chars.len() && chars[k].is_ascii_digit() {
                     k += 1;
                 }
-                return Ok(Some(chars[i..k].iter().collect()));
+                return Some(chars[i..k].iter().collect());
             }
             i = j;
         } else {
@@ -882,18 +874,34 @@ pub(crate) fn extract_number(
         }
     }
     let out = out.trim_end_matches('.').to_string();
-    Ok((!out.is_empty()).then_some(out))
+    (!out.is_empty()).then_some(out)
+}
+
+/// #5 `extractNumber`（§7.5，对应 `others.rs::extract_number`）：
+/// 去 `,` 后首个 `\d+\.\d+`，否则首个 `\d+`；无符号、无上限。
+/// 单次调用固定记账 1 单位。
+pub(crate) fn extract_number(
+    text: &str,
+    budget: &mut Budget,
+) -> Result<Option<String>, BudgetScope> {
+    budget.charge(1)?;
+    Ok(extract_number_raw(text))
+}
+
+fn to_cents_raw(text: &str) -> Option<i64> {
+    if is_amount_text_max(text, DEFAULT_MAX_ABS_CENTS) {
+        parse_amount_raw(text).and_then(i64::checked_abs)
+    } else {
+        None
+    }
 }
 
 /// #6 `toCents`（§7.6，对应 `others.rs::to_cents`）：
 /// `is_amount_text`（含 `DEFAULT_MAX_ABS_CENTS`）+ `.abs()`；`"0.00"` / `"0"` 返回 `Ok(Some(0))`。
+/// 单次调用固定记账 1 单位。
 pub(crate) fn to_cents(text: &str, budget: &mut Budget) -> Result<Option<i64>, BudgetScope> {
     budget.charge(1)?;
-    if is_amount_text_max(text, DEFAULT_MAX_ABS_CENTS) {
-        Ok(parse_amount_raw(text).and_then(i64::checked_abs))
-    } else {
-        Ok(None)
-    }
+    Ok(to_cents_raw(text))
 }
 
 /// #7 `ocrSignedAmount`（§7.7，对应 `ocr.rs::extract_signed_amount`）：
@@ -1166,7 +1174,7 @@ pub(crate) fn unionpay_split_node(
             }
         } else if !st.found && part.contains('¥') {
             let s2 = part.replace(['¥', '-', '+', ','], "");
-            if let Some(c) = to_cents(&s2, budget)? {
+            if let Some(c) = to_cents_raw(&s2) {
                 st.amount = Some(c);
                 st.found = true;
                 if part.starts_with('+') {
@@ -1221,7 +1229,7 @@ pub(crate) fn pdd_split_pay(
             for r in &rows {
                 match r.split('：').nth(1) {
                     Some(v) if v.starts_with('¥') => {
-                        let ok = extract_number(v, budget)?
+                        let ok = extract_number_raw(v)
                             .is_some_and(|n| is_amount_text_max(&n, DEFAULT_MAX_ABS_CENTS));
                         if !ok {
                             all_ok = false;
@@ -1261,6 +1269,12 @@ pub(crate) fn meal_category_by_hour_v2(hour: Option<i64>) -> &'static str {
 /// #14 `categoryFor`（§7.14，对应 `mapping.rs::category_for`）：
 /// 优先消费 `defs.tables.{categoryTransfer,categoryBorrow,categoryIncome,categoryExpense}`，
 /// 未声明时使用内置冻结表；`"$meal"` 在 `hour == None` 时落 `"夜宵"`。
+///
+/// 自定义表未命中且 `fallback == "empty"`（`TableMatch::Empty`）时的口径：
+/// - `categoryTransfer`：返回 `Ok(None)`（由自定义表自身的 `fallback` 决定兜底文案，不隐式回退 `"账户互转"`）。
+/// - `categoryBorrow`：返回 `Ok(Some(if incoming { "借入" } else { "借出" }))`。
+/// - `categoryIncome`：返回 `Ok(None)`。
+/// - `categoryExpense`：继续走 25 个公交/通卡词与 7 个购物兜底词，均未命中返回 `Ok(None)`。
 pub(crate) fn category_for_v2(
     text: &str,
     kind: &str,
@@ -1396,6 +1410,16 @@ mod tests {
         assert_eq!(
             notification_amount(&["实付 0.00".into(), "¥0.00".into(), "0.00".into()], &mut b)
                 .unwrap(),
+            None
+        );
+        // 第 3 层首候选短路：0.00 后跟正数仍返回 None（对齐 lib.rs::amount_substring）
+        assert_eq!(
+            notification_amount(&["支付成功".into(), "0.00".into(), "23.45".into()], &mut b)
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            notification_amount(&["0.00".into(), "12.34".into()], &mut b).unwrap(),
             None
         );
         assert_eq!(ocr_signed_amount("0.00", &mut b).unwrap(), None);
@@ -1572,6 +1596,63 @@ mod tests {
             Some("购物其它".to_string())
         );
 
+        // 其余 3 个保留键自定义表：categoryTransfer / categoryBorrow / categoryIncome
+        custom.tables.insert(
+            "categoryTransfer".to_string(),
+            V2TableDef {
+                match_kind: V2TableMatch::Contains,
+                ascii_case_insensitive: false,
+                entries: vec![("专项转".to_string(), "自定义转账".to_string())],
+                fallback: V2TableFallback::Empty,
+            },
+        );
+        custom.tables.insert(
+            "categoryBorrow".to_string(),
+            V2TableDef {
+                match_kind: V2TableMatch::Contains,
+                ascii_case_insensitive: false,
+                entries: vec![("亲友".to_string(), "自定义借贷".to_string())],
+                fallback: V2TableFallback::Empty,
+            },
+        );
+        custom.tables.insert(
+            "categoryIncome".to_string(),
+            V2TableDef {
+                match_kind: V2TableMatch::Contains,
+                ascii_case_insensitive: false,
+                entries: vec![("稿费".to_string(), "副业收入".to_string())],
+                fallback: V2TableFallback::Empty,
+            },
+        );
+        assert_eq!(
+            category_for_v2("专项转账", "transfer", Some(12), false, &custom, &mut b).unwrap(),
+            Some("自定义转账".to_string())
+        );
+        assert_eq!(
+            category_for_v2("未命中", "transfer", Some(12), false, &custom, &mut b).unwrap(),
+            None
+        );
+        assert_eq!(
+            category_for_v2("亲友周转", "borrow", Some(12), false, &custom, &mut b).unwrap(),
+            Some("自定义借贷".to_string())
+        );
+        assert_eq!(
+            category_for_v2("未命中", "borrow", Some(12), false, &custom, &mut b).unwrap(),
+            Some("借出".to_string())
+        );
+        assert_eq!(
+            category_for_v2("未命中", "borrow", Some(12), true, &custom, &mut b).unwrap(),
+            Some("借入".to_string())
+        );
+        assert_eq!(
+            category_for_v2("稿费到账", "income", Some(12), false, &custom, &mut b).unwrap(),
+            Some("副业收入".to_string())
+        );
+        assert_eq!(
+            category_for_v2("未命中", "income", Some(12), false, &custom, &mut b).unwrap(),
+            None
+        );
+
         // dot_two 与 ocr_signed_amount 对拍 common/ocr 内置
         for s in [
             "0.00",
@@ -1626,5 +1707,73 @@ mod tests {
                 "ocr_signed_amount({s})"
             );
         }
+    }
+
+    #[test]
+    fn kernel_budget_exact_accounting() {
+        // dot_two 单次调用固定 1 单位（不因内部调用 to_cents 重复记账）
+        let mut b = Budget::new_event();
+        assert_eq!(dot_two("-12.34", true, &mut b).unwrap(), Some(-1234));
+        assert_eq!(b.rule_used, 1);
+
+        // to_cents / extract_number 各固定 1 单位
+        let mut b = Budget::new_event();
+        assert_eq!(to_cents("12.34", &mut b).unwrap(), Some(1234));
+        assert_eq!(b.rule_used, 1);
+
+        let mut b = Budget::new_event();
+        assert_eq!(
+            extract_number("共12.34元", &mut b).unwrap(),
+            Some("12.34".to_string())
+        );
+        assert_eq!(b.rule_used, 1);
+
+        // unionpay_split_node 含 ¥ 金额段时严格 = 25 + parts.len()（不因内部调 to_cents 多记 1）
+        let node = "交易状态成功 商户名称星巴克 -¥32.50";
+        let mut s = node.to_string();
+        for f in UNIONPAY_FIELDS {
+            s = s.replace(f, &format!(" {f}"));
+        }
+        let expected_units = u32::try_from(UNIONPAY_FIELDS.len() + s.split(' ').count()).unwrap();
+        let mut b = Budget::new_event();
+        let st = unionpay_split_node(node, None, &mut b).unwrap();
+        assert_eq!(st.amount, Some(3250));
+        assert_eq!(b.rule_used, expected_units);
+
+        // unionpay_split_node 无 ¥ 段同样严格 = 25 + parts.len()
+        let node_no_amt = "交易状态成功 商户名称测试";
+        let mut s2 = node_no_amt.to_string();
+        for f in UNIONPAY_FIELDS {
+            s2 = s2.replace(f, &format!(" {f}"));
+        }
+        let expected_no_amt = u32::try_from(UNIONPAY_FIELDS.len() + s2.split(' ').count()).unwrap();
+        let mut b = Budget::new_event();
+        let st2 = unionpay_split_node(node_no_amt, None, &mut b).unwrap();
+        assert_eq!(st2.amount, None);
+        assert_eq!(b.rule_used, expected_no_amt);
+
+        // pdd_split_pay 单次调用固定 1 单位（不因内部调用 extract_number 重复记账）
+        let mut b = Budget::new_event();
+        let multi = pdd_split_pay(
+            &[
+                "支付方式".to_string(),
+                "多多钱包：¥10.00\n微信支付：¥5.00".to_string(),
+            ],
+            Some(0),
+            &mut b,
+        )
+        .unwrap();
+        assert!(multi.multi && multi.account.is_none());
+        assert_eq!(b.rule_used, 1);
+
+        let mut b = Budget::new_event();
+        let single = pdd_split_pay(
+            &["支付方式".to_string(), "多多钱包：¥10.00".to_string()],
+            Some(0),
+            &mut b,
+        )
+        .unwrap();
+        assert!(!single.multi && single.account.as_deref() == Some("多多钱包：¥10.00"));
+        assert_eq!(b.rule_used, 1);
     }
 }
