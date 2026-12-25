@@ -202,7 +202,8 @@
         "emit.sourcePolicy=default"
       ],
       "v2Risks": [
-        "通知商户提取按 7 个关键词后写覆盖，依赖 afterAnyKey；需 V2-2 实测。"
+        "通知商户提取按 7 个关键词后写覆盖，依赖 afterAnyKey；需 V2-2 实测。",
+        "B1 复核修复：merchant 在商户提取前显式初始化为空串（transform literal \"\"），无商户关键词的 fixture 下 noteVar 由 valueEq(merchant,\"\")==true 回退 titleVar，note 与 categoryHint 均取自最终 titleVar；商户关键词提取逻辑与 afterAnyKey 行为不变。"
       ],
       "input": {
         "mode": "notice",
@@ -706,7 +707,8 @@
         "emit.sourcePolicy=default"
       ],
       "v2Risks": [
-        "通知商户提取按 7 个关键词后写覆盖，依赖 afterAnyKey；需 V2-2 实测。"
+        "通知商户提取按 7 个关键词后写覆盖，依赖 afterAnyKey；需 V2-2 实测。",
+        "B1 复核修复：merchant 在商户提取前显式初始化为空串（transform literal \"\"），无商户关键词的 fixture 下 noteVar 由 valueEq(merchant,\"\")==true 回退 titleVar，note 与 categoryHint 均取自最终 titleVar；商户关键词提取逻辑与 afterAnyKey 行为不变。"
       ],
       "input": {
         "mode": "notice",
@@ -1439,8 +1441,10 @@
         "emit.sourcePolicy=default"
       ],
       "v2Risks": [
-        "内置对已退款页返回 page=Unknown/draft=null；本规则 when 含退款否定闸门（不命中），依赖 V2-2 no-match 映射出同等 Unknown/draft=null 结果。",
-        "部分退款例外/与 receive/pay 的互斥守卫在压缩选择器预算时被去掉，需 V2-4B 全分支审计。"
+        "expectedOutcome（outcome=\"emptyDraft\"、pageKind=\"Unknown\"、draft=null、errorCode=null、sourcePolicy=\"auto:mm:未识别\"）是按 v1 权威 expect（page:\"Unknown\"、draft:null、reason:null）派生的展示口径，本卡不修改 expect；该口径留待 V2-4B 的 golden/审计脚本统一。",
+        "本 case fixture 含 已退款，命中规则 when 的退款否定闸门 → when=false（no-match），与 jd.a11y.bill_detail / pdd.a11y.bill_detail 的「命中规则并 emit.empty=true」性质不同；V2-4B 需明确 a11y no-match 是否按 Unknown/draft=null（errorCode=null）比较。",
+        "内置 parse_wechat_bill_detail 对已退款页返回 page=Unknown/draft=null；规则侧保留退款闸门等价语义，不改为 empty=true emit。",
+        "部分退款例外/与 receive/pay 的互斥守卫在压缩选择器预算时被简化，需 V2-4B 全分支审计。"
       ],
       "input": {
         "mode": "a11y",
@@ -2008,7 +2012,8 @@
         "emit.sourcePolicy=default"
       ],
       "v2Risks": [
-        "通知商户提取按 7 个关键词各生成 1 个 select+transform+branch（后写覆盖），依赖 select(where=contains(key)) 与 afterAnyKey 语义；需 V2-2 实测与 notification_merchant 一致。"
+        "通知商户提取按 7 个关键词各生成 1 个 select+transform+branch（后写覆盖），依赖 select(where=contains(key)) 与 afterAnyKey 语义；需 V2-2 实测与 notification_merchant 一致。",
+        "B1 复核修复：merchant 在商户提取前显式初始化为空串（transform literal \"\"），无商户关键词的 fixture 下 noteVar 由 valueEq(merchant,\"\")==true 回退 titleVar，note 与 categoryHint 均取自最终 titleVar；商户关键词提取逻辑与 afterAnyKey 行为不变。"
       ],
       "input": {
         "mode": "notice",
@@ -2482,7 +2487,9 @@
         "extract.kind=categoryFor",
         "emit.sourcePolicy=default"
       ],
-      "v2Risks": [],
+      "v2Risks": [
+        "B1 复核修复：merchant 在商户提取前显式初始化为空串（transform literal \"\"），无商户关键词的 fixture 下 noteVar 由 valueEq(merchant,\"\")==true 回退 titleVar，note 与 categoryHint 均取自最终 titleVar；商户关键词提取逻辑与 afterAnyKey 行为不变。"
+      ],
       "input": {
         "mode": "notice",
         "package": "com.eg.android.AlipayGphone",
@@ -2859,7 +2866,8 @@
         "emit.sourcePolicy=default"
       ],
       "v2Risks": [
-        "通知商户提取按 7 个关键词后写覆盖，依赖 afterAnyKey；需 V2-2 实测。"
+        "通知商户提取按 7 个关键词后写覆盖，依赖 afterAnyKey；需 V2-2 实测。",
+        "B1 复核修复：merchant 在商户提取前显式初始化为空串（transform literal \"\"），无商户关键词的 fixture 下 noteVar 由 valueEq(merchant,\"\")==true 回退 titleVar，note 与 categoryHint 均取自最终 titleVar；商户关键词提取逻辑与 afterAnyKey 行为不变。"
       ],
       "input": {
         "mode": "notice",
@@ -3109,7 +3117,9 @@
         "extract.kind=categoryFor",
         "emit.sourcePolicy=default"
       ],
-      "v2Risks": [],
+      "v2Risks": [
+        "B1 复核修复：merchant 在商户提取前显式初始化为空串（transform literal \"\"），无商户关键词的 fixture 下 noteVar 由 valueEq(merchant,\"\")==true 回退 titleVar，note 与 categoryHint 均取自最终 titleVar；商户关键词提取逻辑与 afterAnyKey 行为不变。"
+      ],
       "input": {
         "mode": "notice",
         "package": "com.jingdong.app.mall",
@@ -3361,7 +3371,8 @@
         "emit.sourcePolicy=default"
       ],
       "v2Risks": [
-        "通知商户提取按 7 个关键词后写覆盖，依赖 afterAnyKey；需 V2-2 实测。"
+        "通知商户提取按 7 个关键词后写覆盖，依赖 afterAnyKey；需 V2-2 实测。",
+        "B1 复核修复：merchant 在商户提取前显式初始化为空串（transform literal \"\"），无商户关键词的 fixture 下 noteVar 由 valueEq(merchant,\"\")==true 回退 titleVar，note 与 categoryHint 均取自最终 titleVar；商户关键词提取逻辑与 afterAnyKey 行为不变。"
       ],
       "input": {
         "mode": "notice",
@@ -3467,7 +3478,9 @@
         "extract.kind=categoryFor",
         "emit.sourcePolicy=default"
       ],
-      "v2Risks": [],
+      "v2Risks": [
+        "B1 复核修复：merchant 在商户提取前显式初始化为空串（transform literal \"\"），无商户关键词的 fixture 下 noteVar 由 valueEq(merchant,\"\")==true 回退 titleVar，note 与 categoryHint 均取自最终 titleVar；商户关键词提取逻辑与 afterAnyKey 行为不变。"
+      ],
       "input": {
         "mode": "notice",
         "package": "com.sankuai.meituan",
@@ -4050,7 +4063,9 @@
         "extract.kind=categoryFor",
         "emit.sourcePolicy=default"
       ],
-      "v2Risks": [],
+      "v2Risks": [
+        "B1 复核修复：merchant 在商户提取前显式初始化为空串（transform literal \"\"），无商户关键词的 fixture 下 noteVar 由 valueEq(merchant,\"\")==true 回退 titleVar，note 与 categoryHint 均取自最终 titleVar；商户关键词提取逻辑与 afterAnyKey 行为不变。"
+      ],
       "input": {
         "mode": "notice",
         "package": "com.ss.android.ugc.aweme",
