@@ -238,7 +238,7 @@ def build_package(stage_root):
         "- `scripts/` ← `skills/rstar-ledger-converter/scripts/`（Python 3.8+ 纯标准库，零联网；含 v1/v2 校验、账户初始化包校验、h1 导入键助手、固定 legacy 适配器、严格 context 向导与 safe_convert）",
         "- `SKILL.md` ← `skills/rstar-ledger-converter/SKILL.md`",
         "- `VERSION` ← `skills/rstar-ledger-converter/VERSION`",
-        "- `LICENSE` ← 仓库根 `LICENSE`（逐字节原样复制，MIT）",
+        "- `LICENSE` ← 仓库根 `LICENSE`（逐字节原样复制，MITNC-1.0）",
         "- `QUICKSTART.md` ← `docs/skills/quick-start.md`（仅改写相对链接为包内路径或仓库地址）",
         "- `README.md`（由打包器生成的包内导航）",
         "",

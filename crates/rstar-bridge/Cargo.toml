@@ -3,7 +3,7 @@ name = "rstar-bridge"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license-file.workspace = true
 description = "WP-11：Flutter(Dart) ↔ Rust 的 FFI API 面（flutter_rust_bridge 生成绑定）"
 
 [dependencies]

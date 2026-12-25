@@ -4,7 +4,7 @@ description = "rstar-rs 领域模型层：账单/账户/分类与业务常量，
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license-file.workspace = true
 
 [dependencies]
 thiserror.workspace = true

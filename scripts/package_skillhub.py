@@ -200,8 +200,8 @@ def validate_metadata(skill_key, meta, version_text):
     display = meta["displayName"]
     if not isinstance(display, str) or not display.strip() or "\n" in display:
         raise SkillHubError("displayName must be a non-empty single line")
-    if meta["license"] != "MIT":
-        raise SkillHubError("license must be MIT")
+    if meta["license"] != "LicenseRef-MITNC-1.0":
+        raise SkillHubError("license must be LicenseRef-MITNC-1.0")
     homepage = meta["homepage"]
     if not isinstance(homepage, str) or not homepage.startswith("https://"):
         raise SkillHubError("homepage must be an https URL")
@@ -639,8 +639,8 @@ def validate_skillhub_skill_md(skill_key, text, meta, version, manifest):
         raise SkillHubError("SkillHub SKILL.md version is invalid")
     if fields["name"] != meta["slug"]:
         raise SkillHubError("SkillHub SKILL.md name must match slug")
-    if fields["license"] != "MIT":
-        raise SkillHubError("SkillHub SKILL.md license must be MIT")
+    if fields["license"] != "LicenseRef-MITNC-1.0":
+        raise SkillHubError("SkillHub SKILL.md license must be LicenseRef-MITNC-1.0")
     assert_skill_md_budget(text, "SkillHub SKILL.md")
     return fields
 
@@ -1250,7 +1250,7 @@ def _self_check_metadata(skill_key, text, manifest, meta, version):
     )
     expect_reject(
         "source license field",
-        _replace_frontmatter_field(text, "license", "license: MIT"),
+        _replace_frontmatter_field(text, "license", "license: LicenseRef-MITNC-1.0"),
     )
     expect_reject(
         "missing compatibility",

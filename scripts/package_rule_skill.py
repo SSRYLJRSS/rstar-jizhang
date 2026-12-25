@@ -212,7 +212,7 @@ def build_package(stage_root):
     sources.append("- `references/` 教程等 ← `skills/rstar-rule-author/references/`（仅改写指向 `docs/rules/` 的链接为包内本地相对路径）")
     sources.append("- `SKILL.md` ← `skills/rstar-rule-author/SKILL.md`（仅改写指向 `docs/rules/` 的链接为包内本地相对路径）")
     sources.append("- `VERSION` ← `skills/rstar-rule-author/VERSION`")
-    sources.append("- `LICENSE` ← 仓库根 `LICENSE`（逐字节原样复制，MIT）")
+    sources.append("- `LICENSE` ← 仓库根 `LICENSE`（逐字节原样复制，MITNC-1.0）")
     sources.append("- `QUICKSTART.md` ← `docs/skills/quick-start.md`（仅改写相对链接为包内路径或仓库地址）")
     sources.append("- `README.md`（由打包器生成的包内导航，不复制仓库其他 README）")
     sources.append("")

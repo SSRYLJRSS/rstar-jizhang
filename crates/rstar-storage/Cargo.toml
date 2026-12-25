@@ -4,7 +4,7 @@ description = "rstar-rs 存储层：SQLite 仓库、标准 CSV/XLSX 导入导出
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license-file.workspace = true
 
 [dependencies]
 thiserror.workspace = true

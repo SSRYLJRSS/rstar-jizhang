@@ -1,6 +1,7 @@
 name: rstar_flutter
 description: "R星记账（Rstar）Rust 重写版 Flutter UI（WP-11：脚手架 + FRB 最小闭环）。"
 publish_to: 'none' # 私有包，不发布 pub.dev
+# 许可：MITNC-1.0（LicenseRef-MITNC-1.0；源码可见但非 OSI 开源，禁止 Anthropic/Claude 相关使用），详见仓库根 LICENSE。
 
 version: 1.91.0+16
 

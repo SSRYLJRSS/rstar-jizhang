@@ -9,7 +9,7 @@ Flutter 界面 + Rust 内核 + SQLite，自动记账、账单图片、导入与�
 
 [![Release](https://img.shields.io/github/v/release/SSRYLJRSS/rstar-jizhang?style=flat-square)](https://github.com/SSRYLJRSS/rstar-jizhang/releases)
 [![Platform](https://img.shields.io/badge/Android-7.0%2B-3ddc84?style=flat-square&logo=android&logoColor=white)](#下载与安装)
-[![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/license-MITNC--1.0-blue?style=flat-square)](LICENSE)
 [![Stack](https://img.shields.io/badge/Flutter%20%2B%20Rust-SQLite-02569B?style=flat-square&logo=flutter&logoColor=white)](#技术架构)
 
 [下载](#下载与安装) · [功能](#功能) · [界面](#界面) · [权限](#首次需要手动开启的权限) · [隐私](#数据与隐私) · [构建](#从源码构建)
@@ -138,4 +138,4 @@ alipan.auth.scheme=ypauth<client_id>
 
 ## 许可
 
-代码以 [MIT](LICENSE) 许可发布；第三方组件声明见 [NOTICE](NOTICE)。
+代码以 [MITNC-1.0](LICENSE)（`LicenseRef-MITNC-1.0`，MIT + No Claude）许可发布：源码可见但非 OSI 开源，禁止 Anthropic/Claude 相关使用（详见 LICENSE 第 2 条对 Excluded Party 与排除用途的限制；独立第三方用户用于非 Anthropic 目的不受影响）。第三方组件声明见 [NOTICE](NOTICE)。
