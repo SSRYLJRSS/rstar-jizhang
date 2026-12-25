@@ -11,14 +11,14 @@
 - ObjectBox **不使用按实体命名的 DBI**。全部实体数据、ToMany 关系、辅助索引都在
   **默认（无名）DBI** 中；文件里出现的实体名字符串只是模型 blob 的一部分。
   （ heed 以 `env.open_database::<Bytes,Bytes>(&ro, None)` 打开；命名探测无结果即此因。）
-- key 按首字节分类（实测 2558 条数据 + 3089 正向关系 + 14722 辅助 key + 47 其他）：
+- key 按首字节分类（样本实测：数据记录 / 正向关系 / 辅助 key / 内部簿记若干）：
   - `0x18` = 数据记录。key = `[0x18][00][00][entity_id<<2][id 大端]`；
     id 为 u32 时 key 长 8，id ≥ 2^32 时 key 长 12、id 为 u64 大端
     （实测例：CycleEntity 时间戳 id 1779704010656 = 0x19E5EA017A0）。
   - `0x08` = ToMany 关系，key 长 12：`[0x08][00][00][(rel_id<<2)|dir][A u32 BE][B u32 BE]`，
     value 为空。dir=0 正向（A=源，B=目标），dir=2 反向索引（A=目标，B=源），内容与正向重复。
   - `0x20` = 辅助索引（key 长 16），导入不需要，仅计数。
-  - 其余 = 模型 blob / 序列号等内部簿记（47 条）。
+  - 其余 = 模型 blob / 序列号等内部簿记。
 - LMDB 页格式为 ObjectBox fork：页头 `[pgno u64][pad u16][flags u16 @0xA][cnt u16 @0xC][upper u16 @0xE]`，
   指针数组 u16 @0x10 起；节点 `[u32 vsize][u16 flags][u16 ksize][key][value]`
   （flags 0x02=leaf，0x01=branch）。应用层无需解析页（heed 已处理），仅列作证据。
@@ -58,14 +58,14 @@
 
 ## 4. ToMany 关系 id 注册表（实体绑定类写死的全局 id）
 
-- rel 1 = DetailEntity.members（正向 3719 条，去重后目标成员 2 个）
+- rel 1 = DetailEntity.members（成员关系）
 - rel 4 = ItemTypeMemberMapEntity.members
-- rel 5 = DetailEntity.tags（正向 2699 条，涉及 1261 个明细；导入重建 1260 条，1 条端点缺失）
+- rel 5 = DetailEntity.tags（标签关系，个别端点缺失）
 - rel 10/11 = TemplateEntity members/tags；rel 13 = AutoTagMapEntity.tags；
   rel 14 = AutoMemberMapEntity.members；rel 15 = TagGroupEntity.tags。
   这些关系的目标实体多数被跳过或可从 ToOne 列派生（TypeEntity.items 经 itemId、
   DetailLinkEntity.list 经 toDetailId），导入只重建 rel 1/rel 5，其余计数入 dropped。
-- 交叉验证：rel5 反向计数 = 正向计数；明细「有标签」数 1260 与重建条数一致。
+- 交叉验证：rel5 反向计数 = 正向计数；明细「有标签」数与重建条数一致。
 
 ## 5. schema JSON 缺失的 4 个 "type" 属性
 
@@ -93,5 +93,5 @@
 - CycleEntity 的每期金额在 pid 8 data（混淆 JSON）内，未解析：cycles.amount_cents 置 0，
   data_json 原文保留，待后续工作包解析混淆格式。
 - DetailEntity 冗余显示字段（pid 19/20/21/29/38/42 amountDisplay 等）不导入（WP-01 §7 决策）。
-- 0x20 辅助索引 key（14722 条）未解码——为各表的二级索引，重建数据后无用途。
+- 0x20 辅助索引 key 未解码——为各表的二级索引，重建数据后无用途。
 - 金额抽检与合计对账机制见 `importer::migrate::decode_detail_amount` 与 xtask 脱敏输出。

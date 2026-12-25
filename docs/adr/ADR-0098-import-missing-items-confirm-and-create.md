@@ -2,7 +2,7 @@
 
 - 状态：已接受（Accepted，owner 2026-12-22 拍板 Q2 选项 A：导入预检列出缺失项，用户逐项「映射到现有 / 按默认属性新建」，确认后同一事务先建后导、失败全撤、不静默新建、重名询问/消歧；C 级公共契约）
 - 日期：2026-12-22
-- 基线：`F:/vibecode/jizhang/rust-rewrite` main @ `ce80198`（`ce80198a7f77c07db9365acb57d8563e44da9fc7`；早期复核基线为 `cd2e578` / `345b7b9`，`345b7b9..ce80198` 的改动未触及本 ADR 引用的 Storage/Bridge 相关文件与行号；转换 Skill/门禁按检查项与章节名引用）
+- 基线：main @ `ce80198`（`ce80198a7f77c07db9365acb57d8563e44da9fc7`；早期复核基线为 `cd2e578` / `345b7b9`，`345b7b9..ce80198` 的改动未触及本 ADR 引用的 Storage/Bridge 相关文件与行号；转换 Skill/门禁按检查项与章节名引用）
 - 关联：`ADR-0077`（单账本主币/账户币种约束）、`ADR-0026`（期初余额基线）、`ADR-0088`（18 列标准单表与整单原子）、`ADR-0092`（图文包 v1）、`ADR-0094`（Item 89 统一面板）、[ADR-0095](ADR-0095-standard-ledger-v2-and-export-preflight.md)（v2 行角色/行键）、[ADR-0096](ADR-0096-import-row-skip-and-batch-undo.md)（坏行跳过）、[ADR-0097](ADR-0097-account-init-package.md)（账户初始化包）
 
 ## 结论（日常语言）

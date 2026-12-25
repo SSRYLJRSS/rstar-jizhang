@@ -1050,7 +1050,7 @@ class PlatformChannel {
     }
   }
 
-  /// 设备名（如「Xiaomi 23127PN0CC」），失败返回空串。
+  /// 设备名（如「`<Brand> <Model>`」），失败返回空串。
   static Future<String> deviceLabel() async {
     try {
       return await _channel.invokeMethod<String>('deviceLabel') ?? '';

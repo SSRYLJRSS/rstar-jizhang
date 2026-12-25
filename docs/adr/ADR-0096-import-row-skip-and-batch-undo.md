@@ -2,7 +2,7 @@
 
 - 状态：已接受（Accepted，owner 2026-12-22 拍板 Q4 选项 B：预检列坏行，用户逐项确认跳过/修正后提交其余；默认仍可整张拒绝，跳过必须确认、坏行进报告，owner 已同意改变现行整单原子约定）
 - 日期：2026-12-22
-- 基线：`F:/vibecode/jizhang/rust-rewrite` main @ `ce80198`（`ce80198a7f77c07db9365acb57d8563e44da9fc7`；早期复核基线为 `cd2e578` / `345b7b9`，`345b7b9..ce80198` 的改动未触及本 ADR 引用的 Storage/Bridge 相关文件与行号；转换 Skill/门禁按检查项与章节名引用，不把其行号当长期事实）
+- 基线：main @ `ce80198`（`ce80198a7f77c07db9365acb57d8563e44da9fc7`；早期复核基线为 `cd2e578` / `345b7b9`，`345b7b9..ce80198` 的改动未触及本 ADR 引用的 Storage/Bridge 相关文件与行号；转换 Skill/门禁按检查项与章节名引用，不把其行号当长期事实）
 - 关联：`ADR-0088`（18 列标准单表/整单原子）、`ADR-0092`（图文包导入）、`ADR-0049`（文件指纹）、`ADR-0027`（本地时间）、[ADR-0095](ADR-0095-standard-ledger-v2-and-export-preflight.md)（v2 行键/引用）、[ADR-0097](ADR-0097-account-init-package.md)（账户初始化包）、[ADR-0098](ADR-0098-import-missing-items-confirm-and-create.md)（缺失项确认新建与 Q2/Q4 优先级）
 
 ## 结论（日常语言）
