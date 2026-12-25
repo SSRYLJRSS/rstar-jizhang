@@ -82,7 +82,7 @@ FROZEN = {
     "v2/examples/full-features.json": "1c594f11333659f4680353d351e3539eb989827ea835ef016670030c06c70858",
     "v2/examples/minimal.json": "1dcf74b00572ac583296ec196a5ca18ed087446a89730b486c2697ad84e10603",
     "v2/references/category-expense-default.md": "8db990c239524ae5489b39b5557bdf9f8c6f055d71029dba1871c2d4693803b6",
-    "v2/test-vectors/README.md": "bb3e5eeaed1b68b8c78621f5065adb32c43e78ca844f0b629b635e01922bf63c",
+    "v2/test-vectors/README.md": "ae3e85822a3fd5197e56dd33b67e16f9c3ad2fe66d741371e5d95df4209a61a0",
     "v2/test-vectors/schema-cases.skeleton.json": "b06a559ce7c913936b16e5c18b543a4ccc75f96f94bd4599c8f41112fd5bdc88",
     "v2/test-vectors/simulate-cases.json": "7613d6928e5672326eeed739b48361f2e0d342d8d1fc9491a13ec5b77221b1cf",
     "v2/test-vectors/validation-cases.json": "f4b8020aa0f9cad212fec414e157085027edb97e5785c9139d8bc6795c76f783",

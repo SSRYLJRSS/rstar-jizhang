@@ -1615,7 +1615,7 @@ fn v2_simulate_parity_vectors() {
 }
 
 #[test]
-fn v2_budget_and_trace_gates() {
+fn v2_simulate_parity_budget_and_trace_gates() {
     let mut budget = crate::v2::Budget::new_event();
     assert_eq!(
         budget.charge(crate::v2::BUDGET_RULE + 1),
