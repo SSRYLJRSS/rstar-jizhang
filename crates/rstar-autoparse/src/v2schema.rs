@@ -46,6 +46,12 @@ pub const MAX_SELECT_EXACT: i64 = 256;
 pub const MAX_ANCHOR_AT: i64 = 1023;
 /// `direction` `skipLabels`/`skipNodes` 最大项数。
 pub const MAX_DIRECTION_SKIP_ITEMS: usize = 64;
+/// `standaloneAmount` `excludePairs` 最大项数（ADR-0103）。
+pub const MAX_STANDALONE_EXCLUDE_PAIRS: usize = 64;
+/// `standaloneAmount` `contextAnchors` 最大项数（ADR-0103）。
+pub const MAX_STANDALONE_CONTEXT_ANCHORS: usize = 256;
+/// `standaloneAmount` `contextAnchors` 单条最大 Unicode 标量数（ADR-0103）。
+pub const MAX_STANDALONE_ANCHOR_SCALARS: usize = 128;
 /// `emit` 与 `defs.templates` 模板最大 Unicode 标量数。
 pub const MAX_TEMPLATE_SCALARS: usize = 512;
 /// `defs.values` 数组最大长度。
@@ -210,6 +216,10 @@ pub const V2_OCR_STEP_KEYS: &[&str] = &[
     "op", "as", "action", "template", "lines", "pairs", "ref", "terminal",
 ];
 pub const V2_OCR_PAIR_KEYS: &[&str] = &["field", "labelLine", "valueLines"];
+/// `extract.params`（`standaloneAmount`）允许键与固定顺序（ADR-0103）。
+pub const V2_STANDALONE_AMOUNT_PARAM_KEYS: &[&str] = &["excludePairs", "contextAnchors"];
+/// `in`/`notIn` `values` 对象允许键（互斥单键，ADR-0103）。
+pub const V2_IN_VALUES_OBJECT_KEYS: &[&str] = &["valueRef", "source"];
 pub const V2_VALIDATE_STEP_KEYS: &[&str] = &["op", "checks", "onFail", "reason"];
 pub const V2_STEP_ALL_KEYS: &[&str] = &[
     "op",

@@ -1032,6 +1032,11 @@ V2_TIME_STEP_KEYS = (
 V2_TIME_STALE_KEYS = ("maxAgeMs", "onStale", "onlyIfTimePresent")
 V2_OCR_STEP_KEYS = ("op", "as", "action", "template", "lines", "pairs", "ref", "terminal")
 V2_OCR_PAIR_KEYS = ("field", "labelLine", "valueLines")
+V2_STANDALONE_AMOUNT_PARAM_KEYS = ("excludePairs", "contextAnchors")
+V2_IN_VALUES_OBJECT_KEYS = ("valueRef", "source")
+V2_MAX_STANDALONE_EXCLUDE_PAIRS = 64
+V2_MAX_STANDALONE_CONTEXT_ANCHORS = 256
+V2_MAX_STANDALONE_ANCHOR_SCALARS = 128
 V2_VALIDATE_STEP_KEYS = ("op", "checks", "onFail", "reason")
 V2_STEP_ALL_KEYS = (
     "op", "as", "source", "where", "anchor", "offset", "afterIndex", "afterIndexMissing",
@@ -1339,11 +1344,17 @@ def _v2_resolve_value_src(value, frame, field):
     return _v2_resolve_path_str(text[6:], frame, field)
 
 
-def _v2_source_type(value, field, defs, frame, allow_literal=False):
+def _v2_source_type(value, field, defs, frame, allow_literal=False, mode=None):
     text = jstr(value)
     if text is None:
         raise RuleError("invalid_json", field, "source must be string")
     if text in ("a11y.texts", "notice.texts"):
+        return (("array", "string"), False)
+    if text == "a11y.extraActivities":
+        if mode != "a11y":
+            raise RuleError(
+                "invalid_json", field, "a11y.extraActivities is only allowed in a11y mode"
+            )
         return (("array", "string"), False)
     if text in ("a11y.activity", "notice.title", "notice.body"):
         return ("string", True)
@@ -1405,6 +1416,42 @@ def _v2_single_key_str(value, key):
     if isinstance(value, dict) and len(value) == 1 and key in value:
         return jstr(value[key])
     return None
+
+
+def _v2_parse_in_values(value, field, mode, defs):
+    if isinstance(value, dict):
+        check_unknown_keys(value, V2_IN_VALUES_OBJECT_KEYS, field)
+        if len(value) != 1:
+            raise RuleError(
+                "invalid_json",
+                field,
+                "values object must have exactly one of valueRef or source",
+            )
+        if "valueRef" in value:
+            key = jstr(value.get("valueRef"))
+            if key is None or defs["values"].get(key) != "stringArray":
+                raise RuleError(
+                    "invalid_json",
+                    field + ".valueRef",
+                    "valueRef must refer to string array in defs.values",
+                )
+            return
+        sf = field + ".source"
+        src = jstr(value.get("source"))
+        if src != "a11y.extraActivities":
+            raise RuleError(
+                "invalid_json",
+                sf,
+                "in/notIn values.source only supports a11y.extraActivities",
+            )
+        if mode != "a11y":
+            raise RuleError(
+                "invalid_json",
+                sf,
+                "a11y.extraActivities is only allowed in a11y mode",
+            )
+        return
+    _v2_parse_string_list_or_ref(value, field, defs, 1, 2000)
 
 
 def _v2_parse_string_list_or_ref(value, field, defs, min_len, max_len):
@@ -1524,7 +1571,7 @@ def _v2_parse_def_value(value, field):
 def _v2_parse_defs(value, base):
     entries = require_object(value, base, "defs must be object")
     check_unknown_keys(entries, V2_DEFS_KEYS, base)
-    defs = {"tables": {}, "values": {}, "selectors": {}, "templates": {}}
+    defs = {"tables": {}, "values": {}, "value_raw": {}, "selectors": {}, "templates": {}}
     total = 0
 
     if "tables" in entries:
@@ -1555,6 +1602,7 @@ def _v2_parse_defs(value, base):
             if total > V2_MAX_DEFS_TOTAL:
                 raise RuleError("invalid_json", kf, "too many total defs")
             defs["values"][k] = _v2_parse_def_value(v, kf)
+            defs["value_raw"][k] = v
 
     if "selectors" in entries:
         f = base + ".selectors"
@@ -1601,7 +1649,7 @@ def _v2_parse_def_selector_shape(value, base, defs):
     if "source" in entries:
         sf = base + ".source"
         src = jstr(entries["source"])
-        if src in ("a11y.texts", "notice.texts", "ocr.rows"):
+        if src in ("a11y.texts", "a11y.extraActivities", "notice.texts", "ocr.rows"):
             pass
         elif src == "ocr.lines":
             is_ocr = True
@@ -1610,7 +1658,9 @@ def _v2_parse_def_selector_shape(value, base, defs):
         else:
             raise RuleError("invalid_json", sf, "selector source must be array source")
     if "where" in entries:
-        _v2_parse_select_where(entries["where"], base + ".where", defs, {}, _v2_new_stats(), True)
+        _v2_parse_select_where(
+            entries["where"], base + ".where", defs, {}, _v2_new_stats(), True, mode=None
+        )
     has_anchor_offset = False
     if "anchor" in entries:
         has_anchor_offset = _v2_parse_anchor(
@@ -1763,7 +1813,7 @@ def _v2_detect_when_signals(value):
     return has_v1, has_v2
 
 
-def _v2_parse_when_root(value, base, defs, frame, stats):
+def _v2_parse_when_root(value, base, defs, frame, stats, mode=None):
     entries = require_object(value, base, "when must be object")
     if len(entries) == 0:
         return
@@ -1775,7 +1825,7 @@ def _v2_parse_when_root(value, base, defs, frame, stats):
     if has_v1:
         _v2_parse_when_v1(entries, base, stats)
         return
-    _v2_parse_when_v2(entries, base, defs, frame, stats, 1, False, False)
+    _v2_parse_when_v2(entries, base, defs, frame, stats, 1, False, False, mode=mode)
 
 
 def _v2_parse_when_v1(entries, base, stats):
@@ -1810,7 +1860,7 @@ def _v2_parse_cmp(entries, field):
         raise RuleError("invalid_json", field, "invalid cmp")
 
 
-def _v2_parse_when_v2(value, base, defs, frame, stats, depth, elem_only, term_only):
+def _v2_parse_when_v2(value, base, defs, frame, stats, depth, elem_only, term_only, mode=None):
     entries = require_object(value, base, "when must be object")
     if len(entries) == 0:
         if elem_only:
@@ -1834,17 +1884,17 @@ def _v2_parse_when_v2(value, base, defs, frame, stats, depth, elem_only, term_on
                     raise RuleError("invalid_json", f, "when array length out of range")
                 for i, item in enumerate(arr):
                     _v2_parse_when_v2(
-                        item, "%s[%d]" % (f, i), defs, frame, stats, depth + 1, elem_only, term_only
+                        item, "%s[%d]" % (f, i), defs, frame, stats, depth + 1, elem_only, term_only, mode=mode
                     )
         if "not" in entries:
             _v2_parse_when_v2(
-                entries["not"], base + ".not", defs, frame, stats, depth + 1, elem_only, term_only
+                entries["not"], base + ".not", defs, frame, stats, depth + 1, elem_only, term_only, mode=mode
             )
         return
-    _v2_parse_when_atomic(entries, base, defs, frame, stats, elem_only, term_only)
+    _v2_parse_when_atomic(entries, base, defs, frame, stats, elem_only, term_only, mode=mode)
 
 
-def _v2_parse_when_atomic(value, base, defs, frame, stats, elem_only, term_only):
+def _v2_parse_when_atomic(value, base, defs, frame, stats, elem_only, term_only, mode=None):
     entries = require_object(value, base, "condition must be object")
     op = jstr(entries.get("op"))
     if op in (
@@ -1896,7 +1946,7 @@ def _v2_parse_when_atomic(value, base, defs, frame, stats, elem_only, term_only)
         "notPrefix", "notContains", "token", "tokenGuarded",
     ):
         if "source" in entries:
-            sb, _ = _v2_source_type(entries["source"], base + ".source", defs, frame, False)
+            sb, _ = _v2_source_type(entries["source"], base + ".source", defs, frame, False, mode=mode)
             if not _v2_is_text_or_line(sb):
                 raise RuleError("invalid_json", base + ".source", "incompatible source type")
         if "text" not in entries:
@@ -1911,21 +1961,23 @@ def _v2_parse_when_atomic(value, base, defs, frame, stats, elem_only, term_only)
         sf = base + ".source"
         if "source" not in entries:
             raise RuleError("invalid_json", sf, "missing source")
-        sb, _ = _v2_source_type(entries["source"], sf, defs, frame, False)
+        sb, _ = _v2_source_type(entries["source"], sf, defs, frame, False, mode=mode)
         if sb != "string":
             raise RuleError("invalid_json", sf, "in/notIn requires string source")
         if "values" not in entries:
             raise RuleError("invalid_json", base + ".values", "missing values")
-        _v2_parse_string_list_or_ref(entries["values"], base + ".values", defs, 1, 2000)
+        _v2_parse_in_values(entries["values"], base + ".values", mode, defs)
     elif op == "count":
         sf = base + ".source"
         if "source" not in entries:
             raise RuleError("invalid_json", sf, "missing source")
-        sb, _ = _v2_source_type(entries["source"], sf, defs, frame, False)
+        sb, _ = _v2_source_type(entries["source"], sf, defs, frame, False, mode=mode)
         if not _v2_is_array(sb):
             raise RuleError("invalid_json", sf, "count requires array source")
         if "where" in entries:
-            _v2_parse_when_atomic(entries["where"], base + ".where", defs, frame, stats, True, False)
+            _v2_parse_when_atomic(
+                entries["where"], base + ".where", defs, frame, stats, True, False, mode=mode
+            )
         _v2_parse_cmp(entries, base + ".cmp")
         vf = base + ".value"
         if "value" not in entries:
@@ -1937,17 +1989,19 @@ def _v2_parse_when_atomic(value, base, defs, frame, stats, elem_only, term_only)
         sf = base + ".source"
         if "source" not in entries:
             raise RuleError("invalid_json", sf, "missing source")
-        sb, _ = _v2_source_type(entries["source"], sf, defs, frame, False)
+        sb, _ = _v2_source_type(entries["source"], sf, defs, frame, False, mode=mode)
         if not _v2_is_array(sb):
             raise RuleError("invalid_json", sf, "first requires array source")
         if "cond" not in entries:
             raise RuleError("invalid_json", base + ".cond", "missing cond")
-        _v2_parse_when_v2(entries["cond"], base + ".cond", defs, frame, stats, 1, True, False)
+        _v2_parse_when_v2(
+            entries["cond"], base + ".cond", defs, frame, stats, 1, True, False, mode=mode
+        )
     elif op == "nth":
         sf = base + ".source"
         if "source" not in entries:
             raise RuleError("invalid_json", sf, "missing source")
-        sb, _ = _v2_source_type(entries["source"], sf, defs, frame, False)
+        sb, _ = _v2_source_type(entries["source"], sf, defs, frame, False, mode=mode)
         if not _v2_is_array(sb):
             raise RuleError("invalid_json", sf, "nth requires array source")
         idxf = base + ".index"
@@ -1958,17 +2012,21 @@ def _v2_parse_when_atomic(value, base, defs, frame, stats, elem_only, term_only)
             raise RuleError("invalid_json", idxf, "nth index out of range")
         if "cond" not in entries:
             raise RuleError("invalid_json", base + ".cond", "missing cond")
-        _v2_parse_when_v2(entries["cond"], base + ".cond", defs, frame, stats, 1, True, False)
+        _v2_parse_when_v2(
+            entries["cond"], base + ".cond", defs, frame, stats, 1, True, False, mode=mode
+        )
     elif op == "unique":
         sf = base + ".source"
         if "source" not in entries:
             raise RuleError("invalid_json", sf, "missing source")
-        sb, _ = _v2_source_type(entries["source"], sf, defs, frame, False)
+        sb, _ = _v2_source_type(entries["source"], sf, defs, frame, False, mode=mode)
         if not _v2_is_array(sb):
             raise RuleError("invalid_json", sf, "unique requires array source")
         if "where" not in entries:
             raise RuleError("invalid_json", base + ".where", "missing where")
-        _v2_parse_when_atomic(entries["where"], base + ".where", defs, frame, stats, True, False)
+        _v2_parse_when_atomic(
+            entries["where"], base + ".where", defs, frame, stats, True, False, mode=mode
+        )
     elif op == "intCmp":
         lf = base + ".left"
         if "left" not in entries:
@@ -2007,7 +2065,7 @@ def _v2_parse_when_atomic(value, base, defs, frame, stats, elem_only, term_only)
         raise RuleError("invalid_json", base + ".op", "unknown when op")
 
 
-def _v2_parse_select_where(value, field, defs, frame, stats, in_def):
+def _v2_parse_select_where(value, field, defs, frame, stats, in_def, mode=None):
     entries = require_object(value, field, "select.where must be object")
     if len(entries) == 1 and "def" in entries:
         key = jstr(entries["def"])
@@ -2020,7 +2078,7 @@ def _v2_parse_select_where(value, field, defs, frame, stats, in_def):
             raise RuleError("invalid_json", field + ".kind", "unknown select.where kind")
         return None
     target_stats = _v2_new_stats() if in_def else stats
-    _v2_parse_when_atomic(entries, field, defs, frame, target_stats, True, False)
+    _v2_parse_when_atomic(entries, field, defs, frame, target_stats, True, False, mode=mode)
     return None
 
 
@@ -2057,7 +2115,7 @@ def _v2_parse_anchor(value, field, is_ocr, frame, stats, in_def):
             if okind != "continuation":
                 raise RuleError("invalid_json", tf, "terminal only allowed for continuation")
             _v2_parse_when_v2(
-                entries["terminal"], tf, {"values": {}}, frame, stats, 1, True, True
+                entries["terminal"], tf, {"values": {}}, frame, stats, 1, True, True, mode="ocr"
             )
         return False
     check_unknown_keys(entries, ("label", "dir", "offset"), field)
@@ -2107,11 +2165,11 @@ def _v2_parse_steps(value, base, mode, pack_id, pkg_names, scene, rule_id, defs,
         if op == "select":
             _v2_step_select(entries, sb, mode, defs, frame, stats)
         elif op == "transform":
-            _v2_step_transform(entries, sb, defs, frame)
+            _v2_step_transform(entries, sb, defs, frame, mode=mode)
         elif op == "extract":
-            _v2_step_extract(entries, sb, defs, frame, stats)
+            _v2_step_extract(entries, sb, defs, frame, stats, mode=mode)
         elif op == "map":
-            _v2_step_map(entries, sb, defs, frame)
+            _v2_step_map(entries, sb, defs, frame, mode=mode)
         elif op == "direction":
             _v2_step_direction(entries, sb, mode, defs, frame)
         elif op == "time":
@@ -2119,7 +2177,7 @@ def _v2_parse_steps(value, base, mode, pack_id, pkg_names, scene, rule_id, defs,
         elif op == "ocr":
             _v2_step_ocr(entries, sb, mode, defs, frame, stats)
         elif op == "validate":
-            _v2_step_validate(entries, sb, defs, frame, stats)
+            _v2_step_validate(entries, sb, defs, frame, stats, mode=mode)
         elif op == "branch":
             check_unknown_keys(entries, V2_BRANCH_STEP_KEYS, sb)
             stats["branches"] += 1
@@ -2130,7 +2188,7 @@ def _v2_parse_steps(value, base, mode, pack_id, pkg_names, scene, rule_id, defs,
                 raise RuleError("invalid_json", sb, "too many branch nodes")
             if "when" not in entries:
                 raise RuleError("invalid_json", sb + ".when", "missing branch when")
-            _v2_parse_when_root(entries["when"], sb + ".when", defs, frame, stats)
+            _v2_parse_when_root(entries["when"], sb + ".when", defs, frame, stats, mode=mode)
             tf = sb + ".then"
             if "then" not in entries or not isinstance(entries["then"], list) or len(entries["then"]) == 0:
                 raise RuleError("invalid_json", tf, "branch then must be non-empty array")
@@ -2210,13 +2268,15 @@ def _v2_step_select(entries, base, mode, defs, frame, stats):
                 src_val = def_source_val
         if src_val is None:
             raise RuleError("invalid_json", sf, "missing select source")
-    sb, _ = _v2_source_type(src_val, sf, defs, frame, False)
+    sb, _ = _v2_source_type(src_val, sf, defs, frame, False, mode=mode)
     if not _v2_is_array(sb):
         raise RuleError("invalid_json", sf, "select requires array source")
     elem = sb[1]
 
     if "where" in entries:
-        dk = _v2_parse_select_where(entries["where"], base + ".where", defs, frame, stats, False)
+        dk = _v2_parse_select_where(
+            entries["where"], base + ".where", defs, frame, stats, False, mode=mode
+        )
         if dk is not None:
             (
                 def_source_val,
@@ -2306,14 +2366,14 @@ def _v2_step_select(entries, base, mode, defs, frame, stats):
         frame[matched_idx] = ("int", True)
 
 
-def _v2_step_transform(entries, base, defs, frame):
+def _v2_step_transform(entries, base, defs, frame, mode=None):
     check_unknown_keys(entries, V2_TRANSFORM_STEP_KEYS, base)
     as_name = _v2_require_var(entries, "as", base + ".as")
     sf = base + ".source"
     if "source" not in entries:
         raise RuleError("invalid_json", sf, "missing transform source")
     is_lit = jstr(entries["source"]) == "literal"
-    cur_base, cur_null = _v2_source_type(entries["source"], sf, defs, frame, True)
+    cur_base, cur_null = _v2_source_type(entries["source"], sf, defs, frame, True, mode=mode)
     if is_lit:
         if "value" not in entries:
             raise RuleError("invalid_json", base + ".value", "missing value for literal source")
@@ -2476,13 +2536,13 @@ def _v2_check_empty_params(entries, pf):
             raise RuleError("unsupported_rule_feature", join_path(pf, k), "unexpected param")
 
 
-def _v2_step_extract(entries, base, defs, frame, stats):
+def _v2_step_extract(entries, base, defs, frame, stats, mode=None):
     check_unknown_keys(entries, V2_EXTRACT_STEP_KEYS, base)
     as_name = _v2_require_var(entries, "as", base + ".as")
     sf = base + ".source"
     if "source" not in entries:
         raise RuleError("invalid_json", sf, "missing extract source")
-    sb, _ = _v2_source_type(entries["source"], sf, defs, frame, False)
+    sb, _ = _v2_source_type(entries["source"], sf, defs, frame, False, mode=mode)
     kf = base + ".kind"
     kind = jstr(entries.get("kind"))
     pf = base + ".params"
@@ -2554,7 +2614,9 @@ def _v2_step_extract(entries, base, defs, frame, stats):
             raise RuleError("invalid_json", pf + ".ref", "missing ref")
         _v2_parse_index_or_var(pe["ref"], pf + ".ref", frame)
         if "terminal" in pe:
-            _v2_parse_when_v2(pe["terminal"], pf + ".terminal", defs, frame, stats, 1, True, True)
+            _v2_parse_when_v2(
+                pe["terminal"], pf + ".terminal", defs, frame, stats, 1, True, True, mode=mode
+            )
         if "maxLines" in pe:
             n = require_i64(pe["maxLines"], pf + ".maxLines")
             if n < 1 or n > V2_MAX_CONTINUATION:
@@ -2594,6 +2656,28 @@ def _v2_step_extract(entries, base, defs, frame, stats):
         if sb != "string":
             raise RuleError("invalid_json", sf, "ocrSignedAmount requires string source")
         _v2_check_empty_params(entries, pf)
+        out_base = ("record", "ocrSignedAmount")
+    elif kind == "standaloneAmount":
+        if mode != "ocr":
+            raise RuleError("invalid_json", kf, "standaloneAmount is only allowed in ocr mode")
+        if sb != ("array", ("record", "ocrLine")) and sb != ("record", "orderedLines"):
+            raise RuleError(
+                "invalid_json", sf, "standaloneAmount requires ocr.lines or orderedLines source"
+            )
+        if pv is not None:
+            pe = require_object(pv, pf, "params must be object")
+            check_unknown_keys(pe, V2_STANDALONE_AMOUNT_PARAM_KEYS, pf)
+            if "excludePairs" in pe:
+                _v2_parse_ocr_pairs(
+                    pe["excludePairs"],
+                    pf + ".excludePairs",
+                    frame,
+                    max_items=V2_MAX_STANDALONE_EXCLUDE_PAIRS,
+                )
+            if "contextAnchors" in pe:
+                _v2_parse_standalone_context_anchors(
+                    pe["contextAnchors"], pf + ".contextAnchors", defs
+                )
         out_base = ("record", "ocrSignedAmount")
     elif kind == "groupTotal":
         if sb != "string":
@@ -2660,13 +2744,21 @@ def _v2_step_extract(entries, base, defs, frame, stats):
         raise RuleError("invalid_json", kf, "unknown or missing extract kind")
 
     if "onMultiple" in entries:
-        if jstr(entries["onMultiple"]) not in ("first", "last", "allSame", "reject"):
+        om = jstr(entries["onMultiple"])
+        if kind == "standaloneAmount":
+            if om != "reject":
+                raise RuleError(
+                    "invalid_json",
+                    base + ".onMultiple",
+                    "standaloneAmount only allows onMultiple=reject",
+                )
+        elif om not in ("first", "last", "allSame", "reject"):
             raise RuleError("invalid_json", base + ".onMultiple", "invalid onMultiple")
     req, on_m = _v2_check_on_missing(entries, base)
     frame[as_name] = (out_base, not (req is True or on_m == "reject"))
 
 
-def _v2_step_map(entries, base, defs, frame):
+def _v2_step_map(entries, base, defs, frame, mode=None):
     check_unknown_keys(entries, V2_MAP_STEP_KEYS, base)
     as_name = _v2_require_var(entries, "as", base + ".as")
     has_table = "table" in entries
@@ -2684,7 +2776,7 @@ def _v2_step_map(entries, base, defs, frame):
             else:
                 require_i64(entries["value"], base + ".value")
         else:
-            sb, _ = _v2_source_type(entries["source"], sf, defs, frame, False)
+            sb, _ = _v2_source_type(entries["source"], sf, defs, frame, False, mode=mode)
             if has_table:
                 if sb != "string":
                     raise RuleError("invalid_json", sf, "map table requires string source")
@@ -2768,14 +2860,14 @@ def _v2_step_direction(entries, base, mode, defs, frame):
         sf = base + ".source"
         if "source" not in entries:
             raise RuleError("invalid_json", sf, "sign requires source")
-        src_base, _ = _v2_source_type(entries["source"], sf, defs, frame, False)
+        src_base, _ = _v2_source_type(entries["source"], sf, defs, frame, False, mode=mode)
         if src_base != "string":
             raise RuleError("invalid_json", sf, "sign requires string source")
     elif strategy == "tokenScan":
         sf = base + ".source"
         if "source" not in entries:
             raise RuleError("invalid_json", sf, "tokenScan requires source")
-        src_base, _ = _v2_source_type(entries["source"], sf, defs, frame, False)
+        src_base, _ = _v2_source_type(entries["source"], sf, defs, frame, False, mode=mode)
         if src_base != ("array", "string"):
             raise RuleError("invalid_json", sf, "tokenScan requires array<string>")
     elif strategy in ("fixed", "page"):
@@ -2783,7 +2875,7 @@ def _v2_step_direction(entries, base, mode, defs, frame):
     elif strategy == "ocr":
         if "source" in entries:
             sf = base + ".source"
-            src_base, _ = _v2_source_type(entries["source"], sf, defs, frame, False)
+            src_base, _ = _v2_source_type(entries["source"], sf, defs, frame, False, mode=mode)
             if src_base != "string":
                 raise RuleError("invalid_json", sf, "ocr direction source must be string")
 
@@ -2852,7 +2944,7 @@ def _v2_step_time(entries, base, mode, defs, frame):
     sf = base + ".source"
     if "source" not in entries:
         raise RuleError("invalid_json", sf, "missing time source")
-    sb, _ = _v2_source_type(entries["source"], sf, defs, frame, False)
+    sb, _ = _v2_source_type(entries["source"], sf, defs, frame, False, mode=mode)
     if sb not in ("string", "int", ("array", "string"), ("array", ("record", "ocrLine"))):
         raise RuleError("invalid_json", sf, "incompatible time source type")
     kf = base + ".kind"
@@ -2901,36 +2993,11 @@ def _v2_step_ocr(entries, base, mode, defs, frame, stats):
         if tv is not None and not (isinstance(tv, str) and tv in V2_ISO_4217_ACTIVE):
             raise RuleError("invalid_json", tf, "template must be active ISO-4217 code or null")
         if "lines" in entries:
-            lb, _ = _v2_source_type(entries["lines"], base + ".lines", defs, frame, False)
+            lb, _ = _v2_source_type(entries["lines"], base + ".lines", defs, frame, False, mode=mode)
             if lb != ("array", ("record", "ocrLine")) and lb != ("record", "orderedLines"):
                 raise RuleError("invalid_json", base + ".lines", "invalid ocr lines source")
         if "pairs" in entries:
-            pf = base + ".pairs"
-            arr = entries["pairs"]
-            if not isinstance(arr, list):
-                raise RuleError("invalid_json", pf, "pairs must be array")
-            for i, item in enumerate(arr):
-                ib = "%s[%d]" % (pf, i)
-                ie = require_object(item, ib, "ocr pair must be object")
-                check_unknown_keys(ie, V2_OCR_PAIR_KEYS, ib)
-                if "field" not in ie or jstr(ie["field"]) not in (
-                    "amount", "merchant", "remark", "status", "account", "time", "orderId"
-                ):
-                    raise RuleError("invalid_json", ib + ".field", "invalid ocr pair field")
-                if "labelLine" not in ie:
-                    raise RuleError("invalid_json", ib + ".labelLine", "missing labelLine")
-                _v2_parse_index_or_var(ie["labelLine"], ib + ".labelLine", frame)
-                vlf = ib + ".valueLines"
-                if "valueLines" not in ie:
-                    raise RuleError("invalid_json", vlf, "missing valueLines")
-                vlv = ie["valueLines"]
-                if isinstance(vlv, list):
-                    for vi, x in enumerate(vlv):
-                        require_nonneg_i64(x, "%s[%d]" % (vlf, vi))
-                else:
-                    vb, _ = _v2_resolve_value_src(vlv, frame, vlf)
-                    if vb != "int" and vb != ("array", "int"):
-                        raise RuleError("invalid_json", vlf, "invalid valueLines type")
+            _v2_parse_ocr_pairs(entries["pairs"], base + ".pairs", frame, max_items=None)
         if "terminal" in entries:
             raise RuleError("invalid_json", base + ".terminal", "terminal only for continuation")
         stats["classify_vars"].append(as_name)
@@ -2953,13 +3020,73 @@ def _v2_step_ocr(entries, base, mode, defs, frame, stats):
             raise RuleError("invalid_json", base + ".ref", "missing ref")
         _v2_parse_ocr_ref(entries["ref"], base + ".ref", frame)
         if "terminal" in entries:
-            _v2_parse_when_v2(entries["terminal"], base + ".terminal", defs, frame, stats, 1, True, True)
+            _v2_parse_when_v2(
+                entries["terminal"], base + ".terminal", defs, frame, stats, 1, True, True, mode=mode
+            )
         frame[as_name] = ("string", True)
     else:
         raise RuleError("invalid_json", af, "invalid or missing ocr action")
 
 
-def _v2_step_validate(entries, base, defs, frame, stats):
+def _v2_parse_ocr_pairs(arr, pf, frame, max_items=None):
+    if not isinstance(arr, list):
+        raise RuleError("invalid_json", pf, "pairs must be array")
+    if max_items is not None and len(arr) > max_items:
+        raise RuleError("invalid_json", pf, "too many excludePairs")
+    for i, item in enumerate(arr):
+        ib = "%s[%d]" % (pf, i)
+        ie = require_object(item, ib, "ocr pair must be object")
+        check_unknown_keys(ie, V2_OCR_PAIR_KEYS, ib)
+        if "field" not in ie or jstr(ie["field"]) not in (
+            "amount", "merchant", "remark", "status", "account", "time", "orderId"
+        ):
+            raise RuleError("invalid_json", ib + ".field", "invalid ocr pair field")
+        if "labelLine" not in ie:
+            raise RuleError("invalid_json", ib + ".labelLine", "missing labelLine")
+        _v2_parse_index_or_var(ie["labelLine"], ib + ".labelLine", frame)
+        vlf = ib + ".valueLines"
+        if "valueLines" not in ie:
+            raise RuleError("invalid_json", vlf, "missing valueLines")
+        vlv = ie["valueLines"]
+        if isinstance(vlv, list):
+            for vi, x in enumerate(vlv):
+                require_nonneg_i64(x, "%s[%d]" % (vlf, vi))
+        else:
+            vb, _ = _v2_resolve_value_src(vlv, frame, vlf)
+            if vb != "int" and vb != ("array", "int"):
+                raise RuleError("invalid_json", vlf, "invalid valueLines type")
+
+
+def _v2_parse_standalone_context_anchors(value, field, defs):
+    if isinstance(value, dict):
+        check_unknown_keys(value, ("valueRef",), field)
+        key = jstr(value.get("valueRef"))
+        if key is None or defs["values"].get(key) != "stringArray":
+            raise RuleError(
+                "invalid_json",
+                field + ".valueRef",
+                "valueRef must refer to string array in defs.values",
+            )
+        arr = defs["value_raw"].get(key)
+        if not isinstance(arr, list):
+            raise RuleError(
+                "invalid_json",
+                field + ".valueRef",
+                "valueRef must refer to string array in defs.values",
+            )
+    elif isinstance(value, list):
+        arr = value
+    else:
+        raise RuleError("invalid_json", field, "expected string array or valueRef")
+    if len(arr) > V2_MAX_STANDALONE_CONTEXT_ANCHORS:
+        raise RuleError("invalid_json", field, "too many contextAnchors")
+    for i, item in enumerate(arr):
+        check_original_string_range(
+            item, "%s[%d]" % (field, i), 1, V2_MAX_STANDALONE_ANCHOR_SCALARS
+        )
+
+
+def _v2_step_validate(entries, base, defs, frame, stats, mode=None):
     check_unknown_keys(entries, V2_VALIDATE_STEP_KEYS, base)
     cf = base + ".checks"
     checks = entries.get("checks")
@@ -3052,7 +3179,7 @@ def _v2_step_validate(entries, base, defs, frame, stats):
             check_unknown_keys(ce, ("kind", "cond"), cb)
             if "cond" not in ce:
                 raise RuleError("invalid_json", cb + ".cond", "missing cond")
-            _v2_parse_when_root(ce["cond"], cb + ".cond", defs, frame, stats)
+            _v2_parse_when_root(ce["cond"], cb + ".cond", defs, frame, stats, mode=mode)
         elif kind == "match":
             check_unknown_keys(ce, ("kind", "ref", "values"), cb)
             if "ref" not in ce or not isinstance(ce["ref"], str):
@@ -3275,7 +3402,7 @@ def compile_v2_pack(root):
     if "defs" in root_entries:
         defs = _v2_parse_defs(root_entries["defs"], "defs")
     else:
-        defs = {"tables": {}, "values": {}, "selectors": {}, "templates": {}}
+        defs = {"tables": {}, "values": {}, "value_raw": {}, "selectors": {}, "templates": {}}
 
     if "apps" not in root_entries:
         raise RuleError("invalid_json", "apps", "missing apps")
@@ -3361,7 +3488,7 @@ def compile_v2_pack(root):
                 raise RuleError("invalid_json", rb + ".when", "missing when")
             frame = {}
             stats = _v2_new_stats()
-            _v2_parse_when_root(re["when"], rb + ".when", defs, frame, stats)
+            _v2_parse_when_root(re["when"], rb + ".when", defs, frame, stats, mode=rmode)
             if "steps" in re:
                 _v2_parse_steps(
                     re["steps"], rb + ".steps", rmode, pack_id, pkg_names, rscene, rid, defs, frame, stats, False, 0
