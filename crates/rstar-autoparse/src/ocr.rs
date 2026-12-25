@@ -3397,8 +3397,8 @@ pub(crate) fn eval_ocr_candidates_internal(
     // 每事件严格创建唯一三级 Budget（ADR-0103）。
     let mut budget = crate::v2::Budget::new_event();
     let mut error_slot: Option<(OcrParseError, crate::v2::ReasonCode)> = None;
-    let mut last_reason_code: Option<crate::v2::ReasonCode> = None;
-    let mut last_reason_text: Option<String> = None;
+    let mut first_generic_code: Option<crate::v2::ReasonCode> = None;
+    let mut first_generic_text: Option<String> = None;
     let mut event_budget_exhausted = false;
 
     for pack in crate::source_priority::ordered_packs(
@@ -3549,9 +3549,10 @@ pub(crate) fn eval_ocr_candidates_internal(
                     if let Some((err, code)) = pack_slot {
                         crate::v2::record_ocr_error_slot(&mut error_slot, err, code);
                     }
-                    if pack_code.is_some() {
-                        last_reason_code = pack_code;
-                        last_reason_text = pack_text;
+                    // 优先级 6（NoRule / 通用失败）严格按求值顺序保留首个（含首条 reason_text）。
+                    if first_generic_code.is_none() && pack_code.is_some() {
+                        first_generic_code = pack_code;
+                        first_generic_text = pack_text;
                     }
                     if trace
                         .diag_events
@@ -3685,21 +3686,21 @@ pub(crate) fn eval_ocr_candidates_internal(
                 return (Ok(OcrParsedWithDiag { parsed, diag }), meta);
             }
             Err(builtin_err) => {
-                let (final_err, final_code) = if builtin_err == OcrParseError::NoRule {
-                    error_slot.unwrap_or((
-                        builtin_err,
-                        last_reason_code.unwrap_or(crate::v2::ReasonCode::NoRuleMatched),
-                    ))
+                // B3：builtin 非 NoRule 错误同样入槽，按优先级（同级首个）与先序 v2 错误聚合。
+                let (final_err, final_code, reason_text) = if builtin_err == OcrParseError::NoRule {
+                    match error_slot {
+                        Some((err, code)) => (err, code, None),
+                        None => (
+                            OcrParseError::NoRule,
+                            first_generic_code.unwrap_or(crate::v2::ReasonCode::NoRuleMatched),
+                            first_generic_text,
+                        ),
+                    }
                 } else {
-                    (
-                        builtin_err,
-                        crate::v2::ocr_error_default_reason(builtin_err),
-                    )
-                };
-                let reason_text = if error_slot.is_none() && final_err == OcrParseError::NoRule {
-                    last_reason_text
-                } else {
-                    None
+                    let def_code = crate::v2::ocr_error_default_reason(builtin_err);
+                    crate::v2::record_ocr_error_slot(&mut error_slot, builtin_err, def_code);
+                    let (err, code) = error_slot.unwrap_or((builtin_err, def_code));
+                    (err, code, None)
                 };
                 return (
                     Err(final_err),
@@ -3724,10 +3725,10 @@ pub(crate) fn eval_ocr_candidates_internal(
 
     let (final_err, final_code) = error_slot.unwrap_or((
         OcrParseError::NoRule,
-        last_reason_code.unwrap_or(crate::v2::ReasonCode::NoRuleMatched),
+        first_generic_code.unwrap_or(crate::v2::ReasonCode::NoRuleMatched),
     ));
     let reason_text = if error_slot.is_none() && final_err == OcrParseError::NoRule {
-        last_reason_text
+        first_generic_text
     } else {
         None
     };

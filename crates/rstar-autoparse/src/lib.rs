@@ -404,7 +404,7 @@ pub(crate) fn parse_a11y_candidates_with_diag(
     let mut budget = v2::Budget::new_event();
     let mut last_reason_code: Option<v2::ReasonCode> = None;
     let mut last_reason_text: Option<String> = None;
-    let mut saw_v2 = false;
+    let mut event_budget_exhausted = false;
 
     for pack in source_priority::ordered_packs(
         candidates.subscriptions,
@@ -415,7 +415,6 @@ pub(crate) fn parse_a11y_candidates_with_diag(
             if !v1rules::has_applicable_v2_rule(v2_pack, package, RuleMode::A11y) {
                 continue;
             }
-            saw_v2 = true;
             budget.begin_pack();
             // 阶段 1 详情页闸门（仅适用 v2 pack，先于规则与 validate stop）：先判过旧再判退款强标记。
             if common::has_contains(input.texts, "收款详情") {
@@ -578,6 +577,7 @@ pub(crate) fn parse_a11y_candidates_with_diag(
                         .iter()
                         .any(|e| e.budget_scope == Some(v2::BudgetScope::Event))
                     {
+                        event_budget_exhausted = true;
                         break;
                     }
                 }
@@ -624,6 +624,24 @@ pub(crate) fn parse_a11y_candidates_with_diag(
         }
     }
 
+    if event_budget_exhausted {
+        return (
+            unknown(),
+            V2EventDiag {
+                outcome: "no_match",
+                matched_pack_id: None,
+                matched_rule_id: None,
+                scene_id: None,
+                page: PageKind::Unknown,
+                blocked: None,
+                version_unknown: false,
+                reason_code: last_reason_code.or(Some(v2::ReasonCode::BudgetExceeded)),
+                reason_text: last_reason_text,
+                budget_exceeded: budget.exceeded_any,
+            },
+        );
+    }
+
     match candidates.builtin {
         Some(rules) => {
             let outcome = parse_with_rules(input, rules);
@@ -652,8 +670,9 @@ pub(crate) fn parse_a11y_candidates_with_diag(
                     reason_code: match blocked {
                         Some(RuleBlock::SceneDisabled) => Some(v2::ReasonCode::SceneDisabled),
                         Some(RuleBlock::ModeDisabled) => Some(v2::ReasonCode::ModeDisabled),
-                        None if diag_outcome == "no_match" => last_reason_code
-                            .or_else(|| saw_v2.then_some(v2::ReasonCode::NoRuleMatched)),
+                        None if diag_outcome == "no_match" => {
+                            last_reason_code.or(Some(v2::ReasonCode::NoRuleMatched))
+                        }
                         None => None,
                     },
                     reason_text: if diag_outcome == "no_match" {
@@ -1213,15 +1232,15 @@ pub(crate) fn parse_notification_candidates_with_diag(
     let mut budget = v2::Budget::new_event();
     let mut last_reason_code: Option<v2::ReasonCode> = None;
     let mut last_reason_text: Option<String> = None;
-    let mut gate_blocked = false;
+    let gate_blocked = !subscription_notification_content_allowed(&joined);
+    let mut event_budget_exhausted = false;
 
     for pack in source_priority::ordered_packs(
         candidates.subscriptions,
         candidates.preferred_pack_id,
         package,
     ) {
-        if !subscription_notification_content_allowed(&joined) {
-            gate_blocked = true;
+        if gate_blocked {
             break;
         }
         if let Some(v2_pack) = pack.v2.as_deref() {
@@ -1309,6 +1328,7 @@ pub(crate) fn parse_notification_candidates_with_diag(
                         .iter()
                         .any(|e| e.budget_scope == Some(v2::BudgetScope::Event))
                     {
+                        event_budget_exhausted = true;
                         break;
                     }
                 }
@@ -1355,6 +1375,24 @@ pub(crate) fn parse_notification_candidates_with_diag(
                 },
             );
         }
+    }
+
+    if event_budget_exhausted {
+        return (
+            unknown(),
+            V2EventDiag {
+                outcome: "no_match",
+                matched_pack_id: None,
+                matched_rule_id: None,
+                scene_id: None,
+                page: PageKind::Unknown,
+                blocked: None,
+                version_unknown: false,
+                reason_code: last_reason_code.or(Some(v2::ReasonCode::BudgetExceeded)),
+                reason_text: last_reason_text,
+                budget_exceeded: budget.exceeded_any,
+            },
+        );
     }
 
     let outcome = parse_notification_builtin(package, texts, now_ms, hour);

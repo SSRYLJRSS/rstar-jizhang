@@ -242,6 +242,16 @@ pub(crate) type OcrAnchorFn<'a> =
         &mut Budget,
     ) -> Result<Option<(usize, Vec<usize>, String)>, BudgetScope>;
 
+fn anchor_target_value((orig_idx, elem): &(usize, V2Value)) -> (usize, V2Value) {
+    match elem {
+        V2Value::Record(r) => match r.as_ref() {
+            V2Record::OcrLine { text, .. } => (*orig_idx, V2Value::String(text.clone())),
+            _ => (*orig_idx, elem.clone()),
+        },
+        _ => (*orig_idx, elem.clone()),
+    }
+}
+
 /// 执行 P2 `select` 步骤。
 ///
 /// 严格遵循 §6.2：`afterIndex` → `where` → `anchor` → `take`/`occurrence`/`require` → `offset`，
@@ -368,7 +378,14 @@ pub(crate) fn exec_select(
             let candidates = match base
                 .and_then(|b| apply_offset(b, filtered.len(), spec.offset.unwrap_or(0)))
             {
-                Some(t) => vec![filtered[t].clone()],
+                Some(t) => {
+                    let item = if spec.take == Some(V2SelectTake::All) {
+                        filtered[t].clone()
+                    } else {
+                        anchor_target_value(&filtered[t])
+                    };
+                    vec![item]
+                }
                 None => Vec::new(),
             };
             (
@@ -407,25 +424,32 @@ pub(crate) fn exec_select(
                 ));
             }
             let picked = finalize_take(occurrences, spec, ReasonCode::AnchorAmbiguous);
+            let want_scalar_text = spec.take != Some(V2SelectTake::All);
             let resolve_label_target =
                 |pos: usize, inline_opt: Option<&str>| -> Option<(usize, V2Value)> {
                     let (orig_idx, _) = &filtered[pos];
+                    let pick_item = |t: usize| -> (usize, V2Value) {
+                        if want_scalar_text {
+                            anchor_target_value(&filtered[t])
+                        } else {
+                            filtered[t].clone()
+                        }
+                    };
                     match dir {
                         V2AnchorDir::Next => pos
                             .checked_add(1)
                             .and_then(|b| apply_offset(b, filtered.len(), eff_off))
-                            .map(|t| filtered[t].clone()),
+                            .map(pick_item),
                         V2AnchorDir::Prev => pos
                             .checked_sub(1)
                             .and_then(|b| apply_offset(b, filtered.len(), eff_off))
-                            .map(|t| filtered[t].clone()),
+                            .map(pick_item),
                         V2AnchorDir::NextNonEmpty => {
                             if let Some(rem) = inline_opt {
                                 if eff_off == 0 {
                                     Some((*orig_idx, V2Value::String(rem.to_string())))
                                 } else {
-                                    apply_offset(pos, filtered.len(), eff_off)
-                                        .map(|t| filtered[t].clone())
+                                    apply_offset(pos, filtered.len(), eff_off).map(pick_item)
                                 }
                             } else {
                                 let next_ne = filtered
@@ -438,7 +462,7 @@ pub(crate) fn exec_select(
                                     .map(|(idx, _)| idx);
                                 next_ne
                                     .and_then(|b| apply_offset(b, filtered.len(), eff_off))
-                                    .map(|t| filtered[t].clone())
+                                    .map(pick_item)
                             }
                         }
                     }
@@ -985,5 +1009,112 @@ mod tests {
         assert_eq!(out_m.value, Some(V2Value::Missing));
         assert_eq!(out_m.matched_index, None);
         assert!(out_m.participating_lines.is_empty());
+    }
+
+    #[test]
+    fn ocr_lines_index_and_label_anchors_return_string_b2() {
+        let mk_ocr = |t: &str| {
+            V2Value::Record(Box::new(V2Record::OcrLine {
+                text: t.into(),
+                left: 0,
+                top: 0,
+                right: 100,
+                bottom: 20,
+                conf_permille: 900,
+            }))
+        };
+        let items = vec![mk_ocr("交易单号"), mk_ocr("  "), mk_ocr("ORD987654")];
+        let frame = BTreeMap::new();
+        let ctx = V2RuntimeCtx::default();
+
+        // 无 anchor 保持返回 OcrLine 记录
+        let spec_no_anchor = V2SelectSpec {
+            anchor: None,
+            ..base_select()
+        };
+        let mut b0 = Budget::new_event();
+        let out0 = exec_select(
+            &spec_no_anchor,
+            &items,
+            &frame,
+            &ctx,
+            &mut b0,
+            |_, _, _| Ok(true),
+            None,
+        )
+        .unwrap();
+        assert!(matches!(
+            out0.value,
+            Some(V2Value::Record(r)) if matches!(r.as_ref(), V2Record::OcrLine { .. })
+        ));
+
+        // Index anchor 在 ocr.lines 上返回 V2Value::String(text)
+        let spec_idx = V2SelectSpec {
+            anchor: Some(V2Anchor::Index {
+                at: V2AnchorAt::Index(2),
+            }),
+            ..base_select()
+        };
+        let mut b1 = Budget::new_event();
+        let out1 = exec_select(
+            &spec_idx,
+            &items,
+            &frame,
+            &ctx,
+            &mut b1,
+            |_, _, _| Ok(true),
+            None,
+        )
+        .unwrap();
+        assert_eq!(out1.value, Some(V2Value::String("ORD987654".into())));
+        assert_eq!(out1.matched_index, Some(2));
+        assert_eq!(out1.participating_lines, vec![2]);
+
+        // Label anchor（NextNonEmpty / Next / Prev）在 ocr.lines 上返回 V2Value::String(text)，且参与行含标签与值行
+        let spec_lbl = V2SelectSpec {
+            anchor: Some(V2Anchor::Label {
+                label: "交易单号".into(),
+                dir: V2AnchorDir::NextNonEmpty,
+                offset: None,
+            }),
+            ..base_select()
+        };
+        let mut b2 = Budget::new_event();
+        let out2 = exec_select(
+            &spec_lbl,
+            &items,
+            &frame,
+            &ctx,
+            &mut b2,
+            |_, _, _| Ok(true),
+            None,
+        )
+        .unwrap();
+        assert_eq!(out2.value, Some(V2Value::String("ORD987654".into())));
+        assert_eq!(out2.matched_index, Some(2));
+        assert_eq!(out2.participating_lines, vec![0, 2]);
+
+        let spec_prev = V2SelectSpec {
+            anchor: Some(V2Anchor::Label {
+                label: "ORD987654".into(),
+                dir: V2AnchorDir::Prev,
+                offset: None,
+            }),
+            ..base_select()
+        };
+        let mut b3 = Budget::new_event();
+        let out3 = exec_select(
+            &spec_prev,
+            &items,
+            &frame,
+            &ctx,
+            &mut b3,
+            |_, _, _| Ok(true),
+            None,
+        )
+        .unwrap();
+        assert_eq!(out3.value, Some(V2Value::String("  ".into())));
+        assert_eq!(out3.matched_index, Some(1));
+        assert_eq!(out3.participating_lines, vec![2, 1]);
     }
 }

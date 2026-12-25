@@ -301,6 +301,64 @@ fn extra_activities_and_category_overrides_apply_to_v2_a11y_and_notice_only() {
     );
     assert_eq!(out_n.draft.unwrap().amount, 3200);
     assert_eq!(out_n.category_name.as_deref(), Some("咖啡"));
+
+    // v1 订阅不应用 category_overrides
+    let v1_sub = pack_from_json(
+        r#"{
+          "schema": 1, "id": "sub.v1.nocat", "name": "V1", "version": 1, "minEngine": 1,
+          "apps": [{
+            "packageNames": ["com.eg.android.AlipayGphone"],
+            "scenes": [{ "id": "alipay.pay_success", "name": "PS" }],
+            "rules": [{
+              "id": "r_v1", "mode": "a11y", "scene": "alipay.pay_success",
+              "when": { "all": [{ "text": "付款成功" }] },
+              "extract": { "amount": { "from": "label", "label": "金额", "type": "decimal" } },
+              "emit": { "type": "expense", "amount": "{amount}", "currency": "CNY", "note": "星巴克消费" }
+            }]
+          }]
+        }"#,
+    );
+    let subs_v1 = [v1_sub];
+    let cands_v1 = RuleCandidates {
+        builtin: Some(&rules),
+        subscriptions: &subs_v1,
+        preferred_pack_id: None,
+    };
+    let v1_texts = vec!["付款成功".to_string(), "金额 32.00".to_string()];
+    let out_v1 = parse_candidates_with_overrides(
+        page_input(
+            "com.eg.android.AlipayGphone",
+            "",
+            &v1_texts,
+            1_760_000_000_000,
+        ),
+        &cands_v1,
+        &Overrides::empty(),
+    );
+    assert_eq!(out_v1.draft.unwrap().amount, 3200);
+    assert_ne!(out_v1.category_name.as_deref(), Some("咖啡"));
+
+    // notice builtin 兜底不应用 category_overrides
+    let cands_builtin = RuleCandidates {
+        builtin: Some(&rules),
+        subscriptions: &[],
+        preferred_pack_id: None,
+    };
+    let nb_texts = vec![
+        "微信支付".to_string(),
+        "支付成功 星巴克 32.00元".to_string(),
+    ];
+    let out_nb = parse_notification_candidates_with_overrides(
+        "com.tencent.mm",
+        &nb_texts,
+        1_760_000_000_000,
+        12,
+        VersionInfo::default(),
+        &cands_builtin,
+        &Overrides::empty(),
+    );
+    assert_eq!(out_nb.draft.unwrap().amount, 3200);
+    assert_ne!(out_nb.category_name.as_deref(), Some("咖啡"));
 }
 
 #[test]
@@ -349,6 +407,21 @@ fn disabled_v2_pack_blocks_without_switching_to_fallback_in_all_three_modes() {
                 "when": {},
                 "steps": [{ "op": "extract", "as": "amt", "source": "a11y.texts", "kind": "builtinMoney" }],
                 "emit": { "type": "expense", "amount": "{amt}" }
+              },
+              {
+                "id": "rn2", "mode": "notice", "scene": "s_second",
+                "when": {},
+                "steps": [{ "op": "extract", "as": "amt", "source": "notice.texts", "kind": "notificationAmount" }],
+                "emit": { "type": "expense", "amount": "{amt}" }
+              },
+              {
+                "id": "ro2", "mode": "ocr", "scene": "s_second",
+                "when": {},
+                "steps": [
+                  { "op": "extract", "as": "amt", "source": "ocr.lines", "kind": "standaloneAmount" },
+                  { "op": "time", "as": "tm", "source": "ocr.lines", "kind": "builtinPage" }
+                ],
+                "emit": { "type": "expense", "amount": "{amt.cents}", "currency": "CNY", "time": "{tm.epochMs}", "timeFallback": "reject" }
               }
             ]
           }]

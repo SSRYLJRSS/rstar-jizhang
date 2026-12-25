@@ -1913,6 +1913,7 @@ pub(crate) fn eval_ocr_with_trace(
     };
     let ignore_version = overrides.ignore_version(input.package);
     let mut ocr_slot: Option<(OcrParseError, ReasonCode)> = None;
+    let mut first_generic_reason: Option<(ReasonCode, Option<String>)> = None;
 
     for app in &pack.apps {
         if !app
@@ -1941,6 +1942,9 @@ pub(crate) fn eval_ocr_with_trace(
             ) {
                 Ok(v) => v,
                 Err(scope) => {
+                    if first_generic_reason.is_none() {
+                        first_generic_reason = Some((ReasonCode::BudgetExceeded, None));
+                    }
                     trace.last_reason_code = Some(ReasonCode::BudgetExceeded);
                     trace.diag_events.push(V2DiagEvent {
                         rule_id: rule.id.clone(),
@@ -1950,11 +1954,15 @@ pub(crate) fn eval_ocr_with_trace(
                     });
                     if matches!(scope, BudgetScope::Pack | BudgetScope::Event) {
                         trace.ocr_slot = ocr_slot;
+                        let (ret_code, ret_text) = match &first_generic_reason {
+                            Some((c, t)) => (Some(*c), t.clone()),
+                            None => (trace.last_reason_code, trace.last_reason_text.clone()),
+                        };
                         return (
                             V2OcrEvalOutcome::Continue {
                                 error_slot: ocr_slot,
-                                last_reason_code: trace.last_reason_code,
-                                last_reason_text: trace.last_reason_text.clone(),
+                                last_reason_code: ret_code,
+                                last_reason_text: ret_text,
                             },
                             trace,
                         );
@@ -2028,9 +2036,13 @@ pub(crate) fn eval_ocr_with_trace(
                 RuleFlow::Abort {
                     reason_code,
                     reason_text,
+                    ocr_error,
                     budget_scope,
-                    ..
                 } => {
+                    // B4：优先级 6 通用失败按求值顺序保留首个（含首条 reason_text）。
+                    if ocr_error.is_none() && first_generic_reason.is_none() {
+                        first_generic_reason = Some((reason_code, reason_text.clone()));
+                    }
                     trace.last_reason_code = Some(reason_code);
                     trace.last_reason_text = reason_text.clone();
                     trace.diag_events.push(V2DiagEvent {
@@ -2041,11 +2053,15 @@ pub(crate) fn eval_ocr_with_trace(
                     });
                     if matches!(budget_scope, Some(BudgetScope::Pack | BudgetScope::Event)) {
                         trace.ocr_slot = ocr_slot;
+                        let (ret_code, ret_text) = match &first_generic_reason {
+                            Some((c, t)) => (Some(*c), t.clone()),
+                            None => (trace.last_reason_code, trace.last_reason_text.clone()),
+                        };
                         return (
                             V2OcrEvalOutcome::Continue {
                                 error_slot: ocr_slot,
-                                last_reason_code: trace.last_reason_code,
-                                last_reason_text: trace.last_reason_text.clone(),
+                                last_reason_code: ret_code,
+                                last_reason_text: ret_text,
                             },
                             trace,
                         );
@@ -2056,11 +2072,15 @@ pub(crate) fn eval_ocr_with_trace(
         }
     }
     trace.ocr_slot = ocr_slot;
+    let (ret_code, ret_text) = match &first_generic_reason {
+        Some((c, t)) => (Some(*c), t.clone()),
+        None => (trace.last_reason_code, trace.last_reason_text.clone()),
+    };
     (
         V2OcrEvalOutcome::Continue {
             error_slot: ocr_slot,
-            last_reason_code: trace.last_reason_code,
-            last_reason_text: trace.last_reason_text.clone(),
+            last_reason_code: ret_code,
+            last_reason_text: ret_text,
         },
         trace,
     )
