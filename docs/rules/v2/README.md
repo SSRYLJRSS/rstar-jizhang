@@ -10,7 +10,7 @@
 - `rule-pack-v2.sha256`：`rule-pack-v2.md` 原始 LF 字节的 SHA-256，格式 `<64 位小写 hex>  rule-pack-v2.md`。在 `docs/rules/v2/` 下执行 `sha256sum -c rule-pack-v2.sha256` 校验。
 - [`examples/minimal.json`](examples/minimal.json)：最小可用 `schema: 2` 合成示例（单 App、单场景、单 `a11y` 规则）。
 - [`examples/full-features.json`](examples/full-features.json)：全特性合成示例，覆盖全部 11 原语族、有界 `branch`、命名冻结内核引用、`afterIndex`/`matchedIndex`/`intCmp`/`sliceFromNode`/`afterAnyKey`、`emit.empty`、`emit.sourcePolicy`、`a11y`/`notice`/`ocr` 三模式及嵌套模板路径。
-- [`test-vectors/README.md`](test-vectors/README.md)、[`test-vectors/schema-cases.skeleton.json`](test-vectors/schema-cases.skeleton.json) 与 [`test-vectors/validation-cases.json`](test-vectors/validation-cases.json)：测试向量骨架与 V2-1 产出的正式静态校验向量（187 条，覆盖全部 11 个稳定错误码、一至三轮 Codex 与 OpenCode 复核回归反例及旧 v1 拒码；`simulate-cases.json` 待 V2-2 产出）。
+- [`test-vectors/README.md`](test-vectors/README.md)、[`test-vectors/schema-cases.skeleton.json`](test-vectors/schema-cases.skeleton.json) 与 [`test-vectors/validation-cases.json`](test-vectors/validation-cases.json)：测试向量骨架与 V2-1/V2-2 I0 产出的正式静态校验向量（221 条：原 187 条 + I0 新增 34 条，覆盖全部 11 个稳定错误码、`a11y.extraActivities` 直接 `source` 与 `in`·`notIn` 动态 `values.source`、`extract.kind:"standaloneAmount"`（含 `valueRef` 解析边界与畸形包装）、一至三轮 Codex 与 OpenCode 复核回归反例及旧 v1 拒码；`simulate-cases.json` 待 V2-2 I7 产出）。
 - [`references/category-expense-default.md`](references/category-expense-default.md)：`categoryFor` 冻结默认 `categoryExpense` 顺序表（147 条全量，供 Rust/Python 双端与 V2-4 审计直接使用）。
 
 ## 合成数据与包名说明

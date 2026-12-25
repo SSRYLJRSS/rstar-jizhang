@@ -21953,6 +21953,2853 @@
         "code": "invalid_json",
         "field": "apps[0].rules[0].steps[0].anchor.ref"
       }
+    },
+    {
+      "id": "i0-extra-activities-in-a11y-valid",
+      "parser": "v2",
+      "description": "a11y 模式 in 使用动态 values.source a11y.extraActivities",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "a11y",
+                "scene": "s1",
+                "when": {
+                  "source": "a11y.activity",
+                  "op": "in",
+                  "values": {
+                    "source": "a11y.extraActivities"
+                  }
+                },
+                "steps": [],
+                "emit": {
+                  "type": "expense",
+                  "empty": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": true,
+        "code": null,
+        "field": null
+      }
+    },
+    {
+      "id": "i0-extra-activities-notin-a11y-valid",
+      "parser": "v2",
+      "description": "a11y 模式 notIn 使用动态 values.source a11y.extraActivities",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "a11y",
+                "scene": "s1",
+                "when": {
+                  "source": "a11y.activity",
+                  "op": "notIn",
+                  "values": {
+                    "source": "a11y.extraActivities"
+                  }
+                },
+                "steps": [],
+                "emit": {
+                  "type": "expense",
+                  "empty": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": true,
+        "code": null,
+        "field": null
+      }
+    },
+    {
+      "id": "i0-extra-activities-values-unknown-key",
+      "parser": "v2",
+      "description": "in values 新对象含未知键先报 unsupported_rule_feature",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "a11y",
+                "scene": "s1",
+                "when": {
+                  "source": "a11y.activity",
+                  "op": "in",
+                  "values": {
+                    "source": "a11y.extraActivities",
+                    "extra": 1
+                  }
+                },
+                "steps": [],
+                "emit": {
+                  "type": "expense",
+                  "empty": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "unsupported_rule_feature",
+        "field": "apps[0].rules[0].when.values.extra"
+      }
+    },
+    {
+      "id": "i0-extra-activities-values-empty-obj",
+      "parser": "v2",
+      "description": "in values 空对象拒为 invalid_json",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "a11y",
+                "scene": "s1",
+                "when": {
+                  "source": "a11y.activity",
+                  "op": "in",
+                  "values": {}
+                },
+                "steps": [],
+                "emit": {
+                  "type": "expense",
+                  "empty": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].when.values"
+      }
+    },
+    {
+      "id": "i0-extra-activities-values-both-keys",
+      "parser": "v2",
+      "description": "in values 同时写 valueRef 与 source 拒为 invalid_json",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "a11y",
+                "scene": "s1",
+                "when": {
+                  "source": "a11y.activity",
+                  "op": "in",
+                  "values": {
+                    "valueRef": "acts",
+                    "source": "a11y.extraActivities"
+                  }
+                },
+                "steps": [],
+                "emit": {
+                  "type": "expense",
+                  "empty": true
+                }
+              }
+            ]
+          }
+        ],
+        "defs": {
+          "values": {
+            "acts": [
+              "A"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].when.values"
+      }
+    },
+    {
+      "id": "i0-extra-activities-values-bad-source",
+      "parser": "v2",
+      "description": "in values.source 非 a11y.extraActivities 拒为 invalid_json",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "a11y",
+                "scene": "s1",
+                "when": {
+                  "source": "a11y.activity",
+                  "op": "in",
+                  "values": {
+                    "source": "a11y.texts"
+                  }
+                },
+                "steps": [],
+                "emit": {
+                  "type": "expense",
+                  "empty": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].when.values.source"
+      }
+    },
+    {
+      "id": "i0-extra-activities-in-notice-rejected",
+      "parser": "v2",
+      "description": "notice 模式引用 a11y.extraActivities 拒为 invalid_json",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "notice",
+                "scene": "s1",
+                "when": {
+                  "source": "notice.title",
+                  "op": "in",
+                  "values": {
+                    "source": "a11y.extraActivities"
+                  }
+                },
+                "steps": [],
+                "emit": {
+                  "type": "expense",
+                  "empty": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].when.values.source"
+      }
+    },
+    {
+      "id": "i0-extra-activities-in-ocr-rejected",
+      "parser": "v2",
+      "description": "ocr 模式引用 a11y.extraActivities 拒为 invalid_json",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.tencent.mm"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "ocr",
+                "scene": "s1",
+                "when": {
+                  "source": "a11y.package",
+                  "op": "in",
+                  "values": {
+                    "source": "a11y.extraActivities"
+                  }
+                },
+                "steps": [],
+                "emit": {
+                  "type": "expense",
+                  "empty": true,
+                  "currency": "CNY",
+                  "timeFallback": "reject"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].when.values.source"
+      }
+    },
+    {
+      "id": "i0-extra-activities-def-selector-in-notice-rejected",
+      "parser": "v2",
+      "description": "defs.selectors 引用 a11y.extraActivities 在 notice 规则调用点拒为 invalid_json",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "notice",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {
+                    "op": "select",
+                    "as": "x",
+                    "where": {
+                      "def": "ext"
+                    }
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "empty": true
+                }
+              }
+            ]
+          }
+        ],
+        "defs": {
+          "selectors": {
+            "ext": {
+              "source": "a11y.extraActivities",
+              "where": {
+                "op": "contains",
+                "text": "Act"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[0].source"
+      }
+    },
+    {
+      "id": "i0-standalone-amount-minimal-valid",
+      "parser": "v2",
+      "description": "standaloneAmount 最小合法 ocr 用例",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.tencent.mm"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "ocr",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "ocr.lines",
+                    "kind": "standaloneAmount"
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "empty": true,
+                  "currency": "CNY",
+                  "timeFallback": "reject"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": true,
+        "code": null,
+        "field": null
+      }
+    },
+    {
+      "id": "i0-standalone-amount-ordered-full-valid",
+      "parser": "v2",
+      "description": "standaloneAmount orderedLines + excludePairs + contextAnchors + onMultiple reject",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.tencent.mm"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "ocr",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {
+                    "op": "ocr",
+                    "as": "ordered",
+                    "action": "orderLines"
+                  },
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "value:ordered",
+                    "kind": "standaloneAmount",
+                    "params": {
+                      "excludePairs": [
+                        {
+                          "field": "merchant",
+                          "labelLine": 0,
+                          "valueLines": [
+                            1
+                          ]
+                        }
+                      ],
+                      "contextAnchors": [
+                        "账单详情",
+                        "支付时间"
+                      ]
+                    },
+                    "onMultiple": "reject"
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "empty": true,
+                  "currency": "CNY",
+                  "timeFallback": "reject"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": true,
+        "code": null,
+        "field": null
+      }
+    },
+    {
+      "id": "i0-standalone-amount-empty-anchors-valid",
+      "parser": "v2",
+      "description": "standaloneAmount 显式空 contextAnchors [] 合法（运行期必判 NoAmount）",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.tencent.mm"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "ocr",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "ocr.lines",
+                    "kind": "standaloneAmount",
+                    "params": {
+                      "contextAnchors": []
+                    }
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "empty": true,
+                  "currency": "CNY",
+                  "timeFallback": "reject"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": true,
+        "code": null,
+        "field": null
+      }
+    },
+    {
+      "id": "i0-standalone-amount-valueref-anchors-valid",
+      "parser": "v2",
+      "description": "standaloneAmount contextAnchors 使用 valueRef 引用 defs.values",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.tencent.mm"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "ocr",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "ocr.lines",
+                    "kind": "standaloneAmount",
+                    "params": {
+                      "contextAnchors": {
+                        "valueRef": "anchors"
+                      }
+                    }
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "empty": true,
+                  "currency": "CNY",
+                  "timeFallback": "reject"
+                }
+              }
+            ]
+          }
+        ],
+        "defs": {
+          "values": {
+            "anchors": [
+              "账单详情"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "code": null,
+        "field": null
+      }
+    },
+    {
+      "id": "i0-standalone-amount-non-ocr-rejected",
+      "parser": "v2",
+      "description": "非 ocr 模式使用 standaloneAmount 拒为 invalid_json",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "a11y",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "ocr.lines",
+                    "kind": "standaloneAmount"
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "empty": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[0].kind"
+      }
+    },
+    {
+      "id": "i0-standalone-amount-bad-source-rejected",
+      "parser": "v2",
+      "description": "standaloneAmount 非 ocr.lines/orderedLines 源拒为 invalid_json",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.tencent.mm"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "ocr",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "a11y.texts",
+                    "kind": "standaloneAmount"
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "empty": true,
+                  "currency": "CNY",
+                  "timeFallback": "reject"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[0].source"
+      }
+    },
+    {
+      "id": "i0-standalone-amount-onmultiple-first-rejected",
+      "parser": "v2",
+      "description": "standaloneAmount 拒绝 onMultiple=first",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.tencent.mm"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "ocr",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "ocr.lines",
+                    "kind": "standaloneAmount",
+                    "onMultiple": "first"
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "empty": true,
+                  "currency": "CNY",
+                  "timeFallback": "reject"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[0].onMultiple"
+      }
+    },
+    {
+      "id": "i0-standalone-amount-onmultiple-last-rejected",
+      "parser": "v2",
+      "description": "standaloneAmount 拒绝 onMultiple=last",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.tencent.mm"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "ocr",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "ocr.lines",
+                    "kind": "standaloneAmount",
+                    "onMultiple": "last"
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "empty": true,
+                  "currency": "CNY",
+                  "timeFallback": "reject"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[0].onMultiple"
+      }
+    },
+    {
+      "id": "i0-standalone-amount-onmultiple-allsame-rejected",
+      "parser": "v2",
+      "description": "standaloneAmount 拒绝 onMultiple=allSame",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.tencent.mm"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "ocr",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "ocr.lines",
+                    "kind": "standaloneAmount",
+                    "onMultiple": "allSame"
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "empty": true,
+                  "currency": "CNY",
+                  "timeFallback": "reject"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[0].onMultiple"
+      }
+    },
+    {
+      "id": "i0-standalone-amount-params-unknown-key",
+      "parser": "v2",
+      "description": "standaloneAmount params 未知键报 unsupported_rule_feature",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.tencent.mm"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "ocr",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "ocr.lines",
+                    "kind": "standaloneAmount",
+                    "params": {
+                      "unknown": true
+                    }
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "empty": true,
+                  "currency": "CNY",
+                  "timeFallback": "reject"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "unsupported_rule_feature",
+        "field": "apps[0].rules[0].steps[0].params.unknown"
+      }
+    },
+    {
+      "id": "i0-standalone-amount-excludepairs-not-array",
+      "parser": "v2",
+      "description": "standaloneAmount excludePairs 传单对象而非数组拒为 invalid_json",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.tencent.mm"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "ocr",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "ocr.lines",
+                    "kind": "standaloneAmount",
+                    "params": {
+                      "excludePairs": {
+                        "field": "merchant",
+                        "labelLine": 0,
+                        "valueLines": [
+                          1
+                        ]
+                      }
+                    }
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "empty": true,
+                  "currency": "CNY",
+                  "timeFallback": "reject"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[0].params.excludePairs"
+      }
+    },
+    {
+      "id": "i0-standalone-amount-excludepairs-too-many",
+      "parser": "v2",
+      "description": "standaloneAmount excludePairs 超 64 项拒为 invalid_json",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.tencent.mm"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "ocr",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "ocr.lines",
+                    "kind": "standaloneAmount",
+                    "params": {
+                      "excludePairs": [
+                        {
+                          "field": "merchant",
+                          "labelLine": 0,
+                          "valueLines": [
+                            0
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 1,
+                          "valueLines": [
+                            1
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 2,
+                          "valueLines": [
+                            2
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 3,
+                          "valueLines": [
+                            3
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 4,
+                          "valueLines": [
+                            4
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 5,
+                          "valueLines": [
+                            5
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 6,
+                          "valueLines": [
+                            6
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 7,
+                          "valueLines": [
+                            7
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 8,
+                          "valueLines": [
+                            8
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 9,
+                          "valueLines": [
+                            9
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 10,
+                          "valueLines": [
+                            10
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 11,
+                          "valueLines": [
+                            11
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 12,
+                          "valueLines": [
+                            12
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 13,
+                          "valueLines": [
+                            13
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 14,
+                          "valueLines": [
+                            14
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 15,
+                          "valueLines": [
+                            15
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 16,
+                          "valueLines": [
+                            16
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 17,
+                          "valueLines": [
+                            17
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 18,
+                          "valueLines": [
+                            18
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 19,
+                          "valueLines": [
+                            19
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 20,
+                          "valueLines": [
+                            20
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 21,
+                          "valueLines": [
+                            21
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 22,
+                          "valueLines": [
+                            22
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 23,
+                          "valueLines": [
+                            23
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 24,
+                          "valueLines": [
+                            24
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 25,
+                          "valueLines": [
+                            25
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 26,
+                          "valueLines": [
+                            26
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 27,
+                          "valueLines": [
+                            27
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 28,
+                          "valueLines": [
+                            28
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 29,
+                          "valueLines": [
+                            29
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 30,
+                          "valueLines": [
+                            30
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 31,
+                          "valueLines": [
+                            31
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 32,
+                          "valueLines": [
+                            32
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 33,
+                          "valueLines": [
+                            33
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 34,
+                          "valueLines": [
+                            34
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 35,
+                          "valueLines": [
+                            35
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 36,
+                          "valueLines": [
+                            36
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 37,
+                          "valueLines": [
+                            37
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 38,
+                          "valueLines": [
+                            38
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 39,
+                          "valueLines": [
+                            39
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 40,
+                          "valueLines": [
+                            40
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 41,
+                          "valueLines": [
+                            41
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 42,
+                          "valueLines": [
+                            42
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 43,
+                          "valueLines": [
+                            43
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 44,
+                          "valueLines": [
+                            44
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 45,
+                          "valueLines": [
+                            45
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 46,
+                          "valueLines": [
+                            46
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 47,
+                          "valueLines": [
+                            47
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 48,
+                          "valueLines": [
+                            48
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 49,
+                          "valueLines": [
+                            49
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 50,
+                          "valueLines": [
+                            50
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 51,
+                          "valueLines": [
+                            51
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 52,
+                          "valueLines": [
+                            52
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 53,
+                          "valueLines": [
+                            53
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 54,
+                          "valueLines": [
+                            54
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 55,
+                          "valueLines": [
+                            55
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 56,
+                          "valueLines": [
+                            56
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 57,
+                          "valueLines": [
+                            57
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 58,
+                          "valueLines": [
+                            58
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 59,
+                          "valueLines": [
+                            59
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 60,
+                          "valueLines": [
+                            60
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 61,
+                          "valueLines": [
+                            61
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 62,
+                          "valueLines": [
+                            62
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 63,
+                          "valueLines": [
+                            63
+                          ]
+                        },
+                        {
+                          "field": "merchant",
+                          "labelLine": 64,
+                          "valueLines": [
+                            64
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "empty": true,
+                  "currency": "CNY",
+                  "timeFallback": "reject"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[0].params.excludePairs"
+      }
+    },
+    {
+      "id": "i0-standalone-amount-anchors-empty-string",
+      "parser": "v2",
+      "description": "standaloneAmount contextAnchors 含空串拒为 invalid_json",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.tencent.mm"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "ocr",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "ocr.lines",
+                    "kind": "standaloneAmount",
+                    "params": {
+                      "contextAnchors": [
+                        ""
+                      ]
+                    }
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "empty": true,
+                  "currency": "CNY",
+                  "timeFallback": "reject"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[0].params.contextAnchors[0]"
+      }
+    },
+    {
+      "id": "i0-standalone-amount-anchors-too-many",
+      "parser": "v2",
+      "description": "standaloneAmount contextAnchors 超 256 项拒为 invalid_json",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.tencent.mm"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "ocr",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "ocr.lines",
+                    "kind": "standaloneAmount",
+                    "params": {
+                      "contextAnchors": [
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a",
+                        "a"
+                      ]
+                    }
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "empty": true,
+                  "currency": "CNY",
+                  "timeFallback": "reject"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[0].params.contextAnchors"
+      }
+    },
+    {
+      "id": "i0-standalone-amount-anchors-item-too-long",
+      "parser": "v2",
+      "description": "standaloneAmount contextAnchors 单条超 128 标量拒为 invalid_json",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.tencent.mm"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "ocr",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "ocr.lines",
+                    "kind": "standaloneAmount",
+                    "params": {
+                      "contextAnchors": [
+                        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                      ]
+                    }
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "empty": true,
+                  "currency": "CNY",
+                  "timeFallback": "reject"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[0].params.contextAnchors[0]"
+      }
+    },
+    {
+      "id": "i0-extra-activities-direct-source-a11y-valid",
+      "parser": "v2",
+      "description": "a11y 模式 when 直接使用 source a11y.extraActivities 合法",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "a11y",
+                "scene": "s1",
+                "when": {
+                  "source": "a11y.extraActivities",
+                  "op": "contains",
+                  "text": "Act"
+                },
+                "steps": [],
+                "emit": {
+                  "type": "expense",
+                  "empty": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": true,
+        "code": null,
+        "field": null
+      }
+    },
+    {
+      "id": "i0-extra-activities-direct-source-notice-rejected",
+      "parser": "v2",
+      "description": "notice 模式 when 直接使用 source a11y.extraActivities 拒为 invalid_json",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.eg.android.AlipayGphone"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "notice",
+                "scene": "s1",
+                "when": {
+                  "source": "a11y.extraActivities",
+                  "op": "contains",
+                  "text": "Act"
+                },
+                "steps": [],
+                "emit": {
+                  "type": "expense",
+                  "empty": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].when.source"
+      }
+    },
+    {
+      "id": "i0-extra-activities-direct-source-ocr-rejected",
+      "parser": "v2",
+      "description": "ocr 模式 when 直接使用 source a11y.extraActivities 拒为 invalid_json",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.tencent.mm"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "ocr",
+                "scene": "s1",
+                "when": {
+                  "source": "a11y.extraActivities",
+                  "op": "contains",
+                  "text": "Act"
+                },
+                "steps": [],
+                "emit": {
+                  "type": "expense",
+                  "empty": true,
+                  "currency": "CNY",
+                  "timeFallback": "reject"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].when.source"
+      }
+    },
+    {
+      "id": "i0-standalone-amount-anchors-empty-obj",
+      "parser": "v2",
+      "description": "contextAnchors 为空对象 {} 时双端统一报 invalid_json 于 params.contextAnchors.valueRef",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.tencent.mm"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "ocr",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "ocr.lines",
+                    "kind": "standaloneAmount",
+                    "params": {
+                      "contextAnchors": {}
+                    }
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "empty": true,
+                  "currency": "CNY",
+                  "timeFallback": "reject"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[0].params.contextAnchors.valueRef"
+      }
+    },
+    {
+      "id": "i0-standalone-amount-anchors-nonstring-valueref",
+      "parser": "v2",
+      "description": "contextAnchors valueRef 非字符串时双端统一报 invalid_json 于 params.contextAnchors.valueRef",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.tencent.mm"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "ocr",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "ocr.lines",
+                    "kind": "standaloneAmount",
+                    "params": {
+                      "contextAnchors": {
+                        "valueRef": 1
+                      }
+                    }
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "empty": true,
+                  "currency": "CNY",
+                  "timeFallback": "reject"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[0].params.contextAnchors.valueRef"
+      }
+    },
+    {
+      "id": "i0-standalone-amount-anchors-undef-valueref",
+      "parser": "v2",
+      "description": "contextAnchors valueRef 未定义键报 invalid_json 于 params.contextAnchors.valueRef",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.tencent.mm"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "ocr",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "ocr.lines",
+                    "kind": "standaloneAmount",
+                    "params": {
+                      "contextAnchors": {
+                        "valueRef": "missing"
+                      }
+                    }
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "empty": true,
+                  "currency": "CNY",
+                  "timeFallback": "reject"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[0].params.contextAnchors.valueRef"
+      }
+    },
+    {
+      "id": "i0-standalone-amount-anchors-valueref-unknown-key",
+      "parser": "v2",
+      "description": "contextAnchors 包装对象含未知键报 unsupported_rule_feature",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.tencent.mm"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "ocr",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "ocr.lines",
+                    "kind": "standaloneAmount",
+                    "params": {
+                      "contextAnchors": {
+                        "valueRef": "anchors",
+                        "extra": 1
+                      }
+                    }
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "empty": true,
+                  "currency": "CNY",
+                  "timeFallback": "reject"
+                }
+              }
+            ]
+          }
+        ],
+        "defs": {
+          "values": {
+            "anchors": [
+              "账单详情"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "unsupported_rule_feature",
+        "field": "apps[0].rules[0].steps[0].params.contextAnchors.extra"
+      }
+    },
+    {
+      "id": "i0-standalone-amount-anchors-valueref-too-many",
+      "parser": "v2",
+      "description": "contextAnchors valueRef 解析后超 256 项报 invalid_json 于 params.contextAnchors",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.tencent.mm"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "ocr",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "ocr.lines",
+                    "kind": "standaloneAmount",
+                    "params": {
+                      "contextAnchors": {
+                        "valueRef": "anchors"
+                      }
+                    }
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "empty": true,
+                  "currency": "CNY",
+                  "timeFallback": "reject"
+                }
+              }
+            ]
+          }
+        ],
+        "defs": {
+          "values": {
+            "anchors": [
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a",
+              "a"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[0].params.contextAnchors"
+      }
+    },
+    {
+      "id": "i0-standalone-amount-anchors-valueref-empty-string",
+      "parser": "v2",
+      "description": "contextAnchors valueRef 解析后含空串报 invalid_json 于 params.contextAnchors[0]",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.tencent.mm"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "ocr",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "ocr.lines",
+                    "kind": "standaloneAmount",
+                    "params": {
+                      "contextAnchors": {
+                        "valueRef": "anchors"
+                      }
+                    }
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "empty": true,
+                  "currency": "CNY",
+                  "timeFallback": "reject"
+                }
+              }
+            ]
+          }
+        ],
+        "defs": {
+          "values": {
+            "anchors": [
+              ""
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[0].params.contextAnchors[0]"
+      }
+    },
+    {
+      "id": "i0-standalone-amount-anchors-valueref-item-too-long",
+      "parser": "v2",
+      "description": "contextAnchors valueRef 解析后单条超 128 标量报 invalid_json 于 params.contextAnchors[0]",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.i0",
+        "name": "I0 合成测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.tencent.mm"
+            ],
+            "scenes": [
+              {
+                "id": "s1",
+                "name": "场景"
+              }
+            ],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "ocr",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amt",
+                    "source": "ocr.lines",
+                    "kind": "standaloneAmount",
+                    "params": {
+                      "contextAnchors": {
+                        "valueRef": "anchors"
+                      }
+                    }
+                  }
+                ],
+                "emit": {
+                  "type": "expense",
+                  "empty": true,
+                  "currency": "CNY",
+                  "timeFallback": "reject"
+                }
+              }
+            ]
+          }
+        ],
+        "defs": {
+          "values": {
+            "anchors": [
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[0].params.contextAnchors[0]"
+      }
     }
   ]
 }
