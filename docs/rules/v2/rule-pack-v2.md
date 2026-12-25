@@ -127,19 +127,19 @@ rule-pack: v2 frozen (checksum in rule-pack-v2.sha256)
 | `when`（v1 兼容根） | `activityIds → excludeActivityIds → all → any → none → pageKind` | 原子 `{ "text": str }` 或 `{ "pair": { "label": str, "value"?: str } }` |
 | `when`（v2 组合根） | `all → any → none → not` | `all`/`any`/`none` 可并存（隐式 AND）；`not` 与 `all`/`any`/`none` 及原子键互斥 |
 | `when`（v2 原子） | 按 `op` 见 §6.1.2 原子键表 | 禁止与 `all`/`any`/`none`/`not` 同对象并存 |
-| `select` step | `op → as → source → where → anchor → offset → afterIndex → afterIndexMissing → matchedIndex → take → occurrence → require → sort → onMissing → required` | `op`、`as`、`source` 必填；`take` 与 `occurrence` 互斥；`take:"all"` 与 `matchedIndex` 互斥 |
+| `select` step | `op → as → source → where → anchor → offset → afterIndex → afterIndexMissing → matchedIndex → take → occurrence → require → sort → onMissing → required` | `op`、`as`、`source` 必填；`take` 与 `occurrence` 互斥；`take:"all"` 与 `matchedIndex` 互斥；`anchor.offset` 与顶层 `offset` 互斥（并存 → `invalid_json`） |
 | `select.where`（def 引用） | `def` | 单键；值必须为 `defs.selectors` 中已定义键 |
 | `select.where`（内核匹配器） | `kind` | 单键；值限 `dotTwo` / `bareCents` / `unionpayMixedNode`（见 §6.2） |
 | `select.anchor`（label 型） | `label → dir → offset` | `label`、`dir` 必填；`dir` 枚举 `next|prev|nextNonEmpty`；`offset` 可选 `i32` |
 | `select.anchor`（index 型） | `at` | 单键；非负整数 `0..1023` 或 `"last"` |
-| `select.anchor`（OCR 型） | `ocr → ref → terminal` | `ocr`、`ref` 必填；`ocr` 枚举 `sameRowRight|nextLineBelow|continuation`（公式见 §8.3）；`terminal` 仅 `continuation` 允许（Cond） |
+| `select.anchor`（OCR 型） | `ocr → ref → terminal` | `ocr`、`ref` 必填；`ocr` 枚举 `sameRowRight|nextLineBelow|continuation`（公式见 §8.3）；`terminal` 仅 `continuation` 允许（元素级 Cond，须省略 `source`，见 §8.3） |
 | `transform` step | `op → as → source → value → ops → matchedIndex → onMissing → required` | `op`、`as`、`source`、`ops` 必填；`value` 仅 `source=="literal"` 必填；`matchedIndex` 仅 `ops` 含 `sliceFromNode` 时允许 |
 | `transform.ops[]` | 按 `op` 见 §6.3.1 操作键表 | 每项必须含 `op` |
 | `extract` step | `op → as → source → kind → params → onMultiple → onMissing → required` | `op`、`as`、`source`、`kind` 必填；`params` 按 `kind` 见 §6.4.1 |
 | `map` step | `op → as → source → value → table → byHour → byHourMode → trim → onMissing → required` | `op`、`as` 必填；`table` 与 `byHour` 至少其一；`table` 存在时 `source` 必填，仅 `byHour` 时 `source` 可省略（缺省 `"event.hour"`） |
 | `map.table`（内联） | `match → asciiCaseInsensitive → entries → fallback` | 同 `defs.tables.<k>` |
 | `map.byHour[]` | `from → to → value` | 三键均必填；`0 <= from <= to <= 23` 且互不重叠 |
-| `direction` step | `op → as → strategy → target → source → tokens → skipLabels → skipValuesOfLabels → skipNodes → precedence → conflict → onMissing → default` | `op`、`as`、`strategy` 必填；`source` 可行性与类型按 `strategy` 见 §6.0 |
+| `direction` step | `op → as → strategy → target → source → tokens → skipLabels → skipValuesOfLabels → skipNodes → conflict → onMissing → default` | `op`、`as`、`strategy` 必填；`source` 与各参数按 `strategy` 见 §6.0/§6.6（已移除不可达字段 `precedence`） |
 | `direction.tokens` | `expense → income → transfer` | 值为 `defs.tables` 键名或字符串数组（≤ 256） |
 | `time` step | `op → as → source → kind → labels → fallback → stale → onMissing → required` | `op`、`as`、`source`、`kind` 必填；`labels` 可选 `array<string>` 或 `{ "valueRef": "<key>" }` |
 | `time.stale` | `maxAgeMs → onStale → onlyIfTimePresent` | `maxAgeMs` 必填非负整数；`onStale` 枚举 `reject|clear`（缺省 `reject`） |
@@ -333,20 +333,24 @@ EvalOutcome = Continue | Matched(V1EvalResult) | Stop(reason)
 - `source`: **仅数组源**（见 §6.0）。
 - `sort`: 仅 OCR 有效，缺省 `"input"`，可选 `"ocrRows"`（使用 §8.3 `OrderedLines` 几何序）。
 - `where`:
-  - v2 原子谓词（§6.1.2）；作为逐元素谓词使用时，**必须省略 `where.source`**（显式填写 `where.source` 静态报 `invalid_json`，消除元素级 vs 全局级歧义）；或
+  - v2 **逐元素**原子谓词（仅允许 `exact`/`contains`/`prefix`/`suffix`/`absentExact`/`absentContains`/`absentPrefix`/`token`/`tokenGuarded`/`valueEq`；禁止数组级原子 `count`/`first`/`nth`/`unique` 及 `intCmp` → `invalid_json`）；作为逐元素谓词使用时，**必须省略 `where.source`**（显式填写 `where.source` 静态报 `invalid_json`，消除元素级 vs 全局级歧义）；或
   - 命名选择器引用 `{ "def": "<selectors 键>" }`（合并规则见 §6.11）；或
   - **内核布尔匹配器 `{ "kind": "<name>" }`**，允许值精确封闭为 3 项：
     1. `"dotTwo"`：对字符串节点，返回 `dotTwo(node) != missing`；
     2. `"bareCents"`：对字符串节点，返回 `bareCents(node) != missing`；
     3. `"unionpayMixedNode"`：对字符串节点，返回 `node.contains("交易") && node.contains("状态") && node.contains("时间")`。
+- **`where` 与 `anchor` 并存执行顺序（固定，含 `defs.selectors` 展开后）**：
+  1. 先按 `afterIndex`（`idx > afterIndex`）截取原 `source` 序列，保留 `(origIdx, elem)` 原始下标对；
+  2. 若存在 `where`，对上述 `(origIdx, elem)` 逐元素过滤，保留匹配项及原始下标 `origIdx`；
+  3. 若存在 `anchor`，在过滤后的序列上执行锚点查找（并按 `offset`、`take`、`occurrence`、`require` 选取）；
+  4. `matchedIndex` 始终绑定最终命中项在**原 `source` 数组中的 0-based 原始下标 `origIdx`**（而非过滤后序列的临时下标）。
 - `anchor`: 见 §3.6 三种变体。其中 label 型 `{ label, dir, offset }` 的可执行语义固定为：
-  - **匹配规则**：按 `source` 顺序（受 `afterIndex` 约束：`idx > afterIndex`）逐项匹配；OCR 源调 §8.3 `find_label_occurrence`，a11y/notice 源按 v1 §4.3（`trimAscii` 后整行等于 `label`，或首次出现 `label` 子串并剥离前导 `:`/`：`/ASCII 空白得到余串）。多命中时取首个命中索引 `k`（若指定 `occurrence` 取第 `occurrence` 个；若 `require == "one"` 且 `take`/`occurrence` 均省略且命中数 > 1 → `selector_ambiguous`）。
+  - **匹配规则**：按当前候选序列顺序逐项匹配；OCR 源调 §8.3 `find_label_occurrence`，a11y/notice 源按 v1 §4.3（`trimAscii` 后整行等于 `label`，或首次出现 `label` 子串并剥离前导 `:`/`：`/ASCII 空白得到余串）。多命中时取首个命中位置 `p`（若指定 `occurrence` 取第 `occurrence` 个；若 `require == "one"` 且 `take`/`occurrence` 均省略且命中数 > 1 → `selector_ambiguous`）。
   - **`dir` 基准位置**（`offset` 缺省 `0`）：
-    - `"next"`：基准位置 `b = k + 1`（**不含**标签节点自身；`b >= len` → `missing`）。
-    - `"prev"`：基准位置 `b = k - 1`（**不含**标签节点自身；`k == 0` → `missing`）。
-    - `"nextNonEmpty"`：若节点 `k` 本身带非空内联余串且 `offset == 0`，直接返回该内联余串（`matchedIndex = k`）；否则从 `k + 1` 起取首个 `trim()` 非空的索引 `b`（无则 `missing`）。
-  - **`offset` 叠加**：`i32` 整数叠加到基准位置 `target = b + offset`（若 `nextNonEmpty` 命中内联余串且 `offset != 0`，则以 `k + offset` 计算）。越界（`target < 0` 或 `target >= len`）→ `missing`；命中时 `matchedIndex = target`。
-- `offset`: `i32` 相对命中位置偏移（与 `anchor` 独立使用时，0=命中本身，1=其后第 1 项，-1=其前第 1 项；越界 → `missing`）。
+    - `"next"`：基准位置 `b = p + 1`（**不含**标签节点自身；`b >= len` → `missing`）。
+    - `"prev"`：基准位置 `b = p - 1`（**不含**标签节点自身；`p == 0` → `missing`）。
+    - `"nextNonEmpty"`：若位置 `p` 本身带非空内联余串且 `offset == 0`，直接返回该内联余串（`matchedIndex = origIdx(p)`）；否则从 `p + 1` 起取首个 `trim()` 非空的位置 `b`（无则 `missing`）。
+  - **`offset` 叠加与互斥规则**：**静态禁止** `anchor.offset` 与 step 顶层 `select.offset` 同时出现（并存 → 静态 `invalid_json`，字段 `offset`）。仅出现 `anchor.offset` 时，以 `target = b + anchor.offset` 计算（若 `nextNonEmpty` 命中内联余串且 `anchor.offset != 0`，则以 `p + anchor.offset` 计算）；仅出现顶层 `select.offset` 时（用于 `anchor.at` 或无 `anchor` 命中位置），同样叠加到基准位置 `target = b + offset`。越界（`target < 0` 或 `target >= len`）→ `missing`；命中时 `matchedIndex = origIdx(target)`。
 - `afterIndex`: `"value:<intPath>"` 或非负整数常量；仅扫描索引严格大于 `afterIndex` 的节点/行（`idx > afterIndex`）。
 - `afterIndexMissing`: 枚举 `"start"`（缺省，若 `afterIndex` 变量为 `missing` 则从索引 0 开始） | `"reject"`（若 `afterIndex` 变量为 `missing` 则视作未命中并按 `onMissing` 处理）。
 - `matchedIndex`: 可选变量名，把最终命中节点的 0-based 原始索引以 `int` 类型绑定；未命中时绑定 `missing`；静态禁止与 `take: "all"` 并存。
@@ -422,7 +426,7 @@ EvalOutcome = Continue | Matched(V1EvalResult) | Stop(reason)
 
 - 字段顺序：`op → as → source → value → table → byHour → byHourMode → trim → onMissing → required`
 - `table`: `defs.tables` 键名或内联表 `{ "match", "asciiCaseInsensitive"?, "entries", "fallback"? }`：
-  - `match` 枚举（必填）：`"exact"` | `"contains"` | `"prefix"` | `"suffix"` | `"token"`（`exact` 在应用 `map.trim` 后比较；`token` 按非 ASCII 字母数字分词）。
+  - `match` 枚举（必填）：`"exact"` | `"contains"` | `"prefix"` | `"suffix"` | `"token"`。`exact`/`prefix`/`suffix`/`contains` 均在应用 `map.trim` 后的输入上比较；`token` 在应用 `map.trim` 后按非 ASCII 字母数字分词并匹配连续 token 子序列。
   - `asciiCaseInsensitive`：布尔，缺省 `false`（仅折叠 ASCII `A–Z ↔ a–z`）。
   - `entries`：顺序敏感，**首匹配胜**；空键或 `exact` 下重复键静态拒绝；表项 ≤ 256，键/值 ≤ 128 标量。
   - `fallback`：缺省 `"empty"`。`"keep"` 返回原输入值（输入 `missing` 则 `missing`）；`"empty"` 返回 `missing` 并继续走 `byHour`/`onMissing`；其它非空字符串作为字面量默认值返回（`"keep"` 与 `"empty"` 为保留关键字）。
@@ -435,18 +439,20 @@ EvalOutcome = Continue | Matched(V1EvalResult) | Stop(reason)
 
 ### 6.6 P6 `direction`（方向判定）
 
-- 字段顺序：`op → as → strategy → target → source → tokens → skipLabels → skipValuesOfLabels → skipNodes → precedence → conflict → onMissing → default`
+- 字段顺序：`op → as → strategy → target → source → tokens → skipLabels → skipValuesOfLabels → skipNodes → conflict → onMissing → default`
 - `strategy`:
-  - `"sign"`：仅看 `source`（`string`）首个非空白字符（`-`/`−`/`－` → `expense`，`+`/`＋` → `income`）。
-  - `"tokenScan"`：按 `source`（`array<string>`）顺序扫描；命中 `skipLabels` 时跳过标签节点及其值节点（`skipValuesOfLabels` 默认 `true`）；否则查 `tokens.{expense,income,transfer}` 表；`conflict: "reject"|"first"|"last"`。
-  - `"fixed"`：直接输出 `target`（`"expense"|"income"|"transfer"`）。
-  - `"page"`：按 `pageKind` 派生（`PaySuccess`→`expense`、`ReceiveSuccess`→`income`、`TransferSuccess`→`transfer`）。
-  - `"ocr"`：调用 §8.2 `resolve_direction_rule` 冻结公式（`source` 可传 `"value:<signPath>"`，取 `"plus"|"minus"|"none"`）。
-- **`direction` 附加参数语义**：
-  - `precedence`：枚举 `"signFirst"`（缺省）| `"tokenFirst"`；仅同时存在符号与词表时生效。
-  - `skipNodes`：可选 `array<string>` 或 `valueRef`（长度 ≤ 64）；`tokenScan` 扫描时跳过与其中任一项 `contains` 匹配的节点。
-  - `onMissing`：`"reject"`（缺省，返回 `Continue`）| `"default"`。
-  - `default`：枚举 `"expense"` | `"income"` | `"transfer"`；仅 `onMissing == "default"` 时有效（其余情况忽略或静态提示）。
+  - `"sign"`：`source` 必填 `string | missing`，禁填 `tokens`/`skipLabels`/`skipValuesOfLabels`/`skipNodes`/`conflict`；仅看 `source` 首个非空白字符（`-`/`−`/`－` → `expense`，`+`/`＋` → `income`）。
+  - `"tokenScan"`：`source` 必填 `array<string>`；`tokens` **必填**对象（`expense`/`income`/`transfer` 至少声明一项非空，省略键缺省 `[]`）。按 `source` 顺序扫描：命中 `skipNodes`（任意 `contains` 匹配）则跳过该节点；命中 `skipLabels`（`trimAscii` 精确相等）则跳过该节点，且 `skipValuesOfLabels == true`（缺省）时一并跳过紧随其后的下一个非空节点；否则依次检查 `tokens.{expense,income,transfer}`（任一 `contains` 命中记入对应方向集合）。收集完所有节点后：若命中 0 个方向 → 按 `onMissing`；命中 1 个方向 → 返回该方向；命中 >= 2 个不同方向 → 按 `conflict` 判定。
+  - `"fixed"`：直接输出 `target`（`"expense"|"income"|"transfer"`）；禁填 `source`/`tokens`/`skipLabels`/`skipValuesOfLabels`/`skipNodes`/`conflict`。
+  - `"page"`：按 `pageKind` 派生（`PaySuccess`→`expense`、`ReceiveSuccess`→`income`、`TransferSuccess`→`transfer`）；禁填 `source`/`tokens`/`skipLabels`/`skipValuesOfLabels`/`skipNodes`/`conflict`。
+  - `"ocr"`：调用 §8.2 `resolve_direction_rule` 冻结公式（`source` 可选 `"value:<signPath>"`，取 `"plus"|"minus"|"none"`）。
+- **`tokenScan` 缺省与附加参数语义**：
+  - `skipLabels`：可选 `array<string>` 或 `valueRef`（缺省 `[]`，≤ 64 项）；匹配方式为 `trimAscii` 精确相等。
+  - `skipValuesOfLabels`：可选 `bool`（缺省 `true`）。
+  - `skipNodes`：可选 `array<string>` 或 `valueRef`（缺省 `[]`，≤ 64 项）；匹配方式为 `contains`。
+  - `conflict`：可选枚举 `"reject"`（**缺省**，返回 `Continue` 并记内部原因 `direction_conflict`）| `"first"`（取首个命中的方向）| `"last"`（取最后一个命中的方向）。
+  - `onMissing`：可选枚举 `"reject"`（**缺省**，返回 `Continue` 并记内部原因 `direction_missing`）| `"default"`。
+  - `default`：可选枚举 `"expense"` | `"income"` | `"transfer"`；`onMissing == "default"` 时**必填**（缺省 → 静态 `invalid_json`）；`onMissing != "default"` 时**统一忽略**。
 - 输出类型：`"expense"|"income"|"transfer"`（`string`）。
 
 ### 6.7 P7 `time`（时间解析）
@@ -505,7 +511,7 @@ EvalOutcome = Continue | Matched(V1EvalResult) | Stop(reason)
 |---|---|---|---|---|
 | `type` | 是 | 字面量 `"expense"\|"income"\|"transfer"` | 禁模板；多方向用 `branch` 分路 `emit` | `invalid_json` |
 | `amount` | `empty!=true` 时必填 | 仅单一 `amountCents` 占位符模板（如 `"{amount}"`） | **`empty == true` 时严禁出现**；非 0 校验后取 checked `.abs()` | 静态 `invalid_json`；运行 `template_failed`/`amount_invalid`/`number_overflow` |
-| `currency` | 否 | 字符串字面量或单模板（解析为 `string`） | 仅 OCR 读取（a11y/notice 忽略）；省略时自动取本规则唯一 `ocr.classifyCurrency` 步骤绑定值（无或 >1 个则静态 `invalid_json`）；结果仍须 ∈ `ISO_4217_ACTIVE` 且与账本主币一致 | `CurrencyAmbiguous` / `OCR_STORAGE_ERROR(8)` / `OCR_CURRENCY_MISMATCH(10)` |
+| `currency` | 否 | 字符串字面量或单模板（解析为 `string`） | 仅 OCR 规则读取（`a11y`/`notice` 规则省略合法且忽略该字段）；**OCR 规则**省略 `currency` 时自动取本规则唯一 `ocr.classifyCurrency` 步骤绑定值（无或 >1 个则静态 `invalid_json`）；结果仍须 ∈ `ISO_4217_ACTIVE` 且与账本主币一致 | `CurrencyAmbiguous` / `OCR_STORAGE_ERROR(8)` / `OCR_CURRENCY_MISMATCH(10)` |
 | `time` | 否 | 单占位符模板（编译期按类型区分：`int` → 毫秒值如 `"{billTime.epochMs}"`/`"{now}"`；`string` → 按 `v1DateTime` 解析） | 省略/缺失/解析失败按 `timeFallback` 处理 | 按 `timeFallback` |
 | `timeFallback` | 否 | 枚举 `"now"\|"reject"` | 缺省 `"now"`（回退事件 `nowMs`）；OCR 规则必须为 `"reject"`（缺失/非法 → `NoTime`） | `NoTime` / `time_invalid` |
 | `merchant` | 否 | 模板（`string` 或 `{ "templateRef": "<k>" }`） | 缺失/`""` → 试 `fallbacks.merchant` → `null` | `invalid_json`（静态语法错） |
@@ -533,7 +539,7 @@ EvalOutcome = Continue | Matched(V1EvalResult) | Stop(reason)
 - 四类键名正则：`^[a-z][A-Za-z0-9_]{0,63}$`。编译期拓扑展开，禁止环、前向未定义、跨命名空间歧义，DAG 深度 ≤ 8。
   1. **`defs.tables`**：供 `map.table` 与 `direction.tokens` 按键名字符串引用；**保留键名**供 `categoryFor` 使用（见 §7.14）。
   2. **`defs.values`**：标量或标量数组常量；在支持 `valueRef` 的字段位置以 `{ "valueRef": "<key>" }` 引用，或在 `source` 中用 `"defValues:<key>"` 引用。
-  3. **`defs.selectors`**：在 `select.where` 中以 `{ "def": "<key>" }` 引用。**展开算法**：① 查找 `defs.selectors.<key>`（未定义或循环引用 → 静态 `invalid_json`，最大展开深度 ≤ 8）；② 移除 `select.where` 上的 `def` 键；③ 若 `def.where` 自身仍为 `{ "def": "<k2>" }` 则先递归展开 `<k2>`；④ 将展开后 `def` 中的字段（`source`/`where`/`anchor`/`offset`/`afterIndex`/`afterIndexMissing`/`take`/`occurrence`/`require`/`sort`/`onMissing`）**提升合并**到当前 `select` step 上，且 **step 显式声明的字段优先级高于 `def`**；⑤ `defs.selectors` 禁止含 `op`/`as`/`matchedIndex`/`required`；⑥ 展开后若无 `anchor` 且有 `where`，则 `where` 作为逐元素谓词过滤 `source`；若有 `anchor` 且无 `where`，则直接执行锚点查找。
+  3. **`defs.selectors`**：在 `select.where` 中以 `{ "def": "<key>" }` 引用。**展开算法**：① 查找 `defs.selectors.<key>`（未定义或循环引用 → 静态 `invalid_json`，最大展开深度 ≤ 8）；② 移除 `select.where` 上的 `def` 键；③ 若 `def.where` 自身仍为 `{ "def": "<k2>" }` 则先递归展开 `<k2>`；④ 将展开后 `def` 中的字段（`source`/`where`/`anchor`/`offset`/`afterIndex`/`afterIndexMissing`/`take`/`occurrence`/`require`/`sort`/`onMissing`）**提升合并**到当前 `select` step 上，且 **step 显式声明的字段优先级高于 `def`**；⑤ `defs.selectors` 禁止含 `op`/`as`/`matchedIndex`/`required`；⑥ 展开后：若仅含 `where` 则作为逐元素谓词过滤 `source`；若仅含 `anchor` 则直接执行锚点查找；若同时含 `where` 与 `anchor`，严格按 §6.2 固定顺序「先按 `afterIndex` + 逐元素 `where` 过滤保留原始下标，再在过滤序列上执行 `anchor` 查找，`matchedIndex` 绑定原 `source` 数组的 0-based 原始下标」。
   4. **`defs.templates`**：静态模板片段；在 `emit` 的 `merchant`/`note`/`accountFrom`/`accountTo`/`orderId`/`categoryHint` 中以 `{ "templateRef": "<key>" }` 引用。**静态校验在调用点按调用规则的变量帧展开校验**；未被引用的 `defs.templates` 仅检查 EBNF 语法与长度（允许定义带占位符的模板片段供多规则复用）。
 - **`branch`（有界分支，非第 12 原语）**：固定键序 `op → when → then → else`。分支内允许 `{ "op": "emit", "emit": EmitObj }` 提前产出并结束当前规则。嵌套深度 ≤ 4、单规则 `branch` 节点总数 ≤ 16；无循环、无递归、无 `goto`。
 
@@ -742,13 +748,14 @@ EvalOutcome = Continue | Matched(V1EvalResult) | Stop(reason)
 
 - **`OrderedLines`**：`height = max(bottom - top, 1)`；`sameRow` = 垂直重叠×2 ≥ `min(height)` 或 `|centerY1 - centerY2| ≤ min(height)`；行序按 `(top + bottom, left, top, index)` 稳定排序，行内按 `(left, index)`。
 - **`find_label_occurrence(text, label, ci)`**（与 `ocr.rs:1739` 一致）：对 `t = text.trim()` 做前缀匹配（`ci` 时 ASCII 小写比较）；余串为空或全由 `[:： \u3000\t]` 组成返回 `Some(None)`；首字符须属于分隔符（`:： \u3000\t`）、值首字符（ASCII 数字或 `+-−－＋$¥￥€£₩฿₹₽₺`）或 `label` 以 `'.'` 结尾且首字符 ASCII 字母数字；计算 `remainder = rest.trim_start_matches([':', '：', '.', ' ', '\u{3000}', '\t']).trim()`（**含尾部 `.trim()`**），空则返回 `Some(None)`，否则返回 `Some(Some(remainder))`。
-- **`extend_continuation(ordered, last_idx, terminal?, maxLines = 8)`**（对应 `ocr.rs:2091::extend_order_continuation`；用于 `ocr.continuation` 与 `extract.ocrContinuation`）：
+- **`extend_continuation(ordered, last_idx, terminal?, maxLines = 8)`**（用于 `ocr.continuation`、`extract.ocrContinuation` 与 `select.anchor.ocr.continuation`；**无 `terminal` 默认模式对应 `ocr.rs:2091::extend_order_continuation` 匹配规则，`maxLines = 8` 上限、`terminal` 停止与单空格拼接为 v2 泛化扩展**）：
+  - **`terminal` Cond 约束（元素级 Cond）**：与 `select.where` 一致，**必须省略 `source`**（显式填写 → 静态 `invalid_json`）；仅允许逐元素文本谓词（`exact`/`contains`/`prefix`/`suffix`/`absentExact`/`absentContains`/`absentPrefix`/`token`/`tokenGuarded`）及其 `all`/`any`/`none`/`not` 组合（禁止 `count`/`first`/`nth`/`unique`/`intCmp`/`valueEq`/`in`/`notIn`/`notPrefix`/`notContains`）；恒以当前候选行原始文本 `next.text` 作为求值对象。
   - 若 `last_idx` 越界或 `missing` 返回 `missing`。设 `last_line = ordered.lines[last_idx]`、`lh = height(last_line)`、`last_row = ordered.row_of[last_idx]`、`pos` = `last_idx` 在 `ordered.order` 中的下标、`out = last_line.text.trim()`、`count = 1`。
   - 逐 `next_idx` ∈ `ordered.order[pos + 1 ..]`：
     1. 若 `ordered.row_of[next_idx] <= last_row`：`continue`。
     2. 若 `count >= maxLines`：`break`。
     3. 设 `next = ordered.lines[next_idx]`、`trimmed = normalize_fullwidth_ascii(next.text.trim())`。
-    4. 若指定 `terminal` Cond 且 `next.text` 命中 `terminal`：`break`。
+    4. 若指定 `terminal` Cond 且以 `next.text` 求值返回 `true`：`break`。
     5. 若未指定 `terminal`（默认订单号续行模式）：若 `trimmed.is_empty()` 或存在非 `(is_ascii_alphanumeric || is_whitespace || '-')` 字符：`break`。
     6. 几何门槛：`next.top < last_line.bottom - lh || next.top > last_line.bottom + lh * 3 || (x_overlap(last_line, next) <= 0 && |next.left + next.right - last_line.left - last_line.right| > max(last_line.right - last_line.left, lh * 3))` → `break`。
     7. 若未指定 `terminal` 直接 `out.push_str(&trimmed)`；指定 `terminal` 时以单空格 `" "` 拼接 `trimmed`；`count += 1`。
