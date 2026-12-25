@@ -129,12 +129,8 @@ List<BackupRecord> buildBackupRecords({
   required List<RstarFileInfo> localBundles,
   required List<BackupFileDto> localDbs,
   required List<AlipanFile> cloudFiles,
-  String legacyDir = '',
 }) {
   final records = <BackupRecord>[];
-  final legacyPrefix = legacyDir.isEmpty
-      ? null
-      : (legacyDir.endsWith('/') ? legacyDir : '$legacyDir/');
   for (final bundle in localBundles) {
     records.add(
       BackupRecord(
@@ -142,7 +138,7 @@ List<BackupRecord> buildBackupRecords({
         name: bundle.name,
         createdMs: parseBackupNameMs(bundle.name) ?? bundle.createdMs,
         sizeBytes: bundle.sizeBytes,
-        legacy: legacyPrefix != null && bundle.path.startsWith(legacyPrefix),
+        legacy: false,
         encrypted: bundle.encrypted,
         path: bundle.path,
       ),
@@ -174,7 +170,7 @@ List<BackupRecord> buildBackupRecords({
         createdMs:
             parseBackupNameMs(file.name) ?? parseCloudCreatedMs(file.createdAt),
         sizeBytes: file.size,
-        legacy: file.legacyFolder,
+        legacy: false,
         fileId: file.fileId,
       ),
     );

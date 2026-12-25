@@ -181,7 +181,6 @@ void main() {
     Future<void> pumpAndSave(BackupSaveResult result, String expected) async {
       final snap = BackupSnapshot(
         dir: '/tmp/b',
-        legacyDir: '',
         files: const <BackupFileDto>[
           BackupFileDto(
             path: '/tmp/b/latest.db',

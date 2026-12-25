@@ -120,7 +120,6 @@ class AlipanFile {
     required this.size,
     required this.createdAt,
     this.type = 'file',
-    this.legacyFolder = false,
   });
 
   /// 文件 id
@@ -137,9 +136,6 @@ class AlipanFile {
 
   /// `file` / `folder`。
   final String type;
-
-  /// 是否来自旧品牌目录（只读并入：不可删、prune 不碰）。
-  final bool legacyFolder;
 
   /// 是否目录。
   bool get isFolder => type == 'folder';
@@ -1365,9 +1361,7 @@ class AlipanClient {
   /// - 分池避免即时上传的快照把手工/加密包挤出保留池。
   static Future<void> prune(int keep) async {
     if (keep <= 0) return;
-    final fresh = (await listFiles())
-        .where((f) => !f.legacyFolder)
-        .toList(growable: false);
+    final fresh = await listFiles();
     final snapshots = fresh
         .where((f) => f.name.toLowerCase().endsWith('.db'))
         .toList(growable: false);

@@ -10,7 +10,7 @@
 | `ANDROID_HOME` | `%LOCALAPPDATA%\Android\Sdk` |
 | `NDK_HOME` | `<SDK>\ndk\28.2.13676358` |
 | `JAVA_HOME` | `%USERPROFILE%\Tools\jdk-21` |
-| Flutter | `/f/tools/flutter/bin`（3.50.x） |
+| Flutter | `<FLUTTER_ROOT>/bin`（3.50.x） |
 | 国内镜像 | `PUB_HOSTED_URL=https://pub.flutter-io.cn`、`FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn` |
 
 `xtask` 会自动探测 SDK/JDK；Flutter 命令需自己带 PATH 与镜像变量。

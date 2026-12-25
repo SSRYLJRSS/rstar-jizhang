@@ -72,7 +72,6 @@ class BackupSnapshot {
   /// 创建快照。
   const BackupSnapshot({
     required this.dir,
-    required this.legacyDir,
     required this.files,
     required this.auto,
     required this.intervalHours,
@@ -86,9 +85,6 @@ class BackupSnapshot {
 
   /// 当前备份目录。
   final String dir;
-
-  /// 保留字段（兼容既有测试构造参数，不再扫描旧品牌目录）。
-  final String legacyDir;
 
   /// 本地 `.db` 备份记录（时间倒序）。
   final List<BackupFileDto> files;
@@ -124,7 +120,6 @@ class BackupSnapshot {
     String? passwordError,
   }) => BackupSnapshot(
     dir: dir,
-    legacyDir: legacyDir,
     files: files,
     auto: auto ?? this.auto,
     intervalHours: intervalHours,
@@ -361,7 +356,6 @@ class _BackupPageState extends State<BackupPage> {
     }
     return BackupSnapshot(
       dir: dir,
-      legacyDir: '',
       files: list,
       auto: auto == '1',
       intervalHours: interval,

@@ -21,7 +21,8 @@ if [ -z "$FLUTTER_ROOT" ]; then
   if command -v flutter >/dev/null 2>&1; then
     FLUTTER_ROOT=$(cd "$(dirname "$(readlink -f "$(command -v flutter)")")/.." && pwd)
   else
-    FLUTTER_ROOT=/f/tools/flutter
+    echo "FAIL: 未找到 flutter，请先设置 FLUTTER_ROOT=<FLUTTER_ROOT>（Windows 下使用原生盘符路径）" >&2
+    exit 2
   fi
 fi
 

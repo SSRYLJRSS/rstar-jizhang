@@ -13,14 +13,14 @@
 | [`rules/`](rules/) | 规则包 v1 冻结规范、校验和、合成示例与作者校验/模拟工具入口 | 编写、校验或模拟规则包时 |
 | [`rules/v2/`](rules/v2/) | 规则包 v2 冻结规范（`rule-pack-v2`）、校验和、合成示例与测试向量骨架（ADR-0102） | 实现、校验或编写 v2 规则包时 |
 | [`reports/v1-expressiveness-audit.md`](reports/v1-expressiveness-audit.md) | 规则包 v1 表达能力审计依据 | 核对规则表达边界与官方包覆盖时 |
-| [`import/`](import/) | 18 列标准单表 `standard-ledger-v1` 与带图片账单包 `photo-package-v1`（导入+导出）冻结规范、校验和与合成示例约定 | 导入/导出标准账单或图文包、编写校验工具时 |
+| [`import/`](import/) | 标准单表 `standard-ledger-v1/v2`、带图片账单包 `photo-package-v1/v2` 与账户初始化包 `rstar-account-init-v1` 规范、校验和与示例约定 | 导入/导出标准账单、图文包或账户初始化包，或编写校验工具时 |
 | [`skills/quick-start.md`](skills/quick-start.md) | 两个 AI 助手 Skill（规则作者 / 账单转换）的快速上手：助手类型、加载方式、首条提示词、合成示例试用与隐私边界 | 第一次使用 Skill 时 |
 | [`history/CHANGELOG.md`](history/CHANGELOG.md) | 开发期完整记录（只追加） | 查"当时为什么这么改" |
 
-历史文档与归档工作包里的 `AGENTS §N` 是各历史版本残留，不保证对应现行章节，按主题名理解；现行约束以根目录 [`AGENTS.md`](../AGENTS.md) 为准。
+历史文档里的 `AGENTS §N` 是各历史版本残留，不保证对应现行章节，按主题名理解；现行约束以根目录 [`AGENTS.md`](../AGENTS.md) 为准。
 
 ## 本目录的维护规则
 
 - 新增/移动文档后**更新本页表格**。
-- 过期内容移入 `archive/` 或 `history/`，不要留在主路径制造干扰。
+- 过期内容移入 `history/` 或直接删除（历史留在 git），不要留在主路径制造干扰。
 - 截图含用户真实账单：只放 `build-cache/orig-ui/`（gitignore），**不进 docs/**。

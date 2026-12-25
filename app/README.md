@@ -20,7 +20,7 @@ android/                 原生壳（无障碍服务、悬浮窗、阿里云盘�
 ```bash
 export PUB_HOSTED_URL=https://pub.flutter-io.cn \
        FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn \
-       PATH="/f/tools/flutter/bin:$PATH"
+       PATH="<FLUTTER_ROOT>/bin:$PATH"
 
 flutter analyze          # 必须 0 issue
 flutter test

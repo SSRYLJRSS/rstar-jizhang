@@ -108,7 +108,6 @@ class CloudFile {
     required this.name,
     required this.size,
     this.createdAt = '',
-    this.legacyFolder = false,
   });
 
   /// 云端 id。
@@ -122,9 +121,6 @@ class CloudFile {
 
   /// 服务器创建时间原文（仅展示/解析兜底）。
   final String createdAt;
-
-  /// 是否来自旧品牌目录（只读并入）。
-  final bool legacyFolder;
 }
 
 /// 同名文件已存在（`check_name_mode: refuse` 的约定）。

@@ -251,7 +251,6 @@ void main() {
       gate.complete(
         const BackupSnapshot(
           dir: '/tmp/backups',
-          legacyDir: '',
           files: <BackupFileDto>[],
           auto: false,
           intervalHours: 24,
@@ -287,7 +286,6 @@ void main() {
           BackupPage(
             loadSnapshot: () async => const BackupSnapshot(
               dir: '/tmp/backups',
-              legacyDir: '',
               files: <BackupFileDto>[],
               auto: true,
               intervalHours: 72,
@@ -322,7 +320,6 @@ void main() {
           BackupPage(
             loadSnapshot: () async => const BackupSnapshot(
               dir: '/tmp/backups',
-              legacyDir: '',
               files: <BackupFileDto>[],
               auto: false,
               intervalHours: 24,
@@ -370,7 +367,6 @@ void main() {
           BackupPage(
             loadSnapshot: () async => const BackupSnapshot(
               dir: '/tmp/backups',
-              legacyDir: '',
               files: <BackupFileDto>[],
               auto: false,
               intervalHours: 24,
@@ -414,7 +410,6 @@ void main() {
           BackupPage(
             loadSnapshot: () async => BackupSnapshot(
               dir: '/tmp/backups',
-              legacyDir: '',
               files: const <BackupFileDto>[],
               auto: false,
               intervalHours: 24,
@@ -462,7 +457,6 @@ void main() {
           BackupPage(
             loadSnapshot: () async => const BackupSnapshot(
               dir: '/tmp/backups',
-              legacyDir: '',
               files: <BackupFileDto>[],
               auto: false,
               intervalHours: 24,
@@ -489,7 +483,6 @@ void main() {
           BackupPage(
             loadSnapshot: () async => const BackupSnapshot(
               dir: '/tmp/backups',
-              legacyDir: '',
               files: <BackupFileDto>[],
               auto: true,
               intervalHours: 24,
@@ -514,7 +507,6 @@ void main() {
           BackupPage(
             loadSnapshot: () async => BackupSnapshot(
               dir: '/tmp/backups',
-              legacyDir: '',
               files: <BackupFileDto>[_localFile()],
               auto: false,
               intervalHours: 24,
@@ -544,7 +536,6 @@ void main() {
           BackupPage(
             loadSnapshot: () async => BackupSnapshot(
               dir: '/tmp/backups',
-              legacyDir: '/tmp/legacy',
               files: <BackupFileDto>[_localFile()],
               auto: false,
               intervalHours: 24,
@@ -712,7 +703,6 @@ void main() {
           BackupPage(
             loadSnapshot: () async => BackupSnapshot(
               dir: '/storage/emulated/0/Android/data/app/files/Rstar backups',
-              legacyDir: '',
               files: <BackupFileDto>[_longNameFile()],
               auto: true,
               intervalHours: 168,

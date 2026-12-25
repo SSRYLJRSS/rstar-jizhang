@@ -750,7 +750,6 @@ RstarFileInfo _overflowBundle() => const RstarFileInfo(
 
 BackupSnapshot _overflowBackupSnapshot() => BackupSnapshot(
   dir: '/tmp/backups',
-  legacyDir: '',
   files: <BackupFileDto>[_overflowBackupFile()],
   auto: true,
   intervalHours: 72,

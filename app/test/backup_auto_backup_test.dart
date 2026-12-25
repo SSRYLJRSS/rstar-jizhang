@@ -281,7 +281,6 @@ void main() {
         home: BackupPage(
           loadSnapshot: () async => BackupSnapshot(
             dir: backupDir.path,
-            legacyDir: '',
             files: const <BackupFileDto>[],
             auto: true,
             intervalHours: 24,

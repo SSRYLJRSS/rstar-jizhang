@@ -367,7 +367,6 @@ void main() {
         BackupPage(
           loadSnapshot: () async => BackupSnapshot(
             dir: '/tmp/backups',
-            legacyDir: '',
             files: <BackupFileDto>[
               BackupFileDto(
                 path: '/tmp/backups/rstar-20260101-000000.db',
@@ -437,7 +436,6 @@ void main() {
         BackupPage(
           loadSnapshot: () async => const BackupSnapshot(
             dir: '/tmp/backups',
-            legacyDir: '',
             files: <BackupFileDto>[],
             auto: false,
             intervalHours: 24,

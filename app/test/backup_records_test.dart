@@ -54,7 +54,7 @@ void main() {
   });
 
   group('记录合并', () {
-    test('本地与云端按时间倒序，旧目录保留只读标记', () {
+    test('本地与云端按时间倒序，过滤非备份文件', () {
       final records = buildBackupRecords(
         localBundles: const <RstarFileInfo>[
           RstarFileInfo(
@@ -65,7 +65,7 @@ void main() {
             encrypted: true,
           ),
           RstarFileInfo(
-            path: '/legacy/rstar-20250101-000000.rstar',
+            path: '/new/rstar-20250101-000000.rstar',
             name: 'rstar-20250101-000000.rstar',
             sizeBytes: 1024,
             createdMs: 0,
@@ -91,11 +91,9 @@ void main() {
             name: 'rstar-20240101-000000.rstar',
             size: 512,
             createdAt: '',
-            legacyFolder: true,
           ),
           AlipanFile(fileId: 'c3', name: 'notes.txt', size: 1, createdAt: ''),
         ],
-        legacyDir: '/legacy',
       );
 
       // 云端 .txt 被过滤；其余按解析时间倒序。
@@ -106,18 +104,18 @@ void main() {
         'rstar-20250101-000000.rstar',
         'rstar-20240101-000000.rstar',
       ]);
-      final legacyLocal = records.firstWhere(
+      final olderLocal = records.firstWhere(
         (r) => r.name == 'rstar-20250101-000000.rstar',
       );
-      expect(legacyLocal.legacy, isTrue);
-      expect(legacyLocal.deletable, isFalse);
-      expect(legacyLocal.source, BackupRecordSource.localRstar);
-      expect(legacyLocal.encrypted, isFalse);
+      expect(olderLocal.legacy, isFalse);
+      expect(olderLocal.deletable, isTrue);
+      expect(olderLocal.source, BackupRecordSource.localRstar);
+      expect(olderLocal.encrypted, isFalse);
 
-      final legacyCloud = records.last;
-      expect(legacyCloud.legacy, isTrue);
-      expect(legacyCloud.isCloud, isTrue);
-      expect(legacyCloud.deletable, isFalse);
+      final olderCloud = records.last;
+      expect(olderCloud.legacy, isFalse);
+      expect(olderCloud.isCloud, isTrue);
+      expect(olderCloud.deletable, isTrue);
 
       final cloudDb = records.first;
       expect(cloudDb.isCloud, isTrue);
