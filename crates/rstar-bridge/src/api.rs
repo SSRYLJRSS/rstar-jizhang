@@ -7720,6 +7720,39 @@ pub struct RuleSubscriptionDto {
     /// 规则数。
     pub rule_count: u32,
 }
+
+/// 来源优先偏好单项（`pkg_key` → `pack_id`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleSourcePreferenceItemDto {
+    /// 运行时包名或 `.` 结尾前缀 spec。
+    pub pkg_key: String,
+    /// 首选订阅 pack id。
+    pub pack_id: String,
+}
+
+/// 来源优先偏好读取/写入结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleSourcePreferenceDto {
+    /// 有效偏好（按 pkg_key 字典序）。
+    pub preferred: Vec<RuleSourcePreferenceItemDto>,
+    /// 非阻断 warning 稳定码（文件损坏/超限/非法 key 等）。
+    pub warnings: Vec<String>,
+}
+
+/// 官方订阅历史版本归档条目。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleSubscriptionArchiveDto {
+    /// 归档的 pack 版本。
+    pub version: u32,
+    /// 包内名称。
+    pub pack_name: String,
+    /// 归档 pack 规范化 SHA-256。
+    pub pack_sha256: String,
+    /// 应用数。
+    pub app_count: u32,
+    /// 规则数。
+    pub rule_count: u32,
+}
 #[allow(dead_code)]
 pub(crate) fn current_rules_dir() -> Option<std::path::PathBuf> {
     crate::api_impl::rules::current_rules_dir()
@@ -7804,6 +7837,42 @@ pub fn delete_rule_subscription(id: String) -> Result<(), BridgeError> {
 /// 删除损坏的订阅文件（按 `file_key` 64 位 hex）。
 pub fn delete_rule_subscription_file(file_key: String) -> Result<(), BridgeError> {
     crate::api_impl::rules::delete_rule_subscription_file(file_key)
+}
+
+/// 读取来源优先偏好（设备本地 `source_priority.json`，不进备份）。
+pub fn get_rule_source_preferences() -> Result<RuleSourcePreferenceDto, BridgeError> {
+    crate::api_impl::rules::get_rule_source_preferences()
+}
+
+/// 设置/清除单个 `pkg_key` 的优先来源（`pack_id: None` 恢复自动）。
+pub fn set_rule_source_preference(
+    pkg_key: String,
+    pack_id: Option<String>,
+) -> Result<RuleSourcePreferenceDto, BridgeError> {
+    crate::api_impl::rules::set_rule_source_preference(pkg_key, pack_id)
+}
+
+/// 官方订阅来源迁移（仅官方 id 且旧/新 URL 在 Rust 内置白名单 4 条内）。
+pub fn migrate_official_subscription_source(
+    pack_id: String,
+    new_source_url: String,
+) -> Result<RuleSubscriptionDto, BridgeError> {
+    crate::api_impl::rules::migrate_official_subscription_source(pack_id, new_source_url)
+}
+
+/// 列出官方订阅可恢复的历史版本归档（版本降序）。
+pub fn list_official_subscription_archives(
+    pack_id: String,
+) -> Result<Vec<RuleSubscriptionArchiveDto>, BridgeError> {
+    crate::api_impl::rules::list_official_subscription_archives(pack_id)
+}
+
+/// 恢复官方订阅归档旧版（允许降级；保留元数据/覆盖/版本偏好）。
+pub fn restore_official_subscription_archive(
+    pack_id: String,
+    version: u32,
+) -> Result<RuleSubscriptionDto, BridgeError> {
+    crate::api_impl::rules::restore_official_subscription_archive(pack_id, version)
 }
 
 #[cfg(test)]

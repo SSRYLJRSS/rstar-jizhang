@@ -608,6 +608,8 @@ pub struct OcrCandidates<'a> {
     pub builtin: &'static [OcrRule],
     /// 启用订阅的已编译规则包。
     pub subscriptions: &'a [crate::v1rules::V1RulePack],
+    /// 当前事件包名对应的有效首选 pack id（ADR-0100 覆盖层，仅重排候选顺序）。
+    pub preferred_pack_id: Option<&'a str>,
 }
 
 impl OcrCandidates<'static> {
@@ -616,6 +618,7 @@ impl OcrCandidates<'static> {
         OcrCandidates {
             builtin: OCR_RULES,
             subscriptions: &[],
+            preferred_pack_id: None,
         }
     }
 }
@@ -3298,7 +3301,11 @@ pub fn parse_ocr_candidates_with_overrides(
     if is_list_page(input.lines) {
         return Err(OcrParseError::ListPage);
     }
-    for pack in candidates.subscriptions {
+    for pack in crate::source_priority::ordered_packs(
+        candidates.subscriptions,
+        candidates.preferred_pack_id,
+        input.package,
+    ) {
         if let Some(result) = crate::v1rules::eval_ocr(pack, input, overrides) {
             if !overrides.scene_enabled(input.package, result.scene_id.as_str()) {
                 return Err(OcrParseError::SceneDisabled);

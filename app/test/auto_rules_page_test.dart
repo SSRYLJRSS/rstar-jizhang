@@ -11,6 +11,7 @@ import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/network_gate.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_app_names.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_feed_defaults.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rule_detail_page.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rules_gateway.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rules_overrides_file.dart';
@@ -1490,6 +1491,9 @@ void main() {
           id: 'example.pack',
           version: 3,
           displayName: '已有规则',
+          sourceKind: 'file',
+          sourceUrl: null,
+          sourceFileName: 'old.json',
         ),
       ];
     await tester.pumpWidget(
@@ -2395,4 +2399,540 @@ void main() {
     // 不同条目 key 独立写入，不影响另一个 key 的 DTO。
     expect(staleEditRules.writes.last.key, 'sub:example.pack:0');
   });
+
+  testWidgets('来源选择：多来源列表/冲突提示/详情内标识/选中写偏好/自动清除', (tester) async {
+    _tallSurface(tester);
+    RuleAppDto subApp(
+      String packId,
+      String displayName, {
+      List<RuleVersionGroupDto> versionGroups = const <RuleVersionGroupDto>[],
+    }) => ruleAppDto(
+      key: 'sub:$packId:0',
+      packages: const <String>['com.tencent.mm'],
+      probePackages: const <String>['com.tencent.mm'],
+      overrideKeys: const <String>['com.tencent.mm'],
+      builtin: false,
+      subscriptionId: packId,
+      displayName: displayName,
+      hasVersionConstraints: versionGroups.isNotEmpty,
+      versionGroups: versionGroups,
+      scenes: <RuleSceneDto>[
+        sceneDto(
+          id: 'wechat.pay_success',
+          nameKey: 'autoSceneWechatPaySuccess',
+        ),
+      ],
+    );
+    const futurePrefixId =
+        'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc';
+    final catalog = catalogDto(<RuleAppDto>[
+      _wechatApp(),
+      subApp('pack.a', '甲规则'),
+      subApp('pack.b', '乙规则'),
+      subApp(
+        'pack.c',
+        '丙规则',
+        versionGroups: <RuleVersionGroupDto>[
+          versionGroupDto(id: futurePrefixId, kind: 'prefix', prefix: '9.0.'),
+        ],
+      ),
+    ]);
+    final subs = FakeAutoSubscriptionGateway()
+      ..entries = <SubscriptionEntry>[
+        subscriptionEntry(
+          fileKey: 'ka',
+          id: 'pack.a',
+          displayName: '甲规则',
+          version: 2,
+          meta: const SubscriptionPackMeta(author: 'Alice'),
+        ),
+        subscriptionEntry(
+          fileKey: 'kb',
+          id: 'pack.b',
+          displayName: '乙规则',
+          version: 4,
+          meta: const SubscriptionPackMeta(author: 'Bob'),
+        ),
+        subscriptionEntry(
+          fileKey: 'kc',
+          id: 'pack.c',
+          displayName: '丙规则',
+          version: 1,
+          meta: const SubscriptionPackMeta(author: 'Carol'),
+        ),
+      ];
+    final rules = _SourceRulesGateway(
+      catalog: catalog,
+      match: const InstalledMatchResult(
+        order: <String>['wechat'],
+        apps: <String, InstalledAppStatus>{
+          'wechat': InstalledAppStatus(
+            key: 'wechat',
+            installed: true,
+            versionName: '8.0.50',
+            versionCode: 100,
+          ),
+        },
+      ),
+    );
+    await tester.pumpWidget(
+      _app(AutoRulesPage(rulesGateway: rules, subscriptionGateway: subs)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rule_app_wechat')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_source_card')),
+      findsOneWidget,
+    );
+    expect(find.text(zh.autoRulesSourceTitle), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_source_auto')),
+      findsOneWidget,
+    );
+    // 两个来源适用于当前已安装版本，触发冲突提示。
+    expect(find.text(zh.autoRulesSourceConflict(2)), findsOneWidget);
+    expect(
+      find.text(
+        '${zh.autoRulesSourceAuthor('Alice')} · ${zh.autoRulesSourceVersion(2)} · '
+        '${zh.autoRulesSourceStatusEnabled} · ${zh.autoRulesSourceVersionAvailable}',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        '${zh.autoRulesSourceAuthor('Carol')} · ${zh.autoRulesSourceVersion(1)} · '
+        '${zh.autoRulesSourceStatusEnabled} · ${zh.autoRulesSourceVersionUnavailable}',
+      ),
+      findsOneWidget,
+    );
+    // 内部 pack id 默认折叠。
+    expect(find.textContaining('pack.a'), findsNothing);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_source_details_toggle')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoRulesSourceInternalId('pack.a')), findsOneWidget);
+    expect(find.text(zh.autoRulesSourceBackupNote), findsOneWidget);
+
+    // 选择甲规则：写偏好并保留规则覆盖（不触发 writeAppOverride）。
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_source_pack.a')),
+    );
+    await tester.pumpAndSettle();
+    expect(rules.prefCalls, <({String pkgKey, String? packId})>[
+      (pkgKey: 'com.tencent.mm', packId: 'pack.a'),
+    ]);
+    expect(rules.prefs.preferred.single.packId, 'pack.a');
+    expect(rules.writes, isEmpty);
+
+    // 不适用于当前版本的来源行不可选。
+    expect(
+      tester
+          .widget<InkWell>(
+            find.byKey(const ValueKey<String>('auto_rules_source_pack.c')),
+          )
+          .onTap,
+      isNull,
+    );
+
+    // 切回自动：清除偏好 key。
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_source_auto')),
+    );
+    await tester.pumpAndSettle();
+    expect(rules.prefCalls.last, (pkgKey: 'com.tencent.mm', packId: null));
+    expect(rules.prefs.preferred, isEmpty);
+  });
+
+  testWidgets('来源选择：失效首选回退自动、损坏告警与清空', (tester) async {
+    _tallSurface(tester);
+    final app = ruleAppDto(
+      key: 'sub:pack.x:0',
+      packages: const <String>['com.example.pay'],
+      probePackages: const <String>['com.example.pay'],
+      overrideKeys: const <String>['com.example.pay'],
+      builtin: false,
+      subscriptionId: 'pack.x',
+      displayName: '示例规则',
+      scenes: <RuleSceneDto>[sceneDto(id: 'example.pay', name: '示例支付')],
+    );
+    final rules = _SourceRulesGateway(
+      catalog: catalogDto(<RuleAppDto>[app]),
+      prefs: const RuleSourcePreferenceDto(
+        preferred: <RuleSourcePreferenceItemDto>[
+          RuleSourcePreferenceItemDto(
+            pkgKey: 'com.example.pay',
+            packId: 'pack.disabled',
+          ),
+        ],
+        warnings: <String>['source_priority_invalid_json'],
+      ),
+    );
+    await tester.pumpWidget(
+      _app(
+        AutoRuleDetailPage(
+          gateway: rules,
+          app: app,
+          installed: const InstalledAppStatus(
+            key: 'sub:pack.x:0',
+            installed: true,
+            versionName: '1.0.0',
+            versionCode: 1,
+          ),
+          initialSourcePreferences: rules.prefs,
+          sourceCandidates: const <RuleSourceCandidate>[
+            RuleSourceCandidate(
+              packId: 'pack.disabled',
+              displayName: '停用规则',
+              author: '',
+              version: 1,
+              enabled: false,
+              valid: true,
+              installedVersionAvailable: true,
+            ),
+            RuleSourceCandidate(
+              packId: 'pack.good',
+              displayName: '可用规则',
+              author: 'Bob',
+              version: 2,
+              enabled: true,
+              valid: true,
+              installedVersionAvailable: true,
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_source_warning')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_source_fallback')),
+      findsOneWidget,
+    );
+    expect(find.text(zh.autoRulesSourceFallback), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_source_conflict_hint')),
+      findsNothing,
+    );
+    // 停用候选不可点，点自动清除失效偏好并移除回退提示。
+    expect(
+      tester
+          .widget<InkWell>(
+            find.byKey(
+              const ValueKey<String>('auto_rules_source_pack.disabled'),
+            ),
+          )
+          .onTap,
+      isNull,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_source_auto')),
+    );
+    await tester.pumpAndSettle();
+    expect(rules.prefCalls.last, (pkgKey: 'com.example.pay', packId: null));
+    expect(rules.prefs.preferred, isEmpty);
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_source_fallback')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('来源选择：写入失败提示且保持原选择', (tester) async {
+    _tallSurface(tester);
+    final app = ruleAppDto(
+      key: 'wechat',
+      packages: const <String>['com.tencent.mm'],
+      probePackages: const <String>['com.tencent.mm'],
+      overrideKeys: const <String>['com.tencent.mm'],
+      builtin: true,
+      scenes: <RuleSceneDto>[
+        sceneDto(
+          id: 'wechat.pay_success',
+          nameKey: 'autoSceneWechatPaySuccess',
+        ),
+      ],
+    );
+    final rules = _SourceRulesGateway(
+      catalog: catalogDto(<RuleAppDto>[app]),
+      setError: const AutoSubException('invalid_pkg_key'),
+    );
+    await tester.pumpWidget(
+      _app(
+        AutoRuleDetailPage(
+          gateway: rules,
+          app: app,
+          installed: const InstalledAppStatus(
+            key: 'wechat',
+            installed: true,
+            versionName: '8.0.50',
+            versionCode: 100,
+          ),
+          sourceCandidates: const <RuleSourceCandidate>[
+            RuleSourceCandidate(
+              packId: 'pack.a',
+              displayName: '甲规则',
+              author: '',
+              version: 1,
+              enabled: true,
+              valid: true,
+              installedVersionAvailable: true,
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_source_pack.a')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoRulesSourceWriteFailed), findsOneWidget);
+    expect(rules.prefs.preferred, isEmpty);
+  });
+
+  testWidgets('导入重复：跨来源拒绝、官方来源冲突与官方白名单同源放行', (tester) async {
+    _tallSurface(tester);
+    final dir = Directory.systemTemp.createTempSync('rstar-sub-cross-');
+    addTearDown(() {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
+    final subs = FakeAutoSubscriptionGateway()
+      ..entries = <SubscriptionEntry>[
+        subscriptionEntry(
+          fileKey: 'kLink',
+          id: 'example.pack',
+          sourceKind: 'link',
+          sourceUrl: 'https://example.com/a.json',
+          version: 2,
+        ),
+        subscriptionEntry(
+          fileKey: 'kFile',
+          id: 'file.pack',
+          sourceKind: 'file',
+          sourceUrl: null,
+          sourceFileName: 'old.json',
+          version: 2,
+        ),
+        subscriptionEntry(
+          fileKey: 'kOfficial',
+          id: kOfficialPackId,
+          sourceKind: 'link',
+          sourceUrl: officialUrl,
+          displayName: kOfficialPackDisplayName,
+          version: 3,
+        ),
+      ];
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(
+          rulesGateway: FakeAutoRulesGateway(
+            catalog: catalogDto(const <RuleAppDto>[]),
+          ),
+          subscriptionGateway: subs,
+          initialTab: 1,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 文件→链接同 id：跨来源拒绝，不弹重复更新确认。
+    final crossFile = File('${dir.path}${Platform.pathSeparator}cross.json')
+      ..writeAsBytesSync(syntheticPackBytes(id: 'example.pack', version: 5));
+    subs.picked = PickedFile(
+      path: crossFile.path,
+      name: 'cross.json',
+      cacheCopy: true,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_import_file')),
+    );
+    await _pumpFileIo(tester);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_file_confirm')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoSubDuplicateCrossSource), findsOneWidget);
+    expect(find.text(zh.autoSubDuplicateTitle), findsNothing);
+    expect(subs.imports, isEmpty);
+
+    // 官方 id 用文件/非白名单链接：官方来源冲突，不弹确认。
+    await tester.tap(find.text(zh.cancel));
+    await tester.pumpAndSettle();
+    final officialFile = File(
+      '${dir.path}${Platform.pathSeparator}official.json',
+    )..writeAsBytesSync(syntheticPackBytes(id: kOfficialPackId, version: 2));
+    subs.picked = PickedFile(
+      path: officialFile.path,
+      name: 'official.json',
+      cacheCopy: true,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_import_file')),
+    );
+    await _pumpFileIo(tester);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_file_confirm')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoSubOfficialConflict), findsOneWidget);
+    expect(subs.imports, isEmpty);
+    await tester.tap(find.text(zh.cancel));
+    await tester.pumpAndSettle();
+
+    // 链接→文件跨来源拒绝：已有文件订阅时，同 id 链接抓取后不覆盖。
+    const fileOtherUrl = 'https://example.com/file-other.json';
+    subs.linkPacks[fileOtherUrl] = syntheticPackBytes(
+      id: 'file.pack',
+      version: 6,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_import_link')),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('auto_sub_link_url_field')),
+      fileOtherUrl,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_link_confirm')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoSubDuplicateCrossSource), findsOneWidget);
+    expect(find.text(zh.autoSubDuplicateTitle), findsNothing);
+    expect(subs.imports, isEmpty);
+    await tester.tap(find.text(zh.cancel));
+    await tester.pumpAndSettle();
+
+    // 同 id 链接换 URL：跨来源拒绝。
+    const otherUrl = 'https://example.com/b.json';
+    subs.linkPacks[otherUrl] = syntheticPackBytes(
+      id: 'example.pack',
+      version: 6,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_import_link')),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('auto_sub_link_url_field')),
+      otherUrl,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_link_confirm')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoSubDuplicateCrossSource), findsOneWidget);
+    expect(find.text(zh.autoSubDuplicateTitle), findsNothing);
+    expect(subs.imports, isEmpty);
+    await tester.tap(find.text(zh.cancel));
+    await tester.pumpAndSettle();
+
+    // 官方 id + 非白名单链接：冲突提示。
+    const fakeOfficialUrl = 'https://example.com/official.json';
+    subs.linkPacks[fakeOfficialUrl] = syntheticPackBytes(
+      id: kOfficialPackId,
+      version: 9,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_import_link')),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('auto_sub_link_url_field')),
+      fakeOfficialUrl,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_link_confirm')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoSubOfficialConflict), findsOneWidget);
+    expect(subs.imports, isEmpty);
+    await tester.tap(find.text(zh.cancel));
+    await tester.pumpAndSettle();
+
+    // 官方 id + 白名单链接：同一官方源，确认后强制更新。
+    subs.linkPacks[officialUrl] = syntheticPackBytes(
+      id: kOfficialPackId,
+      version: 4,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_import_link')),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('auto_sub_link_url_field')),
+      officialUrl,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_link_confirm')),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text(zh.autoSubDuplicateTitle), findsOneWidget);
+    expect(find.text(zh.autoSubDuplicateConfirm(3)), findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_duplicate_confirm')),
+    );
+    await tester.pumpAndSettle();
+    expect(subs.imports, hasLength(1));
+    expect(subs.imports.single.kind, 'link');
+    expect(subs.imports.single.url, officialUrl);
+    expect(subs.imports.single.force, isTrue);
+  });
+}
+
+class _SourceRulesGateway extends FakeAutoRulesGateway
+    implements RuleSourcePreferenceGateway {
+  _SourceRulesGateway({
+    required super.catalog,
+    super.match,
+    RuleSourcePreferenceDto? prefs,
+    this.setError,
+  }) : prefs =
+           prefs ??
+           const RuleSourcePreferenceDto(
+             preferred: <RuleSourcePreferenceItemDto>[],
+             warnings: <String>[],
+           );
+
+  RuleSourcePreferenceDto prefs;
+  Object? setError;
+  final List<({String pkgKey, String? packId})> prefCalls =
+      <({String pkgKey, String? packId})>[];
+
+  @override
+  Future<RuleSourcePreferenceDto> loadSourcePreferences() async => prefs;
+
+  @override
+  Future<RuleSourcePreferenceDto> setSourcePreference({
+    required String pkgKey,
+    String? packId,
+  }) async {
+    prefCalls.add((pkgKey: pkgKey, packId: packId));
+    if (setError != null) throw setError!;
+    final map = <String, String>{
+      for (final item in prefs.preferred) item.pkgKey: item.packId,
+    };
+    if (packId == null) {
+      map.remove(pkgKey);
+    } else {
+      map[pkgKey] = packId;
+    }
+    final keys = map.keys.toList()..sort();
+    prefs = RuleSourcePreferenceDto(
+      preferred: <RuleSourcePreferenceItemDto>[
+        for (final key in keys)
+          RuleSourcePreferenceItemDto(pkgKey: key, packId: map[key]!),
+      ],
+      warnings: prefs.warnings,
+    );
+    return prefs;
+  }
 }

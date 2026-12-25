@@ -19,6 +19,7 @@ import '../../format.dart';
 import '../../l10n.dart';
 import '../../network_gate.dart';
 import '../../platform/channel.dart';
+import '../../rust/api.dart';
 import '../network_control_page.dart';
 import 'auto_feed_defaults.dart';
 import 'auto_rules_fetch.dart';
@@ -67,6 +68,9 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
   bool _officialBusy = false;
   bool _officialDetailsExpanded = false;
   bool _officialHistoryExpanded = false;
+  bool _officialArchivesExpanded = false;
+  List<RuleSubscriptionArchiveDto> _officialArchives =
+      const <RuleSubscriptionArchiveDto>[];
   String? _officialActionError;
 
   @override
@@ -136,6 +140,7 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
         _loadError = null;
         _refreshing = false;
       });
+      unawaited(_refreshOfficialArchives());
     } catch (e) {
       if (!mounted) return;
       final s = stringsOf(context);
@@ -156,6 +161,184 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
+  Future<void> _refreshOfficialArchives() async {
+    final raw = widget.gateway;
+    if (raw is! OfficialArchiveGateway) return;
+    final OfficialArchiveGateway gateway = raw as OfficialArchiveGateway;
+    List<RuleSubscriptionArchiveDto> archives =
+        const <RuleSubscriptionArchiveDto>[];
+    try {
+      archives = await gateway.listOfficialSubscriptionArchives(
+        packId: kOfficialPackId,
+      );
+    } catch (_) {
+      archives = const <RuleSubscriptionArchiveDto>[];
+    }
+    if (mounted) setState(() => _officialArchives = archives);
+  }
+
+  String _officialErrorText(String? code, RstarStrings s) {
+    switch ((code ?? '').trim()) {
+      case 'official_source_migration_not_allowed':
+      case 'official_id_source_conflict':
+      case 'official_archive_not_allowed':
+      case 'archive_not_found':
+      case 'archive_corrupt':
+        return subscriptionErrorText(code, s);
+      default:
+        return rulesFeedErrorText(code, s);
+    }
+  }
+
+  SubscriptionEntry? _officialEntry() {
+    for (final entry in _entries ?? const <SubscriptionEntry>[]) {
+      if (entry.valid && entry.id == kOfficialPackId) return entry;
+    }
+    return null;
+  }
+
+  bool _needsOfficialMigration(SubscriptionEntry? entry) {
+    if (entry == null) return false;
+    if (!isOfficialSubscription(entry.id, entry.sourceUrl)) return false;
+    final current = normalizeOfficialUrl(entry.sourceUrl);
+    final canonical = normalizeOfficialUrl(officialUrl);
+    return current != null && canonical != null && current != canonical;
+  }
+
+  bool _hasStaleOfficialSource(SubscriptionEntry? entry) {
+    if (entry == null) return false;
+    return !isOfficialSubscription(entry.id, entry.sourceUrl);
+  }
+
+  Future<bool> _confirmOfficialMigration() async {
+    if (!mounted) return false;
+    final s = stringsOf(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        key: const ValueKey<String>('rules_official_migrate_dialog'),
+        title: Text(s.rulesOfficialMigrateTitle),
+        content: Text(s.rulesOfficialMigratePrompt),
+        actions: <Widget>[
+          TextButton(
+            key: const ValueKey<String>('rules_official_migrate_cancel'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            key: const ValueKey<String>('rules_official_migrate_confirm'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(s.rulesOfficialMigrateAction),
+          ),
+        ],
+      ),
+    );
+    return ok ?? false;
+  }
+
+  Future<void> _migrateOfficialSource(RulesFeedScheduler scheduler) async {
+    if (_officialBusy || scheduler.isBusy) return;
+    final rawGateway = widget.gateway;
+    if (rawGateway is! OfficialArchiveGateway) return;
+    final OfficialArchiveGateway gateway = rawGateway as OfficialArchiveGateway;
+    final ok = await _confirmOfficialMigration();
+    if (!ok || !mounted) return;
+    final s = stringsOf(context);
+    setState(() {
+      _officialBusy = true;
+      _officialActionError = null;
+    });
+    try {
+      await gateway.migrateOfficialSubscriptionSource(
+        packId: kOfficialPackId,
+        newSourceUrl: officialUrl,
+      );
+      if (!mounted) return;
+      widget.onChanged();
+      await _load(silent: true);
+      await scheduler.reloadFromDisk();
+      await scheduler.checkOfficial(manual: true);
+      if (!mounted) return;
+      _toast(s.rulesOfficialMigrateDone);
+    } catch (e) {
+      if (mounted) {
+        setState(
+          () => _officialActionError = _officialErrorText(
+            errorCodeOf(e),
+            stringsOf(context),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _officialBusy = false);
+    }
+  }
+
+  Future<void> _confirmOfficialRestore(
+    RulesFeedScheduler scheduler,
+    int currentVersion,
+    RuleSubscriptionArchiveDto archive,
+  ) async {
+    if (_officialBusy || scheduler.isBusy) return;
+    final rawGateway = widget.gateway;
+    if (rawGateway is! OfficialArchiveGateway) return;
+    final OfficialArchiveGateway gateway = rawGateway as OfficialArchiveGateway;
+    final s = stringsOf(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        key: const ValueKey<String>('rules_official_restore_dialog'),
+        title: Text(s.rulesOfficialRestoreTitle),
+        content: Text(
+          s.rulesOfficialRestoreConfirm(
+            '$currentVersion',
+            '${archive.version}',
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            key: const ValueKey<String>('rules_official_restore_cancel'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            key: const ValueKey<String>('rules_official_restore_confirm'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(s.rulesOfficialRestoreAction),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() {
+      _officialBusy = true;
+      _officialActionError = null;
+    });
+    try {
+      await gateway.restoreOfficialSubscriptionArchive(
+        packId: kOfficialPackId,
+        version: archive.version,
+      );
+      if (!mounted) return;
+      await scheduler.reloadFromDisk();
+      widget.onChanged();
+      await _load(silent: true);
+      if (!mounted) return;
+      _toast(s.rulesOfficialRestoreDone('${archive.version}'));
+    } catch (e) {
+      if (mounted) {
+        setState(
+          () => _officialActionError = _officialErrorText(
+            errorCodeOf(e),
+            stringsOf(context),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _officialBusy = false);
+    }
+  }
+
   /// 打开订阅支持链接：总开关关闭时给外链专属提示，不当作普通失败。
   Future<void> _openSupportLink(String uri) async {
     final result = await openHttpsSupportUri(uri);
@@ -168,6 +351,46 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
   SubscriptionEntry? _findExisting(String id) {
     for (final entry in _entries ?? const <SubscriptionEntry>[]) {
       if (entry.valid && entry.id == id) return entry;
+    }
+    return null;
+  }
+
+  bool _sameIncomingSource(
+    SubscriptionEntry existing,
+    String incomingKind,
+    String? incomingUrl,
+  ) {
+    if (existing.sourceKind == 'file' && incomingKind == 'file') return true;
+    if (existing.sourceKind == 'link' && incomingKind == 'link') {
+      final oldUrl = normalizeOfficialUrl(existing.sourceUrl);
+      final newUrl = normalizeOfficialUrl(incomingUrl);
+      if (oldUrl != null && newUrl != null) return oldUrl == newUrl;
+      return existing.sourceUrl == incomingUrl;
+    }
+    return false;
+  }
+
+  /// 跨来源同 id 与官方来源冲突预检；返回 null 表示同一来源可继续确认更新。
+  String? _duplicatePrecheck({
+    required SubscriptionEntry existing,
+    required String incomingId,
+    required String incomingKind,
+    String? incomingUrl,
+  }) {
+    if (incomingId == kOfficialPackId) {
+      final existingOfficial = isOfficialSubscription(
+        kOfficialPackId,
+        existing.sourceUrl,
+      );
+      final incomingOfficial =
+          incomingKind == 'link' && isKnownOfficialSourceUrl(incomingUrl);
+      if (!existingOfficial || !incomingOfficial) {
+        return 'official_id_source_conflict';
+      }
+      return null;
+    }
+    if (!_sameIncomingSource(existing, incomingKind, incomingUrl)) {
+      return 'duplicate_cross_source';
     }
     return null;
   }
@@ -264,8 +487,7 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
         ? entries
         : entries
               .where(
-                (SubscriptionEntry e) =>
-                    !(e.valid && isOfficialSubscription(e.id, e.sourceUrl)),
+                (SubscriptionEntry e) => !(e.valid && e.id == kOfficialPackId),
               )
               .toList(growable: false);
     return RefreshIndicator(
@@ -282,7 +504,7 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
           if (_refreshing) const LinearProgressIndicator(minHeight: 2),
           if (!NetworkGate.instance.enabled) _networkDisabledBanner(context, s),
           if (_scheduler != null) _officialCard(context, s, _scheduler!),
-          _introCard(s),
+          _introCard(context, s),
           if (_warnings.isNotEmpty) ...<Widget>[
             const SizedBox(height: Tokens.s12),
             _warningCard(context, s.autoSubWarnings(_warnings.join('; '))),
@@ -315,7 +537,7 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     } catch (e) {
       if (mounted) {
         setState(
-          () => _officialActionError = rulesFeedErrorText(
+          () => _officialActionError = _officialErrorText(
             errorCodeOf(e),
             stringsOf(context),
           ),
@@ -333,7 +555,7 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     } catch (e) {
       if (mounted) {
         setState(
-          () => _officialActionError = rulesFeedErrorText(
+          () => _officialActionError = _officialErrorText(
             errorCodeOf(e),
             stringsOf(context),
           ),
@@ -362,7 +584,7 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     } catch (e) {
       if (mounted) {
         setState(
-          () => _officialActionError = rulesFeedErrorText(
+          () => _officialActionError = _officialErrorText(
             errorCodeOf(e),
             stringsOf(context),
           ),
@@ -390,7 +612,7 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     } catch (e) {
       if (mounted) {
         setState(
-          () => _officialActionError = rulesFeedErrorText(
+          () => _officialActionError = _officialErrorText(
             errorCodeOf(e),
             stringsOf(context),
           ),
@@ -415,7 +637,7 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     } catch (e) {
       if (mounted) {
         setState(
-          () => _officialActionError = rulesFeedErrorText(
+          () => _officialActionError = _officialErrorText(
             errorCodeOf(e),
             stringsOf(context),
           ),
@@ -493,6 +715,9 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     final latest = history.isEmpty ? null : history.last;
     final latestSourceHost = latest?.sourceHost ?? '';
     final latestVisited = latest?.visitedHosts ?? const <String>[];
+    final officialEntry = _officialEntry();
+    final migrateNeeded = _needsOfficialMigration(officialEntry);
+    final staleOfficial = _hasStaleOfficialSource(officialEntry);
 
     if (withdrawn) {
       children.add(
@@ -555,11 +780,48 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
       }
     }
 
+    if (staleOfficial) {
+      children.add(const SizedBox(height: Tokens.s8));
+      children.add(
+        Text(
+          s.rulesOfficialStaleSourceWarning,
+          key: const ValueKey<String>('rules_official_stale_source_warning'),
+          style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+        ),
+      );
+    } else if (migrateNeeded) {
+      children.add(const SizedBox(height: Tokens.s8));
+      children.add(
+        Text(
+          s.rulesOfficialMigratePrompt,
+          key: const ValueKey<String>('rules_official_migrate_prompt'),
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+      );
+      if (widget.gateway is OfficialArchiveGateway) {
+        children.add(const SizedBox(height: Tokens.s4));
+        children.add(
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton(
+              key: const ValueKey<String>('rules_official_migrate_action'),
+              onPressed: busy
+                  ? null
+                  : () => unawaited(_migrateOfficialSource(scheduler)),
+              child: Text(s.rulesOfficialMigrateAction),
+            ),
+          ),
+        );
+      }
+    }
+
     if (lastError.isNotEmpty && state.failureCount > 0) {
       children.add(const SizedBox(height: Tokens.s8));
       children.add(
         Text(
-          rulesFeedErrorText(lastError, s),
+          _officialErrorText(lastError, s),
           key: const ValueKey<String>('rules_official_error_text'),
           style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
         ),
@@ -580,6 +842,20 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
           ),
         );
       }
+    }
+    if (latest != null &&
+        latest.result == 'restored' &&
+        !state.subscriptionFor(kOfficialPackId).autoUpdate) {
+      children.add(const SizedBox(height: Tokens.s8));
+      children.add(
+        Text(
+          s.rulesOfficialRestoredSuspendNote,
+          key: const ValueKey<String>('rules_official_restored_suspend_note'),
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+      );
     }
     if (_officialActionError != null) {
       children.add(const SizedBox(height: Tokens.s8));
@@ -778,6 +1054,81 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
       }
     }
 
+    if (installed &&
+        widget.gateway is OfficialArchiveGateway &&
+        _officialArchives.isNotEmpty) {
+      children.add(
+        Row(
+          children: <Widget>[
+            TextButton(
+              key: const ValueKey<String>('rules_official_archives_toggle'),
+              onPressed: () => setState(
+                () => _officialArchivesExpanded = !_officialArchivesExpanded,
+              ),
+              child: Text(s.rulesOfficialArchivesTitle),
+            ),
+            Icon(
+              _officialArchivesExpanded ? Icons.expand_less : Icons.expand_more,
+              size: Tokens.iconSm,
+            ),
+          ],
+        ),
+      );
+      if (_officialArchivesExpanded) {
+        for (final archive in _officialArchives) {
+          children.add(
+            Padding(
+              padding: const EdgeInsets.only(bottom: Tokens.s4),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: <Widget>[
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(
+                          s.rulesOfficialArchiveVersion('${archive.version}'),
+                          key: ValueKey<String>(
+                            'rules_official_archive_${archive.version}',
+                          ),
+                          style: theme.textTheme.bodySmall,
+                        ),
+                        Text(
+                          s.rulesOfficialArchiveSummary(
+                            archive.appCount,
+                            archive.ruleCount,
+                          ),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  TextButton(
+                    key: ValueKey<String>(
+                      'rules_official_restore_${archive.version}',
+                    ),
+                    onPressed: busy
+                        ? null
+                        : () => unawaited(
+                            _confirmOfficialRestore(
+                              scheduler,
+                              importedVersion,
+                              archive,
+                            ),
+                          ),
+                    child: Text(s.rulesOfficialRestoreAction),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+      }
+    }
+
     children.add(
       Row(
         children: <Widget>[
@@ -874,26 +1225,40 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     );
   }
 
-  Widget _introCard(RstarStrings s) {
+  Widget _introCard(BuildContext context, RstarStrings s) {
+    final theme = Theme.of(context);
     return AppCard(
       padding: const EdgeInsets.all(Tokens.s16),
-      child: Wrap(
-        spacing: Tokens.s8,
-        runSpacing: Tokens.s8,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          FilledButton.tonalIcon(
-            key: const ValueKey<String>('auto_sub_import_file'),
-            onPressed: () => unawaited(_importFromFile()),
-            icon: const Icon(Icons.file_open_outlined, size: Tokens.iconMd),
-            label: Text(s.autoSubImportFile),
+          Wrap(
+            spacing: Tokens.s8,
+            runSpacing: Tokens.s8,
+            children: <Widget>[
+              FilledButton.tonalIcon(
+                key: const ValueKey<String>('auto_sub_import_file'),
+                onPressed: () => unawaited(_importFromFile()),
+                icon: const Icon(Icons.file_open_outlined, size: Tokens.iconMd),
+                label: Text(s.autoSubImportFile),
+              ),
+              OutlinedButton.icon(
+                key: const ValueKey<String>('auto_sub_import_link'),
+                onPressed: NetworkGate.instance.enabled
+                    ? () => unawaited(_importFromLink())
+                    : null,
+                icon: const Icon(Icons.link_outlined, size: Tokens.iconMd),
+                label: Text(s.autoSubImportLink),
+              ),
+            ],
           ),
-          OutlinedButton.icon(
-            key: const ValueKey<String>('auto_sub_import_link'),
-            onPressed: NetworkGate.instance.enabled
-                ? () => unawaited(_importFromLink())
-                : null,
-            icon: const Icon(Icons.link_outlined, size: Tokens.iconMd),
-            label: Text(s.autoSubImportLink),
+          const SizedBox(height: Tokens.s8),
+          Text(
+            s.autoSubSourcePriorityBackupNote,
+            key: const ValueKey<String>('auto_sub_source_priority_note'),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ),
         ],
       ),
@@ -1558,9 +1923,24 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     final displayName = trimmed.isEmpty || trimmed == initialName
         ? null
         : trimmed;
+    if (parsed.id == kOfficialPackId) {
+      return _ImportSubmit.error(s.autoSubOfficialConflict);
+    }
     SubscriptionEntry? existing = _findExisting(parsed.id);
     var forceUpdate = false;
     if (existing != null) {
+      final precheck = _duplicatePrecheck(
+        existing: existing,
+        incomingId: parsed.id,
+        incomingKind: 'file',
+        incomingUrl: null,
+      );
+      if (precheck == 'official_id_source_conflict') {
+        return _ImportSubmit.error(s.autoSubOfficialConflict);
+      }
+      if (precheck != null) {
+        return _ImportSubmit.error(s.autoSubDuplicateCrossSource);
+      }
       final ok = await _confirmDuplicate(existing.version);
       if (!ok) return const _ImportSubmit.stay();
       if (parsed.version <= existing.version) {
@@ -1630,9 +2010,24 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     if (!NetworkGate.instance.enabled) {
       return _ImportSubmit.error(s.autoSubErrorNetworkDisabled);
     }
+    if (parsed.id == kOfficialPackId && !isKnownOfficialSourceUrl(url)) {
+      return _ImportSubmit.error(s.autoSubOfficialConflict);
+    }
     SubscriptionEntry? existing = _findExisting(parsed.id);
     var forceUpdate = false;
     if (existing != null) {
+      final precheck = _duplicatePrecheck(
+        existing: existing,
+        incomingId: parsed.id,
+        incomingKind: 'link',
+        incomingUrl: url,
+      );
+      if (precheck == 'official_id_source_conflict') {
+        return _ImportSubmit.error(s.autoSubOfficialConflict);
+      }
+      if (precheck != null) {
+        return _ImportSubmit.error(s.autoSubDuplicateCrossSource);
+      }
       final ok = await _confirmDuplicate(existing.version);
       if (!ok) return const _ImportSubmit.stay();
       if (parsed.version <= existing.version) {

@@ -4,8 +4,12 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rstar_flutter/src/l10n.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_feed_defaults.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rules_gateway.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rules_overrides_file.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_subscription_gateway.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_subscription_parser.dart';
+import 'package:rstar_flutter/src/pages/auto/rules_update_state.dart';
 import 'package:rstar_flutter/src/platform/channel.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 
@@ -668,4 +672,213 @@ void main() {
     expect(content, contains('[version:$appKey]\nversion_group = $a'));
     expect(content, contains('[app:com.tencent.mm]\nignore_version = 1'));
   });
+
+  test('BridgeAutoRulesGateway 来源偏好读写转发 bridge 回调', () async {
+    const prefDto = RuleSourcePreferenceDto(
+      preferred: <RuleSourcePreferenceItemDto>[
+        RuleSourcePreferenceItemDto(
+          pkgKey: 'com.example.pay',
+          packId: 'pack.a',
+        ),
+      ],
+      warnings: <String>[],
+    );
+    var loadCalls = 0;
+    final setCalls = <({String pkgKey, String? packId})>[];
+    final gateway = BridgeAutoRulesGateway(
+      sourcePreferenceLoader: () async {
+        loadCalls++;
+        return prefDto;
+      },
+      sourcePreferenceSetter: ({required String pkgKey, String? packId}) async {
+        setCalls.add((pkgKey: pkgKey, packId: packId));
+        return prefDto;
+      },
+    );
+    expect(await gateway.loadSourcePreferences(), prefDto);
+    expect(loadCalls, 1);
+    expect(
+      await gateway.setSourcePreference(
+        pkgKey: 'com.example.pay',
+        packId: 'pack.a',
+      ),
+      prefDto,
+    );
+    await gateway.setSourcePreference(pkgKey: 'com.example.pay', packId: null);
+    expect(setCalls, <({String pkgKey, String? packId})>[
+      (pkgKey: 'com.example.pay', packId: 'pack.a'),
+      (pkgKey: 'com.example.pay', packId: null),
+    ]);
+  });
+
+  test('BridgeAutoSubscriptionGateway 官方迁移/归档列表/恢复写状态', () async {
+    const dto = RuleSubscriptionDto(
+      id: kOfficialPackId,
+      fileKey: 'official-key',
+      displayName: kOfficialPackDisplayName,
+      packName: 'Official Rules',
+      version: 2,
+      enabled: true,
+      valid: true,
+      errorCode: null,
+      sourceKind: 'link',
+      sourceUrl: officialUrl,
+      sourceFileName: null,
+      updateBaseUrl: null,
+      importedAtMs: 100,
+      updatedAtMs: 200,
+      appCount: 1,
+      ruleCount: 1,
+    );
+    const archiveDto = RuleSubscriptionArchiveDto(
+      version: 2,
+      packName: 'Official Rules',
+      packSha256:
+          'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      appCount: 1,
+      ruleCount: 1,
+    );
+    final store = _MemoryStore(
+      RulesUpdateState.defaults()
+        ..official.installed = true
+        ..official.importedVersion = 3
+        ..subscriptions[kOfficialPackId] = const SubscriptionUpdateState(
+          autoUpdate: true,
+        ),
+    );
+    final migrateCalls = <({String packId, String newSourceUrl})>[];
+    final listCalls = <String>[];
+    final restoreCalls = <({String packId, int version})>[];
+    var reloadCalls = 0;
+    final gateway = BridgeAutoSubscriptionGateway(
+      rulesDirProvider: () async => 'C:/synthetic/rules',
+      officialMigrator:
+          ({required String packId, required String newSourceUrl}) async {
+            migrateCalls.add((packId: packId, newSourceUrl: newSourceUrl));
+            return dto;
+          },
+      archivesLister: ({required String packId}) async {
+        listCalls.add(packId);
+        return <RuleSubscriptionArchiveDto>[archiveDto];
+      },
+      archiveRestorer: ({required String packId, required int version}) async {
+        restoreCalls.add((packId: packId, version: version));
+        return dto;
+      },
+      reloader: () async {
+        reloadCalls++;
+        return SubscriptionsReloadDto(
+          snapshotVersion: BigInt.from(9),
+          packCount: 1,
+          watch: const <String>[],
+          notice: const <String>[],
+          ocr: const <String>[],
+          warnings: const <String>['file 1: warning'],
+        );
+      },
+      updateStateStoreOverride: store,
+    );
+
+    final migrated = await gateway.migrateOfficialSubscriptionSource(
+      packId: kOfficialPackId,
+      newSourceUrl: officialUrl,
+    );
+    expect(migrateCalls.single, (
+      packId: kOfficialPackId,
+      newSourceUrl: officialUrl,
+    ));
+    expect(migrated.snapshotVersion, 9);
+    expect(migrated.warnings, <String>['file 1: warning']);
+
+    final archives = await gateway.listOfficialSubscriptionArchives(
+      packId: kOfficialPackId,
+    );
+    expect(listCalls, <String>[kOfficialPackId]);
+    expect(archives, <RuleSubscriptionArchiveDto>[archiveDto]);
+
+    final restored = await gateway.restoreOfficialSubscriptionArchive(
+      packId: kOfficialPackId,
+      version: 2,
+    );
+    expect(restoreCalls.single, (packId: kOfficialPackId, version: 2));
+    expect(restored.snapshotVersion, 9);
+    final state = store.state;
+    expect(state.official.installed, isTrue);
+    expect(state.official.firstImportPending, isFalse);
+    expect(state.official.importedVersion, 2);
+    expect(state.subscriptionFor(kOfficialPackId).autoUpdate, isFalse);
+    expect(state.official.updateHistory.last.result, 'restored');
+    expect(state.official.updateHistory.last.version, 2);
+    expect(reloadCalls, 2);
+  });
+
+  test('BridgeAutoSubscriptionGateway 恢复/迁移/归档错误码透传', () async {
+    final gateway = BridgeAutoSubscriptionGateway(
+      rulesDirProvider: () async => 'C:/synthetic/rules',
+      officialMigrator:
+          ({required String packId, required String newSourceUrl}) async =>
+              throw const BridgeError(
+                message: 'RULE_ERR:official_source_migration_not_allowed',
+              ),
+      archivesLister: ({required String packId}) async =>
+          throw const BridgeError(message: 'RULE_ERR:archive_corrupt'),
+      archiveRestorer: ({required String packId, required int version}) async =>
+          throw const BridgeError(message: 'RULE_ERR:archive_corrupt'),
+      updateStateStoreOverride: _MemoryStore(RulesUpdateState.defaults()),
+    );
+    await expectLater(
+      gateway.migrateOfficialSubscriptionSource(
+        packId: kOfficialPackId,
+        newSourceUrl: officialUrl,
+      ),
+      throwsA(
+        isA<AutoSubException>().having(
+          (AutoSubException e) => e.code,
+          'code',
+          'official_source_migration_not_allowed',
+        ),
+      ),
+    );
+    await expectLater(
+      gateway.listOfficialSubscriptionArchives(packId: kOfficialPackId),
+      throwsA(
+        isA<AutoSubException>().having(
+          (AutoSubException e) => e.code,
+          'code',
+          'archive_corrupt',
+        ),
+      ),
+    );
+    await expectLater(
+      gateway.restoreOfficialSubscriptionArchive(
+        packId: kOfficialPackId,
+        version: 2,
+      ),
+      throwsA(
+        isA<AutoSubException>().having(
+          (AutoSubException e) => e.code,
+          'code',
+          'archive_corrupt',
+        ),
+      ),
+    );
+  });
+}
+
+class _MemoryStore extends RulesUpdateStateStore {
+  _MemoryStore(this.state);
+
+  RulesUpdateState state;
+
+  @override
+  Future<String> stateFilePath() async => 'memory://rules_update_state.json';
+
+  @override
+  Future<RulesUpdateLoadResult> load() async =>
+      RulesUpdateLoadResult(state: state.copy());
+
+  @override
+  Future<void> save(RulesUpdateState next) async {
+    state = next.copy();
+  }
 }

@@ -20,6 +20,7 @@ import 'auto_rule_detail_page.dart';
 import 'auto_rules_gateway.dart';
 import 'auto_scene_names.dart';
 import 'auto_subscription_gateway.dart';
+import 'auto_subscription_models.dart';
 import 'auto_subscription_page.dart';
 import '../../design/components/responsive_body.dart';
 
@@ -62,6 +63,10 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
   int _iconsGeneration = 0;
   Map<String, bool> _autoAppEnabled = <String, bool>{};
   final Set<String> _autoAppPending = <String>{};
+  RuleSourcePreferenceDto _sourcePreferences = const RuleSourcePreferenceDto(
+    preferred: <RuleSourcePreferenceItemDto>[],
+    warnings: <String>[],
+  );
   String? _loadError;
   bool _loading = false;
   bool _appsDirty = false;
@@ -100,6 +105,15 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
           for (final app in autoApps) app.key: app.enabled,
         };
       } catch (_) {}
+      RuleSourcePreferenceDto sourcePrefs = _sourcePreferences;
+      final rawGateway = _rulesGateway;
+      if (rawGateway is RuleSourcePreferenceGateway) {
+        final RuleSourcePreferenceGateway rulesGateway =
+            rawGateway as RuleSourcePreferenceGateway;
+        try {
+          sourcePrefs = await rulesGateway.loadSourcePreferences();
+        } catch (_) {}
+      }
       if (!mounted) return;
       final match = await _rulesGateway.matchInstalledApps(
         catalog: catalog,
@@ -112,6 +126,7 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
         _match = match;
         _autoAppEnabled = autoAppStates;
         _autoAppPending.clear();
+        _sourcePreferences = sourcePrefs;
         _loadError = null;
         _loading = false;
         _appsDirty = false;
@@ -194,6 +209,21 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
 
   Future<void> _openDetail(RuleAppDto app) async {
     final installed = _match?.apps[app.key];
+    var entries = const <SubscriptionEntry>[];
+    try {
+      entries = await _subscriptionGateway.listSubscriptions();
+    } catch (_) {
+      // 订阅列表暂不可用时只隐藏来源选择，不影响规则详情。
+    }
+    if (!mounted) return;
+    final candidates = buildRuleSourceCandidates(
+      app: app,
+      catalogApps: _catalog?.apps ?? const <RuleAppDto>[],
+      entries: entries,
+      installed: installed?.installed == true,
+      versionName: installed?.versionName,
+      versionCode: installed?.versionCode,
+    );
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (BuildContext context) => AutoRuleDetailPage(
@@ -203,6 +233,8 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
           // 应用开关统一由规则列表写回，详情页不再多放一套开启入口。
           initialAutoDisabled: false,
           initialOverridesWarning: _catalog?.overrides.warning,
+          sourceCandidates: candidates,
+          initialSourcePreferences: _sourcePreferences,
         ),
       ),
     );

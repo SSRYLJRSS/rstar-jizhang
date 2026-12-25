@@ -396,6 +396,19 @@ abstract class RstarStrings {
   String rulesOfficialDiagnosticsSourceHost(String host);
   String rulesOfficialDiagnosticsVisitedHosts(String hosts);
   String rulesOfficialLastSuccess(String time);
+  String get rulesOfficialMigrateTitle;
+  String get rulesOfficialMigratePrompt;
+  String get rulesOfficialMigrateAction;
+  String get rulesOfficialMigrateDone;
+  String get rulesOfficialStaleSourceWarning;
+  String get rulesOfficialArchivesTitle;
+  String rulesOfficialArchiveVersion(String version);
+  String rulesOfficialArchiveSummary(int appCount, int ruleCount);
+  String get rulesOfficialRestoreAction;
+  String get rulesOfficialRestoreTitle;
+  String rulesOfficialRestoreConfirm(String current, String target);
+  String rulesOfficialRestoreDone(String version);
+  String get rulesOfficialRestoredSuspendNote;
   String rulesHistoryImported(String version);
   String get rulesHistoryImportedNoVersion;
   String rulesHistoryUpdated(String version);
@@ -4263,6 +4276,28 @@ abstract class RstarStrings {
   /// 版本组摘要：排除版本码列表。
   String autoRulesVersionGroupExcludeCodes(String list);
 
+  // ---- 多来源 + 版本组两层选择（77-B，ADR-0100 覆盖层） ----
+  String get autoRulesSourceTitle;
+  String get autoRulesSourceSubtitle;
+  String get autoRulesSourceAuto;
+  String get autoRulesSourceAutoHint;
+  String autoRulesSourceVersion(int version);
+  String autoRulesSourceAuthor(String author);
+  String get autoRulesSourceStatusEnabled;
+  String get autoRulesSourceStatusDisabled;
+  String get autoRulesSourceStatusInvalid;
+  String get autoRulesSourceVersionAvailable;
+  String get autoRulesSourceVersionUnavailable;
+  String get autoRulesSourceVersionUnknown;
+  String autoRulesSourceConflict(int count);
+  String get autoRulesSourceFallback;
+  String get autoRulesSourceWriteFailed;
+  String get autoRulesSourceWarning;
+  String get autoRulesSourceDetailsToggle;
+  String get autoRulesSourceDetailsHide;
+  String autoRulesSourceInternalId(String packId);
+  String get autoRulesSourceBackupNote;
+
   /// ---- 内置场景名（catalog::SCENES 的 name_key） ----
   String get autoSceneWechatPaySuccess;
   String get autoSceneWechatReceive;
@@ -4500,6 +4535,30 @@ abstract class RstarStrings {
 
   /// 订阅错误：名称非法。
   String get autoSubErrorInvalidName;
+
+  /// 订阅错误：官方来源迁移不在白名单/非官方 id。
+  String get autoSubErrorOfficialMigrationNotAllowed;
+
+  /// 订阅错误：官方 id 被其他来源占用。
+  String get autoSubErrorOfficialIdConflict;
+
+  /// 订阅错误：非官方订阅不允许归档恢复。
+  String get autoSubErrorOfficialArchiveNotAllowed;
+
+  /// 订阅错误：归档旧版不存在。
+  String get autoSubErrorArchiveNotFound;
+
+  /// 订阅错误：归档旧版损坏。
+  String get autoSubErrorArchiveCorrupt;
+
+  /// 跨来源同 id 重复提示。
+  String get autoSubDuplicateCrossSource;
+
+  /// 导入官方 id 但来源非白名单冲突提示。
+  String get autoSubOfficialConflict;
+
+  /// 来源优先偏好不进备份说明。
+  String get autoSubSourcePriorityBackupNote;
 
   /// 订阅错误：订阅不存在。
   String get autoSubErrorNotFound;
@@ -5710,6 +5769,36 @@ class RstarStringsZh extends RstarStrings {
   String rulesOfficialDiagnosticsVisitedHosts(String hosts) => '访问过的镜像：$hosts';
   @override
   String rulesOfficialLastSuccess(String time) => '最近成功：$time';
+  @override
+  String get rulesOfficialMigrateTitle => '切换官方规则来源';
+  @override
+  String get rulesOfficialMigratePrompt =>
+      '当前官方规则订阅仍使用旧的官方来源。切换到当前官方来源会保留已下载规则、订阅开关和自定义设置，是否继续？';
+  @override
+  String get rulesOfficialMigrateAction => '切换来源';
+  @override
+  String get rulesOfficialMigrateDone => '已切换官方规则来源';
+  @override
+  String get rulesOfficialStaleSourceWarning =>
+      '已安装的官方规则订阅来源不在当前官方白名单内；无法自动切换，请删除后重新添加官方规则。';
+  @override
+  String get rulesOfficialArchivesTitle => '历史版本';
+  @override
+  String rulesOfficialArchiveVersion(String version) => '版本 $version';
+  @override
+  String rulesOfficialArchiveSummary(int appCount, int ruleCount) =>
+      '$appCount 个应用 · $ruleCount 条规则';
+  @override
+  String get rulesOfficialRestoreAction => '恢复此版本';
+  @override
+  String get rulesOfficialRestoreTitle => '恢复官方规则旧版';
+  @override
+  String rulesOfficialRestoreConfirm(String current, String target) =>
+      '将把官方规则从版本 $current 恢复到版本 $target；已下载规则、订阅开关、覆盖和版本选择会保留。恢复后官方订阅自动更新会默认暂停；重新开启后，下次检查会把旧版换回远端最新版。';
+  @override
+  String rulesOfficialRestoreDone(String version) => '已恢复到版本 $version';
+  @override
+  String get rulesOfficialRestoredSuspendNote => '恢复旧版后已暂停官方订阅自动更新；可在上方开关重新开启。';
   @override
   String rulesHistoryImported(String version) => '已导入版本 $version';
   @override
@@ -9531,6 +9620,50 @@ class RstarStringsZh extends RstarStrings {
   String autoRulesVersionGroupCodesAny(String list) => '版本码 $list';
   @override
   String autoRulesVersionGroupExcludeCodes(String list) => '排除版本码 $list';
+
+  // ---- 多来源 + 版本组两层选择（77-B，ADR-0100 覆盖层） ----
+  @override
+  String get autoRulesSourceTitle => '规则来源';
+  @override
+  String get autoRulesSourceSubtitle => '同一应用可由多个订阅提供规则；优先来源只影响尝试顺序，不改变版本组选择。';
+  @override
+  String get autoRulesSourceAuto => '自动（按订阅顺序）';
+  @override
+  String get autoRulesSourceAutoHint => '按订阅导入时间与规则包标识依次尝试';
+  @override
+  String autoRulesSourceVersion(int version) => '版本 $version';
+  @override
+  String autoRulesSourceAuthor(String author) => '作者：$author';
+  @override
+  String get autoRulesSourceStatusEnabled => '已启用';
+  @override
+  String get autoRulesSourceStatusDisabled => '已停用';
+  @override
+  String get autoRulesSourceStatusInvalid => '无效';
+  @override
+  String get autoRulesSourceVersionAvailable => '当前已安装版本可用';
+  @override
+  String get autoRulesSourceVersionUnavailable => '当前已安装版本不适用';
+  @override
+  String get autoRulesSourceVersionUnknown => '未检测到已安装版本';
+  @override
+  String autoRulesSourceConflict(int count) =>
+      '检测到 $count 个可用于当前版本的规则来源；可在此选择优先来源。';
+  @override
+  String get autoRulesSourceFallback => '之前选择的来源当前不可用，已按自动顺序回退。';
+  @override
+  String get autoRulesSourceWriteFailed => '来源选择保存失败，请重试';
+  @override
+  String get autoRulesSourceWarning => '来源选择配置无法读取，已按自动顺序尝试';
+  @override
+  String get autoRulesSourceDetailsToggle => '查看来源内部标识';
+  @override
+  String get autoRulesSourceDetailsHide => '收起来源内部标识';
+  @override
+  String autoRulesSourceInternalId(String packId) => '规则包标识：$packId';
+  @override
+  String get autoRulesSourceBackupNote => '来源优先选择只保存在本机，不进备份；换机或恢复备份后按自动顺序尝试。';
+
   @override
   String get autoSceneWechatPaySuccess => '支付成功';
   @override
@@ -9733,6 +9866,24 @@ class RstarStringsZh extends RstarStrings {
   String get autoSubErrorInvalidName => '名称不能为空且不超过 40 个字符';
   @override
   String get autoSubErrorNotFound => '订阅不存在';
+  @override
+  String get autoSubErrorOfficialMigrationNotAllowed => '不能切换到这个来源；只能使用官方白名单来源';
+  @override
+  String get autoSubErrorOfficialIdConflict => '官方规则标识与当前来源冲突，请先删除旧订阅';
+  @override
+  String get autoSubErrorOfficialArchiveNotAllowed => '只能恢复官方规则的历史版本';
+  @override
+  String get autoSubErrorArchiveNotFound => '找不到这个历史版本，可能已被清理';
+  @override
+  String get autoSubErrorArchiveCorrupt => '这个历史版本已损坏，无法恢复';
+  @override
+  String get autoSubDuplicateCrossSource =>
+      '已有相同标识的订阅来自其他来源，不能跨来源覆盖；请先删除旧订阅再重新添加。';
+  @override
+  String get autoSubOfficialConflict => '官方规则标识已被其他来源的订阅占用，请先删除旧订阅再重新添加官方规则。';
+  @override
+  String get autoSubSourcePriorityBackupNote =>
+      '来源优先选择只保存在本机，不进备份；换机或恢复备份后按自动顺序尝试。';
   @override
   String get autoSubErrorGeneric => '操作失败，请重试';
 
@@ -10721,6 +10872,38 @@ class RstarStringsEn extends RstarStrings {
       'Visited mirrors: $hosts';
   @override
   String rulesOfficialLastSuccess(String time) => 'Last success: $time';
+  @override
+  String get rulesOfficialMigrateTitle => 'Switch official rules source';
+  @override
+  String get rulesOfficialMigratePrompt =>
+      'This official subscription still uses an older official source. Switching to the current official source keeps downloaded rules, subscription switches and custom settings. Continue?';
+  @override
+  String get rulesOfficialMigrateAction => 'Switch source';
+  @override
+  String get rulesOfficialMigrateDone => 'Official rules source switched';
+  @override
+  String get rulesOfficialStaleSourceWarning =>
+      'The installed official rules source is not in the current official whitelist and cannot be switched automatically. Delete it, then add the official rules again.';
+  @override
+  String get rulesOfficialArchivesTitle => 'Version history';
+  @override
+  String rulesOfficialArchiveVersion(String version) => 'Version $version';
+  @override
+  String rulesOfficialArchiveSummary(int appCount, int ruleCount) =>
+      '$appCount apps · $ruleCount rules';
+  @override
+  String get rulesOfficialRestoreAction => 'Restore this version';
+  @override
+  String get rulesOfficialRestoreTitle => 'Restore older official rules';
+  @override
+  String rulesOfficialRestoreConfirm(String current, String target) =>
+      'Restore official rules from version $current to version $target. Downloaded rules, subscription switches, overrides and version choices are kept. Official subscription auto-update is paused by default after restoring; if you turn it back on, the next check will replace it with the latest remote version.';
+  @override
+  String rulesOfficialRestoreDone(String version) =>
+      'Restored version $version';
+  @override
+  String get rulesOfficialRestoredSuspendNote =>
+      'Official subscription auto-update was paused after restoring; you can turn it back on with the switch above.';
   @override
   String rulesHistoryImported(String version) => 'Imported version $version';
   @override
@@ -14888,6 +15071,55 @@ class RstarStringsEn extends RstarStrings {
   @override
   String autoRulesVersionGroupExcludeCodes(String list) =>
       'Exclude codes $list';
+
+  // ---- Multi-source and version-group two-layer selection (77-B) ----
+  @override
+  String get autoRulesSourceTitle => 'Rule source';
+  @override
+  String get autoRulesSourceSubtitle =>
+      'Multiple subscriptions can provide rules for the same app. Source priority only changes the try order; version-group choices stay unchanged.';
+  @override
+  String get autoRulesSourceAuto => 'Auto (subscription order)';
+  @override
+  String get autoRulesSourceAutoHint =>
+      'Tries subscriptions by import time and pack identifier';
+  @override
+  String autoRulesSourceVersion(int version) => 'Version $version';
+  @override
+  String autoRulesSourceAuthor(String author) => 'By $author';
+  @override
+  String get autoRulesSourceStatusEnabled => 'Enabled';
+  @override
+  String get autoRulesSourceStatusDisabled => 'Disabled';
+  @override
+  String get autoRulesSourceStatusInvalid => 'Invalid';
+  @override
+  String get autoRulesSourceVersionAvailable => 'Works with installed version';
+  @override
+  String get autoRulesSourceVersionUnavailable => 'Not for installed version';
+  @override
+  String get autoRulesSourceVersionUnknown => 'Installed version unknown';
+  @override
+  String autoRulesSourceConflict(int count) =>
+      '$count rule sources work with the installed version. Choose a preferred source here.';
+  @override
+  String get autoRulesSourceFallback =>
+      'The previously chosen source is unavailable; falling back to automatic order.';
+  @override
+  String get autoRulesSourceWriteFailed => 'Failed to save rule source; retry';
+  @override
+  String get autoRulesSourceWarning =>
+      'Source preferences could not be read; using automatic order';
+  @override
+  String get autoRulesSourceDetailsToggle => 'Show internal source IDs';
+  @override
+  String get autoRulesSourceDetailsHide => 'Hide internal source IDs';
+  @override
+  String autoRulesSourceInternalId(String packId) => 'Pack ID: $packId';
+  @override
+  String get autoRulesSourceBackupNote =>
+      'Source priority is stored only on this device and not in backups; after restoring or moving to a new device, automatic order is used.';
+
   @override
   String get autoSceneWechatPaySuccess => 'Payment success';
   @override
@@ -15108,6 +15340,30 @@ class RstarStringsEn extends RstarStrings {
   String get autoSubErrorInvalidName => 'Name must be 1 to 40 characters';
   @override
   String get autoSubErrorNotFound => 'Subscription not found';
+  @override
+  String get autoSubErrorOfficialMigrationNotAllowed =>
+      'Cannot switch to this source; only official whitelisted sources are allowed';
+  @override
+  String get autoSubErrorOfficialIdConflict =>
+      'The official rules identifier conflicts with the current source. Delete the old subscription first';
+  @override
+  String get autoSubErrorOfficialArchiveNotAllowed =>
+      'Only archived official rule versions can be restored';
+  @override
+  String get autoSubErrorArchiveNotFound =>
+      'This archived version was not found and may have been pruned';
+  @override
+  String get autoSubErrorArchiveCorrupt =>
+      'This archived version is damaged and cannot be restored';
+  @override
+  String get autoSubDuplicateCrossSource =>
+      'A subscription with the same identifier already comes from another source and cannot be overwritten across sources. Delete the old subscription, then add this one again.';
+  @override
+  String get autoSubOfficialConflict =>
+      'The official rules identifier is already used by another source. Delete the old subscription, then add the official rules again.';
+  @override
+  String get autoSubSourcePriorityBackupNote =>
+      'Source priority is stored only on this device and not in backups; after restoring or moving to a new device, automatic order is used.';
   @override
   String get autoSubErrorGeneric => 'Operation failed; please retry';
 

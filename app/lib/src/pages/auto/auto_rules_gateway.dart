@@ -87,8 +87,23 @@ abstract class AutoRulesGateway {
   Future<void> setAppEnabled({required String key, required bool enabled});
 }
 
+/// 来源优先偏好读写边界（77-B，设备本地 `source_priority.json`，不进备份）。
+///
+/// 与 [AutoRulesGateway] 分开，既有测试替身无需实现；真实网关同时实现两者。
+abstract class RuleSourcePreferenceGateway {
+  /// 读取来源优先偏好。
+  Future<RuleSourcePreferenceDto> loadSourcePreferences();
+
+  /// 设置或清除单个 `pkg_key` 的优先来源（`packId: null` 恢复自动）。
+  Future<RuleSourcePreferenceDto> setSourcePreference({
+    required String pkgKey,
+    String? packId,
+  });
+}
+
 /// 真实实现：bridge + 覆盖文件 + 平台通道。
-class BridgeAutoRulesGateway implements AutoRulesGateway {
+class BridgeAutoRulesGateway
+    implements AutoRulesGateway, RuleSourcePreferenceGateway {
   /// 创建网关；所有依赖可注入（测试用临时目录与假 bridge）。
   BridgeAutoRulesGateway({
     Future<String> Function()? rulesDirProvider,
@@ -106,6 +121,12 @@ class BridgeAutoRulesGateway implements AutoRulesGateway {
     loadAppIcons,
     Future<List<AutoAppDto>> Function()? autoAppsLoader,
     Future<void> Function(String key, bool enabled)? appEnabledSetter,
+    Future<RuleSourcePreferenceDto> Function()? sourcePreferenceLoader,
+    Future<RuleSourcePreferenceDto> Function({
+      required String pkgKey,
+      String? packId,
+    })?
+    sourcePreferenceSetter,
   }) : _rulesDirProvider = rulesDirProvider ?? _defaultRulesDir,
        _catalogLoader = catalogLoader ?? ruleCatalog,
        _cacheInvalidator = cacheInvalidator ?? invalidateRuleCaches,
@@ -127,7 +148,13 @@ class BridgeAutoRulesGateway implements AutoRulesGateway {
        _appEnabledSetter =
            appEnabledSetter ??
            ((String key, bool enabled) =>
-               setAutoAppEnabled(key: key, enabled: enabled));
+               setAutoAppEnabled(key: key, enabled: enabled)),
+       _sourcePreferenceLoader =
+           sourcePreferenceLoader ?? getRuleSourcePreferences,
+       _sourcePreferenceSetter =
+           sourcePreferenceSetter ??
+           (({required String pkgKey, String? packId}) =>
+               setRuleSourcePreference(pkgKey: pkgKey, packId: packId));
 
   final Future<String> Function() _rulesDirProvider;
   final Future<RuleCatalogDto> Function() _catalogLoader;
@@ -144,6 +171,12 @@ class BridgeAutoRulesGateway implements AutoRulesGateway {
   _loadAppIcons;
   final Future<List<AutoAppDto>> Function() _autoAppsLoader;
   final Future<void> Function(String key, bool enabled) _appEnabledSetter;
+  final Future<RuleSourcePreferenceDto> Function() _sourcePreferenceLoader;
+  final Future<RuleSourcePreferenceDto> Function({
+    required String pkgKey,
+    String? packId,
+  })
+  _sourcePreferenceSetter;
 
   static Future<String> _defaultRulesDir() async {
     final dir = await getApplicationSupportDirectory();
@@ -311,6 +344,16 @@ class BridgeAutoRulesGateway implements AutoRulesGateway {
   @override
   Future<void> setAppEnabled({required String key, required bool enabled}) =>
       _appEnabledSetter(key, enabled);
+
+  @override
+  Future<RuleSourcePreferenceDto> loadSourcePreferences() =>
+      _sourcePreferenceLoader();
+
+  @override
+  Future<RuleSourcePreferenceDto> setSourcePreference({
+    required String pkgKey,
+    String? packId,
+  }) => _sourcePreferenceSetter(pkgKey: pkgKey, packId: packId);
 }
 
 /// 应用页签分组：只含 `visible_in_app_tab=true`；已装在前、未检测在后；

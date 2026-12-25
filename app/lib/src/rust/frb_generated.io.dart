@@ -570,6 +570,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RuleSceneDto> dco_decode_list_rule_scene_dto(dynamic raw);
 
   @protected
+  List<RuleSourcePreferenceItemDto>
+  dco_decode_list_rule_source_preference_item_dto(dynamic raw);
+
+  @protected
+  List<RuleSubscriptionArchiveDto>
+  dco_decode_list_rule_subscription_archive_dto(dynamic raw);
+
+  @protected
   List<RuleSubscriptionDto> dco_decode_list_rule_subscription_dto(dynamic raw);
 
   @protected
@@ -742,6 +750,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RuleSceneDto dco_decode_rule_scene_dto(dynamic raw);
+
+  @protected
+  RuleSourcePreferenceDto dco_decode_rule_source_preference_dto(dynamic raw);
+
+  @protected
+  RuleSourcePreferenceItemDto dco_decode_rule_source_preference_item_dto(
+    dynamic raw,
+  );
+
+  @protected
+  RuleSubscriptionArchiveDto dco_decode_rule_subscription_archive_dto(
+    dynamic raw,
+  );
 
   @protected
   RuleSubscriptionDto dco_decode_rule_subscription_dto(dynamic raw);
@@ -1501,6 +1522,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<RuleSourcePreferenceItemDto>
+  sse_decode_list_rule_source_preference_item_dto(SseDeserializer deserializer);
+
+  @protected
+  List<RuleSubscriptionArchiveDto>
+  sse_decode_list_rule_subscription_archive_dto(SseDeserializer deserializer);
+
+  @protected
   List<RuleSubscriptionDto> sse_decode_list_rule_subscription_dto(
     SseDeserializer deserializer,
   );
@@ -1723,6 +1752,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RuleSceneDto sse_decode_rule_scene_dto(SseDeserializer deserializer);
+
+  @protected
+  RuleSourcePreferenceDto sse_decode_rule_source_preference_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RuleSourcePreferenceItemDto sse_decode_rule_source_preference_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RuleSubscriptionArchiveDto sse_decode_rule_subscription_archive_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   RuleSubscriptionDto sse_decode_rule_subscription_dto(
@@ -2709,6 +2753,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_rule_source_preference_item_dto(
+    List<RuleSourcePreferenceItemDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_rule_subscription_archive_dto(
+    List<RuleSubscriptionArchiveDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_rule_subscription_dto(
     List<RuleSubscriptionDto> self,
     SseSerializer serializer,
@@ -2995,6 +3051,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_rule_scene_dto(RuleSceneDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_rule_source_preference_dto(
+    RuleSourcePreferenceDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_rule_source_preference_item_dto(
+    RuleSourcePreferenceItemDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_rule_subscription_archive_dto(
+    RuleSubscriptionArchiveDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_rule_subscription_dto(

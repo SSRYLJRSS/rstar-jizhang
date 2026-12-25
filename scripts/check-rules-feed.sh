@@ -145,28 +145,23 @@ if "Rstar-Android (SSRYLJRSS/rstar-jizhang)" not in dart:
 if "application/json" not in dart:
     raise SystemExit("Dart Accept constant missing")
 
-# Rust constants are added by 77-B; when present they must match order/set.
+# Rust constants (77-B) must match Dart order/set exactly.
 rust = root / "crates" / "rstar-bridge" / "src" / "subscription.rs"
-if rust.exists():
-    rtext = rust.read_text(encoding="utf-8")
-    if "OFFICIAL_FEED_URLS" in rtext:
-        block = re.search(r"OFFICIAL_FEED_URLS[^=]*=\s*\[(.*?)\];", rtext, re.S)
-        if not block:
-            raise SystemExit("Rust OFFICIAL_FEED_URLS block not found")
-        urls = re.findall(r"https?://[^'\"\s]+", block.group(1))
-        if urls != expected_urls:
-            raise SystemExit("Rust OFFICIAL_FEED_URLS differs from Dart/whitelist: %r" % urls)
-    if "KNOWN_OFFICIAL_SOURCE_URLS" in rtext:
-        block = re.search(r"KNOWN_OFFICIAL_SOURCE_URLS[^=]*=\s*\[(.*?)\];", rtext, re.S)
-        if not block:
-            raise SystemExit("Rust KNOWN_OFFICIAL_SOURCE_URLS block not found")
-        urls = re.findall(r"https?://[^'\"\s]+", block.group(1))
-        if sorted(urls) != sorted(expected_urls):
-            raise SystemExit("Rust KNOWN_OFFICIAL_SOURCE_URLS differs: %r" % urls)
-    else:
-        print("NOTE: Rust KNOWN_OFFICIAL_SOURCE_URLS not present yet (77-B adds it)")
-else:
-    print("NOTE: Rust subscription.rs not present yet (77-B adds official constants)")
+if not rust.exists():
+    raise SystemExit("Rust subscription.rs not found (requires official constants)")
+rtext = rust.read_text(encoding="utf-8")
+feed_block = re.search(r"OFFICIAL_FEED_URLS[^=]*=\s*\[(.*?)\];", rtext, re.S)
+if not feed_block:
+    raise SystemExit("Rust OFFICIAL_FEED_URLS block not found")
+feed_urls = re.findall(r"https?://[^'\"\s]+", feed_block.group(1))
+if feed_urls != expected_urls:
+    raise SystemExit("Rust OFFICIAL_FEED_URLS differs from Dart/whitelist: %r" % feed_urls)
+known_block = re.search(r"KNOWN_OFFICIAL_SOURCE_URLS[^=]*=\s*\[(.*?)\];", rtext, re.S)
+if not known_block:
+    raise SystemExit("Rust KNOWN_OFFICIAL_SOURCE_URLS block not found")
+known_rust = re.findall(r"https?://[^'\"\s]+", known_block.group(1))
+if sorted(known_rust) != sorted(expected_urls):
+    raise SystemExit("Rust KNOWN_OFFICIAL_SOURCE_URLS differs: %r" % known_rust)
 
 # Reject unselected mirror/npm/self-hosted host constants in code/data/scripts.
 forbidden = ["npmmirror", "registry.npmjs.org", "gitee.com", "r2.dev", "testingcf.jsdelivr.net", "fastly.jsdelivr.net"]

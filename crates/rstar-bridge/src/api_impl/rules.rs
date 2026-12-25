@@ -156,3 +156,84 @@ pub(crate) fn delete_rule_subscription_file(file_key: String) -> Result<(), Brid
     crate::subscription::refresh_watched(&dir, false).map_err(rule_err)?;
     Ok(())
 }
+
+fn source_preference_dto(
+    load: crate::source_priority::SourcePriorityLoad,
+) -> RuleSourcePreferenceDto {
+    RuleSourcePreferenceDto {
+        preferred: load
+            .preferred
+            .into_iter()
+            .map(|(pkg_key, pack_id)| RuleSourcePreferenceItemDto { pkg_key, pack_id })
+            .collect(),
+        warnings: load.warnings,
+    }
+}
+
+/// 读取来源优先偏好。
+pub(crate) fn get_rule_source_preferences() -> Result<RuleSourcePreferenceDto, BridgeError> {
+    let dir = require_rules_dir().map_err(rule_err)?;
+    Ok(source_preference_dto(
+        crate::source_priority::get_source_priority(&dir),
+    ))
+}
+
+/// 设置/清除单个 `pkg_key` 的优先来源。
+pub(crate) fn set_rule_source_preference(
+    pkg_key: String,
+    pack_id: Option<String>,
+) -> Result<RuleSourcePreferenceDto, BridgeError> {
+    let dir = require_rules_dir().map_err(rule_err)?;
+    let load = crate::source_priority::set_source_preference(&dir, &pkg_key, pack_id.as_deref())
+        .map_err(rule_err)?;
+    Ok(source_preference_dto(load))
+}
+
+fn subscription_dto_for_id(
+    dir: &std::path::Path,
+    id: &str,
+) -> Result<RuleSubscriptionDto, BridgeError> {
+    crate::subscription::subscription_dtos(dir)
+        .into_iter()
+        .find(|d| d.id.as_deref() == Some(id))
+        .ok_or_else(|| rule_err("storage_error".to_string()))
+}
+
+/// 官方订阅来源迁移。
+pub(crate) fn migrate_official_subscription_source(
+    pack_id: String,
+    new_source_url: String,
+) -> Result<RuleSubscriptionDto, BridgeError> {
+    let dir = require_rules_dir().map_err(rule_err)?;
+    let wrapper =
+        crate::subscription::migrate_official_subscription_source(&dir, &pack_id, &new_source_url)
+            .map_err(rule_err)?;
+    crate::rules::clear_rules_cache();
+    crate::overrides::clear_overrides_cache();
+    crate::subscription::refresh_watched(&dir, false).map_err(rule_err)?;
+    subscription_dto_for_id(&dir, &wrapper.pack.id)
+}
+
+/// 列官方订阅归档。
+pub(crate) fn list_official_subscription_archives(
+    pack_id: String,
+) -> Result<Vec<RuleSubscriptionArchiveDto>, BridgeError> {
+    let dir = require_rules_dir().map_err(rule_err)?;
+    crate::subscription::list_official_subscription_archives(&dir, &pack_id).map_err(rule_err)
+}
+
+/// 恢复官方订阅归档旧版。
+pub(crate) fn restore_official_subscription_archive(
+    pack_id: String,
+    version: u32,
+) -> Result<RuleSubscriptionDto, BridgeError> {
+    let dir = require_rules_dir().map_err(rule_err)?;
+    let now = wall_clock_ms();
+    let wrapper =
+        crate::subscription::restore_official_subscription_archive(&dir, &pack_id, version, now)
+            .map_err(rule_err)?;
+    crate::rules::clear_rules_cache();
+    crate::overrides::clear_overrides_cache();
+    crate::subscription::refresh_watched(&dir, false).map_err(rule_err)?;
+    subscription_dto_for_id(&dir, &wrapper.pack.id)
+}
