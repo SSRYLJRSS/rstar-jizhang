@@ -28,7 +28,7 @@
 ### 2. 类型系统、模板文法与冻结金额/分类核
 
 1. **类型集合**：`string`、`int`（checked `i64`）、`amountCents`（checked `i64` 分；符号只作方向，入库取绝对值）、`bool`、`array<T>`、`record{...}`、`missing`；禁浮点存钱。每个 op 输入/输出类型在规范正文逐项冻结。
-2. **`emit.amount` 与模板**：`emit.amount` 只接受 `amountCents`（禁止把已为分的值二次交 `parse`/`builtinMoney`，杜绝 100 倍错账）。模板 `{var}` 必需、缺失失败；`{var?}` 缺失展开为空串；支持 `{var.field}` 与 `{var[i].field}`（完整文法、下标类型与越界语义见规范正文）；`amountCents` 序列化为固定两位小数 `X.XX`（保留负号），`int` 为十进制。
+2. **类型与来源输入**：`emit.amount` 只接受 `amountCents` 类型变量（禁止把已为分的值二次交 `parse`/`builtinMoney`，杜绝 100 倍错账）。模板 `{var}` 必需、缺失失败；`{var?}` 缺失展开为空串；支持 `{var.field}` 与 `{var[i].field}`（完整文法、下标类型与越界语义见规范正文）；`amountCents` 序列化为固定两位小数 `X.XX`（保留负号），`int` 为十进制。每个 `source` 的运行值类型（含 `notice.texts: array<string>` 与 `notice.title`/`notice.body: string|missing`）与每个 `op` 的输入/输出类型表均在规范正文逐项冻结。
 3. **命名冻结内核（双端向量锁定，规则不可改语义）**：
    - `bareCents`：整节点 `^\d+\.\d{2}$`、无符号、严格正数（微信红包独立金额）。
    - `dotTwo`：整节点恰两位小数尾（前置清洗由规则 `transform` 完成）。
@@ -53,7 +53,7 @@
    - `select` 新增 `afterIndex`（从某整数索引变量之后开始扫描）与 `matchedIndex`（输出命中节点/行的 0-based 索引，类型 `int`）；`when` 支持两个 `value:<int>`（或整数常量）的整数比较（`intCmp`，`eq/ne/lt/le/gt/ge`）。
    - 支持同名 `as` 后写覆盖，闭合云闪付混排节点与拼多多 `充值金额`/`提现金额` 后写覆盖的扫描序语义。
    - `transform`/节点选择支持节点数组切片 `sliceFromNode`（按标题优先级、`minIndex=1`、无标题回退全量）及 `afterAnyKey`。
-   - `emit` 支持页级空草稿语义 `emit.empty`（`Matched` 且 `draft: null`，保留已产出的 `page`/`scene_id` 与 hints，并短路后续候选），对齐云闪付/拼多多无金额或门控失败时的 `ParseOutcome`。
+   - `emit` 支持页级空草稿语义 `emit.empty: true`（`Matched` 且 `draft: null`，保留已产出的 `page`/`scene_id` 与 hints，并短路后续候选）；静态上 `empty: true` **严禁**同时出现 `emit.amount`（出现即 `invalid_json`）。对齐云闪付/拼多多无金额或门控失败时的 `ParseOutcome`。
 3. **不采用方案 B**（整页内核 `unionpayDetail`/`pddDetail`）与方案 C（截断 64 步放弃长尾等价）。
 
 ### 4. 求值模型、`stop` 三态与不可关闭引擎闸门
@@ -73,7 +73,7 @@
 1. 取消自由字面量 `emit.source`，改为受限枚举 `emit.sourcePolicy`（缺省 `"default"`）：
    - 非 `rstar.official` 包只允许 `"default"`，来源恒为 `auto:sub:<packId>:<ruleId>`；写入其它值静态报 `invalid_json`（字段 `emit.sourcePolicy`），第三方无法伪造 `auto:` 前缀。
    - `rstar.official` 包 `"default"` 按固定派生表输出：a11y `auto:{short_pkg(package)}:{pageKind 中文名}`；notice `auto:{short_pkg(package)}:notification`；OCR `auto:{ruleIdApp}:{ruleId 剩余段以 _ 连接}`。
-   - `"redPacketIn"` / `"redPacketOut"` 分别派生 `auto:wechat:redpacket_in` / `auto:wechat:redpacket_out`，**仅 `rstar.official` 且仅微信红包对应两条规则允许**。
+   - `"redPacketIn"` / `"redPacketOut"` 分别派生 `auto:wechat:redpacket_in` / `auto:wechat:redpacket_out`，静态校验精确谓词为：`pack.id == "rstar.official"` 且 `rule.mode == "a11y"` 且 `app.packageNames == ["com.tencent.mm"]`，且分别为 `rule.scene == "wechat.red_packet_receive"` & `rule.id == "wechat.a11y.red_packet_receive"`（`redPacketIn`）或 `rule.scene == "wechat.red_packet_send"` & `rule.id == "wechat.a11y.red_packet_send"`（`redPacketOut`）；其它任一包/规则使用均报 `invalid_json`（字段 `emit.sourcePolicy`）。
 2. bridge `auto.rs::is_red_packet_source`（前缀 `auto:wechat:redpacket`）不改；安全性由仅官方包可使用红包策略保证。
 
 ### 6. OCR 保守语义与诊断
@@ -97,13 +97,13 @@
 3. **无迁移 API / 无 v1 归档条款（owner r3 定调 + P1=A）**：
    - 删除 `migrate_official_subscription_source`（含 `api.rs`/`api_impl/rules.rs`/Dart UI/models/l10n/测试）与 `official_source_migration_not_allowed`；相关 FRB 与双 ABI `.so` 变更在 **V2-6** 一次完成。
    - 保留 `official_id_source_conflict`（防第三方/本地文件占用 `rstar.official`）与 `duplicate_subscription_id`（删 v1↔v2 同源特例）。按 **P1=A**：若 v1.91 老用户已有占用 `rstar.official` 的非官方订阅，不静默覆盖，规则页提示删除后由种子/官方更新重新安装。
-   - 删除所有 v1 归档条款（“仅 2/38”强警示、禁止恢复 v1 选项等）；**仅保留 v2 三版本归档**（`OFFICIAL_ARCHIVE_MAX = 3`、`subscriptions/archive/<sha256(pack_id)>/<version>.json`、按 schema 严格解析 v1/v2、恢复默认暂挂自动更新、`result="restored"`）。
+   - 删除所有 v1 归档条款（“仅 2/38”强警示、禁止恢复 v1 选项等）；**仅保留 v2 三版本归档**（`OFFICIAL_ARCHIVE_MAX = 3`、`subscriptions/archive/<sha256(pack_id)>/<version>.json`、归档恢复仅接受 `schema == 2` 且 `minEngine == 2` 的包，非 `schema == 2` 归档包括 `schema == 1` 一律按 `unsupported_schema` 拒绝、恢复默认暂挂自动更新、`result="restored"`）。
    - **行为回滚（O4）** = 发布更高版本 v2 修复包，或经 v2 归档恢复上一 v2 版本。
 4. **O3① 随包官方 v2 种子（V2-6S 必做）**：
    - APK 随包携带 `rules-feed/v2/official.json` 的同字节副本 + `.sha256`（本 V2-0 卡只定规范，不写种子资产）；首次启动/升级且无有效官方订阅时校验 SHA 后本地安装为官方订阅（`sourceKind=link`、`sourceUrl`=v2 canonical，不联网）；已装更高版本不覆盖；**仅执行一次并落标记**，用户主动删除/停用后下次启动不重新装回。
    - 保证 `v1.91 公开版` 与 `新装` 在在线/离线/同意/拒绝/撤回下均为 38/38。
-5. **O4 发布硬门禁（V2-7 前置）**：
-   - owner 已将 `rules-feed/v2/**` 发布至 4 镜像与 Release `rules-feed-v2`（5 资产 + manifest）；owner 授权下 `bash scripts/check-rules-feed.sh --remote` 通过；38 场景正例 + 负例 golden、分支覆盖矩阵与独立复核通过；`v1.91→2.0` 与 `新装→2.0` 升级矩阵及 v2 归档回滚演练通过。未满足不得删内置（77-C / ADR-0101）。
+5. **O4 发布硬门禁（V2-7 开始前必须满足）**：
+   - 以下条件均为 V2-7（77-C / ADR-0101）的阻塞前置（截至本 ADR 定稿均尚未执行）：owner 将 `rules-feed/v2/**` 发布至 4 镜像与 Release `rules-feed-v2`（5 资产 + manifest）；owner 授权下 `bash scripts/check-rules-feed.sh --remote` 通过；V2-4 真实内置 oracle 审计 38/38 与 V2-5 golden（38 场景正例 + 负例）、分支覆盖矩阵与独立复核通过；`v1.91→2.0` 与 `新装→2.0` 升级矩阵及 v2 归档回滚演练通过。未满足前不得删内置。
 6. **O5 系统集合（如实写 10 App）**：
    - 不改 `compute_sets` 动态增补机制；官方 v2（10 App / 29 场景 / 38 规则）安装后，`watch` 由 5 App 增补为 10 App（增 `pdd`/`dcep`/`unionpay`/`douyin`/`mybank`），`notice` 增 `douyin`（`com.ss.android.ugc.`），`OCR` 不变（仅 `wechat`/`alipay`）。UI、同意说明与发布说明如实写 10 App，并加安装前后快照断言。
    - v2/schema2 静态校验要求 `packageNames` 属 `CANONICAL_APPS`（包名或前缀）；v1 保持既有 `is_valid_pkg_spec`，不新增限制。
@@ -132,7 +132,7 @@
 > 本节记录 r3 定调与 v2 协议对 ADR-0100（未发版 77-B）的口径修订；ADR-0100 正文与代码清理在 V2-6 一次性落地：
 1. 官方源白名单：由 4 条 v1 URL 替换为 **4 条 v2 URL**（`OFFICIAL_FEED_URLS` == `KNOWN_OFFICIAL_SOURCE_URLS` == Dart 常量）；不扩 8 条。
 2. 官方来源迁移：删除 `migrate_official_subscription_source` 与 `official_source_migration_not_allowed`；仅保留 `official_id_source_conflict` 与无 v1↔v2 特例的 `duplicate_subscription_id`。
-3. 官方归档恢复：“严格 v1 解析”修订为“按 schema 严格解析（v1/v2，拒绝未知 schema）”；仅保留 v2 三版本归档语义，删除任何 v1 归档表述。
+3. 官方归档恢复：“严格 v1 解析”修订为“仅接受 `schema == 2` 且 `minEngine == 2` 的严格解析（任何非 `schema == 2` 归档包括 `schema == 1` 一律按 `unsupported_schema` 拒绝）”；仅保留 v2 三版本归档语义，删除任何 v1 归档与 v1/v2 共存表述。
 4. 来源优先级与 `stop`：沿用 `source_priority::ordered_packs` 与“禁用不切换来源”。
 
 ## 影响（模块影响面）

@@ -18,7 +18,24 @@
     {
       "id": "v2-missing-min-engine",
       "parser": "v2",
-      "description": "schema:2 缺省或 minEngine < 2 必须返回 min_engine_required",
+      "description": "schema:2 缺省 minEngine 必须在 minEngine 字段返回 min_engine_required",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.probe",
+        "name": "probe",
+        "version": 2,
+        "apps": []
+      },
+      "expect": {
+        "ok": false,
+        "code": "min_engine_required",
+        "field": "minEngine"
+      }
+    },
+    {
+      "id": "v2-min-engine-1-reject",
+      "parser": "v2",
+      "description": "schema:2 且 minEngine < 2 必须在 minEngine 字段返回 min_engine_required",
       "sample": {
         "schema": 2,
         "id": "example.v2.probe",
@@ -36,7 +53,7 @@
     {
       "id": "v2-unsupported-schema-3",
       "parser": "v2",
-      "description": "新引擎遇 schema:3 或 schema:0 返回 unsupported_schema",
+      "description": "新引擎遇 schema:3 返回 unsupported_schema（字段 schema）",
       "sample": {
         "schema": 3,
         "id": "example.v2.probe",
@@ -54,7 +71,7 @@
     {
       "id": "v1-parser-rejects-real-v2-shape",
       "parser": "v1-legacy",
-      "description": "旧 v1 解析器先做未知键扫描，读含 defs/steps 的真实 v2 包必须报 unsupported_rule_feature",
+      "description": "旧 v1 解析器先做未知键扫描，读含 defs 的真实 v2 包必须报 unsupported_rule_feature（字段 defs）",
       "sample": {
         "schema": 2,
         "id": "example.v2.probe",
@@ -73,19 +90,53 @@
     {
       "id": "v2-third-party-red-packet-policy-reject",
       "parser": "v2",
-      "description": "非 rstar.official 包禁止使用 emit.sourcePolicy = redPacketIn/redPacketOut",
+      "description": "完整 schema:2 第三方包在规则内使用 emit.sourcePolicy = redPacketIn 必须报 invalid_json（字段 apps[0].rules[0].emit.sourcePolicy）",
       "sample": {
+        "schema": 2,
         "id": "example.thirdparty.rp",
-        "emit": {
-          "type": "income",
-          "amount": "{amount}",
-          "sourcePolicy": "redPacketIn"
-        }
+        "name": "third-party red packet probe",
+        "version": 2,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": [
+              "com.tencent.mm"
+            ],
+            "scenes": [
+              {
+                "id": "wechat.red_packet_receive",
+                "name": "收红包"
+              }
+            ],
+            "rules": [
+              {
+                "id": "wechat.a11y.red_packet_receive",
+                "mode": "a11y",
+                "scene": "wechat.red_packet_receive",
+                "when": {},
+                "steps": [
+                  {
+                    "op": "extract",
+                    "as": "amount",
+                    "source": "a11y.texts",
+                    "kind": "builtinMoney",
+                    "required": true
+                  }
+                ],
+                "emit": {
+                  "type": "income",
+                  "amount": "{amount}",
+                  "sourcePolicy": "redPacketIn"
+                }
+              }
+            ]
+          }
+        ]
       },
       "expect": {
         "ok": false,
         "code": "invalid_json",
-        "field": "emit.sourcePolicy"
+        "field": "apps[0].rules[0].emit.sourcePolicy"
       }
     }
   ]
