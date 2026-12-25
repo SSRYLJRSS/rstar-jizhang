@@ -1,7 +1,7 @@
 # ADR-0091：统一联网总开关「联网控制」与 `network_enabled`（NetworkGate、恢复语义、门控与发布拆分）
 
 - 状态：**提议**（owner 2026-12-21 已拍板 Q1-C / Q2-A / Q3 不立即补跑 / Q4 不做硬杀 / Q75-1 A；本 ADR 为 C 级公共边界/产品语义落盘，待 owner/评审确认后 76a–76f 与 #75 方可合入）
-- 日期：2026-12-21（基线 `F:/vibecode/jizhang/rust-rewrite` main @ `4e3a0572cec673b178b0e1aaa8ef0abf69cae47d`）
+- 日期：2026-12-21（基线 main @ `4e3a0572cec673b178b0e1aaa8ef0abf69cae47d`）
 - 编号说明：ADR-0090 已预留给 item 74 的分类检查，本决策使用 **0091**。
 - 关联：[ADR-0085](ADR-0085-fx-default-on-consent.md)（FX 默认开与首次同意，本 ADR 在其外增加统一总开关）、[ADR-0077](ADR-0077-multi-currency-ledger.md)（多币种汇率联网）、[ADR-0074](ADR-0074-update-checkpoints.md)（更新检查点与 `pendingPrompt`）、[ADR-0082](ADR-0082-auto-rule-catalog-and-overrides.md)（规则订阅与 v1 规则包）、[ADR-0084](ADR-0084-rule-pack-v1-freeze-version-binding-and-format-errors.md)（规则包错误映射）、[ADR-0068](ADR-0068-cloud-photo-incremental-backup.md)（照片云同步）、[ADR-0070](ADR-0070-backup-password-keystore.md)（备份密码与自动备份）、[ADR-0025](ADR-0025-oauth-callback-binding.md)（阿里云盘 OAuth 回调绑定）。
 - 范围：Dart 侧新增纯 Dart `NetworkGate`（不联网）、`configs` 新键 `network_enabled`、启动/救援/迁移的加载顺序、页面恢复 Q1-C 三段语义、五套 HTTP 栈与平台外链/WebView 的门控、稳定错误码与文案优先级、静态审计白名单与 76a–76f 拆分、#75 的 Q75-1 入口决策。

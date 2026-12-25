@@ -2,7 +2,7 @@
 
 - 状态：已接受（Accepted，owner 2026-12-22 拍板 Q3 选项 A：升级 v2；默认仍导出 v1，仅账本含 v1 放不下的内容时整文件导出 v2 并提示需新版，新版读新旧、旧版明确拒绝，导出前只读预检并拦截五类问题）
 - 日期：2026-12-22
-- 基线：`F:/vibecode/jizhang/rust-rewrite` main @ `ce80198`（`ce80198a7f77c07db9365acb57d8563e44da9fc7`；早期复核基线为 `cd2e578` / `345b7b9`，`345b7b9..ce80198` 的改动未触及本 ADR 引用的 Storage/Bridge 相关文件与行号；Skill/门禁按检查项与章节名引用）
+- 基线：main @ `ce80198`（`ce80198a7f77c07db9365acb57d8563e44da9fc7`；早期复核基线为 `cd2e578` / `345b7b9`，`345b7b9..ce80198` 的改动未触及本 ADR 引用的 Storage/Bridge 相关文件与行号；Skill/门禁按检查项与章节名引用）
 - 关联：`ADR-0077`（单账本主币/账户币种约束）、`ADR-0027`（本地时间/UTC 毫秒）、`ADR-0086`（`refund_parent_id`）、`ADR-0088`（18 列标准单表 v1）、`ADR-0092`（`photo-package-v1`）、[ADR-0096](ADR-0096-import-row-skip-and-batch-undo.md)（坏行跳过）、[ADR-0097](ADR-0097-account-init-package.md)（账户初始化包）、[ADR-0098](ADR-0098-import-missing-items-confirm-and-create.md)（缺失项确认新建）
 
 ## 结论（日常语言）

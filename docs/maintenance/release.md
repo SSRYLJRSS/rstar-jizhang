@@ -45,11 +45,11 @@ Flutter 从 `pubspec.yaml` 注入的值。且 release 构建强制要求显式�
 
 ```bash
 cd app
-export FLUTTER_ROOT="F:/tools/flutter"
-export PATH="/f/tools/flutter/bin/mingit/cmd:/f/tools/flutter/bin/cache/dart-sdk/bin:$PATH"
-DART="$(cygpath -m /f/tools/flutter/bin/cache/dart-sdk/bin/dart.exe)"
-SNAP="$(cygpath -m /f/tools/flutter/bin/cache/flutter_tools.snapshot)"
-PKGS="$(cygpath -m /f/tools/flutter/packages/flutter_tools/.dart_tool/package_config.json)"
+export FLUTTER_ROOT="<FLUTTER_ROOT>"
+export PATH="<FLUTTER_ROOT>/bin/mingit/cmd:<FLUTTER_ROOT>/bin/cache/dart-sdk/bin:$PATH"
+DART="$(cygpath -m <FLUTTER_ROOT>/bin/cache/dart-sdk/bin/dart.exe)"
+SNAP="$(cygpath -m <FLUTTER_ROOT>/bin/cache/flutter_tools.snapshot)"
+PKGS="$(cygpath -m <FLUTTER_ROOT>/packages/flutter_tools/.dart_tool/package_config.json)"
 "$DART" --disable-dart-dev --packages="$PKGS" "$SNAP" build apk --release --no-pub \
   --target-platform android-arm64,android-x64
 ```
@@ -58,7 +58,7 @@ PKGS="$(cygpath -m /f/tools/flutter/packages/flutter_tools/.dart_tool/package_co
 
 要点：
 
-- `FLUTTER_ROOT` 必须写原生 `F:/tools/flutter`，不要写 MSYS 的 `/f/...`：后者会让
+- `FLUTTER_ROOT` 必须写原生 `<FLUTTER_ROOT>`（Windows 盘符形式），不要写 MSYS 的 `/f/...`：后者会让
   `flutter build` 在 `Git.logSync` 报「目录名称无效」。
 - 把 Flutter 自带的 mingit 放进 `PATH`，并直接调用 `flutter_tools.snapshot`：这台
   机器 `flutter` 包装脚本会因 PowerShell 的 `git.exe`/编码问题失败（原因见

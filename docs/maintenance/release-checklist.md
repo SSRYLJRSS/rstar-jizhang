@@ -3,7 +3,7 @@
 > 适用：从 1.50 首个公测版起，每一次 release 都必须逐条成立。
 > 执行者是 owner；任何一条不通过就停发，修完递增 `versionCode` 再来。
 > 构建、签名、上传的完整步骤见 [`release.md`](release.md)；环境与排错见
-> [`pitfalls.md`](pitfalls.md)；逐应用真机验法见 [`auto-verify-matrix.md`](auto-verify-matrix.md)。
+> [`pitfalls.md`](pitfalls.md)。
 >
 > 本清单只写「必须成立什么」和「怎么判定」，不重复构建命令。判据以本清单为准；
 > 与其它文档冲突时，先停下确认，不自行放宽。
@@ -267,5 +267,4 @@ adb shell settings get secure enabled_notification_listeners
 
 判据：无障碍输出包含
 `com.google.android.accessibility.selecttospeak.SelectToSpeakService`；通知输出包含
-`com.cxincx.rstar_flutter`。服务存活与自动记账不重复的逐应用验法见
-[`auto-verify-matrix.md`](auto-verify-matrix.md)。
+`com.cxincx.rstar_flutter`。服务存活与自动记账不重复需逐应用真机核对。

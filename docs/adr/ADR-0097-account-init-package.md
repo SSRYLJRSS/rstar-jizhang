@@ -2,7 +2,7 @@
 
 - 状态：已接受（Accepted，owner 2026-12-22 拍板 Q5 选项 A：提供账户初始化包；固定文件格式、字段、幂等 upsert 与预览/确认合同；已有账户默认保持不动且不叠加期初；导出前同账本同名存活账户阻断；v1 仅顺序流程，不承诺与流水导入同事务合并）
 - 日期：2026-12-22
-- 基线：`F:/vibecode/jizhang/rust-rewrite` main @ `ce80198`（`ce80198a7f77c07db9365acb57d8563e44da9fc7`；早期复核基线为 `cd2e578` / `345b7b9`，`345b7b9..ce80198` 的改动未触及本 ADR 引用的 Storage/Bridge 相关文件与行号；Skill/门禁按检查项与章节名引用）
+- 基线：main @ `ce80198`（`ce80198a7f77c07db9365acb57d8563e44da9fc7`；早期复核基线为 `cd2e578` / `345b7b9`，`345b7b9..ce80198` 的改动未触及本 ADR 引用的 Storage/Bridge 相关文件与行号；Skill/门禁按检查项与章节名引用）
 - 关联：`ADR-0077`（多币种账本与账户币种=账本主币约束）、`ADR-0088`（标准流水导入）、`ADR-0092`（图文包）、`ADR-0026`（期初余额基线）、[ADR-0095](ADR-0095-standard-ledger-v2-and-export-preflight.md)（v2 标准账本）、[ADR-0096](ADR-0096-import-row-skip-and-batch-undo.md)（预检/确认流程）、[ADR-0098](ADR-0098-import-missing-items-confirm-and-create.md)（缺失项确认新建）
 
 ## 结论（日常语言）

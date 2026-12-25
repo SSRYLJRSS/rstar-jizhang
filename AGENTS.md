@@ -1,6 +1,6 @@
 # AGENTS.md · R星记账（Rstar）
 
-`rust-rewrite/` 的工程约束：这个项目不能越什么线。派活、评审、交接见 `docs/maintenance/agent-workflow.md`。
+`rust-rewrite/` 的工程约束：这个项目不能越什么线。
 本文件不授予实施、发布或访问权限：安装软件、改注册表或系统环境、提交、推送、对外分发，都要先说明并得到明确请求。
 
 ## 红线
@@ -55,5 +55,5 @@ bridge 签名/DTO、schema、CSV 列、备份格式、包名、JNI 符号。改�
 
 ## 去哪找
 
-`docs/README.md`（总目录）· `docs/maintenance/agent-workflow.md`（派活/评审/交接）· `docs/maintenance/pitfalls.md`（环境/构建/jniLibs/装机/故障）· `docs/adr/README.md`（决策）· `docs/history/CHANGELOG.md`（当时为什么这么改）· `docs/research/`（原版行为）。
+`docs/README.md`（总目录）· `docs/maintenance/pitfalls.md`（环境/构建/jniLibs/装机/故障）· `docs/adr/README.md`（决策）· `docs/history/CHANGELOG.md`（当时为什么这么改）。
 不要把阶段进度、测试数或临时路线塞进本文件；历史只追加到 `docs/history/`。

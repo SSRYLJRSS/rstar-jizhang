@@ -167,7 +167,7 @@ cp target/x86_64-linux-android/release/librstar_bridge.so \
 - **首帧**：release 在模拟器约 10s。先轮询 `dumpsys window | grep mCurrentFocus` 命中包名，
   再 `sleep 6~8` 截图；否则截到闪屏。
 - **点击坐标**：不要目测截图缩放后的坐标。先 `adb shell wm size` 取真实像素（1080×2340 @440dpi → 2.75 px/dp），
-  或直接 `uiautomator dump` 拿 bounds 中心点。脚本：`scripts/ui_probe.py`。
+  或直接 `uiautomator dump` 拿 bounds 中心点。
   键盘类规则网格：内边距 16dp、键宽 `(屏宽 − 2×16dp − 3×4dp)/4`、行高 56dp。
 - **深色模式**：`adb shell cmd uimode night yes|no`，然后 force-stop 重启才生效。
 - **查库（硬证据）**：`adb root` 后
