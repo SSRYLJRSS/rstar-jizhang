@@ -75,6 +75,14 @@ FROZEN = {
     "test-vectors/override-cases.json": "adc62389e26edeef134094369cfb8536fd2bdc6a667162721682dcbf0cbd0f59",
     "test-vectors/simulate-cases.json": "879aa8d06833a5e0f37f6a5bf1998e3cad7d71e72ebdda39d77182eb94a875c3",
     "test-vectors/validation-cases.json": "53b015dc8679258ccc65cd39f5c92996b8fad7e0786dcbac4ebe742c2838850f",
+    # V2-0 rule-pack-v2 frozen baseline (9 v1 entries above unchanged)
+    "v2/README.md": "d138e9a2f929d324e96fab94402512eb7da9c6f193b04bb95448df168e4d9461",
+    "v2/rule-pack-v2.md": "3c1e0deaaf8cd3cbcfe76ee256f406fe5214c14f24bda86dd6cd1f9add845a08",
+    "v2/rule-pack-v2.sha256": "d851ccecb9c0a9ec1417877da3d421b61ff75b360660395268c6ea454cbc9b1e",
+    "v2/examples/full-features.json": "e41e5e3d978a1a68dfb9776a954d07aa92e57795a25eea121ab8e9b9a1a22b93",
+    "v2/examples/minimal.json": "1dcf74b00572ac583296ec196a5ca18ed087446a89730b486c2697ad84e10603",
+    "v2/test-vectors/README.md": "e1136471420dde420707ff7cfc15f08e864a56594ab5e57c8f9354f3942fd62a",
+    "v2/test-vectors/schema-cases.skeleton.json": "22e49dcc4bfde591e9b8226299f1981c9e48873773ba2ca85cd6a0c3045ad189",
 }
 
 actual = {}

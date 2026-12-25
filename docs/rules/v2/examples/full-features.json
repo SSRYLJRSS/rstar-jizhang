@@ -1,0 +1,584 @@
+{
+  "schema": 2,
+  "id": "example.v2.full",
+  "name": "全特性合成示例规则包 v2",
+  "version": 2,
+  "minEngine": 2,
+  "defs": {
+    "tables": {
+      "accountMap": {
+        "match": "exact",
+        "entries": [
+          ["余额", "支付宝"],
+          ["账户余额", "支付宝"],
+          ["多多钱包余额", "多多钱包"]
+        ],
+        "fallback": "keep"
+      },
+      "expenseKeywords": {
+        "match": "contains",
+        "entries": [
+          ["合成咖啡", "餐饮美食"],
+          ["合成地铁", "公共交通"]
+        ],
+        "fallback": "empty"
+      }
+    },
+    "values": {
+      "detailTitles": ["云闪付交易详情", "账单详情", "交易详情"],
+      "rechargeKeys": ["充值金额", "提现金额"],
+      "enTimeLabels": ["Payment Time", "Transaction Time", "Created Time"],
+      "enNegationTokens": [
+        "not",
+        "no",
+        "never",
+        "unpaid",
+        "unreceived",
+        "failed",
+        "fail",
+        "failure",
+        "pending",
+        "waiting",
+        "cancelled",
+        "canceled",
+        "refunded",
+        "refund",
+        "declined",
+        "expired",
+        "closed",
+        "void",
+        "voided"
+      ]
+    },
+    "selectors": {
+      "enAmountSelector": {
+        "source": "ocr.lines",
+        "anchor": {
+          "label": "Amount",
+          "dir": "nextNonEmpty"
+        },
+        "take": "first"
+      }
+    },
+    "templates": {
+      "transferNote": "转账给{party}"
+    }
+  },
+  "apps": [
+    {
+      "packageNames": [
+        "com.unionpay"
+      ],
+      "scenes": [
+        {
+          "id": "unionpay.bill_detail",
+          "name": "账单详情",
+          "nameEn": "Bill Detail",
+          "aliases": ["云闪付详情"]
+        }
+      ],
+      "rules": [
+        {
+          "id": "example.v2.unionpay.bill_detail",
+          "name": "全特性 a11y 示例（切片/索引/混排/页级空草稿/stop）",
+          "mode": "a11y",
+          "scene": "unionpay.bill_detail",
+          "when": {
+            "all": [
+              {
+                "source": "a11y.texts",
+                "op": "contains",
+                "text": "时间"
+              },
+              {
+                "source": "a11y.texts",
+                "op": "contains",
+                "text": "账单详情"
+              }
+            ]
+          },
+          "steps": [
+            {
+              "op": "transform",
+              "as": "sliced",
+              "source": "a11y.texts",
+              "ops": [
+                {
+                  "op": "sliceFromNode",
+                  "titles": ["云闪付交易详情", "账单详情", "交易详情"],
+                  "minIndex": 1,
+                  "fallback": "all"
+                }
+              ]
+            },
+            {
+              "op": "select",
+              "as": "mixedNode",
+              "source": "value:sliced",
+              "where": {
+                "kind": "unionpayMixedNode"
+              },
+              "matchedIndex": "mixedIdx",
+              "take": "first",
+              "onMissing": "empty"
+            },
+            {
+              "op": "select",
+              "as": "yenNode",
+              "source": "value:sliced",
+              "where": {
+                "op": "contains",
+                "text": "¥"
+              },
+              "afterIndex": "value:mixedIdx",
+              "matchedIndex": "yenIdx",
+              "take": "first",
+              "onMissing": "empty"
+            },
+            {
+              "op": "extract",
+              "as": "splitState",
+              "source": "value:mixedNode",
+              "kind": "unionpaySplitNode",
+              "params": {},
+              "onMissing": "empty"
+            },
+            {
+              "op": "extract",
+              "as": "yenCleaned",
+              "source": "value:yenNode",
+              "kind": "dotTwo",
+              "onMissing": "empty"
+            },
+            {
+              "op": "transform",
+              "as": "merchantRaw",
+              "source": "value:splitState.remark",
+              "ops": [
+                {
+                  "op": "trim"
+                },
+                {
+                  "op": "afterAnyKey",
+                  "keys": ["商户名称", "商品"],
+                  "stripColon": true
+                },
+                {
+                  "op": "replace",
+                  "pairs": [["合成前缀-", ""]]
+                }
+              ],
+              "onMissing": "empty"
+            },
+            {
+              "op": "map",
+              "as": "accountNorm",
+              "source": "value:splitState.account",
+              "table": "accountMap",
+              "onMissing": "keep"
+            },
+            {
+              "op": "direction",
+              "as": "dirKind",
+              "strategy": "fixed",
+              "target": "expense"
+            },
+            {
+              "op": "time",
+              "as": "billTime",
+              "source": "page",
+              "kind": "builtinPage",
+              "fallback": "now"
+            },
+            {
+              "op": "map",
+              "as": "mealOrCat",
+              "source": "value:merchantRaw",
+              "table": "expenseKeywords",
+              "byHour": [
+                { "from": 4, "to": 9, "value": "早餐" },
+                { "from": 10, "to": 14, "value": "午餐" },
+                { "from": 15, "to": 20, "value": "晚餐" },
+                { "from": 21, "to": 23, "value": "夜宵" },
+                { "from": 0, "to": 3, "value": "夜宵" }
+              ],
+              "onMissing": "empty"
+            },
+            {
+              "op": "branch",
+              "when": {
+                "op": "intCmp",
+                "left": "value:mixedIdx",
+                "cmp": "ge",
+                "right": 0
+              },
+              "then": [
+                {
+                  "op": "validate",
+                  "checks": [
+                    {
+                      "kind": "required",
+                      "ref": "splitState.amount"
+                    }
+                  ],
+                  "onFail": "stop",
+                  "reason": "amount_invalid"
+                },
+                {
+                  "op": "emit",
+                  "emit": {
+                    "type": "expense",
+                    "amount": "{splitState.amount}",
+                    "time": "{billTime.epochMs}",
+                    "merchant": "{merchantRaw?}",
+                    "note": "{merchantRaw?}",
+                    "accountFrom": "{accountNorm?}",
+                    "categoryHint": "{mealOrCat?}",
+                    "pageKind": "BillDetail",
+                    "sourcePolicy": "default"
+                  }
+                }
+              ],
+              "else": [
+                {
+                  "op": "emit",
+                  "emit": {
+                    "type": "expense",
+                    "pageKind": "BillDetail",
+                    "sourcePolicy": "default",
+                    "empty": true
+                  }
+                }
+              ]
+            }
+          ],
+          "emit": {
+            "type": "expense",
+            "pageKind": "BillDetail",
+            "sourcePolicy": "default",
+            "empty": true
+          },
+          "examples": [
+            {
+              "name": "合成混排详情",
+              "texts": [
+                "云闪付",
+                "账单详情",
+                "交易类型消费 订单状态支付成功 订单金额 ¥88.80 付款卡号6222****0000 交易时间 2026-12-16 12:34:56 商户名称合成商户"
+              ]
+            }
+          ]
+        }
+      ],
+      "name": "云闪付（示例包名）"
+    },
+    {
+      "packageNames": [
+        "com.tencent.mm"
+      ],
+      "scenes": [
+        {
+          "id": "wechat.pay_success",
+          "name": "微信支付成功",
+          "nameEn": "WeChat Pay Success"
+        },
+        {
+          "id": "wechat.ocr_pay_en",
+          "name": "微信英文支付详情（OCR）",
+          "nameEn": "WeChat Pay Detail EN (OCR)"
+        }
+      ],
+      "rules": [
+        {
+          "id": "example.v2.wechat.notice.pay",
+          "name": "全特性 notice 示例（notificationAmount + categoryFor + groupTotal）",
+          "mode": "notice",
+          "scene": "wechat.pay_success",
+          "when": {
+            "all": [
+              {
+                "source": "notice.title",
+                "op": "contains",
+                "text": "微信支付"
+              },
+              {
+                "source": "notice.body",
+                "op": "contains",
+                "text": "付款"
+              }
+            ]
+          },
+          "steps": [
+            {
+              "op": "select",
+              "as": "nTitle",
+              "source": "notice.title",
+              "take": "first",
+              "onMissing": "empty"
+            },
+            {
+              "op": "extract",
+              "as": "nAmount",
+              "source": "notice.body",
+              "kind": "notificationAmount",
+              "required": true
+            },
+            {
+              "op": "extract",
+              "as": "cat",
+              "source": "notice.body",
+              "kind": "categoryFor",
+              "params": {
+                "kind": "expense",
+                "hour": "event.hour"
+              },
+              "onMissing": "empty"
+            },
+            {
+              "op": "extract",
+              "as": "totals",
+              "source": "notice.body",
+              "kind": "groupTotal",
+              "params": {
+                "marker": "个红包共"
+              },
+              "onMultiple": "allSame",
+              "onMissing": "empty"
+            },
+            {
+              "op": "validate",
+              "checks": [
+                {
+                  "kind": "required",
+                  "ref": "nAmount"
+                }
+              ],
+              "onFail": "continue"
+            }
+          ],
+          "emit": {
+            "type": "expense",
+            "amount": "{nAmount}",
+            "note": "{nTitle?}",
+            "categoryHint": "{cat?}",
+            "pageKind": "PaySuccess",
+            "sourcePolicy": "default"
+          },
+          "examples": [
+            {
+              "name": "合成通知",
+              "texts": [
+                "微信支付",
+                "你已成功付款 12.00 元"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "example.v2.wechat.ocr.pay_detail_en",
+          "name": "全特性 OCR 示例（保守 currency:null + 整行否定守卫）",
+          "mode": "ocr",
+          "scene": "wechat.ocr_pay_en",
+          "version": {
+            "names": {
+              "prefix": "8.0."
+            }
+          },
+          "when": {
+            "all": [
+              {
+                "source": "ocr.lines",
+                "op": "token",
+                "text": "Amount",
+                "asciiCaseInsensitive": true
+              },
+              {
+                "source": "ocr.lines",
+                "op": "tokenGuarded",
+                "text": "Payment Successful",
+                "asciiCaseInsensitive": true
+              }
+            ],
+            "none": [
+              {
+                "source": "ocr.lines",
+                "op": "token",
+                "text": "Payment Failed",
+                "asciiCaseInsensitive": true
+              }
+            ]
+          },
+          "steps": [
+            {
+              "op": "ocr",
+              "as": "ordered",
+              "action": "orderLines"
+            },
+            {
+              "op": "select",
+              "as": "amountRaw",
+              "source": "ocr.lines",
+              "where": {
+                "def": "enAmountSelector"
+              },
+              "take": "first",
+              "sort": "ocrRows",
+              "required": true
+            },
+            {
+              "op": "extract",
+              "as": "amountParsed",
+              "source": "value:amountRaw",
+              "kind": "ocrSignedAmount",
+              "required": true
+            },
+            {
+              "op": "time",
+              "as": "paidTime",
+              "source": "ocr.lines",
+              "kind": "englishOcrTime",
+              "fallback": "reject"
+            },
+            {
+              "op": "extract",
+              "as": "orderId",
+              "source": "ocr.lines",
+              "kind": "ocrOrderId",
+              "onMissing": "empty"
+            },
+            {
+              "op": "direction",
+              "as": "dirKind",
+              "strategy": "ocr",
+              "source": "value:amountParsed.sign"
+            },
+            {
+              "op": "ocr",
+              "as": "currency",
+              "action": "classifyCurrency",
+              "template": null
+            },
+            {
+              "op": "validate",
+              "checks": [
+                {
+                  "kind": "equals",
+                  "left": "dirKind",
+                  "right": "expense"
+                }
+              ],
+              "onFail": "continue"
+            }
+          ],
+          "emit": {
+            "type": "expense",
+            "amount": "{amountParsed.cents}",
+            "currency": "{currency}",
+            "time": "{paidTime.epochMs}",
+            "timeFallback": "reject",
+            "orderId": "{orderId?}",
+            "pageKind": "PaySuccess",
+            "sourcePolicy": "default"
+          },
+          "examples": [
+            {
+              "name": "合成英文 OCR",
+              "texts": [
+                "Payment Successful",
+                "Amount",
+                "USD 12.34",
+                "Payment Time",
+                "2026-12-16 12:34:56"
+              ]
+            }
+          ]
+        }
+      ],
+      "name": "微信（示例包名）"
+    },
+    {
+      "packageNames": [
+        "com.xunmeng.pinduoduo"
+      ],
+      "scenes": [
+        {
+          "id": "pdd.bill_detail",
+          "name": "拼多多账单详情",
+          "nameEn": "PDD Bill Detail"
+        }
+      ],
+      "rules": [
+        {
+          "id": "example.v2.pdd.bill_detail",
+          "name": "拼多多示例（pddSplitPay + 同名覆盖）",
+          "mode": "a11y",
+          "scene": "pdd.bill_detail",
+          "when": {
+            "all": [
+              {
+                "source": "a11y.texts",
+                "op": "exact",
+                "text": "账单详情"
+              }
+            ]
+          },
+          "steps": [
+            {
+              "op": "select",
+              "as": "payLabel",
+              "source": "a11y.texts",
+              "where": {
+                "op": "exact",
+                "text": "支付方式"
+              },
+              "matchedIndex": "payLabelIdx",
+              "take": "first",
+              "onMissing": "empty"
+            },
+            {
+              "op": "extract",
+              "as": "paySplit",
+              "source": "a11y.texts",
+              "kind": "pddSplitPay",
+              "params": {
+                "labelIndex": "value:payLabelIdx"
+              },
+              "onMissing": "empty"
+            },
+            {
+              "op": "extract",
+              "as": "amount",
+              "source": "a11y.texts",
+              "kind": "builtinMoney",
+              "required": true
+            }
+          ],
+          "emit": {
+            "type": "expense",
+            "amount": "{amount}",
+            "accountFrom": "{paySplit.account?}",
+            "pageKind": "BillDetail",
+            "sourcePolicy": "default"
+          },
+          "examples": [
+            {
+              "name": "合成多账户仅放弃账户",
+              "texts": [
+                "账单详情",
+                "12.00",
+                "支付方式",
+                "合成钱包A：¥5.00",
+                "合成银行卡B：¥7.00"
+              ]
+            }
+          ]
+        }
+      ],
+      "name": "拼多多（示例包名）"
+    }
+  ],
+  "updateUrl": "https://example.invalid/rules-feed/v2/official.json",
+  "checkUpdateUrl": "official.check.json",
+  "author": "Rstar Example",
+  "supportUri": "https://example.invalid/support"
+}
