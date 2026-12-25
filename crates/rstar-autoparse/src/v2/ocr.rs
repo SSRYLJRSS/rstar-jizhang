@@ -321,16 +321,23 @@ pub(crate) fn exec_ocr_step(
             }
         }
         V2OcrAction::SameRowRight { reference } => {
-            budget.charge(1).map_err(StepAbort::Budget)?;
             let Some(idx) = resolve_index(reference, frame, ctx) else {
                 return Ok(OcrStepOutput {
                     value: V2Value::Missing,
                     participating_lines: Vec::new(),
                 });
             };
+            if idx >= event_lines.len() {
+                return Ok(OcrStepOutput {
+                    value: V2Value::Missing,
+                    participating_lines: Vec::new(),
+                });
+            }
             let ordered = OrderedLines::new(event_lines);
             match same_row_right_text(&ordered, idx) {
                 Some((text, mut ls)) => {
+                    let units = u32::try_from(ls.len()).unwrap_or(u32::MAX);
+                    budget.charge(units).map_err(StepAbort::Budget)?;
                     ls.insert(0, idx);
                     Ok(OcrStepOutput {
                         value: V2Value::String(text),
@@ -344,16 +351,22 @@ pub(crate) fn exec_ocr_step(
             }
         }
         V2OcrAction::NextLineBelow { reference } => {
-            budget.charge(1).map_err(StepAbort::Budget)?;
             let Some(idx) = resolve_index(reference, frame, ctx) else {
                 return Ok(OcrStepOutput {
                     value: V2Value::Missing,
                     participating_lines: Vec::new(),
                 });
             };
+            if idx >= event_lines.len() {
+                return Ok(OcrStepOutput {
+                    value: V2Value::Missing,
+                    participating_lines: Vec::new(),
+                });
+            }
             let ordered = OrderedLines::new(event_lines);
             match next_line_below(&ordered, idx) {
                 Some((text, mut ls)) => {
+                    budget.charge(1).map_err(StepAbort::Budget)?;
                     ls.insert(0, idx);
                     Ok(OcrStepOutput {
                         value: V2Value::String(text),
@@ -376,6 +389,12 @@ pub(crate) fn exec_ocr_step(
                     participating_lines: Vec::new(),
                 });
             };
+            if idx >= event_lines.len() {
+                return Ok(OcrStepOutput {
+                    value: V2Value::Missing,
+                    participating_lines: Vec::new(),
+                });
+            }
             let ordered_val = V2Value::Record(Box::new(build_ordered_lines_record(event_lines)));
             let idx_i64 = i64::try_from(idx).unwrap_or(i64::MAX);
             match extend_continuation_lines(
@@ -394,7 +413,7 @@ pub(crate) fn exec_ocr_step(
                 }),
                 None => Ok(OcrStepOutput {
                     value: V2Value::Missing,
-                    participating_lines: Vec::new(),
+                    participating_lines: vec![idx],
                 }),
             }
         }
@@ -517,5 +536,239 @@ mod tests {
         })
         .unwrap();
         assert_eq!(out3.value, V2Value::String("USD".into()));
+    }
+
+    #[test]
+    fn ocr_error_13_variant_priority_and_diag_matrix() {
+        let all: [(OcrParseError, u8, &str, ReasonCode); 13] = [
+            (OcrParseError::NoText, 1, "NoText", ReasonCode::NoText),
+            (
+                OcrParseError::UnsupportedPackage,
+                1,
+                "UnsupportedPackage",
+                ReasonCode::UnsupportedPackage,
+            ),
+            (OcrParseError::ListPage, 1, "ListPage", ReasonCode::ListPage),
+            (
+                OcrParseError::SceneDisabled,
+                2,
+                "scene_disabled",
+                ReasonCode::SceneDisabled,
+            ),
+            (
+                OcrParseError::ModeDisabled,
+                2,
+                "mode_disabled",
+                ReasonCode::ModeDisabled,
+            ),
+            (
+                OcrParseError::MultipleAmounts,
+                3,
+                "MultipleAmounts",
+                ReasonCode::ExtractAmbiguous,
+            ),
+            (
+                OcrParseError::CurrencyAmbiguous,
+                3,
+                "CurrencyAmbiguous",
+                ReasonCode::CurrencyAmbiguous,
+            ),
+            (
+                OcrParseError::DirectionAmbiguous,
+                3,
+                "DirectionAmbiguous",
+                ReasonCode::DirectionAmbiguous,
+            ),
+            (OcrParseError::NoTime, 3, "NoTime", ReasonCode::TimeInvalid),
+            (
+                OcrParseError::NoAmount,
+                3,
+                "NoAmount",
+                ReasonCode::AmountInvalid,
+            ),
+            (
+                OcrParseError::FailedPage,
+                4,
+                "FailedPage",
+                ReasonCode::ValidationFailed,
+            ),
+            (
+                OcrParseError::VersionMismatch,
+                5,
+                "VersionMismatch",
+                ReasonCode::NoRuleMatched,
+            ),
+            (
+                OcrParseError::NoRule,
+                6,
+                "NoRule",
+                ReasonCode::NoRuleMatched,
+            ),
+        ];
+        for (err, prio, name, reason) in all {
+            assert_eq!(ocr_error_priority(err), prio);
+            assert_eq!(ocr_error_diag_name(err), name);
+            assert_eq!(ocr_error_default_reason(err), reason);
+        }
+        // 低优先级不得覆盖高优先级；同级保留首个
+        let mut slot = None;
+        record_ocr_error_slot(
+            &mut slot,
+            OcrParseError::VersionMismatch,
+            ReasonCode::NoRuleMatched,
+        );
+        record_ocr_error_slot(
+            &mut slot,
+            OcrParseError::NoAmount,
+            ReasonCode::AmountInvalid,
+        );
+        record_ocr_error_slot(&mut slot, OcrParseError::NoTime, ReasonCode::TimeInvalid);
+        record_ocr_error_slot(
+            &mut slot,
+            OcrParseError::FailedPage,
+            ReasonCode::ValidationFailed,
+        );
+        assert_eq!(
+            slot,
+            Some((OcrParseError::NoAmount, ReasonCode::AmountInvalid))
+        );
+        record_ocr_error_slot(
+            &mut slot,
+            OcrParseError::SceneDisabled,
+            ReasonCode::SceneDisabled,
+        );
+        assert_eq!(
+            slot,
+            Some((OcrParseError::SceneDisabled, ReasonCode::SceneDisabled))
+        );
+    }
+
+    #[test]
+    fn ocr_step_oob_no_panic_budget_and_continuation_none_b5_b7_n2() {
+        let lines = vec![
+            mk_line("标签", 0, 0, 80, 20, 900),
+            mk_line("右1", 100, 0, 140, 20, 800),
+            mk_line("右2", 150, 0, 200, 20, 850),
+            mk_line("独立末行", 0, 200, 100, 220, 650),
+        ];
+        let frame = BTreeMap::new();
+        let ctx = V2RuntimeCtx::default();
+
+        // B5：SameRowRight / NextLineBelow / Continuation 越界 (== len 与 > len) 返回 Missing 且不 panic 不扣费
+        for ref_idx in [4_i64, 99_i64] {
+            for action in [
+                V2OcrAction::SameRowRight {
+                    reference: V2IndexOrVar::Lit(ref_idx),
+                },
+                V2OcrAction::NextLineBelow {
+                    reference: V2IndexOrVar::Lit(ref_idx),
+                },
+                V2OcrAction::Continuation {
+                    reference: V2IndexOrVar::Lit(ref_idx),
+                    terminal: None,
+                },
+            ] {
+                let mut b = Budget::new_event();
+                let spec = V2OcrSpec {
+                    as_name: "v".into(),
+                    action,
+                };
+                let out = exec_ocr_step(&spec, &lines, None, &frame, &ctx, &mut b, |_, _, _| {
+                    Ok(false)
+                })
+                .unwrap();
+                assert_eq!(out.value, V2Value::Missing);
+                assert!(out.participating_lines.is_empty());
+                assert_eq!(b.rule_used, 0);
+            }
+        }
+
+        // B7：SameRowRight 命中按 len(candidates) 计费（2），未命中计 0
+        let mut b_hit = Budget::new_event();
+        let srr_hit = V2OcrSpec {
+            as_name: "v".into(),
+            action: V2OcrAction::SameRowRight {
+                reference: V2IndexOrVar::Lit(0),
+            },
+        };
+        let out_hit = exec_ocr_step(
+            &srr_hit,
+            &lines,
+            None,
+            &frame,
+            &ctx,
+            &mut b_hit,
+            |_, _, _| Ok(false),
+        )
+        .unwrap();
+        assert_eq!(out_hit.value, V2Value::String("右1 右2".into()));
+        assert_eq!(b_hit.rule_used, 2);
+
+        let mut b_miss = Budget::new_event();
+        let srr_miss = V2OcrSpec {
+            as_name: "v".into(),
+            action: V2OcrAction::SameRowRight {
+                reference: V2IndexOrVar::Lit(3),
+            },
+        };
+        let out_miss = exec_ocr_step(
+            &srr_miss,
+            &lines,
+            None,
+            &frame,
+            &ctx,
+            &mut b_miss,
+            |_, _, _| Ok(false),
+        )
+        .unwrap();
+        assert_eq!(out_miss.value, V2Value::Missing);
+        assert_eq!(b_miss.rule_used, 0);
+
+        let mut b_nlb_miss = Budget::new_event();
+        let nlb_miss = V2OcrSpec {
+            as_name: "v".into(),
+            action: V2OcrAction::NextLineBelow {
+                reference: V2IndexOrVar::Lit(3),
+            },
+        };
+        let out_nlb_miss = exec_ocr_step(
+            &nlb_miss,
+            &lines,
+            None,
+            &frame,
+            &ctx,
+            &mut b_nlb_miss,
+            |_, _, _| Ok(false),
+        )
+        .unwrap();
+        assert_eq!(out_nlb_miss.value, V2Value::Missing);
+        assert_eq!(b_nlb_miss.rule_used, 0);
+
+        // N2：Continuation 无法扩展返回 None 时，仍保留 ref 参与行
+        let mut b_cont = Budget::new_event();
+        // 将该行设为空白文本以触发 extend_continuation_lines 返回 None
+        let empty_lines = vec![mk_line("   ", 0, 0, 50, 20, 400)];
+        let cont_zero = V2OcrSpec {
+            as_name: "v".into(),
+            action: V2OcrAction::Continuation {
+                reference: V2IndexOrVar::Lit(0),
+                terminal: None,
+            },
+        };
+        let out_cont = exec_ocr_step(
+            &cont_zero,
+            &empty_lines,
+            None,
+            &frame,
+            &ctx,
+            &mut b_cont,
+            |_, _, _| Ok(false),
+        )
+        .unwrap();
+        if out_cont.value == V2Value::Missing {
+            assert_eq!(out_cont.participating_lines, vec![0]);
+        } else {
+            assert!(out_cont.participating_lines.contains(&0));
+        }
     }
 }

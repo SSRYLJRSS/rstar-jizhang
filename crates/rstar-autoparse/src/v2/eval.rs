@@ -104,11 +104,24 @@ fn scene_id_for(_pack_id: &str, scene: &str) -> SceneId {
     SceneId::from_scene_str(scene)
 }
 
-fn has_version_evidence(version: &VersionInfo<'_>) -> bool {
-    version.name.is_some_and(|n| !n.trim().is_empty()) || version.code.is_some()
+fn ascii_trim_v1(s: &str) -> &str {
+    s.trim_matches(|c: char| {
+        matches!(
+            c,
+            '\u{0009}' | '\u{000A}' | '\u{000B}' | '\u{000C}' | '\u{000D}' | '\u{0020}'
+        )
+    })
 }
 
-/// v2 版本约束匹配（复用 `V1VersionConstraint::matches_version`）。
+fn has_version_evidence(version: &VersionInfo<'_>) -> bool {
+    version
+        .name
+        .map(ascii_trim_v1)
+        .is_some_and(|n| !n.is_empty())
+        || version.code.is_some_and(|c| c >= 0)
+}
+
+/// v2 版本约束匹配（复用 `V1VersionConstraint::matches_version`，仅用于 OCR 声明序）。
 fn check_rule_version(
     constraint: &V1VersionConstraint,
     version: &VersionInfo<'_>,
@@ -123,8 +136,16 @@ fn check_rule_version(
     (constraint.matches_version(version), false)
 }
 
+/// `a11y`/`notice` 版本组（与 `v1rules::V1VersionGroup` 排序及分组语义一致）。
+struct V2VersionGroup<'a> {
+    id: &'a str,
+    constraint: &'a V1VersionConstraint,
+    first_index: usize,
+    rule_indices: Vec<usize>,
+}
+
 /// `a11y`/`notice` 版本组排序（tier1 names_any → tier2 prefix(标量降序) → tier3 codes/exclude → tier4 none）。
-fn v2_version_group_order(app: &V2CompiledApp) -> Vec<usize> {
+fn v2_version_groups(app: &V2CompiledApp) -> Vec<V2VersionGroup<'_>> {
     let tier = |c: &V1VersionConstraint| -> u8 {
         if !c.names_any.is_empty() {
             1
@@ -140,33 +161,136 @@ fn v2_version_group_order(app: &V2CompiledApp) -> Vec<usize> {
             4
         }
     };
-    let mut group_ids: Vec<(String, u8, usize, usize, Vec<usize>)> = Vec::new();
+    let mut groups: Vec<V2VersionGroup<'_>> = Vec::new();
     for (idx, rule) in app.rules.iter().enumerate() {
-        if let Some(g) = group_ids.iter_mut().find(|g| g.0 == rule.version_group_id) {
-            g.4.push(idx);
+        if let Some(g) = groups.iter_mut().find(|g| g.id == rule.version_group_id) {
+            g.rule_indices.push(idx);
         } else {
-            let t = tier(&rule.version);
-            let pref_len = rule
-                .version
-                .prefix
-                .as_deref()
-                .map(|p| p.chars().count())
-                .unwrap_or(0);
-            group_ids.push((rule.version_group_id.clone(), t, pref_len, idx, vec![idx]));
+            groups.push(V2VersionGroup {
+                id: rule.version_group_id.as_str(),
+                constraint: &rule.version,
+                first_index: idx,
+                rule_indices: vec![idx],
+            });
         }
     }
-    group_ids.sort_by(|a, b| {
-        a.1.cmp(&b.1)
+    groups.sort_by(|a, b| {
+        let ta = tier(a.constraint);
+        let tb = tier(b.constraint);
+        ta.cmp(&tb)
             .then_with(|| {
-                if a.1 == 2 {
-                    b.2.cmp(&a.2)
+                if ta == 2 {
+                    let la = a
+                        .constraint
+                        .prefix
+                        .as_deref()
+                        .map(|p| p.chars().count())
+                        .unwrap_or(0);
+                    let lb = b
+                        .constraint
+                        .prefix
+                        .as_deref()
+                        .map(|p| p.chars().count())
+                        .unwrap_or(0);
+                    lb.cmp(&la)
                 } else {
                     std::cmp::Ordering::Equal
                 }
             })
-            .then_with(|| a.3.cmp(&b.3))
+            .then_with(|| a.first_index.cmp(&b.first_index))
     });
-    group_ids.into_iter().flat_map(|g| g.4).collect()
+    groups
+}
+
+const ZH_EXPENSE_ANCHORS: &[&str] = &[
+    "支付成功",
+    "付款成功",
+    "扣款成功",
+    "消费成功",
+    "已支付",
+    "交易成功",
+    "付款完成",
+];
+const ZH_INCOME_ANCHORS: &[&str] = &["收款成功", "收款到账", "已到账", "已收款", "已存入零钱"];
+const MERCHANT_TRANSFER_INCOME_ANCHORS: &[&str] = &[
+    "商家转账",
+    "收款成功",
+    "收款到账",
+    "已到账",
+    "已收款",
+    "已存入零钱",
+];
+const EN_EXPENSE_ANCHORS: &[&str] = &["Payment Successful", "Payment Completed"];
+const EN_INCOME_ANCHORS: &[&str] = &["Payment Received", "Payment Received Successfully"];
+
+fn tokenize_ascii_alnum_lower(text: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut cur = String::new();
+    for ch in text.chars() {
+        if ch.is_ascii_alphanumeric() {
+            cur.push(ch.to_ascii_lowercase());
+        } else if !cur.is_empty() {
+            tokens.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() {
+        tokens.push(cur);
+    }
+    tokens
+}
+
+fn ocr_en_phrase_matches_guarded(text: &str, phrase: &str) -> bool {
+    let hay = tokenize_ascii_alnum_lower(text);
+    if hay.iter().any(|t| NEGATION_TOKENS.contains(&t.as_str())) {
+        return false;
+    }
+    let ndl = tokenize_ascii_alnum_lower(phrase);
+    !ndl.is_empty() && hay.len() >= ndl.len() && hay.windows(ndl.len()).any(|w| w == ndl)
+}
+
+/// 按规则 id 或非排除行内容选择 OCR 方向锚点集与语言标志（规范 §8.2 / `rule_sim.py:5243-5296`）。
+fn select_ocr_direction_anchors(
+    rule_id: &str,
+    texts: &[String],
+    excluded: &[bool],
+    order: &[usize],
+) -> (&'static [&'static str], &'static [&'static str], bool) {
+    let set = match rule_id {
+        "wechat.ocr.merchant_transfer" => "merchant",
+        "wechat.ocr.pay_detail_en" | "wechat.ocr.receive_detail_en" => "en",
+        "wechat.ocr.pay_detail" | "wechat.ocr.bill_detail" | "alipay.ocr.bill_detail" => "zh",
+        _ => {
+            let has_merchant = order.iter().any(|&i| {
+                !excluded.get(i).copied().unwrap_or(false)
+                    && texts.get(i).is_some_and(|t| t.contains("商家转账"))
+            });
+            if has_merchant {
+                "merchant"
+            } else {
+                let has_en = order.iter().any(|&i| {
+                    if excluded.get(i).copied().unwrap_or(false) {
+                        return false;
+                    }
+                    texts.get(i).is_some_and(|t| {
+                        EN_EXPENSE_ANCHORS
+                            .iter()
+                            .chain(EN_INCOME_ANCHORS.iter())
+                            .any(|anchor| ocr_en_phrase_matches_guarded(t, anchor))
+                    })
+                });
+                if has_en {
+                    "en"
+                } else {
+                    "zh"
+                }
+            }
+        }
+    };
+    match set {
+        "merchant" => (ZH_EXPENSE_ANCHORS, MERCHANT_TRANSFER_INCOME_ANCHORS, false),
+        "en" => (EN_EXPENSE_ANCHORS, EN_INCOME_ANCHORS, true),
+        _ => (ZH_EXPENSE_ANCHORS, ZH_INCOME_ANCHORS, false),
+    }
 }
 
 fn ocr_line_to_value(l: &OcrLine) -> V2Value {
@@ -299,7 +423,6 @@ fn match_text_pred(
     guard: bool,
     budget: &mut Budget,
 ) -> Result<bool, BudgetScope> {
-    budget.charge(1)?;
     let h = fold_ascii(hay, ci);
     let n = fold_ascii(needle, ci);
     match op {
@@ -340,6 +463,18 @@ fn eval_when_atom(
     frame: &BTreeMap<String, V2Value>,
     budget: &mut Budget,
 ) -> Result<bool, BudgetScope> {
+    eval_when_atom_inner(atom, elem_opt, ev, defs, frame, budget, None)
+}
+
+fn eval_when_atom_inner(
+    atom: &V2WhenAtom,
+    elem_opt: Option<&V2Value>,
+    ev: &EventView<'_>,
+    defs: &V2CompiledDefs,
+    frame: &BTreeMap<String, V2Value>,
+    budget: &mut Budget,
+    participating: Option<&mut Vec<usize>>,
+) -> Result<bool, BudgetScope> {
     match atom {
         V2WhenAtom::Text {
             source,
@@ -360,53 +495,65 @@ fn eval_when_atom(
                     resolve_source(&def_src, ev, defs, frame, budget)?
                 }
             };
-            let is_absent = matches!(
+            let is_neg = matches!(
                 op,
                 V2TextPredOp::AbsentExact
                     | V2TextPredOp::AbsentContains
                     | V2TextPredOp::AbsentPrefix
+                    | V2TextPredOp::NotPrefix
+                    | V2TextPredOp::NotContains
             );
-            let is_neg_scalar = matches!(op, V2TextPredOp::NotPrefix | V2TextPredOp::NotContains);
-            match val {
-                V2Value::Missing => Ok(is_absent || is_neg_scalar),
-                V2Value::Array(items) => {
-                    let mut any_hit = false;
-                    for item in &items {
-                        if let Some(s) = elem_as_text(item) {
-                            if match_text_pred(
-                                s,
-                                *op,
-                                text,
-                                *ascii_case_insensitive,
-                                *ocr_negation_guard,
-                                budget,
-                            )? {
-                                any_hit = true;
-                                break;
-                            }
-                        }
-                    }
-                    Ok(if is_absent { !any_hit } else { any_hit })
-                }
-                other => {
-                    let Some(s) = elem_as_text(&other) else {
-                        return Ok(is_absent || is_neg_scalar);
-                    };
-                    let hit = match_text_pred(
-                        s,
-                        *op,
-                        text,
-                        *ascii_case_insensitive,
-                        *ocr_negation_guard,
-                        budget,
-                    )?;
-                    Ok(if is_absent || is_neg_scalar {
-                        !hit
-                    } else {
-                        hit
+            let entries: Vec<(String, Option<usize>)> = match val {
+                V2Value::Missing => Vec::new(),
+                V2Value::Array(items) => items
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, item)| {
+                        let idx = (ev.mode == RuleMode::Ocr
+                            && matches!(
+                                item,
+                                V2Value::Record(r) if matches!(r.as_ref(), V2Record::OcrLine { .. })
+                            ))
+                        .then_some(i);
+                        elem_as_text(item).map(|s| (s.to_string(), idx))
                     })
+                    .collect(),
+                other => elem_as_text(&other)
+                    .map(|s| vec![(s.to_string(), None)])
+                    .unwrap_or_default(),
+            };
+            let units = u32::try_from(entries.len().max(1)).unwrap_or(u32::MAX);
+            budget.charge(units)?;
+            if entries.is_empty() {
+                return Ok(is_neg);
+            }
+            let mut matched_any = false;
+            let mut first_hit_idx: Option<usize> = None;
+            for (entry_text, idx_opt) in &entries {
+                let hit = match_text_pred(
+                    entry_text,
+                    *op,
+                    text,
+                    *ascii_case_insensitive,
+                    *ocr_negation_guard,
+                    budget,
+                )?;
+                if hit {
+                    if !matched_any {
+                        first_hit_idx = *idx_opt;
+                    }
+                    matched_any = true;
+                    if !is_neg {
+                        break;
+                    }
                 }
             }
+            if matched_any && !is_neg {
+                if let (Some(i), Some(p)) = (first_hit_idx, participating) {
+                    p.push(i);
+                }
+            }
+            Ok(if is_neg { !matched_any } else { matched_any })
         }
         V2WhenAtom::InList {
             source,
@@ -562,26 +709,11 @@ fn eval_v1_cond(
     Ok(match cond {
         V2WhenV1Cond::Text(needle) => texts.iter().any(|t| t.contains(needle.as_str())),
         V2WhenV1Cond::Pair { label, value } => {
-            for (i, t) in texts.iter().enumerate() {
-                if let Some(pos) = t.find(label.as_str()) {
-                    match value.as_deref() {
-                        None => return Ok(true),
-                        Some("sameLine") => {
-                            let rem = t[pos + label.len()..].trim();
-                            if !rem.is_empty() {
-                                return Ok(true);
-                            }
-                        }
-                        Some("nextLine" | "nextText") => {
-                            if texts.get(i + 1).is_some_and(|n| !n.trim().is_empty()) {
-                                return Ok(true);
-                            }
-                        }
-                        Some(_) => return Ok(true),
-                    }
-                }
+            let take = value.as_deref().unwrap_or("nextLine");
+            if !matches!(take, "sameLine" | "nextLine" | "nextText") {
+                return Ok(false);
             }
-            false
+            crate::v1rules::label_value(texts, label, take).is_some()
         }
     })
 }
@@ -637,26 +769,45 @@ fn eval_when_v1(
     Ok(true)
 }
 
-fn eval_when_comb(
+fn eval_when_comb_inner(
     comb: &V2WhenComb,
     elem_opt: Option<&V2Value>,
     ev: &EventView<'_>,
     defs: &V2CompiledDefs,
     frame: &BTreeMap<String, V2Value>,
     budget: &mut Budget,
+    mut participating: Option<&mut Vec<usize>>,
 ) -> Result<bool, BudgetScope> {
     if let Some(inner) = &comb.not {
-        return Ok(!eval_when(inner, elem_opt, ev, defs, frame, budget)?);
+        return Ok(!eval_when_inner(
+            inner, elem_opt, ev, defs, frame, budget, None,
+        )?);
     }
     for c in &comb.all {
-        if !eval_when(c, elem_opt, ev, defs, frame, budget)? {
+        if !eval_when_inner(
+            c,
+            elem_opt,
+            ev,
+            defs,
+            frame,
+            budget,
+            participating.as_deref_mut(),
+        )? {
             return Ok(false);
         }
     }
     if !comb.any.is_empty() {
         let mut ok = false;
         for c in &comb.any {
-            if eval_when(c, elem_opt, ev, defs, frame, budget)? {
+            if eval_when_inner(
+                c,
+                elem_opt,
+                ev,
+                defs,
+                frame,
+                budget,
+                participating.as_deref_mut(),
+            )? {
                 ok = true;
                 break;
             }
@@ -666,11 +817,32 @@ fn eval_when_comb(
         }
     }
     for c in &comb.none {
-        if eval_when(c, elem_opt, ev, defs, frame, budget)? {
+        if eval_when_inner(c, elem_opt, ev, defs, frame, budget, None)? {
             return Ok(false);
         }
     }
     Ok(true)
+}
+
+fn eval_when_inner(
+    cond: &V2When,
+    elem_opt: Option<&V2Value>,
+    ev: &EventView<'_>,
+    defs: &V2CompiledDefs,
+    frame: &BTreeMap<String, V2Value>,
+    budget: &mut Budget,
+    participating: Option<&mut Vec<usize>>,
+) -> Result<bool, BudgetScope> {
+    match cond {
+        V2When::AlwaysTrue => Ok(true),
+        V2When::V1(v1) => eval_when_v1(v1, ev, budget),
+        V2When::Comb(comb) => {
+            eval_when_comb_inner(comb, elem_opt, ev, defs, frame, budget, participating)
+        }
+        V2When::Atom(atom) => {
+            eval_when_atom_inner(atom, elem_opt, ev, defs, frame, budget, participating)
+        }
+    }
 }
 
 /// 求值 `when` 条件树（根级或元素级）。
@@ -682,15 +854,7 @@ pub(crate) fn eval_when(
     frame: &BTreeMap<String, V2Value>,
     budget: &mut Budget,
 ) -> Result<bool, BudgetScope> {
-    match cond {
-        V2When::AlwaysTrue => {
-            budget.charge(1)?;
-            Ok(true)
-        }
-        V2When::V1(v1) => eval_when_v1(v1, ev, budget),
-        V2When::Comb(comb) => eval_when_comb(comb, elem_opt, ev, defs, frame, budget),
-        V2When::Atom(atom) => eval_when_atom(atom, elem_opt, ev, defs, frame, budget),
-    }
+    eval_when_inner(cond, elem_opt, ev, defs, frame, budget, None)
 }
 
 /// 规则步骤执行终止信号。
@@ -787,17 +951,27 @@ fn eval_steps(
                     let Ok(idx) = usize::try_from(idx_i64) else {
                         return Ok(None);
                     };
+                    if idx >= ev.ocr_lines.len() {
+                        return Ok(None);
+                    }
                     let ord = OrderedLines::new(ev.ocr_lines);
                     match kind {
                         V2OcrAnchorKind::SameRowRight => {
-                            b.charge(1)?;
-                            Ok(same_row_right_text(&ord, idx)
-                                .map(|(t, ls)| (ls.first().copied().unwrap_or(idx), t)))
+                            if let Some((t, ls)) = same_row_right_text(&ord, idx) {
+                                let units = u32::try_from(ls.len()).unwrap_or(u32::MAX);
+                                b.charge(units)?;
+                                Ok(Some((ls.first().copied().unwrap_or(idx), t)))
+                            } else {
+                                Ok(None)
+                            }
                         }
                         V2OcrAnchorKind::NextLineBelow => {
-                            b.charge(1)?;
-                            Ok(next_line_below(&ord, idx)
-                                .map(|(t, ls)| (ls.first().copied().unwrap_or(idx), t)))
+                            if let Some((t, ls)) = next_line_below(&ord, idx) {
+                                b.charge(1)?;
+                                Ok(Some((ls.first().copied().unwrap_or(idx), t)))
+                            } else {
+                                Ok(None)
+                            }
                         }
                         V2OcrAnchorKind::Continuation => {
                             let ord_val =
@@ -1064,17 +1238,18 @@ fn eval_steps(
                 } else {
                     None
                 };
-                let ocr_ctx =
-                    ocr_dir_bundle
-                        .as_ref()
-                        .map(|(texts, excluded, order)| OcrDirectionCtx {
-                            ordered_texts: texts,
-                            excluded,
-                            order: Some(order.as_slice()),
-                            expense_anchors: &["支付成功", "付款成功", "扣款成功", "交易成功"],
-                            income_anchors: &["收款成功", "收款到账", "已到账", "已收款"],
-                            english: false,
-                        });
+                let ocr_ctx = ocr_dir_bundle.as_ref().map(|(texts, excluded, order)| {
+                    let (expense_anchors, income_anchors, english) =
+                        select_ocr_direction_anchors(&rule.id, texts, excluded, order);
+                    OcrDirectionCtx {
+                        ordered_texts: texts,
+                        excluded,
+                        order: Some(order.as_slice()),
+                        expense_anchors,
+                        income_anchors,
+                        english,
+                    }
+                });
                 match exec_direction(
                     spec,
                     src_val.as_ref(),
@@ -1217,7 +1392,15 @@ fn eval_steps(
             V2Step::Validate(spec) => {
                 let frame_ro = frame.clone();
                 let res = exec_validate(spec, defs, &frame_ro, &ev.runtime, budget, |cond, b| {
-                    eval_when(cond, None, ev, defs, &frame_ro, b)
+                    eval_when_inner(
+                        cond,
+                        None,
+                        ev,
+                        defs,
+                        &frame_ro,
+                        b,
+                        (ev.mode == RuleMode::Ocr).then_some(&mut *participating),
+                    )
                 });
                 match res {
                     Ok(ValidateOutcome::Passed) => {}
@@ -1260,7 +1443,15 @@ fn eval_steps(
                 }
             }
             V2Step::Branch(br) => {
-                let cond_ok = match eval_when(&br.when, None, ev, defs, frame, budget) {
+                let cond_ok = match eval_when_inner(
+                    &br.when,
+                    None,
+                    ev,
+                    defs,
+                    frame,
+                    budget,
+                    (ev.mode == RuleMode::Ocr).then_some(&mut *participating),
+                ) {
                     Ok(v) => v,
                     Err(scope) => {
                         return RuleFlow::Abort {
@@ -1350,12 +1541,13 @@ fn eval_single_rule(
     version_unknown: bool,
     ev: &EventView<'_>,
     defs: &V2CompiledDefs,
+    initial_participating: Vec<usize>,
     ocr_slot: &mut Option<(OcrParseError, ReasonCode)>,
     budget: &mut Budget,
 ) -> RuleFlow {
     let scene_id = scene_id_for(pack_id, &rule.scene);
     let mut frame = BTreeMap::new();
-    let mut participating = Vec::new();
+    let mut participating = initial_participating;
     match eval_steps(
         &rule.steps,
         pack_id,
@@ -1426,7 +1618,93 @@ fn eval_a11y_or_notice(
     trace: &mut V2EvalTrace,
 ) -> EvalOutcome {
     let ignore_version = overrides.ignore_version(ev.package);
-    for app in &pack.apps {
+    let eval_one_rule = |rule: &V2CompiledRule,
+                         ver_unknown: bool,
+                         budget: &mut Budget,
+                         trace: &mut V2EvalTrace|
+     -> Option<EvalOutcome> {
+        budget.begin_rule();
+        let frame = BTreeMap::new();
+        let when_ok = match eval_when(&rule.when, None, ev, &pack.defs, &frame, budget) {
+            Ok(v) => v,
+            Err(scope) => {
+                trace.diag_events.push(V2DiagEvent {
+                    rule_id: rule.id.clone(),
+                    reason_code: ReasonCode::BudgetExceeded,
+                    reason_text: None,
+                    budget_scope: Some(scope),
+                });
+                trace.last_reason_code = Some(ReasonCode::BudgetExceeded);
+                if matches!(scope, BudgetScope::Pack | BudgetScope::Event) {
+                    return Some(EvalOutcome::Continue);
+                }
+                return None;
+            }
+        };
+        if !when_ok {
+            return None;
+        }
+        // 禁用不预跳过（§5.1）：先正常求值规则，命中后由 I5 调用 apply_override_block。
+        let mut slot = None;
+        match eval_single_rule(
+            &pack.id,
+            rule,
+            ver_unknown,
+            ev,
+            &pack.defs,
+            Vec::new(),
+            &mut slot,
+            budget,
+        ) {
+            RuleFlow::Matched(res) => {
+                trace.matched_rule_id = Some(res.rule_id.clone());
+                trace.scene_id = Some(res.scene_id.clone());
+                trace.version_unknown = res.version_unknown;
+                Some(EvalOutcome::Matched(res))
+            }
+            RuleFlow::Stop {
+                stop_token,
+                reason_code,
+                reason_text,
+                ..
+            } => {
+                trace.matched_rule_id = Some(rule.id.clone());
+                trace.scene_id = Some(scene_id_for(&pack.id, &rule.scene));
+                trace.last_reason_code = Some(reason_code);
+                trace.last_reason_text = reason_text.clone();
+                trace.diag_events.push(V2DiagEvent {
+                    rule_id: rule.id.clone(),
+                    reason_code,
+                    reason_text,
+                    budget_scope: None,
+                });
+                Some(EvalOutcome::Stop(stop_token))
+            }
+            RuleFlow::Abort {
+                reason_code,
+                reason_text,
+                budget_scope,
+                ..
+            } => {
+                trace.last_reason_code = Some(reason_code);
+                trace.last_reason_text = reason_text.clone();
+                trace.diag_events.push(V2DiagEvent {
+                    rule_id: rule.id.clone(),
+                    reason_code,
+                    reason_text,
+                    budget_scope,
+                });
+                if matches!(budget_scope, Some(BudgetScope::Pack | BudgetScope::Event)) {
+                    Some(EvalOutcome::Continue)
+                } else {
+                    None
+                }
+            }
+            RuleFlow::Done => None,
+        }
+    };
+
+    for (app_index, app) in pack.apps.iter().enumerate() {
         if !app
             .package_names
             .iter()
@@ -1434,90 +1712,67 @@ fn eval_a11y_or_notice(
         {
             continue;
         }
-        for rule_idx in v2_version_group_order(app) {
-            let rule = &app.rules[rule_idx];
-            if rule.mode != ev.mode {
-                continue;
-            }
-            budget.begin_rule();
-            let (ver_ok, ver_unknown) = check_rule_version(&rule.version, version, ignore_version);
-            if !ver_ok {
-                continue;
-            }
-            let frame = BTreeMap::new();
-            let when_ok = match eval_when(&rule.when, None, ev, &pack.defs, &frame, budget) {
-                Ok(v) => v,
-                Err(scope) => {
-                    trace.diag_events.push(V2DiagEvent {
-                        rule_id: rule.id.clone(),
-                        reason_code: ReasonCode::BudgetExceeded,
-                        reason_text: None,
-                        budget_scope: Some(scope),
-                    });
-                    trace.last_reason_code = Some(ReasonCode::BudgetExceeded);
-                    if matches!(scope, BudgetScope::Pack | BudgetScope::Event) {
-                        return EvalOutcome::Continue;
-                    }
+        let app_key = format!("sub:{}:{}", pack.id, app_index);
+        let groups = v2_version_groups(app);
+        let stored = overrides.version_group_scoped(&app_key);
+        let manual_group = stored.and_then(|id| groups.iter().find(|g| g.id == id));
+
+        if ignore_version {
+            for rule in &app.rules {
+                if rule.mode != ev.mode {
                     continue;
                 }
-            };
-            if !when_ok {
-                continue;
+                if let Some(outcome) = eval_one_rule(rule, false, budget, trace) {
+                    return outcome;
+                }
             }
-            // 禁用不预跳过（§5.1）：先正常求值规则，命中后由 I5 调用 apply_override_block。
-            let mut slot = None;
-            match eval_single_rule(
-                &pack.id,
-                rule,
-                ver_unknown,
-                ev,
-                &pack.defs,
-                &mut slot,
-                budget,
-            ) {
-                RuleFlow::Matched(res) => {
-                    trace.matched_rule_id = Some(res.rule_id.clone());
-                    trace.scene_id = Some(res.scene_id.clone());
-                    trace.version_unknown = res.version_unknown;
-                    return EvalOutcome::Matched(res);
+            continue;
+        }
+
+        if let Some(group) = manual_group {
+            for &idx in &group.rule_indices {
+                let rule = &app.rules[idx];
+                if rule.mode != ev.mode {
+                    continue;
                 }
-                RuleFlow::Stop {
-                    stop_token,
-                    reason_code,
-                    reason_text,
-                    ..
-                } => {
-                    trace.matched_rule_id = Some(rule.id.clone());
-                    trace.scene_id = Some(scene_id_for(&pack.id, &rule.scene));
-                    trace.last_reason_code = Some(reason_code);
-                    trace.last_reason_text = reason_text.clone();
-                    trace.diag_events.push(V2DiagEvent {
-                        rule_id: rule.id.clone(),
-                        reason_code,
-                        reason_text,
-                        budget_scope: None,
-                    });
-                    return EvalOutcome::Stop(stop_token);
+                if let Some(outcome) = eval_one_rule(rule, false, budget, trace) {
+                    return outcome;
                 }
-                RuleFlow::Abort {
-                    reason_code,
-                    reason_text,
-                    budget_scope,
-                    ..
-                } => {
-                    trace.last_reason_code = Some(reason_code);
-                    trace.last_reason_text = reason_text.clone();
-                    trace.diag_events.push(V2DiagEvent {
-                        rule_id: rule.id.clone(),
-                        reason_code,
-                        reason_text,
-                        budget_scope,
-                    });
-                    if matches!(budget_scope, Some(BudgetScope::Pack | BudgetScope::Event)) {
-                        return EvalOutcome::Continue;
-                    }
+            }
+            return EvalOutcome::Continue;
+        }
+
+        // 无有效手动（无存储或 stale）：自动评估；缺版本证据只匹配 none 组（对齐 v1rules.rs:2255-2292）。
+        let candidate_groups: Vec<&V2VersionGroup<'_>> = groups
+            .iter()
+            .filter(|g| g.rule_indices.iter().any(|&i| app.rules[i].mode == ev.mode))
+            .collect();
+        if candidate_groups.is_empty() {
+            continue;
+        }
+        let matching_groups: Vec<&V2VersionGroup<'_>> = candidate_groups
+            .iter()
+            .copied()
+            .filter(|g| g.constraint.matches_version(version))
+            .collect();
+        if matching_groups.is_empty() {
+            continue;
+        }
+        let missing_evidence = candidate_groups
+            .iter()
+            .any(|g| !g.constraint.is_any() && g.constraint.missing_evidence(version));
+        for group in matching_groups {
+            let none_group = group.constraint.is_any();
+            for &idx in &group.rule_indices {
+                let rule = &app.rules[idx];
+                if rule.mode != ev.mode {
+                    continue;
                 }
-                RuleFlow::Done => {}
+                if let Some(outcome) =
+                    eval_one_rule(rule, none_group && missing_evidence, budget, trace)
+                {
+                    return outcome;
+                }
             }
         }
     }
@@ -1658,7 +1913,16 @@ pub(crate) fn eval_ocr_with_trace(
             }
             budget.begin_rule();
             let frame = BTreeMap::new();
-            let when_ok = match eval_when(&rule.when, None, &ev, &pack.defs, &frame, budget) {
+            let mut when_participating = Vec::new();
+            let when_ok = match eval_when_inner(
+                &rule.when,
+                None,
+                &ev,
+                &pack.defs,
+                &frame,
+                budget,
+                Some(&mut when_participating),
+            ) {
                 Ok(v) => v,
                 Err(scope) => {
                     trace.last_reason_code = Some(ReasonCode::BudgetExceeded);
@@ -1709,6 +1973,7 @@ pub(crate) fn eval_ocr_with_trace(
                 ver_unknown,
                 &ev,
                 &pack.defs,
+                when_participating,
                 &mut ocr_slot,
                 budget,
             ) {
@@ -2036,5 +2301,392 @@ mod tests {
         assert_eq!(out, EvalOutcome::Stop("自定义阻断".to_string()));
         assert_eq!(tr.last_reason_code, Some(ReasonCode::StoppedByRule));
         assert_eq!(tr.last_reason_text.as_deref(), Some("自定义阻断"));
+    }
+
+    #[test]
+    fn eval_when_array_not_contains_prefix_and_budget_b1_b7() {
+        let texts = vec!["foo".to_string(), "退款中".to_string(), "bar".to_string()];
+        let ev = EventView {
+            mode: RuleMode::A11y,
+            package: "com.tencent.mm",
+            activity: None,
+            texts: &texts,
+            extra_activities: &[],
+            ocr_lines: &[],
+            runtime: V2RuntimeCtx::default(),
+        };
+        let defs = V2CompiledDefs::default();
+        let frame = BTreeMap::new();
+
+        // B7：AlwaysTrue 不扣预算
+        let mut b_true = Budget::new_event();
+        assert!(eval_when(&V2When::AlwaysTrue, None, &ev, &defs, &frame, &mut b_true).unwrap());
+        assert_eq!(b_true.rule_used, 0);
+
+        // B1：数组源 notContains / notPrefix 命中任一元素应返回 false，且一次 charge(len)
+        let nc_hit = V2When::Atom(Box::new(V2WhenAtom::Text {
+            source: Some(V2SourceSpec::A11yTexts),
+            op: V2TextPredOp::NotContains,
+            text: "退款".into(),
+            ascii_case_insensitive: false,
+            ocr_negation_guard: false,
+        }));
+        let mut b_nc = Budget::new_event();
+        assert!(!eval_when(&nc_hit, None, &ev, &defs, &frame, &mut b_nc).unwrap());
+        assert_eq!(b_nc.rule_used, 3);
+
+        let nc_miss = V2When::Atom(Box::new(V2WhenAtom::Text {
+            source: Some(V2SourceSpec::A11yTexts),
+            op: V2TextPredOp::NotContains,
+            text: "不存在".into(),
+            ascii_case_insensitive: false,
+            ocr_negation_guard: false,
+        }));
+        let mut b_nc_miss = Budget::new_event();
+        assert!(eval_when(&nc_miss, None, &ev, &defs, &frame, &mut b_nc_miss).unwrap());
+        assert_eq!(b_nc_miss.rule_used, 3);
+
+        let np_hit = V2When::Atom(Box::new(V2WhenAtom::Text {
+            source: Some(V2SourceSpec::A11yTexts),
+            op: V2TextPredOp::NotPrefix,
+            text: "ba".into(),
+            ascii_case_insensitive: false,
+            ocr_negation_guard: false,
+        }));
+        let mut b_np = Budget::new_event();
+        assert!(!eval_when(&np_hit, None, &ev, &defs, &frame, &mut b_np).unwrap());
+        assert_eq!(b_np.rule_used, 3);
+
+        // 命中首项 contains 也应一次 charge(max(1, len(entries)))
+        let c_first = V2When::Atom(Box::new(V2WhenAtom::Text {
+            source: Some(V2SourceSpec::A11yTexts),
+            op: V2TextPredOp::Contains,
+            text: "foo".into(),
+            ascii_case_insensitive: false,
+            ocr_negation_guard: false,
+        }));
+        let mut b_c = Budget::new_event();
+        assert!(eval_when(&c_first, None, &ev, &defs, &frame, &mut b_c).unwrap());
+        assert_eq!(b_c.rule_used, 3);
+
+        // 空数组 absent/not* 返回 true 且 charge(max(1, 0)) == 1
+        let empty_ev = EventView { texts: &[], ..ev };
+        let mut b_empty = Budget::new_event();
+        assert!(eval_when(&nc_hit, None, &empty_ev, &defs, &frame, &mut b_empty).unwrap());
+        assert_eq!(b_empty.rule_used, 1);
+    }
+
+    #[test]
+    fn eval_ocr_when_participating_lines_affect_min_conf_b2() {
+        let json = r#"{
+          "schema": 2, "id": "test.ocr.when_conf", "name": "OCR", "version": 1, "minEngine": 2,
+          "apps": [{
+            "packageNames": ["com.tencent.mm"],
+            "scenes": [{ "id": "s_ocr", "name": "OCR" }],
+            "rules": [{
+              "id": "r1", "mode": "ocr", "scene": "s_ocr",
+              "when": { "source": "ocr.lines", "op": "contains", "text": "锚点低置信" },
+              "steps": [
+                { "op": "extract", "as": "amt", "source": "ocr.lines", "kind": "standaloneAmount" },
+                { "op": "time", "as": "tm", "source": "ocr.lines", "kind": "builtinPage" }
+              ],
+              "emit": { "type": "expense", "amount": "{amt.cents}", "currency": "CNY", "time": "{tm.epochMs}", "timeFallback": "reject" }
+            }]
+          }]
+        }"#;
+        let pack = compile_v2_pack(&crate::v1json::parse(json).unwrap()).unwrap();
+        let lines = vec![
+            OcrLine {
+                text: "锚点低置信".into(),
+                left: 0,
+                top: 0,
+                right: 100,
+                bottom: 20,
+                conf_permille: 420,
+            },
+            OcrLine {
+                text: "¥15.00".into(),
+                left: 0,
+                top: 40,
+                right: 100,
+                bottom: 60,
+                conf_permille: 950,
+            },
+            OcrLine {
+                text: "支付时间 2026-01-02 10:00:00".into(),
+                left: 0,
+                top: 80,
+                right: 200,
+                bottom: 100,
+                conf_permille: 920,
+            },
+        ];
+        let input = OcrInput {
+            package: "com.tencent.mm",
+            version: VersionInfo::default(),
+            lines: &lines,
+            now_ms: 1_760_000_000_000,
+            utc_offset_ms: 28_800_000,
+            hour: 10,
+        };
+        let mut b = Budget::new_event();
+        match eval_ocr(&pack, &input, &Overrides::default(), &mut b) {
+            V2OcrEvalOutcome::Matched(r) => {
+                assert!(r.participating_lines.contains(&0));
+                assert_eq!(r.min_conf_permille, 420);
+                assert!(r.low_confidence);
+            }
+            other => panic!("expected Matched, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn eval_version_group_missing_evidence_and_manual_override_b3() {
+        let json = r#"{
+          "schema": 2, "id": "test.vg", "name": "VG", "version": 1, "minEngine": 2,
+          "apps": [{
+            "packageNames": ["com.tencent.mm"],
+            "scenes": [{ "id": "s1", "name": "S1" }],
+            "rules": [
+              {
+                "id": "r_v8", "mode": "a11y", "scene": "s1",
+                "version": { "names": { "prefix": "8.0." } },
+                "when": {},
+                "steps": [{ "op": "extract", "as": "amt", "source": "a11y.texts", "kind": "builtinMoney" }],
+                "emit": { "type": "expense", "amount": "{amt}" }
+              },
+              {
+                "id": "r_none", "mode": "a11y", "scene": "s1",
+                "when": {},
+                "steps": [{ "op": "extract", "as": "amt", "source": "a11y.texts", "kind": "builtinMoney" }],
+                "emit": { "type": "expense", "amount": "{amt}" }
+              }
+            ]
+          }]
+        }"#;
+        let pack = compile_v2_pack(&crate::v1json::parse(json).unwrap()).unwrap();
+        let texts = vec!["¥9.99".to_string()];
+
+        // 缺证据（含负 code / 纯 ASCII 空白 name）只能执行 none 组且 version_unknown == true
+        let input_missing = PageInput {
+            package: "com.tencent.mm",
+            activity: "",
+            texts: &texts,
+            now_ms: 1_760_000_000_000,
+            hour: 12,
+            utc_offset_ms: 28_800_000,
+            version: VersionInfo {
+                name: Some("   "),
+                code: Some(-1),
+            },
+            extra_ali_activities: &[],
+        };
+        let mut b = Budget::new_event();
+        match eval_a11y(&pack, &input_missing, &[], &Overrides::default(), &mut b) {
+            EvalOutcome::Matched(r) => {
+                assert_eq!(r.rule_id, "r_none");
+                assert!(r.version_unknown);
+            }
+            other => panic!("expected Matched r_none, got {other:?}"),
+        }
+
+        // 有匹配版本证据时走 tier2 prefix 组且 version_unknown == false
+        let input_v8 = PageInput {
+            version: VersionInfo {
+                name: Some("8.0.50"),
+                code: None,
+            },
+            ..input_missing
+        };
+        let mut b2 = Budget::new_event();
+        match eval_a11y(&pack, &input_v8, &[], &Overrides::default(), &mut b2) {
+            EvalOutcome::Matched(r) => {
+                assert_eq!(r.rule_id, "r_v8");
+                assert!(!r.version_unknown);
+            }
+            other => panic!("expected Matched r_v8, got {other:?}"),
+        }
+
+        // 手动 overrides.version_group_scoped 强制选 none 组（即使版本匹配 8.0.50，version_unknown == false）
+        let none_gid = pack.apps[0].rules[1].version_group_id.clone();
+        let ov = Overrides {
+            loaded: true,
+            apps: Vec::new(),
+            scenes: Vec::new(),
+            version_groups: vec![crate::overrides::VersionGroupOverride {
+                app_key: "sub:test.vg:0".into(),
+                group_id: none_gid,
+            }],
+        };
+        let mut b3 = Budget::new_event();
+        match eval_a11y(&pack, &input_v8, &[], &ov, &mut b3) {
+            EvalOutcome::Matched(r) => {
+                assert_eq!(r.rule_id, "r_none");
+                assert!(!r.version_unknown);
+            }
+            other => panic!("expected manual override r_none, got {other:?}"),
+        }
+
+        // stale group_id 回退自动匹配
+        let ov_stale = Overrides {
+            loaded: true,
+            apps: Vec::new(),
+            scenes: Vec::new(),
+            version_groups: vec![crate::overrides::VersionGroupOverride {
+                app_key: "sub:test.vg:0".into(),
+                group_id: "0".repeat(64),
+            }],
+        };
+        let mut b4 = Budget::new_event();
+        match eval_a11y(&pack, &input_v8, &[], &ov_stale, &mut b4) {
+            EvalOutcome::Matched(r) => {
+                assert_eq!(r.rule_id, "r_v8");
+                assert!(!r.version_unknown);
+            }
+            other => panic!("expected stale fallback r_v8, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn ocr_direction_anchor_sets_and_empty_lines_b4_n4() {
+        let ord = [0usize];
+        let excl = [false];
+        // ZH 规则集含消费成功/已支付/付款完成/已存入零钱
+        let t_zh = vec!["消费成功".to_string()];
+        let (exp, inc, en) =
+            select_ocr_direction_anchors("wechat.ocr.pay_detail", &t_zh, &excl, &ord);
+        assert!(!en);
+        assert!(exp.contains(&"消费成功"));
+        assert!(exp.contains(&"已支付"));
+        assert!(exp.contains(&"付款完成"));
+        assert!(inc.contains(&"已存入零钱"));
+
+        // merchant_transfer 规则集含商家转账收入锚点
+        let (m_exp, m_inc, m_en) =
+            select_ocr_direction_anchors("wechat.ocr.merchant_transfer", &t_zh, &excl, &ord);
+        assert!(!m_en);
+        assert!(m_exp.contains(&"付款完成"));
+        assert!(m_inc.contains(&"商家转账"));
+        assert!(m_inc.contains(&"已存入零钱"));
+
+        // EN 规则集 english=true
+        let (e_exp, e_inc, e_en) =
+            select_ocr_direction_anchors("wechat.ocr.pay_detail_en", &t_zh, &excl, &ord);
+        assert!(e_en);
+        assert!(e_exp.contains(&"Payment Successful"));
+        assert!(e_exp.contains(&"Payment Completed"));
+        assert!(e_inc.contains(&"Payment Received"));
+        assert!(e_inc.contains(&"Payment Received Successfully"));
+
+        // 未知规则 id 按内容回退：商家转账 / EN（含否定词守卫） / ZH
+        let t_mt = vec!["商家转账到账".to_string()];
+        let (_, inc_fb_mt, en_fb_mt) =
+            select_ocr_direction_anchors("custom.rule", &t_mt, &excl, &ord);
+        assert!(!en_fb_mt && inc_fb_mt.contains(&"商家转账"));
+
+        let t_en_ok = vec!["Payment Received".to_string()];
+        let (_, _, en_fb_ok) = select_ocr_direction_anchors("custom.rule", &t_en_ok, &excl, &ord);
+        assert!(en_fb_ok);
+
+        let t_en_neg = vec!["Payment Received failed".to_string()];
+        let (_, _, en_fb_neg) = select_ocr_direction_anchors("custom.rule", &t_en_neg, &excl, &ord);
+        assert!(!en_fb_neg);
+
+        // N4：空行事件下 OCR direction 策略应走缺失/歧义路径且不 panic
+        let json = r#"{
+          "schema": 2, "id": "test.ocr.dir_empty", "name": "DirEmpty", "version": 1, "minEngine": 2,
+          "apps": [{
+            "packageNames": ["com.tencent.mm"],
+            "scenes": [{ "id": "s_ocr", "name": "OCR" }],
+            "rules": [{
+              "id": "wechat.ocr.pay_detail_en", "mode": "ocr", "scene": "s_ocr",
+              "when": {},
+              "steps": [
+                { "op": "direction", "as": "dir", "strategy": "ocr", "onMissing": "reject" }
+              ],
+              "emit": { "type": "expense", "empty": true, "currency": "USD", "timeFallback": "reject" }
+            }]
+          }]
+        }"#;
+        let pack = compile_v2_pack(&crate::v1json::parse(json).unwrap()).unwrap();
+        let empty_in = OcrInput {
+            package: "com.tencent.mm",
+            version: VersionInfo::default(),
+            lines: &[],
+            now_ms: 1_760_000_000_000,
+            utc_offset_ms: 28_800_000,
+            hour: 10,
+        };
+        let mut b = Budget::new_event();
+        let (out, tr) = eval_ocr_with_trace(&pack, &empty_in, &Overrides::default(), &mut b);
+        assert!(matches!(out, V2OcrEvalOutcome::Continue { .. }));
+        assert_eq!(tr.last_reason_code, Some(ReasonCode::DirectionAmbiguous));
+    }
+
+    #[test]
+    fn eval_v1_compat_pair_semantics_b6() {
+        let mut b = Budget::new_event();
+        // ASCII trim 与跳过空行：整行等于 label + sameLine -> false
+        let exact_same = vec!["  支付方式  ".to_string(), "微信零钱".to_string()];
+        assert!(!eval_v1_cond(
+            &V2WhenV1Cond::Pair {
+                label: "支付方式".into(),
+                value: Some("sameLine".into()),
+            },
+            &exact_same,
+            &mut b
+        )
+        .unwrap());
+
+        // label 后仅分隔符 + sameLine -> false
+        let sep_only = vec!["支付方式：   ".to_string()];
+        assert!(!eval_v1_cond(
+            &V2WhenV1Cond::Pair {
+                label: "支付方式".into(),
+                value: Some("sameLine".into()),
+            },
+            &sep_only,
+            &mut b
+        )
+        .unwrap());
+
+        // strip_label_prefix 后有值 + sameLine -> true
+        let same_ok = vec!["支付方式： 微信零钱".to_string()];
+        assert!(eval_v1_cond(
+            &V2WhenV1Cond::Pair {
+                label: "支付方式".into(),
+                value: Some("sameLine".into()),
+            },
+            &same_ok,
+            &mut b
+        )
+        .unwrap());
+
+        // nextLine 跳过空行找到下一个非空 trimmed 行 -> true
+        let next_skip_blank = vec![
+            "支付方式".to_string(),
+            "   \t ".to_string(),
+            "  微信零钱 ".to_string(),
+        ];
+        assert!(eval_v1_cond(
+            &V2WhenV1Cond::Pair {
+                label: "支付方式".into(),
+                value: Some("nextLine".into()),
+            },
+            &next_skip_blank,
+            &mut b
+        )
+        .unwrap());
+
+        // 未知 value 模式 -> false
+        assert!(!eval_v1_cond(
+            &V2WhenV1Cond::Pair {
+                label: "支付方式".into(),
+                value: Some("unknownMode".into()),
+            },
+            &next_skip_blank,
+            &mut b
+        )
+        .unwrap());
     }
 }

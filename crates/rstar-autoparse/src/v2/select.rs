@@ -311,6 +311,7 @@ pub(crate) fn exec_select(
         Some(_) => ReasonCode::AnchorNotFound,
         None => ReasonCode::SelectorMissing,
     };
+    let mut anchor_participating: Vec<usize> = Vec::new();
     let (selected, ambig_code): (SelectOutcome, ReasonCode) = match &spec.anchor {
         None => {
             // B1：先在未平移候选上按 take/occurrence/require 求 base，再对目标叠加 offset 并检查越界。
@@ -459,6 +460,8 @@ pub(crate) fn exec_select(
                                 _ => None,
                             };
                             if let Some(h) = resolve_label_target(pos, inline_opt) {
+                                anchor_participating.push(filtered[pos].0);
+                                anchor_participating.push(h.0);
                                 out.push(h);
                             }
                         }
@@ -477,7 +480,11 @@ pub(crate) fn exec_select(
                             _ => None,
                         };
                         match resolve_label_target(*pos, inline_opt) {
-                            Some(h) => SelectOutcome::Found(vec![h]),
+                            Some(h) => {
+                                anchor_participating.push(filtered[*pos].0);
+                                anchor_participating.push(h.0);
+                                SelectOutcome::Found(vec![h])
+                            }
                             None => SelectOutcome::NotFound,
                         }
                     }
@@ -529,7 +536,11 @@ pub(crate) fn exec_select(
                     });
                 }
                 let matched_index = items.first().and_then(|(i, _)| i64::try_from(*i).ok());
-                let participating_lines: Vec<usize> = items.iter().map(|(i, _)| *i).collect();
+                let participating_lines: Vec<usize> = if !anchor_participating.is_empty() {
+                    anchor_participating
+                } else {
+                    items.iter().map(|(i, _)| *i).collect()
+                };
                 let value = V2Value::Array(items.into_iter().map(|(_, v)| v).collect());
                 Ok(SelectOutput {
                     value: Some(value),
@@ -538,10 +549,15 @@ pub(crate) fn exec_select(
                 })
             } else {
                 let (orig_idx, val) = items[0].clone();
+                let participating_lines = if !anchor_participating.is_empty() {
+                    anchor_participating
+                } else {
+                    vec![orig_idx]
+                };
                 Ok(SelectOutput {
                     value: Some(val),
                     matched_index: i64::try_from(orig_idx).ok(),
-                    participating_lines: vec![orig_idx],
+                    participating_lines,
                 })
             }
         }
@@ -856,5 +872,39 @@ mod tests {
             }
         );
         assert!(b2.exceeded_any);
+    }
+
+    #[test]
+    fn label_anchor_participating_lines_include_label_and_value_b2() {
+        let items = vec![
+            V2Value::String("订单标题".into()),
+            V2Value::String("商户名称".into()),
+            V2Value::String("星巴克".into()),
+        ];
+        let spec = V2SelectSpec {
+            anchor: Some(V2Anchor::Label {
+                label: "商户名称".into(),
+                dir: V2AnchorDir::NextNonEmpty,
+                offset: None,
+            }),
+            ..base_select()
+        };
+        let frame = BTreeMap::new();
+        let ctx = V2RuntimeCtx::default();
+        let mut b = Budget::new_event();
+        let out = exec_select(
+            &spec,
+            &items,
+            &frame,
+            &ctx,
+            &mut b,
+            |_, _, _| Ok(true),
+            None,
+        )
+        .unwrap();
+        assert_eq!(out.value, Some(V2Value::String("星巴克".into())));
+        assert_eq!(out.matched_index, Some(2));
+        // 标签行(1)与值行(2)均须计入 participating_lines
+        assert_eq!(out.participating_lines, vec![1, 2]);
     }
 }
