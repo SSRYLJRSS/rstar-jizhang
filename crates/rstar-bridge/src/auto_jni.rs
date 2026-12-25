@@ -256,7 +256,7 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeOnE
         now_ms: now,
         utc_offset_ms,
         hour,
-        extra_ali_activities: &[],
+        extra_ali_activities: crate::rules::bridge_wiring::extra_ali_activities(&rules),
     };
     let candidates = rstar_autoparse::RuleCandidates {
         builtin: Some(&rules),
@@ -466,28 +466,26 @@ pub extern "system" fn Java_com_cxincx_rstar_AutoOcr_nativeOnOcr<'local>(
         subscriptions: &packs,
         preferred_pack_id: preferred_pack.as_deref(),
     };
-    let parsed = match rstar_autoparse::ocr::parse_ocr_candidates_with_overrides(
-        &input,
-        &candidates,
-        &overrides,
-    ) {
-        Ok(parsed) => parsed,
-        Err(error) => {
-            let code = crate::ocr_result::parse_error_code(&error);
-            let diag = rstar_autoparse::ocr::ocr_line_diag(&lines);
-            let line = format!(
-                "auto_ocr stage=parse pkg={} lines={} result={} reason={} bbox_clamped={} {}",
-                jni_diag_token(&pkg),
-                lines.len(),
-                code,
-                error.name(),
-                bbox_clamped,
-                diag.summary()
-            );
-            auto_write_diag(&mut env, &svc, &line);
-            return code;
-        }
-    };
+    let rstar_autoparse::ocr::OcrParsedWithDiag { parsed, diag } =
+        match rstar_autoparse::ocr::parse_ocr_candidates_with_diag(&input, &candidates, &overrides)
+        {
+            Ok(parsed) => parsed,
+            Err(error) => {
+                let code = crate::ocr_result::parse_error_code(&error);
+                let diag = rstar_autoparse::ocr::ocr_line_diag(&lines);
+                let line = format!(
+                    "auto_ocr stage=parse pkg={} lines={} result={} reason={} bbox_clamped={} {}",
+                    jni_diag_token(&pkg),
+                    lines.len(),
+                    code,
+                    error.name(),
+                    bbox_clamped,
+                    diag.summary()
+                );
+                auto_write_diag(&mut env, &svc, &line);
+                return code;
+            }
+        };
     let Some(draft) = parsed.outcome.draft.as_ref() else {
         let line = format!(
             "auto_ocr stage=parse pkg={} lines={} result={} reason=InternalError",
@@ -505,15 +503,12 @@ pub extern "system" fn Java_com_cxincx_rstar_AutoOcr_nativeOnOcr<'local>(
         .order_id
         .clone()
         .or_else(|| rstar_autoparse::ocr::ocr_order_id(&lines));
-    let rule = parsed.rule_id.unwrap_or("-");
-    let conf_min = parsed.min_conf_permille;
-    let notes_reason = if parsed.notes.low_confidence {
-        "LowConfidence"
-    } else if parsed.notes.version_unknown {
-        "VersionUnknown"
-    } else {
-        "Ok"
-    };
+    let diag_fields = crate::rules::bridge_wiring::ocr_diag_fields(&parsed, &diag);
+    let rule = diag_fields.rule_id;
+    let conf_min = diag_fields.min_conf_permille;
+    let low_confidence = diag_fields.low_confidence;
+    let budget_exceeded = diag_fields.budget_exceeded;
+    let notes_reason = diag_fields.reason;
     let result = {
         let mut on_diag = |line: &str| auto_write_diag(&mut env, &svc, line);
         crate::auto::store_ocr(
@@ -527,7 +522,7 @@ pub extern "system" fn Java_com_cxincx_rstar_AutoOcr_nativeOnOcr<'local>(
             parsed.outcome.category_name.as_deref(),
             order_id.as_deref(),
             &parsed.currency,
-            parsed.notes.low_confidence,
+            low_confidence,
             lang,
             &mut on_diag,
         )
@@ -536,14 +531,16 @@ pub extern "system" fn Java_com_cxincx_rstar_AutoOcr_nativeOnOcr<'local>(
         Ok(store_result) => {
             let code = crate::ocr_result::store_result_code(&store_result);
             let line = format!(
-                "auto_ocr stage=store pkg={} lines={} conf_min_permille={} rule={} result={} reason={} bbox_clamped={}",
+                "auto_ocr stage=store pkg={} lines={} conf_min_permille={} rule={} result={} reason={} bbox_clamped={} low_confidence={} budget_exceeded={}",
                 jni_diag_token(&pkg),
                 lines.len(),
                 conf_min,
                 jni_diag_token(rule),
                 code,
-                notes_reason,
-                bbox_clamped
+                jni_diag_token(notes_reason),
+                bbox_clamped,
+                low_confidence,
+                budget_exceeded
             );
             auto_write_diag(&mut env, &svc, &line);
             // 仅复用 finish_store 的草稿面板/入库通知副作用，忽略旧 AutoResult 返回值。
@@ -557,14 +554,16 @@ pub extern "system" fn Java_com_cxincx_rstar_AutoOcr_nativeOnOcr<'local>(
                 crate::auto::OcrStoreError::Storage(_) => "StorageError",
             };
             let line = format!(
-                "auto_ocr stage=store pkg={} lines={} conf_min_permille={} rule={} result={} reason={} bbox_clamped={}",
+                "auto_ocr stage=store pkg={} lines={} conf_min_permille={} rule={} result={} reason={} bbox_clamped={} low_confidence={} budget_exceeded={}",
                 jni_diag_token(&pkg),
                 lines.len(),
                 conf_min,
                 jni_diag_token(rule),
                 code,
                 reason,
-                bbox_clamped
+                bbox_clamped,
+                low_confidence,
+                budget_exceeded
             );
             auto_write_diag(&mut env, &svc, &line);
             code
@@ -674,16 +673,15 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarNotificationListener_nativeOnN
         return crate::auto_result::RESULT_NOT_RECOGNIZED;
     }
     let rules_dir = dir.join("rules");
+    let ext = service_external_files_dir(&mut env, &thiz);
+    let rules = crate::rules::load_rules(&dir, ext.as_deref());
     let overrides = crate::overrides::load_overrides(&rules_dir);
     let packs = crate::subscription::active_packs(&rules_dir);
     let source_prefs = crate::source_priority::load_source_priority(&rules_dir);
     let preferred_pack =
         rstar_autoparse::source_priority::preferred_pack_id(&source_prefs.preferred, &pkg);
-    let candidates = rstar_autoparse::RuleCandidates {
-        builtin: None,
-        subscriptions: &packs,
-        preferred_pack_id: preferred_pack.as_deref(),
-    };
+    let candidates =
+        crate::rules::bridge_wiring::notice_candidates(&rules, &packs, preferred_pack.as_deref());
     let outcome = rstar_autoparse::parse_notification_candidates_with_overrides(
         &pkg,
         &texts,
