@@ -1954,6 +1954,11 @@ class _V2Budget(object):
             raise _V2BudgetError("rule")
 
 
+class _V2NoopBudget(object):
+    def charge(self, count=1):
+        return None
+
+
 def _v2_i64(value):
     if isinstance(value, bool):
         return None
@@ -2048,6 +2053,55 @@ def _v2_normalize_width(text):
     return "".join(out)
 
 
+def _v2_normalize_fullwidth_ascii(text):
+    out = []
+    for ch in text:
+        code = ord(ch)
+        if 0xFF10 <= code <= 0xFF19:
+            out.append(chr(code - 0xFF10 + 0x30))
+        elif code == 0xFF0E:
+            out.append(".")
+        elif code == 0xFF0C:
+            out.append(",")
+        elif code == 0xFF0B:
+            out.append("+")
+        elif code in (0xFF0D, 0x2212, 0x2014, 0x2013):
+            out.append("-")
+        elif code == 0xFF1A:
+            out.append(":")
+        elif code == 0xFF05:
+            out.append("%")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _v2_charge(budget, count=1):
+    if budget is not None:
+        budget.charge(count)
+
+
+def _v2_rust_parse_int(text):
+    if not text:
+        return None
+    index = 0
+    negative = False
+    if text[0] in "+-":
+        negative = text[0] == "-"
+        index = 1
+    if index >= len(text):
+        return None
+    digits = text[index:]
+    if any(not _v2_is_ascii_digit(ch) for ch in digits):
+        return None
+    value = int(digits, 10)
+    if negative:
+        value = -value
+    if value < _V2_I64_MIN or value > _V2_I64_MAX:
+        return None
+    return value
+
+
 def _v2_is_ascii_digit(ch):
     return "0" <= ch <= "9"
 
@@ -2060,18 +2114,8 @@ def _v2_is_ascii_alnum(ch):
     )
 
 
-def _v2_ascii_lower_tokenize(text):
-    tokens = []
-    current = []
-    for ch in text:
-        if _v2_is_ascii_alnum(ch):
-            current.append(_v2_ascii_fold(ch))
-        elif current:
-            tokens.append("".join(current))
-            current = []
-    if current:
-        tokens.append("".join(current))
-    return tokens
+def _v2_is_ascii_alpha(ch):
+    return ("A" <= ch <= "Z") or ("a" <= ch <= "z")
 
 
 def _v2_tokenize_non_ascii_alnum(text, ascii_case_insensitive=True):
@@ -2098,14 +2142,6 @@ def _v2_contains_token_sequence(haystack, needle):
         if haystack[index : index + width] == needle:
             return True
     return False
-
-
-def _v2_text_length_ok(text):
-    return len(text) <= 4096
-
-
-def _v2_is_missing(value):
-    return value is V2_MISSING
 
 
 def _v2_is_number(value):
@@ -2414,91 +2450,206 @@ def _v2_parse_amount_cents(
     return cents
 
 
-def _v2_is_amount_text(text):
-    return _v2_parse_amount_cents(text, allow_commas=False, limit=True, allow_sign=True) is not None
+def _v2_kernel_split_sign(text):
+    trimmed = _v2_u_trim(text)
+    for neg in ("-", "\u2212", "\uFF0D"):
+        if trimmed.startswith(neg):
+            return True, trimmed[len(neg) :]
+    for plus in ("+", "\uFF0B"):
+        if trimmed.startswith(plus):
+            return False, trimmed[len(plus) :]
+    return False, trimmed
 
 
-def _v2_kernel_to_cents(text):
-    cents = _v2_parse_amount_cents(text, allow_commas=False, limit=True, allow_sign=True)
-    return None if cents is None else abs(cents)
+def _v2_kernel_all_ascii_digits(text):
+    return bool(text) and all(_v2_is_ascii_digit(ch) for ch in text)
 
 
-def _v2_kernel_bare_cents(text):
-    value = _v2_u_trim(text)
-    if "." not in value:
-        return None
-    left, right = value.split(".", 1)
-    if not left or len(right) != 2:
-        return None
-    if any(not _v2_is_ascii_digit(ch) for ch in left + right):
-        return None
-    cents = _v2_kernel_to_cents(value)
-    if cents is None or cents <= 0:
-        return None
-    return cents
-
-
-def _v2_kernel_dot_two(text, signed=True):
-    value = _v2_u_trim(text)
-    negative = False
-    if value and value[0] in "-−－+＋":
-        if not signed:
+def _v2_kernel_parse_amount_raw(text):
+    negative, body = _v2_kernel_split_sign(text)
+    if "." in body:
+        yuan_part, fraction = body.split(".", 1)
+        if any(not _v2_is_ascii_digit(ch) for ch in fraction):
             return None
-        negative = value[0] in "-−－"
-        value = value[1:]
+        padded = fraction + "0" * max(0, 2 - len(fraction))
+        keep = padded[:2]
+        rest = padded[2:]
+        cents = int(keep, 10)
+        if rest and _v2_is_ascii_digit(rest[0]) and rest[0] >= "5":
+            cents += 1
+        yuan = _v2_rust_parse_int(yuan_part)
+        if yuan is None:
+            return None
+    else:
+        yuan = _v2_rust_parse_int(body)
+        if yuan is None:
+            return None
+        cents = 0
+    value = _v2_checked_mul(yuan, 100)
+    if value is None:
+        return None
+    value = _v2_checked_add(value, cents)
+    if value is None:
+        return None
+    return -value if negative else value
+
+
+def _v2_checked_abs(value):
+    if value is None or value == _V2_I64_MIN:
+        return None
+    return -value if value < 0 else value
+
+
+def _v2_is_amount_text_max(text, max_abs_cents):
+    negative, body = _v2_kernel_split_sign(text)
+    if negative:
+        int_ok = _v2_kernel_all_ascii_digits(body) and not body.startswith("0")
+    else:
+        int_ok = body == "0" or (
+            _v2_kernel_all_ascii_digits(body) and not body.startswith("0")
+        )
+    if "." in body:
+        integer, fraction = body.split(".", 1)
+        dec_ok = (
+            (
+                _v2_kernel_all_ascii_digits(integer)
+                and not integer.startswith("0")
+                and _v2_kernel_all_ascii_digits(fraction)
+            )
+            or (
+                integer == "0"
+                and bool(fraction)
+                and _v2_kernel_all_ascii_digits(fraction)
+                and any(ch != "0" for ch in fraction)
+            )
+            or (
+                (integer == "" or integer == "0")
+                and bool(fraction)
+                and all(ch == "0" for ch in fraction)
+            )
+        )
+    else:
+        dec_ok = False
+    ok = dec_ok if "." in text else int_ok
+    if not ok:
+        return False
+    parsed = _v2_checked_abs(_v2_kernel_parse_amount_raw(text))
+    return parsed is not None and parsed <= max_abs_cents
+
+
+def _v2_kernel_to_cents_raw(text):
+    if not _v2_is_amount_text_max(text, _V2_AMOUNT_LIMIT):
+        return None
+    return _v2_checked_abs(_v2_kernel_parse_amount_raw(text))
+
+
+def _v2_kernel_to_cents(text, budget=None):
+    _v2_charge(budget)
+    return _v2_kernel_to_cents_raw(text)
+
+
+def _v2_kernel_bare_cents(text, budget=None):
+    _v2_charge(budget)
+    value = _v2_u_trim(text)
     if "." not in value:
         return None
-    left, right = value.split(".", 1)
-    if not left or len(right) != 2:
+    int_part, frac = value.split(".", 1)
+    if not _v2_kernel_all_ascii_digits(int_part):
         return None
-    if any(not _v2_is_ascii_digit(ch) for ch in left + right):
+    if len(frac) != 2 or any(not _v2_is_ascii_digit(ch) for ch in frac):
         return None
-    cents = _v2_kernel_to_cents(value)
+    parsed = _v2_kernel_parse_amount_raw(value)
+    if parsed is None or parsed <= 0:
+        return None
+    return parsed
+
+
+def _v2_kernel_dot_two(text, signed=True, budget=None):
+    _v2_charge(budget)
+    trimmed = _v2_u_trim(text)
+    negative = False
+    if signed:
+        if trimmed.startswith(("-", "\u2212", "\uFF0D")):
+            negative = True
+            unsigned = trimmed[1:]
+        elif trimmed.startswith(("+", "\uFF0B")):
+            unsigned = trimmed[1:]
+        else:
+            unsigned = trimmed
+    else:
+        if trimmed.startswith(("-", "\u2212", "\uFF0D", "+", "\uFF0B")):
+            return None
+        unsigned = trimmed
+    if "." not in unsigned:
+        return None
+    int_part, frac = unsigned.split(".", 1)
+    if not _v2_kernel_all_ascii_digits(int_part):
+        return None
+    if len(frac) != 2 or any(not _v2_is_ascii_digit(ch) for ch in frac):
+        return None
+    cents = _v2_kernel_to_cents_raw(unsigned)
     if cents is None:
         return None
-    return _V2Amount(-cents if negative else cents)
+    if negative and cents > 0:
+        cents = -cents
+    return _V2Amount(cents)
 
 
-def _v2_leading_amount_in(text):
-    skip = set(" \t\r\n\x0b\x0c:：\u3000¥￥")
+def _v2_leading_amount_in_max(rest, max_abs_cents):
+    skip = ":： \u3000\t¥￥"
     index = 0
-    while index < len(text) and text[index] in skip:
+    while index < len(rest) and rest[index] in skip:
         index += 1
-    start = index
-    while index < len(text) and (
-        _v2_is_ascii_digit(text[index]) or text[index] in ".,"
+    body = []
+    while index < len(rest) and (
+        _v2_is_ascii_digit(rest[index]) or rest[index] in ".,"
     ):
+        if rest[index] != ",":
+            body.append(rest[index])
         index += 1
-    if index == start:
+    raw = "".join(body)
+    if not raw:
         return None
-    raw = text[start:index].replace(",", "")
-    return _v2_parse_amount_cents(raw, allow_commas=False, limit=True, allow_sign=True)
-
-
-def _v2_labeled_amount(texts, labels):
-    for label in labels:
-        for text in texts:
-            trimmed = _v2_u_trim(text)
-            pos = trimmed.find(label)
-            if pos >= 0:
-                after = trimmed[pos + len(label) :]
-                cents = _v2_leading_amount_in(after)
-                if cents is not None:
-                    return cents
-    for label in labels:
-        for index, text in enumerate(texts):
-            trimmed = _v2_u_trim(text)
-            while trimmed and trimmed[-1] in ":：\u3000":
-                trimmed = trimmed[:-1]
-            trimmed = _v2_u_trim(trimmed)
-            if trimmed == label and index + 1 < len(texts):
-                cents = _v2_leading_amount_in(texts[index + 1])
-                if cents is not None:
-                    return cents
+    if _v2_is_amount_text_max(raw, max_abs_cents):
+        return raw
     return None
 
 
-def _v2_kernel_builtin_money(texts, params=None):
+def _v2_labeled_amount_budget(texts, labels, max_abs_cents, budget=None):
+    for label in labels:
+        for index, raw in enumerate(texts):
+            _v2_charge(budget)
+            trimmed = _v2_u_trim(raw)
+            pos = trimmed.find(label)
+            if pos >= 0:
+                body = _v2_leading_amount_in_max(
+                    trimmed[pos + len(label) :], max_abs_cents
+                )
+                if body is not None:
+                    return index, body
+    for label in labels:
+        for index, raw in enumerate(texts):
+            _v2_charge(budget)
+            trimmed = _v2_u_trim(raw)
+            trimmed = trimmed.rstrip(":： \u3000")
+            trimmed = _v2_u_trim(trimmed)
+            if trimmed == label and index + 1 < len(texts):
+                body = _v2_leading_amount_in_max(
+                    _v2_u_trim(texts[index + 1]), max_abs_cents
+                )
+                if body is not None:
+                    return index + 1, body
+    return None
+
+
+def _v2_kernel_is_year_like(text):
+    if len(text) != 4:
+        return False
+    value = _v2_rust_parse_int(text)
+    return value is not None and 1900 <= value <= 2100
+
+
+def _v2_kernel_builtin_money(texts, params=None, budget=None):
     params = params or {}
     priority = params.get("priorityLabels", _V2_PRIORITY_LABELS)
     amount_labels = params.get("amountLabels", _V2_AMOUNT_LABELS)
@@ -2506,71 +2657,65 @@ def _v2_kernel_builtin_money(texts, params=None):
     pay_context = params.get("payContext", _V2_PAY_CONTEXT)
     limit = params.get("maxAbsCents", _V2_AMOUNT_LIMIT)
 
-    def parse_limited(raw):
-        cents = _v2_parse_amount_cents(
-            raw, allow_commas=False, limit=False, allow_sign=True
-        )
-        if cents is None or abs(cents) > limit:
-            return None
-        return cents
-
-    labeled = _v2_labeled_amount(texts, priority)
-    if labeled is not None and abs(labeled) <= limit:
-        return _V2Amount(labeled)
+    found = _v2_labeled_amount_budget(texts, priority, limit, budget)
+    if found is not None:
+        value = _v2_checked_abs(_v2_kernel_parse_amount_raw(found[1]))
+        return _V2Amount(value) if value is not None else None
 
     zero = None
     for text in texts:
-        trimmed = _v2_ascii_trim(text)
-        if trimmed and trimmed[0] in "¥￥":
-            body = _v2_u_trim(trimmed[1:]).replace(",", "")
-            if body.endswith("元"):
-                body = _v2_u_trim(body[:-1])
-            cents = parse_limited(body)
-            if cents is not None:
-                if cents > 0:
-                    return _V2Amount(cents)
-                if cents == 0 and zero is None:
-                    zero = 0
+        _v2_charge(budget)
+        if not text.startswith(("¥", "￥")):
+            continue
+        body = _v2_u_trim(text[1:]).replace(",", "")
+        if body.endswith("元"):
+            body = body[:-1]
+        if not _v2_is_amount_text_max(body, limit):
+            continue
+        parsed = _v2_kernel_parse_amount_raw(body)
+        value = parsed if parsed is not None else 0
+        if value > 0:
+            return _V2Amount(value)
+        if zero is None:
+            zero = _v2_checked_abs(parsed)
 
     for text in texts:
-        trimmed = _v2_ascii_trim(text)
-        if "." in trimmed:
-            body = trimmed.replace(",", "")
-            if body.endswith("元"):
-                body = body[:-1]
-            cents = parse_limited(body)
-            if cents is not None:
-                return _V2Amount(cents)
+        _v2_charge(budget)
+        plain = _v2_u_trim(text).replace(",", "")
+        body = plain[:-1] if plain.endswith("元") else plain
+        if "." in body and _v2_is_amount_text_max(body, limit):
+            value = _v2_checked_abs(_v2_kernel_parse_amount_raw(body))
+            return _V2Amount(value) if value is not None else None
 
-    joined = "\n".join(texts)
+    has_pay_context = any(
+        any(key in text for key in pay_context) for text in texts
+    )
     for index, text in enumerate(texts):
-        trimmed = _v2_ascii_trim(text)
-        if not trimmed or "." in trimmed or trimmed[0] in "¥￥":
+        _v2_charge(budget)
+        plain = _v2_u_trim(text).replace(",", "")
+        with_yuan = plain.endswith("元")
+        body = plain[:-1] if with_yuan else plain
+        if "." in body or not _v2_is_amount_text_max(body, limit):
             continue
-        with_yuan = trimmed.endswith("元")
-        body = trimmed[:-1] if with_yuan else trimmed
-        unsigned = body
-        if unsigned and unsigned[0] in "+-":
-            unsigned = unsigned[1:]
-        if len(unsigned) > 7:
+        if _v2_kernel_is_year_like(body) or len(body) > 7:
             continue
-        cents = parse_limited(body)
-        if cents is None:
-            continue
-        numeric = abs(cents)
-        if not with_yuan and 190000 <= numeric <= 210000:
-            continue
-        prev_text = texts[index - 1] if index > 0 else ""
+        prev = texts[index - 1] if index > 0 else ""
         next_text = texts[index + 1] if index + 1 < len(texts) else ""
-        if any(hint in prev_text or hint in trimmed or hint in next_text for hint in order_hints):
+        near_order = any(
+            hint in candidate
+            for candidate in (prev, text, next_text)
+            for hint in order_hints
+        )
+        if near_order:
             continue
-        if (
-            with_yuan
-            or any(label in prev_text for label in amount_labels)
-            or any(context in joined for context in pay_context)
-        ):
-            return _V2Amount(cents)
-    return _V2Amount(zero) if zero is not None else None
+        labeled = with_yuan or any(key in prev for key in amount_labels)
+        if labeled or has_pay_context:
+            value = _v2_checked_abs(_v2_kernel_parse_amount_raw(body))
+            return _V2Amount(value) if value is not None else None
+
+    if zero is not None:
+        return _V2Amount(zero)
+    return None
 
 
 def _v2_notif_segment_before(text, pos):
@@ -2595,178 +2740,267 @@ def _v2_notif_numeric_candidates(text):
     out = []
     index = 0
     while index < len(text):
-        if _v2_is_ascii_digit(text[index]) or text[index] in ".,":
-            start = index
-            while index < len(text) and (
-                _v2_is_ascii_digit(text[index]) or text[index] in ".,"
-            ):
-                index += 1
-            out.append((text[start:index].replace(",", ""), start, index))
-        else:
+        if not _v2_is_ascii_digit(text[index]):
             index += 1
+            continue
+        start = index
+        buf = []
+        cursor = index
+        while cursor < len(text) and (
+            _v2_is_ascii_digit(text[cursor]) or text[cursor] in ".,"
+        ):
+            if text[cursor] != ",":
+                buf.append(text[cursor])
+            cursor += 1
+        out.append(("".join(buf), start, cursor))
+        index = max(cursor, index + 1)
     return out
 
 
 def _v2_notif_number_at(text, pos):
-    skip = set(" \u3000\t:：¥￥")
-    index = pos
-    while index < len(text) and text[index] in skip:
-        index += 1
-    for candidate, start, _end in _v2_notif_numeric_candidates(text):
-        if start != index:
-            continue
-        if _v2_is_amount_text(candidate):
-            return _v2_parse_amount_cents(candidate, allow_commas=False, limit=True)
+    rest = text[pos:]
+    trimmed = rest.lstrip(" \u3000\t:：¥￥")
+    lead = len(rest) - len(trimmed)
+    start = pos + lead
+    candidates = _v2_notif_numeric_candidates(text[start:])
+    if not candidates:
         return None
+    buf, rel_start, rel_end = candidates[0]
+    if rel_start != 0 or not _v2_is_amount_text_max(buf, _V2_AMOUNT_LIMIT):
+        return None
+    return buf, start + rel_start, start + rel_end
+
+
+def _v2_currency_amount(text):
+    search = 0
+    while search < len(text):
+        found = -1
+        for symbol in ("¥", "￥"):
+            pos = text.find(symbol, search)
+            if pos >= 0 and (found < 0 or pos < found):
+                found = pos
+        if found < 0:
+            return None
+        after = found + 1
+        before_seg = _v2_notif_segment_before(text, found)
+        if not any(word in before_seg for word in _V2_NOTIF_SKIP_WORDS):
+            number = _v2_notif_number_at(text, after)
+            if number is not None:
+                buf, _start, end = number
+                after_seg = _v2_notif_segment_after(text, end)
+                if not any(
+                    word in after_seg for word in _V2_NOTIF_SKIP_WORDS
+                ):
+                    value = _v2_checked_abs(
+                        _v2_kernel_parse_amount_raw(buf)
+                    )
+                    if value is not None and value > 0:
+                        return value
+        search = after
     return None
 
 
-def _v2_kernel_notification_amount(texts):
-    labeled = _v2_labeled_amount(texts, _V2_NOTIF_AMOUNT_LABELS)
-    if labeled is not None and abs(labeled) > 0:
-        return _V2Amount(labeled)
+def _v2_kernel_notification_amount(texts, budget=None):
+    found = _v2_labeled_amount_budget(
+        texts, _V2_NOTIF_AMOUNT_LABELS, _V2_AMOUNT_LIMIT, budget
+    )
+    if found is not None:
+        value = _v2_checked_abs(_v2_kernel_parse_amount_raw(found[1]))
+        if value is not None and value > 0:
+            return _V2Amount(value)
     for text in texts:
-        for index, ch in enumerate(text):
-            if ch not in "¥￥":
-                continue
-            before = _v2_notif_segment_before(text, index)
-            after = _v2_notif_segment_after(text, index)
-            if any(word in before or word in after for word in _V2_NOTIF_SKIP_WORDS):
-                continue
-            cents = _v2_notif_number_at(text, index)
-            if cents is not None and abs(cents) > 0:
-                return _V2Amount(cents)
+        _v2_charge(budget)
+        value = _v2_currency_amount(text)
+        if value is not None:
+            return _V2Amount(value)
     for text in texts:
+        _v2_charge(budget)
         for candidate, start, end in _v2_notif_numeric_candidates(text):
-            if "." not in candidate or not _v2_is_amount_text(candidate):
+            if "." not in candidate or not _v2_is_amount_text_max(
+                candidate, _V2_AMOUNT_LIMIT
+            ):
                 continue
             before = _v2_notif_segment_before(text, start)
             after = _v2_notif_segment_after(text, end)
-            if any(word in before or word in after for word in _V2_NOTIF_SKIP_WORDS):
+            if any(
+                word in before or word in after
+                for word in _V2_NOTIF_SKIP_WORDS
+            ):
                 continue
-            if start > 0 and _v2_is_ascii_alnum(text[start - 1]):
+            if start > 0 and _v2_is_ascii_alpha(text[start - 1]):
                 continue
             if end < len(text) and text[end] in "年月日版%":
                 continue
             if "日期" in before or "时间" in before or "版本" in before:
                 continue
-            cents = _v2_parse_amount_cents(candidate, allow_commas=False, limit=True)
-            if cents is not None and abs(cents) > 0:
-                return _V2Amount(cents)
+            value = _v2_checked_abs(
+                _v2_kernel_parse_amount_raw(candidate)
+            )
+            if value is not None and value > 0:
+                return _V2Amount(value)
+            return None
     return None
 
 
-def _v2_kernel_extract_number(text):
-    value = text.replace(",", "")
-    digits = []
-    decimal = []
+def _v2_extract_number_raw(text):
+    if not text:
+        return None
+    cleaned = text.replace(",", "")
+    chars = list(cleaned)
     index = 0
-    while index < len(value):
-        if _v2_is_ascii_digit(value[index]):
-            start = index
-            while index < len(value) and _v2_is_ascii_digit(value[index]):
-                index += 1
-            run = value[start:index]
-            digits.append(run)
-            if index < len(value) and value[index] == ".":
-                dot = index
-                index += 1
-                frac_start = index
-                while index < len(value) and _v2_is_ascii_digit(value[index]):
-                    index += 1
-                if index > frac_start:
-                    decimal.append(run + value[dot:index])
-                else:
-                    index = dot
+    while index < len(chars):
+        if not _v2_is_ascii_digit(chars[index]):
+            index += 1
             continue
-        index += 1
-    if decimal:
-        return decimal[0]
-    return digits[0] if digits else None
+        end = index
+        while end < len(chars) and _v2_is_ascii_digit(chars[end]):
+            end += 1
+        if (
+            end + 1 < len(chars)
+            and chars[end] == "."
+            and _v2_is_ascii_digit(chars[end + 1])
+        ):
+            cursor = end + 1
+            while cursor < len(chars) and _v2_is_ascii_digit(chars[cursor]):
+                cursor += 1
+            return "".join(chars[index:cursor])
+        index = end
+    out = []
+    seen_dot = False
+    for ch in chars:
+        if _v2_is_ascii_digit(ch):
+            out.append(ch)
+        elif ch == ".":
+            if out:
+                if seen_dot:
+                    break
+                out.append(".")
+                seen_dot = True
+        elif out:
+            break
+    result = "".join(out).rstrip(".")
+    return result if result else None
 
 
-def _v2_kernel_ocr_signed_amount(text):
-    value = _v2_normalize_width(text)
+def _v2_kernel_extract_number(text, budget=None):
+    _v2_charge(budget)
+    return _v2_extract_number_raw(text)
+
+
+def _v2_ocr_signed_amount_raw(text):
+    value = _v2_normalize_fullwidth_ascii(text)
     runs = []
     current = []
+    started = False
     saw_plus = False
     saw_minus = False
     for ch in value:
         if _v2_is_ascii_digit(ch) or ch in ".,":
+            started = True
             current.append(ch)
             continue
-        if current:
-            runs.append("".join(current))
-            current = []
         if ch == "+":
             saw_plus = True
         elif ch == "-":
             saw_minus = True
+        if started and current:
+            runs.append("".join(current))
+            current = []
+            started = False
     if current:
         runs.append("".join(current))
-    if (saw_plus and saw_minus) or len(runs) != 1:
+    if saw_plus and saw_minus:
+        return None
+    sign = "plus" if saw_plus else ("minus" if saw_minus else "none")
+    if len(runs) != 1:
         return None
     body = runs[0].replace(",", "")
-    if not body or body == "." or body.count(".") > 1:
+    if not body or body == ".":
         return None
     if "." in body:
         integer, fraction = body.split(".", 1)
+        if "." in fraction:
+            return None
     else:
         integer, fraction = body, ""
-    if integer and any(not _v2_is_ascii_digit(ch) for ch in integer):
+    if (
+        not integer
+        or any(not _v2_is_ascii_digit(ch) for ch in integer)
+    ) and not (not integer and fraction):
+        return None
+    if not integer and not fraction:
         return None
     if any(not _v2_is_ascii_digit(ch) for ch in fraction):
         return None
-    yuan = 0 if not integer else parse_i64_ascii(integer)
-    if yuan is None or yuan < 0:
-        return None
+    if integer:
+        yuan = _v2_rust_parse_int(integer)
+        if yuan is None:
+            return None
+    else:
+        yuan = 0
     d1 = ord(fraction[0]) - 48 if len(fraction) >= 1 else 0
     d2 = ord(fraction[1]) - 48 if len(fraction) >= 2 else 0
-    carry = 1 if len(fraction) >= 3 and fraction[2] >= "5" else 0
+    d3 = ord(fraction[2]) - 48 if len(fraction) >= 3 else 0
+    cents = d1 * 10 + d2
+    if d3 >= 5:
+        cents += 1
     total = _v2_checked_mul(yuan, 100)
     if total is None:
         return None
-    total = _v2_checked_add(total, d1 * 10 + d2 + carry)
+    total = _v2_checked_add(total, cents)
     if total is None or total <= 0:
         return None
-    sign = "plus" if saw_plus else ("minus" if saw_minus else "none")
     return _V2Record(
         "ocrSignedAmount",
         {"cents": _V2Amount(total), "sign": sign},
     )
 
 
-def _v2_kernel_group_total(text, marker):
+def _v2_kernel_ocr_signed_amount(text, budget=None):
+    _v2_charge(budget)
+    return _v2_ocr_signed_amount_raw(text)
+
+
+def _v2_kernel_group_total(text, marker, budget=None):
+    _v2_charge(budget)
+    if not marker:
+        return None
     value = _v2_u_trim(text)
     pos = value.find(marker)
     if pos < 0:
         return None
     count_raw = _v2_u_trim(value[:pos])
-    if not count_raw or any(not _v2_is_ascii_digit(ch) for ch in count_raw):
+    if not _v2_kernel_all_ascii_digits(count_raw):
         return None
     count = int(count_raw, 10)
     if count <= 0 or count > 0xFFFFFFFF:
         return None
     rest = _v2_u_trim_left(value[pos + len(marker) :])
     index = 0
+    body = []
     while index < len(rest) and (
         _v2_is_ascii_digit(rest[index]) or rest[index] in ".,"
     ):
+        if rest[index] != ",":
+            body.append(rest[index])
         index += 1
-    if index == 0:
+    raw = "".join(body)
+    if not raw:
         return None
-    raw = rest[:index].replace(",", "")
-    cents = _v2_parse_amount_cents(raw, allow_commas=False, limit=False, allow_sign=True)
-    if cents is None or cents <= 0:
+    amount = _v2_kernel_parse_amount_raw(raw)
+    if amount is None or amount <= 0:
         return None
-    return _V2Record("groupTotal", {"count": count, "amountCents": _V2Amount(cents)})
+    return _V2Record(
+        "groupTotal", {"count": count, "amountCents": _V2Amount(amount)}
+    )
 
 
-def _v2_kernel_ocr_order_id(raw):
-    value = _v2_normalize_width(raw)
+def _v2_kernel_ocr_order_id(raw, budget=None):
+    _v2_charge(budget)
+    value = _v2_normalize_fullwidth_ascii(raw)
     out = []
     for ch in value:
-        if ch.isspace() or ch == "-":
+        if ch in _V2_UNICODE_WS or ch == "-":
             continue
         if not _v2_is_ascii_digit(ch):
             return None
@@ -2776,33 +3010,34 @@ def _v2_kernel_ocr_order_id(raw):
     return "".join(out)
 
 
-def _v2_kernel_merchant_guess(texts, account_name=None):
+def _v2_kernel_merchant_guess(texts, account_name=None, budget=None):
     skip_next = False
     for text in texts[:8]:
+        _v2_charge(budget)
         trimmed = _v2_u_trim(text)
         if not trimmed:
-            continue
-        if skip_next:
-            skip_next = False
             continue
         if trimmed in _V2_METHOD_KEYS:
             skip_next = True
             continue
-        if trimmed[0] in "¥￥":
+        if skip_next:
+            skip_next = False
             continue
-        if _v2_is_amount_text(trimmed.replace(",", "")):
-            continue
-        if any(key in trimmed for key in _V2_MERCHANT_NOISE_KEYS):
-            continue
-        if account_name is not None and trimmed == account_name:
+        if (
+            trimmed.startswith(("¥", "￥"))
+            or _v2_is_amount_text_max(trimmed.replace(",", ""), _V2_AMOUNT_LIMIT)
+            or any(key in trimmed for key in _V2_MERCHANT_NOISE_KEYS)
+            or (account_name is not None and trimmed == account_name)
+        ):
             continue
         if len(trimmed) <= 20:
             return trimmed
     return None
 
 
-def _v2_kernel_packet_sender(texts):
+def _v2_kernel_packet_sender(texts, budget=None):
     for text in texts:
+        _v2_charge(budget)
         trimmed = _v2_u_trim(text)
         if trimmed.endswith("的红包") and len(trimmed) > 3:
             return trimmed[:-3]
@@ -2830,7 +3065,7 @@ def _v2_copy_unionpay_state(state):
     return _V2Record("unionpayState", dict(state.fields))
 
 
-def _v2_kernel_unionpay_split_node(node, state=None):
+def _v2_kernel_unionpay_split_node(node, state=None, budget=None):
     current = (
         _v2_unionpay_default_state()
         if state is V2_MISSING or state is None
@@ -2841,8 +3076,9 @@ def _v2_kernel_unionpay_split_node(node, state=None):
     for name in _V2_UNIONPAY_FIELDS:
         changed = changed.replace(name, " " + name)
     parts = changed.split(" ")
+    _v2_charge(budget, len(_V2_UNIONPAY_FIELDS) + len(parts))
     skip_next = False
-    for part in parts:
+    for index, part in enumerate(parts):
         if skip_next:
             skip_next = False
             continue
@@ -2851,8 +3087,9 @@ def _v2_kernel_unionpay_split_node(node, state=None):
         elif "乘车线路" in part:
             fields["remark"] = part.replace("乘车线路", "")
             fields["shop"] = "公交"
-        elif part and any(
-            key in part for key in ("订单时间", "扣款时间", "交易时间")
+        elif (
+            any(key in part for key in ("订单时间", "扣款时间", "交易时间"))
+            and index + 1 < len(parts)
         ):
             skip_next = True
         elif "付款卡号" in part:
@@ -2877,7 +3114,7 @@ def _v2_kernel_unionpay_split_node(node, state=None):
             raw = part
             for ch in "¥-+,":
                 raw = raw.replace(ch, "")
-            cents = _v2_kernel_to_cents(raw)
+            cents = _v2_kernel_to_cents_raw(raw)
             if cents is not None:
                 fields["amount"] = _V2Amount(cents)
                 fields["found"] = True
@@ -2890,7 +3127,8 @@ def _v2_kernel_unionpay_mixed_node(node):
     return "交易" in node and "状态" in node and "时间" in node
 
 
-def _v2_kernel_pdd_split_pay(texts, label_index):
+def _v2_kernel_pdd_split_pay(texts, label_index, budget=None):
+    _v2_charge(budget)
     empty = _V2Record("pddSplitPay", {"multi": False, "account": V2_MISSING})
     if (
         label_index is V2_MISSING
@@ -2922,8 +3160,10 @@ def _v2_kernel_pdd_split_pay(texts, label_index):
                 if not amount.startswith("¥"):
                     multi = False
                     break
-                number = _v2_kernel_extract_number(amount)
-                if number is None or not _v2_is_amount_text(number):
+                number = _v2_extract_number_raw(amount)
+                if number is None or not _v2_is_amount_text_max(
+                    number, _V2_AMOUNT_LIMIT
+                ):
                     multi = False
                     break
             if multi:
@@ -2931,11 +3171,28 @@ def _v2_kernel_pdd_split_pay(texts, label_index):
     return _V2Record("pddSplitPay", {"multi": False, "account": text})
 
 
-def _v2_table_lookup(table, text):
+def _v2_match_tokens_budget(haystack, needle, ci, budget=None):
+    _v2_charge(budget)
+    hay = _v2_ascii_fold(haystack) if ci else haystack
+    ndl = _v2_ascii_fold(needle) if ci else needle
+    hay_tokens = _v2_tokenize_non_ascii_alnum(hay, False)
+    needle_tokens = _v2_tokenize_non_ascii_alnum(ndl, False)
+    if not needle_tokens or len(needle_tokens) > len(hay_tokens):
+        return False
+    width = len(needle_tokens)
+    for start in range(len(hay_tokens) - width + 1):
+        _v2_charge(budget)
+        if hay_tokens[start : start + width] == needle_tokens:
+            return True
+    return False
+
+
+def _v2_eval_table_kernel(table, text, budget=None):
     match = table.get("match", "exact")
     ci = bool(table.get("asciiCaseInsensitive", False))
     needle = _v2_ascii_fold(text) if ci else text
     for key, value in table.get("entries", []):
+        _v2_charge(budget)
         compare = _v2_ascii_fold(key) if ci else key
         hit = False
         if match == "exact":
@@ -2947,10 +3204,35 @@ def _v2_table_lookup(table, text):
         elif match == "suffix":
             hit = needle.endswith(compare)
         elif match == "token":
-            hit = _v2_contains_token_sequence(
-                _v2_tokenize_non_ascii_alnum(needle, False),
-                _v2_tokenize_non_ascii_alnum(compare, False),
-            )
+            hit = _v2_match_tokens_budget(text, key, ci, budget)
+        if hit:
+            return "value", value
+    fallback = table.get("fallback", "empty")
+    if fallback == "keep":
+        return "keep", None
+    if fallback == "empty":
+        return "empty", None
+    return "value", fallback
+
+
+def _v2_table_lookup(table, text):
+    match = table.get("match", "exact")
+    ci = bool(table.get("asciiCaseInsensitive", False))
+    needle = _v2_ascii_fold(text) if ci else text
+    for key, value in table.get("entries", []):
+        compare = _v2_ascii_fold(key) if ci else key
+        if match == "exact":
+            hit = needle == compare
+        elif match == "contains":
+            hit = compare in needle
+        elif match == "prefix":
+            hit = needle.startswith(compare)
+        elif match == "suffix":
+            hit = needle.endswith(compare)
+        elif match == "token":
+            hit = _v2_match_tokens_budget(text, key, ci, None)
+        else:
+            hit = False
         if hit:
             return value
     return None
@@ -2973,45 +3255,47 @@ def _v2_kernel_category_for(
     hour,
     incoming,
     defs,
+    budget=None,
 ):
     tables = defs.get("tables", {})
-
-    def table_value(name, entries, fallback):
-        if name in tables:
-            value = _v2_table_lookup(tables[name], text)
-            if value is not None:
-                return value
-            configured = tables[name].get("fallback")
-            if configured not in (None, "empty"):
-                return configured
-            return None
-        return _v2_table_lookup({"match": "contains", "entries": entries}, text)
-
     if kind == "transfer":
-        value = table_value(
-            "categoryTransfer",
-            tuple((word, "信用还款") for word in ("还", "白条", "花呗", "月付")),
-            "账户互转",
-        )
-        return value if value is not None else "账户互转"
+        table = tables.get("categoryTransfer")
+        if isinstance(table, dict):
+            state, value = _v2_eval_table_kernel(table, text, budget)
+            if state == "value":
+                return value
+            if state == "keep":
+                return text
+            return None
+        _v2_charge(budget)
+        if any(word in text for word in ("还", "白条", "花呗", "月付")):
+            return "信用还款"
+        return "账户互转"
     if kind == "borrow":
-        value = table_value(
-            "categoryBorrow",
-            (("备用金取出", "借入"), ("备用金归还", "还款")),
-            "借入" if incoming else "借出",
-        )
-        if value is not None:
-            return value
+        table = tables.get("categoryBorrow")
+        if isinstance(table, dict):
+            state, value = _v2_eval_table_kernel(table, text, budget)
+            if state == "value":
+                return value
+            if state == "keep":
+                return text
+            return "借入" if incoming else "借出"
+        _v2_charge(budget)
+        if "备用金取出" in text:
+            return "借入"
+        if "备用金归还" in text:
+            return "还款"
         return "借入" if incoming else "借出"
     if kind == "income":
-        if "categoryIncome" in tables:
-            value = _v2_table_lookup(tables["categoryIncome"], text)
-            if value is not None:
+        table = tables.get("categoryIncome")
+        if isinstance(table, dict):
+            state, value = _v2_eval_table_kernel(table, text, budget)
+            if state == "value":
                 return value
-            configured = tables["categoryIncome"].get("fallback")
-            if configured not in (None, "empty"):
-                return configured
-            return value
+            if state == "keep":
+                return text
+            return None
+        _v2_charge(budget)
         if "退" in text or "返" in text:
             return "退款返款"
         if "工资" in text or "薪" in text:
@@ -3023,29 +3307,33 @@ def _v2_kernel_category_for(
         if "收益" in text:
             return "利息"
         return None
-
-    if "categoryExpense" in tables:
-        value = _v2_table_lookup(tables["categoryExpense"], text)
-        if value is not None:
-            return _v2_meal_category(hour) if value == "$meal" else value
-        configured = tables["categoryExpense"].get("fallback")
-        if configured not in (None, "empty"):
-            return configured
-    else:
-        value = _v2_table_lookup(
-            {"match": "contains", "entries": _V2_DEFAULT_CATEGORY_EXPENSE},
-            text,
-        )
-        if value is not None:
-            return _v2_meal_category(hour) if value == "$meal" else value
-    if any(word in text for word in _V2_PUBLIC_TRANSIT_WORDS):
-        if "充" in text:
-            return "公交卡充值"
-        if ("地铁" in text or "轨道" in text) and "公交" not in text:
-            return "地铁"
-        return "公交"
-    if any(word in text for word in _V2_SHOPPING_WORDS):
-        return "购物其它"
+    if kind == "expense":
+        table = tables.get("categoryExpense")
+        if isinstance(table, dict):
+            state, value = _v2_eval_table_kernel(table, text, budget)
+            if state == "value":
+                return _v2_meal_category(hour) if value == "$meal" else value
+            if state == "keep":
+                return text
+        else:
+            for keyword, category in _V2_DEFAULT_CATEGORY_EXPENSE:
+                _v2_charge(budget)
+                if keyword in text:
+                    return (
+                        _v2_meal_category(hour)
+                        if category == "$meal"
+                        else category
+                    )
+        _v2_charge(budget)
+        if any(word in text for word in _V2_PUBLIC_TRANSIT_WORDS):
+            if "充" in text:
+                return "公交卡充值"
+            if ("地铁" in text or "轨道" in text) and "公交" not in text:
+                return "地铁"
+            return "公交"
+        if any(word in text for word in _V2_SHOPPING_WORDS):
+            return "购物其它"
+        return None
     return None
 
 
@@ -3273,7 +3561,7 @@ def _v2_extend_continuation(
         if count >= max_lines:
             break
         line = lines[next_index]
-        trimmed = _v2_normalize_width(_v2_u_trim(line["text"]))
+        trimmed = _v2_normalize_fullwidth_ascii(_v2_u_trim(line["text"]))
         budget.charge(1)
         if terminal is not None and _v2_eval_when(
             terminal, ctx, frame, element=line, elem_only=True
@@ -3314,51 +3602,75 @@ def _v2_extend_continuation(
 
 
 def _v2_extract_standalone_amount(text):
-    value = _v2_u_trim(_v2_normalize_width(text))
+    symbols = "¥￥$€£₩฿₹₽₺"
+    normalized = _v2_normalize_fullwidth_ascii(text)
+    value = _v2_u_trim(normalized)
     if not value:
         return None
-    index = 0
-    if value[index] in "+-":
-        index += 1
-    if index < len(value) and value[index] in "¥￥$€£₩฿₹₽₺":
-        index += 1
-    if index >= len(value) or not _v2_is_ascii_digit(value[index]):
+    sign = False
+    saw_symbol = False
+    while True:
+        value = _v2_u_trim_left(value)
+        if not sign:
+            if value.startswith("-"):
+                sign = True
+                value = value[1:]
+                continue
+            if value.startswith("+"):
+                sign = True
+                value = value[1:]
+                continue
+        if not saw_symbol and value and value[0] in symbols:
+            saw_symbol = True
+            value = value[1:]
+            continue
+        break
+    end = len(value)
+    while end > 0 and value[end - 1] in _V2_UNICODE_WS:
+        end -= 1
+    body = value[:end]
+    if body.endswith("元"):
+        body = body[:-1]
+        end = len(body)
+        while end > 0 and body[end - 1] in _V2_UNICODE_WS:
+            end -= 1
+        body = body[:end]
+    elif not saw_symbol:
+        if body and body[-1] in symbols:
+            body = body[:-1]
+            end = len(body)
+            while end > 0 and body[end - 1] in _V2_UNICODE_WS:
+                end -= 1
+            body = body[:end]
+    body = _v2_u_trim(body)
+    if not body:
         return None
-    first_start = index
-    while index < len(value) and _v2_is_ascii_digit(value[index]):
-        index += 1
-    first_length = index - first_start
-    had_group = False
-    while index < len(value) and value[index] == ",":
-        had_group = True
-        if first_length > 3:
-            return None
-        index += 1
-        group_start = index
-        while index < len(value) and _v2_is_ascii_digit(value[index]):
-            index += 1
-        if index - group_start != 3:
-            return None
-    if had_group is False and first_length == 0:
+    if "." not in body:
         return None
-    if index >= len(value) or value[index] != ".":
-        return None
-    fraction_start = index + 1
-    fraction_end = fraction_start + 2
-    if fraction_end > len(value):
-        return None
-    if any(
-        not _v2_is_ascii_digit(ch) for ch in value[fraction_start:fraction_end]
+    int_part, frac_part = body.split(".", 1)
+    if (
+        not int_part
+        or len(frac_part) != 2
+        or any(not _v2_is_ascii_digit(ch) for ch in frac_part)
     ):
         return None
-    index = fraction_end
-    if index < len(value) and value[index] == "元":
-        index += 1
-    elif index < len(value) and value[index] in "¥￥$€£₩฿₹₽₺":
-        index += 1
-    if index != len(value):
+    if "," in int_part:
+        groups = int_part.split(",")
+        first = groups[0]
+        if (
+            not first
+            or len(first) > 3
+            or any(not _v2_is_ascii_digit(ch) for ch in first)
+        ):
+            return None
+        for group in groups[1:]:
+            if len(group) != 3 or any(
+                not _v2_is_ascii_digit(ch) for ch in group
+            ):
+                return None
+    elif any(not _v2_is_ascii_digit(ch) for ch in int_part):
         return None
-    return _v2_kernel_ocr_signed_amount(value)
+    return _v2_ocr_signed_amount_raw(normalized)
 
 
 def _v2_build_generic_excluded(ordered, budget):
@@ -3366,6 +3678,8 @@ def _v2_build_generic_excluded(ordered, budget):
     excluded = [False] * count
     for label in _V2_NON_CURRENCY_LABELS:
         for label_index in ordered.fields["order"]:
+            if excluded[label_index]:
+                continue
             line = ordered.fields["lines"][label_index]
             matched, inline = _v2_find_label_occurrence(line["text"], label, True)
             budget.charge(1)
@@ -3383,84 +3697,109 @@ def _v2_build_generic_excluded(ordered, budget):
                 for index in value_indices:
                     if 0 <= index < count:
                         excluded[index] = True
-            break
     return excluded
 
 
-def _v2_currency_scan_line(text, explicit, state):
-    lower = _v2_ascii_fold(text)
-    for index, ch in enumerate(text):
-        if ch in _V2_CURRENCY_SYMBOLS:
+def _v2_dollar_prefix_iso(chars, index):
+    if index >= 2:
+        first = chars[index - 2].upper() if "a" <= chars[index - 2] <= "z" else chars[index - 2]
+        second = chars[index - 1].upper() if "a" <= chars[index - 1] <= "z" else chars[index - 1]
+        boundary = index < 3 or not _v2_is_ascii_alnum(chars[index - 3])
+        if boundary:
+            pair = first + second
+            if pair == "US":
+                return "USD"
+            if pair == "HK":
+                return "HKD"
+            if pair == "NT":
+                return "TWD"
+            if pair == "AU":
+                return "AUD"
+            if pair == "CA":
+                return "CAD"
+            if pair == "SG":
+                return "SGD"
+    if index >= 1:
+        last = chars[index - 1].upper() if "a" <= chars[index - 1] <= "z" else chars[index - 1]
+        boundary = index < 2 or not _v2_is_ascii_alnum(chars[index - 2])
+        if boundary:
+            if last == "A":
+                return "AUD"
+            if last == "C":
+                return "CAD"
+            if last == "S":
+                return "SGD"
+    return None
+
+
+def _v2_currency_scan_symbols(text, explicit, state):
+    chars = list(text)
+    for index, ch in enumerate(chars):
+        if ch == "$":
+            iso = _v2_dollar_prefix_iso(chars, index)
+            if iso is not None:
+                explicit.add(iso)
+            else:
+                state["bare_dollar"] = True
+        elif ch in _V2_CURRENCY_SYMBOLS:
             explicit.add(_V2_CURRENCY_SYMBOLS[ch])
-        if ch != "$":
+
+
+def _v2_currency_scan_iso_tokens(text, explicit):
+    chars = list(text)
+    if len(chars) < 3:
+        return
+    for index in range(len(chars) - 2):
+        code = "".join(chars[index : index + 3])
+        if not all("A" <= ch <= "Z" for ch in code):
             continue
-        matched = False
-        for prefix, code in (
-            ("us", "USD"),
-            ("hk", "HKD"),
-            ("nt", "TWD"),
-            ("au", "AUD"),
-            ("ca", "CAD"),
-            ("sg", "SGD"),
-            ("a", "AUD"),
-            ("c", "CAD"),
-            ("s", "SGD"),
-        ):
-            start = index - len(prefix)
-            if start < 0 or lower[start:index] != prefix:
-                continue
-            if start > 0 and _v2_is_ascii_alnum(text[start - 1]):
-                continue
+        before_ok = index == 0 or not _v2_is_ascii_alpha(chars[index - 1])
+        after_ok = (
+            index + 3 >= len(chars)
+            or not _v2_is_ascii_alpha(chars[index + 3])
+        )
+        if not before_ok or not after_ok:
+            continue
+        if code == "RMB":
+            explicit.add("CNY")
+        elif code in _V2_ISO_4217_ACTIVE:
             explicit.add(code)
-            matched = True
-            break
-        if not matched:
-            state["bare_dollar"] = True
-    index = 0
-    while index + 3 <= len(text):
-        code = text[index : index + 3]
-        if all("A" <= ch <= "Z" for ch in code):
-            left_bad = index > 0 and (
-                ("A" <= text[index - 1] <= "Z")
-                or ("a" <= text[index - 1] <= "z")
-            )
-            right_bad = index + 3 < len(text) and (
-                ("A" <= text[index + 3] <= "Z")
-                or ("a" <= text[index + 3] <= "z")
-            )
-            if not left_bad and not right_bad:
-                if code == "RMB":
-                    explicit.add("CNY")
-                elif code in _V2_ISO_4217_ACTIVE:
-                    explicit.add(code)
-        if (
-            text[index : index + 2] == "RM"
-            and not (
-                index > 0
-                and (
-                    ("A" <= text[index - 1] <= "Z")
-                    or ("a" <= text[index - 1] <= "z")
-                )
-            )
-            and not (
-                index + 2 < len(text)
-                and (
-                    ("A" <= text[index + 2] <= "Z")
-                    or ("a" <= text[index + 2] <= "z")
-                )
-            )
-        ):
+
+
+def _v2_currency_scan_rm(text, explicit):
+    chars = list(text)
+    if len(chars) < 2:
+        return
+    for index in range(len(chars) - 1):
+        if chars[index] != "R" or chars[index + 1] != "M":
+            continue
+        before_ok = index == 0 or not _v2_is_ascii_alpha(chars[index - 1])
+        after_ok = (
+            index + 2 >= len(chars)
+            or not _v2_is_ascii_alpha(chars[index + 2])
+        )
+        if before_ok and after_ok:
             explicit.add("MYR")
-        index += 1
+
+
+def _v2_currency_scan_chinese_words(text, explicit, state):
+    if any(word in text for word in _V2_ZH_AMBIGUOUS_WORDS):
+        state["ambiguous_word"] = True
+    for word, code in _V2_ZH_CURRENCY_WORDS:
+        if word in text:
+            explicit.add(code)
+
+
+def _v2_currency_scan_line(text, explicit, state, context):
+    _v2_currency_scan_symbols(text, explicit, state)
+    _v2_currency_scan_iso_tokens(text, explicit)
+    _v2_currency_scan_rm(text, explicit)
     tokens = _v2_tokenize_non_ascii_alnum(text)
     for phrase, code in _V2_LATIN_CURRENCY_WORDS:
         if _v2_contains_token_sequence(tokens, list(phrase)):
             explicit.add(code)
-    for word, code in _V2_ZH_CURRENCY_WORDS:
-        if word in text:
-            explicit.add(code)
-    if any(word in text for word in _V2_ZH_AMBIGUOUS_WORDS):
-        state["ambiguous_word"] = True
+    if context:
+        _v2_currency_scan_chinese_words(text, explicit, state)
 
 
 def _v2_classify_currency(ordered, rule_pairs, template, budget):
@@ -3506,7 +3845,7 @@ def _v2_classify_currency(ordered, rule_pairs, template, budget):
     for index, line in enumerate(ordered.fields["lines"]):
         if excluded[index]:
             continue
-        text = _v2_normalize_width(line["text"])
+        text = _v2_normalize_fullwidth_ascii(line["text"])
         if any(_v2_is_ascii_digit(ch) for ch in text):
             amount_like.add(index)
     seeds = (
@@ -3536,12 +3875,12 @@ def _v2_classify_currency(ordered, rule_pairs, template, budget):
 
     explicit = set()
     state = {"bare_dollar": False, "ambiguous_word": False}
-    for index in ordered.fields["order"]:
-        if context[index] and not excluded[index]:
+    for index, line in enumerate(ordered.fields["lines"]):
+        if excluded[index]:
+            continue
+        if context[index]:
             budget.charge(1)
-            _v2_currency_scan_line(
-                ordered.fields["lines"][index]["text"], explicit, state
-            )
+        _v2_currency_scan_line(line["text"], explicit, state, context[index])
     if state["bare_dollar"] or state["ambiguous_word"] or len(explicit) > 1:
         raise _V2Failure("currency_ambiguous", ocr_error="CurrencyAmbiguous")
     if len(explicit) == 1:
@@ -3794,12 +4133,6 @@ class _V2Context(object):
             if conf < best:
                 best = conf
         return best
-
-    def effective_hour(self):
-        if self.hour is not V2_MISSING:
-            return self.hour
-        return _v2_hour_from_epoch(self.now_ms, self.offset_ms)
-
 
 def _v2_raise_budget(ctx, scope="rule"):
     ctx.budget.exceeded = True
@@ -4456,9 +4789,9 @@ def _v2_step_select(step, ctx, frame, defs):
             hit = False
             if isinstance(text, str):
                 if kind == "dotTwo":
-                    hit = _v2_kernel_dot_two(text) is not None
+                    hit = _v2_kernel_dot_two(text, budget=ctx.budget) is not None
                 elif kind == "bareCents":
-                    hit = _v2_kernel_bare_cents(text) is not None
+                    hit = _v2_kernel_bare_cents(text, budget=ctx.budget) is not None
                 elif kind == "unionpayMixedNode":
                     hit = _v2_kernel_unionpay_mixed_node(text)
             if hit:
@@ -4909,56 +5242,93 @@ def _v2_step_map(step, ctx, frame, defs):
     )
 
 
+def _v2_ocr_line_matches_phrase(text, phrase, english, guarded):
+    if not english:
+        return phrase in text
+    tokens = _v2_tokenize_non_ascii_alnum(text, True)
+    if guarded and any(token in _V2_NEGATION_TOKENS for token in tokens):
+        return False
+    phrase_tokens = _v2_tokenize_non_ascii_alnum(phrase, True)
+    return _v2_contains_token_sequence(tokens, phrase_tokens)
+
+
 def _v2_direction_ocr(ctx, source_value):
     sign = "none"
-    if isinstance(source_value, str) and source_value in ("plus", "minus", "none"):
+    if isinstance(source_value, str) and source_value in ("plus", "minus"):
         sign = source_value
-    elif source_value is not V2_MISSING:
-        return None, "direction_ambiguous"
-    texts = ctx.texts if ctx.mode != "ocr" else [line["text"] for line in ctx.lines]
-    joined = "\n".join(texts)
     if ctx.mode == "ocr":
-        anchors = (
-            _V2_ZH_EXPENSE_ANCHORS
-            + _V2_MERCHANT_TRANSFER_ANCHORS
-            + _V2_EN_EXPENSE_ANCHORS
-            + _V2_EN_INCOME_ANCHORS
-        )
-        for index, line in enumerate(ctx.lines):
-            ctx.budget.charge(1)
-            if any(anchor in line["text"] for anchor in anchors):
-                ctx.participate([index])
-    english = any(
-        anchor in joined for anchor in _V2_EN_EXPENSE_ANCHORS + _V2_EN_INCOME_ANCHORS
-    )
-    if english:
-        strong_expense = any(anchor in joined for anchor in _V2_EN_EXPENSE_ANCHORS)
-        income = any(anchor in joined for anchor in _V2_EN_INCOME_ANCHORS)
-        generic_expense = False
+        ordered = ctx.ordered
+        lines = ordered.fields["lines"]
+        order = ordered.fields["order"]
+        excluded = _v2_build_generic_excluded(ordered, _V2NoopBudget())
     else:
-        strong_expense = any(anchor in joined for anchor in _V2_ZH_EXPENSE_ANCHORS)
-        income = any(
-            anchor in joined
-            for anchor in _V2_MERCHANT_TRANSFER_ANCHORS
-        )
-        generic_expense = any(anchor in joined for anchor in _V2_GENERIC_EXPENSE_ANCHORS)
+        lines = [{"text": text} for text in ctx.texts]
+        order = list(range(len(lines)))
+        excluded = [False] * len(lines)
+    active_indices = [index for index in order if not excluded[index]]
+    has_merchant_transfer = any(
+        "商家转账" in lines[index]["text"] for index in active_indices
+    )
+    has_english_anchor = any(
+        _v2_ocr_line_matches_phrase(lines[index]["text"], anchor, True, True)
+        for index in active_indices
+        for anchor in _V2_EN_EXPENSE_ANCHORS + _V2_EN_INCOME_ANCHORS
+    )
+    if has_merchant_transfer:
+        expense_anchors = _V2_ZH_EXPENSE_ANCHORS
+        income_anchors = _V2_MERCHANT_TRANSFER_ANCHORS
+        english = False
+    elif has_english_anchor:
+        expense_anchors = _V2_EN_EXPENSE_ANCHORS
+        income_anchors = _V2_EN_INCOME_ANCHORS
+        english = True
+    else:
+        expense_anchors = _V2_ZH_EXPENSE_ANCHORS
+        income_anchors = _V2_ZH_INCOME_ANCHORS
+        english = False
+    strong_expense = False
+    generic_expense = False
+    income = False
+    lines_hit = []
+    for index in order:
+        ctx.budget.charge(1)
+        if excluded[index]:
+            continue
+        text = lines[index]["text"]
+        line_hit = False
+        for anchor in expense_anchors:
+            if _v2_ocr_line_matches_phrase(text, anchor, english, True):
+                if anchor in _V2_GENERIC_EXPENSE_ANCHORS:
+                    generic_expense = True
+                else:
+                    strong_expense = True
+                line_hit = True
+        for anchor in income_anchors:
+            if _v2_ocr_line_matches_phrase(text, anchor, english, True):
+                income = True
+                line_hit = True
+        if line_hit:
+            lines_hit.append(index)
     if sign == "minus":
         if english and income:
             return None, "direction_ambiguous"
-        return "expense", None
-    if sign == "plus":
+        result = "expense"
+    elif sign == "plus":
         if english and strong_expense:
             return None, "direction_ambiguous"
-        return "income", None
-    if strong_expense and income:
+        result = "income"
+    elif strong_expense and income:
         return None, "direction_ambiguous"
-    if strong_expense:
-        return "expense", None
-    if income:
-        return "income", None
-    if generic_expense:
-        return "expense", None
-    return None, "direction_ambiguous"
+    elif strong_expense:
+        result = "expense"
+    elif income:
+        result = "income"
+    elif generic_expense:
+        result = "expense"
+    else:
+        return None, "direction_ambiguous"
+    ctx.participate(lines_hit)
+    return result, None
 
 
 def _v2_direction_tokens(value, defs):
@@ -5083,155 +5453,200 @@ def _v2_step_direction(step, ctx, frame, defs):
     frame[name] = result
 
 
-def _v2_local_datetime_to_epoch(year, month, day, hour, minute, second, offset_ms):
-    if (
-        month < 1
-        or month > 12
-        or day < 1
-        or day > _days_in_month(year, month)
-        or hour > 23
-        or minute > 59
-        or second > 59
-    ):
+def _v2_page_local_datetime_to_epoch(
+    year, month, day, hour, minute, second, offset_ms
+):
+    if hour > 23 or minute > 59 or second > 59:
         return None
     adjusted_year = year - 1 if month <= 2 else year
-    era = _trunc_div(adjusted_year, 400) if adjusted_year >= 0 else _trunc_div(adjusted_year - 399, 400)
+    era = (
+        _trunc_div(adjusted_year, 400)
+        if adjusted_year >= 0
+        else _trunc_div(adjusted_year - 399, 400)
+    )
     yoe = adjusted_year - era * 400
     mp = month - 3 if month > 2 else month + 9
     doy = (153 * mp + 2) // 5 + day - 1
     doe = yoe * 365 + yoe // 4 - yoe // 100 + doy
     days = era * 146097 + doe - 719468
-    seconds = hour * 3600 + minute * 60 + second
-    epoch = days * 86400000 + seconds * 1000 - offset_ms
+    local_ms = days * 86400000 + (hour * 3600 + minute * 60 + second) * 1000
+    epoch = local_ms - offset_ms
     return epoch if _V2_I64_MIN <= epoch <= _V2_I64_MAX else None
 
 
-def _v2_parse_clock(rest, require_seconds=False, two_digits=False):
-    rest = _v2_u_trim(rest)
-    pieces = rest.split(":")
-    if require_seconds and len(pieces) != 3:
-        return None
-    if len(pieces) not in (2, 3):
-        return None
-    values = []
-    for piece in pieces:
-        if not piece or len(piece) > 2 or any(not _v2_is_ascii_digit(ch) for ch in piece):
-            return None
-        if two_digits and len(piece) != 2:
-            return None
-        values.append(int(piece, 10))
-    if len(values) == 2:
-        values.append(0)
-    return values[0], values[1], values[2]
+def _v2_datetime_read_uint(chars, index, min_digits, max_digits):
+    start = index
+    while (
+        index < len(chars)
+        and index - start < max_digits
+        and _v2_is_ascii_digit(chars[index])
+    ):
+        index += 1
+    if index - start < min_digits:
+        return None, start
+    return int("".join(chars[start:index]), 10), index
 
 
 def _v2_parse_builtin_page_time(raw, offset_ms):
-    value = _v2_u_trim(_v2_normalize_width(raw))
-    if not value:
+    chars = list(_v2_u_trim(raw))
+    index = 0
+    year, index = _v2_datetime_read_uint(chars, index, 4, 4)
+    if year is None or year < 1900 or year > 2100:
         return None
-    direct = parse_i64_ascii(value)
-    if direct is not None:
-        return direct
-    year = month = day = None
-    rest = None
-    if len(value) >= 10 and value[4] in "-/" and value[7] == value[4]:
-        year_text = value[:4]
-        month_text = value[5:7]
-        day_text = value[8:10]
-        if (
-            all(_v2_is_ascii_digit(ch) for ch in year_text + month_text + day_text)
-        ):
-            year = int(year_text, 10)
-            month = int(month_text, 10)
-            day = int(day_text, 10)
-            rest = value[10:]
-    else:
-        year_end = value.find("年")
-        if year_end >= 1:
-            month_end = value.find("月", year_end + 1)
-            day_end = value.find("日", month_end + 1) if month_end >= 0 else -1
-            if month_end > year_end and day_end > month_end:
-                year_text = value[:year_end]
-                month_text = value[year_end + 1 : month_end]
-                day_text = value[month_end + 1 : day_end]
-                if (
-                    all(_v2_is_ascii_digit(ch) for ch in year_text)
-                    and all(_v2_is_ascii_digit(ch) for ch in month_text)
-                    and all(_v2_is_ascii_digit(ch) for ch in day_text)
-                ):
-                    year = int(year_text, 10)
-                    month = int(month_text, 10)
-                    day = int(day_text, 10)
-                    rest = value[day_end + 1 :]
-    if year is None:
+    if index >= len(chars):
         return None
-    hour = minute = second = 0
-    rest = _v2_u_trim(rest)
-    if rest:
-        clock = _v2_parse_clock(rest)
-        if clock is None:
+    sep = chars[index]
+    index += 1
+    if sep == "年":
+        month, index = _v2_datetime_read_uint(chars, index, 1, 2)
+        if month is None or index >= len(chars) or chars[index] != "月":
             return None
-        hour, minute, second = clock
-    return _v2_local_datetime_to_epoch(
+        index += 1
+        day, index = _v2_datetime_read_uint(chars, index, 1, 2)
+        if day is None or index >= len(chars) or chars[index] != "日":
+            return None
+        index += 1
+    elif sep in "-/":
+        month, index = _v2_datetime_read_uint(chars, index, 1, 2)
+        if month is None or index >= len(chars) or chars[index] != sep:
+            return None
+        index += 1
+        day, index = _v2_datetime_read_uint(chars, index, 1, 2)
+        if day is None:
+            return None
+    else:
+        return None
+    if month < 1 or month > 12 or day < 1 or day > 31:
+        return None
+    while index < len(chars) and chars[index] in " \u3000\tT":
+        index += 1
+    hour = minute = second = 0
+    if index < len(chars):
+        hour, index = _v2_datetime_read_uint(chars, index, 1, 2)
+        if hour is None or index >= len(chars) or chars[index] != ":":
+            return None
+        index += 1
+        minute, index = _v2_datetime_read_uint(chars, index, 1, 2)
+        if minute is None:
+            return None
+        if index < len(chars) and chars[index] == ":":
+            index += 1
+            second, index = _v2_datetime_read_uint(chars, index, 1, 2)
+            if second is None:
+                return None
+    if hour > 23 or minute > 59 or second > 59:
+        return None
+    return _v2_page_local_datetime_to_epoch(
         year, month, day, hour, minute, second, offset_ms
     )
 
 
 def _v2_parse_english_time(raw, offset_ms):
-    value = _v2_normalize_width(raw)
-    end = len(value)
-    while end > 0 and value[end - 1] in _V2_UNICODE_WS:
-        end -= 1
-    value = value[:end]
-    if len(value) < 16 or value[4] not in "-/" or value[7] != value[4]:
+    chars = list(_v2_u_trim(_v2_normalize_fullwidth_ascii(raw)))
+    index = 0
+    year, index = _v2_datetime_read_uint(chars, index, 4, 4)
+    if year is None or year < 1900 or year > 2100:
         return None
-    sep = value[4]
-    if any(not _v2_is_ascii_digit(value[index]) for index in range(4)):
+    if index >= len(chars) or chars[index] not in "-/":
         return None
-    if any(not _v2_is_ascii_digit(value[index]) for index in (5, 6, 8, 9)):
+    sep = chars[index]
+    index += 1
+    month, index = _v2_datetime_read_uint(chars, index, 1, 2)
+    if month is None or index >= len(chars) or chars[index] != sep:
         return None
-    year = int(value[:4], 10)
-    month = int(value[5:7], 10)
-    day = int(value[8:10], 10)
-    if year < 1900 or year > 2100 or (sep != "-" and sep != "/"):
+    index += 1
+    day, index = _v2_datetime_read_uint(chars, index, 1, 2)
+    if day is None or month < 1 or month > 12 or day < 1 or day > 31:
         return None
-    rest = value[10:]
-    if not rest or not rest[0].isspace():
+    while index < len(chars) and chars[index] in " \u3000\tT":
+        index += 1
+    if index >= len(chars):
         return None
-    rest = _v2_u_trim_left(rest)
-    clock = _v2_parse_clock(rest, two_digits=True)
-    if clock is None:
+    hour, index = _v2_datetime_read_uint(chars, index, 1, 2)
+    if hour is None or index >= len(chars) or chars[index] != ":":
         return None
-    hour, minute, second = clock
-    return _v2_local_datetime_to_epoch(
+    index += 1
+    minute, index = _v2_datetime_read_uint(chars, index, 2, 2)
+    if minute is None:
+        return None
+    second = 0
+    if index < len(chars) and chars[index] == ":":
+        index += 1
+        second, index = _v2_datetime_read_uint(chars, index, 2, 2)
+        if second is None:
+            return None
+    if any(not ch.isspace() for ch in chars[index:]):
+        return None
+    if hour > 23 or minute > 59 or second > 59:
+        return None
+    return _v2_page_local_datetime_to_epoch(
         year, month, day, hour, minute, second, offset_ms
     )
 
 
-def _v2_page_time_from_texts(texts, labels, offset_ms, budget):
-    for text in texts:
-        budget.charge(1)
+def _v2_chinese_time_lines(ordered, labels):
+    lines = []
+    order = ordered.fields["order"]
+    all_lines = ordered.fields["lines"]
+    for pos, idx in enumerate(order):
+        text = _v2_u_trim(all_lines[idx]["text"])
         for label in labels:
-            pos = text.find(label)
-            if pos < 0:
+            if text == label:
+                rest = ""
+            elif text.startswith(label):
+                after = text[len(label) :]
+                starts_value = (
+                    not after
+                    or after[0] in ":： \u3000\t"
+                    or _v2_is_ascii_digit(after[0])
+                )
+                if not starts_value:
+                    continue
+                rest = after
+            else:
                 continue
-            rest = text[pos + len(label) :]
-            while rest and rest[0] in ":： \t\u3000":
-                rest = rest[1:]
-            if rest:
+            lines.append(idx)
+            if all(ch in ":： \u3000\t" for ch in rest):
+                for next_idx in order[pos + 1 :]:
+                    if _v2_u_trim(all_lines[next_idx]["text"]):
+                        lines.append(next_idx)
+                        break
+            break
+    return lines
+
+
+def _v2_page_time_from_texts(texts, labels, offset_ms, budget):
+    for index, raw in enumerate(texts):
+        budget.charge(1)
+        trimmed = _v2_u_trim(raw)
+        for label in labels:
+            if not trimmed.startswith(label):
+                continue
+            after = trimmed[len(label) :]
+            starts_value = (
+                not after
+                or after[0] in ":： \u3000\t"
+                or _v2_is_ascii_digit(after[0])
+            )
+            if starts_value:
+                rest = after
+                while rest and rest[0] in ":： \u3000\t":
+                    rest = rest[1:]
                 parsed = _v2_parse_builtin_page_time(rest, offset_ms)
                 if parsed is not None:
                     return parsed
-    for index, text in enumerate(texts):
-        budget.charge(1)
-        trimmed = _v2_ascii_trim(text)
-        if trimmed in labels and index + 1 < len(texts):
-            parsed = _v2_parse_builtin_page_time(texts[index + 1], offset_ms)
-            if parsed is not None:
-                return parsed
-        parsed = _v2_parse_builtin_page_time(text, offset_ms)
-        if parsed is not None:
-            return parsed
+        bare = trimmed
+        while bare and bare[-1] in ":： \u3000\t":
+            bare = bare[:-1]
+        if bare in labels:
+            for next_raw in texts[index + 1 :]:
+                next_trimmed = _v2_u_trim(next_raw)
+                if not next_trimmed:
+                    continue
+                parsed = _v2_parse_builtin_page_time(next_trimmed, offset_ms)
+                if parsed is not None:
+                    return parsed
+                break
     return None
 
 
@@ -5295,16 +5710,26 @@ def _v2_step_time(step, ctx, frame, defs):
         )
         if labels is V2_MISSING:
             labels = list(_V2_ZH_TIME_LABELS)
-        string_items = [
-            item for item, _index in pairs if isinstance(item, str)
-        ]
-        parsed_epoch = _v2_page_time_from_texts(
-            string_items, labels, ctx.offset_ms, ctx.budget
-        )
-        if parsed_epoch is not None and ctx.mode == "ocr":
-            for index, line in enumerate(ctx.lines):
-                if any(label in line["text"] for label in labels):
-                    parsed_items.append(index)
+        ordered = None
+        if ctx.mode == "ocr" and source is not V2_MISSING:
+            ordered = _v2_ordered_from_value(source, None)
+        if ordered is not None:
+            ordered_texts = [
+                ordered.fields["lines"][index]["text"]
+                for index in ordered.fields["order"]
+            ]
+            parsed_epoch = _v2_page_time_from_texts(
+                ordered_texts, labels, ctx.offset_ms, ctx.budget
+            )
+            if parsed_epoch is not None:
+                parsed_items = _v2_chinese_time_lines(ordered, labels)
+        else:
+            string_items = [
+                item for item, _index in pairs if isinstance(item, str)
+            ]
+            parsed_epoch = _v2_page_time_from_texts(
+                string_items, labels, ctx.offset_ms, ctx.budget
+            )
     elif kind == "englishOcrTime":
         labels = _v2_resolve_string_list(
             step.get("labels", list(_V2_EN_TIME_LABELS)), defs
@@ -5657,7 +6082,7 @@ def _v2_extract_candidates(step, source, ctx, frame, defs):
         return [] if value is None else [value]
     if kind == "ocrOrderId":
         if isinstance(source, str):
-            value = _v2_kernel_ocr_order_id(source)
+            value = _v2_kernel_ocr_order_id(source, budget=ctx.budget)
             return [] if value is None else [value]
         if isinstance(source, list):
             ordered = _v2_make_ordered(
@@ -5671,7 +6096,9 @@ def _v2_extract_candidates(step, source, ctx, frame, defs):
                 for candidate in _v2_extract_label_candidates(
                     ordered, label, True, ctx.budget
                 ):
-                    value = _v2_kernel_ocr_order_id(candidate["text"])
+                    value = _v2_kernel_ocr_order_id(
+                        candidate["text"], budget=ctx.budget
+                    )
                     if value is not None:
                         out.append(value)
                         ctx.participate(
@@ -5683,10 +6110,12 @@ def _v2_extract_candidates(step, source, ctx, frame, defs):
         value = _v2_extract_oc_continuation(step, source, ctx, frame, defs)
         return [] if value is None else [value]
     if kind == "bareCents":
-        value = _v2_kernel_bare_cents(source)
+        value = _v2_kernel_bare_cents(source, budget=ctx.budget)
         return [] if value is None else [_V2Amount(value)]
     if kind == "dotTwo":
-        value = _v2_kernel_dot_two(source, params.get("signed", True))
+        value = _v2_kernel_dot_two(
+            source, params.get("signed", True), budget=ctx.budget
+        )
         return [] if value is None else [value]
     if kind == "builtinMoney":
         resolved_params = {
@@ -5697,22 +6126,26 @@ def _v2_extract_candidates(step, source, ctx, frame, defs):
                 resolved = _v2_resolve_string_list(params[key], defs)
                 if resolved is not V2_MISSING:
                     resolved_params[key] = resolved
-        value = _v2_kernel_builtin_money(source, resolved_params)
+        value = _v2_kernel_builtin_money(
+            source, resolved_params, budget=ctx.budget
+        )
         return [] if value is None else [value]
     if kind == "notificationAmount":
-        value = _v2_kernel_notification_amount(source)
+        value = _v2_kernel_notification_amount(source, budget=ctx.budget)
         return [] if value is None else [value]
     if kind == "extractNumber":
-        value = _v2_kernel_extract_number(source)
+        value = _v2_kernel_extract_number(source, budget=ctx.budget)
         return [] if value is None else [value]
     if kind == "toCents":
-        value = _v2_kernel_to_cents(source)
+        value = _v2_kernel_to_cents(source, budget=ctx.budget)
         return [] if value is None else [_V2Amount(value)]
     if kind == "ocrSignedAmount":
-        value = _v2_kernel_ocr_signed_amount(source)
+        value = _v2_kernel_ocr_signed_amount(source, budget=ctx.budget)
         return [] if value is None else [value]
     if kind == "groupTotal":
-        value = _v2_kernel_group_total(source, params["marker"])
+        value = _v2_kernel_group_total(
+            source, params["marker"], budget=ctx.budget
+        )
         return [] if value is None else [value]
     if kind == "merchantGuess":
         account = V2_MISSING
@@ -5723,10 +6156,11 @@ def _v2_extract_candidates(step, source, ctx, frame, defs):
         value = _v2_kernel_merchant_guess(
             source,
             account if isinstance(account, str) else None,
+            budget=ctx.budget,
         )
         return [] if value is None else [value]
     if kind == "packetSender":
-        value = _v2_kernel_packet_sender(source)
+        value = _v2_kernel_packet_sender(source, budget=ctx.budget)
         return [] if value is None else [value]
     if kind == "unionpaySplitNode":
         state = V2_MISSING
@@ -5734,7 +6168,7 @@ def _v2_extract_candidates(step, source, ctx, frame, defs):
             state = _v2_resolve_value_source(
                 params["state"], frame, ctx.now_ms
             )
-        return [_v2_kernel_unionpay_split_node(source, state)]
+        return [_v2_kernel_unionpay_split_node(source, state, budget=ctx.budget)]
     if kind == "pddSplitPay":
         raw_index = params["labelIndex"]
         if isinstance(raw_index, int) and not isinstance(raw_index, bool):
@@ -5743,7 +6177,9 @@ def _v2_extract_candidates(step, source, ctx, frame, defs):
             label_index = _v2_resolve_value_source(
                 raw_index, frame, ctx.now_ms
             )
-        return [_v2_kernel_pdd_split_pay(source, label_index)]
+        return [
+            _v2_kernel_pdd_split_pay(source, label_index, budget=ctx.budget)
+        ]
     if kind == "categoryFor":
         hour = V2_MISSING
         if params.get("hour") == "event.hour":
@@ -5756,6 +6192,7 @@ def _v2_extract_candidates(step, source, ctx, frame, defs):
             hour,
             params.get("incoming", False),
             defs,
+            budget=ctx.budget,
         )
         return [] if value is None else [value]
     return []
@@ -6153,7 +6590,7 @@ def _v2_emit_result(emit, rule, pack, ctx, frame, defs, version_unknown):
     order_id = None
     if order_raw is not V2_MISSING and order_raw != "":
         if ctx.mode == "ocr":
-            order_id = _v2_kernel_ocr_order_id(order_raw)
+            order_id = _v2_kernel_ocr_order_id(order_raw, budget=ctx.budget)
         else:
             order_id = _v2_sanitize_order_id(order_raw)
     hints = _v2_hints_from_values(
@@ -6407,15 +6844,16 @@ def _v2_version_groups(app, mode):
 def _v2_refund_marker(texts):
     markers = (
         "退款成功",
-        "退款完成",
         "已退款",
-        "已全额退款",
-        "全额退款",
+        "退款到账",
+        "退款完成",
+        "退款详情",
         "退款金额",
+        "已全额退款",
         "退款单号",
-        "退款已退回",
-        "已原路退回",
-        "退回原支付方式",
+        "退款方式",
+        "退款至",
+        "退款时间",
     )
     return any(marker in text for text in texts for marker in markers)
 
@@ -7027,3 +7465,291 @@ def simulate_v2_packs(
             ctx, "list_page", diag_error="ListPage"
         )
     return _v2_eval_ocr(ordered_packs, ctx, normalized_overrides)
+
+
+def _v2_self_check():
+    def check(condition, label):
+        if not condition:
+            raise AssertionError("v2 self-check failed: " + label)
+
+    def amount(value):
+        if value is None:
+            return None
+        return value.cents if isinstance(value, _V2Amount) else value
+
+    for word in (
+        "退款成功",
+        "已退款",
+        "退款到账",
+        "退款完成",
+        "退款详情",
+        "退款金额",
+        "已全额退款",
+        "退款单号",
+        "退款方式",
+        "退款至",
+        "退款时间",
+    ):
+        check(_v2_refund_marker([word]), "refund marker " + word)
+    for word in ("全额退款", "退款已退回", "已原路退回", "退回原支付方式"):
+        check(not _v2_refund_marker([word]), "non-refund marker " + word)
+
+    epoch = _v2_page_local_datetime_to_epoch(2025, 1, 2, 10, 0, 0, 0)
+    check(epoch == 1735812000000, "page epoch anchor")
+    check(
+        _v2_page_time_from_texts(
+            ["支付时间", "", "2025-01-02T10:00"],
+            _V2_ZH_TIME_LABELS,
+            0,
+            _V2Budget(),
+        )
+        == epoch,
+        "page time label empty T",
+    )
+    check(
+        _v2_page_time_from_texts(
+            ["支付时间 2025-1-2 10:00"],
+            _V2_ZH_TIME_LABELS,
+            0,
+            _V2Budget(),
+        )
+        == epoch,
+        "page time single digit month day",
+    )
+    check(
+        _v2_page_time_from_texts(
+            ["2025-01-02 10:00:00"],
+            _V2_ZH_TIME_LABELS,
+            0,
+            _V2Budget(),
+        )
+        is None,
+        "page time requires label",
+    )
+    check(
+        _v2_page_time_from_texts(
+            ["支付时间 1700000000000"],
+            _V2_ZH_TIME_LABELS,
+            0,
+            _V2Budget(),
+        )
+        is None,
+        "page time rejects epoch",
+    )
+    check(
+        _v2_page_time_from_texts(
+            ["支付时间", "", "bad", "2025-01-02 10:00"],
+            _V2_ZH_TIME_LABELS,
+            0,
+            _V2Budget(),
+        )
+        is None,
+        "page time breaks on first non-empty",
+    )
+    check(
+        _v2_page_time_from_texts(
+            ["支付时间 1800-01-02 10:00"],
+            _V2_ZH_TIME_LABELS,
+            0,
+            _V2Budget(),
+        )
+        is None,
+        "page time year range",
+    )
+    check(
+        _v2_page_local_datetime_to_epoch(2025, 2, 31, 0, 0, 0, 0) is not None,
+        "page time day 31 without calendar check",
+    )
+    check(
+        _v2_parse_english_time("\uFF12\uFF10\uFF12\uFF15-\uFF11-\uFF12T\uFF11\uFF10\uFF1A\uFF10\uFF10", 0)
+        == epoch,
+        "english time fullwidth",
+    )
+    check(_v2_parse_english_time("2025-01-02 10:00junk", 0) is None, "english time trailing")
+    check(_v2_parse_english_time("2025-01-02", 0) is None, "english time needs clock")
+    check(
+        _v2_normalize_fullwidth_ascii("\u2212\u2014\u2013\uFF0D\uFF0B\uFF11\uFF12\uFF0E\uFF13\uFF14")
+        == "----+12.34",
+        "fullwidth ascii normalize",
+    )
+
+    def line(text, top=0, left=0, right=200, conf=1000):
+        return {
+            "text": text,
+            "left": left,
+            "top": top,
+            "right": right,
+            "bottom": top + 20,
+            "confPermille": conf,
+        }
+
+    excluded_ordered = _v2_make_ordered(
+        [
+            line("商户名称", 0, 0, 80),
+            line("商户A", 0, 100, 200),
+            line("商户名称", 100, 0, 80),
+            line("商户B", 200, 0, 200),
+        ]
+    )
+    check(
+        _v2_build_generic_excluded(excluded_ordered, _V2Budget()) == [True] * 4,
+        "generic excluded all hits",
+    )
+    check(
+        _v2_classify_currency(_v2_make_ordered([line("RM")]), [], "CNY", _V2Budget())
+        == "MYR",
+        "currency RM alone",
+    )
+    check(
+        _v2_classify_currency(
+            _v2_make_ordered([line("USD " + "\u8bf4" * 40)]),
+            [],
+            "CNY",
+            _V2Budget(),
+        )
+        == "USD",
+        "currency long line non-context scan",
+    )
+    check(
+        _v2_classify_currency(
+            _v2_make_ordered([line("\u7f8e\u5143 " + "\u8bf4" * 40 + " 1")]),
+            [],
+            "CNY",
+            _V2Budget(),
+        )
+        == "CNY",
+        "currency chinese word requires context",
+    )
+
+    check(_v2_extract_standalone_amount("\u00a51.00\u00a5") is None, "standalone double symbol")
+    symbol_then_sign = _v2_extract_standalone_amount("\u00a5-1.00")
+    check(
+        isinstance(symbol_then_sign, _V2Record)
+        and amount(symbol_then_sign.fields["cents"]) == 100
+        and symbol_then_sign.fields["sign"] == "minus",
+        "standalone symbol then sign",
+    )
+    check(
+        _v2_extract_standalone_amount("\u221212.34") is not None,
+        "standalone unicode minus",
+    )
+    check(
+        _v2_extract_standalone_amount("1,234.56\u5143") is not None,
+        "standalone grouped yuan",
+    )
+    check(_v2_extract_standalone_amount("12.345") is None, "standalone 3 frac")
+    check(_v2_extract_standalone_amount("1,23.45") is None, "standalone bad grouping")
+
+    check(_v2_kernel_notification_amount(["0.00", "12.34"]) is None, "notif first zero short-circuit")
+    check(_v2_kernel_to_cents("01.00") is None, "toCents leading zero")
+    check(_v2_kernel_to_cents("1.") is None, "toCents trailing dot")
+    check(_v2_kernel_to_cents("-0") is None, "toCents negative zero")
+    check(_v2_kernel_to_cents("\u221212.34") == 1234, "toCents unicode minus")
+    check(_v2_kernel_bare_cents("10000000.00") == 1000000000, "bareCents no limit")
+    check(_v2_kernel_dot_two("01.00") is None, "dotTwo leading zero")
+    check(amount(_v2_kernel_dot_two("0.00")) == 0, "dotTwo zero")
+    check(_v2_kernel_merchant_guess(["\u4ea4\u6613\u65b9\u5f0f", "\u652f\u4ed8\u65b9\u5f0f", "\u661f\u5df4\u514b"]) is None, "merchant method skip")
+    check(amount(_v2_kernel_builtin_money(["\u652f\u4ed8\u6210\u529f", "+2000"])) == 200000, "builtin plus")
+    check(amount(_v2_kernel_builtin_money(["\u652f\u4ed8\u6210\u529f", "2000\u5143"])) is None, "builtin yuan no label")
+    check(amount(_v2_kernel_builtin_money(["\u00a51.00 \u5143"])) == 100, "builtin yuan after symbol")
+    check(amount(_v2_kernel_builtin_money([" \u00a512.34"])) is None, "builtin leading space symbol")
+    check(
+        _v2_kernel_category_for(
+            "\u672a\u77e5\u5546\u6237",
+            "transfer",
+            None,
+            False,
+            {"tables": {"categoryTransfer": {"match": "contains", "entries": [], "fallback": "keep"}}},
+        )
+        == "\u672a\u77e5\u5546\u6237",
+        "categoryFor keep",
+    )
+    check(
+        _v2_kernel_category_for(
+            "\u672a\u77e5\u5546\u6237",
+            "transfer",
+            None,
+            False,
+            {"tables": {"categoryTransfer": {"match": "contains", "entries": [], "fallback": "empty"}}},
+        )
+        is None,
+        "categoryFor custom transfer empty",
+    )
+
+    budget = _V2Budget()
+    _v2_kernel_bare_cents("x", budget=budget)
+    check(budget.rule_used == 1, "bareCents budget")
+    budget = _V2Budget()
+    _v2_kernel_builtin_money(["\u7532", "\u4e59"], budget=budget)
+    check(budget.rule_used == 26, "builtinMoney budget")
+    budget = _V2Budget()
+    _v2_kernel_notification_amount(["\u7532", "\u4e59"], budget=budget)
+    check(budget.rule_used == 24, "notificationAmount budget")
+    budget = _V2Budget()
+    _v2_kernel_merchant_guess(["\u652f\u4ed8\u6210\u529f"] * 10, budget=budget)
+    check(budget.rule_used == 8, "merchantGuess budget")
+    budget = _V2Budget()
+    _v2_kernel_category_for(
+        "zzz",
+        "expense",
+        None,
+        False,
+        {"tables": {}},
+        budget=budget,
+    )
+    check(budget.rule_used == 148, "categoryFor default budget")
+
+    class DirectionCtx(object):
+        def __init__(self, items):
+            self.mode = "ocr"
+            self.ordered = _v2_make_ordered(items)
+            self.budget = _V2Budget()
+            self.participating = set()
+
+        def participate(self, indices):
+            self.participating.update(indices)
+
+    def direction(items, sign=V2_MISSING):
+        holder = DirectionCtx(items)
+        result, reason = _v2_direction_ocr(holder, sign)
+        return result, reason, holder.participating
+
+    check(direction([line("\u652f\u4ed8\u6210\u529f")])[0] == "expense", "direction zh expense")
+    check(direction([line("\u4ea4\u6613\u6210\u529f")])[0] == "expense", "direction generic expense")
+    check(
+        direction([line("\u4ea4\u6613\u6210\u529f"), line("\u6536\u6b3e\u6210\u529f", 100)])[0]
+        == "income",
+        "direction income beats generic expense",
+    )
+    check(
+        direction([line("\u652f\u4ed8\u6210\u529f"), line("\u6536\u6b3e\u6210\u529f", 100)])[0]
+        is None,
+        "direction strong expense plus income ambiguous",
+    )
+    check(direction([line("\u6536\u6b3e\u6210\u529f")])[0] == "income", "direction zh income")
+    check(direction([line("\u5546\u5bb6\u8f6c\u8d26")])[0] == "income", "direction merchant transfer")
+    check(direction([line("Payment Received Successfully")])[0] == "income", "direction en income")
+    check(direction([line("Payment Successful")])[0] == "expense", "direction en expense")
+    check(direction([line("Payment not Successful")])[0] is None, "direction negation guard")
+    check(
+        direction([line("Payment Received")], "minus")[0] is None,
+        "direction en minus with income ambiguous",
+    )
+    check(
+        direction([line("Payment Successful")], "plus")[0] is None,
+        "direction en plus with expense ambiguous",
+    )
+    check(
+        direction([line("\u652f\u4ed8\u6210\u529f")], "plus")[0] == "income",
+        "direction zh plus has no en conflict",
+    )
+    check(
+        direction([line("\u5546\u6237\u540d\u79f0"), line("\u652f\u4ed8\u6210\u529f", 100)])[0]
+        is None,
+        "direction excluded lines",
+    )
+    result, _reason, participating = direction(
+        [line("\u5546\u5bb6\u8f6c\u8d26", 0, conf=400), line("\u6536\u6b3e\u6210\u529f", 100, conf=900)]
+    )
+    check(result == "income" and participating == {0, 1}, "direction participation")
+    return True
