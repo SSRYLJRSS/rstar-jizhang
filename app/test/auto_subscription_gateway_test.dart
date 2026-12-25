@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rstar_flutter/src/cloud/alipan.dart';
+import 'package:rstar_flutter/src/format.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/network_gate.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rules_fetch.dart';
@@ -51,6 +52,38 @@ Map<String, dynamic> _pack({
 };
 
 List<int> _packBytes(Map<String, dynamic> pack) =>
+    utf8.encode(jsonEncode(pack));
+
+Map<String, dynamic> _v2Pack({
+  String id = 'example.pack',
+  int version = 3,
+  int? minEngine = 2,
+}) => <String, dynamic>{
+  'schema': 2,
+  'id': id,
+  'name': 'Example v2 rules',
+  'version': version,
+  'minEngine': ?minEngine,
+  'apps': <Map<String, dynamic>>[
+    <String, dynamic>{
+      'packageNames': <String>['com.example.app'],
+      'scenes': <Map<String, dynamic>>[
+        <String, dynamic>{'id': 'example.pay', 'name': '示例支付'},
+      ],
+      'rules': <Map<String, dynamic>>[
+        <String, dynamic>{
+          'id': 'r1',
+          'mode': 'a11y',
+          'scene': 'example.pay',
+          'when': <String, dynamic>{},
+          'emit': <String, dynamic>{'type': 'expense', 'amount': '{amount}'},
+        },
+      ],
+    },
+  ],
+};
+
+List<int> _v2PackBytes(Map<String, dynamic> pack) =>
     utf8.encode(jsonEncode(pack));
 
 SubscriptionEntry _entry({
@@ -1461,6 +1494,259 @@ void main() {
       expect(wroteWrappers.last, initialWrapper);
     },
   );
+
+  test(
+    'v2 链接更新：Dart 封套 min_engine_required 时不写 wrapper、不 replacePack',
+    () async {
+      final entry = _entry();
+      final harness = _Harness(
+        entry: entry,
+        wrapperText: _wrapper(),
+        responses: <String, FetchedBytes>{
+          'https://example.com/rules.json': FetchedBytes(
+            status: 200,
+            bytes: _v2PackBytes(_v2Pack(version: 3, minEngine: 1)),
+          ),
+        },
+      );
+      final before = List<int>.of(harness.wrapper);
+      final result = await harness.run(entry);
+      expect(result.outcome, UpdateOutcome.failed);
+      expect(result.errorCode, 'min_engine_required');
+      expect(harness.wrapper, before);
+      expect(harness.replaceCalls, 0);
+      expect(harness.events, isNot(contains('write')));
+    },
+  );
+
+  test('v2 链接更新：Rust 拒绝（min_engine_required）时失败且 wrapper 不变', () async {
+    final entry = _entry();
+    final harness = _Harness(
+      entry: entry,
+      wrapperText: _wrapper(),
+      responses: <String, FetchedBytes>{
+        'https://example.com/rules.json': FetchedBytes(
+          status: 200,
+          bytes: _v2PackBytes(_v2Pack(version: 3, minEngine: 2)),
+        ),
+      },
+    );
+    harness.replaceError = const BridgeError(
+      message: 'RULE_ERR:min_engine_required',
+    );
+    final before = List<int>.of(harness.wrapper);
+    final result = await harness.run(entry);
+    expect(result.outcome, UpdateOutcome.failed);
+    expect(result.errorCode, 'min_engine_required');
+    expect(harness.wrapper, before);
+    expect(harness.replaceCalls, 1);
+  });
+
+  test('BridgeAutoSubscriptionGateway.fetchLinkPack：v2 minEngine<2 抛 min_engine_required', () async {
+    final gateway = BridgeAutoSubscriptionGateway(
+      fetcher: _FakeFetcher(<String, FetchedBytes>{
+        'https://example.com/rules.json': FetchedBytes(
+          status: 200,
+          bytes: _v2PackBytes(_v2Pack(minEngine: 1)),
+        ),
+      }),
+    );
+    await expectLater(
+      gateway.fetchLinkPack('https://example.com/rules.json'),
+      throwsA(
+        isA<AutoSubException>()
+            .having(
+              (AutoSubException e) => e.code,
+              'code',
+              'min_engine_required',
+            )
+            .having((AutoSubException e) => e.field, 'field', 'minEngine'),
+      ),
+    );
+  });
+
+  test(
+    'BridgeAutoSubscriptionGateway：Rust 拒绝 v2 包（min_engine_required）不落盘、原订阅不变',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('rstar-sub-v2-');
+      addTearDown(() async {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      });
+      final subDir = Directory(
+        '${dir.path}${Platform.pathSeparator}subscriptions',
+      );
+      await subDir.create(recursive: true);
+      final key = 'a' * 64;
+      final wrapperFile = File(
+        '${subDir.path}${Platform.pathSeparator}$key.json',
+      );
+      final originalWrapper = utf8.encode(_wrapper());
+      await wrapperFile.writeAsBytes(originalWrapper);
+
+      var reloadCalls = 0;
+      final gateway = BridgeAutoSubscriptionGateway(
+        rulesDirProvider: () async => dir.path,
+        listDtos: () async => <RuleSubscriptionDto>[
+          RuleSubscriptionDto(
+            id: 'example.pack',
+            fileKey: key,
+            displayName: 'Example',
+            packName: 'Example rules',
+            version: 2,
+            enabled: true,
+            valid: true,
+            errorCode: null,
+            sourceKind: 'link',
+            sourceUrl: 'https://example.com/rules.json',
+            sourceFileName: null,
+            updateBaseUrl: null,
+            importedAtMs: 1000,
+            updatedAtMs: 1000,
+            appCount: 1,
+            ruleCount: 1,
+          ),
+        ],
+        importer:
+            ({
+              required List<int> packBytes,
+              String? displayName,
+              required String sourceKind,
+              String? sourceUrl,
+              String? sourceFileName,
+              required bool forceUpdate,
+            }) async => throw const BridgeError(
+              message: 'RULE_ERR:min_engine_required',
+            ),
+        updater: ({required List<int> packBytes}) async =>
+            throw const BridgeError(message: 'RULE_ERR:min_engine_required'),
+        reloader: () async {
+          reloadCalls++;
+          return SubscriptionsReloadDto(
+            snapshotVersion: BigInt.from(1),
+            packCount: 1,
+            watch: <String>[],
+            notice: <String>[],
+            ocr: <String>[],
+            warnings: <String>[],
+          );
+        },
+        fetcher: _FakeFetcher(<String, FetchedBytes>{
+          'https://example.com/rules.json': FetchedBytes(
+            status: 200,
+            bytes: _v2PackBytes(_v2Pack(version: 3, minEngine: 2)),
+          ),
+        }),
+      );
+
+      await expectLater(
+        gateway.importPack(
+          packBytes: _v2PackBytes(_v2Pack(version: 3, minEngine: 2)),
+          sourceKind: 'link',
+          sourceUrl: 'https://example.com/rules.json',
+          forceUpdate: true,
+        ),
+        throwsA(
+          isA<AutoSubException>().having(
+            (AutoSubException e) => e.code,
+            'code',
+            'min_engine_required',
+          ),
+        ),
+      );
+      expect(await wrapperFile.readAsBytes(), originalWrapper);
+
+      final result = await gateway.updateSubscription(
+        _entry(fileKey: key, version: 2),
+        confirmAnchor: (UpdateAnchorPrompt _) async => true,
+      );
+      expect(result.outcome, UpdateOutcome.failed);
+      expect(result.errorCode, 'min_engine_required');
+      expect(await wrapperFile.readAsBytes(), originalWrapper);
+      expect(reloadCalls, 0);
+    },
+  );
+
+  test(
+    'BridgeAutoSubscriptionGateway：链接更新包 min_engine_required 失败且 wrapper 文件不变',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('rstar-sub-v2-link-');
+      addTearDown(() async {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      });
+      final subDir = Directory(
+        '${dir.path}${Platform.pathSeparator}subscriptions',
+      );
+      await subDir.create(recursive: true);
+      final key = 'b' * 64;
+      final wrapperFile = File(
+        '${subDir.path}${Platform.pathSeparator}$key.json',
+      );
+      final originalWrapper = utf8.encode(_wrapper());
+      await wrapperFile.writeAsBytes(originalWrapper);
+
+      var updateCalls = 0;
+      var reloadCalls = 0;
+      final gateway = BridgeAutoSubscriptionGateway(
+        rulesDirProvider: () async => dir.path,
+        listDtos: () async => const <RuleSubscriptionDto>[],
+        updater: ({required List<int> packBytes}) async {
+          updateCalls++;
+          throw StateError('replacePack must not run after Dart rejection');
+        },
+        reloader: () async {
+          reloadCalls++;
+          return SubscriptionsReloadDto(
+            snapshotVersion: BigInt.from(1),
+            packCount: 1,
+            watch: <String>[],
+            notice: <String>[],
+            ocr: <String>[],
+            warnings: <String>[],
+          );
+        },
+        fetcher: _FakeFetcher(<String, FetchedBytes>{
+          'https://example.com/rules.json': FetchedBytes(
+            status: 200,
+            bytes: _v2PackBytes(_v2Pack(version: 3, minEngine: 1)),
+          ),
+        }),
+      );
+
+      final result = await gateway.updateSubscription(
+        _entry(fileKey: key, version: 2),
+        confirmAnchor: (UpdateAnchorPrompt _) async => true,
+      );
+      expect(result.outcome, UpdateOutcome.failed);
+      expect(result.errorCode, 'min_engine_required');
+      expect(updateCalls, 0);
+      expect(reloadCalls, 0);
+      expect(await wrapperFile.readAsBytes(), originalWrapper);
+    },
+  );
+
+  test('min_engine_required：中英文用户可见文案与 RULE_ERR 前缀映射', () {
+    const zh = RstarStringsZh();
+    const en = RstarStringsEn();
+    expect(
+      subscriptionErrorText('min_engine_required', zh),
+      '此规则包需要更新版本的引擎，请升级应用后再导入',
+    );
+    expect(
+      subscriptionErrorText('min_engine_required', en),
+      'This rule pack requires a newer engine; please update the app and import it again',
+    );
+    expect(
+      ruleErrorText(
+        const BridgeError(message: 'RULE_ERR:min_engine_required'),
+        zh,
+      ),
+      '此规则包需要更新版本的引擎，请升级应用后再导入',
+    );
+    expect(
+      errorCodeOf(const BridgeError(message: 'RULE_ERR:min_engine_required')),
+      'min_engine_required',
+    );
+  });
 }
 
 class _DelayedConsentFetcher implements SubscriptionFetcher {

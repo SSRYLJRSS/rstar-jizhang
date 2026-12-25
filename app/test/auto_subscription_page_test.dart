@@ -1,5 +1,6 @@
 // 订阅页官方规则卡、同意说明分层、撤回/重同意与导航 widget 测试（77-A）。
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -16,6 +17,7 @@ import 'package:rstar_flutter/src/pages/auto/auto_subscription_parser.dart';
 import 'package:rstar_flutter/src/pages/auto/rules_feed_scheduler.dart';
 import 'package:rstar_flutter/src/pages/auto/rules_update_state.dart';
 import 'package:rstar_flutter/src/pages/network_control_page.dart';
+import 'package:rstar_flutter/src/platform/channel.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 
 import 'rules_feed_scheduler_test.dart' as sched;
@@ -65,6 +67,76 @@ AutoSubscriptionTab _tab(sched.Harness h, {VoidCallback? onChanged}) =>
       onImported: () async {},
       onChanged: onChanged ?? () {},
     );
+
+AutoSubscriptionTab _tabWithGateway(
+  sched.Harness h,
+  AutoSubscriptionGateway gateway,
+) => AutoSubscriptionTab(
+  gateway: gateway,
+  scheduler: h.scheduler,
+  onImported: () async {},
+  onChanged: () {},
+);
+
+Map<String, dynamic> _v2Pack({
+  int minEngine = 2,
+  int version = 3,
+}) => <String, dynamic>{
+  'schema': 2,
+  'id': 'example.v2.pack',
+  'name': 'Example v2 rules',
+  'version': version,
+  'minEngine': minEngine,
+  'apps': <Map<String, dynamic>>[
+    <String, dynamic>{
+      'packageNames': <String>['com.example.app'],
+      'scenes': <Map<String, dynamic>>[
+        <String, dynamic>{'id': 'example.pay', 'name': '示例支付'},
+      ],
+      'rules': <Map<String, dynamic>>[
+        <String, dynamic>{
+          'id': 'r1',
+          'mode': 'a11y',
+          'scene': 'example.pay',
+          'when': <String, dynamic>{},
+          'emit': <String, dynamic>{'type': 'expense', 'amount': '{amount}'},
+        },
+      ],
+    },
+  ],
+};
+
+List<int> _v2PackBytes({int minEngine = 2, int version = 3}) =>
+    utf8.encode(jsonEncode(_v2Pack(minEngine: minEngine, version: version)));
+
+/// 可注入选文件/链接拉取/导入错误的订阅网关（继承调度测试假实现，仅新增所需覆盖）。
+class _ImportFakeGateway extends sched.FakeOfficialGateway {
+  PickedFile picked = const PickedFile();
+  Object? fetchLinkError;
+  Object? importError;
+
+  @override
+  Future<PickedFile> pickFile() async => picked;
+
+  @override
+  Future<ParsedPack> fetchLinkPack(String url) async {
+    if (fetchLinkError != null) throw fetchLinkError!;
+    return parseSubscriptionPack(_v2PackBytes());
+  }
+
+  @override
+  Future<SubscriptionMutationResult> importPack({
+    required List<int> packBytes,
+    String? displayName,
+    required String sourceKind,
+    String? sourceUrl,
+    String? sourceFileName,
+    required bool forceUpdate,
+  }) async {
+    if (importError != null) throw importError!;
+    return const SubscriptionMutationResult(snapshotVersion: 3);
+  }
+}
 
 AutoSubscriptionTab _archiveTab(
   _ArchiveHarness h, {
@@ -1434,6 +1506,213 @@ void main() {
       find.text(zh.rulesOfficialDiagnosticsErrorCode('timeout')),
       findsOneWidget,
     );
+  });
+
+  test('min_engine_required 归为非重试（与 min_engine_too_new 同类）', () {
+    expect(rulesFeedErrorRetryable('min_engine_required'), isFalse);
+    expect(rulesFeedErrorRetryable('min_engine_too_new'), isFalse);
+    expect(kRulesFeedNonRetryableCodes, contains('min_engine_required'));
+  });
+
+  testWidgets('链接导入 v2 包 min_engine_required：sheet 显示本地化文案、原订阅不变', (
+    tester,
+  ) async {
+    _tall(tester);
+    final store = _MemoryStore(initial: _agreedInstalled());
+    final h = sched.Harness(storeOverride: store);
+    addTearDown(h.dispose);
+    final gw = _ImportFakeGateway()
+      ..fetchLinkError = const AutoSubException('min_engine_required');
+    gw.entries.add(
+      sched.entryOf(fileKey: 'existing-key', id: 'existing.pack', version: 2),
+    );
+    await tester.pumpWidget(_app(_tabWithGateway(h, gw)));
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_import_link')),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('auto_sub_link_url_field')),
+      'https://example.com/rules.json',
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_link_confirm')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text(zh.autoSubErrorMinEngineRequired), findsOneWidget);
+    expect(gw.entries.single.id, 'existing.pack');
+    expect(gw.entries.single.version, 2);
+  });
+
+  testWidgets('链接导入 Rust 拒绝 v2 包（min_engine_required）：本地化文案、不落盘', (
+    tester,
+  ) async {
+    _tall(tester);
+    final store = _MemoryStore(initial: _agreedInstalled());
+    final h = sched.Harness(storeOverride: store);
+    addTearDown(h.dispose);
+    final gw = _ImportFakeGateway()
+      ..importError = const BridgeError(
+        message: 'RULE_ERR:min_engine_required',
+      );
+    gw.entries.add(
+      sched.entryOf(fileKey: 'existing-key', id: 'existing.pack', version: 2),
+    );
+    await tester.pumpWidget(_app(_tabWithGateway(h, gw)));
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_import_link')),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('auto_sub_link_url_field')),
+      'https://example.com/rules.json',
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_link_confirm')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text(zh.autoSubErrorMinEngineRequired), findsOneWidget);
+    expect(gw.entries.single.id, 'existing.pack');
+    expect(gw.entries.single.version, 2);
+  });
+
+  testWidgets('文件导入 v2 包 min_engine_required：Dart 封套拒绝并提示升级', (tester) async {
+    _tall(tester);
+    final dir = Directory.systemTemp.createTempSync('rstar-page-v2-import-');
+    addTearDown(() {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
+    final file = File('${dir.path}${Platform.pathSeparator}v2.json')
+      ..writeAsBytesSync(_v2PackBytes(minEngine: 1));
+    final store = _MemoryStore(initial: _agreedInstalled());
+    final h = sched.Harness(storeOverride: store);
+    addTearDown(h.dispose);
+    final gw = _ImportFakeGateway()
+      ..picked = PickedFile(path: file.path, name: 'v2.json');
+    gw.entries.add(
+      sched.entryOf(fileKey: 'existing-key', id: 'existing.pack', version: 2),
+    );
+    await tester.pumpWidget(_app(_tabWithGateway(h, gw)));
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_import_file')),
+    );
+    await tester.pump();
+    // 文件读取含真实 dart:io；交替 pump 与 runAsync 推进。
+    for (var i = 0; i < 10; i++) {
+      await tester.pump();
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      });
+    }
+    await tester.pumpAndSettle();
+
+    expect(find.text(zh.autoSubErrorMinEngineRequired), findsOneWidget);
+    expect(gw.entries.single.id, 'existing.pack');
+    expect(gw.entries.single.version, 2);
+  });
+
+  testWidgets('文件导入 Rust 拒绝 v2 包（min_engine_required）：确认后提示升级、不落盘', (
+    tester,
+  ) async {
+    _tall(tester);
+    final dir = Directory.systemTemp.createTempSync(
+      'rstar-page-v2-import-rust-',
+    );
+    addTearDown(() {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
+    final file = File('${dir.path}${Platform.pathSeparator}v2.json')
+      ..writeAsBytesSync(_v2PackBytes());
+    final store = _MemoryStore(initial: _agreedInstalled());
+    final h = sched.Harness(storeOverride: store);
+    addTearDown(h.dispose);
+    final gw = _ImportFakeGateway()
+      ..picked = PickedFile(path: file.path, name: 'v2.json')
+      ..importError = const BridgeError(
+        message: 'RULE_ERR:min_engine_required',
+      );
+    gw.entries.add(
+      sched.entryOf(fileKey: 'existing-key', id: 'existing.pack', version: 2),
+    );
+    await tester.pumpWidget(_app(_tabWithGateway(h, gw)));
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_import_file')),
+    );
+    await tester.pump();
+    // 文件读取含真实 dart:io；交替 pump 与 runAsync 推进。
+    for (var i = 0; i < 10; i++) {
+      await tester.pump();
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      });
+    }
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_file_confirm')),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_file_confirm')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text(zh.autoSubErrorMinEngineRequired), findsOneWidget);
+    expect(gw.entries.single.id, 'existing.pack');
+    expect(gw.entries.single.version, 2);
+  });
+
+  testWidgets('更新失败 min_engine_required：条目显示本地化文案、原订阅不变', (tester) async {
+    _tall(tester);
+    final store = _MemoryStore(initial: _agreedInstalled());
+    final h = sched.Harness(storeOverride: store);
+    addTearDown(h.dispose);
+    final gw = _ImportFakeGateway();
+    gw.entries.add(
+      sched.entryOf(
+        fileKey: 'third-party-key',
+        id: 'third.pack',
+        version: 2,
+        sourceUrl: 'https://example.com/rules.json',
+      ),
+    );
+    gw.onUpdate = (SubscriptionEntry entry, AnchorConfirm confirm) async =>
+        const SubscriptionUpdateResult.failed('min_engine_required');
+    await tester.pumpWidget(_app(_tabWithGateway(h, gw)));
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_menu_third-party-key')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(
+        const ValueKey<String>('auto_sub_check_update_third-party-key'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      tester
+          .widget<Text>(
+            find.byKey(
+              const ValueKey<String>('auto_sub_last_error_third-party-key'),
+            ),
+          )
+          .data,
+      zh.autoSubStatusLastError(zh.autoSubErrorMinEngineRequired),
+    );
+    expect(gw.entries.single.version, 2);
   });
 }
 

@@ -42,6 +42,7 @@ const List<int> kRulesFeedBackoffMs = <int>[
 /// 不自动重试的稳定错误码（需升级 App/新包，手动检查仍可重试）。
 const Set<String> kRulesFeedNonRetryableCodes = <String>{
   'min_engine_too_new',
+  'min_engine_required',
   'unsupported_schema',
 };
 

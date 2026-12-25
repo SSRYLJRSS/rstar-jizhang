@@ -79,6 +79,49 @@ Map<String, dynamic> _validApp(int i) => <String, dynamic>{
   ],
 };
 
+Map<String, dynamic> _v2Rule({
+  String id = 'example.v2.r1',
+  String scene = 'example.pay',
+}) => <String, dynamic>{
+  'id': id,
+  'mode': 'a11y',
+  'scene': scene,
+  'when': <String, dynamic>{},
+  'emit': <String, dynamic>{'type': 'expense', 'amount': '{amount}'},
+};
+
+Map<String, dynamic> _v2App(int i) => <String, dynamic>{
+  'packageNames': <String>['com.example.app$i'],
+  'name': 'Example $i',
+  'scenes': <Map<String, dynamic>>[
+    <String, dynamic>{'id': 'scene$i', 'name': '场景$i'},
+  ],
+  'rules': <Map<String, dynamic>>[_v2Rule(id: 'rule$i', scene: 'scene$i')],
+};
+
+Map<String, dynamic> _v2Pack() => <String, dynamic>{
+  'schema': 2,
+  'id': 'example.v2.minimal',
+  'name': '  Example v2 pack  ',
+  'version': 2,
+  'minEngine': 2,
+  'defs': <String, dynamic>{},
+  'apps': <Map<String, dynamic>>[
+    <String, dynamic>{
+      'packageNames': <String>['com.example.app'],
+      'name': 'Example',
+      'scenes': <Map<String, dynamic>>[
+        <String, dynamic>{'id': 'example.pay', 'name': '示例支付'},
+      ],
+      'rules': <Map<String, dynamic>>[_v2Rule()],
+    },
+  ],
+  'updateUrl': 'https://example.invalid/rules.json',
+  'checkUpdateUrl': 'check.json',
+  'author': '  Rstar Example  ',
+  'supportUri': 'https://example.invalid/support',
+};
+
 Matcher _throwsCode(String code, {String? field}) => throwsA(
   isA<AutoSubException>()
       .having((e) => e.code, 'code', code)
@@ -95,6 +138,18 @@ File _vectorFile() {
     if (f.existsSync()) return f;
   }
   fail('validation-cases.json not found');
+}
+
+File _v2ExampleFile(String name) {
+  for (final path in <String>[
+    '../docs/rules/v2/examples/$name',
+    'docs/rules/v2/examples/$name',
+    '../../docs/rules/v2/examples/$name',
+  ]) {
+    final f = File(path);
+    if (f.existsSync()) return f;
+  }
+  fail('$name not found');
 }
 
 void main() {
@@ -326,7 +381,7 @@ void main() {
     );
   });
 
-  test('schema 数学整数边界：1.0 合法，越界 invalid_json，2 unsupported_schema', () {
+  test('schema 数学整数边界：1.0 合法，越界 invalid_json，schema2 走 v2 分派', () {
     final base = jsonEncode(_basePack());
     expect(
       parseSubscriptionPack(
@@ -334,11 +389,13 @@ void main() {
       ).id,
       'example.pack',
     );
+    // schema:2 走 v2 最小封套：该包 minEngine=1，在 minEngine 位置报 min_engine_required
+    //（旧 v1 拒码由 parseSubscriptionPackV1Legacy 单独锁定）。
     expect(
       () => parseSubscriptionPack(
         utf8.encode(base.replaceFirst('"schema":1', '"schema":2')),
       ),
-      _throwsCode('unsupported_schema', field: 'schema'),
+      _throwsCode('min_engine_required', field: 'minEngine'),
     );
     for (final raw in <String>[
       '"schema":9223372036854775808',
@@ -357,9 +414,10 @@ void main() {
 
   test('v1 顶层与数量校验', () {
     Map<String, dynamic> pack() => _basePack();
+    // schema:2 走 v2 分派（minEngine=1 → min_engine_required），不再报 unsupported_schema。
     expect(
       () => parseSubscriptionPack(_encode(pack()..['schema'] = 2)),
-      _throwsCode('unsupported_schema', field: 'schema'),
+      _throwsCode('min_engine_required', field: 'minEngine'),
     );
     expect(
       () => parseSubscriptionPack(_encode(pack()..['minEngine'] = 2)),
@@ -717,6 +775,9 @@ void main() {
     // depth-32-ok/string-4096-ok/collection-2000-ok 用未知顶层键 probe 承载边界值，
     // expect 为 unsupported_rule_feature；"-ok" 指共享严格层接受该边界值，随后未知键
     // 校验拒绝，不代表整包合法（合法 v1 字段深度/字符串/数组上限远低于共享层边界）。
+    // 冻结 v1 向量锁定旧解析器拒码（对齐 Rust 测试走 compile_pack_v1_legacy）；新引擎按
+    // schema 分派后，schema:2 的 3 条旧探针按 v2 规范换码，无 schema 的 3 条未知键探针
+    // 先在 schema 处报 invalid_json（schema 分派先于未知键），均单独在 dispatchOverrides 锁定。
     final rawBytes = _vectorFile().readAsBytesSync();
     final rootRaw = decodeStrictJsonFixtureBytes(rawBytes);
     final root = Map<String, dynamic>.from(rootRaw as Map);
@@ -813,6 +874,29 @@ void main() {
       'order-top-author-before-supporturi',
       'emit-template-empty-string-reject',
     ];
+    final dispatchOverrides = <String, ({String code, String? field})>{
+      'unsupported-schema': (code: 'min_engine_required', field: 'minEngine'),
+      'order-schema-before-missing-id': (code: 'invalid_json', field: 'id'),
+      'schema-integer-2-reject': (
+        code: 'min_engine_required',
+        field: 'minEngine',
+      ),
+      'depth-32-ok': (code: 'invalid_json', field: 'schema'),
+      'string-4096-ok': (code: 'invalid_json', field: 'schema'),
+      'collection-2000-ok': (code: 'invalid_json', field: 'schema'),
+    };
+    ({bool ok, String? code, String? field}) run(
+      ParsedPack Function(List<int>) parse,
+      List<int> input,
+    ) {
+      try {
+        parse(input);
+        return (ok: true, code: null, field: null);
+      } on AutoSubException catch (e) {
+        return (ok: false, code: e.code, field: e.field);
+      }
+    }
+
     final seen = <String>{};
     for (var i = 0; i < cases.length; i++) {
       final c = Map<String, dynamic>.from(cases[i] as Map);
@@ -830,29 +914,522 @@ void main() {
       final expectOk = expectMap['ok'] as bool;
       final expectCode = expectMap['code'] as String?;
       final expectField = expectMap['field'] as String?;
-      String? code;
-      String? field;
-      var ok = false;
-      try {
-        parseSubscriptionPack(input);
-        ok = true;
-      } on AutoSubException catch (e) {
-        code = e.code;
-        field = e.field;
-      }
+      final legacy = run(parseSubscriptionPackV1Legacy, input);
       if (expectOk) {
-        expect(ok, isTrue, reason: '$idStr should be valid (got $code)');
+        expect(
+          legacy.ok,
+          isTrue,
+          reason: '$idStr should be valid (got ${legacy.code})',
+        );
         expect(expectCode, isNull, reason: '$idStr ok expects null code');
       } else {
-        expect(ok, isFalse, reason: '$idStr should be rejected');
-        expect(code, expectCode, reason: '$idStr code');
+        expect(legacy.ok, isFalse, reason: '$idStr should be rejected');
+        expect(legacy.code, expectCode, reason: '$idStr code');
         if (expectField != null) {
-          expect(field, expectField, reason: '$idStr field');
+          expect(legacy.field, expectField, reason: '$idStr field');
         }
+      }
+      final dispatched = run(parseSubscriptionPack, input);
+      final override = dispatchOverrides[idStr];
+      if (override != null) {
+        expect(dispatched.ok, isFalse, reason: '$idStr dispatch rejected');
+        expect(dispatched.code, override.code, reason: '$idStr dispatch code');
+        expect(
+          dispatched.field,
+          override.field,
+          reason: '$idStr dispatch field',
+        );
+      } else {
+        expect(
+          dispatched,
+          legacy,
+          reason: '$idStr dispatch must match legacy v1 result',
+        );
       }
     }
     for (final id in required) {
       expect(seen.contains(id), isTrue, reason: 'missing required id $id');
     }
+  });
+
+  test('v2 最小封套：合法示例通过并提取摘要元数据', () {
+    final pack = _v2Pack();
+    final bytes = _encode(pack);
+    final parsed = parseSubscriptionPack(bytes);
+    expect(parsed.id, 'example.v2.minimal');
+    expect(parsed.name, 'Example v2 pack');
+    expect(parsed.version, 2);
+    expect(parsed.minEngine, 2);
+    expect(parsed.appCount, 1);
+    expect(parsed.ruleCount, 1);
+    expect(parsed.updateUrl, 'https://example.invalid/rules.json');
+    expect(parsed.checkUpdateUrl, 'check.json');
+    expect(parsed.author, 'Rstar Example');
+    expect(parsed.supportUri, 'https://example.invalid/support');
+    expect(parsed.raw['schema'], 2);
+    expect(parsed.rawBytes, bytes);
+
+    // 多 App / 多规则计数；schema 2.0 数学整数同样进入 v2 封套；
+    // defs 仅做对象形状检查（深层 DAG/键留 Rust compile_pack）。
+    final multi = _v2Pack()
+      ..['apps'] = <Map<String, dynamic>>[
+        <String, dynamic>{
+          ..._v2App(0),
+          'rules': <Map<String, dynamic>>[
+            _v2Rule(id: 'rule0a', scene: 'scene0'),
+            _v2Rule(id: 'rule0b', scene: 'scene0'),
+          ],
+        },
+        _v2App(1),
+      ];
+    final multiParsed = parseSubscriptionPack(
+      utf8.encode(jsonEncode(multi).replaceFirst('"schema":2', '"schema":2.0')),
+    );
+    expect(multiParsed.appCount, 2);
+    expect(multiParsed.ruleCount, 3);
+    expect(multiParsed.minEngine, 2);
+
+    // defs 可为任意对象（内容由 Rust 校验）。
+    final withDefs = _v2Pack()..['defs'] = <String, dynamic>{'tables': 1};
+    expect(parseSubscriptionPack(_encode(withDefs)).id, 'example.v2.minimal');
+  });
+
+  test('v2 分派：schema 3/0、minEngine 与 v1 混入 v2 键的稳定码', () {
+    expect(
+      () => parseSubscriptionPack(_encode(_v2Pack()..['schema'] = 3)),
+      _throwsCode('unsupported_schema', field: 'schema'),
+    );
+    expect(
+      () => parseSubscriptionPack(_encode(_v2Pack()..['schema'] = 0)),
+      _throwsCode('unsupported_schema', field: 'schema'),
+    );
+    expect(
+      () => parseSubscriptionPack(_encode(_v2Pack()..remove('minEngine'))),
+      _throwsCode('min_engine_required', field: 'minEngine'),
+    );
+    for (final value in <Object?>[0, 1]) {
+      expect(
+        () => parseSubscriptionPack(_encode(_v2Pack()..['minEngine'] = value)),
+        _throwsCode('min_engine_required', field: 'minEngine'),
+        reason: 'minEngine=$value',
+      );
+    }
+    for (final value in <Object?>[-1, '2', 1.5, null]) {
+      expect(
+        () => parseSubscriptionPack(_encode(_v2Pack()..['minEngine'] = value)),
+        _throwsCode('invalid_json', field: 'minEngine'),
+        reason: 'minEngine=$value',
+      );
+    }
+    expect(
+      () => parseSubscriptionPack(_encode(_v2Pack()..['minEngine'] = 3)),
+      _throwsCode('min_engine_too_new', field: 'minEngine'),
+    );
+
+    // schema:1 混入 v2 顶层键/规则键 → v1 白名单按首个未知键报 unsupported_rule_feature。
+    final v1WithDefs = _basePack()..['defs'] = <String, dynamic>{};
+    expect(
+      () => parseSubscriptionPack(_encode(v1WithDefs)),
+      _throwsCode('unsupported_rule_feature', field: 'defs'),
+    );
+    final v1WithSteps = _basePack();
+    _rule(v1WithSteps)['steps'] = <Object>[];
+    expect(
+      () => parseSubscriptionPack(_encode(v1WithSteps)),
+      _throwsCode('unsupported_rule_feature', field: 'apps[0].rules[0].steps'),
+    );
+
+    // 缺 schema / 非整数 schema 沿用 v1 顺序（无未知键时 invalid_json@schema）。
+    expect(
+      () => parseSubscriptionPack(
+        utf8.encode('{"id":"a","name":"n","version":1,"apps":[]}'),
+      ),
+      _throwsCode('invalid_json', field: 'schema'),
+    );
+    expect(
+      () => parseSubscriptionPack(_encode(_v2Pack()..['schema'] = '2')),
+      _throwsCode('invalid_json', field: 'schema'),
+    );
+    expect(
+      () => parseSubscriptionPack(_encode(_v2Pack()..['schema'] = 1.5)),
+      _throwsCode('invalid_json', field: 'schema'),
+    );
+  });
+
+  test('v2 顶层未知键先于字段校验；固定字段顺序短路首错', () {
+    // 未知键扫描先于字段校验：缺 id + 未知键 → 报未知键。
+    final unknownFirst = _v2Pack()
+      ..remove('id')
+      ..['bogus'] = 1;
+    expect(
+      () => parseSubscriptionPack(_encode(unknownFirst)),
+      _throwsCode('unsupported_rule_feature', field: 'bogus'),
+    );
+    // 文档序首个未知键。
+    final twoUnknown = _v2Pack()
+      ..['first'] = 1
+      ..['second'] = 2;
+    expect(
+      () => parseSubscriptionPack(_encode(twoUnknown)),
+      _throwsCode('unsupported_rule_feature', field: 'first'),
+    );
+
+    // id → name → version → minEngine → defs → apps → 元数据。
+    expect(
+      () => parseSubscriptionPack(
+        _encode(
+          _v2Pack()
+            ..remove('id')
+            ..['version'] = -1,
+        ),
+      ),
+      _throwsCode('invalid_json', field: 'id'),
+    );
+    expect(
+      () => parseSubscriptionPack(
+        _encode(
+          _v2Pack()
+            ..['id'] = '_bad'
+            ..remove('name'),
+        ),
+      ),
+      _throwsCode('invalid_json', field: 'id'),
+    );
+    expect(
+      () => parseSubscriptionPack(
+        _encode(
+          _v2Pack()
+            ..remove('name')
+            ..['version'] = -1,
+        ),
+      ),
+      _throwsCode('invalid_json', field: 'name'),
+    );
+    expect(
+      () => parseSubscriptionPack(
+        _encode(
+          _v2Pack()
+            ..['version'] = -1
+            ..['minEngine'] = 3,
+        ),
+      ),
+      _throwsCode('invalid_json', field: 'version'),
+    );
+    expect(
+      () => parseSubscriptionPack(
+        _encode(
+          _v2Pack()
+            ..['minEngine'] = 3
+            ..['apps'] = <Object>[],
+        ),
+      ),
+      _throwsCode('min_engine_too_new', field: 'minEngine'),
+    );
+    expect(
+      () => parseSubscriptionPack(
+        _encode(
+          _v2Pack()
+            ..['minEngine'] = 1
+            ..['defs'] = <Object>[],
+        ),
+      ),
+      _throwsCode('min_engine_required', field: 'minEngine'),
+    );
+    expect(
+      () => parseSubscriptionPack(_encode(_v2Pack()..['defs'] = <Object>[])),
+      _throwsCode('invalid_json', field: 'defs'),
+    );
+    expect(
+      () => parseSubscriptionPack(
+        _encode(
+          _v2Pack()
+            ..['apps'] = <Object>[]
+            ..['updateUrl'] = 123,
+        ),
+      ),
+      _throwsCode('invalid_json', field: 'apps'),
+    );
+
+    // updateUrl → checkUpdateUrl → author → supportUri。
+    expect(
+      () => parseSubscriptionPack(
+        _encode(
+          _v2Pack()
+            ..['updateUrl'] = ' https://example.invalid/rules.json'
+            ..['checkUpdateUrl'] = 1,
+        ),
+      ),
+      _throwsCode('invalid_json', field: 'updateUrl'),
+    );
+    expect(
+      () => parseSubscriptionPack(
+        _encode(
+          _v2Pack()
+            ..['checkUpdateUrl'] = 'check.json '
+            ..['author'] = '   ',
+        ),
+      ),
+      _throwsCode('invalid_json', field: 'checkUpdateUrl'),
+    );
+    expect(
+      () => parseSubscriptionPack(
+        _encode(
+          _v2Pack()
+            ..['author'] = 'a' * 101
+            ..['supportUri'] = 1,
+        ),
+      ),
+      _throwsCode('invalid_json', field: 'author'),
+    );
+    expect(
+      () => parseSubscriptionPack(
+        _encode(_v2Pack()..['supportUri'] = 'https://example.invalid/support '),
+      ),
+      _throwsCode('invalid_json', field: 'supportUri'),
+    );
+  });
+
+  test('v2 apps/scenes/rules 形状级校验与数量上限', () {
+    expect(
+      () => parseSubscriptionPack(_encode(_v2Pack()..['apps'] = <Object>[])),
+      _throwsCode('invalid_json', field: 'apps'),
+    );
+    expect(
+      () => parseSubscriptionPack(_encode(_v2Pack()..['apps'] = 'apps')),
+      _throwsCode('invalid_json', field: 'apps'),
+    );
+    expect(
+      () => parseSubscriptionPack(
+        _encode(_v2Pack()..['apps'] = <Object>['not-an-object']),
+      ),
+      _throwsCode('invalid_json', field: 'apps[0]'),
+    );
+    expect(
+      () => parseSubscriptionPack(
+        _encode(
+          _v2Pack()
+            ..['apps'] = <Map<String, dynamic>>[
+              _v2App(0)..remove('packageNames'),
+            ],
+        ),
+      ),
+      _throwsCode('invalid_json', field: 'apps[0].packageNames'),
+    );
+    expect(
+      () => parseSubscriptionPack(
+        _encode(
+          _v2Pack()
+            ..['apps'] = <Map<String, dynamic>>[
+              _v2App(0)..['packageNames'] = <Object>[],
+            ],
+        ),
+      ),
+      _throwsCode('invalid_json', field: 'apps[0].packageNames'),
+    );
+    expect(
+      () => parseSubscriptionPack(
+        _encode(
+          _v2Pack()
+            ..['apps'] = <Map<String, dynamic>>[
+              _v2App(0)
+                ..['packageNames'] = List<String>.generate(21, (i) => 'p$i'),
+            ],
+        ),
+      ),
+      _throwsCode('invalid_json', field: 'apps[0].packageNames'),
+    );
+    expect(
+      () => parseSubscriptionPack(
+        _encode(
+          _v2Pack()
+            ..['apps'] = <Map<String, dynamic>>[
+              _v2App(0)..['packageNames'] = <Object>[1],
+            ],
+        ),
+      ),
+      _throwsCode('invalid_json', field: 'apps[0].packageNames'),
+    );
+
+    expect(
+      () => parseSubscriptionPack(
+        _encode(
+          _v2Pack()
+            ..['apps'] = <Map<String, dynamic>>[_v2App(0)..remove('scenes')],
+        ),
+      ),
+      _throwsCode('invalid_scene', field: 'apps[0].scenes'),
+    );
+    expect(
+      () => parseSubscriptionPack(
+        _encode(
+          _v2Pack()
+            ..['apps'] = <Map<String, dynamic>>[
+              _v2App(0)..['scenes'] = <Object>[],
+            ],
+        ),
+      ),
+      _throwsCode('invalid_scene', field: 'apps[0].scenes'),
+    );
+    expect(
+      () => parseSubscriptionPack(
+        _encode(
+          _v2Pack()
+            ..['apps'] = <Map<String, dynamic>>[
+              _v2App(0)
+                ..['scenes'] = List<Map<String, dynamic>>.generate(
+                  101,
+                  (i) => <String, dynamic>{'id': 's$i'},
+                ),
+            ],
+        ),
+      ),
+      _throwsCode('invalid_scene', field: 'apps[0].scenes'),
+    );
+    expect(
+      () => parseSubscriptionPack(
+        _encode(
+          _v2Pack()
+            ..['apps'] = <Map<String, dynamic>>[
+              _v2App(0)..['scenes'] = <Object>['not-an-object'],
+            ],
+        ),
+      ),
+      _throwsCode('invalid_scene', field: 'apps[0].scenes[0]'),
+    );
+    expect(
+      () => parseSubscriptionPack(
+        _encode(
+          _v2Pack()
+            ..['apps'] = <Map<String, dynamic>>[
+              _v2App(0)
+                ..['scenes'] = <Map<String, dynamic>>[
+                  <String, dynamic>{'name': 'missing id'},
+                ],
+            ],
+        ),
+      ),
+      _throwsCode('invalid_scene', field: 'apps[0].scenes[0].id'),
+    );
+
+    expect(
+      () => parseSubscriptionPack(
+        _encode(
+          _v2Pack()
+            ..['apps'] = <Map<String, dynamic>>[_v2App(0)..remove('rules')],
+        ),
+      ),
+      _throwsCode('invalid_json', field: 'apps[0].rules'),
+    );
+    expect(
+      () => parseSubscriptionPack(
+        _encode(
+          _v2Pack()
+            ..['apps'] = <Map<String, dynamic>>[
+              _v2App(0)..['rules'] = <Object>[],
+            ],
+        ),
+      ),
+      _throwsCode('invalid_json', field: 'apps[0].rules'),
+    );
+    expect(
+      () => parseSubscriptionPack(
+        _encode(
+          _v2Pack()
+            ..['apps'] = <Map<String, dynamic>>[
+              _v2App(0)..['rules'] = <Object>['not-an-object'],
+            ],
+        ),
+      ),
+      _throwsCode('invalid_json', field: 'apps[0].rules[0]'),
+    );
+    for (final key in <String>['id', 'mode', 'scene', 'when', 'emit']) {
+      final badRule = _v2Rule()..remove(key);
+      expect(
+        () => parseSubscriptionPack(
+          _encode(
+            _v2Pack()
+              ..['apps'] = <Map<String, dynamic>>[
+                _v2App(0)..['rules'] = <Map<String, dynamic>>[badRule],
+              ],
+          ),
+        ),
+        _throwsCode('invalid_json', field: 'apps[0].rules[0].$key'),
+        reason: 'missing rule.$key',
+      );
+    }
+
+    // 50 App 合法；第 51 个在越界元素处 too_many_rules。
+    final fiftyApps = _v2Pack()
+      ..['apps'] = List<Map<String, dynamic>>.generate(50, _v2App);
+    expect(parseSubscriptionPack(_encode(fiftyApps)).appCount, 50);
+    final fiftyOneApps = _v2Pack()
+      ..['apps'] = List<Map<String, dynamic>>.generate(51, _v2App);
+    expect(
+      () => parseSubscriptionPack(_encode(fiftyOneApps)),
+      _throwsCode('too_many_rules', field: 'apps[50]'),
+    );
+
+    // 总规则 200 合法；第 201 条在越界元素处 too_many_rules。
+    Map<String, dynamic> packWithRules(int count) {
+      final app = _v2App(0);
+      app['rules'] = List<Map<String, dynamic>>.generate(
+        count,
+        (i) => _v2Rule(id: 'rule$i', scene: 'scene0'),
+      );
+      return _v2Pack()..['apps'] = <Map<String, dynamic>>[app];
+    }
+
+    expect(parseSubscriptionPack(_encode(packWithRules(200))).ruleCount, 200);
+    expect(
+      () => parseSubscriptionPack(_encode(packWithRules(201))),
+      _throwsCode('too_many_rules', field: 'apps[0].rules[200]'),
+    );
+  });
+
+  test('v2 仍走共享严格 JSON 与 1 MiB 上限', () {
+    expect(
+      () => parseSubscriptionPack(List<int>.filled(kMaxPackBytes + 1, 0x20)),
+      _throwsCode('file_too_large'),
+    );
+    expect(
+      () => parseSubscriptionPack(utf8.encode('{"schema":2,')),
+      _throwsCode('invalid_json'),
+    );
+    expect(
+      () => parseSubscriptionPack(utf8.encode('[]')),
+      _throwsCode('invalid_json'),
+    );
+    // 控制字符先于未知键/字段校验。
+    final control = _v2Pack()
+      ..remove('id')
+      ..['bogus'] = 1
+      ..['name'] = 'bad\u0001name';
+    expect(
+      () => parseSubscriptionPack(_encode(control)),
+      _throwsCode('invalid_json', field: 'name'),
+    );
+  });
+
+  test('v2 冻结合成示例：minimal 与 full-features 通过最小封套', () {
+    final minimal = parseSubscriptionPack(
+      _v2ExampleFile('minimal.json').readAsBytesSync(),
+    );
+    expect(minimal.id, 'example.v2.minimal');
+    expect(minimal.version, 2);
+    expect(minimal.minEngine, 2);
+    expect(minimal.appCount, 1);
+    expect(minimal.ruleCount, 1);
+    expect(minimal.author, 'Rstar Example');
+    expect(minimal.supportUri, 'https://example.invalid/support');
+    expect(minimal.rawBytes, isNotEmpty);
+
+    final full = parseSubscriptionPack(
+      _v2ExampleFile('full-features.json').readAsBytesSync(),
+    );
+    expect(full.id, isNotEmpty);
+    expect(full.version, greaterThanOrEqualTo(0));
+    expect(full.minEngine, 2);
+    expect(full.appCount, 3);
+    expect(full.ruleCount, 4);
   });
 }

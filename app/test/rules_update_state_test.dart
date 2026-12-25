@@ -372,6 +372,7 @@ void main() {
         'network_error': zh.rulesErrorNetwork,
         'timeout': zh.rulesErrorNetwork,
         'official_id_source_conflict': zh.rulesErrorIdSourceConflict,
+        'min_engine_required': zh.rulesErrorUnsupportedPack,
         'min_engine_too_new': zh.rulesErrorUnsupportedPack,
         'unsupported_schema': zh.rulesErrorUnsupportedPack,
         'invalid_json': zh.rulesErrorInvalidPack,
@@ -391,6 +392,10 @@ void main() {
       expect(
         rulesFeedErrorText('official_mirror_inconsistent', en),
         en.rulesErrorMirrorInconsistent,
+      );
+      expect(
+        rulesFeedErrorText('min_engine_required', en),
+        en.rulesErrorUnsupportedPack,
       );
     });
   });

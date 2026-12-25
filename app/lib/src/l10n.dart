@@ -4507,6 +4507,9 @@ abstract class RstarStrings {
   /// 订阅错误：minEngine 过高。
   String get autoSubErrorMinEngine;
 
+  /// 订阅错误：v2 规则包要求更高版本引擎。
+  String get autoSubErrorMinEngineRequired;
+
   /// 订阅错误：重复 id。
   String get autoSubErrorDuplicateId;
 
@@ -9848,6 +9851,8 @@ class RstarStringsZh extends RstarStrings {
   String get autoSubErrorUnsupportedSchema => '不支持的规则包 schema';
   @override
   String get autoSubErrorMinEngine => '规则包需要更高版本的 R星引擎';
+  @override
+  String get autoSubErrorMinEngineRequired => '此规则包需要更新版本的引擎，请升级应用后再导入';
   @override
   String get autoSubErrorDuplicateId => '已存在同一个订阅';
   @override
@@ -15323,6 +15328,9 @@ class RstarStringsEn extends RstarStrings {
   String get autoSubErrorUnsupportedSchema => 'Unsupported rule pack schema';
   @override
   String get autoSubErrorMinEngine => 'Rule pack requires a newer Rstar engine';
+  @override
+  String get autoSubErrorMinEngineRequired =>
+      'This rule pack requires a newer engine; please update the app and import it again';
   @override
   String get autoSubErrorDuplicateId =>
       'A subscription with this id already exists';

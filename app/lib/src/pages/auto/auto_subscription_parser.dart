@@ -1,7 +1,8 @@
-// 订阅 v1 规则包导入校验（ADR-0082 / ADR-0084 §2–§3）：大小/魔数/严格 UTF-8/
-// JSON5 探针/严格 JSON 由共享 `strict_json.dart` 完成；这里按冻结字段表与固定顺序做
-// v1 结构与静态校验。Rust 侧加载时仍会再次校验（不信任磁盘文件）；错误码、字段路径与
-// 首错顺序和 Rust 保持一致。
+// 订阅规则包导入校验（ADR-0082 / ADR-0084 §2–§3 / ADR-0102）：大小/魔数/严格 UTF-8/
+// JSON5 探针/严格 JSON 由共享 `strict_json.dart` 完成；这里按 `schema` 分派：`schema: 1`
+// 走冻结 v1 结构与静态校验，`schema: 2` 只做最小封套（顶层字段顺序 + apps/scenes/rules
+// 形状与计数），不复制完整 v2 静态校验表。Rust `compile_pack` 仍是语义权威——写盘前必须
+// 通过 Rust 校验；错误码、字段路径与首错顺序和 Rust 保持一致。
 library;
 
 import 'strict_json.dart';
@@ -21,6 +22,9 @@ const int kMaxRulesTotalBytes = 16 * 1024 * 1024;
 /// 当前引擎版本（与 Rust `v1rules::ENGINE_V1` 对齐）。
 const int kEngineV1 = 1;
 
+/// v2 所需引擎版本（与 Rust `v2schema::ENGINE_V2` 对齐）。
+const int kEngineV2 = 2;
+
 const int _maxRulesPerPack = 200;
 const int _maxAppsPerPack = 50;
 const int _maxStringChars = 512;
@@ -31,6 +35,19 @@ const Set<String> _topKeys = <String>{
   'name',
   'version',
   'minEngine',
+  'apps',
+  'updateUrl',
+  'checkUpdateUrl',
+  'author',
+  'supportUri',
+};
+const Set<String> _v2TopKeys = <String>{
+  'schema',
+  'id',
+  'name',
+  'version',
+  'minEngine',
+  'defs',
   'apps',
   'updateUrl',
   'checkUpdateUrl',
@@ -138,7 +155,7 @@ class AutoSubException implements Exception {
   String toString() => code;
 }
 
-/// 校验通过的 v1 规则包摘要（供确认 sheet 与更新流程使用）。
+/// 校验通过的规则包摘要（v1 完整校验或 v2 最小封套；供确认 sheet 与更新流程使用）。
 class ParsedPack {
   /// 创建摘要。
   const ParsedPack({
@@ -194,7 +211,38 @@ class ParsedPack {
 }
 
 /// 解析并校验订阅包字节；失败抛 [AutoSubException]。
+///
+/// 严格 JSON 解码与控制字符检查后按 `schema` 分派：`1` 走 v1 原路径，`2` 走 v2 最小封套；
+/// `schema` 缺失/非整数报 `invalid_json`@`schema`，其它整数（0/3 等）报
+/// `unsupported_schema`@`schema`。
 ParsedPack parseSubscriptionPack(List<int> bytes) {
+  final root = _decodePackRoot(bytes);
+  _checkNoControls(root, '');
+  final schema = _readSchemaForDispatch(root);
+  if (schema == 1) {
+    return _validateV1(root, bytes);
+  }
+  if (schema == 2) {
+    return _validateV2Envelope(root, bytes);
+  }
+  _err('unsupported_schema', 'schema');
+}
+
+int _readSchemaForDispatch(Map<String, dynamic> root) {
+  if (!root.containsKey('schema')) _err('invalid_json', 'schema');
+  final schema = root['schema'];
+  if (!strictJsonIsMathInteger(schema)) _err('invalid_json', 'schema');
+  if (schema is! int) _err('invalid_json', 'schema');
+  return schema;
+}
+
+/// 旧版 v1 解析入口（不做 schema2 分派；保留原首错顺序供旧客户端拒码向量校验，
+/// 对齐 Rust `compile_pack_v1_legacy`）。新代码使用 [parseSubscriptionPack]。
+ParsedPack parseSubscriptionPackV1Legacy(List<int> bytes) {
+  return _validateV1(_decodePackRoot(bytes), bytes);
+}
+
+Map<String, dynamic> _decodePackRoot(List<int> bytes) {
   if (bytes.length > kMaxPackBytes) {
     throw const AutoSubException('file_too_large');
   }
@@ -207,8 +255,7 @@ ParsedPack parseSubscriptionPack(List<int> bytes) {
   if (decoded is! Map) {
     throw const AutoSubException('invalid_json');
   }
-  final root = Map<String, dynamic>.from(decoded);
-  return _validateV1(root, bytes);
+  return Map<String, dynamic>.from(decoded);
 }
 
 // ===== 公共校验辅助 =====
@@ -415,6 +462,148 @@ bool _validSceneId(String id) {
   return id.codeUnits.every(
     (int c) =>
         _isAsciiAlnum(c) || c == 0x5f || c == 0x2e || c == 0x3a || c == 0x2d,
+  );
+}
+
+// ===== v2 最小封套校验 =====
+
+/// v2 封套校验：只覆盖顶层固定字段顺序与 apps/scenes/rules 形状/计数，语义静态校验
+/// （原语字段、`CANONICAL_APPS`、`sourcePolicy`、`defs` DAG 等）由 Rust `compile_pack` 负责。
+ParsedPack _validateV2Envelope(Map<String, dynamic> root, List<int> bytes) {
+  _checkNoControls(root, '');
+  _checkUnknownKeys(root, _v2TopKeys, '');
+
+  if (!root.containsKey('schema')) _err('invalid_json', 'schema');
+  final schema = root['schema'];
+  if (!strictJsonIsMathInteger(schema)) _err('invalid_json', 'schema');
+  if (schema is! int) _err('invalid_json', 'schema');
+  if (schema != 2) _err('unsupported_schema', 'schema');
+
+  if (!root.containsKey('id')) _err('invalid_json', 'id');
+  final idValue = root['id'];
+  if (idValue is! String) _err('invalid_json', 'id');
+  if (!_validPackId(idValue)) _err('invalid_json', 'id');
+
+  if (!root.containsKey('name')) _err('invalid_json', 'name');
+  final name = _checkTrimmedString(root['name'], 'name', 200);
+
+  if (!root.containsKey('version')) _err('invalid_json', 'version');
+  final versionValue = _requireI64(root['version'], 'version');
+  if (versionValue < 0 || versionValue > 4294967295) {
+    _err('invalid_json', 'version');
+  }
+
+  if (!root.containsKey('minEngine')) {
+    _err('min_engine_required', 'minEngine');
+  }
+  final minEngineValue = _requireI64(root['minEngine'], 'minEngine');
+  if (minEngineValue < 0) _err('invalid_json', 'minEngine');
+  if (minEngineValue < kEngineV2) _err('min_engine_required', 'minEngine');
+  if (minEngineValue > kEngineV2) _err('min_engine_too_new', 'minEngine');
+
+  if (root.containsKey('defs') && root['defs'] is! Map) {
+    _err('invalid_json', 'defs');
+  }
+
+  if (!root.containsKey('apps')) _err('invalid_json', 'apps');
+  final rawApps = root['apps'];
+  if (rawApps is! List) _err('invalid_json', 'apps');
+  if (rawApps.isEmpty) _err('invalid_json', 'apps');
+
+  var totalRules = 0;
+  for (var appIndex = 0; appIndex < rawApps.length; appIndex++) {
+    if (appIndex >= _maxAppsPerPack) {
+      _err('too_many_rules', 'apps[$appIndex]');
+    }
+    final appBase = 'apps[$appIndex]';
+    final app = _requireObject(rawApps[appIndex], appBase, 'invalid_json');
+
+    final pkgField = '$appBase.packageNames';
+    if (!app.containsKey('packageNames')) _err('invalid_json', pkgField);
+    final pkgValues = app['packageNames'];
+    if (pkgValues is! List) _err('invalid_json', pkgField);
+    if (pkgValues.isEmpty || pkgValues.length > 20) {
+      _err('invalid_json', pkgField);
+    }
+    for (final pkg in pkgValues) {
+      if (pkg is! String) _err('invalid_json', pkgField);
+    }
+
+    final scenesField = '$appBase.scenes';
+    if (!app.containsKey('scenes')) _err('invalid_scene', scenesField);
+    final sceneValues = app['scenes'];
+    if (sceneValues is! List) _err('invalid_scene', scenesField);
+    if (sceneValues.isEmpty || sceneValues.length > 100) {
+      _err('invalid_scene', scenesField);
+    }
+    for (var sceneIndex = 0; sceneIndex < sceneValues.length; sceneIndex++) {
+      final sceneBase = '$scenesField[$sceneIndex]';
+      final scene = _requireObject(
+        sceneValues[sceneIndex],
+        sceneBase,
+        'invalid_scene',
+      );
+      if (scene['id'] is! String) _err('invalid_scene', '$sceneBase.id');
+    }
+
+    final rulesField = '$appBase.rules';
+    if (!app.containsKey('rules')) _err('invalid_json', rulesField);
+    final rulesValues = app['rules'];
+    if (rulesValues is! List) _err('invalid_json', rulesField);
+    if (rulesValues.isEmpty) _err('invalid_json', rulesField);
+    for (var ruleIndex = 0; ruleIndex < rulesValues.length; ruleIndex++) {
+      totalRules++;
+      final ruleBase = '$rulesField[$ruleIndex]';
+      if (totalRules > _maxRulesPerPack) {
+        _err('too_many_rules', ruleBase);
+      }
+      final rule = _requireObject(
+        rulesValues[ruleIndex],
+        ruleBase,
+        'invalid_json',
+      );
+      if (rule['id'] is! String) _err('invalid_json', '$ruleBase.id');
+      if (rule['mode'] is! String) _err('invalid_json', '$ruleBase.mode');
+      if (rule['scene'] is! String) _err('invalid_json', '$ruleBase.scene');
+      if (rule['when'] is! Map) _err('invalid_json', '$ruleBase.when');
+      if (rule['emit'] is! Map) _err('invalid_json', '$ruleBase.emit');
+    }
+
+    if (app.containsKey('name') && app['name'] is! String) {
+      _err('invalid_json', '$appBase.name');
+    }
+  }
+
+  String? updateUrl;
+  if (root.containsKey('updateUrl')) {
+    updateUrl = _checkUrlString(root['updateUrl'], 'updateUrl');
+  }
+  String? checkUpdateUrl;
+  if (root.containsKey('checkUpdateUrl')) {
+    checkUpdateUrl = _checkUrlString(root['checkUpdateUrl'], 'checkUpdateUrl');
+  }
+  String? author;
+  if (root.containsKey('author')) {
+    author = _checkTrimmedString(root['author'], 'author', 100);
+  }
+  String? supportUri;
+  if (root.containsKey('supportUri')) {
+    supportUri = _checkUrlString(root['supportUri'], 'supportUri');
+  }
+
+  return ParsedPack(
+    id: idValue,
+    name: name,
+    version: versionValue,
+    minEngine: minEngineValue,
+    appCount: rawApps.length,
+    ruleCount: totalRules,
+    updateUrl: updateUrl,
+    checkUpdateUrl: checkUpdateUrl,
+    author: author,
+    supportUri: supportUri,
+    raw: root,
+    rawBytes: List<int>.unmodifiable(bytes),
   );
 }
 

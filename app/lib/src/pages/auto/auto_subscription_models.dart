@@ -45,6 +45,7 @@ String subscriptionErrorText(String? code, RstarStrings s) {
     'zip_unsupported' => s.autoSubErrorZip,
     'unsupported_schema' => s.autoSubErrorUnsupportedSchema,
     'min_engine_too_new' => s.autoSubErrorMinEngine,
+    'min_engine_required' => s.autoSubErrorMinEngineRequired,
     'duplicate_subscription_id' => s.autoSubErrorDuplicateId,
     'version_not_advanced' => s.autoSubErrorVersionNotAdvanced,
     'storage_error' => s.autoSubErrorStorage,

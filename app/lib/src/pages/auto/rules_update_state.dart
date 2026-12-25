@@ -660,6 +660,7 @@ String rulesFeedErrorText(String? code, RstarStrings s) {
       return s.rulesErrorNetwork;
     case 'official_id_source_conflict':
       return s.rulesErrorIdSourceConflict;
+    case 'min_engine_required':
     case 'min_engine_too_new':
     case 'unsupported_schema':
       return s.rulesErrorUnsupportedPack;
