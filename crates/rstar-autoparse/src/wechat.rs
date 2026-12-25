@@ -835,3 +835,101 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod v2_kernel_parity_tests {
+    use super::*;
+    use crate::v2::budget::Budget;
+    use crate::v2::kernels;
+
+    fn vs(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn bare_cents_matches_builtin() {
+        let mut b = Budget::new_event();
+        for s in [
+            "0.00",
+            "-0.00",
+            "-1.00",
+            "+1.00",
+            "0.01",
+            "12.34",
+            " 9.99 ",
+            "12.3",
+            "12.345",
+            "1,234.56",
+            "¥12.34",
+            "9999999.00",
+            "10000000.00",
+            ".50",
+            "abc",
+            "",
+        ] {
+            assert_eq!(
+                kernels::bare_cents(s, &mut b).unwrap(),
+                bare_cents(s),
+                "bare_cents({s:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn group_total_matches_builtin() {
+        let mut b = Budget::new_event();
+        for s in [
+            "1个红包共0.00元",
+            "0个红包共1.00元",
+            "1个红包共0.01元",
+            "3个红包共12.34元",
+            "2个红包共 1,234.56元，已领取",
+            "5个红包共 88 元",
+            "2个红包共元",
+            "2.5个红包共1.00元",
+            "abc个红包共1.00元",
+            "共10.00元",
+            " 4 个红包共0.50元",
+            "",
+        ] {
+            let expected = group_total(s).map(|amount| {
+                let c = s
+                    .trim()
+                    .split_once("个红包共")
+                    .unwrap()
+                    .0
+                    .trim()
+                    .parse::<i64>()
+                    .unwrap();
+                (c, amount)
+            });
+            assert_eq!(
+                kernels::group_total(s, "个红包共", &mut b).unwrap(),
+                expected,
+                "group_total({s:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn packet_sender_matches_builtin() {
+        let mut b = Budget::new_event();
+        let cases: &[&[&str]] = &[
+            &["张三的红包"],
+            &["的红包", "李四的红包"],
+            &["  王五的红包  "],
+            &["无关文本", "已存入零钱"],
+            &[],
+            &["A的红包", "B的红包"],
+        ];
+        for items in cases {
+            let t = vs(items);
+            assert_eq!(
+                kernels::packet_sender(&t, &mut b).unwrap(),
+                packet_sender(&t),
+                "packet_sender({items:?})"
+            );
+        }
+    }
+}

@@ -2785,3 +2785,110 @@ mod tests {
         assert!(out.draft.is_none());
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod v2_kernel_parity_tests {
+    use super::*;
+    use crate::v2::budget::Budget;
+    use crate::v2::kernels;
+
+    fn vs(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn notification_amount_matches_builtin() {
+        let mut b = Budget::new_event();
+        let cases: &[&[&str]] = &[
+            &["微信支付", "实付 23.45元，原价 ¥30.00"],
+            &["支付成功", "实付", "0.00"],
+            &["支付成功", "￥23.45，付款方式：零钱"],
+            &["支付成功", "优惠¥5.00，实付15.00"],
+            &["支付成功", "优惠¥5.00，¥0.00"],
+            &["支付成功", "$12.34"],
+            &["支付成功", "2026年12.01日"],
+            &["支付成功", "版本12.34"],
+            &["支付成功", "abc12.34"],
+            &["支付成功", "折扣10.5%"],
+            &["支付成功", "订单金额: ¥1,234.56"],
+            &["支付成功", "0.00"],
+            &["支付成功", "消费 18.80"],
+            &[],
+        ];
+        for items in cases {
+            let t = vs(items);
+            assert_eq!(
+                kernels::notification_amount(&t, &mut b).unwrap(),
+                notification_amount(&t),
+                "notification_amount({items:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn merchant_guess_matches_builtin() {
+        let mut b = Budget::new_event();
+        let cases: &[(&[&str], Option<&str>)] = &[
+            (&["支付成功", "¥12.00", "星巴克"], None),
+            (&["支付方式", "零钱", "肯德基"], None),
+            (&["支付方式", "", "零钱", "肯德基"], None),
+            (&["零钱", "麦当劳"], Some("零钱")),
+            (
+                &[
+                    "这是一个非常非常非常非常非常非常长的商户名称超过二十个字",
+                    "短店名",
+                ],
+                None,
+            ),
+            (
+                &["支付成功", "1", "2", "3", "4", "5", "6", "7", "第九个节点"],
+                None,
+            ),
+            (&["  ", "完成", "查看订单", "奶茶店"], None),
+            (&["1,234.56", "￥9.90", "咖啡馆"], None),
+            (&[], None),
+        ];
+        for (items, acct) in cases {
+            let t = vs(items);
+            assert_eq!(
+                kernels::merchant_guess(&t, *acct, &mut b).unwrap(),
+                merchant_guess(&t, *acct),
+                "merchant_guess({items:?}, {acct:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn notification_gate_keywords_match_builtin() {
+        assert_eq!(kernels::NOTIF_EXPENSE, NOTIF_EXPENSE);
+        assert_eq!(kernels::NOTIF_INCOME, NOTIF_INCOME);
+        assert_eq!(kernels::NOTIF_DENY_STATUS, NOTIF_DENY_STATUS);
+        assert_eq!(kernels::NOTIF_DENY_MARKETING, NOTIF_DENY_MARKETING);
+        for joined in [
+            "微信支付 支付成功 ¥12.00 领取积分",
+            "微信支付 退款成功 ¥12.00",
+            "优惠券到账 满10减5",
+            "支付宝 你有一笔 2.00 元的支出，点击领取 4 个积分",
+            "收款到账 ¥50.00",
+            "红包到账",
+        ] {
+            let v2_allowed = if kernels::NOTIF_DENY_STATUS
+                .iter()
+                .any(|k| joined.contains(k))
+            {
+                false
+            } else {
+                let paid = kernels::NOTIF_EXPENSE.iter().any(|k| joined.contains(k));
+                paid || !kernels::NOTIF_DENY_MARKETING
+                    .iter()
+                    .any(|k| joined.contains(k))
+            };
+            assert_eq!(
+                v2_allowed,
+                subscription_notification_content_allowed(joined),
+                "joined={joined:?}"
+            );
+        }
+    }
+}

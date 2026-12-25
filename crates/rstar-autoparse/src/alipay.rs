@@ -488,3 +488,59 @@ mod tests {
         assert_eq!(find_amount(&split), Some((2, "23.45".to_string())));
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod v2_kernel_parity_tests {
+    use super::*;
+    use crate::v2::budget::Budget;
+    use crate::v2::kernels::{self, BuiltinMoneyParams};
+
+    fn vs(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn builtin_money_matches_find_amount_including_zero() {
+        let params = BuiltinMoneyParams::default();
+        let mut b = Budget::new_event();
+        let cases: &[(&[&str], Option<i64>)] = &[
+            // 层 0：优先标签（含 0 元）
+            (&["原价 ¥30.00", "实付 23.00元"], Some(2300)),
+            (&["实付", "23.45元", "¥99.99"], Some(2345)),
+            (&["实付 0.00", "¥99.99"], Some(0)),
+            (&["付款金额：", "0.00"], Some(0)),
+            // 层 1：¥/￥；0 元延后兜底
+            (&["支付成功", "¥1,234.56"], Some(123_456)),
+            (&["￥0.00"], Some(0)),
+            (&["¥0.00", "12.34"], Some(1234)),
+            (&["¥-12.34", "19.90"], Some(1990)),
+            (&["¥-12.34"], Some(1234)),
+            (&["¥0.00", "支付成功", "15"], Some(1500)),
+            // 层 2：无符号小数（含 0.00）
+            (&["0.00"], Some(0)),
+            (&["19.90元"], Some(1990)),
+            (&["1,000.05"], Some(100_005)),
+            (&["-12.34"], Some(1234)),
+            // 层 3：上下文裸整数
+            (&["支付成功", "0"], Some(0)),
+            (&["支付成功", "2026"], None),
+            (&["支付成功", "15"], Some(1500)),
+            (&["金额", "88"], Some(8800)),
+            (&["10元"], Some(1000)),
+            (&["订单号", "123456", "支付成功"], None),
+            (&["支付成功", "12345678"], None),
+            // 层 4 / 无候选
+            (&["无关文本"], None),
+            (&[], None),
+        ];
+        for (items, expect) in cases {
+            let t = vs(items);
+            let builtin_cents =
+                find_amount(&t).and_then(|(_, s)| crate::common::parse_amount(&s).map(i64::abs));
+            let v2_cents = kernels::builtin_money(&t, &params, &mut b).unwrap();
+            assert_eq!(builtin_cents, *expect, "builtin({items:?})");
+            assert_eq!(v2_cents, builtin_cents, "parity({items:?})");
+        }
+    }
+}
