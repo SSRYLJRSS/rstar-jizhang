@@ -7003,6 +7003,36 @@ def _v2_version_tier(constraint):
     return 4
 
 
+def _v2_constraint_id(constraint):
+    import hashlib
+    import json
+
+    def opt(value):
+        return "null" if value is None else str(value)
+
+    names = ",".join(
+        json.dumps(item, ensure_ascii=False, separators=(",", ":"))
+        for item in sorted(constraint["names_any"])
+    )
+    canonical = (
+        '{"codesAny":[%s],"codesMax":%s,"codesMin":%s,'
+        '"excludeCodes":[%s],"namesAny":[%s],"prefix":%s}'
+        % (
+            ",".join(str(item) for item in sorted(constraint["codes_any"])),
+            opt(constraint["codes_max"]),
+            opt(constraint["codes_min"]),
+            ",".join(str(item) for item in sorted(constraint["exclude_codes"])),
+            names,
+            "null"
+            if constraint["prefix"] is None
+            else json.dumps(
+                constraint["prefix"], ensure_ascii=False, separators=(",", ":")
+            ),
+        )
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def _v2_version_groups(app, mode):
     groups = []
     for index, rule in enumerate(app.get("rules", [])):
@@ -7017,6 +7047,7 @@ def _v2_version_groups(app, mode):
         if found is None:
             groups.append(
                 {
+                    "id": _v2_constraint_id(constraint),
                     "constraint": constraint,
                     "first_index": index,
                     "rule_indices": [index],
@@ -7134,9 +7165,10 @@ def _v2_output(
     diag_error=None,
     reason_code=None,
     reason_text=None,
+    min_conf_permille=None,
 ):
     if ctx.mode == "ocr":
-        minimum = ctx.min_conf_permille()
+        minimum = 1000 if min_conf_permille is None else min_conf_permille
         ocr_diag = {
             "minConfPermille": minimum,
             "lowConfidence": minimum < 600,
@@ -7181,6 +7213,7 @@ def _v2_matched_output(
     cleared_reason=None,
     cleared_text=None,
 ):
+    matched_min_conf = ctx.min_conf_permille()
     if (
         cleared_reason is None
         and ctx.mode == "a11y"
@@ -7207,6 +7240,7 @@ def _v2_matched_output(
             diag_error=None,
             reason_code=cleared_reason,
             reason_text=cleared_text,
+            min_conf_permille=matched_min_conf,
         )
     if ctx.mode in ("a11y", "notice") and not match.get("empty"):
         note = match.get("note") or ""
@@ -7245,6 +7279,7 @@ def _v2_matched_output(
             diag_error=diag_error,
             reason_code=blocked,
             reason_text=None,
+            min_conf_permille=matched_min_conf,
         )
     if match.get("empty"):
         return _v2_output(
@@ -7261,6 +7296,7 @@ def _v2_matched_output(
             diag_error=None,
             reason_code=None,
             reason_text=None,
+            min_conf_permille=matched_min_conf,
         )
     return _v2_output(
         ctx,
@@ -7276,6 +7312,7 @@ def _v2_matched_output(
         diag_error=None,
         reason_code=None,
         reason_text=None,
+        min_conf_permille=matched_min_conf,
     )
 
 
@@ -7361,6 +7398,41 @@ def _v2_eval_app_rules(
 
     groups = _v2_version_groups(app, mode)
     if not groups:
+        return "continue", last_failure
+    app_index = next(
+        (
+            index
+            for index, candidate in enumerate(pack.get("apps", []))
+            if candidate is app
+        ),
+        0,
+    )
+    stored = override_version_group(
+        overrides, "sub:%s:%d" % (pack["id"], app_index)
+    )
+    manual = next(
+        (group for group in groups if group["id"] == stored), None
+    )
+    if manual is not None:
+        for rule_index in manual["rule_indices"]:
+            rule = rules[rule_index]
+            ctx.budget.begin_rule()
+            try:
+                if not _v2_rule_is_active(rule, ctx, defs, pack):
+                    continue
+                outcome = _v2_eval_rule_body(
+                    rule, pack, ctx, defs, False
+                )
+            except _V2BudgetError as exc:
+                if exc.scope != "rule":
+                    raise
+                last_failure = _v2_budget_failure()
+                continue
+            if outcome[0] == "matched":
+                return "matched", outcome[1]
+            if outcome[0] == "stopped":
+                return "stopped", (rule, outcome[1], False)
+            last_failure = outcome[1]
         return "continue", last_failure
     matching = [
         group
@@ -7481,6 +7553,7 @@ def _v2_eval_ocr(ordered_packs, ctx, overrides):
                     if rule.get("mode") != "ocr":
                         continue
                     ctx.budget.begin_rule()
+                    ctx.participating = set()
                     try:
                         if not _v2_rule_is_active(rule, ctx, defs, pack):
                             continue

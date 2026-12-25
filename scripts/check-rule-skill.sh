@@ -82,10 +82,18 @@ FROZEN = {
     "v2/examples/full-features.json": "1c594f11333659f4680353d351e3539eb989827ea835ef016670030c06c70858",
     "v2/examples/minimal.json": "1dcf74b00572ac583296ec196a5ca18ed087446a89730b486c2697ad84e10603",
     "v2/references/category-expense-default.md": "8db990c239524ae5489b39b5557bdf9f8c6f055d71029dba1871c2d4693803b6",
-    "v2/test-vectors/README.md": "73dce072317f147667e1d4beca5ec66cfc8c2010881302de3704233bf69b2eb3",
+    "v2/test-vectors/README.md": "bb3e5eeaed1b68b8c78621f5065adb32c43e78ca844f0b629b635e01922bf63c",
     "v2/test-vectors/schema-cases.skeleton.json": "b06a559ce7c913936b16e5c18b543a4ccc75f96f94bd4599c8f41112fd5bdc88",
+    "v2/test-vectors/simulate-cases.json": "7613d6928e5672326eeed739b48361f2e0d342d8d1fc9491a13ec5b77221b1cf",
     "v2/test-vectors/validation-cases.json": "f4b8020aa0f9cad212fec414e157085027edb97e5785c9139d8bc6795c76f783",
 }
+
+if len(FROZEN) != 19:
+    print("FAIL: docs/rules 冻结基线条目数应为 19，实际 %d" % len(FROZEN))
+    sys.exit(1)
+if sum(1 for rel in FROZEN if not rel.startswith("v2/")) != 9:
+    print("FAIL: docs/rules 冻结基线须保持 9 个 v1 条目")
+    sys.exit(1)
 
 actual = {}
 for dirpath, dirnames, filenames in os.walk("docs/rules"):
@@ -104,7 +112,7 @@ for rel, expected in sorted(FROZEN.items()):
     if actual[rel] != expected:
         print("FAIL: docs/rules/" + rel + " 摘要偏离冻结基线")
         sys.exit(1)
-print("frozen baseline: %d files ok" % len(FROZEN))
+print("frozen baseline: %d files ok (v1=9, v2=%d)" % (len(FROZEN), len(FROZEN) - 9))
 PY
 
 # 2) 静态检查 skills/**/*.md 的相对链接。

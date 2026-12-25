@@ -1585,7 +1585,7 @@ def run_v2_simulation_if_present(root, kind):
         "simulate-cases.json",
     )
     if not os.path.isfile(path):
-        return None
+        fail_and_exit("v2-simulate: vector_missing")
     try:
         with open(path, "rb") as handle:
             raw = handle.read()
@@ -1690,11 +1690,8 @@ def main(argv):
     if show_v2 and v2_info is not None:
         write_stdout("rule-pack-v2.md sha256: " + v2_info[0])
         write_stdout("v2-validation: %d cases" % v2_info[1])
-    if show_v2:
-        if v2_sim_info is None:
-            write_stdout("v2-simulate: skip")
-        else:
-            write_stdout("v2-simulate: %d cases" % v2_sim_info)
+    if show_v2 and v2_sim_info is not None:
+        write_stdout("v2-simulate: %d cases" % v2_sim_info)
     return 0
 
 
