@@ -1,0 +1,24 @@
+# 规则包 v2 文档与规范目录
+
+本目录存放 R星记账规则包 v2（`schema: 2`、`minEngine: 2`）的冻结规范、合成示例与测试向量骨架，与上级目录的 [v1 冻结规范](../README.md) **并行独立**。
+
+> 注意：上级 `docs/rules/` 下的 9 个 v1 冻结文件受 `scripts/check-rule-skill.sh` 固定摘要保护，任何 v2 改动都不得触碰它们。本目录的所有文件同样纳入 `scripts/check-rule-skill.sh` 的 `FROZEN` 清单，并保持 LF 行尾（根 `.gitattributes` 固定 `docs/rules/** -text`）。
+
+## 文件清单
+
+- [`rule-pack-v2.md`](rule-pack-v2.md)：规则包 v2 冻结规范正文（类型系统、模板文法、11 原语族与有界 `branch`、命名冻结内核、V2-S 扫描序/索引/切片/页级 `emit` 语义、`stop` 三态、不可关闭闸门、`emit.sourcePolicy`、OCR 保守语义与诊断、10 App 与账户归一、错误码、上限与单轨 v2 Feed）。
+- `rule-pack-v2.sha256`：`rule-pack-v2.md` 原始 LF 字节的 SHA-256，格式 `<64 位小写 hex>  rule-pack-v2.md`。在 `docs/rules/v2/` 下执行 `sha256sum -c rule-pack-v2.sha256` 校验。
+- [`examples/minimal.json`](examples/minimal.json)：最小可用 `schema: 2` 合成示例（单 App、单场景、单 `a11y` 规则）。
+- [`examples/full-features.json`](examples/full-features.json)：全特性合成示例，覆盖全部 11 原语族、有界 `branch`、命名冻结内核引用、`afterIndex`/`matchedIndex`/`intCmp`/`sliceFromNode`/`afterAnyKey`、`emit.empty`、`emit.sourcePolicy`、`a11y`/`notice`/`ocr` 三模式及嵌套模板路径。
+- [`test-vectors/README.md`](test-vectors/README.md) 与 [`test-vectors/schema-cases.skeleton.json`](test-vectors/schema-cases.skeleton.json)：测试向量骨架，指向 V2-1 产出的 `validation-cases.json` 与 V2-2 产出的 `simulate-cases.json`。
+
+## 合成数据与包名说明
+
+示例与骨架中的规则 ID、文本、商户、金额、订单号、保留域名（`*.invalid`）均为合成数据，不含真实账单、截图、凭据或 PII。由于 `schema: 2` 静态校验要求 `packageNames` 属于 `CANONICAL_APPS`，示例仅使用 `CANONICAL_APPS` 中的公开应用包名作为模式匹配键。
+
+## 关联文档与后续卡片
+
+- 决策记录：[ADR-0102](../../adr/ADR-0102-rule-pack-v2.md)
+- 最难题分支验证：[V2-S spike 报告](../../reports/v2-hard-branch-spike.md)
+- 实施顺序（串行）：V2-0（本目录定稿）→ V2-1（Rust/Python 校验器与 `validation-cases.json`）→ V2-1D（Dart 最小封套）→ V2-2（求值器/内核/闸门与 `simulate-cases.json`）→ V2-3（Skill 1.1.0）→ V2-4（单轨官方 v2 源与 38/38 真实内置 oracle 审计）→ V2-5（golden/分支矩阵/`gate.sh` 接入）→ V2-6（4 条 v2 URL/consent 1/删迁移 API/FRB 与 `.so`）→ V2-6S（随包官方 v2 种子）→ V2-7（77-C 删内置）。
+- 门禁接入：`scripts/check-rule-skill.sh` 已把本目录全部文件纳入 `FROZEN` 固定摘要清单；9 个 v1 冻结文件摘要保持不变。

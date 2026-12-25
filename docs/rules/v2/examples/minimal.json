@@ -1,0 +1,66 @@
+{
+  "schema": 2,
+  "id": "example.v2.minimal",
+  "name": "最小示例规则包 v2",
+  "version": 2,
+  "minEngine": 2,
+  "apps": [
+    {
+      "packageNames": [
+        "com.eg.android.AlipayGphone"
+      ],
+      "scenes": [
+        {
+          "id": "alipay.pay_success",
+          "name": "支付成功",
+          "nameEn": "Payment Success"
+        }
+      ],
+      "rules": [
+        {
+          "id": "example.v2.alipay.pay_success.a11y",
+          "name": "示例支付成功（a11y）",
+          "mode": "a11y",
+          "scene": "alipay.pay_success",
+          "when": {
+            "all": [
+              {
+                "source": "a11y.texts",
+                "op": "contains",
+                "text": "支付成功"
+              }
+            ]
+          },
+          "steps": [
+            {
+              "op": "extract",
+              "as": "amount",
+              "source": "a11y.texts",
+              "kind": "builtinMoney",
+              "required": true
+            }
+          ],
+          "emit": {
+            "type": "expense",
+            "amount": "{amount}",
+            "pageKind": "PaySuccess",
+            "sourcePolicy": "default"
+          },
+          "examples": [
+            {
+              "name": "合成支付成功",
+              "texts": [
+                "支付成功",
+                "¥12.34",
+                "示例商户"
+              ]
+            }
+          ]
+        }
+      ],
+      "name": "支付宝（示例包名）"
+    }
+  ],
+  "author": "Rstar Example",
+  "supportUri": "https://example.invalid/support"
+}

@@ -1,0 +1,92 @@
+{
+  "vectorSchema": 2,
+  "suite": "validation-skeleton",
+  "spec": "rule-pack-v2",
+  "status": "skeleton-only-see-v2-1-validation-cases",
+  "cases": [
+    {
+      "id": "v2-valid-minimal",
+      "parser": "v2",
+      "description": "合法最小 schema:2 / minEngine:2 包应通过编译",
+      "input": "../examples/minimal.json",
+      "expect": {
+        "ok": true,
+        "code": null,
+        "field": null
+      }
+    },
+    {
+      "id": "v2-missing-min-engine",
+      "parser": "v2",
+      "description": "schema:2 缺省或 minEngine < 2 必须返回 min_engine_required",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.probe",
+        "name": "probe",
+        "version": 2,
+        "minEngine": 1,
+        "apps": []
+      },
+      "expect": {
+        "ok": false,
+        "code": "min_engine_required",
+        "field": "minEngine"
+      }
+    },
+    {
+      "id": "v2-unsupported-schema-3",
+      "parser": "v2",
+      "description": "新引擎遇 schema:3 或 schema:0 返回 unsupported_schema",
+      "sample": {
+        "schema": 3,
+        "id": "example.v2.probe",
+        "name": "probe",
+        "version": 2,
+        "minEngine": 2,
+        "apps": []
+      },
+      "expect": {
+        "ok": false,
+        "code": "unsupported_schema",
+        "field": "schema"
+      }
+    },
+    {
+      "id": "v1-parser-rejects-real-v2-shape",
+      "parser": "v1-legacy",
+      "description": "旧 v1 解析器先做未知键扫描，读含 defs/steps 的真实 v2 包必须报 unsupported_rule_feature",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.probe",
+        "name": "probe",
+        "version": 2,
+        "minEngine": 2,
+        "defs": {},
+        "apps": []
+      },
+      "expect": {
+        "ok": false,
+        "code": "unsupported_rule_feature",
+        "field": "defs"
+      }
+    },
+    {
+      "id": "v2-third-party-red-packet-policy-reject",
+      "parser": "v2",
+      "description": "非 rstar.official 包禁止使用 emit.sourcePolicy = redPacketIn/redPacketOut",
+      "sample": {
+        "id": "example.thirdparty.rp",
+        "emit": {
+          "type": "income",
+          "amount": "{amount}",
+          "sourcePolicy": "redPacketIn"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "emit.sourcePolicy"
+      }
+    }
+  ]
+}
