@@ -11,10 +11,10 @@ sys.dont_write_bytecode = True
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from rule_common import MAX_JSON_BYTES, RuleError, parse_error_detail, parse_raw  # noqa: E402
-from rule_validate import compile_pack, lint_warnings  # noqa: E402
+from rule_common import MAX_JSON_BYTES, RuleError, ji64, parse_error_detail, parse_raw  # noqa: E402
+from rule_validate import compile_pack, compile_v2_pack, lint_warnings  # noqa: E402
 
-USAGE = "usage: validate_rule_pack.py <path> [--json] [--lint]"
+USAGE = "usage: validate_rule_pack.py <path> [--schema <1|2>] [--json] [--lint]"
 
 
 def write_stdout(text):
@@ -44,20 +44,42 @@ def parse_args(argv):
     path = None
     as_json = False
     lint = False
-    for arg in argv:
+    schema_mode = None
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
         if arg == "--json":
             as_json = True
+            index += 1
         elif arg == "--lint":
             lint = True
+            index += 1
+        elif arg == "--schema":
+            if index + 1 >= len(argv) or schema_mode is not None:
+                return None, None, None, None, "invalid --schema option"
+            val = argv[index + 1]
+            if val not in ("1", "2"):
+                return None, None, None, None, "--schema must be 1 or 2"
+            schema_mode = int(val)
+            index += 2
+        elif arg.startswith("--schema="):
+            if schema_mode is not None:
+                return None, None, None, None, "duplicate --schema option"
+            val = arg[len("--schema=") :]
+            if val not in ("1", "2"):
+                return None, None, None, None, "--schema must be 1 or 2"
+            schema_mode = int(val)
+            index += 1
         elif arg.startswith("-"):
-            return None, None, None, "unknown option"
+            return None, None, None, None, "unknown option"
         elif path is None:
             path = arg
+            index += 1
         else:
-            return None, None, None, "too many paths"
+            return None, None, None, None, "too many paths"
     if path is None:
-        return None, None, None, "missing path"
-    return path, as_json, lint, None
+        return None, None, None, None, "missing path"
+    return path, as_json, lint, schema_mode, None
 
 
 def emit_error(code, field, detail, as_json):
@@ -73,7 +95,7 @@ def emit_error(code, field, detail, as_json):
 
 
 def main(argv):
-    path, as_json, lint, usage_error = parse_args(argv)
+    path, as_json, lint, schema_mode, usage_error = parse_args(argv)
     if usage_error is not None:
         write_stderr("error: " + usage_error)
         write_stderr(USAGE)
@@ -97,18 +119,29 @@ def main(argv):
         write_stderr("error: input file not readable")
         return 2
 
+    is_v2 = False
     try:
         value = parse_raw(raw, MAX_JSON_BYTES)
-        pack = compile_pack(value)
+        if schema_mode == 2:
+            is_v2 = True
+            pack = compile_v2_pack(value)
+        elif schema_mode == 1:
+            pack = compile_pack(value)
+        elif isinstance(value, dict) and ji64(value.get("schema")) == 2:
+            is_v2 = True
+            pack = compile_v2_pack(value)
+        else:
+            pack = compile_pack(value)
     except RuleError as exc:
         emit_error(exc.code, exc.field, exc.detail, as_json)
         return 1
 
     if as_json:
         if lint:
+            warnings = [] if is_v2 else lint_warnings(pack)
             write_stdout(
                 json.dumps(
-                    {"ok": True, "warnings": lint_warnings(pack)},
+                    {"ok": True, "warnings": warnings},
                     ensure_ascii=False,
                     separators=(",", ":"),
                 )
@@ -116,9 +149,10 @@ def main(argv):
         else:
             write_stdout(json.dumps({"ok": True}, ensure_ascii=False, separators=(",", ":")))
     elif lint:
+        warnings = [] if is_v2 else lint_warnings(pack)
         write_stdout(
             json.dumps(
-                {"ok": True, "warnings": lint_warnings(pack)},
+                {"ok": True, "warnings": warnings},
                 ensure_ascii=False,
                 separators=(",", ":"),
             )

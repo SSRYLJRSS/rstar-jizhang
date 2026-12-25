@@ -128,6 +128,59 @@ pub struct V1RulePack {
     pub min_engine: u32,
     /// 应用规则列表。
     pub apps: Vec<V1AppRule>,
+    /// 已编译的 v2 规则包（仅 `schema == 2` 时为 `Some`；v1 恒为 `None`）。
+    pub v2: Option<Box<crate::v2compile::V2CompiledPack>>,
+}
+
+impl V1RulePack {
+    /// 从已编译的 v2 规则包构造封套元数据包装。
+    pub fn from_v2(v2: crate::v2compile::V2CompiledPack) -> Self {
+        let apps = v2
+            .apps
+            .iter()
+            .map(|a| V1AppRule {
+                package_names: a.package_names.clone(),
+                name: a.name.clone(),
+                scenes: a
+                    .scenes
+                    .iter()
+                    .map(|s| V1Scene {
+                        id: s.id.clone(),
+                        name: s.name.clone(),
+                        name_en: s.name_en.clone(),
+                        aliases: s.aliases.clone(),
+                    })
+                    .collect(),
+                rules: a
+                    .rules
+                    .iter()
+                    .map(|r| {
+                        let version_group_id = version_constraint_id(&r.version);
+                        V1Rule {
+                            id: r.id.clone(),
+                            name: r.name.clone(),
+                            mode: r.mode,
+                            scene: r.scene.clone(),
+                            version: r.version.clone(),
+                            version_group_id,
+                            when: V1When::default(),
+                            extract: V1Extract::default(),
+                            emit: V1Emit::default(),
+                        }
+                    })
+                    .collect(),
+            })
+            .collect();
+        Self {
+            schema: v2.schema,
+            id: v2.id.clone(),
+            name: v2.name.clone(),
+            version: v2.version,
+            min_engine: v2.min_engine,
+            apps,
+            v2: Some(Box::new(v2)),
+        }
+    }
 }
 
 /// 单个 AppRule。
@@ -885,8 +938,21 @@ fn parse_unique_trimmed_strings(
     Ok(out)
 }
 
-/// 编译严格 JSON AST 为 `V1RulePack`。
+/// 编译严格 JSON AST 为 `V1RulePack`（按 `schema` 分派：`2` 走 v2 校验编译，其余走 v1 原路径）。
 pub fn compile_pack(root: &JsonValue) -> Result<V1RulePack, V1RuleError> {
+    if root.as_object().is_some_and(|entries| {
+        entries
+            .iter()
+            .any(|(k, v)| k == "schema" && v.as_i64() == Some(2))
+    }) {
+        let v2 = crate::v2compile::compile_v2_pack(root)?;
+        return Ok(V1RulePack::from_v2(v2));
+    }
+    compile_pack_v1_legacy(root)
+}
+
+/// 旧版 v1 解析器入口（不做 schema2 分派；保留原首错顺序供旧客户端拒码向量校验）。
+pub fn compile_pack_v1_legacy(root: &JsonValue) -> Result<V1RulePack, V1RuleError> {
     check_no_controls(root, "")?;
     let root_entries = require_object(root, "", "root must be object")?;
     check_unknown_keys(root_entries, TOP_KEYS, "")?;
@@ -1013,6 +1079,7 @@ pub fn compile_pack(root: &JsonValue) -> Result<V1RulePack, V1RuleError> {
         version,
         min_engine,
         apps,
+        v2: None,
     })
 }
 
@@ -1941,6 +2008,9 @@ pub fn eval_a11y(
     input: &PageInput<'_>,
     overrides: &Overrides,
 ) -> Option<V1EvalResult> {
+    if pack.v2.is_some() {
+        return None;
+    }
     let texts: Vec<String> = input.texts.to_vec();
     match eval_pack_mode(
         pack,
@@ -1966,6 +2036,9 @@ pub fn eval_notification(
     version: VersionInfo<'_>,
     overrides: &Overrides,
 ) -> Option<V1EvalResult> {
+    if pack.v2.is_some() {
+        return None;
+    }
     match eval_pack_mode(
         pack,
         package,
@@ -1987,6 +2060,9 @@ pub fn eval_ocr(
     input: &crate::ocr::OcrInput<'_>,
     overrides: &Overrides,
 ) -> Option<V1EvalResult> {
+    if pack.v2.is_some() {
+        return None;
+    }
     let mut ordered: Vec<&crate::ocr::OcrLine> = input.lines.iter().collect();
     ordered.sort_by_key(|line| (line.top, line.left));
     let texts: Vec<String> = ordered.iter().map(|line| line.text.clone()).collect();
@@ -2811,7 +2887,7 @@ mod tests {
                 "min_engine_too_new",
             ),
             (
-                base.replace(r#""schema": 1"#, r#""schema": 2"#),
+                base.replace(r#""schema": 1"#, r#""schema": 3"#),
                 "unsupported_schema",
             ),
             (
@@ -2828,12 +2904,25 @@ mod tests {
     #[test]
     fn schema_requires_i64_integer_value() {
         let base = sample_pack_json();
-        // 1.0 的数学值为 i64 1，应接受；2 仍是合法 i64 整数但不支持。
+        // 1.0 的数学值为 i64 1，应接受；2 在旧 v1 解析器中报 unsupported_schema，在分派入口需 minEngine>=2，3 报 unsupported_schema。
         let one_dot_zero = base.replace(r#""schema": 1"#, r#""schema": 1.0"#);
         assert!(compile_pack(&parse(&one_dot_zero).expect("json")).is_ok());
         let two = base.replace(r#""schema": 1"#, r#""schema": 2"#);
         assert_eq!(
+            compile_pack_v1_legacy(&parse(&two).expect("json"))
+                .expect_err("legacy unsupported")
+                .code,
+            "unsupported_schema"
+        );
+        assert_eq!(
             compile_pack(&parse(&two).expect("json"))
+                .expect_err("v2 min_engine_required")
+                .code,
+            "min_engine_required"
+        );
+        let three = base.replace(r#""schema": 1"#, r#""schema": 3"#);
+        assert_eq!(
+            compile_pack(&parse(&three).expect("json"))
                 .expect_err("unsupported")
                 .code,
             "unsupported_schema"
@@ -3068,7 +3157,7 @@ mod tests {
             let actual: Result<(), (String, Option<String>)> =
                 match v1json::parse_raw(&input, v1json::MAX_JSON_BYTES) {
                     Err(e) => Err((v1json::public_code(e.code).to_string(), None)),
-                    Ok(value) => match compile_pack(&value) {
+                    Ok(value) => match compile_pack_v1_legacy(&value) {
                         Ok(_) => Ok(()),
                         Err(e) => Err((e.code.to_string(), e.field)),
                     },

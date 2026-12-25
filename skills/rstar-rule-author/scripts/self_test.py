@@ -28,6 +28,7 @@ from rule_common import (  # noqa: E402
     parse_fixture_text,
     parse_raw,
     verify_spec_sha,
+    verify_spec_sha_named,
 )
 from rule_sim import (  # noqa: E402
     empty_overrides,
@@ -35,7 +36,7 @@ from rule_sim import (  # noqa: E402
     parse_overrides_value,
     simulate_packs,
 )
-from rule_validate import compile_pack, lint_warnings  # noqa: E402
+from rule_validate import compile_pack, compile_v2_pack, lint_warnings  # noqa: E402
 
 FLOORS = {"validation": 80, "simulate": 40, "override": 15}
 
@@ -1447,19 +1448,100 @@ def assert_evidence_self_tests():
         shutil.rmtree(root, ignore_errors=True)
 
 
+def run_v2_validation_if_present(root, kind):
+    if kind != "repo":
+        return None
+    v2_dir = os.path.join(root, "docs", "rules", "v2")
+    vec_path = os.path.join(v2_dir, "test-vectors", "validation-cases.json")
+    if not os.path.isfile(vec_path):
+        return None
+    md_path = os.path.join(v2_dir, "rule-pack-v2.md")
+    sha_path = os.path.join(v2_dir, "rule-pack-v2.sha256")
+    try:
+        with open(md_path, "rb") as handle:
+            md_bytes = handle.read()
+        with open(sha_path, "rb") as handle:
+            sha_text = handle.read().decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        fail_and_exit("v2-spec: unreadable")
+    v2_digest = verify_spec_sha_named(md_bytes, sha_text, "rule-pack-v2.md")
+    if v2_digest is None:
+        fail_and_exit("v2-spec: sha256_mismatch")
+    try:
+        with open(vec_path, "rb") as handle:
+            raw_vec = handle.read()
+        vec_doc = json.loads(raw_vec.decode("utf-8"))
+    except Exception:
+        fail_and_exit("v2-validation: vector_unreadable")
+    if vec_doc.get("vectorSchema") != 2 or vec_doc.get("suite") != "validation":
+        fail_and_exit("v2-validation: envelope")
+    cases = vec_doc.get("cases")
+    if not isinstance(cases, list) or len(cases) < 60:
+        fail_and_exit("v2-validation: case_count_below_floor")
+    seen = set()
+    for case in cases:
+        cid = case.get("id")
+        if not is_kebab_id(cid) or cid in seen:
+            fail_and_exit("v2-validation: invalid_or_dup_id_" + str(cid))
+        seen.add(cid)
+        parser = case.get("parser", "v2")
+        expect = case.get("expect") or {}
+        if "rawBase64" in case:
+            raw_bytes = base64.b64decode(case["rawBase64"].encode("ascii"), validate=True)
+        elif "input" in case:
+            in_path = os.path.normpath(os.path.join(os.path.dirname(vec_path), case["input"]))
+            with open(in_path, "rb") as handle:
+                raw_bytes = handle.read()
+        else:
+            raw_bytes = json.dumps(case["sample"], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        actual_ok = True
+        actual_code = None
+        actual_field = None
+        try:
+            parsed = parse_raw(raw_bytes, MAX_JSON_BYTES)
+            if parser == "v1-legacy":
+                compile_pack(parsed)
+            else:
+                if isinstance(parsed, dict) and ji64(parsed.get("schema")) == 2:
+                    compile_v2_pack(parsed)
+                else:
+                    compile_pack(parsed)
+        except RuleError as exc:
+            actual_ok = False
+            actual_code = exc.code
+            actual_field = exc.field
+        if actual_ok != expect.get("ok"):
+            fail_and_exit("v2-validation " + cid + ": ok_mismatch")
+        if not actual_ok:
+            if actual_code != expect.get("code"):
+                fail_and_exit(
+                    "v2-validation " + cid + ": code expected=" + str(expect.get("code")) + " actual=" + str(actual_code)
+                )
+            exp_field = expect.get("field")
+            if exp_field is not None and actual_field != exp_field:
+                fail_and_exit(
+                    "v2-validation " + cid + ": field expected=" + str(exp_field) + " actual=" + str(actual_field)
+                )
+    return (v2_digest, len(cases))
+
+
 def main(argv):
     explicit_root = None
+    show_v2 = False
     index = 0
     while index < len(argv):
         arg = argv[index]
         if arg == "--root":
             if index + 1 >= len(argv) or explicit_root is not None:
-                write_stderr("usage: self_test.py [--root <dir>]")
+                write_stderr("usage: self_test.py [--root <dir>] [--v2]")
                 return 2
             explicit_root = argv[index + 1]
             index += 2
+        elif arg == "--v2":
+            show_v2 = True
+            index += 1
         else:
-            write_stderr("usage: self_test.py [--root <dir>]")
+            write_stderr("usage: self_test.py [--root <dir>] [--v2]")
             return 2
     root, kind = find_root(explicit_root)
     digest = check_spec_sha(root, kind)
@@ -1477,11 +1559,16 @@ def main(argv):
 
     assert_evidence_self_tests()
 
+    v2_info = run_v2_validation_if_present(root, kind)
+
     write_stdout("rule-pack-v1.md sha256: " + digest)
     write_stdout("validation: %d cases" % len(validation_cases))
     write_stdout("simulate: %d cases" % len(simulate_cases))
     write_stdout("override: %d cases (envelope only)" % len(override_cases))
     write_stdout("examples: %d" % example_count)
+    if show_v2 and v2_info is not None:
+        write_stdout("rule-pack-v2.md sha256: " + v2_info[0])
+        write_stdout("v2-validation: %d cases" % v2_info[1])
     return 0
 
 

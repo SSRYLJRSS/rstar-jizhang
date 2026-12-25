@@ -783,6 +783,11 @@ def verify_spec_sha(md_bytes, sha_text):
     The frozen spec and sha file must remain LF with no line-ending conversion;
     only the raw md_bytes digest is accepted.  Returns the digest or None.
     """
+    return verify_spec_sha_named(md_bytes, sha_text, "rule-pack-v1.md")
+
+
+def verify_spec_sha_named(md_bytes, sha_text, expected_name):
+    """Verify raw LF md_bytes against a sha256 file line for expected_name."""
     if "\r" in sha_text:
         return None
     tokens = sha_text.strip().split()
@@ -791,7 +796,7 @@ def verify_spec_sha(md_bytes, sha_text):
     recorded = tokens[0]
     if len(recorded) != 64 or recorded != recorded.lower():
         return None
-    if len(tokens) > 1 and tokens[1].lstrip("*") != "rule-pack-v1.md":
+    if len(tokens) > 1 and tokens[1].lstrip("*") != expected_name:
         return None
     if b"\r" in md_bytes:
         return None
@@ -799,3 +804,33 @@ def verify_spec_sha(md_bytes, sha_text):
     if raw_digest == recorded:
         return recorded
     return None
+
+
+def fold_ascii_lower(text):
+    """Fold ASCII A-Z only; leave non-ASCII codepoints untouched."""
+    out = []
+    for ch in text:
+        code = ord(ch)
+        if 0x41 <= code <= 0x5A:
+            out.append(chr(code + 32))
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def check_original_string_range(value, field, min_chars, max_chars):
+    """Validate string without trimming with inclusive char-count bounds."""
+    if not isinstance(value, str):
+        raise RuleError("invalid_json", field, "expected string")
+    if has_control_char(value):
+        raise RuleError("invalid_json", field, "string contains control character")
+    length = len(value)
+    if length < min_chars or length > max_chars:
+        raise RuleError("invalid_json", field, "string length out of range")
+    return value
+
+
+def require_bool(value, field):
+    if not isinstance(value, bool):
+        raise RuleError("invalid_json", field, "expected boolean")
+    return value
