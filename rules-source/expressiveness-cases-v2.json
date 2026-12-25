@@ -1,0 +1,5484 @@
+{
+  "schemaVersion": 2,
+  "spec": "rule-pack-v2",
+  "description": "Synthetic expressiveness cases for rule-pack-v2: 38 mode cases mirroring rules-source/expressiveness-cases.json by caseId. Each case carries a mode-specific synthetic input (a11y node view with bounds, notice title/body, or OCR ordered lines with geometry), the v2 ruleId in rules-source/official-v2.json, the primitives/kernels that rule uses, v2Class (static expressibility classification), and the builtin ParseOutcome expectation verified field-for-field by crates/rstar-autoparse/tests/expressiveness_oracle.rs. v2Class is a static classification only; runtime equivalence is audited by V2-4B.",
+  "sourceCases": "rules-source/expressiveness-cases.json",
+  "rulesPack": "rules-source/official-v2.json",
+  "cases": [
+    {
+      "caseId": "wechat.a11y.pay_success",
+      "appKey": "wechat",
+      "packageNames": [
+        "com.tencent.mm"
+      ],
+      "sceneId": "wechat.pay_success",
+      "mode": "a11y",
+      "builtinRuleId": "wechat.a11y.pay_success",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/wechat.rs:is_bill_page",
+        "crates/rstar-autoparse/src/wechat.rs:find_account",
+        "crates/rstar-autoparse/src/alipay.rs:find_amount",
+        "crates/rstar-autoparse/src/lib.rs:merchant_guess"
+      ],
+      "ruleId": "wechat.a11y.pay_success",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "extract",
+        "select",
+        "transform",
+        "branch",
+        "time",
+        "emit"
+      ],
+      "kernels": [
+        "extract.kind=builtinMoney",
+        "extract.kind=merchantGuess",
+        "extract.kind=categoryFor",
+        "time.kind=builtinPage",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "find_account 的多轮扫描（逗号合并 / 严格键 +1 / 内联 stripPrefix / 更改回退）由 12 个 select+transform 顺序逼近，V2-2 运行期需核对与 find_account 的逐轮优先级一致。"
+      ],
+      "input": {
+        "mode": "a11y",
+        "package": "com.tencent.mm",
+        "activity": "com.other.X",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "a11y": {
+          "package": "com.tencent.mm",
+          "activity": "com.other.X",
+          "versionName": "1.0.0",
+          "versionCode": 100,
+          "texts": [
+            "支付成功",
+            "¥23.45",
+            "支付方式",
+            "零钱",
+            "完成"
+          ],
+          "nodes": [
+            {
+              "index": 0,
+              "text": "支付成功",
+              "bounds": {
+                "left": 0,
+                "top": 0,
+                "right": 360,
+                "bottom": 40
+              }
+            },
+            {
+              "index": 1,
+              "text": "¥23.45",
+              "bounds": {
+                "left": 0,
+                "top": 48,
+                "right": 360,
+                "bottom": 88
+              }
+            },
+            {
+              "index": 2,
+              "text": "支付方式",
+              "bounds": {
+                "left": 0,
+                "top": 96,
+                "right": 360,
+                "bottom": 136
+              }
+            },
+            {
+              "index": 3,
+              "text": "零钱",
+              "bounds": {
+                "left": 0,
+                "top": 144,
+                "right": 360,
+                "bottom": 184
+              }
+            },
+            {
+              "index": 4,
+              "text": "完成",
+              "bounds": {
+                "left": 0,
+                "top": 192,
+                "right": 360,
+                "bottom": 232
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "sceneId": "wechat.pay_success",
+        "page": "PaySuccess",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 2345,
+          "occurredAtMs": 1760000000000,
+          "note": "",
+          "merchant": "",
+          "accountName": "零钱",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "wechat.pay_success",
+        "pageKind": "PaySuccess",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 2345,
+          "occurredAtMs": 1760000000000,
+          "note": "",
+          "merchant": "",
+          "accountName": "零钱",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:mm:支付成功",
+        "fields": {
+          "type": "expense",
+          "amountCents": 2345,
+          "currency": null,
+          "occurredAtMs": 1760000000000,
+          "merchant": "",
+          "note": "",
+          "accountName": "零钱",
+          "targetAccountName": "",
+          "categoryHint": "",
+          "orderId": null,
+          "pageKind": "PaySuccess",
+          "sourcePolicy": "auto:mm:支付成功"
+        }
+      }
+    },
+    {
+      "caseId": "wechat.notice.pay_success",
+      "appKey": "wechat",
+      "packageNames": [
+        "com.tencent.mm"
+      ],
+      "sceneId": "wechat.pay_success",
+      "mode": "notice",
+      "builtinRuleId": "wechat.notice.pay_success",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/lib.rs:parse_notification_builtin",
+        "crates/rstar-autoparse/src/lib.rs:notification_amount",
+        "crates/rstar-autoparse/src/lib.rs:notification_merchant",
+        "crates/rstar-autoparse/src/lib.rs:notification_account"
+      ],
+      "ruleId": "wechat.notice.pay_success",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "select",
+        "transform",
+        "extract",
+        "map",
+        "branch",
+        "emit"
+      ],
+      "kernels": [
+        "extract.kind=notificationAmount",
+        "defs.tables.notificationAccounts",
+        "extract.kind=categoryFor",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "通知商户提取按 7 个关键词后写覆盖，依赖 afterAnyKey；需 V2-2 实测。",
+        "B1 复核修复：merchant 在商户提取前显式初始化为空串（transform literal \"\"），无商户关键词的 fixture 下 noteVar 由 valueEq(merchant,\"\")==true 回退 titleVar，note 与 categoryHint 均取自最终 titleVar；商户关键词提取逻辑与 afterAnyKey 行为不变。"
+      ],
+      "input": {
+        "mode": "notice",
+        "package": "com.tencent.mm",
+        "activity": "",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "notice": {
+          "package": "com.tencent.mm",
+          "title": "微信支付",
+          "body": "支付成功 ￥23.45，付款方式：零钱",
+          "texts": [
+            "微信支付",
+            "支付成功 ￥23.45，付款方式：零钱"
+          ],
+          "postedAtMs": 1760000000000
+        }
+      },
+      "expect": {
+        "sceneId": "wechat.pay_success",
+        "page": "PaySuccess",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 2345,
+          "occurredAtMs": 1760000000000,
+          "note": "微信支付",
+          "merchant": "",
+          "accountName": "微信零钱",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "wechat.pay_success",
+        "pageKind": "PaySuccess",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 2345,
+          "occurredAtMs": 1760000000000,
+          "note": "微信支付",
+          "merchant": "",
+          "accountName": "微信零钱",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:mm:notification",
+        "fields": {
+          "type": "expense",
+          "amountCents": 2345,
+          "currency": null,
+          "occurredAtMs": 1760000000000,
+          "merchant": "",
+          "note": "微信支付",
+          "accountName": "微信零钱",
+          "targetAccountName": "",
+          "categoryHint": "",
+          "orderId": null,
+          "pageKind": "PaySuccess",
+          "sourcePolicy": "auto:mm:notification"
+        }
+      }
+    },
+    {
+      "caseId": "wechat.ocr.pay_detail",
+      "appKey": "wechat",
+      "packageNames": [
+        "com.tencent.mm"
+      ],
+      "sceneId": "wechat.pay_success",
+      "mode": "ocr",
+      "builtinRuleId": "wechat.ocr.pay_detail",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/ocr.rs:OCR_RULES",
+        "crates/rstar-autoparse/src/catalog.rs:V_WECHAT_OCR"
+      ],
+      "ruleId": "wechat.ocr.pay_detail",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "ocr",
+        "branch",
+        "select",
+        "transform",
+        "extract",
+        "time",
+        "direction",
+        "validate",
+        "emit"
+      ],
+      "kernels": [
+        "ocr.action=orderLines",
+        "extract.kind=ocrSignedAmount",
+        "extract.kind=standaloneAmount",
+        "defs.values:standaloneContextAnchors",
+        "time.kind=builtinPage",
+        "defs.values:ocrZhTimeLabels",
+        "extract.kind=ocrOrderId",
+        "direction.strategy=ocr",
+        "ocr.action=classifyCurrency",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "OCR 标签候选按 anchor(label) 的 nextNonEmpty 语义提取，与内置 extract_label_candidates 的 inline→same_row_right→next_line_below 候选序需 V2-2 实测对齐。",
+        "standaloneAmount 的 contextAnchors 使用规范默认 23 项；fixture 无上下文锚点故期望 NoAmount。"
+      ],
+      "input": {
+        "mode": "ocr",
+        "package": "com.tencent.mm",
+        "activity": "",
+        "versionName": "8.0.50",
+        "versionCode": 800,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "ocr": {
+          "package": "com.tencent.mm",
+          "lines": [
+            {
+              "index": 0,
+              "text": "支付成功",
+              "left": 0,
+              "top": 0,
+              "right": 100,
+              "bottom": 8,
+              "confPermille": 1000
+            },
+            {
+              "index": 1,
+              "text": "¥23.45",
+              "left": 0,
+              "top": 12,
+              "right": 100,
+              "bottom": 20,
+              "confPermille": 1000
+            },
+            {
+              "index": 2,
+              "text": "交易方式",
+              "left": 0,
+              "top": 24,
+              "right": 100,
+              "bottom": 32,
+              "confPermille": 1000
+            },
+            {
+              "index": 3,
+              "text": "零钱",
+              "left": 0,
+              "top": 36,
+              "right": 100,
+              "bottom": 44,
+              "confPermille": 1000
+            }
+          ],
+          "versionName": "8.0.50",
+          "versionCode": 800,
+          "nowMs": 1760000000000,
+          "hour": 12,
+          "utcOffsetMs": 0,
+          "ledgerCurrency": "CNY"
+        }
+      },
+      "expect": {
+        "sceneId": "",
+        "page": null,
+        "draft": null,
+        "reason": "NoAmount"
+      },
+      "expectedOutcome": {
+        "outcome": "noMatch",
+        "sceneId": "",
+        "pageKind": null,
+        "draft": null,
+        "emptyDraft": false,
+        "errorCode": "NoAmount",
+        "sourcePolicy": null,
+        "fields": null
+      }
+    },
+    {
+      "caseId": "wechat.ocr.pay_detail_en",
+      "appKey": "wechat",
+      "packageNames": [
+        "com.tencent.mm"
+      ],
+      "sceneId": "wechat.pay_success",
+      "mode": "ocr",
+      "builtinRuleId": "wechat.ocr.pay_detail_en",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/ocr.rs:OCR_RULES",
+        "crates/rstar-autoparse/src/catalog.rs:V_WECHAT_OCR"
+      ],
+      "ruleId": "wechat.ocr.pay_detail_en",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "ocr",
+        "branch",
+        "select",
+        "transform",
+        "extract",
+        "time",
+        "direction",
+        "validate",
+        "emit"
+      ],
+      "kernels": [
+        "ocr.action=orderLines",
+        "extract.kind=ocrSignedAmount",
+        "extract.kind=standaloneAmount",
+        "defs.values:standaloneContextAnchors",
+        "time.kind=englishOcrTime",
+        "defs.values:ocrEnTimeLabels",
+        "extract.kind=ocrOrderId",
+        "direction.strategy=ocr",
+        "ocr.action=classifyCurrency",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "英文 OCR 规则 currency template 为 null；all_text=Amount 与状态锚点 Payment Successful/Completed 组合，fixture 缺 Amount 期望 NoRule。"
+      ],
+      "input": {
+        "mode": "ocr",
+        "package": "com.tencent.mm",
+        "activity": "",
+        "versionName": "8.0.50",
+        "versionCode": 800,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "ocr": {
+          "package": "com.tencent.mm",
+          "lines": [
+            {
+              "index": 0,
+              "text": "Payment Successful",
+              "left": 0,
+              "top": 0,
+              "right": 100,
+              "bottom": 8,
+              "confPermille": 1000
+            },
+            {
+              "index": 1,
+              "text": "¥23.45",
+              "left": 0,
+              "top": 12,
+              "right": 100,
+              "bottom": 20,
+              "confPermille": 1000
+            },
+            {
+              "index": 2,
+              "text": "Payment Method",
+              "left": 0,
+              "top": 24,
+              "right": 100,
+              "bottom": 32,
+              "confPermille": 1000
+            },
+            {
+              "index": 3,
+              "text": "WeChat Balance",
+              "left": 0,
+              "top": 36,
+              "right": 100,
+              "bottom": 44,
+              "confPermille": 1000
+            }
+          ],
+          "versionName": "8.0.50",
+          "versionCode": 800,
+          "nowMs": 1760000000000,
+          "hour": 12,
+          "utcOffsetMs": 0,
+          "ledgerCurrency": "CNY"
+        }
+      },
+      "expect": {
+        "sceneId": "",
+        "page": null,
+        "draft": null,
+        "reason": "NoRule"
+      },
+      "expectedOutcome": {
+        "outcome": "noMatch",
+        "sceneId": "",
+        "pageKind": null,
+        "draft": null,
+        "emptyDraft": false,
+        "errorCode": "NoRule",
+        "sourcePolicy": null,
+        "fields": null
+      }
+    },
+    {
+      "caseId": "wechat.a11y.receive",
+      "appKey": "wechat",
+      "packageNames": [
+        "com.tencent.mm"
+      ],
+      "sceneId": "wechat.receive",
+      "mode": "a11y",
+      "builtinRuleId": "wechat.a11y.receive",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/wechat.rs:is_receive_page",
+        "crates/rstar-autoparse/src/wechat.rs:scene_for",
+        "crates/rstar-autoparse/src/lib.rs:merchant_guess"
+      ],
+      "ruleId": "wechat.a11y.receive",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "extract",
+        "select",
+        "transform",
+        "branch",
+        "time",
+        "emit"
+      ],
+      "kernels": [
+        "extract.kind=builtinMoney",
+        "extract.kind=merchantGuess",
+        "extract.kind=categoryFor",
+        "time.kind=builtinPage",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "find_account 扫描轮次顺序为近似复刻（内联前缀在锚点之前），需 V2-2 实测逐轮优先级。"
+      ],
+      "input": {
+        "mode": "a11y",
+        "package": "com.tencent.mm",
+        "activity": "com.other.X",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "a11y": {
+          "package": "com.tencent.mm",
+          "activity": "com.other.X",
+          "versionName": "1.0.0",
+          "versionCode": 100,
+          "texts": [
+            "收款详情",
+            "¥12.34",
+            "已收钱",
+            "交易单号",
+            "4200001"
+          ],
+          "nodes": [
+            {
+              "index": 0,
+              "text": "收款详情",
+              "bounds": {
+                "left": 0,
+                "top": 0,
+                "right": 360,
+                "bottom": 40
+              }
+            },
+            {
+              "index": 1,
+              "text": "¥12.34",
+              "bounds": {
+                "left": 0,
+                "top": 48,
+                "right": 360,
+                "bottom": 88
+              }
+            },
+            {
+              "index": 2,
+              "text": "已收钱",
+              "bounds": {
+                "left": 0,
+                "top": 96,
+                "right": 360,
+                "bottom": 136
+              }
+            },
+            {
+              "index": 3,
+              "text": "交易单号",
+              "bounds": {
+                "left": 0,
+                "top": 144,
+                "right": 360,
+                "bottom": 184
+              }
+            },
+            {
+              "index": 4,
+              "text": "4200001",
+              "bounds": {
+                "left": 0,
+                "top": 192,
+                "right": 360,
+                "bottom": 232
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "sceneId": "wechat.receive",
+        "page": "ReceiveSuccess",
+        "draft": {
+          "kind": "income",
+          "amountCents": 1234,
+          "occurredAtMs": 1760000000000,
+          "note": "收款详情",
+          "merchant": "收款详情",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryName": "营业收入",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "wechat.receive",
+        "pageKind": "ReceiveSuccess",
+        "draft": {
+          "kind": "income",
+          "amountCents": 1234,
+          "occurredAtMs": 1760000000000,
+          "note": "收款详情",
+          "merchant": "收款详情",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryName": "营业收入",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:mm:收款成功",
+        "fields": {
+          "type": "income",
+          "amountCents": 1234,
+          "currency": null,
+          "occurredAtMs": 1760000000000,
+          "merchant": "收款详情",
+          "note": "收款详情",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryHint": "营业收入",
+          "orderId": null,
+          "pageKind": "ReceiveSuccess",
+          "sourcePolicy": "auto:mm:收款成功"
+        }
+      }
+    },
+    {
+      "caseId": "wechat.notice.receive",
+      "appKey": "wechat",
+      "packageNames": [
+        "com.tencent.mm"
+      ],
+      "sceneId": "wechat.receive",
+      "mode": "notice",
+      "builtinRuleId": "wechat.notice.receive",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/lib.rs:parse_notification_builtin",
+        "crates/rstar-autoparse/src/lib.rs:notification_amount"
+      ],
+      "ruleId": "wechat.notice.receive",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "select",
+        "transform",
+        "extract",
+        "map",
+        "branch",
+        "emit"
+      ],
+      "kernels": [
+        "extract.kind=notificationAmount",
+        "defs.tables.notificationAccounts",
+        "extract.kind=categoryFor",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "通知商户提取按 7 个关键词后写覆盖，依赖 afterAnyKey；需 V2-2 实测。",
+        "B1 复核修复：merchant 在商户提取前显式初始化为空串（transform literal \"\"），无商户关键词的 fixture 下 noteVar 由 valueEq(merchant,\"\")==true 回退 titleVar，note 与 categoryHint 均取自最终 titleVar；商户关键词提取逻辑与 afterAnyKey 行为不变。"
+      ],
+      "input": {
+        "mode": "notice",
+        "package": "com.tencent.mm",
+        "activity": "",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "notice": {
+          "package": "com.tencent.mm",
+          "title": "微信收款助手",
+          "body": "收款到账 ￥12.34",
+          "texts": [
+            "微信收款助手",
+            "收款到账 ￥12.34"
+          ],
+          "postedAtMs": 1760000000000
+        }
+      },
+      "expect": {
+        "sceneId": "wechat.receive",
+        "page": "ReceiveSuccess",
+        "draft": {
+          "kind": "income",
+          "amountCents": 1234,
+          "occurredAtMs": 1760000000000,
+          "note": "微信收款助手",
+          "merchant": "",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryName": "营业收入",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "wechat.receive",
+        "pageKind": "ReceiveSuccess",
+        "draft": {
+          "kind": "income",
+          "amountCents": 1234,
+          "occurredAtMs": 1760000000000,
+          "note": "微信收款助手",
+          "merchant": "",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryName": "营业收入",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:mm:notification",
+        "fields": {
+          "type": "income",
+          "amountCents": 1234,
+          "currency": null,
+          "occurredAtMs": 1760000000000,
+          "merchant": "",
+          "note": "微信收款助手",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryHint": "营业收入",
+          "orderId": null,
+          "pageKind": "ReceiveSuccess",
+          "sourcePolicy": "auto:mm:notification"
+        }
+      }
+    },
+    {
+      "caseId": "wechat.ocr.receive_detail_en",
+      "appKey": "wechat",
+      "packageNames": [
+        "com.tencent.mm"
+      ],
+      "sceneId": "wechat.receive",
+      "mode": "ocr",
+      "builtinRuleId": "wechat.ocr.receive_detail_en",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/ocr.rs:OCR_RULES"
+      ],
+      "ruleId": "wechat.ocr.receive_detail_en",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "ocr",
+        "branch",
+        "select",
+        "transform",
+        "extract",
+        "time",
+        "direction",
+        "validate",
+        "emit"
+      ],
+      "kernels": [
+        "ocr.action=orderLines",
+        "extract.kind=ocrSignedAmount",
+        "extract.kind=standaloneAmount",
+        "defs.values:standaloneContextAnchors",
+        "time.kind=englishOcrTime",
+        "defs.values:ocrEnTimeLabels",
+        "extract.kind=ocrOrderId",
+        "direction.strategy=ocr",
+        "ocr.action=classifyCurrency",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "英文 OCR 规则 currency template 为 null；all_text=Amount 与收入状态锚点组合，fixture 缺 Amount 期望 NoRule。"
+      ],
+      "input": {
+        "mode": "ocr",
+        "package": "com.tencent.mm",
+        "activity": "",
+        "versionName": "8.0.50",
+        "versionCode": 800,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "ocr": {
+          "package": "com.tencent.mm",
+          "lines": [
+            {
+              "index": 0,
+              "text": "Received",
+              "left": 0,
+              "top": 0,
+              "right": 100,
+              "bottom": 8,
+              "confPermille": 1000
+            },
+            {
+              "index": 1,
+              "text": "¥12.34",
+              "left": 0,
+              "top": 12,
+              "right": 100,
+              "bottom": 20,
+              "confPermille": 1000
+            },
+            {
+              "index": 2,
+              "text": "已存入零钱",
+              "left": 0,
+              "top": 24,
+              "right": 100,
+              "bottom": 32,
+              "confPermille": 1000
+            }
+          ],
+          "versionName": "8.0.50",
+          "versionCode": 800,
+          "nowMs": 1760000000000,
+          "hour": 12,
+          "utcOffsetMs": 0,
+          "ledgerCurrency": "CNY"
+        }
+      },
+      "expect": {
+        "sceneId": "",
+        "page": null,
+        "draft": null,
+        "reason": "NoRule"
+      },
+      "expectedOutcome": {
+        "outcome": "noMatch",
+        "sceneId": "",
+        "pageKind": null,
+        "draft": null,
+        "emptyDraft": false,
+        "errorCode": "NoRule",
+        "sourcePolicy": null,
+        "fields": null
+      }
+    },
+    {
+      "caseId": "wechat.a11y.red_packet_receive",
+      "appKey": "wechat",
+      "packageNames": [
+        "com.tencent.mm"
+      ],
+      "sceneId": "wechat.red_packet_receive",
+      "mode": "a11y",
+      "builtinRuleId": "wechat.a11y.red_packet_receive",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/wechat.rs:classify_red_packet",
+        "crates/rstar-autoparse/src/wechat.rs:bare_cents",
+        "crates/rstar-autoparse/src/wechat.rs:packet_sender",
+        "crates/rstar-autoparse/src/lib.rs:build_red_packet_outcome"
+      ],
+      "ruleId": "wechat.a11y.red_packet_receive",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "select",
+        "validate",
+        "extract",
+        "transform",
+        "branch",
+        "emit"
+      ],
+      "kernels": [
+        "select.where.kind=bareCents",
+        "extract.kind=bareCents",
+        "extract.kind=packetSender",
+        "emit.sourcePolicy=redPacketIn"
+      ],
+      "v2Risks": [
+        "sender 缺失回退到 微信红包 的分支按内置推测生成，需 V2-4B 用无 sender fixture 验证。"
+      ],
+      "input": {
+        "mode": "a11y",
+        "package": "com.tencent.mm",
+        "activity": "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewDetailUI",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "a11y": {
+          "package": "com.tencent.mm",
+          "activity": "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewDetailUI",
+          "versionName": "1.0.0",
+          "versionCode": 100,
+          "texts": [
+            "图片",
+            "返回",
+            "<发送者>的红包",
+            "8.88",
+            "元",
+            "已存入零钱，可直接提现"
+          ],
+          "nodes": [
+            {
+              "index": 0,
+              "text": "图片",
+              "bounds": {
+                "left": 0,
+                "top": 0,
+                "right": 360,
+                "bottom": 40
+              }
+            },
+            {
+              "index": 1,
+              "text": "返回",
+              "bounds": {
+                "left": 0,
+                "top": 48,
+                "right": 360,
+                "bottom": 88
+              }
+            },
+            {
+              "index": 2,
+              "text": "<发送者>的红包",
+              "bounds": {
+                "left": 0,
+                "top": 96,
+                "right": 360,
+                "bottom": 136
+              }
+            },
+            {
+              "index": 3,
+              "text": "8.88",
+              "bounds": {
+                "left": 0,
+                "top": 144,
+                "right": 360,
+                "bottom": 184
+              }
+            },
+            {
+              "index": 4,
+              "text": "元",
+              "bounds": {
+                "left": 0,
+                "top": 192,
+                "right": 360,
+                "bottom": 232
+              }
+            },
+            {
+              "index": 5,
+              "text": "已存入零钱，可直接提现",
+              "bounds": {
+                "left": 0,
+                "top": 240,
+                "right": 360,
+                "bottom": 280
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "sceneId": "wechat.red_packet_receive",
+        "page": "ReceiveSuccess",
+        "draft": {
+          "kind": "income",
+          "amountCents": 888,
+          "occurredAtMs": 1760000000000,
+          "note": "<发送者>的红包",
+          "merchant": "<发送者>的红包",
+          "accountName": "微信零钱",
+          "targetAccountName": "",
+          "categoryName": "红包",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "wechat.red_packet_receive",
+        "pageKind": "ReceiveSuccess",
+        "draft": {
+          "kind": "income",
+          "amountCents": 888,
+          "occurredAtMs": 1760000000000,
+          "note": "<发送者>的红包",
+          "merchant": "<发送者>的红包",
+          "accountName": "微信零钱",
+          "targetAccountName": "",
+          "categoryName": "红包",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:wechat:redpacket_in",
+        "fields": {
+          "type": "income",
+          "amountCents": 888,
+          "currency": null,
+          "occurredAtMs": 1760000000000,
+          "merchant": "<发送者>的红包",
+          "note": "<发送者>的红包",
+          "accountName": "微信零钱",
+          "targetAccountName": "",
+          "categoryHint": "红包",
+          "orderId": null,
+          "pageKind": "ReceiveSuccess",
+          "sourcePolicy": "auto:wechat:redpacket_in"
+        }
+      }
+    },
+    {
+      "caseId": "wechat.a11y.red_packet_send",
+      "appKey": "wechat",
+      "packageNames": [
+        "com.tencent.mm"
+      ],
+      "sceneId": "wechat.red_packet_send",
+      "mode": "a11y",
+      "builtinRuleId": "wechat.a11y.red_packet_send",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/wechat.rs:classify_red_packet",
+        "crates/rstar-autoparse/src/wechat.rs:group_total",
+        "crates/rstar-autoparse/src/wechat.rs:send_totals"
+      ],
+      "ruleId": "wechat.a11y.red_packet_send",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "select",
+        "extract",
+        "emit"
+      ],
+      "kernels": [
+        "extract.kind=groupTotal",
+        "emit.sourcePolicy=redPacketOut"
+      ],
+      "v2Risks": [],
+      "input": {
+        "mode": "a11y",
+        "package": "com.tencent.mm",
+        "activity": "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewDetailUI",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "a11y": {
+          "package": "com.tencent.mm",
+          "activity": "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewDetailUI",
+          "versionName": "1.0.0",
+          "versionCode": 100,
+          "texts": [
+            "返回",
+            "<自己的>红包",
+            "1个红包共0.01元",
+            "<接收者>",
+            "0.01元",
+            "18:01"
+          ],
+          "nodes": [
+            {
+              "index": 0,
+              "text": "返回",
+              "bounds": {
+                "left": 0,
+                "top": 0,
+                "right": 360,
+                "bottom": 40
+              }
+            },
+            {
+              "index": 1,
+              "text": "<自己的>红包",
+              "bounds": {
+                "left": 0,
+                "top": 48,
+                "right": 360,
+                "bottom": 88
+              }
+            },
+            {
+              "index": 2,
+              "text": "1个红包共0.01元",
+              "bounds": {
+                "left": 0,
+                "top": 96,
+                "right": 360,
+                "bottom": 136
+              }
+            },
+            {
+              "index": 3,
+              "text": "<接收者>",
+              "bounds": {
+                "left": 0,
+                "top": 144,
+                "right": 360,
+                "bottom": 184
+              }
+            },
+            {
+              "index": 4,
+              "text": "0.01元",
+              "bounds": {
+                "left": 0,
+                "top": 192,
+                "right": 360,
+                "bottom": 232
+              }
+            },
+            {
+              "index": 5,
+              "text": "18:01",
+              "bounds": {
+                "left": 0,
+                "top": 240,
+                "right": 360,
+                "bottom": 280
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "sceneId": "wechat.red_packet_send",
+        "page": "PaySuccess",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 1,
+          "occurredAtMs": 1760000000000,
+          "note": "微信红包",
+          "merchant": "微信红包",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryName": "礼金红包",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "wechat.red_packet_send",
+        "pageKind": "PaySuccess",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 1,
+          "occurredAtMs": 1760000000000,
+          "note": "微信红包",
+          "merchant": "微信红包",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryName": "礼金红包",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:wechat:redpacket_out",
+        "fields": {
+          "type": "expense",
+          "amountCents": 1,
+          "currency": null,
+          "occurredAtMs": 1760000000000,
+          "merchant": "微信红包",
+          "note": "微信红包",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryHint": "礼金红包",
+          "orderId": null,
+          "pageKind": "PaySuccess",
+          "sourcePolicy": "auto:wechat:redpacket_out"
+        }
+      }
+    },
+    {
+      "caseId": "wechat.a11y.transfer",
+      "appKey": "wechat",
+      "packageNames": [
+        "com.tencent.mm"
+      ],
+      "sceneId": "wechat.transfer",
+      "mode": "a11y",
+      "builtinRuleId": "wechat.a11y.transfer",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/wechat.rs:activity_kind",
+        "crates/rstar-autoparse/src/wechat.rs:has_transfer_terminal",
+        "crates/rstar-autoparse/src/lib.rs:build_outcome"
+      ],
+      "ruleId": "wechat.a11y.transfer",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "extract",
+        "select",
+        "transform",
+        "branch",
+        "time",
+        "emit"
+      ],
+      "kernels": [
+        "extract.kind=builtinMoney",
+        "extract.kind=merchantGuess",
+        "extract.kind=categoryFor",
+        "time.kind=builtinPage",
+        "defs.templates.transferNote",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "when 已移除与 receive 条件的互斥守卫，可能在其他页面组合上产生额外命中；fixture 输入行为不受影响。"
+      ],
+      "input": {
+        "mode": "a11y",
+        "package": "com.tencent.mm",
+        "activity": "com.tencent.mm.plugin.remittance.ui.RemittanceDetailUI",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "a11y": {
+          "package": "com.tencent.mm",
+          "activity": "com.tencent.mm.plugin.remittance.ui.RemittanceDetailUI",
+          "versionName": "1.0.0",
+          "versionCode": 100,
+          "texts": [
+            "转账详情",
+            "¥100.00",
+            "当前状态",
+            "交易成功",
+            "交易单号",
+            "4200001234567890"
+          ],
+          "nodes": [
+            {
+              "index": 0,
+              "text": "转账详情",
+              "bounds": {
+                "left": 0,
+                "top": 0,
+                "right": 360,
+                "bottom": 40
+              }
+            },
+            {
+              "index": 1,
+              "text": "¥100.00",
+              "bounds": {
+                "left": 0,
+                "top": 48,
+                "right": 360,
+                "bottom": 88
+              }
+            },
+            {
+              "index": 2,
+              "text": "当前状态",
+              "bounds": {
+                "left": 0,
+                "top": 96,
+                "right": 360,
+                "bottom": 136
+              }
+            },
+            {
+              "index": 3,
+              "text": "交易成功",
+              "bounds": {
+                "left": 0,
+                "top": 144,
+                "right": 360,
+                "bottom": 184
+              }
+            },
+            {
+              "index": 4,
+              "text": "交易单号",
+              "bounds": {
+                "left": 0,
+                "top": 192,
+                "right": 360,
+                "bottom": 232
+              }
+            },
+            {
+              "index": 5,
+              "text": "4200001234567890",
+              "bounds": {
+                "left": 0,
+                "top": 240,
+                "right": 360,
+                "bottom": 280
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "sceneId": "wechat.transfer",
+        "page": "TransferSuccess",
+        "draft": {
+          "kind": "transfer",
+          "amountCents": 10000,
+          "occurredAtMs": 1760000000000,
+          "note": "转账给转账详情",
+          "merchant": "转账详情",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryName": "账户互转",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "wechat.transfer",
+        "pageKind": "TransferSuccess",
+        "draft": {
+          "kind": "transfer",
+          "amountCents": 10000,
+          "occurredAtMs": 1760000000000,
+          "note": "转账给转账详情",
+          "merchant": "转账详情",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryName": "账户互转",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:mm:转账",
+        "fields": {
+          "type": "transfer",
+          "amountCents": 10000,
+          "currency": null,
+          "occurredAtMs": 1760000000000,
+          "merchant": "转账详情",
+          "note": "转账给转账详情",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryHint": "账户互转",
+          "orderId": null,
+          "pageKind": "TransferSuccess",
+          "sourcePolicy": "auto:mm:转账"
+        }
+      }
+    },
+    {
+      "caseId": "wechat.a11y.bill_detail",
+      "appKey": "wechat",
+      "packageNames": [
+        "com.tencent.mm"
+      ],
+      "sceneId": "wechat.bill_detail",
+      "mode": "a11y",
+      "builtinRuleId": "wechat.a11y.bill_detail",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/wechat.rs:is_bill_detail",
+        "crates/rstar-autoparse/src/lib.rs:detail_kind_from_amount",
+        "crates/rstar-autoparse/src/lib.rs:detail_kind",
+        "crates/rstar-autoparse/src/lib.rs:is_stale_detail"
+      ],
+      "ruleId": "wechat.a11y.bill_detail",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "extract",
+        "select",
+        "transform",
+        "branch",
+        "direction",
+        "time",
+        "emit"
+      ],
+      "kernels": [
+        "extract.kind=builtinMoney",
+        "extract.kind=merchantGuess",
+        "extract.kind=categoryFor",
+        "direction.strategy=tokenScan",
+        "time.kind=builtinPage",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "expectedOutcome（outcome=\"emptyDraft\"、pageKind=\"Unknown\"、draft=null、errorCode=null、sourcePolicy=\"auto:mm:未识别\"）是按 v1 权威 expect（page:\"Unknown\"、draft:null、reason:null）派生的展示口径，本卡不修改 expect；该口径留待 V2-4B 的 golden/审计脚本统一。",
+        "本 case fixture 含 已退款，命中规则 when 的退款否定闸门 → when=false（no-match），与 jd.a11y.bill_detail / pdd.a11y.bill_detail 的「命中规则并 emit.empty=true」性质不同；V2-4B 需明确 a11y no-match 是否按 Unknown/draft=null（errorCode=null）比较。",
+        "内置 parse_wechat_bill_detail 对已退款页返回 page=Unknown/draft=null；规则侧保留退款闸门等价语义，不改为 empty=true emit。",
+        "部分退款例外/与 receive/pay 的互斥守卫在压缩选择器预算时被简化，需 V2-4B 全分支审计。"
+      ],
+      "input": {
+        "mode": "a11y",
+        "package": "com.tencent.mm",
+        "activity": "com.other.X",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "a11y": {
+          "package": "com.tencent.mm",
+          "activity": "com.other.X",
+          "versionName": "1.0.0",
+          "versionCode": 100,
+          "texts": [
+            "微信支付账单",
+            "当前状态",
+            "已退款",
+            "支付方式",
+            "零钱",
+            "交易单号",
+            "4200xxx",
+            "¥23.45",
+            "本服务由财付通提供"
+          ],
+          "nodes": [
+            {
+              "index": 0,
+              "text": "微信支付账单",
+              "bounds": {
+                "left": 0,
+                "top": 0,
+                "right": 360,
+                "bottom": 40
+              }
+            },
+            {
+              "index": 1,
+              "text": "当前状态",
+              "bounds": {
+                "left": 0,
+                "top": 48,
+                "right": 360,
+                "bottom": 88
+              }
+            },
+            {
+              "index": 2,
+              "text": "已退款",
+              "bounds": {
+                "left": 0,
+                "top": 96,
+                "right": 360,
+                "bottom": 136
+              }
+            },
+            {
+              "index": 3,
+              "text": "支付方式",
+              "bounds": {
+                "left": 0,
+                "top": 144,
+                "right": 360,
+                "bottom": 184
+              }
+            },
+            {
+              "index": 4,
+              "text": "零钱",
+              "bounds": {
+                "left": 0,
+                "top": 192,
+                "right": 360,
+                "bottom": 232
+              }
+            },
+            {
+              "index": 5,
+              "text": "交易单号",
+              "bounds": {
+                "left": 0,
+                "top": 240,
+                "right": 360,
+                "bottom": 280
+              }
+            },
+            {
+              "index": 6,
+              "text": "4200xxx",
+              "bounds": {
+                "left": 0,
+                "top": 288,
+                "right": 360,
+                "bottom": 328
+              }
+            },
+            {
+              "index": 7,
+              "text": "¥23.45",
+              "bounds": {
+                "left": 0,
+                "top": 336,
+                "right": 360,
+                "bottom": 376
+              }
+            },
+            {
+              "index": 8,
+              "text": "本服务由财付通提供",
+              "bounds": {
+                "left": 0,
+                "top": 384,
+                "right": 360,
+                "bottom": 424
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "sceneId": "",
+        "page": "Unknown",
+        "draft": null,
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "emptyDraft",
+        "sceneId": "",
+        "pageKind": "Unknown",
+        "draft": null,
+        "emptyDraft": true,
+        "errorCode": null,
+        "sourcePolicy": "auto:mm:未识别",
+        "fields": null
+      }
+    },
+    {
+      "caseId": "wechat.ocr.bill_detail",
+      "appKey": "wechat",
+      "packageNames": [
+        "com.tencent.mm"
+      ],
+      "sceneId": "wechat.bill_detail",
+      "mode": "ocr",
+      "builtinRuleId": "wechat.ocr.bill_detail",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/ocr.rs:OCR_RULES"
+      ],
+      "ruleId": "wechat.ocr.bill_detail",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "ocr",
+        "branch",
+        "select",
+        "transform",
+        "extract",
+        "time",
+        "direction",
+        "emit"
+      ],
+      "kernels": [
+        "ocr.action=orderLines",
+        "extract.kind=ocrSignedAmount",
+        "extract.kind=standaloneAmount",
+        "defs.values:standaloneContextAnchors",
+        "time.kind=builtinPage",
+        "defs.values:ocrZhTimeLabels",
+        "extract.kind=ocrOrderId",
+        "direction.strategy=ocr",
+        "ocr.action=classifyCurrency",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "when 以 账单详情 文本锚点 + 否定词门控；金额/商户/时间提取依赖 OCR 标签候选顺序，需 V2-2 实测。"
+      ],
+      "input": {
+        "mode": "ocr",
+        "package": "com.tencent.mm",
+        "activity": "",
+        "versionName": "8.0.50",
+        "versionCode": 800,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "ocr": {
+          "package": "com.tencent.mm",
+          "lines": [
+            {
+              "index": 0,
+              "text": "微信支付账单",
+              "left": 0,
+              "top": 0,
+              "right": 100,
+              "bottom": 8,
+              "confPermille": 1000
+            },
+            {
+              "index": 1,
+              "text": "测试商户",
+              "left": 0,
+              "top": 12,
+              "right": 100,
+              "bottom": 20,
+              "confPermille": 1000
+            },
+            {
+              "index": 2,
+              "text": "-12.34",
+              "left": 0,
+              "top": 24,
+              "right": 100,
+              "bottom": 32,
+              "confPermille": 1000
+            },
+            {
+              "index": 3,
+              "text": "交易单号",
+              "left": 0,
+              "top": 36,
+              "right": 100,
+              "bottom": 44,
+              "confPermille": 1000
+            },
+            {
+              "index": 4,
+              "text": "4200001",
+              "left": 0,
+              "top": 48,
+              "right": 100,
+              "bottom": 56,
+              "confPermille": 1000
+            }
+          ],
+          "versionName": "8.0.50",
+          "versionCode": 800,
+          "nowMs": 1760000000000,
+          "hour": 12,
+          "utcOffsetMs": 0,
+          "ledgerCurrency": "CNY"
+        }
+      },
+      "expect": {
+        "sceneId": "",
+        "page": null,
+        "draft": null,
+        "reason": "NoRule"
+      },
+      "expectedOutcome": {
+        "outcome": "noMatch",
+        "sceneId": "",
+        "pageKind": null,
+        "draft": null,
+        "emptyDraft": false,
+        "errorCode": "NoRule",
+        "sourcePolicy": null,
+        "fields": null
+      }
+    },
+    {
+      "caseId": "wechat.ocr.merchant_transfer",
+      "appKey": "wechat",
+      "packageNames": [
+        "com.tencent.mm"
+      ],
+      "sceneId": "wechat.merchant_transfer",
+      "mode": "ocr",
+      "builtinRuleId": "wechat.ocr.merchant_transfer",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/ocr.rs:OCR_RULES"
+      ],
+      "ruleId": "wechat.ocr.merchant_transfer",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "ocr",
+        "branch",
+        "select",
+        "transform",
+        "extract",
+        "time",
+        "direction",
+        "validate",
+        "emit"
+      ],
+      "kernels": [
+        "ocr.action=orderLines",
+        "extract.kind=ocrSignedAmount",
+        "extract.kind=standaloneAmount",
+        "defs.values:standaloneContextAnchors",
+        "time.kind=builtinPage",
+        "defs.values:ocrZhTimeLabels",
+        "extract.kind=ocrOrderId",
+        "direction.strategy=ocr",
+        "ocr.action=classifyCurrency",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "when 用 商家转账 + ≥2 个明细锚点（付款商家/转账时间/付款单号）组合；内置明细锚点集合需逐字对齐验证。",
+        "OCR 方向用 direction.strategy=ocr 走冻结 resolve_direction_rule，而非仅看显式符号。"
+      ],
+      "input": {
+        "mode": "ocr",
+        "package": "com.tencent.mm",
+        "activity": "",
+        "versionName": "8.0.50",
+        "versionCode": 800,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "ocr": {
+          "package": "com.tencent.mm",
+          "lines": [
+            {
+              "index": 0,
+              "text": "商家转账",
+              "left": 0,
+              "top": 0,
+              "right": 100,
+              "bottom": 8,
+              "confPermille": 1000
+            },
+            {
+              "index": 1,
+              "text": "¥12.34",
+              "left": 0,
+              "top": 12,
+              "right": 100,
+              "bottom": 20,
+              "confPermille": 1000
+            },
+            {
+              "index": 2,
+              "text": "转账成功",
+              "left": 0,
+              "top": 24,
+              "right": 100,
+              "bottom": 32,
+              "confPermille": 1000
+            }
+          ],
+          "versionName": "8.0.50",
+          "versionCode": 800,
+          "nowMs": 1760000000000,
+          "hour": 12,
+          "utcOffsetMs": 0,
+          "ledgerCurrency": "CNY"
+        }
+      },
+      "expect": {
+        "sceneId": "",
+        "page": null,
+        "draft": null,
+        "reason": "NoRule"
+      },
+      "expectedOutcome": {
+        "outcome": "noMatch",
+        "sceneId": "",
+        "pageKind": null,
+        "draft": null,
+        "emptyDraft": false,
+        "errorCode": "NoRule",
+        "sourcePolicy": null,
+        "fields": null
+      }
+    },
+    {
+      "caseId": "alipay.a11y.pay_success",
+      "appKey": "alipay",
+      "packageNames": [
+        "com.eg.android.AlipayGphone"
+      ],
+      "sceneId": "alipay.pay_success",
+      "mode": "a11y",
+      "builtinRuleId": "alipay.a11y.pay_success",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/alipay.rs:is_bill_page",
+        "crates/rstar-autoparse/src/alipay.rs:find_amount",
+        "crates/rstar-autoparse/src/alipay.rs:find_account",
+        "crates/rstar-autoparse/src/lib.rs:merchant_guess"
+      ],
+      "ruleId": "alipay.a11y.pay_success",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "extract",
+        "select",
+        "transform",
+        "map",
+        "time",
+        "emit"
+      ],
+      "kernels": [
+        "extract.kind=builtinMoney",
+        "defs.tables.accountToAlipay",
+        "defs.tables.accountToHuabei",
+        "extract.kind=merchantGuess",
+        "extract.kind=categoryFor",
+        "time.kind=builtinPage",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "支付成功路径判定（NFC/MSP/extraActivities/传统）已合并为单一 when；需 V2-2 实测 activity 匹配与 extraActivities 来源。"
+      ],
+      "input": {
+        "mode": "a11y",
+        "package": "com.eg.android.AlipayGphone",
+        "activity": "com.alipay.android.phone.PayResultActivity",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "a11y": {
+          "package": "com.eg.android.AlipayGphone",
+          "activity": "com.alipay.android.phone.PayResultActivity",
+          "versionName": "1.0.0",
+          "versionCode": 100,
+          "texts": [
+            "支付成功",
+            "¥23.45",
+            "交易方式",
+            "支付宝余额",
+            "完成"
+          ],
+          "nodes": [
+            {
+              "index": 0,
+              "text": "支付成功",
+              "bounds": {
+                "left": 0,
+                "top": 0,
+                "right": 360,
+                "bottom": 40
+              }
+            },
+            {
+              "index": 1,
+              "text": "¥23.45",
+              "bounds": {
+                "left": 0,
+                "top": 48,
+                "right": 360,
+                "bottom": 88
+              }
+            },
+            {
+              "index": 2,
+              "text": "交易方式",
+              "bounds": {
+                "left": 0,
+                "top": 96,
+                "right": 360,
+                "bottom": 136
+              }
+            },
+            {
+              "index": 3,
+              "text": "支付宝余额",
+              "bounds": {
+                "left": 0,
+                "top": 144,
+                "right": 360,
+                "bottom": 184
+              }
+            },
+            {
+              "index": 4,
+              "text": "完成",
+              "bounds": {
+                "left": 0,
+                "top": 192,
+                "right": 360,
+                "bottom": 232
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "sceneId": "alipay.pay_success",
+        "page": "PaySuccess",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 2345,
+          "occurredAtMs": 1760000000000,
+          "note": "",
+          "merchant": "",
+          "accountName": "支付宝余额",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "alipay.pay_success",
+        "pageKind": "PaySuccess",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 2345,
+          "occurredAtMs": 1760000000000,
+          "note": "",
+          "merchant": "",
+          "accountName": "支付宝余额",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:AlipayGphone:支付成功",
+        "fields": {
+          "type": "expense",
+          "amountCents": 2345,
+          "currency": null,
+          "occurredAtMs": 1760000000000,
+          "merchant": "",
+          "note": "",
+          "accountName": "支付宝余额",
+          "targetAccountName": "",
+          "categoryHint": "",
+          "orderId": null,
+          "pageKind": "PaySuccess",
+          "sourcePolicy": "auto:AlipayGphone:支付成功"
+        }
+      }
+    },
+    {
+      "caseId": "alipay.notice.pay_success",
+      "appKey": "alipay",
+      "packageNames": [
+        "com.eg.android.AlipayGphone"
+      ],
+      "sceneId": "alipay.pay_success",
+      "mode": "notice",
+      "builtinRuleId": "alipay.notice.pay_success",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/lib.rs:parse_notification_builtin",
+        "crates/rstar-autoparse/src/lib.rs:notification_amount"
+      ],
+      "ruleId": "alipay.notice.pay_success",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "select",
+        "transform",
+        "extract",
+        "map",
+        "branch",
+        "emit"
+      ],
+      "kernels": [
+        "extract.kind=notificationAmount",
+        "defs.tables.notificationAccountsAlipay",
+        "extract.kind=categoryFor",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "通知商户提取按 7 个关键词各生成 1 个 select+transform+branch（后写覆盖），依赖 select(where=contains(key)) 与 afterAnyKey 语义；需 V2-2 实测与 notification_merchant 一致。",
+        "B1 复核修复：merchant 在商户提取前显式初始化为空串（transform literal \"\"），无商户关键词的 fixture 下 noteVar 由 valueEq(merchant,\"\")==true 回退 titleVar，note 与 categoryHint 均取自最终 titleVar；商户关键词提取逻辑与 afterAnyKey 行为不变。"
+      ],
+      "input": {
+        "mode": "notice",
+        "package": "com.eg.android.AlipayGphone",
+        "activity": "",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "notice": {
+          "package": "com.eg.android.AlipayGphone",
+          "title": "支付宝",
+          "body": "你已成功付款 12.00元",
+          "texts": [
+            "支付宝",
+            "你已成功付款 12.00元"
+          ],
+          "postedAtMs": 1760000000000
+        }
+      },
+      "expect": {
+        "sceneId": "alipay.pay_success",
+        "page": "PaySuccess",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 1200,
+          "occurredAtMs": 1760000000000,
+          "note": "支付宝",
+          "merchant": "",
+          "accountName": "支付宝",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "alipay.pay_success",
+        "pageKind": "PaySuccess",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 1200,
+          "occurredAtMs": 1760000000000,
+          "note": "支付宝",
+          "merchant": "",
+          "accountName": "支付宝",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:AlipayGphone:notification",
+        "fields": {
+          "type": "expense",
+          "amountCents": 1200,
+          "currency": null,
+          "occurredAtMs": 1760000000000,
+          "merchant": "",
+          "note": "支付宝",
+          "accountName": "支付宝",
+          "targetAccountName": "",
+          "categoryHint": "",
+          "orderId": null,
+          "pageKind": "PaySuccess",
+          "sourcePolicy": "auto:AlipayGphone:notification"
+        }
+      }
+    },
+    {
+      "caseId": "alipay.a11y.transfer",
+      "appKey": "alipay",
+      "packageNames": [
+        "com.eg.android.AlipayGphone"
+      ],
+      "sceneId": "alipay.transfer",
+      "mode": "a11y",
+      "builtinRuleId": "alipay.a11y.transfer",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/alipay.rs:classify_scene",
+        "crates/rstar-autoparse/src/alipay.rs:find_amount",
+        "crates/rstar-autoparse/src/lib.rs:build_outcome"
+      ],
+      "ruleId": "alipay.a11y.transfer",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "extract",
+        "select",
+        "transform",
+        "map",
+        "time",
+        "direction",
+        "emit"
+      ],
+      "kernels": [
+        "extract.kind=builtinMoney",
+        "defs.tables.accountToAlipay",
+        "defs.tables.accountToHuabei",
+        "extract.kind=merchantGuess",
+        "extract.kind=categoryFor",
+        "time.kind=builtinPage",
+        "defs.templates.transferNote",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "转账判定依赖 提现/转账 标记 + 非 NFC 页；账户归一走 accountToAlipay/accountToHuabei。"
+      ],
+      "input": {
+        "mode": "a11y",
+        "package": "com.eg.android.AlipayGphone",
+        "activity": "com.other.X",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "a11y": {
+          "package": "com.eg.android.AlipayGphone",
+          "activity": "com.other.X",
+          "versionName": "1.0.0",
+          "versionCode": 100,
+          "texts": [
+            "支付成功",
+            "提现成功",
+            "¥100.00",
+            "交易方式",
+            "余额",
+            "完成"
+          ],
+          "nodes": [
+            {
+              "index": 0,
+              "text": "支付成功",
+              "bounds": {
+                "left": 0,
+                "top": 0,
+                "right": 360,
+                "bottom": 40
+              }
+            },
+            {
+              "index": 1,
+              "text": "提现成功",
+              "bounds": {
+                "left": 0,
+                "top": 48,
+                "right": 360,
+                "bottom": 88
+              }
+            },
+            {
+              "index": 2,
+              "text": "¥100.00",
+              "bounds": {
+                "left": 0,
+                "top": 96,
+                "right": 360,
+                "bottom": 136
+              }
+            },
+            {
+              "index": 3,
+              "text": "交易方式",
+              "bounds": {
+                "left": 0,
+                "top": 144,
+                "right": 360,
+                "bottom": 184
+              }
+            },
+            {
+              "index": 4,
+              "text": "余额",
+              "bounds": {
+                "left": 0,
+                "top": 192,
+                "right": 360,
+                "bottom": 232
+              }
+            },
+            {
+              "index": 5,
+              "text": "完成",
+              "bounds": {
+                "left": 0,
+                "top": 240,
+                "right": 360,
+                "bottom": 280
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "sceneId": "alipay.transfer",
+        "page": "TransferSuccess",
+        "draft": {
+          "kind": "transfer",
+          "amountCents": 10000,
+          "occurredAtMs": 1760000000000,
+          "note": "转账给提现成功",
+          "merchant": "提现成功",
+          "accountName": "支付宝",
+          "targetAccountName": "",
+          "categoryName": "账户互转",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "alipay.transfer",
+        "pageKind": "TransferSuccess",
+        "draft": {
+          "kind": "transfer",
+          "amountCents": 10000,
+          "occurredAtMs": 1760000000000,
+          "note": "转账给提现成功",
+          "merchant": "提现成功",
+          "accountName": "支付宝",
+          "targetAccountName": "",
+          "categoryName": "账户互转",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:AlipayGphone:转账",
+        "fields": {
+          "type": "transfer",
+          "amountCents": 10000,
+          "currency": null,
+          "occurredAtMs": 1760000000000,
+          "merchant": "提现成功",
+          "note": "转账给提现成功",
+          "accountName": "支付宝",
+          "targetAccountName": "",
+          "categoryHint": "账户互转",
+          "orderId": null,
+          "pageKind": "TransferSuccess",
+          "sourcePolicy": "auto:AlipayGphone:转账"
+        }
+      }
+    },
+    {
+      "caseId": "alipay.a11y.bill_detail",
+      "appKey": "alipay",
+      "packageNames": [
+        "com.eg.android.AlipayGphone"
+      ],
+      "sceneId": "alipay.bill_detail",
+      "mode": "a11y",
+      "builtinRuleId": "alipay.a11y.bill_detail",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/alipay.rs:is_detail_page",
+        "crates/rstar-autoparse/src/lib.rs:detail_kind",
+        "crates/rstar-autoparse/src/lib.rs:labeled_party",
+        "crates/rstar-autoparse/src/common.rs:page_time_ms"
+      ],
+      "ruleId": "alipay.a11y.bill_detail",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "extract",
+        "select",
+        "transform",
+        "map",
+        "time",
+        "direction",
+        "branch",
+        "emit"
+      ],
+      "kernels": [
+        "extract.kind=builtinMoney",
+        "defs.tables.accountToAlipay",
+        "defs.tables.accountToHuabei",
+        "time.kind=builtinPage",
+        "extract.kind=merchantGuess",
+        "extract.kind=categoryFor",
+        "direction.strategy=tokenScan",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "when 的页面判定压缩为 9 个分支，未覆盖内置 classify 的全部子形态（如 账单详情+评论+账单备注）。"
+      ],
+      "input": {
+        "mode": "a11y",
+        "package": "com.eg.android.AlipayGphone",
+        "activity": "com.other.X",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "a11y": {
+          "package": "com.eg.android.AlipayGphone",
+          "activity": "com.other.X",
+          "versionName": "1.0.0",
+          "versionCode": 100,
+          "texts": [
+            "账单详情",
+            "收款方",
+            "汉堡王",
+            "¥23.45",
+            "交易方式",
+            "余额",
+            "流水号 123"
+          ],
+          "nodes": [
+            {
+              "index": 0,
+              "text": "账单详情",
+              "bounds": {
+                "left": 0,
+                "top": 0,
+                "right": 360,
+                "bottom": 40
+              }
+            },
+            {
+              "index": 1,
+              "text": "收款方",
+              "bounds": {
+                "left": 0,
+                "top": 48,
+                "right": 360,
+                "bottom": 88
+              }
+            },
+            {
+              "index": 2,
+              "text": "汉堡王",
+              "bounds": {
+                "left": 0,
+                "top": 96,
+                "right": 360,
+                "bottom": 136
+              }
+            },
+            {
+              "index": 3,
+              "text": "¥23.45",
+              "bounds": {
+                "left": 0,
+                "top": 144,
+                "right": 360,
+                "bottom": 184
+              }
+            },
+            {
+              "index": 4,
+              "text": "交易方式",
+              "bounds": {
+                "left": 0,
+                "top": 192,
+                "right": 360,
+                "bottom": 232
+              }
+            },
+            {
+              "index": 5,
+              "text": "余额",
+              "bounds": {
+                "left": 0,
+                "top": 240,
+                "right": 360,
+                "bottom": 280
+              }
+            },
+            {
+              "index": 6,
+              "text": "流水号 123",
+              "bounds": {
+                "left": 0,
+                "top": 288,
+                "right": 360,
+                "bottom": 328
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "sceneId": "alipay.bill_detail",
+        "page": "BillDetail",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 2345,
+          "occurredAtMs": 1760000000000,
+          "note": "汉堡王",
+          "merchant": "汉堡王",
+          "accountName": "支付宝",
+          "targetAccountName": "",
+          "categoryName": "午餐",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "alipay.bill_detail",
+        "pageKind": "BillDetail",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 2345,
+          "occurredAtMs": 1760000000000,
+          "note": "汉堡王",
+          "merchant": "汉堡王",
+          "accountName": "支付宝",
+          "targetAccountName": "",
+          "categoryName": "午餐",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:AlipayGphone:账单详情",
+        "fields": {
+          "type": "expense",
+          "amountCents": 2345,
+          "currency": null,
+          "occurredAtMs": 1760000000000,
+          "merchant": "汉堡王",
+          "note": "汉堡王",
+          "accountName": "支付宝",
+          "targetAccountName": "",
+          "categoryHint": "午餐",
+          "orderId": null,
+          "pageKind": "BillDetail",
+          "sourcePolicy": "auto:AlipayGphone:账单详情"
+        }
+      }
+    },
+    {
+      "caseId": "alipay.receive",
+      "appKey": "alipay",
+      "packageNames": [
+        "com.eg.android.AlipayGphone"
+      ],
+      "sceneId": "alipay.receive",
+      "mode": "notice",
+      "builtinRuleId": "alipay.notice.receive",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/lib.rs:parse_notification_builtin",
+        "crates/rstar-autoparse/src/lib.rs:notification_amount"
+      ],
+      "ruleId": "alipay.notice.receive",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "select",
+        "transform",
+        "extract",
+        "map",
+        "branch",
+        "emit"
+      ],
+      "kernels": [
+        "extract.kind=notificationAmount",
+        "defs.tables.notificationAccountsAlipay",
+        "extract.kind=categoryFor",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "B1 复核修复：merchant 在商户提取前显式初始化为空串（transform literal \"\"），无商户关键词的 fixture 下 noteVar 由 valueEq(merchant,\"\")==true 回退 titleVar，note 与 categoryHint 均取自最终 titleVar；商户关键词提取逻辑与 afterAnyKey 行为不变。"
+      ],
+      "input": {
+        "mode": "notice",
+        "package": "com.eg.android.AlipayGphone",
+        "activity": "",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "notice": {
+          "package": "com.eg.android.AlipayGphone",
+          "title": "支付宝",
+          "body": "收款到账 8.88元",
+          "texts": [
+            "支付宝",
+            "收款到账 8.88元"
+          ],
+          "postedAtMs": 1760000000000
+        }
+      },
+      "expect": {
+        "sceneId": "alipay.receive",
+        "page": "ReceiveSuccess",
+        "draft": {
+          "kind": "income",
+          "amountCents": 888,
+          "occurredAtMs": 1760000000000,
+          "note": "支付宝",
+          "merchant": "",
+          "accountName": "支付宝",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "alipay.receive",
+        "pageKind": "ReceiveSuccess",
+        "draft": {
+          "kind": "income",
+          "amountCents": 888,
+          "occurredAtMs": 1760000000000,
+          "note": "支付宝",
+          "merchant": "",
+          "accountName": "支付宝",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:AlipayGphone:notification",
+        "fields": {
+          "type": "income",
+          "amountCents": 888,
+          "currency": null,
+          "occurredAtMs": 1760000000000,
+          "merchant": "",
+          "note": "支付宝",
+          "accountName": "支付宝",
+          "targetAccountName": "",
+          "categoryHint": "",
+          "orderId": null,
+          "pageKind": "ReceiveSuccess",
+          "sourcePolicy": "auto:AlipayGphone:notification"
+        }
+      }
+    },
+    {
+      "caseId": "alipay.ocr.bill_detail",
+      "appKey": "alipay",
+      "packageNames": [
+        "com.eg.android.AlipayGphone"
+      ],
+      "sceneId": "alipay.ocr_detail",
+      "mode": "ocr",
+      "builtinRuleId": "alipay.ocr.bill_detail",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/ocr.rs:OCR_RULES"
+      ],
+      "ruleId": "alipay.ocr.bill_detail",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "ocr",
+        "branch",
+        "select",
+        "transform",
+        "extract",
+        "time",
+        "direction",
+        "emit"
+      ],
+      "kernels": [
+        "ocr.action=orderLines",
+        "extract.kind=ocrSignedAmount",
+        "extract.kind=standaloneAmount",
+        "defs.values:standaloneContextAnchors",
+        "time.kind=builtinPage",
+        "defs.values:ocrZhTimeLabels",
+        "extract.kind=ocrOrderId",
+        "direction.strategy=ocr",
+        "ocr.action=classifyCurrency",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "alipay OCR 规则无成功文本 all_text，status_any=账单详情/支付成功；fixture 金额可提取但无时间行，期望 NoTime。"
+      ],
+      "input": {
+        "mode": "ocr",
+        "package": "com.eg.android.AlipayGphone",
+        "activity": "",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "ocr": {
+          "package": "com.eg.android.AlipayGphone",
+          "lines": [
+            {
+              "index": 0,
+              "text": "账单详情",
+              "left": 0,
+              "top": 0,
+              "right": 100,
+              "bottom": 8,
+              "confPermille": 1000
+            },
+            {
+              "index": 1,
+              "text": "测试商户",
+              "left": 0,
+              "top": 12,
+              "right": 100,
+              "bottom": 20,
+              "confPermille": 1000
+            },
+            {
+              "index": 2,
+              "text": "23.45",
+              "left": 0,
+              "top": 24,
+              "right": 100,
+              "bottom": 32,
+              "confPermille": 1000
+            },
+            {
+              "index": 3,
+              "text": "交易成功",
+              "left": 0,
+              "top": 36,
+              "right": 100,
+              "bottom": 44,
+              "confPermille": 1000
+            }
+          ],
+          "versionName": "1.0.0",
+          "versionCode": 100,
+          "nowMs": 1760000000000,
+          "hour": 12,
+          "utcOffsetMs": 0,
+          "ledgerCurrency": "CNY"
+        }
+      },
+      "expect": {
+        "sceneId": "",
+        "page": null,
+        "draft": null,
+        "reason": "NoTime"
+      },
+      "expectedOutcome": {
+        "outcome": "noMatch",
+        "sceneId": "",
+        "pageKind": null,
+        "draft": null,
+        "emptyDraft": false,
+        "errorCode": "NoTime",
+        "sourcePolicy": null,
+        "fields": null
+      }
+    },
+    {
+      "caseId": "jd.a11y.pay_success",
+      "appKey": "jd",
+      "packageNames": [
+        "com.jingdong.app.mall",
+        "com.jd.jrapp",
+        "com.jd.waimai"
+      ],
+      "sceneId": "jd.pay_success",
+      "mode": "a11y",
+      "builtinRuleId": "jd.a11y.pay_success",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/others.rs:is_jd_pay",
+        "crates/rstar-autoparse/src/others.rs:parse_jd_pay"
+      ],
+      "ruleId": "jd.a11y.pay_success",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "select",
+        "transform",
+        "extract",
+        "validate",
+        "branch",
+        "time",
+        "emit"
+      ],
+      "kernels": [
+        "extract.kind=extractNumber",
+        "extract.kind=toCents",
+        "extract.kind=builtinMoney",
+        "extract.kind=categoryFor",
+        "time.kind=builtinPage",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "支付成功页金额先用标签/¥ 节点候选回退 builtinMoney，与 parse_jd_pay 的金额层顺序需 V2-2 实测。"
+      ],
+      "input": {
+        "mode": "a11y",
+        "package": "com.jingdong.app.mall",
+        "activity": "com.jd.lib.cashier.complete.view.CashierCompleteActivity",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "a11y": {
+          "package": "com.jingdong.app.mall",
+          "activity": "com.jd.lib.cashier.complete.view.CashierCompleteActivity",
+          "versionName": "1.0.0",
+          "versionCode": 100,
+          "texts": [
+            "支付成功",
+            "¥23.45，共优惠¥0.00",
+            "订单编号：12345678",
+            "查看订单"
+          ],
+          "nodes": [
+            {
+              "index": 0,
+              "text": "支付成功",
+              "bounds": {
+                "left": 0,
+                "top": 0,
+                "right": 360,
+                "bottom": 40
+              }
+            },
+            {
+              "index": 1,
+              "text": "¥23.45，共优惠¥0.00",
+              "bounds": {
+                "left": 0,
+                "top": 48,
+                "right": 360,
+                "bottom": 88
+              }
+            },
+            {
+              "index": 2,
+              "text": "订单编号：12345678",
+              "bounds": {
+                "left": 0,
+                "top": 96,
+                "right": 360,
+                "bottom": 136
+              }
+            },
+            {
+              "index": 3,
+              "text": "查看订单",
+              "bounds": {
+                "left": 0,
+                "top": 144,
+                "right": 360,
+                "bottom": 184
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "sceneId": "jd.pay_success",
+        "page": "PaySuccess",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 2345,
+          "occurredAtMs": 1760000000000,
+          "note": "京东订单",
+          "merchant": "京东订单",
+          "accountName": "京东支付",
+          "targetAccountName": "",
+          "categoryName": "购物其它",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "jd.pay_success",
+        "pageKind": "PaySuccess",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 2345,
+          "occurredAtMs": 1760000000000,
+          "note": "京东订单",
+          "merchant": "京东订单",
+          "accountName": "京东支付",
+          "targetAccountName": "",
+          "categoryName": "购物其它",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:mall:支付成功",
+        "fields": {
+          "type": "expense",
+          "amountCents": 2345,
+          "currency": null,
+          "occurredAtMs": 1760000000000,
+          "merchant": "京东订单",
+          "note": "京东订单",
+          "accountName": "京东支付",
+          "targetAccountName": "",
+          "categoryHint": "购物其它",
+          "orderId": null,
+          "pageKind": "PaySuccess",
+          "sourcePolicy": "auto:mall:支付成功"
+        }
+      }
+    },
+    {
+      "caseId": "jd.notice.pay_success",
+      "appKey": "jd",
+      "packageNames": [
+        "com.jingdong.app.mall",
+        "com.jd.jrapp",
+        "com.jd.waimai"
+      ],
+      "sceneId": "jd.pay_success",
+      "mode": "notice",
+      "builtinRuleId": "jd.notice.pay_success",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/lib.rs:parse_notification_builtin",
+        "crates/rstar-autoparse/src/lib.rs:notification_amount"
+      ],
+      "ruleId": "jd.notice.pay_success",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "select",
+        "transform",
+        "extract",
+        "map",
+        "branch",
+        "emit"
+      ],
+      "kernels": [
+        "extract.kind=notificationAmount",
+        "defs.tables.notificationAccountsJd",
+        "extract.kind=categoryFor",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "通知商户提取按 7 个关键词后写覆盖，依赖 afterAnyKey；需 V2-2 实测。",
+        "B1 复核修复：merchant 在商户提取前显式初始化为空串（transform literal \"\"），无商户关键词的 fixture 下 noteVar 由 valueEq(merchant,\"\")==true 回退 titleVar，note 与 categoryHint 均取自最终 titleVar；商户关键词提取逻辑与 afterAnyKey 行为不变。"
+      ],
+      "input": {
+        "mode": "notice",
+        "package": "com.jingdong.app.mall",
+        "activity": "",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "notice": {
+          "package": "com.jingdong.app.mall",
+          "title": "京东",
+          "body": "您的订单支付成功，实付 88.00元",
+          "texts": [
+            "京东",
+            "您的订单支付成功，实付 88.00元"
+          ],
+          "postedAtMs": 1760000000000
+        }
+      },
+      "expect": {
+        "sceneId": "jd.pay_success",
+        "page": "PaySuccess",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 8800,
+          "occurredAtMs": 1760000000000,
+          "note": "京东",
+          "merchant": "",
+          "accountName": "京东支付",
+          "targetAccountName": "",
+          "categoryName": "购物其它",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "jd.pay_success",
+        "pageKind": "PaySuccess",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 8800,
+          "occurredAtMs": 1760000000000,
+          "note": "京东",
+          "merchant": "",
+          "accountName": "京东支付",
+          "targetAccountName": "",
+          "categoryName": "购物其它",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:mall:notification",
+        "fields": {
+          "type": "expense",
+          "amountCents": 8800,
+          "currency": null,
+          "occurredAtMs": 1760000000000,
+          "merchant": "",
+          "note": "京东",
+          "accountName": "京东支付",
+          "targetAccountName": "",
+          "categoryHint": "购物其它",
+          "orderId": null,
+          "pageKind": "PaySuccess",
+          "sourcePolicy": "auto:mall:notification"
+        }
+      }
+    },
+    {
+      "caseId": "jd.a11y.bill_detail",
+      "appKey": "jd",
+      "packageNames": [
+        "com.jingdong.app.mall",
+        "com.jd.jrapp",
+        "com.jd.waimai"
+      ],
+      "sceneId": "jd.bill_detail",
+      "mode": "a11y",
+      "builtinRuleId": "jd.a11y.bill_detail",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/others.rs:is_jd_detail",
+        "crates/rstar-autoparse/src/others.rs:parse_jd_detail"
+      ],
+      "ruleId": "jd.a11y.bill_detail",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "branch",
+        "emit",
+        "extract",
+        "transform",
+        "select",
+        "map",
+        "direction",
+        "time"
+      ],
+      "kernels": [
+        "extract.kind=builtinMoney",
+        "extract.kind=merchantGuess",
+        "direction.strategy=tokenScan",
+        "extract.kind=categoryFor",
+        "time.kind=builtinPage",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "ignore_statuses 命中时通过 branch emit empty=true 返回 page=BillDetail/draft=null；退款否定词已被顶层闸门覆盖，与内置首错顺序需 V2-4B 核对。"
+      ],
+      "input": {
+        "mode": "a11y",
+        "package": "com.jingdong.app.mall",
+        "activity": "com.jingdong.app.mall.MainFrameActivity",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "a11y": {
+          "package": "com.jingdong.app.mall",
+          "activity": "com.jingdong.app.mall.MainFrameActivity",
+          "versionName": "1.0.0",
+          "versionCode": 100,
+          "texts": [
+            "账单详情",
+            "京东白条还款单",
+            "100.00",
+            "还款成功",
+            "还款详情",
+            "订单编号：JD3"
+          ],
+          "nodes": [
+            {
+              "index": 0,
+              "text": "账单详情",
+              "bounds": {
+                "left": 0,
+                "top": 0,
+                "right": 360,
+                "bottom": 40
+              }
+            },
+            {
+              "index": 1,
+              "text": "京东白条还款单",
+              "bounds": {
+                "left": 0,
+                "top": 48,
+                "right": 360,
+                "bottom": 88
+              }
+            },
+            {
+              "index": 2,
+              "text": "100.00",
+              "bounds": {
+                "left": 0,
+                "top": 96,
+                "right": 360,
+                "bottom": 136
+              }
+            },
+            {
+              "index": 3,
+              "text": "还款成功",
+              "bounds": {
+                "left": 0,
+                "top": 144,
+                "right": 360,
+                "bottom": 184
+              }
+            },
+            {
+              "index": 4,
+              "text": "还款详情",
+              "bounds": {
+                "left": 0,
+                "top": 192,
+                "right": 360,
+                "bottom": 232
+              }
+            },
+            {
+              "index": 5,
+              "text": "订单编号：JD3",
+              "bounds": {
+                "left": 0,
+                "top": 240,
+                "right": 360,
+                "bottom": 280
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "sceneId": "jd.bill_detail",
+        "page": "BillDetail",
+        "draft": null,
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "emptyDraft",
+        "sceneId": "jd.bill_detail",
+        "pageKind": "BillDetail",
+        "draft": null,
+        "emptyDraft": true,
+        "errorCode": null,
+        "sourcePolicy": "auto:mall:账单详情",
+        "fields": null
+      }
+    },
+    {
+      "caseId": "jd.receive",
+      "appKey": "jd",
+      "packageNames": [
+        "com.jingdong.app.mall",
+        "com.jd.jrapp",
+        "com.jd.waimai"
+      ],
+      "sceneId": "jd.receive",
+      "mode": "notice",
+      "builtinRuleId": "jd.notice.receive",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/lib.rs:parse_notification_builtin",
+        "crates/rstar-autoparse/src/lib.rs:notification_amount"
+      ],
+      "ruleId": "jd.notice.receive",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "select",
+        "transform",
+        "extract",
+        "map",
+        "branch",
+        "emit"
+      ],
+      "kernels": [
+        "extract.kind=notificationAmount",
+        "defs.tables.notificationAccountsJd",
+        "extract.kind=categoryFor",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "B1 复核修复：merchant 在商户提取前显式初始化为空串（transform literal \"\"），无商户关键词的 fixture 下 noteVar 由 valueEq(merchant,\"\")==true 回退 titleVar，note 与 categoryHint 均取自最终 titleVar；商户关键词提取逻辑与 afterAnyKey 行为不变。"
+      ],
+      "input": {
+        "mode": "notice",
+        "package": "com.jingdong.app.mall",
+        "activity": "",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "notice": {
+          "package": "com.jingdong.app.mall",
+          "title": "京东",
+          "body": "收款到账 12.00元",
+          "texts": [
+            "京东",
+            "收款到账 12.00元"
+          ],
+          "postedAtMs": 1760000000000
+        }
+      },
+      "expect": {
+        "sceneId": "jd.receive",
+        "page": "ReceiveSuccess",
+        "draft": {
+          "kind": "income",
+          "amountCents": 1200,
+          "occurredAtMs": 1760000000000,
+          "note": "京东",
+          "merchant": "",
+          "accountName": "京东支付",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "jd.receive",
+        "pageKind": "ReceiveSuccess",
+        "draft": {
+          "kind": "income",
+          "amountCents": 1200,
+          "occurredAtMs": 1760000000000,
+          "note": "京东",
+          "merchant": "",
+          "accountName": "京东支付",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:mall:notification",
+        "fields": {
+          "type": "income",
+          "amountCents": 1200,
+          "currency": null,
+          "occurredAtMs": 1760000000000,
+          "merchant": "",
+          "note": "京东",
+          "accountName": "京东支付",
+          "targetAccountName": "",
+          "categoryHint": "",
+          "orderId": null,
+          "pageKind": "ReceiveSuccess",
+          "sourcePolicy": "auto:mall:notification"
+        }
+      }
+    },
+    {
+      "caseId": "meituan.a11y.bill_detail",
+      "appKey": "meituan",
+      "packageNames": [
+        "com.sankuai.",
+        "com.dianping.v1"
+      ],
+      "sceneId": "meituan.bill_detail",
+      "mode": "a11y",
+      "builtinRuleId": "meituan.a11y.bill_detail",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/others.rs:is_meituan_page",
+        "crates/rstar-autoparse/src/others.rs:meituan_tail",
+        "crates/rstar-autoparse/src/others.rs:parse_meituan"
+      ],
+      "ruleId": "meituan.a11y.bill_detail",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "branch",
+        "transform",
+        "select",
+        "extract",
+        "validate",
+        "time",
+        "emit",
+        "direction"
+      ],
+      "kernels": [
+        "extract.kind=extractNumber",
+        "extract.kind=toCents",
+        "extract.kind=categoryFor",
+        "time.kind=builtinPage",
+        "extract.kind=builtinMoney",
+        "direction.strategy=tokenScan",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "支付成功页入口 branch 与账单详情分支合并于单规则；amount 的 4 级候选与账户 afterIndex 依赖 matchedIndex 绑定，需 V2-2 实测。"
+      ],
+      "input": {
+        "mode": "a11y",
+        "package": "com.sankuai.meituan",
+        "activity": "com.meituan.android.other",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "a11y": {
+          "package": "com.sankuai.meituan",
+          "activity": "com.meituan.android.other",
+          "versionName": "1.0.0",
+          "versionCode": 100,
+          "texts": [
+            "支付成功",
+            "¥23.45",
+            "美团支付-零钱"
+          ],
+          "nodes": [
+            {
+              "index": 0,
+              "text": "支付成功",
+              "bounds": {
+                "left": 0,
+                "top": 0,
+                "right": 360,
+                "bottom": 40
+              }
+            },
+            {
+              "index": 1,
+              "text": "¥23.45",
+              "bounds": {
+                "left": 0,
+                "top": 48,
+                "right": 360,
+                "bottom": 88
+              }
+            },
+            {
+              "index": 2,
+              "text": "美团支付-零钱",
+              "bounds": {
+                "left": 0,
+                "top": 96,
+                "right": 360,
+                "bottom": 136
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "sceneId": "meituan.bill_detail",
+        "page": "BillDetail",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 2345,
+          "occurredAtMs": 1760000000000,
+          "note": "美团订单",
+          "merchant": "美团订单",
+          "accountName": "美团支付-零钱",
+          "targetAccountName": "",
+          "categoryName": "午餐",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "meituan.bill_detail",
+        "pageKind": "BillDetail",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 2345,
+          "occurredAtMs": 1760000000000,
+          "note": "美团订单",
+          "merchant": "美团订单",
+          "accountName": "美团支付-零钱",
+          "targetAccountName": "",
+          "categoryName": "午餐",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:meituan:账单详情",
+        "fields": {
+          "type": "expense",
+          "amountCents": 2345,
+          "currency": null,
+          "occurredAtMs": 1760000000000,
+          "merchant": "美团订单",
+          "note": "美团订单",
+          "accountName": "美团支付-零钱",
+          "targetAccountName": "",
+          "categoryHint": "午餐",
+          "orderId": null,
+          "pageKind": "BillDetail",
+          "sourcePolicy": "auto:meituan:账单详情"
+        }
+      }
+    },
+    {
+      "caseId": "meituan.notice.bill_detail",
+      "appKey": "meituan",
+      "packageNames": [
+        "com.sankuai.",
+        "com.dianping.v1"
+      ],
+      "sceneId": "meituan.bill_detail",
+      "mode": "notice",
+      "builtinRuleId": "meituan.notice.bill_detail",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/lib.rs:parse_notification_builtin",
+        "crates/rstar-autoparse/src/lib.rs:notification_amount"
+      ],
+      "ruleId": "meituan.notice.bill_detail",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "select",
+        "transform",
+        "extract",
+        "map",
+        "branch",
+        "emit"
+      ],
+      "kernels": [
+        "extract.kind=notificationAmount",
+        "defs.tables.notificationAccounts",
+        "extract.kind=categoryFor",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "通知商户提取按 7 个关键词后写覆盖，依赖 afterAnyKey；需 V2-2 实测。",
+        "B1 复核修复：merchant 在商户提取前显式初始化为空串（transform literal \"\"），无商户关键词的 fixture 下 noteVar 由 valueEq(merchant,\"\")==true 回退 titleVar，note 与 categoryHint 均取自最终 titleVar；商户关键词提取逻辑与 afterAnyKey 行为不变。"
+      ],
+      "input": {
+        "mode": "notice",
+        "package": "com.sankuai.meituan",
+        "activity": "",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "notice": {
+          "package": "com.sankuai.meituan",
+          "title": "美团",
+          "body": "支付成功 ￥23.45",
+          "texts": [
+            "美团",
+            "支付成功 ￥23.45"
+          ],
+          "postedAtMs": 1760000000000
+        }
+      },
+      "expect": {
+        "sceneId": "meituan.bill_detail",
+        "page": "PaySuccess",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 2345,
+          "occurredAtMs": 1760000000000,
+          "note": "美团",
+          "merchant": "",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryName": "午餐",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "meituan.bill_detail",
+        "pageKind": "PaySuccess",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 2345,
+          "occurredAtMs": 1760000000000,
+          "note": "美团",
+          "merchant": "",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryName": "午餐",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:meituan:notification",
+        "fields": {
+          "type": "expense",
+          "amountCents": 2345,
+          "currency": null,
+          "occurredAtMs": 1760000000000,
+          "merchant": "",
+          "note": "美团",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryHint": "午餐",
+          "orderId": null,
+          "pageKind": "PaySuccess",
+          "sourcePolicy": "auto:meituan:notification"
+        }
+      }
+    },
+    {
+      "caseId": "meituan.receive",
+      "appKey": "meituan",
+      "packageNames": [
+        "com.sankuai.",
+        "com.dianping.v1"
+      ],
+      "sceneId": "meituan.receive",
+      "mode": "notice",
+      "builtinRuleId": "meituan.notice.receive",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/lib.rs:parse_notification_builtin",
+        "crates/rstar-autoparse/src/lib.rs:notification_amount"
+      ],
+      "ruleId": "meituan.notice.receive",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "select",
+        "transform",
+        "extract",
+        "map",
+        "branch",
+        "emit"
+      ],
+      "kernels": [
+        "extract.kind=notificationAmount",
+        "defs.tables.notificationAccounts",
+        "extract.kind=categoryFor",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "B1 复核修复：merchant 在商户提取前显式初始化为空串（transform literal \"\"），无商户关键词的 fixture 下 noteVar 由 valueEq(merchant,\"\")==true 回退 titleVar，note 与 categoryHint 均取自最终 titleVar；商户关键词提取逻辑与 afterAnyKey 行为不变。"
+      ],
+      "input": {
+        "mode": "notice",
+        "package": "com.sankuai.meituan",
+        "activity": "",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "notice": {
+          "package": "com.sankuai.meituan",
+          "title": "美团",
+          "body": "收款到账 8.88元",
+          "texts": [
+            "美团",
+            "收款到账 8.88元"
+          ],
+          "postedAtMs": 1760000000000
+        }
+      },
+      "expect": {
+        "sceneId": "meituan.receive",
+        "page": "ReceiveSuccess",
+        "draft": {
+          "kind": "income",
+          "amountCents": 888,
+          "occurredAtMs": 1760000000000,
+          "note": "美团",
+          "merchant": "",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "meituan.receive",
+        "pageKind": "ReceiveSuccess",
+        "draft": {
+          "kind": "income",
+          "amountCents": 888,
+          "occurredAtMs": 1760000000000,
+          "note": "美团",
+          "merchant": "",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:meituan:notification",
+        "fields": {
+          "type": "income",
+          "amountCents": 888,
+          "currency": null,
+          "occurredAtMs": 1760000000000,
+          "merchant": "",
+          "note": "美团",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryHint": "",
+          "orderId": null,
+          "pageKind": "ReceiveSuccess",
+          "sourcePolicy": "auto:meituan:notification"
+        }
+      }
+    },
+    {
+      "caseId": "taobao.a11y.pay_success",
+      "appKey": "taobao",
+      "packageNames": [
+        "com.taobao.taobao",
+        "com.tmall.wireless"
+      ],
+      "sceneId": "taobao.pay_success",
+      "mode": "a11y",
+      "builtinRuleId": "taobao.a11y.pay_success",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/others.rs:is_taobao_pay_strong",
+        "crates/rstar-autoparse/src/others.rs:parse_taobao_body"
+      ],
+      "ruleId": "taobao.a11y.pay_success",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "extract",
+        "transform",
+        "select",
+        "branch",
+        "map",
+        "time",
+        "emit"
+      ],
+      "kernels": [
+        "extract.kind=builtinMoney",
+        "defs.tables.accountToAlipay",
+        "time.kind=builtinPage",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "淘宝/天猫按包名分支输出不同 note/merchant；账户归一映射到 accountToAlipay/花呗，需 V2-4B 核对。"
+      ],
+      "input": {
+        "mode": "a11y",
+        "package": "com.taobao.taobao",
+        "activity": "com.taobao.other",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "a11y": {
+          "package": "com.taobao.taobao",
+          "activity": "com.taobao.other",
+          "versionName": "1.0.0",
+          "versionCode": 100,
+          "texts": [
+            "支付成功",
+            "¥23.45",
+            "查看订单"
+          ],
+          "nodes": [
+            {
+              "index": 0,
+              "text": "支付成功",
+              "bounds": {
+                "left": 0,
+                "top": 0,
+                "right": 360,
+                "bottom": 40
+              }
+            },
+            {
+              "index": 1,
+              "text": "¥23.45",
+              "bounds": {
+                "left": 0,
+                "top": 48,
+                "right": 360,
+                "bottom": 88
+              }
+            },
+            {
+              "index": 2,
+              "text": "查看订单",
+              "bounds": {
+                "left": 0,
+                "top": 96,
+                "right": 360,
+                "bottom": 136
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "sceneId": "taobao.pay_success",
+        "page": "PaySuccess",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 2345,
+          "occurredAtMs": 1760000000000,
+          "note": "淘宝购物",
+          "merchant": "淘宝",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryName": "购物其它",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "taobao.pay_success",
+        "pageKind": "PaySuccess",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 2345,
+          "occurredAtMs": 1760000000000,
+          "note": "淘宝购物",
+          "merchant": "淘宝",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryName": "购物其它",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:taobao:支付成功",
+        "fields": {
+          "type": "expense",
+          "amountCents": 2345,
+          "currency": null,
+          "occurredAtMs": 1760000000000,
+          "merchant": "淘宝",
+          "note": "淘宝购物",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryHint": "购物其它",
+          "orderId": null,
+          "pageKind": "PaySuccess",
+          "sourcePolicy": "auto:taobao:支付成功"
+        }
+      }
+    },
+    {
+      "caseId": "douyin.a11y.pay_success",
+      "appKey": "douyin",
+      "packageNames": [
+        "com.ss.android.ugc"
+      ],
+      "sceneId": "douyin.pay_success",
+      "mode": "a11y",
+      "builtinRuleId": "douyin.a11y.pay_success",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/others.rs:is_douyin_pay",
+        "crates/rstar-autoparse/src/others.rs:parse_douyin_pay",
+        "crates/rstar-autoparse/src/others.rs:douyin_clean_account"
+      ],
+      "ruleId": "douyin.a11y.pay_success",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "select",
+        "transform",
+        "extract",
+        "validate",
+        "time",
+        "emit"
+      ],
+      "kernels": [
+        "extract.kind=extractNumber",
+        "extract.kind=toCents",
+        "extract.kind=categoryFor",
+        "time.kind=builtinPage",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "抖音月付分期文案（抖音月付，确认收货后付款¥）优先提金额，否则回退 ¥ 节点；账户清洗去掉 抖音支付- 前缀，需 V2-2 实测。"
+      ],
+      "input": {
+        "mode": "a11y",
+        "package": "com.ss.android.ugc.aweme",
+        "activity": "com.ss.android.ugc.aweme.other",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "a11y": {
+          "package": "com.ss.android.ugc.aweme",
+          "activity": "com.ss.android.ugc.aweme.other",
+          "versionName": "1.0.0",
+          "versionCode": 100,
+          "texts": [
+            "支付成功",
+            "抖音月付，确认收货后付款¥66.00",
+            "支付方式",
+            "抖音月付",
+            "完成"
+          ],
+          "nodes": [
+            {
+              "index": 0,
+              "text": "支付成功",
+              "bounds": {
+                "left": 0,
+                "top": 0,
+                "right": 360,
+                "bottom": 40
+              }
+            },
+            {
+              "index": 1,
+              "text": "抖音月付，确认收货后付款¥66.00",
+              "bounds": {
+                "left": 0,
+                "top": 48,
+                "right": 360,
+                "bottom": 88
+              }
+            },
+            {
+              "index": 2,
+              "text": "支付方式",
+              "bounds": {
+                "left": 0,
+                "top": 96,
+                "right": 360,
+                "bottom": 136
+              }
+            },
+            {
+              "index": 3,
+              "text": "抖音月付",
+              "bounds": {
+                "left": 0,
+                "top": 144,
+                "right": 360,
+                "bottom": 184
+              }
+            },
+            {
+              "index": 4,
+              "text": "完成",
+              "bounds": {
+                "left": 0,
+                "top": 192,
+                "right": 360,
+                "bottom": 232
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "sceneId": "douyin.pay_success",
+        "page": "PaySuccess",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 6600,
+          "occurredAtMs": 1760000000000,
+          "note": "抖音订单",
+          "merchant": "抖音订单",
+          "accountName": "抖音月付",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "douyin.pay_success",
+        "pageKind": "PaySuccess",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 6600,
+          "occurredAtMs": 1760000000000,
+          "note": "抖音订单",
+          "merchant": "抖音订单",
+          "accountName": "抖音月付",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:aweme:支付成功",
+        "fields": {
+          "type": "expense",
+          "amountCents": 6600,
+          "currency": null,
+          "occurredAtMs": 1760000000000,
+          "merchant": "抖音订单",
+          "note": "抖音订单",
+          "accountName": "抖音月付",
+          "targetAccountName": "",
+          "categoryHint": "",
+          "orderId": null,
+          "pageKind": "PaySuccess",
+          "sourcePolicy": "auto:aweme:支付成功"
+        }
+      }
+    },
+    {
+      "caseId": "douyin.a11y.bill_detail",
+      "appKey": "douyin",
+      "packageNames": [
+        "com.ss.android.ugc"
+      ],
+      "sceneId": "douyin.bill_detail",
+      "mode": "a11y",
+      "builtinRuleId": "douyin.a11y.bill_detail",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/others.rs:is_douyin_detail",
+        "crates/rstar-autoparse/src/others.rs:parse_douyin_detail"
+      ],
+      "ruleId": "douyin.a11y.bill_detail",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "select",
+        "extract",
+        "transform",
+        "branch",
+        "direction",
+        "time",
+        "emit"
+      ],
+      "kernels": [
+        "select.where.kind=dotTwo",
+        "extract.kind=dotTwo",
+        "direction.strategy=tokenScan",
+        "extract.kind=categoryFor",
+        "time.kind=builtinPage",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "账单详情金额用 dotTwo + 前驱/标签候选，方向用 tokenScan，需 V2-4B 验证。"
+      ],
+      "input": {
+        "mode": "a11y",
+        "package": "com.ss.android.ugc.aweme",
+        "activity": "com.ss.android.ugc.aweme.other",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "a11y": {
+          "package": "com.ss.android.ugc.aweme",
+          "activity": "com.ss.android.ugc.aweme.other",
+          "versionName": "1.0.0",
+          "versionCode": 100,
+          "texts": [
+            "账单详情",
+            "测试零食店",
+            "12.34",
+            "订单编号",
+            "DY123",
+            "申请电子交易凭证"
+          ],
+          "nodes": [
+            {
+              "index": 0,
+              "text": "账单详情",
+              "bounds": {
+                "left": 0,
+                "top": 0,
+                "right": 360,
+                "bottom": 40
+              }
+            },
+            {
+              "index": 1,
+              "text": "测试零食店",
+              "bounds": {
+                "left": 0,
+                "top": 48,
+                "right": 360,
+                "bottom": 88
+              }
+            },
+            {
+              "index": 2,
+              "text": "12.34",
+              "bounds": {
+                "left": 0,
+                "top": 96,
+                "right": 360,
+                "bottom": 136
+              }
+            },
+            {
+              "index": 3,
+              "text": "订单编号",
+              "bounds": {
+                "left": 0,
+                "top": 144,
+                "right": 360,
+                "bottom": 184
+              }
+            },
+            {
+              "index": 4,
+              "text": "DY123",
+              "bounds": {
+                "left": 0,
+                "top": 192,
+                "right": 360,
+                "bottom": 232
+              }
+            },
+            {
+              "index": 5,
+              "text": "申请电子交易凭证",
+              "bounds": {
+                "left": 0,
+                "top": 240,
+                "right": 360,
+                "bottom": 280
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "sceneId": "douyin.bill_detail",
+        "page": "BillDetail",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 1234,
+          "occurredAtMs": 1760000000000,
+          "note": "测试零食店",
+          "merchant": "测试零食店",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryName": "午餐",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "douyin.bill_detail",
+        "pageKind": "BillDetail",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 1234,
+          "occurredAtMs": 1760000000000,
+          "note": "测试零食店",
+          "merchant": "测试零食店",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryName": "午餐",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:aweme:账单详情",
+        "fields": {
+          "type": "expense",
+          "amountCents": 1234,
+          "currency": null,
+          "occurredAtMs": 1760000000000,
+          "merchant": "测试零食店",
+          "note": "测试零食店",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryHint": "午餐",
+          "orderId": null,
+          "pageKind": "BillDetail",
+          "sourcePolicy": "auto:aweme:账单详情"
+        }
+      }
+    },
+    {
+      "caseId": "douyin.receive",
+      "appKey": "douyin",
+      "packageNames": [
+        "com.ss.android.ugc"
+      ],
+      "sceneId": "douyin.receive",
+      "mode": "notice",
+      "builtinRuleId": "douyin.notice.receive",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/lib.rs:parse_notification_builtin",
+        "crates/rstar-autoparse/src/lib.rs:notification_amount"
+      ],
+      "ruleId": "douyin.notice.receive",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "select",
+        "transform",
+        "extract",
+        "map",
+        "branch",
+        "emit"
+      ],
+      "kernels": [
+        "extract.kind=notificationAmount",
+        "defs.tables.notificationAccounts",
+        "extract.kind=categoryFor",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "B1 复核修复：merchant 在商户提取前显式初始化为空串（transform literal \"\"），无商户关键词的 fixture 下 noteVar 由 valueEq(merchant,\"\")==true 回退 titleVar，note 与 categoryHint 均取自最终 titleVar；商户关键词提取逻辑与 afterAnyKey 行为不变。"
+      ],
+      "input": {
+        "mode": "notice",
+        "package": "com.ss.android.ugc.aweme",
+        "activity": "",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "notice": {
+          "package": "com.ss.android.ugc.aweme",
+          "title": "抖音",
+          "body": "收款到账 5.00元",
+          "texts": [
+            "抖音",
+            "收款到账 5.00元"
+          ],
+          "postedAtMs": 1760000000000
+        }
+      },
+      "expect": {
+        "sceneId": "douyin.receive",
+        "page": "ReceiveSuccess",
+        "draft": {
+          "kind": "income",
+          "amountCents": 500,
+          "occurredAtMs": 1760000000000,
+          "note": "抖音",
+          "merchant": "",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "douyin.receive",
+        "pageKind": "ReceiveSuccess",
+        "draft": {
+          "kind": "income",
+          "amountCents": 500,
+          "occurredAtMs": 1760000000000,
+          "note": "抖音",
+          "merchant": "",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:aweme:notification",
+        "fields": {
+          "type": "income",
+          "amountCents": 500,
+          "currency": null,
+          "occurredAtMs": 1760000000000,
+          "merchant": "",
+          "note": "抖音",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryHint": "",
+          "orderId": null,
+          "pageKind": "ReceiveSuccess",
+          "sourcePolicy": "auto:aweme:notification"
+        }
+      }
+    },
+    {
+      "caseId": "pdd.bill_detail",
+      "appKey": "pdd",
+      "packageNames": [
+        "com.xunmeng.pinduoduo"
+      ],
+      "sceneId": "pdd.bill_detail",
+      "mode": "a11y",
+      "builtinRuleId": "pdd.a11y.bill_detail",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/others.rs:is_pdd_page",
+        "crates/rstar-autoparse/src/others.rs:parse_pdd"
+      ],
+      "ruleId": "pdd.a11y.bill_detail",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "branch",
+        "transform",
+        "select",
+        "extract",
+        "map",
+        "time",
+        "emit"
+      ],
+      "kernels": [
+        "select.where.kind=dotTwo",
+        "extract.kind=dotTwo",
+        "defs.tables.pddPlusKind",
+        "defs.tables.pddPlusAccount",
+        "defs.tables.pddPrevKind",
+        "defs.tables.pddPrevAccount",
+        "defs.tables.pddPrevAccount2",
+        "defs.tables.pddPrevRemark",
+        "defs.tables.pddLabelKind",
+        "defs.tables.pddLabelAccount2",
+        "defs.tables.pddLabelAccount",
+        "defs.tables.pddLabelRemark",
+        "extract.kind=toCents",
+        "extract.kind=pddSplitPay",
+        "defs.tables.pddAccountNormalize",
+        "extract.kind=categoryFor",
+        "time.kind=builtinPage",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [],
+      "input": {
+        "mode": "a11y",
+        "package": "com.xunmeng.pinduoduo",
+        "activity": "com.xunmeng.other",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "a11y": {
+          "package": "com.xunmeng.pinduoduo",
+          "activity": "com.xunmeng.other",
+          "versionName": "1.0.0",
+          "versionCode": 100,
+          "texts": [
+            "账单详情",
+            "测试店铺",
+            "12.34",
+            "订单编号",
+            "PDD123",
+            "时间",
+            "2026-12-25 10:00:00"
+          ],
+          "nodes": [
+            {
+              "index": 0,
+              "text": "账单详情",
+              "bounds": {
+                "left": 0,
+                "top": 0,
+                "right": 360,
+                "bottom": 40
+              }
+            },
+            {
+              "index": 1,
+              "text": "测试店铺",
+              "bounds": {
+                "left": 0,
+                "top": 48,
+                "right": 360,
+                "bottom": 88
+              }
+            },
+            {
+              "index": 2,
+              "text": "12.34",
+              "bounds": {
+                "left": 0,
+                "top": 96,
+                "right": 360,
+                "bottom": 136
+              }
+            },
+            {
+              "index": 3,
+              "text": "订单编号",
+              "bounds": {
+                "left": 0,
+                "top": 144,
+                "right": 360,
+                "bottom": 184
+              }
+            },
+            {
+              "index": 4,
+              "text": "PDD123",
+              "bounds": {
+                "left": 0,
+                "top": 192,
+                "right": 360,
+                "bottom": 232
+              }
+            },
+            {
+              "index": 5,
+              "text": "时间",
+              "bounds": {
+                "left": 0,
+                "top": 240,
+                "right": 360,
+                "bottom": 280
+              }
+            },
+            {
+              "index": 6,
+              "text": "2026-12-25 10:00:00",
+              "bounds": {
+                "left": 0,
+                "top": 288,
+                "right": 360,
+                "bottom": 328
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "sceneId": "pdd.bill_detail",
+        "page": "BillDetail",
+        "draft": null,
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "emptyDraft",
+        "sceneId": "pdd.bill_detail",
+        "pageKind": "BillDetail",
+        "draft": null,
+        "emptyDraft": true,
+        "errorCode": null,
+        "sourcePolicy": "auto:pinduoduo:账单详情",
+        "fields": null
+      }
+    },
+    {
+      "caseId": "dcep.a11y.pay_success",
+      "appKey": "dcep",
+      "packageNames": [
+        "cn.gov.pbc.dcep"
+      ],
+      "sceneId": "dcep.pay_success",
+      "mode": "a11y",
+      "builtinRuleId": "dcep.a11y.pay_success",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/others.rs:is_dcep_pay",
+        "crates/rstar-autoparse/src/others.rs:parse_dcep"
+      ],
+      "ruleId": "dcep.a11y.pay_success",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "transform",
+        "select",
+        "extract",
+        "map",
+        "validate",
+        "branch",
+        "emit"
+      ],
+      "kernels": [
+        "extract.kind=extractNumber",
+        "extract.kind=toCents",
+        "extract.kind=categoryFor",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "数币支付页三分支（转钱成功/存银行成功/充钱包成功）与账户/备注映射为近似复刻，需 V2-4B 验证。"
+      ],
+      "input": {
+        "mode": "a11y",
+        "package": "cn.gov.pbc.dcep",
+        "activity": "cn.gov.pbc.dcep.other",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "a11y": {
+          "package": "cn.gov.pbc.dcep",
+          "activity": "cn.gov.pbc.dcep.other",
+          "versionName": "1.0.0",
+          "versionCode": 100,
+          "texts": [
+            "转钱成功",
+            "金额",
+            "12.34",
+            "测试商户"
+          ],
+          "nodes": [
+            {
+              "index": 0,
+              "text": "转钱成功",
+              "bounds": {
+                "left": 0,
+                "top": 0,
+                "right": 360,
+                "bottom": 40
+              }
+            },
+            {
+              "index": 1,
+              "text": "金额",
+              "bounds": {
+                "left": 0,
+                "top": 48,
+                "right": 360,
+                "bottom": 88
+              }
+            },
+            {
+              "index": 2,
+              "text": "12.34",
+              "bounds": {
+                "left": 0,
+                "top": 96,
+                "right": 360,
+                "bottom": 136
+              }
+            },
+            {
+              "index": 3,
+              "text": "测试商户",
+              "bounds": {
+                "left": 0,
+                "top": 144,
+                "right": 360,
+                "bottom": 184
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "sceneId": "dcep.pay_success",
+        "page": "PaySuccess",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 1234,
+          "occurredAtMs": 1760000000000,
+          "note": "测试商户",
+          "merchant": "测试商户",
+          "accountName": "数字人民币",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "dcep.pay_success",
+        "pageKind": "PaySuccess",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 1234,
+          "occurredAtMs": 1760000000000,
+          "note": "测试商户",
+          "merchant": "测试商户",
+          "accountName": "数字人民币",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:dcep:支付成功",
+        "fields": {
+          "type": "expense",
+          "amountCents": 1234,
+          "currency": null,
+          "occurredAtMs": 1760000000000,
+          "merchant": "测试商户",
+          "note": "测试商户",
+          "accountName": "数字人民币",
+          "targetAccountName": "",
+          "categoryHint": "",
+          "orderId": null,
+          "pageKind": "PaySuccess",
+          "sourcePolicy": "auto:dcep:支付成功"
+        }
+      }
+    },
+    {
+      "caseId": "dcep.a11y.bill_detail",
+      "appKey": "dcep",
+      "packageNames": [
+        "cn.gov.pbc.dcep"
+      ],
+      "sceneId": "dcep.bill_detail",
+      "mode": "a11y",
+      "builtinRuleId": "dcep.a11y.bill_detail",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/others.rs:is_dcep_detail",
+        "crates/rstar-autoparse/src/others.rs:parse_dcep",
+        "crates/rstar-autoparse/src/others.rs:dcep_clean_wallet"
+      ],
+      "ruleId": "dcep.a11y.bill_detail",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "select",
+        "transform",
+        "extract",
+        "validate",
+        "branch",
+        "direction",
+        "time",
+        "emit"
+      ],
+      "kernels": [
+        "extract.kind=extractNumber",
+        "extract.kind=toCents",
+        "direction.strategy=tokenScan",
+        "extract.kind=categoryFor",
+        "time.kind=builtinPage",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "数币账单详情多分支顺序（支出/收入/转出/存银行/充钱包等）由 15 个 branch 复刻，受分支上限 16 限制较紧，需 V2-4B 验证。"
+      ],
+      "input": {
+        "mode": "a11y",
+        "package": "cn.gov.pbc.dcep",
+        "activity": "cn.gov.pbc.dcep.other",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "a11y": {
+          "package": "cn.gov.pbc.dcep",
+          "activity": "cn.gov.pbc.dcep.other",
+          "versionName": "1.0.0",
+          "versionCode": 100,
+          "texts": [
+            "交易详情",
+            "测试商户",
+            "支出 12.34元",
+            "付款钱包 数字钱包",
+            "交易时间",
+            "2026-12-25 10:00:00"
+          ],
+          "nodes": [
+            {
+              "index": 0,
+              "text": "交易详情",
+              "bounds": {
+                "left": 0,
+                "top": 0,
+                "right": 360,
+                "bottom": 40
+              }
+            },
+            {
+              "index": 1,
+              "text": "测试商户",
+              "bounds": {
+                "left": 0,
+                "top": 48,
+                "right": 360,
+                "bottom": 88
+              }
+            },
+            {
+              "index": 2,
+              "text": "支出 12.34元",
+              "bounds": {
+                "left": 0,
+                "top": 96,
+                "right": 360,
+                "bottom": 136
+              }
+            },
+            {
+              "index": 3,
+              "text": "付款钱包 数字钱包",
+              "bounds": {
+                "left": 0,
+                "top": 144,
+                "right": 360,
+                "bottom": 184
+              }
+            },
+            {
+              "index": 4,
+              "text": "交易时间",
+              "bounds": {
+                "left": 0,
+                "top": 192,
+                "right": 360,
+                "bottom": 232
+              }
+            },
+            {
+              "index": 5,
+              "text": "2026-12-25 10:00:00",
+              "bounds": {
+                "left": 0,
+                "top": 240,
+                "right": 360,
+                "bottom": 280
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "sceneId": "dcep.bill_detail",
+        "page": "BillDetail",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 1234,
+          "occurredAtMs": 1798192800000,
+          "note": "测试商户",
+          "merchant": "测试商户",
+          "accountName": "数字钱包",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "dcep.bill_detail",
+        "pageKind": "BillDetail",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 1234,
+          "occurredAtMs": 1798192800000,
+          "note": "测试商户",
+          "merchant": "测试商户",
+          "accountName": "数字钱包",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:dcep:账单详情",
+        "fields": {
+          "type": "expense",
+          "amountCents": 1234,
+          "currency": null,
+          "occurredAtMs": 1798192800000,
+          "merchant": "测试商户",
+          "note": "测试商户",
+          "accountName": "数字钱包",
+          "targetAccountName": "",
+          "categoryHint": "",
+          "orderId": null,
+          "pageKind": "BillDetail",
+          "sourcePolicy": "auto:dcep:账单详情"
+        }
+      }
+    },
+    {
+      "caseId": "unionpay.a11y.pay_success",
+      "appKey": "unionpay",
+      "packageNames": [
+        "com.unionpay"
+      ],
+      "sceneId": "unionpay.pay_success",
+      "mode": "a11y",
+      "builtinRuleId": "unionpay.a11y.pay_success",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/others.rs:is_unionpay_pay",
+        "crates/rstar-autoparse/src/others.rs:parse_unionpay_pay"
+      ],
+      "ruleId": "unionpay.a11y.pay_success",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "select",
+        "transform",
+        "extract",
+        "branch",
+        "emit"
+      ],
+      "kernels": [
+        "extract.kind=toCents",
+        "extract.kind=categoryFor",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "支付页金额选取（¥ 节点前驱/订单信息覆盖）与账户/备注提取为近似复刻，需 V2-4B 验证。"
+      ],
+      "input": {
+        "mode": "a11y",
+        "package": "com.unionpay",
+        "activity": "com.unionpay.other",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "a11y": {
+          "package": "com.unionpay",
+          "activity": "com.unionpay.other",
+          "versionName": "1.0.0",
+          "versionCode": 100,
+          "texts": [
+            "支付成功",
+            "¥23.45",
+            "付款方式",
+            "余额",
+            "完成"
+          ],
+          "nodes": [
+            {
+              "index": 0,
+              "text": "支付成功",
+              "bounds": {
+                "left": 0,
+                "top": 0,
+                "right": 360,
+                "bottom": 40
+              }
+            },
+            {
+              "index": 1,
+              "text": "¥23.45",
+              "bounds": {
+                "left": 0,
+                "top": 48,
+                "right": 360,
+                "bottom": 88
+              }
+            },
+            {
+              "index": 2,
+              "text": "付款方式",
+              "bounds": {
+                "left": 0,
+                "top": 96,
+                "right": 360,
+                "bottom": 136
+              }
+            },
+            {
+              "index": 3,
+              "text": "余额",
+              "bounds": {
+                "left": 0,
+                "top": 144,
+                "right": 360,
+                "bottom": 184
+              }
+            },
+            {
+              "index": 4,
+              "text": "完成",
+              "bounds": {
+                "left": 0,
+                "top": 192,
+                "right": 360,
+                "bottom": 232
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "sceneId": "unionpay.pay_success",
+        "page": "PaySuccess",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 2345,
+          "occurredAtMs": 1760000000000,
+          "note": "",
+          "merchant": "",
+          "accountName": "余额",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "unionpay.pay_success",
+        "pageKind": "PaySuccess",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 2345,
+          "occurredAtMs": 1760000000000,
+          "note": "",
+          "merchant": "",
+          "accountName": "余额",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:unionpay:支付成功",
+        "fields": {
+          "type": "expense",
+          "amountCents": 2345,
+          "currency": null,
+          "occurredAtMs": 1760000000000,
+          "merchant": "",
+          "note": "",
+          "accountName": "余额",
+          "targetAccountName": "",
+          "categoryHint": "",
+          "orderId": null,
+          "pageKind": "PaySuccess",
+          "sourcePolicy": "auto:unionpay:支付成功"
+        }
+      }
+    },
+    {
+      "caseId": "unionpay.a11y.bill_detail",
+      "appKey": "unionpay",
+      "packageNames": [
+        "com.unionpay"
+      ],
+      "sceneId": "unionpay.bill_detail",
+      "mode": "a11y",
+      "builtinRuleId": "unionpay.a11y.bill_detail",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/others.rs:is_unionpay_detail",
+        "crates/rstar-autoparse/src/others.rs:parse_unionpay_detail",
+        "crates/rstar-autoparse/src/others.rs:unionpay_split_node"
+      ],
+      "ruleId": "unionpay.a11y.bill_detail",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "transform",
+        "select",
+        "extract",
+        "branch",
+        "map",
+        "time",
+        "emit"
+      ],
+      "kernels": [
+        "transform.sliceFromNode",
+        "select.where.kind=unionpayMixedNode",
+        "extract.kind=unionpaySplitNode",
+        "extract.kind=toCents",
+        "defs.tables.unionpayTitleKind",
+        "defs.tables.unionpayTitleRemark",
+        "extract.kind=categoryFor",
+        "time.kind=builtinPage",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "本规则覆盖 fixture 主路径（标题金额 / 混排 unionpaySplitNode / 标签金额 / 交易类型 / 交易类别 / 付款方式 / 收付款方 / 转账）并调用冻结内核 unionpaySplitNode。",
+        "未逐条复刻 parse_unionpay_detail 的其余内置分支：优惠信息、乘车线路/乘车信息、卡号+**** 拼接、对方卡号、收款方与备注的连字符合并、付款卡/退款方式/来自于、信用卡号/收款方式/收款卡、创建时间/xx时间跳过、分类/附言合并、转出成功、收款卡号、非混排 ¥ 金额回退及其前驱备注；需 V2-4B 决定补齐或调整规则预算。"
+      ],
+      "input": {
+        "mode": "a11y",
+        "package": "com.unionpay",
+        "activity": "com.unionpay.other",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "a11y": {
+          "package": "com.unionpay",
+          "activity": "com.unionpay.other",
+          "versionName": "1.0.0",
+          "versionCode": 100,
+          "texts": [
+            "云闪付交易详情",
+            "测试商户",
+            "-12.34",
+            "时间",
+            "2026-12-25 10:00:00"
+          ],
+          "nodes": [
+            {
+              "index": 0,
+              "text": "云闪付交易详情",
+              "bounds": {
+                "left": 0,
+                "top": 0,
+                "right": 360,
+                "bottom": 40
+              }
+            },
+            {
+              "index": 1,
+              "text": "测试商户",
+              "bounds": {
+                "left": 0,
+                "top": 48,
+                "right": 360,
+                "bottom": 88
+              }
+            },
+            {
+              "index": 2,
+              "text": "-12.34",
+              "bounds": {
+                "left": 0,
+                "top": 96,
+                "right": 360,
+                "bottom": 136
+              }
+            },
+            {
+              "index": 3,
+              "text": "时间",
+              "bounds": {
+                "left": 0,
+                "top": 144,
+                "right": 360,
+                "bottom": 184
+              }
+            },
+            {
+              "index": 4,
+              "text": "2026-12-25 10:00:00",
+              "bounds": {
+                "left": 0,
+                "top": 192,
+                "right": 360,
+                "bottom": 232
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "sceneId": "unionpay.bill_detail",
+        "page": "BillDetail",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 1234,
+          "occurredAtMs": 1760000000000,
+          "note": "测试商户",
+          "merchant": "测试商户",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "unionpay.bill_detail",
+        "pageKind": "BillDetail",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 1234,
+          "occurredAtMs": 1760000000000,
+          "note": "测试商户",
+          "merchant": "测试商户",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:unionpay:账单详情",
+        "fields": {
+          "type": "expense",
+          "amountCents": 1234,
+          "currency": null,
+          "occurredAtMs": 1760000000000,
+          "merchant": "测试商户",
+          "note": "测试商户",
+          "accountName": "",
+          "targetAccountName": "",
+          "categoryHint": "",
+          "orderId": null,
+          "pageKind": "BillDetail",
+          "sourcePolicy": "auto:unionpay:账单详情"
+        }
+      }
+    },
+    {
+      "caseId": "mybank.a11y.pay_success",
+      "appKey": "mybank",
+      "packageNames": [
+        "com.mybank.android.phone"
+      ],
+      "sceneId": "mybank.pay_success",
+      "mode": "a11y",
+      "builtinRuleId": "mybank.a11y.pay_success",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/alipay.rs:classify_scene",
+        "crates/rstar-autoparse/src/alipay.rs:find_amount",
+        "crates/rstar-autoparse/src/alipay.rs:find_account",
+        "crates/rstar-autoparse/src/lib.rs:merchant_guess"
+      ],
+      "ruleId": "mybank.a11y.pay_success",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "extract",
+        "select",
+        "transform",
+        "map",
+        "time",
+        "emit"
+      ],
+      "kernels": [
+        "extract.kind=builtinMoney",
+        "defs.tables.accountToAlipay",
+        "defs.tables.accountToHuabei",
+        "extract.kind=merchantGuess",
+        "extract.kind=categoryFor",
+        "time.kind=builtinPage",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "与 alipay 共用支付成功规则结构；需 V2-2 实测。"
+      ],
+      "input": {
+        "mode": "a11y",
+        "package": "com.mybank.android.phone",
+        "activity": "com.mybank.android.phone.PayResultActivity",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "a11y": {
+          "package": "com.mybank.android.phone",
+          "activity": "com.mybank.android.phone.PayResultActivity",
+          "versionName": "1.0.0",
+          "versionCode": 100,
+          "texts": [
+            "支付成功",
+            "¥23.45",
+            "交易方式",
+            "支付宝余额",
+            "完成"
+          ],
+          "nodes": [
+            {
+              "index": 0,
+              "text": "支付成功",
+              "bounds": {
+                "left": 0,
+                "top": 0,
+                "right": 360,
+                "bottom": 40
+              }
+            },
+            {
+              "index": 1,
+              "text": "¥23.45",
+              "bounds": {
+                "left": 0,
+                "top": 48,
+                "right": 360,
+                "bottom": 88
+              }
+            },
+            {
+              "index": 2,
+              "text": "交易方式",
+              "bounds": {
+                "left": 0,
+                "top": 96,
+                "right": 360,
+                "bottom": 136
+              }
+            },
+            {
+              "index": 3,
+              "text": "支付宝余额",
+              "bounds": {
+                "left": 0,
+                "top": 144,
+                "right": 360,
+                "bottom": 184
+              }
+            },
+            {
+              "index": 4,
+              "text": "完成",
+              "bounds": {
+                "left": 0,
+                "top": 192,
+                "right": 360,
+                "bottom": 232
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "sceneId": "mybank.pay_success",
+        "page": "PaySuccess",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 2345,
+          "occurredAtMs": 1760000000000,
+          "note": "",
+          "merchant": "",
+          "accountName": "支付宝余额",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "mybank.pay_success",
+        "pageKind": "PaySuccess",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 2345,
+          "occurredAtMs": 1760000000000,
+          "note": "",
+          "merchant": "",
+          "accountName": "支付宝余额",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:phone:支付成功",
+        "fields": {
+          "type": "expense",
+          "amountCents": 2345,
+          "currency": null,
+          "occurredAtMs": 1760000000000,
+          "merchant": "",
+          "note": "",
+          "accountName": "支付宝余额",
+          "targetAccountName": "",
+          "categoryHint": "",
+          "orderId": null,
+          "pageKind": "PaySuccess",
+          "sourcePolicy": "auto:phone:支付成功"
+        }
+      }
+    },
+    {
+      "caseId": "mybank.a11y.transfer",
+      "appKey": "mybank",
+      "packageNames": [
+        "com.mybank.android.phone"
+      ],
+      "sceneId": "mybank.transfer",
+      "mode": "a11y",
+      "builtinRuleId": "mybank.a11y.transfer",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/alipay.rs:classify_scene",
+        "crates/rstar-autoparse/src/alipay.rs:find_amount",
+        "crates/rstar-autoparse/src/lib.rs:build_outcome"
+      ],
+      "ruleId": "mybank.a11y.transfer",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "extract",
+        "select",
+        "transform",
+        "map",
+        "time",
+        "direction",
+        "emit"
+      ],
+      "kernels": [
+        "extract.kind=builtinMoney",
+        "defs.tables.accountToAlipay",
+        "defs.tables.accountToHuabei",
+        "extract.kind=merchantGuess",
+        "extract.kind=categoryFor",
+        "time.kind=builtinPage",
+        "defs.templates.transferNote",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "与 alipay 共用转账规则结构；需 V2-2 实测。"
+      ],
+      "input": {
+        "mode": "a11y",
+        "package": "com.mybank.android.phone",
+        "activity": "com.other.X",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "a11y": {
+          "package": "com.mybank.android.phone",
+          "activity": "com.other.X",
+          "versionName": "1.0.0",
+          "versionCode": 100,
+          "texts": [
+            "支付成功",
+            "提现成功",
+            "¥100.00",
+            "交易方式",
+            "余额",
+            "完成"
+          ],
+          "nodes": [
+            {
+              "index": 0,
+              "text": "支付成功",
+              "bounds": {
+                "left": 0,
+                "top": 0,
+                "right": 360,
+                "bottom": 40
+              }
+            },
+            {
+              "index": 1,
+              "text": "提现成功",
+              "bounds": {
+                "left": 0,
+                "top": 48,
+                "right": 360,
+                "bottom": 88
+              }
+            },
+            {
+              "index": 2,
+              "text": "¥100.00",
+              "bounds": {
+                "left": 0,
+                "top": 96,
+                "right": 360,
+                "bottom": 136
+              }
+            },
+            {
+              "index": 3,
+              "text": "交易方式",
+              "bounds": {
+                "left": 0,
+                "top": 144,
+                "right": 360,
+                "bottom": 184
+              }
+            },
+            {
+              "index": 4,
+              "text": "余额",
+              "bounds": {
+                "left": 0,
+                "top": 192,
+                "right": 360,
+                "bottom": 232
+              }
+            },
+            {
+              "index": 5,
+              "text": "完成",
+              "bounds": {
+                "left": 0,
+                "top": 240,
+                "right": 360,
+                "bottom": 280
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "sceneId": "mybank.transfer",
+        "page": "TransferSuccess",
+        "draft": {
+          "kind": "transfer",
+          "amountCents": 10000,
+          "occurredAtMs": 1760000000000,
+          "note": "转账给提现成功",
+          "merchant": "提现成功",
+          "accountName": "支付宝",
+          "targetAccountName": "",
+          "categoryName": "账户互转",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "mybank.transfer",
+        "pageKind": "TransferSuccess",
+        "draft": {
+          "kind": "transfer",
+          "amountCents": 10000,
+          "occurredAtMs": 1760000000000,
+          "note": "转账给提现成功",
+          "merchant": "提现成功",
+          "accountName": "支付宝",
+          "targetAccountName": "",
+          "categoryName": "账户互转",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:phone:转账",
+        "fields": {
+          "type": "transfer",
+          "amountCents": 10000,
+          "currency": null,
+          "occurredAtMs": 1760000000000,
+          "merchant": "提现成功",
+          "note": "转账给提现成功",
+          "accountName": "支付宝",
+          "targetAccountName": "",
+          "categoryHint": "账户互转",
+          "orderId": null,
+          "pageKind": "TransferSuccess",
+          "sourcePolicy": "auto:phone:转账"
+        }
+      }
+    },
+    {
+      "caseId": "mybank.a11y.bill_detail",
+      "appKey": "mybank",
+      "packageNames": [
+        "com.mybank.android.phone"
+      ],
+      "sceneId": "mybank.bill_detail",
+      "mode": "a11y",
+      "builtinRuleId": "mybank.a11y.bill_detail",
+      "builtinRefs": [
+        "crates/rstar-autoparse/src/alipay.rs:is_detail_page",
+        "crates/rstar-autoparse/src/lib.rs:detail_kind",
+        "crates/rstar-autoparse/src/lib.rs:labeled_party",
+        "crates/rstar-autoparse/src/common.rs:page_time_ms"
+      ],
+      "ruleId": "mybank.a11y.bill_detail",
+      "v2Class": "v2Covered",
+      "primitives": [
+        "when",
+        "extract",
+        "select",
+        "transform",
+        "map",
+        "time",
+        "direction",
+        "branch",
+        "emit"
+      ],
+      "kernels": [
+        "extract.kind=builtinMoney",
+        "defs.tables.accountToAlipay",
+        "defs.tables.accountToHuabei",
+        "time.kind=builtinPage",
+        "extract.kind=merchantGuess",
+        "extract.kind=categoryFor",
+        "direction.strategy=tokenScan",
+        "emit.sourcePolicy=default"
+      ],
+      "v2Risks": [
+        "与 alipay 共用账单详情结构；需 V2-2 实测。"
+      ],
+      "input": {
+        "mode": "a11y",
+        "package": "com.mybank.android.phone",
+        "activity": "com.other.X",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "nowMs": 1760000000000,
+        "hour": 12,
+        "utcOffsetMs": 0,
+        "ledgerCurrency": "CNY",
+        "a11y": {
+          "package": "com.mybank.android.phone",
+          "activity": "com.other.X",
+          "versionName": "1.0.0",
+          "versionCode": 100,
+          "texts": [
+            "网商银行·账单详情",
+            "收款方",
+            "测试商户",
+            "¥23.45",
+            "交易方式",
+            "余额"
+          ],
+          "nodes": [
+            {
+              "index": 0,
+              "text": "网商银行·账单详情",
+              "bounds": {
+                "left": 0,
+                "top": 0,
+                "right": 360,
+                "bottom": 40
+              }
+            },
+            {
+              "index": 1,
+              "text": "收款方",
+              "bounds": {
+                "left": 0,
+                "top": 48,
+                "right": 360,
+                "bottom": 88
+              }
+            },
+            {
+              "index": 2,
+              "text": "测试商户",
+              "bounds": {
+                "left": 0,
+                "top": 96,
+                "right": 360,
+                "bottom": 136
+              }
+            },
+            {
+              "index": 3,
+              "text": "¥23.45",
+              "bounds": {
+                "left": 0,
+                "top": 144,
+                "right": 360,
+                "bottom": 184
+              }
+            },
+            {
+              "index": 4,
+              "text": "交易方式",
+              "bounds": {
+                "left": 0,
+                "top": 192,
+                "right": 360,
+                "bottom": 232
+              }
+            },
+            {
+              "index": 5,
+              "text": "余额",
+              "bounds": {
+                "left": 0,
+                "top": 240,
+                "right": 360,
+                "bottom": 280
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "sceneId": "mybank.bill_detail",
+        "page": "BillDetail",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 2345,
+          "occurredAtMs": 1760000000000,
+          "note": "测试商户",
+          "merchant": "测试商户",
+          "accountName": "支付宝",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "reason": null
+      },
+      "expectedOutcome": {
+        "outcome": "draft",
+        "sceneId": "mybank.bill_detail",
+        "pageKind": "BillDetail",
+        "draft": {
+          "kind": "expense",
+          "amountCents": 2345,
+          "occurredAtMs": 1760000000000,
+          "note": "测试商户",
+          "merchant": "测试商户",
+          "accountName": "支付宝",
+          "targetAccountName": "",
+          "categoryName": "",
+          "orderId": null,
+          "currency": null
+        },
+        "emptyDraft": false,
+        "errorCode": null,
+        "sourcePolicy": "auto:phone:账单详情",
+        "fields": {
+          "type": "expense",
+          "amountCents": 2345,
+          "currency": null,
+          "occurredAtMs": 1760000000000,
+          "merchant": "测试商户",
+          "note": "测试商户",
+          "accountName": "支付宝",
+          "targetAccountName": "",
+          "categoryHint": "",
+          "orderId": null,
+          "pageKind": "BillDetail",
+          "sourcePolicy": "auto:phone:账单详情"
+        }
+      }
+    }
+  ]
+}
