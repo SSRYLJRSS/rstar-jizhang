@@ -325,6 +325,20 @@ v12 起是不可逆的清理式迁移，旧版 App 完全不能打开 v12 库或
   - `rstar-ledger-converter` `1.4.0`：`dist/skillhub/rstar-ledger-converter-skillhub-1.4.0.zip`（SHA-256 `2f6e14a8c11f67cc2da923306a65c48ffcc62e58e2651ca182ff383d6a4a0264`）
   owner 在 SkillHub 同步上述两个版本并回传核验后的 SkillHub 页面链接后，再另行回填 `kRuleAuthorSkillSkillHubUrl` / `kLedgerConverterSkillSkillHubUrl`。
 
+### 5.11 独立 Skill 仓库与后续更新
+
+> 本节记录通过独立 GitHub 仓库让 SkillHub 直接拉取更新的约定与当前状态。两个独立仓库已创建并推送首版（`b5c7e2a` / `c22e899`）；SkillHub 绑定、服务端拉取与自动更新尚未实测。
+
+- **仓库与布局**：两个 Skill 各自使用独立公开仓库 `SSRYLJRSS/rstar-rule-author`、`SSRYLJRSS/rstar-ledger-converter`，沿用 `SSRYLJRSS/campus-recruit-assistant` 一类的布局：仓库根目录直接放 `SKILL.md`、`VERSION`、`README.md`、`QUICKSTART.md`、`LICENSE`、`SHA256SUMS`、`references/`、`scripts/`、`templates/`、`examples/`、`test-vectors/` 等全部文件（规则作者另含 `fixtures/` 与 `v2/`），不再多套一层顶层目录。仓库内容来源仍是主仓 `skills/rstar-rule-author/`、`skills/rstar-ledger-converter/` 及 `docs/rules/`、`docs/import/`、`docs/skills/quick-start.md`、`LICENSE`，由 [`scripts/sync_skill_repos.py`](../../scripts/sync_skill_repos.py) 调用 `scripts/package_skillhub.py` 在临时目录生成 SkillHub 变体（注入 `slug`/`version`/`displayName` 等 frontmatter 并重算 `SHA256SUMS`）后落盘；不要手工编辑独立仓库内容。
+- **本地生成与校验**：`python scripts/sync_skill_repos.py --check` 在临时目录生成并校验两个 staging 后清理，不触碰 Git；`python scripts/sync_skill_repos.py --stage-dir <主仓外目录>` 保留 `DIR/rstar-rule-author/` 与 `DIR/rstar-ledger-converter/` 供检查或首次推送。两者都会校验 `SKILL.md` frontmatter 的 `slug`/`version`/`displayName` 等字段与目录名、`skills/*/VERSION`、`scripts/skill-distribution.json` 一致，正文能力清单与 `scripts/skill-capabilities.json` 一致，`SHA256SUMS` 覆盖且逐文件匹配，Markdown 链接可解析，且不含 `.git`、`.DS_Store`、`.env`/`.env.*`、`.npmrc`、`.netrc`、`Thumbs.db`、`__pycache__`、`*.pyc` 等禁止项；`--stage-dir` 拒绝写入主仓内部，整目录替换旧的同名 staging，替换后校验失败会回滚旧目录且不遗留新目录。
+- **当前状态**：`SSRYLJRSS/rstar-rule-author`（1.1.0）与 `SSRYLJRSS/rstar-ledger-converter`（1.4.0）已创建并推送首版，对应首版提交 `b5c7e2a` / `c22e899`（owner/协调者侧完成）；SkillHub 侧尚未用仓库 URL 绑定或发布，服务端拉取行为待实测。
+- **SkillHub 绑定与更新（owner 操作）**：owner 在 SkillHub 用仓库 URL（`https://github.com/SSRYLJRSS/rstar-rule-author`、`https://github.com/SSRYLJRSS/rstar-ledger-converter`）绑定这两个 Skill；以后不再手动上传 ZIP，SkillHub 改为从 GitHub 拉取仓库内容。主仓 Skill 变更后执行 `python scripts/sync_skill_repos.py --push SSRYLJRSS` 推送更新。
+- **`--push` 传输方式**：默认走 SSH：`git@github.com:<owner>/<slug>.git`（若本机配置了 `url.ssh://git@ssh.github.com:443/.insteadOf git@github.com:`，会自动复用 SSH-over-443）；`--protocol https` 可改用 `https://github.com/<owner>/<slug>.git`，此时需本机 git 凭据可用（如 `gh auth login` 后执行 `gh auth setup-git`，或已有 credential helper）。
+- **`--push` 空仓库首次推送**：`git clone --branch main` 失败时，用 `git ls-remote --heads` 区分情况：远端仓库缺失/无权限、仓库存在但无 `main` 分支都会明确报错；确认存在但没有任何分支（空仓库）时，在临时目录 `git init` 出 `main` 并 `remote add origin`，跳过远端移动比较，首次提交后普通 push 创建 `main`。若远端空仓库的默认分支不是 `main`，需 owner 在 GitHub 把默认分支改为 `main`。
+- **`--push` 非空仓库更新**：要求目标仓库存在、当前为 `main`、工作树干净且本地 `main == origin/main`，用变体内容同步仓库根（保留 `.git`，删除不再属于内容的多余文件）；提交信息记录源主仓提交（`source-commit`/`source-main`）、源分支、Skill 版本与来源仓库（`source-repo`，支持 `https://`、SCP 与 `ssh://git@ssh.github.com:443/...` 形式的 origin）；提交后再次 fetch 并确认远端 `main` 未移动、推送为 fast-forward 才执行普通 `git push`，不做 force push；工作树不干净、远端移动或非 fast-forward 都会明确报错并停止。脚本不读取、写入或打印任何 token/凭据，认证沿用本机 git/ssh 配置。
+- **部分失败语义**：两个仓库都完成预检、staging 校验、提交与远端未移动确认后才依次 push；若第一个推送成功而第二个在推送瞬间失败（如远端刚移动），会出现一个仓库已更新、另一个未更新的部分状态，脚本以非 0 退出并指出失败项，重跑同一命令即可收敛（普通 push，无 force）。
+- **验证范围与 UNVERIFIED**：本卡未对真实独立 Skill 仓库执行 `--push`，也未访问 SkillHub；`--push` 逻辑仅在本地临时 bare 仓库验证（空仓库首次推送、已有仓库增量与幂等、远端移动拒绝、缺失/无 `main` 拒绝、SSH/HTTPS URL 解析）。真实仓库首版由 owner/协调者侧推送（`b5c7e2a` / `c22e899`），脚本对真实远端的认证与输出未实测。SkillHub 服务端对 55/103 文件数、体积与二进制文件的实际接收/更新行为尚未经 GitHub 导入实测。转换 Skill 的 9 个二进制示例（2 个 ZIP、4 个 XLSX、1 个 PNG、1 个 JPG、1 个 WebP）与规则作者 Skill 的合成测试 keystore（`fixtures/android-rstar-skill-lab/lab-debug.keystore`，公开口令、非真实凭据）必须保留在仓库里；若 SkillHub 服务端过滤/拒收二进制或 keystore，或 GitHub 导入后不会随 `main` 更新自动拉取，应停止并如实记录，不删除夹具、不改写自测、不改用手工上传残缺 ZIP 的方式。
+
 ## 6. 回滚
 
 分支保护用 classic API 设置，只开了禁 force-push 与禁删除，直推仍允许。删除保护：

@@ -465,3 +465,9 @@ JPEG 85 白底、不承诺与记账页逐字节一致；崩溃瞬间孤儿按阈
 - 移除了未公开版本之间的官方来源迁移入口、桥接 API、FRB 绑定和错误文案；若非官方订阅占用 `rstar.official`，不再自动切换或覆盖，只提示删除旧订阅后重装。规则更新状态不再迁移旧结构；缺失/非法 `schemaVersion` 或 `consentGeneration` 会按损坏文件回落默认。
 - 官方历史归档仅列出并恢复 `schema == 2` / `minEngine == 2` 的 v2 包；`schema == 1`、缺失或错误 `minEngine` 的归档统一按不支持处理且不会写入归档。Android 双 ABI 原生桥接产物与 FRB 生成物已同步重建，规则源门禁新增 v2 四常量同序及负例校验。
 - 说明：本卡未发布 v2 feed 或 2.0，未执行 `--remote`，未做真机验证，也未删除内置规则；`rules-feed/v1/**` 暂留到 V2-7 清理，`rules-feed/v2/README.md:27` 的“客户端默认源尚未切换”属于冻结产物旧文案残留，留待 V2-7 重建更新。
+
+## 2026-12-26 独立 Skill 仓库暂存布局与同步脚本（SkillHub 未发布）
+
+- 新增 [`scripts/sync_skill_repos.py`](../../scripts/sync_skill_repos.py)（Python 3.8+ 标准库）：调用现有 `scripts/package_skillhub.py` 生成两个 SkillHub 变体，按独立仓库根布局整理并校验（`--check` 临时生成后清理；`--stage-dir <主仓外目录>` 保留 staging），`--push <owner>` 以普通 git 提交/推送同步独立 Skill 仓库的 `main`（保留 `.git`，拒绝非 fast-forward，不 force push、不读写或打印凭据）。`--push` 默认走 SSH（`git@github.com:<owner>/<slug>.git`，沿用本机 `insteadOf` 自动走 `ssh.github.com:443`），`--protocol https` 可选（需 `gh auth setup-git` 或已有 credential helper）；支持空仓库首次推送并区分空仓/缺失/无权限/无 `main`，提交信息记录源提交、源仓库与版本。
+- 本地暂存两份独立 Skill 仓库内容（仓库外）：`rstar-rule-author` 55 文件、`rstar-ledger-converter` 103 文件，与既有 SkillHub 变体 ZIP 解包后逐文件 SHA-256 一致，暂存根自测（规则默认与 `--v2`、转换 packed）通过；转换 9 个二进制夹具与规则合成测试 keystore 保留，未发现禁止文件、本机用户路径或凭据模式；两个独立仓库已由 owner/协调者侧创建并推送首版（`b5c7e2a` / `c22e899`），未在 SkillHub 绑定或发布，本卡未对真实独立仓库执行 `--push`。
+- [`docs/maintenance/release.md`](../maintenance/release.md) 补充独立 Skill 仓库说明：owner 在 SkillHub 用仓库 URL 绑定 `SSRYLJRSS/rstar-rule-author` / `SSRYLJRSS/rstar-ledger-converter`，以后执行 `python scripts/sync_skill_repos.py --push SSRYLJRSS` 推送更新、不再手动上传 ZIP；同时记录 `--push` 的 SSH 默认/HTTPS 可选、空仓库首推、部分失败语义与 `gh auth setup-git`；SkillHub 服务端对 9 个二进制夹具/keystore 的过滤行为与 GitHub 导入后的自动更新机制仍属 UNVERIFIED。
