@@ -90,3 +90,36 @@
 | 真机实测 | **未跑** | 同上；真实账本/真机不在本卡范围 |
 | `check-rules-feed.sh --remote` / 正式发布 v2 feed / 2.0 | **未执行** | 待 owner 授权与发布流程 |
 | 完整 `bash scripts/gate.sh`（不跳 native） | **GATE PASS**（698s / 约 11 分 38 秒） | 22 步全 PASS；`cargo 用例数 1333（floor 1225）`；`check-native` 未跳过；结束时自动恢复被镜像改写的 `app/pubspec.lock` |
+
+## V2-7 C 追加（本分支 `SSRYLJRSS/v2-7`；A `c07a80af`、B `62e2421c`）
+
+> 以下只记本树上实测的本地证据；设备/正式发布仍为 UNVERIFIED。V2-6S 初始表与验证状态原样保留为历史。
+
+### 本树实测（在 B 提交的最终树运行，不跳步骤）
+
+| 项 | 结果 | 说明 |
+|---|---|---|
+| 完整 `bash scripts/gate.sh` | **GATE PASS**（22 步全 PASS，各步用时之和约 630s） | 不设 `GATE_SKIP_ANDROID`，`check-native` 未跳过；结束时自动恢复被镜像重写的 `app/pubspec.lock`；日志 `target/v2-7/logs/b-gate.log`（不提交） |
+| `cargo test --workspace` | PASS（1126 用例，floor 1126） | autoparse 122 + 集成 1/1/2/4/5/1、bridge 576、core 28、storage 271 及其余集成用例；floor 由 1225 一次性调为 1126（见 ADR-0101） |
+| `flutter test` | PASS（1951 通过） | 较 V2-6S 的 1948 增加空规则/入口用例；`photo_package_test.dart` 未改仍回归 |
+| 官方 v2 golden | PASS（191/191） | `official_feed_golden` 2 tests：191 条用例全字段匹配 + `ocrRows` 静态断言 |
+| v1 审计 | PASS | `audit-v1 --check`：38 cases（10 apps / 29 scenes / 37 scene+mode），冻结 result 与报告零改动 |
+| v2 审计 | PASS（38/38 `v2Covered`，3-way diffs=0） | 纯 v2 runner（`compat_rules: None`、无 builtin），冻结 `rules-source/expressiveness-v2-result.json` 与 `docs/reports/v2-expressiveness-audit.md` 字节不变 |
+| v2 parity | PASS | 228 validation / 202 simulate，Rust == Python == expect |
+| 规则源边界扫描 | PASS（0 matches） | dry-run 保留 9 文件 0 命中；全根 77 文件 0 命中；`check-rules-feed.sh` 已接入 |
+| `check-native.sh` | PASS | 双 ABI 各 4 个 LOAD 段全部 Align `0x4000`；15 个 JNI 名称集合一致；15 个声明签名摘要 `ef127e0deff976ab71e36036601d981c08a1761262410aa2ce6bb211cf7747c1` 未变；Java 209 行上限 |
+| 双 ABI 重编 | 完成 | `cargo ndk -t arm64-v8a -t x86_64 build -p rstar-bridge --release`；arm64-v8a 5,026,128 B SHA-256 `0c2989baee79db6f8b763a4985153eb19e45319c65c3f527dac0907202b4dbe6`；x86_64 6,188,536 B SHA-256 `ca970bbab0428881031693075a0cba2ebe399f32ed5dc2b8b283fd51de21acaf`；`scripts/native-artifacts.lock` 由 `sha256sum` 生成并 `-c` 通过 |
+| `cargo ndk … check -p rstar-bridge` | PASS | arm64-v8a 与 x86_64 双目标 |
+| `check-docs.sh` | PASS | 新 ADR 与互引有效 |
+
+### 尚未实测（UNVERIFIED / 未跑）
+
+| 项 | 状态 | 说明 |
+|---|---|---|
+| api34 模拟器矩阵（清数据新装；离线/在线 × 同意/拒绝/撤回；种子有效/坏 SHA；合法 v2 低/同/高、停用、损坏；官方 id 冲突；删除后冷启不复活；v2 归档恢复/last-good/坏候选回滚；v1 归档拒绝；77-A 旧 marker；无规则 UI；升级/回滚） | **UNVERIFIED** | 由协调者在 B 后用 `-s emulator-5554` 实测并补本表；本分支未运行模拟器，不伪造结果 |
+| SQLite 对账（每格 debug 三件套或 `.rstar` 导出） | **UNVERIFIED** | 同上；本分支未做设备库对账 |
+| 正式签名 release APK（签名/ABI/版本/资产段）与同签覆盖升级/回滚 | **UNVERIFIED** | 未构建/签名 release；签名与版本是分发门，由 owner 执行 |
+| v2 四镜像 + `rules-feed-v2` 五资产发布、`check-rules-feed.sh --remote` | **UNVERIFIED** | 未发布、未执行 `--remote`，待 owner 明确授权与发布流程（O4） |
+| 真机实测 | **UNVERIFIED** | 真实账本/真机不在本卡范围 |
+
+> 结论：本分支已完成 A/B 与本地门禁证据，**不宣称 77-C 完成**；O4 与上表设备/正式发布项未齐前不得合并 `main` 或发布 2.0。

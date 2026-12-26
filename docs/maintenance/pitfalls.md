@@ -94,6 +94,8 @@ cp target/x86_64-linux-android/release/librstar_bridge.so \
 > 签名不变，只要改了 bridge 侧 Rust 实现就要重编双 ABI（参见
 > [`release-checklist.md`](release-checklist.md) §1.1）。
 
+> **V2-7 起原生门禁不再是软检查**：`bash scripts/check-native.sh` 缺少 NDK 即失败（不再打印 SKIP），并核对每个 ABI 的 `llvm-nm -D` 中 15 个 `Java_com_cxincx_*` 名称集合恰好等于基线、`crates/rstar-bridge/src/auto_jni.rs` 15 个 `pub extern "system" fn` 声明块规范化摘要等于 `ef127e0deff976ab71e36036601d981c08a1761262410aa2ce6bb211cf7747c1`、逐 ABI 实际 LOAD 段数量且每段 Align 为 `0x4000`、`RstarAccessibilityService.java` 不超过 209 行。改了 JNI 参数/返回签名需先走 ADR/owner 确认流程再同步基线摘要；`GATE_SKIP_ANDROID=1` 只可写明理由临时使用，发布与验收不允许跳过。
+
 > **多卡并发改 bridge 的生成物顺序（2026-12-22 校准，73C 与 79-B2）**：两个分支
 > 分别改了 `api.rs`、`frb_generated.*`、`.so` 与 `native-artifacts.lock` 时，
 > rebase/合并冲突**不要手改生成文件或二进制**。先把冲突解决到合并后的 Rust 源码并
@@ -385,8 +387,12 @@ bash scripts/check-rule-skill.sh
 - **生成物禁止手改**：`rules-feed/v1/**` 由 `python scripts/build-rules-feed.py` 从 `rules-source/official-v1.json` 确定性生成；改了源或脚本必须重生成并让 `bash scripts/check-rules-feed.sh` 通过（会临时重建逐字节 `cmp`、校验 `sha256sum`、`validate_rule_pack.py --lint --json` 零 warning、Skill `self_test.py`、非 `v1export`、Dart/Rust 常量与 Release 资产清单）。APK 仅打包经 SHA 核验的官方 v2 种子副本（`app/assets/official-v2/official.{json,sha256}`，与 `rules-feed/v2/` 逐字节一致），不打包 `rules-feed/**` 原目录、`official.check.json`、`release-assets.sha256` 或其它规则 JSON；`.gitattributes` 用精确行 `app/assets/official-v2/** -text` 保护逐字节，`app/pubspec.yaml` 逐条声明这两份资产。
 - **本地门禁不跑 `--remote`**：`check-rules-feed.sh --remote` 只在 Release 双通道发布后经 owner 授权执行（GET-only）；本地或 CI 离线环境执行会因网络失败。
 - **常量一致性扫描细节**：`check-rules-feed.sh` 从 `auto_feed_defaults.dart` 源码提取 4 条 URL 字面量（当前要求 URL 以完整字面量列出，不能用别名变量），并扫描 `app/lib`、`crates`、`rules-feed`、`rules-source`、`scripts` 禁止未选镜像/域名 token（含 npm/npmmirror/Gitee/R2 等）出现；文档/测试不在该扫描范围。
-- **审计第三类阻塞 77-C**：`scripts/audit-v1-expressiveness.py --check` 与 `check-rules-feed.sh` 都检查 `rules-source/expressiveness-audit-result.json`：当前 36 个无法表达项处于 `pending_owner_confirmation`（A1 升级规则包 / A2 最小系统引擎 / A3 缩小官方覆盖），且官方包覆盖必须恰好等于 `v1Covered`。owner 未在结果文件与报告更新确认前，不得执行 77-C 删除内置或自动降级为保留整版内置兜底；确认后更新结果文件/报告并重跑审计与门禁。
+- **审计第三类与 77-C 口径**：`rules-source/expressiveness-audit-result.json` 与 v1 审计报告是冻结历史证据，其中 `third_category=pending_owner_confirmation`、`v1Covered=0` 等字段只是 V2-4/V2-5 时点的历史标签，不改、不重生成（一次性历史口径见 ADR-0101）。owner 已拍板 Q77-2 方案 A（按审计删内置）；`audit-v1 --check` 继续验证冻结脚本/结果，现行契约证据由 38 条 v2 重放、191 golden 与 228/202 parity 承担。合入/发布门是 O4（v2 四镜像与 `rules-feed-v2` 五资产发布、owner 授权 `--remote`、同签 release 升级/回滚、api34 设备矩阵），不是冻结历史字段。
 - **Windows 行号/编码/缓存**：门禁设 `PYTHONDONTWRITEBYTECODE=1`；本地手工运行脚本后若留下 `scripts/__pycache__` 或 `skills/**/__pycache__` 不要提交。`sha256sum` 由 Git Bash 提供；Windows PowerShell 直接跑 `.sh` 可能失败，使用 Git Bash。
 - **状态文件边界**：`rules_update_state.json` 在 `<application support dir>`，不进 SQLite/configs、不进 `.rstar` 备份/恢复、不随云同步；损坏时尽量改名 `.corrupt` 并回落安全默认。测试请注入 `RulesUpdateStateStore` 路径或内存替身，不要触碰真实用户目录/网络；`useNetworkGateForTest` 默认开，关闭态测试用 `overrideForTest(enabled: false)` 并注册复位。
 - **种子一次性标记**：`rules_update_state.json` 的 `official.seedBootstrapDone` 旧文件缺失时回落 `false`；仅在成功安装种子、发现合法官方订阅（adopt）或官方网络写入成功时置 `true`。冲突、种子缺失/损坏/SHA 或导入失败均不置位，下次启动/入口可重试。标记为 `true` 后用户删除/停用/撤回不会复活种子；清应用数据或删状态文件等同新装。77-A 旧态没有该标记，即使 `installed=true` 但磁盘 wrapper 已缺失，首次运行仍会安装一次种子并落标记。
 - **随包种子与网络解耦**：种子是纯本地安装，不检查 `NetworkGate` 与同意状态（`consentVersion` 仍为 1，不重弹文案、不新增上传字段）；它只决定后续 v2 URL 检查/更新是否可联网。种子失败不伪造成功状态，也不阻止已同意且联网条件满足时走既有官方网络路径。
+- **V2-7 起纯 v2 审计与边界扫描**：`scripts/audit-v2-expressiveness.py --check` 只把冻结 `case.expect` 与当前 Rust v2/Python v2 比较，临时 runner 用 `compat_rules: None` 且无 builtin；冻结 result/report 字节不得变，不运行 `--write`。`scripts/check-rule-source-boundary.py` 扫描 `crates/rstar-autoparse/src/**/*.rs` 与 `crates/rstar-bridge/src/**/*.rs`，拒绝旧内置模块、旧入口名与 `RuleCandidates`/`OcrCandidates` 的 `builtin` 字段回归；可用 `--paths` 对保留文件做 dry-run（应 0 命中）。
+- **V2-7 测试下限一次性例外**：旧内置解析/OCR/目录专属测试删除或改写前已逐项生成“测试名 → golden case / 新 v2 测试”映射（`target/v2-7/logs/test-migration-map*.tsv`，不入库）；`scripts/test-floor.txt` 按实际存活数由 1225 调为 1126，只此一次，后续仍只增不减。bridge 的 JNI/OCR 用例数量不变，改用 official v2/合成 v2 包。
+- **V2-7 冻结的审计与生成器**：`scripts/audit-v1-expressiveness.py`、`scripts/gen-official-feed-golden.sh`、`rules-source/**`、`docs/reports/v2-golden-coverage.md` 不改不重跑；`gen-official-feed-golden.sh` 依赖已删除的内置入口，只在 V2-5 历史提交可复跑。`rules-feed/v2/README.md` 旧“默认源尚未切到 v2”文案属冻结资产，按 ADR-0101 保留不改。
+- **V2-7 无规则行为**：无可用规则时 A11y/通知返回未识别、不写草稿不报成功；OCR 严格保留 `NoText → UnsupportedPackage → ListPage → 规则求值/NoRule`；通知内容闸门优先写 `notification_gate`。Dart 以“存在可见且 `active_modes` 非空的订阅行”判断规则可用性，系统行只服务采集开关。排查“为什么没自动记账”先看是否已装官方种子/订阅以及场景/方式是否关闭，而不是找内置兜底。

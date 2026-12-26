@@ -115,7 +115,7 @@ APKSIGNER="$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner* | sort -V | tail -1)
 sha256sum "$APK"
 ```
 
-把值回填到 `README.md` 的 `<!-- sha256 -->` 占位处，再提交。上传后以同一值核对
+把值记入发布交接与发布说明（README 不再维护 APK 摘要占位）。上传后以同一值核对
 Release 资产（见下一节）。
 
 ### 3.4 随包官方 v2 种子资产段
@@ -254,7 +254,7 @@ v12 起是不可逆的清理式迁移，旧版 App 完全不能打开 v12 库或
 ## 5.5 多版本规则组与手选版本（ADR-0084）
 
 - **版本证据贯通**：无障碍/通知/OCR 解析与 JNI 入口统一传递已装应用 `versionName`/`versionCode`；Android 侧 `AppVersion` 缓存成功 5 秒、失败 2 秒，包变更广播与回前台时失效。最坏情况下升级/覆盖安装后最多约 5 秒仍使用旧版本证据，期间手动选择/自动分组可能按旧版本执行；失败探测期间按未知版本处理（仅匹配通用 `none` 组），不会阻断记账产出。
-- **多版本规则组**：同一订阅应用内约束相同的规则归为一组，组 id 为规范化约束 JSON 的 SHA-256；自动选择按 `names.any` → `names.prefix`（长者优先）→ 版本码范围/列表/排除 → 无约束 的优先级尝试，同级按声明顺序。手动选择跳过版本校验且不再回退自动组；手选组当前模式无规则或无合法草稿时本包不产出（不回落其它组），继续尝试后续订阅包/内置规则。手选组已失效时保留磁盘存储并按自动匹配运行，UI 显示回退提示；未知版本只匹配无约束组。忽略版本开启时优先直接按声明顺序运行当前模式规则，忽略手选/自动分组。
+- **多版本规则组**：同一订阅应用内约束相同的规则归为一组，组 id 为规范化约束 JSON 的 SHA-256；自动选择按 `names.any` → `names.prefix`（长者优先）→ 版本码范围/列表/排除 → 无约束 的优先级尝试，同级按声明顺序。手动选择跳过版本校验且不再回退自动组；手选组当前模式无规则或无合法草稿时本包不产出（不回落其它组），继续尝试后续订阅包（V2-7 起已无内置规则兜底）。手选组已失效时保留磁盘存储并按自动匹配运行，UI 显示回退提示；未知版本只匹配无约束组。忽略版本开启时优先直接按声明顺序运行当前模式规则，忽略手选/自动分组。
 - **手选存储与写方**：`auto_overrides.ini` 新增 `[version:<app_key>]` 段（`app_key` 为 `sub:<pack_id>:<app_index>`，值 64 位小写 sha256 或 `auto`）；各订阅应用条目独立。旧 Rust 解析器遇该段记 `unknown_section` 忽略；新解析器重复段后段覆盖、重复键后值覆盖、非法值忽略并告警。Dart 写方切换忽略版本/场景/方式时原样保留目标段（含重复段/注释/行尾）；切换自动删除目标段；选择有效组写规范段；非法 appKey/组 id 拒绝并保留旧文件。**降级风险**：旧版 Dart 写方重建覆盖文件时会丢弃无法识别的 `[version:]` 段（旧 Rust 解析器仅告警忽略），降级回旧版后手动选择可能丢失并回到自动选择；请升级前备份覆盖文件。
 - **备份与兼容**：`.rstar` v3/v4 原样拷贝 `auto_overrides.ini`，新备份恢复后保留手选；旧备份无 `[version:]` 段时恢复后等同自动选择。v1/v2 备份恢复仍只替换账本与照片，保持本机规则设置。orphan `[version:]` 段与其他保留内容共同占用 256 KiB 覆盖文件上限并保留，超限时写方拒绝并报 `overrides_too_large`。
 - **运行语义**：模板空结果回退顺序、金额/UTC+8 时间/订单号净化按冻结规范执行；OCR 币种区分非法 ISO 与非法币种不匹配；JNI 优先采用规则净化后的订单号，缺失时回退既有强订单号/OCR 订单号查找。
@@ -394,6 +394,13 @@ v12 起是不可逆的清理式迁移，旧版 App 完全不能打开 v12 库或
 - **回滚**：种子不删用户已有官方包；运行期回退仍走发布更高 v2 修复包或 v2 归档恢复
   （仅 `OfficialArchiveGateway`，与种子互不覆盖）。
 
+### 5.13 删除内置规则后的升级与回滚口径（V2-7 / ADR-0101）
+
+- **无内置兜底**：2.0 起无障碍、通知与 OCR 只按已装规则包生成草稿；无可用规则时不写草稿、不报成功。OCR 优先级固定 `NoText → UnsupportedPackage → ListPage → 规则求值/NoRule`；通知内容闸门优先于无规则诊断。首启/升级仍先本地安装随包官方 v2 种子（离线、未同意、拒绝、撤回均可用），已有合法官方订阅只 adopt 不覆盖，`rstar.official` 被非官方来源占用时保留冲突提示；种子失败不置 marker/installed/成功历史，也不阻止已同意且联网条件满足时走官方网络路径。
+- **v1 与 v2 都保留**：`rules-feed/v1/**`、`rules-feed/v2/**` 与 `rules-feed/v2/README.md` 均为冻结发布资产，不清理、不重生成；第三方 v1 订阅仍有效，官方源/官方归档保持 v2。`scripts/gen-official-feed-golden.sh` 依赖已删除的内置入口，只作 V2-5 历史生成器；冻结 golden 与 `docs/reports/v2-golden-coverage.md` 只作历史证据。
+- **行为回滚**：发布更高 `version` 的 v2 修复包，或由用户从 v2 归档恢复上一版；坏包/导入/保存失败必须保留当前 wrapper/last-good，不污染 marker 与归档。v1 归档仍不列出、直接恢复报 `unsupported_schema`；不承诺普通用户降级安装 APK，上一 APK 仅作同签名实验室回滚与更高 `versionCode` 重发旧行为的预案。
+- **验证状态（本分支 `SSRYLJRSS/v2-7`）**：本地完整 `gate.sh`、golden 191/191、v1/v2 审计与 parity、`check-native.sh`、双 ABI 重编与 NDK check 已通过（明细见 `docs/reports/upgrade-path-matrix.md` V2-7 C 段）。api34 模拟器升级/回滚矩阵、真机、正式签名 release、四镜像/五资产发布与 `--remote` 均为 **UNVERIFIED**，本分支未合并 `main`、不宣称 77-C 完成。
+
 ## 6. 回滚
 
 分支保护用 classic API 设置，只开了禁 force-push 与禁删除，直推仍允许。删除保护：
@@ -430,12 +437,12 @@ git tag -d v1.1.0
 
 ## 8. 官方规则订阅源发布与双发布校验（77-A / ADR-0102）
 
-- V2-6 客户端默认规则源已切到 `rules-source/official-v2.json` 对应的 `rules-feed/v2/**`：Dart 与 Rust 四个常量均为同序 4 条 v2 URL，canonical `officialUrl` 为 GitHub raw 第 3 条，同意版本保持 `1`。生成物只能由 `python scripts/build-rules-feed.py --feed v2` 生成（`official.json`、`official.sha256`、`official.check.json`、`CHANGELOG.md`、`README.md`、`release-assets.sha256`），禁止手改；修改源/生成器后先重生成，再跑 `bash scripts/check-rules-feed.sh` 与完整门禁。`rules-feed/v1/**` 仅暂留至 V2-7 清理，`scripts/check-rules-feed.sh` 仍保留其本地重建、摘要、lint 与覆盖断言。
+- V2-6 客户端默认规则源已切到 `rules-source/official-v2.json` 对应的 `rules-feed/v2/**`：Dart 与 Rust 四个常量均为同序 4 条 v2 URL，canonical `officialUrl` 为 GitHub raw 第 3 条，同意版本保持 `1`。生成物只能由 `python scripts/build-rules-feed.py --feed v2` 生成（`official.json`、`official.sha256`、`official.check.json`、`CHANGELOG.md`、`README.md`、`release-assets.sha256`），禁止手改；修改源/生成器后先重生成，再跑 `bash scripts/check-rules-feed.sh` 与完整门禁。`rules-feed/v1/**` 与 `rules-feed/v2/**` 均保留（旧计划“V2-7 清理 v1 feed”作废：v1 客户端仍可能拉取），`scripts/check-rules-feed.sh` 继续保留 v1/v2 的本地重建、摘要、lint 与覆盖断言。
 - 正式发布 v2 规则源时需**双通道**发布并保持逐字节一致：① 提交 `rules-feed/v2/**` 到 `SSRYLJRSS/rstar-jizhang` 默认分支 `main`；② 将 5 个 Release 资产（`official.json`、`official.sha256`、`official.check.json`、`CHANGELOG.md`、`README.md`）上传到固定 tag `rules-feed-v2` 的 Release。`release-assets.sha256` 是本地/CI 资产清单，不上传 Release。APK 仅打包经 SHA 核验的种子副本（`app/assets/official-v2/official.{json,sha256}`，与 `rules-feed/v2/` 逐字节一致），不打包 `rules-feed/**` 原目录、`official.check.json`、`release-assets.sha256` 或其它规则 JSON；App 同时内置 4 条 v2 白名单 URL 常量与固定 UA/Accept。
 - 种子是纯本地安装：不联网、不检查总开关/同意、不新增上传字段或状态字段（只多一个本地一次性标记 `official.seedBootstrapDone`）；后续联网检查/更新仍沿用既有 4 URL `GET` 与固定 UA/Accept，隐私边界与 `rulesConsentSummary` 不变。
 - App 按 jsDelivr → `cdn.jsdmirror.com` → GitHub raw canonical `officialUrl` → `gh-proxy` 顺序只发 GET（显式请求头仅固定 `User-Agent: Rstar-Android (SSRYLJRSS/rstar-jizhang)` 与 `Accept: application/json`）；镜像为第三方传输、可能缓存最长约 12h、非签名；不隐藏镜像，不改写/降级/分叉覆盖（详见 ADR-0099）。
-- 发布后经 owner 明确授权可执行 `bash scripts/check-rules-feed.sh --remote`：GET-only 校验 4 条 v2 镜像 URL 与 `rules-feed-v2` Release 5 资产 HTTP 200 且字节/版本/哈希一致；本地门禁永不自动执行 `--remote`。当前 v2 feed、2.0 与 `rules-feed-v2` 尚未发布，`--remote` 未执行实测；`rules-feed/v2/README.md:27` 仍保留冻结产物中“默认源尚未切到 v2”的旧文案残留，留待 V2-7 重生成处理。国内可达性证据只代表测试环境，不承诺全国运营商长期可用。
-- 回滚：规则源内容出错时发布更高 `version` 修复并双通道重发布；已安装端保留 last-good，不静默降级远程版本，也可恢复到仅接受 `schema == 2` / `minEngine == 2` 的 v2 历史归档。V2-6 只切换客户端默认源，内置规则尚未删除；在 V2-4/V2-5 审计、v2 发布、owner 授权 `--remote` 与升级/回滚验证全部通过前，不得宣称官方 v2 已等价替代内置或执行 77-C 删除发布。
+- 发布后经 owner 明确授权可执行 `bash scripts/check-rules-feed.sh --remote`：GET-only 校验 4 条 v2 镜像 URL 与 `rules-feed-v2` Release 5 资产 HTTP 200 且字节/版本/哈希一致；本地门禁永不自动执行 `--remote`。当前 v2 feed、2.0 与 `rules-feed-v2` 尚未发布，`--remote` 未执行实测；`rules-feed/v2/README.md:27` 的“默认源尚未切到 v2”是冻结发布资产中的历史文案残留，按 ADR-0101 保留不改，现行口径以本手册与 ADR-0101 为准（v1/v2 都不再清理或重建 README）。`scripts/gen-official-feed-golden.sh` 依赖已删除的内置入口，只在 V2-5 历史提交可复跑，不可在当前树执行。国内可达性证据只代表测试环境，不承诺全国运营商长期可用。
+- 回滚：规则源内容出错时发布更高 `version` 修复并双通道重发布；已安装端保留 last-good，不静默降级远程版本，也可恢复到仅接受 `schema == 2` / `minEngine == 2` 的 v2 历史归档。V2-6 只切换客户端默认源；V2-7 在本分支删除了内置规则实现并保留 v1/v2 引擎与兼容层（见 ADR-0101）。在 O4（v2 四镜像/五资产发布、owner 授权 `--remote`）、同签 release 升级/回滚与设备矩阵全部通过前，不得合并 `main`、发布或宣称 77-C 完成。
 - 体积与校验：种子两份资产解压共 304,862 + 80 = 304,942 B；APK 内压缩/解压字节与实测差值随本次 debug APK 实测记录在 `docs/reports/upgrade-path-matrix.md`。正式 release APK 的资产段与签名/版本段当前标 **UNVERIFIED**（未正式构建/签名）；`--remote` 与正式发布仍待 owner。
 
 ## 9. 相关

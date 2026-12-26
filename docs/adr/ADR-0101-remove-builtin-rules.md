@@ -1,6 +1,6 @@
 # ADR-0101：删除内置规则实现并保留系统兼容层
 
-- 状态：提议（V2-7 A 基线初稿；B 实施与 C 验收记录待补，O4 合并/发布门未解除）
+- 状态：已接受并已在分支 `SSRYLJRSS/v2-7` 实施（A 基线 `c07a80af`、B 实施 `62e2421c`、C 文档记录于本文件所在提交）；未合并 `main`、未发布，O4 合并/发布门未解除
 - 关联：[ADR-0082](ADR-0082-auto-rule-catalog-and-overrides.md)（规则目录、覆盖与订阅运行时）、[ADR-0084](ADR-0084-rule-pack-v1-freeze-version-binding-and-format-errors.md)（v1 冻结）、[ADR-0099](ADR-0099-official-rule-mirror-fallback.md)（官方多镜像与发布门）、[ADR-0100](ADR-0100-rule-source-priority-overlay.md)（来源优先与归档）、[ADR-0102](ADR-0102-rule-pack-v2.md)（v2 单轨源）、[ADR-0104](ADR-0104-rule-pack-v2-golden-alignment.md)（v2 golden 对齐）
 
 ## 背景
@@ -51,5 +51,9 @@
 
 ## 验收门
 
-- B/C 的提交哈希、存活用例账本、双 ABI 产物摘要、完整 `gate.sh` 与文档证据在定稿时补记。
-- 本分支完成 A/B 与文档准备不等于 77-C 完成；O4 四镜像/五资产 owner 授权校验、同签 release 升级/回滚、设备矩阵与正式分发证据未齐前，不得合并 `main`、发布或宣称完成。
+- A（`c07a80af`）：`expressiveness_oracle` 改 official v2/AST 重放并保持 38 条 `ORACLE_JSON:`；21 fixture 改 official v2；bridge 的 42 个 JNI/OCR 用例与 `auto.rs` 5 处旧 parse 用例改 v2/`DraftBill`；Dart 空规则页、详情页守卫与双语文案；`audit-v1 --check`、`audit-v2 --check` 与冻结产物逐字节一致。
+- B（`62e2421c`）：删除 `alipay.rs`/`wechat.rs`/`others.rs`/`v1export.rs` 与内置入口、OCR 规则表、目录规则元数据及 `RuleCandidates`/`OcrCandidates` 的 builtin 字段，保留 v1/v2 引擎、`Ruleset`、O6 覆盖、系统胶水与 15 个 JNI 签名；同步把 `audit-v2` 临时 runner 改为 `compat_rules: None`/无 builtin 后重跑，冻结 `rules-source/expressiveness-v2-result.json` 与 `docs/reports/v2-expressiveness-audit.md` 零 diff。
+- 门禁实证（B 最终树，不跳步骤）：`check-rule-source-boundary.py` dry-run 保留 9 文件 0 命中、全根 77 文件 0 命中；完整 `bash scripts/gate.sh` GATE PASS（`cargo test --workspace` 1126、floor 1126、`flutter test` 1951、官方 v2 golden 191/191、v1 审计 38 与 v2 审计 38/38 零差异、v2 parity 228/202）；`check-native.sh` 通过（双 ABI 各 4 个 LOAD 段全 `0x4000`、15 个 JNI 名称集合一致、15 个声明签名摘要 `ef127e0deff976ab71e36036601d981c08a1761262410aa2ce6bb211cf7747c1` 未变、Java 209 行上限）。
+- 双 ABI 产物：以 `cargo ndk -t arm64-v8a -t x86_64 build -p rstar-bridge --release` 重编，`sha256sum` 生成 `scripts/native-artifacts.lock`——arm64-v8a 5,026,128 B / `0c2989baee79db6f8b763a4985153eb19e45319c65c3f527dac0907202b4dbe6`，x86_64 6,188,536 B / `ca970bbab0428881031693075a0cba2ebe399f32ed5dc2b8b283fd51de21acaf`；`cargo ndk … check -p rstar-bridge` 双目标通过。
+- 测试账本：删/迁逐项映射在 `target/v2-7/logs/test-migration-map.tsv`（A 窗口 87 项）与 `target/v2-7/logs/test-migration-map-b.tsv`（B 窗口 208 项旧内置测试，不入库提交）；`scripts/test-floor.txt` 按实际存活数由 1225 一次性调为 1126，只覆盖已删内置专属测试，不删活测试、不降级断言。
+- 本分支完成 A/B 与文档记录不等于 77-C 完成；O4 四镜像/五资产发布与 owner 授权校验（`bash scripts/check-rules-feed.sh --remote`）、同签 release 覆盖升级/回滚、api34 设备矩阵与正式分发证据未齐前，不得合并 `main`、发布或宣称完成。设备与正式 release 项在 `docs/reports/upgrade-path-matrix.md` 标 **UNVERIFIED**。

@@ -121,6 +121,13 @@ bash scripts/gate.sh
 
 走查时在飞行模式下完成一笔记账、一次备份、一次恢复，确认全部可用。
 
+### 1.7 V2-7 起无内置规则（ADR-0101）
+
+- 规则页在无可用规则时显示空态说明并可进入订阅页签；系统应用行只用于采集开关，不出现空白伪规则详情页。
+- 没有任何规则包（未装官方种子且无第三方订阅）时：无障碍/通知不生成草稿，OCR 返回 `NoRule`（未知包仍 `UnsupportedPackage`，空文本/列表页仍先分别报 `NoText`/`ListPage`）；不允许以“内置兜底”解释通过。
+- v1 与 v2 规则源均保留；行为回滚按 [`release.md`](release.md) §5.13（更高 `version` 的 v2 包或 v2 归档恢复）。
+- 发布前必须补齐 O4：v2 四镜像与 `rules-feed-v2` 五资产发布并获 owner 授权执行 `bash scripts/check-rules-feed.sh --remote`；同签 release 覆盖升级/回滚与 `.rstar` 导出对账；api34 矩阵按 `docs/reports/upgrade-path-matrix.md` 逐格实测。以上未完成前不得发布 2.0。
+
 ## 2. 发布前命令清单（本机）
 
 以下命令在仓库根执行，`APK` 指本次产物。详细环境变量见 [`release.md`](release.md) §2。
@@ -129,8 +136,9 @@ bash scripts/gate.sh
 # 1) 门禁
 bash scripts/gate.sh
 
-# 2) 原生产物未漂移
+# 2) 原生产物未漂移与原生门禁（缺 NDK 即失败，不跳过）
 sha256sum -c scripts/native-artifacts.lock
+bash scripts/check-native.sh
 
 # 3) 版本与签名（示例：本次 1.50 / 7，上一版 6）
 bash scripts/verify_release_apk.sh \
