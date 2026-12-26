@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""Deterministically build rules-feed/v1 from rules-source/official-v1.json.
+"""Deterministically build rules-feed/v1 and rules-feed/v2 from rules-source/.
 
-Standard library only. The source file is the single rule source; generated files
-must not be edited by hand.
+Standard library only. The source files are the single rule sources; generated
+files must not be edited by hand.
 
 Usage:
-  python scripts/build-rules-feed.py [--out DIR] [--source FILE] [--previous FILE]
+  python scripts/build-rules-feed.py [--feed v1|v2] [--out DIR] [--source FILE] [--previous FILE]
+  python scripts/build-rules-feed.py --check
 """
 
 import hashlib
 import json
 import os
 import sys
+import tempfile
 
 sys.dont_write_bytecode = True
 
@@ -20,16 +22,26 @@ SKILL_SCRIPTS = os.path.join(ROOT, "skills", "rstar-rule-author", "scripts")
 sys.path.insert(0, SKILL_SCRIPTS)
 
 from rule_common import MAX_JSON_BYTES, RuleError, parse_raw  # noqa: E402
-from rule_validate import compile_pack, lint_warnings  # noqa: E402
+from rule_validate import compile_pack, compile_v2_pack, lint_warnings  # noqa: E402
 
 DEFAULT_SOURCE = os.path.join(ROOT, "rules-source", "official-v1.json")
 DEFAULT_OUT = os.path.join(ROOT, "rules-feed", "v1")
+DEFAULT_SOURCE_V2 = os.path.join(ROOT, "rules-source", "official-v2.json")
+DEFAULT_OUT_V2 = os.path.join(ROOT, "rules-feed", "v2")
+MAX_RULES_PER_PACK = 200
+TARGET_V2_BYTES = 300 * 1024
 
 OFFICIAL_FEED_URLS = [
     "https://cdn.jsdelivr.net/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v1/official.json",
     "https://cdn.jsdmirror.com/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v1/official.json",
     "https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v1/official.json",
     "https://gh-proxy.com/https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v1/official.json",
+]
+OFFICIAL_FEED_URLS_V2 = [
+    "https://cdn.jsdelivr.net/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v2/official.json",
+    "https://cdn.jsdmirror.com/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v2/official.json",
+    "https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v2/official.json",
+    "https://gh-proxy.com/https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v2/official.json",
 ]
 OFFICIAL_URL = OFFICIAL_FEED_URLS[2]
 RULES_FEED_USER_AGENT = "Rstar-Android (SSRYLJRSS/rstar-jizhang)"
@@ -42,6 +54,20 @@ RELEASE_NOTES = {
             "首版官方规则包 `rstar.official`（schema 1，minEngine 1）。",
             "经真实内置 `rstar-autoparse` oracle 逐字段核验：`v1Covered=0`（无全字段等价项）；本包保留的 12 条规则（alipay / mybank 的 a11y 支付成功标准版式）仅作**部分覆盖**与 feed 通道验证（v1 规范禁止空 `apps`），不得作为 77-C0 等价依据。",
             "第三类未等价清单共 case=38 / App=10 / unique scene=29 / unique scene+mode=37（其中零覆盖 case=36 / unique scene=28 / unique scene+mode=35，标准版式部分覆盖 partial=2），等待 owner 确认 A1/A2/A3（不宣称已删除内置规则）。",
+            "四镜像链顺序固定：jsDelivr → jsdmirror → GitHub raw（canonical）→ gh-proxy；只发 GET，应用显式请求头仅固定 User-Agent 与 Accept。",
+        ],
+    },
+}
+
+# Stable release notes: every version built into rules-feed/v2 must have an entry.
+RELEASE_NOTES_V2 = {
+    2: {
+        "date": "2026-12-26",
+        "lines": [
+            "首版 v2 官方规则包 `rstar.official`（schema 2，minEngine 2，version 2）：10 个应用 / 29 个场景 / 38 条规则，apps 顺序保留 alipay=0、mybank=1。",
+            "经 `scripts/audit-v2-expressiveness.py` 三方审计：在 77-A 同源 38 条合成基准用例上 Built-in oracle == Rust v2 == Python v2 模拟器逐字段零差异（`v2Covered=38`、`partial=0`、`excluded=0`；`draft=29`、`emptyDraft=2`、`noMatch=7`）。",
+            "其中 6 条 OCR 用例与 `wechat.a11y.bill_detail` 在基准合成输入下为非草稿/错误码路径；正向 OCR 抽取及长尾分支回归留待 V2-5（`official-feed-golden-v2.json`）。",
+            "客户端活跃 URL 仍指向 v1，切换与 consent v2 留待 V2-6；本版本不发布 Release、不执行 77-C 内置删除。",
             "四镜像链顺序固定：jsDelivr → jsdmirror → GitHub raw（canonical）→ gh-proxy；只发 GET，应用显式请求头仅固定 User-Agent 与 Accept。",
         ],
     },
@@ -78,19 +104,54 @@ App 每次按顺序逐一尝试全部地址（首条成功不提前停止，以�
 """
 
 
-def normalized_source(source_path):
+README_TEMPLATE_V2 = """# Rstar 官方规则 Feed v2
+
+本目录由 `scripts/build-rules-feed.py --feed v2` 从 `rules-source/official-v2.json` 确定性生成；**禁止手改**。
+
+## 文件
+
+- `official.json`：官方规则包（`id: rstar.official`，schema 2 / minEngine 2），严格紧凑 JSON，目标 < 300 KiB、硬上限 1 MiB、规则 ≤ 200。
+- `official.sha256`：`<sha256>  official.json` 人工/CI 校验和（**不是签名**）。
+- `official.check.json`：仅含 `id` 与 `version` 的检查摘要（≤ 64 KiB）。
+- `CHANGELOG.md` / `README.md`：发布说明与本文件。
+- `release-assets.sha256`：上述 5 个 Release 资产（同名逐字节一致）的本地校验清单。
+
+## 拉取链（固定顺序）
+
+1. {url1}
+2. {url2}
+3. {url3}
+4. {url4}
+
+App 每次按顺序逐一尝试全部地址（首条成功不提前停止，以发现缓存旧版本/同版本分叉），逐条做严格 schema 校验与 SHA-256 校验，取最高合法版本；同版本不同 SHA-256 判 `official_mirror_inconsistent`；全部合法候选都低于本地版本时按成功 `up_to_date` 处理并保留 last-good，不降级。失败保留本地 last-good 并按退避重试；镜像可能缓存约 12h，不承诺即时生效。
+
+## 请求与隐私
+
+- 仅 `GET` HTTPS；应用显式请求头仅 `User-Agent: {ua}` 与 `Accept: application/json`（不带 App 版本、设备/安装 ID、账户、Cookie、Authorization、Referer 或条件请求头）。
+- 第三方 CDN/代理可见 IP 地址、请求时间与该固定 UA；规则检查不会读取账单、账户或截图，也不会把这些内容发送给上述服务。
+- 自动检查约每 24 小时一次（前台启动/恢复触发 + 手动检查）；用户可关闭自动更新、关闭联网总开关或撤回规则联网同意。
+- `official.sha256` 仅校验和不是签名；当前客户端默认源仍指向 `rules-feed/v1`（V2-6 切换），且 77-C 尚未执行（需先完成 V2-5 golden、V2-6/V2-6S 与发布门禁）。
+- 同一批 5 个文件计划同时发布到默认分支 `rules-feed/v2/**` 与 `rules-feed-v2` Release 资产，内容逐字节一致。
+"""
+
+
+def normalized_source(source_path, feed="v1"):
     """Load source as plain Python values preserving key order for deterministic output."""
     with open(source_path, "rb") as handle:
         raw = handle.read()
     pack = None
     try:
         value = parse_raw(raw, MAX_JSON_BYTES)
-        pack = compile_pack(value)
+        if feed == "v2":
+            compile_v2_pack(value)
+        else:
+            pack = compile_pack(value)
     except RuleError as exc:
         raise SystemExit("official source invalid: %s (%s)" % (exc.code, exc.field))
-    warnings = lint_warnings(pack)
-    if warnings:
-        raise SystemExit("official source lint warnings: %s" % json.dumps(warnings, ensure_ascii=False))
+    if feed == "v1":
+        warnings = lint_warnings(pack)
+        if warnings:
+            raise SystemExit("official source lint warnings: %s" % json.dumps(warnings, ensure_ascii=False))
     try:
         text = raw.decode("utf-8", "strict")
     except UnicodeDecodeError:
@@ -98,34 +159,58 @@ def normalized_source(source_path):
     if text.startswith("\ufeff"):
         text = text[1:]
     obj = json.loads(text)
+    if feed == "v2":
+        pack = {
+            "id": obj.get("id"),
+            "schema": obj.get("schema"),
+            "version": obj.get("version"),
+            "min_engine": obj.get("minEngine"),
+        }
     return obj, pack
 
 
-def validate_source(obj, pack):
+def validate_source(obj, pack, feed="v1"):
     if pack["id"] != "rstar.official":
         raise SystemExit("official source id must be rstar.official")
-    if pack["schema"] != 1:
-        raise SystemExit("official source schema must be 1")
-    if pack["min_engine"] > 1:
-        raise SystemExit("official source minEngine must be 0 or 1")
-    version = pack["version"]
-    if not isinstance(version, int) or version <= 0:
-        raise SystemExit("official source version must be a positive integer")
+    if feed == "v2":
+        if pack["schema"] != 2:
+            raise SystemExit("official v2 source schema must be 2")
+        if pack["min_engine"] != 2:
+            raise SystemExit("official v2 source minEngine must be 2")
+        version = pack["version"]
+        if not isinstance(version, int) or version < 2:
+            raise SystemExit("official v2 source version must be an integer >= 2")
+        apps = obj.get("apps") or []
+        rule_count = sum(len(app.get("rules") or []) for app in apps)
+        if rule_count > MAX_RULES_PER_PACK:
+            raise SystemExit("official v2 source rule count %d exceeds %d" % (rule_count, MAX_RULES_PER_PACK))
+        notes = RELEASE_NOTES_V2
+    else:
+        if pack["schema"] != 1:
+            raise SystemExit("official source schema must be 1")
+        if pack["min_engine"] > 1:
+            raise SystemExit("official source minEngine must be 0 or 1")
+        version = pack["version"]
+        if not isinstance(version, int) or version <= 0:
+            raise SystemExit("official source version must be a positive integer")
+        notes = RELEASE_NOTES
     if obj.get("checkUpdateUrl") != "official.check.json":
         raise SystemExit("official source checkUpdateUrl must be official.check.json")
     if "v1export" in obj.get("id", "").lower() or "v1export" in obj.get("name", "").lower():
         raise SystemExit("official source must not be a v1export sample")
-    if version not in RELEASE_NOTES:
+    if version not in notes:
         raise SystemExit("CHANGELOG.md missing entry for version %d" % version)
     return version
 
 
-def build_changelog(version):
+def build_changelog(version, notes=None):
+    if notes is None:
+        notes = RELEASE_NOTES
     lines = ["# Official Rules Feed Changelog", ""]
-    for ver in sorted(RELEASE_NOTES, reverse=True):
+    for ver in sorted(notes, reverse=True):
         if ver > version:
             continue
-        entry = RELEASE_NOTES[ver]
+        entry = notes[ver]
         lines.append("## %d — %s" % (ver, entry["date"]))
         for item in entry["lines"]:
             lines.append("- %s" % item)
@@ -133,22 +218,36 @@ def build_changelog(version):
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
-def render_files(obj, version):
-    official_bytes = (
-        json.dumps(obj, ensure_ascii=False, indent=2, separators=(",", ": ")) + "\n"
-    ).encode("utf-8")
+def render_files(obj, version, feed="v1"):
+    if feed == "v2":
+        # Compact JSON keeps official-v2 under the 300 KiB target (1 MiB hard cap).
+        official_bytes = (
+            json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n"
+        ).encode("utf-8")
+        if len(official_bytes) > MAX_JSON_BYTES:
+            raise SystemExit("official v2 output exceeds 1 MiB hard cap: %d" % len(official_bytes))
+        notes = RELEASE_NOTES_V2
+        urls = OFFICIAL_FEED_URLS_V2
+        template = README_TEMPLATE_V2
+    else:
+        official_bytes = (
+            json.dumps(obj, ensure_ascii=False, indent=2, separators=(",", ": ")) + "\n"
+        ).encode("utf-8")
+        notes = RELEASE_NOTES
+        urls = OFFICIAL_FEED_URLS
+        template = README_TEMPLATE
     sha = hashlib.sha256(official_bytes).hexdigest()
     official_sha = ("%s  official.json\n" % sha).encode("utf-8")
     check_obj = {"id": obj["id"], "version": version}
     check_bytes = (
         json.dumps(check_obj, ensure_ascii=False, separators=(",", ":")) + "\n"
     ).encode("utf-8")
-    changelog_bytes = build_changelog(version).encode("utf-8")
-    readme = README_TEMPLATE.format(
-        url1=OFFICIAL_FEED_URLS[0],
-        url2=OFFICIAL_FEED_URLS[1],
-        url3=OFFICIAL_FEED_URLS[2],
-        url4=OFFICIAL_FEED_URLS[3],
+    changelog_bytes = build_changelog(version, notes).encode("utf-8")
+    readme = template.format(
+        url1=urls[0],
+        url2=urls[1],
+        url3=urls[2],
+        url4=urls[3],
         ua=RULES_FEED_USER_AGENT,
     )
     readme_bytes = readme.encode("utf-8")
@@ -184,19 +283,48 @@ def check_previous(version, official_bytes, previous_path):
         raise SystemExit("version_not_advanced: source version %d content differs from previous" % version)
 
 
+def verify_feed_dir(feed, source_path, feed_dir):
+    obj, pack = normalized_source(source_path, feed=feed)
+    version = validate_source(obj, pack, feed=feed)
+    files = render_files(obj, version, feed=feed)
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, data in files.items():
+            with open(os.path.join(tmp, name), "wb") as handle:
+                handle.write(data)
+        for name in files:
+            repo_path = os.path.join(feed_dir, name)
+            if not os.path.exists(repo_path):
+                raise SystemExit("missing feed file: %s" % repo_path)
+            with open(repo_path, "rb") as handle:
+                committed = handle.read()
+            if committed != files[name]:
+                raise SystemExit("feed file differs from deterministic output: %s" % repo_path)
+    return version, len(files["official.json"]), hashlib.sha256(files["official.json"]).hexdigest()
+
+
 def main(argv):
-    out_dir = DEFAULT_OUT
-    source_path = DEFAULT_SOURCE
+    feed = "v1"
+    out_dir = None
+    source_path = None
     previous_path = None
+    check_mode = False
     i = 0
     while i < len(argv):
         arg = argv[i]
-        if arg in ("--out", "--source", "--previous"):
+        if arg == "--check":
+            check_mode = True
+            i += 1
+        elif arg in ("--feed", "--out", "--source", "--previous"):
             if i + 1 >= len(argv):
                 sys.stderr.write("missing value for %s\n" % arg)
                 return 2
             value = argv[i + 1]
-            if arg == "--out":
+            if arg == "--feed":
+                if value not in ("v1", "v2"):
+                    sys.stderr.write("invalid --feed value (expected v1 or v2): %s\n" % value)
+                    return 2
+                feed = value
+            elif arg == "--out":
                 out_dir = value
             elif arg == "--source":
                 source_path = value
@@ -206,9 +334,24 @@ def main(argv):
         else:
             sys.stderr.write("unknown argument: %s\n" % arg)
             return 2
-    obj, pack = normalized_source(source_path)
-    version = validate_source(obj, pack)
-    files = render_files(obj, version)
+
+    if check_mode:
+        v1_ver, v1_bytes, v1_sha = verify_feed_dir("v1", DEFAULT_SOURCE, DEFAULT_OUT)
+        v2_ver, v2_bytes, v2_sha = verify_feed_dir("v2", DEFAULT_SOURCE_V2, DEFAULT_OUT_V2)
+        sys.stdout.write(
+            "rules-feed check ok: v1 (version=%d, %d bytes, sha256=%s), v2 (version=%d, %d bytes, sha256=%s)\n"
+            % (v1_ver, v1_bytes, v1_sha, v2_ver, v2_bytes, v2_sha)
+        )
+        return 0
+
+    if source_path is None:
+        source_path = DEFAULT_SOURCE_V2 if feed == "v2" else DEFAULT_SOURCE
+    if out_dir is None:
+        out_dir = DEFAULT_OUT_V2 if feed == "v2" else DEFAULT_OUT
+
+    obj, pack = normalized_source(source_path, feed=feed)
+    version = validate_source(obj, pack, feed=feed)
+    files = render_files(obj, version, feed=feed)
     if previous_path is None:
         candidate = os.path.join(out_dir, "official.json")
         if os.path.exists(candidate):
@@ -218,7 +361,7 @@ def main(argv):
     for name, data in files.items():
         with open(os.path.join(out_dir, name), "wb") as handle:
             handle.write(data)
-    sys.stdout.write("built rules-feed v%s in %s\n" % (version, out_dir))
+    sys.stdout.write("built rules-feed %s v%s in %s (%d bytes)\n" % (feed, version, out_dir, len(files["official.json"])))
     return 0
 
 

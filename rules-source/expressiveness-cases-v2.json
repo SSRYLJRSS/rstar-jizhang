@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "spec": "rule-pack-v2",
-  "description": "Synthetic expressiveness cases for rule-pack-v2: 38 mode cases mirroring rules-source/expressiveness-cases.json by caseId. Each case carries a mode-specific synthetic input (a11y node view with bounds, notice title/body, or OCR ordered lines with geometry), the v2 ruleId in rules-source/official-v2.json, the primitives/kernels that rule uses, v2Class (static expressibility classification), and the builtin ParseOutcome expectation verified field-for-field by crates/rstar-autoparse/tests/expressiveness_oracle.rs. v2Class is a static classification only; runtime equivalence is audited by V2-4B.",
+  "description": "Synthetic expressiveness cases for rule-pack-v2: 38 mode cases mirroring rules-source/expressiveness-cases.json by caseId. Each case carries a mode-specific synthetic input (a11y node view with bounds, notice title/body, or OCR ordered lines with geometry), the v2 ruleId in rules-source/official-v2.json, the primitives/kernels that rule uses, v2Class (verified via scripts/audit-v2-expressiveness.py three-way check), and the builtin ParseOutcome expectation verified field-for-field by crates/rstar-autoparse/tests/expressiveness_oracle.rs.",
   "sourceCases": "rules-source/expressiveness-cases.json",
   "rulesPack": "rules-source/official-v2.json",
   "cases": [
@@ -1441,10 +1441,10 @@
         "emit.sourcePolicy=default"
       ],
       "v2Risks": [
-        "expectedOutcome（outcome=\"emptyDraft\"、pageKind=\"Unknown\"、draft=null、errorCode=null、sourcePolicy=\"auto:mm:未识别\"）是按 v1 权威 expect（page:\"Unknown\"、draft:null、reason:null）派生的展示口径，本卡不修改 expect；该口径留待 V2-4B 的 golden/审计脚本统一。",
-        "本 case fixture 含 已退款，命中规则 when 的退款否定闸门 → when=false（no-match），与 jd.a11y.bill_detail / pdd.a11y.bill_detail 的「命中规则并 emit.empty=true」性质不同；V2-4B 需明确 a11y no-match 是否按 Unknown/draft=null（errorCode=null）比较。",
+        "V2-4B 已统一口径：本 case fixture 含 已退款，命中规则 when 的退款否定闸门 → when=false（no_match / no_rule_matched），故 expectedOutcome 修正为 outcome=\"noMatch\"、emptyDraft=false、pageKind=null、sourcePolicy=null；expect 原样保留 v1 权威值（sceneId:\"\"、page:\"Unknown\"、draft:null、reason:null）。",
+        "与 jd.a11y.bill_detail / pdd.a11y.bill_detail 的「命中规则并 emit.empty=true」（emptyDraft）不同，本例三端均按 no-match 落回 Unknown/draft=null（errorCode=null）。",
         "内置 parse_wechat_bill_detail 对已退款页返回 page=Unknown/draft=null；规则侧保留退款闸门等价语义，不改为 empty=true emit。",
-        "部分退款例外/与 receive/pay 的互斥守卫在压缩选择器预算时被简化，需 V2-4B 全分支审计。"
+        "部分退款例外/与 receive/pay 的互斥守卫在压缩选择器预算时被简化，待 V2-5 全分支 golden 进一步覆盖。"
       ],
       "input": {
         "mode": "a11y",
@@ -1573,13 +1573,13 @@
         "reason": null
       },
       "expectedOutcome": {
-        "outcome": "emptyDraft",
+        "outcome": "noMatch",
         "sceneId": "",
-        "pageKind": "Unknown",
+        "pageKind": null,
         "draft": null,
-        "emptyDraft": true,
+        "emptyDraft": false,
         "errorCode": null,
-        "sourcePolicy": "auto:mm:未识别",
+        "sourcePolicy": null,
         "fields": null
       }
     },

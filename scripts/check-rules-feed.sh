@@ -244,6 +244,115 @@ PY
 
 "${PY_CMD[@]}" scripts/audit-v1-expressiveness.py --check-official-coverage
 
+echo "== v2 feed rebuild in temp and cmp (V2-4B)"
+FEED_V2_DIR="$ROOT/rules-feed/v2"
+mkdir -p "$TMP/v2"
+"${PY_CMD[@]}" scripts/build-rules-feed.py --feed v2 --out "$TMP/v2" --previous "$FEED_V2_DIR/official.json" >/dev/null
+for name in official.json official.sha256 official.check.json CHANGELOG.md README.md release-assets.sha256; do
+  if ! cmp -s "$TMP/v2/$name" "$FEED_V2_DIR/$name"; then
+    echo "FAIL: generated v2 $name differs from rules-feed/v2/$name (run scripts/build-rules-feed.py --feed v2)"
+    exit 1
+  fi
+done
+
+echo "== v2 sha256sum -c official.sha256 / release-assets.sha256"
+(cd "$FEED_V2_DIR" && sha256sum -c official.sha256)
+(cd "$FEED_V2_DIR" && sha256sum -c release-assets.sha256)
+
+echo "== strict v2 validate"
+V2_VAL_OUT=$("${PY_CMD[@]}" skills/rstar-rule-author/scripts/validate_rule_pack.py --schema 2 "$FEED_V2_DIR/official.json" --json)
+printf '%s\n' "$V2_VAL_OUT"
+"${PY_CMD[@]}" - "$V2_VAL_OUT" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])
+if not data.get("ok"):
+    raise SystemExit("v2 validate not ok: %r" % (data,))
+PY
+
+echo "== v2 feed assertions"
+"${PY_CMD[@]}" - <<'PY'
+import hashlib, json
+from pathlib import Path
+
+root = Path(".")
+feed = root / "rules-feed" / "v2"
+src = root / "rules-source" / "official-v2.json"
+expected_urls = [
+    "https://cdn.jsdelivr.net/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v2/official.json",
+    "https://cdn.jsdmirror.com/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v2/official.json",
+    "https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v2/official.json",
+    "https://gh-proxy.com/https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v2/official.json",
+]
+
+official_bytes = (feed / "official.json").read_bytes()
+if len(official_bytes) > 1024 * 1024:
+    raise SystemExit("rules-feed/v2/official.json exceeds 1 MiB hard cap: %d" % len(official_bytes))
+if official_bytes != src.read_bytes():
+    raise SystemExit("rules-feed/v2/official.json bytes differ from rules-source/official-v2.json")
+
+official_text = official_bytes.decode("utf-8")
+if "v1export" in official_text.lower():
+    raise SystemExit("rules-feed/v2/official.json must not be a v1export sample")
+official = json.loads(official_text)
+if official.get("id") != "rstar.official":
+    raise SystemExit("v2 official.json id must be rstar.official")
+if official.get("schema") != 2 or official.get("minEngine") != 2:
+    raise SystemExit("v2 official.json schema/minEngine must be 2")
+if not isinstance(official.get("version"), int) or official["version"] < 2:
+    raise SystemExit("v2 official.json version must be integer >= 2")
+if official.get("checkUpdateUrl") != "official.check.json":
+    raise SystemExit("v2 official.json checkUpdateUrl mismatch")
+
+apps = official.get("apps") or []
+if len(apps) != 10:
+    raise SystemExit("v2 official.json expected 10 apps, got %d" % len(apps))
+if apps[0].get("packageNames") != ["com.eg.android.AlipayGphone"]:
+    raise SystemExit("v2 official.json apps[0] must be alipay")
+if apps[1].get("packageNames") != ["com.mybank.android.phone"]:
+    raise SystemExit("v2 official.json apps[1] must be mybank")
+scenes = sum(len(app.get("scenes") or []) for app in apps)
+rules = sum(len(app.get("rules") or []) for app in apps)
+if scenes != 29:
+    raise SystemExit("v2 official.json expected 29 scenes, got %d" % scenes)
+if rules > 200 or rules != 38:
+    raise SystemExit("v2 official.json expected 38 rules (<=200), got %d" % rules)
+
+check = json.loads((feed / "official.check.json").read_text(encoding="utf-8"))
+if set(check.keys()) != {"id", "version"} or check["id"] != official["id"] or check["version"] != official["version"]:
+    raise SystemExit("v2 official.check.json must contain only id/version matching official.json")
+
+readme = (feed / "README.md").read_text(encoding="utf-8")
+for url in expected_urls:
+    if url not in readme:
+        raise SystemExit("v2 README.md missing URL: %s" % url)
+if "rules-feed-v2" not in readme:
+    raise SystemExit("v2 README.md missing Release tag rules-feed-v2")
+
+manifest = (feed / "release-assets.sha256").read_text(encoding="utf-8").strip().splitlines()
+expected_names = ["official.json", "official.sha256", "official.check.json", "CHANGELOG.md", "README.md"]
+if len(manifest) != len(expected_names):
+    raise SystemExit("v2 release-assets.sha256 must list 5 files")
+seen = []
+for line in manifest:
+    parts = line.split("  ", 1)
+    if len(parts) != 2:
+        raise SystemExit("bad v2 release-assets.sha256 line: %r" % line)
+    digest, name = parts
+    seen.append(name)
+    actual = hashlib.sha256((feed / name).read_bytes()).hexdigest()
+    if actual != digest:
+        raise SystemExit("v2 release asset hash mismatch for %s" % name)
+if seen != expected_names:
+    raise SystemExit("v2 release asset names/order mismatch: %r" % seen)
+
+print("rules-feed v2 local checks ok: %d apps, %d scenes, %d rules, version %d, %d bytes (%.1f KiB)" % (
+    len(apps), scenes, rules, official["version"], len(official_bytes), len(official_bytes) / 1024.0
+))
+PY
+
+echo "== v2 expressiveness audit --check"
+"${PY_CMD[@]}" scripts/audit-v2-expressiveness.py --check
+
 if [ "$MODE" = "remote" ]; then
   echo "== remote GET-only check (fixed User-Agent, 4 mirrors + Release assets)"
   UA="Rstar-Android (SSRYLJRSS/rstar-jizhang)"
