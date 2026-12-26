@@ -2,8 +2,7 @@
 
 > **V2-5F2 更新（修复后）**：37 项差异已修复并落地到规则包 v3；黄金回放 191/191 PASS，已接入 `scripts/gate.sh` 与 `scripts/check-rules-feed.sh`，最终哈希、独立复跑与边界见 §7。以下 §1–§6 保留修复前基线记录，不代表当前状态。
 >
-> **状态：阻塞上报（未提交 / 未接入 `gate.sh` 与 `check-rules-feed.sh`）**。  
-> 黄金生成器幂等性已通过，38/38 基准场景与 19/21 既有 fixture 通过，但全分支重放暴露 **37/191 真实差异**（含 `fixture21.douyin_yuefu_repay` 误记、`ocr_pos.shuffled_rows_geometry_sort` 引擎未按几何排序、`ocr_neg.failed_page` 错误码偏移及 V2-4A 点名的长尾缺口）。按任务要求不改 `official-v2.json`/引擎/期望、不删用例、不提交失败测试，在此完整落盘上报。
+> **历史基线状态（修复前；当前状态以顶部 V2-5F2 更新与 §7 为准）**：37 项差异已在 V2-5F1/F2 修复并落地到规则包 v3；黄金回放 191/191 PASS，已接入 `scripts/gate.sh` 与 `scripts/check-rules-feed.sh`。
 
 ## 1. 黄金来源、基线与哈希
 
@@ -17,7 +16,7 @@
 | 重放测试 | `crates/rstar-autoparse/tests/official_feed_golden.rs`（仅调公共 API，不调用内置解析） |
 | 幂等性校验 | 连续两次生成逐字节 `cmp -s` → `IDEMPOTENT_OK` |
 | 基线诊断说明 | `b2586fc9` 的 `parse_ocr_with_overrides` 已返回真实 `OcrParsed.{rule_id,min_conf_permille,notes}`；`ocr::parse_ocr_candidates_with_diag` 为 V2-2 I4 新增，在 `official_feed_golden.rs` 重放 v2 时同步比对 `OcrEvalDiag` |
-| 第二人复跑记录 | **待复核**（阻塞项闭环后再安排独立复跑并记录 SHA） |
+| 第二人复跑记录 | codex 与 opencode2 两路只读独立复跑 `gen-official-feed-golden.sh`，均输出 191 用例 / 300,142 B / SHA-256 `13da1ad806929ed9ab5d106c8d1cad813bf0e9661439d6209636fbc2ac879078`，与冻结黄金逐字节一致；F2 两路复核均 APPROVE（2026-12-26） |
 
 ### 复现命令
 
@@ -182,7 +181,7 @@ cargo test -p rstar-autoparse --test official_feed_golden
 | 生成基线提交 | `b2586fc979f2064d8a98f64e4406276d53d9bc6a`（脚本锁定并校验存在） |
 | 规则包 `rules-source/official-v2.json` | version 3，10 应用 / 29 场景 / 38 规则，304,862 bytes（< 300 KiB），SHA-256 `d226a6c6fb3c3b2ef9ed020564f044b8a87f8c397e3a92f16a1340af228036b1` |
 | 生成器复跑（作者） | `bash scripts/gen-official-feed-golden.sh --out <TMPDIR>/g1.json` 与 `g2.json` 两次均输出 SHA-256 `13da1ad806929ed9ab5d106c8d1cad813bf0e9661439d6209636fbc2ac879078`，`cmp` 幂等且与冻结黄金逐字节一致（`IDEMPOTENT_OK`、`MATCHES_FROZEN`）；临时目录已清理 |
-| 第二人复核 | 独立复跑与 SHA 复核 **待补** |
+| 第二人复核 | codex + opencode2 两路只读独立复跑，生成 SHA-256 同为 `13da1ad806929ed9ab5d106c8d1cad813bf0e9661439d6209636fbc2ac879078`；两路复核结论均为 APPROVE（无阻塞，2026-12-26） |
 
 ### 7.2 回放与静态断言结果
 
