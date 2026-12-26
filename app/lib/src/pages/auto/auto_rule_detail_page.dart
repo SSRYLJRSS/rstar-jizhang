@@ -10,6 +10,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../design/components/app_card.dart';
+import '../../design/components/empty_state.dart';
 import '../../design/components/section_header.dart';
 import '../../design/tokens.dart';
 import '../../l10n.dart';
@@ -292,6 +293,14 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
+    if (!appHasActiveRules(_app)) {
+      return Scaffold(
+        appBar: AppBar(title: Text(ruleAppDisplayName(_app, s))),
+        body: ResponsiveBody(
+          child: EmptyState(message: s.autoRulesNoneAvailable),
+        ),
+      );
+    }
     final locale = Localizations.localeOf(context).languageCode;
     return Scaffold(
       appBar: AppBar(title: Text(ruleAppDisplayName(_app, s))),

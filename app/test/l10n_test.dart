@@ -283,6 +283,10 @@ void main() {
       'autoRulesInstalledCheckFailed': (s) => s.autoRulesInstalledCheckFailed,
       'autoRulesAppsTruncated': (s) => s.autoRulesAppsTruncated,
       'autoRulesEmpty': (s) => s.autoRulesEmpty,
+      'autoRulesNoneAvailable': (s) => s.autoRulesNoneAvailable,
+      'autoRulesNoneAvailableDetail': (s) => s.autoRulesNoneAvailableDetail,
+      'autoRulesNoRuleSummary': (s) => s.autoRulesNoRuleSummary,
+      'autoRulesOpenSubscriptions': (s) => s.autoRulesOpenSubscriptions,
       'autoRulesOverridesWriteFailed': (s) => s.autoRulesOverridesWriteFailed,
       'autoRulesOverridesTooLarge': (s) => s.autoRulesOverridesTooLarge,
       'autoRulesScenesTitle': (s) => s.autoRulesScenesTitle,
@@ -426,8 +430,20 @@ void main() {
       en.autoRulesIgnoreVersionHintNone,
       'Current rules have no version limit',
     );
+    expect(zh.autoRulesNoneAvailable, '当前没有可用规则，不会自动生成账单');
+    expect(
+      en.autoRulesNoneAvailable,
+      'No rules are available; entries will not be generated automatically',
+    );
     // 精确删除确认文案（任务验收）。
-    expect(zh.autoSubDeleteConfirm, '删除这个订阅会移除它的规则；你为场景保存的开关设置会保留，不会影响内置规则设置。');
+    expect(
+      zh.autoSubDeleteConfirm,
+      '删除这个订阅会移除它提供的规则；你为场景保存的开关设置会保留。系统采集开关和自定义覆盖不会生成规则。',
+    );
+    expect(
+      en.autoSubDeleteConfirm,
+      'Deleting this subscription removes the rules it provides. Your per-scene switches are kept. System capture switches and custom overrides do not generate rules.',
+    );
   });
 
   test('ADR-0082 M5 备份规则文案键中英齐全、静态无占位', () {

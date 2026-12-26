@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use rstar_autoparse::ocr::{OcrCandidates, OcrInput, OcrLine, OCR_RULES};
+use rstar_autoparse::ocr::{OcrCandidates, OcrInput, OcrLine};
 use rstar_autoparse::overrides::{Overrides, SceneOverride};
 use rstar_autoparse::source_priority::{is_valid_pkg_key, ordered_packs, preferred_pack_for};
 use rstar_autoparse::v1json::{self, JsonValue};
@@ -300,7 +300,7 @@ fn source_priority_ocr_cases() {
             hour: 12,
         };
         let candidates = OcrCandidates {
-            builtin: OCR_RULES,
+            builtin: &[],
             subscriptions: &packs,
             preferred_pack_id: preferred,
         };

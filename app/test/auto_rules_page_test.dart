@@ -148,6 +148,40 @@ RuleAppDto _alipayApp() => ruleAppDto(
   ],
 );
 
+const List<String> _systemAppKeys = <String>[
+  'alipay',
+  'wechat',
+  'jd',
+  'taobao',
+  'meituan',
+  'pdd',
+  'dcep',
+  'unionpay',
+  'douyin',
+  'mybank',
+];
+
+RuleAppDto _systemApp(String key) => RuleAppDto(
+  key: key,
+  packages: <String>['com.example.$key'],
+  probePackages: <String>['com.example.$key'],
+  overrideKeys: <String>['com.example.$key'],
+  watched: true,
+  visibleInAppTab: true,
+  activeModes: const <RuleModeDto>[],
+  hasVersionConstraints: false,
+  ignoreVersion: false,
+  builtin: true,
+  versionGroups: const <RuleVersionGroupDto>[],
+  versionGroupFallback: false,
+  scenes: const <RuleSceneDto>[],
+);
+
+List<AutoAppDto> _systemAutoApps() => <AutoAppDto>[
+  for (final key in _systemAppKeys)
+    AutoAppDto(key: key, pkgs: <String>['com.example.$key'], enabled: true),
+];
+
 RuleAppDto _officialSubApp() => ruleAppDto(
   key: 'rstar.official.app',
   packages: const <String>['com.example.app'],
@@ -282,6 +316,166 @@ void main() {
       tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
       0,
     );
+  });
+
+  testWidgets('应用页签：10 个系统空壳行在安装前后都显示无规则状态且不进入空白详情', (tester) async {
+    _tallSurface(tester);
+    final rules = FakeAutoRulesGateway(
+      catalog: catalogDto(<RuleAppDto>[
+        for (final key in _systemAppKeys) _systemApp(key),
+      ]),
+      match: const InstalledMatchResult(order: _systemAppKeys),
+      autoApps: _systemAutoApps(),
+    );
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(
+          rulesGateway: rules,
+          subscriptionGateway: FakeAutoSubscriptionGateway(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_no_rules_card')),
+      findsOneWidget,
+    );
+    expect(find.text(zh.autoRulesNoneAvailable), findsOneWidget);
+    expect(find.text(zh.autoRulesNoneAvailableDetail), findsOneWidget);
+    expect(find.text(zh.autoRulesNoRuleSummary), findsNWidgets(10));
+    expect(find.text(zh.autoRulesNotInstalledSection), findsOneWidget);
+    expect(find.text(zh.autoRulesInstalledSection), findsNothing);
+    for (final key in _systemAppKeys) {
+      expect(
+        find.byKey(ValueKey<String>('auto_rule_app_$key')),
+        findsOneWidget,
+      );
+    }
+    expect(
+      find.byKey(const ValueKey<String>('auto_app_switch_wechat')),
+      findsOneWidget,
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rule_app_wechat')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(AutoRuleDetailPage), findsNothing);
+    expect(
+      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+      1,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_import_file')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_import_link')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const ValueKey<String>('auto_rules_tab_apps')));
+    await tester.pumpAndSettle();
+    rules.match = InstalledMatchResult(
+      order: _systemAppKeys,
+      apps: <String, InstalledAppStatus>{
+        for (final key in _systemAppKeys)
+          key: InstalledAppStatus(key: key, installed: true),
+      },
+    );
+    final refresh = tester.state<RefreshIndicatorState>(
+      find.byType(RefreshIndicator).first,
+    );
+    // ignore: unawaited_futures
+    refresh.show();
+    await tester.pumpAndSettle();
+
+    expect(find.text(zh.autoRulesInstalledSection), findsOneWidget);
+    expect(find.text(zh.autoRulesNotInstalledSection), findsNothing);
+    expect(find.text(zh.autoRulesNoRuleSummary), findsNWidgets(10));
+    expect(find.text(zh.autoRulesNoneAvailable), findsOneWidget);
+    for (final key in _systemAppKeys) {
+      expect(
+        find.byKey(ValueKey<String>('auto_rule_app_$key')),
+        findsOneWidget,
+      );
+    }
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_open_subscriptions')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+      1,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_import_file')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_import_link')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('无规则 CTA 打开订阅并走真实文件导入回调，导入后仍保持无规则诚实状态', (tester) async {
+    _tallSurface(tester);
+    final dir = Directory.systemTemp.createTempSync('rstar-no-rules-import-');
+    addTearDown(() {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
+    final file = File('${dir.path}${Platform.pathSeparator}offline.json')
+      ..writeAsBytesSync(syntheticPackBytes(name: '离线规则'));
+    final subs = FakeAutoSubscriptionGateway()
+      ..picked = PickedFile(path: file.path, name: 'offline.json');
+    final rules = FakeAutoRulesGateway(
+      catalog: catalogDto(<RuleAppDto>[_systemApp('wechat')]),
+      match: const InstalledMatchResult(order: <String>['wechat']),
+      autoApps: const <AutoAppDto>[
+        AutoAppDto(
+          key: 'wechat',
+          pkgs: <String>['com.example.wechat'],
+          enabled: true,
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      _app(AutoRulesPage(rulesGateway: rules, subscriptionGateway: subs)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text(zh.autoRulesNoneAvailable), findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_open_subscriptions')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(AutoRuleDetailPage), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_import_file')),
+      findsOneWidget,
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_import_file')),
+    );
+    await _pumpFileIo(tester);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_file_confirm')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(subs.imports, hasLength(1));
+    expect(subs.imports.single.kind, 'file');
+    expect(subs.imports.single.fileName, 'offline.json');
+    expect(
+      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+      0,
+    );
+    expect(find.byType(AutoRuleDetailPage), findsNothing);
+    expect(find.text(zh.autoRulesNoneAvailable), findsOneWidget);
+    expect(rules.loadCalls, greaterThanOrEqualTo(2));
   });
 
   testWidgets('订阅页监听总开关：即时切换 banner、链接导入与更新入口禁用', (tester) async {
@@ -1252,10 +1446,7 @@ void main() {
     await tester.tap(find.text(zh.autoSubMenuDelete));
     await tester.pumpAndSettle();
     expect(find.text(zh.autoSubDeleteTitle), findsOneWidget);
-    expect(
-      find.text('删除这个订阅会移除它的规则；你为场景保存的开关设置会保留，不会影响内置规则设置。'),
-      findsOneWidget,
-    );
+    expect(find.text(zh.autoSubDeleteConfirm), findsOneWidget);
     await tester.tap(find.text(zh.cancel));
     await tester.pumpAndSettle();
     expect(subs.deletes, isEmpty);

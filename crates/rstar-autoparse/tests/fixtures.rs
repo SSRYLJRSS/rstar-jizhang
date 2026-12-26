@@ -19,7 +19,14 @@
 use std::fs;
 use std::path::PathBuf;
 
-use rstar_autoparse::{parse, parse_notification, PageInput};
+use rstar_autoparse::overrides::Overrides;
+use rstar_autoparse::v1json::{parse_raw, MAX_JSON_BYTES};
+use rstar_autoparse::v1rules::compile_pack;
+use rstar_autoparse::v2compile::compile_v2_pack;
+use rstar_autoparse::{
+    parse_candidates_with_overrides, parse_notification_candidates_with_overrides, PageInput,
+    RuleCandidates, VersionInfo,
+};
 use rstar_core::BillKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,25 +140,57 @@ fn fixture_paths() -> Vec<PathBuf> {
     out
 }
 
+fn official_v2_pack() -> rstar_autoparse::V1RulePack {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("rules-source")
+        .join("official-v2.json");
+    let raw = fs::read(&path).unwrap_or_else(|e| panic!("读取 {path:?} 失败: {e}"));
+    let doc = parse_raw(&raw, MAX_JSON_BYTES).expect("parse official-v2.json");
+    compile_v2_pack(&doc).expect("compile official-v2.json v2 AST");
+    let pack = compile_pack(&doc).expect("compile official-v2.json rule pack");
+    assert_eq!(pack.schema, 2, "official-v2.json must compile as schema 2");
+    pack
+}
+
 #[test]
 fn fixtures_match_expectations() {
+    let pack = official_v2_pack();
+    let subscriptions = [pack];
+    let candidates = RuleCandidates {
+        builtin: None,
+        subscriptions: &subscriptions,
+        preferred_pack_id: None,
+    };
+    let overrides = Overrides::empty();
     let mut failures = Vec::new();
     for path in fixture_paths() {
         let fx = parse_fixture(&path);
         let out = match fx.channel {
-            Channel::Page => parse(PageInput {
-                version: rstar_autoparse::VersionInfo::default(),
-                package: &fx.package,
-                activity: &fx.activity,
-                texts: &fx.texts,
-                now_ms: 1_760_000_000_000,
-                utc_offset_ms: 0,
-                hour: 12,
-                extra_ali_activities: &[],
-            }),
-            Channel::Notification => {
-                parse_notification(&fx.package, &fx.texts, 1_760_000_000_000, 12)
-            }
+            Channel::Page => parse_candidates_with_overrides(
+                PageInput {
+                    version: VersionInfo::default(),
+                    package: &fx.package,
+                    activity: &fx.activity,
+                    texts: &fx.texts,
+                    now_ms: 1_760_000_000_000,
+                    utc_offset_ms: 0,
+                    hour: 12,
+                    extra_ali_activities: &[],
+                },
+                &candidates,
+                &overrides,
+            ),
+            Channel::Notification => parse_notification_candidates_with_overrides(
+                &fx.package,
+                &fx.texts,
+                1_760_000_000_000,
+                12,
+                VersionInfo::default(),
+                &candidates,
+                &overrides,
+            ),
         };
         let mut fail =
             |msg: String| failures.push(format!("{} ({}): {msg}", fx.name, path.display()));

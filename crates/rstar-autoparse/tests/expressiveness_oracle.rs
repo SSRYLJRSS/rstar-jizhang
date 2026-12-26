@@ -1,25 +1,67 @@
 //! Expressiveness audit oracle (Item 77-A B1/B2).
 //!
-//! Runs the real built-in `rstar-autoparse` entry points (a11y / notice / ocr)
-//! against every case in `rules-source/expressiveness-cases.json` and verifies
-//! field-for-field agreement with `expect`, plus `catalog::SCENES` rule ID
-//! validity. Zero external dependencies (reuses `v1json::parse_raw`).
+//! Replays the frozen synthetic cases through the official v2 rule pack using
+//! public AST/runtime APIs. It compares the historical expectations stored in
+//! `rules-source/expressiveness-cases.json` and emits the same 38
+//! `ORACLE_JSON:` records consumed by the frozen v1 audit script.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::print_stdout)]
 
-use rstar_autoparse::catalog::{RuleMode, SCENES};
-use rstar_autoparse::ocr::{parse_ocr, OcrInput, OcrLine};
-use rstar_autoparse::v1json::{parse_raw, JsonValue, MAX_JSON_BYTES};
-use rstar_autoparse::{parse, parse_notification, PageInput, PageKind, VersionInfo};
-use rstar_core::BillKind;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-fn cases_path() -> PathBuf {
+use rstar_autoparse::ocr::{parse_ocr_candidates_with_diag, OcrCandidates, OcrInput, OcrLine};
+use rstar_autoparse::overrides::Overrides;
+use rstar_autoparse::v1json::{parse_raw, JsonValue, MAX_JSON_BYTES};
+use rstar_autoparse::v1rules::{compile_pack, V1RulePack};
+use rstar_autoparse::v2compile::compile_v2_pack;
+use rstar_autoparse::{
+    parse_candidates_with_overrides, parse_notification_candidates_with_overrides, PageInput,
+    PageKind, RuleCandidates, VersionInfo,
+};
+use rstar_core::BillKind;
+
+fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..")
+}
+
+fn official_v2_path() -> PathBuf {
+    repo_root().join("rules-source").join("official-v2.json")
+}
+
+fn cases_v1_path() -> PathBuf {
+    repo_root()
         .join("rules-source")
         .join("expressiveness-cases.json")
+}
+
+fn cases_v2_path() -> PathBuf {
+    repo_root()
+        .join("rules-source")
+        .join("expressiveness-cases-v2.json")
+}
+
+fn load_official_v2_pack() -> (V1RulePack, usize) {
+    let raw = std::fs::read(official_v2_path()).expect("read official-v2.json");
+    let doc = parse_raw(&raw, MAX_JSON_BYTES).expect("parse official-v2.json");
+    let apps = doc
+        .get("apps")
+        .and_then(JsonValue::as_array)
+        .expect("official-v2.json apps missing");
+    let rule_count = apps
+        .iter()
+        .map(|app| {
+            app.get("rules")
+                .and_then(JsonValue::as_array)
+                .map_or(0, |rules| rules.len())
+        })
+        .sum();
+    compile_v2_pack(&doc).expect("compile official-v2.json v2 AST");
+    let pack = compile_pack(&doc).expect("compile official-v2.json rule pack");
+    assert_eq!(pack.schema, 2, "official-v2.json must compile as schema 2");
+    (pack, rule_count)
 }
 
 fn json_escape(s: &str) -> String {
@@ -157,35 +199,8 @@ fn canonical_expect_from_json(val: &JsonValue) -> String {
     expect_to_json(scene_id, page, draft, reason)
 }
 
-fn mode_from_str(mode: &str) -> RuleMode {
-    match mode {
-        "a11y" => RuleMode::A11y,
-        "notice" => RuleMode::Notice,
-        "ocr" => RuleMode::Ocr,
-        other => panic!("unknown mode: {other}"),
-    }
-}
-
-fn run_builtin_case(case: &JsonValue) -> String {
-    let fixture = case.get("fixture").expect("fixture missing");
-    let mode = fixture.get("mode").and_then(JsonValue::as_str).unwrap();
-    let package = fixture.get("package").and_then(JsonValue::as_str).unwrap();
-    let activity = fixture
-        .get("activity")
-        .and_then(JsonValue::as_str)
-        .unwrap_or("");
-    let version_name = fixture
-        .get("versionName")
-        .and_then(JsonValue::as_str)
-        .filter(|s| !s.is_empty());
-    let version_code = fixture.get("versionCode").and_then(JsonValue::as_i64);
-    let now_ms = fixture.get("nowMs").and_then(JsonValue::as_i64).unwrap();
-    let hour = fixture.get("hour").and_then(JsonValue::as_i64).unwrap() as u32;
-    let utc_offset_ms = fixture
-        .get("utcOffsetMs")
-        .and_then(JsonValue::as_i64)
-        .unwrap_or(0);
-    let texts: Vec<String> = fixture
+fn fixture_texts(container: &JsonValue) -> Vec<String> {
+    container
         .get("texts")
         .and_then(JsonValue::as_array)
         .map(|arr| {
@@ -193,20 +208,81 @@ fn run_builtin_case(case: &JsonValue) -> String {
                 .map(|v| v.as_str().unwrap().to_string())
                 .collect()
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+fn fixture_lines(container: &JsonValue) -> Vec<OcrLine> {
+    container
+        .get("lines")
+        .and_then(JsonValue::as_array)
+        .map(|arr| {
+            arr.iter()
+                .map(|item| OcrLine {
+                    text: item
+                        .get("text")
+                        .and_then(JsonValue::as_str)
+                        .unwrap()
+                        .to_string(),
+                    left: item.get("left").and_then(JsonValue::as_i64).unwrap() as i32,
+                    top: item.get("top").and_then(JsonValue::as_i64).unwrap() as i32,
+                    right: item.get("right").and_then(JsonValue::as_i64).unwrap() as i32,
+                    bottom: item.get("bottom").and_then(JsonValue::as_i64).unwrap() as i32,
+                    conf_permille: item
+                        .get("confPermille")
+                        .and_then(JsonValue::as_i64)
+                        .unwrap() as i32,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn run_v2_case(case: &JsonValue, subs: &[V1RulePack], overrides: &Overrides) -> String {
+    let input = case.get("input").expect("input missing");
+    let mode = input.get("mode").and_then(JsonValue::as_str).unwrap();
+    let package = input.get("package").and_then(JsonValue::as_str).unwrap();
+    let activity = input
+        .get("activity")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("");
+    let version_name = input
+        .get("versionName")
+        .and_then(JsonValue::as_str)
+        .filter(|s| !s.is_empty());
+    let version_code = input.get("versionCode").and_then(JsonValue::as_i64);
+    let now_ms = input
+        .get("nowMs")
+        .and_then(JsonValue::as_i64)
+        .expect("nowMs missing");
+    let hour = input.get("hour").and_then(JsonValue::as_i64).unwrap() as u32;
+    let utc_offset_ms = input
+        .get("utcOffsetMs")
+        .and_then(JsonValue::as_i64)
+        .unwrap_or(0);
+    let version = VersionInfo::normalized(version_name, version_code);
 
     match mode {
         "a11y" => {
-            let outcome = parse(PageInput {
-                package,
-                activity,
-                version: VersionInfo::normalized(version_name, version_code),
-                texts: &texts,
-                now_ms,
-                utc_offset_ms,
-                hour,
-                extra_ali_activities: &[],
-            });
+            let texts = fixture_texts(input.get("a11y").expect("a11y input missing"));
+            let candidates = RuleCandidates {
+                builtin: None,
+                subscriptions: subs,
+                preferred_pack_id: None,
+            };
+            let outcome = parse_candidates_with_overrides(
+                PageInput {
+                    package,
+                    activity,
+                    version,
+                    texts: &texts,
+                    now_ms,
+                    utc_offset_ms,
+                    hour,
+                    extra_ali_activities: &[],
+                },
+                &candidates,
+                overrides,
+            );
             let draft = outcome.draft.as_ref().map(|d| {
                 (
                     kind_name(d.kind),
@@ -229,7 +305,21 @@ fn run_builtin_case(case: &JsonValue) -> String {
             )
         }
         "notice" => {
-            let outcome = parse_notification(package, &texts, now_ms, hour);
+            let texts = fixture_texts(input.get("notice").expect("notice input missing"));
+            let candidates = RuleCandidates {
+                builtin: None,
+                subscriptions: subs,
+                preferred_pack_id: None,
+            };
+            let outcome = parse_notification_candidates_with_overrides(
+                package,
+                &texts,
+                now_ms,
+                hour,
+                version,
+                &candidates,
+                overrides,
+            );
             let draft = outcome.draft.as_ref().map(|d| {
                 (
                     kind_name(d.kind),
@@ -252,57 +342,44 @@ fn run_builtin_case(case: &JsonValue) -> String {
             )
         }
         "ocr" => {
-            let lines: Vec<OcrLine> = fixture
-                .get("lines")
-                .and_then(JsonValue::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .map(|item| OcrLine {
-                            text: item
-                                .get("text")
-                                .and_then(JsonValue::as_str)
-                                .unwrap()
-                                .to_string(),
-                            left: item.get("left").and_then(JsonValue::as_i64).unwrap() as i32,
-                            top: item.get("top").and_then(JsonValue::as_i64).unwrap() as i32,
-                            right: item.get("right").and_then(JsonValue::as_i64).unwrap() as i32,
-                            bottom: item.get("bottom").and_then(JsonValue::as_i64).unwrap() as i32,
-                            conf_permille: item
-                                .get("confPermille")
-                                .and_then(JsonValue::as_i64)
-                                .unwrap() as i32,
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            let result = parse_ocr(&OcrInput {
-                package,
-                version: VersionInfo::normalized(version_name, version_code),
-                lines: &lines,
-                now_ms,
-                utc_offset_ms,
-                hour,
-            });
-            match result {
-                Ok(parsed) => {
-                    let o = &parsed.outcome;
-                    let draft = o.draft.as_ref().map(|d| {
+            let lines = fixture_lines(input.get("ocr").expect("ocr input missing"));
+            let candidates = OcrCandidates {
+                builtin: &[],
+                subscriptions: subs,
+                preferred_pack_id: None,
+            };
+            match parse_ocr_candidates_with_diag(
+                &OcrInput {
+                    package,
+                    version,
+                    lines: &lines,
+                    now_ms,
+                    utc_offset_ms,
+                    hour,
+                },
+                &candidates,
+                overrides,
+            ) {
+                Ok(result) => {
+                    let parsed = &result.parsed;
+                    let outcome = &parsed.outcome;
+                    let draft = outcome.draft.as_ref().map(|d| {
                         (
                             kind_name(d.kind),
                             d.amount,
                             d.occurred_at,
                             d.note.as_str(),
-                            o.merchant.as_deref().unwrap_or(""),
-                            o.account_name.as_deref().unwrap_or(""),
-                            o.target_account_name.as_deref().unwrap_or(""),
-                            o.category_name.as_deref().unwrap_or(""),
-                            o.order_id.as_deref(),
+                            outcome.merchant.as_deref().unwrap_or(""),
+                            outcome.account_name.as_deref().unwrap_or(""),
+                            outcome.target_account_name.as_deref().unwrap_or(""),
+                            outcome.category_name.as_deref().unwrap_or(""),
+                            outcome.order_id.as_deref(),
                             Some(parsed.currency.as_str()),
                         )
                     });
                     expect_to_json(
                         parsed.scene_id.as_str(),
-                        Some(page_name(o.page)),
+                        Some(page_name(outcome.page)),
                         draft,
                         None,
                     )
@@ -315,50 +392,44 @@ fn run_builtin_case(case: &JsonValue) -> String {
 }
 
 #[test]
-fn expressiveness_cases_match_real_builtin_oracle() {
-    let raw = std::fs::read(cases_path()).expect("read expressiveness-cases.json");
-    let doc = parse_raw(&raw, MAX_JSON_BYTES).expect("parse expressiveness-cases.json");
-    let cases = doc
+fn expressiveness_cases_match_official_v2_ast_replay() {
+    let (pack, rule_count) = load_official_v2_pack();
+    assert_eq!(rule_count, 38, "official-v2.json rule count");
+    let subs = [pack];
+
+    let v1_raw = std::fs::read(cases_v1_path()).expect("read expressiveness-cases.json");
+    let v1_doc = parse_raw(&v1_raw, MAX_JSON_BYTES).expect("parse expressiveness-cases.json");
+    let v1_cases = v1_doc
         .get("cases")
         .and_then(JsonValue::as_array)
-        .expect("cases array missing");
-    let dump = std::env::var("RSTAR_ORACLE_DUMP").as_deref() == Ok("1");
-    let mut mismatches = Vec::new();
-    let mut catalog_errors = Vec::new();
-    let mut total_catalog_rules = 0usize;
-    for scene in SCENES {
-        total_catalog_rules += scene.rules.len();
-    }
-    assert_eq!(
-        cases.len(),
-        total_catalog_rules,
-        "cases count must match catalog::SCENES total rule entries"
-    );
+        .expect("v1 cases array missing");
+    let expected_by_id: BTreeMap<&str, String> = v1_cases
+        .iter()
+        .map(|case| {
+            let case_id = case.get("caseId").and_then(JsonValue::as_str).unwrap();
+            let expected = canonical_expect_from_json(case.get("expect").expect("expect missing"));
+            (case_id, expected)
+        })
+        .collect();
+    assert_eq!(expected_by_id.len(), 38, "frozen v1 case count");
 
+    let v2_raw = std::fs::read(cases_v2_path()).expect("read expressiveness-cases-v2.json");
+    let v2_doc = parse_raw(&v2_raw, MAX_JSON_BYTES).expect("parse expressiveness-cases-v2.json");
+    let cases = v2_doc
+        .get("cases")
+        .and_then(JsonValue::as_array)
+        .expect("v2 cases array missing");
+    assert_eq!(cases.len(), expected_by_id.len(), "v2/v1 case count");
+
+    let dump = std::env::var("RSTAR_ORACLE_DUMP").as_deref() == Ok("1");
+    let overrides = Overrides::empty();
+    let mut mismatches = Vec::new();
     for case in cases {
         let case_id = case.get("caseId").and_then(JsonValue::as_str).unwrap();
-        let scene_id = case.get("sceneId").and_then(JsonValue::as_str).unwrap();
-        let mode = case.get("mode").and_then(JsonValue::as_str).unwrap();
-        let rule_id = case
-            .get("builtinRuleId")
-            .and_then(JsonValue::as_str)
-            .unwrap();
-        let expected_mode = mode_from_str(mode);
-        let found = SCENES.iter().any(|scene| {
-            scene.id == scene_id
-                && scene
-                    .rules
-                    .iter()
-                    .any(|r| r.rule_id == rule_id && r.mode == expected_mode)
-        });
-        if !found {
-            catalog_errors.push(format!(
-                "{case_id}: {rule_id} ({scene_id}/{mode}) not in catalog::SCENES"
-            ));
-        }
-
-        let actual_json = run_builtin_case(case);
-        let expected_json = canonical_expect_from_json(case.get("expect").expect("expect missing"));
+        let actual_json = run_v2_case(case, &subs, &overrides);
+        let expected_json = expected_by_id
+            .get(case_id)
+            .unwrap_or_else(|| panic!("missing frozen expectation for {case_id}"));
         if dump {
             println!(
                 "ORACLE_JSON:{{\"caseId\":{},\"expect\":{}}}",
@@ -366,7 +437,7 @@ fn expressiveness_cases_match_real_builtin_oracle() {
                 actual_json
             );
         }
-        if actual_json != expected_json {
+        if &actual_json != expected_json {
             mismatches.push(format!(
                 "{case_id}:\n  expected: {expected_json}\n  actual:   {actual_json}"
             ));
@@ -374,86 +445,9 @@ fn expressiveness_cases_match_real_builtin_oracle() {
     }
 
     assert!(
-        catalog_errors.is_empty(),
-        "catalog rule id mismatches:\n{}",
-        catalog_errors.join("\n")
-    );
-    assert!(
         mismatches.is_empty(),
-        "builtin oracle mismatches ({}):\n{}",
+        "official v2 oracle mismatches ({}):\n{}",
         mismatches.len(),
         mismatches.join("\n")
     );
-}
-
-#[test]
-fn partial_v1_counterexamples_confirm_builtin_divergence() {
-    let run = |pkg: &str, texts: &[&str]| {
-        let owned: Vec<String> = texts.iter().map(|s| (*s).to_string()).collect();
-        parse(PageInput {
-            package: pkg,
-            activity: "com.alipay.android.phone.PayResultActivity",
-            version: VersionInfo::normalized(Some("1.0.0"), Some(100)),
-            texts: &owned,
-            now_ms: 1_760_000_000_000,
-            utc_offset_ms: 0,
-            hour: 12,
-            extra_ali_activities: &[],
-        })
-    };
-    for pkg in ["com.eg.android.AlipayGphone", "com.mybank.android.phone"] {
-        // 1) account normalization: 余额 -> 支付宝
-        let o1 = run(pkg, &["支付成功", "¥23.45", "交易方式", "余额", "完成"]);
-        assert_eq!(o1.draft.as_ref().map(|d| d.amount), Some(2345));
-        assert_eq!(o1.account_name.as_deref(), Some("支付宝"));
-        // 2) 元 suffix accepted by built-in
-        let o2 = run(
-            pkg,
-            &["支付成功", "¥23.45元", "交易方式", "支付宝余额", "完成"],
-        );
-        assert_eq!(o2.draft.as_ref().map(|d| d.amount), Some(2345));
-        // 3) refund/pending marker rejected by built-in
-        let o3 = run(
-            pkg,
-            &[
-                "支付成功",
-                "¥23.45",
-                "交易方式",
-                "支付宝余额",
-                "完成",
-                "退款金额",
-            ],
-        );
-        assert!(o3.draft.is_none());
-        let o4 = run(
-            pkg,
-            &[
-                "支付成功",
-                "¥23.45",
-                "交易方式",
-                "支付宝余额",
-                "完成",
-                "处理中",
-            ],
-        );
-        assert!(o4.draft.is_none());
-        // 4) 支付方式 alone rejected by built-in is_bill_page
-        let o5 = run(
-            pkg,
-            &["支付成功", "¥23.45", "支付方式", "支付宝余额", "完成"],
-        );
-        assert!(o5.draft.is_none());
-        // 5) substring 订单支付成功通知 rejected by built-in exact has_all
-        let o6 = run(
-            pkg,
-            &[
-                "订单支付成功通知",
-                "¥23.45",
-                "交易方式",
-                "支付宝余额",
-                "完成",
-            ],
-        );
-        assert!(o6.draft.is_none());
-    }
 }

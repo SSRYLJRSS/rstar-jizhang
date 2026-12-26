@@ -215,6 +215,10 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
   }
 
   Future<void> _openDetail(RuleAppDto app) async {
+    if (!appHasActiveRules(app)) {
+      _onTabSelected(1);
+      return;
+    }
     final installed = _match?.apps[app.key];
     var entries = const <SubscriptionEntry>[];
     try {
@@ -357,6 +361,7 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
         _match ?? const InstalledMatchResult(error: 'installed_apps_failed');
     final groups = groupRuleApps(catalog, match);
     final warning = catalog.overrides.warning;
+    final hasActiveRules = catalogHasActiveRules(catalog);
     return RefreshIndicator(
       onRefresh: () => _load(forceRefresh: true, silent: true),
       child: ListView(
@@ -385,6 +390,10 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
             _bannerCard(context, s.autoRulesAppsTruncated),
             const SizedBox(height: Tokens.s12),
           ],
+          if (!hasActiveRules) ...<Widget>[
+            _noRulesCard(context, s),
+            const SizedBox(height: Tokens.s12),
+          ],
           if (groups.installed.isEmpty && groups.notInstalled.isEmpty)
             EmptyState(message: s.autoRulesEmpty)
           else ...<Widget>[
@@ -409,6 +418,36 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
               ),
             ],
           ],
+        ],
+      ),
+    );
+  }
+
+  Widget _noRulesCard(BuildContext context, RstarStrings s) {
+    final theme = Theme.of(context);
+    return AppCard(
+      key: const ValueKey<String>('auto_rules_no_rules_card'),
+      padding: const EdgeInsets.all(Tokens.s16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(s.autoRulesNoneAvailable, style: theme.textTheme.titleMedium),
+          const SizedBox(height: Tokens.s8),
+          Text(
+            s.autoRulesNoneAvailableDetail,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: Tokens.s12),
+          Align(
+            alignment: Alignment.centerRight,
+            child: FilledButton.tonal(
+              key: const ValueKey<String>('auto_rules_open_subscriptions'),
+              onPressed: () => _onTabSelected(1),
+              child: Text(s.autoRulesOpenSubscriptions),
+            ),
+          ),
         ],
       ),
     );
@@ -508,7 +547,9 @@ class _AppRuleRow extends StatelessWidget {
     final titleColor = installed ? scheme.onSurface : scheme.onSurfaceVariant;
     final total = app.scenes.length;
     final enabled = app.scenes.where((RuleSceneDto sc) => sc.enabled).length;
-    final subtitle = s.autoRulesSceneSummary(total, enabled);
+    final subtitle = appHasActiveRules(app)
+        ? s.autoRulesSceneSummary(total, enabled)
+        : s.autoRulesNoRuleSummary;
     final icon = app.builtin ? autoAppIcon(app.key) : Icons.extension_outlined;
     final fallbackIcon = Icon(icon, size: Tokens.iconLg, color: iconColor);
     final bytes = iconBytes;

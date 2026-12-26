@@ -4193,6 +4193,18 @@ abstract class RstarStrings {
   /// 应用页签空态。
   String get autoRulesEmpty;
 
+  /// 无可用活动规则时的说明。
+  String get autoRulesNoneAvailable;
+
+  /// 无可用活动规则时说明系统开关、覆盖与规则包的关系。
+  String get autoRulesNoneAvailableDetail;
+
+  /// 无规则应用行副标题。
+  String get autoRulesNoRuleSummary;
+
+  /// 无规则状态打开订阅页签的操作。
+  String get autoRulesOpenSubscriptions;
+
   /// 覆盖文件部分内容未生效提示。
   String autoRulesOverridesWarning(String detail);
 
@@ -9549,6 +9561,15 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoRulesEmpty => '暂无可管理的应用';
   @override
+  String get autoRulesNoneAvailable => '当前没有可用规则，不会自动生成账单';
+  @override
+  String get autoRulesNoneAvailableDetail =>
+      '系统采集开关只控制采集，自定义覆盖不会提供规则；请到订阅页导入规则包或获取官方规则。';
+  @override
+  String get autoRulesNoRuleSummary => '暂无可用规则';
+  @override
+  String get autoRulesOpenSubscriptions => '打开订阅';
+  @override
   String autoRulesOverridesWarning(String detail) => '覆盖文件部分内容未生效（$detail）';
   @override
   String get autoRulesOverridesWriteFailed => '保存失败，已恢复原设置';
@@ -9774,7 +9795,8 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoSubDeleteTitle => '删除订阅';
   @override
-  String get autoSubDeleteConfirm => '删除这个订阅会移除它的规则；你为场景保存的开关设置会保留，不会影响内置规则设置。';
+  String get autoSubDeleteConfirm =>
+      '删除这个订阅会移除它提供的规则；你为场景保存的开关设置会保留。系统采集开关和自定义覆盖不会生成规则。';
   @override
   String get autoSubCorruptDeleteConfirm => '删除这个损坏的订阅文件？删除后不会保留任何内容。';
   @override
@@ -14987,6 +15009,16 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoRulesEmpty => 'No apps to manage';
   @override
+  String get autoRulesNoneAvailable =>
+      'No rules are available; entries will not be generated automatically';
+  @override
+  String get autoRulesNoneAvailableDetail =>
+      'System capture switches only control capture, and custom overrides do not provide rules. Import a rule pack or get official rules from Subscriptions.';
+  @override
+  String get autoRulesNoRuleSummary => 'No rules available';
+  @override
+  String get autoRulesOpenSubscriptions => 'Open Subscriptions';
+  @override
   String autoRulesOverridesWarning(String detail) =>
       'Parts of the overrides file were not applied ($detail)';
   @override
@@ -15228,7 +15260,7 @@ class RstarStringsEn extends RstarStrings {
   String get autoSubDeleteTitle => 'Delete subscription';
   @override
   String get autoSubDeleteConfirm =>
-      'Deleting this subscription removes its rules. Your per-scene switches are kept and built-in rule settings are not affected.';
+      'Deleting this subscription removes the rules it provides. Your per-scene switches are kept. System capture switches and custom overrides do not generate rules.';
   @override
   String get autoSubCorruptDeleteConfirm =>
       'Delete this corrupt subscription file? Nothing will remain.';

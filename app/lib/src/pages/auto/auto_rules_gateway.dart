@@ -356,6 +356,15 @@ class BridgeAutoRulesGateway
   }) => _sourcePreferenceSetter(pkgKey: pkgKey, packId: packId);
 }
 
+/// 应用是否存在可由规则包实际触发的场景与方式。
+bool appHasActiveRules(RuleAppDto app) =>
+    app.activeModes.isNotEmpty && app.scenes.isNotEmpty;
+
+/// 目录是否存在可见且可触发的规则行。
+bool catalogHasActiveRules(RuleCatalogDto catalog) => catalog.apps.any(
+  (RuleAppDto app) => app.visibleInAppTab && appHasActiveRules(app),
+);
+
 /// 应用页签分组：只含 `visible_in_app_tab=true`；已装在前、未检测在后；
 /// 组内按原生 `order` 稳定保序（缺失 key 保持目录顺序）；失败时全部归未检测。
 ({List<RuleAppDto> installed, List<RuleAppDto> notInstalled}) groupRuleApps(

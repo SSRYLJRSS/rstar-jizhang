@@ -7,7 +7,7 @@
 use rstar_autoparse::catalog::RuleMode;
 use rstar_autoparse::ocr::{
     parse_ocr_candidates_with_diag, parse_ocr_candidates_with_overrides, OcrCandidates, OcrInput,
-    OcrLine, OcrParseError, OCR_RULES,
+    OcrLine, OcrParseError,
 };
 use rstar_autoparse::overrides::{Overrides, SceneOverride};
 use rstar_autoparse::v1json;
@@ -51,8 +51,8 @@ fn mk_line(text: &str, left: i32, top: i32, right: i32, bottom: i32, conf: i32) 
 }
 
 #[test]
-fn unrelated_v2_pack_does_not_block_builtin_or_v1() {
-    // 仅有 notice 规则的 v2 包面对 a11y 收款详情/退款页不得拦截后续 builtin
+fn unrelated_v2_pack_does_not_block_matching_v1_subscription() {
+    // 仅有 notice 规则的 v2 包面对 a11y 输入不得拦截后续可命中的 v1 订阅。
     let notice_only_v2 = pack_from_json(
         r#"{
           "schema": 2, "id": "sub.notice.only", "name": "NO", "version": 1, "minEngine": 2,
@@ -99,9 +99,8 @@ fn unrelated_v2_pack_does_not_block_builtin_or_v1() {
         }"#,
     );
     let subs = [notice_only_v2, other_pkg_v2, v1_pack];
-    let rules = Ruleset::builtin();
     let cands = RuleCandidates {
-        builtin: Some(&rules),
+        builtin: None,
         subscriptions: &subs,
         preferred_pack_id: None,
     };
@@ -123,12 +122,40 @@ fn unrelated_v2_pack_does_not_block_builtin_or_v1() {
 }
 
 #[test]
-fn builtin_bill_detail_stale_and_refund_keep_only_account_name() {
-    let rules = Ruleset::builtin();
-    let cands = RuleCandidates::builtin_only(&rules);
+fn v2_bill_detail_stale_and_refund_keep_only_account_name() {
+    let pack = pack_from_json(
+        r#"{
+          "schema": 2, "id": "sub.s2.keep-account", "name": "S2K", "version": 1, "minEngine": 2,
+          "apps": [{
+            "packageNames": ["com.tencent.mm"],
+            "scenes": [{ "id": "wechat.bill_detail", "name": "BD" }],
+            "rules": [{
+              "id": "r_keep_account", "mode": "a11y", "scene": "wechat.bill_detail",
+              "when": { "source": "a11y.texts", "op": "contains", "text": "账单详情" },
+              "steps": [
+                { "op": "extract", "as": "amt", "source": "a11y.texts", "kind": "builtinMoney" }
+              ],
+              "emit": {
+                "type": "expense",
+                "pageKind": "BillDetail",
+                "amount": "{amt}",
+                "accountFrom": "零钱",
+                "merchant": "咖啡店",
+                "orderId": "1234567890123456"
+              }
+            }]
+          }]
+        }"#,
+    );
+    let subs = [pack];
+    let cands = RuleCandidates {
+        builtin: None,
+        subscriptions: &subs,
+        preferred_pack_id: None,
+    };
     let now_ms = 1_767_225_600_000 + 3_600_000;
 
-    // builtin stale 保留 account_name，其余 4 个顶层 hint 为 None
+    // 详情页过期后保留 account_name，其余 4 个顶层 hint 为 None。
     let stale_texts = vec![
         "账单详情".to_string(),
         "当前状态".to_string(),
@@ -154,7 +181,7 @@ fn builtin_bill_detail_stale_and_refund_keep_only_account_name() {
     assert!(out_stale.merchant.is_none());
     assert!(out_stale.order_id.is_none());
 
-    // builtin refund 同样保留 account_name，其余 4 个顶层 hint 为 None（lib.rs:693-704）
+    // 详情页带退款强标记时同样保留 account_name，其余 4 个顶层 hint 为 None。
     let refund_texts = vec![
         "账单详情".to_string(),
         "当前状态".to_string(),
@@ -272,6 +299,11 @@ fn extra_activities_and_category_overrides_apply_to_v2_a11y_and_notice_only() {
         subscriptions: &subs,
         preferred_pack_id: None,
     };
+    let cands_without_compat = RuleCandidates {
+        builtin: None,
+        subscriptions: &subs,
+        preferred_pack_id: None,
+    };
 
     // a11y v2 读取 rules.extra_ali_activities 并应用 category_overrides
     let a11y_texts = vec!["付款成功".to_string(), "¥32.00".to_string()];
@@ -301,6 +333,17 @@ fn extra_activities_and_category_overrides_apply_to_v2_a11y_and_notice_only() {
     );
     assert_eq!(out_n.draft.unwrap().amount, 3200);
     assert_eq!(out_n.category_name.as_deref(), Some("咖啡"));
+    let out_n_without_compat = parse_notification_candidates_with_overrides(
+        "com.eg.android.AlipayGphone",
+        &notice_texts,
+        1_760_000_000_000,
+        12,
+        VersionInfo::default(),
+        &cands_without_compat,
+        &Overrides::empty(),
+    );
+    assert_eq!(out_n_without_compat.draft.unwrap().amount, 3200);
+    assert_ne!(out_n_without_compat.category_name.as_deref(), Some("咖啡"));
 
     // v1 订阅不应用 category_overrides
     let v1_sub = pack_from_json(
@@ -320,7 +363,7 @@ fn extra_activities_and_category_overrides_apply_to_v2_a11y_and_notice_only() {
     );
     let subs_v1 = [v1_sub];
     let cands_v1 = RuleCandidates {
-        builtin: Some(&rules),
+        builtin: None,
         subscriptions: &subs_v1,
         preferred_pack_id: None,
     };
@@ -337,32 +380,10 @@ fn extra_activities_and_category_overrides_apply_to_v2_a11y_and_notice_only() {
     );
     assert_eq!(out_v1.draft.unwrap().amount, 3200);
     assert_ne!(out_v1.category_name.as_deref(), Some("咖啡"));
-
-    // notice builtin 兜底不应用 category_overrides
-    let cands_builtin = RuleCandidates {
-        builtin: Some(&rules),
-        subscriptions: &[],
-        preferred_pack_id: None,
-    };
-    let nb_texts = vec![
-        "微信支付".to_string(),
-        "支付成功 星巴克 32.00元".to_string(),
-    ];
-    let out_nb = parse_notification_candidates_with_overrides(
-        "com.tencent.mm",
-        &nb_texts,
-        1_760_000_000_000,
-        12,
-        VersionInfo::default(),
-        &cands_builtin,
-        &Overrides::empty(),
-    );
-    assert_eq!(out_nb.draft.unwrap().amount, 3200);
-    assert_ne!(out_nb.category_name.as_deref(), Some("咖啡"));
 }
 
 #[test]
-fn disabled_v2_pack_blocks_without_switching_to_fallback_in_all_three_modes() {
+fn disabled_v2_pack_blocks_without_switching_to_later_pack_in_all_three_modes() {
     let first_v2 = pack_from_json(
         r#"{
           "schema": 2, "id": "sub.first", "name": "F", "version": 1, "minEngine": 2,
@@ -450,14 +471,13 @@ fn disabled_v2_pack_blocks_without_switching_to_fallback_in_all_three_modes() {
         }],
         version_groups: Vec::new(),
     };
-    let rules = Ruleset::builtin();
     let cands = RuleCandidates {
-        builtin: Some(&rules),
+        builtin: None,
         subscriptions: &subs,
         preferred_pack_id: Some("sub.first"),
     };
 
-    // a11y：不切源到 sub.second 或 builtin
+    // a11y：不切源到 sub.second
     let a_texts = vec!["支付成功".to_string(), "¥12.00".to_string()];
     let out_a = parse_candidates_with_overrides(
         page_input("com.tencent.mm", "", &a_texts, 1_760_000_000_000),
@@ -468,7 +488,7 @@ fn disabled_v2_pack_blocks_without_switching_to_fallback_in_all_three_modes() {
     assert_eq!(out_a.blocked, Some(RuleBlock::SceneDisabled));
     assert_eq!(out_a.scene_id.as_str(), "s_first");
 
-    // notice：不切源到 builtin
+    // notice：不切源到 sub.second
     let n_texts = vec!["微信支付".to_string(), "付款12.00元".to_string()];
     let out_n = parse_notification_candidates_with_overrides(
         "com.tencent.mm",
@@ -483,14 +503,14 @@ fn disabled_v2_pack_blocks_without_switching_to_fallback_in_all_three_modes() {
     assert_eq!(out_n.blocked, Some(RuleBlock::ModeDisabled));
     assert_eq!(out_n.scene_id.as_str(), "s_first");
 
-    // ocr：不切源到 builtin，返回 Err(SceneDisabled / ModeDisabled)
+    // ocr：不切源到 sub.second，返回 Err(SceneDisabled / ModeDisabled)
     let ocr_lines = vec![
         mk_line("账单详情", 0, 0, 100, 20, 900),
         mk_line("¥12.00", 0, 40, 100, 60, 520),
         mk_line("支付时间 2026-01-02 10:00:00", 0, 80, 200, 100, 900),
     ];
     let ocr_cands = OcrCandidates {
-        builtin: OCR_RULES,
+        builtin: &[],
         subscriptions: &subs,
         preferred_pack_id: Some("sub.first"),
     };

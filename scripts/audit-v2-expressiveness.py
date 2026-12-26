@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Audit rule-pack-v2 official source expressiveness with three-way parity.
+"""Audit rule-pack-v2 official source expressiveness against frozen expectations.
 
 Standard library only (reuses `skills/rstar-rule-author/scripts` modules).
-Compares three independent evaluations on all 38 synthetic cases in
-`rules-source/expressiveness-cases-v2.json`:
+Compares the frozen `case.expect` baseline with two independent v2 evaluations
+on all 38 synthetic cases in `rules-source/expressiveness-cases-v2.json`:
 
-1. Real Rust built-in oracle (`cargo test -p rstar-autoparse --test expressiveness_oracle`
-   with `RSTAR_ORACLE_DUMP=1`, plus built-in full `source`/`hints`/`ocrDiag` dump).
-2. Rust v2 engine (temporary crate under `target/audit-v2-runner` calling public
+1. Rust v2 engine (temporary crate under `target/audit-v2-runner` calling public
    APIs: `v2compile::compile_v2_pack`, `v1rules::compile_pack`,
    `parse_candidates_with_overrides`, `parse_notification_candidates_with_overrides`,
    `ocr::parse_ocr_candidates_with_diag`).
-3. Python v2 simulator (`skills/rstar-rule-author/scripts/rule_sim.py:simulate_v2_packs`).
+2. Python v2 simulator (`skills/rstar-rule-author/scripts/rule_sim.py:simulate_v2_packs`).
+
+The frozen report/result schema keeps historical field names and wording so
+the checked artifacts remain byte-for-byte stable.
 
 Usage:
   python scripts/audit-v2-expressiveness.py --check
@@ -62,16 +63,15 @@ RUST_MAIN_RS = r"""
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::print_stdout)]
 
 use rstar_autoparse::ocr::{
-    parse_ocr, parse_ocr_candidates_with_diag, OcrCandidates, OcrInput, OcrLine,
+    parse_ocr_candidates_with_diag, OcrCandidates, OcrInput, OcrLine,
 };
 use rstar_autoparse::overrides::Overrides;
 use rstar_autoparse::v1json::{parse_raw, JsonValue, MAX_JSON_BYTES};
 use rstar_autoparse::v1rules::compile_pack;
 use rstar_autoparse::v2compile::compile_v2_pack;
 use rstar_autoparse::{
-    parse, parse_candidates_with_overrides, parse_notification,
-    parse_notification_candidates_with_overrides, PageInput, PageKind, RuleCandidates,
-    VersionInfo,
+    parse_candidates_with_overrides, parse_notification_candidates_with_overrides, PageInput,
+    PageKind, RuleCandidates, VersionInfo,
 };
 use rstar_core::BillKind;
 use std::path::PathBuf;
@@ -276,7 +276,7 @@ fn main() {
         let utc_offset_ms = inp.get("utcOffsetMs").and_then(JsonValue::as_i64).unwrap_or(0);
         let version = VersionInfo::normalized(version_name, version_code);
 
-        let (v2_json, bi_json) = match mode {
+        let v2_json = match mode {
             "a11y" => {
                 let texts: Vec<String> = inp
                     .get("a11y")
@@ -298,17 +298,7 @@ fn main() {
                     &rcands,
                     &empty_ov,
                 );
-                let bi = parse(PageInput {
-                    package,
-                    activity,
-                    version,
-                    texts: &texts,
-                    now_ms,
-                    utc_offset_ms,
-                    hour,
-                    extra_ali_activities: &[],
-                });
-                (fmt_non_ocr(&o), fmt_non_ocr(&bi))
+                fmt_non_ocr(&o)
             }
             "notice" => {
                 let texts: Vec<String> = inp
@@ -320,8 +310,7 @@ fn main() {
                 let o = parse_notification_candidates_with_overrides(
                     package, &texts, now_ms, hour, version, &rcands, &empty_ov,
                 );
-                let bi = parse_notification(package, &texts, now_ms, hour);
-                (fmt_non_ocr(&o), fmt_non_ocr(&bi))
+                fmt_non_ocr(&o)
             }
             "ocr" => {
                 let lines: Vec<OcrLine> = inp
@@ -394,51 +383,14 @@ fn main() {
                         Some((1000, false, None, Some(err.name()))),
                     ),
                 };
-                let bi_s = match parse_ocr(&oin) {
-                    Ok(p) => {
-                        let o = &p.outcome;
-                        let draft = o.draft.as_ref().map(|d| {
-                            (
-                                kind_name(d.kind),
-                                d.amount,
-                                d.occurred_at,
-                                d.note.as_str(),
-                                o.merchant.as_deref().unwrap_or(""),
-                                o.account_name.as_deref().unwrap_or(""),
-                                o.target_account_name.as_deref().unwrap_or(""),
-                                o.category_name.as_deref().unwrap_or(""),
-                                o.order_id.as_deref(),
-                                Some(p.currency.as_str()),
-                                d.source.as_str(),
-                            )
-                        });
-                        outcome_to_json(
-                            p.scene_id.as_str(),
-                            Some(page_name(o.page)),
-                            draft,
-                            None,
-                            None,
-                            Some((p.min_conf_permille, p.notes.low_confidence, p.rule_id, None)),
-                        )
-                    }
-                    Err(err) => outcome_to_json(
-                        "",
-                        None,
-                        None,
-                        Some(err.name()),
-                        None,
-                        Some((1000, false, None, Some(err.name()))),
-                    ),
-                };
-                (v2_s, bi_s)
+                v2_s
             }
             other => panic!("unknown mode: {other}"),
         };
         println!(
-            "TRIPLE_JSON:{{\"caseId\":{},\"rustV2\":{},\"builtinFull\":{}}}",
+            "V2_JSON:{{\"caseId\":{},\"rustV2\":{}}}",
             json_escape(case_id),
-            v2_json,
-            bi_json
+            v2_json
         );
     }
 }
@@ -461,42 +413,6 @@ def read_json(path):
 
 def json_bytes(value):
     return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-
-
-def run_rust_oracle():
-    env = os.environ.copy()
-    env["RSTAR_ORACLE_DUMP"] = "1"
-    proc = subprocess.run(
-        [
-            "cargo",
-            "test",
-            "-p",
-            "rstar-autoparse",
-            "--test",
-            "expressiveness_oracle",
-            "--",
-            "--nocapture",
-        ],
-        cwd=ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    if proc.returncode != 0:
-        sys.stderr.write("FAIL real Rust built-in oracle failed (exit %d)\n" % proc.returncode)
-        if proc.stdout:
-            sys.stderr.write(proc.stdout[-4000:] + "\n")
-        if proc.stderr:
-            sys.stderr.write(proc.stderr[-4000:] + "\n")
-        raise SystemExit(1)
-    oracle = {}
-    for line in proc.stdout.splitlines():
-        if line.startswith("ORACLE_JSON:"):
-            obj = json.loads(line[len("ORACLE_JSON:"):])
-            oracle[obj["caseId"]] = obj["expect"]
-    return oracle
 
 
 def run_rust_v2_runner():
@@ -551,9 +467,9 @@ def run_rust_v2_runner():
 
         out = {}
         for line in proc.stdout.splitlines():
-            if line.startswith("TRIPLE_JSON:"):
-                obj = json.loads(line[len("TRIPLE_JSON:"):])
-                out[obj["caseId"]] = (obj["rustV2"], obj["builtinFull"])
+            if line.startswith("V2_JSON:"):
+                obj = json.loads(line[len("V2_JSON:"):])
+                out[obj["caseId"]] = obj["rustV2"]
         return out
     finally:
         shutil.rmtree(crate_dir, ignore_errors=True)
@@ -781,9 +697,6 @@ def scan_privacy(paths):
 def evaluate_all():
     pack_obj, pack_meta = load_official_v2()
     cases = load_cases_v2(pack_obj)
-    oracle = run_rust_oracle()
-    if len(oracle) != len(cases):
-        raise SystemExit("FAIL oracle returned %d cases, expected %d" % (len(oracle), len(cases)))
     rust_map = run_rust_v2_runner()
     if len(rust_map) != len(cases):
         raise SystemExit("FAIL Rust v2 runner returned %d cases, expected %d" % (len(rust_map), len(cases)))
@@ -794,29 +707,22 @@ def evaluate_all():
     for case in cases:
         cid = case["caseId"]
         mode = case["mode"]
-        o_exp = oracle[cid]
-        c_exp = case["expect"]
-        if o_exp != c_exp:
-            failures.append("%s: oracle != case.expect" % cid)
-            continue
-
-        rust_v2, builtin_full = rust_map[cid]
-        if strip_for_oracle(builtin_full) != o_exp:
-            failures.append("%s: builtinFull != expressiveness_oracle" % cid)
+        o_exp = case["expect"]
+        rust_v2 = rust_map[cid]
+        if strip_for_oracle(rust_v2) != o_exp:
+            failures.append("%s: rust_v2 != case.expect" % cid)
             continue
 
         py_raw = simulate_v2_packs([(0, pack_obj)], build_py_fixture(case), empty_overrides())
         py_v2 = normalize_py_result(py_raw, mode)
 
         diffs = []
-        if rust_v2 != builtin_full:
-            diffs.append("rust_v2 != builtin")
-        if py_v2 != builtin_full:
-            diffs.append("py_v2 != builtin")
+        if strip_for_oracle(py_v2) != o_exp:
+            diffs.append("py_v2 != case.expect")
         if rust_v2 != py_v2:
             diffs.append("rust_v2 != py_v2")
 
-        draft = builtin_full["draft"]
+        draft = rust_v2["draft"]
         if draft is not None:
             outcome = "draft"
             expected_matched_rule = case["ruleId"]
@@ -845,7 +751,7 @@ def evaluate_all():
             failures.append("%s: %s" % (cid, "; ".join(diffs)))
 
         outcome_counts[outcome] += 1
-        diag = builtin_full.get("ocrDiag")
+        diag = rust_v2.get("ocrDiag")
         records.append(
             {
                 "caseId": cid,
@@ -858,12 +764,12 @@ def evaluate_all():
                 "v2Class": "v2Covered",
                 "outcome": outcome,
                 "matchedRuleId": matched_rule,
-                "page": builtin_full["page"],
+                "page": rust_v2["page"],
                 "kind": draft["kind"] if draft else None,
                 "amountCents": draft["amountCents"] if draft else None,
                 "source": draft["source"] if draft else None,
                 "currency": draft["currency"] if draft else None,
-                "reason": builtin_full["reason"],
+                "reason": rust_v2["reason"],
                 "ocrError": diag["error"] if diag else None,
                 "ocrMinConfPermille": diag["minConfPermille"] if diag else None,
                 "ocrLowConfidence": diag["lowConfidence"] if diag else None,

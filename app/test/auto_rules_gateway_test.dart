@@ -32,6 +32,7 @@ RuleAppDto _app({
   bool ignoreVersion = false,
   bool builtin = true,
   String? displayName,
+  List<RuleModeDto> activeModes = const <RuleModeDto>[RuleModeDto.a11Y],
   List<RuleSceneDto> scenes = const <RuleSceneDto>[],
 }) => RuleAppDto(
   key: key,
@@ -40,7 +41,7 @@ RuleAppDto _app({
   overrideKeys: overrideKeys,
   watched: true,
   visibleInAppTab: visible,
-  activeModes: const <RuleModeDto>[RuleModeDto.a11Y],
+  activeModes: activeModes,
   hasVersionConstraints: hasVersionConstraints,
   ignoreVersion: ignoreVersion,
   builtin: builtin,
@@ -558,6 +559,54 @@ void main() {
       'b',
       'c',
     ]);
+  });
+
+  test('catalogHasActiveRules：系统空壳行不算规则，仅可见且有场景和活动方式的订阅行生效', () {
+    const keys = <String>[
+      'alipay',
+      'wechat',
+      'jd',
+      'taobao',
+      'meituan',
+      'pdd',
+      'dcep',
+      'unionpay',
+      'douyin',
+      'mybank',
+    ];
+    final systemRows = <RuleAppDto>[
+      for (final key in keys)
+        _app(key: key, activeModes: const <RuleModeDto>[]),
+    ];
+    expect(catalogHasActiveRules(_catalog(systemRows)), isFalse);
+    expect(systemRows.every((app) => !appHasActiveRules(app)), isTrue);
+
+    const scene = RuleSceneDto(
+      id: 'example.pay',
+      aliases: <String>[],
+      enabled: true,
+      modes: <RuleModeStateDto>[
+        RuleModeStateDto(mode: RuleModeDto.a11Y, enabled: true),
+      ],
+      versions: <RuleVersionDto>[],
+      name: '示例支付',
+      source: 'subscription',
+    );
+    final hidden = _app(
+      key: 'hidden.sub',
+      visible: false,
+      builtin: false,
+      scenes: <RuleSceneDto>[scene],
+    );
+    expect(catalogHasActiveRules(_catalog(<RuleAppDto>[hidden])), isFalse);
+
+    final active = _app(
+      key: 'visible.sub',
+      builtin: false,
+      scenes: <RuleSceneDto>[scene],
+    );
+    expect(appHasActiveRules(active), isTrue);
+    expect(catalogHasActiveRules(_catalog(<RuleAppDto>[active])), isTrue);
   });
 
   test('loadAutoApps / setAppEnabled 透传，disabledAutoAppKeys 收集关闭项', () async {
