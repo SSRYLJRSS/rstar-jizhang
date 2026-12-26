@@ -21,14 +21,14 @@ void main() {
       expect(kRulesFeedConsentVersion, 1);
       expect(kOfficialFeedUrls, hasLength(4));
       expect(kOfficialFeedUrls, <String>[
-        'https://cdn.jsdelivr.net/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v1/official.json',
-        'https://cdn.jsdmirror.com/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v1/official.json',
-        'https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v1/official.json',
-        'https://gh-proxy.com/https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v1/official.json',
+        'https://cdn.jsdelivr.net/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v2/official.json',
+        'https://cdn.jsdmirror.com/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v2/official.json',
+        'https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v2/official.json',
+        'https://gh-proxy.com/https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v2/official.json',
       ]);
       expect(
         officialUrl,
-        'https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v1/official.json',
+        'https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v2/official.json',
       );
       expect(kOfficialFeedUrls[2], officialUrl);
       expect(kKnownOfficialSourceUrls, kOfficialFeedUrls);
@@ -41,7 +41,7 @@ void main() {
       expect(
         normalizeOfficialUrl(
           '  HTTPS://CDN.JSDELIVR.NET:443/gh/SSRYLJRSS/rstar-jizhang@main/'
-          'rules-feed/v1/official.json  ',
+          'rules-feed/v2/official.json  ',
         ),
         kOfficialFeedUrls[0],
       );
@@ -61,13 +61,13 @@ void main() {
       // 含 userinfo（@）的 URL 必须拒绝，不能剥离后伪装成官方同源（N2）。
       expect(
         normalizeOfficialUrl(
-          'https://attacker@raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v1/official.json',
+          'https://attacker@raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v2/official.json',
         ),
         isNull,
       );
       expect(
         normalizeOfficialUrl(
-          'https://user:pass@cdn.jsdelivr.net/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v1/official.json',
+          'https://user:pass@cdn.jsdelivr.net/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v2/official.json',
         ),
         isNull,
       );
@@ -75,7 +75,7 @@ void main() {
       expect(
         isOfficialSubscription(
           kOfficialPackId,
-          'https://attacker@raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v1/official.json',
+          'https://attacker@raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v2/official.json',
         ),
         isFalse,
       );
@@ -87,6 +87,12 @@ void main() {
       );
       expect(
         isKnownOfficialSourceUrl('${kOfficialFeedUrls[0]}?raw=1'),
+        isFalse,
+      );
+      expect(
+        isKnownOfficialSourceUrl(
+          'https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v1/official.json',
+        ),
         isFalse,
       );
       expect(isKnownOfficialSourceUrl(null), isFalse);
@@ -227,6 +233,14 @@ void main() {
       expect(zh.rulesOfficialRequestNoIds, contains('Cookie'));
       expect(zh.rulesOfficialStorageNote, contains('不读取账单'));
       expect(zh.rulesOfficialStorageNote, contains('也不会发送'));
+      expect(zh.rulesOfficialScopeNote, contains('10 个应用'));
+      expect(zh.rulesOfficialScopeNote, contains('29 个场景'));
+      expect(zh.rulesOfficialScopeNote, contains('38 条规则'));
+      expect(zh.rulesOfficialScopeNote, contains('/rules-feed/v2/'));
+      expect(en.rulesOfficialScopeNote, contains('10 apps'));
+      expect(en.rulesOfficialScopeNote, contains('29 scenes'));
+      expect(en.rulesOfficialScopeNote, contains('38 rules'));
+      expect(en.rulesOfficialScopeNote, contains('/rules-feed/v2/'));
     });
   });
 }

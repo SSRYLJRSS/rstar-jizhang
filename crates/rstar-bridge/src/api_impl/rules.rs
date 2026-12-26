@@ -201,21 +201,6 @@ fn subscription_dto_for_id(
         .ok_or_else(|| rule_err("storage_error".to_string()))
 }
 
-/// 官方订阅来源迁移。
-pub(crate) fn migrate_official_subscription_source(
-    pack_id: String,
-    new_source_url: String,
-) -> Result<RuleSubscriptionDto, BridgeError> {
-    let dir = require_rules_dir().map_err(rule_err)?;
-    let wrapper =
-        crate::subscription::migrate_official_subscription_source(&dir, &pack_id, &new_source_url)
-            .map_err(rule_err)?;
-    crate::rules::clear_rules_cache();
-    crate::overrides::clear_overrides_cache();
-    crate::subscription::refresh_watched(&dir, false).map_err(rule_err)?;
-    subscription_dto_for_id(&dir, &wrapper.pack.id)
-}
-
 /// 列官方订阅归档。
 pub(crate) fn list_official_subscription_archives(
     pack_id: String,

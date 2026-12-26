@@ -7852,14 +7852,6 @@ pub fn set_rule_source_preference(
     crate::api_impl::rules::set_rule_source_preference(pkg_key, pack_id)
 }
 
-/// 官方订阅来源迁移（仅官方 id 且旧/新 URL 在 Rust 内置白名单 4 条内）。
-pub fn migrate_official_subscription_source(
-    pack_id: String,
-    new_source_url: String,
-) -> Result<RuleSubscriptionDto, BridgeError> {
-    crate::api_impl::rules::migrate_official_subscription_source(pack_id, new_source_url)
-}
-
 /// 列出官方订阅可恢复的历史版本归档（版本降序）。
 pub fn list_official_subscription_archives(
     pack_id: String,

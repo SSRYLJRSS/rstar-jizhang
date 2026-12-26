@@ -117,16 +117,10 @@ abstract class ConsentAwareUpdateGateway {
   });
 }
 
-/// 官方订阅来源迁移与历史归档恢复边界（77-B）。
+/// 官方订阅历史归档恢复边界（77-B）。
 ///
 /// 与 [OfficialRulesGateway] 分开，既有测试替身无需实现；真实网关同时实现两者。
 abstract class OfficialArchiveGateway {
-  /// 官方订阅来源迁移（仅官方 id 且旧/新 URL 都在白名单内）。
-  Future<SubscriptionMutationResult> migrateOfficialSubscriptionSource({
-    required String packId,
-    required String newSourceUrl,
-  });
-
   /// 列出官方订阅可恢复的历史版本归档（版本降序）。
   Future<List<RuleSubscriptionArchiveDto>> listOfficialSubscriptionArchives({
     required String packId,
@@ -604,11 +598,6 @@ class BridgeAutoSubscriptionGateway
     Future<void> Function({required String fileKey})? corruptDeleter,
     Future<SubscriptionsReloadDto> Function()? reloader,
     SubscriptionFetcher? fetcher,
-    Future<RuleSubscriptionDto> Function({
-      required String packId,
-      required String newSourceUrl,
-    })?
-    officialMigrator,
     Future<List<RuleSubscriptionArchiveDto>> Function({required String packId})?
     archivesLister,
     Future<RuleSubscriptionDto> Function({
@@ -627,8 +616,6 @@ class BridgeAutoSubscriptionGateway
        _corruptDeleter = corruptDeleter ?? deleteRuleSubscriptionFile,
        _reloader = reloader ?? reloadSubscriptions,
        _fetcher = fetcher ?? HttpSubscriptionFetcher(),
-       _officialMigrator =
-           officialMigrator ?? rust_api.migrateOfficialSubscriptionSource,
        _archivesLister =
            archivesLister ?? rust_api.listOfficialSubscriptionArchives,
        _archiveRestorer =
@@ -662,11 +649,6 @@ class BridgeAutoSubscriptionGateway
   final Future<void> Function({required String fileKey}) _corruptDeleter;
   final Future<SubscriptionsReloadDto> Function() _reloader;
   final SubscriptionFetcher _fetcher;
-  final Future<RuleSubscriptionDto> Function({
-    required String packId,
-    required String newSourceUrl,
-  })
-  _officialMigrator;
   final Future<List<RuleSubscriptionArchiveDto>> Function({
     required String packId,
   })
@@ -889,20 +871,6 @@ class BridgeAutoSubscriptionGateway
     final rulesDir = await _rulesDirOrThrow();
     final file = File(_wrapperPath(rulesDir, fileKey));
     await _replaceFileAtomic(file, bytes);
-  }
-
-  @override
-  Future<SubscriptionMutationResult> migrateOfficialSubscriptionSource({
-    required String packId,
-    required String newSourceUrl,
-  }) async {
-    try {
-      await _officialMigrator(packId: packId, newSourceUrl: newSourceUrl);
-    } catch (e) {
-      final code = errorCodeOf(e);
-      throw AutoSubException(code.isEmpty ? 'storage_error' : code);
-    }
-    return _reload();
   }
 
   @override

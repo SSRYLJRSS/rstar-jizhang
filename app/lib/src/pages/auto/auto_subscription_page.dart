@@ -180,7 +180,6 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
 
   String _officialErrorText(String? code, RstarStrings s) {
     switch ((code ?? '').trim()) {
-      case 'official_source_migration_not_allowed':
       case 'official_id_source_conflict':
       case 'official_archive_not_allowed':
       case 'archive_not_found':
@@ -198,93 +197,9 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     return null;
   }
 
-  bool _needsOfficialMigration(SubscriptionEntry? entry) {
-    if (entry == null) return false;
-    if (!isOfficialSubscription(entry.id, entry.sourceUrl)) return false;
-    final current = normalizeOfficialUrl(entry.sourceUrl);
-    final canonical = normalizeOfficialUrl(officialUrl);
-    return current != null && canonical != null && current != canonical;
-  }
-
   bool _hasStaleOfficialSource(SubscriptionEntry? entry) {
     if (entry == null) return false;
     return !isOfficialSubscription(entry.id, entry.sourceUrl);
-  }
-
-  Future<bool> _confirmOfficialMigration() async {
-    if (!mounted) return false;
-    final s = stringsOf(context);
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext dialogContext) => AlertDialog(
-        key: const ValueKey<String>('rules_official_migrate_dialog'),
-        title: Text(s.rulesOfficialMigrateTitle),
-        content: Text(s.rulesOfficialMigratePrompt),
-        actions: <Widget>[
-          TextButton(
-            key: const ValueKey<String>('rules_official_migrate_cancel'),
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text(s.cancel),
-          ),
-          FilledButton(
-            key: const ValueKey<String>('rules_official_migrate_confirm'),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(s.rulesOfficialMigrateAction),
-          ),
-        ],
-      ),
-    );
-    return ok ?? false;
-  }
-
-  Future<void> _migrateOfficialSource(RulesFeedScheduler scheduler) async {
-    if (_officialBusy || scheduler.isBusy) return;
-    final rawGateway = widget.gateway;
-    if (rawGateway is! OfficialArchiveGateway) return;
-    final OfficialArchiveGateway gateway = rawGateway as OfficialArchiveGateway;
-    final ok = await _confirmOfficialMigration();
-    if (!ok || !mounted) return;
-    final s = stringsOf(context);
-    setState(() {
-      _officialBusy = true;
-      _officialActionError = null;
-    });
-    try {
-      await gateway.migrateOfficialSubscriptionSource(
-        packId: kOfficialPackId,
-        newSourceUrl: officialUrl,
-      );
-      if (!mounted) return;
-      widget.onChanged();
-      await _load(silent: true);
-      final state = await scheduler.reloadFromDisk();
-      if (!mounted) return;
-      if (NetworkGate.instance.enabled && state.hasCurrentConsent) {
-        final result = await scheduler.checkOfficial(manual: true);
-        if (!mounted) return;
-        if (result.isSuccess) {
-          widget.onChanged();
-          await _load(silent: true);
-          if (!mounted) return;
-          _toast(s.rulesOfficialMigrateDoneUpdated);
-        } else {
-          _toast(s.rulesOfficialMigrateDoneDeferred);
-        }
-      } else {
-        _toast(s.rulesOfficialMigrateDoneDeferred);
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(
-          () => _officialActionError = _officialErrorText(
-            errorCodeOf(e),
-            stringsOf(context),
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _officialBusy = false);
-    }
   }
 
   Future<void> _confirmOfficialRestore(
@@ -763,7 +678,6 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     final importedVersion = validOfficialEntry
         ? officialEntry.version
         : state.official.importedVersion;
-    final migrateNeeded = _needsOfficialMigration(officialEntry);
     final staleOfficial = _hasStaleOfficialSource(officialEntry);
 
     if (withdrawn) {
@@ -836,32 +750,6 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
           style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
         ),
       );
-    } else if (migrateNeeded) {
-      children.add(const SizedBox(height: Tokens.s8));
-      children.add(
-        Text(
-          s.rulesOfficialMigratePrompt,
-          key: const ValueKey<String>('rules_official_migrate_prompt'),
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: scheme.onSurfaceVariant,
-          ),
-        ),
-      );
-      if (widget.gateway is OfficialArchiveGateway) {
-        children.add(const SizedBox(height: Tokens.s4));
-        children.add(
-          Align(
-            alignment: Alignment.centerLeft,
-            child: OutlinedButton(
-              key: const ValueKey<String>('rules_official_migrate_action'),
-              onPressed: busy
-                  ? null
-                  : () => unawaited(_migrateOfficialSource(scheduler)),
-              child: Text(s.rulesOfficialMigrateAction),
-            ),
-          ),
-        );
-      }
     }
 
     if (lastError.isNotEmpty && state.failureCount > 0) {
@@ -2570,9 +2458,20 @@ Future<bool> showRulesConsentDialog(BuildContext context) async {
   return agreed ?? false;
 }
 
-List<Widget> _rulesPrivacyDetailsChildren(RstarStrings s) {
+List<Widget> _rulesPrivacyDetailsChildren(
+  RstarStrings s, {
+  bool includeScope = true,
+}) {
   const small = TextStyle(fontSize: 12);
   return <Widget>[
+    if (includeScope) ...<Widget>[
+      Text(
+        s.rulesOfficialScopeNote,
+        key: const ValueKey<String>('rules_official_scope_note'),
+        style: small,
+      ),
+      const SizedBox(height: 6),
+    ],
     Text(
       s.rulesOfficialSourceDetailsTitle,
       style: small.copyWith(fontWeight: FontWeight.w600),
@@ -2631,6 +2530,11 @@ class _RulesConsentDialogState extends State<_RulesConsentDialog> {
           children: <Widget>[
             Text(s.rulesConsentSummary),
             const SizedBox(height: 8),
+            Text(
+              s.rulesOfficialScopeNote,
+              key: const ValueKey<String>('rules_official_scope_note'),
+            ),
+            const SizedBox(height: 8),
             Text(s.rulesStopSemantics),
             const SizedBox(height: 8),
             Text(
@@ -2654,7 +2558,8 @@ class _RulesConsentDialogState extends State<_RulesConsentDialog> {
                     : s.rulesOfficialDetailsToggle,
               ),
             ),
-            if (_details) ..._rulesPrivacyDetailsChildren(s),
+            if (_details)
+              ..._rulesPrivacyDetailsChildren(s, includeScope: false),
           ],
         ),
       ),

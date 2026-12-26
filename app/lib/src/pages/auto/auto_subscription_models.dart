@@ -55,8 +55,6 @@ String subscriptionErrorText(String? code, RstarStrings s) {
     'too_many_rules' => s.autoSubErrorTooManyRules,
     'id_mismatch' => s.autoSubErrorIdMismatch,
     'invalid_display_name' => s.autoSubErrorInvalidName,
-    'official_source_migration_not_allowed' =>
-      s.autoSubErrorOfficialMigrationNotAllowed,
     'official_id_source_conflict' => s.autoSubErrorOfficialIdConflict,
     'official_archive_not_allowed' => s.autoSubErrorOfficialArchiveNotAllowed,
     'archive_not_found' => s.autoSubErrorArchiveNotFound,

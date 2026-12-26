@@ -348,6 +348,9 @@ abstract class RstarStrings {
   /// 规则联网同意摘要（四服务/24h/不读取账单/离线/停止方式）。
   String get rulesConsentSummary;
 
+  /// 官方 v2 规则覆盖范围与下载路径。
+  String get rulesOfficialScopeNote;
+
   /// 自动更新/联网总开关/撤回同意的三态停止语义。
   String get rulesStopSemantics;
 
@@ -397,12 +400,6 @@ abstract class RstarStrings {
   String rulesOfficialDiagnosticsSourceHost(String host);
   String rulesOfficialDiagnosticsVisitedHosts(String hosts);
   String rulesOfficialLastSuccess(String time);
-  String get rulesOfficialMigrateTitle;
-  String get rulesOfficialMigratePrompt;
-  String get rulesOfficialMigrateAction;
-  String get rulesOfficialMigrateDone;
-  String get rulesOfficialMigrateDoneUpdated;
-  String get rulesOfficialMigrateDoneDeferred;
   String get rulesOfficialStaleSourceWarning;
   String get rulesOfficialArchivesTitle;
   String rulesOfficialArchiveVersion(String version);
@@ -4537,9 +4534,6 @@ abstract class RstarStrings {
   /// 订阅错误：名称非法。
   String get autoSubErrorInvalidName;
 
-  /// 订阅错误：官方来源迁移不在白名单/非官方 id。
-  String get autoSubErrorOfficialMigrationNotAllowed;
-
   /// 订阅错误：官方 id 被其他来源占用。
   String get autoSubErrorOfficialIdConflict;
 
@@ -5685,6 +5679,9 @@ class RstarStringsZh extends RstarStrings {
   String get rulesConsentSummary =>
       '从 4 个下载服务获取官方记账规则；约每 24 小时检查一次；第三方服务能看到你的 IP 地址、请求时间与固定 App 标识；规则检查不会读取账单、账户或截图，也不会把这些内容发送给上述服务；已下载规则可离线使用；可关闭自动更新、暂停联网或撤回同意。';
   @override
+  String get rulesOfficialScopeNote =>
+      '官方 v2 规则覆盖 10 个应用 / 29 个场景 / 38 条规则，下载路径为 /rules-feed/v2/；同意前不会发起规则请求。';
+  @override
   String get rulesStopSemantics =>
       '关闭自动更新只停止定时检查；关闭「联网控制」会暂停全部联网，但不算撤回同意，可再打开；撤回规则联网同意后停止一切规则联网，已下载规则仍可离线使用。';
   @override
@@ -5773,21 +5770,8 @@ class RstarStringsZh extends RstarStrings {
   @override
   String rulesOfficialLastSuccess(String time) => '最近成功：$time';
   @override
-  String get rulesOfficialMigrateTitle => '切换官方规则来源';
-  @override
-  String get rulesOfficialMigratePrompt =>
-      '当前官方规则订阅仍使用旧的官方来源。切换到当前官方来源会保留已下载规则、订阅开关和自定义设置，是否继续？';
-  @override
-  String get rulesOfficialMigrateAction => '切换来源';
-  @override
-  String get rulesOfficialMigrateDone => '已切换官方规则来源';
-  @override
-  String get rulesOfficialMigrateDoneUpdated => '已切换官方规则来源并完成更新检查';
-  @override
-  String get rulesOfficialMigrateDoneDeferred => '已切换官方规则来源；当前离线或未同意联网，稍后可手动检查';
-  @override
   String get rulesOfficialStaleSourceWarning =>
-      '已安装的官方规则订阅来源不在当前官方白名单内；无法自动切换，请删除后重新添加官方规则。';
+      '当前官方规则标识被其他来源占用；请删除旧订阅后重新添加官方规则。';
   @override
   String get rulesOfficialArchivesTitle => '历史版本';
   @override
@@ -5838,7 +5822,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get rulesErrorNetwork => '网络不可用，已保留当前规则，可稍后重试';
   @override
-  String get rulesErrorIdSourceConflict => '已有同名的非官方订阅，未覆盖；请先迁移或删除旧订阅';
+  String get rulesErrorIdSourceConflict => '已有同名的非官方订阅，未覆盖；请删除旧订阅后重新添加官方规则';
   @override
   String get rulesErrorUnsupportedPack => '当前 App 版本暂不支持这个官方规则包';
   @override
@@ -9874,8 +9858,6 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoSubErrorNotFound => '订阅不存在';
   @override
-  String get autoSubErrorOfficialMigrationNotAllowed => '不能切换到这个来源；只能使用官方白名单来源';
-  @override
   String get autoSubErrorOfficialIdConflict => '官方规则标识与当前来源冲突，请先删除旧订阅';
   @override
   String get autoSubErrorOfficialArchiveNotAllowed => '只能恢复官方规则的历史版本';
@@ -10779,6 +10761,9 @@ class RstarStringsEn extends RstarStrings {
   String get rulesConsentSummary =>
       'Official bookkeeping rules are downloaded from four services, about once every 24 hours. Those services can see your IP address, request time and a fixed app identifier. Rule checks do not read your ledgers, accounts or screenshots or send them to those services. Downloaded rules work offline. You can turn off auto-update, pause networking, or withdraw consent.';
   @override
+  String get rulesOfficialScopeNote =>
+      'Official v2 rules cover 10 apps / 29 scenes / 38 rules and use the /rules-feed/v2/ download path. No rule requests are sent before consent.';
+  @override
   String get rulesStopSemantics =>
       'Turning off auto-update only stops scheduled checks. Turning off Network control pauses all networking without withdrawing consent, and can be turned back on. Withdrawing rule-network consent stops all rule networking; downloaded rules still work offline.';
   @override
@@ -10883,23 +10868,8 @@ class RstarStringsEn extends RstarStrings {
   @override
   String rulesOfficialLastSuccess(String time) => 'Last success: $time';
   @override
-  String get rulesOfficialMigrateTitle => 'Switch official rules source';
-  @override
-  String get rulesOfficialMigratePrompt =>
-      'This official subscription still uses an older official source. Switching to the current official source keeps downloaded rules, subscription switches and custom settings. Continue?';
-  @override
-  String get rulesOfficialMigrateAction => 'Switch source';
-  @override
-  String get rulesOfficialMigrateDone => 'Official rules source switched';
-  @override
-  String get rulesOfficialMigrateDoneUpdated =>
-      'Official rules source switched and checked for updates';
-  @override
-  String get rulesOfficialMigrateDoneDeferred =>
-      'Official rules source switched; offline or not consented, check manually later';
-  @override
   String get rulesOfficialStaleSourceWarning =>
-      'The installed official rules source is not in the current official whitelist and cannot be switched automatically. Delete it, then add the official rules again.';
+      'Another source is using the official rules identifier. Delete the old subscription, then add the official rules again.';
   @override
   String get rulesOfficialArchivesTitle => 'Version history';
   @override
@@ -10956,7 +10926,7 @@ class RstarStringsEn extends RstarStrings {
       'Network unavailable. The current rules were kept; try again later';
   @override
   String get rulesErrorIdSourceConflict =>
-      'A non-official subscription with the same identity exists and was not overwritten. Move or delete the old subscription first';
+      'A non-official subscription with the same identifier exists and was not overwritten. Delete the old subscription, then add the official rules again';
   @override
   String get rulesErrorUnsupportedPack =>
       'This app version does not support that official rules pack yet';
@@ -15357,9 +15327,6 @@ class RstarStringsEn extends RstarStrings {
   String get autoSubErrorInvalidName => 'Name must be 1 to 40 characters';
   @override
   String get autoSubErrorNotFound => 'Subscription not found';
-  @override
-  String get autoSubErrorOfficialMigrationNotAllowed =>
-      'Cannot switch to this source; only official whitelisted sources are allowed';
   @override
   String get autoSubErrorOfficialIdConflict =>
       'The official rules identifier conflicts with the current source. Delete the old subscription first';

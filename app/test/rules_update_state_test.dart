@@ -195,12 +195,11 @@ void main() {
     });
   });
 
-  group('状态文件读写、迁移与损坏回落', () {
+  group('状态文件读写与损坏回落', () {
     test('缺失返回默认；原子写后可读回', () async {
       final s = store();
       final missing = await s.load();
       expect(missing.corrupt, isFalse);
-      expect(missing.migrated, isFalse);
       expect(missing.state.consentDecision, 'none');
 
       final state = RulesUpdateState.defaults().withConsentAgreed(
@@ -238,52 +237,42 @@ void main() {
       expect(unknown.state.consentDecision, 'none');
     });
 
-    test('schemaVersion 缺失/0 迁移补默认并写回；缺 consentGeneration 也迁移', () async {
-      File(statePath).writeAsStringSync(
-        jsonEncode(<String, dynamic>{
+    test('schemaVersion/consentGeneration 缺失或非整数均按损坏回落', () async {
+      final cases = <String, Map<String, dynamic>>{
+        'missing schema': <String, dynamic>{
           'subscriptions': <String, dynamic>{
-            'example.pack': <String, dynamic>{
-              'autoUpdate': false,
-              'lastAttemptMs': 55,
-            },
+            'example.pack': <String, dynamic>{'autoUpdate': false},
           },
-        }),
-        flush: true,
-      );
-      final migrated = await store().load();
-      expect(migrated.migrated, isTrue);
-      expect(migrated.corrupt, isFalse);
-      expect(migrated.state.schemaVersion, kRulesUpdateStateSchemaVersion);
-      expect(migrated.state.consentDecision, 'none');
-      expect(migrated.state.consentVersion, 0);
-      expect(migrated.state.consentGeneration, 0);
-      expect(migrated.state.autoUpdate, isTrue);
-      expect(migrated.state.official.installed, isFalse);
-      expect(migrated.state.official.firstImportPending, isFalse);
-      expect(migrated.state.subscriptionFor('example.pack').autoUpdate, isTrue);
-      expect(migrated.state.subscriptionFor('example.pack').lastAttemptMs, 55);
-      final saved = jsonDecode(
-        File(statePath).readAsStringSync(),
-      ) as Map<String, dynamic>;
-      expect(saved['schemaVersion'], kRulesUpdateStateSchemaVersion);
-      expect(saved['consentGeneration'], 0);
-
-      File(statePath).writeAsStringSync(
-        jsonEncode(<String, dynamic>{
+        },
+        'schema zero': <String, dynamic>{
+          'schemaVersion': 0,
+          'consentGeneration': 0,
+        },
+        'missing generation': <String, dynamic>{'schemaVersion': 1},
+        'string generation': <String, dynamic>{
           'schemaVersion': 1,
-          'consentDecision': 'agreed',
-          'consentVersion': 1,
-        }),
-        flush: true,
-      );
-      final upgraded = await store().load();
-      expect(upgraded.migrated, isTrue);
-      expect(upgraded.state.consentGeneration, 0);
-      expect(upgraded.state.consentDecision, 'agreed');
-      final saved2 = jsonDecode(
-        File(statePath).readAsStringSync(),
-      ) as Map<String, dynamic>;
-      expect(saved2.containsKey('consentGeneration'), isTrue);
+          'consentGeneration': '0',
+        },
+        'non-integer schema': <String, dynamic>{
+          'schemaVersion': 1.0,
+          'consentGeneration': 0,
+        },
+        'negative generation': <String, dynamic>{
+          'schemaVersion': 1,
+          'consentGeneration': -1,
+        },
+      };
+      for (final entry in cases.entries) {
+        File(statePath).writeAsStringSync(jsonEncode(entry.value), flush: true);
+        final loaded = await store().load();
+        expect(loaded.corrupt, isTrue, reason: entry.key);
+        expect(loaded.state.schemaVersion, kRulesUpdateStateSchemaVersion);
+        expect(loaded.state.consentDecision, 'none', reason: entry.key);
+        expect(loaded.state.consentGeneration, 0, reason: entry.key);
+        expect(loaded.state.autoUpdate, isTrue, reason: entry.key);
+        expect(File('$statePath.corrupt').existsSync(), isTrue);
+        expect(File(statePath).existsSync(), isFalse);
+      }
     });
   });
 

@@ -359,13 +359,13 @@ git tag -d v1.1.0
   `keyPassword` 加进仓库 secrets，再加固解密与发布权限——这是供应链层面的决定，
   不在本次发布范围内。
 
-## 8. 官方规则订阅源发布与双发布校验（77-A）
+## 8. 官方规则订阅源发布与双发布校验（77-A / ADR-0102）
 
-- 唯一规则源是仓库 `rules-source/official-v1.json`；生成物 `rules-feed/v1/**` 只能由 `python scripts/build-rules-feed.py` 生成（`official.json`、`official.sha256`、`official.check.json`、`CHANGELOG.md`、`README.md`、`release-assets.sha256`），禁止手改。修改源/生成器后先重生成，再跑 `bash scripts/check-rules-feed.sh` 与完整门禁。
-- 正式发布规则源时需**双通道**发布并保持逐字节一致：① 提交 `rules-feed/v1/**` 到 `SSRYLJRSS/rstar-jizhang` 默认分支 `main`；② 将 5 个 Release 资产（`official.json`、`official.sha256`、`official.check.json`、`CHANGELOG.md`、`README.md`）上传到固定 tag `rules-feed-v1` 的 Release。`release-assets.sha256` 是本地/CI 资产清单，不上传 Release。APK 不打包 `rules-feed/**`，App 只内置 4 条白名单 URL 常量与固定 UA/Accept。
+- V2-6 客户端默认规则源已切到 `rules-source/official-v2.json` 对应的 `rules-feed/v2/**`：Dart 与 Rust 四个常量均为同序 4 条 v2 URL，canonical `officialUrl` 为 GitHub raw 第 3 条，同意版本保持 `1`。生成物只能由 `python scripts/build-rules-feed.py --feed v2` 生成（`official.json`、`official.sha256`、`official.check.json`、`CHANGELOG.md`、`README.md`、`release-assets.sha256`），禁止手改；修改源/生成器后先重生成，再跑 `bash scripts/check-rules-feed.sh` 与完整门禁。`rules-feed/v1/**` 仅暂留至 V2-7 清理，`scripts/check-rules-feed.sh` 仍保留其本地重建、摘要、lint 与覆盖断言。
+- 正式发布 v2 规则源时需**双通道**发布并保持逐字节一致：① 提交 `rules-feed/v2/**` 到 `SSRYLJRSS/rstar-jizhang` 默认分支 `main`；② 将 5 个 Release 资产（`official.json`、`official.sha256`、`official.check.json`、`CHANGELOG.md`、`README.md`）上传到固定 tag `rules-feed-v2` 的 Release。`release-assets.sha256` 是本地/CI 资产清单，不上传 Release。APK 不打包 `rules-feed/**`，App 只内置 4 条 v2 白名单 URL 常量与固定 UA/Accept。
 - App 按 jsDelivr → `cdn.jsdmirror.com` → GitHub raw canonical `officialUrl` → `gh-proxy` 顺序只发 GET（显式请求头仅固定 `User-Agent: Rstar-Android (SSRYLJRSS/rstar-jizhang)` 与 `Accept: application/json`）；镜像为第三方传输、可能缓存最长约 12h、非签名；不隐藏镜像，不改写/降级/分叉覆盖（详见 ADR-0099）。
-- 发布后经 owner 明确授权可执行 `bash scripts/check-rules-feed.sh --remote`：GET-only 校验 4 条镜像 URL 与 `rules-feed-v1` Release 5 资产 HTTP 200 且字节/版本/哈希一致；本地门禁永不自动执行 `--remote`。国内可达性证据只代表测试环境，不承诺全国运营商长期可用。
-- 回滚：规则源内容出错时发布更高 `version` 修复并双通道重发布；已安装端保留 last-good，不静默降级远程版本。若审计第三类（A1/A2/A3）尚未获 owner 确认，不得把官方包写成已等价替代内置，也不执行 77-C 的内置删除发布；不得在发布说明中宣称已删除内置。
+- 发布后经 owner 明确授权可执行 `bash scripts/check-rules-feed.sh --remote`：GET-only 校验 4 条 v2 镜像 URL 与 `rules-feed-v2` Release 5 资产 HTTP 200 且字节/版本/哈希一致；本地门禁永不自动执行 `--remote`。当前 v2 feed、2.0 与 `rules-feed-v2` 尚未发布，`--remote` 未执行实测；`rules-feed/v2/README.md:27` 仍保留冻结产物中“默认源尚未切到 v2”的旧文案残留，留待 V2-7 重生成处理。国内可达性证据只代表测试环境，不承诺全国运营商长期可用。
+- 回滚：规则源内容出错时发布更高 `version` 修复并双通道重发布；已安装端保留 last-good，不静默降级远程版本，也可恢复到仅接受 `schema == 2` / `minEngine == 2` 的 v2 历史归档。V2-6 只切换客户端默认源，内置规则尚未删除；在 V2-4/V2-5 审计、v2 发布、owner 授权 `--remote` 与升级/回滚验证全部通过前，不得宣称官方 v2 已等价替代内置或执行 77-C 删除发布。
 
 ## 9. 相关
 

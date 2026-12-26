@@ -438,20 +438,13 @@ class RulesUpdateState {
 /// 状态载入结果。
 class RulesUpdateLoadResult {
   /// 创建载入结果。
-  const RulesUpdateLoadResult({
-    required this.state,
-    this.corrupt = false,
-    this.migrated = false,
-  });
+  const RulesUpdateLoadResult({required this.state, this.corrupt = false});
 
   /// 载入后的状态。
   final RulesUpdateState state;
 
   /// 文件损坏已回落默认（已尽力改名 `.corrupt`）。
   final bool corrupt;
-
-  /// 已从旧 schema / 缺字段迁移并写回。
-  final bool migrated;
 }
 
 /// 状态文件读写（原子写 + 损坏回落）。
@@ -493,22 +486,14 @@ class RulesUpdateStateStore {
         (dynamic k, dynamic v) => MapEntry<String, dynamic>('$k', v),
       );
       final rawSchema = map['schemaVersion'];
-      final schema = rawSchema is num ? rawSchema.toInt() : null;
-      if (rawSchema == null || schema == 0) {
-        final state = _migrateLegacy(map);
-        await save(state);
-        return RulesUpdateLoadResult(state: state, migrated: true);
-      }
-      if (schema != kRulesUpdateStateSchemaVersion) {
+      if (rawSchema is! int || rawSchema != kRulesUpdateStateSchemaVersion) {
         throw const FormatException('unknown_schema');
       }
-      final hadGeneration = map.containsKey('consentGeneration');
-      final state = RulesUpdateState.fromJson(map);
-      if (!hadGeneration) {
-        await save(state);
-        return RulesUpdateLoadResult(state: state, migrated: true);
+      final rawGeneration = map['consentGeneration'];
+      if (rawGeneration is! int || rawGeneration < 0) {
+        throw const FormatException('invalid_consent_generation');
       }
-      return RulesUpdateLoadResult(state: state);
+      return RulesUpdateLoadResult(state: RulesUpdateState.fromJson(map));
     } catch (_) {
       await _renameCorrupt(file);
       return RulesUpdateLoadResult(
@@ -516,43 +501,6 @@ class RulesUpdateStateStore {
         corrupt: true,
       );
     }
-  }
-
-  RulesUpdateState _migrateLegacy(Map<String, dynamic> map) {
-    final migrated = <String, dynamic>{
-      ...map,
-      'schemaVersion': kRulesUpdateStateSchemaVersion,
-      'consentVersion': 0,
-      'consentDecision': 'none',
-      'consentDecidedAtMs': 0,
-      'consentWithdrawnAtMs': 0,
-      'consentGeneration': 0,
-      'autoUpdate': true,
-      'official': <String, dynamic>{
-        'installed': false,
-        'firstImportPending': false,
-        'importedVersion': 0,
-        'lastSuccessMs': 0,
-        'updateHistory': <dynamic>[],
-      },
-    };
-    final rawSubs = map['subscriptions'];
-    if (rawSubs is Map) {
-      final subs = <String, dynamic>{};
-      for (final entry in rawSubs.entries) {
-        if (entry.value is Map) {
-          final sub = (entry.value as Map).map(
-            (dynamic k, dynamic v) => MapEntry<String, dynamic>('$k', v),
-          );
-          sub['autoUpdate'] = true;
-          subs['${entry.key}'] = sub;
-        }
-      }
-      migrated['subscriptions'] = subs;
-    } else {
-      migrated['subscriptions'] = <String, dynamic>{};
-    }
-    return RulesUpdateState.fromJson(migrated);
   }
 
   Future<void> _renameCorrupt(File file) async {

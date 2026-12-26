@@ -17,33 +17,49 @@ import 'package:rstar_flutter/src/platform/channel.dart';
 
 import 'support/network_gate_test_support.dart';
 
-List<int> officialPackBytes(int version, {String name = 'Official Rules'}) =>
+List<int> officialV2PackBytes(int version, {String name = 'Official Rules'}) =>
     utf8.encode(
       jsonEncode(<String, dynamic>{
-        'schema': 1,
+        'schema': 2,
         'id': kOfficialPackId,
         'name': name,
         'version': version,
-        'minEngine': 1,
+        'minEngine': 2,
         'apps': <Map<String, dynamic>>[
           <String, dynamic>{
             'packageNames': <String>['com.eg.android.AlipayGphone'],
             'scenes': <Map<String, dynamic>>[
-              <String, dynamic>{'id': 'alipay.pay', 'name': '支付成功'},
+              <String, dynamic>{'id': 'alipay.pay_success', 'name': '支付成功'},
             ],
             'rules': <Map<String, dynamic>>[
               <String, dynamic>{
-                'id': 'r1',
+                'id': 'alipay.a11y.pay_success',
+                'name': '支付成功',
                 'mode': 'a11y',
-                'scene': 'alipay.pay',
+                'scene': 'alipay.pay_success',
                 'when': <String, dynamic>{
                   'all': <Map<String, dynamic>>[
-                    <String, dynamic>{'text': '支付成功'},
+                    <String, dynamic>{
+                      'source': 'a11y.texts',
+                      'op': 'contains',
+                      'text': '支付成功',
+                    },
                   ],
                 },
+                'steps': <Map<String, dynamic>>[
+                  <String, dynamic>{
+                    'op': 'extract',
+                    'as': 'amount',
+                    'source': 'a11y.texts',
+                    'kind': 'builtinMoney',
+                    'required': true,
+                  },
+                ],
                 'emit': <String, dynamic>{
                   'type': 'expense',
-                  'amount': 'amount',
+                  'amount': '{amount}',
+                  'pageKind': 'PaySuccess',
+                  'sourcePolicy': 'default',
                 },
               },
             ],
@@ -51,6 +67,9 @@ List<int> officialPackBytes(int version, {String name = 'Official Rules'}) =>
         ],
       }),
     );
+
+List<int> officialPackBytes(int version, {String name = 'Official Rules'}) =>
+    officialV2PackBytes(version, name: name);
 
 List<int> wrapperBytesFor(
   List<int> packBytes, {
@@ -549,6 +568,9 @@ void main() {
     test(
       '四条全成功取最高合法版本，sourceHost/visitedHosts 分字段，sourceUrl 写 canonical',
       () async {
+        final parsed = parseSubscriptionPack(officialV2PackBytes(3));
+        expect(parsed.raw['schema'], 2);
+        expect(parsed.minEngine, 2);
         final h = Harness();
         addTearDown(h.dispose);
         await h.seedAgreed();
@@ -1154,7 +1176,7 @@ void main() {
         jsonEncode(<String, dynamic>{
           ...jsonDecode(utf8.decode(officialPackBytes(1)))
               as Map<String, dynamic>,
-          'minEngine': 2,
+          'minEngine': 3,
         }),
       );
       h2.allMirrors(tooNew);

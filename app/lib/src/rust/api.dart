@@ -1649,15 +1649,6 @@ Future<RuleSourcePreferenceDto> setRuleSourcePreference({
   packId: packId,
 );
 
-/// 官方订阅来源迁移（仅官方 id 且旧/新 URL 在 Rust 内置白名单 4 条内）。
-Future<RuleSubscriptionDto> migrateOfficialSubscriptionSource({
-  required String packId,
-  required String newSourceUrl,
-}) => RustLib.instance.api.crateApiMigrateOfficialSubscriptionSource(
-  packId: packId,
-  newSourceUrl: newSourceUrl,
-);
-
 /// 列出官方订阅可恢复的历史版本归档（版本降序）。
 Future<List<RuleSubscriptionArchiveDto>> listOfficialSubscriptionArchives({
   required String packId,

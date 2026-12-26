@@ -711,7 +711,7 @@ void main() {
     ]);
   });
 
-  test('BridgeAutoSubscriptionGateway 官方迁移/归档列表/恢复写状态', () async {
+  test('BridgeAutoSubscriptionGateway 官方归档列表/恢复写状态', () async {
     const dto = RuleSubscriptionDto(
       id: kOfficialPackId,
       fileKey: 'official-key',
@@ -746,17 +746,11 @@ void main() {
           autoUpdate: true,
         ),
     );
-    final migrateCalls = <({String packId, String newSourceUrl})>[];
     final listCalls = <String>[];
     final restoreCalls = <({String packId, int version})>[];
     var reloadCalls = 0;
     final gateway = BridgeAutoSubscriptionGateway(
       rulesDirProvider: () async => 'C:/synthetic/rules',
-      officialMigrator:
-          ({required String packId, required String newSourceUrl}) async {
-            migrateCalls.add((packId: packId, newSourceUrl: newSourceUrl));
-            return dto;
-          },
       archivesLister: ({required String packId}) async {
         listCalls.add(packId);
         return <RuleSubscriptionArchiveDto>[archiveDto];
@@ -779,17 +773,6 @@ void main() {
       updateStateStoreOverride: store,
     );
 
-    final migrated = await gateway.migrateOfficialSubscriptionSource(
-      packId: kOfficialPackId,
-      newSourceUrl: officialUrl,
-    );
-    expect(migrateCalls.single, (
-      packId: kOfficialPackId,
-      newSourceUrl: officialUrl,
-    ));
-    expect(migrated.snapshotVersion, 9);
-    expect(migrated.warnings, <String>['file 1: warning']);
-
     final archives = await gateway.listOfficialSubscriptionArchives(
       packId: kOfficialPackId,
     );
@@ -809,7 +792,7 @@ void main() {
     expect(state.subscriptionFor(kOfficialPackId).autoUpdate, isFalse);
     expect(state.official.updateHistory.last.result, 'restored');
     expect(state.official.updateHistory.last.version, 2);
-    expect(reloadCalls, 2);
+    expect(reloadCalls, 1);
   });
 
   test('P2-2: 同版本归档恢复不关闭自动更新且不追加 restored 历史', () async {
@@ -862,32 +845,14 @@ void main() {
     expect(store.state.official.updateHistory, isEmpty);
   });
 
-  test('BridgeAutoSubscriptionGateway 恢复/迁移/归档错误码透传', () async {
+  test('BridgeAutoSubscriptionGateway 恢复/归档错误码透传', () async {
     final gateway = BridgeAutoSubscriptionGateway(
       rulesDirProvider: () async => 'C:/synthetic/rules',
-      officialMigrator:
-          ({required String packId, required String newSourceUrl}) async =>
-              throw const BridgeError(
-                message: 'RULE_ERR:official_source_migration_not_allowed',
-              ),
       archivesLister: ({required String packId}) async =>
           throw const BridgeError(message: 'RULE_ERR:archive_corrupt'),
       archiveRestorer: ({required String packId, required int version}) async =>
           throw const BridgeError(message: 'RULE_ERR:archive_corrupt'),
       updateStateStoreOverride: _MemoryStore(RulesUpdateState.defaults()),
-    );
-    await expectLater(
-      gateway.migrateOfficialSubscriptionSource(
-        packId: kOfficialPackId,
-        newSourceUrl: officialUrl,
-      ),
-      throwsA(
-        isA<AutoSubException>().having(
-          (AutoSubException e) => e.code,
-          'code',
-          'official_source_migration_not_allowed',
-        ),
-      ),
     );
     await expectLater(
       gateway.listOfficialSubscriptionArchives(packId: kOfficialPackId),

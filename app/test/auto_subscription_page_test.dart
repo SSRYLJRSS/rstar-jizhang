@@ -184,35 +184,10 @@ class _ArchiveFakeGateway extends sched.FakeOfficialGateway
   final _MemoryStore store;
   List<RuleSubscriptionArchiveDto> archives =
       const <RuleSubscriptionArchiveDto>[];
-  Object? migrationError;
   Object? restoreError;
   Completer<void>? restoreGate;
-  final List<({String packId, String newSourceUrl})> migrationCalls =
-      <({String packId, String newSourceUrl})>[];
   final List<({String packId, int version})> restoreCalls =
       <({String packId, int version})>[];
-
-  @override
-  Future<SubscriptionMutationResult> migrateOfficialSubscriptionSource({
-    required String packId,
-    required String newSourceUrl,
-  }) async {
-    migrationCalls.add((packId: packId, newSourceUrl: newSourceUrl));
-    if (migrationError != null) throw migrationError!;
-    final idx = entries.indexWhere((SubscriptionEntry e) => e.id == packId);
-    if (idx >= 0) {
-      final old = entries[idx];
-      entries[idx] = sched.entryOf(
-        fileKey: old.fileKey,
-        id: old.id,
-        version: old.version,
-        enabled: old.enabled,
-        sourceUrl: newSourceUrl,
-        sourceKind: old.sourceKind,
-      );
-    }
-    return const SubscriptionMutationResult(snapshotVersion: 10);
-  }
 
   @override
   Future<List<RuleSubscriptionArchiveDto>> listOfficialSubscriptionArchives({
@@ -313,6 +288,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text(zh.rulesConsentSummary), findsOneWidget);
+    expect(find.text(zh.rulesOfficialScopeNote), findsOneWidget);
     expect(find.text(zh.rulesStopSemantics), findsOneWidget);
     expect(find.text(zh.rulesConsentThirdPartyNotice), findsOneWidget);
     expect(find.textContaining('cdn.jsdelivr.net'), findsNothing);
@@ -348,6 +324,7 @@ void main() {
     expect(find.text(zh.rulesOfficialRequestNote), findsOneWidget);
     expect(find.text(zh.rulesOfficialRequestNoIds), findsOneWidget);
     expect(find.text(zh.rulesOfficialStorageNote), findsOneWidget);
+    expect(find.text(zh.rulesOfficialScopeNote), findsOneWidget);
     expect(find.textContaining(kRulesFeedUserAgent), findsOneWidget);
 
     await tester.tap(
@@ -368,6 +345,13 @@ void main() {
       find.byKey(const ValueKey<String>('rules_consent_open')),
       findsOneWidget,
     );
+    final detailsToggle = find.byKey(
+      const ValueKey<String>('rules_official_details_toggle'),
+    );
+    await tester.ensureVisible(detailsToggle);
+    await tester.tap(detailsToggle);
+    await tester.pumpAndSettle();
+    expect(find.text(zh.rulesOfficialScopeNote), findsOneWidget);
   });
 
   testWidgets('同意后自动拉取官方链并导入官方订阅；卡片显示已装版本', (tester) async {
@@ -836,96 +820,14 @@ void main() {
     );
   });
 
-  testWidgets('官方来源迁移：确认/取消、成功后重拉官方链并保留旧来源拒绝文案', (tester) async {
+  testWidgets('官方 id 被非官方来源占用：只提示删除重装且无迁移入口', (tester) async {
     _tall(tester);
     final h = _ArchiveHarness(initial: _agreedInstalled(version: 3));
     h.gateway.entries.add(
-      sched.entryOf(version: 3, sourceUrl: kOfficialFeedUrls[0]),
-    );
-    h.allMirrors(sched.officialPackBytes(3));
-    await tester.pumpWidget(_app(_archiveTab(h)));
-    await tester.pumpAndSettle();
-
-    expect(
-      find.byKey(const ValueKey<String>('rules_official_migrate_prompt')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey<String>('rules_official_migrate_action')),
-      findsOneWidget,
-    );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('rules_official_migrate_action')),
-    );
-    await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey<String>('rules_official_migrate_dialog')),
-      findsOneWidget,
-    );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('rules_official_migrate_cancel')),
-    );
-    await tester.pumpAndSettle();
-    expect(h.gateway.migrationCalls, isEmpty);
-    expect(
-      find.byKey(const ValueKey<String>('rules_official_migrate_prompt')),
-      findsOneWidget,
-    );
-
-    await tester.tap(
-      find.byKey(const ValueKey<String>('rules_official_migrate_action')),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.byKey(const ValueKey<String>('rules_official_migrate_confirm')),
-    );
-    await tester.pumpAndSettle();
-    expect(h.gateway.migrationCalls, <({String packId, String newSourceUrl})>[
-      (packId: kOfficialPackId, newSourceUrl: officialUrl),
-    ]);
-    expect(h.fetcher.urls, kOfficialFeedUrls);
-    expect(
-      find.byKey(const ValueKey<String>('rules_official_migrate_prompt')),
-      findsNothing,
-    );
-    expect(find.text(zh.rulesOfficialMigrateDoneUpdated), findsOneWidget);
-  });
-
-  testWidgets('官方迁移拒绝显示本地化短句；非白名单旧来源显示失效提示且无迁移按钮', (tester) async {
-    _tall(tester);
-    final h = _ArchiveHarness(initial: _agreedInstalled(version: 3));
-    h.gateway.entries.add(
-      sched.entryOf(version: 3, sourceUrl: kOfficialFeedUrls[0]),
-    );
-    h.gateway.migrationError = const AutoSubException(
-      'official_source_migration_not_allowed',
-    );
-    await tester.pumpWidget(_app(_archiveTab(h)));
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.byKey(const ValueKey<String>('rules_official_migrate_action')),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.byKey(const ValueKey<String>('rules_official_migrate_confirm')),
-    );
-    await tester.pumpAndSettle();
-    expect(h.gateway.migrationCalls, hasLength(1));
-    expect(
-      find.text(zh.autoSubErrorOfficialMigrationNotAllowed),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey<String>('rules_official_migrate_prompt')),
-      findsOneWidget,
-    );
-
-    final h2 = _ArchiveHarness(initial: _agreedInstalled(version: 3));
-    h2.gateway.entries.add(
       sched.entryOf(version: 3, sourceUrl: 'https://example.com/old.json'),
     );
     await tester.pumpWidget(
-      _app(_archiveTab(h2, key: const ValueKey<String>('stale-harness'))),
+      _app(_archiveTab(h, key: const ValueKey<String>('stale-harness'))),
     );
     await tester.pumpAndSettle();
     expect(
@@ -933,6 +835,11 @@ void main() {
       findsOneWidget,
     );
     expect(find.text(zh.rulesOfficialStaleSourceWarning), findsOneWidget);
+    expect(zh.rulesOfficialStaleSourceWarning, contains('删除旧订阅'));
+    expect(
+      find.byKey(const ValueKey<String>('rules_official_migrate_prompt')),
+      findsNothing,
+    );
     expect(
       find.byKey(const ValueKey<String>('rules_official_migrate_action')),
       findsNothing,
@@ -1074,6 +981,22 @@ void main() {
     expect(
       after.subscriptionFor(kOfficialPackId).autoUpdate,
       before.subscriptionFor(kOfficialPackId).autoUpdate,
+    );
+
+    h.gateway.restoreError = const AutoSubException('unsupported_schema');
+    await tester.tap(
+      find.byKey(const ValueKey<String>('rules_official_restore_1')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('rules_official_restore_confirm')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(zh.rulesErrorUnsupportedPack), findsOneWidget);
+    final unsupported = await h.loadState();
+    expect(
+      unsupported.official.importedVersion,
+      before.official.importedVersion,
     );
   });
 
@@ -1287,7 +1210,7 @@ void main() {
     );
     expect(
       find.byKey(const ValueKey<String>('rules_official_migrate_prompt')),
-      findsOneWidget,
+      findsNothing,
     );
     expect(
       find.byKey(const ValueKey<String>('rules_official_archives_toggle')),
@@ -1379,76 +1302,6 @@ void main() {
       find.byKey(const ValueKey<String>('rules_official_restore_2')),
     );
     expect(olderBtn.onPressed, isNotNull);
-  });
-
-  testWidgets('P2-3: 离线/未同意/更新失败时迁移成功提示延后检查更新', (tester) async {
-    _tall(tester);
-    // 离线迁移：不调 fetcher，提示 deferred。
-    NetworkGate.instance.overrideForTest(enabled: false);
-    final h1 = _ArchiveHarness(initial: _agreedInstalled(version: 3));
-    h1.gateway.entries.add(
-      sched.entryOf(version: 3, sourceUrl: kOfficialFeedUrls[0]),
-    );
-    await tester.pumpWidget(
-      _app(_archiveTab(h1, key: const ValueKey<String>('mig-offline'))),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.byKey(const ValueKey<String>('rules_official_migrate_action')),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.byKey(const ValueKey<String>('rules_official_migrate_confirm')),
-    );
-    await tester.pumpAndSettle();
-    expect(h1.fetcher.urls, isEmpty);
-    expect(find.text(zh.rulesOfficialMigrateDoneDeferred), findsOneWidget);
-
-    // 在线但未同意：不调 fetcher，提示 deferred。
-    NetworkGate.instance.overrideForTest(enabled: true);
-    final h2 = _ArchiveHarness(initial: RulesUpdateState.defaults());
-    h2.gateway.entries.add(
-      sched.entryOf(version: 3, sourceUrl: kOfficialFeedUrls[0]),
-    );
-    await tester.pumpWidget(
-      _app(_archiveTab(h2, key: const ValueKey<String>('mig-noconsent'))),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.byKey(const ValueKey<String>('rules_official_migrate_action')),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.byKey(const ValueKey<String>('rules_official_migrate_confirm')),
-    );
-    await tester.pumpAndSettle();
-    expect(h2.fetcher.urls, isEmpty);
-    expect(find.text(zh.rulesOfficialMigrateDoneDeferred), findsOneWidget);
-
-    // 在线且已同意但检查失败：提示 deferred。
-    final h3 = _ArchiveHarness(initial: _agreedInstalled(version: 3));
-    h3.gateway.entries.add(
-      sched.entryOf(version: 3, sourceUrl: kOfficialFeedUrls[0]),
-    );
-    for (final url in kOfficialFeedUrls) {
-      h3.fetcher.responses[url] = const FetchedBytes(
-        errorCode: 'network_error',
-      );
-    }
-    await tester.pumpWidget(
-      _app(_archiveTab(h3, key: const ValueKey<String>('mig-fail'))),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.byKey(const ValueKey<String>('rules_official_migrate_action')),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.byKey(const ValueKey<String>('rules_official_migrate_confirm')),
-    );
-    await tester.pumpAndSettle();
-    expect(h3.fetcher.urls, kOfficialFeedUrls);
-    expect(find.text(zh.rulesOfficialMigrateDoneDeferred), findsOneWidget);
   });
 
   testWidgets('P2-4: 诊断区同一错误码去重只渲染一条，不同错误码均渲染', (tester) async {

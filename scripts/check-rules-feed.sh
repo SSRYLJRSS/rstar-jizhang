@@ -3,7 +3,7 @@
 # - deterministic rebuild + byte compare
 # - sha256sum / strict v1 validate --lint / Skill self-test
 # - not v1export; APK does not bundle rules-feed/**
-# - 4 URL whitelist/order/canonical constants match Dart (and Rust once 77-B adds them)
+# - v2 4 URL whitelist/order/canonical constants match Dart and Rust
 # - reject unselected mirror/npm/self-hosted host constants
 # - Release 5-asset manifest sha256 matches repo files
 # - coverage matches rules-source/expressiveness-audit-result.json
@@ -80,13 +80,6 @@ from pathlib import Path
 
 root = Path(".")
 feed = root / "rules-feed" / "v1"
-expected_urls = [
-    "https://cdn.jsdelivr.net/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v1/official.json",
-    "https://cdn.jsdmirror.com/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v1/official.json",
-    "https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v1/official.json",
-    "https://gh-proxy.com/https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v1/official.json",
-]
-official_url = expected_urls[2]
 
 official_text = (feed / "official.json").read_text(encoding="utf-8")
 if "v1export" in official_text.lower():
@@ -119,104 +112,6 @@ for base in [root / "app" / "android" / "app" / "src" / "main"]:
 for path in (root / "app").rglob("*"):
     if path.is_file() and "rules-feed" in path.name:
         raise SystemExit("APK app tree must not contain rules-feed files: %s" % path)
-
-# Dart constants: exact order, exact canonical officialUrl, normalized-known whitelist set.
-dart = (root / "app" / "lib" / "src" / "pages" / "auto" / "auto_feed_defaults.dart").read_text(encoding="utf-8")
-def extract_url_list(text, name):
-    match = re.search(r"%s\s*=\s*(?:const\s*)?<String>\[(.*?)\];" % re.escape(name), text, re.S)
-    if not match:
-        match = re.search(r"%s\s*=\s*(?:const\s*)?\[(.*?)\];" % re.escape(name), text, re.S)
-    if not match:
-        raise SystemExit("Dart constant %s not found" % name)
-    return re.findall(r"https?://[^'\"\s]+", match.group(1))
-
-def extract_known_urls(text):
-    match = re.search(r"kKnownOfficialSourceUrls\s*=\s*(?:const\s*)?(?:<String>)?(?:\[|\{)(.*?)(?:\]|\})\s*;", text, re.S)
-    if not match:
-        raise ValueError("Dart kKnownOfficialSourceUrls not found")
-    return re.findall(r"https?://[^'\"\s]+", match.group(1))
-
-def verify_dart_known_urls(text, expected):
-    urls = extract_known_urls(text)
-    if not urls or len(urls) != len(expected) or sorted(urls) != sorted(expected):
-        raise ValueError("Dart kKnownOfficialSourceUrls differs: %r" % (urls,))
-
-def verify_rust_urls(text, name, expected, ordered):
-    match = re.search(r"%s[^=]*=\s*\[(.*?)\];" % re.escape(name), text, re.S)
-    if not match:
-        raise ValueError("Rust %s block not found" % name)
-    urls = re.findall(r"https?://[^'\"\s]+", match.group(1))
-    if not urls or len(urls) != len(expected):
-        raise ValueError("Rust %s length mismatch: %r" % (name, urls))
-    if ordered:
-        if urls != expected:
-            raise ValueError("Rust %s differs from whitelist order: %r" % (name, urls))
-    elif sorted(urls) != sorted(expected):
-        raise ValueError("Rust %s differs from whitelist set: %r" % (name, urls))
-
-# Negative self-test: empty / missing / extra / duplicate whitelists must fail.
-for bad_dart in [
-    "const List<String> kKnownOfficialSourceUrls = <String>[];",
-    "const List<String> kKnownOfficialSourceUrls = <String>['%s'];" % expected_urls[0],
-    "const List<String> kKnownOfficialSourceUrls = <String>[%s];" % ",".join("'%s'" % u for u in expected_urls + ["https://example.com/extra.json"]),
-    "const List<String> kKnownOfficialSourceUrls = <String>[%s];" % ",".join("'%s'" % u for u in expected_urls[:3] + [expected_urls[0]]),
-]:
-    try:
-        verify_dart_known_urls(bad_dart, expected_urls)
-    except ValueError:
-        pass
-    else:
-        raise SystemExit("selftest failed: accepted bad Dart whitelist: %s" % bad_dart)
-try:
-    verify_rust_urls("const KNOWN_OFFICIAL_SOURCE_URLS: &[&str] = &[];", "KNOWN_OFFICIAL_SOURCE_URLS", expected_urls, False)
-except ValueError:
-    pass
-else:
-    raise SystemExit("selftest failed: accepted empty Rust KNOWN_OFFICIAL_SOURCE_URLS")
-
-if extract_url_list(dart, "kOfficialFeedUrls") != expected_urls:
-    raise SystemExit("Dart kOfficialFeedUrls differs from whitelist order: %r" % extract_url_list(dart, "kOfficialFeedUrls"))
-try:
-    verify_dart_known_urls(dart, expected_urls)
-except ValueError as exc:
-    raise SystemExit(str(exc))
-if not re.search(r"officialUrl\s*=\s*'%s'" % re.escape(official_url), dart):
-    raise SystemExit("Dart officialUrl must equal canonical raw URL")
-if "Rstar-Android (SSRYLJRSS/rstar-jizhang)" not in dart:
-    raise SystemExit("Dart fixed User-Agent constant missing")
-if "application/json" not in dart:
-    raise SystemExit("Dart Accept constant missing")
-
-# Rust constants (77-B) must match Dart order/set exactly.
-rust = root / "crates" / "rstar-bridge" / "src" / "subscription.rs"
-if not rust.exists():
-    raise SystemExit("Rust subscription.rs not found (requires official constants)")
-rtext = rust.read_text(encoding="utf-8")
-try:
-    verify_rust_urls(rtext, "OFFICIAL_FEED_URLS", expected_urls, True)
-    verify_rust_urls(rtext, "KNOWN_OFFICIAL_SOURCE_URLS", expected_urls, False)
-except ValueError as exc:
-    raise SystemExit(str(exc))
-
-# Reject unselected mirror/npm/self-hosted host constants in code/data/scripts.
-forbidden = ["npmmirror", "registry.npmjs.org", "gitee.com", "r2.dev", "testingcf.jsdelivr.net", "fastly.jsdelivr.net"]
-scan_roots = [root / "app" / "lib", root / "crates", root / "rules-feed", root / "rules-source", root / "scripts"]
-for base in scan_roots:
-    if not base.exists():
-        continue
-    for path in base.rglob("*"):
-        if not path.is_file():
-            continue
-        if path.resolve() == (root / "scripts" / "check-rules-feed.sh").resolve():
-            continue
-        try:
-            text = path.read_text(encoding="utf-8")
-        except Exception:
-            continue
-        lowered = text.lower()
-        for token in forbidden:
-            if token in lowered:
-                raise SystemExit("unselected mirror/host constant %r found in %s" % (token, path))
 
 # Release asset manifest covers exactly the 5 Release assets and hashes match files.
 manifest = (feed / "release-assets.sha256").read_text(encoding="utf-8").strip().splitlines()
@@ -271,7 +166,7 @@ PY
 
 echo "== v2 feed assertions"
 "${PY_CMD[@]}" - <<'PY'
-import hashlib, json
+import hashlib, json, os, re, sys
 from pathlib import Path
 
 root = Path(".")
@@ -283,6 +178,93 @@ expected_urls = [
     "https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v2/official.json",
     "https://gh-proxy.com/https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v2/official.json",
 ]
+
+def extract_url_list(text, name):
+    match = re.search(r"%s\s*=\s*(?:const\s*)?<String>\[(.*?)\];" % re.escape(name), text, re.S)
+    if not match:
+        match = re.search(r"%s\s*=\s*(?:const\s*)?\[(.*?)\];" % re.escape(name), text, re.S)
+    if not match:
+        raise ValueError("Dart constant %s not found" % name)
+    return re.findall(r"https?://[^'\"\s]+", match.group(1))
+
+def verify_dart_urls(text, name, expected):
+    urls = extract_url_list(text, name)
+    if urls != expected:
+        raise ValueError("Dart %s differs from whitelist order: %r" % (name, urls))
+
+def verify_rust_urls(text, name, expected):
+    match = re.search(r"%s[^=]*=\s*\[(.*?)\];" % re.escape(name), text, re.S)
+    if not match:
+        raise ValueError("Rust %s block not found" % name)
+    urls = re.findall(r"https?://[^'\"\s]+", match.group(1))
+    if urls != expected:
+        raise ValueError("Rust %s differs from whitelist order: %r" % (name, urls))
+
+# Negative self-test: empty / one / extra / duplicate ordered whitelists must fail.
+for bad_dart in [
+    "const List<String> kKnownOfficialSourceUrls = <String>[];",
+    "const List<String> kKnownOfficialSourceUrls = <String>['%s'];" % expected_urls[0],
+    "const List<String> kKnownOfficialSourceUrls = <String>[%s];" % ",".join("'%s'" % u for u in expected_urls + ["https://example.com/extra.json"]),
+    "const List<String> kKnownOfficialSourceUrls = <String>[%s];" % ",".join("'%s'" % u for u in expected_urls[:3] + [expected_urls[0]]),
+]:
+    try:
+        verify_dart_urls(bad_dart, "kKnownOfficialSourceUrls", expected_urls)
+    except ValueError:
+        pass
+    else:
+        raise SystemExit("selftest failed: accepted bad Dart whitelist: %s" % bad_dart)
+try:
+    verify_rust_urls("const KNOWN_OFFICIAL_SOURCE_URLS: &[&str] = &[];", "KNOWN_OFFICIAL_SOURCE_URLS", expected_urls)
+except ValueError:
+    pass
+else:
+    raise SystemExit("selftest failed: accepted bad Rust KNOWN_OFFICIAL_SOURCE_URLS")
+
+# Dart and Rust constants: exact same four v2 URLs in exact order.
+dart = (root / "app" / "lib" / "src" / "pages" / "auto" / "auto_feed_defaults.dart").read_text(encoding="utf-8")
+try:
+    verify_dart_urls(dart, "kOfficialFeedUrls", expected_urls)
+    verify_dart_urls(dart, "kKnownOfficialSourceUrls", expected_urls)
+except ValueError as exc:
+    raise SystemExit(str(exc))
+if not re.search(r"officialUrl\s*=\s*'%s'" % re.escape(expected_urls[2]), dart):
+    raise SystemExit("Dart officialUrl must equal canonical raw URL")
+if not re.search(r"kRulesFeedConsentVersion\s*=\s*1\s*;", dart):
+    raise SystemExit("Dart kRulesFeedConsentVersion must stay 1")
+if "Rstar-Android (SSRYLJRSS/rstar-jizhang)" not in dart:
+    raise SystemExit("Dart fixed User-Agent constant missing")
+if "application/json" not in dart:
+    raise SystemExit("Dart Accept constant missing")
+
+rust = root / "crates" / "rstar-bridge" / "src" / "subscription.rs"
+if not rust.exists():
+    raise SystemExit("Rust subscription.rs not found (requires official constants)")
+rtext = rust.read_text(encoding="utf-8")
+try:
+    verify_rust_urls(rtext, "OFFICIAL_FEED_URLS", expected_urls)
+    verify_rust_urls(rtext, "KNOWN_OFFICIAL_SOURCE_URLS", expected_urls)
+except ValueError as exc:
+    raise SystemExit(str(exc))
+
+# Reject unselected mirror/npm/self-hosted host constants in code/data/scripts.
+forbidden = ["npmmirror", "registry.npmjs.org", "gitee.com", "r2.dev", "testingcf.jsdelivr.net", "fastly.jsdelivr.net"]
+scan_roots = [root / "app" / "lib", root / "crates", root / "rules-feed", root / "rules-source", root / "scripts"]
+for base in scan_roots:
+    if not base.exists():
+        continue
+    for path in base.rglob("*"):
+        if not path.is_file():
+            continue
+        if path.resolve() == (root / "scripts" / "check-rules-feed.sh").resolve():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except Exception:
+            continue
+        lowered = text.lower()
+        for token in forbidden:
+            if token in lowered:
+                raise SystemExit("unselected mirror/host constant %r found in %s" % (token, path))
 
 official_bytes = (feed / "official.json").read_bytes()
 if len(official_bytes) > 1024 * 1024:
@@ -367,28 +349,28 @@ if [ "$MODE" = "remote" ]; then
       echo "FAIL: GET $url -> HTTP $code"
       return 1
     fi
-    if ! cmp -s "$out" "$FEED_DIR/official.json"; then
+    if ! cmp -s "$out" "$FEED_V2_DIR/official.json"; then
       echo "FAIL: remote official.json differs from repo for $url"
       return 1
     fi
     return 0
   }
   for url in \
-    "https://cdn.jsdelivr.net/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v1/official.json" \
-    "https://cdn.jsdmirror.com/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v1/official.json" \
-    "https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v1/official.json" \
-    "https://gh-proxy.com/https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v1/official.json"; do
+    "https://cdn.jsdelivr.net/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v2/official.json" \
+    "https://cdn.jsdmirror.com/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v2/official.json" \
+    "https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v2/official.json" \
+    "https://gh-proxy.com/https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v2/official.json"; do
     fetch_ok "$url" "$TMP/remote-official.json" || exit 1
   done
   for name in official.json official.sha256 official.check.json CHANGELOG.md README.md; do
-    url="https://github.com/SSRYLJRSS/rstar-jizhang/releases/download/rules-feed-v1/$name"
+    url="https://github.com/SSRYLJRSS/rstar-jizhang/releases/download/rules-feed-v2/$name"
     code=$(curl --silent --show-error --location --max-time 30 --user-agent "$UA" --output "$TMP/release-$name" --write-out "%{http_code}" "$url" || true)
     if [ "$code" != "200" ]; then
       echo "FAIL: GET $url -> HTTP $code"
       exit 1
     fi
-    if ! cmp -s "$TMP/release-$name" "$FEED_DIR/$name"; then
-      echo "FAIL: Release asset $name differs from repo rules-feed/v1/$name"
+    if ! cmp -s "$TMP/release-$name" "$FEED_V2_DIR/$name"; then
+      echo "FAIL: Release asset $name differs from repo rules-feed/v2/$name"
       exit 1
     fi
   done

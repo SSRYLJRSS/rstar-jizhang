@@ -1,4 +1,4 @@
-// 官方规则源默认常量、白名单镜像链与官方订阅身份判定（ADR-0099 / Item 77-A）。
+// 官方规则源默认常量、白名单镜像链与官方订阅身份判定（ADR-0099 / ADR-0102）。
 //
 // 本文件只放编译期常量与纯函数，不触碰 IO/网络；官方拉取顺序与已知来源 URL
 // 必须与 rules-feed 生成物、脚本门禁及后续 Rust 常量逐项一致。
@@ -12,25 +12,25 @@ const String kOfficialPackDisplayName = 'Rstar 官方规则';
 
 /// 官方规则包 canonical URL（第 3 条 GitHub raw；订阅 sourceUrl 首写目标）。
 const String officialUrl =
-    'https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v1/official.json';
+    'https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v2/official.json';
 
 /// 官方规则白名单拉取链（顺序写死：jsDelivr → jsdmirror → raw canonical → gh-proxy）。
 const List<String> kOfficialFeedUrls = <String>[
-  'https://cdn.jsdelivr.net/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v1/official.json',
-  'https://cdn.jsdmirror.com/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v1/official.json',
-  'https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v1/official.json',
-  'https://gh-proxy.com/https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v1/official.json',
+  'https://cdn.jsdelivr.net/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v2/official.json',
+  'https://cdn.jsdmirror.com/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v2/official.json',
+  'https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v2/official.json',
+  'https://gh-proxy.com/https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v2/official.json',
 ];
 
-/// 已知官方来源 URL（规范化后 4 条白名单集合，用于官方身份识别/迁移）。
+/// 已知官方来源 URL（规范化后 4 条白名单集合，用于官方身份识别）。
 const List<String> kKnownOfficialSourceUrls = <String>[
-  'https://cdn.jsdelivr.net/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v1/official.json',
-  'https://cdn.jsdmirror.com/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v1/official.json',
-  'https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v1/official.json',
-  'https://gh-proxy.com/https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v1/official.json',
+  'https://cdn.jsdelivr.net/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v2/official.json',
+  'https://cdn.jsdmirror.com/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v2/official.json',
+  'https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v2/official.json',
+  'https://gh-proxy.com/https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v2/official.json',
 ];
 
-/// 规则联网同意说明版本；说明内容/URL/镜像链/范围变化时递增。
+/// 规则联网同意说明版本；v2 是首个公开发布的官方规则订阅，故从 1 起。
 const int kRulesFeedConsentVersion = 1;
 
 /// 规则订阅抓取固定 User-Agent（不含版本、平台、设备/安装 ID、账户）。

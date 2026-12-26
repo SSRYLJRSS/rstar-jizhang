@@ -42,18 +42,18 @@ pub const OFFICIAL_PACK_ID: &str = "rstar.official";
 
 /// 官方规则白名单拉取链（顺序写死，与 Dart `kOfficialFeedUrls` 逐项一致）。
 pub const OFFICIAL_FEED_URLS: [&str; 4] = [
-    "https://cdn.jsdelivr.net/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v1/official.json",
-    "https://cdn.jsdmirror.com/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v1/official.json",
-    "https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v1/official.json",
-    "https://gh-proxy.com/https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v1/official.json",
+    "https://cdn.jsdelivr.net/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v2/official.json",
+    "https://cdn.jsdmirror.com/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v2/official.json",
+    "https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v2/official.json",
+    "https://gh-proxy.com/https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v2/official.json",
 ];
 
 /// 已知官方来源 URL 集合（4 条白名单；与 Dart `kKnownOfficialSourceUrls` 一致）。
 pub const KNOWN_OFFICIAL_SOURCE_URLS: [&str; 4] = [
-    "https://cdn.jsdelivr.net/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v1/official.json",
-    "https://cdn.jsdmirror.com/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v1/official.json",
-    "https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v1/official.json",
-    "https://gh-proxy.com/https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v1/official.json",
+    "https://cdn.jsdelivr.net/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v2/official.json",
+    "https://cdn.jsdmirror.com/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v2/official.json",
+    "https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v2/official.json",
+    "https://gh-proxy.com/https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v2/official.json",
 ];
 
 /// 官方订阅历史版本归档保留上限。
@@ -632,10 +632,14 @@ fn save_archive_pack(
     pack_id: &str,
     version: u32,
     pack_json: &str,
+    pack: &V1RulePack,
     keep_version: Option<u32>,
 ) -> Result<(), String> {
     if pack_id != OFFICIAL_PACK_ID {
         return Err("official_archive_not_allowed".to_string());
+    }
+    if pack.schema != 2 || pack.min_engine != 2 || pack.v2.is_none() {
+        return Err("unsupported_schema".to_string());
     }
     if pack_json.len() > MAX_PACK_BYTES {
         return Err("file_too_large".to_string());
@@ -656,6 +660,7 @@ fn archive_official_wrapper(rules_dir: &Path, wrapper: &SubscriptionWrapper) {
         &wrapper.pack.id,
         wrapper.pack.version,
         &wrapper.pack_json,
+        &wrapper.pack,
         None,
     );
 }
@@ -699,6 +704,9 @@ pub fn list_official_subscription_archives(
         let Ok((pack, _pack_json, pack_sha256)) = parse_pack_raw(&bytes) else {
             continue;
         };
+        if pack.schema != 2 || pack.min_engine != 2 || pack.v2.is_none() {
+            continue;
+        }
         if pack.id != pack_id || pack.version != version {
             continue;
         }
@@ -739,8 +747,21 @@ pub fn restore_official_subscription_archive(
         return Err("archive_corrupt".to_string());
     }
     let bytes = std::fs::read(&archive_path).map_err(|_| "storage_error".to_string())?;
-    let (pack, pack_json, pack_sha256) =
-        parse_pack_raw(&bytes).map_err(|_| "archive_corrupt".to_string())?;
+    let (pack, pack_json, pack_sha256) = match parse_pack_raw(&bytes) {
+        Ok(parsed) => parsed,
+        Err(code)
+            if matches!(
+                code.as_str(),
+                "unsupported_schema" | "min_engine_required" | "min_engine_too_new"
+            ) =>
+        {
+            return Err("unsupported_schema".to_string())
+        }
+        Err(_) => return Err("archive_corrupt".to_string()),
+    };
+    if pack.schema != 2 || pack.min_engine != 2 || pack.v2.is_none() {
+        return Err("unsupported_schema".to_string());
+    }
     if pack.id != pack_id || pack.version != version {
         return Err("archive_corrupt".to_string());
     }
@@ -767,9 +788,17 @@ pub fn restore_official_subscription_archive(
         &old.pack.id,
         old.pack.version,
         &old.pack_json,
+        &old.pack,
         Some(version),
     );
-    let _ = save_archive_pack(rules_dir, pack_id, version, &pack_json, Some(version));
+    let _ = save_archive_pack(
+        rules_dir,
+        pack_id,
+        version,
+        &pack_json,
+        &pack,
+        Some(version),
+    );
     let wrapper = SubscriptionWrapper {
         storage_version: 1,
         enabled: old.enabled,
@@ -1148,55 +1177,6 @@ pub fn update_pack(
         return Err("storage_error".to_string());
     }
     archive_official_wrapper(rules_dir, &wrapper);
-    clear_subscription_caches();
-    Ok(wrapper)
-}
-
-/// 官方订阅来源迁移（ADR-0100）：仅官方 id 且旧/新 URL 规范化后均在白名单内。
-pub fn migrate_official_subscription_source(
-    rules_dir: &Path,
-    pack_id: &str,
-    new_source_url: &str,
-) -> Result<SubscriptionWrapper, String> {
-    let _guard = lock_subscription_writes();
-    if pack_id != OFFICIAL_PACK_ID {
-        return Err("official_source_migration_not_allowed".to_string());
-    }
-    let Some(normalized_new) = normalize_official_url(new_source_url) else {
-        return Err("official_source_migration_not_allowed".to_string());
-    };
-    if !is_known_official_source_url(&normalized_new) {
-        return Err("official_source_migration_not_allowed".to_string());
-    }
-    let target = wrapper_path(rules_dir, pack_id);
-    let bytes = match std::fs::read(&target) {
-        Ok(bytes) => bytes,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return Err("not_found".to_string())
-        }
-        Err(_) => return Err("storage_conflict".to_string()),
-    };
-    let old = parse_wrapper_bytes(&bytes).map_err(|_| "storage_conflict".to_string())?;
-    if old.pack.id != pack_id || old.source_kind != "link" {
-        return Err("official_source_migration_not_allowed".to_string());
-    }
-    let old_official = is_official_subscription(&old.pack.id, old.source_url.as_deref());
-    if !old_official {
-        return Err("official_source_migration_not_allowed".to_string());
-    }
-    let wrapper = SubscriptionWrapper {
-        source_url: Some(normalized_new),
-        ..old
-    };
-    let text = serialize_wrapper(&wrapper);
-    validate_limits(rules_dir, &target, text.len())?;
-    replace_file_atomic(&target, text.as_bytes())?;
-    let read_back =
-        parse_wrapper_bytes(&std::fs::read(&target).map_err(|_| "storage_error".to_string())?)
-            .map_err(|_| "storage_error".to_string())?;
-    if read_back != wrapper {
-        return Err("storage_error".to_string());
-    }
     clear_subscription_caches();
     Ok(wrapper)
 }
@@ -3220,7 +3200,46 @@ mod tests {
         assert_eq!(version.summary_arg.as_deref(), Some("8.0.50, , 😀"));
     }
 
+    fn official_pack_json_with_min_engine(version: u64, min_engine: u64) -> String {
+        let template = r#"{
+  "schema": 2,
+  "id": "rstar.official",
+  "name": "Official Rules",
+  "version": __VERSION__,
+  "minEngine": __MIN_ENGINE__,
+  "apps": [
+    {
+      "packageNames": ["com.eg.android.AlipayGphone"],
+      "scenes": [
+        {"id": "alipay.pay_success", "name": "支付成功", "nameEn": "Payment Success"}
+      ],
+      "rules": [
+        {
+          "id": "alipay.a11y.pay_success",
+          "name": "支付成功",
+          "mode": "a11y",
+          "scene": "alipay.pay_success",
+          "when": {"all": [{"source": "a11y.texts", "op": "contains", "text": "支付成功"}]},
+          "steps": [{"op": "extract", "as": "amount", "source": "a11y.texts", "kind": "builtinMoney", "required": true}],
+          "emit": {"type": "expense", "amount": "{amount}", "pageKind": "PaySuccess", "sourcePolicy": "default"}
+        }
+      ],
+      "name": "支付宝"
+    }
+  ],
+  "author": "Rstar Example",
+  "supportUri": "https://example.invalid/support"
+}"#;
+        template
+            .replace("__VERSION__", &version.to_string())
+            .replace("__MIN_ENGINE__", &min_engine.to_string())
+    }
+
     fn official_pack_json(version: u64) -> String {
+        official_pack_json_with_min_engine(version, 2)
+    }
+
+    fn legacy_official_pack_json(version: u64) -> String {
         sample_pack_json(
             OFFICIAL_PACK_ID,
             version,
@@ -3252,10 +3271,10 @@ mod tests {
     #[test]
     fn official_constants_identity_and_url_normalization() {
         let expected = [
-            "https://cdn.jsdelivr.net/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v1/official.json",
-            "https://cdn.jsdmirror.com/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v1/official.json",
-            "https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v1/official.json",
-            "https://gh-proxy.com/https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v1/official.json",
+            "https://cdn.jsdelivr.net/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v2/official.json",
+            "https://cdn.jsdmirror.com/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v2/official.json",
+            "https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v2/official.json",
+            "https://gh-proxy.com/https://raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v2/official.json",
         ];
         assert_eq!(OFFICIAL_FEED_URLS, expected);
         assert_eq!(KNOWN_OFFICIAL_SOURCE_URLS, expected);
@@ -3268,10 +3287,10 @@ mod tests {
             assert!(is_known_official_source_url(&upper_host), "{url}");
         }
         assert!(is_known_official_source_url(
-            "https://cdn.jsdelivr.net:443/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v1/official.json"
+            "https://cdn.jsdelivr.net:443/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v2/official.json"
         ));
         assert!(!is_known_official_source_url(
-            "https://cdn.jsdelivr.net/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v1/official.json?x=1"
+            "https://cdn.jsdelivr.net/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v2/official.json?x=1"
         ));
         assert!(!is_official_subscription(OFFICIAL_PACK_ID, None));
         assert!(!is_official_subscription(
@@ -3289,13 +3308,13 @@ mod tests {
         assert_eq!(normalize_official_url("http://example.com/a"), None);
         assert_eq!(
             normalize_official_url(
-                "https://attacker@raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v1/official.json"
+                "https://attacker@raw.githubusercontent.com/SSRYLJRSS/rstar-jizhang/main/rules-feed/v2/official.json"
             ),
             None
         );
         assert_eq!(
             normalize_official_url(
-                "https://user:pass@cdn.jsdelivr.net/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v1/official.json"
+                "https://user:pass@cdn.jsdelivr.net/gh/SSRYLJRSS/rstar-jizhang@main/rules-feed/v2/official.json"
             ),
             None
         );
@@ -3445,14 +3464,14 @@ mod tests {
         reset_watched_state_for_tests();
         let dir = temp_dir("official-identity");
         // 官方 id + 任意白名单镜像首导成功。
-        let first = import_official(&dir, 1, OFFICIAL_FEED_URLS[0], false);
+        let first = import_official(&dir, 2, OFFICIAL_FEED_URLS[0], false);
         assert!(is_official_subscription(
             &first.pack.id,
             first.source_url.as_deref()
         ));
         // 已有官方镜像 A，再导入同 id + 另一镜像 B（force + version 前进）视为同一官方源。
-        let second = import_official(&dir, 2, OFFICIAL_FEED_URLS[3], true);
-        assert_eq!(second.pack.version, 2);
+        let second = import_official(&dir, 3, OFFICIAL_FEED_URLS[3], true);
+        assert_eq!(second.pack.version, 3);
         assert_eq!(second.source_url.as_deref(), Some(OFFICIAL_FEED_URLS[0]));
         assert!(is_official_subscription(
             &second.pack.id,
@@ -3462,7 +3481,7 @@ mod tests {
         assert_eq!(
             import_pack(
                 &dir,
-                official_pack_json(3).as_bytes(),
+                official_pack_json(4).as_bytes(),
                 "link",
                 Some("https://example.com/official.json"),
                 None,
@@ -3476,7 +3495,7 @@ mod tests {
         assert_eq!(
             import_pack(
                 &dir,
-                official_pack_json(3).as_bytes(),
+                official_pack_json(4).as_bytes(),
                 "file",
                 None,
                 Some("official.json"),
@@ -3492,7 +3511,7 @@ mod tests {
         assert_eq!(
             import_pack(
                 &dir2,
-                official_pack_json(1).as_bytes(),
+                official_pack_json(2).as_bytes(),
                 "link",
                 Some("https://example.com/official.json"),
                 None,
@@ -3507,107 +3526,24 @@ mod tests {
     }
 
     #[test]
-    fn official_source_migration_whitelist_and_preserve_fields() {
-        reset_watched_state_for_tests();
-        let dir = temp_dir("official-migrate");
-        import_official(&dir, 2, OFFICIAL_FEED_URLS[0], false);
-        set_subscription_enabled(&dir, OFFICIAL_PACK_ID, false).unwrap();
-        rename_subscription(&dir, OFFICIAL_PACK_ID, "My Official").unwrap();
-        let before = scan_subscriptions(&dir).wrappers[0].clone();
-        assert_eq!(before.display_name.as_deref(), Some("My Official"));
-        assert!(!before.enabled);
-        // 旧/新均在白名单内（镜像 1 → canonical）允许；不改 updatedAtMs/启用/改名/导入时间。
-        let migrated =
-            migrate_official_subscription_source(&dir, OFFICIAL_PACK_ID, OFFICIAL_FEED_URLS[2])
-                .unwrap();
-        assert_eq!(migrated.source_url.as_deref(), Some(OFFICIAL_FEED_URLS[2]));
-        assert_eq!(migrated.updated_at_ms, before.updated_at_ms);
-        assert_eq!(migrated.imported_at_ms, before.imported_at_ms);
-        assert!(!migrated.enabled);
-        assert_eq!(migrated.display_name.as_deref(), Some("My Official"));
-        // 白名单外新 URL 拒绝。
-        assert_eq!(
-            migrate_official_subscription_source(
-                &dir,
-                OFFICIAL_PACK_ID,
-                "https://example.com/official.json"
-            )
-            .unwrap_err(),
-            "official_source_migration_not_allowed"
-        );
-        // 非官方 id 拒绝。
-        let dir3 = temp_dir("official-migrate-other");
-        let other = sample_pack_json("other.pack", 1, "com.example.pay", "a11y", "example.pay");
-        import_pack(
-            &dir3,
-            other.as_bytes(),
-            "link",
-            Some(OFFICIAL_FEED_URLS[0]),
-            None,
-            None,
-            1000,
-            false,
-        )
-        .unwrap();
-        assert_eq!(
-            migrate_official_subscription_source(&dir3, "other.pack", OFFICIAL_FEED_URLS[2])
-                .unwrap_err(),
-            "official_source_migration_not_allowed"
-        );
-        // 旧 sourceUrl 不在白名单（旧预发布/外部锚点）拒绝，不静默换锚点。
-        let dir4 = temp_dir("official-migrate-stale");
-        let pack = parse_pack_raw(official_pack_json(1).as_bytes()).unwrap();
-        let stale = SubscriptionWrapper {
-            storage_version: 1,
-            enabled: true,
-            imported_at_ms: 1,
-            updated_at_ms: 1,
-            source_kind: "link".to_string(),
-            source_url: Some("https://example.com/old-official.json".to_string()),
-            source_file_name: None,
-            update_base_url: None,
-            display_name: None,
-            pack: pack.0,
-            pack_json: pack.1,
-            pack_sha256: pack.2,
-        };
-        std::fs::create_dir_all(subscriptions_dir(&dir4)).unwrap();
-        std::fs::write(
-            wrapper_path(&dir4, OFFICIAL_PACK_ID),
-            serialize_wrapper(&stale),
-        )
-        .unwrap();
-        assert_eq!(
-            migrate_official_subscription_source(&dir4, OFFICIAL_PACK_ID, OFFICIAL_FEED_URLS[2])
-                .unwrap_err(),
-            "official_source_migration_not_allowed"
-        );
-        let after = scan_subscriptions(&dir4).wrappers;
-        assert_eq!(
-            after[0].source_url.as_deref(),
-            Some("https://example.com/old-official.json")
-        );
-    }
-
-    #[test]
     fn official_archives_limit_restore_preserve_and_errors() {
         reset_watched_state_for_tests();
         let dir = temp_dir("official-archive");
         name_and_enable_fixture(&dir);
-        for version in 1..=4 {
-            let force = version > 1;
+        for version in 2..=5 {
+            let force = version > 2;
             import_official(&dir, version, OFFICIAL_FEED_URLS[2], force);
         }
         let archives = list_official_subscription_archives(&dir, OFFICIAL_PACK_ID).unwrap();
         let versions: Vec<u32> = archives.iter().map(|a| a.version).collect();
-        assert_eq!(versions, vec![4, 3, 2]);
-        for v in 2..=4 {
+        assert_eq!(versions, vec![5, 4, 3]);
+        for v in 3..=5 {
             assert!(archive_version_path(&dir, OFFICIAL_PACK_ID, v).exists());
         }
-        assert!(!archive_version_path(&dir, OFFICIAL_PACK_ID, 1).exists());
+        assert!(!archive_version_path(&dir, OFFICIAL_PACK_ID, 2).exists());
 
         let before = scan_subscriptions(&dir).wrappers[0].clone();
-        assert_eq!(before.pack.version, 4);
+        assert_eq!(before.pack.version, 5);
         // 覆盖文件保持逐字节不变。
         std::fs::write(
             crate::overrides::overrides_path(&dir),
@@ -3615,10 +3551,10 @@ mod tests {
         )
         .unwrap();
         let override_before = std::fs::read(crate::overrides::overrides_path(&dir)).unwrap();
-        // 恢复旧版 2（允许降级；保留元数据；updatedAtMs 更新）。
+        // 恢复旧版 3（允许降级；保留元数据；updatedAtMs 更新）。
         let restored =
-            restore_official_subscription_archive(&dir, OFFICIAL_PACK_ID, 2, 50_000).unwrap();
-        assert_eq!(restored.pack.version, 2);
+            restore_official_subscription_archive(&dir, OFFICIAL_PACK_ID, 3, 50_000).unwrap();
+        assert_eq!(restored.pack.version, 3);
         assert_eq!(restored.updated_at_ms, 50_000);
         assert_eq!(restored.imported_at_ms, before.imported_at_ms);
         assert_eq!(restored.enabled, before.enabled);
@@ -3637,7 +3573,7 @@ mod tests {
             .iter()
             .map(|a| a.version)
             .collect();
-        assert!(after_versions.contains(&2));
+        assert!(after_versions.contains(&3));
         assert!(after_versions.len() <= 3);
 
         // 不存在版本、损坏归档、非官方 id 拒绝，当前订阅不变。
@@ -3665,13 +3601,13 @@ mod tests {
             "official_archive_not_allowed"
         );
         let current = scan_subscriptions(&dir).wrappers[0].clone();
-        assert_eq!(current.pack.version, 2);
+        assert_eq!(current.pack.version, 3);
         assert_eq!(current.updated_at_ms, 50_000);
 
         // 同版本恢复为无操作，updated_at_ms 不变。
         let same =
-            restore_official_subscription_archive(&dir, OFFICIAL_PACK_ID, 2, 70_000).unwrap();
-        assert_eq!(same.pack.version, 2);
+            restore_official_subscription_archive(&dir, OFFICIAL_PACK_ID, 3, 70_000).unwrap();
+        assert_eq!(same.pack.version, 3);
         assert_eq!(same.updated_at_ms, 50_000);
         let current_after_same = scan_subscriptions(&dir).wrappers[0].clone();
         assert_eq!(current_after_same.updated_at_ms, 50_000);
@@ -3692,10 +3628,10 @@ mod tests {
             b"blocker",
         )
         .unwrap();
-        let first = import_official(&dir, 1, OFFICIAL_FEED_URLS[2], false);
-        assert_eq!(first.pack.version, 1);
-        let second = import_official(&dir, 2, OFFICIAL_FEED_URLS[2], true);
-        assert_eq!(second.pack.version, 2);
+        let first = import_official(&dir, 2, OFFICIAL_FEED_URLS[2], false);
+        assert_eq!(first.pack.version, 2);
+        let second = import_official(&dir, 3, OFFICIAL_FEED_URLS[2], true);
+        assert_eq!(second.pack.version, 3);
         assert!(list_official_subscription_archives(&dir, OFFICIAL_PACK_ID)
             .unwrap()
             .is_empty());
@@ -3705,16 +3641,16 @@ mod tests {
     fn update_pack_archives_official_old_and_new_versions() {
         reset_watched_state_for_tests();
         let dir = temp_dir("official-update-archive");
-        import_official(&dir, 1, OFFICIAL_FEED_URLS[2], false);
+        import_official(&dir, 2, OFFICIAL_FEED_URLS[2], false);
         // update_pack 直接严格前进（官方链使用）。
-        let v2 = official_pack_json(2);
-        update_pack(&dir, v2.as_bytes(), 2000).unwrap();
+        let next = official_pack_json(3);
+        update_pack(&dir, next.as_bytes(), 2000).unwrap();
         let versions: Vec<u32> = list_official_subscription_archives(&dir, OFFICIAL_PACK_ID)
             .unwrap()
             .iter()
             .map(|a| a.version)
             .collect();
-        assert_eq!(versions, vec![2, 1]);
+        assert_eq!(versions, vec![3, 2]);
     }
 
     #[test]
@@ -3726,7 +3662,7 @@ mod tests {
             .unwrap()
             .is_empty());
         // 非白名单来源占用官方 ID 时，list 与 restore 一致返回 official_archive_not_allowed。
-        let stale = official_pack_json(1);
+        let stale = official_pack_json(2);
         let (pack, pack_json, pack_sha256) = parse_pack_raw(stale.as_bytes()).unwrap();
         let wrapper = SubscriptionWrapper {
             storage_version: 1,
@@ -3749,5 +3685,158 @@ mod tests {
             list_official_subscription_archives(&dir, OFFICIAL_PACK_ID).unwrap_err(),
             "official_archive_not_allowed"
         );
+    }
+
+    #[test]
+    fn restore_official_archive_rejects_schema1_and_bad_min_engine_with_unsupported_schema() {
+        reset_watched_state_for_tests();
+        let dir = temp_dir("official-archive-unsupported");
+        std::fs::create_dir_all(archive_pack_dir(&dir, OFFICIAL_PACK_ID)).unwrap();
+        let cases = [
+            (2, legacy_official_pack_json(2)),
+            (3, official_pack_json_with_min_engine(3, 1)),
+            (4, official_pack_json_with_min_engine(4, 3)),
+        ];
+        for (version, raw) in cases {
+            std::fs::write(
+                archive_version_path(&dir, OFFICIAL_PACK_ID, version),
+                raw.as_bytes(),
+            )
+            .unwrap();
+            assert_eq!(
+                restore_official_subscription_archive(&dir, OFFICIAL_PACK_ID, version, 50_000)
+                    .unwrap_err(),
+                "unsupported_schema",
+                "version={version}"
+            );
+        }
+    }
+
+    #[test]
+    fn list_official_archives_skips_schema1() {
+        reset_watched_state_for_tests();
+        let dir = temp_dir("official-archive-list-v1");
+        import_official(&dir, 2, OFFICIAL_FEED_URLS[2], false);
+        let legacy = legacy_official_pack_json(9);
+        std::fs::write(
+            archive_version_path(&dir, OFFICIAL_PACK_ID, 9),
+            legacy.as_bytes(),
+        )
+        .unwrap();
+        let versions: Vec<u32> = list_official_subscription_archives(&dir, OFFICIAL_PACK_ID)
+            .unwrap()
+            .iter()
+            .map(|a| a.version)
+            .collect();
+        assert_eq!(versions, vec![2]);
+        assert!(archive_version_path(&dir, OFFICIAL_PACK_ID, 9).exists());
+    }
+
+    #[test]
+    fn save_archive_pack_and_restore_v2_never_archive_schema1_current() {
+        reset_watched_state_for_tests();
+        let dir = temp_dir("official-archive-restore-v2");
+        let legacy = legacy_official_pack_json(1);
+        let current = import_pack(
+            &dir,
+            legacy.as_bytes(),
+            "link",
+            Some(OFFICIAL_FEED_URLS[2]),
+            None,
+            Some("Official"),
+            1000,
+            false,
+        )
+        .unwrap();
+        assert_eq!(current.pack.schema, 1);
+        assert!(!archive_version_path(&dir, OFFICIAL_PACK_ID, 1).exists());
+        let (legacy_pack, _, _) = parse_pack_raw(legacy.as_bytes()).unwrap();
+        assert_eq!(
+            save_archive_pack(&dir, OFFICIAL_PACK_ID, 1, &legacy, &legacy_pack, None).unwrap_err(),
+            "unsupported_schema"
+        );
+        assert!(!archive_version_path(&dir, OFFICIAL_PACK_ID, 1).exists());
+
+        let v2 = official_pack_json(2);
+        let (v2_pack, _, _) = parse_pack_raw(v2.as_bytes()).unwrap();
+        save_archive_pack(&dir, OFFICIAL_PACK_ID, 2, &v2, &v2_pack, None).unwrap();
+        let restored =
+            restore_official_subscription_archive(&dir, OFFICIAL_PACK_ID, 2, 50_000).unwrap();
+        assert_eq!(restored.pack.schema, 2);
+        assert_eq!(restored.pack.v2.as_ref().map(|p| p.min_engine), Some(2));
+        assert!(!archive_version_path(&dir, OFFICIAL_PACK_ID, 1).exists());
+        assert!(archive_versions(&dir, OFFICIAL_PACK_ID)
+            .iter()
+            .all(|(_, path)| {
+                parse_pack_raw(&std::fs::read(path).unwrap())
+                    .map(|(pack, _, _)| pack.schema == 2 && pack.min_engine == 2)
+                    .unwrap_or(false)
+            }));
+    }
+
+    #[test]
+    fn official_v2_compute_sets_snapshot() {
+        let empty = Overrides::empty();
+        let (watch0, notice0, ocr0) = compute_sets(&[], &empty);
+        assert_eq!(watch0.len(), 9);
+        assert_eq!(notice0.len(), 8);
+        assert_eq!(ocr0.len(), 2);
+
+        let raw = include_bytes!("../../../rules-source/official-v2.json");
+        let (pack, pack_json, pack_sha256) = parse_pack_raw(raw).unwrap();
+        assert_eq!(pack.schema, 2);
+        assert_eq!(pack.min_engine, 2);
+        assert!(pack.v2.is_some());
+        let wrapper = SubscriptionWrapper {
+            storage_version: 1,
+            enabled: true,
+            imported_at_ms: 1,
+            updated_at_ms: 1,
+            source_kind: "link".to_string(),
+            source_url: Some(OFFICIAL_FEED_URLS[2].to_string()),
+            source_file_name: None,
+            update_base_url: None,
+            display_name: None,
+            pack,
+            pack_json,
+            pack_sha256,
+        };
+        let (watch, notice, ocr) = compute_sets(&[wrapper], &empty);
+        assert_eq!(watch.len(), 14);
+        assert_eq!(notice.len(), 10);
+        assert_eq!(ocr, ocr0);
+        let added_watch: Vec<String> = watch
+            .iter()
+            .filter(|pkg| !watch0.contains(pkg))
+            .cloned()
+            .collect();
+        assert_eq!(
+            added_watch,
+            vec![
+                "com.mybank.android.phone",
+                "com.xunmeng.pinduoduo",
+                "cn.gov.pbc.dcep",
+                "com.unionpay",
+                "com.ss.android.ugc."
+            ]
+        );
+        let added_notice: Vec<String> = notice
+            .iter()
+            .filter(|pkg| !notice0.contains(pkg))
+            .cloned()
+            .collect();
+        assert_eq!(added_notice, vec!["com.sankuai.", "com.ss.android.ugc."]);
+
+        let app_count = |packages: &[String]| {
+            let mut apps: Vec<&str> = packages
+                .iter()
+                .map(|pkg| catalog::app_key_for_pkg(pkg).unwrap())
+                .collect();
+            apps.sort_unstable();
+            apps.dedup();
+            apps.len()
+        };
+        assert_eq!(app_count(&watch0), 5);
+        assert_eq!(app_count(&watch), 10);
     }
 }

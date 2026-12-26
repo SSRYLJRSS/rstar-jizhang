@@ -458,3 +458,10 @@ JPEG 85 白底、不承诺与记账页逐字节一致；崩溃瞬间孤儿按阈
 - 官方 v2 规则包升至 `version: 3`（仍 schema 2 / minEngine 2、10 应用 / 29 场景 / 38 规则、304,862 bytes < 300 KiB）：按修复清单对齐 37 项差异（微信详情/退款与账户扫描、OCR 探针/锚点清洗/金额误入商户过滤、京东/美团/抖音/云闪付/数字人民币/支付宝长尾等），全部 OCR `select(source:"ocr.lines")` 显式启用几何序 `sort:"ocrRows"`；`rules-source/expressiveness-cases-v2.json` 与全部 v1 冻结文件零改动。
 - 新增 [`docs/reports/v2-golden-coverage.md`](../reports/v2-golden-coverage.md) 与 [`scripts/gen-official-feed-golden.sh`](../../scripts/gen-official-feed-golden.sh)：从基线 `b2586fc9` 生成并逐字节冻结 191 条合成黄金用例；`official_feed_golden` 回放 **191/191 PASS**，并新增 OCR `sort:"ocrRows"` 递归静态断言（65 处命中）。38/38 表达力基准三方审计与 228/202 向量保持零差异。
 - `rules-feed/v2/**` 重新生成（version 3，`rules-feed/v1/**` 逐字节不变）；`scripts/gate.sh` 与 `scripts/check-rules-feed.sh` 接入 v2 parity、审计与黄金回放钩子。说明：以上均为合成用例覆盖，不代表所有真实页面；客户端默认订阅与内置解析未切换/未删除，2.0 未发布，发布流程未改动。
+
+## 2026-12-26 官方规则订阅切到 v2 单轨并收敛迁移/归档（V2-6）
+
+- 客户端官方规则订阅默认源现按 jsDelivr → jsdmirror → GitHub raw → gh-proxy 顺序使用 4 条 `rules-feed/v2/official.json` URL，canonical 来源与来源身份校验同步切换；同意版本保持 `1`，首次说明如实展示 v2 包覆盖 10 个应用 / 29 个场景 / 38 条规则及 `/rules-feed/v2/` 路径，冻结同意摘要不变。
+- 移除了未公开版本之间的官方来源迁移入口、桥接 API、FRB 绑定和错误文案；若非官方订阅占用 `rstar.official`，不再自动切换或覆盖，只提示删除旧订阅后重装。规则更新状态不再迁移旧结构；缺失/非法 `schemaVersion` 或 `consentGeneration` 会按损坏文件回落默认。
+- 官方历史归档仅列出并恢复 `schema == 2` / `minEngine == 2` 的 v2 包；`schema == 1`、缺失或错误 `minEngine` 的归档统一按不支持处理且不会写入归档。Android 双 ABI 原生桥接产物与 FRB 生成物已同步重建，规则源门禁新增 v2 四常量同序及负例校验。
+- 说明：本卡未发布 v2 feed 或 2.0，未执行 `--remote`，未做真机验证，也未删除内置规则；`rules-feed/v1/**` 暂留到 V2-7 清理，`rules-feed/v2/README.md:27` 的“客户端默认源尚未切换”属于冻结产物旧文案残留，留待 V2-7 重建更新。

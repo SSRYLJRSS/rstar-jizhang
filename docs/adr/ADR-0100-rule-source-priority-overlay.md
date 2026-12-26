@@ -92,3 +92,7 @@
 - 来源偏好：删除 `<rules_dir>/source_priority.json` 即可回到全自动顺序；移除 UI/读取入口不影响已有订阅与覆盖。
 - 官方迁移/归档：仅新增 Bridge API 与私有归档目录；回滚代码后旧订阅仍可读取，归档目录可安全清理，不影响 v1 规则包、覆盖或备份格式。
 - 若需整体回退 77-B，保留 77-A 的 `rules_update_state.json` 与官方卡；Dart 旧版本不读取来源偏好/归档，按既有订阅列表与自动顺序运行。
+
+## 2026-12-26 注：V2-6 r3 替代口径
+
+按 [ADR-0102](ADR-0102-rule-pack-v2.md) 的 r3 单轨定调，官方源改为同序 4 条 `rules-feed/v2/` URL；删除 `migrate_official_subscription_source` 与 `official_source_migration_not_allowed`，仅保留占用官方 ID 的冲突防护和删除后重装提示；官方归档仅接受并恢复 `schema == 2`、`minEngine == 2` 的包，`schema == 1` 与错误 `minEngine` 按 `unsupported_schema` 拒绝且不落归档。上文相关历史实现与迁移表述由本节替代，其余来源优先级、覆盖层和归档元数据保留口径不变。
