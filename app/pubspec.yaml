@@ -40,3 +40,6 @@ flutter:
   assets:
     # 关于页品牌标识（与桌面图标同源，仅运行时展示用）
     - assets/brand/app_icon.png
+    # 随包官方 v2 种子（与冻结 feed 逐字节一致的副本；逐条声明，避免目录被隐式打包）
+    - assets/official-v2/official.json
+    - assets/official-v2/official.sha256

@@ -17,6 +17,7 @@ import 'auto_rules_fetch.dart';
 import 'auto_subscription_gateway.dart';
 import 'auto_subscription_models.dart';
 import 'auto_subscription_parser.dart';
+import 'official_seed_bootstrap.dart';
 import 'rules_update_state.dart';
 
 /// 正常检查周期：24 小时。
@@ -213,11 +214,13 @@ class RulesFeedScheduler extends ChangeNotifier {
     SubscriptionFetcher? fetcher,
     Future<int> Function()? nowMsProvider,
     Future<void> Function(Duration)? delay,
+    OfficialSeedBootstrap? seedBootstrap,
   }) : _store = store ?? RulesUpdateStateStore(),
        fetcher = fetcher ?? HttpSubscriptionFetcher(),
        _nowMsProvider =
            nowMsProvider ?? (() async => DateTime.now().millisecondsSinceEpoch),
-       _delay = delay ?? Future<void>.delayed;
+       _delay = delay ?? Future<void>.delayed,
+       _seedBootstrap = seedBootstrap ?? OfficialSeedBootstrap();
 
   /// 底层订阅写入边界。
   final OfficialRulesGateway gateway;
@@ -228,12 +231,15 @@ class RulesFeedScheduler extends ChangeNotifier {
   final RulesUpdateStateStore _store;
   final Future<int> Function() _nowMsProvider;
   final Future<void> Function(Duration) _delay;
+  final OfficialSeedBootstrap _seedBootstrap;
 
   RulesUpdateState? _state;
   RulesUpdateLoadResult? _loadResult;
   bool _opBusy = false;
   int _withdrawInFlight = 0;
   Future<void> _stateQueue = Future<void>.value();
+  Future<RulesUpdateState>? _ensureLoadedFuture;
+  Future<OfficialSeedBootstrapResult>? _seedFuture;
 
   /// 当前内存状态（未载入前 null）。
   RulesUpdateState? get state => _state;
@@ -259,20 +265,37 @@ class RulesFeedScheduler extends ChangeNotifier {
     return completer.future;
   }
 
-  /// 载入状态（幂等；首次失败也回落默认，不抛出）。
-  Future<RulesUpdateState> ensureLoaded() async {
+  /// 载入状态（重入单飞；首次失败也回落默认，不抛出）。
+  ///
+  /// 并发调用共享同一 Future，避免旧磁盘结果覆盖已写入的内存态。
+  Future<RulesUpdateState> ensureLoaded() {
     final existing = _state;
-    if (existing != null) return existing;
+    if (existing != null) return Future<RulesUpdateState>.value(existing);
+    final inFlight = _ensureLoadedFuture;
+    if (inFlight != null) return inFlight;
+    late final Future<RulesUpdateState> tracked;
+    tracked = _loadInitialState().whenComplete(() {
+      if (identical(_ensureLoadedFuture, tracked)) _ensureLoadedFuture = null;
+    });
+    _ensureLoadedFuture = tracked;
+    return tracked;
+  }
+
+  Future<RulesUpdateState> _loadInitialState() async {
     try {
       final result = await _store.load();
-      _loadResult = result;
-      _state = result.state;
+      if (_state == null) {
+        _loadResult = result;
+        _state = result.state;
+      }
     } catch (_) {
-      _state = RulesUpdateState.defaults();
-      _loadResult = RulesUpdateLoadResult(
-        state: RulesUpdateState(),
-        corrupt: true,
-      );
+      if (_state == null) {
+        _state = RulesUpdateState.defaults();
+        _loadResult = RulesUpdateLoadResult(
+          state: RulesUpdateState(),
+          corrupt: true,
+        );
+      }
     }
     notifyListeners();
     return _state!;
@@ -297,6 +320,273 @@ class RulesFeedScheduler extends ChangeNotifier {
   /// 强制从磁盘重新载入（经状态队列串行，避免与并发写竞争）。
   Future<RulesUpdateState> reloadFromDisk() =>
       _serializeState<RulesUpdateState>(_reloadFromDiskUnlocked);
+
+  /// 安装随包官方 v2 种子（单飞；纯本地，不检查网络或同意）。
+  ///
+  /// 一次性标记 [OfficialPackState.seedBootstrapDone] 置位后直接返回
+  /// `alreadyDone`（零 list/写/网络）。其它网络/归档操作占用时返回 `busy`。
+  Future<OfficialSeedBootstrapResult> ensureOfficialSeedInstalled() {
+    final inFlight = _seedFuture;
+    if (inFlight != null) return inFlight;
+    late final Future<OfficialSeedBootstrapResult> tracked;
+    tracked = _runOfficialSeedBootstrap().whenComplete(() {
+      if (identical(_seedFuture, tracked)) _seedFuture = null;
+    });
+    _seedFuture = tracked;
+    return tracked;
+  }
+
+  Future<OfficialSeedBootstrapResult> _runOfficialSeedBootstrap() async {
+    await ensureLoaded();
+    if (_state!.official.seedBootstrapDone) {
+      return const OfficialSeedBootstrapResult(
+        OfficialSeedBootstrapOutcome.alreadyDone,
+      );
+    }
+    if (_opBusy) {
+      return const OfficialSeedBootstrapResult(
+        OfficialSeedBootstrapOutcome.busy,
+      );
+    }
+    _opBusy = true;
+    notifyListeners();
+    try {
+      return await _installOfficialSeed();
+    } finally {
+      _opBusy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<OfficialSeedBootstrapResult> _installOfficialSeed() async {
+    List<SubscriptionEntry> entries;
+    try {
+      entries = await gateway.listSubscriptions();
+    } catch (e) {
+      return OfficialSeedBootstrapResult(
+        OfficialSeedBootstrapOutcome.storageError,
+        errorCode: _codeOrStorage(e),
+      );
+    }
+    SubscriptionEntry? existing;
+    for (final entry in entries) {
+      if (entry.valid && entry.id == kOfficialPackId) {
+        existing = entry;
+        break;
+      }
+    }
+    if (existing != null) {
+      if (existing.sourceKind != 'link' ||
+          !isOfficialSubscription(existing.id, existing.sourceUrl)) {
+        // 合法 id 被非官方来源占用：不覆盖、不删、不写 marker，保留可重试。
+        return const OfficialSeedBootstrapResult(
+          OfficialSeedBootstrapOutcome.conflict,
+          errorCode: 'official_id_source_conflict',
+        );
+      }
+      return _adoptOfficial(existing);
+    }
+    final loaded = await _seedBootstrap.loadAndValidate();
+    if (!loaded.ok) {
+      return OfficialSeedBootstrapResult(
+        OfficialSeedBootstrapOutcome.corrupt,
+        errorCode: loaded.errorCode,
+      );
+    }
+    final pack = loaded.pack!;
+    List<int>? snapshot;
+    try {
+      snapshot = await gateway.readSubscriptionWrapperBytes(officialFileKey);
+    } catch (e) {
+      return OfficialSeedBootstrapResult(
+        OfficialSeedBootstrapOutcome.storageError,
+        errorCode: _codeOrStorage(e),
+      );
+    }
+    var attemptedImport = false;
+    try {
+      attemptedImport = true;
+      await gateway.importOfficialPack(
+        packBytes: pack.bytes,
+        displayName: kOfficialPackDisplayName,
+        sourceUrl: officialUrl,
+      );
+      await gateway.reloadOfficialState();
+      final after = await gateway.listSubscriptions();
+      if (!_hasInstalledSeed(after, pack.parsed.version)) {
+        await _rollbackSeedImport(snapshot, attemptedImport: attemptedImport);
+        return const OfficialSeedBootstrapResult(
+          OfficialSeedBootstrapOutcome.storageError,
+          errorCode: 'seed_verify_failed',
+        );
+      }
+    } catch (e) {
+      await _rollbackSeedImport(snapshot, attemptedImport: attemptedImport);
+      return OfficialSeedBootstrapResult(
+        OfficialSeedBootstrapOutcome.storageError,
+        errorCode: _codeOrStorage(e),
+      );
+    }
+    final commitError = await _commitSeedInstalled(pack.parsed.version);
+    if (commitError.isNotEmpty) {
+      await _rollbackSeedImport(snapshot, attemptedImport: attemptedImport);
+      return OfficialSeedBootstrapResult(
+        OfficialSeedBootstrapOutcome.storageError,
+        errorCode: commitError,
+      );
+    }
+    return OfficialSeedBootstrapResult(
+      OfficialSeedBootstrapOutcome.installed,
+      version: pack.parsed.version,
+    );
+  }
+
+  bool _hasInstalledSeed(List<SubscriptionEntry> entries, int version) {
+    for (final entry in entries) {
+      if (entry.fileKey == officialFileKey &&
+          entry.valid &&
+          entry.id == kOfficialPackId &&
+          entry.sourceKind == 'link' &&
+          isOfficialSubscription(entry.id, entry.sourceUrl) &&
+          entry.version == version) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool _hasValidOfficial(List<SubscriptionEntry> entries) {
+    for (final entry in entries) {
+      if (entry.valid && entry.id == kOfficialPackId) return true;
+    }
+    return false;
+  }
+
+  Future<void> _rollbackSeedImport(
+    List<int>? snapshot, {
+    required bool attemptedImport,
+  }) async {
+    if (snapshot == null && !attemptedImport) return;
+    try {
+      if (snapshot != null) {
+        await gateway.writeSubscriptionWrapperBytes(officialFileKey, snapshot);
+      } else if (attemptedImport) {
+        await gateway.deleteOfficialSubscription(kOfficialPackId);
+      }
+      await gateway.reloadOfficialState();
+      if (snapshot != null) {
+        final restored = await gateway.readSubscriptionWrapperBytes(
+          officialFileKey,
+        );
+        if (restored == null || !_bytesEqual(restored, snapshot)) return;
+        final entries = await gateway.listSubscriptions();
+        if (_hasValidOfficial(entries)) {
+          // 原快照若本身是合法官方则允许保留；本次仅在无有效官方时才导入，
+          // 因此这里只作防御性检查，不要求文件不存在。
+          return;
+        }
+      } else {
+        final entries = await gateway.listSubscriptions();
+        for (final entry in entries) {
+          if (entry.fileKey == officialFileKey) return;
+        }
+        if (_hasValidOfficial(entries)) return;
+      }
+    } catch (_) {
+      // 回滚尽力而为；下次启动见合法官方 wrapper 会 adopt，保持自愈。
+    }
+  }
+
+  bool _bytesEqual(List<int> a, List<int> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  String _codeOrStorage(Object error) {
+    final code = errorCodeOf(error);
+    return code.isEmpty ? 'storage_error' : code;
+  }
+
+  Future<OfficialSeedBootstrapResult> _adoptOfficial(
+    SubscriptionEntry entry,
+  ) async {
+    final error = await _commitSeedState((RulesUpdateState latest) {
+      if (latest.official.seedBootstrapDone) return null;
+      final next = latest.copy();
+      next.official.seedBootstrapDone = true;
+      next.official.installed = true;
+      next.official.firstImportPending = false;
+      next.official.importedVersion = entry.version;
+      return next;
+    });
+    if (error.isNotEmpty) {
+      return OfficialSeedBootstrapResult(
+        OfficialSeedBootstrapOutcome.storageError,
+        errorCode: error,
+      );
+    }
+    return OfficialSeedBootstrapResult(
+      OfficialSeedBootstrapOutcome.alreadyOfficial,
+      version: entry.version,
+    );
+  }
+
+  Future<String> _commitSeedInstalled(int version) async {
+    final now = await _nowMs();
+    return _commitSeedState((RulesUpdateState latest) {
+      if (latest.official.seedBootstrapDone) return null;
+      final next = latest.copy();
+      next.official.seedBootstrapDone = true;
+      next.official.installed = true;
+      next.official.firstImportPending = false;
+      next.official.importedVersion = version;
+      next.official.lastSuccessMs = now;
+      next.official.appendHistory(
+        OfficialUpdateHistoryEntry(
+          atMs: now,
+          result: 'imported',
+          version: version,
+          sourceHost: '',
+        ),
+      );
+      return next;
+    });
+  }
+
+  /// 在状态队列内基于最新 `_state` 合并种子字段并先落盘后发布。
+  ///
+  /// [merge] 返回 null 表示幂等无操作（不落盘）。成功返回空串，失败返回错误码；
+  /// 落盘失败时内存态保持旧值，由调用方回滚 wrapper。
+  Future<String> _commitSeedState(
+    RulesUpdateState? Function(RulesUpdateState latest) merge,
+  ) {
+    final completer = Completer<String>();
+    final next = _stateQueue.then((_) async {
+      try {
+        final latest = _state;
+        if (latest == null) {
+          completer.complete('storage_error');
+          return;
+        }
+        final nextState = merge(latest);
+        if (nextState == null) {
+          completer.complete('');
+          return;
+        }
+        await _store.save(nextState);
+        _state = nextState;
+        notifyListeners();
+        completer.complete('');
+      } catch (e) {
+        completer.complete(_codeOrStorage(e));
+      }
+    });
+    _stateQueue = next.catchError((_) {});
+    return completer.future;
+  }
 
   /// 串行执行官方归档恢复并重载内存态（不依赖调用方页面是否仍挂载）。
   Future<SubscriptionMutationResult> restoreOfficialArchive({
@@ -403,6 +693,14 @@ class RulesFeedScheduler extends ChangeNotifier {
   /// 手动/同意后检查/更新官方订阅（绕过全局自动更新开关，但仍受同意/总开关约束）。
   Future<RulesFeedUpdateResult> checkOfficial({bool manual = false}) async {
     await ensureLoaded();
+    try {
+      final seed = await ensureOfficialSeedInstalled();
+      if (seed.outcome == OfficialSeedBootstrapOutcome.busy) {
+        return const RulesFeedUpdateResult(outcome: 'busy');
+      }
+    } catch (_) {
+      return const RulesFeedUpdateResult(outcome: 'busy');
+    }
     final block = _preflightBlock();
     if (block.isNotEmpty) return RulesFeedUpdateResult(outcome: block);
     if (_opBusy) return const RulesFeedUpdateResult(outcome: 'busy');
@@ -425,6 +723,12 @@ class RulesFeedScheduler extends ChangeNotifier {
   /// 回调当前到期的官方/第三方自动更新（最多 3 个，间隔 ≥3s）。
   Future<int> runDue({bool isResume = false}) async {
     await ensureLoaded();
+    try {
+      final seed = await ensureOfficialSeedInstalled();
+      if (seed.outcome == OfficialSeedBootstrapOutcome.busy) return 0;
+    } catch (_) {
+      return 0;
+    }
     if (!_gateEnabled) return 0;
     final initial = _state!;
     if (!initial.hasCurrentConsent) return 0;
@@ -942,6 +1246,7 @@ class RulesFeedScheduler extends ChangeNotifier {
     next.lastErrorCode = '';
     next.official.installed = true;
     next.official.firstImportPending = false;
+    next.official.seedBootstrapDone = true;
     next.official.importedVersion = importedVersion;
     next.official.lastSuccessMs = now;
     next.official.appendHistory(

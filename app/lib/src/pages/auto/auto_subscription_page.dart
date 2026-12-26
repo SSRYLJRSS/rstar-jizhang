@@ -26,6 +26,7 @@ import 'auto_rules_fetch.dart';
 import 'auto_subscription_gateway.dart';
 import 'auto_subscription_models.dart';
 import 'auto_subscription_parser.dart';
+import 'official_seed_bootstrap.dart';
 import 'rules_feed_scheduler.dart';
 import 'rules_update_state.dart';
 
@@ -60,6 +61,9 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
   List<SubscriptionEntry>? _entries;
   String? _loadError;
   bool _refreshing = false;
+  bool _refreshQueued = false;
+  Completer<void>? _loadIdle;
+  bool _waitingForSeedRetry = false;
   final Set<String> _busyKeys = <String>{};
   final Map<String, String> _lastErrors = <String, String>{};
   final Set<String> _expanded = <String>{};
@@ -79,6 +83,10 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     super.initState();
     NetworkGate.instance.addListener(_onNetworkGateChanged);
     _initScheduler();
+    final scheduler = _scheduler;
+    if (scheduler != null) {
+      unawaited(_ensureOfficialSeed(scheduler));
+    }
     unawaited(_load());
   }
 
@@ -116,6 +124,10 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
 
   @override
   void dispose() {
+    if (_waitingForSeedRetry) {
+      _scheduler?.removeListener(_onSchedulerIdleForSeed);
+      _waitingForSeedRetry = false;
+    }
     _scheduler?.removeListener(_onSchedulerChanged);
     NetworkGate.instance.removeListener(_onNetworkGateChanged);
     super.dispose();
@@ -125,28 +137,85 @@ class _AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _load({bool silent = false}) async {
-    if (_refreshing) return;
-    if (mounted) {
-      setState(() {
-        _refreshing = true;
-        if (_entries == null) _loadError = null;
-      });
+  Future<void> _ensureOfficialSeed(RulesFeedScheduler scheduler) async {
+    if (!mounted) return;
+    OfficialSeedBootstrapResult result;
+    try {
+      result = await scheduler.ensureOfficialSeedInstalled();
+    } catch (_) {
+      return;
     }
+    if (!mounted) return;
+    if (result.outcome == OfficialSeedBootstrapOutcome.busy) {
+      _waitForSchedulerIdleThenRetrySeed(scheduler);
+      return;
+    }
+    await _load(silent: true);
+    if (!mounted) return;
+    widget.onChanged();
+  }
+
+  void _waitForSchedulerIdleThenRetrySeed(RulesFeedScheduler scheduler) {
+    if (_waitingForSeedRetry || !mounted) return;
+    if (!scheduler.isBusy) {
+      unawaited(_ensureOfficialSeed(scheduler));
+      return;
+    }
+    _waitingForSeedRetry = true;
+    scheduler.addListener(_onSchedulerIdleForSeed);
+  }
+
+  void _onSchedulerIdleForSeed() {
+    final scheduler = _scheduler;
+    if (scheduler == null) return;
+    if (scheduler.isBusy) return;
+    scheduler.removeListener(_onSchedulerIdleForSeed);
+    _waitingForSeedRetry = false;
+    if (!mounted) return;
+    unawaited(_ensureOfficialSeed(scheduler));
+  }
+
+  Future<void> _load({bool silent = false}) async {
+    if (_refreshing) {
+      _refreshQueued = true;
+      return _loadIdle?.future ?? Future<void>.value();
+    }
+    _refreshing = true;
+    final idle = Completer<void>();
+    _loadIdle = idle;
+    try {
+      var first = true;
+      do {
+        _refreshQueued = false;
+        if (mounted) {
+          setState(() {
+            if (first && _entries == null) _loadError = null;
+          });
+        }
+        await _loadOnce(silent: silent);
+        first = false;
+      } while (_refreshQueued && mounted);
+    } finally {
+      _refreshing = false;
+      if (identical(_loadIdle, idle)) _loadIdle = null;
+      if (mounted) setState(() {});
+      if (!idle.isCompleted) idle.complete();
+    }
+  }
+
+  Future<void> _loadOnce({required bool silent}) async {
     try {
       final list = await widget.gateway.listSubscriptions();
       if (!mounted) return;
       setState(() {
         _entries = list;
         _loadError = null;
-        _refreshing = false;
       });
       unawaited(_refreshOfficialArchives());
     } catch (e) {
       if (!mounted) return;
       final s = stringsOf(context);
       setState(() {
-        _refreshing = false;
         if (_entries == null) _loadError = s.loadFailed;
       });
       if (_entries != null && !silent) {

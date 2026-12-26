@@ -35,7 +35,30 @@ void main() {
       expect(s.hasCurrentConsent, isFalse);
       expect(s.official.installed, isFalse);
       expect(s.official.firstImportPending, isFalse);
+      expect(s.official.seedBootstrapDone, isFalse);
       expect(s.subscriptionFor('example.pack').autoUpdate, isTrue);
+    });
+
+    test('seedBootstrapDone：旧 JSON 缺失回落 false，序列化/拷贝/往返保留', () {
+      final legacy = OfficialPackState.fromJson(<String, dynamic>{
+        'installed': true,
+        'firstImportPending': false,
+        'importedVersion': 2,
+        'lastSuccessMs': 5,
+      });
+      expect(legacy.seedBootstrapDone, isFalse);
+      expect(legacy.installed, isTrue);
+      expect(legacy.importedVersion, 2);
+
+      final fresh = OfficialPackState(seedBootstrapDone: true);
+      expect(fresh.copy().seedBootstrapDone, isTrue);
+      final restored = OfficialPackState.fromJson(
+        (jsonDecode(jsonEncode(fresh.toJson())) as Map<dynamic, dynamic>).map(
+          (dynamic k, dynamic v) => MapEntry('$k', v),
+        ),
+      );
+      expect(restored.seedBootstrapDone, isTrue);
+      expect(fresh.toJson()['seedBootstrapDone'], isTrue);
     });
 
     test('同意/拒绝/撤回/重新同意的代次、版本与状态', () {
@@ -169,6 +192,7 @@ void main() {
       expect(decoded.autoUpdate, isFalse);
       expect(decoded.lastErrorCode, 'official_mirror_inconsistent');
       expect(decoded.official.installed, isTrue);
+      expect(decoded.official.seedBootstrapDone, isFalse);
       expect(decoded.official.importedVersion, 7);
       expect(
         decoded.official.updateHistory.single.sourceHost,
@@ -273,6 +297,19 @@ void main() {
         expect(File('$statePath.corrupt').existsSync(), isTrue);
         expect(File(statePath).existsSync(), isFalse);
       }
+    });
+
+    test('save 失败抛出且不发布新状态（父路径不可建）', () async {
+      final blocker = File('${dir.path}${Platform.pathSeparator}blocker');
+      blocker.writeAsStringSync('x');
+      final failing = RulesUpdateStateStore(
+        filePathProvider: () async =>
+            '${blocker.path}${Platform.pathSeparator}state.json',
+      );
+      await expectLater(
+        failing.save(RulesUpdateState.defaults()),
+        throwsA(isA<FileSystemException>()),
+      );
     });
   });
 

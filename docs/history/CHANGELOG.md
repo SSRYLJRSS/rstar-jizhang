@@ -465,3 +465,10 @@ JPEG 85 白底、不承诺与记账页逐字节一致；崩溃瞬间孤儿按阈
 - 移除了未公开版本之间的官方来源迁移入口、桥接 API、FRB 绑定和错误文案；若非官方订阅占用 `rstar.official`，不再自动切换或覆盖，只提示删除旧订阅后重装。规则更新状态不再迁移旧结构；缺失/非法 `schemaVersion` 或 `consentGeneration` 会按损坏文件回落默认。
 - 官方历史归档仅列出并恢复 `schema == 2` / `minEngine == 2` 的 v2 包；`schema == 1`、缺失或错误 `minEngine` 的归档统一按不支持处理且不会写入归档。Android 双 ABI 原生桥接产物与 FRB 生成物已同步重建，规则源门禁新增 v2 四常量同序及负例校验。
 - 说明：本卡未发布 v2 feed 或 2.0，未执行 `--remote`，未做真机验证，也未删除内置规则；`rules-feed/v1/**` 暂留到 V2-7 清理，`rules-feed/v2/README.md:27` 的“客户端默认源尚未切换”属于冻结产物旧文案残留，留待 V2-7 重建更新。
+
+## 2026-12-26 随包官方 v2 种子（V2-6S）
+
+- APK 新增 `assets/official-v2/official.{json,sha256}`（`rules-feed/v2/` 逐字节副本；`app/pubspec.yaml` 逐条声明、`.gitattributes` 精确行 `app/assets/official-v2/** -text` 保护）；`scripts/check-rules-feed.sh` 改为种子白名单 + 逐字节/SHA/交付常量门禁并拒绝其它规则 JSON，`scripts/verify_release_apk.sh` 新增 `--seed-assets-only` 与 release 资产段（debug APK 实测通过，正式 release APK UNVERIFIED）。
+- 启动流程先本地安装种子（不检查总开关/同意、不联网）：无有效官方时校验 SHA/封套/3-10-29-38 后导入 v3；已有合法官方（含低/同/高、停用）只 adopt 不覆盖；非官方来源占用 `rstar.official` 时冲突不覆盖并保留警示；`official.seedBootstrapDone` 一次性标记防删除/停用/撤回后复活（旧 JSON 缺省 false；77-A 旧态首次装一次）。
+- 调度器单飞/`_opBusy` 互斥/busy fail-closed、基于最新状态的 save-first 合并与两路（快照非空恢复旧字节、快照为空删除并 reload）回滚；`runDue`/`checkOfficial` 区分 busy 与 corrupt/storageError，种子失败不伪造成功状态。规则页订阅 Tab 入口初始化、`_load` queued rerun、busy 一次性 listener（dispose 移除）、`_onSubscriptionsChanged` 立即 force load；新增/更新合成单测与 Widget 用例。
+- 说明：未发布 v2 feed/2.0，未执行 `--remote`，未做模拟器/真机实测（留给协调者），未删除内置规则；`rules-feed/v2/**` 与冻结文件零改动；升级矩阵与未跑格见 `docs/reports/upgrade-path-matrix.md`。

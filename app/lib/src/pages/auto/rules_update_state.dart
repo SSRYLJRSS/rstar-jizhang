@@ -94,6 +94,7 @@ class OfficialPackState {
   OfficialPackState({
     this.installed = false,
     this.firstImportPending = false,
+    this.seedBootstrapDone = false,
     this.importedVersion = 0,
     this.lastSuccessMs = 0,
     List<OfficialUpdateHistoryEntry>? updateHistory,
@@ -104,6 +105,12 @@ class OfficialPackState {
 
   /// 首次导入待完成/待重试。
   bool firstImportPending;
+
+  /// 随包官方种子的一次性安装标记（V2-6S）。
+  ///
+  /// 仅在成功安装种子或发现合法官方订阅时置 true；用户随后删除/停用/撤回
+  /// 仍保持 true，避免下次启动复活种子。清应用数据等同新装。
+  bool seedBootstrapDone;
 
   /// 最近已安装版本。
   int importedVersion;
@@ -118,6 +125,7 @@ class OfficialPackState {
   OfficialPackState copy() => OfficialPackState(
     installed: installed,
     firstImportPending: firstImportPending,
+    seedBootstrapDone: seedBootstrapDone,
     importedVersion: importedVersion,
     lastSuccessMs: lastSuccessMs,
     updateHistory: List<OfficialUpdateHistoryEntry>.of(updateHistory),
@@ -138,6 +146,7 @@ class OfficialPackState {
   Map<String, dynamic> toJson() => <String, dynamic>{
     'installed': installed,
     'firstImportPending': firstImportPending,
+    'seedBootstrapDone': seedBootstrapDone,
     'importedVersion': importedVersion,
     'lastSuccessMs': lastSuccessMs,
     'updateHistory': updateHistory
@@ -166,6 +175,7 @@ class OfficialPackState {
     return OfficialPackState(
       installed: _boolOf(json['installed'], fallback: false),
       firstImportPending: _boolOf(json['firstImportPending'], fallback: false),
+      seedBootstrapDone: _boolOf(json['seedBootstrapDone'], fallback: false),
       importedVersion: _intOf(json['importedVersion']),
       lastSuccessMs: _intOf(json['lastSuccessMs']),
       updateHistory: history,

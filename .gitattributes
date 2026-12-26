@@ -9,3 +9,4 @@ skills/** -text
 rules-feed/** text eol=lf
 rules-source/** text eol=lf
 docs/reports/** text eol=lf
+app/assets/official-v2/** -text

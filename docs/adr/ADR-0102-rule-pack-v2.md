@@ -162,3 +162,13 @@
 
 - **规范阶段（V2-0）**：纯文档与冻结清单追加，`git revert` 即回滚，不影响运行时。
 - **发布后行为回滚（O4）**：发布更高版本 v2 修复包，或使用 v2 三版本归档（`restore_official_subscription_archive`）恢复上一 v2 版本（默认暂挂自动更新，可手动重开）。77-C 前还可直接回退 APK；77-C 后仅按 v2 修复包/v2 归档或上一含内置 APK 回滚（无 v1 归档回滚路径）。
+
+## 实现记录（V2-6S）
+
+> 本小节只记录已批准 O3①（随包官方 v2 种子）的落地事实，不回改上文批准正文、条款编号或既有结论。
+
+- **种子资产**：`app/assets/official-v2/official.json` 与 `official.sha256` 为 `rules-feed/v2/` 对应文件的逐字节副本，由 `app/pubspec.yaml` 逐条声明；`.gitattributes` 用精确行 `app/assets/official-v2/** -text` 逐字节保护。APK 内位置为 `assets/flutter_assets/assets/official-v2/official.{json,sha256}`，不打包 `rules-feed/**` 原目录或其它规则 JSON。
+- **本地安装边界**：`OfficialSeedBootstrap` 校验 `.sha256`（恰 64 hex + `official.json`、允许 LF/CRLF）、原始字节 SHA-256、`parseSubscriptionPack` 封套与交付常量（`schema==2`、`minEngine==2`、`id==rstar.official`、`version==3`、10 App / 29 场景 / 38 规则、`checkUpdateUrl=="official.check.json"`）后才允许 import。安装不检查 `NetworkGate` 与同意状态（`consentVersion` 仍为 1），也不新增上传字段。
+- **身份与一次性边界**：磁盘 valid `rstar.official` wrapper 为第一事实源；合法官方来源（`sourceKind=='link'` 且命中 4 条 v2 URL 任一）只 adopt 并同步 `installed/importedVersion/firstImportPending`，不覆盖、不改版本、不重新启用、不写历史/`lastSuccessMs`。非官方来源占用官方 id 保持 P1 冲突（不覆盖、不删、不置标记）。`OfficialPackState` 增 `seedBootstrapDone`（schemaVersion 仍 1，旧 JSON 缺省 `false`）；仅成功安装种子、发现合法官方或官方网络写入成功时置 `true`，此后删除/停用/撤回不复活；清应用数据/删状态文件等同新装。
+- **77-A 旧态语义**：旧 `rules_update_state.json` 无 `seedBootstrapDone` 按 `false` 处理；若旧态 `installed=true` 但磁盘 wrapper 已缺失，首次运行仍安装一次种子并落标记（旧态无法可靠区分“从未 bootstrap”）。该边界写入 `docs/maintenance/pitfalls.md` 与 `docs/reports/upgrade-path-matrix.md`。
+- **回滚与并发**：导入前记录官方 wrapper 文件键（`sha256('rstar.official')`）现存字节（含损坏文件），导入/重载/校验/状态保存任一步失败时：快照非空恢复逐字节旧快照且不新增合法官方，快照为空删除并 reload；两路均不写 marker/成功状态。提交在状态队列内基于最新 `_state` 合并并先落盘后发布，保留并发同意/撤回/开关写入。种子与 v2 归档恢复（仅 `OfficialArchiveGateway`）互不覆盖。

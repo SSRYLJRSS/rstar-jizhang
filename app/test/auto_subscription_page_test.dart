@@ -14,6 +14,7 @@ import 'package:rstar_flutter/src/pages/auto/auto_subscription_gateway.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_subscription_models.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_subscription_page.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_subscription_parser.dart';
+import 'package:rstar_flutter/src/pages/auto/official_seed_bootstrap.dart';
 import 'package:rstar_flutter/src/pages/auto/rules_feed_scheduler.dart';
 import 'package:rstar_flutter/src/pages/auto/rules_update_state.dart';
 import 'package:rstar_flutter/src/pages/network_control_page.dart';
@@ -21,6 +22,7 @@ import 'package:rstar_flutter/src/platform/channel.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 
 import 'rules_feed_scheduler_test.dart' as sched;
+import 'official_seed_bootstrap_test.dart' as seedtest;
 import 'support/network_gate_test_support.dart';
 
 const zh = RstarStringsZh();
@@ -160,6 +162,7 @@ class _ArchiveHarness {
       fetcher: fetcher,
       nowMsProvider: () async => 1700000000000,
       delay: (Duration d) async {},
+      seedBootstrap: OfficialSeedBootstrap(loader: (String _) async => null),
     );
   }
 
@@ -246,6 +249,7 @@ RulesUpdateState _agreedInstalled({
   s.official.installed = true;
   s.official.importedVersion = version;
   s.official.firstImportPending = false;
+  s.official.seedBootstrapDone = true;
   s.subscriptions[kOfficialPackId] = SubscriptionUpdateState(
     autoUpdate: officialAutoUpdate,
   );
@@ -846,11 +850,11 @@ void main() {
     );
     // 来源异常的官方订阅必须留在普通列表以便用户按提示删除。
     expect(
-      find.byKey(const ValueKey<String>('auto_sub_switch_official-key')),
+      find.byKey(ValueKey<String>('auto_sub_switch_$officialFileKey')),
       findsOneWidget,
     );
     expect(
-      find.byKey(const ValueKey<String>('auto_sub_menu_official-key')),
+      find.byKey(ValueKey<String>('auto_sub_menu_$officialFileKey')),
       findsOneWidget,
     );
   });
@@ -1057,6 +1061,7 @@ void main() {
       store: store,
       fetcher: fetcher,
       nowMsProvider: () async => 1760000000000,
+      seedBootstrap: OfficialSeedBootstrap(loader: (String _) async => null),
     );
     await tester.runAsync(() => scheduler.ensureLoaded());
     await tester.pumpWidget(
@@ -1140,7 +1145,7 @@ void main() {
     final h = _ArchiveHarness(initial: _agreedInstalled(version: 3));
     h.gateway.entries.add(
       sched.entryOf(
-        fileKey: 'official-key',
+        fileKey: officialFileKey,
         id: kOfficialPackId,
         sourceUrl: 'https://example.com/old-official.json',
         version: 3,
@@ -1218,7 +1223,7 @@ void main() {
     );
     // 合法官方订阅不在普通列表重复出现。
     expect(
-      find.byKey(const ValueKey<String>('auto_sub_menu_official-key')),
+      find.byKey(ValueKey<String>('auto_sub_menu_$officialFileKey')),
       findsNothing,
     );
   });
@@ -1567,6 +1572,212 @@ void main() {
     );
     expect(gw.entries.single.version, 2);
   });
+
+  testWidgets('V2-6S _load 刷新中再次请求：queued rerun 不丢新订阅', (tester) async {
+    _tall(tester);
+    final gateway = _GatedListGateway()..firstListGate = Completer<void>();
+    final store = _MemoryStore(initial: _agreedInstalled(version: 3));
+    final scheduler = RulesFeedScheduler(
+      gateway: gateway,
+      store: store,
+      fetcher: sched.FakeFetcher(),
+      nowMsProvider: () async => 1700000000000,
+      seedBootstrap: OfficialSeedBootstrap(loader: (String _) async => null),
+    );
+    await tester.pumpWidget(
+      _app(
+        AutoSubscriptionTab(
+          gateway: gateway,
+          scheduler: scheduler,
+          onImported: () async {},
+          onChanged: () {},
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 10));
+    // 第一轮 list 仍挂起时新增订阅；种子 alreadyDone 触发的 _load 已排队。
+    gateway.entries.add(
+      sched.entryOf(
+        fileKey: 'third-key',
+        id: 'example.pack',
+        sourceUrl: 'https://example.com/rules.json',
+        version: 1,
+      ),
+    );
+    expect(gateway.listCount, 1);
+    gateway.firstListGate!.complete();
+    await tester.pumpAndSettle();
+    expect(gateway.listCount, 2);
+    expect(find.text('第三方规则'), findsOneWidget);
+  });
+
+  testWidgets('V2-6S 入口种子遇 busy：等空闲后自动重试并显示官方 v3', (tester) async {
+    _tall(tester);
+    final gateway = seedtest.GatedArchiveGateway();
+    final store = _MemoryStore(initial: RulesUpdateState.defaults());
+    final scheduler = RulesFeedScheduler(
+      gateway: gateway,
+      store: store,
+      fetcher: sched.FakeFetcher(),
+      nowMsProvider: () async => 1700000000000,
+      seedBootstrap: seedtest.syntheticSeedBootstrap(),
+    );
+    final restore = scheduler.restoreOfficialArchive(
+      archiveGateway: gateway,
+      version: 2,
+    );
+    await gateway.entered.future;
+    await tester.pumpWidget(
+      _app(
+        AutoSubscriptionTab(
+          gateway: gateway,
+          scheduler: scheduler,
+          onImported: () async {},
+          onChanged: () {},
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 10));
+    expect(gateway.importBytes, isEmpty);
+    expect(scheduler.isBusy, isTrue);
+    gateway.release.complete();
+    await restore;
+    await tester.pumpAndSettle();
+    expect(gateway.importBytes, hasLength(1));
+    final versionText = tester.widget<Text>(
+      find.byKey(const ValueKey<String>('rules_official_installed_version')),
+    );
+    expect(
+      versionText.data,
+      zh.rulesOfficialInstalledVersion('$kOfficialSeedVersion'),
+    );
+    expect((await store.load()).state.official.seedBootstrapDone, isTrue);
+  });
+
+  testWidgets('V2-6S 入口 busy listener 在 dispose 时移除，不触发重试', (tester) async {
+    _tall(tester);
+    final gateway = seedtest.GatedArchiveGateway();
+    final store = _MemoryStore(initial: RulesUpdateState.defaults());
+    final scheduler = RulesFeedScheduler(
+      gateway: gateway,
+      store: store,
+      fetcher: sched.FakeFetcher(),
+      nowMsProvider: () async => 1700000000000,
+      seedBootstrap: seedtest.syntheticSeedBootstrap(),
+    );
+    final restore = scheduler.restoreOfficialArchive(
+      archiveGateway: gateway,
+      version: 2,
+    );
+    await gateway.entered.future;
+    await tester.pumpWidget(
+      _app(
+        AutoSubscriptionTab(
+          gateway: gateway,
+          scheduler: scheduler,
+          onImported: () async {},
+          onChanged: () {},
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 10));
+    expect(gateway.importBytes, isEmpty);
+    await tester.pumpWidget(_app(const SizedBox.shrink()));
+    await tester.pump();
+    gateway.release.complete();
+    await restore;
+    await tester.pumpAndSettle();
+    expect(gateway.importBytes, isEmpty);
+    expect((await store.load()).state.official.seedBootstrapDone, isFalse);
+  });
+
+  testWidgets('V2-6S P1 冲突不覆盖；删除占用者后下次入口装种子', (tester) async {
+    _tall(tester);
+    final gateway = seedtest.GatedArchiveGateway();
+    final store = _MemoryStore(initial: RulesUpdateState.defaults());
+    final scheduler = RulesFeedScheduler(
+      gateway: gateway,
+      store: store,
+      fetcher: sched.FakeFetcher(),
+      nowMsProvider: () async => 1700000000000,
+      seedBootstrap: seedtest.syntheticSeedBootstrap(),
+    );
+    gateway.entries.add(
+      sched.entryOf(
+        fileKey: officialFileKey,
+        id: kOfficialPackId,
+        sourceUrl: 'https://example.com/old.json',
+        version: 2,
+      ),
+    );
+    gateway.wrappers[officialFileKey] = sched.wrapperBytesFor(
+      sched.officialPackBytes(2),
+      sourceUrl: 'https://example.com/old.json',
+    );
+    await tester.pumpWidget(
+      _app(
+        AutoSubscriptionTab(
+          key: const ValueKey<String>('first'),
+          gateway: gateway,
+          scheduler: scheduler,
+          onImported: () async {},
+          onChanged: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(gateway.importBytes, isEmpty);
+    expect((await store.load()).state.official.seedBootstrapDone, isFalse);
+    expect(
+      find.byKey(const ValueKey<String>('rules_official_stale_source_warning')),
+      findsOneWidget,
+    );
+
+    gateway.entries.clear();
+    gateway.wrappers.clear();
+    await tester.pumpWidget(
+      _app(
+        AutoSubscriptionTab(
+          key: const ValueKey<String>('second'),
+          gateway: gateway,
+          scheduler: scheduler,
+          onImported: () async {},
+          onChanged: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(gateway.importBytes, hasLength(1));
+    expect((await store.load()).state.official.seedBootstrapDone, isTrue);
+    expect(
+      find.byKey(const ValueKey<String>('rules_official_stale_source_warning')),
+      findsNothing,
+    );
+    final versionText = tester.widget<Text>(
+      find.byKey(const ValueKey<String>('rules_official_installed_version')),
+    );
+    expect(
+      versionText.data,
+      zh.rulesOfficialInstalledVersion('$kOfficialSeedVersion'),
+    );
+  });
+}
+
+class _GatedListGateway extends sched.FakeOfficialGateway {
+  Completer<void>? firstListGate;
+  int listCount = 0;
+
+  @override
+  Future<List<SubscriptionEntry>> listSubscriptions() async {
+    final n = listCount++;
+    if (n == 0 && firstListGate != null) {
+      await firstListGate!.future;
+    }
+    return super.listSubscriptions();
+  }
 }
 
 class _CompleterFetcher implements SubscriptionFetcher {

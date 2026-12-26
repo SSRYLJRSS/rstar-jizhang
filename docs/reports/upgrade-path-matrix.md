@@ -1,0 +1,92 @@
+# 随包官方 v2 种子升级路径矩阵（V2-6S 初始表）
+
+> 范围：`SSRYLJRSS/v2-6s`（基线 `409f8c1b`，含 V2-6）。本表是实施时的初始矩阵，证据区分
+> **纯 Dart / Widget 合成验证**（`app/test/`）与尚未执行的 **模拟器 / 真机** 格；未跑格明确标注，
+> 不把合成数据结果当作设备实测。种子版本为 `v3`（`schema 2` / `minEngine 2` / 10 App / 29 场景 /
+> 38 规则 / 304,862 B）。
+
+## 表 A：升级前已有状态
+
+不存在组合标 `N/A`：新装与 v1.91 都没有 `rules_update_state.json`，所以初始 `consentDecision`
+只能是 `none`；撤回不可能先于首次同意。
+
+| # | 升级前状态 | `rules_update_state.json` | 磁盘官方 wrapper | 首启期望 | 验证类别 |
+|---|---|---|---|---|---|
+| A1 | 新装 | 无 | 无 | 安装种子 v3；置 `seedBootstrapDone=true`、`installed=true`、`importedVersion=3`、`firstImportPending=false`，追加 `imported` 历史（`sourceHost=""`） | Dart/Widget 已测 |
+| A2 | 新装 + 首启同意 | 无 → `agreed` | 无 | 先装种子 v3，再按 gate/due 进入既有网络流程；`acceptConsent(triggerImport:true)` 直接检查（不吃 `autoUpdate`/due/backoff，仍受 gate+同意约束） | Dart/Widget 已测 |
+| A3 | 新装 + 首启拒绝 | 无 → `declined` | 无 | 种子 v3 可离线使用并置标记；零 v2 请求、不再自动弹窗 | Dart/Widget 已测 |
+| A4 | 新装 + agreed/declined/withdrawn | — | — | `N/A`（无状态文件） | — |
+| A5 | v1.91（无占用） | 无 | 无 v2 wrapper；无 `rstar.official` 占用 | 同 A1：首次安装种子 v3 | Dart/Widget 已测（合成升级） |
+| A6 | v1.91 / 77-A：v1 官方 URL 占用 `rstar.official` | 无 或旧 state | 有效 `rstar.official`，`sourceUrl` 为 v1 官方 URL 或非白名单 | **P1 冲突**：不覆盖、不删、不置标记，保留旧来源警示；用户删除占用者后下次入口安装种子 | Dart/Widget 已测（合成占用） |
+| A7 | v1.91 / 77-A：文件来源占用 `rstar.official` | 无 或旧 state | 有效 `rstar.official`，`sourceKind=file`（或 `sourceUrl` 为空） | 同 A6 冲突 | Dart/Widget 已测 |
+| A8 | 77-A：合法 v2 低版（如 v2） | 任意 | 有效、白名单 v2 URL、link | adopt 不覆盖：`installed=true`、`importedVersion=2`、标记 true，保持原版本/启用态；离线保持 v2；在线+同意+due 且远端更高才严格前进 | Dart/Widget 已测 |
+| A9 | 77-A：合法 v2 同版（v3） | 任意 | 有效、白名单、link、v3 | adopt 不覆盖；离线保持 v3；在线同版 → `up_to_date` | Dart/Widget 已测 |
+| A10 | 77-A：合法 v2 高版（如 v5） | 任意 | 有效、白名单、link、v5 | adopt 不覆盖、不降级；远端候选更低 → `up_to_date` | Dart/Widget 已测 |
+| A11 | 77-A：合法 v2 停用 | 任意 | 有效、白名单、link、`enabled=false` | adopt 不重新启用；`runDue` 不自动更新 | Dart/Widget 已测 |
+| A12 | 77-A：损坏 wrapper（`fileKey==sha256('rstar.official')`，invalid） | 无标记（false） | 损坏文件 | 视为无有效官方：安装种子 v3（记录损坏快照供失败回滚）；成功后损坏文件被替换 | Dart/Widget 已测（快照/回滚） |
+| A13 | 77-A 旧态无标记、`installed=true`，但 wrapper 已缺失 | 有旧 state，无 `seedBootstrapDone` | 无 | 首次运行仍安装一次种子并落标记（旧态无法可靠区分“从未 bootstrap”） | Dart/Widget 已测 |
+| A14 | V2-6S 已 bootstrap 后用户删除官方订阅 | 标记 true | 无 | `alreadyDone`：零 list/写/网络，不复活种子 | Dart/Widget 已测 |
+| A15 | V2-6S 已 bootstrap 后用户停用官方订阅 | 标记 true | 有效、停用 | `alreadyDone`：保持停用 | Dart/Widget 已测 |
+| A16 | V2-6S 已 bootstrap 后用户撤回同意 | 标记 true、withdrawn | 有效（可启用） | `alreadyDone`：保持撤回、零 v2 请求；本地包仍可用 | Dart/Widget 已测 |
+| A17 | 清应用数据 / 删状态文件 | 无 | 无（清数据后） | 等同新装，重新安装种子一次 | 逻辑覆盖；模拟器未跑 |
+| A18 | 备份恢复出合法官方 wrapper | 可能无标记 | 有效白名单 v2 | 下次 `ensureOfficialSeedInstalled` adopt 并补标记，不覆盖 | 逻辑覆盖（备份恢复本身未在本卡改动） |
+| A19 | v2 归档恢复（仅 `OfficialArchiveGateway`） | 标记 true | 恢复为旧 v2 版本、暂挂自动更新 | 种子不覆盖、不重新启用；归档恢复与种子互斥于 `_opBusy` | Widget 已测（归档既有路径） |
+
+## 表 B：本次首启动作与网络
+
+分格轴：`{在线, 离线} × {稍后/拒绝, 同意, 同意后再撤回} × {种子成功, 种子失败}`。另：任意状态但
+应用 `NetworkGate` 总开关关闭 → 零 v2 请求（本地种子仍安装）。"请求次数"指 v2 URL 的 4 镜像 GET
+（每次检查 1 轮 = 最多 4 个请求；全部失败在 `FakeFetcher.urls` 中计 4 条）。
+
+| # | 网络 | 同意状态 | 种子 | 动作 | wrapper 期望 | marker / installed / importedVersion / firstImportPending | v2 请求次数/轮次 | 38/38 | 验证类别 |
+|---|---|---|---|---|---|---|---|---|---|
+| B1 | 在线 | 稍后/拒绝 | 成功 | 先本地装种子；不弹/已拒绝后不联网 | 种子 v3 | `true / true / 3 / false` | 0 | 成立（种子） | Dart/Widget 已测 |
+| B2 | 在线 | 稍后/拒绝 | 失败 | 种子失败不伪造状态；不联网 | 无（原占用者若存在保留） | `false / false / 0 / false` | 0 | 不成立（无本地包；占用者按原样） | Dart/Widget 已测 |
+| B3 | 在线 | 同意 | 成功 | 装种子 v3；若总开关+自动更新开且 due（全局初始为 0）则同次 4 镜像检查；远端 v4→更新，同版→`up_to_date`，不可达→保留 v3+退避；`acceptConsent(triggerImport:true)` 立即检查 | 种子 v3（或远端更新后 vN） | `true / true / 3（或 vN） / false` | 1 轮（4 个）；未到期/自动更新关/退避中 0；新同意触发 1 轮 | 成立（种子）；远端成功按远端 | Dart/Widget 已测 |
+| B4 | 在线 | 同意 | 失败 | 种子自身零写入；既有网络路径仍可导入远端 | 无（网络成功→远端 vN；失败→无） | 种子失败时 `false / false / 0 / true`；网络成功按远端 | 总开关/到期/新同意时 1 轮；否则 0 | 仅远端成功时按远端成立 | Dart/Widget 已测 |
+| B5 | 在线 | 同意后再撤回 | 成功 | 先装种子 v3；撤回后零请求、不弹窗 | 种子 v3（保留可用） | `true / true / 3 / false` | 0 | 成立（种子） | Dart/Widget 已测 |
+| B6 | 在线 | 同意后再撤回 | 失败 | 种子失败无写入；撤回状态保持、零请求 | 无 | `false / false / 0 / false` | 0 | 不成立 | Dart/Widget 已测 |
+| B7 | 离线 | 稍后/拒绝 | 成功 | 本地装种子 v3；零请求 | 种子 v3 | `true / true / 3 / false` | 0 | 成立（种子） | Dart/Widget 已测 |
+| B8 | 离线 | 稍后/拒绝 | 失败 | 种子失败无写入；零请求 | 无 | `false / false / 0 / false` | 0 | 不成立 | Dart/Widget 已测 |
+| B9 | 离线 | 同意 | 成功 | 本地装种子 v3；若 `NetworkGate` 开且 due/退避到点/新 `acceptConsent(triggerImport:true)`，按 4 镜像尝试并失败，保留种子 v3 并记失败/退避；未到期/退避中/自动更新关 → 0 | 种子 v3（保留） | `true / true / 3 / false` | 到期/新同意：1 轮（4 次，全失败）；否则 0 | 成立（种子） | Dart/Widget 已测 |
+| B10 | 离线 | 同意 | 失败 | 种子自身无 wrapper/marker/installed/成功历史；到 due/新同意时 4 镜像尝试失败并记退避；未到期 0 | 无 | `false / false / 0 / true`（失败写入不置 installed） | 到期/新同意：1 轮（全失败）；否则 0 | 不成立 | Dart/Widget 已测 |
+| B11 | 离线 | 同意后再撤回 | 成功 | 本地装种子 v3；撤回后零请求 | 种子 v3 | `true / true / 3 / false` | 0 | 成立（种子） | Dart/Widget 已测 |
+| B12 | 离线 | 同意后再撤回 | 失败 | 种子失败无写入；撤回后零请求 | 无 | `false / false / 0 / false` | 0 | 不成立 | Dart/Widget 已测 |
+
+## 关键期望与证据行（①–⑥）
+
+| # | 期望 | 证据（测试/脚本） | 状态 |
+|---|---|---|---|
+| ① | 无冲突且种子有效 → 安装 v3；已有合法官方（低/同/高、停用）adopt 不覆盖，离线保原版，只有在线+同意+due 且远端更高才前进 | `official_seed_bootstrap_test.dart`：安装/adopt 各版本与停用、在线 runDue v4/同版；`rules_feed_scheduler_test.dart` 既有多镜像 | PASS（合成） |
+| ② | 请求次数分格：离线+未同意/拒绝/撤回或总开关关 → 0；离线+已同意且 gate 开、到 due/退避到点/新同意 → 4 镜像失败并保留本地包、记退避；未到期/退避中 → 0 | `official_seed_bootstrap_test.dart`：`runDue` 离线+已同意到期、拒绝/撤回/总开关/自动更新/退避/近期成功 0 请求、`acceptConsent` 离线 4 镜失败；`network_gate` 既有 | PASS（合成） |
+| ③ | 种子成功后立即检查语义：全局时间字段保留、初始全 0 且同意+在线+开关开时 due=0 同次 4 镜像；远端 v4→updated、同版→up_to_date、不可达→保留 v3+退避；`acceptConsent(triggerImport:true)` 立即检查不吃 autoUpdate/due/backoff | `official_seed_bootstrap_test.dart`：种子后 checkOfficial/runDue 在线 v4/同版、acceptConsent 立即检查忽略 autoUpdate/退避 | PASS（合成） |
+| ④ | 种子损坏三格分开断言：离线/未同意/拒绝/撤回 → 无 wrapper/marker/installed/成功历史；已同意+在线+due/新同意 → 既有网络可另行导入远端或失败；离线+已同意到 due/新同意 → 尝试失败但种子自身仍零写入 | `official_seed_bootstrap_test.dart`：种子损坏零写入、`checkOfficial` 继续导入远端 v4、`runDue` 离线失败仍保留种子自身无成功记录（另 B 表分格） | PASS（合成） |
+| ⑤ | 77-A 旧态无 marker 且 `installed=true` 但 wrapper 缺失 → 首启装种子一次并落标记；仅 V2-6S 之后删除/停用/撤回不复活 | `official_seed_bootstrap_test.dart`：77-A 旧态用例、删除/停用/撤回用例 | PASS（合成） |
+| ⑥ | 冲突保留占用者+marker false+警示，删除后下次入口装种子；清数据重装；归档与种子共存；低版离线不升；disabled 不自动更新；回滚两路（快照非空恢复逐字节旧字节且不新增合法官方；快照为空删除/reload 无残留；两路无 marker/成功历史） | `official_seed_bootstrap_test.dart` 冲突/删除重试/回滚两路/save 失败；`auto_subscription_page_test.dart` P1 冲突删除后重装；`auto_rules_page_test.dart` 既有归档用例 | PASS（合成） |
+
+## 回滚矩阵（种子导入/重载/校验/保存失败）
+
+| 失败点 | 导入前快照 | 期望 wrapper | 期望 marker/installed/历史 | 证据 |
+|---|---|---|---|---|
+| `importOfficialPack` 抛错（Rust 拒绝等） | 空（`officialFileKey` 无文件） | 删除官方订阅并 `reloadOfficialState`；无 `fileKey==officialFileKey` 残留、无合法官方 | 无 marker/installed/成功历史 | `official_seed_bootstrap_test.dart` 已测 |
+| `importOfficialPack` 抛错 | 非空（损坏/旧字节） | `writeSubscriptionWrapperBytes` 恢复后逐字节 `== snapshot`；无新增合法官方 | 无 marker/installed/成功历史 | 已测 |
+| `reloadOfficialState` 抛错 | 空 | 删除 + reload；无残留 | 无 marker/installed/历史 | 已测 |
+| 导入后重列校验不符（fileKey/valid/id/source/version） | 空或非空 | 按对应快照路径回滚 | 无 marker/installed/历史 | 已测（`seed_verify_failed`） |
+| `_store.save` 抛错 | 空 | 内存保持旧值；删除并 reload；wrapper 无残留 | 无 marker/installed/历史 | 已测（`save_failed`） |
+
+## 验证状态
+
+| 项 | 结果 | 说明 |
+|---|---|---|
+| 指定 Dart 测试 7 文件 | PASS | `official_seed_bootstrap_test.dart` + `rules_update_state_test.dart` + `rules_feed_scheduler_test.dart` + `app_shell_test.dart` + `auto_subscription_page_test.dart` + `auto_rules_page_test.dart` + `photo_package_test.dart`（§0.1 冻结文案未改） |
+| 全量 `flutter test` | PASS（1948 passed，140s） | 由 `bash scripts/gate.sh` 实跑；未改 Rust/bridge/FRB/`.so` |
+| `cargo test -p rstar-bridge` | PASS（575 passed，141.64s） | 未改 Rust/bridge/FRB/`.so` |
+| `bash scripts/check-rules-feed.sh` | PASS | 新增 `seed asset whitelist / byte-copy / sha / marker` 段通过；v1/v2 既有断言全保留 |
+| `bash scripts/check-docs.sh` | PASS | 文档链接有效 |
+| debug APK 种子资产段 | PASS | `flutter build apk --debug --no-pub` 产物 168,789,688 B；`bash scripts/verify_release_apk.sh --seed-assets-only app/build/app/outputs/flutter-apk/app-debug.apk` 输出 `OK: 种子资产段（恰两份、逐字节等于 rules-feed/v2、SHA 匹配）` 与 `种子资产段检查通过` |
+| 种子 APK 体积 | 实测 | 解压：`official.json` 304,862 B + `official.sha256` 80 B = 304,942 B；压缩（Defl:N）：36,107 B + 72 B = 36,179 B；差值 268,763 B（debug APK） |
+| 正式 release APK（签名/ABI/版本/资产段） | **UNVERIFIED** | 未正式构建/签名 release APK；签名与版本是分发门 |
+| 模拟器（api34）清数据/在线/离线/同意/拒绝/撤回/冲突/回滚 | **未跑** | 由协调者实测；合成单测/Widget 已覆盖逻辑，不伪造模拟器/真机结果 |
+| 真机实测 | **未跑** | 同上；真实账本/真机不在本卡范围 |
+| `check-rules-feed.sh --remote` / 正式发布 v2 feed / 2.0 | **未执行** | 待 owner 授权与发布流程 |
+| 完整 `bash scripts/gate.sh`（不跳 native） | **GATE PASS**（698s / 约 11 分 38 秒） | 22 步全 PASS；`cargo 用例数 1333（floor 1225）`；`check-native` 未跳过；结束时自动恢复被镜像改写的 `app/pubspec.lock` |
