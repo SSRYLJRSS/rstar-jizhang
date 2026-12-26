@@ -51,9 +51,9 @@ compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；规则�
    ```
 
    Windows 用 `py -3 scripts\...` 与反斜杠路径。v2 校验成功输出 `{"ok":true}`；`self_test.py --root .`
-   默认也会静默运行 v2 规范/221 条校验向量/189 条模拟向量、两个 v2 示例、两个 v2 模板和两个 v2
+   默认也会静默运行 v2 规范/228 条校验向量/202 条模拟向量、两个 v2 示例、两个 v2 模板和两个 v2
    fixture，但为保持旧教程逐字节输出，只在加 `--v2` 时附加打印 `rule-pack-v2.md sha256:`、
-   `v2-validation: 221 cases`、`v2-simulate: 189 cases` 三行。
+   `v2-validation: 228 cases`、`v2-simulate: 202 cases` 三行。
 
 2. **固定合成 AVD 构建、安装与打开**：`emulator`/`adb`/AVD 属于用户环境，安装软件或创建 AVD 前先说明并取得明确请求；Skill 不自动安装、不调用 adb。按 [fixtures/android-rstar-skill-lab/README.md](fixtures/android-rstar-skill-lab/README.md) 离线构建 APK（`py -3 fixtures\android-rstar-skill-lab\build_apk.py --out work\android-rstar-skill-lab-debug.apk`），终端 A 启动已有 AVD `emulator -avd RstarSkillLab -no-snapshot -no-boot-anim`，终端 B `adb wait-for-device` → `adb install -r work\android-rstar-skill-lab-debug.apk` → 打开 `com.rstar.skillfixture/.PaySuccessActivity`；完整三套 shell 单行命令见 onboarding 第 1 步。只用固定合成包 `com.rstar.skillfixture` 与三个场景 `pay_success`/`notice_success`/`ocr_demo`。
 
@@ -79,7 +79,7 @@ compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；规则�
 
 - 冻结规范：[rule-pack-v1.md](../../docs/rules/rule-pack-v1.md)（唯一语义依据，本 Skill 不改规范字节）。
 - 冻结规范 v2：[rule-pack-v2.md](../../docs/rules/v2/rule-pack-v2.md)（v2 唯一语义依据，含 ADR-0103 的
-  `standaloneAmount`、`a11y.extraActivities` 与 OCR 诊断契约）。
+  `standaloneAmount`、`a11y.extraActivities` 与 OCR 诊断契约，以及 ADR-0104 的单一后置闸门、OCR 版本前探针、变量 `anchor.at`、`intCmp` 同型与几何统一）。
 - v2 教程与速查：[v2-authoring-guide.md](references/v2-authoring-guide.md)、
   [v2-fields-quick-reference.md](references/v2-fields-quick-reference.md)（只做导航，不是规范替代）。
 - 合成示例：[examples/minimal.json](../../docs/rules/examples/minimal.json)、
@@ -90,7 +90,7 @@ compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；规则�
   [simulate-cases.json](../../docs/rules/test-vectors/simulate-cases.json)、
   [override-cases.json](../../docs/rules/test-vectors/override-cases.json)。
 - v2 共享向量：[v2/validation-cases.json](../../docs/rules/v2/test-vectors/validation-cases.json)、
-  [v2/simulate-cases.json](../../docs/rules/v2/test-vectors/simulate-cases.json)（221 条校验 / 189 条模拟）。
+  [v2/simulate-cases.json](../../docs/rules/v2/test-vectors/simulate-cases.json)（228 条校验 / 202 条模拟）。
 - 教程：[references/authoring-tutorial.md](references/authoring-tutorial.md)（6 步详细做法与 Windows 命令）。
 - 首次使用完整文字教程：[references/onboarding.md](references/onboarding.md)（Python 自检、合成 AVD、collector、规则证据回放、清理与维护步骤）。
 - 证据采集：[references/evidence-collection.md](references/evidence-collection.md)（合成测试 App、collector、证据回放与清理/保留二分）。

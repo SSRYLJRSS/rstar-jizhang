@@ -106,7 +106,7 @@ fn unrelated_v2_pack_does_not_block_builtin_or_v1() {
         preferred_pack_id: None,
     };
 
-    // 同时包含 收款详情 + 过旧时间 + 已全额退款：无关 v2 pack 绝不得执行阶段 1 阻断后续 v1 订阅
+    // 同时包含 收款详情 + 过旧时间 + 已全额退款：无关 v2 pack 不得影响后续 v1 订阅。
     let texts = vec![
         "收款详情".to_string(),
         "支付时间 2026-01-01 00:00:00".to_string(),
@@ -183,7 +183,7 @@ fn builtin_bill_detail_stale_and_refund_keep_only_account_name() {
 }
 
 #[test]
-fn v2_stage2_bill_detail_clears_draft_and_keeps_page_scene_and_all_5_hints() {
+fn v2_post_gate_bill_detail_clears_draft_and_keeps_scene_and_whitelisted_account() {
     let pack = pack_from_json(
         r#"{
           "schema": 2, "id": "sub.s2.hints", "name": "S2H", "version": 1, "minEngine": 2,
@@ -231,10 +231,10 @@ fn v2_stage2_bill_detail_clears_draft_and_keeps_page_scene_and_all_5_hints() {
     assert!(out.draft.is_none());
     assert!(out.blocked.is_none());
     assert_eq!(out.account_name.as_deref(), Some("招行储蓄卡"));
-    assert_eq!(out.target_account_name.as_deref(), Some("零钱"));
-    assert_eq!(out.category_name.as_deref(), Some("餐饮"));
-    assert_eq!(out.merchant.as_deref(), Some("测试餐厅"));
-    assert_eq!(out.order_id.as_deref(), Some("ORD20260101001"));
+    assert!(out.target_account_name.is_none());
+    assert!(out.category_name.is_none());
+    assert!(out.merchant.is_none());
+    assert!(out.order_id.is_none());
 }
 
 #[test]

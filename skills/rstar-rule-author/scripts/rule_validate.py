@@ -1734,6 +1734,7 @@ def _v2_expand_selector_info(def_key, defs, depth, field):
     sort_val = None
     after_index_var = None
     anchor_ocr_ref_var = None
+    anchor_at_var = None
     if "where" in obj:
         nxt = _v2_single_key_str(obj["where"], "def")
         if nxt is not None:
@@ -1748,6 +1749,7 @@ def _v2_expand_selector_info(def_key, defs, depth, field):
                 sort_val,
                 after_index_var,
                 anchor_ocr_ref_var,
+                anchor_at_var,
             ) = _v2_expand_selector_info(nxt, defs, depth + 1, field)
     if "source" in obj:
         source_val = jstr(obj.get("source"))
@@ -1757,6 +1759,7 @@ def _v2_expand_selector_info(def_key, defs, depth, field):
         has_anchor_ocr = isinstance(anc, dict) and "ocr" in anc
         has_anchor_offset = isinstance(anc, dict) and "offset" in anc
         anchor_ocr_ref_var = jstr(anc.get("ref")) if has_anchor_ocr else None
+        anchor_at_var = jstr(anc.get("at")) if isinstance(anc, dict) else None
     if "afterIndex" in obj:
         after_index_var = jstr(obj.get("afterIndex"))
     if "offset" in obj:
@@ -1778,6 +1781,7 @@ def _v2_expand_selector_info(def_key, defs, depth, field):
         sort_val,
         after_index_var,
         anchor_ocr_ref_var,
+        anchor_at_var,
     )
 
 
@@ -2032,16 +2036,16 @@ def _v2_parse_when_atomic(value, base, defs, frame, stats, elem_only, term_only,
         if "left" not in entries:
             raise RuleError("invalid_json", lf, "missing left")
         lb, _ = _v2_resolve_value_src(entries["left"], frame, lf)
-        if lb != "int":
-            raise RuleError("invalid_json", lf, "intCmp left must be int")
+        if lb not in ("int", "amountCents"):
+            raise RuleError("invalid_json", lf, "intCmp left must be int or amountCents")
         _v2_parse_cmp(entries, base + ".cmp")
         rf = base + ".right"
         if "right" not in entries:
             raise RuleError("invalid_json", rf, "missing right")
         if ji64(entries["right"]) is None:
             rb, _ = _v2_resolve_value_src(entries["right"], frame, rf)
-            if rb != "int":
-                raise RuleError("invalid_json", rf, "intCmp right must be int")
+            if rb not in ("int", "amountCents") or rb != lb:
+                raise RuleError("invalid_json", rf, "intCmp right must match left type")
     elif op == "valueEq":
         lf = base + ".left"
         if "left" not in entries:
@@ -2092,7 +2096,16 @@ def _v2_parse_anchor(value, field, is_ocr, frame, stats, in_def):
         if n is not None:
             if n < 0 or n > V2_MAX_ANCHOR_AT:
                 raise RuleError("invalid_json", af, "anchor.at out of range")
-        elif av != "last":
+        elif av == "last":
+            pass
+        elif jstr(av) is not None and jstr(av).startswith("value:"):
+            if in_def:
+                _v2_parse_index_or_var_syntax(av, af)
+            else:
+                base, _ = _v2_resolve_value_src(av, frame, af)
+                if base != "int":
+                    raise RuleError("invalid_json", af, "anchor.at must be int")
+        else:
             raise RuleError("invalid_json", af, "invalid anchor.at")
         return False
     if "ocr" in entries:
@@ -2246,6 +2259,7 @@ def _v2_step_select(entries, base, mode, defs, frame, stats):
     def_sort = None
     def_after_index_var = None
     def_anchor_ocr_ref_var = None
+    def_anchor_at_var = None
     if "source" in entries:
         src_val = entries["source"]
     else:
@@ -2264,6 +2278,7 @@ def _v2_step_select(entries, base, mode, defs, frame, stats):
                     def_sort,
                     def_after_index_var,
                     def_anchor_ocr_ref_var,
+                    def_anchor_at_var,
                 ) = _v2_expand_selector_info(peek_dk, defs, 0, base + ".where.def")
                 src_val = def_source_val
         if src_val is None:
@@ -2289,6 +2304,7 @@ def _v2_step_select(entries, base, mode, defs, frame, stats):
                 def_sort,
                 def_after_index_var,
                 def_anchor_ocr_ref_var,
+                def_anchor_at_var,
             ) = _v2_expand_selector_info(dk, defs, 0, base + ".where.def")
     has_anchor = def_has_anchor
     has_anchor_ocr = def_has_anchor_ocr
@@ -2299,11 +2315,14 @@ def _v2_step_select(entries, base, mode, defs, frame, stats):
         has_anchor_offset = _v2_parse_anchor(
             anc, base + ".anchor", mode == "ocr", frame, stats, False
         )
-    elif has_anchor_ocr:
-        if mode != "ocr":
-            raise RuleError("invalid_json", base + ".where.def", "ocr anchor only allowed in ocr mode")
-        if def_anchor_ocr_ref_var is not None:
-            _v2_parse_ocr_ref(def_anchor_ocr_ref_var, base + ".anchor.ref", frame)
+    else:
+        if has_anchor_ocr:
+            if mode != "ocr":
+                raise RuleError("invalid_json", base + ".where.def", "ocr anchor only allowed in ocr mode")
+            if def_anchor_ocr_ref_var is not None:
+                _v2_parse_ocr_ref(def_anchor_ocr_ref_var, base + ".anchor.ref", frame)
+        if def_anchor_at_var is not None and def_anchor_at_var.startswith("value:"):
+            _v2_parse_index_or_var(def_anchor_at_var, base + ".anchor.at", frame)
     if "offset" in entries:
         offf = base + ".offset"
         n = require_i64(entries["offset"], offf)

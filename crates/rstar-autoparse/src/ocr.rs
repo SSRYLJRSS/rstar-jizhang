@@ -1659,19 +1659,20 @@ pub(crate) const NEGATION_TOKENS: &[&str] = &[
     "voided",
 ];
 
-fn height(line: &OcrLine) -> i32 {
-    (line.bottom - line.top).max(1)
+fn height(line: &OcrLine) -> i64 {
+    (i64::from(line.bottom) - i64::from(line.top)).max(1)
 }
 
 fn same_row(a: &OcrLine, b: &OcrLine) -> bool {
     let ah = height(a);
     let bh = height(b);
     let min_h = ah.min(bh);
-    let overlap = a.bottom.min(b.bottom) - a.top.max(b.top);
+    let overlap = i64::from(a.bottom.min(b.bottom)) - i64::from(a.top.max(b.top));
     if overlap > 0 {
         return overlap * 2 >= min_h;
     }
-    let center2_diff = (a.top + a.bottom - b.top - b.bottom).abs();
+    let center2_diff =
+        (i64::from(a.top) + i64::from(a.bottom) - i64::from(b.top) - i64::from(b.bottom)).abs();
     center2_diff <= min_h
 }
 
@@ -1688,7 +1689,7 @@ impl<'a> OrderedLines<'a> {
         let mut indices: Vec<usize> = (0..n).collect();
         indices.sort_by_key(|&i| {
             let l = &lines[i];
-            (l.top + l.bottom, l.left, l.top, i)
+            (i64::from(l.top) + i64::from(l.bottom), l.left, l.top, i)
         });
         let mut rows: Vec<Vec<usize>> = Vec::new();
         for &idx in &indices {
@@ -1810,7 +1811,7 @@ pub(crate) fn same_row_right_text(
         .filter(|&i| i != label_idx)
         .filter(|&i| {
             let o = &ordered.lines[i];
-            !o.text.trim().is_empty() && o.left >= label.right - lh
+            !o.text.trim().is_empty() && i64::from(o.left) >= i64::from(label.right) - lh
         })
         .collect();
     items.sort_by_key(|&i| (ordered.lines[i].left, i));
@@ -1829,8 +1830,8 @@ pub(crate) fn same_row_right_text(
     }
 }
 
-fn x_overlap(a: &OcrLine, b: &OcrLine) -> i32 {
-    a.right.min(b.right) - a.left.max(b.left)
+fn x_overlap(a: &OcrLine, b: &OcrLine) -> i64 {
+    i64::from(a.right.min(b.right)) - i64::from(a.left.max(b.left))
 }
 
 pub(crate) fn next_line_below(
@@ -1840,27 +1841,27 @@ pub(crate) fn next_line_below(
     let label = &ordered.lines[label_idx];
     let lh = height(label);
     let label_row = ordered.row_of[label_idx];
-    let label_center = label.left + label.right;
-    let label_w = (label.right - label.left).max(1);
+    let label_center = i64::from(label.left) + i64::from(label.right);
+    let label_w = (i64::from(label.right) - i64::from(label.left)).max(1);
     for r in label_row + 1..ordered.rows.len() {
         let row = &ordered.rows[r];
         let row_top = row
             .iter()
-            .map(|&i| ordered.lines[i].top)
+            .map(|&i| i64::from(ordered.lines[i].top))
             .min()
-            .unwrap_or(label.top);
-        if row_top < label.top + lh / 2 {
+            .unwrap_or(i64::from(label.top));
+        if row_top < i64::from(label.top) + lh / 2 {
             continue;
         }
-        let mut best: Option<(usize, i32)> = None;
+        let mut best: Option<(usize, i64)> = None;
         for &i in row {
             let cand = &ordered.lines[i];
             if cand.text.trim().is_empty() {
                 continue;
             }
             let overlap = x_overlap(label, cand);
-            let cand_w = (cand.right - cand.left).max(1);
-            let center_diff = (cand.left + cand.right - label_center).abs();
+            let cand_w = (i64::from(cand.right) - i64::from(cand.left)).max(1);
+            let center_diff = (i64::from(cand.left) + i64::from(cand.right) - label_center).abs();
             let degenerate =
                 label.left == 0 && label.right == 0 && cand.left == 0 && cand.right == 0;
             let ok = degenerate || overlap > 0 || center_diff <= (label_w + cand_w).max(lh * 3);
@@ -2114,11 +2115,14 @@ fn extend_order_continuation(ordered: &OrderedLines<'_>, cand: &mut LabelValue) 
         {
             break;
         }
-        if next.top < last_line.bottom - lh
-            || next.top > last_line.bottom + lh * 3
+        if i64::from(next.top) < i64::from(last_line.bottom) - lh
+            || i64::from(next.top) > i64::from(last_line.bottom) + lh * 3
             || (x_overlap(last_line, next) <= 0
-                && (next.left + next.right - last_line.left - last_line.right).abs()
-                    > (last_line.right - last_line.left).max(lh * 3))
+                && (i64::from(next.left) + i64::from(next.right)
+                    - i64::from(last_line.left)
+                    - i64::from(last_line.right))
+                .abs()
+                    > (i64::from(last_line.right) - i64::from(last_line.left)).max(lh * 3))
         {
             break;
         }

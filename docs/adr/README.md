@@ -98,7 +98,8 @@
 | [0099](ADR-0099-official-rule-mirror-fallback.md) | 官方规则多镜像链、双通道发布与版本化联网同意：四白名单 URL 顺序/canonical `officialUrl`/4 镜像身份、GET+固定 UA/Accept、取最高合法版本/分叉失败/阻止降级/旧版 `up_to_date`、撤回代次复检与回滚、状态文件与三态停止语义、UI 分层披露、单一源生成流水线与 77-A 审计/门禁 | 已接受（owner 2026-12-21 拍板 Q77-1/Q77-2；77-A 实施；第三类 A1/A2/A3 待 owner 确认后再执行 77-C） |
 | [0100](ADR-0100-rule-source-priority-overlay.md) | 规则来源优先覆盖层与多来源/官方迁移/归档恢复：不冻结 v1 的 `source_priority.json` 精确+最长前缀偏好、运行时候选重排/禁用不切换、不进备份、多来源两层 UI 与冲突提示、duplicate/official 身份与重复边界、官方白名单迁移、最多 3 份归档与允许降级恢复（默认暂挂自动更新） | 已接受（覆盖层方案二；77-B 实施） |
 | [0102](ADR-0102-rule-pack-v2.md) | 规则包 v2（`rule-pack-v2`）与官方 v2 单轨源：`schema:2`/`minEngine:2`、11 原语族 + 冻结内核、V2-S 方案 A（索引扫描/节点切片/页级 `emit`/`steps≤192`/`selectors≤64`）、`emit.sourcePolicy`、`stop` 三态与不可关闭闸门、单轨 4 条 v2 URL/consent 从 1 起/无迁移 API/仅 v2 归档、O3① 随包种子与 O4 发布硬门禁 | 已接受（owner 2026-12-25 批准 r2 O1 及 r3 定调；V2-0 定稿） |
-| [0103](ADR-0103-rule-pack-v2-runtime-clarifications.md) | 规则包 v2 运行期澄清：`extract.kind:"standaloneAmount"`（事项 108 选项 1）、`a11y.extraActivities` 与 `in`/`notIn` 动态 `values.source`、OCR 专用声明序、两阶段闸门与 v1/builtin 隔离、additive OCR 诊断（不改 `OcrParsed`）、`ocr:<Variant>` 令牌与 13 变体成对聚合、`category_overrides` 适用范围 | 已接受（owner 2026-12-25 事项 108 确认选项 1，事件 `e2735`/`e2736`；V2-2 I0 落地） |
+| [0103](ADR-0103-rule-pack-v2-runtime-clarifications.md) | 规则包 v2 运行期澄清：`extract.kind:"standaloneAmount"`（事项 108 选项 1）、`a11y.extraActivities` 与 `in`/`notIn` 动态 `values.source`、OCR 专用声明序、两阶段闸门与 v1/builtin 隔离、additive OCR 诊断（不改 `OcrParsed`）、`ocr:<Variant>` 令牌与 13 变体成对聚合、`category_overrides` 适用范围 | 已接受（owner 2026-12-25 事项 108 确认选项 1，事件 `e2735`/`e2736`；V2-2 I0 落地）；部分被 ADR-0104 修订/取代 |
+| [0104](ADR-0104-rule-pack-v2-golden-alignment.md) | 规则包 v2 golden 对齐：单一 `a11y` 后置硬闸门与 `parse_other` hints、白名单账户 hint、OCR 版本前探针、过滤后序列变量 `anchor.at`、`intCmp` 同型、唯一 `OrderedLines` 几何与 `COORD_CLAMP`、2.0 未发版无兼容包袱 | 已接受（owner 2026-12-26 批准；V2-5F1 落地） |
 
 ## 新增 ADR 的最小格式
 

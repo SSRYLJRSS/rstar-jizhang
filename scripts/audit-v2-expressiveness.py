@@ -1124,9 +1124,17 @@ def main(argv):
     with open(REPORT_V2_PATH, "rb") as handle:
         committed_report = handle.read()
     if committed_result != generated_result:
+        if committed_result.replace(b"\r\n", b"\n") == generated_result:
+            sys.stderr.write(
+                "HINT: expressiveness-v2-result.json differs only by CRLF; keep LF line endings\n"
+            )
         sys.stderr.write("FAIL expressiveness-v2-result.json does not match deterministic script output\n")
         return 1
     if committed_report != generated_report:
+        if committed_report.replace(b"\r\n", b"\n") == generated_report:
+            sys.stderr.write(
+                "HINT: docs/reports/v2-expressiveness-audit.md differs only by CRLF; keep LF line endings\n"
+            )
         sys.stderr.write("FAIL docs/reports/v2-expressiveness-audit.md does not match deterministic script output\n")
         return 1
 

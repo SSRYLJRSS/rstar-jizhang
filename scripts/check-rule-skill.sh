@@ -76,16 +76,16 @@ FROZEN = {
     "test-vectors/simulate-cases.json": "879aa8d06833a5e0f37f6a5bf1998e3cad7d71e72ebdda39d77182eb94a875c3",
     "test-vectors/validation-cases.json": "53b015dc8679258ccc65cd39f5c92996b8fad7e0786dcbac4ebe742c2838850f",
     # V2-0/V2-1/V2-2 I0 rule-pack-v2 frozen baseline (9 v1 entries above unchanged)
-    "v2/README.md": "7fb5ce6c30b870d6eb3e71da5708c9c2f8addda33033d24dc88c1af5851bd9f7",
-    "v2/rule-pack-v2.md": "ea2cb7fdc1957cc514d96bccfe771dd8a0a45ea151f6a08e439e4103ed9c6178",
-    "v2/rule-pack-v2.sha256": "22fa7dcc4ebc2804b5861da37732e1d055af0ca329d86c321181873b20e430f2",
+    "v2/README.md": "18f8e191bbb3a17ab0a733b34404cb035028730743432bb9b3e44145a3bb622d",
+    "v2/rule-pack-v2.md": "84a2816b5de7d355246d942c9205cc1e692ed6bd44632a1bd2788d6beb6fcd89",
+    "v2/rule-pack-v2.sha256": "5e8b592ee8177066b00104a998fa6cd4cebc71a724ed220064315dc4f5075d3b",
     "v2/examples/full-features.json": "1c594f11333659f4680353d351e3539eb989827ea835ef016670030c06c70858",
     "v2/examples/minimal.json": "1dcf74b00572ac583296ec196a5ca18ed087446a89730b486c2697ad84e10603",
     "v2/references/category-expense-default.md": "8db990c239524ae5489b39b5557bdf9f8c6f055d71029dba1871c2d4693803b6",
-    "v2/test-vectors/README.md": "ae3e85822a3fd5197e56dd33b67e16f9c3ad2fe66d741371e5d95df4209a61a0",
+    "v2/test-vectors/README.md": "4c8ea02dec2a223269b9bb58735e3cbb190234d731fe58ce04260529f6e65a2f",
     "v2/test-vectors/schema-cases.skeleton.json": "b06a559ce7c913936b16e5c18b543a4ccc75f96f94bd4599c8f41112fd5bdc88",
-    "v2/test-vectors/simulate-cases.json": "7613d6928e5672326eeed739b48361f2e0d342d8d1fc9491a13ec5b77221b1cf",
-    "v2/test-vectors/validation-cases.json": "f4b8020aa0f9cad212fec414e157085027edb97e5785c9139d8bc6795c76f783",
+    "v2/test-vectors/simulate-cases.json": "20449bb962cf7df98dd6a02fa7429a8915b0a293a247bfa7682388df7ba2021a",
+    "v2/test-vectors/validation-cases.json": "8f4b6d36c7e0736298f9c2957a62f7bd41e741d64d435aa5c6ad67447b16682e",
 }
 
 if len(FROZEN) != 19:
@@ -905,14 +905,14 @@ if len(v2) != len(v1) + 3 or v2[:len(v1)] != v1:
     print("FAIL: packed self_test --v2 must append exactly 3 v2 summary lines")
     sys.exit(1)
 expected_v2_extra = [
-    "rule-pack-v2.md sha256: ea2cb7fdc1957cc514d96bccfe771dd8a0a45ea151f6a08e439e4103ed9c6178",
-    "v2-validation: 221 cases",
-    "v2-simulate: 189 cases",
+    "rule-pack-v2.md sha256: 84a2816b5de7d355246d942c9205cc1e692ed6bd44632a1bd2788d6beb6fcd89",
+    "v2-validation: 228 cases",
+    "v2-simulate: 202 cases",
 ]
 if v2[len(v1):] != expected_v2_extra:
     print("FAIL: unexpected v2 self_test summary: " + repr(v2[len(v1):]))
     sys.exit(1)
-print("v2 self_test summary lock: ok (221 validation, 189 simulate)")
+print("v2 self_test summary lock: ok (228 validation, 202 simulate)")
 PY
 
 # 7) SkillHub 变体（复用同一打包构建，只改生成副本 frontmatter；同时生成确定性 ZIP）。

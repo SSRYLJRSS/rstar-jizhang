@@ -76,14 +76,17 @@ v2 不使用 v1 的顶层 `extract` 对象或规则内 `extract`/`emit` 模板�
 6. **冻结内核不是可改写表达式**：`builtinMoney`、`notificationAmount`、`categoryFor`、
    `ocrSignedAmount`、`unionpaySplitNode`、`pddSplitPay` 等只能按规范 §7 的参数调用；内部词表与算法
    不在规则里重新拼写。
-7. **不可关闭闸门**：空文本、自家 UI、忽略页/退款、通知营销与状态闸门、OCR 列表页/币种/时间等都在
-   规则前或提交前由引擎检查；规则不能通过自定义 `when` 绕过。
+7. **不可关闭闸门**：空文本、自家 UI、忽略页、通知营销与状态闸门、OCR 列表页/币种/时间等由引擎检查；
+   `a11y` 详情页只保留 `Matched` 提交前、覆盖阻断之前的单一后置硬闸门，规则内 `validate` 的 `stop` 先于命中发生，不能通过自定义 `when` 绕过闸门。OCR 规则可把 `ocr:FailedPage` 或省略 `reason` 的 `present`/`absent` 校验放在开头作为版本前探针，仅 `onFail:"continue"` 进入探针。
 8. **`stop` 只从 `validate.onFail: "stop"` 进入**：它仅终止同一事件中排在后面的候选；`continue` 只记
    `validation_failed` 并继续。不要用 `emit.empty` 当作 `stop`，也不要用禁用规则制造来源切换。
 9. **值引用与 defs**：`valueRef` 只能引用 `defs.values`；`templateRef` 只能引用 `defs.templates`；
    `select.where` 的 `def` 只能引用 `defs.selectors`；引用未定义键是静态 `invalid_json`。
 10. **OCR 币种不猜默认值**：`classifyCurrency.template` 必须显式为合法 ISO 或 `null`；不要写规范未列
     的“默认 CNY”。OCR 规则的 `timeFallback` 必须为 `"reject"`。
+11. **`intCmp` 同型与动态下标**：`intCmp` 两侧可以是 `int` 或 `amountCents`，但变量对变量时必须同型；
+    `select.anchor.at` 可用 `"value:<intPath>"`，其值是 `afterIndex`/`where` 过滤后的序列位置，再叠加
+    顶层 `offset`，调用 `defs.selectors` 时在下标点按调用帧校验为 `int`。
 
 ## 4. 正确示例：OCR 独立金额行
 
@@ -156,13 +159,13 @@ Windows 用 `py -3 scripts\...` 与反斜杠路径。`validate_rule_pack.py --sc
 不是运行验收）。`simulate_rule_pack.py` 会按包内 `schema` 自动进入 v2 模拟；fixture 文件中的 `expect`
 由 `self_test.py` 严格比对，CLI 只读取 `fixture` 与 `overrides`。
 
-`self_test.py --root .` 默认同时校验 v1 五条输出与 v2 的规范校验和、221 条 validation、189 条 simulate、
+`self_test.py --root .` 默认同时校验 v1 五条输出与 v2 的规范校验和、228 条 validation、202 条 simulate、
 两个仓内 v2 示例、两个 Skill 内 v2 模板及两个 v2 fixture；为保持旧教程的逐字节输出，默认不加打印 v2
 摘要行。需要查看 v2 摘要时追加 `--v2`，它会额外打印 `rule-pack-v2.md sha256`、`v2-validation`、
 `v2-simulate` 三行；两个 v2 示例、两个 v2 模板与两个 v2 fixture 在默认与 `--v2` 下都会严格校验。
 
 打包后 `self_test.py` 会改读包内 `v2/rule-pack-v2.md`、`v2/examples/`、`v2/test-vectors/` 与包内模板/
-fixture；两种根都按仓库同一份 221/189 向量与冻结规范校验。打包命令：
+fixture；两种根都按仓库同一份 228/202 向量与冻结规范校验。打包命令：
 
 ```sh
 python scripts/package_rule_skill.py --out dist/rstar-rule-author-skill-check.zip

@@ -382,10 +382,11 @@ pub(crate) enum V2Anchor {
 }
 
 /// `select.anchor.at`。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum V2AnchorAt {
     Index(usize),
     Last,
+    Var(VarPath),
 }
 
 /// `select.take`。

@@ -324,6 +324,16 @@ fn is_detail_stale_by_time(texts: &[String], now_ms: i64, utc_offset_ms: i64) ->
     common::page_time_ms(texts, utc_offset_ms).is_some_and(|t| now_ms - t > DETAIL_STALE_MS)
 }
 
+const ACCOUNT_HINT_KEEP_PACKAGES: [&str; 3] = [
+    "com.eg.android.AlipayGphone",
+    "com.mybank.android.phone",
+    "com.tencent.mm",
+];
+
+fn keeps_account_hint_on_detail_gate(package: &str) -> bool {
+    ACCOUNT_HINT_KEEP_PACKAGES.contains(&package)
+}
+
 fn v2_eval_result_to_outcome(r: v2::V2EvalResult) -> ParseOutcome {
     ParseOutcome {
         page: r.page,
@@ -416,43 +426,6 @@ pub(crate) fn parse_a11y_candidates_with_diag(
                 continue;
             }
             budget.begin_pack();
-            // 阶段 1 详情页闸门（仅适用 v2 pack，先于规则与 validate stop）：先判过旧再判退款强标记。
-            if common::has_contains(input.texts, "收款详情") {
-                if is_detail_stale_by_time(input.texts, input.now_ms, input.utc_offset_ms) {
-                    return (
-                        unknown(),
-                        V2EventDiag {
-                            outcome: "no_match",
-                            matched_pack_id: None,
-                            matched_rule_id: None,
-                            scene_id: None,
-                            page: PageKind::Unknown,
-                            blocked: None,
-                            version_unknown: false,
-                            reason_code: Some(v2::ReasonCode::DetailStale),
-                            reason_text: None,
-                            budget_exceeded: budget.exceeded_any,
-                        },
-                    );
-                }
-                if common::is_refund_marker(input.texts) {
-                    return (
-                        unknown(),
-                        V2EventDiag {
-                            outcome: "no_match",
-                            matched_pack_id: None,
-                            matched_rule_id: None,
-                            scene_id: None,
-                            page: PageKind::Unknown,
-                            blocked: None,
-                            version_unknown: false,
-                            reason_code: Some(v2::ReasonCode::IgnoredPage),
-                            reason_text: Some("refund_marker".to_string()),
-                            budget_exceeded: budget.exceeded_any,
-                        },
-                    );
-                }
-            }
             let (ev_out, trace) = v2::eval_a11y_with_trace(
                 v2_pack,
                 &input,
@@ -479,54 +452,49 @@ pub(crate) fn parse_a11y_candidates_with_diag(
                     );
                 }
                 v2::EvalOutcome::Matched(mut r) => {
-                    // 阶段 2（提交前，优先于 apply_override_block）：先判过旧再判退款强标记，仅清 draft 保留 page/scene/5 hints。
-                    if r.page == PageKind::BillDetail {
-                        if is_detail_stale_by_time(input.texts, input.now_ms, input.utc_offset_ms) {
-                            r.draft = None;
-                            let rule_id = r.rule_id.clone();
-                            let scene_id = r.scene_id.as_str().to_string();
-                            let page = r.page;
-                            let version_unknown = r.version_unknown;
-                            let out = v2_eval_result_to_outcome(*r);
-                            return (
-                                out,
-                                V2EventDiag {
-                                    outcome: "matched",
-                                    matched_pack_id: Some(v2_pack.id.clone()),
-                                    matched_rule_id: Some(rule_id),
-                                    scene_id: Some(scene_id),
-                                    page,
-                                    blocked: None,
-                                    version_unknown,
-                                    reason_code: Some(v2::ReasonCode::DetailStale),
-                                    reason_text: None,
-                                    budget_exceeded: budget.exceeded_any,
-                                },
-                            );
+                    // ADR-0104 单一后置硬闸门：提交前先于场景/方式覆盖，清草稿并按包白名单处理 hints。
+                    let keep_account = keeps_account_hint_on_detail_gate(package);
+                    let detail_like = r.page == PageKind::BillDetail
+                        || common::has_contains(input.texts, "收款详情");
+                    let detail_stale = (keep_account && detail_like
+                        || !keep_account && r.page == PageKind::BillDetail)
+                        && is_detail_stale_by_time(input.texts, input.now_ms, input.utc_offset_ms);
+                    let refund_ignored = keep_account
+                        && r.page == PageKind::BillDetail
+                        && common::is_refund_marker(input.texts);
+                    if detail_stale || refund_ignored {
+                        r.draft = None;
+                        r.target_account_name = None;
+                        r.category_name = None;
+                        r.merchant = None;
+                        r.order_id = None;
+                        if !keep_account {
+                            r.account_name = None;
                         }
-                        if common::is_refund_marker(input.texts) {
-                            r.draft = None;
-                            let rule_id = r.rule_id.clone();
-                            let scene_id = r.scene_id.as_str().to_string();
-                            let page = r.page;
-                            let version_unknown = r.version_unknown;
-                            let out = v2_eval_result_to_outcome(*r);
-                            return (
-                                out,
-                                V2EventDiag {
-                                    outcome: "matched",
-                                    matched_pack_id: Some(v2_pack.id.clone()),
-                                    matched_rule_id: Some(rule_id),
-                                    scene_id: Some(scene_id),
-                                    page,
-                                    blocked: None,
-                                    version_unknown,
-                                    reason_code: Some(v2::ReasonCode::IgnoredPage),
-                                    reason_text: Some("refund_marker".to_string()),
-                                    budget_exceeded: budget.exceeded_any,
-                                },
-                            );
-                        }
+                        let rule_id = r.rule_id.clone();
+                        let scene_id = r.scene_id.as_str().to_string();
+                        let page = r.page;
+                        let version_unknown = r.version_unknown;
+                        let out = v2_eval_result_to_outcome(*r);
+                        return (
+                            out,
+                            V2EventDiag {
+                                outcome: "matched",
+                                matched_pack_id: Some(v2_pack.id.clone()),
+                                matched_rule_id: Some(rule_id),
+                                scene_id: Some(scene_id),
+                                page,
+                                blocked: None,
+                                version_unknown,
+                                reason_code: Some(if detail_stale {
+                                    v2::ReasonCode::DetailStale
+                                } else {
+                                    v2::ReasonCode::IgnoredPage
+                                }),
+                                reason_text: (!detail_stale).then(|| "refund_marker".to_string()),
+                                budget_exceeded: budget.exceeded_any,
+                            },
+                        );
                     }
                     if r.draft.is_some() {
                         v2::apply_category_overrides(&mut r, &cat_overrides);

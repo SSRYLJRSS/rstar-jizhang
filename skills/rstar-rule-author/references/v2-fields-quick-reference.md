@@ -76,6 +76,10 @@
 文本匹配：`exact`、`contains`、`prefix`、`suffix`、`absentExact`、`absentContains`、`absentPrefix`、
 `token`、`tokenGuarded`；集合/存在：`in`、`notIn`、`notPrefix`、`notContains`、`count`、`first`、`nth`、
 `unique`；值比较：`intCmp`、`valueEq`。组合根只允许 `all`、`any`、`none`、`not`（`not` 只能单独成对象）。
+`intCmp.left` 为 `int | amountCents`，`right` 为整数常量或同型变量（变量混型报 `right`）。
+`select.anchor.at` 还允许 `"value:<intPath>"`，引用 `afterIndex`/`where` 过滤后序列的位置并叠加顶层
+`offset`；`defs.selectors` 在调用点按调用帧校验为 `int`。OCR 开头的连续 `present`/`absent` 校验在
+`onFail:"continue"` 且 `reason` 省略或为 `ocr:FailedPage` 时先于版本检查执行。
 
 ## `validate.checks[]` 与 `emit` 要点
 
@@ -107,4 +111,4 @@
 | `invalid_json` | 类型、固定字段顺序、互斥、未知枚举值或跨字段约束失败 |
 
 静态校验成功不等于运行一定命中；继续用合成 fixture 运行 `simulate_rule_pack.py`，并用
-`self_test.py --root . --v2` 检查规范、221 条校验向量、189 条模拟向量与模板/fixture 自测。
+`self_test.py --root . --v2` 检查规范、228 条校验向量、202 条模拟向量与模板/fixture 自测。

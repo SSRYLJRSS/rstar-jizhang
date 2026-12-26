@@ -1714,8 +1714,12 @@ fn parse_when_atomic(
                 .get("left")
                 .ok_or_else(|| err_at("invalid_json", &lf, "missing left"))?;
             let lt = parse_value_source(lv, &lf, frame)?;
-            if lt.base != BaseType::Int {
-                return Err(err_at("invalid_json", &lf, "intCmp left must be int"));
+            if !is_int_like(&lt.base) {
+                return Err(err_at(
+                    "invalid_json",
+                    &lf,
+                    "intCmp left must be int or amountCents",
+                ));
             }
             parse_cmp(value.get("cmp"), &format!("{base}.cmp"))?;
             let rf = format!("{base}.right");
@@ -1726,8 +1730,12 @@ fn parse_when_atomic(
                 // constant ok
             } else {
                 let rt = parse_value_source(rv, &rf, frame)?;
-                if rt.base != BaseType::Int {
-                    return Err(err_at("invalid_json", &rf, "intCmp right must be int"));
+                if !is_int_like(&rt.base) || rt.base != lt.base {
+                    return Err(err_at(
+                        "invalid_json",
+                        &rf,
+                        "intCmp right must match left type",
+                    ));
                 }
             }
         }
@@ -1787,6 +1795,10 @@ fn is_text_or_line_source(ty: &V2Type) -> bool {
         ),
         _ => false,
     }
+}
+
+fn is_int_like(base: &BaseType) -> bool {
+    matches!(base, BaseType::Int | BaseType::AmountCents)
 }
 
 fn parse_var_path_in_frame(
@@ -2250,6 +2262,15 @@ fn parse_anchor(
             }
         } else if av.as_str() == Some("last") {
             // ok
+        } else if av.as_str().is_some_and(|s| s.starts_with("value:")) {
+            if in_def {
+                parse_index_or_var_syntax(av, &af)?;
+            } else {
+                let ty = parse_value_source(av, &af, frame)?;
+                if ty.base != BaseType::Int {
+                    return Err(err_at("invalid_json", &af, "anchor.at must be int"));
+                }
+            }
         } else {
             return Err(err_at("invalid_json", &af, "invalid anchor.at"));
         }
@@ -2369,6 +2390,7 @@ struct ExpandedSelector {
     sort: Option<String>,
     after_index_var: Option<String>,
     anchor_ocr_ref_var: Option<String>,
+    anchor_at_var: Option<String>,
 }
 
 fn expand_selector_def_info(
@@ -2408,6 +2430,10 @@ fn expand_selector_def_info(
         } else {
             None
         };
+        out.anchor_at_var = anchor
+            .get("at")
+            .and_then(JsonValue::as_str)
+            .map(str::to_string);
     }
     if let Some(ai) = obj.get("afterIndex") {
         out.after_index_var = ai.as_str().map(str::to_string);
@@ -2495,20 +2521,31 @@ fn parse_step_select(
             stats,
             false,
         )?;
-    } else if has_anchor_ocr {
-        if mode != RuleMode::Ocr {
-            return Err(err_at(
-                "invalid_json",
-                format!("{base}.where.def"),
-                "ocr anchor only allowed in ocr mode",
-            ));
+    } else {
+        if has_anchor_ocr {
+            if mode != RuleMode::Ocr {
+                return Err(err_at(
+                    "invalid_json",
+                    format!("{base}.where.def"),
+                    "ocr anchor only allowed in ocr mode",
+                ));
+            }
+            if let Some(ref_str) = def_exp.anchor_ocr_ref_var.as_deref() {
+                parse_ocr_ref(
+                    &JsonValue::String(ref_str.to_string()),
+                    &format!("{base}.anchor.ref"),
+                    frame,
+                )?;
+            }
         }
-        if let Some(ref_str) = def_exp.anchor_ocr_ref_var.as_deref() {
-            parse_ocr_ref(
-                &JsonValue::String(ref_str.to_string()),
-                &format!("{base}.anchor.ref"),
-                frame,
-            )?;
+        if let Some(at_str) = def_exp.anchor_at_var.as_deref() {
+            if at_str.starts_with("value:") {
+                parse_index_or_var(
+                    &JsonValue::String(at_str.to_string()),
+                    &format!("{base}.anchor.at"),
+                    frame,
+                )?;
+            }
         }
     }
 
@@ -5342,6 +5379,11 @@ fn lower_anchor(v: &JsonValue) -> V2Anchor {
     if let Some(at_v) = v.get("at") {
         let at = if at_v.as_str() == Some("last") {
             V2AnchorAt::Last
+        } else if let Some(p) = at_v.as_str().and_then(|s| s.strip_prefix("value:")) {
+            V2AnchorAt::Var(parse_var_path(p).unwrap_or(VarPath {
+                root: String::new(),
+                segments: Vec::new(),
+            }))
         } else {
             V2AnchorAt::Index(
                 at_v.as_i64()

@@ -1,5 +1,6 @@
 # ADR-0103：规则包 v2 运行期语义澄清、`a11y.extraActivities`、`extract.kind:"standaloneAmount"` 与无侵入 OCR 诊断
 
+> 部分被 [ADR-0104](ADR-0104-rule-pack-v2-golden-alignment.md) 修订/取代（单一 `a11y` 后置闸门、OCR 探针、变量 `anchor.at`、`intCmp` 同型与几何统一）。
 - 状态：已接受（owner 于 2026-12-25 在 Orca 事项 108 确认选项 1，事件 `e2735`/`e2736`；前序 6 项协调者裁定已写入 V2-2 计划 r7；本 ADR 随 V2-2 I0 落地）
 - 背景：V2-1 完成静态校验器与 187 条向量后，V2-2 实施规划（r1–r7 双路多轮复核）发现若干规范与仓库实现之间的运行期契约缺口：动态 `extra_ali_activities` 缺少成员谓词、独立金额行缺少可调用规则原语、OCR “先锚点后版本”与通用 `version_groups` 预过滤冲突、`OcrParsed.rule_id` 类型不宜修改、OCR 诊断错误映射与 `ocr:<Variant>` 令牌规则需冻结、两阶段硬闸门须与 v1/builtin 隔离。按 [`rule-pack-v2.md`](../rules/v2/rule-pack-v2.md) 变更须新增 ADR 的约束，立本 ADR 与规范小修同步冻结。
 

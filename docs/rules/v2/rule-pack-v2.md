@@ -133,7 +133,7 @@ rule-pack: v2 frozen (checksum in rule-pack-v2.sha256)
 | `select.where`（def 引用） | `def` | 单键；值必须为 `defs.selectors` 中已定义键 |
 | `select.where`（内核匹配器） | `kind` | 单键；值限 `dotTwo` / `bareCents` / `unionpayMixedNode`（见 §6.2） |
 | `select.anchor`（label 型） | `label → dir → offset` | `label`、`dir` 必填；`dir` 枚举 `next|prev|nextNonEmpty`；`offset` 可选 `i32` |
-| `select.anchor`（index 型） | `at` | 单键；非负整数 `0..1023` 或 `"last"` |
+| `select.anchor`（index 型） | `at` | 单键；非负整数 `0..1023`、`"last"` 或 `"value:<intPath>"`；变量形式在 `defs.selectors` 定义期仅校验路径语法，在调用点按调用帧校验为 `int`（见 §6.2、ADR-0104） |
 | `select.anchor`（OCR 型） | `ocr → ref → terminal` | `ocr`、`ref` 必填；`ocr` 枚举 `sameRowRight|nextLineBelow|continuation`（公式见 §8.3）；`terminal` 仅 `continuation` 允许（元素级 Cond，须省略 `source`，见 §8.3） |
 | `transform` step | `op → as → source → value → ops → matchedIndex → onMissing → required` | `op`、`as`、`source`、`ops` 必填；`value` 仅 `source=="literal"` 必填；`matchedIndex` 仅 `ops` 含 `sliceFromNode` 时允许 |
 | `transform.ops[]` | 按 `op` 见 §6.3.1 操作键表 | 每项必须含 `op` |
@@ -234,7 +234,7 @@ EvalOutcome = Continue | Matched(V1EvalResult) | Stop(reason)
 - v1 规则保持 `Option` 适配：`Some(r)` → `Matched(r)`，`None` → `Continue`，无 `Stop`。
 - 候选顺序直接复用 77-B `source_priority::ordered_packs`（首选 pack 提前，其余按 `(importedAtMs, pack.id)` 升序）：
   - **`a11y` / `notice`**：包内按 App 声明序 → 版本组序（`v1rules::version_groups`，同 v1 §5.3）→ 组内规则声明序 → builtin 兜底。
-  - **`ocr`（专用两阶段声明序，ADR-0103）**：**不使用通用 `v1rules::version_groups` 预过滤**；按 `ordered_packs` → 按 `app.package_names` 与 `mode == Ocr` 过滤（无适用规则的包直接 `continue`）→ App 声明序 → 规则声明序逐条求值：先求值 `when`/成功锚点与否定词，**仅命中后才检查 `rule.version`**；`overrides.ignore_version(package)` 为真时跳过版本拒绝且 `version_unknown = false`；缺版本证据时执行并置 `version_unknown = true`；有证据且不匹配时成对记 `(VersionMismatch, no_rule_matched)` 待聚合后 `Continue` → 全部未匹配按聚合优先级输出或交 builtin 兜底（77-C 后为 `NoRule`）。
+  - **`ocr`（专用声明序，ADR-0103 / ADR-0104）**：**不使用通用 `v1rules::version_groups` 预过滤**；按 `ordered_packs` → 按 `app.package_names` 与 `mode == Ocr` 过滤（无适用规则的包直接 `continue`）→ App 声明序 → 规则声明序逐条求值：先求值 `when`/成功锚点与否定词；命中后先执行 §8.2 的前导 OCR 探针，未因探针失败退出时才检查 `rule.version`。`overrides.ignore_version(package)` 为真时跳过版本拒绝且 `version_unknown = false`；缺版本证据时执行并置 `version_unknown = true`；有证据且不匹配时成对记 `(VersionMismatch, no_rule_matched)` 待聚合后 `Continue` → 全部未匹配按聚合优先级输出或交 builtin 兜底（77-C 后为 `NoRule`）。
 - **`Stop` 作用域规则（不预扫描）**：
   1. `validate` 的 `onFail: "stop"` 是 v2 唯一规则级 `Stop` 入口；规则 `when` 为假或未执行到 `stop` 时一律为 `Continue`。
   2. `Stop` **仅终止同一事件中其后的候选**（包含同包后续规则、后续订阅包及 builtin 兜底），不产出草稿，不跨事件泄漏；不做全包预扫描。
@@ -243,16 +243,15 @@ EvalOutcome = Continue | Matched(V1EvalResult) | Stop(reason)
   5. 覆盖/禁用与 `Stop`（ADR-0103）：**禁用不预跳过**——被场景/方式禁用的候选仍正常求值；若先执行到 `validate` 的 `onFail: "stop"`，则按 `Stop` 终止同一事件后续候选；若产出 `Matched`，才由 `apply_override_block`（或 OCR 覆盖检查）阻断并保持“不切换来源”（返回 `blocked`、`draft: null`，不视为 `Stop`）。
   6. 允许第三方包使用 `stop`，但仅作用于按 `ordered_packs` 排在其后的候选。
 
-### 5.2 v2 引擎不可关闭闸门（先于规则与 `validate stop`）
+### 5.2 v2 引擎不可关闭闸门
 
-> 适用性前置条件（ADR-0103）：以下 v2 专属闸门仅在候选 pack 通过 `has_applicable_v2_rule(pack, pkg, mode)`（包内存在匹配 `pkg` 的 App 且存在当前 `mode` 规则）时执行；无关 pack 或当前 `mode` 无规则时直接 `continue`，不阻断后续 v1 订阅或 builtin；v1 订阅与 builtin 路径零改动。阶段 1 `收款详情` 与阶段 2 `Matched(BillDetail)` 双命中时，`detail_stale`（`reasonText: null`）优先于退款强标记（`reasonCode: "ignored_page"`、`reasonText: "refund_marker"`，区分公共 `is_ignored_page` 的 `reasonText: null`）；阶段 2 闸门优先于 `apply_override_block`（同时命中时返回 `draft: null, blocked: null`，保留 `page`/`scene_id` 与 5 个顶层 hints）。
+> 适用性前置条件（ADR-0103 / ADR-0104）：以下 v2 专属闸门仅在候选 pack 通过 `has_applicable_v2_rule(pack, pkg, mode)`（包内存在匹配 `pkg` 的 App 且存在当前 `mode` 规则）时执行；无关 pack 或当前 `mode` 无规则时直接 `continue`，不阻断后续 v1 订阅或 builtin；v1 订阅与 builtin 路径零改动。`a11y` 不执行规则前详情页预拦截；规则内 `validate` 的 `onFail:"stop"` 先于命中发生，命中前触发时仍返回 `stopped_by_rule`。唯一 `a11y` 后置硬闸门在 `Matched` 提交前、`apply_override_block` 之前执行，`detail_stale`（`reasonText: null`）优先于退款强标记 `ignored_page`（`reasonText: "refund_marker"`，区分公共 `is_ignored_page` 的 `reasonText: null`）；闸门命中即短路后续候选（v2 冻结契约例外）。
 
 | 模式 | 不可关闭闸门 | 命中行为 |
 |---|---|---|
 | `a11y` | 文本为空或全部 `trimAscii` 后为空 | `unknown()`（`no_text`） |
 | `a11y` | `common::is_own_ui(texts)` 或 `common::is_ignored_page(package, activity, texts)` | `unknown()`（`own_ui` / `ignored_page`） |
-| `a11y` | 阶段 1 详情页闸门（仅适用于通过 `has_applicable_v2_rule` 的 v2 pack，先于规则与 `validate stop`）：文本含 `收款详情` 时先判过旧（`common::page_time_ms` 且 `nowMs - t > 1_800_000`），再判退款强标记（`common::is_refund_marker`，不收裸 `"退款"`） | `page: Unknown`、`scene_id: Unknown`、`draft: null`、`blocked: null`、5 个顶层 hints（`account_name`/`target_account_name`/`category_name`/`merchant`/`order_id`）全 `null`；诊断 `detail_stale`（`reasonText: null`）优先于 `ignored_page`（`reasonText: "refund_marker"`） |
-| `a11y` | 阶段 2 详情页闸门（仅对 `Matched(BillDetail)` 提交前执行，优先于 `apply_override_block`）：先判过旧（`nowMs - t > 1_800_000`，无时间/未来时间不过旧），再判退款强标记（`common::is_refund_marker`） | 清空 `draft: null`、`blocked: null`，**保留 `page: BillDetail`、`scene_id` 与全部 5 个顶层 hints**；短路后续候选；诊断 `detail_stale`（`reasonText: null`）优先于 `ignored_page`（`reasonText: "refund_marker"`） |
+| `a11y` | 单一后置详情页硬闸门（仅对 `Matched` 提交前执行，优先于 `apply_override_block`）。白名单包 `com.eg.android.AlipayGphone` / `com.mybank.android.phone` / `com.tencent.mm`：`detail_like = r.page == BillDetail || texts 含 "收款详情"`，先判 `detail_like` 且过旧（`common::page_time_ms` 且 `nowMs - t > 1_800_000`，无时间/未来时间不过旧），再判 `r.page == BillDetail` 且退款强标记（`common::is_refund_marker`，不收裸 `"退款"`）。非白名单包仅当 `r.page == BillDetail` 且过旧时触发，不对非 `BillDetail` 页或因退款触发 | `draft: null`、`blocked: null`、`target_account_name: null`、`category_name: null`、`merchant: null`、`order_id: null`；白名单包保留 `account_name`，非白名单包同时将 `account_name` 置 `null`（5 个 hints 键全为 `null`）；**保留 `r.page`、`scene_id` 与命中规则信息**，短路后续候选；诊断 `detail_stale`（`reasonText: null`）优先于 `ignored_page`（`reasonText: "refund_marker"`） |
 | `notice` | 文本为空或全部 `trimAscii` 后为空（允许空标题 + 非空正文） | `unknown()`（`no_text`） |
 | `notice` | `subscription_notification_content_allowed(&joined)`（拒绝 §7.15 `NOTIF_DENY_STATUS`；无 `NOTIF_EXPENSE` 词时拒绝 `NOTIF_DENY_MARKETING`） | `unknown()`（`notification_gate`） |
 | `ocr` | 所有行 `text.trim().is_empty()` | `Err(OcrParseError::NoText)` |
@@ -332,7 +331,7 @@ EvalOutcome = Continue | Matched(V1EvalResult) | Stop(reason)
 | `"first"` | `source → op → cond` | 首个非空项满足 `cond` |
 | `"nth"` | `source → op → index → cond` | `index` 整数 `0..255`，越界为 `false` |
 | `"unique"` | `source → op → where` | 恰有 1 项满足 `where` |
-| `"intCmp"` | `op → left → cmp → right` | `left` 须为 `"value:<intPath>"`；`right` 为 `"value:<intPath>"` 或 `i64` 常量；`cmp` ∈ `eq\|ne\|lt\|le\|gt\|ge`；任一 `missing` → `false` |
+| `"intCmp"` | `op → left → cmp → right` | `left` 须为 `"value:<intPath>"` 且变量基础类型为 `int` 或 `amountCents`（否则 `invalid_json` 于 `...left`）；`right` 为 `i64` 常量或 `"value:<intPath>"`；右侧为变量时须与 `left` 同为 `int` 或同为 `amountCents`（否则 `invalid_json` 于 `...right`）；`cmp` ∈ `eq\|ne\|lt\|le\|gt\|ge`；任一 `missing` → `false`；仅 `when` 与 `branch.when` 允许 |
 | `"valueEq"` | `op → left → right` | `left` 须为 `"value:<strPath>"`；`right` 为 `"value:<strPath>"` 或字符串常量；任一 `missing` → `false` |
 
 ### 6.2 P2 `select`（有序选择 + V2-S 索引与扫描顺序）
@@ -359,6 +358,7 @@ EvalOutcome = Continue | Matched(V1EvalResult) | Stop(reason)
     - `"prev"`：基准位置 `b = p - 1`（**不含**标签节点自身；`p == 0` → `missing`）。
     - `"nextNonEmpty"`：若位置 `p` 本身带非空内联余串且 `offset == 0`，直接返回该内联余串（`matchedIndex = origIdx(p)`）；否则从 `p + 1` 起取首个 `trim()` 非空的位置 `b`（无则 `missing`）。
   - **`offset` 叠加与互斥规则**：**静态禁止** `anchor.offset` 与 step 顶层 `select.offset` 同时出现（并存 → 静态 `invalid_json`，字段 `offset`）。仅出现 `anchor.offset` 时，以 `target = b + anchor.offset` 计算（若 `nextNonEmpty` 命中内联余串且 `anchor.offset != 0`，则以 `p + anchor.offset` 计算）；仅出现顶层 `select.offset` 时（用于 `anchor.at` 或无 `anchor` 命中位置），同样叠加到基准位置 `target = b + offset`。越界（`target < 0` 或 `target >= len`）→ `missing`；命中时 `matchedIndex = origIdx(target)`。
+- **index 型 `anchor.at`（`0..1023` / `"last"` / `"value:<intPath>"`，ADR-0104）**：下标域是**过滤后序列位置**，执行顺序严格为 `afterIndex` 截取 → `where` 过滤 → 取 `anchor.at` → 叠加顶层 `select.offset`；`anchor.at` 不接受 `anchor.offset`。变量形式在 `defs.selectors` 定义期仅校验 `"value:<varPath>"` 语法，调用点按调用帧校验 `BaseType::Int`（拒绝未声明、非 `int` 或 `amountCents`，报 `invalid_json` 于 `...anchor.at`）。运行期变量为 `missing`、非 `int`、负数、超出过滤后长度或叠加 `offset` 后越界时，统一视为 `NotFound` 并按 `onMissing` 处理，不返回 `selector_ambiguous`。
 - `afterIndex`: `"value:<intPath>"` 或非负整数常量；仅扫描索引严格大于 `afterIndex` 的节点/行（`idx > afterIndex`）。
 - `afterIndexMissing`: 枚举 `"start"`（缺省，若 `afterIndex` 变量为 `missing` 则从索引 0 开始） | `"reject"`（若 `afterIndex` 变量为 `missing` 则视作未命中并按 `onMissing` 处理）。
 - `matchedIndex`: 可选变量名，把最终命中节点的 0-based 原始索引以 `int` 类型绑定；未命中时绑定 `missing`；静态禁止与 `take: "all"` 并存。
@@ -549,7 +549,7 @@ EvalOutcome = Continue | Matched(V1EvalResult) | Stop(reason)
 - 四类键名正则：`^[a-z][A-Za-z0-9_]{0,63}$`。编译期拓扑展开，禁止环、前向未定义、跨命名空间歧义，DAG 深度 ≤ 8。
   1. **`defs.tables`**：供 `map.table` 与 `direction.tokens` 按键名字符串引用；**保留键名**供 `categoryFor` 使用（见 §7.14）。
   2. **`defs.values`**：标量或标量数组常量；在支持 `valueRef` 的字段位置以 `{ "valueRef": "<key>" }` 引用，或在 `source` 中用 `"defValues:<key>"` 引用。
-  3. **`defs.selectors`**：在 `select.where` 中以 `{ "def": "<key>" }` 引用。**展开算法**：① 查找 `defs.selectors.<key>`（未定义或循环引用 → 静态 `invalid_json`，最大展开深度 ≤ 8）；② 移除 `select.where` 上的 `def` 键；③ 若 `def.where` 自身仍为 `{ "def": "<k2>" }` 则先递归展开 `<k2>`；④ 将展开后 `def` 中的字段（`source`/`where`/`anchor`/`offset`/`afterIndex`/`afterIndexMissing`/`take`/`occurrence`/`require`/`sort`/`onMissing`）**提升合并**到当前 `select` step 上，且 **step 显式声明的字段优先级高于 `def`**；⑤ `defs.selectors` 禁止含 `op`/`as`/`matchedIndex`/`required`；⑥ 展开后：若仅含 `where` 则作为逐元素谓词过滤 `source`；若仅含 `anchor` 则直接执行锚点查找；若同时含 `where` 与 `anchor`，严格按 §6.2 固定顺序「先按 `afterIndex` + 逐元素 `where` 过滤保留原始下标，再在过滤序列上执行 `anchor` 查找，`matchedIndex` 绑定原 `source` 数组的 0-based 原始下标」。
+  3. **`defs.selectors`**：在 `select.where` 中以 `{ "def": "<key>" }` 引用。**展开算法**：① 查找 `defs.selectors.<key>`（未定义或循环引用 → 静态 `invalid_json`，最大展开深度 ≤ 8）；② 移除 `select.where` 上的 `def` 键；③ 若 `def.where` 自身仍为 `{ "def": "<k2>" }` 则先递归展开 `<k2>`；④ 将展开后 `def` 中的字段（`source`/`where`/`anchor`/`offset`/`afterIndex`/`afterIndexMissing`/`take`/`occurrence`/`require`/`sort`/`onMissing`）**提升合并**到当前 `select` step 上，且 **step 显式声明的字段优先级高于 `def`**；⑤ `defs.selectors` 禁止含 `op`/`as`/`matchedIndex`/`required`；⑥ 展开后：若仅含 `where` 则作为逐元素谓词过滤 `source`；若仅含 `anchor` 则直接执行锚点查找；若同时含 `where` 与 `anchor`，严格按 §6.2 固定顺序「先按 `afterIndex` + 逐元素 `where` 过滤保留原始下标，再在过滤序列上执行 `anchor` 查找，`matchedIndex` 绑定原 `source` 数组的 0-based 原始下标」。`anchor.at` 的 `"value:<intPath>"` 在定义期仅校验路径语法，展开后在调用点按调用帧校验为 `int`（错误路径 `...anchor.at`）。
   4. **`defs.templates`**：静态模板片段；在 `emit` 的 `merchant`/`note`/`accountFrom`/`accountTo`/`orderId`/`categoryHint` 中以 `{ "templateRef": "<key>" }` 引用。**静态校验在调用点按调用规则的变量帧展开校验**；未被引用的 `defs.templates` 仅检查 EBNF 语法与长度（允许定义带占位符的模板片段供多规则复用）。
 - **`branch`（有界分支，非第 12 原语）**：固定键序 `op → when → then → else`。分支内允许 `{ "op": "emit", "emit": EmitObj }` 提前产出并结束当前规则。嵌套深度 ≤ 4、单规则 `branch` 节点总数 ≤ 16；无循环、无递归、无 `goto`。
 
@@ -729,7 +729,7 @@ EvalOutcome = Continue | Matched(V1EvalResult) | Stop(reason)
 
 ### 8.2 锚点、失败/否定顺序与方向规则
 
-- **状态与否定顺序（含 OCR 版本检查，ADR-0103）**：按 §5.1 OCR 专用声明序逐条评估，先评估 `when`/成功锚点（`all_text` 与 `status_any`），命中后才检查否定/失败条件（`none_text`）及 `rule.version`。仅出现失败/待处理状态且无成功锚点时返回 `NoRule`（非 `FailedPage`）；成功状态命中且另行含否定词时返回 `FailedPage`。仅当 `when`/成功锚点命中且未命中否定后才检查 `rule.version`：`overrides.ignore_version(package)` 为真时跳过版本拒绝且 `version_unknown = false`；缺版本证据时执行并置 `version_unknown = true`；有证据且不匹配时成对记 `(VersionMismatch, no_rule_matched)` 后 `Continue`；无关页面绝不报 `VersionMismatch`。
+- **状态、OCR 探针与版本顺序（ADR-0103 / ADR-0104）**：按 §5.1 OCR 专用声明序逐条评估，先评估 `when`/成功锚点（`all_text` 与 `status_any`）；`when` 命中后，先执行规则开头连续满足 `onFail:"continue"`、`reason` 省略或为 `"ocr:FailedPage"`、且全部 check 仅为 `present`/`absent` 的 `validate` 探针，再检查 `rule.version`。探针与后续步骤共享同一条预算链和 `when` 参与行，但不保留变量帧；探针失败时，带 `reason:"ocr:FailedPage"` 成对记 `(FailedPage, validation_failed)`，省略 `reason` 成对记 `(NoRule, validation_failed)`，结束当前候选并跳过版本检查，绝不记 `VersionMismatch`。`onFail:"stop"` 不进入探针并保持 §5.1 的 `Stop` 语义。探针通过后才检查版本：`overrides.ignore_version(package)` 为真时跳过版本拒绝且 `version_unknown = false`；缺版本证据时执行并置 `version_unknown = true`；有证据且不匹配时成对记 `(VersionMismatch, no_rule_matched)` 后 `Continue`；无关页面绝不报 `VersionMismatch`。探针失败与通过后的剩余步骤都从各自确定边界继续，已消耗预算不重复扣费，也不因探针改写原有 trace、`version_unknown` 或诊断聚合顺序。
 - **英文整行否定守卫 `NEGATION_TOKENS`（19 词）**：`not, no, never, unpaid, unreceived, failed, fail, failure, pending, waiting, cancelled, canceled, refunded, refund, declined, expired, closed, void, voided`。同一行出现任一词即令正向锚点失效；`none_text` 使用无守卫 token 子序列匹配。
 - **冻结方向锚点集合**：
   - `GENERIC_EXPENSE_ANCHORS` = `["交易成功"]`
@@ -757,7 +757,8 @@ EvalOutcome = Continue | Matched(V1EvalResult) | Stop(reason)
 
 ### 8.3 几何排序、标签候选提取、独立金额行与诊断
 
-- **`OrderedLines`**：`height = max(bottom - top, 1)`；`sameRow` = 垂直重叠×2 ≥ `min(height)` 或 `|centerY1 - centerY2| ≤ min(height)`；行序按 `(top + bottom, left, top, index)` 稳定排序，行内按 `(left, index)`。
+- **`OrderedLines`（ADR-0104）**：`height = max(bottom - top, 1)`；`sameRow` 在垂直重叠 `overlap > 0` 时仅判 `overlap * 2 >= min(height)`，否则判 `|centerY1 - centerY2| <= min(height)`；初排按 `(top + bottom, left, top, index)`，依次为每行遍历**全部已有行**查找首个同行，行序按成员 `(top, bottom, left, index)` 字典序最小元组排序，行内按 `(left, top, index)` 排序。生产 OCR 行的坐标已是 `i32`；模拟器把任意 `i64` fixture 坐标夹紧到 `COORD_CLAMP = 536_870_911 = i32::MAX / 4`、`conf_permille` 夹紧到 `0..=1000` 后以 `i32::try_from` 窄化（禁用 `as`）。`OrderedLines` 内部的差、中心与重叠中间量使用 `i64`，故即使原生坐标接近 `i32` 极值也不溢出。
+- **有序 OCR 源与原始下标**：`time(builtinPage|englishOcrTime)` 先按几何阅读序解包 `(origIdx, text)`，解析结果和参与行始终回填原始 `origIdx`；`eval_when` 只在 `source == "ocr.lines"`（以及 OCR 模式省略 `source` 的默认 `OcrLines`）按几何序取首个命中，`value:<subset>` 与普通数组保持自身顺序。多命中置信度统计继续使用原行下标，夹紧后的 `min_conf_permille` 对应真实参与行。
 - **`find_label_occurrence(text, label, ci)`**（与 `ocr.rs:1739` 一致）：对 `t = text.trim()` 做前缀匹配（`ci` 时 ASCII 小写比较）；余串为空或全由 `[:： \u3000\t]` 组成返回 `Some(None)`；首字符须属于分隔符（`:： \u3000\t`）、值首字符（ASCII 数字或 `+-−－＋$¥￥€£₩฿₹₽₺`）或 `label` 以 `'.'` 结尾且首字符 ASCII 字母数字；计算 `remainder = rest.trim_start_matches([':', '：', '.', ' ', '\u{3000}', '\t']).trim()`（**含尾部 `.trim()`**），空则返回 `Some(None)`，否则返回 `Some(Some(remainder))`。
 - **`extend_continuation(ordered, last_idx, terminal?, maxLines = 8)`**（用于 `ocr.continuation`、`extract.ocrContinuation` 与 `select.anchor.ocr.continuation`；**无 `terminal` 默认模式对应 `ocr.rs:2091::extend_order_continuation` 匹配规则，`maxLines = 8` 上限、`terminal` 停止与单空格拼接为 v2 泛化扩展**）：
   - **`terminal` Cond 约束（元素级 Cond）**：与 `select.where` 一致，**必须省略 `source`**（显式填写 → 静态 `invalid_json`）；仅允许逐元素文本谓词（`exact`/`contains`/`prefix`/`suffix`/`absentExact`/`absentContains`/`absentPrefix`/`token`/`tokenGuarded`）及其 `all`/`any`/`none`/`not` 组合（禁止 `count`/`first`/`nth`/`unique`/`intCmp`/`valueEq`/`in`/`notIn`/`notPrefix`/`notContains`）；恒以当前候选行原始文本 `next.text` 作为求值对象。
@@ -869,7 +870,7 @@ EvalOutcome = Continue | Matched(V1EvalResult) | Stop(reason)
 | 原因码 | 触发点 |
 |---|---|
 | `no_match` / `no_rule_matched` | 条件未命中或无候选规则 |
-| `no_text` / `own_ui` / `ignored_page` / `unsupported_package` / `list_page` / `notification_gate` | §5.2 模式前置不可关闭闸门 |
+| `no_text` / `own_ui` / `ignored_page` / `unsupported_package` / `list_page` / `notification_gate` | §5.2 模式不可关闭闸门（`a11y` 详情页为命中后硬闸门） |
 | `disabled_by_override` / `scene_disabled` / `mode_disabled` | 覆盖/禁用阻断 |
 | `selector_missing` / `selector_ambiguous` / `anchor_not_found` / `anchor_ambiguous` | `select` 未命中或 `require` 歧义 |
 | `transform_failed` / `value_too_long` | `transform` `require:true` 未命中或标量 > 4096 |

@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::ocr::OcrParseError;
+use crate::ocr::{OcrLine, OcrParseError, OrderedLines};
 use crate::v2::budget::{Budget, BudgetScope, ReasonCode};
 use crate::v2::ir::{
     V2CategoryHour, V2CompiledDefs, V2DefValue, V2ExtractKind, V2ExtractSpec, V2IndexOrVar,
@@ -186,224 +186,12 @@ fn collect_strings(input: &V2Value) -> Vec<String> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// 自包含 OCR 几何与独立金额行辅助（I4 可直接复用到 ocr.rs 暴露核）
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone)]
-struct GeoLine {
-    text: String,
-    left: i64,
-    top: i64,
-    right: i64,
-    bottom: i64,
+fn geo_height(l: &OcrLine) -> i64 {
+    (i64::from(l.bottom) - i64::from(l.top)).max(1)
 }
 
-#[derive(Debug, Clone)]
-struct GeoOrdered {
-    lines: Vec<GeoLine>,
-    rows: Vec<Vec<usize>>,
-    row_of: Vec<usize>,
-    order: Vec<usize>,
-}
-
-fn geo_height(l: &GeoLine) -> i64 {
-    (l.bottom - l.top).max(1)
-}
-
-fn geo_same_row(a: &GeoLine, b: &GeoLine) -> bool {
-    let min_h = geo_height(a).min(geo_height(b));
-    let overlap = a.bottom.min(b.bottom) - a.top.max(b.top);
-    let center_diff = ((a.top + a.bottom) - (b.top + b.bottom)).abs() / 2;
-    overlap.saturating_mul(2) >= min_h || center_diff <= min_h
-}
-
-fn geo_x_overlap(a: &GeoLine, b: &GeoLine) -> i64 {
-    a.right.min(b.right) - a.left.max(b.left)
-}
-
-impl GeoOrdered {
-    fn from_lines(lines: Vec<GeoLine>) -> Self {
-        let n = lines.len();
-        let mut by_y: Vec<usize> = (0..n).collect();
-        by_y.sort_by_key(|&i| (lines[i].top, lines[i].bottom, lines[i].left, i));
-        let mut rows: Vec<Vec<usize>> = Vec::new();
-        for idx in by_y {
-            let mut placed = false;
-            for row in &mut rows {
-                if row.iter().any(|&r| geo_same_row(&lines[r], &lines[idx])) {
-                    row.push(idx);
-                    placed = true;
-                    break;
-                }
-            }
-            if !placed {
-                rows.push(vec![idx]);
-            }
-        }
-        rows.sort_by_key(|row| {
-            row.iter()
-                .map(|&i| (lines[i].top, lines[i].bottom, lines[i].left, i))
-                .min()
-        });
-        for row in &mut rows {
-            row.sort_by_key(|&i| (lines[i].left, lines[i].top, i));
-        }
-        let mut row_of = vec![0usize; n];
-        let mut order = Vec::with_capacity(n);
-        for (r, row) in rows.iter().enumerate() {
-            for &i in row {
-                row_of[i] = r;
-                order.push(i);
-            }
-        }
-        Self {
-            lines,
-            rows,
-            row_of,
-            order,
-        }
-    }
-
-    fn from_value(val: &V2Value) -> Option<Self> {
-        match val {
-            V2Value::Record(r) => match r.as_ref() {
-                V2Record::OrderedLines {
-                    lines,
-                    rows,
-                    order,
-                    row_of,
-                } => {
-                    let g_lines: Vec<GeoLine> = lines
-                        .iter()
-                        .filter_map(|lr| match lr {
-                            V2Record::OcrLine {
-                                text,
-                                left,
-                                top,
-                                right,
-                                bottom,
-                                ..
-                            } => Some(GeoLine {
-                                text: text.clone(),
-                                left: *left,
-                                top: *top,
-                                right: *right,
-                                bottom: *bottom,
-                            }),
-                            _ => None,
-                        })
-                        .collect();
-                    let g_rows: Vec<Vec<usize>> = rows
-                        .iter()
-                        .map(|r| r.iter().filter_map(|&x| usize::try_from(x).ok()).collect())
-                        .collect();
-                    let g_order: Vec<usize> = order
-                        .iter()
-                        .filter_map(|&x| usize::try_from(x).ok())
-                        .collect();
-                    let g_row_of: Vec<usize> = row_of
-                        .iter()
-                        .filter_map(|&x| usize::try_from(x).ok())
-                        .collect();
-                    Some(Self {
-                        lines: g_lines,
-                        rows: g_rows,
-                        row_of: g_row_of,
-                        order: g_order,
-                    })
-                }
-                _ => None,
-            },
-            V2Value::Array(items) => {
-                let g_lines: Vec<GeoLine> = items
-                    .iter()
-                    .filter_map(|v| match v {
-                        V2Value::Record(r) => match r.as_ref() {
-                            V2Record::OcrLine {
-                                text,
-                                left,
-                                top,
-                                right,
-                                bottom,
-                                ..
-                            } => Some(GeoLine {
-                                text: text.clone(),
-                                left: *left,
-                                top: *top,
-                                right: *right,
-                                bottom: *bottom,
-                            }),
-                            _ => None,
-                        },
-                        _ => None,
-                    })
-                    .collect();
-                Some(Self::from_lines(g_lines))
-            }
-            _ => None,
-        }
-    }
-
-    fn same_row_right_text(&self, label_idx: usize) -> Option<(String, Vec<usize>)> {
-        let label = self.lines.get(label_idx)?;
-        let lh = geo_height(label);
-        let row_idx = *self.row_of.get(label_idx)?;
-        let row = self.rows.get(row_idx)?;
-        let mut right: Vec<usize> = row
-            .iter()
-            .copied()
-            .filter(|&o| {
-                o != label_idx
-                    && !self.lines[o].text.trim().is_empty()
-                    && self.lines[o].left >= label.right - lh
-            })
-            .collect();
-        if right.is_empty() {
-            return None;
-        }
-        right.sort_by_key(|&o| (self.lines[o].left, o));
-        let text = right
-            .iter()
-            .map(|&o| self.lines[o].text.trim())
-            .collect::<Vec<_>>()
-            .join(" ");
-        Some((text, right))
-    }
-
-    fn next_line_below(&self, label_idx: usize) -> Option<(String, Vec<usize>)> {
-        let label = self.lines.get(label_idx)?;
-        let lh = geo_height(label);
-        let label_w = (label.right - label.left).max(1);
-        let label_row = *self.row_of.get(label_idx)?;
-        for row in self.rows.iter().skip(label_row + 1) {
-            let row_top = row.iter().map(|&i| self.lines[i].top).min().unwrap_or(0);
-            if row_top < label.top + lh / 2 {
-                continue;
-            }
-            let mut best: Option<(i64, usize)> = None;
-            for &ci in row {
-                let cand = &self.lines[ci];
-                if cand.text.trim().is_empty() {
-                    continue;
-                }
-                let cand_w = (cand.right - cand.left).max(1);
-                let overlap = geo_x_overlap(label, cand);
-                let center_diff = ((cand.left + cand.right) - (label.left + label.right)).abs();
-                let degenerate = label.left == 0 && label.right == 0;
-                if degenerate || overlap > 0 || center_diff <= (label_w + cand_w).max(lh * 3) {
-                    let score = (-overlap).min(center_diff);
-                    if best.is_none_or(|(bs, _)| score < bs) {
-                        best = Some((score, ci));
-                    }
-                }
-            }
-            if let Some((_, ci)) = best {
-                return Some((self.lines[ci].text.trim().to_string(), vec![ci]));
-            }
-        }
-        None
-    }
+fn geo_x_overlap(a: &OcrLine, b: &OcrLine) -> i64 {
+    i64::from(a.right.min(b.right)) - i64::from(a.left.max(b.left))
 }
 
 fn normalize_fullwidth_ascii(input: &str) -> String {
@@ -586,28 +374,27 @@ fn extract_standalone_amount_raw(text: &str) -> Option<(i64, SignKind)> {
     ocr_signed_amount_raw(&normalized)
 }
 
-fn build_generic_excluded(ordered: &GeoOrdered) -> Vec<bool> {
-    let n = ordered.lines.len();
+fn build_generic_excluded(ol: &OrderedLines<'_>) -> Vec<bool> {
+    let n = ol.lines.len();
     let mut excluded = vec![false; n];
     for label in NON_CURRENCY_LABELS {
         let ci = label.is_ascii();
-        for &idx in &ordered.order {
+        for &idx in &ol.order {
             if idx >= n || excluded[idx] {
                 continue;
             }
-            let Some(occurrence) = find_label_occurrence(&ordered.lines[idx].text, label, ci)
-            else {
+            let Some(occurrence) = find_label_occurrence(&ol.lines[idx].text, label, ci) else {
                 continue;
             };
             excluded[idx] = true;
             if occurrence.is_none() {
-                if let Some((_, lines)) = ordered.same_row_right_text(idx) {
+                if let Some((_, lines)) = crate::ocr::same_row_right_text(ol, idx) {
                     for l in lines {
                         if l < n {
                             excluded[l] = true;
                         }
                     }
-                } else if let Some((_, lines)) = ordered.next_line_below(idx) {
+                } else if let Some((_, lines)) = crate::ocr::next_line_below(ol, idx) {
                     for l in lines {
                         if l < n {
                             excluded[l] = true;
@@ -682,14 +469,14 @@ fn apply_exclude_pairs(
 /// 遍历**全部 `ordered.lines`（含被排除行）**，大小写敏感 `line.text.contains(anchor)` 短路返回。
 /// 预算记账严格等于实际检查行数（`anchors.is_empty()` 时检查 0 行）。
 fn has_standalone_amount_context(
-    ordered: &GeoOrdered,
+    lines: &[OcrLine],
     anchors: &[&str],
     budget: &mut Budget,
 ) -> Result<bool, BudgetScope> {
     if anchors.is_empty() {
         return Ok(false);
     }
-    for line in &ordered.lines {
+    for line in lines {
         budget.charge(1)?;
         if anchors.iter().any(|a| line.text.contains(a)) {
             return Ok(true);
@@ -707,18 +494,19 @@ pub(crate) fn extend_continuation_lines(
     budget: &mut Budget,
     mut eval_terminal: impl FnMut(&V2When, &str, &mut Budget) -> Result<bool, BudgetScope>,
 ) -> Result<Option<(String, Vec<usize>)>, BudgetScope> {
-    let Some(ordered) = GeoOrdered::from_value(ordered_val) else {
+    let Some(lines) = crate::v2::ocr::value_to_ocr_lines(ordered_val) else {
         return Ok(None);
     };
+    let ol = OrderedLines::new(&lines);
     let Ok(last_idx) = usize::try_from(last_idx_i64) else {
         return Ok(None);
     };
-    let Some(last_line) = ordered.lines.get(last_idx) else {
+    let Some(last_line) = ol.lines.get(last_idx) else {
         return Ok(None);
     };
     let lh = geo_height(last_line);
-    let last_row = *ordered.row_of.get(last_idx).unwrap_or(&0);
-    let Some(pos) = ordered.order.iter().position(|&i| i == last_idx) else {
+    let last_row = *ol.row_of.get(last_idx).unwrap_or(&0);
+    let Some(pos) = ol.order.iter().position(|&i| i == last_idx) else {
         return Ok(None);
     };
     let cap = max_lines.clamp(1, 8);
@@ -726,15 +514,15 @@ pub(crate) fn extend_continuation_lines(
     let mut used_lines = vec![last_idx];
     let mut count = 1usize;
 
-    for &next_idx in ordered.order.iter().skip(pos + 1) {
-        if ordered.row_of.get(next_idx).copied().unwrap_or(0) <= last_row {
+    for &next_idx in ol.order.iter().skip(pos + 1) {
+        if ol.row_of.get(next_idx).copied().unwrap_or(0) <= last_row {
             continue;
         }
         if count >= cap {
             break;
         }
         budget.charge(1)?;
-        let next = &ordered.lines[next_idx];
+        let next = &ol.lines[next_idx];
         let trimmed = normalize_fullwidth_ascii(next.text.trim());
         if let Some(term) = terminal {
             if eval_terminal(term, &next.text, budget)? {
@@ -747,11 +535,14 @@ pub(crate) fn extend_continuation_lines(
         {
             break;
         }
-        if next.top < last_line.bottom - lh
-            || next.top > last_line.bottom + lh * 3
+        if i64::from(next.top) < i64::from(last_line.bottom) - lh
+            || i64::from(next.top) > i64::from(last_line.bottom) + lh * 3
             || (geo_x_overlap(last_line, next) <= 0
-                && (next.left + next.right - last_line.left - last_line.right).abs()
-                    > (last_line.right - last_line.left).max(lh * 3))
+                && (i64::from(next.left) + i64::from(next.right)
+                    - i64::from(last_line.left)
+                    - i64::from(last_line.right))
+                .abs()
+                    > (i64::from(last_line.right) - i64::from(last_line.left)).max(lh * 3))
         {
             break;
         }
@@ -998,9 +789,10 @@ pub(crate) fn exec_extract(
                 }
             }
             V2Value::Array(_) => {
-                let Some(ordered) = GeoOrdered::from_value(input) else {
+                let Some(lines) = crate::v2::ocr::value_to_ocr_lines(input) else {
                     return handle_missing(spec);
                 };
+                let ol = OrderedLines::new(&lines);
                 let label_list: Vec<&str> = match labels {
                     Some(lr) => resolve_str_list(lr, defs),
                     None => vec![
@@ -1018,17 +810,16 @@ pub(crate) fn exec_extract(
                 };
                 for label in label_list {
                     let ci = label.is_ascii();
-                    for &idx in &ordered.order {
+                    for &idx in &ol.order {
                         budget.charge(1).map_err(StepAbort::Budget)?;
-                        let Some(occ) = find_label_occurrence(&ordered.lines[idx].text, label, ci)
+                        let Some(occ) = find_label_occurrence(&ol.lines[idx].text, label, ci)
                         else {
                             continue;
                         };
                         let cand = match occ {
                             Some(rem) => Some((rem, vec![idx])),
-                            None => ordered
-                                .same_row_right_text(idx)
-                                .or_else(|| ordered.next_line_below(idx)),
+                            None => crate::ocr::same_row_right_text(&ol, idx)
+                                .or_else(|| crate::ocr::next_line_below(&ol, idx)),
                         };
                         if let Some((text, val_lines)) = cand {
                             if let Some(id) = kernels::ocr_order_id_str(&text, budget)
@@ -1190,7 +981,7 @@ pub(crate) fn exec_extract(
             exclude_pairs,
             context_anchors,
         } => {
-            let Some(ordered) = GeoOrdered::from_value(input) else {
+            let Some(lines) = crate::v2::ocr::value_to_ocr_lines(input) else {
                 // N5：非法输入与 0 命中统一遵循 onMissing/required 口径，且写入 (NoAmount, AmountInvalid) 槽位
                 return if spec.required {
                     Err(StepAbort::Reason {
@@ -1213,20 +1004,20 @@ pub(crate) fn exec_extract(
                 None => STANDALONE_AMOUNT_CONTEXT_ANCHORS.to_vec(),
                 Some(r) => resolve_str_list(r, defs),
             };
+            let ol = OrderedLines::new(&lines);
             // B7：build_generic_excluded 属固定前置排除集合，不计入 §6.1 规则级公式；
             // 公式严格 = excludePairs 扫描行数 + ordered.order.len() + context 锚点扫描行数（命中短路）。
-            let mut excluded = build_generic_excluded(&ordered);
+            let mut excluded = build_generic_excluded(&ol);
             apply_exclude_pairs(&mut excluded, exclude_pairs, frame, ctx, budget)
                 .map_err(StepAbort::Budget)?;
 
             let mut hits: Vec<(usize, i64, SignKind)> = Vec::new();
-            for &idx in &ordered.order {
+            for &idx in &ol.order {
                 budget.charge(1).map_err(StepAbort::Budget)?;
                 if excluded.get(idx).copied().unwrap_or(false) {
                     continue;
                 }
-                if let Some((cents, sign)) = extract_standalone_amount_raw(&ordered.lines[idx].text)
-                {
+                if let Some((cents, sign)) = extract_standalone_amount_raw(&ol.lines[idx].text) {
                     hits.push((idx, cents, sign));
                 }
             }
@@ -1237,7 +1028,7 @@ pub(crate) fn exec_extract(
                     text: None,
                 });
             }
-            let has_ctx = has_standalone_amount_context(&ordered, &anchors, budget)
+            let has_ctx = has_standalone_amount_context(&lines, &anchors, budget)
                 .map_err(StepAbort::Budget)?;
 
             if !has_ctx || hits.is_empty() {

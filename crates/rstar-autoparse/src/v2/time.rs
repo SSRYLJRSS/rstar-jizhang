@@ -6,6 +6,7 @@
 #![allow(dead_code)]
 
 use crate::catalog::RuleMode;
+use crate::ocr::{OcrLine, OrderedLines};
 use crate::v2::budget::{Budget, ReasonCode};
 use crate::v2::ir::{
     V2CompiledDefs, V2DefValue, V2OnMissing, V2StaleAction, V2StringListRef, V2TimeFallback,
@@ -214,31 +215,68 @@ fn resolve_labels<'a>(
     }
 }
 
-fn extract_labeled_texts(input: &V2Value) -> Vec<String> {
+/// 将 `time` 输入展开为 `(orig_idx, text)` 序列。
+///
+/// `Array<OcrLine>` 按几何阅读序 `OrderedLines::order` 输出并保留原始下标；
+/// `OrderedLines` 记录直接按 `order` 解包；字符串数组保持自身顺序。
+fn extract_labeled_texts_with_indices(input: &V2Value) -> Vec<(usize, String)> {
     match input {
-        V2Value::Array(items) => items
-            .iter()
-            .filter_map(|v| match v {
-                V2Value::String(s) => Some(s.clone()),
-                V2Value::Record(r) => match r.as_ref() {
-                    V2Record::OcrLine { text, .. } => Some(text.clone()),
+        V2Value::Array(items) => {
+            let all_ocr = !items.is_empty()
+                && items.iter().all(|v| {
+                    matches!(
+                        v,
+                        V2Value::Record(r) if matches!(r.as_ref(), V2Record::OcrLine { .. })
+                    )
+                });
+            if all_ocr {
+                if let Some(lines) = crate::v2::ocr::value_to_ocr_lines(input) {
+                    let ordered = OrderedLines::new(&lines);
+                    return ordered
+                        .order
+                        .iter()
+                        .filter_map(|&i| lines.get(i).map(|l: &OcrLine| (i, l.text.clone())))
+                        .collect();
+                }
+            }
+            items
+                .iter()
+                .enumerate()
+                .filter_map(|(i, v)| match v {
+                    V2Value::String(s) => Some((i, s.clone())),
+                    V2Value::Record(r) => match r.as_ref() {
+                        V2Record::OcrLine { text, .. } => Some((i, text.clone())),
+                        _ => None,
+                    },
                     _ => None,
-                },
-                _ => None,
-            })
-            .collect(),
-        V2Value::String(s) => vec![s.clone()],
+                })
+                .collect()
+        }
+        V2Value::Record(r) => match r.as_ref() {
+            V2Record::OrderedLines { lines, order, .. } => order
+                .iter()
+                .filter_map(|&raw| {
+                    let i = usize::try_from(raw).ok()?;
+                    match lines.get(i) {
+                        Some(V2Record::OcrLine { text, .. }) => Some((i, text.clone())),
+                        _ => None,
+                    }
+                })
+                .collect(),
+            _ => Vec::new(),
+        },
+        V2Value::String(s) => vec![(0, s.clone())],
         _ => Vec::new(),
     }
 }
 
 fn find_english_ocr_time_in_texts(
-    texts: &[String],
+    entries: &[(usize, String)],
     labels: &[&str],
     utc_offset_ms: i64,
     budget: &mut Budget,
 ) -> Result<Option<(i64, Vec<usize>)>, StepAbort> {
-    for (i, raw) in texts.iter().enumerate() {
+    for (pos, (orig_idx, raw)) in entries.iter().enumerate() {
         budget.charge(1).map_err(StepAbort::Budget)?;
         let t = raw.trim();
         let t_low = t.to_ascii_lowercase();
@@ -248,11 +286,11 @@ fn find_english_ocr_time_in_texts(
                 let after = t[label.len()..].trim_start_matches([':', '：', ' ', '\u{3000}', '\t']);
                 if !after.is_empty() {
                     if let Some(ms) = parse_english_ocr_time(after, utc_offset_ms) {
-                        return Ok(Some((ms, vec![i])));
+                        return Ok(Some((ms, vec![*orig_idx])));
                     }
-                } else if let Some(next) = texts.get(i + 1) {
+                } else if let Some((next_orig, next)) = entries.get(pos + 1) {
                     if let Some(ms) = parse_english_ocr_time(next.trim(), utc_offset_ms) {
-                        return Ok(Some((ms, vec![i, i + 1])));
+                        return Ok(Some((ms, vec![*orig_idx, *next_orig])));
                     }
                 }
             }
@@ -324,12 +362,12 @@ fn parse_local_datetime_builtin(s: &str, utc_offset_ms: i64) -> Option<i64> {
 }
 
 fn find_builtin_page_time_with_lines(
-    texts: &[String],
+    entries: &[(usize, String)],
     labels: &[&str],
     utc_offset_ms: i64,
     budget: &mut Budget,
 ) -> Result<Option<(i64, Vec<usize>)>, StepAbort> {
-    for (i, raw) in texts.iter().enumerate() {
+    for (pos, (orig_idx, raw)) in entries.iter().enumerate() {
         budget.charge(1).map_err(StepAbort::Budget)?;
         let t = raw.trim();
         for label in labels {
@@ -340,20 +378,20 @@ fn find_builtin_page_time_with_lines(
                 if starts_value {
                     let rest = after.trim_start_matches([':', '：', ' ', '\u{3000}', '\t']);
                     if let Some(ms) = parse_local_datetime_builtin(rest, utc_offset_ms) {
-                        return Ok(Some((ms, vec![i])));
+                        return Ok(Some((ms, vec![*orig_idx])));
                     }
                 }
             }
         }
         let bare = t.trim_end_matches([':', '：', ' ', '\u{3000}', '\t']);
         if labels.contains(&bare) {
-            for (j, next) in texts.iter().enumerate().skip(i + 1) {
+            for (next_orig, next) in entries.iter().skip(pos + 1).map(|(o, t)| (*o, t)) {
                 let n = next.trim();
                 if n.is_empty() {
                     continue;
                 }
                 if let Some(ms) = parse_local_datetime_builtin(n, utc_offset_ms) {
-                    return Ok(Some((ms, vec![i, j])));
+                    return Ok(Some((ms, vec![*orig_idx, next_orig])));
                 }
                 break;
             }
@@ -374,7 +412,7 @@ pub(crate) struct TimeOutput {
 /// 执行 P7 `time` 步骤。
 ///
 /// 关键约束（I1 N3）：当 `mode == RuleMode::Ocr` 时，无论静态包是否省略 `time.fallback`，
-/// 运行期一律强制按 `V2TimeFallback::Reject` 处理（不改静态校验与 221 向量）。
+/// 运行期一律强制按 `V2TimeFallback::Reject` 处理（不改静态校验）。
 pub(crate) fn exec_time(
     spec: &V2TimeSpec,
     input: &V2Value,
@@ -402,7 +440,7 @@ pub(crate) fn exec_time(
             _ => (None, Vec::new()),
         },
         V2TimeKind::BuiltinPage => {
-            let texts = extract_labeled_texts(input);
+            let texts = extract_labeled_texts_with_indices(input);
             let labels = resolve_labels(spec.labels.as_ref(), defs, DETAIL_TIME_LABELS);
             match find_builtin_page_time_with_lines(&texts, &labels, ctx.utc_offset_ms, budget)? {
                 Some((ms, ls)) => (Some(ms), ls),
@@ -414,7 +452,7 @@ pub(crate) fn exec_time(
             match input {
                 V2Value::String(s) => (parse_english_ocr_time(s, ctx.utc_offset_ms), Vec::new()),
                 _ => {
-                    let texts = extract_labeled_texts(input);
+                    let texts = extract_labeled_texts_with_indices(input);
                     match find_english_ocr_time_in_texts(
                         &texts,
                         &labels,

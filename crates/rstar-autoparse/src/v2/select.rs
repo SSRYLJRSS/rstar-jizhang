@@ -374,6 +374,10 @@ pub(crate) fn exec_select(
             let base = match at {
                 V2AnchorAt::Index(i) => (*i < filtered.len()).then_some(*i),
                 V2AnchorAt::Last => filtered.len().checked_sub(1),
+                V2AnchorAt::Var(path) => match resolve_path(frame, ctx, path) {
+                    V2Value::Int(n) => usize::try_from(n).ok().filter(|b| *b < filtered.len()),
+                    _ => None,
+                },
             };
             let candidates = match base
                 .and_then(|b| apply_offset(b, filtered.len(), spec.offset.unwrap_or(0)))

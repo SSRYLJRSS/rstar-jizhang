@@ -1,9 +1,9 @@
-//! 库内 `simulate` 内部语义与闸门优先级回归（I5 占位与可扩展入口，I7 接入 `simulate-cases.json` runner）。
+//! 库内 `simulate` 内部语义与闸门优先级回归（含 `simulate-cases.json` runner）。
 //!
 //! 承载公共 `ParseOutcome` / `OcrOutcome` 无法直接区分的断言：
-//! - 阶段 1 `收款详情` 双命中时 `detail_stale` 优先于退款强标记（`ignored_page` / `refund_marker`）；
-//! - 阶段 1 拦截先于规则与 `validate stop`；
-//! - 阶段 2 `Matched(BillDetail)` 双命中优先 `detail_stale`，且优先于 `apply_override_block`；
+//! - a11y 单一后置硬闸门先判 `detail_stale` 再判退款，且优先于 `apply_override_block`；
+//! - `validate stop` 先于命中与后置闸门执行；
+//! - OCR 版本前探针、几何阅读序与 `anchor.at` 过滤后序列下标；
 //! - OCR 13 变体 `reasonCode` / `ocr:<Variant>` 令牌（`reasonText: null`）/ 非金额 `extract_ambiguous`；
 //! - 三级 `Budget` 单事件唯一传递与跨包/规则/全局预算边界。
 
@@ -20,6 +20,9 @@ use crate::ocr::{eval_ocr_candidates_internal, OcrCandidates, OcrInput, OcrLine,
 use crate::overrides::{AppOverride, Overrides, SceneOverride, VersionGroupOverride};
 use crate::v1json::{self, JsonValue};
 use crate::v1rules::{compile_pack, V1RulePack};
+
+// `i32::MAX / 4`; literal avoids `as` while `From` is not const-stable here.
+const COORD_CLAMP: i64 = 536_870_911;
 use crate::v2::budget::ReasonCode;
 use crate::{
     parse_a11y_candidates_with_diag, parse_notification_candidates_with_diag, PageInput, PageKind,
@@ -55,7 +58,7 @@ fn mk_line(text: &str, left: i32, top: i32, right: i32, bottom: i32, conf: i32) 
 }
 
 #[test]
-fn v2_simulate_parity_stage1_stale_priority_and_blocks_validate_stop() {
+fn v2_simulate_parity_validate_stop_runs_before_post_gate() {
     let pack = pack_from_json(
         r#"{
           "schema": 2, "id": "sub.stage1", "name": "S1", "version": 1, "minEngine": 2,
@@ -83,7 +86,7 @@ fn v2_simulate_parity_stage1_stale_priority_and_blocks_validate_stop() {
         preferred_pack_id: None,
     };
 
-    // 同时命中 收款详情 + 过旧时间(>30min) + 退款强标记 -> 阶段 1 返回 detail_stale 且 stop 未执行
+    // 同时命中 收款详情 + 过旧时间 + 退款强标记：规则内 validate stop 先发生。
     let texts = vec![
         "收款详情".to_string(),
         "支付时间 2026-01-01 00:00:00".to_string(),
@@ -98,20 +101,22 @@ fn v2_simulate_parity_stage1_stale_priority_and_blocks_validate_stop() {
     assert_eq!(out.page, PageKind::Unknown);
     assert!(out.draft.is_none());
     assert!(out.blocked.is_none());
-    assert_eq!(diag.outcome, "no_match");
-    assert_eq!(diag.reason_code, Some(ReasonCode::DetailStale));
-    assert_eq!(diag.reason_text, None);
+    assert_eq!(diag.outcome, "stopped");
+    assert_eq!(diag.matched_pack_id.as_deref(), Some("sub.stage1"));
+    assert_eq!(diag.matched_rule_id.as_deref(), Some("r_stop"));
+    assert_eq!(diag.reason_code, Some(ReasonCode::StoppedByRule));
+    assert_eq!(diag.reason_text.as_deref(), Some("不应执行"));
 
-    // 仅命中 收款详情 + 退款强标记（不过旧）-> ignored_page / refund_marker 且 stop 未执行
+    // 仅命中 收款详情 + 退款强标记同样先走到 validate stop。
     let refund_only = vec!["收款详情".to_string(), "已全额退款".to_string()];
     let (_, diag_rf) = parse_a11y_candidates_with_diag(
         page_input("com.tencent.mm", &refund_only, now_ms),
         &cands,
         &Overrides::empty(),
     );
-    assert_eq!(diag_rf.outcome, "no_match");
-    assert_eq!(diag_rf.reason_code, Some(ReasonCode::IgnoredPage));
-    assert_eq!(diag_rf.reason_text.as_deref(), Some("refund_marker"));
+    assert_eq!(diag_rf.outcome, "stopped");
+    assert_eq!(diag_rf.reason_code, Some(ReasonCode::StoppedByRule));
+    assert_eq!(diag_rf.reason_text.as_deref(), Some("不应执行"));
 
     // 无 收款详情 时 validate stop 正常执行并返回 stopped
     let normal_texts = vec!["支付成功".to_string(), "¥12.00".to_string()];
@@ -127,7 +132,7 @@ fn v2_simulate_parity_stage1_stale_priority_and_blocks_validate_stop() {
 }
 
 #[test]
-fn v2_simulate_parity_stage2_stale_and_refund_override_block_priority() {
+fn v2_simulate_parity_post_gate_stale_and_refund_override_block_priority() {
     let pack = pack_from_json(
         r#"{
           "schema": 2, "id": "sub.stage2", "name": "S2", "version": 1, "minEngine": 2,
@@ -170,7 +175,7 @@ fn v2_simulate_parity_stage2_stale_and_refund_override_block_priority() {
     };
     let now_ms = 1_767_225_600_000 + 3_600_000;
 
-    // 阶段 2 双命中（过旧 + 退款）且场景被禁用：detail_stale 优先于 refund 和 apply_override_block
+    // 后置闸门双命中（过旧 + 退款）且场景被禁用：detail_stale 优先于 refund 和 apply_override_block。
     let stale_refund = vec![
         "账单明细".to_string(),
         "¥20.00".to_string(),
@@ -185,13 +190,13 @@ fn v2_simulate_parity_stage2_stale_and_refund_override_block_priority() {
     assert_eq!(out.page, PageKind::BillDetail);
     assert!(out.draft.is_none());
     assert!(out.blocked.is_none());
-    assert_eq!(out.merchant.as_deref(), Some("测试商户"));
+    assert!(out.merchant.is_none());
     assert_eq!(out.account_name.as_deref(), Some("零钱"));
     assert_eq!(diag.outcome, "matched");
     assert_eq!(diag.reason_code, Some(ReasonCode::DetailStale));
     assert_eq!(diag.reason_text, None);
 
-    // 阶段 2 仅退款（不过旧）且场景被禁用：ignored_page / refund_marker 优先于 override block
+    // 后置闸门仅退款且场景被禁用：ignored_page / refund_marker 优先于 override block。
     let refund_only = vec![
         "账单明细".to_string(),
         "¥20.00".to_string(),
@@ -205,11 +210,13 @@ fn v2_simulate_parity_stage2_stale_and_refund_override_block_priority() {
     assert_eq!(out_rf.page, PageKind::BillDetail);
     assert!(out_rf.draft.is_none());
     assert!(out_rf.blocked.is_none());
+    assert!(out_rf.merchant.is_none());
+    assert_eq!(out_rf.account_name.as_deref(), Some("零钱"));
     assert_eq!(diag_rf.outcome, "matched");
     assert_eq!(diag_rf.reason_code, Some(ReasonCode::IgnoredPage));
     assert_eq!(diag_rf.reason_text.as_deref(), Some("refund_marker"));
 
-    // 阶段 2 未命中闸门时正常执行 apply_override_block -> blocked / scene_disabled
+    // 未命中后置闸门时正常执行 apply_override_block -> blocked / scene_disabled。
     let clean = vec!["账单明细".to_string(), "¥20.00".to_string()];
     let (out_blk, diag_blk) = parse_a11y_candidates_with_diag(
         page_input("com.tencent.mm", &clean, now_ms),
@@ -1093,7 +1100,12 @@ fn sim_parse_fixture(value: &JsonValue, case_id: &str) -> SimFixture {
                     .get(key)
                     .and_then(JsonValue::as_i64)
                     .unwrap_or_else(|| panic!("{case_id}: {field}.{key} missing"));
-                i32::try_from(raw)
+                let clamped = if key == "confPermille" {
+                    raw.clamp(0, 1000)
+                } else {
+                    raw.clamp(-COORD_CLAMP, COORD_CLAMP)
+                };
+                i32::try_from(clamped)
                     .unwrap_or_else(|_| panic!("{case_id}: {field}.{key} out of range"))
             };
             lines.push(OcrLine {
@@ -1576,11 +1588,7 @@ fn v2_simulate_parity_vectors() {
         .get("cases")
         .and_then(JsonValue::as_array)
         .expect("cases array");
-    assert!(
-        (150..=190).contains(&cases.len()),
-        "simulate cases must be 150..=190, got {}",
-        cases.len()
-    );
+    assert_eq!(cases.len(), 202, "simulate cases must be 202");
     let mut seen = BTreeSet::new();
     let mut failures = Vec::new();
     let mut rows = Vec::with_capacity(cases.len());

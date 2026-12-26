@@ -1,5 +1,5 @@
 //! rule-pack-v2 单包/规则求值器：P1 `when`、`branch`、扁平帧、`EvalOutcome` 三态、
-//! 版本组序（a11y/notice）与 OCR 专用两阶段声明序（规范 §5 / §6.1 / §6.11 / ADR-0103）。
+//! 版本组序（a11y/notice）与 OCR 专用声明序及版本前探针（规范 §5 / §6.1 / §6.11 / ADR-0103 / ADR-0104）。
 
 #![allow(dead_code)]
 
@@ -18,9 +18,10 @@ use crate::v2::direction::{exec_direction, OcrDirectionCtx};
 use crate::v2::emit::{exec_emit, EmitContext, V2EvalResult};
 use crate::v2::extract::{exec_extract, extend_continuation_lines};
 use crate::v2::ir::{
-    V2Anchor, V2Cmp, V2CompiledApp, V2CompiledDefs, V2CompiledPack, V2CompiledRule, V2DefValue,
-    V2ExtractKind, V2InValues, V2OcrAction, V2OcrAnchorKind, V2Operand, V2SelectSort, V2SourceSpec,
-    V2Step, V2TextPredOp, V2When, V2WhenAtom, V2WhenComb, V2WhenV1, V2WhenV1Cond,
+    V2Anchor, V2Check, V2Cmp, V2CompiledApp, V2CompiledDefs, V2CompiledPack, V2CompiledRule,
+    V2DefValue, V2ExtractKind, V2InValues, V2OcrAction, V2OcrAnchorKind, V2OnFail, V2Operand,
+    V2SelectSort, V2SourceSpec, V2Step, V2TextPredOp, V2When, V2WhenAtom, V2WhenComb, V2WhenV1,
+    V2WhenV1Cond,
 };
 use crate::v2::map::exec_map;
 use crate::v2::ocr::{
@@ -503,8 +504,26 @@ fn eval_when_atom_inner(
                     | V2TextPredOp::NotPrefix
                     | V2TextPredOp::NotContains
             );
+            let ocr_ordered_source = match source {
+                Some(V2SourceSpec::OcrLines) => true,
+                None => ev.mode == RuleMode::Ocr && elem_opt.is_none(),
+                _ => false,
+            };
             let entries: Vec<(String, Option<usize>)> = match val {
                 V2Value::Missing => Vec::new(),
+                // 仅 `ocr.lines`（显式或 OCR 模式缺省 source）按几何阅读序取首个命中；
+                // `value:<subset>` 等数组保持自身顺序，避免下标与序列错位（ADR-0104）。
+                V2Value::Array(items) if ocr_ordered_source => {
+                    let ordered = OrderedLines::new(ev.ocr_lines);
+                    ordered
+                        .order
+                        .iter()
+                        .filter_map(|&i| {
+                            let item = items.get(i)?;
+                            elem_as_text(item).map(|s| (s.to_string(), Some(i)))
+                        })
+                        .collect()
+                }
                 V2Value::Array(items) => items
                     .iter()
                     .enumerate()
@@ -739,7 +758,7 @@ fn eval_when_v1(
     }
     let texts_owned: Vec<String>;
     let texts: &[String] = if ev.mode == RuleMode::Ocr {
-        texts_owned = ev.ocr_lines.iter().map(|l| l.text.clone()).collect();
+        texts_owned = OrderedLines::new(ev.ocr_lines).ordered_texts();
         &texts_owned
     } else {
         ev.texts
@@ -1561,11 +1580,36 @@ fn eval_single_rule(
     ocr_slot: &mut Option<(OcrParseError, ReasonCode)>,
     budget: &mut Budget,
 ) -> RuleFlow {
+    eval_single_rule_from(
+        pack_id,
+        rule,
+        0,
+        version_unknown,
+        ev,
+        defs,
+        initial_participating,
+        ocr_slot,
+        budget,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn eval_single_rule_from(
+    pack_id: &str,
+    rule: &V2CompiledRule,
+    start: usize,
+    version_unknown: bool,
+    ev: &EventView<'_>,
+    defs: &V2CompiledDefs,
+    initial_participating: Vec<usize>,
+    ocr_slot: &mut Option<(OcrParseError, ReasonCode)>,
+    budget: &mut Budget,
+) -> RuleFlow {
     let scene_id = scene_id_for(pack_id, &rule.scene);
     let mut frame = BTreeMap::new();
     let mut participating = initial_participating;
     match eval_steps(
-        &rule.steps,
+        &rule.steps[start..],
         pack_id,
         rule,
         &scene_id,
@@ -1890,7 +1934,7 @@ pub(crate) fn eval_notification(
     .0
 }
 
-/// 评估 v2 `ocr` 单包（**专用两阶段声明序**：不走通用 `v1rules::version_groups` 预过滤，ADR-0103）。
+/// 评估 v2 `ocr` 单包（专用声明序：不走通用 `v1rules::version_groups` 预过滤；版本前探针见 ADR-0104）。
 pub(crate) fn eval_ocr_with_trace(
     pack: &V2CompiledPack,
     input: &OcrInput<'_>,
@@ -1973,6 +2017,101 @@ pub(crate) fn eval_ocr_with_trace(
             if !when_ok {
                 continue;
             }
+            let probe_len = rule
+                .steps
+                .iter()
+                .take_while(|step| match step {
+                    V2Step::Validate(spec) => {
+                        spec.on_fail == V2OnFail::Continue
+                            && matches!(spec.reason.as_deref(), None | Some("ocr:FailedPage"))
+                            && spec.checks.iter().all(|chk| {
+                                matches!(chk, V2Check::Present { .. } | V2Check::Absent { .. })
+                            })
+                    }
+                    _ => false,
+                })
+                .count();
+            if probe_len > 0 {
+                let scene_id = scene_id_for(&pack.id, &rule.scene);
+                let mut probe_frame = BTreeMap::new();
+                let mut probe_lines = when_participating;
+                let probe_flow = eval_steps(
+                    &rule.steps[..probe_len],
+                    &pack.id,
+                    rule,
+                    &scene_id,
+                    false,
+                    &ev,
+                    &pack.defs,
+                    &mut probe_frame,
+                    &mut probe_lines,
+                    &mut ocr_slot,
+                    budget,
+                );
+                when_participating = probe_lines;
+                match probe_flow {
+                    RuleFlow::Done => {}
+                    RuleFlow::Abort {
+                        reason_code,
+                        reason_text,
+                        ocr_error,
+                        budget_scope,
+                    } => {
+                        if ocr_error.is_none() && first_generic_reason.is_none() {
+                            first_generic_reason = Some((reason_code, reason_text.clone()));
+                        }
+                        trace.last_reason_code = Some(reason_code);
+                        trace.last_reason_text = reason_text.clone();
+                        trace.diag_events.push(V2DiagEvent {
+                            rule_id: rule.id.clone(),
+                            reason_code,
+                            reason_text,
+                            budget_scope,
+                        });
+                        if matches!(budget_scope, Some(BudgetScope::Pack | BudgetScope::Event)) {
+                            trace.ocr_slot = ocr_slot;
+                            let (ret_code, ret_text) = match &first_generic_reason {
+                                Some((c, t)) => (Some(*c), t.clone()),
+                                None => (trace.last_reason_code, trace.last_reason_text.clone()),
+                            };
+                            return (
+                                V2OcrEvalOutcome::Continue {
+                                    error_slot: ocr_slot,
+                                    last_reason_code: ret_code,
+                                    last_reason_text: ret_text,
+                                },
+                                trace,
+                            );
+                        }
+                        continue;
+                    }
+                    RuleFlow::Stop {
+                        stop_token,
+                        ocr_error,
+                        reason_code,
+                        reason_text,
+                    } => {
+                        trace.matched_rule_id = Some(rule.id.clone());
+                        trace.scene_id = Some(scene_id.clone());
+                        trace.last_reason_code = Some(reason_code);
+                        trace.last_reason_text = reason_text.clone();
+                        trace.ocr_slot = ocr_slot;
+                        return (
+                            V2OcrEvalOutcome::Stop {
+                                stop_token,
+                                ocr_error,
+                                reason_code,
+                                reason_text,
+                                version_unknown: false,
+                                rule_id: rule.id.clone(),
+                                scene_id,
+                            },
+                            trace,
+                        );
+                    }
+                    RuleFlow::Matched(_) => {}
+                }
+            }
             // 仅 when 命中后检查版本；无关页面绝不记 VersionMismatch
             let (ver_ok, ver_unknown) =
                 check_rule_version(&rule.version, &input.version, ignore_version);
@@ -1991,9 +2130,10 @@ pub(crate) fn eval_ocr_with_trace(
                 });
                 continue;
             }
-            match eval_single_rule(
+            match eval_single_rule_from(
                 &pack.id,
                 rule,
+                probe_len,
                 ver_unknown,
                 &ev,
                 &pack.defs,

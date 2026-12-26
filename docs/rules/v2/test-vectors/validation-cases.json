@@ -24800,6 +24800,272 @@
         "code": "invalid_json",
         "field": "apps[0].rules[0].steps[0].params.contextAnchors[0]"
       }
+    },
+    {
+      "id": "v2-intcmp-amount-vs-zero-ok",
+      "parser": "v2",
+      "description": "intCmp 允许 amountCents 与整数字面量比较",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.intcmp.amount.zero",
+        "name": "合成金额比较包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": ["com.tencent.mm"],
+            "scenes": [{"id": "s1", "name": "场景"}],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "a11y",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {"op": "extract", "as": "amt", "source": "a11y.texts", "kind": "builtinMoney"},
+                  {
+                    "op": "branch",
+                    "when": {"op": "intCmp", "left": "value:amt", "cmp": "gt", "right": 0},
+                    "then": [{"op": "emit", "emit": {"type": "expense", "empty": true}}]
+                  }
+                ],
+                "emit": {"type": "expense", "empty": true}
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {"ok": true, "code": null, "field": null}
+    },
+    {
+      "id": "v2-intcmp-amount-vs-amount-ok",
+      "parser": "v2",
+      "description": "intCmp 允许两个 amountCents 变量比较",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.intcmp.amount.amount",
+        "name": "合成金额比较包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": ["com.tencent.mm"],
+            "scenes": [{"id": "s1", "name": "场景"}],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "a11y",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {"op": "extract", "as": "amt", "source": "a11y.texts", "kind": "builtinMoney"},
+                  {"op": "extract", "as": "amt2", "source": "a11y.texts", "kind": "builtinMoney"},
+                  {
+                    "op": "branch",
+                    "when": {"op": "intCmp", "left": "value:amt", "cmp": "eq", "right": "value:amt2"},
+                    "then": [{"op": "emit", "emit": {"type": "expense", "empty": true}}]
+                  }
+                ],
+                "emit": {"type": "expense", "empty": true}
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {"ok": true, "code": null, "field": null}
+    },
+    {
+      "id": "v2-intcmp-amount-vs-int-err",
+      "parser": "v2",
+      "description": "intCmp 的 amountCents 与 int 变量混用时报 right",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.intcmp.amount.int",
+        "name": "合成金额比较包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": ["com.tencent.mm"],
+            "scenes": [{"id": "s1", "name": "场景"}],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "a11y",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {"op": "extract", "as": "amt", "source": "a11y.texts", "kind": "builtinMoney"},
+                  {"op": "select", "as": "pick", "source": "a11y.texts", "anchor": {"at": 0}, "matchedIndex": "idx"},
+                  {
+                    "op": "branch",
+                    "when": {"op": "intCmp", "left": "value:amt", "cmp": "eq", "right": "value:idx"},
+                    "then": [{"op": "emit", "emit": {"type": "expense", "empty": true}}]
+                  }
+                ],
+                "emit": {"type": "expense", "empty": true}
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[2].when.right"
+      }
+    },
+    {
+      "id": "v2-intcmp-non-numeric-left-err",
+      "parser": "v2",
+      "description": "intCmp 的 left 为非整型变量时报 left",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.intcmp.string",
+        "name": "合成金额比较包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": ["com.tencent.mm"],
+            "scenes": [{"id": "s1", "name": "场景"}],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "a11y",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {"op": "select", "as": "pick", "source": "a11y.texts", "anchor": {"at": 0}},
+                  {
+                    "op": "branch",
+                    "when": {"op": "intCmp", "left": "value:pick", "cmp": "eq", "right": 0},
+                    "then": [{"op": "emit", "emit": {"type": "expense", "empty": true}}]
+                  }
+                ],
+                "emit": {"type": "expense", "empty": true}
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[1].when.left"
+      }
+    },
+    {
+      "id": "v2-anchor-at-int-var-ok",
+      "parser": "v2",
+      "description": "select.anchor.at 允许过滤后序列的 int 变量下标",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.anchor.at.var",
+        "name": "合成锚点变量包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": ["com.tencent.mm"],
+            "scenes": [{"id": "s1", "name": "场景"}],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "a11y",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {"op": "select", "as": "pick", "source": "a11y.texts", "anchor": {"at": 1}, "matchedIndex": "idx"},
+                  {"op": "select", "as": "prev", "source": "a11y.texts", "anchor": {"at": "value:idx"}, "offset": -1, "take": "first"},
+                  {"op": "validate", "checks": [{"kind": "equals", "left": "prev", "right": "甲"}]}
+                ],
+                "emit": {"type": "expense", "empty": true}
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {"ok": true, "code": null, "field": null}
+    },
+    {
+      "id": "v2-anchor-at-def-int-var-ok",
+      "parser": "v2",
+      "description": "defs.selectors 内 anchor.at 变量在调用点按 int 帧校验",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.anchor.at.def",
+        "name": "合成锚点定义包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": ["com.tencent.mm"],
+            "scenes": [{"id": "s1", "name": "场景"}],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "a11y",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {"op": "select", "as": "pick", "source": "a11y.texts", "anchor": {"at": 1}, "matchedIndex": "idx"},
+                  {"op": "select", "as": "prev", "where": {"def": "prevSelector"}},
+                  {"op": "validate", "checks": [{"kind": "equals", "left": "prev", "right": "甲"}]}
+                ],
+                "emit": {"type": "expense", "empty": true}
+              }
+            ]
+          }
+        ],
+        "defs": {
+          "selectors": {
+            "prevSelector": {
+              "source": "a11y.texts",
+              "anchor": {"at": "value:idx"},
+              "offset": -1,
+              "take": "first"
+            }
+          }
+        }
+      },
+      "expect": {"ok": true, "code": null, "field": null}
+    },
+    {
+      "id": "v2-anchor-at-amount-var-err",
+      "parser": "v2",
+      "description": "anchor.at 使用 amountCents 变量时报 anchor.at",
+      "sample": {
+        "schema": 2,
+        "id": "example.v2.anchor.at.amount",
+        "name": "合成锚点变量包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+          {
+            "packageNames": ["com.tencent.mm"],
+            "scenes": [{"id": "s1", "name": "场景"}],
+            "rules": [
+              {
+                "id": "r1",
+                "mode": "a11y",
+                "scene": "s1",
+                "when": {},
+                "steps": [
+                  {"op": "extract", "as": "amt", "source": "a11y.texts", "kind": "builtinMoney"},
+                  {"op": "select", "as": "prev", "source": "a11y.texts", "anchor": {"at": "value:amt"}, "offset": -1}
+                ],
+                "emit": {"type": "expense", "empty": true}
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": false,
+        "code": "invalid_json",
+        "field": "apps[0].rules[0].steps[1].anchor.at"
+      }
     }
   ]
 }

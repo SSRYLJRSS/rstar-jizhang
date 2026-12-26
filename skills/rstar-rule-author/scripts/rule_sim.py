@@ -1466,6 +1466,13 @@ _V2_OCR_PRIORITY = {
     "NoRule": 6,
 }
 
+_V2_COORD_CLAMP = 536_870_911
+_V2_ACCOUNT_HINT_KEEP_PACKAGES = (
+    "com.eg.android.AlipayGphone",
+    "com.mybank.android.phone",
+    "com.tencent.mm",
+)
+
 _V2_ISO_4217_ACTIVE = frozenset(ISO_4217_ACTIVE)
 _V2_CURRENCY_SYMBOLS = {
     "€": "EUR",
@@ -2368,7 +2375,7 @@ def _v2_render_template(raw, frame, now_ms, budget, missing_code="template_faile
                 if optional:
                     out.append("")
                 else:
-                    raise _V2Failure(missing_code)
+                    return V2_MISSING
             else:
                 serialized = _v2_serialize_value(value)
                 if serialized is None:
@@ -3343,11 +3350,11 @@ def _v2_same_row(left, right):
     right_height = _v2_line_height(right)
     minimum = min(left_height, right_height)
     overlap = min(left["bottom"], right["bottom"]) - max(left["top"], right["top"])
-    if overlap < 0:
-        overlap = 0
+    if overlap > 0:
+        return overlap * 2 >= minimum
     left_center = left["top"] + left["bottom"]
     right_center = right["top"] + right["bottom"]
-    return overlap * 2 >= minimum or abs(left_center - right_center) <= minimum * 2
+    return abs(left_center - right_center) <= minimum
 
 
 def _v2_make_ordered(lines):
@@ -3363,19 +3370,35 @@ def _v2_make_ordered(lines):
     )
     for index in ordered_indices:
         placed = False
-        if row_lists:
-            for member in row_lists[-1]:
-                if _v2_same_row(lines[index], lines[member]):
-                    row_lists[-1].append(index)
-                    placed = True
-                    break
+        for members in row_lists:
+            if any(_v2_same_row(lines[index], lines[member]) for member in members):
+                members.append(index)
+                placed = True
+                break
         if not placed:
             row_lists.append([index])
+    row_lists.sort(
+        key=lambda members: min(
+            (
+                lines[index]["top"],
+                lines[index]["bottom"],
+                lines[index]["left"],
+                index,
+            )
+            for index in members
+        )
+    )
     rows = []
     row_of = [0] * len(lines)
     order = []
     for row_index, members in enumerate(row_lists):
-        members.sort(key=lambda index: (lines[index]["left"], index))
+        members.sort(
+            key=lambda index: (
+                lines[index]["left"],
+                lines[index]["top"],
+                index,
+            )
+        )
         rows.append(list(members))
         for index in members:
             row_of[index] = row_index
@@ -3998,6 +4021,10 @@ def _v2_parse_fixture(value):
         raise RuleError("invalid_json", "fixture.versionCode", "expected integer")
     if fixture["utc_offset_ms"] is None or _v2_i64(fixture["utc_offset_ms"]) is None:
         raise RuleError("invalid_json", "fixture.utcOffsetMs", "expected integer")
+    for line in fixture["lines"]:
+        for key in ("left", "top", "right", "bottom"):
+            line[key] = max(-_V2_COORD_CLAMP, min(_V2_COORD_CLAMP, line[key]))
+        line["confPermille"] = max(0, min(1000, line["confPermille"]))
     return fixture
 
 
@@ -4140,7 +4167,10 @@ def _v2_text_entries(value, ctx):
     for index, item in enumerate(value):
         text = _v2_element_text(item)
         if text is not V2_MISSING:
-            out.append((text, index if ctx.mode == "ocr" else None))
+            is_ocr_line = (
+                isinstance(item, _V2Record) and item.kind == "ocrLine"
+            )
+            out.append((text, index if ctx.mode == "ocr" and is_ocr_line else None))
     return out
 
 
@@ -4148,6 +4178,8 @@ def _v2_source_value(source, ctx, frame, element, elem_only):
     if elem_only:
         return element
     if source is None:
+        if ctx.mode == "ocr":
+            return [_V2Record("ocrLine", dict(line)) for line in ctx.lines]
         return ctx.texts
     if not isinstance(source, str):
         return V2_MISSING
@@ -4238,13 +4270,21 @@ def _v2_condition_text_matches(op, texts, needle, ci, guard):
 def _v2_v1_when_condition(cond, ctx):
     if "text" in cond:
         if ctx.mode == "ocr":
-            texts = [line["text"] for line in ctx.lines]
+            texts = [
+                ctx.lines[index]["text"] for index in ctx.ordered.fields["order"]
+            ]
         else:
             texts = ctx.texts
         return any(cond["text"] in text for text in texts)
     pair = cond.get("pair")
     if isinstance(pair, dict):
-        texts = ctx.texts if ctx.mode != "ocr" else [line["text"] for line in ctx.lines]
+        texts = (
+            ctx.texts
+            if ctx.mode != "ocr"
+            else [
+                ctx.lines[index]["text"] for index in ctx.ordered.fields["order"]
+            ]
+        )
         return label_value(texts, pair.get("label", ""), pair.get("value", "nextLine")) is not None
     return False
 
@@ -4313,9 +4353,10 @@ def _v2_eval_when(when, ctx, frame, element=V2_MISSING, elem_only=False):
         return True
 
     op = when.get("op")
+    raw_source = when.get("source")
     if not elem_only:
         source = _v2_source_value(
-            when.get("source"), ctx, frame, element, False
+            raw_source, ctx, frame, element, False
         )
     else:
         source = element
@@ -4333,7 +4374,19 @@ def _v2_eval_when(when, ctx, frame, element=V2_MISSING, elem_only=False):
         "token",
         "tokenGuarded",
     ):
-        entries = _v2_text_entries(source, ctx)
+        ordered_ocr = raw_source == "ocr.lines" or (
+            raw_source is None and ctx.mode == "ocr" and not elem_only
+        )
+        if ordered_ocr and isinstance(source, list):
+            entries = []
+            for index in ctx.ordered.fields["order"]:
+                if index < 0 or index >= len(source):
+                    continue
+                text = _v2_element_text(source[index])
+                if text is not V2_MISSING:
+                    entries.append((text, index))
+        else:
+            entries = _v2_text_entries(source, ctx)
         ctx.budget.charge(max(1, len(entries)))
         if not entries:
             if op in (
@@ -4659,7 +4712,20 @@ def _v2_anchor_target(
 def _v2_select_candidates(seq, anchor, offset, ctx, frame, want_text):
     if "at" in anchor:
         at = anchor["at"]
-        position = len(seq) - 1 if at == "last" else at
+        if at == "last":
+            position = len(seq) - 1
+        elif isinstance(at, str) and at.startswith("value:"):
+            position = _v2_resolve_value_source(at, frame, ctx.now_ms)
+            if (
+                position is V2_MISSING
+                or not isinstance(position, int)
+                or isinstance(position, bool)
+                or position < 0
+                or position >= len(seq)
+            ):
+                return None, None, False
+        else:
+            position = at
         position += offset
         if position < 0 or position >= len(seq):
             return None, None, False
@@ -5658,8 +5724,8 @@ def _v2_parse_english_time(raw, offset_ms):
     )
 
 
-def _v2_find_builtin_page_time_with_lines(texts, labels, offset_ms, budget):
-    for index, raw in enumerate(texts):
+def _v2_find_builtin_page_time_with_lines(entries, labels, offset_ms, budget):
+    for position, (orig_idx, raw) in enumerate(entries):
         budget.charge(1)
         trimmed = _v2_u_trim(raw)
         for label in labels:
@@ -5677,31 +5743,31 @@ def _v2_find_builtin_page_time_with_lines(texts, labels, offset_ms, budget):
                     rest = rest[1:]
                 parsed = _v2_parse_builtin_page_time(rest, offset_ms)
                 if parsed is not None:
-                    return parsed, [index]
+                    return parsed, [orig_idx]
         bare = trimmed
         while bare and bare[-1] in ":： \u3000\t":
             bare = bare[:-1]
         if bare in labels:
-            for next_index in range(index + 1, len(texts)):
-                next_trimmed = _v2_u_trim(texts[next_index])
+            for next_orig_idx, next_text in entries[position + 1 :]:
+                next_trimmed = _v2_u_trim(next_text)
                 if not next_trimmed:
                     continue
                 parsed = _v2_parse_builtin_page_time(next_trimmed, offset_ms)
                 if parsed is not None:
-                    return parsed, [index, next_index]
+                    return parsed, [orig_idx, next_orig_idx]
                 break
     return None, []
 
 
 def _v2_page_time_from_texts(texts, labels, offset_ms, budget):
     parsed, _lines = _v2_find_builtin_page_time_with_lines(
-        texts, labels, offset_ms, budget
+        list(enumerate(texts)), labels, offset_ms, budget
     )
     return parsed
 
 
-def _v2_find_english_ocr_time_in_texts(texts, labels, offset_ms, budget):
-    for index, raw in enumerate(texts):
+def _v2_find_english_ocr_time_in_texts(entries, labels, offset_ms, budget):
+    for position, (orig_idx, raw) in enumerate(entries):
         budget.charge(1)
         trimmed = _v2_u_trim(raw)
         lowered = _v2_ascii_fold(trimmed)
@@ -5715,27 +5781,54 @@ def _v2_find_english_ocr_time_in_texts(texts, labels, offset_ms, budget):
             if after:
                 parsed = _v2_parse_english_time(after, offset_ms)
                 if parsed is not None:
-                    return parsed, [index]
-            elif index + 1 < len(texts):
+                    return parsed, [orig_idx]
+            elif position + 1 < len(entries):
                 parsed = _v2_parse_english_time(
-                    _v2_u_trim(texts[index + 1]), offset_ms
+                    _v2_u_trim(entries[position + 1][1]), offset_ms
                 )
                 if parsed is not None:
-                    return parsed, [index, index + 1]
+                    return parsed, [orig_idx, entries[position + 1][0]]
     return None, []
 
 
-def _v2_extract_labeled_texts(value):
+def _v2_extract_labeled_texts_with_indices(value):
     if isinstance(value, list):
+        if value and all(
+            isinstance(item, _V2Record) and item.kind == "ocrLine" for item in value
+        ):
+            lines = [item.fields for item in value]
+            ordered = _v2_make_ordered(lines)
+            return [
+                (index, lines[index]["text"])
+                for index in ordered.fields["order"]
+            ]
         out = []
-        for item in value:
+        for index, item in enumerate(value):
             if isinstance(item, str):
-                out.append(item)
+                out.append((index, item))
             elif isinstance(item, _V2Record) and item.kind == "ocrLine":
-                out.append(item.fields["text"])
+                out.append((index, item.fields["text"]))
+        return out
+    if isinstance(value, _V2Record) and value.kind == "orderedLines":
+        lines = value.fields.get("lines", [])
+        out = []
+        for raw_index in value.fields.get("order", []):
+            if not isinstance(raw_index, int) or isinstance(raw_index, bool):
+                continue
+            if raw_index < 0 or raw_index >= len(lines):
+                continue
+            line = lines[raw_index]
+            if isinstance(line, _V2Record):
+                text = line.fields.get("text")
+            elif isinstance(line, dict):
+                text = line.get("text")
+            else:
+                text = None
+            if isinstance(text, str):
+                out.append((raw_index, text))
         return out
     if isinstance(value, str):
-        return [value]
+        return [(0, value)]
     return []
 
 
@@ -5774,7 +5867,7 @@ def _v2_step_time(step, ctx, frame, defs):
         if labels is V2_MISSING:
             labels = list(_V2_ZH_TIME_LABELS)
         parsed_epoch, parsed_items = _v2_find_builtin_page_time_with_lines(
-            _v2_extract_labeled_texts(source),
+            _v2_extract_labeled_texts_with_indices(source),
             labels,
             ctx.offset_ms,
             ctx.budget,
@@ -5789,7 +5882,7 @@ def _v2_step_time(step, ctx, frame, defs):
             parsed_epoch = _v2_parse_english_time(source, ctx.offset_ms)
         else:
             parsed_epoch, parsed_items = _v2_find_english_ocr_time_in_texts(
-                _v2_extract_labeled_texts(source),
+                _v2_extract_labeled_texts_with_indices(source),
                 labels,
                 ctx.offset_ms,
                 ctx.budget,
@@ -6015,69 +6108,6 @@ def _v2_extract_oc_continuation(step, source, ctx, frame, defs):
     )
 
 
-def _v2_geo_same_row(left, right):
-    minimum = min(_v2_line_height(left), _v2_line_height(right))
-    overlap = min(left["bottom"], right["bottom"]) - max(left["top"], right["top"])
-    doubled = overlap * 2
-    if doubled < _V2_I64_MIN:
-        doubled = _V2_I64_MIN
-    elif doubled > _V2_I64_MAX:
-        doubled = _V2_I64_MAX
-    center_diff = abs(
-        (left["top"] + left["bottom"]) - (right["top"] + right["bottom"])
-    ) // 2
-    return doubled >= minimum or center_diff <= minimum
-
-
-def _v2_make_geo_ordered(lines):
-    count = len(lines)
-    by_y = sorted(
-        range(count),
-        key=lambda index: (
-            lines[index]["top"],
-            lines[index]["bottom"],
-            lines[index]["left"],
-            index,
-        ),
-    )
-    row_lists = []
-    for index in by_y:
-        placed = False
-        for members in row_lists:
-            if any(_v2_geo_same_row(lines[member], lines[index]) for member in members):
-                members.append(index)
-                placed = True
-                break
-        if not placed:
-            row_lists.append([index])
-    row_lists.sort(
-        key=lambda members: min(
-            (
-                lines[index]["top"],
-                lines[index]["bottom"],
-                lines[index]["left"],
-                index,
-            )
-            for index in members
-        )
-    )
-    rows = []
-    row_of = [0] * count
-    order = []
-    for row_index, members in enumerate(row_lists):
-        members.sort(
-            key=lambda index: (lines[index]["left"], lines[index]["top"], index)
-        )
-        rows.append(list(members))
-        for index in members:
-            row_of[index] = row_index
-            order.append(index)
-    return _V2Record(
-        "orderedLines",
-        {"lines": lines, "rows": rows, "order": order, "rowOf": row_of},
-    )
-
-
 def _v2_extract_ordered_from_value(value):
     if isinstance(value, _V2Record) and value.kind == "orderedLines":
         return value
@@ -6090,7 +6120,7 @@ def _v2_extract_ordered_from_value(value):
                 key in item for key in ("text", "left", "top", "right", "bottom")
             ):
                 lines.append(item)
-        return _v2_make_geo_ordered(lines)
+        return _v2_make_ordered(lines)
     return None
 
 
@@ -6946,11 +6976,11 @@ def _v2_rule_is_active(rule, ctx, defs, pack):
     return _v2_eval_when(rule.get("when") or {}, ctx, {})
 
 
-def _v2_eval_rule_body(rule, pack, ctx, defs, version_unknown):
+def _v2_eval_rule_body(rule, pack, ctx, defs, version_unknown, start_step=0):
     frame = {}
     try:
         matched = _v2_eval_step_sequence(
-            rule.get("steps", []),
+            rule.get("steps", [])[start_step:],
             rule,
             pack,
             ctx,
@@ -6991,6 +7021,27 @@ def _v2_version_constraint(rule):
         "codes_any": [],
         "exclude_codes": [],
     }
+
+
+def _v2_ocr_probe_len(rule):
+    count = 0
+    for step in rule.get("steps", []):
+        if not isinstance(step, dict) or step.get("op") != "validate":
+            break
+        if step.get("onFail", "continue") != "continue":
+            break
+        reason = step.get("reason")
+        if reason is not None and reason != "ocr:FailedPage":
+            break
+        checks = step.get("checks")
+        if not isinstance(checks, list) or not all(
+            isinstance(check, dict)
+            and check.get("kind") in ("present", "absent")
+            for check in checks
+        ):
+            break
+        count += 1
+    return count
 
 
 def _v2_version_tier(constraint):
@@ -7214,18 +7265,37 @@ def _v2_matched_output(
     cleared_text=None,
 ):
     matched_min_conf = ctx.min_conf_permille()
-    if (
-        cleared_reason is None
-        and ctx.mode == "a11y"
-        and match["page"] == "BillDetail"
-    ):
+    keep_account = ctx.package in _V2_ACCOUNT_HINT_KEEP_PACKAGES
+    if cleared_reason is None and ctx.mode == "a11y":
         texts = ctx.texts
-        if _v2_detail_stale(texts, ctx):
+        detail_like = match["page"] == "BillDetail" or any(
+            "收款详情" in text for text in texts
+        )
+        detail_stale = (
+            (keep_account and detail_like)
+            or (not keep_account and match["page"] == "BillDetail")
+        ) and _v2_detail_stale(texts, ctx)
+        refund_ignored = (
+            keep_account
+            and match["page"] == "BillDetail"
+            and _v2_refund_marker(texts)
+        )
+        if detail_stale:
             cleared_reason = "detail_stale"
-        elif _v2_refund_marker(texts):
+        elif refund_ignored:
             cleared_reason = "ignored_page"
             cleared_text = "refund_marker"
     if cleared_reason is not None:
+        hints = _v2_match_hints(match)
+        for key in (
+            "merchant",
+            "targetAccountName",
+            "categoryName",
+            "orderId",
+        ):
+            hints[key] = None
+        if not keep_account:
+            hints["accountName"] = None
         return _v2_output(
             ctx,
             "matched",
@@ -7235,7 +7305,7 @@ def _v2_matched_output(
             page=match["page"],
             version_unknown=match["version_unknown"],
             draft=None,
-            hints=_v2_match_hints(match),
+            hints=hints,
             diag_rule_id=match["rule_id"] if ctx.mode == "ocr" else None,
             diag_error=None,
             reason_code=cleared_reason,
@@ -7483,15 +7553,6 @@ def _v2_eval_non_ocr(ordered_packs, ctx, overrides):
         ctx.defs = defs
         ctx.budget.begin_pack()
         try:
-            if ctx.mode == "a11y" and any(
-                "收款详情" in text for text in ctx.texts
-            ):
-                if _v2_detail_stale(ctx.texts, ctx):
-                    return _v2_no_match_output(ctx, "detail_stale")
-                if _v2_refund_marker(ctx.texts):
-                    return _v2_no_match_output(
-                        ctx, "ignored_page", "refund_marker"
-                    )
             for app in pack.get("apps", []):
                 if not any(
                     _package_matches(spec, ctx.package)
@@ -7557,6 +7618,19 @@ def _v2_eval_ocr(ordered_packs, ctx, overrides):
                     try:
                         if not _v2_rule_is_active(rule, ctx, defs, pack):
                             continue
+                        probe_len = _v2_ocr_probe_len(rule)
+                        probe_failure = None
+                        for probe_step in rule.get("steps", [])[:probe_len]:
+                            try:
+                                _v2_step_validate(probe_step, ctx, {})
+                            except _V2Failure as failure:
+                                probe_failure = failure
+                                break
+                        if probe_failure is not None:
+                            ctx.pending_slots.append(
+                                _v2_ocr_failure_slot(probe_failure)
+                            )
+                            continue
                         constraint = _v2_version_constraint(rule)
                         if ignore_version:
                             version_unknown = False
@@ -7575,7 +7649,12 @@ def _v2_eval_ocr(ordered_packs, ctx, overrides):
                         else:
                             version_unknown = False
                         outcome = _v2_eval_rule_body(
-                            rule, pack, ctx, defs, version_unknown
+                            rule,
+                            pack,
+                            ctx,
+                            defs,
+                            version_unknown,
+                            start_step=probe_len,
                         )
                     except _V2BudgetError as exc:
                         if exc.scope != "rule":
