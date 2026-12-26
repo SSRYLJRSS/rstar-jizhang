@@ -259,7 +259,7 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeOnE
         extra_ali_activities: crate::rules::bridge_wiring::extra_ali_activities(&rules),
     };
     let candidates = rstar_autoparse::RuleCandidates {
-        builtin: Some(&rules),
+        compat_rules: Some(&rules),
         subscriptions: &packs,
         preferred_pack_id: preferred_pack.as_deref(),
     };
@@ -462,7 +462,6 @@ pub extern "system" fn Java_com_cxincx_rstar_AutoOcr_nativeOnOcr<'local>(
     let preferred_pack =
         rstar_autoparse::source_priority::preferred_pack_id(&source_prefs.preferred, &pkg);
     let candidates = rstar_autoparse::ocr::OcrCandidates {
-        builtin: rstar_autoparse::ocr::OCR_RULES,
         subscriptions: &packs,
         preferred_pack_id: preferred_pack.as_deref(),
     };

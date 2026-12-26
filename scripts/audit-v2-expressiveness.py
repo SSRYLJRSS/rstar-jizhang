@@ -242,12 +242,11 @@ fn main() {
     let pack = compile_pack(&pack_json).expect("compile_pack failed");
     let subs = [pack];
     let rcands = RuleCandidates {
-        builtin: None,
+        compat_rules: None,
         subscriptions: &subs,
         preferred_pack_id: None,
     };
     let ocands = OcrCandidates {
-        builtin: &[],
         subscriptions: &subs,
         preferred_pack_id: None,
     };

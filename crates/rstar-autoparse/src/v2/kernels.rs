@@ -1,8 +1,7 @@
 //! rule-pack-v2 14 个自包含冻结内核与通知闸门词表（规范 §7.1–§7.15）。
 //!
 //! 全部实现均为纯确定性整数/字面逻辑（无 regex、无浮点、无 IO、无 `unwrap`/`expect`），
-//! 与内置 `wechat.rs` / `alipay.rs` / `others.rs` / `common.rs` / `mapping.rs` /
-//! `ocr.rs` / `lib.rs` 解耦，以便 V2-7 移除内置规则后仍保持冻结语义。
+//! 自包含实现，不依赖内置规则源，冻结语义与历史 golden 对齐。
 //!
 //! 零值冻结约定：
 //! - `bare_cents` / `notification_amount` / `ocr_signed_amount` / `group_total`：0 元返回 `Ok(None)`。
@@ -641,7 +640,7 @@ fn currency_amount(s: &str) -> Option<i64> {
 // §7.1–§7.14 共 14 个冻结内核
 // ---------------------------------------------------------------------------
 
-/// #1 `bareCents`（§7.1，对应 `wechat.rs::bare_cents`）：
+/// #1 `bareCents`（§7.1）：
 /// 整节点 `trim` 后恰匹配 `^\d+\.\d{2}$` 且严格 `> 0`；`0.00` / `-1.00` 返回 `Ok(None)`。
 pub(crate) fn bare_cents(text: &str, budget: &mut Budget) -> Result<Option<i64>, BudgetScope> {
     budget.charge(1)?;
@@ -691,7 +690,7 @@ pub(crate) fn dot_two(
     Ok(Some(if neg && cents > 0 { -cents } else { cents }))
 }
 
-/// #3 `builtinMoney`（§7.3，对应 `alipay.rs::find_amount`）：
+/// #3 `builtinMoney`（§7.3）：
 /// 5 步（层 0–4）。凡命中返回层的 0 元均返回 `Ok(Some(0))`（由 `emit` 拒 0），
 /// 仅完全无候选返回 `Ok(None)`。
 pub(crate) fn builtin_money(
@@ -774,7 +773,7 @@ pub(crate) fn builtin_money(
     Ok(zero)
 }
 
-/// #4 `notificationAmount`（§7.4，对应 `lib.rs::notification_amount`）：
+/// #4 `notificationAmount`（§7.4）：
 /// 3 层（标签 → ¥/￥ → 带小数数字），不含 `$`，各层要求 `|parse_amount| > 0`。
 pub(crate) fn notification_amount(
     texts: &[String],
@@ -877,7 +876,7 @@ fn extract_number_raw(text: &str) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
-/// #5 `extractNumber`（§7.5，对应 `others.rs::extract_number`）：
+/// #5 `extractNumber`（§7.5）：
 /// 去 `,` 后首个 `\d+\.\d+`，否则首个 `\d+`；无符号、无上限。
 /// 单次调用固定记账 1 单位。
 pub(crate) fn extract_number(
@@ -896,7 +895,7 @@ fn to_cents_raw(text: &str) -> Option<i64> {
     }
 }
 
-/// #6 `toCents`（§7.6，对应 `others.rs::to_cents`）：
+/// #6 `toCents`（§7.6）：
 /// `is_amount_text`（含 `DEFAULT_MAX_ABS_CENTS`）+ `.abs()`；`"0.00"` / `"0"` 返回 `Ok(Some(0))`。
 /// 单次调用固定记账 1 单位。
 pub(crate) fn to_cents(text: &str, budget: &mut Budget) -> Result<Option<i64>, BudgetScope> {
@@ -904,7 +903,7 @@ pub(crate) fn to_cents(text: &str, budget: &mut Budget) -> Result<Option<i64>, B
     Ok(to_cents_raw(text))
 }
 
-/// #7 `ocrSignedAmount`（§7.7，对应 `ocr.rs::extract_signed_amount`）：
+/// #7 `ocrSignedAmount`（§7.7）：
 /// 全角归一、无上限；`total <= 0` 或任意整数溢出均返回 `Ok(None)`（`missing`，不触发 `number_overflow`）。
 pub(crate) fn ocr_signed_amount(
     text: &str,
@@ -1001,7 +1000,7 @@ pub(crate) fn ocr_signed_amount(
     Ok(Some((total, sign)))
 }
 
-/// #8 `groupTotal`（§7.8，对应 `wechat.rs::group_total`）：
+/// #8 `groupTotal`（§7.8）：
 /// `count > 0`、`amount_cents > 0`；`"1个红包共0.00元"` 返回 `Ok(None)`。
 pub(crate) fn group_total(
     text: &str,
@@ -1037,7 +1036,7 @@ pub(crate) fn group_total(
         .map(|amount| (count, amount)))
 }
 
-/// #9 `ocrOrderId`（§7.9，对应 `ocr.rs::normalize_order_value`）：
+/// #9 `ocrOrderId`（§7.9）：
 /// 全角归一、忽略空白与 `-`、纯 ASCII 数字且长度 `>= 8`。
 pub(crate) fn ocr_order_id_str(
     raw: &str,
@@ -1059,7 +1058,7 @@ pub(crate) fn ocr_order_id_str(
     Ok((digits.len() >= 8).then_some(digits))
 }
 
-/// #10 `merchantGuess`（§7.10，对应 `lib.rs::merchant_guess`）：
+/// #10 `merchantGuess`（§7.10）：
 /// 前 8 节点、跳过 `METHOD_KEYS` 下一非空节点/金额/`NOISE_KEYS`/等于 `account_name`、≤ 20 标量。
 pub(crate) fn merchant_guess(
     texts: &[String],
@@ -1096,7 +1095,7 @@ pub(crate) fn merchant_guess(
     Ok(None)
 }
 
-/// #11 `packetSender`（§7.11，对应 `wechat.rs::packet_sender`）：
+/// #11 `packetSender`（§7.11）：
 /// 首个 `trim()` 后以 `"的红包"` 结尾且前缀非空的节点。
 pub(crate) fn packet_sender(
     texts: &[String],
@@ -1118,7 +1117,7 @@ pub(crate) fn unionpay_mixed_node(node: &str) -> bool {
     node.contains("交易") && node.contains("状态") && node.contains("时间")
 }
 
-/// #12 `unionpaySplitNode`（§7.12，对应 `others.rs::unionpay_split_node`）：
+/// #12 `unionpaySplitNode`（§7.12）：
 /// 顺序敏感 25 字段 `replace(f, " " + f)` + `split(' ')` + `skipNext`。
 pub(crate) fn unionpay_split_node(
     node: &str,
@@ -1186,7 +1185,7 @@ pub(crate) fn unionpay_split_node(
     Ok(st)
 }
 
-/// #13 `pddSplitPay`（§7.13，对应 `others.rs::pdd_split_pay`）：
+/// #13 `pddSplitPay`（§7.13）：
 /// 2 行 `名称：¥金额` → `{ multi: true, account: None }`；单行原样保留。
 pub(crate) fn pdd_split_pay(
     texts: &[String],
@@ -1412,7 +1411,7 @@ mod tests {
                 .unwrap(),
             None
         );
-        // 第 3 层首候选短路：0.00 后跟正数仍返回 None（对齐 lib.rs::amount_substring）
+        // 第 3 层首候选短路：0.00 后跟正数仍返回 None（与历史冻结语义一致）
         assert_eq!(
             notification_amount(&["支付成功".into(), "0.00".into(), "23.45".into()], &mut b)
                 .unwrap(),

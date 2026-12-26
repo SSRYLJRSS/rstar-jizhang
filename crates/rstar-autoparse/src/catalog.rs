@@ -244,7 +244,7 @@ pub fn active_watched_packages() -> Vec<&'static str> {
     out
 }
 
-/// 内置通知可放行包（活跃包中既有 `notification_allowed` 覆盖的集合）。
+/// 系统通知监听的默认活跃包集合。
 pub fn builtin_notice_packages() -> Vec<&'static str> {
     vec![
         "com.tencent.mm",
@@ -258,45 +258,7 @@ pub fn builtin_notice_packages() -> Vec<&'static str> {
     ]
 }
 
-/// 规则版本约束摘要。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VersionSpec {
-    /// 无版本约束。
-    Any,
-    /// versionName 前缀（只声明时校验）。
-    Prefix(&'static str),
-}
-
-impl VersionSpec {
-    /// `RuleVersionDto.kind` 稳定值。
-    pub fn kind(self) -> &'static str {
-        match self {
-            VersionSpec::Any => "none",
-            VersionSpec::Prefix(_) => "prefix",
-        }
-    }
-
-    /// 前缀原文（仅 Prefix）。
-    pub fn prefix(self) -> Option<&'static str> {
-        match self {
-            VersionSpec::Any => None,
-            VersionSpec::Prefix(p) => Some(p),
-        }
-    }
-}
-
-/// 场景内单条候选规则元数据。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RuleMeta {
-    /// 稳定规则 id。
-    pub rule_id: &'static str,
-    /// 声明方式。
-    pub mode: RuleMode,
-    /// 版本约束。
-    pub version: VersionSpec,
-}
-
-/// 内置场景目录条目。
+/// 已知场景词表条目（不含内置规则/方式声明）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SceneSpec {
     /// 稳定 scene_id。
@@ -305,294 +267,154 @@ pub struct SceneSpec {
     pub app_key: &'static str,
     /// l10n 键（Rust 不写中文）。
     pub name_key: &'static str,
-    /// 场景声明的方式（非空）。
-    pub modes: &'static [RuleMode],
-    /// 候选规则元数据。
-    pub rules: &'static [RuleMeta],
 }
 
-const M_A11Y: RuleMode = RuleMode::A11y;
-const M_NOTICE: RuleMode = RuleMode::Notice;
-const M_OCR: RuleMode = RuleMode::Ocr;
-const V_ANY: VersionSpec = VersionSpec::Any;
-const V_WECHAT_OCR: VersionSpec = VersionSpec::Prefix("8.0.");
-
-const fn meta(rule_id: &'static str, mode: RuleMode, version: VersionSpec) -> RuleMeta {
-    RuleMeta {
-        rule_id,
-        mode,
-        version,
-    }
-}
-
-static WECHAT_PAY_RULES: &[RuleMeta] = &[
-    meta("wechat.a11y.pay_success", M_A11Y, V_ANY),
-    meta("wechat.notice.pay_success", M_NOTICE, V_ANY),
-    meta("wechat.ocr.pay_detail", M_OCR, V_WECHAT_OCR),
-    meta("wechat.ocr.pay_detail_en", M_OCR, V_WECHAT_OCR),
-];
-static WECHAT_RECEIVE_RULES: &[RuleMeta] = &[
-    meta("wechat.a11y.receive", M_A11Y, V_ANY),
-    meta("wechat.notice.receive", M_NOTICE, V_ANY),
-    meta("wechat.ocr.receive_detail_en", M_OCR, V_WECHAT_OCR),
-];
-static WECHAT_RP_RECEIVE_RULES: &[RuleMeta] =
-    &[meta("wechat.a11y.red_packet_receive", M_A11Y, V_ANY)];
-static WECHAT_RP_SEND_RULES: &[RuleMeta] = &[meta("wechat.a11y.red_packet_send", M_A11Y, V_ANY)];
-static WECHAT_TRANSFER_RULES: &[RuleMeta] = &[meta("wechat.a11y.transfer", M_A11Y, V_ANY)];
-static WECHAT_BILL_RULES: &[RuleMeta] = &[
-    meta("wechat.a11y.bill_detail", M_A11Y, V_ANY),
-    meta("wechat.ocr.bill_detail", M_OCR, V_WECHAT_OCR),
-];
-static WECHAT_MERCHANT_RULES: &[RuleMeta] =
-    &[meta("wechat.ocr.merchant_transfer", M_OCR, V_WECHAT_OCR)];
-
-static ALIPAY_PAY_RULES: &[RuleMeta] = &[
-    meta("alipay.a11y.pay_success", M_A11Y, V_ANY),
-    meta("alipay.notice.pay_success", M_NOTICE, V_ANY),
-];
-static ALIPAY_TRANSFER_RULES: &[RuleMeta] = &[meta("alipay.a11y.transfer", M_A11Y, V_ANY)];
-static ALIPAY_BILL_RULES: &[RuleMeta] = &[meta("alipay.a11y.bill_detail", M_A11Y, V_ANY)];
-static ALIPAY_RECEIVE_RULES: &[RuleMeta] = &[meta("alipay.notice.receive", M_NOTICE, V_ANY)];
-static ALIPAY_OCR_RULES: &[RuleMeta] = &[meta("alipay.ocr.bill_detail", M_OCR, V_ANY)];
-
-static JD_PAY_RULES: &[RuleMeta] = &[
-    meta("jd.a11y.pay_success", M_A11Y, V_ANY),
-    meta("jd.notice.pay_success", M_NOTICE, V_ANY),
-];
-static JD_BILL_RULES: &[RuleMeta] = &[meta("jd.a11y.bill_detail", M_A11Y, V_ANY)];
-static JD_RECEIVE_RULES: &[RuleMeta] = &[meta("jd.notice.receive", M_NOTICE, V_ANY)];
-
-static MEITUAN_BILL_RULES: &[RuleMeta] = &[
-    meta("meituan.a11y.bill_detail", M_A11Y, V_ANY),
-    meta("meituan.notice.bill_detail", M_NOTICE, V_ANY),
-];
-static MEITUAN_RECEIVE_RULES: &[RuleMeta] = &[meta("meituan.notice.receive", M_NOTICE, V_ANY)];
-
-static TAOBAO_PAY_RULES: &[RuleMeta] = &[meta("taobao.a11y.pay_success", M_A11Y, V_ANY)];
-static DOUYIN_PAY_RULES: &[RuleMeta] = &[meta("douyin.a11y.pay_success", M_A11Y, V_ANY)];
-static DOUYIN_BILL_RULES: &[RuleMeta] = &[meta("douyin.a11y.bill_detail", M_A11Y, V_ANY)];
-static DOUYIN_RECEIVE_RULES: &[RuleMeta] = &[meta("douyin.notice.receive", M_NOTICE, V_ANY)];
-static PDD_BILL_RULES: &[RuleMeta] = &[meta("pdd.a11y.bill_detail", M_A11Y, V_ANY)];
-static DCEP_PAY_RULES: &[RuleMeta] = &[meta("dcep.a11y.pay_success", M_A11Y, V_ANY)];
-static DCEP_BILL_RULES: &[RuleMeta] = &[meta("dcep.a11y.bill_detail", M_A11Y, V_ANY)];
-static UNIONPAY_PAY_RULES: &[RuleMeta] = &[meta("unionpay.a11y.pay_success", M_A11Y, V_ANY)];
-static UNIONPAY_BILL_RULES: &[RuleMeta] = &[meta("unionpay.a11y.bill_detail", M_A11Y, V_ANY)];
-static MYBANK_PAY_RULES: &[RuleMeta] = &[meta("mybank.a11y.pay_success", M_A11Y, V_ANY)];
-static MYBANK_TRANSFER_RULES: &[RuleMeta] = &[meta("mybank.a11y.transfer", M_A11Y, V_ANY)];
-static MYBANK_BILL_RULES: &[RuleMeta] = &[meta("mybank.a11y.bill_detail", M_A11Y, V_ANY)];
-
-const MODES_ALL: &[RuleMode] = &[M_A11Y, M_NOTICE, M_OCR];
-const MODES_A11Y_NOTICE: &[RuleMode] = &[M_A11Y, M_NOTICE];
-const MODES_A11Y_ONLY: &[RuleMode] = &[M_A11Y];
-const MODES_NOTICE_ONLY: &[RuleMode] = &[M_NOTICE];
-const MODES_A11Y_OCR: &[RuleMode] = &[M_A11Y, M_OCR];
-const MODES_OCR_ONLY: &[RuleMode] = &[M_OCR];
-
-/// 内置场景目录。
+/// 已知场景词表（供订阅场景对照 l10n 键与合法性检查）。
 pub static SCENES: &[SceneSpec] = &[
     SceneSpec {
         id: "wechat.pay_success",
         app_key: "wechat",
         name_key: "autoSceneWechatPaySuccess",
-        modes: MODES_ALL,
-        rules: WECHAT_PAY_RULES,
     },
     SceneSpec {
         id: "wechat.receive",
         app_key: "wechat",
         name_key: "autoSceneWechatReceive",
-        modes: MODES_ALL,
-        rules: WECHAT_RECEIVE_RULES,
     },
     SceneSpec {
         id: "wechat.red_packet_receive",
         app_key: "wechat",
         name_key: "autoSceneWechatRedPacketReceive",
-        modes: MODES_A11Y_ONLY,
-        rules: WECHAT_RP_RECEIVE_RULES,
     },
     SceneSpec {
         id: "wechat.red_packet_send",
         app_key: "wechat",
         name_key: "autoSceneWechatRedPacketSend",
-        modes: MODES_A11Y_ONLY,
-        rules: WECHAT_RP_SEND_RULES,
     },
     SceneSpec {
         id: "wechat.transfer",
         app_key: "wechat",
         name_key: "autoSceneWechatTransfer",
-        modes: MODES_A11Y_ONLY,
-        rules: WECHAT_TRANSFER_RULES,
     },
     SceneSpec {
         id: "wechat.bill_detail",
         app_key: "wechat",
         name_key: "autoSceneWechatBillDetail",
-        modes: MODES_A11Y_OCR,
-        rules: WECHAT_BILL_RULES,
     },
     SceneSpec {
         id: "wechat.merchant_transfer",
         app_key: "wechat",
         name_key: "autoSceneWechatMerchantTransfer",
-        modes: MODES_OCR_ONLY,
-        rules: WECHAT_MERCHANT_RULES,
     },
     SceneSpec {
         id: "alipay.pay_success",
         app_key: "alipay",
         name_key: "autoSceneAlipayPaySuccess",
-        modes: MODES_A11Y_NOTICE,
-        rules: ALIPAY_PAY_RULES,
     },
     SceneSpec {
         id: "alipay.transfer",
         app_key: "alipay",
         name_key: "autoSceneAlipayTransfer",
-        modes: MODES_A11Y_ONLY,
-        rules: ALIPAY_TRANSFER_RULES,
     },
     SceneSpec {
         id: "alipay.bill_detail",
         app_key: "alipay",
         name_key: "autoSceneAlipayBillDetail",
-        modes: MODES_A11Y_ONLY,
-        rules: ALIPAY_BILL_RULES,
     },
     SceneSpec {
         id: "alipay.receive",
         app_key: "alipay",
         name_key: "autoSceneAlipayReceive",
-        modes: MODES_NOTICE_ONLY,
-        rules: ALIPAY_RECEIVE_RULES,
     },
     SceneSpec {
         id: "alipay.ocr_detail",
         app_key: "alipay",
         name_key: "autoSceneAlipayOcrDetail",
-        modes: MODES_OCR_ONLY,
-        rules: ALIPAY_OCR_RULES,
     },
     SceneSpec {
         id: "jd.pay_success",
         app_key: "jd",
         name_key: "autoSceneJdPaySuccess",
-        modes: MODES_A11Y_NOTICE,
-        rules: JD_PAY_RULES,
     },
     SceneSpec {
         id: "jd.bill_detail",
         app_key: "jd",
         name_key: "autoSceneJdBillDetail",
-        modes: MODES_A11Y_ONLY,
-        rules: JD_BILL_RULES,
     },
     SceneSpec {
         id: "jd.receive",
         app_key: "jd",
         name_key: "autoSceneJdReceive",
-        modes: MODES_NOTICE_ONLY,
-        rules: JD_RECEIVE_RULES,
     },
     SceneSpec {
         id: "meituan.bill_detail",
         app_key: "meituan",
         name_key: "autoSceneMeituanBillDetail",
-        modes: MODES_A11Y_NOTICE,
-        rules: MEITUAN_BILL_RULES,
     },
     SceneSpec {
         id: "meituan.receive",
         app_key: "meituan",
         name_key: "autoSceneMeituanReceive",
-        modes: MODES_NOTICE_ONLY,
-        rules: MEITUAN_RECEIVE_RULES,
     },
     SceneSpec {
         id: "taobao.pay_success",
         app_key: "taobao",
         name_key: "autoSceneTaobaoPaySuccess",
-        modes: MODES_A11Y_ONLY,
-        rules: TAOBAO_PAY_RULES,
     },
     SceneSpec {
         id: "douyin.pay_success",
         app_key: "douyin",
         name_key: "autoSceneDouyinPaySuccess",
-        modes: MODES_A11Y_ONLY,
-        rules: DOUYIN_PAY_RULES,
     },
     SceneSpec {
         id: "douyin.bill_detail",
         app_key: "douyin",
         name_key: "autoSceneDouyinBillDetail",
-        modes: MODES_A11Y_ONLY,
-        rules: DOUYIN_BILL_RULES,
     },
     SceneSpec {
         id: "douyin.receive",
         app_key: "douyin",
         name_key: "autoSceneDouyinReceive",
-        modes: MODES_NOTICE_ONLY,
-        rules: DOUYIN_RECEIVE_RULES,
     },
     SceneSpec {
         id: "pdd.bill_detail",
         app_key: "pdd",
         name_key: "autoScenePddBillDetail",
-        modes: MODES_A11Y_ONLY,
-        rules: PDD_BILL_RULES,
     },
     SceneSpec {
         id: "dcep.pay_success",
         app_key: "dcep",
         name_key: "autoSceneDcepPaySuccess",
-        modes: MODES_A11Y_ONLY,
-        rules: DCEP_PAY_RULES,
     },
     SceneSpec {
         id: "dcep.bill_detail",
         app_key: "dcep",
         name_key: "autoSceneDcepBillDetail",
-        modes: MODES_A11Y_ONLY,
-        rules: DCEP_BILL_RULES,
     },
     SceneSpec {
         id: "unionpay.pay_success",
         app_key: "unionpay",
         name_key: "autoSceneUnionpayPaySuccess",
-        modes: MODES_A11Y_ONLY,
-        rules: UNIONPAY_PAY_RULES,
     },
     SceneSpec {
         id: "unionpay.bill_detail",
         app_key: "unionpay",
         name_key: "autoSceneUnionpayBillDetail",
-        modes: MODES_A11Y_ONLY,
-        rules: UNIONPAY_BILL_RULES,
     },
     SceneSpec {
         id: "mybank.pay_success",
         app_key: "mybank",
         name_key: "autoSceneMybankPaySuccess",
-        modes: MODES_A11Y_ONLY,
-        rules: MYBANK_PAY_RULES,
     },
     SceneSpec {
         id: "mybank.transfer",
         app_key: "mybank",
         name_key: "autoSceneMybankTransfer",
-        modes: MODES_A11Y_ONLY,
-        rules: MYBANK_TRANSFER_RULES,
     },
     SceneSpec {
         id: "mybank.bill_detail",
         app_key: "mybank",
         name_key: "autoSceneMybankBillDetail",
-        modes: MODES_A11Y_ONLY,
-        rules: MYBANK_BILL_RULES,
     },
 ];
 
@@ -753,16 +575,6 @@ pub fn scene_spec(id: &str) -> Option<&'static SceneSpec> {
     SCENES.iter().find(|scene| scene.id == id)
 }
 
-/// 是否为内置场景 id。
-pub fn is_builtin_scene_id(id: &str) -> bool {
-    scene_spec(id).is_some()
-}
-
-/// 内置场景是否声明某方式。
-pub fn builtin_scene_declares_mode(scene_id: &str, mode: RuleMode) -> bool {
-    scene_spec(scene_id).is_some_and(|scene| scene.modes.contains(&mode))
-}
-
 /// 某 canonical 应用的内置场景列表。
 pub fn scenes_for_app(app_key: &'static str) -> impl Iterator<Item = &'static SceneSpec> {
     SCENES.iter().filter(move |scene| scene.app_key == app_key)
@@ -890,22 +702,15 @@ mod tests {
     }
 
     #[test]
-    fn scene_ids_unique_and_modes_declared() {
+    fn scene_ids_unique_and_named() {
         let mut ids = Vec::new();
         for scene in SCENES {
             assert!(!ids.contains(&scene.id), "duplicate scene {}", scene.id);
             ids.push(scene.id);
-            assert!(!scene.modes.is_empty());
             assert!(!scene.name_key.is_empty());
             assert!(canonical_app(scene.app_key).is_some());
-            for rule in scene.rules {
-                assert!(
-                    scene.modes.contains(&rule.mode),
-                    "rule {} mode not declared in {}",
-                    rule.rule_id,
-                    scene.id
-                );
-            }
+            assert!(SceneId::builtin_from_str(scene.id).is_some());
+            assert!(is_valid_scene_id(scene.id));
         }
         assert_eq!(
             SceneId::builtin_from_str("wechat.pay_success"),

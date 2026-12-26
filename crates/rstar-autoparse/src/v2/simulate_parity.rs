@@ -81,7 +81,7 @@ fn v2_simulate_parity_validate_stop_runs_before_post_gate() {
     );
     let subs = [pack];
     let cands = RuleCandidates {
-        builtin: None,
+        compat_rules: None,
         subscriptions: &subs,
         preferred_pack_id: None,
     };
@@ -158,7 +158,7 @@ fn v2_simulate_parity_post_gate_stale_and_refund_override_block_priority() {
     );
     let subs = [pack];
     let cands = RuleCandidates {
-        builtin: None,
+        compat_rules: None,
         subscriptions: &subs,
         preferred_pack_id: None,
     };
@@ -256,7 +256,6 @@ fn v2_simulate_parity_ocr_tokens_aggregation_and_non_amount_ambiguity() {
     ];
     let subs = [pack_amb];
     let cands = OcrCandidates {
-        builtin: &[],
         subscriptions: &subs,
         preferred_pack_id: None,
     };
@@ -304,7 +303,6 @@ fn v2_simulate_parity_ocr_tokens_aggregation_and_non_amount_ambiguity() {
     );
     let subs_tok = [pack_stop_tok];
     let cands_tok = OcrCandidates {
-        builtin: &[],
         subscriptions: &subs_tok,
         preferred_pack_id: None,
     };
@@ -333,7 +331,6 @@ fn v2_simulate_parity_ocr_tokens_aggregation_and_non_amount_ambiguity() {
     );
     let subs_blk = [pack_blk];
     let cands_blk = OcrCandidates {
-        builtin: &[],
         subscriptions: &subs_blk,
         preferred_pack_id: None,
     };
@@ -359,7 +356,7 @@ fn v2_simulate_parity_ocr_tokens_aggregation_and_non_amount_ambiguity() {
 }
 
 #[test]
-fn v2_simulate_parity_notice_category_override_and_stop_skips_builtin() {
+fn v2_simulate_parity_notice_category_override_and_stop() {
     let pack = pack_from_json(
         r#"{
           "schema": 2, "id": "sub.notice.stop", "name": "NS", "version": 1, "minEngine": 2,
@@ -384,17 +381,17 @@ fn v2_simulate_parity_notice_category_override_and_stop_skips_builtin() {
         extra_ali_activities: Vec::new(),
         category_overrides: vec![("咖啡".into(), vec!["星巴克".into()])],
     };
-    // 使用 builtin 可直接命中的通知文案，先证明无 v2 包时 builtin 确实会产出 Matched(1200)
+    // 零订阅时兼容覆盖不含任何规则，公告文案不得产出草稿（ADR-0101）。
     let texts = vec![
         "微信支付".to_string(),
         "阻断通知 支付成功 12.00元".to_string(),
     ];
     let cands_no_sub = RuleCandidates {
-        builtin: Some(&rules),
+        compat_rules: Some(&rules),
         subscriptions: &[],
         preferred_pack_id: None,
     };
-    let (builtin_out, builtin_diag) = parse_notification_candidates_with_diag(
+    let (no_sub_out, no_sub_diag) = parse_notification_candidates_with_diag(
         "com.tencent.mm",
         &texts,
         1_760_000_000_000,
@@ -403,13 +400,15 @@ fn v2_simulate_parity_notice_category_override_and_stop_skips_builtin() {
         &cands_no_sub,
         &Overrides::empty(),
     );
-    assert_eq!(builtin_out.draft.unwrap().amount, 1200);
-    assert_eq!(builtin_diag.outcome, "matched");
+    assert_eq!(no_sub_out.page, PageKind::Unknown);
+    assert!(no_sub_out.draft.is_none());
+    assert_eq!(no_sub_diag.outcome, "no_match");
+    assert_eq!(no_sub_diag.reason_code, Some(ReasonCode::NoRuleMatched));
 
-    // 接入 v2 stop 包后必须跳过该可命中 builtin 并返回 stopped
+    // 接入 v2 stop 包后必须返回 stopped，不得静默落成普通无规则。
     let subs = [pack];
     let cands = RuleCandidates {
-        builtin: Some(&rules),
+        compat_rules: Some(&rules),
         subscriptions: &subs,
         preferred_pack_id: None,
     };
@@ -454,7 +453,7 @@ fn v2_simulate_parity_extra_activities_over_256_isolated_fail_closed() {
         category_overrides: Vec::new(),
     };
     let cands = RuleCandidates {
-        builtin: Some(&rules),
+        compat_rules: Some(&rules),
         subscriptions: &subs,
         preferred_pack_id: None,
     };
@@ -496,7 +495,6 @@ fn v2_simulate_parity_ocr_builtin_error_aggregation_b3() {
     ];
     let subs_m = [pack_multi];
     let cands_m = OcrCandidates {
-        builtin: crate::ocr::OCR_RULES,
         subscriptions: &subs_m,
         preferred_pack_id: None,
     };
@@ -542,7 +540,6 @@ fn v2_simulate_parity_ocr_builtin_error_aggregation_b3() {
     ];
     let subs_na = [pack_no_amt];
     let cands_na = OcrCandidates {
-        builtin: crate::ocr::OCR_RULES,
         subscriptions: &subs_na,
         preferred_pack_id: None,
     };
@@ -606,7 +603,6 @@ fn v2_simulate_parity_ocr_priority6_first_failure_wins_same_and_cross_pack_b4() 
     );
     let subs_same = [same_pack];
     let cands_same = OcrCandidates {
-        builtin: &[],
         subscriptions: &subs_same,
         preferred_pack_id: None,
     };
@@ -652,7 +648,6 @@ fn v2_simulate_parity_ocr_priority6_first_failure_wins_same_and_cross_pack_b4() 
     );
     let subs_cross = [pack1, pack2];
     let cands_cross = OcrCandidates {
-        builtin: &[],
         subscriptions: &subs_cross,
         preferred_pack_id: Some("sub.ocr.b4.p1"),
     };
@@ -662,7 +657,7 @@ fn v2_simulate_parity_ocr_priority6_first_failure_wins_same_and_cross_pack_b4() 
 }
 
 #[test]
-fn v2_simulate_parity_cross_pack_event_budget_exhausted_skips_rest_and_builtin_b1_b5() {
+fn v2_simulate_parity_cross_pack_event_budget_exhausted_skips_rest_b1_b5() {
     fn build_heavy_pack(id: &str, mode: &str, src: &str) -> V1RulePack {
         let mut atoms = Vec::with_capacity(16);
         for _ in 0..15 {
@@ -741,23 +736,20 @@ fn v2_simulate_parity_cross_pack_event_budget_exhausted_skips_rest_and_builtin_b
         .iter()
         .any(|e| e.budget_scope == Some(crate::v2::BudgetScope::Event)));
 
-    // 2. B1 公共入口验证（a11y）：Event 耗尽后跳过余下包与可命中 builtin
-    let builtin = Ruleset::builtin();
+    // 2. B1 公共入口验证（a11y）：Event 耗尽后跳过余下包，且无内置兜底可回退。
+    let compat = Ruleset::builtin();
     let cands_no_sub = RuleCandidates {
-        builtin: Some(&builtin),
+        compat_rules: Some(&compat),
         subscriptions: &[],
         preferred_pack_id: None,
     };
-    assert_eq!(
-        parse_a11y_candidates_with_diag(pi, &cands_no_sub, &Overrides::empty())
-            .0
-            .draft
-            .unwrap()
-            .amount,
-        2500
-    );
+    let (out_no_sub, diag_no_sub) =
+        parse_a11y_candidates_with_diag(pi, &cands_no_sub, &Overrides::empty());
+    assert_eq!(out_no_sub.page, PageKind::Unknown);
+    assert!(out_no_sub.draft.is_none());
+    assert_eq!(diag_no_sub.reason_code, Some(ReasonCode::NoRuleMatched));
     let cands_a11y = RuleCandidates {
-        builtin: Some(&builtin),
+        compat_rules: Some(&compat),
         subscriptions: &packs,
         preferred_pack_id: None,
     };
@@ -771,7 +763,7 @@ fn v2_simulate_parity_cross_pack_event_budget_exhausted_skips_rest_and_builtin_b
     assert!(diag_a.budget_exceeded);
     assert_eq!(diag_a.reason_code, Some(ReasonCode::BudgetExceeded));
 
-    // 3. B1 公共入口验证（notice）：Event 耗尽后跳过可命中 builtin
+    // 3. B1 公共入口验证（notice）：Event 耗尽后跳过余下包，且无内置兜底可回退。
     let n_packs: Vec<V1RulePack> = (0..6)
         .map(|i| build_heavy_pack(&format!("sub.heavy.n.{i}"), "notice", "notice.texts"))
         .collect();
@@ -780,24 +772,20 @@ fn v2_simulate_parity_cross_pack_event_budget_exhausted_skips_rest_and_builtin_b
     n_texts[1] = "支付成功 12.00元".into();
     n_texts.push("HIT_MARKER".into());
 
-    assert_eq!(
-        parse_notification_candidates_with_diag(
-            "com.tencent.mm",
-            &n_texts,
-            1_760_000_000_000,
-            12,
-            VersionInfo::default(),
-            &cands_no_sub,
-            &Overrides::empty(),
-        )
-        .0
-        .draft
-        .unwrap()
-        .amount,
-        1200
+    let (out_no_sub, diag_no_sub) = parse_notification_candidates_with_diag(
+        "com.tencent.mm",
+        &n_texts,
+        1_760_000_000_000,
+        12,
+        VersionInfo::default(),
+        &cands_no_sub,
+        &Overrides::empty(),
     );
+    assert_eq!(out_no_sub.page, PageKind::Unknown);
+    assert!(out_no_sub.draft.is_none());
+    assert_eq!(diag_no_sub.reason_code, Some(ReasonCode::NoRuleMatched));
     let cands_n = RuleCandidates {
-        builtin: Some(&builtin),
+        compat_rules: Some(&compat),
         subscriptions: &n_packs,
         preferred_pack_id: None,
     };
@@ -1337,7 +1325,7 @@ fn sim_rust_case(case: &JsonValue, case_id: &str) -> JsonValue {
     match fixture.mode.as_str() {
         "a11y" => {
             let candidates = RuleCandidates {
-                builtin: None,
+                compat_rules: None,
                 subscriptions: &packs,
                 preferred_pack_id: preferred,
             };
@@ -1361,7 +1349,7 @@ fn sim_rust_case(case: &JsonValue, case_id: &str) -> JsonValue {
                     category_overrides: ruleset.category_overrides.clone(),
                 };
                 let candidates = RuleCandidates {
-                    builtin: Some(&category_rules),
+                    compat_rules: Some(&category_rules),
                     subscriptions: &packs,
                     preferred_pack_id: preferred,
                 };
@@ -1383,7 +1371,7 @@ fn sim_rust_case(case: &JsonValue, case_id: &str) -> JsonValue {
         }
         "notice" => {
             let candidates = RuleCandidates {
-                builtin: None,
+                compat_rules: None,
                 subscriptions: &packs,
                 preferred_pack_id: preferred,
             };
@@ -1405,7 +1393,7 @@ fn sim_rust_case(case: &JsonValue, case_id: &str) -> JsonValue {
                     category_overrides: ruleset.category_overrides.clone(),
                 };
                 let candidates = RuleCandidates {
-                    builtin: Some(&category_rules),
+                    compat_rules: Some(&category_rules),
                     subscriptions: &packs,
                     preferred_pack_id: preferred,
                 };
@@ -1425,7 +1413,6 @@ fn sim_rust_case(case: &JsonValue, case_id: &str) -> JsonValue {
         }
         "ocr" => {
             let candidates = OcrCandidates {
-                builtin: &[],
                 subscriptions: &packs,
                 preferred_pack_id: preferred,
             };

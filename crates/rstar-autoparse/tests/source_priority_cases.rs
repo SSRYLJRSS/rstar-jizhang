@@ -200,7 +200,7 @@ fn source_priority_a11y_cases() {
             extra_ali_activities: &[],
         };
         let candidates = RuleCandidates {
-            builtin: None,
+            compat_rules: None,
             subscriptions: &packs,
             preferred_pack_id: preferred,
         };
@@ -239,7 +239,7 @@ fn source_priority_notice_cases() {
             .map(|t| t.as_str().unwrap().to_string())
             .collect();
         let candidates = RuleCandidates {
-            builtin: None,
+            compat_rules: None,
             subscriptions: &packs,
             preferred_pack_id: preferred,
         };
@@ -300,7 +300,6 @@ fn source_priority_ocr_cases() {
             hour: 12,
         };
         let candidates = OcrCandidates {
-            builtin: &[],
             subscriptions: &packs,
             preferred_pack_id: preferred,
         };

@@ -19,36 +19,6 @@ fn split_sign(s: &str) -> (bool, &str) {
     (false, t)
 }
 
-/// 支付完成/成功的终态词（用于页面与通知的“可记账”闸门）。
-const PAY_SUCCESS_WORDS: &[&str] = &[
-    "支付成功",
-    "付款成功",
-    "交易成功",
-    "交易完成",
-    "扣款成功",
-    "已支付",
-    "购买成功",
-    "下单成功",
-    "拼单成功",
-];
-
-/// 支付失败/未完成/待处理的词：命中即不允许产出草稿（“宁可不记”）。
-const PAY_FAILED_WORDS: &[&str] = &[
-    "支付失败",
-    "付款失败",
-    "交易失败",
-    "支付关闭",
-    "交易关闭",
-    "订单已关闭",
-    "已取消",
-    "待支付",
-    "待付款",
-    "未支付",
-    "等待付款",
-    "处理中",
-    "计算中",
-];
-
 /// 退款强标记：退款默认忽略，不自动建收入，也不关联原单。
 ///
 /// 除“退款成功”这类终态词外，还要收各 App 的退款行标签（退款单号/退款方式/
@@ -69,67 +39,11 @@ const REFUND_WORDS: &[&str] = &[
     "退款时间",
 ];
 
-/// 是否包含支付成功终态词。
-pub fn has_payment_success(texts: &[String]) -> bool {
-    texts
-        .iter()
-        .any(|t| PAY_SUCCESS_WORDS.iter().any(|k| t.contains(k)))
-}
-
-/// 是否包含失败/待处理终态词。
-pub fn has_payment_failed(texts: &[String]) -> bool {
-    texts
-        .iter()
-        .any(|t| PAY_FAILED_WORDS.iter().any(|k| t.contains(k)))
-}
-
 /// 是否包含退款强标记（退款默认忽略）。
 pub fn is_refund_marker(texts: &[String]) -> bool {
     texts
         .iter()
         .any(|t| REFUND_WORDS.iter().any(|k| t.contains(k)))
-}
-
-/// 账单字段名（不是方向证据）：含「收款/付款/交易/商品」等方向词，但只是字段标签。
-const PARTY_LABELS: &[&str] = &[
-    "收款方",
-    "付款方",
-    "收款人",
-    "付款人",
-    "商户全称",
-    "商户名称",
-    "对方账号",
-    "对方",
-    "转账方",
-    "收款账户",
-    "付款账户",
-    "收款方式",
-    "付款方式",
-    "支付方式",
-    "交易说明",
-    "商品",
-    "商品名称",
-];
-
-/// 对方名称/字段标签节点（`收款方` 含“收款”，不能拿来判收入方向）。
-///
-/// 兼容分离节点（`"收款方"`）与合并节点（`"收款方：汉堡王"` / `"收款方 汉堡王"`）。
-pub fn is_party_label(text: &str) -> bool {
-    let t = text.trim();
-    PARTY_LABELS.iter().any(|l| {
-        t == *l
-            || t.strip_prefix(l)
-                .is_some_and(|rest| rest.starts_with([':', '：', ' ', '\u{3000}', '\n']))
-    })
-}
-
-/// 节点是否是纯标签（无值），用于跳过其后一个值节点。
-pub fn is_party_label_exact(text: &str) -> bool {
-    let t = text
-        .trim()
-        .trim_end_matches([':', '：', ' ', '\u{3000}', '\n', '\t'])
-        .trim();
-    PARTY_LABELS.contains(&t)
 }
 
 /// 金额文本有效性（原 e.t）：`^-?([1-9]\d*\.\d*|0\.\d*[1-9]\d*|0?\.0+|0)$` 或 `^(-?[1-9]\d*)|0$` + 上限。
@@ -440,82 +354,14 @@ pub fn same_page(a: &str, b: &str) -> bool {
     same * 2 >= min
 }
 
-/// 通用判定工具：texts 是否包含任一关键词（原 k0.a.w：完全相等的节点）。
-pub fn has_any(texts: &[String], keys: &[&str]) -> bool {
-    keys.iter().any(|k| texts.iter().any(|t| t == k))
-}
-
 /// texts 是否包含全部关键词。
 pub fn has_all(texts: &[String], keys: &[&str]) -> bool {
     keys.iter().all(|k| texts.iter().any(|t| t == k))
 }
 
-/// texts 是否存在以 key 开头的节点（原 k0.a.t/s：starts_with 变体）。
-pub fn has_prefix(texts: &[String], key: &str) -> bool {
-    texts.iter().any(|t| t.starts_with(key))
-}
-
 /// texts 是否存在包含 key 的节点（原 k0.a.q）。
 pub fn has_contains(texts: &[String], key: &str) -> bool {
     texts.iter().any(|t| t.contains(key))
-}
-
-/// 查找等于 key 的第一个下标（原 k0.a.x）。
-pub fn index_of(texts: &[String], key: &str) -> Option<usize> {
-    texts.iter().position(|t| t == key)
-}
-
-/// 金额候选上下文中的营销/参考价词：命中时不把该数字当实付金额。
-pub const AMOUNT_SKIP_WORDS: &[&str] = &[
-    "优惠", "立减", "满减", "抵扣", "券", "红包", "积分", "额度", "原价",
-];
-
-/// 按标签优先级取金额（实付/付款金额/支付金额/订单金额等）。
-///
-/// 兼容标签与金额同节点（`"实付 23.45元"` / `"实付¥23.45"` / `"实付款：23.45"`）
-/// 与分离节点（`"实付"`, `"23.45元"`）。只接受合法金额文本，店铺名里的数字不会被取到。
-pub fn labeled_amount(texts: &[String], labels: &[&str]) -> Option<(usize, String)> {
-    for label in labels {
-        for (i, raw) in texts.iter().enumerate() {
-            let t = raw.trim();
-            if let Some(pos) = t.find(label) {
-                let rest = &t[pos + label.len()..];
-                if let Some(n) = leading_amount_in(rest) {
-                    return Some((i, n));
-                }
-            }
-        }
-    }
-    for label in labels {
-        for (i, raw) in texts.iter().enumerate() {
-            let t = raw
-                .trim()
-                .trim_end_matches([':', '：', ' ', '\u{3000}'])
-                .trim();
-            if t == *label {
-                if let Some(next) = texts.get(i + 1) {
-                    if let Some(n) = leading_amount_in(next.trim()) {
-                        return Some((i + 1, n));
-                    }
-                }
-            }
-        }
-    }
-    None
-}
-
-/// 从标签后的剩余文本里取紧邻的金额（忽略冒号/空白/货币符号）。
-fn leading_amount_in(rest: &str) -> Option<String> {
-    let s = rest.trim_start_matches([':', '：', ' ', '\u{3000}', '\t', '¥', '￥']);
-    let body: String = s
-        .chars()
-        .take_while(|c| c.is_ascii_digit() || *c == ',' || *c == '.')
-        .filter(|c| *c != ',')
-        .collect();
-    if body.is_empty() {
-        return None;
-    }
-    is_amount_text(&body).then_some(body)
 }
 
 /// 详情页交易时间标签。
@@ -667,6 +513,20 @@ pub fn page_kind_name(p: PageKind) -> &'static str {
     }
 }
 
+/// 微信红包草稿的来源标记前缀（收/发各一个完整值）。
+///
+/// bridge 的 `store_once` 据此走 5 分钟红包去重键，绕过通用 7 天事件键。
+pub const RP_SOURCE_PREFIX: &str = "auto:wechat:redpacket";
+/// 收款红包草稿来源。
+pub const RP_SOURCE_IN: &str = "auto:wechat:redpacket_in";
+/// 发出红包草稿来源。
+pub const RP_SOURCE_OUT: &str = "auto:wechat:redpacket_out";
+
+/// 草稿来源是否红包事件。
+pub fn is_red_packet_source(source: &str) -> bool {
+    source.starts_with(RP_SOURCE_PREFIX)
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)] // 测试断言允许 unwrap
@@ -763,19 +623,6 @@ mod tests {
     }
 
     #[test]
-    fn helpers() {
-        let t = vec![
-            "支付成功".to_string(),
-            "交易方式".to_string(),
-            "完成".to_string(),
-        ];
-        assert!(has_all(&t, &["支付成功", "完成"]));
-        assert!(has_any(&t, &["交易方式", "付款方式"]));
-        assert_eq!(index_of(&t, "交易方式"), Some(1));
-        assert!(has_prefix(&t, "交易"));
-    }
-
-    #[test]
     fn strong_order_id_requires_explicit_label_and_length() {
         let t = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         // 明确标签 + 足够长度
@@ -820,23 +667,6 @@ mod tests {
             find_order_id(&t(&["交易时间", "2026-12-07 12:30:00"])),
             None
         );
-    }
-
-    #[test]
-    fn party_labels_cover_non_direction_fields() {
-        for label in [
-            "收款方式",
-            "付款方式",
-            "支付方式",
-            "交易说明",
-            "商户名称",
-            "商户全称",
-        ] {
-            assert!(is_party_label(label), "{label}");
-            assert!(is_party_label(&format!("{label}：测试")), "{label}");
-            assert!(is_party_label_exact(label), "{label}");
-        }
-        assert!(!is_party_label("汉堡王"));
     }
 
     #[test]

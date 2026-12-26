@@ -344,15 +344,20 @@ fn official_feed_golden_v2_matches_all_cases() {
     let pack = load_official_v2_pack();
     let subs = [pack];
     let rcands = RuleCandidates {
-        builtin: None,
+        compat_rules: None,
         subscriptions: &subs,
         preferred_pack_id: None,
     };
     let ocands = OcrCandidates {
-        builtin: &[],
         subscriptions: &subs,
         preferred_pack_id: None,
     };
+    // 候选结构本身已无 builtin 字段（编译期证明）；运行期再断言只剩官方 v2 订阅。
+    assert!(rcands.compat_rules.is_none());
+    assert_eq!(rcands.subscriptions.len(), 1);
+    assert_eq!(rcands.subscriptions[0].id, "rstar.official");
+    assert!(rcands.subscriptions[0].v2.is_some());
+    assert_eq!(ocands.subscriptions.len(), 1);
 
     let raw = std::fs::read(golden_path()).expect("read official-feed-golden-v2.json");
     let doc = parse_raw(&raw, 4 * 1024 * 1024).expect("parse official-feed-golden-v2.json");

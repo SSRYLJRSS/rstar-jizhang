@@ -22,7 +22,7 @@ struct RulesCache {
 static RULES: Mutex<Option<RulesCache>> = Mutex::new(None);
 
 /// 读取规则文件：内部 `filesDir/rules/auto_rules.ini` 优先，外部候选存在时覆盖。
-/// 缺失/解析失败回退内置（空覆盖）。
+/// 缺失/解析失败返回空 `Ruleset`（不提供任何解析规则）。
 pub fn load_rules(internal: &Path, external: Option<&Path>) -> Ruleset {
     let mut path = internal.join("rules").join("auto_rules.ini");
     if let Some(ext) = external {
@@ -44,7 +44,7 @@ pub fn load_rules(internal: &Path, external: Option<&Path>) -> Ruleset {
     }
     let rules = match std::fs::read_to_string(&path) {
         Ok(text) => parse_rules(&text).unwrap_or_else(|e| {
-            log::warn!("自动记账规则解析失败，回退内置: {e}");
+            log::warn!("自动记账规则解析失败，回退空覆盖: {e}");
             Ruleset::builtin()
         }),
         Err(_) => Ruleset::builtin(),
@@ -65,7 +65,7 @@ pub fn clear_rules_cache() {
     }
 }
 
-/// 解析规则文件；语法错误返回带行号的错误，调用方回退内置规则。
+/// 解析规则文件；语法错误返回带行号的错误，调用方回退空覆盖。
 pub fn parse_rules(text: &str) -> Result<Ruleset, String> {
     let mut rules = Ruleset::builtin();
     let mut section = String::new();
@@ -134,14 +134,14 @@ pub(crate) mod bridge_wiring {
         &rules.extra_ali_activities
     }
 
-    /// 为通知解析提供规则覆盖层，同时保留 builtin 兜底。
+    /// 为通知解析提供兼容覆盖层（仅注入 v1/v2 求值，不提供内置规则）。
     pub(crate) fn notice_candidates<'a>(
         rules: &'a Ruleset,
         subscriptions: &'a [V1RulePack],
         preferred_pack_id: Option<&'a str>,
     ) -> RuleCandidates<'a> {
         RuleCandidates {
-            builtin: Some(rules),
+            compat_rules: Some(rules),
             subscriptions,
             preferred_pack_id,
         }
@@ -157,7 +157,7 @@ pub(crate) mod bridge_wiring {
         pub(crate) reason: &'a str,
     }
 
-    /// 优先采用 additive 诊断，并为既有 v1/builtin 路径保留原字段语义。
+    /// 优先采用 additive 诊断，并为既有 v1 订阅路径保留原字段语义。
     pub(crate) fn ocr_diag_fields<'a>(
         parsed: &'a OcrParsed,
         diag: &'a OcrEvalDiag,
@@ -189,15 +189,13 @@ pub(crate) mod bridge_wiring {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
-    use rstar_autoparse::ocr::{
-        parse_ocr_candidates_with_diag, OcrCandidates, OcrInput, OcrLine, OCR_RULES,
-    };
+    use rstar_autoparse::ocr::{parse_ocr_candidates_with_diag, OcrCandidates, OcrInput, OcrLine};
     use rstar_autoparse::overrides::Overrides;
     use rstar_autoparse::v1json;
     use rstar_autoparse::v1rules::{compile_pack, V1RulePack};
     use rstar_autoparse::{
         parse_candidates_with_overrides, parse_notification_candidates_with_overrides, PageInput,
-        RuleCandidates, VersionInfo,
+        PageKind, RuleCandidates, VersionInfo,
     };
 
     #[test]
@@ -347,7 +345,7 @@ extra = com.example.SyntheticPay, com.example.SyntheticPay
             rules.extra_ali_activities.as_slice()
         );
         let candidates = RuleCandidates {
-            builtin: Some(&rules),
+            compat_rules: Some(&rules),
             subscriptions: &subscriptions,
             preferred_pack_id: None,
         };
@@ -357,7 +355,7 @@ extra = com.example.SyntheticPay, com.example.SyntheticPay
     }
 
     #[test]
-    fn notice_wiring_keeps_builtin_fallback_and_v2_category_overrides() {
+    fn notice_wiring_uses_compat_overrides_and_requires_subscription() {
         let rules = parse_rules("[categories]\n咖啡 = 星巴克\n").expect("rules");
         let pack = synthetic_pack(
             r#"{
@@ -376,7 +374,7 @@ extra = com.example.SyntheticPay, com.example.SyntheticPay
         );
         let subscriptions = [pack];
         let candidates = bridge_wiring::notice_candidates(&rules, &subscriptions, None);
-        assert_eq!(candidates.builtin, Some(&rules));
+        assert_eq!(candidates.compat_rules, Some(&rules));
         let texts = ["微信支付".to_string(), "付款32.00元".to_string()];
         let v2 = parse_notification_candidates_with_overrides(
             "com.tencent.mm",
@@ -390,22 +388,23 @@ extra = com.example.SyntheticPay, com.example.SyntheticPay
         assert_eq!(v2.draft.expect("v2 draft").amount, 3200);
         assert_eq!(v2.category_name.as_deref(), Some("咖啡"));
 
-        let builtin_candidates = bridge_wiring::notice_candidates(&rules, &[], None);
-        let builtin_texts = [
+        // 空订阅时兼容覆盖不会造草稿（ADR-0101）。
+        let empty_candidates = bridge_wiring::notice_candidates(&rules, &[], None);
+        let no_sub_texts = [
             "微信支付".to_string(),
             "支付成功 星巴克 32.00元".to_string(),
         ];
-        let builtin = parse_notification_candidates_with_overrides(
+        let no_sub = parse_notification_candidates_with_overrides(
             "com.tencent.mm",
-            &builtin_texts,
+            &no_sub_texts,
             1_760_000_000_000,
             12,
             VersionInfo::default(),
-            &builtin_candidates,
+            &empty_candidates,
             &Overrides::empty(),
         );
-        assert_eq!(builtin.draft.expect("builtin draft").amount, 3200);
-        assert_ne!(builtin.category_name.as_deref(), Some("咖啡"));
+        assert_eq!(no_sub.page, PageKind::Unknown);
+        assert!(no_sub.draft.is_none());
     }
 
     #[test]
@@ -463,7 +462,6 @@ extra = com.example.SyntheticPay, com.example.SyntheticPay
             hour: 10,
         };
         let candidates = OcrCandidates {
-            builtin: OCR_RULES,
             subscriptions: &subscriptions,
             preferred_pack_id: None,
         };
@@ -484,12 +482,11 @@ extra = com.example.SyntheticPay, com.example.SyntheticPay
         assert!(mapped.budget_exceeded);
         assert_eq!(mapped.reason, "budget_exceeded");
 
-        let builtin_candidates = OcrCandidates {
-            builtin: OCR_RULES,
+        let no_sub_candidates = OcrCandidates {
             subscriptions: &[],
             preferred_pack_id: None,
         };
-        let mut builtin_lines = Vec::new();
+        let mut lines = Vec::new();
         let rows = [
             ("支付成功", ""),
             ("支付金额", "-35.20"),
@@ -499,7 +496,7 @@ extra = com.example.SyntheticPay, com.example.SyntheticPay
         ];
         for (index, (label, value)) in rows.into_iter().enumerate() {
             let top = 100 + index as i32 * 60;
-            builtin_lines.push(OcrLine {
+            lines.push(OcrLine {
                 text: label.into(),
                 left: 80,
                 top,
@@ -508,7 +505,7 @@ extra = com.example.SyntheticPay, com.example.SyntheticPay
                 conf_permille: 900,
             });
             if !value.is_empty() {
-                builtin_lines.push(OcrLine {
+                lines.push(OcrLine {
                     text: value.into(),
                     left: 320,
                     top,
@@ -518,25 +515,19 @@ extra = com.example.SyntheticPay, com.example.SyntheticPay
                 });
             }
         }
-        let builtin_input = OcrInput {
+        let no_sub_input = OcrInput {
             package: "com.tencent.mm",
             version: VersionInfo::normalized(Some("8.0.50"), Some(100)),
-            lines: &builtin_lines,
+            lines: &lines,
             now_ms: 1_760_000_000_000,
             utc_offset_ms: 28_800_000,
             hour: 12,
         };
-        let builtin = parse_ocr_candidates_with_diag(
-            &builtin_input,
-            &builtin_candidates,
-            &Overrides::empty(),
-        )
-        .expect("builtin ocr");
-        let mapped = bridge_wiring::ocr_diag_fields(&builtin.parsed, &builtin.diag);
-        assert_eq!(mapped.rule_id, "wechat.ocr.pay_detail");
-        assert_eq!(mapped.min_conf_permille, 900);
-        assert!(!mapped.low_confidence);
-        assert!(!mapped.budget_exceeded);
-        assert_eq!(mapped.reason, "Ok");
+        let no_sub =
+            parse_ocr_candidates_with_diag(&no_sub_input, &no_sub_candidates, &Overrides::empty());
+        assert!(matches!(
+            no_sub,
+            Err(rstar_autoparse::ocr::OcrParseError::NoRule)
+        ));
     }
 }

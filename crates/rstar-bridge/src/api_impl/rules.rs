@@ -16,7 +16,7 @@ pub(crate) fn require_rules_dir() -> Result<std::path::PathBuf, String> {
     current_rules_dir().ok_or_else(|| "rules_dir_unavailable".to_string())
 }
 
-/// 读取规则目录 + 覆盖 + 订阅生效视图（无订阅时仅内置）。
+/// 读取规则目录 + 覆盖 + 订阅生效视图（无订阅时仅有不带规则的系统 App 行）。
 pub(crate) fn rule_catalog() -> RuleCatalogDto {
     let dir = current_rules_dir();
     crate::subscription::rule_catalog_at(dir.as_deref())

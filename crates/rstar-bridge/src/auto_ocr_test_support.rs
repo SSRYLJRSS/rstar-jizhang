@@ -1,10 +1,14 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use super::*;
-use rstar_autoparse::ocr::{ocr_order_id, parse_ocr, OcrInput, OcrLine, OcrParseError, OcrParsed};
+use rstar_autoparse::ocr::{
+    ocr_order_id, parse_ocr_candidates_with_diag, OcrCandidates, OcrInput, OcrLine, OcrParseError,
+    OcrParsed,
+};
 use rstar_storage::repo::{BookRepo, DetailRepo};
 use rusqlite::OptionalExtension;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
 
 pub(crate) const OFFSET_MS: i64 = 8 * 3_600_000;
 pub(crate) const WECHAT: &str = "com.tencent.mm";
@@ -174,6 +178,18 @@ pub(crate) fn en_pay_lines(
     out
 }
 
+fn official_v2_packs() -> &'static [rstar_autoparse::V1RulePack] {
+    static PACKS: OnceLock<Vec<rstar_autoparse::V1RulePack>> = OnceLock::new();
+    PACKS.get_or_init(|| {
+        let raw = include_bytes!("../../../rules-source/official-v2.json");
+        let text = std::str::from_utf8(raw).expect("official-v2.json utf8");
+        let doc = rstar_autoparse::v1json::parse(text).expect("parse official-v2.json");
+        let pack = rstar_autoparse::v1rules::compile_pack(&doc).expect("compile official-v2.json");
+        assert_eq!(pack.schema, 2, "official-v2.json must compile as schema 2");
+        vec![pack]
+    })
+}
+
 pub(crate) fn parse_page(
     package: &str,
     version: &str,
@@ -187,7 +203,16 @@ pub(crate) fn parse_page(
         utc_offset_ms: OFFSET_MS,
         hour: 12,
     };
-    parse_ocr(&input)
+    let candidates = OcrCandidates {
+        subscriptions: official_v2_packs(),
+        preferred_pack_id: None,
+    };
+    parse_ocr_candidates_with_diag(
+        &input,
+        &candidates,
+        &rstar_autoparse::overrides::Overrides::empty(),
+    )
+    .map(|parsed| parsed.parsed)
 }
 
 pub(crate) fn store_parsed(

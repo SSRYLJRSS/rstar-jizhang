@@ -265,7 +265,7 @@ fn run_v2_case(case: &JsonValue, subs: &[V1RulePack], overrides: &Overrides) -> 
         "a11y" => {
             let texts = fixture_texts(input.get("a11y").expect("a11y input missing"));
             let candidates = RuleCandidates {
-                builtin: None,
+                compat_rules: None,
                 subscriptions: subs,
                 preferred_pack_id: None,
             };
@@ -307,7 +307,7 @@ fn run_v2_case(case: &JsonValue, subs: &[V1RulePack], overrides: &Overrides) -> 
         "notice" => {
             let texts = fixture_texts(input.get("notice").expect("notice input missing"));
             let candidates = RuleCandidates {
-                builtin: None,
+                compat_rules: None,
                 subscriptions: subs,
                 preferred_pack_id: None,
             };
@@ -344,7 +344,6 @@ fn run_v2_case(case: &JsonValue, subs: &[V1RulePack], overrides: &Overrides) -> 
         "ocr" => {
             let lines = fixture_lines(input.get("ocr").expect("ocr input missing"));
             let candidates = OcrCandidates {
-                builtin: &[],
                 subscriptions: subs,
                 preferred_pack_id: None,
             };

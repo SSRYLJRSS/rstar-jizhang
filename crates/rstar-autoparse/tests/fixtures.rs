@@ -16,6 +16,8 @@
 //!
 //! 新增真机样例只需加文件，不改代码；类型写错/未知键会直接失败，避免样例静默失效。
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use std::fs;
 use std::path::PathBuf;
 
@@ -159,7 +161,7 @@ fn fixtures_match_expectations() {
     let pack = official_v2_pack();
     let subscriptions = [pack];
     let candidates = RuleCandidates {
-        builtin: None,
+        compat_rules: None,
         subscriptions: &subscriptions,
         preferred_pack_id: None,
     };

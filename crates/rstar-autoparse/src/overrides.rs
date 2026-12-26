@@ -7,7 +7,7 @@
 //! `version_group_scoped(app_key)` 按 `sub:<pack_id>:<app_index>` **精确匹配**
 //! 查表，不参与包名前缀回退，空值/无记录表示自动选择。
 
-use crate::catalog::{RuleMode, SCENES};
+use crate::catalog::RuleMode;
 
 /// 应用级覆盖条目。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,22 +112,6 @@ impl Overrides {
         !self
             .find_scene(pkg, scene_id)
             .is_some_and(|entry| entry.modes_off.contains(&mode))
-    }
-
-    /// 该场景声明的全部内置方式是否至少有一个生效（仅用于内置目录判断）。
-    pub fn builtin_scene_effective_modes(&self, pkg: &str, scene_id: &str) -> Vec<RuleMode> {
-        SCENES
-            .iter()
-            .find(|scene| scene.id == scene_id)
-            .map(|scene| {
-                scene
-                    .modes
-                    .iter()
-                    .copied()
-                    .filter(|mode| self.mode_enabled(pkg, scene_id, *mode))
-                    .collect()
-            })
-            .unwrap_or_default()
     }
 }
 

@@ -3644,6 +3644,48 @@ mod tests {
         items.iter().map(|s| s.to_string()).collect()
     }
 
+    fn official_v2_packs() -> &'static [rstar_autoparse::V1RulePack] {
+        static PACKS: std::sync::OnceLock<Vec<rstar_autoparse::V1RulePack>> =
+            std::sync::OnceLock::new();
+        PACKS.get_or_init(|| {
+            let raw = include_bytes!("../../../rules-source/official-v2.json");
+            let text = std::str::from_utf8(raw).expect("official-v2.json utf8");
+            let doc = rstar_autoparse::v1json::parse(text).expect("parse official-v2.json");
+            let pack =
+                rstar_autoparse::v1rules::compile_pack(&doc).expect("compile official-v2.json");
+            assert_eq!(pack.schema, 2, "official-v2.json must compile as schema 2");
+            vec![pack]
+        })
+    }
+
+    fn parse_a11y_with_official_v2(
+        package: &str,
+        activity: &str,
+        texts: &[String],
+        now_ms: i64,
+        hour: u32,
+    ) -> rstar_autoparse::ParseOutcome {
+        let candidates = rstar_autoparse::RuleCandidates {
+            compat_rules: None,
+            subscriptions: official_v2_packs(),
+            preferred_pack_id: None,
+        };
+        rstar_autoparse::parse_candidates_with_overrides(
+            rstar_autoparse::PageInput {
+                version: rstar_autoparse::VersionInfo::default(),
+                package,
+                activity,
+                texts,
+                now_ms,
+                utc_offset_ms: 0,
+                hour,
+                extra_ali_activities: &[],
+            },
+            &candidates,
+            &rstar_autoparse::overrides::Overrides::empty(),
+        )
+    }
+
     /// 内存库 + 建账种子（默认账本/现金账户/168 分类）。
     fn seeded() -> Connection {
         let conn = rstar_storage::open_memory().unwrap();
@@ -3703,28 +3745,22 @@ mod tests {
     fn ignored_page_yields_no_draft_via_engine() {
         // 云闪付主界面 activity 在引擎忽略清单内 → parse() 返回 Unknown、无草稿
         let t = v(&["首页", "账单", "我的"]);
-        let out = rstar_autoparse::parse(rstar_autoparse::PageInput {
-            version: rstar_autoparse::VersionInfo::default(),
-            package: "com.unionpay",
-            activity: "com.unionpay.activity.UPActivityMain",
-            texts: &t,
-            now_ms: 0,
-            utc_offset_ms: 0,
-            hour: 12,
-            extra_ali_activities: &[],
-        });
+        let out = parse_a11y_with_official_v2(
+            "com.unionpay",
+            "com.unionpay.activity.UPActivityMain",
+            &t,
+            0,
+            12,
+        );
         assert_eq!(out.page, rstar_autoparse::PageKind::Unknown);
         assert!(out.draft.is_none());
-        let out = rstar_autoparse::parse(rstar_autoparse::PageInput {
-            version: rstar_autoparse::VersionInfo::default(),
-            package: "com.eg.android.AlipayGphone",
-            activity: "com.alipay.mobile.quinox.LauncherActivity",
-            texts: &t,
-            now_ms: 0,
-            utc_offset_ms: 0,
-            hour: 12,
-            extra_ali_activities: &[],
-        });
+        let out = parse_a11y_with_official_v2(
+            "com.eg.android.AlipayGphone",
+            "com.alipay.mobile.quinox.LauncherActivity",
+            &t,
+            0,
+            12,
+        );
         assert!(out.draft.is_none());
     }
 
@@ -6207,16 +6243,13 @@ mod tests {
         let now = 1_760_000_000_000;
         for (i, (raw, kind, category, _account)) in cases.iter().enumerate() {
             let texts: Vec<String> = raw.iter().map(|s| s.to_string()).collect();
-            let out = rstar_autoparse::parse(rstar_autoparse::PageInput {
-                version: rstar_autoparse::VersionInfo::default(),
-                package: "com.tencent.mm",
-                activity: RP_DETAIL,
-                texts: &texts,
-                now_ms: now + i as i64 * 1_000,
-                utc_offset_ms: 0,
-                hour: 18,
-                extra_ali_activities: &[],
-            });
+            let out = parse_a11y_with_official_v2(
+                "com.tencent.mm",
+                RP_DETAIL,
+                &texts,
+                now + i as i64 * 1_000,
+                18,
+            );
             assert_eq!(
                 out.category_name.as_deref(),
                 Some(*category),
@@ -6307,16 +6340,7 @@ mod tests {
             "回复表情到聊天",
         ];
         let texts: Vec<String> = raw.iter().map(|s| s.to_string()).collect();
-        let out = rstar_autoparse::parse(rstar_autoparse::PageInput {
-            version: rstar_autoparse::VersionInfo::default(),
-            package: "com.tencent.mm",
-            activity: RP_DETAIL,
-            texts: &texts,
-            now_ms: now,
-            utc_offset_ms: 0,
-            hour: 18,
-            extra_ali_activities: &[],
-        });
+        let out = parse_a11y_with_official_v2("com.tencent.mm", RP_DETAIL, &texts, now, 18);
         let draft = out.draft.expect("红包页应产草稿");
         let r = store_draft_with_order(
             &db,
@@ -6421,16 +6445,13 @@ mod tests {
         ];
         let texts: Vec<String> = raw.iter().map(|s| s.to_string()).collect();
         for (i, activity) in [DETAIL, STALE].iter().enumerate() {
-            let out = rstar_autoparse::parse(rstar_autoparse::PageInput {
-                version: rstar_autoparse::VersionInfo::default(),
-                package: "com.tencent.mm",
+            let out = parse_a11y_with_official_v2(
+                "com.tencent.mm",
                 activity,
-                texts: &texts,
-                now_ms: now + i as i64 * 1_000,
-                utc_offset_ms: 0,
-                hour: 18,
-                extra_ali_activities: &[],
-            });
+                &texts,
+                now + i as i64 * 1_000,
+                18,
+            );
             let draft = out.draft.expect("红包页应产草稿");
             assert_eq!(
                 draft.source,

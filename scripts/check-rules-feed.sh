@@ -438,6 +438,9 @@ PY
 echo "== v2 expressiveness audit --check"
 "${PY_CMD[@]}" scripts/audit-v2-expressiveness.py --check
 
+echo "== rule-source boundary (ADR-0101)"
+"${PY_CMD[@]}" scripts/check-rule-source-boundary.py
+
 echo "== official v2 golden replay (191 cases + ocrRows static assertion)"
 cargo test -p rstar-autoparse --test official_feed_golden --quiet
 

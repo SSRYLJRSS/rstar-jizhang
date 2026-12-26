@@ -100,7 +100,7 @@ fn unrelated_v2_pack_does_not_block_matching_v1_subscription() {
     );
     let subs = [notice_only_v2, other_pkg_v2, v1_pack];
     let cands = RuleCandidates {
-        builtin: None,
+        compat_rules: None,
         subscriptions: &subs,
         preferred_pack_id: None,
     };
@@ -149,7 +149,7 @@ fn v2_bill_detail_stale_and_refund_keep_only_account_name() {
     );
     let subs = [pack];
     let cands = RuleCandidates {
-        builtin: None,
+        compat_rules: None,
         subscriptions: &subs,
         preferred_pack_id: None,
     };
@@ -239,7 +239,7 @@ fn v2_post_gate_bill_detail_clears_draft_and_keeps_scene_and_whitelisted_account
     );
     let subs = [pack];
     let cands = RuleCandidates {
-        builtin: None,
+        compat_rules: None,
         subscriptions: &subs,
         preferred_pack_id: None,
     };
@@ -295,12 +295,12 @@ fn extra_activities_and_category_overrides_apply_to_v2_a11y_and_notice_only() {
         category_overrides: vec![("咖啡".into(), vec!["星巴克".into()])],
     };
     let cands = RuleCandidates {
-        builtin: Some(&rules),
+        compat_rules: Some(&rules),
         subscriptions: &subs,
         preferred_pack_id: None,
     };
     let cands_without_compat = RuleCandidates {
-        builtin: None,
+        compat_rules: None,
         subscriptions: &subs,
         preferred_pack_id: None,
     };
@@ -363,7 +363,7 @@ fn extra_activities_and_category_overrides_apply_to_v2_a11y_and_notice_only() {
     );
     let subs_v1 = [v1_sub];
     let cands_v1 = RuleCandidates {
-        builtin: None,
+        compat_rules: None,
         subscriptions: &subs_v1,
         preferred_pack_id: None,
     };
@@ -472,7 +472,7 @@ fn disabled_v2_pack_blocks_without_switching_to_later_pack_in_all_three_modes() 
         version_groups: Vec::new(),
     };
     let cands = RuleCandidates {
-        builtin: None,
+        compat_rules: None,
         subscriptions: &subs,
         preferred_pack_id: Some("sub.first"),
     };
@@ -510,7 +510,6 @@ fn disabled_v2_pack_blocks_without_switching_to_later_pack_in_all_three_modes() 
         mk_line("支付时间 2026-01-02 10:00:00", 0, 80, 200, 100, 900),
     ];
     let ocr_cands = OcrCandidates {
-        builtin: &[],
         subscriptions: &subs,
         preferred_pack_id: Some("sub.first"),
     };

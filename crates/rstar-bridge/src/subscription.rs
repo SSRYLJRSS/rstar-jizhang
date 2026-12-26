@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::time::SystemTime;
 
 use rstar_autoparse::catalog::{
-    self, RuleMode, VersionSpec, ACTIVE_WATCHED_APPS, BUILTIN_OCR_PACKAGES, CANONICAL_APPS, SCENES,
+    self, RuleMode, ACTIVE_WATCHED_APPS, BUILTIN_OCR_PACKAGES, CANONICAL_APPS, SCENES,
 };
 use rstar_autoparse::overrides::Overrides;
 use rstar_autoparse::v1json::{self, JsonValue};
@@ -1905,30 +1905,6 @@ fn mode_dto(mode: RuleMode) -> RuleModeDto {
     }
 }
 
-fn version_dto_builtin(rule_id: &str, mode: RuleMode, version: VersionSpec) -> RuleVersionDto {
-    let (kind, prefix) = match version {
-        VersionSpec::Any => ("none", None),
-        VersionSpec::Prefix(p) => ("prefix", Some(p.to_string())),
-    };
-    let (summary_key, summary_arg) = match version {
-        VersionSpec::Any => ("ruleVersionNone", None),
-        VersionSpec::Prefix(p) => ("ruleVersionPrefix", Some(p.to_string())),
-    };
-    RuleVersionDto {
-        rule_id: rule_id.to_string(),
-        mode: mode_dto(mode),
-        kind: kind.to_string(),
-        prefix,
-        names_any: Vec::new(),
-        codes_min: None,
-        codes_max: None,
-        codes_any: Vec::new(),
-        exclude_codes: Vec::new(),
-        summary_key: summary_key.to_string(),
-        summary_arg,
-    }
-}
-
 struct NormalizedVersionFields {
     names_any: Vec<String>,
     codes_any: Vec<i64>,
@@ -2044,53 +2020,10 @@ pub fn rule_catalog_at(rules_dir: Option<&Path>) -> RuleCatalogDto {
         let (ignore_version, mixed) = override_flag(&ignore_flags, override_keys.len() > 1);
         mixed_any |= mixed;
 
-        let mut active_modes: Vec<RuleModeDto> = Vec::new();
-        let mut scenes: Vec<RuleSceneDto> = Vec::new();
-        let mut has_version_constraints = false;
-        for scene in catalog::scenes_for_app(app.key) {
-            let scene_enabled = override_keys
-                .iter()
-                .all(|k| overrides.scene_enabled(k, scene.id));
-            let mut modes: Vec<RuleModeStateDto> = Vec::new();
-            for mode in scene.modes {
-                let mode_enabled = override_keys
-                    .iter()
-                    .all(|k| overrides.mode_enabled(k, scene.id, *mode));
-                if active
-                    && scene_enabled
-                    && mode_enabled
-                    && !active_modes.contains(&mode_dto(*mode))
-                {
-                    active_modes.push(mode_dto(*mode));
-                }
-                modes.push(RuleModeStateDto {
-                    mode: mode_dto(*mode),
-                    enabled: mode_enabled,
-                });
-            }
-            let versions: Vec<RuleVersionDto> = scene
-                .rules
-                .iter()
-                .map(|meta| {
-                    let dto = version_dto_builtin(meta.rule_id, meta.mode, meta.version);
-                    if dto.kind != "none" {
-                        has_version_constraints = true;
-                    }
-                    dto
-                })
-                .collect();
-            scenes.push(RuleSceneDto {
-                id: scene.id.to_string(),
-                name_key: Some(scene.name_key.to_string()),
-                name: None,
-                name_en: None,
-                aliases: Vec::new(),
-                enabled: scene_enabled,
-                modes,
-                versions,
-                source: "builtin".to_string(),
-            });
-        }
+        // 系统行只保留 App 开关与包名事实；规则与场景由订阅包提供（ADR-0101）。
+        let active_modes: Vec<RuleModeDto> = Vec::new();
+        let scenes: Vec<RuleSceneDto> = Vec::new();
+        let has_version_constraints = false;
         apps.push(RuleAppDto {
             key: app.key.to_string(),
             packages,
@@ -2546,10 +2479,8 @@ mod tests {
         let alipay = off.apps.iter().find(|a| a.key == "alipay").unwrap();
         assert!(alipay.visible_in_app_tab);
         assert!(alipay.watched);
-        assert_eq!(
-            alipay.active_modes,
-            vec![RuleModeDto::A11y, RuleModeDto::Notice, RuleModeDto::Ocr]
-        );
+        assert!(alipay.active_modes.is_empty());
+        assert!(alipay.scenes.is_empty());
         let douyin = off.apps.iter().find(|a| a.key == "douyin").unwrap();
         assert!(!douyin.visible_in_app_tab);
         assert!(!douyin.watched);
@@ -2583,6 +2514,95 @@ mod tests {
         let sub = cat.apps.iter().find(|a| a.key == "sub:sub.pack:0").unwrap();
         assert!(!sub.visible_in_app_tab);
         assert!(!sub.watched);
+    }
+
+    #[test]
+    fn system_catalog_rows_carry_no_rules_and_no_official_means_no_rule() {
+        reset_watched_state_for_tests();
+        let off = rule_catalog_at(None);
+        assert_eq!(off.apps.len(), 10);
+        for app in &off.apps {
+            assert!(app.builtin, "{}", app.key);
+            assert!(app.scenes.is_empty(), "{}", app.key);
+            assert!(app.active_modes.is_empty(), "{}", app.key);
+            assert!(!app.has_version_constraints, "{}", app.key);
+        }
+
+        let rules = rstar_autoparse::Ruleset::builtin();
+        let no_subs: &[rstar_autoparse::V1RulePack] = &[];
+        let cands = rstar_autoparse::RuleCandidates {
+            compat_rules: Some(&rules),
+            subscriptions: no_subs,
+            preferred_pack_id: None,
+        };
+        let texts = vec!["支付成功".to_string(), "¥23.45".to_string()];
+        let pi = rstar_autoparse::PageInput {
+            package: "com.tencent.mm",
+            activity: "x",
+            version: rstar_autoparse::VersionInfo::default(),
+            texts: &texts,
+            now_ms: 1_760_000_000_000,
+            utc_offset_ms: 28_800_000,
+            hour: 12,
+            extra_ali_activities: &[],
+        };
+        let a11y = rstar_autoparse::parse_candidates_with_overrides(
+            pi,
+            &cands,
+            &rstar_autoparse::overrides::Overrides::empty(),
+        );
+        assert_eq!(a11y.page, rstar_autoparse::PageKind::Unknown);
+        assert!(a11y.draft.is_none());
+
+        let notice = rstar_autoparse::parse_notification_candidates_with_overrides(
+            "com.tencent.mm",
+            &texts,
+            1_760_000_000_000,
+            12,
+            rstar_autoparse::VersionInfo::default(),
+            &cands,
+            &rstar_autoparse::overrides::Overrides::empty(),
+        );
+        assert_eq!(notice.page, rstar_autoparse::PageKind::Unknown);
+        assert!(notice.draft.is_none());
+
+        let lines = vec![
+            rstar_autoparse::ocr::OcrLine {
+                text: "账单详情".into(),
+                left: 0,
+                top: 0,
+                right: 100,
+                bottom: 20,
+                conf_permille: 900,
+            },
+            rstar_autoparse::ocr::OcrLine {
+                text: "¥12.00".into(),
+                left: 0,
+                top: 40,
+                right: 100,
+                bottom: 60,
+                conf_permille: 900,
+            },
+        ];
+        let oi = rstar_autoparse::ocr::OcrInput {
+            package: "com.tencent.mm",
+            version: rstar_autoparse::VersionInfo::default(),
+            lines: &lines,
+            now_ms: 1_760_000_000_000,
+            utc_offset_ms: 28_800_000,
+            hour: 12,
+        };
+        let ocr_cands = rstar_autoparse::ocr::OcrCandidates {
+            subscriptions: no_subs,
+            preferred_pack_id: None,
+        };
+        let err = rstar_autoparse::ocr::parse_ocr_candidates_with_diag(
+            &oi,
+            &ocr_cands,
+            &rstar_autoparse::overrides::Overrides::empty(),
+        )
+        .unwrap_err();
+        assert!(matches!(err, rstar_autoparse::ocr::OcrParseError::NoRule));
     }
 
     #[test]
