@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # RP-41：release APK 发布门禁检查。
 #
-# 用法：bash scripts/verify_release_apk.sh <app-release.apk> [minVersionCode] [tag]
+# 用法：bash scripts/verify_release_apk.sh [--seed-assets-only] <apk> [minVersionCode] [tag]
 #
 # 校验：
 #   1. 只含受支持 ABI（arm64-v8a、x86_64），不打包 armeabi-v7a；
@@ -9,17 +9,27 @@
 #   3. release 签名合法（apksigner verify）；存在 debug 证书时告警；
 #   4. versionCode 大于给定下限（默认 1）；
 #   5. 可选 tag（形如 v1.1.0）：断言 APK versionName 等于 tag 去掉前导 v。
+#   6. 种子资产段：APK 恰含 `assets/flutter_assets/assets/official-v2/official.{json,sha256}`
+#      两份，逐字节等于仓库 `rules-feed/v2/` 种子并匹配 SHA；拒绝其它规则 JSON。
+#      传 `--seed-assets-only` 时只跑该资产段（debug 证书与缺 aapt 也可验证）。
 #
 # 任一失败返回非 0。不修改 APK，只读检查。
 
 set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+SEED_ASSETS_ONLY=0
+if [[ "${1:-}" == "--seed-assets-only" ]]; then
+  SEED_ASSETS_ONLY=1
+  shift
+fi
 
 APK="${1:-}"
 MIN_CODE="${2:-1}"
 TAG="${3:-}"
 
 if [[ -z "$APK" || ! -f "$APK" ]]; then
-  echo "用法: $0 <app-release.apk> [minVersionCode] [tag]" >&2
+  echo "用法: $0 [--seed-assets-only] <app-release.apk> [minVersionCode] [tag]" >&2
   exit 2
 fi
 
@@ -30,7 +40,89 @@ fi
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
+verify_seed_assets() {
+  local apk="$1"
+  local root="$2"
+  local seed_json_rel="assets/flutter_assets/assets/official-v2/official.json"
+  local seed_sha_rel="assets/flutter_assets/assets/official-v2/official.sha256"
+  local tmp
+  tmp=$(mktemp -d)
+  local names
+  names=$(unzip -Z1 "$apk")
+  local rel
+  for rel in "$seed_json_rel" "$seed_sha_rel"; do
+    if ! grep -qx "$rel" <<<"$names"; then
+      rm -rf "$tmp"
+      fail "APK 缺少种子资产 $rel"
+    fi
+  done
+  local entry base out
+  while IFS= read -r entry; do
+    [[ -z "$entry" ]] && continue
+    case "$entry" in
+      assets/flutter_assets/*) ;;
+      *) continue ;;
+    esac
+    if [[ "$entry" == "$seed_json_rel" || "$entry" == "$seed_sha_rel" ]]; then
+      continue
+    fi
+    base=$(basename "$entry")
+    case "$entry" in
+      *rules-feed*|*official.check.json*|*release-assets.sha256*)
+        rm -rf "$tmp"
+        fail "APK 含不该打包的规则资产: $entry" ;;
+    esac
+    case "$base" in
+      official*.json|official*.sha256|*.sha256)
+        rm -rf "$tmp"
+        fail "APK 含非白名单规则/.sha256 资产: $entry" ;;
+    esac
+    case "$entry" in
+      *.json)
+        out="$tmp/scan.json"
+        if unzip -p "$apk" "$entry" > "$out" 2>/dev/null; then
+          if grep -q '"rstar.official"' "$out" 2>/dev/null ||
+             grep -Eq '"schema"[[:space:]]*:[[:space:]]*2' "$out" 2>/dev/null; then
+            rm -rf "$tmp"
+            fail "APK 内嵌未授权规则 JSON: $entry"
+          fi
+        fi
+        ;;
+    esac
+  done <<<"$names"
+  if ! unzip -p "$apk" "$seed_json_rel" > "$tmp/official.json"; then
+    rm -rf "$tmp"
+    fail "无法解包 $seed_json_rel"
+  fi
+  if ! unzip -p "$apk" "$seed_sha_rel" > "$tmp/official.sha256"; then
+    rm -rf "$tmp"
+    fail "无法解包 $seed_sha_rel"
+  fi
+  if ! cmp -s "$tmp/official.json" "$root/rules-feed/v2/official.json"; then
+    rm -rf "$tmp"
+    fail "APK 种子 official.json 与仓库 rules-feed/v2/official.json 不一致"
+  fi
+  if ! cmp -s "$tmp/official.sha256" "$root/rules-feed/v2/official.sha256"; then
+    rm -rf "$tmp"
+    fail "APK 种子 official.sha256 与仓库 rules-feed/v2/official.sha256 不一致"
+  fi
+  local actual_sha expected_sha
+  actual_sha=$(sha256sum "$tmp/official.json" | awk '{print $1}')
+  expected_sha=$(awk '{print $1}' "$tmp/official.sha256")
+  rm -rf "$tmp"
+  if [[ "$actual_sha" != "$expected_sha" ]]; then
+    fail "APK 种子 SHA-256 校验失败: $actual_sha != $expected_sha"
+  fi
+  echo "OK: 种子资产段（恰两份、逐字节等于 rules-feed/v2、SHA 匹配）"
+}
+
 echo "== APK: $APK"
+
+if [[ "$SEED_ASSETS_ONLY" == "1" ]]; then
+  verify_seed_assets "$APK" "$ROOT"
+  echo "种子资产段检查通过"
+  exit 0
+fi
 
 # 1/2. ABI 与原生库配对
 ENTRIES="$(unzip -Z1 "$APK" | grep '^lib/' || true)"
@@ -107,5 +199,8 @@ if [[ -n "$TAG" ]]; then
   fi
   echo "OK: versionName 与 tag 一致（$TAG）"
 fi
+
+echo "== 种子资产段"
+verify_seed_assets "$APK" "$ROOT"
 
 echo "全部检查通过"

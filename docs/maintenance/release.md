@@ -118,6 +118,26 @@ sha256sum "$APK"
 把值回填到 `README.md` 的 `<!-- sha256 -->` 占位处，再提交。上传后以同一值核对
 Release 资产（见下一节）。
 
+### 3.4 随包官方 v2 种子资产段
+
+`scripts/verify_release_apk.sh` 的完整 release 调用在签名/ABI/版本检查之外，追加官方
+v2 种子资产段：从脚本自身路径定位仓库根，`unzip -Z1` 断言 APK 内恰有
+`assets/flutter_assets/assets/official-v2/official.json` 与
+`assets/flutter_assets/assets/official-v2/official.sha256` 两份，拒绝其它
+`official*.json`/`*.sha256`/`rules-feed*`/`official.check.json` 与内嵌规则 JSON，
+解包后与仓库 `rules-feed/v2/official.{json,sha256}` 逐字节 `cmp` 并核对 SHA-256。
+
+未正式构建/签名 release APK 时，可用 debug APK 只跑资产段（不调用 `apksigner`/`aapt`，
+debug 证书也能验证同一段代码）：
+
+```bash
+bash scripts/verify_release_apk.sh --seed-assets-only \
+  app/build/app/outputs/flutter-apk/app-debug.apk
+```
+
+正式 release 段在未构建正式签名 APK 前标 **UNVERIFIED**；`--remote` 与正式发布仍待
+owner 授权，不在本机门禁自动执行。
+
 ## 4. 发布步骤
 
 确认工作树只含本次改动、`gate.sh` 全绿、上面的校验都通过后：
@@ -339,6 +359,41 @@ v12 起是不可逆的清理式迁移，旧版 App 完全不能打开 v12 库或
 - **部分失败语义**：两个仓库都完成预检、staging 校验、提交与远端未移动确认后才依次 push；若第一个推送成功而第二个在推送瞬间失败（如远端刚移动），会出现一个仓库已更新、另一个未更新的部分状态，脚本以非 0 退出并指出失败项，重跑同一命令即可收敛（普通 push，无 force）。
 - **验证范围与 UNVERIFIED**：本卡未对真实独立 Skill 仓库执行 `--push`，也未访问 SkillHub；`--push` 逻辑仅在本地临时 bare 仓库验证（空仓库首次推送、已有仓库增量与幂等、远端移动拒绝、缺失/无 `main` 拒绝、SSH/HTTPS URL 解析）。真实仓库首版由 owner/协调者侧推送（`b5c7e2a` / `c22e899`），脚本对真实远端的认证与输出未实测。SkillHub 服务端对 55/103 文件数、体积与二进制文件的实际接收/更新行为尚未经 GitHub 导入实测。转换 Skill 的 9 个二进制示例（2 个 ZIP、4 个 XLSX、1 个 PNG、1 个 JPG、1 个 WebP）与规则作者 Skill 的合成测试 keystore（`fixtures/android-rstar-skill-lab/lab-debug.keystore`，公开口令、非真实凭据）必须保留在仓库里；若 SkillHub 服务端过滤/拒收二进制或 keystore，或 GitHub 导入后不会随 `main` 更新自动拉取，应停止并如实记录，不删除夹具、不改写自测、不改用手工上传残缺 ZIP 的方式。
 
+### 5.12 随包官方 v2 种子与首次启动/升级路径（V2-6S）
+
+- **种子资产**：`app/assets/official-v2/official.json` 与 `official.sha256` 是
+  `rules-feed/v2/` 对应文件的逐字节副本（`official.json` 304,862 B、`official.sha256`
+  80 B），由 `app/pubspec.yaml` 逐条声明并受 `.gitattributes`
+  `app/assets/official-v2/** -text` 逐字节保护；APK 内路径为
+  `assets/flutter_assets/assets/official-v2/official.{json,sha256}`。
+- **首次启动/升级**：启动提示后先尝试本地安装种子（不检查 `NetworkGate`、不要求同意），
+  再按原顺序进入 gate/consent/到期检查。无有效官方订阅且种子合法时安装 v3
+  （`sourceKind=link`、`sourceUrl` 为 v2 canonical），并同步
+  `official.installed/importedVersion/lastSuccessMs` 与一条 `imported` 历史；不伪造镜像
+  host，不改全局/每订阅自动更新开关与退避字段。已有合法官方订阅（含更低/同版/更高、
+  启用或停用）只 adopt 并补标记，不覆盖、不改版本、不重新启用、不写历史/`lastSuccessMs`。
+  v1.91 升级与 77-A 已有本地 v2 包按同一规则处理。
+- **离线/在线/同意/拒绝/撤回**：种子是本地安装，离线、未同意、拒绝、撤回都能完成；
+  同意只决定后续 v2 URL 检查/更新。离线+已同意且 `NetworkGate` 开时，到 due/退避到点或
+  新 `acceptConsent(triggerImport:true)` 仍会按 4 镜像顺序尝试并失败（保留本地种子或原包，
+  记录失败/退避）；未到期/被退避/自动更新关闭时 0 请求。`acceptConsent` 的即时检查不吃
+  `autoUpdate`/due/backoff，但仍受总开关与同意约束。
+- **P1 冲突**：`rstar.official` 被非官方来源（文件或非白名单链接，如 v1 官方 URL）占用时，
+  不覆盖、不删除、不置 `seedBootstrapDone`，保留规则页旧来源警示；用户删除占用订阅后，
+  下次启动/规则页入口重试安装种子。
+- **一次性标记与 77-A 旧态边界**：仅成功安装种子或发现合法官方订阅时置
+  `official.seedBootstrapDone=true`；冲突、种子缺失/损坏/SHA/导入/保存失败均不置位。
+  此后用户删除/停用/撤回不复活种子；清应用数据/删状态文件等同新装。77-A 旧
+  `rules_update_state.json` 无该字段按 `false` 处理：若旧态 `installed=true` 但磁盘 wrapper
+  已缺失，V2-6S 首次运行仍安装一次种子并落标记（旧态无法可靠区分“从未 bootstrap”）。
+- **种子失败**：资产缺失、SHA 不符、Dart 封套/交付常量（id/version/schema/minEngine/10 App/
+  29 场景/38 规则）不符或 Rust `importRuleSubscription` 拒绝时，种子自身零 wrapper 写入、
+  不置 marker/installed、不写成功历史；已同意+在线+条件满足时既有官方网络路径仍可另行导入
+  远端包。导入/重载/校验/保存任一步失败按官方 wrapper 文件键快照回滚：快照非空恢复逐字节
+  旧字节且不新增合法官方，快照为空删除并 reload；两路均无 marker/成功历史。
+- **回滚**：种子不删用户已有官方包；运行期回退仍走发布更高 v2 修复包或 v2 归档恢复
+  （仅 `OfficialArchiveGateway`，与种子互不覆盖）。
+
 ## 6. 回滚
 
 分支保护用 classic API 设置，只开了禁 force-push 与禁删除，直推仍允许。删除保护：
@@ -376,10 +431,12 @@ git tag -d v1.1.0
 ## 8. 官方规则订阅源发布与双发布校验（77-A / ADR-0102）
 
 - V2-6 客户端默认规则源已切到 `rules-source/official-v2.json` 对应的 `rules-feed/v2/**`：Dart 与 Rust 四个常量均为同序 4 条 v2 URL，canonical `officialUrl` 为 GitHub raw 第 3 条，同意版本保持 `1`。生成物只能由 `python scripts/build-rules-feed.py --feed v2` 生成（`official.json`、`official.sha256`、`official.check.json`、`CHANGELOG.md`、`README.md`、`release-assets.sha256`），禁止手改；修改源/生成器后先重生成，再跑 `bash scripts/check-rules-feed.sh` 与完整门禁。`rules-feed/v1/**` 仅暂留至 V2-7 清理，`scripts/check-rules-feed.sh` 仍保留其本地重建、摘要、lint 与覆盖断言。
-- 正式发布 v2 规则源时需**双通道**发布并保持逐字节一致：① 提交 `rules-feed/v2/**` 到 `SSRYLJRSS/rstar-jizhang` 默认分支 `main`；② 将 5 个 Release 资产（`official.json`、`official.sha256`、`official.check.json`、`CHANGELOG.md`、`README.md`）上传到固定 tag `rules-feed-v2` 的 Release。`release-assets.sha256` 是本地/CI 资产清单，不上传 Release。APK 不打包 `rules-feed/**`，App 只内置 4 条 v2 白名单 URL 常量与固定 UA/Accept。
+- 正式发布 v2 规则源时需**双通道**发布并保持逐字节一致：① 提交 `rules-feed/v2/**` 到 `SSRYLJRSS/rstar-jizhang` 默认分支 `main`；② 将 5 个 Release 资产（`official.json`、`official.sha256`、`official.check.json`、`CHANGELOG.md`、`README.md`）上传到固定 tag `rules-feed-v2` 的 Release。`release-assets.sha256` 是本地/CI 资产清单，不上传 Release。APK 仅打包经 SHA 核验的种子副本（`app/assets/official-v2/official.{json,sha256}`，与 `rules-feed/v2/` 逐字节一致），不打包 `rules-feed/**` 原目录、`official.check.json`、`release-assets.sha256` 或其它规则 JSON；App 同时内置 4 条 v2 白名单 URL 常量与固定 UA/Accept。
+- 种子是纯本地安装：不联网、不检查总开关/同意、不新增上传字段或状态字段（只多一个本地一次性标记 `official.seedBootstrapDone`）；后续联网检查/更新仍沿用既有 4 URL `GET` 与固定 UA/Accept，隐私边界与 `rulesConsentSummary` 不变。
 - App 按 jsDelivr → `cdn.jsdmirror.com` → GitHub raw canonical `officialUrl` → `gh-proxy` 顺序只发 GET（显式请求头仅固定 `User-Agent: Rstar-Android (SSRYLJRSS/rstar-jizhang)` 与 `Accept: application/json`）；镜像为第三方传输、可能缓存最长约 12h、非签名；不隐藏镜像，不改写/降级/分叉覆盖（详见 ADR-0099）。
 - 发布后经 owner 明确授权可执行 `bash scripts/check-rules-feed.sh --remote`：GET-only 校验 4 条 v2 镜像 URL 与 `rules-feed-v2` Release 5 资产 HTTP 200 且字节/版本/哈希一致；本地门禁永不自动执行 `--remote`。当前 v2 feed、2.0 与 `rules-feed-v2` 尚未发布，`--remote` 未执行实测；`rules-feed/v2/README.md:27` 仍保留冻结产物中“默认源尚未切到 v2”的旧文案残留，留待 V2-7 重生成处理。国内可达性证据只代表测试环境，不承诺全国运营商长期可用。
 - 回滚：规则源内容出错时发布更高 `version` 修复并双通道重发布；已安装端保留 last-good，不静默降级远程版本，也可恢复到仅接受 `schema == 2` / `minEngine == 2` 的 v2 历史归档。V2-6 只切换客户端默认源，内置规则尚未删除；在 V2-4/V2-5 审计、v2 发布、owner 授权 `--remote` 与升级/回滚验证全部通过前，不得宣称官方 v2 已等价替代内置或执行 77-C 删除发布。
+- 体积与校验：种子两份资产解压共 304,862 + 80 = 304,942 B；APK 内压缩/解压字节与实测差值随本次 debug APK 实测记录在 `docs/reports/upgrade-path-matrix.md`。正式 release APK 的资产段与签名/版本段当前标 **UNVERIFIED**（未正式构建/签名）；`--remote` 与正式发布仍待 owner。
 
 ## 9. 相关
 

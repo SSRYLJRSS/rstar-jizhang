@@ -22,6 +22,7 @@ import 'auto_scene_names.dart';
 import 'auto_subscription_gateway.dart';
 import 'auto_subscription_models.dart';
 import 'auto_subscription_page.dart';
+import 'rules_feed_scheduler.dart';
 import '../../design/components/responsive_body.dart';
 
 /// 自动记账规则管理页。
@@ -34,6 +35,7 @@ class AutoRulesPage extends StatefulWidget {
     super.key,
     this.rulesGateway,
     this.subscriptionGateway,
+    this.scheduler,
     this.initialTab = 0,
   });
 
@@ -42,6 +44,9 @@ class AutoRulesPage extends StatefulWidget {
 
   /// 订阅页签网关。
   final AutoSubscriptionGateway? subscriptionGateway;
+
+  /// 规则联网调度器（仅测试注入；null 时订阅页签按网关类型自建/复用单例）。
+  final RulesFeedScheduler? scheduler;
 
   /// 初始页签（0 = 应用，1 = 订阅）。
   final int initialTab;
@@ -196,6 +201,8 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
 
   void _onSubscriptionsChanged() {
     _appsDirty = true;
+    // 订阅页/入口种子安装后立即合并刷新，可见的应用页签不必等切页。
+    unawaited(_load(forceRefresh: true, silent: true));
   }
 
   Future<void> _onImported() async {
@@ -277,6 +284,7 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
             _buildAppsTab(context, s),
             AutoSubscriptionTab(
               gateway: _subscriptionGateway,
+              scheduler: widget.scheduler,
               onImported: _onImported,
               onChanged: _onSubscriptionsChanged,
             ),

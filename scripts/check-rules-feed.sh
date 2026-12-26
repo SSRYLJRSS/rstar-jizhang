@@ -95,24 +95,6 @@ check = json.loads((feed / "official.check.json").read_text(encoding="utf-8"))
 if set(check.keys()) != {"id", "version"} or check["id"] != official["id"] or check["version"] != official["version"]:
     raise SystemExit("official.check.json must contain only id/version matching official.json")
 
-# APK must not bundle rules-feed/**; only URL constants live in Dart.
-pubspec = (root / "app" / "pubspec.yaml").read_text(encoding="utf-8")
-if "rules-feed" in pubspec:
-    raise SystemExit("app/pubspec.yaml must not bundle rules-feed/**")
-for base in [root / "app" / "android" / "app" / "src" / "main"]:
-    if base.exists():
-        for path in base.rglob("*"):
-            if path.is_file():
-                try:
-                    text = path.read_text(encoding="utf-8")
-                except Exception:
-                    continue
-                if "rules-feed" in text:
-                    raise SystemExit("Android app source must not bundle rules-feed/**: %s" % path)
-for path in (root / "app").rglob("*"):
-    if path.is_file() and "rules-feed" in path.name:
-        raise SystemExit("APK app tree must not contain rules-feed files: %s" % path)
-
 # Release asset manifest covers exactly the 5 Release assets and hashes match files.
 manifest = (feed / "release-assets.sha256").read_text(encoding="utf-8").strip().splitlines()
 expected_names = ["official.json", "official.sha256", "official.check.json", "CHANGELOG.md", "README.md"]
@@ -330,6 +312,127 @@ if seen != expected_names:
 print("rules-feed v2 local checks ok: %d apps, %d scenes, %d rules, version %d, %d bytes (%.1f KiB)" % (
     len(apps), scenes, rules, official["version"], len(official_bytes), len(official_bytes) / 1024.0
 ))
+PY
+
+echo "== seed asset whitelist / byte-copy / sha / marker"
+"${PY_CMD[@]}" - <<'PY'
+import hashlib, json, re, sys
+from pathlib import Path
+
+root = Path(".")
+seed_dir = root / "app" / "assets" / "official-v2"
+feed_v2 = root / "rules-feed" / "v2"
+
+# ① 行尾保护：新增种子逐字节行存在，既有 rules-feed LF 行保留。
+gitattr_lines = (root / ".gitattributes").read_text(encoding="utf-8").splitlines()
+if "app/assets/official-v2/** -text" not in gitattr_lines:
+    raise SystemExit("missing .gitattributes line: app/assets/official-v2/** -text")
+if "rules-feed/** text eol=lf" not in gitattr_lines:
+    raise SystemExit("missing existing .gitattributes line: rules-feed/** text eol=lf")
+
+# ② pubspec 白名单：不得引用 rules-feed，flutter.assets 恰为品牌图 + 两份种子。
+pubspec = (root / "app" / "pubspec.yaml").read_text(encoding="utf-8")
+if "rules-feed" in pubspec:
+    raise SystemExit("app/pubspec.yaml must not bundle rules-feed/**")
+lines = pubspec.splitlines()
+assets = []
+assets_indent = None
+for idx, line in enumerate(lines):
+    stripped = line.strip()
+    if not stripped or stripped.startswith("#"):
+        continue
+    indent = len(line) - len(line.lstrip(" "))
+    if assets_indent is None:
+        if stripped == "assets:":
+            assets_indent = indent
+        continue
+    if indent <= assets_indent:
+        break
+    if stripped.startswith("- "):
+        assets.append(stripped[2:].strip())
+expected_assets = {
+    "assets/brand/app_icon.png",
+    "assets/official-v2/official.json",
+    "assets/official-v2/official.sha256",
+}
+if len(assets) != len(expected_assets) or set(assets) != expected_assets:
+    raise SystemExit("app/pubspec.yaml flutter.assets must be exactly %r, got %r" % (sorted(expected_assets), assets))
+
+# ③ 目录恰两份文件，与 rules-feed/v2 逐字节一致，sha 与清单一致。
+if not seed_dir.is_dir():
+    raise SystemExit("missing app/assets/official-v2 directory")
+names = sorted(p.name for p in seed_dir.iterdir() if p.is_file())
+if names != ["official.json", "official.sha256"]:
+    raise SystemExit("app/assets/official-v2 must contain exactly two seed files, got %r" % names)
+seed_json = (seed_dir / "official.json").read_bytes()
+seed_sha = (seed_dir / "official.sha256").read_bytes()
+if seed_json != (feed_v2 / "official.json").read_bytes():
+    raise SystemExit("app/assets/official-v2/official.json differs from rules-feed/v2/official.json")
+if seed_sha != (feed_v2 / "official.sha256").read_bytes():
+    raise SystemExit("app/assets/official-v2/official.sha256 differs from rules-feed/v2/official.sha256")
+if len(seed_sha) != 80:
+    raise SystemExit("seed official.sha256 must be 80 bytes, got %d" % len(seed_sha))
+expected_line = "%s  official.json\n" % hashlib.sha256(seed_json).hexdigest()
+if seed_sha.decode("ascii") != expected_line:
+    raise SystemExit("seed official.sha256 content does not match official.json raw bytes")
+if len(seed_json) != 304862:
+    raise SystemExit("seed official.json must be 304862 bytes, got %d" % len(seed_json))
+seed = json.loads(seed_json.decode("utf-8"))
+if seed.get("schema") != 2 or seed.get("minEngine") != 2:
+    raise SystemExit("seed official.json schema/minEngine must be 2")
+if seed.get("id") != "rstar.official":
+    raise SystemExit("seed official.json id must be rstar.official")
+if seed.get("version") != 3:
+    raise SystemExit("seed official.json version must be 3, got %r" % seed.get("version"))
+if seed.get("checkUpdateUrl") != "official.check.json":
+    raise SystemExit("seed official.json checkUpdateUrl mismatch")
+seed_apps = seed.get("apps") or []
+if len(seed_apps) != 10:
+    raise SystemExit("seed official.json expected 10 apps, got %d" % len(seed_apps))
+seed_scenes = sum(len(app.get("scenes") or []) for app in seed_apps)
+seed_rules = sum(len(app.get("rules") or []) for app in seed_apps)
+if seed_scenes != 29:
+    raise SystemExit("seed official.json expected 29 scenes, got %d" % seed_scenes)
+if seed_rules != 38:
+    raise SystemExit("seed official.json expected 38 rules, got %d" % seed_rules)
+
+# ④ 拒绝其它规则内嵌：app/（排除 build/.dart_tool）不得有 rules-feed* 命名或其它 official*.json/*.sha256。
+app_root = root / "app"
+seed_pairs = {(seed_dir / "official.json").resolve(), (seed_dir / "official.sha256").resolve()}
+for path in app_root.rglob("*"):
+    if not path.is_file():
+        continue
+    rel = path.relative_to(app_root)
+    if "build" in rel.parts or ".dart_tool" in rel.parts:
+        continue
+    name = path.name
+    if "rules-feed" in name:
+        raise SystemExit("APK app tree must not contain rules-feed files: %s" % path)
+    if (name.startswith("official") and name.endswith(".json")) or name.endswith(".sha256"):
+        if path.resolve() not in seed_pairs:
+            raise SystemExit("unexpected official json/sha256 in app tree: %s" % path)
+assets_root = app_root / "assets"
+if assets_root.exists():
+    for path in assets_root.rglob("*.json"):
+        if path.resolve() in seed_pairs:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except Exception:
+            continue
+        if "rstar.official" in text or re.search(r'"schema"\s*:\s*2\b', text):
+            raise SystemExit("embedded rule pack JSON outside seed whitelist: %s" % path)
+for base in [app_root / "android" / "app" / "src" / "main"]:
+    if base.exists():
+        for path in base.rglob("*"):
+            if path.is_file():
+                try:
+                    text = path.read_text(encoding="utf-8")
+                except Exception:
+                    continue
+                if "rules-feed" in text:
+                    raise SystemExit("Android app source must not bundle rules-feed/**: %s" % path)
+print("seed asset whitelist ok: 10 apps, 29 scenes, 38 rules, version 3, %d bytes" % len(seed_json))
 PY
 
 echo "== v2 expressiveness audit --check"

@@ -16,11 +16,16 @@ import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/fx/fx_service.dart';
 import 'package:rstar_flutter/src/network_gate.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_feed_defaults.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_subscription_gateway.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_subscription_models.dart';
+import 'package:rstar_flutter/src/pages/auto/official_seed_bootstrap.dart';
+import 'package:rstar_flutter/src/pages/auto/rules_feed_scheduler.dart';
 import 'package:rstar_flutter/src/pages/auto/rules_update_state.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/rust/frb_generated.dart';
 import 'package:rstar_flutter/src/shell/app_shell.dart';
 
+import 'official_seed_bootstrap_test.dart' as seedtest;
 import 'rules_feed_scheduler_test.dart' as sched;
 import 'support/fx_test_support.dart';
 import 'support/network_gate_test_support.dart';
@@ -56,6 +61,27 @@ class _MemoryRulesStore extends RulesUpdateStateStore {
   @override
   Future<void> save(RulesUpdateState next) async {
     state = next.copy();
+  }
+}
+
+class _GatedArchiveGateway extends sched.FakeOfficialGateway
+    implements OfficialArchiveGateway {
+  final Completer<void> entered = Completer<void>();
+  final Completer<void> release = Completer<void>();
+
+  @override
+  Future<List<RuleSubscriptionArchiveDto>> listOfficialSubscriptionArchives({
+    required String packId,
+  }) async => const <RuleSubscriptionArchiveDto>[];
+
+  @override
+  Future<SubscriptionMutationResult> restoreOfficialSubscriptionArchive({
+    required String packId,
+    required int version,
+  }) async {
+    if (!entered.isCompleted) entered.complete();
+    await release.future;
+    return const SubscriptionMutationResult(snapshotVersion: 1);
   }
 }
 
@@ -726,6 +752,193 @@ void main() {
       await flow;
       expect(store.state.consentDecision, 'agreed');
       expect(store.state.consentVersion, kRulesFeedConsentVersion);
+    });
+
+    testWidgets('总开关关闭仍先安装本地种子（零网络/不写 consent）', (tester) async {
+      final store = _MemoryRulesStore();
+      final h = sched.Harness(
+        storeOverride: store,
+        seedBootstrap: seedtest.syntheticSeedBootstrap(),
+      );
+      addTearDown(h.dispose);
+      late BuildContext ctx;
+      await tester.pumpWidget(
+        _host(
+          Builder(
+            builder: (BuildContext context) {
+              ctx = context;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      await runRulesFeedLifecycleFlow(
+        context: ctx,
+        scheduler: h.scheduler,
+        isNetworkEnabled: () => false,
+        showConsent: (BuildContext _) async => throw StateError('总开关关闭不应弹同意'),
+      );
+      expect(store.state.official.seedBootstrapDone, isTrue);
+      expect(store.state.official.installed, isTrue);
+      expect(store.state.official.importedVersion, kOfficialSeedVersion);
+      expect(store.state.consentDecision, 'none');
+      expect(store.state.consentVersion, 0);
+      expect(h.fetcher.urls, isEmpty);
+    });
+
+    testWidgets('启动提示之后才弹 consent：本地种子已先装好', (tester) async {
+      NetworkGate.instance.overrideForTest(enabled: true);
+      final store = _MemoryRulesStore();
+      final h = sched.Harness(
+        storeOverride: store,
+        seedBootstrap: seedtest.syntheticSeedBootstrap(),
+      );
+      addTearDown(h.dispose);
+      late BuildContext ctx;
+      await tester.pumpWidget(
+        _host(
+          Builder(
+            builder: (BuildContext context) {
+              ctx = context;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      var consentCalls = 0;
+      var seedReadyAtConsent = false;
+      await runRulesFeedLifecycleFlow(
+        context: ctx,
+        scheduler: h.scheduler,
+        showConsent: (BuildContext _) async {
+          consentCalls++;
+          seedReadyAtConsent =
+              store.state.official.seedBootstrapDone &&
+              store.state.official.installed;
+          return false;
+        },
+      );
+      expect(consentCalls, 1);
+      expect(seedReadyAtConsent, isTrue);
+      expect(store.state.consentDecision, 'declined');
+      expect(store.state.official.seedBootstrapDone, isTrue);
+      expect(store.state.official.importedVersion, kOfficialSeedVersion);
+      expect(h.fetcher.urls, isEmpty);
+    });
+
+    testWidgets('种子异常不中断同意流程；标记保持 false', (tester) async {
+      NetworkGate.instance.overrideForTest(enabled: true);
+      final store = _MemoryRulesStore();
+      final h = sched.Harness(
+        storeOverride: store,
+        seedBootstrap: seedtest.throwingSeedBootstrap(),
+      );
+      addTearDown(h.dispose);
+      late BuildContext ctx;
+      await tester.pumpWidget(
+        _host(
+          Builder(
+            builder: (BuildContext context) {
+              ctx = context;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      await runRulesFeedLifecycleFlow(
+        context: ctx,
+        scheduler: h.scheduler,
+        showConsent: (BuildContext _) async => true,
+      );
+      expect(store.state.consentDecision, 'agreed');
+      expect(store.state.consentGeneration, 1);
+      expect(store.state.official.seedBootstrapDone, isFalse);
+      expect(store.state.official.installed, isFalse);
+      expect(h.fetcher.urls, isEmpty);
+    });
+
+    testWidgets('种子 busy 不中断启动流程：runDue 0 请求且不写状态', (tester) async {
+      NetworkGate.instance.overrideForTest(enabled: true);
+      final gateway = _GatedArchiveGateway();
+      final store = _MemoryRulesStore(
+        RulesUpdateState.defaults().withConsentDeclined(
+          1000,
+          kRulesFeedConsentVersion,
+        ),
+      );
+      final fetcher = sched.FakeFetcher();
+      final scheduler = RulesFeedScheduler(
+        gateway: gateway,
+        store: store,
+        fetcher: fetcher,
+        nowMsProvider: () async => 1700000000000,
+        seedBootstrap: seedtest.syntheticSeedBootstrap(),
+      );
+      late BuildContext ctx;
+      await tester.pumpWidget(
+        _host(
+          Builder(
+            builder: (BuildContext context) {
+              ctx = context;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      final restore = scheduler.restoreOfficialArchive(
+        archiveGateway: gateway,
+        version: 2,
+      );
+      await gateway.entered.future;
+      await runRulesFeedLifecycleFlow(
+        context: ctx,
+        scheduler: scheduler,
+        showConsent: (BuildContext _) async => throw StateError('已拒绝不应自动弹窗'),
+      );
+      expect(store.state.consentDecision, 'declined');
+      expect(store.state.consentGeneration, 0);
+      expect(store.state.official.seedBootstrapDone, isFalse);
+      expect(gateway.importBytes, isEmpty);
+      expect(fetcher.urls, isEmpty);
+      gateway.release.complete();
+      await restore;
+    });
+
+    testWidgets('撤回后仍本地装种子且不联网/不重新同意', (tester) async {
+      final agreed = RulesUpdateState.defaults().withConsentAgreed(
+        1000,
+        kRulesFeedConsentVersion,
+      );
+      final withdrawn = agreed.withConsentWithdrawn(2000);
+      final store = _MemoryRulesStore(withdrawn);
+      final h = sched.Harness(
+        storeOverride: store,
+        seedBootstrap: seedtest.syntheticSeedBootstrap(),
+      );
+      addTearDown(h.dispose);
+      NetworkGate.instance.overrideForTest(enabled: true);
+      late BuildContext ctx;
+      await tester.pumpWidget(
+        _host(
+          Builder(
+            builder: (BuildContext context) {
+              ctx = context;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      await runRulesFeedLifecycleFlow(
+        context: ctx,
+        scheduler: h.scheduler,
+        showConsent: (BuildContext _) async => throw StateError('已撤回不应自动弹窗'),
+      );
+      expect(store.state.official.seedBootstrapDone, isTrue);
+      expect(store.state.official.installed, isTrue);
+      expect(store.state.official.importedVersion, kOfficialSeedVersion);
+      expect(store.state.consentDecision, 'withdrawn');
+      expect(store.state.consentGeneration, 2);
+      expect(h.fetcher.urls, isEmpty);
     });
   });
 }

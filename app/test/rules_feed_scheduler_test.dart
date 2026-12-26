@@ -11,6 +11,7 @@ import 'package:rstar_flutter/src/pages/auto/auto_rules_fetch.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_subscription_gateway.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_subscription_models.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_subscription_parser.dart';
+import 'package:rstar_flutter/src/pages/auto/official_seed_bootstrap.dart';
 import 'package:rstar_flutter/src/pages/auto/rules_feed_scheduler.dart';
 import 'package:rstar_flutter/src/pages/auto/rules_update_state.dart';
 import 'package:rstar_flutter/src/platform/channel.dart';
@@ -91,7 +92,7 @@ List<int> wrapperBytesFor(
 }
 
 SubscriptionEntry entryOf({
-  String fileKey = 'official-key',
+  String? fileKey,
   String? id = kOfficialPackId,
   int version = 1,
   bool enabled = true,
@@ -101,7 +102,7 @@ SubscriptionEntry entryOf({
 }) {
   final parsed = parseSubscriptionPack(officialPackBytes(version));
   return SubscriptionEntry(
-    fileKey: fileKey,
+    fileKey: fileKey ?? officialFileKey,
     id: id,
     displayName: id == kOfficialPackId ? kOfficialPackDisplayName : '第三方规则',
     packName: parsed.name,
@@ -152,6 +153,8 @@ class FakeOfficialGateway implements OfficialRulesGateway {
 
   Future<void> Function(List<int> bytes)? onImport;
   Future<void> Function(List<int> bytes)? onReplace;
+  Future<void> Function()? onReloadHook;
+  Object? reloadErrorOnce;
   Future<SubscriptionUpdateResult> Function(
     SubscriptionEntry entry,
     AnchorConfirm confirmAnchor,
@@ -227,7 +230,7 @@ class FakeOfficialGateway implements OfficialRulesGateway {
     final hook = onImport;
     if (hook != null) await hook(packBytes);
     final parsed = parseSubscriptionPack(packBytes);
-    final fileKey = 'official-key';
+    final fileKey = officialFileKey;
     entries.removeWhere((SubscriptionEntry e) => e.id == kOfficialPackId);
     entries.add(entryOf(version: parsed.version));
     wrappers[fileKey] = wrapperBytesFor(packBytes, sourceUrl: sourceUrl);
@@ -284,6 +287,13 @@ class FakeOfficialGateway implements OfficialRulesGateway {
   @override
   Future<SubscriptionMutationResult> reloadOfficialState() async {
     reloadCalls++;
+    final err = reloadErrorOnce;
+    if (err != null) {
+      reloadErrorOnce = null;
+      throw err;
+    }
+    final hook = onReloadHook;
+    if (hook != null) await hook();
     return const SubscriptionMutationResult(
       snapshotVersion: 1,
       warnings: <String>[],
@@ -307,7 +317,10 @@ class FakeOfficialGateway implements OfficialRulesGateway {
 }
 
 class Harness {
-  Harness({RulesUpdateStateStore? storeOverride}) {
+  Harness({
+    RulesUpdateStateStore? storeOverride,
+    OfficialSeedBootstrap? seedBootstrap,
+  }) {
     dir = Directory.systemTemp.createTempSync('rstar-scheduler-test-');
     path = '${dir.path}${Platform.pathSeparator}$kRulesUpdateStateFileName';
     store =
@@ -319,6 +332,9 @@ class Harness {
       fetcher: fetcher,
       nowMsProvider: () async => now,
       delay: (Duration d) async => delays.add(d),
+      seedBootstrap:
+          seedBootstrap ??
+          OfficialSeedBootstrap(loader: (String _) async => null),
     );
   }
 
@@ -352,6 +368,7 @@ class Harness {
   Future<RulesUpdateState> seedAgreed({
     bool officialInstalled = false,
     int officialVersion = 0,
+    bool seedBootstrapDone = true,
     bool officialAutoUpdate = true,
     bool autoUpdate = true,
     int failureCount = 0,
@@ -368,6 +385,7 @@ class Harness {
     s.official.installed = officialInstalled;
     s.official.importedVersion = officialVersion;
     s.official.firstImportPending = !officialInstalled;
+    s.official.seedBootstrapDone = seedBootstrapDone;
     s.failureCount = failureCount;
     s.nextRetryMs = nextRetryMs;
     s.lastErrorCode = lastErrorCode;
@@ -386,6 +404,27 @@ class Harness {
   }
 }
 
+class _GatedLoadStore extends RulesUpdateStateStore {
+  _GatedLoadStore(this.initial);
+
+  final RulesUpdateState initial;
+  final Completer<void> gate = Completer<void>();
+  int loadCalls = 0;
+
+  @override
+  Future<String> stateFilePath() async => 'memory://gated-load.json';
+
+  @override
+  Future<RulesUpdateLoadResult> load() async {
+    loadCalls++;
+    await gate.future;
+    return RulesUpdateLoadResult(state: initial.copy());
+  }
+
+  @override
+  Future<void> save(RulesUpdateState next) async {}
+}
+
 Future<void> seedOfficial(
   Harness h, {
   int version = 1,
@@ -402,7 +441,7 @@ Future<void> seedOfficial(
       sourceKind: sourceKind,
     ),
   );
-  h.gateway.wrappers['official-key'] = wrapperBytesFor(
+  h.gateway.wrappers[officialFileKey] = wrapperBytesFor(
     bytes,
     sourceUrl: sourceUrl,
     enabled: enabled,
@@ -656,7 +695,9 @@ void main() {
       addTearDown(h.dispose);
       await h.seedAgreed(officialInstalled: true, officialVersion: 5);
       await seedOfficial(h, version: 5, enabled: false);
-      final originalWrapper = List<int>.of(h.gateway.wrappers['official-key']!);
+      final originalWrapper = List<int>.of(
+        h.gateway.wrappers[officialFileKey]!,
+      );
       for (final url in kOfficialFeedUrls) {
         h.fetcher.responses[url] = const FetchedBytes(errorCode: 'timeout');
       }
@@ -667,7 +708,7 @@ void main() {
       expect(h.gateway.replaceBytes, isEmpty);
       expect(h.gateway.importBytes, isEmpty);
       expect(h.gateway.deletedIds, isEmpty);
-      expect(h.gateway.wrappers['official-key'], originalWrapper);
+      expect(h.gateway.wrappers[officialFileKey], originalWrapper);
       expect(h.gateway.entries.single.enabled, isFalse);
       expect(h.gateway.entries.single.version, 5);
       final state = await h.loadState();
@@ -730,7 +771,7 @@ void main() {
       expect(state.official.updateHistory.last.version, 3);
 
       // 本地同版本但 packSha256 不同：不得覆盖，判镜像不一致。
-      h.gateway.wrappers['official-key'] = wrapperBytesFor(
+      h.gateway.wrappers[officialFileKey] = wrapperBytesFor(
         officialPackBytes(3, name: 'Tampered'),
       );
       final mismatch = await h.scheduler.checkOfficial(manual: true);
@@ -751,7 +792,9 @@ void main() {
         lastSuccessMs: 1600000000000,
       );
       await seedOfficial(h, version: 5);
-      final originalWrapper = List<int>.of(h.gateway.wrappers['official-key']!);
+      final originalWrapper = List<int>.of(
+        h.gateway.wrappers[officialFileKey]!,
+      );
       // 镜像只给旧版 4（两镜像同 hash）。
       h.mirror(0, FetchedBytes(status: 200, bytes: officialPackBytes(4)));
       h.mirror(1, FetchedBytes(status: 200, bytes: officialPackBytes(4)));
@@ -761,7 +804,7 @@ void main() {
       expect(result.sourceHost, 'cdn.jsdelivr.net');
       expect(h.gateway.replaceBytes, isEmpty);
       expect(h.gateway.importBytes, isEmpty);
-      expect(h.gateway.wrappers['official-key'], originalWrapper);
+      expect(h.gateway.wrappers[officialFileKey], originalWrapper);
       expect(h.gateway.entries.single.version, 5);
       final state = await h.loadState();
       expect(state.official.importedVersion, 5);
@@ -843,7 +886,7 @@ void main() {
               : officialUrl,
           sourceKind: sourceKind,
         );
-        final before = List<int>.of(h.gateway.wrappers['official-key']!);
+        final before = List<int>.of(h.gateway.wrappers[officialFileKey]!);
         h.allMirrors(officialPackBytes(2));
         final result = await h.scheduler.checkOfficial(manual: true);
         expect(result.outcome, 'failed', reason: sourceKind);
@@ -855,7 +898,7 @@ void main() {
         expect(h.gateway.importBytes, isEmpty);
         expect(h.gateway.replaceBytes, isEmpty);
         expect(h.gateway.deletedIds, isEmpty);
-        expect(h.gateway.wrappers['official-key'], before);
+        expect(h.gateway.wrappers[officialFileKey], before);
         expect(h.gateway.entries.single.version, 1);
         final state = await h.loadState();
         expect(
@@ -874,7 +917,8 @@ void main() {
       final before = await h.scheduler.checkOfficial();
       expect(before.outcome, 'not_agreed');
       expect(h.fetcher.urls, isEmpty);
-      expect(h.gateway.listCalls, 0);
+      // 种子引导先做本地 list（不联网、不改状态），再进入同意 preflight。
+      expect(h.gateway.listCalls, 1);
       expect(await h.scheduler.runDue(), 0);
       expect(h.fetcher.urls, isEmpty);
 
@@ -945,7 +989,9 @@ void main() {
       addTearDown(h.dispose);
       await h.seedAgreed(officialInstalled: true, officialVersion: 3);
       await seedOfficial(h, version: 3, enabled: false);
-      final originalWrapper = List<int>.of(h.gateway.wrappers['official-key']!);
+      final originalWrapper = List<int>.of(
+        h.gateway.wrappers[officialFileKey]!,
+      );
       await h.scheduler.ensureLoaded();
       final withdrawn = await h.scheduler.withdrawConsent();
       expect(withdrawn.consentDecision, 'withdrawn');
@@ -964,7 +1010,7 @@ void main() {
       expect(h.fetcher.urls.length, before);
       expect(h.gateway.entries.single.version, 3);
       expect(h.gateway.entries.single.enabled, isFalse);
-      expect(h.gateway.wrappers['official-key'], originalWrapper);
+      expect(h.gateway.wrappers[officialFileKey], originalWrapper);
       final still = await h.loadState();
       expect(still.official.installed, isTrue);
       expect(still.lastAttemptMs, 0);
@@ -1066,7 +1112,7 @@ void main() {
       addTearDown(h2.dispose);
       await h2.seedAgreed(officialInstalled: true, officialVersion: 5);
       await seedOfficial(h2, version: 5);
-      final original = List<int>.of(h2.gateway.wrappers['official-key']!);
+      final original = List<int>.of(h2.gateway.wrappers[officialFileKey]!);
       final replaceEntered = Completer<void>();
       final replaceRelease = Completer<void>();
       h2.gateway.onReplace = (List<int> bytes) async {
@@ -1080,8 +1126,8 @@ void main() {
       replaceRelease.complete();
       final replaceResult = await replaceFuture;
       expect(replaceResult.outcome, 'network_disabled');
-      expect(h2.gateway.writtenWrapperKeys, <String>['official-key']);
-      expect(h2.gateway.wrappers['official-key'], original);
+      expect(h2.gateway.writtenWrapperKeys, <String>[officialFileKey]);
+      expect(h2.gateway.wrappers[officialFileKey], original);
       expect(h2.gateway.deletedIds, isEmpty);
       expect(h2.gateway.reloadCalls, greaterThanOrEqualTo(1));
       final st2 = await h2.loadState();
@@ -1344,7 +1390,7 @@ void main() {
       await h.seedAgreed(officialInstalled: true, officialAutoUpdate: true);
       h.gateway.entries.add(
         entryOf(
-          fileKey: 'official-key',
+          fileKey: officialFileKey,
           id: kOfficialPackId,
           sourceUrl: officialUrl,
           version: 1,
@@ -1358,8 +1404,8 @@ void main() {
       h.gateway.entries
         ..clear()
         ..add(
-          const SubscriptionEntry(
-            fileKey: 'official-key',
+          SubscriptionEntry(
+            fileKey: officialFileKey,
             valid: false,
             errorCode: 'invalid_json',
             id: kOfficialPackId,
@@ -1386,7 +1432,7 @@ void main() {
         ..clear()
         ..add(
           entryOf(
-            fileKey: 'official-key',
+            fileKey: officialFileKey,
             id: kOfficialPackId,
             sourceUrl: officialUrl,
             version: 1,
@@ -1395,6 +1441,33 @@ void main() {
         );
       expect(await h.scheduler.runDue(), 0);
       expect(h.fetcher.urls, isEmpty);
+    });
+  });
+
+  group('ensureLoaded 单飞', () {
+    test('并发 ensureLoaded 共享一次 store.load，结果一致且之后走缓存', () async {
+      final store = _GatedLoadStore(
+        RulesUpdateState.defaults().withConsentAgreed(
+          1000,
+          kRulesFeedConsentVersion,
+        ),
+      );
+      final h = Harness(storeOverride: store);
+      addTearDown(h.dispose);
+      final first = h.scheduler.ensureLoaded();
+      final second = h.scheduler.ensureLoaded();
+      await Future<void>.delayed(Duration.zero);
+      expect(store.loadCalls, 1);
+      store.gate.complete();
+      final results = await Future.wait(<Future<RulesUpdateState>>[
+        first,
+        second,
+      ]);
+      expect(identical(results[0], results[1]), isTrue);
+      expect(results[0].consentDecision, 'agreed');
+      final cached = await h.scheduler.ensureLoaded();
+      expect(identical(cached, results[0]), isTrue);
+      expect(store.loadCalls, 1);
     });
   });
 }

@@ -119,8 +119,9 @@ final Expando<Future<void>> _rulesFeedFlowByScheduler = Expando<Future<void>>(
 ///
 /// 按调度器单飞防重（回前台 `resumed` 不会叠弹同意框），并在弹窗返回后复检
 /// 同意版本与决定状态，避免后返回的弹窗覆写已写入的同意/拒绝/撤回。
-/// 总开关关闭时在弹窗与任何状态写入前直接返回；同意只恢复规则联网同意，
-/// 不会打开联网总开关或自动更新开关。失败静默，不阻塞其余启动步骤。
+/// 总开关关闭时仅跳过网络请求与 consent 写入；本地种子仍可先安装。同意只
+/// 恢复规则联网同意，不会打开联网总开关或自动更新开关。失败静默，不阻塞
+/// 其余启动步骤。
 @visibleForTesting
 Future<void> runRulesFeedLifecycleFlow({
   required BuildContext context,
@@ -155,6 +156,11 @@ Future<void> _runRulesFeedLifecycleFlowInner({
 }) async {
   try {
     bool gateOn() => isNetworkEnabled?.call() ?? NetworkGate.instance.enabled;
+    try {
+      await scheduler.ensureOfficialSeedInstalled();
+    } catch (_) {
+      // 本地种子失败/占用不阻塞启动；后续仍按 gate 决定是否走联网路径。
+    }
     if (!gateOn()) return;
     final state = await scheduler.ensureLoaded();
     if (!gateOn()) return;

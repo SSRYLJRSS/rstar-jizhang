@@ -18,9 +18,13 @@ import 'package:rstar_flutter/src/pages/auto/auto_rules_overrides_file.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rules_page.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_subscription_models.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_subscription_parser.dart';
+import 'package:rstar_flutter/src/pages/auto/official_seed_bootstrap.dart';
+import 'package:rstar_flutter/src/pages/auto/rules_update_state.dart';
 import 'package:rstar_flutter/src/platform/channel.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 
+import 'official_seed_bootstrap_test.dart' as seedtest;
+import 'rules_feed_scheduler_test.dart' as sched;
 import 'support/auto_rules_fakes.dart';
 import 'support/network_gate_test_support.dart';
 
@@ -141,6 +145,19 @@ RuleAppDto _alipayApp() => ruleAppDto(
         RuleModeStateDto(mode: RuleModeDto.a11Y, enabled: true),
       ],
     ),
+  ],
+);
+
+RuleAppDto _officialSubApp() => ruleAppDto(
+  key: 'rstar.official.app',
+  packages: const <String>['com.example.app'],
+  probePackages: const <String>['com.example.app'],
+  overrideKeys: const <String>['com.example.app'],
+  builtin: false,
+  subscriptionId: kOfficialPackId,
+  displayName: 'Official Rules App',
+  scenes: <RuleSceneDto>[
+    sceneDto(id: 'rstar.official.scene', name: '官方场景', source: 'subscription'),
   ],
 );
 
@@ -2886,6 +2903,185 @@ void main() {
     expect(subs.imports.single.url, officialUrl);
     expect(subs.imports.single.force, isTrue);
   });
+
+  group('V2-6S 随包种子接入规则页', () {
+    testWidgets('initialTab=0：种子安装后不切 Tab 应用页即见官方 v2 规则', (tester) async {
+      _tallSurface(tester);
+      final mem = _MemRulesStore();
+      final h = sched.Harness(
+        storeOverride: mem,
+        seedBootstrap: seedtest.syntheticSeedBootstrap(),
+      );
+      addTearDown(h.dispose);
+      final rules = FakeAutoRulesGateway(
+        catalog: catalogDto(<RuleAppDto>[_wechatApp()]),
+      );
+      rules.onLoad = () async {
+        final seeded = h.gateway.entries.any(
+          (SubscriptionEntry e) => e.valid && e.id == kOfficialPackId,
+        );
+        return catalogDto(<RuleAppDto>[
+          _wechatApp(),
+          if (seeded) _officialSubApp(),
+        ]);
+      };
+      await tester.pumpWidget(
+        _app(
+          AutoRulesPage(
+            rulesGateway: rules,
+            subscriptionGateway: h.gateway,
+            scheduler: h.scheduler,
+            initialTab: 0,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(h.gateway.importBytes, hasLength(1));
+      expect(find.text('Official Rules App'), findsOneWidget);
+      expect(mem.disk.official.seedBootstrapDone, isTrue);
+      expect(mem.disk.official.importedVersion, kOfficialSeedVersion);
+    });
+
+    testWidgets('initialTab=1：种子安装后订阅页签显示官方 v3', (tester) async {
+      _tallSurface(tester);
+      final mem = _MemRulesStore();
+      final h = sched.Harness(
+        storeOverride: mem,
+        seedBootstrap: seedtest.syntheticSeedBootstrap(),
+      );
+      addTearDown(h.dispose);
+      final rules = FakeAutoRulesGateway(
+        catalog: catalogDto(<RuleAppDto>[_wechatApp()]),
+      );
+      await tester.pumpWidget(
+        _app(
+          AutoRulesPage(
+            rulesGateway: rules,
+            subscriptionGateway: h.gateway,
+            scheduler: h.scheduler,
+            initialTab: 1,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(h.gateway.importBytes, hasLength(1));
+      final versionText = tester.widget<Text>(
+        find.byKey(const ValueKey<String>('rules_official_installed_version')),
+      );
+      expect(
+        versionText.data,
+        zh.rulesOfficialInstalledVersion('$kOfficialSeedVersion'),
+      );
+      expect(mem.disk.official.seedBootstrapDone, isTrue);
+    });
+
+    testWidgets('_onSubscriptionsChanged 立即 force load 规则目录（不切 Tab）', (
+      tester,
+    ) async {
+      _tallSurface(tester);
+      final state = RulesUpdateState.defaults();
+      state.official.seedBootstrapDone = true;
+      final mem = _MemRulesStore(state);
+      final h = sched.Harness(
+        storeOverride: mem,
+        seedBootstrap: seedtest.syntheticSeedBootstrap(),
+      );
+      addTearDown(h.dispose);
+      h.gateway.entries.add(
+        sched.entryOf(
+          fileKey: 'third-key',
+          id: 'example.pack',
+          sourceUrl: 'https://example.com/rules.json',
+          version: 1,
+          enabled: true,
+        ),
+      );
+      final rules = FakeAutoRulesGateway(
+        catalog: catalogDto(<RuleAppDto>[_wechatApp()]),
+      );
+      await tester.pumpWidget(
+        _app(
+          AutoRulesPage(
+            rulesGateway: rules,
+            subscriptionGateway: h.gateway,
+            scheduler: h.scheduler,
+            initialTab: 1,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final before = rules.loadCalls;
+      await tester.tap(
+        find.byKey(const ValueKey<String>('auto_sub_switch_third-key')),
+      );
+      await tester.pumpAndSettle();
+      expect(rules.loadCalls, greaterThan(before));
+      expect(rules.forceRefreshCalls.last, isTrue);
+    });
+
+    testWidgets('种子完成时规则目录正在加载：queued reload 合并并最终显示官方规则', (tester) async {
+      _tallSurface(tester);
+      final gate = Completer<void>();
+      var loadIndex = 0;
+      final mem = _MemRulesStore();
+      final h = sched.Harness(
+        storeOverride: mem,
+        seedBootstrap: seedtest.syntheticSeedBootstrap(),
+      );
+      addTearDown(h.dispose);
+      final rules = FakeAutoRulesGateway(
+        catalog: catalogDto(<RuleAppDto>[_wechatApp()]),
+      );
+      rules.onLoad = () async {
+        final current = loadIndex++;
+        if (current == 0) await gate.future;
+        final seeded = h.gateway.entries.any(
+          (SubscriptionEntry e) => e.valid && e.id == kOfficialPackId,
+        );
+        return catalogDto(<RuleAppDto>[
+          _wechatApp(),
+          if (seeded) _officialSubApp(),
+        ]);
+      };
+      await tester.pumpWidget(
+        _app(
+          AutoRulesPage(
+            rulesGateway: rules,
+            subscriptionGateway: h.gateway,
+            scheduler: h.scheduler,
+            initialTab: 0,
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 10));
+      expect(loadIndex, 1);
+      expect(h.gateway.importBytes, hasLength(1));
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(rules.loadCalls, 2);
+      expect(find.text('Official Rules App'), findsOneWidget);
+    });
+  });
+}
+
+class _MemRulesStore extends RulesUpdateStateStore {
+  _MemRulesStore([RulesUpdateState? initial])
+    : disk = (initial ?? RulesUpdateState.defaults()).copy();
+
+  RulesUpdateState disk;
+
+  @override
+  Future<String> stateFilePath() async => 'memory://auto-rules-seed-test.json';
+
+  @override
+  Future<RulesUpdateLoadResult> load() async =>
+      RulesUpdateLoadResult(state: disk.copy());
+
+  @override
+  Future<void> save(RulesUpdateState next) async {
+    disk = next.copy();
+  }
 }
 
 class _SourceRulesGateway extends FakeAutoRulesGateway

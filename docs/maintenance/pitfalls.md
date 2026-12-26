@@ -382,9 +382,11 @@ bash scripts/check-rule-skill.sh
 
 ## 12. 官方规则源、审计与 77-A 门禁
 
-- **生成物禁止手改**：`rules-feed/v1/**` 由 `python scripts/build-rules-feed.py` 从 `rules-source/official-v1.json` 确定性生成；改了源或脚本必须重生成并让 `bash scripts/check-rules-feed.sh` 通过（会临时重建逐字节 `cmp`、校验 `sha256sum`、`validate_rule_pack.py --lint --json` 零 warning、Skill `self_test.py`、非 `v1export`、APK 不打包 feed、Dart/Rust 常量与 Release 资产清单）。
+- **生成物禁止手改**：`rules-feed/v1/**` 由 `python scripts/build-rules-feed.py` 从 `rules-source/official-v1.json` 确定性生成；改了源或脚本必须重生成并让 `bash scripts/check-rules-feed.sh` 通过（会临时重建逐字节 `cmp`、校验 `sha256sum`、`validate_rule_pack.py --lint --json` 零 warning、Skill `self_test.py`、非 `v1export`、Dart/Rust 常量与 Release 资产清单）。APK 仅打包经 SHA 核验的官方 v2 种子副本（`app/assets/official-v2/official.{json,sha256}`，与 `rules-feed/v2/` 逐字节一致），不打包 `rules-feed/**` 原目录、`official.check.json`、`release-assets.sha256` 或其它规则 JSON；`.gitattributes` 用精确行 `app/assets/official-v2/** -text` 保护逐字节，`app/pubspec.yaml` 逐条声明这两份资产。
 - **本地门禁不跑 `--remote`**：`check-rules-feed.sh --remote` 只在 Release 双通道发布后经 owner 授权执行（GET-only）；本地或 CI 离线环境执行会因网络失败。
 - **常量一致性扫描细节**：`check-rules-feed.sh` 从 `auto_feed_defaults.dart` 源码提取 4 条 URL 字面量（当前要求 URL 以完整字面量列出，不能用别名变量），并扫描 `app/lib`、`crates`、`rules-feed`、`rules-source`、`scripts` 禁止未选镜像/域名 token（含 npm/npmmirror/Gitee/R2 等）出现；文档/测试不在该扫描范围。
 - **审计第三类阻塞 77-C**：`scripts/audit-v1-expressiveness.py --check` 与 `check-rules-feed.sh` 都检查 `rules-source/expressiveness-audit-result.json`：当前 36 个无法表达项处于 `pending_owner_confirmation`（A1 升级规则包 / A2 最小系统引擎 / A3 缩小官方覆盖），且官方包覆盖必须恰好等于 `v1Covered`。owner 未在结果文件与报告更新确认前，不得执行 77-C 删除内置或自动降级为保留整版内置兜底；确认后更新结果文件/报告并重跑审计与门禁。
 - **Windows 行号/编码/缓存**：门禁设 `PYTHONDONTWRITEBYTECODE=1`；本地手工运行脚本后若留下 `scripts/__pycache__` 或 `skills/**/__pycache__` 不要提交。`sha256sum` 由 Git Bash 提供；Windows PowerShell 直接跑 `.sh` 可能失败，使用 Git Bash。
 - **状态文件边界**：`rules_update_state.json` 在 `<application support dir>`，不进 SQLite/configs、不进 `.rstar` 备份/恢复、不随云同步；损坏时尽量改名 `.corrupt` 并回落安全默认。测试请注入 `RulesUpdateStateStore` 路径或内存替身，不要触碰真实用户目录/网络；`useNetworkGateForTest` 默认开，关闭态测试用 `overrideForTest(enabled: false)` 并注册复位。
+- **种子一次性标记**：`rules_update_state.json` 的 `official.seedBootstrapDone` 旧文件缺失时回落 `false`；仅在成功安装种子、发现合法官方订阅（adopt）或官方网络写入成功时置 `true`。冲突、种子缺失/损坏/SHA 或导入失败均不置位，下次启动/入口可重试。标记为 `true` 后用户删除/停用/撤回不会复活种子；清应用数据或删状态文件等同新装。77-A 旧态没有该标记，即使 `installed=true` 但磁盘 wrapper 已缺失，首次运行仍会安装一次种子并落标记。
+- **随包种子与网络解耦**：种子是纯本地安装，不检查 `NetworkGate` 与同意状态（`consentVersion` 仍为 1，不重弹文案、不新增上传字段）；它只决定后续 v2 URL 检查/更新是否可联网。种子失败不伪造成功状态，也不阻止已同意且联网条件满足时走既有官方网络路径。

@@ -15,6 +15,7 @@
 | [`reports/v1-expressiveness-audit.md`](reports/v1-expressiveness-audit.md) | 规则包 v1 表达能力审计依据 | 核对规则表达边界与官方包覆盖时 |
 | [`reports/v2-expressiveness-audit.md`](reports/v2-expressiveness-audit.md) | 规则包 v2 表达能力三方审计（38 条合成基准）与覆盖边界 | 核对 v2 规则包表达边界与官方覆盖时 |
 | [`reports/v2-golden-coverage.md`](reports/v2-golden-coverage.md) | 规则包 v2 全分支黄金覆盖（191 条合成场景）与差异/修复记录 | 核对 v2 官方规则包与 v1 内置行为对齐时 |
+| [`reports/upgrade-path-matrix.md`](reports/upgrade-path-matrix.md) | 随包官方 v2 种子升级路径矩阵（表 A 升级前状态 / 表 B 首启动作与网络）与回滚/验证状态 | 核对 V2-6S 首次启动/升级/离线/同意/冲突/回滚时 |
 | [`import/`](import/) | 标准单表 `standard-ledger-v1/v2`、带图片账单包 `photo-package-v1/v2` 与账户初始化包 `rstar-account-init-v1` 规范、校验和与示例约定 | 导入/导出标准账单、图文包或账户初始化包，或编写校验工具时 |
 | [`skills/quick-start.md`](skills/quick-start.md) | 两个 AI 助手 Skill（规则作者 / 账单转换）的快速上手：助手类型、加载方式、首条提示词、合成示例试用与隐私边界 | 第一次使用 Skill 时 |
 | [`history/CHANGELOG.md`](history/CHANGELOG.md) | 开发期完整记录（只追加） | 查"当时为什么这么改" |
