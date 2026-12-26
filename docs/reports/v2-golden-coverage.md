@@ -189,7 +189,7 @@ cargo test -p rstar-autoparse --test official_feed_golden
 - `cargo test -p rstar-autoparse --test official_feed_golden`：2 个测试均 PASS。
   - `official_feed_golden_v2_matches_all_cases`：**191/191** 用例逐字段匹配内置黄金期望（`a11y` 114、`notice` 31、`ocr` 46）。
   - `official_v2_ocr_lines_selects_use_ocr_rows_sort`：递归遍历全部 `mode=="ocr"` 规则的 `steps` 与 `branch.then/else`，所有 `select(source:"ocr.lines")` 均含 `sort:"ocrRows"`；实际命中 **65** 处（≥ 64，较修复前 64 处未减少，其中 `wechat.ocr.merchant_transfer` 新增 1 处订单号取值节点选择）。
-- 逐条编译实测（`compile_v2_pack`）：38 规则全部满足 `selectors ≤ 64` / `steps ≤ 192` / `branch ≤ 16`；观测最大值分别为 `selectors=64`（`wechat.a11y.receive`）、`steps=78`（`pdd.a11y.bill_detail`）、`branch=15`（`dcep.a11y.bill_detail`）。
+- 逐条编译实测（`compile_v2_pack`）：38 规则全部满足 `selectors ≤ 64` / `steps ≤ 192` / `branch ≤ 16`；观测最大值分别为 `selectors=64`（`wechat.a11y.receive`）、`steps=108`（`unionpay.a11y.bill_detail`）、`branch=15`（`dcep.a11y.bill_detail`）。
 - `python scripts/audit-v2-expressiveness.py --check`：38 cases（10 apps / 29 scenes / 37 scene+mode），**38 v2Covered**、0 partial、0 excluded、3-way diffs=0；pack=38 rules / 304,862 bytes / SHA-256 `d226a6c6...`。
 - `python scripts/check-rule-v2-parity.py --all`：validation PASS（228 cases，Rust == Python == expect）；simulate PASS（202 cases，Rust == Python == expect）。
 
