@@ -429,3 +429,12 @@ JPEG 85 白底、不承诺与记账页逐字节一致；崩溃瞬间孤儿按阈
 - 新增 [`docs/adr/ADR-0103-rule-pack-v2-runtime-clarifications.md`](../adr/ADR-0103-rule-pack-v2-runtime-clarifications.md)（owner 于 2026-12-25 在事项 108 确认选项 1，事件 `e2735`/`e2736`）并在 [`docs/adr/README.md`](../adr/README.md) 追加索引行：冻结 `extract.kind:"standaloneAmount"`、`a11y.extraActivities` 与 `in`/`notIn` 动态 `values.source`、OCR 专用两阶段声明序（修订 §5.1，`a11y`/`notice` 保留 `version_groups`）、两阶段闸门与 v1/builtin 隔离、additive OCR 诊断（不改 `OcrParsed`）、`ocr:<Variant>` 令牌与 13 变体成对聚合、`category_overrides` 适用范围（仅 v2 `a11y`+`notice`）、`builtinMoney` 5 步零元语义与 `ocrSignedAmount` 溢出语义。
 - 修订 [`docs/rules/v2/rule-pack-v2.md`](../rules/v2/rule-pack-v2.md)（§3.5/§3.6/§4.1/§5.1/§5.2/§6.0/§6.1.2/§6.4.1/§6.9/§7.3/§7.14/§8.2/§8.3/§9.2）并重算 `rule-pack-v2.sha256`；更新 `docs/rules/v2/README.md` 与 `docs/rules/v2/test-vectors/README.md`。
 - Rust `v2schema.rs`/`v2compile.rs` 与 Python `rule_validate.py` 同步支持 `mode` 透传、`a11y.extraActivities`（仅 `a11y` 模式）、`in`/`notIn` 动态 `values.source` 与 `extract.kind:"standaloneAmount"`（仅 `ocr` 模式，`onMultiple` 仅省略或 `"reject"`，`excludePairs ≤ 64`，`contextAnchors` 0..=256 / 1..=128 标量，两端统一 `contextAnchors` 首错字段路径）；[`docs/rules/v2/test-vectors/validation-cases.json`](../rules/v2/test-vectors/validation-cases.json) 保留原 187 条并追加 34 条 I0 正反向量（共 221 条）；仅刷新 `scripts/check-rule-skill.sh` `FROZEN` 中 v2 条目（9 个 v1 摘要不变）。本步仅含规范/ADR/静态校验与向量，运行期求值器与原生产物归属 I1–I9。
+
+## 2026-12-26 新版规则包（2.0）自动记账引擎与内置组件更新
+
+- 现在无障碍读取支付页面、通知栏消息和截图识别三种自动记账方式都可以运行新版规则包，并继续沿用现有的订阅链接规则（支持自动与手动更新）、多来源优先级选择与多版本自动匹配/手动选择能力；已有账本、备份与导出格式保持不变。
+- 截图识别新增独立金额行识别，并补充更清楚的识别原因与低置信度提示；遇到过旧账单、退款页面、多个金额无法判断、缺少时间/币种或已关闭的场景时会安全拦下，避免误记。
+- 支持继续使用自定义的分类覆盖以及额外的支付宝页面识别列表，关闭某类场景或方式时也会直接停下，不会悄悄换用其他来源误记。
+- 规则制作工具同步完成新版规则包的离线模拟与双端一致性核验（共补齐 221 条校验样例与 189 条模拟样例），方便在发布前检查规则是否按预期工作。
+- 已重新构建 Android 两种常见架构（arm64-v8a 与 x86_64）的内置解析组件并刷新校验记录，同时移除了构建环境中的本机路径信息，并完成全部常规检查与 Android 构建验证。
+- 说明：内置兜底规则与官方新版订阅切换尚未移除或切换，后续按单独发版步骤推进。
