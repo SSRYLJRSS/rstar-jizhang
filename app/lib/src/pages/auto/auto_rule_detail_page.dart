@@ -293,7 +293,8 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
-    if (!appHasActiveRules(_app)) {
+    // 场景全关时 activeModes 为空，但详情必须保留以便重新开启场景/方式。
+    if (!appHasScenes(_app)) {
       return Scaffold(
         appBar: AppBar(title: Text(ruleAppDisplayName(_app, s))),
         body: ResponsiveBody(

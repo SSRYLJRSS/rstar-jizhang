@@ -561,7 +561,7 @@ void main() {
     ]);
   });
 
-  test('catalogHasActiveRules：系统空壳行不算规则，仅可见且有场景和活动方式的订阅行生效', () {
+  test('catalogHasActiveRules：系统空壳行不算规则，仅可见且有场景和活动方式的订阅行生效；场景全关仍可进详情', () {
     const keys = <String>[
       'alipay',
       'wechat',
@@ -607,6 +607,34 @@ void main() {
     );
     expect(appHasActiveRules(active), isTrue);
     expect(catalogHasActiveRules(_catalog(<RuleAppDto>[active])), isTrue);
+
+    const offScene = RuleSceneDto(
+      id: 'example.pay.off',
+      aliases: <String>[],
+      enabled: false,
+      modes: <RuleModeStateDto>[
+        RuleModeStateDto(mode: RuleModeDto.a11Y, enabled: true),
+      ],
+      versions: <RuleVersionDto>[],
+      name: '示例支付（已关闭）',
+      source: 'subscription',
+    );
+    final allScenesOff = _app(
+      key: 'visible.sub.off',
+      builtin: false,
+      activeModes: const <RuleModeDto>[],
+      scenes: <RuleSceneDto>[offScene],
+    );
+    expect(appHasActiveRules(allScenesOff), isFalse);
+    expect(
+      catalogHasActiveRules(_catalog(<RuleAppDto>[allScenesOff])),
+      isFalse,
+    );
+    expect(appHasScenes(allScenesOff), isTrue);
+    expect(
+      appHasScenes(_app(key: 'shell.off', activeModes: const <RuleModeDto>[])),
+      isFalse,
+    );
   });
 
   test('loadAutoApps / setAppEnabled 透传，disabledAutoAppKeys 收集关闭项', () async {

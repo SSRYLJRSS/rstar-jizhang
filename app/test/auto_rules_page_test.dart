@@ -182,17 +182,32 @@ List<AutoAppDto> _systemAutoApps() => <AutoAppDto>[
     AutoAppDto(key: key, pkgs: <String>['com.example.$key'], enabled: true),
 ];
 
-RuleAppDto _officialSubApp() => ruleAppDto(
+RuleAppDto _officialSubApp() => _officialSubAppWith(
+  scenes: <RuleSceneDto>[
+    sceneDto(id: 'rstar.official.scene', name: '官方场景', source: 'subscription'),
+  ],
+  activeModes: const <RuleModeDto>[RuleModeDto.a11Y, RuleModeDto.notice],
+);
+
+RuleAppDto _officialSubAppWith({
+  required List<RuleSceneDto> scenes,
+  List<RuleModeDto> activeModes = const <RuleModeDto>[],
+}) => RuleAppDto(
   key: 'rstar.official.app',
   packages: const <String>['com.example.app'],
   probePackages: const <String>['com.example.app'],
   overrideKeys: const <String>['com.example.app'],
+  watched: true,
+  visibleInAppTab: true,
+  activeModes: activeModes,
+  hasVersionConstraints: false,
+  ignoreVersion: false,
   builtin: false,
   subscriptionId: kOfficialPackId,
   displayName: 'Official Rules App',
-  scenes: <RuleSceneDto>[
-    sceneDto(id: 'rstar.official.scene', name: '官方场景', source: 'subscription'),
-  ],
+  versionGroups: const <RuleVersionGroupDto>[],
+  versionGroupFallback: false,
+  scenes: scenes,
 );
 
 void main() {
@@ -476,6 +491,201 @@ void main() {
     expect(find.byType(AutoRuleDetailPage), findsNothing);
     expect(find.text(zh.autoRulesNoneAvailable), findsOneWidget);
     expect(rules.loadCalls, greaterThanOrEqualTo(2));
+  });
+
+  testWidgets('应用页签：订阅场景全关仍可进详情重新开启；系统无场景行仍跳订阅页', (tester) async {
+    _tallSurface(tester);
+    final offScene = sceneDto(
+      id: 'rstar.official.scene',
+      name: '官方场景',
+      source: 'subscription',
+      enabled: false,
+    );
+    final rules = _ActiveModesRulesGateway(
+      catalog: catalogDto(<RuleAppDto>[
+        _systemApp('wechat'),
+        _officialSubAppWith(scenes: <RuleSceneDto>[offScene]),
+      ]),
+      match: const InstalledMatchResult(order: <String>['wechat']),
+    );
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(
+          rulesGateway: rules,
+          subscriptionGateway: FakeAutoSubscriptionGateway(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 场景全关时目录无活动规则：无规则提示卡仍显示（catalogHasActiveRules 用 activeModes）。
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_no_rules_card')),
+      findsOneWidget,
+    );
+
+    // 系统无场景行仍切到订阅页，不进详情。
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rule_app_wechat')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(AutoRuleDetailPage), findsNothing);
+    expect(
+      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+      1,
+    );
+    await tester.tap(find.byKey(const ValueKey<String>('auto_rules_tab_apps')));
+    await tester.pumpAndSettle();
+
+    // 有效订阅行所有场景已关闭（activeModes 为空）仍能进入详情。
+    expect(find.text(zh.autoRulesNoRuleSummary), findsNWidgets(2));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rule_app_rstar.official.app')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(AutoRuleDetailPage), findsOneWidget);
+    expect(find.text(zh.autoRulesNoneAvailable), findsNothing);
+    final switchFinder = find.byKey(
+      const ValueKey<String>('auto_scene_switch_rstar.official.scene'),
+    );
+    expect(switchFinder, findsOneWidget);
+    expect(tester.widget<Switch>(switchFinder).value, isFalse);
+
+    // 重新开启后写回场景开启状态，详情不落空态。
+    await tester.tap(switchFinder);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(switchFinder).value, isTrue);
+    expect(rules.writes, hasLength(1));
+    expect(rules.writes.single.scenes['rstar.official.scene']?.enabled, isTrue);
+
+    // 返回列表刷新：目录恢复活动规则，无规则提示卡消失。
+    Navigator.of(tester.element(find.byType(AutoRuleDetailPage))).pop();
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_no_rules_card')),
+      findsNothing,
+    );
+    expect(find.text(zh.autoRulesSceneSummary(1, 1)), findsOneWidget);
+  });
+
+  testWidgets('详情页：关闭最后一个场景后不替换空态且可重新开启', (tester) async {
+    _tallSurface(tester);
+    final onScene = sceneDto(
+      id: 'rstar.official.scene',
+      name: '官方场景',
+      source: 'subscription',
+    );
+    final rules = _ActiveModesRulesGateway(
+      catalog: catalogDto(<RuleAppDto>[
+        _officialSubAppWith(
+          scenes: <RuleSceneDto>[onScene],
+          activeModes: const <RuleModeDto>[
+            RuleModeDto.a11Y,
+            RuleModeDto.notice,
+          ],
+        ),
+      ]),
+      match: const InstalledMatchResult(order: <String>['rstar.official.app']),
+    );
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(
+          rulesGateway: rules,
+          subscriptionGateway: FakeAutoSubscriptionGateway(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_no_rules_card')),
+      findsNothing,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rule_app_rstar.official.app')),
+    );
+    await tester.pumpAndSettle();
+    final switchFinder = find.byKey(
+      const ValueKey<String>('auto_scene_switch_rstar.official.scene'),
+    );
+    expect(find.byType(AutoRuleDetailPage), findsOneWidget);
+    expect(tester.widget<Switch>(switchFinder).value, isTrue);
+
+    // 关闭唯一场景：写回后 activeModes 变空，详情仍保留可操作，不替换为空态。
+    await tester.tap(switchFinder);
+    await tester.pumpAndSettle();
+    expect(find.byType(AutoRuleDetailPage), findsOneWidget);
+    expect(find.text(zh.autoRulesNoneAvailable), findsNothing);
+    expect(switchFinder, findsOneWidget);
+    expect(tester.widget<Switch>(switchFinder).value, isFalse);
+    expect(rules.catalog.apps.single.activeModes, isEmpty);
+    expect(rules.writes, hasLength(1));
+    expect(
+      rules.writes.single.scenes['rstar.official.scene']?.enabled,
+      isFalse,
+    );
+
+    // 仍可重新开启最后一个场景。
+    await tester.tap(switchFinder);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(switchFinder).value, isTrue);
+    expect(rules.writes, hasLength(2));
+    expect(rules.writes.last.scenes['rstar.official.scene']?.enabled, isTrue);
+    expect(rules.catalog.apps.single.activeModes, isNotEmpty);
+
+    // 返回列表后目录有活动规则：无规则提示卡不显示。
+    Navigator.of(tester.element(find.byType(AutoRuleDetailPage))).pop();
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_no_rules_card')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('无规则 CTA：按钮命中区覆盖按钮内部且不被下方应用行遮挡', (tester) async {
+    _smallSurface(tester);
+    final rules = FakeAutoRulesGateway(
+      catalog: catalogDto(<RuleAppDto>[
+        for (final key in _systemAppKeys) _systemApp(key),
+      ]),
+      match: const InstalledMatchResult(order: _systemAppKeys),
+      autoApps: _systemAutoApps(),
+    );
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(
+          rulesGateway: rules,
+          subscriptionGateway: FakeAutoSubscriptionGateway(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final cta = find.byKey(
+      const ValueKey<String>('auto_rules_open_subscriptions'),
+    );
+    expect(cta, findsOneWidget);
+    final rect = tester.getRect(cta);
+    expect(rect.height, greaterThanOrEqualTo(40));
+    expect(rect.width, greaterThanOrEqualTo(72));
+
+    // 点在按钮上下内缘（不是文字中心）仍命中按钮，切到订阅页且不误触应用行。
+    await tester.tapAt(Offset(rect.center.dx, rect.top + 4));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+      1,
+    );
+    expect(find.byType(AutoRuleDetailPage), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey<String>('auto_rules_tab_apps')));
+    await tester.pumpAndSettle();
+    final rectAgain = tester.getRect(cta);
+    await tester.tapAt(Offset(rectAgain.center.dx, rectAgain.bottom - 4));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+      1,
+    );
+    expect(find.byType(AutoRuleDetailPage), findsNothing);
   });
 
   testWidgets('订阅页监听总开关：即时切换 banner、链接导入与更新入口禁用', (tester) async {
@@ -3321,5 +3531,61 @@ class _SourceRulesGateway extends FakeAutoRulesGateway
       warnings: prefs.warnings,
     );
     return prefs;
+  }
+}
+
+/// 写回后按原生目录语义重算 `activeModes`：仅已启用场景的已启用方式计入，全关即空。
+class _ActiveModesRulesGateway extends FakeAutoRulesGateway {
+  _ActiveModesRulesGateway({required super.catalog, super.match});
+
+  @override
+  Future<RuleCatalogDto> writeAppOverride({
+    required RuleAppDto app,
+    required bool ignoreVersion,
+    required Map<String, SceneOverrideValue> scenes,
+    String? versionGroup,
+  }) async {
+    final next = await super.writeAppOverride(
+      app: app,
+      ignoreVersion: ignoreVersion,
+      scenes: scenes,
+      versionGroup: versionGroup,
+    );
+    final rebuilt = <RuleAppDto>[
+      for (final a in next.apps)
+        if (a.key == app.key)
+          RuleAppDto(
+            key: a.key,
+            packages: a.packages,
+            probePackages: a.probePackages,
+            overrideKeys: a.overrideKeys,
+            watched: a.watched,
+            visibleInAppTab: a.visibleInAppTab,
+            activeModes: <RuleModeDto>[
+              for (final mode in RuleModeDto.values)
+                if (a.scenes.any(
+                  (RuleSceneDto sc) =>
+                      sc.enabled &&
+                      sc.modes.any(
+                        (RuleModeStateDto m) => m.mode == mode && m.enabled,
+                      ),
+                ))
+                  mode,
+            ],
+            hasVersionConstraints: a.hasVersionConstraints,
+            ignoreVersion: a.ignoreVersion,
+            builtin: a.builtin,
+            subscriptionId: a.subscriptionId,
+            displayName: a.displayName,
+            versionGroups: a.versionGroups,
+            selectedVersionGroup: a.selectedVersionGroup,
+            versionGroupFallback: a.versionGroupFallback,
+            scenes: a.scenes,
+          )
+        else
+          a,
+    ];
+    catalog = catalogDto(rebuilt, warning: next.overrides.warning);
+    return catalog;
   }
 }

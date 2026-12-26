@@ -221,7 +221,7 @@ pub extern "system" fn Java_com_cxincx_rstar_RstarAccessibilityService_nativeOnE
 
     // 预检只拦自身 UI；同页相似度不再在解析前判断（会把金额末位
     // 变化的真实第二笔误杀），去重统一由解析后的完整事件键负责；忽略页在
-    // parse() 内建拦截，draft 为 None。
+    // 候选解析入口内建拦截，draft 为 None。
     let (last_fp, last_ms) = crate::auto::snapshot_state();
     let last = if last_fp.is_empty() {
         None

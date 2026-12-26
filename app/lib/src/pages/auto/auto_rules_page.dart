@@ -215,7 +215,8 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
   }
 
   Future<void> _openDetail(RuleAppDto app) async {
-    if (!appHasActiveRules(app)) {
+    // 只拦截无场景的系统空壳行；订阅场景全关仍可进详情重新开启。
+    if (!appHasScenes(app)) {
       _onTabSelected(1);
       return;
     }

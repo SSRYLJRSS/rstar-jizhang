@@ -2,7 +2,7 @@
 //!
 //! 输入为 OCR 行（文本 + 外接框 + 置信度千分位）与页面上下文，输出草稿与规范化币种。
 //! 本模块零依赖、无 IO、无正则、无浮点：ncnn 输出顺序不保证阅读顺序，排序与配对全部
-//! 基于几何；规则以与 v1 JSON 同形的常量表承载，P1 再外部化。
+//! 基于几何；规则由 v1/v2 订阅包提供，本模块只保留共用解析/币种/几何/诊断核。
 
 use std::fmt;
 
@@ -1718,7 +1718,7 @@ pub(crate) fn spec_matches_pkg(spec: &str, pkg: &str) -> bool {
 /// OCR 解析伴随诊断（不改 `OcrParsed` 公共结构，ADR-0103）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OcrEvalDiag {
-    /// 命中规则 id（内置静态 id 或订阅动态 id）。
+    /// 命中规则 id（来自订阅规则包的动态 id）。
     pub rule_id: Option<String>,
     /// 参与行最低置信度（0..=1000，无参与行则 1000）。
     pub min_conf_permille: i32,

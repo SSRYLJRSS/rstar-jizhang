@@ -5,7 +5,7 @@
 //! 完成端到端链路：页面文本 → 解析 → 去重（页面指纹 + 订单号 `import_row_key`）→ 入库 → 通知。
 //!
 //! 判重四件（对应原 App AutoService/e.j 语义，见 docs/research/app-autoparser.md §1）：
-//! ① 自我保护 [`is_own_ui`]；② 忽略页（由引擎 `parse()` 内建拦截，见 [`precheck`] 注）；
+//! ① 自我保护 [`is_own_ui`]；② 忽略页（由候选解析入口内建拦截，见 [`precheck`] 注）；
 //! ③ 解析前不按同页相似度丢弃：解析后按完整事件键去重（避免金额相近的真实两笔被吞）；
 //! ④ 金额窗口去重 [`dup_in_window`]：语义保留在单测里；与 ③/订单号去重叠加会吞掉
 //!    同额的真实第二笔，生产链路只用 ③ 与订单号/导入行键。
@@ -318,7 +318,7 @@ pub enum Verdict {
 /// 变化（23.45 → 23.46）会被误判为同页而漏记真实交易（N01）。去重改在解析后
 /// 按完整事件键（包名+页面+金额/身份）进行，见 `store_once` 的 `claim_event`。
 ///
-/// 注（偏差，见工作包报告）：②忽略页拦截在引擎 `parse()` 内建——未识别页在
+/// 注（偏差，见工作包报告）：②忽略页拦截在候选解析入口内建——未识别页在
 /// 解析后草稿为 None，效果等价。
 pub fn precheck(
     texts: &[String],
@@ -3743,7 +3743,7 @@ mod tests {
 
     #[test]
     fn ignored_page_yields_no_draft_via_engine() {
-        // 云闪付主界面 activity 在引擎忽略清单内 → parse() 返回 Unknown、无草稿
+        // 云闪付主界面 activity 在忽略清单内 → 候选解析返回 Unknown、无草稿
         let t = v(&["首页", "账单", "我的"]);
         let out = parse_a11y_with_official_v2(
             "com.unionpay",

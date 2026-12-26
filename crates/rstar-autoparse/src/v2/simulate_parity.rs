@@ -468,8 +468,8 @@ fn v2_simulate_parity_extra_activities_over_256_isolated_fail_closed() {
 }
 
 #[test]
-fn v2_simulate_parity_ocr_builtin_error_aggregation_b3() {
-    // 1. v2 MultipleAmounts (prio 3) -> builtin FailedPage (prio 4) => 返回 MultipleAmounts
+fn v2_simulate_parity_ocr_subscription_error_priority_b3() {
+    // 1. 单一订阅 v2 pack：OCR 多金额歧义 → MultipleAmounts（ExtractAmbiguous）
     let pack_multi = pack_from_json(
         r#"{
           "schema": 2, "id": "sub.ocr.b3.multi", "name": "M", "version": 1, "minEngine": 2,
@@ -511,7 +511,7 @@ fn v2_simulate_parity_ocr_builtin_error_aggregation_b3() {
     assert_eq!(meta_m.ocr_error, Some(OcrParseError::MultipleAmounts));
     assert_eq!(meta_m.reason_code, Some(ReasonCode::ExtractAmbiguous));
 
-    // 2. v2 NoAmount (prio 3) -> builtin CurrencyAmbiguous (prio 3) => 保留首个 NoAmount
+    // 2. 单一订阅 v2 pack：validate 失败 NoAmount → 保留 NoAmount（ValidationFailed）
     let pack_no_amt = pack_from_json(
         r#"{
           "schema": 2, "id": "sub.ocr.b3.noamt", "name": "NA", "version": 1, "minEngine": 2,
@@ -695,7 +695,7 @@ fn v2_simulate_parity_cross_pack_event_budget_exhausted_skips_rest_b1_b5() {
         .collect();
     let mut a11y_texts: Vec<String> = (0..587).map(|i| format!("噪声{i}")).collect();
     a11y_texts.push("HIT_MARKER".into());
-    // 叠加可被 builtin 命中的支付成功证据
+    // 叠加典型支付成功文本（历史 parity：耗尽后即使页面看似支付成功也不得回退造草稿）
     a11y_texts[0] = "支付成功".into();
     a11y_texts[1] = "完成".into();
     a11y_texts[2] = "¥25.00".into();
@@ -736,7 +736,7 @@ fn v2_simulate_parity_cross_pack_event_budget_exhausted_skips_rest_b1_b5() {
         .iter()
         .any(|e| e.budget_scope == Some(crate::v2::BudgetScope::Event)));
 
-    // 2. B1 公共入口验证（a11y）：Event 耗尽后跳过余下包，且无内置兜底可回退。
+    // 2. B1 公共入口验证（a11y）：Event 耗尽后跳过余下包，候选入口不产草稿、不回退任何规则来源。
     let compat = Ruleset::builtin();
     let cands_no_sub = RuleCandidates {
         compat_rules: Some(&compat),
@@ -763,7 +763,7 @@ fn v2_simulate_parity_cross_pack_event_budget_exhausted_skips_rest_b1_b5() {
     assert!(diag_a.budget_exceeded);
     assert_eq!(diag_a.reason_code, Some(ReasonCode::BudgetExceeded));
 
-    // 3. B1 公共入口验证（notice）：Event 耗尽后跳过余下包，且无内置兜底可回退。
+    // 3. B1 公共入口验证（notice）：Event 耗尽后跳过余下包，候选入口不产草稿、不回退任何规则来源。
     let n_packs: Vec<V1RulePack> = (0..6)
         .map(|i| build_heavy_pack(&format!("sub.heavy.n.{i}"), "notice", "notice.texts"))
         .collect();

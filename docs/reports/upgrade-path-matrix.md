@@ -123,3 +123,14 @@
 | 真机实测 | **UNVERIFIED** | 真实账本/真机不在本卡范围 |
 
 > 结论：本分支已完成 A/B 与本地门禁证据，**不宣称 77-C 完成**；O4 与上表设备/正式发布项未齐前不得合并 `main` 或发布 2.0。
+
+### V2-7 实现复核修复后（最终树复跑）
+
+> 以下为两路复核（opencode2 APPROVE 附 N、codex CHANGE B1/B2）修复后的最终树实测；此前 B/C 树记录保留为历史。
+
+| 项 | 结果 | 说明 |
+|---|---|---|
+| 详情可达性修复（B1） | 已修 | 详情入口/守卫改按 `scenes.isNotEmpty`（`appHasScenes`）：订阅场景全关（`activeModes=[]`）仍可进入/留在详情并重新开启；`catalogHasActiveRules` 仍按 `activeModes` 控制无规则提示卡；系统无场景行仍跳订阅页；无规则 CTA 按钮命中区在 320×640 下实测可点且不误触应用行 |
+| 新增回归 | PASS | Dart +3 widget 用例（场景全关仍可进详情并重开、详情关闭最后一个场景不落空态可重开、无规则 CTA 命中区），`auto_rules_gateway_test` 增 `appHasScenes`/场景全关断言；Rust +1 `notification_gate_reason_wins_without_subscriptions_or_match`（gate 阻断 + 零订阅/零命中仍 `NotificationGate` 且无草稿） |
+| `gen-official-feed-golden.sh` 演练 | PASS（零 diff） | 固定归档 `b2586fc9`；`--inputs <git LF 临时副本> --out <工作树外临时文件>` 生成 191 cases / 300,142 B，SHA-256 `13da1ad806929ed9ab5d106c8d1cad813bf0e9661439d6209636fbc2ac879078`，与 `git show HEAD:crates/rstar-autoparse/tests/fixtures/official-feed-golden-v2.json` 逐字节一致；冻结 golden 未改 |
+| 完整 `bash scripts/gate.sh`（最终树，不跳步骤） | **GATE PASS**（22 步全 PASS） | `cargo 用例数 1127（floor 1126）`、`flutter test` 1954、官方 golden 191/191、v1/v2 审计与 228/202 parity 保持、`check-native` 未跳过；文档 `check-docs.sh` 通过 |

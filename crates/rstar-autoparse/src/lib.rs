@@ -1042,6 +1042,36 @@ mod tests {
         assert_eq!(out.blocked, Some(RuleBlock::ModeDisabled));
         assert!(out.draft.is_none());
     }
+
+    #[test]
+    fn notification_gate_reason_wins_without_subscriptions_or_match() {
+        // 零订阅、零命中且通知内容闸门阻断：诊断必须保留 NotificationGate，且不造草稿。
+        let candidates = RuleCandidates {
+            compat_rules: None,
+            subscriptions: &[],
+            preferred_pack_id: None,
+        };
+        for texts in [
+            v(&["微信支付", "退款成功", "¥12.00"]),
+            v(&["支付宝", "优惠券到账", "满10减5"]),
+        ] {
+            let (out, diag) = parse_notification_candidates_with_diag(
+                "com.tencent.mm",
+                &texts,
+                1_760_000_000_000,
+                12,
+                VersionInfo::default(),
+                &candidates,
+                &overrides::Overrides::empty(),
+            );
+            assert_eq!(out.page, PageKind::Unknown);
+            assert!(out.draft.is_none());
+            assert_eq!(diag.reason_code, Some(v2::ReasonCode::NotificationGate));
+            assert!(diag.reason_text.is_none());
+            assert_eq!(diag.matched_pack_id, None);
+            assert_eq!(diag.matched_rule_id, None);
+        }
+    }
 }
 
 #[cfg(test)]

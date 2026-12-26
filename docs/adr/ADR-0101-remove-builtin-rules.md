@@ -32,11 +32,11 @@
 - `v1rules.rs`/`v1json.rs` 与 v1/v2 编译、模拟、归档、来源优先逻辑全部保留；v1 第三方订阅仍有效，官方源与官方归档保持 v2。
 - `audit-v1` 冻结脚本与产物不改；`expressiveness_oracle.rs` 改为 official v2 重放并保持 38 条 `ORACLE_JSON:` 字节格式。`audit-v2` 删除内置/oracle 三路旧产物，历史期望直接读冻结 `case.expect`，当前侧比较 Rust v2 与 Python v2，保持冻结 result/report 字节不变。
 - `check-rules-feed.sh` 增加标准库边界扫描器，拒绝旧模块、旧入口名、旧候选字段重新进入 autoparse/bridge 源码；`check-native.sh` 缺少 NDK 即失败，并核对 15 个 JNI 名称集合、15 个声明签名摘要、逐 ABI 实际 `LOAD` 段的 `0x4000` 对齐及 Java 209 行上限。
-- `scripts/test-floor.txt` 的一次性例外只用于删除内置专属测试；同提交必须附“旧测试名 → golden case / 新 v2 测试”映射，按实际存活用例总数更新，不得删活测试或降级断言。
+- `scripts/test-floor.txt` 的一次性例外只用于删除内置专属测试；“旧测试名 → golden case / 新 v2 测试”映射账随验收日志提供（不入库提交），按实际存活用例总数更新，不得删活测试或降级断言。
 
 ## 影响（迁移、兼容、测试）
 
-- 旧的内置解析单测按冻结 191 golden、38 条 v2 审计或新 v2 回归逐项映射后删除或改写；bridge 的 JNI/OCR 用例保持数量并改用 official v2/合成 v2 包。
+- 旧的内置解析单测按冻结 191 golden、38 条 v2 审计或新 v2 回归逐项映射后删除或改写；`partial_v1_counterexamples_confirm_builtin_divergence` 不保留为活测试，其结论见冻结的历史表达能力报告与验收日志映射账；bridge 的 JNI/OCR 用例保持数量并改用 official v2/合成 v2 包。
 - 新增回归固定：未知 OCR 包零订阅=`UnsupportedPackage`；微信/支付宝零订阅正常详情=`NoRule`；同支持包空文本/列表页分别=`NoText`/`ListPage`；系统行无规则且无官方包时=`NoRule`。
 - 双 ABI `librstar_bridge.so` 必须按 `check-native.sh` 同口径重编并刷新 `scripts/native-artifacts.lock`，不得手改产物。
 - 用户侧不承诺 APK 降级安装。行为回滚采用“发布更高 version 的 v2 修复包”或“恢复 v2 归档中的上一版”；坏包、导入或保存失败必须保留当前 wrapper/last-good，不污染 marker 与归档。
@@ -55,5 +55,6 @@
 - B（`62e2421c`）：删除 `alipay.rs`/`wechat.rs`/`others.rs`/`v1export.rs` 与内置入口、OCR 规则表、目录规则元数据及 `RuleCandidates`/`OcrCandidates` 的 builtin 字段，保留 v1/v2 引擎、`Ruleset`、O6 覆盖、系统胶水与 15 个 JNI 签名；同步把 `audit-v2` 临时 runner 改为 `compat_rules: None`/无 builtin 后重跑，冻结 `rules-source/expressiveness-v2-result.json` 与 `docs/reports/v2-expressiveness-audit.md` 零 diff。
 - 门禁实证（B 最终树，不跳步骤）：`check-rule-source-boundary.py` dry-run 保留 9 文件 0 命中、全根 77 文件 0 命中；完整 `bash scripts/gate.sh` GATE PASS（`cargo test --workspace` 1126、floor 1126、`flutter test` 1951、官方 v2 golden 191/191、v1 审计 38 与 v2 审计 38/38 零差异、v2 parity 228/202）；`check-native.sh` 通过（双 ABI 各 4 个 LOAD 段全 `0x4000`、15 个 JNI 名称集合一致、15 个声明签名摘要 `ef127e0deff976ab71e36036601d981c08a1761262410aa2ce6bb211cf7747c1` 未变、Java 209 行上限）。
 - 双 ABI 产物：以 `cargo ndk -t arm64-v8a -t x86_64 build -p rstar-bridge --release` 重编，`sha256sum` 生成 `scripts/native-artifacts.lock`——arm64-v8a 5,026,128 B / `0c2989baee79db6f8b763a4985153eb19e45319c65c3f527dac0907202b4dbe6`，x86_64 6,188,536 B / `ca970bbab0428881031693075a0cba2ebe399f32ed5dc2b8b283fd51de21acaf`；`cargo ndk … check -p rstar-bridge` 双目标通过。
-- 测试账本：删/迁逐项映射在 `target/v2-7/logs/test-migration-map.tsv`（A 窗口 87 项）与 `target/v2-7/logs/test-migration-map-b.tsv`（B 窗口 208 项旧内置测试，不入库提交）；`scripts/test-floor.txt` 按实际存活数由 1225 一次性调为 1126，只覆盖已删内置专属测试，不删活测试、不降级断言。
+- 测试账本：删/迁逐项映射随验收日志提供（`target/v2-7/logs/test-migration-map.tsv`，A 窗口 87 项；`test-migration-map-b.tsv`，B 窗口 208 项旧内置测试；均不入库提交）；`scripts/test-floor.txt` 按实际存活数由 1225 一次性调为 1126，只覆盖已删内置专属测试，不删活测试、不降级断言。
+- 复核修复：详情可达性改按 `scenes.isNotEmpty` 判断（订阅场景全关仍可进入/留在详情并重新开关；目录无规则提示卡仍由 `activeModes` 驱动的 `catalogHasActiveRules` 控制，系统无场景行仍跳订阅页）；纠正 `gen-official-feed-golden.sh`/`audit-v1` 维护口径（固定归档 `b2586fc9` 的历史生成器当前树仍可执行，禁止写冻结 golden；`audit-v1 --check` 仍随 gate 执行）；清理删除内置后的过期注释，并补 `NotificationGate` 优先级直接回归。
 - 本分支完成 A/B 与文档记录不等于 77-C 完成；O4 四镜像/五资产发布与 owner 授权校验（`bash scripts/check-rules-feed.sh --remote`）、同签 release 覆盖升级/回滚、api34 设备矩阵与正式分发证据未齐前，不得合并 `main`、发布或宣称完成。设备与正式 release 项在 `docs/reports/upgrade-path-matrix.md` 标 **UNVERIFIED**。

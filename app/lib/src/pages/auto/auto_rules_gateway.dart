@@ -360,6 +360,9 @@ class BridgeAutoRulesGateway
 bool appHasActiveRules(RuleAppDto app) =>
     app.activeModes.isNotEmpty && app.scenes.isNotEmpty;
 
+/// 应用是否存在可管理的场景（能否进入详情只看它，场景全关时仍可重新开启）。
+bool appHasScenes(RuleAppDto app) => app.scenes.isNotEmpty;
+
 /// 目录是否存在可见且可触发的规则行。
 bool catalogHasActiveRules(RuleCatalogDto catalog) => catalog.apps.any(
   (RuleAppDto app) => app.visibleInAppTab && appHasActiveRules(app),
