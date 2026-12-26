@@ -24,7 +24,7 @@ String _readSkillVersion(String slug) {
 const List<SkillDownloadLink> _emptyLinks = <SkillDownloadLink>[
   SkillDownloadLink(
     kind: SkillKind.ruleAuthor,
-    version: '1.0.0',
+    version: '1.1.0',
     githubUrl: null,
     skillHubUrl: null,
   ),
@@ -39,7 +39,7 @@ const List<SkillDownloadLink> _emptyLinks = <SkillDownloadLink>[
 const List<SkillDownloadLink> _filledLinks = <SkillDownloadLink>[
   SkillDownloadLink(
     kind: SkillKind.ruleAuthor,
-    version: '1.0.0',
+    version: '1.1.0',
     githubUrl: 'https://example.test/github/rule',
     skillHubUrl: 'https://example.test/skillhub/rule',
   ),
@@ -100,6 +100,7 @@ void main() {
     final rule = kSkillDownloadLinks[0];
     expect(rule.kind, SkillKind.ruleAuthor);
     expect(rule.version, _readSkillVersion('rstar-rule-author'));
+    expect(rule.version, '1.1.0');
     expect(rule.githubUrl, kRuleAuthorSkillGithubUrl);
     expect(rule.skillHubUrl, isNull);
     expect(skillDownloadUrlOrNull(rule.githubUrl), kRuleAuthorSkillGithubUrl);
@@ -134,7 +135,7 @@ void main() {
 
       expect(find.text(strings.skillRuleAuthorTitle), findsOneWidget);
       expect(find.text(strings.skillLedgerConverterTitle), findsOneWidget);
-      expect(find.text('v1.0.0'), findsOneWidget);
+      expect(find.text('v1.1.0'), findsOneWidget);
       expect(find.text('v1.4.0'), findsOneWidget);
       expect(
         find.textContaining(strings.skillSourcePreparing('GitHub')),
@@ -222,7 +223,7 @@ void main() {
       },
     );
 
-    expect(find.text('v1.0.0'), findsOneWidget);
+    expect(find.text('v1.1.0'), findsOneWidget);
     expect(find.text('v1.4.0'), findsOneWidget);
     expect(
       find.textContaining(strings.skillSourcePreparing('GitHub')),

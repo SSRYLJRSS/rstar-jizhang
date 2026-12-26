@@ -485,11 +485,22 @@ required = [
     "references/publishing-and-updates.md",
     "references/onboarding.md",
     "references/troubleshooting.md",
+    "references/v2-authoring-guide.md",
+    "references/v2-fields-quick-reference.md",
     "examples/minimal.json",
     "examples/multi-version.json",
     "test-vectors/validation-cases.json",
     "test-vectors/simulate-cases.json",
     "test-vectors/override-cases.json",
+    "v2/rule-pack-v2.md",
+    "v2/rule-pack-v2.sha256",
+    "v2/examples/minimal.json",
+    "v2/examples/full-features.json",
+    "v2/references/category-expense-default.md",
+    "v2/test-vectors/README.md",
+    "v2/test-vectors/schema-cases.skeleton.json",
+    "v2/test-vectors/simulate-cases.json",
+    "v2/test-vectors/validation-cases.json",
     "scripts/validate_rule_pack.py",
     "scripts/simulate_rule_pack.py",
     "scripts/self_test.py",
@@ -501,6 +512,10 @@ required = [
     "scripts/evidence_lab.py",
     "templates/minimal.json",
     "templates/multi-version.json",
+    "templates/v2-minimal.json",
+    "templates/v2-full-featured.json",
+    "fixtures/v2/minimal-a11y.case.json",
+    "fixtures/v2/full-standalone-amount.case.json",
     "fixtures/android-rstar-skill-lab/README.md",
     "fixtures/android-rstar-skill-lab/scenarios.v1.json",
     "fixtures/android-rstar-skill-lab/rules/lab-pack.json",
@@ -570,6 +585,8 @@ def expected_rewrite_links(text, package_rel_path):
             fragment = "#" + frag
         if rest in ("rule-pack-v1.md", "rule-pack-v1.sha256"):
             dest = "references/" + rest
+        elif rest.startswith("v2/"):
+            dest = rest
         elif rest.startswith("examples/") or rest.startswith("test-vectors/"):
             dest = rest
         else:
@@ -593,8 +610,13 @@ def expected_rule_package_files():
     collect_tree("skills/rstar-rule-author/fixtures", "fixtures/", expected)
     collect_tree("docs/rules/examples", "examples/", expected)
     collect_tree("docs/rules/test-vectors", "test-vectors/", expected)
+    collect_tree("docs/rules/v2/examples", "v2/examples/", expected)
+    collect_tree("docs/rules/v2/test-vectors", "v2/test-vectors/", expected)
+    collect_tree("docs/rules/v2/references", "v2/references/", expected)
     expected["references/rule-pack-v1.md"] = open("docs/rules/rule-pack-v1.md", "rb").read()
     expected["references/rule-pack-v1.sha256"] = open("docs/rules/rule-pack-v1.sha256", "rb").read()
+    expected["v2/rule-pack-v2.md"] = open("docs/rules/v2/rule-pack-v2.md", "rb").read()
+    expected["v2/rule-pack-v2.sha256"] = open("docs/rules/v2/rule-pack-v2.sha256", "rb").read()
     expected["VERSION"] = open("skills/rstar-rule-author/VERSION", "rb").read()
     expected["LICENSE"] = open("LICENSE", "rb").read()
     skill_md = open("skills/rstar-rule-author/SKILL.md", encoding="utf-8").read()
@@ -707,7 +729,7 @@ except package_skillhub.SkillHubError as exc:
 
 # Spec checksum verification: raw md bytes must match the sha file exactly.
 sys.path.insert(0, os.path.join(pkg_root, "scripts"))
-from rule_common import verify_spec_sha  # noqa: E402
+from rule_common import verify_spec_sha, verify_spec_sha_named  # noqa: E402
 
 with open(os.path.join(pkg_root, "references", "rule-pack-v1.md"), "rb") as handle:
     md_bytes = handle.read()
@@ -720,8 +742,20 @@ raw_digest = hashlib.sha256(md_bytes).hexdigest()
 digest = verify_spec_sha(md_bytes, sha_text)
 if digest is None or raw_digest != digest:
     fail("packaged rule-pack-v1.md SHA-256 mismatch")
+with open(os.path.join(pkg_root, "v2", "rule-pack-v2.md"), "rb") as handle:
+    v2_md_bytes = handle.read()
+with open(os.path.join(pkg_root, "v2", "rule-pack-v2.sha256"), "rb") as handle:
+    v2_sha_bytes = handle.read()
+if b"\r" in v2_md_bytes or b"\r" in v2_sha_bytes:
+    fail("packaged v2/rule-pack-v2.md/.sha256 must use LF line endings")
+v2_sha_text = v2_sha_bytes.decode("utf-8")
+v2_raw_digest = hashlib.sha256(v2_md_bytes).hexdigest()
+v2_digest = verify_spec_sha_named(v2_md_bytes, v2_sha_text, "rule-pack-v2.md")
+if v2_digest is None or v2_raw_digest != v2_digest:
+    fail("packaged v2/rule-pack-v2.md SHA-256 mismatch")
 zip_digest = hashlib.sha256(open(zip_path, "rb").read()).hexdigest()
 print("rule-pack-v1.md sha256: " + digest)
+print("rule-pack-v2.md sha256: " + v2_digest)
 print("zip sha256: " + zip_digest)
 print("zip files: " + str(len(names)))
 PY
@@ -734,6 +768,11 @@ cmp -s "$PACKED_ROOT/references/rule-pack-v1.md" "docs/rules/rule-pack-v1.md" \
 cmp -s "$PACKED_ROOT/references/rule-pack-v1.sha256" "docs/rules/rule-pack-v1.sha256" \
   || fail "包内 sha 文件与 docs/rules/rule-pack-v1.sha256 字节不一致"
 echo "cmp: references/rule-pack-v1.md and .sha256 byte-identical to repo"
+cmp -s "$PACKED_ROOT/v2/rule-pack-v2.md" "docs/rules/v2/rule-pack-v2.md" \
+  || fail "包内 v2 规范 md 与 docs/rules/v2/rule-pack-v2.md 字节不一致"
+cmp -s "$PACKED_ROOT/v2/rule-pack-v2.sha256" "docs/rules/v2/rule-pack-v2.sha256" \
+  || fail "包内 v2 sha 文件与 docs/rules/v2/rule-pack-v2.sha256 字节不一致"
+echo "cmp: v2/rule-pack-v2.md and .sha256 byte-identical to repo"
 
 # 4b) CRLF negative: CRLF→LF digest fallback must not exist.
 echo "== crlf negative check"
@@ -772,11 +811,31 @@ echo "crlf negative: rejected"
 echo "== validate templates"
 for tpl in skills/rstar-rule-author/templates/*.json; do
   [ -f "$tpl" ] || fail "缺少模板 $tpl"
-  "${PY_CMD[@]}" skills/rstar-rule-author/scripts/validate_rule_pack.py \
-    "$tpl" --json >/dev/null \
-    || fail "模板校验失败：$tpl"
+  case "$(basename "$tpl")" in
+    v2-*)
+      "${PY_CMD[@]}" skills/rstar-rule-author/scripts/validate_rule_pack.py \
+        "$tpl" --schema 2 --json >/dev/null \
+        || fail "v2 模板校验失败：$tpl" ;;
+    *)
+      "${PY_CMD[@]}" skills/rstar-rule-author/scripts/validate_rule_pack.py \
+        "$tpl" --json >/dev/null \
+        || fail "模板校验失败：$tpl" ;;
+  esac
 done
 echo "templates: ok"
+
+echo "== validate packed v2 templates and fixtures"
+for tpl in "$PACKED_ROOT"/templates/v2-*.json; do
+  [ -f "$tpl" ] || fail "缺少打包后 v2 模板"
+  "${PY_CMD[@]}" "$PACKED_ROOT/scripts/validate_rule_pack.py" \
+    "$tpl" --schema 2 --json >/dev/null \
+    || fail "打包后 v2 模板校验失败：$tpl"
+done
+"${PY_CMD[@]}" "$PACKED_ROOT/scripts/simulate_rule_pack.py" \
+  --pack "$PACKED_ROOT/templates/v2-full-featured.json" \
+  --fixture "$PACKED_ROOT/fixtures/v2/full-standalone-amount.case.json" --json >/dev/null \
+  || fail "打包后 v2 fixture 模拟失败"
+echo "packed v2 templates and fixture: ok"
 
 echo "== validate canonical lab pack (lint)"
 LAB_LINT=$("${PY_CMD[@]}" skills/rstar-rule-author/scripts/validate_rule_pack.py \
@@ -803,6 +862,16 @@ packed_out = os.environ["SELF_PACKED_OUT"].strip().splitlines()
 if repo_out != packed_out:
     print("FAIL: repo and packed self_test output differ")
     sys.exit(1)
+expected_v1 = [
+    "rule-pack-v1.md sha256: ba60be4f2a1593efda6061573a6d3264d7d04bcd7ae1d938fe3e3d824c44ec1b",
+    "validation: 130 cases",
+    "simulate: 55 cases",
+    "override: 21 cases (envelope only)",
+    "examples: 2",
+]
+if repo_out != expected_v1:
+    print("FAIL: v1 self_test output changed: " + repr(repo_out))
+    sys.exit(1)
 if any("PASS" in line or '{"ok":true}' in line for line in repo_out):
     print("FAIL: rule-author self_test must not claim PASS or {\"ok\":true}")
     sys.exit(1)
@@ -821,6 +890,29 @@ for line in repo_out[1:]:
         print("FAIL: quick-start.md missing self_test count: " + line)
         sys.exit(1)
 print("onboarding self_test output lock: ok")
+PY
+
+echo "== self_test v2 summary (packed skill root)"
+SELF_PACKED_V2_OUT=$("${PY_CMD[@]}" "$PACKED_ROOT/scripts/self_test.py" --root "$PACKED_ROOT" --v2) \
+  || fail "打包后 self_test --v2 失败"
+printf '%s\n' "$SELF_PACKED_V2_OUT"
+SELF_PACKED_V2_OUT="$SELF_PACKED_V2_OUT" SELF_PACKED_OUT="$SELF_PACKED_OUT" "${PY_CMD[@]}" - <<'PY' || fail "v2 self_test 摘要与解包校验不一致"
+import os, sys
+
+v1 = os.environ["SELF_PACKED_OUT"].strip().splitlines()
+v2 = os.environ["SELF_PACKED_V2_OUT"].strip().splitlines()
+if len(v2) != len(v1) + 3 or v2[:len(v1)] != v1:
+    print("FAIL: packed self_test --v2 must append exactly 3 v2 summary lines")
+    sys.exit(1)
+expected_v2_extra = [
+    "rule-pack-v2.md sha256: ea2cb7fdc1957cc514d96bccfe771dd8a0a45ea151f6a08e439e4103ed9c6178",
+    "v2-validation: 221 cases",
+    "v2-simulate: 189 cases",
+]
+if v2[len(v1):] != expected_v2_extra:
+    print("FAIL: unexpected v2 self_test summary: " + repr(v2[len(v1):]))
+    sys.exit(1)
+print("v2 self_test summary lock: ok (221 validation, 189 simulate)")
 PY
 
 # 7) SkillHub 变体（复用同一打包构建，只改生成副本 frontmatter；同时生成确定性 ZIP）。

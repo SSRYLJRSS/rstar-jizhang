@@ -542,7 +542,7 @@ void main() {
     await tester.pump();
     await _scrollTo(tester, find.text(s.skillDownloadTitle));
 
-    expect(find.text('v1.0.0'), findsOneWidget);
+    expect(find.text('v1.1.0'), findsOneWidget);
     expect(find.text('v1.4.0'), findsOneWidget);
     expect(find.textContaining(s.skillSourcePreparing('GitHub')), findsNothing);
     expect(

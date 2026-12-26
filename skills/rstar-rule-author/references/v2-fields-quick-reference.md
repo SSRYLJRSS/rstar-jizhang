@@ -1,0 +1,110 @@
+# 规则包 v2 字段速查
+
+本页是 [rule-pack-v2.md](../../../docs/rules/v2/rule-pack-v2.md) 的非规范性速查，只列常用入口与已冻结
+名称；遇到类型、互斥、顺序、默认值或运行语义问题，以冻结规范为准。**不要添加本页未列出的字段。**
+
+## 顶层与主干
+
+| 对象 | 固定字段顺序（未列出的键拒绝） |
+|---|---|
+| 顶层 | `schema → id → name → version → minEngine → defs → apps → updateUrl → checkUpdateUrl → author → supportUri` |
+| `defs` | `tables → values → selectors → templates` |
+| `apps[]` | `packageNames → scenes → rules → name` |
+| `scenes[]` | `id → name → nameEn → aliases` |
+| `rules[]` | `id → name → mode → scene → version → when → steps → emit → examples` |
+| `emit` | `type → amount → currency → time → timeFallback → merchant → note → accountFrom → accountTo → orderId → categoryHint → pageKind → sourcePolicy → empty → fallbacks` |
+
+- `schema` 必须为 `2`，`minEngine` 必须为 `2`；`mode` ∈ `a11y | notice | ocr`。
+- `apps[].packageNames` 必须是规范 §9.1 `CANONICAL_APPS` 中的精确包名/前缀。
+- 顶层 `id` 不可用官方保留 id `rstar.official`（官方包由发布流程生成）。
+
+## Source 与值的类型
+
+| `source` | 运行值 |
+|---|---|
+| `a11y.texts` | `array<string>` |
+| `a11y.activity` | `string \| missing` |
+| `a11y.extraActivities` | `array<string>`（仅 `a11y`，动态上限 256） |
+| `a11y.package` | `string` |
+| `notice.texts` / `notice.title` / `notice.body` | `array<string>` / `string \| missing` / `string \| missing` |
+| `ocr.lines` / `ocr.rows` | `array<ocrLine>` / `array<array<int>>` |
+| `value:<path>` | 已绑定变量的编译期类型 |
+| `defValues:<key>` | `defs.values.<key>` 的标量/数组类型 |
+| `literal` | 仅 `transform`/`extract`/`map` 显式字面量 |
+| `now` / `event.hour` / `event.utcOffsetMs` | `int` / `int \| missing` / `int` |
+
+基础值类型：`string`、`int`、`amountCents`（整数分）、`bool`、`array<T>`、`record{...}`、`missing`；
+不使用浮点。模板占位符只有 `{path}` 与 `{path?}`（`{now}` 可用，`{now?}` 非法）；路径只允许
+`ident(.field|[index])*`，不支持表达式、函数调用或嵌套花括号。
+
+## 步骤（`steps[]`）
+
+| `op` | 必填/关键字段 | 作用 |
+|---|---|---|
+| `select` | `op → as → source → where → anchor → offset → afterIndex → afterIndexMissing → matchedIndex → take → occurrence → require → sort → onMissing → required` | 数组选择/过滤/锚点/索引选择；`take` 与 `occurrence` 互斥 |
+| `transform` | `op → as → source → value → ops → matchedIndex → onMissing → required` | 有界清洗/切片；`ops` 使用下方列表 |
+| `extract` | `op → as → source → kind → params → onMultiple → onMissing → required` | 调用冻结内核；`kind` 使用下方列表 |
+| `map` | `op → as → source → value → table → byHour → byHourMode → trim → onMissing → required` | 顺序表/小时映射 |
+| `direction` | `op → as → strategy → target → source → tokens → skipLabels → skipValuesOfLabels → skipNodes → conflict → onMissing → default` | 方向：`sign / tokenScan / fixed / page / ocr` |
+| `time` | `op → as → source → kind → labels → fallback → stale → onMissing → required` | 时间：`epochMs / v1DateTime / builtinPage / englishOcrTime / now` |
+| `ocr` | `op → as → action → template → lines → pairs → ref → terminal` | OCR 动作：`orderLines / classifyCurrency / sameRowRight / nextLineBelow / continuation` |
+| `validate` | `op → checks → onFail → reason` | `checks` 1..32；`onFail` 为 `continue`（缺省）或 `stop` |
+| `branch` | `op → when → then → else` | 有界分支；`then`/`else` 可用 `emit` 步骤 |
+| `emit` | `op → emit` | 仅 `branch` 内提前产出；其余规则用规则级 `emit` |
+
+### `extract.kind`（冻结名称）
+
+`int`、`decimal`、`digits`、`between`、`orderId`、`ocrOrderId`、`ocrContinuation`、`bareCents`、`dotTwo`、
+`builtinMoney`、`notificationAmount`、`extractNumber`、`toCents`、`ocrSignedAmount`、`standaloneAmount`、
+`groupTotal`、`merchantGuess`、`packetSender`、`unionpaySplitNode`、`pddSplitPay`、`categoryFor`。
+
+- `standaloneAmount`：仅 `mode:"ocr"`；`source` 为 `ocr.lines` 或 `orderedLines`；`params` 只允许
+  `excludePairs`、`contextAnchors`；`onMultiple` 省略或 `"reject"`；输出 `record{cents,sign}` 或 `missing`。
+- `builtinMoney`：输入 `array<string>`；参数 `priorityLabels`、`amountLabels`、`orderHints`、`payContext`、
+  `maxAbsCents` 可选。
+- `categoryFor`：`params.kind` ∈ `expense | income | transfer | borrow`；可选 `hour`、`incoming`。
+- `groupTotal`：`params.marker` 必填；`pddSplitPay`：`params.labelIndex` 必填。
+
+### `transform.ops[]`（冻结名称）
+
+`trim`、`trimAscii`、`stripPrefix`、`stripSuffix`、`removeLiteral`、`removeChars`、`replace`、`split`、
+`slice`、`sliceFromNode`、`afterAnyKey`、`truncateBefore`、`join`、`normalizeWidth`、`dropTrailing`、
+`asciiLower`、`asciiUpper`。
+
+### `when` 原子操作（冻结名称）
+
+文本匹配：`exact`、`contains`、`prefix`、`suffix`、`absentExact`、`absentContains`、`absentPrefix`、
+`token`、`tokenGuarded`；集合/存在：`in`、`notIn`、`notPrefix`、`notContains`、`count`、`first`、`nth`、
+`unique`；值比较：`intCmp`、`valueEq`。组合根只允许 `all`、`any`、`none`、`not`（`not` 只能单独成对象）。
+
+## `validate.checks[]` 与 `emit` 要点
+
+`validate.checks[]` 的 `kind`：`required`、`equals`、`allSame`、`unique`、`countEq`、`min`、`max`、
+`present`、`absent`、`match`。OCR 的 `reason` 可使用 6 个诊断令牌：`ocr:FailedPage`、
+`ocr:MultipleAmounts`、`ocr:NoAmount`、`ocr:NoTime`、`ocr:CurrencyAmbiguous`、`ocr:DirectionAmbiguous`。
+
+- `emit.type` 只能是 `expense | income | transfer` 字面量；`amount` 非空草稿必填且只能是一个
+  `amountCents` 占位符；`empty: true` 时禁止 `amount`。
+- `emit.currency` 仅 OCR 读取；OCR 规则省略时必须有且仅有一个 `ocr.classifyCurrency` 绑定，且其
+  `template` 显式为 ISO 三位代码或 `null`。
+- `emit.timeFallback` 为 `now | reject`，OCR 规则必须是 `reject`；`pageKind` 为 `PaySuccess |
+  ReceiveSuccess | TransferSuccess | BillDetail | Unknown`。
+- `emit.sourcePolicy` 只允许 `default | redPacketIn | redPacketOut`；后两者仅在官方包的指定微信红包
+  规则上合法，非官方包只能写 `default`。
+- `fallbacks` 只允许 `merchant → note → accountFrom → accountTo → orderId → categoryHint`，每项是
+  变量路径字符串数组。
+
+## 常见错误码速查
+
+| 错误码 | 常见原因 |
+|---|---|
+| `unsupported_rule_feature` | 对象出现未冻结键（首先按输入文档序扫描） |
+| `min_engine_required` | `schema: 2` 但缺 `minEngine` 或 `< 2` |
+| `min_engine_too_new` | `minEngine > 2` |
+| `unsupported_schema` | `schema` 不是 1 或 2 |
+| `invalid_scene` | rule 引用了未声明或跨 App 的 scene |
+| `too_many_rules` | 规则/App 数量超静态上限 |
+| `invalid_json` | 类型、固定字段顺序、互斥、未知枚举值或跨字段约束失败 |
+
+静态校验成功不等于运行一定命中；继续用合成 fixture 运行 `simulate_rule_pack.py`，并用
+`self_test.py --root . --v2` 检查规范、221 条校验向量、189 条模拟向量与模板/fixture 自测。

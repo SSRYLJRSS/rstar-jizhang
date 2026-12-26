@@ -1,14 +1,17 @@
 ---
 name: rstar-rule-author
-description: "按冻结的 rule-pack-v1 规范编写、校验、模拟并本地打包 R星记账规则包（规则结构严格 JSON 校验与 --lint；a11y/notice/ocr 合成 fixture 模拟；本地确定性 ZIP 打包）。仅使用测试设备与合成数据，不接触真实账单、截图或令牌；离线 Python 3.8+ 零依赖脚本，不自动安装或调用 adb。Use when authoring or updating a rule pack, checking strict JSON validation errors, simulating a11y/notice/OCR rules with synthetic fixtures, or troubleshooting rule imports and updates."
+description: "按冻结的 rule-pack-v1 / v2 规范编写、校验、模拟并本地打包 R星记账规则包（规则包 v1（schema:1）与 v2（schema:2）严格 JSON 校验与 --lint；a11y/notice/ocr 合成 fixture 模拟（含 v2 standaloneAmount、冻结内核与 OCR 诊断）；v1/v2 共享向量自测与本地确定性 ZIP 打包）。仅使用测试设备与合成数据，不接触真实账单、截图或令牌；离线 Python 3.8+ 零依赖脚本，不自动安装或调用 adb。Use when authoring or updating a rule pack (v1 or v2), checking strict JSON validation errors, simulating a11y/notice/OCR rules with synthetic fixtures, or troubleshooting rule imports and updates."
 compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；规则取证另需测试 Android 设备/模拟器与 adb（adb 命令仅由用户在终端执行，Skill 脚本不调用）。"
 ---
 
-# Rstar 规则包作者（v1）
+# Rstar 规则包作者（v1 / v2）
 
-本 Skill 指导你从零制作、校验、模拟并本地打包 R星记账规则包 v1。规范语义只以仓库冻结正文
-[rule-pack-v1.md](../../docs/rules/rule-pack-v1.md) 为准（校验和见同目录
-`rule-pack-v1.sha256`）；本文件只负责工作流与导航，不复制规范性正文、示例或测试向量。
+本 Skill 指导你从零制作、校验、模拟并本地打包 R星记账规则包 v1（`schema: 1`）或 v2（`schema: 2`）。
+规范语义只以仓库冻结正文 [rule-pack-v1.md](../../docs/rules/rule-pack-v1.md) 与
+[rule-pack-v2.md](../../docs/rules/v2/rule-pack-v2.md) 为准（校验和见各自同目录的 `.sha256`）；
+本文件只负责工作流与导航，不复制规范性正文、示例或测试向量。v2 的详细用法见
+[references/v2-authoring-guide.md](references/v2-authoring-guide.md) 与
+[references/v2-fields-quick-reference.md](references/v2-fields-quick-reference.md)。
 
 ## 0. 第一次使用：先跑合成示例（文字步骤，无截图）
 
@@ -38,6 +41,20 @@ compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；规则�
 
    成功判据：`--lint` 退出 `0` 且精确输出 `{"ok":true,"warnings":[]}`（纯语法/静态 lint，与表格严格 context 无关，不加 `mode`/`deliverable`，不是最终规则交付）；`self_test.py --root .` 退出 `0` 且输出规范 SHA 与 `validation: 130 cases`、`simulate: 55 cases`、`override: 21 cases (envelope only)`、`examples: 2`（共五行，没有 `PASS` 行，也没有 `{"ok":true}`；后续增向量以脚本实际输出更新教程）。
 
+   v2 快速冒烟（同样无需手机；`--schema 2` 是显式契约，不把 v2 当 v1 校验）：
+
+   ```sh
+   python3 scripts/validate_rule_pack.py templates/v2-minimal.json --schema 2 --json
+   python3 scripts/validate_rule_pack.py templates/v2-full-featured.json --schema 2 --json
+   python3 scripts/simulate_rule_pack.py --pack templates/v2-full-featured.json --fixture fixtures/v2/full-standalone-amount.case.json --json
+   python3 scripts/self_test.py --root . --v2
+   ```
+
+   Windows 用 `py -3 scripts\...` 与反斜杠路径。v2 校验成功输出 `{"ok":true}`；`self_test.py --root .`
+   默认也会静默运行 v2 规范/221 条校验向量/189 条模拟向量、两个 v2 示例、两个 v2 模板和两个 v2
+   fixture，但为保持旧教程逐字节输出，只在加 `--v2` 时附加打印 `rule-pack-v2.md sha256:`、
+   `v2-validation: 221 cases`、`v2-simulate: 189 cases` 三行。
+
 2. **固定合成 AVD 构建、安装与打开**：`emulator`/`adb`/AVD 属于用户环境，安装软件或创建 AVD 前先说明并取得明确请求；Skill 不自动安装、不调用 adb。按 [fixtures/android-rstar-skill-lab/README.md](fixtures/android-rstar-skill-lab/README.md) 离线构建 APK（`py -3 fixtures\android-rstar-skill-lab\build_apk.py --out work\android-rstar-skill-lab-debug.apk`），终端 A 启动已有 AVD `emulator -avd RstarSkillLab -no-snapshot -no-boot-anim`，终端 B `adb wait-for-device` → `adb install -r work\android-rstar-skill-lab-debug.apk` → 打开 `com.rstar.skillfixture/.PaySuccessActivity`；完整三套 shell 单行命令见 onboarding 第 1 步。只用固定合成包 `com.rstar.skillfixture` 与三个场景 `pay_success`/`notice_success`/`ocr_demo`。
 
 3. **导出原始字节并运行 collector**：文本 dump 在设备端重定向后 `adb pull`（不让 PowerShell/CMD 本机重定向改写编码/换行），截图用 `screencap -p /sdcard/...` 后 pull；随后对三个场景各运行一次 `scripts/collect_evidence.py --input work\raw-evidence --out work\receipts\evidence\<name>.json --fixtures-dir work\receipts\fixtures --scenario <pay_success|notice_success|ocr_demo>`（macOS/Linux 用 `python3 scripts/collect_evidence.py` 与 `/` 路径）。成功退出 `0` 并生成最小 `rstar-evidence.v1.json`、派生正/负 fixture 与带 `evidence_sha256`/`scenarios_sha256` 的 `<scenario>.expectations.json`。模型不得手写 evidence/fixture/expectations 作为交付；仅手工 fixture 只作语法演示。
@@ -51,6 +68,8 @@ compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；规则�
 ## 何时使用
 
 - 需要为某个应用编写 / 修改 R星记账规则包 v1（`a11y`、`notice`、`ocr` 三种模式）。
+- 需要编写 / 修改规则包 v2（`schema: 2`、`minEngine: 2`）：变量步骤、`defs`、命名冻结内核、
+  `standaloneAmount`、`branch`、`stop` 三态或页级空草稿；先看 [v2 编写指南](references/v2-authoring-guide.md)。
 - 规则导入 / 校验 / 模拟失败，需要定位严格 JSON、字段顺序、模板、版本组或币种问题。
 - 需要把规则打包成可导入的 JSON，或用本地测试设备采集合成证据。
 - 只处理合规数据：**只用测试设备与合成数据**，不接触真实账单、真实截图、真实订单号或账号。
@@ -59,18 +78,31 @@ compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；规则�
 ## 仓库内文件导航
 
 - 冻结规范：[rule-pack-v1.md](../../docs/rules/rule-pack-v1.md)（唯一语义依据，本 Skill 不改规范字节）。
+- 冻结规范 v2：[rule-pack-v2.md](../../docs/rules/v2/rule-pack-v2.md)（v2 唯一语义依据，含 ADR-0103 的
+  `standaloneAmount`、`a11y.extraActivities` 与 OCR 诊断契约）。
+- v2 教程与速查：[v2-authoring-guide.md](references/v2-authoring-guide.md)、
+  [v2-fields-quick-reference.md](references/v2-fields-quick-reference.md)（只做导航，不是规范替代）。
 - 合成示例：[examples/minimal.json](../../docs/rules/examples/minimal.json)、
   [examples/multi-version.json](../../docs/rules/examples/multi-version.json)（只读参考，不要提交自己的真实数据）。
+- v2 合成示例：[v2/examples/minimal.json](../../docs/rules/v2/examples/minimal.json)、
+  [v2/examples/full-features.json](../../docs/rules/v2/examples/full-features.json)。
 - 共享向量：[validation-cases.json](../../docs/rules/test-vectors/validation-cases.json)、
   [simulate-cases.json](../../docs/rules/test-vectors/simulate-cases.json)、
   [override-cases.json](../../docs/rules/test-vectors/override-cases.json)。
+- v2 共享向量：[v2/validation-cases.json](../../docs/rules/v2/test-vectors/validation-cases.json)、
+  [v2/simulate-cases.json](../../docs/rules/v2/test-vectors/simulate-cases.json)（221 条校验 / 189 条模拟）。
 - 教程：[references/authoring-tutorial.md](references/authoring-tutorial.md)（6 步详细做法与 Windows 命令）。
 - 首次使用完整文字教程：[references/onboarding.md](references/onboarding.md)（Python 自检、合成 AVD、collector、规则证据回放、清理与维护步骤）。
 - 证据采集：[references/evidence-collection.md](references/evidence-collection.md)（合成测试 App、collector、证据回放与清理/保留二分）。
 - 合成测试夹具：[fixtures/android-rstar-skill-lab/README.md](fixtures/android-rstar-skill-lab/README.md)（纯合成 Android App、只读场景清单 `scenarios.v1.json`、canonical 规则 `rules/lab-pack.json`）。
 - 发布与更新：[references/publishing-and-updates.md](references/publishing-and-updates.md)（版本前进、更新协议、隐私）。
 - 排障：[references/troubleshooting.md](references/troubleshooting.md)（错误码、退出码、OCR 8/10、lint）。
-- 模板：[templates/minimal.json](templates/minimal.json)、[templates/multi-version.json](templates/multi-version.json)。
+- 模板：[templates/minimal.json](templates/minimal.json)、[templates/multi-version.json](templates/multi-version.json)、
+  [templates/v2-minimal.json](templates/v2-minimal.json)、
+  [templates/v2-full-featured.json](templates/v2-full-featured.json)。
+- v2 合成 fixture：[fixtures/v2/minimal-a11y.case.json](fixtures/v2/minimal-a11y.case.json)、
+  [fixtures/v2/full-standalone-amount.case.json](fixtures/v2/full-standalone-amount.case.json)
+  （只使用合成值，`expect` 由 `self_test.py` 严格核对）。
 - 工具（仓库内唯一实现，打包时逐字节复制同一份）：
   - [scripts/validate_rule_pack.py](scripts/validate_rule_pack.py)
   - [scripts/simulate_rule_pack.py](scripts/simulate_rule_pack.py)
@@ -87,8 +119,33 @@ compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；规则�
 以下支持来源、能力与限制由仓库 `scripts/skill-capabilities.json`（capability manifest）生成；修改来源或边界须同步该清单并通过门禁。
 
 - 支持来源：测试 Android 设备/模拟器 + 合成数据（用户终端只读导出 a11y/notice/OCR 证据；Skill 脚本不调用 adb）。
-- 能力：规则结构严格 JSON 校验与 --lint；a11y/notice/ocr 合成 fixture 模拟；本地确定性 ZIP 打包。
-- 限制：只用测试设备与合成数据，不接触真实账单、截图、令牌或真实订单号；零依赖、零联网、不自动安装软件或调用 adb；不承诺旧格式兼容；对外发布须仓库 owner 明确请求。
+- 能力：规则包 v1（schema:1）与 v2（schema:2）严格 JSON 校验与 --lint；a11y/notice/ocr 合成 fixture 模拟（含 v2 standaloneAmount、冻结内核与 OCR 诊断）；v1/v2 共享向量自测与本地确定性 ZIP 打包。
+- 限制：只用测试设备与合成数据，不接触真实账单、截图、令牌或真实订单号；零依赖、零联网、不自动安装软件或调用 adb；v2 只接受冻结字段与内核，不得编造未列字段；不承诺旧格式兼容；对外发布须仓库 owner 明确请求。
+
+## v2（schema:2）概览
+
+v2 与 v1 并行；不要把 v1 的字段/模板塞进 `schema: 2`，也不要把 v2 字段塞进 `schema: 1`。
+开始写 v2 前先读 [references/v2-authoring-guide.md](references/v2-authoring-guide.md)，字段与操作名查
+[references/v2-fields-quick-reference.md](references/v2-fields-quick-reference.md)，任何歧义回冻结规范。
+
+- **入口**：顶层 `schema: 2` 且 `minEngine: 2`；`minEngine` 缺省/小于 2 报 `min_engine_required`。
+  `apps[].packageNames` 只能使用规范 §9.1 的 canonical 包名/前缀。
+- **结构**：规则用 `steps[]` 串起 11 原语族（`select`、`transform`、`extract`、`map`、`direction`、
+  `time`、`ocr`、`validate`、`emit`、`defs` 复用、`when`）与有界 `branch`；每个对象都有闭合键集。
+- **类型**：变量由 `as` 绑定，支持 `string`/`int`/`amountCents`（整数分）/`bool`/`array<T>`/`record`/
+  `missing`；金额输出只用 `amountCents` 占位符，`emit.empty: true` 时禁止 `amount`。
+- **冻结内核**：`builtinMoney`、`notificationAmount`、`categoryFor`、`ocrSignedAmount`、
+  `standaloneAmount` 等只能按规范 §6.4 的 `extract` 各 `kind` 参数表/§7 调用，不能自己拼正则或改写公式。
+- **OCR 独立金额行**：`extract.kind: "standaloneAmount"` 只允许 `mode: "ocr"`，`params` 只用
+  `excludePairs` 与 `contextAnchors`，`onMultiple` 省略或 `"reject"`；输出 `{cents, sign}`。
+- **闸门与 `stop`**：空文本、自家 UI、忽略/退款、通知内容、OCR 列表/币种/时间等不可关闭闸门由引擎
+  先执行；`validate.onFail: "stop"` 只终止同一事件后续候选，别把 `emit.empty` 当 `stop`。
+- **模板与自测**：复制 `templates/v2-minimal.json` 或 `templates/v2-full-featured.json`，用
+  `validate_rule_pack.py ... --schema 2` 静态校验、`simulate_rule_pack.py` 合成模拟，再运行
+  `self_test.py --root .`（默认静默校验 v2，`--v2` 打印摘要）。
+- **反例（禁止）**：未冻结的 `regex`/`parse`/`loop`/`priority` 字段或操作；v1 式规则级 `extract`
+  对象；混用 v1 的 `activityIds` 与 v2 的 `source`；a11y 规则写 `standaloneAmount`；给
+  `classifyCurrency` 猜一个非 ISO 默认值；`empty: true` 仍写 `amount`。遇到未列字段就停下，不要编造。
 
 ## 6 步工作流
 

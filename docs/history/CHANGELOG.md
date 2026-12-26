@@ -438,3 +438,9 @@ JPEG 85 白底、不承诺与记账页逐字节一致；崩溃瞬间孤儿按阈
 - 规则制作工具同步完成新版规则包的离线模拟与双端一致性核验（共补齐 221 条校验样例与 189 条模拟样例），方便在发布前检查规则是否按预期工作。
 - 已重新构建 Android 两种常见架构（arm64-v8a 与 x86_64）的内置解析组件并刷新校验记录，同时移除了构建环境中的本机路径信息，并完成全部常规检查与 Android 构建验证。
 - 说明：内置兜底规则与官方新版订阅切换尚未移除或切换，后续按单独发版步骤推进。
+
+## 2026-12-26 规则作者 Skill 1.1.0 支持新版规则包（V2-3）
+
+- 规则作者 Skill 版本升至 `1.1.0`：`SKILL.md` 保持简洁并补充 v2 概览、正确用法与反例，v2 详细用法放到新增的 `references/v2-authoring-guide.md` 与 `references/v2-fields-quick-reference.md`；正文提醒只使用冻结字段与内核，遇到未列字段先停下询问，不编造。
+- 新增两份可直接参考的 v2 合成模板 `templates/v2-minimal.json` / `templates/v2-full-featured.json`（覆盖 `steps`、`defs`、`standaloneAmount`、`branch`、`stop` 等已冻结特性）与对应合成 fixture `fixtures/v2/*.case.json`；`self_test.py` 默认同时校验 221 条 v2 校验向量、189 条 v2 模拟向量、两个 v2 示例、两个模板与 fixture，输出仍保持旧版 5 行不变，`--v2` 额外显示 v2 摘要。
+- `package_rule_skill.py` 与 `package_skillhub.py` 打包 v2 规范/示例/向量/参考与新增模板引用；`check-rule-skill.sh` 追加 v2 冻结/解包/模板/确定性校验但仍保持 19 个冻结文件（9 个 v1 + 10 个 v2）及 v1 旧输出断言；`skill-distribution.json`/`skill-capabilities.json` 与 App `skill_links.dart` 同步 `1.1.0`，SkillHub 链接仍为 `null`，GitHub 链接沿用已发布的 v1.0.0 Release 待 owner 发布 1.1.0 后更新。

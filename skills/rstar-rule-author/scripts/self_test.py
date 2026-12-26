@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# Self-test for the Rstar rule pack v1 specification, examples and shared vectors.
+# Self-test for the Rstar rule pack v1/v2 specifications, examples, shared
+# vectors, Skill templates and synthetic fixtures.
 # Supports both repository root and packaged skill root layouts.
 # Exit codes: 0 pass, 1 test failure, 2 usage/environment error.
 
@@ -1449,13 +1450,25 @@ def assert_evidence_self_tests():
         shutil.rmtree(root, ignore_errors=True)
 
 
+def _v2_dir(root, kind):
+    if kind == "repo":
+        return os.path.join(root, "docs", "rules", "v2")
+    return os.path.join(root, "v2")
+
+
+def _skill_dir(root, kind):
+    if kind == "repo":
+        return os.path.join(root, "skills", "rstar-rule-author")
+    return root
+
+
 def run_v2_validation_if_present(root, kind):
-    if kind != "repo":
+    v2_dir = _v2_dir(root, kind)
+    if not os.path.isdir(v2_dir):
         return None
-    v2_dir = os.path.join(root, "docs", "rules", "v2")
     vec_path = os.path.join(v2_dir, "test-vectors", "validation-cases.json")
     if not os.path.isfile(vec_path):
-        return None
+        fail_and_exit("v2-validation: vector_missing")
     md_path = os.path.join(v2_dir, "rule-pack-v2.md")
     sha_path = os.path.join(v2_dir, "rule-pack-v2.sha256")
     try:
@@ -1574,13 +1587,11 @@ def _v2_strict_equal(expected, actual, path="$"):
 
 
 def run_v2_simulation_if_present(root, kind):
-    if kind != "repo":
+    v2_dir = _v2_dir(root, kind)
+    if not os.path.isdir(v2_dir):
         return None
     path = os.path.join(
-        root,
-        "docs",
-        "rules",
-        "v2",
+        v2_dir,
         "test-vectors",
         "simulate-cases.json",
     )
@@ -1643,6 +1654,102 @@ def run_v2_simulation_if_present(root, kind):
     return len(cases)
 
 
+def run_v2_examples_and_skill_assets(root, kind):
+    v2_dir = _v2_dir(root, kind)
+    if not os.path.isdir(v2_dir):
+        return (0, 0, 0)
+    examples_dir = os.path.join(v2_dir, "examples")
+    try:
+        example_names = sorted(
+            name for name in os.listdir(examples_dir) if name.endswith(".json")
+        )
+    except OSError:
+        fail_and_exit("v2-examples: directory_missing")
+    if len(example_names) < 2:
+        fail_and_exit("v2-examples: case_count_below_floor")
+    for name in example_names:
+        path = os.path.join(examples_dir, name)
+        try:
+            with open(path, "rb") as handle:
+                raw = handle.read()
+            value = parse_raw(raw, MAX_JSON_BYTES)
+            compile_v2_pack(value)
+        except OSError:
+            fail_and_exit("v2-example " + name + ": missing")
+        except RuleError as exc:
+            fail_and_exit("v2-example " + name + ": " + exc.code)
+
+    skill_dir = _skill_dir(root, kind)
+    templates_dir = os.path.join(skill_dir, "templates")
+    try:
+        template_names = sorted(
+            name
+            for name in os.listdir(templates_dir)
+            if name.startswith("v2-") and name.endswith(".json")
+        )
+    except OSError:
+        fail_and_exit("v2-templates: directory_missing")
+    if len(template_names) < 2:
+        fail_and_exit("v2-templates: case_count_below_floor")
+    template_packs = {}
+    for name in template_names:
+        path = os.path.join(templates_dir, name)
+        try:
+            with open(path, "rb") as handle:
+                raw = handle.read()
+            value = parse_raw(raw, MAX_JSON_BYTES)
+            compile_v2_pack(value)
+        except OSError:
+            fail_and_exit("v2-template " + name + ": missing")
+        except RuleError as exc:
+            fail_and_exit("v2-template " + name + ": " + exc.code)
+        template_packs[name] = value
+
+    fixtures_dir = os.path.join(skill_dir, "fixtures", "v2")
+    try:
+        fixture_names = sorted(
+            name for name in os.listdir(fixtures_dir) if name.endswith(".json")
+        )
+    except OSError:
+        fail_and_exit("v2-fixtures: directory_missing")
+    if len(fixture_names) < 2:
+        fail_and_exit("v2-fixtures: case_count_below_floor")
+    for name in fixture_names:
+        path = os.path.join(fixtures_dir, name)
+        try:
+            with open(path, "rb") as handle:
+                raw = handle.read()
+            case = parse_raw(raw, MAX_JSON_BYTES)
+        except OSError:
+            fail_and_exit("v2-fixture " + name + ": missing")
+        except RuleError as exc:
+            fail_and_exit("v2-fixture " + name + ": " + exc.code)
+        if not isinstance(case, dict):
+            fail_and_exit("v2-fixture " + name + ": envelope")
+        template_name = case.get("template")
+        if not isinstance(template_name, str) or template_name not in template_packs:
+            fail_and_exit("v2-fixture " + name + ": template")
+        fixture = case.get("fixture")
+        expect = case.get("expect")
+        overrides = case.get("overrides", {})
+        if not isinstance(fixture, dict) or not isinstance(expect, dict):
+            fail_and_exit("v2-fixture " + name + ": envelope")
+        if not isinstance(overrides, dict):
+            fail_and_exit("v2-fixture " + name + ": overrides")
+        try:
+            actual = simulate_v2_packs(
+                [(0, template_packs[template_name])],
+                fixture,
+                overrides,
+            )
+        except RuleError as exc:
+            fail_and_exit("v2-fixture " + name + ": " + exc.code)
+        mismatch = _v2_strict_equal(_v2_plain_json(expect), actual)
+        if mismatch is not None:
+            fail_and_exit("v2-fixture " + name + ": mismatch_at_" + mismatch)
+    return (len(example_names), len(template_names), len(fixture_names))
+
+
 def main(argv):
     explicit_root = None
     show_v2 = False
@@ -1678,9 +1785,8 @@ def main(argv):
     assert_evidence_self_tests()
 
     v2_info = run_v2_validation_if_present(root, kind)
-    v2_sim_info = (
-        run_v2_simulation_if_present(root, kind) if show_v2 else None
-    )
+    v2_sim_info = run_v2_simulation_if_present(root, kind)
+    run_v2_examples_and_skill_assets(root, kind)
 
     write_stdout("rule-pack-v1.md sha256: " + digest)
     write_stdout("validation: %d cases" % len(validation_cases))

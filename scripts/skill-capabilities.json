@@ -7,14 +7,14 @@
         "测试 Android 设备/模拟器 + 合成数据（用户终端只读导出 a11y/notice/OCR 证据；Skill 脚本不调用 adb）"
       ],
       "capabilities": [
-        "规则结构严格 JSON 校验与 --lint",
-        "a11y/notice/ocr 合成 fixture 模拟",
-        "本地确定性 ZIP 打包"
+        "规则包 v1（schema:1）与 v2（schema:2）严格 JSON 校验与 --lint",
+        "a11y/notice/ocr 合成 fixture 模拟（含 v2 standaloneAmount、冻结内核与 OCR 诊断）",
+        "v1/v2 共享向量自测与本地确定性 ZIP 打包"
       ],
       "limitations": [
         "只用测试设备与合成数据，不接触真实账单、截图、令牌或真实订单号",
         "零依赖、零联网、不自动安装软件或调用 adb",
-        "不承诺旧格式兼容；对外发布须仓库 owner 明确请求"
+        "v2 只接受冻结字段与内核，不得编造未列字段；不承诺旧格式兼容；对外发布须仓库 owner 明确请求"
       ],
       "boundaries": {
         "synthetic_data_only": true,

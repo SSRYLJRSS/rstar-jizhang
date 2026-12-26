@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # Package the Rstar rule-author skill as a self-contained zip (stdlib only).
-# Copies the frozen spec md/sha bytes verbatim, rewrites only repo doc links in
-# copied markdown, generates references/SOURCES.md and SHA256SUMS, and verifies
-# sha256(rule-pack-v1.md) against rule-pack-v1.sha256 before packaging.
+# Copies the frozen v1/v2 spec md/sha bytes verbatim, rewrites only repo doc
+# links in copied markdown, generates references/SOURCES.md and SHA256SUMS,
+# and verifies each frozen spec against its sha256 file before packaging.
 
 import hashlib
 import os
@@ -25,7 +25,7 @@ if SCRIPT_DIR not in sys.path:
 import package_skillhub  # noqa: E402
 
 sys.path.insert(0, os.path.join(SKILL_SRC, "scripts"))
-from rule_common import verify_spec_sha  # noqa: E402
+from rule_common import verify_spec_sha, verify_spec_sha_named  # noqa: E402
 
 TOP_NAME = "rstar-rule-author"
 SEMVER_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
@@ -88,6 +88,8 @@ def rewrite_links(text, package_rel_path):
             fragment = "#" + frag
         if rest in ("rule-pack-v1.md", "rule-pack-v1.sha256"):
             dest = "references/" + rest
+        elif rest.startswith("v2/"):
+            dest = rest
         elif rest.startswith("examples/") or rest.startswith("test-vectors/"):
             dest = rest
         else:
@@ -120,7 +122,7 @@ def load_version():
     if not text or not SEMVER_RE.match(text):
         raise PackageError("VERSION must be SemVer MAJOR.MINOR.PATCH")
     if text.split(".")[0] != "1":
-        raise PackageError("VERSION major must be 1 for the v1 skill package")
+        raise PackageError("VERSION major must be 1 for the rule-author skill package")
     return text, data
 
 
@@ -187,6 +189,31 @@ def build_package(stage_root):
     write_bytes(os.path.join(root, "references", "rule-pack-v1.md"), md_bytes)
     write_bytes(os.path.join(root, "references", "rule-pack-v1.sha256"), sha_bytes)
 
+    # Frozen v2 spec and companion tree: byte-for-byte copies, no header.
+    v2_md_bytes = read_bytes(os.path.join(DOCS_RULES, "v2", "rule-pack-v2.md"))
+    v2_sha_bytes = read_bytes(os.path.join(DOCS_RULES, "v2", "rule-pack-v2.sha256"))
+    try:
+        v2_sha_text = v2_sha_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        raise PackageError("rule-pack-v2.sha256 is not valid UTF-8")
+    v2_digest = verify_spec_sha_named(v2_md_bytes, v2_sha_text, "rule-pack-v2.md")
+    if v2_digest is None:
+        raise PackageError("rule-pack-v2.md SHA-256 does not match rule-pack-v2.sha256")
+    write_bytes(os.path.join(root, "v2", "rule-pack-v2.md"), v2_md_bytes)
+    write_bytes(os.path.join(root, "v2", "rule-pack-v2.sha256"), v2_sha_bytes)
+    copy_tree_files(
+        os.path.join(DOCS_RULES, "v2", "examples"),
+        os.path.join(root, "v2", "examples"),
+    )
+    copy_tree_files(
+        os.path.join(DOCS_RULES, "v2", "test-vectors"),
+        os.path.join(root, "v2", "test-vectors"),
+    )
+    copy_tree_files(
+        os.path.join(DOCS_RULES, "v2", "references"),
+        os.path.join(root, "v2", "references"),
+    )
+
     copy_tree_files(os.path.join(DOCS_RULES, "examples"), os.path.join(root, "examples"))
     copy_tree_files(
         os.path.join(DOCS_RULES, "test-vectors"), os.path.join(root, "test-vectors")
@@ -204,6 +231,12 @@ def build_package(stage_root):
     )
     sources.append("- `examples/` ← `docs/rules/examples/`（逐字节复制）")
     sources.append("- `test-vectors/` ← `docs/rules/test-vectors/`（逐字节复制）")
+    sources.append("- `v2/rule-pack-v2.md` ← `docs/rules/v2/rule-pack-v2.md`（逐字节原样复制，无头注）")
+    sources.append(
+        "- `v2/rule-pack-v2.sha256` ← `docs/rules/v2/rule-pack-v2.sha256`（逐字节原样复制；"
+        "校验和文件名 `rule-pack-v2.md`，SHA-256 `" + v2_digest + "`）"
+    )
+    sources.append("- `v2/examples/`、`v2/test-vectors/`、`v2/references/` ← `docs/rules/v2/`（逐字节复制）")
     sources.append("- `scripts/` ← `skills/rstar-rule-author/scripts/`（逐字节复制，唯一实现）")
     sources.append("- `templates/` ← `skills/rstar-rule-author/templates/`（逐字节复制）")
     sources.append(

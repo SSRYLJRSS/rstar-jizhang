@@ -59,7 +59,7 @@ const String? kLedgerConverterSkillSkillHubUrl = null;
 const List<SkillDownloadLink> kSkillDownloadLinks = <SkillDownloadLink>[
   SkillDownloadLink(
     kind: SkillKind.ruleAuthor,
-    version: '1.0.0',
+    version: '1.1.0',
     githubUrl: kRuleAuthorSkillGithubUrl,
     skillHubUrl: kRuleAuthorSkillSkillHubUrl,
   ),

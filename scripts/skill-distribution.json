@@ -4,14 +4,14 @@
     "rule-author": {
       "slug": "rstar-rule-author",
       "displayName": "R星规则作者",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "license": "LicenseRef-MITNC-1.0",
       "homepage": "https://github.com/SSRYLJRSS/rstar-jizhang",
       "tags": ["rstar", "rule-pack", "agent-skill", "automation"],
-      "summary": "按 rule-pack-v1 规范编写、校验、模拟并本地打包 R星记账规则包；仅用测试设备与合成数据，取证另需 adb。",
+      "summary": "按冻结的 rule-pack-v1 / v2 规范编写、校验、模拟并本地打包 R星记账规则包；仅用测试设备与合成数据，取证另需 adb。",
       "skillDir": "skills/rstar-rule-author",
       "entry": "SKILL.md",
-      "file": "rstar-rule-author-skill-1.0.0.zip"
+      "file": "rstar-rule-author-skill-1.1.0.zip"
     },
     "ledger-converter": {
       "slug": "rstar-ledger-converter",
