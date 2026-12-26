@@ -1,9 +1,9 @@
 # v2 规则包表达能力审计（V2-4B，三方逐字段一致）
 
 - 审计日期：2026-12-26
-- 官方源：`rules-source/official-v2.json`（`id: rstar.official`，schema 2 / version 2 / minEngine 2）
-- 官方源体量：`278021` bytes（`271.5 KiB`，目标 `< 300 KiB`，硬上限 `1 MiB`），`10` App / `29` 场景 / `38` 规则（上限 `200`）
-- 官方源 SHA-256：`76a1f5c757bd01d94512db633fea5271b1e2e45c50c1a2d9425bdeedbb55e783`
+- 官方源：`rules-source/official-v2.json`（`id: rstar.official`，schema 2 / version 3 / minEngine 2）
+- 官方源体量：`304862` bytes（`297.7 KiB`，目标 `< 300 KiB`，硬上限 `1 MiB`），`10` App / `29` 场景 / `38` 规则（上限 `200`）
+- 官方源 SHA-256：`d226a6c6fb3c3b2ef9ed020564f044b8a87f8c397e3a92f16a1340af228036b1`
 - 输入：`rules-source/expressiveness-cases-v2.json`（38 条合成用例，与 `expressiveness-cases.json` 的 `caseId`/`expect` 一一对应）
 - 机器可读结果：`rules-source/expressiveness-v2-result.json`
 - 审计脚本：`scripts/audit-v2-expressiveness.py`（`--write` 确定性生成，`--check` 逐字节校验）
@@ -16,7 +16,7 @@
 | `v2Covered` / `partial` / `excluded` | **38 / 0 / 0** |
 | 三方逐字段一致（Built-in oracle == Rust v2 == Python v2） | **YES（0 差异）** |
 | 结果分布 | `draft=29`、`emptyDraft=2`、`noMatch=7` |
-| `official-v2.json` 规则数 / 大小 | 38 / 278021 bytes（达标 <300 KiB） |
+| `official-v2.json` 规则数 / 大小 | 38 / 304862 bytes（达标 <300 KiB） |
 | 77-C 状态 | 未执行（仍待 V2-5 golden、V2-6 切换、O3/V2-6S、发布与 `--remote` 等门禁） |
 
 > 诚实口径说明：本表 38/38 一致证明官方 v2 包与 Rust v2 / Python v2 模拟器在 77-A 同源 38 个基准合成输入上与真实内置 oracle 逐字段零差异；其中 6 条 OCR 用例与 `wechat.a11y.bill_detail` 为非草稿/错误码路径，正向 OCR 抽取及长尾分支覆盖由 **V2-5（`official-feed-golden-v2.json`）** 承接。

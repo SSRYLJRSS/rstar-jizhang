@@ -22,17 +22,17 @@
     "sourcePath": "rules-source/official-v2.json",
     "id": "rstar.official",
     "schema": 2,
-    "version": 2,
+    "version": 3,
     "minEngine": 2,
     "checkUpdateUrl": "official.check.json",
     "appCount": 10,
     "sceneCount": 29,
     "ruleCount": 38,
-    "packBytes": 278021,
+    "packBytes": 304862,
     "targetPackBytes": 307200,
     "hardMaxPackBytes": 1048576,
     "withinTargetBytes": true,
-    "packSha256": "76a1f5c757bd01d94512db633fea5271b1e2e45c50c1a2d9425bdeedbb55e783"
+    "packSha256": "d226a6c6fb3c3b2ef9ed020564f044b8a87f8c397e3a92f16a1340af228036b1"
   },
   "summary": {
     "engineVersion": 2,
@@ -52,9 +52,9 @@
     "allThreeWayEqual": true,
     "zeroDiffs": true,
     "ruleCount": 38,
-    "packBytes": 278021,
+    "packBytes": 304862,
     "withinTargetBytes": true,
-    "packSha256": "76a1f5c757bd01d94512db633fea5271b1e2e45c50c1a2d9425bdeedbb55e783"
+    "packSha256": "d226a6c6fb3c3b2ef9ed020564f044b8a87f8c397e3a92f16a1340af228036b1"
   },
   "correctionsVsV1Audit": {
     "v1AuditPath": "rules-source/expressiveness-audit-result.json",

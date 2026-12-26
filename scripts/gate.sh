@@ -216,6 +216,34 @@ step "v1 expressiveness audit" \
   "python scripts/audit-v1-expressiveness.py --check" \
   check_v1_audit
 
+check_v2_parity() {
+  if [ "${#PY_CMD[@]}" -eq 0 ]; then
+    echo "FAIL: 未找到可用的 Python 3.8+（尝试 python3 / python / py -3）"
+    return 1
+  fi
+  "${PY_CMD[@]}" scripts/check-rule-v2-parity.py --all
+}
+
+check_v2_audit() {
+  if [ "${#PY_CMD[@]}" -eq 0 ]; then
+    echo "FAIL: 未找到可用的 Python 3.8+（尝试 python3 / python / py -3）"
+    return 1
+  fi
+  "${PY_CMD[@]}" scripts/audit-v2-expressiveness.py --check
+}
+
+step "v2 parity" \
+  "python scripts/check-rule-v2-parity.py --all" \
+  check_v2_parity
+
+step "v2 expressiveness audit" \
+  "python scripts/audit-v2-expressiveness.py --check" \
+  check_v2_audit
+
+step "official v2 golden" \
+  "cargo test -p rstar-autoparse --test official_feed_golden" \
+  cargo test -p rstar-autoparse --test official_feed_golden
+
 step "check-rules-feed" \
   "bash scripts/check-rules-feed.sh" \
   bash scripts/check-rules-feed.sh

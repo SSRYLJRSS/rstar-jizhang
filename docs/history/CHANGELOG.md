@@ -451,3 +451,10 @@ JPEG 85 白底、不承诺与记账页逐字节一致；崩溃瞬间孤儿按阈
 - `rules-source/expressiveness-cases-v2.json` 仅统一 `wechat.a11y.bill_detail` 的 `expectedOutcome`（`emptyDraft` → `noMatch`，与其退款否定闸门及三端实际行为一致，保留 `expect` 原值）并更新描述文案；`rules-source/official-v2.json` 无需改动。
 - 报告如实注明：基准 38 用例中 6 条 OCR 用例与 `wechat.a11y.bill_detail` 为非草稿/错误码路径，正向 OCR 与长尾分支回归留待 V2-5（`official-feed-golden-v2.json`）；相对 77-A v1 审计的 `27→28` 零覆盖唯一场景订正、`v1Covered=0`/`partial=2` 子集说明与 4 条 notice `builtinRuleId` 订正均已记录。
 - [`scripts/build-rules-feed.py`](../../scripts/build-rules-feed.py) 扩为 v1/v2 双模式（默认/v1 输出逐字节不变）并支持 `--check` 校验两端；生成 `rules-feed/v2/**` 6 个文件（`official.json` 紧凑 278,021 bytes、`official.sha256`、`official.check.json` 仅 `{id,version}`、`CHANGELOG.md`、`README.md`、`release-assets.sha256`）。[`scripts/check-rules-feed.sh`](../../scripts/check-rules-feed.sh) 保留全部 v1 断言与 URL 常量检查，新增 v2 重建/摘要/形状/校验与三方审计钩子。未切换客户端 URL（留 V2-6），未发布 Release，未执行 77-C。
+
+## 2026-12-26 官方 v2 规则包对齐 v1 内置与 191 条合成黄金回放（V2-5）
+
+- 规则引擎契约与语义对齐 v1 内置：新增/修订 OCR 失败页探针、`select.anchor.at` 变量下标、`intCmp(amountCents)`、单一 `a11y` 详情页后置硬闸门与 `parse_other` 清理规则，并统一 OCR 几何排序；v2 规范/ADR/测试向量同步为 228 validation / 202 simulate，双 ABI 原生桥接产物按路径重映射重建。
+- 官方 v2 规则包升至 `version: 3`（仍 schema 2 / minEngine 2、10 应用 / 29 场景 / 38 规则、304,862 bytes < 300 KiB）：按修复清单对齐 37 项差异（微信详情/退款与账户扫描、OCR 探针/锚点清洗/金额误入商户过滤、京东/美团/抖音/云闪付/数字人民币/支付宝长尾等），全部 OCR `select(source:"ocr.lines")` 显式启用几何序 `sort:"ocrRows"`；`rules-source/expressiveness-cases-v2.json` 与全部 v1 冻结文件零改动。
+- 新增 [`docs/reports/v2-golden-coverage.md`](../reports/v2-golden-coverage.md) 与 [`scripts/gen-official-feed-golden.sh`](../../scripts/gen-official-feed-golden.sh)：从基线 `b2586fc9` 生成并逐字节冻结 191 条合成黄金用例；`official_feed_golden` 回放 **191/191 PASS**，并新增 OCR `sort:"ocrRows"` 递归静态断言（65 处命中）。38/38 表达力基准三方审计与 228/202 向量保持零差异。
+- `rules-feed/v2/**` 重新生成（version 3，`rules-feed/v1/**` 逐字节不变）；`scripts/gate.sh` 与 `scripts/check-rules-feed.sh` 接入 v2 parity、审计与黄金回放钩子。说明：以上均为合成用例覆盖，不代表所有真实页面；客户端默认订阅与内置解析未切换/未删除，2.0 未发布，发布流程未改动。

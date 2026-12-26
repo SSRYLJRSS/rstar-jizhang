@@ -1,5 +1,11 @@
 # Official Rules Feed Changelog
 
+## 3 — 2026-12-26
+- 规则修复版（schema 2，minEngine 2，version 3）：仍为 10 个应用 / 29 个场景 / 38 条规则，apps 顺序保留 alipay=0、mybank=1；对应 V2-5 修复清单的 37 项差异落地规则侧改动，涵盖微信账单详情与退款闸门、OCR 失败页探针/几何排序/尾随箭头与金额误入商户过滤、京东/美团/抖音/云闪付/数字人民币/支付宝长尾等，并对全部 OCR `select(source:"ocr.lines")` 显式启用 `sort:"ocrRows"`。
+- 回归证据：38/38 基准表达力三方审计（Built-in oracle == Rust v2 == Python v2 模拟器，`v2Covered=38`、`partial=0`、`excluded=0`、三方零差异）；191/191 合成黄金全分支回放（`official-feed-golden-v2.json`，基线 `b2586fc9`，Rust v2 引擎逐字段匹配内置期望）。两类用例均为合成数据，覆盖面有限，不代表所有真实页面。
+- 体积与形状：规则包 304,862 bytes（< 300 KiB），38 条规则逐条编译实测 selectors ≤ 64 / steps ≤ 192 / branch ≤ 16；`official.check.json` 仅含 `{id, version: 3}`。
+- 边界不变：schema 2 / minEngine 2 与 v1 冻结文件不动；客户端活跃 URL 仍指向 v1，未切默认、未删内置、未发布 Release；四镜像链顺序固定，应用仅发 GET 并固定 User-Agent 与 Accept。
+
 ## 2 — 2026-12-26
 - 首版 v2 官方规则包 `rstar.official`（schema 2，minEngine 2，version 2）：10 个应用 / 29 个场景 / 38 条规则，apps 顺序保留 alipay=0、mybank=1。
 - 经 `scripts/audit-v2-expressiveness.py` 三方审计：在 77-A 同源 38 条合成基准用例上 Built-in oracle == Rust v2 == Python v2 模拟器逐字段零差异（`v2Covered=38`、`partial=0`、`excluded=0`；`draft=29`、`emptyDraft=2`、`noMatch=7`）。

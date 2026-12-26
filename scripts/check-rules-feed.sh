@@ -353,6 +353,9 @@ PY
 echo "== v2 expressiveness audit --check"
 "${PY_CMD[@]}" scripts/audit-v2-expressiveness.py --check
 
+echo "== official v2 golden replay (191 cases + ocrRows static assertion)"
+cargo test -p rstar-autoparse --test official_feed_golden --quiet
+
 if [ "$MODE" = "remote" ]; then
   echo "== remote GET-only check (fixed User-Agent, 4 mirrors + Release assets)"
   UA="Rstar-Android (SSRYLJRSS/rstar-jizhang)"
