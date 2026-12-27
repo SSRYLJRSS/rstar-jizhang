@@ -2795,6 +2795,24 @@ abstract class RstarStrings {
   /// Skill 链接复制失败提示。
   String get skillLinkCopyFailed;
 
+  /// 自动记账页规则分组下的规则编写 Skill 标题。
+  String get autoRuleSkillTitle;
+
+  /// 规则编写 Skill 的简短用途说明。
+  String get autoRuleSkillDescription;
+
+  /// 规则编写 Skill 的版本展示。
+  String autoRuleSkillVersion(String version);
+
+  /// 复制规则编写 Skill GitHub 链接按钮。
+  String get autoRuleSkillCopyGithub;
+
+  /// 规则编写 Skill 链接复制成功提示。
+  String get autoRuleSkillCopied;
+
+  /// 规则编写 Skill 链接复制失败提示。
+  String get autoRuleSkillCopyFailed;
+
   /// 未知图文包错误脱敏兜底。
   String get photoImportExportUnknownError;
 
@@ -8697,6 +8715,18 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get skillLinkCopyFailed => '复制失败，请重试';
   @override
+  String get autoRuleSkillTitle => '自动记账规则 Skill';
+  @override
+  String get autoRuleSkillDescription => '复制 GitHub 链接发给 AI 助手，就能帮你编写和检查自动记账规则';
+  @override
+  String autoRuleSkillVersion(String version) => '版本 $version';
+  @override
+  String get autoRuleSkillCopyGithub => '复制 GitHub 链接';
+  @override
+  String get autoRuleSkillCopied => 'GitHub 链接已复制';
+  @override
+  String get autoRuleSkillCopyFailed => '复制失败，请重试';
+  @override
   String get photoImportExportUnknownError => '导出/导入失败，请稍后重试';
   @override
   String get photoDiagnosticsTitle => '详情/诊断信息';
@@ -14267,6 +14297,19 @@ class RstarStringsEn extends RstarStrings {
   String get skillLinkCopied => 'Link copied';
   @override
   String get skillLinkCopyFailed => 'Could not copy. Please try again.';
+  @override
+  String get autoRuleSkillTitle => 'Auto bookkeeping rule Skill';
+  @override
+  String get autoRuleSkillDescription =>
+      'Copy the GitHub link to an AI assistant to author and check auto bookkeeping rules';
+  @override
+  String autoRuleSkillVersion(String version) => 'Version $version';
+  @override
+  String get autoRuleSkillCopyGithub => 'Copy GitHub link';
+  @override
+  String get autoRuleSkillCopied => 'GitHub link copied';
+  @override
+  String get autoRuleSkillCopyFailed => 'Could not copy. Please try again.';
   @override
   String get photoImportExportUnknownError =>
       'Import/export failed. Please try again later.';

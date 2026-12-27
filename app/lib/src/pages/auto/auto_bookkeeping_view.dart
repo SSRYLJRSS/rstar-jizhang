@@ -14,6 +14,7 @@ import '../../design/components/section_header.dart';
 import '../../design/tokens.dart';
 import '../../l10n.dart';
 import '../../rust/api.dart';
+import '../../skill_links.dart';
 
 /// 自动记账设置页展示体。
 class AutoBookkeepingView extends StatelessWidget {
@@ -255,6 +256,12 @@ class AutoBookkeepingView extends StatelessWidget {
         _targetsCard(context, s, compact: compact),
         _sectionHeader(s.autoRulesSectionTitle, compact: compact),
         _rulesEntryCard(context, s, compact: compact),
+        const SizedBox(height: Tokens.s12),
+        const AppCard(
+          key: ValueKey<String>('auto_rule_skill_card'),
+          padding: EdgeInsets.zero,
+          child: RuleAuthorSkillCard(),
+        ),
         _sectionHeader(s.autoRecordsTitle, compact: compact),
         _recordsCard(context, s, compact: compact),
         _sectionHeader(s.autoPrivacyTitle, compact: compact),

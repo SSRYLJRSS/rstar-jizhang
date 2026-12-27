@@ -307,4 +307,117 @@ void main() {
       }
     }
   });
+
+  test('兼容性拆分常量：规则与转换 Skill 各自只有单一 GitHub 仓库入口', () {
+    expect(kRuleAuthorSkillLinks, hasLength(1));
+    final rule = kRuleAuthorSkillLinks.single;
+    expect(rule.kind, SkillKind.ruleAuthor);
+    expect(rule.version, _readSkillVersion('rstar-rule-author'));
+    expect(rule.version, '1.1.0');
+    expect(rule.githubUrl, kRuleAuthorSkillGithubUrl);
+
+    expect(kLedgerConverterSkillLinks, hasLength(1));
+    final converter = kLedgerConverterSkillLinks.single;
+    expect(converter.kind, SkillKind.ledgerConverter);
+    expect(converter.version, _readSkillVersion('rstar-ledger-converter'));
+    expect(converter.version, '1.5.0');
+    expect(converter.githubUrl, kLedgerConverterSkillGithubUrl);
+
+    for (final link in <SkillDownloadLink>[
+      ...kRuleAuthorSkillLinks,
+      ...kLedgerConverterSkillLinks,
+    ]) {
+      final url = skillDownloadUrlOrNull(link.githubUrl);
+      expect(url, isNotNull);
+      expect(url, startsWith('https://github.com/SSRYLJRSS/'));
+      expect(url!.toLowerCase(), isNot(contains('skillhub')));
+    }
+    expect(
+      kRuleAuthorSkillLinks.single.githubUrl,
+      isNot(kLedgerConverterSkillLinks.single.githubUrl),
+    );
+  });
+
+  for (final (locale, strings) in <(Locale, RstarStrings)>[
+    (const Locale('zh'), const RstarStringsZh()),
+    (const Locale('en'), const RstarStringsEn()),
+  ]) {
+    testWidgets(
+      '${locale.languageCode} RuleAuthorSkillCard 展示标题版本说明并只复制 GitHub 链接',
+      (tester) async {
+        final copied = <String>[];
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildLightTheme(),
+            locale: locale,
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: RuleAuthorSkillCard(
+                  copyText: (url) async {
+                    copied.add(url);
+                  },
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.text(strings.autoRuleSkillTitle), findsOneWidget);
+        expect(
+          find.text(
+            strings.autoRuleSkillVersion(
+              _readSkillVersion('rstar-rule-author'),
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text(strings.autoRuleSkillDescription), findsOneWidget);
+        expect(find.textContaining('SkillHub'), findsNothing);
+        expect(find.byType(OutlinedButton), findsOneWidget);
+        final button = find.byKey(
+          const ValueKey<String>('auto_rule_skill_copy'),
+        );
+        expect(tester.widget<OutlinedButton>(button).onPressed, isNotNull);
+
+        await tester.tap(button);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(copied, <String>[kRuleAuthorSkillGithubUrl]);
+        expect(find.text(strings.autoRuleSkillCopied), findsOneWidget);
+      },
+    );
+  }
+
+  testWidgets('RuleAuthorSkillCard 窄屏与 2 倍字体下中英文均无布局溢出', (tester) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    for (final locale in const <Locale>[Locale('zh'), Locale('en')]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: locale,
+          theme: buildLightTheme(),
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: const TextScaler.linear(2.0)),
+            child: child!,
+          ),
+          home: const Scaffold(
+            body: SingleChildScrollView(child: RuleAuthorSkillCard()),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: locale.languageCode);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    }
+  });
 }
