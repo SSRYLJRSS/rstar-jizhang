@@ -1,0 +1,13 @@
+# 支付宝收银台支付成功（真机同款：MspContainerActivity + 成功终态）
+name: alipay_msp_pay_success
+channel: page
+package: com.eg.android.AlipayGphone
+activity: com.alipay.android.msp.ui.views.MspContainerActivity
+expect: expense
+amount: 2345
+account: 支付宝
+text: 支付成功
+text: ¥23.45
+text: 交易方式
+text: 余额
+text: 完成

@@ -1,0 +1,6 @@
+# flutter_rust_bridge codegen 配置（WP-11，ADR-0016）
+# 运行：在 rust-rewrite/ 根目录执行 flutter_rust_bridge_codegen generate
+# 版本锁：codegen 2.13.0 ↔ rust/Dart 侧 flutter_rust_bridge 2.13.0，升级须过四门
+rust_input: crate::api
+rust_root: crates/rstar-bridge/
+dart_output: app/lib/src/rust

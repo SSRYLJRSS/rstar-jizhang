@@ -1,0 +1,11 @@
+# 美团支付成功页
+name: meituan_pay_success
+channel: page
+package: com.sankuai.meituan
+activity: com.meituan.android.other
+expect: expense
+amount: 2345
+account: 美团支付-零钱
+text: 支付成功
+text: ¥23.45
+text: 美团支付-零钱

@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 英文系统语言下的应用名（中文默认见 values/strings.xml）。 -->
+<resources>
+    <string name="app_name">Rstar</string>
+    <string name="auto_service_desc">Rstar auto bookkeeping (creates entries from payment page text and payment notification titles/bodies)</string>
+    <string name="auto_notifier_draft_channel">Entries to review</string>
+    <string name="auto_notifier_channel">Auto bookkeeping</string>
+    <string name="auto_draft_pending_title">An entry needs review</string>
+    <string name="auto_draft_pending_text">Open Rstar to confirm or dismiss (amount hidden)</string>
+    <string name="auto_keepalive_title">Auto bookkeeping is running</string>
+    <string name="auto_keepalive_text">Only reads payment page text to create entries</string>
+    <!-- ADR-0069: neutral/off/paused card states and click hints -->
+    <string name="auto_card_syncing_title">Notification card is on</string>
+    <string name="auto_card_syncing_text">Syncing auto bookkeeping status</string>
+    <string name="auto_card_off_title">Auto bookkeeping is off</string>
+    <string name="auto_card_off_text">The notification card still works; open the app to turn auto bookkeeping back on</string>
+    <string name="auto_card_paused_title">Paused · tap to resume</string>
+    <string name="auto_card_paused_short">Paused</string>
+    <string name="auto_card_paused_text">Auto bookkeeping is paused; tap the title to resume. Manual entry still works</string>
+    <string name="auto_pause_cd">Pause auto bookkeeping</string>
+    <string name="auto_resume_cd">Resume auto bookkeeping</string>
+    <string name="auto_pause_toast">Paused</string>
+    <string name="auto_resume_toast">Resumed</string>
+    <!-- ADR-0066: quick entry from the persistent notification -->
+    <string name="quick_entry_add">Quick entry</string>
+
+    <!-- ADR-0079: screenshot OCR tile, result-code toasts, prechecks and draft-confirm failures -->
+    <string name="ocr_tile_label">Screenshot OCR</string>
+    <string name="ocr_tile_ready">Tap to scan payment page</string>
+    <string name="ocr_tile_state_service_off">Turn on accessibility service first</string>
+    <string name="ocr_tile_state_paused">Auto bookkeeping paused</string>
+    <string name="ocr_tile_state_api_low">Requires Android 12+</string>
+    <string name="ocr_tile_state_no_arm64">Screenshot OCR is not supported on this device</string>
+    <string name="ocr_tile_state_engine_unavailable">OCR engine unavailable</string>
+    <string name="ocr_recognizing">Recognizing…</string>
+    <string name="ocr_not_recognized">No recognizable payment page</string>
+    <string name="ocr_drafted_saved">Saved as draft; check drafts</string>
+    <string name="ocr_stored">Saved</string>
+    <string name="ocr_duplicate">This page was already recognized or a draft for this order exists</string>
+    <string name="ocr_disabled">Auto bookkeeping is off, this app is disabled, or the current book is read-only</string>
+    <string name="ocr_currency_ambiguous">Cannot determine page currency; not saved</string>
+    <string name="ocr_direction_ambiguous">Cannot determine income/expense direction; not saved</string>
+    <string name="ocr_no_text">No text recognized</string>
+    <string name="ocr_storage_error">Save failed; check auto bookkeeping diagnostics</string>
+    <string name="ocr_internal_error">Recognition failed; try again</string>
+    <string name="ocr_currency_mismatch">Page currency does not match the current book currency; not saved</string>
+    <string name="ocr_requires_android12">Screenshot OCR requires Android 12 or newer</string>
+    <string name="ocr_unsupported_abi">Screenshot OCR is not supported on this device architecture</string>
+    <string name="ocr_service_disconnected">Turn on the auto bookkeeping accessibility service first</string>
+    <string name="ocr_paused">Auto bookkeeping is paused</string>
+    <string name="ocr_keyguard_locked">Screen is locked; cannot scan</string>
+    <string name="ocr_busy">Recognition in progress; please wait</string>
+    <string name="ocr_rate_limited">Too fast; try again shortly</string>
+    <string name="ocr_capture_secure">This page blocks screenshots; cannot scan</string>
+    <string name="ocr_capture_failed">Screenshot failed; try again</string>
+    <string name="ocr_foreground_unsupported">Screenshot OCR is not supported on this page</string>
+    <string name="ocr_foreground_unknown">Could not confirm the current app; try again</string>
+    <string name="ocr_engine_unavailable">OCR engine unavailable</string>
+    <!-- Native host (RecordPanelHost) loading/error shell and toast copy -->
+    <string name="panel_loading">Opening record panel…</string>
+    <string name="panel_loading_cancel">Cancel</string>
+    <string name="panel_error_title_open">Unable to open</string>
+    <string name="panel_error_title_lost">Panel stopped responding</string>
+    <string name="panel_error_title_save_failed">Save failed</string>
+    <string name="panel_error_title_save_unknown">Save result unknown</string>
+    <string name="panel_error_message_open">The panel could not be opened. Try again.</string>
+    <string name="panel_error_message_lost">Reopening will discard unsaved input.</string>
+    <string name="panel_error_message_save_failed">The entry was not saved. Try again.</string>
+    <string name="panel_error_message_save_unknown">It may already be saved. Check your ledger before retrying.</string>
+    <string name="panel_error_message_save_unknown_draft">It may already be saved. Check your ledger before retrying; if the draft is still in Drafts, it was not saved.</string>
+    <string name="panel_error_draft_kept">Draft is still in Drafts.</string>
+    <string name="panel_error_retry">Retry</string>
+    <string name="panel_error_close">Close</string>
+    <string name="panel_draft_saved">Draft saved</string>
+</resources>

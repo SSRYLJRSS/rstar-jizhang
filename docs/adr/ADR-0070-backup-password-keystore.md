@@ -1,0 +1,89 @@
+# ADR-0070：备份密码持久化（Android Keystore + 自动备份加密）
+
+- 状态：已批准（实现已落地；真机 Keystore 失效路径待授权验收）
+- 相关：ADR-0019（备份/云盘架构）、ADR-0040（`.rstar` WinZip AES-256）、
+  ADR-0050（可选加密 / v2 明文）、ADR-0068（云照片同步）
+- 实施：`app/android/app/src/main/kotlin/com/cxincx/rstar_flutter/BackupPasswordStore.kt`、
+  `app/lib/src/platform/channel.dart`、`app/lib/src/cloud/backup_password_store.dart`、
+  `app/lib/src/backup_service.dart`、备份/云盘页面；不改 bridge/FRB/DTO
+
+## 背景
+
+owner 在 2026-12-12 明确：
+
+1. 备份密码要**存在手机里、可查看**（不是每次备份都重输，也不是只存在页面会话里）；
+2. **自动备份也要加密**（后台无法弹窗，因此必须能取到已保存的密码）；
+3. 不能新增依赖（AGENTS 禁止新的 pub/Rust 依赖；Android 侧也不引入
+   `androidx.security:security-crypto`）；
+4. 必须在 UI 明示：清除应用数据/卸载前先抄下密码，忘记无法找回；旧的无密码包仍可恢复。
+
+此前只支持手动「立即备份」时输入密码，密码不保存；自动备份固定 v2 明文包。
+「包含加密备份包」因此在常规路径没有加密包可传。
+
+## 决策
+
+### 1. 存储
+
+- 用框架 `AndroidKeyStore` 生成**不可导出**的 AES-256-GCM 密钥：
+  - `KeyGenParameterSpec.Builder(alias, PURPOSE_ENCRYPT | PURPOSE_DECRYPT)`
+  - `.setBlockModes(BLOCK_MODE_GCM)`
+  - `.setEncryptionPaddings(ENCRYPTION_PADDING_NONE)`
+  - `.setKeySize(256)`
+  - `.setRandomizedEncryptionRequired(true)`
+  - `.setUserAuthenticationRequired(false)`（后台自动备份必须能解密；不要求生物识别）
+- 密码用该密钥加密后，把 **ciphertext + IV**（Base64）写入
+  `SharedPreferences("rstar_backup_password")`；键 `ciphertext` / `iv` / `version`。
+- **不写** `configs`/SQLite/云端；不随 `.db`/`.rstar` 导出。
+- 清除密码：删除 prefs 条目并删除 Keystore 别名。
+- 密钥失效（`KeyPermanentlyInvalidatedException`/缺失）：清 prefs、返回明确错误；
+  UI 提示重新设置，自动备份暂停，**不降级明文**。
+- 系统自动备份可能把密文带到新机而 Keystore 密钥不会过去：解密失败按「密码不可用」
+  处理，不生成明文替代品。
+
+### 2. 交互
+
+- 备份页「备份密码」行：设置 / 查看（显示明文 + 复制）/ 清除。
+- 首次设置必须勾选「我已抄下密码；忘记无法找回；清除应用数据或卸载前必须先抄下」，
+  未勾选不能保存。
+- 查看不设生物识别门（owner 要求可查看；认证会破坏后台自动备份）。
+- 清除确认：「清除后自动备份回到未加密包；已生成的加密备份仍需要原密码」。
+- 修改密码只影响之后生成的包；旧包仍用旧密码。
+
+### 3. 自动备份与云上传
+
+- `maybeAutoBackup`：有密码 → 取密码 → `createRstarNow(password:)` 生成 v1 AES-256 `.rstar`
+  （格式不变）；无密码 → 现有 v2 明文。
+- 取不到密码/Keystore 失效 → 不生成明文、不静默成功；写 `backup_last_error` 并跳过本轮。
+- 「包含加密备份包」只上传 `encrypted == true` 的 `.rstar`；无密码时跳过并在 UI 明示。
+- 云上传/恢复的容器格式、后端接口、目录布局不变。
+
+### 4. 恢复兼容
+
+- v1 加密包、v2 明文包、旧 `.db` 的恢复路径不变；是否弹密码仍由包自身决定。
+- 换机后 Keystore 密钥不存在：用户必须手动输入密码；UI 明示「密码只保存在原手机」。
+- 忘记密码：无法找回；不提供后门、不内置默认口令、不派生。
+
+## 影响
+
+- 新增原生 `BackupPasswordStore` 与四个 MethodChannel 方法
+  （`backupPasswordStatus` / `setBackupPassword` / `getBackupPassword` / `clearBackupPassword`），
+  Dart 侧 `BackupPasswordStore` 包装（测试可注入 fake）。
+- **不改** bridge 签名/DTO、schema、CSV、`.rstar` 格式、包名、JNI 符号；不需要 FRB/jniLibs 重生成。
+- 有密码时自动备份产物从明文变为加密；「包含加密备份包」不再空操作。
+- 文案新增硬提示；测试覆盖设置/查看/清除/失效、自动加密、清除回明文、换机手动密码。
+- 安全边界：密码可被拿到解锁手机的人查看；这是 owner 的明确取舍，不宣称防取证。
+  密码不写日志/异常；只在查看弹窗与自动备份调用瞬间存在于内存。
+
+## 备选与否决理由
+
+- `androidx.security:security-crypto`：新增依赖，违反 AGENTS，否决。
+- 密码明文存 `configs`：随备份导出、无设备绑定，否决。
+- 仅页面会话密码：owner 已否决；自动备份无法加密，「包含加密包」空操作。
+- 内置/固定/派生口令：等于假加密，违反 ADR-0040，否决。
+- 要求生物识别才能查看/解密：后台自动备份无法运行，owner 也未要求，否决。
+
+## 待办（真机验收，未在本轮核到）
+
+- 真机验证 Keystore 失效路径（换锁屏/恢复出厂/系统升级）与提示。
+- 检查系统自动备份是否带走 `rstar_backup_password` prefs（未逐机型验证）。
+- 确认 `7z`/系统工具能验证自动生成的加密包为 AES-256。

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.rstar.skillfixture"
+    android:versionCode="1"
+    android:versionName="1.0.0">
+
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="28" />
+
+    <application
+        android:allowBackup="false"
+        android:label="Rstar Skill Lab (Synthetic)"
+        android:supportsRtl="false"
+        android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+        <activity
+            android:name=".PaySuccessActivity"
+            android:exported="true" />
+        <activity
+            android:name=".NoticeDemoActivity"
+            android:exported="true" />
+        <activity
+            android:name=".OcrDemoActivity"
+            android:exported="true" />
+    </application>
+</manifest>

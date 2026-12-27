@@ -1,0 +1,28 @@
+# 顶层 cargo 配置 — rstar-rs
+# 说明：Android 交叉编译的 linker 由 cargo-ndk 在构建时注入，
+# 这里不写死 target linker（避免 NDK 路径变更后失配）。
+
+[build]
+# 统一 target 目录（是 25GB 上限脚本的管理对象之一）
+target-dir = "target"
+
+[term]
+color = "auto"
+
+[profile.dev]
+# 开发期加速：本地账本数据量小，opt-level 1 既能跑得动 UI 又保持增量编译快
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.release]
+# 安卓产物：体积优先，keep debug 符号关掉
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+debug = false
+
+# Windows 长路径缓解：cargo 默认即可，但 Git Bash 下注意路径长度
+[net]
+retry = 3

@@ -1,0 +1,5 @@
+# 门禁脚本、CI 与构建边界归维护者，PR 作者不能自己批准这些改动。
+/scripts/**    @SSRYLJRSS
+/.github/**    @SSRYLJRSS
+/clippy.toml   @SSRYLJRSS
+/Cargo.toml    @SSRYLJRSS

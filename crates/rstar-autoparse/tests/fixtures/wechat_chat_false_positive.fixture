@@ -1,0 +1,10 @@
+# 微信聊天页出现「支付成功 + 完成」：旧实现会误记支出（S0），必须忽略
+name: wechat_chat_false_positive
+channel: page
+package: com.tencent.mm
+activity: com.tencent.mm.ui.chatting.ChattingUI
+expect: none
+text: 张三
+text: 支付成功
+text: 50.00元
+text: 完成

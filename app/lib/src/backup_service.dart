@@ -1,0 +1,540 @@
+// 备份服务（WP-23b）：本地备份目录、自动备份判定、保留份数清理。
+//
+// 目录 = 应用外置私有目录（Android 10+ 免权限，可用文件管理器/数据线取走）；
+// 备份/恢复本体在 Rust（`create_backup` / `restore_backup`），本文件只做编排。
+//
+// 云上传只走一条统一管线：临时 `.db` 快照 +（可选）最新加密 `.rstar`，
+// 产物写在缓存目录、`finally` 删除，不落备份记录。
+//
+// `.rstar` v3（有口令，含规则/订阅加密）与 v4（无口令手动确认，明文含规则/订阅）；
+// 自动备份无已存口令时不生成明文 v4，只跳过并写提示。
+library;
+
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' show PlatformDispatcher;
+
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
+import 'package:path_provider/path_provider.dart';
+
+import 'cloud/alipan.dart';
+import 'cloud/backup_password_store.dart';
+import 'cloud/cloud_restore_temp.dart';
+import 'cloud/recovery_coordinator.dart';
+import 'db.dart';
+import 'format.dart';
+import 'l10n.dart';
+import 'network_gate.dart';
+import 'rust/api.dart';
+
+/// 自动备份配置键。
+const String kAutoBackupKey = 'auto_backup';
+
+/// 自动备份间隔（小时）。
+const String kAutoBackupIntervalKey = 'auto_backup_interval_hours';
+
+/// 本地保留份数。
+const String kAutoBackupKeepKey = 'auto_backup_keep';
+
+/// 上次备份时间（毫秒）。
+const String kBackupLastMsKey = 'backup_last_ms';
+
+/// 上次备份错误（人读，页面展示）。
+const String kBackupLastErrorKey = 'backup_last_error';
+
+/// 备份目录名（作品牌可读目录；新数据落在 R星记账 目录）。
+const String kBackupDirName = 'R星记账备份';
+
+/// 自动上传开关。
+const String kAlipanUploadModeKey = 'alipan_upload_mode';
+
+/// 自动上传节奏：`instant` = 每笔账后（节流）；`daily` = App 运行时每日一次。
+const String kAlipanUploadInstant = 'instant';
+const String kAlipanUploadDaily = 'daily';
+
+/// 云端「包含加密备份包」开关。
+const String kCloudIncludeBundleKey = 'cloud_include_bundle';
+
+/// 上次已上传的加密包文件名（去重）。
+const String kCloudLastBundleNameKey = 'cloud_last_bundle_name';
+
+/// 本地 `.rstar` 备份文件（不解密，仅文件元数据）。
+class RstarFileInfo {
+  /// 创建。
+  const RstarFileInfo({
+    required this.path,
+    required this.name,
+    required this.sizeBytes,
+    required this.createdMs,
+    this.encrypted,
+  });
+
+  /// 绝对路径。
+  final String path;
+
+  /// 文件名。
+  final String name;
+
+  /// 字节数。
+  final int sizeBytes;
+
+  /// 修改时间（毫秒 UTC）。
+  final int createdMs;
+
+  /// 是否加密；`null` = 尚未探测/探测失败。
+  final bool? encrypted;
+}
+
+/// 一次统一上传的结果（快照名 + 是否带上加密包）。
+class CloudUploadOutcome {
+  /// 创建。
+  const CloudUploadOutcome({required this.snapshotName, this.bundleName});
+
+  /// 最终上传的 `.db` 快照名。
+  final String snapshotName;
+
+  /// 一并上传的加密包名（未开启/无加密包 = null）。
+  final String? bundleName;
+}
+
+/// 备份编排服务。
+class BackupService {
+  BackupService._();
+
+  static String? _cachedDir;
+
+  /// 备份目录（不存在则创建）。
+  static Future<String> backupDir() async {
+    final cached = _cachedDir;
+    if (cached != null) return cached;
+    Directory? base;
+    try {
+      base = await getExternalStorageDirectory();
+    } catch (_) {
+      base = null;
+    }
+    base ??= await getApplicationSupportDirectory();
+    final dir = Directory('${base.path}/$kBackupDirName');
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    _cachedDir = dir.path;
+    return dir.path;
+  }
+
+  /// 扫描目录内 `.rstar` 文件（只读中央目录探测加密态，不解密内容）。
+  static Future<List<RstarFileInfo>> listRstarFiles(String dir) async {
+    final d = Directory(dir);
+    if (!await d.exists()) return const <RstarFileInfo>[];
+    final out = <RstarFileInfo>[];
+    await for (final e in d.list(followLinks: false)) {
+      if (e is! File || !e.path.toLowerCase().endsWith('.rstar')) continue;
+      final st = await e.stat();
+      bool? encrypted;
+      try {
+        encrypted = await rstarPackageEncrypted(path: e.path);
+      } catch (_) {
+        encrypted = null;
+      }
+      out.add(
+        RstarFileInfo(
+          path: e.path,
+          name: e.uri.pathSegments.last,
+          sizeBytes: st.size,
+          createdMs: st.modified.millisecondsSinceEpoch,
+          encrypted: encrypted,
+        ),
+      );
+    }
+    out.sort((a, b) => b.createdMs.compareTo(a.createdMs));
+    return out;
+  }
+
+  /// 立即备份为 `.rstar`（含规则覆盖与受管订阅）。
+  ///
+  /// `password == null` 生成 v4 明文包；`password != null` 生成 v3 AES-256 包。
+  static Future<RstarBackupDto> createRstarNow({String? password}) async {
+    final dir = await backupDir();
+    final dto = await createRstarBackup(
+      dir: dir,
+      password: password,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    await setConfig(
+      key: kBackupLastMsKey,
+      value: '${DateTime.now().millisecondsSinceEpoch}',
+    );
+    await setConfig(key: kBackupLastErrorKey, value: '');
+    final keep = int.tryParse(await getConfig(key: kAutoBackupKeepKey)) ?? 5;
+    await _pruneRstar(keep);
+    return dto;
+  }
+
+  /// 轻量 `.db` 快照；`dir` 为空时写备份目录（自动云上传统一写临时目录）。
+  static Future<BackupFileDto> createNow({
+    String appVersion = '1.0.0',
+    String? dir,
+  }) async {
+    final target = dir ?? await backupDir();
+    return createBackup(
+      dir: target,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+      appVersion: appVersion,
+    );
+  }
+
+  /// 删除本地 `.rstar` 文件。
+  static Future<void> deleteRstarFile(String path) async {
+    final f = File(path);
+    if (await f.exists()) await f.delete();
+  }
+
+  static bool _uploading = false;
+
+  /// 是否有上传正在执行（页面可据此禁用按钮）。
+  static bool get isUploading => _uploading;
+
+  /// 云上传守卫：总开关关闭时抛阿里云盘专用可读异常（供页面映射专有文案）。
+  static Future<void> _guardCloud() async {
+    try {
+      await NetworkGate.instance.guard();
+    } on NetworkDisabledException {
+      throw AlipanException('联网总开关已关闭', code: NetworkDisabledException.code);
+    }
+  }
+
+  static bool _isNetworkDisabled(Object e) =>
+      e is NetworkDisabledException ||
+      (e is AlipanException && e.code == NetworkDisabledException.code);
+
+  static Future<bool> _networkAllowed() async {
+    try {
+      await NetworkGate.instance.guard();
+      return true;
+    } on NetworkDisabledException {
+      return false;
+    }
+  }
+
+  /// 自动云上传统一入口：按 `alipan_upload_mode` 决定节奏。
+  ///
+  /// - `instant`：每笔账后调用，成功 5 秒 / 失败 30 秒短退避；
+  /// - `daily`：App 启动/回前台调用，距上次**成功** ≥ 24h 才传，
+  ///   失败后按 `alipan_last_attempt_ms` 做 15 分钟退避；
+  /// - 两种模式共用同一上传管线（`.db` 快照 + 可选加密包）。
+  static Future<void> maybeCloudUpload({required bool instant}) async {
+    if (_uploading) return;
+    // 恢复期间不生成快照/不写云端。
+    if (RecoveryCoordinator.instance.inProgress) return;
+    if (!await _networkAllowed()) return;
+    try {
+      if (await getConfig(key: kAlipanAuto) != '1') return;
+      // 在途翻转：读配置后、写任何错误/时间键前再确认一次总开关。
+      if (!await _networkAllowed()) return;
+      final s = _strings();
+      if (await AlipanClient.needsReauth()) {
+        await _setCloudError(s.alipanNeedsReauth);
+        return;
+      }
+      if (!await AlipanClient.connected()) {
+        await _setCloudError(s.backupCloudNotConnected);
+        return;
+      }
+      final mode =
+          await getConfig(key: kAlipanUploadModeKey) == kAlipanUploadDaily
+          ? kAlipanUploadDaily
+          : kAlipanUploadInstant;
+      if (instant && mode != kAlipanUploadInstant) return;
+      if (!instant && mode != kAlipanUploadDaily) return;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final lastSuccess =
+          int.tryParse(await getConfig(key: kAlipanLastUploadMsKey)) ?? 0;
+      final lastAttempt =
+          int.tryParse(await getConfig(key: kAlipanLastAttemptMsKey)) ?? 0;
+      final failedSinceSuccess = lastAttempt > lastSuccess;
+      if (instant) {
+        final wait = failedSinceSuccess ? 30000 : 5000;
+        if (lastAttempt > 0 && now - lastAttempt < wait) return;
+      } else {
+        if (lastSuccess > 0 && now - lastSuccess < 24 * 3600 * 1000) return;
+        if (failedSinceSuccess &&
+            lastAttempt > 0 &&
+            now - lastAttempt < 900000) {
+          return;
+        }
+      }
+      _uploading = true;
+      await uploadLatest();
+    } on NetworkDisabledException {
+      // 总开关在途关闭：保持 alipan_* 状态不变，静默跳过本轮。
+      return;
+    } catch (e) {
+      if (_isNetworkDisabled(e)) return;
+      try {
+        final s = _strings();
+        await _setCloudError(userError(e, s));
+      } catch (_) {
+        // 错误落盘失败不掩盖上传失败。
+      }
+    } finally {
+      _uploading = false;
+    }
+  }
+
+  /// 统一上传管线：临时 `.db` 快照 +（可选）最新加密 `.rstar` → 分池清理。
+  ///
+  /// 「立即上传」与自动上传共用本方法；失败时抛出，由调用方决定 toast。
+  static Future<CloudUploadOutcome> uploadLatest({
+    String appVersion = '1.0.0',
+  }) async {
+    // 前置门控必须在写 `alipan_last_attempt_ms` 之前，关闭态零副作用。
+    await _guardCloud();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    Directory? work;
+    var attemptRecorded = false;
+    var networkDisabled = false;
+    try {
+      final temp = await getTemporaryDirectory();
+      final createdWork = Directory('${temp.path}/rstar-snap-$now');
+      work = createdWork;
+      await createdWork.create(recursive: true);
+      final snapshot = await createNow(
+        appVersion: appVersion,
+        dir: createdWork.path,
+      );
+      final uploaded = await uploadRefuse(
+        File(snapshot.path),
+        snapshot.name,
+        '.db',
+      );
+      await _guardCloud();
+      String? bundleName;
+      // 「包含加密备份包」只传加密包（新版即 v3）；不自动上传明文 v4。
+      if (await getConfig(key: kCloudIncludeBundleKey) == '1') {
+        final latest = (await listRstarFiles(await backupDir()))
+            .where((f) => f.encrypted == true)
+            .firstOrNull;
+        if (latest != null) {
+          final previous = await getConfig(key: kCloudLastBundleNameKey);
+          if (previous != latest.name) {
+            final bundle = await uploadRefuse(
+              File(latest.path),
+              latest.name,
+              '.rstar',
+            );
+            await _guardCloud();
+            bundleName = bundle.name;
+            await setConfig(key: kCloudLastBundleNameKey, value: bundle.name);
+          } else {
+            bundleName = latest.name;
+          }
+        }
+      }
+      final keep = int.tryParse(await getConfig(key: kAlipanKeep)) ?? 5;
+      await _guardCloud();
+      await AlipanClient.prune(keep);
+      await _guardCloud();
+      await setConfig(key: kAlipanLastUploadMsKey, value: '$now');
+      await setConfig(key: kAlipanLastUploadNameKey, value: uploaded.name);
+      await setConfig(key: kAlipanLastErrorKey, value: '');
+      try {
+        await setConfig(key: kAlipanLastAttemptMsKey, value: '$now');
+      } catch (_) {
+        // 上传已成功；尝试时间落盘失败不得覆盖成功结果。
+      }
+      attemptRecorded = true;
+      return CloudUploadOutcome(
+        snapshotName: uploaded.name,
+        bundleName: bundleName,
+      );
+    } on NetworkDisabledException {
+      networkDisabled = true;
+      rethrow;
+    } catch (e) {
+      if (_isNetworkDisabled(e)) networkDisabled = true;
+      rethrow;
+    } finally {
+      if (!attemptRecorded && !networkDisabled) {
+        try {
+          await setConfig(key: kAlipanLastAttemptMsKey, value: '$now');
+        } catch (_) {
+          // 尝试时间落盘失败不覆盖本次上传/失败结果。
+        }
+      }
+      final createdWork = work;
+      if (createdWork != null) {
+        try {
+          await createdWork.delete(recursive: true);
+        } catch (_) {
+          // 临时目录清理失败不影响上传结果。
+        }
+      }
+    }
+  }
+
+  /// 以 `refuse` 上传；同名同大小视为已上传，同名不同大小用 `-N` 重试。
+  ///
+  /// 绝不 `auto_rename`：云端名必须等于本地最终名，prune/记录才可复算。
+  @visibleForTesting
+  static Future<AlipanFile> uploadRefuse(
+    File file,
+    String name,
+    String extension,
+  ) async {
+    final size = await file.length();
+    var candidate = name;
+    var sequence = 0;
+    for (var attempt = 0; attempt < 6; attempt++) {
+      try {
+        return await AlipanClient.uploadToBackupFolder(
+          file: file,
+          name: candidate,
+        );
+      } on AlipanException catch (e) {
+        if (!AlipanClient.isNameConflict(e)) rethrow;
+        final existing = await _findInBackupFolder(candidate);
+        // 同名且同大小：同一文件已上传（跨设备/重试），跳过重传。
+        if (existing != null && existing.size == size) return existing;
+        sequence++;
+        candidate = _sequencedName(name, extension, sequence);
+      }
+    }
+    throw AlipanException('同名备份冲突重试次数超限：$name');
+  }
+
+  static Future<AlipanFile?> _findInBackupFolder(String name) async {
+    final folder = await AlipanClient.ensureFolder();
+    final items = await AlipanClient.listFolderById(folder);
+    for (final item in items) {
+      if (item.name == name) return item;
+    }
+    return null;
+  }
+
+  static String _sequencedName(String name, String extension, int sequence) {
+    if (!name.toLowerCase().endsWith(extension)) return '$name-$sequence';
+    final base = name.substring(0, name.length - extension.length);
+    return '$base-$sequence$extension';
+  }
+
+  /// 按保留份数删除最旧的 `.rstar`；**不删加密包**（owner：手工加密包不被自动清理）。
+  ///
+  /// 旧 `.db` 不动。加密包因此可能多于 keep；清理只作用于未加密包。
+  static Future<void> _pruneRstar(int keep) async {
+    try {
+      final list = await listRstarFiles(await backupDir());
+      final plain = list.where((f) => f.encrypted != true).toList();
+      if (plain.length <= keep) return;
+      for (final f in plain.sublist(keep)) {
+        await deleteRstarFile(f.path);
+      }
+    } catch (_) {
+      // 清理失败不影响备份本身
+    }
+  }
+
+  static Future<void> _setCloudError(String message) async {
+    await setConfig(key: kAlipanLastErrorKey, value: message);
+  }
+
+  static RstarStrings _strings() =>
+      RstarStrings.fromTag(PlatformDispatcher.instance.locale.languageCode);
+
+  /// 旧版本把云错误写进 `backup_last_error`（前缀「云盘：」），启动时清掉。
+  static Future<void> migrateLegacyCloudError() async {
+    try {
+      final error = await getConfig(key: kBackupLastErrorKey);
+      if (error.startsWith('云盘：')) {
+        await setConfig(key: kBackupLastErrorKey, value: '');
+      }
+    } catch (_) {
+      // 配置不可读时跳过迁移。
+    }
+  }
+
+  /// 自动备份检查（App 启动 / 回前台时调用）。
+  ///
+  /// 有已存口令 → 生成 v3 AES-256 加密包（含规则与订阅）；
+  /// 无已存口令（或口令不可用）→ 跳过本轮，不生成明文 v4、不写/覆盖 `.rstar`、
+  /// 不推进成功时间，只写提示状态；密码子系统异常同样不降级明文。
+  static Future<bool> maybeAutoBackup() async {
+    // 恢复期间不写备份（库/照片代正在整组替换）。
+    if (RecoveryCoordinator.instance.inProgress) return false;
+    // 启动清理：进程被杀留下的云端恢复副本（>1h）。
+    unawaited(CloudRestoreTemp.cleanStale());
+    try {
+      await ensureDb();
+    } catch (_) {
+      // 库打不开由首页/外壳报错；这里不落「备份失败」，避免误导
+      return false;
+    }
+    await migrateLegacyCloudError();
+    // 云盘「每日」节奏与本地自动备份开关相互独立
+    unawaited(maybeCloudUpload(instant: false));
+    String? enabled;
+    try {
+      enabled = await getConfig(key: kAutoBackupKey);
+    } catch (_) {
+      return false;
+    }
+    if (enabled != '1') return false;
+    try {
+      final interval =
+          int.tryParse(await getConfig(key: kAutoBackupIntervalKey)) ?? 24;
+      final keepRaw = int.tryParse(await getConfig(key: kAutoBackupKeepKey));
+      final keep = (keepRaw == null || keepRaw <= 0) ? 5 : keepRaw;
+      final last = int.tryParse(await getConfig(key: kBackupLastMsKey)) ?? 0;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      if (last > 0 && now - last < interval * 3600 * 1000) {
+        return false;
+      }
+      String? password;
+      try {
+        final status = await BackupPasswords.store.status();
+        if (!status.has) {
+          // 自动备份含规则与订阅：无已存口令（或密码不可用）时绝不生成明文 v4，
+          // 跳过本轮并持久化提示，不推进成功时间、不写/覆盖 .rstar。
+          await setConfig(
+            key: kBackupLastErrorKey,
+            value: _strings().backupAutoNeedsPasswordForRules,
+          );
+          return false;
+        }
+        password = await BackupPasswords.store.getPassword();
+        if (password == null) {
+          await setConfig(
+            key: kBackupLastErrorKey,
+            value: _strings().backupPasswordUnavailable,
+          );
+          return false;
+        }
+      } catch (_) {
+        // 密码子系统异常同样不降级明文。
+        await setConfig(
+          key: kBackupLastErrorKey,
+          value: _strings().backupPasswordUnavailable,
+        );
+        return false;
+      }
+      final dto = await createRstarNow(password: password);
+      await _pruneRstar(keep);
+      return dto.sizeBytes > 0;
+    } catch (e) {
+      try {
+        await setConfig(
+          key: kBackupLastErrorKey,
+          value: userError(e, _strings()),
+        );
+      } catch (_) {
+        // 忽略
+      }
+      return false;
+    }
+  }
+}
+
+/// 是否为空库打开前的瞬态错误（旧版本启动竞态留下的脏值）。
+///
+/// 这类错误既不该展示，也不该长期留在配置里：下次读取时清掉。
+bool isTransientBackupError(String message) => message.contains('数据库未打开');

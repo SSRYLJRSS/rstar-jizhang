@@ -1,0 +1,128 @@
+{
+  "schema": "rstar-mapping.v1",
+  "mapping_id": "wechat-pay-synthetic-minimal",
+  "mapping_version": 1,
+  "status": "draft",
+  "source_format": "csv",
+  "source_header_row": 2,
+  "source_header_sha256": "3e7223f0c975360b40bc6edb18455f1bf7f4f792e6fe5062aa2a574c25ed70b0",
+  "source_file_sha256": "70122ac2a887cedb82d9425d14ce6a8250f4b5c09627f9bcd0531ffc4ee639e2",
+  "context_sha256": "c782c97a7a9de8e8da25de2d2c3b44de967e7d2790ca8fcb848676bbf5b551c2",
+  "target_columns": {
+    "类型": "收/支",
+    "日期": "交易时间",
+    "大类": null,
+    "小类": null,
+    "金额": "金额(元)",
+    "账户": "支付方式",
+    "对方账户": null,
+    "报销": null,
+    "不计收支": null,
+    "不计预算": null,
+    "收付状态": null,
+    "借贷对方": null,
+    "备注": "备注",
+    "币种": null,
+    "优惠": null,
+    "手续费": null,
+    "原币金额": null,
+    "汇率x1000": null
+  },
+  "constants": {
+    "大类": "餐饮",
+    "小类": "咖啡"
+  },
+  "ignored_columns": [
+    {
+      "column": "交易类型",
+      "reason": "合成示例仅用于识别业务类型；本草案不映射、不据此过滤"
+    },
+    {
+      "column": "交易对方",
+      "reason": "合成示例仅备注取原备注列；交易对方用户已确认不并入备注"
+    },
+    {
+      "column": "商品",
+      "reason": "合成示例备注只取原备注列；商品列用户已确认忽略（未静默丢弃）"
+    },
+    {
+      "column": "当前状态",
+      "reason": "用于 exclude_rules 排除已全额退款行；不映射标准 18 列"
+    },
+    {
+      "column": "交易单号",
+      "reason": "仅去重/审计，不映射标准 18 列；本合成示例不去重"
+    },
+    {
+      "column": "商户单号",
+      "reason": "商户侧订单号，不映射标准 18 列"
+    }
+  ],
+  "enums": {
+    "类型": {
+      "支出": "支出",
+      "收入": "收入"
+    },
+    "账户": {
+      "示例钱包": "示例现金"
+    }
+  },
+  "amount_strategy": {
+    "mode": "direct",
+    "strip_symbols": ["¥", "￥"],
+    "strip_thousands": true
+  },
+  "date_strategy": {
+    "mode": "standard"
+  },
+  "exclude_rules": [
+    {
+      "column": "当前状态",
+      "equals": "已全额退款",
+      "reason": "refund"
+    }
+  ],
+  "ambiguities": [
+    {
+      "id": "amb-account-mapping",
+      "topic": "account_mapping",
+      "question": "源「支付方式」的「示例钱包」应映射到目标账本哪个已有账户？",
+      "candidates": [
+        "映射到已有账户「示例现金」",
+        "跳过这些行"
+      ],
+      "draft_choice": "映射到已有账户「示例现金」"
+    },
+    {
+      "id": "amb-refund-row",
+      "topic": "refund_split",
+      "question": "源含 1 行「当前状态=已全额退款」；是否按草案以 exclude_rules 跳过并报告，不自动冲销原单也不双记？",
+      "candidates": [
+        "跳过退款行（exclude_rules 当前状态=已全额退款，reason=refund）",
+        "保留退款行并重新确认方向/分类后重做草案"
+      ],
+      "draft_choice": "跳过退款行（exclude_rules 当前状态=已全额退款，reason=refund）"
+    },
+    {
+      "id": "amb-category-constant",
+      "topic": "category",
+      "question": "源表头没有大类/小类列；是否按草案通过 constants 统一写入目标已有「餐饮/咖啡」？",
+      "candidates": [
+        "统一映射到已有「餐饮/咖啡」",
+        "跳过这些行"
+      ],
+      "draft_choice": "统一映射到已有「餐饮/咖啡」"
+    },
+    {
+      "id": "amb-missing-time",
+      "topic": "missing_time",
+      "question": "源「交易时间」为完整 YYYY-MM-DD HH:MM:SS；是否原样使用，若实际出现缺时间/缺秒则暂停问用户？",
+      "candidates": [
+        "原样使用；缺时间/缺秒时暂停问用户",
+        "缺时间统一补 00:00:00 并重做草案"
+      ],
+      "draft_choice": "原样使用；缺时间/缺秒时暂停问用户"
+    }
+  ],
+  "confirmations": []
+}

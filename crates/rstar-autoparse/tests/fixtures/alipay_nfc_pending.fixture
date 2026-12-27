@@ -1,0 +1,9 @@
+# 碰一碰仍在「安全支付中」：过程态，不能提前记账
+name: alipay_nfc_pending
+channel: page
+package: com.eg.android.AlipayGphone
+activity: com.alipay.android.phone.nfcpay.ui.NfcPayActivity
+expect: none
+text: 碰一下
+text: 安全支付中
+text: ¥5.00

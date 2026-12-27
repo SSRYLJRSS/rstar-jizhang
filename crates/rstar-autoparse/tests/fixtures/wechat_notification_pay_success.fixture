@@ -1,0 +1,9 @@
+# 微信支付通知（bigText 合并后的正文）
+name: wechat_notification_pay_success
+channel: notification
+package: com.tencent.mm
+expect: expense
+amount: 2345
+account: 微信零钱
+text: 微信支付
+text: 支付成功 ￥23.45，付款方式：零钱

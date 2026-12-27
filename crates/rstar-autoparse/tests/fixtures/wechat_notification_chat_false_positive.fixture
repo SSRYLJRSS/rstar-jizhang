@@ -1,0 +1,7 @@
+# 微信聊天通知里的「支付成功」：不是官方支付号，不能记账（S0）
+name: wechat_notification_chat_false_positive
+channel: notification
+package: com.tencent.mm
+expect: none
+text: 张三
+text: 支付成功 50.00元

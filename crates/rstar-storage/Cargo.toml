@@ -1,0 +1,20 @@
+[package]
+name = "rstar-storage"
+description = "rstar-rs 存储层：SQLite 仓库、标准 CSV/XLSX 导入导出与备份恢复"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+rstar-core.workspace = true
+rusqlite.workspace = true
+# WP-10a CSV 导入失败/余额重算失败记日志（workspace 内已有同版本依赖，无新生态引入）
+log = "0.4"
+# B1：便携 .rstar（WinZip AES-256 ZIP + 流式 SHA-256），见 ADR-0039 批准记录
+zip.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

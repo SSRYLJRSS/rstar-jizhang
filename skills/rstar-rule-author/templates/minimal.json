@@ -1,0 +1,81 @@
+{
+  "schema": 1,
+  "id": "template.minimal.pack",
+  "name": "规则作者最小模板（合成）",
+  "version": 1,
+  "minEngine": 1,
+  "author": "Synthetic Template Author",
+  "apps": [
+    {
+      "packageNames": [
+        "com.example.template.pay"
+      ],
+      "name": "示例支付模板应用",
+      "scenes": [
+        {
+          "id": "template.pay_success",
+          "name": "支付成功",
+          "nameEn": "Payment Success",
+          "aliases": [
+            "付款成功"
+          ]
+        }
+      ],
+      "rules": [
+        {
+          "id": "template.pay_success.a11y",
+          "name": "支付成功自动记账（合成）",
+          "mode": "a11y",
+          "scene": "template.pay_success",
+          "when": {
+            "activityIds": [
+              "com.example.template.pay.PayResultActivity"
+            ],
+            "all": [
+              {
+                "text": "支付成功"
+              },
+              {
+                "pair": {
+                  "label": "金额",
+                  "value": "nextLine"
+                }
+              }
+            ]
+          },
+          "extract": {
+            "amount": {
+              "from": "label",
+              "label": "金额",
+              "type": "decimal"
+            },
+            "merchant": {
+              "from": "label",
+              "label": "商户",
+              "type": "string",
+              "optional": true
+            }
+          },
+          "emit": {
+            "type": "expense",
+            "amount": "{amount}",
+            "merchant": "{merchant?}",
+            "note": "{merchant?}"
+          },
+          "examples": [
+            {
+              "name": "合成支付成功示例",
+              "texts": [
+                "支付成功",
+                "金额",
+                "12.34",
+                "商户",
+                "示例商户"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

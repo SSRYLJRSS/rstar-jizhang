@@ -1,0 +1,12 @@
+# 京东账单详情·白条还款：内部划转，不记支出
+name: jd_detail_baitiao_repay
+channel: page
+package: com.jingdong.app.mall
+activity: com.jingdong.app.mall.MainFrameActivity
+expect: none
+text: 账单详情
+text: 京东白条还款单
+text: 100.00
+text: 还款成功
+text: 还款详情
+text: 订单编号：JD3

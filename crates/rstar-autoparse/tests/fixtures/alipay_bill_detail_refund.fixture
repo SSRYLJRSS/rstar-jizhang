@@ -1,0 +1,12 @@
+# 支付宝账单详情·退款：退款默认忽略（用户自行删账单）
+name: alipay_bill_detail_refund
+channel: page
+package: com.eg.android.AlipayGphone
+activity: com.eg.android.AlipayGphone.AlipayLogin
+expect: none
+text: 账单详情
+text: 评论
+text: 账单备注
+text: 退款成功
+text: ¥23.45
+text: 流水号 2026120912345

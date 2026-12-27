@@ -1,0 +1,5 @@
+# rustfmt — 与 workspace 约定一致（stable 通道，不用 nightly 专属选项）
+edition = "2021"
+max_width = 100
+use_small_heuristics = "Default"
+newline_style = "Auto"

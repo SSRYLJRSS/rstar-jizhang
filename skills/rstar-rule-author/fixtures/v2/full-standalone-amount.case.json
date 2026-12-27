@@ -1,0 +1,99 @@
+{
+  "id": "v2-full-standalone-amount",
+  "template": "v2-full-featured.json",
+  "fixture": {
+    "mode": "ocr",
+    "package": "com.tencent.mm",
+    "activity": "",
+    "versionName": "8.0.50",
+    "versionCode": 100,
+    "nowMs": 1767320400000,
+    "hour": 12,
+    "utcOffsetMs": 28800000,
+    "ledgerCurrency": "CNY",
+    "texts": [],
+    "lines": [
+      {
+        "text": "账单详情",
+        "left": 0,
+        "top": 0,
+        "right": 240,
+        "bottom": 20,
+        "confPermille": 900
+      },
+      {
+        "text": "¥12.34",
+        "left": 0,
+        "top": 30,
+        "right": 240,
+        "bottom": 50,
+        "confPermille": 920
+      },
+      {
+        "text": "支付成功",
+        "left": 0,
+        "top": 60,
+        "right": 240,
+        "bottom": 80,
+        "confPermille": 900
+      },
+      {
+        "text": "支付时间 2026-01-02 10:00:00",
+        "left": 0,
+        "top": 90,
+        "right": 240,
+        "bottom": 110,
+        "confPermille": 900
+      },
+      {
+        "text": "服务费",
+        "left": 0,
+        "top": 120,
+        "right": 240,
+        "bottom": 140,
+        "confPermille": 900
+      },
+      {
+        "text": "¥1.00",
+        "left": 0,
+        "top": 150,
+        "right": 240,
+        "bottom": 170,
+        "confPermille": 900
+      }
+    ]
+  },
+  "overrides": {},
+  "expect": {
+    "outcome": "matched",
+    "matchedPackId": "template.v2.full",
+    "matchedRuleId": "template.v2.wechat.ocr.standalone_amount",
+    "sceneId": "template.v2.wechat.ocr_bill_detail",
+    "page": "BillDetail",
+    "blocked": null,
+    "versionUnknown": false,
+    "draft": {
+      "kind": "expense",
+      "amountCents": 1234,
+      "occurredAtMs": 1767319200000,
+      "note": "合成商户",
+      "merchant": "合成商户",
+      "accountName": "",
+      "targetAccountName": "",
+      "categoryName": "",
+      "orderId": null,
+      "currency": "CNY",
+      "source": "auto:sub:template.v2.full:template.v2.wechat.ocr.standalone_amount"
+    },
+    "hints": null,
+    "ocrDiag": {
+      "minConfPermille": 900,
+      "lowConfidence": false,
+      "ruleId": "template.v2.wechat.ocr.standalone_amount",
+      "error": null
+    },
+    "reasonCode": null,
+    "reasonText": null,
+    "budgetExceeded": false
+  }
+}

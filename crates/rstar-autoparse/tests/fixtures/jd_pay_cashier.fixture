@@ -1,0 +1,12 @@
+# 京东收银台支付成功
+name: jd_pay_cashier
+channel: page
+package: com.jingdong.app.mall
+activity: com.jd.lib.cashier.complete.view.CashierCompleteActivity
+expect: expense
+amount: 2345
+account: 京东支付
+text: 支付成功
+text: ¥23.45，共优惠¥0.00
+text: 订单编号：12345678
+text: 查看订单

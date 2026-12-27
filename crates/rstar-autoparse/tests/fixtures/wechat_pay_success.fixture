@@ -1,0 +1,13 @@
+# 微信支付成功页（非聊天 activity）
+name: wechat_pay_success
+channel: page
+package: com.tencent.mm
+activity: com.other.X
+expect: expense
+amount: 2345
+account: 零钱
+text: 支付成功
+text: ¥23.45
+text: 支付方式
+text: 零钱
+text: 完成

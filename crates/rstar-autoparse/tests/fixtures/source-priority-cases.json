@@ -1,0 +1,183 @@
+{
+  "schema": 1,
+  "lookup": [
+    {
+      "id": "exact-beats-prefix",
+      "preferred": [
+        ["com.example.", "pack.short"],
+        ["com.example.pay", "pack.exact"]
+      ],
+      "pkg": "com.example.pay",
+      "expected": "pack.exact"
+    },
+    {
+      "id": "longest-prefix",
+      "preferred": [
+        ["com.example.", "pack.short"],
+        ["com.example.pay.", "pack.long"]
+      ],
+      "pkg": "com.example.pay.v2",
+      "expected": "pack.long"
+    },
+    {
+      "id": "case-sensitive",
+      "preferred": [
+        ["com.example.pay", "pack.exact"]
+      ],
+      "pkg": "com.Example.pay",
+      "expected": null
+    }
+  ],
+  "order": [
+    {
+      "id": "auto-order",
+      "packs": [
+        {"id": "pack.b", "covers": ["com.example.pay"]},
+        {"id": "pack.a", "covers": ["com.example.pay"]}
+      ],
+      "preferred": null,
+      "pkg": "com.example.pay",
+      "expected": ["pack.b", "pack.a"]
+    },
+    {
+      "id": "preferred-first",
+      "packs": [
+        {"id": "pack.b", "covers": ["com.example.pay"]},
+        {"id": "pack.a", "covers": ["com.example.pay"]}
+      ],
+      "preferred": "pack.a",
+      "pkg": "com.example.pay",
+      "expected": ["pack.a", "pack.b"]
+    },
+    {
+      "id": "preferred-not-covering-falls-back-auto",
+      "packs": [
+        {"id": "pack.b", "covers": ["com.example.pay"]},
+        {"id": "pack.c", "covers": ["com.other.app"]}
+      ],
+      "preferred": "pack.c",
+      "pkg": "com.example.pay",
+      "expected": ["pack.b", "pack.c"]
+    },
+    {
+      "id": "missing-preferred-falls-back-auto",
+      "packs": [
+        {"id": "pack.b", "covers": ["com.example.pay"]},
+        {"id": "pack.a", "covers": ["com.example.pay"]}
+      ],
+      "preferred": "pack.deleted",
+      "pkg": "com.example.pay",
+      "expected": ["pack.b", "pack.a"]
+    }
+  ],
+  "a11y": [
+    {
+      "id": "preferred-wins-over-auto-order",
+      "packs": [
+        {"id": "pack.b", "amount": "1.00", "whenText": "PAY_OK"},
+        {"id": "pack.a", "amount": "2.00", "whenText": "PAY_OK"}
+      ],
+      "preferred": "pack.a",
+      "pkg": "com.example.pay",
+      "texts": ["PAY_OK"],
+      "expect": {"amountCents": 200, "blocked": null}
+    },
+    {
+      "id": "auto-order-without-preference",
+      "packs": [
+        {"id": "pack.b", "amount": "1.00", "whenText": "PAY_OK"},
+        {"id": "pack.a", "amount": "2.00", "whenText": "PAY_OK"}
+      ],
+      "preferred": null,
+      "pkg": "com.example.pay",
+      "texts": ["PAY_OK"],
+      "expect": {"amountCents": 100, "blocked": null}
+    },
+    {
+      "id": "preferred-no-match-falls-through",
+      "packs": [
+        {"id": "pack.b", "amount": "1.00", "whenText": "PAY_OK"},
+        {"id": "pack.a", "amount": "2.00", "whenText": "OTHER_OK"}
+      ],
+      "preferred": "pack.a",
+      "pkg": "com.example.pay",
+      "texts": ["PAY_OK"],
+      "expect": {"amountCents": 100, "blocked": null}
+    },
+    {
+      "id": "preferred-version-mismatch-falls-through",
+      "packs": [
+        {"id": "pack.b", "amount": "1.00", "whenText": "PAY_OK"},
+        {"id": "pack.a", "amount": "2.00", "whenText": "PAY_OK", "versionPrefix": "9.0."}
+      ],
+      "preferred": "pack.a",
+      "pkg": "com.example.pay",
+      "versionName": "8.0.50",
+      "versionCode": 100,
+      "texts": ["PAY_OK"],
+      "expect": {"amountCents": 100, "blocked": null}
+    },
+    {
+      "id": "preferred-scene-disabled-blocks-no-switch",
+      "packs": [
+        {"id": "pack.b", "amount": "1.00", "whenText": "PAY_OK"},
+        {"id": "pack.a", "amount": "2.00", "whenText": "PAY_OK"}
+      ],
+      "preferred": "pack.a",
+      "pkg": "com.example.pay",
+      "texts": ["PAY_OK"],
+      "sceneDisabled": true,
+      "expect": {"amountCents": null, "blocked": "scene_disabled"}
+    },
+    {
+      "id": "preferred-mode-disabled-blocks-no-switch",
+      "packs": [
+        {"id": "pack.b", "amount": "1.00", "whenText": "PAY_OK"},
+        {"id": "pack.a", "amount": "2.00", "whenText": "PAY_OK"}
+      ],
+      "preferred": "pack.a",
+      "pkg": "com.example.pay",
+      "texts": ["PAY_OK"],
+      "modeDisabled": true,
+      "expect": {"amountCents": null, "blocked": "mode_disabled"}
+    }
+  ],
+  "notice": [
+    {
+      "id": "preferred-notice-wins",
+      "packs": [
+        {"id": "pack.b", "amount": "1.00", "whenText": "PAY_OK"},
+        {"id": "pack.a", "amount": "2.00", "whenText": "PAY_OK"}
+      ],
+      "preferred": "pack.a",
+      "pkg": "com.example.pay",
+      "texts": ["PAY_OK", "shop"],
+      "expect": {"amountCents": 200, "blocked": null}
+    },
+    {
+      "id": "preferred-notice-mode-disabled-blocks-no-switch",
+      "packs": [
+        {"id": "pack.b", "amount": "1.00", "whenText": "PAY_OK"},
+        {"id": "pack.a", "amount": "2.00", "whenText": "PAY_OK"}
+      ],
+      "preferred": "pack.a",
+      "pkg": "com.example.pay",
+      "texts": ["PAY_OK", "shop"],
+      "modeDisabled": true,
+      "expect": {"amountCents": null, "blocked": "mode_disabled"}
+    }
+  ],
+  "ocr": [
+    {
+      "id": "preferred-ocr-wins",
+      "packs": [
+        {"id": "pack.b", "amount": "1.00", "whenText": "PAY_OK"},
+        {"id": "pack.a", "amount": "2.00", "whenText": "PAY_OK"}
+      ],
+      "preferred": "pack.a",
+      "pkg": "com.example.pay",
+      "lines": ["PAY_OK", "金额", "12.34"],
+      "expect": {"amountCents": 200, "blocked": null}
+    }
+  ]
+}

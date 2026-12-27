@@ -1,0 +1,9 @@
+# 微信内嵌网页出现「支付成功 + 完成」但没有订单号：不能当支付结果
+name: wechat_webview_false_positive
+channel: page
+package: com.tencent.mm
+activity: com.tencent.mm.ui.MMWebViewUI
+expect: none
+text: 某公众号文章
+text: 支付成功
+text: 完成

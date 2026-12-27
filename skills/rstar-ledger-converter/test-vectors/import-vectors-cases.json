@@ -1,0 +1,730 @@
+{
+  "schema": "rstar-import-vectors-cases.v1",
+  "notes": [
+    "All values are synthetic fixtures; no real bills, accounts, remarks, order numbers or personal paths.",
+    "Item 93-P1-2 supplementary vectors: adds new boundaries to the P1-1 coverage without duplicating existing case ids; every output remains standard-ledger-v1 18 columns with no h1/v2 or duplicate/conflict report.",
+    "Oversized CSV/XLSX payloads and zip bombs are generated in memory or tested via temporary small thresholds; no large binaries are committed."
+  ],
+  "encoding_cases": [
+    {
+      "id": "gbk-quoted-comma-note",
+      "kind": "text",
+      "encoding": "gbk",
+      "text": "类型,日期,备注\n支出,2026-08-15 10:30:00,\"合成，GBK备注\"\n",
+      "expect_rows": 1,
+      "expect_remark": "合成，GBK备注"
+    },
+    {
+      "id": "gb18030-four-byte-supplementary",
+      "kind": "text",
+      "encoding": "gb18030",
+      "text": "类型,日期,备注\n支出,2026-08-15 10:30:00,合成😀字符\n",
+      "expect_rows": 1,
+      "expect_remark": "合成😀字符"
+    },
+    {
+      "id": "utf8-bom-quoted-multiline",
+      "kind": "text",
+      "encoding": "utf-8-sig",
+      "text": "类型,日期,备注\n支出,2026-08-15 10:30:00,\"合成第一行\n第二行,含逗号\"\n",
+      "expect_rows": 1,
+      "expect_remark": "合成第一行\n第二行,含逗号"
+    },
+    {
+      "id": "invalid-utf8-ff-byte",
+      "kind": "hex",
+      "hex": "ff",
+      "expect_code": "invalid_utf8"
+    },
+    {
+      "id": "invalid-utf8-c3-28-middle",
+      "kind": "hex",
+      "hex": "c328",
+      "expect_code": "invalid_utf8"
+    },
+    {
+      "id": "invalid-gb18030-truncated-four-byte",
+      "kind": "hex",
+      "hex": "813081",
+      "expect_code": "invalid_utf8"
+    },
+    {
+      "id": "utf16be-bom-rejected",
+      "kind": "hex",
+      "hex": "feff003b",
+      "expect_code": "unsupported_encoding"
+    },
+    {
+      "id": "utf8-bom-invalid-body",
+      "kind": "hex",
+      "hex": "efbbbfc328",
+      "expect_code": "invalid_utf8"
+    }
+  ],
+  "date_cases": [
+    {
+      "id": "iso-single-digit-hour",
+      "raw": "2026-08-15 9:05",
+      "expect_status": "ok",
+      "expect_text": "2026-08-15 09:05:00"
+    },
+    {
+      "id": "fullwidth-iso-with-ideographic-space",
+      "raw": "２０２６－０８－１５　１０：３０",
+      "expect_status": "ok",
+      "expect_text": "2026-08-15 10:30:00"
+    },
+    {
+      "id": "chinese-date-time-with-seconds",
+      "raw": "2026年8月5日 9时05分06秒",
+      "expect_status": "ok",
+      "expect_text": "2026-08-05 09:05:06"
+    },
+    {
+      "id": "dot-date-time-single-digits",
+      "raw": "2026.8.5 9:05",
+      "expect_status": "ok",
+      "expect_text": "2026-08-05 09:05:00"
+    },
+    {
+      "id": "compact-date-time-with-seconds",
+      "raw": "20260805090506",
+      "expect_status": "ok",
+      "expect_text": "2026-08-05 09:05:06"
+    },
+    {
+      "id": "leap-day-valid",
+      "raw": "2024-02-29 23:59:59",
+      "expect_status": "ok",
+      "expect_text": "2024-02-29 23:59:59"
+    },
+    {
+      "id": "invalid-hour-24",
+      "raw": "2026-08-15 24:00",
+      "expect_status": "invalid"
+    },
+    {
+      "id": "invalid-minute-60",
+      "raw": "2026-08-15 10:60",
+      "expect_status": "invalid"
+    },
+    {
+      "id": "non-leap-feb-29-invalid",
+      "raw": "2026-02-29 10:00",
+      "expect_status": "invalid"
+    },
+    {
+      "id": "slash-date-only-ambiguous",
+      "raw": "2026/8/15",
+      "expect_status": "ambiguous"
+    },
+    {
+      "id": "day-first-with-time-ambiguous",
+      "raw": "05/08/2026 10:30",
+      "expect_status": "ambiguous"
+    }
+  ],
+  "serial_cases": [
+    {
+      "id": "excel-1900-serial-zero",
+      "raw": "0",
+      "date1904": false,
+      "expect_text": "1899-12-31 00:00:00"
+    },
+    {
+      "id": "excel-1900-serial-one",
+      "raw": "1",
+      "date1904": false,
+      "expect_text": "1900-01-01 00:00:00"
+    },
+    {
+      "id": "excel-1900-before-fake-leap",
+      "raw": "59",
+      "date1904": false,
+      "expect_text": "1900-02-28 00:00:00"
+    },
+    {
+      "id": "excel-1900-before-fake-leap-fraction",
+      "raw": "59.5",
+      "date1904": false,
+      "expect_text": "1900-02-28 12:00:00"
+    },
+    {
+      "id": "excel-1900-near-end-of-day",
+      "raw": "59.9999",
+      "date1904": false,
+      "expect_text": "1900-02-28 23:59:51"
+    },
+    {
+      "id": "excel-1900-half-second-rounds-zero",
+      "raw": "46249.000005787",
+      "date1904": false,
+      "expect_text": "2026-08-15 00:00:00"
+    },
+    {
+      "id": "excel-1900-half-second-rounds-up",
+      "raw": "46249.0000057870371",
+      "date1904": false,
+      "expect_text": "2026-08-15 00:00:01"
+    },
+    {
+      "id": "excel-1900-last-second-rolls-day",
+      "raw": "46249.999995",
+      "date1904": false,
+      "expect_text": "2026-08-16 00:00:00"
+    },
+    {
+      "id": "excel-1904-serial-zero",
+      "raw": "0",
+      "date1904": true,
+      "expect_text": "1904-01-01 00:00:00"
+    },
+    {
+      "id": "excel-out-of-range",
+      "raw": "100000000",
+      "date1904": false,
+      "expect_error": "invalid_date"
+    },
+    {
+      "id": "excel-non-numeric",
+      "raw": "not-a-number",
+      "date1904": false,
+      "expect_error": "invalid_date"
+    }
+  ],
+  "xlsx_date_style_cases": [
+    {
+      "id": "builtin-date-style-midnight",
+      "style_kind": "builtin",
+      "num_fmt_id": 14,
+      "serial": "46249",
+      "date1904": false,
+      "expect_text": "2026-08-15 00:00:00"
+    },
+    {
+      "id": "builtin-time-style-noon",
+      "style_kind": "builtin",
+      "num_fmt_id": 18,
+      "serial": "0.5",
+      "date1904": false,
+      "expect_text": "1899-12-31 12:00:00"
+    },
+    {
+      "id": "custom-date-style-rollover",
+      "style_kind": "custom",
+      "format_code": "yyyy/m/d h:mm",
+      "serial": "46249.999995",
+      "date1904": false,
+      "expect_text": "2026-08-16 00:00:00"
+    },
+    {
+      "id": "custom-date-style-1904-zero",
+      "style_kind": "custom",
+      "format_code": "yyyy-mm-dd hh:mm:ss",
+      "serial": "0",
+      "date1904": true,
+      "expect_text": "1904-01-01 00:00:00"
+    },
+    {
+      "id": "plain-number-not-date-style",
+      "style_kind": "plain",
+      "num_fmt_id": 0,
+      "serial": "46249.5",
+      "date1904": false,
+      "expect_text": "46249.5"
+    },
+    {
+      "id": "builtin-date-style-out-of-range",
+      "style_kind": "builtin",
+      "num_fmt_id": 14,
+      "serial": "100000000",
+      "date1904": false,
+      "expect_error": "invalid_date"
+    }
+  ],
+  "amount_cases": [
+    {
+      "id": "fullwidth-digits-only",
+      "raw": "１２３４．５０",
+      "strip_symbols": [],
+      "strip_thousands": false,
+      "expect_text": "1234.50"
+    },
+    {
+      "id": "ascii-dollar-both-sides",
+      "raw": "$12.34$",
+      "strip_symbols": ["$"],
+      "strip_thousands": false,
+      "expect_text": "12.34"
+    },
+    {
+      "id": "fullwidth-yen-before-minus",
+      "raw": "￥－１，２３４．５０",
+      "strip_symbols": ["￥"],
+      "strip_thousands": true,
+      "expect_text": "-1234.50"
+    },
+    {
+      "id": "dollar-before-plus-fullwidth-thousands",
+      "raw": "$＋１，２３４．５０",
+      "strip_symbols": ["$"],
+      "strip_thousands": true,
+      "expect_text": "+1234.50"
+    },
+    {
+      "id": "invalid-thousands-middle-group-preserved",
+      "raw": "1,234,56",
+      "strip_symbols": [],
+      "strip_thousands": true,
+      "expect_text": "1,234,56"
+    },
+    {
+      "id": "invalid-leading-comma-preserved",
+      "raw": ",123",
+      "strip_symbols": [],
+      "strip_thousands": true,
+      "expect_text": ",123"
+    },
+    {
+      "id": "invalid-trailing-comma-preserved",
+      "raw": "1,234,",
+      "strip_symbols": [],
+      "strip_thousands": true,
+      "expect_text": "1,234,"
+    },
+    {
+      "id": "invalid-comma-in-fraction-preserved",
+      "raw": "12.34,56",
+      "strip_symbols": [],
+      "strip_thousands": true,
+      "expect_text": "12.34,56"
+    },
+    {
+      "id": "invalid-scientific-notation-preserved",
+      "raw": "1e3",
+      "strip_symbols": [],
+      "strip_thousands": true,
+      "expect_text": "1e3"
+    },
+    {
+      "id": "invalid-fullwidth-multiple-dots",
+      "raw": "１２．３４．５６",
+      "strip_symbols": [],
+      "strip_thousands": true,
+      "expect_text": "12.34.56"
+    },
+    {
+      "id": "minus-before-symbol-not-stripped",
+      "raw": "-￥1,234.50",
+      "strip_symbols": ["￥"],
+      "strip_thousands": true,
+      "expect_text": "-￥1,234.50"
+    },
+    {
+      "id": "invalid-overlong-leading-group-preserved",
+      "raw": "1234,567",
+      "strip_symbols": [],
+      "strip_thousands": true,
+      "expect_text": "1234,567"
+    }
+  ],
+  "amount_parse_error_cases": [
+    {
+      "id": "parse-negative-direct",
+      "raw": "-12.34",
+      "strip_symbols": [],
+      "strip_thousands": false,
+      "expect_normalized": "-12.34",
+      "expect_code": "amount_invalid"
+    },
+    {
+      "id": "parse-invalid-middle-group",
+      "raw": "1,234,56",
+      "strip_symbols": [],
+      "strip_thousands": true,
+      "expect_normalized": "1,234,56",
+      "expect_code": "amount_invalid"
+    },
+    {
+      "id": "parse-comma-in-fraction",
+      "raw": "12.34,56",
+      "strip_symbols": [],
+      "strip_thousands": true,
+      "expect_normalized": "12.34,56",
+      "expect_code": "amount_invalid"
+    },
+    {
+      "id": "parse-leading-comma",
+      "raw": ",123",
+      "strip_symbols": [],
+      "strip_thousands": true,
+      "expect_normalized": ",123",
+      "expect_code": "amount_invalid"
+    },
+    {
+      "id": "parse-trailing-comma",
+      "raw": "1,234,",
+      "strip_symbols": [],
+      "strip_thousands": true,
+      "expect_normalized": "1,234,",
+      "expect_code": "amount_invalid"
+    },
+    {
+      "id": "parse-scientific-notation",
+      "raw": "1e3",
+      "strip_symbols": [],
+      "strip_thousands": true,
+      "expect_normalized": "1e3",
+      "expect_code": "amount_invalid"
+    },
+    {
+      "id": "parse-symbol-after-sign",
+      "raw": "-￥1,234.50",
+      "strip_symbols": ["￥"],
+      "strip_thousands": true,
+      "expect_normalized": "-￥1,234.50",
+      "expect_code": "amount_invalid"
+    }
+  ],
+  "csv_limit_cases": [
+    {
+      "id": "quoted-escaped-quotes-raw-record-over-limit",
+      "kind": "quoted_escape_overlong",
+      "expect_code": "row_too_large"
+    },
+    {
+      "id": "nonempty-wide-257-columns",
+      "kind": "wide_nonempty",
+      "columns": 257,
+      "expect_code": "too_many_columns"
+    },
+    {
+      "id": "wide-256-columns-boundary-ok",
+      "kind": "wide_ok",
+      "columns": 256,
+      "expect_columns": 256
+    },
+    {
+      "id": "multibyte-field-bytes-over-1mib",
+      "kind": "field_utf8_bytes_over",
+      "expect_code": "field_too_large"
+    },
+    {
+      "id": "csv-50001-data-rows",
+      "kind": "too_many_rows",
+      "rows": 50001,
+      "expect_code": "too_many_rows"
+    },
+    {
+      "id": "csv-file-over-small-threshold",
+      "kind": "file_over_small_threshold",
+      "threshold": 64,
+      "expect_code": "file_too_large"
+    },
+    {
+      "id": "xlsx-file-over-small-threshold",
+      "kind": "xlsx_file_over_small_threshold",
+      "threshold": 64,
+      "expect_code": "file_too_large"
+    }
+  ],
+  "xlsx_security_cases": [
+    {
+      "id": "styles-xml-entry-over-small-xml-limit",
+      "kind": "xml_entry_over_small_threshold",
+      "threshold": 4096,
+      "padding": 8192,
+      "expect_code": "xml_entry_too_large"
+    },
+    {
+      "id": "cumulative-xml-budget-small-threshold",
+      "kind": "cumulative_xml_small_threshold",
+      "threshold": 1024,
+      "expect_code": "xlsx_too_large"
+    },
+    {
+      "id": "wide-column-iw-over-scan-limit",
+      "kind": "wide_column",
+      "cell_ref": "IW2",
+      "expect_code": "invalid_xlsx"
+    },
+    {
+      "id": "utf16-dtd-entity-sheet",
+      "kind": "utf16_dtd",
+      "expect_code": "xml_dtd_forbidden"
+    },
+    {
+      "id": "shared-formula-tag-rejected",
+      "kind": "formula_shared",
+      "expect_code": "formula_not_allowed"
+    }
+  ],
+  "missing_item_filter_cases": [
+    {
+      "id": "snapshot-missing-orig-only-skipped",
+      "kind": "snapshot_orig_only",
+      "context_currencies": ["CNY", "USD"],
+      "expect_total": 0
+    },
+    {
+      "id": "snapshot-missing-rate-only-skipped",
+      "kind": "snapshot_rate_only",
+      "context_currencies": ["CNY", "USD"],
+      "expect_total": 0
+    },
+    {
+      "id": "snapshot-rate-mismatch-skipped",
+      "kind": "snapshot_rate_mismatch",
+      "context_currencies": ["CNY", "USD"],
+      "expect_total": 0
+    },
+    {
+      "id": "disabled-currency-row-skipped",
+      "kind": "disabled_currency",
+      "expect_total": 0
+    },
+    {
+      "id": "unsupported-decimals-currency-row-skipped",
+      "kind": "unsupported_decimals_currency",
+      "expect_total": 0
+    },
+    {
+      "id": "unknown-non-iso-currency-row-skipped",
+      "kind": "unknown_currency_code",
+      "currency": "ABC",
+      "expect_total": 0
+    },
+    {
+      "id": "missing-group-and-category-both-inventoried",
+      "kind": "missing_group_and_category",
+      "expect_total": 3,
+      "expect_kinds": ["account", "category", "group"],
+      "expect_category_parent": "缺大类"
+    },
+    {
+      "id": "multiple-rows-same-missing-account",
+      "kind": "repeated_missing_account",
+      "expect_total": 1,
+      "expect_reference_count": 2,
+      "expect_rows": [2, 3]
+    },
+    {
+      "id": "duplicate-member-three-occurrences",
+      "kind": "duplicate_member_three",
+      "member": "重复成员",
+      "expect_candidates": 3
+    }
+  ],
+  "missing_items_expected_cases": [
+    {
+      "id": "inventory-account-two-categories-member",
+      "context": {
+        "schema": "rstar-book-context.v1",
+        "base_currency": "CNY",
+        "currencies": [
+          {
+            "code": "CNY",
+            "name": "人民币",
+            "decimals": 2,
+            "enabled": true,
+            "deleted": false,
+            "decimals_unknown": false
+          }
+        ],
+        "accounts": ["示例银行卡"],
+        "members": [],
+        "groups": {
+          "支出": {"餐饮": ["咖啡"]},
+          "收入": {"工资": ["基本工资"]},
+          "借贷": {"借出": ["借出"]}
+        }
+      },
+      "rows": [
+        ["支出", "2026-08-15 10:00:00", "餐饮", "缺小类A", "12.34", "缺账户", "", "", "", "", "", "", "合成库存一", "CNY", "", "", "", ""],
+        ["收入", "2026-08-15 10:01:00", "工资", "缺小类B", "23.45", "示例银行卡", "", "", "", "", "", "", "合成库存二", "CNY", "", "", "", ""],
+        ["借贷", "2026-08-15 10:02:00", "借出", "借出", "34.56", "示例银行卡", "", "", "", "", "", "缺成员", "合成库存三", "CNY", "", "", "", ""],
+        ["支出", "2026-08-15 10:03:00", "餐饮", "咖啡", "1.00", "缺账户", "", "", "", "", "", "", "合成库存四", "CNY", "", "", "", ""]
+      ],
+      "expected_counts": {"account": 1, "category": 2, "member": 1},
+      "expected_items": [
+        {
+          "kind": "account",
+          "name": "缺账户",
+          "detail_type": 0,
+          "parent_group_name": "",
+          "ambiguous": false,
+          "candidates": [],
+          "name_conflict": false,
+          "conflicting_parent_groups": [],
+          "suggested_actions": ["map_existing", "create"],
+          "create_defaults": {"type": 0, "icon": "", "currency": "CNY", "opening_balance_cents": 0},
+          "reference_count": 2,
+          "referenced_rows": [2, 5]
+        },
+        {
+          "kind": "category",
+          "name": "缺小类A",
+          "detail_type": 0,
+          "parent_group_name": "餐饮",
+          "ambiguous": false,
+          "candidates": [],
+          "name_conflict": false,
+          "conflicting_parent_groups": [],
+          "suggested_actions": ["map_existing", "create"],
+          "create_defaults": {"detail_type": 0, "parent_group_name": "餐饮", "icon": ""},
+          "reference_count": 1,
+          "referenced_rows": [2]
+        },
+        {
+          "kind": "category",
+          "name": "缺小类B",
+          "detail_type": 1,
+          "parent_group_name": "工资",
+          "ambiguous": false,
+          "candidates": [],
+          "name_conflict": false,
+          "conflicting_parent_groups": [],
+          "suggested_actions": ["map_existing", "create"],
+          "create_defaults": {"detail_type": 1, "parent_group_name": "工资", "icon": ""},
+          "reference_count": 1,
+          "referenced_rows": [3]
+        },
+        {
+          "kind": "member",
+          "name": "缺成员",
+          "detail_type": 0,
+          "parent_group_name": "",
+          "ambiguous": false,
+          "candidates": [],
+          "name_conflict": false,
+          "conflicting_parent_groups": [],
+          "suggested_actions": ["map_existing", "create"],
+          "create_defaults": {"is_default": false},
+          "reference_count": 1,
+          "referenced_rows": [4]
+        }
+      ]
+    }
+  ],
+  "needs_user_confirmation_cases": [
+    {
+      "id": "auto-slash-date-only",
+      "date_text": "2026/8/15",
+      "expect_code": "needs_user_confirmation"
+    },
+    {
+      "id": "auto-day-first-with-time",
+      "date_text": "15/08/2026 10:30",
+      "expect_code": "needs_user_confirmation"
+    }
+  ],
+  "amount_policy_cases": [
+    {
+      "id": "signed-currency-before-minus",
+      "raw_amount": "￥-１，２３４．５０",
+      "source_type": "支出",
+      "amount_strategy": {
+        "mode": "signed",
+        "negative_type": "支出",
+        "positive_type": "收入",
+        "strip_symbols": ["￥"],
+        "strip_thousands": true
+      },
+      "expect_ok": true,
+      "expect_type": "支出",
+      "expect_amount": "1234.50"
+    },
+    {
+      "id": "signed-dollar-before-plus",
+      "raw_amount": "$+１，２３４．５０",
+      "source_type": "支出",
+      "amount_strategy": {
+        "mode": "signed",
+        "negative_type": "支出",
+        "positive_type": "收入",
+        "strip_symbols": ["$"],
+        "strip_thousands": true
+      },
+      "expect_ok": true,
+      "expect_type": "收入",
+      "expect_amount": "1234.50"
+    },
+    {
+      "id": "direct-fullwidth-yen",
+      "raw_amount": "￥１２３４．５０",
+      "source_type": "支出",
+      "amount_strategy": {
+        "mode": "direct",
+        "strip_symbols": ["￥"],
+        "strip_thousands": true
+      },
+      "expect_ok": true,
+      "expect_type": "支出",
+      "expect_amount": "1234.50"
+    },
+    {
+      "id": "signed-invalid-thousands-not-silent",
+      "raw_amount": "￥1,23",
+      "source_type": "支出",
+      "amount_strategy": {
+        "mode": "signed",
+        "negative_type": "支出",
+        "positive_type": "收入",
+        "strip_symbols": ["￥"],
+        "strip_thousands": true
+      },
+      "expect_ok": false,
+      "expect_code": "amount_invalid"
+    },
+    {
+      "id": "direct-invalid-comma-in-fraction",
+      "raw_amount": "12.34,56",
+      "source_type": "支出",
+      "amount_strategy": {
+        "mode": "direct",
+        "strip_symbols": [],
+        "strip_thousands": true
+      },
+      "expect_ok": false,
+      "expect_code": "amount_invalid"
+    }
+  ],
+  "formula_roundtrip": {
+    "id": "formula-injection-v1-roundtrip",
+    "fixture": "test-vectors/import-vectors-formula.expected.csv",
+    "context": {
+      "schema": "rstar-book-context.v1",
+      "base_currency": "CNY",
+      "currencies": [
+        {
+          "code": "CNY",
+          "name": "人民币",
+          "decimals": 2,
+          "enabled": true,
+          "deleted": false,
+          "decimals_unknown": false
+        }
+      ],
+      "accounts": ["-账户", "=账户", "+账户"],
+      "members": [],
+      "groups": {
+        "支出": {
+          "=大类": ["+小类", "@小类"],
+          "-大类": ["=小类"]
+        },
+        "收入": {
+          "+大类": ["-小类"],
+          "@大类": ["+小类"]
+        }
+      }
+    },
+    "rows": [
+      ["支出", "2026-08-15 10:30:00", "=大类", "+小类", "12.34", "-账户", "", "", "", "", "", "", "@备注公式", "CNY", "", "", "", ""],
+      ["收入", "2026-08-15 10:31:00", "+大类", "-小类", "1.00", "=账户", "", "", "", "", "", "", "=1+1", "CNY", "", "", "", ""],
+      ["支出", "2026-08-15 10:32:00", "-大类", "=小类", "2.00", "+账户", "", "", "", "", "", "", "+SUM(A1:A2)", "CNY", "", "", "", ""],
+      ["收入", "2026-08-15 10:33:00", "@大类", "+小类", "3.00", "=账户", "", "", "", "", "", "", "-2+3", "CNY", "", "", "", ""],
+      ["支出", "2026-08-15 10:34:00", "=大类", "@小类", "4.00", "-账户", "", "", "", "", "", "", "=HYPERLINK(\"http://example.invalid\",\"合成\")", "CNY", "", "", "", ""]
+    ],
+    "formula_prefixes": ["=", "+", "-", "@"]
+  }
+}

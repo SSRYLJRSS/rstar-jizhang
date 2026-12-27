@@ -1,0 +1,124 @@
+{
+  "schema": "rstar-mapping.v1",
+  "mapping_id": "qianji-synthetic-minimal",
+  "mapping_version": 1,
+  "status": "draft",
+  "source_format": "csv",
+  "source_header_row": 2,
+  "source_header_sha256": "997b5082176c35ec4879956e56fdf309589c7c23597cd4625db87d20f02b8fdb",
+  "source_file_sha256": "19e3b3a5f5cfdf8bdc6c5e827538e05dc41468aeb77174c87053d1b765190a29",
+  "context_sha256": "c782c97a7a9de8e8da25de2d2c3b44de967e7d2790ca8fcb848676bbf5b551c2",
+  "target_columns": {
+    "类型": "类型",
+    "日期": "时间",
+    "大类": "分类",
+    "小类": "二级分类",
+    "金额": "金额",
+    "账户": "账户",
+    "对方账户": null,
+    "报销": null,
+    "不计收支": null,
+    "不计预算": null,
+    "收付状态": null,
+    "借贷对方": null,
+    "备注": "备注",
+    "币种": null,
+    "优惠": null,
+    "手续费": null,
+    "原币金额": null,
+    "汇率x1000": null
+  },
+  "constants": {},
+  "ignored_columns": [
+    {
+      "column": "标签",
+      "reason": "不随标准 18 列往返；用户已确认本合成示例忽略（不静默丢弃）"
+    }
+  ],
+  "enums": {
+    "类型": {
+      "支出": "支出",
+      "收入": "收入",
+      "转账": "转账"
+    },
+    "大类": {
+      "餐饮": "餐饮"
+    },
+    "小类": {
+      "早餐": "咖啡"
+    },
+    "账户": {
+      "示例现金": "示例现金",
+      "示例银行卡": "示例银行卡"
+    }
+  },
+  "amount_strategy": {
+    "mode": "direct",
+    "strip_symbols": ["¥", "￥"],
+    "strip_thousands": true
+  },
+  "date_strategy": {
+    "mode": "standard"
+  },
+  "exclude_rules": [
+    {
+      "column": "类型",
+      "equals": "转账",
+      "reason": "user_excluded"
+    }
+  ],
+  "ambiguities": [
+    {
+      "id": "amb-amount-direction",
+      "topic": "amount_direction",
+      "question": "源金额列为非负数字且方向由「类型」列给出；是否按草案直接取「金额」列、不再从金额正负号推断方向？",
+      "candidates": [
+        "直接取非负金额，方向取「类型」列（出现符号冲突时暂停）",
+        "从金额正负号推断方向并重做草案"
+      ],
+      "draft_choice": "直接取非负金额，方向取「类型」列（出现符号冲突时暂停）"
+    },
+    {
+      "id": "amb-date-format",
+      "topic": "date_format",
+      "question": "源「时间」列已是 YYYY-MM-DD HH:MM:SS；是否按草案原样使用，若实际出现缺时间/缺秒则暂停问用户而不是自动补 00:00:00？",
+      "candidates": [
+        "原样使用 YYYY-MM-DD HH:MM:SS；缺时间时暂停问用户",
+        "缺时间统一补 00:00:00 并重做草案"
+      ],
+      "draft_choice": "原样使用 YYYY-MM-DD HH:MM:SS；缺时间时暂停问用户"
+    },
+    {
+      "id": "amb-transfer-missing-target",
+      "topic": "status_exclusion",
+      "question": "源含 1 行「类型=转账」但表头没有「对方账户/转入账户」列；是否按草案排除该行（exclude_rules 类型=转账，reason=user_excluded）并报告？",
+      "candidates": [
+        "跳过转账行（exclude_rules 类型=转账，reason=user_excluded）",
+        "保留转账行并先取得对方账户列/值后重做草案"
+      ],
+      "draft_choice": "跳过转账行（exclude_rules 类型=转账，reason=user_excluded）"
+    },
+    {
+      "id": "amb-category-breakfast",
+      "topic": "category",
+      "question": "源小类「早餐」不在目标账本「支出 餐饮」的已有小类中；是否按草案映射到已有小类「咖啡」？",
+      "candidates": [
+        "映射到目标已有「餐饮/咖啡」",
+        "先在目标账本创建「早餐」小类后重做草案",
+        "跳过该行"
+      ],
+      "draft_choice": "映射到目标已有「餐饮/咖啡」"
+    },
+    {
+      "id": "amb-currency-base",
+      "topic": "multi_currency",
+      "question": "源表头没有币种/原币金额/汇率列；是否按账本主币处理（不写币种列），若实际出现外币线索则暂停问用户？",
+      "candidates": [
+        "按账本主币处理且不写币种列；出现外币线索时暂停",
+        "需要补外币列/主币金额/汇率后重做草案"
+      ],
+      "draft_choice": "按账本主币处理且不写币种列；出现外币线索时暂停"
+    }
+  ],
+  "confirmations": []
+}

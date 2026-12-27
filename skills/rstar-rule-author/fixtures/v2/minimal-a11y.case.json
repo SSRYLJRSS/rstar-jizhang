@@ -1,0 +1,48 @@
+{
+  "id": "v2-minimal-a11y",
+  "template": "v2-minimal.json",
+  "fixture": {
+    "mode": "a11y",
+    "package": "com.eg.android.AlipayGphone",
+    "activity": "",
+    "versionName": "10.0.0",
+    "versionCode": 100,
+    "nowMs": 1767320400000,
+    "hour": 12,
+    "utcOffsetMs": 28800000,
+    "ledgerCurrency": "CNY",
+    "texts": [
+      "支付成功",
+      "¥12.34"
+    ],
+    "lines": []
+  },
+  "overrides": {},
+  "expect": {
+    "outcome": "matched",
+    "matchedPackId": "template.v2.minimal",
+    "matchedRuleId": "template.v2.alipay.pay_success.a11y",
+    "sceneId": "template.v2.alipay.pay_success",
+    "page": "PaySuccess",
+    "blocked": null,
+    "versionUnknown": false,
+    "draft": {
+      "kind": "expense",
+      "amountCents": 1234,
+      "occurredAtMs": 1767320400000,
+      "note": "",
+      "merchant": "",
+      "accountName": "",
+      "targetAccountName": "",
+      "categoryName": "",
+      "orderId": null,
+      "currency": null,
+      "source": "auto:sub:template.v2.minimal:template.v2.alipay.pay_success.a11y"
+    },
+    "hints": null,
+    "ocrDiag": null,
+    "reasonCode": null,
+    "reasonText": null,
+    "budgetExceeded": false
+  }
+}

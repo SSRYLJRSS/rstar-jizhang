@@ -1,0 +1,203 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- WP-23c：阿里云盘备份（ADR-0019 D7）；断网时全功能仍可用，仅云盘不可用 -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- RP-35：自动记账的「已记账」通知；API 33+ 还需运行时授权（开启自动记账时申请） -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- ADR-0057：无障碍服务自身提升为前台服务（specialUse），降低被回收概率 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+    <!-- v6：账单定位（仅前台取经纬度，不申请后台定位） -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <!-- v6：每日提醒在开机/应用升级后恢复闹钟 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <!-- v8：自定义提醒/还款日按用户所选分钟触发（ADR-0053）；无授权时自动降级为不精确 -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
+    <!-- 账本库含云盘 OAuth 凭据与私密明细、照片目录为私有原图、rules/ 为设备本地规则：
+         关闭 Android Auto Backup 并保留两份显式排除规则作为云备份/换机迁移的兜底，
+         只允许用户显式创建的 .rstar 包完整备份。 -->
+    <application
+        android:label="@string/app_name"
+        android:name="${applicationName}"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:allowBackup="false"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:taskAffinity=""
+            android:theme="@style/LaunchTheme"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize">
+            <!-- Specifies an Android theme to apply to this Activity as soon as
+                 the Android process has started. This theme is visible to the user
+                 while the Flutter UI initializes. After that, this theme continues
+                 to determine the Window background behind the Flutter UI. -->
+            <meta-data
+              android:name="io.flutter.embedding.android.NormalTheme"
+              android:resource="@style/NormalTheme"
+              />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <!-- WP-23c：阿里云盘 OAuth 回调。开放平台回调 scheme = ypauth<client_id>，
+             通过 android/local.properties 的 alipan.auth.scheme 注入。 -->
+        <activity
+            android:name=".AlipanAuthActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="${alipanAuthScheme}"/>
+            </intent-filter>
+        </activity>
+
+        <!-- v7：照片/导出文件系统分享（只暴露应用内 app_flutter 与 cache）。 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <!-- Don't delete the meta-data below.
+             This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
+        <meta-data
+            android:name="flutterEmbedding"
+            android:value="2" />
+
+        <!-- WP-14 / ADR-0056：自动记账无障碍服务。
+             类名与系统“选择朗读”同名，属于兼容性伪装；逻辑继承
+             com.cxincx.rstar.RstarAccessibilityService，JNI 符号仍绑定父类。
+             ADR-0057：specialUse 前台服务用于保活（常驻通知）。 -->
+        <service
+            android:name="com.google.android.accessibility.selecttospeak.SelectToSpeakService"
+            android:exported="false"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:stopWithTask="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="autobookkeeping" />
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/auto_service_config" />
+        </service>
+        <!-- ADR-0059：通知监听兜底（用户需在系统“通知使用权限”授权）。
+             先按白名单过滤包名，再读标题/正文（text/bigText/subText/textLines），
+             不读 RemoteViews/图片；识别与入库在 Rust。
+             注意：必须写完全限定名。AGP namespace 是 com.cxincx.rstar_flutter，
+             而 Java 类在 com.cxincx.rstar（JNI 符号绑定该包名），
+             用 `.RstarNotificationListener` 会指向不存在的类，系统永远绑定不上。 -->
+        <service
+            android:name="com.cxincx.rstar.RstarNotificationListener"
+            android:exported="false"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+        <receiver
+            android:name=".DailyReminderReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name=".ScheduledReminderReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <!-- ADR-0066：常驻通知右侧「+」快速记账入口。只接受本应用 PendingIntent
+             的显式广播（无 intent-filter、exported=false），外部应用无法触发；
+             必须写完全限定名（在 com.cxincx.rstar，AGP namespace 是 ..._flutter）。 -->
+        <receiver
+            android:name="com.cxincx.rstar.QuickEntryReceiver"
+            android:exported="false" />
+        <!-- ADR-0078：面板拍照/相册透明取图 Activity。必须写完全限定名
+             （AGP namespace 是 com.cxincx.rstar_flutter）；不新增权限，
+             相机输出走既有 FileProvider cache 路径。 -->
+        <activity
+            android:name="com.cxincx.rstar.PanelPhotoActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode" />
+        <!-- ADR-0079：磁贴透明触发页。TileService 用 startActivityAndCollapse 拉起本页，
+             由系统收起快捷设置并让底层应用恢复焦点；不绘制界面、立即 finish。 -->
+        <activity
+            android:name="com.cxincx.rstar.AutoOcrTriggerActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode" />
+        <!-- ADR-0079：快捷设置磁贴入口（P3 唯一 OCR 触发入口；仅作入口不保活）。
+             必须写完全限定名（AGP namespace 是 com.cxincx.rstar_flutter）。 -->
+        <service
+            android:name="com.cxincx.rstar.AutoOcrTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_rstar"
+            android:label="@string/ocr_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+    </application>
+    <!-- Required to query activities that can process text, see:
+         https://developer.android.com/training/package-visibility and
+         https://developer.android.com/reference/android/content/Intent#ACTION_PROCESS_TEXT.
+
+         In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.PROCESS_TEXT"/>
+            <data android:mimeType="text/plain"/>
+        </intent>
+        <!-- 更新页「去下载」用 ACTION_VIEW 打开 Release 页；声明可见性后，
+             个别 ROM 才不会把浏览器从解析结果里过滤掉。 -->
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="https"/>
+        </intent>
+        <!-- ADR-0078：面板拍照通过 ACTION_IMAGE_CAPTURE 启动系统相机；
+             直接 startActivityForResult 并捕获异常，不用 resolveActivity 判定。 -->
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE"/>
+        </intent>
+        <!-- ADR-0079：截图 OCR 取前台应用版本号需要查询包可见性（仅查询，无新权限）。 -->
+        <package android:name="com.tencent.mm" />
+        <package android:name="com.eg.android.AlipayGphone" />
+        <!-- ADR-0082 Q3=A：已装应用检测仅使用桌面入口可见性，不申请 QUERY_ALL_PACKAGES。 -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+</manifest>

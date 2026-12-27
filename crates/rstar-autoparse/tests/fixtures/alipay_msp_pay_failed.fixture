@@ -1,0 +1,10 @@
+# 支付宝收银台失败页：只有 activity + 金额，没有成功终态 → 不得记账
+name: alipay_msp_pay_failed
+channel: page
+package: com.eg.android.AlipayGphone
+activity: com.alipay.android.msp.ui.views.MspContainerActivity
+expect: none
+text: 支付失败
+text: ¥5.00
+text: 订单信息
+text: 重新支付

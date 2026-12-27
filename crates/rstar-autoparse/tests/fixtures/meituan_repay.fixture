@@ -1,0 +1,9 @@
+# 美团月付还款：内部划转，不记支出
+name: meituan_repay
+channel: page
+package: com.sankuai.meituan
+activity: com.meituan.android.other
+expect: none
+text: 还款成功
+text: ¥120.00
+text: 美团月付

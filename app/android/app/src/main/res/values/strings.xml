@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- WP-14：自旧 egui 工程 assets-android/res/values/strings.xml 迁入。
+     应用显示名「R星记账」（英文名 Rstar，见 values-en）；
+     auto_service_desc 供无障碍服务配置页展示。 -->
+<resources>
+    <string name="app_name">R星记账</string>
+    <string name="auto_service_desc">R星记账自动记账（读取支付页面文字和支付通知标题/正文生成账单）</string>
+    <string name="auto_notifier_draft_channel">待确认账单</string>
+    <string name="auto_notifier_channel">自动记账</string>
+    <string name="auto_draft_pending_title">有一笔待确认账单</string>
+    <string name="auto_draft_pending_text">打开 R星记账确认或忽略（不显示金额）</string>
+    <string name="auto_keepalive_title">自动记账运行中</string>
+    <string name="auto_keepalive_text">仅读取支付页面文本生成账单</string>
+    <!-- ADR-0069：卡片五态中的中性/关闭/暂停文案与点击提示 -->
+    <string name="auto_card_syncing_title">通知栏记账已开启</string>
+    <string name="auto_card_syncing_text">正在同步自动记账状态</string>
+    <string name="auto_card_off_title">自动记账已关闭</string>
+    <string name="auto_card_off_text">通知栏记账仍可用；打开应用可重新开启自动记账</string>
+    <string name="auto_card_paused_title">已暂停·点此恢复</string>
+    <string name="auto_card_paused_short">已暂停</string>
+    <string name="auto_card_paused_text">自动记账已暂停，点标题恢复；手动记账仍可用</string>
+    <string name="auto_pause_cd">暂停自动记账</string>
+    <string name="auto_resume_cd">恢复自动记账</string>
+    <string name="auto_pause_toast">已暂停</string>
+    <string name="auto_resume_toast">已恢复</string>
+    <!-- ADR-0066：常驻通知右侧「+」快速记账 -->
+    <string name="quick_entry_add">快速记账</string>
+
+    <!-- ADR-0079：截图 OCR 磁贴、结果码 Toast、前置错误与草稿确认失败文案 -->
+    <string name="ocr_tile_label">截图识别</string>
+    <string name="ocr_tile_ready">点按识别当前支付页</string>
+    <string name="ocr_tile_state_service_off">请先开启无障碍服务</string>
+    <string name="ocr_tile_state_paused">自动记账已暂停</string>
+    <string name="ocr_tile_state_api_low">需要 Android 12 及以上</string>
+    <string name="ocr_tile_state_no_arm64">当前设备不支持截图识别</string>
+    <string name="ocr_tile_state_engine_unavailable">OCR 引擎不可用</string>
+    <string name="ocr_recognizing">正在识别…</string>
+    <string name="ocr_not_recognized">未识别到可记账的支付页面</string>
+    <string name="ocr_drafted_saved">已存为草稿，请到草稿箱查看</string>
+    <string name="ocr_stored">已记录</string>
+    <string name="ocr_duplicate">该页面已识别过或已有相同订单草稿</string>
+    <string name="ocr_disabled">自动记账已关闭、当前应用被禁用或当前账本不可写</string>
+    <string name="ocr_currency_ambiguous">无法确定页面币种，未记账</string>
+    <string name="ocr_direction_ambiguous">无法确认收支方向，未记账</string>
+    <string name="ocr_no_text">未识别到文字</string>
+    <string name="ocr_storage_error">保存失败，请查看自动记账诊断</string>
+    <string name="ocr_internal_error">识别失败，请重试</string>
+    <string name="ocr_currency_mismatch">页面币种与当前账本主币不一致，未记账</string>
+    <string name="ocr_requires_android12">截图识别需要 Android 12 及以上</string>
+    <string name="ocr_unsupported_abi">当前设备架构不支持截图识别</string>
+    <string name="ocr_service_disconnected">请先开启自动记账无障碍服务</string>
+    <string name="ocr_paused">自动记账已暂停</string>
+    <string name="ocr_keyguard_locked">已锁屏，无法截图识别</string>
+    <string name="ocr_busy">正在识别，请稍候</string>
+    <string name="ocr_rate_limited">操作太快，请稍后再试</string>
+    <string name="ocr_capture_secure">该页面禁止截屏，无法识别</string>
+    <string name="ocr_capture_failed">截屏失败，请重试</string>
+    <string name="ocr_foreground_unsupported">当前页面不支持截图识别</string>
+    <string name="ocr_foreground_unknown">无法确认当前应用，请稍后重试</string>
+    <string name="ocr_engine_unavailable">OCR 引擎不可用</string>
+    <!-- 统一记账面板原生宿主（RecordPanelHost）的加载/错误壳与 Toast 文案 -->
+    <string name="panel_loading">正在打开记账面板…</string>
+    <string name="panel_loading_cancel">取消</string>
+    <string name="panel_error_title_open">无法打开</string>
+    <string name="panel_error_title_lost">面板已停止响应</string>
+    <string name="panel_error_title_save_failed">保存失败</string>
+    <string name="panel_error_title_save_unknown">保存结果未知</string>
+    <string name="panel_error_message_open">面板暂时无法打开，请重试。</string>
+    <string name="panel_error_message_lost">重新打开将丢失尚未保存的输入。</string>
+    <string name="panel_error_message_save_failed">保存未完成，请重试。</string>
+    <string name="panel_error_message_save_unknown">可能已保存，请先查账，不要重试。</string>
+    <string name="panel_error_message_save_unknown_draft">可能已保存，请先查账，不要重试；若草稿箱仍有该草稿则未入账。</string>
+    <string name="panel_error_draft_kept">草稿仍在草稿箱。</string>
+    <string name="panel_error_retry">重试</string>
+    <string name="panel_error_close">关闭</string>
+    <string name="panel_draft_saved">草稿已保存</string>
+</resources>

@@ -1,0 +1,406 @@
+{
+  "schema": 2,
+  "id": "template.v2.full",
+  "name": "规则作者全特性模板 v2（合成）",
+  "version": 1,
+  "minEngine": 2,
+  "defs": {
+    "tables": {
+      "categoryHintTable": {
+        "match": "contains",
+        "entries": [
+          ["咖啡", "餐饮美食"],
+          ["地铁", "公共交通"]
+        ],
+        "fallback": "empty"
+      }
+    },
+    "values": {
+      "standaloneAnchors": [
+        "账单详情",
+        "支付时间"
+      ]
+    },
+    "selectors": {
+      "firstText": {
+        "source": "a11y.texts",
+        "anchor": {
+          "at": 0
+        },
+        "take": "first"
+      }
+    },
+    "templates": {
+      "merchantNote": "{merchant?}"
+    }
+  },
+  "apps": [
+    {
+      "packageNames": [
+        "com.eg.android.AlipayGphone"
+      ],
+      "scenes": [
+        {
+          "id": "template.v2.alipay.pay_success",
+          "name": "支付成功",
+          "nameEn": "Payment Success"
+        }
+      ],
+      "rules": [
+        {
+          "id": "template.v2.alipay.pay_success.a11y",
+          "name": "全特性 a11y 示例（选择、清洗、映射、分支，合成）",
+          "mode": "a11y",
+          "scene": "template.v2.alipay.pay_success",
+          "when": {
+            "all": [
+              {
+                "source": "a11y.texts",
+                "op": "contains",
+                "text": "支付成功"
+              }
+            ],
+            "none": [
+              {
+                "source": "a11y.texts",
+                "op": "contains",
+                "text": "支付失败"
+              }
+            ]
+          },
+          "steps": [
+            {
+              "op": "select",
+              "as": "titleNode",
+              "source": "a11y.texts",
+              "where": {
+                "def": "firstText"
+              },
+              "matchedIndex": "titleIdx",
+              "onMissing": "empty"
+            },
+            {
+              "op": "transform",
+              "as": "titleClean",
+              "source": "value:titleNode",
+              "ops": [
+                {
+                  "op": "trim"
+                },
+                {
+                  "op": "stripSuffix",
+                  "text": "成功"
+                }
+              ],
+              "onMissing": "empty"
+            },
+            {
+              "op": "extract",
+              "as": "amount",
+              "source": "a11y.texts",
+              "kind": "builtinMoney",
+              "required": true
+            },
+            {
+              "op": "extract",
+              "as": "merchant",
+              "source": "a11y.texts",
+              "kind": "merchantGuess",
+              "onMissing": "empty"
+            },
+            {
+              "op": "map",
+              "as": "category",
+              "source": "value:merchant",
+              "table": "categoryHintTable",
+              "onMissing": "empty"
+            },
+            {
+              "op": "direction",
+              "as": "dirKind",
+              "strategy": "fixed",
+              "target": "expense"
+            },
+            {
+              "op": "time",
+              "as": "billTime",
+              "source": "a11y.texts",
+              "kind": "builtinPage",
+              "fallback": "now"
+            },
+            {
+              "op": "branch",
+              "when": {
+                "op": "intCmp",
+                "left": "value:titleIdx",
+                "cmp": "ge",
+                "right": 0
+              },
+              "then": [
+                {
+                  "op": "validate",
+                  "checks": [
+                    {
+                      "kind": "required",
+                      "ref": "amount"
+                    }
+                  ],
+                  "onFail": "stop",
+                  "reason": "amount_invalid"
+                },
+                {
+                  "op": "emit",
+                  "emit": {
+                    "type": "expense",
+                    "amount": "{amount}",
+                    "time": "{billTime.epochMs}",
+                    "merchant": "{merchant?}",
+                    "note": {
+                      "templateRef": "merchantNote"
+                    },
+                    "categoryHint": "{category?}",
+                    "pageKind": "PaySuccess",
+                    "sourcePolicy": "default"
+                  }
+                }
+              ],
+              "else": [
+                {
+                  "op": "emit",
+                  "emit": {
+                    "type": "expense",
+                    "pageKind": "PaySuccess",
+                    "sourcePolicy": "default",
+                    "empty": true
+                  }
+                }
+              ]
+            }
+          ],
+          "emit": {
+            "type": "expense",
+            "pageKind": "PaySuccess",
+            "sourcePolicy": "default",
+            "empty": true
+          },
+          "examples": [
+            {
+              "name": "合成 a11y 支付成功",
+              "texts": [
+                "支付成功",
+                "¥12.34",
+                "合成咖啡店"
+              ]
+            }
+          ]
+        }
+      ],
+      "name": "支付宝（合成模板）"
+    },
+    {
+      "packageNames": [
+        "com.tencent.mm"
+      ],
+      "scenes": [
+        {
+          "id": "template.v2.wechat.pay_success",
+          "name": "微信支付成功通知",
+          "nameEn": "WeChat Payment Notification"
+        },
+        {
+          "id": "template.v2.wechat.ocr_bill_detail",
+          "name": "微信账单详情（OCR）",
+          "nameEn": "WeChat Bill Detail (OCR)"
+        }
+      ],
+      "rules": [
+        {
+          "id": "template.v2.wechat.notice.pay",
+          "name": "全特性 notice 示例（合成）",
+          "mode": "notice",
+          "scene": "template.v2.wechat.pay_success",
+          "when": {
+            "all": [
+              {
+                "source": "notice.title",
+                "op": "contains",
+                "text": "微信支付"
+              },
+              {
+                "source": "notice.body",
+                "op": "contains",
+                "text": "付款"
+              }
+            ]
+          },
+          "steps": [
+            {
+              "op": "select",
+              "as": "noticeTitle",
+              "source": "notice.texts",
+              "anchor": {
+                "at": 0
+              },
+              "take": "first",
+              "onMissing": "empty"
+            },
+            {
+              "op": "extract",
+              "as": "noticeAmount",
+              "source": "notice.texts",
+              "kind": "notificationAmount",
+              "required": true
+            },
+            {
+              "op": "extract",
+              "as": "noticeCategory",
+              "source": "value:noticeTitle",
+              "kind": "categoryFor",
+              "params": {
+                "kind": "expense",
+                "hour": "event.hour"
+              },
+              "onMissing": "empty"
+            },
+            {
+              "op": "validate",
+              "checks": [
+                {
+                  "kind": "required",
+                  "ref": "noticeAmount"
+                }
+              ],
+              "onFail": "continue"
+            }
+          ],
+          "emit": {
+            "type": "expense",
+            "amount": "{noticeAmount}",
+            "note": "{noticeTitle?}",
+            "categoryHint": "{noticeCategory?}",
+            "pageKind": "PaySuccess",
+            "sourcePolicy": "default"
+          },
+          "examples": [
+            {
+              "name": "合成通知",
+              "texts": [
+                "微信支付",
+                "你已成功付款 12.00 元"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "template.v2.wechat.ocr.standalone_amount",
+          "name": "全特性 OCR 独立金额行示例（合成）",
+          "mode": "ocr",
+          "scene": "template.v2.wechat.ocr_bill_detail",
+          "version": {
+            "names": {
+              "prefix": "8.0."
+            }
+          },
+          "when": {
+            "all": [
+              {
+                "source": "ocr.lines",
+                "op": "contains",
+                "text": "账单详情"
+              }
+            ],
+            "none": [
+              {
+                "source": "ocr.lines",
+                "op": "contains",
+                "text": "支付失败"
+              }
+            ]
+          },
+          "steps": [
+            {
+              "op": "ocr",
+              "as": "ordered",
+              "action": "orderLines"
+            },
+            {
+              "op": "ocr",
+              "as": "currency",
+              "action": "classifyCurrency",
+              "template": "CNY"
+            },
+            {
+              "op": "extract",
+              "as": "amountParsed",
+              "source": "ocr.lines",
+              "kind": "standaloneAmount",
+              "params": {
+                "excludePairs": [
+                  {
+                    "field": "remark",
+                    "labelLine": 4,
+                    "valueLines": [
+                      5
+                    ]
+                  }
+                ],
+                "contextAnchors": {
+                  "valueRef": "standaloneAnchors"
+                }
+              },
+              "required": true
+            },
+            {
+              "op": "time",
+              "as": "paidTime",
+              "source": "ocr.lines",
+              "kind": "builtinPage",
+              "fallback": "reject"
+            },
+            {
+              "op": "direction",
+              "as": "dirKind",
+              "strategy": "ocr",
+              "source": "value:amountParsed.sign"
+            },
+            {
+              "op": "validate",
+              "checks": [
+                {
+                  "kind": "equals",
+                  "left": "dirKind",
+                  "right": "expense"
+                }
+              ],
+              "onFail": "continue"
+            }
+          ],
+          "emit": {
+            "type": "expense",
+            "amount": "{amountParsed.cents}",
+            "currency": "{currency}",
+            "time": "{paidTime.epochMs}",
+            "timeFallback": "reject",
+            "merchant": "合成商户",
+            "pageKind": "BillDetail",
+            "sourcePolicy": "default"
+          },
+          "examples": [
+            {
+              "name": "合成 OCR 独立金额行",
+              "texts": [
+                "账单详情",
+                "¥12.34",
+                "支付成功",
+                "支付时间 2026-01-02 10:00:00"
+              ]
+            }
+          ]
+        }
+      ],
+      "name": "微信（合成模板）"
+    }
+  ],
+  "author": "Rstar Synthetic Template",
+  "supportUri": "https://example.invalid/support"
+}
