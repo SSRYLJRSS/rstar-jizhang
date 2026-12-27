@@ -77,6 +77,7 @@ class SubscriptionPackMeta {
     this.checkUpdateUrl,
     this.author,
     this.supportUri,
+    this.appNamesByIndex = const <String?>[],
   });
 
   /// 包内更新地址。
@@ -90,6 +91,9 @@ class SubscriptionPackMeta {
 
   /// 支持链接（仅 https:// 可点）。
   final String? supportUri;
+
+  /// wrapper `pack.apps` 中各应用声明的显示名；缺失或非法项为 null。
+  final List<String?> appNamesByIndex;
 
   /// 空元数据。
   static const SubscriptionPackMeta empty = SubscriptionPackMeta();
@@ -113,10 +117,30 @@ SubscriptionPackMeta packMetaFromWrapperBytes(List<int> bytes) {
       checkUpdateUrl: read('checkUpdateUrl'),
       author: read('author'),
       supportUri: read('supportUri'),
+      appNamesByIndex: _readAppNamesByIndex(pack['apps']),
     );
   } catch (_) {
     return SubscriptionPackMeta.empty;
   }
+}
+
+List<String?> _readAppNamesByIndex(Object? apps) {
+  if (apps is! List) return const <String?>[];
+  final names = <String?>[];
+  for (final item in apps) {
+    if (item is! Map) {
+      names.add(null);
+      continue;
+    }
+    final raw = item['name'];
+    if (raw is! String) {
+      names.add(null);
+      continue;
+    }
+    final trimmed = raw.trim();
+    names.add(trimmed.isEmpty ? null : trimmed);
+  }
+  return List<String?>.unmodifiable(names);
 }
 
 /// 从 wrapper JSON 提取顶层 `packSha256`（64 位小写 hex）；解析失败返回 null。
@@ -643,8 +667,9 @@ bool? installedVersionAvailableForApp(
   required bool installed,
   String? versionName,
   int? versionCode,
+  bool singlePackageVersionKnown = true,
 }) {
-  if (!installed) return null;
+  if (!installed || !singlePackageVersionKnown) return null;
   if (app.ignoreVersion) return true;
   if (app.versionGroups.isNotEmpty) {
     if (app.selectedVersionGroup != null &&

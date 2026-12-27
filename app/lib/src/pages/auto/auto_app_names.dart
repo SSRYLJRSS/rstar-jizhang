@@ -8,6 +8,20 @@ import 'package:material_ui/material_ui.dart' show IconData, Icons;
 
 import '../../l10n.dart';
 
+/// 规则目录中的 10 个 canonical App key（固定顺序，用于探测与聚合）。
+const List<String> kCanonicalAppKeys = <String>[
+  'alipay',
+  'wechat',
+  'jd',
+  'taobao',
+  'meituan',
+  'pdd',
+  'dcep',
+  'unionpay',
+  'douyin',
+  'mybank',
+];
+
 /// key → 本地化应用名（未知 key 原样显示，便于发现新增未翻译项）。
 String autoAppName(String key, RstarStrings s) => switch (key) {
   'alipay' => s.autoAppAlipay,
@@ -15,6 +29,11 @@ String autoAppName(String key, RstarStrings s) => switch (key) {
   'jd' => s.autoAppJd,
   'taobao' => s.autoAppTaobao,
   'meituan' => s.autoAppMeituan,
+  'pdd' => s.autoAppPdd,
+  'dcep' => s.autoAppDcep,
+  'unionpay' => s.autoAppUnionpay,
+  'douyin' => s.autoAppDouyin,
+  'mybank' => s.autoAppMybank,
   _ => key,
 };
 
@@ -25,5 +44,10 @@ IconData autoAppIcon(String key) => switch (key) {
   'jd' => Icons.shopping_bag_outlined,
   'taobao' => Icons.storefront_outlined,
   'meituan' => Icons.restaurant_outlined,
+  'pdd' => Icons.shopping_cart_outlined,
+  'dcep' => Icons.payments_outlined,
+  'unionpay' => Icons.credit_card_outlined,
+  'douyin' => Icons.music_note_outlined,
+  'mybank' => Icons.account_balance_outlined,
   _ => Icons.apps,
 };

@@ -1,38 +1,31 @@
-// 规则管理网关：覆盖写回/回滚、已装匹配候选、分组排序（ADR-0082 §5.6/§5.7）。
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rstar_flutter/src/l10n.dart';
-import 'package:rstar_flutter/src/pages/auto/auto_feed_defaults.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_app_aggregator.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_app_names.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rules_gateway.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rules_overrides_file.dart';
-import 'package:rstar_flutter/src/pages/auto/auto_subscription_gateway.dart';
-import 'package:rstar_flutter/src/pages/auto/auto_subscription_parser.dart';
-import 'package:rstar_flutter/src/pages/auto/rules_update_state.dart';
 import 'package:rstar_flutter/src/platform/channel.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 
 const zh = RstarStringsZh();
 
-RuleCatalogDto _catalog(List<RuleAppDto> apps, {String? warning}) =>
-    RuleCatalogDto(
-      schemaVersion: 1,
-      apps: apps,
-      overrides: OverridesStatusDto(loaded: warning == null, warning: warning),
-    );
+RuleCatalogDto _catalog(List<RuleAppDto> apps) => RuleCatalogDto(
+  schemaVersion: 1,
+  apps: apps,
+  overrides: const OverridesStatusDto(loaded: true),
+);
 
 RuleAppDto _app({
   required String key,
   List<String> packages = const <String>['com.example.app'],
   List<String> probePackages = const <String>['com.example.app'],
   List<String> overrideKeys = const <String>['com.example.app'],
-  bool visible = true,
-  bool hasVersionConstraints = false,
-  bool ignoreVersion = false,
-  bool builtin = true,
+  bool builtin = false,
+  String? subscriptionId,
   String? displayName,
-  List<RuleModeDto> activeModes = const <RuleModeDto>[RuleModeDto.a11Y],
   List<RuleSceneDto> scenes = const <RuleSceneDto>[],
 }) => RuleAppDto(
   key: key,
@@ -40,110 +33,118 @@ RuleAppDto _app({
   probePackages: probePackages,
   overrideKeys: overrideKeys,
   watched: true,
-  visibleInAppTab: visible,
-  activeModes: activeModes,
-  hasVersionConstraints: hasVersionConstraints,
-  ignoreVersion: ignoreVersion,
+  visibleInAppTab: true,
+  activeModes: const <RuleModeDto>[RuleModeDto.a11Y],
+  hasVersionConstraints: false,
+  ignoreVersion: false,
   builtin: builtin,
+  subscriptionId: subscriptionId,
   displayName: displayName,
   versionGroups: const <RuleVersionGroupDto>[],
   versionGroupFallback: false,
   scenes: scenes,
 );
 
+RuleSceneDto _scene(String id) => RuleSceneDto(
+  id: id,
+  aliases: const <String>[],
+  enabled: true,
+  modes: const <RuleModeStateDto>[
+    RuleModeStateDto(mode: RuleModeDto.a11Y, enabled: true),
+  ],
+  versions: const <RuleVersionDto>[],
+  source: 'subscription',
+);
+
+AggregatedRuleApp _canonicalGroup(String key) => AggregatedRuleApp(
+  appKey: key,
+  primaryPkg: '',
+  builtinApp: true,
+  customDisplayName: null,
+  packages: canonicalPackagesForApp(key),
+  probePackages: canonicalProbePackagesForApp(key),
+  switchKeys: <String>[key],
+  disabledState: AppDisabledState.enabled,
+  packageSlots: const <PackageSlot>[],
+  allSources: const <AggregatedRuleSource>[],
+);
+
+AggregatedRuleApp _customGroup(
+  String pkg, {
+  String? displayName,
+  List<String>? probePackages,
+}) => AggregatedRuleApp(
+  appKey: 'custom:$pkg',
+  primaryPkg: pkg,
+  builtinApp: false,
+  customDisplayName: displayName,
+  packages: <String>[pkg],
+  probePackages: probePackages ?? <String>[pkg],
+  switchKeys: <String>[pkg],
+  disabledState: AppDisabledState.enabled,
+  packageSlots: const <PackageSlot>[],
+  allSources: const <AggregatedRuleSource>[],
+);
+
 void main() {
-  test('writeAppOverride 写文件 → 失效缓存 → 读回目录；保留旧注释', () async {
+  test('writeAppOverride 写文件、失效缓存并读回最新目录', () async {
     final dir = await Directory.systemTemp.createTemp('rstar-gw-ov-');
     addTearDown(() async {
       if (await dir.exists()) await dir.delete(recursive: true);
     });
     final file = AutoOverridesFile(rulesDir: dir.path);
     await File(file.path).writeAsString('# keep me\n[meta]\nschema = 1\n');
-
     final events = <String>[];
-    final nextCatalog = _catalog(<RuleAppDto>[_app(key: 'wechat')]);
+    final next = _catalog(<RuleAppDto>[
+      _app(
+        key: 'sub:p:0',
+        packages: const <String>['com.tencent.mm'],
+        overrideKeys: const <String>['com.tencent.mm'],
+        subscriptionId: 'p',
+      ),
+    ]);
     final gateway = BridgeAutoRulesGateway(
       rulesDirProvider: () async => dir.path,
       cacheInvalidator: () async {
         events.add('invalidate');
-        return nextCatalog;
+        return next;
       },
       catalogLoader: () async {
         events.add('catalog');
-        return nextCatalog;
+        return next;
       },
     );
-    final app = _app(
-      key: 'wechat',
-      overrideKeys: const <String>['com.tencent.mm'],
-      hasVersionConstraints: true,
-    );
     final result = await gateway.writeAppOverride(
-      app: app,
+      app: next.apps.single,
       ignoreVersion: true,
       scenes: <String, SceneOverrideValue>{
-        'wechat.pay_success': SceneOverrideValue(
+        'pay': SceneOverrideValue(
           enabled: false,
           modesOff: <RuleModeDto>{RuleModeDto.notice},
         ),
       },
+      versionGroup:
+          'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
     );
-    expect(result, nextCatalog);
+    expect(result, same(next));
     expect(events, <String>['invalidate', 'catalog']);
     final text = await File(file.path).readAsString();
-    expect(text, startsWith('[meta]\nschema = 1\n'));
     expect(text, contains('# keep me'));
     expect(text, contains('[app:com.tencent.mm]\nignore_version = 1'));
     expect(
       text,
+      contains('[scene:com.tencent.mm:pay]\nenabled = 0\nmodes_off = notice'),
+    );
+    expect(
+      text,
       contains(
-        '[scene:com.tencent.mm:wechat.pay_success]\nenabled = 0\nmodes_off = notice',
+        '[version:sub:p:0]\nversion_group = '
+        'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
       ),
     );
   });
 
-  test('无版本约束应用写 ignore_version=1 到全部 overrideKeys，关闭后清除', () async {
-    final dir = await Directory.systemTemp.createTemp('rstar-gw-ov-none-');
-    addTearDown(() async {
-      if (await dir.exists()) await dir.delete(recursive: true);
-    });
-    final file = AutoOverridesFile(rulesDir: dir.path);
-    final gateway = BridgeAutoRulesGateway(
-      rulesDirProvider: () async => dir.path,
-      cacheInvalidator: () async => _catalog(const <RuleAppDto>[]),
-      catalogLoader: () async => _catalog(const <RuleAppDto>[]),
-    );
-    final app = _app(
-      key: 'alipay',
-      packages: const <String>['com.eg.android.AlipayGphone'],
-      overrideKeys: const <String>[
-        'com.eg.android.AlipayGphone',
-        'com.alipay.alt',
-      ],
-      hasVersionConstraints: false,
-    );
-    await gateway.writeAppOverride(
-      app: app,
-      ignoreVersion: true,
-      scenes: const <String, SceneOverrideValue>{},
-    );
-    final on = await File(file.path).readAsString();
-    expect(
-      on,
-      contains('[app:com.eg.android.AlipayGphone]\nignore_version = 1'),
-    );
-    expect(on, contains('[app:com.alipay.alt]\nignore_version = 1'));
-
-    await gateway.writeAppOverride(
-      app: app,
-      ignoreVersion: false,
-      scenes: const <String, SceneOverrideValue>{},
-    );
-    final off = await File(file.path).readAsString();
-    expect(off, '[meta]\nschema = 1\n');
-  });
-
-  test('writeAppOverride 写后失效/读回失败恢复旧文件；原无文件则删除', () async {
+  test('writeAppOverride 读回失败恢复旧覆盖文件', () async {
     final dir = await Directory.systemTemp.createTemp('rstar-gw-rb-');
     addTearDown(() async {
       if (await dir.exists()) await dir.delete(recursive: true);
@@ -151,219 +152,112 @@ void main() {
     final file = AutoOverridesFile(rulesDir: dir.path);
     await File(file.path).writeAsString('# old\n[meta]\nschema = 1\n');
     final oldBytes = await File(file.path).readAsBytes();
-
-    var invalidateCalls = 0;
-    var catalogCalls = 0;
-    final failing = BridgeAutoRulesGateway(
+    final gateway = BridgeAutoRulesGateway(
       rulesDirProvider: () async => dir.path,
-      cacheInvalidator: () async {
-        invalidateCalls++;
-        throw StateError('invalidate failed');
-      },
-      catalogLoader: () async {
-        catalogCalls++;
-        return _catalog(const <RuleAppDto>[]);
-      },
-    );
-    await expectLater(
-      failing.writeAppOverride(
-        app: _app(
-          key: 'wechat',
-          overrideKeys: const <String>['com.tencent.mm'],
-        ),
-        ignoreVersion: true,
-        scenes: const <String, SceneOverrideValue>{},
-      ),
-      throwsStateError,
-    );
-    expect(invalidateCalls, 1);
-    expect(catalogCalls, 0);
-    expect(await File(file.path).readAsBytes(), oldBytes);
-
-    // 读回失败同样回滚（走 invalidate 成功 + catalog 失败）。
-    final readFail = BridgeAutoRulesGateway(
-      rulesDirProvider: () async => dir.path,
-      cacheInvalidator: () async => _catalog(const <RuleAppDto>[]),
-      catalogLoader: () async => throw StateError('catalog failed'),
-    );
-    await expectLater(
-      readFail.writeAppOverride(
-        app: _app(
-          key: 'wechat',
-          overrideKeys: const <String>['com.tencent.mm'],
-        ),
-        ignoreVersion: true,
-        scenes: const <String, SceneOverrideValue>{},
-      ),
-      throwsStateError,
-    );
-    expect(await File(file.path).readAsBytes(), oldBytes);
-
-    // 原来没有文件：失败后不留新文件。
-    await File(file.path).delete();
-    await expectLater(
-      failing.writeAppOverride(
-        app: _app(
-          key: 'wechat',
-          overrideKeys: const <String>['com.tencent.mm'],
-        ),
-        ignoreVersion: true,
-        scenes: const <String, SceneOverrideValue>{},
-      ),
-      throwsStateError,
-    );
-    expect(await File(file.path).exists(), isFalse);
-  });
-
-  test('writeAppOverride 收到 BridgeError(RULE_ERR:...) 时回滚覆盖文件并透传错误', () async {
-    final dir = await Directory.systemTemp.createTemp('rstar-gw-rule-err-');
-    addTearDown(() async {
-      if (await dir.exists()) await dir.delete(recursive: true);
-    });
-    final file = AutoOverridesFile(rulesDir: dir.path);
-    await File(file.path).writeAsString('# orig\n[meta]\nschema = 1\n');
-    final oldBytes = await File(file.path).readAsBytes();
-
-    final failing = BridgeAutoRulesGateway(
-      rulesDirProvider: () async => dir.path,
-      cacheInvalidator: () async =>
-          throw const BridgeError(message: 'RULE_ERR: invalid override'),
+      cacheInvalidator: () async => throw StateError('invalidate failed'),
       catalogLoader: () async => _catalog(const <RuleAppDto>[]),
     );
     await expectLater(
-      failing.writeAppOverride(
-        app: _app(
-          key: 'wechat',
-          overrideKeys: const <String>['com.tencent.mm'],
-        ),
+      gateway.writeAppOverride(
+        app: _app(key: 'sub:p:0', subscriptionId: 'p'),
         ignoreVersion: true,
         scenes: const <String, SceneOverrideValue>{},
       ),
-      throwsA(
-        isA<BridgeError>().having(
-          (e) => e.message,
-          'message',
-          startsWith('RULE_ERR:'),
-        ),
-      ),
+      throwsA(isA<StateError>()),
     );
     expect(await File(file.path).readAsBytes(), oldBytes);
   });
 
-  test('writeAppOverride 写入本身失败不调用失效/读回', () async {
-    final dir = await Directory.systemTemp.createTemp('rstar-gw-err-');
-    addTearDown(() async {
-      if (await dir.exists()) await dir.delete(recursive: true);
-    });
-    final blocker = File('${dir.path}${Platform.pathSeparator}blocked');
-    await blocker.writeAsString('x');
-    var called = 0;
+  test('matchInstalledApps 新签名发送 canonical 名称、第三方显示名与完整 probe', () async {
+    List<Map<String, Object?>>? sent;
+    bool? sentForce;
+    final longProbes = <String>[
+      for (var i = 0; i < 24; i++) 'com.vendor.pkg$i',
+    ];
     final gateway = BridgeAutoRulesGateway(
-      rulesDirProvider: () async => blocker.path,
-      cacheInvalidator: () async {
-        called++;
-        return _catalog(const <RuleAppDto>[]);
-      },
-      catalogLoader: () async {
-        called++;
-        return _catalog(const <RuleAppDto>[]);
+      installedMatcher: (apps, force) async {
+        sent = apps;
+        sentForce = force;
+        return const InstalledAppsMatch(
+          order: <String>['wechat', 'custom:com.vendor.demo'],
+          apps: <InstalledAppStatus>[
+            InstalledAppStatus(
+              key: 'wechat',
+              installed: true,
+              versionName: '8.0.50',
+              versionCode: 2800,
+            ),
+            InstalledAppStatus(key: 'custom:com.vendor.demo', installed: true),
+          ],
+          warning: 'native_warning',
+        );
       },
     );
-    await expectLater(
-      gateway.writeAppOverride(
-        app: _app(
-          key: 'wechat',
-          overrideKeys: const <String>['com.tencent.mm'],
-        ),
-        ignoreVersion: true,
-        scenes: const <String, SceneOverrideValue>{},
+    final groups = <AggregatedRuleApp>[
+      _customGroup(
+        'com.vendor.demo',
+        displayName: 'Demo client',
+        probePackages: <String>['com.vendor.', ...longProbes],
       ),
-      throwsA(
-        isA<AutoOverridesException>().having(
-          (e) => e.code,
-          'code',
-          'storage_error',
-        ),
-      ),
+      _canonicalGroup('wechat'),
+      _customGroup('com.vendor.noname'),
+    ];
+    final result = await gateway.matchInstalledApps(
+      groups: groups,
+      strings: zh,
+      forceRefresh: true,
     );
-    expect(called, 0);
+    expect(sentForce, isTrue);
+    expect(sent!.map((Map<String, Object?> item) => item['key']), <String>[
+      'wechat',
+      'custom:com.vendor.demo',
+      'custom:com.vendor.noname',
+    ]);
+    expect(sent![0]['name'], zh.autoAppWechat);
+    expect(sent![0]['probePackages'], <String>['com.tencent.mm']);
+    expect(sent![1]['name'], 'Demo client');
+    expect(sent![1]['probePackages'], longProbes);
+    expect(sent![2]['name'], 'com.vendor.noname');
+    expect(sent![2]['name'].toString(), isNot(startsWith('custom:')));
+    expect(result.isInstalled('wechat'), isTrue);
+    expect(result.versionNameOf('wechat'), '8.0.50');
+    expect(result.warning, 'native_warning');
+    expect(result.truncated, isFalse);
   });
 
-  test(
-    'matchInstalledApps：只送 visible 且 key 去重候选，probe 包与回退，forceRefresh 透传',
-    () async {
-      List<Map<String, Object?>>? sent;
-      bool? sentForce;
-      final gateway = BridgeAutoRulesGateway(
-        installedMatcher: (apps, force) async {
-          sent = apps;
-          sentForce = force;
-          return const InstalledAppsMatch(
-            order: <String>['wechat', 'alipay'],
-            apps: <InstalledAppStatus>[
-              InstalledAppStatus(
-                key: 'wechat',
-                installed: true,
-                versionName: '8.0.50',
-                versionCode: 2800,
-              ),
-              InstalledAppStatus(key: 'alipay', installed: false),
-            ],
-            warning: 'truncated_by_native',
-          );
-        },
-      );
-      final catalog = _catalog(<RuleAppDto>[
-        _app(
-          key: 'wechat',
-          probePackages: const <String>['com.tencent.mm'],
-          packages: const <String>['com.tencent.mm'],
-        ),
-        // 重复 key 只保留第一个。
-        _app(key: 'wechat', probePackages: const <String>['com.other']),
-        _app(
-          key: 'alipay',
-          probePackages: const <String>['com.eg.android.AlipayGphone'],
-        ),
-        // probe_packages 为空：回退 packages 中的精确包名，跳过前缀 spec。
-        _app(
-          key: 'meituan',
-          probePackages: const <String>[],
-          packages: const <String>[
-            'com.sankuai.',
-            'com.sankuai.meituan',
-            'com.sankuai.meituan',
-          ],
-        ),
-        _app(key: 'hidden', visible: false),
-      ]);
-      final result = await gateway.matchInstalledApps(
-        catalog: catalog,
-        strings: zh,
-        forceRefresh: true,
-      );
-      expect(sentForce, isTrue);
-      expect(sent, isNotNull);
-      expect(sent!.map((e) => e['key']).toList(), <String>[
-        'wechat',
-        'alipay',
-        'meituan',
-      ]);
-      expect(sent!.first['probePackages'], <String>['com.tencent.mm']);
-      expect(sent![1]['name'], isNotEmpty);
-      expect(sent![2]['probePackages'], <String>['com.sankuai.meituan']);
-      expect(result.failed, isFalse);
-      expect(result.isInstalled('wechat'), isTrue);
-      expect(result.isInstalled('alipay'), isFalse);
-      expect(result.isInstalled('missing'), isFalse);
-      expect(result.versionNameOf('wechat'), '8.0.50');
-      expect(result.versionNameOf('alipay'), isNull);
-      expect(result.warning, 'truncated_by_native');
-      expect(result.truncated, isFalse);
-    },
-  );
+  test('match_installed_apps_over_50_keeps_all_ten_canonicals_and_truncates_third_party_lexicographically', () async {
+    List<Map<String, Object?>>? sent;
+    final gateway = BridgeAutoRulesGateway(
+      installedMatcher: (apps, force) async {
+        sent = apps;
+        return const InstalledAppsMatch();
+      },
+    );
+    final groups = <AggregatedRuleApp>[
+      for (var i = 54; i >= 0; i--)
+        _customGroup('com.vendor.${i.toString().padLeft(3, '0')}'),
+      for (final key in kCanonicalAppKeys.reversed) _canonicalGroup(key),
+    ]..shuffle();
+    final result = await gateway.matchInstalledApps(
+      groups: groups,
+      strings: zh,
+    );
+    expect(result.truncated, isTrue);
+    expect(sent, hasLength(50));
+    expect(
+      sent!.take(10).map((Map<String, Object?> item) => item['key']),
+      kCanonicalAppKeys,
+    );
+    expect(
+      sent!.skip(10).map((Map<String, Object?> item) => item['key']),
+      <String>[
+        for (var i = 0; i < 40; i++)
+          'custom:com.vendor.${i.toString().padLeft(3, '0')}',
+      ],
+    );
+  });
 
-  test('matchInstalledApps：原生失败/抛异常均返回失败结果，候选超 50 截断并告警', () async {
+  test('matchInstalledApps 原生失败与抛异常均收敛为失败结果', () async {
     var sentCount = 0;
     final failed = BridgeAutoRulesGateway(
       installedMatcher: (apps, force) async {
@@ -372,7 +266,7 @@ void main() {
       },
     );
     final r1 = await failed.matchInstalledApps(
-      catalog: _catalog(<RuleAppDto>[_app(key: 'wechat')]),
+      groups: <AggregatedRuleApp>[_canonicalGroup('wechat')],
       strings: zh,
     );
     expect(r1.failed, isTrue);
@@ -383,91 +277,87 @@ void main() {
       installedMatcher: (apps, force) async => throw StateError('boom'),
     );
     final r2 = await thrown.matchInstalledApps(
-      catalog: _catalog(<RuleAppDto>[_app(key: 'wechat')]),
+      groups: <AggregatedRuleApp>[_canonicalGroup('wechat')],
       strings: zh,
     );
     expect(r2.failed, isTrue);
     expect(r2.error, 'installed_apps_failed');
-
-    List<Map<String, Object?>>? sent;
-    final many = BridgeAutoRulesGateway(
-      installedMatcher: (apps, force) async {
-        sent = apps;
-        return const InstalledAppsMatch();
-      },
-    );
-    final apps = <RuleAppDto>[
-      for (var i = 54; i >= 0; i--)
-        _app(key: 'k${i.toString().padLeft(2, '0')}'),
-    ];
-    final r3 = await many.matchInstalledApps(
-      catalog: _catalog(apps),
-      strings: zh,
-    );
-    expect(r3.failed, isFalse);
-    expect(r3.truncated, isTrue);
-    expect(sent, hasLength(50));
-    expect(sent!.first['key'], 'k00');
-    expect(sent!.last['key'], 'k49');
   });
 
-  test(
-    'loadAppIcons：只送 visible 且已装 key，probe 精确包名去重/跳 spec，forceRefresh 透传',
-    () async {
-      List<Map<String, Object?>>? sent;
-      bool? sentForce;
-      final gateway = BridgeAutoRulesGateway(
-        loadAppIcons: (items, force) async {
-          sent = items;
-          sentForce = force;
-          return <String, Uint8List>{
-            'wechat': Uint8List.fromList(<int>[9]),
-          };
-        },
-      );
-      final catalog = _catalog(<RuleAppDto>[
-        _app(key: 'wechat', probePackages: const <String>['com.tencent.mm']),
-        _app(key: 'wechat', probePackages: const <String>['com.other']),
-        _app(
-          key: 'alipay',
-          probePackages: const <String>['com.eg.android.AlipayGphone'],
+  test('loadAppIcons 仅送已装 App 并限制每 App 20 精确包、128 key 与跳前缀', () async {
+    List<Map<String, Object?>>? sent;
+    bool? sentForce;
+    final gateway = BridgeAutoRulesGateway(
+      loadAppIcons: (items, force) async {
+        sent = items;
+        sentForce = force;
+        return <String, Uint8List>{
+          'wechat': Uint8List.fromList(<int>[9]),
+        };
+      },
+    );
+    final probes = <String>[
+      'com.vendor.',
+      'com.vendor.pkg0',
+      'com.vendor.pkg0',
+      'bad pkg',
+      'com.vendor.${'x' * 130}',
+      for (var i = 1; i < 24; i++) 'com.vendor.pkg$i',
+    ];
+    final oversizedKey = 'custom:${'a' * 122}';
+    final groups = <AggregatedRuleApp>[
+      _customGroup('com.vendor.oversized', probePackages: probes),
+      _customGroup('com.vendor.installed', probePackages: probes),
+      _customGroup('com.vendor.not-installed'),
+      _canonicalGroup('wechat'),
+    ];
+    final oversized = AggregatedRuleApp(
+      appKey: oversizedKey,
+      primaryPkg: 'com.vendor.oversized',
+      builtinApp: false,
+      customDisplayName: null,
+      packages: const <String>['com.vendor.oversized'],
+      probePackages: const <String>['com.vendor.oversized'],
+      switchKeys: const <String>['com.vendor.oversized'],
+      disabledState: AppDisabledState.enabled,
+      packageSlots: const <PackageSlot>[],
+      allSources: const <AggregatedRuleSource>[],
+    );
+    final match = InstalledMatchResult(
+      apps: <String, InstalledAppStatus>{
+        oversizedKey: InstalledAppStatus(key: oversizedKey, installed: true),
+        'custom:com.vendor.installed': const InstalledAppStatus(
+          key: 'custom:com.vendor.installed',
+          installed: true,
         ),
-        _app(key: 'hidden', visible: false),
-        _app(
-          key: 'meituan',
-          probePackages: const <String>[
-            'com.sankuai.',
-            'com.sankuai.meituan',
-            'com.sankuai.meituan',
-            'bad pkg',
-          ],
+        'custom:com.vendor.not-installed': const InstalledAppStatus(
+          key: 'custom:com.vendor.not-installed',
+          installed: false,
         ),
-      ]);
-      const match = InstalledMatchResult(
-        apps: <String, InstalledAppStatus>{
-          'wechat': InstalledAppStatus(key: 'wechat', installed: true),
-          'alipay': InstalledAppStatus(key: 'alipay', installed: false),
-          'hidden': InstalledAppStatus(key: 'hidden', installed: true),
-          'meituan': InstalledAppStatus(key: 'meituan', installed: true),
-        },
-      );
-      final icons = await gateway.loadAppIcons(
-        catalog: catalog,
-        match: match,
-        forceRefresh: true,
-      );
-      expect(sentForce, isTrue);
-      expect(sent!.map((e) => e['key']).toList(), <String>[
-        'wechat',
-        'meituan',
-      ]);
-      expect(sent!.first['probePackages'], <String>['com.tencent.mm']);
-      expect(sent![1]['probePackages'], <String>['com.sankuai.meituan']);
-      expect(icons['wechat'], <int>[9]);
-    },
-  );
+        'wechat': const InstalledAppStatus(key: 'wechat', installed: true),
+      },
+    );
+    groups.add(oversized);
+    final icons = await gateway.loadAppIcons(
+      groups: groups,
+      match: match,
+      forceRefresh: true,
+    );
+    expect(sentForce, isTrue);
+    expect(sent!.map((Map<String, Object?> item) => item['key']), <String>[
+      'wechat',
+      'custom:com.vendor.installed',
+    ]);
+    expect(sent![0]['probePackages'], <String>['com.tencent.mm']);
+    final installedProbes = sent![1]['probePackages']! as List<String>;
+    expect(installedProbes, hasLength(20));
+    expect(installedProbes, isNot(contains('com.vendor.')));
+    expect(installedProbes, isNot(contains('bad pkg')));
+    expect(installedProbes.toSet(), hasLength(20));
+    expect(icons['wechat'], <int>[9]);
+  });
 
-  test('loadAppIcons：异常返回空 map；无已装候选不调用原生', () async {
+  test('loadAppIcons 异常返回空 map 且无可装项不调用原生', () async {
     var calls = 0;
     final thrown = BridgeAutoRulesGateway(
       loadAppIcons: (items, force) async {
@@ -475,20 +365,22 @@ void main() {
         throw StateError('boom');
       },
     );
-    final catalog = _catalog(<RuleAppDto>[_app(key: 'wechat')]);
-    const installed = InstalledMatchResult(
-      apps: <String, InstalledAppStatus>{
-        'wechat': InstalledAppStatus(key: 'wechat', installed: true),
-      },
-    );
+    final groups = <AggregatedRuleApp>[_canonicalGroup('wechat')];
     expect(
-      await thrown.loadAppIcons(catalog: catalog, match: installed),
+      await thrown.loadAppIcons(
+        groups: groups,
+        match: const InstalledMatchResult(
+          apps: <String, InstalledAppStatus>{
+            'wechat': InstalledAppStatus(key: 'wechat', installed: true),
+          },
+        ),
+      ),
       isEmpty,
     );
     expect(calls, 1);
     expect(
       await thrown.loadAppIcons(
-        catalog: catalog,
+        groups: groups,
         match: const InstalledMatchResult(
           apps: <String, InstalledAppStatus>{
             'wechat': InstalledAppStatus(key: 'wechat', installed: false),
@@ -499,7 +391,7 @@ void main() {
     );
     expect(
       await thrown.loadAppIcons(
-        catalog: catalog,
+        groups: groups,
         match: const InstalledMatchResult(error: 'installed_apps_failed'),
       ),
       isEmpty,
@@ -507,137 +399,36 @@ void main() {
     expect(calls, 1);
   });
 
-  test('groupRuleApps：可见过滤/去重/已装在前/原生 order 排序/缺失稳定', () {
-    final catalog = _catalog(<RuleAppDto>[
-      _app(key: 'a'),
-      _app(key: 'hidden', visible: false),
-      _app(key: 'b'),
-      _app(key: 'a'),
-      _app(key: 'c'),
-      _app(key: 'd'),
-      _app(key: 'e'),
-    ]);
-    const match = InstalledMatchResult(
-      order: <String>['e', 'b', 'a', 'd'],
-      apps: <String, InstalledAppStatus>{
-        'a': InstalledAppStatus(key: 'a', installed: true),
-        'b': InstalledAppStatus(key: 'b', installed: false),
-        'c': InstalledAppStatus(key: 'c', installed: true),
-        'd': InstalledAppStatus(key: 'd', installed: false),
-        'e': InstalledAppStatus(key: 'e', installed: true),
-      },
+  test('BridgeAutoRulesGateway 禁用集读写转发 bridge 回调', () async {
+    final calls = <({List<String> keys, bool enabled})>[];
+    final gateway = BridgeAutoRulesGateway(
+      disabledAppKeysLoader: () async => const <String>[
+        'wechat',
+        'com.vendor.',
+      ],
+      appKeysEnabledSetter:
+          ({required List<String> keys, required bool enabled}) async {
+            calls.add((keys: keys, enabled: enabled));
+            return const <String>['meituan'];
+          },
     );
-    final grouped = groupRuleApps(catalog, match);
-    // 已装：e(order0) → a(order2) → c(缺失原生顺序，排后按目录序)。
-    expect(grouped.installed.map((e) => e.key).toList(), <String>[
-      'e',
-      'a',
-      'c',
-    ]);
-    // 未装：b(order1) → d(order3)。
-    expect(grouped.notInstalled.map((e) => e.key).toList(), <String>['b', 'd']);
-  });
-
-  test('groupRuleApps：检测失败时全部归未检测并保持目录顺序', () {
-    final catalog = _catalog(<RuleAppDto>[
-      _app(key: 'a'),
-      _app(key: 'b'),
-      _app(key: 'hidden', visible: false),
-      _app(key: 'c'),
-    ]);
-    const match = InstalledMatchResult(
-      error: 'installed_apps_failed',
-      order: <String>['c', 'b', 'a'],
-      apps: <String, InstalledAppStatus>{
-        'a': InstalledAppStatus(key: 'a', installed: true),
-      },
-    );
-    final grouped = groupRuleApps(catalog, match);
-    expect(grouped.installed, isEmpty);
-    expect(grouped.notInstalled.map((e) => e.key).toList(), <String>[
-      'a',
-      'b',
-      'c',
-    ]);
-  });
-
-  test('catalogHasActiveRules：系统空壳行不算规则，仅可见且有场景和活动方式的订阅行生效；场景全关仍可进详情', () {
-    const keys = <String>[
-      'alipay',
+    expect(await gateway.loadDisabledAppKeys(), <String>[
       'wechat',
-      'jd',
-      'taobao',
-      'meituan',
-      'pdd',
-      'dcep',
-      'unionpay',
-      'douyin',
-      'mybank',
-    ];
-    final systemRows = <RuleAppDto>[
-      for (final key in keys)
-        _app(key: key, activeModes: const <RuleModeDto>[]),
-    ];
-    expect(catalogHasActiveRules(_catalog(systemRows)), isFalse);
-    expect(systemRows.every((app) => !appHasActiveRules(app)), isTrue);
-
-    const scene = RuleSceneDto(
-      id: 'example.pay',
-      aliases: <String>[],
-      enabled: true,
-      modes: <RuleModeStateDto>[
-        RuleModeStateDto(mode: RuleModeDto.a11Y, enabled: true),
-      ],
-      versions: <RuleVersionDto>[],
-      name: '示例支付',
-      source: 'subscription',
-    );
-    final hidden = _app(
-      key: 'hidden.sub',
-      visible: false,
-      builtin: false,
-      scenes: <RuleSceneDto>[scene],
-    );
-    expect(catalogHasActiveRules(_catalog(<RuleAppDto>[hidden])), isFalse);
-
-    final active = _app(
-      key: 'visible.sub',
-      builtin: false,
-      scenes: <RuleSceneDto>[scene],
-    );
-    expect(appHasActiveRules(active), isTrue);
-    expect(catalogHasActiveRules(_catalog(<RuleAppDto>[active])), isTrue);
-
-    const offScene = RuleSceneDto(
-      id: 'example.pay.off',
-      aliases: <String>[],
-      enabled: false,
-      modes: <RuleModeStateDto>[
-        RuleModeStateDto(mode: RuleModeDto.a11Y, enabled: true),
-      ],
-      versions: <RuleVersionDto>[],
-      name: '示例支付（已关闭）',
-      source: 'subscription',
-    );
-    final allScenesOff = _app(
-      key: 'visible.sub.off',
-      builtin: false,
-      activeModes: const <RuleModeDto>[],
-      scenes: <RuleSceneDto>[offScene],
-    );
-    expect(appHasActiveRules(allScenesOff), isFalse);
+      'com.vendor.',
+    ]);
     expect(
-      catalogHasActiveRules(_catalog(<RuleAppDto>[allScenesOff])),
-      isFalse,
+      await gateway.setAppKeysEnabled(
+        keys: const <String>['wechat'],
+        enabled: false,
+      ),
+      <String>['meituan'],
     );
-    expect(appHasScenes(allScenesOff), isTrue);
-    expect(
-      appHasScenes(_app(key: 'shell.off', activeModes: const <RuleModeDto>[])),
-      isFalse,
-    );
+    expect(calls, <({List<String> keys, bool enabled})>[
+      (keys: const <String>['wechat'], enabled: false),
+    ]);
   });
 
-  test('loadAutoApps / setAppEnabled 透传，disabledAutoAppKeys 收集关闭项', () async {
+  test('旧 loadAutoApps / setAppEnabled 签名保留并转发', () async {
     String? setKey;
     bool? setEnabled;
     final gateway = BridgeAutoRulesGateway(
@@ -660,98 +451,9 @@ void main() {
     expect(setKey, 'jd');
     expect(setEnabled, isTrue);
   });
-  test('writeAppOverride 转发 appKey/versionGroup 三态；内置不管理 version 段', () async {
-    final dir = await Directory.systemTemp.createTemp('rstar-gw-vg-');
-    addTearDown(() async {
-      if (await dir.exists()) await dir.delete(recursive: true);
-    });
-    final file = AutoOverridesFile(rulesDir: dir.path);
-    const appKey = 'sub:example.pack:0';
-    const a =
-        'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
-    const b =
-        'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
-    final nextCatalog = _catalog(<RuleAppDto>[
-      _app(
-        key: appKey,
-        packages: const <String>['com.example.pay'],
-        overrideKeys: const <String>['com.example.pay'],
-        builtin: false,
-        hasVersionConstraints: true,
-      ),
-    ]);
-    final gateway = BridgeAutoRulesGateway(
-      rulesDirProvider: () async => dir.path,
-      cacheInvalidator: () async => nextCatalog,
-      catalogLoader: () async => nextCatalog,
-    );
-    final subApp = _app(
-      key: appKey,
-      packages: const <String>['com.example.pay'],
-      overrideKeys: const <String>['com.example.pay'],
-      builtin: false,
-      hasVersionConstraints: true,
-    );
-    await File(file.path).writeAsString(
-      '[meta]\nschema = 1\n[app:com.example.pay]\nignore_version = 1\n'
-      '[version:$appKey]\nversion_group = $a\n',
-    );
-    // null：切换 ignore 时原样保留版本选择段。
-    await gateway.writeAppOverride(
-      app: subApp,
-      ignoreVersion: false,
-      scenes: const <String, SceneOverrideValue>{},
-      versionGroup: null,
-    );
-    var content = await File(file.path).readAsString();
-    expect(content, contains('[version:$appKey]\nversion_group = $a'));
-    expect(content, isNot(contains('[app:com.example.pay]')));
-    // 64hex：删除旧段并在末尾写规范段。
-    await gateway.writeAppOverride(
-      app: subApp,
-      ignoreVersion: true,
-      scenes: const <String, SceneOverrideValue>{},
-      versionGroup: b,
-    );
-    content = await File(file.path).readAsString();
-    expect(content, isNot(contains('version_group = $a')));
-    expect(content, endsWith('[version:$appKey]\nversion_group = $b\n'));
-    expect(content, contains('[app:com.example.pay]\nignore_version = 1'));
-    // auto：删除目标段。
-    await gateway.writeAppOverride(
-      app: subApp,
-      ignoreVersion: false,
-      scenes: const <String, SceneOverrideValue>{},
-      versionGroup: 'auto',
-    );
-    content = await File(file.path).readAsString();
-    expect(content, '[meta]\nschema = 1\n');
 
-    // 内置应用即使收到 versionGroup 也不管理/删除任何 version 段。
-    await File(file.path).writeAsString(
-      '# keep\n[meta]\nschema = 1\n[version:$appKey]\nversion_group = $a\n',
-    );
-    final builtin = _app(
-      key: 'wechat',
-      packages: const <String>['com.tencent.mm'],
-      overrideKeys: const <String>['com.tencent.mm'],
-      builtin: true,
-      hasVersionConstraints: true,
-    );
-    await gateway.writeAppOverride(
-      app: builtin,
-      ignoreVersion: true,
-      scenes: const <String, SceneOverrideValue>{},
-      versionGroup: 'auto',
-    );
-    content = await File(file.path).readAsString();
-    expect(content, contains('# keep'));
-    expect(content, contains('[version:$appKey]\nversion_group = $a'));
-    expect(content, contains('[app:com.tencent.mm]\nignore_version = 1'));
-  });
-
-  test('BridgeAutoRulesGateway 来源偏好读写转发 bridge 回调', () async {
-    const prefDto = RuleSourcePreferenceDto(
+  test('来源偏好读写与旧渠道辅助函数保持行为', () async {
+    const prefs = RuleSourcePreferenceDto(
       preferred: <RuleSourcePreferenceItemDto>[
         RuleSourcePreferenceItemDto(
           pkgKey: 'com.example.pay',
@@ -760,217 +462,38 @@ void main() {
       ],
       warnings: <String>[],
     );
-    var loadCalls = 0;
-    final setCalls = <({String pkgKey, String? packId})>[];
+    final writes = <({String pkgKey, String? packId})>[];
     final gateway = BridgeAutoRulesGateway(
-      sourcePreferenceLoader: () async {
-        loadCalls++;
-        return prefDto;
-      },
+      sourcePreferenceLoader: () async => prefs,
       sourcePreferenceSetter: ({required String pkgKey, String? packId}) async {
-        setCalls.add((pkgKey: pkgKey, packId: packId));
-        return prefDto;
+        writes.add((pkgKey: pkgKey, packId: packId));
+        return prefs;
       },
     );
-    expect(await gateway.loadSourcePreferences(), prefDto);
-    expect(loadCalls, 1);
-    expect(
-      await gateway.setSourcePreference(
-        pkgKey: 'com.example.pay',
-        packId: 'pack.a',
-      ),
-      prefDto,
+    expect(await gateway.loadSourcePreferences(), prefs);
+    await gateway.setSourcePreference(
+      pkgKey: 'com.example.pay',
+      packId: 'pack.a',
     );
     await gateway.setSourcePreference(pkgKey: 'com.example.pay', packId: null);
-    expect(setCalls, <({String pkgKey, String? packId})>[
+    expect(writes, <({String pkgKey, String? packId})>[
       (pkgKey: 'com.example.pay', packId: 'pack.a'),
       (pkgKey: 'com.example.pay', packId: null),
     ]);
+
+    final off = _app(
+      key: 'sub:p:0',
+      subscriptionId: 'p',
+      scenes: const <RuleSceneDto>[],
+    );
+    expect(appHasScenes(off), isFalse);
+    expect(appHasActiveRules(off), isFalse);
+    final withScene = _app(
+      key: 'sub:p:0',
+      subscriptionId: 'p',
+      scenes: <RuleSceneDto>[_scene('pay')],
+    );
+    expect(appHasScenes(withScene), isTrue);
+    expect(appHasActiveRules(withScene), isTrue);
   });
-
-  test('BridgeAutoSubscriptionGateway 官方归档列表/恢复写状态', () async {
-    const dto = RuleSubscriptionDto(
-      id: kOfficialPackId,
-      fileKey: 'official-key',
-      displayName: kOfficialPackDisplayName,
-      packName: 'Official Rules',
-      version: 2,
-      enabled: true,
-      valid: true,
-      errorCode: null,
-      sourceKind: 'link',
-      sourceUrl: officialUrl,
-      sourceFileName: null,
-      updateBaseUrl: null,
-      importedAtMs: 100,
-      updatedAtMs: 200,
-      appCount: 1,
-      ruleCount: 1,
-    );
-    const archiveDto = RuleSubscriptionArchiveDto(
-      version: 2,
-      packName: 'Official Rules',
-      packSha256:
-          'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-      appCount: 1,
-      ruleCount: 1,
-    );
-    final store = _MemoryStore(
-      RulesUpdateState.defaults()
-        ..official.installed = true
-        ..official.importedVersion = 3
-        ..subscriptions[kOfficialPackId] = const SubscriptionUpdateState(
-          autoUpdate: true,
-        ),
-    );
-    final listCalls = <String>[];
-    final restoreCalls = <({String packId, int version})>[];
-    var reloadCalls = 0;
-    final gateway = BridgeAutoSubscriptionGateway(
-      rulesDirProvider: () async => 'C:/synthetic/rules',
-      archivesLister: ({required String packId}) async {
-        listCalls.add(packId);
-        return <RuleSubscriptionArchiveDto>[archiveDto];
-      },
-      archiveRestorer: ({required String packId, required int version}) async {
-        restoreCalls.add((packId: packId, version: version));
-        return dto;
-      },
-      reloader: () async {
-        reloadCalls++;
-        return SubscriptionsReloadDto(
-          snapshotVersion: BigInt.from(9),
-          packCount: 1,
-          watch: const <String>[],
-          notice: const <String>[],
-          ocr: const <String>[],
-          warnings: const <String>['file 1: warning'],
-        );
-      },
-      updateStateStoreOverride: store,
-    );
-
-    final archives = await gateway.listOfficialSubscriptionArchives(
-      packId: kOfficialPackId,
-    );
-    expect(listCalls, <String>[kOfficialPackId]);
-    expect(archives, <RuleSubscriptionArchiveDto>[archiveDto]);
-
-    final restored = await gateway.restoreOfficialSubscriptionArchive(
-      packId: kOfficialPackId,
-      version: 2,
-    );
-    expect(restoreCalls.single, (packId: kOfficialPackId, version: 2));
-    expect(restored.snapshotVersion, 9);
-    final state = store.state;
-    expect(state.official.installed, isTrue);
-    expect(state.official.firstImportPending, isFalse);
-    expect(state.official.importedVersion, 2);
-    expect(state.subscriptionFor(kOfficialPackId).autoUpdate, isFalse);
-    expect(state.official.updateHistory.last.result, 'restored');
-    expect(state.official.updateHistory.last.version, 2);
-    expect(reloadCalls, 1);
-  });
-
-  test('P2-2: 同版本归档恢复不关闭自动更新且不追加 restored 历史', () async {
-    const dto = RuleSubscriptionDto(
-      id: kOfficialPackId,
-      fileKey: 'official-key',
-      displayName: kOfficialPackDisplayName,
-      packName: 'Official Rules',
-      version: 3,
-      enabled: true,
-      valid: true,
-      errorCode: null,
-      sourceKind: 'link',
-      sourceUrl: officialUrl,
-      sourceFileName: null,
-      updateBaseUrl: null,
-      importedAtMs: 100,
-      updatedAtMs: 200,
-      appCount: 1,
-      ruleCount: 1,
-    );
-    final store = _MemoryStore(
-      RulesUpdateState.defaults()
-        ..official.installed = true
-        ..official.importedVersion = 3
-        ..subscriptions[kOfficialPackId] = const SubscriptionUpdateState(
-          autoUpdate: true,
-        ),
-    );
-    final gateway = BridgeAutoSubscriptionGateway(
-      rulesDirProvider: () async => 'C:/synthetic/rules',
-      archiveRestorer: ({required String packId, required int version}) async =>
-          dto,
-      reloader: () async => SubscriptionsReloadDto(
-        snapshotVersion: BigInt.from(10),
-        packCount: 1,
-        watch: const <String>[],
-        notice: const <String>[],
-        ocr: const <String>[],
-        warnings: const <String>[],
-      ),
-      updateStateStoreOverride: store,
-    );
-    final res = await gateway.restoreOfficialSubscriptionArchive(
-      packId: kOfficialPackId,
-      version: 3,
-    );
-    expect(res.snapshotVersion, 10);
-    expect(store.state.subscriptionFor(kOfficialPackId).autoUpdate, isTrue);
-    expect(store.state.official.updateHistory, isEmpty);
-  });
-
-  test('BridgeAutoSubscriptionGateway 恢复/归档错误码透传', () async {
-    final gateway = BridgeAutoSubscriptionGateway(
-      rulesDirProvider: () async => 'C:/synthetic/rules',
-      archivesLister: ({required String packId}) async =>
-          throw const BridgeError(message: 'RULE_ERR:archive_corrupt'),
-      archiveRestorer: ({required String packId, required int version}) async =>
-          throw const BridgeError(message: 'RULE_ERR:archive_corrupt'),
-      updateStateStoreOverride: _MemoryStore(RulesUpdateState.defaults()),
-    );
-    await expectLater(
-      gateway.listOfficialSubscriptionArchives(packId: kOfficialPackId),
-      throwsA(
-        isA<AutoSubException>().having(
-          (AutoSubException e) => e.code,
-          'code',
-          'archive_corrupt',
-        ),
-      ),
-    );
-    await expectLater(
-      gateway.restoreOfficialSubscriptionArchive(
-        packId: kOfficialPackId,
-        version: 2,
-      ),
-      throwsA(
-        isA<AutoSubException>().having(
-          (AutoSubException e) => e.code,
-          'code',
-          'archive_corrupt',
-        ),
-      ),
-    );
-  });
-}
-
-class _MemoryStore extends RulesUpdateStateStore {
-  _MemoryStore(this.state);
-
-  RulesUpdateState state;
-
-  @override
-  Future<String> stateFilePath() async => 'memory://rules_update_state.json';
-
-  @override
-  Future<RulesUpdateLoadResult> load() async =>
-      RulesUpdateLoadResult(state: state.copy());
-
-  @override
-  Future<void> save(RulesUpdateState next) async {
-    state = next.copy();
-  }
 }

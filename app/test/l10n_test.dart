@@ -423,8 +423,11 @@ void main() {
     // C1 精简后的精确文案。
     expect(zh.autoRulesNotInstalledTag, '未检测');
     expect(en.autoRulesNotInstalledTag, 'Not detected');
-    expect(zh.autoRulesAppDisabledHint, '此应用已停止自动记账');
-    expect(en.autoRulesAppDisabledHint, 'Auto bookkeeping is off for this app');
+    expect(zh.autoRulesAppDisabledHint, '已关闭该应用的自动记账，以下规则暂不生效');
+    expect(
+      en.autoRulesAppDisabledHint,
+      'Auto bookkeeping is off for this app; the rules below are inactive for now',
+    );
     expect(zh.autoRulesIgnoreVersionHintNone, '当前规则无版本限制');
     expect(
       en.autoRulesIgnoreVersionHintNone,
@@ -444,6 +447,60 @@ void main() {
       en.autoSubDeleteConfirm,
       'Deleting this subscription removes the rules it provides. Your per-scene switches are kept. System capture switches and custom overrides do not generate rules.',
     );
+  });
+
+  test('事项 110 Batch 2 聚合页与 App 详情新增文案键中英齐全', () {
+    final getters = <String, String Function(RstarStrings)>{
+      'autoAppPdd': (s) => s.autoAppPdd,
+      'autoAppDcep': (s) => s.autoAppDcep,
+      'autoAppUnionpay': (s) => s.autoAppUnionpay,
+      'autoAppDouyin': (s) => s.autoAppDouyin,
+      'autoAppMybank': (s) => s.autoAppMybank,
+      'autoRulesUndetectedHint': (s) => s.autoRulesUndetectedHint,
+      'autoRulesAppPausedNoRules': (s) => s.autoRulesAppPausedNoRules,
+      'autoRulesAppPartialDisabled': (s) => s.autoRulesAppPartialDisabled,
+      'autoRulesPartialDisabledDetail': (s) => s.autoRulesPartialDisabledDetail,
+      'autoRulesNoRuleDetailEmpty': (s) => s.autoRulesNoRuleDetailEmpty,
+      'autoRulesGoSubscriptions': (s) => s.autoRulesGoSubscriptions,
+      'autoRulesViewSubscription': (s) => s.autoRulesViewSubscription,
+      'autoRulesPriorityFallbackNote': (s) => s.autoRulesPriorityFallbackNote,
+      'autoRulesSourceVersionMatched': (s) => s.autoRulesSourceVersionMatched,
+      'autoRulesSourceVersionPending': (s) => s.autoRulesSourceVersionPending,
+      'autoRulesSourceVersionIncompatibleHint': (s) =>
+          s.autoRulesSourceVersionIncompatibleHint,
+      'autoRulesClearShadowing': (s) => s.autoRulesClearShadowing,
+      'autoRulesClearStaleShadowing': (s) => s.autoRulesClearStaleShadowing,
+      'autoRulesVersionUnverifiedNoRef': (s) =>
+          s.autoRulesVersionUnverifiedNoRef,
+      'autoClientTaobao': (s) => s.autoClientTaobao,
+      'autoClientTmall': (s) => s.autoClientTmall,
+      'autoClientMeituan': (s) => s.autoClientMeituan,
+      'autoClientDianping': (s) => s.autoClientDianping,
+      'autoClientMeituanOther': (s) => s.autoClientMeituanOther,
+      'autoClientJdJr': (s) => s.autoClientJdJr,
+      'autoClientJdWaimai': (s) => s.autoClientJdWaimai,
+      'autoClientDouyinOther': (s) => s.autoClientDouyinOther,
+    };
+    for (final entry in getters.entries) {
+      expect(entry.value(zh).trim(), isNotEmpty, reason: '${entry.key} / zh');
+      expect(entry.value(en).trim(), isNotEmpty, reason: '${entry.key} / en');
+    }
+    for (final s in <RstarStrings>[zh, en]) {
+      for (final text in <String>[
+        s.autoRulesNoActiveBannerDisabled(2),
+        s.autoRulesAllScenesDisabled('Example'),
+        s.autoRulesAppPaused('2 sources'),
+        s.autoRulesSingleSourceSummary(3, 1, 'Example'),
+        s.autoRulesMultiSourceSummary(2, 4),
+        s.autoRulesSourceUnavailableFallback('Example'),
+        s.autoRulesSourceShadowedValid('Client', 'Example'),
+        s.autoRulesSourceShadowedStale('Client'),
+        s.autoRulesVersionUnverified('8.0.50'),
+        s.autoClientOtherApps('Example'),
+      ]) {
+        expect(text.trim(), isNotEmpty);
+      }
+    }
   });
 
   test('ADR-0082 M5 备份规则文案键中英齐全、静态无占位', () {
@@ -943,7 +1000,10 @@ void main() {
     expect(en.themeDetailStyleHint, 'Choose how entry rows look');
     expect(en.settingsSectionLedger, 'Books & bookkeeping');
     expect(en.autoRulesTitle, 'Auto bookkeeping rules');
-    expect(en.autoRulesAppDisabledHint, 'Auto bookkeeping is off for this app');
+    expect(
+      en.autoRulesAppDisabledHint,
+      'Auto bookkeeping is off for this app; the rules below are inactive for now',
+    );
     expect(en.migrationV12NoDeleteHeadline, 'No entries will be deleted');
     expect(
       en.migrationV12CleanupKeepTitle,
