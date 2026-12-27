@@ -26,7 +26,7 @@
 
 ### 第 1 步：先把账单转成标准 v1/v2 并定稿
 
-按 [SKILL.md](../SKILL.md) 的转换流程生成标准 18 列 v1 或 29 列 v2 CSV/XLSX，并用 `validate_ledger_table.py` 加上完整严格 `--ledger-context` 校验到 0 错。之后保存好，不要再改这份账单（以后补图需要原文件字节一致）；后续图文包制作与校验也都要带同一份严格 context（格式见 [references/book-context-v1.md](book-context-v1.md)，可用 `scripts/make_book_context.py` 向导生成）。
+按 [SKILL](../SKILL.source.md) 的转换流程生成标准 18 列 v1 或 29 列 v2 CSV/XLSX，并用 `validate_ledger_table.py` 加上完整严格 `--ledger-context` 校验到 0 错。之后保存好，不要再改这份账单（以后补图需要原文件字节一致）；后续图文包制作与校验也都要带同一份严格 context（格式见 [references/book-context-v1.md](book-context-v1.md)，可用 `scripts/make_book_context.py` 向导生成）。
 
 ### 第 2 步：准备图片和 3 列映射表
 
@@ -132,7 +132,7 @@ Skill 自带全部为合成数据的示例：
 
 - 映射示例：[examples/photo-mapping-sample.csv](../examples/photo-mapping-sample.csv)
 - 示例图片：`examples/photos-sample/`（极小 PNG/JPEG/WebP）
-- 已生成好的示例包：[examples/photo-package-sample.zip](../examples/photo-package-sample.zip)
+- 已生成好的示例包（解压包先运行 `scripts/materialize_examples.py --out examples` 物化后存在）：`examples/photo-package-sample.zip`
 
 在 Skill 根目录执行（单行命令；PowerShell/CMD 用 `py -3` 与 `\` 路径）：
 

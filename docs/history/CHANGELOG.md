@@ -500,3 +500,14 @@ JPEG 85 白底、不承诺与记账页逐字节一致；崩溃瞬间孤儿按阈
 - 记账界面与历史文档清理：移除已无入口的 26 条小星导入界面文案，保留通用的“读取所选文件失败”提示；反编译产物与已清理内部资料路径统一改为中性表述，仅调整注释与文档，不改变记账逻辑与数据。
 - 转换 Skill 删除对外“小星记账”第三方来源（9 类改为 8 类），不再提供小星表头说明或合成样例；账本格式规范中的历史 `xiaoxing` 枚举与旧六表识别保留，已有历史数据仍可只读保留与校验。
 - 转换 Skill 版本号升为 1.5.0（`VERSION`、分发清单与 App 下载入口同步）；**1.5.0 尚未发布**，尚未创建新 tag/Release，App 中的新版本下载链接在发布前暂不可用；规则作者 Skill 版本不变。
+
+## 2026-12-27 SkillHub GitHub 导入合规修复（事项 78，转换 1.5.0 / 规则作者 1.1.0 未发布）
+
+- 按 owner 2026-12-27 事项 78 `e2955` 批准与方案 r3 实施（ADR-0105）：主仓两个 Skill 源文件改名为 `skills/rstar-rule-author/SKILL.source.md` 与 `skills/rstar-ledger-converter/SKILL.source.md`，主仓不再有名为 `SKILL.md` 的候选文件；三个打包器读取 `SKILL.source.md` 并输出包根/独立仓库根 `SKILL.md`，包内与独立仓库禁止 `SKILL.source.md` 残留或指向它的链接，源内链接在打包时统一映射回包内 `SKILL.md`。
+- 转换 Skill 删除 9 个 tracked 二进制示例（4 个 XLSX、2 个 ZIP、3 张图片），原始字节的精确 base64、大小与 SHA-256 内嵌到 `skills/rstar-ledger-converter/scripts/materialize_examples.py`；解压包/独立仓库首次使用先运行 `python3 scripts/materialize_examples.py --out examples`（`--out` 为 examples 根；同目录文本复制为 no-op、只解码 9 个二进制并校验 SHA-256，连续两次幂等；不同目录复制文本并解码，目标不同字节报错）。冻结的 `docs/import/**` 原文不改，物化后其中 `examples/...` 命令仍可原样执行；仓库/包不提交生成二进制，生成路径加入 `.gitignore`，打包器拒绝生成物。
+- 规则作者 Skill 删除 `fixtures/android-rstar-skill-lab/lab-debug.keystore`，原始字节 base64、大小与 SHA-256 内嵌到 `fixtures/android-rstar-skill-lab/build_apk.py`，构建时只解码到临时 stage 并清理，保持原签名行为；`self_test.py` 校验字节摘要与损坏常量负例。
+- `scripts/package_skillhub.py` 提供唯一共享合规检查器 `validate_skillhub_tree`（42 个 SkillHub 禁用扩展名含 `.DS_Store` 大小写不敏感 + `.keystore`、junk/禁止文件名、无符号链接/junction/reparse、无 `..`/反斜杠路径、严格 UTF-8/无 NUL/无零字节文件、≤200 文件、≤10,485,760 B、根 `SKILL.md` 及 frontmatter 校验、无 `SKILL.source.md` 残留），接入 `build_skillhub`、`package_skillhub.py --check`（系统临时目录构建两变体）、`sync_skill_repos.py --check`、`--stage-dir` 与 `--push` 提交前校验，并带负例自检；源树复制跳过 `.pyc`/`__pycache__`，产物/staging 拒绝。
+- `scripts/gate.sh`、`scripts/check-import-skill.sh`、`scripts/check-rule-skill.sh` 与 `self_test.py` 改为受控临时目录物化示例，不向仓库根 `work/` 或 `skills/*/examples` 写生成物；转换 Skill `self_test` 的 `scripts=14` 精确输出同步为 `scripts=15`（含 onboarding/quick-start 文档）。
+- 冻结 `docs/rules/README.md` 仅按 owner 批准修改一行仓库 Skill 导航链接为 `SKILL.source.md`，并同步 `check-rule-skill.sh` 对应 `FROZEN` 摘要；其余 `docs/rules/**` 与 `docs/import/**` 8 文件字节不变。
+- 新增 `docs/adr/ADR-0105-skillhub-github-import-text-only-skills.md` 并更新 ADR 索引，标注 ADR-0084/0095/0097 的 Skill 结构约定被 ADR-0105 取代；更新 `docs/maintenance/release.md` §5.11、`docs/maintenance/pitfalls.md`、`docs/skills/quick-start.md`；`gate.yml` 增加仅限直接 push `main` 且 base 为迁移前旧 main、head 含新布局标记与 10 个删除路径的一次性 base-gate 例外，其余继续 base gate。
+- 转换 Skill 保持 `1.5.0`、规则作者保持 `1.1.0`：本次**未发布新版本、未建 tag/Release、未操作 SkillHub 账号/凭据**；独立仓库同步与 SkillHub 实际导入结果待协调者/owner 执行确认。

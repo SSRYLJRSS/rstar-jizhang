@@ -1,6 +1,6 @@
 # ADR-0084：规则包 v1 冻结、去 GKD 探针与格式错误归并、多版本绑定与作者工具
 
-- 状态：**已接受**（2026-12-18 owner 明确批准公共边界，回复「批准，按 r5 方案做」；r5 方案 D1=A、D2=B+语义、D3=A、D4=A 保持）
+- 状态：**已接受**（2026-12-18 owner 明确批准公共边界，回复「批准，按 r5 方案做」；r5 方案 D1=A、D2=B+语义、D3=A、D4=A 保持）；规范/业务契约仍有效，仓库 Skill 源文件名由 `SKILL.md` 改为 `SKILL.source.md` 等结构约定被 [ADR-0105](ADR-0105-skillhub-github-import-text-only-skills.md) 取代（2026-12-27）
 - 相关：[ADR-0082](ADR-0082-auto-rule-catalog-and-overrides.md)（规则目录、用户覆盖、订阅运行时与 `.rstar` 规则备份；本 ADR 修订其 v1 校验、格式探针/错误码、版本约束/运行时语义与覆盖段）、ADR-0079（截图 OCR 结果码与规则常量）、ADR-0065（JNI 自动记账结果码）、ADR-0040/0042/0050（`.rstar` 容器与恢复，本 ADR 不改变容器版本）、ADR-0058（`auto_rules.ini` 内置覆盖，本 ADR 不改变）、ADR-0037（当前 UI 视觉卡）
 - 依据：`AUTORULE-UI-r5-plan.md`（r5 冻结方案）；规则包冻结正文 [rule-pack-v1.md](../rules/rule-pack-v1.md) 与校验和 [rule-pack-v1.sha256](../rules/rule-pack-v1.sha256)。
 - 范围：规则包 v1 规范冻结与校验收紧（D3）、格式探针与错误码归并（D1）、`versionName`+`versionCode` 三模式贯通与多版本规则组（D2）、作者 Skill/零依赖 Python 工具/共享向量/打包契约（D4），以及相应的公共边界、迁移兼容、不做项与未验证项。

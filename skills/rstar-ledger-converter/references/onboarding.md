@@ -31,12 +31,15 @@ python3 --version
 
 ## 第 1 步：进入 Skill 根目录，先跑合成示例
 
-解压得到 `rstar-ledger-converter/`，在该目录打开终端（路径含空格时用双引号包住；示例路径 `C:\rstar-demo\rstar-ledger-converter` 与 `/tmp/rstar-demo/rstar-ledger-converter` 请替换为实际路径）。仓库源码根目录运行时，把命令里的 `scripts\...` / `scripts/...` 换成 `skills\rstar-ledger-converter\scripts\...` / `skills/rstar-ledger-converter/scripts/...`，并同样用 `--root .`。
+解压得到 `rstar-ledger-converter/`，在该目录打开终端（路径含空格时用双引号包住；示例路径 `C:\rstar-demo\rstar-ledger-converter` 与 `/tmp/rstar-demo/rstar-ledger-converter` 请替换为实际路径）。仓库源码根目录运行时，把命令里的 `scripts\...` / `scripts/...` 换成 `skills\rstar-ledger-converter\scripts\...` / `skills/rstar-ledger-converter/scripts\...`，并同样用 `--root .`。
+
+发布包与独立仓库只携带 UTF-8 文本：9 个合成二进制示例（`sample-ledger.xlsx`、`sample-ledger-v2.xlsx`、`legacy-fixtures/rstar-legacy-6sheet*.xlsx`、`photo-package-sample.zip`、`photo-package-export-sample.zip`、`photos-sample/receipt-{1.png,2.jpg,3.webp}`）内嵌在 `scripts/materialize_examples.py` 的 base64 常量中（逐个校验 SHA-256 与原始字节数）。**解压包首次使用先在 Skill 根运行 `python3 scripts/materialize_examples.py --out examples`（Windows `py -3 scripts\materialize_examples.py --out examples`）落盘到冻结教程使用的 `examples/...` 路径**；`--out` 指 examples 根目录（不是 Skill 根，不会产生 `examples/examples/`）。`--out` 与源 `examples/` 是同一目录时文本复制为 no-op、只还原 9 个二进制，连续执行两次幂等；指向其他目录时会复制全部文本示例并还原二进制，目标已有不同字节会报错不覆盖。仓库内运行请指向仓库外或 `target/` 下的临时目录（生成路径已在 `.gitignore`，打包器也会拒绝生成二进制），不要提交它们。
 
 PowerShell：
 
 ```powershell
 cd C:\rstar-demo\rstar-ledger-converter
+py -3 scripts\materialize_examples.py --out examples
 py -3 scripts\self_test.py --root .
 py -3 scripts\validate_ledger_table.py examples\sample-ledger.csv --ledger-context examples\sample-ledger-context.json --json
 py -3 scripts\validate_photo_package.py examples\photo-package-sample.zip --ledger-context examples\sample-ledger-context.json
@@ -47,6 +50,7 @@ CMD：
 
 ```bat
 cd /d C:\rstar-demo\rstar-ledger-converter
+py -3 scripts\materialize_examples.py --out examples
 py -3 scripts\self_test.py --root .
 py -3 scripts\validate_ledger_table.py examples\sample-ledger.csv --ledger-context examples\sample-ledger-context.json --json
 py -3 scripts\validate_photo_package.py examples\photo-package-sample.zip --ledger-context examples\sample-ledger-context.json
@@ -57,6 +61,7 @@ macOS / Linux：
 
 ```sh
 cd /tmp/rstar-demo/rstar-ledger-converter
+python3 scripts/materialize_examples.py --out examples
 python3 scripts/self_test.py --root .
 python3 scripts/validate_ledger_table.py examples/sample-ledger.csv --ledger-context examples/sample-ledger-context.json --json
 python3 scripts/validate_photo_package.py examples/photo-package-sample.zip --ledger-context examples/sample-ledger-context.json
@@ -74,7 +79,7 @@ python3 scripts/validate_account_init.py templates/rstar-account-init-v1.csv --l
    photo-package-v1.md sha256: 86531657fa95d7fc62b98f65890a256d9b3d5a796602037d2a796d041ebfa4d7
    photo-package-v2.md sha256: d79d0164d54d4c2ec85bda29857a7072fea4354a89bd28d6548db08fee4a1387
    standard-ledger-v2.md sha256: 1ed8930ea0682a9993068479d77de53548f69adf10ee7559b1ec2d09e117d900
-   self_test (packed): PASS (scripts=14, samples=5, vectors=106, security=179, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=106, account_vectors=119)
+   self_test (packed): PASS (scripts=15, samples=5, vectors=106, security=179, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=106, account_vectors=119)
    ```
 
    仓库根（repo）：
@@ -84,7 +89,7 @@ python3 scripts/validate_account_init.py templates/rstar-account-init-v1.csv --l
    photo-package-v1.md sha256: 86531657fa95d7fc62b98f65890a256d9b3d5a796602037d2a796d041ebfa4d7
    photo-package-v2.md sha256: d79d0164d54d4c2ec85bda29857a7072fea4354a89bd28d6548db08fee4a1387
    standard-ledger-v2.md sha256: 1ed8930ea0682a9993068479d77de53548f69adf10ee7559b1ec2d09e117d900
-   self_test (repo): PASS (scripts=14, samples=5, vectors=106, security=179, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=106, account_vectors=119)
+   self_test (repo): PASS (scripts=15, samples=5, vectors=106, security=179, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=106, account_vectors=119)
    ```
 
 2. `validate_ledger_table.py ... --json` 退出码 `0` 且精确输出（`format` 随输入为 `"csv"` 或 `"xlsx"`，`rows` 随数据变化）：

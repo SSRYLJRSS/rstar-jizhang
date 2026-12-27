@@ -3,6 +3,7 @@
 # Copies the frozen v1/v2 spec md/sha bytes verbatim, rewrites only repo doc
 # links in copied markdown, generates references/SOURCES.md and SHA256SUMS,
 # and verifies each frozen spec against its sha256 file before packaging.
+# The repository source SKILL.source.md is written as the package root SKILL.md.
 
 import hashlib
 import os
@@ -100,7 +101,7 @@ def rewrite_links(text, package_rel_path):
         out.append(text[index:pos])
         out.append("](" + new_target + ")")
         index = close + 1
-    return "".join(out)
+    return package_skillhub.rewrite_source_skill_links("".join(out), package_rel_path)
 
 
 def copy_tree_files(src_dir, dst_dir, transform=None, skip_names=()):
@@ -140,7 +141,7 @@ def build_package(stage_root):
     version, version_bytes = load_version()
     write_bytes(os.path.join(root, "VERSION"), version_bytes)
 
-    skill_md = read_bytes(os.path.join(SKILL_SRC, "SKILL.md")).decode("utf-8")
+    skill_md = read_bytes(os.path.join(SKILL_SRC, "SKILL.source.md")).decode("utf-8")
     skill_md = rewrite_links(skill_md, "SKILL.md")
     write_bytes(os.path.join(root, "SKILL.md"), skill_md.encode("utf-8"))
 
@@ -174,6 +175,14 @@ def build_package(stage_root):
 
     copy_tree_files(os.path.join(SKILL_SRC, "templates"), os.path.join(root, "templates"))
     copy_tree_files(os.path.join(SKILL_SRC, "scripts"), os.path.join(root, "scripts"))
+    legacy_keystore = os.path.join(
+        SKILL_SRC, "fixtures", "android-rstar-skill-lab", "lab-debug.keystore"
+    )
+    if os.path.lexists(legacy_keystore):
+        raise PackageError(
+            "generated keystore binary must not be committed or packaged: "
+            "fixtures/android-rstar-skill-lab/lab-debug.keystore"
+        )
     copy_tree_files(os.path.join(SKILL_SRC, "fixtures"), os.path.join(root, "fixtures"))
 
     # Frozen spec md and sha file: byte-for-byte copy, no header injection.
@@ -243,7 +252,10 @@ def build_package(stage_root):
         "- `fixtures/` ← `skills/rstar-rule-author/fixtures/`（逐字节复制；含 android-rstar-skill-lab 合成 App 源码/构建说明/场景清单/canonical 规则）"
     )
     sources.append("- `references/` 教程等 ← `skills/rstar-rule-author/references/`（仅改写指向 `docs/rules/` 的链接为包内本地相对路径）")
-    sources.append("- `SKILL.md` ← `skills/rstar-rule-author/SKILL.md`（仅改写指向 `docs/rules/` 的链接为包内本地相对路径）")
+    sources.append(
+        "- `SKILL.md` ← `skills/rstar-rule-author/` 的仓库源 Skill 说明（打包时改名为包内入口 `SKILL.md`；"
+        "仅改写指向 `docs/rules/` 的链接为包内本地相对路径）"
+    )
     sources.append("- `VERSION` ← `skills/rstar-rule-author/VERSION`")
     sources.append("- `LICENSE` ← 仓库根 `LICENSE`（逐字节原样复制，MITNC-1.0）")
     sources.append("- `QUICKSTART.md` ← `docs/skills/quick-start.md`（仅改写相对链接为包内路径或仓库地址）")
@@ -274,6 +286,10 @@ def build_package(stage_root):
         data = read_bytes(os.path.join(root, *rel.split("/")))
         sums.append(hashlib.sha256(data).hexdigest() + "  " + rel)
     write_bytes(os.path.join(root, "SHA256SUMS"), ("\n".join(sums) + "\n").encode("utf-8"))
+    try:
+        package_skillhub.validate_skillhub_tree(root, require_frontmatter=False)
+    except package_skillhub.SkillHubError as exc:
+        raise PackageError(str(exc))
 
     return root, digest, len(all_files) + 1
 

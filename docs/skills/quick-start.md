@@ -78,9 +78,12 @@ sha256sum -c SHA256SUMS
 
 ### 用包内合成示例试用（不用自己的数据）
 
-解压后进入 Skill 目录（例如 `rstar-ledger-converter/` 或 `rstar-rule-author/`）执行；Windows 上把 `python3 scripts/...` 换成 `py -3 scripts\...` 并改用 `\` 路径（三套 shell 完整命令与精确输出见 [账单转换 onboarding](../../skills/rstar-ledger-converter/references/onboarding.md) 与 [规则作者 onboarding](../../skills/rstar-rule-author/references/onboarding.md)）。以下每条命令均为单行，不要复制 POSIX 续行：
+解压后进入 Skill 目录（例如 `rstar-ledger-converter/` 或 `rstar-rule-author/`）执行；Windows 上把 `python3 scripts/...` 换成 `py -3 scripts\...` 并改用 `\` 路径（三套 shell 完整命令与精确输出见 [账单转换 onboarding](../../skills/rstar-ledger-converter/references/onboarding.md) 与 [规则作者 onboarding](../../skills/rstar-rule-author/references/onboarding.md)）。转换 Skill 解压后首次使用先运行 `python3 scripts/materialize_examples.py --out examples` 物化 9 个合成二进制示例（4 个 XLSX、2 个 ZIP、3 张图片，按内嵌 base64 还原并校验 SHA-256；发布包与独立仓库只含文本）。以下每条命令均为单行，不要复制 POSIX 续行：
 
 ```sh
+# 账单转换：解压后首次使用先物化合成二进制示例（幂等，可重复运行；生成物不入库）
+python3 scripts/materialize_examples.py --out examples
+
 # 账单转换：校验自带合成示例（预期退出码 0，精确输出严格 JSON）
 # {"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}
 python3 scripts/validate_ledger_table.py examples/sample-ledger.csv --ledger-context examples/sample-ledger-context.json --json
@@ -112,14 +115,14 @@ python3 scripts/validate_account_init.py templates/rstar-account-init-v1.csv --l
 python3 scripts/validate_rule_pack.py templates/minimal.json --lint
 
 # 任一 Skill：跑完整自测（预期退出码 0）
-# 转换 Skill 在解压后的 Skill 根先输出四行规范 SHA（v1 6776d8b6...ef1bc / photo v1 86531657...fa4d7 / photo v2 d79d0164...1387 / v2 1ed8930e...d900），再输出 self_test (packed): PASS (scripts=14, samples=5, vectors=106, security=179, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=106, account_vectors=119)；仓库根输出 self_test (repo): PASS (同计数)
+# 转换 Skill 在解压后的 Skill 根先输出四行规范 SHA（v1 6776d8b6...ef1bc / photo v1 86531657...fa4d7 / photo v2 d79d0164...1387 / v2 1ed8930e...d900），再输出 self_test (packed): PASS (scripts=15, samples=5, vectors=106, security=179, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=106, account_vectors=119)；仓库根输出 self_test (repo): PASS (同计数)
 # 规则作者 Skill 退出 0 并输出规范 SHA 与 validation: 130 cases / simulate: 55 cases / override: 21 cases (envelope only) / examples: 2（没有 PASS 行，也没有 {"ok":true}）
 python3 scripts/self_test.py --root .
 ```
 
 缺 `--ledger-context` 时上述表格/photo 校验命令退出码 2 并精确输出 `{"ok":false,"mode":"strict_context","deliverable":false,"errors":[{"code":"context_required","detail":"missing required --ledger-context"}]}`，不输出 `ok:true`（`validate_account_init.py --json` 则输出上节所列独立 JSON 形状，`issues[0].code` 为 `context_required`）；`safe_convert.py` 的 `preview`/`confirm`/`run`/`verify` 使用 `--context`，缺 context 同样退出 2 且 detail 为 `missing required --context`。
 
-在仓库根目录里执行时，把命令开头的 `scripts/` 换成 `skills/rstar-rule-author/scripts/` 或 `skills/rstar-ledger-converter/scripts/` 即可。本轮教程只给文字步骤与可复制命令，不含截图（截图延后到界面定稿后的单独任务）。
+在仓库根目录里执行时，把命令开头的 `scripts/` 换成 `skills/rstar-rule-author/scripts/` 或 `skills/rstar-ledger-converter/scripts/` 即可；仓库内的物化输出请指向仓库外或 `target/` 临时目录（例如 `python3 skills/rstar-ledger-converter/scripts/materialize_examples.py --out target/materialized-examples`），生成二进制不提交。本轮教程只给文字步骤与可复制命令，不含截图（截图延后到界面定稿后的单独任务）。
 
 ### 旧 Rstar CSV / 旧 6 表 XLSX 固定适配器（合成夹具实跑）
 
@@ -278,5 +281,5 @@ python3 scripts/convert_rstar_legacy_xlsx.py verify --source examples/legacy-fix
 - [账单转换 Skill 图文包小白流程](../../skills/rstar-ledger-converter/references/photo-workflow.md)
 - [账单转换首次使用文字教程](../../skills/rstar-ledger-converter/references/onboarding.md)
 - [账单转换排障](../../skills/rstar-ledger-converter/references/troubleshooting.md)
-- [账单转换 Skill 说明](../../skills/rstar-ledger-converter/SKILL.md)
+- [账单转换 Skill 说明](../../skills/rstar-ledger-converter/SKILL.source.md)
 - [规则包文档索引](../rules/README.md)

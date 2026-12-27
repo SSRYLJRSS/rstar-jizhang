@@ -42,8 +42,9 @@ py -3 fixtures\android-rstar-skill-lab\build_apk.py --out work\android-rstar-ski
 python3 fixtures/android-rstar-skill-lab/build_apk.py --out work/android-rstar-skill-lab-debug.apk
 ```
 
-APK 固定使用 `lab-debug.keystore` 签名；它只是仓库内的**合成测试签名密钥**（公开口令 `syntheticlab`），供本夹具
-在模拟器/测试设备安装使用，不是真实凭据，也不得用于任何其他用途。不要提交 `work/` 或 `*.apk`。
+APK 固定使用内嵌在 `build_apk.py` 的合成测试签名密钥（base64 常量，原始字节与 SHA-256 由 `self_test.py` 校验；构建时只解码到临时
+构建目录、随构建清理，仓库与发布包不携带 `.keystore` 二进制）。它只是**合成测试签名密钥**（公开口令 `syntheticlab`），供本夹具
+在模拟器/测试设备安装使用，不是真实凭据，也不得用于任何其他用途。不要提交 `work/`、`*.apk` 或任何 keystore 二进制。
 
 ## 启动 AVD 与导出原始字节
 

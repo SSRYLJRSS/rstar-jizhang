@@ -143,8 +143,8 @@ Packages:
   token，但仍需向用户明确提醒。不要把真实备份文件或其片段贴进 issue/对话/提交。
 - 只写合成示例到 `templates/`、`fixtures/` 或你自己的私有草稿；不要把规范、示例或测试向量复制进
   `skills/rstar-rule-author/` 的同名位置（打包器会从仓库唯一源逐字节复制）。
-- `fixtures/android-rstar-skill-lab/lab-debug.keystore` 是合成测试签名密钥（公开口令），不是真实凭据；
-  不要复用到任何其他 APK 或账号。
+- `fixtures/android-rstar-skill-lab/build_apk.py` 内嵌的 base64 常量是合成测试签名密钥（公开口令、构建时只解码到临时
+  构建目录并清理，原始字节 SHA-256 由 `self_test.py` 校验），不是真实凭据；不要复用到任何其他 APK 或账号，也不要改回提交 `.keystore` 二进制。
 
 ## 清理清单（取证后逐项勾选）
 

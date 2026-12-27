@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 # Build the SkillHub variant of a Rstar skill by reusing the GitHub release packagers
-# (stdlib only, deterministic output). SkillHub frontmatter is injected only into the
-# generated copy; the repository source SKILL.md never carries platform fields.
+# (stdlib only, deterministic output). The repository source file is SKILL.source.md
+# and is written into every package as root SKILL.md; SkillHub frontmatter is injected
+# only into the generated SkillHub copy, never into the repository source file.
 
 import copy
 import hashlib
 import importlib.util
 import json
 import os
+import posixpath
 import re
 import shutil
 import stat
@@ -26,6 +28,7 @@ CAPABILITIES_PATH = os.path.join(SCRIPT_DIR, "skill-capabilities.json")
 QUICKSTART_SRC = os.path.join(REPO_ROOT, "docs", "skills", "quick-start.md")
 LICENSE_SRC = os.path.join(REPO_ROOT, "LICENSE")
 GITHUB_BLOB = "https://github.com/SSRYLJRSS/rstar-jizhang/blob/main/"
+GITHUB_SKILL_REPOS = "https://github.com/SSRYLJRSS/"
 
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SEMVER_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
@@ -35,6 +38,62 @@ SEMVER_LITERAL_RE = re.compile(
 MARKDOWN_LINK_RE = re.compile(r"\]\(([^)\s]+)\)")
 REFERENCE_DEF_RE = re.compile(r"^[ \t]{0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]+)>|(\S+))")
 ZIP_DATE = (2020, 1, 1, 0, 0, 0)
+
+SOURCE_SKILL_NAME = "SKILL.source.md"
+PACKAGE_SKILL_NAME = "SKILL.md"
+
+# Single shared SkillHub compliance policy: 42 binary/extensions that the
+# SkillHub GitHub import rejects or silently skips, plus .keystore, matched
+# case-insensitively, alongside the repository's own secret/VCS exclusions.
+SKILLHUB_FORBIDDEN_EXTENSIONS = (
+    ".exe",
+    ".dll",
+    ".so",
+    ".dylib",
+    ".bin",
+    ".dat",
+    ".zip",
+    ".tar",
+    ".gz",
+    ".bz2",
+    ".rar",
+    ".7z",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".bmp",
+    ".ico",
+    ".webp",
+    ".mp3",
+    ".mp4",
+    ".avi",
+    ".mov",
+    ".wav",
+    ".flac",
+    ".pdf",
+    ".doc",
+    ".docx",
+    ".xls",
+    ".xlsx",
+    ".ppt",
+    ".pptx",
+    ".class",
+    ".jar",
+    ".war",
+    ".o",
+    ".a",
+    ".lib",
+    ".pyc",
+    ".pyo",
+    ".wasm",
+    ".DS_Store",
+    ".keystore",
+)
+SKILLHUB_JUNK_BASENAMES = ("_meta.json", "thumbs.db", ".ds_store")
+SKILLHUB_FORBIDDEN_BASENAMES = (".git", ".env", ".npmrc", ".netrc", "__pycache__")
+SKILLHUB_MAX_FILES = 200
+SKILLHUB_MAX_BYTES = 10485760
 
 SKILL_MD_MAX_BYTES = 32768
 SKILL_MD_MAX_LINES = 500
@@ -657,6 +716,25 @@ def inject_skillhub_frontmatter(text, meta, version, skill_key):
     return "---\n" + "\n".join(kept + generated) + "\n---\n" + body
 
 
+def rewrite_source_skill_links(text, package_rel_path):
+    """Rewrite markdown links to a source SKILL.source.md into package SKILL.md links."""
+    package_rel_path = package_rel_path.replace(os.sep, "/")
+    package_rel_dir = posixpath.dirname(package_rel_path)
+
+    def replace(match):
+        target = match.group(1)
+        if target.startswith(("http://", "https://", "mailto:", "tel:", "#")):
+            return match.group(0)
+        path, sep, fragment = target.partition("#")
+        suffix = (sep + fragment) if sep else ""
+        if posixpath.basename(path) != SOURCE_SKILL_NAME:
+            return match.group(0)
+        new_target = posixpath.relpath(PACKAGE_SKILL_NAME, package_rel_dir or ".") + suffix
+        return "](" + new_target + ")"
+
+    return MARKDOWN_LINK_RE.sub(replace, text)
+
+
 def adapt_quickstart(text, skill_key):
     if skill_key not in SKILLS:
         raise SkillHubError("unknown skill key: " + str(skill_key))
@@ -682,7 +760,19 @@ def adapt_quickstart(text, skill_key):
         if path.startswith("../../skills/"):
             rest = path[len("../../skills/") :]
             if rest.startswith(own_dir + "/"):
-                return rest[len(own_dir) + 1 :] + suffix
+                local = rest[len(own_dir) + 1 :]
+                if local == SOURCE_SKILL_NAME:
+                    local = PACKAGE_SKILL_NAME
+                return local + suffix
+            if rest.endswith("/" + SOURCE_SKILL_NAME):
+                other_dir = rest.split("/", 1)[0]
+                return (
+                    GITHUB_SKILL_REPOS
+                    + other_dir
+                    + "/blob/main/"
+                    + PACKAGE_SKILL_NAME
+                    + suffix
+                )
             return GITHUB_BLOB + path[len("../../") :] + suffix
         if path.startswith("../rules/"):
             rest = path[len("../rules/") :]
@@ -715,9 +805,417 @@ def adapt_quickstart(text, skill_key):
             return GITHUB_BLOB + path[len("../../") :] + suffix
         raise SkillHubError("unsupported relative link in quick-start: " + target)
 
-    return MARKDOWN_LINK_RE.sub(
+    adapted = MARKDOWN_LINK_RE.sub(
         lambda match: "](" + rewrite(match.group(1)) + ")", text
     )
+    if SOURCE_SKILL_NAME in adapted:
+        raise SkillHubError("adapted quick-start still references " + SOURCE_SKILL_NAME)
+    return adapted
+
+
+def _self_check_link_rewrites():
+    rewritten = rewrite_source_skill_links(
+        "见 [说明](../SKILL.source.md#top) 与 [教程](guide.md)。", "references/photo-workflow.md"
+    )
+    if rewritten != "见 [说明](../SKILL.md#top) 与 [教程](guide.md)。":
+        raise SkillHubError("source SKILL link rewrite self-check failed: " + rewritten)
+    sample = (
+        "[own](../../skills/rstar-rule-author/SKILL.source.md)"
+        " [other](../../skills/rstar-ledger-converter/SKILL.source.md)"
+        " [guide](../../skills/rstar-rule-author/references/onboarding.md)"
+    )
+    adapted = adapt_quickstart(sample, "rule-author")
+    if (
+        "[own](SKILL.md)" not in adapted
+        or "[other](https://github.com/SSRYLJRSS/rstar-ledger-converter/blob/main/SKILL.md)" not in adapted
+        or "SKILL.source.md" in adapted
+    ):
+        raise SkillHubError("adapt_quickstart source link mapping self-check failed: " + adapted)
+
+
+def _is_link_or_reparse(path, entry_stat):
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    file_attributes = getattr(entry_stat, "st_file_attributes", 0)
+    is_junction = getattr(os.path, "isjunction", None)
+    return (
+        stat.S_ISLNK(entry_stat.st_mode)
+        or os.path.islink(path)
+        or bool(reparse_flag and (file_attributes & reparse_flag))
+        or (is_junction is not None and is_junction(path))
+    )
+
+
+def _skillhub_name_error(name, rel):
+    lower = name.lower()
+    if lower in SKILLHUB_JUNK_BASENAMES:
+        return "junk basename not allowed in SkillHub package: " + rel
+    if lower.startswith("._"):
+        return "junk basename prefix ._ not allowed in SkillHub package: " + rel
+    if lower == "__macosx":
+        return "junk directory __MACOSX not allowed in SkillHub package: " + rel
+    if lower in SKILLHUB_FORBIDDEN_BASENAMES:
+        return "forbidden entry in SkillHub package: " + rel
+    if lower.startswith(".env."):
+        return "forbidden entry in SkillHub package (.env.*): " + rel
+    for ext in SKILLHUB_FORBIDDEN_EXTENSIONS:
+        if lower.endswith(ext.lower()):
+            return (
+                "forbidden binary/extension %s not allowed in SkillHub package: %s"
+                % (ext, rel)
+            )
+    if lower == SOURCE_SKILL_NAME.lower():
+        return "source file %s must not appear in SkillHub package: %s" % (
+            SOURCE_SKILL_NAME,
+            rel,
+        )
+    return None
+
+
+def _skillhub_relative_path_error(rel):
+    if (
+        not isinstance(rel, str)
+        or not rel
+        or rel.startswith("/")
+        or "\\" in rel
+        or any(part in ("", ".", "..") for part in rel.split("/"))
+    ):
+        return "unsafe path in SkillHub package: " + str(rel)
+    return None
+
+
+def validate_skillhub_tree(
+    root,
+    skill_key=None,
+    meta=None,
+    manifest=None,
+    version=None,
+    require_frontmatter=True,
+):
+    """Shared SkillHub GitHub-import compliance check for a package/staging tree.
+
+    Enforces the 42 forbidden binary extensions plus .keystore (case-insensitive),
+    junk basenames/directories, VCS/secret exclusions, no symlinks/junctions,
+    safe relative paths, strict UTF-8 without NUL, no zero-byte files, file and
+    byte limits, root SKILL.md/frontmatter requirements and no SKILL.source.md
+    residue. Errors name the offending path or count.
+    """
+    root = os.path.abspath(root)
+    if not os.path.isdir(root):
+        raise SkillHubError("SkillHub package root is missing: " + root)
+    try:
+        root_stat = os.lstat(root)
+    except OSError:
+        raise SkillHubError("cannot inspect SkillHub package root: " + root)
+    if _is_link_or_reparse(root, root_stat) or not stat.S_ISDIR(root_stat.st_mode):
+        raise SkillHubError("SkillHub package root must be a real directory: " + root)
+    files = {}
+    total_bytes = 0
+    file_count = 0
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        rel_dir = os.path.relpath(dirpath, root).replace(os.sep, "/")
+        if rel_dir == ".":
+            rel_dir = ""
+        for name in sorted(dirnames):
+            rel = name if not rel_dir else rel_dir + "/" + name
+            full = os.path.join(dirpath, name)
+            path_error = _skillhub_relative_path_error(rel)
+            if path_error is not None:
+                raise SkillHubError(path_error)
+            error = _skillhub_name_error(name, rel)
+            if error is not None:
+                raise SkillHubError(error)
+            try:
+                entry_stat = os.lstat(full)
+            except OSError:
+                raise SkillHubError("cannot inspect SkillHub package entry: " + rel)
+            if _is_link_or_reparse(full, entry_stat):
+                raise SkillHubError("symlink/junction not allowed in SkillHub package: " + rel)
+            if not stat.S_ISDIR(entry_stat.st_mode):
+                raise SkillHubError("unsupported directory entry in SkillHub package: " + rel)
+        for name in sorted(filenames):
+            rel = name if not rel_dir else rel_dir + "/" + name
+            full = os.path.join(dirpath, name)
+            path_error = _skillhub_relative_path_error(rel)
+            if path_error is not None:
+                raise SkillHubError(path_error)
+            error = _skillhub_name_error(name, rel)
+            if error is not None:
+                raise SkillHubError(error)
+            try:
+                entry_stat = os.lstat(full)
+            except OSError:
+                raise SkillHubError("cannot inspect SkillHub package entry: " + rel)
+            if _is_link_or_reparse(full, entry_stat):
+                raise SkillHubError("symlink/junction not allowed in SkillHub package: " + rel)
+            if not stat.S_ISREG(entry_stat.st_mode):
+                raise SkillHubError("unsupported file type in SkillHub package: " + rel)
+            file_count += 1
+            if file_count > SKILLHUB_MAX_FILES:
+                raise SkillHubError(
+                    "SkillHub package exceeds %d files (at %s)" % (SKILLHUB_MAX_FILES, rel)
+                )
+            data = read_bytes(full, rel)
+            if len(data) == 0:
+                raise SkillHubError("zero-byte file not allowed in SkillHub package: " + rel)
+            total_bytes += len(data)
+            if total_bytes > SKILLHUB_MAX_BYTES:
+                raise SkillHubError(
+                    "SkillHub package exceeds %d bytes (at %s)" % (SKILLHUB_MAX_BYTES, rel)
+                )
+            try:
+                text = data.decode("utf-8")
+            except UnicodeDecodeError:
+                raise SkillHubError("file is not valid UTF-8 in SkillHub package: " + rel)
+            if "\x00" in text:
+                raise SkillHubError("NUL byte not allowed in SkillHub package: " + rel)
+            if SOURCE_SKILL_NAME.lower() in text.lower():
+                raise SkillHubError(
+                    "SkillHub package must not reference %s: %s" % (SOURCE_SKILL_NAME, rel)
+                )
+            files[rel] = text
+    if PACKAGE_SKILL_NAME not in files:
+        raise SkillHubError("package root is missing " + PACKAGE_SKILL_NAME)
+    skill_text = files[PACKAGE_SKILL_NAME]
+    if not skill_text.strip():
+        raise SkillHubError("package " + PACKAGE_SKILL_NAME + " is empty")
+    if require_frontmatter:
+        fields = parse_frontmatter_fields(skill_text)
+        allowed = set(SOURCE_FRONTMATTER_KEYS) | set(PLATFORM_FRONTMATTER_KEYS)
+        unknown = sorted(set(fields) - allowed)
+        if unknown:
+            raise SkillHubError("SKILL.md has unknown frontmatter field: " + unknown[0])
+        for key in ("name", "slug", "description", "version", "displayName"):
+            value = fields.get(key)
+            if not isinstance(value, str) or not value.strip():
+                raise SkillHubError("SKILL.md missing or empty frontmatter field: " + key)
+        if "\n" in fields["displayName"] or "\r" in fields["displayName"]:
+            raise SkillHubError("SKILL.md displayName must be a single line")
+        name = fields["name"]
+        if len(name) > 64 or SLUG_RE.match(name) is None:
+            raise SkillHubError(
+                "SKILL.md name must be lowercase kebab-case, 1-64 chars: " + str(name)
+            )
+        if fields["name"] != fields["slug"]:
+            raise SkillHubError("SKILL.md name must match slug")
+        description = fields["description"]
+        if "\n" in description or "\r" in description:
+            raise SkillHubError("SKILL.md description must be a single line")
+        if len(description) > DESCRIPTION_MAX_CHARS:
+            raise SkillHubError(
+                "SKILL.md description exceeds %d chars: %s"
+                % (DESCRIPTION_MAX_CHARS, fields["description"])
+            )
+        if not is_valid_slug(fields["slug"]):
+            raise SkillHubError("SKILL.md slug is invalid: " + str(fields["slug"]))
+        if not is_valid_semver(fields["version"]):
+            raise SkillHubError(
+                "SKILL.md version must be SemVer MAJOR.MINOR.PATCH: " + str(fields["version"])
+            )
+        if fields.get("license") != "LicenseRef-MITNC-1.0":
+            raise SkillHubError("SKILL.md license must be LicenseRef-MITNC-1.0")
+        if "compatibility" in fields:
+            compatibility = fields["compatibility"]
+            if (
+                not isinstance(compatibility, str)
+                or not compatibility.strip()
+                or "\n" in compatibility
+                or "\r" in compatibility
+                or len(compatibility) > COMPATIBILITY_MAX_CHARS
+            ):
+                raise SkillHubError("SKILL.md compatibility is invalid")
+        if "summary" in fields:
+            summary = fields["summary"]
+            if not isinstance(summary, str) or not summary.strip() or "\n" in summary or "\r" in summary:
+                raise SkillHubError("SKILL.md summary must be a non-empty single line")
+        if "homepage" in fields:
+            homepage = fields["homepage"]
+            if not isinstance(homepage, str) or not homepage.startswith("https://"):
+                raise SkillHubError("SKILL.md homepage must be an https URL")
+        if "tags" in fields:
+            tags = fields["tags"]
+            if (
+                not isinstance(tags, list)
+                or not tags
+                or any(
+                    not isinstance(tag, str) or not tag.strip() or "\n" in tag or "\r" in tag
+                    for tag in tags
+                )
+            ):
+                raise SkillHubError("SKILL.md tags must be a non-empty list of single-line strings")
+    if skill_key is not None:
+        if meta is None or manifest is None or version is None:
+            raise SkillHubError(
+                "validate_skillhub_tree requires meta, manifest and version with skill_key"
+            )
+        validate_skillhub_skill_md(skill_key, skill_text, meta, version, manifest)
+    return {"files": file_count, "bytes": total_bytes}
+
+
+_SKILLHUB_MINIMAL_SKILL_MD = (
+    "---\n"
+    'name: rstar-demo\n'
+    'description: "synthetic compliance fixture"\n'
+    'compatibility: "Python 3.8+"\n'
+    "slug: rstar-demo\n"
+    "version: 1.0.0\n"
+    'displayName: "Demo"\n'
+    'summary: "synthetic"\n'
+    "license: LicenseRef-MITNC-1.0\n"
+    "homepage: https://example.invalid\n"
+    'tags: ["demo"]\n'
+    "---\n"
+    "\n"
+    "# Demo\n"
+)
+
+
+def _self_check_skillhub_tree():
+    stage = tempfile.mkdtemp(prefix="rstar-skillhub-compliance-selftest-")
+
+    def make_tree(files=(), skill_text=_SKILLHUB_MINIMAL_SKILL_MD):
+        root = os.path.join(stage, "pkg")
+        if os.path.isdir(root):
+            shutil.rmtree(root)
+        os.makedirs(root)
+        if skill_text is not None:
+            write_bytes(os.path.join(root, PACKAGE_SKILL_NAME), skill_text.encode("utf-8"))
+        for rel, data in files:
+            write_bytes(os.path.join(root, *rel.split("/")), data)
+        return root
+
+    def expect_reject(label, root):
+        try:
+            validate_skillhub_tree(root)
+        except SkillHubError:
+            return
+        raise SkillHubError("SkillHub compliance self-test accepted invalid case: " + label)
+
+    def expect_accept(label, root):
+        try:
+            validate_skillhub_tree(root)
+        except SkillHubError as exc:
+            raise SkillHubError(
+                "SkillHub compliance self-test rejected valid case: " + label + ": " + str(exc)
+            )
+
+    try:
+        expect_accept(
+            "valid chinese utf-8 + base64 text package",
+            make_tree(
+                [
+                    (
+                        "references/中文说明.md",
+                        ("# 中文说明\n\n合成 base64 文本：" + "QUJDRA==" * 16 + "\n").encode("utf-8"),
+                    )
+                ]
+            ),
+        )
+        for bad_rel in ("../escape.txt", "references\\bad.txt", "/absolute.txt"):
+            if _skillhub_relative_path_error(bad_rel) is None:
+                raise SkillHubError(
+                    "SkillHub compliance self-test accepted unsafe relpath: " + bad_rel
+                )
+
+        for ext in SKILLHUB_FORBIDDEN_EXTENSIONS:
+            for variant in (ext, ext.upper(), ext.lower()):
+                root = make_tree([("references/fixture" + variant, b"plain text\n")])
+                expect_reject("forbidden extension " + variant, root)
+            root = make_tree([("references/nested/deep/file" + ext.lower(), b"plain text\n")])
+            expect_reject("nested forbidden extension " + ext, root)
+
+        for name in ("_meta.json", "_META.JSON", "Thumbs.db", "thumbs.DB", ".DS_Store", ".ds_store", "._resource", "._x"):
+            root = make_tree([("references/" + name, b"text\n")])
+            expect_reject("junk basename " + name, root)
+        root = make_tree()
+        os.makedirs(os.path.join(root, "__MACOSX"))
+        expect_reject("__MACOSX directory", root)
+        for name in (".git", ".env", ".env.local", ".ENV.PROD", ".npmrc", ".netrc", "__pycache__", "__PYCACHE__", "stale.pyc"):
+            root = make_tree([("references/" + name, b"text\n")])
+            expect_reject("forbidden name " + name, root)
+
+        root = make_tree([("references/bad-utf8.txt", b"abc\xff\xfe")])
+        expect_reject("invalid utf-8", root)
+        root = make_tree([("references/nul.txt", b"abc\x00def")])
+        expect_reject("NUL byte", root)
+        root = make_tree([("references/empty.txt", b"")])
+        expect_reject("zero-byte file", root)
+        expect_reject("missing SKILL.md", make_tree(skill_text=None))
+        expect_reject("empty SKILL.md", make_tree(skill_text=""))
+        expect_reject("whitespace-only SKILL.md", make_tree(skill_text="   \n"))
+        root = make_tree([(SOURCE_SKILL_NAME, _SKILLHUB_MINIMAL_SKILL_MD.encode("utf-8"))])
+        expect_reject("root SKILL.source.md residual", root)
+        root = make_tree([("references/" + SOURCE_SKILL_NAME, b"text\n")])
+        expect_reject("nested SKILL.source.md residual", root)
+        root = make_tree([("references/" + SOURCE_SKILL_NAME.upper(), b"text\n")])
+        expect_reject("uppercase SKILL.source.md residual", root)
+        root = make_tree([("references/guide.md", ("See " + SOURCE_SKILL_NAME + "\n").encode("utf-8"))])
+        expect_reject("reference to SKILL.source.md", root)
+        for field, line, replacement in (
+            ("slug", "slug: rstar-demo", "slug: Bad_Slug"),
+            ("short slug", "slug: rstar-demo", "slug: a"),
+            ("long slug", "slug: rstar-demo", "slug: " + "a" * 129),
+            ("version", "version: 1.0.0", "version: 1.0"),
+            ("displayName", 'displayName: "Demo"', 'displayName: ""'),
+            ("displayName multiline", 'displayName: "Demo"', 'displayName: "Demo\\nBad"'),
+            ("description", 'description: "synthetic compliance fixture"', "description:"),
+            (
+                "description too long",
+                'description: "synthetic compliance fixture"',
+                "description: " + "x" * (DESCRIPTION_MAX_CHARS + 1),
+            ),
+            ("name", "name: rstar-demo", 'name: ""'),
+            ("name invalid", "name: rstar-demo", "name: Rstar_Demo"),
+        ):
+            root = make_tree(skill_text=_SKILLHUB_MINIMAL_SKILL_MD.replace(line, replacement))
+            expect_reject("bad frontmatter " + field, root)
+
+        filler = [("f%03d.txt" % i, b"x\n") for i in range(199)]
+        expect_accept("exactly 200 files", make_tree(filler))
+        filler.append(("f199.txt", b"x\n"))
+        expect_reject("201 files", make_tree(filler))
+
+        skill_bytes = _SKILLHUB_MINIMAL_SKILL_MD.encode("utf-8")
+        exact_bytes = b"a" * (SKILLHUB_MAX_BYTES - len(skill_bytes))
+        expect_accept("exactly 10 MiB", make_tree([("blob.txt", exact_bytes)]))
+        expect_reject("over 10 MiB", make_tree([("blob.txt", exact_bytes + b"a")]))
+
+        link_root = make_tree()
+        link_path = os.path.join(link_root, "references", "linked.txt")
+        os.makedirs(os.path.dirname(link_path))
+        try:
+            os.symlink(os.path.join(link_root, PACKAGE_SKILL_NAME), link_path)
+        except (OSError, NotImplementedError):
+            pass
+        else:
+            expect_reject("symlink", link_root)
+        reparse_root = make_tree([("reparse-probe", b"text\n")])
+        real_lstat = os.lstat
+        had_reparse_attr = hasattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT")
+
+        class ReparseStat(object):
+            def __init__(self, inner):
+                self.st_mode = inner.st_mode
+                self.st_file_attributes = getattr(inner, "st_file_attributes", 0) | 0x400
+
+        def fake_lstat(path, *args, **kwargs):
+            inner = real_lstat(path, *args, **kwargs)
+            if os.path.basename(os.path.normpath(path)) == "reparse-probe":
+                return ReparseStat(inner)
+            return inner
+
+        if not had_reparse_attr:
+            stat.FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+        os.lstat = fake_lstat
+        try:
+            expect_reject("reparse point via lstat attributes", reparse_root)
+        finally:
+            os.lstat = real_lstat
+            if not had_reparse_attr and hasattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT"):
+                del stat.FILE_ATTRIBUTE_REPARSE_POINT
+        return True
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
 
 
 def copy_tree_files(src_dir, dst_dir, transform=None, skip_names=(), error_cls=SkillHubError):
@@ -729,9 +1227,6 @@ def copy_tree_files(src_dir, dst_dir, transform=None, skip_names=(), error_cls=S
     if not os.path.isdir(src_dir):
         raise error_cls("required source directory is missing")
     copied = 0
-    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
-    is_junction = getattr(os.path, "isjunction", None)
-
     def walk(src, dst, rel_prefix):
         nonlocal copied
         for name in sorted(os.listdir(src)):
@@ -741,13 +1236,7 @@ def copy_tree_files(src_dir, dst_dir, transform=None, skip_names=(), error_cls=S
                 entry_stat = os.lstat(src_path)
             except OSError:
                 raise error_cls("cannot inspect skill package entry: " + rel)
-            file_attributes = getattr(entry_stat, "st_file_attributes", 0)
-            if (
-                stat.S_ISLNK(entry_stat.st_mode)
-                or os.path.islink(src_path)
-                or (reparse_flag and file_attributes & reparse_flag)
-                or (is_junction is not None and is_junction(src_path))
-            ):
+            if _is_link_or_reparse(src_path, entry_stat):
                 raise error_cls("symlink/junction not allowed in skill package: " + rel)
             if stat.S_ISDIR(entry_stat.st_mode):
                 if name == "__pycache__" or name in skip_names:
@@ -1051,7 +1540,7 @@ def build_skillhub(skill_key, out_dir=None, zip_path=None, meta_path=None):
             sources_text.rstrip("\n")
             + "\n\n## SkillHub 变体\n\n"
             + "本目录由 `scripts/package_skillhub.py` 在发布包副本上生成：仅在此副本的 `SKILL.md` frontmatter 注入 "
-            + "`slug`/`version`/`displayName`/`summary`/`license`/`homepage`/`tags`（仓库源 `SKILL.md` 不含平台字段），"
+            + "`slug`/`version`/`displayName`/`summary`/`license`/`homepage`/`tags`（仓库源说明文件不含平台字段），"
             + "并按最终内容重算 `SHA256SUMS`。\n"
         )
         write_bytes(sources_path, sources_text.encode("utf-8"))
@@ -1060,6 +1549,9 @@ def build_skillhub(skill_key, out_dir=None, zip_path=None, meta_path=None):
         verify_sha256sums(root)
         verify_markdown_links(root)
         self_test_line = run_self_test(root)
+        compliance = validate_skillhub_tree(
+            root, skill_key=skill_key, meta=meta, manifest=manifest, version=version
+        )
 
         explicit_out = out_dir is not None
         if out_dir is None:
@@ -1100,6 +1592,8 @@ def build_skillhub(skill_key, out_dir=None, zip_path=None, meta_path=None):
             "zip": zip_path,
             "zip_sha256": zip_sha256,
             "files": len(list_package_files(out_dir)),
+            "tree_files": compliance["files"],
+            "tree_bytes": compliance["bytes"],
             "self_test": self_test_line,
         }
     finally:
@@ -1300,6 +1794,9 @@ def run_check(meta_path=None):
     distribution = load_distribution(meta_path)
     manifest = load_capabilities()
     _self_check_capabilities(manifest)
+    _self_check_markdown_links()
+    _self_check_link_rewrites()
+    _self_check_skillhub_tree()
     skills = distribution.get("skills")
     if set(skills.keys()) != set(SKILLS.keys()):
         raise SkillHubError(
@@ -1308,35 +1805,50 @@ def run_check(meta_path=None):
         )
     quick_source = read_text(QUICKSTART_SRC, "docs/skills/quick-start.md")
     lines = []
-    for skill_key in ("rule-author", "ledger-converter"):
-        version = read_version_exact(skill_key)
-        meta = validate_metadata(
-            skill_key, metadata_for(distribution, skill_key), version
-        )
-        skill_md = read_text(
-            os.path.join(REPO_ROOT, SKILLS[skill_key]["skill_dir"], "SKILL.md"),
-            "SKILL.md",
-        )
-        validate_source_skill_md(skill_key, skill_md, manifest, meta, version)
-        _self_check_metadata(skill_key, skill_md, manifest, meta, version)
-        size, line_count = assert_skill_md_budget(skill_md)
-        row = manifest["skills"][skill_key]
-        extra = ""
-        if skill_key == "ledger-converter":
-            extra = " fixed_adapters=%d third_party=%d" % (
-                len(row["fixed_adapters"]),
-                len(row["third_party_sources"]),
+    work_dir = tempfile.mkdtemp(prefix="rstar-skillhub-check-")
+    try:
+        for skill_key in ("rule-author", "ledger-converter"):
+            version = read_version_exact(skill_key)
+            meta = validate_metadata(
+                skill_key, metadata_for(distribution, skill_key), version
             )
-        lines.append(
-            "%s %s (%s) SKILL.md %d bytes/%d lines%s"
-            % (skill_key, version, meta["file"], size, line_count, extra)
-        )
-        adapt_quickstart(quick_source, skill_key)
+            skill_md = read_text(
+                os.path.join(
+                    REPO_ROOT, SKILLS[skill_key]["skill_dir"], SOURCE_SKILL_NAME
+                ),
+                SOURCE_SKILL_NAME,
+            )
+            validate_source_skill_md(skill_key, skill_md, manifest, meta, version)
+            _self_check_metadata(skill_key, skill_md, manifest, meta, version)
+            size, line_count = assert_skill_md_budget(skill_md)
+            row = manifest["skills"][skill_key]
+            extra = ""
+            if skill_key == "ledger-converter":
+                extra = " fixed_adapters=%d third_party=%d" % (
+                    len(row["fixed_adapters"]),
+                    len(row["third_party_sources"]),
+                )
+            lines.append(
+                "%s %s (%s) SKILL.md %d bytes/%d lines%s"
+                % (skill_key, version, meta["file"], size, line_count, extra)
+            )
+            adapt_quickstart(quick_source, skill_key)
+            variant_out = os.path.join(work_dir, meta["slug"])
+            variant_zip = os.path.join(work_dir, meta["slug"] + "-skillhub.zip")
+            built = build_skillhub(
+                skill_key, out_dir=variant_out, zip_path=variant_zip, meta_path=meta_path
+            )
+            lines.append(
+                "skillhub %s: %d files, %d bytes, compliance ok, self_test ok"
+                % (skill_key, built["tree_files"], built["tree_bytes"])
+            )
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
     if not os.path.isfile(LICENSE_SRC):
         raise SkillHubError("LICENSE is missing")
-    _self_check_markdown_links()
     lines.append("markdown links: inline/angle/reference/percent-encoded ok")
     lines.append("capability manifest: 8 third-party sources and 2 paths verified")
+    lines.append("skillhub compliance: 42 extensions + keystore, limits and negatives ok")
     return lines
 
 

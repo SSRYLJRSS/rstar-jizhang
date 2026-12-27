@@ -16,6 +16,7 @@ compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；在本�
 
 1. **检查 Python（不自动安装）**：Python 3.8+；没有时先说明并取得明确请求再安装，Skill 不联网、不安装、不 pip。运行 `py -3 --version` 或 `python3 --version`。
 2. **在解压后的 Skill 根目录先跑合成示例**（仓库根把 `scripts` 换成 `skills/rstar-ledger-converter/scripts`；Windows 可用 `py -3` 并把 `/` 换 `\`）：
+   解压包首次使用先运行 `python3 scripts/materialize_examples.py --out examples`（Windows `py -3 scripts\materialize_examples.py --out examples`）物化 9 个合成二进制示例；详情见 onboarding。
 
    ```powershell
    py -3 scripts\self_test.py --root .

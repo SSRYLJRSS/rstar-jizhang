@@ -6,6 +6,7 @@
 # 4) 连续打包两次断言 zip 原始字节确定；用临时嵌套文件/符号链接验证递归复制与拒绝特殊项；
 # 5) 解压后断言 zip 顶层、全量源/包字节对应（仅已知链接改写）、不允许额外文件、SHA256SUMS、
 #    包内链接与规范 sha256（LF，无 CRLF 规范化）、文件集合负例；
+#    包内只含 UTF-8 文本（无 keystore/二进制/SKILL.source.md），共享 SkillHub 合规检查通过；
 # 6) package_skillhub.py 生成确定性目录与 ZIP：两次 ZIP 原始字节 cmp、解压后校验
 #    frontmatter/必填字段/版本/SHA256SUMS/包内链接/self_test、metadata 负例；
 # 7) CRLF 规范 md 负例必须被 verify_spec_sha 与 self_test 拒绝；模板可校验；运行仓库根与解包内 self_test。
@@ -67,7 +68,7 @@ import hashlib, os, sys
 
 FROZEN = {
     "CHANGELOG.md": "a62f1162772ce11152e974232e98d9070e2513e73ae805e08425ebae89f85d43",
-    "README.md": "6a60cba0672886839acb536cb07019aefd75f7b3e070d09adb79bb2ee33ddabb",
+    "README.md": "6c1deab7b16b18193906c0958e4c6847afbdc7db9199654df798b329e9fcc9ec",
     "rule-pack-v1.md": "ba60be4f2a1593efda6061573a6d3264d7d04bcd7ae1d938fe3e3d824c44ec1b",
     "rule-pack-v1.sha256": "bc5f3743aa88cd745c7c225f707d4419b5f891cd5c6f54b0608cf7ee213976e6",
     "examples/minimal.json": "955faba14fedb38f14449f9f3076c2e961ad93b20d2862d563e4a5d60906e4b3",
@@ -113,6 +114,51 @@ for rel, expected in sorted(FROZEN.items()):
         print("FAIL: docs/rules/" + rel + " 摘要偏离冻结基线")
         sys.exit(1)
 print("frozen baseline: %d files ok (v1=9, v2=%d)" % (len(FROZEN), len(FROZEN) - 9))
+PY
+
+# 1b) 合成测试 keystore 只以 base64 文本随包；解码字节必须与原文件一致。
+echo "== synthetic keystore text source"
+"${PY_CMD[@]}" - "$SKILL_DIR" <<'PY' || fail "规则作者合成 keystore 文本来源校验失败"
+import hashlib, importlib.util, os, sys
+
+skill_dir = sys.argv[1]
+legacy = os.path.join(
+    skill_dir, "fixtures", "android-rstar-skill-lab", "lab-debug.keystore"
+)
+if os.path.lexists(legacy):
+    print("FAIL: lab-debug.keystore binary must not be present: " + legacy)
+    sys.exit(1)
+script_path = os.path.join(
+    skill_dir, "fixtures", "android-rstar-skill-lab", "build_apk.py"
+)
+if not os.path.isfile(script_path):
+    print("FAIL: build_apk.py missing")
+    sys.exit(1)
+spec = importlib.util.spec_from_file_location("rstar_lab_build_apk_check", script_path)
+if spec is None or spec.loader is None:
+    print("FAIL: cannot load build_apk.py")
+    sys.exit(1)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+try:
+    data = module.decode_keystore_bytes()
+except module.BuildError as exc:
+    print("FAIL: embedded keystore decode failed: " + str(exc))
+    sys.exit(1)
+expected_sha = "0bbe5127d7c45c0beadcdf3b28fbcdae0d8cd3167e4fb439d3587f7ef258bbf9"
+if len(data) != 2674 or hashlib.sha256(data).hexdigest() != expected_sha:
+    print("FAIL: embedded keystore size/sha256 mismatch")
+    sys.exit(1)
+encoded = module.KEYSTORE_BASE64
+corrupted = ("A" if encoded[0] != "A" else "B") + encoded[1:]
+try:
+    module.decode_keystore_base64(corrupted)
+except module.BuildError:
+    pass
+else:
+    print("FAIL: corrupted keystore base64 was not rejected")
+    sys.exit(1)
+print("synthetic keystore: text-only source, 2674 bytes sha256 ok, corrupted rejected")
 PY
 
 # 2) 静态检查 skills/**/*.md 的相对链接。
@@ -162,7 +208,7 @@ import os, sys
 sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
 import package_skillhub
 
-skill_md = open("skills/rstar-rule-author/SKILL.md", encoding="utf-8").read()
+skill_md = open("skills/rstar-rule-author/SKILL.source.md", encoding="utf-8").read()
 onboarding = open("skills/rstar-rule-author/references/onboarding.md", encoding="utf-8").read()
 troubleshooting = open("skills/rstar-rule-author/references/troubleshooting.md", encoding="utf-8").read()
 tutorial = open("skills/rstar-rule-author/references/authoring-tutorial.md", encoding="utf-8").read()
@@ -173,11 +219,11 @@ def require(condition, message):
         print("FAIL: " + message)
         sys.exit(1)
 
-require("## 0. 第一次使用" in skill_md, "SKILL.md missing 0. 第一次使用")
+require("## 0. 第一次使用" in skill_md, "SKILL.source.md missing 0. 第一次使用")
 links = package_skillhub.markdown_link_targets(skill_md)
-require("references/onboarding.md" in links, "SKILL.md must link references/onboarding.md")
-require("references/troubleshooting.md" in links, "SKILL.md must link references/troubleshooting.md")
-require(all("QUICKSTART.md" not in target for target in links), "source SKILL.md must not link QUICKSTART.md")
+require("references/onboarding.md" in links, "SKILL.source.md must link references/onboarding.md")
+require("references/troubleshooting.md" in links, "SKILL.source.md must link references/troubleshooting.md")
+require(all("QUICKSTART.md" not in target for target in links), "source SKILL.source.md must not link QUICKSTART.md")
 require("QUICKSTART.md" in onboarding, "onboarding.md must explain packaged QUICKSTART.md")
 for snippet in (
     "validate_rule_pack.py",
@@ -199,7 +245,7 @@ for snippet in ('{"ok":true,"warnings":[]}', '"branches":50', "没有 `PASS`"):
     require(snippet in troubleshooting, "troubleshooting.md missing: " + snippet)
 require('{"ok":true,"warnings":[]}' in quick, "quick-start.md missing exact lint output")
 for rel in (
-    "skills/rstar-rule-author/SKILL.md",
+    "skills/rstar-rule-author/SKILL.source.md",
     "skills/rstar-rule-author/references/onboarding.md",
     "skills/rstar-rule-author/references/troubleshooting.md",
     "skills/rstar-rule-author/references/authoring-tutorial.md",
@@ -520,7 +566,6 @@ required = [
     "fixtures/android-rstar-skill-lab/scenarios.v1.json",
     "fixtures/android-rstar-skill-lab/rules/lab-pack.json",
     "fixtures/android-rstar-skill-lab/build_apk.py",
-    "fixtures/android-rstar-skill-lab/lab-debug.keystore",
     "fixtures/android-rstar-skill-lab/app/src/main/AndroidManifest.xml",
     "fixtures/android-rstar-skill-lab/app/src/main/java/com/rstar/skillfixture/PaySuccessActivity.java",
     "fixtures/android-rstar-skill-lab/app/src/main/java/com/rstar/skillfixture/NoticeDemoActivity.java",
@@ -619,7 +664,7 @@ def expected_rule_package_files():
     expected["v2/rule-pack-v2.sha256"] = open("docs/rules/v2/rule-pack-v2.sha256", "rb").read()
     expected["VERSION"] = open("skills/rstar-rule-author/VERSION", "rb").read()
     expected["LICENSE"] = open("LICENSE", "rb").read()
-    skill_md = open("skills/rstar-rule-author/SKILL.md", encoding="utf-8").read()
+    skill_md = open("skills/rstar-rule-author/SKILL.source.md", encoding="utf-8").read()
     expected["SKILL.md"] = expected_rewrite_links(skill_md, "SKILL.md").encode("utf-8")
     try:
         quick = package_skillhub.adapt_quickstart(
@@ -662,6 +707,36 @@ try:
     verify_package_contents(pkg_root)
 except (PackageMismatch, package_skillhub.SkillHubError) as exc:
     fail(str(exc))
+try:
+    package_skillhub.validate_skillhub_tree(pkg_root, require_frontmatter=False)
+except package_skillhub.SkillHubError as exc:
+    fail("包内文本/禁止文件合规检查失败：" + str(exc))
+
+compliance_neg = os.path.join(unpack_dir, "compliance-negative")
+if os.path.isdir(compliance_neg):
+    shutil.rmtree(compliance_neg)
+shutil.copytree(pkg_root, compliance_neg)
+for neg_kind, neg_rel, neg_bytes in (
+    ("keystore", "fixtures/probe.keystore", b"not-a-real-key\n"),
+    ("binary-ext", "scripts/probe.zip", b"PK\x03\x04text-lookalike\n"),
+    ("source-skill", "SKILL.source.md", b"---\nname: x\n---\n"),
+    ("source-link", "references/guide.md", b"[x](../SKILL.source.md)\n"),
+    ("empty-file", "references/empty.md", b""),
+):
+    target = os.path.join(compliance_neg, *neg_rel.split("/"))
+    parent = os.path.dirname(target)
+    if not os.path.isdir(parent):
+        os.makedirs(parent)
+    with open(target, "wb") as handle:
+        handle.write(neg_bytes)
+    try:
+        package_skillhub.validate_skillhub_tree(compliance_neg, require_frontmatter=False)
+    except package_skillhub.SkillHubError:
+        pass
+    else:
+        fail("compliance negative was not rejected: " + neg_kind)
+    os.remove(target)
+print("package content compliance and negatives: ok")
 
 neg_root = os.path.join(unpack_dir, "extra-file-negative")
 if os.path.isdir(neg_root):
@@ -995,7 +1070,7 @@ for rel in ("LICENSE", "README.md", "QUICKSTART.md", "references/SOURCES.md", "S
 
 skill_md = open(os.path.join(unpacked_root, "SKILL.md"), encoding="utf-8").read()
 fields = package_skillhub.parse_frontmatter_fields(skill_md)
-source_md = open(os.path.join("skills", "rstar-rule-author", "SKILL.md"), encoding="utf-8").read()
+source_md = open(os.path.join("skills", "rstar-rule-author", "SKILL.source.md"), encoding="utf-8").read()
 source_fields = package_skillhub.parse_frontmatter_fields(source_md)
 package_skillhub.validate_skillhub_skill_md("rule-author", skill_md, meta, version, manifest)
 package_skillhub.validate_source_skill_md("rule-author", source_md, manifest, meta, version)

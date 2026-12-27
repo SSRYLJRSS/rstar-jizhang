@@ -32,6 +32,17 @@ lock.mdb
 .env
 app/android/local.properties
 
+# Skill 示例物化产物只在本机运行，不入库
+skills/rstar-ledger-converter/examples/legacy-fixtures/rstar-legacy-6sheet-refund.xlsx
+skills/rstar-ledger-converter/examples/legacy-fixtures/rstar-legacy-6sheet.xlsx
+skills/rstar-ledger-converter/examples/photo-package-export-sample.zip
+skills/rstar-ledger-converter/examples/photo-package-sample.zip
+skills/rstar-ledger-converter/examples/photos-sample/receipt-1.png
+skills/rstar-ledger-converter/examples/photos-sample/receipt-2.jpg
+skills/rstar-ledger-converter/examples/photos-sample/receipt-3.webp
+skills/rstar-ledger-converter/examples/sample-ledger-v2.xlsx
+skills/rstar-ledger-converter/examples/sample-ledger.xlsx
+
 # 只读参考与反编译产物（体积大、不可信，不入库）
 /reference/
 # Flutter 构建与 IDE 产物

@@ -302,7 +302,7 @@ python3 scripts/package_skillhub.py --check
 
 打包器行为：临时目录顶层固定 `rstar-rule-author/`；逐字节复制 `docs/rules/rule-pack-v1.md` →
 `references/rule-pack-v1.md` 与 `rule-pack-v1.sha256` → `references/rule-pack-v1.sha256`（无头注、无改写），
-复制 `examples/`、`test-vectors/`、`scripts/`、`templates/`、`fixtures/`（含合成 Android 测试 App、清单与 canonical 规则）、`references/`（含 `onboarding.md`、`troubleshooting.md`）、`SKILL.md`（仓库
+复制 `examples/`、`test-vectors/`、`scripts/`、`templates/`、`fixtures/`（含合成 Android 测试 App、清单与 canonical 规则）、`references/`（含 `onboarding.md`、`troubleshooting.md`）、仓库源 Skill 说明（打包为包内 `SKILL.md`；仓库
 `../../docs/rules/` 链接改为包内本地相对链接，其他内容不改）、`VERSION`、`LICENSE`、`README.md`、
 `QUICKSTART.md`（快速上手页，相对链接改写为包内路径或仓库地址）；生成 `references/SOURCES.md` 与覆盖全部文件
 （除自身外）的 `SHA256SUMS`

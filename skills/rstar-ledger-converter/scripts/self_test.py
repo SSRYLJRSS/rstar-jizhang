@@ -8,6 +8,7 @@ import ast
 import base64
 import csv
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -38,6 +39,7 @@ import convert_legacy_common  # noqa: E402
 import convert_rstar_legacy_csv  # noqa: E402
 import convert_rstar_legacy_xlsx  # noqa: E402
 import import_key  # noqa: E402
+import materialize_examples  # noqa: E402
 
 FORBIDDEN_IMPORTS = frozenset((
     "urllib",
@@ -130,6 +132,13 @@ def _run_cli(main_fn, args, stdin_text=None):
     finally:
         sys.stdout, sys.stderr, sys.stdin = old_out, old_err, old_in
     return rc, buf_out.getvalue(), buf_err.getvalue()
+
+
+def _example_path(layout, rel):
+    parts = rel.replace("\\", "/").split("/")
+    if parts and parts[0] == "examples":
+        return os.path.join(layout["examples_dir"], *parts[1:])
+    return os.path.join(layout["skill_dir"], *parts)
 
 
 def _sha256_bytes(data):
@@ -288,9 +297,123 @@ def test_ast_purity(layout):
     return checked
 
 
+def test_materialize_examples_unit(layout):
+    source_script = os.path.join(
+        layout["skill_dir"], "scripts", "materialize_examples.py"
+    )
+    tmp = tempfile.mkdtemp(prefix="rstar-materialize-selftest-")
+    try:
+        scripts_dir = os.path.join(tmp, "scripts")
+        source_examples = os.path.join(tmp, "examples")
+        os.makedirs(scripts_dir)
+        os.makedirs(source_examples)
+        shutil.copyfile(
+            source_script, os.path.join(scripts_dir, "materialize_examples.py")
+        )
+        text_rel = "probe.txt"
+        text_bytes = b"synthetic materializer probe\n"
+        with open(os.path.join(source_examples, text_rel), "wb") as handle:
+            handle.write(text_bytes)
+        spec = importlib.util.spec_from_file_location(
+            "rstar_materialize_selftest",
+            os.path.join(scripts_dir, "materialize_examples.py"),
+        )
+        _assert(spec is not None and spec.loader is not None, "cannot load materializer unit fixture")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _assert(
+            len(module.BINARY_EXAMPLES) == 9,
+            "materializer must expose exactly 9 binary fixtures",
+        )
+
+        same_first = module.materialize(source_examples)
+        _assert(
+            same_first["same_dir"] is True and same_first["text_copied"] == 0,
+            "same-dir materialization must treat text examples as a no-op",
+        )
+        _assert(
+            same_first["written"] == 9 and same_first["skipped"] == 0,
+            "same-dir materialization must write all 9 binaries on first run",
+        )
+        same_second = module.materialize(source_examples)
+        _assert(
+            same_second["same_dir"] is True
+            and same_second["written"] == 0
+            and same_second["skipped"] == 9,
+            "same-dir materialization must be idempotent on second run",
+        )
+        with open(os.path.join(source_examples, text_rel), "rb") as handle:
+            _assert(handle.read() == text_bytes, "same-dir materialization changed text example")
+        _assert(
+            not os.path.exists(os.path.join(source_examples, "examples")),
+            "same-dir materialization must not create examples/examples",
+        )
+        for rel, (expected_sha, expected_size, _encoded) in sorted(
+            module.BINARY_EXAMPLES.items()
+        ):
+            path = os.path.join(source_examples, *rel.split("/"))
+            with open(path, "rb") as handle:
+                data = handle.read()
+            _assert(len(data) == expected_size, "materialized binary size mismatch: " + rel)
+            _assert(
+                _sha256_bytes(data) == expected_sha,
+                "materialized binary sha256 mismatch: " + rel,
+            )
+
+        other_examples = os.path.join(tmp, "other-examples")
+        other_first = module.materialize(other_examples)
+        _assert(
+            other_first["same_dir"] is False
+            and other_first["text_copied"] == 1
+            and other_first["written"] == 10
+            and other_first["skipped"] == 0,
+            "different-dir materialization must copy text and write 9 binaries",
+        )
+        with open(os.path.join(other_examples, text_rel), "rb") as handle:
+            _assert(handle.read() == text_bytes, "different-dir text example copy mismatch")
+        _assert(
+            not os.path.exists(os.path.join(other_examples, "examples")),
+            "--out is the examples root and must not create examples/examples",
+        )
+        other_second = module.materialize(other_examples)
+        _assert(
+            other_second["written"] == 0 and other_second["skipped"] == 10,
+            "different-dir materialization must be idempotent",
+        )
+
+        with open(os.path.join(other_examples, text_rel), "wb") as handle:
+            handle.write(b"different text\n")
+        try:
+            module.materialize(other_examples)
+        except module.MaterializeError:
+            pass
+        else:
+            _assert(False, "materializer must reject conflicting existing text bytes")
+        with open(os.path.join(other_examples, text_rel), "wb") as handle:
+            handle.write(text_bytes)
+
+        binary_rel = sorted(module.BINARY_EXAMPLES)[0]
+        binary_path = os.path.join(other_examples, *binary_rel.split("/"))
+        with open(binary_path, "wb") as handle:
+            handle.write(b"different binary\n")
+        try:
+            module.materialize(other_examples)
+        except module.MaterializeError:
+            pass
+        else:
+            _assert(False, "materializer must reject conflicting existing binary bytes")
+        parsed, error = module.parse_args(["--out", "examples"])
+        _assert(parsed == "examples" and error is None, "materializer --out parsing failed")
+        _parsed_missing, missing_error = module.parse_args([])
+        _assert(missing_error is not None, "materializer must require --out")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return 1
+
+
 def test_templates_and_examples(layout):
     skill_dir = layout["skill_dir"]
-    ctx_path = os.path.join(skill_dir, "examples", "sample-ledger-context.json")
+    ctx_path = os.path.join(layout["examples_dir"], "sample-ledger-context.json")
     template_ctx = os.path.join(skill_dir, "templates", "book-context.v1.json")
     _assert(os.path.isfile(ctx_path), "missing examples/sample-ledger-context.json")
     _assert(os.path.isfile(template_ctx), "missing templates/book-context.v1.json")
@@ -316,7 +439,7 @@ def test_templates_and_examples(layout):
         os.path.join("examples", "sample-ledger-v2.csv"),
         os.path.join("examples", "sample-ledger-v2.xlsx"),
     ):
-        full = os.path.join(skill_dir, rel)
+        full = _example_path(layout, rel)
         _assert(os.path.isfile(full), "missing file: " + rel)
         args = [full, "--ledger-context", ctx_path, "--json"]
         rc, out, err = _run_cli(validate_ledger_table.main, args)
@@ -336,8 +459,8 @@ def test_templates_and_examples(layout):
         (("examples", "sample-ledger.csv"), ("examples", "sample-ledger.xlsx")),
         (("examples", "sample-ledger-v2.csv"), ("examples", "sample-ledger-v2.xlsx")),
     ):
-        csv_path = os.path.join(skill_dir, *csv_rel)
-        xlsx_path = os.path.join(skill_dir, *xlsx_rel)
+        csv_path = _example_path(layout, "/".join(csv_rel))
+        xlsx_path = _example_path(layout, "/".join(xlsx_rel))
         _cfmt, chdr, crows, _cleg = ledger_common.read_tabular_file(csv_path)
         _xfmt, xhdr, xrows, _xleg = ledger_common.read_tabular_file(xlsx_path)
         _assert(chdr == xhdr, "sample CSV and XLSX headers differ")
@@ -489,9 +612,9 @@ def test_v2_vectors(layout):
 def test_v2_security_and_cli(layout):
     checks = 0
     skill_dir = layout["skill_dir"]
-    ctx_path = os.path.join(skill_dir, "examples", "sample-ledger-context.json")
-    v2_csv = os.path.join(skill_dir, "examples", "sample-ledger-v2.csv")
-    v1_csv = os.path.join(skill_dir, "examples", "sample-ledger.csv")
+    ctx_path = os.path.join(layout["examples_dir"], "sample-ledger-context.json")
+    v2_csv = os.path.join(layout["examples_dir"], "sample-ledger-v2.csv")
+    v1_csv = os.path.join(layout["examples_dir"], "sample-ledger.csv")
     tmp = tempfile.mkdtemp(prefix="rstar-v2-selftest-")
     try:
         unknown_csv = os.path.join(tmp, "unknown-v3.csv")
@@ -1980,9 +2103,9 @@ def _exec_display_case(case, _work_dir):
 
 
 def _exec_fixture_case(case, layout, _work_dir):
-    path = os.path.join(layout["skill_dir"], *case["path"].split("/"))
+    path = _example_path(layout, case["path"])
     _assert(os.path.isfile(path), "vector %s: missing fixture %s" % (case["id"], case["path"]))
-    ctx_path = os.path.join(layout["skill_dir"], "examples", "sample-ledger-context.json")
+    ctx_path = os.path.join(layout["examples_dir"], "sample-ledger-context.json")
     result = validate_photo_package.validate_photo_package_file(path, ledger_common.load_strict_context(ctx_path))
     _assert(result["ok"], "vector %s: fixture invalid: %s" % (case["id"], result["errors"]))
     entries, _infos = _read_zip_dict(path)
@@ -2050,12 +2173,12 @@ def test_photo_vectors(layout):
 def test_photo_examples(layout):
     skill_dir = layout["skill_dir"]
     template = os.path.join(skill_dir, "templates", "photo-mapping-template.csv")
-    mapping = os.path.join(skill_dir, "examples", "photo-mapping-sample.csv")
-    photos_dir = os.path.join(skill_dir, "examples", "photos-sample")
-    ledger = os.path.join(skill_dir, "examples", "sample-ledger.csv")
-    ctx_path = os.path.join(skill_dir, "examples", "sample-ledger-context.json")
-    sample_zip = os.path.join(skill_dir, "examples", "photo-package-sample.zip")
-    export_sample_zip = os.path.join(skill_dir, "examples", "photo-package-export-sample.zip")
+    mapping = os.path.join(layout["examples_dir"], "photo-mapping-sample.csv")
+    photos_dir = os.path.join(layout["examples_dir"], "photos-sample")
+    ledger = os.path.join(layout["examples_dir"], "sample-ledger.csv")
+    ctx_path = os.path.join(layout["examples_dir"], "sample-ledger-context.json")
+    sample_zip = os.path.join(layout["examples_dir"], "photo-package-sample.zip")
+    export_sample_zip = os.path.join(layout["examples_dir"], "photo-package-export-sample.zip")
     for path in (template, mapping, ctx_path, sample_zip, export_sample_zip):
         _assert(os.path.isfile(path), "missing photo example file: " + os.path.basename(path))
     for name in ("receipt-1.png", "receipt-2.jpg", "receipt-3.webp"):
@@ -2289,9 +2412,8 @@ def _strict_sample_row(account="示例银行卡", group="餐饮", category="咖�
 
 
 def test_strict_context_enforcement(layout):
-    skill_dir = layout["skill_dir"]
-    sample_csv = os.path.join(skill_dir, "examples", "sample-ledger.csv")
-    sample_zip = os.path.join(skill_dir, "examples", "photo-package-sample.zip")
+    sample_csv = os.path.join(layout["examples_dir"], "sample-ledger.csv")
+    sample_zip = os.path.join(layout["examples_dir"], "photo-package-sample.zip")
     ctx_fixture = _strict_context_fixture()
     missing_json = (
         '{"ok":false,"mode":"strict_context","deliverable":false,'
@@ -3438,7 +3560,7 @@ def test_import_source_normalization(layout):
         steps += 1
 
         # Legacy six-sheet XLSX normalizes numeric date cells with date style.
-        fixture_path = os.path.join(skill_dir, "examples", "legacy-fixtures", "rstar-legacy-6sheet.xlsx")
+        fixture_path = os.path.join(layout["examples_dir"], "legacy-fixtures", "rstar-legacy-6sheet.xlsx")
         with open(fixture_path, "rb") as handle:
             fixture_raw = handle.read()
         pairs = _zip_pairs(fixture_raw)
@@ -4737,7 +4859,7 @@ def test_import_vectors_cli(layout):
         # literal cell text: strict validation/verify pass, no formula tags, no h1.
         rt = data.get("formula_roundtrip")
         _assert(isinstance(rt, dict), "missing formula_roundtrip vectors")
-        fixture_path = os.path.join(skill_dir, *rt["fixture"].split("/"))
+        fixture_path = _example_path(layout, rt["fixture"])
         _assert(os.path.isfile(fixture_path), "missing formula expected CSV fixture")
         with open(fixture_path, "rb") as handle:
             fixture_raw = handle.read()
@@ -4925,11 +5047,12 @@ def test_import_vectors_cli(layout):
 
 def test_mapping_flow(layout):
     skill_dir = layout["skill_dir"]
+    examples_dir = layout["examples_dir"]
     tmp = tempfile.mkdtemp(prefix="rstar-mapping-flow-selftest-")
     try:
-        source_path = os.path.join(skill_dir, "examples", "third-party-synthetic", "qianji.csv")
-        draft_path = os.path.join(skill_dir, "examples", "third-party-synthetic", "qianji.mapping.draft.json")
-        ctx_path = os.path.join(skill_dir, "examples", "sample-ledger-context.json")
+        source_path = os.path.join(examples_dir, "third-party-synthetic", "qianji.csv")
+        draft_path = os.path.join(examples_dir, "third-party-synthetic", "qianji.mapping.draft.json")
+        ctx_path = os.path.join(examples_dir, "sample-ledger-context.json")
         with open(draft_path, "r", encoding="utf-8") as handle:
             draft = json.load(handle)
         _assert(draft.get("status") == "draft" and draft.get("confirmations") == [], "example draft must be draft without confirmations")
@@ -5167,8 +5290,8 @@ def test_mapping_flow(layout):
         _assert(rc == 1 and _last_json_line(out)["errors"][0]["code"] == "mapping_incomplete", "missing source_header_row must fail")
 
         # Second synthetic flow: WeChat fixture exercises constants, symbol cleanup and refund exclusion.
-        wx_source = os.path.join(skill_dir, "examples", "third-party-synthetic", "wechat-pay.csv")
-        wx_draft = os.path.join(skill_dir, "examples", "third-party-synthetic", "wechat-pay.mapping.draft.json")
+        wx_source = os.path.join(examples_dir, "third-party-synthetic", "wechat-pay.csv")
+        wx_draft = os.path.join(examples_dir, "third-party-synthetic", "wechat-pay.mapping.draft.json")
         with open(wx_draft, "r", encoding="utf-8") as handle:
             wx_draft_obj = json.load(handle)
         rc, preview, err = _run_cli(safe_convert.main, [
@@ -5538,7 +5661,7 @@ def test_legacy_adapters(layout):
         data = json.load(handle)
     _assert(data.get("schema") == "rstar-legacy-adapter-cases.v1", "legacy adapter vector schema mismatch")
     ctx_rel = data.get("strict_context", "examples/sample-ledger-context.json")
-    ctx_path = os.path.join(skill_dir, *ctx_rel.split("/"))
+    ctx_path = _example_path(layout, ctx_rel)
     _assert(os.path.isfile(ctx_path), "missing legacy adapter strict context fixture")
     with open(ctx_path, "rb") as handle:
         ctx_raw = handle.read()
@@ -5610,8 +5733,8 @@ def test_legacy_adapters(layout):
             _assert(module is not None, "unknown adapter in vector: " + case["adapter"])
             src_rel = case["source"]
             exp_rel = case["expected_csv"]
-            src_path = os.path.join(skill_dir, *src_rel.split("/"))
-            exp_path = os.path.join(skill_dir, *exp_rel.split("/"))
+            src_path = _example_path(layout, src_rel)
+            exp_path = _example_path(layout, exp_rel)
             _assert(os.path.isfile(src_path), "missing legacy fixture: " + src_rel)
             _assert(os.path.isfile(exp_path), "missing legacy expected output: " + exp_rel)
             with open(src_path, "rb") as handle:
@@ -6214,7 +6337,7 @@ def test_account_init(layout):
         os.path.join("templates", "book-context.v1.json"),
         os.path.join("examples", "sample-ledger-context.json"),
     ):
-        ctx_obj = ledger_common.load_strict_context(os.path.join(skill_dir, ctx_rel))
+        ctx_obj = ledger_common.load_strict_context(_example_path(layout, ctx_rel.replace(os.sep, "/")))
         result = validate_account_init.validate_account_init_file(template_path, ctx_obj)
         _assert(
             result["ok"] is True
@@ -6261,7 +6384,7 @@ def test_account_init(layout):
             elif not case.get("input_missing"):
                 if "content_source" in case:
                     source_rel = case["content_source"].split("/")
-                    source_path = os.path.join(skill_dir, *source_rel)
+                    source_path = _example_path(layout, "/".join(source_rel))
                     with open(source_path, "rb") as handle:
                         payload_bytes = handle.read()
                 elif "content_base64" in case:
@@ -6387,7 +6510,7 @@ def test_account_init(layout):
             rc == 2 and out == "" and "error: unknown option" in err,
             "account init usage error with --json must stay on stderr",
         )
-        valid_ctx_path = os.path.join(skill_dir, "examples", "sample-ledger-context.json")
+        valid_ctx_path = os.path.join(layout["examples_dir"], "sample-ledger-context.json")
         rc, out, err = _run_cli(
             validate_account_init.main, [template_path, "--ledger-context"]
         )
@@ -6538,37 +6661,48 @@ def main(argv):
         sys.stderr.write("error: cannot detect repo root or packaged skill root\n")
         return 2
 
+    examples_tmp = tempfile.mkdtemp(prefix="rstar-examples-selftest-")
+    layout["examples_dir"] = examples_tmp
     try:
-        digest, photo_digest, v2_digest, photo_v2_digest = test_spec_checksum(layout)
-        n_scripts = test_ast_purity(layout)
-        n_samples = test_templates_and_examples(layout)
-        n_vectors = test_vectors(layout) + test_v2_vectors(layout)
-        n_security = (
-            test_xlsx_security_and_legacy()
-            + test_import_source_normalization(layout)
-            + test_import_vectors_extra(layout)
-            + test_v2_security_and_cli(layout)
-        )
-        n_rt = test_roundtrip_and_desensitization()
-        n_strict = test_strict_context_enforcement(layout)
-        n_wizard = test_make_book_context()
-        n_safe = (
-            test_safe_convert(layout)
-            + test_mapping_flow(layout)
-            + test_third_party_header_vectors(layout)
-            + test_missing_items_and_mapping_normalization(layout)
-            + test_import_vectors_cli(layout)
-        )
-        n_legacy = test_legacy_adapters(layout)
-        n_photo_examples = test_photo_examples(layout)
-        n_photo_vectors = test_photo_vectors(layout)
-        n_account_vectors = test_account_init(layout)
-    except TestFailure as exc:
-        sys.stderr.write("FAIL: " + str(exc) + "\n")
-        return 1
-    except Exception as exc:
-        sys.stderr.write("ERROR: unexpected test exception: %s\n" % type(exc).__name__)
-        return 1
+        try:
+            materialize_examples.materialize(examples_tmp)
+        except materialize_examples.MaterializeError as exc:
+            sys.stderr.write("FAIL: " + str(exc) + "\n")
+            return 1
+        try:
+            digest, photo_digest, v2_digest, photo_v2_digest = test_spec_checksum(layout)
+            n_scripts = test_ast_purity(layout)
+            test_materialize_examples_unit(layout)
+            n_samples = test_templates_and_examples(layout)
+            n_vectors = test_vectors(layout) + test_v2_vectors(layout)
+            n_security = (
+                test_xlsx_security_and_legacy()
+                + test_import_source_normalization(layout)
+                + test_import_vectors_extra(layout)
+                + test_v2_security_and_cli(layout)
+            )
+            n_rt = test_roundtrip_and_desensitization()
+            n_strict = test_strict_context_enforcement(layout)
+            n_wizard = test_make_book_context()
+            n_safe = (
+                test_safe_convert(layout)
+                + test_mapping_flow(layout)
+                + test_third_party_header_vectors(layout)
+                + test_missing_items_and_mapping_normalization(layout)
+                + test_import_vectors_cli(layout)
+            )
+            n_legacy = test_legacy_adapters(layout)
+            n_photo_examples = test_photo_examples(layout)
+            n_photo_vectors = test_photo_vectors(layout)
+            n_account_vectors = test_account_init(layout)
+        except TestFailure as exc:
+            sys.stderr.write("FAIL: " + str(exc) + "\n")
+            return 1
+        except Exception as exc:
+            sys.stderr.write("ERROR: unexpected test exception: %s\n" % type(exc).__name__)
+            return 1
+    finally:
+        shutil.rmtree(examples_tmp, ignore_errors=True)
 
     sys.stdout.write("standard-ledger-v1.md sha256: %s\n" % digest)
     sys.stdout.write("photo-package-v1.md sha256: %s\n" % photo_digest)

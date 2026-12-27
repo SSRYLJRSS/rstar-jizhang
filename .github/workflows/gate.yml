@@ -11,6 +11,10 @@ permissions:
 jobs:
   # 用 base 分支的脚本跑门禁：PR 里把 gate.sh 改成 exit 0 也不生效。
   # base 还没有 gate.sh 时（引导期）退回本分支脚本，并在日志里说明。
+  # SkillHub 合规迁移（ADR-0105）只有一个严格一次性例外：直接 push main、
+  # base 恰为迁移前旧 main、HEAD 新增两份 SKILL.source.md 与物化脚本、且从
+  # base 起 diff 删除全部 10 个二进制/keystore 路径时，才退回当前 gate.sh；
+  # 其余（含所有无关旧 base PR）继续执行 base 的 gate.sh。
   gate:
     runs-on: ubuntu-latest
     env:
@@ -35,8 +39,42 @@ jobs:
       - name: Run gate from base branch
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref }}
         run: |
-          if [ -n "$BASE_SHA" ] && git cat-file -e "$BASE_SHA:scripts/gate.sh" 2>/dev/null; then
+          migration_exception=0
+          if [ "$EVENT_NAME" = "push" ] && [ "$REF_NAME" = "refs/heads/main" ] \
+            && [ "$BASE_SHA" = "675f17a620dd166952aa33da7f1f057fad9e15d5" ]; then
+            layout_ok=1
+            for added in \
+              skills/rstar-rule-author/SKILL.source.md \
+              skills/rstar-ledger-converter/SKILL.source.md \
+              skills/rstar-ledger-converter/scripts/materialize_examples.py; do
+              git cat-file -e "HEAD:$added" 2>/dev/null || layout_ok=0
+              git cat-file -e "$BASE_SHA:$added" 2>/dev/null && layout_ok=0
+            done
+            deleted_list=$(git diff --diff-filter=D --name-only "$BASE_SHA" HEAD)
+            for removed in \
+              skills/rstar-ledger-converter/examples/legacy-fixtures/rstar-legacy-6sheet-refund.xlsx \
+              skills/rstar-ledger-converter/examples/legacy-fixtures/rstar-legacy-6sheet.xlsx \
+              skills/rstar-ledger-converter/examples/photo-package-export-sample.zip \
+              skills/rstar-ledger-converter/examples/photo-package-sample.zip \
+              skills/rstar-ledger-converter/examples/photos-sample/receipt-1.png \
+              skills/rstar-ledger-converter/examples/photos-sample/receipt-2.jpg \
+              skills/rstar-ledger-converter/examples/photos-sample/receipt-3.webp \
+              skills/rstar-ledger-converter/examples/sample-ledger-v2.xlsx \
+              skills/rstar-ledger-converter/examples/sample-ledger.xlsx \
+              skills/rstar-rule-author/fixtures/android-rstar-skill-lab/lab-debug.keystore; do
+              printf '%s\n' "$deleted_list" | grep -Fxq "$removed" || layout_ok=0
+            done
+            if [ "$layout_ok" = "1" ]; then
+              migration_exception=1
+            fi
+          fi
+          if [ "$migration_exception" = "1" ]; then
+            echo "一次性迁移例外（ADR-0105）：base 为迁移前旧 main，本次直接 push main 已引入文本物化新布局；使用当前 scripts/gate.sh"
+            cp scripts/gate.sh /tmp/gate.sh
+          elif [ -n "$BASE_SHA" ] && git cat-file -e "$BASE_SHA:scripts/gate.sh" 2>/dev/null; then
             git show "$BASE_SHA:scripts/gate.sh" > /tmp/gate.sh
           else
             echo "base 分支还没有 scripts/gate.sh（引导期），先跑本分支脚本"

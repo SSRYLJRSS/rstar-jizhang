@@ -6,6 +6,8 @@
 
 import ast
 import base64
+import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -1750,6 +1752,54 @@ def run_v2_examples_and_skill_assets(root, kind):
     return (len(example_names), len(template_names), len(fixture_names))
 
 
+def test_keystore_fixture(root, kind):
+    # The synthetic lab keystore is embedded as base64 in build_apk.py; verify
+    # the decoded bytes match the original SHA-256/size and that a corrupted
+    # constant is rejected, without needing an Android SDK or JDK.
+    skill_dir = _skill_dir(root, kind)
+    script_path = os.path.join(
+        skill_dir, "fixtures", "android-rstar-skill-lab", "build_apk.py"
+    )
+    if not os.path.isfile(script_path):
+        fail_and_exit("keystore: build_apk_missing")
+    legacy_path = os.path.join(
+        skill_dir, "fixtures", "android-rstar-skill-lab", "lab-debug.keystore"
+    )
+    if os.path.lexists(legacy_path):
+        fail_and_exit("keystore: binary_file_present")
+    spec = importlib.util.spec_from_file_location("rstar_lab_build_apk", script_path)
+    if spec is None or spec.loader is None:
+        fail_and_exit("keystore: build_apk_unloadable")
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        fail_and_exit("keystore: build_apk_load_failed")
+    try:
+        data = module.decode_keystore_bytes()
+    except module.BuildError:
+        fail_and_exit("keystore: decode_failed")
+    if len(data) != module.KEYSTORE_SIZE:
+        fail_and_exit("keystore: size_mismatch")
+    if hashlib.sha256(data).hexdigest() != module.KEYSTORE_SHA256:
+        fail_and_exit("keystore: sha_mismatch")
+    encoded = base64.b64encode(data).decode("ascii")
+    corrupted = ("A" if encoded[0] != "A" else "B") + encoded[1:]
+    try:
+        module.decode_keystore_base64(corrupted)
+    except module.BuildError:
+        pass
+    else:
+        fail_and_exit("keystore: corrupted_constant_not_rejected")
+    try:
+        module.decode_keystore_base64("not-base64!")
+    except module.BuildError:
+        pass
+    else:
+        fail_and_exit("keystore: invalid_base64_not_rejected")
+    return 1
+
+
 def main(argv):
     explicit_root = None
     show_v2 = False
@@ -1787,6 +1837,7 @@ def main(argv):
     v2_info = run_v2_validation_if_present(root, kind)
     v2_sim_info = run_v2_simulation_if_present(root, kind)
     run_v2_examples_and_skill_assets(root, kind)
+    test_keystore_fixture(root, kind)
 
     write_stdout("rule-pack-v1.md sha256: " + digest)
     write_stdout("validation: %d cases" % len(validation_cases))

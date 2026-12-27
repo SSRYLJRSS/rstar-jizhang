@@ -4,6 +4,7 @@
 # with skills/rstar-ledger-converter/references/), copies the non-frozen account-init spec
 # byte-identically, generates references/SOURCES.md and SHA256SUMS, and verifies spec
 # SHA-256 checksums (v1, photo v1, photo v2, v2) before packaging.
+# The repository source SKILL.source.md is written as the package root SKILL.md.
 
 import hashlib
 import os
@@ -38,6 +39,7 @@ from ledger_common import (  # noqa: E402
     verify_spec_sha,
     verify_v2_spec_sha,
 )
+import materialize_examples  # noqa: E402
 
 TOP_NAME = "rstar-ledger-converter"
 ACCOUNT_INIT_SPEC_FILENAME = "rstar-account-init-v1.md"
@@ -64,10 +66,11 @@ def write_bytes(path, data):
         handle.write(data)
 
 
-def copy_tree_files(src_dir, dst_dir, skip_names=()):
+def copy_tree_files(src_dir, dst_dir, transform=None, skip_names=()):
     return package_skillhub.copy_tree_files(
         src_dir,
         dst_dir,
+        transform=transform,
         skip_names=skip_names,
         error_cls=PackageError,
     )
@@ -98,7 +101,16 @@ def build_package(stage_root):
 
     version, version_bytes = load_version()
     write_bytes(os.path.join(root, "VERSION"), version_bytes)
-    write_bytes(os.path.join(root, "SKILL.md"), read_bytes(os.path.join(SKILL_SRC, "SKILL.md")))
+    try:
+        skill_source = read_bytes(
+            os.path.join(SKILL_SRC, "SKILL.source.md")
+        ).decode("utf-8")
+    except UnicodeDecodeError:
+        raise PackageError("SKILL.source.md is not valid UTF-8")
+    skill_output = package_skillhub.rewrite_source_skill_links(
+        skill_source, "SKILL.md"
+    )
+    write_bytes(os.path.join(root, "SKILL.md"), skill_output.encode("utf-8"))
 
     write_bytes(os.path.join(root, "LICENSE"), read_bytes(os.path.join(REPO_ROOT, "LICENSE")))
     quickstart_text = read_bytes(
@@ -122,8 +134,21 @@ def build_package(stage_root):
     )
     write_bytes(os.path.join(root, "README.md"), readme.encode("utf-8"))
 
-    copy_tree_files(os.path.join(SKILL_SRC, "references"), os.path.join(root, "references"))
+    copy_tree_files(
+        os.path.join(SKILL_SRC, "references"),
+        os.path.join(root, "references"),
+        transform=lambda text, rel: package_skillhub.rewrite_source_skill_links(
+            text, "references/" + rel
+        ),
+    )
     copy_tree_files(os.path.join(SKILL_SRC, "templates"), os.path.join(root, "templates"))
+    for rel in sorted(materialize_examples.BINARY_EXAMPLES):
+        if os.path.lexists(os.path.join(SKILL_SRC, "examples", *rel.split("/"))):
+            raise PackageError(
+                "generated binary example must not be committed or packaged: examples/"
+                + rel
+                + " (materialize into a temporary directory instead)"
+            )
     copy_tree_files(os.path.join(SKILL_SRC, "examples"), os.path.join(root, "examples"))
     copy_tree_files(os.path.join(SKILL_SRC, "test-vectors"), os.path.join(root, "test-vectors"))
     copy_tree_files(os.path.join(SKILL_SRC, "scripts"), os.path.join(root, "scripts"))
@@ -227,7 +252,7 @@ def build_package(stage_root):
         "- `references/standard-ledger-v2.sha256` ← `docs/import/standard-ledger-v2.sha256`（SHA-256 `" + v2_digest + "`）",
         "- `references/rstar-account-init-v1.md` ← `docs/import/rstar-account-init-v1.md`（逐字节一致，非冻结账户初始化包规范）",
         "- `references/source-mappings.md` ← `skills/rstar-ledger-converter/references/source-mappings.md`",
-        "- `references/photo-workflow.md` ← `skills/rstar-ledger-converter/references/photo-workflow.md`",
+        "- `references/photo-workflow.md` ← `skills/rstar-ledger-converter/references/photo-workflow.md`（指向仓库源 Skill 说明的链接改写为包内 `../SKILL.md`）",
         "- `references/book-context-v1.md` ← `skills/rstar-ledger-converter/references/book-context-v1.md`",
         "- `references/onboarding.md` ← `skills/rstar-ledger-converter/references/onboarding.md`",
         "- `references/troubleshooting.md` ← `skills/rstar-ledger-converter/references/troubleshooting.md`",
@@ -235,8 +260,8 @@ def build_package(stage_root):
         "- `examples/` ← `skills/rstar-ledger-converter/examples/`（100% 合成数据；含 `legacy-fixtures/` 与 `third-party-synthetic/`）",
         "- `templates/` ← `skills/rstar-ledger-converter/templates/`（100% 合成数据；含 `book-context.v1.json` 与 `rstar-account-init-v1.csv`）",
         "- `test-vectors/` ← `skills/rstar-ledger-converter/test-vectors/`（100% 合成数据；含 v1/v2、photo、account-init、legacy/mapping/third-party 向量）",
-        "- `scripts/` ← `skills/rstar-ledger-converter/scripts/`（Python 3.8+ 纯标准库，零联网；含 v1/v2 校验、账户初始化包校验、h1 导入键助手、固定 legacy 适配器、严格 context 向导与 safe_convert）",
-        "- `SKILL.md` ← `skills/rstar-ledger-converter/SKILL.md`",
+        "- `scripts/` ← `skills/rstar-ledger-converter/scripts/`（Python 3.8+ 纯标准库，零联网；含 v1/v2 校验、账户初始化包校验、h1 导入键助手、固定 legacy 适配器、严格 context 向导、safe_convert 与 9 个合成二进制示例的文本物化脚本）",
+        "- `SKILL.md` ← `skills/rstar-ledger-converter/` 的仓库源 Skill 说明（打包时改名为包内入口 `SKILL.md`）",
         "- `VERSION` ← `skills/rstar-ledger-converter/VERSION`",
         "- `LICENSE` ← 仓库根 `LICENSE`（逐字节原样复制，MITNC-1.0）",
         "- `QUICKSTART.md` ← `docs/skills/quick-start.md`（仅改写相对链接为包内路径或仓库地址）",
@@ -265,6 +290,10 @@ def build_package(stage_root):
         data = read_bytes(os.path.join(root, *rel.split("/")))
         sums.append(hashlib.sha256(data).hexdigest() + "  " + rel)
     write_bytes(os.path.join(root, "SHA256SUMS"), ("\n".join(sums) + "\n").encode("utf-8"))
+    try:
+        package_skillhub.validate_skillhub_tree(root, require_frontmatter=False)
+    except package_skillhub.SkillHubError as exc:
+        raise PackageError(str(exc))
 
     return root, digest, len(all_files) + 1
 

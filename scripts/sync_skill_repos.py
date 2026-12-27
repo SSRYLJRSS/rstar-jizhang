@@ -275,10 +275,18 @@ def validate_staging(root, spec, distribution):
     if support_list not in skill_text:
         raise SyncError("SKILL.md capability list differs from skill-capabilities.json")
 
+    compliance = package_skillhub.validate_skillhub_tree(
+        root,
+        skill_key=spec["key"],
+        meta=dist_meta,
+        manifest=manifest,
+        version=version,
+    )
     sums_entries = package_skillhub.verify_sha256sums(root)
     package_skillhub.verify_markdown_links(root)
     return {
         "files": len(files),
+        "bytes": compliance["bytes"],
         "sha256sums_entries": sums_entries,
     }
 

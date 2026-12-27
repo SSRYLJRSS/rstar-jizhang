@@ -51,7 +51,7 @@
 
 ## Skill 打包与分发
 
-- 仓库源：`skills/rstar-rule-author/`（`SKILL.md`、`VERSION`、`references/`、`templates/`、`scripts/`）；
+- 仓库源：`skills/rstar-rule-author/`（源 Skill 说明、`VERSION`、`references/`、`templates/`、`scripts/`）；
   规范、示例与测试向量的唯一源在 `docs/rules/`，仓库 Skill 源中不提交它们的副本。
 - 打包（仓库根执行，零依赖、不联网）：
 
@@ -62,7 +62,7 @@
 
   产物顶层固定 `rstar-rule-author/`；`references/rule-pack-v1.md` 与 `.sha256` 逐字节复制且无头注；
   `examples/`、`test-vectors/`、`scripts/`、`templates/`、`references/`（含教程、`SOURCES.md`）、`SKILL.md`
-  （仅把 `../../docs/rules/` 链接改为包内本地相对链接）、`VERSION`、`LICENSE`、`README.md`、`QUICKSTART.md`
+  （由仓库源 Skill 说明输出；仅把 `../../docs/rules/` 链接改为包内本地相对链接）、`VERSION`、`LICENSE`、`README.md`、`QUICKSTART.md`
   （快速上手页）、`SHA256SUMS` 一并入包。打包前会校验
   规范 md 的 SHA-256 与 sha 文件一致；`dist/` 已在忽略列表，不提交 zip。
 - 安装：解压 zip，把 `rstar-rule-author/` 目录整体复制到 agent harness 的 skills 目录即可；也可直接运行

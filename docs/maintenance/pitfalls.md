@@ -229,9 +229,15 @@ bash scripts/check-rule-skill.sh
   转换 Skill 已由 item 79-A 升为 `1.1.0`（含 `photo-package-v1` 图文包导入+导出），与规则 `1.0.0`
   一次发布（**79-A 不发布、不建 tag/Release**）。
 - SkillHub frontmatter（`slug`/`version`/`displayName`/`summary`/`license`/`homepage`/`tags`）只在
-  `scripts/package_skillhub.py` 生成的副本里注入；**不要写回仓库源 `skills/**/SKILL.md`**。
-  `python3 scripts/package_skillhub.py --check` 会校验两个 Skill 的元数据、`VERSION` 一致与源 frontmatter
-  不含平台字段；`check-rule-skill.sh`/`check-import-skill.sh` 另有非法 slug、非法 SemVer、版本不一致等负例。
+  `scripts/package_skillhub.py` 生成的副本里注入；仓库源文件是 `skills/**/SKILL.source.md`，
+  打包/独立仓库根写为 `SKILL.md`，**不要写回仓库源 `skills/**/SKILL.source.md`**，也不要在包内留下
+  `SKILL.source.md` 或指向它的链接。
+  `python3 scripts/package_skillhub.py --check` 会校验两个 Skill 的元数据、`VERSION` 一致、源 frontmatter
+  不含平台字段，并在系统临时目录实际构建两个变体后调用唯一共享检查器 `validate_skillhub_tree`
+  （42 个 SkillHub 禁用扩展名含 `.DS_Store` 大小写不敏感 + `.keystore`、junk/禁止名、无链接/越界路径、
+  严格 UTF-8/无 NUL/无零字节文件、≤200 文件、≤10,485,760 B、根 `SKILL.md` 与 frontmatter 等）；
+  `check-rule-skill.sh`/`check-import-skill.sh`/`sync_skill_repos.py` 共用同一检查；源树复制跳过
+  `.pyc`/`__pycache__`，产物/staging 出现即拒绝。
 - 快速上手页唯一源是 `docs/skills/quick-start.md`；两个打包器把它复制为包内 `QUICKSTART.md`，并只改写
   相对链接（本 Skill 文件改为包内路径，另一个 Skill 或仓库其他文档改为 GitHub 地址）。新增/修改快速上手
   里的相对链接时，要确认 `package_skillhub.adapt_quickstart` 能处理；未适配的相对链接会让打包与门禁失败。
@@ -255,7 +261,12 @@ bash scripts/check-rule-skill.sh
   规则包改写 Markdown 里指向 `docs/rules/` 的链接时，按每个文件在包内的实际目录（如 `references/sub/deep`）
   计算相对路径，深层教程链接不会错层。
 - 解包后验证（在包根执行）：`sha256sum -c SHA256SUMS` 与 `python3 scripts/self_test.py --root .`；Windows 上
-  `sha256sum` 用 Git Bash 自带命令。冻结文件（`docs/rules/**`、`docs/import/**`、
+  `sha256sum` 用 Git Bash 自带命令。转换 Skill 解压后首次按教程使用 `examples/...` 命令前，先执行
+  `python3 scripts/materialize_examples.py --out examples` 物化 9 个合成二进制示例（`--out` 是 examples 根，
+  同目录文本复制 no-op、只解码并校验 SHA-256、幂等；不同目录会复制文本示例并解码，目标已有不同字节报错）；
+  仓库内运行请指向仓库外或 `target/` 临时目录（生成路径已 `.gitignore`，不得提交生成二进制）。规则作者的
+  合成测试 keystore 以 base64 内嵌在 `build_apk.py`，构建时只解码到临时 stage 并清理，仓库/包内不携带
+  `.keystore` 二进制。冻结文件（`docs/rules/**`、`docs/import/**`、
   `skills/rstar-ledger-converter/references/standard-ledger-v1.*`）不得改动；门禁固定在 check 脚本里的
   不可变摘要清单先断言基线（`docs/rules/**` 全量 + `standard-ledger-v1.md/.sha256`），再做 `cmp`/全量
   源包字节比较，不能只信同工作树可改的 `.sha256`。链接检查处理内联、尖括号带空格、引用式定义和 URL
@@ -264,7 +275,7 @@ bash scripts/check-rule-skill.sh
 
 ## 9. 带图片账单包 photo-package-v1 工具（item 79-A）
 
-- 规范唯一源是 `docs/import/photo-package-v1.md`（导入 + 导出同一契约），`photo-package-v1.sha256` 记录原始 LF 字节摘要；`skills/rstar-ledger-converter/references/` 下的两份副本必须逐字节一致。`check-import-skill.sh` 先断言 `standard-ledger-v1` 固定基线，再对两份规范做副本 `cmp`、SHA-256 验证（含 CRLF 负例）与包内复核；`gate.sh` 另有 `check-photo-package` 步骤校验示例包。
+- 规范唯一源是 `docs/import/photo-package-v1.md`（导入 + 导出同一契约），`photo-package-v1.sha256` 记录原始 LF 字节摘要；`skills/rstar-ledger-converter/references/` 下的两份副本必须逐字节一致。`check-import-skill.sh` 先断言 `standard-ledger-v1` 固定基线，再对两份规范做副本 `cmp`、SHA-256 验证（含 CRLF 负例）与包内复核；`gate.sh` 另有 `check-photo-package` 步骤，在 `target/` 下受控临时目录物化示例后校验示例包，不向 `skills/*/examples` 写入生成物。
 - Skill 内三个工具（Python 3.8+ 标准库、零联网、只读输入、写输出 ZIP）：
 
   ```sh
@@ -293,7 +304,7 @@ bash scripts/check-rule-skill.sh
   - **`photos/` 零图两形态**：零图包 `photos.csv` 仅表头；`photos/` 目录缺省或存在且为空都合法，不得有文件。
   - **压缩比只查 `photos/**`**：解压 >64 KiB 要求 ≤100:1；合法 `ledger.xlsx` 的 XML 条目压缩比 >100:1 必须通过（自测有夹具）。
   - **去 EXIF/GPS 只是副本**：`--strip-metadata` 不改原图，移除 JPEG APP1 EXIF/XMP、PNG `eXIf`、WebP EXIF/XMP 后按新字节重算 SHA-256；无法安全解析则拒绝。去元数据不等于画面脱敏。
-  - **示例包可复现**：`skills/rstar-ledger-converter/examples/photo-package-sample.zip` 必须能由 `examples/sample-ledger.csv` + `examples/photo-mapping-sample.csv` + `examples/photos-sample/` 确定性重建；改动任一示例输入后要重新生成并提交，`self_test.py` 会逐字节比对。
+  - **示例包可复现（纯文本源）**：`photo-package-sample.zip` 等 9 个二进制示例不提交到仓库，原始字节/摘要内嵌在 `skills/rstar-ledger-converter/scripts/materialize_examples.py`；`self_test.py` 在临时目录物化后逐字节验证示例包可由 `examples/sample-ledger.csv` + `examples/photo-mapping-sample.csv` + `examples/photos-sample/` 确定性重建。改动任一示例输入后要重算并更新内嵌 base64/SHA-256 与测试期望，但不得把生成二进制提交回仓库或打进包。
   - **不要使用真实截图做测试/示例**；云端 AI 读图需用户明确同意，脚本本身零联网。
 
 ## 10. 统一记账面板、时间滚轮与草稿改时间（Item 73 / 89）

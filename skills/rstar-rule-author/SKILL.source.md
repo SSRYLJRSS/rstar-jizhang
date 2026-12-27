@@ -238,7 +238,7 @@ python scripts/package_rule_skill.py
 ```
 
 打包器在临时目录构造顶层 `rstar-rule-author/`，逐字节复制冻结规范 md 与 sha 文件到 `references/`，
-复制 `examples/`、`test-vectors/`、`scripts/`、`templates/`、`fixtures/`（含合成 Android 测试 App、清单与 canonical 规则）、`references/`（含 `onboarding.md`、`troubleshooting.md`）、`SKILL.md`、`VERSION`、
+复制 `examples/`、`test-vectors/`、`scripts/`、`templates/`、`fixtures/`（含合成 Android 测试 App、清单与 canonical 规则）、`references/`（含 `onboarding.md`、`troubleshooting.md`）、仓库源 Skill 说明（打包为包内 `SKILL.md`）、`VERSION`、
 `LICENSE`、`README.md`、`QUICKSTART.md`（快速上手页，链接改写为包内路径或仓库地址），
 生成 `references/SOURCES.md` 与 `SHA256SUMS`，并校验规范 md 的 SHA-256 与 sha 文件一致。`dist/` 不提交。
 发布包版本来自 `VERSION`（SemVer）；SkillHub 变体由 `scripts/package_skillhub.py` 生成，不把平台

@@ -5,10 +5,11 @@
 # 3) 静态检查 skills/rstar-ledger-converter/**/*.md 相对链接（内联/尖括号/引用式定义/URL 编码）及 Python 语法；
 # 4) 连续打包两次断言 zip 原始字节确定；用临时嵌套文件/符号链接验证递归复制与拒绝特殊项；
 # 5) 解压后断言顶层、全量源/包字节对应、不允许额外文件与内容篡改负例、SHA256SUMS、包内链接、规范 sha256；
+#    包内只含文本（无 9 个二进制/无 keystore/SKILL.source.md 残留），再在解压包根同目录物化一次并连续跑两次验幂等；
 # 6) package_skillhub.py 生成确定性目录与 ZIP：两次 ZIP 原始字节 cmp、解压后校验
 #    frontmatter/必填字段/版本/SHA256SUMS/包内链接/self_test、metadata 负例；
 # 7) CRLF 规范 md 负例必须被 verify_spec_sha / verify_v2_spec_sha / verify_photo_spec_sha / verify_photo_v2_spec_sha 与 self_test 拒绝；
-# 8) 校验模板、v1/v2 合成示例、校验 import_key.py 与账户初始化模板/context 缺失负例；运行仓库根与解压包内 self_test.py。
+# 8) 在受控临时目录物化 9 个合成二进制示例（校验 SHA-256 与仓库无生成二进制）后校验模板/v1/v2 示例/photo 示例，校验 import_key.py 与账户初始化模板/context 缺失负例；运行仓库根与解压包内 self_test.py。
 set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 
@@ -208,7 +209,7 @@ import os, sys
 sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
 import package_skillhub
 
-skill_md = open("skills/rstar-ledger-converter/SKILL.md", encoding="utf-8").read()
+skill_md = open("skills/rstar-ledger-converter/SKILL.source.md", encoding="utf-8").read()
 onboarding = open("skills/rstar-ledger-converter/references/onboarding.md", encoding="utf-8").read()
 troubleshooting = open("skills/rstar-ledger-converter/references/troubleshooting.md", encoding="utf-8").read()
 quick = open("docs/skills/quick-start.md", encoding="utf-8").read()
@@ -218,13 +219,18 @@ def require(condition, message):
         print("FAIL: " + message)
         sys.exit(1)
 
-require("## 0. 第一次使用" in skill_md, "SKILL.md missing 0. 第一次使用")
+require("## 0. 第一次使用" in skill_md, "SKILL.source.md missing 0. 第一次使用")
 links = package_skillhub.markdown_link_targets(skill_md)
-require("references/onboarding.md" in links, "SKILL.md must link references/onboarding.md")
-require("references/troubleshooting.md" in links, "SKILL.md must link references/troubleshooting.md")
-require(all("QUICKSTART.md" not in target for target in links), "source SKILL.md must not link QUICKSTART.md")
+require("references/onboarding.md" in links, "SKILL.source.md must link references/onboarding.md")
+require("references/troubleshooting.md" in links, "SKILL.source.md must link references/troubleshooting.md")
+require(all("QUICKSTART.md" not in target for target in links), "source SKILL.source.md must not link QUICKSTART.md")
+require("materialize_examples.py --out examples" in skill_md, "SKILL.source.md must mention materialize_examples.py --out examples")
 require("QUICKSTART.md" in onboarding, "onboarding.md must explain packaged QUICKSTART.md")
 for snippet in (
+    "materialize_examples.py --out examples",
+    "scripts=15",
+    "同一目录",
+    "幂等",
     "make_book_context.py",
     "mapping.draft.json",
     "mapping.confirmed.json",
@@ -310,6 +316,8 @@ source_mappings = open("skills/rstar-ledger-converter/references/source-mappings
 for snippet in ('"mode":"auto"', "rstar-missing-items.v1", "unsupported_encoding", "external_link_forbidden", "too_many_columns", "ambiguous:true", "standard-ledger-v2.md", "import_key.py", "standard_ledger_version_unsupported", "rstar-account-init-v1.md", "validate_account_init.py", "account_export_duplicate_name"):
     require(snippet in source_mappings, "source-mappings.md missing: " + snippet)
 for snippet in (
+    "materialize_examples.py --out examples",
+    "scripts=15",
     '{"ok":true,"warnings":[]}',
     '{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}',
     '{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":7,"total_errors":0,"truncated":false,"errors":[]}',
@@ -328,7 +336,7 @@ for snippet in (
 ):
     require(snippet in quick, "quick-start.md missing: " + snippet)
 for rel in (
-    "skills/rstar-ledger-converter/SKILL.md",
+    "skills/rstar-ledger-converter/SKILL.source.md",
     "skills/rstar-ledger-converter/references/onboarding.md",
     "skills/rstar-ledger-converter/references/troubleshooting.md",
     "skills/rstar-ledger-converter/references/photo-workflow.md",
@@ -567,20 +575,12 @@ required = [
     "templates/photo-mapping-template.csv",
     "templates/rstar-account-init-v1.csv",
     "examples/sample-ledger.csv",
-    "examples/sample-ledger.xlsx",
     "examples/sample-ledger-v2.csv",
-    "examples/sample-ledger-v2.xlsx",
     "examples/sample-ledger-context.json",
     "examples/photo-mapping-sample.csv",
-    "examples/photo-package-sample.zip",
-    "examples/photos-sample/receipt-1.png",
-    "examples/photos-sample/receipt-2.jpg",
-    "examples/photos-sample/receipt-3.webp",
     "examples/legacy-fixtures/rstar-v4-normal.csv",
     "examples/legacy-fixtures/rstar-v4-normal.expected.csv",
-    "examples/legacy-fixtures/rstar-legacy-6sheet.xlsx",
     "examples/legacy-fixtures/rstar-legacy-6sheet.expected.csv",
-    "examples/legacy-fixtures/rstar-legacy-6sheet-refund.xlsx",
     "examples/legacy-fixtures/rstar-legacy-6sheet-refund.expected.csv",
     "examples/third-party-synthetic/README.md",
     "examples/third-party-synthetic/wechat-pay.mapping.draft.json",
@@ -606,6 +606,7 @@ required = [
     "scripts/export_photo_package.py",
     "scripts/validate_photo_package.py",
     "scripts/validate_account_init.py",
+    "scripts/materialize_examples.py",
     "scripts/self_test.py",
 ]
 for rel in required:
@@ -622,7 +623,7 @@ def expect(condition, message):
     if not condition:
         raise PackageMismatch(message)
 
-def collect_tree(src_dir, dst_prefix, expected):
+def collect_tree(src_dir, dst_prefix, expected, transform=None):
     for dirpath, dirnames, filenames in os.walk(src_dir):
         dirnames[:] = sorted(name for name in dirnames if name != "__pycache__")
         for name in sorted(filenames):
@@ -630,11 +631,21 @@ def collect_tree(src_dir, dst_prefix, expected):
                 continue
             full = os.path.join(dirpath, name)
             rel = os.path.relpath(full, src_dir).replace(os.sep, "/")
-            expected[dst_prefix + rel] = open(full, "rb").read()
+            data = open(full, "rb").read()
+            if transform is not None and name.endswith(".md"):
+                data = transform(data.decode("utf-8"), rel).encode("utf-8")
+            expected[dst_prefix + rel] = data
 
 def expected_converter_package_files():
     expected = {}
-    collect_tree("skills/rstar-ledger-converter/references", "references/", expected)
+    collect_tree(
+        "skills/rstar-ledger-converter/references",
+        "references/",
+        expected,
+        transform=lambda text, rel: package_skillhub.rewrite_source_skill_links(
+            text, "references/" + rel
+        ),
+    )
     collect_tree("skills/rstar-ledger-converter/templates", "templates/", expected)
     collect_tree("skills/rstar-ledger-converter/examples", "examples/", expected)
     collect_tree("skills/rstar-ledger-converter/test-vectors", "test-vectors/", expected)
@@ -648,7 +659,12 @@ def expected_converter_package_files():
     expected["references/standard-ledger-v2.md"] = open("docs/import/standard-ledger-v2.md", "rb").read()
     expected["references/standard-ledger-v2.sha256"] = open("docs/import/standard-ledger-v2.sha256", "rb").read()
     expected["references/rstar-account-init-v1.md"] = open("docs/import/rstar-account-init-v1.md", "rb").read()
-    expected["SKILL.md"] = open("skills/rstar-ledger-converter/SKILL.md", "rb").read()
+    skill_source = open(
+        "skills/rstar-ledger-converter/SKILL.source.md", encoding="utf-8"
+    ).read()
+    expected["SKILL.md"] = package_skillhub.rewrite_source_skill_links(
+        skill_source, "SKILL.md"
+    ).encode("utf-8")
     expected["VERSION"] = open("skills/rstar-ledger-converter/VERSION", "rb").read()
     expected["LICENSE"] = open("LICENSE", "rb").read()
     try:
@@ -687,11 +703,25 @@ def verify_package_contents(root):
             os.path.isfile(full) and os.path.getsize(full) > 0,
             "missing or empty generated file: " + rel,
         )
+        if rel == "references/SOURCES.md":
+            sources_text = open(full, encoding="utf-8").read()
+            expect(
+                "SKILL.source.md" not in sources_text,
+                "SOURCES.md must not mention the repository source file name",
+            )
+            expect(
+                "SKILL.md" in sources_text and "打包时改名为包内入口" in sources_text,
+                "SOURCES.md must document the source-to-package SKILL.md mapping",
+            )
 
 try:
     verify_package_contents(pkg_root)
 except (PackageMismatch, package_skillhub.SkillHubError) as exc:
     fail(str(exc))
+try:
+    package_skillhub.validate_skillhub_tree(pkg_root, require_frontmatter=False)
+except package_skillhub.SkillHubError as exc:
+    fail("包内文本/禁止文件合规检查失败：" + str(exc))
 
 neg_root = os.path.join(unpack_dir, "extra-file-negative")
 if os.path.isdir(neg_root):
@@ -720,6 +750,32 @@ except PackageMismatch:
     print("negative package content: extra file and modified file rejected")
 else:
     fail("negative modified file in package was not rejected")
+
+compliance_neg = os.path.join(unpack_dir, "compliance-negative")
+if os.path.isdir(compliance_neg):
+    shutil.rmtree(compliance_neg)
+shutil.copytree(pkg_root, compliance_neg)
+for neg_kind, neg_rel, neg_bytes in (
+    ("keystore", "references/probe.keystore", b"not-a-real-key\n"),
+    ("xlsx", "examples/extra.xlsx", b"PK\x03\x04text-lookalike\n"),
+    ("source-skill", "SKILL.source.md", b"---\nname: x\n---\n"),
+    ("source-link", "references/guide.md", b"[x](../SKILL.source.md)\n"),
+    ("empty-file", "references/empty.md", b""),
+):
+    target = os.path.join(compliance_neg, *neg_rel.split("/"))
+    parent = os.path.dirname(target)
+    if not os.path.isdir(parent):
+        os.makedirs(parent)
+    with open(target, "wb") as handle:
+        handle.write(neg_bytes)
+    try:
+        package_skillhub.validate_skillhub_tree(compliance_neg, require_frontmatter=False)
+    except package_skillhub.SkillHubError:
+        pass
+    else:
+        fail("compliance negative was not rejected: " + neg_kind)
+    os.remove(target)
+print("package content compliance and negatives: ok")
 
 actual_files = set()
 for dirpath, _dirnames, filenames in os.walk(pkg_root):
@@ -806,6 +862,45 @@ cmp -s "$PACKED_ROOT/references/standard-ledger-v2.sha256" "docs/import/standard
 cmp -s "$PACKED_ROOT/references/rstar-account-init-v1.md" "docs/import/rstar-account-init-v1.md" \
   || fail "包内 rstar-account-init-v1.md 与 docs/import/rstar-account-init-v1.md 字节不一致"
 
+echo "== materialize unpacked examples (same-dir, twice)"
+"${PY_CMD[@]}" "$PACKED_ROOT/scripts/materialize_examples.py" --out "$PACKED_ROOT/examples" \
+  || fail "解压包同目录物化失败（第 1 次）"
+"${PY_CMD[@]}" "$PACKED_ROOT/scripts/materialize_examples.py" --out "$PACKED_ROOT/examples" \
+  || fail "解压包同目录物化失败（第 2 次，幂等）"
+"${PY_CMD[@]}" - "$PACKED_ROOT" <<'PY' || fail "解压包物化结果摘要不符"
+import hashlib, os, sys
+
+root = sys.argv[1]
+EXPECTED = {
+    "legacy-fixtures/rstar-legacy-6sheet.xlsx": "ea9a80b500e573cbfc93a6f0ebb49c9fd2c31e454b0fca228a1112c9aa52b053",
+    "legacy-fixtures/rstar-legacy-6sheet-refund.xlsx": "8db5242510b0112b2991d2d4336388036eac36d95189247b47c81ff22e8537d7",
+    "sample-ledger.xlsx": "80277a06e4ddbca8925f47e6f1fcf1c9cfa748a3fba31844b78ae3157c5e7e3d",
+    "sample-ledger-v2.xlsx": "fa9c1e2a3f842b4c7b31db2b88215367e233f14683ec343954bffb65387e042c",
+    "photo-package-sample.zip": "17ec81a2a1bd8af3f9524f4e1dcef2d55e124addd8b5929daa52f57db1c11ae4",
+    "photo-package-export-sample.zip": "33655e08343326787e69eabf067a9b2c25e97e8942edb51d1a3704081a58b9b8",
+    "photos-sample/receipt-1.png": "b1ff9c8ea3a780bad09b346c423d2d0e46815926879b18e841d928376a946640",
+    "photos-sample/receipt-2.jpg": "bdff0e0944f020878bfc277e5977ae6a598422812b68cbe67620c6de85e45045",
+    "photos-sample/receipt-3.webp": "c90cff659645a312a28804965f3dbc34061338f7234ff5d6ddb2c57e9eadec15",
+}
+for rel, expected in sorted(EXPECTED.items()):
+    path = os.path.join(root, "examples", *rel.split("/"))
+    if os.path.isfile(path):
+        pass
+    elif os.path.isfile(os.path.join(root, "examples", "examples", *rel.split("/"))):
+        print("FAIL: materialized under examples/examples/ instead of examples root: " + rel)
+        sys.exit(1)
+    else:
+        print("FAIL: missing materialized example " + rel)
+        sys.exit(1)
+    if hashlib.sha256(open(path, "rb").read()).hexdigest() != expected:
+        print("FAIL: materialized example sha256 mismatch: " + rel)
+        sys.exit(1)
+if os.path.exists(os.path.join(root, "examples", "examples")):
+    print("FAIL: unexpected examples/examples directory")
+    sys.exit(1)
+print("unpacked same-dir materialize: 9 binaries at examples root, sha256 ok, idempotent")
+PY
+
 # 5) CRLF 负例拒绝
 echo "== crlf negative check"
 "${PY_CMD[@]}" - "$WORK_DIR/crlf-root" <<'PY' || fail "CRLF 规范 md 负例未被拒绝"
@@ -879,6 +974,47 @@ PY
 
 # 6) 模板与示例校验
 echo "== validate templates and examples"
+MATERIALIZED_EXAMPLES="$WORK_DIR/materialized-examples"
+echo "== materialize examples (temp out dir)"
+"${PY_CMD[@]}" "$SKILL_DIR/scripts/materialize_examples.py" --out "$MATERIALIZED_EXAMPLES" \
+  || fail "临时目录物化示例失败（第 1 次）"
+"${PY_CMD[@]}" "$SKILL_DIR/scripts/materialize_examples.py" --out "$MATERIALIZED_EXAMPLES" >/dev/null \
+  || fail "临时目录物化示例失败（第 2 次，幂等）"
+"${PY_CMD[@]}" - "$SKILL_DIR" "$MATERIALIZED_EXAMPLES" <<'PY' || fail "物化示例哈希或仓库无二进制断言失败"
+import hashlib, os, sys
+
+skill_dir, out_dir = sys.argv[1], sys.argv[2]
+EXPECTED = {
+    "legacy-fixtures/rstar-legacy-6sheet.xlsx": "ea9a80b500e573cbfc93a6f0ebb49c9fd2c31e454b0fca228a1112c9aa52b053",
+    "legacy-fixtures/rstar-legacy-6sheet-refund.xlsx": "8db5242510b0112b2991d2d4336388036eac36d95189247b47c81ff22e8537d7",
+    "sample-ledger.xlsx": "80277a06e4ddbca8925f47e6f1fcf1c9cfa748a3fba31844b78ae3157c5e7e3d",
+    "sample-ledger-v2.xlsx": "fa9c1e2a3f842b4c7b31db2b88215367e233f14683ec343954bffb65387e042c",
+    "photo-package-sample.zip": "17ec81a2a1bd8af3f9524f4e1dcef2d55e124addd8b5929daa52f57db1c11ae4",
+    "photo-package-export-sample.zip": "33655e08343326787e69eabf067a9b2c25e97e8942edb51d1a3704081a58b9b8",
+    "photos-sample/receipt-1.png": "b1ff9c8ea3a780bad09b346c423d2d0e46815926879b18e841d928376a946640",
+    "photos-sample/receipt-2.jpg": "bdff0e0944f020878bfc277e5977ae6a598422812b68cbe67620c6de85e45045",
+    "photos-sample/receipt-3.webp": "c90cff659645a312a28804965f3dbc34061338f7234ff5d6ddb2c57e9eadec15",
+}
+for rel, expected in sorted(EXPECTED.items()):
+    path = os.path.join(out_dir, *rel.split("/"))
+    if not os.path.isfile(path):
+        print("FAIL: missing materialized example " + rel)
+        sys.exit(1)
+    if hashlib.sha256(open(path, "rb").read()).hexdigest() != expected:
+        print("FAIL: materialized example sha256 mismatch: " + rel)
+        sys.exit(1)
+    if os.path.lexists(os.path.join(skill_dir, "examples", *rel.split("/"))):
+        print("FAIL: repository examples must not contain generated binary " + rel)
+        sys.exit(1)
+if os.path.exists(os.path.join(out_dir, "examples")):
+    print("FAIL: --out must be the examples root, got nested examples/")
+    sys.exit(1)
+for text_rel in ("sample-ledger.csv", "sample-ledger-context.json", "third-party-synthetic/qianji.csv"):
+    if not os.path.isfile(os.path.join(out_dir, *text_rel.split("/"))):
+        print("FAIL: text example not copied to out dir: " + text_rel)
+        sys.exit(1)
+print("materialize examples: 9 binaries sha256 ok + text copied; repo has no generated binaries")
+PY
 CONTEXT="$SKILL_DIR/examples/sample-ledger-context.json"
 TEMPLATE_JSON=$("${PY_CMD[@]}" "$SKILL_DIR/scripts/validate_ledger_table.py" \
   "$SKILL_DIR/templates/standard-ledger-template.csv" --ledger-context "$CONTEXT" --json) \
@@ -886,7 +1022,7 @@ TEMPLATE_JSON=$("${PY_CMD[@]}" "$SKILL_DIR/scripts/validate_ledger_table.py" \
 EXPECT_TEMPLATE_JSON='{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":6,"total_errors":0,"truncated":false,"errors":[]}'
 [ "$TEMPLATE_JSON" = "$EXPECT_TEMPLATE_JSON" ] \
   || fail "模板校验输出不符：$TEMPLATE_JSON"
-for sample in "$SKILL_DIR/examples/sample-ledger.csv" "$SKILL_DIR/examples/sample-ledger.xlsx"; do
+for sample in "$SKILL_DIR/examples/sample-ledger.csv" "$MATERIALIZED_EXAMPLES/sample-ledger.xlsx"; do
   [ -f "$sample" ] || fail "缺少示例 $sample"
   SAMPLE_JSON=$("${PY_CMD[@]}" "$SKILL_DIR/scripts/validate_ledger_table.py" \
     "$sample" --ledger-context "$CONTEXT" --json) \
@@ -898,7 +1034,7 @@ for sample in "$SKILL_DIR/examples/sample-ledger.csv" "$SKILL_DIR/examples/sampl
   [ "$SAMPLE_JSON" = "$EXPECT_SAMPLE_JSON" ] \
     || fail "示例校验输出不符（$sample）：$SAMPLE_JSON"
 done
-for sample in "$SKILL_DIR/examples/sample-ledger-v2.csv" "$SKILL_DIR/examples/sample-ledger-v2.xlsx"; do
+for sample in "$SKILL_DIR/examples/sample-ledger-v2.csv" "$MATERIALIZED_EXAMPLES/sample-ledger-v2.xlsx"; do
   [ -f "$sample" ] || fail "缺少 v2 示例 $sample"
   SAMPLE_JSON=$("${PY_CMD[@]}" "$SKILL_DIR/scripts/validate_ledger_table.py" \
     "$sample" --ledger-context "$CONTEXT" --json) \
@@ -951,7 +1087,7 @@ if rc != 1 or json.loads(out).get("valid") is not False:
 print("import_key make/validate/report: ok")
 PY
 PHOTO_JSON=$("${PY_CMD[@]}" "$SKILL_DIR/scripts/validate_photo_package.py" \
-  "$SKILL_DIR/examples/photo-package-sample.zip" --ledger-context "$CONTEXT") \
+  "$MATERIALIZED_EXAMPLES/photo-package-sample.zip" --ledger-context "$CONTEXT") \
   || fail "photo-package 示例校验失败"
 EXPECT_PHOTO_JSON='{"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}'
 [ "$PHOTO_JSON" = "$EXPECT_PHOTO_JSON" ] \
@@ -1153,10 +1289,17 @@ for rel in ("LICENSE", "README.md", "QUICKSTART.md", "references/SOURCES.md", "S
 
 skill_md = open(os.path.join(unpacked_root, "SKILL.md"), encoding="utf-8").read()
 fields = package_skillhub.parse_frontmatter_fields(skill_md)
-source_md = open(os.path.join("skills", "rstar-ledger-converter", "SKILL.md"), encoding="utf-8").read()
+source_md = open(os.path.join("skills", "rstar-ledger-converter", "SKILL.source.md"), encoding="utf-8").read()
 source_fields = package_skillhub.parse_frontmatter_fields(source_md)
 package_skillhub.validate_skillhub_skill_md("ledger-converter", skill_md, meta, version, manifest)
 package_skillhub.validate_source_skill_md("ledger-converter", source_md, manifest, meta, version)
+package_skillhub.validate_skillhub_tree(
+    unpacked_root,
+    skill_key="ledger-converter",
+    meta=meta,
+    manifest=manifest,
+    version=version,
+)
 for key in ("slug", "version", "displayName"):
     if not isinstance(fields.get(key), str) or not fields[key].strip():
         print("FAIL: SkillHub frontmatter 缺少 " + key)
