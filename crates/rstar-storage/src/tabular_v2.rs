@@ -15,9 +15,9 @@ use crate::repo::config::ConfigRepo;
 use crate::repo::detail::{Detail, DetailRepo};
 use crate::repo::member::MemberRepo;
 use crate::tabular_import::{
-    cell, find_active_import_batch, fingerprint_key, load_lookup_cache,
-    parse_strict_datetime_local, parse_type_token, push_issue, sha256_hex, validate_row,
-    validate_row_collect, ImportReport, LookupCache, NameLookup, PreparedRow, RowIssue,
+    cell, find_active_import_batch, fingerprint_key, load_lookup_cache, parse_date_only_local,
+    parse_strict_datetime_local, parse_type_token, push_issue, sha256_hex,
+    validate_row_collect_mode, ImportReport, LookupCache, NameLookup, PreparedRow, RowIssue,
     TabularImportOptions, MAX_DATA_ROWS,
 };
 use crate::StorageError;
@@ -440,7 +440,15 @@ fn prepare_v2_commit_inner(
             V2Role::RefundChild | V2Role::RefundDiff => {
                 let parent_idx = row.parent_idx;
                 let parent = parent_idx.map(|i| &raw_rows[i]);
-                match validate_v2_refund_row(row, parent, &cache, book_id, opts, base_decimals) {
+                match validate_v2_refund_row(
+                    row,
+                    parent,
+                    &cache,
+                    book_id,
+                    opts,
+                    base_decimals,
+                    false,
+                ) {
                     Ok(Ok(prepared)) => prepared_rows.push(prepared),
                     Ok(Err(errors)) => {
                         for (code, reason) in errors {
@@ -911,9 +919,10 @@ fn validate_v2_ordinary_row_preflight(
     book_id: i64,
     opts: &TabularImportOptions,
     base_decimals: i64,
+    compat_mode: bool,
 ) -> (Option<PreparedV2Row>, Vec<(&'static str, &'static str)>) {
     let cells = &row.cells;
-    match validate_row_collect(&cells[..18], cache, book_id, opts) {
+    match validate_row_collect_mode(&cells[..18], cache, book_id, opts, compat_mode) {
         Ok(v1_prepared) => {
             let crate::tabular_import::PreparedRow {
                 mut detail,
@@ -971,13 +980,14 @@ fn validate_v2_ordinary_row_preflight(
     }
 }
 
-/// 预检/跳过流程专用 v2 扫描：结构/业务重复错误仍整单返回 `Err`；行级错误逐行收集。
-pub(crate) fn scan_v2_rows(
+/// 预检扫描（带统一包 `compat_mode`）：严格调用方固定 `false`。
+pub(crate) fn scan_v2_rows_mode(
     conn: &Connection,
     book_id: i64,
     rows: &[(i64, Vec<String>)],
     opts: &TabularImportOptions,
     cache: &LookupCache,
+    compat_mode: bool,
 ) -> Result<V2Scan, StorageError> {
     let prefix = opts.err_prefix;
     let graph = analyze_v2_graph(conn, book_id, rows, prefix, cache, false)?;
@@ -987,8 +997,14 @@ pub(crate) fn scan_v2_rows(
         let row = &graph.raw_rows[idx];
         match row.role {
             V2Role::Ordinary => {
-                let (mut prepared, errors) =
-                    validate_v2_ordinary_row_preflight(row, cache, book_id, opts, base_decimals);
+                let (mut prepared, errors) = validate_v2_ordinary_row_preflight(
+                    row,
+                    cache,
+                    book_id,
+                    opts,
+                    base_decimals,
+                    compat_mode,
+                );
                 if let Some(p) = prepared.as_mut() {
                     if let Some(key) = p.combo_key.as_deref() {
                         if let Some(name) = graph.combo_names.get(key) {
@@ -1004,7 +1020,15 @@ pub(crate) fn scan_v2_rows(
             }
             V2Role::RefundChild | V2Role::RefundDiff => {
                 let parent = row.parent_idx.map(|i| &graph.raw_rows[i]);
-                match validate_v2_refund_row(row, parent, cache, book_id, opts, base_decimals) {
+                match validate_v2_refund_row(
+                    row,
+                    parent,
+                    cache,
+                    book_id,
+                    opts,
+                    base_decimals,
+                    compat_mode,
+                ) {
                     Ok(Ok(prepared)) => scanned.push(V2ScannedRow {
                         line: row.line,
                         prepared: Some(prepared),
@@ -1124,9 +1148,16 @@ fn validate_v2_ordinary_row(
     base_decimals: i64,
 ) -> Result<Result<PreparedV2Row, RowErrors>, StorageError> {
     let cells = &row.cells;
-    let v1_prepared = match validate_row(&cells[..18], cache, book_id, opts) {
+    let v1_prepared = match validate_row_collect_mode(&cells[..18], cache, book_id, opts, false) {
         Ok(p) => p,
-        Err((code, reason)) => return Ok(Err(vec![(code, reason)])),
+        Err(mut errors) => {
+            let first = if errors.is_empty() {
+                ("internal_state", "行校验失败但缺少错误码")
+            } else {
+                errors.remove(0)
+            };
+            return Ok(Err(vec![first]));
+        }
     };
     let PreparedRow {
         mut detail,
@@ -1218,6 +1249,7 @@ fn validate_v2_ordinary_row(
     }))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn validate_v2_refund_row(
     row: &RawV2Row,
     parent: Option<&RawV2Row>,
@@ -1225,6 +1257,7 @@ fn validate_v2_refund_row(
     book_id: i64,
     opts: &TabularImportOptions,
     base_decimals: i64,
+    compat_mode: bool,
 ) -> Result<Result<PreparedV2Row, RowErrors>, StorageError> {
     let cells = &row.cells;
     let prefix = opts.err_prefix;
@@ -1252,8 +1285,17 @@ fn validate_v2_refund_row(
     let time_ms = match parse_strict_datetime_local(cell(cells, 1), opts.utc_offset_ms) {
         Some(ms) => Some(ms),
         None => {
-            errors.push(("invalid_date", "日期格式或公历日非法"));
-            None
+            let compat_ms = if compat_mode {
+                parse_date_only_local(cell(cells, 1), opts.utc_offset_ms)
+            } else {
+                None
+            };
+            if let Some(ms) = compat_ms {
+                Some(ms)
+            } else {
+                errors.push(("invalid_date", "日期格式或公历日非法"));
+                None
+            }
         }
     };
 
@@ -1279,11 +1321,21 @@ fn validate_v2_refund_row(
         }
     };
 
-    let account_id = match resolve_v2_account(cell(cells, 5), cache) {
-        Ok(id) => Some(id),
-        Err((code, reason)) => {
-            errors.push((code, reason));
-            None
+    let account_id = if compat_mode && cell(cells, 5).trim().is_empty() {
+        match cache.accounts.get(String::new().as_str()) {
+            Some(NameLookup::Unique(id)) => Some(*id),
+            _ => {
+                errors.push(("__blank_account_required", "账户为空待确认"));
+                None
+            }
+        }
+    } else {
+        match resolve_v2_account(cell(cells, 5), cache) {
+            Ok(id) => Some(id),
+            Err((code, reason)) => {
+                errors.push((code, reason));
+                None
+            }
         }
     };
 

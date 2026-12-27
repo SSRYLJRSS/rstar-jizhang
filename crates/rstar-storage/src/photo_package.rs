@@ -316,6 +316,11 @@ impl PhotoPackageInspection {
     pub fn photos(&self) -> &[PackagePhotoRef] {
         &self.photos
     }
+
+    /// 内嵌账单原始字节（统一包入口预检复用）。
+    pub(crate) fn ledger_bytes(&self) -> &[u8] {
+        &self.ledger_bytes
+    }
 }
 
 /// 锁外 staging 完成后的待落位包；析构时未收尾会自动清理 staging 目录。
@@ -339,7 +344,7 @@ impl Drop for StagedPhotoPackage {
 // 严格 JSON（仅用于 export-manifest.json 校验；零新依赖）
 // ---------------------------------------------------------------------------
 
-mod strict_json {
+pub(crate) mod strict_json {
     /// 严格 JSON 值：仅整数（不允许浮点/NaN/Infinity）。
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum Value {
@@ -609,13 +614,13 @@ mod strict_json {
 // 共用小工具
 // ---------------------------------------------------------------------------
 
-fn is_control_char(ch: char) -> bool {
+pub(crate) fn is_control_char(ch: char) -> bool {
     let code = ch as u32;
     code <= 0x1F || code == 0x7F
 }
 
 /// 合法照片扩展名 → 规范扩展名（`jpg`/`png`/`webp`）。
-fn canonical_photo_ext(path: &str) -> Option<&'static str> {
+pub(crate) fn canonical_photo_ext(path: &str) -> Option<&'static str> {
     let ext = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())?;
     match ext.as_str() {
         "jpg" | "jpeg" => Some("jpg"),
@@ -625,7 +630,7 @@ fn canonical_photo_ext(path: &str) -> Option<&'static str> {
     }
 }
 
-fn magic_matches(ext: &str, head: &[u8]) -> bool {
+pub(crate) fn magic_matches(ext: &str, head: &[u8]) -> bool {
     match ext {
         "jpg" => head.starts_with(&[0xFF, 0xD8, 0xFF]),
         "png" => head.starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]),
@@ -634,7 +639,7 @@ fn magic_matches(ext: &str, head: &[u8]) -> bool {
     }
 }
 
-fn is_lower_hex_64(text: &str) -> bool {
+pub(crate) fn is_lower_hex_64(text: &str) -> bool {
     text.len() == 64
         && text
             .bytes()
@@ -642,7 +647,7 @@ fn is_lower_hex_64(text: &str) -> bool {
 }
 
 /// 包内照片相对路径安全校验（`photos/` 开头、无穿越/控制字符、≤200 字符、≤6 层）。
-fn validate_photo_path(path: &str) -> bool {
+pub(crate) fn validate_photo_path(path: &str) -> bool {
     if !path.starts_with("photos/") || path.ends_with('/') {
         return false;
     }
@@ -662,7 +667,7 @@ fn validate_photo_path(path: &str) -> bool {
 }
 
 /// 通用 ZIP 条目路径安全检查（不含 `photos/` 前缀要求，供顶层/目录条目使用）。
-fn validate_entry_path(name: &str) -> bool {
+pub(crate) fn validate_entry_path(name: &str) -> bool {
     if name.is_empty() || name.starts_with('/') || name.contains('\\') {
         return false;
     }
@@ -696,7 +701,7 @@ pub fn sanitize_source_file_name(raw: &str) -> String {
     trimmed.chars().take(200).collect()
 }
 
-fn encode_img_json(keys: &[String]) -> Option<String> {
+pub(crate) fn encode_img_json(keys: &[String]) -> Option<String> {
     if keys.is_empty() {
         return None;
     }
@@ -724,12 +729,12 @@ fn encode_img_json(keys: &[String]) -> Option<String> {
 
 /// 补图冲突分析：有效引用张数 + 是否存在非法/损坏引用或结构。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ImgJsonAnalysis {
-    valid_count: i64,
-    invalid: bool,
+pub(crate) struct ImgJsonAnalysis {
+    pub(crate) valid_count: i64,
+    pub(crate) invalid: bool,
 }
 
-fn analyze_img_json(img_json: Option<&str>) -> ImgJsonAnalysis {
+pub(crate) fn analyze_img_json(img_json: Option<&str>) -> ImgJsonAnalysis {
     let Some(text) = img_json else {
         return ImgJsonAnalysis {
             valid_count: 0,
@@ -786,7 +791,7 @@ struct EntryInfo {
     compressed_size: u64,
 }
 
-fn is_valid_manifest_key(raw: &str) -> bool {
+pub(crate) fn is_valid_manifest_key(raw: &str) -> bool {
     if raw.is_empty() || raw.chars().count() > MAX_PHOTO_PATH_CHARS || raw.starts_with('/') {
         return false;
     }
@@ -803,7 +808,7 @@ fn is_valid_manifest_key(raw: &str) -> bool {
             .all(|seg| !seg.is_empty() && *seg != "." && *seg != "..")
 }
 
-fn parse_ascii_uint(text: &str) -> Option<i64> {
+pub(crate) fn parse_ascii_uint(text: &str) -> Option<i64> {
     if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
@@ -1921,7 +1926,7 @@ pub fn probe_preinspection_summary(
     Ok(probe)
 }
 
-fn load_batch_details(
+pub(crate) fn load_batch_details(
     conn: &Connection,
     book_id: i64,
     batch_id: i64,

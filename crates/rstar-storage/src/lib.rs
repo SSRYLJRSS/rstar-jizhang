@@ -17,6 +17,10 @@ pub mod csvio;
 pub mod export_preflight;
 /// 只读预检与确认跳过提交（ADR-0096）。
 pub mod import_preflight;
+/// 统一标准账单包 `ledger-package-v1` 导入引擎（ADR-0107）。
+pub mod ledger_package;
+/// 统一标准账单包 `ledger-package-v1` 导出引擎（ADR-0107）。
+pub mod ledger_package_export;
 pub mod legacy_v12;
 pub mod migrate;
 pub mod migrate_v12;

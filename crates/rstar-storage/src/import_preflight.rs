@@ -6,7 +6,7 @@
 //! - 缺项旧码按非可跳坏行计数；[`MissingItemPolicy`] 留出缺项映射策略 seam，
 //!   使后续 Q2 合流可切换分类并复用 `needs_mapping_rows`/`missing_item_unresolved` 守卫。
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension};
@@ -21,14 +21,48 @@ use crate::repo::currency::Currency;
 use crate::repo::detail::DetailRepo;
 use crate::repo::member::{Member, MemberRepo};
 use crate::tabular_import::{
-    cell, find_active_import_batch, fingerprint_key, load_lookup_cache, parse_type_token,
-    sha256_hex, validate_header, validate_row_collect, ImportReport, LookupCache, NameLookup,
-    PreparedRow, RowIssue, TabularImportOptions, ERR_PREFIX_CSV, ERR_PREFIX_XLSX, MAX_DATA_ROWS,
-    MAX_ISSUES,
+    cell, find_active_import_batch, fingerprint_key, load_lookup_cache, parse_date_only_local,
+    parse_strict_datetime_local, parse_type_token, sha256_hex, validate_header,
+    validate_row_collect_mode, ImportReport, LookupCache, NameLookup, PreparedRow, RowIssue,
+    TabularImportOptions, ERR_PREFIX_CSV, ERR_PREFIX_XLSX, MAX_DATA_ROWS, MAX_ISSUES,
 };
-use crate::tabular_v2::{scan_v2_rows, validate_v2_header, LedgerVersion, PreparedV2Row, V2Role};
+use crate::tabular_v2::{
+    scan_v2_rows_mode, validate_v2_header, LedgerVersion, PreparedV2Row, V2Role,
+};
 use crate::xlsx_import::{parse_standard_xlsx_versioned, MAX_FILE_BYTES};
 use crate::StorageError;
+
+/// 统一包 `kind=import` 缺大类/缺账户待确认项（按 `(kind, detail_type)` 唯一分组）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlankFieldItem {
+    /// `"group"` 或 `"account"`。
+    pub kind: String,
+    /// 大类为账单类型 0..3；账户固定 0。
+    pub detail_type: i64,
+    /// 受影响数据行数。
+    pub affected_rows: i64,
+    /// 受影响行号样本（源文件物理行号，升序，上限 20 条）。
+    pub sample_lines: Vec<i64>,
+}
+
+/// 统一包缺大类/缺账户确认选择。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlankFieldResolution {
+    /// `"group"` 或 `"account"`。
+    pub kind: String,
+    /// 大类为账单类型 0..3；账户固定 0。
+    pub detail_type: i64,
+    /// `"map_existing"` / `"create"` / `"skip"`。
+    pub action: String,
+    /// 映射到现有实体的 id（`map_existing` 必填 >0；其余为 0）。
+    pub existing_id: i64,
+    /// 新建名称（`create` 必填）。
+    pub create_name: String,
+    /// 新建账户类型 0..7（`create` 且 `kind=="account"` 必填）。
+    pub create_account_type: i64,
+    /// 新建图标（可选，≤64 字符）。
+    pub create_icon: String,
+}
 
 /// v2 引用组关系（退款组/组合组），只给行号/关系，不含行键/组合键/名称/原文。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,7 +223,7 @@ pub(crate) enum MissingItemPolicy {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Container {
+pub(crate) enum Container {
     Csv,
     Xlsx,
 }
@@ -280,6 +314,7 @@ struct ScannedRow {
     cells: Vec<String>,
     q4_error: Option<(&'static str, &'static str)>,
     missing_error: Option<(&'static str, &'static str)>,
+    blank_kinds: Vec<&'static str>,
     v1_prepared: Option<PreparedRow>,
     v2_prepared: Option<PreparedV2Row>,
 }
@@ -301,16 +336,29 @@ struct FlowScan {
     duplicate_batch_id: i64,
     opts: TabularImportOptions,
     cache: LookupCache,
+    date_only_rows: i64,
 }
 
 type CodedError = (&'static str, &'static str);
 type PartitionedErrors = (Option<CodedError>, Option<CodedError>);
+type FullPartitionedErrors = (Option<CodedError>, Option<CodedError>, Vec<&'static str>);
 type VersionedSource = (LedgerVersion, Vec<String>, Vec<(i64, Vec<String>)>);
+
+fn blank_kind_of(code: &str) -> Option<&'static str> {
+    match code {
+        "__blank_group_required" => Some("group"),
+        "__blank_account_required" => Some("account"),
+        _ => None,
+    }
+}
 
 fn partition_errors(errors: Vec<CodedError>) -> PartitionedErrors {
     let mut q4 = None;
     let mut missing = None;
     for (code, reason) in errors {
+        if blank_kind_of(code).is_some() {
+            continue;
+        }
         if is_missing_item_code(code) {
             if missing.is_none() {
                 missing = Some((code, reason));
@@ -322,18 +370,31 @@ fn partition_errors(errors: Vec<CodedError>) -> PartitionedErrors {
     (q4, missing)
 }
 
-fn partition_row_errors(cells: &[String], errors: Vec<CodedError>) -> PartitionedErrors {
+fn partition_row_errors_full(cells: &[String], errors: Vec<CodedError>) -> FullPartitionedErrors {
+    let mut blanks: Vec<&'static str> = Vec::new();
+    for (code, _) in &errors {
+        if let Some(kind) = blank_kind_of(code) {
+            if !blanks.contains(&kind) {
+                blanks.push(kind);
+            }
+        }
+    }
+    let without_blanks: Vec<CodedError> = errors
+        .iter()
+        .copied()
+        .filter(|(code, _)| blank_kind_of(code).is_none())
+        .collect();
     let blank_currency_fx_unknown = if cell(cells, 13).trim().is_empty()
         && (!cell(cells, 16).trim().is_empty() || !cell(cells, 17).trim().is_empty())
     {
-        errors
+        without_blanks
             .iter()
             .find(|(code, _)| *code == "csv_currency_unknown")
             .copied()
     } else {
         None
     };
-    let (mut q4, mut missing) = partition_errors(errors);
+    let (mut q4, mut missing) = partition_errors(without_blanks);
     // 空币种的外币快照行无法通过缺项映射修复，即使同行还缺其它 Q2 项也整行按
     // 原错误码 csv_currency_unknown 归 Q4 行级错误。
     if let Some(fx_unknown) = blank_currency_fx_unknown {
@@ -342,7 +403,7 @@ fn partition_row_errors(cells: &[String], errors: Vec<CodedError>) -> Partitione
         }
         missing = None;
     }
-    (q4, missing)
+    (q4, missing, blanks)
 }
 
 fn parse_versioned(bytes: &[u8], container: Container) -> Result<VersionedSource, StorageError> {
@@ -373,6 +434,7 @@ fn book_name(conn: &Connection, book_id: i64) -> Result<String, StorageError> {
 }
 
 /// 解析并扫描源文件（只读）；结构/业务重复错误整单返回 `Err`。
+#[allow(clippy::too_many_arguments)]
 fn scan_source(
     conn: &Connection,
     book_id: i64,
@@ -383,9 +445,39 @@ fn scan_source(
     utc_offset_ms: i64,
     reject_duplicate: bool,
 ) -> Result<FlowScan, StorageError> {
+    scan_source_mode(
+        conn,
+        book_id,
+        container,
+        file_name,
+        bytes,
+        now_ms,
+        utc_offset_ms,
+        reject_duplicate,
+        false,
+        None,
+        &[],
+    )
+}
+
+/// 解析并扫描源文件（统一包可指定 `package_*` 来源、容错模式与虚拟账户名）。
+#[allow(clippy::too_many_arguments)]
+fn scan_source_mode(
+    conn: &Connection,
+    book_id: i64,
+    container: Container,
+    file_name: &str,
+    bytes: &[u8],
+    now_ms: i64,
+    utc_offset_ms: i64,
+    reject_duplicate: bool,
+    compat_mode: bool,
+    source_override: Option<&'static str>,
+    virtual_accounts: &[String],
+) -> Result<FlowScan, StorageError> {
     let prefix = container.err_prefix();
     let opts = TabularImportOptions {
-        source: container.source(),
+        source: source_override.unwrap_or_else(|| container.source()),
         err_prefix: prefix,
         file_name: file_name.to_string(),
         utc_offset_ms,
@@ -412,8 +504,19 @@ fn scan_source(
         )));
     }
 
-    let cache = load_lookup_cache(conn, book_id)?;
-    scan_rows_with_cache(
+    let mut cache = load_lookup_cache(conn, book_id)?;
+    // 统一包账户成员即将新建的账户注入为虚拟唯一项，避免内嵌账单误报缺账户。
+    for (idx, name) in virtual_accounts.iter().enumerate() {
+        let key = name.trim();
+        if key.is_empty() || cache.accounts.contains_key(key) {
+            continue;
+        }
+        let synthetic_id = -1i64 - i64::try_from(idx).unwrap_or(i64::MAX - 1);
+        cache
+            .accounts
+            .insert(key.to_string(), NameLookup::Unique(synthetic_id));
+    }
+    scan_rows_with_cache_mode(
         conn,
         book_id,
         version,
@@ -422,6 +525,7 @@ fn scan_source(
         cache,
         fp_key,
         duplicate_batch_id,
+        compat_mode,
     )
 }
 
@@ -436,6 +540,31 @@ fn scan_rows_with_cache(
     cache: LookupCache,
     fp_key: String,
     duplicate_batch_id: i64,
+) -> Result<FlowScan, StorageError> {
+    scan_rows_with_cache_mode(
+        conn,
+        book_id,
+        version,
+        rows,
+        opts,
+        cache,
+        fp_key,
+        duplicate_batch_id,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scan_rows_with_cache_mode(
+    conn: &Connection,
+    book_id: i64,
+    version: LedgerVersion,
+    rows: &[(i64, Vec<String>)],
+    opts: TabularImportOptions,
+    cache: LookupCache,
+    fp_key: String,
+    duplicate_batch_id: i64,
+    compat_mode: bool,
 ) -> Result<FlowScan, StorageError> {
     let format_version = match version {
         LedgerVersion::V1 => "v1",
@@ -454,30 +583,44 @@ fn scan_rows_with_cache(
             duplicate_batch_id,
             opts,
             cache,
+            date_only_rows: 0,
         });
     }
+
+    let date_only = |cells: &[String]| -> bool {
+        compat_mode
+            && parse_strict_datetime_local(cell(cells, 1), opts.utc_offset_ms).is_none()
+            && parse_date_only_local(cell(cells, 1), opts.utc_offset_ms).is_some()
+    };
 
     match version {
         LedgerVersion::V1 => {
             let mut scanned = Vec::with_capacity(rows.len());
+            let mut date_only_rows = 0i64;
             for (line, cells) in rows {
                 let stored_cells = cells.clone();
-                match validate_row_collect(cells, &cache, book_id, &opts) {
+                if date_only(cells) {
+                    date_only_rows += 1;
+                }
+                match validate_row_collect_mode(cells, &cache, book_id, &opts, compat_mode) {
                     Ok(prepared) => scanned.push(ScannedRow {
                         line: *line,
                         cells: stored_cells,
                         q4_error: None,
                         missing_error: None,
+                        blank_kinds: Vec::new(),
                         v1_prepared: Some(prepared),
                         v2_prepared: None,
                     }),
                     Err(errors) => {
-                        let (q4_error, missing_error) = partition_row_errors(cells, errors);
+                        let (q4_error, missing_error, blank_kinds) =
+                            partition_row_errors_full(cells, errors);
                         scanned.push(ScannedRow {
                             line: *line,
                             cells: stored_cells,
                             q4_error,
                             missing_error,
+                            blank_kinds,
                             v1_prepared: None,
                             v2_prepared: None,
                         });
@@ -494,11 +637,13 @@ fn scan_rows_with_cache(
                 duplicate_batch_id,
                 opts,
                 cache,
+                date_only_rows,
             })
         }
         LedgerVersion::V2 => {
-            let v2_scan = scan_v2_rows(conn, book_id, rows, &opts, &cache)?;
+            let v2_scan = scan_v2_rows_mode(conn, book_id, rows, &opts, &cache, compat_mode)?;
             let mut scanned = Vec::with_capacity(v2_scan.rows.len());
+            let mut date_only_rows = 0i64;
             for (idx, row) in v2_scan.rows.into_iter().enumerate() {
                 let Some((line, cells)) = rows.get(idx) else {
                     return Err(StorageError::Invalid("v2 预检行号映射失败".into()));
@@ -506,13 +651,19 @@ fn scan_rows_with_cache(
                 if *line != row.line {
                     return Err(StorageError::Invalid("v2 预检行序不一致".into()));
                 }
-                let (q4_error, missing_error) = partition_row_errors(cells, row.errors);
-                let has_errors = q4_error.is_some() || missing_error.is_some();
+                if date_only(cells) {
+                    date_only_rows += 1;
+                }
+                let (q4_error, missing_error, blank_kinds) =
+                    partition_row_errors_full(cells, row.errors);
+                let has_errors =
+                    q4_error.is_some() || missing_error.is_some() || !blank_kinds.is_empty();
                 scanned.push(ScannedRow {
                     line: row.line,
                     cells: cells.clone(),
                     q4_error,
                     missing_error,
+                    blank_kinds,
                     v1_prepared: None,
                     v2_prepared: if has_errors { None } else { row.prepared },
                 });
@@ -536,6 +687,7 @@ fn scan_rows_with_cache(
                 duplicate_batch_id,
                 opts,
                 cache,
+                date_only_rows,
             })
         }
     }
@@ -548,6 +700,7 @@ enum RowDisposition {
     MissingItemOnly,
     ForcedGroupMember,
     NeedsMapping,
+    BlankField,
 }
 
 struct Analysis {
@@ -641,6 +794,9 @@ fn build_analysis(scan: &FlowScan, policy: MissingItemPolicy) -> Analysis {
                     RowDisposition::NeedsMapping
                 }
             }
+        } else if !row.blank_kinds.is_empty() {
+            needs_mapping_rows += 1;
+            RowDisposition::BlankField
         } else {
             valid_rows += 1;
             RowDisposition::Valid
@@ -1193,10 +1349,23 @@ fn collect_missing_items(
     scan: &FlowScan,
     analysis: &Analysis,
 ) -> Result<(Vec<ImportMissingItem>, bool), StorageError> {
+    collect_missing_items_excluding(conn, book_id, scan, analysis, &HashSet::new())
+}
+
+fn collect_missing_items_excluding(
+    conn: &Connection,
+    book_id: i64,
+    scan: &FlowScan,
+    analysis: &Analysis,
+    excluded_lines: &HashSet<i64>,
+) -> Result<(Vec<ImportMissingItem>, bool), StorageError> {
     let mut list = Vec::new();
     let mut index = HashMap::new();
     for (idx, row) in scan.rows.iter().enumerate() {
-        if analysis.dispositions[idx] != RowDisposition::NeedsMapping {
+        if !analyses_is_pending(analysis.dispositions[idx]) {
+            continue;
+        }
+        if excluded_lines.contains(&row.line) {
             continue;
         }
         extract_row_missing_items(
@@ -1214,6 +1383,55 @@ fn collect_missing_items(
         list.truncate(MAX_ISSUES);
     }
     Ok((list, truncated))
+}
+
+fn analyses_is_pending(disposition: RowDisposition) -> bool {
+    matches!(
+        disposition,
+        RowDisposition::NeedsMapping | RowDisposition::BlankField
+    )
+}
+
+/// 汇总缺大类/缺账户待确认项：按 `(kind, detail_type)` 唯一分组。
+fn collect_blank_items(scan: &FlowScan, analysis: &Analysis) -> Vec<BlankFieldItem> {
+    const SAMPLE_LIMIT: usize = 20;
+    let mut grouped: BTreeMap<(String, i64), (i64, Vec<i64>)> = BTreeMap::new();
+    for (idx, row) in scan.rows.iter().enumerate() {
+        if row.q4_error.is_some() || analysis.forced_group_by_row[idx].is_some() {
+            continue;
+        }
+        if row.blank_kinds.is_empty() {
+            continue;
+        }
+        let Some((dtype, _)) = parse_type_token(cell(&row.cells, 0)) else {
+            continue;
+        };
+        for kind in &row.blank_kinds {
+            let detail_type = if *kind == "group" {
+                i64::from(dtype)
+            } else {
+                0
+            };
+            let entry = grouped
+                .entry(((*kind).to_string(), detail_type))
+                .or_insert_with(|| (0, Vec::new()));
+            entry.0 += 1;
+            if entry.1.len() < SAMPLE_LIMIT {
+                entry.1.push(row.line);
+            }
+        }
+    }
+    grouped
+        .into_iter()
+        .map(
+            |((kind, detail_type), (affected_rows, sample_lines))| BlankFieldItem {
+                kind,
+                detail_type,
+                affected_rows,
+                sample_lines,
+            },
+        )
+        .collect()
 }
 
 /// 只读 Q2 预检：在 Q4 报告基础上追加缺失项/歧义候选/跨父组冲突与截断标记。
@@ -1278,6 +1496,72 @@ fn preflight_plan_bytes(
         issues_truncated: analysis.issues_truncated,
         missing_items,
         missing_items_truncated,
+    })
+}
+
+/// 统一包账单成员预检结果（在 Q2 计划报告上追加待确认缺字段项与仅日期计数）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnifiedLedgerPreflight {
+    pub(crate) plan: ImportPreflightPlan,
+    pub(crate) blank_field_items: Vec<BlankFieldItem>,
+    pub(crate) date_only_rows: i64,
+}
+
+/// 统一包账单成员只读预检：复用 Q2 缺项/冲突/跳过口径，按需启用 `compat_mode`。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn unified_preflight_bytes(
+    conn: &Connection,
+    book_id: i64,
+    container: Container,
+    file_name: &str,
+    bytes: &[u8],
+    now_ms: i64,
+    utc_offset_ms: i64,
+    compat_mode: bool,
+    virtual_accounts: &[String],
+) -> Result<UnifiedLedgerPreflight, StorageError> {
+    let scan = scan_source_mode(
+        conn,
+        book_id,
+        container,
+        file_name,
+        bytes,
+        now_ms,
+        utc_offset_ms,
+        false,
+        compat_mode,
+        None,
+        virtual_accounts,
+    )?;
+    let analysis = build_analysis(&scan, MissingItemPolicy::NeedsMapping);
+    let (missing_items, missing_items_truncated) =
+        collect_missing_items(conn, book_id, &scan, &analysis)?;
+    let blank_field_items = if compat_mode {
+        collect_blank_items(&scan, &analysis)
+    } else {
+        Vec::new()
+    };
+    let name = book_name(conn, book_id)?;
+    let source_sha256 = sha256_hex(bytes);
+    Ok(UnifiedLedgerPreflight {
+        plan: ImportPreflightPlan {
+            book_id,
+            book_name: name,
+            format_version: scan.format_version.to_string(),
+            source_sha256,
+            total: scan.total,
+            valid_rows: analysis.valid_rows,
+            needs_mapping_rows: analysis.needs_mapping_rows,
+            invalid_rows: analysis.invalid_rows,
+            groups: analysis.groups,
+            duplicate_batch_id: scan.duplicate_batch_id,
+            issues: analysis.issues,
+            issues_truncated: analysis.issues_truncated,
+            missing_items,
+            missing_items_truncated,
+        },
+        blank_field_items,
+        date_only_rows: scan.date_only_rows,
     })
 }
 
@@ -2592,6 +2876,7 @@ fn commit_with_plan_in_tx(
                 &scan.opts,
                 &scan.fp_key,
                 issues,
+                None,
             )?
         }
         LedgerVersion::V2 => {
@@ -2613,6 +2898,7 @@ fn commit_with_plan_in_tx(
                 &scan.opts,
                 &scan.fp_key,
                 issues,
+                None,
             )?
         }
     };
@@ -2715,7 +3001,9 @@ fn apply_v1_skip_rows(
     issues: Vec<RowIssue>,
 ) -> Result<ImportReport, StorageError> {
     let tx = conn.unchecked_transaction()?;
-    let report = write_v1_rows_in_tx(&tx, book_id, total, rows, skipped, opts, fp_key, issues)?;
+    let report = write_v1_rows_in_tx(
+        &tx, book_id, total, rows, skipped, opts, fp_key, issues, None,
+    )?;
     tx.commit()?;
     Ok(report)
 }
@@ -2730,6 +3018,7 @@ fn write_v1_rows_in_tx(
     opts: &TabularImportOptions,
     fp_key: &str,
     issues: Vec<RowIssue>,
+    img_jsons: Option<&[Option<String>]>,
 ) -> Result<ImportReport, StorageError> {
     let imported =
         i64::try_from(rows.len()).map_err(|_| StorageError::Invalid("导入行数溢出".into()))?;
@@ -2750,8 +3039,11 @@ fn write_v1_rows_in_tx(
     let d_repo = DetailRepo::new(tx);
     let m_repo = MemberRepo::new(tx);
     let mut affected_accounts = BTreeSet::new();
-    for mut item in rows {
+    for (row_index, mut item) in rows.into_iter().enumerate() {
         item.detail.import_batch_id = Some(batch_id);
+        if let Some(Some(json)) = img_jsons.and_then(|all| all.get(row_index)) {
+            item.detail.img_json = Some(json.clone());
+        }
         if let Some(a) = item.detail.account_id {
             affected_accounts.insert(a);
         }
@@ -2796,7 +3088,9 @@ fn apply_v2_skip_rows(
     issues: Vec<RowIssue>,
 ) -> Result<ImportReport, StorageError> {
     let tx = conn.unchecked_transaction()?;
-    let report = write_v2_rows_in_tx(&tx, book_id, total, rows, skipped, opts, fp_key, issues)?;
+    let report = write_v2_rows_in_tx(
+        &tx, book_id, total, rows, skipped, opts, fp_key, issues, None,
+    )?;
     tx.commit()?;
     Ok(report)
 }
@@ -2811,6 +3105,7 @@ fn write_v2_rows_in_tx(
     opts: &TabularImportOptions,
     fp_key: &str,
     issues: Vec<RowIssue>,
+    img_jsons: Option<&[Option<String>]>,
 ) -> Result<ImportReport, StorageError> {
     let imported =
         i64::try_from(rows.len()).map_err(|_| StorageError::Invalid("导入行数溢出".into()))?;
@@ -2836,8 +3131,11 @@ fn write_v2_rows_in_tx(
         .partition(|row| row.role == V2Role::Ordinary);
     let mut key_to_new_id: HashMap<String, i64> = HashMap::new();
     let mut combo_anchors: HashMap<String, i64> = HashMap::new();
-    for mut row in ordinary {
+    for (ordinary_index, mut row) in ordinary.into_iter().enumerate() {
         row.detail.import_batch_id = Some(batch_id);
+        if let Some(Some(json)) = img_jsons.and_then(|all| all.get(ordinary_index)) {
+            row.detail.img_json = Some(json.clone());
+        }
         if let Some(a) = row.detail.account_id {
             affected_accounts.insert(a);
         }
@@ -2921,6 +3219,974 @@ fn write_v2_rows_in_tx(
         skipped,
         batch_id,
         issues,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// 统一包（ledger-package-v1）账单成员统一提交
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BlankAction {
+    MapExisting,
+    Create,
+    Skip,
+}
+
+#[derive(Debug, Clone)]
+struct CheckedBlankResolution {
+    item: BlankFieldItem,
+    action: BlankAction,
+    existing_id: i64,
+    create_name: String,
+    icon: Option<String>,
+    account_kind: i32,
+}
+
+fn check_blank_resolutions(
+    prefix: &str,
+    expected: &[BlankFieldItem],
+    resolutions: &[BlankFieldResolution],
+) -> Result<Vec<CheckedBlankResolution>, StorageError> {
+    let key_of_item = |item: &BlankFieldItem| (item.kind.trim().to_string(), item.detail_type);
+    let key_of_res = |res: &BlankFieldResolution| (res.kind.trim().to_string(), res.detail_type);
+    let expected_map: HashMap<(String, i64), &BlankFieldItem> = expected
+        .iter()
+        .map(|item| (key_of_item(item), item))
+        .collect();
+    let mut by_key: HashMap<(String, i64), &BlankFieldResolution> = HashMap::new();
+    for res in resolutions {
+        let key = key_of_res(res);
+        if !expected_map.contains_key(&key) || by_key.insert(key, res).is_some() {
+            return Err(stable_err(
+                prefix,
+                "blank_field_unresolved",
+                "缺字段确认与预检待确认项不匹配或重复",
+            ));
+        }
+    }
+    let mut checked = Vec::with_capacity(expected.len());
+    for item in expected {
+        let key = key_of_item(item);
+        let Some(res) = by_key.get(&key).copied() else {
+            return Err(stable_err(
+                prefix,
+                "blank_field_unresolved",
+                "存在缺字段项未提交确认选择",
+            ));
+        };
+        let action = match res.action.trim() {
+            "map_existing" => BlankAction::MapExisting,
+            "create" => BlankAction::Create,
+            "skip" => BlankAction::Skip,
+            _ => {
+                return Err(stable_err(
+                    prefix,
+                    "missing_item_choice_invalid",
+                    "缺字段确认动作非法",
+                ));
+            }
+        };
+        let mut create_name = String::new();
+        let mut icon = None;
+        let mut account_kind = 0i32;
+        match action {
+            BlankAction::MapExisting => {
+                if res.existing_id <= 0 {
+                    return Err(stable_err(
+                        prefix,
+                        "missing_item_choice_invalid",
+                        "映射到现有实体必须给出有效 id",
+                    ));
+                }
+            }
+            BlankAction::Create => {
+                if res.existing_id != 0 {
+                    return Err(stable_err(
+                        prefix,
+                        "missing_item_choice_invalid",
+                        "新建缺字段时 existing_id 必须为 0",
+                    ));
+                }
+                let icon_raw = res.create_icon.trim();
+                if icon_raw.chars().count() > 64 {
+                    return Err(stable_err(
+                        prefix,
+                        "missing_item_choice_invalid",
+                        "新建图标超过 64 字符",
+                    ));
+                }
+                if !icon_raw.is_empty() {
+                    icon = Some(icon_raw.to_string());
+                }
+                create_name = res.create_name.trim().to_string();
+                if create_name.is_empty() {
+                    return Err(stable_err(
+                        prefix,
+                        "missing_item_choice_invalid",
+                        "新建名称不能为空",
+                    ));
+                }
+                if item.kind == "account" {
+                    if !(0..=7).contains(&res.create_account_type) {
+                        return Err(stable_err(
+                            prefix,
+                            "missing_item_choice_invalid",
+                            "非法账户类型",
+                        ));
+                    }
+                    account_kind = i32::try_from(res.create_account_type).map_err(|_| {
+                        stable_err(prefix, "missing_item_choice_invalid", "非法账户类型")
+                    })?;
+                }
+            }
+            BlankAction::Skip => {}
+        }
+        checked.push(CheckedBlankResolution {
+            item: item.clone(),
+            action,
+            existing_id: res.existing_id,
+            create_name,
+            icon,
+            account_kind,
+        });
+    }
+    let mut targets: HashSet<(String, i64, String)> = HashSet::new();
+    for cb in &checked {
+        if cb.action != BlankAction::Create {
+            continue;
+        }
+        let key = (
+            cb.item.kind.clone(),
+            if cb.item.kind == "group" {
+                cb.item.detail_type
+            } else {
+                0
+            },
+            cb.create_name.clone(),
+        );
+        if !targets.insert(key) {
+            return Err(stable_err(
+                prefix,
+                "create_name_duplicate",
+                "多个缺字段项选择了相同的新建名称",
+            ));
+        }
+    }
+    Ok(checked)
+}
+
+fn validate_blank_group_existing(
+    tx: &Connection,
+    book_id: i64,
+    prefix: &str,
+    detail_type: i64,
+    existing_id: i64,
+) -> Result<i64, StorageError> {
+    let row: Option<(i64, i64, i32)> = tx
+        .query_row(
+            "SELECT book_id, deleted, detail_type FROM type_groups WHERE id = ?1",
+            [existing_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let valid = matches!(
+        row,
+        Some((b, deleted, dt)) if b == book_id && deleted == 0 && i64::from(dt) == detail_type
+    );
+    if !valid {
+        return Err(stable_err(
+            prefix,
+            "missing_item_choice_invalid",
+            "映射目标大类不存在、已删除、类型不符或不属于当前账本",
+        ));
+    }
+    Ok(existing_id)
+}
+
+fn validate_blank_account_existing(
+    tx: &Connection,
+    book_id: i64,
+    prefix: &str,
+    existing_id: i64,
+) -> Result<i64, StorageError> {
+    let row: Option<(i64, i64)> = tx
+        .query_row(
+            "SELECT book_id, deleted FROM accounts WHERE id = ?1",
+            [existing_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let valid = matches!(row, Some((b, deleted)) if b == book_id && deleted == 0);
+    if !valid {
+        return Err(stable_err(
+            prefix,
+            "missing_item_choice_invalid",
+            "映射目标账户不存在、已删除或不属于当前账本",
+        ));
+    }
+    Ok(existing_id)
+}
+
+struct UnifiedApplyCounts {
+    created_accounts: i64,
+    created_groups: i64,
+    created_categories: i64,
+    created_members: i64,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_unified_resolutions(
+    tx: &Connection,
+    book_id: i64,
+    prefix: &str,
+    scan: &FlowScan,
+    checked: &[CheckedResolution],
+    checked_blanks: &[CheckedBlankResolution],
+) -> Result<(LookupCache, UnifiedApplyCounts), StorageError> {
+    let mut augmented_cache = scan.cache.clone();
+    let mut created_accounts = 0i64;
+    let mut created_groups = 0i64;
+    let mut created_categories = 0i64;
+    let mut created_members = 0i64;
+
+    let mut group_ids: HashMap<MissingKey, i64> = HashMap::new();
+    for c in checked.iter().filter(|c| c.key.kind == "group") {
+        let dt = i32::try_from(c.item.detail_type)
+            .map_err(|_| stable_err(prefix, "missing_item_choice_invalid", "非法账单类型"))?;
+        let id = match c.action {
+            ResolutionAction::MapExisting => {
+                validate_group_existing(tx, book_id, prefix, &c.item, &c.res)?;
+                c.res.existing_id
+            }
+            ResolutionAction::Create => {
+                let existing =
+                    live_groups_by_name(tx, book_id, c.item.detail_type, &c.create_name)?;
+                match existing.as_slice() {
+                    [] => {
+                        let repo = CategoryRepo::new(tx);
+                        let sort = repo.next_group_sort(book_id, dt)?;
+                        let id = repo.insert_group(&CategoryGroup {
+                            id: 0,
+                            book_id,
+                            detail_type: dt,
+                            icon: c.icon.clone(),
+                            name: c.create_name.clone(),
+                            color: None,
+                            sort,
+                            deleted: false,
+                        })?;
+                        created_groups += 1;
+                        id
+                    }
+                    [id] => *id,
+                    _ => {
+                        return Err(stable_err(
+                            prefix,
+                            "missing_item_ambiguous",
+                            "新建大类名称在当前账本存在多个同名存活项",
+                        ));
+                    }
+                }
+            }
+        };
+        group_ids.insert(c.key.clone(), id);
+        augmented_cache
+            .groups
+            .insert((dt, c.item.name.clone()), NameLookup::Unique(id));
+    }
+
+    for c in checked.iter().filter(|c| c.key.kind == "category") {
+        let parent_group_name = c.item.parent_group_name.as_str();
+        let group_key = MissingKey::new("group", parent_group_name, c.item.detail_type, "");
+        let parent_id = if let Some(&id) = group_ids.get(&group_key) {
+            id
+        } else {
+            let Some(id) =
+                existing_unique_group_id(tx, book_id, c.item.detail_type, parent_group_name)?
+            else {
+                return Err(stable_err(
+                    prefix,
+                    "category_parent_unresolved",
+                    "小类所属大类未解析或账单类型不符",
+                ));
+            };
+            id
+        };
+        let dt = i32::try_from(c.item.detail_type)
+            .map_err(|_| stable_err(prefix, "category_parent_unresolved", "小类账单类型非法"))?;
+        let id = match c.action {
+            ResolutionAction::MapExisting => {
+                validate_category_existing(tx, book_id, prefix, &c.item, &c.res, parent_id)?;
+                c.res.existing_id
+            }
+            ResolutionAction::Create => {
+                let existing = live_categories_by_name_global(
+                    tx,
+                    book_id,
+                    c.item.detail_type,
+                    &c.create_name,
+                )?;
+                match existing.as_slice() {
+                    [] => {
+                        let repo = CategoryRepo::new(tx);
+                        let sort = repo.next_category_sort(parent_id)?;
+                        let id = repo.insert_category(&Category {
+                            id: 0,
+                            book_id,
+                            detail_type: dt,
+                            group_id: parent_id,
+                            icon: c.icon.clone(),
+                            name: c.create_name.clone(),
+                            color: None,
+                            sort,
+                            common_sort: sort,
+                            use_count: 0,
+                            deleted: false,
+                        })?;
+                        created_categories += 1;
+                        id
+                    }
+                    [(existing_id, existing_group_id)] => {
+                        if *existing_group_id == parent_id {
+                            *existing_id
+                        } else {
+                            return Err(stable_err(
+                                prefix,
+                                "create_name_duplicate",
+                                "新建小类名称与当前账本存活项重名或挂靠父组不一致",
+                            ));
+                        }
+                    }
+                    _ => {
+                        return Err(stable_err(
+                            prefix,
+                            "missing_item_ambiguous",
+                            "新建小类名称在当前账本存在多个同名存活项",
+                        ));
+                    }
+                }
+            }
+        };
+        augmented_cache
+            .categories
+            .insert((parent_id, c.item.name.clone()), NameLookup::Unique(id));
+    }
+
+    for c in checked.iter().filter(|c| c.key.kind == "account") {
+        let id = match c.action {
+            ResolutionAction::MapExisting => {
+                validate_account_existing(tx, book_id, prefix, &c.item, &c.res)?;
+                c.res.existing_id
+            }
+            ResolutionAction::Create => {
+                let existing = live_accounts_by_name(tx, book_id, &c.create_name)?;
+                match existing.as_slice() {
+                    [] => {
+                        let repo = AccountRepo::new(tx);
+                        let sort = repo
+                            .list_by_book(book_id)?
+                            .iter()
+                            .map(|a| a.sort)
+                            .max()
+                            .unwrap_or(0)
+                            .saturating_add(1);
+                        let id = repo.insert(&Account {
+                            book_id,
+                            kind: c.account_kind,
+                            name: c.create_name.clone(),
+                            icon: c.icon.clone(),
+                            currency_id: book_currency_id(tx, book_id)?,
+                            balance_cents: 0,
+                            opening_balance_cents: 0,
+                            include_in_net: true,
+                            hide_type: 0,
+                            billing_day_mode: 0,
+                            repay_day_type: Some(0),
+                            sort,
+                            ..Default::default()
+                        })?;
+                        created_accounts += 1;
+                        id
+                    }
+                    [id] => *id,
+                    _ => {
+                        return Err(stable_err(
+                            prefix,
+                            "missing_item_ambiguous",
+                            "新建账户名称在当前账本存在多个同名存活项",
+                        ));
+                    }
+                }
+            }
+        };
+        augmented_cache
+            .accounts
+            .insert(c.item.name.clone(), NameLookup::Unique(id));
+    }
+
+    for c in checked.iter().filter(|c| c.key.kind == "member") {
+        let id = match c.action {
+            ResolutionAction::MapExisting => {
+                validate_member_existing(tx, book_id, prefix, &c.item, &c.res)?;
+                c.res.existing_id
+            }
+            ResolutionAction::Create => {
+                let existing = live_members_by_name(tx, book_id, &c.create_name)?;
+                match existing.as_slice() {
+                    [] => {
+                        let id = MemberRepo::new(tx).insert(&Member {
+                            id: 0,
+                            book_id,
+                            name: c.create_name.clone(),
+                            is_default: false,
+                            avatar_path: None,
+                            deleted: false,
+                        })?;
+                        created_members += 1;
+                        id
+                    }
+                    [id] => *id,
+                    _ => {
+                        return Err(stable_err(
+                            prefix,
+                            "missing_item_ambiguous",
+                            "新建成员名称在当前账本存在多个同名存活项",
+                        ));
+                    }
+                }
+            }
+        };
+        augmented_cache
+            .members
+            .insert(c.item.name.clone(), NameLookup::Unique(id));
+    }
+
+    for c in checked.iter().filter(|c| c.key.kind == "currency") {
+        let cur = validate_currency_existing(tx, prefix, &c.item, &c.res)?;
+        let token = c.item.name.clone();
+        augmented_cache
+            .currencies_by_code
+            .insert(token.to_ascii_uppercase(), NameLookup::Unique(cur.clone()));
+        augmented_cache
+            .currencies_by_name
+            .insert(token, NameLookup::Unique(cur));
+    }
+
+    for cb in checked_blanks
+        .iter()
+        .filter(|cb| cb.item.kind == "group" && cb.action != BlankAction::Skip)
+    {
+        let dt = i32::try_from(cb.item.detail_type)
+            .map_err(|_| stable_err(prefix, "missing_item_choice_invalid", "非法账单类型"))?;
+        let id = match cb.action {
+            BlankAction::MapExisting => validate_blank_group_existing(
+                tx,
+                book_id,
+                prefix,
+                cb.item.detail_type,
+                cb.existing_id,
+            )?,
+            BlankAction::Create => {
+                let existing =
+                    live_groups_by_name(tx, book_id, cb.item.detail_type, &cb.create_name)?;
+                match existing.as_slice() {
+                    [] => {
+                        let repo = CategoryRepo::new(tx);
+                        let sort = repo.next_group_sort(book_id, dt)?;
+                        let id = repo.insert_group(&CategoryGroup {
+                            id: 0,
+                            book_id,
+                            detail_type: dt,
+                            icon: cb.icon.clone(),
+                            name: cb.create_name.clone(),
+                            color: None,
+                            sort,
+                            deleted: false,
+                        })?;
+                        created_groups += 1;
+                        id
+                    }
+                    [id] => *id,
+                    _ => {
+                        return Err(stable_err(
+                            prefix,
+                            "missing_item_ambiguous",
+                            "新建大类名称在当前账本存在多个同名存活项",
+                        ));
+                    }
+                }
+            }
+            BlankAction::Skip => unreachable!(),
+        };
+        augmented_cache
+            .groups
+            .insert((dt, String::new()), NameLookup::Unique(id));
+    }
+
+    for cb in checked_blanks
+        .iter()
+        .filter(|cb| cb.item.kind == "account" && cb.action != BlankAction::Skip)
+    {
+        let id = match cb.action {
+            BlankAction::MapExisting => {
+                validate_blank_account_existing(tx, book_id, prefix, cb.existing_id)?
+            }
+            BlankAction::Create => {
+                let existing = live_accounts_by_name(tx, book_id, &cb.create_name)?;
+                match existing.as_slice() {
+                    [] => {
+                        let repo = AccountRepo::new(tx);
+                        let sort = repo
+                            .list_by_book(book_id)?
+                            .iter()
+                            .map(|a| a.sort)
+                            .max()
+                            .unwrap_or(0)
+                            .saturating_add(1);
+                        let id = repo.insert(&Account {
+                            book_id,
+                            kind: cb.account_kind,
+                            name: cb.create_name.clone(),
+                            icon: cb.icon.clone(),
+                            currency_id: book_currency_id(tx, book_id)?,
+                            balance_cents: 0,
+                            opening_balance_cents: 0,
+                            include_in_net: true,
+                            hide_type: 0,
+                            billing_day_mode: 0,
+                            repay_day_type: Some(0),
+                            sort,
+                            ..Default::default()
+                        })?;
+                        created_accounts += 1;
+                        id
+                    }
+                    [id] => *id,
+                    _ => {
+                        return Err(stable_err(
+                            prefix,
+                            "missing_item_ambiguous",
+                            "新建账户名称在当前账本存在多个同名存活项",
+                        ));
+                    }
+                }
+            }
+            BlankAction::Skip => unreachable!(),
+        };
+        augmented_cache
+            .accounts
+            .insert(String::new(), NameLookup::Unique(id));
+    }
+
+    Ok((
+        augmented_cache,
+        UnifiedApplyCounts {
+            created_accounts,
+            created_groups,
+            created_categories,
+            created_members,
+        },
+    ))
+}
+
+/// 统一包提交时在写入前落位照片的回调。
+pub(crate) type UnifiedBeforeWrite<'a> =
+    dyn FnMut(&Connection, &[i64]) -> Result<(), StorageError> + 'a;
+
+/// 统一包账单成员单事务提交结果。
+pub(crate) struct UnifiedCommitOutcome {
+    pub(crate) report: ImportReport,
+    pub(crate) created_accounts: i64,
+    pub(crate) created_groups: i64,
+    pub(crate) created_categories: i64,
+    pub(crate) created_members: i64,
+}
+
+/// 在调用方已开启的事务内校验并写入统一包账单成员（含缺项/缺字段确认与挂图键）。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn commit_unified_in_tx(
+    tx: &Connection,
+    book_id: i64,
+    container: Container,
+    file_name: &str,
+    bytes: &[u8],
+    now_ms: i64,
+    utc_offset_ms: i64,
+    allow_duplicate: bool,
+    expected_source_sha256: &str,
+    compat_mode: bool,
+    item_resolutions: &[ImportItemResolution],
+    blank_resolutions: &[BlankFieldResolution],
+    skipped_lines: &[i64],
+    keys_by_data_row: &HashMap<i64, Vec<String>>,
+    before_write: &mut UnifiedBeforeWrite<'_>,
+) -> Result<UnifiedCommitOutcome, StorageError> {
+    let prefix = "LEDGER_PKG_ERR:";
+    let digest = sha256_hex(bytes);
+    if expected_source_sha256 != digest {
+        return Err(stable_err(
+            prefix,
+            "preflight_stale",
+            "源文件已变化，请重新预检后再提交",
+        ));
+    }
+    let source: &'static str = match container {
+        Container::Csv => "package_csv",
+        Container::Xlsx => "package_xlsx",
+    };
+    let scan = scan_source_mode(
+        tx,
+        book_id,
+        container,
+        file_name,
+        bytes,
+        now_ms,
+        utc_offset_ms,
+        !allow_duplicate,
+        compat_mode,
+        Some(source),
+        &[],
+    )?;
+    let analysis = build_analysis(&scan, MissingItemPolicy::NeedsMapping);
+
+    let line_to_idx: HashMap<i64, usize> = scan
+        .rows
+        .iter()
+        .enumerate()
+        .map(|(idx, row)| (row.line, idx))
+        .collect();
+    let mut prev_line: Option<i64> = None;
+    for &line in skipped_lines {
+        if let Some(prev) = prev_line {
+            if line <= prev {
+                return Err(stable_err(
+                    prefix,
+                    "skip_selection_invalid",
+                    "跳过行号必须升序且无重复",
+                ));
+            }
+        }
+        if !line_to_idx.contains_key(&line) {
+            return Err(stable_err(
+                prefix,
+                "skip_selection_invalid",
+                "跳过行号超出数据行范围",
+            ));
+        }
+        prev_line = Some(line);
+    }
+    if scan.total == 0 {
+        return Ok(UnifiedCommitOutcome {
+            report: ImportReport {
+                total: 0,
+                imported: 0,
+                skipped: 0,
+                batch_id: 0,
+                issues: Vec::new(),
+            },
+            created_accounts: 0,
+            created_groups: 0,
+            created_categories: 0,
+            created_members: 0,
+        });
+    }
+
+    let blank_items = if compat_mode {
+        collect_blank_items(&scan, &analysis)
+    } else {
+        Vec::new()
+    };
+    let checked_blanks = check_blank_resolutions(prefix, &blank_items, blank_resolutions)?;
+    let mut auto_skip: HashSet<i64> = HashSet::new();
+    for cb in checked_blanks
+        .iter()
+        .filter(|cb| cb.action == BlankAction::Skip)
+    {
+        for (idx, row) in scan.rows.iter().enumerate() {
+            if analysis.forced_group_by_row[idx].is_some() || row.q4_error.is_some() {
+                continue;
+            }
+            if !row.blank_kinds.contains(&cb.item.kind.as_str()) {
+                continue;
+            }
+            let Some((dtype, _)) = parse_type_token(cell(&row.cells, 0)) else {
+                continue;
+            };
+            let dt = if cb.item.kind == "group" {
+                i64::from(dtype)
+            } else {
+                0
+            };
+            if dt == cb.item.detail_type {
+                auto_skip.insert(row.line);
+            }
+        }
+    }
+    if !auto_skip.is_empty() {
+        let mut expanded = auto_skip.clone();
+        for group in &scan.raw_groups {
+            if group.lines.iter().any(|line| auto_skip.contains(line)) {
+                expanded.extend(group.lines.iter().copied());
+            }
+        }
+        auto_skip = expanded;
+    }
+
+    let selected: HashSet<i64> = skipped_lines.iter().copied().collect();
+    for &line in skipped_lines {
+        let Some(&idx) = line_to_idx.get(&line) else {
+            return Err(stable_err(
+                prefix,
+                "skip_selection_invalid",
+                "跳过行号超出数据行范围",
+            ));
+        };
+        let forced = analysis.forced_group_by_row[idx].is_some();
+        if !forced && analysis.dispositions[idx] != RowDisposition::Q4Skippable {
+            return Err(stable_err(
+                prefix,
+                "skip_line_not_invalid",
+                "所选行并非可跳过的行级错误行",
+            ));
+        }
+    }
+    for group in analysis.groups.iter().filter(|g| g.has_invalid_line) {
+        let selected_count = group
+            .lines
+            .iter()
+            .filter(|line| selected.contains(line))
+            .count();
+        if selected_count > 0 && selected_count != group.lines.len() {
+            return Err(stable_err(
+                prefix,
+                "skip_group_incomplete",
+                "退款组或组合组必须整组列入跳过列表",
+            ));
+        }
+    }
+
+    let (missing_items, missing_items_truncated) =
+        collect_missing_items_excluding(tx, book_id, &scan, &analysis, &auto_skip)?;
+    if missing_items_truncated {
+        return Err(stable_err(
+            prefix,
+            "too_many_missing_items",
+            "待确认缺项超过 200 个，请先补充或拆分文件后重试",
+        ));
+    }
+    if analysis.invalid_rows > MAX_ISSUES as i64 {
+        return Err(stable_err(
+            prefix,
+            "too_many_invalid_rows",
+            "待审阅或待跳过的行数超过 200，请修正源文件或拆分后重试",
+        ));
+    }
+    let checked = check_resolutions(prefix, &missing_items, item_resolutions)?;
+
+    let has_unskipped_invalid = scan.rows.iter().enumerate().any(|(idx, row)| {
+        matches!(
+            analysis.dispositions[idx],
+            RowDisposition::Q4Skippable
+                | RowDisposition::MissingItemOnly
+                | RowDisposition::ForcedGroupMember
+        ) && !selected.contains(&row.line)
+    });
+    if has_unskipped_invalid {
+        return Ok(UnifiedCommitOutcome {
+            report: ImportReport {
+                total: scan.total,
+                imported: 0,
+                skipped: analysis.invalid_rows,
+                batch_id: 0,
+                issues: analysis.issues.clone(),
+            },
+            created_accounts: 0,
+            created_groups: 0,
+            created_categories: 0,
+            created_members: 0,
+        });
+    }
+    if i64::try_from(selected.len()).unwrap_or(i64::MAX) != analysis.invalid_rows {
+        return Err(stable_err(
+            prefix,
+            "internal_error",
+            "跳过行与坏行计数不一致",
+        ));
+    }
+    let mut effective_skipped = selected.clone();
+    effective_skipped.extend(auto_skip.iter().copied());
+    let effective_skipped_len = i64::try_from(effective_skipped.len())
+        .map_err(|_| stable_err(prefix, "internal_error", "跳过行数溢出"))?;
+    let imported_count = scan.total - effective_skipped_len;
+    if imported_count < 0 {
+        return Err(stable_err(prefix, "internal_error", "导入行计数不一致"));
+    }
+    if imported_count == 0 {
+        return Err(stable_err(prefix, "no_valid_rows", "没有可写入的有效行"));
+    }
+
+    let (augmented_cache, counts) =
+        apply_unified_resolutions(tx, book_id, prefix, &scan, &checked, &checked_blanks)?;
+
+    let raw_rows: Vec<(i64, Vec<String>)> = scan
+        .rows
+        .iter()
+        .map(|row| (row.line, row.cells.clone()))
+        .collect();
+    let fresh = scan_rows_with_cache_mode(
+        tx,
+        book_id,
+        scan.version,
+        &raw_rows,
+        scan.opts.clone(),
+        augmented_cache,
+        scan.fp_key.clone(),
+        scan.duplicate_batch_id,
+        compat_mode,
+    )?;
+    let fresh_analysis = build_analysis(&fresh, MissingItemPolicy::NeedsMapping);
+
+    let mut prepared_v1: Vec<PreparedRow> = Vec::new();
+    let mut images_v1: Vec<Option<String>> = Vec::new();
+    let mut prepared_v2: Vec<PreparedV2Row> = Vec::new();
+    let mut images_v2_ordinary: Vec<Option<String>> = Vec::new();
+    let mut imported_data_rows: Vec<i64> = Vec::new();
+    for (idx, mut row) in fresh.rows.into_iter().enumerate() {
+        let line = row.line;
+        if effective_skipped.contains(&line) {
+            continue;
+        }
+        let disposition = fresh_analysis.dispositions[idx];
+        if disposition != RowDisposition::Valid {
+            let code = if disposition == RowDisposition::BlankField
+                || (disposition == RowDisposition::NeedsMapping && row.missing_error.is_none())
+            {
+                "blank_field_unresolved"
+            } else if disposition == RowDisposition::NeedsMapping {
+                "missing_item_unresolved"
+            } else {
+                "missing_item_choice_invalid"
+            };
+            return Err(stable_err(
+                prefix,
+                code,
+                "确认选择应用后仍存在未解析或缺字段行",
+            ));
+        }
+        let data_row = i64::try_from(idx.saturating_add(1))
+            .map_err(|_| stable_err(prefix, "internal_error", "数据行号溢出"))?;
+        let img_json = keys_by_data_row
+            .get(&data_row)
+            .and_then(|keys| crate::photo_package::encode_img_json(keys));
+        match scan.version {
+            LedgerVersion::V1 => {
+                let Some(prepared) = row.v1_prepared.take() else {
+                    return Err(stable_err(prefix, "internal_error", "有效行缺少预校验结果"));
+                };
+                prepared_v1.push(prepared);
+                images_v1.push(img_json);
+            }
+            LedgerVersion::V2 => {
+                let Some(prepared) = row.v2_prepared.take() else {
+                    return Err(stable_err(prefix, "internal_error", "有效行缺少预校验结果"));
+                };
+                let is_ordinary = prepared.role == V2Role::Ordinary;
+                prepared_v2.push(prepared);
+                if is_ordinary {
+                    images_v2_ordinary.push(img_json);
+                }
+            }
+        }
+        imported_data_rows.push(data_row);
+    }
+    if i64::try_from(imported_data_rows.len()).unwrap_or(i64::MAX) != imported_count {
+        return Err(stable_err(
+            prefix,
+            "internal_error",
+            "确认选择应用后有效行数不一致",
+        ));
+    }
+
+    before_write(tx, &imported_data_rows)?;
+
+    let mut issues: Vec<RowIssue> = Vec::new();
+    for &line in skipped_lines {
+        let Some(&idx) = line_to_idx.get(&line) else {
+            return Err(stable_err(
+                prefix,
+                "skip_selection_invalid",
+                "跳过行号超出数据行范围",
+            ));
+        };
+        let row = &scan.rows[idx];
+        if analysis.forced_group_by_row[idx].is_some() {
+            if let Some((code, reason)) = row.q4_error {
+                issues.push(RowIssue {
+                    line,
+                    code: code.to_string(),
+                    reason: reason.to_string(),
+                });
+            } else if issues.len() < MAX_ISSUES {
+                issues.push(RowIssue {
+                    line,
+                    code: "skip_group_member".to_string(),
+                    reason: "随整组一并跳过".to_string(),
+                });
+            }
+        } else if let Some((code, reason)) = row.q4_error {
+            issues.push(RowIssue {
+                line,
+                code: code.to_string(),
+                reason: reason.to_string(),
+            });
+        }
+    }
+    let mut auto_skip_sorted: Vec<i64> = auto_skip.into_iter().collect();
+    auto_skip_sorted.sort_unstable();
+    for line in auto_skip_sorted {
+        if issues.len() < MAX_ISSUES {
+            issues.push(RowIssue {
+                line,
+                code: "blank_field_skipped".to_string(),
+                reason: "缺字段行按确认跳过".to_string(),
+            });
+        }
+    }
+
+    let report = match scan.version {
+        LedgerVersion::V1 => write_v1_rows_in_tx(
+            tx,
+            book_id,
+            scan.total,
+            prepared_v1,
+            effective_skipped_len,
+            &scan.opts,
+            &scan.fp_key,
+            issues,
+            Some(&images_v1),
+        )?,
+        LedgerVersion::V2 => write_v2_rows_in_tx(
+            tx,
+            book_id,
+            scan.total,
+            prepared_v2,
+            effective_skipped_len,
+            &scan.opts,
+            &scan.fp_key,
+            issues,
+            Some(&images_v2_ordinary),
+        )?,
+    };
+    if report.total != report.imported + report.skipped {
+        return Err(stable_err(prefix, "internal_error", "导入计数内部不一致"));
+    }
+    Ok(UnifiedCommitOutcome {
+        report,
+        created_accounts: counts.created_accounts,
+        created_groups: counts.created_groups,
+        created_categories: counts.created_categories,
+        created_members: counts.created_members,
     })
 }
 
