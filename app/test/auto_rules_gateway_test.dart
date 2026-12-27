@@ -5,8 +5,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_app_aggregator.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_app_names.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_feed_defaults.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rules_gateway.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rules_overrides_file.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_subscription_gateway.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_subscription_parser.dart';
+import 'package:rstar_flutter/src/pages/auto/rules_update_state.dart';
 import 'package:rstar_flutter/src/platform/channel.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 
@@ -23,6 +27,9 @@ RuleAppDto _app({
   List<String> packages = const <String>['com.example.app'],
   List<String> probePackages = const <String>['com.example.app'],
   List<String> overrideKeys = const <String>['com.example.app'],
+  bool visible = true,
+  bool hasVersionConstraints = false,
+  bool ignoreVersion = false,
   bool builtin = false,
   String? subscriptionId,
   String? displayName,
@@ -33,10 +40,10 @@ RuleAppDto _app({
   probePackages: probePackages,
   overrideKeys: overrideKeys,
   watched: true,
-  visibleInAppTab: true,
+  visibleInAppTab: visible,
   activeModes: const <RuleModeDto>[RuleModeDto.a11Y],
-  hasVersionConstraints: false,
-  ignoreVersion: false,
+  hasVersionConstraints: hasVersionConstraints,
+  ignoreVersion: ignoreVersion,
   builtin: builtin,
   subscriptionId: subscriptionId,
   displayName: displayName,
@@ -144,7 +151,7 @@ void main() {
     );
   });
 
-  test('writeAppOverride 读回失败恢复旧覆盖文件', () async {
+  test('writeAppOverride 写后失效/读回失败恢复旧文件；原无文件则删除', () async {
     final dir = await Directory.systemTemp.createTemp('rstar-gw-rb-');
     addTearDown(() async {
       if (await dir.exists()) await dir.delete(recursive: true);
@@ -152,20 +159,273 @@ void main() {
     final file = AutoOverridesFile(rulesDir: dir.path);
     await File(file.path).writeAsString('# old\n[meta]\nschema = 1\n');
     final oldBytes = await File(file.path).readAsBytes();
-    final gateway = BridgeAutoRulesGateway(
+
+    var invalidateCalls = 0;
+    var catalogCalls = 0;
+    final failing = BridgeAutoRulesGateway(
       rulesDirProvider: () async => dir.path,
-      cacheInvalidator: () async => throw StateError('invalidate failed'),
-      catalogLoader: () async => _catalog(const <RuleAppDto>[]),
+      cacheInvalidator: () async {
+        invalidateCalls++;
+        throw StateError('invalidate failed');
+      },
+      catalogLoader: () async {
+        catalogCalls++;
+        return _catalog(const <RuleAppDto>[]);
+      },
+    );
+    final app = _app(
+      key: 'wechat',
+      overrideKeys: const <String>['com.tencent.mm'],
     );
     await expectLater(
-      gateway.writeAppOverride(
-        app: _app(key: 'sub:p:0', subscriptionId: 'p'),
+      failing.writeAppOverride(
+        app: app,
         ignoreVersion: true,
         scenes: const <String, SceneOverrideValue>{},
       ),
-      throwsA(isA<StateError>()),
+      throwsStateError,
+    );
+    expect(invalidateCalls, 1);
+    expect(catalogCalls, 0);
+    expect(await File(file.path).readAsBytes(), oldBytes);
+
+    // 读回失败同样回滚（走 invalidate 成功 + catalog 失败）。
+    final readFail = BridgeAutoRulesGateway(
+      rulesDirProvider: () async => dir.path,
+      cacheInvalidator: () async => _catalog(const <RuleAppDto>[]),
+      catalogLoader: () async => throw StateError('catalog failed'),
+    );
+    await expectLater(
+      readFail.writeAppOverride(
+        app: app,
+        ignoreVersion: true,
+        scenes: const <String, SceneOverrideValue>{},
+      ),
+      throwsStateError,
     );
     expect(await File(file.path).readAsBytes(), oldBytes);
+
+    // 原来没有文件：失败后不留新文件。
+    await File(file.path).delete();
+    await expectLater(
+      failing.writeAppOverride(
+        app: app,
+        ignoreVersion: true,
+        scenes: const <String, SceneOverrideValue>{},
+      ),
+      throwsStateError,
+    );
+    expect(await File(file.path).exists(), isFalse);
+  });
+
+  test(
+    'writeAppOverride 无版本约束仍写 ignore_version=1 到全部 overrideKeys，关闭后清除',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('rstar-gw-ov-none-');
+      addTearDown(() async {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      });
+      final file = AutoOverridesFile(rulesDir: dir.path);
+      final gateway = BridgeAutoRulesGateway(
+        rulesDirProvider: () async => dir.path,
+        cacheInvalidator: () async => _catalog(const <RuleAppDto>[]),
+        catalogLoader: () async => _catalog(const <RuleAppDto>[]),
+      );
+      final app = _app(
+        key: 'alipay',
+        packages: const <String>['com.eg.android.AlipayGphone'],
+        overrideKeys: const <String>[
+          'com.eg.android.AlipayGphone',
+          'com.alipay.alt',
+        ],
+        builtin: true,
+        hasVersionConstraints: false,
+      );
+      await gateway.writeAppOverride(
+        app: app,
+        ignoreVersion: true,
+        scenes: const <String, SceneOverrideValue>{},
+      );
+      final on = await File(file.path).readAsString();
+      expect(
+        on,
+        contains('[app:com.eg.android.AlipayGphone]\nignore_version = 1'),
+      );
+      expect(on, contains('[app:com.alipay.alt]\nignore_version = 1'));
+
+      await gateway.writeAppOverride(
+        app: app,
+        ignoreVersion: false,
+        scenes: const <String, SceneOverrideValue>{},
+      );
+      final off = await File(file.path).readAsString();
+      expect(off, '[meta]\nschema = 1\n');
+    },
+  );
+
+  test('writeAppOverride 收到 BridgeError(RULE_ERR:...) 时回滚覆盖文件并透传错误', () async {
+    final dir = await Directory.systemTemp.createTemp('rstar-gw-rule-err-');
+    addTearDown(() async {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+    final file = AutoOverridesFile(rulesDir: dir.path);
+    await File(file.path).writeAsString('# orig\n[meta]\nschema = 1\n');
+    final oldBytes = await File(file.path).readAsBytes();
+    final failing = BridgeAutoRulesGateway(
+      rulesDirProvider: () async => dir.path,
+      cacheInvalidator: () async =>
+          throw const BridgeError(message: 'RULE_ERR: invalid override'),
+      catalogLoader: () async => _catalog(const <RuleAppDto>[]),
+    );
+    await expectLater(
+      failing.writeAppOverride(
+        app: _app(
+          key: 'wechat',
+          overrideKeys: const <String>['com.tencent.mm'],
+        ),
+        ignoreVersion: true,
+        scenes: const <String, SceneOverrideValue>{},
+      ),
+      throwsA(
+        isA<BridgeError>().having(
+          (BridgeError e) => e.message,
+          'message',
+          startsWith('RULE_ERR:'),
+        ),
+      ),
+    );
+    expect(await File(file.path).readAsBytes(), oldBytes);
+  });
+
+  test('writeAppOverride 写入本身失败不调用失效/读回', () async {
+    final dir = await Directory.systemTemp.createTemp('rstar-gw-err-');
+    addTearDown(() async {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+    final blocker = File('${dir.path}${Platform.pathSeparator}blocked');
+    await blocker.writeAsString('x');
+    var called = 0;
+    final gateway = BridgeAutoRulesGateway(
+      rulesDirProvider: () async => blocker.path,
+      cacheInvalidator: () async {
+        called++;
+        return _catalog(const <RuleAppDto>[]);
+      },
+      catalogLoader: () async {
+        called++;
+        return _catalog(const <RuleAppDto>[]);
+      },
+    );
+    await expectLater(
+      gateway.writeAppOverride(
+        app: _app(
+          key: 'wechat',
+          overrideKeys: const <String>['com.tencent.mm'],
+        ),
+        ignoreVersion: true,
+        scenes: const <String, SceneOverrideValue>{},
+      ),
+      throwsA(
+        isA<AutoOverridesException>().having(
+          (AutoOverridesException e) => e.code,
+          'code',
+          'storage_error',
+        ),
+      ),
+    );
+    expect(called, 0);
+  });
+
+  test('writeAppOverride 转发 appKey/versionGroup 三态；内置不管理 version 段', () async {
+    final dir = await Directory.systemTemp.createTemp('rstar-gw-vg-');
+    addTearDown(() async {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+    final file = AutoOverridesFile(rulesDir: dir.path);
+    const appKey = 'sub:example.pack:0';
+    const a =
+        'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const b =
+        'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    final nextCatalog = _catalog(<RuleAppDto>[
+      _app(
+        key: appKey,
+        packages: const <String>['com.example.pay'],
+        overrideKeys: const <String>['com.example.pay'],
+        builtin: false,
+        subscriptionId: 'example.pack',
+        hasVersionConstraints: true,
+      ),
+    ]);
+    final gateway = BridgeAutoRulesGateway(
+      rulesDirProvider: () async => dir.path,
+      cacheInvalidator: () async => nextCatalog,
+      catalogLoader: () async => nextCatalog,
+    );
+    final subApp = _app(
+      key: appKey,
+      packages: const <String>['com.example.pay'],
+      overrideKeys: const <String>['com.example.pay'],
+      builtin: false,
+      subscriptionId: 'example.pack',
+      hasVersionConstraints: true,
+    );
+    await File(file.path).writeAsString(
+      '[meta]\nschema = 1\n[app:com.example.pay]\nignore_version = 1\n'
+      '[version:$appKey]\nversion_group = $a\n',
+    );
+    // null：切换 ignore 时原样保留版本选择段。
+    await gateway.writeAppOverride(
+      app: subApp,
+      ignoreVersion: false,
+      scenes: const <String, SceneOverrideValue>{},
+      versionGroup: null,
+    );
+    var content = await File(file.path).readAsString();
+    expect(content, contains('[version:$appKey]\nversion_group = $a'));
+    expect(content, isNot(contains('[app:com.example.pay]')));
+    // 64hex：删除旧段并在末尾写规范段。
+    await gateway.writeAppOverride(
+      app: subApp,
+      ignoreVersion: true,
+      scenes: const <String, SceneOverrideValue>{},
+      versionGroup: b,
+    );
+    content = await File(file.path).readAsString();
+    expect(content, isNot(contains('version_group = $a')));
+    expect(content, endsWith('[version:$appKey]\nversion_group = $b\n'));
+    expect(content, contains('[app:com.example.pay]\nignore_version = 1'));
+    // auto：删除目标段。
+    await gateway.writeAppOverride(
+      app: subApp,
+      ignoreVersion: false,
+      scenes: const <String, SceneOverrideValue>{},
+      versionGroup: 'auto',
+    );
+    content = await File(file.path).readAsString();
+    expect(content, '[meta]\nschema = 1\n');
+
+    // 内置应用即使收到 versionGroup 也不管理/删除任何 version 段。
+    await File(file.path).writeAsString(
+      '# keep\n[meta]\nschema = 1\n[version:$appKey]\nversion_group = $a\n',
+    );
+    final builtin = _app(
+      key: 'wechat',
+      packages: const <String>['com.tencent.mm'],
+      overrideKeys: const <String>['com.tencent.mm'],
+      builtin: true,
+      hasVersionConstraints: true,
+    );
+    await gateway.writeAppOverride(
+      app: builtin,
+      ignoreVersion: true,
+      scenes: const <String, SceneOverrideValue>{},
+      versionGroup: 'auto',
+    );
+    content = await File(file.path).readAsString();
+    expect(content, contains('# keep'));
+    expect(content, contains('[version:$appKey]\nversion_group = $a'));
+    expect(content, contains('[app:com.tencent.mm]\nignore_version = 1'));
   });
 
   test('matchInstalledApps 新签名发送 canonical 名称、第三方显示名与完整 probe', () async {
@@ -446,7 +706,8 @@ void main() {
       },
     );
     final apps = await gateway.loadAutoApps();
-    expect(disabledAutoAppKeys(apps), <String>{'jd'});
+    expect(apps.map((AutoAppDto app) => app.key), <String>['wechat', 'jd']);
+    expect(apps.last.enabled, isFalse);
     await gateway.setAppEnabled(key: 'jd', enabled: true);
     expect(setKey, 'jd');
     expect(setEnabled, isTrue);
@@ -496,4 +757,190 @@ void main() {
     expect(appHasScenes(withScene), isTrue);
     expect(appHasActiveRules(withScene), isTrue);
   });
+
+  test('BridgeAutoSubscriptionGateway 官方归档列表/恢复写状态', () async {
+    const dto = RuleSubscriptionDto(
+      id: kOfficialPackId,
+      fileKey: 'official-key',
+      displayName: kOfficialPackDisplayName,
+      packName: 'Official Rules',
+      version: 2,
+      enabled: true,
+      valid: true,
+      errorCode: null,
+      sourceKind: 'link',
+      sourceUrl: officialUrl,
+      sourceFileName: null,
+      updateBaseUrl: null,
+      importedAtMs: 100,
+      updatedAtMs: 200,
+      appCount: 1,
+      ruleCount: 1,
+    );
+    const archiveDto = RuleSubscriptionArchiveDto(
+      version: 2,
+      packName: 'Official Rules',
+      packSha256:
+          'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      appCount: 1,
+      ruleCount: 1,
+    );
+    final store = _MemoryStore(
+      RulesUpdateState.defaults()
+        ..official.installed = true
+        ..official.importedVersion = 3
+        ..subscriptions[kOfficialPackId] = const SubscriptionUpdateState(
+          autoUpdate: true,
+        ),
+    );
+    final listCalls = <String>[];
+    final restoreCalls = <({String packId, int version})>[];
+    var reloadCalls = 0;
+    final gateway = BridgeAutoSubscriptionGateway(
+      rulesDirProvider: () async => 'C:/synthetic/rules',
+      archivesLister: ({required String packId}) async {
+        listCalls.add(packId);
+        return <RuleSubscriptionArchiveDto>[archiveDto];
+      },
+      archiveRestorer: ({required String packId, required int version}) async {
+        restoreCalls.add((packId: packId, version: version));
+        return dto;
+      },
+      reloader: () async {
+        reloadCalls++;
+        return SubscriptionsReloadDto(
+          snapshotVersion: BigInt.from(9),
+          packCount: 1,
+          watch: const <String>[],
+          notice: const <String>[],
+          ocr: const <String>[],
+          warnings: const <String>['file 1: warning'],
+        );
+      },
+      updateStateStoreOverride: store,
+    );
+
+    final archives = await gateway.listOfficialSubscriptionArchives(
+      packId: kOfficialPackId,
+    );
+    expect(listCalls, <String>[kOfficialPackId]);
+    expect(archives, <RuleSubscriptionArchiveDto>[archiveDto]);
+
+    final restored = await gateway.restoreOfficialSubscriptionArchive(
+      packId: kOfficialPackId,
+      version: 2,
+    );
+    expect(restoreCalls.single, (packId: kOfficialPackId, version: 2));
+    expect(restored.snapshotVersion, 9);
+    final state = store.state;
+    expect(state.official.installed, isTrue);
+    expect(state.official.firstImportPending, isFalse);
+    expect(state.official.importedVersion, 2);
+    expect(state.subscriptionFor(kOfficialPackId).autoUpdate, isFalse);
+    expect(state.official.updateHistory.last.result, 'restored');
+    expect(state.official.updateHistory.last.version, 2);
+    expect(reloadCalls, 1);
+  });
+
+  test('P2-2: 同版本归档恢复不关闭自动更新且不追加 restored 历史', () async {
+    const dto = RuleSubscriptionDto(
+      id: kOfficialPackId,
+      fileKey: 'official-key',
+      displayName: kOfficialPackDisplayName,
+      packName: 'Official Rules',
+      version: 3,
+      enabled: true,
+      valid: true,
+      errorCode: null,
+      sourceKind: 'link',
+      sourceUrl: officialUrl,
+      sourceFileName: null,
+      updateBaseUrl: null,
+      importedAtMs: 100,
+      updatedAtMs: 200,
+      appCount: 1,
+      ruleCount: 1,
+    );
+    final store = _MemoryStore(
+      RulesUpdateState.defaults()
+        ..official.installed = true
+        ..official.importedVersion = 3
+        ..subscriptions[kOfficialPackId] = const SubscriptionUpdateState(
+          autoUpdate: true,
+        ),
+    );
+    final gateway = BridgeAutoSubscriptionGateway(
+      rulesDirProvider: () async => 'C:/synthetic/rules',
+      archiveRestorer: ({required String packId, required int version}) async =>
+          dto,
+      reloader: () async => SubscriptionsReloadDto(
+        snapshotVersion: BigInt.from(10),
+        packCount: 1,
+        watch: const <String>[],
+        notice: const <String>[],
+        ocr: const <String>[],
+        warnings: const <String>[],
+      ),
+      updateStateStoreOverride: store,
+    );
+    final res = await gateway.restoreOfficialSubscriptionArchive(
+      packId: kOfficialPackId,
+      version: 3,
+    );
+    expect(res.snapshotVersion, 10);
+    expect(store.state.subscriptionFor(kOfficialPackId).autoUpdate, isTrue);
+    expect(store.state.official.updateHistory, isEmpty);
+  });
+
+  test('BridgeAutoSubscriptionGateway 恢复/归档错误码透传', () async {
+    final gateway = BridgeAutoSubscriptionGateway(
+      rulesDirProvider: () async => 'C:/synthetic/rules',
+      archivesLister: ({required String packId}) async =>
+          throw const BridgeError(message: 'RULE_ERR:archive_corrupt'),
+      archiveRestorer: ({required String packId, required int version}) async =>
+          throw const BridgeError(message: 'RULE_ERR:archive_corrupt'),
+      updateStateStoreOverride: _MemoryStore(RulesUpdateState.defaults()),
+    );
+    await expectLater(
+      gateway.listOfficialSubscriptionArchives(packId: kOfficialPackId),
+      throwsA(
+        isA<AutoSubException>().having(
+          (AutoSubException e) => e.code,
+          'code',
+          'archive_corrupt',
+        ),
+      ),
+    );
+    await expectLater(
+      gateway.restoreOfficialSubscriptionArchive(
+        packId: kOfficialPackId,
+        version: 2,
+      ),
+      throwsA(
+        isA<AutoSubException>().having(
+          (AutoSubException e) => e.code,
+          'code',
+          'archive_corrupt',
+        ),
+      ),
+    );
+  });
+}
+
+class _MemoryStore extends RulesUpdateStateStore {
+  _MemoryStore(this.state);
+
+  RulesUpdateState state;
+
+  @override
+  Future<String> stateFilePath() async => 'memory://rules_update_state.json';
+
+  @override
+  Future<RulesUpdateLoadResult> load() async =>
+      RulesUpdateLoadResult(state: state.copy());
+
+  @override
+  Future<void> save(RulesUpdateState next) async {
+    state = next.copy();
+  }
 }

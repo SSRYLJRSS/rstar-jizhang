@@ -468,7 +468,7 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
     final undetectedGroups = <AggregatedRuleApp>[
       for (final group in visibleGroups)
         if (match.failed ||
-            !match.isInstalled(group.appKey) && _showInUndetected(group, s))
+            !match.isInstalled(group.appKey) && _showInUndetected(group))
           group,
     ];
     final searchEmpty =
@@ -578,7 +578,7 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
     return false;
   }
 
-  bool _showInUndetected(AggregatedRuleApp group, RstarStrings s) {
+  bool _showInUndetected(AggregatedRuleApp group) {
     if (_kCoreAppKeys.contains(group.appKey)) return true;
     if (!group.builtinApp) return true;
     return group.allSources.isNotEmpty;

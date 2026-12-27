@@ -464,6 +464,7 @@ void main() {
       'autoRulesGoSubscriptions': (s) => s.autoRulesGoSubscriptions,
       'autoRulesViewSubscription': (s) => s.autoRulesViewSubscription,
       'autoRulesPriorityFallbackNote': (s) => s.autoRulesPriorityFallbackNote,
+      'autoRulesSourceUnavailableName': (s) => s.autoRulesSourceUnavailableName,
       'autoRulesSourceVersionMatched': (s) => s.autoRulesSourceVersionMatched,
       'autoRulesSourceVersionPending': (s) => s.autoRulesSourceVersionPending,
       'autoRulesSourceVersionIncompatibleHint': (s) =>
@@ -485,6 +486,11 @@ void main() {
       expect(entry.value(zh).trim(), isNotEmpty, reason: '${entry.key} / zh');
       expect(entry.value(en).trim(), isNotEmpty, reason: '${entry.key} / en');
     }
+    expect(zh.autoRulesSourceUnavailableName, '此前选择的优先来源');
+    expect(
+      en.autoRulesSourceUnavailableName,
+      'the previously preferred source',
+    );
     for (final s in <RstarStrings>[zh, en]) {
       for (final text in <String>[
         s.autoRulesNoActiveBannerDisabled(2),
