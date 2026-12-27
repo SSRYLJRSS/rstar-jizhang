@@ -4612,6 +4612,96 @@ abstract class RstarStrings {
   /// 订阅错误：通用兜底。
   String get autoSubErrorGeneric;
 
+  /// 从本地文件导入菜单项。
+  String get autoSubImportFileLocal;
+
+  /// 订阅行摘要：版本、应用数、规则数。
+  String autoSubRowSummary(int version, int apps, int rules);
+
+  /// 订阅上次更新时间前缀。
+  String autoSubLastUpdate(String time);
+
+  /// 订阅尚未更新。
+  String get autoSubNeverUpdated;
+
+  /// 检查更新失败短标签。
+  String get autoSubCheckFailedShort;
+
+  /// 官方订阅标签。
+  String get autoSubOfficialTag;
+
+  /// 官方 rstar.official 被其他来源占用的冲突提示。
+  String get autoSubConflictDeleteHint;
+
+  /// 空态底部联网设置链接。
+  String get autoSubEmptySettingsLink;
+
+  /// 导入方式选择表标题。
+  String get autoSubImportSheetTitle;
+
+  /// 联网关闭短标签。
+  String get autoSubNetworkOffShort;
+
+  /// 去联网控制按钮。
+  String get autoSubGoNetworkControl;
+
+  /// 订阅二级页启用开关。
+  String get autoSubDetailEnable;
+
+  /// 订阅二级页适用应用分区。
+  String get autoSubDetailAppsSection;
+
+  /// 订阅二级页来源与记录分区。
+  String get autoSubDetailSourceSection;
+
+  /// 订阅二级页共享联网设置分区。
+  String get autoSubDetailNetworkSection;
+
+  /// 共享联网设置：开启规则联网。
+  String get autoSubDetailConsentOpen;
+
+  /// 共享联网设置：已撤回状态说明。
+  String get autoSubDetailConsentWithdrawn;
+
+  /// 共享联网设置：重新开启规则联网。
+  String get autoSubDetailConsentReagree;
+
+  /// 共享联网设置：撤回同意按钮。
+  String get autoSubDetailWithdraw;
+
+  /// 损坏订阅只显示原因提示。
+  String get autoSubDetailCorruptOnly;
+
+  /// 订阅未覆盖任何应用。
+  String get autoSubDetailNoApps;
+
+  /// 官方更新记录折叠入口。
+  String get autoSubDetailHistoryToggle;
+
+  /// 官方历史版本归档折叠入口。
+  String get autoSubDetailArchivesToggle;
+
+  /// 共享联网设置：未开启状态。
+  String get autoSubDetailConsentStatusOff;
+
+  /// 共享联网设置：已同意状态。
+  String get autoSubDetailConsentStatusOn;
+
+  /// 订阅二级页立即检查更新按钮。
+  String get autoSubDetailCheckNow;
+
+  /// 撤回同意二次确认标题。
+  String get autoSubDetailWithdrawConfirmTitle;
+
+  /// 撤回同意二次确认正文。
+  String get autoSubDetailWithdrawConfirmBody;
+
+  /// 撤回同意二次确认按钮。
+  String get autoSubDetailWithdrawConfirmAction;
+
+  /// 联网关闭时不能检查更新说明。
+  String get autoSubDetailCheckOffline;
+
   // ---- Batch 3 预登记文案（3-Pre：WP-09 / WP-10 / WP-11a / WP-11b / WP-12a / WP-12b） ----
 
   // -- WP-09：数据库救援页（A17）与首页截断提示（UX-03） --
@@ -9970,6 +10060,67 @@ class RstarStringsZh extends RstarStrings {
       '来源优先选择只保存在本机，不进备份；换机或恢复备份后按自动顺序尝试。';
   @override
   String get autoSubErrorGeneric => '操作失败，请重试';
+  @override
+  String get autoSubImportFileLocal => '从本地文件导入';
+  @override
+  String autoSubRowSummary(int version, int apps, int rules) =>
+      'v$version · $apps 个应用 · $rules 条规则';
+  @override
+  String autoSubLastUpdate(String time) => '上次 $time';
+  @override
+  String get autoSubNeverUpdated => '尚未更新';
+  @override
+  String get autoSubCheckFailedShort => '更新失败';
+  @override
+  String get autoSubOfficialTag => '官方';
+  @override
+  String get autoSubConflictDeleteHint => '来源异常，请查看详情删除';
+  @override
+  String get autoSubEmptySettingsLink => '规则联网与自动更新设置';
+  @override
+  String get autoSubImportSheetTitle => '导入订阅';
+  @override
+  String get autoSubNetworkOffShort => '已关闭联网';
+  @override
+  String get autoSubGoNetworkControl => '去联网控制';
+  @override
+  String get autoSubDetailEnable => '启用这个订阅';
+  @override
+  String get autoSubDetailAppsSection => '适用应用';
+  @override
+  String get autoSubDetailSourceSection => '来源与记录';
+  @override
+  String get autoSubDetailNetworkSection => '规则联网与全局更新';
+  @override
+  String get autoSubDetailConsentOpen => '开启规则联网';
+  @override
+  String get autoSubDetailConsentWithdrawn => '已撤回，已下载规则可离线使用';
+  @override
+  String get autoSubDetailConsentReagree => '重新开启';
+  @override
+  String get autoSubDetailWithdraw => '撤回同意';
+  @override
+  String get autoSubDetailCorruptOnly => '损坏订阅仅显示原因，请删除后重新导入';
+  @override
+  String get autoSubDetailNoApps => '暂未覆盖任何应用';
+  @override
+  String get autoSubDetailHistoryToggle => '更新记录';
+  @override
+  String get autoSubDetailArchivesToggle => '历史版本';
+  @override
+  String get autoSubDetailConsentStatusOff => '未开启';
+  @override
+  String get autoSubDetailConsentStatusOn => '已同意规则联网';
+  @override
+  String get autoSubDetailCheckNow => '立即检查更新';
+  @override
+  String get autoSubDetailWithdrawConfirmTitle => '撤回规则联网同意？';
+  @override
+  String get autoSubDetailWithdrawConfirmBody => '撤回后不再发起规则请求；已下载规则仍可离线使用。';
+  @override
+  String get autoSubDetailWithdrawConfirmAction => '确认撤回';
+  @override
+  String get autoSubDetailCheckOffline => '已关闭联网，无法检查更新';
 
   // ---- Batch 3 预登记文案（3-Pre：WP-09 / WP-10 / WP-11a / WP-11b / WP-12a / WP-12b） ----
 
@@ -15494,6 +15645,74 @@ class RstarStringsEn extends RstarStrings {
       'Source priority is stored only on this device and not in backups; after restoring or moving to a new device, automatic order is used.';
   @override
   String get autoSubErrorGeneric => 'Operation failed; please retry';
+  @override
+  String get autoSubImportFileLocal => 'Import from local file';
+  @override
+  String autoSubRowSummary(int version, int apps, int rules) =>
+      'v$version · $apps apps · $rules rules';
+  @override
+  String autoSubLastUpdate(String time) => 'Last $time';
+  @override
+  String get autoSubNeverUpdated => 'Never updated';
+  @override
+  String get autoSubCheckFailedShort => 'Update failed';
+  @override
+  String get autoSubOfficialTag => 'Official';
+  @override
+  String get autoSubConflictDeleteHint =>
+      'Source conflict; open details to delete';
+  @override
+  String get autoSubEmptySettingsLink =>
+      'Rules network and auto-update settings';
+  @override
+  String get autoSubImportSheetTitle => 'Import subscription';
+  @override
+  String get autoSubNetworkOffShort => 'Network off';
+  @override
+  String get autoSubGoNetworkControl => 'Open network controls';
+  @override
+  String get autoSubDetailEnable => 'Enable this subscription';
+  @override
+  String get autoSubDetailAppsSection => 'Applicable apps';
+  @override
+  String get autoSubDetailSourceSection => 'Source and history';
+  @override
+  String get autoSubDetailNetworkSection => 'Rules network and global updates';
+  @override
+  String get autoSubDetailConsentOpen => 'Turn on rules network access';
+  @override
+  String get autoSubDetailConsentWithdrawn =>
+      'Withdrawn; downloaded rules still work offline';
+  @override
+  String get autoSubDetailConsentReagree => 'Turn back on';
+  @override
+  String get autoSubDetailWithdraw => 'Withdraw consent';
+  @override
+  String get autoSubDetailCorruptOnly =>
+      'Damaged subscriptions show only the error; delete and import again';
+  @override
+  String get autoSubDetailNoApps => 'No apps covered yet';
+  @override
+  String get autoSubDetailHistoryToggle => 'Update history';
+  @override
+  String get autoSubDetailArchivesToggle => 'Previous versions';
+  @override
+  String get autoSubDetailConsentStatusOff => 'Not on';
+  @override
+  String get autoSubDetailConsentStatusOn => 'Rules network consent is on';
+  @override
+  String get autoSubDetailCheckNow => 'Check now';
+  @override
+  String get autoSubDetailWithdrawConfirmTitle =>
+      'Withdraw rules network consent?';
+  @override
+  String get autoSubDetailWithdrawConfirmBody =>
+      'After withdrawing, no new rule requests are sent; downloaded rules still work offline.';
+  @override
+  String get autoSubDetailWithdrawConfirmAction => 'Withdraw';
+  @override
+  String get autoSubDetailCheckOffline =>
+      'Network is off; cannot check for updates';
 
   // ---- Batch 3 pre-registered keys (3-Pre: WP-09 / WP-10 / WP-11a / WP-11b / WP-12a / WP-12b) ----
 

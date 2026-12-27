@@ -1444,6 +1444,201 @@ void main() {
     });
   });
 
+  group('checkThirdParty 第三方手动更新', () {
+    test('串行回写 lastSuccessMs 并清零失败/退避；并发返回 busy 不重复请求', () async {
+      final h = Harness();
+      addTearDown(h.dispose);
+      await h.seedAgreed(officialAutoUpdate: false);
+      final third = entryOf(
+        fileKey: 'third-key',
+        id: 'example.pack',
+        sourceUrl: 'https://example.com/rules.json',
+        version: 1,
+      );
+      h.gateway.entries.add(third);
+      final initial = (await h.loadState()).copy();
+      initial.subscriptions['example.pack'] = const SubscriptionUpdateState(
+        autoUpdate: true,
+        lastAttemptMs: 100,
+        lastSuccessMs: 111,
+        failureCount: 2,
+        nextRetryMs: 222,
+        lastErrorCode: 'network_error',
+      );
+      await h.saveState(initial);
+      final entered = Completer<void>();
+      final release = Completer<SubscriptionUpdateResult>();
+      h.gateway.onUpdate =
+          (SubscriptionEntry entry, AnchorConfirm confirm) async {
+            entered.complete();
+            return release.future;
+          };
+      final first = h.scheduler.checkThirdParty(
+        third,
+        confirmAnchor: (_) async => true,
+      );
+      await entered.future;
+      final second = await h.scheduler.checkThirdParty(
+        third,
+        confirmAnchor: (_) async => true,
+      );
+      expect(second.outcome, UpdateOutcome.failed);
+      expect(second.errorCode, 'busy');
+      expect(h.gateway.updatedEntries, hasLength(1));
+      release.complete(const SubscriptionUpdateResult.upToDate());
+      final result = await first;
+      expect(result.outcome, UpdateOutcome.upToDate);
+      final state = await h.loadState();
+      final sub = state.subscriptionFor('example.pack');
+      expect(sub.lastSuccessMs, h.now);
+      expect(sub.lastAttemptMs, h.now);
+      expect(sub.failureCount, 0);
+      expect(sub.nextRetryMs, rulesFeedNormalNextMs(h.now, 'example.pack'));
+      expect(sub.lastErrorCode, '');
+      expect(state.official.lastSuccessMs, 0);
+      expect(h.gateway.updatedEntries, hasLength(1));
+      expect(h.fetcher.urls, isEmpty);
+    });
+
+    test('失败保留 lastSuccessMs 并写入退避和错误码', () async {
+      final h = Harness();
+      addTearDown(h.dispose);
+      await h.seedAgreed(officialAutoUpdate: false);
+      final third = entryOf(
+        fileKey: 'third-key',
+        id: 'example.pack',
+        sourceUrl: 'https://example.com/rules.json',
+        version: 1,
+      );
+      h.gateway.entries.add(third);
+      final initial = (await h.loadState()).copy();
+      initial.subscriptions['example.pack'] = const SubscriptionUpdateState(
+        autoUpdate: true,
+        lastSuccessMs: 222,
+      );
+      await h.saveState(initial);
+      h.gateway.updateResult = const SubscriptionUpdateResult.failed(
+        'network_error',
+      );
+      final result = await h.scheduler.checkThirdParty(
+        third,
+        confirmAnchor: (_) async => true,
+      );
+      expect(result.outcome, UpdateOutcome.failed);
+      expect(result.errorCode, 'network_error');
+      final state = await h.loadState();
+      final sub = state.subscriptionFor('example.pack');
+      expect(sub.lastSuccessMs, 222);
+      expect(sub.lastAttemptMs, h.now);
+      expect(sub.failureCount, 1);
+      expect(sub.lastErrorCode, 'network_error');
+      expect(sub.nextRetryMs, h.now + rulesFeedBackoffMs(1));
+    });
+
+    test('未同意/已拒绝/已撤回/离线预检：零请求零状态写入', () async {
+      Future<void> expectBlocked(
+        RulesUpdateState initial, {
+        required String outcome,
+        bool online = true,
+      }) async {
+        final h = Harness();
+        addTearDown(h.dispose);
+        await h.saveState(initial);
+        final third = entryOf(
+          fileKey: 'third-key',
+          id: 'example.pack',
+          sourceUrl: 'https://example.com/rules.json',
+          version: 1,
+        );
+        h.gateway.entries.add(third);
+        if (!online) NetworkGate.instance.overrideForTest(enabled: false);
+        final result = await h.scheduler.checkThirdParty(
+          third,
+          confirmAnchor: (_) async => true,
+        );
+        expect(result.outcome, UpdateOutcome.failed);
+        expect(result.errorCode, outcome);
+        expect(h.gateway.updatedEntries, isEmpty);
+        expect(h.fetcher.urls, isEmpty);
+        final state = await h.loadState();
+        expect(state.subscriptionFor('example.pack').lastAttemptMs, 0);
+        expect(state.subscriptionFor('example.pack').lastSuccessMs, 0);
+        expect(state.official.updateHistory, isEmpty);
+      }
+
+      await expectBlocked(
+        RulesUpdateState.defaults()..official.seedBootstrapDone = true,
+        outcome: 'not_agreed',
+      );
+      final declined = RulesUpdateState.defaults()
+        ..official.seedBootstrapDone = true
+        ..consentVersion = kRulesFeedConsentVersion
+        ..consentDecision = 'declined'
+        ..consentDecidedAtMs = 1000;
+      await expectBlocked(declined, outcome: 'not_agreed');
+      final withdrawn = RulesUpdateState.defaults()
+        ..official.seedBootstrapDone = true;
+      await expectBlocked(
+        withdrawn.withConsentWithdrawn(1000),
+        outcome: 'withdrawn',
+      );
+      final agreed = RulesUpdateState.defaults()
+        ..official.seedBootstrapDone = true;
+      await expectBlocked(
+        agreed.withConsentAgreed(1000, kRulesFeedConsentVersion),
+        outcome: 'network_disabled',
+        online: false,
+      );
+    });
+
+    test('在途撤回恢复 wrapper 且不写订阅状态/历史', () async {
+      final h = Harness();
+      addTearDown(h.dispose);
+      await h.seedAgreed(officialAutoUpdate: false);
+      final third = entryOf(
+        fileKey: 'third-key',
+        id: 'example.pack',
+        sourceUrl: 'https://example.com/rules.json',
+        version: 2,
+      );
+      h.gateway.entries.add(third);
+      final originalWrapper = wrapperBytesFor(
+        officialPackBytes(2),
+        sourceUrl: 'https://example.com/rules.json',
+      );
+      h.gateway.wrappers['third-key'] = List<int>.of(originalWrapper);
+      final entered = Completer<void>();
+      final release = Completer<SubscriptionUpdateResult>();
+      h.gateway.onUpdate =
+          (SubscriptionEntry entry, AnchorConfirm confirm) async {
+            entered.complete();
+            return release.future;
+          };
+      final future = h.scheduler.checkThirdParty(
+        third,
+        confirmAnchor: (_) async => true,
+      );
+      await entered.future;
+      await h.scheduler.withdrawConsent();
+      release.complete(
+        const SubscriptionUpdateResult.updated(
+          SubscriptionMutationResult(snapshotVersion: 1),
+        ),
+      );
+      final result = await future;
+      expect(result.outcome, UpdateOutcome.failed);
+      expect(result.errorCode, 'withdrawn');
+      expect(h.gateway.wrappers['third-key'], originalWrapper);
+      final state = await h.loadState();
+      final sub = state.subscriptionFor('example.pack');
+      expect(sub.lastAttemptMs, 0);
+      expect(sub.lastSuccessMs, 0);
+      expect(sub.failureCount, 0);
+      expect(sub.lastErrorCode, '');
+      expect(state.official.updateHistory, isEmpty);
+    });
+  });
+
   group('ensureLoaded 单飞', () {
     test('并发 ensureLoaded 共享一次 store.load，结果一致且之后走缓存', () async {
       final store = _GatedLoadStore(

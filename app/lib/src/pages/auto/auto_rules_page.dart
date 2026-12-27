@@ -2,7 +2,6 @@
 library;
 
 import 'dart:async';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
@@ -13,20 +12,16 @@ import '../../design/components/responsive_body.dart';
 import '../../design/components/section_header.dart';
 import '../../design/tokens.dart';
 import '../../l10n.dart';
-import '../../network_gate.dart';
-import '../../platform/channel.dart';
 import '../../rust/api.dart';
 import 'auto_app_aggregator.dart';
 import 'auto_app_names.dart';
-import 'auto_feed_defaults.dart';
 import 'auto_rule_detail_page.dart';
-import 'auto_rules_fetch.dart';
 import 'auto_rules_gateway.dart';
 import 'auto_scene_names.dart';
+import 'auto_subscription_detail_page.dart';
 import 'auto_subscription_gateway.dart';
 import 'auto_subscription_models.dart';
 import 'auto_subscription_page.dart';
-import 'auto_subscription_parser.dart';
 import 'rules_feed_scheduler.dart';
 
 const List<String> _kCoreAppKeys = <String>[
@@ -86,7 +81,9 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
   bool _canWriteDisabledKeys = false;
   Map<String, Uint8List> _icons = const <String, Uint8List>{};
   int _iconsGeneration = 0;
-  int _subscriptionTabEpoch = 0;
+  final GlobalKey<AutoSubscriptionTabState> _subscriptionTabKey =
+      GlobalKey<AutoSubscriptionTabState>();
+  late final RulesFeedScheduler? _detailScheduler = _resolveScheduler();
   final Set<String> _pendingSwitchApps = <String>{};
 
   final TextEditingController _searchController = TextEditingController();
@@ -251,15 +248,25 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
 
   Future<void> _onImported() async {
     if (!mounted) return;
-    setState(() {
-      _tab = 0;
-      _appsDirty = false;
-      _subscriptionTabEpoch++;
-    });
-    await _load(forceRefresh: true);
+    _appsDirty = true;
+    setState(() {});
+    await _load(forceRefresh: true, silent: true);
   }
 
-  Future<void> _openDetail(AggregatedRuleApp group) async {
+  RulesFeedScheduler? _resolveScheduler() {
+    if (widget.scheduler != null) return widget.scheduler;
+    final gateway = _subscriptionGateway;
+    if (gateway is BridgeAutoSubscriptionGateway) return rulesFeedScheduler;
+    if (gateway is OfficialRulesGateway) {
+      return RulesFeedScheduler(gateway: gateway);
+    }
+    return null;
+  }
+
+  Future<void> _openAppDetail(
+    AggregatedRuleApp group, {
+    required bool fromSubDetail,
+  }) async {
     final match = _match;
     final installed =
         match != null && !match.failed && match.isInstalled(group.appKey);
@@ -276,8 +283,11 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
           overridesWarning: _catalog?.overrides.warning,
           sourcePreferences: _sourcePreferences,
           disabledKeys: _disabledKeys,
-          fromSubDetail: false,
-          onOpenSubscriptionDetail: null,
+          fromSubDetail: fromSubDetail,
+          onOpenSubscriptionDetail: fromSubDetail
+              ? null
+              : (SubscriptionEntry entry) =>
+                    _openSubscriptionDetail(entry, fromAppDetail: true),
         ),
       ),
     );
@@ -286,6 +296,46 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
       setState(() => _tab = 1);
     }
     await _load(forceRefresh: true);
+  }
+
+  Future<void> _openSubscriptionDetail(
+    SubscriptionEntry entry, {
+    required bool fromAppDetail,
+  }) async {
+    final groups = _groups ?? const <AggregatedRuleApp>[];
+    final id = entry.id;
+    final applicableApps = id == null
+        ? const <AggregatedRuleApp>[]
+        : groups
+              .where(
+                (AggregatedRuleApp g) => g.allSources.any(
+                  (AggregatedRuleSource s) => s.packId == id,
+                ),
+              )
+              .toList(growable: false);
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (BuildContext _) => AutoSubscriptionDetailPage(
+          gateway: _subscriptionGateway,
+          scheduler: _detailScheduler,
+          entry: entry,
+          applicableApps: applicableApps,
+          fromAppDetail: fromAppDetail,
+          onOpenAppDetail: fromAppDetail
+              ? null
+              : (AggregatedRuleApp group) =>
+                    _openAppDetail(group, fromSubDetail: true),
+        ),
+      ),
+    );
+    if (!mounted) return;
+    _appsDirty = true;
+    await _load(forceRefresh: true, silent: true);
+    if (!mounted) return;
+    final state = _subscriptionTabKey.currentState;
+    if (state != null) {
+      unawaited(state.refresh());
+    }
   }
 
   Future<void> _toggleDisabledApp(AggregatedRuleApp group, bool enabled) async {
@@ -344,6 +394,18 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
   Widget build(BuildContext context) {
     final s = stringsOf(context);
     final groups = _groups ?? const <AggregatedRuleApp>[];
+    final catalog = _catalog;
+    final match = _match;
+    AutoRulesSnapshot? snapshot;
+    if (catalog != null && match != null && _groups != null) {
+      snapshot = AutoRulesSnapshot(
+        catalog: catalog,
+        groups: _groups!,
+        match: match,
+        sourcePreferences: _sourcePreferences,
+        disabledKeys: _disabledKeys,
+      );
+    }
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -360,7 +422,7 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
           else if (_tab == 1)
             IconButton(
               key: const ValueKey<String>('auto_sub_add_button'),
-              onPressed: _onAddSubscription,
+              onPressed: () => unawaited(_onAddSubscription()),
               icon: const Icon(Icons.add),
             ),
         ],
@@ -371,13 +433,14 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
           children: <Widget>[
             _buildAppsTab(context, s),
             AutoSubscriptionTab(
-              key: ValueKey<String>(
-                'auto_subscription_tab_$_subscriptionTabEpoch',
-              ),
+              key: _subscriptionTabKey,
               gateway: _subscriptionGateway,
               scheduler: widget.scheduler,
               onImported: _onImported,
               onChanged: _onSubscriptionsChanged,
+              rulesSnapshot: snapshot,
+              onOpenAppDetail: _openAppDetail,
+              onOpenSubscriptionDetail: _openSubscriptionDetail,
             ),
           ],
         ),
@@ -752,7 +815,8 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
                   ? (bool value) =>
                         unawaited(_toggleDisabledApp(groups[i], value))
                   : null,
-              onTap: () => unawaited(_openDetail(groups[i])),
+              onTap: () =>
+                  unawaited(_openAppDetail(groups[i], fromSubDetail: false)),
             ),
           ],
         ],
@@ -760,204 +824,10 @@ class _AutoRulesPageState extends State<AutoRulesPage> {
     );
   }
 
-  RulesFeedScheduler? get _importScheduler {
-    if (widget.scheduler != null) return widget.scheduler;
-    final gateway = _subscriptionGateway;
-    if (gateway is BridgeAutoSubscriptionGateway) return rulesFeedScheduler;
-    if (gateway is OfficialRulesGateway) {
-      return RulesFeedScheduler(gateway: gateway);
-    }
-    return null;
-  }
-
   Future<void> _onAddSubscription() async {
-    final s = stringsOf(context);
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      builder: (BuildContext sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            ListTile(
-              key: const ValueKey<String>('auto_sub_add_link'),
-              leading: const Icon(Icons.link_outlined),
-              title: Text(s.autoSubImportLink),
-              onTap: () => Navigator.of(sheetContext).pop('link'),
-            ),
-            ListTile(
-              key: const ValueKey<String>('auto_sub_add_file'),
-              leading: const Icon(Icons.file_open_outlined),
-              title: Text(s.autoSubImportFile),
-              onTap: () => Navigator.of(sheetContext).pop('file'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (!mounted) return;
-    if (action == 'file') {
-      await _importSubscriptionFile();
-    } else if (action == 'link') {
-      await _importSubscriptionLink();
-    }
-  }
-
-  Future<void> _importSubscriptionFile() async {
-    final s = stringsOf(context);
-    PickedFile picked;
-    try {
-      picked = await _subscriptionGateway.pickFile();
-    } catch (_) {
-      _toast(s.autoSubErrorGeneric);
-      return;
-    }
-    if (!mounted || picked.cancelled) return;
-    if (picked.errorCode.isNotEmpty) {
-      final code = picked.errorCode == 'too_large'
-          ? 'file_too_large'
-          : picked.errorCode;
-      _toast(subscriptionErrorText(code, s));
-      return;
-    }
-    final path = picked.path;
-    if (path == null) {
-      _toast(s.autoSubErrorGeneric);
-      return;
-    }
-    List<int>? bytes;
-    String? readError;
-    try {
-      final file = File(path);
-      final length = await file.length();
-      if (length > kMaxPackBytes) {
-        readError = 'file_too_large';
-      } else {
-        bytes = await file.readAsBytes();
-      }
-    } on FileSystemException {
-      readError = 'storage_error';
-    } finally {
-      if (picked.cacheCopy) {
-        try {
-          final cacheFile = File(path);
-          if (await cacheFile.exists()) await cacheFile.delete();
-        } catch (_) {
-          // 临时副本清理失败不改变导入结果。
-        }
-      }
-    }
-    if (!mounted) return;
-    if (readError != null || bytes == null) {
-      _toast(subscriptionErrorText(readError ?? 'storage_error', s));
-      return;
-    }
-    ParsedPack parsed;
-    try {
-      parsed = parseSubscriptionPack(bytes);
-    } on AutoSubException catch (error) {
-      _toast(subscriptionErrorText(error.code, s));
-      return;
-    }
-    if (parsed.id == kOfficialPackId) {
-      _toast(s.autoSubOfficialConflict);
-      return;
-    }
-    final fileName = sanitizeSourceFileName(
-      picked.name.isNotEmpty ? picked.name : path,
-    );
-    await _submitImportedPack(
-      parsed: parsed,
-      sourceKind: 'file',
-      sourceUrl: null,
-      sourceFileName: fileName,
-    );
-  }
-
-  Future<void> _importSubscriptionLink() async {
-    final s = stringsOf(context);
-    if (!NetworkGate.instance.enabled) {
-      _toast(s.autoSubErrorNetworkDisabled);
-      return;
-    }
-    if (!await _ensureImportConsent()) return;
-    if (!mounted) return;
-    final url = await showDialog<String>(
-      context: context,
-      builder: (BuildContext dialogContext) => const _LinkImportDialog(),
-    );
-    if (!mounted || url == null) return;
-    final trimmed = url.trim();
-    if (!isValidHttpsUrl(trimmed)) {
-      _toast(s.autoSubInvalidUrl);
-      return;
-    }
-    ParsedPack parsed;
-    try {
-      parsed = await _subscriptionGateway.fetchLinkPack(trimmed);
-    } catch (error) {
-      if (!mounted) return;
-      _toast(subscriptionErrorText(errorCodeOf(error), s));
-      return;
-    }
-    if (!mounted) return;
-    if (!NetworkGate.instance.enabled) {
-      _toast(s.autoSubErrorNetworkDisabled);
-      return;
-    }
-    if (parsed.id == kOfficialPackId && !isKnownOfficialSourceUrl(trimmed)) {
-      _toast(s.autoSubOfficialConflict);
-      return;
-    }
-    await _submitImportedPack(
-      parsed: parsed,
-      sourceKind: 'link',
-      sourceUrl: trimmed,
-      sourceFileName: null,
-    );
-  }
-
-  Future<bool> _ensureImportConsent() async {
-    final scheduler = _importScheduler;
-    if (scheduler == null) return true;
-    final state = await scheduler.ensureLoaded();
-    if (state.hasCurrentConsent) return true;
-    if (!mounted) return false;
-    final agree = await showRulesConsentDialog(context);
-    if (!mounted || !agree) {
-      if (state.consentDecision != 'withdrawn') {
-        await scheduler.declineConsent();
-      }
-      return false;
-    }
-    await scheduler.acceptConsent(triggerImport: false);
-    return mounted;
-  }
-
-  Future<void> _submitImportedPack({
-    required ParsedPack parsed,
-    required String sourceKind,
-    required String? sourceUrl,
-    required String? sourceFileName,
-  }) async {
-    final s = stringsOf(context);
-    try {
-      await _subscriptionGateway.importPack(
-        packBytes: parsed.rawBytes,
-        displayName: null,
-        sourceKind: sourceKind,
-        sourceUrl: sourceUrl,
-        sourceFileName: sourceFileName,
-        forceUpdate: false,
-      );
-    } catch (error) {
-      if (!mounted) return;
-      _toast(subscriptionErrorText(errorCodeOf(error), s));
-      return;
-    }
-    if (!mounted) return;
-    setState(() => _subscriptionTabEpoch++);
-    _toast(s.autoSubImported);
-    await _load(forceRefresh: true, silent: true);
+    final state = _subscriptionTabKey.currentState;
+    if (state == null) return;
+    await state.openAddSheet();
   }
 }
 
@@ -1102,60 +972,6 @@ class _AppRuleRow extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _LinkImportDialog extends StatefulWidget {
-  const _LinkImportDialog();
-
-  @override
-  State<_LinkImportDialog> createState() => _LinkImportDialogState();
-}
-
-class _LinkImportDialogState extends State<_LinkImportDialog> {
-  final TextEditingController _controller = TextEditingController();
-  String? _error;
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _submit(RstarStrings s) {
-    final url = _controller.text.trim();
-    if (!isValidHttpsUrl(url)) {
-      setState(() => _error = s.autoSubInvalidUrl);
-      return;
-    }
-    Navigator.of(context).pop(url);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final s = stringsOf(context);
-    return AlertDialog(
-      title: Text(s.autoSubImportLink),
-      content: TextField(
-        key: const ValueKey<String>('auto_sub_add_link_field'),
-        controller: _controller,
-        autofocus: true,
-        keyboardType: TextInputType.url,
-        decoration: InputDecoration(hintText: 'https://', errorText: _error),
-        onSubmitted: (_) => _submit(s),
-      ),
-      actions: <Widget>[
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(s.cancel),
-        ),
-        FilledButton(
-          key: const ValueKey<String>('auto_sub_add_link_confirm'),
-          onPressed: () => _submit(s),
-          child: Text(s.confirm),
-        ),
-      ],
     );
   }
 }

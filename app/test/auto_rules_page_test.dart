@@ -17,6 +17,7 @@ import 'package:rstar_flutter/src/pages/auto/auto_rule_detail_page.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rules_gateway.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rules_overrides_file.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rules_page.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_subscription_detail_page.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_subscription_models.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_subscription_parser.dart';
 import 'package:rstar_flutter/src/pages/auto/official_seed_bootstrap.dart';
@@ -67,6 +68,20 @@ void _smallSurface(WidgetTester tester) {
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+/// 非空列表导入入口：先点 `+` 打开菜单，再选文件/链接。
+Future<void> _openAddFile(WidgetTester tester) async {
+  await tester.tap(find.byKey(const ValueKey<String>('auto_sub_add_button')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey<String>('auto_sub_add_file')));
+}
+
+Future<void> _openAddLink(WidgetTester tester) async {
+  await tester.tap(find.byKey(const ValueKey<String>('auto_sub_add_button')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey<String>('auto_sub_add_link')));
+  await tester.pumpAndSettle();
 }
 
 /// 驱动页面内的真实文件 IO（fake async 区不会自动完成）。
@@ -475,7 +490,7 @@ void main() {
     );
   });
 
-  testWidgets('订阅页监听总开关：即时切换 banner、链接导入与更新入口禁用', (tester) async {
+  testWidgets('订阅页监听总开关：banner 即时切换、链接导入提示去联网、行检查视觉禁用但可点提示', (tester) async {
     _tallSurface(tester);
     NetworkGate.instance.overrideForTest(enabled: false);
     final subs = FakeAutoSubscriptionGateway()
@@ -503,47 +518,45 @@ void main() {
 
     expect(find.text(zh.autoSubNetworkDisabledBanner), findsOneWidget);
     expect(
-      tester
-          .widget<FilledButton>(
-            find.byKey(const ValueKey<String>('auto_sub_import_file')),
-          )
-          .onPressed,
-      isNotNull,
+      find.byKey(const ValueKey<String>('auto_sub_add_button')),
+      findsOneWidget,
+    );
+    final checkFinder = find.byKey(
+      const ValueKey<String>('auto_sub_check_btn_gate-sub'),
+    );
+    final checkBtn = tester.widget<OutlinedButton>(checkFinder);
+    expect(checkBtn.onPressed, isNotNull);
+    await tester.tap(checkFinder);
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoSubErrorNetworkDisabled), findsOneWidget);
+    expect(find.text(zh.autoSubGoNetworkControl), findsWidgets);
+    expect(subs.updates, isEmpty);
+
+    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_add_button')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_add_link')),
+      findsOneWidget,
     );
     expect(
-      tester
-          .widget<OutlinedButton>(
-            find.byKey(const ValueKey<String>('auto_sub_import_link')),
-          )
-          .onPressed,
-      isNull,
+      find.byKey(const ValueKey<String>('auto_sub_add_file')),
+      findsOneWidget,
     );
-
-    await tester.tap(
-      find.byKey(const ValueKey<String>('auto_sub_menu_gate-sub')),
-    );
+    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_add_link')));
     await tester.pumpAndSettle();
-    final checkItem = find.ancestor(
-      of: find.text(zh.autoSubMenuCheckUpdate),
-      matching: find.byWidgetPredicate((Widget widget) {
-        return widget is PopupMenuItem;
-      }),
+    expect(find.text(zh.autoSubErrorNetworkDisabled), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_link_url_field')),
+      findsNothing,
     );
-    expect(tester.widget<PopupMenuItem<dynamic>>(checkItem).enabled, isFalse);
-    await tester.tapAt(const Offset(5, 5));
-    await tester.pumpAndSettle();
 
     NetworkGate.instance.overrideForTest(enabled: true);
     await tester.pumpAndSettle();
     expect(find.text(zh.autoSubNetworkDisabledBanner), findsNothing);
-    expect(
-      tester
-          .widget<OutlinedButton>(
-            find.byKey(const ValueKey<String>('auto_sub_import_link')),
-          )
-          .onPressed,
-      isNotNull,
-    );
+    await tester.tap(checkFinder);
+    await tester.pumpAndSettle();
+    expect(subs.updates, hasLength(1));
+    expect(find.text(zh.autoSubCheckUpdateUpToDate), findsOneWidget);
 
     NetworkGate.instance.overrideForTest(enabled: false);
     await tester.pumpAndSettle();
@@ -626,13 +639,21 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text(zh.autoSubSupport(supportUri)));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_row_support')),
+    );
+    await tester.pumpAndSettle();
+    final support = find.byKey(
+      const ValueKey<String>('auto_sub_detail_support_link'),
+    );
+    await tester.ensureVisible(support);
+    await tester.tap(support);
     await tester.pumpAndSettle();
     expect(find.text(zh.externalLinkNetworkDisabled), findsOneWidget);
     expect(nativeOpenCalls, 0);
   });
 
-  testWidgets('订阅页签：列表/损坏项/脱敏 URL 展开复制/菜单按地址显隐/支持链接', (tester) async {
+  testWidgets('订阅页签：列表行/损坏项/详情脱敏 URL 复制/按地址显隐/支持链接', (tester) async {
     _tallSurface(tester);
     final subs = FakeAutoSubscriptionGateway()
       ..entries = <SubscriptionEntry>[
@@ -695,81 +716,111 @@ void main() {
 
     expect(find.textContaining('订阅是严格 JSON 规则包'), findsNothing);
     expect(
-      find.byKey(const ValueKey<String>('auto_sub_import_file')),
+      find.byKey(const ValueKey<String>('auto_sub_add_button')),
       findsOneWidget,
     );
     expect(
+      find.byKey(const ValueKey<String>('auto_sub_import_file')),
+      findsNothing,
+    );
+    expect(
       find.byKey(const ValueKey<String>('auto_sub_import_link')),
-      findsOneWidget,
+      findsNothing,
     );
     expect(find.text(zh.autoSubSectionImported), findsOneWidget);
     expect(find.text('链接规则'), findsOneWidget);
     expect(find.text('文件规则'), findsOneWidget);
     expect(find.text('无地址规则'), findsOneWidget);
     expect(find.text(zh.autoSubSourceFile('my-rules.json')), findsOneWidget);
-    expect(find.textContaining(zh.autoSubAuthor('Alice')), findsOneWidget);
+    // 完整 URL/token 不出现；列表只显示脱敏 host。
+    expect(find.textContaining('SECRET123'), findsNothing);
+    expect(find.textContaining('example.com/rules.json'), findsNothing);
+    // 检查按钮仅对有效且带更新地址/合法官方行显示。
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_check_btn_kLink')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_check_btn_kFile')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_check_btn_kNoUrl')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_check_btn_kBad')),
+      findsNothing,
+    );
+
+    // 损坏项：标题/错误码；详情仅原因与删除。
+    expect(find.text(zh.autoSubCorrupt), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_corrupt_reason_kBad')),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<Text>(
+            find.byKey(const ValueKey<String>('auto_sub_corrupt_reason_kBad')),
+          )
+          .data,
+      subscriptionErrorText('invalid_json', zh),
+    );
+
+    // 链接订阅详情：作者/脱敏 URL 复制/支持链接。
+    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_row_kLink')));
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoSubAuthor('Alice')), findsOneWidget);
+    final redactedFinder = find.byKey(
+      const ValueKey<String>('auto_sub_detail_redacted_url'),
+    );
+    await tester.ensureVisible(redactedFinder);
+    await tester.pumpAndSettle();
+    final redacted = tester.widget<Text>(redactedFinder);
+    expect(redacted.data, contains('example.com'));
+    expect(redacted.data, isNot(contains('SECRET123')));
+    final copyFinder = find.byKey(
+      const ValueKey<String>('auto_sub_detail_copy_btn'),
+    );
+    await tester.ensureVisible(copyFinder);
+    await tester.tap(copyFinder);
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoSubCopied), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_detail_support_link')),
+      findsOneWidget,
+    );
     expect(
       find.text(zh.autoSubSupport('https://example.com/support')),
       findsOneWidget,
     );
-    // 完整 URL/token 不出现；脱敏值默认折叠。
-    expect(find.textContaining('SECRET123'), findsNothing);
-    expect(
-      find.byKey(const ValueKey<String>('auto_sub_redacted_kLink')),
-      findsNothing,
-    );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('auto_sub_source_kLink')),
-    );
+    Navigator.of(tester.element(find.byType(AutoSubscriptionDetailPage))).pop();
     await tester.pumpAndSettle();
-    final redacted = tester.widget<Text>(
-      find.byKey(const ValueKey<String>('auto_sub_redacted_kLink')),
-    );
-    expect(redacted.data, contains('example.com'));
-    expect(redacted.data, isNot(contains('SECRET123')));
-    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_copy_kLink')));
-    await tester.pumpAndSettle();
-    expect(find.text(zh.autoSubCopied), findsOneWidget);
 
-    // 损坏项：标题/错误码/提示，无开关，菜单仅删除。
-    expect(find.text(zh.autoSubCorrupt), findsOneWidget);
+    // 损坏项详情无联网设置/开关，仅原因与删除。
+    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_row_kBad')));
+    await tester.pumpAndSettle();
     expect(
-      find.text(subscriptionErrorText('invalid_json', zh)),
+      find.byKey(const ValueKey<String>('auto_sub_detail_corrupt_reason')),
       findsOneWidget,
     );
-    expect(find.text(zh.autoSubCorruptHint), findsOneWidget);
+    expect(find.text(zh.autoSubDetailCorruptOnly), findsOneWidget);
     expect(
-      find.byKey(const ValueKey<String>('auto_sub_switch_kBad')),
+      find.byKey(const ValueKey<String>('auto_sub_detail_delete_btn')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_detail_network_section')),
       findsNothing,
     );
-
-    // 无更新地址：菜单无「检查更新」。
-    await tester.tap(
-      find.byKey(const ValueKey<String>('auto_sub_menu_kNoUrl')),
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_detail_enable_switch')),
+      findsNothing,
     );
-    await tester.pumpAndSettle();
-    expect(find.text(zh.autoSubMenuCheckUpdate), findsNothing);
-    expect(find.text(zh.autoSubMenuRename), findsOneWidget);
-    expect(find.text(zh.autoSubMenuDelete), findsOneWidget);
-    await tester.tapAt(const Offset(5, 5));
-    await tester.pumpAndSettle();
-
-    // 有更新地址：菜单有「检查更新」。
-    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_menu_kFile')));
-    await tester.pumpAndSettle();
-    expect(find.text(zh.autoSubMenuCheckUpdate), findsOneWidget);
-    await tester.tapAt(const Offset(5, 5));
-    await tester.pumpAndSettle();
-
-    // 损坏项菜单无检查更新/重命名，只有删除。
-    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_menu_kBad')));
-    await tester.pumpAndSettle();
-    expect(find.text(zh.autoSubMenuCheckUpdate), findsNothing);
-    expect(find.text(zh.autoSubMenuRename), findsNothing);
-    expect(find.text(zh.autoSubMenuDelete), findsOneWidget);
   });
 
-  testWidgets('订阅页签：启停/重命名校验/删除确认文案/损坏删除', (tester) async {
+  testWidgets('订阅二级页：启停/重命名校验/删除确认文案/损坏删除', (tester) async {
     _tallSurface(tester);
     final subs = FakeAutoSubscriptionGateway()
       ..entries = <SubscriptionEntry>[
@@ -805,19 +856,20 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_row_kLink')));
+    await tester.pumpAndSettle();
     await tester.tap(
-      find.byKey(const ValueKey<String>('auto_sub_switch_kLink')),
+      find.byKey(const ValueKey<String>('auto_sub_detail_enable_switch')),
     );
     await tester.pumpAndSettle();
     expect(subs.toggles, <({String id, bool enabled})>[
       (id: 'example.pack', enabled: false),
     ]);
-    expect(subs.listCalls, 4);
 
     // 重命名：空名报错，合法名 trim 后保存。
-    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_menu_kLink')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(zh.autoSubMenuRename));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_detail_rename_btn')),
+    );
     await tester.pumpAndSettle();
     await tester.enterText(
       find.byKey(const ValueKey<String>('auto_sub_rename_field')),
@@ -840,21 +892,22 @@ void main() {
     expect(subs.renames, <({String id, String displayName})>[
       (id: 'example.pack', displayName: '新名字'),
     ]);
-    expect(find.text('新名字'), findsOneWidget);
+    expect(find.text('新名字'), findsWidgets);
 
     // 删除：取消不删；确认按精确文案删除。
-    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_menu_kLink')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(zh.autoSubMenuDelete));
+    final deleteBtn = find.byKey(
+      const ValueKey<String>('auto_sub_detail_delete_btn'),
+    );
+    await tester.ensureVisible(deleteBtn);
+    await tester.tap(deleteBtn);
     await tester.pumpAndSettle();
     expect(find.text(zh.autoSubDeleteTitle), findsOneWidget);
     expect(find.text(zh.autoSubDeleteConfirm), findsOneWidget);
     await tester.tap(find.text(zh.cancel));
     await tester.pumpAndSettle();
     expect(subs.deletes, isEmpty);
-    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_menu_kLink')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(zh.autoSubMenuDelete));
+    await tester.ensureVisible(deleteBtn);
+    await tester.tap(deleteBtn);
     await tester.pumpAndSettle();
     await tester.tap(
       find.byKey(const ValueKey<String>('auto_sub_delete_confirm')),
@@ -864,9 +917,11 @@ void main() {
     expect(find.text('新名字'), findsNothing);
 
     // 损坏订阅删除走 deleteCorruptSubscription。
-    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_menu_kBad')));
+    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_row_kBad')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text(zh.autoSubMenuDelete));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_detail_delete_btn')),
+    );
     await tester.pumpAndSettle();
     expect(find.text(zh.autoSubCorruptDeleteConfirm), findsOneWidget);
     await tester.tap(
@@ -905,10 +960,8 @@ void main() {
 
     Future<void> openCheckUpdate() async {
       await tester.tap(
-        find.byKey(const ValueKey<String>('auto_sub_menu_kLink')),
+        find.byKey(const ValueKey<String>('auto_sub_check_btn_kLink')),
       );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(zh.autoSubMenuCheckUpdate));
       await tester.pumpAndSettle();
     }
 
@@ -986,10 +1039,13 @@ void main() {
       find.byKey(const ValueKey<String>('auto_rules_tab_subscriptions')),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_menu_kFile')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(zh.autoSubMenuCheckUpdate));
-    await tester.pumpAndSettle();
+    final checkBtn = find.byKey(
+      const ValueKey<String>('auto_sub_check_btn_kFile'),
+    );
+    await tester.tap(checkBtn);
+    // 行内检查更新在途会显示无限进度动画，等弹窗出现即可。
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     expect(find.text(zh.autoSubFileUpdateConfirmTitle), findsOneWidget);
     expect(
       find.text(zh.autoSubFileUpdateConfirmBody('example.com')),
@@ -1003,10 +1059,9 @@ void main() {
     expect(confirmAnswer, isFalse);
     expect(find.text(zh.autoSubCheckUpdateUpToDate), findsNothing);
 
-    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_menu_kFile')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(zh.autoSubMenuCheckUpdate));
-    await tester.pumpAndSettle();
+    await tester.tap(checkBtn);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     await tester.tap(
       find.byKey(const ValueKey<String>('auto_sub_anchor_confirm')),
     );
@@ -1016,7 +1071,7 @@ void main() {
     expect(find.text(zh.autoSubCheckUpdateUpToDate), findsOneWidget);
   });
 
-  testWidgets('文件导入：确认 sheet 摘要/改名/清理缓存/成功后切回应用页签并刷新', (tester) async {
+  testWidgets('文件导入：确认 sheet 摘要/改名/清理缓存/成功后留订阅页并刷新', (tester) async {
     _tallSurface(tester);
     final dir = Directory.systemTemp.createTempSync('rstar-sub-ui-');
     addTearDown(() {
@@ -1073,10 +1128,10 @@ void main() {
     expect(subs.imports.single.name, '自定义名');
     expect(subs.imports.single.force, isFalse);
     expect(find.text(zh.autoSubImported), findsOneWidget);
-    // 导入成功后切回应用页签并刷新（forceRefresh=true）。
+    // 导入成功后留在订阅页并标脏刷新应用页（forceRefresh=true）。
     expect(
       tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
-      0,
+      1,
     );
     expect(rules.loadCalls, loadsBefore + 1);
     expect(rules.forceRefreshCalls.last, isTrue);
@@ -1129,9 +1184,7 @@ void main() {
       name: 'cancel.json',
       cacheCopy: true,
     );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('auto_sub_import_file')),
-    );
+    await _openAddFile(tester);
     await _pumpFileIo(tester);
     await tester.tap(find.text(zh.cancel));
     await tester.pumpAndSettle();
@@ -1145,9 +1198,7 @@ void main() {
       name: 'bad.json',
       cacheCopy: true,
     );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('auto_sub_import_file')),
-    );
+    await _openAddFile(tester);
     await _pumpFileIo(tester);
     expect(find.text(zh.autoSubErrorInvalidJson), findsOneWidget);
     expect(subs.imports, isEmpty);
@@ -1155,9 +1206,7 @@ void main() {
 
     // 平台错误码 too_large 与超 1MiB 文件。
     subs.picked = const PickedFile(errorCode: 'too_large');
-    await tester.tap(
-      find.byKey(const ValueKey<String>('auto_sub_import_file')),
-    );
+    await _openAddFile(tester);
     await tester.pumpAndSettle();
     expect(find.text(zh.autoSubErrorFileTooLarge), findsOneWidget);
     final hugeFile = write(
@@ -1169,9 +1218,7 @@ void main() {
       name: 'huge.json',
       cacheCopy: true,
     );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('auto_sub_import_file')),
-    );
+    await _openAddFile(tester);
     await _pumpFileIo(tester);
     expect(find.text(zh.autoSubErrorFileTooLarge), findsOneWidget);
     expect(hugeFile.existsSync(), isFalse);
@@ -1183,9 +1230,7 @@ void main() {
       name: 'same.json',
       cacheCopy: true,
     );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('auto_sub_import_file')),
-    );
+    await _openAddFile(tester);
     await _pumpFileIo(tester);
     await tester.tap(
       find.byKey(const ValueKey<String>('auto_sub_file_confirm')),
@@ -1226,9 +1271,7 @@ void main() {
     );
     await tester.tap(find.text(zh.cancel));
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.byKey(const ValueKey<String>('auto_sub_import_file')),
-    );
+    await _openAddFile(tester);
     await _pumpFileIo(tester);
     await tester.tap(
       find.byKey(const ValueKey<String>('auto_sub_file_confirm')),
@@ -1243,7 +1286,7 @@ void main() {
     expect(subs.imports.single.force, isTrue);
   });
 
-  testWidgets('链接导入：仅 https 校验、可选名称、抓取错误、成功切回应用页签', (tester) async {
+  testWidgets('链接导入：仅 https 校验、可选名称、抓取错误、成功留在订阅页并刷新', (tester) async {
     _tallSurface(tester);
     const url = 'https://example.com/new.json';
     final subs = FakeAutoSubscriptionGateway()
@@ -1309,7 +1352,7 @@ void main() {
     expect(find.text(zh.autoSubImported), findsOneWidget);
     expect(
       tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
-      0,
+      1,
     );
   });
 
@@ -3952,6 +3995,32 @@ void main() {
       find.byKey(const ValueKey<String>('auto_detail_header')),
       findsOneWidget,
     );
+    Navigator.of(tester.element(find.byType(AutoRuleDetailPage))).pop();
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_tab_subscriptions')),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_check_btn_file-vendor')),
+      findsOneWidget,
+    );
+    expect(find.byTooltip(zh.rulesOfficialCheckUpdate), findsWidgets);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_row_file-vendor')),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_detail_header')),
+      findsOneWidget,
+    );
+    await tester.drag(find.byType(ListView).last, const Offset(0, -1200));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
   });
   testWidgets('应用页签：加载失败可重试；检测失败全归未检测并显示横幅', (tester) async {
     _tallSurface(tester);
@@ -4965,9 +5034,7 @@ void main() {
       name: 'cross.json',
       cacheCopy: true,
     );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('auto_sub_import_file')),
-    );
+    await _openAddFile(tester);
     await _pumpFileIo(tester);
     await tester.tap(
       find.byKey(const ValueKey<String>('auto_sub_file_confirm')),
@@ -4988,9 +5055,7 @@ void main() {
       name: 'official.json',
       cacheCopy: true,
     );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('auto_sub_import_file')),
-    );
+    await _openAddFile(tester);
     await _pumpFileIo(tester);
     await tester.tap(
       find.byKey(const ValueKey<String>('auto_sub_file_confirm')),
@@ -5007,10 +5072,7 @@ void main() {
       id: 'file.pack',
       version: 6,
     );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('auto_sub_import_link')),
-    );
-    await tester.pumpAndSettle();
+    await _openAddLink(tester);
     await tester.enterText(
       find.byKey(const ValueKey<String>('auto_sub_link_url_field')),
       fileOtherUrl,
@@ -5031,10 +5093,7 @@ void main() {
       id: 'example.pack',
       version: 6,
     );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('auto_sub_import_link')),
-    );
-    await tester.pumpAndSettle();
+    await _openAddLink(tester);
     await tester.enterText(
       find.byKey(const ValueKey<String>('auto_sub_link_url_field')),
       otherUrl,
@@ -5055,10 +5114,7 @@ void main() {
       id: kOfficialPackId,
       version: 9,
     );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('auto_sub_import_link')),
-    );
-    await tester.pumpAndSettle();
+    await _openAddLink(tester);
     await tester.enterText(
       find.byKey(const ValueKey<String>('auto_sub_link_url_field')),
       fakeOfficialUrl,
@@ -5077,10 +5133,7 @@ void main() {
       id: kOfficialPackId,
       version: 4,
     );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('auto_sub_import_link')),
-    );
-    await tester.pumpAndSettle();
+    await _openAddLink(tester);
     await tester.enterText(
       find.byKey(const ValueKey<String>('auto_sub_link_url_field')),
       officialUrl,
@@ -5163,12 +5216,13 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(h.gateway.importBytes, hasLength(1));
-      final versionText = tester.widget<Text>(
-        find.byKey(const ValueKey<String>('rules_official_installed_version')),
+      expect(
+        find.byKey(ValueKey<String>('auto_sub_official_tag_$officialFileKey')),
+        findsOneWidget,
       );
       expect(
-        versionText.data,
-        zh.rulesOfficialInstalledVersion('$kOfficialSeedVersion'),
+        find.text(zh.autoSubRowSummary(kOfficialSeedVersion, 1, 1)),
+        findsOneWidget,
       );
       expect(mem.disk.official.seedBootstrapDone, isTrue);
     });
@@ -5208,13 +5262,24 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey<String>('auto_sub_row_third-key')),
+      );
+      await tester.pumpAndSettle();
       final before = rules.loadCalls;
       await tester.tap(
-        find.byKey(const ValueKey<String>('auto_sub_switch_third-key')),
+        find.byKey(const ValueKey<String>('auto_sub_detail_enable_switch')),
       );
+      await tester.pumpAndSettle();
+      Navigator.of(tester.element(find.byType(AutoSubscriptionDetailPage)))
+          .pop();
       await tester.pumpAndSettle();
       expect(rules.loadCalls, greaterThan(before));
       expect(rules.forceRefreshCalls.last, isTrue);
+      expect(
+        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+        1,
+      );
     });
 
     testWidgets('种子完成时规则目录正在加载：queued reload 合并并最终显示官方规则', (tester) async {

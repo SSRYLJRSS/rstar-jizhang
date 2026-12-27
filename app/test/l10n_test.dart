@@ -1619,4 +1619,78 @@ void main() {
       expect(text, isNot(contains('FX_ERR')));
     }
   });
+
+  test('zh_en_l10n_smoke', () {
+    final getters = <String, String Function(RstarStrings)>{
+      'autoSubImportFileLocal': (s) => s.autoSubImportFileLocal,
+      'autoSubRowSummary': (s) => s.autoSubRowSummary(3, 4, 5),
+      'autoSubLastUpdate': (s) => s.autoSubLastUpdate('06-15 12:00'),
+      'autoSubNeverUpdated': (s) => s.autoSubNeverUpdated,
+      'autoSubCheckFailedShort': (s) => s.autoSubCheckFailedShort,
+      'autoSubOfficialTag': (s) => s.autoSubOfficialTag,
+      'autoSubConflictDeleteHint': (s) => s.autoSubConflictDeleteHint,
+      'autoSubEmptySettingsLink': (s) => s.autoSubEmptySettingsLink,
+      'autoSubImportSheetTitle': (s) => s.autoSubImportSheetTitle,
+      'autoSubNetworkOffShort': (s) => s.autoSubNetworkOffShort,
+      'autoSubGoNetworkControl': (s) => s.autoSubGoNetworkControl,
+      'autoSubDetailEnable': (s) => s.autoSubDetailEnable,
+      'autoSubDetailAppsSection': (s) => s.autoSubDetailAppsSection,
+      'autoSubDetailSourceSection': (s) => s.autoSubDetailSourceSection,
+      'autoSubDetailNetworkSection': (s) => s.autoSubDetailNetworkSection,
+      'autoSubDetailConsentOpen': (s) => s.autoSubDetailConsentOpen,
+      'autoSubDetailConsentWithdrawn': (s) => s.autoSubDetailConsentWithdrawn,
+      'autoSubDetailConsentReagree': (s) => s.autoSubDetailConsentReagree,
+      'autoSubDetailWithdraw': (s) => s.autoSubDetailWithdraw,
+      'autoSubDetailCorruptOnly': (s) => s.autoSubDetailCorruptOnly,
+      'autoSubDetailNoApps': (s) => s.autoSubDetailNoApps,
+      'autoSubDetailHistoryToggle': (s) => s.autoSubDetailHistoryToggle,
+      'autoSubDetailArchivesToggle': (s) => s.autoSubDetailArchivesToggle,
+      'autoSubDetailConsentStatusOff': (s) => s.autoSubDetailConsentStatusOff,
+      'autoSubDetailConsentStatusOn': (s) => s.autoSubDetailConsentStatusOn,
+      'autoSubDetailCheckNow': (s) => s.autoSubDetailCheckNow,
+      'autoSubDetailWithdrawConfirmTitle': (s) =>
+          s.autoSubDetailWithdrawConfirmTitle,
+      'autoSubDetailWithdrawConfirmBody': (s) =>
+          s.autoSubDetailWithdrawConfirmBody,
+      'autoSubDetailWithdrawConfirmAction': (s) =>
+          s.autoSubDetailWithdrawConfirmAction,
+      'autoSubDetailCheckOffline': (s) => s.autoSubDetailCheckOffline,
+    };
+    final forbidden = <String, RegExp>{
+      'ledger': RegExp(r'\bledger\b', caseSensitive: false),
+      'bill': RegExp(r'\bbills?\b', caseSensitive: false),
+      'record': RegExp(r'\brecords?\b', caseSensitive: false),
+      'remark': RegExp(r'\bremarks?\b', caseSensitive: false),
+      'alipan': RegExp(r'\balipan\b', caseSensitive: false),
+      'auto-bookkeeping': RegExp(r'auto-bookkeeping', caseSensitive: false),
+    };
+    for (final entry in getters.entries) {
+      final zhText = entry.value(zh).trim();
+      final enText = entry.value(en).trim();
+      expect(zhText, isNotEmpty, reason: entry.key);
+      expect(enText, isNotEmpty, reason: entry.key);
+      expect(zhText, isNot(equals(enText)), reason: entry.key);
+      expect(zhText, isNot(contains('_')), reason: entry.key);
+      expect(enText, isNot(contains('_')), reason: entry.key);
+      for (final pattern in forbidden.entries) {
+        expect(
+          pattern.value.hasMatch(enText),
+          isFalse,
+          reason: '${entry.key}: ${pattern.key} in "$enText"',
+        );
+      }
+    }
+    expect(zh.autoSubRowSummary(12, 3, 4), contains('12'));
+    expect(zh.autoSubRowSummary(12, 3, 4), contains('3'));
+    expect(zh.autoSubRowSummary(12, 3, 4), contains('4'));
+    expect(en.autoSubRowSummary(12, 3, 4), contains('12'));
+    expect(en.autoSubRowSummary(12, 3, 4), contains('3'));
+    expect(en.autoSubRowSummary(12, 3, 4), contains('4'));
+    expect(zh.autoSubLastUpdate('06-15 12:00'), contains('06-15 12:00'));
+    expect(en.autoSubLastUpdate('06-15 12:00'), contains('06-15 12:00'));
+    expect(
+      en.autoSubRowSummary(1, 1, 1),
+      isNot(equals(en.autoSubRowSummary(2, 1, 1))),
+    );
+  });
 }
