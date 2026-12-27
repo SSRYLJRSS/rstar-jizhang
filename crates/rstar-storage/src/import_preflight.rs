@@ -104,6 +104,10 @@ pub struct ImportPreflight {
     pub issues: Vec<RowIssue>,
     /// `invalid_rows > 200` 时为 true（含必跳整组非坏成员）。
     pub issues_truncated: bool,
+    /// 统一包在 Q2 策略下待确认的缺项列表（旧基线预检为空）。
+    pub missing_items: Vec<ImportMissingItem>,
+    /// 唯一缺项总数 > 200 时为 true。
+    pub missing_items_truncated: bool,
 }
 
 /// 缺项候选实体（预检响应内仅展示给本地确认页）。
@@ -877,6 +881,8 @@ fn preflight_bytes(
         duplicate_batch_id: scan.duplicate_batch_id,
         issues: analysis.issues,
         issues_truncated: analysis.issues_truncated,
+        missing_items: Vec::new(),
+        missing_items_truncated: false,
     })
 }
 
@@ -1138,8 +1144,16 @@ fn extract_row_missing_items(
                 }
             }
         }
-        if !cat_raw.is_empty() && !group_raw.is_empty() {
-            if let Some(group_id) = resolved_group_id {
+        if !cat_raw.is_empty() {
+            if group_raw.is_empty() {
+                // 兼容模式缺大类待确认时，非空小类在选定大类前无法确定父组；
+                // 以空父组列出缺项，提交时挂靠到该账单类型已确认的大类。
+                add_missing_item(
+                    list,
+                    index,
+                    missing_base("category", cat_raw, i64::from(dtype), "", false, Vec::new()),
+                );
+            } else if let Some(group_id) = resolved_group_id {
                 match cache.categories.get(&(group_id, cat_raw.to_string())) {
                     Some(NameLookup::Unique(_)) => {}
                     Some(NameLookup::Duplicate) => {
@@ -3496,10 +3510,72 @@ fn apply_unified_resolutions(
             .insert((dt, c.item.name.clone()), NameLookup::Unique(id));
     }
 
+    let mut blank_group_ids: HashMap<i64, i64> = HashMap::new();
+    for cb in checked_blanks
+        .iter()
+        .filter(|cb| cb.item.kind == "group" && cb.action != BlankAction::Skip)
+    {
+        let dt = i32::try_from(cb.item.detail_type)
+            .map_err(|_| stable_err(prefix, "missing_item_choice_invalid", "非法账单类型"))?;
+        let id = match cb.action {
+            BlankAction::MapExisting => validate_blank_group_existing(
+                tx,
+                book_id,
+                prefix,
+                cb.item.detail_type,
+                cb.existing_id,
+            )?,
+            BlankAction::Create => {
+                let existing =
+                    live_groups_by_name(tx, book_id, cb.item.detail_type, &cb.create_name)?;
+                match existing.as_slice() {
+                    [] => {
+                        let repo = CategoryRepo::new(tx);
+                        let sort = repo.next_group_sort(book_id, dt)?;
+                        let id = repo.insert_group(&CategoryGroup {
+                            id: 0,
+                            book_id,
+                            detail_type: dt,
+                            icon: cb.icon.clone(),
+                            name: cb.create_name.clone(),
+                            color: None,
+                            sort,
+                            deleted: false,
+                        })?;
+                        created_groups += 1;
+                        id
+                    }
+                    [id] => *id,
+                    _ => {
+                        return Err(stable_err(
+                            prefix,
+                            "missing_item_ambiguous",
+                            "新建大类名称在当前账本存在多个同名存活项",
+                        ));
+                    }
+                }
+            }
+            BlankAction::Skip => unreachable!(),
+        };
+        blank_group_ids.insert(cb.item.detail_type, id);
+        augmented_cache
+            .groups
+            .insert((dt, String::new()), NameLookup::Unique(id));
+    }
+
     for c in checked.iter().filter(|c| c.key.kind == "category") {
         let parent_group_name = c.item.parent_group_name.as_str();
         let group_key = MissingKey::new("group", parent_group_name, c.item.detail_type, "");
-        let parent_id = if let Some(&id) = group_ids.get(&group_key) {
+        let parent_id = if parent_group_name.is_empty() {
+            let Some(&id) = blank_group_ids.get(&c.item.detail_type) else {
+                return Err(stable_err(
+                    prefix,
+                    "category_parent_unresolved",
+                    "小类所属大类未解析或账单类型不符",
+                ));
+            };
+            id
+        } else if let Some(&id) = group_ids.get(&group_key) {
             id
         } else {
             let Some(id) =
@@ -3671,57 +3747,6 @@ fn apply_unified_resolutions(
         augmented_cache
             .currencies_by_name
             .insert(token, NameLookup::Unique(cur));
-    }
-
-    for cb in checked_blanks
-        .iter()
-        .filter(|cb| cb.item.kind == "group" && cb.action != BlankAction::Skip)
-    {
-        let dt = i32::try_from(cb.item.detail_type)
-            .map_err(|_| stable_err(prefix, "missing_item_choice_invalid", "非法账单类型"))?;
-        let id = match cb.action {
-            BlankAction::MapExisting => validate_blank_group_existing(
-                tx,
-                book_id,
-                prefix,
-                cb.item.detail_type,
-                cb.existing_id,
-            )?,
-            BlankAction::Create => {
-                let existing =
-                    live_groups_by_name(tx, book_id, cb.item.detail_type, &cb.create_name)?;
-                match existing.as_slice() {
-                    [] => {
-                        let repo = CategoryRepo::new(tx);
-                        let sort = repo.next_group_sort(book_id, dt)?;
-                        let id = repo.insert_group(&CategoryGroup {
-                            id: 0,
-                            book_id,
-                            detail_type: dt,
-                            icon: cb.icon.clone(),
-                            name: cb.create_name.clone(),
-                            color: None,
-                            sort,
-                            deleted: false,
-                        })?;
-                        created_groups += 1;
-                        id
-                    }
-                    [id] => *id,
-                    _ => {
-                        return Err(stable_err(
-                            prefix,
-                            "missing_item_ambiguous",
-                            "新建大类名称在当前账本存在多个同名存活项",
-                        ));
-                    }
-                }
-            }
-            BlankAction::Skip => unreachable!(),
-        };
-        augmented_cache
-            .groups
-            .insert((dt, String::new()), NameLookup::Unique(id));
     }
 
     for cb in checked_blanks

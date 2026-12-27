@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufReader, Cursor, Read};
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension};
@@ -556,6 +556,200 @@ fn read_entry_bytes<R: Read + std::io::Seek>(
         return Err(ledger_err("invalid_zip", "条目声明大小与实际字节不符"));
     }
     Ok(out)
+}
+
+/// 步骤 4 的无账本 `photos.csv` 检查：流式读取并在看到表头后第一条非空记录时
+/// 立即返回，避免大文件先落到步骤 6 的大小上限。
+#[derive(Default)]
+struct PhotosCsvRecordScanner {
+    started: bool,
+    invalid: bool,
+    in_quotes: bool,
+    pending_quote: bool,
+    field_started_quoted: bool,
+    field_nonempty: bool,
+    record_nonempty: bool,
+    skip_lf: bool,
+    nonblank_records: usize,
+}
+
+impl PhotosCsvRecordScanner {
+    fn end_record(&mut self) -> bool {
+        if self.record_nonempty {
+            self.nonblank_records = self.nonblank_records.saturating_add(1);
+        }
+        self.record_nonempty = false;
+        self.field_nonempty = false;
+        self.field_started_quoted = false;
+        self.nonblank_records >= 2
+    }
+
+    fn feed_outside(&mut self, ch: char) -> bool {
+        if self.skip_lf {
+            self.skip_lf = false;
+            if ch == '\n' {
+                return false;
+            }
+        }
+        if self.in_quotes {
+            if self.pending_quote {
+                if ch == '"' {
+                    self.pending_quote = false;
+                    self.field_nonempty = true;
+                    self.record_nonempty = true;
+                    return false;
+                }
+                self.in_quotes = false;
+                self.pending_quote = false;
+            } else if ch == '"' {
+                self.pending_quote = true;
+                return false;
+            } else {
+                self.field_nonempty = true;
+                self.record_nonempty = true;
+                return false;
+            }
+        }
+        if self.field_started_quoted && !matches!(ch, ',' | '\r' | '\n') {
+            self.invalid = true;
+            return false;
+        }
+        match ch {
+            '"' => {
+                if self.field_nonempty || self.field_started_quoted {
+                    self.invalid = true;
+                } else {
+                    self.in_quotes = true;
+                    self.pending_quote = false;
+                    self.field_started_quoted = true;
+                }
+                false
+            }
+            ',' => {
+                self.field_nonempty = false;
+                self.field_started_quoted = false;
+                false
+            }
+            '\r' => {
+                self.skip_lf = true;
+                self.field_nonempty = false;
+                self.field_started_quoted = false;
+                self.end_record()
+            }
+            '\n' => {
+                self.field_nonempty = false;
+                self.field_started_quoted = false;
+                self.end_record()
+            }
+            _ => {
+                self.field_nonempty = true;
+                self.record_nonempty = true;
+                false
+            }
+        }
+    }
+
+    fn feed(&mut self, chunk: &str) -> bool {
+        if self.invalid {
+            return false;
+        }
+        for ch in chunk.chars() {
+            if !self.started {
+                self.started = true;
+                if ch == '\u{FEFF}' {
+                    continue;
+                }
+            }
+            if self.feed_outside(ch) {
+                return true;
+            }
+            if self.invalid {
+                return false;
+            }
+        }
+        false
+    }
+
+    fn finish(mut self) -> bool {
+        if self.invalid {
+            return false;
+        }
+        if self.in_quotes && !self.pending_quote {
+            return false;
+        }
+        if self.pending_quote {
+            self.in_quotes = false;
+            self.pending_quote = false;
+        }
+        if self.record_nonempty {
+            self.nonblank_records = self.nonblank_records.saturating_add(1);
+        }
+        self.nonblank_records >= 2
+    }
+}
+
+fn photos_csv_has_mapping(path: &Path, index: usize) -> Result<bool, StorageError> {
+    let file = File::open(path).map_err(|_| ledger_err("invalid_zip", "无法打开 ZIP 文件"))?;
+    let mut archive = ZipArchive::new(BufReader::new(file))
+        .map_err(|_| ledger_err("invalid_zip", "不是有效的 ZIP 文件"))?;
+    let mut entry = archive
+        .by_index(index)
+        .map_err(|_| ledger_err("invalid_zip", "无法读取 ZIP 条目"))?;
+    let mut scanner = PhotosCsvRecordScanner::default();
+    let mut chunk = [0u8; 64 * 1024];
+    let mut scanned: u64 = 0;
+    let mut carry: Vec<u8> = Vec::new();
+    loop {
+        let n = entry
+            .read(&mut chunk)
+            .map_err(|_| ledger_err("invalid_zip", "解压 ZIP 条目失败"))?;
+        if n == 0 {
+            break;
+        }
+        scanned = scanned.saturating_add(n as u64);
+        if scanned > MAX_ZIP_BYTES {
+            return Ok(false);
+        }
+        carry.extend_from_slice(&chunk[..n]);
+        let mut offset = 0usize;
+        while offset < carry.len() {
+            match std::str::from_utf8(&carry[offset..]) {
+                Ok(text) => {
+                    if scanner.feed(text) {
+                        return Ok(true);
+                    }
+                    offset = carry.len();
+                }
+                Err(err) => {
+                    let valid_up_to = err.valid_up_to();
+                    if valid_up_to > 0 {
+                        let Ok(text) = std::str::from_utf8(&carry[offset..offset + valid_up_to])
+                        else {
+                            return Ok(false);
+                        };
+                        if scanner.feed(text) {
+                            return Ok(true);
+                        }
+                        offset += valid_up_to;
+                    }
+                    if err.error_len().is_some() {
+                        return Ok(false);
+                    }
+                    break;
+                }
+            }
+            if scanner.invalid {
+                return Ok(false);
+            }
+        }
+        if offset > 0 {
+            carry.drain(..offset);
+        }
+    }
+    if !carry.is_empty() {
+        return Ok(false);
+    }
+    Ok(scanner.finish())
 }
 
 fn read_manifest_bytes(path: &Path) -> Result<Vec<u8>, StorageError> {
@@ -1139,16 +1333,13 @@ fn sha256_file(path: &Path) -> Result<String, StorageError> {
     Ok(sha256_hex(&bytes))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn inspect_unified(
     path: &Path,
-    staging_dir: Option<&Path>,
     hooks: &LedgerPackageImportHooks<'_>,
 ) -> Result<UnifiedInspection, StorageError> {
     let meta = read_zip_meta(path)?;
     let manifest_bytes = read_manifest_bytes(path)?;
     let manifest_value = parse_manifest_format(&manifest_bytes)?;
-    let manifest = parse_manifest_structure(&manifest_value)?;
 
     // 步骤 3：顶层布局白名单。
     let mut has_accounts_file = false;
@@ -1230,6 +1421,7 @@ fn inspect_unified(
         ));
     }
     let actual_ledger = ledger_entries.first().copied();
+    let manifest = parse_manifest_structure(&manifest_value)?;
 
     // 步骤 4：contents/stats/export_audit/conversion 与固定成员一致性。
     if manifest.accounts_declared != has_accounts_file {
@@ -1264,35 +1456,13 @@ fn inspect_unified(
     }
     if actual_ledger.is_none() && has_photos_csv {
         let index = photos_csv_index.ok_or_else(manifest_err)?;
-        let declared = meta.entries[index].size;
-        if declared <= MAX_PHOTOS_CSV_BYTES {
-            let file =
-                File::open(path).map_err(|_| ledger_err("invalid_zip", "无法打开 ZIP 文件"))?;
-            let mut archive = ZipArchive::new(BufReader::new(file))
-                .map_err(|_| ledger_err("invalid_zip", "不是有效的 ZIP 文件"))?;
-            let bytes = read_entry_bytes(
-                &mut archive,
-                index,
-                declared,
-                MAX_PHOTOS_CSV_BYTES,
-                "file_too_large",
-            )?;
-            if let Ok(text) = std::str::from_utf8(&bytes) {
-                if let Ok(records) = parse_csv_records_raw(text) {
-                    let non_blank = records
-                        .into_iter()
-                        .filter(|(_, fields)| !fields.iter().all(|field| field.is_empty()))
-                        .count();
-                    if non_blank > 1 {
-                        return Err(manifest_err());
-                    }
-                }
-            }
+        if photos_csv_has_mapping(path, index)? {
+            return Err(manifest_err());
         }
     }
 
     // 步骤 5：非空检查。
-    if (!manifest.accounts_declared && !manifest.ledger_file.is_some())
+    if (!manifest.accounts_declared && manifest.ledger_file.is_none())
         || manifest
             .stats
             .account_rows
@@ -1438,9 +1608,7 @@ fn inspect_unified(
                 "photos.csv 表头必须精确为 4 列",
             ));
         }
-        let mut orders_by_row: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
-        let mut seen_pairs: BTreeSet<(i64, i64)> = BTreeSet::new();
-        let mut seen_paths_lower: BTreeSet<String> = BTreeSet::new();
+        // 先整文件完成表头/行语法校验，避免后续语义错误抢先于更晚的坏行。
         for (_, fields) in records_iter {
             if fields.len() != 4 {
                 return Err(ledger_err(
@@ -1450,61 +1618,46 @@ fn inspect_unified(
             }
             let data_row: i64 = parse_ascii_uint(&fields[0])
                 .ok_or_else(|| ledger_err("invalid_photos_row", "数据行号不是整数"))?;
-            if data_row < 1 || data_row > ledger_rows {
-                return Err(ledger_err("row_out_of_range", "photos.csv 数据行号越界"));
-            }
             let order: i64 = parse_ascii_uint(&fields[1])
                 .ok_or_else(|| ledger_err("invalid_photos_row", "图片顺序不是整数"))?;
-            if order < 1 {
-                return Err(ledger_err("invalid_order", "图片顺序必须从 1 开始"));
+            mappings.push(RawMapping {
+                data_row,
+                order,
+                zip_path: fields[2].clone(),
+                sha256: fields[3].clone(),
+            });
+            if hooks.canceled() {
+                return Err(ledger_err("canceled", "导入已取消"));
             }
-            if !seen_pairs.insert((data_row, order)) {
-                return Err(ledger_err(
-                    "duplicate_mapping",
-                    "photos.csv 存在重复 (数据行号, 图片顺序)",
-                ));
+        }
+        for mapping in &mappings {
+            if mapping.data_row < 1 || mapping.data_row > ledger_rows {
+                return Err(ledger_err("row_out_of_range", "photos.csv 数据行号越界"));
             }
-            let zip_path = fields[2].clone();
-            if !validate_photo_path(&zip_path) {
-                return Err(ledger_err("unsafe_path", "photos.csv 图片路径不安全"));
-            }
-            if let Some(ordinary) = ordinary_set.as_ref() {
-                if !ordinary.contains(&data_row) {
+        }
+        if let Some(ordinary) = ordinary_set.as_ref() {
+            for mapping in &mappings {
+                if !ordinary.contains(&mapping.data_row) {
                     return Err(ledger_err(
                         "photo_row_not_allowed",
                         "photos.csv 映射到退款子单/退款差额行",
                     ));
                 }
             }
-            if !seen_paths_lower.insert(zip_path.to_lowercase()) {
-                return Err(ledger_err(
-                    "duplicate_mapping",
-                    "photos.csv 重复引用同一图片路径",
-                ));
-            }
-            let sha256 = fields[3].clone();
-            if !is_lower_hex_64(&sha256) {
-                return Err(ledger_err(
-                    "hash_mismatch",
-                    "SHA256 必须是 64 位小写十六进制",
-                ));
-            }
-            orders_by_row.entry(data_row).or_default().push(order);
-            mappings.push(RawMapping {
-                data_row,
-                order,
-                zip_path,
-                sha256,
-            });
-            if mappings.len() > MAX_PHOTOS {
-                return Err(ledger_err("too_many_photos", "随包图片数超过 2000"));
-            }
-            if hooks.canceled() {
-                return Err(ledger_err("canceled", "导入已取消"));
+        }
+        for mapping in &mappings {
+            if mapping.order < 1 {
+                return Err(ledger_err("invalid_order", "图片顺序必须从 1 开始"));
             }
         }
-        for orders in orders_by_row.values_mut() {
-            orders.sort_unstable();
+        let mut unique_orders_by_row: BTreeMap<i64, BTreeSet<i64>> = BTreeMap::new();
+        for mapping in &mappings {
+            unique_orders_by_row
+                .entry(mapping.data_row)
+                .or_default()
+                .insert(mapping.order);
+        }
+        for orders in unique_orders_by_row.values() {
             if orders
                 .iter()
                 .enumerate()
@@ -1515,6 +1668,30 @@ fn inspect_unified(
                     "同一行图片顺序必须从 1 连续递增",
                 ));
             }
+        }
+        let mut seen_pairs: BTreeSet<(i64, i64)> = BTreeSet::new();
+        let mut seen_paths_lower: BTreeSet<String> = BTreeSet::new();
+        for mapping in &mappings {
+            if !seen_pairs.insert((mapping.data_row, mapping.order)) {
+                return Err(ledger_err(
+                    "duplicate_mapping",
+                    "photos.csv 存在重复 (数据行号, 图片顺序)",
+                ));
+            }
+            if !seen_paths_lower.insert(mapping.zip_path.to_lowercase()) {
+                return Err(ledger_err(
+                    "duplicate_mapping",
+                    "photos.csv 重复引用同一图片路径",
+                ));
+            }
+        }
+        for mapping in &mappings {
+            if !validate_photo_path(&mapping.zip_path) {
+                return Err(ledger_err("unsafe_path", "photos.csv 图片路径不安全"));
+            }
+        }
+        if mappings.len() > MAX_PHOTOS {
+            return Err(ledger_err("too_many_photos", "随包图片数超过 2000"));
         }
     }
     if i64::try_from(mappings.len()).unwrap_or(i64::MAX) != manifest.stats.photos_included {
@@ -1555,20 +1732,20 @@ fn inspect_unified(
     mappings.sort_by_key(|mapping| (mapping.data_row, mapping.order));
     let total_photos = i64::try_from(mappings.len()).unwrap_or(i64::MAX);
     let mut photos: Vec<crate::photo_package::PackagePhotoRef> = Vec::with_capacity(mappings.len());
-    for (processed_index, mapping) in mappings.into_iter().enumerate() {
+    for mapping in mappings {
         if hooks.canceled() {
             return Err(ledger_err("canceled", "导入已取消"));
         }
         let Some(&entry_index) = photo_file_entries.get(&mapping.zip_path) else {
             return Err(ledger_err("missing_photo", "photos.csv 引用的图片不存在"));
         };
-        let ext = canonical_photo_ext(&mapping.zip_path)
-            .ok_or_else(|| ledger_err("unsupported_photo_format", "仅接受 JPEG/PNG/WebP"))?;
         let entry = &meta.entries[entry_index];
+        check_photo_ratio(entry.size, entry.compressed_size)?;
         if entry.size > MAX_PHOTO_BYTES {
             return Err(ledger_err("photo_too_large", "单张图片超过 8 MiB"));
         }
-        check_photo_ratio(entry.size, entry.compressed_size)?;
+        let ext = canonical_photo_ext(&mapping.zip_path)
+            .ok_or_else(|| ledger_err("unsupported_photo_format", "仅接受 JPEG/PNG/WebP"))?;
         let bytes = read_entry_bytes(
             &mut archive,
             entry_index,
@@ -1582,22 +1759,15 @@ fn inspect_unified(
                 "图片格式不受支持或与扩展名不符",
             ));
         }
+        if !is_lower_hex_64(&mapping.sha256) {
+            return Err(ledger_err(
+                "hash_mismatch",
+                "SHA256 必须是 64 位小写十六进制",
+            ));
+        }
         if sha256_hex(&bytes) != mapping.sha256 {
             return Err(ledger_err("hash_mismatch", "图片 SHA-256 不匹配"));
         }
-        if let Some(staging_dir) = staging_dir {
-            let mut cursor = Cursor::new(bytes.as_slice());
-            let staged =
-                stage_photo_from_reader(staging_dir, &mapping.sha256, ext, &mut cursor, entry.size)
-                    .map_err(map_photo_error)?;
-            let _ = staged;
-        }
-        hooks.progress(&LedgerPackageImportProgress {
-            processed_photos: i64::try_from(processed_index + 1).unwrap_or(i64::MAX),
-            total_photos,
-            processed_rows: mapping.data_row,
-            total_rows: ledger_rows,
-        });
         photos.push(crate::photo_package::PackagePhotoRef {
             data_row: mapping.data_row,
             order: mapping.order,
@@ -1622,6 +1792,46 @@ fn inspect_unified(
     })
 }
 
+/// 校验全部通过并确认当前照片代合法后，再把已校验图片写入 staging。
+fn stage_inspection_photos(
+    path: &Path,
+    inspection: &UnifiedInspection,
+    staging_dir: &Path,
+    hooks: &LedgerPackageImportHooks<'_>,
+) -> Result<(), StorageError> {
+    if inspection.photos.is_empty() {
+        return Ok(());
+    }
+    let file = File::open(path).map_err(|_| ledger_err("invalid_zip", "无法打开 ZIP 文件"))?;
+    let mut archive = ZipArchive::new(BufReader::new(file))
+        .map_err(|_| ledger_err("invalid_zip", "不是有效的 ZIP 文件"))?;
+    let total_rows = inspection.ledger.as_ref().map_or(0, |part| part.data_rows);
+    for (processed_index, photo) in inspection.photos.iter().enumerate() {
+        if hooks.canceled() {
+            return Err(ledger_err("canceled", "导入已取消"));
+        }
+        let mut entry = archive
+            .by_name(&photo.zip_path)
+            .map_err(|_| ledger_err("invalid_zip", "无法读取 ZIP 条目"))?;
+        let staged = stage_photo_from_reader(
+            staging_dir,
+            &photo.sha256,
+            &photo.ext,
+            &mut entry,
+            photo.size,
+        )
+        .map_err(map_photo_error)?;
+        let _ = staged;
+        hooks.progress(&LedgerPackageImportProgress {
+            processed_photos: i64::try_from(processed_index + 1).unwrap_or(i64::MAX),
+            total_photos: inspection.total_photos,
+            processed_rows: photo.data_row,
+            total_rows,
+        });
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // 只读预检
 // ---------------------------------------------------------------------------
@@ -1642,6 +1852,8 @@ fn preflight_from_plan(
         duplicate_batch_id: plan.duplicate_batch_id,
         issues: plan.issues,
         issues_truncated: plan.issues_truncated,
+        missing_items: plan.missing_items,
+        missing_items_truncated: plan.missing_items_truncated,
     }
 }
 
@@ -1805,7 +2017,7 @@ pub fn ledger_package_preflight(
         }
         PackageClass::Unified => {
             let hooks = LedgerPackageImportHooks::default();
-            let inspection = inspect_unified(package_path, None, &hooks)?;
+            let inspection = inspect_unified(package_path, &hooks)?;
             let compat = inspection.kind_import;
             let (accounts, missing_account_kinds, virtual_accounts) =
                 if let Some(accounts_bytes) = &inspection.accounts_bytes {
@@ -1926,7 +2138,7 @@ pub fn inspect_ledger_package(path: &Path) -> Result<LedgerPackageInspection, St
         }
         PackageClass::Unified => {
             let hooks = LedgerPackageImportHooks::default();
-            let inspection = inspect_unified(path, None, &hooks)?;
+            let inspection = inspect_unified(path, &hooks)?;
             let ledger_format = inspection.ledger.as_ref().map(|part| match part.version {
                 LedgerVersion::V1 => "standard-ledger-v1",
                 LedgerVersion::V2 => "standard-ledger-v2",
@@ -2030,6 +2242,11 @@ pub fn stage_ledger_package(
             })
         }
         PackageClass::Unified => {
+            let staging_dir = opts
+                .photo_root
+                .join(IMPORT_STAGING_DIR)
+                .join(opts.session_id.to_string());
+            let inspection = inspect_unified(package_path, hooks)?;
             let generation_snapshot = match current_generation_state(&opts.photo_root) {
                 CurrentGenerationState::Valid(name) => Some(name),
                 CurrentGenerationState::Missing | CurrentGenerationState::Empty => None,
@@ -2040,27 +2257,21 @@ pub fn stage_ledger_package(
                     ));
                 }
             };
-            let staging_dir = opts
-                .photo_root
-                .join(IMPORT_STAGING_DIR)
-                .join(opts.session_id.to_string());
-            if staging_dir.exists() {
-                std::fs::remove_dir_all(&staging_dir)
-                    .map_err(|_| ledger_err("photo_storage_error", "清理旧 staging 目录失败"))?;
-            }
-            let inspection = match inspect_unified(package_path, Some(&staging_dir), hooks) {
-                Ok(inspection) => inspection,
-                Err(err) => {
-                    let _ = std::fs::remove_dir_all(&staging_dir);
-                    return Err(err);
-                }
-            };
             let required = inspection
                 .total_photo_bytes
                 .saturating_add(SPACE_RESERVED_BYTES);
             if opts.available_bytes < required {
-                let _ = std::fs::remove_dir_all(&staging_dir);
                 return Err(ledger_err("insufficient_space", "可用空间不足"));
+            }
+            if staging_dir.exists() {
+                std::fs::remove_dir_all(&staging_dir)
+                    .map_err(|_| ledger_err("photo_storage_error", "清理旧 staging 目录失败"))?;
+            }
+            if let Err(err) =
+                stage_inspection_photos(package_path, &inspection, &staging_dir, hooks)
+            {
+                let _ = std::fs::remove_dir_all(&staging_dir);
+                return Err(err);
             }
             Ok(StagedLedgerPackage {
                 kind: Some(StagedLedgerKind::Unified(UnifiedStaged {
