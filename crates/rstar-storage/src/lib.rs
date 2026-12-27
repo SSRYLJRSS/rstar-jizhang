@@ -25,8 +25,6 @@ pub mod legacy_v12;
 pub mod migrate;
 pub mod migrate_v12;
 pub mod migrate_v13;
-/// F3-02：账单图片 ZIP 导出（含 manifest.csv）。
-pub mod photo_export;
 /// `photo-package-v1` 带图片账单包导出引擎（ADR-0092）。
 pub mod photo_export_package;
 /// `photo-package-v1` 带图片账单包导入引擎（ADR-0092，仅导入）。

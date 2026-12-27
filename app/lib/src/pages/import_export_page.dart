@@ -1926,62 +1926,6 @@ class _ImportExportPageState extends State<ImportExportPage> {
     }
   }
 
-  Future<void> _exportPhotos() async {
-    final s = stringsOf(context);
-    setState(() {
-      _busy = true;
-      _running = s.exportPhotosZip;
-      _error = null;
-      _errorDiagnostic = null;
-      _retry = null;
-    });
-    String? tmpPath;
-    try {
-      final info = await ensureDb();
-      final docs = await getApplicationDocumentsDirectory();
-      final bookId = info.bookId.toInt();
-      final gen = await currentPhotoGeneration();
-      final bookDir = '${gen.path}/photos/book_$bookId';
-      final out =
-          '${docs.path}/rstar-photos-$bookId-'
-          '${_g.nowMs()}.zip';
-      tmpPath = out;
-      final result = await exportPhotosZip(
-        bookId: bookId,
-        bookDir: bookDir,
-        outPath: out,
-      );
-      final suggested = 'R-star-photos-$bookId.zip';
-      final saved = await PlatformChannel.saveFileAs(result.path, suggested);
-      if (!mounted) return;
-      _toast(
-        saved ? s.exportPhotosZipDone(result.files.toInt()) : s.exportCancelled,
-      );
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = userError(e, s);
-        _retry = _exportPhotos;
-      });
-      _revealError();
-      _toast(userError(e, s, fallback: s.importExportFailed));
-    } finally {
-      final tmp = tmpPath;
-      if (tmp != null) {
-        try {
-          final f = File(tmp);
-          if (f.existsSync()) f.deleteSync();
-        } catch (_) {}
-      }
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _running = null;
-        });
-      }
-    }
-  }
-
   _PhotoImportTargetInfo? _targetFromProbe(PhotoImportProbeDto probe) {
     if (probe.supplementTargetBatchId.toInt() == 0) return null;
     return _PhotoImportTargetInfo(
@@ -2995,16 +2939,6 @@ class _ImportExportPageState extends State<ImportExportPage> {
                       subtitleMaxLines: 1,
                       showChevron: true,
                       onTap: _busy ? null : _exportAccountInit,
-                    ),
-                    _divider(),
-                    GroupedListTile(
-                      icon: Icons.photo_library_outlined,
-                      iconColor: neutral,
-                      title: s.exportPhotosZip,
-                      subtitle: s.exportPhotosZipHint,
-                      subtitleMaxLines: 1,
-                      showChevron: true,
-                      onTap: _busy ? null : _exportPhotos,
                     ),
                     _divider(),
                     GroupedListTile(

@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 80114926;
+  int get rustContentHash => 236497702;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -321,12 +321,6 @@ abstract class RustLibApi extends BaseApi {
     required PlatformInt64 utcOffsetMs,
   });
 
-  Future<PhotoZipDto> crateApiExportPhotosZip({
-    required PlatformInt64 bookId,
-    required String bookDir,
-    required String outPath,
-  });
-
   Future<ExportFileDto> crateApiExportXlsx({
     required String dir,
     required PlatformInt64 bookId,
@@ -521,6 +515,53 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<RuleCatalogDto> crateApiInvalidateRuleCaches();
+
+  Future<LedgerPackageExportSessionDto> crateApiLedgerPackageExportBegin({
+    required PlatformInt64 bookId,
+    required PlatformInt64 utcOffsetMs,
+    required PlatformInt64 exportedAtMs,
+    required String photoRoot,
+    required String outPath,
+    required PlatformInt64 availableBytes,
+  });
+
+  Future<bool> crateApiLedgerPackageExportCancel({
+    required PlatformInt64 sessionId,
+  });
+
+  Future<LedgerPackageExportProgressDto> crateApiLedgerPackageExportPoll({
+    required PlatformInt64 sessionId,
+  });
+
+  Future<LedgerPackageExportProbeDto> crateApiLedgerPackageExportProbe({
+    required PlatformInt64 bookId,
+    required PlatformInt64 utcOffsetMs,
+    required PlatformInt64 exportedAtMs,
+  });
+
+  Future<LedgerPackageImportSessionDto> crateApiLedgerPackageImportBegin({
+    required String path,
+    required String sourceFileName,
+    required String photoRoot,
+    required PlatformInt64 nowMs,
+    required PlatformInt64 utcOffsetMs,
+    required PlatformInt64 availableBytes,
+    required LedgerPackageImportPlanDto plan,
+  });
+
+  Future<bool> crateApiLedgerPackageImportCancel({
+    required PlatformInt64 sessionId,
+  });
+
+  Future<LedgerPackageImportProgressDto> crateApiLedgerPackageImportPoll({
+    required PlatformInt64 sessionId,
+  });
+
+  Future<LedgerPackagePreflightDto> crateApiLedgerPackagePreflight({
+    required String path,
+    required PlatformInt64 nowMs,
+    required PlatformInt64 utcOffsetMs,
+  });
 
   Future<List<AccountDto>> crateApiListAccounts({
     required PlatformInt64 bookId,
@@ -2817,42 +2858,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
-  Future<PhotoZipDto> crateApiExportPhotosZip({
-    required PlatformInt64 bookId,
-    required String bookDir,
-    required String outPath,
-  }) {
-    return handler.executeNormal(
-      NormalTask(
-        callFfi: (port_) {
-          final serializer = SseSerializer(generalizedFrbRustBinding);
-          sse_encode_i_64(bookId, serializer);
-          sse_encode_String(bookDir, serializer);
-          sse_encode_String(outPath, serializer);
-          pdeCallFfi(
-            generalizedFrbRustBinding,
-            serializer,
-            funcId: 54,
-            port: port_,
-          );
-        },
-        codec: SseCodec(
-          decodeSuccessData: sse_decode_photo_zip_dto,
-          decodeErrorData: sse_decode_bridge_error,
-        ),
-        constMeta: kCrateApiExportPhotosZipConstMeta,
-        argValues: [bookId, bookDir, outPath],
-        apiImpl: this,
-      ),
-    );
-  }
-
-  TaskConstMeta get kCrateApiExportPhotosZipConstMeta => const TaskConstMeta(
-    debugName: "export_photos_zip",
-    argNames: ["bookId", "bookDir", "outPath"],
-  );
-
-  @override
   Future<ExportFileDto> crateApiExportXlsx({
     required String dir,
     required PlatformInt64 bookId,
@@ -2872,7 +2877,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 55,
+            funcId: 54,
             port: port_,
           );
         },
@@ -2904,7 +2909,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 56,
+            funcId: 55,
             port: port_,
           );
         },
@@ -2933,7 +2938,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 57,
+            funcId: 56,
             port: port_,
           );
         },
@@ -2963,7 +2968,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 58,
+            funcId: 57,
             port: port_,
           );
         },
@@ -2993,7 +2998,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 59,
+            funcId: 58,
             port: port_,
           );
         },
@@ -3024,7 +3029,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 60,
+            funcId: 59,
             port: port_,
           );
         },
@@ -3053,7 +3058,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 61,
+            funcId: 60,
             port: port_,
           );
         },
@@ -3083,7 +3088,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 62,
+            funcId: 61,
             port: port_,
           );
         },
@@ -3110,7 +3115,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 63,
+            funcId: 62,
             port: port_,
           );
         },
@@ -3137,7 +3142,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 64,
+            funcId: 63,
             port: port_,
           );
         },
@@ -3164,7 +3169,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 65,
+            funcId: 64,
             port: port_,
           );
         },
@@ -3202,7 +3207,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 66,
+            funcId: 65,
             port: port_,
           );
         },
@@ -3236,7 +3241,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 67,
+            funcId: 66,
             port: port_,
           );
         },
@@ -3268,7 +3273,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 68,
+            funcId: 67,
             port: port_,
           );
         },
@@ -3295,7 +3300,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 69,
+            funcId: 68,
             port: port_,
           );
         },
@@ -3322,7 +3327,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 70,
+            funcId: 69,
             port: port_,
           );
         },
@@ -3352,7 +3357,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 71,
+            funcId: 70,
             port: port_,
           );
         },
@@ -3379,7 +3384,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 72,
+            funcId: 71,
             port: port_,
           );
         },
@@ -3409,7 +3414,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 73,
+            funcId: 72,
             port: port_,
           );
         },
@@ -3439,7 +3444,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 74,
+            funcId: 73,
             port: port_,
           );
         },
@@ -3467,7 +3472,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 75,
+            funcId: 74,
             port: port_,
           );
         },
@@ -3497,7 +3502,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 76,
+            funcId: 75,
             port: port_,
           );
         },
@@ -3525,7 +3530,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 77,
+            funcId: 76,
             port: port_,
           );
         },
@@ -3555,7 +3560,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 78,
+            funcId: 77,
             port: port_,
           );
         },
@@ -3585,7 +3590,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 79,
+            funcId: 78,
             port: port_,
           );
         },
@@ -3626,7 +3631,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 80,
+            funcId: 79,
             port: port_,
           );
         },
@@ -3674,7 +3679,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 81,
+            funcId: 80,
             port: port_,
           );
         },
@@ -3736,7 +3741,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 82,
+            funcId: 81,
             port: port_,
           );
         },
@@ -3791,7 +3796,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 83,
+            funcId: 82,
             port: port_,
           );
         },
@@ -3827,7 +3832,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 84,
+            funcId: 83,
             port: port_,
           );
         },
@@ -3869,7 +3874,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 85,
+            funcId: 84,
             port: port_,
           );
         },
@@ -3922,7 +3927,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 86,
+            funcId: 85,
             port: port_,
           );
         },
@@ -3958,7 +3963,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 87,
+            funcId: 86,
             port: port_,
           );
         },
@@ -4000,7 +4005,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 88,
+            funcId: 87,
             port: port_,
           );
         },
@@ -4050,7 +4055,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 89,
+            funcId: 88,
             port: port_,
           );
         },
@@ -4086,7 +4091,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 90,
+            funcId: 89,
             port: port_,
           );
         },
@@ -4122,7 +4127,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 91,
+            funcId: 90,
             port: port_,
           );
         },
@@ -4156,7 +4161,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 92,
+            funcId: 91,
             port: port_,
           );
         },
@@ -4189,7 +4194,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 93,
+            funcId: 92,
             port: port_,
           );
         },
@@ -4219,7 +4224,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 94,
+            funcId: 93,
             port: port_,
           );
         },
@@ -4255,7 +4260,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 95,
+            funcId: 94,
             port: port_,
           );
         },
@@ -4290,7 +4295,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 96,
+            funcId: 95,
             port: port_,
           );
         },
@@ -4327,7 +4332,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 97,
+            funcId: 96,
             port: port_,
           );
         },
@@ -4356,7 +4361,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 98,
+            funcId: 97,
             port: port_,
           );
         },
@@ -4375,6 +4380,333 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "invalidate_rule_caches", argNames: []);
 
   @override
+  Future<LedgerPackageExportSessionDto> crateApiLedgerPackageExportBegin({
+    required PlatformInt64 bookId,
+    required PlatformInt64 utcOffsetMs,
+    required PlatformInt64 exportedAtMs,
+    required String photoRoot,
+    required String outPath,
+    required PlatformInt64 availableBytes,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_i_64(bookId, serializer);
+          sse_encode_i_64(utcOffsetMs, serializer);
+          sse_encode_i_64(exportedAtMs, serializer);
+          sse_encode_String(photoRoot, serializer);
+          sse_encode_String(outPath, serializer);
+          sse_encode_i_64(availableBytes, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 98,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_ledger_package_export_session_dto,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiLedgerPackageExportBeginConstMeta,
+        argValues: [
+          bookId,
+          utcOffsetMs,
+          exportedAtMs,
+          photoRoot,
+          outPath,
+          availableBytes,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiLedgerPackageExportBeginConstMeta =>
+      const TaskConstMeta(
+        debugName: "ledger_package_export_begin",
+        argNames: [
+          "bookId",
+          "utcOffsetMs",
+          "exportedAtMs",
+          "photoRoot",
+          "outPath",
+          "availableBytes",
+        ],
+      );
+
+  @override
+  Future<bool> crateApiLedgerPackageExportCancel({
+    required PlatformInt64 sessionId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_i_64(sessionId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 99,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiLedgerPackageExportCancelConstMeta,
+        argValues: [sessionId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiLedgerPackageExportCancelConstMeta =>
+      const TaskConstMeta(
+        debugName: "ledger_package_export_cancel",
+        argNames: ["sessionId"],
+      );
+
+  @override
+  Future<LedgerPackageExportProgressDto> crateApiLedgerPackageExportPoll({
+    required PlatformInt64 sessionId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_i_64(sessionId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 100,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_ledger_package_export_progress_dto,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiLedgerPackageExportPollConstMeta,
+        argValues: [sessionId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiLedgerPackageExportPollConstMeta =>
+      const TaskConstMeta(
+        debugName: "ledger_package_export_poll",
+        argNames: ["sessionId"],
+      );
+
+  @override
+  Future<LedgerPackageExportProbeDto> crateApiLedgerPackageExportProbe({
+    required PlatformInt64 bookId,
+    required PlatformInt64 utcOffsetMs,
+    required PlatformInt64 exportedAtMs,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_i_64(bookId, serializer);
+          sse_encode_i_64(utcOffsetMs, serializer);
+          sse_encode_i_64(exportedAtMs, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 101,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_ledger_package_export_probe_dto,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiLedgerPackageExportProbeConstMeta,
+        argValues: [bookId, utcOffsetMs, exportedAtMs],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiLedgerPackageExportProbeConstMeta =>
+      const TaskConstMeta(
+        debugName: "ledger_package_export_probe",
+        argNames: ["bookId", "utcOffsetMs", "exportedAtMs"],
+      );
+
+  @override
+  Future<LedgerPackageImportSessionDto> crateApiLedgerPackageImportBegin({
+    required String path,
+    required String sourceFileName,
+    required String photoRoot,
+    required PlatformInt64 nowMs,
+    required PlatformInt64 utcOffsetMs,
+    required PlatformInt64 availableBytes,
+    required LedgerPackageImportPlanDto plan,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(path, serializer);
+          sse_encode_String(sourceFileName, serializer);
+          sse_encode_String(photoRoot, serializer);
+          sse_encode_i_64(nowMs, serializer);
+          sse_encode_i_64(utcOffsetMs, serializer);
+          sse_encode_i_64(availableBytes, serializer);
+          sse_encode_box_autoadd_ledger_package_import_plan_dto(
+            plan,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 102,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_ledger_package_import_session_dto,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiLedgerPackageImportBeginConstMeta,
+        argValues: [
+          path,
+          sourceFileName,
+          photoRoot,
+          nowMs,
+          utcOffsetMs,
+          availableBytes,
+          plan,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiLedgerPackageImportBeginConstMeta =>
+      const TaskConstMeta(
+        debugName: "ledger_package_import_begin",
+        argNames: [
+          "path",
+          "sourceFileName",
+          "photoRoot",
+          "nowMs",
+          "utcOffsetMs",
+          "availableBytes",
+          "plan",
+        ],
+      );
+
+  @override
+  Future<bool> crateApiLedgerPackageImportCancel({
+    required PlatformInt64 sessionId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_i_64(sessionId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 103,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiLedgerPackageImportCancelConstMeta,
+        argValues: [sessionId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiLedgerPackageImportCancelConstMeta =>
+      const TaskConstMeta(
+        debugName: "ledger_package_import_cancel",
+        argNames: ["sessionId"],
+      );
+
+  @override
+  Future<LedgerPackageImportProgressDto> crateApiLedgerPackageImportPoll({
+    required PlatformInt64 sessionId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_i_64(sessionId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 104,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_ledger_package_import_progress_dto,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiLedgerPackageImportPollConstMeta,
+        argValues: [sessionId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiLedgerPackageImportPollConstMeta =>
+      const TaskConstMeta(
+        debugName: "ledger_package_import_poll",
+        argNames: ["sessionId"],
+      );
+
+  @override
+  Future<LedgerPackagePreflightDto> crateApiLedgerPackagePreflight({
+    required String path,
+    required PlatformInt64 nowMs,
+    required PlatformInt64 utcOffsetMs,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(path, serializer);
+          sse_encode_i_64(nowMs, serializer);
+          sse_encode_i_64(utcOffsetMs, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 105,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_ledger_package_preflight_dto,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiLedgerPackagePreflightConstMeta,
+        argValues: [path, nowMs, utcOffsetMs],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiLedgerPackagePreflightConstMeta =>
+      const TaskConstMeta(
+        debugName: "ledger_package_preflight",
+        argNames: ["path", "nowMs", "utcOffsetMs"],
+      );
+
+  @override
   Future<List<AccountDto>> crateApiListAccounts({
     required PlatformInt64 bookId,
   }) {
@@ -4386,7 +4718,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 99,
+            funcId: 106,
             port: port_,
           );
         },
@@ -4416,7 +4748,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 100,
+            funcId: 107,
             port: port_,
           );
         },
@@ -4450,7 +4782,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 101,
+            funcId: 108,
             port: port_,
           );
         },
@@ -4480,7 +4812,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 102,
+            funcId: 109,
             port: port_,
           );
         },
@@ -4507,7 +4839,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 103,
+            funcId: 110,
             port: port_,
           );
         },
@@ -4537,7 +4869,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 104,
+            funcId: 111,
             port: port_,
           );
         },
@@ -4569,7 +4901,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 105,
+            funcId: 112,
             port: port_,
           );
         },
@@ -4605,7 +4937,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 106,
+            funcId: 113,
             port: port_,
           );
         },
@@ -4637,7 +4969,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 107,
+            funcId: 114,
             port: port_,
           );
         },
@@ -4670,7 +5002,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 108,
+            funcId: 115,
             port: port_,
           );
         },
@@ -4704,7 +5036,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 109,
+            funcId: 116,
             port: port_,
           );
         },
@@ -4734,7 +5066,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 110,
+            funcId: 117,
             port: port_,
           );
         },
@@ -4761,7 +5093,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 111,
+            funcId: 118,
             port: port_,
           );
         },
@@ -4789,7 +5121,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 112,
+            funcId: 119,
             port: port_,
           );
         },
@@ -4819,7 +5151,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 113,
+            funcId: 120,
             port: port_,
           );
         },
@@ -4849,7 +5181,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 114,
+            funcId: 121,
             port: port_,
           );
         },
@@ -4883,7 +5215,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 115,
+            funcId: 122,
             port: port_,
           );
         },
@@ -4917,7 +5249,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 116,
+            funcId: 123,
             port: port_,
           );
         },
@@ -4949,7 +5281,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 117,
+            funcId: 124,
             port: port_,
           );
         },
@@ -4977,7 +5309,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 118,
+            funcId: 125,
             port: port_,
           );
         },
@@ -5006,7 +5338,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 119,
+            funcId: 126,
             port: port_,
           );
         },
@@ -5039,7 +5371,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 120,
+            funcId: 127,
             port: port_,
           );
         },
@@ -5074,7 +5406,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 121,
+            funcId: 128,
             port: port_,
           );
         },
@@ -5104,7 +5436,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 122,
+            funcId: 129,
             port: port_,
           );
         },
@@ -5134,7 +5466,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 123,
+            funcId: 130,
             port: port_,
           );
         },
@@ -5166,7 +5498,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 124,
+            funcId: 131,
             port: port_,
           );
         },
@@ -5200,7 +5532,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 125,
+            funcId: 132,
             port: port_,
           );
         },
@@ -5233,7 +5565,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 126,
+            funcId: 133,
             port: port_,
           );
         },
@@ -5260,7 +5592,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 127,
+            funcId: 134,
             port: port_,
           );
         },
@@ -5295,7 +5627,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 128,
+            funcId: 135,
             port: port_,
           );
         },
@@ -5325,7 +5657,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 129,
+            funcId: 136,
             port: port_,
           );
         },
@@ -5355,7 +5687,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 130,
+            funcId: 137,
             port: port_,
           );
         },
@@ -5383,7 +5715,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 131,
+            funcId: 138,
             port: port_,
           );
         },
@@ -5423,7 +5755,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 132,
+            funcId: 139,
             port: port_,
           );
         },
@@ -5467,7 +5799,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 133,
+            funcId: 140,
             port: port_,
           );
         },
@@ -5499,7 +5831,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 134,
+            funcId: 141,
             port: port_,
           );
         },
@@ -5535,7 +5867,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 135,
+            funcId: 142,
             port: port_,
           );
         },
@@ -5581,7 +5913,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 136,
+            funcId: 143,
             port: port_,
           );
         },
@@ -5629,7 +5961,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 137,
+            funcId: 144,
             port: port_,
           );
         },
@@ -5661,7 +5993,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 138,
+            funcId: 145,
             port: port_,
           );
         },
@@ -5691,7 +6023,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 139,
+            funcId: 146,
             port: port_,
           );
         },
@@ -5723,7 +6055,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 140,
+            funcId: 147,
             port: port_,
           );
         },
@@ -5757,7 +6089,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 141,
+            funcId: 148,
             port: port_,
           );
         },
@@ -5787,7 +6119,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 142,
+            funcId: 149,
             port: port_,
           );
         },
@@ -5821,7 +6153,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 143,
+            funcId: 150,
             port: port_,
           );
         },
@@ -5857,7 +6189,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 144,
+            funcId: 151,
             port: port_,
           );
         },
@@ -5886,7 +6218,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 145,
+            funcId: 152,
             port: port_,
           );
         },
@@ -5913,7 +6245,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 146,
+            funcId: 153,
             port: port_,
           );
         },
@@ -5941,7 +6273,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 147,
+            funcId: 154,
             port: port_,
           );
         },
@@ -5976,7 +6308,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 148,
+            funcId: 155,
             port: port_,
           );
         },
@@ -6010,7 +6342,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 149,
+            funcId: 156,
             port: port_,
           );
         },
@@ -6044,7 +6376,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 150,
+            funcId: 157,
             port: port_,
           );
         },
@@ -6076,7 +6408,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 151,
+            funcId: 158,
             port: port_,
           );
         },
@@ -6107,7 +6439,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 152,
+            funcId: 159,
             port: port_,
           );
         },
@@ -6137,7 +6469,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 153,
+            funcId: 160,
             port: port_,
           );
         },
@@ -6167,7 +6499,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 154,
+            funcId: 161,
             port: port_,
           );
         },
@@ -6203,7 +6535,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 155,
+            funcId: 162,
             port: port_,
           );
         },
@@ -6237,7 +6569,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 156,
+            funcId: 163,
             port: port_,
           );
         },
@@ -6272,7 +6604,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 157,
+            funcId: 164,
             port: port_,
           );
         },
@@ -6304,7 +6636,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 158,
+            funcId: 165,
             port: port_,
           );
         },
@@ -6335,7 +6667,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 159,
+            funcId: 166,
             port: port_,
           );
         },
@@ -6363,7 +6695,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 160,
+            funcId: 167,
             port: port_,
           );
         },
@@ -6393,7 +6725,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 161,
+            funcId: 168,
             port: port_,
           );
         },
@@ -6420,7 +6752,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 162,
+            funcId: 169,
             port: port_,
           );
         },
@@ -6452,7 +6784,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 163,
+            funcId: 170,
             port: port_,
           );
         },
@@ -6489,7 +6821,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 164,
+            funcId: 171,
             port: port_,
           );
         },
@@ -6521,7 +6853,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 165,
+            funcId: 172,
             port: port_,
           );
         },
@@ -6551,7 +6883,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 166,
+            funcId: 173,
             port: port_,
           );
         },
@@ -6581,7 +6913,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 167,
+            funcId: 174,
             port: port_,
           );
         },
@@ -6619,7 +6951,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 168,
+            funcId: 175,
             port: port_,
           );
         },
@@ -6651,7 +6983,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 169,
+            funcId: 176,
             port: port_,
           );
         },
@@ -6679,7 +7011,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 170,
+            funcId: 177,
             port: port_,
           );
         },
@@ -6707,7 +7039,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 171,
+            funcId: 178,
             port: port_,
           );
         },
@@ -6737,7 +7069,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 172,
+            funcId: 179,
             port: port_,
           );
         },
@@ -6767,7 +7099,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 173,
+            funcId: 180,
             port: port_,
           );
         },
@@ -6797,7 +7129,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 174,
+            funcId: 181,
             port: port_,
           );
         },
@@ -6827,7 +7159,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 175,
+            funcId: 182,
             port: port_,
           );
         },
@@ -6860,7 +7192,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 176,
+            funcId: 183,
             port: port_,
           );
         },
@@ -6898,7 +7230,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 177,
+            funcId: 184,
             port: port_,
           );
         },
@@ -6927,7 +7259,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 178,
+            funcId: 185,
             port: port_,
           );
         },
@@ -6959,7 +7291,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 179,
+            funcId: 186,
             port: port_,
           );
         },
@@ -6993,7 +7325,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 180,
+            funcId: 187,
             port: port_,
           );
         },
@@ -7027,7 +7359,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 181,
+            funcId: 188,
             port: port_,
           );
         },
@@ -7070,7 +7402,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 182,
+            funcId: 189,
             port: port_,
           );
         },
@@ -7118,7 +7450,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 183,
+            funcId: 190,
             port: port_,
           );
         },
@@ -7152,7 +7484,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 184,
+            funcId: 191,
             port: port_,
           );
         },
@@ -7183,7 +7515,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 185,
+            funcId: 192,
             port: port_,
           );
         },
@@ -7215,7 +7547,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 186,
+            funcId: 193,
             port: port_,
           );
         },
@@ -7249,7 +7581,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 187,
+            funcId: 194,
             port: port_,
           );
         },
@@ -7283,7 +7615,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 188,
+            funcId: 195,
             port: port_,
           );
         },
@@ -7317,7 +7649,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 189,
+            funcId: 196,
             port: port_,
           );
         },
@@ -7352,7 +7684,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 190,
+            funcId: 197,
             port: port_,
           );
         },
@@ -7386,7 +7718,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 191,
+            funcId: 198,
             port: port_,
           );
         },
@@ -7421,7 +7753,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 192,
+            funcId: 199,
             port: port_,
           );
         },
@@ -7452,7 +7784,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 193,
+            funcId: 200,
             port: port_,
           );
         },
@@ -7480,7 +7812,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 194,
+            funcId: 201,
             port: port_,
           );
         },
@@ -7508,7 +7840,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 195,
+            funcId: 202,
             port: port_,
           );
         },
@@ -7536,7 +7868,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 196,
+            funcId: 203,
             port: port_,
           );
         },
@@ -7569,7 +7901,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 197,
+            funcId: 204,
             port: port_,
           );
         },
@@ -7600,7 +7932,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 198,
+            funcId: 205,
             port: port_,
           );
         },
@@ -7630,7 +7962,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 199,
+            funcId: 206,
             port: port_,
           );
         },
@@ -7658,7 +7990,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 200,
+            funcId: 207,
             port: port_,
           );
         },
@@ -7686,7 +8018,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 201,
+            funcId: 208,
             port: port_,
           );
         },
@@ -7714,7 +8046,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 202,
+            funcId: 209,
             port: port_,
           );
         },
@@ -7742,7 +8074,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 203,
+            funcId: 210,
             port: port_,
           );
         },
@@ -7770,7 +8102,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 204,
+            funcId: 211,
             port: port_,
           );
         },
@@ -7797,7 +8129,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 205,
+            funcId: 212,
             port: port_,
           );
         },
@@ -7836,7 +8168,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 206,
+            funcId: 213,
             port: port_,
           );
         },
@@ -7868,7 +8200,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 207,
+            funcId: 214,
             port: port_,
           );
         },
@@ -7902,7 +8234,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 208,
+            funcId: 215,
             port: port_,
           );
         },
@@ -7935,7 +8267,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 209,
+            funcId: 216,
             port: port_,
           );
         },
@@ -7969,7 +8301,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 210,
+            funcId: 217,
             port: port_,
           );
         },
@@ -8003,7 +8335,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 211,
+            funcId: 218,
             port: port_,
           );
         },
@@ -8043,7 +8375,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 212,
+            funcId: 219,
             port: port_,
           );
         },
@@ -8073,7 +8405,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 213,
+            funcId: 220,
             port: port_,
           );
         },
@@ -8109,7 +8441,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 214,
+            funcId: 221,
             port: port_,
           );
         },
@@ -8141,7 +8473,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 215,
+            funcId: 222,
             port: port_,
           );
         },
@@ -8176,7 +8508,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 216,
+            funcId: 223,
             port: port_,
           );
         },
@@ -8573,6 +8905,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AccountInitPreflightDto dco_decode_box_autoadd_account_init_preflight_dto(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_account_init_preflight_dto(raw);
+  }
+
+  @protected
   AccountSaveInput dco_decode_box_autoadd_account_save_input(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_account_save_input(raw);
@@ -8689,11 +9029,51 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ImportPreflightDto dco_decode_box_autoadd_import_preflight_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_import_preflight_dto(raw);
+  }
+
+  @protected
+  ImportReportDto dco_decode_box_autoadd_import_report_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_import_report_dto(raw);
+  }
+
+  @protected
   InstallmentPlanInput dco_decode_box_autoadd_installment_plan_input(
     dynamic raw,
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_installment_plan_input(raw);
+  }
+
+  @protected
+  LedgerPackageConversionDto
+  dco_decode_box_autoadd_ledger_package_conversion_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_ledger_package_conversion_dto(raw);
+  }
+
+  @protected
+  LedgerPackageExportReportDto
+  dco_decode_box_autoadd_ledger_package_export_report_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_ledger_package_export_report_dto(raw);
+  }
+
+  @protected
+  LedgerPackageImportPlanDto
+  dco_decode_box_autoadd_ledger_package_import_plan_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_ledger_package_import_plan_dto(raw);
+  }
+
+  @protected
+  LedgerPackageImportReportDto
+  dco_decode_box_autoadd_ledger_package_import_report_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_ledger_package_import_report_dto(raw);
   }
 
   @protected
@@ -9955,6 +10335,296 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  LedgerPackageAccountKindOverrideDto
+  dco_decode_ledger_package_account_kind_override_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return LedgerPackageAccountKindOverrideDto(
+      name: dco_decode_String(arr[0]),
+      kind: dco_decode_i_64(arr[1]),
+    );
+  }
+
+  @protected
+  LedgerPackageBlankFieldItemDto dco_decode_ledger_package_blank_field_item_dto(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return LedgerPackageBlankFieldItemDto(
+      kind: dco_decode_String(arr[0]),
+      detailType: dco_decode_i_64(arr[1]),
+      affectedRows: dco_decode_i_64(arr[2]),
+      sampleLines: dco_decode_list_prim_i_64_strict(arr[3]),
+    );
+  }
+
+  @protected
+  LedgerPackageBlankFieldResolutionDto
+  dco_decode_ledger_package_blank_field_resolution_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    return LedgerPackageBlankFieldResolutionDto(
+      kind: dco_decode_String(arr[0]),
+      detailType: dco_decode_i_64(arr[1]),
+      action: dco_decode_String(arr[2]),
+      existingId: dco_decode_i_64(arr[3]),
+      createName: dco_decode_String(arr[4]),
+      createAccountType: dco_decode_i_64(arr[5]),
+      createIcon: dco_decode_String(arr[6]),
+    );
+  }
+
+  @protected
+  LedgerPackageConversionDto dco_decode_ledger_package_conversion_dto(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return LedgerPackageConversionDto(
+      toolVersion: dco_decode_String(arr[0]),
+      sourceKind: dco_decode_String(arr[1]),
+      sourceFileSha256: dco_decode_String(arr[2]),
+      missingFieldsDeclared: dco_decode_list_String(arr[3]),
+      inferredCount: dco_decode_i_64(arr[4]),
+      excludedRowsCount: dco_decode_i_64(arr[5]),
+    );
+  }
+
+  @protected
+  LedgerPackageExportProbeDto dco_decode_ledger_package_export_probe_dto(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 16)
+      throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
+    return LedgerPackageExportProbeDto(
+      exportedAtMs: dco_decode_i_64(arr[0]),
+      accountRows: dco_decode_i_64(arr[1]),
+      ledgerRows: dco_decode_i_64(arr[2]),
+      ledgerFormat: dco_decode_String(arr[3]),
+      v2Reasons: dco_decode_list_String(arr[4]),
+      warnings: dco_decode_list_String(arr[5]),
+      referencedPhotos: dco_decode_i_64(arr[6]),
+      includedPhotos: dco_decode_i_64(arr[7]),
+      missingPhotos: dco_decode_i_64(arr[8]),
+      unsupportedPhotos: dco_decode_i_64(arr[9]),
+      invalidRefs: dco_decode_i_64(arr[10]),
+      accountsCsvBytes: dco_decode_i_64(arr[11]),
+      ledgerCsvBytes: dco_decode_i_64(arr[12]),
+      includedPhotoBytes: dco_decode_i_64(arr[13]),
+      manifestBytes: dco_decode_i_64(arr[14]),
+      requiredExportBytes: dco_decode_i_64(arr[15]),
+    );
+  }
+
+  @protected
+  LedgerPackageExportProgressDto dco_decode_ledger_package_export_progress_dto(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    return LedgerPackageExportProgressDto(
+      state: dco_decode_photo_export_state_dto(arr[0]),
+      processedPhotos: dco_decode_i_64(arr[1]),
+      totalPhotos: dco_decode_i_64(arr[2]),
+      processedRows: dco_decode_i_64(arr[3]),
+      totalRows: dco_decode_i_64(arr[4]),
+      result: dco_decode_opt_box_autoadd_ledger_package_export_report_dto(
+        arr[5],
+      ),
+      errorCode: dco_decode_opt_String(arr[6]),
+    );
+  }
+
+  @protected
+  LedgerPackageExportReportDto dco_decode_ledger_package_export_report_dto(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 12)
+      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    return LedgerPackageExportReportDto(
+      path: dco_decode_String(arr[0]),
+      accountRows: dco_decode_i_64(arr[1]),
+      ledgerRows: dco_decode_i_64(arr[2]),
+      ledgerFormat: dco_decode_String(arr[3]),
+      photosIncluded: dco_decode_i_64(arr[4]),
+      photoBytes: dco_decode_i_64(arr[5]),
+      photosSkippedMissing: dco_decode_i_64(arr[6]),
+      photosSkippedUnsupported: dco_decode_i_64(arr[7]),
+      photosSkippedInvalid: dco_decode_i_64(arr[8]),
+      missingPhotos: dco_decode_list_photo_export_skipped_photo_dto(arr[9]),
+      unsupportedPhotos: dco_decode_list_photo_export_skipped_photo_dto(
+        arr[10],
+      ),
+      invalidRefs: dco_decode_list_photo_export_skipped_photo_dto(arr[11]),
+    );
+  }
+
+  @protected
+  LedgerPackageExportSessionDto dco_decode_ledger_package_export_session_dto(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 1)
+      throw Exception('unexpected arr length: expect 1 but see ${arr.length}');
+    return LedgerPackageExportSessionDto(sessionId: dco_decode_i_64(arr[0]));
+  }
+
+  @protected
+  LedgerPackageImportPlanDto dco_decode_ledger_package_import_plan_dto(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    return LedgerPackageImportPlanDto(
+      expectedSourceSha256: dco_decode_String(arr[0]),
+      mode: dco_decode_photo_import_mode_dto(arr[1]),
+      allowDuplicate: dco_decode_bool(arr[2]),
+      updateExistingAccountNames: dco_decode_list_String(arr[3]),
+      accountKindOverrides:
+          dco_decode_list_ledger_package_account_kind_override_dto(arr[4]),
+      itemResolutions: dco_decode_list_import_item_resolution_dto(arr[5]),
+      blankFieldResolutions:
+          dco_decode_list_ledger_package_blank_field_resolution_dto(arr[6]),
+      skippedLines: dco_decode_list_prim_i_64_strict(arr[7]),
+    );
+  }
+
+  @protected
+  LedgerPackageImportProgressDto dco_decode_ledger_package_import_progress_dto(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    return LedgerPackageImportProgressDto(
+      state: dco_decode_photo_import_state_dto(arr[0]),
+      processedPhotos: dco_decode_i_64(arr[1]),
+      totalPhotos: dco_decode_i_64(arr[2]),
+      processedRows: dco_decode_i_64(arr[3]),
+      totalRows: dco_decode_i_64(arr[4]),
+      result: dco_decode_opt_box_autoadd_ledger_package_import_report_dto(
+        arr[5],
+      ),
+      errorCode: dco_decode_opt_String(arr[6]),
+    );
+  }
+
+  @protected
+  LedgerPackageImportReportDto dco_decode_ledger_package_import_report_dto(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 15)
+      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
+    return LedgerPackageImportReportDto(
+      accountsCreated: dco_decode_i_64(arr[0]),
+      accountsUpdated: dco_decode_i_64(arr[1]),
+      accountsKept: dco_decode_i_64(arr[2]),
+      ledgerReport: dco_decode_opt_box_autoadd_import_report_dto(arr[3]),
+      createdAccounts: dco_decode_i_64(arr[4]),
+      createdGroups: dco_decode_i_64(arr[5]),
+      createdCategories: dco_decode_i_64(arr[6]),
+      createdMembers: dco_decode_i_64(arr[7]),
+      photosLinked: dco_decode_i_64(arr[8]),
+      photosWritten: dco_decode_i_64(arr[9]),
+      photosReused: dco_decode_i_64(arr[10]),
+      mode: dco_decode_photo_import_mode_dto(arr[11]),
+      affectedRows: dco_decode_i_64(arr[12]),
+      supplementedBatchId: dco_decode_i_64(arr[13]),
+      supplementId: dco_decode_i_64(arr[14]),
+    );
+  }
+
+  @protected
+  LedgerPackageImportSessionDto dco_decode_ledger_package_import_session_dto(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return LedgerPackageImportSessionDto(
+      sessionId: dco_decode_i_64(arr[0]),
+      supplementTargetBatchId: dco_decode_i_64(arr[1]),
+    );
+  }
+
+  @protected
+  LedgerPackageMissingAccountKindDto
+  dco_decode_ledger_package_missing_account_kind_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return LedgerPackageMissingAccountKindDto(
+      line: dco_decode_i_64(arr[0]),
+      name: dco_decode_String(arr[1]),
+      openingBalanceCents: dco_decode_i_64(arr[2]),
+      includeInNet: dco_decode_bool(arr[3]),
+    );
+  }
+
+  @protected
+  LedgerPackagePreflightDto dco_decode_ledger_package_preflight_dto(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 23)
+      throw Exception('unexpected arr length: expect 23 but see ${arr.length}');
+    return LedgerPackagePreflightDto(
+      bookId: dco_decode_i_64(arr[0]),
+      bookName: dco_decode_String(arr[1]),
+      packageFormat: dco_decode_String(arr[2]),
+      sourceSha256: dco_decode_String(arr[3]),
+      hasAccounts: dco_decode_bool(arr[4]),
+      hasLedger: dco_decode_bool(arr[5]),
+      hasPhotos: dco_decode_bool(arr[6]),
+      accounts: dco_decode_opt_box_autoadd_account_init_preflight_dto(arr[7]),
+      missingAccountKinds:
+          dco_decode_list_ledger_package_missing_account_kind_dto(arr[8]),
+      ledger: dco_decode_opt_box_autoadd_import_preflight_dto(arr[9]),
+      dateOnlyRows: dco_decode_i_64(arr[10]),
+      blankFieldItems: dco_decode_list_ledger_package_blank_field_item_dto(
+        arr[11],
+      ),
+      totalPhotos: dco_decode_i_64(arr[12]),
+      totalPhotoUncompressedBytes: dco_decode_i_64(arr[13]),
+      requiredImportBytes: dco_decode_i_64(arr[14]),
+      supplementTargetBatchId: dco_decode_i_64(arr[15]),
+      supplementTargetRowCount: dco_decode_i_64(arr[16]),
+      supplementTargetFileName: dco_decode_String(arr[17]),
+      supplementTargetImportedAtMs: dco_decode_i_64(arr[18]),
+      conflictRows: dco_decode_i_64(arr[19]),
+      conflictItems: dco_decode_list_photo_import_conflict_row_dto(arr[20]),
+      invalidImgRows: dco_decode_i_64(arr[21]),
+      conversion: dco_decode_opt_box_autoadd_ledger_package_conversion_dto(
+        arr[22],
+      ),
+    );
+  }
+
+  @protected
   LedgerRestoreDto dco_decode_ledger_restore_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -10251,6 +10921,42 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<LedgerPackageAccountKindOverrideDto>
+  dco_decode_list_ledger_package_account_kind_override_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_ledger_package_account_kind_override_dto)
+        .toList();
+  }
+
+  @protected
+  List<LedgerPackageBlankFieldItemDto>
+  dco_decode_list_ledger_package_blank_field_item_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_ledger_package_blank_field_item_dto)
+        .toList();
+  }
+
+  @protected
+  List<LedgerPackageBlankFieldResolutionDto>
+  dco_decode_list_ledger_package_blank_field_resolution_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_ledger_package_blank_field_resolution_dto)
+        .toList();
+  }
+
+  @protected
+  List<LedgerPackageMissingAccountKindDto>
+  dco_decode_list_ledger_package_missing_account_kind_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_ledger_package_missing_account_kind_dto)
+        .toList();
+  }
+
+  @protected
   List<MemberDto> dco_decode_list_member_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_member_dto).toList();
@@ -10534,6 +11240,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AccountInitPreflightDto?
+  dco_decode_opt_box_autoadd_account_init_preflight_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_account_init_preflight_dto(raw);
+  }
+
+  @protected
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_bool(raw);
@@ -10549,6 +11264,49 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_i_64(raw);
+  }
+
+  @protected
+  ImportPreflightDto? dco_decode_opt_box_autoadd_import_preflight_dto(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_import_preflight_dto(raw);
+  }
+
+  @protected
+  ImportReportDto? dco_decode_opt_box_autoadd_import_report_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_import_report_dto(raw);
+  }
+
+  @protected
+  LedgerPackageConversionDto?
+  dco_decode_opt_box_autoadd_ledger_package_conversion_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_ledger_package_conversion_dto(raw);
+  }
+
+  @protected
+  LedgerPackageExportReportDto?
+  dco_decode_opt_box_autoadd_ledger_package_export_report_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_ledger_package_export_report_dto(raw);
+  }
+
+  @protected
+  LedgerPackageImportReportDto?
+  dco_decode_opt_box_autoadd_ledger_package_import_report_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_ledger_package_import_report_dto(raw);
   }
 
   @protected
@@ -10850,19 +11608,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       affectedRows: dco_decode_i_64(arr[3]),
       sourceFileName: dco_decode_String(arr[4]),
       undoneAtMs: dco_decode_opt_box_autoadd_i_64(arr[5]),
-    );
-  }
-
-  @protected
-  PhotoZipDto dco_decode_photo_zip_dto(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
-    return PhotoZipDto(
-      path: dco_decode_String(arr[0]),
-      files: dco_decode_i_64(arr[1]),
-      bytes: dco_decode_i_64(arr[2]),
     );
   }
 
@@ -11930,6 +12675,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AccountInitPreflightDto sse_decode_box_autoadd_account_init_preflight_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_account_init_preflight_dto(deserializer));
+  }
+
+  @protected
   AccountSaveInput sse_decode_box_autoadd_account_save_input(
     SseDeserializer deserializer,
   ) {
@@ -12070,11 +12823,63 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ImportPreflightDto sse_decode_box_autoadd_import_preflight_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_import_preflight_dto(deserializer));
+  }
+
+  @protected
+  ImportReportDto sse_decode_box_autoadd_import_report_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_import_report_dto(deserializer));
+  }
+
+  @protected
   InstallmentPlanInput sse_decode_box_autoadd_installment_plan_input(
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_installment_plan_input(deserializer));
+  }
+
+  @protected
+  LedgerPackageConversionDto
+  sse_decode_box_autoadd_ledger_package_conversion_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_ledger_package_conversion_dto(deserializer));
+  }
+
+  @protected
+  LedgerPackageExportReportDto
+  sse_decode_box_autoadd_ledger_package_export_report_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_ledger_package_export_report_dto(deserializer));
+  }
+
+  @protected
+  LedgerPackageImportPlanDto
+  sse_decode_box_autoadd_ledger_package_import_plan_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_ledger_package_import_plan_dto(deserializer));
+  }
+
+  @protected
+  LedgerPackageImportReportDto
+  sse_decode_box_autoadd_ledger_package_import_report_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_ledger_package_import_report_dto(deserializer));
   }
 
   @protected
@@ -13732,6 +14537,385 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  LedgerPackageAccountKindOverrideDto
+  sse_decode_ledger_package_account_kind_override_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_kind = sse_decode_i_64(deserializer);
+    return LedgerPackageAccountKindOverrideDto(name: var_name, kind: var_kind);
+  }
+
+  @protected
+  LedgerPackageBlankFieldItemDto sse_decode_ledger_package_blank_field_item_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_kind = sse_decode_String(deserializer);
+    var var_detailType = sse_decode_i_64(deserializer);
+    var var_affectedRows = sse_decode_i_64(deserializer);
+    var var_sampleLines = sse_decode_list_prim_i_64_strict(deserializer);
+    return LedgerPackageBlankFieldItemDto(
+      kind: var_kind,
+      detailType: var_detailType,
+      affectedRows: var_affectedRows,
+      sampleLines: var_sampleLines,
+    );
+  }
+
+  @protected
+  LedgerPackageBlankFieldResolutionDto
+  sse_decode_ledger_package_blank_field_resolution_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_kind = sse_decode_String(deserializer);
+    var var_detailType = sse_decode_i_64(deserializer);
+    var var_action = sse_decode_String(deserializer);
+    var var_existingId = sse_decode_i_64(deserializer);
+    var var_createName = sse_decode_String(deserializer);
+    var var_createAccountType = sse_decode_i_64(deserializer);
+    var var_createIcon = sse_decode_String(deserializer);
+    return LedgerPackageBlankFieldResolutionDto(
+      kind: var_kind,
+      detailType: var_detailType,
+      action: var_action,
+      existingId: var_existingId,
+      createName: var_createName,
+      createAccountType: var_createAccountType,
+      createIcon: var_createIcon,
+    );
+  }
+
+  @protected
+  LedgerPackageConversionDto sse_decode_ledger_package_conversion_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_toolVersion = sse_decode_String(deserializer);
+    var var_sourceKind = sse_decode_String(deserializer);
+    var var_sourceFileSha256 = sse_decode_String(deserializer);
+    var var_missingFieldsDeclared = sse_decode_list_String(deserializer);
+    var var_inferredCount = sse_decode_i_64(deserializer);
+    var var_excludedRowsCount = sse_decode_i_64(deserializer);
+    return LedgerPackageConversionDto(
+      toolVersion: var_toolVersion,
+      sourceKind: var_sourceKind,
+      sourceFileSha256: var_sourceFileSha256,
+      missingFieldsDeclared: var_missingFieldsDeclared,
+      inferredCount: var_inferredCount,
+      excludedRowsCount: var_excludedRowsCount,
+    );
+  }
+
+  @protected
+  LedgerPackageExportProbeDto sse_decode_ledger_package_export_probe_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_exportedAtMs = sse_decode_i_64(deserializer);
+    var var_accountRows = sse_decode_i_64(deserializer);
+    var var_ledgerRows = sse_decode_i_64(deserializer);
+    var var_ledgerFormat = sse_decode_String(deserializer);
+    var var_v2Reasons = sse_decode_list_String(deserializer);
+    var var_warnings = sse_decode_list_String(deserializer);
+    var var_referencedPhotos = sse_decode_i_64(deserializer);
+    var var_includedPhotos = sse_decode_i_64(deserializer);
+    var var_missingPhotos = sse_decode_i_64(deserializer);
+    var var_unsupportedPhotos = sse_decode_i_64(deserializer);
+    var var_invalidRefs = sse_decode_i_64(deserializer);
+    var var_accountsCsvBytes = sse_decode_i_64(deserializer);
+    var var_ledgerCsvBytes = sse_decode_i_64(deserializer);
+    var var_includedPhotoBytes = sse_decode_i_64(deserializer);
+    var var_manifestBytes = sse_decode_i_64(deserializer);
+    var var_requiredExportBytes = sse_decode_i_64(deserializer);
+    return LedgerPackageExportProbeDto(
+      exportedAtMs: var_exportedAtMs,
+      accountRows: var_accountRows,
+      ledgerRows: var_ledgerRows,
+      ledgerFormat: var_ledgerFormat,
+      v2Reasons: var_v2Reasons,
+      warnings: var_warnings,
+      referencedPhotos: var_referencedPhotos,
+      includedPhotos: var_includedPhotos,
+      missingPhotos: var_missingPhotos,
+      unsupportedPhotos: var_unsupportedPhotos,
+      invalidRefs: var_invalidRefs,
+      accountsCsvBytes: var_accountsCsvBytes,
+      ledgerCsvBytes: var_ledgerCsvBytes,
+      includedPhotoBytes: var_includedPhotoBytes,
+      manifestBytes: var_manifestBytes,
+      requiredExportBytes: var_requiredExportBytes,
+    );
+  }
+
+  @protected
+  LedgerPackageExportProgressDto sse_decode_ledger_package_export_progress_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_state = sse_decode_photo_export_state_dto(deserializer);
+    var var_processedPhotos = sse_decode_i_64(deserializer);
+    var var_totalPhotos = sse_decode_i_64(deserializer);
+    var var_processedRows = sse_decode_i_64(deserializer);
+    var var_totalRows = sse_decode_i_64(deserializer);
+    var var_result =
+        sse_decode_opt_box_autoadd_ledger_package_export_report_dto(
+          deserializer,
+        );
+    var var_errorCode = sse_decode_opt_String(deserializer);
+    return LedgerPackageExportProgressDto(
+      state: var_state,
+      processedPhotos: var_processedPhotos,
+      totalPhotos: var_totalPhotos,
+      processedRows: var_processedRows,
+      totalRows: var_totalRows,
+      result: var_result,
+      errorCode: var_errorCode,
+    );
+  }
+
+  @protected
+  LedgerPackageExportReportDto sse_decode_ledger_package_export_report_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_path = sse_decode_String(deserializer);
+    var var_accountRows = sse_decode_i_64(deserializer);
+    var var_ledgerRows = sse_decode_i_64(deserializer);
+    var var_ledgerFormat = sse_decode_String(deserializer);
+    var var_photosIncluded = sse_decode_i_64(deserializer);
+    var var_photoBytes = sse_decode_i_64(deserializer);
+    var var_photosSkippedMissing = sse_decode_i_64(deserializer);
+    var var_photosSkippedUnsupported = sse_decode_i_64(deserializer);
+    var var_photosSkippedInvalid = sse_decode_i_64(deserializer);
+    var var_missingPhotos = sse_decode_list_photo_export_skipped_photo_dto(
+      deserializer,
+    );
+    var var_unsupportedPhotos = sse_decode_list_photo_export_skipped_photo_dto(
+      deserializer,
+    );
+    var var_invalidRefs = sse_decode_list_photo_export_skipped_photo_dto(
+      deserializer,
+    );
+    return LedgerPackageExportReportDto(
+      path: var_path,
+      accountRows: var_accountRows,
+      ledgerRows: var_ledgerRows,
+      ledgerFormat: var_ledgerFormat,
+      photosIncluded: var_photosIncluded,
+      photoBytes: var_photoBytes,
+      photosSkippedMissing: var_photosSkippedMissing,
+      photosSkippedUnsupported: var_photosSkippedUnsupported,
+      photosSkippedInvalid: var_photosSkippedInvalid,
+      missingPhotos: var_missingPhotos,
+      unsupportedPhotos: var_unsupportedPhotos,
+      invalidRefs: var_invalidRefs,
+    );
+  }
+
+  @protected
+  LedgerPackageExportSessionDto sse_decode_ledger_package_export_session_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_sessionId = sse_decode_i_64(deserializer);
+    return LedgerPackageExportSessionDto(sessionId: var_sessionId);
+  }
+
+  @protected
+  LedgerPackageImportPlanDto sse_decode_ledger_package_import_plan_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_expectedSourceSha256 = sse_decode_String(deserializer);
+    var var_mode = sse_decode_photo_import_mode_dto(deserializer);
+    var var_allowDuplicate = sse_decode_bool(deserializer);
+    var var_updateExistingAccountNames = sse_decode_list_String(deserializer);
+    var var_accountKindOverrides =
+        sse_decode_list_ledger_package_account_kind_override_dto(deserializer);
+    var var_itemResolutions = sse_decode_list_import_item_resolution_dto(
+      deserializer,
+    );
+    var var_blankFieldResolutions =
+        sse_decode_list_ledger_package_blank_field_resolution_dto(deserializer);
+    var var_skippedLines = sse_decode_list_prim_i_64_strict(deserializer);
+    return LedgerPackageImportPlanDto(
+      expectedSourceSha256: var_expectedSourceSha256,
+      mode: var_mode,
+      allowDuplicate: var_allowDuplicate,
+      updateExistingAccountNames: var_updateExistingAccountNames,
+      accountKindOverrides: var_accountKindOverrides,
+      itemResolutions: var_itemResolutions,
+      blankFieldResolutions: var_blankFieldResolutions,
+      skippedLines: var_skippedLines,
+    );
+  }
+
+  @protected
+  LedgerPackageImportProgressDto sse_decode_ledger_package_import_progress_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_state = sse_decode_photo_import_state_dto(deserializer);
+    var var_processedPhotos = sse_decode_i_64(deserializer);
+    var var_totalPhotos = sse_decode_i_64(deserializer);
+    var var_processedRows = sse_decode_i_64(deserializer);
+    var var_totalRows = sse_decode_i_64(deserializer);
+    var var_result =
+        sse_decode_opt_box_autoadd_ledger_package_import_report_dto(
+          deserializer,
+        );
+    var var_errorCode = sse_decode_opt_String(deserializer);
+    return LedgerPackageImportProgressDto(
+      state: var_state,
+      processedPhotos: var_processedPhotos,
+      totalPhotos: var_totalPhotos,
+      processedRows: var_processedRows,
+      totalRows: var_totalRows,
+      result: var_result,
+      errorCode: var_errorCode,
+    );
+  }
+
+  @protected
+  LedgerPackageImportReportDto sse_decode_ledger_package_import_report_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_accountsCreated = sse_decode_i_64(deserializer);
+    var var_accountsUpdated = sse_decode_i_64(deserializer);
+    var var_accountsKept = sse_decode_i_64(deserializer);
+    var var_ledgerReport = sse_decode_opt_box_autoadd_import_report_dto(
+      deserializer,
+    );
+    var var_createdAccounts = sse_decode_i_64(deserializer);
+    var var_createdGroups = sse_decode_i_64(deserializer);
+    var var_createdCategories = sse_decode_i_64(deserializer);
+    var var_createdMembers = sse_decode_i_64(deserializer);
+    var var_photosLinked = sse_decode_i_64(deserializer);
+    var var_photosWritten = sse_decode_i_64(deserializer);
+    var var_photosReused = sse_decode_i_64(deserializer);
+    var var_mode = sse_decode_photo_import_mode_dto(deserializer);
+    var var_affectedRows = sse_decode_i_64(deserializer);
+    var var_supplementedBatchId = sse_decode_i_64(deserializer);
+    var var_supplementId = sse_decode_i_64(deserializer);
+    return LedgerPackageImportReportDto(
+      accountsCreated: var_accountsCreated,
+      accountsUpdated: var_accountsUpdated,
+      accountsKept: var_accountsKept,
+      ledgerReport: var_ledgerReport,
+      createdAccounts: var_createdAccounts,
+      createdGroups: var_createdGroups,
+      createdCategories: var_createdCategories,
+      createdMembers: var_createdMembers,
+      photosLinked: var_photosLinked,
+      photosWritten: var_photosWritten,
+      photosReused: var_photosReused,
+      mode: var_mode,
+      affectedRows: var_affectedRows,
+      supplementedBatchId: var_supplementedBatchId,
+      supplementId: var_supplementId,
+    );
+  }
+
+  @protected
+  LedgerPackageImportSessionDto sse_decode_ledger_package_import_session_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_sessionId = sse_decode_i_64(deserializer);
+    var var_supplementTargetBatchId = sse_decode_i_64(deserializer);
+    return LedgerPackageImportSessionDto(
+      sessionId: var_sessionId,
+      supplementTargetBatchId: var_supplementTargetBatchId,
+    );
+  }
+
+  @protected
+  LedgerPackageMissingAccountKindDto
+  sse_decode_ledger_package_missing_account_kind_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_line = sse_decode_i_64(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_openingBalanceCents = sse_decode_i_64(deserializer);
+    var var_includeInNet = sse_decode_bool(deserializer);
+    return LedgerPackageMissingAccountKindDto(
+      line: var_line,
+      name: var_name,
+      openingBalanceCents: var_openingBalanceCents,
+      includeInNet: var_includeInNet,
+    );
+  }
+
+  @protected
+  LedgerPackagePreflightDto sse_decode_ledger_package_preflight_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_bookId = sse_decode_i_64(deserializer);
+    var var_bookName = sse_decode_String(deserializer);
+    var var_packageFormat = sse_decode_String(deserializer);
+    var var_sourceSha256 = sse_decode_String(deserializer);
+    var var_hasAccounts = sse_decode_bool(deserializer);
+    var var_hasLedger = sse_decode_bool(deserializer);
+    var var_hasPhotos = sse_decode_bool(deserializer);
+    var var_accounts = sse_decode_opt_box_autoadd_account_init_preflight_dto(
+      deserializer,
+    );
+    var var_missingAccountKinds =
+        sse_decode_list_ledger_package_missing_account_kind_dto(deserializer);
+    var var_ledger = sse_decode_opt_box_autoadd_import_preflight_dto(
+      deserializer,
+    );
+    var var_dateOnlyRows = sse_decode_i_64(deserializer);
+    var var_blankFieldItems =
+        sse_decode_list_ledger_package_blank_field_item_dto(deserializer);
+    var var_totalPhotos = sse_decode_i_64(deserializer);
+    var var_totalPhotoUncompressedBytes = sse_decode_i_64(deserializer);
+    var var_requiredImportBytes = sse_decode_i_64(deserializer);
+    var var_supplementTargetBatchId = sse_decode_i_64(deserializer);
+    var var_supplementTargetRowCount = sse_decode_i_64(deserializer);
+    var var_supplementTargetFileName = sse_decode_String(deserializer);
+    var var_supplementTargetImportedAtMs = sse_decode_i_64(deserializer);
+    var var_conflictRows = sse_decode_i_64(deserializer);
+    var var_conflictItems = sse_decode_list_photo_import_conflict_row_dto(
+      deserializer,
+    );
+    var var_invalidImgRows = sse_decode_i_64(deserializer);
+    var var_conversion =
+        sse_decode_opt_box_autoadd_ledger_package_conversion_dto(deserializer);
+    return LedgerPackagePreflightDto(
+      bookId: var_bookId,
+      bookName: var_bookName,
+      packageFormat: var_packageFormat,
+      sourceSha256: var_sourceSha256,
+      hasAccounts: var_hasAccounts,
+      hasLedger: var_hasLedger,
+      hasPhotos: var_hasPhotos,
+      accounts: var_accounts,
+      missingAccountKinds: var_missingAccountKinds,
+      ledger: var_ledger,
+      dateOnlyRows: var_dateOnlyRows,
+      blankFieldItems: var_blankFieldItems,
+      totalPhotos: var_totalPhotos,
+      totalPhotoUncompressedBytes: var_totalPhotoUncompressedBytes,
+      requiredImportBytes: var_requiredImportBytes,
+      supplementTargetBatchId: var_supplementTargetBatchId,
+      supplementTargetRowCount: var_supplementTargetRowCount,
+      supplementTargetFileName: var_supplementTargetFileName,
+      supplementTargetImportedAtMs: var_supplementTargetImportedAtMs,
+      conflictRows: var_conflictRows,
+      conflictItems: var_conflictItems,
+      invalidImgRows: var_invalidImgRows,
+      conversion: var_conversion,
+    );
+  }
+
+  @protected
   LedgerRestoreDto sse_decode_ledger_restore_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_safetyCopy = sse_decode_String(deserializer);
@@ -14286,6 +15470,72 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<LedgerPackageAccountKindOverrideDto>
+  sse_decode_list_ledger_package_account_kind_override_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <LedgerPackageAccountKindOverrideDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(
+        sse_decode_ledger_package_account_kind_override_dto(deserializer),
+      );
+    }
+    return ans_;
+  }
+
+  @protected
+  List<LedgerPackageBlankFieldItemDto>
+  sse_decode_list_ledger_package_blank_field_item_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <LedgerPackageBlankFieldItemDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_ledger_package_blank_field_item_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<LedgerPackageBlankFieldResolutionDto>
+  sse_decode_list_ledger_package_blank_field_resolution_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <LedgerPackageBlankFieldResolutionDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(
+        sse_decode_ledger_package_blank_field_resolution_dto(deserializer),
+      );
+    }
+    return ans_;
+  }
+
+  @protected
+  List<LedgerPackageMissingAccountKindDto>
+  sse_decode_list_ledger_package_missing_account_kind_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <LedgerPackageMissingAccountKindDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(
+        sse_decode_ledger_package_missing_account_kind_dto(deserializer),
+      );
+    }
+    return ans_;
+  }
+
+  @protected
   List<MemberDto> sse_decode_list_member_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -14759,6 +16009,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AccountInitPreflightDto?
+  sse_decode_opt_box_autoadd_account_init_preflight_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_account_init_preflight_dto(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -14788,6 +16052,80 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_i_64(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  ImportPreflightDto? sse_decode_opt_box_autoadd_import_preflight_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_import_preflight_dto(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  ImportReportDto? sse_decode_opt_box_autoadd_import_report_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_import_report_dto(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  LedgerPackageConversionDto?
+  sse_decode_opt_box_autoadd_ledger_package_conversion_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_ledger_package_conversion_dto(
+        deserializer,
+      ));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  LedgerPackageExportReportDto?
+  sse_decode_opt_box_autoadd_ledger_package_export_report_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_ledger_package_export_report_dto(
+        deserializer,
+      ));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  LedgerPackageImportReportDto?
+  sse_decode_opt_box_autoadd_ledger_package_import_report_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_ledger_package_import_report_dto(
+        deserializer,
+      ));
     } else {
       return null;
     }
@@ -15196,15 +16534,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       sourceFileName: var_sourceFileName,
       undoneAtMs: var_undoneAtMs,
     );
-  }
-
-  @protected
-  PhotoZipDto sse_decode_photo_zip_dto(SseDeserializer deserializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    var var_path = sse_decode_String(deserializer);
-    var var_files = sse_decode_i_64(deserializer);
-    var var_bytes = sse_decode_i_64(deserializer);
-    return PhotoZipDto(path: var_path, files: var_files, bytes: var_bytes);
   }
 
   @protected
@@ -16254,6 +17583,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_account_init_preflight_dto(
+    AccountInitPreflightDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_account_init_preflight_dto(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_account_save_input(
     AccountSaveInput self,
     SseSerializer serializer,
@@ -16413,12 +17751,66 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_import_preflight_dto(
+    ImportPreflightDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_import_preflight_dto(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_import_report_dto(
+    ImportReportDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_import_report_dto(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_installment_plan_input(
     InstallmentPlanInput self,
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_installment_plan_input(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_ledger_package_conversion_dto(
+    LedgerPackageConversionDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_ledger_package_conversion_dto(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_ledger_package_export_report_dto(
+    LedgerPackageExportReportDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_ledger_package_export_report_dto(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_ledger_package_import_plan_dto(
+    LedgerPackageImportPlanDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_ledger_package_import_plan_dto(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_ledger_package_import_report_dto(
+    LedgerPackageImportReportDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_ledger_package_import_report_dto(self, serializer);
   }
 
   @protected
@@ -17526,6 +18918,271 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_ledger_package_account_kind_override_dto(
+    LedgerPackageAccountKindOverrideDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_i_64(self.kind, serializer);
+  }
+
+  @protected
+  void sse_encode_ledger_package_blank_field_item_dto(
+    LedgerPackageBlankFieldItemDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.kind, serializer);
+    sse_encode_i_64(self.detailType, serializer);
+    sse_encode_i_64(self.affectedRows, serializer);
+    sse_encode_list_prim_i_64_strict(self.sampleLines, serializer);
+  }
+
+  @protected
+  void sse_encode_ledger_package_blank_field_resolution_dto(
+    LedgerPackageBlankFieldResolutionDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.kind, serializer);
+    sse_encode_i_64(self.detailType, serializer);
+    sse_encode_String(self.action, serializer);
+    sse_encode_i_64(self.existingId, serializer);
+    sse_encode_String(self.createName, serializer);
+    sse_encode_i_64(self.createAccountType, serializer);
+    sse_encode_String(self.createIcon, serializer);
+  }
+
+  @protected
+  void sse_encode_ledger_package_conversion_dto(
+    LedgerPackageConversionDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.toolVersion, serializer);
+    sse_encode_String(self.sourceKind, serializer);
+    sse_encode_String(self.sourceFileSha256, serializer);
+    sse_encode_list_String(self.missingFieldsDeclared, serializer);
+    sse_encode_i_64(self.inferredCount, serializer);
+    sse_encode_i_64(self.excludedRowsCount, serializer);
+  }
+
+  @protected
+  void sse_encode_ledger_package_export_probe_dto(
+    LedgerPackageExportProbeDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self.exportedAtMs, serializer);
+    sse_encode_i_64(self.accountRows, serializer);
+    sse_encode_i_64(self.ledgerRows, serializer);
+    sse_encode_String(self.ledgerFormat, serializer);
+    sse_encode_list_String(self.v2Reasons, serializer);
+    sse_encode_list_String(self.warnings, serializer);
+    sse_encode_i_64(self.referencedPhotos, serializer);
+    sse_encode_i_64(self.includedPhotos, serializer);
+    sse_encode_i_64(self.missingPhotos, serializer);
+    sse_encode_i_64(self.unsupportedPhotos, serializer);
+    sse_encode_i_64(self.invalidRefs, serializer);
+    sse_encode_i_64(self.accountsCsvBytes, serializer);
+    sse_encode_i_64(self.ledgerCsvBytes, serializer);
+    sse_encode_i_64(self.includedPhotoBytes, serializer);
+    sse_encode_i_64(self.manifestBytes, serializer);
+    sse_encode_i_64(self.requiredExportBytes, serializer);
+  }
+
+  @protected
+  void sse_encode_ledger_package_export_progress_dto(
+    LedgerPackageExportProgressDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_photo_export_state_dto(self.state, serializer);
+    sse_encode_i_64(self.processedPhotos, serializer);
+    sse_encode_i_64(self.totalPhotos, serializer);
+    sse_encode_i_64(self.processedRows, serializer);
+    sse_encode_i_64(self.totalRows, serializer);
+    sse_encode_opt_box_autoadd_ledger_package_export_report_dto(
+      self.result,
+      serializer,
+    );
+    sse_encode_opt_String(self.errorCode, serializer);
+  }
+
+  @protected
+  void sse_encode_ledger_package_export_report_dto(
+    LedgerPackageExportReportDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.path, serializer);
+    sse_encode_i_64(self.accountRows, serializer);
+    sse_encode_i_64(self.ledgerRows, serializer);
+    sse_encode_String(self.ledgerFormat, serializer);
+    sse_encode_i_64(self.photosIncluded, serializer);
+    sse_encode_i_64(self.photoBytes, serializer);
+    sse_encode_i_64(self.photosSkippedMissing, serializer);
+    sse_encode_i_64(self.photosSkippedUnsupported, serializer);
+    sse_encode_i_64(self.photosSkippedInvalid, serializer);
+    sse_encode_list_photo_export_skipped_photo_dto(
+      self.missingPhotos,
+      serializer,
+    );
+    sse_encode_list_photo_export_skipped_photo_dto(
+      self.unsupportedPhotos,
+      serializer,
+    );
+    sse_encode_list_photo_export_skipped_photo_dto(
+      self.invalidRefs,
+      serializer,
+    );
+  }
+
+  @protected
+  void sse_encode_ledger_package_export_session_dto(
+    LedgerPackageExportSessionDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self.sessionId, serializer);
+  }
+
+  @protected
+  void sse_encode_ledger_package_import_plan_dto(
+    LedgerPackageImportPlanDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.expectedSourceSha256, serializer);
+    sse_encode_photo_import_mode_dto(self.mode, serializer);
+    sse_encode_bool(self.allowDuplicate, serializer);
+    sse_encode_list_String(self.updateExistingAccountNames, serializer);
+    sse_encode_list_ledger_package_account_kind_override_dto(
+      self.accountKindOverrides,
+      serializer,
+    );
+    sse_encode_list_import_item_resolution_dto(
+      self.itemResolutions,
+      serializer,
+    );
+    sse_encode_list_ledger_package_blank_field_resolution_dto(
+      self.blankFieldResolutions,
+      serializer,
+    );
+    sse_encode_list_prim_i_64_strict(self.skippedLines, serializer);
+  }
+
+  @protected
+  void sse_encode_ledger_package_import_progress_dto(
+    LedgerPackageImportProgressDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_photo_import_state_dto(self.state, serializer);
+    sse_encode_i_64(self.processedPhotos, serializer);
+    sse_encode_i_64(self.totalPhotos, serializer);
+    sse_encode_i_64(self.processedRows, serializer);
+    sse_encode_i_64(self.totalRows, serializer);
+    sse_encode_opt_box_autoadd_ledger_package_import_report_dto(
+      self.result,
+      serializer,
+    );
+    sse_encode_opt_String(self.errorCode, serializer);
+  }
+
+  @protected
+  void sse_encode_ledger_package_import_report_dto(
+    LedgerPackageImportReportDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self.accountsCreated, serializer);
+    sse_encode_i_64(self.accountsUpdated, serializer);
+    sse_encode_i_64(self.accountsKept, serializer);
+    sse_encode_opt_box_autoadd_import_report_dto(self.ledgerReport, serializer);
+    sse_encode_i_64(self.createdAccounts, serializer);
+    sse_encode_i_64(self.createdGroups, serializer);
+    sse_encode_i_64(self.createdCategories, serializer);
+    sse_encode_i_64(self.createdMembers, serializer);
+    sse_encode_i_64(self.photosLinked, serializer);
+    sse_encode_i_64(self.photosWritten, serializer);
+    sse_encode_i_64(self.photosReused, serializer);
+    sse_encode_photo_import_mode_dto(self.mode, serializer);
+    sse_encode_i_64(self.affectedRows, serializer);
+    sse_encode_i_64(self.supplementedBatchId, serializer);
+    sse_encode_i_64(self.supplementId, serializer);
+  }
+
+  @protected
+  void sse_encode_ledger_package_import_session_dto(
+    LedgerPackageImportSessionDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self.sessionId, serializer);
+    sse_encode_i_64(self.supplementTargetBatchId, serializer);
+  }
+
+  @protected
+  void sse_encode_ledger_package_missing_account_kind_dto(
+    LedgerPackageMissingAccountKindDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self.line, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_i_64(self.openingBalanceCents, serializer);
+    sse_encode_bool(self.includeInNet, serializer);
+  }
+
+  @protected
+  void sse_encode_ledger_package_preflight_dto(
+    LedgerPackagePreflightDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self.bookId, serializer);
+    sse_encode_String(self.bookName, serializer);
+    sse_encode_String(self.packageFormat, serializer);
+    sse_encode_String(self.sourceSha256, serializer);
+    sse_encode_bool(self.hasAccounts, serializer);
+    sse_encode_bool(self.hasLedger, serializer);
+    sse_encode_bool(self.hasPhotos, serializer);
+    sse_encode_opt_box_autoadd_account_init_preflight_dto(
+      self.accounts,
+      serializer,
+    );
+    sse_encode_list_ledger_package_missing_account_kind_dto(
+      self.missingAccountKinds,
+      serializer,
+    );
+    sse_encode_opt_box_autoadd_import_preflight_dto(self.ledger, serializer);
+    sse_encode_i_64(self.dateOnlyRows, serializer);
+    sse_encode_list_ledger_package_blank_field_item_dto(
+      self.blankFieldItems,
+      serializer,
+    );
+    sse_encode_i_64(self.totalPhotos, serializer);
+    sse_encode_i_64(self.totalPhotoUncompressedBytes, serializer);
+    sse_encode_i_64(self.requiredImportBytes, serializer);
+    sse_encode_i_64(self.supplementTargetBatchId, serializer);
+    sse_encode_i_64(self.supplementTargetRowCount, serializer);
+    sse_encode_String(self.supplementTargetFileName, serializer);
+    sse_encode_i_64(self.supplementTargetImportedAtMs, serializer);
+    sse_encode_i_64(self.conflictRows, serializer);
+    sse_encode_list_photo_import_conflict_row_dto(
+      self.conflictItems,
+      serializer,
+    );
+    sse_encode_i_64(self.invalidImgRows, serializer);
+    sse_encode_opt_box_autoadd_ledger_package_conversion_dto(
+      self.conversion,
+      serializer,
+    );
+  }
+
+  @protected
   void sse_encode_ledger_restore_dto(
     LedgerRestoreDto self,
     SseSerializer serializer,
@@ -17999,6 +19656,54 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_ledger_package_account_kind_override_dto(
+    List<LedgerPackageAccountKindOverrideDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_ledger_package_account_kind_override_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_ledger_package_blank_field_item_dto(
+    List<LedgerPackageBlankFieldItemDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_ledger_package_blank_field_item_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_ledger_package_blank_field_resolution_dto(
+    List<LedgerPackageBlankFieldResolutionDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_ledger_package_blank_field_resolution_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_ledger_package_missing_account_kind_dto(
+    List<LedgerPackageMissingAccountKindDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_ledger_package_missing_account_kind_dto(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_member_dto(
     List<MemberDto> self,
     SseSerializer serializer,
@@ -18392,6 +20097,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_account_init_preflight_dto(
+    AccountInitPreflightDto? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_account_init_preflight_dto(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -18424,6 +20142,71 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_i_64(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_import_preflight_dto(
+    ImportPreflightDto? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_import_preflight_dto(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_import_report_dto(
+    ImportReportDto? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_import_report_dto(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_ledger_package_conversion_dto(
+    LedgerPackageConversionDto? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_ledger_package_conversion_dto(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_ledger_package_export_report_dto(
+    LedgerPackageExportReportDto? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_ledger_package_export_report_dto(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_ledger_package_import_report_dto(
+    LedgerPackageImportReportDto? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_ledger_package_import_report_dto(self, serializer);
     }
   }
 
@@ -18724,14 +20507,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_64(self.affectedRows, serializer);
     sse_encode_String(self.sourceFileName, serializer);
     sse_encode_opt_box_autoadd_i_64(self.undoneAtMs, serializer);
-  }
-
-  @protected
-  void sse_encode_photo_zip_dto(PhotoZipDto self, SseSerializer serializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_String(self.path, serializer);
-    sse_encode_i_64(self.files, serializer);
-    sse_encode_i_64(self.bytes, serializer);
   }
 
   @protected

@@ -12,6 +12,7 @@ pub(crate) mod core;
 pub(crate) mod credit_fee;
 pub(crate) mod cycle;
 pub(crate) mod detail;
+pub(crate) mod ledger_package;
 pub(crate) mod link;
 pub(crate) mod member;
 pub(crate) mod open;

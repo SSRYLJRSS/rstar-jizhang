@@ -6287,15 +6287,302 @@ pub struct PhotoExportProgressDto {
     pub error_code: Option<String>,
 }
 
-/// 图片 ZIP 导出结果。
+/// 统一账单包转换审计段（`manifest.json.conversion`，仅统一包 `kind="import"` 可选）。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PhotoZipDto {
-    /// ZIP 路径（调用方提供）
+pub struct LedgerPackageConversionDto {
+    /// 转换工具版本。
+    pub tool_version: String,
+    /// 源数据类型标识。
+    pub source_kind: String,
+    /// 源文件 SHA-256（64 位小写 hex）。
+    pub source_file_sha256: String,
+    /// 转换阶段声明的缺失字段枚举。
+    pub missing_fields_declared: Vec<String>,
+    /// 仅确定性归一计数。
+    pub inferred_count: i64,
+    /// 被排除的源行数。
+    pub excluded_rows_count: i64,
+}
+
+/// 统一包 `kind="import"` 中缺类型的账户行（须用户逐条选择 0..7）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerPackageMissingAccountKindDto {
+    /// 账户 CSV 行号。
+    pub line: i64,
+    /// 账户名称。
+    pub name: String,
+    /// 期初余额（分）。
+    pub opening_balance_cents: i64,
+    /// 是否计入净资产。
+    pub include_in_net: bool,
+}
+
+/// 用户为缺类型账户行指定的类型（0..7）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerPackageAccountKindOverrideDto {
+    /// 账户名称。
+    pub name: String,
+    /// 账户类型 0..7。
+    pub kind: i64,
+}
+
+/// 统一包缺大类/缺账户待确认项。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerPackageBlankFieldItemDto {
+    /// `"group"` 或 `"account"`。
+    pub kind: String,
+    /// 大类为账单类型 0..3；账户固定 0。
+    pub detail_type: i64,
+    /// 受影响数据行数。
+    pub affected_rows: i64,
+    /// 受影响行号样本（升序，最多 20 条）。
+    pub sample_lines: Vec<i64>,
+}
+
+/// 统一包缺大类/缺账户的用户确认选择。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerPackageBlankFieldResolutionDto {
+    /// `"group"` 或 `"account"`。
+    pub kind: String,
+    /// 大类为账单类型 0..3；账户固定 0。
+    pub detail_type: i64,
+    /// `"map_existing"`、`"create"` 或 `"skip"`。
+    pub action: String,
+    /// `map_existing` 的既有项 id；其余为 0。
+    pub existing_id: i64,
+    /// `create` 的新建名称。
+    pub create_name: String,
+    /// 新建账户类型 0..7。
+    pub create_account_type: i64,
+    /// 新建图标。
+    pub create_icon: String,
+}
+
+/// 统一账单包只读预检结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerPackagePreflightDto {
+    /// 目标账本 id。
+    pub book_id: i64,
+    /// 目标账本名称。
+    pub book_name: String,
+    /// `rstar-ledger-package-v1` 或历史 `photo-package-v1/v2`。
+    pub package_format: String,
+    /// 整个包文件字节 SHA-256（提交时绑定）。
+    pub source_sha256: String,
+    /// 是否含 `accounts.csv`。
+    pub has_accounts: bool,
+    /// 是否含 `ledger.csv` 或 `ledger.xlsx`。
+    pub has_ledger: bool,
+    /// 是否含随包图片。
+    pub has_photos: bool,
+    /// 账户成员预检（无账户成员为 None）。
+    pub accounts: Option<AccountInitPreflightDto>,
+    /// 缺类型账户行待选择项。
+    pub missing_account_kinds: Vec<LedgerPackageMissingAccountKindDto>,
+    /// 账单成员预检（无账单成员为 None）。
+    pub ledger: Option<ImportPreflightDto>,
+    /// 仅日期行数。
+    pub date_only_rows: i64,
+    /// 缺大类/缺账户待确认项。
+    pub blank_field_items: Vec<LedgerPackageBlankFieldItemDto>,
+    /// 随包图片总数。
+    pub total_photos: i64,
+    /// 随包图片原始字节合计。
+    pub total_photo_uncompressed_bytes: i64,
+    /// 导入所需空间（图片字节 + 40 MiB）。
+    pub required_import_bytes: i64,
+    /// 可补图的既有活跃批次 id（无则 0）。
+    pub supplement_target_batch_id: i64,
+    /// 补图目标批次明细行数。
+    pub supplement_target_row_count: i64,
+    /// 补图目标批次源文件名。
+    pub supplement_target_file_name: String,
+    /// 补图目标批次导入时间。
+    pub supplement_target_imported_at_ms: i64,
+    /// 目标批次已有有效图片引用的行数。
+    pub conflict_rows: i64,
+    /// 冲突行摘要（最多 200 条）。
+    pub conflict_items: Vec<PhotoImportConflictRowDto>,
+    /// 含损坏或非法引用的行数。
+    pub invalid_img_rows: i64,
+    /// 转换审计段（仅统一包 `kind="import"` 可选）。
+    pub conversion: Option<LedgerPackageConversionDto>,
+}
+
+/// 统一账单包导入确认计划。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerPackageImportPlanDto {
+    /// 预检时的整个包文件 SHA-256。
+    pub expected_source_sha256: String,
+    /// 新导入或补图模式。
+    pub mode: PhotoImportModeDto,
+    /// 重复指纹是否作为新批次导入。
+    pub allow_duplicate: bool,
+    /// 已有账户显式更新名单。
+    pub update_existing_account_names: Vec<String>,
+    /// 缺类型账户的类型选择。
+    pub account_kind_overrides: Vec<LedgerPackageAccountKindOverrideDto>,
+    /// 缺项确认。
+    pub item_resolutions: Vec<ImportItemResolutionDto>,
+    /// 缺大类/缺账户确认。
+    pub blank_field_resolutions: Vec<LedgerPackageBlankFieldResolutionDto>,
+    /// 用户确认跳过的坏行（物理行号升序）。
+    pub skipped_lines: Vec<i64>,
+}
+
+/// 统一账单包导入报告。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerPackageImportReportDto {
+    /// 本次新建账户数。
+    pub accounts_created: i64,
+    /// 本次显式更新账户数。
+    pub accounts_updated: i64,
+    /// 既有账户默认保持数。
+    pub accounts_kept: i64,
+    /// 账单导入报告（仅账户包或补图为 None）。
+    pub ledger_report: Option<ImportReportDto>,
+    /// 缺项确认新建账户数。
+    pub created_accounts: i64,
+    /// 缺项确认新建大类数。
+    pub created_groups: i64,
+    /// 缺项确认新建小类数。
+    pub created_categories: i64,
+    /// 缺项确认新建成员数。
+    pub created_members: i64,
+    /// 成功挂接的图片引用数。
+    pub photos_linked: i64,
+    /// 本次新写入的唯一图片文件数。
+    pub photos_written: i64,
+    /// 复用既有唯一图片文件数。
+    pub photos_reused: i64,
+    /// 导入模式。
+    pub mode: PhotoImportModeDto,
+    /// 新导入等于导入行数；补图等于被追加图片引用的明细行数。
+    pub affected_rows: i64,
+    /// 补图目标批次 id。
+    pub supplemented_batch_id: i64,
+    /// 补图操作 id。
+    pub supplement_id: i64,
+}
+
+/// 统一账单包导入会话信息。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerPackageImportSessionDto {
+    /// 会话编号。
+    pub session_id: i64,
+    /// 补图目标批次 id（非补图为 0）。
+    pub supplement_target_batch_id: i64,
+}
+
+/// 统一账单包导入进度快照。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerPackageImportProgressDto {
+    /// 当前会话状态。
+    pub state: PhotoImportStateDto,
+    /// 已处理图片数。
+    pub processed_photos: i64,
+    /// 随包图片总数。
+    pub total_photos: i64,
+    /// 已处理账单数据行数。
+    pub processed_rows: i64,
+    /// 账单数据行总数。
+    pub total_rows: i64,
+    /// 完成时的导入报告。
+    pub result: Option<LedgerPackageImportReportDto>,
+    /// 失败/取消时的稳定错误码。
+    pub error_code: Option<String>,
+}
+
+/// 统一账单包导出预检结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerPackageExportProbeDto {
+    /// 回显入参 `exported_at_ms`。
+    pub exported_at_ms: i64,
+    /// 存活账户数。
+    pub account_rows: i64,
+    /// 业务流水行数。
+    pub ledger_rows: i64,
+    /// 账单格式 `standard-ledger-v1/v2`。
+    pub ledger_format: String,
+    /// 触发 v2 的稳定原因。
+    pub v2_reasons: Vec<String>,
+    /// 预检 warning 码。
+    pub warnings: Vec<String>,
+    /// 有效图片引用数。
+    pub referenced_photos: i64,
+    /// 可随包图片数。
+    pub included_photos: i64,
+    /// 缺图跳过数。
+    pub missing_photos: i64,
+    /// 不可打包跳过数。
+    pub unsupported_photos: i64,
+    /// 损坏或非法引用跳过数。
+    pub invalid_refs: i64,
+    /// `accounts.csv` 最终字节数。
+    pub accounts_csv_bytes: i64,
+    /// `ledger.csv` 最终字节数。
+    pub ledger_csv_bytes: i64,
+    /// 随包图片原始字节合计。
+    pub included_photo_bytes: i64,
+    /// `manifest.json` 最终字节数。
+    pub manifest_bytes: i64,
+    /// 导出所需空间（账户/账单/图片/清单字节 + 8 MiB）。
+    pub required_export_bytes: i64,
+}
+
+/// 统一账单包导出成功报告。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerPackageExportReportDto {
+    /// 最终 ZIP 路径。
     pub path: String,
-    /// 图片数
-    pub files: i64,
-    /// 图片总字节数
-    pub bytes: i64,
+    /// 存活账户数。
+    pub account_rows: i64,
+    /// 业务流水行数。
+    pub ledger_rows: i64,
+    /// 账单格式 `standard-ledger-v1/v2`。
+    pub ledger_format: String,
+    /// 随包图片数。
+    pub photos_included: i64,
+    /// 随包图片原始字节合计。
+    pub photo_bytes: i64,
+    /// 缺图跳过数。
+    pub photos_skipped_missing: i64,
+    /// 不可打包跳过数。
+    pub photos_skipped_unsupported: i64,
+    /// 损坏或非法引用跳过数。
+    pub photos_skipped_invalid: i64,
+    /// 缺图清单。
+    pub missing_photos: Vec<PhotoExportSkippedPhotoDto>,
+    /// 不可打包清单。
+    pub unsupported_photos: Vec<PhotoExportSkippedPhotoDto>,
+    /// 损坏或非法引用清单。
+    pub invalid_refs: Vec<PhotoExportSkippedPhotoDto>,
+}
+
+/// 统一账单包导出会话信息。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerPackageExportSessionDto {
+    /// 会话编号。
+    pub session_id: i64,
+}
+
+/// 统一账单包导出进度快照。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerPackageExportProgressDto {
+    /// 当前会话状态。
+    pub state: PhotoExportStateDto,
+    /// 已处理图片数。
+    pub processed_photos: i64,
+    /// 随包图片总数。
+    pub total_photos: i64,
+    /// 已处理账单数据行数。
+    pub processed_rows: i64,
+    /// 账单数据行总数。
+    pub total_rows: i64,
+    /// 完成时的导出报告。
+    pub result: Option<LedgerPackageExportReportDto>,
+    /// 失败/取消时的稳定错误码。
+    pub error_code: Option<String>,
 }
 
 /// 导入批次（导入页「撤销上次导入」）。
@@ -6883,13 +7170,91 @@ pub fn photo_export_cancel(session_id: i64) -> Result<bool, BridgeError> {
     crate::api_impl::photo::photo_export_cancel(session_id)
 }
 
-/// 把某账本照片目录打包为 ZIP（含 manifest.csv）。
-pub fn export_photos_zip(
+/// 只读预检统一账单包（当前账本；不写文件/DB，不取写门）。
+pub fn ledger_package_preflight(
+    path: String,
+    now_ms: i64,
+    utc_offset_ms: i64,
+) -> Result<LedgerPackagePreflightDto, BridgeError> {
+    crate::api_impl::ledger_package::ledger_package_preflight(path, now_ms, utc_offset_ms)
+}
+
+/// 开始统一账单包导入或补图会话（worker 单写门短事务落位）。
+#[allow(clippy::too_many_arguments)]
+pub fn ledger_package_import_begin(
+    path: String,
+    source_file_name: String,
+    photo_root: String,
+    now_ms: i64,
+    utc_offset_ms: i64,
+    available_bytes: i64,
+    plan: LedgerPackageImportPlanDto,
+) -> Result<LedgerPackageImportSessionDto, BridgeError> {
+    crate::api_impl::ledger_package::ledger_package_import_begin(
+        path,
+        source_file_name,
+        photo_root,
+        now_ms,
+        utc_offset_ms,
+        available_bytes,
+        plan,
+    )
+}
+
+/// 查询统一账单包导入会话进度与结果。
+pub fn ledger_package_import_poll(
+    session_id: i64,
+) -> Result<LedgerPackageImportProgressDto, BridgeError> {
+    crate::api_impl::ledger_package::ledger_package_import_poll(session_id)
+}
+
+/// 请求取消统一账单包导入会话（非阻塞）。
+pub fn ledger_package_import_cancel(session_id: i64) -> Result<bool, BridgeError> {
+    crate::api_impl::ledger_package::ledger_package_import_cancel(session_id)
+}
+
+/// 只读预检统一账单包导出（不写文件/不 spawn/不取写门）。
+pub fn ledger_package_export_probe(
     book_id: i64,
-    book_dir: String,
+    utc_offset_ms: i64,
+    exported_at_ms: i64,
+) -> Result<LedgerPackageExportProbeDto, BridgeError> {
+    crate::api_impl::ledger_package::ledger_package_export_probe(
+        book_id,
+        utc_offset_ms,
+        exported_at_ms,
+    )
+}
+
+/// 开始统一账单包导出会话（锁外写 `out_path.part`，完成后原子落位）。
+pub fn ledger_package_export_begin(
+    book_id: i64,
+    utc_offset_ms: i64,
+    exported_at_ms: i64,
+    photo_root: String,
     out_path: String,
-) -> Result<PhotoZipDto, BridgeError> {
-    crate::api_impl::photo::export_photos_zip(book_id, book_dir, out_path)
+    available_bytes: i64,
+) -> Result<LedgerPackageExportSessionDto, BridgeError> {
+    crate::api_impl::ledger_package::ledger_package_export_begin(
+        book_id,
+        utc_offset_ms,
+        exported_at_ms,
+        photo_root,
+        out_path,
+        available_bytes,
+    )
+}
+
+/// 查询统一账单包导出会话进度与结果（不等待 worker/DB/锁）。
+pub fn ledger_package_export_poll(
+    session_id: i64,
+) -> Result<LedgerPackageExportProgressDto, BridgeError> {
+    crate::api_impl::ledger_package::ledger_package_export_poll(session_id)
+}
+
+/// 请求取消统一账单包导出会话（非阻塞，仅 Running→Canceling）。
+pub fn ledger_package_export_cancel(session_id: i64) -> Result<bool, BridgeError> {
+    crate::api_impl::ledger_package::ledger_package_export_cancel(session_id)
 }
 
 /// 最近导入批次（含已撤销；按时间倒序）。
@@ -7916,6 +8281,7 @@ mod tests {
     mod item93_p2_4_tests;
     mod item93_p2_6_tests;
     mod item93_p2_7_tests;
+    mod ledger_package_tests;
     mod wp07_tests;
     mod wp16_db07_tests;
     mod wp16_tests;

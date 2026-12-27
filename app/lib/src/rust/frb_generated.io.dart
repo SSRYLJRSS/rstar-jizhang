@@ -88,6 +88,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  AccountInitPreflightDto dco_decode_box_autoadd_account_init_preflight_dto(
+    dynamic raw,
+  );
+
+  @protected
   AccountSaveInput dco_decode_box_autoadd_account_save_input(dynamic raw);
 
   @protected
@@ -150,9 +155,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
+  ImportPreflightDto dco_decode_box_autoadd_import_preflight_dto(dynamic raw);
+
+  @protected
+  ImportReportDto dco_decode_box_autoadd_import_report_dto(dynamic raw);
+
+  @protected
   InstallmentPlanInput dco_decode_box_autoadd_installment_plan_input(
     dynamic raw,
   );
+
+  @protected
+  LedgerPackageConversionDto
+  dco_decode_box_autoadd_ledger_package_conversion_dto(dynamic raw);
+
+  @protected
+  LedgerPackageExportReportDto
+  dco_decode_box_autoadd_ledger_package_export_report_dto(dynamic raw);
+
+  @protected
+  LedgerPackageImportPlanDto
+  dco_decode_box_autoadd_ledger_package_import_plan_dto(dynamic raw);
+
+  @protected
+  LedgerPackageImportReportDto
+  dco_decode_box_autoadd_ledger_package_import_report_dto(dynamic raw);
 
   @protected
   MergeDetailsInput dco_decode_box_autoadd_merge_details_input(dynamic raw);
@@ -386,6 +413,73 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LedgerMetaDto dco_decode_ledger_meta_dto(dynamic raw);
 
   @protected
+  LedgerPackageAccountKindOverrideDto
+  dco_decode_ledger_package_account_kind_override_dto(dynamic raw);
+
+  @protected
+  LedgerPackageBlankFieldItemDto dco_decode_ledger_package_blank_field_item_dto(
+    dynamic raw,
+  );
+
+  @protected
+  LedgerPackageBlankFieldResolutionDto
+  dco_decode_ledger_package_blank_field_resolution_dto(dynamic raw);
+
+  @protected
+  LedgerPackageConversionDto dco_decode_ledger_package_conversion_dto(
+    dynamic raw,
+  );
+
+  @protected
+  LedgerPackageExportProbeDto dco_decode_ledger_package_export_probe_dto(
+    dynamic raw,
+  );
+
+  @protected
+  LedgerPackageExportProgressDto dco_decode_ledger_package_export_progress_dto(
+    dynamic raw,
+  );
+
+  @protected
+  LedgerPackageExportReportDto dco_decode_ledger_package_export_report_dto(
+    dynamic raw,
+  );
+
+  @protected
+  LedgerPackageExportSessionDto dco_decode_ledger_package_export_session_dto(
+    dynamic raw,
+  );
+
+  @protected
+  LedgerPackageImportPlanDto dco_decode_ledger_package_import_plan_dto(
+    dynamic raw,
+  );
+
+  @protected
+  LedgerPackageImportProgressDto dco_decode_ledger_package_import_progress_dto(
+    dynamic raw,
+  );
+
+  @protected
+  LedgerPackageImportReportDto dco_decode_ledger_package_import_report_dto(
+    dynamic raw,
+  );
+
+  @protected
+  LedgerPackageImportSessionDto dco_decode_ledger_package_import_session_dto(
+    dynamic raw,
+  );
+
+  @protected
+  LedgerPackageMissingAccountKindDto
+  dco_decode_ledger_package_missing_account_kind_dto(dynamic raw);
+
+  @protected
+  LedgerPackagePreflightDto dco_decode_ledger_package_preflight_dto(
+    dynamic raw,
+  );
+
+  @protected
   LedgerRestoreDto dco_decode_ledger_restore_dto(dynamic raw);
 
   @protected
@@ -517,6 +611,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ImportRowGroupDto> dco_decode_list_import_row_group_dto(dynamic raw);
 
   @protected
+  List<LedgerPackageAccountKindOverrideDto>
+  dco_decode_list_ledger_package_account_kind_override_dto(dynamic raw);
+
+  @protected
+  List<LedgerPackageBlankFieldItemDto>
+  dco_decode_list_ledger_package_blank_field_item_dto(dynamic raw);
+
+  @protected
+  List<LedgerPackageBlankFieldResolutionDto>
+  dco_decode_list_ledger_package_blank_field_resolution_dto(dynamic raw);
+
+  @protected
+  List<LedgerPackageMissingAccountKindDto>
+  dco_decode_list_ledger_package_missing_account_kind_dto(dynamic raw);
+
+  @protected
   List<MemberDto> dco_decode_list_member_dto(dynamic raw);
 
   @protected
@@ -619,6 +729,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
+  AccountInitPreflightDto?
+  dco_decode_opt_box_autoadd_account_init_preflight_dto(dynamic raw);
+
+  @protected
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
 
   @protected
@@ -626,6 +740,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  ImportPreflightDto? dco_decode_opt_box_autoadd_import_preflight_dto(
+    dynamic raw,
+  );
+
+  @protected
+  ImportReportDto? dco_decode_opt_box_autoadd_import_report_dto(dynamic raw);
+
+  @protected
+  LedgerPackageConversionDto?
+  dco_decode_opt_box_autoadd_ledger_package_conversion_dto(dynamic raw);
+
+  @protected
+  LedgerPackageExportReportDto?
+  dco_decode_opt_box_autoadd_ledger_package_export_report_dto(dynamic raw);
+
+  @protected
+  LedgerPackageImportReportDto?
+  dco_decode_opt_box_autoadd_ledger_package_import_report_dto(dynamic raw);
 
   @protected
   MigrationPreviewDto? dco_decode_opt_box_autoadd_migration_preview_dto(
@@ -702,9 +836,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PhotoSupplementDto dco_decode_photo_supplement_dto(dynamic raw);
-
-  @protected
-  PhotoZipDto dco_decode_photo_zip_dto(dynamic raw);
 
   @protected
   RecycleDto dco_decode_recycle_dto(dynamic raw);
@@ -902,6 +1033,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  AccountInitPreflightDto sse_decode_box_autoadd_account_init_preflight_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   AccountSaveInput sse_decode_box_autoadd_account_save_input(
     SseDeserializer deserializer,
   );
@@ -988,7 +1124,41 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
+  ImportPreflightDto sse_decode_box_autoadd_import_preflight_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ImportReportDto sse_decode_box_autoadd_import_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   InstallmentPlanInput sse_decode_box_autoadd_installment_plan_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LedgerPackageConversionDto
+  sse_decode_box_autoadd_ledger_package_conversion_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LedgerPackageExportReportDto
+  sse_decode_box_autoadd_ledger_package_export_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LedgerPackageImportPlanDto
+  sse_decode_box_autoadd_ledger_package_import_plan_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LedgerPackageImportReportDto
+  sse_decode_box_autoadd_ledger_package_import_report_dto(
     SseDeserializer deserializer,
   );
 
@@ -1284,6 +1454,79 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LedgerMetaDto sse_decode_ledger_meta_dto(SseDeserializer deserializer);
 
   @protected
+  LedgerPackageAccountKindOverrideDto
+  sse_decode_ledger_package_account_kind_override_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LedgerPackageBlankFieldItemDto sse_decode_ledger_package_blank_field_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LedgerPackageBlankFieldResolutionDto
+  sse_decode_ledger_package_blank_field_resolution_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LedgerPackageConversionDto sse_decode_ledger_package_conversion_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LedgerPackageExportProbeDto sse_decode_ledger_package_export_probe_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LedgerPackageExportProgressDto sse_decode_ledger_package_export_progress_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LedgerPackageExportReportDto sse_decode_ledger_package_export_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LedgerPackageExportSessionDto sse_decode_ledger_package_export_session_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LedgerPackageImportPlanDto sse_decode_ledger_package_import_plan_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LedgerPackageImportProgressDto sse_decode_ledger_package_import_progress_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LedgerPackageImportReportDto sse_decode_ledger_package_import_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LedgerPackageImportSessionDto sse_decode_ledger_package_import_session_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LedgerPackageMissingAccountKindDto
+  sse_decode_ledger_package_missing_account_kind_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LedgerPackagePreflightDto sse_decode_ledger_package_preflight_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   LedgerRestoreDto sse_decode_ledger_restore_dto(SseDeserializer deserializer);
 
   @protected
@@ -1459,6 +1702,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<LedgerPackageAccountKindOverrideDto>
+  sse_decode_list_ledger_package_account_kind_override_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<LedgerPackageBlankFieldItemDto>
+  sse_decode_list_ledger_package_blank_field_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<LedgerPackageBlankFieldResolutionDto>
+  sse_decode_list_ledger_package_blank_field_resolution_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<LedgerPackageMissingAccountKindDto>
+  sse_decode_list_ledger_package_missing_account_kind_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<MemberDto> sse_decode_list_member_dto(SseDeserializer deserializer);
 
   @protected
@@ -1587,6 +1854,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  AccountInitPreflightDto?
+  sse_decode_opt_box_autoadd_account_init_preflight_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
@@ -1596,6 +1869,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  ImportPreflightDto? sse_decode_opt_box_autoadd_import_preflight_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ImportReportDto? sse_decode_opt_box_autoadd_import_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LedgerPackageConversionDto?
+  sse_decode_opt_box_autoadd_ledger_package_conversion_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LedgerPackageExportReportDto?
+  sse_decode_opt_box_autoadd_ledger_package_export_report_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LedgerPackageImportReportDto?
+  sse_decode_opt_box_autoadd_ledger_package_import_report_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   MigrationPreviewDto? sse_decode_opt_box_autoadd_migration_preview_dto(
@@ -1700,9 +2001,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PhotoSupplementDto sse_decode_photo_supplement_dto(
     SseDeserializer deserializer,
   );
-
-  @protected
-  PhotoZipDto sse_decode_photo_zip_dto(SseDeserializer deserializer);
 
   @protected
   RecycleDto sse_decode_recycle_dto(SseDeserializer deserializer);
@@ -1937,6 +2235,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_account_init_preflight_dto(
+    AccountInitPreflightDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_account_save_input(
     AccountSaveInput self,
     SseSerializer serializer,
@@ -2042,8 +2346,44 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_import_preflight_dto(
+    ImportPreflightDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_import_report_dto(
+    ImportReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_installment_plan_input(
     InstallmentPlanInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_ledger_package_conversion_dto(
+    LedgerPackageConversionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_ledger_package_export_report_dto(
+    LedgerPackageExportReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_ledger_package_import_plan_dto(
+    LedgerPackageImportPlanDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_ledger_package_import_report_dto(
+    LedgerPackageImportReportDto self,
     SseSerializer serializer,
   );
 
@@ -2432,6 +2772,90 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_ledger_meta_dto(LedgerMetaDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_ledger_package_account_kind_override_dto(
+    LedgerPackageAccountKindOverrideDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ledger_package_blank_field_item_dto(
+    LedgerPackageBlankFieldItemDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ledger_package_blank_field_resolution_dto(
+    LedgerPackageBlankFieldResolutionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ledger_package_conversion_dto(
+    LedgerPackageConversionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ledger_package_export_probe_dto(
+    LedgerPackageExportProbeDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ledger_package_export_progress_dto(
+    LedgerPackageExportProgressDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ledger_package_export_report_dto(
+    LedgerPackageExportReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ledger_package_export_session_dto(
+    LedgerPackageExportSessionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ledger_package_import_plan_dto(
+    LedgerPackageImportPlanDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ledger_package_import_progress_dto(
+    LedgerPackageImportProgressDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ledger_package_import_report_dto(
+    LedgerPackageImportReportDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ledger_package_import_session_dto(
+    LedgerPackageImportSessionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ledger_package_missing_account_kind_dto(
+    LedgerPackageMissingAccountKindDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ledger_package_preflight_dto(
+    LedgerPackagePreflightDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_ledger_restore_dto(
     LedgerRestoreDto self,
     SseSerializer serializer,
@@ -2660,6 +3084,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_ledger_package_account_kind_override_dto(
+    List<LedgerPackageAccountKindOverrideDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_ledger_package_blank_field_item_dto(
+    List<LedgerPackageBlankFieldItemDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_ledger_package_blank_field_resolution_dto(
+    List<LedgerPackageBlankFieldResolutionDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_ledger_package_missing_account_kind_dto(
+    List<LedgerPackageMissingAccountKindDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_member_dto(
     List<MemberDto> self,
     SseSerializer serializer,
@@ -2837,6 +3285,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_account_init_preflight_dto(
+    AccountInitPreflightDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
 
   @protected
@@ -2848,6 +3302,36 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_i_64(
     PlatformInt64? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_import_preflight_dto(
+    ImportPreflightDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_import_report_dto(
+    ImportReportDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_ledger_package_conversion_dto(
+    LedgerPackageConversionDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_ledger_package_export_report_dto(
+    LedgerPackageExportReportDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_ledger_package_import_report_dto(
+    LedgerPackageImportReportDto? self,
     SseSerializer serializer,
   );
 
@@ -2976,9 +3460,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     PhotoSupplementDto self,
     SseSerializer serializer,
   );
-
-  @protected
-  void sse_encode_photo_zip_dto(PhotoZipDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_recycle_dto(RecycleDto self, SseSerializer serializer);

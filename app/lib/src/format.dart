@@ -59,9 +59,19 @@ String userError(Object e, RstarStrings s, {String? fallback}) {
   if (message.contains('FX_ERR:')) return fxErrorText(e, s);
   if (message.contains('RULE_ERR:')) return ruleErrorText(e, s);
   if (message.contains('RESCUE_ERR:')) return rescueErrorText(e, s);
+  if (message.contains('LEDGER_PKG_ERR:')) {
+    return ledgerPackageErrorText(e, s);
+  }
   if (message.contains('EXPORT_ERR:') &&
       !message.contains('PHOTO_EXPORT_ERR:')) {
     return exportErrorText(e, s);
+  }
+  // 账户导出裸码（无机器前缀）由账户导出与统一账单包共用，优先于关键词兜底。
+  if (message.contains('account_export_duplicate_name')) {
+    return s.accountInitErrExportDuplicateName;
+  }
+  if (message.contains('account_export_foreign_currency')) {
+    return s.accountInitErrExportForeignCurrency;
   }
   if (message.contains('CATEGORY_CHECK_ERR:')) {
     return categoryCheckErrorText(e, s);
@@ -292,6 +302,77 @@ String exportErrorText(Object e, RstarStrings s) {
     'v2_trigger_import_key' => s.v2ReasonImportKey,
     'v2_trigger_is_reimburse' => s.v2ReasonIsReimburse,
     _ => s.exportErrGeneric,
+  };
+}
+
+/// 统一账单包错误 → 本地化文案（`LEDGER_PKG_ERR:<code>`）。
+///
+/// 仅按稳定码映射用户短句；未知码与缺失码回退通用失败文案，绝不展示原始
+/// 诊断串、路径或内部错误码。
+String ledgerPackageErrorText(Object e, RstarStrings s) {
+  final code = _stableCode(e, 'LEDGER_PKG_ERR:');
+  return switch (code) {
+    'invalid_zip' => s.ledgerPackageErrInvalidZip,
+    'encrypted_zip' => s.ledgerPackageErrEncryptedZip,
+    'unsafe_path' => s.ledgerPackageErrUnsafePath,
+    'duplicate_entry' => s.ledgerPackageErrDuplicateEntry,
+    'file_too_large' => s.ledgerPackageErrFileTooLarge,
+    'too_many_entries' => s.ledgerPackageErrTooManyEntries,
+    'package_too_large' => s.ledgerPackageErrPackageTooLarge,
+    'compression_ratio' => s.ledgerPackageErrCompressionRatio,
+    'missing_manifest' => s.ledgerPackageErrMissingManifest,
+    'invalid_manifest' => s.ledgerPackageErrInvalidManifest,
+    'invalid_package_layout' => s.ledgerPackageErrInvalidPackageLayout,
+    'package_version_unsupported' =>
+      s.ledgerPackageErrPackageVersionUnsupported,
+    'empty_package' => s.ledgerPackageErrEmptyPackage,
+    'multiple_ledgers' => s.ledgerPackageErrMultipleLedgers,
+    'invalid_photos_header' => s.ledgerPackageErrInvalidPhotosHeader,
+    'invalid_photos_row' => s.ledgerPackageErrInvalidPhotosRow,
+    'row_out_of_range' => s.ledgerPackageErrRowOutOfRange,
+    'invalid_order' => s.ledgerPackageErrInvalidOrder,
+    'duplicate_mapping' => s.ledgerPackageErrDuplicateMapping,
+    'missing_photo' => s.ledgerPackageErrMissingPhoto,
+    'orphan_photo' => s.ledgerPackageErrOrphanPhoto,
+    'hash_mismatch' => s.ledgerPackageErrHashMismatch,
+    'unsupported_photo_format' => s.ledgerPackageErrUnsupportedPhotoFormat,
+    'too_many_photos' => s.ledgerPackageErrTooManyPhotos,
+    'photo_too_large' => s.ledgerPackageErrPhotoTooLarge,
+    'photo_row_not_allowed' => s.ledgerPackageErrPhotoRowNotAllowed,
+    'invalid_current_generation' => s.ledgerPackageErrInvalidCurrentGeneration,
+    'current_generation_changed' => s.ledgerPackageErrCurrentGenerationChanged,
+    'photo_storage_error' => s.ledgerPackageErrPhotoStorageError,
+    'preflight_stale' => s.ledgerPackageErrPreflightStale,
+    'account_kind_unresolved' => s.ledgerPackageErrAccountKindUnresolved,
+    'blank_field_unresolved' => s.ledgerPackageErrBlankFieldUnresolved,
+    'missing_item_unresolved' => s.ledgerPackageErrMissingItemUnresolved,
+    'missing_item_choice_invalid' => s.ledgerPackageErrMissingItemChoiceInvalid,
+    'missing_item_ambiguous' => s.ledgerPackageErrMissingItemAmbiguous,
+    'create_name_duplicate' => s.ledgerPackageErrCreateNameDuplicate,
+    'missing_item_conflict' => s.ledgerPackageErrMissingItemConflict,
+    'category_parent_unresolved' => s.ledgerPackageErrCategoryParentUnresolved,
+    'too_many_missing_items' => s.ledgerPackageErrTooManyMissingItems,
+    'skip_selection_invalid' => s.ledgerPackageErrSkipSelectionInvalid,
+    'skip_line_not_invalid' => s.ledgerPackageErrSkipLineNotInvalid,
+    'skip_group_incomplete' => s.ledgerPackageErrSkipGroupIncomplete,
+    'too_many_invalid_rows' => s.ledgerPackageErrTooManyInvalidRows,
+    'no_valid_rows' => s.ledgerPackageErrNoValidRows,
+    'supplement_batch_not_found' => s.ledgerPackageErrSupplementBatchNotFound,
+    'supplement_batch_modified' => s.ledgerPackageErrSupplementBatchModified,
+    'supplement_target_has_photos' =>
+      s.ledgerPackageErrSupplementTargetHasPhotos,
+    'insufficient_space' => s.ledgerPackageErrInsufficientSpace,
+    'canceled' => s.ledgerPackageErrCanceled,
+    'no_current_book' => s.ledgerPackageErrNoCurrentBook,
+    'book_not_found' => s.ledgerPackageErrBookNotFound,
+    'import_busy' => s.ledgerPackageErrImportBusy,
+    'export_busy' => s.ledgerPackageErrExportBusy,
+    'session_not_found' => s.ledgerPackageErrSessionNotFound,
+    'export_limit_exceeded' => s.ledgerPackageErrExportLimitExceeded,
+    'exported_at_mismatch' => s.ledgerPackageErrExportedAtMismatch,
+    'export_write_error' => s.ledgerPackageErrExportWriteError,
+    'internal_error' => s.ledgerPackageErrInternalError,
+    _ => s.ledgerPackageErrInternalError,
   };
 }
 

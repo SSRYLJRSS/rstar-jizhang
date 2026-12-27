@@ -690,24 +690,6 @@ pub(crate) fn list_photo_supplements(
     result.map_err(normalize_photo_bridge_error)
 }
 
-/// 把某账本照片目录打包为 ZIP（含 manifest.csv）。
-pub(crate) fn export_photos_zip(
-    book_id: i64,
-    book_dir: String,
-    out_path: String,
-) -> Result<PhotoZipDto, BridgeError> {
-    let report = rstar_storage::photo_export::export_book_photos_zip(
-        book_id,
-        std::path::Path::new(&book_dir),
-        std::path::Path::new(&out_path),
-    )?;
-    Ok(PhotoZipDto {
-        path: out_path,
-        files: i64::try_from(report.files).unwrap_or(0),
-        bytes: i64::try_from(report.bytes).unwrap_or(0),
-    })
-}
-
 // ---------------------------------------------------------------------------
 // 图文包导出（ADR-0092）：只读预检 + 独立会话表 + 无锁 worker
 // ---------------------------------------------------------------------------
