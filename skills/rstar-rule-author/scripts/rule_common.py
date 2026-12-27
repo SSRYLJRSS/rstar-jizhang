@@ -776,6 +776,18 @@ def parse_unique_trimmed_strings(value, field, min_len, max_len, max_chars):
 # Frozen spec checksum verification
 # ---------------------------------------------------------------------------
 
+# Frozen digests remain available when SkillHub installs omit *.sha256 files.
+BUILTIN_SPEC_SHA256 = {
+    "rule-pack-v1.md": "ba60be4f2a1593efda6061573a6d3264d7d04bcd7ae1d938fe3e3d824c44ec1b",
+    "rule-pack-v2.md": "84a2816b5de7d355246d942c9205cc1e692ed6bd44632a1bd2788d6beb6fcd89",
+}
+
+
+def builtin_spec_sha_text(filename):
+    """Return the strict sha256 file text for a built-in frozen spec digest."""
+    digest = BUILTIN_SPEC_SHA256[filename]
+    return digest + "  " + filename + "\n"
+
 
 def verify_spec_sha(md_bytes, sha_text):
     """Verify md_bytes against a sha256 file line ("<64hex>  rule-pack-v1.md").

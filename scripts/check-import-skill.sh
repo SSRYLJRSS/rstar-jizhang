@@ -1359,6 +1359,65 @@ PY
   || fail "SkillHub ZIP 解压后 self_test 失败"
 echo "skillhub unpacked self_test: ok"
 
+# 8b) SkillHub 实装会跳过无扩展名 LICENSE/VERSION/SHA256SUMS 与 *.sha256：模拟过滤后的
+#     安装布局必须仍能自测通过（内置冻结摘要 + SKILL.md frontmatter 版本兜底），坏 md/错摘要仍拒绝。
+echo "== skillhub filtered install layout (ledger-converter)"
+FILTERED="$WORK_DIR/skillhub-filtered"
+cp -R "$SKILLHUB_UNPACK/rstar-ledger-converter" "$FILTERED"
+rm -f "$FILTERED/LICENSE" "$FILTERED/VERSION" "$FILTERED/SHA256SUMS" \
+  "$FILTERED/references/standard-ledger-v1.sha256" \
+  "$FILTERED/references/standard-ledger-v2.sha256" \
+  "$FILTERED/references/photo-package-v1.sha256" \
+  "$FILTERED/references/photo-package-v2.sha256"
+FILTERED_OUT=$("${PY_CMD[@]}" "$FILTERED/scripts/self_test.py" --root "$FILTERED") \
+  || fail "SkillHub 过滤后安装布局 self_test 失败"
+printf '%s\n' "$FILTERED_OUT"
+FILTERED_OUT="$FILTERED_OUT" SELF_PACKED_OUT="$SELF_PACKED_OUT" "${PY_CMD[@]}" - <<'PY' || fail "SkillHub 过滤后 self_test 输出与 packed 不一致"
+import os, sys
+
+filtered = os.environ["FILTERED_OUT"].strip().splitlines()
+packed = os.environ["SELF_PACKED_OUT"].strip().splitlines()
+if filtered != packed:
+    print("FAIL: filtered SkillHub layout self_test output differs from packed")
+    sys.exit(1)
+if "self_test (packed): PASS (scripts=15," not in filtered[-1]:
+    print("FAIL: unexpected filtered self_test PASS line")
+    sys.exit(1)
+print("skillhub filtered install layout: PASS (scripts=15, version fallback ok)")
+PY
+FILTERED="$FILTERED" "${PY_CMD[@]}" - <<'PY' || fail "SkillHub 过滤后 read_skill_version 不是 1.5.0"
+import os, sys
+
+sys.dont_write_bytecode = True
+root = os.environ["FILTERED"]
+sys.path.insert(0, os.path.join(root, "scripts"))
+import ledger_common
+
+if ledger_common.read_skill_version() != "1.5.0":
+    print("FAIL: filtered read_skill_version=" + ledger_common.read_skill_version())
+    sys.exit(1)
+PY
+echo "skillhub filtered read_skill_version: 1.5.0"
+
+BROKEN_MD="$WORK_DIR/skillhub-filtered-broken-md"
+cp -R "$FILTERED" "$BROKEN_MD"
+printf 'corrupted\n' >> "$BROKEN_MD/references/standard-ledger-v1.md"
+if "${PY_CMD[@]}" "$BROKEN_MD/scripts/self_test.py" --root "$BROKEN_MD" >"$WORK_DIR/filtered-broken-md.out" 2>&1; then
+  fail "SkillHub 过滤后损坏 md 未被 self_test 拒绝"
+fi
+grep -Fq "spec markdown sha256 mismatch" "$WORK_DIR/filtered-broken-md.out" \
+  || fail "SkillHub 过滤后损坏 md 负例原因不符：$(cat "$WORK_DIR/filtered-broken-md.out")"
+WRONG_SHA="$WORK_DIR/skillhub-filtered-wrong-sha"
+cp -R "$FILTERED" "$WRONG_SHA"
+printf '0000000000000000000000000000000000000000000000000000000000000000  standard-ledger-v1.md\n' \
+  > "$WRONG_SHA/references/standard-ledger-v1.sha256"
+if "${PY_CMD[@]}" "$WRONG_SHA/scripts/self_test.py" --root "$WRONG_SHA" >"$WORK_DIR/filtered-wrong-sha.out" 2>&1; then
+  fail "SkillHub 过滤后错误 sha 文件未被 self_test 拒绝"
+fi
+grep -Fq "spec markdown sha256 mismatch" "$WORK_DIR/filtered-wrong-sha.out" \
+  || fail "SkillHub 过滤后错误 sha 负例原因不符：$(cat "$WORK_DIR/filtered-wrong-sha.out")"
+echo "skillhub filtered negatives: corrupted md and wrong sha rejected"
+
 # 9) 元数据/能力清单/体量预算与 frontmatter 白名单（含负例）
 "${PY_CMD[@]}" scripts/package_skillhub.py --check >/dev/null \
   || fail "Skill 元数据/能力清单/体量预算门禁失败"

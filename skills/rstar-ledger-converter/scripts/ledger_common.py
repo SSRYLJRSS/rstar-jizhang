@@ -29,6 +29,15 @@ PHOTO_SPEC_SHA_FILENAME = "photo-package-v1.sha256"
 PHOTO_SPEC_V2_FILENAME = "photo-package-v2.md"
 PHOTO_SPEC_V2_SHA_FILENAME = "photo-package-v2.sha256"
 
+# Frozen spec digests remain available when SkillHub installs omit *.sha256 files.
+BUILTIN_SPEC_SHA256 = {
+    SPEC_FILENAME: "6776d8b669deb7ba533a8be4fe1dd5de90b055b09524a3097866927e789ef1bc",
+    SPEC_V2_FILENAME: "1ed8930ea0682a9993068479d77de53548f69adf10ee7559b1ec2d09e117d900",
+    PHOTO_SPEC_FILENAME: "86531657fa95d7fc62b98f65890a256d9b3d5a796602037d2a796d041ebfa4d7",
+    PHOTO_SPEC_V2_FILENAME: "d79d0164d54d4c2ec85bda29857a7072fea4354a89bd28d6548db08fee4a1387",
+}
+BUILTIN_SKILL_VERSION = "1.5.0"
+
 STANDARD_HEADERS = (
     "类型",
     "日期",
@@ -395,6 +404,12 @@ def verify_named_spec_sha(md_bytes, sha_text, filename):
     if actual != expected:
         return None
     return actual
+
+
+def builtin_spec_sha_text(filename):
+    """Return the strict sha256 file text for a built-in frozen spec digest."""
+    digest = BUILTIN_SPEC_SHA256[filename]
+    return digest + "  " + filename + "\n"
 
 
 def verify_spec_sha(md_bytes, sha_text):
@@ -3234,14 +3249,50 @@ def strip_photo_metadata(data, fmt):
     raise LedgerIOError("unsupported_photo_format", "metadata stripping supports JPEG/PNG/WebP only")
 
 
+def parse_skill_frontmatter_version(text):
+    """Read SKILL.md frontmatter version; tolerate CRLF, BOM and quotes."""
+    if not text:
+        return None
+    if text.startswith("\ufeff"):
+        text = text[1:]
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    lines = normalized.split("\n")
+    if not lines or lines[0].strip() != "---":
+        return None
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        if ":" not in line:
+            continue
+        key, raw = line.split(":", 1)
+        if key.strip() != "version":
+            continue
+        value = raw.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+            value = value[1:-1].strip()
+        return value or None
+    return None
+
+
 def read_skill_version():
-    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "VERSION")
+    skill_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    path = os.path.join(skill_dir, "VERSION")
     try:
         with open(path, "r", encoding="utf-8") as handle:
             text = handle.read().strip()
     except (OSError, UnicodeDecodeError):
-        return "0.0.0"
-    return text or "0.0.0"
+        text = ""
+    if text:
+        return text
+    try:
+        with open(os.path.join(skill_dir, "SKILL.md"), "r", encoding="utf-8") as handle:
+            skill_md = handle.read()
+    except (OSError, UnicodeDecodeError):
+        skill_md = ""
+    version = parse_skill_frontmatter_version(skill_md)
+    if version:
+        return version
+    return BUILTIN_SKILL_VERSION
 
 
 def ensure_receipts_readme(receipt_dir):

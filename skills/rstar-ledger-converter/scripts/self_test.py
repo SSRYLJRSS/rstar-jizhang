@@ -176,22 +176,50 @@ def _write_context(path, obj):
     _write_json_file(path, obj)
 
 
+def _read_spec_sha_text(layout, sha_path, filename):
+    if not os.path.exists(sha_path):
+        _assert(
+            layout["mode"] != "repo",
+            "missing spec sha256 file: " + filename,
+        )
+        return ledger_common.builtin_spec_sha_text(filename), None
+    with open(sha_path, "rb") as h:
+        sha_bytes = h.read()
+    _assert(b"\r" not in sha_bytes, "spec sha256 file must use LF line endings")
+    try:
+        sha_text = sha_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        _assert(False, "spec sha256 file is not UTF-8: " + filename)
+    return sha_text, sha_bytes
+
+
 def test_spec_checksum(layout):
+    _assert(
+        len(ledger_common.BUILTIN_SPEC_SHA256) == 4,
+        "expected four built-in spec digests",
+    )
     with open(layout["spec_md"], "rb") as h:
         md_bytes = h.read()
-    with open(layout["spec_sha"], "rb") as h:
-        sha_bytes = h.read()
     _assert(b"\r" not in md_bytes, "spec markdown must use LF line endings")
-    _assert(b"\r" not in sha_bytes, "spec sha256 file must use LF line endings")
-    sha_text = sha_bytes.decode("utf-8")
+    sha_text, sha_bytes = _read_spec_sha_text(
+        layout, layout["spec_sha"], ledger_common.SPEC_FILENAME
+    )
     digest = ledger_common.verify_spec_sha(md_bytes, sha_text)
     _assert(digest is not None, "spec markdown sha256 mismatch")
+    _assert(
+        digest == ledger_common.BUILTIN_SPEC_SHA256[ledger_common.SPEC_FILENAME],
+        "spec markdown sha256 differs from built-in expectation",
+    )
 
-    # CRLF negative test must be rejected.
+    # CRLF and modified-content negatives must be rejected.
     crlf_bytes = md_bytes.replace(b"\n", b"\r\n")
     _assert(
         ledger_common.verify_spec_sha(crlf_bytes, sha_text) is None,
         "verify_spec_sha must reject CRLF spec markdown",
+    )
+    _assert(
+        ledger_common.verify_spec_sha(md_bytes + b"\n", sha_text) is None,
+        "verify_spec_sha must reject modified spec markdown",
     )
 
     if layout["mode"] == "repo":
@@ -204,17 +232,24 @@ def test_spec_checksum(layout):
 
     with open(layout["photo_spec_md"], "rb") as h:
         photo_md = h.read()
-    with open(layout["photo_spec_sha"], "rb") as h:
-        photo_sha = h.read()
     _assert(b"\r" not in photo_md, "photo spec markdown must use LF line endings")
-    _assert(b"\r" not in photo_sha, "photo spec sha256 file must use LF line endings")
-    photo_sha_text = photo_sha.decode("utf-8")
+    photo_sha_text, photo_sha = _read_spec_sha_text(
+        layout, layout["photo_spec_sha"], ledger_common.PHOTO_SPEC_FILENAME
+    )
     photo_digest = ledger_common.verify_photo_spec_sha(photo_md, photo_sha_text)
     _assert(photo_digest is not None, "photo spec markdown sha256 mismatch")
+    _assert(
+        photo_digest == ledger_common.BUILTIN_SPEC_SHA256[ledger_common.PHOTO_SPEC_FILENAME],
+        "photo spec markdown sha256 differs from built-in expectation",
+    )
     photo_crlf = photo_md.replace(b"\n", b"\r\n")
     _assert(
         ledger_common.verify_photo_spec_sha(photo_crlf, photo_sha_text) is None,
         "verify_photo_spec_sha must reject CRLF spec markdown",
+    )
+    _assert(
+        ledger_common.verify_photo_spec_sha(photo_md + b"\n", photo_sha_text) is None,
+        "verify_photo_spec_sha must reject modified spec markdown",
     )
     if layout["mode"] == "repo":
         with open(layout["photo_ref_md"], "rb") as h:
@@ -226,17 +261,24 @@ def test_spec_checksum(layout):
 
     with open(layout["photo_v2_spec_md"], "rb") as h:
         photo_v2_md = h.read()
-    with open(layout["photo_v2_spec_sha"], "rb") as h:
-        photo_v2_sha = h.read()
     _assert(b"\r" not in photo_v2_md, "photo v2 spec markdown must use LF line endings")
-    _assert(b"\r" not in photo_v2_sha, "photo v2 spec sha256 file must use LF line endings")
-    photo_v2_sha_text = photo_v2_sha.decode("utf-8")
+    photo_v2_sha_text, photo_v2_sha = _read_spec_sha_text(
+        layout, layout["photo_v2_spec_sha"], ledger_common.PHOTO_SPEC_V2_FILENAME
+    )
     photo_v2_digest = ledger_common.verify_photo_v2_spec_sha(photo_v2_md, photo_v2_sha_text)
     _assert(photo_v2_digest is not None, "photo v2 spec markdown sha256 mismatch")
+    _assert(
+        photo_v2_digest == ledger_common.BUILTIN_SPEC_SHA256[ledger_common.PHOTO_SPEC_V2_FILENAME],
+        "photo v2 spec markdown sha256 differs from built-in expectation",
+    )
     photo_v2_crlf = photo_v2_md.replace(b"\n", b"\r\n")
     _assert(
         ledger_common.verify_photo_v2_spec_sha(photo_v2_crlf, photo_v2_sha_text) is None,
         "verify_photo_v2_spec_sha must reject CRLF spec markdown",
+    )
+    _assert(
+        ledger_common.verify_photo_v2_spec_sha(photo_v2_md + b"\n", photo_v2_sha_text) is None,
+        "verify_photo_v2_spec_sha must reject modified spec markdown",
     )
     if layout["mode"] == "repo":
         with open(layout["photo_v2_ref_md"], "rb") as h:
@@ -248,17 +290,24 @@ def test_spec_checksum(layout):
 
     with open(layout["v2_spec_md"], "rb") as h:
         v2_md = h.read()
-    with open(layout["v2_spec_sha"], "rb") as h:
-        v2_sha = h.read()
     _assert(b"\r" not in v2_md, "v2 spec markdown must use LF line endings")
-    _assert(b"\r" not in v2_sha, "v2 spec sha256 file must use LF line endings")
-    v2_sha_text = v2_sha.decode("utf-8")
+    v2_sha_text, v2_sha = _read_spec_sha_text(
+        layout, layout["v2_spec_sha"], ledger_common.SPEC_V2_FILENAME
+    )
     v2_digest = ledger_common.verify_v2_spec_sha(v2_md, v2_sha_text)
     _assert(v2_digest is not None, "v2 spec markdown sha256 mismatch")
+    _assert(
+        v2_digest == ledger_common.BUILTIN_SPEC_SHA256[ledger_common.SPEC_V2_FILENAME],
+        "v2 spec markdown sha256 differs from built-in expectation",
+    )
     v2_crlf = v2_md.replace(b"\n", b"\r\n")
     _assert(
         ledger_common.verify_v2_spec_sha(v2_crlf, v2_sha_text) is None,
         "verify_v2_spec_sha must reject CRLF spec markdown",
+    )
+    _assert(
+        ledger_common.verify_v2_spec_sha(v2_md + b"\n", v2_sha_text) is None,
+        "verify_v2_spec_sha must reject modified spec markdown",
     )
     if layout["mode"] == "repo":
         with open(layout["v2_ref_md"], "rb") as h:
@@ -268,6 +317,64 @@ def test_spec_checksum(layout):
         _assert(v2_ref_md == v2_md, "references/standard-ledger-v2.md differs from docs/import")
         _assert(v2_ref_sha == v2_sha, "references/standard-ledger-v2.sha256 differs from docs/import")
     return digest, photo_digest, v2_digest, photo_v2_digest
+
+
+def test_skill_version_compat(layout):
+    _assert(
+        ledger_common.BUILTIN_SKILL_VERSION == "1.5.0",
+        "built-in fallback skill version must match the current release",
+    )
+    _assert(
+        ledger_common.read_skill_version() == "1.5.0",
+        "read_skill_version must resolve 1.5.0 in repo and SkillHub layouts",
+    )
+    parse_version = ledger_common.parse_skill_frontmatter_version
+    _assert(
+        parse_version("---\r\nname: probe\r\nversion: \"1.5.0\"\r\n---\r\n") == "1.5.0",
+        "frontmatter version parser must accept CRLF and double quotes",
+    )
+    _assert(
+        parse_version("---\nversion: '1.5.0'\n---\n") == "1.5.0",
+        "frontmatter version parser must accept single quotes",
+    )
+    _assert(parse_version("# no frontmatter\n") is None, "frontmatter parser must reject prose-only file")
+    tmp = tempfile.mkdtemp(prefix="rstar-version-compat-selftest-")
+    try:
+        scripts_dir = os.path.join(tmp, "scripts")
+        os.makedirs(scripts_dir)
+        module_path = os.path.join(scripts_dir, "ledger_common.py")
+        shutil.copyfile(
+            os.path.join(layout["skill_dir"], "scripts", "ledger_common.py"),
+            module_path,
+        )
+        spec = importlib.util.spec_from_file_location("rstar_ledger_version_probe", module_path)
+        _assert(spec is not None and spec.loader is not None, "cannot load version probe module")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _assert(
+            module.read_skill_version() == "1.5.0",
+            "missing VERSION and SKILL.md must fall back to built-in 1.5.0",
+        )
+        with open(os.path.join(tmp, "SKILL.md"), "w", encoding="utf-8", newline="") as handle:
+            handle.write("---\r\nname: probe\r\nversion: \"1.5.0\"\r\n---\r\n")
+        _assert(
+            module.read_skill_version() == "1.5.0",
+            "missing VERSION must read SKILL.md frontmatter version",
+        )
+        with open(os.path.join(tmp, "SKILL.md"), "w", encoding="utf-8", newline="") as handle:
+            handle.write("---\nname: probe\nversion: 2.3.4\n---\n")
+        _assert(
+            module.read_skill_version() == "2.3.4",
+            "read_skill_version must prefer SKILL.md frontmatter over fallback",
+        )
+        with open(os.path.join(tmp, "VERSION"), "w", encoding="utf-8", newline="") as handle:
+            handle.write("9.8.7\n")
+        _assert(
+            module.read_skill_version() == "9.8.7",
+            "read_skill_version must prefer VERSION over SKILL.md",
+        )
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def test_ast_purity(layout):
@@ -2893,6 +3000,7 @@ def test_safe_convert(layout):
             receipt_obj.get("verdict") == "ok"
             and receipt_obj.get("mode") == "strict_context"
             and receipt_obj.get("delivery") == "final"
+            and receipt_obj.get("tool_version") == "1.5.0"
             and receipt_obj.get("input_data_rows") == 3
             and receipt_obj.get("output_data_rows") == 2
             and receipt_obj.get("excluded_count") == 1,
@@ -5906,7 +6014,7 @@ def test_legacy_adapters(layout):
             expected_units = list(convert_rstar_legacy_xlsx.SHEET_ORDER) if case["adapter"] == "legacy-rstar-6sheet-xlsx" else ["main"]
             _assert(
                 receipt_obj.get("schema") == "rstar-adapter-receipt.v1"
-                and receipt_obj.get("tool_version") == ledger_common.read_skill_version()
+                and receipt_obj.get("tool_version") == "1.5.0"
                 and receipt_obj.get("adapter_id") == case["adapter"]
                 and receipt_obj.get("adapter_version") == case["adapter_version"]
                 and receipt_obj.get("source_version") == case["source_version"]
@@ -6671,6 +6779,7 @@ def main(argv):
             return 1
         try:
             digest, photo_digest, v2_digest, photo_v2_digest = test_spec_checksum(layout)
+            test_skill_version_compat(layout)
             n_scripts = test_ast_purity(layout)
             test_materialize_examples_unit(layout)
             n_samples = test_templates_and_examples(layout)

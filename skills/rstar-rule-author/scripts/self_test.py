@@ -25,8 +25,10 @@ import evidence_lab as lab  # noqa: E402
 import validate_rule_pack  # noqa: E402
 import verify_rule_evidence  # noqa: E402
 from rule_common import (  # noqa: E402
+    BUILTIN_SPEC_SHA256,
     MAX_JSON_BYTES,
     RuleError,
+    builtin_spec_sha_text,
     ji64,
     parse_fixture_text,
     parse_raw,
@@ -310,9 +312,10 @@ def classify_root(directory):
     ):
         return "repo"
     refs = os.path.join(directory, "references")
-    if os.path.isfile(os.path.join(refs, "rule-pack-v1.md")) and os.path.isfile(
-        os.path.join(refs, "rule-pack-v1.sha256")
-    ):
+    ref_md = os.path.isfile(os.path.join(refs, "rule-pack-v1.md"))
+    ref_sha = os.path.isfile(os.path.join(refs, "rule-pack-v1.sha256"))
+    v2_md = os.path.isfile(os.path.join(directory, "v2", "rule-pack-v2.md"))
+    if ref_md and (ref_sha or v2_md):
         return "skill"
     return None
 
@@ -388,18 +391,79 @@ def check_spec_sha(root, kind):
             md_bytes = handle.read()
     except OSError:
         fail_and_exit("spec: missing_md")
-    try:
-        with open(sha_path, "rb") as handle:
-            sha_text = handle.read().decode("utf-8")
-    except (OSError, UnicodeDecodeError):
-        fail_and_exit("spec: invalid_sha_file")
+    if os.path.exists(sha_path):
+        try:
+            with open(sha_path, "rb") as handle:
+                sha_text = handle.read().decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            fail_and_exit("spec: invalid_sha_file")
+    else:
+        if kind == "repo":
+            fail_and_exit("spec: invalid_sha_file")
+        sha_text = builtin_spec_sha_text("rule-pack-v1.md")
     verified = verify_spec_sha(md_bytes, sha_text)
     if verified is None:
         tokens = sha_text.strip().split()
         if tokens and len(tokens[0]) == 64 and tokens[0] == tokens[0].lower():
             fail_and_exit("spec: sha256_mismatch")
         fail_and_exit("spec: invalid_sha_file")
+    if verified != BUILTIN_SPEC_SHA256["rule-pack-v1.md"]:
+        fail_and_exit("spec: sha256_mismatch")
     return verified
+
+
+def assert_builtin_spec_compat(root, kind):
+    if sorted(BUILTIN_SPEC_SHA256.keys()) != ["rule-pack-v1.md", "rule-pack-v2.md"]:
+        fail_and_exit("builtin-spec: keys")
+    for filename, digest in sorted(BUILTIN_SPEC_SHA256.items()):
+        if len(digest) != 64 or digest != digest.lower():
+            fail_and_exit("builtin-spec: bad_digest")
+        for ch in digest:
+            if ch not in "0123456789abcdef":
+                fail_and_exit("builtin-spec: bad_digest")
+        sha_text = builtin_spec_sha_text(filename)
+        if "\r" in sha_text or not sha_text.endswith("\n"):
+            fail_and_exit("builtin-spec: bad_text")
+        if verify_spec_sha_named(b"probe\n", sha_text, filename) is not None:
+            fail_and_exit("builtin-spec: accepted_wrong_md")
+        if verify_spec_sha_named(b"probe\r\n", sha_text, filename) is not None:
+            fail_and_exit("builtin-spec: accepted_crlf_md")
+        wrong = "0" * 64 + "  " + filename + "\n"
+        if verify_spec_sha_named(b"probe\n", wrong, filename) is not None:
+            fail_and_exit("builtin-spec: accepted_wrong_digest")
+    if kind == "repo":
+        sha_paths = {
+            "rule-pack-v1.md": os.path.join(root, "docs", "rules", "rule-pack-v1.sha256"),
+            "rule-pack-v2.md": os.path.join(root, "docs", "rules", "v2", "rule-pack-v2.sha256"),
+        }
+    else:
+        sha_paths = {
+            "rule-pack-v1.md": os.path.join(root, "references", "rule-pack-v1.sha256"),
+            "rule-pack-v2.md": os.path.join(root, "v2", "rule-pack-v2.sha256"),
+        }
+    for filename, sha_path in sorted(sha_paths.items()):
+        if os.path.isfile(sha_path):
+            try:
+                with open(sha_path, "rb") as handle:
+                    actual_text = handle.read().decode("utf-8")
+            except (OSError, UnicodeDecodeError):
+                fail_and_exit("builtin-spec: unreadable_sha_file")
+            if actual_text != builtin_spec_sha_text(filename):
+                fail_and_exit("builtin-spec: sha_file_mismatch")
+    tmp = tempfile.mkdtemp(prefix="rstar-skillhub-layout-selftest-")
+    try:
+        refs = os.path.join(tmp, "references")
+        v2 = os.path.join(tmp, "v2")
+        os.makedirs(refs)
+        os.makedirs(v2)
+        with open(os.path.join(refs, "rule-pack-v1.md"), "wb") as handle:
+            handle.write(b"probe-v1\n")
+        with open(os.path.join(v2, "rule-pack-v2.md"), "wb") as handle:
+            handle.write(b"probe-v2\n")
+        if classify_root(tmp) != "skill":
+            fail_and_exit("builtin-spec: skillhub_layout_not_skill_root")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def run_validation_cases(cases):
@@ -1476,12 +1540,22 @@ def run_v2_validation_if_present(root, kind):
     try:
         with open(md_path, "rb") as handle:
             md_bytes = handle.read()
-        with open(sha_path, "rb") as handle:
-            sha_text = handle.read().decode("utf-8")
-    except (OSError, UnicodeDecodeError):
+    except OSError:
         fail_and_exit("v2-spec: unreadable")
+    if os.path.exists(sha_path):
+        try:
+            with open(sha_path, "rb") as handle:
+                sha_text = handle.read().decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            fail_and_exit("v2-spec: unreadable")
+    else:
+        if kind == "repo":
+            fail_and_exit("v2-spec: unreadable")
+        sha_text = builtin_spec_sha_text("rule-pack-v2.md")
     v2_digest = verify_spec_sha_named(md_bytes, sha_text, "rule-pack-v2.md")
     if v2_digest is None:
+        fail_and_exit("v2-spec: sha256_mismatch")
+    if v2_digest != BUILTIN_SPEC_SHA256["rule-pack-v2.md"]:
         fail_and_exit("v2-spec: sha256_mismatch")
     try:
         with open(vec_path, "rb") as handle:
@@ -1819,6 +1893,7 @@ def main(argv):
             write_stderr("usage: self_test.py [--root <dir>] [--v2]")
             return 2
     root, kind = find_root(explicit_root)
+    assert_builtin_spec_compat(root, kind)
     digest = check_spec_sha(root, kind)
 
     validation_cases = load_vector_file(root, kind, "validation")

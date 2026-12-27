@@ -272,6 +272,21 @@ bash scripts/check-rule-skill.sh
   源包字节比较，不能只信同工作树可改的 `.sha256`。链接检查处理内联、尖括号带空格、引用式定义和 URL
   编码路径；包内链接校验会跳过外部 URL 协议（`http`/`https`/`mailto`/`tel`/`data`）与纯锚点，仍拒绝绝对
   本地路径、越界路径和缺失文件。
+- **SkillHub 实装会过滤无扩展名与 `.sha256` 文件（owner 2026-12-27 实测）**：`skillhub install`
+  安装后的副本相对发布包/独立仓库缺少 `LICENSE`、`VERSION`、`SHA256SUMS` 与全部 `.sha256`
+  （转换 Skill 缺 `references/standard-ledger-v1.sha256`、`standard-ledger-v2.sha256`、
+  `photo-package-v1.sha256`、`photo-package-v2.sha256`，共 7 个；规则作者缺
+  `references/rule-pack-v1.sha256` 与 `v2/rule-pack-v2.sha256`，共 5 个），服务端按扩展名白名单静默跳过；
+  平台另注入 `_meta.json`（忽略）。仓库与发布包仍保留这些文件；SkillHub 安装副本由脚本内置冻结摘要
+  （转换 Skill `ledger_common.py` 的 `BUILTIN_SPEC_SHA256`：standard-ledger-v1/v2 与
+  photo-package-v1/v2；规则作者 `rule_common.py` 的 `BUILTIN_SPEC_SHA256`：rule-pack-v1/v2）校验规范 md
+  字节，仍拒绝 CRLF、损坏 md 与错误摘要；转换 Skill 的 `read_skill_version()` 在 `VERSION` 缺失时读取
+  `SKILL.md` frontmatter 的 `version:`（兼容 CRLF/引号），再回退内置 `1.5.0`，receipt `tool_version`
+  返回 `1.5.0` 而非 `0.0.0`。仓库根/发布包根仍保持严格校验；`check-import-skill.sh` 与
+  `check-rule-skill.sh` 会把构建的 SkillHub 包按上述缺失清单过滤后重跑 `self_test.py`（并验证损坏 md/
+  错误摘要负例）防回归，确认安装副本功能与自测通过。`LICENSE` 仍保存在 GitHub 仓库并在 `SKILL.md`
+  frontmatter 声明 `license: LicenseRef-MITNC-1.0`；SkillHub 页面/CLI 的版本默认取上传表单 `1.0.0`，
+  owner 导入/重传时须手动改成当前 `VERSION`（转换 `1.5.0`、规则作者 `1.1.0`），代码侧无法也不能代改。
 
 ## 9. 带图片账单包 photo-package-v1 工具（item 79-A）
 

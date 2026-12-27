@@ -1133,6 +1133,64 @@ PY
   || fail "SkillHub ZIP 解压后 self_test 失败"
 echo "skillhub unpacked self_test: ok"
 
+# 7b) SkillHub 实装会跳过无扩展名 LICENSE/VERSION/SHA256SUMS 与 *.sha256：模拟过滤后的
+#     安装布局必须仍能自测通过（内置冻结摘要兜底），坏 md/错摘要仍拒绝。
+echo "== skillhub filtered install layout (rule-author)"
+FILTERED="$WORK_DIR/skillhub-filtered"
+cp -R "$SKILLHUB_UNPACK/rstar-rule-author" "$FILTERED"
+rm -f "$FILTERED/LICENSE" "$FILTERED/VERSION" "$FILTERED/SHA256SUMS" \
+  "$FILTERED/references/rule-pack-v1.sha256" \
+  "$FILTERED/v2/rule-pack-v2.sha256"
+FILTERED_OUT=$("${PY_CMD[@]}" "$FILTERED/scripts/self_test.py" --root "$FILTERED") \
+  || fail "SkillHub 过滤后安装布局 self_test 失败"
+printf '%s\n' "$FILTERED_OUT"
+FILTERED_OUT="$FILTERED_OUT" SELF_REPO_OUT="$SELF_REPO_OUT" "${PY_CMD[@]}" - <<'PY' || fail "SkillHub 过滤后 self_test 输出不符"
+import os, sys
+
+filtered = os.environ["FILTERED_OUT"].strip().splitlines()
+repo = os.environ["SELF_REPO_OUT"].strip().splitlines()
+if filtered != repo:
+    print("FAIL: filtered SkillHub self_test output differs from repo")
+    sys.exit(1)
+expected = [
+    "rule-pack-v1.md sha256: ba60be4f2a1593efda6061573a6d3264d7d04bcd7ae1d938fe3e3d824c44ec1b",
+    "validation: 130 cases",
+    "simulate: 55 cases",
+    "override: 21 cases (envelope only)",
+    "examples: 2",
+]
+if filtered != expected:
+    print("FAIL: filtered SkillHub self_test output unexpected: " + repr(filtered))
+    sys.exit(1)
+print("skillhub filtered install layout: PASS (v1 130/55/21/2)")
+PY
+BROKEN_V1="$WORK_DIR/skillhub-filtered-broken-v1"
+cp -R "$FILTERED" "$BROKEN_V1"
+printf 'corrupted\n' >> "$BROKEN_V1/references/rule-pack-v1.md"
+if "${PY_CMD[@]}" "$BROKEN_V1/scripts/self_test.py" --root "$BROKEN_V1" >"$WORK_DIR/filtered-broken-v1.out" 2>&1; then
+  fail "SkillHub 过滤后损坏 v1 md 未被 self_test 拒绝"
+fi
+grep -Fq "spec: sha256_mismatch" "$WORK_DIR/filtered-broken-v1.out" \
+  || fail "SkillHub 过滤后损坏 v1 md 负例原因不符：$(cat "$WORK_DIR/filtered-broken-v1.out")"
+BROKEN_V2="$WORK_DIR/skillhub-filtered-broken-v2"
+cp -R "$FILTERED" "$BROKEN_V2"
+printf 'corrupted\n' >> "$BROKEN_V2/v2/rule-pack-v2.md"
+if "${PY_CMD[@]}" "$BROKEN_V2/scripts/self_test.py" --root "$BROKEN_V2" >"$WORK_DIR/filtered-broken-v2.out" 2>&1; then
+  fail "SkillHub 过滤后损坏 v2 md 未被 self_test 拒绝"
+fi
+grep -Fq "v2-spec: sha256_mismatch" "$WORK_DIR/filtered-broken-v2.out" \
+  || fail "SkillHub 过滤后损坏 v2 md 负例原因不符：$(cat "$WORK_DIR/filtered-broken-v2.out")"
+WRONG_SHA="$WORK_DIR/skillhub-filtered-wrong-sha"
+cp -R "$FILTERED" "$WRONG_SHA"
+printf '0000000000000000000000000000000000000000000000000000000000000000  rule-pack-v1.md\n' \
+  > "$WRONG_SHA/references/rule-pack-v1.sha256"
+if "${PY_CMD[@]}" "$WRONG_SHA/scripts/self_test.py" --root "$WRONG_SHA" >"$WORK_DIR/filtered-wrong-sha.out" 2>&1; then
+  fail "SkillHub 过滤后错误 sha 文件未被 self_test 拒绝"
+fi
+grep -Eq "spec: sha256_mismatch|builtin-spec: sha_file_mismatch" "$WORK_DIR/filtered-wrong-sha.out" \
+  || fail "SkillHub 过滤后错误 sha 负例原因不符：$(cat "$WORK_DIR/filtered-wrong-sha.out")"
+echo "skillhub filtered negatives: corrupted v1/v2 md and wrong sha rejected"
+
 # 8) 元数据/能力清单/体量预算与 frontmatter 白名单（含负例）
 "${PY_CMD[@]}" scripts/package_skillhub.py --check >/dev/null \
   || fail "Skill 元数据/能力清单/体量预算门禁失败"
