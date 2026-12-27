@@ -714,6 +714,124 @@ class RulesFeedScheduler extends ChangeNotifier {
     }
   }
 
+  /// 手动检查/更新第三方订阅：串行回写 lastSuccessMs/失败退避并保留 wrapper 回滚守卫。
+  Future<SubscriptionUpdateResult> checkThirdParty(
+    SubscriptionEntry entry, {
+    required AnchorConfirm confirmAnchor,
+  }) async {
+    await ensureLoaded();
+    final id = entry.id;
+    if (id == null) {
+      return const SubscriptionUpdateResult.failed('invalid_pack');
+    }
+    final block = _preflightBlock();
+    if (block.isNotEmpty) return SubscriptionUpdateResult.failed(block);
+    if (_opBusy) return const SubscriptionUpdateResult.failed('busy');
+    _opBusy = true;
+    notifyListeners();
+    try {
+      final generation = _state!.consentGeneration;
+      if (!await _guardNetwork()) {
+        return const SubscriptionUpdateResult.failed('network_disabled');
+      }
+      if (!await _active(generation)) {
+        return SubscriptionUpdateResult.failed(_inactiveOutcome());
+      }
+      List<int>? preWrapper;
+      try {
+        preWrapper = await gateway.readSubscriptionWrapperBytes(entry.fileKey);
+      } catch (_) {
+        preWrapper = null;
+      }
+      if (!await _active(generation)) {
+        return SubscriptionUpdateResult.failed(_inactiveOutcome());
+      }
+      final guard = createConsentGuard(pinnedGeneration: generation);
+      SubscriptionUpdateResult result;
+      try {
+        final raw = gateway;
+        if (raw is ConsentAwareUpdateGateway) {
+          final ConsentAwareUpdateGateway consentGateway =
+              raw as ConsentAwareUpdateGateway;
+          result = await consentGateway.updateSubscriptionWithConsent(
+            entry,
+            confirmAnchor: confirmAnchor,
+            consentGuard: guard,
+          );
+        } else {
+          result = await gateway.updateSubscription(
+            entry,
+            confirmAnchor: confirmAnchor,
+          );
+        }
+      } catch (e) {
+        final code = errorCodeOf(e);
+        result = SubscriptionUpdateResult.failed(
+          code.isEmpty ? 'storage_error' : code,
+        );
+      }
+      if (!await _active(generation)) {
+        await _restoreWrapper(entry.fileKey, preWrapper);
+        return SubscriptionUpdateResult.failed(_inactiveOutcome());
+      }
+      final now = await _nowMs();
+      if (!await _active(generation)) {
+        await _restoreWrapper(entry.fileKey, preWrapper);
+        return SubscriptionUpdateResult.failed(_inactiveOutcome());
+      }
+      final current = _state!;
+      final sub = current.subscriptionFor(id);
+      switch (result.outcome) {
+        case UpdateOutcome.updated:
+        case UpdateOutcome.upToDate:
+          final next = current.copy();
+          next.subscriptions[id] = sub.copyWith(
+            autoUpdate: sub.autoUpdate,
+            lastAttemptMs: now,
+            lastSuccessMs: now,
+            failureCount: 0,
+            nextRetryMs: rulesFeedNormalNextMs(now, id),
+            lastErrorCode: '',
+          );
+          final saved = await _persist(next, expectedGeneration: generation);
+          if (!saved) {
+            await _restoreWrapper(entry.fileKey, preWrapper);
+            return SubscriptionUpdateResult.failed(_inactiveOutcome());
+          }
+          return result;
+        case UpdateOutcome.cancelled:
+          return result;
+        case UpdateOutcome.failed:
+          final code = result.errorCode ?? 'storage_error';
+          if (code == 'network_disabled' ||
+              code == 'withdrawn' ||
+              code == 'not_agreed') {
+            return result;
+          }
+          final next = current.copy();
+          final nextCount = sub.failureCount + 1;
+          next.subscriptions[id] = sub.copyWith(
+            autoUpdate: sub.autoUpdate,
+            lastAttemptMs: now,
+            lastSuccessMs: sub.lastSuccessMs,
+            failureCount: nextCount,
+            nextRetryMs: rulesFeedErrorRetryable(code)
+                ? now + rulesFeedBackoffMs(nextCount)
+                : 0,
+            lastErrorCode: code,
+          );
+          final saved = await _persist(next, expectedGeneration: generation);
+          if (!saved) {
+            return SubscriptionUpdateResult.failed(_inactiveOutcome());
+          }
+          return result;
+      }
+    } finally {
+      _opBusy = false;
+      notifyListeners();
+    }
+  }
+
   /// 应用启动：处理到期检查（首次待导入优先重试）。
   Future<int> onLaunch() => runDue(isResume: false);
 

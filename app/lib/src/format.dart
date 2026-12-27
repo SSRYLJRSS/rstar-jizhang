@@ -509,6 +509,17 @@ String localMmddHhmm(int ms) {
   return '${two(t.month)}-${two(t.day)} ${two(t.hour)}:${two(t.minute)}';
 }
 
+/// UTC 毫秒 → 本地订阅更新时间：当年 `MM-DD HH:mm`，跨年 `YYYY-MM-DD HH:mm`。
+String formatSubscriptionTimestamp(int ms, {DateTime? now}) {
+  final t = DateTime.fromMillisecondsSinceEpoch(ms);
+  final reference = now ?? DateTime.now();
+  if (t.year == reference.year) {
+    return '${two(t.month)}-${two(t.day)} ${two(t.hour)}:${two(t.minute)}';
+  }
+  return '${t.year}-${two(t.month)}-${two(t.day)} '
+      '${two(t.hour)}:${two(t.minute)}';
+}
+
 /// 月标题 `YYYY-MM`（明细页月导航；year/month 由 bridge 按窗口起点给出）。
 String monthTitle(int year, int month) => '$year-${two(month)}';
 
