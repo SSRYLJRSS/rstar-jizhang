@@ -61,7 +61,7 @@ class AutoRuleDetailPage extends StatefulWidget {
   /// 从订阅二级页进入时隐藏回订阅入口以防循环。
   final bool fromSubDetail;
 
-  /// 打开订阅二级页（Batch 2 可为 null）。
+  /// 打开订阅二级页（未接线或为空时隐藏订阅入口）。
   final Future<void> Function(SubscriptionEntry entry)?
   onOpenSubscriptionDetail;
 
@@ -180,11 +180,23 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
     return s.autoRulesSourceVersionPending;
   }
 
-  String _sourceNameForPack(String packId) {
+  String? _formAFallbackText(RstarStrings s) {
+    final preferred = _formAPreferredPackId;
+    if (preferred == null) return null;
+    final effective = _group.packageSlots.isEmpty
+        ? null
+        : _group.packageSlots.first.effectiveSource;
+    if (effective?.packId == preferred || _usable.isEmpty) return null;
+    return s.autoRulesSourceUnavailableFallback(
+      _sourceNameForPack(preferred, s),
+    );
+  }
+
+  String _sourceNameForPack(String packId, RstarStrings s) {
     for (final source in _group.allSources) {
       if (source.packId == packId) return source.entry.displayName;
     }
-    return packId;
+    return s.autoRulesSourceUnavailableName;
   }
 
   AggregatedRuleApp _refreshGroup({RuleCatalogDto? catalog}) =>
@@ -606,6 +618,7 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
           );
     final canOpen =
         !widget.fromSubDetail && widget.onOpenSubscriptionDetail != null;
+    final fallbackText = _formAFallbackText(s);
     return AppCard(
       key: const ValueKey<String>('auto_detail_source_card'),
       padding: const EdgeInsets.all(Tokens.s16),
@@ -640,6 +653,14 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
                   : scheme.error,
             ),
           ),
+          if (fallbackText != null) ...<Widget>[
+            const SizedBox(height: Tokens.s4),
+            Text(
+              fallbackText,
+              key: const ValueKey<String>('auto_detail_source_fallback_note'),
+              style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+            ),
+          ],
           if (canOpen) ...<Widget>[
             const SizedBox(height: Tokens.s8),
             Align(
@@ -666,15 +687,7 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
         _usable.any(
           (AggregatedRuleSource source) => source.packId == preferred,
         );
-    final effective = _group.packageSlots.isEmpty
-        ? null
-        : _group.packageSlots.first.effectiveSource;
-    final fallbackText =
-        preferred != null &&
-            effective?.packId != preferred &&
-            _usable.isNotEmpty
-        ? s.autoRulesSourceUnavailableFallback(_sourceNameForPack(preferred))
-        : null;
+    final fallbackText = _formAFallbackText(s);
     return AppCard(
       key: const ValueKey<String>('auto_detail_source_card'),
       padding: const EdgeInsets.all(Tokens.s16),
@@ -799,7 +812,7 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
             slot.effectiveSource?.packId != slot.preferredPackId &&
             usableCovering.isNotEmpty
         ? s.autoRulesSourceUnavailableFallback(
-            _sourceNameForPack(slot.preferredPackId!),
+            _sourceNameForPack(slot.preferredPackId!, s),
           )
         : null;
     return AppCard(

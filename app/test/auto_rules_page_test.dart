@@ -267,14 +267,16 @@ SubscriptionEntry _entry(
   meta: SubscriptionPackMeta(appNamesByIndex: appNames),
 );
 
-RuleSourcePreferenceDto _prefs(Map<String, String> values) =>
-    RuleSourcePreferenceDto(
-      preferred: <RuleSourcePreferenceItemDto>[
-        for (final item in values.entries)
-          RuleSourcePreferenceItemDto(pkgKey: item.key, packId: item.value),
-      ],
-      warnings: const <String>[],
-    );
+RuleSourcePreferenceDto _prefs(
+  Map<String, String> values, {
+  List<String> warnings = const <String>[],
+}) => RuleSourcePreferenceDto(
+  preferred: <RuleSourcePreferenceItemDto>[
+    for (final item in values.entries)
+      RuleSourcePreferenceItemDto(pkgKey: item.key, packId: item.value),
+  ],
+  warnings: warnings,
+);
 
 RuleSceneDto _versionedScene(
   String id, {
@@ -3951,6 +3953,979 @@ void main() {
       findsOneWidget,
     );
   });
+  testWidgets('应用页签：加载失败可重试；检测失败全归未检测并显示横幅', (tester) async {
+    _tallSurface(tester);
+    final rules = FakeAutoRulesGateway(
+      catalog: catalogDto(<RuleAppDto>[_wechatApp()]),
+      match: const InstalledMatchResult(error: 'installed_apps_failed'),
+    )..loadError = StateError('load failed');
+    await tester.pumpWidget(
+      _app(
+        AutoRulesPage(
+          rulesGateway: rules,
+          subscriptionGateway: FakeAutoSubscriptionGateway(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_retry')),
+      findsOneWidget,
+    );
+
+    rules.loadError = null;
+    await tester.tap(find.byKey(const ValueKey<String>('auto_rules_retry')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_installed_error')),
+      findsOneWidget,
+    );
+    expect(find.text(zh.autoRulesInstalledCheckFailed), findsOneWidget);
+    expect(find.text(zh.autoRulesInstalledSection), findsNothing);
+    expect(find.text(zh.autoRulesNotInstalledSection), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('auto_rule_app_wechat')),
+      findsOneWidget,
+    );
+    expect(rules.iconCalls, hasLength(1));
+    expect(rules.iconCalls.single.forceRefresh, isFalse);
+
+    rules.catalog = catalogDto(const <RuleAppDto>[]);
+    rules.match = const InstalledMatchResult();
+    final loadsBefore = rules.loadCalls;
+    final refreshState = tester.state<RefreshIndicatorState>(
+      find.byType(RefreshIndicator).first,
+    );
+    // ignore: unawaited_futures
+    refreshState.show();
+    await tester.pumpAndSettle();
+    expect(rules.loadCalls, loadsBefore + 1);
+    expect(rules.forceRefreshCalls.length, greaterThanOrEqualTo(2));
+    expect(rules.forceRefreshCalls.last, isTrue);
+    expect(rules.iconCalls.last.forceRefresh, isTrue);
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_no_active_banner')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_undetected_hint')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_rule_app_wechat')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_rule_app_pdd')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('详情页：场景方式开关、至少保留一种与覆盖写入失败提示', (tester) async {
+    final app = _subRuleApp(
+      'packA',
+      0,
+      const <String>['com.tencent.mm'],
+      hasVersionConstraints: true,
+      scenes: <RuleSceneDto>[
+        sceneDto(
+          id: 'wechat.pay_success',
+          nameKey: 'autoSceneWechatPaySuccess',
+          enabled: true,
+          modes: const <RuleModeStateDto>[
+            RuleModeStateDto(mode: RuleModeDto.a11Y, enabled: true),
+            RuleModeStateDto(mode: RuleModeDto.notice, enabled: true),
+          ],
+          versions: <RuleVersionDto>[
+            versionDto(
+              ruleId: 'wechat.ocr.pay_detail',
+              mode: RuleModeDto.ocr,
+              kind: 'prefix',
+              prefix: '8.0.',
+              summaryKey: 'ruleVersionPrefix',
+              summaryArg: '8.0.',
+            ),
+          ],
+        ),
+        sceneDto(
+          id: 'wechat.bill_detail',
+          nameKey: 'autoSceneWechatBillDetail',
+          aliases: const <String>['账单', '明细'],
+          enabled: true,
+          modes: const <RuleModeStateDto>[
+            RuleModeStateDto(mode: RuleModeDto.a11Y, enabled: true),
+          ],
+          versions: <RuleVersionDto>[
+            versionDto(
+              ruleId: 'wechat.ocr.bill',
+              mode: RuleModeDto.ocr,
+              kind: 'prefix',
+              prefix: '8.1.',
+              summaryKey: 'ruleVersionPrefix',
+              summaryArg: '8.1.',
+            ),
+          ],
+        ),
+      ],
+    );
+    final catalog = _fullCatalog(<RuleAppDto>[app]);
+    final match = _matchInstalled(<String, InstalledAppStatus>{
+      'wechat': _installed('wechat', versionName: '8.0.50', versionCode: 100),
+    });
+    final rules = FakeAutoRulesGateway(catalog: catalog, match: match);
+    final group = _groupByKey(
+      buildAggregatedRuleApps(
+        catalog: catalog,
+        entries: <SubscriptionEntry>[_entry('packA')],
+        sourcePreferences: _prefs(const <String, String>{}),
+        disabledKeys: const <String>{},
+        match: match,
+      ),
+      'wechat',
+    );
+    await _pumpDetail(
+      tester,
+      rules: rules,
+      group: group,
+      installedStatus: _installed(
+        'wechat',
+        versionName: '8.0.50',
+        versionCode: 100,
+      ),
+      sourcePreferences: _prefs(const <String, String>{}),
+    );
+
+    expect(find.text(zh.autoSceneWechatPaySuccess), findsOneWidget);
+    expect(find.text(zh.autoSceneWechatBillDetail), findsOneWidget);
+    expect(find.text(zh.autoRulesAliases('账单, 明细')), findsOneWidget);
+    expect(
+      find.text(zh.autoRulesVersionLine('wechat.ocr.pay_detail', '8.0.*')),
+      findsOneWidget,
+    );
+    expect(
+      find.text(zh.autoRulesIgnoreVersionHint('8.0.*, 8.1.*', '8.0.50')),
+      findsOneWidget,
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_ignore_version_switch')),
+    );
+    await tester.pumpAndSettle();
+    expect(rules.writes, hasLength(1));
+    expect(rules.writes.last.key, 'sub:packA:0');
+    expect(rules.writes.last.ignoreVersion, isTrue);
+    expect(
+      tester
+          .widget<Switch>(
+            find.byKey(
+              const ValueKey<String>('auto_rules_ignore_version_switch'),
+            ),
+          )
+          .value,
+      isTrue,
+    );
+    expect(
+      find.textContaining('· ${zh.autoRulesVersionIgnored}'),
+      findsNWidgets(2),
+    );
+
+    await tester.tap(
+      find.byKey(
+        const ValueKey<String>('auto_scene_mode_wechat.pay_success_notice'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(rules.writes, hasLength(2));
+    expect(
+      rules.writes.last.scenes['wechat.pay_success']!.modesOff,
+      contains(RuleModeDto.notice),
+    );
+    final lastMode = find.byKey(
+      const ValueKey<String>('auto_scene_mode_wechat.pay_success_a11y'),
+    );
+    expect(tester.widget<InkWell>(lastMode).onTap, isNull);
+    expect(
+      tester
+          .widget<Checkbox>(
+            find.descendant(of: lastMode, matching: find.byType(Checkbox)),
+          )
+          .onChanged,
+      isNull,
+    );
+    expect(rules.writes, hasLength(2));
+
+    await tester.tap(
+      find.byKey(
+        const ValueKey<String>('auto_scene_switch_wechat.bill_detail'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(rules.writes, hasLength(3));
+    expect(rules.writes.last.scenes['wechat.bill_detail']!.enabled, isFalse);
+    final disabledMode = find.byKey(
+      const ValueKey<String>('auto_scene_mode_wechat.bill_detail_a11y'),
+    );
+    expect(tester.widget<InkWell>(disabledMode).onTap, isNull);
+    expect(
+      tester
+          .widget<Checkbox>(
+            find.descendant(of: disabledMode, matching: find.byType(Checkbox)),
+          )
+          .onChanged,
+      isNull,
+    );
+
+    rules.writeError = StateError('boom');
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_ignore_version_switch')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoRulesOverridesWriteFailed), findsOneWidget);
+    expect(
+      tester
+          .widget<Switch>(
+            find.byKey(
+              const ValueKey<String>('auto_rules_ignore_version_switch'),
+            ),
+          )
+          .value,
+      isTrue,
+    );
+    rules.writeError = const AutoOverridesException('overrides_too_large');
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_ignore_version_switch')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoRulesOverridesTooLarge), findsOneWidget);
+  });
+
+  testWidgets('详情页：版本卡隐藏、忽略版本三态提示与未知版本提示', (tester) async {
+    final hiddenCatalog = _fullCatalog(<RuleAppDto>[
+      _subRuleApp('packHidden', 0, const <String>['com.tencent.mm']),
+    ]);
+    final hiddenMatch = _matchInstalled(<String, InstalledAppStatus>{
+      'wechat': _installed('wechat'),
+    });
+    final hiddenRules = FakeAutoRulesGateway(
+      catalog: hiddenCatalog,
+      match: hiddenMatch,
+    );
+    final hiddenGroup = _groupByKey(
+      buildAggregatedRuleApps(
+        catalog: hiddenCatalog,
+        entries: <SubscriptionEntry>[_entry('packHidden')],
+        sourcePreferences: _prefs(const <String, String>{}),
+        disabledKeys: const <String>{},
+        match: hiddenMatch,
+      ),
+      'wechat',
+    );
+    await _pumpDetail(
+      tester,
+      rules: hiddenRules,
+      group: hiddenGroup,
+      installedStatus: _installed('wechat'),
+      sourcePreferences: _prefs(const <String, String>{}),
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_detail_version_card')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_ignore_version_switch')),
+      findsNothing,
+    );
+
+    final noneCatalog = _fullCatalog(<RuleAppDto>[
+      _subRuleApp(
+        'packNone',
+        0,
+        const <String>['com.tencent.mm'],
+        hasVersionConstraints: false,
+        versionGroups: <RuleVersionGroupDto>[
+          versionGroupDto(
+            id: _groupAId,
+            kind: 'names',
+            namesAny: const <String>['8.0.5'],
+          ),
+          versionGroupDto(id: _groupBId, kind: 'prefix', prefix: '8.0.'),
+        ],
+      ),
+    ]);
+    final noneMatch = _matchInstalled(<String, InstalledAppStatus>{
+      'wechat': _installed('wechat'),
+    });
+    final noneRules = FakeAutoRulesGateway(
+      catalog: noneCatalog,
+      match: noneMatch,
+    );
+    final noneGroup = _groupByKey(
+      buildAggregatedRuleApps(
+        catalog: noneCatalog,
+        entries: <SubscriptionEntry>[_entry('packNone')],
+        sourcePreferences: _prefs(const <String, String>{}),
+        disabledKeys: const <String>{},
+        match: noneMatch,
+      ),
+      'wechat',
+    );
+    await _pumpDetail(
+      tester,
+      rules: noneRules,
+      group: noneGroup,
+      installedStatus: _installed('wechat'),
+      sourcePreferences: _prefs(const <String, String>{}),
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_detail_version_card')),
+      findsOneWidget,
+    );
+    expect(find.text(zh.autoRulesIgnoreVersionHintNone), findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_ignore_version_switch')),
+    );
+    await tester.pumpAndSettle();
+    expect(noneRules.writes, hasLength(1));
+    expect(noneRules.writes.last.key, 'sub:packNone:0');
+    expect(noneRules.writes.last.ignoreVersion, isTrue);
+    expect(find.text(zh.autoRulesIgnoreVersionHintNone), findsOneWidget);
+
+    final constrainedApp = _subRuleApp(
+      'packA',
+      0,
+      const <String>['com.tencent.mm'],
+      hasVersionConstraints: true,
+      scenes: <RuleSceneDto>[
+        sceneDto(
+          id: 'packA.pay',
+          name: '支付',
+          source: 'subscription',
+          versions: <RuleVersionDto>[
+            versionDto(
+              ruleId: 'r1',
+              mode: RuleModeDto.a11Y,
+              kind: 'prefix',
+              prefix: '8.0.',
+              summaryKey: 'ruleVersionPrefix',
+              summaryArg: '8.0.',
+            ),
+          ],
+        ),
+      ],
+    );
+    final wechatCatalog = _fullCatalog(<RuleAppDto>[constrainedApp]);
+    final knownMatch = _matchInstalled(<String, InstalledAppStatus>{
+      'wechat': _installed('wechat', versionName: '8.0.50', versionCode: 100),
+    });
+    final knownRules = FakeAutoRulesGateway(
+      catalog: wechatCatalog,
+      match: knownMatch,
+    );
+    final knownGroup = _groupByKey(
+      buildAggregatedRuleApps(
+        catalog: wechatCatalog,
+        entries: <SubscriptionEntry>[_entry('packA')],
+        sourcePreferences: _prefs(const <String, String>{}),
+        disabledKeys: const <String>{},
+        match: knownMatch,
+      ),
+      'wechat',
+    );
+    await _pumpDetail(
+      tester,
+      rules: knownRules,
+      group: knownGroup,
+      installedStatus: _installed(
+        'wechat',
+        versionName: '8.0.50',
+        versionCode: 100,
+      ),
+      sourcePreferences: _prefs(const <String, String>{}),
+    );
+    expect(
+      find.text(zh.autoRulesIgnoreVersionHint('8.0.*', '8.0.50')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(
+        const ValueKey<String>('auto_rules_version_group_unknown_hint'),
+      ),
+      findsNothing,
+    );
+
+    await _pumpDetail(
+      tester,
+      rules: knownRules,
+      group: knownGroup,
+      installedStatus: _installed('wechat'),
+      sourcePreferences: _prefs(const <String, String>{}),
+    );
+    expect(
+      find.text(zh.autoRulesIgnoreVersionHintUnknown('8.0.*')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(
+        const ValueKey<String>('auto_rules_version_group_unknown_hint'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text(zh.autoRulesVersionGroupUnknownHint), findsOneWidget);
+
+    await _pumpDetail(
+      tester,
+      rules: knownRules,
+      group: knownGroup,
+      installed: false,
+      sourcePreferences: _prefs(const <String, String>{}),
+    );
+    expect(
+      find.byKey(
+        const ValueKey<String>('auto_rules_version_group_unknown_hint'),
+      ),
+      findsNothing,
+    );
+  });
+
+  testWidgets('详情页：版本组选择/自动清除/ignore 禁用/fallback 与 stale orphan', (
+    tester,
+  ) async {
+    _tallSurface(tester);
+    const namesId = _groupAId;
+    const prefixId = _groupBId;
+    const staleId =
+        'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc';
+    final groups = <RuleVersionGroupDto>[
+      versionGroupDto(
+        id: namesId,
+        kind: 'names',
+        namesAny: const <String>['8.0.50'],
+      ),
+      versionGroupDto(id: prefixId, kind: 'prefix', prefix: '8.0.'),
+    ];
+    RuleAppDto sub({
+      bool ignore = false,
+      List<RuleVersionGroupDto> versionGroups = const <RuleVersionGroupDto>[],
+      String? selected,
+      bool fallback = false,
+    }) => _subRuleApp(
+      'packA',
+      0,
+      const <String>['com.tencent.mm'],
+      hasVersionConstraints: true,
+      ignoreVersion: ignore,
+      versionGroups: versionGroups,
+      selectedVersionGroup: selected,
+      versionGroupFallback: fallback,
+    );
+    FakeAutoRulesGateway gatewayFor(RuleAppDto app) =>
+        FakeAutoRulesGateway(catalog: _fullCatalog(<RuleAppDto>[app]));
+    const autoKey = ValueKey<String>('auto_rules_version_group_auto');
+    final namesKey = ValueKey<String>('auto_rules_version_group_$namesId');
+    final prefixKey = ValueKey<String>('auto_rules_version_group_$prefixId');
+    const fallbackKey = ValueKey<String>('auto_rules_version_group_fallback');
+    const ignoreNoteKey = ValueKey<String>(
+      'auto_rules_version_group_ignore_note',
+    );
+    Future<void> pumpWith(
+      FakeAutoRulesGateway gateway,
+      RuleAppDto app, {
+      InstalledAppStatus? installed,
+    }) async {
+      final status =
+          installed ??
+          _installed('wechat', versionName: '8.0.50', versionCode: 100);
+      final match = _matchInstalled(<String, InstalledAppStatus>{
+        'wechat': status,
+      });
+      final group = _groupByKey(
+        buildAggregatedRuleApps(
+          catalog: gateway.catalog,
+          entries: <SubscriptionEntry>[_entry('packA')],
+          sourcePreferences: _prefs(const <String, String>{}),
+          disabledKeys: const <String>{},
+          match: match,
+        ),
+        'wechat',
+      );
+      await _pumpDetail(
+        tester,
+        rules: gateway,
+        group: group,
+        installedStatus: status,
+        sourcePreferences: _prefs(const <String, String>{}),
+      );
+    }
+
+    final app = sub(versionGroups: groups);
+    final rules = gatewayFor(app);
+    await pumpWith(rules, app);
+    expect(find.text(zh.autoRulesVersionGroupTitle), findsOneWidget);
+    expect(find.text(zh.autoRulesVersionGroupAuto), findsOneWidget);
+    expect(find.text('8.0.50'), findsOneWidget);
+    expect(find.text('8.0.*'), findsWidgets);
+    expect(find.byKey(fallbackKey), findsNothing);
+    expect(find.byKey(ignoreNoteKey), findsNothing);
+    expect(tester.widget<InkWell>(find.byKey(autoKey)).onTap, isNotNull);
+    expect(tester.widget<InkWell>(find.byKey(namesKey)).onTap, isNotNull);
+    expect(tester.widget<InkWell>(find.byKey(prefixKey)).onTap, isNotNull);
+
+    await tester.tap(find.byKey(prefixKey));
+    await tester.pumpAndSettle();
+    expect(rules.writes, hasLength(1));
+    expect(rules.writes.last.key, 'sub:packA:0');
+    expect(rules.writes.last.ignoreVersion, isFalse);
+    expect(rules.writes.last.versionGroup, prefixId);
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_rules_ignore_version_switch')),
+    );
+    await tester.pumpAndSettle();
+    expect(rules.writes, hasLength(2));
+    expect(rules.writes.last.ignoreVersion, isTrue);
+    expect(rules.writes.last.versionGroup, isNull);
+    expect(find.byKey(ignoreNoteKey), findsOneWidget);
+    expect(tester.widget<InkWell>(find.byKey(namesKey)).onTap, isNull);
+    expect(tester.widget<InkWell>(find.byKey(prefixKey)).onTap, isNull);
+    expect(tester.widget<InkWell>(find.byKey(autoKey)).onTap, isNotNull);
+
+    await tester.tap(find.byKey(autoKey));
+    await tester.pumpAndSettle();
+    expect(rules.writes, hasLength(3));
+    expect(rules.writes.last.versionGroup, 'auto');
+    expect(rules.writes.last.ignoreVersion, isTrue);
+    expect(find.byKey(ignoreNoteKey), findsOneWidget);
+    expect(tester.widget<InkWell>(find.byKey(autoKey)).onTap, isNull);
+
+    final staleApp = sub(
+      ignore: true,
+      versionGroups: groups,
+      selected: staleId,
+      fallback: true,
+    );
+    final staleRules = gatewayFor(staleApp);
+    await pumpWith(staleRules, staleApp);
+    expect(find.byKey(fallbackKey), findsOneWidget);
+    expect(find.text(zh.autoRulesVersionGroupFallback), findsOneWidget);
+    expect(find.byKey(ignoreNoteKey), findsOneWidget);
+    expect(tester.widget<InkWell>(find.byKey(namesKey)).onTap, isNull);
+    expect(tester.widget<InkWell>(find.byKey(prefixKey)).onTap, isNull);
+    expect(tester.widget<InkWell>(find.byKey(autoKey)).onTap, isNotNull);
+    await tester.tap(find.byKey(autoKey));
+    await tester.pumpAndSettle();
+    expect(staleRules.writes, hasLength(1));
+    expect(staleRules.writes.last.versionGroup, 'auto');
+    expect(staleRules.writes.last.ignoreVersion, isTrue);
+    expect(find.byKey(fallbackKey), findsNothing);
+
+    final staleEditable = sub(
+      versionGroups: groups,
+      selected: staleId,
+      fallback: true,
+    );
+    final staleEditRules = gatewayFor(staleEditable);
+    await pumpWith(staleEditRules, staleEditable);
+    expect(find.byKey(fallbackKey), findsOneWidget);
+    await tester.tap(find.byKey(prefixKey));
+    await tester.pumpAndSettle();
+    expect(staleEditRules.writes, hasLength(1));
+    expect(staleEditRules.writes.last.versionGroup, prefixId);
+    expect(find.byKey(fallbackKey), findsNothing);
+  });
+
+  testWidgets('总开关写入失败：列表与详情均提示 autoActionFailed 且保持原状态', (tester) async {
+    _tallSurface(tester);
+    final catalog = _fullCatalog(<RuleAppDto>[
+      _subRuleApp('packA', 0, const <String>['com.tencent.mm']),
+    ]);
+    final match = _matchInstalled(<String, InstalledAppStatus>{
+      'wechat': _installed('wechat'),
+    });
+    final rules = FakeAutoRulesGateway(catalog: catalog, match: match)
+      ..disabledAppKeysWriteError = StateError('failed');
+    final subs = FakeAutoSubscriptionGateway()
+      ..entries = <SubscriptionEntry>[_entry('packA')];
+    await tester.pumpWidget(
+      _app(AutoRulesPage(rulesGateway: rules, subscriptionGateway: subs)),
+    );
+    await tester.pumpAndSettle();
+    final listSwitch = find.byKey(
+      const ValueKey<String>('auto_app_switch_wechat'),
+    );
+    expect(tester.widget<Switch>(listSwitch).value, isTrue);
+    await tester.tap(listSwitch);
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoActionFailed), findsOneWidget);
+    expect(tester.widget<Switch>(listSwitch).value, isTrue);
+    expect(rules.disabledAppKeyWrites, hasLength(1));
+
+    final group = _groupByKey(
+      buildAggregatedRuleApps(
+        catalog: catalog,
+        entries: <SubscriptionEntry>[_entry('packA')],
+        sourcePreferences: _prefs(const <String, String>{}),
+        disabledKeys: const <String>{},
+        match: match,
+      ),
+      'wechat',
+    );
+    final detailRules = FakeAutoRulesGateway(catalog: catalog, match: match)
+      ..disabledAppKeysWriteError = StateError('failed');
+    await _pumpDetail(
+      tester,
+      rules: detailRules,
+      group: group,
+      installedStatus: _installed('wechat'),
+      sourcePreferences: _prefs(const <String, String>{}),
+    );
+    final detailSwitch = find.byKey(
+      const ValueKey<String>('auto_detail_app_switch'),
+    );
+    expect(tester.widget<Switch>(detailSwitch).value, isTrue);
+    await tester.tap(detailSwitch);
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoActionFailed), findsOneWidget);
+    expect(tester.widget<Switch>(detailSwitch).value, isTrue);
+    expect(detailRules.disabledAppKeyWrites, hasLength(1));
+    expect(
+      find.byKey(const ValueKey<String>('auto_detail_disabled_hint')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('详情页：来源偏好写入失败提示并保持原选择', (tester) async {
+    final catalog = _fullCatalog(<RuleAppDto>[
+      _subRuleApp('packA', 0, const <String>['com.tencent.mm']),
+      _subRuleApp('packB', 0, const <String>['com.tencent.mm']),
+    ]);
+    final match = _matchInstalled(<String, InstalledAppStatus>{
+      'wechat': _installed('wechat'),
+    });
+    final rules = FakeAutoRulesGateway(
+      catalog: catalog,
+      match: match,
+      sourcePreferences: _prefs(const <String, String>{}),
+    )..sourcePreferenceWriteError = const AutoSubException('invalid_pkg_key');
+    final group = _groupByKey(
+      buildAggregatedRuleApps(
+        catalog: catalog,
+        entries: <SubscriptionEntry>[
+          _entry('packA', importedAtMs: 1000),
+          _entry('packB', importedAtMs: 2000),
+        ],
+        sourcePreferences: _prefs(const <String, String>{}),
+        disabledKeys: const <String>{},
+        match: match,
+      ),
+      'wechat',
+    );
+    await _pumpDetail(
+      tester,
+      rules: rules,
+      group: group,
+      installedStatus: _installed('wechat'),
+      sourcePreferences: _prefs(const <String, String>{}),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_detail_source_packA')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoRulesSourceWriteFailed), findsOneWidget);
+    expect(rules.sourcePreferences.preferred, isEmpty);
+    expect(rules.sourcePreferenceWrites, hasLength(1));
+  });
+
+  testWidgets('详情页：来源偏好多槽写入失败逆序回滚', (tester) async {
+    final catalog = _fullCatalog(<RuleAppDto>[
+      _subRuleApp('packA', 0, const <String>[
+        'com.jingdong.app.mall',
+        'com.jd.jrapp',
+        'com.jd.waimai',
+      ]),
+      _subRuleApp('packB', 0, const <String>[
+        'com.jingdong.app.mall',
+        'com.jd.jrapp',
+        'com.jd.waimai',
+      ]),
+    ]);
+    final match = _matchInstalled(<String, InstalledAppStatus>{
+      'jd': _installed('jd'),
+    });
+    final rules = FakeAutoRulesGateway(
+      catalog: catalog,
+      match: match,
+      sourcePreferences: _prefs(const <String, String>{}),
+    );
+    final prefs = <String, String>{};
+    var calls = 0;
+    rules.onSetSourcePreference = (String pkgKey, String? packId) async {
+      calls++;
+      if (calls == 3) throw const AutoSubException('storage_error');
+      if (packId == null) {
+        prefs.remove(pkgKey);
+      } else {
+        prefs[pkgKey] = packId;
+      }
+      return RuleSourcePreferenceDto(
+        preferred: <RuleSourcePreferenceItemDto>[
+          for (final item in prefs.entries)
+            RuleSourcePreferenceItemDto(pkgKey: item.key, packId: item.value),
+        ],
+        warnings: const <String>[],
+      );
+    };
+    final entries = <SubscriptionEntry>[
+      _entry('packA', importedAtMs: 1000),
+      _entry('packB', importedAtMs: 2000),
+    ];
+    final group = _groupByKey(
+      buildAggregatedRuleApps(
+        catalog: catalog,
+        entries: entries,
+        sourcePreferences: _prefs(const <String, String>{}),
+        disabledKeys: const <String>{},
+        match: match,
+      ),
+      'jd',
+    );
+    expect(group.packageSlots.map((PackageSlot slot) => slot.pkgSpec), <String>[
+      'com.jingdong.app.mall',
+      'com.jd.jrapp',
+      'com.jd.waimai',
+    ]);
+    await _pumpDetail(
+      tester,
+      rules: rules,
+      group: group,
+      installedStatus: _installed('jd'),
+      sourcePreferences: _prefs(const <String, String>{}),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_detail_source_packA')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(zh.autoRulesSourceWriteFailed), findsOneWidget);
+    expect(rules.sourcePreferenceWrites, <({String pkgKey, String? packId})>[
+      (pkgKey: 'com.jingdong.app.mall', packId: 'packA'),
+      (pkgKey: 'com.jd.jrapp', packId: 'packA'),
+      (pkgKey: 'com.jd.waimai', packId: 'packA'),
+      (pkgKey: 'com.jd.jrapp', packId: null),
+      (pkgKey: 'com.jingdong.app.mall', packId: null),
+    ]);
+    expect(rules.sourcePreferences.preferred, isEmpty);
+    expect(prefs, isEmpty);
+  });
+
+  testWidgets('详情页：来源偏好损坏告警与未知失效来源通用名', (tester) async {
+    final catalog = _fullCatalog(<RuleAppDto>[
+      _subRuleApp('packA', 0, const <String>['com.tencent.mm']),
+      _subRuleApp('packB', 0, const <String>['com.tencent.mm']),
+    ]);
+    final entries = <SubscriptionEntry>[
+      _entry('packA', importedAtMs: 1000),
+      _entry('packB', importedAtMs: 2000),
+    ];
+    final pref = _prefs(
+      const <String, String>{'com.tencent.mm': 'pack.deleted'},
+      warnings: const <String>['source_priority_invalid_json'],
+    );
+    final match = _matchInstalled(<String, InstalledAppStatus>{
+      'wechat': _installed('wechat'),
+    });
+    final rules = FakeAutoRulesGateway(
+      catalog: catalog,
+      match: match,
+      sourcePreferences: pref,
+    );
+    final group = _groupByKey(
+      buildAggregatedRuleApps(
+        catalog: catalog,
+        entries: entries,
+        sourcePreferences: pref,
+        disabledKeys: const <String>{},
+        match: match,
+      ),
+      'wechat',
+    );
+    await _pumpDetail(
+      tester,
+      rules: rules,
+      group: group,
+      installedStatus: _installed('wechat'),
+      sourcePreferences: pref,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_source_warning')),
+      findsOneWidget,
+    );
+    expect(find.text(zh.autoRulesSourceWarning), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('auto_detail_source_fallback_note')),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        zh.autoRulesSourceUnavailableFallback(
+          zh.autoRulesSourceUnavailableName,
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('pack.deleted'), findsNothing);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_detail_source_auto')),
+    );
+    await tester.pumpAndSettle();
+    expect(rules.sourcePreferences.preferred, isEmpty);
+    expect(
+      find.byKey(const ValueKey<String>('auto_detail_source_fallback_note')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('详情页：单来源 Form A 残留偏好失效显示回退说明且不泄露 packId', (tester) async {
+    final catalog = _fullCatalog(<RuleAppDto>[
+      _subRuleApp('packA', 0, const <String>['com.tencent.mm']),
+      _subRuleApp('packB', 0, const <String>['com.tencent.mm']),
+    ]);
+    final match = _matchInstalled(<String, InstalledAppStatus>{
+      'wechat': _installed('wechat'),
+    });
+    final pref = _prefs(const <String, String>{
+      'com.tencent.mm': 'pack.deleted',
+    });
+    final rules = FakeAutoRulesGateway(
+      catalog: catalog,
+      match: match,
+      sourcePreferences: pref,
+    );
+    final group = _groupByKey(
+      buildAggregatedRuleApps(
+        catalog: catalog,
+        entries: <SubscriptionEntry>[_entry('packA')],
+        sourcePreferences: pref,
+        disabledKeys: const <String>{},
+        match: match,
+      ),
+      'wechat',
+    );
+    expect(group.activeSources, hasLength(1));
+    await _pumpDetail(
+      tester,
+      rules: rules,
+      group: group,
+      installedStatus: _installed('wechat'),
+      sourcePreferences: pref,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_detail_source_fallback_note')),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        zh.autoRulesSourceUnavailableFallback(
+          zh.autoRulesSourceUnavailableName,
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('pack.deleted'), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('auto_detail_priority_fallback_note')),
+      findsNothing,
+    );
+
+    final disabledPref = _prefs(const <String, String>{
+      'com.tencent.mm': 'packB',
+    });
+    final disabledEntries = <SubscriptionEntry>[
+      _entry('packA', importedAtMs: 1000),
+      _entry('packB', importedAtMs: 2000, enabled: false),
+    ];
+    final disabledRules = FakeAutoRulesGateway(
+      catalog: catalog,
+      match: match,
+      sourcePreferences: disabledPref,
+    );
+    final disabledGroup = _groupByKey(
+      buildAggregatedRuleApps(
+        catalog: catalog,
+        entries: disabledEntries,
+        sourcePreferences: disabledPref,
+        disabledKeys: const <String>{},
+        match: match,
+      ),
+      'wechat',
+    );
+    expect(disabledGroup.activeSources, hasLength(1));
+    await _pumpDetail(
+      tester,
+      rules: disabledRules,
+      group: disabledGroup,
+      installedStatus: _installed('wechat'),
+      sourcePreferences: disabledPref,
+    );
+    expect(
+      find.text(zh.autoRulesSourceUnavailableFallback('Rules packB')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_detail_source_fallback_note')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('Form B：来源偏好损坏告警显示', (tester) async {
+    final catalog = _fullCatalog(<RuleAppDto>[
+      _subRuleApp('packA', 0, const <String>[
+        'com.jingdong.app.mall',
+        'com.jd.jrapp',
+      ]),
+      _subRuleApp('packB', 0, const <String>[
+        'com.jingdong.app.mall',
+        'com.jd.waimai',
+      ]),
+    ]);
+    final match = _matchInstalled(<String, InstalledAppStatus>{
+      'jd': _installed('jd'),
+    });
+    final pref = _prefs(
+      const <String, String>{},
+      warnings: const <String>['source_priority_invalid_json'],
+    );
+    final rules = FakeAutoRulesGateway(
+      catalog: catalog,
+      match: match,
+      sourcePreferences: pref,
+    );
+    final group = _groupByKey(
+      buildAggregatedRuleApps(
+        catalog: catalog,
+        entries: <SubscriptionEntry>[
+          _entry('packA', importedAtMs: 1000),
+          _entry('packB', importedAtMs: 2000),
+        ],
+        sourcePreferences: pref,
+        disabledKeys: const <String>{},
+        match: match,
+      ),
+      'jd',
+    );
+    expect(group.hasUniformCoverage, isFalse);
+    await _pumpDetail(
+      tester,
+      rules: rules,
+      group: group,
+      installedStatus: _installed('jd'),
+      sourcePreferences: pref,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_rules_source_warning')),
+      findsOneWidget,
+    );
+    expect(find.text(zh.autoRulesSourceWarning), findsOneWidget);
+  });
+
   testWidgets('导入重复：跨来源拒绝、官方来源冲突与官方白名单同源放行', (tester) async {
     _tallSurface(tester);
     final dir = Directory.systemTemp.createTempSync('rstar-sub-cross-');

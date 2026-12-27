@@ -67,7 +67,7 @@ abstract class AutoRulesGateway {
     String? versionGroup,
   });
 
-  /// 调原生检测已装应用（候选来自 `visible_in_app_tab=true` 且 key 去重）。
+  /// 调原生检测已装应用（10 canonical 优先 + 第三方 `appKey` 字典序，>50 截断并标记 truncated；仅发送精确 probe 包）。
   Future<InstalledMatchResult> matchInstalledApps({
     required List<AggregatedRuleApp> groups,
     required RstarStrings strings,
@@ -81,10 +81,10 @@ abstract class AutoRulesGateway {
     bool forceRefresh = false,
   });
 
-  /// 读取自动记账页的内置应用开关（用于详情/列表提示「自动记账页已关闭」）。
+  /// 读取自动记账页的内置应用开关（仅保留旧签名兼容与历史诊断，页面与详情不再调用）。
   Future<List<AutoAppDto>> loadAutoApps();
 
-  /// 重新开启自动记账页里的应用开关。
+  /// 重新开启自动记账页里的应用开关（仅保留旧签名兼容与历史诊断，页面与详情不再调用）。
   Future<void> setAppEnabled({required String key, required bool enabled});
 }
 
@@ -419,63 +419,3 @@ bool appHasActiveRules(RuleAppDto app) =>
 
 /// 应用是否存在可管理的场景（能否进入详情只看它，场景全关时仍可重新开启）。
 bool appHasScenes(RuleAppDto app) => app.scenes.isNotEmpty;
-
-/// 目录是否存在可见且可触发的规则行。
-bool catalogHasActiveRules(RuleCatalogDto catalog) => catalog.apps.any(
-  (RuleAppDto app) => app.visibleInAppTab && appHasActiveRules(app),
-);
-
-/// 应用页签分组：只含 `visible_in_app_tab=true`；已装在前、未检测在后；
-/// 组内按原生 `order` 稳定保序（缺失 key 保持目录顺序）；失败时全部归未检测。
-({List<RuleAppDto> installed, List<RuleAppDto> notInstalled}) groupRuleApps(
-  RuleCatalogDto catalog,
-  InstalledMatchResult match,
-) {
-  final visible = <RuleAppDto>[];
-  final seen = <String>{};
-  for (final app in catalog.apps) {
-    if (!app.visibleInAppTab) continue;
-    if (!seen.add(app.key)) continue;
-    visible.add(app);
-  }
-  final catalogIndex = <String, int>{
-    for (var i = 0; i < visible.length; i++) visible[i].key: i,
-  };
-  final orderIndex = <String, int>{};
-  if (!match.failed) {
-    for (var i = 0; i < match.order.length; i++) {
-      orderIndex.putIfAbsent(match.order[i], () => i);
-    }
-  }
-  int rank(RuleAppDto app) {
-    final idx = orderIndex[app.key];
-    if (idx != null) return idx;
-    // 原生顺序缺失的 key 排在后面，仍按目录顺序稳定排列。
-    return 1000000 + (catalogIndex[app.key] ?? 0);
-  }
-
-  final installed = <RuleAppDto>[];
-  final notInstalled = <RuleAppDto>[];
-  for (final app in visible) {
-    if (!match.failed && match.isInstalled(app.key)) {
-      installed.add(app);
-    } else {
-      notInstalled.add(app);
-    }
-  }
-  int compare(RuleAppDto a, RuleAppDto b) {
-    final byOrder = rank(a).compareTo(rank(b));
-    if (byOrder != 0) return byOrder;
-    return (catalogIndex[a.key] ?? 0).compareTo(catalogIndex[b.key] ?? 0);
-  }
-
-  installed.sort(compare);
-  notInstalled.sort(compare);
-  return (installed: installed, notInstalled: notInstalled);
-}
-
-/// 自动记账页被关闭的内置应用 key 集合。
-Set<String> disabledAutoAppKeys(List<AutoAppDto> apps) => <String>{
-  for (final app in apps)
-    if (!app.enabled) app.key,
-};
