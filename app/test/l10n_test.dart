@@ -927,11 +927,6 @@ void main() {
     expect(en.importFormatDetailsSubtitle, 'Fields and items not included');
     expect(zh.photoImportHint, isNot(contains('photo-package-v1')));
     expect(en.photoImportHint, isNot(contains('photo-package-v1')));
-    expect(zh.exportPhotosZipHint, '仅图片和清单，不含账单或行对应关系');
-    expect(
-      en.exportPhotosZipHint,
-      'Photos and manifest only; no entries or mapping',
-    );
     expect(zh.photoExportPackageHint, '账单和图片，可再次导入');
     expect(en.photoExportPackageHint, 'Entries and photos; can be re-imported');
 
@@ -1692,5 +1687,149 @@ void main() {
       en.autoSubRowSummary(1, 1, 1),
       isNot(equals(en.autoSubRowSummary(2, 1, 1))),
     );
+  });
+
+  test('统一账单包 58 个错误码中英映射、无技术泄露与裸码路由', () {
+    final getters = <String, String Function(RstarStrings)>{
+      'invalid_zip': (s) => s.ledgerPackageErrInvalidZip,
+      'encrypted_zip': (s) => s.ledgerPackageErrEncryptedZip,
+      'unsafe_path': (s) => s.ledgerPackageErrUnsafePath,
+      'duplicate_entry': (s) => s.ledgerPackageErrDuplicateEntry,
+      'file_too_large': (s) => s.ledgerPackageErrFileTooLarge,
+      'too_many_entries': (s) => s.ledgerPackageErrTooManyEntries,
+      'package_too_large': (s) => s.ledgerPackageErrPackageTooLarge,
+      'compression_ratio': (s) => s.ledgerPackageErrCompressionRatio,
+      'missing_manifest': (s) => s.ledgerPackageErrMissingManifest,
+      'invalid_manifest': (s) => s.ledgerPackageErrInvalidManifest,
+      'invalid_package_layout': (s) => s.ledgerPackageErrInvalidPackageLayout,
+      'package_version_unsupported': (s) =>
+          s.ledgerPackageErrPackageVersionUnsupported,
+      'empty_package': (s) => s.ledgerPackageErrEmptyPackage,
+      'multiple_ledgers': (s) => s.ledgerPackageErrMultipleLedgers,
+      'invalid_photos_header': (s) => s.ledgerPackageErrInvalidPhotosHeader,
+      'invalid_photos_row': (s) => s.ledgerPackageErrInvalidPhotosRow,
+      'row_out_of_range': (s) => s.ledgerPackageErrRowOutOfRange,
+      'invalid_order': (s) => s.ledgerPackageErrInvalidOrder,
+      'duplicate_mapping': (s) => s.ledgerPackageErrDuplicateMapping,
+      'missing_photo': (s) => s.ledgerPackageErrMissingPhoto,
+      'orphan_photo': (s) => s.ledgerPackageErrOrphanPhoto,
+      'hash_mismatch': (s) => s.ledgerPackageErrHashMismatch,
+      'unsupported_photo_format': (s) =>
+          s.ledgerPackageErrUnsupportedPhotoFormat,
+      'too_many_photos': (s) => s.ledgerPackageErrTooManyPhotos,
+      'photo_too_large': (s) => s.ledgerPackageErrPhotoTooLarge,
+      'photo_row_not_allowed': (s) => s.ledgerPackageErrPhotoRowNotAllowed,
+      'invalid_current_generation': (s) =>
+          s.ledgerPackageErrInvalidCurrentGeneration,
+      'current_generation_changed': (s) =>
+          s.ledgerPackageErrCurrentGenerationChanged,
+      'photo_storage_error': (s) => s.ledgerPackageErrPhotoStorageError,
+      'preflight_stale': (s) => s.ledgerPackageErrPreflightStale,
+      'account_kind_unresolved': (s) => s.ledgerPackageErrAccountKindUnresolved,
+      'blank_field_unresolved': (s) => s.ledgerPackageErrBlankFieldUnresolved,
+      'missing_item_unresolved': (s) => s.ledgerPackageErrMissingItemUnresolved,
+      'missing_item_choice_invalid': (s) =>
+          s.ledgerPackageErrMissingItemChoiceInvalid,
+      'missing_item_ambiguous': (s) => s.ledgerPackageErrMissingItemAmbiguous,
+      'create_name_duplicate': (s) => s.ledgerPackageErrCreateNameDuplicate,
+      'missing_item_conflict': (s) => s.ledgerPackageErrMissingItemConflict,
+      'category_parent_unresolved': (s) =>
+          s.ledgerPackageErrCategoryParentUnresolved,
+      'too_many_missing_items': (s) => s.ledgerPackageErrTooManyMissingItems,
+      'skip_selection_invalid': (s) => s.ledgerPackageErrSkipSelectionInvalid,
+      'skip_line_not_invalid': (s) => s.ledgerPackageErrSkipLineNotInvalid,
+      'skip_group_incomplete': (s) => s.ledgerPackageErrSkipGroupIncomplete,
+      'too_many_invalid_rows': (s) => s.ledgerPackageErrTooManyInvalidRows,
+      'no_valid_rows': (s) => s.ledgerPackageErrNoValidRows,
+      'supplement_batch_not_found': (s) =>
+          s.ledgerPackageErrSupplementBatchNotFound,
+      'supplement_batch_modified': (s) =>
+          s.ledgerPackageErrSupplementBatchModified,
+      'supplement_target_has_photos': (s) =>
+          s.ledgerPackageErrSupplementTargetHasPhotos,
+      'insufficient_space': (s) => s.ledgerPackageErrInsufficientSpace,
+      'canceled': (s) => s.ledgerPackageErrCanceled,
+      'no_current_book': (s) => s.ledgerPackageErrNoCurrentBook,
+      'book_not_found': (s) => s.ledgerPackageErrBookNotFound,
+      'import_busy': (s) => s.ledgerPackageErrImportBusy,
+      'export_busy': (s) => s.ledgerPackageErrExportBusy,
+      'session_not_found': (s) => s.ledgerPackageErrSessionNotFound,
+      'export_limit_exceeded': (s) => s.ledgerPackageErrExportLimitExceeded,
+      'exported_at_mismatch': (s) => s.ledgerPackageErrExportedAtMismatch,
+      'export_write_error': (s) => s.ledgerPackageErrExportWriteError,
+      'internal_error': (s) => s.ledgerPackageErrInternalError,
+    };
+    expect(getters.length, 58);
+    const forbidden = <String>[
+      'LEDGER_PKG_ERR',
+      'PHOTO_PKG_ERR',
+      'PHOTO_EXPORT_ERR',
+      'EXPORT_ERR',
+      'CSV_ERR',
+      'XLSX_ERR',
+      'ledger-package-v1',
+      'photo-package-v1',
+      '指纹',
+      '两段式',
+    ];
+    for (final entry in getters.entries) {
+      final zhText = entry.value(zh);
+      final enText = entry.value(en);
+      expect(zhText.trim(), isNotEmpty, reason: entry.key);
+      expect(enText.trim(), isNotEmpty, reason: entry.key);
+      expect(zhText, isNot(equals(enText)), reason: entry.key);
+      for (final text in <String>[zhText, enText]) {
+        expect(text, isNot(contains('_')), reason: entry.key);
+        for (final term in forbidden) {
+          expect(text, isNot(contains(term)), reason: '${entry.key}: $term');
+        }
+      }
+      for (final s in <RstarStrings>[zh, en]) {
+        for (final message in <String>[
+          'LEDGER_PKG_ERR:${entry.key}: secret detail',
+          '非法数据: LEDGER_PKG_ERR:${entry.key}: secret detail',
+        ]) {
+          final error = BridgeError(message: message);
+          final expected = entry.value(s);
+          expect(ledgerPackageErrorText(error, s), expected);
+          expect(userError(error, s), expected);
+          expect(ledgerPackageErrorText(error, s), isNot(contains('secret')));
+        }
+      }
+    }
+    for (final s in <RstarStrings>[zh, en]) {
+      expect(
+        ledgerPackageErrorText(const BridgeError(message: 'something'), s),
+        s.ledgerPackageErrInternalError,
+      );
+      expect(
+        ledgerPackageErrorText(
+          const BridgeError(message: 'LEDGER_PKG_ERR:'),
+          s,
+        ),
+        s.ledgerPackageErrInternalError,
+      );
+      expect(
+        ledgerPackageErrorText(
+          const BridgeError(message: 'LEDGER_PKG_ERR:unknown_code: raw'),
+          s,
+        ),
+        s.ledgerPackageErrInternalError,
+      );
+      expect(
+        userError(
+          const BridgeError(message: 'account_export_duplicate_name'),
+          s,
+        ),
+        s.accountInitErrExportDuplicateName,
+      );
+      expect(
+        userError(
+          const BridgeError(message: 'account_export_foreign_currency'),
+          s,
+        ),
+        s.accountInitErrExportForeignCurrency,
+      );
+    }
   });
 }

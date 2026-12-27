@@ -184,6 +184,33 @@ PHOTO_EXPORT_FROZEN_APIS = (
     "photo_export_cancel",
 )
 PHOTO_EXPORT_WORKER_ENTRY = "photo_export_worker_entry"
+
+# Unified ledger-package Bridge surface (ADR-0107). Read-only probe/preflight/
+# poll/cancel and export never take the write gate or run SQL DML; import stages
+# on a worker and commits through one short gated finalizer.
+LEDGER_PKG_IMPORT_APIS = (
+    "ledger_package_preflight",
+    "ledger_package_import_begin",
+    "ledger_package_import_poll",
+    "ledger_package_import_cancel",
+)
+LEDGER_PKG_EXPORT_APIS = (
+    "ledger_package_export_probe",
+    "ledger_package_export_begin",
+    "ledger_package_export_poll",
+    "ledger_package_export_cancel",
+)
+LEDGER_PKG_IMPORT_READONLY_APIS = (
+    "ledger_package_preflight",
+    "ledger_package_import_poll",
+    "ledger_package_import_cancel",
+)
+LEDGER_PKG_IMPORT_WORKER_ENTRY = "ledger_package_import_worker_entry"
+LEDGER_PKG_IMPORT_FINALIZE = "ledger_package_import_finalize_on"
+LEDGER_PKG_IMPORT_RUN_WORKER = "run_ledger_package_import_worker"
+LEDGER_PKG_EXPORT_WORKER_ENTRY = "ledger_package_export_worker_entry"
+LEDGER_PKG_EXPORT_RUN_WORKER = "run_ledger_package_export_worker"
+LEDGER_PKG_GATE_CALL = "with_writable_book_resolved_gate"
 WRITE_GATE_MARKERS = (
     "with_writable_book_resolved_gate",
     "with_writable_book_gate",
@@ -682,6 +709,486 @@ def self_test_photo_import_audit() -> None:
             raise AssertionError(f"photo import audit self-test missed case: {label}")
 
 
+def audit_ledger_package_readonly_gates(fns: dict[str, tuple[int, int, str]]) -> list[str]:
+    """Static assertions for read-only unified ledger-package APIs."""
+    failures: list[str] = []
+    for name in LEDGER_PKG_IMPORT_APIS:
+        if name not in fns:
+            failures.append(
+                f"MISSING_LEDGER_PKG_IMPORT_API: {name} not found in production api/api_impl"
+            )
+    for name in LEDGER_PKG_EXPORT_APIS:
+        if name not in fns:
+            failures.append(
+                f"MISSING_LEDGER_PKG_EXPORT_API: {name} not found in production api/api_impl"
+            )
+
+    for name in LEDGER_PKG_IMPORT_READONLY_APIS:
+        if name not in fns:
+            continue
+        start, end, body = fns[name]
+        for marker in WRITE_GATE_MARKERS:
+            if marker in body:
+                failures.append(
+                    f"BAD_LEDGER_PKG_READONLY_GATE: {name} ({start}-{end}) must not call {marker}"
+                )
+        if has_sql_dml(body):
+            failures.append(
+                f"BAD_LEDGER_PKG_READONLY_DML: {name} ({start}-{end}) must not perform SQL DML"
+            )
+
+    for name, (start, end, body) in fns.items():
+        if not name.startswith("ledger_package_export_"):
+            continue
+        for marker in WRITE_GATE_MARKERS:
+            if marker in body:
+                failures.append(
+                    f"BAD_LEDGER_PKG_EXPORT_GATE: {name} ({start}-{end}) must not call {marker}"
+                )
+        if has_sql_dml(body):
+            failures.append(
+                f"BAD_LEDGER_PKG_EXPORT_DML: {name} ({start}-{end}) must not perform SQL DML"
+            )
+
+    preflight = fns.get("ledger_package_preflight")
+    if preflight is not None and "with_conn" not in preflight[2]:
+        failures.append(
+            "BAD_LEDGER_PKG_PREFLIGHT: ledger_package_preflight must read through with_conn"
+        )
+
+    probe = fns.get("ledger_package_export_probe")
+    if probe is not None:
+        start, end, body = probe
+        if "with_conn" not in body:
+            failures.append(
+                f"BAD_LEDGER_PKG_EXPORT_PROBE: ledger_package_export_probe ({start}-{end}) must read through with_conn"
+            )
+        if "build_ledger_package_export_snapshot" not in body:
+            failures.append(
+                f"BAD_LEDGER_PKG_EXPORT_PROBE: ledger_package_export_probe ({start}-{end}) must build the read-only snapshot"
+            )
+        if ".spawn(" in body:
+            failures.append(
+                f"BAD_LEDGER_PKG_EXPORT_PROBE: ledger_package_export_probe ({start}-{end}) must not spawn a worker"
+            )
+
+    begin = fns.get("ledger_package_export_begin")
+    if begin is not None:
+        start, end, body = begin
+        if "with_conn" not in body:
+            failures.append(
+                f"BAD_LEDGER_PKG_EXPORT_BEGIN: ledger_package_export_begin ({start}-{end}) must read through with_conn"
+            )
+        if "build_ledger_package_export_snapshot" not in body:
+            failures.append(
+                f"BAD_LEDGER_PKG_EXPORT_BEGIN_SNAPSHOT: ledger_package_export_begin ({start}-{end}) must build the short read-only snapshot"
+            )
+        if "scan_ledger_package_export_snapshot" not in body:
+            failures.append(
+                f"BAD_LEDGER_PKG_EXPORT_BEGIN_LIMITS: ledger_package_export_begin ({start}-{end}) must re-run scan/limit prechecks before spawning"
+            )
+        if LEDGER_PKG_EXPORT_WORKER_ENTRY not in body or ".spawn(" not in body:
+            failures.append(
+                f"BAD_LEDGER_PKG_EXPORT_BEGIN_SPAWN: ledger_package_export_begin ({start}-{end}) must spawn {LEDGER_PKG_EXPORT_WORKER_ENTRY}"
+            )
+    return failures
+
+
+def audit_ledger_package_import_single_gate(fns: dict[str, tuple[int, int, str]]) -> list[str]:
+    """Static assertions for the unified import worker's single write-gate finalizer."""
+    failures: list[str] = []
+    begin = fns.get("ledger_package_import_begin")
+    if begin is not None:
+        start, end, body = begin
+        if LEDGER_PKG_GATE_CALL in body or "with_writable_book" in body:
+            failures.append(
+                f"BAD_LEDGER_PKG_IMPORT_BEGIN_GATE: ledger_package_import_begin ({start}-{end}) must not take the write gate on the calling thread"
+            )
+        if "ensure_book_writable" in body:
+            failures.append(
+                f"BAD_LEDGER_PKG_IMPORT_BEGIN_GATE: ledger_package_import_begin ({start}-{end}) must not call ensure_book_writable on the calling thread"
+            )
+        if LEDGER_PKG_IMPORT_WORKER_ENTRY not in body or ".spawn(" not in body:
+            failures.append(
+                f"BAD_LEDGER_PKG_IMPORT_WORKER_SPAWN: ledger_package_import_begin ({start}-{end}) must spawn {LEDGER_PKG_IMPORT_WORKER_ENTRY}"
+            )
+        if has_sql_dml(body):
+            failures.append(
+                f"BAD_LEDGER_PKG_IMPORT_BEGIN_DML: ledger_package_import_begin ({start}-{end}) must not perform SQL DML on the calling thread"
+            )
+
+    finalize = fns.get(LEDGER_PKG_IMPORT_FINALIZE)
+    if finalize is None:
+        failures.append(
+            f"MISSING_LEDGER_PKG_IMPORT_FINALIZE: {LEDGER_PKG_IMPORT_FINALIZE} not found in production api/api_impl"
+        )
+    else:
+        start, end, body = finalize
+        gate_calls = body.count(LEDGER_PKG_GATE_CALL)
+        if gate_calls == 0:
+            failures.append(
+                f"UNGUARDED_LEDGER_PKG_IMPORT_FN: {LEDGER_PKG_IMPORT_FINALIZE} ({start}-{end}) lacks {LEDGER_PKG_GATE_CALL}"
+            )
+        elif gate_calls > 1:
+            failures.append(
+                f"NESTED_LEDGER_PKG_IMPORT_GATE: {LEDGER_PKG_IMPORT_FINALIZE} ({start}-{end}) calls {LEDGER_PKG_GATE_CALL} {gate_calls} times"
+            )
+        if "with_conn" in body:
+            failures.append(
+                f"NESTED_WITH_CONN: {LEDGER_PKG_IMPORT_FINALIZE} ({start}-{end}) must not call with_conn inside the gate"
+            )
+        if "apply_staged_ledger_package" not in body:
+            failures.append(
+                f"BAD_LEDGER_PKG_IMPORT_FINALIZE: {LEDGER_PKG_IMPORT_FINALIZE} must call apply_staged_ledger_package inside the single write gate"
+            )
+
+    worker = fns.get(LEDGER_PKG_IMPORT_RUN_WORKER)
+    if worker is None:
+        failures.append(
+            f"MISSING_LEDGER_PKG_IMPORT_WORKER: {LEDGER_PKG_IMPORT_RUN_WORKER} not found in production api/api_impl"
+        )
+    elif LEDGER_PKG_IMPORT_FINALIZE not in worker[2]:
+        failures.append(
+            f"BAD_LEDGER_PKG_IMPORT_WORKER: {LEDGER_PKG_IMPORT_RUN_WORKER} must delegate writes to {LEDGER_PKG_IMPORT_FINALIZE}"
+        )
+    return failures
+
+
+def audit_ledger_package_panic_cleanup(fns: dict[str, tuple[int, int, str]]) -> list[str]:
+    """Static assertions for worker panic guards and staging/.part cleanup."""
+    failures: list[str] = []
+    entry = fns.get(LEDGER_PKG_IMPORT_WORKER_ENTRY)
+    if entry is None:
+        failures.append(
+            f"MISSING_LEDGER_PKG_IMPORT_WORKER: {LEDGER_PKG_IMPORT_WORKER_ENTRY} not found in production api/api_impl"
+        )
+    else:
+        body = entry[2]
+        if "catch_unwind" not in body:
+            failures.append(
+                f"BAD_LEDGER_PKG_PANIC: {LEDGER_PKG_IMPORT_WORKER_ENTRY} lacks catch_unwind"
+            )
+        if LEDGER_PKG_IMPORT_RUN_WORKER not in body:
+            failures.append(
+                f"BAD_LEDGER_PKG_IMPORT_WORKER: {LEDGER_PKG_IMPORT_WORKER_ENTRY} must call {LEDGER_PKG_IMPORT_RUN_WORKER}"
+            )
+        if "cleanup_ledger_package_staging" not in body:
+            failures.append(
+                f"BAD_LEDGER_PKG_PANIC_CLEANUP: {LEDGER_PKG_IMPORT_WORKER_ENTRY} must clean staging on panic"
+            )
+
+    export_entry = fns.get(LEDGER_PKG_EXPORT_WORKER_ENTRY)
+    if export_entry is None:
+        failures.append(
+            f"MISSING_LEDGER_PKG_EXPORT_WORKER: {LEDGER_PKG_EXPORT_WORKER_ENTRY} not found in production api/api_impl"
+        )
+    else:
+        body = export_entry[2]
+        if "catch_unwind" not in body:
+            failures.append(
+                f"BAD_LEDGER_PKG_EXPORT_PANIC: {LEDGER_PKG_EXPORT_WORKER_ENTRY} lacks catch_unwind"
+            )
+        if LEDGER_PKG_EXPORT_RUN_WORKER not in body:
+            failures.append(
+                f"BAD_LEDGER_PKG_EXPORT_WORKER: {LEDGER_PKG_EXPORT_WORKER_ENTRY} must call {LEDGER_PKG_EXPORT_RUN_WORKER}"
+            )
+        if "cleanup_ledger_export_part" not in body:
+            failures.append(
+                f"BAD_LEDGER_PKG_EXPORT_CLEANUP: {LEDGER_PKG_EXPORT_WORKER_ENTRY} must clean .part on failure/panic"
+            )
+
+    export_worker = fns.get(LEDGER_PKG_EXPORT_RUN_WORKER)
+    if export_worker is None:
+        failures.append(
+            f"MISSING_LEDGER_PKG_EXPORT_WORKER: {LEDGER_PKG_EXPORT_RUN_WORKER} not found in production api/api_impl"
+        )
+    elif "run_ledger_package_export" not in export_worker[2]:
+        failures.append(
+            f"BAD_LEDGER_PKG_EXPORT_WORKER: {LEDGER_PKG_EXPORT_RUN_WORKER} must delegate ZIP writing to storage run_ledger_package_export"
+        )
+    return failures
+
+
+def self_test_ledger_package_readonly_audit() -> None:
+    """Guard read-only probe/preflight/poll/cancel/export audit cases."""
+    good = {
+        "ledger_package_preflight": (1, 1, "with_conn(|conn| storage_preflight(conn))"),
+        "ledger_package_import_begin": (
+            1,
+            1,
+            "with_conn(f); std::thread::Builder::new().spawn(move || ledger_package_import_worker_entry());",
+        ),
+        "ledger_package_import_poll": (1, 1, "lock_import_sessions()"),
+        "ledger_package_import_cancel": (1, 1, "lock_import_sessions()"),
+        "ledger_package_export_probe": (
+            1,
+            1,
+            "with_conn(|conn| build_ledger_package_export_snapshot(conn)); probe_ledger_package_export_snapshot(&snapshot)",
+        ),
+        "ledger_package_export_begin": (
+            1,
+            1,
+            "with_conn(|conn| build_ledger_package_export_snapshot(conn)); "
+            "scan_ledger_package_export_snapshot(&snapshot); "
+            "std::thread::Builder::new().spawn(move || ledger_package_export_worker_entry());",
+        ),
+        "ledger_package_export_poll": (1, 1, "lock_export_sessions()"),
+        "ledger_package_export_cancel": (1, 1, "lock_export_sessions()"),
+    }
+    good_failures = audit_ledger_package_readonly_gates(good)
+    assert not good_failures, f"ledger package readonly audit self-test false positive: {good_failures}"
+
+    def _drop_export_probe(fns: dict[str, tuple[int, int, str]]) -> None:
+        del fns["ledger_package_export_probe"]
+
+    cases = [
+        (
+            "probe write gate",
+            {
+                "ledger_package_export_probe": (
+                    1,
+                    1,
+                    "with_conn(f); build_ledger_package_export_snapshot(); with_writable_book_resolved_gate(r, f)",
+                )
+            },
+        ),
+        (
+            "probe spawns worker",
+            {
+                "ledger_package_export_probe": (
+                    1,
+                    1,
+                    "with_conn(f); build_ledger_package_export_snapshot(); std::thread::Builder::new().spawn(f);",
+                )
+            },
+        ),
+        (
+            "poll SQL DML",
+            {
+                "ledger_package_import_poll": (
+                    1,
+                    1,
+                    "lock_import_sessions(); conn.execute(\"UPDATE details SET x = 1\", [])",
+                )
+            },
+        ),
+        (
+            "preflight SQL DML",
+            {
+                "ledger_package_preflight": (
+                    1,
+                    1,
+                    "with_conn(|conn| conn.execute(\"INSERT INTO details VALUES (1)\", []))",
+                )
+            },
+        ),
+        (
+            "export begin missing scan precheck",
+            {
+                "ledger_package_export_begin": (
+                    1,
+                    1,
+                    "with_conn(|c| build_ledger_package_export_snapshot(c)); "
+                    "std::thread::Builder::new().spawn(ledger_package_export_worker_entry);",
+                )
+            },
+        ),
+        (
+            "export begin missing worker spawn",
+            {
+                "ledger_package_export_begin": (
+                    1,
+                    1,
+                    "with_conn(|c| build_ledger_package_export_snapshot(c)); scan_ledger_package_export_snapshot(&s);",
+                )
+            },
+        ),
+        ("missing frozen export API", {"__mutate__": _drop_export_probe}),
+    ]
+    for label, override in cases:
+        broken = dict(good)
+        mutate = override.get("__mutate__")
+        if mutate is not None:
+            mutate(broken)
+        else:
+            broken.update(override)
+        if not audit_ledger_package_readonly_gates(broken):
+            raise AssertionError(f"ledger package readonly audit self-test missed case: {label}")
+
+
+def self_test_ledger_package_import_single_gate() -> None:
+    """Guard the import worker single write-gate finalizer audit cases."""
+    good = {
+        "ledger_package_import_begin": (
+            1,
+            1,
+            "with_conn(f); std::thread::Builder::new().spawn(move || ledger_package_import_worker_entry());",
+        ),
+        "ledger_package_import_finalize_on": (
+            1,
+            1,
+            "with_writable_book_resolved_gate(r, |conn| apply_staged_ledger_package(conn))",
+        ),
+        "run_ledger_package_import_worker": (
+            1,
+            1,
+            "ledger_package_import_finalize_on(opts, plan, staged, hooks)",
+        ),
+    }
+    good_failures = audit_ledger_package_import_single_gate(good)
+    assert not good_failures, f"ledger package import gate self-test false positive: {good_failures}"
+
+    cases = [
+        (
+            "missing finalize gate",
+            {"ledger_package_import_finalize_on": (1, 1, "apply_staged_ledger_package(conn)")},
+        ),
+        (
+            "double finalize gate",
+            {
+                "ledger_package_import_finalize_on": (
+                    1,
+                    1,
+                    "with_writable_book_resolved_gate(r, f); "
+                    "with_writable_book_resolved_gate(r, f); apply_staged_ledger_package(conn)",
+                )
+            },
+        ),
+        (
+            "nested with_conn",
+            {
+                "ledger_package_import_finalize_on": (
+                    1,
+                    1,
+                    "with_writable_book_resolved_gate(r, |conn| with_conn(f)); apply_staged_ledger_package(conn)",
+                )
+            },
+        ),
+        (
+            "finalize missing storage apply",
+            {
+                "ledger_package_import_finalize_on": (
+                    1,
+                    1,
+                    "with_writable_book_resolved_gate(r, |conn| f(conn))",
+                )
+            },
+        ),
+        (
+            "begin takes write gate",
+            {
+                "ledger_package_import_begin": (
+                    1,
+                    1,
+                    "with_writable_book_resolved_gate(r, f); "
+                    "std::thread::Builder::new().spawn(ledger_package_import_worker_entry);",
+                )
+            },
+        ),
+        (
+            "begin SQL DML",
+            {
+                "ledger_package_import_begin": (
+                    1,
+                    1,
+                    "with_conn(f); conn.execute(\"DELETE FROM details\", []); "
+                    "std::thread::Builder::new().spawn(ledger_package_import_worker_entry);",
+                )
+            },
+        ),
+        (
+            "run worker bypasses finalizer",
+            {"run_ledger_package_import_worker": (1, 1, "apply_staged_ledger_package(conn)")},
+        ),
+    ]
+    for label, override in cases:
+        broken = dict(good)
+        broken.update(override)
+        if not audit_ledger_package_import_single_gate(broken):
+            raise AssertionError(f"ledger package import gate self-test missed case: {label}")
+
+
+def self_test_ledger_package_panic_cleanup() -> None:
+    """Guard worker catch_unwind and staging/.part cleanup audit cases."""
+    good = {
+        "ledger_package_import_worker_entry": (
+            1,
+            1,
+            "catch_unwind(|| run_ledger_package_import_worker()); cleanup_ledger_package_staging();",
+        ),
+        "ledger_package_export_worker_entry": (
+            1,
+            1,
+            "catch_unwind(|| run_ledger_package_export_worker()); cleanup_ledger_export_part();",
+        ),
+        "run_ledger_package_export_worker": (
+            1,
+            1,
+            "run_ledger_package_export(snapshot, &hooks)",
+        ),
+    }
+    good_failures = audit_ledger_package_panic_cleanup(good)
+    assert not good_failures, f"ledger package panic cleanup self-test false positive: {good_failures}"
+
+    cases = [
+        (
+            "import worker missing panic catch",
+            {
+                "ledger_package_import_worker_entry": (
+                    1,
+                    1,
+                    "run_ledger_package_import_worker(); cleanup_ledger_package_staging();",
+                )
+            },
+        ),
+        (
+            "import worker missing staging cleanup",
+            {
+                "ledger_package_import_worker_entry": (
+                    1,
+                    1,
+                    "catch_unwind(|| run_ledger_package_import_worker());",
+                )
+            },
+        ),
+        (
+            "export worker missing panic catch",
+            {
+                "ledger_package_export_worker_entry": (
+                    1,
+                    1,
+                    "run_ledger_package_export_worker(); cleanup_ledger_export_part();",
+                )
+            },
+        ),
+        (
+            "export worker missing part cleanup",
+            {
+                "ledger_package_export_worker_entry": (
+                    1,
+                    1,
+                    "catch_unwind(|| run_ledger_package_export_worker());",
+                )
+            },
+        ),
+        (
+            "export run worker bypasses storage export",
+            {
+                "run_ledger_package_export_worker": (
+                    1,
+                    1,
+                    "write_zip(&snapshot)",
+                )
+            },
+        ),
+    ]
+    for label, override in cases:
+        broken = dict(good)
+        broken.update(override)
+        if not audit_ledger_package_panic_cleanup(broken):
+            raise AssertionError(f"ledger package panic cleanup self-test missed case: {label}")
+
+
 def main() -> int:
     if not API_PATH.is_file():
         print(f"ERROR: missing {API_PATH}", file=sys.stderr)
@@ -693,6 +1200,9 @@ def main() -> int:
     assert len(MATRIX_61) == 61, f"expected 61 matrix entries, got {len(MATRIX_61)}"
     self_test_photo_import_audit()
     self_test_photo_export_audit()
+    self_test_ledger_package_readonly_audit()
+    self_test_ledger_package_import_single_gate()
+    self_test_ledger_package_panic_cleanup()
 
     failures: list[str] = []
     matrix_hits = 0
@@ -735,6 +1245,12 @@ def main() -> int:
     failures.extend(photo_failures)
     export_failures = audit_photo_export_gates(fns)
     failures.extend(export_failures)
+    ledger_readonly_failures = audit_ledger_package_readonly_gates(fns)
+    ledger_import_gate_failures = audit_ledger_package_import_single_gate(fns)
+    ledger_panic_failures = audit_ledger_package_panic_cleanup(fns)
+    failures.extend(ledger_readonly_failures)
+    failures.extend(ledger_import_gate_failures)
+    failures.extend(ledger_panic_failures)
     for source_path in sorted([API_PATH, *API_IMPL_DIR.glob("*.rs")]):
         source_text = source_path.read_text(encoding="utf-8")
         for old_name in PHOTO_IMPORT_DEPRECATED_NAMES:
@@ -750,6 +1266,11 @@ def main() -> int:
     print(
         f"photo export audit:       {len(PHOTO_EXPORT_FROZEN_APIS)} read-only APIs, "
         f"{len(export_failures)} failures"
+    )
+    print(
+        f"ledger package audit:     {len(LEDGER_PKG_IMPORT_APIS) + len(LEDGER_PKG_EXPORT_APIS)} frozen APIs "
+        f"(readonly={len(ledger_readonly_failures)}, import_gate={len(ledger_import_gate_failures)}, "
+        f"panic_cleanup={len(ledger_panic_failures)})"
     )
 
     # Verify B10 batch recycle handlers delegate expansion & write-gating to expand_batch_recycle_targets.

@@ -391,14 +391,6 @@ Future<void> _ensureVisible(WidgetTester tester, Finder finder) async {
   await tester.pump();
 }
 
-Future<void> _scrollToTop(WidgetTester tester) async {
-  final scrollable = tester.state<ScrollableState>(
-    find.byType(Scrollable).first,
-  );
-  scrollable.position.jumpTo(0);
-  await tester.pumpAndSettle();
-}
-
 void main() {
   testWidgets('导入页精简为短说明，18 列清单与往返限制可展开查看', (tester) async {
     const s = RstarStringsEn();
@@ -1356,26 +1348,6 @@ void main() {
     expect(find.text(s.photoImportConfirmTitle), findsOneWidget);
     await tester.tap(find.widgetWithText(TextButton, s.cancel));
     await tester.pumpAndSettle();
-  });
-
-  testWidgets('保留旧导出图片 ZIP 入口并新增图文包导出入口', (tester) async {
-    const s = RstarStringsEn();
-    final dir = Directory.systemTemp.createTempSync('rstar-io-entry-');
-    addTearDown(() => dir.deleteSync(recursive: true));
-    await _pumpPage(tester, _gateway(tempDir: dir.path));
-    await _scrollTo(tester, find.text(s.photoImportTitle));
-    expect(find.text(s.photoImportTitle), findsOneWidget);
-    await _scrollToTop(tester);
-    await tester.tap(find.text(s.ioTabExport));
-    await tester.pumpAndSettle();
-    expect(find.text(s.exportPhotosZip), findsOneWidget);
-    expect(find.text(s.exportPhotosZipHint), findsOneWidget);
-    expect(
-      s.exportPhotosZipHint,
-      'Photos and manifest only; no entries or mapping',
-    );
-    await _scrollTo(tester, find.text(s.photoExportPackageTitle));
-    expect(find.text(s.photoExportPackageTitle), findsOneWidget);
   });
 
   testWidgets('导出 probe 0 行不调 begin 不写文件，超限显示固定上限文案', (tester) async {

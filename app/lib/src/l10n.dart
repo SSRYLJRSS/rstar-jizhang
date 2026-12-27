@@ -2319,15 +2319,6 @@ abstract class RstarStrings {
   /// 将 CSV/XLSX 行错误稳定键映射为本地化文案；非稳定键原因原样返回。
   String csvRowIssueText(String reason);
 
-  /// 导出图片 ZIP。
-  String get exportPhotosZip;
-
-  /// 导出图片 ZIP 说明。
-  String get exportPhotosZipHint;
-
-  /// 图片 ZIP 完成（N 张）。
-  String exportPhotosZipDone(int files);
-
   /// 导出完成（N 笔）。
   String exportCsvDone(int rows);
 
@@ -2815,6 +2806,66 @@ abstract class RstarStrings {
 
   /// PHOTO_EXPORT_ERR 稳定码 → 本地化主文案。
   String photoExportError(String code);
+
+  // ---- 统一账单包错误（LEDGER_PKG_ERR:<code>） ----
+  String get ledgerPackageErrInvalidZip;
+  String get ledgerPackageErrEncryptedZip;
+  String get ledgerPackageErrUnsafePath;
+  String get ledgerPackageErrDuplicateEntry;
+  String get ledgerPackageErrFileTooLarge;
+  String get ledgerPackageErrTooManyEntries;
+  String get ledgerPackageErrPackageTooLarge;
+  String get ledgerPackageErrCompressionRatio;
+  String get ledgerPackageErrMissingManifest;
+  String get ledgerPackageErrInvalidManifest;
+  String get ledgerPackageErrInvalidPackageLayout;
+  String get ledgerPackageErrPackageVersionUnsupported;
+  String get ledgerPackageErrEmptyPackage;
+  String get ledgerPackageErrMultipleLedgers;
+  String get ledgerPackageErrInvalidPhotosHeader;
+  String get ledgerPackageErrInvalidPhotosRow;
+  String get ledgerPackageErrRowOutOfRange;
+  String get ledgerPackageErrInvalidOrder;
+  String get ledgerPackageErrDuplicateMapping;
+  String get ledgerPackageErrMissingPhoto;
+  String get ledgerPackageErrOrphanPhoto;
+  String get ledgerPackageErrHashMismatch;
+  String get ledgerPackageErrUnsupportedPhotoFormat;
+  String get ledgerPackageErrTooManyPhotos;
+  String get ledgerPackageErrPhotoTooLarge;
+  String get ledgerPackageErrPhotoRowNotAllowed;
+  String get ledgerPackageErrInvalidCurrentGeneration;
+  String get ledgerPackageErrCurrentGenerationChanged;
+  String get ledgerPackageErrPhotoStorageError;
+  String get ledgerPackageErrPreflightStale;
+  String get ledgerPackageErrAccountKindUnresolved;
+  String get ledgerPackageErrBlankFieldUnresolved;
+  String get ledgerPackageErrMissingItemUnresolved;
+  String get ledgerPackageErrMissingItemChoiceInvalid;
+  String get ledgerPackageErrMissingItemAmbiguous;
+  String get ledgerPackageErrCreateNameDuplicate;
+  String get ledgerPackageErrMissingItemConflict;
+  String get ledgerPackageErrCategoryParentUnresolved;
+  String get ledgerPackageErrTooManyMissingItems;
+  String get ledgerPackageErrSkipSelectionInvalid;
+  String get ledgerPackageErrSkipLineNotInvalid;
+  String get ledgerPackageErrSkipGroupIncomplete;
+  String get ledgerPackageErrTooManyInvalidRows;
+  String get ledgerPackageErrNoValidRows;
+  String get ledgerPackageErrSupplementBatchNotFound;
+  String get ledgerPackageErrSupplementBatchModified;
+  String get ledgerPackageErrSupplementTargetHasPhotos;
+  String get ledgerPackageErrInsufficientSpace;
+  String get ledgerPackageErrCanceled;
+  String get ledgerPackageErrNoCurrentBook;
+  String get ledgerPackageErrBookNotFound;
+  String get ledgerPackageErrImportBusy;
+  String get ledgerPackageErrExportBusy;
+  String get ledgerPackageErrSessionNotFound;
+  String get ledgerPackageErrExportLimitExceeded;
+  String get ledgerPackageErrExportedAtMismatch;
+  String get ledgerPackageErrExportWriteError;
+  String get ledgerPackageErrInternalError;
 
   // ---- 3A-1 只读币种展示（历史键；旧组件已按 ADR-0083 删除，保留避免破坏兼容） ----
 
@@ -8084,12 +8135,6 @@ class RstarStringsZh extends RstarStrings {
   }
 
   @override
-  String get exportPhotosZip => '导出图片 ZIP';
-  @override
-  String get exportPhotosZipHint => '仅图片和清单，不含账单或行对应关系';
-  @override
-  String exportPhotosZipDone(int files) => '已导出 $files 张图片';
-  @override
   String exportCsvDone(int rows) => '已导出 $rows 笔';
   @override
   String get importExportFailed => '操作失败';
@@ -8715,6 +8760,125 @@ class RstarStringsZh extends RstarStrings {
     'internal_error' => '导出失败，请稍后重试',
     _ => photoImportExportUnknownError,
   };
+
+  @override
+  String get ledgerPackageErrInvalidZip => '这个文件不是有效的 ZIP 压缩包，无法导入';
+  @override
+  String get ledgerPackageErrEncryptedZip => '不支持带密码的 ZIP 压缩包';
+  @override
+  String get ledgerPackageErrUnsafePath => '包内包含不安全的路径，无法导入';
+  @override
+  String get ledgerPackageErrDuplicateEntry => '包内存在重复的文件条目，无法导入';
+  @override
+  String get ledgerPackageErrFileTooLarge => '包内文件超过大小上限';
+  @override
+  String get ledgerPackageErrTooManyEntries => '包内文件数量超过上限';
+  @override
+  String get ledgerPackageErrPackageTooLarge => '整个包超过大小上限';
+  @override
+  String get ledgerPackageErrCompressionRatio => '包内图片压缩比例异常，已拒绝导入';
+  @override
+  String get ledgerPackageErrMissingManifest => '包内缺少包说明文件，无法导入';
+  @override
+  String get ledgerPackageErrInvalidManifest => '包内说明文件格式不正确';
+  @override
+  String get ledgerPackageErrInvalidPackageLayout => '包内文件结构不符合要求';
+  @override
+  String get ledgerPackageErrPackageVersionUnsupported => '这个包由更高版本生成，当前版本无法导入';
+  @override
+  String get ledgerPackageErrEmptyPackage => '包内没有可导入的账户或流水';
+  @override
+  String get ledgerPackageErrMultipleLedgers => '包内只能包含一份流水表';
+  @override
+  String get ledgerPackageErrInvalidPhotosHeader => '图片清单的表头不正确';
+  @override
+  String get ledgerPackageErrInvalidPhotosRow => '图片清单中有无法识别的行';
+  @override
+  String get ledgerPackageErrRowOutOfRange => '图片清单引用了不存在的流水行';
+  @override
+  String get ledgerPackageErrInvalidOrder => '图片顺序不正确';
+  @override
+  String get ledgerPackageErrDuplicateMapping => '图片清单中有重复的对应关系';
+  @override
+  String get ledgerPackageErrMissingPhoto => '包内缺少清单中列出的图片';
+  @override
+  String get ledgerPackageErrOrphanPhoto => '包内有未在清单中使用的图片';
+  @override
+  String get ledgerPackageErrHashMismatch => '图片内容与清单中的校验值不一致';
+  @override
+  String get ledgerPackageErrUnsupportedPhotoFormat =>
+      '包含不支持的图片格式（仅支持 JPEG、PNG、WebP）';
+  @override
+  String get ledgerPackageErrTooManyPhotos => '图片数量超过单包上限';
+  @override
+  String get ledgerPackageErrPhotoTooLarge => '这张图片超过 8 MB，无法导入';
+  @override
+  String get ledgerPackageErrPhotoRowNotAllowed => '该流水行不允许附带图片';
+  @override
+  String get ledgerPackageErrInvalidCurrentGeneration => '当前照片目录状态异常，请稍后重试';
+  @override
+  String get ledgerPackageErrCurrentGenerationChanged => '照片目录已切换，请重新导入';
+  @override
+  String get ledgerPackageErrPhotoStorageError => '保存图片失败，请检查存储空间后重试';
+  @override
+  String get ledgerPackageErrPreflightStale => '包文件已变化，请重新检查后再导入';
+  @override
+  String get ledgerPackageErrAccountKindUnresolved => '请为缺少类型的账户选择类型';
+  @override
+  String get ledgerPackageErrBlankFieldUnresolved => '请先处理缺少分类或账户的流水';
+  @override
+  String get ledgerPackageErrMissingItemUnresolved => '请先处理缺少的分类、账户或成员';
+  @override
+  String get ledgerPackageErrMissingItemChoiceInvalid => '缺项处理选项无效，请重新选择';
+  @override
+  String get ledgerPackageErrMissingItemAmbiguous => '有多项名称相近，请重新确认';
+  @override
+  String get ledgerPackageErrCreateNameDuplicate => '新建名称与已有项重名，请更换名称';
+  @override
+  String get ledgerPackageErrMissingItemConflict => '缺项处理方式相互冲突，请重新选择';
+  @override
+  String get ledgerPackageErrCategoryParentUnresolved => '请先确定缺少小类的所属大类';
+  @override
+  String get ledgerPackageErrTooManyMissingItems => '缺少的项过多，请先整理后再导入';
+  @override
+  String get ledgerPackageErrSkipSelectionInvalid => '跳过行的选择无效，请重新选择';
+  @override
+  String get ledgerPackageErrSkipLineNotInvalid => '只能跳过有问题的行，请重新选择';
+  @override
+  String get ledgerPackageErrSkipGroupIncomplete => '相关行需要一起跳过，请重新选择';
+  @override
+  String get ledgerPackageErrTooManyInvalidRows => '有问题的行过多，无法一次导入';
+  @override
+  String get ledgerPackageErrNoValidRows => '没有可导入的有效流水';
+  @override
+  String get ledgerPackageErrSupplementBatchNotFound => '找不到与原文件一致的导入批次，无法补图';
+  @override
+  String get ledgerPackageErrSupplementBatchModified => '目标批次已被改动，无法安全补图';
+  @override
+  String get ledgerPackageErrSupplementTargetHasPhotos => '目标批次已有图片，不能覆盖补图';
+  @override
+  String get ledgerPackageErrInsufficientSpace => '可用空间不足，请清理后重试';
+  @override
+  String get ledgerPackageErrCanceled => '已取消';
+  @override
+  String get ledgerPackageErrNoCurrentBook => '请先打开一个账本';
+  @override
+  String get ledgerPackageErrBookNotFound => '找不到当前账本';
+  @override
+  String get ledgerPackageErrImportBusy => '已有导入任务进行中，请稍后再试';
+  @override
+  String get ledgerPackageErrExportBusy => '已有导出任务进行中，请稍后再试';
+  @override
+  String get ledgerPackageErrSessionNotFound => '任务不存在或已过期，请重试';
+  @override
+  String get ledgerPackageErrExportLimitExceeded =>
+      '导出内容超过单包上限，没有生成文件。请减少账目或先补回缺失图片后重试';
+  @override
+  String get ledgerPackageErrExportedAtMismatch => '导出参数已过期，请重新导出';
+  @override
+  String get ledgerPackageErrExportWriteError => '写入导出包失败，请检查可用空间后重试';
+  @override
+  String get ledgerPackageErrInternalError => '导入或导出失败，请稍后重试';
 
   @override
   String get currencyLoading => '加载币种…';
@@ -13465,14 +13629,6 @@ class RstarStringsEn extends RstarStrings {
   }
 
   @override
-  String get exportPhotosZip => 'Export photo ZIP';
-  @override
-  String get exportPhotosZipHint =>
-      'Photos and manifest only; no entries or mapping';
-  @override
-  String exportPhotosZipDone(int files) =>
-      files == 1 ? 'Exported 1 photo' : 'Exported $files photos';
-  @override
   String exportCsvDone(int rows) => 'Exported $rows entries';
   @override
   String get importExportFailed => 'Operation failed';
@@ -14193,6 +14349,178 @@ class RstarStringsEn extends RstarStrings {
     'internal_error' => 'Export failed. Please try again later.',
     _ => photoImportExportUnknownError,
   };
+
+  @override
+  String get ledgerPackageErrInvalidZip =>
+      'This file is not a valid ZIP archive and cannot be imported.';
+  @override
+  String get ledgerPackageErrEncryptedZip =>
+      'Password-protected ZIP archives are not supported.';
+  @override
+  String get ledgerPackageErrUnsafePath =>
+      'The package contains an unsafe path and cannot be imported.';
+  @override
+  String get ledgerPackageErrDuplicateEntry =>
+      'The package contains duplicate file entries and cannot be imported.';
+  @override
+  String get ledgerPackageErrFileTooLarge =>
+      'A file in the package exceeds the size limit.';
+  @override
+  String get ledgerPackageErrTooManyEntries =>
+      'The package contains too many files.';
+  @override
+  String get ledgerPackageErrPackageTooLarge =>
+      'The package exceeds the size limit.';
+  @override
+  String get ledgerPackageErrCompressionRatio =>
+      'An image in the package has an abnormal compression ratio, so the import was rejected.';
+  @override
+  String get ledgerPackageErrMissingManifest =>
+      'The package is missing its description file and cannot be imported.';
+  @override
+  String get ledgerPackageErrInvalidManifest =>
+      'The package description file is invalid.';
+  @override
+  String get ledgerPackageErrInvalidPackageLayout =>
+      'The package layout is not supported.';
+  @override
+  String get ledgerPackageErrPackageVersionUnsupported =>
+      'This package was created by a newer version and cannot be imported.';
+  @override
+  String get ledgerPackageErrEmptyPackage =>
+      'The package contains no accounts or entries to import.';
+  @override
+  String get ledgerPackageErrMultipleLedgers =>
+      'The package may contain only one entries table.';
+  @override
+  String get ledgerPackageErrInvalidPhotosHeader =>
+      'The photo list has an invalid header.';
+  @override
+  String get ledgerPackageErrInvalidPhotosRow =>
+      'The photo list contains a row that could not be read.';
+  @override
+  String get ledgerPackageErrRowOutOfRange =>
+      'The photo list references an entry that does not exist.';
+  @override
+  String get ledgerPackageErrInvalidOrder => 'The photo order is invalid.';
+  @override
+  String get ledgerPackageErrDuplicateMapping =>
+      'The photo list contains duplicate mappings.';
+  @override
+  String get ledgerPackageErrMissingPhoto =>
+      'A photo listed in the package is missing.';
+  @override
+  String get ledgerPackageErrOrphanPhoto =>
+      'The package contains photos that are not used in the list.';
+  @override
+  String get ledgerPackageErrHashMismatch =>
+      'A photo does not match the checksum in the photo list.';
+  @override
+  String get ledgerPackageErrUnsupportedPhotoFormat =>
+      'The package contains an unsupported photo format (JPEG, PNG, and WebP only).';
+  @override
+  String get ledgerPackageErrTooManyPhotos =>
+      'The package contains too many photos.';
+  @override
+  String get ledgerPackageErrPhotoTooLarge =>
+      'This photo is over 8 MB and cannot be imported.';
+  @override
+  String get ledgerPackageErrPhotoRowNotAllowed =>
+      'Photos are not allowed on this entry.';
+  @override
+  String get ledgerPackageErrInvalidCurrentGeneration =>
+      'The current photo folder is invalid. Please try again later.';
+  @override
+  String get ledgerPackageErrCurrentGenerationChanged =>
+      'The photo folder changed. Please import again.';
+  @override
+  String get ledgerPackageErrPhotoStorageError =>
+      'Could not save photos. Check available storage and try again.';
+  @override
+  String get ledgerPackageErrPreflightStale =>
+      'The package file changed. Check it again before importing.';
+  @override
+  String get ledgerPackageErrAccountKindUnresolved =>
+      'Choose a type for each account that is missing one.';
+  @override
+  String get ledgerPackageErrBlankFieldUnresolved =>
+      'Resolve the entries that are missing a category or account first.';
+  @override
+  String get ledgerPackageErrMissingItemUnresolved =>
+      'Resolve the missing categories, accounts, or members first.';
+  @override
+  String get ledgerPackageErrMissingItemChoiceInvalid =>
+      'The choice for a missing item is invalid. Please choose again.';
+  @override
+  String get ledgerPackageErrMissingItemAmbiguous =>
+      'Several items have similar names. Please confirm again.';
+  @override
+  String get ledgerPackageErrCreateNameDuplicate =>
+      'The new name conflicts with an existing item. Try another name.';
+  @override
+  String get ledgerPackageErrMissingItemConflict =>
+      'The choices for missing items conflict. Please choose again.';
+  @override
+  String get ledgerPackageErrCategoryParentUnresolved =>
+      'Choose the parent category for the missing subcategory first.';
+  @override
+  String get ledgerPackageErrTooManyMissingItems =>
+      'There are too many missing items. Clean them up before importing.';
+  @override
+  String get ledgerPackageErrSkipSelectionInvalid =>
+      'The skipped rows selection is invalid. Please choose again.';
+  @override
+  String get ledgerPackageErrSkipLineNotInvalid =>
+      'Only rows with problems can be skipped. Please choose again.';
+  @override
+  String get ledgerPackageErrSkipGroupIncomplete =>
+      'Related rows must be skipped together. Please choose again.';
+  @override
+  String get ledgerPackageErrTooManyInvalidRows =>
+      'There are too many problem rows to import at once.';
+  @override
+  String get ledgerPackageErrNoValidRows =>
+      'There are no valid entries to import.';
+  @override
+  String get ledgerPackageErrSupplementBatchNotFound =>
+      'No matching import batch was found for this file, so photos cannot be added.';
+  @override
+  String get ledgerPackageErrSupplementBatchModified =>
+      'The target batch was changed, so photos cannot be safely added.';
+  @override
+  String get ledgerPackageErrSupplementTargetHasPhotos =>
+      'The target batch already has photos and cannot be overwritten.';
+  @override
+  String get ledgerPackageErrInsufficientSpace =>
+      'Not enough free space. Free up space and try again.';
+  @override
+  String get ledgerPackageErrCanceled => 'Canceled.';
+  @override
+  String get ledgerPackageErrNoCurrentBook => 'Open a book first.';
+  @override
+  String get ledgerPackageErrBookNotFound =>
+      'The current book could not be found.';
+  @override
+  String get ledgerPackageErrImportBusy =>
+      'An import is already in progress. Try again later.';
+  @override
+  String get ledgerPackageErrExportBusy =>
+      'An export is already in progress. Try again later.';
+  @override
+  String get ledgerPackageErrSessionNotFound =>
+      'The task does not exist or has expired. Please try again.';
+  @override
+  String get ledgerPackageErrExportLimitExceeded =>
+      'The export exceeds the package limit and no file was created. Reduce items or restore missing photos and try again.';
+  @override
+  String get ledgerPackageErrExportedAtMismatch =>
+      'The export settings are out of date. Please export again.';
+  @override
+  String get ledgerPackageErrExportWriteError =>
+      'Could not write the export package. Check available storage and try again.';
+  @override
+  String get ledgerPackageErrInternalError =>
+      'Import or export failed. Please try again later.';
 
   @override
   String get currencyLoading => 'Loading currency…';

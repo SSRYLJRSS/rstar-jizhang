@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `account_row_of`, `aggregate_expense_by_day`, `aggregate_expense_by_group`, `aggregate_expense_by_month`, `aggregate_summary`, `app_info_of_book`, `app_info_of`, `apply_counterparty_on`, `apply_detail_options_on`, `apply_extra_amounts_on`, `auto_apps_on`, `auto_settings_on`, `auto_settings_window_on`, `backup_dto`, `budget_bindings`, `budget_row_of`, `budget_spent_cents`, `bump_db_epoch_before_restore`, `chart_summary_on`, `check_detail_split_merge_restore_guard`, `close_global_conn_for_rescue`, `collect_photo_files`, `collect_photo_removal_ops`, `collect_rules_for_backup`, `confirm_pre_detail_inner`, `confirm_pre_detail_on`, `confirm_pre_details_on`, `copy_details_on`, `copy_templates_to_book_on`, `create_expense_on`, `create_income_on`, `create_loan_on`, `create_transfer_on`, `credit_fee_progress_on`, `currency_codes`, `currency_dto_of`, `current_book_id`, `current_photos`, `current_rules_dir`, `cycle_fields_checked`, `cycle_row_of`, `day_groups_on`, `day_groups_range_on`, `delete_currency_on`, `delete_cycle_v2_on`, `delete_detail_refund_on`, `detail_dto_of`, `detail_dtos`, `detail_link_book_id`, `ensure_account`, `ensure_category_group`, `ensure_category`, `ensure_deletable_details`, `ensure_detail_refs_in_book_keeping`, `ensure_detail_refs_in_book`, `ensure_link`, `ensure_no_target_for_single_leg`, `ensure_recycle_row_deleted`, `ensure_recycle_target_writable`, `ensure_transfer_error_prefix`, `execute_cycle_early_on`, `expand_batch_recycle_targets`, `expand_transfer_rows`, `expense_trend_windows_on`, `format_cents_for_decimals`, `format_cents`, `get_auto_disabled_apps_on`, `get_config_on`, `get_detail_on`, `hide_system_bills`, `home_summary_on`, `home_summary_window_on`, `import_report_dto`, `insert_account_on`, `insert_book_on`, `insert_budget_in_month_on`, `insert_budget_on`, `insert_category_on`, `insert_cycle_on`, `insert_group_on`, `insert_manual_on`, `insert_member_on`, `insert_template_from_detail_on`, `inspect_categories_on`, `inspect_db_candidate`, `inspect_ledger_internal`, `install_open_connection`, `install_rescued_connection`, `limit_for_kind`, `list_accounts_full_on`, `list_accounts_on`, `list_auto_details_on`, `list_books_on`, `list_budgets_on`, `list_budgets_range_on`, `list_categories_by_group_on`, `list_category_styles_on`, `list_category_tree_on`, `list_combo_parts_on`, `list_currencies_on`, `list_cycles_on`, `list_deleted_ids_for_tab`, `list_detail_links_on`, `list_detail_refunds_on`, `list_groups_on`, `list_import_batches_on`, `list_members_on`, `list_pre_details_on`, `list_recent_on`, `list_recycle_on`, `list_shared_limits_on`, `list_templates_on`, `list_wait_reimburse_on`, `list_wait_reimburse_page_on`, `live_migration_preview`, `map_photo_copy_error`, `map_rstar_bridge_error`, `map_rstar_error`, `member_err`, `merge_details_on`, `migrate_live_db`, `migration_err`, `month_text_of`, `move_category_on`, `move_cycle_on`, `move_group_on`, `move_plan`, `new`, `next_window_start`, `normalize_address`, `normalize_photos_json`, `normalize_rescue_storage_error`, `normalize_rule_error_message`, `now_filename`, `pending_app_info`, `photo_count_of`, `photo_sync_db_path`, `preview_dto_from`, `purge_recycle_batch_on`, `purge_recycle_detail_in_tx`, `purge_recycle_on`, `read_managed_file_for_backup`, `read_sidecar`, `rebuild_snapshot_after_recovery`, `recalc_accounts_checked`, `recent_remarks_on`, `recheck_schema_v13_guards`, `reconcile_account_on`, `reconcile_account_v2_on`, `record_explicit_photo_removals`, `recover_restore_on_open`, `recycle_target_book_id`, `refund_difference_of`, `rename_category_on`, `rename_group_on`, `reorder_accounts_on`, `reorder_categories_on`, `reorder_groups_on`, `require_rules_dir`, `rescue_err`, `resolve_category_name`, `restore_recycle_batch_on`, `restore_recycle_detail_in_tx`, `restore_recycle_on`, `retry_cycle_on`, `row_sign`, `rstar_paths`, `rule_err`, `rule_slot_error`, `run_due_cycles_on`, `run_family_cycle_on`, `run_v12_to_v13_upgrade_body`, `save_account_full_on`, `save_currency_on`, `save_cycle_v2_on`, `save_detail_combo_on`, `save_detail_full_on`, `save_detail_refund_on`, `save_family_cycle_on`, `save_installment_plan_on`, `save_template_on`, `search_details_page_on`, `search_filter_of`, `seed_if_empty`, `set_auto_app_enabled_on`, `set_auto_app_keys_enabled_on`, `set_auto_settings_on`, `set_bx_state_on`, `set_category_style_on`, `set_config_on`, `set_currency_rate_on`, `set_cycle_enabled_on`, `set_detail_photos_on`, `set_details_checked_on`, `set_details_remark_batch_on`, `set_member_avatar_on`, `sidecar_from_json`, `sidecar_path`, `sidecar_to_json`, `silent_upgrade_v12_to_v13_holding_guard`, `silent_upgrade_zero_change_holding_guard`, `soft_delete_account_on`, `soft_delete_book_on`, `soft_delete_budget_on`, `soft_delete_category_items_on`, `soft_delete_category_on`, `soft_delete_combo_on`, `soft_delete_cycle_on`, `soft_delete_detail_on`, `soft_delete_details_on`, `soft_delete_group_on`, `soft_delete_member_on`, `split_detail_on`, `switch_book_on`, `template_dto_of`, `today_window`, `transfer_budget_on`, `transfer_details_to_book_on`, `transfer_err`, `undo_reconcile_on`, `unique_target_name_map`, `update_account_on`, `update_book_icon_on`, `update_book_on`, `update_budget_on`, `update_cycle_on`, `update_detail_on_impl`, `update_detail_on`, `update_details_batch_on`, `update_member_on`, `validate_ledger_staging`, `validate_scope1_internal_tabs`, `wall_clock_ms`, `weekday_index_from_days`, `with_conn_locked`, `with_conn`, `write_detail_snapshot`, `write_sidecar`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BackupRules`, `DbRestoreInspect`, `ExpandedTransferGroup`, `ExpandedTransferRow`, `ExpandedTransfer`, `LedgerInspectInternal`, `LiveMigrationPreview`, `PendingSidecar`, `TransferTargetMaps`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 /// 扫描数据库救援候选（A17 / ADR-0087；响应脱敏不含绝对路径）。
 Future<DbRescueInfoDto> inspectDbRescue({required String dir}) =>
@@ -1329,16 +1329,87 @@ Future<PhotoExportProgressDto> photoExportPoll({
 Future<bool> photoExportCancel({required PlatformInt64 sessionId}) =>
     RustLib.instance.api.crateApiPhotoExportCancel(sessionId: sessionId);
 
-/// 把某账本照片目录打包为 ZIP（含 manifest.csv）。
-Future<PhotoZipDto> exportPhotosZip({
-  required PlatformInt64 bookId,
-  required String bookDir,
-  required String outPath,
-}) => RustLib.instance.api.crateApiExportPhotosZip(
-  bookId: bookId,
-  bookDir: bookDir,
-  outPath: outPath,
+/// 只读预检统一账单包（当前账本；不写文件/DB，不取写门）。
+Future<LedgerPackagePreflightDto> ledgerPackagePreflight({
+  required String path,
+  required PlatformInt64 nowMs,
+  required PlatformInt64 utcOffsetMs,
+}) => RustLib.instance.api.crateApiLedgerPackagePreflight(
+  path: path,
+  nowMs: nowMs,
+  utcOffsetMs: utcOffsetMs,
 );
+
+/// 开始统一账单包导入或补图会话（worker 单写门短事务落位）。
+Future<LedgerPackageImportSessionDto> ledgerPackageImportBegin({
+  required String path,
+  required String sourceFileName,
+  required String photoRoot,
+  required PlatformInt64 nowMs,
+  required PlatformInt64 utcOffsetMs,
+  required PlatformInt64 availableBytes,
+  required LedgerPackageImportPlanDto plan,
+}) => RustLib.instance.api.crateApiLedgerPackageImportBegin(
+  path: path,
+  sourceFileName: sourceFileName,
+  photoRoot: photoRoot,
+  nowMs: nowMs,
+  utcOffsetMs: utcOffsetMs,
+  availableBytes: availableBytes,
+  plan: plan,
+);
+
+/// 查询统一账单包导入会话进度与结果。
+Future<LedgerPackageImportProgressDto> ledgerPackageImportPoll({
+  required PlatformInt64 sessionId,
+}) =>
+    RustLib.instance.api.crateApiLedgerPackageImportPoll(sessionId: sessionId);
+
+/// 请求取消统一账单包导入会话（非阻塞）。
+Future<bool> ledgerPackageImportCancel({required PlatformInt64 sessionId}) =>
+    RustLib.instance.api.crateApiLedgerPackageImportCancel(
+      sessionId: sessionId,
+    );
+
+/// 只读预检统一账单包导出（不写文件/不 spawn/不取写门）。
+Future<LedgerPackageExportProbeDto> ledgerPackageExportProbe({
+  required PlatformInt64 bookId,
+  required PlatformInt64 utcOffsetMs,
+  required PlatformInt64 exportedAtMs,
+}) => RustLib.instance.api.crateApiLedgerPackageExportProbe(
+  bookId: bookId,
+  utcOffsetMs: utcOffsetMs,
+  exportedAtMs: exportedAtMs,
+);
+
+/// 开始统一账单包导出会话（锁外写 `out_path.part`，完成后原子落位）。
+Future<LedgerPackageExportSessionDto> ledgerPackageExportBegin({
+  required PlatformInt64 bookId,
+  required PlatformInt64 utcOffsetMs,
+  required PlatformInt64 exportedAtMs,
+  required String photoRoot,
+  required String outPath,
+  required PlatformInt64 availableBytes,
+}) => RustLib.instance.api.crateApiLedgerPackageExportBegin(
+  bookId: bookId,
+  utcOffsetMs: utcOffsetMs,
+  exportedAtMs: exportedAtMs,
+  photoRoot: photoRoot,
+  outPath: outPath,
+  availableBytes: availableBytes,
+);
+
+/// 查询统一账单包导出会话进度与结果（不等待 worker/DB/锁）。
+Future<LedgerPackageExportProgressDto> ledgerPackageExportPoll({
+  required PlatformInt64 sessionId,
+}) =>
+    RustLib.instance.api.crateApiLedgerPackageExportPoll(sessionId: sessionId);
+
+/// 请求取消统一账单包导出会话（非阻塞，仅 Running→Canceling）。
+Future<bool> ledgerPackageExportCancel({required PlatformInt64 sessionId}) =>
+    RustLib.instance.api.crateApiLedgerPackageExportCancel(
+      sessionId: sessionId,
+    );
 
 /// 最近导入批次（含已撤销；按时间倒序）。
 Future<List<ImportBatchDto>> listImportBatches({
@@ -7207,6 +7278,893 @@ class LedgerMetaDto {
           missingPhotoKeys == other.missingPhotoKeys;
 }
 
+/// 用户为缺类型账户行指定的类型（0..7）。
+class LedgerPackageAccountKindOverrideDto {
+  /// 账户名称。
+  final String name;
+
+  /// 账户类型 0..7。
+  final PlatformInt64 kind;
+
+  const LedgerPackageAccountKindOverrideDto({
+    required this.name,
+    required this.kind,
+  });
+
+  @override
+  int get hashCode => name.hashCode ^ kind.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LedgerPackageAccountKindOverrideDto &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          kind == other.kind;
+}
+
+/// 统一包缺大类/缺账户待确认项。
+class LedgerPackageBlankFieldItemDto {
+  /// `"group"` 或 `"account"`。
+  final String kind;
+
+  /// 大类为账单类型 0..3；账户固定 0。
+  final PlatformInt64 detailType;
+
+  /// 受影响数据行数。
+  final PlatformInt64 affectedRows;
+
+  /// 受影响行号样本（升序，最多 20 条）。
+  final Int64List sampleLines;
+
+  const LedgerPackageBlankFieldItemDto({
+    required this.kind,
+    required this.detailType,
+    required this.affectedRows,
+    required this.sampleLines,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      detailType.hashCode ^
+      affectedRows.hashCode ^
+      sampleLines.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LedgerPackageBlankFieldItemDto &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          detailType == other.detailType &&
+          affectedRows == other.affectedRows &&
+          sampleLines == other.sampleLines;
+}
+
+/// 统一包缺大类/缺账户的用户确认选择。
+class LedgerPackageBlankFieldResolutionDto {
+  /// `"group"` 或 `"account"`。
+  final String kind;
+
+  /// 大类为账单类型 0..3；账户固定 0。
+  final PlatformInt64 detailType;
+
+  /// `"map_existing"`、`"create"` 或 `"skip"`。
+  final String action;
+
+  /// `map_existing` 的既有项 id；其余为 0。
+  final PlatformInt64 existingId;
+
+  /// `create` 的新建名称。
+  final String createName;
+
+  /// 新建账户类型 0..7。
+  final PlatformInt64 createAccountType;
+
+  /// 新建图标。
+  final String createIcon;
+
+  const LedgerPackageBlankFieldResolutionDto({
+    required this.kind,
+    required this.detailType,
+    required this.action,
+    required this.existingId,
+    required this.createName,
+    required this.createAccountType,
+    required this.createIcon,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      detailType.hashCode ^
+      action.hashCode ^
+      existingId.hashCode ^
+      createName.hashCode ^
+      createAccountType.hashCode ^
+      createIcon.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LedgerPackageBlankFieldResolutionDto &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          detailType == other.detailType &&
+          action == other.action &&
+          existingId == other.existingId &&
+          createName == other.createName &&
+          createAccountType == other.createAccountType &&
+          createIcon == other.createIcon;
+}
+
+/// 统一账单包转换审计段（`manifest.json.conversion`，仅统一包 `kind="import"` 可选）。
+class LedgerPackageConversionDto {
+  /// 转换工具版本。
+  final String toolVersion;
+
+  /// 源数据类型标识。
+  final String sourceKind;
+
+  /// 源文件 SHA-256（64 位小写 hex）。
+  final String sourceFileSha256;
+
+  /// 转换阶段声明的缺失字段枚举。
+  final List<String> missingFieldsDeclared;
+
+  /// 仅确定性归一计数。
+  final PlatformInt64 inferredCount;
+
+  /// 被排除的源行数。
+  final PlatformInt64 excludedRowsCount;
+
+  const LedgerPackageConversionDto({
+    required this.toolVersion,
+    required this.sourceKind,
+    required this.sourceFileSha256,
+    required this.missingFieldsDeclared,
+    required this.inferredCount,
+    required this.excludedRowsCount,
+  });
+
+  @override
+  int get hashCode =>
+      toolVersion.hashCode ^
+      sourceKind.hashCode ^
+      sourceFileSha256.hashCode ^
+      missingFieldsDeclared.hashCode ^
+      inferredCount.hashCode ^
+      excludedRowsCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LedgerPackageConversionDto &&
+          runtimeType == other.runtimeType &&
+          toolVersion == other.toolVersion &&
+          sourceKind == other.sourceKind &&
+          sourceFileSha256 == other.sourceFileSha256 &&
+          missingFieldsDeclared == other.missingFieldsDeclared &&
+          inferredCount == other.inferredCount &&
+          excludedRowsCount == other.excludedRowsCount;
+}
+
+/// 统一账单包导出预检结果。
+class LedgerPackageExportProbeDto {
+  /// 回显入参 `exported_at_ms`。
+  final PlatformInt64 exportedAtMs;
+
+  /// 存活账户数。
+  final PlatformInt64 accountRows;
+
+  /// 业务流水行数。
+  final PlatformInt64 ledgerRows;
+
+  /// 账单格式 `standard-ledger-v1/v2`。
+  final String ledgerFormat;
+
+  /// 触发 v2 的稳定原因。
+  final List<String> v2Reasons;
+
+  /// 预检 warning 码。
+  final List<String> warnings;
+
+  /// 有效图片引用数。
+  final PlatformInt64 referencedPhotos;
+
+  /// 可随包图片数。
+  final PlatformInt64 includedPhotos;
+
+  /// 缺图跳过数。
+  final PlatformInt64 missingPhotos;
+
+  /// 不可打包跳过数。
+  final PlatformInt64 unsupportedPhotos;
+
+  /// 损坏或非法引用跳过数。
+  final PlatformInt64 invalidRefs;
+
+  /// `accounts.csv` 最终字节数。
+  final PlatformInt64 accountsCsvBytes;
+
+  /// `ledger.csv` 最终字节数。
+  final PlatformInt64 ledgerCsvBytes;
+
+  /// 随包图片原始字节合计。
+  final PlatformInt64 includedPhotoBytes;
+
+  /// `manifest.json` 最终字节数。
+  final PlatformInt64 manifestBytes;
+
+  /// 导出所需空间（账户/账单/图片/清单字节 + 8 MiB）。
+  final PlatformInt64 requiredExportBytes;
+
+  const LedgerPackageExportProbeDto({
+    required this.exportedAtMs,
+    required this.accountRows,
+    required this.ledgerRows,
+    required this.ledgerFormat,
+    required this.v2Reasons,
+    required this.warnings,
+    required this.referencedPhotos,
+    required this.includedPhotos,
+    required this.missingPhotos,
+    required this.unsupportedPhotos,
+    required this.invalidRefs,
+    required this.accountsCsvBytes,
+    required this.ledgerCsvBytes,
+    required this.includedPhotoBytes,
+    required this.manifestBytes,
+    required this.requiredExportBytes,
+  });
+
+  @override
+  int get hashCode =>
+      exportedAtMs.hashCode ^
+      accountRows.hashCode ^
+      ledgerRows.hashCode ^
+      ledgerFormat.hashCode ^
+      v2Reasons.hashCode ^
+      warnings.hashCode ^
+      referencedPhotos.hashCode ^
+      includedPhotos.hashCode ^
+      missingPhotos.hashCode ^
+      unsupportedPhotos.hashCode ^
+      invalidRefs.hashCode ^
+      accountsCsvBytes.hashCode ^
+      ledgerCsvBytes.hashCode ^
+      includedPhotoBytes.hashCode ^
+      manifestBytes.hashCode ^
+      requiredExportBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LedgerPackageExportProbeDto &&
+          runtimeType == other.runtimeType &&
+          exportedAtMs == other.exportedAtMs &&
+          accountRows == other.accountRows &&
+          ledgerRows == other.ledgerRows &&
+          ledgerFormat == other.ledgerFormat &&
+          v2Reasons == other.v2Reasons &&
+          warnings == other.warnings &&
+          referencedPhotos == other.referencedPhotos &&
+          includedPhotos == other.includedPhotos &&
+          missingPhotos == other.missingPhotos &&
+          unsupportedPhotos == other.unsupportedPhotos &&
+          invalidRefs == other.invalidRefs &&
+          accountsCsvBytes == other.accountsCsvBytes &&
+          ledgerCsvBytes == other.ledgerCsvBytes &&
+          includedPhotoBytes == other.includedPhotoBytes &&
+          manifestBytes == other.manifestBytes &&
+          requiredExportBytes == other.requiredExportBytes;
+}
+
+/// 统一账单包导出进度快照。
+class LedgerPackageExportProgressDto {
+  /// 当前会话状态。
+  final PhotoExportStateDto state;
+
+  /// 已处理图片数。
+  final PlatformInt64 processedPhotos;
+
+  /// 随包图片总数。
+  final PlatformInt64 totalPhotos;
+
+  /// 已处理账单数据行数。
+  final PlatformInt64 processedRows;
+
+  /// 账单数据行总数。
+  final PlatformInt64 totalRows;
+
+  /// 完成时的导出报告。
+  final LedgerPackageExportReportDto? result;
+
+  /// 失败/取消时的稳定错误码。
+  final String? errorCode;
+
+  const LedgerPackageExportProgressDto({
+    required this.state,
+    required this.processedPhotos,
+    required this.totalPhotos,
+    required this.processedRows,
+    required this.totalRows,
+    this.result,
+    this.errorCode,
+  });
+
+  @override
+  int get hashCode =>
+      state.hashCode ^
+      processedPhotos.hashCode ^
+      totalPhotos.hashCode ^
+      processedRows.hashCode ^
+      totalRows.hashCode ^
+      result.hashCode ^
+      errorCode.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LedgerPackageExportProgressDto &&
+          runtimeType == other.runtimeType &&
+          state == other.state &&
+          processedPhotos == other.processedPhotos &&
+          totalPhotos == other.totalPhotos &&
+          processedRows == other.processedRows &&
+          totalRows == other.totalRows &&
+          result == other.result &&
+          errorCode == other.errorCode;
+}
+
+/// 统一账单包导出成功报告。
+class LedgerPackageExportReportDto {
+  /// 最终 ZIP 路径。
+  final String path;
+
+  /// 存活账户数。
+  final PlatformInt64 accountRows;
+
+  /// 业务流水行数。
+  final PlatformInt64 ledgerRows;
+
+  /// 账单格式 `standard-ledger-v1/v2`。
+  final String ledgerFormat;
+
+  /// 随包图片数。
+  final PlatformInt64 photosIncluded;
+
+  /// 随包图片原始字节合计。
+  final PlatformInt64 photoBytes;
+
+  /// 缺图跳过数。
+  final PlatformInt64 photosSkippedMissing;
+
+  /// 不可打包跳过数。
+  final PlatformInt64 photosSkippedUnsupported;
+
+  /// 损坏或非法引用跳过数。
+  final PlatformInt64 photosSkippedInvalid;
+
+  /// 缺图清单。
+  final List<PhotoExportSkippedPhotoDto> missingPhotos;
+
+  /// 不可打包清单。
+  final List<PhotoExportSkippedPhotoDto> unsupportedPhotos;
+
+  /// 损坏或非法引用清单。
+  final List<PhotoExportSkippedPhotoDto> invalidRefs;
+
+  const LedgerPackageExportReportDto({
+    required this.path,
+    required this.accountRows,
+    required this.ledgerRows,
+    required this.ledgerFormat,
+    required this.photosIncluded,
+    required this.photoBytes,
+    required this.photosSkippedMissing,
+    required this.photosSkippedUnsupported,
+    required this.photosSkippedInvalid,
+    required this.missingPhotos,
+    required this.unsupportedPhotos,
+    required this.invalidRefs,
+  });
+
+  @override
+  int get hashCode =>
+      path.hashCode ^
+      accountRows.hashCode ^
+      ledgerRows.hashCode ^
+      ledgerFormat.hashCode ^
+      photosIncluded.hashCode ^
+      photoBytes.hashCode ^
+      photosSkippedMissing.hashCode ^
+      photosSkippedUnsupported.hashCode ^
+      photosSkippedInvalid.hashCode ^
+      missingPhotos.hashCode ^
+      unsupportedPhotos.hashCode ^
+      invalidRefs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LedgerPackageExportReportDto &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          accountRows == other.accountRows &&
+          ledgerRows == other.ledgerRows &&
+          ledgerFormat == other.ledgerFormat &&
+          photosIncluded == other.photosIncluded &&
+          photoBytes == other.photoBytes &&
+          photosSkippedMissing == other.photosSkippedMissing &&
+          photosSkippedUnsupported == other.photosSkippedUnsupported &&
+          photosSkippedInvalid == other.photosSkippedInvalid &&
+          missingPhotos == other.missingPhotos &&
+          unsupportedPhotos == other.unsupportedPhotos &&
+          invalidRefs == other.invalidRefs;
+}
+
+/// 统一账单包导出会话信息。
+class LedgerPackageExportSessionDto {
+  /// 会话编号。
+  final PlatformInt64 sessionId;
+
+  const LedgerPackageExportSessionDto({required this.sessionId});
+
+  @override
+  int get hashCode => sessionId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LedgerPackageExportSessionDto &&
+          runtimeType == other.runtimeType &&
+          sessionId == other.sessionId;
+}
+
+/// 统一账单包导入确认计划。
+class LedgerPackageImportPlanDto {
+  /// 预检时的整个包文件 SHA-256。
+  final String expectedSourceSha256;
+
+  /// 新导入或补图模式。
+  final PhotoImportModeDto mode;
+
+  /// 重复指纹是否作为新批次导入。
+  final bool allowDuplicate;
+
+  /// 已有账户显式更新名单。
+  final List<String> updateExistingAccountNames;
+
+  /// 缺类型账户的类型选择。
+  final List<LedgerPackageAccountKindOverrideDto> accountKindOverrides;
+
+  /// 缺项确认。
+  final List<ImportItemResolutionDto> itemResolutions;
+
+  /// 缺大类/缺账户确认。
+  final List<LedgerPackageBlankFieldResolutionDto> blankFieldResolutions;
+
+  /// 用户确认跳过的坏行（物理行号升序）。
+  final Int64List skippedLines;
+
+  const LedgerPackageImportPlanDto({
+    required this.expectedSourceSha256,
+    required this.mode,
+    required this.allowDuplicate,
+    required this.updateExistingAccountNames,
+    required this.accountKindOverrides,
+    required this.itemResolutions,
+    required this.blankFieldResolutions,
+    required this.skippedLines,
+  });
+
+  @override
+  int get hashCode =>
+      expectedSourceSha256.hashCode ^
+      mode.hashCode ^
+      allowDuplicate.hashCode ^
+      updateExistingAccountNames.hashCode ^
+      accountKindOverrides.hashCode ^
+      itemResolutions.hashCode ^
+      blankFieldResolutions.hashCode ^
+      skippedLines.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LedgerPackageImportPlanDto &&
+          runtimeType == other.runtimeType &&
+          expectedSourceSha256 == other.expectedSourceSha256 &&
+          mode == other.mode &&
+          allowDuplicate == other.allowDuplicate &&
+          updateExistingAccountNames == other.updateExistingAccountNames &&
+          accountKindOverrides == other.accountKindOverrides &&
+          itemResolutions == other.itemResolutions &&
+          blankFieldResolutions == other.blankFieldResolutions &&
+          skippedLines == other.skippedLines;
+}
+
+/// 统一账单包导入进度快照。
+class LedgerPackageImportProgressDto {
+  /// 当前会话状态。
+  final PhotoImportStateDto state;
+
+  /// 已处理图片数。
+  final PlatformInt64 processedPhotos;
+
+  /// 随包图片总数。
+  final PlatformInt64 totalPhotos;
+
+  /// 已处理账单数据行数。
+  final PlatformInt64 processedRows;
+
+  /// 账单数据行总数。
+  final PlatformInt64 totalRows;
+
+  /// 完成时的导入报告。
+  final LedgerPackageImportReportDto? result;
+
+  /// 失败/取消时的稳定错误码。
+  final String? errorCode;
+
+  const LedgerPackageImportProgressDto({
+    required this.state,
+    required this.processedPhotos,
+    required this.totalPhotos,
+    required this.processedRows,
+    required this.totalRows,
+    this.result,
+    this.errorCode,
+  });
+
+  @override
+  int get hashCode =>
+      state.hashCode ^
+      processedPhotos.hashCode ^
+      totalPhotos.hashCode ^
+      processedRows.hashCode ^
+      totalRows.hashCode ^
+      result.hashCode ^
+      errorCode.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LedgerPackageImportProgressDto &&
+          runtimeType == other.runtimeType &&
+          state == other.state &&
+          processedPhotos == other.processedPhotos &&
+          totalPhotos == other.totalPhotos &&
+          processedRows == other.processedRows &&
+          totalRows == other.totalRows &&
+          result == other.result &&
+          errorCode == other.errorCode;
+}
+
+/// 统一账单包导入报告。
+class LedgerPackageImportReportDto {
+  /// 本次新建账户数。
+  final PlatformInt64 accountsCreated;
+
+  /// 本次显式更新账户数。
+  final PlatformInt64 accountsUpdated;
+
+  /// 既有账户默认保持数。
+  final PlatformInt64 accountsKept;
+
+  /// 账单导入报告（仅账户包或补图为 None）。
+  final ImportReportDto? ledgerReport;
+
+  /// 缺项确认新建账户数。
+  final PlatformInt64 createdAccounts;
+
+  /// 缺项确认新建大类数。
+  final PlatformInt64 createdGroups;
+
+  /// 缺项确认新建小类数。
+  final PlatformInt64 createdCategories;
+
+  /// 缺项确认新建成员数。
+  final PlatformInt64 createdMembers;
+
+  /// 成功挂接的图片引用数。
+  final PlatformInt64 photosLinked;
+
+  /// 本次新写入的唯一图片文件数。
+  final PlatformInt64 photosWritten;
+
+  /// 复用既有唯一图片文件数。
+  final PlatformInt64 photosReused;
+
+  /// 导入模式。
+  final PhotoImportModeDto mode;
+
+  /// 新导入等于导入行数；补图等于被追加图片引用的明细行数。
+  final PlatformInt64 affectedRows;
+
+  /// 补图目标批次 id。
+  final PlatformInt64 supplementedBatchId;
+
+  /// 补图操作 id。
+  final PlatformInt64 supplementId;
+
+  const LedgerPackageImportReportDto({
+    required this.accountsCreated,
+    required this.accountsUpdated,
+    required this.accountsKept,
+    this.ledgerReport,
+    required this.createdAccounts,
+    required this.createdGroups,
+    required this.createdCategories,
+    required this.createdMembers,
+    required this.photosLinked,
+    required this.photosWritten,
+    required this.photosReused,
+    required this.mode,
+    required this.affectedRows,
+    required this.supplementedBatchId,
+    required this.supplementId,
+  });
+
+  @override
+  int get hashCode =>
+      accountsCreated.hashCode ^
+      accountsUpdated.hashCode ^
+      accountsKept.hashCode ^
+      ledgerReport.hashCode ^
+      createdAccounts.hashCode ^
+      createdGroups.hashCode ^
+      createdCategories.hashCode ^
+      createdMembers.hashCode ^
+      photosLinked.hashCode ^
+      photosWritten.hashCode ^
+      photosReused.hashCode ^
+      mode.hashCode ^
+      affectedRows.hashCode ^
+      supplementedBatchId.hashCode ^
+      supplementId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LedgerPackageImportReportDto &&
+          runtimeType == other.runtimeType &&
+          accountsCreated == other.accountsCreated &&
+          accountsUpdated == other.accountsUpdated &&
+          accountsKept == other.accountsKept &&
+          ledgerReport == other.ledgerReport &&
+          createdAccounts == other.createdAccounts &&
+          createdGroups == other.createdGroups &&
+          createdCategories == other.createdCategories &&
+          createdMembers == other.createdMembers &&
+          photosLinked == other.photosLinked &&
+          photosWritten == other.photosWritten &&
+          photosReused == other.photosReused &&
+          mode == other.mode &&
+          affectedRows == other.affectedRows &&
+          supplementedBatchId == other.supplementedBatchId &&
+          supplementId == other.supplementId;
+}
+
+/// 统一账单包导入会话信息。
+class LedgerPackageImportSessionDto {
+  /// 会话编号。
+  final PlatformInt64 sessionId;
+
+  /// 补图目标批次 id（非补图为 0）。
+  final PlatformInt64 supplementTargetBatchId;
+
+  const LedgerPackageImportSessionDto({
+    required this.sessionId,
+    required this.supplementTargetBatchId,
+  });
+
+  @override
+  int get hashCode => sessionId.hashCode ^ supplementTargetBatchId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LedgerPackageImportSessionDto &&
+          runtimeType == other.runtimeType &&
+          sessionId == other.sessionId &&
+          supplementTargetBatchId == other.supplementTargetBatchId;
+}
+
+/// 统一包 `kind="import"` 中缺类型的账户行（须用户逐条选择 0..7）。
+class LedgerPackageMissingAccountKindDto {
+  /// 账户 CSV 行号。
+  final PlatformInt64 line;
+
+  /// 账户名称。
+  final String name;
+
+  /// 期初余额（分）。
+  final PlatformInt64 openingBalanceCents;
+
+  /// 是否计入净资产。
+  final bool includeInNet;
+
+  const LedgerPackageMissingAccountKindDto({
+    required this.line,
+    required this.name,
+    required this.openingBalanceCents,
+    required this.includeInNet,
+  });
+
+  @override
+  int get hashCode =>
+      line.hashCode ^
+      name.hashCode ^
+      openingBalanceCents.hashCode ^
+      includeInNet.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LedgerPackageMissingAccountKindDto &&
+          runtimeType == other.runtimeType &&
+          line == other.line &&
+          name == other.name &&
+          openingBalanceCents == other.openingBalanceCents &&
+          includeInNet == other.includeInNet;
+}
+
+/// 统一账单包只读预检结果。
+class LedgerPackagePreflightDto {
+  /// 目标账本 id。
+  final PlatformInt64 bookId;
+
+  /// 目标账本名称。
+  final String bookName;
+
+  /// `rstar-ledger-package-v1` 或历史 `photo-package-v1/v2`。
+  final String packageFormat;
+
+  /// 整个包文件字节 SHA-256（提交时绑定）。
+  final String sourceSha256;
+
+  /// 是否含 `accounts.csv`。
+  final bool hasAccounts;
+
+  /// 是否含 `ledger.csv` 或 `ledger.xlsx`。
+  final bool hasLedger;
+
+  /// 是否含随包图片。
+  final bool hasPhotos;
+
+  /// 账户成员预检（无账户成员为 None）。
+  final AccountInitPreflightDto? accounts;
+
+  /// 缺类型账户行待选择项。
+  final List<LedgerPackageMissingAccountKindDto> missingAccountKinds;
+
+  /// 账单成员预检（无账单成员为 None）。
+  final ImportPreflightDto? ledger;
+
+  /// 仅日期行数。
+  final PlatformInt64 dateOnlyRows;
+
+  /// 缺大类/缺账户待确认项。
+  final List<LedgerPackageBlankFieldItemDto> blankFieldItems;
+
+  /// 随包图片总数。
+  final PlatformInt64 totalPhotos;
+
+  /// 随包图片原始字节合计。
+  final PlatformInt64 totalPhotoUncompressedBytes;
+
+  /// 导入所需空间（图片字节 + 40 MiB）。
+  final PlatformInt64 requiredImportBytes;
+
+  /// 可补图的既有活跃批次 id（无则 0）。
+  final PlatformInt64 supplementTargetBatchId;
+
+  /// 补图目标批次明细行数。
+  final PlatformInt64 supplementTargetRowCount;
+
+  /// 补图目标批次源文件名。
+  final String supplementTargetFileName;
+
+  /// 补图目标批次导入时间。
+  final PlatformInt64 supplementTargetImportedAtMs;
+
+  /// 目标批次已有有效图片引用的行数。
+  final PlatformInt64 conflictRows;
+
+  /// 冲突行摘要（最多 200 条）。
+  final List<PhotoImportConflictRowDto> conflictItems;
+
+  /// 含损坏或非法引用的行数。
+  final PlatformInt64 invalidImgRows;
+
+  /// 转换审计段（仅统一包 `kind="import"` 可选）。
+  final LedgerPackageConversionDto? conversion;
+
+  const LedgerPackagePreflightDto({
+    required this.bookId,
+    required this.bookName,
+    required this.packageFormat,
+    required this.sourceSha256,
+    required this.hasAccounts,
+    required this.hasLedger,
+    required this.hasPhotos,
+    this.accounts,
+    required this.missingAccountKinds,
+    this.ledger,
+    required this.dateOnlyRows,
+    required this.blankFieldItems,
+    required this.totalPhotos,
+    required this.totalPhotoUncompressedBytes,
+    required this.requiredImportBytes,
+    required this.supplementTargetBatchId,
+    required this.supplementTargetRowCount,
+    required this.supplementTargetFileName,
+    required this.supplementTargetImportedAtMs,
+    required this.conflictRows,
+    required this.conflictItems,
+    required this.invalidImgRows,
+    this.conversion,
+  });
+
+  @override
+  int get hashCode =>
+      bookId.hashCode ^
+      bookName.hashCode ^
+      packageFormat.hashCode ^
+      sourceSha256.hashCode ^
+      hasAccounts.hashCode ^
+      hasLedger.hashCode ^
+      hasPhotos.hashCode ^
+      accounts.hashCode ^
+      missingAccountKinds.hashCode ^
+      ledger.hashCode ^
+      dateOnlyRows.hashCode ^
+      blankFieldItems.hashCode ^
+      totalPhotos.hashCode ^
+      totalPhotoUncompressedBytes.hashCode ^
+      requiredImportBytes.hashCode ^
+      supplementTargetBatchId.hashCode ^
+      supplementTargetRowCount.hashCode ^
+      supplementTargetFileName.hashCode ^
+      supplementTargetImportedAtMs.hashCode ^
+      conflictRows.hashCode ^
+      conflictItems.hashCode ^
+      invalidImgRows.hashCode ^
+      conversion.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LedgerPackagePreflightDto &&
+          runtimeType == other.runtimeType &&
+          bookId == other.bookId &&
+          bookName == other.bookName &&
+          packageFormat == other.packageFormat &&
+          sourceSha256 == other.sourceSha256 &&
+          hasAccounts == other.hasAccounts &&
+          hasLedger == other.hasLedger &&
+          hasPhotos == other.hasPhotos &&
+          accounts == other.accounts &&
+          missingAccountKinds == other.missingAccountKinds &&
+          ledger == other.ledger &&
+          dateOnlyRows == other.dateOnlyRows &&
+          blankFieldItems == other.blankFieldItems &&
+          totalPhotos == other.totalPhotos &&
+          totalPhotoUncompressedBytes == other.totalPhotoUncompressedBytes &&
+          requiredImportBytes == other.requiredImportBytes &&
+          supplementTargetBatchId == other.supplementTargetBatchId &&
+          supplementTargetRowCount == other.supplementTargetRowCount &&
+          supplementTargetFileName == other.supplementTargetFileName &&
+          supplementTargetImportedAtMs == other.supplementTargetImportedAtMs &&
+          conflictRows == other.conflictRows &&
+          conflictItems == other.conflictItems &&
+          invalidImgRows == other.invalidImgRows &&
+          conversion == other.conversion;
+}
+
 /// 配对恢复（云端账本 + meta/manifest + 照片）的提交结果。
 class LedgerRestoreDto {
   /// 恢复前安全副本路径（空 = 无旧库）
@@ -8534,36 +9492,6 @@ class PhotoSupplementDto {
           affectedRows == other.affectedRows &&
           sourceFileName == other.sourceFileName &&
           undoneAtMs == other.undoneAtMs;
-}
-
-/// 图片 ZIP 导出结果。
-class PhotoZipDto {
-  /// ZIP 路径（调用方提供）
-  final String path;
-
-  /// 图片数
-  final PlatformInt64 files;
-
-  /// 图片总字节数
-  final PlatformInt64 bytes;
-
-  const PhotoZipDto({
-    required this.path,
-    required this.files,
-    required this.bytes,
-  });
-
-  @override
-  int get hashCode => path.hashCode ^ files.hashCode ^ bytes.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is PhotoZipDto &&
-          runtimeType == other.runtimeType &&
-          path == other.path &&
-          files == other.files &&
-          bytes == other.bytes;
 }
 
 /// 回收站全量数据（六档一次取全，Dart 按 Tab 渲染；口径同旧 ui/recycle.rs）。
