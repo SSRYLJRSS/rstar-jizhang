@@ -464,7 +464,8 @@ void main() {
       'autoRulesGoSubscriptions': (s) => s.autoRulesGoSubscriptions,
       'autoRulesViewSubscription': (s) => s.autoRulesViewSubscription,
       'autoRulesPriorityFallbackNote': (s) => s.autoRulesPriorityFallbackNote,
-      'autoRulesSourceUnavailableName': (s) => s.autoRulesSourceUnavailableName,
+      'autoRulesSourceUnavailableUnknown': (s) =>
+          s.autoRulesSourceUnavailableUnknown,
       'autoRulesSourceVersionMatched': (s) => s.autoRulesSourceVersionMatched,
       'autoRulesSourceVersionPending': (s) => s.autoRulesSourceVersionPending,
       'autoRulesSourceVersionIncompatibleHint': (s) =>
@@ -486,10 +487,10 @@ void main() {
       expect(entry.value(zh).trim(), isNotEmpty, reason: '${entry.key} / zh');
       expect(entry.value(en).trim(), isNotEmpty, reason: '${entry.key} / en');
     }
-    expect(zh.autoRulesSourceUnavailableName, '此前选择的优先来源');
+    expect(zh.autoRulesSourceUnavailableUnknown, '此前选择的优先来源当前不可用，已改用其他来源');
     expect(
-      en.autoRulesSourceUnavailableName,
-      'the previously preferred source',
+      en.autoRulesSourceUnavailableUnknown,
+      'The previously preferred source is unavailable; another source is in use',
     );
     for (final s in <RstarStrings>[zh, en]) {
       for (final text in <String>[

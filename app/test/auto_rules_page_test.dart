@@ -4763,14 +4763,7 @@ void main() {
       find.byKey(const ValueKey<String>('auto_detail_source_fallback_note')),
       findsOneWidget,
     );
-    expect(
-      find.text(
-        zh.autoRulesSourceUnavailableFallback(
-          zh.autoRulesSourceUnavailableName,
-        ),
-      ),
-      findsOneWidget,
-    );
+    expect(find.text(zh.autoRulesSourceUnavailableUnknown), findsOneWidget);
     expect(find.textContaining('pack.deleted'), findsNothing);
     await tester.tap(
       find.byKey(const ValueKey<String>('auto_detail_source_auto')),
@@ -4821,14 +4814,7 @@ void main() {
       find.byKey(const ValueKey<String>('auto_detail_source_fallback_note')),
       findsOneWidget,
     );
-    expect(
-      find.text(
-        zh.autoRulesSourceUnavailableFallback(
-          zh.autoRulesSourceUnavailableName,
-        ),
-      ),
-      findsOneWidget,
-    );
+    expect(find.text(zh.autoRulesSourceUnavailableUnknown), findsOneWidget);
     expect(find.textContaining('pack.deleted'), findsNothing);
     expect(
       find.byKey(const ValueKey<String>('auto_detail_priority_fallback_note')),
