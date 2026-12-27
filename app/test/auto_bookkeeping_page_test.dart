@@ -8,9 +8,11 @@
 
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/currency.dart';
+import 'package:rstar_flutter/src/design/components/app_card.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_bookkeeping_gateway.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_bookkeeping_view.dart';
@@ -28,6 +30,7 @@ import 'package:rstar_flutter/src/record/widgets/record_remark_row.dart';
 import 'package:rstar_flutter/src/record/widgets/record_time_row.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/rust/frb_generated.dart';
+import 'package:rstar_flutter/src/skill_links.dart';
 import 'package:rstar_flutter/src/widgets/date_time_wheel_picker.dart';
 
 import 'support/auto_rules_fakes.dart';
@@ -924,6 +927,115 @@ void main() {
       find.byKey(const ValueKey<String>('auto_rules_entry')),
       findsOneWidget,
     );
+  });
+
+  testWidgets('规则分组下方展示规则编写 Skill 卡片，仅复制 GitHub 链接', (tester) async {
+    _useTallSurface(tester);
+    const zh = RstarStringsZh();
+    final clipboardCalls = <String>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (
+      MethodCall call,
+    ) async {
+      if (call.method == 'Clipboard.setData') {
+        final args = call.arguments as Map<Object?, Object?>;
+        clipboardCalls.add(args['text']! as String);
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    final gateway = _FakeGateway(_data(enabled: true, accessibility: true));
+    await tester.pumpWidget(
+      _app(
+        gateway,
+        rulesGateway: FakeAutoRulesGateway(
+          catalog: catalogDto(<RuleAppDto>[]),
+          match: const InstalledMatchResult(),
+        ),
+        subscriptionGateway: FakeAutoSubscriptionGateway(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final rulesEntry = find.byKey(const ValueKey<String>('auto_rules_entry'));
+    final cardFinder = find.byKey(
+      const ValueKey<String>('auto_rule_skill_card'),
+    );
+    expect(rulesEntry, findsOneWidget);
+    expect(cardFinder, findsOneWidget);
+    expect(tester.widget<AppCard>(cardFinder), isA<AppCard>());
+    await tester.ensureVisible(cardFinder);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(cardFinder).dy,
+      greaterThan(tester.getBottomLeft(rulesEntry).dy),
+    );
+
+    expect(
+      find.descendant(
+        of: cardFinder,
+        matching: find.text(zh.autoRuleSkillTitle),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: cardFinder,
+        matching: find.text(
+          zh.autoRuleSkillVersion(kRuleAuthorSkillLinks.single.version),
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: cardFinder,
+        matching: find.text(zh.autoRuleSkillDescription),
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('SkillHub'), findsNothing);
+    expect(
+      find.descendant(of: cardFinder, matching: find.byType(OutlinedButton)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: cardFinder, matching: find.byType(TextButton)),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: cardFinder, matching: find.byType(FilledButton)),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: cardFinder, matching: find.byType(ElevatedButton)),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: cardFinder, matching: find.byType(IconButton)),
+      findsNothing,
+    );
+
+    final copyFinder = find.byKey(
+      const ValueKey<String>('auto_rule_skill_copy'),
+    );
+    expect(
+      find.descendant(of: cardFinder, matching: copyFinder),
+      findsOneWidget,
+    );
+    final copyButton = tester.widget<OutlinedButton>(copyFinder);
+    expect(copyButton.onPressed, isNotNull);
+    await tester.ensureVisible(copyFinder);
+    await tester.pumpAndSettle();
+    await tester.tap(copyFinder);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(clipboardCalls, <String>[kRuleAuthorSkillGithubUrl]);
+    expect(find.text(zh.autoRuleSkillCopied), findsOneWidget);
   });
 
   testWidgets('320dp + 1.5x 文本：自动记账页 smoke 不溢出', (tester) async {

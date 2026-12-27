@@ -45,18 +45,34 @@ const String kRuleAuthorSkillGithubUrl =
 const String kLedgerConverterSkillGithubUrl =
     'https://github.com/SSRYLJRSS/rstar-ledger-converter';
 
-/// 导入导出页展示的两个 Skill 入口（版本须与 skills/*/VERSION 保持一致）。
-const List<SkillDownloadLink> kSkillDownloadLinks = <SkillDownloadLink>[
+/// 规则作者 Skill 展示版本；须与 skills/rstar-rule-author/VERSION 保持一致。
+const String kRuleAuthorSkillVersion = '1.1.0';
+
+/// 账单转换 Skill 展示版本；须与 skills/rstar-ledger-converter/VERSION 保持一致。
+const String kLedgerConverterSkillVersion = '1.5.0';
+
+/// 自动记账规则 Skill 的单一 GitHub 仓库入口。
+const List<SkillDownloadLink> kRuleAuthorSkillLinks = <SkillDownloadLink>[
   SkillDownloadLink(
     kind: SkillKind.ruleAuthor,
-    version: '1.1.0',
+    version: kRuleAuthorSkillVersion,
     githubUrl: kRuleAuthorSkillGithubUrl,
   ),
+];
+
+/// 账单转换 Skill 的单一 GitHub 仓库入口。
+const List<SkillDownloadLink> kLedgerConverterSkillLinks = <SkillDownloadLink>[
   SkillDownloadLink(
     kind: SkillKind.ledgerConverter,
-    version: '1.5.0',
+    version: kLedgerConverterSkillVersion,
     githubUrl: kLedgerConverterSkillGithubUrl,
   ),
+];
+
+/// 导入导出页展示的两个 Skill 入口；与拆分后的单 Skill 常量共享同一版本与链接来源。
+const List<SkillDownloadLink> kSkillDownloadLinks = <SkillDownloadLink>[
+  ...kRuleAuthorSkillLinks,
+  ...kLedgerConverterSkillLinks,
 ];
 
 /// 只有非空且为绝对 HTTPS 地址时才视为可复制链接。
@@ -290,6 +306,148 @@ class SkillLinksCard extends StatelessWidget {
               },
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+/// 自动记账规则 Skill 的卡片内容，供宿主页面放入 [AppCard] 使用。
+///
+/// 只展示并复制规则作者 Skill 的 GitHub 仓库链接；不提供其它来源或占位入口。
+class RuleAuthorSkillCard extends StatelessWidget {
+  /// 创建规则作者 Skill 卡片内容。
+  const RuleAuthorSkillCard({
+    super.key,
+    this.links = kRuleAuthorSkillLinks,
+    this.copyText,
+  });
+
+  /// 规则作者 Skill 入口；默认使用单一 GitHub 仓库常量。
+  final List<SkillDownloadLink> links;
+
+  /// 可选的剪贴板写入实现；null 时使用系统剪贴板。
+  final SkillLinkCopier? copyText;
+
+  Future<void> _copy(
+    BuildContext context,
+    RstarStrings strings,
+    String url,
+  ) async {
+    try {
+      final copier = copyText;
+      if (copier != null) {
+        await copier(url);
+      } else {
+        await Clipboard.setData(ClipboardData(text: url));
+      }
+      if (!context.mounted) return;
+      _showSnackBar(context, strings.autoRuleSkillCopied);
+    } catch (_) {
+      if (!context.mounted) return;
+      _showSnackBar(context, strings.autoRuleSkillCopyFailed);
+    }
+  }
+
+  void _showSnackBar(BuildContext context, String message) {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    messenger
+      ..removeCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  SkillDownloadLink? get _link {
+    for (final item in links) {
+      if (item.kind == SkillKind.ruleAuthor) return item;
+    }
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final strings = stringsOf(context);
+    final link = _link;
+    final url = skillDownloadUrlOrNull(link?.githubUrl);
+    final version = link?.version;
+    return Padding(
+      padding: const EdgeInsets.all(Tokens.s16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Icon(
+                Icons.rule_outlined,
+                size: Tokens.iconLg,
+                color: scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: Tokens.s12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Wrap(
+                      spacing: Tokens.s8,
+                      runSpacing: Tokens.s4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: <Widget>[
+                        Text(
+                          strings.autoRuleSkillTitle,
+                          style: theme.textTheme.titleMedium,
+                        ),
+                        if (version != null)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: Tokens.s8,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: scheme.surfaceContainerHighest,
+                              borderRadius: Tokens.br8,
+                            ),
+                            child: Text(
+                              strings.autoRuleSkillVersion(version),
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: Tokens.s4),
+                    Text(
+                      strings.autoRuleSkillDescription,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: Tokens.s12),
+          OutlinedButton(
+            key: const ValueKey<String>('auto_rule_skill_copy'),
+            onPressed: url == null ? null : () => _copy(context, strings, url),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(0, Tokens.touchTarget),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              padding: const EdgeInsets.symmetric(horizontal: Tokens.s12),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                const Icon(Icons.copy_outlined, size: Tokens.iconSm),
+                const SizedBox(width: Tokens.s8),
+                Flexible(child: Text(strings.autoRuleSkillCopyGithub)),
+              ],
+            ),
+          ),
         ],
       ),
     );
