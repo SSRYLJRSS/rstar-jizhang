@@ -1813,6 +1813,21 @@ abstract class RstarStrings {
   /// 应用名：美团。
   String get autoAppMeituan;
 
+  /// 应用名：拼多多。
+  String get autoAppPdd;
+
+  /// 应用名：数字人民币。
+  String get autoAppDcep;
+
+  /// 应用名：云闪付。
+  String get autoAppUnionpay;
+
+  /// 应用名：抖音。
+  String get autoAppDouyin;
+
+  /// 应用名：网商银行。
+  String get autoAppMybank;
+
   /// 落库策略开关：先存草稿确认后入账。
   String get autoDraftMode;
 
@@ -4125,6 +4140,106 @@ abstract class RstarStrings {
 
   /// 无规则状态打开订阅页签的操作。
   String get autoRulesOpenSubscriptions;
+
+  /// 无启用规则时提示存在已停用订阅。
+  String autoRulesNoActiveBannerDisabled(int count);
+
+  /// 未检测到安装分组的包可见性说明。
+  String get autoRulesUndetectedHint;
+
+  /// 应用行副标题：启用订阅的全部场景均已关闭。
+  String autoRulesAllScenesDisabled(String sourceName);
+
+  /// 应用总体已暂停时的副标题前缀。
+  String autoRulesAppPaused(String detail);
+
+  /// 应用已暂停且没有可用规则。
+  String get autoRulesAppPausedNoRules;
+
+  /// 应用行副标题：部分客户端处于暂停状态。
+  String get autoRulesAppPartialDisabled;
+
+  /// 单来源应用行副标题：场景总数、已启用场景数与来源名。
+  String autoRulesSingleSourceSummary(
+    int total,
+    int enabled,
+    String sourceName,
+  );
+
+  /// 多来源应用行副标题：来源数与已启用场景数。
+  String autoRulesMultiSourceSummary(int sources, int enabledScenes);
+
+  /// 详情页：部分客户端已关闭时的统一生效说明。
+  String get autoRulesPartialDisabledDetail;
+
+  /// 详情页：无启用规则空态。
+  String get autoRulesNoRuleDetailEmpty;
+
+  /// 详情页：前往订阅页添规则的按钮。
+  String get autoRulesGoSubscriptions;
+
+  /// 详情页：查看对应订阅。
+  String get autoRulesViewSubscription;
+
+  /// 详情页：优先来源自动回退说明。
+  String get autoRulesPriorityFallbackNote;
+
+  /// 详情页：原优先来源不可用时的回退提示。
+  String autoRulesSourceUnavailableFallback(String sourceName);
+
+  /// 详情页：来源与当前已装版本适配。
+  String get autoRulesSourceVersionMatched;
+
+  /// 详情页：来源版本等待确认。
+  String get autoRulesSourceVersionPending;
+
+  /// 详情页：来源与当前版本不匹配，但忽略版本限制后可选。
+  String get autoRulesSourceVersionIncompatibleHint;
+
+  /// 详情页：更具体来源偏好仍然有效并遮蔽当前前缀槽位。
+  String autoRulesSourceShadowedValid(String clientName, String sourceName);
+
+  /// 详情页：更具体来源偏好已失效。
+  String autoRulesSourceShadowedStale(String clientName);
+
+  /// 详情页：清除有效的遮蔽偏好。
+  String get autoRulesClearShadowing;
+
+  /// 详情页：清除失效的遮蔽偏好。
+  String get autoRulesClearStaleShadowing;
+
+  /// 详情页：多包或前缀族客户端版本待确认（带参考版本）。
+  String autoRulesVersionUnverified(String reference);
+
+  /// 详情页：多包或前缀族客户端版本待确认（无参考版本）。
+  String get autoRulesVersionUnverifiedNoRef;
+
+  /// 客户端名：淘宝。
+  String get autoClientTaobao;
+
+  /// 客户端名：天猫。
+  String get autoClientTmall;
+
+  /// 客户端名：美团。
+  String get autoClientMeituan;
+
+  /// 客户端名：大众点评。
+  String get autoClientDianping;
+
+  /// 客户端名：美团（其余客户端）。
+  String get autoClientMeituanOther;
+
+  /// 客户端名：京东金融。
+  String get autoClientJdJr;
+
+  /// 客户端名：京东外卖。
+  String get autoClientJdWaimai;
+
+  /// 客户端名：抖音（其余客户端）。
+  String get autoClientDouyinOther;
+
+  /// 客户端名：某应用的其他客户端。
+  String autoClientOtherApps(String appName);
 
   /// 覆盖文件部分内容未生效提示。
   String autoRulesOverridesWarning(String detail);
@@ -7394,6 +7509,16 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoAppMeituan => '美团';
   @override
+  String get autoAppPdd => '拼多多';
+  @override
+  String get autoAppDcep => '数字人民币';
+  @override
+  String get autoAppUnionpay => '云闪付';
+  @override
+  String get autoAppDouyin => '抖音';
+  @override
+  String get autoAppMybank => '网商银行';
+  @override
   String get autoDraftMode => '先存草稿';
   @override
   String get autoDraftModeHint => '识别后先确认；关闭则直接入账';
@@ -9436,6 +9561,83 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoRulesOpenSubscriptions => '打开订阅';
   @override
+  String autoRulesNoActiveBannerDisabled(int count) =>
+      '你有 $count 个已停用订阅，可在订阅页重新启用';
+  @override
+  String get autoRulesUndetectedHint => '部分应用可能未授权可见，不代表未安装';
+  @override
+  String autoRulesAllScenesDisabled(String sourceName) =>
+      '已关闭全部场景 · $sourceName';
+  @override
+  String autoRulesAppPaused(String detail) => '已暂停自动记账 · $detail';
+  @override
+  String get autoRulesAppPausedNoRules => '已暂停自动记账 · 暂无可用规则';
+  @override
+  String get autoRulesAppPartialDisabled => '部分客户端已暂停 · 切换开关将统一生效';
+  @override
+  String autoRulesSingleSourceSummary(
+    int total,
+    int enabled,
+    String sourceName,
+  ) => enabled > 0 && enabled < total
+      ? '已启用 $enabled/$total 个场景 · $sourceName'
+      : '$total 个场景 · $sourceName';
+  @override
+  String autoRulesMultiSourceSummary(int sources, int enabledScenes) =>
+      '$sources 个来源 · 已启用 $enabledScenes 个场景';
+  @override
+  String get autoRulesPartialDisabledDetail => '部分客户端已关闭，切换开关将统一生效';
+  @override
+  String get autoRulesNoRuleDetailEmpty => '暂无适用于该应用的规则';
+  @override
+  String get autoRulesGoSubscriptions => '去订阅页添加规则';
+  @override
+  String get autoRulesViewSubscription => '查看订阅';
+  @override
+  String get autoRulesPriorityFallbackNote => '优先使用所选来源，未匹配时自动尝试其他已启用来源。';
+  @override
+  String autoRulesSourceUnavailableFallback(String sourceName) =>
+      '原优先来源 $sourceName 当前不可用，已自动回退。';
+  @override
+  String get autoRulesSourceVersionMatched => '适配';
+  @override
+  String get autoRulesSourceVersionPending => '版本待确认';
+  @override
+  String get autoRulesSourceVersionIncompatibleHint => '版本不匹配（忽略版本限制后可选用）';
+  @override
+  String autoRulesSourceShadowedValid(String clientName, String sourceName) =>
+      '「$clientName」已单独优先使用「$sourceName」，不受此处默认设置影响';
+  @override
+  String autoRulesSourceShadowedStale(String clientName) =>
+      '「$clientName」的单独来源设置已失效，当前按自动顺序生效';
+  @override
+  String get autoRulesClearShadowing => '清除单独设置';
+  @override
+  String get autoRulesClearStaleShadowing => '清除失效设置';
+  @override
+  String autoRulesVersionUnverified(String reference) =>
+      '当前客户端版本待确认（参考已检测版本 $reference）';
+  @override
+  String get autoRulesVersionUnverifiedNoRef => '当前客户端版本待确认（未获取到已检测版本）';
+  @override
+  String get autoClientTaobao => '淘宝';
+  @override
+  String get autoClientTmall => '天猫';
+  @override
+  String get autoClientMeituan => '美团';
+  @override
+  String get autoClientDianping => '大众点评';
+  @override
+  String get autoClientMeituanOther => '美团（其余客户端）';
+  @override
+  String get autoClientJdJr => '京东金融';
+  @override
+  String get autoClientJdWaimai => '京东外卖';
+  @override
+  String get autoClientDouyinOther => '抖音（其余客户端）';
+  @override
+  String autoClientOtherApps(String appName) => '$appName（其余客户端）';
+  @override
   String autoRulesOverridesWarning(String detail) => '覆盖文件部分内容未生效（$detail）';
   @override
   String get autoRulesOverridesWriteFailed => '保存失败，已恢复原设置';
@@ -9444,7 +9646,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoRulesScenesTitle => '场景';
   @override
-  String get autoRulesAppDisabledHint => '此应用已停止自动记账';
+  String get autoRulesAppDisabledHint => '已关闭该应用的自动记账，以下规则暂不生效';
   @override
   String get autoRulesGoEnable => '去开启';
   @override
@@ -12583,6 +12785,16 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoAppMeituan => 'Meituan';
   @override
+  String get autoAppPdd => 'Pinduoduo';
+  @override
+  String get autoAppDcep => 'e-CNY';
+  @override
+  String get autoAppUnionpay => 'UnionPay';
+  @override
+  String get autoAppDouyin => 'Douyin';
+  @override
+  String get autoAppMybank => 'MYbank';
+  @override
   String get autoDraftMode => 'Draft first';
   @override
   String get autoDraftModeHint => 'Confirm first; off saves directly';
@@ -14825,6 +15037,91 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoRulesOpenSubscriptions => 'Open Subscriptions';
   @override
+  String autoRulesNoActiveBannerDisabled(int count) =>
+      'You have $count disabled subscriptions; re-enable them in Subscriptions';
+  @override
+  String get autoRulesUndetectedHint =>
+      'Some apps may be hidden without visibility permission; this does not mean they are not installed';
+  @override
+  String autoRulesAllScenesDisabled(String sourceName) =>
+      'All scenes off · $sourceName';
+  @override
+  String autoRulesAppPaused(String detail) =>
+      'Auto bookkeeping paused · $detail';
+  @override
+  String get autoRulesAppPausedNoRules =>
+      'Auto bookkeeping paused · No rules available';
+  @override
+  String get autoRulesAppPartialDisabled =>
+      'Some clients paused · Toggle to apply to all';
+  @override
+  String autoRulesSingleSourceSummary(
+    int total,
+    int enabled,
+    String sourceName,
+  ) => enabled > 0 && enabled < total
+      ? '$enabled of $total scenes on · $sourceName'
+      : '$total scenes · $sourceName';
+  @override
+  String autoRulesMultiSourceSummary(int sources, int enabledScenes) =>
+      '$sources sources · $enabledScenes scenes on';
+  @override
+  String get autoRulesPartialDisabledDetail =>
+      'Some clients are off; toggling the switch applies the same state to all';
+  @override
+  String get autoRulesNoRuleDetailEmpty => 'No rules apply to this app yet';
+  @override
+  String get autoRulesGoSubscriptions => 'Add rules in Subscriptions';
+  @override
+  String get autoRulesViewSubscription => 'View subscription';
+  @override
+  String get autoRulesPriorityFallbackNote =>
+      'The chosen source is preferred; other enabled sources are tried automatically when it does not match.';
+  @override
+  String autoRulesSourceUnavailableFallback(String sourceName) =>
+      'The preferred source $sourceName is unavailable; using the automatic fallback.';
+  @override
+  String get autoRulesSourceVersionMatched => 'Compatible';
+  @override
+  String get autoRulesSourceVersionPending => 'Version unverified';
+  @override
+  String get autoRulesSourceVersionIncompatibleHint =>
+      'Version mismatch (available after ignoring the version limit)';
+  @override
+  String autoRulesSourceShadowedValid(String clientName, String sourceName) =>
+      '$clientName already uses $sourceName as its own preferred source, so this default does not apply';
+  @override
+  String autoRulesSourceShadowedStale(String clientName) =>
+      'The separate source setting for $clientName is stale; automatic order is used now';
+  @override
+  String get autoRulesClearShadowing => 'Clear separate setting';
+  @override
+  String get autoRulesClearStaleShadowing => 'Clear stale setting';
+  @override
+  String autoRulesVersionUnverified(String reference) =>
+      'Current client version unverified (detected version: $reference)';
+  @override
+  String get autoRulesVersionUnverifiedNoRef =>
+      'Current client version unverified (detected version unavailable)';
+  @override
+  String get autoClientTaobao => 'Taobao';
+  @override
+  String get autoClientTmall => 'Tmall';
+  @override
+  String get autoClientMeituan => 'Meituan';
+  @override
+  String get autoClientDianping => 'Dianping';
+  @override
+  String get autoClientMeituanOther => 'Meituan (other clients)';
+  @override
+  String get autoClientJdJr => 'JD Finance';
+  @override
+  String get autoClientJdWaimai => 'JD Delivery';
+  @override
+  String get autoClientDouyinOther => 'Douyin (other clients)';
+  @override
+  String autoClientOtherApps(String appName) => '$appName (other clients)';
+  @override
   String autoRulesOverridesWarning(String detail) =>
       'Parts of the overrides file were not applied ($detail)';
   @override
@@ -14836,7 +15133,8 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoRulesScenesTitle => 'Scenes';
   @override
-  String get autoRulesAppDisabledHint => 'Auto bookkeeping is off for this app';
+  String get autoRulesAppDisabledHint =>
+      'Auto bookkeeping is off for this app; the rules below are inactive for now';
   @override
   String get autoRulesGoEnable => 'Enable';
   @override

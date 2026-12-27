@@ -12,8 +12,9 @@ import 'package:path_provider/path_provider.dart';
 import '../../l10n.dart';
 import '../../platform/channel.dart';
 import '../../rust/api.dart';
+import 'auto_app_aggregator.dart';
+import 'auto_app_names.dart';
 import 'auto_rules_overrides_file.dart';
-import 'auto_scene_names.dart';
 
 /// 已装应用匹配结果（原生 `matchInstalledApps` + Dart 候选生成）。
 class InstalledMatchResult {
@@ -68,14 +69,14 @@ abstract class AutoRulesGateway {
 
   /// 调原生检测已装应用（候选来自 `visible_in_app_tab=true` 且 key 去重）。
   Future<InstalledMatchResult> matchInstalledApps({
-    required RuleCatalogDto catalog,
+    required List<AggregatedRuleApp> groups,
     required RstarStrings strings,
     bool forceRefresh = false,
   });
 
   /// 加载已匹配已装应用的图标字节（key → 图像字节）；失败返回空 map。
   Future<Map<String, Uint8List>> loadAppIcons({
-    required RuleCatalogDto catalog,
+    required List<AggregatedRuleApp> groups,
     required InstalledMatchResult match,
     bool forceRefresh = false,
   });
@@ -101,9 +102,24 @@ abstract class RuleSourcePreferenceGateway {
   });
 }
 
+/// 全部已装 App 共用的自动记账禁用集读写边界。
+abstract class AutoDisabledAppsGateway {
+  /// 读取归一后的禁用键集合。
+  Future<List<String>> loadDisabledAppKeys();
+
+  /// 开启或关闭一组 App；返回写回后的归一集合。
+  Future<List<String>> setAppKeysEnabled({
+    required List<String> keys,
+    required bool enabled,
+  });
+}
+
 /// 真实实现：bridge + 覆盖文件 + 平台通道。
 class BridgeAutoRulesGateway
-    implements AutoRulesGateway, RuleSourcePreferenceGateway {
+    implements
+        AutoRulesGateway,
+        RuleSourcePreferenceGateway,
+        AutoDisabledAppsGateway {
   /// 创建网关；所有依赖可注入（测试用临时目录与假 bridge）。
   BridgeAutoRulesGateway({
     Future<String> Function()? rulesDirProvider,
@@ -127,6 +143,12 @@ class BridgeAutoRulesGateway
       String? packId,
     })?
     sourcePreferenceSetter,
+    Future<List<String>> Function()? disabledAppKeysLoader,
+    Future<List<String>> Function({
+      required List<String> keys,
+      required bool enabled,
+    })?
+    appKeysEnabledSetter,
   }) : _rulesDirProvider = rulesDirProvider ?? _defaultRulesDir,
        _catalogLoader = catalogLoader ?? ruleCatalog,
        _cacheInvalidator = cacheInvalidator ?? invalidateRuleCaches,
@@ -154,7 +176,12 @@ class BridgeAutoRulesGateway
        _sourcePreferenceSetter =
            sourcePreferenceSetter ??
            (({required String pkgKey, String? packId}) =>
-               setRuleSourcePreference(pkgKey: pkgKey, packId: packId));
+               setRuleSourcePreference(pkgKey: pkgKey, packId: packId)),
+       _disabledAppKeysLoader = disabledAppKeysLoader ?? getAutoDisabledApps,
+       _appKeysEnabledSetter =
+           appKeysEnabledSetter ??
+           (({required List<String> keys, required bool enabled}) =>
+               setAutoAppKeysEnabled(keys: keys, enabled: enabled));
 
   final Future<String> Function() _rulesDirProvider;
   final Future<RuleCatalogDto> Function() _catalogLoader;
@@ -177,6 +204,12 @@ class BridgeAutoRulesGateway
     String? packId,
   })
   _sourcePreferenceSetter;
+  final Future<List<String>> Function() _disabledAppKeysLoader;
+  final Future<List<String>> Function({
+    required List<String> keys,
+    required bool enabled,
+  })
+  _appKeysEnabledSetter;
 
   static Future<String> _defaultRulesDir() async {
     final dir = await getApplicationSupportDirectory();
@@ -229,30 +262,19 @@ class BridgeAutoRulesGateway
 
   @override
   Future<InstalledMatchResult> matchInstalledApps({
-    required RuleCatalogDto catalog,
+    required List<AggregatedRuleApp> groups,
     required RstarStrings strings,
     bool forceRefresh = false,
   }) async {
-    final seen = <String>{};
-    final candidates = <RuleAppDto>[];
-    for (final app in catalog.apps) {
-      if (!app.visibleInAppTab) continue;
-      if (!seen.add(app.key)) continue;
-      candidates.add(app);
-    }
-    // 候选总数 ≤50：超出按 key 字典序取前 50 并记 warning（不静默截断）。
-    var truncated = false;
-    if (candidates.length > 50) {
-      truncated = true;
-      candidates.sort((RuleAppDto a, RuleAppDto b) => a.key.compareTo(b.key));
-      candidates.removeRange(50, candidates.length);
-    }
+    final ordered = _orderedGroupsForProbe(groups);
+    final truncated = ordered.length > 50;
+    final candidates = truncated ? ordered.take(50) : ordered;
     final payload = <Map<String, Object?>>[
-      for (final app in candidates)
+      for (final group in candidates)
         <String, Object?>{
-          'key': app.key,
-          'name': ruleAppDisplayName(app, strings),
-          'probePackages': _probePackagesFor(app),
+          'key': group.appKey,
+          'name': _groupDisplayName(group, strings),
+          'probePackages': _exactPackages(group.probePackages),
         },
     ];
     InstalledAppsMatch raw;
@@ -276,19 +298,46 @@ class BridgeAutoRulesGateway
     );
   }
 
-  /// probe 包：优先用目录 `probe_packages`（已含美团 4 个已知包），为空时回退
-  /// `packages` 中的精确包名（前缀 spec 无法直接探测，跳过）。
-  static List<String> _probePackagesFor(RuleAppDto app) {
-    final out = <String>[];
-    void addAll(Iterable<String> values) {
-      for (final p in values) {
-        if (p.isEmpty || p.endsWith('.')) continue;
-        if (!out.contains(p)) out.add(p);
-      }
+  static List<AggregatedRuleApp> _orderedGroupsForProbe(
+    List<AggregatedRuleApp> groups,
+  ) {
+    final byKey = <String, AggregatedRuleApp>{};
+    for (final group in groups) {
+      byKey.putIfAbsent(group.appKey, () => group);
     }
+    final canonical = <AggregatedRuleApp>[];
+    final thirdParty = <AggregatedRuleApp>[];
+    for (final key in kCanonicalAppKeys) {
+      final group = byKey.remove(key);
+      if (group != null) canonical.add(group);
+    }
+    thirdParty.addAll(byKey.values);
+    thirdParty.sort(
+      (AggregatedRuleApp a, AggregatedRuleApp b) =>
+          a.appKey.compareTo(b.appKey),
+    );
+    return <AggregatedRuleApp>[...canonical, ...thirdParty];
+  }
 
-    addAll(app.probePackages);
-    if (out.isEmpty) addAll(app.packages);
+  static String _groupDisplayName(
+    AggregatedRuleApp group,
+    RstarStrings strings,
+  ) {
+    if (group.builtinApp && kCanonicalAppKeys.contains(group.appKey)) {
+      return autoAppName(group.appKey, strings);
+    }
+    final custom = group.customDisplayName?.trim() ?? '';
+    if (custom.isNotEmpty) return custom;
+    return group.primaryPkg;
+  }
+
+  /// 仅发精确包；探测列表本身仍须保持聚合模型的完整顺序。
+  static List<String> _exactPackages(Iterable<String> specs) {
+    final out = <String>[];
+    for (final spec in specs) {
+      if (spec.isEmpty || spec.endsWith('.')) continue;
+      if (!out.contains(spec)) out.add(spec);
+    }
     return out;
   }
 
@@ -297,11 +346,10 @@ class BridgeAutoRulesGateway
     r'^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$',
   );
 
-  /// 图标请求只含 `visible_in_app_tab=true` 且匹配已装的 key；包名限
-  /// 20 个、每个 ≤128 字符的精确包名，跳过前缀 spec/重复项。
-  static List<String> _iconProbePackagesFor(RuleAppDto app) {
+  /// 图标请求只包含已装 App；包名限 20 个、每个 ≤128 字符的精确包名。
+  static List<String> _iconProbePackagesFor(AggregatedRuleApp group) {
     final out = <String>[];
-    for (final p in _probePackagesFor(app)) {
+    for (final p in _exactPackages(group.probePackages)) {
       if (out.length >= 20) break;
       if (p.length > 128) continue;
       if (p.startsWith('.') || p.contains('..')) continue;
@@ -313,20 +361,20 @@ class BridgeAutoRulesGateway
 
   @override
   Future<Map<String, Uint8List>> loadAppIcons({
-    required RuleCatalogDto catalog,
+    required List<AggregatedRuleApp> groups,
     required InstalledMatchResult match,
     bool forceRefresh = false,
   }) async {
+    if (match.failed) return const <String, Uint8List>{};
     final seen = <String>{};
     final items = <Map<String, Object?>>[];
-    for (final app in catalog.apps) {
-      if (!app.visibleInAppTab) continue;
-      if (!seen.add(app.key)) continue;
-      if (!match.isInstalled(app.key)) continue;
-      if (!_iconKeyPattern.hasMatch(app.key)) continue;
+    for (final group in _orderedGroupsForProbe(groups)) {
+      if (!seen.add(group.appKey)) continue;
+      if (!match.isInstalled(group.appKey)) continue;
+      if (!_iconKeyPattern.hasMatch(group.appKey)) continue;
       items.add(<String, Object?>{
-        'key': app.key,
-        'probePackages': _iconProbePackagesFor(app),
+        'key': group.appKey,
+        'probePackages': _iconProbePackagesFor(group),
       });
       if (items.length >= 50) break;
     }
@@ -354,6 +402,15 @@ class BridgeAutoRulesGateway
     required String pkgKey,
     String? packId,
   }) => _sourcePreferenceSetter(pkgKey: pkgKey, packId: packId);
+
+  @override
+  Future<List<String>> loadDisabledAppKeys() => _disabledAppKeysLoader();
+
+  @override
+  Future<List<String>> setAppKeysEnabled({
+    required List<String> keys,
+    required bool enabled,
+  }) => _appKeysEnabledSetter(keys: keys, enabled: enabled);
 }
 
 /// 应用是否存在可由规则包实际触发的场景与方式。

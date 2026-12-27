@@ -1,8 +1,4 @@
-// 应用规则详情页（ADR-0082 §2.4）。
-//
-// 只暴露有引擎效果的控件：来源优先偏好（多订阅来源候选时可选优先包或自动）、
-// 场景开关、允许方式（至少保留一种）、忽略版本限制（所有可见应用均渲染）与应用
-// 关闭提示；不做上移下移/自动 OCR 兜底。所有写入以 rule_catalog 读回结果为准。
+// App 规则详情：聚合来源、客户端槽位、版本适配与 scoped 覆盖写入。
 library;
 
 import 'dart:async';
@@ -11,16 +7,19 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../design/components/app_card.dart';
 import '../../design/components/empty_state.dart';
+import '../../design/components/responsive_body.dart';
 import '../../design/components/section_header.dart';
 import '../../design/tokens.dart';
 import '../../l10n.dart';
 import '../../platform/channel.dart';
 import '../../rust/api.dart';
+import 'auto_app_aggregator.dart';
+import 'auto_app_names.dart';
+import 'auto_feed_defaults.dart';
 import 'auto_rules_gateway.dart';
 import 'auto_rules_overrides_file.dart';
 import 'auto_scene_names.dart';
 import 'auto_subscription_models.dart';
-import '../../design/components/responsive_body.dart';
 
 /// 应用规则详情页。
 class AutoRuleDetailPage extends StatefulWidget {
@@ -28,162 +27,273 @@ class AutoRuleDetailPage extends StatefulWidget {
   const AutoRuleDetailPage({
     super.key,
     required this.gateway,
-    required this.app,
-    this.installed,
-    this.initialAutoDisabled = false,
-    this.initialOverridesWarning,
-    this.sourceCandidates = const <RuleSourceCandidate>[],
-    this.initialSourcePreferences,
+    required this.group,
+    required this.installed,
+    this.installedStatus,
+    this.overridesWarning,
+    required this.sourcePreferences,
+    required this.disabledKeys,
+    this.fromSubDetail = false,
+    this.onOpenSubscriptionDetail,
   });
 
   /// 数据与写入边界。
   final AutoRulesGateway gateway;
 
-  /// 进入时的应用生效视图。
-  final RuleAppDto app;
+  /// 按实测安装状态聚合后的 App 模型。
+  final AggregatedRuleApp group;
 
-  /// 原生已装检测结果（版本名用于忽略版本副标题）。
-  final InstalledAppStatus? installed;
+  /// 是否已检测到安装。
+  final bool installed;
 
-  /// 该内置应用是否已在自动记账页被关闭。
-  final bool initialAutoDisabled;
+  /// 已装版本证据。
+  final InstalledAppStatus? installedStatus;
 
-  /// 覆盖文件 warning（页顶提示）。
-  final String? initialOverridesWarning;
+  /// 覆盖文件 warning（页面顶部）。
+  final String? overridesWarning;
 
-  /// 覆盖该 App 的订阅来源候选（两层选择中的来源层）。
-  final List<RuleSourceCandidate> sourceCandidates;
+  /// 进入时的来源偏好。
+  final RuleSourcePreferenceDto sourcePreferences;
 
-  /// 已加载的来源偏好（null 时页面自行通过网关读取）。
-  final RuleSourcePreferenceDto? initialSourcePreferences;
+  /// 进入时的禁用键集合。
+  final Set<String> disabledKeys;
+
+  /// 从订阅二级页进入时隐藏回订阅入口以防循环。
+  final bool fromSubDetail;
+
+  /// 打开订阅二级页（Batch 2 可为 null）。
+  final Future<void> Function(SubscriptionEntry entry)?
+  onOpenSubscriptionDetail;
 
   @override
   State<AutoRuleDetailPage> createState() => _AutoRuleDetailPageState();
 }
 
 class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
-  late RuleAppDto _app = widget.app;
-  late bool _autoDisabled = widget.initialAutoDisabled;
-  late String? _overridesWarning = widget.initialOverridesWarning;
-  RuleSourcePreferenceDto _sourcePrefs = const RuleSourcePreferenceDto(
-    preferred: <RuleSourcePreferenceItemDto>[],
-    warnings: <String>[],
-  );
-  bool _sourceBusy = false;
-  bool _sourceDetailsExpanded = false;
+  late AggregatedRuleApp _group = widget.group;
+  late RuleSourcePreferenceDto _sourcePrefs = widget.sourcePreferences;
+  late Set<String> _disabledKeys = <String>{...widget.disabledKeys};
+  late String? _overridesWarning = widget.overridesWarning;
+  late final bool _installed = widget.installed;
+  late final InstalledAppStatus? _installedStatus = widget.installedStatus;
+
+  RuleCatalogDto? _updatedCatalog;
+  int _slotIndex = 0;
   bool _busy = false;
+  bool _sourceBusy = false;
+  bool _appBusy = false;
 
-  @override
-  void initState() {
-    super.initState();
-    final initial = widget.initialSourcePreferences;
-    if (initial != null) {
-      _sourcePrefs = initial;
-    } else {
-      unawaited(_loadSourcePrefs());
-    }
+  List<AggregatedRuleSource> get _active => _group.activeSources;
+  List<AggregatedRuleSource> get _usable => _group.usableSources;
+  bool get _emptyMode => !_group.hasEnabledRules;
+  bool get _formA => !_emptyMode && _group.hasUniformCoverage;
+  bool get _formB => !_emptyMode && !_formA;
+
+  PackageSlot? get _currentSlot {
+    final slots = _group.packageSlots;
+    if (slots.isEmpty) return null;
+    final index = _slotIndex.clamp(0, slots.length - 1);
+    return slots[index];
   }
 
-  Future<void> _loadSourcePrefs() async {
-    final raw = widget.gateway;
-    if (raw is! RuleSourcePreferenceGateway) return;
-    final RuleSourcePreferenceGateway gateway =
-        raw as RuleSourcePreferenceGateway;
-    try {
-      final prefs = await gateway.loadSourcePreferences();
-      if (mounted) setState(() => _sourcePrefs = prefs);
-    } catch (_) {
-      // 偏好读取失败按自动顺序展示；不阻断规则详情。
-    }
-  }
-
-  String? get _selectedSourcePackId =>
-      selectedSourcePackIdForApp(_app, _sourcePrefs.preferred);
-
-  String? get _effectiveSourcePackId {
-    final stored = _selectedSourcePackId;
-    if (stored == null) return null;
-    for (final candidate in widget.sourceCandidates) {
-      if (candidate.packId == stored) {
-        return candidate.usable ? stored : null;
-      }
+  String? get _formAPreferredPackId {
+    for (final slot in _group.packageSlots) {
+      if (slot.preferredPackId != null) return slot.preferredPackId;
     }
     return null;
   }
 
-  bool get _sourceCardVisible =>
-      widget.sourceCandidates.isNotEmpty || _selectedSourcePackId != null;
+  AggregatedRuleSource? get _formAPreferredActiveSource {
+    final preferred = _formAPreferredPackId;
+    if (preferred == null) return null;
+    for (final source in _active) {
+      if (source.packId == preferred) return source;
+    }
+    return null;
+  }
 
-  Future<void> _selectSource(String? packId) async {
-    if (_sourceBusy) return;
-    final keys = packId == null
-        ? sourcePreferenceKeysToClear(_app, _sourcePrefs.preferred)
-              .where(
-                (key) =>
-                    _sourcePrefs.preferred.any((item) => item.pkgKey == key),
-              )
-              .toList(growable: false)
-        : sourcePreferenceKeysForApp(_app);
-    if (keys.isEmpty) return;
+  AggregatedRuleSource? _slotFallbackSource(PackageSlot slot) {
+    final covering = _coveringActiveSources(slot);
+    if (covering.isEmpty) return null;
+    final preferred = slot.preferredPackId;
+    if (preferred != null) {
+      for (final source in covering) {
+        if (source.packId == preferred) return source;
+      }
+    }
+    return covering.first;
+  }
+
+  RuleAppDto? get _activeSlice {
+    if (_formA) {
+      if (_group.packageSlots.isNotEmpty) {
+        final effective = _group.packageSlots.first.effectiveSource;
+        if (effective != null) return effective.ruleApp;
+      }
+      final preferred = _formAPreferredActiveSource;
+      if (preferred != null) return preferred.ruleApp;
+      return _active.isEmpty ? null : _active.first.ruleApp;
+    }
+    if (_formB) {
+      final slot = _currentSlot;
+      if (slot == null) return null;
+      final effective = slot.effectiveSource;
+      if (effective != null) return effective.ruleApp;
+      return _slotFallbackSource(slot)?.ruleApp;
+    }
+    return null;
+  }
+
+  List<AggregatedRuleSource> _coveringActiveSources(PackageSlot slot) =>
+      <AggregatedRuleSource>[
+        for (final source in _active)
+          if (source.packages.any(
+            (String pkg) => packageSpecContains(pkg, slot.pkgSpec),
+          ))
+            source,
+      ];
+
+  String _appDisplayName(RstarStrings s) {
+    if (_group.builtinApp) return autoAppName(_group.appKey, s);
+    final custom = _group.customDisplayName?.trim() ?? '';
+    return custom.isNotEmpty ? custom : _group.primaryPkg;
+  }
+
+  String? _versionReference() {
+    final status = _installedStatus;
+    if (status == null) return null;
+    final name = (status.versionName ?? '').trim();
+    final code = status.versionCode;
+    if (name.isNotEmpty && code != null) return '$name ($code)';
+    if (name.isNotEmpty) return name;
+    if (code != null) return '$code';
+    return null;
+  }
+
+  String _versionStatusText(AggregatedRuleSource source, RstarStrings s) {
+    if (source.installedVersionAvailable == true) {
+      return s.autoRulesSourceVersionMatched;
+    }
+    if (source.installedVersionAvailable == false) {
+      return s.autoRulesSourceVersionIncompatibleHint;
+    }
+    return s.autoRulesSourceVersionPending;
+  }
+
+  String _sourceNameForPack(String packId) {
+    for (final source in _group.allSources) {
+      if (source.packId == packId) return source.entry.displayName;
+    }
+    return packId;
+  }
+
+  AggregatedRuleApp _refreshGroup({RuleCatalogDto? catalog}) =>
+      refreshAggregatedRuleApp(
+        group: _group,
+        updatedCatalog: catalog ?? _updatedCatalog,
+        sourcePreferences: _sourcePrefs,
+        disabledKeys: _disabledKeys,
+        installed: _installed,
+        installedStatus: _installedStatus,
+      );
+
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _writePreferences(Map<String, String?> updates) async {
+    if (_sourceBusy || updates.isEmpty) return;
     final raw = widget.gateway;
     if (raw is! RuleSourcePreferenceGateway) return;
-    final RuleSourcePreferenceGateway gateway =
+    final RuleSourcePreferenceGateway preferenceGateway =
         raw as RuleSourcePreferenceGateway;
-    setState(() => _sourceBusy = true);
-    final previousByKey = <String, String?>{
+    final keys = updates.keys.toList(growable: false);
+    final previous = <String, String?>{
       for (final key in keys)
-        key: _sourcePrefs.preferred
-            .where((item) => item.pkgKey == key)
-            .map((item) => item.packId)
-            .firstOrNull,
+        key: () {
+          for (final item in _sourcePrefs.preferred) {
+            if (item.pkgKey == key) return item.packId;
+          }
+          return null;
+        }(),
     };
-    final writtenKeys = <String>[];
+    setState(() => _sourceBusy = true);
+    final written = <String>[];
     try {
       RuleSourcePreferenceDto? latest;
       for (final key in keys) {
-        latest = await gateway.setSourcePreference(pkgKey: key, packId: packId);
-        writtenKeys.add(key);
+        latest = await preferenceGateway.setSourcePreference(
+          pkgKey: key,
+          packId: updates[key],
+        );
+        written.add(key);
       }
       if (!mounted) return;
       setState(() {
         if (latest != null) _sourcePrefs = latest;
+        _group = _refreshGroup();
         _sourceBusy = false;
       });
     } catch (_) {
-      // 多包名顺序写失败时尽力回滚已写入的 key，降低部分生效窗口。
       RuleSourcePreferenceDto? rolledBack;
-      for (final key in writtenKeys.reversed) {
+      for (final key in written.reversed) {
         try {
-          rolledBack = await gateway.setSourcePreference(
+          rolledBack = await preferenceGateway.setSourcePreference(
             pkgKey: key,
-            packId: previousByKey[key],
+            packId: previous[key],
           );
         } catch (_) {
-          // 保留原失败错误并尽力继续回滚其余 key。
+          // 尽力回滚其余键，保留原错误提示。
         }
       }
       if (!mounted) return;
       setState(() {
-        if (rolledBack != null) _sourcePrefs = rolledBack;
+        if (rolledBack != null) {
+          _sourcePrefs = rolledBack;
+          _group = _refreshGroup();
+        }
         _sourceBusy = false;
       });
       _toast(stringsOf(context).autoRulesSourceWriteFailed);
     }
   }
 
-  Map<String, SceneOverrideValue> _currentSceneValues() =>
+  Future<void> _selectSource(String packId, {required String pkgKey}) =>
+      _writePreferences(<String, String?>{pkgKey: packId});
+
+  Future<void> _selectSourceForAllSlots(String? packId) =>
+      _writePreferences(<String, String?>{
+        for (final slot in _group.packageSlots)
+          if (slot.pkgSpec.isNotEmpty) slot.pkgSpec: packId,
+      });
+
+  Future<void> _clearShadowedPrefs(PackageSlot slot) {
+    final keys = <String>[
+      for (final key in slot.shadowedMoreSpecificPrefs)
+        if (key != slot.pkgSpec) key,
+    ];
+    return _writePreferences(<String, String?>{
+      for (final key in keys) key: null,
+    });
+  }
+
+  Map<String, SceneOverrideValue> _currentSceneValues(RuleAppDto app) =>
       <String, SceneOverrideValue>{
-        for (final scene in _app.scenes)
+        for (final scene in app.scenes)
           scene.id: SceneOverrideValue(
             enabled: scene.enabled,
             modesOff: <RuleModeDto>{
-              for (final m in scene.modes)
-                if (!m.enabled) m.mode,
+              for (final mode in scene.modes)
+                if (!mode.enabled) mode.mode,
             },
           ),
       };
 
   Future<void> _apply({
+    required RuleAppDto slice,
     bool? ignoreVersion,
     Map<String, SceneOverrideValue>? scenes,
     String? versionGroup,
@@ -193,30 +303,23 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
     setState(() => _busy = true);
     try {
       final catalog = await widget.gateway.writeAppOverride(
-        app: _app,
-        ignoreVersion: ignoreVersion ?? _app.ignoreVersion,
-        scenes: scenes ?? _currentSceneValues(),
+        app: slice,
+        ignoreVersion: ignoreVersion ?? slice.ignoreVersion,
+        scenes: scenes ?? _currentSceneValues(slice),
         versionGroup: versionGroup,
       );
       if (!mounted) return;
-      RuleAppDto? updated;
-      for (final app in catalog.apps) {
-        if (app.key == _app.key) {
-          updated = app;
-          break;
-        }
-      }
       setState(() {
-        if (updated != null) _app = updated;
+        _updatedCatalog = catalog;
         _overridesWarning = catalog.overrides.warning;
+        _group = _refreshGroup(catalog: catalog);
         _busy = false;
       });
-    } catch (e) {
+    } catch (error) {
       if (!mounted) return;
       setState(() => _busy = false);
-      final code = errorCodeOf(e);
       _toast(
-        code == 'overrides_too_large'
+        errorCodeOf(error) == 'overrides_too_large'
             ? s.autoRulesOverridesTooLarge
             : s.autoRulesOverridesWriteFailed,
       );
@@ -224,33 +327,44 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
   }
 
   Future<void> _toggleIgnoreVersion(bool value) async {
-    await _apply(ignoreVersion: value);
+    final slice = _activeSlice;
+    if (slice == null) return;
+    await _apply(slice: slice, ignoreVersion: value);
   }
 
-  Future<void> _selectVersionGroup(String? versionGroup) async {
-    await _apply(versionGroup: versionGroup);
+  Future<void> _selectVersionGroup(String group) async {
+    final slice = _activeSlice;
+    if (slice == null) return;
+    await _apply(slice: slice, versionGroup: group);
   }
 
-  Future<void> _toggleScene(RuleSceneDto scene, bool value) async {
-    final scenes = _currentSceneValues();
+  Future<void> _toggleScene(
+    RuleAppDto slice,
+    RuleSceneDto scene,
+    bool value,
+  ) async {
+    final scenes = _currentSceneValues(slice);
     final current = scenes[scene.id]!;
     scenes[scene.id] = SceneOverrideValue(
       enabled: value,
       modesOff: current.modesOff,
     );
-    await _apply(scenes: scenes);
+    await _apply(slice: slice, scenes: scenes);
   }
 
-  Future<void> _toggleMode(RuleSceneDto scene, RuleModeDto mode) async {
+  Future<void> _toggleMode(
+    RuleAppDto slice,
+    RuleSceneDto scene,
+    RuleModeDto mode,
+  ) async {
     final enabledCount = scene.modes
-        .where((RuleModeStateDto m) => m.enabled)
+        .where((RuleModeStateDto item) => item.enabled)
         .length;
     final isEnabled = scene.modes.any(
-      (RuleModeStateDto m) => m.mode == mode && m.enabled,
+      (RuleModeStateDto item) => item.mode == mode && item.enabled,
     );
-    // 不允许取消最后一种方式。
     if (isEnabled && enabledCount <= 1) return;
-    final scenes = _currentSceneValues();
+    final scenes = _currentSceneValues(slice);
     final current = scenes[scene.id]!;
     final nextOff = <RuleModeDto>{...current.modesOff};
     if (isEnabled) {
@@ -262,49 +376,40 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
       enabled: current.enabled,
       modesOff: nextOff,
     );
-    await _apply(scenes: scenes);
+    await _apply(slice: slice, scenes: scenes);
   }
 
-  Future<void> _enableApp() async {
-    if (_busy) return;
-    final s = stringsOf(context);
-    setState(() => _busy = true);
+  Future<void> _toggleAppEnabled(bool enabled) async {
+    if (_appBusy) return;
+    final raw = widget.gateway;
+    if (raw is! AutoDisabledAppsGateway) return;
+    final AutoDisabledAppsGateway disabledGateway =
+        raw as AutoDisabledAppsGateway;
+    setState(() => _appBusy = true);
     try {
-      await widget.gateway.setAppEnabled(key: _app.key, enabled: true);
+      final returned = await disabledGateway.setAppKeysEnabled(
+        keys: _group.switchKeys,
+        enabled: enabled,
+      );
       if (!mounted) return;
       setState(() {
-        _autoDisabled = false;
-        _busy = false;
+        _disabledKeys = <String>{...returned};
+        _group = _refreshGroup();
+        _appBusy = false;
       });
     } catch (_) {
       if (!mounted) return;
-      setState(() => _busy = false);
-      _toast(s.autoActionFailed);
+      setState(() => _appBusy = false);
+      _toast(stringsOf(context).autoActionFailed);
     }
-  }
-
-  void _toast(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
-    // 场景全关时 activeModes 为空，但详情必须保留以便重新开启场景/方式。
-    if (!appHasScenes(_app)) {
-      return Scaffold(
-        appBar: AppBar(title: Text(ruleAppDisplayName(_app, s))),
-        body: ResponsiveBody(
-          child: EmptyState(message: s.autoRulesNoneAvailable),
-        ),
-      );
-    }
-    final locale = Localizations.localeOf(context).languageCode;
+    final slice = _activeSlice;
     return Scaffold(
-      appBar: AppBar(title: Text(ruleAppDisplayName(_app, s))),
+      appBar: AppBar(title: Text(_appDisplayName(s))),
       body: ResponsiveBody(
         child: ListView(
           padding: const EdgeInsets.fromLTRB(
@@ -314,7 +419,8 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
             Tokens.s32,
           ),
           children: <Widget>[
-            if (_overridesWarning != null) ...<Widget>[
+            if (_overridesWarning != null &&
+                _overridesWarning!.isNotEmpty) ...<Widget>[
               _warningCard(
                 context,
                 s.autoRulesOverridesWarning(_overridesWarning!),
@@ -324,28 +430,54 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
               ),
               const SizedBox(height: Tokens.s12),
             ],
-            if (widget.installed?.installed != true) ...<Widget>[
-              _notInstalledChip(context, s),
+            _headerCard(context, s),
+            if (_group.disabledState == AppDisabledState.disabled) ...<Widget>[
               const SizedBox(height: Tokens.s12),
+              _hintCard(
+                context,
+                s.autoRulesAppDisabledHint,
+                key: const ValueKey<String>('auto_detail_disabled_hint'),
+              ),
+            ] else if (_group.disabledState ==
+                AppDisabledState.partial) ...<Widget>[
+              const SizedBox(height: Tokens.s12),
+              _hintCard(
+                context,
+                s.autoRulesPartialDisabledDetail,
+                key: const ValueKey<String>(
+                  'auto_detail_partial_disabled_hint',
+                ),
+              ),
             ],
-            if (_autoDisabled) ...<Widget>[
-              _autoDisabledCard(context, s),
+            if (_emptyMode) ...<Widget>[
               const SizedBox(height: Tokens.s12),
-            ],
-            _ignoreVersionCard(context, s),
-            if (_sourceCardVisible) ...<Widget>[
+              EmptyState(
+                key: const ValueKey<String>('auto_detail_empty'),
+                message: s.autoRulesNoRuleDetailEmpty,
+                compact: true,
+                action: widget.fromSubDetail
+                    ? null
+                    : FilledButton.tonal(
+                        key: const ValueKey<String>(
+                          'auto_detail_go_subscriptions',
+                        ),
+                        onPressed: () =>
+                            Navigator.of(context)
+                                .pop(AppDetailResult.openSubscriptions),
+                        child: Text(s.autoRulesGoSubscriptions),
+                      ),
+              ),
+            ] else ...<Widget>[
               const SizedBox(height: Tokens.s12),
-              _sourceCard(context, s),
-            ],
-            if (_showVersionGroupCard) ...<Widget>[
-              const SizedBox(height: Tokens.s12),
-              _versionGroupCard(context, s),
-            ],
-            const SizedBox(height: Tokens.s12),
-            SectionHeader(s.autoRulesScenesTitle),
-            for (final scene in _app.scenes) ...<Widget>[
-              const SizedBox(height: Tokens.s12),
-              _sceneCard(context, s, locale, scene),
+              if (_formA) _formACard(context, s) else _formBCard(context, s),
+              if (slice != null) ...<Widget>[
+                if (_showVersionCard(slice)) ...<Widget>[
+                  const SizedBox(height: Tokens.s12),
+                  _versionCard(context, s, slice),
+                ],
+                const SizedBox(height: Tokens.s12),
+                _scenesSection(context, s, slice),
+              ],
             ],
           ],
         ),
@@ -380,123 +512,172 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
     );
   }
 
-  Widget _notInstalledChip(BuildContext context, RstarStrings s) {
-    final theme = Theme.of(context);
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Container(
-        key: const ValueKey<String>('auto_rules_not_installed_chip'),
-        padding: const EdgeInsets.symmetric(horizontal: Tokens.s8, vertical: 2),
-        decoration: BoxDecoration(
-          color: theme.colorScheme.surfaceContainerHighest,
-          borderRadius: Tokens.br8,
-        ),
-        child: Text(
-          s.autoRulesNotInstalledTag,
-          style: theme.textTheme.labelSmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _autoDisabledCard(BuildContext context, RstarStrings s) {
+  Widget _hintCard(BuildContext context, String text, {required Key key}) {
     final theme = Theme.of(context);
     return AppCard(
-      key: const ValueKey<String>('auto_rules_auto_disabled_card'),
+      key: key,
       padding: const EdgeInsets.all(Tokens.s12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(
-            s.autoRulesAppDisabledHint,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: Tokens.s8),
-          Align(
-            alignment: Alignment.centerRight,
-            child: FilledButton.tonal(
-              key: const ValueKey<String>('auto_rules_enable_app_button'),
-              onPressed: _busy ? null : _enableApp,
-              child: Text(s.autoRulesGoEnable),
-            ),
-          ),
-        ],
+      child: Text(
+        text,
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
       ),
     );
   }
 
-  Widget _ignoreVersionCard(BuildContext context, RstarStrings s) {
+  Widget _headerCard(BuildContext context, RstarStrings s) {
     final theme = Theme.of(context);
-    final version = (widget.installed?.versionName ?? '').trim();
-    final String hint;
-    if (!_app.hasVersionConstraints) {
-      hint = s.autoRulesIgnoreVersionHintNone;
-    } else {
-      final constraint = ignoreVersionConstraintText(_app, s);
-      hint = version.isEmpty
-          ? s.autoRulesIgnoreVersionHintUnknown(constraint)
-          : s.autoRulesIgnoreVersionHint(constraint, version);
-    }
+    final scheme = theme.colorScheme;
+    final raw = widget.gateway;
+    final canToggle = _installed && raw is AutoDisabledAppsGateway;
+    final versionRef = _versionReference();
     return AppCard(
-      key: const ValueKey<String>('auto_rules_ignore_version_card'),
-      padding: const EdgeInsets.fromLTRB(
-        Tokens.s16,
-        Tokens.s12,
-        Tokens.s8,
-        Tokens.s12,
-      ),
+      key: const ValueKey<String>('auto_detail_header'),
+      padding: const EdgeInsets.all(Tokens.s16),
       child: Row(
         children: <Widget>[
+          Icon(
+            _group.builtinApp
+                ? autoAppIcon(_group.appKey)
+                : Icons.extension_outlined,
+            size: Tokens.iconLg,
+            color: scheme.primary,
+          ),
+          const SizedBox(width: Tokens.s12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                Text(
-                  s.autoRulesIgnoreVersion,
-                  style: theme.textTheme.titleMedium,
-                ),
+                Text(_appDisplayName(s), style: theme.textTheme.titleMedium),
                 const SizedBox(height: Tokens.s4),
-                Text(
-                  hint,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
+                if (!_installed)
+                  Text(
+                    s.autoRulesUndetectedHint,
+                    key: const ValueKey<String>('auto_detail_undetected_hint'),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  )
+                else if (versionRef != null)
+                  Text(
+                    s.rulesOfficialInstalledVersion(versionRef),
+                    key: const ValueKey<String>('auto_detail_version_ref'),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
-                ),
               ],
             ),
           ),
-          Switch(
-            key: const ValueKey<String>('auto_rules_ignore_version_switch'),
-            value: _app.ignoreVersion,
-            onChanged: _busy ? null : _toggleIgnoreVersion,
-          ),
+          if (_installed)
+            Switch(
+              key: const ValueKey<String>('auto_detail_app_switch'),
+              value: _group.disabledState == AppDisabledState.enabled,
+              onChanged: !canToggle || _appBusy ? null : _toggleAppEnabled,
+            ),
         ],
       ),
     );
   }
 
-  Widget _sourceCard(BuildContext context, RstarStrings s) {
+  Widget _formACard(BuildContext context, RstarStrings s) {
+    if (_active.isEmpty) return const SizedBox.shrink();
+    final card = _active.length == 1
+        ? _singleSourceCard(context, s, _active.single)
+        : _multiSourceCard(context, s);
+    return card;
+  }
+
+  Widget _singleSourceCard(
+    BuildContext context,
+    RstarStrings s,
+    AggregatedRuleSource source,
+  ) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final candidates = widget.sourceCandidates;
-    final selected = _selectedSourcePackId;
-    final effective = _effectiveSourcePackId;
-    final usableCount = candidates
-        .where((RuleSourceCandidate c) => c.usable)
-        .length;
+    final sceneText = !appHasActiveRules(source.ruleApp)
+        ? s.autoRulesAllScenesDisabled(source.entry.displayName)
+        : s.autoRulesSceneSummary(
+            source.ruleApp.scenes.length,
+            source.ruleApp.scenes
+                .where((RuleSceneDto scene) => scene.enabled)
+                .length,
+          );
+    final canOpen =
+        !widget.fromSubDetail && widget.onOpenSubscriptionDetail != null;
     return AppCard(
-      key: const ValueKey<String>('auto_rules_source_card'),
-      padding: const EdgeInsets.fromLTRB(
-        Tokens.s16,
-        Tokens.s12,
-        Tokens.s16,
-        Tokens.s12,
+      key: const ValueKey<String>('auto_detail_source_card'),
+      padding: const EdgeInsets.all(Tokens.s16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  source.entry.displayName,
+                  style: theme.textTheme.titleMedium,
+                ),
+              ),
+              if (_isOfficialSource(source)) _officialTag(context, s),
+            ],
+          ),
+          const SizedBox(height: Tokens.s8),
+          Text(
+            <String>[
+              s.autoRulesSourceVersion(source.entry.version),
+              sceneText,
+            ].join(' · '),
+            style: theme.textTheme.bodyMedium,
+          ),
+          const SizedBox(height: Tokens.s4),
+          Text(
+            _versionStatusText(source, s),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: source.versionUsable
+                  ? scheme.onSurfaceVariant
+                  : scheme.error,
+            ),
+          ),
+          if (canOpen) ...<Widget>[
+            const SizedBox(height: Tokens.s8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: OutlinedButton(
+                key: ValueKey<String>('auto_detail_open_sub_${source.packId}'),
+                onPressed: () =>
+                    unawaited(widget.onOpenSubscriptionDetail!(source.entry)),
+                child: Text(s.autoRulesViewSubscription),
+              ),
+            ),
+          ],
+        ],
       ),
+    );
+  }
+
+  Widget _multiSourceCard(BuildContext context, RstarStrings s) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final preferred = _formAPreferredPackId;
+    final preferredUsable =
+        preferred != null &&
+        _usable.any(
+          (AggregatedRuleSource source) => source.packId == preferred,
+        );
+    final effective = _group.packageSlots.isEmpty
+        ? null
+        : _group.packageSlots.first.effectiveSource;
+    final fallbackText =
+        preferred != null &&
+            effective?.packId != preferred &&
+            _usable.isNotEmpty
+        ? s.autoRulesSourceUnavailableFallback(_sourceNameForPack(preferred))
+        : null;
+    return AppCard(
+      key: const ValueKey<String>('auto_detail_source_card'),
+      padding: const EdgeInsets.all(Tokens.s16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -509,100 +690,278 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
             ),
           ),
           if (_sourcePrefs.warnings.isNotEmpty) ...<Widget>[
-            const SizedBox(height: Tokens.s4),
+            const SizedBox(height: Tokens.s8),
             Text(
               s.autoRulesSourceWarning,
               key: const ValueKey<String>('auto_rules_source_warning'),
               style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
             ),
           ],
-          if (usableCount >= 2) ...<Widget>[
-            const SizedBox(height: Tokens.s4),
+          if (fallbackText != null) ...<Widget>[
+            const SizedBox(height: Tokens.s8),
             Text(
-              s.autoRulesSourceConflict(usableCount),
-              key: const ValueKey<String>('auto_rules_source_conflict_hint'),
+              fallbackText,
+              key: const ValueKey<String>('auto_detail_source_fallback_note'),
+              style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+            ),
+          ],
+          if (_usable.length >= 2) ...<Widget>[
+            const SizedBox(height: Tokens.s8),
+            Text(
+              s.autoRulesPriorityFallbackNote,
+              key: const ValueKey<String>('auto_detail_priority_fallback_note'),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: scheme.onSurfaceVariant,
               ),
             ),
           ],
           const SizedBox(height: Tokens.s8),
-          _sourceRow(
+          _buildSourceOption(
             context,
-            key: const ValueKey<String>('auto_rules_source_auto'),
+            key: const ValueKey<String>('auto_detail_source_auto'),
             title: s.autoRulesSourceAuto,
             subtitle: s.autoRulesSourceAutoHint,
-            selected: effective == null,
+            selected: preferred == null || !preferredUsable,
             enabled: !_sourceBusy,
-            onTap: _sourceBusy ? null : () => unawaited(_selectSource(null)),
+            official: false,
+            onTap: _sourceBusy
+                ? null
+                : () => unawaited(_selectSourceForAllSlots(null)),
           ),
-          if (selected != null && effective == null)
-            Padding(
-              key: const ValueKey<String>('auto_rules_source_fallback'),
-              padding: const EdgeInsets.only(
-                left: Tokens.s24,
-                bottom: Tokens.s4,
-              ),
-              child: Text(
-                s.autoRulesSourceFallback,
-                style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+          for (final source in _active)
+            _buildSourceOption(
+              context,
+              key: ValueKey<String>('auto_detail_source_${source.packId}'),
+              title: source.entry.displayName,
+              subtitle: _sourceSubtitle(source, s),
+              selected: preferred == source.packId && source.versionUsable,
+              enabled: !_sourceBusy && source.versionUsable,
+              official: _isOfficialSource(source),
+              onTap: !_sourceBusy && source.versionUsable
+                  ? () => unawaited(_selectSourceForAllSlots(source.packId))
+                  : null,
+            ),
+        ],
+      ),
+    );
+  }
+
+  String _sourceSubtitle(AggregatedRuleSource source, RstarStrings s) {
+    final sceneText = !appHasActiveRules(source.ruleApp)
+        ? s.autoRulesAllScenesDisabled(source.entry.displayName)
+        : s.autoRulesSceneSummary(
+            source.ruleApp.scenes.length,
+            source.ruleApp.scenes
+                .where((RuleSceneDto scene) => scene.enabled)
+                .length,
+          );
+    return <String>[
+      s.autoRulesSourceVersion(source.entry.version),
+      sceneText,
+      _versionStatusText(source, s),
+    ].join(' · ');
+  }
+
+  bool _isOfficialSource(AggregatedRuleSource source) =>
+      source.packId == kOfficialPackId;
+
+  Widget _officialTag(BuildContext context, RstarStrings s) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: Tokens.s8, vertical: 2),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.secondaryContainer,
+        borderRadius: Tokens.br8,
+      ),
+      child: Text(
+        s.rulesOfficialCardTitle,
+        style: theme.textTheme.labelSmall?.copyWith(
+          color: theme.colorScheme.onSecondaryContainer,
+        ),
+      ),
+    );
+  }
+
+  Widget _formBCard(BuildContext context, RstarStrings s) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final slots = _group.packageSlots;
+    if (slots.isEmpty) return const SizedBox.shrink();
+    final index = _slotIndex.clamp(0, slots.length - 1);
+    final slot = slots[index];
+    final covering = _coveringActiveSources(slot);
+    final usableCovering = <AggregatedRuleSource>[
+      for (final source in covering)
+        if (source.versionUsable) source,
+    ];
+    final fallbackText =
+        slot.preferredPackId != null &&
+            slot.effectiveSource?.packId != slot.preferredPackId &&
+            usableCovering.isNotEmpty
+        ? s.autoRulesSourceUnavailableFallback(
+            _sourceNameForPack(slot.preferredPackId!),
+          )
+        : null;
+    return AppCard(
+      key: const ValueKey<String>('auto_detail_source_card'),
+      padding: const EdgeInsets.all(Tokens.s16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: <Widget>[
+                for (var i = 0; i < slots.length; i++)
+                  Padding(
+                    padding: const EdgeInsets.only(right: Tokens.s8),
+                    child: ChoiceChip(
+                      key: ValueKey<String>(
+                        'auto_detail_client_tab_${slots[i].pkgSpec}',
+                      ),
+                      selected: i == index,
+                      onSelected: (_) => setState(() => _slotIndex = i),
+                      label: Text(_packageLabel(s, slots[i])),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: Tokens.s8),
+          if (covering.isEmpty) ...<Widget>[
+            Text(
+              s.autoRulesNoRuleSummary,
+              key: const ValueKey<String>('auto_detail_slot_no_rules'),
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
               ),
             ),
-          for (final candidate in candidates)
-            _sourceCandidateRow(context, s, candidate, effective),
-          Row(
-            children: <Widget>[
-              TextButton(
-                key: const ValueKey<String>('auto_rules_source_details_toggle'),
-                onPressed: () => setState(
-                  () => _sourceDetailsExpanded = !_sourceDetailsExpanded,
-                ),
-                child: Text(
-                  _sourceDetailsExpanded
-                      ? s.autoRulesSourceDetailsHide
-                      : s.autoRulesSourceDetailsToggle,
-                ),
-              ),
-              Icon(
-                _sourceDetailsExpanded ? Icons.expand_less : Icons.expand_more,
-                size: Tokens.iconSm,
+            _shadowingBlock(context, s, slot),
+          ] else ...<Widget>[
+            Text(s.autoRulesSourceTitle, style: theme.textTheme.titleMedium),
+            if (_sourcePrefs.warnings.isNotEmpty) ...<Widget>[
+              const SizedBox(height: Tokens.s4),
+              Text(
+                s.autoRulesSourceWarning,
+                key: const ValueKey<String>('auto_rules_source_warning'),
+                style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
               ),
             ],
-          ),
-          if (_sourceDetailsExpanded) ...<Widget>[
-            for (final candidate in candidates)
-              Padding(
-                padding: const EdgeInsets.only(bottom: Tokens.s4),
-                child: Text(
-                  s.autoRulesSourceInternalId(candidate.packId),
-                  key: ValueKey<String>(
-                    'auto_rules_source_id_${candidate.packId}',
-                  ),
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
+            if (fallbackText != null) ...<Widget>[
+              const SizedBox(height: Tokens.s4),
+              Text(
+                fallbackText,
+                key: const ValueKey<String>('auto_detail_source_fallback_note'),
+                style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+              ),
+            ],
+            if (usableCovering.length >= 2) ...<Widget>[
+              const SizedBox(height: Tokens.s4),
+              Text(
+                s.autoRulesPriorityFallbackNote,
+                key: const ValueKey<String>(
+                  'auto_detail_priority_fallback_note',
+                ),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
                 ),
               ),
-            if (selected != null &&
-                !candidates.any(
-                  (RuleSourceCandidate c) => c.packId == selected,
-                ))
-              Padding(
-                padding: const EdgeInsets.only(bottom: Tokens.s4),
-                child: Text(
-                  s.autoRulesSourceInternalId(selected),
-                  key: const ValueKey<String>('auto_rules_source_selected_id'),
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
+            ],
+            const SizedBox(height: Tokens.s8),
+            for (final source in covering)
+              _buildSourceOption(
+                context,
+                key: ValueKey<String>('auto_detail_source_${source.packId}'),
+                title: source.entry.displayName,
+                subtitle: _sourceSubtitle(source, s),
+                selected: slot.effectiveSource?.packId == source.packId,
+                enabled: !_sourceBusy && source.versionUsable,
+                official: _isOfficialSource(source),
+                onTap: !_sourceBusy && source.versionUsable
+                    ? () => unawaited(
+                        _selectSource(source.packId, pkgKey: slot.pkgSpec),
+                      )
+                    : null,
               ),
-            const SizedBox(height: Tokens.s4),
+            _shadowingBlock(context, s, slot),
           ],
-          Text(
-            s.autoRulesSourceBackupNote,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: scheme.onSurfaceVariant,
+        ],
+      ),
+    );
+  }
+
+  Widget _shadowingBlock(
+    BuildContext context,
+    RstarStrings s,
+    PackageSlot slot,
+  ) {
+    if (slot.shadowedMoreSpecificPrefs.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final theme = Theme.of(context);
+    var anyValid = false;
+    final lines = <String>[];
+    for (final key in slot.shadowedMoreSpecificPrefs) {
+      final preferred = preferredPackIdForPackage(_sourcePrefs.preferred, key);
+      AggregatedRuleSource? selected;
+      if (preferred != null) {
+        for (final source in _group.allSources) {
+          if (source.packId == preferred &&
+              source.enabled &&
+              source.valid &&
+              source.versionUsable &&
+              appHasScenes(source.ruleApp) &&
+              source.packages.any(
+                (String pkg) => packageSpecContains(pkg, key),
+              )) {
+            selected = source;
+            break;
+          }
+        }
+      }
+      final client = _packageLabelForSpec(
+        context,
+        s,
+        key,
+        isPrefix: key.endsWith('.'),
+      );
+      if (selected != null) {
+        anyValid = true;
+        lines.add(
+          s.autoRulesSourceShadowedValid(client, selected.entry.displayName),
+        );
+      } else {
+        lines.add(s.autoRulesSourceShadowedStale(client));
+      }
+    }
+    return Padding(
+      key: const ValueKey<String>('auto_detail_shadowing_hint'),
+      padding: const EdgeInsets.only(top: Tokens.s8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          for (final line in lines)
+            Padding(
+              padding: const EdgeInsets.only(bottom: Tokens.s4),
+              child: Text(
+                line,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              key: const ValueKey<String>('auto_detail_clear_shadowing_btn'),
+              onPressed: _sourceBusy
+                  ? null
+                  : () => unawaited(_clearShadowedPrefs(slot)),
+              child: Text(
+                anyValid
+                    ? s.autoRulesClearShadowing
+                    : s.autoRulesClearStaleShadowing,
+              ),
             ),
           ),
         ],
@@ -610,51 +969,14 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
     );
   }
 
-  Widget _sourceCandidateRow(
-    BuildContext context,
-    RstarStrings s,
-    RuleSourceCandidate candidate,
-    String? effective,
-  ) {
-    final parts = <String>[];
-    if (candidate.author.isNotEmpty) {
-      parts.add(s.autoRulesSourceAuthor(candidate.author));
-    }
-    parts.add(s.autoRulesSourceVersion(candidate.version));
-    if (!candidate.valid) {
-      parts.add(s.autoRulesSourceStatusInvalid);
-    } else {
-      parts.add(
-        candidate.enabled
-            ? s.autoRulesSourceStatusEnabled
-            : s.autoRulesSourceStatusDisabled,
-      );
-    }
-    final availability = candidate.installedVersionAvailable == true
-        ? s.autoRulesSourceVersionAvailable
-        : (candidate.installedVersionAvailable == false
-              ? s.autoRulesSourceVersionUnavailable
-              : s.autoRulesSourceVersionUnknown);
-    parts.add(availability);
-    final enabled = !_sourceBusy && candidate.usable;
-    return _sourceRow(
-      context,
-      key: ValueKey<String>('auto_rules_source_${candidate.packId}'),
-      title: candidate.displayName,
-      subtitle: parts.join(' · '),
-      selected: effective == candidate.packId,
-      enabled: enabled,
-      onTap: enabled ? () => unawaited(_selectSource(candidate.packId)) : null,
-    );
-  }
-
-  Widget _sourceRow(
+  Widget _buildSourceOption(
     BuildContext context, {
     required Key key,
     required String title,
     required String subtitle,
     required bool selected,
     required bool enabled,
+    required bool official,
     required VoidCallback? onTap,
   }) {
     final theme = Theme.of(context);
@@ -663,6 +985,7 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
     final subtitleColor = enabled
         ? scheme.onSurfaceVariant
         : scheme.onSurfaceVariant.withValues(alpha: 0.7);
+    final s = stringsOf(context);
     return InkWell(
       key: key,
       borderRadius: Tokens.br8,
@@ -692,11 +1015,21 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    Text(
-                      title,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: titleColor,
-                      ),
+                    Row(
+                      children: <Widget>[
+                        Flexible(
+                          child: Text(
+                            title,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: titleColor,
+                            ),
+                          ),
+                        ),
+                        if (official) ...<Widget>[
+                          const SizedBox(width: Tokens.s8),
+                          _officialTag(context, s),
+                        ],
+                      ],
                     ),
                     const SizedBox(height: 2),
                     Text(
@@ -715,31 +1048,40 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
     );
   }
 
-  bool get _showVersionGroupCard =>
-      !_app.builtin &&
-      (_app.hasVersionConstraints ||
-          _app.versionGroups.length > 1 ||
-          _app.selectedVersionGroup != null ||
-          _app.versionGroupFallback);
+  bool _versionCardApplies(RuleAppDto slice) =>
+      slice.hasVersionConstraints ||
+      slice.versionGroups.length > 1 ||
+      slice.selectedVersionGroup != null ||
+      slice.versionGroupFallback;
 
-  bool get _versionGroupUnknown {
-    final installed = widget.installed;
-    if (installed == null || !installed.installed) return false;
-    final name = (installed.versionName ?? '').trim();
-    return name.isEmpty || installed.versionCode == null;
+  bool _showVersionCard(RuleAppDto slice) => _versionCardApplies(slice);
+
+  String _ignoreVersionHint(RuleAppDto slice, RstarStrings s) {
+    if (!slice.hasVersionConstraints) {
+      return s.autoRulesIgnoreVersionHintNone;
+    }
+    final constraint = ignoreVersionConstraintText(slice, s);
+    final version = (_installedStatus?.versionName ?? '').trim();
+    return version.isEmpty
+        ? s.autoRulesIgnoreVersionHintUnknown(constraint)
+        : s.autoRulesIgnoreVersionHint(constraint, version);
   }
 
-  Widget _versionGroupCard(BuildContext context, RstarStrings s) {
+  Widget _versionCard(BuildContext context, RstarStrings s, RuleAppDto slice) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final exact = _group.hasExactSinglePackageVersion;
+    final ref = _versionReference();
     final autoSelected =
-        _app.selectedVersionGroup == null || _app.versionGroupFallback;
+        slice.selectedVersionGroup == null || slice.versionGroupFallback;
     final storedOrFallback =
-        _app.selectedVersionGroup != null || _app.versionGroupFallback;
-    final autoEnabled = !_busy && (!_app.ignoreVersion || storedOrFallback);
-    final groupEnabled = !_busy && !_app.ignoreVersion;
+        slice.selectedVersionGroup != null || slice.versionGroupFallback;
+    final autoEnabled = !_busy && (!slice.ignoreVersion || storedOrFallback);
+    final groupEnabled = !_busy && !slice.ignoreVersion;
+    final versionUnknown =
+        _installed && _installedStatus != null && (ref == null);
     return AppCard(
-      key: const ValueKey<String>('auto_rules_version_group_card'),
+      key: const ValueKey<String>('auto_detail_version_card'),
       padding: const EdgeInsets.fromLTRB(
         Tokens.s16,
         Tokens.s12,
@@ -749,6 +1091,46 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
+          if (!exact) ...<Widget>[
+            Text(
+              ref == null
+                  ? s.autoRulesVersionUnverifiedNoRef
+                  : s.autoRulesVersionUnverified(ref),
+              key: const ValueKey<String>('auto_detail_version_unverified'),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: Tokens.s8),
+          ],
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      s.autoRulesIgnoreVersion,
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: Tokens.s4),
+                    Text(
+                      _ignoreVersionHint(slice, s),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Switch(
+                key: const ValueKey<String>('auto_rules_ignore_version_switch'),
+                value: slice.ignoreVersion,
+                onChanged: _busy ? null : _toggleIgnoreVersion,
+              ),
+            ],
+          ),
+          const SizedBox(height: Tokens.s8),
           Text(
             s.autoRulesVersionGroupTitle,
             style: theme.textTheme.titleMedium,
@@ -762,7 +1144,7 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
             enabled: autoEnabled,
             onTap: autoEnabled ? () => _selectVersionGroup('auto') : null,
           ),
-          if (_app.versionGroupFallback)
+          if (slice.versionGroupFallback)
             Padding(
               key: const ValueKey<String>('auto_rules_version_group_fallback'),
               padding: const EdgeInsets.only(
@@ -774,7 +1156,7 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
                 style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
               ),
             ),
-          if (_app.ignoreVersion)
+          if (slice.ignoreVersion)
             Padding(
               key: const ValueKey<String>(
                 'auto_rules_version_group_ignore_note',
@@ -787,18 +1169,18 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
                 ),
               ),
             ),
-          for (final group in _app.versionGroups)
+          for (final group in slice.versionGroups)
             _versionGroupRow(
               context,
               key: ValueKey<String>('auto_rules_version_group_${group.id}'),
               label: versionGroupSummary(group, s),
               selected:
-                  !_app.versionGroupFallback &&
-                  _app.selectedVersionGroup == group.id,
+                  !slice.versionGroupFallback &&
+                  slice.selectedVersionGroup == group.id,
               enabled: groupEnabled,
               onTap: groupEnabled ? () => _selectVersionGroup(group.id) : null,
             ),
-          if (_versionGroupUnknown)
+          if (exact && versionUnknown)
             Padding(
               key: const ValueKey<String>(
                 'auto_rules_version_group_unknown_hint',
@@ -860,21 +1242,46 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
     );
   }
 
+  Widget _scenesSection(
+    BuildContext context,
+    RstarStrings s,
+    RuleAppDto slice,
+  ) {
+    final locale = Localizations.localeOf(context).languageCode;
+    final disabled = _group.disabledState == AppDisabledState.disabled;
+    final children = <Widget>[
+      SectionHeader(s.autoRulesScenesTitle),
+      for (final scene in slice.scenes) ...<Widget>[
+        const SizedBox(height: Tokens.s12),
+        _sceneCard(context, s, locale, slice, scene),
+      ],
+    ];
+    return Opacity(
+      opacity: disabled ? 0.65 : 1,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: children,
+      ),
+    );
+  }
+
   Widget _sceneCard(
     BuildContext context,
     RstarStrings s,
     String locale,
+    RuleAppDto slice,
     RuleSceneDto scene,
   ) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final enabledCount = scene.modes
-        .where((RuleModeStateDto m) => m.enabled)
+        .where((RuleModeStateDto mode) => mode.enabled)
         .length;
     final constrainedVersions = scene.versions
-        .where((RuleVersionDto v) => v.kind != 'none')
-        .toList();
+        .where((RuleVersionDto version) => version.kind != 'none')
+        .toList(growable: false);
     return AppCard(
+      key: ValueKey<String>('auto_detail_scene_${scene.id}'),
       padding: const EdgeInsets.fromLTRB(
         Tokens.s16,
         Tokens.s12,
@@ -895,7 +1302,10 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
               Switch(
                 key: ValueKey<String>('auto_scene_switch_${scene.id}'),
                 value: scene.enabled,
-                onChanged: _busy ? null : (bool v) => _toggleScene(scene, v),
+                onChanged: _busy
+                    ? null
+                    : (bool value) =>
+                          unawaited(_toggleScene(slice, scene, value)),
               ),
             ],
           ),
@@ -909,14 +1319,14 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
                 ),
               ),
             ),
-          for (final v in constrainedVersions)
+          for (final version in constrainedVersions)
             Padding(
               padding: const EdgeInsets.only(top: Tokens.s4),
               child: Text(
-                '${s.autoRulesVersionLine(v.ruleId, versionConstraintText(v, s))}'
-                '${_app.ignoreVersion ? ' · ${s.autoRulesVersionIgnored}' : ''}',
+                '${s.autoRulesVersionLine(version.ruleId, versionConstraintText(version, s))}'
+                '${slice.ignoreVersion ? ' · ${s.autoRulesVersionIgnored}' : ''}',
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: _app.ignoreVersion
+                  color: slice.ignoreVersion
                       ? scheme.onSurfaceVariant
                       : scheme.onSurface,
                 ),
@@ -927,8 +1337,8 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
             spacing: Tokens.s8,
             runSpacing: Tokens.s4,
             children: <Widget>[
-              for (final m in scene.modes)
-                _modeToggle(context, s, scene, m, enabledCount),
+              for (final mode in scene.modes)
+                _modeToggle(context, s, slice, scene, mode, enabledCount),
             ],
           ),
         ],
@@ -939,34 +1349,75 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
   Widget _modeToggle(
     BuildContext context,
     RstarStrings s,
+    RuleAppDto slice,
     RuleSceneDto scene,
-    RuleModeStateDto m,
+    RuleModeStateDto mode,
     int enabledCount,
   ) {
     final theme = Theme.of(context);
-    final isLastEnabled = m.enabled && enabledCount <= 1;
+    final isLastEnabled = mode.enabled && enabledCount <= 1;
     final canToggle = !_busy && scene.enabled && !isLastEnabled;
     final color = scene.enabled ? null : theme.colorScheme.onSurfaceVariant;
     return InkWell(
       key: ValueKey<String>(
-        'auto_scene_mode_${scene.id}_${ruleModeToken(m.mode)}',
+        'auto_scene_mode_${scene.id}_${ruleModeToken(mode.mode)}',
       ),
       borderRadius: Tokens.br8,
-      onTap: canToggle ? () => _toggleMode(scene, m.mode) : null,
+      onTap: canToggle
+          ? () => unawaited(_toggleMode(slice, scene, mode.mode))
+          : null,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           Checkbox(
-            value: m.enabled,
-            onChanged: canToggle ? (_) => _toggleMode(scene, m.mode) : null,
+            value: mode.enabled,
+            onChanged: canToggle
+                ? (_) => unawaited(_toggleMode(slice, scene, mode.mode))
+                : null,
           ),
           Text(
-            ruleModeLabel(m.mode, s),
+            ruleModeLabel(mode.mode, s),
             style: theme.textTheme.bodyMedium?.copyWith(color: color),
           ),
           const SizedBox(width: Tokens.s4),
         ],
       ),
     );
+  }
+
+  String _packageLabel(RstarStrings s, PackageSlot slot) =>
+      _packageLabelForSpec(
+        context,
+        s,
+        slot.pkgSpec,
+        isPrefix: slot.isPrefixFallback,
+      );
+
+  String _packageLabelForSpec(
+    BuildContext context,
+    RstarStrings s,
+    String spec, {
+    required bool isPrefix,
+  }) {
+    final explicit = switch (spec) {
+      'com.taobao.taobao' => s.autoClientTaobao,
+      'com.tmall.wireless' => s.autoClientTmall,
+      'com.sankuai.meituan' => s.autoClientMeituan,
+      'com.dianping.v1' => s.autoClientDianping,
+      'com.sankuai.' => s.autoClientMeituanOther,
+      'com.jingdong.app.mall' => s.autoAppJd,
+      'com.jd.jrapp' => s.autoClientJdJr,
+      'com.jd.waimai' => s.autoClientJdWaimai,
+      'com.ss.android.ugc.aweme' => s.autoAppDouyin,
+      'com.ss.android.ugc.' => s.autoClientDouyinOther,
+      _ => null,
+    };
+    if (explicit != null) return explicit;
+    final base = _group.builtinApp
+        ? autoAppName(_group.appKey, s)
+        : ((_group.customDisplayName?.trim().isNotEmpty ?? false)
+              ? _group.customDisplayName!.trim()
+              : _group.primaryPkg);
+    return isPrefix ? s.autoClientOtherApps(base) : base;
   }
 }

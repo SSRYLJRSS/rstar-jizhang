@@ -6,6 +6,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show Int64List;
 
 import 'package:rstar_flutter/src/l10n.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_app_aggregator.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_app_names.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rules_gateway.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rules_overrides_file.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_subscription_gateway.dart';
@@ -99,6 +101,10 @@ RuleAppDto ruleAppDto({
   bool builtin = true,
   String? subscriptionId,
   String? displayName,
+  List<RuleModeDto> activeModes = const <RuleModeDto>[
+    RuleModeDto.a11Y,
+    RuleModeDto.notice,
+  ],
   List<RuleVersionGroupDto> versionGroups = const <RuleVersionGroupDto>[],
   String? selectedVersionGroup,
   bool versionGroupFallback = false,
@@ -110,7 +116,7 @@ RuleAppDto ruleAppDto({
   overrideKeys: overrideKeys,
   watched: true,
   visibleInAppTab: visible,
-  activeModes: const <RuleModeDto>[RuleModeDto.a11Y, RuleModeDto.notice],
+  activeModes: activeModes,
   hasVersionConstraints: hasVersionConstraints,
   ignoreVersion: ignoreVersion,
   builtin: builtin,
@@ -215,21 +221,36 @@ List<int> syntheticPackBytes({
 );
 
 /// 可编程的规则网关假实现。
-class FakeAutoRulesGateway implements AutoRulesGateway {
+class FakeAutoRulesGateway
+    implements
+        AutoRulesGateway,
+        RuleSourcePreferenceGateway,
+        AutoDisabledAppsGateway {
   FakeAutoRulesGateway({
     required this.catalog,
     this.match = const InstalledMatchResult(),
     this.autoApps = const <AutoAppDto>[],
-  });
+    this.sourcePreferences = const RuleSourcePreferenceDto(
+      preferred: <RuleSourcePreferenceItemDto>[],
+      warnings: <String>[],
+    ),
+    Set<String> disabledKeys = const <String>{},
+  }) : disabledKeys = <String>[...disabledKeys];
 
   RuleCatalogDto catalog;
   InstalledMatchResult match;
   List<AutoAppDto> autoApps;
+  RuleSourcePreferenceDto sourcePreferences;
+  List<String> disabledKeys;
   Map<String, Uint8List> icons = <String, Uint8List>{};
   Object? loadError;
   Object? writeError;
   Object? setAppEnabledError;
   Object? loadIconsError;
+  Object? sourcePreferenceLoadError;
+  Object? sourcePreferenceWriteError;
+  Object? disabledAppKeysLoadError;
+  Object? disabledAppKeysWriteError;
   Future<RuleCatalogDto> Function()? onLoad;
   Future<RuleCatalogDto> Function(
     RuleAppDto app,
@@ -239,16 +260,26 @@ class FakeAutoRulesGateway implements AutoRulesGateway {
   )?
   onWrite;
   Future<Map<String, Uint8List>> Function(
-    RuleCatalogDto catalog,
+    List<AggregatedRuleApp> groups,
     InstalledMatchResult match,
     bool forceRefresh,
   )?
   onLoadIcons;
+  Future<RuleSourcePreferenceDto> Function()? onLoadSourcePreferences;
+  Future<RuleSourcePreferenceDto> Function(String pkgKey, String? packId)?
+  onSetSourcePreference;
 
   int loadCalls = 0;
+  int sourcePreferenceLoadCalls = 0;
+  int disabledAppKeysLoadCalls = 0;
   final List<bool> forceRefreshCalls = <bool>[];
+  final List<List<String>> matchedGroupKeys = <List<String>>[];
   final List<({List<String> keys, bool forceRefresh})> iconCalls =
       <({List<String> keys, bool forceRefresh})>[];
+  final List<({String pkgKey, String? packId})> sourcePreferenceWrites =
+      <({String pkgKey, String? packId})>[];
+  final List<({List<String> keys, bool enabled})> disabledAppKeyWrites =
+      <({List<String> keys, bool enabled})>[];
   final List<
     ({
       String key,
@@ -297,7 +328,7 @@ class FakeAutoRulesGateway implements AutoRulesGateway {
     }
     final nextApps = <RuleAppDto>[
       for (final a in catalog.apps)
-        if (a.key == app.key)
+        if (a.key == app.key || a.overrideKeys.any(app.overrideKeys.contains))
           RuleAppDto(
             key: a.key,
             packages: a.packages,
@@ -312,10 +343,10 @@ class FakeAutoRulesGateway implements AutoRulesGateway {
             subscriptionId: a.subscriptionId,
             displayName: a.displayName,
             versionGroups: a.versionGroups,
-            selectedVersionGroup: versionGroup == null
+            selectedVersionGroup: a.key != app.key || versionGroup == null
                 ? a.selectedVersionGroup
                 : (versionGroup == 'auto' ? null : versionGroup),
-            versionGroupFallback: versionGroup == null
+            versionGroupFallback: a.key != app.key || versionGroup == null
                 ? a.versionGroupFallback
                 : (versionGroup == 'auto'
                       ? false
@@ -353,31 +384,48 @@ class FakeAutoRulesGateway implements AutoRulesGateway {
 
   @override
   Future<InstalledMatchResult> matchInstalledApps({
-    required RuleCatalogDto catalog,
+    required List<AggregatedRuleApp> groups,
     required RstarStrings strings,
     bool forceRefresh = false,
   }) async {
     forceRefreshCalls.add(forceRefresh);
+    matchedGroupKeys.add(<String>[for (final group in groups) group.appKey]);
     return match;
   }
 
   @override
   Future<Map<String, Uint8List>> loadAppIcons({
-    required RuleCatalogDto catalog,
+    required List<AggregatedRuleApp> groups,
     required InstalledMatchResult match,
     bool forceRefresh = false,
   }) async {
-    final seen = <String>{};
-    final keys = <String>[];
-    for (final app in catalog.apps) {
-      if (!app.visibleInAppTab) continue;
-      if (!seen.add(app.key)) continue;
-      if (!match.isInstalled(app.key)) continue;
-      keys.add(app.key);
-    }
+    final byKey = <String, AggregatedRuleApp>{
+      for (final group in groups) group.appKey: group,
+    };
+    final ordered =
+        <AggregatedRuleApp>[
+          for (final key in kCanonicalAppKeys)
+            if (byKey[key] != null) byKey[key]!,
+          for (final group in groups)
+            if (!kCanonicalAppKeys.contains(group.appKey)) group,
+        ]..sort((AggregatedRuleApp a, AggregatedRuleApp b) {
+          final aCanonical = kCanonicalAppKeys.indexOf(a.appKey);
+          final bCanonical = kCanonicalAppKeys.indexOf(b.appKey);
+          if (aCanonical >= 0 || bCanonical >= 0) {
+            if (aCanonical >= 0 && bCanonical >= 0) {
+              return aCanonical.compareTo(bCanonical);
+            }
+            return aCanonical >= 0 ? -1 : 1;
+          }
+          return a.appKey.compareTo(b.appKey);
+        });
+    final keys = <String>[
+      for (final group in ordered)
+        if (!match.failed && match.isInstalled(group.appKey)) group.appKey,
+    ];
     iconCalls.add((keys: keys, forceRefresh: forceRefresh));
     if (onLoadIcons != null) {
-      return onLoadIcons!(catalog, match, forceRefresh);
+      return onLoadIcons!(groups, match, forceRefresh);
     }
     if (loadIconsError != null) throw loadIconsError!;
     return icons;
@@ -400,6 +448,95 @@ class FakeAutoRulesGateway implements AutoRulesGateway {
         else
           a,
     ];
+  }
+
+  @override
+  Future<RuleSourcePreferenceDto> loadSourcePreferences() async {
+    sourcePreferenceLoadCalls++;
+    if (onLoadSourcePreferences != null) {
+      return sourcePreferences = await onLoadSourcePreferences!();
+    }
+    if (sourcePreferenceLoadError != null) throw sourcePreferenceLoadError!;
+    return sourcePreferences;
+  }
+
+  @override
+  Future<RuleSourcePreferenceDto> setSourcePreference({
+    required String pkgKey,
+    String? packId,
+  }) async {
+    sourcePreferenceWrites.add((pkgKey: pkgKey, packId: packId));
+    if (sourcePreferenceWriteError != null) {
+      throw sourcePreferenceWriteError!;
+    }
+    if (onSetSourcePreference != null) {
+      sourcePreferences = await onSetSourcePreference!(pkgKey, packId);
+      return sourcePreferences;
+    }
+    final next =
+        <RuleSourcePreferenceItemDto>[
+          for (final item in sourcePreferences.preferred)
+            if (item.pkgKey != pkgKey) item,
+          if (packId != null)
+            RuleSourcePreferenceItemDto(pkgKey: pkgKey, packId: packId),
+        ]..sort(
+          (RuleSourcePreferenceItemDto a, RuleSourcePreferenceItemDto b) =>
+              a.pkgKey.compareTo(b.pkgKey),
+        );
+    sourcePreferences = RuleSourcePreferenceDto(
+      preferred: next,
+      warnings: sourcePreferences.warnings,
+    );
+    return sourcePreferences;
+  }
+
+  @override
+  Future<List<String>> loadDisabledAppKeys() async {
+    disabledAppKeysLoadCalls++;
+    if (disabledAppKeysLoadError != null) throw disabledAppKeysLoadError!;
+    return List<String>.of(disabledKeys);
+  }
+
+  @override
+  Future<List<String>> setAppKeysEnabled({
+    required List<String> keys,
+    required bool enabled,
+  }) async {
+    disabledAppKeyWrites.add((keys: List<String>.of(keys), enabled: enabled));
+    if (disabledAppKeysWriteError != null) throw disabledAppKeysWriteError!;
+    final next = <String>[...disabledKeys];
+    for (final key in keys) {
+      if (!enabled) {
+        if (next.any((String stored) => packageSpecContains(stored, key))) {
+          continue;
+        }
+        next.removeWhere((String stored) => packageSpecContains(key, stored));
+        next.add(key);
+        continue;
+      }
+      if (kCanonicalAppKeys.contains(key)) {
+        final targets = <String>[key, ...canonicalPackagesForApp(key)];
+        next.removeWhere(
+          (String stored) =>
+              stored == key ||
+              targets.any(
+                (String target) =>
+                    packageSpecContains(stored, target) ||
+                    packageSpecContains(target, stored),
+              ),
+        );
+      } else if (key.contains('.')) {
+        next.removeWhere(
+          (String stored) =>
+              stored.contains('.') &&
+              (packageSpecContains(stored, key) ||
+                  packageSpecContains(key, stored)),
+        );
+      }
+    }
+    if (next.length > 256) throw StateError('too_many_disabled_apps');
+    disabledKeys = next;
+    return List<String>.of(next);
   }
 }
 
