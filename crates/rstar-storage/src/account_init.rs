@@ -115,6 +115,15 @@ pub struct AccountInitPreflight {
     pub items: Vec<AccountInitPlanItem>,
 }
 
+/// 统一包 `kind=import` 容错下缺类型账户行（强制用户逐条选择 0..7）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MissingAccountKind {
+    pub(crate) line: i64,
+    pub(crate) name: String,
+    pub(crate) opening_balance_cents: i64,
+    pub(crate) include_in_net: bool,
+}
+
 /// 提交结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountInitReport {
@@ -167,6 +176,7 @@ struct ScanResult {
     invalid_rows: i64,
     issues: Vec<RowIssue>,
     valid_rows: Vec<ValidRow>,
+    missing_kinds: Vec<MissingAccountKind>,
 }
 
 fn csv_err(code: &str, detail: &str) -> StorageError {
@@ -232,7 +242,7 @@ fn read_source_bytes(path: &Path) -> Result<Vec<u8>, StorageError> {
     Ok(bytes)
 }
 
-fn parse_source_rows(bytes: &[u8]) -> Result<Vec<(i64, Vec<String>)>, StorageError> {
+pub(crate) fn parse_source_rows(bytes: &[u8]) -> Result<Vec<(i64, Vec<String>)>, StorageError> {
     let text = std::str::from_utf8(bytes)
         .map_err(|_| csv_err("invalid_utf8", "账户初始化包须为 UTF-8 编码"))?;
     let records = crate::csvio::parse_csv_records_raw(text)?;
@@ -334,13 +344,18 @@ fn parse_kind(raw: &str) -> Option<i64> {
     }
 }
 
-fn parse_row_fields(
+fn parse_row_fields_mode(
     line: i64,
     name: String,
     cells: &[String],
     main: &MainCurrency,
+    allow_missing_kind: bool,
 ) -> Result<ParsedRow, &'static str> {
-    let kind = parse_kind(&cells[1]).ok_or("account_type_invalid")?;
+    let kind = match parse_kind(&cells[1]) {
+        Some(k) => k,
+        None if allow_missing_kind && cells[1].trim().is_empty() => -1,
+        None => return Err("account_type_invalid"),
+    };
     let icon = cells[2].trim().to_string();
     if icon.chars().count() > 64 {
         return Err("account_icon_too_long");
@@ -357,7 +372,10 @@ fn parse_row_fields(
     let limit_cents = parse_limit_cents(&cells[5], main.decimals).ok_or("account_limit_invalid")?;
     let billing_date = parse_optional_day(&cells[6]).ok_or("account_billing_date_invalid")?;
     let repay_date = parse_optional_day(&cells[7]).ok_or("account_repay_date_invalid")?;
-    if kind != CREDIT_CARD_KIND && (limit_cents != 0 || billing_date != 0 || repay_date != 0) {
+    if kind >= 0
+        && kind != CREDIT_CARD_KIND
+        && (limit_cents != 0 || billing_date != 0 || repay_date != 0)
+    {
         return Err("account_field_not_allowed");
     }
     let include_in_net = match cells[8].trim() {
@@ -379,11 +397,13 @@ fn parse_row_fields(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn scan_rows(
+fn scan_rows_mode(
     conn: &Connection,
     book_id: i64,
     source_sha256: String,
     rows: &[(i64, Vec<String>)],
+    compat_mode: bool,
+    kind_overrides: &HashMap<String, i64>,
 ) -> Result<ScanResult, StorageError> {
     let book = BookRepo::new(conn).get(book_id)?;
     let main = load_main_currency(conn, &book)?;
@@ -400,6 +420,7 @@ fn scan_rows(
     let mut issues = Vec::new();
     let mut invalid_rows: i64 = 0;
     let mut valid_rows = Vec::new();
+    let mut missing_kinds = Vec::new();
     for (line, cells) in rows {
         let line = *line;
         if cells.len() != HEADERS.len() {
@@ -418,7 +439,8 @@ fn scan_rows(
             invalid_rows += 1;
             continue;
         }
-        let parsed = match parse_row_fields(line, name.clone(), cells, &main) {
+        let mut parsed = match parse_row_fields_mode(line, name.clone(), cells, &main, compat_mode)
+        {
             Ok(parsed) => parsed,
             Err(code) => {
                 push_issue(&mut issues, line, code);
@@ -426,6 +448,32 @@ fn scan_rows(
                 continue;
             }
         };
+        if parsed.kind < 0 {
+            if let Some(&kind) = kind_overrides.get(&name) {
+                if !(0..=7).contains(&kind) {
+                    push_issue(&mut issues, line, "account_type_invalid");
+                    invalid_rows += 1;
+                    continue;
+                }
+                parsed.kind = kind;
+                if kind != CREDIT_CARD_KIND
+                    && (parsed.limit_cents != 0
+                        || parsed.billing_date != 0
+                        || parsed.repay_date != 0)
+                {
+                    push_issue(&mut issues, line, "account_field_not_allowed");
+                    invalid_rows += 1;
+                    continue;
+                }
+            } else {
+                missing_kinds.push(MissingAccountKind {
+                    line,
+                    name: name.clone(),
+                    opening_balance_cents: parsed.opening_balance_cents,
+                    include_in_net: parsed.include_in_net,
+                });
+            }
+        }
         let matches = accounts_by_name
             .get(&name)
             .map(Vec::as_slice)
@@ -454,7 +502,17 @@ fn scan_rows(
         invalid_rows,
         issues,
         valid_rows,
+        missing_kinds,
     })
+}
+
+fn scan_rows(
+    conn: &Connection,
+    book_id: i64,
+    source_sha256: String,
+    rows: &[(i64, Vec<String>)],
+) -> Result<ScanResult, StorageError> {
+    scan_rows_mode(conn, book_id, source_sha256, rows, false, &HashMap::new())
 }
 
 fn scan_path(conn: &Connection, book_id: i64, path: &Path) -> Result<ScanResult, StorageError> {
@@ -463,13 +521,10 @@ fn scan_path(conn: &Connection, book_id: i64, path: &Path) -> Result<ScanResult,
     scan_rows(conn, book_id, sha256_hex(&bytes), &rows)
 }
 
-/// 只读预检账户初始化包（不写 DB/config）。
-pub fn account_init_preflight(
-    conn: &Connection,
+fn preflight_from_scan(
     book_id: i64,
-    path: &Path,
-) -> Result<AccountInitPreflight, StorageError> {
-    let scan = scan_path(conn, book_id, path)?;
+    scan: ScanResult,
+) -> (AccountInitPreflight, Vec<MissingAccountKind>) {
     let mut create_count = 0i64;
     let mut update_candidate_count = 0i64;
     let mut items = Vec::with_capacity(scan.valid_rows.len());
@@ -497,7 +552,7 @@ pub fn account_init_preflight(
             opening_ignored: is_existing,
         });
     }
-    Ok(AccountInitPreflight {
+    let preflight = AccountInitPreflight {
         book_id,
         book_name: scan.book.name,
         format_version: FORMAT_VERSION.to_string(),
@@ -509,7 +564,37 @@ pub fn account_init_preflight(
         invalid_rows: scan.invalid_rows,
         issues: scan.issues,
         items,
-    })
+    };
+    (preflight, scan.missing_kinds)
+}
+
+/// 统一包账户成员预检：`compat_mode` 仅允许缺类型进入待选择列表。
+pub(crate) fn account_init_preflight_bytes(
+    conn: &Connection,
+    book_id: i64,
+    bytes: &[u8],
+    compat_mode: bool,
+) -> Result<(AccountInitPreflight, Vec<MissingAccountKind>), StorageError> {
+    let rows = parse_source_rows(bytes)?;
+    let scan = scan_rows_mode(
+        conn,
+        book_id,
+        sha256_hex(bytes),
+        &rows,
+        compat_mode,
+        &HashMap::new(),
+    )?;
+    Ok(preflight_from_scan(book_id, scan))
+}
+
+/// 只读预检账户初始化包（不写 DB/config）。
+pub fn account_init_preflight(
+    conn: &Connection,
+    book_id: i64,
+    path: &Path,
+) -> Result<AccountInitPreflight, StorageError> {
+    let scan = scan_path(conn, book_id, path)?;
+    Ok(preflight_from_scan(book_id, scan).0)
 }
 
 fn validate_update_selection(
@@ -570,31 +655,19 @@ fn new_account(book_id: i64, currency_id: i64, row: &ParsedRow, sort: i64) -> Ac
     }
 }
 
-fn commit_inner(
+fn apply_scan_in_tx(
     conn: &Connection,
     book_id: i64,
-    path: &Path,
-    expected_source_sha256: &str,
+    scan: &ScanResult,
     update_existing_names: &[String],
 ) -> Result<AccountInitReport, StorageError> {
-    let bytes = read_source_bytes(path)?;
-    if sha256_hex(&bytes) != expected_source_sha256 {
-        return Err(StorageError::Invalid(
-            "preflight_stale: 源文件已变化，请重新预检后再提交".into(),
-        ));
-    }
-    let rows = parse_source_rows(&bytes)?;
-    let scan = scan_rows(conn, book_id, sha256_hex(&bytes), &rows)?;
-    if scan.invalid_rows > 0 {
-        return Ok(AccountInitReport {
-            book_id,
-            total: scan.total,
-            created: 0,
-            updated: 0,
-            kept: 0,
-            invalid_rows: scan.invalid_rows,
-            issues: scan.issues,
-        });
+    for row in &scan.valid_rows {
+        if row.parsed.kind < 0 {
+            return Err(csv_err(
+                "account_type_invalid",
+                "账户类型缺失，须先选择有效类型",
+            ));
+        }
     }
     let selected = validate_update_selection(&scan.valid_rows, update_existing_names)?;
     let repo = AccountRepo::new(conn);
@@ -635,6 +708,93 @@ fn commit_inner(
         invalid_rows: 0,
         issues: Vec::new(),
     })
+}
+
+fn commit_bytes_inner(
+    conn: &Connection,
+    book_id: i64,
+    bytes: &[u8],
+    expected_source_sha256: &str,
+    update_existing_names: &[String],
+    compat_mode: bool,
+    kind_overrides: &HashMap<String, i64>,
+) -> Result<AccountInitReport, StorageError> {
+    if sha256_hex(bytes) != expected_source_sha256 {
+        return Err(StorageError::Invalid(
+            "preflight_stale: 源文件已变化，请重新预检后再提交".into(),
+        ));
+    }
+    let rows = parse_source_rows(bytes)?;
+    let scan = scan_rows_mode(
+        conn,
+        book_id,
+        sha256_hex(bytes),
+        &rows,
+        compat_mode,
+        kind_overrides,
+    )?;
+    if scan.invalid_rows > 0 {
+        return Ok(AccountInitReport {
+            book_id,
+            total: scan.total,
+            created: 0,
+            updated: 0,
+            kept: 0,
+            invalid_rows: scan.invalid_rows,
+            issues: scan.issues,
+        });
+    }
+    if scan.valid_rows.iter().any(|row| row.parsed.kind < 0) {
+        return Err(csv_err(
+            "account_type_invalid",
+            "账户类型缺失，须先选择有效类型",
+        ));
+    }
+    apply_scan_in_tx(conn, book_id, &scan, update_existing_names)
+}
+
+fn commit_inner(
+    conn: &Connection,
+    book_id: i64,
+    path: &Path,
+    expected_source_sha256: &str,
+    update_existing_names: &[String],
+) -> Result<AccountInitReport, StorageError> {
+    let bytes = read_source_bytes(path)?;
+    commit_bytes_inner(
+        conn,
+        book_id,
+        &bytes,
+        expected_source_sha256,
+        update_existing_names,
+        false,
+        &HashMap::new(),
+    )
+}
+
+/// 统一包账户成员提交（在调用方已开启的事务内应用，直接校验成员字节 SHA）。
+pub(crate) fn account_init_commit_bytes(
+    conn: &Connection,
+    book_id: i64,
+    bytes: &[u8],
+    expected_source_sha256: &str,
+    update_existing_names: &[String],
+    compat_mode: bool,
+    kind_overrides: &[(String, i64)],
+) -> Result<AccountInitReport, StorageError> {
+    let mut overrides = HashMap::new();
+    for (name, kind) in kind_overrides {
+        overrides.insert(name.trim().to_string(), *kind);
+    }
+    commit_bytes_inner(
+        conn,
+        book_id,
+        bytes,
+        expected_source_sha256,
+        update_existing_names,
+        compat_mode,
+        &overrides,
+    )
 }
 
 /// 单事务提交账户初始化包；行/属性问题返回 `Ok` 报告且零写入，文件/名单问题返回 `Err`。

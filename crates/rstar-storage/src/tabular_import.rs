@@ -159,6 +159,28 @@ pub fn parse_type_token(raw: &str) -> Option<(i32, bool)> {
     }
 }
 
+/// 严格解析仅日期 `YYYY-MM-DD` 为调用方本地当日 `00:00:00`（统一包 `kind=import` 容错专用）。
+pub fn parse_date_only_local(raw: &str, utc_offset_ms: i64) -> Option<i64> {
+    let s = raw.trim();
+    let bytes = s.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return None;
+    }
+    if !bytes[..4].iter().all(u8::is_ascii_digit)
+        || !bytes[5..7].iter().all(u8::is_ascii_digit)
+        || !bytes[8..10].iter().all(u8::is_ascii_digit)
+    {
+        return None;
+    }
+    let normalized = format!("{s} 00:00:00");
+    parse_strict_datetime_local(&normalized, utc_offset_ms)
+}
+
+/// 判断日期字段是否为合法仅日期 `YYYY-MM-DD`（供统一包容错计数提示）。
+pub fn is_valid_date_only_local(raw: &str, utc_offset_ms: i64) -> bool {
+    parse_date_only_local(raw, utc_offset_ms).is_some()
+}
+
 /// 严格解析本地日期时间 `YYYY-MM-DD HH:MM(:SS)`（仅 ASCII 数字，拒绝 `/` 与时区后缀）。
 pub fn parse_strict_datetime_local(raw: &str, utc_offset_ms: i64) -> Option<i64> {
     let s = raw.trim();
@@ -580,6 +602,18 @@ pub(crate) fn validate_row_collect(
     book_id: i64,
     opts: &TabularImportOptions,
 ) -> Result<PreparedRow, RowErrorList> {
+    validate_row_collect_mode(row, cache, book_id, opts, false)
+}
+
+/// 统一包 `compat_mode` 单行校验：严格模式与旧入口完全一致；容错模式仅放宽
+/// 仅日期、非转账缺大类与缺账户，其他错误保持原码。
+pub(crate) fn validate_row_collect_mode(
+    row: &[String],
+    cache: &LookupCache,
+    book_id: i64,
+    opts: &TabularImportOptions,
+    compat_mode: bool,
+) -> Result<PreparedRow, RowErrorList> {
     let mut errors: RowErrorList = Vec::new();
     if row.len() != STANDARD_COLUMN_COUNT {
         return Err(vec![("column_count", "数据行列数不等于 18")]);
@@ -596,8 +630,17 @@ pub(crate) fn validate_row_collect(
     let time_ms = match parse_strict_datetime_local(cell(row, 1), opts.utc_offset_ms) {
         Some(ms) => Some(ms),
         None => {
-            errors.push(("date_invalid", "日期格式或公历日非法"));
-            None
+            let compat_ms = if compat_mode {
+                parse_date_only_local(cell(row, 1), opts.utc_offset_ms)
+            } else {
+                None
+            };
+            if let Some(ms) = compat_ms {
+                Some(ms)
+            } else {
+                errors.push(("date_invalid", "日期格式或公历日非法"));
+                None
+            }
         }
     };
 
@@ -611,7 +654,26 @@ pub(crate) fn validate_row_collect(
                 errors.push(("category_not_allowed", "转账行大类与小类必须留空"));
             }
         } else if group_raw.is_empty() {
-            errors.push(("group_required", "非转账行大类不能为空"));
+            if compat_mode {
+                // 统一包确认后以空单元格键注入已选大类，使重校验无需改源单元格。
+                if let Some(NameLookup::Unique(id)) = cache.groups.get(&(dtype, String::new())) {
+                    let gid = *id;
+                    group_id = Some(gid);
+                    if !cat_raw.is_empty() {
+                        match cache.categories.get(&(gid, cat_raw.to_string())) {
+                            Some(NameLookup::Unique(cid)) => category_id = Some(*cid),
+                            Some(NameLookup::Duplicate) => {
+                                errors.push(("category_ambiguous", "小类在当前大类下存在重名"));
+                            }
+                            None => {
+                                errors.push(("category_not_found", "小类不存在，请先在账本中创建"));
+                            }
+                        }
+                    }
+                }
+            } else {
+                errors.push(("group_required", "非转账行大类不能为空"));
+            }
         } else {
             match cache.groups.get(&(dtype, group_raw.to_string())) {
                 Some(NameLookup::Unique(id)) => {
@@ -650,8 +712,15 @@ pub(crate) fn validate_row_collect(
 
     let acc_raw = cell(row, 5).trim();
     let account_id = if acc_raw.is_empty() {
-        errors.push(("account_required", "账户不能为空"));
-        None
+        if compat_mode {
+            match cache.accounts.get(String::new().as_str()) {
+                Some(NameLookup::Unique(id)) => Some(*id),
+                _ => None,
+            }
+        } else {
+            errors.push(("account_required", "账户不能为空"));
+            None
+        }
     } else {
         match cache.accounts.get(acc_raw) {
             Some(NameLookup::Unique(id)) => Some(*id),
@@ -929,6 +998,19 @@ pub(crate) fn validate_row_collect(
         }
     }
 
+    if compat_mode {
+        if let Some(dtype) = dtype_opt {
+            if dtype != detail_type::TRANSFER
+                && cell(row, 2).trim().is_empty()
+                && group_id.is_none()
+            {
+                errors.push(("__blank_group_required", "非转账行大类为空待确认"));
+            }
+        }
+        if acc_raw.is_empty() && account_id.is_none() {
+            errors.push(("__blank_account_required", "账户为空待确认"));
+        }
+    }
     if !errors.is_empty() {
         return Err(errors);
     }
