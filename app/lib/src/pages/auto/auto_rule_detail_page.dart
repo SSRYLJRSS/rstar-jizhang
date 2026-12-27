@@ -187,16 +187,21 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
         ? null
         : _group.packageSlots.first.effectiveSource;
     if (effective?.packId == preferred || _usable.isEmpty) return null;
-    return s.autoRulesSourceUnavailableFallback(
-      _sourceNameForPack(preferred, s),
-    );
+    return _sourceUnavailableFallbackText(preferred, s);
   }
 
-  String _sourceNameForPack(String packId, RstarStrings s) {
+  String? _sourceNameForPack(String packId) {
     for (final source in _group.allSources) {
       if (source.packId == packId) return source.entry.displayName;
     }
-    return s.autoRulesSourceUnavailableName;
+    return null;
+  }
+
+  String _sourceUnavailableFallbackText(String packId, RstarStrings s) {
+    final name = _sourceNameForPack(packId);
+    return name == null
+        ? s.autoRulesSourceUnavailableUnknown
+        : s.autoRulesSourceUnavailableFallback(name);
   }
 
   AggregatedRuleApp _refreshGroup({RuleCatalogDto? catalog}) =>
@@ -811,9 +816,7 @@ class _AutoRuleDetailPageState extends State<AutoRuleDetailPage> {
         slot.preferredPackId != null &&
             slot.effectiveSource?.packId != slot.preferredPackId &&
             usableCovering.isNotEmpty
-        ? s.autoRulesSourceUnavailableFallback(
-            _sourceNameForPack(slot.preferredPackId!, s),
-          )
+        ? _sourceUnavailableFallbackText(slot.preferredPackId!, s)
         : null;
     return AppCard(
       key: const ValueKey<String>('auto_detail_source_card'),

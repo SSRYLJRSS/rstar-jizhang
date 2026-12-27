@@ -4187,8 +4187,8 @@ abstract class RstarStrings {
   /// 详情页：原优先来源不可用时的回退提示。
   String autoRulesSourceUnavailableFallback(String sourceName);
 
-  /// 详情页：优先来源已不在目录中时的通用来源名。
-  String get autoRulesSourceUnavailableName;
+  /// 详情页：优先来源已不在目录中时的回退提示。
+  String get autoRulesSourceUnavailableUnknown;
 
   /// 详情页：来源与当前已装版本适配。
   String get autoRulesSourceVersionMatched;
@@ -9602,7 +9602,7 @@ class RstarStringsZh extends RstarStrings {
   String autoRulesSourceUnavailableFallback(String sourceName) =>
       '原优先来源 $sourceName 当前不可用，已自动回退。';
   @override
-  String get autoRulesSourceUnavailableName => '此前选择的优先来源';
+  String get autoRulesSourceUnavailableUnknown => '此前选择的优先来源当前不可用，已改用其他来源';
   @override
   String get autoRulesSourceVersionMatched => '适配';
   @override
@@ -15086,8 +15086,8 @@ class RstarStringsEn extends RstarStrings {
   String autoRulesSourceUnavailableFallback(String sourceName) =>
       'The preferred source $sourceName is unavailable; using the automatic fallback.';
   @override
-  String get autoRulesSourceUnavailableName =>
-      'the previously preferred source';
+  String get autoRulesSourceUnavailableUnknown =>
+      'The previously preferred source is unavailable; another source is in use';
   @override
   String get autoRulesSourceVersionMatched => 'Compatible';
   @override
