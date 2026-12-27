@@ -102,6 +102,7 @@
 | [0103](ADR-0103-rule-pack-v2-runtime-clarifications.md) | 规则包 v2 运行期澄清：`extract.kind:"standaloneAmount"`（事项 108 选项 1）、`a11y.extraActivities` 与 `in`/`notIn` 动态 `values.source`、OCR 专用声明序、两阶段闸门与 v1/builtin 隔离、additive OCR 诊断（不改 `OcrParsed`）、`ocr:<Variant>` 令牌与 13 变体成对聚合、`category_overrides` 适用范围 | 已接受（owner 2026-12-25 事项 108 确认选项 1，事件 `e2735`/`e2736`；V2-2 I0 落地）；部分被 ADR-0104 修订/取代 |
 | [0104](ADR-0104-rule-pack-v2-golden-alignment.md) | 规则包 v2 golden 对齐：单一 `a11y` 后置硬闸门与 `parse_other` hints、白名单账户 hint、OCR 版本前探针、过滤后序列变量 `anchor.at`、`intCmp` 同型、唯一 `OrderedLines` 几何与 `COORD_CLAMP`、2.0 未发版无兼容包袱 | 已接受（owner 2026-12-26 批准；V2-5F1 落地） |
 | [0105](ADR-0105-skillhub-github-import-text-only-skills.md) | SkillHub GitHub 导入合规：主仓源 `SKILL.source.md`/包与独立仓根 `SKILL.md`、10 个二进制改 base64 文本物化、共享 checker、冻结 `docs/rules/README.md` 一行导航链接与摘要例外、CI base-gate 一次性迁移例外 | 已接受（owner 2026-12-27 事项 78 `e2955` 批准；覆盖 `release.md` §5.11 旧二进制夹具约定及 ADR-0084/0095/0097 的 Skill 结构描述） |
+| [0107](ADR-0107-unified-ledger-package.md) | 统一账单导入导出包 `ledger-package-v1` 与转换 Skill 2.0.0 契约：单入口按类型分流、6 步校验与固定错误码、`kind="import"` 零 NULL 容错与 `export` 严格隔离、导出阻断、账户同事务与旧 API 保留、四重防改账与同步节奏 | 已批准 / 生效（owner 2026-12-27 批准公共边界与规划 v2 方向，含保留旧图片 API） |
 
 ## 新增 ADR 的最小格式
 

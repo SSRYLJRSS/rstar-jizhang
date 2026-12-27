@@ -6,6 +6,7 @@
 - 关联：[ADR-0088](ADR-0088-standard-tabular-import-and-legacy-removal.md)（18 列标准单表与导出范围）、[ADR-0027](ADR-0027-local-calendar-windows.md)（本地日历与 UTC 毫秒）、[ADR-0077](ADR-0077-multi-currency-ledger.md)（历史外币快照）、[ADR-0081](ADR-0081-schema-v12-cleanup-member-loan-only.md)（成员仅借贷对方）、[ADR-0089](ADR-0089-bridge-contract-cleanup-and-batch-apis.md)（错误前缀注册表）、[ADR-0068](ADR-0068-cloud-photo-incremental-backup.md)（照片代与云同步保持有效）。
 - 唯一文件规范：[`docs/import/photo-package-v1.md`](../import/photo-package-v1.md)（Skill 副本 `references/photo-package-v1.md` 逐字节一致，SHA-256 见 `.sha256`）。
 - 范围：本 ADR 冻结 `photo-package-v1` **导入 + 导出**公共文件格式、导出范围/跳过/限额、全部导入/导出 Bridge DTO 与 API 签名、会话状态机、写门/锁顺序、补图/撤销与审计 schema、错误码与 l10n 冻结文案、公共 bridge API/DTO 评审结论。**79-A 只落文档、转换 Skill 与门禁，不改 Rust/bridge/App 生产代码**。
+- 后续注记：[ADR-0107](ADR-0107-unified-ledger-package.md) 新增统一标准账单包 `ledger-package-v1`；本 ADR 冻结的 `photo-package-v1/v2` 作为历史兼容分支保持原严格校验与 `PHOTO_PKG_ERR:`；`export_photos_zip` 按 ADR-0107 §5 在 B2 原子清理，其余旧 `photo_import_*`/`photo_export_*`/`account_init_*` 与 `photo_export_package` 保留。
 
 ## 背景
 

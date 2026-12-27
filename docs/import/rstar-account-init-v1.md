@@ -10,6 +10,7 @@
 - **只处理账户实体**：不导流水、分类、成员、币种定义或预算；v1 一个账本只支持主币，不能新建/更新多币种账户，也不自动创建币种。
 - **仅顺序流程，不做同事务合并**：先导账户初始化包再导流水（流水按名匹配已有账户，不报 `account_not_found`）；或先经 Q2 流水确认自动建账户（期初固定 0），之后再导同名初始化包按「已有账户」默认保持不动、不叠加期初。本包不能与流水导入共用一次确认/事务提交，也不定义合并 API、联动撤销或一键撤销批次；与 Q2/Q4 的边界以 [`import-missing-items.md`](import-missing-items.md) 与 [`import-preflight-and-skip.md`](import-preflight-and-skip.md) 为准。
 - 写入不落 `import_batches`、不新增审计表；成功或失败都不改其它账本/其它账户数据。撤销本包不提供一键批次撤销，用户通过账户管理页手工调整/删除。
+- **统一标准账单包成员边界（[ADR-0107](../adr/ADR-0107-unified-ledger-package.md)）**：独立调用 `account_init_preflight`/`account_init_commit`/`account_init_export` 时保持本规范 §1 的顺序流程、严格校验与错误码不变。当 `accounts.csv` 作为 `ledger-package-v1` 的成员导入时，在统一包同一写门短事务内先于流水应用（复用内部 in-tx helper，直接校验成员内存字节与 SHA-256）；仅账户包（无 `ledger.*`）不写 `import_batches` 与账单指纹；含 `ledger.*` 的统一包撤销批次时新建账户保留不删；补图模式（`SupplementExisting`）显式忽略 `accounts.csv`（零账户写入）。
 
 ## 2. 文件格式
 
