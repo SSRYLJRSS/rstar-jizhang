@@ -5530,7 +5530,7 @@ pub struct AutoSettingsDto {
     pub book_id: i64,
     /// 默认账户（0 = 未设置）
     pub default_account_id: i64,
-    /// 被禁用的应用 key（见 [`AutoAppDto::key`]）
+    /// 归一后的 10 canonical key 与第三方包/前缀 spec
     pub disabled_apps: Vec<String>,
     /// 今日自动记账笔数
     pub today_count: i64,
@@ -5658,6 +5658,35 @@ pub fn auto_apps() -> Result<Vec<AutoAppDto>, BridgeError> {
 #[allow(dead_code)]
 pub(crate) fn auto_apps_on(conn: &Connection) -> Result<Vec<AutoAppDto>, StorageError> {
     crate::api_impl::auto::auto_apps_on(conn)
+}
+
+/// 归一后的禁用应用 key 与第三方包/前缀 spec 列表。
+pub fn get_auto_disabled_apps() -> Result<Vec<String>, BridgeError> {
+    crate::api_impl::auto::get_auto_disabled_apps()
+}
+
+/// 连接级 [`get_auto_disabled_apps`]。
+#[allow(dead_code)]
+pub(crate) fn get_auto_disabled_apps_on(conn: &Connection) -> Result<Vec<String>, StorageError> {
+    crate::api_impl::auto::get_auto_disabled_apps_on(conn)
+}
+
+/// 批量启用/禁用应用 key 或第三方包/前缀 spec，返回归一后的最新禁用列表。
+pub fn set_auto_app_keys_enabled(
+    keys: Vec<String>,
+    enabled: bool,
+) -> Result<Vec<String>, BridgeError> {
+    crate::api_impl::auto::set_auto_app_keys_enabled(keys, enabled)
+}
+
+/// 连接级 [`set_auto_app_keys_enabled`]。
+#[allow(dead_code)]
+pub(crate) fn set_auto_app_keys_enabled_on<S: AsRef<str>>(
+    conn: &Connection,
+    keys: &[S],
+    enabled: bool,
+) -> Result<Vec<String>, StorageError> {
+    crate::api_impl::auto::set_auto_app_keys_enabled_on(conn, keys, enabled)
 }
 
 /// 单应用开关（写 `configs.auto_disabled_apps` 的反向集合）。
@@ -13008,7 +13037,7 @@ mod tests {
         for gone in ["pdd", "douyin", "unionpay", "dcep", "mybank"] {
             assert!(
                 !auto_apps_on(&conn).unwrap().iter().any(|a| a.key == gone),
-                "{gone} 已下线，不能再出现在支持列表"
+                "{gone} 不在 auto_apps() 固定 5 项活跃采集列表"
             );
         }
 
@@ -13551,7 +13580,7 @@ mod tests {
             get_config_on(&conn, crate::auto::CONFIG_AUTO_ENABLED.to_string()).unwrap(),
             "1"
         );
-        // 拼多多与本次下线的四家：旧配置残留的 key 静默丢弃；同批合法 key 照常落库
+        // 10 个 canonical key 均保留；auto_apps() 仍固定返回活跃 5 项。
         set_auto_settings_on(
             &conn,
             true,
@@ -13571,17 +13600,362 @@ mod tests {
         .unwrap();
         assert_eq!(
             get_config_on(&conn, crate::auto::CONFIG_AUTO_DISABLED_APPS.to_string()).unwrap(),
-            "wechat",
-            "已删 key 应被过滤，合法 key 应保留"
+            "pdd,douyin,unionpay,dcep,mybank,wechat",
+            "canonical key 不再按活跃 5 项过滤"
         );
         let apps = auto_apps_on(&conn).unwrap();
         assert_eq!(apps.len(), 5);
         for gone in ["pdd", "douyin", "unionpay", "dcep", "mybank"] {
             assert!(
                 !apps.iter().any(|a| a.key == gone),
-                "{gone} 已不在支持面，保存时不得落库"
+                "{gone} 不在 auto_apps() 固定 5 项活跃采集列表"
             );
         }
+    }
+
+    #[test]
+    fn get_auto_disabled_apps_normalizes_dedups_and_filters_raw_db() {
+        let conn = seeded();
+        ConfigRepo::new(&conn)
+            .set(
+                crate::auto::CONFIG_AUTO_DISABLED_APPS,
+                "com.sankuai., wechat, com.tencent.mm, com.tencent., nope",
+            )
+            .unwrap();
+        assert_eq!(
+            get_auto_disabled_apps_on(&conn).unwrap(),
+            vec!["meituan", "wechat"]
+        );
+        assert_eq!(
+            crate::auto::auto_config(&conn).unwrap().disabled_apps,
+            vec!["meituan", "wechat"]
+        );
+        let now = 1_795_860_000_000i64;
+        assert_eq!(
+            auto_settings_on(&conn, now, 0).unwrap().disabled_apps,
+            vec!["meituan", "wechat"]
+        );
+        assert_eq!(
+            auto_settings_window_on(&conn, 0, 1_000, 0, 1_000)
+                .unwrap()
+                .disabled_apps,
+            vec!["meituan", "wechat"]
+        );
+
+        // 旧库 >256 项：读路径截断前 256 项且不改写原值。
+        let legacy: Vec<String> = (0..300).map(|i| format!("com.legacy.app{i}")).collect();
+        let raw = legacy.join(",");
+        ConfigRepo::new(&conn)
+            .set(crate::auto::CONFIG_AUTO_DISABLED_APPS, &raw)
+            .unwrap();
+        let read = get_auto_disabled_apps_on(&conn).unwrap();
+        assert_eq!(read.len(), crate::auto::MAX_DISABLED_APPS);
+        assert_eq!(read, legacy[..crate::auto::MAX_DISABLED_APPS]);
+        assert_eq!(
+            auto_settings_on(&conn, now, 0).unwrap().disabled_apps,
+            legacy[..crate::auto::MAX_DISABLED_APPS]
+        );
+        assert_eq!(
+            ConfigRepo::new(&conn)
+                .get(crate::auto::CONFIG_AUTO_DISABLED_APPS)
+                .unwrap()
+                .as_deref(),
+            Some(raw.as_str()),
+            "读截断不得回写旧库"
+        );
+    }
+
+    #[test]
+    fn set_auto_app_keys_enabled_overlap_cleanup_prefix_migration_and_limits() {
+        let conn = seeded();
+        let stored = || get_auto_disabled_apps_on(&conn).unwrap();
+        let set_stored = |raw: &str| {
+            ConfigRepo::new(&conn)
+                .set(crate::auto::CONFIG_AUTO_DISABLED_APPS, raw)
+                .unwrap();
+        };
+
+        let empty: Vec<String> = Vec::new();
+        let err = set_auto_app_keys_enabled_on(&conn, &empty, true).unwrap_err();
+        assert!(matches!(err, StorageError::Invalid(ref m) if m == "empty_keys"));
+
+        set_stored("wechat");
+        for bad in ["", "   ", "nope", "com.tencent.", "com."] {
+            let err = set_auto_app_keys_enabled_on(&conn, &[bad], false).unwrap_err();
+            assert!(
+                matches!(err, StorageError::Invalid(_)),
+                "bad key {bad:?} should be invalid"
+            );
+            assert_eq!(stored(), vec!["wechat"]);
+        }
+        let err = set_auto_app_keys_enabled_on(&conn, &["alipay", "nope"], false).unwrap_err();
+        assert!(matches!(err, StorageError::Invalid(_)));
+        assert_eq!(stored(), vec!["wechat"], "无效项不得部分写入");
+
+        // ON 第三方：仅清理重叠第三方键，严禁触碰 canonical。
+        set_stored("wechat,com.example.");
+        assert_eq!(
+            set_auto_app_keys_enabled_on(&conn, &["com.example.a"], true).unwrap(),
+            vec!["wechat"]
+        );
+        assert_eq!(stored(), vec!["wechat"]);
+        let cfg = crate::auto::auto_config(&conn).unwrap();
+        assert!(cfg.app_disabled("com.tencent.mm"));
+        assert!(!cfg.app_disabled("com.example.a"));
+        assert!(!cfg.app_disabled("com.example.b"));
+
+        set_stored("wechat,douyin,com.example.a,com.example.b");
+        assert_eq!(
+            set_auto_app_keys_enabled_on(&conn, &["com.example."], true).unwrap(),
+            vec!["wechat", "douyin"]
+        );
+        set_stored("com.example.a,com.example.b");
+        assert_eq!(
+            set_auto_app_keys_enabled_on(&conn, &["com.example.a"], true).unwrap(),
+            vec!["com.example.b"]
+        );
+
+        // OFF：已有更宽键覆盖时保持；否则收敛被覆盖键并追加目标。
+        set_stored("com.example.");
+        assert_eq!(
+            set_auto_app_keys_enabled_on(&conn, &["com.example.a"], false).unwrap(),
+            vec!["com.example."]
+        );
+        set_stored("com.example.a,com.example.b");
+        assert_eq!(
+            set_auto_app_keys_enabled_on(&conn, &["com.example."], false).unwrap(),
+            vec!["com.example."]
+        );
+        set_stored("wechat");
+        assert_eq!(
+            set_auto_app_keys_enabled_on(&conn, &["wechat"], false).unwrap(),
+            vec!["wechat"]
+        );
+
+        // ON canonical：归一包名并清理目标 canonical，保留其他 canonical 与第三方。
+        set_stored("wechat,meituan,com.example.");
+        assert_eq!(
+            set_auto_app_keys_enabled_on(&conn, &["com.tencent.mm"], true).unwrap(),
+            vec!["meituan", "com.example."]
+        );
+        assert_eq!(
+            set_auto_app_keys_enabled_on(&conn, &["meituan"], true).unwrap(),
+            vec!["com.example."]
+        );
+        set_stored("douyin,com.example.a");
+        assert_eq!(
+            set_auto_app_keys_enabled_on(&conn, &["com.ss.android.ugc.aweme"], true).unwrap(),
+            vec!["com.example.a"]
+        );
+
+        // 256 通过；257 显式报错并回滚。
+        set_stored("");
+        let keys_256: Vec<String> = (0..crate::auto::MAX_DISABLED_APPS)
+            .map(|i| format!("com.pref{i}.app"))
+            .collect();
+        let out = set_auto_app_keys_enabled_on(&conn, &keys_256, false).unwrap();
+        assert_eq!(out, keys_256);
+        assert_eq!(stored(), keys_256);
+
+        let err = set_auto_app_keys_enabled_on(&conn, &["com.pref256.app"], false).unwrap_err();
+        assert!(matches!(err, StorageError::Invalid(ref m) if m == "too_many_disabled_apps"));
+        assert_eq!(stored(), keys_256, "超限必须整事务回滚");
+
+        set_stored("");
+        let keys_257: Vec<String> = (0..=crate::auto::MAX_DISABLED_APPS)
+            .map(|i| format!("com.other{i}.app"))
+            .collect();
+        let err = set_auto_app_keys_enabled_on(&conn, &keys_257, false).unwrap_err();
+        assert!(matches!(err, StorageError::Invalid(ref m) if m == "too_many_disabled_apps"));
+        assert!(stored().is_empty(), "超限必须整事务回滚");
+    }
+
+    #[test]
+    fn set_auto_app_enabled_supports_ten_canonical_and_third_party_rejects_invalid() {
+        let conn = seeded();
+        let canonical = [
+            ("alipay", "com.eg.android.AlipayGphone"),
+            ("wechat", "com.tencent.mm"),
+            ("jd", "com.jingdong.app.mall"),
+            ("taobao", "com.taobao.taobao"),
+            ("meituan", "com.sankuai.meituan"),
+            ("pdd", "com.xunmeng.pinduoduo"),
+            ("dcep", "cn.gov.pbc.dcep"),
+            ("unionpay", "com.unionpay"),
+            ("douyin", "com.ss.android.ugc.aweme"),
+            ("mybank", "com.mybank.android.phone"),
+        ];
+        for (key, pkg) in canonical {
+            set_auto_app_enabled_on(&conn, key, false).unwrap();
+            assert_eq!(get_auto_disabled_apps_on(&conn).unwrap(), vec![key]);
+            assert!(
+                crate::auto::auto_config(&conn).unwrap().app_disabled(pkg),
+                "pkg {pkg} should be disabled by {key}"
+            );
+            set_auto_app_enabled_on(&conn, key, true).unwrap();
+            assert!(get_auto_disabled_apps_on(&conn).unwrap().is_empty());
+            assert!(!crate::auto::auto_config(&conn).unwrap().app_disabled(pkg));
+        }
+
+        set_auto_app_enabled_on(&conn, "com.example.a", false).unwrap();
+        assert_eq!(
+            get_auto_disabled_apps_on(&conn).unwrap(),
+            vec!["com.example.a"]
+        );
+        let cfg = crate::auto::auto_config(&conn).unwrap();
+        assert!(cfg.app_disabled("com.example.a"));
+        assert!(!cfg.app_disabled("com.example.b"));
+        set_auto_app_enabled_on(&conn, "com.example.", false).unwrap();
+        assert_eq!(
+            get_auto_disabled_apps_on(&conn).unwrap(),
+            vec!["com.example."]
+        );
+        set_auto_app_enabled_on(&conn, "com.example.a", true).unwrap();
+        assert!(get_auto_disabled_apps_on(&conn).unwrap().is_empty());
+
+        set_auto_app_enabled_on(&conn, "com.tencent.mm", false).unwrap();
+        assert_eq!(get_auto_disabled_apps_on(&conn).unwrap(), vec!["wechat"]);
+        for bad in ["", "   ", "nope", "com.tencent.", "com."] {
+            assert!(
+                set_auto_app_enabled_on(&conn, bad, false).is_err(),
+                "bad key {bad:?} should be rejected"
+            );
+            assert_eq!(get_auto_disabled_apps_on(&conn).unwrap(), vec!["wechat"]);
+        }
+    }
+
+    #[test]
+    fn set_auto_settings_filters_invalid_dedups_and_rolls_back_over_256() {
+        let conn = seeded();
+        set_auto_settings_on(
+            &conn,
+            false,
+            false,
+            DEFAULT_BOOK_ID,
+            0,
+            &["wechat".to_string()],
+            true,
+        )
+        .unwrap();
+
+        let too_many: Vec<String> = (0..=crate::auto::MAX_DISABLED_APPS)
+            .map(|i| format!("com.overflow{i}.app"))
+            .collect();
+        let err = set_auto_settings_on(&conn, true, true, 0, 0, &too_many, false).unwrap_err();
+        assert!(matches!(err, StorageError::Invalid(ref m) if m == "too_many_disabled_apps"));
+        assert_eq!(
+            get_config_on(&conn, crate::auto::CONFIG_AUTO_ENABLED.to_string()).unwrap(),
+            "0"
+        );
+        assert_eq!(
+            get_config_on(&conn, crate::auto::CONFIG_AUTO_NOTIFY.to_string()).unwrap(),
+            "0"
+        );
+        assert_eq!(
+            get_config_on(&conn, crate::auto::CONFIG_AUTO_BOOK.to_string()).unwrap(),
+            DEFAULT_BOOK_ID.to_string()
+        );
+        assert_eq!(
+            get_config_on(&conn, crate::auto::CONFIG_AUTO_MODE.to_string()).unwrap(),
+            "draft"
+        );
+        assert_eq!(
+            get_config_on(&conn, crate::auto::CONFIG_AUTO_DISABLED_APPS.to_string()).unwrap(),
+            "wechat"
+        );
+        assert_eq!(get_auto_disabled_apps_on(&conn).unwrap(), vec!["wechat"]);
+
+        let mixed = vec![
+            " com.sankuai.meituan. ".to_string(),
+            "wechat".to_string(),
+            "com.tencent.mm".to_string(),
+            String::new(),
+            "   ".to_string(),
+            "nope".to_string(),
+            "com.tencent.".to_string(),
+            "com.".to_string(),
+            "com.Example.Custom".to_string(),
+            "com.example.".to_string(),
+            "com.example.".to_string(),
+            "com.example.a".to_string(),
+        ];
+        set_auto_settings_on(&conn, true, true, DEFAULT_BOOK_ID, 0, &mixed, false).unwrap();
+        let expected = vec![
+            "meituan",
+            "wechat",
+            "com.Example.Custom",
+            "com.example.",
+            "com.example.a",
+        ];
+        assert_eq!(get_auto_disabled_apps_on(&conn).unwrap(), expected);
+        assert_eq!(
+            get_config_on(&conn, crate::auto::CONFIG_AUTO_DISABLED_APPS.to_string()).unwrap(),
+            expected.join(",")
+        );
+        assert_eq!(
+            auto_settings_on(&conn, 1_795_860_000_000, 0)
+                .unwrap()
+                .disabled_apps,
+            expected
+        );
+
+        let exactly_256: Vec<String> = (0..crate::auto::MAX_DISABLED_APPS)
+            .map(|i| format!("com.exact{i}.app"))
+            .collect();
+        set_auto_settings_on(&conn, true, true, DEFAULT_BOOK_ID, 0, &exactly_256, false).unwrap();
+        assert_eq!(get_auto_disabled_apps_on(&conn).unwrap(), exactly_256);
+        assert_eq!(
+            get_config_on(&conn, crate::auto::CONFIG_AUTO_DISABLED_APPS.to_string()).unwrap(),
+            exactly_256.join(",")
+        );
+    }
+
+    #[test]
+    fn v191_legacy_disabled_apps_upgrade_compat() {
+        let conn = seeded();
+        ConfigRepo::new(&conn)
+            .set(crate::auto::CONFIG_AUTO_DISABLED_APPS, "wechat,meituan")
+            .unwrap();
+        assert_eq!(
+            get_auto_disabled_apps_on(&conn).unwrap(),
+            vec!["wechat", "meituan"]
+        );
+        let cfg = crate::auto::auto_config(&conn).unwrap();
+        assert!(cfg.app_disabled("com.tencent.mm"));
+        assert!(cfg.app_disabled("com.sankuai.meituan"));
+        assert!(cfg.app_disabled("com.dianping.v1"));
+        assert!(!cfg.app_disabled("com.eg.android.AlipayGphone"));
+        assert!(!cfg.app_disabled("com.ss.android.ugc.aweme"));
+        assert!(!cfg.app_disabled("com.example.pay"));
+        let apps = auto_apps_on(&conn).unwrap();
+        assert_eq!(apps.len(), 5);
+        assert!(!apps.iter().find(|a| a.key == "wechat").unwrap().enabled);
+        assert!(!apps.iter().find(|a| a.key == "meituan").unwrap().enabled);
+        assert!(apps.iter().find(|a| a.key == "alipay").unwrap().enabled);
+
+        // 保存无关设置时回传当前禁用集仍保留旧 key。
+        set_auto_settings_on(
+            &conn,
+            true,
+            true,
+            DEFAULT_BOOK_ID,
+            0,
+            &get_auto_disabled_apps_on(&conn).unwrap(),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            get_auto_disabled_apps_on(&conn).unwrap(),
+            vec!["wechat", "meituan"]
+        );
+
+        let empty_conn = seeded();
+        assert!(get_auto_disabled_apps_on(&empty_conn).unwrap().is_empty());
+        let empty_cfg = crate::auto::auto_config(&empty_conn).unwrap();
+        assert!(!empty_cfg.app_disabled("com.tencent.mm"));
+        assert!(!empty_cfg.app_disabled("com.ss.android.ugc.aweme"));
+        assert!(!empty_cfg.app_disabled("com.example.pay"));
+        assert!(auto_apps_on(&empty_conn).unwrap().iter().all(|a| a.enabled));
     }
 
     // ---- RP-02：显式本地窗口 ----

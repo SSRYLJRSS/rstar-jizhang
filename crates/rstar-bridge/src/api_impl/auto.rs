@@ -161,19 +161,24 @@ pub(crate) fn set_auto_settings_on(
     )?;
     repo.set_i64(crate::auto::CONFIG_AUTO_BOOK, book_id.max(0))?;
     repo.set_i64(crate::auto::CONFIG_AUTO_ACCOUNT, default_account_id.max(0))?;
-    // 去空白、去重；不在当前支持列表里的 key 静默丢弃（不落库、不报错）。
-    // 旧版本残留或后来下线的应用 key 不应让整次设置保存失败——用户改其它开关时
-    // 会莫名收到错误，且无从得知是历史配置在作怪。
+    // 历史容错：逐项 trim 并归一，空/非法/过宽 key 静默丢弃，避免旧版本残留导致
+    // 用户改其它开关时整次保存失败；归一后仍超上限则显式报错并回滚整事务。
     let mut keys: Vec<String> = Vec::new();
-    for k in disabled_apps {
-        let k = k.trim();
-        if k.is_empty()
-            || keys.iter().any(|x| x == k)
-            || !crate::auto::AUTO_APPS.iter().any(|(key, _)| *key == k)
-        {
+    for raw in disabled_apps {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
             continue;
         }
-        keys.push(k.to_string());
+        let Ok(key) = crate::auto::normalize_disabled_app_key(trimmed) else {
+            continue;
+        };
+        if keys.contains(&key) {
+            continue;
+        }
+        keys.push(key);
+    }
+    if keys.len() > crate::auto::MAX_DISABLED_APPS {
+        return Err(StorageError::Invalid("too_many_disabled_apps".into()));
     }
     repo.set(crate::auto::CONFIG_AUTO_DISABLED_APPS, &keys.join(","))?;
     repo.set(
@@ -202,6 +207,90 @@ pub(crate) fn auto_apps_on(conn: &Connection) -> Result<Vec<AutoAppDto>, Storage
         .collect())
 }
 
+/// 归一后的禁用应用 key 与第三方包/前缀 spec 列表。
+pub(crate) fn get_auto_disabled_apps() -> Result<Vec<String>, BridgeError> {
+    with_conn(get_auto_disabled_apps_on)
+}
+
+/// 连接级 [`get_auto_disabled_apps`]。
+pub(crate) fn get_auto_disabled_apps_on(conn: &Connection) -> Result<Vec<String>, StorageError> {
+    Ok(crate::auto::auto_config(conn)?.disabled_apps)
+}
+
+/// 批量启用/禁用应用 key 或第三方包/前缀 spec，返回归一后的最新禁用列表。
+pub(crate) fn set_auto_app_keys_enabled(
+    keys: Vec<String>,
+    enabled: bool,
+) -> Result<Vec<String>, BridgeError> {
+    with_conn(|conn| set_auto_app_keys_enabled_on(conn, &keys, enabled))
+}
+
+/// 连接级 [`set_auto_app_keys_enabled`]。
+pub(crate) fn set_auto_app_keys_enabled_on<S: AsRef<str>>(
+    conn: &Connection,
+    keys: &[S],
+    enabled: bool,
+) -> Result<Vec<String>, StorageError> {
+    if keys.is_empty() {
+        return Err(StorageError::Invalid("empty_keys".into()));
+    }
+    let mut normalized: Vec<String> = Vec::new();
+    for raw in keys {
+        let trimmed = raw.as_ref().trim();
+        let key = crate::auto::normalize_disabled_app_key(trimmed)
+            .map_err(|code| StorageError::Invalid(code.to_string()))?;
+        if normalized.contains(&key) {
+            continue;
+        }
+        normalized.push(key);
+    }
+    let tx = conn.unchecked_transaction()?;
+    let cfg = crate::auto::auto_config(&tx)?;
+    let mut disabled = cfg.disabled_apps;
+    for key in &normalized {
+        if enabled {
+            enable_auto_app_key(&mut disabled, key);
+        } else {
+            disable_auto_app_key(&mut disabled, key);
+        }
+    }
+    if disabled.len() > crate::auto::MAX_DISABLED_APPS {
+        return Err(StorageError::Invalid("too_many_disabled_apps".into()));
+    }
+    ConfigRepo::new(&tx).set(crate::auto::CONFIG_AUTO_DISABLED_APPS, &disabled.join(","))?;
+    tx.commit()?;
+    Ok(disabled)
+}
+
+/// OFF：已有更宽键覆盖目标则保持；否则移除被目标覆盖的键并追加目标，保持最小覆盖集。
+fn disable_auto_app_key(disabled: &mut Vec<String>, key: &str) {
+    if disabled
+        .iter()
+        .any(|stored| crate::auto::package_spec_contains(stored, key))
+    {
+        return;
+    }
+    disabled.retain(|stored| !crate::auto::package_spec_contains(key, stored));
+    disabled.push(key.to_string());
+}
+
+/// ON：canonical 清理自身与 canonical 包重叠的键；第三方只清理与目标重叠的第三方键。
+fn enable_auto_app_key(disabled: &mut Vec<String>, key: &str) {
+    if let Some(app) = rstar_autoparse::catalog::canonical_app(key) {
+        disabled.retain(|stored| {
+            stored != key
+                && !app
+                    .packages
+                    .iter()
+                    .any(|spec| crate::auto::package_specs_overlap(stored, spec.pattern()))
+        });
+        return;
+    }
+    disabled.retain(|stored| {
+        !(stored.contains('.') && crate::auto::package_specs_overlap(stored, key))
+    });
+}
+
 /// 单应用开关（写 `configs.auto_disabled_apps` 的反向集合）。
 pub(crate) fn set_auto_app_enabled(key: String, enabled: bool) -> Result<(), BridgeError> {
     with_conn(|conn| set_auto_app_enabled_on(conn, &key, enabled))
@@ -213,15 +302,7 @@ pub(crate) fn set_auto_app_enabled_on(
     key: &str,
     enabled: bool,
 ) -> Result<(), StorageError> {
-    if !crate::auto::AUTO_APPS.iter().any(|(k, _)| *k == key) {
-        return Err(StorageError::Invalid(format!("未知的自动记账应用: {key}")));
-    }
-    let cfg = crate::auto::auto_config(conn)?;
-    let mut disabled: Vec<String> = cfg.disabled_apps.into_iter().filter(|k| k != key).collect();
-    if !enabled {
-        disabled.push(key.to_string());
-    }
-    ConfigRepo::new(conn).set(crate::auto::CONFIG_AUTO_DISABLED_APPS, &disabled.join(","))
+    set_auto_app_keys_enabled_on(conn, &[key], enabled).map(|_| ())
 }
 
 /// 「已保存的自动记账明细」（按时间倒序，最多 `limit` 条；0/负 = 不限）。

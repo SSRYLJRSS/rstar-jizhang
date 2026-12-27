@@ -17,7 +17,8 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Mutex;
 
 use rstar_autoparse::{
-    fingerprint, is_own_ui, is_red_packet_source, DEDUP_AMOUNT_SLACK_CENTS, DEDUP_WINDOW_MS,
+    catalog, fingerprint, is_own_ui, is_red_packet_source, DEDUP_AMOUNT_SLACK_CENTS,
+    DEDUP_WINDOW_MS,
 };
 use rstar_core::i18n::{strings, Lang};
 use rstar_core::{detail_type, source, BillKind, DraftBill, TimestampMs};
@@ -56,8 +57,10 @@ pub const CONFIG_AUTO_BOOK: &str = "auto_book_id";
 pub const CONFIG_AUTO_ACCOUNT: &str = "auto_default_account";
 /// 配置键：落库策略（`"save"` = 识别即入库；空/其它 = 先进草稿待确认；WP-23a2）。
 pub const CONFIG_AUTO_MODE: &str = "auto_mode";
-/// 配置键：被禁用的应用 key 列表（逗号分隔，见 [`AUTO_APPS`]）。
+/// 配置键：被禁用的应用 key 或第三方包/前缀 spec 列表（逗号分隔，读写均经 [`normalize_disabled_app_key`] 归一）。
 pub const CONFIG_AUTO_DISABLED_APPS: &str = "auto_disabled_apps";
+/// `configs.auto_disabled_apps` 最多保留的归一化条目数。
+pub const MAX_DISABLED_APPS: usize = 256;
 
 /// 当前账本配置键（与 `api::CONFIG_CURRENT_BOOK` 同键；此处独立常量避免跨模块耦合）。
 const CONFIG_CURRENT_BOOK: &str = "current_book_id";
@@ -213,6 +216,48 @@ pub fn app_key_for_pkg(pkg: &str) -> Option<&'static str> {
     })
 }
 
+/// 判断包/前缀 spec `outer` 是否覆盖 `inner`（精确相等，或 `outer` 以 `.` 结尾且 `inner` 命中）。
+pub(crate) fn package_spec_contains(outer: &str, inner: &str) -> bool {
+    outer == inner || (outer.ends_with('.') && inner.starts_with(outer))
+}
+
+/// 判断两个包/前缀 spec 是否存在覆盖或前缀重叠（大小写敏感）。
+pub(crate) fn package_specs_overlap(a: &str, b: &str) -> bool {
+    package_spec_contains(a, b) || package_spec_contains(b, a)
+}
+
+/// 归一单个禁用应用 key 或第三方包/前缀 spec。
+///
+/// `raw` 须已由入口 `trim()`；失败只返回稳定内部码，由入口映射为 [`StorageError`]。
+pub fn normalize_disabled_app_key(raw: &str) -> Result<String, &'static str> {
+    if raw.is_empty() {
+        return Err("empty_key");
+    }
+    if catalog::canonical_app(raw).is_some() {
+        return Ok(raw.to_string());
+    }
+    if !raw.contains('.') || !catalog::is_valid_pkg_spec(raw) {
+        return Err("invalid_pkg_spec");
+    }
+    for app in catalog::CANONICAL_APPS {
+        for spec in app.packages {
+            if package_spec_contains(spec.pattern(), raw) {
+                return Ok(app.key.to_string());
+            }
+        }
+    }
+    if raw.ends_with('.')
+        && catalog::CANONICAL_APPS.iter().any(|app| {
+            app.packages
+                .iter()
+                .any(|spec| package_spec_contains(raw, spec.pattern()))
+        })
+    {
+        return Err("canonical_prefix_conflict");
+    }
+    Ok(raw.to_string())
+}
+
 /// 自动记账运行配置（从 `configs` 表读出；WP-23a）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AutoConfig {
@@ -224,7 +269,7 @@ pub struct AutoConfig {
     pub book_id: i64,
     /// 默认账户（0 = 未设置）
     pub default_account_id: i64,
-    /// 被禁用的应用 key
+    /// 被禁用的应用 key 或第三方包/前缀 spec（读取时已归一）
     pub disabled_apps: Vec<String>,
     /// 是否「先进草稿待确认」（`auto_mode != "save"`）
     pub draft_mode: bool,
@@ -243,9 +288,15 @@ impl AutoConfig {
         }
     }
 
-    /// 该包名是否被应用开关禁用（未收录的包名不受开关约束）。
+    /// 该包名是否被禁用：canonical 10 项优先，未命中再匹配第三方精确/前缀 spec。
     pub fn app_disabled(&self, pkg: &str) -> bool {
-        app_key_for_pkg(pkg).is_some_and(|key| self.disabled_apps.iter().any(|k| k == key))
+        if let Some(key) = catalog::app_key_for_pkg(pkg) {
+            return self.disabled_apps.iter().any(|k| k == key);
+        }
+        self.disabled_apps.iter().any(|k| {
+            k.contains('.')
+                && (k.as_str() == pkg || (k.ends_with('.') && pkg.starts_with(k.as_str())))
+        })
     }
 }
 
@@ -268,11 +319,24 @@ pub fn auto_config(conn: &Connection) -> Result<AutoConfig, StorageError> {
     let disabled_apps = repo
         .get(CONFIG_AUTO_DISABLED_APPS)?
         .map(|s| {
-            s.split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-                .collect()
+            let mut out: Vec<String> = Vec::new();
+            for raw in s.split(',') {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let Ok(key) = normalize_disabled_app_key(trimmed) else {
+                    continue;
+                };
+                if out.contains(&key) {
+                    continue;
+                }
+                out.push(key);
+                if out.len() == MAX_DISABLED_APPS {
+                    break;
+                }
+            }
+            out
         })
         .unwrap_or_default();
     Ok(AutoConfig {
@@ -4504,6 +4568,93 @@ mod tests {
     }
 
     #[test]
+    fn normalize_disabled_app_key_canonicalizes_and_rejects_overbroad_prefix() {
+        for key in [
+            "alipay", "wechat", "jd", "taobao", "meituan", "pdd", "dcep", "unionpay", "douyin",
+            "mybank",
+        ] {
+            assert_eq!(
+                normalize_disabled_app_key(key),
+                Ok(key.to_string()),
+                "canonical key={key}"
+            );
+        }
+        for (raw, expected) in [
+            ("com.eg.android.AlipayGphone", "alipay"),
+            ("com.tencent.mm", "wechat"),
+            ("com.jingdong.app.mall", "jd"),
+            ("com.jd.jrapp", "jd"),
+            ("com.jd.waimai", "jd"),
+            ("com.taobao.taobao", "taobao"),
+            ("com.tmall.wireless", "taobao"),
+            ("com.sankuai.", "meituan"),
+            ("com.sankuai.meituan", "meituan"),
+            ("com.sankuai.meituan.", "meituan"),
+            ("com.dianping.v1", "meituan"),
+            ("com.xunmeng.pinduoduo", "pdd"),
+            ("cn.gov.pbc.dcep", "dcep"),
+            ("com.unionpay", "unionpay"),
+            ("com.ss.android.ugc.", "douyin"),
+            ("com.ss.android.ugc.aweme", "douyin"),
+            ("com.ss.android.ugc.other", "douyin"),
+            ("com.mybank.android.phone", "mybank"),
+        ] {
+            assert_eq!(
+                normalize_disabled_app_key(raw),
+                Ok(expected.to_string()),
+                "raw={raw}"
+            );
+        }
+        // 更窄 canonical 子前缀归一后覆盖整个 canonical 族（含 com.dianping.v1）。
+        assert_eq!(
+            normalize_disabled_app_key("com.sankuai.meituan."),
+            Ok("meituan".to_string())
+        );
+        assert_eq!(
+            normalize_disabled_app_key("com.tencent."),
+            Err("canonical_prefix_conflict")
+        );
+        assert_eq!(
+            normalize_disabled_app_key("com."),
+            Err("canonical_prefix_conflict")
+        );
+        assert_eq!(normalize_disabled_app_key(""), Err("empty_key"));
+        assert_eq!(normalize_disabled_app_key("nope"), Err("invalid_pkg_spec"));
+        assert_eq!(
+            normalize_disabled_app_key("com..example"),
+            Err("invalid_pkg_spec")
+        );
+        assert_eq!(
+            normalize_disabled_app_key(".com.example"),
+            Err("invalid_pkg_spec")
+        );
+        // 第三方精确包/前缀原样保留，大小写不折叠。
+        assert_eq!(
+            normalize_disabled_app_key("com.Example.Pay"),
+            Ok("com.Example.Pay".to_string())
+        );
+        assert_eq!(
+            normalize_disabled_app_key("com.Example."),
+            Ok("com.Example.".to_string())
+        );
+        assert_eq!(
+            normalize_disabled_app_key("com.example."),
+            Ok("com.example.".to_string())
+        );
+        assert_eq!(
+            normalize_disabled_app_key("com.example.a-b_c"),
+            Ok("com.example.a-b_c".to_string())
+        );
+        assert!(package_spec_contains("com.example.", "com.example.a"));
+        assert!(package_spec_contains("com.example.a", "com.example.a"));
+        assert!(!package_spec_contains("com.example", "com.example.a"));
+        assert!(!package_spec_contains("com.example.a", "com.example."));
+        assert!(package_specs_overlap("com.example.", "com.example.a"));
+        assert!(package_specs_overlap("com.example.a", "com.example."));
+        assert!(!package_specs_overlap("com.Example.", "com.example.a"));
+    }
+
+    #[test]
     fn auto_config_reads_defaults_and_overrides() {
         let conn = seeded();
         let cfg = auto_config(&conn).unwrap();
@@ -4528,8 +4679,15 @@ mod tests {
         assert!(cfg.app_disabled("com.tencent.mm"));
         assert!(cfg.app_disabled("com.sankuai.meituan"));
         assert!(!cfg.app_disabled("com.eg.android.AlipayGphone"));
-        // 已下线应用不再受开关影响（app_key_for_pkg 已无映射）
+        // 本地 5 项映射不扩，但 10 canonical 事实都参与应用禁用判定。
+        assert_eq!(app_key_for_pkg("com.ss.android.ugc.aweme"), None);
         assert!(!cfg.app_disabled("com.ss.android.ugc.aweme"));
+        repo.set(CONFIG_AUTO_DISABLED_APPS, "wechat, meituan, douyin")
+            .unwrap();
+        let cfg = auto_config(&conn).unwrap();
+        assert_eq!(cfg.disabled_apps, vec!["wechat", "meituan", "douyin"]);
+        assert!(cfg.app_disabled("com.ss.android.ugc.aweme"));
+        assert!(cfg.app_disabled("com.ss.android.ugc.other"));
     }
 
     #[test]
@@ -4593,6 +4751,108 @@ mod tests {
             None,
             Some("午餐"),
             1_000,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert!(matches!(r, StoreResult::Stored { .. }));
+        assert_eq!(auto_rows(&db), 1);
+        let _ = std::fs::remove_file(&db);
+    }
+
+    #[test]
+    fn store_three_channels_block_disabled_canonical_and_third_party_apps() {
+        let db = temp_db("three_channels_disabled");
+        {
+            let conn = open_test(&db);
+            rstar_storage::repo::ConfigRepo::new(&conn)
+                .set(CONFIG_AUTO_DISABLED_APPS, "wechat,douyin,com.example.")
+                .unwrap();
+        }
+        let draft = expense_draft("三通道禁用");
+        let now = 1_760_000_000_000;
+        let disabled_packages = [
+            "com.tencent.mm",
+            "com.ss.android.ugc.aweme",
+            "com.example.a",
+        ];
+
+        for pkg in disabled_packages {
+            let r = store_draft(
+                &db,
+                pkg,
+                "",
+                &draft,
+                Some("现金"),
+                None,
+                Some("午餐"),
+                now,
+                Lang::Zh,
+            )
+            .unwrap();
+            assert!(matches!(r, StoreResult::Disabled), "a11y pkg={pkg}");
+            assert_eq!(crate::auto_result::result_code(&r), 4);
+            assert_eq!(
+                crate::auto_result::result_code(&r),
+                crate::auto_result::RESULT_DISABLED
+            );
+
+            let r = store_draft_from(
+                &db,
+                pkg,
+                "",
+                Channel::Notification,
+                &draft,
+                Some("现金"),
+                None,
+                Some("午餐"),
+                now,
+                Lang::Zh,
+            )
+            .unwrap();
+            assert!(matches!(r, StoreResult::Disabled), "notification pkg={pkg}");
+            assert_eq!(crate::auto_result::result_code(&r), 4);
+            assert_eq!(
+                crate::auto_result::result_code(&r),
+                crate::auto_result::RESULT_DISABLED
+            );
+
+            let r = store_ocr(
+                &db,
+                pkg,
+                "",
+                now,
+                &draft,
+                Some("现金"),
+                None,
+                Some("午餐"),
+                None,
+                "CNY",
+                false,
+                Lang::Zh,
+                &mut |_| {},
+            )
+            .unwrap();
+            assert!(matches!(r, StoreResult::Disabled), "ocr pkg={pkg}");
+            assert_eq!(crate::ocr_result::store_result_code(&r), 4);
+            assert_eq!(
+                crate::ocr_result::store_result_code(&r),
+                crate::ocr_result::OCR_DISABLED
+            );
+        }
+        assert_eq!(auto_rows(&db), 0, "禁用应用在三通道均不得写库");
+        let conn = open_test(&db);
+        assert!(list_drafts(&conn).unwrap().is_empty(), "禁用应用不得留草稿");
+        drop(conn);
+
+        let r = store_draft(
+            &db,
+            "com.eg.android.AlipayGphone",
+            "",
+            &draft,
+            Some("现金"),
+            None,
+            Some("午餐"),
+            now,
             Lang::Zh,
         )
         .unwrap();

@@ -51,6 +51,8 @@
 
 #### 3.1 canonical 事实与活跃采集分离
 
+> 修订注记（ADR-0106）：本节的 `set_auto_settings_on`/`set_auto_app_enabled_on` 5 项过滤与 `AutoConfig::app_disabled` 5 项禁用约定已被 [ADR-0106](ADR-0106-auto-disabled-apps-universal-switch.md) 部分取代（含 `set_auto_settings_on` 不再按活跃 5 项过滤/拒绝非活跃 canonical key）；`auto_apps()` 5 项、`ACTIVE_WATCHED_APPS` 5 项、`catalog::watched_app_key_for_pkg` 与 10 个 canonical 事实保持不变。`auto.rs::app_key_for_pkg` 现为本地遍历 `AUTO_APPS` 5 项循环（非委托 `watched_app_key_for_pkg`）。
+
 新建 `crates/rstar-autoparse/src/catalog.rs`（纯数据、零 IO、零用户文案）：
 
 - `CANONICAL_APPS: &[AppSpec]`：只描述规则/包名事实。`AppSpec { key, packages, probe_packages, override_keys }`；`PackageSpec::{Exact, Prefix}`（前缀以 `.` 结尾）。全表含规则支持的 10 个应用：`alipay`、`wechat`、`jd`、`taobao`、`meituan` + `pdd`、`dcep`、`unionpay`、`douyin`、`mybank`。`AppSpec` 不带 `watched` 字段。

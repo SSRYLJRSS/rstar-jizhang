@@ -78,7 +78,7 @@
 | [0078](ADR-0078-panel-note-photo.md) | 原生快速/自动面板备注与照片（方案 A）：staging + Rust 确定性落盘/同事务 `img_json`、透明取图 Activity、孤儿回收、存草稿丢弃确认 | 已批准（已实施；原生 UI/编辑部分由 ADR-0094 取代） |
 | [0079](ADR-0079-p3-screenshot-ocr.md) | P3 截图 OCR：磁贴触发无障碍截屏、PP-OCRv5 ncnn、专用 `OcrResultCode` 0–10、`nativeConfirmDraft` 返回 int、币种无关与 C6 主币一致性、OCR 草稿侧键、常量规则切片与隐私 | 已批准（owner 2026-12-16 批准实施，含许可风险接受；Phase 1 已落盘；`AutoPanel` 确认失败 toast/`ocr_confirm_*` 旧 UI 由 ADR-0094 取代） |
 | [0081](ADR-0081-schema-v12-cleanup-member-loan-only.md) | schema v12 清理式迁移（删标签/商家/旧分摊字段，成员仅服务借贷对方）、storage 打开闸门与跨 crate 迁移事务契约、迁移预检/确认/公告、三路旧备份 token 恢复、借贷必选与开放编辑、CSV v4 14 列/XLSX 10 列 | 已批准（2026-12-19 §9.1/§12/§13 局部修订已批准生效） |
-| [0082](ADR-0082-auto-rule-catalog-and-overrides.md) | 自动记账规则目录/用户覆盖/订阅运行时/动态白名单与 `.rstar` v3/v4 规则备份恢复 | 已接受（owner 2026-12-17 确认公共边界） |
+| [0082](ADR-0082-auto-rule-catalog-and-overrides.md) | 自动记账规则目录/用户覆盖/订阅运行时/动态白名单与 `.rstar` v3/v4 规则备份恢复 | 已接受（owner 2026-12-17 确认公共边界；§3.1 的 `set_auto_settings_on`/`set_auto_app_enabled_on` 5 项过滤与 `AutoConfig::app_disabled` 5 项禁用约定被 ADR-0106 部分取代） |
 | [0083](ADR-0083-single-currency-ledger-display.md) | 单币种账本方向与纯数字显示层收敛：主币=书币种、仅首页 Hero 胶囊、UI 写入 identity、旧外币明细/模板 legacy、跨账本对比/搜索、0 位范围与已知限制（修订 ADR-0077 §7 展示/轮盘口径） | 已接受（2026-12-19 §3/§7.3/§8 局部修订已批准生效；仅 `AutoPanel` 0 位显示限制条文由 ADR-0094 取代） |
 | [0084](ADR-0084-rule-pack-v1-freeze-version-binding-and-format-errors.md) | 规则包 v1 冻结与校验收紧、删除第三方 JSON5 专有探针并归并格式错误、`versionName`+`versionCode` 三模式贯通与多版本规则组、作者 Skill/零依赖工具/共享向量唯一源 | 已接受（owner 2026-12-18 批准公共边界；Skill 源结构与二进制夹具约定被 ADR-0105 取代） |
 | [0085](ADR-0085-fx-default-on-consent.md) | 联网汇率默认开启与首次隐私同意：`enabled` 复合语义（已同意且未显式关闭）、启动同意/拒绝落盘与保留 URL/顺序、设置页手动开启写回、共享不可绕过弹窗（修订 ADR-0077 §10.4） | 已接受（owner 2026-12-19 确认 Q1 与推荐口径） |
@@ -102,6 +102,7 @@
 | [0103](ADR-0103-rule-pack-v2-runtime-clarifications.md) | 规则包 v2 运行期澄清：`extract.kind:"standaloneAmount"`（事项 108 选项 1）、`a11y.extraActivities` 与 `in`/`notIn` 动态 `values.source`、OCR 专用声明序、两阶段闸门与 v1/builtin 隔离、additive OCR 诊断（不改 `OcrParsed`）、`ocr:<Variant>` 令牌与 13 变体成对聚合、`category_overrides` 适用范围 | 已接受（owner 2026-12-25 事项 108 确认选项 1，事件 `e2735`/`e2736`；V2-2 I0 落地）；部分被 ADR-0104 修订/取代 |
 | [0104](ADR-0104-rule-pack-v2-golden-alignment.md) | 规则包 v2 golden 对齐：单一 `a11y` 后置硬闸门与 `parse_other` hints、白名单账户 hint、OCR 版本前探针、过滤后序列变量 `anchor.at`、`intCmp` 同型、唯一 `OrderedLines` 几何与 `COORD_CLAMP`、2.0 未发版无兼容包袱 | 已接受（owner 2026-12-26 批准；V2-5F1 落地） |
 | [0105](ADR-0105-skillhub-github-import-text-only-skills.md) | SkillHub GitHub 导入合规：主仓源 `SKILL.source.md`/包与独立仓根 `SKILL.md`、10 个二进制改 base64 文本物化、共享 checker、冻结 `docs/rules/README.md` 一行导航链接与摘要例外、CI base-gate 一次性迁移例外 | 已接受（owner 2026-12-27 事项 78 `e2955` 批准；覆盖 `release.md` §5.11 旧二进制夹具约定及 ADR-0084/0095/0097 的 Skill 结构描述） |
+| [0106](ADR-0106-auto-disabled-apps-universal-switch.md) | 全应用独立自动记账总开关：`auto_disabled_apps` 归一化、集合清理与三通道门禁（10 canonical + 第三方包/前缀、256 上限、ON/OFF 最小覆盖与 canonical 隔离、两个 Bridge API 与 FRB/双 ABI） | 已批准 / 生效（owner 2026-12-27 批准公共边界） |
 | [0107](ADR-0107-unified-ledger-package.md) | 统一账单导入导出包 `ledger-package-v1` 与转换 Skill 2.0.0 契约：单入口按类型分流、6 步校验与固定错误码、`kind="import"` 零 NULL 容错与 `export` 严格隔离、导出阻断、账户同事务与旧 API 保留、四重防改账与同步节奏 | 已批准 / 生效（owner 2026-12-27 批准公共边界与规划 v2 方向，含保留旧图片 API） |
 
 ## 新增 ADR 的最小格式
