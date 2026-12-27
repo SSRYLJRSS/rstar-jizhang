@@ -461,20 +461,18 @@ void main() {
     }
   });
 
-  testWidgets('导入页预留两个 Skill 入口，URL 为空时四个来源按钮均不可点', (tester) async {
+  testWidgets('导入页预留两个 Skill 入口，URL 为空时各一个 GitHub 按钮不可点', (tester) async {
     const s = RstarStringsEn();
     const links = <SkillDownloadLink>[
       SkillDownloadLink(
         kind: SkillKind.ruleAuthor,
         version: '1.0.0',
         githubUrl: null,
-        skillHubUrl: null,
       ),
       SkillDownloadLink(
         kind: SkillKind.ledgerConverter,
         version: '1.5.0',
         githubUrl: null,
-        skillHubUrl: null,
       ),
     ];
     final dir = Directory.systemTemp.createTempSync('rstar-skill-placeholder-');
@@ -503,25 +501,26 @@ void main() {
       find.textContaining(s.skillSourcePreparing('GitHub')),
       findsNWidgets(2),
     );
-    expect(
-      find.textContaining(s.skillSourcePreparing('SkillHub')),
-      findsNWidgets(2),
-    );
+    expect(find.textContaining('SkillHub'), findsNothing);
     for (final key in <String>[
       'skill_link_ruleAuthor_github',
-      'skill_link_ruleAuthor_skillhub',
       'skill_link_ledgerConverter_github',
-      'skill_link_ledgerConverter_skillhub',
     ]) {
       final button = tester.widget<OutlinedButton>(
         find.byKey(ValueKey<String>(key)),
       );
       expect(button.onPressed, isNull, reason: key);
     }
+    for (final key in <String>[
+      'skill_link_ruleAuthor_skillhub',
+      'skill_link_ledgerConverter_skillhub',
+    ]) {
+      expect(find.byKey(ValueKey<String>(key)), findsNothing, reason: key);
+    }
     expect(copyCalls, 0);
   });
 
-  testWidgets('导入页默认 Skill 入口：GitHub 链接可用并复制常量 URL，SkillHub 保持禁用', (
+  testWidgets('导入页默认 Skill 入口：每个 Skill 只显示一个 GitHub 按钮并复制独立仓库链接', (
     tester,
   ) async {
     const s = RstarStringsEn();
@@ -545,10 +544,7 @@ void main() {
     expect(find.text('v1.1.0'), findsOneWidget);
     expect(find.text('v1.5.0'), findsOneWidget);
     expect(find.textContaining(s.skillSourcePreparing('GitHub')), findsNothing);
-    expect(
-      find.textContaining(s.skillSourcePreparing('SkillHub')),
-      findsNWidgets(2),
-    );
+    expect(find.textContaining('SkillHub'), findsNothing);
 
     final ruleGithub = find.byKey(
       const ValueKey<String>('skill_link_ruleAuthor_github'),
@@ -568,15 +564,16 @@ void main() {
       kRuleAuthorSkillGithubUrl,
       kLedgerConverterSkillGithubUrl,
     ]);
+    expect(copied, <String>[
+      'https://github.com/SSRYLJRSS/rstar-rule-author',
+      'https://github.com/SSRYLJRSS/rstar-ledger-converter',
+    ]);
 
     for (final key in <String>[
       'skill_link_ruleAuthor_skillhub',
       'skill_link_ledgerConverter_skillhub',
     ]) {
-      final button = tester.widget<OutlinedButton>(
-        find.byKey(ValueKey<String>(key)),
-      );
-      expect(button.onPressed, isNull, reason: key);
+      expect(find.byKey(ValueKey<String>(key)), findsNothing, reason: key);
     }
   });
 

@@ -17,15 +17,14 @@ enum SkillKind {
   ledgerConverter,
 }
 
-/// 一个 Skill 的版本与两个下载来源。
+/// 一个 Skill 的版本与 GitHub 仓库链接。
 @immutable
 class SkillDownloadLink {
-  /// 创建 Skill 入口描述；任一来源为 null 时保留入口但禁用对应按钮。
+  /// 创建 Skill 入口描述；[githubUrl] 为 null 时保留入口但禁用复制按钮。
   const SkillDownloadLink({
     required this.kind,
     required this.version,
     required this.githubUrl,
-    required this.skillHubUrl,
   });
 
   /// Skill 类型。
@@ -34,26 +33,17 @@ class SkillDownloadLink {
   /// 展示给用户的 SemVer 版本。
   final String version;
 
-  /// GitHub 页面或发布资产地址；未准备好时为 null。
+  /// GitHub 仓库地址；未配置时为 null。
   final String? githubUrl;
-
-  /// SkillHub 页面地址；未回链时为 null。
-  final String? skillHubUrl;
 }
 
-/// GitHub 规则 Skill Release 页面链接（含说明、校验值、快速上手链接与 ZIP / SHA256SUMS 资产）。
+/// 规则作者 Skill 的独立 GitHub 仓库链接。
 const String kRuleAuthorSkillGithubUrl =
-    'https://github.com/SSRYLJRSS/rstar-jizhang/releases/tag/rstar-rule-author-v1.0.0';
+    'https://github.com/SSRYLJRSS/rstar-rule-author';
 
-/// GitHub 转换 Skill Release 页面链接（含说明、校验值、快速上手链接与 ZIP / SHA256SUMS 资产）。
+/// 账单转换 Skill 的独立 GitHub 仓库链接。
 const String kLedgerConverterSkillGithubUrl =
-    'https://github.com/SSRYLJRSS/rstar-jizhang/releases/tag/rstar-ledger-converter-v1.5.0';
-
-/// SkillHub 回链核验前保持空值，避免暴露猜测的页面。
-const String? kRuleAuthorSkillSkillHubUrl = null;
-
-/// SkillHub 回链核验前保持空值，避免暴露猜测的页面。
-const String? kLedgerConverterSkillSkillHubUrl = null;
+    'https://github.com/SSRYLJRSS/rstar-ledger-converter';
 
 /// 导入导出页展示的两个 Skill 入口（版本须与 skills/*/VERSION 保持一致）。
 const List<SkillDownloadLink> kSkillDownloadLinks = <SkillDownloadLink>[
@@ -61,13 +51,11 @@ const List<SkillDownloadLink> kSkillDownloadLinks = <SkillDownloadLink>[
     kind: SkillKind.ruleAuthor,
     version: '1.1.0',
     githubUrl: kRuleAuthorSkillGithubUrl,
-    skillHubUrl: kRuleAuthorSkillSkillHubUrl,
   ),
   SkillDownloadLink(
     kind: SkillKind.ledgerConverter,
     version: '1.5.0',
     githubUrl: kLedgerConverterSkillGithubUrl,
-    skillHubUrl: kLedgerConverterSkillSkillHubUrl,
   ),
 ];
 
@@ -90,7 +78,7 @@ typedef SkillLinkCopier = Future<void> Function(String url);
 
 /// 导入导出页的「Skill 下载 / 使用」卡片。
 ///
-/// 每个 Skill 保留 GitHub 与 SkillHub 两个按钮；链接未配置时按钮禁用并显示
+/// 每个 Skill 只保留 GitHub 仓库链接复制按钮；链接未配置时按钮禁用并显示
 /// 「链接准备中」，不会复制假链接。复制成功后在当前页面显示轻提示。
 class SkillLinksCard extends StatelessWidget {
   /// 创建 Skill 链接卡片。
@@ -197,12 +185,6 @@ class SkillLinksCard extends StatelessWidget {
               builder: (BuildContext context) {
                 final link = links[i];
                 final githubUrl = skillDownloadUrlOrNull(link.githubUrl);
-                final skillHubUrl = skillDownloadUrlOrNull(link.skillHubUrl);
-                final preparing = <String>[
-                  if (githubUrl == null) strings.skillSourcePreparing('GitHub'),
-                  if (skillHubUrl == null)
-                    strings.skillSourcePreparing('SkillHub'),
-                ];
                 return Padding(
                   key: ValueKey<String>('skill_entry_${link.kind.name}'),
                   padding: const EdgeInsets.all(Tokens.s16),
@@ -278,17 +260,9 @@ class SkillLinksCard extends StatelessWidget {
                             keySuffix: 'github',
                             rawUrl: githubUrl,
                           ),
-                          _sourceButton(
-                            context: context,
-                            strings: strings,
-                            link: link,
-                            source: 'SkillHub',
-                            keySuffix: 'skillhub',
-                            rawUrl: skillHubUrl,
-                          ),
                         ],
                       ),
-                      if (preparing.isNotEmpty) ...<Widget>[
+                      if (githubUrl == null) ...<Widget>[
                         const SizedBox(height: Tokens.s8),
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -301,7 +275,7 @@ class SkillLinksCard extends StatelessWidget {
                             const SizedBox(width: Tokens.s4),
                             Expanded(
                               child: Text(
-                                preparing.join(' · '),
+                                strings.skillSourcePreparing('GitHub'),
                                 style: theme.textTheme.bodySmall?.copyWith(
                                   color: scheme.onSurfaceVariant,
                                 ),

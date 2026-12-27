@@ -884,8 +884,8 @@ void main() {
       en.skillLedgerConverterHint,
       'Convert legacy exports and photo packages',
     );
-    expect(zh.skillSourcePreparing('SkillHub'), 'SkillHub 链接准备中');
-    expect(en.skillSourcePreparing('SkillHub'), 'SkillHub link coming soon');
+    expect(zh.skillSourcePreparing('GitHub'), 'GitHub 链接准备中');
+    expect(en.skillSourcePreparing('GitHub'), 'GitHub link coming soon');
     expect(zh.skillCopySource('GitHub'), '复制 GitHub 链接');
     expect(en.skillCopySource('GitHub'), 'Copy GitHub link');
     expect(zh.skillLinkCopied, '链接已复制');
