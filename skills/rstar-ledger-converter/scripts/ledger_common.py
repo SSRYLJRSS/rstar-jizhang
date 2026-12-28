@@ -159,6 +159,7 @@ PHOTO_MAX_UNCOMPRESSED_BYTES = 128 * 1024 * 1024
 PHOTO_MAX_ZIP_ENTRIES = 2_500
 PHOTO_MAX_SKIPPED = 5_000
 PHOTO_MAX_MANIFEST_BYTES = 1024 * 1024
+PKG_PHOTOS_CSV_MAX_BYTES = 8 * 1024 * 1024
 PHOTO_MAX_PATH_CHARS = 200
 PHOTO_MAX_PATH_DEPTH = 6
 PHOTO_RATIO_MIN_UNCOMPRESSED = 64 * 1024
@@ -3653,6 +3654,7 @@ def inspect_zip_bytes(raw, max_bytes=PHOTO_MAX_PACKAGE_ZIP_BYTES):
                 if "/".join(parts[:cut]).lower() in file_keys:
                     raise LedgerIOError("duplicate_entry", "ZIP file path is also used as a directory")
         files = {}
+        has_manifest = any(info.filename == "manifest.json" for info in file_infos)
         photo_count = 0
         photo_total = 0
         for info in file_infos:
@@ -3674,7 +3676,7 @@ def inspect_zip_bytes(raw, max_bytes=PHOTO_MAX_PACKAGE_ZIP_BYTES):
             elif name == "manifest.json":
                 cap = PHOTO_MAX_MANIFEST_BYTES
             elif name == "photos.csv":
-                cap = PHOTO_MAX_MANIFEST_BYTES
+                cap = PKG_PHOTOS_CSV_MAX_BYTES if has_manifest else PHOTO_MAX_MANIFEST_BYTES
             else:
                 cap = MAX_CSV_BYTES
             chunks = []
@@ -3846,9 +3848,9 @@ def pkg_source_photo_hints(source_info):
     }
 
 
-def read_pkg_photos_csv(raw, allow_three_columns=False):
+def read_pkg_photos_csv(raw, allow_three_columns=False, max_bytes=MAX_CSV_BYTES):
     """Parse a 4-column photos.csv (or optional 3-column binding CSV)."""
-    if len(raw) > MAX_CSV_BYTES:
+    if len(raw) > max_bytes:
         raise LedgerIOError("file_too_large", "photos.csv exceeds size limit")
     try:
         text = raw.decode("utf-8-sig")
@@ -3913,49 +3915,53 @@ def extract_pkg_photo_sources(source_info, photos_dir):
     if source_info["kind"] == "zip":
         files = source_info["files"]
         has_photo_files = any(name.startswith("photos/") for name in files)
-        if photos_dir is not None:
-            if has_photo_files or "photos.csv" in files:
+        has_photo_sources = has_photo_files or "photos.csv" in files
+        if has_photo_sources:
+            if photos_dir is not None:
                 raise LedgerIOError(
                     "conflicting_photo_sources",
                     "source ZIP already contains photos; --photos-dir is not allowed",
                 )
-            return None
-        if "photos.csv" in files:
-            entries = read_pkg_photos_csv(files["photos.csv"], allow_three_columns=False)
-            result = []
-            for entry in entries:
-                if entry["path"] not in files:
-                    raise LedgerIOError("missing_photo", "referenced photo is missing from ZIP")
-                data = files[entry["path"]]
-                if entry["sha256"] and hashlib.sha256(data).hexdigest() != entry["sha256"]:
-                    raise LedgerIOError("hash_mismatch", "photo SHA256 does not match bytes")
-                result.append(
-                    {
-                        "data_row": entry["data_row"],
-                        "order": entry["order"],
-                        "bytes": data,
-                    }
+            if "photos.csv" in files:
+                entries = read_pkg_photos_csv(
+                    files["photos.csv"],
+                    allow_three_columns=False,
+                    max_bytes=PKG_PHOTOS_CSV_MAX_BYTES,
                 )
+                result = []
+                for entry in entries:
+                    if entry["path"] not in files:
+                        raise LedgerIOError("missing_photo", "referenced photo is missing from ZIP")
+                    data = files[entry["path"]]
+                    if entry["sha256"] and hashlib.sha256(data).hexdigest() != entry["sha256"]:
+                        raise LedgerIOError("hash_mismatch", "photo SHA256 does not match bytes")
+                    result.append(
+                        {
+                            "data_row": entry["data_row"],
+                            "order": entry["order"],
+                            "bytes": data,
+                        }
+                    )
+                return result
+            grouped = {}
+            for name in sorted(files):
+                if not name.startswith("photos/"):
+                    continue
+                parts = name.split("/")
+                if len(parts) < 3:
+                    raise LedgerIOError("photos_unmapped", "photos must live under photos/<row>/")
+                match = PKG_ROW_DIR_RE.match(parts[1])
+                if match is None:
+                    raise LedgerIOError("photos_unmapped", "photo directory does not identify a data row")
+                data_row = int(match.group(1), 10)
+                grouped.setdefault(data_row, []).append((name, files[name]))
+            result = []
+            for data_row in sorted(grouped):
+                for order, (_name, data) in enumerate(grouped[data_row], start=1):
+                    result.append({"data_row": data_row, "order": order, "bytes": data})
             return result
-        if not has_photo_files:
+        if photos_dir is None:
             return None
-        grouped = {}
-        for name in sorted(files):
-            if not name.startswith("photos/"):
-                continue
-            parts = name.split("/")
-            if len(parts) < 3:
-                raise LedgerIOError("photos_unmapped", "photos must live under photos/<row>/")
-            match = PKG_ROW_DIR_RE.match(parts[1])
-            if match is None:
-                raise LedgerIOError("photos_unmapped", "photo directory does not identify a data row")
-            data_row = int(match.group(1), 10)
-            grouped.setdefault(data_row, []).append((name, files[name]))
-        result = []
-        for data_row in sorted(grouped):
-            for order, (_name, data) in enumerate(grouped[data_row], start=1):
-                result.append({"data_row": data_row, "order": order, "bytes": data})
-        return result
     if photos_dir is None:
         return None
     if not isinstance(photos_dir, str) or not os.path.isdir(photos_dir):
@@ -3964,10 +3970,14 @@ def extract_pkg_photo_sources(source_info, photos_dir):
     if os.path.isfile(mapping_path):
         try:
             with open(mapping_path, "rb") as handle:
-                raw_map = handle.read(MAX_CSV_BYTES + 1)
+                raw_map = handle.read(PKG_PHOTOS_CSV_MAX_BYTES + 1)
         except OSError:
             raise LedgerIOError("file_unreadable", "photos.csv cannot be read")
-        entries = read_pkg_photos_csv(raw_map, allow_three_columns=True)
+        entries = read_pkg_photos_csv(
+            raw_map,
+            allow_three_columns=True,
+            max_bytes=PKG_PHOTOS_CSV_MAX_BYTES,
+        )
         result = []
         for entry in entries:
             ok, _detail = validate_photo_relpath(entry["path"], require_photos_prefix=False)
@@ -4913,7 +4923,186 @@ def _pkg_relaxed_ledger_rows(version, rows, kind):
     return relaxed
 
 
-def pkg_validate_ledger_package_files(files):
+def _pkg_layout_is_valid(files, dirs):
+    fixed_files = {
+        "manifest.json",
+        "accounts.csv",
+        "ledger.csv",
+        "ledger.xlsx",
+        "photos.csv",
+    }
+    for name in files:
+        if name in fixed_files:
+            continue
+        if not name.startswith("photos/"):
+            return False
+        if not validate_photo_relpath(name, require_photos_prefix=True)[0]:
+            return False
+    for raw_dir in dirs or []:
+        name = raw_dir[:-1] if isinstance(raw_dir, str) and raw_dir.endswith("/") else raw_dir
+        if not isinstance(name, str) or name == "":
+            return False
+        if name == "photos":
+            continue
+        if not name.startswith("photos/"):
+            return False
+        if not validate_photo_relpath(name, require_photos_prefix=True)[0]:
+            return False
+    return True
+
+
+def _pkg_missing_declared_is_valid(value):
+    if not isinstance(value, list) or len(value) > 32:
+        return False
+    seen = set()
+    for token in value:
+        if not isinstance(token, str) or token not in PKG_MISSING_FIELD_TOKENS:
+            return False
+        if token in seen:
+            return False
+        seen.add(token)
+    return True
+
+
+def _pkg_validate_export_audit_item(
+    item,
+    list_name,
+    ledger_rows,
+    ordinary_rows,
+    ledger_version,
+    errors,
+):
+    if not isinstance(item, dict) or set(item.keys()) != set(PHOTO_SKIP_ITEM_KEYS):
+        _pkg_add_error(errors, "invalid_manifest", "export_audit item fields do not match the schema")
+        return
+    data_row = item.get("data_row")
+    if not is_strict_int(data_row) or data_row < 1 or data_row > ledger_rows:
+        _pkg_add_error(errors, "invalid_manifest", "export_audit item data_row is out of range")
+    elif ledger_version == "v2" and data_row not in ordinary_rows:
+        _pkg_add_error(errors, "invalid_manifest", "export_audit item data_row must be an ordinary row")
+    source_order = item.get("source_order")
+    if source_order is not None and (
+        not is_strict_int(source_order) or source_order < 1 or source_order > I64_MAX
+    ):
+        _pkg_add_error(errors, "invalid_manifest", "export_audit item source_order is invalid")
+    source_index = item.get("source_index")
+    if source_index is not None and (
+        not is_strict_int(source_index) or source_index < 0 or source_index > I64_MAX
+    ):
+        _pkg_add_error(errors, "invalid_manifest", "export_audit item source_index is invalid")
+    for key in ("detail_id", "source_batch_id"):
+        value = item.get(key)
+        if value is not None and (
+            not is_strict_int(value) or value < I64_MIN or value > I64_MAX
+        ):
+            _pkg_add_error(errors, "invalid_manifest", "export_audit item " + key + " is invalid")
+        elif key == "source_batch_id" and value is not None and value < 0:
+            _pkg_add_error(errors, "invalid_manifest", "export_audit item source_batch_id is invalid")
+    key = item.get("key")
+    if not isinstance(key, str):
+        _pkg_add_error(errors, "invalid_manifest", "export_audit item key must be a string")
+    elif list_name == "invalid_refs" and key != "":
+        _pkg_add_error(errors, "invalid_manifest", "export_audit invalid_refs key must be empty")
+    elif list_name != "invalid_refs" and key == "":
+        _pkg_add_error(errors, "invalid_manifest", "export_audit item key must be a valid relative key")
+    elif key != "" and not validate_photo_relpath(key, require_photos_prefix=False)[0]:
+        _pkg_add_error(errors, "invalid_manifest", "export_audit item key is not a safe relative key")
+    reason = item.get("reason")
+    if list_name == "missing_photos":
+        if reason != "missing_file":
+            _pkg_add_error(errors, "invalid_manifest", "export_audit missing_photos reason is invalid")
+    elif list_name == "unsupported_photos":
+        if reason not in ("unsupported_format", "photo_too_large", "read_error"):
+            _pkg_add_error(errors, "invalid_manifest", "export_audit unsupported_photos reason is invalid")
+    elif list_name == "invalid_refs":
+        if reason not in ("invalid_img_json", "read_error", "unsupported_format"):
+            _pkg_add_error(errors, "invalid_manifest", "export_audit invalid_refs reason is invalid")
+        if reason == "invalid_img_json" and key != "":
+            _pkg_add_error(errors, "invalid_manifest", "export_audit invalid_img_json key must be empty")
+
+
+def _pkg_validate_export_audit(export_audit, ledger_version, ledger_rows_list, errors):
+    audit_keys = {
+        "missing_count",
+        "unsupported_count",
+        "missing_photos",
+        "unsupported_photos",
+        "invalid_refs",
+    }
+    if not isinstance(export_audit, dict) or set(export_audit.keys()) != audit_keys:
+        _pkg_add_error(errors, "invalid_manifest", "export_audit fields do not match the schema")
+        return
+    counts_ok = True
+    for key in ("missing_count", "unsupported_count"):
+        value = export_audit.get(key)
+        if not is_strict_int(value) or value < 0:
+            _pkg_add_error(errors, "invalid_manifest", "export_audit." + key + " is invalid")
+            counts_ok = False
+    arrays_ok = True
+    for key in ("missing_photos", "unsupported_photos", "invalid_refs"):
+        if not isinstance(export_audit.get(key), list):
+            _pkg_add_error(errors, "invalid_manifest", "export_audit." + key + " must be an array")
+            arrays_ok = False
+    if not arrays_ok:
+        return
+    missing_photos = export_audit["missing_photos"]
+    unsupported_photos = export_audit["unsupported_photos"]
+    invalid_refs = export_audit["invalid_refs"]
+    if counts_ok:
+        if export_audit["missing_count"] != len(missing_photos):
+            _pkg_add_error(errors, "invalid_manifest", "missing_count does not match missing_photos")
+        if export_audit["unsupported_count"] != len(unsupported_photos):
+            _pkg_add_error(errors, "invalid_manifest", "unsupported_count does not match unsupported_photos")
+        if (
+            export_audit["missing_count"]
+            + export_audit["unsupported_count"]
+            + len(invalid_refs)
+            > PHOTO_MAX_SKIPPED
+        ):
+            _pkg_add_error(errors, "invalid_manifest", "export_audit skipped entries exceed 5000")
+    ledger_rows = len(ledger_rows_list)
+    ordinary_rows = photo_ordinary_data_rows(ledger_version, ledger_rows_list)
+    all_items = []
+    for list_name, items in (
+        ("missing_photos", missing_photos),
+        ("unsupported_photos", unsupported_photos),
+        ("invalid_refs", invalid_refs),
+    ):
+        for item in items:
+            all_items.append((list_name, item))
+            _pkg_validate_export_audit_item(
+                item,
+                list_name,
+                ledger_rows,
+                ordinary_rows,
+                ledger_version,
+                errors,
+            )
+    row_counts = {}
+    whole_rows = {}
+    for list_name, item in all_items:
+        if not isinstance(item, dict) or not is_strict_int(item.get("data_row")):
+            continue
+        data_row = item["data_row"]
+        row_counts[data_row] = row_counts.get(data_row, 0) + 1
+        if (
+            list_name == "invalid_refs"
+            and item.get("reason") == "invalid_img_json"
+            and item.get("source_order") is None
+            and item.get("source_index") is None
+            and item.get("key") == ""
+        ):
+            whole_rows[data_row] = whole_rows.get(data_row, 0) + 1
+    for data_row, count in whole_rows.items():
+        if count != 1 or row_counts.get(data_row, 0) != 1:
+            _pkg_add_error(
+                errors,
+                "invalid_manifest",
+                "whole-row invalid_img_json must be the only skip item for its data row",
+            )
+
+
+def pkg_validate_ledger_package_files(files, dirs=None):
     """Validate a unified ledger-package-v1 file mapping without an App context."""
     errors = []
     warnings = []
@@ -4935,9 +5124,36 @@ def pkg_validate_ledger_package_files(files):
     except ValueError:
         _pkg_add_error(errors, "invalid_manifest", "manifest.json is not strict UTF-8 JSON")
         return {"format": None, "stats": stats, "errors": errors, "warnings": warnings, "manifest": None}
-    if not isinstance(manifest, dict) or manifest.get("format") != LEDGER_PACKAGE_FORMAT:
+    if not isinstance(manifest, dict):
+        _pkg_add_error(errors, "invalid_manifest", "manifest must be a JSON object")
+        return {"format": None, "stats": stats, "errors": errors, "warnings": warnings, "manifest": None}
+    manifest_format = manifest.get("format")
+    if isinstance(manifest_format, str) and manifest_format.startswith("rstar-ledger-package-") and manifest_format != LEDGER_PACKAGE_FORMAT:
+        _pkg_add_error(errors, "package_version_unsupported", "manifest format version is unsupported")
+        return {"format": None, "stats": stats, "errors": errors, "warnings": warnings, "manifest": None}
+    if manifest_format != LEDGER_PACKAGE_FORMAT:
         _pkg_add_error(errors, "invalid_manifest", "manifest format must be " + LEDGER_PACKAGE_FORMAT)
         return {"format": None, "stats": stats, "errors": errors, "warnings": warnings, "manifest": None}
+    if not _pkg_layout_is_valid(files, dirs):
+        _pkg_add_error(errors, "invalid_package_layout", "package contains an unsupported top-level entry")
+        return {
+            "format": LEDGER_PACKAGE_FORMAT,
+            "stats": stats,
+            "errors": errors,
+            "warnings": warnings,
+            "manifest": manifest,
+        }
+    actual_csv = "ledger.csv" in files
+    actual_xlsx = "ledger.xlsx" in files
+    if actual_csv and actual_xlsx:
+        _pkg_add_error(errors, "multiple_ledgers", "ledger.csv and ledger.xlsx cannot both exist")
+        return {
+            "format": LEDGER_PACKAGE_FORMAT,
+            "stats": stats,
+            "errors": errors,
+            "warnings": warnings,
+            "manifest": manifest,
+        }
     kind = manifest.get("kind")
     if kind not in ("import", "export"):
         _pkg_add_error(errors, "invalid_manifest", "manifest kind must be import or export")
@@ -4967,27 +5183,32 @@ def pkg_validate_ledger_package_files(files):
     if ("ledger_file" in contents) != ("ledger_format" in contents):
         _pkg_add_error(errors, "invalid_manifest", "ledger fields must be paired")
     actual_accounts = "accounts.csv" in files
-    actual_csv = "ledger.csv" in files
-    actual_xlsx = "ledger.xlsx" in files
-    if actual_csv and actual_xlsx:
-        _pkg_add_error(errors, "multiple_ledgers", "ledger.csv and ledger.xlsx cannot both exist")
     if actual_accounts != ("accounts_file" in contents):
         _pkg_add_error(errors, "invalid_manifest", "accounts declaration differs from ZIP contents")
-    if contents.get("accounts_file") not in (None, "accounts.csv") or (
-        "accounts_format" in contents and contents.get("accounts_format") != "rstar-account-init-v1"
-    ):
-        _pkg_add_error(errors, "invalid_manifest", "accounts declaration values are invalid")
+    if actual_accounts:
+        if contents.get("accounts_file") != "accounts.csv":
+            _pkg_add_error(errors, "invalid_manifest", "accounts declaration values are invalid")
+        if contents.get("accounts_format") != "rstar-account-init-v1":
+            _pkg_add_error(errors, "invalid_manifest", "accounts declaration values are invalid")
+    elif "accounts_format" in contents:
+        _pkg_add_error(errors, "invalid_manifest", "accounts declaration must be omitted")
     actual_ledger = None
     if actual_csv:
         actual_ledger = "ledger.csv"
     elif actual_xlsx:
         actual_ledger = "ledger.xlsx"
-    if actual_ledger != contents.get("ledger_file"):
+    if (actual_ledger is not None) != ("ledger_file" in contents):
         _pkg_add_error(errors, "invalid_manifest", "ledger declaration differs from ZIP contents")
+    if actual_ledger is None:
+        if "ledger_format" in contents:
+            _pkg_add_error(errors, "invalid_manifest", "ledger declaration must be omitted")
+    else:
+        if contents.get("ledger_file") != actual_ledger:
+            _pkg_add_error(errors, "invalid_manifest", "ledger declaration values are invalid")
+        if contents.get("ledger_format") not in ("standard-ledger-v1", "standard-ledger-v2"):
+            _pkg_add_error(errors, "invalid_manifest", "ledger_format is invalid")
     if kind == "export" and contents.get("ledger_file") not in (None, "ledger.csv"):
         _pkg_add_error(errors, "invalid_manifest", "export package ledger_file must be ledger.csv")
-    if contents.get("ledger_format") not in (None, "standard-ledger-v1", "standard-ledger-v2"):
-        _pkg_add_error(errors, "invalid_manifest", "ledger_format is invalid")
 
     photo_files = sorted(name for name in files if name.startswith("photos/"))
     has_photos_csv = "photos.csv" in files
@@ -5061,7 +5282,11 @@ def pkg_validate_ledger_package_files(files):
     photo_entries = []
     if has_photos_csv:
         try:
-            photo_entries = read_pkg_photos_csv(files["photos.csv"], allow_three_columns=False)
+            photo_entries = read_pkg_photos_csv(
+                files["photos.csv"],
+                allow_three_columns=False,
+                max_bytes=PKG_PHOTOS_CSV_MAX_BYTES,
+            )
         except LedgerIOError as exc:
             _pkg_add_error(errors, exc.code, exc.detail)
             photo_entries = []
@@ -5125,7 +5350,7 @@ def pkg_validate_ledger_package_files(files):
         _pkg_add_error(errors, "empty_package", "package has no accounts and no ledger rows")
 
     conversion = manifest.get("conversion")
-    if kind == "import" and conversion is not None:
+    if kind == "import" and "conversion" in manifest:
         allowed_conversion = {
             "tool_version",
             "source_kind",
@@ -5141,10 +5366,11 @@ def pkg_validate_ledger_package_files(files):
                 value = conversion.get(key)
                 if not isinstance(value, str) or value == "" or len(value) > 64:
                     _pkg_add_error(errors, "invalid_manifest", "conversion." + key + " is invalid")
-            if PKG_HEX64_RE.match(str(conversion.get("source_file_sha256"))) is None:
+            source_hash = conversion.get("source_file_sha256")
+            if not isinstance(source_hash, str) or PKG_HEX64_RE.match(source_hash) is None:
                 _pkg_add_error(errors, "invalid_manifest", "conversion source hash is invalid")
             missing = conversion.get("missing_fields_declared")
-            if not isinstance(missing, list) or len(missing) > 32:
+            if not _pkg_missing_declared_is_valid(missing):
                 _pkg_add_error(errors, "invalid_manifest", "conversion missing_fields_declared is invalid")
             for key in ("inferred_count", "excluded_rows_count"):
                 value = conversion.get(key)
@@ -5153,26 +5379,7 @@ def pkg_validate_ledger_package_files(files):
 
     export_audit = manifest.get("export_audit")
     if kind == "export":
-        audit_keys = {
-            "missing_count",
-            "unsupported_count",
-            "missing_photos",
-            "unsupported_photos",
-            "invalid_refs",
-        }
-        if not isinstance(export_audit, dict) or set(export_audit.keys()) != audit_keys:
-            _pkg_add_error(errors, "invalid_manifest", "export_audit fields do not match the schema")
-        else:
-            for key in ("missing_count", "unsupported_count"):
-                if not is_strict_int(export_audit.get(key)) or export_audit.get(key) < 0:
-                    _pkg_add_error(errors, "invalid_manifest", "export_audit." + key + " is invalid")
-            for key in ("missing_photos", "unsupported_photos", "invalid_refs"):
-                if not isinstance(export_audit.get(key), list):
-                    _pkg_add_error(errors, "invalid_manifest", "export_audit." + key + " must be an array")
-            if isinstance(export_audit.get("missing_photos"), list) and export_audit.get("missing_count") != len(export_audit["missing_photos"]):
-                _pkg_add_error(errors, "invalid_manifest", "missing_count does not match missing_photos")
-            if isinstance(export_audit.get("unsupported_photos"), list) and export_audit.get("unsupported_count") != len(export_audit["unsupported_photos"]):
-                _pkg_add_error(errors, "invalid_manifest", "unsupported_count does not match unsupported_photos")
+        _pkg_validate_export_audit(export_audit, ledger_version, ledger_rows_list, errors)
 
     return {
         "format": LEDGER_PACKAGE_FORMAT,
@@ -5292,10 +5499,12 @@ def pkg_verify_artifacts(source_info, mapping, context_raw, accounts_doc, packag
             and receipt_obj.get("confirmed_accounts_sha256") == accounts_doc["accounts_sha256"]
         )
     checks["package_zip_sha256"] = receipt_obj["package_zip_sha256"] == package_digest
-    files = inspect_zip_bytes(package_raw)["files"]
+    container = inspect_zip_bytes(package_raw)
+    files = container["files"]
+    dirs = container["dirs"]
     actual_members = pkg_member_sha_map(files)
     checks["members_sha256"] = receipt_obj["members_sha256"] == actual_members
-    package_result = pkg_validate_ledger_package_files(files)
+    package_result = pkg_validate_ledger_package_files(files, dirs)
     package_stats = package_result["stats"]
     package_manifest = package_result["manifest"] or {}
     package_totals = None
@@ -5373,7 +5582,11 @@ def pkg_verify_artifacts(source_info, mapping, context_raw, accounts_doc, packag
         accounts_rows = pkg_validate_accounts_doc(accounts_doc, context_raw, source_info, True)
     actual_photos = []
     if "photos.csv" in files:
-        for entry in read_pkg_photos_csv(files["photos.csv"], allow_three_columns=False):
+        for entry in read_pkg_photos_csv(
+            files["photos.csv"],
+            allow_three_columns=False,
+            max_bytes=PKG_PHOTOS_CSV_MAX_BYTES,
+        ):
             data = files.get(entry["path"])
             if data is None:
                 return {
@@ -5387,6 +5600,16 @@ def pkg_verify_artifacts(source_info, mapping, context_raw, accounts_doc, packag
                 "order": entry["order"],
                 "bytes": data,
             })
+    source_files = source_info.get("files") or {}
+    source_has_photo_inputs = (
+        source_info.get("kind") == "zip"
+        and ("photos.csv" in source_files or any(name.startswith("photos/") for name in source_files))
+    )
+    expected_photos = (
+        extract_pkg_photo_sources(source_info, None) or []
+        if source_has_photo_inputs
+        else actual_photos
+    )
     expected = pkg_build_artifacts(
         source_info,
         mapping,
@@ -5394,7 +5617,7 @@ def pkg_verify_artifacts(source_info, mapping, context_raw, accounts_doc, packag
         context_raw,
         accounts_doc,
         accounts_rows,
-        actual_photos,
+        expected_photos,
     )
     if package_raw != expected["package_bytes"]:
         return {

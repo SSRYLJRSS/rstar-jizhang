@@ -116,6 +116,9 @@
 | `non_interactive_rejected` / `confirmation_aborted` | `confirm-package` 在非 TTY、传入 `--yes`，或终端没有输入固定词 `CONFIRM` | 在用户自己的本地终端交互运行 `confirm-package` 并输入固定词 `CONFIRM`；脚本不提供自动确认开关，不写半成品 |
 | `fabricated_field_rejected` | 统一包映射或账户草案给已声明缺失的分类、时间、期初余额或信用额度填了源数据或常数，或把敏感缺字段列为可推断 | 保持字段为空并在 `missing_fields_declared` 明示；删除编造的绑定、常数或推断，重新审阅映射；不得用常识补齐 |
 | `conflicting_photo_sources` | `build_ledger_package.py` 的 `--source` 是含图 ZIP，同时又传入 `--photos-dir` | 只保留一个图片来源：直接使用含图 ZIP，或改传不含图源并保留 `--photos-dir`；不要混合后猜测图片顺序 |
+| `invalid_package_layout` | 统一包根目录含白名单外的顶层文件/目录（如 `extra.txt`、`__MACOSX/`、`export-manifest.json` 或外层套壳目录） | 只保留根 `manifest.json`、可选 `accounts.csv`、`ledger.csv`/`ledger.xlsx`、`photos.csv` 与 `photos/**`；空 `photos/` 目录允许，其余顶层内容删除后重跑 |
+| `package_version_unsupported` | `manifest.json.format` 是 `rstar-ledger-package-*` 的未来版本而非 `rstar-ledger-package-v1` | 不要改 manifest 降级；用同一版本的 Rstar App/Skill 升级后处理，或从原源重新生成 v1 包 |
+| `file_too_large`（统一包 `photos.csv`） | 统一包 `photos.csv` 超过 8 MiB（旧 `photo-package-v1/v2` 保持原上限） | 精简图片引用清单后重新制作；不要截断 CSV 或手改 manifest 统计 |
 | `artifact_row_count_mismatch` / `artifact_amount_mismatch` | 回执或包内行数不等于从源与确认映射重算的源/输出/排除行，或四类 `i64` 分总额有任一差异（差 1 分也拒绝） | 从原源、确认映射与严格 context 重新 `build_ledger_package.py` 并重跑 `verify-package`；不手改行、回执或金额 |
 | `artifact_mismatch` / `hash_mismatch` / `accounts_required` | 源、确认映射、上下文、ZIP、任一成员或回执在确认后变化；包内容与重算结果不一致；含账户的包缺少确认账户文件 | 用 `verify-package` 查看 `checks`，保留原源并重新生成包与回执；若含账户，同时传入确认账户文件。不要手改 ZIP、`manifest.json`、`ledger.csv`、`accounts.csv`、`photos.csv` 或回执 |
 | `mapping_confirmation_mismatch` | 确认后改了 mapping、源、表头或 context；或确认记录哈希不符 | 不要手改确认文件；按用户确认内容重做草案→`preview`→`confirm`→`run`/`verify` |

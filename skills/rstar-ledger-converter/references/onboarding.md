@@ -94,7 +94,7 @@ python3 scripts/validate_account_init.py templates/rstar-account-init-v1.csv --l
    photo-package-v2.md sha256: d79d0164d54d4c2ec85bda29857a7072fea4354a89bd28d6548db08fee4a1387
    standard-ledger-v2.md sha256: 1ed8930ea0682a9993068479d77de53548f69adf10ee7559b1ec2d09e117d900
    ledger-package-v1.md sha256: b6f826a974d3ddfa8685af97ceb623932e0bf75c813d61fc4939fc807d842685
-   self_test (packed): PASS (scripts=18, samples=5, vectors=106, security=179, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=106, account_vectors=119, ledger_packages=17)
+   self_test (packed): PASS (scripts=18, samples=5, vectors=106, security=179, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=106, account_vectors=119, ledger_packages=27)
    ```
 
    仓库根（repo）：
@@ -105,7 +105,7 @@ python3 scripts/validate_account_init.py templates/rstar-account-init-v1.csv --l
    photo-package-v2.md sha256: d79d0164d54d4c2ec85bda29857a7072fea4354a89bd28d6548db08fee4a1387
    standard-ledger-v2.md sha256: 1ed8930ea0682a9993068479d77de53548f69adf10ee7559b1ec2d09e117d900
    ledger-package-v1.md sha256: b6f826a974d3ddfa8685af97ceb623932e0bf75c813d61fc4939fc807d842685
-   self_test (repo): PASS (scripts=18, samples=5, vectors=106, security=179, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=106, account_vectors=119, ledger_packages=17)
+   self_test (repo): PASS (scripts=18, samples=5, vectors=106, security=179, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=106, account_vectors=119, ledger_packages=27)
    ```
 
 2. `validate_ledger_table.py ... --json` 退出码 `0` 且精确输出（`format` 随输入为 `"csv"` 或 `"xlsx"`，`rows` 随数据变化）：

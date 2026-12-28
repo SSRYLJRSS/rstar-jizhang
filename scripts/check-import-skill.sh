@@ -261,7 +261,7 @@ require("QUICKSTART.md" in onboarding, "onboarding.md must explain packaged QUIC
 for snippet in (
     "materialize_examples.py --out examples",
     "scripts=18",
-    "ledger_packages=17",
+    "ledger_packages=27",
     "同一目录",
     "幂等",
     "make_book_context.py",
@@ -381,7 +381,7 @@ for snippet in ('"mode":"auto"', "rstar-missing-items.v1", "unsupported_encoding
 for snippet in (
     "materialize_examples.py --out examples",
     "scripts=18",
-    "ledger_packages=17",
+    "ledger_packages=27",
     '{"ok":true,"warnings":[]}',
     '{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}',
     '{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":7,"total_errors":0,"truncated":false,"errors":[]}',
@@ -1320,7 +1320,7 @@ PY
 # 7b) 统一新子命令外部冒烟；旧 70 项继续由上面的 self_test 原样覆盖。
 echo "== unified ledger package external CLI smoke"
 "${PY_CMD[@]}" - "$WORK_DIR" "$SKILL_DIR" <<'PY' || fail "统一账单包新子命令外部冒烟失败"
-import hashlib, json, os, subprocess, sys
+import base64, hashlib, io, json, os, struct, subprocess, sys, zipfile, zlib
 
 work_dir, skill_dir = sys.argv[1], sys.argv[2]
 scripts_dir = os.path.join(skill_dir, "scripts")
@@ -1350,6 +1350,62 @@ def json_line(stdout):
     lines = [line for line in stdout.splitlines() if line.strip()]
     check(len(lines) == 1, "CLI stdout must be one JSON line")
     return json.loads(lines[0])
+
+def sha256_bytes(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+def zip_entries(raw):
+    with zipfile.ZipFile(io.BytesIO(raw), "r") as archive:
+        return [(name, archive.read(name)) for name in archive.namelist()]
+
+def make_zip(entries):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        for name, data in entries:
+            is_dir = name.endswith("/")
+            info = zipfile.ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = 3
+            info.external_attr = (0o040755 if is_dir else 0o100644) << 16
+            archive.writestr(info, data)
+    return out.getvalue()
+
+def add_zip_entries(raw, additions):
+    entries = zip_entries(raw)
+    entries.extend(additions)
+    return make_zip(entries)
+
+def rewrite_manifest(raw, mutate):
+    entries = zip_entries(raw)
+    out = []
+    for name, data in entries:
+        if name == "manifest.json":
+            obj = json.loads(data.decode("utf-8"))
+            mutate(obj)
+            data = lc.pkg_json_bytes(obj)
+        out.append((name, data))
+    return make_zip(out)
+
+def rewrite_members(raw, mutate):
+    return make_zip([(name, mutate(name, data)) for name, data in zip_entries(raw)])
+
+def write_bytes(path, raw):
+    with open(path, "wb") as handle:
+        handle.write(raw)
+
+def png_with_tag(tag):
+    base = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+    )
+    end_chunk = base[-12:]
+    payload = b"Comment\x00" + tag.encode("utf-8")
+    chunk = (
+        struct.pack(">I", len(payload))
+        + b"tEXt"
+        + payload
+        + struct.pack(">I", zlib.crc32(b"tEXt" + payload) & 0xFFFFFFFF)
+    )
+    return base[:-12] + chunk + end_chunk
 
 draft = {
     "schema": lc.PKG_MAPPING_SCHEMA,
@@ -1478,7 +1534,291 @@ check(
     and tampered_payload["error_code"] == "artifact_amount_mismatch",
     "verify-package did not reject a one-cent receipt change",
 )
-print("unified CLI smoke: inspect + build + validate + verify ok; non-TTY/--yes and 1-cent tamper rejected")
+
+base_raw = open(package_path, "rb").read()
+
+def validate_expect(path, returncode, code):
+    result = run("validate_ledger_package.py", ["--input", path])
+    payload = json_line(result.stdout)
+    check(
+        result.returncode == returncode
+        and len(payload["errors"]) == 1
+        and payload["errors"][0]["code"] == code,
+        "validate_ledger_package mismatch for " + code,
+    )
+    return payload
+
+for label, additions in (
+    ("extra.txt", [("extra.txt", b"extra")]),
+    ("__MACOSX", [("__MACOSX/", b"")]),
+):
+    layout_path = os.path.join(work_dir, "invalid-layout-" + label + ".zip")
+    write_bytes(layout_path, add_zip_entries(base_raw, additions))
+    validate_expect(
+        layout_path,
+        1,
+        "LEDGER_PKG_ERR:invalid_package_layout",
+    )
+
+version_path = os.path.join(work_dir, "unsupported-version.zip")
+write_bytes(
+    version_path,
+    rewrite_manifest(
+        base_raw,
+        lambda obj: obj.__setitem__("format", "rstar-ledger-package-v2"),
+    ),
+)
+validate_expect(version_path, 1, "LEDGER_PKG_ERR:package_version_unsupported")
+
+conversion_path = os.path.join(work_dir, "invalid-conversion.zip")
+write_bytes(
+    conversion_path,
+    rewrite_manifest(
+        base_raw,
+        lambda obj: obj["conversion"].__setitem__(
+            "missing_fields_declared", [123]
+        ),
+    ),
+)
+validate_expect(conversion_path, 1, "LEDGER_PKG_ERR:invalid_manifest")
+
+def set_invalid_export_audit(obj):
+    obj["kind"] = "export"
+    obj.pop("conversion", None)
+    obj["export_audit"] = {
+        "missing_count": 0,
+        "unsupported_count": 0,
+        "missing_photos": [],
+        "unsupported_photos": [],
+        "invalid_refs": [123],
+    }
+
+export_audit_path = os.path.join(work_dir, "invalid-export-audit.zip")
+write_bytes(
+    export_audit_path,
+    rewrite_manifest(base_raw, set_invalid_export_audit),
+)
+validate_expect(export_audit_path, 1, "LEDGER_PKG_ERR:invalid_manifest")
+
+photo_bytes = png_with_tag("gate-source-photo")
+photo_dir = os.path.join(work_dir, "gate-photos", "0001")
+os.makedirs(photo_dir, exist_ok=True)
+write_bytes(os.path.join(photo_dir, "1.png"), photo_bytes)
+
+no_photo_source = os.path.join(work_dir, "source-without-photos.zip")
+with zipfile.ZipFile(no_photo_source, "w") as archive:
+    archive.writestr("bill.csv", source_raw)
+no_photo_source_raw = open(no_photo_source, "rb").read()
+no_photo_mapping = json.loads(json.dumps(confirmed))
+no_photo_mapping["source_format"] = "zip"
+no_photo_mapping["source_file_sha256"] = sha256_bytes(no_photo_source_raw)
+no_photo_mapping["mapping_sha256"] = lc.canonical_pkg_hash(
+    no_photo_mapping, "mapping_sha256"
+)
+no_photo_mapping_path = os.path.join(work_dir, "no-photo.mapping.confirmed.json")
+with open(no_photo_mapping_path, "w", encoding="utf-8", newline="\n") as handle:
+    json.dump(
+        no_photo_mapping,
+        handle,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+no_photo_package = os.path.join(work_dir, "no-photo-source-package.zip")
+no_photo_receipt = os.path.join(work_dir, "no-photo-source-receipt.json")
+no_photo_build = run(
+    "build_ledger_package.py",
+    [
+        "--source", no_photo_source,
+        "--mapping", no_photo_mapping_path,
+        "--context", context_path,
+        "--photos-dir", os.path.join(work_dir, "gate-photos"),
+        "--out", no_photo_package,
+        "--receipt", no_photo_receipt,
+    ],
+)
+no_photo_build_payload = json_line(no_photo_build.stdout)
+check(
+    no_photo_build.returncode == 0
+    and no_photo_build_payload["stats"]["photos_included"] == 1
+    and no_photo_build_payload["stats"]["included_photo_bytes"] == len(photo_bytes),
+    "no-photo ZIP source did not fall back to --photos-dir",
+)
+no_photo_receipt_obj = json.loads(open(no_photo_receipt, encoding="utf-8").read())
+check(
+    "photos.csv" in no_photo_receipt_obj["members_sha256"]
+    and any(
+        name.startswith("photos/")
+        for name in no_photo_receipt_obj["members_sha256"]
+    ),
+    "no-photo ZIP fallback omitted photo members",
+)
+
+source_with_photo = os.path.join(work_dir, "source-with-photos.zip")
+with zipfile.ZipFile(source_with_photo, "w") as archive:
+    archive.writestr("bill.csv", source_raw)
+    archive.writestr("photos/r1/1.png", photo_bytes)
+source_with_photo_raw = open(source_with_photo, "rb").read()
+photo_mapping = json.loads(json.dumps(confirmed))
+photo_mapping["source_format"] = "zip"
+photo_mapping["source_file_sha256"] = sha256_bytes(source_with_photo_raw)
+photo_mapping["mapping_sha256"] = lc.canonical_pkg_hash(
+    photo_mapping, "mapping_sha256"
+)
+photo_mapping_path = os.path.join(work_dir, "photo.mapping.confirmed.json")
+with open(photo_mapping_path, "w", encoding="utf-8", newline="\n") as handle:
+    json.dump(
+        photo_mapping,
+        handle,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+photo_package = os.path.join(work_dir, "source-photo-package.zip")
+photo_receipt = os.path.join(work_dir, "source-photo-receipt.json")
+photo_build = run(
+    "build_ledger_package.py",
+    [
+        "--source", source_with_photo,
+        "--mapping", photo_mapping_path,
+        "--context", context_path,
+        "--out", photo_package,
+        "--receipt", photo_receipt,
+    ],
+)
+check(photo_build.returncode == 0, "source ZIP with photos build failed")
+photo_package_raw = open(photo_package, "rb").read()
+photo_package_entries = dict(zip_entries(photo_package_raw))
+photo_member = next(
+    name for name in photo_package_entries if name.startswith("photos/")
+)
+rewritten_photo = png_with_tag("gate-coherent-rewrite")
+old_photo_sha = sha256_bytes(photo_bytes)
+new_photo_sha = sha256_bytes(rewritten_photo)
+def rewrite_photo_members(name, data):
+    if name == "manifest.json":
+        obj = json.loads(data.decode("utf-8"))
+        obj["stats"]["photo_bytes"] = len(rewritten_photo)
+        return lc.pkg_json_bytes(obj)
+    if name == "photos.csv":
+        lines = data.splitlines(keepends=True)
+        for index, line in enumerate(lines):
+            body = line.rstrip(b"\r\n")
+            if body.endswith(old_photo_sha.encode("ascii")):
+                ending = line[len(body):]
+                lines[index] = (
+                    body[:-len(old_photo_sha)]
+                    + new_photo_sha.encode("ascii")
+                    + ending
+                )
+        return b"".join(lines)
+    if name == photo_member:
+        return rewritten_photo
+    return data
+
+coherent_raw = rewrite_members(photo_package_raw, rewrite_photo_members)
+coherent_package = os.path.join(work_dir, "coherent-photo-rewrite.zip")
+write_bytes(coherent_package, coherent_raw)
+coherent_receipt_obj = json.loads(open(photo_receipt, encoding="utf-8").read())
+coherent_receipt_obj["package_zip_sha256"] = sha256_bytes(coherent_raw)
+coherent_receipt_obj["members_sha256"] = lc.pkg_member_sha_map(
+    dict(zip_entries(coherent_raw))
+)
+coherent_receipt = os.path.join(work_dir, "coherent-photo-rewrite.receipt.json")
+with open(coherent_receipt, "w", encoding="utf-8", newline="\n") as handle:
+    json.dump(
+        coherent_receipt_obj,
+        handle,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+coherent_validated = run(
+    "validate_ledger_package.py",
+    ["--input", coherent_package],
+)
+check(
+    coherent_validated.returncode == 0
+    and json_line(coherent_validated.stdout)["ok"] is True,
+    "coherent source photo rewrite package is not structurally valid",
+)
+coherent_verified = run(
+    "safe_convert.py",
+    [
+        "verify-package",
+        "--source", source_with_photo,
+        "--mapping", photo_mapping_path,
+        "--context", context_path,
+        "--package", coherent_package,
+        "--receipt", coherent_receipt,
+    ],
+)
+coherent_verify_payload = json_line(coherent_verified.stdout)
+check(
+    coherent_verified.returncode == 1
+    and coherent_verify_payload["error_code"] == "artifact_mismatch"
+    and all(coherent_verify_payload["checks"].values()),
+    "coherent source ZIP photo rewrite was not rejected",
+)
+
+def package_with_photos_csv(raw, photos_csv):
+    entries = zip_entries(raw)
+    manifest = json.loads(dict(entries)["manifest.json"].decode("utf-8"))
+    manifest["contents"]["photos_manifest"] = "photos.csv"
+    manifest["stats"]["photos_included"] = 0
+    manifest["stats"]["photo_bytes"] = 0
+    manifest_bytes = lc.pkg_json_bytes(manifest)
+    out = []
+    for name, data in entries:
+        if name == "photos.csv" or name.startswith("photos/"):
+            continue
+        if name == "manifest.json":
+            data = manifest_bytes
+        out.append((name, data))
+    out.append(("photos.csv", photos_csv))
+    return make_zip(out)
+
+photos_csv_header = lc.write_csv_bytes(lc.PHOTO_PHOTOS_HEADERS, [], include_bom=False)
+exact_photos_csv = photos_csv_header + b"\n" * (
+    lc.PKG_PHOTOS_CSV_MAX_BYTES - len(photos_csv_header)
+)
+exact_photos_path = os.path.join(work_dir, "photos-csv-8mib-boundary.zip")
+over_photos_path = os.path.join(work_dir, "photos-csv-over-8mib.zip")
+write_bytes(
+    exact_photos_path,
+    package_with_photos_csv(base_raw, exact_photos_csv),
+)
+write_bytes(
+    over_photos_path,
+    package_with_photos_csv(base_raw, exact_photos_csv + b"\n"),
+)
+exact_validated = run(
+    "validate_ledger_package.py",
+    ["--input", exact_photos_path],
+)
+check(
+    exact_validated.returncode == 0
+    and json_line(exact_validated.stdout)["ok"] is True,
+    "photos.csv exact 8 MiB boundary was rejected",
+)
+over_validated = run(
+    "validate_ledger_package.py",
+    ["--input", over_photos_path],
+)
+over_payload = json_line(over_validated.stdout)
+check(
+    over_validated.returncode == 2
+    and any(
+        item["code"] == "LEDGER_PKG_ERR:file_too_large"
+        for item in over_payload["errors"]
+    ),
+    "photos.csv above 8 MiB did not return file_too_large",
+)
+
+print(
+    "unified CLI smoke: inspect/build/validate/verify, layout/version/schema, "
+    "no-photo fallback, source-photo rewrite and 8 MiB boundary ok"
+)
 PY
 
 # 8) SkillHub 变体（复用同一打包构建，只改生成副本 frontmatter；同时生成确定性 ZIP）。

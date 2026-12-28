@@ -121,7 +121,7 @@ def main(argv):
         return 2
     files = container["files"]
     if "manifest.json" in files:
-        result = lc.pkg_validate_ledger_package_files(files)
+        result = lc.pkg_validate_ledger_package_files(files, container["dirs"])
         _emit(_payload(
             bool(result["ok"]) if "ok" in result else len(result["errors"]) == 0,
             result["format"],
