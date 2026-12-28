@@ -961,10 +961,11 @@ class _ImportExportPageState extends State<ImportExportPage> {
     final ledgerImport = _ledgerImport;
     _ledgerImport = null;
     if (ledgerImport != null) {
-      _cleanupCacheCopy(ledgerImport.path, ledgerImport.cacheCopy);
       final sessionId = ledgerImport.sessionId;
       if (sessionId != null) {
-        unawaited(_g.cancelLedgerImport(sessionId).catchError((_) => false));
+        unawaited(_drainDisposedLedgerImport(ledgerImport, sessionId));
+      } else if (!ledgerImport.submitting) {
+        _cleanupCacheCopy(ledgerImport.path, ledgerImport.cacheCopy);
       }
       ledgerImport.dispose();
     }
@@ -2412,7 +2413,10 @@ class _ImportExportPageState extends State<ImportExportPage> {
         availableBytes: availableBytes,
         plan: plan,
       );
-      if (!mounted || _ledgerImport != st) return;
+      if (!mounted || _ledgerImport != st) {
+        unawaited(_drainDisposedLedgerImport(st, session.sessionId.toInt()));
+        return;
+      }
       setState(() {
         st.sessionId = session.sessionId.toInt();
         st.progress = LedgerPackageImportProgressDto(
@@ -2425,7 +2429,10 @@ class _ImportExportPageState extends State<ImportExportPage> {
       });
       await _runLedgerImportSession(st, session.sessionId.toInt());
     } catch (e) {
-      if (!mounted || _ledgerImport != st) return;
+      if (!mounted || _ledgerImport != st) {
+        _cleanupCacheCopy(st.path, st.cacheCopy);
+        return;
+      }
       final message = _ledgerPackageFlowErrorText(e, s);
       setState(() {
         st.submitting = false;
@@ -2439,12 +2446,37 @@ class _ImportExportPageState extends State<ImportExportPage> {
     }
   }
 
+  Future<void> _drainDisposedLedgerImport(
+    _LedgerImportState st,
+    int sessionId,
+  ) async {
+    try {
+      await _g.cancelLedgerImport(sessionId);
+    } catch (_) {}
+    for (var i = 0; i < 600; i++) {
+      try {
+        final progress = await _g.pollLedgerImport(sessionId);
+        if (_isImportTerminal(progress.state)) break;
+      } catch (_) {
+        break;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    _cleanupCacheCopy(st.path, st.cacheCopy);
+  }
+
   Future<void> _runLedgerImportSession(
     _LedgerImportState st,
     int sessionId,
   ) async {
     while (mounted && _ledgerImport == st) {
-      final progress = await _g.pollLedgerImport(sessionId);
+      final LedgerPackageImportProgressDto progress;
+      try {
+        progress = await _g.pollLedgerImport(sessionId);
+      } catch (_) {
+        unawaited(_g.cancelLedgerImport(sessionId).catchError((_) => false));
+        rethrow;
+      }
       if (!mounted || _ledgerImport != st) return;
       setState(() => st.progress = progress);
       if (_isImportTerminal(progress.state)) {
@@ -2798,7 +2830,13 @@ class _ImportExportPageState extends State<ImportExportPage> {
     LedgerPackageExportProbeDto probe,
   ) async {
     while (mounted) {
-      final progress = await _g.pollLedgerExport(sessionId);
+      final LedgerPackageExportProgressDto progress;
+      try {
+        progress = await _g.pollLedgerExport(sessionId);
+      } catch (_) {
+        unawaited(_g.cancelLedgerExport(sessionId).catchError((_) => false));
+        rethrow;
+      }
       if (mounted) {
         setState(() => _ledgerExportProgress = progress);
       }
@@ -5507,7 +5545,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
                     conversion.missingFieldsDeclared.isEmpty
                         ? s.ledgerPackageConversionNone
                         : s.ledgerPackageConversionMissing(
-                            conversion.missingFieldsDeclared.join(', '),
+                            conversion.missingFieldsDeclared,
                           ),
                     style: theme.textTheme.bodySmall?.copyWith(color: neutral),
                   ),
@@ -6588,8 +6626,14 @@ class _ImportExportPageState extends State<ImportExportPage> {
         report.unsupportedPhotos.isNotEmpty ||
         report.invalidRefs.isNotEmpty;
     if (!hasSkipped) return const SizedBox.shrink();
-    Widget group(String title, List<PhotoExportSkippedPhotoDto> items) {
+    Widget group(
+      String kind,
+      String title,
+      List<PhotoExportSkippedPhotoDto> items,
+    ) {
       if (items.isEmpty) return const SizedBox.shrink();
+      const limit = 200;
+      final shown = items.length > limit ? items.take(limit) : items;
       return Padding(
         padding: const EdgeInsets.fromLTRB(
           Tokens.s16,
@@ -6607,13 +6651,25 @@ class _ImportExportPageState extends State<ImportExportPage> {
               ),
             ),
             const SizedBox(height: Tokens.s4),
-            for (final item in items.take(200))
+            for (final item in shown)
               Padding(
                 padding: const EdgeInsets.only(bottom: Tokens.s4),
                 child: Text(
                   photoExportSkipLineText(item, s),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            if (items.length > limit)
+              Padding(
+                key: ValueKey<String>('ledger_export_truncated_$kind'),
+                padding: const EdgeInsets.only(top: Tokens.s4),
+                child: Text(
+                  s.ledgerPackageExportTruncated(limit, items.length),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
@@ -6639,16 +6695,19 @@ class _ImportExportPageState extends State<ImportExportPage> {
           ),
         ),
         group(
+          'missing',
           s.ledgerPackageExportMissingTitle(report.missingPhotos.length),
           report.missingPhotos,
         ),
         group(
+          'unsupported',
           s.ledgerPackageExportUnsupportedTitle(
             report.unsupportedPhotos.length,
           ),
           report.unsupportedPhotos,
         ),
         group(
+          'invalid',
           s.ledgerPackageExportInvalidTitle(report.invalidRefs.length),
           report.invalidRefs,
         ),
