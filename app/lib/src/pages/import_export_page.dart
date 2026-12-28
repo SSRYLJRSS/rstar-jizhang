@@ -1,8 +1,9 @@
-// 账单导入导出页：标准账单 CSV/XLSX（standard-ledger-v1/v2）导入导出与导出提示，
-// 以及图文账单包（photo-package-v1/v2）、账户初始化包（rstar-account-init-v1）的导入/导出。
+// 账单导入导出页：单入口导入标准账单包、旧版图文包与表格，统一预检确认，
+// 并提供 CSV、XLSX 与标准账单包导出。
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
@@ -146,22 +147,6 @@ String _formatBytes(int bytes) {
   return '${(bytes / _photoMiB).toStringAsFixed(1)} MB';
 }
 
-String _volumeKey(String path) {
-  final normalized = path.replaceAll('\\', '/');
-  final drive = RegExp(r'^([A-Za-z]):/').firstMatch(normalized);
-  if (drive != null) return drive.group(1)!.toLowerCase();
-  if (normalized.startsWith('/')) {
-    final parts = normalized.split('/').where((p) => p.isNotEmpty).toList();
-    if (parts.length >= 2) return '/${parts[0]}/${parts[1]}';
-    if (parts.isNotEmpty) return '/${parts.first}';
-    return '/';
-  }
-  final parts = normalized.split('/').where((p) => p.isNotEmpty).toList();
-  return parts.isEmpty ? normalized : parts.first;
-}
-
-bool _sameVolume(String a, String b) => _volumeKey(a) == _volumeKey(b);
-
 bool _isImportTerminal(PhotoImportStateDto state) =>
     state == PhotoImportStateDto.done ||
     state == PhotoImportStateDto.failed ||
@@ -171,15 +156,6 @@ bool _isExportTerminal(PhotoExportStateDto state) =>
     state == PhotoExportStateDto.done ||
     state == PhotoExportStateDto.failed ||
     state == PhotoExportStateDto.canceled;
-
-int? _duplicateBatchId(Object error) {
-  final message = errorText(error);
-  final hash = RegExp(r'批次\s*#(\d+)').firstMatch(message);
-  if (hash != null) return int.tryParse(hash.group(1)!);
-  final code = RegExp(r'(?:CSV_ERR|XLSX_ERR):duplicate:\s*#?(\d+)')
-      .firstMatch(message);
-  return code == null ? null : int.tryParse(code.group(1)!);
-}
 
 /// 推荐导出文件名（账户初始化包）。
 const String kAccountInitExportFileName = 'rstar-account-init-v1.csv';
@@ -314,7 +290,8 @@ Future<bool?> _saveFileAsTriState(String srcPath, String name) async {
   }
 }
 
-/// 图文包 UI 依赖；生产默认走真实 bridge/平台通道，测试可替换单点回调。
+/// 导入导出页依赖；生产默认走真实 bridge/平台通道，测试可替换单点回调。
+/// 类名沿用既有图文包命名，避免扩大调用方兼容改动。
 class PhotoPackageGateway {
   const PhotoPackageGateway({
     this.openDbFn,
@@ -347,6 +324,16 @@ class PhotoPackageGateway {
     this.accountInitPreflightFn,
     this.accountInitCommitFn,
     this.accountInitExportFn,
+    this.listGroupsFn,
+    this.listAccountsFn,
+    this.ledgerImportPreflightFn,
+    this.ledgerImportBeginFn,
+    this.ledgerImportPollFn,
+    this.ledgerImportCancelFn,
+    this.ledgerExportProbeFn,
+    this.ledgerExportBeginFn,
+    this.ledgerExportPollFn,
+    this.ledgerExportCancelFn,
   });
 
   final Future<AppInfo> Function()? openDbFn;
@@ -451,6 +438,50 @@ class PhotoPackageGateway {
     required int bookId,
   })?
   accountInitExportFn;
+  final Future<List<CategoryGroupDto>> Function({
+    required int bookId,
+    required int detailType,
+  })?
+  listGroupsFn;
+  final Future<List<AccountDto>> Function({required int bookId})?
+  listAccountsFn;
+  final Future<LedgerPackagePreflightDto> Function({
+    required String path,
+    required int nowMs,
+    required int utcOffsetMs,
+  })?
+  ledgerImportPreflightFn;
+  final Future<LedgerPackageImportSessionDto> Function({
+    required String path,
+    required String sourceFileName,
+    required String photoRoot,
+    required int nowMs,
+    required int utcOffsetMs,
+    required int availableBytes,
+    required LedgerPackageImportPlanDto plan,
+  })?
+  ledgerImportBeginFn;
+  final Future<LedgerPackageImportProgressDto> Function(int sessionId)?
+  ledgerImportPollFn;
+  final Future<bool> Function(int sessionId)? ledgerImportCancelFn;
+  final Future<LedgerPackageExportProbeDto> Function({
+    required int bookId,
+    required int utcOffsetMs,
+    required int exportedAtMs,
+  })?
+  ledgerExportProbeFn;
+  final Future<LedgerPackageExportSessionDto> Function({
+    required int bookId,
+    required int utcOffsetMs,
+    required int exportedAtMs,
+    required String photoRoot,
+    required String outPath,
+    required int availableBytes,
+  })?
+  ledgerExportBeginFn;
+  final Future<LedgerPackageExportProgressDto> Function(int sessionId)?
+  ledgerExportPollFn;
+  final Future<bool> Function(int sessionId)? ledgerExportCancelFn;
 
   Future<AppInfo> openDb() => openDbFn?.call() ?? ensureDb();
 
@@ -596,6 +627,117 @@ class PhotoPackageGateway {
       accountInitExportFn?.call(dir: dir, bookId: bookId) ??
       accountInitExport(dir: dir, bookId: bookId);
 
+  Future<List<CategoryGroupDto>> listGroups({
+    required int bookId,
+    required int detailType,
+  }) =>
+      listGroupsFn?.call(bookId: bookId, detailType: detailType) ??
+      listGroups(bookId: bookId, detailType: detailType);
+
+  Future<List<AccountDto>> listAccounts({required int bookId}) =>
+      listAccountsFn?.call(bookId: bookId) ?? listAccounts(bookId: bookId);
+
+  Future<LedgerPackagePreflightDto> preflightLedgerPackage({
+    required String path,
+    required int nowMs,
+    required int utcOffsetMs,
+  }) =>
+      ledgerImportPreflightFn?.call(
+        path: path,
+        nowMs: nowMs,
+        utcOffsetMs: utcOffsetMs,
+      ) ??
+      ledgerPackagePreflight(
+        path: path,
+        nowMs: nowMs,
+        utcOffsetMs: utcOffsetMs,
+      );
+
+  Future<LedgerPackageImportSessionDto> beginLedgerImport({
+    required String path,
+    required String sourceFileName,
+    required String photoRoot,
+    required int nowMs,
+    required int utcOffsetMs,
+    required int availableBytes,
+    required LedgerPackageImportPlanDto plan,
+  }) =>
+      ledgerImportBeginFn?.call(
+        path: path,
+        sourceFileName: sourceFileName,
+        photoRoot: photoRoot,
+        nowMs: nowMs,
+        utcOffsetMs: utcOffsetMs,
+        availableBytes: availableBytes,
+        plan: plan,
+      ) ??
+      ledgerPackageImportBegin(
+        path: path,
+        sourceFileName: sourceFileName,
+        photoRoot: photoRoot,
+        nowMs: nowMs,
+        utcOffsetMs: utcOffsetMs,
+        availableBytes: availableBytes,
+        plan: plan,
+      );
+
+  Future<LedgerPackageImportProgressDto> pollLedgerImport(int sessionId) =>
+      ledgerImportPollFn?.call(sessionId) ??
+      ledgerPackageImportPoll(sessionId: sessionId);
+
+  Future<bool> cancelLedgerImport(int sessionId) =>
+      ledgerImportCancelFn?.call(sessionId) ??
+      ledgerPackageImportCancel(sessionId: sessionId);
+
+  Future<LedgerPackageExportProbeDto> probeLedgerExport({
+    required int bookId,
+    required int utcOffsetMs,
+    required int exportedAtMs,
+  }) =>
+      ledgerExportProbeFn?.call(
+        bookId: bookId,
+        utcOffsetMs: utcOffsetMs,
+        exportedAtMs: exportedAtMs,
+      ) ??
+      ledgerPackageExportProbe(
+        bookId: bookId,
+        utcOffsetMs: utcOffsetMs,
+        exportedAtMs: exportedAtMs,
+      );
+
+  Future<LedgerPackageExportSessionDto> beginLedgerExport({
+    required int bookId,
+    required int utcOffsetMs,
+    required int exportedAtMs,
+    required String photoRoot,
+    required String outPath,
+    required int availableBytes,
+  }) =>
+      ledgerExportBeginFn?.call(
+        bookId: bookId,
+        utcOffsetMs: utcOffsetMs,
+        exportedAtMs: exportedAtMs,
+        photoRoot: photoRoot,
+        outPath: outPath,
+        availableBytes: availableBytes,
+      ) ??
+      ledgerPackageExportBegin(
+        bookId: bookId,
+        utcOffsetMs: utcOffsetMs,
+        exportedAtMs: exportedAtMs,
+        photoRoot: photoRoot,
+        outPath: outPath,
+        availableBytes: availableBytes,
+      );
+
+  Future<LedgerPackageExportProgressDto> pollLedgerExport(int sessionId) =>
+      ledgerExportPollFn?.call(sessionId) ??
+      ledgerPackageExportPoll(sessionId: sessionId);
+
+  Future<bool> cancelLedgerExport(int sessionId) =>
+      ledgerExportCancelFn?.call(sessionId) ??
+      ledgerPackageExportCancel(sessionId: sessionId);
+
   Future<List<ImportBatchDto>> listBatches(int bookId, int limit) =>
       listBatchesFn?.call(bookId, limit) ??
       listImportBatches(bookId: bookId, limit: limit);
@@ -739,11 +881,11 @@ class ImportExportPage extends StatefulWidget {
   const ImportExportPage({
     super.key,
     this.gateway,
-    this.skillLinks = kSkillDownloadLinks,
+    this.skillLinks = kLedgerConverterSkillLinks,
     this.copySkillLink,
   });
 
-  /// 测试/特殊环境可替换的图文包依赖；null 时使用生产 bridge 与平台通道。
+  /// 测试/特殊环境可替换的导入导出依赖；null 时使用生产 bridge 与平台通道。
   final PhotoPackageGateway? gateway;
 
   /// Skill 入口链接；生产使用集中常量，测试可注入空置或已填链接。
@@ -779,27 +921,20 @@ class _ImportExportPageState extends State<ImportExportPage> {
   bool _showExport = false;
   final ScrollController _scrollController = ScrollController();
 
-  bool _photoImportProbing = false;
-  int _photoImportToken = 0;
-  int? _photoImportSessionId;
-  PhotoImportProgressDto? _photoImportProgress;
-  PhotoImportReportDto? _photoImportReport;
-  String? _photoImportSourceName;
-  _PhotoImportTargetInfo? _photoImportTarget;
-  int? _photoImportUndoneSupplementId;
-  String? _photoImportUndoMessage;
-  String? _photoImportDiagnostic;
-  String? _photoImportNotice;
+  _LedgerImportState? _ledgerImport;
+  LedgerPackageImportReportDto? _ledgerImportResult;
+  String? _ledgerImportResultName;
+  int? _ledgerImportUndoneSupplementId;
+  String? _ledgerImportUndoMessage;
 
-  PhotoExportProbeDto? _photoExportProbe;
-  int? _photoExportExportedAtMs;
-  int? _photoExportSessionId;
-  PhotoExportProgressDto? _photoExportProgress;
-  PhotoExportReportDto? _photoExportReport;
-  String? _photoExportTempPath;
-  bool? _photoExportSaved;
-  String? _photoExportNotice;
-  String? _photoExportOutPath;
+  int? _ledgerExportExportedAtMs;
+  int? _ledgerExportSessionId;
+  LedgerPackageExportProgressDto? _ledgerExportProgress;
+  LedgerPackageExportReportDto? _ledgerExportReport;
+  String? _ledgerExportTempPath;
+  bool? _ledgerExportSaved;
+  String? _ledgerExportNotice;
+  String? _ledgerExportOutPath;
 
   @override
   void initState() {
@@ -823,18 +958,31 @@ class _ImportExportPageState extends State<ImportExportPage> {
     if (accountInit != null) {
       _cleanupCacheCopy(accountInit.path, accountInit.cacheCopy);
     }
-    final importId = _photoImportSessionId;
-    if (importId != null) {
-      unawaited(_g.importCancel(importId).catchError((_) => false));
+    final ledgerImport = _ledgerImport;
+    _ledgerImport = null;
+    if (ledgerImport != null) {
+      _cleanupCacheCopy(ledgerImport.path, ledgerImport.cacheCopy);
+      final sessionId = ledgerImport.sessionId;
+      if (sessionId != null) {
+        unawaited(_g.cancelLedgerImport(sessionId).catchError((_) => false));
+      }
+      ledgerImport.dispose();
     }
-    final exportId = _photoExportSessionId;
-    if (exportId != null) {
-      unawaited(_g.exportCancel(exportId).catchError((_) => false));
+    final ledgerExportSession = _ledgerExportSessionId;
+    if (ledgerExportSession != null) {
+      unawaited(
+        _g.cancelLedgerExport(ledgerExportSession).catchError((_) => false),
+      );
     }
-    final temp = _photoExportTempPath;
-    _photoExportTempPath = null;
-    if (temp != null && temp.isNotEmpty) {
-      unawaited(_deletePhotoExportTempFiles(temp));
+    final ledgerExportOut = _ledgerExportOutPath;
+    _ledgerExportOutPath = null;
+    if (ledgerExportOut != null && ledgerExportOut.isNotEmpty) {
+      unawaited(_deleteLedgerExportTempFiles(ledgerExportOut));
+    }
+    final ledgerExportTemp = _ledgerExportTempPath;
+    _ledgerExportTempPath = null;
+    if (ledgerExportTemp != null && ledgerExportTemp.isNotEmpty) {
+      unawaited(_deleteLedgerExportTempFiles(ledgerExportTemp));
     }
     super.dispose();
   }
@@ -1147,7 +1295,12 @@ class _ImportExportPageState extends State<ImportExportPage> {
   }
 
   Future<void> _importStandard() async {
-    if (_busy || _standardImport != null) return;
+    if (_busy ||
+        _standardImport != null ||
+        _accountInit != null ||
+        _ledgerImport != null) {
+      return;
+    }
     final s = stringsOf(context);
     setState(() {
       _busy = true;
@@ -1158,40 +1311,71 @@ class _ImportExportPageState extends State<ImportExportPage> {
     });
     String? pickedPath;
     var pickedCacheCopy = false;
+    var attempt = 'pick';
     try {
       final picked = await _g.pickFile();
       if (!mounted || picked.cancelled) return;
       final path = picked.path;
       if (path == null || path.isEmpty) {
-        _toast('${s.pickFileFailed}（${picked.errorCode}）');
+        _toast(s.pickFileFailed);
         return;
       }
       pickedPath = path;
       pickedCacheCopy = picked.cacheCopy;
       final name = picked.name.isNotEmpty ? picked.name : _fileNameOf(path);
-      final preflight = await _g.preflightImport(
-        path: path,
-        nowMs: _g.nowMs(),
-        utcOffsetMs: _g.utcOffsetMs(),
-      );
-      if (!mounted) return;
-      _clearStandardImport();
-      setState(() {
-        _importName = name;
-        _importReport = null;
-        _resetImportCreated();
-        _standardImport = _StandardImportState(
+      final lower = path.toLowerCase();
+      if (lower.endsWith('.zip')) {
+        attempt = 'ledger';
+        await _openLedgerPackageReview(
           path: path,
-          displayName: name,
+          name: name,
           cacheCopy: pickedCacheCopy,
-          preflight: preflight,
         );
-      });
+      } else if (lower.endsWith('.csv')) {
+        final firstRecord = _firstCsvRecord(path);
+        if (firstRecord == '#rstar-account-init-v1') {
+          attempt = 'account';
+          await _openAccountInitReview(
+            path: path,
+            name: name,
+            cacheCopy: pickedCacheCopy,
+          );
+        } else {
+          attempt = 'standard';
+          await _openStandardReview(
+            path: path,
+            name: name,
+            cacheCopy: pickedCacheCopy,
+          );
+        }
+      } else if (lower.endsWith('.xlsx')) {
+        attempt = 'standard';
+        await _openStandardReview(
+          path: path,
+          name: name,
+          cacheCopy: pickedCacheCopy,
+        );
+      } else {
+        if (!mounted) return;
+        setState(() {
+          _error = s.ledgerPackageUnsupportedFile;
+          _errorDiagnostic = null;
+          _retry = _importStandard;
+        });
+        _revealError();
+        return;
+      }
+      if (!mounted) return;
       pickedPath = null;
       pickedCacheCopy = false;
     } catch (e) {
       if (!mounted) return;
-      final message = pageImportErrorText(e, s, fallback: s.importExportFailed);
+      final message = switch (attempt) {
+        'ledger' => _ledgerPackageFlowErrorText(e, s),
+        'account' => accountInitErrorText(e, s),
+        'standard' => pageImportErrorText(e, s, fallback: s.importExportFailed),
+        _ => userError(e, s, fallback: s.importExportFailed),
+      };
       setState(() {
         _error = message;
         _errorDiagnostic = null;
@@ -1207,6 +1391,159 @@ class _ImportExportPageState extends State<ImportExportPage> {
         });
       }
     }
+  }
+
+  String _firstCsvRecord(String path) {
+    final file = File(path).openSync();
+    try {
+      final bytes = file.readSync(8192);
+      var start = 0;
+      if (bytes.length >= 3 &&
+          bytes[0] == 0xEF &&
+          bytes[1] == 0xBB &&
+          bytes[2] == 0xBF) {
+        start = 3;
+      }
+      final text = utf8.decode(bytes.sublist(start), allowMalformed: true);
+      for (final line in const LineSplitter().convert(text)) {
+        final trimmed = line.trim();
+        if (trimmed.isNotEmpty) return trimmed;
+      }
+      return '';
+    } finally {
+      file.closeSync();
+    }
+  }
+
+  Future<void> _openStandardReview({
+    required String path,
+    required String name,
+    required bool cacheCopy,
+  }) async {
+    final preflight = await _g.preflightImport(
+      path: path,
+      nowMs: _g.nowMs(),
+      utcOffsetMs: _g.utcOffsetMs(),
+    );
+    if (!mounted) return;
+    _clearStandardImport();
+    setState(() {
+      _importName = name;
+      _importReport = null;
+      _resetImportCreated();
+      _standardImport = _StandardImportState(
+        path: path,
+        displayName: name,
+        cacheCopy: cacheCopy,
+        preflight: preflight,
+      );
+    });
+  }
+
+  Future<void> _openAccountInitReview({
+    required String path,
+    required String name,
+    required bool cacheCopy,
+  }) async {
+    final preflight = await _g.preflightAccountInit(path: path);
+    if (!mounted) return;
+    _clearAccountInit();
+    setState(() {
+      _accountInit = _AccountInitState(
+        path: path,
+        displayName: name,
+        cacheCopy: cacheCopy,
+        preflight: preflight,
+      );
+    });
+  }
+
+  Future<void> _openLedgerPackageReview({
+    required String path,
+    required String name,
+    required bool cacheCopy,
+  }) async {
+    final preflight = await _g.preflightLedgerPackage(
+      path: path,
+      nowMs: _g.nowMs(),
+      utcOffsetMs: _g.utcOffsetMs(),
+    );
+    String? photoRoot;
+    int? availableBytes;
+    try {
+      photoRoot = await _g.photoRoot();
+      availableBytes = await _g.storageFreeBytes(photoRoot);
+    } catch (_) {
+      photoRoot = null;
+      availableBytes = null;
+    }
+    var accountOptions = const <AccountDto>[];
+    final groupOptions = <int, List<CategoryGroupDto>>{};
+    if (preflight.blankFieldItems.isNotEmpty) {
+      try {
+        accountOptions = await _g.listAccounts(
+          bookId: preflight.bookId.toInt(),
+        );
+      } catch (_) {
+        accountOptions = const <AccountDto>[];
+      }
+      for (final item in preflight.blankFieldItems) {
+        if (item.kind != 'group' || groupOptions.containsKey(item.detailType)) {
+          continue;
+        }
+        try {
+          groupOptions[item.detailType.toInt()] = await _g.listGroups(
+            bookId: preflight.bookId.toInt(),
+            detailType: item.detailType.toInt(),
+          );
+        } catch (_) {
+          groupOptions[item.detailType.toInt()] = const <CategoryGroupDto>[];
+        }
+      }
+    }
+    if (!mounted) return;
+    _clearLedgerImport();
+    setState(() {
+      _ledgerImportResult = null;
+      _ledgerImportUndoMessage = null;
+      _ledgerImportUndoneSupplementId = null;
+      _ledgerImport = _LedgerImportState(
+        path: path,
+        displayName: name,
+        cacheCopy: cacheCopy,
+        preflight: preflight,
+        photoRoot: photoRoot,
+        availableBytes: availableBytes,
+        accounts: accountOptions,
+        groups: groupOptions,
+      );
+    });
+  }
+
+  void _clearLedgerImport() {
+    final old = _ledgerImport;
+    _ledgerImport = null;
+    if (old == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      old.dispose();
+    });
+  }
+
+  String _ledgerPackageFlowErrorText(Object error, RstarStrings s) {
+    final raw = errorText(error);
+    if (raw.contains('LEDGER_PKG_ERR:')) {
+      return ledgerPackageErrorText(error, s);
+    }
+    if (raw.contains('PHOTO_PKG_ERR:')) {
+      return photoImportErrorText(error, s);
+    }
+    if (raw.contains('PHOTO_EXPORT_ERR:')) {
+      return photoExportErrorText(error, s);
+    }
+    if (raw.contains('EXPORT_ERR:')) {
+      return exportErrorText(error, s);
+    }
+    return userError(error, s, fallback: s.importExportFailed);
   }
 
   Future<void> _repreflightStandard() async {
@@ -1272,64 +1609,6 @@ class _ImportExportPageState extends State<ImportExportPage> {
         choice.dispose();
       }
     });
-  }
-
-  Future<void> _importAccountInit() async {
-    if (_busy || _standardImport != null || _accountInit != null) return;
-    final s = stringsOf(context);
-    setState(() {
-      _busy = true;
-      _running = s.accountInitChecking;
-      _error = null;
-      _errorDiagnostic = null;
-      _retry = null;
-      _accountInitResult = null;
-      _accountInitResultName = null;
-    });
-    String? pickedPath;
-    var pickedCacheCopy = false;
-    try {
-      final picked = await _g.pickFile();
-      if (!mounted || picked.cancelled) return;
-      final path = picked.path;
-      if (path == null || path.isEmpty) {
-        _toast('${s.pickFileFailed}（${picked.errorCode}）');
-        return;
-      }
-      pickedPath = path;
-      pickedCacheCopy = picked.cacheCopy;
-      final name = picked.name.isNotEmpty ? picked.name : _fileNameOf(path);
-      final preflight = await _g.preflightAccountInit(path: path);
-      if (!mounted) return;
-      _clearAccountInit();
-      setState(() {
-        _accountInit = _AccountInitState(
-          path: path,
-          displayName: name,
-          cacheCopy: pickedCacheCopy,
-          preflight: preflight,
-        );
-      });
-      pickedPath = null;
-      pickedCacheCopy = false;
-    } catch (e) {
-      if (!mounted) return;
-      final message = accountInitErrorText(e, s);
-      setState(() {
-        _error = message;
-        _errorDiagnostic = null;
-        _retry = _importAccountInit;
-      });
-      _revealError();
-    } finally {
-      _cleanupCacheCopy(pickedPath, pickedCacheCopy);
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _running = null;
-        });
-      }
-    }
   }
 
   Future<void> _repreflightAccountInit() async {
@@ -1479,63 +1758,6 @@ class _ImportExportPageState extends State<ImportExportPage> {
         _accountInitResult = null;
         _accountInitResultName = null;
       });
-    }
-  }
-
-  Future<void> _exportAccountInit() async {
-    if (_busy) return;
-    final s = stringsOf(context);
-    setState(() {
-      _busy = true;
-      _running = s.accountInitExporting;
-      _error = null;
-      _errorDiagnostic = null;
-      _retry = null;
-    });
-    try {
-      final info = await _g.openDb();
-      final dir = await _g.backupDir();
-      var accounts = 0;
-      final saved = await runExportWithTempCleanup(
-        exportTempFile: () async {
-          final result = await _g.exportAccountInit(
-            dir: dir,
-            bookId: info.bookId.toInt(),
-          );
-          accounts = result.accounts.toInt();
-          return result.path;
-        },
-        saveFile: (path) => _g.saveFileAs(path, kAccountInitExportFileName),
-      );
-      if (!mounted) return;
-      if (saved == true) {
-        _toast(s.accountInitExportDone(accounts));
-      } else if (saved == false) {
-        _toast(s.exportCancelled);
-      } else {
-        _toast(s.backupSaveFailed);
-      }
-    } catch (e) {
-      if (!mounted) return;
-      final message = accountInitErrorText(
-        e,
-        s,
-        fallback: s.accountInitExportFailed,
-      );
-      setState(() {
-        _error = message;
-        _errorDiagnostic = null;
-        _retry = _exportAccountInit;
-      });
-      _revealError();
-      _toast(message);
-    } finally {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _running = null;
-        });
-      }
     }
   }
 
@@ -1926,415 +2148,415 @@ class _ImportExportPageState extends State<ImportExportPage> {
     }
   }
 
-  _PhotoImportTargetInfo? _targetFromProbe(PhotoImportProbeDto probe) {
-    if (probe.supplementTargetBatchId.toInt() == 0) return null;
-    return _PhotoImportTargetInfo(
-      batchId: probe.supplementTargetBatchId.toInt(),
-      rowCount: probe.supplementTargetRowCount.toInt(),
-      fileName: probe.supplementTargetFileName,
-      importedAtMs: probe.supplementTargetImportedAtMs.toInt(),
+  String? _ledgerMissingError(
+    RstarStrings s,
+    _LedgerImportState st,
+    int index,
+  ) {
+    final choice = st.missingChoices[index];
+    final item = choice.item;
+    if (choice.action == 'map_existing') {
+      final id = choice.candidateId;
+      if (id == null ||
+          !item.candidates.any((candidate) => candidate.id.toInt() == id)) {
+        return s.ledgerPackageMissingUnresolved;
+      }
+      return null;
+    }
+    if (choice.action == 'create') {
+      if (item.kind == 'currency' || item.ambiguous) {
+        return s.ledgerPackageMissingUnresolved;
+      }
+      final name = choice.nameController.text.trim();
+      if (name.isEmpty) return s.enterName;
+      if (item.kind == 'category' &&
+          (item.nameConflict || item.conflictingParentGroups.isNotEmpty) &&
+          name == item.name.trim()) {
+        return s.importConflictNameRequired;
+      }
+      for (var i = 0; i < st.missingChoices.length; i++) {
+        if (i == index) continue;
+        final other = st.missingChoices[i];
+        if (other.action != 'create' ||
+            other.item.kind != 'category' ||
+            other.item.detailType.toInt() != item.detailType.toInt()) {
+          continue;
+        }
+        if (other.nameController.text.trim() == name) {
+          return s.importConflictCreateNameDuplicate;
+        }
+      }
+      return null;
+    }
+    return s.ledgerPackageMissingUnresolved;
+  }
+
+  bool _ledgerMissingHandled(RstarStrings s, _LedgerImportState st) {
+    for (var i = 0; i < st.missingChoices.length; i++) {
+      if (_ledgerMissingError(s, st, i) != null) return false;
+    }
+    return true;
+  }
+
+  bool _ledgerBlankHandled(_LedgerImportState st) {
+    for (final choice in st.blankChoices) {
+      switch (choice.action) {
+        case 'map_existing':
+          if (choice.existingId == null || choice.existingId! <= 0) {
+            return false;
+          }
+        case 'create':
+          if (choice.nameController.text.trim().isEmpty) return false;
+          if (choice.item.kind == 'account' &&
+              (choice.accountType < 0 || choice.accountType > 7)) {
+            return false;
+          }
+        case 'skip':
+          break;
+        default:
+          return false;
+      }
+    }
+    return true;
+  }
+
+  bool _ledgerBadRowsCovered(_LedgerImportState st) {
+    final pre = st.preflight.ledger;
+    if (pre == null) return true;
+    final mandatoryIndexes = <int>[];
+    final mandatoryLines = <int>{};
+    for (var i = 0; i < pre.groups.length; i++) {
+      final group = pre.groups[i];
+      if (!group.hasInvalidLine) continue;
+      mandatoryIndexes.add(i);
+      for (final line in group.lines) {
+        mandatoryLines.add(line.toInt());
+      }
+    }
+    final standalone = pre.issues
+        .where((issue) => !mandatoryLines.contains(issue.line.toInt()))
+        .toList();
+    if (pre.invalidRows.toInt() <= 0 &&
+        mandatoryIndexes.isEmpty &&
+        standalone.isEmpty) {
+      return true;
+    }
+    for (final index in mandatoryIndexes) {
+      if (!st.skippedGroupKeys.contains(index)) return false;
+    }
+    for (final issue in standalone) {
+      if (!st.skippedIssueLines.contains(issue.line.toInt())) return false;
+    }
+    return true;
+  }
+
+  List<int> _ledgerSkippedLines(_LedgerImportState st) {
+    final pre = st.preflight.ledger;
+    if (pre == null) return const <int>[];
+    final lines = <int>{};
+    for (final issue in pre.issues) {
+      final line = issue.line.toInt();
+      if (st.skippedIssueLines.contains(line)) lines.add(line);
+    }
+    for (var i = 0; i < pre.groups.length; i++) {
+      final group = pre.groups[i];
+      if (!group.hasInvalidLine || !st.skippedGroupKeys.contains(i)) continue;
+      for (final line in group.lines) {
+        lines.add(line.toInt());
+      }
+    }
+    final sorted = lines.toList()..sort();
+    return sorted;
+  }
+
+  bool _ledgerImportSpaceOk(_LedgerImportState st) {
+    final available = st.availableBytes;
+    final required = st.preflight.requiredImportBytes.toInt();
+    return required <= 0 || (available != null && available >= required);
+  }
+
+  bool _canSubmitLedgerImport(RstarStrings s, _LedgerImportState st) {
+    if (st.submitting || st.sessionId != null) return false;
+    if (!st.targetConfirmed) return false;
+    if (st.preflight.supplementTargetBatchId.toInt() != 0 &&
+        st.duplicateChooseNew == null) {
+      return false;
+    }
+    if (!_ledgerImportSpaceOk(st)) return false;
+    final supplement = st.mode == PhotoImportModeDto.supplementExisting;
+    if (!supplement) {
+      for (final missing in st.preflight.missingAccountKinds) {
+        final kind = st.accountKinds[missing.name.trim()];
+        if (kind == null || kind < 0 || kind > 7) return false;
+      }
+    }
+    final ledger = st.preflight.ledger;
+    if (ledger != null) {
+      if (ledger.issuesTruncated || ledger.missingItemsTruncated) return false;
+      if (!_ledgerMissingHandled(s, st)) return false;
+      if (!_ledgerBadRowsCovered(st)) return false;
+    }
+    if (!_ledgerBlankHandled(st)) return false;
+    return true;
+  }
+
+  LedgerPackageImportPlanDto _buildLedgerImportPlan(_LedgerImportState st) {
+    final supplement = st.mode == PhotoImportModeDto.supplementExisting;
+    final updateNames = <String>[];
+    if (!supplement && st.preflight.hasAccounts) {
+      final seen = <String>{};
+      for (final item in st.preflight.accounts?.items ?? const []) {
+        if (item.action != AccountInitActionDto.updateCandidate) continue;
+        final name = item.name.trim();
+        if (name.isEmpty || !st.updateNames.contains(name)) continue;
+        if (seen.add(name)) updateNames.add(name);
+      }
+    }
+    final overrides = <LedgerPackageAccountKindOverrideDto>[];
+    if (!supplement && st.preflight.hasAccounts) {
+      for (final missing in st.preflight.missingAccountKinds) {
+        overrides.add(
+          LedgerPackageAccountKindOverrideDto(
+            name: missing.name,
+            kind: st.accountKinds[missing.name.trim()] ?? 0,
+          ),
+        );
+      }
+    }
+    final itemResolutions = <ImportItemResolutionDto>[];
+    for (final choice in st.missingChoices) {
+      final item = choice.item;
+      final isCreate = choice.action == 'create';
+      final isMap = choice.action == 'map_existing';
+      itemResolutions.add(
+        ImportItemResolutionDto(
+          kind: item.kind,
+          name: item.name,
+          detailType: item.detailType,
+          parentGroupName: item.parentGroupName,
+          action: isCreate ? 'create' : 'map_existing',
+          existingId: isMap ? (choice.candidateId ?? 0) : 0,
+          createName: isCreate ? choice.nameController.text.trim() : '',
+          createAccountType: isCreate && item.kind == 'account'
+              ? choice.accountType
+              : 0,
+          createIcon: isCreate && item.kind == 'account'
+              ? choice.iconController.text.trim()
+              : '',
+        ),
+      );
+    }
+    final blankResolutions = <LedgerPackageBlankFieldResolutionDto>[];
+    for (final choice in st.blankChoices) {
+      final action = choice.action ?? 'skip';
+      blankResolutions.add(
+        LedgerPackageBlankFieldResolutionDto(
+          kind: choice.item.kind,
+          detailType: choice.item.detailType,
+          action: action,
+          existingId: action == 'map_existing' ? (choice.existingId ?? 0) : 0,
+          createName: action == 'create'
+              ? choice.nameController.text.trim()
+              : '',
+          createAccountType: action == 'create' && choice.item.kind == 'account'
+              ? choice.accountType
+              : 0,
+          createIcon: '',
+        ),
+      );
+    }
+    return LedgerPackageImportPlanDto(
+      expectedSourceSha256: st.preflight.sourceSha256,
+      mode: st.mode,
+      allowDuplicate:
+          st.preflight.supplementTargetBatchId.toInt() != 0 &&
+          st.duplicateChooseNew == true,
+      updateExistingAccountNames: updateNames,
+      accountKindOverrides: overrides,
+      itemResolutions: itemResolutions,
+      blankFieldResolutions: blankResolutions,
+      skippedLines: Int64List.fromList(_ledgerSkippedLines(st)),
     );
   }
 
-  void _setPhotoImportError(Object error, {VoidCallback? retry}) {
-    if (!mounted) return;
+  Future<void> _submitLedgerImport() async {
+    final st = _ledgerImport;
+    if (st == null) return;
     final s = stringsOf(context);
-    final message = errorText(error);
-    final localized = message.contains('PHOTO_PKG_ERR:')
-        ? photoImportErrorText(error, s)
-        : message.contains('PHOTO_EXPORT_ERR:')
-        ? photoExportErrorText(error, s)
-        : userError(error, s, fallback: s.importExportFailed);
+    if (!_canSubmitLedgerImport(s, st)) return;
+    final photoRoot = st.photoRoot;
+    final availableBytes = st.availableBytes;
+    if (photoRoot == null || availableBytes == null) {
+      setState(() => st.error = s.ledgerPackageErrInsufficientSpace);
+      return;
+    }
     setState(() {
-      _error = localized;
-      _errorDiagnostic = photoPackageDiagnosticCode(error);
-      _retry = retry;
-      _busy = false;
-      _running = null;
-      _photoImportProbing = false;
-      _photoImportProgress = null;
-      _photoImportSessionId = null;
-    });
-    _revealError();
-  }
-
-  void _setPhotoExportErrorCode(String code, {VoidCallback? retry}) {
-    if (!mounted) return;
-    final s = stringsOf(context);
-    setState(() {
-      _error = s.photoExportError(code);
-      _errorDiagnostic = 'PHOTO_EXPORT_ERR:$code';
-      _retry = retry;
-      _busy = false;
-      _running = null;
-      _photoExportProgress = null;
-      _photoExportSessionId = null;
-    });
-    _revealError();
-  }
-
-  void _setPhotoExportError(Object error, {VoidCallback? retry}) {
-    if (!mounted) return;
-    final s = stringsOf(context);
-    final message = errorText(error);
-    final localized = message.contains('PHOTO_EXPORT_ERR:')
-        ? photoExportErrorText(error, s)
-        : message.contains('PHOTO_PKG_ERR:')
-        ? photoImportErrorText(error, s)
-        : userError(error, s, fallback: s.importExportFailed);
-    setState(() {
-      _error = localized;
-      _errorDiagnostic = photoPackageDiagnosticCode(error);
-      _retry = retry;
-      _busy = false;
-      _running = null;
-      _photoExportProgress = null;
-      _photoExportSessionId = null;
-    });
-    _revealError();
-  }
-
-  Future<void> _importPhotoPackage() async {
-    if (_busy) return;
-    final s = stringsOf(context);
-    final token = ++_photoImportToken;
-    setState(() {
+      st.submitting = true;
+      st.canceling = false;
+      st.error = null;
+      st.notice = null;
       _busy = true;
-      _running = null;
+      _running = s.ledgerPackageRunning;
       _error = null;
       _errorDiagnostic = null;
       _retry = null;
-      _photoImportProbing = true;
-      _photoImportProgress = null;
-      _photoImportReport = null;
-      _photoImportNotice = null;
-      _photoImportDiagnostic = null;
-      _photoImportUndoMessage = null;
-      _photoImportUndoneSupplementId = null;
-      _photoImportTarget = null;
-      _photoImportSourceName = null;
     });
-    String? pickedPath;
-    var cacheCopy = false;
     try {
-      final picked = await PlatformChannel.pickFile();
-      if (!mounted || picked.cancelled) return;
-      final path = picked.path;
-      if (path == null || path.isEmpty) {
-        _toast('${s.pickFileFailed}（${picked.errorCode}）');
-        return;
-      }
-      pickedPath = path;
-      cacheCopy = picked.cacheCopy;
-      if (token != _photoImportToken) return;
-      final name = picked.name.isNotEmpty ? picked.name : _fileNameOf(path);
-      if (mounted) setState(() => _photoImportSourceName = name);
-
-      final probe = await _g.importProbe(path);
-      if (!mounted || token != _photoImportToken) return;
-      final photoRoot = await _g.photoRoot();
-      if (!mounted || token != _photoImportToken) return;
-      final required = requiredPhotoImportBytes(
-        probe.totalUncompressedBytes.toInt(),
-      );
-      final free = await _g.storageFreeBytes(photoRoot);
-      if (!mounted || token != _photoImportToken) return;
-      final freeBytes = free;
-      var spaceOk = freeBytes != null && freeBytes >= required;
-      if (spaceOk && cacheCopy) {
-        if (!_sameVolume(photoRoot, path)) {
-          var zipBytes = 0;
-          try {
-            zipBytes = await File(path).length();
-          } catch (_) {
-            zipBytes = 0;
-          }
-          final cacheFree = await _g.storageFreeBytes(File(path).parent.path);
-          if (!mounted || token != _photoImportToken) return;
-          if (cacheFree == null || cacheFree < zipBytes) spaceOk = false;
-        }
-      }
-      if (!mounted || token != _photoImportToken) return;
-      if (!spaceOk || freeBytes == null) {
-        setState(() {
-          _photoImportProbing = false;
-          _error = s.photoImportSpaceInsufficient;
-          _errorDiagnostic = 'PHOTO_PKG_ERR:insufficient_space';
-          _retry = _importPhotoPackage;
-        });
-        _revealError();
-        return;
-      }
-      setState(() => _photoImportProbing = false);
-      final target = _targetFromProbe(probe);
-      final decision = await showDialog<_PhotoImportDecision>(
-        context: context,
-        barrierDismissible: false,
-        builder: (_) => _PhotoImportConfirmDialog(
-          sourceName: name,
-          probe: probe,
-          target: target,
-          availableBytes: freeBytes,
-          requiredBytes: required,
-        ),
-      );
-      if (decision == null || !mounted || token != _photoImportToken) return;
-      await _startPhotoImport(
-        path: path,
-        sourceName: name,
-        probe: probe,
-        target: target,
-        decision: decision,
-        photoRoot: photoRoot,
-        availableBytes: freeBytes,
-      );
-    } catch (e) {
-      if (!mounted || token != _photoImportToken) return;
-      _setPhotoImportError(e, retry: _importPhotoPackage);
-    } finally {
-      final tmp = pickedPath;
-      if (tmp != null && cacheCopy) {
-        try {
-          final f = File(tmp);
-          if (f.existsSync()) f.deleteSync();
-        } catch (_) {}
-      }
-      if (mounted && token == _photoImportToken) {
-        setState(() {
-          _busy = false;
-          _photoImportProbing = false;
-          _running = null;
-        });
-      }
-    }
-  }
-
-  void _cancelPhotoImportProbe() {
-    if (!_photoImportProbing) return;
-    setState(() {
-      _photoImportToken++;
-      _photoImportProbing = false;
-      _busy = false;
-    });
-  }
-
-  Future<void> _startPhotoImport({
-    required String path,
-    required String sourceName,
-    required PhotoImportProbeDto probe,
-    required _PhotoImportTargetInfo? target,
-    required _PhotoImportDecision decision,
-    required String photoRoot,
-    required int availableBytes,
-  }) async {
-    try {
-      final session = await _g.importBegin(
-        path: path,
-        sourceFileName: sourceName,
+      final plan = _buildLedgerImportPlan(st);
+      final session = await _g.beginLedgerImport(
+        path: st.path,
+        sourceFileName: st.displayName,
         photoRoot: photoRoot,
         nowMs: _g.nowMs(),
         utcOffsetMs: _g.utcOffsetMs(),
-        allowDuplicate: decision.allowDuplicate,
-        mode: decision.mode,
         availableBytes: availableBytes,
+        plan: plan,
       );
-      final sessionTarget = session.supplementTargetBatchId.toInt() != 0
-          ? _PhotoImportTargetInfo(
-              batchId: session.supplementTargetBatchId.toInt(),
-              rowCount: session.supplementTargetRowCount.toInt(),
-              fileName: session.supplementTargetFileName,
-              importedAtMs: session.supplementTargetImportedAtMs.toInt(),
-            )
-          : target;
-      if (mounted) {
-        setState(() {
-          _photoImportTarget =
-              decision.mode == PhotoImportModeDto.supplementExisting
-              ? sessionTarget
-              : null;
-          _photoImportSessionId = session.sessionId.toInt();
-          _photoImportProgress = PhotoImportProgressDto(
-            state: PhotoImportStateDto.running,
-            processedPhotos: 0,
-            totalPhotos: probe.totalPhotos,
-            processedRows: 0,
-            totalRows: sessionTarget?.rowCount ?? 0,
-          );
-          _photoImportReport = null;
-          _photoImportNotice = null;
-          _photoImportDiagnostic = null;
-          _error = null;
-          _errorDiagnostic = null;
-        });
-      }
-      await _runPhotoImportSession(session.sessionId.toInt());
-    } catch (e) {
-      if (!mounted) return;
-      if (decision.mode == PhotoImportModeDto.new_ &&
-          !decision.allowDuplicate) {
-        final duplicateId = _duplicateBatchId(e);
-        if (duplicateId != null) {
-          final batch = await _findBatch(duplicateId);
-          if (!mounted) return;
-          if (batch != null) {
-            final next = await showDialog<_PhotoImportDecision>(
-              context: context,
-              barrierDismissible: false,
-              builder: (_) => _PhotoDuplicateBatchDialog(batch: batch),
-            );
-            if (next == null || !mounted) return;
-            return _startPhotoImport(
-              path: path,
-              sourceName: sourceName,
-              probe: probe,
-              target: target,
-              decision: next,
-              photoRoot: photoRoot,
-              availableBytes: availableBytes,
-            );
-          }
-        }
-      }
-      if (decision.mode == PhotoImportModeDto.supplementExisting &&
-          _isPhotoErrorCode(e, 'supplement_target_has_photos')) {
-        final asNew = await showDialog<bool>(
-          context: context,
-          barrierDismissible: false,
-          builder: (_) => _PhotoFallbackConflictDialog(sourceName: sourceName),
+      if (!mounted || _ledgerImport != st) return;
+      setState(() {
+        st.sessionId = session.sessionId.toInt();
+        st.progress = LedgerPackageImportProgressDto(
+          state: PhotoImportStateDto.running,
+          processedPhotos: 0,
+          totalPhotos: st.preflight.totalPhotos,
+          processedRows: 0,
+          totalRows: st.preflight.ledger?.total ?? 0,
         );
-        if (asNew == true && mounted) {
-          return _startPhotoImport(
-            path: path,
-            sourceName: sourceName,
-            probe: probe,
-            target: target,
-            decision: const _PhotoImportDecision(
-              mode: PhotoImportModeDto.new_,
-              allowDuplicate: true,
-            ),
-            photoRoot: photoRoot,
-            availableBytes: availableBytes,
-          );
-        }
-        return;
-      }
-      _setPhotoImportError(
-        e,
-        retry: () => _startPhotoImport(
-          path: path,
-          sourceName: sourceName,
-          probe: probe,
-          target: target,
-          decision: decision,
-          photoRoot: photoRoot,
-          availableBytes: availableBytes,
-        ),
-      );
+      });
+      await _runLedgerImportSession(st, session.sessionId.toInt());
+    } catch (e) {
+      if (!mounted || _ledgerImport != st) return;
+      final message = _ledgerPackageFlowErrorText(e, s);
+      setState(() {
+        st.submitting = false;
+        st.canceling = false;
+        st.sessionId = null;
+        st.progress = null;
+        st.error = message;
+        _busy = false;
+        _running = null;
+      });
     }
   }
 
-  Future<void> _runPhotoImportSession(int sessionId) async {
-    while (true) {
-      final progress = await _g.importPoll(sessionId);
-      if (mounted) {
-        setState(() => _photoImportProgress = progress);
-      }
+  Future<void> _runLedgerImportSession(
+    _LedgerImportState st,
+    int sessionId,
+  ) async {
+    while (mounted && _ledgerImport == st) {
+      final progress = await _g.pollLedgerImport(sessionId);
+      if (!mounted || _ledgerImport != st) return;
+      setState(() => st.progress = progress);
       if (_isImportTerminal(progress.state)) {
-        await _finishPhotoImport(progress);
+        await _finishLedgerImport(st, progress);
         return;
       }
       await Future<void>.delayed(const Duration(milliseconds: 200));
     }
   }
 
-  Future<void> _finishPhotoImport(PhotoImportProgressDto progress) async {
-    if (!mounted) return;
+  Future<void> _finishLedgerImport(
+    _LedgerImportState st,
+    LedgerPackageImportProgressDto progress,
+  ) async {
+    if (!mounted || _ledgerImport != st) return;
     final s = stringsOf(context);
     if (progress.state == PhotoImportStateDto.done) {
       final report = progress.result;
       if (report == null) {
-        final error = BridgeError(
-          message: 'PHOTO_PKG_ERR:internal_error: missing report',
+        final error = const BridgeError(
+          message: 'LEDGER_PKG_ERR:internal_error: missing report',
         );
-        _setPhotoImportError(error, retry: _importPhotoPackage);
+        setState(() {
+          st.submitting = false;
+          st.canceling = false;
+          st.sessionId = null;
+          st.progress = null;
+          st.error = _ledgerPackageFlowErrorText(error, s);
+          _busy = false;
+          _running = null;
+        });
         return;
       }
+      final path = st.path;
+      final cacheCopy = st.cacheCopy;
+      final name = st.displayName;
+      _cleanupCacheCopy(path, cacheCopy);
+      _clearLedgerImport();
       setState(() {
-        _photoImportReport = report;
-        _photoImportProgress = null;
-        _photoImportSessionId = null;
-        _photoImportNotice = null;
+        _ledgerImportResult = report;
+        _ledgerImportResultName = name;
+        _ledgerImportUndoneSupplementId = null;
+        _ledgerImportUndoMessage = null;
         _busy = false;
         _running = null;
       });
-      await _g.refreshPhotoCache();
+      try {
+        await _g.refreshPhotoCache();
+      } catch (_) {}
       await _loadBatches();
       return;
     }
     if (progress.state == PhotoImportStateDto.failed) {
-      final raw = progress.errorCode ?? 'PHOTO_PKG_ERR:internal_error';
-      final error = BridgeError(message: raw);
+      final raw = progress.errorCode ?? 'internal_error';
+      final message = raw.contains('_ERR:') ? raw : 'LEDGER_PKG_ERR:$raw';
+      final error = BridgeError(message: message);
       setState(() {
-        _photoImportProgress = null;
-        _photoImportSessionId = null;
+        st.submitting = false;
+        st.canceling = false;
+        st.sessionId = null;
+        st.progress = null;
+        st.error = _ledgerPackageFlowErrorText(error, s);
         _busy = false;
         _running = null;
-        _error = raw.contains('PHOTO_PKG_ERR:')
-            ? photoImportErrorText(error, s)
-            : raw.contains('PHOTO_EXPORT_ERR:')
-            ? photoExportErrorText(error, s)
-            : s.importExportFailed;
-        _errorDiagnostic = photoPackageDiagnosticCode(error);
-        _retry = _importPhotoPackage;
       });
-      _revealError();
       return;
     }
     if (progress.state == PhotoImportStateDto.canceled) {
       setState(() {
-        _photoImportProgress = null;
-        _photoImportSessionId = null;
-        _photoImportNotice = s.photoImportCanceled;
+        st.submitting = false;
+        st.canceling = false;
+        st.sessionId = null;
+        st.progress = null;
+        st.notice = s.ledgerPackageCanceled;
         _busy = false;
         _running = null;
       });
     }
   }
 
-  Future<void> _cancelPhotoImport() async {
-    final id = _photoImportSessionId;
-    if (id == null) return;
+  Future<void> _cancelLedgerImportSession() async {
+    final st = _ledgerImport;
+    final id = st?.sessionId;
+    if (st == null || id == null || st.canceling) return;
+    setState(() => st.canceling = true);
     try {
-      await _g.importCancel(id);
-      final progress = await _g.importPoll(id);
-      if (!mounted) return;
-      setState(() => _photoImportProgress = progress);
+      await _g.cancelLedgerImport(id);
+      final progress = await _g.pollLedgerImport(id);
+      if (!mounted || _ledgerImport != st) return;
+      setState(() => st.progress = progress);
     } catch (e) {
-      if (!mounted) return;
-      _setPhotoImportError(e, retry: _importPhotoPackage);
+      if (!mounted || _ledgerImport != st) return;
+      final s = stringsOf(context);
+      setState(() {
+        st.canceling = false;
+        st.error = _ledgerPackageFlowErrorText(e, s);
+      });
     }
   }
 
-  Future<ImportBatchDto?> _findBatch(int batchId) async {
-    for (final batch in _batches) {
-      if (batch.id.toInt() == batchId) return batch;
-    }
-    try {
-      final info = await _g.openDb();
-      final batches = await _g.listBatches(info.bookId.toInt(), 100);
-      if (mounted) setState(() => _batches = batches);
-      for (final batch in batches) {
-        if (batch.id.toInt() == batchId) return batch;
-      }
-    } catch (_) {}
-    return null;
+  void _closeLedgerImport() {
+    final st = _ledgerImport;
+    if (st == null || st.submitting) return;
+    _cleanupCacheCopy(st.path, st.cacheCopy);
+    _clearLedgerImport();
+    if (mounted) setState(() {});
   }
 
-  Future<void> _confirmUndoSupplement(
+  Future<void> _confirmLedgerSupplementUndo(
     int supplementId,
-    int affectedRows, {
-    ValueChanged<PhotoImportUndoReportDto>? onDone,
-  }) async {
+    int affectedRows,
+  ) async {
     final s = stringsOf(context);
     final ok = await showDialog<bool>(
       context: context,
@@ -2363,22 +2585,16 @@ class _ImportExportPageState extends State<ImportExportPage> {
         result.removedKeys.toInt(),
         result.removedFiles.toInt(),
       );
-      if (mounted) {
-        setState(() {
-          _photoImportUndoneSupplementId = supplementId;
-          _photoImportUndoMessage = message;
-          _photoImportDiagnostic = null;
-        });
-      }
-      onDone?.call(result);
+      if (!mounted) return;
+      setState(() {
+        _ledgerImportUndoneSupplementId = supplementId;
+        _ledgerImportUndoMessage = message;
+      });
       _toast(message);
     } catch (e) {
       if (!mounted) return;
       final message = photoUndoErrorText(e, s);
-      setState(() {
-        _photoImportDiagnostic = photoPackageDiagnosticCode(e);
-        _photoImportUndoMessage = message;
-      });
+      setState(() => _ledgerImportUndoMessage = message);
       _toast(message);
     }
   }
@@ -2420,110 +2636,127 @@ class _ImportExportPageState extends State<ImportExportPage> {
     }
   }
 
-  Future<void> _deletePhotoExportTempFiles(String path) async {
+  Future<void> _deleteLedgerExportTempFiles(String path) async {
     for (final candidate in <String>[path, '$path.part']) {
       try {
-        final f = File(candidate);
-        if (f.existsSync()) f.deleteSync();
+        final file = File(candidate);
+        if (file.existsSync()) file.deleteSync();
       } catch (_) {}
     }
   }
 
-  Future<void> _discardRetainedPhotoExportTemp() async {
-    final old = _photoExportTempPath;
-    _photoExportTempPath = null;
+  Future<void> _discardRetainedLedgerExportTemp() async {
+    final old = _ledgerExportTempPath;
+    _ledgerExportTempPath = null;
     if (old != null && old.isNotEmpty) {
-      await _deletePhotoExportTempFiles(old);
+      await _deleteLedgerExportTempFiles(old);
     }
   }
 
-  Future<void> _exportPhotoPackage() async {
+  void _setLedgerExportError(Object error, {VoidCallback? retry}) {
+    if (!mounted) return;
+    final s = stringsOf(context);
+    setState(() {
+      _error = _ledgerPackageFlowErrorText(error, s);
+      _errorDiagnostic = null;
+      _retry = retry;
+      _ledgerExportProgress = null;
+      _ledgerExportSessionId = null;
+      _busy = false;
+      _running = null;
+    });
+    _revealError();
+  }
+
+  Future<void> _exportLedgerPackage() async {
     if (_busy) return;
     final s = stringsOf(context);
     setState(() {
       _busy = true;
-      _running = s.photoExportProbing;
+      _running = s.ledgerPackageExportRunning;
       _error = null;
       _errorDiagnostic = null;
       _retry = null;
-      _photoExportProbe = null;
-      _photoExportProgress = null;
-      _photoExportReport = null;
-      _photoExportNotice = null;
-      _photoExportSaved = null;
-      _photoExportOutPath = null;
+      _ledgerExportExportedAtMs = null;
+      _ledgerExportProgress = null;
+      _ledgerExportReport = null;
+      _ledgerExportNotice = null;
+      _ledgerExportSaved = null;
+      _ledgerExportOutPath = null;
     });
-    await _discardRetainedPhotoExportTemp();
+    await _discardRetainedLedgerExportTemp();
     try {
       final info = await _g.openDb();
       final bookId = info.bookId.toInt();
       final exportedAtMs = _g.nowMs();
       final utcOffsetMs = _g.utcOffsetMs();
-      final probe = await _g.exportProbe(
+      final probe = await _g.probeLedgerExport(
         bookId: bookId,
         utcOffsetMs: utcOffsetMs,
         exportedAtMs: exportedAtMs,
       );
       if (!mounted) return;
-      if (probe.ledgerRows.toInt() <= 0) {
+      if (probe.accountRows.toInt() == 0 && probe.ledgerRows.toInt() == 0) {
         setState(() {
-          _photoExportNotice = s.photoExportNoLedgerRows;
+          _error = s.ledgerPackageErrEmptyPackage;
+          _retry = _exportLedgerPackage;
           _busy = false;
           _running = null;
         });
+        _revealError();
         return;
       }
       if (probe.exportedAtMs.toInt() != exportedAtMs) {
-        _setPhotoExportErrorCode(
-          'exported_at_mismatch',
-          retry: _exportPhotoPackage,
-        );
+        setState(() {
+          _error = s.ledgerPackageErrExportedAtMismatch;
+          _retry = _exportLedgerPackage;
+        });
+        _revealError();
         return;
       }
       final tempDir = await _g.tempDir();
       final free = await _g.storageFreeBytes(tempDir);
       final required = probe.requiredExportBytes.toInt();
       if (free == null || free < required) {
-        _setPhotoExportErrorCode(
-          'insufficient_space',
-          retry: _exportPhotoPackage,
-        );
+        setState(() {
+          _error = s.ledgerPackageErrInsufficientSpace;
+          _retry = _exportLedgerPackage;
+        });
+        _revealError();
         return;
       }
       if (!mounted) return;
       setState(() {
         _running = null;
-        _photoExportProbe = probe;
-        _photoExportExportedAtMs = exportedAtMs;
+        _ledgerExportExportedAtMs = exportedAtMs;
       });
       final confirmed = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
-        builder: (_) => _PhotoExportConfirmDialog(
+        builder: (_) => _LedgerExportConfirmDialog(
           probe: probe,
           availableBytes: free,
           requiredBytes: required,
         ),
       );
       if (confirmed != true || !mounted) return;
-      final mismatch = photoExportTimestampMismatch(
-        capturedExportedAtMs: _photoExportExportedAtMs ?? -1,
-        probe: probe,
-        beginExportedAtMs: exportedAtMs,
-      );
-      if (mismatch != null) {
-        _setPhotoExportErrorCode(
-          'exported_at_mismatch',
-          retry: _exportPhotoPackage,
-        );
+      final captured = _ledgerExportExportedAtMs;
+      if (captured == null ||
+          probe.exportedAtMs.toInt() != captured ||
+          exportedAtMs != captured) {
+        setState(() {
+          _error = s.ledgerPackageErrExportedAtMismatch;
+          _retry = _exportLedgerPackage;
+        });
+        _revealError();
         return;
       }
       final outPath =
-          '$tempDir${Platform.pathSeparator}rstar-photo-package-'
+          '$tempDir${Platform.pathSeparator}rstar-ledger-package-'
           '$bookId-$exportedAtMs.zip';
-      _photoExportOutPath = outPath;
+      _ledgerExportOutPath = outPath;
       final photoRoot = await _g.photoRoot();
-      final session = await _g.exportBegin(
+      final session = await _g.beginLedgerExport(
         bookId: bookId,
         utcOffsetMs: utcOffsetMs,
         exportedAtMs: probe.exportedAtMs.toInt(),
@@ -2533,8 +2766,8 @@ class _ImportExportPageState extends State<ImportExportPage> {
       );
       if (mounted) {
         setState(() {
-          _photoExportSessionId = session.sessionId.toInt();
-          _photoExportProgress = PhotoExportProgressDto(
+          _ledgerExportSessionId = session.sessionId.toInt();
+          _ledgerExportProgress = LedgerPackageExportProgressDto(
             state: PhotoExportStateDto.running,
             processedPhotos: 0,
             totalPhotos: probe.includedPhotos,
@@ -2543,13 +2776,13 @@ class _ImportExportPageState extends State<ImportExportPage> {
           );
         });
       }
-      await _runPhotoExportSession(session.sessionId.toInt(), probe);
+      await _runLedgerExportSession(session.sessionId.toInt(), probe);
     } catch (e) {
-      final out = _photoExportOutPath;
-      if (out != null) await _deletePhotoExportTempFiles(out);
-      _photoExportOutPath = null;
+      final out = _ledgerExportOutPath;
+      if (out != null) await _deleteLedgerExportTempFiles(out);
+      _ledgerExportOutPath = null;
       if (!mounted) return;
-      _setPhotoExportError(e, retry: _exportPhotoPackage);
+      _setLedgerExportError(e, retry: _exportLedgerPackage);
     } finally {
       if (mounted) {
         setState(() {
@@ -2560,144 +2793,144 @@ class _ImportExportPageState extends State<ImportExportPage> {
     }
   }
 
-  Future<void> _runPhotoExportSession(
+  Future<void> _runLedgerExportSession(
     int sessionId,
-    PhotoExportProbeDto probe,
+    LedgerPackageExportProbeDto probe,
   ) async {
-    while (true) {
-      final progress = await _g.exportPoll(sessionId);
+    while (mounted) {
+      final progress = await _g.pollLedgerExport(sessionId);
       if (mounted) {
-        setState(() => _photoExportProgress = progress);
+        setState(() => _ledgerExportProgress = progress);
       }
       if (_isExportTerminal(progress.state)) {
-        await _finishPhotoExport(progress, probe);
+        await _finishLedgerExport(progress, probe);
         return;
       }
       await Future<void>.delayed(const Duration(milliseconds: 200));
     }
   }
 
-  Future<void> _finishPhotoExport(
-    PhotoExportProgressDto progress,
-    PhotoExportProbeDto probe,
+  Future<void> _finishLedgerExport(
+    LedgerPackageExportProgressDto progress,
+    LedgerPackageExportProbeDto probe,
   ) async {
-    final outPath = _photoExportOutPath;
+    final outPath = _ledgerExportOutPath;
     if (progress.state == PhotoExportStateDto.done) {
       final report = progress.result;
       if (report == null) {
-        if (outPath != null) await _deletePhotoExportTempFiles(outPath);
-        _photoExportOutPath = null;
+        if (outPath != null) await _deleteLedgerExportTempFiles(outPath);
+        _ledgerExportOutPath = null;
         if (!mounted) return;
-        _setPhotoExportError(
+        _setLedgerExportError(
           const BridgeError(
-            message: 'PHOTO_EXPORT_ERR:internal_error: missing report',
+            message: 'LEDGER_PKG_ERR:internal_error: missing report',
           ),
-          retry: _exportPhotoPackage,
+          retry: _exportLedgerPackage,
         );
         return;
       }
-      _photoExportOutPath = null;
+      _ledgerExportOutPath = null;
       if (!mounted) {
-        await _deletePhotoExportTempFiles(report.path);
+        await _deleteLedgerExportTempFiles(report.path);
         return;
       }
       setState(() {
-        _photoExportReport = report;
-        _photoExportProgress = null;
-        _photoExportSessionId = null;
-        _photoExportTempPath = report.path;
-        _photoExportNotice = null;
-        _photoExportSaved = null;
+        _ledgerExportReport = report;
+        _ledgerExportProgress = null;
+        _ledgerExportSessionId = null;
+        _ledgerExportTempPath = report.path;
+        _ledgerExportNotice = null;
+        _ledgerExportSaved = null;
       });
       return;
     }
-    if (outPath != null) await _deletePhotoExportTempFiles(outPath);
-    _photoExportOutPath = null;
+    if (outPath != null) await _deleteLedgerExportTempFiles(outPath);
+    _ledgerExportOutPath = null;
     if (!mounted) return;
     final s = stringsOf(context);
     if (progress.state == PhotoExportStateDto.failed) {
-      final raw = progress.errorCode ?? 'PHOTO_EXPORT_ERR:internal_error';
-      final error = BridgeError(message: raw);
+      final raw = progress.errorCode ?? 'internal_error';
+      final message = raw.contains('_ERR:') ? raw : 'LEDGER_PKG_ERR:$raw';
+      final error = BridgeError(message: message);
       setState(() {
-        _photoExportProgress = null;
-        _photoExportSessionId = null;
-        _busy = false;
-        _running = null;
-        _error = raw.contains('PHOTO_EXPORT_ERR:')
-            ? photoExportErrorText(error, s)
-            : raw.contains('PHOTO_PKG_ERR:')
-            ? photoImportErrorText(error, s)
-            : s.importExportFailed;
-        _errorDiagnostic = photoPackageDiagnosticCode(error);
-        _retry = _exportPhotoPackage;
+        _ledgerExportProgress = null;
+        _ledgerExportSessionId = null;
+        _error = _ledgerPackageFlowErrorText(error, s);
+        _errorDiagnostic = null;
+        _retry = _exportLedgerPackage;
       });
       _revealError();
       return;
     }
     if (progress.state == PhotoExportStateDto.canceled) {
       setState(() {
-        _photoExportProgress = null;
-        _photoExportSessionId = null;
-        _photoExportNotice = s.photoExportCanceled;
-        _busy = false;
-        _running = null;
+        _ledgerExportProgress = null;
+        _ledgerExportSessionId = null;
+        _ledgerExportNotice = s.ledgerPackageExportCanceled;
+        _retry = _exportLedgerPackage;
       });
     }
   }
 
-  Future<void> _cancelPhotoExport() async {
-    final id = _photoExportSessionId;
+  Future<void> _cancelLedgerExportSession() async {
+    final id = _ledgerExportSessionId;
     if (id == null) return;
     try {
-      await _g.exportCancel(id);
-      final progress = await _g.exportPoll(id);
+      await _g.cancelLedgerExport(id);
+      final progress = await _g.pollLedgerExport(id);
       if (!mounted) return;
-      setState(() => _photoExportProgress = progress);
+      setState(() => _ledgerExportProgress = progress);
     } catch (e) {
       if (!mounted) return;
-      _setPhotoExportError(e, retry: _exportPhotoPackage);
+      _setLedgerExportError(e, retry: _exportLedgerPackage);
     }
   }
 
-  Future<void> _savePhotoExport() async {
-    final report = _photoExportReport;
+  Future<void> _saveLedgerExport() async {
+    final report = _ledgerExportReport;
     if (report == null || _busy) return;
     final s = stringsOf(context);
     setState(() {
       _busy = true;
-      _running = s.photoExportSaveAction;
-      _photoExportNotice = null;
+      _running = s.ledgerPackageExportSaveAction;
+      _ledgerExportNotice = null;
     });
     try {
-      final saved = await _g.saveFileAs(report.path, 'Rstar-photo-package.zip');
+      final saved = await _g.saveFileAs(
+        report.path,
+        'Rstar-standard-package-${_g.nowMs()}.zip',
+      );
       if (!mounted) return;
       if (saved == true) {
-        await _deletePhotoExportTempFiles(report.path);
+        await _deleteLedgerExportTempFiles(report.path);
         if (!mounted) return;
         setState(() {
-          _photoExportTempPath = null;
-          _photoExportSaved = true;
-          _photoExportNotice = s.photoExportSaved;
+          _ledgerExportTempPath = null;
+          _ledgerExportSaved = true;
+          _ledgerExportNotice = s.ledgerPackageExportSaved;
         });
       } else if (saved == false) {
         setState(() {
-          _photoExportSaved = false;
-          _photoExportNotice =
-              '${s.photoExportNotSaved}\n${s.photoExportTempKeptNote}';
+          _ledgerExportSaved = false;
+          _ledgerExportNotice =
+              '${s.ledgerPackageExportNotSaved}\n'
+              '${s.ledgerPackageExportTempKeptNote}';
         });
       } else {
         setState(() {
-          _photoExportSaved = null;
-          _photoExportNotice =
-              '${s.photoExportSaveFailed}\n${s.photoExportTempKeptNote}';
+          _ledgerExportSaved = null;
+          _ledgerExportNotice =
+              '${s.ledgerPackageExportSaveFailed}\n'
+              '${s.ledgerPackageExportTempKeptNote}';
         });
       }
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _photoExportSaved = null;
-        _photoExportNotice =
-            '${s.photoExportSaveFailed}\n${s.photoExportTempKeptNote}';
+        _ledgerExportSaved = null;
+        _ledgerExportNotice =
+            '${s.ledgerPackageExportSaveFailed}\n'
+            '${s.ledgerPackageExportTempKeptNote}';
       });
     } finally {
       if (mounted) {
@@ -2709,10 +2942,10 @@ class _ImportExportPageState extends State<ImportExportPage> {
     }
   }
 
-  Future<void> _restartPhotoExport() async {
-    await _discardRetainedPhotoExportTemp();
+  Future<void> _restartLedgerExport() async {
+    await _discardRetainedLedgerExportTemp();
     if (!mounted) return;
-    await _exportPhotoPackage();
+    await _exportLedgerPackage();
   }
 
   @override
@@ -2735,9 +2968,8 @@ class _ImportExportPageState extends State<ImportExportPage> {
           children: <Widget>[
             if (_busy &&
                 _running != null &&
-                !_photoImportProbing &&
-                _photoImportProgress == null &&
-                _photoExportProgress == null)
+                _ledgerImport?.progress == null &&
+                _ledgerExportProgress == null)
               _runningCard(s),
             if (_error != null) ...<Widget>[
               _errorCard(s, _error!),
@@ -2776,16 +3008,18 @@ class _ImportExportPageState extends State<ImportExportPage> {
                 child: Column(
                   children: <Widget>[
                     GroupedListTile(
+                      key: const ValueKey<String>('import_standard_entry'),
                       icon: Icons.table_view_outlined,
                       iconColor: neutral,
-                      title: s.importStandardTitle,
-                      subtitle: s.importStandardHint,
+                      title: s.ledgerPackageImportTitle,
+                      subtitle: s.ledgerPackageImportHint,
                       subtitleMaxLines: 1,
                       showChevron: true,
                       onTap:
                           _busy ||
                               _standardImport != null ||
-                              _accountInit != null
+                              _accountInit != null ||
+                              _ledgerImport != null
                           ? null
                           : _importStandard,
                     ),
@@ -2820,44 +3054,15 @@ class _ImportExportPageState extends State<ImportExportPage> {
                     ),
                     _divider(),
                     GroupedListTile(
-                      key: const ValueKey<String>('account_init_import_entry'),
-                      icon: Icons.account_balance_wallet_outlined,
-                      iconColor: neutral,
-                      title: s.accountInitImportTitle,
-                      subtitle: s.accountInitImportHint,
-                      subtitleMaxLines: 1,
-                      showChevron: true,
-                      onTap:
-                          _busy ||
-                              _standardImport != null ||
-                              _accountInit != null
-                          ? null
-                          : _importAccountInit,
-                    ),
-                    _divider(),
-                    GroupedListTile(
-                      icon: Icons.photo_library_outlined,
-                      iconColor: neutral,
-                      title: s.photoImportTitle,
-                      subtitle: s.photoImportHint,
-                      subtitleMaxLines: 1,
-                      showChevron: true,
-                      onTap:
-                          _busy ||
-                              _standardImport != null ||
-                              _accountInit != null
-                          ? null
-                          : _importPhotoPackage,
-                    ),
-                    _divider(),
-                    GroupedListTile(
+                      key: const ValueKey<String>('photo_import_cleanup_entry'),
                       icon: Icons.cleaning_services_outlined,
                       iconColor: neutral,
                       title: s.photoImportCleanupAction,
                       onTap:
                           _busy ||
                               _standardImport != null ||
-                              _accountInit != null
+                              _accountInit != null ||
+                              _ledgerImport != null
                           ? null
                           : _cleanupPhotoImportOrphans,
                     ),
@@ -2876,28 +3081,16 @@ class _ImportExportPageState extends State<ImportExportPage> {
                 const SizedBox(height: Tokens.s8),
                 _accountInitResultCard(s, _accountInitResult!),
               ],
+              if (_ledgerImport != null) ...<Widget>[
+                const SizedBox(height: Tokens.s8),
+                _ledgerImportSection(s, _ledgerImport!),
+              ],
+              if (_ledgerImportResult != null) ...<Widget>[
+                const SizedBox(height: Tokens.s8),
+                _ledgerImportResultCard(s, _ledgerImportResult!),
+              ],
               const SizedBox(height: Tokens.s8),
               _importFormatDetails(s),
-              if (_photoImportProbing) ...<Widget>[
-                const SizedBox(height: Tokens.s8),
-                _photoLoadingCard(
-                  s.photoImportProbing,
-                  onCancel: _cancelPhotoImportProbe,
-                ),
-              ],
-              if (_photoImportProgress != null) ...<Widget>[
-                const SizedBox(height: Tokens.s8),
-                _photoImportProgressCard(s, _photoImportProgress!),
-              ],
-              if (_photoImportNotice != null &&
-                  _photoImportReport == null) ...<Widget>[
-                const SizedBox(height: Tokens.s8),
-                _noticeCard(s, _photoImportNotice!),
-              ],
-              if (_photoImportReport != null) ...<Widget>[
-                const SizedBox(height: Tokens.s8),
-                _photoImportResultCard(s, _photoImportReport!),
-              ],
               SectionHeader(s.skillDownloadTitle),
               SkillLinksCard(
                 links: widget.skillLinks,
@@ -2931,24 +3124,16 @@ class _ImportExportPageState extends State<ImportExportPage> {
                     ),
                     _divider(),
                     GroupedListTile(
-                      key: const ValueKey<String>('account_init_export_entry'),
-                      icon: Icons.account_balance_wallet_outlined,
-                      iconColor: neutral,
-                      title: s.accountInitExportTitle,
-                      subtitle: s.accountInitExportHint,
-                      subtitleMaxLines: 1,
-                      showChevron: true,
-                      onTap: _busy ? null : _exportAccountInit,
-                    ),
-                    _divider(),
-                    GroupedListTile(
+                      key: const ValueKey<String>(
+                        'export_ledger_package_entry',
+                      ),
                       icon: Icons.inventory_2_outlined,
                       iconColor: neutral,
-                      title: s.photoExportPackageTitle,
-                      subtitle: s.photoExportPackageHint,
+                      title: s.ledgerPackageExportZipTitle,
+                      subtitle: s.ledgerPackageExportZipHint,
                       subtitleMaxLines: 1,
                       showChevron: true,
-                      onTap: _busy ? null : _exportPhotoPackage,
+                      onTap: _busy ? null : _exportLedgerPackage,
                     ),
                   ],
                 ),
@@ -2957,18 +3142,18 @@ class _ImportExportPageState extends State<ImportExportPage> {
                 const SizedBox(height: Tokens.s8),
                 _exportNoticeCard(s, _exportNotice!),
               ],
-              if (_photoExportProgress != null) ...<Widget>[
+              if (_ledgerExportProgress != null) ...<Widget>[
                 const SizedBox(height: Tokens.s8),
-                _photoExportProgressCard(s, _photoExportProgress!),
+                _ledgerExportProgressCard(s, _ledgerExportProgress!),
               ],
-              if (_photoExportNotice != null &&
-                  _photoExportReport == null) ...<Widget>[
+              if (_ledgerExportNotice != null &&
+                  _ledgerExportReport == null) ...<Widget>[
                 const SizedBox(height: Tokens.s8),
-                _noticeCard(s, _photoExportNotice!),
+                _noticeCard(s, _ledgerExportNotice!),
               ],
-              if (_photoExportReport != null) ...<Widget>[
+              if (_ledgerExportReport != null) ...<Widget>[
                 const SizedBox(height: Tokens.s8),
-                _photoExportResultCard(s, _photoExportReport!),
+                _ledgerExportResultCard(s, _ledgerExportReport!),
               ],
             ],
             if (report != null) ...<Widget>[
@@ -3071,7 +3256,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
             style: theme.textTheme.titleSmall,
           ),
           subtitle: Text(
-            s.importFormatDetailsSubtitle,
+            s.importStandardTitle,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: theme.textTheme.bodySmall?.copyWith(color: neutral),
@@ -4685,7 +4870,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
           const SizedBox(width: Tokens.s12),
           Expanded(
             child: Text(
-              '${_running ?? s.importStandardTitle}…',
+              '${_running ?? s.ledgerPackageImportTitle}…',
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -4761,35 +4946,6 @@ class _ImportExportPageState extends State<ImportExportPage> {
                 title: s.photoDiagnosticsTitle,
                 code: _errorDiagnostic!,
               ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _photoLoadingCard(String message, {VoidCallback? onCancel}) {
-    final theme = Theme.of(context);
-    return AppCard(
-      child: Row(
-        children: <Widget>[
-          const SizedBox(
-            width: Tokens.iconMd,
-            height: Tokens.iconMd,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
-          const SizedBox(width: Tokens.s12),
-          Expanded(
-            child: Text(
-              message,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-          if (onCancel != null)
-            TextButton(
-              onPressed: onCancel,
-              child: Text(stringsOf(context).cancel),
             ),
         ],
       ),
@@ -5005,21 +5161,1127 @@ class _ImportExportPageState extends State<ImportExportPage> {
     );
   }
 
-  Widget _photoImportProgressCard(
+  String? _ledgerSubmitHint(RstarStrings s, _LedgerImportState st) {
+    if (!st.targetConfirmed) return s.ledgerPackageConfirmTarget;
+    if (st.preflight.supplementTargetBatchId.toInt() != 0 &&
+        st.duplicateChooseNew == null) {
+      return s.ledgerPackageDuplicateNeedsChoice;
+    }
+    if (!_ledgerImportSpaceOk(st)) {
+      final available = st.availableBytes == null
+          ? s.ledgerPackageUnknownSize
+          : _formatBytes(st.availableBytes!);
+      return s.ledgerPackageSpaceInsufficient(
+        available,
+        _formatBytes(st.preflight.requiredImportBytes.toInt()),
+      );
+    }
+    final supplement = st.mode == PhotoImportModeDto.supplementExisting;
+    if (!supplement) {
+      for (final missing in st.preflight.missingAccountKinds) {
+        final kind = st.accountKinds[missing.name.trim()];
+        if (kind == null || kind < 0 || kind > 7) {
+          return s.ledgerPackageAccountKindRequired;
+        }
+      }
+    }
+    final ledger = st.preflight.ledger;
+    if (ledger != null) {
+      if (ledger.issuesTruncated) return s.ledgerPackageInvalidTruncated;
+      if (!_ledgerMissingHandled(s, st)) {
+        return s.ledgerPackageMissingUnresolved;
+      }
+      if (!_ledgerBadRowsCovered(st)) return s.importSkipAllHint;
+    }
+    if (!_ledgerBlankHandled(st)) return s.ledgerPackageMissingUnresolved;
+    return null;
+  }
+
+  Widget _ledgerImportSection(RstarStrings s, _LedgerImportState st) {
+    final baseEnabled = !st.submitting && st.sessionId == null && !_busy;
+    final canSubmit = _canSubmitLedgerImport(s, st);
+    final hint = _ledgerSubmitHint(s, st);
+    return Column(
+      key: const ValueKey<String>('ledger_package_workbench'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        SectionHeader(s.ledgerPackageWorkbenchTitle),
+        _ledgerSummaryCard(s, st, enabled: baseEnabled),
+        if (st.preflight.hasAccounts &&
+            st.preflight.accounts != null) ...<Widget>[
+          const SizedBox(height: Tokens.s8),
+          _ledgerAccountsSection(s, st, enabled: baseEnabled),
+        ],
+        if (st.preflight.hasLedger && st.preflight.ledger != null) ...<Widget>[
+          const SizedBox(height: Tokens.s8),
+          _ledgerLedgerSection(s, st, enabled: baseEnabled),
+        ],
+        const SizedBox(height: Tokens.s8),
+        _ledgerPhotosSection(s, st),
+        if (st.progress != null) ...<Widget>[
+          const SizedBox(height: Tokens.s8),
+          _ledgerImportProgressCard(s, st),
+        ],
+        if (st.notice != null) ...<Widget>[
+          const SizedBox(height: Tokens.s8),
+          KeyedSubtree(
+            key: const ValueKey<String>('ledger_package_workbench_notice'),
+            child: _noticeCard(s, st.notice!),
+          ),
+        ],
+        if (st.error != null) ...<Widget>[
+          const SizedBox(height: Tokens.s8),
+          AppCard(
+            key: const ValueKey<String>('ledger_package_workbench_error'),
+            child: Text(
+              st.error!,
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(color: Theme.of(context).colorScheme.error),
+            ),
+          ),
+        ],
+        const SizedBox(height: Tokens.s8),
+        AppCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              if (st.sessionId == null && hint != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: Tokens.s8),
+                  child: Text(
+                    hint,
+                    key: const ValueKey<String>('ledger_package_submit_hint'),
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: Theme.of(context).colorScheme.error),
+                  ),
+                ),
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: Tokens.s8,
+                runSpacing: Tokens.s8,
+                children: <Widget>[
+                  if (st.sessionId == null)
+                    TextButton(
+                      key: const ValueKey<String>('ledger_package_close'),
+                      onPressed: baseEnabled ? _closeLedgerImport : null,
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(0, Tokens.touchTarget),
+                      ),
+                      child: Text(s.cancel),
+                    ),
+                  if (st.sessionId == null)
+                    FilledButton(
+                      key: const ValueKey<String>('ledger_package_submit'),
+                      onPressed: canSubmit ? _submitLedgerImport : null,
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, Tokens.touchTarget),
+                      ),
+                      child: Text(s.ledgerPackageSubmit),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _ledgerSummaryCard(
     RstarStrings s,
-    PhotoImportProgressDto progress,
+    _LedgerImportState st, {
+    required bool enabled,
+  }) {
+    final theme = Theme.of(context);
+    final neutral = theme.colorScheme.onSurfaceVariant;
+    final pre = st.preflight;
+    final conversion = pre.conversion;
+    final duplicate = pre.supplementTargetBatchId.toInt() != 0;
+    final conflict =
+        pre.conflictRows.toInt() > 0 || pre.invalidImgRows.toInt() > 0;
+    final ledger = pre.ledger;
+    final accounts = pre.accounts;
+    final photoSize = _formatBytes(pre.totalPhotoUncompressedBytes.toInt());
+    return AppCard(
+      key: const ValueKey<String>('ledger_package_summary_card'),
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s16,
+              Tokens.s16,
+              Tokens.s16,
+              Tokens.s4,
+            ),
+            child: Text(
+              s.importPreflightTargetBook(pre.bookName),
+              key: const ValueKey<String>('ledger_package_target_book'),
+              style: theme.textTheme.titleMedium?.copyWith(
+                color: theme.colorScheme.primary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
+            child: CheckboxListTile(
+              key: const ValueKey<String>('ledger_package_confirm_target'),
+              value: st.targetConfirmed,
+              onChanged: enabled
+                  ? (value) =>
+                        setState(() => st.targetConfirmed = value ?? false)
+                  : null,
+              title: Text(s.ledgerPackageConfirmTarget),
+              controlAffinity: ListTileControlAffinity.leading,
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+            ),
+          ),
+          _divider(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              Tokens.s16,
+              Tokens.s12,
+              Tokens.s16,
+              Tokens.s12,
+            ),
+            child: Text(
+              s.ledgerPackageSummary(
+                accounts?.total.toInt() ?? 0,
+                ledger?.total.toInt() ?? 0,
+                pre.totalPhotos.toInt(),
+                photoSize,
+              ),
+              key: const ValueKey<String>('ledger_package_summary'),
+              style: theme.textTheme.bodyMedium,
+            ),
+          ),
+          if (duplicate) ...<Widget>[
+            _divider(),
+            Padding(
+              key: const ValueKey<String>('ledger_package_duplicate_prompt'),
+              padding: const EdgeInsets.all(Tokens.s16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Text(
+                    s.ledgerPackageDuplicateTitle,
+                    style: theme.textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: Tokens.s4),
+                  Text(
+                    s.photoImportDuplicateExistingLine(
+                      pre.supplementTargetFileName,
+                      localMmddHhmm(pre.supplementTargetImportedAtMs.toInt()),
+                      pre.supplementTargetRowCount.toInt(),
+                    ),
+                    style: theme.textTheme.bodySmall?.copyWith(color: neutral),
+                  ),
+                  const SizedBox(height: Tokens.s8),
+                  Wrap(
+                    spacing: Tokens.s8,
+                    runSpacing: Tokens.s8,
+                    children: <Widget>[
+                      ChoiceChip(
+                        key: const ValueKey<String>(
+                          'ledger_package_duplicate_new',
+                        ),
+                        label: Text(s.ledgerPackageDuplicateNew),
+                        selected: st.duplicateChooseNew == true,
+                        onSelected: enabled
+                            ? (_) => setState(() {
+                                st.duplicateChooseNew = true;
+                              })
+                            : null,
+                      ),
+                      ChoiceChip(
+                        key: const ValueKey<String>(
+                          'ledger_package_duplicate_supplement',
+                        ),
+                        label: Text(s.ledgerPackageDuplicateSupplement),
+                        selected: st.duplicateChooseNew == false,
+                        onSelected: enabled && !conflict
+                            ? (_) => setState(() {
+                                st.duplicateChooseNew = false;
+                              })
+                            : null,
+                      ),
+                    ],
+                  ),
+                  if (conflict) ...<Widget>[
+                    const SizedBox(height: Tokens.s8),
+                    Text(
+                      s.photoSupplementConflict(
+                        pre.conflictRows.toInt(),
+                        pre.invalidImgRows.toInt(),
+                      ),
+                      key: const ValueKey<String>(
+                        'ledger_package_supplement_conflict',
+                      ),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.error,
+                      ),
+                    ),
+                    if (pre.conflictRows.toInt() > 200) ...<Widget>[
+                      const SizedBox(height: Tokens.s4),
+                      Text(
+                        s.photoImportConflictTruncated,
+                        key: const ValueKey<String>(
+                          'ledger_package_conflict_truncated',
+                        ),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: neutral,
+                        ),
+                      ),
+                    ],
+                    if (pre.conflictItems.isNotEmpty)
+                      ExpansionTile(
+                        key: const ValueKey<String>(
+                          'ledger_package_conflict_list',
+                        ),
+                        tilePadding: EdgeInsets.zero,
+                        childrenPadding: EdgeInsets.zero,
+                        title: Text(s.photoImportConflictListTitle),
+                        children: <Widget>[
+                          for (final item in pre.conflictItems.take(200))
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: Padding(
+                                padding: const EdgeInsets.only(
+                                  bottom: Tokens.s4,
+                                ),
+                                child: Text(
+                                  s.photoImportConflictRowLine(
+                                    item.dataRow.toInt(),
+                                    item.existingPhotoCount.toInt(),
+                                  ),
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: neutral,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                  ],
+                  if (st.duplicateChooseNew == false &&
+                      pre.hasAccounts) ...<Widget>[
+                    const SizedBox(height: Tokens.s8),
+                    Text(
+                      s.ledgerPackageSupplementSkipsAccounts,
+                      key: const ValueKey<String>(
+                        'ledger_package_supplement_skips_accounts',
+                      ),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: neutral,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+          if (conversion != null) ...<Widget>[
+            _divider(),
+            Padding(
+              key: const ValueKey<String>('ledger_package_conversion_card'),
+              padding: const EdgeInsets.all(Tokens.s16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    s.ledgerPackageConversionTitle,
+                    style: theme.textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: Tokens.s4),
+                  Text(
+                    s.ledgerPackageConversionLine(
+                      conversion.toolVersion,
+                      conversion.sourceKind,
+                    ),
+                    style: theme.textTheme.bodySmall?.copyWith(color: neutral),
+                  ),
+                  Text(
+                    conversion.missingFieldsDeclared.isEmpty
+                        ? s.ledgerPackageConversionNone
+                        : s.ledgerPackageConversionMissing(
+                            conversion.missingFieldsDeclared.join(', '),
+                          ),
+                    style: theme.textTheme.bodySmall?.copyWith(color: neutral),
+                  ),
+                  Text(
+                    s.ledgerPackageConversionCounts(
+                      conversion.inferredCount.toInt(),
+                      conversion.excludedRowsCount.toInt(),
+                    ),
+                    style: theme.textTheme.bodySmall?.copyWith(color: neutral),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _ledgerAccountsSection(
+    RstarStrings s,
+    _LedgerImportState st, {
+    required bool enabled,
+  }) {
+    final theme = Theme.of(context);
+    final pre = st.preflight;
+    final accounts = pre.accounts!;
+    final supplement = st.mode == PhotoImportModeDto.supplementExisting;
+    final sectionEnabled = enabled && !supplement;
+    return Column(
+      key: const ValueKey<String>('ledger_package_accounts_section'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        SectionHeader(s.ledgerPackageAccountsSection),
+        AppCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.all(Tokens.s16),
+                child: Text(
+                  s.ledgerPackageAccountsSummary(
+                    accounts.createCount.toInt(),
+                    accounts.keepCount.toInt(),
+                    accounts.updateCandidateCount.toInt(),
+                    pre.missingAccountKinds.length,
+                  ),
+                  key: const ValueKey<String>(
+                    'ledger_package_accounts_summary',
+                  ),
+                  style: theme.textTheme.bodyMedium,
+                ),
+              ),
+              for (final item in accounts.items) ...<Widget>[
+                _divider(),
+                Padding(
+                  key: ValueKey<String>(
+                    'ledger_package_account_${item.line.toInt()}',
+                  ),
+                  padding: const EdgeInsets.all(Tokens.s16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Wrap(
+                        spacing: Tokens.s8,
+                        runSpacing: Tokens.s4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: <Widget>[
+                          Text(item.name, style: theme.textTheme.bodyLarge),
+                          Text(
+                            switch (item.action) {
+                              AccountInitActionDto.create =>
+                                s.accountInitActionCreate,
+                              AccountInitActionDto.keepExisting =>
+                                s.accountInitActionKeep,
+                              AccountInitActionDto.updateCandidate =>
+                                s.accountInitActionUpdate,
+                            },
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: theme.colorScheme.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: Tokens.s4),
+                      Text(
+                        '${s.accountKindName(item.kind.toInt())} · '
+                        '${s.accountInitItemLine(item.line.toInt())}',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      if (item.action == AccountInitActionDto.updateCandidate)
+                        CheckboxListTile(
+                          key: ValueKey<String>(
+                            'ledger_package_account_update_${item.line.toInt()}',
+                          ),
+                          value: st.updateNames.contains(item.name.trim()),
+                          onChanged: sectionEnabled
+                              ? (value) => setState(() {
+                                  final name = item.name.trim();
+                                  if (value == true) {
+                                    st.updateNames.add(name);
+                                  } else {
+                                    st.updateNames.remove(name);
+                                  }
+                                })
+                              : null,
+                          title: Text(s.ledgerPackageAccountUpdate),
+                          controlAffinity: ListTileControlAffinity.leading,
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+              for (final missing in pre.missingAccountKinds) ...<Widget>[
+                _divider(),
+                Padding(
+                  key: ValueKey<String>(
+                    'ledger_package_missing_kind_${missing.line.toInt()}',
+                  ),
+                  padding: const EdgeInsets.all(Tokens.s16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Text(
+                        s.ledgerPackageAccountKindPrompt(missing.name),
+                        style: theme.textTheme.bodyMedium,
+                      ),
+                      const SizedBox(height: Tokens.s8),
+                      DropdownButton<int>(
+                        key: ValueKey<String>(
+                          'ledger_package_account_kind_${missing.line.toInt()}',
+                        ),
+                        value: st.accountKinds[missing.name.trim()],
+                        isExpanded: true,
+                        hint: Text(s.importMissingAccountType),
+                        onChanged: sectionEnabled
+                            ? (value) {
+                                if (value == null) return;
+                                setState(() {
+                                  st.accountKinds[missing.name.trim()] = value;
+                                });
+                              }
+                            : null,
+                        items: <DropdownMenuItem<int>>[
+                          for (var kind = 0; kind < 8; kind++)
+                            DropdownMenuItem<int>(
+                              value: kind,
+                              child: Text(s.accountKindName(kind)),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _ledgerLedgerSection(
+    RstarStrings s,
+    _LedgerImportState st, {
+    required bool enabled,
+  }) {
+    final theme = Theme.of(context);
+    final pre = st.preflight.ledger!;
+    final neutral = theme.colorScheme.onSurfaceVariant;
+    final mandatoryIndexes = <int>[];
+    final mandatoryLines = <int>{};
+    for (var i = 0; i < pre.groups.length; i++) {
+      final group = pre.groups[i];
+      if (!group.hasInvalidLine) continue;
+      mandatoryIndexes.add(i);
+      for (final line in group.lines) {
+        mandatoryLines.add(line.toInt());
+      }
+    }
+    final standalone = pre.issues
+        .where((issue) => !mandatoryLines.contains(issue.line.toInt()))
+        .toList();
+    final hasBadRows =
+        pre.invalidRows.toInt() > 0 ||
+        mandatoryIndexes.isNotEmpty ||
+        standalone.isNotEmpty;
+    return Column(
+      key: const ValueKey<String>('ledger_package_ledger_section'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        SectionHeader(s.ledgerPackageLedgerSection),
+        AppCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.all(Tokens.s16),
+                child: Text(
+                  s.ledgerPackageLedgerSummary(
+                    pre.validRows.toInt(),
+                    pre.needsMappingRows.toInt(),
+                    pre.invalidRows.toInt(),
+                  ),
+                  key: const ValueKey<String>('ledger_package_ledger_summary'),
+                  style: theme.textTheme.bodyMedium,
+                ),
+              ),
+              if (st.preflight.dateOnlyRows.toInt() > 0) ...<Widget>[
+                _divider(),
+                Padding(
+                  padding: const EdgeInsets.all(Tokens.s16),
+                  child: Text(
+                    s.ledgerPackageDateOnlyHint(
+                      st.preflight.dateOnlyRows.toInt(),
+                    ),
+                    key: const ValueKey<String>('ledger_package_date_only'),
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.tertiary,
+                    ),
+                  ),
+                ),
+              ],
+              if (pre.issuesTruncated) ...<Widget>[
+                _divider(),
+                Padding(
+                  padding: const EdgeInsets.all(Tokens.s16),
+                  child: Text(
+                    s.ledgerPackageInvalidTruncated,
+                    key: const ValueKey<String>(
+                      'ledger_package_invalid_truncated',
+                    ),
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
+                  ),
+                ),
+              ],
+              if (hasBadRows && !pre.issuesTruncated) ...<Widget>[
+                _divider(),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    Tokens.s16,
+                    Tokens.s12,
+                    Tokens.s16,
+                    Tokens.s4,
+                  ),
+                  child: Text(
+                    s.importIssuesTitle(pre.invalidRows.toInt()),
+                    style: theme.textTheme.titleSmall,
+                  ),
+                ),
+                for (final index in mandatoryIndexes)
+                  CheckboxListTile(
+                    key: ValueKey<String>('ledger_package_skip_group_$index'),
+                    value: st.skippedGroupKeys.contains(index),
+                    onChanged: enabled
+                        ? (value) => setState(() {
+                            if (value == true) {
+                              st.skippedGroupKeys.add(index);
+                            } else {
+                              st.skippedGroupKeys.remove(index);
+                            }
+                          })
+                        : null,
+                    title: Text(
+                      s.ledgerPackageInvalidGroup(
+                        index + 1,
+                        pre.groups[index].lines
+                            .map((line) => line.toInt().toString())
+                            .join(', '),
+                      ),
+                    ),
+                    controlAffinity: ListTileControlAffinity.leading,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: Tokens.s16,
+                    ),
+                    dense: true,
+                  ),
+                for (final issue in standalone)
+                  CheckboxListTile(
+                    key: ValueKey<String>(
+                      'ledger_package_skip_line_${issue.line.toInt()}',
+                    ),
+                    value: st.skippedIssueLines.contains(issue.line.toInt()),
+                    onChanged: enabled
+                        ? (value) => setState(() {
+                            final line = issue.line.toInt();
+                            if (value == true) {
+                              st.skippedIssueLines.add(line);
+                            } else {
+                              st.skippedIssueLines.remove(line);
+                            }
+                          })
+                        : null,
+                    title: Text(
+                      s.importIssueLine(
+                        issue.line.toInt(),
+                        s.csvRowIssueText(
+                          issue.code.isNotEmpty ? issue.code : issue.reason,
+                        ),
+                      ),
+                    ),
+                    controlAffinity: ListTileControlAffinity.leading,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: Tokens.s16,
+                    ),
+                    dense: true,
+                  ),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: Tokens.s8),
+                    child: TextButton(
+                      key: const ValueKey<String>('ledger_package_skip_all'),
+                      onPressed: enabled
+                          ? () => setState(() {
+                              st.skippedGroupKeys.addAll(mandatoryIndexes);
+                              for (final issue in standalone) {
+                                st.skippedIssueLines.add(issue.line.toInt());
+                              }
+                            })
+                          : null,
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(0, Tokens.touchTarget),
+                      ),
+                      child: Text(s.ledgerPackageSkipAllInvalid),
+                    ),
+                  ),
+                ),
+              ],
+              if (pre.missingItemsTruncated) ...<Widget>[
+                _divider(),
+                Padding(
+                  padding: const EdgeInsets.all(Tokens.s16),
+                  child: Text(
+                    s.ledgerPackageErrTooManyMissingItems,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
+                  ),
+                ),
+              ],
+              if (pre.missingItems.isNotEmpty &&
+                  !pre.missingItemsTruncated) ...[
+                _divider(),
+                Padding(
+                  padding: const EdgeInsets.all(Tokens.s16),
+                  child: Text(
+                    s.ledgerPackageMissingItemsTitle,
+                    style: theme.textTheme.titleSmall,
+                  ),
+                ),
+                for (var i = 0; i < st.missingChoices.length; i++)
+                  _ledgerMissingItemCard(s, st, i, enabled),
+              ],
+              if (st.blankChoices.isNotEmpty) ...<Widget>[
+                _divider(),
+                Padding(
+                  padding: const EdgeInsets.all(Tokens.s16),
+                  child: Text(
+                    s.ledgerPackageBlankFieldsTitle,
+                    style: theme.textTheme.titleSmall,
+                  ),
+                ),
+                for (var i = 0; i < st.blankChoices.length; i++)
+                  _ledgerBlankFieldCard(s, st, i, enabled),
+              ],
+              if (pre.invalidRows.toInt() == 0 &&
+                  pre.needsMappingRows.toInt() == 0 &&
+                  pre.missingItems.isEmpty &&
+                  st.blankChoices.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(Tokens.s16),
+                  child: Text(
+                    pre.validRows.toInt() > 0
+                        ? s.importPreflightValid(pre.validRows.toInt())
+                        : s.ledgerPackageErrNoValidRows,
+                    style: theme.textTheme.bodySmall?.copyWith(color: neutral),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _ledgerMissingItemCard(
+    RstarStrings s,
+    _LedgerImportState st,
+    int index,
+    bool enabled,
   ) {
     final theme = Theme.of(context);
+    final choice = st.missingChoices[index];
+    final item = choice.item;
+    final canMap = item.candidates.isNotEmpty;
+    final canCreate = item.kind != 'currency' && !item.ambiguous;
+    final error = _ledgerMissingError(s, st, index);
+    return Padding(
+      key: ValueKey<String>('ledger_package_missing_item_$index'),
+      padding: const EdgeInsets.fromLTRB(
+        Tokens.s16,
+        Tokens.s4,
+        Tokens.s16,
+        Tokens.s16,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(
+            s.importMissingItemTitle(
+              s.importMissingKindName(item.kind),
+              item.name,
+            ),
+            style: theme.textTheme.bodyLarge,
+          ),
+          if (item.ambiguous)
+            Padding(
+              padding: const EdgeInsets.only(top: Tokens.s4),
+              child: Text(
+                s.importMissingAmbiguousHint,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          if (item.kind == 'currency')
+            Padding(
+              padding: const EdgeInsets.only(top: Tokens.s4),
+              child: Text(
+                s.importMissingCurrencyHint,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          const SizedBox(height: Tokens.s8),
+          Wrap(
+            spacing: Tokens.s8,
+            runSpacing: Tokens.s4,
+            children: <Widget>[
+              ChoiceChip(
+                key: ValueKey<String>('ledger_package_missing_map_$index'),
+                label: Text(s.importMissingActionMap),
+                selected: choice.action == 'map_existing',
+                onSelected: enabled && canMap
+                    ? (selected) => setState(() {
+                        choice.action = selected ? 'map_existing' : null;
+                      })
+                    : null,
+              ),
+              ChoiceChip(
+                key: ValueKey<String>('ledger_package_missing_create_$index'),
+                label: Text(s.importMissingActionCreate),
+                selected: choice.action == 'create',
+                onSelected: enabled && canCreate
+                    ? (selected) => setState(() {
+                        choice.action = selected ? 'create' : null;
+                      })
+                    : null,
+              ),
+            ],
+          ),
+          if (choice.action == 'map_existing') ...<Widget>[
+            const SizedBox(height: Tokens.s4),
+            AbsorbPointer(
+              absorbing: !enabled,
+              child: RadioGroup<int>(
+                groupValue: choice.candidateId ?? 0,
+                onChanged: (value) {
+                  if (!enabled) return;
+                  setState(() {
+                    choice.candidateId = value == null || value == 0
+                        ? null
+                        : value;
+                  });
+                },
+                child: Column(
+                  children: <Widget>[
+                    for (final candidate in item.candidates)
+                      RadioListTile<int>(
+                        key: ValueKey<String>(
+                          'ledger_package_missing_candidate_'
+                          '${index}_${candidate.id.toInt()}',
+                        ),
+                        value: candidate.id.toInt(),
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(candidate.name),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          if (choice.action == 'create') ...<Widget>[
+            const SizedBox(height: Tokens.s8),
+            TextField(
+              key: ValueKey<String>('ledger_package_missing_name_$index'),
+              controller: choice.nameController,
+              enabled: enabled,
+              decoration: InputDecoration(
+                labelText: s.importMissingCreateName,
+                errorText: choice.action == 'create' ? error : null,
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            if (item.kind == 'account') ...<Widget>[
+              const SizedBox(height: Tokens.s8),
+              DropdownButton<int>(
+                key: ValueKey<String>(
+                  'ledger_package_missing_account_type_$index',
+                ),
+                value: choice.accountType,
+                isExpanded: true,
+                onChanged: enabled
+                    ? (value) => setState(() {
+                        if (value != null) choice.accountType = value;
+                      })
+                    : null,
+                items: <DropdownMenuItem<int>>[
+                  for (var kind = 0; kind < 8; kind++)
+                    DropdownMenuItem<int>(
+                      value: kind,
+                      child: Text(s.accountKindName(kind)),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _ledgerBlankFieldCard(
+    RstarStrings s,
+    _LedgerImportState st,
+    int index,
+    bool enabled,
+  ) {
+    final theme = Theme.of(context);
+    final choice = st.blankChoices[index];
+    final item = choice.item;
+    final isAccount = item.kind == 'account';
+    final title = isAccount
+        ? s.ledgerPackageBlankAccountTitle(item.affectedRows.toInt())
+        : s.ledgerPackageBlankGroupTitle(item.affectedRows.toInt());
+    final options = isAccount
+        ? st.accounts
+              .map((account) => (account.id.toInt(), account.name))
+              .toList(growable: false)
+        : (st.groups[item.detailType.toInt()] ?? const <CategoryGroupDto>[])
+              .map((group) => (group.id.toInt(), group.name))
+              .toList(growable: false);
+    return Padding(
+      key: ValueKey<String>('ledger_package_blank_$index'),
+      padding: const EdgeInsets.fromLTRB(
+        Tokens.s16,
+        Tokens.s4,
+        Tokens.s16,
+        Tokens.s16,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(title, style: theme.textTheme.bodyLarge),
+          if (item.sampleLines.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: Tokens.s4),
+              child: Text(
+                s.ledgerPackageBlankSamples(
+                  item.sampleLines
+                      .map((line) => line.toInt().toString())
+                      .join(', '),
+                ),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          const SizedBox(height: Tokens.s8),
+          Wrap(
+            spacing: Tokens.s8,
+            runSpacing: Tokens.s4,
+            children: <Widget>[
+              ChoiceChip(
+                key: ValueKey<String>('ledger_package_blank_map_$index'),
+                label: Text(s.ledgerPackageActionMap),
+                selected: choice.action == 'map_existing',
+                onSelected: enabled
+                    ? (selected) => setState(() {
+                        choice.action = selected ? 'map_existing' : null;
+                      })
+                    : null,
+              ),
+              ChoiceChip(
+                key: ValueKey<String>('ledger_package_blank_create_$index'),
+                label: Text(s.ledgerPackageActionCreate),
+                selected: choice.action == 'create',
+                onSelected: enabled
+                    ? (selected) => setState(() {
+                        choice.action = selected ? 'create' : null;
+                      })
+                    : null,
+              ),
+              ChoiceChip(
+                key: ValueKey<String>('ledger_package_blank_skip_$index'),
+                label: Text(s.ledgerPackageActionSkip),
+                selected: choice.action == 'skip',
+                onSelected: enabled
+                    ? (selected) => setState(() {
+                        choice.action = selected ? 'skip' : null;
+                      })
+                    : null,
+              ),
+            ],
+          ),
+          if (choice.action == 'map_existing') ...<Widget>[
+            const SizedBox(height: Tokens.s4),
+            if (options.isEmpty)
+              Text(
+                s.ledgerPackageNoExistingOptions,
+                key: ValueKey<String>('ledger_package_blank_no_options_$index'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
+              )
+            else
+              AbsorbPointer(
+                absorbing: !enabled,
+                child: RadioGroup<int>(
+                  groupValue: choice.existingId ?? 0,
+                  onChanged: (value) {
+                    if (!enabled) return;
+                    setState(() {
+                      choice.existingId = value == null || value == 0
+                          ? null
+                          : value;
+                    });
+                  },
+                  child: Column(
+                    children: <Widget>[
+                      for (final option in options)
+                        RadioListTile<int>(
+                          key: ValueKey<String>(
+                            'ledger_package_blank_option_'
+                            '${index}_${option.$1}',
+                          ),
+                          value: option.$1,
+                          title: Text(option.$2),
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+          if (choice.action == 'create') ...<Widget>[
+            const SizedBox(height: Tokens.s8),
+            TextField(
+              key: ValueKey<String>('ledger_package_blank_name_$index'),
+              controller: choice.nameController,
+              enabled: enabled,
+              decoration: InputDecoration(
+                labelText: s.ledgerPackageCreateName,
+                errorText: _ledgerBlankHandled(st)
+                    ? null
+                    : s.ledgerPackageMissingUnresolved,
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            if (isAccount) ...<Widget>[
+              const SizedBox(height: Tokens.s8),
+              DropdownButton<int>(
+                key: ValueKey<String>(
+                  'ledger_package_blank_account_type_$index',
+                ),
+                value: choice.accountType,
+                isExpanded: true,
+                onChanged: enabled
+                    ? (value) => setState(() {
+                        if (value != null) choice.accountType = value;
+                      })
+                    : null,
+                items: <DropdownMenuItem<int>>[
+                  for (var kind = 0; kind < 8; kind++)
+                    DropdownMenuItem<int>(
+                      value: kind,
+                      child: Text(s.accountKindName(kind)),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _ledgerPhotosSection(RstarStrings s, _LedgerImportState st) {
+    final theme = Theme.of(context);
+    final pre = st.preflight;
+    final required = pre.requiredImportBytes.toInt();
+    final available = st.availableBytes;
+    final spaceOk =
+        required <= 0 || (available != null && available >= required);
+    final availableText = available == null
+        ? s.ledgerPackageUnknownSize
+        : _formatBytes(available);
+    return Column(
+      key: const ValueKey<String>('ledger_package_photos_section'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        SectionHeader(s.ledgerPackagePhotosSection),
+        AppCard(
+          padding: const EdgeInsets.all(Tokens.s16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                s.ledgerPackagePhotosLine(
+                  pre.totalPhotos.toInt(),
+                  _formatBytes(pre.totalPhotoUncompressedBytes.toInt()),
+                ),
+                key: const ValueKey<String>('ledger_package_photos_summary'),
+                style: theme.textTheme.bodyMedium,
+              ),
+              const SizedBox(height: Tokens.s4),
+              Text(
+                spaceOk
+                    ? s.ledgerPackageSpaceOk(
+                        availableText,
+                        _formatBytes(required),
+                      )
+                    : s.ledgerPackageSpaceInsufficient(
+                        availableText,
+                        _formatBytes(required),
+                      ),
+                key: const ValueKey<String>('ledger_package_space'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: spaceOk
+                      ? theme.colorScheme.onSurfaceVariant
+                      : theme.colorScheme.error,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _ledgerImportProgressCard(RstarStrings s, _LedgerImportState st) {
+    final theme = Theme.of(context);
+    final progress = st.progress!;
     final stateText = switch (progress.state) {
-      PhotoImportStateDto.running => s.photoImportRunning,
-      PhotoImportStateDto.canceling => s.photoImportCanceling,
-      PhotoImportStateDto.finalizing => s.photoImportFinalizing,
-      PhotoImportStateDto.done => s.photoImportDoneState,
-      PhotoImportStateDto.failed => s.photoImportFailedState,
-      PhotoImportStateDto.canceled => s.photoImportCanceled,
+      PhotoImportStateDto.running => s.ledgerPackageRunning,
+      PhotoImportStateDto.canceling => s.ledgerPackageCanceling,
+      PhotoImportStateDto.finalizing => s.ledgerPackageFinalizing,
+      PhotoImportStateDto.done => s.ledgerPackageResultTitle,
+      PhotoImportStateDto.failed => s.ledgerPackageErrInternalError,
+      PhotoImportStateDto.canceled => s.ledgerPackageCanceled,
     };
-    final canCancel = progress.state == PhotoImportStateDto.running;
-    final showCancel =
+    final running =
         progress.state == PhotoImportStateDto.running ||
         progress.state == PhotoImportStateDto.canceling ||
         progress.state == PhotoImportStateDto.finalizing;
@@ -5028,14 +6290,13 @@ class _ImportExportPageState extends State<ImportExportPage> {
     final totalRows = progress.totalRows.toInt();
     final processedRows = progress.processedRows.toInt();
     return AppCard(
+      key: const ValueKey<String>('ledger_package_import_progress'),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Row(
             children: <Widget>[
-              if (progress.state == PhotoImportStateDto.running ||
-                  progress.state == PhotoImportStateDto.canceling ||
-                  progress.state == PhotoImportStateDto.finalizing)
+              if (running)
                 const SizedBox(
                   width: Tokens.iconMd,
                   height: Tokens.iconMd,
@@ -5045,15 +6306,11 @@ class _ImportExportPageState extends State<ImportExportPage> {
                 Icon(
                   progress.state == PhotoImportStateDto.done
                       ? Icons.check_circle_outline
-                      : progress.state == PhotoImportStateDto.canceled
-                      ? Icons.cancel_outlined
-                      : Icons.error_outline,
+                      : Icons.info_outline,
                   size: Tokens.iconMd,
                 ),
               const SizedBox(width: Tokens.s12),
-              Expanded(
-                child: Text(stateText, style: theme.textTheme.bodyMedium),
-              ),
+              Expanded(child: Text(stateText)),
             ],
           ),
           if (totalPhotos > 0) ...<Widget>[
@@ -5063,28 +6320,31 @@ class _ImportExportPageState extends State<ImportExportPage> {
             ),
             const SizedBox(height: Tokens.s4),
             Text(
-              s.photoImportProgressPhotos(processedPhotos, totalPhotos),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
+              s.ledgerPackageProgressPhotos(processedPhotos, totalPhotos),
+              style: theme.textTheme.bodySmall,
             ),
           ],
-          if (totalRows > 0)
-            Padding(
-              padding: const EdgeInsets.only(top: Tokens.s4),
-              child: Text(
-                s.photoImportProgressRows(processedRows, totalRows),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
+          if (totalRows > 0) ...<Widget>[
+            const SizedBox(height: Tokens.s4),
+            Text(
+              s.ledgerPackageProgressRows(processedRows, totalRows),
+              style: theme.textTheme.bodySmall,
             ),
-          if (showCancel)
+          ],
+          if (running)
             Align(
               alignment: Alignment.centerRight,
               child: TextButton(
-                onPressed: canCancel ? _cancelPhotoImport : null,
-                child: Text(s.photoImportCancel),
+                key: const ValueKey<String>('ledger_package_cancel_session'),
+                onPressed:
+                    progress.state == PhotoImportStateDto.running &&
+                        !st.canceling
+                    ? _cancelLedgerImportSession
+                    : null,
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(0, Tokens.touchTarget),
+                ),
+                child: Text(s.ledgerPackageCancelImport),
               ),
             ),
         ],
@@ -5092,21 +6352,164 @@ class _ImportExportPageState extends State<ImportExportPage> {
     );
   }
 
-  Widget _photoExportProgressCard(
+  Widget _ledgerImportResultCard(
     RstarStrings s,
-    PhotoExportProgressDto progress,
+    LedgerPackageImportReportDto report,
+  ) {
+    final theme = Theme.of(context);
+    final name = _ledgerImportResultName;
+    final isSupplement = report.mode == PhotoImportModeDto.supplementExisting;
+    final ledger = report.ledgerReport;
+    final undone =
+        _ledgerImportUndoneSupplementId == report.supplementId.toInt();
+    final createdLine = s.importCreatedSummary(
+      report.createdAccounts.toInt(),
+      report.createdGroups.toInt(),
+      report.createdCategories.toInt(),
+      report.createdMembers.toInt(),
+    );
+    return AppCard(
+      key: const ValueKey<String>('ledger_package_import_result'),
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.all(Tokens.s16),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Icon(
+                  Icons.check_circle_outline,
+                  size: Tokens.iconMd,
+                  color: theme.colorScheme.primary,
+                ),
+                const SizedBox(width: Tokens.s8),
+                Expanded(
+                  child: Text(
+                    s.ledgerPackageResultTitle,
+                    style: theme.textTheme.titleSmall,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (name != null) ...<Widget>[
+            _divider(),
+            _kvRow(s.importResultFile, name),
+          ],
+          _divider(),
+          _kvRow(
+            s.ledgerPackageResultAccounts(
+              report.accountsCreated.toInt(),
+              report.accountsUpdated.toInt(),
+              report.accountsKept.toInt(),
+            ),
+            '',
+          ),
+          if (ledger != null) ...<Widget>[
+            _divider(),
+            _kvRow(
+              s.ledgerPackageResultEntries(
+                ledger.imported.toInt(),
+                ledger.skipped.toInt(),
+              ),
+              '',
+            ),
+          ],
+          if (!isSupplement && ledger == null) ...<Widget>[
+            _divider(),
+            _kvRow(s.ledgerPackageResultAccountsOnly, ''),
+          ],
+          _divider(),
+          _kvRow(
+            s.ledgerPackageResultPhotos(
+              report.photosLinked.toInt(),
+              report.photosWritten.toInt(),
+              report.photosReused.toInt(),
+            ),
+            '',
+          ),
+          if (isSupplement) ...<Widget>[
+            _divider(),
+            _kvRow(
+              s.ledgerPackageResultSupplement(
+                report.affectedRows.toInt(),
+                report.supplementedBatchId.toInt(),
+              ),
+              '',
+            ),
+          ],
+          if (createdLine.isNotEmpty) ...<Widget>[
+            _divider(),
+            _kvRow(createdLine, ''),
+          ],
+          if (!isSupplement) ...<Widget>[
+            _divider(),
+            Padding(
+              padding: const EdgeInsets.all(Tokens.s16),
+              child: Text(
+                s.ledgerPackageUndoKeepsAccounts,
+                key: const ValueKey<String>(
+                  'ledger_package_undo_keeps_accounts',
+                ),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ],
+          if (isSupplement && report.supplementId.toInt() > 0) ...<Widget>[
+            _divider(),
+            Padding(
+              padding: const EdgeInsets.all(Tokens.s16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  if (_ledgerImportUndoMessage != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: Tokens.s8),
+                      child: Text(_ledgerImportUndoMessage!),
+                    ),
+                  if (!undone)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: FilledButton.tonal(
+                        key: const ValueKey<String>(
+                          'ledger_package_undo_supplement',
+                        ),
+                        onPressed: _busy
+                            ? null
+                            : () => _confirmLedgerSupplementUndo(
+                                report.supplementId.toInt(),
+                                report.affectedRows.toInt(),
+                              ),
+                        child: Text(s.photoImportSupplementUndoButton),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _ledgerExportProgressCard(
+    RstarStrings s,
+    LedgerPackageExportProgressDto progress,
   ) {
     final theme = Theme.of(context);
     final stateText = switch (progress.state) {
-      PhotoExportStateDto.running => s.photoExportRunning,
-      PhotoExportStateDto.canceling => s.photoExportCanceling,
-      PhotoExportStateDto.finalizing => s.photoExportFinalizing,
-      PhotoExportStateDto.done => s.photoImportDoneState,
-      PhotoExportStateDto.failed => s.photoImportFailedState,
-      PhotoExportStateDto.canceled => s.photoExportCanceled,
+      PhotoExportStateDto.running => s.ledgerPackageExportRunning,
+      PhotoExportStateDto.canceling => s.ledgerPackageExportCanceling,
+      PhotoExportStateDto.finalizing => s.ledgerPackageExportFinalizing,
+      PhotoExportStateDto.done => s.ledgerPackageExportResultTitle,
+      PhotoExportStateDto.failed => s.ledgerPackageErrInternalError,
+      PhotoExportStateDto.canceled => s.ledgerPackageExportCanceled,
     };
-    final canCancel = progress.state == PhotoExportStateDto.running;
-    final showCancel =
+    final running =
         progress.state == PhotoExportStateDto.running ||
         progress.state == PhotoExportStateDto.canceling ||
         progress.state == PhotoExportStateDto.finalizing;
@@ -5115,14 +6518,13 @@ class _ImportExportPageState extends State<ImportExportPage> {
     final totalRows = progress.totalRows.toInt();
     final processedRows = progress.processedRows.toInt();
     return AppCard(
+      key: const ValueKey<String>('ledger_package_export_progress'),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Row(
             children: <Widget>[
-              if (progress.state == PhotoExportStateDto.running ||
-                  progress.state == PhotoExportStateDto.canceling ||
-                  progress.state == PhotoExportStateDto.finalizing)
+              if (running)
                 const SizedBox(
                   width: Tokens.iconMd,
                   height: Tokens.iconMd,
@@ -5132,15 +6534,11 @@ class _ImportExportPageState extends State<ImportExportPage> {
                 Icon(
                   progress.state == PhotoExportStateDto.done
                       ? Icons.check_circle_outline
-                      : progress.state == PhotoExportStateDto.canceled
-                      ? Icons.cancel_outlined
-                      : Icons.error_outline,
+                      : Icons.info_outline,
                   size: Tokens.iconMd,
                 ),
               const SizedBox(width: Tokens.s12),
-              Expanded(
-                child: Text(stateText, style: theme.textTheme.bodyMedium),
-              ),
+              Expanded(child: Text(stateText)),
             ],
           ),
           if (totalPhotos > 0) ...<Widget>[
@@ -5150,28 +6548,29 @@ class _ImportExportPageState extends State<ImportExportPage> {
             ),
             const SizedBox(height: Tokens.s4),
             Text(
-              s.photoExportProgressPhotos(processedPhotos, totalPhotos),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
+              s.ledgerPackageExportProgressPhotos(processedPhotos, totalPhotos),
+              style: theme.textTheme.bodySmall,
             ),
           ],
-          if (totalRows > 0)
-            Padding(
-              padding: const EdgeInsets.only(top: Tokens.s4),
-              child: Text(
-                s.photoExportProgressRows(processedRows, totalRows),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
+          if (totalRows > 0) ...<Widget>[
+            const SizedBox(height: Tokens.s4),
+            Text(
+              s.ledgerPackageExportProgressRows(processedRows, totalRows),
+              style: theme.textTheme.bodySmall,
             ),
-          if (showCancel)
+          ],
+          if (running)
             Align(
               alignment: Alignment.centerRight,
               child: TextButton(
-                onPressed: canCancel ? _cancelPhotoExport : null,
-                child: Text(s.photoExportCancel),
+                key: const ValueKey<String>('ledger_package_export_cancel'),
+                onPressed: progress.state == PhotoExportStateDto.running
+                    ? _cancelLedgerExportSession
+                    : null,
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(0, Tokens.touchTarget),
+                ),
+                child: Text(s.ledgerPackageExportCancel),
               ),
             ),
         ],
@@ -5179,204 +6578,16 @@ class _ImportExportPageState extends State<ImportExportPage> {
     );
   }
 
-  Widget _photoImportResultCard(RstarStrings s, PhotoImportReportDto report) {
-    final theme = Theme.of(context);
-    final isSupplement = report.mode == PhotoImportModeDto.supplementExisting;
-    final imported = report.imported.toInt();
-    final skipped = report.skipped.toInt();
-    final partial = !isSupplement && imported > 0 && skipped > 0;
-    final mainText = isSupplement
-        ? s.photoImportSupplementResult(
-            report.affectedRows.toInt(),
-            report.photosLinked.toInt(),
-          )
-        : imported == 0
-        ? s.photoImportNothingImported(skipped)
-        : skipped > 0
-        ? s.photoImportPartialSuccess(imported, skipped)
-        : s.photoImportFullSuccess(imported);
-    final target = _photoImportTarget;
-    final undone =
-        _photoImportUndoneSupplementId == report.supplementId.toInt();
-    return Column(
-      children: <Widget>[
-        AppCard(
-          padding: EdgeInsets.zero,
-          child: Column(
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.all(Tokens.s16),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Icon(
-                      partial || (isSupplement && skipped > 0)
-                          ? Icons.warning_amber_outlined
-                          : Icons.check_circle_outline,
-                      size: Tokens.iconMd,
-                      color: partial || (isSupplement && skipped > 0)
-                          ? theme.colorScheme.tertiary
-                          : theme.colorScheme.primary,
-                    ),
-                    const SizedBox(width: Tokens.s8),
-                    Expanded(
-                      child: Text(
-                        isSupplement
-                            ? s.photoImportSupplementDoneTitle
-                            : mainText,
-                        style: theme.textTheme.titleSmall,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (_photoImportSourceName != null) ...<Widget>[
-                _divider(),
-                _kvRow(s.importResultFile, _photoImportSourceName!),
-              ],
-              if (isSupplement) ...<Widget>[
-                _divider(),
-                _kvRow(mainText, ''),
-                if (target != null) ...<Widget>[
-                  _divider(),
-                  _kvRow(
-                    s.photoImportSupplementTargetMeta(
-                      target.fileName,
-                      localMmddHhmm(target.importedAtMs),
-                      target.rowCount,
-                    ),
-                    '',
-                  ),
-                ],
-              ] else ...<Widget>[
-                _divider(),
-                _kvRow(s.importTotalRows(report.total.toInt()), ''),
-                _divider(),
-                _kvRow(s.importImportedRows(imported), ''),
-                _divider(),
-                _kvRow(s.importSkippedRows(skipped), ''),
-              ],
-              _divider(),
-              _kvRow(
-                s.photoImportPhotosLinked(
-                  report.photosLinked.toInt(),
-                  report.photosWritten.toInt(),
-                  report.photosReused.toInt(),
-                ),
-                '',
-              ),
-              if (report.issues.isNotEmpty) ...<Widget>[
-                _divider(),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    Tokens.s16,
-                    Tokens.s8,
-                    Tokens.s16,
-                    Tokens.s4,
-                  ),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      s.importIssuesTitle(report.issues.length),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.error,
-                      ),
-                    ),
-                  ),
-                ),
-                for (final issue in report.issues)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      Tokens.s16,
-                      Tokens.s4,
-                      Tokens.s16,
-                      Tokens.s4,
-                    ),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        s.importIssueLine(
-                          issue.line.toInt(),
-                          s.csvRowIssueText(
-                            issue.code.isNotEmpty ? issue.code : issue.reason,
-                          ),
-                        ),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                  ),
-              ] else if (skipped > 0)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    Tokens.s16,
-                    Tokens.s8,
-                    Tokens.s16,
-                    Tokens.s12,
-                  ),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      s.importRowDetailsUnavailable,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        if (isSupplement && report.supplementId.toInt() != 0) ...<Widget>[
-          const SizedBox(height: Tokens.s8),
-          AppCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                if (_photoImportUndoMessage != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: Tokens.s8),
-                    child: Text(
-                      _photoImportUndoMessage!,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: undone
-                            ? theme.colorScheme.onSurfaceVariant
-                            : theme.colorScheme.error,
-                      ),
-                    ),
-                  ),
-                if (!undone)
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: FilledButton.tonal(
-                      onPressed: _busy
-                          ? null
-                          : () => _confirmUndoSupplement(
-                              report.supplementId.toInt(),
-                              report.affectedRows.toInt(),
-                            ),
-                      child: Text(s.photoImportSupplementUndoButton),
-                    ),
-                  ),
-                if (_photoImportDiagnostic != null)
-                  _DiagnosticsExpansion(
-                    title: s.photoDiagnosticsTitle,
-                    code: _photoImportDiagnostic!,
-                  ),
-              ],
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-
-  Widget _photoExportSkippedSection(
+  Widget _ledgerExportSkippedSection(
     RstarStrings s,
-    PhotoExportReportDto report,
+    LedgerPackageExportReportDto report,
   ) {
     final theme = Theme.of(context);
+    final hasSkipped =
+        report.missingPhotos.isNotEmpty ||
+        report.unsupportedPhotos.isNotEmpty ||
+        report.invalidRefs.isNotEmpty;
+    if (!hasSkipped) return const SizedBox.shrink();
     Widget group(String title, List<PhotoExportSkippedPhotoDto> items) {
       if (items.isEmpty) return const SizedBox.shrink();
       return Padding(
@@ -5396,7 +6607,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
               ),
             ),
             const SizedBox(height: Tokens.s4),
-            for (final item in items)
+            for (final item in items.take(200))
               Padding(
                 padding: const EdgeInsets.only(bottom: Tokens.s4),
                 child: Text(
@@ -5412,12 +6623,13 @@ class _ImportExportPageState extends State<ImportExportPage> {
     }
 
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
+        _divider(),
         Padding(
           padding: const EdgeInsets.fromLTRB(
             Tokens.s16,
-            Tokens.s16,
+            Tokens.s12,
             Tokens.s16,
             0,
           ),
@@ -5427,51 +6639,50 @@ class _ImportExportPageState extends State<ImportExportPage> {
           ),
         ),
         group(
-          s.photoExportMissingTitle(report.missingPhotos.length),
+          s.ledgerPackageExportMissingTitle(report.missingPhotos.length),
           report.missingPhotos,
         ),
         group(
-          s.photoExportUnsupportedTitle(report.unsupportedPhotos.length),
+          s.ledgerPackageExportUnsupportedTitle(
+            report.unsupportedPhotos.length,
+          ),
           report.unsupportedPhotos,
         ),
         group(
-          s.photoExportInvalidTitle(report.invalidRefs.length),
+          s.ledgerPackageExportInvalidTitle(report.invalidRefs.length),
           report.invalidRefs,
         ),
-        _divider(),
       ],
     );
   }
 
-  Widget _photoExportResultCard(RstarStrings s, PhotoExportReportDto report) {
+  Widget _ledgerExportResultCard(
+    RstarStrings s,
+    LedgerPackageExportReportDto report,
+  ) {
     final theme = Theme.of(context);
-    final probe = _photoExportProbe;
-    if (probe == null) return const SizedBox.shrink();
+    final saved = _ledgerExportSaved;
     final skipped =
         report.photosSkippedMissing.toInt() +
         report.photosSkippedUnsupported.toInt() +
         report.photosSkippedInvalid.toInt();
-    final hasSkipped = skipped > 0;
-    final partial = report.photosIncluded.toInt() > 0 && hasSkipped;
-    final mainText = photoExportResultText(report, probe, s);
-    final saved = _photoExportSaved;
     return AppCard(
+      key: const ValueKey<String>('ledger_package_export_result'),
       padding: EdgeInsets.zero,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          if (hasSkipped) _photoExportSkippedSection(s, report),
           Padding(
             padding: const EdgeInsets.all(Tokens.s16),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Icon(
-                  hasSkipped
+                  skipped > 0
                       ? Icons.warning_amber_outlined
                       : Icons.check_circle_outline,
                   size: Tokens.iconMd,
-                  color: hasSkipped
+                  color: skipped > 0
                       ? theme.colorScheme.tertiary
                       : theme.colorScheme.primary,
                 ),
@@ -5480,17 +6691,18 @@ class _ImportExportPageState extends State<ImportExportPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      Text(mainText, style: theme.textTheme.titleSmall),
-                      if (partial)
-                        Padding(
-                          padding: const EdgeInsets.only(top: Tokens.s4),
-                          child: Text(
-                            s.photoExportPartialNote,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
+                      Text(
+                        s.ledgerPackageExportResultTitle,
+                        style: theme.textTheme.titleSmall,
+                      ),
+                      const SizedBox(height: Tokens.s4),
+                      Text(
+                        s.ledgerPackageExportDone(
+                          report.accountRows.toInt(),
+                          report.ledgerRows.toInt(),
+                          report.photosIncluded.toInt(),
                         ),
+                      ),
                     ],
                   ),
                 ),
@@ -5498,19 +6710,11 @@ class _ImportExportPageState extends State<ImportExportPage> {
             ),
           ),
           _divider(),
-          _kvRow(s.photoExportRows(report.ledgerRows.toInt()), ''),
-          _divider(),
-          _kvRow(
-            s.photoExportPhotosSummary(
-              probe.referencedPhotos.toInt(),
-              report.photosIncluded.toInt(),
-            ),
-            '',
-          ),
-          if (hasSkipped) ...<Widget>[
+          _kvRow(s.ledgerPackageExportFile(_fileNameOf(report.path)), ''),
+          if (skipped > 0) ...<Widget>[
             _divider(),
             _kvRow(
-              s.photoExportSkippedSummary(
+              s.ledgerPackageExportSkippedSummary(
                 report.photosSkippedMissing.toInt(),
                 report.photosSkippedUnsupported.toInt(),
                 report.photosSkippedInvalid.toInt(),
@@ -5518,6 +6722,7 @@ class _ImportExportPageState extends State<ImportExportPage> {
               '',
             ),
           ],
+          _ledgerExportSkippedSection(s, report),
           _divider(),
           Padding(
             padding: const EdgeInsets.fromLTRB(
@@ -5527,13 +6732,13 @@ class _ImportExportPageState extends State<ImportExportPage> {
               Tokens.s4,
             ),
             child: Text(
-              s.photoExportPrivacy,
+              s.ledgerPackageExportPrivacy,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
           ),
-          if (_photoExportNotice != null)
+          if (_ledgerExportNotice != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(
                 Tokens.s16,
@@ -5542,7 +6747,8 @@ class _ImportExportPageState extends State<ImportExportPage> {
                 Tokens.s4,
               ),
               child: Text(
-                _photoExportNotice!,
+                _ledgerExportNotice!,
+                key: const ValueKey<String>('ledger_package_export_notice'),
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: saved == true
                       ? theme.colorScheme.primary
@@ -5552,28 +6758,35 @@ class _ImportExportPageState extends State<ImportExportPage> {
             ),
           Padding(
             padding: const EdgeInsets.fromLTRB(
+              Tokens.s16,
               Tokens.s8,
-              Tokens.s4,
-              Tokens.s8,
-              Tokens.s8,
+              Tokens.s16,
+              Tokens.s16,
             ),
             child: Wrap(
               alignment: WrapAlignment.end,
               spacing: Tokens.s8,
-              runSpacing: Tokens.s4,
-              crossAxisAlignment: WrapCrossAlignment.center,
+              runSpacing: Tokens.s8,
               children: <Widget>[
                 TextButton(
-                  onPressed: _busy ? null : _restartPhotoExport,
-                  child: Text(s.photoExportRestart),
+                  key: const ValueKey<String>('ledger_package_export_restart'),
+                  onPressed: _busy ? null : _restartLedgerExport,
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(0, Tokens.touchTarget),
+                  ),
+                  child: Text(s.ledgerPackageExportRestart),
                 ),
                 if (saved != true)
                   FilledButton(
-                    onPressed: _busy ? null : _savePhotoExport,
+                    key: const ValueKey<String>('ledger_package_export_save'),
+                    onPressed: _busy ? null : _saveLedgerExport,
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(0, Tokens.touchTarget),
+                    ),
                     child: Text(
-                      _photoExportNotice == null
-                          ? s.photoExportSaveAction
-                          : s.photoExportSaveAgain,
+                      _ledgerExportNotice == null
+                          ? s.ledgerPackageExportSaveAction
+                          : s.ledgerPackageExportSaveAgain,
                     ),
                   ),
               ],
@@ -5747,42 +6960,85 @@ class _ImportExportPageState extends State<ImportExportPage> {
   );
 }
 
-class _PhotoImportTargetInfo {
-  const _PhotoImportTargetInfo({
-    required this.batchId,
-    required this.rowCount,
-    required this.fileName,
-    required this.importedAtMs,
+class _LedgerImportState {
+  _LedgerImportState({
+    required this.path,
+    required this.displayName,
+    required this.cacheCopy,
+    required this.preflight,
+    required this.photoRoot,
+    required this.availableBytes,
+    required this.accounts,
+    required this.groups,
   });
 
-  final int batchId;
-  final int rowCount;
-  final String fileName;
-  final int importedAtMs;
+  final String path;
+  final String displayName;
+  final bool cacheCopy;
+  final LedgerPackagePreflightDto preflight;
+  final String? photoRoot;
+  final int? availableBytes;
+  final List<AccountDto> accounts;
+  final Map<int, List<CategoryGroupDto>> groups;
+  late final List<_MissingItemChoice> missingChoices = <_MissingItemChoice>[
+    for (final item
+        in preflight.ledger?.missingItems ?? const <ImportMissingItemDto>[])
+      _MissingItemChoice(item),
+  ];
+  late final List<_LedgerBlankChoice> blankChoices = <_LedgerBlankChoice>[
+    for (final item in preflight.blankFieldItems) _LedgerBlankChoice(item),
+  ];
+  final Set<String> updateNames = <String>{};
+  final Map<String, int> accountKinds = <String, int>{};
+  final Set<int> skippedIssueLines = <int>{};
+  final Set<int> skippedGroupKeys = <int>{};
+  bool targetConfirmed = false;
+  bool? duplicateChooseNew;
+  bool submitting = false;
+  bool canceling = false;
+  String? error;
+  String? notice;
+  int? sessionId;
+  LedgerPackageImportProgressDto? progress;
+
+  PhotoImportModeDto get mode =>
+      preflight.supplementTargetBatchId.toInt() != 0 &&
+          duplicateChooseNew == false
+      ? PhotoImportModeDto.supplementExisting
+      : PhotoImportModeDto.new_;
+
+  void dispose() {
+    for (final choice in missingChoices) {
+      choice.dispose();
+    }
+    for (final choice in blankChoices) {
+      choice.dispose();
+    }
+  }
 }
 
-class _PhotoImportDecision {
-  const _PhotoImportDecision({
-    required this.mode,
-    required this.allowDuplicate,
-  });
+class _LedgerBlankChoice {
+  _LedgerBlankChoice(this.item) : nameController = TextEditingController();
 
-  final PhotoImportModeDto mode;
-  final bool allowDuplicate;
+  final LedgerPackageBlankFieldItemDto item;
+  final TextEditingController nameController;
+  String? action;
+  int? existingId;
+  int accountType = 0;
+
+  void dispose() {
+    nameController.dispose();
+  }
 }
 
-class _PhotoImportConfirmDialog extends StatelessWidget {
-  const _PhotoImportConfirmDialog({
-    required this.sourceName,
+class _LedgerExportConfirmDialog extends StatelessWidget {
+  const _LedgerExportConfirmDialog({
     required this.probe,
-    required this.target,
     required this.availableBytes,
     required this.requiredBytes,
   });
 
-  final String sourceName;
-  final PhotoImportProbeDto probe;
-  final _PhotoImportTargetInfo? target;
+  final LedgerPackageExportProbeDto probe;
   final int availableBytes;
   final int requiredBytes;
 
@@ -5790,313 +7046,60 @@ class _PhotoImportConfirmDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = stringsOf(context);
     final theme = Theme.of(context);
-    final conflictRows = probe.conflictRows.toInt();
-    final invalidRows = probe.invalidImgRows.toInt();
-    final hasConflict = conflictRows > 0 || invalidRows > 0;
-    final target = this.target;
+    final neutral = theme.colorScheme.onSurfaceVariant;
     return AlertDialog(
-      title: Text(s.photoImportConfirmTitle),
+      scrollable: true,
+      title: Text(s.ledgerPackageExportConfirmTitle),
       content: SizedBox(
         width: double.maxFinite,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text('${s.importResultFile}：$sourceName'),
-              const SizedBox(height: Tokens.s8),
-              Text(
-                s.photoImportPhotosLine(
-                  probe.totalPhotos.toInt(),
-                  _formatBytes(probe.totalUncompressedBytes.toInt()),
-                ),
-              ),
-              const SizedBox(height: Tokens.s8),
-              Text(
-                s.photoImportSpaceLine(
-                  _formatBytes(availableBytes),
-                  _formatBytes(requiredBytes),
-                ),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-              if (target != null) ...<Widget>[
-                const SizedBox(height: Tokens.s12),
-                Text(
-                  s.photoImportTargetTitle,
-                  style: theme.textTheme.titleSmall,
-                ),
-                const SizedBox(height: Tokens.s4),
-                Text(
-                  s.photoImportTargetLine(
-                    target.fileName,
-                    localMmddHhmm(target.importedAtMs),
-                    target.rowCount,
-                  ),
-                ),
-              ],
-              if (hasConflict) ...<Widget>[
-                const SizedBox(height: Tokens.s12),
-                Text(
-                  s.photoSupplementConflict(conflictRows, invalidRows),
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.error,
-                  ),
-                ),
-                if (conflictRows > 200) ...<Widget>[
-                  const SizedBox(height: Tokens.s8),
-                  Text(
-                    s.photoImportConflictTruncated,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-                if (probe.conflictItems.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: Tokens.s4),
-                  Theme(
-                    data: theme.copyWith(dividerColor: Colors.transparent),
-                    child: ExpansionTile(
-                      tilePadding: EdgeInsets.zero,
-                      childrenPadding: EdgeInsets.zero,
-                      title: Text(
-                        s.photoImportConflictListTitle,
-                        style: theme.textTheme.bodyMedium,
-                      ),
-                      children: <Widget>[
-                        for (final item in probe.conflictItems.take(200))
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: Padding(
-                              padding: const EdgeInsets.only(bottom: Tokens.s4),
-                              child: Text(
-                                s.photoImportConflictRowLine(
-                                  item.dataRow.toInt(),
-                                  item.existingPhotoCount.toInt(),
-                                ),
-                                style: theme.textTheme.bodySmall,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-              ] else if (target != null) ...<Widget>[
-                const SizedBox(height: Tokens.s12),
-                Text(
-                  s.photoImportNewBatchNote,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-              const SizedBox(height: Tokens.s12),
-              Text(
-                s.photoImportPrivacy,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-      actions: <Widget>[
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(s.cancel),
-        ),
-        if (hasConflict) ...<Widget>[
-          FilledButton(
-            onPressed: null,
-            child: Text(s.photoImportSupplementAction),
-          ),
-          FilledButton.tonal(
-            onPressed: () => Navigator.of(context).pop(
-              const _PhotoImportDecision(
-                mode: PhotoImportModeDto.new_,
-                allowDuplicate: true,
-              ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              s.ledgerPackageExportProbeAccounts(probe.accountRows.toInt()),
+              style: theme.textTheme.bodyMedium,
             ),
-            child: Text(s.photoImportNewDuplicateAction),
-          ),
-        ] else if (target != null) ...<Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(
-              const _PhotoImportDecision(
-                mode: PhotoImportModeDto.new_,
-                allowDuplicate: true,
-              ),
+            const SizedBox(height: Tokens.s4),
+            Text(
+              s.ledgerPackageExportProbeEntries(probe.ledgerRows.toInt()),
+              style: theme.textTheme.bodyMedium,
             ),
-            child: Text(s.photoImportNewDuplicateAction),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(
-              const _PhotoImportDecision(
-                mode: PhotoImportModeDto.supplementExisting,
-                allowDuplicate: false,
+            const SizedBox(height: Tokens.s4),
+            Text(
+              s.ledgerPackageExportProbePhotos(
+                probe.includedPhotos.toInt(),
+                _formatBytes(probe.includedPhotoBytes.toInt()),
               ),
+              style: theme.textTheme.bodyMedium,
             ),
-            child: Text(s.photoImportSupplementAction),
-          ),
-        ] else
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(
-              const _PhotoImportDecision(
-                mode: PhotoImportModeDto.new_,
-                allowDuplicate: false,
+            const SizedBox(height: Tokens.s4),
+            Text(
+              s.ledgerPackageExportProbeSkipped(
+                probe.missingPhotos.toInt(),
+                probe.unsupportedPhotos.toInt(),
+                probe.invalidRefs.toInt(),
               ),
+              key: const ValueKey<String>(
+                'ledger_package_export_probe_skipped',
+              ),
+              style: theme.textTheme.bodyMedium,
             ),
-            child: Text(s.photoImportNewAction),
-          ),
-      ],
-    );
-  }
-}
-
-class _PhotoDuplicateBatchDialog extends StatelessWidget {
-  const _PhotoDuplicateBatchDialog({required this.batch});
-
-  final ImportBatchDto batch;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = stringsOf(context);
-    return AlertDialog(
-      title: Text(s.photoImportDuplicateExistingTitle),
-      content: Text(
-        s.photoImportDuplicateExistingLine(
-          batch.fileName.isEmpty ? batch.source : batch.fileName,
-          localMmddHhmm(batch.createdMs.toInt()),
-          batch.total.toInt(),
-        ),
-      ),
-      actions: <Widget>[
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(s.cancel),
-        ),
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(
-            const _PhotoImportDecision(
-              mode: PhotoImportModeDto.new_,
-              allowDuplicate: true,
+            const SizedBox(height: Tokens.s8),
+            Text(
+              s.ledgerPackageExportSpace(
+                _formatBytes(availableBytes),
+                _formatBytes(requiredBytes),
+              ),
+              key: const ValueKey<String>('ledger_package_export_probe_space'),
+              style: theme.textTheme.bodySmall?.copyWith(color: neutral),
             ),
-          ),
-          child: Text(s.photoImportDuplicateChooseNew),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(
-            const _PhotoImportDecision(
-              mode: PhotoImportModeDto.supplementExisting,
-              allowDuplicate: false,
+            const SizedBox(height: Tokens.s8),
+            Text(
+              s.ledgerPackageExportPrivacy,
+              style: theme.textTheme.bodySmall?.copyWith(color: neutral),
             ),
-          ),
-          child: Text(s.photoImportDuplicateChooseSupplement),
-        ),
-      ],
-    );
-  }
-}
-
-class _PhotoFallbackConflictDialog extends StatelessWidget {
-  const _PhotoFallbackConflictDialog({required this.sourceName});
-
-  final String sourceName;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = stringsOf(context);
-    return AlertDialog(
-      title: Text(s.photoImportFallbackConflictTitle),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text('${s.importResultFile}：$sourceName'),
-          const SizedBox(height: Tokens.s8),
-          Text(s.photoSupplementConflictFallback),
-        ],
-      ),
-      actions: <Widget>[
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(false),
-          child: Text(s.cancel),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(true),
-          child: Text(s.photoImportNewDuplicateAction),
-        ),
-      ],
-    );
-  }
-}
-
-class _PhotoExportConfirmDialog extends StatelessWidget {
-  const _PhotoExportConfirmDialog({
-    required this.probe,
-    required this.availableBytes,
-    required this.requiredBytes,
-  });
-
-  final PhotoExportProbeDto probe;
-  final int availableBytes;
-  final int requiredBytes;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = stringsOf(context);
-    final theme = Theme.of(context);
-    return AlertDialog(
-      title: Text(s.photoExportConfirmTitle),
-      content: SizedBox(
-        width: double.maxFinite,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(s.photoExportScopeTitle, style: theme.textTheme.titleSmall),
-              const SizedBox(height: Tokens.s4),
-              Text(s.photoExportScopeBody),
-              const SizedBox(height: Tokens.s12),
-              Text(s.photoExportRows(probe.ledgerRows.toInt())),
-              const SizedBox(height: Tokens.s4),
-              Text(
-                s.photoExportPhotosSummary(
-                  probe.referencedPhotos.toInt(),
-                  probe.includedPhotos.toInt(),
-                ),
-              ),
-              const SizedBox(height: Tokens.s4),
-              Text(
-                s.photoExportSkippedSummary(
-                  probe.missingPhotos.toInt(),
-                  probe.unsupportedPhotos.toInt(),
-                  probe.invalidRefs.toInt(),
-                ),
-              ),
-              const SizedBox(height: Tokens.s4),
-              Text(
-                s.photoExportSpaceLine(
-                  _formatBytes(availableBytes),
-                  _formatBytes(requiredBytes),
-                ),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: Tokens.s12),
-              Text(
-                s.photoExportPrivacy,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
+          ],
         ),
       ),
       actions: <Widget>[
@@ -6105,8 +7108,9 @@ class _PhotoExportConfirmDialog extends StatelessWidget {
           child: Text(s.cancel),
         ),
         FilledButton(
+          key: const ValueKey<String>('ledger_export_confirm_action'),
           onPressed: () => Navigator.of(context).pop(true),
-          child: Text(s.photoExportAction),
+          child: Text(s.ledgerPackageExportAction),
         ),
       ],
     );
@@ -6242,6 +7246,14 @@ class _PhotoSupplementsDialogState extends State<_PhotoSupplementsDialog> {
                     localMmddHhmm(widget.batch.createdMs.toInt()),
                     widget.batch.total.toInt(),
                   ),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: Tokens.s8),
+                Text(
+                  s.undoImportConfirm,
+                  key: const ValueKey<String>('batch_details_keeps_accounts'),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),

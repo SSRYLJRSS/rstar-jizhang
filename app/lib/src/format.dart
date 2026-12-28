@@ -62,6 +62,12 @@ String userError(Object e, RstarStrings s, {String? fallback}) {
   if (message.contains('LEDGER_PKG_ERR:')) {
     return ledgerPackageErrorText(e, s);
   }
+  if (message.contains('PHOTO_PKG_ERR:')) {
+    return photoImportErrorText(e, s);
+  }
+  if (message.contains('PHOTO_EXPORT_ERR:')) {
+    return photoExportErrorText(e, s);
+  }
   if (message.contains('EXPORT_ERR:') &&
       !message.contains('PHOTO_EXPORT_ERR:')) {
     return exportErrorText(e, s);

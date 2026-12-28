@@ -213,7 +213,7 @@ void main() {
     expect(zh.photoExportReason('invalid_img_json'), '图片记录损坏');
   });
 
-  testWidgets('主界面不显示原始稳定码与内部字段，诊断区只显示脱敏码', (tester) async {
+  testWidgets('主界面不显示原始稳定码与内部字段，导出错误只显示本地化文案', (tester) async {
     final gateway = PhotoPackageGateway(
       openDbFn: () async => const AppInfo(
         bookId: 1,
@@ -230,7 +230,7 @@ void main() {
       listBatchesFn: (_, _) async => const <ImportBatchDto>[],
       nowMsFn: () => 1766300000000,
       utcOffsetMsFn: () => 8 * 3600 * 1000,
-      exportProbeFn:
+      ledgerExportProbeFn:
           ({
             required bookId,
             required utcOffsetMs,
@@ -250,7 +250,9 @@ void main() {
     await tester.pump();
     await tester.tap(find.text(en.ioTabExport));
     await tester.pumpAndSettle();
-    await tester.tap(find.text(en.photoExportPackageTitle));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('export_ledger_package_entry')),
+    );
     await tester.pumpAndSettle();
 
     expect(find.textContaining('PHOTO_EXPORT_ERR'), findsNothing);
@@ -262,14 +264,13 @@ void main() {
       find.textContaining(en.photoExportError('internal_error')),
       findsOneWidget,
     );
-
-    await tester.tap(find.text(en.photoDiagnosticsTitle));
-    await tester.pumpAndSettle();
-    expect(find.text('PHOTO_EXPORT_ERR:internal_error'), findsOneWidget);
-    expect(find.textContaining('/data/private'), findsNothing);
+    expect(
+      find.textContaining('PHOTO_EXPORT_ERR:internal_error'),
+      findsNothing,
+    );
   });
 
-  testWidgets('导入错误主界面只显示日常文案，诊断区只显示脱敏码', (tester) async {
+  testWidgets('导入错误主界面只显示日常文案，不回显原始稳定码', (tester) async {
     final dir = Directory.systemTemp.createTempSync('rstar-photo-import-err-');
     addTearDown(() => dir.deleteSync(recursive: true));
     final file = File('${dir.path}/picked.zip')..writeAsStringSync('zip');
@@ -305,11 +306,16 @@ void main() {
       ),
       listBatchesFn: (_, _) async => const <ImportBatchDto>[],
       nowMsFn: () => 1766300000000,
-      importProbeFn: (path) async {
-        throw const BridgeError(
-          message: 'PHOTO_PKG_ERR:invalid_zip: /data/private detail',
-        );
-      },
+      ledgerImportPreflightFn:
+          ({
+            required String path,
+            required int nowMs,
+            required int utcOffsetMs,
+          }) async {
+            throw const BridgeError(
+              message: 'PHOTO_PKG_ERR:invalid_zip: /data/private detail',
+            );
+          },
     );
     await tester.pumpWidget(
       MaterialApp(
@@ -319,12 +325,12 @@ void main() {
     );
     await tester.pump();
     await tester.scrollUntilVisible(
-      find.text(en.photoImportTitle),
+      find.text(en.ledgerPackageImportTitle),
       250,
       scrollable: find.byType(Scrollable).first,
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text(en.photoImportTitle));
+    await tester.tap(find.text(en.ledgerPackageImportTitle));
     await tester.pumpAndSettle();
 
     expect(find.textContaining('PHOTO_PKG_ERR'), findsNothing);
@@ -336,10 +342,7 @@ void main() {
       find.textContaining(en.photoImportError('invalid_zip')),
       findsOneWidget,
     );
-
-    await tester.tap(find.text(en.photoDiagnosticsTitle));
-    await tester.pumpAndSettle();
-    expect(find.text('PHOTO_PKG_ERR:invalid_zip'), findsOneWidget);
+    expect(find.textContaining('PHOTO_PKG_ERR:invalid_zip'), findsNothing);
     expect(find.textContaining('/data/private'), findsNothing);
   });
 }

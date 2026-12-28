@@ -2298,6 +2298,291 @@ abstract class RstarStrings {
   /// 单一标准账单导入说明。
   String get importStandardHint;
 
+  /// 统一导入单入口标题，支持 ZIP、CSV 与 XLSX。
+  String get ledgerPackageImportTitle;
+
+  /// 统一导入单入口说明。
+  String get ledgerPackageImportHint;
+
+  /// 统一导入预检工作台标题。
+  String get ledgerPackageWorkbenchTitle;
+
+  /// 标准账单包概要。
+  String ledgerPackageSummary(
+    int accounts,
+    int entries,
+    int photos,
+    String size,
+  );
+
+  /// 确认导入到当前账本。
+  String get ledgerPackageConfirmTarget;
+
+  /// 重复导入提示标题。
+  String get ledgerPackageDuplicateTitle;
+
+  /// 重复导入：作为新记录再导一份。
+  String get ledgerPackageDuplicateNew;
+
+  /// 重复导入：仅为已有记录补充图片。
+  String get ledgerPackageDuplicateSupplement;
+
+  /// 重复导入尚未选择处理方式。
+  String get ledgerPackageDuplicateNeedsChoice;
+
+  /// 补图模式会跳过账户清单。
+  String get ledgerPackageSupplementSkipsAccounts;
+
+  /// 转换来源摘要标题。
+  String get ledgerPackageConversionTitle;
+
+  /// 转换工具与来源类型。
+  String ledgerPackageConversionLine(String toolVersion, String sourceKind);
+
+  /// 转换阶段声明的缺失字段。
+  String ledgerPackageConversionMissing(String fields);
+
+  /// 转换阶段未声明缺失字段。
+  String get ledgerPackageConversionNone;
+
+  /// 转换推断与排除计数。
+  String ledgerPackageConversionCounts(int inferred, int excluded);
+
+  /// 账户清单分区标题。
+  String get ledgerPackageAccountsSection;
+
+  /// 账户清单概要。
+  String ledgerPackageAccountsSummary(
+    int create,
+    int keep,
+    int update,
+    int missing,
+  );
+
+  /// 更新已有账户属性。
+  String get ledgerPackageAccountUpdate;
+
+  /// 为缺少类型的账户选择类型。
+  String ledgerPackageAccountKindPrompt(String name);
+
+  /// 仍有账户未选择类型。
+  String get ledgerPackageAccountKindRequired;
+
+  /// 账单流水分区标题。
+  String get ledgerPackageLedgerSection;
+
+  /// 账单流水概要。
+  String ledgerPackageLedgerSummary(int valid, int mapping, int invalid);
+
+  /// 仅日期行按当日零点导入的提示。
+  String ledgerPackageDateOnlyHint(int count);
+
+  /// 异常引用组跳过项。
+  String ledgerPackageInvalidGroup(int index, String lines);
+
+  /// 跳过全部异常行。
+  String get ledgerPackageSkipAllInvalid;
+
+  /// 异常行超过上限。
+  String get ledgerPackageInvalidTruncated;
+
+  /// 缺项清单标题。
+  String get ledgerPackageMissingItemsTitle;
+
+  /// 缺少大类的流水标题。
+  String get ledgerPackageBlankFieldsTitle;
+
+  /// 缺少账户的流水标题。
+  String ledgerPackageBlankAccountTitle(int rows);
+
+  /// 缺少大类的流水标题（含行数）。
+  String ledgerPackageBlankGroupTitle(int rows);
+
+  /// 缺字段项涉及的行号。
+  String ledgerPackageBlankSamples(String lines);
+
+  /// 缺字段处理：映射到已有项。
+  String get ledgerPackageActionMap;
+
+  /// 缺字段处理：新建。
+  String get ledgerPackageActionCreate;
+
+  /// 缺字段处理：跳过。
+  String get ledgerPackageActionSkip;
+
+  /// 新建项名称。
+  String get ledgerPackageCreateName;
+
+  /// 没有可映射的已有项。
+  String get ledgerPackageNoExistingOptions;
+
+  /// 确认项尚未处理完。
+  String get ledgerPackageMissingUnresolved;
+
+  /// 账单图片分区标题。
+  String get ledgerPackagePhotosSection;
+
+  /// 随包图片数量与大小。
+  String ledgerPackagePhotosLine(int photos, String size);
+
+  /// 存储空间充足。
+  String ledgerPackageSpaceOk(String available, String required);
+
+  /// 存储空间不足。
+  String ledgerPackageSpaceInsufficient(String available, String required);
+
+  /// 空间大小未知。
+  String get ledgerPackageUnknownSize;
+
+  /// 确认并开始导入。
+  String get ledgerPackageSubmit;
+
+  /// 取消导入任务。
+  String get ledgerPackageCancelImport;
+
+  /// 导入图片进度。
+  String ledgerPackageProgressPhotos(int done, int total);
+
+  /// 导入流水进度。
+  String ledgerPackageProgressRows(int done, int total);
+
+  /// 正在导入。
+  String get ledgerPackageRunning;
+
+  /// 正在取消导入。
+  String get ledgerPackageCanceling;
+
+  /// 正在完成导入。
+  String get ledgerPackageFinalizing;
+
+  /// 导入已取消。
+  String get ledgerPackageCanceled;
+
+  /// 导入完成标题。
+  String get ledgerPackageResultTitle;
+
+  /// 导入完成：账户统计。
+  String ledgerPackageResultAccounts(int created, int updated, int kept);
+
+  /// 导入完成：流水统计。
+  String ledgerPackageResultEntries(int imported, int skipped);
+
+  /// 导入完成：图片统计。
+  String ledgerPackageResultPhotos(int linked, int written, int reused);
+
+  /// 补图完成信息。
+  String ledgerPackageResultSupplement(int rows, int batch);
+
+  /// 仅账户包导入完成。
+  String get ledgerPackageResultAccountsOnly;
+
+  /// 撤销批次时保留新建账户。
+  String get ledgerPackageUndoKeepsAccounts;
+
+  /// 不支持的文件类型。
+  String get ledgerPackageUnsupportedFile;
+
+  /// 标准账单包导出入口标题。
+  String get ledgerPackageExportZipTitle;
+
+  /// 标准账单包导出入口说明。
+  String get ledgerPackageExportZipHint;
+
+  /// 导出确认标题。
+  String get ledgerPackageExportConfirmTitle;
+
+  /// 导出预检：账户数。
+  String ledgerPackageExportProbeAccounts(int count);
+
+  /// 导出预检：流水数。
+  String ledgerPackageExportProbeEntries(int count);
+
+  /// 导出预检：图片数与大小。
+  String ledgerPackageExportProbePhotos(int count, String size);
+
+  /// 导出预检：跳过图片计数。
+  String ledgerPackageExportProbeSkipped(
+    int missing,
+    int unsupported,
+    int invalid,
+  );
+
+  /// 导出预检：空间。
+  String ledgerPackageExportSpace(String available, String required);
+
+  /// 导出包隐私提示。
+  String get ledgerPackageExportPrivacy;
+
+  /// 开始导出。
+  String get ledgerPackageExportAction;
+
+  /// 正在导出。
+  String get ledgerPackageExportRunning;
+
+  /// 正在取消导出。
+  String get ledgerPackageExportCanceling;
+
+  /// 正在完成导出。
+  String get ledgerPackageExportFinalizing;
+
+  /// 导出图片进度。
+  String ledgerPackageExportProgressPhotos(int done, int total);
+
+  /// 导出流水进度。
+  String ledgerPackageExportProgressRows(int done, int total);
+
+  /// 取消导出。
+  String get ledgerPackageExportCancel;
+
+  /// 导出已取消。
+  String get ledgerPackageExportCanceled;
+
+  /// 导出完成摘要。
+  String ledgerPackageExportDone(int accounts, int entries, int photos);
+
+  /// 保存导出包。
+  String get ledgerPackageExportSaveAction;
+
+  /// 重新选择保存位置。
+  String get ledgerPackageExportSaveAgain;
+
+  /// 重新导出。
+  String get ledgerPackageExportRestart;
+
+  /// 导出包已保存。
+  String get ledgerPackageExportSaved;
+
+  /// 未保存导出包。
+  String get ledgerPackageExportNotSaved;
+
+  /// 保存导出包失败。
+  String get ledgerPackageExportSaveFailed;
+
+  /// 临时导出包保留提示。
+  String get ledgerPackageExportTempKeptNote;
+
+  /// 导出文件名。
+  String ledgerPackageExportFile(String name);
+
+  /// 导出完成标题。
+  String get ledgerPackageExportResultTitle;
+
+  /// 导出完成：跳过图片汇总。
+  String ledgerPackageExportSkippedSummary(
+    int missing,
+    int unsupported,
+    int invalid,
+  );
+
+  /// 导出完成：缺图标题。
+  String ledgerPackageExportMissingTitle(int count);
+
+  /// 导出完成：不支持图片标题。
+  String ledgerPackageExportUnsupportedTitle(int count);
+
+  /// 导出完成：无效引用标题。
+  String ledgerPackageExportInvalidTitle(int count);
+
   /// 18 列标准字段标题。
   String get importStandardColumnsTitle;
 
@@ -2770,12 +3055,6 @@ abstract class RstarStrings {
 
   /// 导入导出页 Skill 分组标题。
   String get skillDownloadTitle;
-
-  /// 自动记账规则 Skill 标题。
-  String get skillRuleAuthorTitle;
-
-  /// 自动记账规则 Skill 用途说明。
-  String get skillRuleAuthorHint;
 
   /// 账单转换 Skill 标题。
   String get skillLedgerConverterTitle;
@@ -8009,7 +8288,8 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get undoImport => '撤销导入';
   @override
-  String get undoImportConfirm => '撤销会删除该批次导入的明细（含其拆分/合并派生行），余额自动重算。';
+  String get undoImportConfirm =>
+      '撤销会删除该批次导入的明细（含其拆分/合并派生行），余额自动重算；本次新建的账户会保留，不会删除。';
   @override
   String get batchUndone => '已撤销';
   @override
@@ -8018,6 +8298,222 @@ class RstarStringsZh extends RstarStrings {
   String get importStandardTitle => '导入标准账单（CSV / XLSX）';
   @override
   String get importStandardHint => '18 列 CSV / XLSX，可重新导入';
+  @override
+  String get ledgerPackageImportTitle => '导入标准账单包（ZIP）';
+  @override
+  String get ledgerPackageImportHint => '一次导入账户、账单和图片；也支持直接导入旧版账单与表格';
+  @override
+  String get ledgerPackageWorkbenchTitle => '统一预检工作台';
+  @override
+  String ledgerPackageSummary(
+    int accounts,
+    int entries,
+    int photos,
+    String size,
+  ) => '标准账单包 · 账户 $accounts · 账单 $entries · 图片 $photos ($size)';
+  @override
+  String get ledgerPackageConfirmTarget => '我已确认导入到此账本';
+  @override
+  String get ledgerPackageDuplicateTitle => '发现相同账单的导入记录';
+  @override
+  String get ledgerPackageDuplicateNew => '作为新记录再导一份';
+  @override
+  String get ledgerPackageDuplicateSupplement => '仅为已有记录补充图片';
+  @override
+  String get ledgerPackageDuplicateNeedsChoice => '请选择作为新记录导入或仅补充图片';
+  @override
+  String get ledgerPackageSupplementSkipsAccounts => '补图模式不会修改账户清单';
+  @override
+  String get ledgerPackageConversionTitle => '转换来源说明';
+  @override
+  String ledgerPackageConversionLine(String toolVersion, String sourceKind) =>
+      '转换工具 $toolVersion · 来源 $sourceKind';
+  @override
+  String ledgerPackageConversionMissing(String fields) => '缺失字段：$fields';
+  @override
+  String get ledgerPackageConversionNone => '未声明缺失字段';
+  @override
+  String ledgerPackageConversionCounts(int inferred, int excluded) =>
+      '推断 $inferred 项 · 排除 $excluded 行';
+  @override
+  String get ledgerPackageAccountsSection => '账户清单';
+  @override
+  String ledgerPackageAccountsSummary(
+    int create,
+    int keep,
+    int update,
+    int missing,
+  ) => '新建 $create · 已有保持 $keep · 可更新 $update · 待选类型 $missing';
+  @override
+  String get ledgerPackageAccountUpdate => '更新此账户的属性';
+  @override
+  String ledgerPackageAccountKindPrompt(String name) => '为账户「$name」选择类型';
+  @override
+  String get ledgerPackageAccountKindRequired => '请先为所有缺少类型的账户选择类型';
+  @override
+  String get ledgerPackageLedgerSection => '账单流水';
+  @override
+  String ledgerPackageLedgerSummary(int valid, int mapping, int invalid) =>
+      '可导入 $valid · 缺项待确认 $mapping · 异常行 $invalid';
+  @override
+  String ledgerPackageDateOnlyHint(int count) =>
+      '$count 条记录无具体时间，将按当日 00:00 导入';
+  @override
+  String ledgerPackageInvalidGroup(int index, String lines) =>
+      '第 $index 组关联行需一起跳过（行：$lines）';
+  @override
+  String get ledgerPackageSkipAllInvalid => '跳过全部异常行';
+  @override
+  String get ledgerPackageInvalidTruncated => '异常行超过 200 条，无法一次导入，请修正文件后重试';
+  @override
+  String get ledgerPackageMissingItemsTitle => '缺失的分类、账户或成员';
+  @override
+  String get ledgerPackageBlankFieldsTitle => '缺少大类的流水';
+  @override
+  String ledgerPackageBlankAccountTitle(int rows) => '缺少账户的流水（$rows 行）';
+  @override
+  String ledgerPackageBlankGroupTitle(int rows) => '缺少大类的流水（$rows 行）';
+  @override
+  String ledgerPackageBlankSamples(String lines) => '涉及行：$lines';
+  @override
+  String get ledgerPackageActionMap => '映射到已有项';
+  @override
+  String get ledgerPackageActionCreate => '新建';
+  @override
+  String get ledgerPackageActionSkip => '跳过';
+  @override
+  String get ledgerPackageCreateName => '新建名称';
+  @override
+  String get ledgerPackageNoExistingOptions => '当前没有可映射的已有项，请选择新建或跳过';
+  @override
+  String get ledgerPackageMissingUnresolved => '请先处理全部缺项';
+  @override
+  String get ledgerPackagePhotosSection => '账单图片';
+  @override
+  String ledgerPackagePhotosLine(int photos, String size) =>
+      '随包 $photos 张 · 占用 $size';
+  @override
+  String ledgerPackageSpaceOk(String available, String required) =>
+      '存储空间充足（可用 $available，需要 $required）';
+  @override
+  String ledgerPackageSpaceInsufficient(String available, String required) =>
+      '存储空间不足（可用 $available，需要 $required）';
+  @override
+  String get ledgerPackageUnknownSize => '未知';
+  @override
+  String get ledgerPackageSubmit => '确认并开始导入';
+  @override
+  String get ledgerPackageCancelImport => '取消导入';
+  @override
+  String ledgerPackageProgressPhotos(int done, int total) =>
+      '图片已处理 $done / $total 张';
+  @override
+  String ledgerPackageProgressRows(int done, int total) =>
+      '流水已处理 $done / $total 行';
+  @override
+  String get ledgerPackageRunning => '正在导入…';
+  @override
+  String get ledgerPackageCanceling => '正在取消…';
+  @override
+  String get ledgerPackageFinalizing => '正在完成写入，不能取消';
+  @override
+  String get ledgerPackageCanceled => '导入已取消，没有写入任何内容';
+  @override
+  String get ledgerPackageResultTitle => '导入完成';
+  @override
+  String ledgerPackageResultAccounts(int created, int updated, int kept) =>
+      '账户：新建 $created · 更新 $updated · 保持 $kept';
+  @override
+  String ledgerPackageResultEntries(int imported, int skipped) =>
+      '流水：导入 $imported · 跳过 $skipped';
+  @override
+  String ledgerPackageResultPhotos(int linked, int written, int reused) =>
+      '图片：关联 $linked · 写入 $written · 复用 $reused';
+  @override
+  String ledgerPackageResultSupplement(int rows, int batch) =>
+      '补图：涉及 $rows 行 · 目标批次 $batch';
+  @override
+  String get ledgerPackageResultAccountsOnly => '仅导入账户，没有流水';
+  @override
+  String get ledgerPackageUndoKeepsAccounts => '撤销批次会删除导入的流水和图片关联，但保留本次新建的账户';
+  @override
+  String get ledgerPackageUnsupportedFile =>
+      '暂不支持此文件格式，请选择标准账单包（ZIP）、CSV 或 XLSX 文件';
+  @override
+  String get ledgerPackageExportZipTitle => '导出标准账单包（ZIP）';
+  @override
+  String get ledgerPackageExportZipHint => '完整包含账户、账单和图片，可一键重新导入';
+  @override
+  String get ledgerPackageExportConfirmTitle => '确认导出标准账单包';
+  @override
+  String ledgerPackageExportProbeAccounts(int count) => '账户：$count';
+  @override
+  String ledgerPackageExportProbeEntries(int count) => '流水：$count';
+  @override
+  String ledgerPackageExportProbePhotos(int count, String size) =>
+      '图片：$count 张（$size）';
+  @override
+  String ledgerPackageExportProbeSkipped(
+    int missing,
+    int unsupported,
+    int invalid,
+  ) => '将跳过：缺图 $missing · 不支持 $unsupported · 无效引用 $invalid';
+  @override
+  String ledgerPackageExportSpace(String available, String required) =>
+      '可用 $available · 需要 $required';
+  @override
+  String get ledgerPackageExportPrivacy => '只保存到你选择的位置，App 不会自动上传这个导出包。';
+  @override
+  String get ledgerPackageExportAction => '导出标准账单包';
+  @override
+  String get ledgerPackageExportRunning => '正在导出标准账单包…';
+  @override
+  String get ledgerPackageExportCanceling => '正在取消导出…';
+  @override
+  String get ledgerPackageExportFinalizing => '正在完成写入，不能取消';
+  @override
+  String ledgerPackageExportProgressPhotos(int done, int total) =>
+      '图片已处理 $done / $total 张';
+  @override
+  String ledgerPackageExportProgressRows(int done, int total) =>
+      '流水已处理 $done / $total 行';
+  @override
+  String get ledgerPackageExportCancel => '取消导出';
+  @override
+  String get ledgerPackageExportCanceled => '已取消导出，没有生成文件';
+  @override
+  String ledgerPackageExportDone(int accounts, int entries, int photos) =>
+      '导出完成：账户 $accounts · 流水 $entries · 图片 $photos';
+  @override
+  String get ledgerPackageExportSaveAction => '保存导出包';
+  @override
+  String get ledgerPackageExportSaveAgain => '重新选择保存位置';
+  @override
+  String get ledgerPackageExportRestart => '重新导出';
+  @override
+  String get ledgerPackageExportSaved => '已保存到所选位置';
+  @override
+  String get ledgerPackageExportNotSaved => '没有保存文件';
+  @override
+  String get ledgerPackageExportSaveFailed => '保存失败，请重新选择位置或重新导出';
+  @override
+  String get ledgerPackageExportTempKeptNote => '临时导出包会保留到离开本页或重新导出';
+  @override
+  String ledgerPackageExportFile(String name) => '导出文件：$name';
+  @override
+  String get ledgerPackageExportResultTitle => '导出完成';
+  @override
+  String ledgerPackageExportSkippedSummary(
+    int missing,
+    int unsupported,
+    int invalid,
+  ) => '跳过图片：缺图 $missing · 不支持 $unsupported · 无效引用 $invalid';
+  @override
+  String ledgerPackageExportMissingTitle(int count) => '缺图（$count）';
+  @override
+  String ledgerPackageExportUnsupportedTitle(int count) => '不支持打包（$count）';
+  @override
+  String ledgerPackageExportInvalidTitle(int count) => '无效引用（$count）';
   @override
   String get importStandardColumnsTitle => '标准表列（18 列）';
   @override
@@ -8697,15 +9193,11 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get photoExportTempKeptNote => '临时导出包会保留到离开本页或重新导出';
   @override
-  String get skillDownloadTitle => 'Skill 下载 / 使用';
-  @override
-  String get skillRuleAuthorTitle => '自动记账规则 Skill';
-  @override
-  String get skillRuleAuthorHint => '编写和检查自动记账规则';
+  String get skillDownloadTitle => '账单转换助手';
   @override
   String get skillLedgerConverterTitle => '账单转换 Skill';
   @override
-  String get skillLedgerConverterHint => '转换旧账单，处理带图片账单包';
+  String get skillLedgerConverterHint => '用 AI 助手把其他软件导出的账单和图片整理成一键导入 ZIP 包';
   @override
   String skillSourcePreparing(String source) => '$source 链接准备中';
   @override
@@ -8808,7 +9300,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get ledgerPackageErrCompressionRatio => '包内图片压缩比例异常，已拒绝导入';
   @override
-  String get ledgerPackageErrMissingManifest => '包内缺少包说明文件，无法导入';
+  String get ledgerPackageErrMissingManifest => '这不是有效的 R星标准账单包，请确认压缩包来源';
   @override
   String get ledgerPackageErrInvalidManifest => '包内说明文件格式不正确';
   @override
@@ -13514,7 +14006,7 @@ class RstarStringsEn extends RstarStrings {
   String get undoImport => 'Undo import';
   @override
   String get undoImportConfirm =>
-      'This removes the entries imported in this batch (including split/merged rows) and recalculates balances.';
+      'This removes the entries imported in this batch (including split/merged rows) and recalculates balances. Accounts created by this import are kept and are not deleted.';
   @override
   String get batchUndone => 'Undone';
   @override
@@ -13524,6 +14016,255 @@ class RstarStringsEn extends RstarStrings {
   String get importStandardTitle => 'Import standard entries (CSV / XLSX)';
   @override
   String get importStandardHint => '18-column CSV/XLSX; re-importable';
+  @override
+  String get ledgerPackageImportTitle => 'Import standard package (ZIP)';
+  @override
+  String get ledgerPackageImportHint =>
+      'Import accounts, entries, and photos together; legacy statements and tables are also supported';
+  @override
+  String get ledgerPackageWorkbenchTitle => 'Unified preflight';
+  @override
+  String ledgerPackageSummary(
+    int accounts,
+    int entries,
+    int photos,
+    String size,
+  ) =>
+      'Standard package · $accounts accounts · $entries entries · '
+      '$photos photos ($size)';
+  @override
+  String get ledgerPackageConfirmTarget => 'I confirm importing into this book';
+  @override
+  String get ledgerPackageDuplicateTitle => 'A matching import was found';
+  @override
+  String get ledgerPackageDuplicateNew => 'Import again as new entries';
+  @override
+  String get ledgerPackageDuplicateSupplement =>
+      'Only add photos to existing entries';
+  @override
+  String get ledgerPackageDuplicateNeedsChoice =>
+      'Choose whether to import as new entries or only add photos';
+  @override
+  String get ledgerPackageSupplementSkipsAccounts =>
+      'Photo supplement mode does not change the account list';
+  @override
+  String get ledgerPackageConversionTitle => 'Conversion source';
+  @override
+  String ledgerPackageConversionLine(String toolVersion, String sourceKind) =>
+      'Converter $toolVersion · Source $sourceKind';
+  @override
+  String ledgerPackageConversionMissing(String fields) =>
+      'Missing fields: $fields';
+  @override
+  String get ledgerPackageConversionNone => 'No missing fields declared';
+  @override
+  String ledgerPackageConversionCounts(int inferred, int excluded) =>
+      'Inferred: $inferred · Excluded rows: $excluded';
+  @override
+  String get ledgerPackageAccountsSection => 'Account list';
+  @override
+  String ledgerPackageAccountsSummary(
+    int create,
+    int keep,
+    int update,
+    int missing,
+  ) => 'New $create · Kept $keep · Updatable $update · Type needed $missing';
+  @override
+  String get ledgerPackageAccountUpdate => 'Update this account\'s details';
+  @override
+  String ledgerPackageAccountKindPrompt(String name) =>
+      'Choose a type for "$name"';
+  @override
+  String get ledgerPackageAccountKindRequired =>
+      'Choose a type for every account that needs one';
+  @override
+  String get ledgerPackageLedgerSection => 'Statement entries';
+  @override
+  String ledgerPackageLedgerSummary(int valid, int mapping, int invalid) =>
+      'Ready $valid · Needs choice $mapping · Invalid rows $invalid';
+  @override
+  String ledgerPackageDateOnlyHint(int count) =>
+      '$count entries have no time and will use 00:00 on that day';
+  @override
+  String ledgerPackageInvalidGroup(int index, String lines) =>
+      'Linked rows in group $index must be skipped together (lines: $lines)';
+  @override
+  String get ledgerPackageSkipAllInvalid => 'Skip all invalid rows';
+  @override
+  String get ledgerPackageInvalidTruncated =>
+      'More than 200 invalid rows cannot be imported at once. Fix the file and try again.';
+  @override
+  String get ledgerPackageMissingItemsTitle =>
+      'Missing categories, accounts, or members';
+  @override
+  String get ledgerPackageBlankFieldsTitle =>
+      'Entries missing a category group';
+  @override
+  String ledgerPackageBlankAccountTitle(int rows) =>
+      'Entries missing an account ($rows rows)';
+  @override
+  String ledgerPackageBlankGroupTitle(int rows) =>
+      'Entries missing a category group ($rows rows)';
+  @override
+  String ledgerPackageBlankSamples(String lines) => 'Affected lines: $lines';
+  @override
+  String get ledgerPackageActionMap => 'Map to existing';
+  @override
+  String get ledgerPackageActionCreate => 'Create';
+  @override
+  String get ledgerPackageActionSkip => 'Skip';
+  @override
+  String get ledgerPackageCreateName => 'New name';
+  @override
+  String get ledgerPackageNoExistingOptions =>
+      'No existing item is available to map. Create one or skip.';
+  @override
+  String get ledgerPackageMissingUnresolved =>
+      'Resolve every missing choice first';
+  @override
+  String get ledgerPackagePhotosSection => 'Package photos';
+  @override
+  String ledgerPackagePhotosLine(int photos, String size) =>
+      '$photos photos included · $size';
+  @override
+  String ledgerPackageSpaceOk(String available, String required) =>
+      'Enough space ($available available, $required required)';
+  @override
+  String ledgerPackageSpaceInsufficient(String available, String required) =>
+      'Not enough space ($available available, $required required)';
+  @override
+  String get ledgerPackageUnknownSize => 'unknown';
+  @override
+  String get ledgerPackageSubmit => 'Confirm and start import';
+  @override
+  String get ledgerPackageCancelImport => 'Cancel import';
+  @override
+  String ledgerPackageProgressPhotos(int done, int total) =>
+      'Photos processed: $done / $total';
+  @override
+  String ledgerPackageProgressRows(int done, int total) =>
+      'Entries processed: $done / $total';
+  @override
+  String get ledgerPackageRunning => 'Importing…';
+  @override
+  String get ledgerPackageCanceling => 'Canceling…';
+  @override
+  String get ledgerPackageFinalizing =>
+      'Finishing the write; cancel is unavailable';
+  @override
+  String get ledgerPackageCanceled => 'Import canceled; nothing was written';
+  @override
+  String get ledgerPackageResultTitle => 'Import complete';
+  @override
+  String ledgerPackageResultAccounts(int created, int updated, int kept) =>
+      'Accounts: new $created · updated $updated · kept $kept';
+  @override
+  String ledgerPackageResultEntries(int imported, int skipped) =>
+      'Entries: imported $imported · skipped $skipped';
+  @override
+  String ledgerPackageResultPhotos(int linked, int written, int reused) =>
+      'Photos: linked $linked · written $written · reused $reused';
+  @override
+  String ledgerPackageResultSupplement(int rows, int batch) =>
+      'Photo supplement: $rows rows affected · target batch $batch';
+  @override
+  String get ledgerPackageResultAccountsOnly =>
+      'Only accounts were imported; there were no entries';
+  @override
+  String get ledgerPackageUndoKeepsAccounts =>
+      'Undoing the batch removes imported entries and photo links, but keeps accounts created by this import';
+  @override
+  String get ledgerPackageUnsupportedFile =>
+      'This file type is not supported. Choose a standard ZIP package, CSV, or XLSX file.';
+  @override
+  String get ledgerPackageExportZipTitle => 'Export standard package (ZIP)';
+  @override
+  String get ledgerPackageExportZipHint =>
+      'Includes accounts, entries, and photos for one-step re-import';
+  @override
+  String get ledgerPackageExportConfirmTitle =>
+      'Confirm standard package export';
+  @override
+  String ledgerPackageExportProbeAccounts(int count) => 'Accounts: $count';
+  @override
+  String ledgerPackageExportProbeEntries(int count) => 'Entries: $count';
+  @override
+  String ledgerPackageExportProbePhotos(int count, String size) =>
+      'Photos: $count ($size)';
+  @override
+  String ledgerPackageExportProbeSkipped(
+    int missing,
+    int unsupported,
+    int invalid,
+  ) =>
+      'Will skip: missing $missing · unsupported $unsupported · '
+      'invalid references $invalid';
+  @override
+  String ledgerPackageExportSpace(String available, String required) =>
+      'Available $available · Required $required';
+  @override
+  String get ledgerPackageExportPrivacy =>
+      'Saved only to the location you choose. The app never uploads this package automatically.';
+  @override
+  String get ledgerPackageExportAction => 'Export standard package';
+  @override
+  String get ledgerPackageExportRunning => 'Exporting standard package…';
+  @override
+  String get ledgerPackageExportCanceling => 'Canceling export…';
+  @override
+  String get ledgerPackageExportFinalizing =>
+      'Finishing the write; cancel is unavailable';
+  @override
+  String ledgerPackageExportProgressPhotos(int done, int total) =>
+      'Photos processed: $done / $total';
+  @override
+  String ledgerPackageExportProgressRows(int done, int total) =>
+      'Entries processed: $done / $total';
+  @override
+  String get ledgerPackageExportCancel => 'Cancel export';
+  @override
+  String get ledgerPackageExportCanceled =>
+      'Export canceled; no file was created';
+  @override
+  String ledgerPackageExportDone(int accounts, int entries, int photos) =>
+      'Export complete: $accounts accounts · $entries entries · $photos photos';
+  @override
+  String get ledgerPackageExportSaveAction => 'Save export package';
+  @override
+  String get ledgerPackageExportSaveAgain => 'Choose another location';
+  @override
+  String get ledgerPackageExportRestart => 'Export again';
+  @override
+  String get ledgerPackageExportSaved => 'Saved to the selected location';
+  @override
+  String get ledgerPackageExportNotSaved => 'No file was saved';
+  @override
+  String get ledgerPackageExportSaveFailed =>
+      'Save failed; choose another location or export again';
+  @override
+  String get ledgerPackageExportTempKeptNote =>
+      'The temporary package is kept until you leave this page or export again';
+  @override
+  String ledgerPackageExportFile(String name) => 'Export file: $name';
+  @override
+  String get ledgerPackageExportResultTitle => 'Export complete';
+  @override
+  String ledgerPackageExportSkippedSummary(
+    int missing,
+    int unsupported,
+    int invalid,
+  ) =>
+      'Skipped photos: missing $missing · unsupported $unsupported · '
+      'invalid references $invalid';
+  @override
+  String ledgerPackageExportMissingTitle(int count) =>
+      'Missing photos ($count)';
+  @override
+  String ledgerPackageExportUnsupportedTitle(int count) =>
+      'Cannot package ($count)';
+  @override
+  String ledgerPackageExportInvalidTitle(int count) =>
+      'Invalid references ($count)';
   @override
   String get importStandardColumnsTitle => 'Standard columns (18)';
   @override
@@ -14279,16 +15020,12 @@ class RstarStringsEn extends RstarStrings {
   String get photoExportTempKeptNote =>
       'The temporary package is kept until you leave this page or export again';
   @override
-  String get skillDownloadTitle => 'Skill downloads & usage';
-  @override
-  String get skillRuleAuthorTitle => 'Auto bookkeeping rule Skill';
-  @override
-  String get skillRuleAuthorHint => 'Author and check auto bookkeeping rules';
+  String get skillDownloadTitle => 'Entry conversion helper';
   @override
   String get skillLedgerConverterTitle => 'Bookkeeping conversion Skill';
   @override
   String get skillLedgerConverterHint =>
-      'Convert legacy exports and photo packages';
+      'Use an AI assistant to turn exports from other apps and photos into a one-step ZIP package';
   @override
   String skillSourcePreparing(String source) => '$source link coming soon';
   @override
@@ -14419,7 +15156,7 @@ class RstarStringsEn extends RstarStrings {
       'An image in the package has an abnormal compression ratio, so the import was rejected.';
   @override
   String get ledgerPackageErrMissingManifest =>
-      'The package is missing its description file and cannot be imported.';
+      'This is not a valid Rstar standard package. Confirm where the ZIP came from.';
   @override
   String get ledgerPackageErrInvalidManifest =>
       'The package description file is invalid.';

@@ -114,13 +114,6 @@ AccountInitReportDto _report({
   issues: issues,
 );
 
-AccountInitExportDto _exportDto(String path, {int accounts = 3}) =>
-    AccountInitExportDto(
-      path: path,
-      accounts: accounts,
-      formatVersion: 'rstar-account-init-v1',
-    );
-
 class _PreflightCall {
   _PreflightCall(this.path);
   final String path;
@@ -289,7 +282,7 @@ Future<void> _openAccountReview(
     size: size,
     currency: currency,
   );
-  await _tapKey(tester, 'account_init_import_entry');
+  await _tapKey(tester, 'import_standard_entry');
   await tester.pump();
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 80));
@@ -317,7 +310,7 @@ Directory _tempDir(String prefix) {
 
 File _syntheticFile(Directory dir, String name) {
   final f = File('${dir.path}${Platform.pathSeparator}$name');
-  f.writeAsStringSync('synthetic content');
+  f.writeAsStringSync('#rstar-account-init-v1\r\nsynthetic content\r\n');
   return f;
 }
 
@@ -1031,7 +1024,7 @@ void main() {
       ),
     );
     await _pumpPage(tester, gateway);
-    await _tapKey(tester, 'account_init_import_entry');
+    await _tapKey(tester, 'import_standard_entry');
     await _flush(tester);
 
     expect(_key('version_rejected_notice'), findsOneWidget);
@@ -1074,144 +1067,18 @@ void main() {
     expect(userFile.existsSync(), isTrue);
   });
 
-  testWidgets('账户初始化导出成功保存/清理、取消保存清理、同名阻断零保存零文件', (tester) async {
-    final backup = _tempDir('rstar-account-init-backup-');
-    final outDir = _tempDir('rstar-account-init-out-');
+  testWidgets('导出区严格保留 CSV、XLSX、标准账单包三项且旧账户导出入口不存在', (tester) async {
     final cap = _Capture();
-    final gateway = _gateway(
-      cap,
-      backupDir: backup.path,
-      appInfo: _appInfo(bookId: 42, bookName: '旅行账本'),
-      exportAccountInit: (call) async {
-        final path = '${outDir.path}${Platform.pathSeparator}account-init.csv';
-        File(path).writeAsStringSync('synthetic csv');
-        return _exportDto(path, accounts: 3);
-      },
-    );
+    final gateway = _gateway(cap);
     await _openExportTab(tester, gateway);
-    await _tapKey(tester, 'account_init_export_entry');
-    await _flush(tester);
 
-    expect(cap.exportCalls, hasLength(1));
-    expect(cap.exportCalls.single.dir, backup.path);
-    expect(cap.exportCalls.single.bookId, 42);
-    expect(cap.saveCalls, 1);
-    expect(cap.saveNames.single, 'rstar-account-init-v1.csv');
-    expect(File(cap.savePaths.single).existsSync(), isFalse);
-    expect(
-      find.descendant(
-        of: find.byType(SnackBar),
-        matching: find.text(zh.accountInitExportDone(3)),
-      ),
-      findsOneWidget,
-    );
-    expect(_key('page_error_message'), findsNothing);
-
-    // 保存取消：清理临时文件，不显示成功。
-    final cap2 = _Capture();
-    String? canceledTemp;
-    final gateway2 = _gateway(
-      cap2,
-      backupDir: backup.path,
-      exportAccountInit: (call) async {
-        final path = '${outDir.path}${Platform.pathSeparator}cancel.csv';
-        canceledTemp = path;
-        File(path).writeAsStringSync('synthetic csv');
-        return _exportDto(path, accounts: 5);
-      },
-      saveFileAs: (path, name) async => false,
-    );
-    await _openExportTab(tester, gateway2);
-    await _tapKey(tester, 'account_init_export_entry');
-    await _flush(tester);
-    expect(cap2.saveCalls, 1);
-    expect(canceledTemp, isNotNull);
-    expect(File(canceledTemp!).existsSync(), isFalse);
-    expect(
-      find.descendant(
-        of: find.byType(SnackBar),
-        matching: find.text(zh.exportCancelled),
-      ),
-      findsOneWidget,
-    );
-    expect(find.text(zh.accountInitExportDone(5)), findsNothing);
-
-    // 同名阻断：字面码无前缀 -> 本地化短句；不调保存、不留文件、不显示成功。
-    final cap3 = _Capture();
-    final gateway3 = _gateway(
-      cap3,
-      backupDir: backup.path,
-      exportAccountInit: (call) async =>
-          throw const BridgeError(message: 'account_export_duplicate_name'),
-    );
-    await _openExportTab(tester, gateway3);
-    await _tapKey(tester, 'account_init_export_entry');
-    await _flush(tester);
-    expect(cap3.exportCalls, hasLength(1));
-    expect(cap3.saveCalls, 0);
-    expect(
-      tester.widget<Text>(_key('page_error_message')).data,
-      '有同名存活账户，请先到账户管理改名或合并后再导出',
-    );
-    expect(
-      find.descendant(
-        of: find.byType(SnackBar),
-        matching: find.text(zh.accountInitErrExportDuplicateName),
-      ),
-      findsOneWidget,
-    );
-    expect(find.textContaining('account_export_duplicate_name'), findsNothing);
-    expect(find.text(zh.accountInitExportDone(0)), findsNothing);
-
-    // 非主币存活账户阻断：字面码无前缀 -> 本地化短句；不调保存、不显示成功。
-    final cap3b = _Capture();
-    final gateway3b = _gateway(
-      cap3b,
-      backupDir: backup.path,
-      exportAccountInit: (call) async =>
-          throw const BridgeError(message: 'account_export_foreign_currency'),
-    );
-    await _openExportTab(tester, gateway3b);
-    await _tapKey(tester, 'account_init_export_entry');
-    await _flush(tester);
-    expect(cap3b.exportCalls, hasLength(1));
-    expect(cap3b.saveCalls, 0);
-    expect(
-      tester.widget<Text>(_key('page_error_message')).data,
-      zh.accountInitErrExportForeignCurrency,
-    );
-    expect(
-      find.descendant(
-        of: find.byType(SnackBar),
-        matching: find.text(zh.accountInitErrExportForeignCurrency),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      find.textContaining('account_export_foreign_currency'),
-      findsNothing,
-    );
-    expect(find.text(zh.accountInitExportDone(0)), findsNothing);
-
-    // 其他导出错误兜底本地化短句，不回显原始异常/路径。
-    final cap4 = _Capture();
-    final gateway4 = _gateway(
-      cap4,
-      backupDir: backup.path,
-      exportAccountInit: (call) async => throw const BridgeError(
-        message: 'account_init_export_io: /secret/path raw-detail',
-      ),
-    );
-    await _openExportTab(tester, gateway4);
-    await _tapKey(tester, 'account_init_export_entry');
-    await _flush(tester);
-    expect(cap4.saveCalls, 0);
-    expect(
-      tester.widget<Text>(_key('page_error_message')).data,
-      zh.accountInitExportFailed,
-    );
-    expect(find.textContaining('/secret/path'), findsNothing);
-    expect(find.textContaining('raw-detail'), findsNothing);
+    expect(_key('export_ledger_package_entry'), findsOneWidget);
+    expect(find.text(zh.exportCsvTitle), findsOneWidget);
+    expect(find.text(zh.exportXlsxTitle), findsOneWidget);
+    expect(find.text(zh.ledgerPackageExportZipTitle), findsOneWidget);
+    expect(_key('account_init_export_entry'), findsNothing);
+    expect(find.text('rstar-account-init-v1.csv'), findsNothing);
+    expect(cap.exportCalls, isEmpty);
   });
 
   testWidgets('2000 行账户清单虚拟滚动、小屏 360x640 可滚动不溢出', (tester) async {

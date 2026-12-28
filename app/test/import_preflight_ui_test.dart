@@ -349,7 +349,7 @@ Future<void> _openPreflight(
 }) async {
   final s = _strings(locale);
   await _pumpPage(tester, gateway, locale: locale, size: size);
-  await tester.tap(find.text(s.importStandardTitle));
+  await tester.tap(find.text(s.ledgerPackageImportTitle));
   await tester.pump();
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 60));
@@ -432,7 +432,6 @@ void main() {
       onPlan: (call) async => _plan(report: _report()),
     );
     await _openPreflight(tester, gateway);
-
     expect(find.text('将导入到：日常账本'), findsOneWidget);
     expect(
       tester.widget<Text>(_key('import_preflight_target_book')).data,
@@ -522,7 +521,7 @@ void main() {
     expect(file.existsSync(), isTrue);
     expect(_key('import_preflight_target_book'), findsNothing);
     expect(cap.skippingCalls, isEmpty);
-    expect(s.importStandardTitle, isNotEmpty);
+    expect(s.ledgerPackageImportTitle, isNotEmpty);
   });
 
   testWidgets('重复批次显示警告与未勾选确认，勾选后提交 allowDuplicate=true', (tester) async {

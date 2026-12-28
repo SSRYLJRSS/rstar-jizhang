@@ -8,27 +8,11 @@ import 'design/components/app_card.dart';
 import 'design/tokens.dart';
 import 'l10n.dart';
 
-/// Skill 类型；用于选择本地化标题、说明和稳定的测试键。
-enum SkillKind {
-  /// 自动记账规则编写 Skill。
-  ruleAuthor,
-
-  /// 旧账单与带图片账单包转换 Skill。
-  ledgerConverter,
-}
-
 /// 一个 Skill 的版本与 GitHub 仓库链接。
 @immutable
 class SkillDownloadLink {
   /// 创建 Skill 入口描述；[githubUrl] 为 null 时保留入口但禁用复制按钮。
-  const SkillDownloadLink({
-    required this.kind,
-    required this.version,
-    required this.githubUrl,
-  });
-
-  /// Skill 类型。
-  final SkillKind kind;
+  const SkillDownloadLink({required this.version, required this.githubUrl});
 
   /// 展示给用户的 SemVer 版本。
   final String version;
@@ -54,7 +38,6 @@ const String kLedgerConverterSkillVersion = '1.5.0';
 /// 自动记账规则 Skill 的单一 GitHub 仓库入口。
 const List<SkillDownloadLink> kRuleAuthorSkillLinks = <SkillDownloadLink>[
   SkillDownloadLink(
-    kind: SkillKind.ruleAuthor,
     version: kRuleAuthorSkillVersion,
     githubUrl: kRuleAuthorSkillGithubUrl,
   ),
@@ -63,16 +46,9 @@ const List<SkillDownloadLink> kRuleAuthorSkillLinks = <SkillDownloadLink>[
 /// 账单转换 Skill 的单一 GitHub 仓库入口。
 const List<SkillDownloadLink> kLedgerConverterSkillLinks = <SkillDownloadLink>[
   SkillDownloadLink(
-    kind: SkillKind.ledgerConverter,
     version: kLedgerConverterSkillVersion,
     githubUrl: kLedgerConverterSkillGithubUrl,
   ),
-];
-
-/// 导入导出页展示的两个 Skill 入口；与拆分后的单 Skill 常量共享同一版本与链接来源。
-const List<SkillDownloadLink> kSkillDownloadLinks = <SkillDownloadLink>[
-  ...kRuleAuthorSkillLinks,
-  ...kLedgerConverterSkillLinks,
 ];
 
 /// 只有非空且为绝对 HTTPS 地址时才视为可复制链接。
@@ -92,15 +68,15 @@ String? skillDownloadUrlOrNull(String? raw) {
 /// 复制链接的依赖注入点；生产默认写入系统剪贴板。
 typedef SkillLinkCopier = Future<void> Function(String url);
 
-/// 导入导出页的「Skill 下载 / 使用」卡片。
+/// 导入导出页的账单转换 Skill 卡片。
 ///
-/// 每个 Skill 只保留 GitHub 仓库链接复制按钮；链接未配置时按钮禁用并显示
-/// 「链接准备中」，不会复制假链接。复制成功后在当前页面显示轻提示。
+/// 只保留 GitHub 仓库链接复制按钮；链接未配置时按钮禁用并显示「链接准备中」，
+/// 不会复制假链接。复制成功后在当前页面显示轻提示。
 class SkillLinksCard extends StatelessWidget {
   /// 创建 Skill 链接卡片。
   const SkillLinksCard({
     super.key,
-    this.links = kSkillDownloadLinks,
+    this.links = kLedgerConverterSkillLinks,
     this.copyText,
   });
 
@@ -138,25 +114,9 @@ class SkillLinksCard extends StatelessWidget {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  String _title(RstarStrings strings, SkillKind kind) => switch (kind) {
-    SkillKind.ruleAuthor => strings.skillRuleAuthorTitle,
-    SkillKind.ledgerConverter => strings.skillLedgerConverterTitle,
-  };
-
-  String _hint(RstarStrings strings, SkillKind kind) => switch (kind) {
-    SkillKind.ruleAuthor => strings.skillRuleAuthorHint,
-    SkillKind.ledgerConverter => strings.skillLedgerConverterHint,
-  };
-
-  IconData _icon(SkillKind kind) => switch (kind) {
-    SkillKind.ruleAuthor => Icons.rule_outlined,
-    SkillKind.ledgerConverter => Icons.swap_horiz_outlined,
-  };
-
   Widget _sourceButton({
     required BuildContext context,
     required RstarStrings strings,
-    required SkillDownloadLink link,
     required String source,
     required String keySuffix,
     required String? rawUrl,
@@ -165,7 +125,7 @@ class SkillLinksCard extends StatelessWidget {
     return Tooltip(
       message: strings.skillCopySource(source),
       child: OutlinedButton.icon(
-        key: ValueKey<String>('skill_link_${link.kind.name}_$keySuffix'),
+        key: ValueKey<String>('skill_link_ledgerConverter_$keySuffix'),
         onPressed: url == null ? null : () => _copy(context, strings, url),
         icon: const Icon(Icons.copy_outlined, size: Tokens.iconSm),
         label: Text(source),
@@ -202,7 +162,7 @@ class SkillLinksCard extends StatelessWidget {
                 final link = links[i];
                 final githubUrl = skillDownloadUrlOrNull(link.githubUrl);
                 return Padding(
-                  key: ValueKey<String>('skill_entry_${link.kind.name}'),
+                  key: const ValueKey<String>('skill_entry_ledgerConverter'),
                   padding: const EdgeInsets.all(Tokens.s16),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -211,7 +171,7 @@ class SkillLinksCard extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
                           Icon(
-                            _icon(link.kind),
+                            Icons.swap_horiz_outlined,
                             size: Tokens.iconLg,
                             color: scheme.onSurfaceVariant,
                           ),
@@ -225,7 +185,7 @@ class SkillLinksCard extends StatelessWidget {
                                   children: <Widget>[
                                     Expanded(
                                       child: Text(
-                                        _title(strings, link.kind),
+                                        strings.skillLedgerConverterTitle,
                                         maxLines: 2,
                                         overflow: TextOverflow.ellipsis,
                                         style: theme.textTheme.titleMedium,
@@ -253,7 +213,7 @@ class SkillLinksCard extends StatelessWidget {
                                 ),
                                 const SizedBox(height: Tokens.s4),
                                 Text(
-                                  _hint(strings, link.kind),
+                                  strings.skillLedgerConverterHint,
                                   style: theme.textTheme.bodySmall?.copyWith(
                                     color: scheme.onSurfaceVariant,
                                   ),
@@ -271,7 +231,6 @@ class SkillLinksCard extends StatelessWidget {
                           _sourceButton(
                             context: context,
                             strings: strings,
-                            link: link,
                             source: 'GitHub',
                             keySuffix: 'github',
                             rawUrl: githubUrl,
@@ -358,10 +317,7 @@ class RuleAuthorSkillCard extends StatelessWidget {
   }
 
   SkillDownloadLink? get _link {
-    for (final item in links) {
-      if (item.kind == SkillKind.ruleAuthor) return item;
-    }
-    return null;
+    return links.isEmpty ? null : links.first;
   }
 
   @override
