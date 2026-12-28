@@ -269,6 +269,8 @@ PhotoExportSkippedPhotoDto _skip({
 LedgerPackageExportReportDto _exportReport({
   required String path,
   List<PhotoExportSkippedPhotoDto> skipped = const [],
+  List<PhotoExportSkippedPhotoDto> unsupported = const [],
+  List<PhotoExportSkippedPhotoDto> invalid = const [],
 }) => LedgerPackageExportReportDto(
   path: path,
   accountRows: 2,
@@ -277,11 +279,11 @@ LedgerPackageExportReportDto _exportReport({
   photosIncluded: 2,
   photoBytes: 300,
   photosSkippedMissing: skipped.length,
-  photosSkippedUnsupported: 0,
-  photosSkippedInvalid: 0,
+  photosSkippedUnsupported: unsupported.length,
+  photosSkippedInvalid: invalid.length,
   missingPhotos: skipped,
-  unsupportedPhotos: const <PhotoExportSkippedPhotoDto>[],
-  invalidRefs: const <PhotoExportSkippedPhotoDto>[],
+  unsupportedPhotos: unsupported,
+  invalidRefs: invalid,
 );
 
 LedgerPackageExportProgressDto _exportProgress(
@@ -430,6 +432,18 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
   await tester.pump();
 }
 
+String _conversionCardText(WidgetTester tester) => tester
+    .widgetList<Text>(
+      find.descendant(
+        of: find.byKey(
+          const ValueKey<String>('ledger_package_conversion_card'),
+        ),
+        matching: find.byType(Text),
+      ),
+    )
+    .map((Text text) => text.data ?? text.textSpan?.toPlainText() ?? '')
+    .join('\n');
+
 PhotoPackageGateway _gateway(
   _Capture cap, {
   required Future<PickedFile> Function() pickFile,
@@ -446,6 +460,7 @@ PhotoPackageGateway _gateway(
   Future<LedgerPackageExportProgressDto> Function(int sessionId)? pollExport,
   Future<bool> Function(int sessionId)? cancelExport,
   Future<bool?> Function(String path, String name)? saveFile,
+  Future<String> Function()? tempDir,
 }) => PhotoPackageGateway(
   openDbFn: () async => _appInfo(),
   listBatchesFn: (_, _) async {
@@ -457,7 +472,7 @@ PhotoPackageGateway _gateway(
   },
   pickFileFn: pickFile,
   storageFreeBytesFn: freeBytes ?? (_) async => 200 * 1024 * 1024,
-  tempDirFn: () async => Directory.systemTemp.path,
+  tempDirFn: tempDir ?? () async => Directory.systemTemp.path,
   photoRootFn: () async => '${Directory.systemTemp.path}/rstar-photos',
   ledgerImportPreflightFn:
       ({
@@ -667,9 +682,19 @@ void main() {
     );
     expect(find.textContaining('日常账本'), findsOneWidget);
     expect(find.text(s.ledgerPackageConversionTitle), findsOneWidget);
-    expect(find.textContaining('2.0.0'), findsOneWidget);
-    expect(find.textContaining('wechat'), findsOneWidget);
-    expect(find.textContaining('account, category'), findsOneWidget);
+    final conversionText = _conversionCardText(tester);
+    expect(conversionText, contains('转换工具 2.0.0 · 来源 微信支付'));
+    expect(conversionText, contains('缺失字段：账户、分类'));
+    expect(conversionText, contains('按规则归一 3 项 · 排除 1 行'));
+    for (final raw in <String>[
+      'wechat',
+      'generic_csv',
+      'account',
+      'category',
+      'account_opening',
+    ]) {
+      expect(conversionText, isNot(contains(raw)), reason: raw);
+    }
     expect(find.textContaining('f' * 64), findsNothing);
     expect(
       find.byKey(const ValueKey<String>('ledger_package_date_only')),
@@ -1235,6 +1260,7 @@ void main() {
           pickFile: () async => PickedFile(path: '${dir.path}/unused.zip'),
           preflight: (_) async => _packagePreflight(),
           probeExport: probe,
+          tempDir: () async => dir.path,
         ),
       );
       const s = RstarStringsZh();
@@ -1258,7 +1284,7 @@ void main() {
         Directory(dir.path)
             .listSync()
             .whereType<File>()
-            .where((f) => f.path.endsWith('.zip')),
+            .where((f) => f.path.endsWith('.zip') || f.path.endsWith('.part')),
         isEmpty,
         reason: name,
       );
@@ -1359,6 +1385,7 @@ void main() {
         probeExport: (_) async => throw const BridgeError(
           message: 'LEDGER_PKG_ERR:export_write_error: /secret/path',
         ),
+        tempDir: () async => dir.path,
       ),
     );
     await tester.tap(find.text(s.ioTabExport));
@@ -1447,6 +1474,210 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(s.ledgerPackageExportConfirmTitle), findsOneWidget);
       expect(tester.takeException(), isNull, reason: locale);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    }
+  });
+
+  testWidgets('转换来源摘要按中英白名单映射，未知来源/字段降级且原始标识不外泄', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('rstar-ledger-conv-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/conversion.zip')
+      ..writeAsStringSync('synthetic zip');
+    const sources = <String>['wechat', 'alipan', 'generic_csv', 'unknown_slug'];
+    const zhSources = <String>['微信支付', '阿里云盘', '通用 CSV 文件', '其他来源'];
+    const enSources = <String>[
+      'WeChat Pay',
+      'Aliyun Drive',
+      'Generic CSV',
+      'Other source',
+    ];
+    const rawMissing = <String>[
+      'account',
+      'category',
+      'account_opening',
+      'unknown_field',
+    ];
+    const sha =
+        'a23456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0';
+
+    for (final locale in <String>['zh', 'en']) {
+      final s = _strings(locale);
+      for (var i = 0; i < sources.length; i++) {
+        await _openWorkbench(
+          tester,
+          _gateway(
+            _Capture(),
+            pickFile: () async =>
+                PickedFile(path: file.path, name: 'conversion.zip'),
+            preflight: (_) async => _packagePreflight(
+              conversion: LedgerPackageConversionDto(
+                toolVersion: '2.0.0',
+                sourceKind: sources[i],
+                sourceFileSha256: sha,
+                missingFieldsDeclared: rawMissing,
+                inferredCount: 4,
+                excludedRowsCount: 2,
+              ),
+            ),
+          ),
+          locale: locale,
+        );
+        final text = _conversionCardText(tester);
+        expect(text, contains('2.0.0'), reason: locale);
+        expect(
+          text,
+          contains(locale == 'zh' ? zhSources[i] : enSources[i]),
+          reason: '$locale:${sources[i]}',
+        );
+        expect(
+          text,
+          contains(
+            locale == 'zh'
+                ? '缺失字段：账户、分类、账户期初、其他字段'
+                : 'Missing fields: Account, Category, Account opening balance, '
+                      'Other field',
+          ),
+          reason: locale,
+        );
+        expect(
+          text,
+          contains(s.ledgerPackageConversionCounts(4, 2)),
+          reason: locale,
+        );
+        for (final raw in <String>[...sources, ...rawMissing, sha]) {
+          expect(text, isNot(contains(raw)), reason: '$locale:$raw');
+        }
+        expect(text, isNot(contains('LEDGER_PKG_ERR')), reason: locale);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      }
+    }
+  });
+
+  testWidgets('导出跳过清单三类各自 201 条：显示总数与截断说明，不静默丢失', (tester) async {
+    final cases =
+        <
+          (
+            String,
+            List<PhotoExportSkippedPhotoDto> Function(),
+            String Function(RstarStrings),
+            String Function(RstarStrings, int),
+          )
+        >[
+          (
+            'missing',
+            () => List<PhotoExportSkippedPhotoDto>.generate(
+              201,
+              (i) => _skip(
+                dataRow: i + 1,
+                key: 'book/missing_$i.png',
+                reason: 'missing_file',
+              ),
+            ),
+            (s) => s.ledgerPackageExportMissingTitle(201),
+            (s, n) => s.ledgerPackageExportSkippedSummary(201, 0, 0),
+          ),
+          (
+            'unsupported',
+            () => List<PhotoExportSkippedPhotoDto>.generate(
+              201,
+              (i) => _skip(
+                dataRow: i + 1,
+                key: 'book/unsupported_$i.gif',
+                reason: 'unsupported_format',
+              ),
+            ),
+            (s) => s.ledgerPackageExportUnsupportedTitle(201),
+            (s, n) => s.ledgerPackageExportSkippedSummary(0, 201, 0),
+          ),
+          (
+            'invalid',
+            () => List<PhotoExportSkippedPhotoDto>.generate(
+              201,
+              (i) => _skip(
+                dataRow: i + 1,
+                key: 'book/invalid_$i.png',
+                reason: 'invalid_img_json',
+              ),
+            ),
+            (s) => s.ledgerPackageExportInvalidTitle(201),
+            (s, n) => s.ledgerPackageExportSkippedSummary(0, 0, 201),
+          ),
+        ];
+    const s = RstarStringsZh();
+    for (final (kind, buildItems, title, summary) in cases) {
+      final dir = Directory.systemTemp.createTempSync(
+        'rstar-ledger-skip-$kind-',
+      );
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final cap = _Capture();
+      final items = buildItems();
+      final report = _exportReport(
+        path: '${dir.path}/export.zip',
+        skipped: kind == 'missing' ? items : const [],
+        unsupported: kind == 'unsupported' ? items : const [],
+        invalid: kind == 'invalid' ? items : const [],
+      );
+      await _pumpPage(
+        tester,
+        _gateway(
+          cap,
+          pickFile: () async => const PickedFile(),
+          preflight: (_) async => _packagePreflight(),
+          tempDir: () async => dir.path,
+          beginExport: (call) async {
+            File(call.outPath).writeAsStringSync('synthetic zip');
+            return const LedgerPackageExportSessionDto(sessionId: 8);
+          },
+          pollExport: (_) async => _exportProgress(
+            PhotoExportStateDto.done,
+            processedPhotos: 2,
+            processedRows: 4,
+            result: report,
+          ),
+        ),
+      );
+      await tester.tap(find.text(s.ioTabExport));
+      await tester.pumpAndSettle();
+      await _tap(
+        tester,
+        find.byKey(const ValueKey<String>('export_ledger_package_entry')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey<String>('ledger_export_confirm_action')),
+      );
+      await tester.pump();
+      await _flush(tester);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey<String>('ledger_package_export_result')),
+        findsOneWidget,
+        reason: kind,
+      );
+      expect(find.text(title(s)), findsOneWidget, reason: kind);
+      expect(find.text(summary(s, 201)), findsOneWidget, reason: kind);
+      expect(
+        find.byKey(ValueKey<String>('ledger_export_truncated_$kind')),
+        findsOneWidget,
+        reason: kind,
+      );
+      expect(
+        find.text(s.ledgerPackageExportTruncated(200, 201)),
+        findsOneWidget,
+        reason: kind,
+      );
+      expect(find.text(photoExportSkipLineText(items[199], s)), findsOneWidget);
+      expect(find.text(photoExportSkipLineText(items[200], s)), findsNothing);
+      for (final other in <String>['missing', 'unsupported', 'invalid']) {
+        expect(
+          find.byKey(ValueKey<String>('ledger_export_truncated_$other')),
+          other == kind ? findsOneWidget : findsNothing,
+          reason: '$kind:$other',
+        );
+      }
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
     }

@@ -1685,6 +1685,99 @@ void main() {
     );
   });
 
+  test('统一账单包转换摘要与跳过截断文案：中英映射、未知值降级且无原始 slug', () {
+    const sources = <String, (String, String)>{
+      'legacy_rstar_csv': ('旧版 R星 CSV', 'Legacy Rstar CSV'),
+      'legacy_xlsx6': ('旧版 R星 Excel', 'Legacy Rstar spreadsheet'),
+      'wechat': ('微信支付', 'WeChat Pay'),
+      'alipay': ('支付宝', 'Alipay'),
+      'meituan': ('美团', 'Meituan'),
+      'jd': ('京东', 'JD'),
+      'bank': ('银行对账单', 'Bank statement'),
+      'xiaoxing': ('小星记账', 'Xiaoxing'),
+      'qianji': ('钱迹', 'Qianji'),
+      'shayu': ('鲨鱼记账', 'Shayu'),
+      'shouji': ('随手记', 'Shouji'),
+      'rstar_v2': ('R星标准账单', 'Rstar standard statement'),
+      'generic_csv': ('通用 CSV 文件', 'Generic CSV'),
+      'generic_xlsx': ('通用 Excel 文件', 'Generic spreadsheet'),
+      'generic_zip': ('通用压缩包', 'Generic archive'),
+      'alipan': ('阿里云盘', 'Aliyun Drive'),
+    };
+    for (final entry in sources.entries) {
+      expect(zh.ledgerPackageConversionSource(entry.key), entry.value.$1);
+      expect(en.ledgerPackageConversionSource(entry.key), entry.value.$2);
+      for (final s in <RstarStrings>[zh, en]) {
+        final line = s.ledgerPackageConversionLine('2.0.0', entry.key);
+        expect(line, isNot(contains(entry.key)), reason: entry.key);
+        expect(line, contains('2.0.0'));
+        expect(line, isNot(contains('LEDGER_PKG_ERR')));
+      }
+    }
+    expect(zh.ledgerPackageConversionSource(' WeChat '), '微信支付');
+    expect(en.ledgerPackageConversionSource(' ALIPAN '), 'Aliyun Drive');
+    expect(zh.ledgerPackageConversionSource('unknown_source_slug'), '其他来源');
+    expect(
+      en.ledgerPackageConversionSource('unknown_source_slug'),
+      'Other source',
+    );
+    expect(
+      zh.ledgerPackageConversionSource('unknown_source_slug'),
+      isNot(contains('unknown')),
+    );
+    expect(
+      en.ledgerPackageConversionSource('unknown_source_slug'),
+      isNot(contains('unknown')),
+    );
+
+    expect(
+      zh.ledgerPackageConversionMissing(const <String>[]),
+      zh.ledgerPackageConversionNone,
+    );
+    expect(
+      zh.ledgerPackageConversionMissing(const <String>[
+        'account',
+        'category',
+        'account_opening',
+        'mystery_field',
+      ]),
+      '缺失字段：账户、分类、账户期初、其他字段',
+    );
+    expect(
+      en.ledgerPackageConversionMissing(const <String>[
+        'account',
+        'category',
+        'account_opening',
+        'mystery_field',
+      ]),
+      'Missing fields: Account, Category, Account opening balance, Other field',
+    );
+    expect(
+      zh.ledgerPackageConversionMissing(const <String>['category', 'category']),
+      '缺失字段：分类',
+    );
+    expect(zh.ledgerPackageConversionCounts(4, 2), '按规则归一 4 项 · 排除 2 行');
+    expect(
+      en.ledgerPackageConversionCounts(4, 2),
+      'Normalized by rules: 4 · Excluded rows: 2',
+    );
+    expect(zh.ledgerPackageBlankFieldsTitle, '缺少字段的流水');
+    expect(en.ledgerPackageBlankFieldsTitle, 'Entries with missing fields');
+    expect(zh.ledgerPackageExportTruncated(200, 201), '仅显示前 200 条，共 201 条');
+    expect(
+      en.ledgerPackageExportTruncated(200, 201),
+      'Showing the first 200 of 201',
+    );
+    expect(
+      zh.ledgerPackageErrPackageVersionUnsupported,
+      '这个包由更高版本生成，请升级到最新版 R星记账后再导入',
+    );
+    expect(
+      en.ledgerPackageErrPackageVersionUnsupported,
+      'This package was created by a newer version. Please update Rstar and try again.',
+    );
+  });
+
   test('统一账单包 58 个错误码中英映射、无技术泄露与裸码路由', () {
     final getters = <String, String Function(RstarStrings)>{
       'invalid_zip': (s) => s.ledgerPackageErrInvalidZip,

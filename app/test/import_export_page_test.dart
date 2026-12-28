@@ -1,5 +1,6 @@
 // 导入导出页单入口、统一预检工作台与严格 3 项导出回归（合成数据）。
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show SemanticsAction;
@@ -521,6 +522,7 @@ PhotoPackageGateway _gateway(
   Future<ExportFileDto> Function(_RangeCall call)? exportXlsx,
   Future<List<PhotoSupplementDto>> Function(int batchId)? supplements,
   Future<PhotoImportUndoReportDto> Function(int id, int nowMs)? undoSupplement,
+  Future<String> Function()? tempDir,
   int cleanupRemoved = 0,
   int Function()? nowMs,
 }) => PhotoPackageGateway(
@@ -534,7 +536,7 @@ PhotoPackageGateway _gateway(
   },
   pickFileFn: pickFile ?? () async => const PickedFile(),
   storageFreeBytesFn: freeBytes ?? (_) async => 200 * 1024 * 1024,
-  tempDirFn: () async => Directory.systemTemp.path,
+  tempDirFn: tempDir ?? () async => Directory.systemTemp.path,
   photoRootFn: () async => '${Directory.systemTemp.path}/rstar-photos',
   backupDirFn: backupDir,
   exportCsvFn:
@@ -824,6 +826,51 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets('导入格式详情可折叠展开，显示 18 列清单与不随表导出的内容', (tester) async {
+    await _pumpPage(tester, _gateway(_Capture()));
+    expect(_key('import_format_details'), findsOneWidget);
+    expect(find.text(zh.importStandardColumnsTitle), findsOneWidget);
+    expect(find.text(zh.importStandardColumnsBody), findsNothing);
+    expect(find.text(zh.importStandardNotRoundTrippedBody), findsNothing);
+
+    await _tap(tester, find.text(zh.importStandardColumnsTitle));
+    await tester.pumpAndSettle();
+    expect(find.text(zh.importStandardColumnsBody), findsOneWidget);
+    expect(find.text(zh.importStandardNotRoundTrippedBody), findsOneWidget);
+
+    await _tap(tester, find.text(zh.importStandardColumnsTitle));
+    await tester.pumpAndSettle();
+    expect(find.text(zh.importStandardColumnsBody), findsNothing);
+    expect(find.text(zh.importStandardNotRoundTrippedBody), findsNothing);
+  });
+
+  testWidgets('入口副标题均为单行（导入入口与导出三项）', (tester) async {
+    await _pumpPage(tester, _gateway(_Capture()));
+    var importTiles = 0;
+    for (final tile in tester.widgetList<GroupedListTile>(
+      find.byType(GroupedListTile),
+    )) {
+      if (tile.subtitle != null) {
+        expect(tile.subtitleMaxLines, 1, reason: tile.title);
+        importTiles++;
+      }
+    }
+    expect(importTiles, greaterThanOrEqualTo(1));
+
+    await tester.tap(find.text(zh.ioTabExport));
+    await tester.pumpAndSettle();
+    var exportTiles = 0;
+    for (final tile in tester.widgetList<GroupedListTile>(
+      find.byType(GroupedListTile),
+    )) {
+      if (tile.subtitle != null) {
+        expect(tile.subtitleMaxLines, 1, reason: tile.title);
+        exportTiles++;
+      }
+    }
+    expect(exportTiles, greaterThanOrEqualTo(3));
+  });
+
   testWidgets('文件选择失败只显示本地化短句，不回显平台稳定码', (tester) async {
     final cap = _Capture();
     final gateway = _gateway(
@@ -922,6 +969,7 @@ void main() {
       find.textContaining(zh.ledgerPackageErrPackageVersionUnsupported),
       findsOneWidget,
     );
+    expect(find.textContaining('请升级到最新版 R星记账后再导入'), findsOneWidget);
     expect(find.textContaining('LEDGER_PKG_ERR'), findsNothing);
     expect(find.textContaining('/secret/raw'), findsNothing);
     expect(_key('ledger_package_workbench'), findsNothing);
@@ -1729,6 +1777,9 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  // 旧「零图/全跳过/正常旧图片 ZIP 导出结果卡」已由统一 ZIP 导出的结果卡与跳过
+  // 汇总断言承接（本文件 ZIP 导出用例与 ledger_package_ui_test）；旧「双 Skill 入口」
+  // 由仅转换 Skill 的 GitHub 单入口断言（本文件首例与 skill_links_test）承接。
   testWidgets('导出区严格 3 项（CSV/XLSX/标准 ZIP），旧账户导出与旧图片 ZIP 入口不存在', (tester) async {
     final cap = _Capture();
     final gateway = _gateway(cap);
@@ -1840,6 +1891,7 @@ void main() {
           cap,
           probeExport: probe,
           freeBytes: freeBytes == null ? null : (_) async => freeBytes,
+          tempDir: () async => dir.path,
         ),
       );
       await tester.tap(find.text(zh.ioTabExport));
@@ -1976,6 +2028,7 @@ void main() {
       cap,
       probeExport: (exportedAtMs) async =>
           _exportProbe(exportedAtMs: exportedAtMs),
+      tempDir: () async => dir.path,
       beginExport: (call) async {
         outPath = call.outPath;
         File(call.outPath).writeAsStringSync('synthetic zip');
@@ -2091,6 +2144,7 @@ void main() {
       cap,
       pickFile: () async => const PickedFile(),
       nowMs: () => now,
+      tempDir: () async => dir.path,
       beginExport: (call) async {
         paths.add(call.outPath);
         now += 1000;
@@ -2145,6 +2199,7 @@ void main() {
     var cancelPolls = 0;
     final cancelGateway = _gateway(
       cap,
+      tempDir: () async => dir.path,
       beginExport: (call) async {
         cancelOut = call.outPath;
         File(call.outPath).writeAsStringSync('zip');
@@ -2190,6 +2245,7 @@ void main() {
     String? failOut;
     final failGateway = _gateway(
       failCap,
+      tempDir: () async => dir.path,
       beginExport: (call) async {
         failOut = call.outPath;
         File(call.outPath).writeAsStringSync('zip');
@@ -2223,6 +2279,7 @@ void main() {
     String? disposeOut;
     final disposeGateway = _gateway(
       disposeCap,
+      tempDir: () async => dir.path,
       beginExport: (call) async {
         disposeOut = call.outPath;
         File(call.outPath).writeAsStringSync('zip');
@@ -2310,5 +2367,492 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
     }
+  });
+
+  testWidgets('cancel()==false 后立即 poll 按五种即时状态显示，不误报取消成功', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('rstar-b3a-cancel-false-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = _file(dir, 'cancel.zip', 'synthetic zip');
+    final cases = <PhotoImportStateDto>[
+      PhotoImportStateDto.canceling,
+      PhotoImportStateDto.finalizing,
+      PhotoImportStateDto.done,
+      PhotoImportStateDto.failed,
+      PhotoImportStateDto.canceled,
+    ];
+    for (final immediate in cases) {
+      final report = _importResult();
+      final terminal = switch (immediate) {
+        PhotoImportStateDto.canceling => _importProgress(
+          PhotoImportStateDto.canceled,
+        ),
+        PhotoImportStateDto.finalizing || PhotoImportStateDto.done =>
+          _importProgress(PhotoImportStateDto.done, result: report),
+        PhotoImportStateDto.failed => _importProgress(
+          PhotoImportStateDto.failed,
+          errorCode: 'LEDGER_PKG_ERR:internal_error',
+        ),
+        PhotoImportStateDto.canceled => _importProgress(
+          PhotoImportStateDto.canceled,
+        ),
+        PhotoImportStateDto.running => _importProgress(
+          PhotoImportStateDto.running,
+        ),
+      };
+      final immediateProgress = switch (immediate) {
+        PhotoImportStateDto.done => _importProgress(immediate, result: report),
+        PhotoImportStateDto.failed => _importProgress(
+          immediate,
+          errorCode: 'LEDGER_PKG_ERR:internal_error',
+        ),
+        _ => _importProgress(immediate),
+      };
+      final seq = <LedgerPackageImportProgressDto>[
+        _importProgress(PhotoImportStateDto.running),
+        immediateProgress,
+        terminal,
+      ];
+      var pollIndex = 0;
+      final cap = _Capture();
+      final gateway = _gateway(
+        cap,
+        pickFile: () async => PickedFile(path: file.path, name: '取消包.zip'),
+        preflight: (_) async => _packagePreflight(
+          hasAccounts: false,
+          ledger: _ledgerPreflight(
+            total: 4,
+            validRows: 4,
+            needsMappingRows: 0,
+            invalidRows: 0,
+            issues: const <CsvRowIssueDto>[],
+          ),
+        ),
+        pollImport: (_) async =>
+            seq[pollIndex < seq.length ? pollIndex++ : seq.length - 1],
+        cancelImport: (_) async => false,
+      );
+      await _openWorkbench(tester, gateway);
+      await _tap(tester, _key('ledger_package_confirm_target'));
+      await _tap(tester, _key('ledger_package_submit'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(find.text(zh.ledgerPackageRunning), findsOneWidget);
+      expect(
+        tester
+            .widget<TextButton>(_key('ledger_package_cancel_session'))
+            .onPressed,
+        isNotNull,
+      );
+
+      await _tap(tester, _key('ledger_package_cancel_session'));
+      await tester.pump(const Duration(milliseconds: 20));
+      final expectedImmediate = switch (immediate) {
+        PhotoImportStateDto.canceling => zh.ledgerPackageCanceling,
+        PhotoImportStateDto.finalizing => zh.ledgerPackageFinalizing,
+        PhotoImportStateDto.done => zh.ledgerPackageResultTitle,
+        PhotoImportStateDto.failed => zh.ledgerPackageErrInternalError,
+        PhotoImportStateDto.canceled => zh.ledgerPackageCanceled,
+        PhotoImportStateDto.running => zh.ledgerPackageRunning,
+      };
+      expect(
+        find.text(expectedImmediate),
+        findsOneWidget,
+        reason: '$immediate',
+      );
+      if (immediate != PhotoImportStateDto.canceled) {
+        expect(find.text(zh.ledgerPackageCanceled), findsNothing);
+      }
+      if (immediate == PhotoImportStateDto.canceling ||
+          immediate == PhotoImportStateDto.finalizing) {
+        expect(
+          tester
+              .widget<TextButton>(_key('ledger_package_cancel_session'))
+              .onPressed,
+          isNull,
+        );
+      }
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump();
+    }
+  });
+
+  testWidgets('导出 Finalizing 即时态不误报已取消，终态到达后再显示取消', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('rstar-b3a-finalizing-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final cap = _Capture();
+    final seq = <LedgerPackageExportProgressDto>[
+      _exportProgress(
+        PhotoExportStateDto.running,
+        processedPhotos: 1,
+        processedRows: 1,
+      ),
+      _exportProgress(
+        PhotoExportStateDto.finalizing,
+        processedPhotos: 2,
+        processedRows: 4,
+      ),
+      _exportProgress(PhotoExportStateDto.canceled),
+    ];
+    var pollIndex = 0;
+    final gateway = _gateway(
+      cap,
+      tempDir: () async => dir.path,
+      beginExport: (call) async {
+        File(call.outPath).writeAsStringSync('synthetic zip');
+        return const LedgerPackageExportSessionDto(sessionId: 8);
+      },
+      pollExport: (_) async =>
+          seq[pollIndex < seq.length ? pollIndex++ : seq.length - 1],
+      cancelExport: (_) async => false,
+    );
+    await _pumpPage(tester, gateway);
+    await tester.tap(find.text(zh.ioTabExport));
+    await tester.pumpAndSettle();
+    await _tap(tester, _key('export_ledger_package_entry'));
+    await tester.pumpAndSettle();
+    await tester.tap(_key('ledger_export_confirm_action'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.text(zh.ledgerPackageExportRunning), findsOneWidget);
+
+    await _tap(tester, _key('ledger_package_export_cancel'));
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(cap.exportCancels, 1);
+    expect(find.text(zh.ledgerPackageExportFinalizing), findsOneWidget);
+    expect(find.text(zh.ledgerPackageExportCanceled), findsNothing);
+    expect(_key('ledger_package_export_result'), findsNothing);
+    expect(
+      tester.widget<TextButton>(_key('ledger_package_export_cancel')).onPressed,
+      isNull,
+    );
+
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump();
+    expect(find.text(zh.ledgerPackageExportCanceled), findsOneWidget);
+    expect(_key('ledger_package_export_result'), findsNothing);
+  });
+
+  testWidgets('导入进行中退出页面：调用 Cancel 并在终态后清理缓存副本', (tester) async {
+    final dir = Directory.systemTemp.createTempSync(
+      'rstar-b3a-import-dispose-',
+    );
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final cacheFile = _file(dir, 'picked-cache.zip', 'synthetic zip');
+    final cap = _Capture();
+    var pollCalls = 0;
+    final gateway = _gateway(
+      cap,
+      pickFile: () async =>
+          PickedFile(path: cacheFile.path, name: '退出包.zip', cacheCopy: true),
+      preflight: (_) async => _packagePreflight(
+        hasAccounts: false,
+        ledger: _ledgerPreflight(
+          total: 4,
+          validRows: 4,
+          needsMappingRows: 0,
+          invalidRows: 0,
+          issues: const <CsvRowIssueDto>[],
+        ),
+      ),
+      pollImport: (_) async {
+        pollCalls++;
+        if (pollCalls <= 2) {
+          return _importProgress(
+            PhotoImportStateDto.running,
+            processedPhotos: 1,
+            processedRows: 1,
+          );
+        }
+        return _importProgress(PhotoImportStateDto.canceled);
+      },
+    );
+    await _openWorkbench(tester, gateway);
+    await _tap(tester, _key('ledger_package_confirm_target'));
+    await _tap(tester, _key('ledger_package_submit'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(_key('ledger_package_import_progress'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    expect(cap.importCancels, 1);
+    expect(cacheFile.existsSync(), isTrue);
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump();
+    expect(cacheFile.existsSync(), isFalse);
+  });
+
+  testWidgets('可用空间等于需求可通过（导入/导出），严格小于拒绝', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('rstar-b3a-space-eq-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = _file(dir, 'space.zip', 'synthetic zip');
+    const required = 4096;
+
+    // 导入：等于需求可通过并实际 begin。
+    final importCap = _Capture();
+    await _openWorkbench(
+      tester,
+      _gateway(
+        importCap,
+        pickFile: () async => PickedFile(path: file.path, name: 'space.zip'),
+        preflight: (_) async => _packagePreflight(
+          hasAccounts: false,
+          requiredImportBytes: required,
+          ledger: _ledgerPreflight(
+            total: 4,
+            validRows: 4,
+            needsMappingRows: 0,
+            invalidRows: 0,
+            issues: const <CsvRowIssueDto>[],
+          ),
+        ),
+        freeBytes: (_) async => required,
+      ),
+    );
+    await _tap(tester, _key('ledger_package_confirm_target'));
+    final submit = _key('ledger_package_submit');
+    expect(tester.widget<FilledButton>(submit).onPressed, isNotNull);
+    await _tap(tester, submit);
+    await _flush(tester);
+    expect(importCap.importBegins, hasLength(1));
+    expect(importCap.importBegins.single.availableBytes, required);
+    expect(_key('ledger_package_import_result'), findsOneWidget);
+
+    // 导入：严格小于需求拒绝。
+    final importShortCap = _Capture();
+    await _openWorkbench(
+      tester,
+      _gateway(
+        importShortCap,
+        pickFile: () async => PickedFile(path: file.path, name: 'space.zip'),
+        preflight: (_) async => _packagePreflight(
+          hasAccounts: false,
+          requiredImportBytes: required,
+          ledger: _ledgerPreflight(
+            total: 4,
+            validRows: 4,
+            needsMappingRows: 0,
+            invalidRows: 0,
+            issues: const <CsvRowIssueDto>[],
+          ),
+        ),
+        freeBytes: (_) async => required - 1,
+      ),
+    );
+    await _tap(tester, _key('ledger_package_confirm_target'));
+    expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+    expect(importShortCap.importBegins, isEmpty);
+
+    // 导出：等于需求可通过并 begin。
+    final exportCap = _Capture();
+    await _pumpPage(
+      tester,
+      _gateway(
+        exportCap,
+        tempDir: () async => dir.path,
+        probeExport: (exportedAtMs) async =>
+            _exportProbe(exportedAtMs: exportedAtMs, requiredBytes: required),
+        freeBytes: (_) async => required,
+      ),
+    );
+    await tester.tap(find.text(zh.ioTabExport));
+    await tester.pumpAndSettle();
+    await _tap(tester, _key('export_ledger_package_entry'));
+    await tester.pumpAndSettle();
+    expect(find.text(zh.ledgerPackageExportConfirmTitle), findsOneWidget);
+    await tester.tap(_key('ledger_export_confirm_action'));
+    await tester.pump();
+    await _flush(tester);
+    expect(exportCap.exportBegins, hasLength(1));
+    expect(exportCap.exportBegins.single.availableBytes, required);
+    expect(_key('ledger_package_export_result'), findsOneWidget);
+
+    // 导出：严格小于需求拒绝，零 begin。
+    final exportShortCap = _Capture();
+    await _pumpPage(
+      tester,
+      _gateway(
+        exportShortCap,
+        tempDir: () async => dir.path,
+        probeExport: (exportedAtMs) async =>
+            _exportProbe(exportedAtMs: exportedAtMs, requiredBytes: required),
+        freeBytes: (_) async => required - 1,
+      ),
+    );
+    await tester.tap(find.text(zh.ioTabExport));
+    await tester.pumpAndSettle();
+    await _tap(tester, _key('export_ledger_package_entry'));
+    await tester.pumpAndSettle();
+    expect(find.text(zh.ledgerPackageExportConfirmTitle), findsNothing);
+    expect(
+      find.textContaining(zh.ledgerPackageErrInsufficientSpace),
+      findsOneWidget,
+    );
+    expect(exportShortCap.exportBegins, isEmpty);
+  });
+
+  testWidgets('导出保存失败（null/抛异常）显示保存失败，区别于取消保存', (tester) async {
+    final behaviors = <Future<bool?> Function()>[
+      () async => null,
+      () async => throw StateError('synthetic save failure'),
+    ];
+    for (var i = 0; i < behaviors.length; i++) {
+      final dir = Directory.systemTemp.createTempSync(
+        'rstar-b3a-save-fail-$i-',
+      );
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final cap = _Capture();
+      final gateway = _gateway(
+        cap,
+        tempDir: () async => dir.path,
+        beginExport: (call) async {
+          File(call.outPath).writeAsStringSync('synthetic zip');
+          return const LedgerPackageExportSessionDto(sessionId: 8);
+        },
+        saveFile: (_, _) => behaviors[i](),
+      );
+      await _pumpPage(tester, gateway);
+      await tester.tap(find.text(zh.ioTabExport));
+      await tester.pumpAndSettle();
+      await _tap(tester, _key('export_ledger_package_entry'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('ledger_export_confirm_action'));
+      await tester.pump();
+      await _flush(tester);
+      await tester.pumpAndSettle();
+      expect(_key('ledger_package_export_result'), findsOneWidget);
+      final outPath = cap.exportBegins.single.outPath;
+      expect(File(outPath).existsSync(), isTrue);
+
+      await _tap(tester, _key('ledger_package_export_save'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining(zh.ledgerPackageExportSaveFailed),
+        findsOneWidget,
+        reason: '$i',
+      );
+      expect(
+        find.textContaining(zh.ledgerPackageExportNotSaved),
+        findsNothing,
+        reason: '$i',
+      );
+      expect(
+        find.textContaining(zh.ledgerPackageExportTempKeptNote),
+        findsOneWidget,
+        reason: '$i',
+      );
+      expect(File(outPath).existsSync(), isTrue, reason: '$i');
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    }
+  });
+
+  testWidgets('页面销毁后迟到的预检不 setState、不开工作台且清理缓存副本', (tester) async {
+    final dir = Directory.systemTemp.createTempSync(
+      'rstar-b3a-late-preflight-',
+    );
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final cacheFile = _file(dir, 'late-cache.zip', 'synthetic zip');
+    final completer = Completer<LedgerPackagePreflightDto>();
+    final cap = _Capture();
+    final gateway = _gateway(
+      cap,
+      pickFile: () async =>
+          PickedFile(path: cacheFile.path, name: '迟到包.zip', cacheCopy: true),
+      preflight: (_) => completer.future,
+    );
+    await _pumpPage(tester, gateway);
+    await tester.tap(find.text(zh.ledgerPackageImportTitle));
+    await tester.pump();
+    expect(cap.ledgerPreflights, 1);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    completer.complete(_packagePreflight());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(tester.takeException(), isNull);
+    expect(_key('ledger_package_workbench'), findsNothing);
+    expect(cacheFile.existsSync(), isFalse);
+  });
+
+  testWidgets('轮询抛异常时对已知会话 best-effort 调用 Cancel 并显示失败', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('rstar-b3a-poll-throw-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = _file(dir, 'poll.zip', 'synthetic zip');
+
+    // 导入：poll 抛错 → cancel 调用一次，工作台保留并显示失败。
+    final importCap = _Capture();
+    final importCancelIds = <int>[];
+    await _openWorkbench(
+      tester,
+      _gateway(
+        importCap,
+        pickFile: () async => PickedFile(path: file.path, name: 'poll.zip'),
+        preflight: (_) async => _packagePreflight(
+          hasAccounts: false,
+          ledger: _ledgerPreflight(
+            total: 4,
+            validRows: 4,
+            needsMappingRows: 0,
+            invalidRows: 0,
+            issues: const <CsvRowIssueDto>[],
+          ),
+        ),
+        pollImport: (_) async =>
+            throw const BridgeError(message: 'synthetic_poll_boom'),
+        cancelImport: (id) async {
+          importCancelIds.add(id);
+          return true;
+        },
+      ),
+    );
+    await _tap(tester, _key('ledger_package_confirm_target'));
+    await _tap(tester, _key('ledger_package_submit'));
+    await _flush(tester);
+    expect(importCap.importBegins, hasLength(1));
+    expect(importCancelIds, <int>[5]);
+    expect(importCap.importCancels, 1);
+    expect(find.textContaining(zh.importExportFailed), findsOneWidget);
+    expect(find.textContaining('synthetic_poll_boom'), findsNothing);
+    expect(_key('ledger_package_workbench'), findsOneWidget);
+    expect(_key('ledger_package_import_result'), findsNothing);
+
+    // 导出：poll 抛错 → cancel 调用一次，临时输出清理并显示失败。
+    final exportCap = _Capture();
+    final exportCancelIds = <int>[];
+    String? outPath;
+    await _pumpPage(
+      tester,
+      _gateway(
+        exportCap,
+        tempDir: () async => dir.path,
+        beginExport: (call) async {
+          outPath = call.outPath;
+          File(call.outPath).writeAsStringSync('synthetic zip');
+          return const LedgerPackageExportSessionDto(sessionId: 8);
+        },
+        pollExport: (_) async =>
+            throw const BridgeError(message: 'synthetic_poll_boom'),
+        cancelExport: (id) async {
+          exportCancelIds.add(id);
+          return true;
+        },
+      ),
+    );
+    await tester.tap(find.text(zh.ioTabExport));
+    await tester.pumpAndSettle();
+    await _tap(tester, _key('export_ledger_package_entry'));
+    await tester.pumpAndSettle();
+    await tester.tap(_key('ledger_export_confirm_action'));
+    await tester.pump();
+    await _flush(tester);
+    expect(exportCap.exportBegins, hasLength(1));
+    expect(exportCancelIds, <int>[8]);
+    expect(exportCap.exportCancels, 1);
+    expect(find.textContaining(zh.importExportFailed), findsOneWidget);
+    expect(find.textContaining('synthetic_poll_boom'), findsNothing);
+    expect(_key('ledger_package_export_result'), findsNothing);
+    expect(File(outPath!).existsSync(), isFalse);
   });
 }

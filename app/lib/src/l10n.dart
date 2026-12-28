@@ -2339,8 +2339,11 @@ abstract class RstarStrings {
   /// 转换工具与来源类型。
   String ledgerPackageConversionLine(String toolVersion, String sourceKind);
 
+  /// 转换来源类型的本地化名称（未知值显示为“其他来源”）。
+  String ledgerPackageConversionSource(String sourceKind);
+
   /// 转换阶段声明的缺失字段。
-  String ledgerPackageConversionMissing(String fields);
+  String ledgerPackageConversionMissing(List<String> fields);
 
   /// 转换阶段未声明缺失字段。
   String get ledgerPackageConversionNone;
@@ -2582,6 +2585,9 @@ abstract class RstarStrings {
 
   /// 导出完成：无效引用标题。
   String ledgerPackageExportInvalidTitle(int count);
+
+  /// 导出完成：跳过清单超过显示上限时的截断说明。
+  String ledgerPackageExportTruncated(int shown, int total);
 
   /// 18 列标准字段标题。
   String get importStandardColumnsTitle;
@@ -5832,6 +5838,159 @@ abstract class RstarStrings {
   };
 }
 
+enum _LedgerConversionSource {
+  legacyRstarCsv,
+  legacyXlsx6,
+  wechat,
+  alipay,
+  meituan,
+  jd,
+  bank,
+  xiaoxing,
+  qianji,
+  shayu,
+  shouji,
+  rstarV2,
+  genericCsv,
+  genericXlsx,
+  genericZip,
+  alipan,
+  other,
+}
+
+_LedgerConversionSource _ledgerConversionSourceOf(String raw) {
+  switch (raw.trim().toLowerCase()) {
+    case 'legacy_rstar_csv':
+      return _LedgerConversionSource.legacyRstarCsv;
+    case 'legacy_xlsx6':
+      return _LedgerConversionSource.legacyXlsx6;
+    case 'wechat':
+    case 'wechat_pay':
+      return _LedgerConversionSource.wechat;
+    case 'alipay':
+      return _LedgerConversionSource.alipay;
+    case 'meituan':
+      return _LedgerConversionSource.meituan;
+    case 'jd':
+      return _LedgerConversionSource.jd;
+    case 'bank':
+      return _LedgerConversionSource.bank;
+    case 'xiaoxing':
+      return _LedgerConversionSource.xiaoxing;
+    case 'qianji':
+      return _LedgerConversionSource.qianji;
+    case 'shayu':
+      return _LedgerConversionSource.shayu;
+    case 'shouji':
+      return _LedgerConversionSource.shouji;
+    case 'rstar_v2':
+      return _LedgerConversionSource.rstarV2;
+    case 'generic_csv':
+    case 'csv':
+      return _LedgerConversionSource.genericCsv;
+    case 'generic_xlsx':
+    case 'xlsx':
+      return _LedgerConversionSource.genericXlsx;
+    case 'generic_zip':
+    case 'zip':
+    case 'generic':
+      return _LedgerConversionSource.genericZip;
+    case 'alipan':
+    case 'aliyun_drive':
+      return _LedgerConversionSource.alipan;
+    default:
+      return _LedgerConversionSource.other;
+  }
+}
+
+enum _LedgerConversionField {
+  category,
+  group,
+  account,
+  accountOpening,
+  accountType,
+  accountLimit,
+  accountIcon,
+  accountCurrency,
+  date,
+  time,
+  amount,
+  currency,
+  counterparty,
+  note,
+  member,
+  type,
+  photo,
+  refund,
+  orderId,
+  balance,
+  other,
+}
+
+_LedgerConversionField _ledgerConversionFieldOf(String raw) {
+  switch (raw.trim().toLowerCase()) {
+    case 'category':
+    case 'category_name':
+      return _LedgerConversionField.category;
+    case 'group':
+    case 'category_group':
+    case 'group_name':
+      return _LedgerConversionField.group;
+    case 'account':
+    case 'account_name':
+      return _LedgerConversionField.account;
+    case 'account_opening':
+    case 'account_opening_balance':
+    case 'opening_balance':
+      return _LedgerConversionField.accountOpening;
+    case 'account_type':
+      return _LedgerConversionField.accountType;
+    case 'account_limit':
+    case 'credit_limit':
+      return _LedgerConversionField.accountLimit;
+    case 'account_icon':
+      return _LedgerConversionField.accountIcon;
+    case 'account_currency':
+      return _LedgerConversionField.accountCurrency;
+    case 'date':
+      return _LedgerConversionField.date;
+    case 'time':
+      return _LedgerConversionField.time;
+    case 'amount':
+      return _LedgerConversionField.amount;
+    case 'currency':
+      return _LedgerConversionField.currency;
+    case 'counterparty':
+    case 'target_account':
+      return _LedgerConversionField.counterparty;
+    case 'note':
+    case 'memo':
+    case 'remark':
+      return _LedgerConversionField.note;
+    case 'member':
+    case 'member_name':
+      return _LedgerConversionField.member;
+    case 'type':
+    case 'direction':
+      return _LedgerConversionField.type;
+    case 'photo':
+    case 'photos':
+    case 'image':
+    case 'images':
+      return _LedgerConversionField.photo;
+    case 'refund':
+    case 'refund_status':
+      return _LedgerConversionField.refund;
+    case 'order_id':
+    case 'order_no':
+      return _LedgerConversionField.orderId;
+    case 'balance':
+      return _LedgerConversionField.balance;
+    default:
+      return _LedgerConversionField.other;
+  }
+}
+
 /// 中文文案（默认：目标用户与原 App 均为中文）。
 class RstarStringsZh extends RstarStrings {
   const RstarStringsZh();
@@ -8327,14 +8486,69 @@ class RstarStringsZh extends RstarStrings {
   String get ledgerPackageConversionTitle => '转换来源说明';
   @override
   String ledgerPackageConversionLine(String toolVersion, String sourceKind) =>
-      '转换工具 $toolVersion · 来源 $sourceKind';
+      '转换工具 $toolVersion · 来源 ${ledgerPackageConversionSource(sourceKind)}';
   @override
-  String ledgerPackageConversionMissing(String fields) => '缺失字段：$fields';
+  String ledgerPackageConversionSource(String sourceKind) =>
+      switch (_ledgerConversionSourceOf(sourceKind)) {
+        _LedgerConversionSource.legacyRstarCsv => '旧版 R星 CSV',
+        _LedgerConversionSource.legacyXlsx6 => '旧版 R星 Excel',
+        _LedgerConversionSource.wechat => '微信支付',
+        _LedgerConversionSource.alipay => '支付宝',
+        _LedgerConversionSource.meituan => '美团',
+        _LedgerConversionSource.jd => '京东',
+        _LedgerConversionSource.bank => '银行对账单',
+        _LedgerConversionSource.xiaoxing => '小星记账',
+        _LedgerConversionSource.qianji => '钱迹',
+        _LedgerConversionSource.shayu => '鲨鱼记账',
+        _LedgerConversionSource.shouji => '随手记',
+        _LedgerConversionSource.rstarV2 => 'R星标准账单',
+        _LedgerConversionSource.genericCsv => '通用 CSV 文件',
+        _LedgerConversionSource.genericXlsx => '通用 Excel 文件',
+        _LedgerConversionSource.genericZip => '通用压缩包',
+        _LedgerConversionSource.alipan => '阿里云盘',
+        _LedgerConversionSource.other => '其他来源',
+      };
+  @override
+  String ledgerPackageConversionMissing(List<String> fields) {
+    final words = <String>[];
+    for (final field in fields) {
+      final text = ledgerPackageConversionField(field);
+      if (!words.contains(text)) words.add(text);
+    }
+    return words.isEmpty
+        ? ledgerPackageConversionNone
+        : '缺失字段：${words.join('、')}';
+  }
+
+  String ledgerPackageConversionField(String field) =>
+      switch (_ledgerConversionFieldOf(field)) {
+        _LedgerConversionField.category => '分类',
+        _LedgerConversionField.group => '大类',
+        _LedgerConversionField.account => '账户',
+        _LedgerConversionField.accountOpening => '账户期初',
+        _LedgerConversionField.accountType => '账户类型',
+        _LedgerConversionField.accountLimit => '信用额度',
+        _LedgerConversionField.accountIcon => '账户图标',
+        _LedgerConversionField.accountCurrency => '账户币种',
+        _LedgerConversionField.date => '日期',
+        _LedgerConversionField.time => '时间',
+        _LedgerConversionField.amount => '金额',
+        _LedgerConversionField.currency => '币种',
+        _LedgerConversionField.counterparty => '对方账户',
+        _LedgerConversionField.note => '备注',
+        _LedgerConversionField.member => '成员',
+        _LedgerConversionField.type => '收支类型',
+        _LedgerConversionField.photo => '图片',
+        _LedgerConversionField.refund => '退款',
+        _LedgerConversionField.orderId => '订单号',
+        _LedgerConversionField.balance => '余额',
+        _LedgerConversionField.other => '其他字段',
+      };
   @override
   String get ledgerPackageConversionNone => '未声明缺失字段';
   @override
   String ledgerPackageConversionCounts(int inferred, int excluded) =>
-      '推断 $inferred 项 · 排除 $excluded 行';
+      '按规则归一 $inferred 项 · 排除 $excluded 行';
   @override
   String get ledgerPackageAccountsSection => '账户清单';
   @override
@@ -8368,7 +8582,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get ledgerPackageMissingItemsTitle => '缺失的分类、账户或成员';
   @override
-  String get ledgerPackageBlankFieldsTitle => '缺少大类的流水';
+  String get ledgerPackageBlankFieldsTitle => '缺少字段的流水';
   @override
   String ledgerPackageBlankAccountTitle(int rows) => '缺少账户的流水（$rows 行）';
   @override
@@ -8514,6 +8728,9 @@ class RstarStringsZh extends RstarStrings {
   String ledgerPackageExportUnsupportedTitle(int count) => '不支持打包（$count）';
   @override
   String ledgerPackageExportInvalidTitle(int count) => '无效引用（$count）';
+  @override
+  String ledgerPackageExportTruncated(int shown, int total) =>
+      '仅显示前 $shown 条，共 $total 条';
   @override
   String get importStandardColumnsTitle => '标准表列（18 列）';
   @override
@@ -9306,7 +9523,8 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get ledgerPackageErrInvalidPackageLayout => '包内文件结构不符合要求';
   @override
-  String get ledgerPackageErrPackageVersionUnsupported => '这个包由更高版本生成，当前版本无法导入';
+  String get ledgerPackageErrPackageVersionUnsupported =>
+      '这个包由更高版本生成，请升级到最新版 R星记账后再导入';
   @override
   String get ledgerPackageErrEmptyPackage => '包内没有可导入的账户或流水';
   @override
@@ -14051,15 +14269,69 @@ class RstarStringsEn extends RstarStrings {
   String get ledgerPackageConversionTitle => 'Conversion source';
   @override
   String ledgerPackageConversionLine(String toolVersion, String sourceKind) =>
-      'Converter $toolVersion · Source $sourceKind';
+      'Converter $toolVersion · Source ${ledgerPackageConversionSource(sourceKind)}';
   @override
-  String ledgerPackageConversionMissing(String fields) =>
-      'Missing fields: $fields';
+  String ledgerPackageConversionSource(String sourceKind) =>
+      switch (_ledgerConversionSourceOf(sourceKind)) {
+        _LedgerConversionSource.legacyRstarCsv => 'Legacy Rstar CSV',
+        _LedgerConversionSource.legacyXlsx6 => 'Legacy Rstar spreadsheet',
+        _LedgerConversionSource.wechat => 'WeChat Pay',
+        _LedgerConversionSource.alipay => 'Alipay',
+        _LedgerConversionSource.meituan => 'Meituan',
+        _LedgerConversionSource.jd => 'JD',
+        _LedgerConversionSource.bank => 'Bank statement',
+        _LedgerConversionSource.xiaoxing => 'Xiaoxing',
+        _LedgerConversionSource.qianji => 'Qianji',
+        _LedgerConversionSource.shayu => 'Shayu',
+        _LedgerConversionSource.shouji => 'Shouji',
+        _LedgerConversionSource.rstarV2 => 'Rstar standard statement',
+        _LedgerConversionSource.genericCsv => 'Generic CSV',
+        _LedgerConversionSource.genericXlsx => 'Generic spreadsheet',
+        _LedgerConversionSource.genericZip => 'Generic archive',
+        _LedgerConversionSource.alipan => 'Aliyun Drive',
+        _LedgerConversionSource.other => 'Other source',
+      };
+  @override
+  String ledgerPackageConversionMissing(List<String> fields) {
+    final words = <String>[];
+    for (final field in fields) {
+      final text = ledgerPackageConversionField(field);
+      if (!words.contains(text)) words.add(text);
+    }
+    return words.isEmpty
+        ? ledgerPackageConversionNone
+        : 'Missing fields: ${words.join(', ')}';
+  }
+
+  String ledgerPackageConversionField(String field) =>
+      switch (_ledgerConversionFieldOf(field)) {
+        _LedgerConversionField.category => 'Category',
+        _LedgerConversionField.group => 'Group',
+        _LedgerConversionField.account => 'Account',
+        _LedgerConversionField.accountOpening => 'Account opening balance',
+        _LedgerConversionField.accountType => 'Account type',
+        _LedgerConversionField.accountLimit => 'Credit limit',
+        _LedgerConversionField.accountIcon => 'Account icon',
+        _LedgerConversionField.accountCurrency => 'Account currency',
+        _LedgerConversionField.date => 'Date',
+        _LedgerConversionField.time => 'Time',
+        _LedgerConversionField.amount => 'Amount',
+        _LedgerConversionField.currency => 'Currency',
+        _LedgerConversionField.counterparty => 'Counterparty',
+        _LedgerConversionField.note => 'Note',
+        _LedgerConversionField.member => 'Member',
+        _LedgerConversionField.type => 'Entry type',
+        _LedgerConversionField.photo => 'Photo',
+        _LedgerConversionField.refund => 'Refund',
+        _LedgerConversionField.orderId => 'Order ID',
+        _LedgerConversionField.balance => 'Balance',
+        _LedgerConversionField.other => 'Other field',
+      };
   @override
   String get ledgerPackageConversionNone => 'No missing fields declared';
   @override
   String ledgerPackageConversionCounts(int inferred, int excluded) =>
-      'Inferred: $inferred · Excluded rows: $excluded';
+      'Normalized by rules: $inferred · Excluded rows: $excluded';
   @override
   String get ledgerPackageAccountsSection => 'Account list';
   @override
@@ -14097,8 +14369,7 @@ class RstarStringsEn extends RstarStrings {
   String get ledgerPackageMissingItemsTitle =>
       'Missing categories, accounts, or members';
   @override
-  String get ledgerPackageBlankFieldsTitle =>
-      'Entries missing a category group';
+  String get ledgerPackageBlankFieldsTitle => 'Entries with missing fields';
   @override
   String ledgerPackageBlankAccountTitle(int rows) =>
       'Entries missing an account ($rows rows)';
@@ -14265,6 +14536,9 @@ class RstarStringsEn extends RstarStrings {
   @override
   String ledgerPackageExportInvalidTitle(int count) =>
       'Invalid references ($count)';
+  @override
+  String ledgerPackageExportTruncated(int shown, int total) =>
+      'Showing the first $shown of $total';
   @override
   String get importStandardColumnsTitle => 'Standard columns (18)';
   @override
@@ -15165,7 +15439,7 @@ class RstarStringsEn extends RstarStrings {
       'The package layout is not supported.';
   @override
   String get ledgerPackageErrPackageVersionUnsupported =>
-      'This package was created by a newer version and cannot be imported.';
+      'This package was created by a newer version. Please update Rstar and try again.';
   @override
   String get ledgerPackageErrEmptyPackage =>
       'The package contains no accounts or entries to import.';
