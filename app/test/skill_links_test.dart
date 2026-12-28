@@ -22,26 +22,11 @@ String _readSkillVersion(String slug) {
 }
 
 const List<SkillDownloadLink> _emptyLinks = <SkillDownloadLink>[
-  SkillDownloadLink(
-    kind: SkillKind.ruleAuthor,
-    version: '1.1.0',
-    githubUrl: null,
-  ),
-  SkillDownloadLink(
-    kind: SkillKind.ledgerConverter,
-    version: '1.5.0',
-    githubUrl: null,
-  ),
+  SkillDownloadLink(version: '1.5.0', githubUrl: null),
 ];
 
 const List<SkillDownloadLink> _filledLinks = <SkillDownloadLink>[
   SkillDownloadLink(
-    kind: SkillKind.ruleAuthor,
-    version: '1.1.0',
-    githubUrl: 'https://example.test/github/rule',
-  ),
-  SkillDownloadLink(
-    kind: SkillKind.ledgerConverter,
     version: '1.5.0',
     githubUrl: 'https://example.test/github/converter',
   ),
@@ -70,7 +55,7 @@ Future<void> _pumpCard(
 }
 
 void main() {
-  test('Skill URL 只接受非空绝对 HTTPS 地址，默认两个 Skill 各留一个独立 GitHub 仓库链接', () {
+  test('Skill URL 只接受非空绝对 HTTPS 地址，导入页仅保留转换 Skill 的 GitHub 仓库链接', () {
     expect(skillDownloadUrlOrNull(null), isNull);
     expect(skillDownloadUrlOrNull(''), isNull);
     expect(skillDownloadUrlOrNull('   '), isNull);
@@ -90,16 +75,8 @@ void main() {
       kLedgerConverterSkillGithubUrl,
       'https://github.com/SSRYLJRSS/rstar-ledger-converter',
     );
-    expect(kSkillDownloadLinks.length, 2);
-    final rule = kSkillDownloadLinks[0];
-    expect(rule.kind, SkillKind.ruleAuthor);
-    expect(rule.version, _readSkillVersion('rstar-rule-author'));
-    expect(rule.version, '1.1.0');
-    expect(rule.githubUrl, kRuleAuthorSkillGithubUrl);
-    expect(skillDownloadUrlOrNull(rule.githubUrl), kRuleAuthorSkillGithubUrl);
-
-    final converter = kSkillDownloadLinks[1];
-    expect(converter.kind, SkillKind.ledgerConverter);
+    expect(kLedgerConverterSkillLinks, hasLength(1));
+    final converter = kLedgerConverterSkillLinks.single;
     expect(converter.version, _readSkillVersion('rstar-ledger-converter'));
     expect(converter.version, '1.5.0');
     expect(converter.githubUrl, kLedgerConverterSkillGithubUrl);
@@ -113,7 +90,7 @@ void main() {
     (const Locale('zh'), const RstarStringsZh()),
     (const Locale('en'), const RstarStringsEn()),
   ]) {
-    testWidgets('${locale.languageCode} 空链接保留两个 Skill 各一个 GitHub 占位，均不可点', (
+    testWidgets('${locale.languageCode} 空链接只保留转换 Skill 的 GitHub 占位且不可点', (
       tester,
     ) async {
       var copyCalls = 0;
@@ -126,29 +103,27 @@ void main() {
         },
       );
 
-      expect(find.text(strings.skillRuleAuthorTitle), findsOneWidget);
       expect(find.text(strings.skillLedgerConverterTitle), findsOneWidget);
-      expect(find.text('v1.1.0'), findsOneWidget);
       expect(find.text('v1.5.0'), findsOneWidget);
       expect(
         find.textContaining(strings.skillSourcePreparing('GitHub')),
-        findsNWidgets(2),
+        findsOneWidget,
       );
       expect(find.textContaining('SkillHub'), findsNothing);
-      expect(find.byType(OutlinedButton), findsNWidgets(2));
-      for (final key in <String>[
-        'skill_link_ruleAuthor_github',
-        'skill_link_ledgerConverter_github',
-      ]) {
-        final button = tester.widget<OutlinedButton>(
-          find.byKey(ValueKey<String>(key)),
-        );
-        expect(button.onPressed, isNull, reason: key);
-        await tester.tap(
-          find.byKey(ValueKey<String>(key)),
-          warnIfMissed: false,
-        );
-      }
+      expect(find.byType(OutlinedButton), findsOneWidget);
+      const key = 'skill_link_ledgerConverter_github';
+      final button = tester.widget<OutlinedButton>(
+        find.byKey(const ValueKey<String>(key)),
+      );
+      expect(button.onPressed, isNull, reason: key);
+      await tester.tap(
+        find.byKey(const ValueKey<String>(key)),
+        warnIfMissed: false,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('skill_link_ruleAuthor_github')),
+        findsNothing,
+      );
       expect(
         find.byKey(const ValueKey<String>('skill_link_ruleAuthor_skillhub')),
         findsNothing,
@@ -164,9 +139,8 @@ void main() {
     });
   }
 
-  testWidgets('已填 URL 的两个 Skill 只复制 GitHub 链接并提示', (tester) async {
+  testWidgets('已填 URL 的转换 Skill 只复制 GitHub 链接并提示', (tester) async {
     const expected = <String, String>{
-      'skill_link_ruleAuthor_github': 'https://example.test/github/rule',
       'skill_link_ledgerConverter_github':
           'https://example.test/github/converter',
     };
@@ -188,7 +162,7 @@ void main() {
         findsNothing,
       );
       expect(find.textContaining('SkillHub'), findsNothing);
-      expect(find.byType(OutlinedButton), findsNWidgets(2));
+      expect(find.byType(OutlinedButton), findsOneWidget);
 
       for (final entry in expected.entries) {
         final finder = find.byKey(ValueKey<String>(entry.key));
@@ -199,36 +173,34 @@ void main() {
         expect(copied.last, entry.value, reason: entry.key);
         expect(find.text(strings.skillLinkCopied), findsOneWidget);
       }
-      expect(copied.length, 2);
+      expect(copied, <String>['https://example.test/github/converter']);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
     }
   });
 
-  testWidgets('默认常量：每个 Skill 只有 GitHub 按钮可用并复制独立仓库链接', (tester) async {
+  testWidgets('默认导入页卡片：只有转换 Skill 的 GitHub 按钮可用', (tester) async {
     const strings = RstarStringsZh();
     final copied = <String>[];
     await _pumpCard(
       tester,
       locale: const Locale('zh'),
-      links: kSkillDownloadLinks,
+      links: kLedgerConverterSkillLinks,
       copyText: (url) async {
         copied.add(url);
       },
     );
 
-    expect(find.text('v1.1.0'), findsOneWidget);
     expect(find.text('v1.5.0'), findsOneWidget);
     expect(
       find.textContaining(strings.skillSourcePreparing('GitHub')),
       findsNothing,
     );
     expect(find.textContaining('SkillHub'), findsNothing);
-    expect(find.byType(OutlinedButton), findsNWidgets(2));
+    expect(find.byType(OutlinedButton), findsOneWidget);
 
     final githubExpected = <String, String>{
-      'skill_link_ruleAuthor_github': kRuleAuthorSkillGithubUrl,
       'skill_link_ledgerConverter_github': kLedgerConverterSkillGithubUrl,
     };
     for (final entry in githubExpected.entries) {
@@ -242,17 +214,15 @@ void main() {
       expect(copied.last, entry.value, reason: entry.key);
       expect(find.text(strings.skillLinkCopied), findsOneWidget);
     }
-    expect(copied, <String>[
-      'https://github.com/SSRYLJRSS/rstar-rule-author',
-      'https://github.com/SSRYLJRSS/rstar-ledger-converter',
-    ]);
+    expect(copied, <String>[kLedgerConverterSkillGithubUrl]);
 
-    for (final key in <String>[
-      'skill_link_ruleAuthor_skillhub',
-      'skill_link_ledgerConverter_skillhub',
-    ]) {
+    for (final key in <String>['skill_link_ledgerConverter_skillhub']) {
       expect(find.byKey(ValueKey<String>(key)), findsNothing, reason: key);
     }
+    expect(
+      find.byKey(const ValueKey<String>('skill_link_ruleAuthor_github')),
+      findsNothing,
+    );
   });
 
   testWidgets('剪贴板写入失败时显示失败提示，不假装复制成功', (tester) async {
@@ -266,7 +236,7 @@ void main() {
       },
     );
     await tester.tap(
-      find.byKey(const ValueKey<String>('skill_link_ruleAuthor_github')),
+      find.byKey(const ValueKey<String>('skill_link_ledgerConverter_github')),
     );
     await tester.pump();
     expect(find.text(strings.skillLinkCopyFailed), findsOneWidget);
@@ -311,14 +281,12 @@ void main() {
   test('兼容性拆分常量：规则与转换 Skill 各自只有单一 GitHub 仓库入口', () {
     expect(kRuleAuthorSkillLinks, hasLength(1));
     final rule = kRuleAuthorSkillLinks.single;
-    expect(rule.kind, SkillKind.ruleAuthor);
     expect(rule.version, _readSkillVersion('rstar-rule-author'));
     expect(rule.version, '1.1.0');
     expect(rule.githubUrl, kRuleAuthorSkillGithubUrl);
 
     expect(kLedgerConverterSkillLinks, hasLength(1));
     final converter = kLedgerConverterSkillLinks.single;
-    expect(converter.kind, SkillKind.ledgerConverter);
     expect(converter.version, _readSkillVersion('rstar-ledger-converter'));
     expect(converter.version, '1.5.0');
     expect(converter.githubUrl, kLedgerConverterSkillGithubUrl);

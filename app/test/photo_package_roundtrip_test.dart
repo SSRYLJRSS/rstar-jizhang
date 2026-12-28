@@ -1,4 +1,4 @@
-// 图文包 79-D 互导/冲突/导出明细 UI 回归（合成数据，不含真实账单）。
+// 旧图片包 ZIP 经统一预检工作台与标准账单包导出的 UI 回归（合成数据）。
 
 import 'dart:io';
 
@@ -26,7 +26,7 @@ AppInfo _appInfo() => const AppInfo(
   pendingMigration: false,
 );
 
-PhotoImportProbeDto _importProbe({
+LedgerPackagePreflightDto _photoPackagePreflight({
   int totalPhotos = 2,
   int totalUncompressedBytes = 1024,
   int targetBatchId = 0,
@@ -36,9 +36,37 @@ PhotoImportProbeDto _importProbe({
   int conflictRows = 0,
   List<PhotoImportConflictRowDto> conflictItems = const [],
   int invalidImgRows = 0,
-}) => PhotoImportProbeDto(
+}) => LedgerPackagePreflightDto(
+  bookId: 1,
+  bookName: 'test',
+  packageFormat: 'photo-package-v2',
+  sourceSha256: 'photo-package-sha',
+  hasAccounts: false,
+  hasLedger: true,
+  hasPhotos: true,
+  accounts: null,
+  missingAccountKinds: const <LedgerPackageMissingAccountKindDto>[],
+  ledger: ImportPreflightDto(
+    bookId: 1,
+    bookName: 'test',
+    formatVersion: 'v2',
+    sourceSha256: 'ledger-sha',
+    total: targetRowCount > 0 ? targetRowCount : 1,
+    validRows: targetRowCount > 0 ? targetRowCount : 1,
+    needsMappingRows: 0,
+    invalidRows: 0,
+    duplicateBatchId: targetBatchId,
+    groups: const <ImportRowGroupDto>[],
+    issues: const <CsvRowIssueDto>[],
+    issuesTruncated: false,
+    missingItems: const <ImportMissingItemDto>[],
+    missingItemsTruncated: false,
+  ),
+  dateOnlyRows: 0,
+  blankFieldItems: const <LedgerPackageBlankFieldItemDto>[],
   totalPhotos: totalPhotos,
-  totalUncompressedBytes: totalUncompressedBytes,
+  totalPhotoUncompressedBytes: totalUncompressedBytes,
+  requiredImportBytes: 4096,
   supplementTargetBatchId: targetBatchId,
   supplementTargetRowCount: targetRowCount,
   supplementTargetFileName: targetFileName,
@@ -46,35 +74,48 @@ PhotoImportProbeDto _importProbe({
   conflictRows: conflictRows,
   conflictItems: conflictItems,
   invalidImgRows: invalidImgRows,
+  conversion: null,
 );
 
-PhotoImportSessionDto _importSession() => const PhotoImportSessionDto(
-  sessionId: 1,
-  supplementTargetBatchId: 0,
-  supplementTargetRowCount: 0,
-  supplementTargetFileName: '',
-  supplementTargetImportedAtMs: 0,
-);
+LedgerPackageImportSessionDto _importSession() =>
+    const LedgerPackageImportSessionDto(
+      sessionId: 1,
+      supplementTargetBatchId: 0,
+    );
 
-PhotoImportReportDto _importReport() => const PhotoImportReportDto(
-  total: 1,
-  imported: 1,
-  skipped: 0,
-  batchId: 1,
-  issues: <CsvRowIssueDto>[],
+LedgerPackageImportReportDto _importReport({
+  PhotoImportModeDto mode = PhotoImportModeDto.new_,
+}) => LedgerPackageImportReportDto(
+  accountsCreated: 0,
+  accountsUpdated: 0,
+  accountsKept: 0,
+  ledgerReport: ImportReportDto(
+    total: 1,
+    imported: 1,
+    skipped: 0,
+    batchId: 1,
+    issues: const <CsvRowIssueDto>[],
+    skippedMemberSplitCount: 0,
+    droppedTagsCount: 0,
+    droppedShopsCount: 0,
+  ),
+  createdAccounts: 0,
+  createdGroups: 0,
+  createdCategories: 0,
+  createdMembers: 0,
   photosLinked: 1,
   photosWritten: 1,
   photosReused: 0,
-  mode: PhotoImportModeDto.new_,
+  mode: mode,
   affectedRows: 1,
   supplementedBatchId: 0,
   supplementId: 0,
 );
 
-PhotoImportProgressDto _importProgress(
+LedgerPackageImportProgressDto _importProgress(
   PhotoImportStateDto state, {
-  PhotoImportReportDto? result,
-}) => PhotoImportProgressDto(
+  LedgerPackageImportReportDto? result,
+}) => LedgerPackageImportProgressDto(
   state: state,
   processedPhotos: 1,
   totalPhotos: 1,
@@ -84,26 +125,32 @@ PhotoImportProgressDto _importProgress(
   errorCode: null,
 );
 
-PhotoExportProbeDto _exportProbe({
+LedgerPackageExportProbeDto _ledgerExportProbe({
   int exportedAtMs = _fixedNow,
+  int accountRows = 0,
   int ledgerRows = 1,
   int referencedPhotos = 1,
   int includedPhotos = 0,
   int missingPhotos = 0,
   int unsupportedPhotos = 0,
   int invalidRefs = 0,
-}) => PhotoExportProbeDto(
+}) => LedgerPackageExportProbeDto(
   exportedAtMs: exportedAtMs,
+  accountRows: accountRows,
   ledgerRows: ledgerRows,
+  ledgerFormat: 'standard-ledger-v2',
+  v2Reasons: const <String>[],
+  warnings: const <String>[],
   referencedPhotos: referencedPhotos,
   includedPhotos: includedPhotos,
   missingPhotos: missingPhotos,
   unsupportedPhotos: unsupportedPhotos,
   invalidRefs: invalidRefs,
-  includedPhotoBytes: 0,
+  accountsCsvBytes: 0,
   ledgerCsvBytes: 200,
-  requiredExportBytes: 8 * 1024 * 1024 + 200,
+  includedPhotoBytes: 0,
   manifestBytes: 500,
+  requiredExportBytes: 8 * 1024 * 1024 + 200,
 );
 
 PhotoExportSkippedPhotoDto _exportSkip({
@@ -122,15 +169,18 @@ PhotoExportSkippedPhotoDto _exportSkip({
   reason: reason,
 );
 
-PhotoExportReportDto _exportReport({
+LedgerPackageExportReportDto _exportReport({
   required String path,
+  int accountRows = 0,
   int ledgerRows = 1,
   int photosIncluded = 0,
   int skippedInvalid = 0,
   List<PhotoExportSkippedPhotoDto> invalidRefs = const [],
-}) => PhotoExportReportDto(
+}) => LedgerPackageExportReportDto(
   path: path,
+  accountRows: accountRows,
   ledgerRows: ledgerRows,
+  ledgerFormat: 'standard-ledger-v2',
   photosIncluded: photosIncluded,
   photosSkippedMissing: 0,
   photosSkippedUnsupported: 0,
@@ -141,10 +191,10 @@ PhotoExportReportDto _exportReport({
   invalidRefs: invalidRefs,
 );
 
-PhotoExportProgressDto _exportProgress(
+LedgerPackageExportProgressDto _exportProgress(
   PhotoExportStateDto state, {
-  PhotoExportReportDto? result,
-}) => PhotoExportProgressDto(
+  LedgerPackageExportReportDto? result,
+}) => LedgerPackageExportProgressDto(
   state: state,
   processedPhotos: 0,
   totalPhotos: 1,
@@ -154,39 +204,36 @@ PhotoExportProgressDto _exportProgress(
   errorCode: null,
 );
 
-Future<PhotoImportSessionDto> _defaultImportBegin({
-  required String path,
-  required String sourceFileName,
-  required String photoRoot,
-  required int nowMs,
-  required int utcOffsetMs,
-  required bool allowDuplicate,
-  required PhotoImportModeDto mode,
-  required int availableBytes,
-}) async => _importSession();
-
 PhotoPackageGateway _gateway({
   required String tempDir,
-  Future<PhotoImportProbeDto> Function(String path)? importProbe,
-  Future<PhotoImportSessionDto> Function({
+  Future<LedgerPackagePreflightDto> Function(String path)? preflight,
+  Future<LedgerPackageImportSessionDto> Function({
     required String path,
     required String sourceFileName,
     required String photoRoot,
     required int nowMs,
     required int utcOffsetMs,
-    required bool allowDuplicate,
-    required PhotoImportModeDto mode,
     required int availableBytes,
+    required LedgerPackageImportPlanDto plan,
   })?
   importBegin,
-  Future<PhotoImportProgressDto> Function(int sessionId)? importPoll,
-  Future<PhotoExportProbeDto> Function({
+  Future<LedgerPackageImportProgressDto> Function(int sessionId)? importPoll,
+  Future<LedgerPackageExportProbeDto> Function({
     required int bookId,
     required int utcOffsetMs,
     required int exportedAtMs,
   })?
   exportProbe,
-  Future<PhotoExportProgressDto> Function(int sessionId)? exportPoll,
+  Future<LedgerPackageExportSessionDto> Function({
+    required int bookId,
+    required int utcOffsetMs,
+    required int exportedAtMs,
+    required String photoRoot,
+    required String outPath,
+    required int availableBytes,
+  })?
+  exportBegin,
+  Future<LedgerPackageExportProgressDto> Function(int sessionId)? exportPoll,
 }) => PhotoPackageGateway(
   openDbFn: () async => _appInfo(),
   listBatchesFn: (_, _) async => const <ImportBatchDto>[],
@@ -195,32 +242,65 @@ PhotoPackageGateway _gateway({
   saveFileAsFn: (_, _) async => true,
   tempDirFn: () async => tempDir,
   photoRootFn: () async => '$tempDir/rstar-photos',
-  importProbeFn: importProbe ?? (_) async => _importProbe(),
-  importBeginFn: importBegin ?? _defaultImportBegin,
-  importPollFn:
+  ledgerImportPreflightFn: ({
+    required String path,
+    required int nowMs,
+    required int utcOffsetMs,
+  }) async => (preflight ?? (_) async => _photoPackagePreflight())(path),
+  ledgerImportBeginFn:
+      ({
+        required String path,
+        required String sourceFileName,
+        required String photoRoot,
+        required int nowMs,
+        required int utcOffsetMs,
+        required int availableBytes,
+        required LedgerPackageImportPlanDto plan,
+      }) async => importBegin != null
+      ? importBegin(
+          path: path,
+          sourceFileName: sourceFileName,
+          photoRoot: photoRoot,
+          nowMs: nowMs,
+          utcOffsetMs: utcOffsetMs,
+          availableBytes: availableBytes,
+          plan: plan,
+        )
+      : _importSession(),
+  ledgerImportPollFn:
       importPoll ??
       (_) async =>
           _importProgress(PhotoImportStateDto.done, result: _importReport()),
-  importCancelFn: (_) async => true,
-  exportProbeFn:
+  ledgerImportCancelFn: (_) async => true,
+  ledgerExportProbeFn:
       exportProbe ??
       ({required bookId, required utcOffsetMs, required exportedAtMs}) async =>
-          _exportProbe(exportedAtMs: exportedAtMs),
-  exportBeginFn: ({
-    required bookId,
-    required utcOffsetMs,
-    required exportedAtMs,
-    required photoRoot,
-    required outPath,
-    required availableBytes,
-  }) async => const PhotoExportSessionDto(sessionId: 1),
-  exportPollFn:
+          _ledgerExportProbe(exportedAtMs: exportedAtMs),
+  ledgerExportBeginFn:
+      ({
+        required bookId,
+        required utcOffsetMs,
+        required exportedAtMs,
+        required photoRoot,
+        required outPath,
+        required availableBytes,
+      }) async => exportBegin != null
+      ? exportBegin(
+          bookId: bookId,
+          utcOffsetMs: utcOffsetMs,
+          exportedAtMs: exportedAtMs,
+          photoRoot: photoRoot,
+          outPath: outPath,
+          availableBytes: availableBytes,
+        )
+      : const LedgerPackageExportSessionDto(sessionId: 1),
+  ledgerExportPollFn:
       exportPoll ??
       (_) async => _exportProgress(
         PhotoExportStateDto.done,
         result: _exportReport(path: '$tempDir/result.zip'),
       ),
-  exportCancelFn: (_) async => true,
+  ledgerExportCancelFn: (_) async => true,
   listSupplementsFn: (_) async => const <PhotoSupplementDto>[],
   undoSupplementFn: (id, now) async => PhotoImportUndoReportDto(
     supplementId: id,
@@ -263,13 +343,24 @@ Future<void> _pumpPage(
   await tester.pump();
 }
 
-Future<void> _scrollTo(WidgetTester tester, Finder finder) async {
-  await tester.scrollUntilVisible(
-    finder,
-    250,
-    scrollable: find.byType(Scrollable).first,
+Future<void> _tap(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pump();
+  await tester.tap(finder);
+  await tester.pump();
+}
+
+Future<void> _openPhotoWorkbench(
+  WidgetTester tester,
+  PhotoPackageGateway gateway,
+) async {
+  await _pumpPage(tester, gateway);
+  await _tap(
+    tester,
+    find.text(const RstarStringsZh().ledgerPackageImportTitle),
   );
-  await tester.pumpAndSettle();
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 60));
 }
 
 void main() {
@@ -287,11 +378,11 @@ void main() {
           PhotoImportConflictRowDto(dataRow: index + 1, existingPhotoCount: 1),
     );
 
-    await _pumpPage(
+    await _openPhotoWorkbench(
       tester,
       _gateway(
         tempDir: dir.path,
-        importProbe: (_) async => _importProbe(
+        preflight: (_) async => _photoPackagePreflight(
           targetBatchId: 7,
           targetRowCount: 200,
           targetFileName: '原账单.csv',
@@ -302,32 +393,37 @@ void main() {
         ),
       ),
     );
-    await _scrollTo(tester, find.text(zh.photoImportTitle));
-    await tester.tap(find.text(zh.photoImportTitle));
-    await tester.pumpAndSettle();
 
     expect(find.text(zh.photoSupplementConflict(200, 1)), findsOneWidget);
     expect(find.text(zh.photoImportConflictTruncated), findsNothing);
     expect(
       tester
-          .widget<FilledButton>(
-            find.widgetWithText(FilledButton, zh.photoImportSupplementAction),
+          .widget<ChoiceChip>(
+            find.byKey(
+              const ValueKey<String>('ledger_package_duplicate_supplement'),
+            ),
           )
-          .onPressed,
+          .onSelected,
       isNull,
     );
-    await tester.tap(find.text(zh.photoImportConflictListTitle));
+    await _tap(
+      tester,
+      find.byKey(const ValueKey<String>('ledger_package_conflict_list')),
+    );
     await tester.pumpAndSettle();
     expect(find.text(zh.photoImportConflictRowLine(200, 1)), findsOneWidget);
     expect(find.text(zh.photoImportConflictRowLine(201, 1)), findsNothing);
-    await tester.tap(find.widgetWithText(TextButton, zh.cancel));
+    await _tap(
+      tester,
+      find.byKey(const ValueKey<String>('ledger_package_close')),
+    );
     await tester.pumpAndSettle();
 
-    await _pumpPage(
+    await _openPhotoWorkbench(
       tester,
       _gateway(
         tempDir: dir.path,
-        importProbe: (_) async => _importProbe(
+        preflight: (_) async => _photoPackagePreflight(
           targetBatchId: 7,
           targetRowCount: 201,
           targetFileName: '原账单.csv',
@@ -338,13 +434,13 @@ void main() {
         ),
       ),
     );
-    await _scrollTo(tester, find.text(zh.photoImportTitle));
-    await tester.tap(find.text(zh.photoImportTitle));
-    await tester.pumpAndSettle();
 
     expect(find.text(zh.photoSupplementConflict(201, 2)), findsOneWidget);
     expect(find.text(zh.photoImportConflictTruncated), findsOneWidget);
-    await tester.tap(find.text(zh.photoImportConflictListTitle));
+    await _tap(
+      tester,
+      find.byKey(const ValueKey<String>('ledger_package_conflict_list')),
+    );
     await tester.pumpAndSettle();
     expect(find.text(zh.photoImportConflictRowLine(200, 1)), findsOneWidget);
     expect(find.text(zh.photoImportConflictRowLine(201, 1)), findsNothing);
@@ -360,11 +456,11 @@ void main() {
       const PhotoImportConflictRowDto(dataRow: 4, existingPhotoCount: 1),
     ];
 
-    await _pumpPage(
+    await _openPhotoWorkbench(
       tester,
       _gateway(
         tempDir: dir.path,
-        importProbe: (_) async => _importProbe(
+        preflight: (_) async => _photoPackagePreflight(
           targetBatchId: 7,
           targetRowCount: 1,
           targetFileName: '原账单.csv',
@@ -375,35 +471,40 @@ void main() {
         ),
       ),
     );
-    await _scrollTo(tester, find.text(zh.photoImportTitle));
-    await tester.tap(find.text(zh.photoImportTitle));
-    await tester.pumpAndSettle();
 
     expect(find.text(zh.photoSupplementConflict(1, 1)), findsOneWidget);
     expect(find.textContaining('1 行图片记录异常（无法读取图片记录）'), findsOneWidget);
     expect(
       tester
-          .widget<FilledButton>(
-            find.widgetWithText(FilledButton, zh.photoImportSupplementAction),
+          .widget<ChoiceChip>(
+            find.byKey(
+              const ValueKey<String>('ledger_package_duplicate_supplement'),
+            ),
           )
-          .onPressed,
+          .onSelected,
       isNull,
     );
     expect(find.textContaining('/绝对路径'), findsNothing);
     expect(find.textContaining('invalid_img_json'), findsNothing);
-    expect(find.textContaining('异常行'), findsNothing);
-    await tester.tap(find.text(zh.photoImportConflictListTitle));
+    expect(zh.photoSupplementConflict(1, 1), isNot(contains('异常行')));
+    await _tap(
+      tester,
+      find.byKey(const ValueKey<String>('ledger_package_conflict_list')),
+    );
     await tester.pumpAndSettle();
     expect(find.text(zh.photoImportConflictRowLine(4, 1)), findsOneWidget);
     expect(find.textContaining('异常行号'), findsNothing);
-    await tester.tap(find.widgetWithText(TextButton, zh.cancel));
+    await _tap(
+      tester,
+      find.byKey(const ValueKey<String>('ledger_package_close')),
+    );
     await tester.pumpAndSettle();
 
-    await _pumpPage(
+    await _openPhotoWorkbench(
       tester,
       _gateway(
         tempDir: dir.path,
-        importProbe: (_) async => _importProbe(
+        preflight: (_) async => _photoPackagePreflight(
           targetBatchId: 7,
           targetRowCount: 1,
           targetFileName: '原账单.csv',
@@ -414,24 +515,28 @@ void main() {
         ),
       ),
     );
-    await _scrollTo(tester, find.text(zh.photoImportTitle));
-    await tester.tap(find.text(zh.photoImportTitle));
-    await tester.pumpAndSettle();
 
     expect(find.text(zh.photoSupplementConflict(0, 0)), findsNothing);
     expect(find.textContaining('0 行已有图片'), findsNothing);
     expect(find.text(zh.photoImportConflictListTitle), findsNothing);
     expect(find.text(zh.photoImportConflictTruncated), findsNothing);
+    await _tap(
+      tester,
+      find.byKey(const ValueKey<String>('ledger_package_confirm_target')),
+    );
+    final supplementChip = find.byKey(
+      const ValueKey<String>('ledger_package_duplicate_supplement'),
+    );
+    expect(tester.widget<ChoiceChip>(supplementChip).onSelected, isNotNull);
+    await _tap(tester, supplementChip);
     expect(
       tester
           .widget<FilledButton>(
-            find.widgetWithText(FilledButton, zh.photoImportSupplementAction),
+            find.byKey(const ValueKey<String>('ledger_package_submit')),
           )
           .onPressed,
       isNotNull,
     );
-    await tester.tap(find.widgetWithText(TextButton, zh.cancel));
-    await tester.pumpAndSettle();
   });
 
   testWidgets('begin 竞争命中补图冲突时只显示通用兜底，不伪造 N/M', (tester) async {
@@ -440,11 +545,11 @@ void main() {
     final file = File('${dir.path}/picked.zip')..writeAsStringSync('zip');
     _mockPickFile(path: file.path, name: '竞争包.zip');
     var beginCalls = 0;
-    await _pumpPage(
+    await _openPhotoWorkbench(
       tester,
       _gateway(
         tempDir: dir.path,
-        importProbe: (_) async => _importProbe(
+        preflight: (_) async => _photoPackagePreflight(
           targetBatchId: 7,
           targetRowCount: 2,
           targetFileName: '原账单.csv',
@@ -457,32 +562,38 @@ void main() {
               required photoRoot,
               required nowMs,
               required utcOffsetMs,
-              required allowDuplicate,
-              required mode,
               required availableBytes,
+              required plan,
             }) async {
               beginCalls++;
+              expect(plan.mode, PhotoImportModeDto.supplementExisting);
               throw const BridgeError(
                 message: 'PHOTO_PKG_ERR:supplement_target_has_photos: race',
               );
             },
       ),
     );
-    await _scrollTo(tester, find.text(zh.photoImportTitle));
-    await tester.tap(find.text(zh.photoImportTitle));
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.widgetWithText(FilledButton, zh.photoImportSupplementAction),
+    await _tap(
+      tester,
+      find.byKey(const ValueKey<String>('ledger_package_confirm_target')),
     );
-    await tester.pumpAndSettle();
+    await _tap(
+      tester,
+      find.byKey(const ValueKey<String>('ledger_package_duplicate_supplement')),
+    );
+    await _tap(
+      tester,
+      find.byKey(const ValueKey<String>('ledger_package_submit')),
+    );
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump();
 
     expect(beginCalls, 1);
     expect(find.text(zh.photoSupplementConflictFallback), findsOneWidget);
     expect(find.text(zh.photoSupplementConflict(0, 0)), findsNothing);
     expect(find.textContaining('其中 0 行已有图片'), findsNothing);
-    expect(find.text(zh.photoImportNewDuplicateAction), findsOneWidget);
-    await tester.tap(find.widgetWithText(TextButton, zh.cancel));
-    await tester.pumpAndSettle();
+    expect(find.text(zh.ledgerPackageDuplicateNew), findsOneWidget);
+    expect(find.textContaining('PHOTO_PKG_ERR'), findsNothing);
   });
 
   testWidgets('纯损坏行只显示异常总数并禁用补图', (tester) async {
@@ -490,11 +601,11 @@ void main() {
     addTearDown(() => dir.deleteSync(recursive: true));
     final file = File('${dir.path}/picked.zip')..writeAsStringSync('zip');
     _mockPickFile(path: file.path, name: '损坏包.zip');
-    await _pumpPage(
+    await _openPhotoWorkbench(
       tester,
       _gateway(
         tempDir: dir.path,
-        importProbe: (_) async => _importProbe(
+        preflight: (_) async => _photoPackagePreflight(
           targetBatchId: 7,
           targetRowCount: 1,
           targetFileName: '原账单.csv',
@@ -505,22 +616,22 @@ void main() {
         ),
       ),
     );
-    await _scrollTo(tester, find.text(zh.photoImportTitle));
-    await tester.tap(find.text(zh.photoImportTitle));
-    await tester.pumpAndSettle();
 
     expect(find.text(zh.photoSupplementConflict(0, 1)), findsOneWidget);
     expect(find.text(zh.photoImportConflictListTitle), findsNothing);
     expect(find.text(zh.photoImportConflictTruncated), findsNothing);
     expect(
       tester
-          .widget<FilledButton>(
-            find.widgetWithText(FilledButton, zh.photoImportSupplementAction),
+          .widget<ChoiceChip>(
+            find.byKey(
+              const ValueKey<String>('ledger_package_duplicate_supplement'),
+            ),
           )
-          .onPressed,
+          .onSelected,
       isNull,
     );
-    expect(find.textContaining('异常行'), findsNothing);
+    expect(zh.photoSupplementConflict(0, 1), isNot(contains('异常行')));
+    expect(find.textContaining('异常行号'), findsNothing);
     expect(
       en.photoSupplementConflict(0, 1),
       contains(
@@ -562,7 +673,7 @@ void main() {
     final dir = Directory.systemTemp.createTempSync('rstar-photo-export-zh-');
     addTearDown(() => dir.deleteSync(recursive: true));
     final outPath = '${dir.path}${Platform.pathSeparator}result.zip';
-    final out = File(outPath)..writeAsStringSync('zip');
+    String? capturedOutPath;
     final invalid = _exportSkip(
       dataRow: 7,
       key: 'book_1/receipt.png',
@@ -577,16 +688,29 @@ void main() {
               required bookId,
               required utcOffsetMs,
               required exportedAtMs,
-            }) async => _exportProbe(
+            }) async => _ledgerExportProbe(
               exportedAtMs: exportedAtMs,
               ledgerRows: 7,
               referencedPhotos: 1,
               invalidRefs: 1,
             ),
+        exportBegin:
+            ({
+              required bookId,
+              required utcOffsetMs,
+              required exportedAtMs,
+              required photoRoot,
+              required outPath,
+              required availableBytes,
+            }) async {
+              capturedOutPath = outPath;
+              File(outPath).writeAsStringSync('zip');
+              return const LedgerPackageExportSessionDto(sessionId: 1);
+            },
         exportPoll: (_) async => _exportProgress(
           PhotoExportStateDto.done,
           result: _exportReport(
-            path: outPath,
+            path: capturedOutPath ?? outPath,
             ledgerRows: 7,
             skippedInvalid: 1,
             invalidRefs: <PhotoExportSkippedPhotoDto>[invalid],
@@ -596,19 +720,29 @@ void main() {
     );
     await tester.tap(find.text(zh.ioTabExport));
     await tester.pumpAndSettle();
-    await _scrollTo(tester, find.text(zh.photoExportPackageTitle));
-    await tester.tap(find.text(zh.photoExportPackageTitle));
+    await _tap(
+      tester,
+      find.byKey(const ValueKey<String>('export_ledger_package_entry')),
+    );
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, zh.photoExportAction));
-    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('ledger_export_confirm_action')),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump();
 
     const invalidLine = '导出的第 7 条流水 · 位置未知（图片记录损坏） · receipt.png · 图片记录损坏';
     expect(find.text(invalidLine), findsOneWidget);
-    expect(find.text(zh.photoExportAllSkipped(1)), findsOneWidget);
+    expect(
+      find.text(zh.ledgerPackageExportSkippedSummary(0, 0, 1)),
+      findsOneWidget,
+    );
     expect(find.textContaining('第 位置未知'), findsNothing);
     expect(find.textContaining('位置未知（图片记录损坏） 张'), findsNothing);
     expect(find.textContaining('book_1/receipt.png'), findsNothing);
     expect(find.textContaining('invalid_img_json'), findsNothing);
-    expect(out.existsSync(), isTrue);
+    expect(File(capturedOutPath ?? outPath).existsSync(), isTrue);
   });
 }

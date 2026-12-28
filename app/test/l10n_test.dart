@@ -930,18 +930,14 @@ void main() {
     expect(zh.photoExportPackageHint, '账单和图片，可再次导入');
     expect(en.photoExportPackageHint, 'Entries and photos; can be re-imported');
 
-    expect(zh.skillDownloadTitle, 'Skill 下载 / 使用');
-    expect(en.skillDownloadTitle, 'Skill downloads & usage');
-    expect(zh.skillRuleAuthorTitle, '自动记账规则 Skill');
-    expect(en.skillRuleAuthorTitle, 'Auto bookkeeping rule Skill');
-    expect(zh.skillRuleAuthorHint, '编写和检查自动记账规则');
-    expect(en.skillRuleAuthorHint, 'Author and check auto bookkeeping rules');
+    expect(zh.skillDownloadTitle, '账单转换助手');
+    expect(en.skillDownloadTitle, 'Entry conversion helper');
     expect(zh.skillLedgerConverterTitle, '账单转换 Skill');
     expect(en.skillLedgerConverterTitle, 'Bookkeeping conversion Skill');
-    expect(zh.skillLedgerConverterHint, '转换旧账单，处理带图片账单包');
+    expect(zh.skillLedgerConverterHint, '用 AI 助手把其他软件导出的账单和图片整理成一键导入 ZIP 包');
     expect(
       en.skillLedgerConverterHint,
-      'Convert legacy exports and photo packages',
+      'Use an AI assistant to turn exports from other apps and photos into a one-step ZIP package',
     );
     expect(zh.skillSourcePreparing('GitHub'), 'GitHub 链接准备中');
     expect(en.skillSourcePreparing('GitHub'), 'GitHub link coming soon');

@@ -686,7 +686,7 @@ void main() {
     const photoError = BridgeError(
       message: 'PHOTO_EXPORT_ERR:photo_export_failed: /secret/path',
     );
-    expect(userError(photoError, zh), zh.errGeneric);
+    expect(userError(photoError, zh), zh.photoImportExportUnknownError);
     expect(userError(photoError, zh), isNot(zh.exportErrGeneric));
     expect(find.textContaining('/secret/path'), findsNothing);
   });
@@ -713,7 +713,7 @@ void main() {
       );
       final s = zh;
       await _pumpPage(tester, gateway);
-      await _tap(tester, find.text(s.importStandardTitle));
+      await _tap(tester, find.text(s.ledgerPackageImportTitle));
       await _flush(tester);
 
       expect(_key('version_rejected_notice'), findsOneWidget, reason: cases[i]);
