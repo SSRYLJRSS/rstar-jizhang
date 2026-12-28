@@ -518,3 +518,10 @@ JPEG 85 白底、不承诺与记账页逐字节一致；崩溃瞬间孤儿按阈
 - 转换 Skill：`skills/rstar-ledger-converter/scripts/ledger_common.py` 内置四个冻结规范 SHA-256（`BUILTIN_SPEC_SHA256`：standard-ledger-v1/v2、photo-package-v1/v2）与 `read_skill_version()` 的 `VERSION` → `SKILL.md` frontmatter `version:`（兼容 CRLF/引号）→ 内置 `1.5.0` 兜底；`self_test.py` 在 packed/SkillHub 布局缺 `references/*.sha256` 时用内置预期 SHA 文本继续严格校验规范 md 字节（仍拒绝 CRLF、损坏 md、错误摘要），仓库布局仍要求 `docs/import/*.sha256` 存在且与内置一致、references 存在时逐字节一致；新增内置摘要/版本与 receipt `tool_version=1.5.0` 断言。
 - 规则作者 Skill：`skills/rstar-rule-author/scripts/rule_common.py` 内置 `rule-pack-v1.md`/`rule-pack-v2.md` 期望 SHA-256；`self_test.py` 的 `classify_root` 在 `references/rule-pack-v1.md` 与 `v2/rule-pack-v2.md` 存在但 `.sha256` 缺失时仍识别为 skill root（repo root 保持严格），`check_spec_sha` 与 `run_v2_validation_if_present` 在 `.sha256` 缺失时使用内置摘要校验 md 字节，文件存在时仍校验且与内置一致；新增内置摘要比对与 SkillHub 布局识别断言，所有现有负例保持。
 - `scripts/check-import-skill.sh` 与 `scripts/check-rule-skill.sh` 新增 SkillHub 过滤后安装布局回归：构建 SkillHub 包并按上述缺失清单删除文件后运行 `self_test.py` 必须 PASS（转换 `scripts=15` 精确行全部不变，规则作者 validation 130/simulate 55/override 21/examples 2），转换过滤布局另断言 `read_skill_version()==1.5.0`；损坏 md/错误摘要负例必须失败。更新 `docs/maintenance/pitfalls.md`、`docs/maintenance/release.md` §5.11 记录实测缺失清单、兜底与上传版本文案；未改 `docs/import/**`、`docs/rules/**`、`rules-source/**`、`rules-feed/**`、`app/**`、`crates/**`、`VERSION`（仍 1.5.0/1.1.0）与仓库/包内文件布局，不建 tag/Release、不操作 SkillHub 账号。
+
+## 2026-12-29 2.0 开发里程碑（事项 110 / 111；尚未发布）
+
+- 事项 110 规则管理页重设计（Batch 0–3）：规则按应用归类，新增独立二级页、订阅列表与共享设置，并补齐每 App 总开关的后端支持，让自动记账规则的查看、订阅与开关更清楚。
+- 事项 111 统一账单导入导出（Batch 0–5）：账单导入导出改为单一 ZIP 账单包，导出支持 3 项内容；转换 Skill 升至 2.0.0，提供统一包命令行工具与面向新手的教程，并加入四重防改账保护。
+- 验证结果：完整门禁通过，`cargo` 测试 1162 项、Flutter 测试 2032 项全部通过；转换 Skill 自测输出 `ledger_packages=30` / `scripts=18`，`check-import-skill` 通过。
+- 当前状态：以上改动尚未发布，没有创建 tag 或 Release。
