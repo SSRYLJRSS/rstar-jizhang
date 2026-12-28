@@ -261,7 +261,7 @@ require("QUICKSTART.md" in onboarding, "onboarding.md must explain packaged QUIC
 for snippet in (
     "materialize_examples.py --out examples",
     "scripts=18",
-    "ledger_packages=27",
+    "ledger_packages=30",
     "同一目录",
     "幂等",
     "make_book_context.py",
@@ -381,7 +381,7 @@ for snippet in ('"mode":"auto"', "rstar-missing-items.v1", "unsupported_encoding
 for snippet in (
     "materialize_examples.py --out examples",
     "scripts=18",
-    "ledger_packages=27",
+    "ledger_packages=30",
     '{"ok":true,"warnings":[]}',
     '{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}',
     '{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":7,"total_errors":0,"truncated":false,"errors":[]}',

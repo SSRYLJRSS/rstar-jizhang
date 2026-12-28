@@ -4964,6 +4964,71 @@ def _pkg_missing_declared_is_valid(value):
     return True
 
 
+def _pkg_photos_csv_has_mapping(raw):
+    """Return True when photos.csv has a header and at least one non-blank record."""
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return False
+    in_quotes = False
+    pending_quote = False
+    field_started_quoted = False
+    field_nonempty = False
+    record_nonempty = False
+    skip_lf = False
+    nonblank_records = 0
+    for ch in text:
+        if skip_lf:
+            skip_lf = False
+            if ch == "\n":
+                continue
+        if in_quotes:
+            if pending_quote:
+                if ch == '"':
+                    pending_quote = False
+                    field_nonempty = True
+                    record_nonempty = True
+                    continue
+                in_quotes = False
+                pending_quote = False
+            elif ch == '"':
+                pending_quote = True
+                continue
+            else:
+                field_nonempty = True
+                record_nonempty = True
+                continue
+        if field_started_quoted and ch not in (",", "\r", "\n"):
+            return False
+        if ch == '"':
+            if field_nonempty or field_started_quoted:
+                return False
+            in_quotes = True
+            pending_quote = False
+            field_started_quoted = True
+        elif ch == ",":
+            field_nonempty = False
+            field_started_quoted = False
+        elif ch in ("\r", "\n"):
+            if ch == "\r":
+                skip_lf = True
+            field_nonempty = False
+            field_started_quoted = False
+            if record_nonempty:
+                nonblank_records += 1
+            record_nonempty = False
+            if nonblank_records >= 2:
+                return True
+        else:
+            field_nonempty = True
+            record_nonempty = True
+    if in_quotes and not pending_quote:
+        return False
+    if record_nonempty:
+        nonblank_records += 1
+    return nonblank_records >= 2
+
+
 def _pkg_validate_export_audit_item(
     item,
     list_name,
@@ -5019,6 +5084,14 @@ def _pkg_validate_export_audit_item(
             _pkg_add_error(errors, "invalid_manifest", "export_audit invalid_refs reason is invalid")
         if reason == "invalid_img_json" and key != "":
             _pkg_add_error(errors, "invalid_manifest", "export_audit invalid_img_json key must be empty")
+        if reason == "invalid_img_json" and (
+            source_order is not None or source_index is not None
+        ):
+            _pkg_add_error(
+                errors,
+                "invalid_manifest",
+                "export_audit invalid_img_json positions must be null",
+            )
 
 
 def _pkg_validate_export_audit(export_audit, ledger_version, ledger_rows_list, errors):
@@ -5212,13 +5285,18 @@ def pkg_validate_ledger_package_files(files, dirs=None):
 
     photo_files = sorted(name for name in files if name.startswith("photos/"))
     has_photos_csv = "photos.csv" in files
-    needs_photos_manifest = has_photos_csv or len(photo_files) > 0
-    has_declared_photos = contents.get("photos_manifest") == "photos.csv"
-    if needs_photos_manifest != has_declared_photos or (
-        "photos_manifest" in contents and contents.get("photos_manifest") != "photos.csv"
-    ):
+    photos_declared = "photos_manifest" in contents
+    if photos_declared and contents.get("photos_manifest") != "photos.csv":
+        _pkg_add_error(errors, "invalid_manifest", "photos_manifest declaration value is invalid")
+    if photos_declared != has_photos_csv:
         _pkg_add_error(errors, "invalid_manifest", "photos_manifest declaration differs from ZIP contents")
-    if len(photo_files) > 0 and actual_ledger is None:
+    if len(photo_files) > 0 and not photos_declared:
+        _pkg_add_error(errors, "invalid_manifest", "photos files require a photos_manifest declaration")
+    if (
+        actual_ledger is None
+        and has_photos_csv
+        and _pkg_photos_csv_has_mapping(files["photos.csv"])
+    ):
         _pkg_add_error(errors, "invalid_manifest", "photo mappings require a ledger member")
 
     raw_stats = manifest.get("stats")

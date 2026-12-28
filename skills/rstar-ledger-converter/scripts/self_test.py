@@ -7573,6 +7573,36 @@ def test_ledger_packages(layout):
         )
         cases.append("contents_omitted_member")
 
+        # No ledger member: photos.csv with any mapping is invalid_manifest in step 4.
+        no_ledger_photos_csv = ledger_common.write_csv_bytes(
+            ledger_common.PHOTO_PHOTOS_HEADERS,
+            [["1", "1", "photos/0001/missing.png", "0" * 64]],
+            include_bom=False,
+        )
+        no_ledger_entries = []
+        for name, data in zip_entries(accounts_only_raw):
+            if name == "manifest.json":
+                obj = json.loads(data.decode("utf-8"))
+                obj["contents"]["photos_manifest"] = "photos.csv"
+                data = ledger_common.pkg_json_bytes(obj)
+            no_ledger_entries.append((name, data))
+        no_ledger_entries.append(("photos.csv", no_ledger_photos_csv))
+        no_ledger_photos_path = os.path.join(tmp, "no-ledger-photos-mapping.zip")
+        with open(no_ledger_photos_path, "wb") as handle:
+            handle.write(build_zip_entries(no_ledger_entries))
+        rc, out, _err = _run_cli(
+            validate_ledger_package.main,
+            ["--input", no_ledger_photos_path],
+        )
+        payload = json.loads(out)
+        _assert(
+            rc == 1
+            and len(payload["errors"]) >= 1
+            and payload["errors"][0]["code"] == "LEDGER_PKG_ERR:invalid_manifest",
+            "no-ledger photos.csv mapping did not fail first as invalid_manifest",
+        )
+        cases.append("no_ledger_photos_csv_mapping")
+
         # Conversion and export audit validate their complete element schemas.
         conversion_mutators = (
             lambda obj: obj["conversion"].__setitem__("missing_fields_declared", [123]),
@@ -7620,11 +7650,17 @@ def test_ledger_packages(layout):
         rc, out, _err = _run_cli(validate_ledger_package.main, ["--input", export_path])
         _assert(rc == 0 and json.loads(out)["ok"], "valid export package validation failed")
 
-        def skip_item(reason, data_row=1, key="synthetic.jpg"):
+        def skip_item(
+            reason,
+            data_row=1,
+            key="synthetic.jpg",
+            source_order=1,
+            source_index=0,
+        ):
             return {
                 "data_row": data_row,
-                "source_order": 1,
-                "source_index": 0,
+                "source_order": source_order,
+                "source_index": source_index,
                 "detail_id": None,
                 "source_batch_id": 0,
                 "key": key,
@@ -7695,6 +7731,67 @@ def test_ledger_packages(layout):
                 "standalone validator accepted an invalid export_audit",
             )
         cases.append("export_audit_schema")
+
+        # Whole-row invalid_img_json requires both positions to be null.
+        def invalid_img_json_fixed_vector(obj):
+            obj["export_audit"]["invalid_refs"] = [
+                skip_item(
+                    "invalid_img_json",
+                    key="",
+                    source_order=None,
+                    source_index=None,
+                )
+            ]
+
+        invalid_img_json_path = os.path.join(tmp, "valid-invalid-img-json-vector.zip")
+        with open(invalid_img_json_path, "wb") as handle:
+            handle.write(rewrite_manifest_bytes(export_raw, invalid_img_json_fixed_vector))
+        rc, out, _err = _run_cli(
+            validate_ledger_package.main,
+            ["--input", invalid_img_json_path],
+        )
+        _assert(
+            rc == 0 and json.loads(out)["ok"],
+            "valid invalid_img_json fixed vector was rejected",
+        )
+        invalid_img_json_mutators = (
+            lambda obj: obj["export_audit"].update(
+                {"invalid_refs": [skip_item("invalid_img_json", key="")]}
+            ),
+            lambda obj: obj["export_audit"].update(
+                {
+                    "invalid_refs": [
+                        skip_item(
+                            "invalid_img_json",
+                            key="",
+                            source_order=None,
+                            source_index=0,
+                        )
+                    ]
+                }
+            ),
+        )
+        for index, mutate in enumerate(invalid_img_json_mutators):
+            bad_invalid_img_json_path = os.path.join(
+                tmp,
+                "bad-invalid-img-json-vector-%d.zip" % index,
+            )
+            with open(bad_invalid_img_json_path, "wb") as handle:
+                handle.write(rewrite_manifest_bytes(export_raw, mutate))
+            rc, out, _err = _run_cli(
+                validate_ledger_package.main,
+                ["--input", bad_invalid_img_json_path],
+            )
+            payload = json.loads(out)
+            _assert(
+                rc == 1
+                and any(
+                    item["code"] == "LEDGER_PKG_ERR:invalid_manifest"
+                    for item in payload["errors"]
+                ),
+                "invalid_img_json with non-null positions was accepted",
+            )
+        cases.append("export_audit_invalid_img_json_vector")
 
         # inspect_source covers CSV, XLSX, and ZIP without leaking the input path.
         rc, out, _err = _run_cli(inspect_source.main, ["--input", source_path])
@@ -7850,8 +7947,30 @@ def test_ledger_packages(layout):
                 "ZIP photos and --photos-dir conflict mismatch")
         cases.append("conflicting_photo_sources")
 
-        # A source ZIP photo rewrite must be rejected even when package and receipt agree.
+        # Declaring photos_manifest without photos.csv is invalid_manifest before orphan_photo.
         zip_package_raw = open(zip_pkg, "rb").read()
+        missing_photos_csv_entries = [
+            (name, data)
+            for name, data in zip_entries(zip_package_raw)
+            if name != "photos.csv"
+        ]
+        missing_photos_csv_path = os.path.join(tmp, "photos-manifest-missing-csv.zip")
+        with open(missing_photos_csv_path, "wb") as handle:
+            handle.write(build_zip_entries(missing_photos_csv_entries))
+        rc, out, _err = _run_cli(
+            validate_ledger_package.main,
+            ["--input", missing_photos_csv_path],
+        )
+        payload = json.loads(out)
+        _assert(
+            rc == 1
+            and len(payload["errors"]) >= 1
+            and payload["errors"][0]["code"] == "LEDGER_PKG_ERR:invalid_manifest",
+            "missing photos.csv did not fail first as invalid_manifest",
+        )
+        cases.append("photos_manifest_missing_csv")
+
+        # A source ZIP photo rewrite must be rejected even when package and receipt agree.
         with zipfile.ZipFile(io.BytesIO(zip_package_raw), "r") as archive:
             zip_package_files = {
                 name: archive.read(name)
