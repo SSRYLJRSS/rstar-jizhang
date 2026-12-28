@@ -75,6 +75,10 @@ FROZEN = {
     "docs/import/photo-package-v2.md": "d79d0164d54d4c2ec85bda29857a7072fea4354a89bd28d6548db08fee4a1387",
     "docs/import/photo-package-v2.sha256": "6c96fb2fa6294491d5c01edfddf52c63a2e487d584c8a56ca501a47b83a7b253",
 }
+FROZEN_LEDGER_PACKAGE = {
+    "docs/import/ledger-package-v1.md": "b6f826a974d3ddfa8685af97ceb623932e0bf75c813d61fc4939fc807d842685",
+    "docs/import/ledger-package-v1.sha256": "f53122c31c64b359aae664a53427a4eae43dc22b53dddd7234db47b0228a01f8",
+}
 for rel, expected in sorted(FROZEN.items()):
     try:
         with open(rel, "rb") as handle:
@@ -86,6 +90,17 @@ for rel, expected in sorted(FROZEN.items()):
         print("FAIL: " + rel + " 摘要偏离冻结基线")
         sys.exit(1)
 print("frozen baseline: 8 files ok")
+for rel, expected in sorted(FROZEN_LEDGER_PACKAGE.items()):
+    try:
+        with open(rel, "rb") as handle:
+            actual = hashlib.sha256(handle.read()).hexdigest()
+    except OSError:
+        print("FAIL: 缺少统一包冻结规范 " + rel)
+        sys.exit(1)
+    if actual != expected:
+        print("FAIL: " + rel + " 摘要偏离统一包冻结规范")
+        sys.exit(1)
+print("ledger-package-v1 frozen baseline: 2 files ok")
 PY
 
 # 2) 规范副本逐字节一致 + .gitattributes 固定 LF
@@ -110,6 +125,10 @@ cmp -s "docs/import/standard-ledger-v2.sha256" "$SKILL_DIR/references/standard-l
   || fail "references/standard-ledger-v2.sha256 与 docs/import 副本字节不一致"
 cmp -s "docs/import/rstar-account-init-v1.md" "$SKILL_DIR/references/rstar-account-init-v1.md" \
   || fail "references/rstar-account-init-v1.md 与 docs/import 副本字节不一致"
+cmp -s "docs/import/ledger-package-v1.md" "$SKILL_DIR/references/ledger-package-v1.md" \
+  || fail "references/ledger-package-v1.md 与 docs/import 副本字节不一致"
+cmp -s "docs/import/ledger-package-v1.sha256" "$SKILL_DIR/references/ledger-package-v1.sha256" \
+  || fail "references/ledger-package-v1.sha256 与 docs/import 副本字节不一致"
 "${PY_CMD[@]}" - <<'PY' || fail "photo-package-v1 规范校验和验证失败"
 import os, sys
 sys.path.insert(0, os.path.join(os.getcwd(), "skills", "rstar-ledger-converter", "scripts"))
@@ -148,6 +167,19 @@ if digest is None:
     print("FAIL: docs/import/standard-ledger-v2.md 校验和不匹配或包含 CRLF")
     sys.exit(1)
 print("standard-ledger-v2.md sha256: " + digest)
+PY
+"${PY_CMD[@]}" - <<'PY' || fail "ledger-package-v1 规范校验和验证失败"
+import os, sys
+sys.path.insert(0, os.path.join(os.getcwd(), "skills", "rstar-ledger-converter", "scripts"))
+from ledger_common import verify_ledger_package_spec_sha
+
+md = open("docs/import/ledger-package-v1.md", "rb").read()
+sha_text = open("docs/import/ledger-package-v1.sha256", "r", encoding="utf-8").read()
+digest = verify_ledger_package_spec_sha(md, sha_text)
+if digest is None:
+    print("FAIL: docs/import/ledger-package-v1.md 校验和不匹配或包含 CRLF")
+    sys.exit(1)
+print("ledger-package-v1.md sha256: " + digest)
 PY
 echo "spec copy cmp: ok"
 
@@ -228,7 +260,8 @@ require("materialize_examples.py --out examples" in skill_md, "SKILL.source.md m
 require("QUICKSTART.md" in onboarding, "onboarding.md must explain packaged QUICKSTART.md")
 for snippet in (
     "materialize_examples.py --out examples",
-    "scripts=15",
+    "scripts=18",
+    "ledger_packages=17",
     "同一目录",
     "幂等",
     "make_book_context.py",
@@ -252,6 +285,26 @@ for snippet in (
     "validate_account_init.py",
     "rstar-account-init-v1.csv",
     "account_vectors=119",
+    "beginner-guide.md",
+    "ledger-package-v1.md",
+    "inspect_source.py",
+    "safe_convert.py confirm-package",
+    "build_ledger_package.py",
+    "validate_ledger_package.py",
+    "verify-package",
+    "rstar-ledger-package-mapping.v1",
+    "ledger-package.mapping.draft.json",
+    "ledger-package.mapping.confirmed.json",
+    "ledger-package.accounts.draft.json",
+    "ledger-package.accounts.confirmed.json",
+    "rstar-ledger-package-receipt.v1",
+    "non_interactive_rejected",
+    "mapping_unconfirmed",
+    "fabricated_field_rejected",
+    "conflicting_photo_sources",
+    "artifact_row_count_mismatch",
+    "artifact_amount_mismatch",
+    "artifact_mismatch",
     "CSV_ERR:io",
     "CSV_ERR:account_init_version_unsupported",
     "account_dup_in_file",
@@ -278,6 +331,16 @@ for snippet in (
     "PHOTO_PKG_ERR:photo_row_not_allowed",
     "photo-package-v2.md",
     "rstar-account-init-v1.md",
+    "ledger-package-v1.md",
+    "mapping_unconfirmed",
+    "mapping_schema_unsupported",
+    "non_interactive_rejected",
+    "confirmation_aborted",
+    "fabricated_field_rejected",
+    "conflicting_photo_sources",
+    "artifact_row_count_mismatch",
+    "artifact_amount_mismatch",
+    "artifact_mismatch",
     "rstar-account-init-v1.csv",
     "validate_account_init.py",
     "CSV_ERR:io",
@@ -317,7 +380,8 @@ for snippet in ('"mode":"auto"', "rstar-missing-items.v1", "unsupported_encoding
     require(snippet in source_mappings, "source-mappings.md missing: " + snippet)
 for snippet in (
     "materialize_examples.py --out examples",
-    "scripts=15",
+    "scripts=18",
+    "ledger_packages=17",
     '{"ok":true,"warnings":[]}',
     '{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":9,"total_errors":0,"truncated":false,"errors":[]}',
     '{"ok":true,"mode":"strict_context","deliverable":true,"format":"csv","rows":7,"total_errors":0,"truncated":false,"errors":[]}',
@@ -329,6 +393,15 @@ for snippet in (
     "validate_account_init.py",
     "rstar-account-init-v1.csv",
     "account_vectors=119",
+    "ledger-package-v1",
+    "inspect_source.py",
+    "safe_convert.py confirm-package",
+    "build_ledger_package.py",
+    "validate_ledger_package.py",
+    "verify-package",
+    "non_interactive_rejected",
+    "mapping_unconfirmed",
+    "conflicting_photo_sources",
     "account_export_duplicate_name",
     '{"ok":true,"format_version":"rstar-account-init-v1","total":8,"valid_rows":8,"invalid_rows":0,"issues":[]}',
     '{"ok":true,"mode":"strict_context","deliverable":true,"command":"build","photos":4}',
@@ -554,10 +627,13 @@ required = [
     "references/photo-package-v1.sha256",
     "references/photo-package-v2.md",
     "references/photo-package-v2.sha256",
+    "references/ledger-package-v1.md",
+    "references/ledger-package-v1.sha256",
     "references/rstar-account-init-v1.md",
     "references/photo-workflow.md",
     "references/book-context-v1.md",
     "references/onboarding.md",
+    "references/beginner-guide.md",
     "references/troubleshooting.md",
     "references/source-mappings.md",
     "references/third-party-headers/README.md",
@@ -606,6 +682,9 @@ required = [
     "scripts/export_photo_package.py",
     "scripts/validate_photo_package.py",
     "scripts/validate_account_init.py",
+    "scripts/inspect_source.py",
+    "scripts/build_ledger_package.py",
+    "scripts/validate_ledger_package.py",
     "scripts/materialize_examples.py",
     "scripts/self_test.py",
 ]
@@ -658,6 +737,8 @@ def expected_converter_package_files():
     expected["references/photo-package-v2.sha256"] = open("docs/import/photo-package-v2.sha256", "rb").read()
     expected["references/standard-ledger-v2.md"] = open("docs/import/standard-ledger-v2.md", "rb").read()
     expected["references/standard-ledger-v2.sha256"] = open("docs/import/standard-ledger-v2.sha256", "rb").read()
+    expected["references/ledger-package-v1.md"] = open("docs/import/ledger-package-v1.md", "rb").read()
+    expected["references/ledger-package-v1.sha256"] = open("docs/import/ledger-package-v1.sha256", "rb").read()
     expected["references/rstar-account-init-v1.md"] = open("docs/import/rstar-account-init-v1.md", "rb").read()
     skill_source = open(
         "skills/rstar-ledger-converter/SKILL.source.md", encoding="utf-8"
@@ -809,7 +890,7 @@ except package_skillhub.SkillHubError as exc:
     fail(str(exc))
 
 sys.path.insert(0, os.path.join(pkg_root, "scripts"))
-from ledger_common import verify_photo_spec_sha, verify_photo_v2_spec_sha, verify_spec_sha, verify_v2_spec_sha  # noqa: E402
+from ledger_common import verify_ledger_package_spec_sha, verify_photo_spec_sha, verify_photo_v2_spec_sha, verify_spec_sha, verify_v2_spec_sha  # noqa: E402
 
 md_bytes = open(os.path.join(pkg_root, "references", "standard-ledger-v1.md"), "rb").read()
 sha_bytes = open(os.path.join(pkg_root, "references", "standard-ledger-v1.sha256"), "rb").read()
@@ -839,7 +920,17 @@ if b"\r" in v2_md_bytes or b"\r" in v2_sha_bytes:
 v2_digest = verify_v2_spec_sha(v2_md_bytes, v2_sha_bytes.decode("utf-8"))
 if v2_digest is None:
     fail("packaged v2 spec sha256 mismatch")
-print("verify zip: ok (files=%d, spec_sha=%s, photo_spec_sha=%s, photo_v2_spec_sha=%s, v2_spec_sha=%s)" % (len(names), digest, photo_digest, photo_v2_digest, v2_digest))
+ledger_package_md_bytes = open(os.path.join(pkg_root, "references", "ledger-package-v1.md"), "rb").read()
+ledger_package_sha_bytes = open(os.path.join(pkg_root, "references", "ledger-package-v1.sha256"), "rb").read()
+if b"\r" in ledger_package_md_bytes or b"\r" in ledger_package_sha_bytes:
+    fail("packaged ledger package spec must use LF line endings")
+ledger_package_digest = verify_ledger_package_spec_sha(
+    ledger_package_md_bytes,
+    ledger_package_sha_bytes.decode("utf-8"),
+)
+if ledger_package_digest is None:
+    fail("packaged ledger package spec sha256 mismatch")
+print("verify zip: ok (files=%d, spec_sha=%s, photo_spec_sha=%s, photo_v2_spec_sha=%s, v2_spec_sha=%s, ledger_package_spec_sha=%s)" % (len(names), digest, photo_digest, photo_v2_digest, v2_digest, ledger_package_digest))
 PY
 
 PACKED_ROOT="$UNPACK_DIR/rstar-ledger-converter"
@@ -861,6 +952,10 @@ cmp -s "$PACKED_ROOT/references/standard-ledger-v2.sha256" "docs/import/standard
   || fail "包内 standard-ledger-v2.sha256 与 docs/import/standard-ledger-v2.sha256 字节不一致"
 cmp -s "$PACKED_ROOT/references/rstar-account-init-v1.md" "docs/import/rstar-account-init-v1.md" \
   || fail "包内 rstar-account-init-v1.md 与 docs/import/rstar-account-init-v1.md 字节不一致"
+cmp -s "$PACKED_ROOT/references/ledger-package-v1.md" "docs/import/ledger-package-v1.md" \
+  || fail "包内 ledger-package-v1.md 与 docs/import/ledger-package-v1.md 字节不一致"
+cmp -s "$PACKED_ROOT/references/ledger-package-v1.sha256" "docs/import/ledger-package-v1.sha256" \
+  || fail "包内 ledger-package-v1.sha256 与 docs/import/ledger-package-v1.sha256 字节不一致"
 
 echo "== materialize unpacked examples (same-dir, twice)"
 "${PY_CMD[@]}" "$PACKED_ROOT/scripts/materialize_examples.py" --out "$PACKED_ROOT/examples" \
@@ -923,7 +1018,7 @@ os.makedirs(os.path.join(crlf_root, "references"), exist_ok=True)
 os.makedirs(os.path.join(crlf_root, "scripts"), exist_ok=True)
 open(os.path.join(crlf_root, "references", "standard-ledger-v1.md"), "wb").write(crlf)
 open(os.path.join(crlf_root, "references", "standard-ledger-v1.sha256"), "wb").write(sha_bytes)
-for _name in ("photo-package-v1.md", "photo-package-v1.sha256", "photo-package-v2.md", "photo-package-v2.sha256", "standard-ledger-v2.md", "standard-ledger-v2.sha256"):
+for _name in ("photo-package-v1.md", "photo-package-v1.sha256", "photo-package-v2.md", "photo-package-v2.sha256", "standard-ledger-v2.md", "standard-ledger-v2.sha256", "ledger-package-v1.md", "ledger-package-v1.sha256"):
     _data = open(os.path.join("docs", "import", _name), "rb").read()
     open(os.path.join(crlf_root, "references", _name), "wb").write(_data)
 PY
@@ -970,6 +1065,19 @@ if verify_v2_spec_sha(md.replace(b"\n", b"\r\n"), sha_text) is not None:
     print("FAIL: verify_v2_spec_sha accepted CRLF spec md")
     sys.exit(1)
 print("v2 crlf negative: rejected")
+PY
+
+"${PY_CMD[@]}" - <<'PY' || fail "ledger-package-v1 CRLF 负例未被拒绝"
+import os, sys
+sys.path.insert(0, os.path.join("skills", "rstar-ledger-converter", "scripts"))
+from ledger_common import verify_ledger_package_spec_sha
+
+md = open(os.path.join("docs", "import", "ledger-package-v1.md"), "rb").read()
+sha_text = open(os.path.join("docs", "import", "ledger-package-v1.sha256"), "r", encoding="utf-8").read()
+if verify_ledger_package_spec_sha(md.replace(b"\n", b"\r\n"), sha_text) is not None:
+    print("FAIL: verify_ledger_package_spec_sha accepted CRLF spec md")
+    sys.exit(1)
+print("ledger package crlf negative: rejected")
 PY
 
 # 6) 模板与示例校验
@@ -1209,6 +1317,170 @@ if "self_test (repo): PASS" not in repo_line or "self_test (packed): PASS" not i
 print("onboarding self_test output lock: ok")
 PY
 
+# 7b) 统一新子命令外部冒烟；旧 70 项继续由上面的 self_test 原样覆盖。
+echo "== unified ledger package external CLI smoke"
+"${PY_CMD[@]}" - "$WORK_DIR" "$SKILL_DIR" <<'PY' || fail "统一账单包新子命令外部冒烟失败"
+import hashlib, json, os, subprocess, sys
+
+work_dir, skill_dir = sys.argv[1], sys.argv[2]
+scripts_dir = os.path.join(skill_dir, "scripts")
+sys.path.insert(0, scripts_dir)
+import ledger_common as lc  # noqa: E402
+
+source_path = os.path.join(skill_dir, "examples", "sample-ledger.csv")
+context_path = os.path.join(skill_dir, "examples", "sample-ledger-context.json")
+source_raw = open(source_path, "rb").read()
+context_raw = open(context_path, "rb").read()
+_version, header, _rows = lc.read_csv_bytes_ex(source_raw)
+
+def check(condition, message):
+    if not condition:
+        print("FAIL: " + message)
+        sys.exit(1)
+
+def run(script_name, args, stdin_text=None):
+    return subprocess.run(
+        [sys.executable, os.path.join(scripts_dir, script_name)] + args,
+        input=stdin_text,
+        capture_output=True,
+        encoding="utf-8",
+    )
+
+def json_line(stdout):
+    lines = [line for line in stdout.splitlines() if line.strip()]
+    check(len(lines) == 1, "CLI stdout must be one JSON line")
+    return json.loads(lines[0])
+
+draft = {
+    "schema": lc.PKG_MAPPING_SCHEMA,
+    "mapping_id": "gate-synthetic-package-mapping",
+    "mapping_version": 1,
+    "status": "draft",
+    "source_format": "csv",
+    "source_header_row": 1,
+    "source_file_sha256": hashlib.sha256(source_raw).hexdigest(),
+    "source_header_sha256": lc.canonical_header_sha256(header),
+    "context_sha256": hashlib.sha256(context_raw).hexdigest(),
+    "target_columns": dict((name, name) for name in lc.STANDARD_HEADERS),
+    "constants": {},
+    "ignored_columns": [],
+    "enums": {},
+    "amount_strategy": {"mode": "direct"},
+    "date_strategy": {"mode": "standard"},
+    "exclude_rules": [],
+    "ambiguities": [],
+    "missing_fields_declared": [],
+    "inferred_fields": [],
+}
+draft_path = os.path.join(work_dir, "ledger-package.mapping.draft.json")
+confirmed_path = os.path.join(work_dir, "ledger-package.mapping.confirmed.json")
+with open(draft_path, "w", encoding="utf-8", newline="\n") as handle:
+    json.dump(draft, handle, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+inspect_result = run("inspect_source.py", ["--input", source_path])
+check(inspect_result.returncode == 0, "inspect_source failed")
+inspect_payload = json_line(inspect_result.stdout)
+check(
+    inspect_payload["ok"] is True
+    and inspect_payload["source_kind"] == "csv"
+    and work_dir not in inspect_result.stdout,
+    "inspect_source JSON or privacy mismatch",
+)
+
+for extra in ([], ["--yes"]):
+    rejected = run(
+        "safe_convert.py",
+        [
+            "confirm-package",
+            "--source", source_path,
+            "--draft", draft_path,
+            "--context", context_path,
+            "--out", confirmed_path,
+        ]
+        + extra,
+        "CONFIRM\n",
+    )
+    rejected_payload = json_line(rejected.stdout)
+    check(
+        rejected.returncode == 2
+        and rejected_payload["error_code"] == "non_interactive_rejected"
+        and not os.path.exists(confirmed_path),
+        "non-TTY or --yes confirm-package was not rejected",
+    )
+
+confirmed = json.loads(json.dumps(draft))
+confirmed["status"] = "confirmed"
+confirmed["confirmed"] = True
+confirmed["confirmed_at_ms"] = 1700000000000
+confirmed["mapping_sha256"] = lc.canonical_pkg_hash(confirmed, "mapping_sha256")
+with open(confirmed_path, "w", encoding="utf-8", newline="\n") as handle:
+    json.dump(confirmed, handle, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+package_path = os.path.join(work_dir, "ledger-package.zip")
+receipt_path = os.path.join(work_dir, "ledger-package.receipt.v1.json")
+built = run(
+    "build_ledger_package.py",
+    [
+        "--source", source_path,
+        "--mapping", confirmed_path,
+        "--context", context_path,
+        "--out", package_path,
+        "--receipt", receipt_path,
+    ],
+)
+check(built.returncode == 0, "build_ledger_package failed")
+build_payload = json_line(built.stdout)
+check(
+    build_payload["ok"] is True
+    and build_payload["stats"]["ledger_rows"] == 9
+    and len(build_payload["type_totals_cents"]) == 4,
+    "build_ledger_package JSON mismatch",
+)
+
+validated = run("validate_ledger_package.py", ["--input", package_path])
+check(validated.returncode == 0, "validate_ledger_package failed")
+validate_payload = json_line(validated.stdout)
+check(
+    validate_payload["ok"] is True
+    and validate_payload["format"] == lc.LEDGER_PACKAGE_FORMAT,
+    "validate_ledger_package JSON mismatch",
+)
+
+verify_args = [
+    "verify-package",
+    "--source", source_path,
+    "--mapping", confirmed_path,
+    "--context", context_path,
+    "--package", package_path,
+    "--receipt", receipt_path,
+]
+verified = run("safe_convert.py", verify_args)
+check(verified.returncode == 0, "verify-package failed")
+verify_payload = json_line(verified.stdout)
+check(
+    verify_payload["ok"] is True
+    and all(verify_payload["checks"].values())
+    and len(verify_payload["checks"]) == 6,
+    "verify-package checks mismatch",
+)
+
+receipt = json.loads(open(receipt_path, encoding="utf-8").read())
+receipt["type_totals_cents"]["total_expense_cents"] += 1
+bad_receipt_path = os.path.join(work_dir, "bad-amount.receipt.json")
+with open(bad_receipt_path, "w", encoding="utf-8", newline="\n") as handle:
+    json.dump(receipt, handle, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+bad_verify_args = list(verify_args)
+bad_verify_args[bad_verify_args.index("--receipt") + 1] = bad_receipt_path
+tampered = run("safe_convert.py", bad_verify_args)
+tampered_payload = json_line(tampered.stdout)
+check(
+    tampered.returncode == 1
+    and tampered_payload["error_code"] == "artifact_amount_mismatch",
+    "verify-package did not reject a one-cent receipt change",
+)
+print("unified CLI smoke: inspect + build + validate + verify ok; non-TTY/--yes and 1-cent tamper rejected")
+PY
+
 # 8) SkillHub 变体（复用同一打包构建，只改生成副本 frontmatter；同时生成确定性 ZIP）。
 echo "== package_skillhub (ledger-converter)"
 SKILLHUB_DIR="$WORK_DIR/skillhub"
@@ -1368,7 +1640,8 @@ rm -f "$FILTERED/LICENSE" "$FILTERED/VERSION" "$FILTERED/SHA256SUMS" \
   "$FILTERED/references/standard-ledger-v1.sha256" \
   "$FILTERED/references/standard-ledger-v2.sha256" \
   "$FILTERED/references/photo-package-v1.sha256" \
-  "$FILTERED/references/photo-package-v2.sha256"
+  "$FILTERED/references/photo-package-v2.sha256" \
+  "$FILTERED/references/ledger-package-v1.sha256"
 FILTERED_OUT=$("${PY_CMD[@]}" "$FILTERED/scripts/self_test.py" --root "$FILTERED") \
   || fail "SkillHub 过滤后安装布局 self_test 失败"
 printf '%s\n' "$FILTERED_OUT"
@@ -1380,12 +1653,12 @@ packed = os.environ["SELF_PACKED_OUT"].strip().splitlines()
 if filtered != packed:
     print("FAIL: filtered SkillHub layout self_test output differs from packed")
     sys.exit(1)
-if "self_test (packed): PASS (scripts=15," not in filtered[-1]:
+if "self_test (packed): PASS (scripts=18," not in filtered[-1]:
     print("FAIL: unexpected filtered self_test PASS line")
     sys.exit(1)
-print("skillhub filtered install layout: PASS (scripts=15, version fallback ok)")
+print("skillhub filtered install layout: PASS (scripts=18, version fallback ok)")
 PY
-FILTERED="$FILTERED" "${PY_CMD[@]}" - <<'PY' || fail "SkillHub 过滤后 read_skill_version 不是 1.5.0"
+FILTERED="$FILTERED" "${PY_CMD[@]}" - <<'PY' || fail "SkillHub 过滤后 read_skill_version 不是 2.0.0"
 import os, sys
 
 sys.dont_write_bytecode = True
@@ -1393,11 +1666,11 @@ root = os.environ["FILTERED"]
 sys.path.insert(0, os.path.join(root, "scripts"))
 import ledger_common
 
-if ledger_common.read_skill_version() != "1.5.0":
+if ledger_common.read_skill_version() != "2.0.0":
     print("FAIL: filtered read_skill_version=" + ledger_common.read_skill_version())
     sys.exit(1)
 PY
-echo "skillhub filtered read_skill_version: 1.5.0"
+echo "skillhub filtered read_skill_version: 2.0.0"
 
 BROKEN_MD="$WORK_DIR/skillhub-filtered-broken-md"
 cp -R "$FILTERED" "$BROKEN_MD"

@@ -22,12 +22,12 @@ String _readSkillVersion(String slug) {
 }
 
 const List<SkillDownloadLink> _emptyLinks = <SkillDownloadLink>[
-  SkillDownloadLink(version: '1.5.0', githubUrl: null),
+  SkillDownloadLink(version: '2.0.0', githubUrl: null),
 ];
 
 const List<SkillDownloadLink> _filledLinks = <SkillDownloadLink>[
   SkillDownloadLink(
-    version: '1.5.0',
+    version: '2.0.0',
     githubUrl: 'https://example.test/github/converter',
   ),
 ];
@@ -78,7 +78,7 @@ void main() {
     expect(kLedgerConverterSkillLinks, hasLength(1));
     final converter = kLedgerConverterSkillLinks.single;
     expect(converter.version, _readSkillVersion('rstar-ledger-converter'));
-    expect(converter.version, '1.5.0');
+    expect(converter.version, '2.0.0');
     expect(converter.githubUrl, kLedgerConverterSkillGithubUrl);
     expect(
       skillDownloadUrlOrNull(converter.githubUrl),
@@ -104,7 +104,7 @@ void main() {
       );
 
       expect(find.text(strings.skillLedgerConverterTitle), findsOneWidget);
-      expect(find.text('v1.5.0'), findsOneWidget);
+      expect(find.text('v2.0.0'), findsOneWidget);
       expect(
         find.textContaining(strings.skillSourcePreparing('GitHub')),
         findsOneWidget,
@@ -192,7 +192,7 @@ void main() {
       },
     );
 
-    expect(find.text('v1.5.0'), findsOneWidget);
+    expect(find.text('v2.0.0'), findsOneWidget);
     expect(
       find.textContaining(strings.skillSourcePreparing('GitHub')),
       findsNothing,
@@ -288,7 +288,7 @@ void main() {
     expect(kLedgerConverterSkillLinks, hasLength(1));
     final converter = kLedgerConverterSkillLinks.single;
     expect(converter.version, _readSkillVersion('rstar-ledger-converter'));
-    expect(converter.version, '1.5.0');
+    expect(converter.version, '2.0.0');
     expect(converter.githubUrl, kLedgerConverterSkillGithubUrl);
 
     for (final link in <SkillDownloadLink>[

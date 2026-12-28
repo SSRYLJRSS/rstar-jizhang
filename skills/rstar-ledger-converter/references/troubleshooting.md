@@ -1,6 +1,6 @@
 # 排障：rstar-ledger-converter 常见错误与恢复
 
-本页按「症状/错误码 → 原因 → 修复 → 重跑」组织，配合 [onboarding.md](onboarding.md) 的首次使用步骤阅读；严格上下文规则见 [book-context-v1.md](book-context-v1.md)，v2 版本识别、29 列与 `h1:` 规则见 [standard-ledger-v2.md](standard-ledger-v2.md)，第三方 8 类表头与问用户话术见 [third-party-headers/README.md](third-party-headers/README.md)，图文包流程见 [photo-workflow.md](photo-workflow.md)，图文包 v2 规则见 [photo-package-v2.md](photo-package-v2.md)，账户初始化包规则见 [rstar-account-init-v1.md](rstar-account-init-v1.md)，导入边界、Phase 1 规范化与隐私口径见 [import-phase1-semantics.md](import-phase1-semantics.md)。
+本页按「症状/错误码 → 原因 → 修复 → 重跑」组织，配合 [beginner-guide.md](beginner-guide.md) 与 [onboarding.md](onboarding.md) 的首次使用步骤阅读；统一包规则见 [ledger-package-v1.md](ledger-package-v1.md)，严格上下文规则见 [book-context-v1.md](book-context-v1.md)，v2 版本识别、29 列与 `h1:` 规则见 [standard-ledger-v2.md](standard-ledger-v2.md)，第三方 8 类表头与问用户话术见 [third-party-headers/README.md](third-party-headers/README.md)，图文包流程见 [photo-workflow.md](photo-workflow.md)，图文包 v2 规则见 [photo-package-v2.md](photo-package-v2.md)，账户初始化包规则见 [rstar-account-init-v1.md](rstar-account-init-v1.md)，导入边界、Phase 1 规范化与隐私口径见 [import-phase1-semantics.md](import-phase1-semantics.md)。
 
 ## 先确认终端与 Python
 
@@ -112,6 +112,12 @@
 | `needs_user_confirmation`（mapping/适配器） | `date_strategy.mode=auto` 遇到仅日期或日序不明确文本（如 `2026-08-15`、`15-08-2026`），或旧格式适配器遇到日期缺时间/负金额符号/确认取消等 | 让用户确认具体日期时间、本地时间假设与金额方向/类型后修正源或 mapping 并重跑；不猜默认时间、不猜正负号；generic mapping 的歧义金额列入 `ambiguities` 并逐项确认后才可 `run`/`verify` |
 | `schema` 无效/`mapping_invalid`（`date_strategy`/`amount_strategy`） | `date_strategy.mode` 不是 `standard`/`strptime`/`auto`，或 `amount_strategy`/清洗字段类型不对 | 按 [source-mappings.md](source-mappings.md) 的 `rstar-mapping.v1` schema 修正；`strip_symbols`/`strip_thousands` 只写用户明确确认的清洗规则，固定适配器与 `safe_convert.py` 输出 v1 18 列不含 `h1:`；v2 `h1:` 由 `import_key.py` 生成/校验 |
 | `mapping_not_draft` / `mapping_not_confirmed` | 把已确认文件当草案，或直接拿未确认 `draft` 去 `run`/`verify` | 先 `preview`，再让用户本地运行 `confirm` 生成 `work/receipts/mapping.confirmed.json`，然后 `run` + `verify` |
+| `mapping_unconfirmed` / `mapping_schema_unsupported` | 统一包映射或账户确认件仍是草案、`status` 不是 `confirmed`、`confirmed` 不是 `true`、确认哈希或输入哈希不符，或把旧 `rstar-mapping.v1` 与新 `rstar-ledger-package-mapping.v1` 混用 | 按 [onboarding.md](onboarding.md) 的统一包流程重新审阅；只用 `ledger-package.mapping.{draft,confirmed}.json` 与可选 `ledger-package.accounts.{draft,confirmed}.json`，在本地 TTY 运行 `safe_convert.py confirm-package` 输入 `CONFIRM`，禁止手改确认字段或跨 schema 使用 |
+| `non_interactive_rejected` / `confirmation_aborted` | `confirm-package` 在非 TTY、传入 `--yes`，或终端没有输入固定词 `CONFIRM` | 在用户自己的本地终端交互运行 `confirm-package` 并输入固定词 `CONFIRM`；脚本不提供自动确认开关，不写半成品 |
+| `fabricated_field_rejected` | 统一包映射或账户草案给已声明缺失的分类、时间、期初余额或信用额度填了源数据或常数，或把敏感缺字段列为可推断 | 保持字段为空并在 `missing_fields_declared` 明示；删除编造的绑定、常数或推断，重新审阅映射；不得用常识补齐 |
+| `conflicting_photo_sources` | `build_ledger_package.py` 的 `--source` 是含图 ZIP，同时又传入 `--photos-dir` | 只保留一个图片来源：直接使用含图 ZIP，或改传不含图源并保留 `--photos-dir`；不要混合后猜测图片顺序 |
+| `artifact_row_count_mismatch` / `artifact_amount_mismatch` | 回执或包内行数不等于从源与确认映射重算的源/输出/排除行，或四类 `i64` 分总额有任一差异（差 1 分也拒绝） | 从原源、确认映射与严格 context 重新 `build_ledger_package.py` 并重跑 `verify-package`；不手改行、回执或金额 |
+| `artifact_mismatch` / `hash_mismatch` / `accounts_required` | 源、确认映射、上下文、ZIP、任一成员或回执在确认后变化；包内容与重算结果不一致；含账户的包缺少确认账户文件 | 用 `verify-package` 查看 `checks`，保留原源并重新生成包与回执；若含账户，同时传入确认账户文件。不要手改 ZIP、`manifest.json`、`ledger.csv`、`accounts.csv`、`photos.csv` 或回执 |
 | `mapping_confirmation_mismatch` | 确认后改了 mapping、源、表头或 context；或确认记录哈希不符 | 不要手改确认文件；按用户确认内容重做草案→`preview`→`confirm`→`run`/`verify` |
 | `mapping_ambiguity_unconfirmed` / `mapping_ambiguity_requires_new_draft` | 歧义项未逐项确认，或用户选的候选与 `draft_choice` 不同 | 按用户选择修订草案（实现对应规则并更新 `draft_choice`）后重新 `preview`/`confirm`；未确认前保持 `draft` |
 | `mapping_header_hash_mismatch` / `mapping_source_mismatch` / `mapping_source_format_mismatch` | 源表头、源文件字节或格式与 mapping 不一致（表头变了/文件被改） | 重新只读识别实际表头，按 8 类说明重新生成草案并让用户确认；固定适配器表头不匹配时重新导出源，不改 adapter 或 mapping 哈希 |

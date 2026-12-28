@@ -13,6 +13,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -79,6 +80,12 @@ def _print_usage(stream):
         "--context <book-context.v1.json> --artifact <out.csv|out.xlsx> [--receipt-dir <dir>]\n"
         "       safe_convert.py missing-items --source <src.csv|src.xlsx> --mapping <draft-or-confirmed.json> "
         "--context <book-context.v1.json> [--out <missing-items.json>]\n"
+        "       safe_convert.py confirm-package --source <src> --draft <package-mapping.draft.json> "
+        "--context <book-context.v1.json> --out <package-mapping.confirmed.json> "
+        "[--accounts-draft <package-accounts.draft.json> --accounts-out <package-accounts.confirmed.json>]\n"
+        "       safe_convert.py verify-package --source <src> --mapping <package-mapping.confirmed.json> "
+        "--context <book-context.v1.json> [--accounts <package-accounts.confirmed.json>] "
+        "--package <package.zip> --receipt <receipt.json>\n"
     )
 
 
@@ -88,6 +95,8 @@ def _parse_args(argv):
     command = argv[0]
     if command in ("-h", "--help"):
         return "HELP", None
+    if command in ("confirm-package", "verify-package"):
+        return _parse_package_args(command, argv[1:])
     if command not in ("preview", "run", "verify", "confirm", "missing-items"):
         return None, "unknown subcommand"
     opts = {
@@ -125,8 +134,79 @@ def _parse_args(argv):
     return opts, None
 
 
+def _parse_package_args(command, argv):
+    if command == "confirm-package":
+        opts = {
+            "command": command,
+            "source": None,
+            "mapping": None,
+            "context": None,
+            "out": None,
+            "accounts_draft": None,
+            "accounts_out": None,
+            "yes": False,
+        }
+        value_options = {
+            "--source": "source",
+            "--draft": "mapping",
+            "--context": "context",
+            "--out": "out",
+            "--accounts-draft": "accounts_draft",
+            "--accounts-out": "accounts_out",
+        }
+    else:
+        opts = {
+            "command": command,
+            "source": None,
+            "mapping": None,
+            "context": None,
+            "accounts": None,
+            "package": None,
+            "receipt": None,
+        }
+        value_options = {
+            "--source": "source",
+            "--mapping": "mapping",
+            "--context": "context",
+            "--accounts": "accounts",
+            "--package": "package",
+            "--receipt": "receipt",
+        }
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg in ("-h", "--help"):
+            return "HELP", None
+        if command == "confirm-package" and arg == "--yes":
+            if opts["yes"]:
+                return None, "duplicate option --yes"
+            opts["yes"] = True
+            index += 1
+            continue
+        key = value_options.get(arg)
+        if key is None:
+            return None, "unknown option " + arg if arg.startswith("-") else "unexpected positional argument"
+        if index + 1 >= len(argv):
+            return None, "missing value for " + arg
+        if opts[key] is not None:
+            return None, "duplicate option " + arg
+        opts[key] = argv[index + 1]
+        index += 2
+    return opts, None
+
+
 def _json_line(payload):
     sys.stdout.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
+
+
+def _pkg_json_line(payload):
+    text = json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n"
+    buffer = getattr(sys.stdout, "buffer", None)
+    if buffer is None:
+        sys.stdout.write(text)
+    else:
+        buffer.write(text.encode("utf-8"))
+        buffer.flush()
 
 
 def _failure(errors):
@@ -1221,6 +1301,192 @@ def _confirm_mapping(source_path, mapping_path, context_path, out_path):
     return _sha256_hex(raw), total_ambiguities
 
 
+def _pkg_read_context(path):
+    if not isinstance(path, str) or path == "" or not os.path.isfile(path):
+        raise lc.LedgerIOError("context_unreadable", "ledger context file does not exist or cannot be read")
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read(lc.BOOK_CONTEXT_MAX_BYTES + 1)
+    except OSError:
+        raise lc.LedgerIOError("context_unreadable", "ledger context file cannot be read")
+    if len(raw) > lc.BOOK_CONTEXT_MAX_BYTES:
+        raise lc.LedgerIOError("context_unreadable", "ledger context file exceeds size limit")
+    try:
+        return lc.parse_strict_context_bytes(raw), raw
+    except ValueError:
+        raise lc.LedgerIOError("context_invalid_json", "ledger context must be strict UTF-8 JSON")
+
+
+def _pkg_error_payload(command, code, message, checks=None):
+    payload = {
+        "ok": False,
+        "command": command,
+        "error_code": code,
+        "message": message,
+    }
+    if checks is not None:
+        payload["checks"] = checks
+    return payload
+
+
+def _pkg_false_checks():
+    return {
+        "source_file_sha256": False,
+        "confirmed_mapping_sha256": False,
+        "package_zip_sha256": False,
+        "members_sha256": False,
+        "row_counts": False,
+        "type_totals_cents": False,
+    }
+
+
+def _pkg_confirmed_mapping(draft, confirmed_at_ms):
+    confirmed = {}
+    for key in lc.PKG_MAPPING_BASE_KEYS:
+        confirmed[key] = draft[key]
+    confirmed["status"] = "confirmed"
+    confirmed["confirmed"] = True
+    confirmed["confirmed_at_ms"] = confirmed_at_ms
+    confirmed["mapping_sha256"] = lc.canonical_pkg_hash(confirmed, "mapping_sha256")
+    return confirmed
+
+
+def _pkg_confirmed_accounts(draft, confirmed_at_ms):
+    confirmed = {}
+    for key in lc.PKG_ACCOUNTS_BASE_KEYS:
+        confirmed[key] = draft[key]
+    confirmed["status"] = "confirmed"
+    confirmed["confirmed"] = True
+    confirmed["confirmed_at_ms"] = confirmed_at_ms
+    confirmed["accounts_sha256"] = lc.canonical_pkg_hash(confirmed, "accounts_sha256")
+    return confirmed
+
+
+def _pkg_tty_available():
+    try:
+        return bool(sys.stdin.isatty())
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
+def _confirm_package_command(opts):
+    if opts.get("yes") or not _pkg_tty_available():
+        raise lc.LedgerIOError(
+            "non_interactive_rejected",
+            "confirm-package requires a local terminal and the exact word CONFIRM",
+        )
+    if (opts.get("accounts_draft") is None) != (opts.get("accounts_out") is None):
+        raise lc.LedgerIOError(
+            "accounts_pair_required",
+            "--accounts-draft and --accounts-out must be provided together",
+        )
+    context, context_raw = _pkg_read_context(opts["context"])
+    source_info = lc.load_pkg_source(opts["source"])
+    draft, _draft_raw = lc.pkg_read_json_file(opts["mapping"])
+    header, source_rows = lc.pkg_validate_mapping(draft, source_info, context_raw, False)
+    mapped, excluded = lc.pkg_convert_rows(draft, header, source_rows, context)
+    output_rows = [cells for _row_num, cells in mapped]
+    if output_rows:
+        lc.pkg_validate_rows(
+            draft,
+            [(index + 2, row) for index, row in enumerate(output_rows)],
+            context,
+        )
+    totals = lc.pkg_type_totals(output_rows, context["base_decimals"])
+    accounts_draft = None
+    accounts_rows = None
+    if opts.get("accounts_draft") is not None:
+        accounts_draft, _accounts_raw = lc.pkg_read_json_file(opts["accounts_draft"])
+        accounts_rows = lc.pkg_validate_accounts_doc(
+            accounts_draft,
+            context_raw,
+            source_info,
+            False,
+        )
+    sys.stderr.write(
+        "Package mapping review (local only): source_rows=%d, output_rows=%d, "
+        "excluded_rows=%d, expense_cents=%d, income_cents=%d, transfer_cents=%d, loan_cents=%d\n"
+        % (
+            len(source_rows),
+            len(output_rows),
+            len(excluded),
+            totals["total_expense_cents"],
+            totals["total_income_cents"],
+            totals["total_transfer_cents"],
+            totals["total_loan_cents"],
+        )
+    )
+    if accounts_draft is not None:
+        sys.stderr.write("Package account review (local only): account_rows=%d\n" % len(accounts_rows))
+    sys.stderr.write("Type CONFIRM to write confirmed package files: ")
+    sys.stderr.flush()
+    try:
+        answer = sys.stdin.readline().strip()
+    except (OSError, EOFError, ValueError):
+        raise lc.LedgerIOError("confirmation_aborted", "confirmation input could not be read")
+    sys.stderr.write("\n")
+    if answer != "CONFIRM":
+        raise lc.LedgerIOError("confirmation_aborted", "user did not type CONFIRM")
+    confirmed_at_ms = int(time.time() * 1000)
+    confirmed = _pkg_confirmed_mapping(draft, confirmed_at_ms)
+    lc.pkg_validate_mapping(confirmed, source_info, context_raw, True)
+    accounts_confirmed = None
+    if accounts_draft is not None:
+        accounts_confirmed = _pkg_confirmed_accounts(accounts_draft, confirmed_at_ms)
+        lc.pkg_validate_accounts_doc(
+            accounts_confirmed,
+            context_raw,
+            source_info,
+            True,
+        )
+        _write_bytes_atomic(opts["accounts_out"], lc.pkg_json_bytes(accounts_confirmed))
+    _write_bytes_atomic(opts["out"], lc.pkg_json_bytes(confirmed))
+    return {
+        "ok": True,
+        "command": "confirm-package",
+        "schema": lc.PKG_MAPPING_SCHEMA,
+        "status": "confirmed",
+        "out_path": opts["out"],
+        "mapping_sha256": confirmed["mapping_sha256"],
+        "error_code": None,
+    }, accounts_confirmed, opts.get("accounts_out")
+
+
+def _verify_package_command(opts):
+    context, context_raw = _pkg_read_context(opts["context"])
+    source_info = lc.load_pkg_source(opts["source"])
+    mapping, _mapping_raw = lc.pkg_read_json_file(opts["mapping"])
+    lc.pkg_validate_mapping(mapping, source_info, context_raw, True)
+    accounts_doc = None
+    if opts.get("accounts") is not None:
+        accounts_doc, _accounts_raw = lc.pkg_read_json_file(opts["accounts"])
+        lc.pkg_validate_accounts_doc(accounts_doc, context_raw, source_info, True)
+    if not os.path.isfile(opts["package"]):
+        raise lc.LedgerIOError("artifact_missing", "package file does not exist or cannot be read")
+    try:
+        with open(opts["package"], "rb") as handle:
+            package_raw = handle.read(lc.PHOTO_MAX_PACKAGE_ZIP_BYTES + 1)
+    except OSError:
+        raise lc.LedgerIOError("artifact_missing", "package file cannot be read")
+    if len(package_raw) > lc.PHOTO_MAX_PACKAGE_ZIP_BYTES:
+        raise lc.LedgerIOError("package_too_large", "ZIP exceeds 64 MiB")
+    receipt_obj, _receipt_raw = lc.pkg_read_json_file(opts["receipt"])
+    if (
+        accounts_doc is None
+        and isinstance(receipt_obj, dict)
+        and "confirmed_accounts_sha256" in receipt_obj
+    ):
+        raise lc.LedgerIOError("accounts_required", "confirmed accounts file is required for this package")
+    return lc.pkg_verify_artifacts(
+        source_info,
+        mapping,
+        context_raw,
+        accounts_doc,
+        package_raw,
+        receipt_obj,
+    )
+
+
 def main(argv):
     opts, error = _parse_args(argv)
     if opts == "HELP":
@@ -1231,6 +1497,97 @@ def main(argv):
         _print_usage(sys.stderr)
         return 2
     command = opts["command"]
+    if command == "confirm-package":
+        required = ("source", "mapping", "context", "out")
+        for key in required:
+            if not opts.get(key):
+                sys.stderr.write("error: missing required option --" + key.replace("_", "-") + "\n")
+                _print_usage(sys.stderr)
+                return 2
+        try:
+            payload, accounts_confirmed, accounts_out = _confirm_package_command(opts)
+        except lc.LedgerIOError as exc:
+            _pkg_json_line(_pkg_error_payload("confirm-package", exc.code, exc.detail))
+            if exc.code in (
+                "non_interactive_rejected",
+                "accounts_pair_required",
+                "source_unreadable",
+                "context_unreadable",
+                "context_invalid_json",
+                "json_unreadable",
+                "json_invalid",
+                "json_too_large",
+                "unsafe_path",
+                "invalid_zip",
+                "package_too_large",
+            ):
+                return 2
+            return 1
+        except OSError:
+            _pkg_json_line(_pkg_error_payload("confirm-package", "io_error", "cannot write confirmed package files"))
+            return 2
+        if accounts_confirmed is not None:
+            payload["accounts_out_path"] = accounts_out
+            payload["accounts_sha256"] = accounts_confirmed["accounts_sha256"]
+        _pkg_json_line(payload)
+        return 0
+    if command == "verify-package":
+        required = ("source", "mapping", "context", "package", "receipt")
+        for key in required:
+            if not opts.get(key):
+                sys.stderr.write("error: missing required option --" + key.replace("_", "-") + "\n")
+                _print_usage(sys.stderr)
+                return 2
+        try:
+            result = _verify_package_command(opts)
+        except lc.LedgerIOError as exc:
+            code = exc.code
+            exit_code = 1
+            if code == "invalid_zip":
+                code = "artifact_mismatch"
+            elif code in (
+                "artifact_missing",
+                "context_unreadable",
+                "context_invalid_json",
+                "json_unreadable",
+                "unsafe_path",
+                "encrypted_zip",
+                "package_too_large",
+                "accounts_required",
+            ):
+                exit_code = 2
+            _pkg_json_line(_pkg_error_payload(
+                "verify-package",
+                code,
+                exc.detail,
+                checks=_pkg_false_checks(),
+            ))
+            return exit_code
+        except (OSError, ValueError):
+            _pkg_json_line(_pkg_error_payload(
+                "verify-package",
+                "artifact_mismatch",
+                "package or receipt cannot be verified",
+                checks=_pkg_false_checks(),
+            ))
+            return 1
+        if result["ok"]:
+            _pkg_json_line({
+                "ok": True,
+                "command": "verify-package",
+                "checks": result["checks"],
+                "error_code": None,
+            })
+            return 0
+        _pkg_json_line(_pkg_error_payload(
+            "verify-package",
+            result["error_code"],
+            result["message"],
+            checks=result["checks"],
+        ))
+        if result["error_code"] in ("unsafe_path", "encrypted_zip", "package_too_large"):
+            return 2
+        return 1
     if not opts["context"]:
         _json_line(_failure([{"code": "context_required", "detail": "missing required --context"}]))
         return 2

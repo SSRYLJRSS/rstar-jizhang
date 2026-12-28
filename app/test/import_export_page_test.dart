@@ -807,7 +807,7 @@ void main() {
     );
 
     expect(find.text(zh.skillLedgerConverterTitle), findsOneWidget);
-    expect(find.text('v1.5.0'), findsOneWidget);
+    expect(find.text('v2.0.0'), findsOneWidget);
     expect(_key('skill_link_ledgerConverter_github'), findsOneWidget);
     expect(find.text('自动记账规则 Skill'), findsNothing);
     expect(find.textContaining('SkillHub'), findsNothing);

@@ -28,6 +28,8 @@ PHOTO_SPEC_FILENAME = "photo-package-v1.md"
 PHOTO_SPEC_SHA_FILENAME = "photo-package-v1.sha256"
 PHOTO_SPEC_V2_FILENAME = "photo-package-v2.md"
 PHOTO_SPEC_V2_SHA_FILENAME = "photo-package-v2.sha256"
+LEDGER_PACKAGE_SPEC_FILENAME = "ledger-package-v1.md"
+LEDGER_PACKAGE_SPEC_SHA_FILENAME = "ledger-package-v1.sha256"
 
 # Frozen spec digests remain available when SkillHub installs omit *.sha256 files.
 BUILTIN_SPEC_SHA256 = {
@@ -35,8 +37,9 @@ BUILTIN_SPEC_SHA256 = {
     SPEC_V2_FILENAME: "1ed8930ea0682a9993068479d77de53548f69adf10ee7559b1ec2d09e117d900",
     PHOTO_SPEC_FILENAME: "86531657fa95d7fc62b98f65890a256d9b3d5a796602037d2a796d041ebfa4d7",
     PHOTO_SPEC_V2_FILENAME: "d79d0164d54d4c2ec85bda29857a7072fea4354a89bd28d6548db08fee4a1387",
+    LEDGER_PACKAGE_SPEC_FILENAME: "b6f826a974d3ddfa8685af97ceb623932e0bf75c813d61fc4939fc807d842685",
 }
-BUILTIN_SKILL_VERSION = "1.5.0"
+BUILTIN_SKILL_VERSION = "2.0.0"
 
 STANDARD_HEADERS = (
     "类型",
@@ -428,6 +431,11 @@ def verify_photo_spec_sha(md_bytes, sha_text):
 def verify_photo_v2_spec_sha(md_bytes, sha_text):
     """Verify raw LF-only photo-package-v2 spec bytes."""
     return verify_named_spec_sha(md_bytes, sha_text, PHOTO_SPEC_V2_FILENAME)
+
+
+def verify_ledger_package_spec_sha(md_bytes, sha_text):
+    """Verify raw LF-only ledger-package-v1 spec bytes."""
+    return verify_named_spec_sha(md_bytes, sha_text, LEDGER_PACKAGE_SPEC_FILENAME)
 
 
 def photo_package_format(version):
@@ -3396,3 +3404,2003 @@ def read_photo_mapping_file(path):
     if len(data) > MAX_CSV_BYTES:
         raise LedgerIOError("file_too_large", "mapping CSV exceeds maximum size limit")
     return read_photo_mapping_bytes(data)
+
+
+# ---------------------------------------------------------------------------
+# Unified ledger-package-v1 Skill helpers
+# ---------------------------------------------------------------------------
+
+LEDGER_PACKAGE_FORMAT = "rstar-ledger-package-v1"
+PKG_MAPPING_SCHEMA = "rstar-ledger-package-mapping.v1"
+PKG_ACCOUNTS_SCHEMA = "rstar-ledger-package-accounts.v1"
+PKG_RECEIPT_SCHEMA = "rstar-ledger-package-receipt.v1"
+PKG_ACCOUNT_HEADERS = (
+    "名称",
+    "类型",
+    "图标",
+    "币种",
+    "期初余额",
+    "信用卡额度",
+    "账单日",
+    "还款日",
+    "计入净资产",
+)
+PKG_ACCOUNT_FIELDS = (
+    "name",
+    "type",
+    "icon",
+    "currency",
+    "opening_balance",
+    "credit_limit",
+    "billing_day",
+    "repay_day",
+    "include_in_net",
+)
+PKG_ACCOUNT_FIELD_TOKENS = {
+    "name": "account_name",
+    "type": "account_type",
+    "icon": "account_icon",
+    "currency": "account_currency",
+    "opening_balance": "account_opening",
+    "credit_limit": "account_credit_limit",
+    "billing_day": "account_billing_day",
+    "repay_day": "account_repay_date",
+    "include_in_net": "account_include_in_net",
+}
+PKG_MISSING_TOKEN_BY_TARGET = {
+    "类型": "type",
+    "日期": "datetime",
+    "大类": "category",
+    "小类": "subcategory",
+    "金额": "amount",
+    "账户": "account",
+    "对方账户": "counterparty_account",
+    "报销": "reimbursement",
+    "不计收支": "exclude_from_income_expense",
+    "不计预算": "exclude_from_budget",
+    "收付状态": "payment_status",
+    "借贷对方": "loan_counterparty",
+    "备注": "note",
+    "币种": "currency",
+    "优惠": "discount",
+    "手续费": "fee",
+    "原币金额": "original_amount",
+    "汇率x1000": "rate_x1000",
+}
+PKG_MAPPING_BASE_KEYS = (
+    "schema",
+    "mapping_id",
+    "mapping_version",
+    "status",
+    "source_format",
+    "source_header_row",
+    "source_file_sha256",
+    "source_header_sha256",
+    "context_sha256",
+    "target_columns",
+    "constants",
+    "ignored_columns",
+    "enums",
+    "amount_strategy",
+    "date_strategy",
+    "exclude_rules",
+    "ambiguities",
+    "missing_fields_declared",
+    "inferred_fields",
+)
+PKG_MAPPING_CONFIRMED_KEYS = (
+    "confirmed",
+    "confirmed_at_ms",
+    "mapping_sha256",
+)
+PKG_ACCOUNTS_BASE_KEYS = (
+    "schema",
+    "accounts_version",
+    "status",
+    "source_file_sha256",
+    "context_sha256",
+    "accounts",
+    "missing_fields_declared",
+)
+PKG_ACCOUNTS_CONFIRMED_KEYS = (
+    "confirmed",
+    "confirmed_at_ms",
+    "accounts_sha256",
+)
+PKG_HEX64_RE = re.compile(r"^[0-9a-f]{64}$", re.ASCII)
+PKG_UINT_RE = re.compile(r"^[0-9]+$", re.ASCII)
+PKG_ROW_DIR_RE = re.compile(r"^r?([0-9]+)$", re.ASCII)
+
+
+def canonical_pkg_hash(obj, drop_key):
+    """Contract hash: compact sorted UTF-8 JSON with drop_key removed."""
+    if not isinstance(obj, dict):
+        raise LedgerIOError("mapping_invalid", "hash input must be a JSON object")
+    base = {}
+    for key, value in obj.items():
+        if key != drop_key:
+            base[key] = value
+    raw = json.dumps(
+        base,
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def decode_csv_source_bytes_ex(data):
+    """Decode CSV bytes into (text, encoding label) without replacement chars."""
+    if data.startswith(b"\x00\x00\xfe\xff") or data.startswith(b"\xff\xfe\x00\x00"):
+        raise LedgerIOError(
+            "unsupported_encoding",
+            "unsupported CSV encoding (UTF-32); save locally as UTF-8 and retry",
+        )
+    if data.startswith(b"\xfe\xff") or data.startswith(b"\xff\xfe"):
+        raise LedgerIOError(
+            "unsupported_encoding",
+            "unsupported CSV encoding (UTF-16); save locally as UTF-8 and retry",
+        )
+    if data.startswith(b"\xef\xbb\xbf"):
+        body = data[3:]
+        if b"\x00" in body:
+            raise LedgerIOError("invalid_char", "CSV contains forbidden NUL byte")
+        try:
+            return body.decode("utf-8"), "utf-8-sig"
+        except UnicodeDecodeError:
+            raise LedgerIOError(
+                "invalid_utf8",
+                "CSV is not valid UTF-8; save locally as UTF-8 and retry",
+            )
+    if b"\x00" in data:
+        raise LedgerIOError("invalid_char", "CSV contains forbidden NUL byte")
+    try:
+        return data.decode("utf-8"), "utf-8"
+    except UnicodeDecodeError:
+        try:
+            return data.decode("gb18030"), "gb18030"
+        except UnicodeDecodeError:
+            raise LedgerIOError(
+                "invalid_utf8",
+                "CSV is not valid UTF-8 or GB18030/GBK; save locally as UTF-8 and retry",
+            )
+
+
+def parse_generic_csv_records(raw):
+    """Parse arbitrary CSV bytes into (non-empty records, encoding label)."""
+    if len(raw) > MAX_CSV_BYTES:
+        raise LedgerIOError("file_too_large", "CSV exceeds maximum size limit")
+    text, encoding = decode_csv_source_bytes_ex(raw)
+    _validate_raw_csv_records(text)
+    records = []
+    reader = csv.reader(io.StringIO(text, newline=""), delimiter=",", quotechar='"', strict=True)
+    old_limit = csv.field_size_limit()
+    try:
+        csv.field_size_limit(MAX_FIELD_BYTES + 1)
+        for row in reader:
+            if not row or all(cell == "" for cell in row):
+                continue
+            if len(row) > MAX_COLS_SCAN:
+                raise LedgerIOError("too_many_columns", "a CSV record exceeds 256 column limit")
+            _check_field_and_row_limits(row)
+            records.append(list(row))
+    except csv.Error as exc:
+        if "field larger" in str(exc):
+            raise LedgerIOError("field_too_large", "a field exceeds 1 MiB UTF-8 byte limit")
+        raise LedgerIOError("invalid_csv", "malformed CSV quoting or structure")
+    finally:
+        csv.field_size_limit(old_limit)
+    if not records:
+        raise LedgerIOError("empty_file", "CSV has no non-empty records")
+    if len(records) > MAX_DATA_ROWS + 1:
+        raise LedgerIOError("too_many_rows", "CSV exceeds 50000 data row limit")
+    return records, encoding
+
+
+def inspect_zip_bytes(raw, max_bytes=PHOTO_MAX_PACKAGE_ZIP_BYTES):
+    """Safely load one ZIP container into {files, dirs}; raises sanitized codes."""
+    if len(raw) > max_bytes:
+        raise LedgerIOError("package_too_large", "ZIP exceeds 64 MiB limit")
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(raw), "r")
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, OSError, ValueError, EOFError):
+        raise LedgerIOError("invalid_zip", "not a valid ZIP archive")
+    with archive:
+        infos = archive.infolist()
+        for info in infos:
+            if info.flag_bits & 0x1:
+                raise LedgerIOError("encrypted_zip", "encrypted ZIP entries are not allowed")
+        if len(infos) > PHOTO_MAX_ZIP_ENTRIES:
+            raise LedgerIOError("too_many_entries", "ZIP entry count exceeds limit")
+        seen = set()
+        file_keys = set()
+        dirs = []
+        file_infos = []
+        for info in infos:
+            name = info.filename
+            is_dir = name.endswith("/")
+            trimmed = name[:-1] if is_dir else name
+            if (
+                trimmed == ""
+                or "\\" in trimmed
+                or trimmed.startswith("/")
+                or any(ord(ch) < 32 or ord(ch) == 127 for ch in trimmed)
+            ):
+                raise LedgerIOError("unsafe_path", "ZIP contains an unsafe path")
+            if len(trimmed) >= 2 and trimmed[1] == ":" and ("a" <= trimmed[0].lower() <= "z"):
+                raise LedgerIOError("unsafe_path", "ZIP contains a drive prefix")
+            parts = trimmed.split("/")
+            if any(part == "" or part == "." or part == ".." for part in parts):
+                raise LedgerIOError("unsafe_path", "ZIP contains an empty or dot path segment")
+            mode = (info.external_attr >> 16) & 0o170000
+            if mode == 0o120000:
+                raise LedgerIOError("unsafe_path", "symbolic link entries are not allowed")
+            key = trimmed.lower()
+            if key in seen:
+                raise LedgerIOError("duplicate_entry", "duplicate or case-conflicting ZIP entry")
+            seen.add(key)
+            if is_dir:
+                dirs.append(trimmed)
+            else:
+                file_keys.add(key)
+                file_infos.append(info)
+        for d in dirs:
+            if d.lower() in file_keys:
+                raise LedgerIOError("duplicate_entry", "ZIP file and directory name conflict")
+        for info in file_infos:
+            parts = info.filename.split("/")
+            for cut in range(1, len(parts)):
+                if "/".join(parts[:cut]).lower() in file_keys:
+                    raise LedgerIOError("duplicate_entry", "ZIP file path is also used as a directory")
+        files = {}
+        photo_count = 0
+        photo_total = 0
+        for info in file_infos:
+            name = info.filename
+            is_photo = name.startswith("photos/")
+            if is_photo:
+                if info.file_size > PHOTO_MAX_BYTES:
+                    raise LedgerIOError("photo_too_large", "a photo exceeds 8 MiB")
+                if info.file_size > PHOTO_RATIO_MIN_UNCOMPRESSED:
+                    if info.compress_size == 0 or info.file_size > info.compress_size * PHOTO_MAX_COMPRESSION_RATIO:
+                        raise LedgerIOError("compression_ratio", "photo compression ratio exceeds 100")
+                photo_count += 1
+                if photo_count > PHOTO_MAX_COUNT:
+                    raise LedgerIOError("too_many_photos", "photo count exceeds 2000")
+                photo_total += info.file_size
+                if photo_total > PHOTO_MAX_UNCOMPRESSED_BYTES:
+                    raise LedgerIOError("package_too_large", "uncompressed photo bytes exceed 128 MiB")
+                cap = PHOTO_MAX_BYTES
+            elif name == "manifest.json":
+                cap = PHOTO_MAX_MANIFEST_BYTES
+            elif name == "photos.csv":
+                cap = PHOTO_MAX_MANIFEST_BYTES
+            else:
+                cap = MAX_CSV_BYTES
+            chunks = []
+            total = 0
+            try:
+                with archive.open(info, "r") as handle:
+                    while True:
+                        chunk = handle.read(64 * 1024)
+                        if not chunk:
+                            break
+                        total += len(chunk)
+                        if total > cap:
+                            raise LedgerIOError("file_too_large", "a ZIP member exceeds its size limit")
+                        chunks.append(chunk)
+            except LedgerIOError:
+                raise
+            except (zipfile.BadZipFile, zlib.error, RuntimeError, OSError, EOFError):
+                raise LedgerIOError("invalid_zip", "ZIP member cannot be decompressed safely")
+            if total != info.file_size:
+                raise LedgerIOError("invalid_zip", "ZIP member size does not match its declaration")
+            files[name] = b"".join(chunks)
+    return {"files": files, "dirs": dirs}
+
+
+def read_zip_file_bytes(path, max_bytes=PHOTO_MAX_PACKAGE_ZIP_BYTES):
+    """Read a ZIP file with a hard byte cap, returning sanitized errors."""
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read(max_bytes + 1)
+    except OSError:
+        raise LedgerIOError("invalid_zip", "ZIP file cannot be read")
+    if len(raw) > max_bytes:
+        raise LedgerIOError("package_too_large", "ZIP exceeds 64 MiB limit")
+    return raw
+
+
+def _parse_tabular_bytes(kind, raw):
+    if kind == "csv":
+        records, encoding = parse_generic_csv_records(raw)
+        header = tuple(cell.strip() for cell in records[0])
+        rows = [list(cells) for cells in records[1:]]
+        return records, encoding, header, rows
+    try:
+        _sheet, _version, first_header, xrows, legacy_flag = read_xlsx_bytes_ex(raw)
+    except LedgerIOError:
+        raise
+    except (ValueError, OSError, KeyError, EOFError, zipfile.BadZipFile, zlib.error):
+        raise LedgerIOError("invalid_xlsx", "XLSX archive cannot be read safely")
+    if legacy_flag:
+        raise LedgerIOError(
+            "legacy_xlsx_six_sheets",
+            "legacy 6-sheet XLSX must use a fixed legacy adapter",
+        )
+    records = [list(first_header)]
+    records.extend(list(cells) for _row_num, cells in xrows)
+    header = tuple(str(cell).strip() for cell in first_header)
+    rows = [list(cells) for _row_num, cells in xrows]
+    if len(rows) > MAX_DATA_ROWS:
+        raise LedgerIOError("too_many_rows", "XLSX exceeds 50000 data row limit")
+    return records, "xlsx", header, rows
+
+
+def _pick_zip_tabular_member(files):
+    if "ledger.csv" in files and "ledger.xlsx" in files:
+        raise LedgerIOError("multiple_ledgers", "ZIP contains both ledger.csv and ledger.xlsx")
+    for preferred in ("ledger.csv", "ledger.xlsx"):
+        if preferred in files:
+            return preferred
+    candidates = []
+    for name in sorted(files):
+        lower = name.lower()
+        if lower.startswith("photos/") or lower.endswith("/photos.csv"):
+            continue
+        if name == "photos.csv" or name == "manifest.json" or name == "export-manifest.json":
+            continue
+        if "/__macosx/" in "/" + lower or lower.startswith("__macosx/") or lower.endswith("/.ds_store"):
+            continue
+        if lower.endswith(".csv") or lower.endswith(".xlsx"):
+            candidates.append(name)
+    if len(candidates) == 0:
+        raise LedgerIOError("missing_tabular_source", "ZIP contains no CSV or XLSX bill")
+    if len(candidates) > 1:
+        raise LedgerIOError("ambiguous_tabular_source", "ZIP contains more than one CSV or XLSX bill")
+    return candidates[0]
+
+
+def load_pkg_source(path):
+    """Load a CSV/XLSX/ZIP source read-only into a sanitized structure."""
+    if not isinstance(path, str) or path == "" or not os.path.isfile(path):
+        raise LedgerIOError("source_unreadable", "source file does not exist or cannot be read")
+    lower = path.lower()
+    if lower.endswith(".csv"):
+        kind = "csv"
+    elif lower.endswith(".xlsx"):
+        kind = "xlsx"
+    elif lower.endswith(".zip"):
+        kind = "zip"
+    else:
+        raise LedgerIOError("unsupported_extension", "source must be .csv, .xlsx or .zip")
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read(PHOTO_MAX_PACKAGE_ZIP_BYTES + 1)
+    except OSError:
+        raise LedgerIOError("source_unreadable", "source file cannot be read")
+    if len(raw) > PHOTO_MAX_PACKAGE_ZIP_BYTES:
+        raise LedgerIOError("package_too_large", "source file exceeds 64 MiB limit")
+    if kind == "zip":
+        container = inspect_zip_bytes(raw)
+        files = container["files"]
+        member = _pick_zip_tabular_member(files)
+        tabular_kind = "csv" if member.lower().endswith(".csv") else "xlsx"
+        records, encoding, header, rows = _parse_tabular_bytes(tabular_kind, files[member])
+        return {
+            "kind": "zip",
+            "raw": raw,
+            "tabular_kind": tabular_kind,
+            "tabular_member": member,
+            "tabular_raw": files[member],
+            "encoding": encoding,
+            "records": records,
+            "header": header,
+            "rows": rows,
+            "files": files,
+            "dirs": container["dirs"],
+        }
+    records, encoding, header, rows = _parse_tabular_bytes(kind, raw)
+    return {
+        "kind": kind,
+        "raw": raw,
+        "tabular_kind": kind,
+        "tabular_member": None,
+        "tabular_raw": raw,
+        "encoding": encoding,
+        "records": records,
+        "header": header,
+        "rows": rows,
+        "files": None,
+        "dirs": [],
+    }
+
+
+def pkg_select_header(records, header_row):
+    """Select header and source data rows by 1-based non-empty record ordinal."""
+    if not is_strict_int(header_row) or header_row <= 0:
+        raise LedgerIOError("mapping_invalid", "source_header_row must be a positive integer")
+    if header_row > len(records):
+        raise LedgerIOError("mapping_header_row_out_of_range", "source_header_row is beyond source records")
+    header = tuple(str(cell).strip() for cell in records[header_row - 1])
+    rows = []
+    for index, cells in enumerate(records[header_row:], start=header_row + 1):
+        rows.append((index, list(cells)))
+    return header, rows
+
+
+def pkg_source_photo_hints(source_info):
+    """Return sanitized photo hints; never includes file names or local paths."""
+    files = source_info.get("files") or {}
+    photo_names = [name for name in files if name.startswith("photos/")]
+    has_photos_csv = "photos.csv" in files
+    row_addressed = bool(photo_names) and all(
+        len(name.split("/")) >= 3 and PKG_ROW_DIR_RE.match(name.split("/")[1]) is not None
+        for name in photo_names
+    )
+    return {
+        "has_photos": len(photo_names) > 0,
+        "photo_count": len(photo_names),
+        "has_photos_csv": has_photos_csv,
+        "row_addressed": row_addressed,
+    }
+
+
+def read_pkg_photos_csv(raw, allow_three_columns=False):
+    """Parse a 4-column photos.csv (or optional 3-column binding CSV)."""
+    if len(raw) > MAX_CSV_BYTES:
+        raise LedgerIOError("file_too_large", "photos.csv exceeds size limit")
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise LedgerIOError("invalid_photos_header", "photos.csv is not valid UTF-8")
+    reader = csv.reader(io.StringIO(text, newline=""), delimiter=",", quotechar='"', strict=True)
+    header = None
+    entries = []
+    try:
+        for cells in reader:
+            if not cells or all(cell == "" for cell in cells):
+                continue
+            if header is None:
+                header = tuple(cells)
+                if header == PHOTO_PHOTOS_HEADERS:
+                    continue
+                if allow_three_columns and header == PHOTO_BINDING_HEADERS:
+                    continue
+                raise LedgerIOError(
+                    "invalid_photos_header",
+                    "photos.csv header does not match the required columns",
+                )
+            if header == PHOTO_PHOTOS_HEADERS:
+                if len(cells) != 4:
+                    raise LedgerIOError("invalid_photos_row", "photos.csv row must have 4 columns")
+                row_text, order_text, rel_path, sha = cells
+            else:
+                if len(cells) != 3:
+                    raise LedgerIOError("invalid_photos_row", "photos mapping row must have 3 columns")
+                row_text, rel_path, order_text = cells
+                sha = ""
+            if not PKG_UINT_RE.match(row_text.strip()) or not PKG_UINT_RE.match(order_text.strip()):
+                raise LedgerIOError("invalid_photos_row", "data row and order must be ASCII integers")
+            ok, _detail = validate_photo_relpath(rel_path, require_photos_prefix=False)
+            if not ok:
+                raise LedgerIOError("unsafe_path", "photo mapping path violates path rules")
+            if sha and not PKG_HEX64_RE.match(sha):
+                raise LedgerIOError("hash_mismatch", "photo SHA256 must be 64 lowercase hex")
+            entries.append(
+                {
+                    "data_row": int(row_text.strip(), 10),
+                    "order": int(order_text.strip(), 10),
+                    "path": rel_path,
+                    "sha256": sha,
+                }
+            )
+            if len(entries) > PHOTO_MAX_COUNT:
+                raise LedgerIOError("too_many_photos", "photo count exceeds 2000")
+    except csv.Error:
+        raise LedgerIOError("invalid_photos_row", "photos.csv has malformed quoting or structure")
+    if header is None:
+        raise LedgerIOError("invalid_photos_header", "photos.csv has no header row")
+    return entries
+
+
+def extract_pkg_photo_sources(source_info, photos_dir):
+    """Collect photo bytes/mappings from a source ZIP or a local photos directory.
+
+    Returns None when no photos exist. Paths in the result are internal source
+    keys only and are never echoed in JSON output.
+    """
+    if source_info["kind"] == "zip":
+        files = source_info["files"]
+        has_photo_files = any(name.startswith("photos/") for name in files)
+        if photos_dir is not None:
+            if has_photo_files or "photos.csv" in files:
+                raise LedgerIOError(
+                    "conflicting_photo_sources",
+                    "source ZIP already contains photos; --photos-dir is not allowed",
+                )
+            return None
+        if "photos.csv" in files:
+            entries = read_pkg_photos_csv(files["photos.csv"], allow_three_columns=False)
+            result = []
+            for entry in entries:
+                if entry["path"] not in files:
+                    raise LedgerIOError("missing_photo", "referenced photo is missing from ZIP")
+                data = files[entry["path"]]
+                if entry["sha256"] and hashlib.sha256(data).hexdigest() != entry["sha256"]:
+                    raise LedgerIOError("hash_mismatch", "photo SHA256 does not match bytes")
+                result.append(
+                    {
+                        "data_row": entry["data_row"],
+                        "order": entry["order"],
+                        "bytes": data,
+                    }
+                )
+            return result
+        if not has_photo_files:
+            return None
+        grouped = {}
+        for name in sorted(files):
+            if not name.startswith("photos/"):
+                continue
+            parts = name.split("/")
+            if len(parts) < 3:
+                raise LedgerIOError("photos_unmapped", "photos must live under photos/<row>/")
+            match = PKG_ROW_DIR_RE.match(parts[1])
+            if match is None:
+                raise LedgerIOError("photos_unmapped", "photo directory does not identify a data row")
+            data_row = int(match.group(1), 10)
+            grouped.setdefault(data_row, []).append((name, files[name]))
+        result = []
+        for data_row in sorted(grouped):
+            for order, (_name, data) in enumerate(grouped[data_row], start=1):
+                result.append({"data_row": data_row, "order": order, "bytes": data})
+        return result
+    if photos_dir is None:
+        return None
+    if not isinstance(photos_dir, str) or not os.path.isdir(photos_dir):
+        raise LedgerIOError("photos_dir_missing", "photos directory does not exist")
+    mapping_path = os.path.join(photos_dir, "photos.csv")
+    if os.path.isfile(mapping_path):
+        try:
+            with open(mapping_path, "rb") as handle:
+                raw_map = handle.read(MAX_CSV_BYTES + 1)
+        except OSError:
+            raise LedgerIOError("file_unreadable", "photos.csv cannot be read")
+        entries = read_pkg_photos_csv(raw_map, allow_three_columns=True)
+        result = []
+        for entry in entries:
+            ok, _detail = validate_photo_relpath(entry["path"], require_photos_prefix=False)
+            if not ok:
+                raise LedgerIOError("unsafe_path", "photo mapping path violates path rules")
+            candidate = os.path.abspath(os.path.join(photos_dir, *entry["path"].split("/")))
+            base_real = os.path.realpath(photos_dir)
+            real = os.path.realpath(candidate)
+            if real != base_real and not real.startswith(base_real + os.sep):
+                raise LedgerIOError("unsafe_path", "photo path escapes the photo directory")
+            if not os.path.isfile(candidate):
+                raise LedgerIOError("missing_photo", "referenced photo file does not exist")
+            try:
+                with open(candidate, "rb") as handle:
+                    data = handle.read(PHOTO_MAX_BYTES + 1)
+            except OSError:
+                raise LedgerIOError("read_error", "referenced photo file cannot be read")
+            if len(data) > PHOTO_MAX_BYTES:
+                raise LedgerIOError("photo_too_large", "a photo exceeds 8 MiB")
+            if entry["sha256"] and hashlib.sha256(data).hexdigest() != entry["sha256"]:
+                raise LedgerIOError("hash_mismatch", "photo SHA256 does not match bytes")
+            result.append(
+                {
+                    "data_row": entry["data_row"],
+                    "order": entry["order"],
+                    "bytes": data,
+                }
+            )
+        return result
+    grouped = {}
+    for dirpath, dirnames, filenames in os.walk(photos_dir):
+        dirnames.sort()
+        for filename in sorted(filenames):
+            if filename.lower() == "photos.csv":
+                continue
+            full = os.path.join(dirpath, filename)
+            rel = os.path.relpath(full, photos_dir).replace(os.sep, "/")
+            parts = rel.split("/")
+            data_row = None
+            for part in parts[:-1]:
+                match = PKG_ROW_DIR_RE.match(part)
+                if match is not None:
+                    data_row = int(match.group(1), 10)
+                    break
+            if data_row is None:
+                continue
+            try:
+                with open(full, "rb") as handle:
+                    data = handle.read(PHOTO_MAX_BYTES + 1)
+            except OSError:
+                raise LedgerIOError("read_error", "photo file cannot be read")
+            if len(data) > PHOTO_MAX_BYTES:
+                raise LedgerIOError("photo_too_large", "a photo exceeds 8 MiB")
+            grouped.setdefault(data_row, []).append((rel, data))
+    if not grouped:
+        return None
+    result = []
+    for data_row in sorted(grouped):
+        for order, (_rel, data) in enumerate(grouped[data_row], start=1):
+            result.append({"data_row": data_row, "order": order, "bytes": data})
+    return result
+
+
+PKG_MAX_JSON_BYTES = 4 * 1024 * 1024
+PKG_MAPPING_ALLOWED_KEYS = frozenset(PKG_MAPPING_BASE_KEYS + PKG_MAPPING_CONFIRMED_KEYS)
+PKG_ACCOUNTS_ALLOWED_KEYS = frozenset(PKG_ACCOUNTS_BASE_KEYS + PKG_ACCOUNTS_CONFIRMED_KEYS)
+PKG_ACCOUNT_TYPES = (
+    "现金",
+    "储蓄卡",
+    "信用卡",
+    "净资产",
+    "投资",
+    "储值卡",
+    "虚拟",
+    "借款负债",
+)
+PKG_MISSING_FIELD_TOKENS = frozenset((
+    "type",
+    "date",
+    "time",
+    "datetime",
+    "category",
+    "subcategory",
+    "amount",
+    "account",
+    "counterparty_account",
+    "reimbursement",
+    "exclude_from_income_expense",
+    "exclude_from_budget",
+    "payment_status",
+    "loan_counterparty",
+    "note",
+    "currency",
+    "discount",
+    "fee",
+    "original_amount",
+    "rate_x1000",
+    "account_name",
+    "account_type",
+    "account_icon",
+    "account_currency",
+    "account_opening",
+    "account_credit_limit",
+    "account_billing_day",
+    "account_repay_date",
+    "account_include_in_net",
+))
+PKG_FABRICATION_FORBIDDEN = frozenset((
+    "category",
+    "subcategory",
+    "datetime",
+    "time",
+    "account_opening",
+    "account_credit_limit",
+    "account_billing_day",
+    "account_repay_date",
+))
+PKG_INFERRED_ALLOWED = frozenset((
+    "signed_amount_type",
+    "book_base_currency",
+))
+PKG_MAPPING_REQUIRED_KEYS = PKG_MAPPING_BASE_KEYS
+PKG_ACCOUNTS_REQUIRED_KEYS = PKG_ACCOUNTS_BASE_KEYS
+
+
+def pkg_json_bytes(obj):
+    """Serialize a package audit/control object deterministically."""
+    return (json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
+
+
+def pkg_read_json_file(path, max_bytes=PKG_MAX_JSON_BYTES):
+    """Read strict JSON from a local file with a hard size cap."""
+    if not isinstance(path, str) or path == "" or not os.path.isfile(path):
+        raise LedgerIOError("json_unreadable", "JSON file does not exist or cannot be read")
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read(max_bytes + 1)
+    except OSError:
+        raise LedgerIOError("json_unreadable", "JSON file cannot be read")
+    if len(raw) > max_bytes:
+        raise LedgerIOError("json_too_large", "JSON file exceeds size limit")
+    try:
+        return strict_json_loads_bytes(raw, max_bytes=max_bytes), raw
+    except ValueError:
+        raise LedgerIOError("json_invalid", "file must be strict UTF-8 JSON")
+
+
+def _pkg_require_hash(value, label):
+    if not isinstance(value, str) or PKG_HEX64_RE.match(value) is None:
+        raise LedgerIOError("mapping_invalid", label + " must be 64 lowercase hex characters")
+
+
+def _pkg_missing_tokens(raw, label):
+    if not isinstance(raw, list) or len(raw) > 64:
+        raise LedgerIOError("mapping_invalid", label + " must be an array of at most 64 tokens")
+    seen = set()
+    tokens = []
+    for item in raw:
+        if not isinstance(item, str) or item not in PKG_MISSING_FIELD_TOKENS:
+            raise LedgerIOError("mapping_invalid", label + " contains an unsupported token")
+        if item in seen:
+            raise LedgerIOError("mapping_invalid", label + " contains duplicate tokens")
+        seen.add(item)
+        tokens.append(item)
+    return tokens
+
+
+def _pkg_validate_cleanup_strategy(strategy):
+    if not isinstance(strategy, dict):
+        raise LedgerIOError("mapping_invalid", "amount_strategy must be an object")
+    symbols = strategy.get("strip_symbols", [])
+    if not isinstance(symbols, list):
+        raise LedgerIOError("mapping_invalid", "strip_symbols must be an array")
+    seen = set()
+    for symbol in symbols:
+        if not isinstance(symbol, str) or symbol == "" or len(symbol) > 8 or symbol in seen:
+            raise LedgerIOError("mapping_invalid", "strip_symbols entries are invalid or duplicated")
+        seen.add(symbol)
+    if "strip_thousands" in strategy and not isinstance(strategy["strip_thousands"], bool):
+        raise LedgerIOError("mapping_invalid", "strip_thousands must be a boolean")
+
+
+def _pkg_validate_mapping_shape(mapping, require_confirmed):
+    if not isinstance(mapping, dict):
+        raise LedgerIOError("mapping_invalid", "mapping must be a JSON object")
+    for key in mapping:
+        if key not in PKG_MAPPING_ALLOWED_KEYS:
+            raise LedgerIOError("mapping_invalid", "mapping contains an unknown field")
+    if mapping.get("schema") != PKG_MAPPING_SCHEMA:
+        raise LedgerIOError("mapping_schema_unsupported", "mapping schema must be " + PKG_MAPPING_SCHEMA)
+    status = mapping.get("status")
+    if status not in ("draft", "confirmed"):
+        raise LedgerIOError("mapping_invalid", "mapping status must be draft or confirmed")
+    if require_confirmed:
+        if status != "confirmed":
+            raise LedgerIOError("mapping_unconfirmed", "mapping status must be confirmed")
+        for key in PKG_MAPPING_CONFIRMED_KEYS:
+            if key not in mapping:
+                raise LedgerIOError("mapping_unconfirmed", "confirmed mapping is missing " + key)
+        if mapping.get("confirmed") is not True:
+            raise LedgerIOError("mapping_unconfirmed", "mapping confirmed must be true")
+        if not is_strict_int(mapping.get("confirmed_at_ms")) or mapping["confirmed_at_ms"] < 0:
+            raise LedgerIOError("mapping_invalid", "confirmed_at_ms must be a non-negative integer")
+        _pkg_require_hash(mapping.get("mapping_sha256"), "mapping_sha256")
+        if canonical_pkg_hash(mapping, "mapping_sha256") != mapping["mapping_sha256"]:
+            raise LedgerIOError("mapping_unconfirmed", "mapping_sha256 does not match mapping content")
+    else:
+        if status != "draft":
+            raise LedgerIOError("mapping_invalid", "draft mapping must have status draft")
+        for key in PKG_MAPPING_CONFIRMED_KEYS:
+            if key in mapping:
+                raise LedgerIOError("mapping_invalid", "draft mapping must not contain confirmation fields")
+    for key in PKG_MAPPING_REQUIRED_KEYS:
+        if key not in mapping:
+            raise LedgerIOError("mapping_invalid", "mapping is missing required field: " + key)
+    if not isinstance(mapping.get("mapping_id"), str) or not mapping["mapping_id"].strip():
+        raise LedgerIOError("mapping_invalid", "mapping_id must be a non-empty string")
+    if not is_strict_int(mapping.get("mapping_version")) or mapping["mapping_version"] <= 0:
+        raise LedgerIOError("mapping_invalid", "mapping_version must be a positive integer")
+    if mapping.get("source_format") not in ("csv", "xlsx", "zip"):
+        raise LedgerIOError("mapping_invalid", "source_format must be csv, xlsx or zip")
+    if not is_strict_int(mapping.get("source_header_row")) or mapping["source_header_row"] <= 0:
+        raise LedgerIOError("mapping_invalid", "source_header_row must be a positive integer")
+    for key in ("source_file_sha256", "source_header_sha256", "context_sha256"):
+        _pkg_require_hash(mapping.get(key), key)
+
+
+def _pkg_validate_mapping_semantics(mapping, header):
+    target_columns = mapping.get("target_columns")
+    if not isinstance(target_columns, dict) or set(target_columns.keys()) != set(STANDARD_HEADERS):
+        raise LedgerIOError("mapping_invalid", "target_columns must contain exactly the 18 standard columns")
+    header_set = set(header)
+    bound_sources = {}
+    for target in STANDARD_HEADERS:
+        source_column = target_columns.get(target)
+        if source_column is None:
+            continue
+        if not isinstance(source_column, str) or source_column == "" or source_column not in header_set:
+            raise LedgerIOError("mapping_invalid", "target column binding must name a source header column or be null")
+        if source_column in bound_sources:
+            raise LedgerIOError("mapping_invalid", "source column is bound to more than one target")
+        bound_sources[source_column] = target
+    constants = mapping.get("constants")
+    if not isinstance(constants, dict):
+        raise LedgerIOError("mapping_invalid", "constants must be an object")
+    for target, value in constants.items():
+        if target not in STANDARD_HEADERS or not isinstance(value, str) or value == "":
+            raise LedgerIOError("mapping_invalid", "constants entries must bind a standard column to a non-empty string")
+        if target_columns.get(target) is not None:
+            raise LedgerIOError("mapping_invalid", "target column cannot be both bound and constant")
+    ignored_columns = mapping.get("ignored_columns")
+    if not isinstance(ignored_columns, list):
+        raise LedgerIOError("mapping_invalid", "ignored_columns must be an array")
+    ignored = set()
+    for item in ignored_columns:
+        if not isinstance(item, dict) or set(item.keys()) != {"column", "reason"}:
+            raise LedgerIOError("mapping_invalid", "ignored column entries require only column and reason")
+        column = item.get("column")
+        reason = item.get("reason")
+        if column not in header_set or not isinstance(reason, str) or not reason.strip():
+            raise LedgerIOError("mapping_invalid", "ignored column entry is invalid")
+        if column in ignored or column in bound_sources:
+            raise LedgerIOError("mapping_invalid", "source column is both bound and ignored or duplicated")
+        ignored.add(column)
+    for column in header:
+        if column not in bound_sources and column not in ignored:
+            raise LedgerIOError("mapping_invalid", "a source column is neither bound nor ignored")
+
+    missing = _pkg_missing_tokens(mapping.get("missing_fields_declared"), "missing_fields_declared")
+    missing_set = set(missing)
+    inferred = mapping.get("inferred_fields")
+    if not isinstance(inferred, list) or len(inferred) > 32:
+        raise LedgerIOError("mapping_invalid", "inferred_fields must be an array of at most 32 tokens")
+    inferred_seen = set()
+    for token in inferred:
+        if not isinstance(token, str) or token not in PKG_INFERRED_ALLOWED:
+            raise LedgerIOError("fabricated_field_rejected", "inferred_fields contains an unsupported or guessed field")
+        if token in missing_set:
+            raise LedgerIOError("fabricated_field_rejected", "a declared missing field cannot also be inferred")
+        if token in inferred_seen:
+            raise LedgerIOError("mapping_invalid", "inferred_fields contains a duplicate token")
+        inferred_seen.add(token)
+    for token in missing_set:
+        if token in PKG_FABRICATION_FORBIDDEN and token in inferred_seen:
+            raise LedgerIOError("fabricated_field_rejected", "sensitive missing fields must not be inferred")
+
+    if "category" in missing_set or "subcategory" in missing_set:
+        if target_columns.get("大类") is not None or target_columns.get("小类") is not None:
+            raise LedgerIOError("fabricated_field_rejected", "missing category must not be filled from the source")
+        if "大类" in constants or "小类" in constants:
+            raise LedgerIOError("fabricated_field_rejected", "missing category must not be invented by a constant")
+    if "datetime" in missing_set and (target_columns.get("日期") is not None or "日期" in constants):
+        raise LedgerIOError("fabricated_field_rejected", "missing datetime must not be populated")
+
+    for target in ("类型", "日期", "金额", "账户"):
+        if target_columns.get(target) is None and target not in constants:
+            raise LedgerIOError("mapping_invalid", "required target column must be bound or set in constants: " + target)
+    if "category" not in missing_set and "subcategory" not in missing_set:
+        if target_columns.get("大类") is None and "大类" not in constants:
+            raise LedgerIOError("mapping_invalid", "required target column must be bound or set in constants: 大类")
+
+    enums = mapping.get("enums")
+    if not isinstance(enums, dict):
+        raise LedgerIOError("mapping_invalid", "enums must be an object")
+    for target, table in enums.items():
+        if target not in STANDARD_HEADERS or not isinstance(table, dict):
+            raise LedgerIOError("mapping_invalid", "enums must map standard columns to objects")
+        for key, value in table.items():
+            if not isinstance(key, str) or not isinstance(value, str):
+                raise LedgerIOError("mapping_invalid", "enum keys and values must be strings")
+
+    amount_strategy = mapping.get("amount_strategy")
+    if not isinstance(amount_strategy, dict):
+        raise LedgerIOError("mapping_invalid", "amount_strategy must be an object")
+    mode = amount_strategy.get("mode")
+    if mode not in ("direct", "signed"):
+        raise LedgerIOError("mapping_invalid", "amount_strategy mode must be direct or signed")
+    allowed_amount = {"mode", "strip_symbols", "strip_thousands"}
+    if mode == "signed":
+        allowed_amount.update(("negative_type", "positive_type"))
+        for key in ("negative_type", "positive_type"):
+            if key in amount_strategy and amount_strategy[key] not in VALID_TYPES:
+                raise LedgerIOError("mapping_invalid", "signed amount type must be a valid ledger type")
+    if any(key not in allowed_amount for key in amount_strategy):
+        raise LedgerIOError("mapping_invalid", "amount_strategy contains an unknown field")
+    _pkg_validate_cleanup_strategy(amount_strategy)
+
+    date_strategy = mapping.get("date_strategy")
+    if not isinstance(date_strategy, dict):
+        raise LedgerIOError("mapping_invalid", "date_strategy must be an object")
+    date_mode = date_strategy.get("mode")
+    if date_mode == "standard" or date_mode == "auto":
+        if set(date_strategy.keys()) != {"mode"}:
+            raise LedgerIOError("mapping_invalid", "date_strategy only accepts mode for this strategy")
+    elif date_mode == "strptime":
+        if set(date_strategy.keys()) != {"mode", "format"}:
+            raise LedgerIOError("mapping_invalid", "strptime date_strategy requires mode and format")
+        if not isinstance(date_strategy.get("format"), str) or date_strategy["format"] == "":
+            raise LedgerIOError("mapping_invalid", "date_strategy format must be non-empty")
+    elif date_mode == "date_only":
+        if set(date_strategy.keys()) != {"mode"}:
+            raise LedgerIOError("mapping_invalid", "date_only date_strategy only accepts mode")
+        if "time" not in missing_set:
+            raise LedgerIOError("mapping_invalid", "date_only strategy requires declaring time missing")
+    else:
+        raise LedgerIOError("mapping_invalid", "date_strategy mode is unsupported")
+    if "time" in missing_set and date_mode != "date_only":
+        raise LedgerIOError("fabricated_field_rejected", "declared missing time must use date_only strategy")
+
+    exclude_rules = mapping.get("exclude_rules")
+    if not isinstance(exclude_rules, list):
+        raise LedgerIOError("mapping_invalid", "exclude_rules must be an array")
+    for rule in exclude_rules:
+        if not isinstance(rule, dict) or set(rule.keys()) != {"column", "equals", "reason"}:
+            raise LedgerIOError("mapping_invalid", "exclude rules require exactly column, equals and reason")
+        if rule.get("column") not in header_set or not isinstance(rule.get("equals"), str):
+            raise LedgerIOError("mapping_invalid", "exclude rule column or equals is invalid")
+        if rule.get("reason") not in EXCLUDE_REASONS:
+            raise LedgerIOError("mapping_invalid", "exclude rule reason is not supported")
+    ambiguities = mapping.get("ambiguities")
+    if not isinstance(ambiguities, list) or len(ambiguities) != 0:
+        raise LedgerIOError("mapping_invalid", "package mapping must resolve all ambiguities before confirmation")
+
+
+def pkg_validate_mapping(mapping, source_info, context_raw, require_confirmed):
+    """Validate the new package-only mapping against source/context metadata."""
+    _pkg_validate_mapping_shape(mapping, require_confirmed)
+    header, _rows = pkg_select_header(source_info["records"], mapping.get("source_header_row"))
+    if mapping.get("source_format") != source_info["kind"]:
+        if not (source_info["kind"] == "zip" and mapping.get("source_format") == source_info["tabular_kind"]):
+            raise LedgerIOError("mapping_unconfirmed", "mapping source_format differs from the source")
+    if mapping.get("source_file_sha256") != hashlib.sha256(source_info["raw"]).hexdigest():
+        raise LedgerIOError("mapping_unconfirmed", "mapping source_file_sha256 differs from source bytes")
+    if mapping.get("source_header_sha256") != canonical_header_sha256(header):
+        raise LedgerIOError("mapping_unconfirmed", "mapping source_header_sha256 differs from source header")
+    if mapping.get("context_sha256") != hashlib.sha256(context_raw).hexdigest():
+        raise LedgerIOError("mapping_unconfirmed", "mapping context_sha256 differs from context bytes")
+    _pkg_validate_mapping_semantics(mapping, header)
+    return header, _rows
+
+
+def _pkg_accountify_row(row):
+    if not isinstance(row, dict) or set(row.keys()) != set(PKG_ACCOUNT_FIELDS):
+        raise LedgerIOError("mapping_invalid", "account rows must contain exactly the nine account fields")
+    values = {}
+    for key in PKG_ACCOUNT_FIELDS:
+        value = row.get(key)
+        if not isinstance(value, str):
+            raise LedgerIOError("mapping_invalid", "account field values must be strings")
+        values[key] = value.strip() if key != "icon" else value
+    return values
+
+
+def _pkg_validate_account_row(row, context, missing_set):
+    field_to_token = dict(PKG_ACCOUNT_FIELD_TOKENS)
+    for field in PKG_ACCOUNT_FIELDS:
+        token = field_to_token[field]
+        if token in missing_set and row[field].strip() != "":
+            raise LedgerIOError("fabricated_field_rejected", "a declared missing account field must remain empty")
+    if row["name"] == "" or "\x00" in row["name"]:
+        raise LedgerIOError("mapping_invalid", "account name must be non-empty and contain no NUL")
+    if row["type"] != "" and row["type"] not in PKG_ACCOUNT_TYPES:
+        raise LedgerIOError("mapping_invalid", "account type is not one of the eight supported types")
+    if len(row["icon"]) > 64:
+        raise LedgerIOError("mapping_invalid", "account icon exceeds 64 characters")
+    allowed_currency = {context["base_code"]}
+    for code, entry in context.get("currencies_by_code", {}).items():
+        if code == context["base_code"]:
+            allowed_currency.add(entry["name"])
+    if row["currency"] != "" and row["currency"].upper() not in allowed_currency and row["currency"] not in allowed_currency:
+        raise LedgerIOError("mapping_invalid", "account currency must be empty or the book base currency")
+    if row["opening_balance"] != "":
+        _cents, err = parse_signed_decimal_cents(row["opening_balance"], context["base_decimals"])
+        if err is not None:
+            raise LedgerIOError("mapping_invalid", "account opening balance is not a strict decimal")
+    if row["credit_limit"] != "":
+        _cents, err = parse_decimal_cents(row["credit_limit"], context["base_decimals"])
+        if err is not None:
+            raise LedgerIOError("mapping_invalid", "account credit limit is not a strict non-negative decimal")
+    for key in ("billing_day", "repay_day"):
+        value = row[key]
+        if value != "" and (not PKG_UINT_RE.match(value) or int(value, 10) < 1 or int(value, 10) > 31):
+            raise LedgerIOError("mapping_invalid", key + " must be empty or an integer from 1 to 31")
+    if row["include_in_net"] not in ("", "是", "否"):
+        raise LedgerIOError("mapping_invalid", "include_in_net must be empty, 是 or 否")
+
+
+def pkg_validate_accounts_doc(doc, context_raw, source_info, require_confirmed):
+    """Validate package-only confirmed or draft account rows."""
+    if not isinstance(doc, dict):
+        raise LedgerIOError("mapping_invalid", "accounts document must be a JSON object")
+    for key in doc:
+        if key not in PKG_ACCOUNTS_ALLOWED_KEYS:
+            raise LedgerIOError("mapping_invalid", "accounts document contains an unknown field")
+    if doc.get("schema") != PKG_ACCOUNTS_SCHEMA:
+        raise LedgerIOError("mapping_schema_unsupported", "accounts schema must be " + PKG_ACCOUNTS_SCHEMA)
+    if doc.get("status") not in ("draft", "confirmed"):
+        raise LedgerIOError("mapping_invalid", "accounts status must be draft or confirmed")
+    if require_confirmed:
+        if doc.get("status") != "confirmed":
+            raise LedgerIOError("mapping_unconfirmed", "accounts status must be confirmed")
+        for key in PKG_ACCOUNTS_CONFIRMED_KEYS:
+            if key not in doc:
+                raise LedgerIOError("mapping_unconfirmed", "confirmed accounts missing " + key)
+        if doc.get("confirmed") is not True:
+            raise LedgerIOError("mapping_unconfirmed", "accounts confirmed must be true")
+        if not is_strict_int(doc.get("confirmed_at_ms")) or doc["confirmed_at_ms"] < 0:
+            raise LedgerIOError("mapping_invalid", "accounts confirmed_at_ms must be a non-negative integer")
+        _pkg_require_hash(doc.get("accounts_sha256"), "accounts_sha256")
+        if canonical_pkg_hash(doc, "accounts_sha256") != doc["accounts_sha256"]:
+            raise LedgerIOError("mapping_unconfirmed", "accounts_sha256 does not match content")
+    else:
+        if doc.get("status") != "draft":
+            raise LedgerIOError("mapping_invalid", "draft accounts must have status draft")
+        for key in PKG_ACCOUNTS_CONFIRMED_KEYS:
+            if key in doc:
+                raise LedgerIOError("mapping_invalid", "draft accounts must not contain confirmation fields")
+    for key in PKG_ACCOUNTS_REQUIRED_KEYS:
+        if key not in doc:
+            raise LedgerIOError("mapping_invalid", "accounts document missing " + key)
+    if not is_strict_int(doc.get("accounts_version")) or doc["accounts_version"] <= 0:
+        raise LedgerIOError("mapping_invalid", "accounts_version must be a positive integer")
+    for key in ("source_file_sha256", "context_sha256"):
+        _pkg_require_hash(doc.get(key), key)
+    context = validate_strict_context(strict_json_loads_bytes(context_raw, max_bytes=BOOK_CONTEXT_MAX_BYTES))
+    if doc["source_file_sha256"] != hashlib.sha256(source_info["raw"]).hexdigest():
+        raise LedgerIOError("mapping_unconfirmed", "accounts source hash differs from source")
+    if doc["context_sha256"] != hashlib.sha256(context_raw).hexdigest():
+        raise LedgerIOError("mapping_unconfirmed", "accounts context hash differs from context")
+    missing = _pkg_missing_tokens(doc.get("missing_fields_declared"), "missing_fields_declared")
+    for token in missing:
+        if token not in PKG_ACCOUNT_FIELD_TOKENS.values():
+            raise LedgerIOError("mapping_invalid", "accounts missing_fields_declared contains an unsupported token")
+    rows = doc.get("accounts")
+    if not isinstance(rows, list) or len(rows) > 2000:
+        raise LedgerIOError("mapping_invalid", "accounts must be an array with at most 2000 rows")
+    parsed = []
+    names = set()
+    for raw_row in rows:
+        row = _pkg_accountify_row(raw_row)
+        _pkg_validate_account_row(row, context, set(missing))
+        if row["name"] in names:
+            raise LedgerIOError("mapping_invalid", "accounts contains duplicate names")
+        names.add(row["name"])
+        parsed.append(row)
+    return parsed
+
+
+def _pkg_clean_amount(raw, strategy):
+    return normalize_amount_text(
+        raw,
+        strategy.get("strip_symbols", []),
+        bool(strategy.get("strip_thousands", False)),
+    )
+
+
+def _pkg_date_only(raw):
+    text = raw.strip()
+    match = _DATE_ONLY_RE.match(text) or _DATE_ONLY_COMPACT_RE.match(text)
+    if match is None:
+        return None
+    try:
+        value = datetime.date(int(match.group(1), 10), int(match.group(2), 10), int(match.group(3), 10))
+    except ValueError:
+        return None
+    return value.isoformat()
+
+
+def pkg_convert_rows(mapping, header, source_rows, context):
+    """Execute a confirmed package mapping without touching legacy schemas."""
+    target_columns = mapping["target_columns"]
+    constants = mapping["constants"]
+    enums = mapping["enums"]
+    amount_strategy = mapping["amount_strategy"]
+    date_strategy = mapping["date_strategy"]
+    column_index = {}
+    for index, name in enumerate(header):
+        column_index[name] = index
+    mapped = []
+    excluded = []
+    for source_row, cells in source_rows:
+        if len(cells) != len(header):
+            raise LedgerIOError("column_count_mismatch", "source row column count does not match header")
+        skip_reason = None
+        for rule in mapping["exclude_rules"]:
+            if cells[column_index[rule["column"]]].strip() == rule["equals"]:
+                skip_reason = rule["reason"]
+                break
+        if skip_reason is not None:
+            excluded.append({"source_row": source_row, "reason": skip_reason})
+            continue
+        values = []
+        for target in STANDARD_HEADERS:
+            source_column = target_columns[target]
+            if source_column is not None:
+                raw_value = cells[column_index[source_column]]
+                table = enums.get(target)
+                if table is not None:
+                    key = raw_value.strip()
+                    if key == "":
+                        value = table.get("", "")
+                    elif key in table:
+                        value = table[key]
+                    else:
+                        raise LedgerIOError("mapping_unknown_enum", "source value is not in the confirmed enum table")
+                else:
+                    value = raw_value
+            elif target in constants:
+                value = constants[target]
+            else:
+                value = ""
+            values.append(value)
+        for index in range(len(values)):
+            if index != 12:
+                values[index] = values[index].strip()
+        if date_strategy["mode"] == "strptime":
+            try:
+                parsed = datetime.datetime.strptime(values[1], date_strategy["format"])
+            except ValueError:
+                raise LedgerIOError("invalid_date", "source date does not match mapping date format")
+            values[1] = parsed.strftime("%Y-%m-%d %H:%M:%S")
+        elif date_strategy["mode"] == "auto":
+            formatted, status = normalize_source_datetime(values[1])
+            if status == "ok":
+                values[1] = formatted
+            elif status == "ambiguous":
+                raise LedgerIOError("needs_user_confirmation", "source date/time is ambiguous")
+            else:
+                raise LedgerIOError("invalid_date", "source date is not a recognized valid date/time")
+        elif date_strategy["mode"] == "date_only":
+            day = _pkg_date_only(values[1])
+            if day is None:
+                raise LedgerIOError("invalid_date", "date_only strategy requires a valid YYYY-MM-DD date")
+            values[1] = day
+        if amount_strategy["mode"] == "signed":
+            amount_text = _pkg_clean_amount(values[4], amount_strategy)
+            negative_type = amount_strategy.get("negative_type", "支出")
+            positive_type = amount_strategy.get("positive_type", "收入")
+            if amount_text.startswith("-"):
+                values[4] = amount_text[1:]
+                values[0] = negative_type
+            elif amount_text.startswith("+"):
+                values[4] = amount_text[1:]
+                values[0] = positive_type
+            else:
+                values[4] = amount_text
+                values[0] = positive_type
+        else:
+            values[4] = _pkg_clean_amount(values[4], amount_strategy)
+        mapped.append((source_row, values))
+    return mapped, excluded
+
+
+def pkg_validate_rows(mapping, rows, context):
+    """Validate mapped rows, using explicit placeholders only for declared gaps."""
+    missing = set(mapping["missing_fields_declared"])
+    validation_rows = []
+    for row_num, cells in rows:
+        copy = list(cells)
+        if "time" in missing and copy[1].strip() != "" and " " not in copy[1].strip():
+            copy[1] = copy[1].strip() + " 00:00:00"
+        if "category" in missing or "subcategory" in missing:
+            row_type = copy[0].strip()
+            type_info = VALID_TYPES.get(row_type)
+            if type_info is not None and type_info[0] != 2:
+                copy[2] = "__rstar_missing_category__"
+                copy[3] = ""
+        validation_rows.append((row_num, copy))
+    if "category" in missing or "subcategory" in missing:
+        validation_context = dict(context)
+        groups = dict(context.get("groups_by_type", {}))
+        for row_type, info in VALID_TYPES.items():
+            detail_type = info[0]
+            if detail_type != 2:
+                group_map = dict(groups.get(detail_type, {}))
+                group_map["__rstar_missing_category__"] = 1
+                groups[detail_type] = group_map
+        validation_context["groups_by_type"] = groups
+    else:
+        validation_context = context
+    result = validate_table(STANDARD_HEADERS, validation_rows, validation_context)
+    if not result.get("ok"):
+        first = result.get("errors", [{}])[0]
+        raise LedgerIOError(str(first.get("code", "invalid_row")), str(first.get("detail", "row validation failed")))
+    return result
+
+
+def pkg_type_totals(rows, decimals):
+    """Return the four contract totals using exact integer cents."""
+    totals = {
+        "total_expense_cents": 0,
+        "total_income_cents": 0,
+        "total_transfer_cents": 0,
+        "total_loan_cents": 0,
+    }
+    bucket_by_type = {
+        "支出": "total_expense_cents",
+        "应付款": "total_expense_cents",
+        "收入": "total_income_cents",
+        "应收款": "total_income_cents",
+        "转账": "total_transfer_cents",
+        "借贷": "total_loan_cents",
+    }
+    for row in rows:
+        cents, err = parse_decimal_cents(row[4], decimals)
+        if err is not None:
+            raise LedgerIOError(err, "amount cannot be reconciled")
+        bucket = bucket_by_type.get(row[0])
+        if bucket is not None:
+            totals[bucket] += cents
+    return totals
+
+
+def pkg_prepare_photos(photos, ledger_rows):
+    """Validate and assign deterministic package photo paths."""
+    if not photos:
+        return []
+    if len(photos) > PHOTO_MAX_COUNT:
+        raise LedgerIOError("too_many_photos", "photo count exceeds 2000")
+    seen_pairs = set()
+    orders_by_row = {}
+    result = []
+    total = 0
+    for item in photos:
+        data_row = item.get("data_row")
+        order = item.get("order")
+        data = item.get("bytes")
+        if not is_strict_int(data_row) or data_row < 1 or data_row > ledger_rows:
+            raise LedgerIOError("row_out_of_range", "photo data row is outside the ledger")
+        if not is_strict_int(order) or order < 1:
+            raise LedgerIOError("invalid_order", "photo order must start at 1")
+        pair = (data_row, order)
+        if pair in seen_pairs:
+            raise LedgerIOError("duplicate_mapping", "duplicate photo mapping")
+        seen_pairs.add(pair)
+        orders_by_row.setdefault(data_row, []).append(order)
+        if not isinstance(data, bytes) or len(data) == 0:
+            raise LedgerIOError("unsupported_photo_format", "photo bytes are empty or unreadable")
+        if len(data) > PHOTO_MAX_BYTES:
+            raise LedgerIOError("photo_too_large", "a photo exceeds 8 MiB")
+        ext = detect_photo_magic(data)
+        if ext is None:
+            raise LedgerIOError("unsupported_photo_format", "photo magic must be JPEG/PNG/WebP")
+        total += len(data)
+        if total > PHOTO_MAX_UNCOMPRESSED_BYTES:
+            raise LedgerIOError("package_too_large", "uncompressed photo bytes exceed 128 MiB")
+        digest = hashlib.sha256(data).hexdigest()
+        package_path = "photos/r%d/%d_%s.%s" % (data_row, order, digest, ext)
+        result.append({
+            "data_row": data_row,
+            "order": order,
+            "path": package_path,
+            "sha256": digest,
+            "bytes": data,
+        })
+    for orders in orders_by_row.values():
+        orders.sort()
+        if orders != list(range(1, len(orders) + 1)):
+            raise LedgerIOError("invalid_order", "photo order must be continuous 1..K for each row")
+    result.sort(key=lambda item: (item["data_row"], item["order"]))
+    return result
+
+
+def pkg_accounts_csv_bytes(rows):
+    values = []
+    for row in rows:
+        values.append([
+            row["name"],
+            row["type"],
+            row["icon"],
+            row["currency"],
+            row["opening_balance"],
+            row["credit_limit"],
+            row["billing_day"],
+            row["repay_day"],
+            row["include_in_net"],
+        ])
+    return write_csv_bytes(
+        PKG_ACCOUNT_HEADERS,
+        values,
+        include_bom=False,
+        leading_rows=[["#rstar-account-init-v1"]],
+    )
+
+
+def pkg_build_artifacts(source_info, mapping, context, context_raw, accounts_doc, accounts_rows, photos):
+    """Build deterministic package and receipt bytes from confirmed inputs."""
+    header, source_rows = pkg_select_header(source_info["records"], mapping["source_header_row"])
+    mapped, excluded = pkg_convert_rows(mapping, header, source_rows, context)
+    output_rows = [cells for _row_num, cells in mapped]
+    numbered = [(index + 2, row) for index, row in enumerate(output_rows)]
+    if output_rows:
+        pkg_validate_rows(mapping, numbered, context)
+    row_counts = {
+        "source_rows": len(source_rows),
+        "output_rows": len(output_rows),
+        "excluded_rows": len(excluded),
+    }
+    if row_counts["source_rows"] != row_counts["output_rows"] + row_counts["excluded_rows"]:
+        raise LedgerIOError("artifact_row_count_mismatch", "source rows do not equal output plus excluded rows")
+    totals = pkg_type_totals(output_rows, context["base_decimals"])
+    accounts_rows = accounts_rows if accounts_rows is not None else []
+    prepared_photos = pkg_prepare_photos(photos, len(output_rows))
+    if len(output_rows) == 0 and len(accounts_rows) == 0:
+        raise LedgerIOError("empty_package", "package would contain no accounts and no ledger rows")
+
+    entries = []
+    members_sha = {}
+    contents = {}
+    account_bytes = None
+    ledger_bytes = None
+    if accounts_doc is not None:
+        account_bytes = pkg_accounts_csv_bytes(accounts_rows)
+        contents["accounts_file"] = "accounts.csv"
+        contents["accounts_format"] = "rstar-account-init-v1"
+    if output_rows:
+        ledger_bytes = write_csv_bytes(STANDARD_HEADERS, output_rows, include_bom=False)
+        contents["ledger_file"] = "ledger.csv"
+        contents["ledger_format"] = "standard-ledger-v1"
+    if prepared_photos:
+        contents["photos_manifest"] = "photos.csv"
+    photo_bytes = sum(len(item["bytes"]) for item in prepared_photos)
+    manifest = {
+        "format": LEDGER_PACKAGE_FORMAT,
+        "kind": "import",
+        "created_at_ms": mapping["confirmed_at_ms"],
+        "contents": contents,
+        "stats": {
+            "account_rows": len(accounts_rows),
+            "ledger_rows": len(output_rows),
+            "photos_included": len(prepared_photos),
+            "photo_bytes": photo_bytes,
+        },
+        "conversion": {
+            "tool_version": read_skill_version(),
+            "source_kind": source_info["kind"],
+            "source_file_sha256": hashlib.sha256(source_info["raw"]).hexdigest(),
+            "missing_fields_declared": list(mapping["missing_fields_declared"]),
+            "inferred_count": len(mapping["inferred_fields"]),
+            "excluded_rows_count": len(excluded),
+        },
+    }
+    manifest_bytes = pkg_json_bytes(manifest)
+    members_sha["manifest.json"] = hashlib.sha256(manifest_bytes).hexdigest()
+    entries.append(("manifest.json", manifest_bytes, False))
+    if account_bytes is not None:
+        members_sha["accounts.csv"] = hashlib.sha256(account_bytes).hexdigest()
+        entries.append(("accounts.csv", account_bytes, False))
+    if ledger_bytes is not None:
+        members_sha["ledger.csv"] = hashlib.sha256(ledger_bytes).hexdigest()
+        entries.append(("ledger.csv", ledger_bytes, False))
+    if prepared_photos:
+        photo_rows = [
+            [str(item["data_row"]), str(item["order"]), item["path"], item["sha256"]]
+            for item in prepared_photos
+        ]
+        photos_csv = write_csv_bytes(PHOTO_PHOTOS_HEADERS, photo_rows, include_bom=False)
+        members_sha["photos.csv"] = hashlib.sha256(photos_csv).hexdigest()
+        entries.append(("photos.csv", photos_csv, False))
+        for item in prepared_photos:
+            members_sha[item["path"]] = item["sha256"]
+            entries.append((item["path"], item["bytes"], True))
+    if len(entries) > PHOTO_MAX_ZIP_ENTRIES:
+        raise LedgerIOError("too_many_entries", "ZIP entry count exceeds limit")
+    zip_buffer = io.BytesIO()
+    with zipfile.ZipFile(zip_buffer, "w") as archive:
+        for name, data, is_photo in entries:
+            info = zipfile.ZipInfo(name, date_time=_ZIP_DATE)
+            info.compress_type = zipfile.ZIP_STORED if is_photo else zipfile.ZIP_DEFLATED
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            archive.writestr(info, data)
+    package_bytes = zip_buffer.getvalue()
+    if len(package_bytes) > PHOTO_MAX_PACKAGE_ZIP_BYTES:
+        raise LedgerIOError("package_too_large", "ZIP file exceeds 64 MiB")
+    receipt = {
+        "schema": PKG_RECEIPT_SCHEMA,
+        "tool_version": read_skill_version(),
+        "source_file_sha256": hashlib.sha256(source_info["raw"]).hexdigest(),
+        "source_header_sha256": canonical_header_sha256(header),
+        "context_sha256": hashlib.sha256(context_raw).hexdigest(),
+        "confirmed_mapping_sha256": mapping["mapping_sha256"],
+        "package_zip_sha256": hashlib.sha256(package_bytes).hexdigest(),
+        "members_sha256": members_sha,
+        "row_counts": row_counts,
+        "type_totals_cents": totals,
+    }
+    if accounts_doc is not None:
+        receipt["confirmed_accounts_sha256"] = accounts_doc["accounts_sha256"]
+    return {
+        "package_bytes": package_bytes,
+        "receipt": receipt,
+        "stats": {
+            "account_rows": len(accounts_rows),
+            "ledger_rows": len(output_rows),
+            "photos_included": len(prepared_photos),
+            "included_photo_bytes": photo_bytes,
+        },
+        "type_totals_cents": totals,
+    }
+
+
+def pkg_permissive_context():
+    """Build a structural-only context for offline package validation."""
+    return {
+        "schema": BOOK_CONTEXT_SCHEMA,
+        "strict_refs": False,
+        "base_code": "CNY",
+        "base_decimals": 2,
+        "currencies_map": False,
+        "currencies_by_code": {},
+        "currencies_by_name": {},
+        "accounts": {},
+        "has_accounts": False,
+        "groups_by_type": {},
+        "categories_by_type_group": {},
+        "has_groups": False,
+        "members": {},
+        "has_members": True,
+    }
+
+
+def _pkg_error_obj(code, detail):
+    return {"code": "LEDGER_PKG_ERR:" + code, "detail": detail}
+
+
+def _pkg_add_error(errors, code, detail):
+    item = _pkg_error_obj(code, detail)
+    if item not in errors:
+        errors.append(item)
+
+
+def pkg_member_sha_map(files):
+    """Return exact member-name to SHA-256 mapping for all ZIP file members."""
+    result = {}
+    for name in sorted(files):
+        result[name] = hashlib.sha256(files[name]).hexdigest()
+    return result
+
+
+def _pkg_validate_accounts_csv_structural(raw, errors):
+    try:
+        records, _encoding = parse_generic_csv_records(raw)
+    except LedgerIOError as exc:
+        _pkg_add_error(errors, "invalid_accounts", exc.detail)
+        return 0
+    if len(records) < 2 or records[0] != ["#rstar-account-init-v1"]:
+        _pkg_add_error(errors, "invalid_accounts", "accounts.csv version marker is invalid")
+        return 0
+    if tuple(records[1]) != PKG_ACCOUNT_HEADERS:
+        _pkg_add_error(errors, "invalid_accounts", "accounts.csv header is invalid")
+        return 0
+    rows = records[2:]
+    if len(rows) > 2000:
+        _pkg_add_error(errors, "file_too_large", "accounts.csv exceeds 2000 rows")
+    names = set()
+    for cells in rows:
+        if len(cells) != 9:
+            _pkg_add_error(errors, "invalid_accounts", "accounts.csv row must have nine columns")
+            continue
+        name = cells[0].strip()
+        if name == "" or "\x00" in name or name in names:
+            _pkg_add_error(errors, "invalid_accounts", "accounts.csv contains an invalid or duplicate name")
+        names.add(name)
+        if cells[1].strip() != "" and cells[1].strip() not in PKG_ACCOUNT_TYPES:
+            _pkg_add_error(errors, "invalid_accounts", "accounts.csv contains an unsupported account type")
+    return len(rows)
+
+
+def _pkg_relaxed_ledger_rows(version, rows, kind):
+    """Return rows eligible for structural checks under unified import tolerance."""
+    if kind != "import":
+        return rows
+    expected = STANDARD_HEADERS_V2 if version == "v2" else STANDARD_HEADERS
+    relaxed = []
+    placeholder_group = "__rstar_missing_category__"
+    placeholder_account = "__rstar_missing_account__"
+    placeholder_target = "__rstar_missing_target_account__"
+    for row_num, raw_cells in rows:
+        if len(raw_cells) != len(expected):
+            relaxed.append((row_num, list(raw_cells)))
+            continue
+        cells = list(raw_cells)
+        if cells[1].strip() != "" and " " not in cells[1].strip():
+            cells[1] = cells[1].strip() + " 00:00:00"
+        # Rows with a missing type, missing amount, or invalid date are valid
+        # skippable input in the unified import contract; their other columns
+        # are still shape-checked by the importer.
+        if cells[0].strip() not in VALID_TYPES:
+            continue
+        if cells[4].strip() == "":
+            continue
+        if not validate_local_datetime(cells[1].strip()):
+            continue
+        row_type = cells[0].strip()
+        if row_type != "转账" and len(cells) >= 3 and cells[2].strip() == "":
+            cells[2] = placeholder_group
+        if len(cells) >= 6 and cells[5].strip() == "":
+            cells[5] = placeholder_account
+        if row_type == "转账" and len(cells) >= 7 and cells[6].strip() == "":
+            cells[6] = placeholder_target
+        relaxed.append((row_num, cells))
+    return relaxed
+
+
+def pkg_validate_ledger_package_files(files):
+    """Validate a unified ledger-package-v1 file mapping without an App context."""
+    errors = []
+    warnings = []
+    stats = {
+        "account_rows": 0,
+        "ledger_rows": 0,
+        "photos_included": 0,
+        "photo_bytes": 0,
+    }
+    if "manifest.json" not in files:
+        _pkg_add_error(errors, "missing_manifest", "manifest.json is required")
+        return {"format": None, "stats": stats, "errors": errors, "warnings": warnings, "manifest": None}
+    manifest_raw = files["manifest.json"]
+    if len(manifest_raw) > PHOTO_MAX_MANIFEST_BYTES:
+        _pkg_add_error(errors, "invalid_manifest", "manifest.json exceeds 1 MiB")
+        return {"format": None, "stats": stats, "errors": errors, "warnings": warnings, "manifest": None}
+    try:
+        manifest = strict_json_loads_bytes(manifest_raw, max_bytes=PHOTO_MAX_MANIFEST_BYTES)
+    except ValueError:
+        _pkg_add_error(errors, "invalid_manifest", "manifest.json is not strict UTF-8 JSON")
+        return {"format": None, "stats": stats, "errors": errors, "warnings": warnings, "manifest": None}
+    if not isinstance(manifest, dict) or manifest.get("format") != LEDGER_PACKAGE_FORMAT:
+        _pkg_add_error(errors, "invalid_manifest", "manifest format must be " + LEDGER_PACKAGE_FORMAT)
+        return {"format": None, "stats": stats, "errors": errors, "warnings": warnings, "manifest": None}
+    kind = manifest.get("kind")
+    if kind not in ("import", "export"):
+        _pkg_add_error(errors, "invalid_manifest", "manifest kind must be import or export")
+    allowed_manifest = {"format", "kind", "created_at_ms", "contents", "stats"}
+    if kind == "import":
+        allowed_manifest.add("conversion")
+    elif kind == "export":
+        allowed_manifest.add("export_audit")
+    if any(key not in allowed_manifest for key in manifest):
+        _pkg_add_error(errors, "invalid_manifest", "manifest contains an unknown or disallowed field")
+    created = manifest.get("created_at_ms")
+    if not is_strict_int(created) or created < 0 or created > I64_MAX:
+        _pkg_add_error(errors, "invalid_manifest", "created_at_ms must be a non-negative i64")
+    contents = manifest.get("contents")
+    allowed_contents = {
+        "accounts_file",
+        "accounts_format",
+        "ledger_file",
+        "ledger_format",
+        "photos_manifest",
+    }
+    if not isinstance(contents, dict) or any(key not in allowed_contents for key in contents):
+        _pkg_add_error(errors, "invalid_manifest", "contents must be an object with known fields")
+        contents = {}
+    if ("accounts_file" in contents) != ("accounts_format" in contents):
+        _pkg_add_error(errors, "invalid_manifest", "accounts fields must be paired")
+    if ("ledger_file" in contents) != ("ledger_format" in contents):
+        _pkg_add_error(errors, "invalid_manifest", "ledger fields must be paired")
+    actual_accounts = "accounts.csv" in files
+    actual_csv = "ledger.csv" in files
+    actual_xlsx = "ledger.xlsx" in files
+    if actual_csv and actual_xlsx:
+        _pkg_add_error(errors, "multiple_ledgers", "ledger.csv and ledger.xlsx cannot both exist")
+    if actual_accounts != ("accounts_file" in contents):
+        _pkg_add_error(errors, "invalid_manifest", "accounts declaration differs from ZIP contents")
+    if contents.get("accounts_file") not in (None, "accounts.csv") or (
+        "accounts_format" in contents and contents.get("accounts_format") != "rstar-account-init-v1"
+    ):
+        _pkg_add_error(errors, "invalid_manifest", "accounts declaration values are invalid")
+    actual_ledger = None
+    if actual_csv:
+        actual_ledger = "ledger.csv"
+    elif actual_xlsx:
+        actual_ledger = "ledger.xlsx"
+    if actual_ledger != contents.get("ledger_file"):
+        _pkg_add_error(errors, "invalid_manifest", "ledger declaration differs from ZIP contents")
+    if kind == "export" and contents.get("ledger_file") not in (None, "ledger.csv"):
+        _pkg_add_error(errors, "invalid_manifest", "export package ledger_file must be ledger.csv")
+    if contents.get("ledger_format") not in (None, "standard-ledger-v1", "standard-ledger-v2"):
+        _pkg_add_error(errors, "invalid_manifest", "ledger_format is invalid")
+
+    photo_files = sorted(name for name in files if name.startswith("photos/"))
+    has_photos_csv = "photos.csv" in files
+    needs_photos_manifest = has_photos_csv or len(photo_files) > 0
+    has_declared_photos = contents.get("photos_manifest") == "photos.csv"
+    if needs_photos_manifest != has_declared_photos or (
+        "photos_manifest" in contents and contents.get("photos_manifest") != "photos.csv"
+    ):
+        _pkg_add_error(errors, "invalid_manifest", "photos_manifest declaration differs from ZIP contents")
+    if len(photo_files) > 0 and actual_ledger is None:
+        _pkg_add_error(errors, "invalid_manifest", "photo mappings require a ledger member")
+
+    raw_stats = manifest.get("stats")
+    if not isinstance(raw_stats, dict) or set(raw_stats.keys()) != {
+        "account_rows",
+        "ledger_rows",
+        "photos_included",
+        "photo_bytes",
+    }:
+        _pkg_add_error(errors, "invalid_manifest", "stats must contain the four required fields")
+        raw_stats = {}
+
+    ledger_rows_list = []
+    ledger_version = "v1"
+    if actual_ledger is not None:
+        ledger_raw = files[actual_ledger]
+        header = ()
+        legacy_flag = False
+        try:
+            if actual_ledger == "ledger.csv":
+                ledger_version, header, ledger_rows_list = read_csv_bytes_ex(ledger_raw)
+            else:
+                _sheet, ledger_version, header, ledger_rows_list, legacy_flag = read_xlsx_bytes_ex(ledger_raw)
+        except LedgerIOError as exc:
+            _pkg_add_error(errors, "invalid_ledger", exc.code)
+        if ledger_raw:
+            expected_header = STANDARD_HEADERS_V2 if ledger_version == "v2" else STANDARD_HEADERS
+            if ledger_raw and (legacy_flag or header != expected_header):
+                _pkg_add_error(errors, "invalid_ledger", "ledger header does not match its format version")
+            expected_format = "standard-ledger-v2" if ledger_version == "v2" else "standard-ledger-v1"
+            if contents.get("ledger_format") != expected_format:
+                _pkg_add_error(errors, "invalid_manifest", "ledger_format does not match embedded ledger")
+            if len(ledger_rows_list) > MAX_DATA_ROWS:
+                _pkg_add_error(errors, "too_many_rows", "ledger exceeds 50000 data rows")
+            relaxed = _pkg_relaxed_ledger_rows(ledger_version, ledger_rows_list, kind) if header else []
+            if relaxed:
+                context = pkg_permissive_context()
+                group_map = {}
+                for row_type, info in VALID_TYPES.items():
+                    if info[0] != 2:
+                        group_map[info[0]] = {"__rstar_missing_category__": 1}
+                context["groups_by_type"] = group_map
+                rows_with_account = []
+                for row_num, cells in relaxed:
+                    item = list(cells)
+                    if len(item) >= 6 and item[0].strip() not in ("", "转账"):
+                        if item[5].strip() == "__rstar_missing_account__":
+                            item[5] = "ignored"
+                    rows_with_account.append((row_num, item))
+                result = validate_table(header, rows_with_account, context)
+                if not result.get("ok"):
+                    first = result.get("errors", [{}])[0]
+                    _pkg_add_error(errors, "invalid_ledger", str(first.get("code", "invalid_row")))
+    stats["ledger_rows"] = len(ledger_rows_list)
+
+    account_rows = []
+    if actual_accounts:
+        account_count = _pkg_validate_accounts_csv_structural(files["accounts.csv"], errors)
+        stats["account_rows"] = account_count
+
+    photo_entries = []
+    if has_photos_csv:
+        try:
+            photo_entries = read_pkg_photos_csv(files["photos.csv"], allow_three_columns=False)
+        except LedgerIOError as exc:
+            _pkg_add_error(errors, exc.code, exc.detail)
+            photo_entries = []
+        seen_paths = set()
+        orders_by_row = {}
+        ordinary = photo_ordinary_data_rows(ledger_version, ledger_rows_list)
+        for entry in photo_entries:
+            if not entry["path"].startswith("photos/") or not validate_photo_relpath(
+                entry["path"], require_photos_prefix=True
+            )[0]:
+                _pkg_add_error(errors, "unsafe_path", "photos.csv path must be under photos/")
+            if entry["data_row"] < 1 or entry["data_row"] > len(ledger_rows_list):
+                _pkg_add_error(errors, "row_out_of_range", "photos.csv row is outside the ledger")
+            elif entry["data_row"] not in ordinary:
+                _pkg_add_error(errors, "photo_row_not_allowed", "photo row must be an ordinary row")
+            if entry["order"] < 1:
+                _pkg_add_error(errors, "invalid_order", "photo order must start at 1")
+            if entry["path"].lower() in seen_paths:
+                _pkg_add_error(errors, "duplicate_mapping", "photo path is referenced more than once")
+            seen_paths.add(entry["path"].lower())
+            orders_by_row.setdefault(entry["data_row"], []).append(entry["order"])
+        for orders in orders_by_row.values():
+            orders.sort()
+            if orders != list(range(1, len(orders) + 1)):
+                _pkg_add_error(errors, "invalid_order", "photo order must be continuous 1..K")
+        if len(photo_entries) > PHOTO_MAX_COUNT:
+            _pkg_add_error(errors, "too_many_photos", "photo count exceeds 2000")
+        for entry in photo_entries:
+            if entry["path"] not in files:
+                _pkg_add_error(errors, "missing_photo", "photos.csv references a missing file")
+
+    referenced_photos = set(entry["path"] for entry in photo_entries)
+    for name in photo_files:
+        if name not in referenced_photos:
+            _pkg_add_error(errors, "orphan_photo", "photos directory contains an unreferenced file")
+    total_photo_bytes = 0
+    for name in photo_files:
+        data = files[name]
+        total_photo_bytes += len(data)
+        if len(data) > PHOTO_MAX_BYTES:
+            _pkg_add_error(errors, "photo_too_large", "a photo exceeds 8 MiB")
+        if detect_photo_magic(data) is None or photo_ext_from_name(name) != detect_photo_magic(data):
+            _pkg_add_error(errors, "unsupported_photo_format", "photo extension and magic must match JPEG/PNG/WebP")
+    if total_photo_bytes > PHOTO_MAX_UNCOMPRESSED_BYTES:
+        _pkg_add_error(errors, "package_too_large", "photo bytes exceed 128 MiB")
+    for entry in photo_entries:
+        data = files.get(entry["path"])
+        if data is not None and hashlib.sha256(data).hexdigest() != entry["sha256"]:
+            _pkg_add_error(errors, "hash_mismatch", "photo SHA256 does not match bytes")
+    stats["photos_included"] = len(photo_entries)
+    stats["photo_bytes"] = total_photo_bytes
+
+    if raw_stats:
+        for key in ("account_rows", "ledger_rows", "photos_included", "photo_bytes"):
+            value = raw_stats.get(key)
+            if not is_strict_int(value) or value < 0:
+                _pkg_add_error(errors, "invalid_manifest", "stats." + key + " must be a non-negative integer")
+            elif value != stats[key]:
+                _pkg_add_error(errors, "invalid_manifest", "stats." + key + " differs from package contents")
+    if stats["account_rows"] + stats["ledger_rows"] == 0:
+        _pkg_add_error(errors, "empty_package", "package has no accounts and no ledger rows")
+
+    conversion = manifest.get("conversion")
+    if kind == "import" and conversion is not None:
+        allowed_conversion = {
+            "tool_version",
+            "source_kind",
+            "source_file_sha256",
+            "missing_fields_declared",
+            "inferred_count",
+            "excluded_rows_count",
+        }
+        if not isinstance(conversion, dict) or set(conversion.keys()) != allowed_conversion:
+            _pkg_add_error(errors, "invalid_manifest", "conversion fields do not match the schema")
+        else:
+            for key in ("tool_version", "source_kind"):
+                value = conversion.get(key)
+                if not isinstance(value, str) or value == "" or len(value) > 64:
+                    _pkg_add_error(errors, "invalid_manifest", "conversion." + key + " is invalid")
+            if PKG_HEX64_RE.match(str(conversion.get("source_file_sha256"))) is None:
+                _pkg_add_error(errors, "invalid_manifest", "conversion source hash is invalid")
+            missing = conversion.get("missing_fields_declared")
+            if not isinstance(missing, list) or len(missing) > 32:
+                _pkg_add_error(errors, "invalid_manifest", "conversion missing_fields_declared is invalid")
+            for key in ("inferred_count", "excluded_rows_count"):
+                value = conversion.get(key)
+                if not is_strict_int(value) or value < 0:
+                    _pkg_add_error(errors, "invalid_manifest", "conversion." + key + " is invalid")
+
+    export_audit = manifest.get("export_audit")
+    if kind == "export":
+        audit_keys = {
+            "missing_count",
+            "unsupported_count",
+            "missing_photos",
+            "unsupported_photos",
+            "invalid_refs",
+        }
+        if not isinstance(export_audit, dict) or set(export_audit.keys()) != audit_keys:
+            _pkg_add_error(errors, "invalid_manifest", "export_audit fields do not match the schema")
+        else:
+            for key in ("missing_count", "unsupported_count"):
+                if not is_strict_int(export_audit.get(key)) or export_audit.get(key) < 0:
+                    _pkg_add_error(errors, "invalid_manifest", "export_audit." + key + " is invalid")
+            for key in ("missing_photos", "unsupported_photos", "invalid_refs"):
+                if not isinstance(export_audit.get(key), list):
+                    _pkg_add_error(errors, "invalid_manifest", "export_audit." + key + " must be an array")
+            if isinstance(export_audit.get("missing_photos"), list) and export_audit.get("missing_count") != len(export_audit["missing_photos"]):
+                _pkg_add_error(errors, "invalid_manifest", "missing_count does not match missing_photos")
+            if isinstance(export_audit.get("unsupported_photos"), list) and export_audit.get("unsupported_count") != len(export_audit["unsupported_photos"]):
+                _pkg_add_error(errors, "invalid_manifest", "unsupported_count does not match unsupported_photos")
+
+    return {
+        "format": LEDGER_PACKAGE_FORMAT,
+        "stats": stats,
+        "errors": errors,
+        "warnings": warnings,
+        "manifest": manifest,
+    }
+
+
+def pkg_receipt_allowed_keys(has_accounts):
+    keys = {
+        "schema",
+        "tool_version",
+        "source_file_sha256",
+        "source_header_sha256",
+        "context_sha256",
+        "confirmed_mapping_sha256",
+        "package_zip_sha256",
+        "members_sha256",
+        "row_counts",
+        "type_totals_cents",
+    }
+    if has_accounts:
+        keys.add("confirmed_accounts_sha256")
+    return keys
+
+
+def pkg_validate_receipt_shape(receipt, has_accounts):
+    """Validate a receipt object's exact required fields and primitive types."""
+    if not isinstance(receipt, dict) or receipt.get("schema") != PKG_RECEIPT_SCHEMA:
+        raise LedgerIOError("artifact_mismatch", "receipt schema is invalid")
+    if set(receipt.keys()) != pkg_receipt_allowed_keys(has_accounts):
+        raise LedgerIOError("artifact_mismatch", "receipt fields do not match the schema")
+    if not isinstance(receipt.get("tool_version"), str) or receipt["tool_version"] == "":
+        raise LedgerIOError("artifact_mismatch", "receipt tool_version is invalid")
+    for key in (
+        "source_file_sha256",
+        "source_header_sha256",
+        "context_sha256",
+        "confirmed_mapping_sha256",
+        "package_zip_sha256",
+    ):
+        if not isinstance(receipt.get(key), str) or PKG_HEX64_RE.match(receipt[key]) is None:
+            raise LedgerIOError("artifact_mismatch", "receipt hash field is invalid")
+    if has_accounts:
+        value = receipt.get("confirmed_accounts_sha256")
+        if not isinstance(value, str) or PKG_HEX64_RE.match(value) is None:
+            raise LedgerIOError("artifact_mismatch", "receipt account hash is invalid")
+    members = receipt.get("members_sha256")
+    if not isinstance(members, dict) or not members:
+        raise LedgerIOError("artifact_mismatch", "receipt members_sha256 is invalid")
+    for name, digest in members.items():
+        if not isinstance(name, str) or not isinstance(digest, str) or PKG_HEX64_RE.match(digest) is None:
+            raise LedgerIOError("artifact_mismatch", "receipt members_sha256 contains an invalid entry")
+    counts = receipt.get("row_counts")
+    if not isinstance(counts, dict) or set(counts.keys()) != {"source_rows", "output_rows", "excluded_rows"}:
+        raise LedgerIOError("artifact_mismatch", "receipt row_counts is invalid")
+    for value in counts.values():
+        if not is_strict_int(value) or value < 0:
+            raise LedgerIOError("artifact_mismatch", "receipt row_counts values must be non-negative integers")
+    totals = receipt.get("type_totals_cents")
+    required_totals = {
+        "total_expense_cents",
+        "total_income_cents",
+        "total_transfer_cents",
+        "total_loan_cents",
+    }
+    if not isinstance(totals, dict) or set(totals.keys()) != required_totals:
+        raise LedgerIOError("artifact_mismatch", "receipt type_totals_cents is invalid")
+    for value in totals.values():
+        if not is_strict_int(value) or value < -I64_MAX or value > I64_MAX:
+            raise LedgerIOError("artifact_mismatch", "receipt type totals must be i64 integers")
+
+
+def pkg_verify_artifacts(source_info, mapping, context_raw, accounts_doc, package_raw, receipt_obj):
+    """Recompute rows, totals and four hash layers for the verify-package command."""
+    context = validate_strict_context(
+        strict_json_loads_bytes(context_raw, max_bytes=BOOK_CONTEXT_MAX_BYTES)
+    )
+    header, source_rows = pkg_select_header(source_info["records"], mapping["source_header_row"])
+    mapped, excluded = pkg_convert_rows(mapping, header, source_rows, context)
+    output_rows = [cells for _row_num, cells in mapped]
+    if output_rows:
+        pkg_validate_rows(
+            mapping,
+            [(i + 2, row) for i, row in enumerate(output_rows)],
+            context,
+        )
+    expected_counts = {
+        "source_rows": len(source_rows),
+        "output_rows": len(output_rows),
+        "excluded_rows": len(excluded),
+    }
+    expected_totals = pkg_type_totals(output_rows, context["base_decimals"])
+    pkg_validate_receipt_shape(receipt_obj, accounts_doc is not None)
+    checks = {
+        "source_file_sha256": False,
+        "confirmed_mapping_sha256": False,
+        "package_zip_sha256": False,
+        "members_sha256": False,
+        "row_counts": False,
+        "type_totals_cents": False,
+    }
+    source_digest = hashlib.sha256(source_info["raw"]).hexdigest()
+    mapping_digest = mapping["mapping_sha256"]
+    package_digest = hashlib.sha256(package_raw).hexdigest()
+    checks["source_file_sha256"] = (
+        receipt_obj["source_file_sha256"] == source_digest
+        and receipt_obj["source_header_sha256"] == canonical_header_sha256(header)
+        and receipt_obj["context_sha256"] == hashlib.sha256(context_raw).hexdigest()
+    )
+    checks["confirmed_mapping_sha256"] = receipt_obj["confirmed_mapping_sha256"] == mapping_digest
+    if accounts_doc is not None:
+        checks["confirmed_mapping_sha256"] = (
+            checks["confirmed_mapping_sha256"]
+            and receipt_obj.get("confirmed_accounts_sha256") == accounts_doc["accounts_sha256"]
+        )
+    checks["package_zip_sha256"] = receipt_obj["package_zip_sha256"] == package_digest
+    files = inspect_zip_bytes(package_raw)["files"]
+    actual_members = pkg_member_sha_map(files)
+    checks["members_sha256"] = receipt_obj["members_sha256"] == actual_members
+    package_result = pkg_validate_ledger_package_files(files)
+    package_stats = package_result["stats"]
+    package_manifest = package_result["manifest"] or {}
+    package_totals = None
+    if package_result["errors"] == []:
+        ledger_file = package_manifest.get("contents", {}).get("ledger_file")
+        try:
+            if ledger_file == "ledger.csv":
+                _version, _header, package_rows = read_csv_bytes_ex(files["ledger.csv"])
+                package_totals = pkg_type_totals(
+                    [cells for _row_num, cells in package_rows],
+                    context["base_decimals"],
+                )
+            elif ledger_file == "ledger.xlsx":
+                _sheet, _version, _header, package_rows, _legacy = read_xlsx_bytes_ex(files["ledger.xlsx"])
+                package_totals = pkg_type_totals(
+                    [cells for _row_num, cells in package_rows],
+                    context["base_decimals"],
+                )
+        except (KeyError, LedgerIOError, TypeError, ValueError):
+            package_totals = None
+    checks["row_counts"] = (
+        receipt_obj["row_counts"] == expected_counts
+        and expected_counts["source_rows"] == expected_counts["output_rows"] + expected_counts["excluded_rows"]
+        and package_stats["ledger_rows"] == expected_counts["output_rows"]
+    )
+    checks["type_totals_cents"] = (
+        receipt_obj["type_totals_cents"] == expected_totals
+        and package_totals == expected_totals
+    )
+    package_totals_ok = True
+    package_summary = package_manifest.get("stats") if isinstance(package_manifest, dict) else None
+    if not isinstance(package_summary, dict):
+        package_totals_ok = False
+    if not checks["members_sha256"] or not checks["package_zip_sha256"]:
+        return {
+            "ok": False,
+            "checks": checks,
+            "error_code": "artifact_mismatch",
+            "message": "package bytes or member hashes differ from the receipt",
+        }
+    if package_result["errors"]:
+        first = package_result["errors"][0]["code"]
+        code = "artifact_mismatch"
+        if first.endswith(":unsafe_path") or first.endswith(":invalid_zip"):
+            code = first.split(":", 1)[1]
+        return {
+            "ok": False,
+            "checks": checks,
+            "error_code": code,
+            "message": "package structural validation failed",
+        }
+    if not checks["row_counts"]:
+        return {
+            "ok": False,
+            "checks": checks,
+            "error_code": "artifact_row_count_mismatch",
+            "message": "artifact row counts differ from recomputed source rows",
+        }
+    if not checks["type_totals_cents"]:
+        return {
+            "ok": False,
+            "checks": checks,
+            "error_code": "artifact_amount_mismatch",
+            "message": "artifact type totals differ from recomputed i64 cents",
+        }
+    if not checks["source_file_sha256"] or not checks["confirmed_mapping_sha256"] or not package_totals_ok:
+        return {
+            "ok": False,
+            "checks": checks,
+            "error_code": "artifact_mismatch",
+            "message": "artifact hashes differ from confirmed inputs",
+        }
+    accounts_rows = None
+    if accounts_doc is not None:
+        accounts_rows = pkg_validate_accounts_doc(accounts_doc, context_raw, source_info, True)
+    actual_photos = []
+    if "photos.csv" in files:
+        for entry in read_pkg_photos_csv(files["photos.csv"], allow_three_columns=False):
+            data = files.get(entry["path"])
+            if data is None:
+                return {
+                    "ok": False,
+                    "checks": checks,
+                    "error_code": "artifact_mismatch",
+                    "message": "package photo mapping differs from confirmed inputs",
+                }
+            actual_photos.append({
+                "data_row": entry["data_row"],
+                "order": entry["order"],
+                "bytes": data,
+            })
+    expected = pkg_build_artifacts(
+        source_info,
+        mapping,
+        context,
+        context_raw,
+        accounts_doc,
+        accounts_rows,
+        actual_photos,
+    )
+    if package_raw != expected["package_bytes"]:
+        return {
+            "ok": False,
+            "checks": checks,
+            "error_code": "artifact_mismatch",
+            "message": "package bytes differ from recomputed confirmed inputs",
+        }
+    return {"ok": True, "checks": checks, "error_code": None, "message": None}

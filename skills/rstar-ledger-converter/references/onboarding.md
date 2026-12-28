@@ -1,10 +1,24 @@
 # rstar-ledger-converter 第一次使用（文字教程，无截图）
 
-本文件是 `rstar-ledger-converter` 的首启文字入口与完整教程，不依赖 Bash、不含截图（截图按 owner 决定等界面定稿后另做）。安装包顶层另有 `QUICKSTART.md`（由仓库 `docs/skills/quick-start.md` 适配复制进安装包）；源树中没有 `QUICKSTART.md` 文件，所以本页只以文字说明，不建立指向它的相对链接。
+本文件是 `rstar-ledger-converter` 的首启文字入口与完整教程，不依赖 Bash、不含截图（截图按 owner 决定等界面定稿后另做）。零基础六步入口见 [beginner-guide.md](beginner-guide.md)。安装包顶层另有 `QUICKSTART.md`（由仓库 `docs/skills/quick-start.md` 适配复制进安装包）；源树中没有 `QUICKSTART.md` 文件，所以本页只以文字说明，不建立指向它的相对链接。
 
-规范语义以 [standard-ledger-v1.md](standard-ledger-v1.md)、[standard-ledger-v2.md](standard-ledger-v2.md)、[photo-package-v1.md](photo-package-v1.md)、[photo-package-v2.md](photo-package-v2.md) 为准；账户初始化包见 [rstar-account-init-v1.md](rstar-account-init-v1.md)；严格上下文见 [book-context-v1.md](book-context-v1.md)；源格式与第三方表头见 [source-mappings.md](source-mappings.md) 和 [third-party-headers/README.md](third-party-headers/README.md)；图文包流程见 [photo-workflow.md](photo-workflow.md)；导入边界、Phase 1 规范化与隐私口径见 [import-phase1-semantics.md](import-phase1-semantics.md)；错误恢复见 [troubleshooting.md](troubleshooting.md)。
+规范语义以 [standard-ledger-v1.md](standard-ledger-v1.md)、[standard-ledger-v2.md](standard-ledger-v2.md)、[photo-package-v1.md](photo-package-v1.md)、[photo-package-v2.md](photo-package-v2.md) 与统一包 [ledger-package-v1.md](ledger-package-v1.md) 为准；账户初始化包见 [rstar-account-init-v1.md](rstar-account-init-v1.md)；严格上下文见 [book-context-v1.md](book-context-v1.md)；源格式与第三方表头见 [source-mappings.md](source-mappings.md) 和 [third-party-headers/README.md](third-party-headers/README.md)；图文包流程见 [photo-workflow.md](photo-workflow.md)；导入边界、Phase 1 规范化与隐私口径见 [import-phase1-semantics.md](import-phase1-semantics.md)；错误恢复见 [troubleshooting.md](troubleshooting.md)。
 
 隐私底线：教程与示例全部是 100% 合成数据；不要把真实账单、真实截图、账户/卡号、商户、订单号、个人路径或令牌写进仓库、示例、草稿、对话或提交。需要云端模型处理真实数据前先取得数据主人明确同意并脱敏；优先本地离线模型与本地脚本。脚本零联网、零第三方依赖、零子进程、只读输入。错误、报告与缺失项摘要不回显源原文、备注、逐行金额、账户/卡号、订单号、名称、个人/绝对路径或损坏 `img_json`；账户初始化校验问题只给行号、稳定码与脱敏短句，不回显名称/金额/图标原文/路径；缺失项名称只写入显式本地 JSON。receipt 不回显源原文/备注/逐行金额/账户卡号/订单号/名称/绝对路径，但按设计含行数、排除计数与 `total_amount_cents` 总金额等聚合摘要，分享前请脱敏。
+
+## 统一账单包（ledger-package-v1，Skill 2.0.0）
+
+普通用户优先使用统一新命令：`inspect_source.py` 只读查看来源 → 审阅 `ledger-package.mapping.draft.json`（可选 `ledger-package.accounts.draft.json`）→ 在本地 TTY 运行 `safe_convert.py confirm-package` 并输入 `CONFIRM` → `build_ledger_package.py` 制作确定性 ZIP 与 `rstar-ledger-package-receipt.v1` → `validate_ledger_package.py` 离线结构校验 → `safe_convert.py verify-package` 从源、确认映射、上下文与可选确认账户重算。新流程使用 `rstar-ledger-package-mapping.v1`、`rstar-ledger-package-accounts.v1` 和 `ledger-package.mapping.{draft,confirmed}.json`、`ledger-package.accounts.{draft,confirmed}.json`；需要确认账户时，产出文件名必须分别为 `ledger-package.mapping.confirmed.json` 与 `ledger-package.accounts.confirmed.json`，不得混用旧 `rstar-mapping.v1` 或 `mapping.*.json`。旧 `preview`/`confirm`/`run`/`verify`/`missing-items`、固定适配器与旧图文包命令仍按下方原流程使用；两套 schema、文件名和确认流程互斥。
+
+```sh
+python3 scripts/inspect_source.py --input work/账单.csv
+python3 scripts/safe_convert.py confirm-package --source work/账单.csv --draft work/receipts/ledger-package.mapping.draft.json --context work/book-context.v1.json --out work/receipts/ledger-package.mapping.confirmed.json
+python3 scripts/build_ledger_package.py --source work/账单.csv --mapping work/receipts/ledger-package.mapping.confirmed.json --context work/book-context.v1.json --out work/output/ledger-package.zip --receipt work/receipts/ledger-package.receipt.v1.json
+python3 scripts/validate_ledger_package.py --input work/output/ledger-package.zip
+python3 scripts/safe_convert.py verify-package --source work/账单.csv --mapping work/receipts/ledger-package.mapping.confirmed.json --context work/book-context.v1.json --package work/output/ledger-package.zip --receipt work/receipts/ledger-package.receipt.v1.json
+```
+
+`confirm-package` 只接受本地 TTY 输入固定词 `CONFIRM`，拒绝 `--yes` 或非 TTY 并退出 `2`（`non_interactive_rejected`），写入的权威确认状态是 `status=="confirmed" && confirmed==true`；未确认或确认件与输入不一致报 `mapping_unconfirmed`。`build_ledger_package.py` 复核 schema、确认状态、`mapping_sha256`、源/表头/上下文 SHA 与可选账户确认件；源为含图 ZIP 又传 `--photos-dir` 时退出 `2`（`conflicting_photo_sources`）。缺分类或时间必须在 `missing_fields_declared` 明示，禁止编造期初、信用额度、分类或时间（`fabricated_field_rejected`）。成品 ZIP 与回执重跑字节一致；`verify-package` 检查源、确认映射、ZIP、成员四层 SHA，并真正重算源行数、输出/排除行数与四类 `i64` 分总额；行数不符报 `artifact_row_count_mismatch`，金额相差 1 分也报 `artifact_amount_mismatch`，任一成员或回执被改报 `artifact_mismatch`。确认件、回执或包成员不一致时按 [troubleshooting.md](troubleshooting.md) 的稳定码恢复，不手改成品或回执。
 
 ## 导入边界与 Phase 1 口径（必读）
 
@@ -79,7 +93,8 @@ python3 scripts/validate_account_init.py templates/rstar-account-init-v1.csv --l
    photo-package-v1.md sha256: 86531657fa95d7fc62b98f65890a256d9b3d5a796602037d2a796d041ebfa4d7
    photo-package-v2.md sha256: d79d0164d54d4c2ec85bda29857a7072fea4354a89bd28d6548db08fee4a1387
    standard-ledger-v2.md sha256: 1ed8930ea0682a9993068479d77de53548f69adf10ee7559b1ec2d09e117d900
-   self_test (packed): PASS (scripts=15, samples=5, vectors=106, security=179, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=106, account_vectors=119)
+   ledger-package-v1.md sha256: b6f826a974d3ddfa8685af97ceb623932e0bf75c813d61fc4939fc807d842685
+   self_test (packed): PASS (scripts=18, samples=5, vectors=106, security=179, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=106, account_vectors=119, ledger_packages=17)
    ```
 
    仓库根（repo）：
@@ -89,7 +104,8 @@ python3 scripts/validate_account_init.py templates/rstar-account-init-v1.csv --l
    photo-package-v1.md sha256: 86531657fa95d7fc62b98f65890a256d9b3d5a796602037d2a796d041ebfa4d7
    photo-package-v2.md sha256: d79d0164d54d4c2ec85bda29857a7072fea4354a89bd28d6548db08fee4a1387
    standard-ledger-v2.md sha256: 1ed8930ea0682a9993068479d77de53548f69adf10ee7559b1ec2d09e117d900
-   self_test (repo): PASS (scripts=15, samples=5, vectors=106, security=179, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=106, account_vectors=119)
+   ledger-package-v1.md sha256: b6f826a974d3ddfa8685af97ceb623932e0bf75c813d61fc4939fc807d842685
+   self_test (repo): PASS (scripts=18, samples=5, vectors=106, security=179, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=106, account_vectors=119, ledger_packages=17)
    ```
 
 2. `validate_ledger_table.py ... --json` 退出码 `0` 且精确输出（`format` 随输入为 `"csv"` 或 `"xlsx"`，`rows` 随数据变化）：
