@@ -271,7 +271,9 @@ void main() {
         final cases = <String, List<int>>{
           'id': syntheticSeedPackBytes(id: 'other.pack'),
           'version0': syntheticSeedPackBytes(version: 0),
-          'version4': syntheticSeedPackBytes(version: 4),
+          'versionNext': syntheticSeedPackBytes(
+            version: kOfficialSeedVersion + 1,
+          ),
           'apps': syntheticSeedPackBytes(appCount: 9),
           'scenes': syntheticSeedPackBytes(sceneCount: 28),
           'rules': syntheticSeedPackBytes(ruleCount: 37),
@@ -320,7 +322,7 @@ void main() {
   });
 
   group('种子安装 / 幂等 / 身份', () {
-    test('无同意/总开关关闭仍本地安装 v3：状态同步且保留全局与开关', () async {
+    test('无同意/总开关关闭仍本地安装 v4：状态同步且保留全局与开关', () async {
       NetworkGate.instance.overrideForTest(enabled: false);
       final h = _seedHarness();
       addTearDown(h.dispose);
@@ -471,7 +473,7 @@ void main() {
     test('种子损坏：零 wrapper 写入、无 marker/installed/成功历史', () async {
       for (final seed in <OfficialSeedBootstrap>[
         OfficialSeedBootstrap(loader: _unavailableLoader()),
-        _seedFor(syntheticSeedPackBytes(version: 4)),
+        _seedFor(syntheticSeedPackBytes(version: kOfficialSeedVersion + 1)),
       ]) {
         final h = _seedHarness(seedBootstrap: seed);
         addTearDown(h.dispose);
@@ -858,26 +860,27 @@ void main() {
       expect(h.fetcher.urls, isEmpty);
     });
 
-    test('种子成功后 checkOfficial 同次流程：远端 v4 更新、归档由既有 replace 负责', () async {
+    test('种子成功后 checkOfficial 同次流程：远端更高版本更新、归档由既有 replace 负责', () async {
       final h = _seedHarness();
       addTearDown(h.dispose);
       await h.seedAgreed(seedBootstrapDone: false);
-      h.allMirrors(sched.officialPackBytes(4));
+      final nextVersion = kOfficialSeedVersion + 1;
+      h.allMirrors(sched.officialPackBytes(nextVersion));
       final result = await h.scheduler.checkOfficial();
       expect(result.outcome, 'updated');
-      expect(result.version, 4);
-      expect(h.gateway.importBytes, hasLength(1)); // 种子 v3
-      expect(h.gateway.replaceBytes, hasLength(1)); // 远端 v4
+      expect(result.version, nextVersion);
+      expect(h.gateway.importBytes, hasLength(1)); // 种子 v4
+      expect(h.gateway.replaceBytes, hasLength(1)); // 远端 v5
       final state = await h.loadState();
       expect(state.official.seedBootstrapDone, isTrue);
-      expect(state.official.importedVersion, 4);
+      expect(state.official.importedVersion, nextVersion);
       expect(
         state.official.updateHistory.map((e) => e.result).toList(),
         <String>['imported', 'updated'],
       );
     });
 
-    test('runDue：离线+已同意+到期 → 种子 v3 + 4 镜像失败退避；随后未到期 0 请求', () async {
+    test('runDue：离线+已同意+到期 → 种子 v4 + 4 镜像失败退避；随后未到期 0 请求', () async {
       final h = _seedHarness();
       addTearDown(h.dispose);
       await h.seedAgreed(seedBootstrapDone: false);
@@ -982,17 +985,18 @@ void main() {
       expect(h7.fetcher.urls, isEmpty);
     });
 
-    test('种子成功后 runDue：在线且 due → 4 镜像检查，v4 前进 / 同版 up_to_date', () async {
+    test('种子成功后 runDue：在线且 due → 4 镜像检查，v5 前进 / 同版 up_to_date', () async {
       final h1 = _seedHarness();
       addTearDown(h1.dispose);
       await h1.seedAgreed(seedBootstrapDone: false);
-      h1.allMirrors(sched.officialPackBytes(4));
+      final nextVersion = kOfficialSeedVersion + 1;
+      h1.allMirrors(sched.officialPackBytes(nextVersion));
       expect(await h1.scheduler.runDue(), 1);
       expect(h1.fetcher.urls, kOfficialFeedUrls);
-      expect(h1.gateway.importBytes, hasLength(1)); // 种子 v3
-      expect(h1.gateway.replaceBytes, hasLength(1)); // v4
+      expect(h1.gateway.importBytes, hasLength(1)); // 种子 v4
+      expect(h1.gateway.replaceBytes, hasLength(1)); // v5
       final st1 = await h1.loadState();
-      expect(st1.official.importedVersion, 4);
+      expect(st1.official.importedVersion, nextVersion);
       expect(st1.official.updateHistory.last.result, 'updated');
       expect(st1.failureCount, 0);
 

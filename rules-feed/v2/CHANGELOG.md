@@ -1,5 +1,11 @@
 # Official Rules Feed Changelog
 
+## 4 — 2026-12-29
+- 2.0 收尾配套刷新版（schema 2，minEngine 2，version 4）：规则条数与内容与 v3 完全一致，仍为 10 个应用 / 29 个场景 / 38 条规则，apps 顺序保留 alipay=0、mybank=1，仅刷新版本号。
+- 经全部本地门禁与覆盖审计：`bash scripts/check-rules-feed.sh`、`bash scripts/gate.sh` 全绿，38/38 基准表达力三方审计与 191/191 合成黄金回放保持通过（用例均为合成数据，覆盖面有限，不代表所有真实页面）。
+- 体积与形状：规则包 304,862 bytes（< 300 KiB），`official.check.json` 仅含 `{id, version: 4}`。
+- 边界不变：schema 2 / minEngine 2 与 v1 冻结文件不动；四镜像链顺序固定（jsDelivr → jsdmirror → GitHub raw（canonical）→ gh-proxy），应用仅发 GET 并固定 User-Agent 与 Accept；未创建 GitHub Release。
+
 ## 3 — 2026-12-26
 - 规则修复版（schema 2，minEngine 2，version 3）：仍为 10 个应用 / 29 个场景 / 38 条规则，apps 顺序保留 alipay=0、mybank=1；对应 V2-5 修复清单的 37 项差异落地规则侧改动，涵盖微信账单详情与退款闸门、OCR 失败页探针/几何排序/尾随箭头与金额误入商户过滤、京东/美团/抖音/云闪付/数字人民币/支付宝长尾等，并对全部 OCR `select(source:"ocr.lines")` 显式启用 `sort:"ocrRows"`。
 - 回归证据：38/38 基准表达力三方审计（Built-in oracle == Rust v2 == Python v2 模拟器，`v2Covered=38`、`partial=0`、`excluded=0`、三方零差异）；191/191 合成黄金全分支回放（`official-feed-golden-v2.json`，基线 `b2586fc9`，Rust v2 引擎逐字段匹配内置期望）。两类用例均为合成数据，覆盖面有限，不代表所有真实页面。

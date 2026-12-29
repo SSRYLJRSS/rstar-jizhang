@@ -28,7 +28,7 @@ const int kOfficialSeedSchema = 2;
 const int kOfficialSeedMinEngine = 2;
 
 /// 种子包期望版本（升级 feed 时同步门禁与测试常量）。
-const int kOfficialSeedVersion = 3;
+const int kOfficialSeedVersion = 4;
 
 /// 种子包期望 App 数。
 const int kOfficialSeedApps = 10;

@@ -1873,7 +1873,7 @@ void main() {
     expect(find.text('第三方规则'), findsOneWidget);
   });
 
-  testWidgets('V2-6S 入口种子遇 busy：等空闲后自动重试并显示官方 v3', (tester) async {
+  testWidgets('V2-6S 入口种子遇 busy：等空闲后自动重试并显示官方 v4', (tester) async {
     _tall(tester);
     final gateway = seedtest.GatedArchiveGateway();
     final store = _MemoryStore(initial: RulesUpdateState.defaults());

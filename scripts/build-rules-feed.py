@@ -80,6 +80,15 @@ RELEASE_NOTES_V2 = {
             "边界不变：schema 2 / minEngine 2 与 v1 冻结文件不动；客户端活跃 URL 仍指向 v1，未切默认、未删内置、未发布 Release；四镜像链顺序固定，应用仅发 GET 并固定 User-Agent 与 Accept。",
         ],
     },
+    4: {
+        "date": "2026-12-29",
+        "lines": [
+            "2.0 收尾配套刷新版（schema 2，minEngine 2，version 4）：规则条数与内容与 v3 完全一致，仍为 10 个应用 / 29 个场景 / 38 条规则，apps 顺序保留 alipay=0、mybank=1，仅刷新版本号。",
+            "经全部本地门禁与覆盖审计：`bash scripts/check-rules-feed.sh`、`bash scripts/gate.sh` 全绿，38/38 基准表达力三方审计与 191/191 合成黄金回放保持通过（用例均为合成数据，覆盖面有限，不代表所有真实页面）。",
+            "体积与形状：规则包 304,862 bytes（< 300 KiB），`official.check.json` 仅含 `{id, version: 4}`。",
+            "边界不变：schema 2 / minEngine 2 与 v1 冻结文件不动；四镜像链顺序固定（jsDelivr → jsdmirror → GitHub raw（canonical）→ gh-proxy），应用仅发 GET 并固定 User-Agent 与 Accept；未创建 GitHub Release。",
+        ],
+    },
 }
 
 README_TEMPLATE = """# Rstar 官方规则 Feed v1

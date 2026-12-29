@@ -382,8 +382,8 @@ if seed.get("schema") != 2 or seed.get("minEngine") != 2:
     raise SystemExit("seed official.json schema/minEngine must be 2")
 if seed.get("id") != "rstar.official":
     raise SystemExit("seed official.json id must be rstar.official")
-if seed.get("version") != 3:
-    raise SystemExit("seed official.json version must be 3, got %r" % seed.get("version"))
+if seed.get("version") != 4:
+    raise SystemExit("seed official.json version must be 4, got %r" % seed.get("version"))
 if seed.get("checkUpdateUrl") != "official.check.json":
     raise SystemExit("seed official.json checkUpdateUrl mismatch")
 seed_apps = seed.get("apps") or []
@@ -432,7 +432,7 @@ for base in [app_root / "android" / "app" / "src" / "main"]:
                     continue
                 if "rules-feed" in text:
                     raise SystemExit("Android app source must not bundle rules-feed/**: %s" % path)
-print("seed asset whitelist ok: 10 apps, 29 scenes, 38 rules, version 3, %d bytes" % len(seed_json))
+print("seed asset whitelist ok: 10 apps, 29 scenes, 38 rules, version 4, %d bytes" % len(seed_json))
 PY
 
 echo "== v2 expressiveness audit --check"

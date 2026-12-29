@@ -364,7 +364,7 @@ v12 起是不可逆的清理式迁移，旧版 App 完全不能打开 v12 库或
   `app/assets/official-v2/** -text` 逐字节保护；APK 内路径为
   `assets/flutter_assets/assets/official-v2/official.{json,sha256}`。
 - **首次启动/升级**：启动提示后先尝试本地安装种子（不检查 `NetworkGate`、不要求同意），
-  再按原顺序进入 gate/consent/到期检查。无有效官方订阅且种子合法时安装 v3
+  再按原顺序进入 gate/consent/到期检查。无有效官方订阅且种子合法时安装 v4
   （`sourceKind=link`、`sourceUrl` 为 v2 canonical），并同步
   `official.installed/importedVersion/lastSuccessMs` 与一条 `imported` 历史；不伪造镜像
   host，不改全局/每订阅自动更新开关与退避字段。已有合法官方订阅（含更低/同版/更高、

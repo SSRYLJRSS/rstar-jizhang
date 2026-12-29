@@ -1,9 +1,9 @@
 # v2 规则包表达能力审计（V2-4B，三方逐字段一致）
 
 - 审计日期：2026-12-26
-- 官方源：`rules-source/official-v2.json`（`id: rstar.official`，schema 2 / version 3 / minEngine 2）
+- 官方源：`rules-source/official-v2.json`（`id: rstar.official`，schema 2 / version 4 / minEngine 2）
 - 官方源体量：`304862` bytes（`297.7 KiB`，目标 `< 300 KiB`，硬上限 `1 MiB`），`10` App / `29` 场景 / `38` 规则（上限 `200`）
-- 官方源 SHA-256：`d226a6c6fb3c3b2ef9ed020564f044b8a87f8c397e3a92f16a1340af228036b1`
+- 官方源 SHA-256：`2973b5a932923d8e60ff11010a712752e45cc83a7aa949f8909bf4a441b67948`
 - 输入：`rules-source/expressiveness-cases-v2.json`（38 条合成用例，与 `expressiveness-cases.json` 的 `caseId`/`expect` 一一对应）
 - 机器可读结果：`rules-source/expressiveness-v2-result.json`
 - 审计脚本：`scripts/audit-v2-expressiveness.py`（`--write` 确定性生成，`--check` 逐字节校验）

@@ -5193,7 +5193,7 @@ void main() {
       expect(mem.disk.official.importedVersion, kOfficialSeedVersion);
     });
 
-    testWidgets('initialTab=1：种子安装后订阅页签显示官方 v3', (tester) async {
+    testWidgets('initialTab=1：种子安装后订阅页签显示官方 v4', (tester) async {
       _tallSurface(tester);
       final mem = _MemRulesStore();
       final h = sched.Harness(
