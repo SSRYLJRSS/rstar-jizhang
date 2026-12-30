@@ -11889,7 +11889,8 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get networkFeatureFxSubtitle => 'Automatic exchange-rate updates';
   @override
-  String get networkFeatureHolidaySubtitle => 'Online holiday data';
+  String get networkFeatureHolidaySubtitle =>
+      'Holiday and adjusted workday data';
   @override
   String get networkFeatureUpdateSubtitle => 'Update checks and release links';
   @override
