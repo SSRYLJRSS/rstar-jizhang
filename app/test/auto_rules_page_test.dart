@@ -3633,6 +3633,72 @@ void main() {
     },
   );
 
+  testWidgets(
+    'third_party_exact_package_switch_writes_exact_key_without_touching_siblings',
+    (tester) async {
+      _tallSurface(tester);
+      final catalog = _fullCatalog(<RuleAppDto>[
+        _subRuleApp(
+          'vendor',
+          0,
+          const <String>['com.example.pay'],
+          activeModes: const <RuleModeDto>[
+            RuleModeDto.a11Y,
+            RuleModeDto.notice,
+            RuleModeDto.ocr,
+          ],
+        ),
+        _subRuleApp('vendor2', 0, const <String>['com.example.other']),
+      ]);
+      final match = _matchInstalled(<String, InstalledAppStatus>{
+        'custom:com.example.pay': _installed('custom:com.example.pay'),
+        'custom:com.example.other': _installed('custom:com.example.other'),
+      });
+      final rules = FakeAutoRulesGateway(catalog: catalog, match: match);
+      final subs = FakeAutoSubscriptionGateway()
+        ..entries = <SubscriptionEntry>[
+          _entry('vendor', appNames: const <String?>['Example Pay']),
+          _entry('vendor2', appNames: const <String?>['Example Other']),
+        ];
+      await tester.pumpWidget(
+        _app(AutoRulesPage(rulesGateway: rules, subscriptionGateway: subs)),
+      );
+      await tester.pumpAndSettle();
+
+      const paySwitch = ValueKey<String>(
+        'auto_app_switch_custom:com.example.pay',
+      );
+      const otherSwitch = ValueKey<String>(
+        'auto_app_switch_custom:com.example.other',
+      );
+      expect(tester.widget<Switch>(find.byKey(paySwitch)).value, isTrue);
+      expect(tester.widget<Switch>(find.byKey(otherSwitch)).value, isTrue);
+
+      await tester.tap(find.byKey(paySwitch));
+      await tester.pumpAndSettle();
+      expect(rules.disabledAppKeyWrites, hasLength(1));
+      expect(rules.disabledAppKeyWrites.single.keys, <String>[
+        'com.example.pay',
+      ]);
+      expect(rules.disabledAppKeyWrites.single.enabled, isFalse);
+      expect(rules.disabledKeys, contains('com.example.pay'));
+      expect(tester.widget<Switch>(find.byKey(paySwitch)).value, isFalse);
+      expect(
+        tester.widget<Switch>(find.byKey(otherSwitch)).value,
+        isTrue,
+        reason: '精确第三方包禁用不得影响同前缀兄弟包',
+      );
+
+      await tester.tap(find.byKey(paySwitch));
+      await tester.pumpAndSettle();
+      expect(rules.disabledAppKeyWrites, hasLength(2));
+      expect(rules.disabledAppKeyWrites.last.keys, <String>['com.example.pay']);
+      expect(rules.disabledAppKeyWrites.last.enabled, isTrue);
+      expect(rules.disabledKeys, isNot(contains('com.example.pay')));
+      expect(tester.widget<Switch>(find.byKey(paySwitch)).value, isTrue);
+    },
+  );
+
   testWidgets('v1_exact_vs_canonical_prefix_and_shadowing_valid_and_stale', (
     tester,
   ) async {

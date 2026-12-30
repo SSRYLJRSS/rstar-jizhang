@@ -122,8 +122,8 @@ def load_version():
         raise PackageError("VERSION is not valid UTF-8")
     if not text or not SEMVER_RE.match(text):
         raise PackageError("VERSION must be SemVer MAJOR.MINOR.PATCH")
-    if text.split(".")[0] != "1":
-        raise PackageError("VERSION major must be 1 for the rule-author skill package")
+    if text.split(".")[0] not in ("1", "2"):
+        raise PackageError("VERSION major must be 1 or 2 for the rule-author skill package")
     return text, data
 
 

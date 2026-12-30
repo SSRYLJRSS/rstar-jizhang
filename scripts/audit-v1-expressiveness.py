@@ -3,8 +3,8 @@
 
 Standard library only. Executes the real `rstar-autoparse` oracle test
 (`crates/rstar-autoparse/tests/expressiveness_oracle.rs`, covering a11y/notice/OCR)
-and reuses the shared skill validator/simulator modules so validation and
-evaluation semantics are the frozen v1 ones.
+and reuses the repo-only frozen v1 validator/simulator modules so validation
+and evaluation semantics are the frozen v1 ones.
 
 Usage:
   python scripts/audit-v1-expressiveness.py --check
@@ -20,12 +20,20 @@ import sys
 sys.dont_write_bytecode = True
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SKILL_SCRIPTS = os.path.join(ROOT, "skills", "rstar-rule-author", "scripts")
-sys.path.insert(0, SKILL_SCRIPTS)
+SCRIPTS_DIR = os.path.join(ROOT, "scripts")
+if SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, SCRIPTS_DIR)
 
-from rule_common import MAX_JSON_BYTES, RuleError, parse_raw  # noqa: E402
-from rule_sim import parse_fixture_value, simulate_packs  # noqa: E402
-from rule_validate import compile_pack, lint_warnings  # noqa: E402
+from rule_v1_legacy import (  # noqa: E402
+    MAX_JSON_BYTES,
+    RuleError,
+    compile_pack,
+    empty_overrides,
+    lint_warnings,
+    parse_fixture_value,
+    parse_raw,
+    simulate_packs,
+)
 
 CASES_PATH = os.path.join(ROOT, "rules-source", "expressiveness-cases.json")
 RESULT_PATH = os.path.join(ROOT, "rules-source", "expressiveness-audit-result.json")
@@ -173,12 +181,6 @@ def simulate_fixture(compiled, fixture_dict):
 
 def simulate_case(compiled, case):
     return simulate_fixture(compiled, case["fixture"])
-
-
-def empty_overrides():
-    from rule_sim import empty_overrides as impl
-
-    return impl()
 
 
 def compare_match(case, result):

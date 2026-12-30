@@ -59,7 +59,7 @@ echo "== sha256sum -c official.sha256 / release-assets.sha256"
 (cd "$FEED_DIR" && sha256sum -c release-assets.sha256)
 
 echo "== strict v1 validate --lint (zero warnings)"
-LINT_OUT=$("${PY_CMD[@]}" skills/rstar-rule-author/scripts/validate_rule_pack.py "$FEED_DIR/official.json" --lint --json)
+LINT_OUT=$("${PY_CMD[@]}" scripts/validate_rule_pack_v1.py "$FEED_DIR/official.json" --lint --json)
 printf '%s\n' "$LINT_OUT"
 "${PY_CMD[@]}" - "$LINT_OUT" <<'PY'
 import json, sys

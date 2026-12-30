@@ -18,11 +18,25 @@ import tempfile
 sys.dont_write_bytecode = True
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPTS_DIR = os.path.join(ROOT, "scripts")
 SKILL_SCRIPTS = os.path.join(ROOT, "skills", "rstar-rule-author", "scripts")
-sys.path.insert(0, SKILL_SCRIPTS)
+for path in (SCRIPTS_DIR, SKILL_SCRIPTS):
+    if path not in sys.path:
+        sys.path.insert(0, path)
 
-from rule_common import MAX_JSON_BYTES, RuleError, parse_raw  # noqa: E402
-from rule_validate import compile_pack, compile_v2_pack, lint_warnings  # noqa: E402
+from rule_common import (  # noqa: E402
+    MAX_JSON_BYTES as V2_MAX_JSON_BYTES,
+    RuleError as V2RuleError,
+    parse_raw as parse_v2_raw,
+)
+from rule_validate import compile_v2_pack  # noqa: E402
+from rule_v1_legacy import (  # noqa: E402
+    MAX_JSON_BYTES,
+    RuleError,
+    compile_pack,
+    lint_warnings,
+    parse_raw,
+)
 
 DEFAULT_SOURCE = os.path.join(ROOT, "rules-source", "official-v1.json")
 DEFAULT_OUT = os.path.join(ROOT, "rules-feed", "v1")
@@ -159,12 +173,13 @@ def normalized_source(source_path, feed="v1"):
         raw = handle.read()
     pack = None
     try:
-        value = parse_raw(raw, MAX_JSON_BYTES)
         if feed == "v2":
+            value = parse_v2_raw(raw, V2_MAX_JSON_BYTES)
             compile_v2_pack(value)
         else:
+            value = parse_raw(raw, MAX_JSON_BYTES)
             pack = compile_pack(value)
-    except RuleError as exc:
+    except (RuleError, V2RuleError) as exc:
         raise SystemExit("official source invalid: %s (%s)" % (exc.code, exc.field))
     if feed == "v1":
         warnings = lint_warnings(pack)

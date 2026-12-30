@@ -4872,6 +4872,197 @@ mod tests {
         let _ = std::fs::remove_file(&db);
     }
 
+    /// Card 3a：P1 放开的非 canonical 精确包能经 v2 订阅解析入库，
+    /// 但通用禁用开关仍按精确包/前缀在通知、无障碍与 OCR 三通道拦截。
+    #[test]
+    fn third_party_p1_package_respects_disabled_switch() {
+        let pack_json = r#"{
+          "schema": 2, "id": "example.third.party", "name": "T", "version": 1, "minEngine": 2,
+          "apps": [{
+            "packageNames": ["com.example.pay"],
+            "scenes": [{ "id": "s1", "name": "S1" }],
+            "rules": [{
+              "id": "r1", "mode": "a11y", "scene": "s1",
+              "when": { "all": [{ "source": "a11y.texts", "op": "contains", "text": "支付成功" }] },
+              "steps": [
+                { "op": "extract", "as": "amt", "source": "a11y.texts", "kind": "builtinMoney" }
+              ],
+              "emit": { "type": "expense", "amount": "{amt}" }
+            }]
+          }]
+        }"#;
+        let doc = rstar_autoparse::v1json::parse(pack_json).expect("parse synthetic pack");
+        let pack = rstar_autoparse::v2compile::compile_v2_pack(&doc)
+            .expect("P1 must accept exact non-canonical package");
+        let packs = vec![pack];
+        let texts = v(&["支付成功", "¥18.50"]);
+        let input = rstar_autoparse::PageInput {
+            version: rstar_autoparse::VersionInfo::default(),
+            package: "com.example.pay",
+            activity: "com.example.pay.PayActivity",
+            texts: &texts,
+            now_ms: 1_760_000_000_000,
+            utc_offset_ms: 0,
+            hour: 12,
+            extra_ali_activities: &[],
+        };
+        let outcome = rstar_autoparse::parse_candidates_with_overrides(
+            input,
+            &rstar_autoparse::RuleCandidates {
+                compat_rules: None,
+                subscriptions: &packs,
+                preferred_pack_id: None,
+            },
+            &rstar_autoparse::overrides::Overrides::empty(),
+        );
+        let draft = outcome
+            .draft
+            .expect("P1 exact third-party package should parse to a draft");
+        assert_eq!(draft.amount, 1850);
+
+        let db = temp_db("third_party_p1_disabled");
+        let now = 1_760_000_000_000;
+        let stored = store_draft(
+            &db,
+            "com.example.pay",
+            "",
+            &draft,
+            Some("现金"),
+            None,
+            Some("午餐"),
+            now,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert!(matches!(stored, StoreResult::Stored { .. }));
+        assert_eq!(auto_rows(&db), 1);
+
+        {
+            let conn = open_test(&db);
+            rstar_storage::repo::ConfigRepo::new(&conn)
+                .set(CONFIG_AUTO_DISABLED_APPS, "com.example.pay")
+                .unwrap();
+        }
+        let cfg = auto_config(&open_test(&db)).unwrap();
+        assert!(cfg.app_disabled("com.example.pay"));
+        assert!(
+            !cfg.app_disabled("com.example.pay2"),
+            "精确第三方包禁用键不得误伤兄弟包"
+        );
+        assert!(!cfg.app_disabled("com.eg.android.AlipayGphone"));
+
+        let a11y = store_draft(
+            &db,
+            "com.example.pay",
+            "",
+            &draft,
+            Some("现金"),
+            None,
+            Some("午餐"),
+            now + 1_000,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert!(matches!(a11y, StoreResult::Disabled), "{a11y:?}");
+        assert_eq!(crate::auto_result::result_code(&a11y), 4);
+        let notice = store_draft_from(
+            &db,
+            "com.example.pay",
+            "",
+            Channel::Notification,
+            &draft,
+            Some("现金"),
+            None,
+            Some("午餐"),
+            now + 2_000,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert!(matches!(notice, StoreResult::Disabled), "{notice:?}");
+        assert_eq!(crate::auto_result::result_code(&notice), 4);
+        let ocr = store_ocr(
+            &db,
+            "com.example.pay",
+            "",
+            now + 3_000,
+            &draft,
+            Some("现金"),
+            None,
+            Some("午餐"),
+            None,
+            "CNY",
+            false,
+            Lang::Zh,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(matches!(ocr, StoreResult::Disabled), "{ocr:?}");
+        assert_eq!(crate::ocr_result::store_result_code(&ocr), 4);
+        assert_eq!(auto_rows(&db), 1, "禁用的第三方包不得再写库");
+
+        let sibling = store_draft(
+            &db,
+            "com.example.pay2",
+            "",
+            &draft,
+            Some("现金"),
+            None,
+            Some("午餐"),
+            now + 4_000,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert!(matches!(sibling, StoreResult::Stored { .. }), "{sibling:?}");
+        assert_eq!(auto_rows(&db), 2);
+
+        {
+            let conn = open_test(&db);
+            rstar_storage::repo::ConfigRepo::new(&conn)
+                .set(CONFIG_AUTO_DISABLED_APPS, "com.example.")
+                .unwrap();
+        }
+        let prefixed = store_draft(
+            &db,
+            "com.example.pay2",
+            "",
+            &draft,
+            Some("现金"),
+            None,
+            Some("午餐"),
+            now + 5_000,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert!(
+            matches!(prefixed, StoreResult::Disabled),
+            "第三方前缀禁用须覆盖其子包: {prefixed:?}"
+        );
+
+        {
+            let conn = open_test(&db);
+            rstar_storage::repo::ConfigRepo::new(&conn)
+                .set(CONFIG_AUTO_DISABLED_APPS, "wechat")
+                .unwrap();
+        }
+        let third_party_again = store_draft(
+            &db,
+            "com.example.pay2",
+            "third-party-again",
+            &draft,
+            Some("现金"),
+            None,
+            Some("午餐"),
+            now + 6_000,
+            Lang::Zh,
+        )
+        .unwrap();
+        assert!(
+            matches!(third_party_again, StoreResult::Stored { .. }),
+            "canonical 禁用键不应拦截第三方包: {third_party_again:?}"
+        );
+        let _ = std::fs::remove_file(&db);
+    }
+
     #[test]
     fn notify_off_yields_empty_notice() {
         let db = temp_db("gate_notify");
