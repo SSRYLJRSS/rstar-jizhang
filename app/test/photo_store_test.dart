@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -12,6 +13,31 @@ Future<Directory> _supportWithCurrent(String gen) async {
   await root.create(recursive: true);
   await File('${root.path}/CURRENT').writeAsString(gen);
   return support;
+}
+
+Future<List<int>> _syntheticPng() async {
+  final recorder = ui.PictureRecorder();
+  final canvas = ui.Canvas(recorder);
+  canvas.drawRect(
+    const ui.Rect.fromLTWH(0, 0, 4, 2),
+    ui.Paint()..color = const ui.Color(0xFF336699),
+  );
+  final picture = recorder.endRecording();
+  final image = await picture.toImage(4, 2);
+  final data = await image.toByteData(format: ui.ImageByteFormat.png);
+  image.dispose();
+  picture.dispose();
+  return data!.buffer.asUint8List();
+}
+
+void _mockSupportDirectory(Directory support) {
+  const channel = MethodChannel('plugins.flutter.io/path_provider');
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(channel, (call) async => support.path);
+  addTearDown(
+    () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, null),
+  );
 }
 
 void main() {
@@ -80,6 +106,52 @@ void main() {
     final rect = centerCropRect(400, 200, double.nan);
     expect(rect.width, 200);
     expect(rect.height, 200);
+  });
+
+  testWidgets('cropStoredPhoto 正常图片会写出 PNG 并释放解码资源', (tester) async {
+    final support = (await tester.runAsync(
+      () => _supportWithCurrent('gen-1'),
+    ))!;
+    addTearDown(() async {
+      if (await support.exists()) await support.delete(recursive: true);
+    });
+    _mockSupportDirectory(support);
+    await tester.runAsync(() => refreshPhotoPathCache(supportDir: support));
+    final source = File(
+      '${support.path}/$photoRootName/gen-1/photos/book_1/input.png',
+    );
+    await tester.runAsync(() async {
+      await source.parent.create(recursive: true);
+      await source.writeAsBytes(await _syntheticPng(), flush: true);
+      final cropped = await cropStoredPhoto('book_1/input.png', 1);
+      expect(cropped, startsWith('book_1/'));
+      final output = File(
+        '${support.path}/$photoRootName/gen-1/photos/$cropped',
+      );
+      expect(await output.exists(), isTrue);
+      final bytes = await output.readAsBytes();
+      expect(bytes.take(8), <int>[137, 80, 78, 71, 13, 10, 26, 10]);
+      expect(await source.exists(), isTrue, reason: '裁剪不应删除原图');
+    });
+  });
+
+  testWidgets('cropStoredPhoto 损坏字节返回 null 且不泄漏资源', (tester) async {
+    final support = (await tester.runAsync(
+      () => _supportWithCurrent('gen-1'),
+    ))!;
+    addTearDown(() async {
+      if (await support.exists()) await support.delete(recursive: true);
+    });
+    _mockSupportDirectory(support);
+    await tester.runAsync(() => refreshPhotoPathCache(supportDir: support));
+    final source = File(
+      '${support.path}/$photoRootName/gen-1/photos/book_1/corrupt.png',
+    );
+    await tester.runAsync(() async {
+      await source.parent.create(recursive: true);
+      await source.writeAsBytes(<int>[0, 1, 2, 3], flush: true);
+      expect(await cropStoredPhoto('book_1/corrupt.png', 1), isNull);
+    });
   });
 
   test('refreshPhotoPathCache：无 CURRENT 时置空、不抛错、不建代', () async {

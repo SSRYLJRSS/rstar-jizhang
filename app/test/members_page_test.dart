@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/pages/members_page.dart';
+import 'package:rstar_flutter/src/photo_store.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 
 const MemberDto _self = MemberDto(
@@ -246,5 +247,31 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     await _saveAvatarShot(tester, shotKey, 'SCOPE59_members_320_1_5x.png');
+  });
+
+  testWidgets('成员头像按 DPR 约束解码尺寸', (tester) async {
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    debugSetPhotoPathCacheForTest('/synthetic/gen-1', generationName: 'gen-1');
+    addTearDown(resetPhotoPathCacheForTest);
+    final harness = _MemberHarness()
+      ..members = const <MemberDto>[
+        MemberDto(
+          id: 2,
+          bookId: 1,
+          name: '家人',
+          isDefault: false,
+          avatarPath: 'book_1/avatar.jpg',
+          deleted: false,
+        ),
+      ];
+    await _pump(tester, harness);
+
+    final avatar = tester
+        .widgetList<CircleAvatar>(find.byType(CircleAvatar))
+        .firstWhere((widget) => widget.backgroundImage != null);
+    final resized = avatar.backgroundImage! as ResizeImage;
+    expect(resized.width, 40 * 3);
+    expect(resized.height, 40 * 3);
   });
 }

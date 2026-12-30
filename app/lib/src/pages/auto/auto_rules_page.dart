@@ -866,6 +866,11 @@ class _AppRuleRow extends StatelessWidget {
         : Icons.extension_outlined;
     final fallbackIcon = Icon(icon, size: Tokens.iconLg, color: iconColor);
     final bytes = iconBytes;
+    final iconDecodeWidth =
+        (Tokens.iconLg * MediaQuery.devicePixelRatioOf(context)).round().clamp(
+          1,
+          144,
+        );
     final Widget leading;
     if (bytes != null && bytes.isNotEmpty) {
       leading = ClipRRect(
@@ -875,6 +880,7 @@ class _AppRuleRow extends StatelessWidget {
           width: Tokens.iconLg,
           height: Tokens.iconLg,
           fit: BoxFit.cover,
+          cacheWidth: iconDecodeWidth,
           gaplessPlayback: true,
           errorBuilder: (
             BuildContext context,

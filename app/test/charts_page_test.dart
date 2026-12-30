@@ -250,6 +250,35 @@ void main() {
     expect(find.byIcon(Icons.menu_book_outlined), findsNothing);
   });
 
+  testWidgets('图表缓存超过 24 个窗口后淘汰最早项', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(800, 4000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final key = GlobalKey<ChartsPageState>();
+    final loader = _FakeLoader();
+    await tester.pumpWidget(
+      _host(
+        ChartsPage(
+          key: key,
+          embedded: true,
+          loader: loader,
+          prefsSource: _FakePrefs(const ReportPreferences()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    for (var i = 0; i < 24; i++) {
+      await key.currentState!.shift(1);
+      await tester.pump();
+    }
+    final beforeReturn = loader.chartCalls.length;
+    for (var i = 0; i < 24; i++) {
+      await key.currentState!.shift(-1);
+      await tester.pump();
+    }
+    expect(loader.chartCalls.length, greaterThan(beforeReturn));
+  });
+
   testWidgets('构成维度只保留大类/小类/账户，标签/成员/商家入口隐藏', (tester) async {
     await tester.binding.setSurfaceSize(const Size(800, 4000));
     addTearDown(() => tester.binding.setSurfaceSize(null));

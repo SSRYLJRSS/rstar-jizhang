@@ -1,5 +1,7 @@
 // WP-12b 回归：预算分组可达 / 周期回填 / 详情缺失不转圈 / 弹层内联报错 / 紧凑键盘 / 翻月 / 账本内联报错。
 
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/calendar.dart';
@@ -154,6 +156,52 @@ void main() {
     );
     expect(errFinder, findsOneWidget);
     expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('预算范围选择在 await 后卸载时不调用 setState', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(800, 2000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    for (final title in <String>['二级分类', '账户']) {
+      final completer = Completer<Set<int>?>();
+      var pickerCalls = 0;
+      await tester.pumpWidget(
+        _host(
+          Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showBudgetItemForm(
+                context,
+                bookId: 1,
+                groups: const <BudgetGroupDto>[],
+                pickScopeIdsForTest: () {
+                  pickerCalls++;
+                  return completer.future;
+                },
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      final tile = find.text(title);
+      await tester.dragUntilVisible(
+        tile,
+        find.byType(ListView).last,
+        const Offset(0, -250),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(tile);
+      await tester.pump();
+      expect(pickerCalls, 1);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      completer.complete(<int>{});
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: title);
+    }
   });
 
   testWidgets('月度预算详情缺失预算时停止转圈并展示返回按钮', (tester) async {

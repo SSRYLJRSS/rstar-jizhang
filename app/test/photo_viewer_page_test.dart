@@ -1,5 +1,6 @@
 // 查看器：增删排序写回（只传 detailId/photosJson）、守卫、回滚、分享与缺图兜底。
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -229,6 +230,38 @@ void main() {
         'book_1/new.jpg',
       ]),
     );
+  });
+
+  testWidgets('添加照片失败时页面已卸载则不读取已失效 context', (tester) async {
+    debugSetPhotoPathCacheForTest('C:/tmp/gen-1', generationName: 'gen-1');
+    final photos = <String>['book_1/a.jpg'];
+    final source = _FakeSource(
+      details: <int, DetailDto>{7: _withPaths(photos)},
+    );
+    final pickGate = Completer<String>();
+    await _pump(
+      tester,
+      PhotoViewerPage(
+        detailId: 7,
+        bookId: 1,
+        photos: photos,
+        dataSource: source,
+        pickPhoto: ({required bookId, required camera}) => pickGate.future,
+      ),
+    );
+
+    await tester.tap(find.byKey(photoViewerAddKey));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(photoSourceGalleryKey));
+    await tester.pumpAndSettle();
+    expect(pickGate.isCompleted, isFalse);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    pickGate.completeError(StateError('synthetic pick failure'));
+    await tester.pump();
+    await tester.pump();
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('移除：二次确认后删除并把大图下标夹取到新范围', (tester) async {

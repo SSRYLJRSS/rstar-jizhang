@@ -825,6 +825,39 @@ final class AutoOcr {
         }
     }
 
+    /** 在非识别态释放 OCR 引擎；下一次请求会沿用冷启路径重新初始化。 */
+    static void releaseIfIdle(Context app, String reason) {
+        if (app == null) {
+            return;
+        }
+        Context rawApp = app.getApplicationContext();
+        final Context appContext = rawApp == null ? app : rawApp;
+        RELEASE_GEN.incrementAndGet();
+        try {
+            OCR_EXECUTOR.execute(
+                    () -> {
+                        if (ACTIVE_SEQ.get() != 0L) {
+                            return;
+                        }
+                        OCR ocr = sOcr;
+                        if (ocr == null) {
+                            return;
+                        }
+                        sOcr = null;
+                        sEngineReady = false;
+                        sLastInitMs = 0L;
+                        releaseQuietly(ocr);
+                        String safeReason = reason == null ? "" : reason.trim();
+                        if (safeReason.isEmpty()) {
+                            safeReason = "Requested";
+                        }
+                        diag(appContext, "ocr stage=release reason=" + safeReason);
+                    });
+        } catch (Throwable ignored) {
+            // 执行器已关闭时无需释放；进程退出会自行回收 native 资源。
+        }
+    }
+
     private static void releaseQuietly(OCR ocr) {
         if (ocr == null) {
             return;

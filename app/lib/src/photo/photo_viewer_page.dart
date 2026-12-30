@@ -452,6 +452,7 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
         _replacePageController();
       }
     } catch (e) {
+      if (!mounted) return;
       _toast(
         userError(
           e,

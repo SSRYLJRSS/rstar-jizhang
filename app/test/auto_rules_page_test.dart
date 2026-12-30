@@ -1432,6 +1432,12 @@ void main() {
     expect(image.height, Tokens.iconLg);
     expect(image.fit, BoxFit.cover);
     expect(image.gaplessPlayback, isTrue);
+    final resized = image.image as ResizeImage;
+    expect(
+      resized.width,
+      (Tokens.iconLg * tester.view.devicePixelRatio).round().clamp(1, 144),
+    );
+    expect(resized.height, isNull);
     final clip = tester.widget<ClipRRect>(
       find.ancestor(of: imageFinder, matching: find.byType(ClipRRect)).first,
     );

@@ -55,6 +55,9 @@ internal object PanelPhotoStore {
         val dir = stageDir(filesDir, token)
         val tmp = File(dir, "$seq.jpg.tmp")
         val target = File(dir, "$seq.jpg")
+        var decoded: Bitmap? = null
+        var oriented: Bitmap? = null
+        var output: Bitmap? = null
         try {
             if (!sourceFile.isFile || sourceFile.length() <= 0L) {
                 return Result.failure(PanelPhotoException(PanelPhotoError.EMPTY))
@@ -73,9 +76,10 @@ internal object PanelPhotoStore {
                 inSampleSize = sample
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
-            val decoded = FileInputStream(sourceFile).use {
+            val decodedBitmap = FileInputStream(sourceFile).use {
                 BitmapFactory.decodeStream(it, null, decodeOpts)
             } ?: return Result.failure(PanelPhotoException(PanelPhotoError.FAILED))
+            decoded = decodedBitmap
             val orientation = try {
                 FileInputStream(sourceFile).use {
                     ExifInterface(it).getAttributeInt(
@@ -86,12 +90,13 @@ internal object PanelPhotoStore {
             } catch (_: Throwable) {
                 ExifInterface.ORIENTATION_NORMAL
             }
-            val oriented = orient(decoded, orientation)
-            if (oriented !== decoded) decoded.recycle()
-            val outWidth = oriented.width
-            val outHeight = oriented.height
+            val orientedBitmap = orient(decodedBitmap, orientation)
+            oriented = orientedBitmap
+            if (orientedBitmap !== decodedBitmap) decodedBitmap.recycle()
+            val outWidth = orientedBitmap.width
+            val outHeight = orientedBitmap.height
             if (outWidth <= 0 || outHeight <= 0) {
-                oriented.recycle()
+                orientedBitmap.recycle()
                 return Result.failure(PanelPhotoException(PanelPhotoError.FAILED))
             }
             val targetWidth: Int
@@ -104,24 +109,26 @@ internal object PanelPhotoStore {
                 targetWidth = outWidth
                 targetHeight = outHeight
             }
-            val output = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(output)
+            val outputBitmap =
+                Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+            output = outputBitmap
+            val canvas = Canvas(outputBitmap)
             canvas.drawColor(Color.WHITE)
             canvas.drawBitmap(
-                oriented,
+                orientedBitmap,
                 null,
                 Rect(0, 0, targetWidth, targetHeight),
                 Paint(Paint.FILTER_BITMAP_FLAG),
             )
-            if (oriented !== output) oriented.recycle()
+            if (orientedBitmap !== outputBitmap) orientedBitmap.recycle()
             dir.mkdirs()
             if (tmp.exists()) tmp.delete()
             var written = false
             FileOutputStream(tmp).use { out ->
-                written = output.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+                written = outputBitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
                 out.flush()
             }
-            output.recycle()
+            outputBitmap.recycle()
             if (!written || tmp.length() <= 0L) {
                 tmp.delete()
                 return Result.failure(PanelPhotoException(PanelPhotoError.FAILED))
@@ -143,6 +150,9 @@ internal object PanelPhotoStore {
             tmp.delete()
             return Result.failure(PanelPhotoException(PanelPhotoError.FAILED))
         } finally {
+            if (output != null && !output.isRecycled) output.recycle()
+            if (oriented != null && !oriented.isRecycled) oriented.recycle()
+            if (decoded != null && !decoded.isRecycled) decoded.recycle()
             if (sourceFile.exists()) sourceFile.delete()
         }
     }

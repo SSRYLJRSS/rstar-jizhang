@@ -15,6 +15,9 @@ const int maxAmountLen = 13;
 /// 0 位小数的缓冲区总长上限（整数最多 10 位）。
 const int _maxAmountLenZeroDecimals = 10;
 
+final RegExp _integerAmountPattern = RegExp(r'^\d+$');
+final RegExp _decimalAmountPattern = RegExp(r'^\d+(\.\d{0,2})?$');
+
 /// 金额输入状态。
 ///
 /// 内部保存规范化十进制文本：至多一个小数点（仅 2 位币种）、小数至多两位、
@@ -199,7 +202,7 @@ int? tryParseAmountText(
   final body = negative ? t.substring(1) : t;
   if (body.isEmpty) return null;
   if (decimals == 0) {
-    if (!RegExp(r'^\d+$').hasMatch(body)) return null;
+    if (!_integerAmountPattern.hasMatch(body)) return null;
     final major = BigInt.tryParse(body);
     if (major == null) return null;
     return _withinI64(
@@ -207,7 +210,7 @@ int? tryParseAmountText(
     );
   }
   if (decimals != 2) return null;
-  if (!RegExp(r'^\d+(\.\d{0,2})?$').hasMatch(body)) return null;
+  if (!_decimalAmountPattern.hasMatch(body)) return null;
   final parts = body.split('.');
   final major = BigInt.tryParse(parts[0]);
   if (major == null) return null;

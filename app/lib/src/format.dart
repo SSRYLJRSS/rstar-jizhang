@@ -12,6 +12,10 @@ import 'rust/api.dart' show BridgeError, DetailDto;
 // 分 → 元文案随本文件一并导出（页面只需 import format.dart）
 export 'amount.dart' show formatCents;
 
+final RegExp _whitespacePattern = RegExp(r'\s+');
+final RegExp _exportCodePattern = RegExp(r'^[a-z0-9_]+');
+final RegExp _trailingZeroPattern = RegExp(r'0+$');
+
 /// 异常 → 原始诊断文本（bridge 错误取 message，避免 `Instance of 'BridgeError'`）。
 ///
 /// 仅供前缀识别、日志与调试摘要使用；展示给用户前必须经过 [userError]。
@@ -20,7 +24,7 @@ String errorText(Object e) => e is BridgeError ? e.message : '$e';
 /// 诊断日志摘要：原始错误压成单行并截断，避免长数据进入 `rstar_diag.log`。
 String diagErrorSummary(Object e, {int maxChars = 500}) {
   final raw = errorText(e);
-  final flat = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+  final flat = raw.replaceAll(_whitespacePattern, ' ').trim();
   if (flat.length <= maxChars) return flat;
   return '${flat.substring(0, maxChars)}...';
 }
@@ -281,7 +285,7 @@ String exportErrorText(Object e, RstarStrings s) {
   final start = message.indexOf(marker);
   if (start < 0) return s.exportErrGeneric;
   final rest = message.substring(start + marker.length);
-  final match = RegExp(r'^[a-z0-9_]+').firstMatch(rest);
+  final match = _exportCodePattern.firstMatch(rest);
   final code = match?.group(0) ?? '';
   return switch (code) {
     'export_ref_deleted' => s.exportErrRefDeleted,
@@ -498,7 +502,7 @@ String formatFxRateE8(int rateE8) {
   final frac = (abs % 100000000)
       .toString()
       .padLeft(8, '0')
-      .replaceFirst(RegExp(r'0+$'), '');
+      .replaceFirst(_trailingZeroPattern, '');
   final prefix = negative ? '-' : '';
   return frac.isEmpty ? '$prefix$whole' : '$prefix$whole.$frac';
 }

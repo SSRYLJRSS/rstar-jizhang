@@ -88,11 +88,19 @@ CreateRouteArgs parseCreateRouteArgs(Object? arguments) {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  configureMainImageCache();
   // 初始化 FRB（加载 librstar_bridge.so，stem 由 codegen 生成）
   await RustLib.init();
   // 预热照片路径缓存：缩略图首帧即可同步解析；失败不阻塞启动。
   await refreshPhotoPathCacheFromPlatform();
   runApp(const RstarApp());
+}
+
+@visibleForTesting
+void configureMainImageCache() {
+  final cache = PaintingBinding.instance.imageCache;
+  cache.maximumSizeBytes = 32 << 20;
+  cache.maximumSize = 200;
 }
 
 /// Zero-arg secondary entrypoint hosted inside the unified record panel overlay.

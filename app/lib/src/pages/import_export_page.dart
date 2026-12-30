@@ -2747,7 +2747,9 @@ class _ImportExportPageState extends State<ImportExportPage> {
         return;
       }
       final tempDir = await _g.tempDir();
+      if (!mounted) return;
       final free = await _g.storageFreeBytes(tempDir);
+      if (!mounted) return;
       final required = probe.requiredExportBytes.toInt();
       if (free == null || free < required) {
         setState(() {
@@ -2757,7 +2759,6 @@ class _ImportExportPageState extends State<ImportExportPage> {
         _revealError();
         return;
       }
-      if (!mounted) return;
       setState(() {
         _running = null;
         _ledgerExportExportedAtMs = exportedAtMs;

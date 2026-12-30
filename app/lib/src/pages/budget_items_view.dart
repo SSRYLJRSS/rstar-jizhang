@@ -423,6 +423,7 @@ Future<bool?> showBudgetItemForm(
   required List<BudgetGroupDto> groups,
   BudgetItemDto? edit,
   BudgetItemDto? seed,
+  Future<Set<int>?> Function()? pickScopeIdsForTest,
 }) {
   return showModalBottomSheet<bool>(
     context: context,
@@ -440,6 +441,7 @@ Future<bool?> showBudgetItemForm(
       groups: groups,
       edit: edit,
       seed: seed,
+      pickScopeIdsForTest: pickScopeIdsForTest,
     ),
   );
 }
@@ -450,12 +452,16 @@ class _BudgetItemFormSheet extends StatefulWidget {
     required this.groups,
     this.edit,
     this.seed,
+    this.pickScopeIdsForTest,
   });
 
   final int bookId;
   final List<BudgetGroupDto> groups;
   final BudgetItemDto? edit;
   final BudgetItemDto? seed;
+
+  /// 测试用：把范围选择的等待点与弹窗解耦，以便覆盖卸载后的返回路径。
+  final Future<Set<int>?> Function()? pickScopeIdsForTest;
 
   @override
   State<_BudgetItemFormSheet> createState() => _BudgetItemFormSheetState();
@@ -805,15 +811,17 @@ class _BudgetItemFormSheetState extends State<_BudgetItemFormSheet> {
         categories[c.id.toInt()] = '${g.name} / ${c.name}';
       }
     }
-    final picked = await _pickIds(
-      title: stringsOf(context).budgetScopeCategory,
-      groups: <String, Map<int, String>>{
-        stringsOf(context).budgetScopeGroup: groups,
-        stringsOf(context).budgetScopeCategory: categories,
-      },
-      selected: <int>{..._scope.groups, ..._scope.categories},
-    );
-    if (picked == null) return;
+    final picked =
+        await (widget.pickScopeIdsForTest?.call() ??
+            _pickIds(
+              title: stringsOf(context).budgetScopeCategory,
+              groups: <String, Map<int, String>>{
+                stringsOf(context).budgetScopeGroup: groups,
+                stringsOf(context).budgetScopeCategory: categories,
+              },
+              selected: <int>{..._scope.groups, ..._scope.categories},
+            ));
+    if (!mounted || picked == null) return;
     setState(() {
       _scope = _scope.copyWith(
         groups: picked.where(groups.containsKey).toList(),
@@ -824,16 +832,17 @@ class _BudgetItemFormSheetState extends State<_BudgetItemFormSheet> {
 
   Future<void> _pickAccounts() async {
     final map = <int, String>{for (final a in _accounts) a.id.toInt(): a.name};
-    final picked = await _pickIds(
-      title: stringsOf(context).budgetScopeAccount,
-      groups: <String, Map<int, String>>{
-        stringsOf(context).budgetScopeAccount: map,
-      },
-      selected: _scope.accounts.toSet(),
-    );
-    if (picked != null) {
-      setState(() => _scope = _scope.copyWith(accounts: picked.toList()));
-    }
+    final picked =
+        await (widget.pickScopeIdsForTest?.call() ??
+            _pickIds(
+              title: stringsOf(context).budgetScopeAccount,
+              groups: <String, Map<int, String>>{
+                stringsOf(context).budgetScopeAccount: map,
+              },
+              selected: _scope.accounts.toSet(),
+            ));
+    if (!mounted || picked == null) return;
+    setState(() => _scope = _scope.copyWith(accounts: picked.toList()));
   }
 
   Future<Set<int>?> _pickIds({
