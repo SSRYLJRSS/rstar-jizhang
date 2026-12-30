@@ -63,6 +63,7 @@ def parse_args(argv):
         "template": None,
     }
     texts = []
+    seen = set()
     index = 0
     while index < len(argv):
         arg = argv[index]
@@ -90,8 +91,11 @@ def parse_args(argv):
         }
         if arg in value_options:
             key = value_options[arg]
+            if key in seen:
+                return options, texts, "duplicate option " + arg
             if index + 1 >= len(argv):
                 return options, texts, "missing value for " + arg
+            seen.add(key)
             raw = argv[index + 1]
             if key in ("version_code", "now_ms", "hour", "utc_offset_ms"):
                 try:
@@ -99,16 +103,6 @@ def parse_args(argv):
                 except ValueError:
                     return options, texts, arg + " must be an integer"
             else:
-                if key != "text" and options.get(key) is not None and key not in (
-                    "activity",
-                    "version_name",
-                    "version_code",
-                    "now_ms",
-                    "hour",
-                    "utc_offset_ms",
-                    "ledger_currency",
-                ):
-                    return options, texts, "duplicate option " + arg
                 options[key] = raw
             index += 2
             continue
@@ -155,16 +149,21 @@ def build_case(options, texts):
     package = options["package"]
     if mode not in ("a11y", "notice", "ocr"):
         raise ValueError("--mode must be a11y, notice or ocr")
-    if not is_valid_pkg_spec(package) or package.endswith("."):
-        raise ValueError("--package must be a valid exact package name")
+    if not is_valid_pkg_spec(package) or package.endswith(".") or "." not in package:
+        raise ValueError("--package must be a valid exact package name containing a dot")
     if options["hour"] < 0 or options["hour"] > 23:
         raise ValueError("--hour must be 0..23")
     if options["version_code"] < 0:
         raise ValueError("--version-code must be non-negative")
     if options["expect"] is not None and options["expect"] not in ("matched", "no_match"):
         raise ValueError("--expect must be matched or no_match")
-    if options["ledger_currency"] in ("", None) or len(options["ledger_currency"]) != 3:
-        raise ValueError("--ledger-currency must be a 3-letter currency code")
+    currency = options["ledger_currency"]
+    if (
+        not isinstance(currency, str)
+        or len(currency) != 3
+        or any(ch < "A" or ch > "Z" for ch in currency)
+    ):
+        raise ValueError("--ledger-currency must be a 3-letter uppercase ASCII code")
     for key in ("id", "activity", "version_name", "ledger_currency", "scene", "template"):
         value = options[key]
         if value is not None and has_control_char(value):

@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import collect_evidence  # noqa: E402
 import evidence_lab as lab  # noqa: E402
 import make_fixture  # noqa: E402
+import rule_validate  # noqa: E402
 import simulate_rule_pack  # noqa: E402
 import validate_rule_pack  # noqa: E402
 import verify_rule_evidence  # noqa: E402
@@ -2081,6 +2082,14 @@ def assert_tool_layer_self_tests():
         code, _out, err = _run_cli(validate_rule_pack, ["--human"])
         if code != 2 or "错误" not in err:
             fail_and_exit("tool-layer: validate human usage error not Chinese")
+        code, _out, err = _run_cli(validate_rule_pack, ["--bogus", "--human"])
+        if (
+            code != 2
+            or "未知选项" not in err
+            or "用法：" not in err
+            or "error: unknown option" in err
+        ):
+            fail_and_exit("tool-layer: --human after unknown option not Chinese")
         code, out, _err = _run_cli(validate_rule_pack, [good_path, "--human"])
         if code != 0 or "校验通过" not in out:
             fail_and_exit("tool-layer: validate human success output invalid")
@@ -2116,6 +2125,29 @@ def assert_tool_layer_self_tests():
             or "apps[0].rules[1].scene" not in paths
         ):
             fail_and_exit("tool-layer: all-errors missing independent errors")
+
+        tail_order = _tool_v2_pack()
+        tail_order["author"] = "   "
+        tail_order["supportUri"] = " https://example.invalid/help"
+        tail_order_path = os.path.join(work, "tail-order.pack.json")
+        _tool_write_json(tail_order_path, tail_order)
+        code, out, _err = _run_cli(validate_rule_pack, [tail_order_path, "--json"])
+        if code != 1:
+            fail_and_exit("tool-layer: author/supportUri default check failed")
+        order_first = json.loads(out)["errors"][0]
+        code, out, _err = _run_cli(
+            validate_rule_pack,
+            [tail_order_path, "--json", "--all-errors"],
+        )
+        order_errors = json.loads(out)["errors"]
+        if (
+            code != 1
+            or len(order_errors) != 2
+            or order_errors[0] != order_first
+            or order_errors[0]["path"] != "author"
+            or order_errors[1]["path"] != "supportUri"
+        ):
+            fail_and_exit("tool-layer: all-errors top-level order mismatch")
 
         many = _tool_v2_pack()
         many["apps"][0]["rules"] = [
@@ -2267,6 +2299,50 @@ def assert_tool_layer_self_tests():
         )
         if code == 0:
             fail_and_exit("tool-layer: make_fixture must reject oversized text")
+        for label, extra_args in (
+            (
+                "package-without-dot",
+                [
+                    "--mode",
+                    "a11y",
+                    "--package",
+                    "framework",
+                    "--out",
+                    os.path.join(work, "no-dot.case.json"),
+                ],
+            ),
+            (
+                "lowercase-currency",
+                [
+                    "--mode",
+                    "a11y",
+                    "--package",
+                    "com.tencent.mm",
+                    "--out",
+                    os.path.join(work, "bad-currency.case.json"),
+                    "--ledger-currency",
+                    "cny",
+                ],
+            ),
+            (
+                "duplicate-option",
+                [
+                    "--mode",
+                    "a11y",
+                    "--package",
+                    "com.tencent.mm",
+                    "--out",
+                    os.path.join(work, "duplicate.case.json"),
+                    "--version-code",
+                    "1",
+                    "--version-code",
+                    "2",
+                ],
+            ),
+        ):
+            code, _out, _err = _run_cli(make_fixture, extra_args)
+            if code == 0:
+                fail_and_exit("tool-layer: make_fixture must reject " + label)
 
         pack_path = os.path.join(work, "pack.json")
         _tool_write_json(pack_path, _tool_v2_pack())
@@ -2323,20 +2399,68 @@ def assert_tool_layer_self_tests():
         )
         if code != 1 or "expect mismatch" not in err:
             fail_and_exit("tool-layer: simulate single expect mismatch not caught")
-
-        code, out, err = _run_cli(
+        code, _out, err = _run_cli(
             simulate_rule_pack,
             [
                 "--pack",
                 pack_path,
-                "--batch",
-                fixtures_dir,
-                "--check-expect",
+                "--fixture",
+                mismatch_path,
+                "--summary",
+            ],
+        )
+        if code != 1 or "失败" not in _out:
+            fail_and_exit("tool-layer: single summary mismatch exit failed")
+
+        bad_pack = _tool_v2_pack()
+        bad_pack["apps"][0]["packageNames"] = ["com.cxincx.rstar"]
+        bad_pack_path = os.path.join(work, "bad-pack.json")
+        _tool_write_json(bad_pack_path, bad_pack)
+        code, out, err = _run_cli(
+            simulate_rule_pack,
+            [
+                "--pack",
+                bad_pack_path,
+                "--fixture",
+                os.path.join(work, "missing.case.json"),
                 "--json",
             ],
         )
+        if (
+            code != 2
+            or out != ""
+            or "input file not found or not readable" not in err
+        ):
+            fail_and_exit("tool-layer: simulate fixture IO precedence changed")
+
+        original_compile_v2 = rule_validate.compile_v2_pack
+        compile_calls = [0]
+
+        def counting_compile_v2(value):
+            compile_calls[0] += 1
+            return original_compile_v2(value)
+
+        rule_validate.compile_v2_pack = counting_compile_v2
+        try:
+            code, out, err = _run_cli(
+                simulate_rule_pack,
+                [
+                    "--pack",
+                    pack_path,
+                    "--batch",
+                    fixtures_dir,
+                    "--check-expect",
+                    "--json",
+                ],
+            )
+        finally:
+            rule_validate.compile_v2_pack = original_compile_v2
         if code != 0 or err != "":
             fail_and_exit("tool-layer: simulate batch check-expect failed")
+        if compile_calls[0] != 1:
+            fail_and_exit(
+                "tool-layer: batch compiled v2 pack %d times" % compile_calls[0]
+            )
         batch = json.loads(out)
         if (
             batch.get("ok") is not True
@@ -2352,6 +2476,19 @@ def assert_tool_layer_self_tests():
         for item in batch["cases"]:
             if item.get("expectOk") is not True or item.get("ok") is not True:
                 fail_and_exit("tool-layer: simulate batch case expectation failed")
+        single_results = {}
+        for path in (a11y_path, notice_path, ocr_path):
+            single_code, single_out, single_err = _run_cli(
+                simulate_rule_pack,
+                ["--pack", pack_path, "--fixture", path, "--json"],
+            )
+            if single_code != 0 or single_err != "":
+                fail_and_exit("tool-layer: simulate single comparison failed")
+            single_results[os.path.basename(path)] = json.loads(single_out)
+        for item in batch["cases"]:
+            expected_result = single_results.get(item["file"])
+            if expected_result is None or item.get("result") != expected_result:
+                fail_and_exit("tool-layer: batch result differs from single run")
 
         code, out, err = _run_cli(
             simulate_rule_pack,
@@ -2389,6 +2526,12 @@ def assert_tool_layer_self_tests():
         )
         if code != 1 or json.loads(out)["failed"] != 1:
             fail_and_exit("tool-layer: batch check-expect mismatch exit failed")
+        code, out, _err = _run_cli(
+            simulate_rule_pack,
+            ["--pack", pack_path, "--batch", mismatch_dir, "--summary"],
+        )
+        if code != 1 or "失败" not in out:
+            fail_and_exit("tool-layer: batch summary mismatch exit failed")
 
         many_dir = os.path.join(work, "many-cases")
         os.makedirs(many_dir)

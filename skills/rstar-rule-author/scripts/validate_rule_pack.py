@@ -313,8 +313,9 @@ def emit_human_success(warnings):
 
 
 def main(argv):
+    human_requested = "--human" in argv
     options, usage_error = parse_args(argv)
-    human = options["human"]
+    human = options["human"] or human_requested
     as_json = options["json"]
     lint = options["lint"]
     if usage_error is not None:

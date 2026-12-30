@@ -7703,7 +7703,8 @@ def _v2_eval_ocr(ordered_packs, ctx, overrides):
     )
 
 
-def _v2_normalize_packs(packs):
+def prepare_v2_packs(packs):
+    """Validate and normalize v2 packs so batch runners can reuse them."""
     from rule_validate import compile_v2_pack
 
     entries = []
@@ -7763,8 +7764,24 @@ def simulate_v2_packs(
     preferred_pack_id=None,
     ruleset=None,
 ):
+    return simulate_v2_prepared_packs(
+        prepare_v2_packs(packs),
+        fixture,
+        overrides,
+        preferred_pack_id=preferred_pack_id,
+        ruleset=ruleset,
+    )
+
+
+def simulate_v2_prepared_packs(
+    pack_entries,
+    fixture,
+    overrides,
+    preferred_pack_id=None,
+    ruleset=None,
+):
+    """Simulate against pack entries already validated by prepare_v2_packs."""
     parsed_fixture = _v2_parse_fixture(fixture)
-    pack_entries = _v2_normalize_packs(packs)
     ordered_packs = _v2_order_packs(pack_entries, preferred_pack_id)
     normalized_overrides = _v2_normalize_overrides(overrides)
     normalized_ruleset = _v2_normalize_ruleset(ruleset, parsed_fixture)

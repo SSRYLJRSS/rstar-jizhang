@@ -4014,9 +4014,11 @@ def collect_v2_errors(root, limit=50):
     if len(unique_packages) > MAX_UNIQUE_PKGS_PER_PACK:
         add("invalid_json", "apps", "too many unique package specs")
 
-    for key in ("updateUrl", "checkUpdateUrl", "supportUri"):
+    for key in ("updateUrl", "checkUpdateUrl"):
         if key in root:
             capture(lambda: check_url_string(root[key], key))
     if "author" in root:
         capture(lambda: check_trimmed_string(root["author"], "author", 100))
+    if "supportUri" in root:
+        capture(lambda: check_url_string(root["supportUri"], "supportUri"))
     return errors

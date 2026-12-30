@@ -2,7 +2,7 @@
 # Simulate a Rstar rule pack v1/v2 against fixtures (Python 3.8+ stdlib only).
 # Usage: simulate_rule_pack.py --pack <file> (--fixture <file> | --batch <dir|file>)
 #        [--overrides <file>] [--json] [--check-expect] [--summary]
-# Exit codes: 0 simulated, 1 content invalid or --check-expect failed,
+# Exit codes: 0 simulated, 1 content invalid or expectation check failed,
 # 2 usage/IO/size limit.
 
 import json
@@ -26,10 +26,11 @@ from rule_sim import (  # noqa: E402
     empty_overrides,
     parse_fixture_value,
     parse_overrides_value,
+    prepare_v2_packs,
     simulate_packs,
-    simulate_v2_packs,
+    simulate_v2_prepared_packs,
 )
-from rule_validate import compile_pack, compile_v2_pack  # noqa: E402
+from rule_validate import compile_pack  # noqa: E402
 
 USAGE = (
     "usage: simulate_rule_pack.py --pack <file> "
@@ -175,7 +176,7 @@ def resolve_overrides(case_value, shared_overrides):
     return empty_overrides()
 
 
-def simulate_case(case_value, is_v2, pack_value, compiled, shared_overrides):
+def simulate_case(case_value, is_v2, prepared_packs, compiled, shared_overrides):
     fixture = (
         case_value["fixture"]
         if is_v2
@@ -183,7 +184,7 @@ def simulate_case(case_value, is_v2, pack_value, compiled, shared_overrides):
     )
     overrides = resolve_overrides(case_value, shared_overrides)
     if is_v2:
-        return simulate_v2_packs([(0, pack_value)], fixture, overrides)
+        return simulate_v2_prepared_packs(prepared_packs, fixture, overrides)
     return simulate_packs([(0, compiled)], fixture, overrides)
 
 
@@ -283,7 +284,7 @@ def fixture_meta(case_value, result):
     }
 
 
-def make_record(rel_name, case_value, result, check_expect):
+def make_record(rel_name, case_value, result, check_expect, check_summary=False):
     record = {
         "file": rel_name,
         "id": case_value.get("id") if isinstance(case_value.get("id"), str) else rel_name,
@@ -303,7 +304,7 @@ def make_record(rel_name, case_value, result, check_expect):
         ok, path = compare_case_expect(case_value, result)
         record["expectOk"] = ok
         record["expectPath"] = None if ok else path
-        if not ok and check_expect:
+        if not ok and (check_expect or check_summary):
             record["ok"] = False
     elif check_expect:
         record["ok"] = False
@@ -421,8 +422,11 @@ def main(argv):
         write_stderr(USAGE)
         return 2
 
+    fixture_raw = None
     try:
         pack_raw = read_file_bytes(options["--pack"], MAX_JSON_BYTES, False)
+        if options["--batch"] is None:
+            fixture_raw = read_file_bytes(options["--fixture"], MAX_FIXTURE_BYTES, True)
         overrides_raw = None
         if options["--overrides"] is not None:
             overrides_raw = read_file_bytes(options["--overrides"], MAX_FIXTURE_BYTES, True)
@@ -432,6 +436,20 @@ def main(argv):
     except RuleError as exc:
         emit_content_error(exc.code, exc.field, exc.detail, as_json)
         return 1
+
+    batch_entries = None
+    if options["--batch"] is not None:
+        try:
+            batch_entries = discover_batch_files(options["--batch"])
+        except EnvError as exc:
+            write_stderr("error: " + str(exc))
+            return 2
+        if len(batch_entries) > MAX_BATCH_CASES:
+            write_stderr(
+                "error: batch has %d cases, exceeds limit %d"
+                % (len(batch_entries), MAX_BATCH_CASES)
+            )
+            return 2
 
     try:
         pack_value = parse_raw(pack_raw, MAX_JSON_BYTES)
@@ -444,9 +462,10 @@ def main(argv):
             and schema_value == 2
         )
         if is_v2:
-            compile_v2_pack(pack_value)
+            prepared_packs = prepare_v2_packs([(0, pack_value)])
             compiled = None
         else:
+            prepared_packs = None
             compiled = compile_pack(pack_value)
     except RuleError as exc:
         emit_content_error(exc.code, exc.field, exc.detail, as_json)
@@ -465,25 +484,26 @@ def main(argv):
 
     if options["--batch"] is None:
         try:
-            fixture_raw = read_file_bytes(options["--fixture"], MAX_FIXTURE_BYTES, True)
-        except EnvError as exc:
-            write_stderr("error: " + str(exc))
-            return 2
-        try:
             case_value = parse_raw(fixture_raw, MAX_FIXTURE_BYTES)
             if not isinstance(case_value, dict):
                 raise RuleError("invalid_json", "fixture", "fixture case must be object")
             if "fixture" not in case_value:
                 raise RuleError("invalid_json", "fixture", "missing fixture object")
             result = simulate_case(
-                case_value, is_v2, pack_value, compiled, shared_overrides
+                case_value, is_v2, prepared_packs, compiled, shared_overrides
             )
         except RuleError as exc:
             emit_content_error(exc.code, exc.field, exc.detail, as_json)
             return 1
 
         if summary:
-            record = make_record(os.path.basename(options["--fixture"]), case_value, result, check_expect)
+            record = make_record(
+                os.path.basename(options["--fixture"]),
+                case_value,
+                result,
+                check_expect,
+                check_summary=True,
+            )
             write_stdout(emit_summary([record], pack_value, is_v2))
             if not record["ok"]:
                 return 1
@@ -503,21 +523,9 @@ def main(argv):
                 return 1
         return 0
 
-    try:
-        entries = discover_batch_files(options["--batch"])
-    except EnvError as exc:
-        write_stderr("error: " + str(exc))
-        return 2
-    if len(entries) > MAX_BATCH_CASES:
-        write_stderr(
-            "error: batch has %d cases, exceeds limit %d"
-            % (len(entries), MAX_BATCH_CASES)
-        )
-        return 2
-
     records = []
     failed = 0
-    for rel_name, full_path in entries:
+    for rel_name, full_path in batch_entries:
         try:
             case_value = parse_case_file(full_path)
         except EnvError as exc:
@@ -542,7 +550,7 @@ def main(argv):
             continue
         try:
             result = simulate_case(
-                case_value, is_v2, pack_value, compiled, shared_overrides
+                case_value, is_v2, prepared_packs, compiled, shared_overrides
             )
         except RuleError as exc:
             record = {
@@ -561,7 +569,9 @@ def main(argv):
             records.append(record)
             failed += 1
             continue
-        record = make_record(rel_name, case_value, result, check_expect)
+        record = make_record(
+            rel_name, case_value, result, check_expect, check_summary=summary
+        )
         if not record["ok"]:
             failed += 1
         records.append(record)
