@@ -52,7 +52,7 @@ sha256sum -c SHA256SUMS
 ### 规则作者 Skill
 
 ```text
-请先阅读并使用 R星规则作者 Skill（SKILL.md），只用合成数据为我制作一个 App 的规则包。只问我 App 包名、页面/场景和方式（a11y/notice/ocr）这三件事，不要问我要旧版还是新版；复制最接近的模板写成 work/pack.v2.json，缺样本时用 make_fixture.py 生成最小正反例并标注“待真机验证”，然后运行 validate_rule_pack.py --all-errors --lint --human 和 simulate_rule_pack.py --batch --summary，最后用中文给出文件位置、覆盖表和 App 导入路径。不要把任何真实账单、截图、商户或账户信息写入文件或发送给云端。
+请先阅读并使用 R星规则作者 Skill（SKILL.md），只用合成数据为我制作一个 App 的规则包。只问我 App 包名、页面/场景和方式（a11y/notice/ocr）这三件事，不要问我要旧版还是新版；复制最接近的模板写成 work/pack.v2.json，缺样本时按选定方式用 make_fixture.py 分别生成正例（--expect matched）和反例（--expect no_match）并标注“待真机验证”，然后运行 validate_rule_pack.py --all-errors --lint --human 和 simulate_rule_pack.py --batch --summary，最后用中文给出文件位置、覆盖表和 App 导入路径。不要把任何真实账单、截图、商户或账户信息写入文件或发送给云端。
 ```
 
 ### 账单转换 Skill
@@ -74,7 +74,7 @@ sha256sum -c SHA256SUMS
 ### 需要准备什么
 
 - **账单转换 Skill**：要转换的源账单文件（CSV / XLSX，或含图的外部 ZIP）、目标账本的严格 JSON 上下文（`rstar-book-context.v1`，格式见包内 `references/book-context-v1.md`，模板 `templates/book-context.v1.json`，可用 `scripts/make_book_context.py` 本地向导生成）。统一包新命令使用 `--context`，旧表格/photo/账户初始化校验命令使用 `--ledger-context`，缺 context 都直接失败。统一新流程先只读运行 `inspect_source.py`，审阅 `ledger-package.mapping.draft.json` 与可选 `ledger-package.accounts.draft.json`，在本地 TTY 运行 `safe_convert.py confirm-package` 输入 `CONFIRM`，再 `build_ledger_package.py`、`validate_ledger_package.py`、`safe_convert.py verify-package`；详见 [统一包规范](../import/ledger-package-v1.md)。旧图文包兼容流程仍需要图片目录和固定 3 列映射模板（`templates/photo-mapping-template.csv`：`数据行号,图片路径,顺序`），详见 [账单转换 Skill 图文包流程](../../skills/rstar-ledger-converter/references/photo-workflow.md)、[photo-package-v1 规范](../import/photo-package-v1.md) 与 [photo-package-v2 规范](../import/photo-package-v2.md)（v2 中 `数据行号` 含退款行占号，仅 `普通` 行可挂图，指向退款行报 `photo_row_not_allowed`）。v2 文件按 [standard-ledger-v2 规范](../import/standard-ledger-v2.md) 校验，`h1:` 导入键由 `scripts/import_key.py` 生成/校验/报告。账户初始化清单使用模板 `templates/rstar-account-init-v1.csv` 与 `scripts/validate_account_init.py`，规范见 [rstar-account-init-v1](../import/rstar-account-init-v1.md)。
-- **规则作者 Skill**：App 包名、页面/场景和方式；优先用脱敏或合成文本，缺样本时用 `make_fixture.py` 生成最小正反例，不必先采真机证据。
+- **规则作者 Skill**：App 包名、页面/场景和方式；优先用脱敏或合成文本，缺样本时用 `make_fixture.py` 分别生成最小正例（`--expect matched`）与反例（`--expect no_match`），不必先采真机证据。
 
 ### 用包内合成示例试用（不用自己的数据）
 

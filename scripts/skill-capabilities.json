@@ -9,7 +9,7 @@
       "capabilities": [
         "规则包 schema 2 严格 JSON 校验、--all-errors 多错收集、--human 中文错误与 --lint 静态提示",
         "a11y/notice/ocr 合成 fixture 模拟（--batch 批量、--summary 中文覆盖表、--check-expect 期望核对）",
-        "make_fixture.py 生成最小合成样本与本地确定性 ZIP 打包"
+        "make_fixture.py 生成最小合成样本（a11y/notice/ocr，可用 --expect 指定正例或反例）"
       ],
       "limitations": [
         "只用测试设备与合成数据，不接触真实账单、截图、令牌或真实订单号",

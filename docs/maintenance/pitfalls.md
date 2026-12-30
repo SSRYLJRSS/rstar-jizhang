@@ -288,7 +288,9 @@ bash scripts/check-rule-skill.sh
   缺失清单过滤后重跑 `self_test.py`（并验证损坏 md/错误摘要负例）防回归。`LICENSE` 仍保存在 GitHub 仓库并在
   `SKILL.md` frontmatter 声明 `license: LicenseRef-MITNC-1.0`。当时 SkillHub 页面/CLI 版本默认取上传表单
   `1.0.0`、owner 导入/重传时手动改版本的要求已随停用 SkillHub 作废，不再执行；当前转换 Skill 为 `2.0.0`、
-  规则作者为 `2.0.0`。
+  规则作者为 `2.0.0`。以上清单是 SkillHub 实测时的历史记录；规则作者 Skill 2.0.0 起包内不再保留
+  `rule-pack-v1`、v1 文档/模板或 Android lab，只保留纯 v2（`v2/rule-pack-v2.md`/`.sha256`、5 篇
+  references 与 4 个 v2 模板）。
 
 ## 9. 带图片账单包 photo-package-v1 工具（item 79-A）
 

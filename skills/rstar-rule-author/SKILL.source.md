@@ -1,6 +1,6 @@
 ---
 name: rstar-rule-author
-description: "按冻结的 rule-pack-v2 规范编写、校验、模拟并本地打包 R星记账规则包（规则包 schema 2 严格 JSON 校验、--all-errors 多错收集、--human 中文错误与 --lint 静态提示；a11y/notice/ocr 合成 fixture 模拟（--batch 批量、--summary 中文覆盖表、--check-expect 期望核对）；make_fixture.py 生成最小合成样本与本地确定性 ZIP 打包）。仅使用测试设备与合成数据，不接触真实账单、截图或令牌；离线 Python 3.8+ 零依赖脚本，不自动安装或调用 adb。Use when authoring or updating a rule pack, checking strict JSON validation errors, simulating a11y/notice/OCR rules with synthetic fixtures, or troubleshooting rule imports and updates."
+description: "按冻结的 rule-pack-v2 规范编写、校验、模拟 R星记账规则包（规则包 schema 2 严格 JSON 校验、--all-errors 多错收集、--human 中文错误与 --lint 静态提示；a11y/notice/ocr 合成 fixture 模拟（--batch 批量、--summary 中文覆盖表、--check-expect 期望核对）；make_fixture.py 生成最小合成样本（a11y/notice/ocr，可用 --expect 指定正例或反例））。仅使用测试设备与合成数据，不接触真实账单、截图或令牌；离线 Python 3.8+ 零依赖脚本，不自动安装或调用 adb。Use when authoring or updating a rule pack, checking strict JSON validation errors, simulating a11y/notice/OCR rules with synthetic fixtures, or troubleshooting rule imports and updates."
 compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；可选真机采样由用户在终端只读执行 adb（Skill 脚本不调用）。"
 ---
 
@@ -28,19 +28,23 @@ compatibility: "Python 3.8+ 标准库，零第三方依赖、零联网；可选�
 
 - 任意第三方 App 最小起步：`v2-minimal-custom-app.json`
 - 支付宝 + 微信最小起步：`v2-alipay-wechat-minimal.json`
-- 同一应用的 a11y / notice / ocr 三种方式：`v2-three-modes.json`
+- 支付宝 a11y + 微信 notice / ocr（两 App 三方式，OCR 示例带 `8.0.` 版本条件，`--lint` 会提示补通用兜底）：`v2-three-modes.json`
 - 多版本适配（版本条件 + 通用兜底）：`v2-multi-version.json`
 
 ### 第 2 步：收最小样本
 
 优先让用户粘贴脱敏或合成的页面文本、通知文本、OCR 文本行；不要索要真实截图或账单。
-没有样本时，用 `make_fixture.py` 生成最小“1 正 + 1 负”合成样例：
+没有样本时，按第 1 步选定的方式用 `make_fixture.py` 分别生成正例与反例（两条命令各写一个文件）：
+省略 `--text` 时用该方式的默认合成文本，反例用 `--expect no_match` 配一段不会命中的文本。下面是 `a11y` 示例：
 
 ```sh
-python3 scripts/make_fixture.py --mode a11y --package com.example.pay --out work/fixtures/pay-success.a11y.case.json --expect matched --amount 12.34
-python3 scripts/make_fixture.py --mode notice --package com.example.pay --out work/fixtures/pay-notice.notice.case.json --expect matched --amount 12.34
-python3 scripts/make_fixture.py --mode ocr --package com.example.pay --out work/fixtures/pay-detail.ocr.case.json --expect matched --amount 12.34
+python3 scripts/make_fixture.py --mode a11y --package com.example.pay --out work/fixtures/pay-success.a11y.case.json --expect matched
+python3 scripts/make_fixture.py --mode a11y --package com.example.pay --out work/fixtures/pay-reject.a11y.case.json --expect no_match --text 支付失败
 ```
+
+选 `notice`/`ocr` 时把 `--mode` 换成对应方式，并让规则/样本的文本与该方式的默认文本或 `--text` 一致；
+需要一个规则包同时覆盖三种方式时从 `templates/v2-three-modes.json` 起步（支付宝 a11y + 微信 notice/ocr），
+样本的包名、文本按该模板的 `when`/`examples` 生成。
 
 造出来的样例是合成推测，不是真机结论：交付时把尚未在真机确认的样本与规则标成
 「待真机验证」。可选真机只读采样见 `references/device-sampling-optional.md`，不在主流程里。
@@ -134,7 +138,7 @@ python3 scripts/simulate_rule_pack.py --pack work/pack.v2.json --batch work/fixt
 ## 能力与边界
 
 - 支持来源：用户粘贴的脱敏或合成文本 + 本地合成 fixture（可选测试设备只读采样由用户终端执行；Skill 脚本不调用 adb）。
-- 能力：规则包 schema 2 严格 JSON 校验、--all-errors 多错收集、--human 中文错误与 --lint 静态提示；a11y/notice/ocr 合成 fixture 模拟（--batch 批量、--summary 中文覆盖表、--check-expect 期望核对）；make_fixture.py 生成最小合成样本与本地确定性 ZIP 打包。
+- 能力：规则包 schema 2 严格 JSON 校验、--all-errors 多错收集、--human 中文错误与 --lint 静态提示；a11y/notice/ocr 合成 fixture 模拟（--batch 批量、--summary 中文覆盖表、--check-expect 期望核对）；make_fixture.py 生成最小合成样本（a11y/notice/ocr，可用 --expect 指定正例或反例）。
 - 限制：只用测试设备与合成数据，不接触真实账单、截图、令牌或真实订单号；零依赖、零联网、不自动安装软件或调用 adb；只接受冻结的 schema 2 字段与内核，不接受旧版规则包；对外发布须仓库 owner 明确请求。
 
 ## 维护者

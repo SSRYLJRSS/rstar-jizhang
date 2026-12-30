@@ -489,7 +489,7 @@ def render_description(skill_key, manifest):
     if skill_key == "rule-author":
         caps = "；".join(row["capabilities"])
         return (
-            "按冻结的 rule-pack-v2 规范编写、校验、模拟并本地打包 R星记账规则包（"
+            "按冻结的 rule-pack-v2 规范编写、校验、模拟 R星记账规则包（"
             + caps
             + "）。仅使用测试设备与合成数据，不接触真实账单、截图或令牌；"
             "离线 Python 3.8+ 零依赖脚本，不自动安装或调用 adb。"

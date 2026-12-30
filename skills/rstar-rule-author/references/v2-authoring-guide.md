@@ -146,7 +146,7 @@ Skill 自带 4 个纯 v2 模板，复制最接近的一个为 `work/pack.v2.json
 ## 6. 校验与模拟
 
 以下命令在**解压后的 Skill 根**执行（仓库根运行时把脚本路径换成 `skills/rstar-rule-author/scripts/...`，
-并保留 `--root .`）：
+命令参数不变）：
 
 ```sh
 python3 scripts/validate_rule_pack.py work/pack.v2.json --all-errors --lint --human

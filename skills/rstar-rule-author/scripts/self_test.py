@@ -687,7 +687,7 @@ def run_v2_examples_and_skill_assets(root, kind):
         )
     except OSError:
         fail_and_exit("v2-templates: directory_missing")
-    if len(template_names) < 2:
+    if len(template_names) < 4:
         fail_and_exit("v2-templates: case_count_below_floor")
     template_packs = {}
     for name in template_names:
@@ -1154,6 +1154,20 @@ def assert_tool_layer_self_tests():
             if code == 0:
                 fail_and_exit("tool-layer: make_fixture must reject " + label)
 
+        code, out, err = _run_cli(
+            simulate_rule_pack,
+            ["--pack", legacy_path, "--fixture", a11y_path, "--json"],
+        )
+        if (
+            code != 1
+            or err != ""
+            or "unsupported_schema" not in out
+            or '"path":"schema"' not in out
+        ):
+            fail_and_exit(
+                "tool-layer: simulate must reject schema 1 as unsupported_schema"
+            )
+
         pack_path = os.path.join(work, "pack.json")
         _tool_write_json(pack_path, _tool_v2_pack())
         code, out, err = _run_cli(
@@ -1389,6 +1403,7 @@ def main(argv):
             write_stderr("usage: self_test.py [--root <dir>] [--v2]")
             return 2
     root, kind = find_root(explicit_root)
+    assert_script_purity()
     assert_builtin_spec_compat(root, kind)
     check_spec_sha(root, kind)
     run_v2_validation_if_present(root, kind)

@@ -8,7 +8,7 @@
       "license": "LicenseRef-MITNC-1.0",
       "homepage": "https://github.com/SSRYLJRSS/rstar-jizhang",
       "tags": ["rstar", "rule-pack", "agent-skill", "automation"],
-      "summary": "按冻结的 rule-pack-v2 规范编写、校验、模拟并本地打包 R星记账规则包；仅用合成数据与测试设备，可选真机采样由用户只读执行 adb。",
+      "summary": "按冻结的 rule-pack-v2 规范编写、校验、模拟 R星记账规则包；仅用合成数据与测试设备，可选真机采样由用户只读执行 adb。",
       "skillDir": "skills/rstar-rule-author",
       "entry": "SKILL.md",
       "file": "rstar-rule-author-skill-2.0.0.zip"

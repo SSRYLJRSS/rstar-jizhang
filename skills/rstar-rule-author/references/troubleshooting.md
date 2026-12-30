@@ -12,7 +12,7 @@
 |---|---|---|---|
 | `validate_rule_pack.py <path> [--json] [--human] [--lint] [--all-errors]` | 合法（`--json` 输出 `{"ok":true}`；加 `--lint` 输出 `{"ok":true,"warnings":[...]}`；`--lint` 只做静态提示） | 内容非法（`file_too_large`、`invalid_utf8`、JSON5、压缩魔数、严格 JSON/schema/字段错误、旧版 `schema: 1` 报 `unsupported_schema`） | 环境/用法错（缺参、未知参数含已移除的 `--schema`、`--human` 与 `--json` 同时使用、路径不存在、不可读、目录） |
 | `simulate_rule_pack.py --pack <file> (--fixture <file> \| --batch <dir\|file>) [--overrides <file>] [--json] [--check-expect] [--summary]` | 模拟完成（含合法无命中：`draft:null` + `reason`） | 内容非法（pack 超限/坏 UTF-8/编译失败；fixture 或 overrides 坏 JSON/形状错；`--check-expect` 期望不符） | 参数/IO/路径/目录错误；fixture 或 overrides 文件 >2 MiB；批量超过 500 例 |
-| `make_fixture.py --mode <a11y\|notice\|ocr> --package <pkg> --out <file> [--expect <matched\|no_match>] [--amount <元>]` | 写出最小合成 `.case.json` | 生成内容不合法或参数取值不合法 | 参数/IO/路径错误 |
+| `make_fixture.py --mode <a11y\|notice\|ocr> --package <pkg> --out <file\|-> [--expect <matched\|no_match>] [--text <text>]... [--scene <scene-id>] [--version-name <s>] [--version-code <int>]` | 写出最小合成 `.case.json` | 生成内容不合法或参数取值不合法 | 参数/IO/路径错误 |
 | `self_test.py [--root <dir>] [--v2]` | 规范 sha、纯 v2 向量、示例、模板与合成 fixture、工具层自测全部通过，输出一行 `PASS`（`--v2` 为兼容别名，输出相同） | 任一断言失败 | 参数错误或找不到仓库根 / Skill 根 |
 
 - validate/simulate 的错误输出不含绝对路径、输入原文、完整 URL 或 token；`--json` 时 validate 错误形状为
@@ -33,14 +33,19 @@
 | `json5_unsupported` | 出现注释、单引号字符串/键、无引号键或尾逗号 | 改成严格 JSON：双引号、无注释、无尾逗号 |
 | `invalid_json` | 严格 JSON 语法/限额、字段类型/必填/长度/枚举/模板静态语法/数字范围/重复 rule id/重复键/孤立代理/尾垃圾/控制字符 | 看 `errors[0].path` 的首错字段；按规范修正 |
 | `unsupported_schema` | 顶层 `schema` 不是 2（包括旧版 `schema: 1`） | 顶层写 `"schema": 2`，同时写 `"minEngine": 2` |
-| `min_engine_required` | `schema: 2` 但缺 `minEngine` 或小于 2 | 写 `"minEngine": 2` |
-| `min_engine_too_new` | `minEngine > 2` 或负数/非整数 | 写 `"minEngine": 2` |
-| `unsupported_rule_feature` | 未知字段或旧版字段（规则级 `extract`、`activityIds`、`emit.item` 等），按输入顺序首个未知键 | 删除未知键或按 v2 规范改写；未知键扫描先于其它字段错误 |
+| `min_engine_required` | 缺 `minEngine` 或 `minEngine` 为 0/1 | 写 `"minEngine": 2` |
+| `min_engine_too_new` | `minEngine > 2` | 写 `"minEngine": 2` |
+| `unsupported_rule_feature` | 未知字段或旧版字段（规则级 `extract`、`activityIds`、`emit.item` 等），按输入顺序首个未知键 | 删除未知键或按 v2 规范改写；顶层未知键在 `schema == 2` 检查之后、其它顶层字段错误之前扫描 |
 | `invalid_scene` | `scenes` 缺失/空/超限、scene `id` 非法/重复、rule 引用未声明或跨 App 的 scene | 在本 App 显式声明被引用的 scene；id 仅 `[A-Za-z0-9_.:-]{1,128}` 且整包唯一 |
 | `too_many_rules` | App 数 >50 或包内总规则数 >200 | 拆分规则包或合并规则 |
 
-校验顺序与首错：顶层先判 `schema == 2`，再按输入顺序扫描未知键，再按固定字段顺序短路。
-常见首错：未知顶层键先于缺 `schema`；`apps` 先于 `updateUrl`；`apps[0].name` 先于 `apps[1]`。
+校验顺序与首错：顶层先判 `schema == 2`（缺 `schema` 报 `invalid_json@schema`，非 2 报
+`unsupported_schema@schema`），再按输入顺序扫描顶层未知键（`unsupported_rule_feature`），
+然后按固定字段顺序短路：`id` → `name` → `version` → `minEngine` → `defs` → `apps` →
+`updateUrl` → `checkUpdateUrl` → `author` → `supportUri`。
+因此未知顶层键先于缺 `apps`，`apps` 先于 `updateUrl`，`apps[0]` 先于 `apps[1]`。
+`minEngine` 负数/非整数报 `invalid_json`（`minEngine must be non-negative` / `expected integer`），
+仅大于 2 才报 `min_engine_too_new`。
 
 ## 模拟结果中的 `reason` 与 OCR 8/10 区别
 
@@ -93,8 +98,8 @@
 
 ## 合成样本与待真机验证
 
-- 先用 `make_fixture.py` 生成最小“1 正 + 1 负”合成样例；它只是合成推测，交付时对尚未真机确认的内容标
-  「待真机验证」。
+- 先用 `make_fixture.py` 分别生成最小正例（`--expect matched`）与反例（`--expect no_match`，配一段不会
+  命中的 `--text`）；它只是合成推测，交付时对尚未真机确认的内容标「待真机验证」。
 - 不把真实账单、截图、商户、订单号、账户或令牌写入规则、示例或对话。
 - 不需要先搭 AVD 或拉全量 golden；可选真机只读采样步骤见
   [device-sampling-optional.md](device-sampling-optional.md)。
