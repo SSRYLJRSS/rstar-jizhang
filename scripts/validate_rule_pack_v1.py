@@ -139,7 +139,7 @@ HUMAN_USAGE_ERRORS = {
     "unknown option": "存在未知选项",
     "invalid --schema option": "--schema 选项不完整或重复",
     "duplicate --schema option": "重复指定了 --schema",
-    "--schema must be 1 or 2": "--schema 只能是 1 或 2",
+    "--schema must be 1": "--schema 只能是 1",
     "--human and --json are mutually exclusive": "--human 与 --json 不能同时使用",
 }
 
@@ -165,60 +165,6 @@ def write_stderr(text):
 def error_object(code, field, detail):
     path_value = field if field not in (None, "") else None
     return {"code": code, "path": path_value, "detail": detail}
-
-
-def parse_args(argv):
-    options = {
-        "path": None,
-        "schema": None,
-        "json": False,
-        "human": False,
-        "lint": False,
-        "all_errors": False,
-    }
-    index = 0
-    while index < len(argv):
-        arg = argv[index]
-        if arg == "--json":
-            options["json"] = True
-            index += 1
-        elif arg == "--human":
-            options["human"] = True
-            index += 1
-        elif arg == "--lint":
-            options["lint"] = True
-            index += 1
-        elif arg == "--all-errors":
-            options["all_errors"] = True
-            index += 1
-        elif arg == "--schema":
-            if index + 1 >= len(argv) or options["schema"] is not None:
-                return options, "invalid --schema option"
-            val = argv[index + 1]
-            if val not in ("1", "2"):
-                return options, "--schema must be 1 or 2"
-            options["schema"] = int(val)
-            index += 2
-        elif arg.startswith("--schema="):
-            if options["schema"] is not None:
-                return options, "duplicate --schema option"
-            val = arg[len("--schema=") :]
-            if val not in ("1", "2"):
-                return options, "--schema must be 1 or 2"
-            options["schema"] = int(val)
-            index += 1
-        elif arg.startswith("-"):
-            return options, "unknown option"
-        elif options["path"] is None:
-            options["path"] = arg
-            index += 1
-        else:
-            return options, "too many paths"
-    if options["path"] is None:
-        return options, "missing path"
-    if options["json"] and options["human"]:
-        return options, "--human and --json are mutually exclusive"
-    return options, None
 
 
 def human_detail_text(code, detail):
@@ -297,6 +243,7 @@ def emit_human_success(warnings):
 def parse_args(argv):
     options = {
         "path": None,
+        "schema": None,
         "json": False,
         "human": False,
         "lint": False,
@@ -316,14 +263,18 @@ def parse_args(argv):
         elif arg == "--all-errors":
             index += 1
         elif arg == "--schema":
-            if index + 1 >= len(argv):
+            if index + 1 >= len(argv) or options["schema"] is not None:
                 return options, "invalid --schema option"
             if argv[index + 1] != "1":
                 return options, "--schema must be 1"
+            options["schema"] = 1
             index += 2
         elif arg.startswith("--schema="):
+            if options["schema"] is not None:
+                return options, "duplicate --schema option"
             if arg[len("--schema=") :] != "1":
                 return options, "--schema must be 1"
+            options["schema"] = 1
             index += 1
         elif arg.startswith("-"):
             return options, "unknown option"
