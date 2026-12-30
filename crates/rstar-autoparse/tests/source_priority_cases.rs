@@ -175,7 +175,8 @@ fn source_priority_lookup_and_order_cases() {
                 json.push_str(id);
                 json.push_str("\",\"version\":1,\"minEngine\":2,\"apps\":[{\"packageNames\":[\"");
                 json.push_str(covers);
-                json.push_str("\"],\"scenes\":[{\"id\":\"s1\",\"name\":\"S\"}],\"rules\":[{\"id\":\"r1\",\"mode\":\"a11y\",\"scene\":\"s1\",\"when\":{},\"steps\":[{\"op\":\"transform\",\"as\":\"amtText\",\"source\":\"literal\",\"value\":\"1.00\",\"ops\":[{\"op\":\"trim\"}]},{\"op\":\"extract\",\"as\":\"amt\",\"source\":\"value:amtText\",\"kind\":\"decimal\",\"required\":true}],\"emit\":{\"type\":\"expense\",\"amount\":\"{amt}\"}}]}]}");                let parsed = v1json::parse_raw(json.as_bytes(), 1024 * 1024).unwrap();
+                json.push_str("\"],\"scenes\":[{\"id\":\"s1\",\"name\":\"S\"}],\"rules\":[{\"id\":\"r1\",\"mode\":\"a11y\",\"scene\":\"s1\",\"when\":{},\"steps\":[{\"op\":\"transform\",\"as\":\"amtText\",\"source\":\"literal\",\"value\":\"1.00\",\"ops\":[{\"op\":\"trim\"}]},{\"op\":\"extract\",\"as\":\"amt\",\"source\":\"value:amtText\",\"kind\":\"decimal\",\"required\":true}],\"emit\":{\"type\":\"expense\",\"amount\":\"{amt}\"}}]}]}");
+                let parsed = v1json::parse_raw(json.as_bytes(), 1024 * 1024).unwrap();
                 v2compile::compile_v2_pack(&parsed).unwrap()
             })
             .collect();

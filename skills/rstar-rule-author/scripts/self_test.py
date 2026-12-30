@@ -1613,23 +1613,24 @@ def run_v2_validation_if_present(root, kind):
                     "v2-validation " + cid + ": field expected=" + str(exp_field) + " actual=" + str(actual_field)
                 )
     p1_path = os.path.join(v2_dir, "test-vectors", "p1-package-spec-cases.json")
-    if os.path.isfile(p1_path):
-        try:
-            with open(p1_path, "rb") as handle:
-                p1_doc = json.loads(handle.read().decode("utf-8"))
-        except Exception:
-            fail_and_exit("v2-p1-package: vector_unreadable")
-        p1_cases = p1_doc.get("cases")
-        if not isinstance(p1_cases, list) or len(p1_cases) != 18:
-            fail_and_exit("v2-p1-package: case_count")
-        for case in p1_cases:
-            cid = case.get("id")
-            spec = case.get("spec")
-            if is_allowed_v2_pkg_spec(spec) != case.get("base"):
-                fail_and_exit("v2-p1-package " + str(cid) + ": base")
-            for mode in ("a11y", "notice", "ocr"):
-                if is_allowed_v2_pkg_spec_for_mode(spec, mode) != case.get(mode):
-                    fail_and_exit("v2-p1-package " + str(cid) + ": " + mode)
+    if not os.path.isfile(p1_path):
+        fail_and_exit("v2-p1-package: vector_missing")
+    try:
+        with open(p1_path, "rb") as handle:
+            p1_doc = json.loads(handle.read().decode("utf-8"))
+    except Exception:
+        fail_and_exit("v2-p1-package: vector_unreadable")
+    p1_cases = p1_doc.get("cases")
+    if not isinstance(p1_cases, list) or len(p1_cases) != 18:
+        fail_and_exit("v2-p1-package: case_count")
+    for case in p1_cases:
+        cid = case.get("id")
+        spec = case.get("spec")
+        if is_allowed_v2_pkg_spec(spec) != case.get("base"):
+            fail_and_exit("v2-p1-package " + str(cid) + ": base")
+        for mode in ("a11y", "notice", "ocr"):
+            if is_allowed_v2_pkg_spec_for_mode(spec, mode) != case.get(mode):
+                fail_and_exit("v2-p1-package " + str(cid) + ": " + mode)
     limit_raw = _v2_package_limit_raw
     try:
         compile_v2_pack(parse_raw(limit_raw(100), MAX_JSON_BYTES))
@@ -1642,6 +1643,23 @@ def run_v2_validation_if_present(root, kind):
             fail_and_exit("v2-package-limit: 101 wrong error")
     else:
         fail_and_exit("v2-package-limit: 101 accepted")
+    try:
+        compile_v2_pack(parse_raw(_v2_mode_prefix_raw("example.a11y.prefix", ("a11y",)), MAX_JSON_BYTES))
+    except RuleError:
+        fail_and_exit("v2-mixed-mode: a11y prefix rejected")
+    for second_mode in ("notice", "ocr"):
+        try:
+            compile_v2_pack(
+                parse_raw(
+                    _v2_mode_prefix_raw("example.mixed." + second_mode, ("a11y", second_mode)),
+                    MAX_JSON_BYTES,
+                )
+            )
+        except RuleError as exc:
+            if exc.code != "invalid_json" or exc.field != "apps[0].packageNames":
+                fail_and_exit("v2-mixed-mode " + second_mode + ": wrong error")
+        else:
+            fail_and_exit("v2-mixed-mode " + second_mode + ": accepted")
     return (v2_digest, len(cases))
 
 
@@ -1664,6 +1682,25 @@ def _v2_package_limit_raw(count):
     return (
         '{"schema":2,"id":"example.package.limit","name":"P","version":1,'
         '"minEngine":2,"apps":[%s]}' % ",".join(apps)
+    ).encode("utf-8")
+
+
+def _v2_mode_prefix_raw(pack_id, modes):
+    rules = []
+    for index, mode in enumerate(modes):
+        emit = (
+            '"type":"expense","currency":"CNY","timeFallback":"reject","empty":true'
+            if mode == "ocr"
+            else '"type":"expense","empty":true'
+        )
+        rules.append(
+            '{"id":"rule%d","mode":"%s","scene":"scene0","when":{},"steps":[],'
+            '"emit":{%s}}' % (index, mode, emit)
+        )
+    return (
+        '{"schema":2,"id":"%s","name":"P","version":1,"minEngine":2,'
+        '"apps":[{"packageNames":["com.example."],"scenes":[{"id":"scene0","name":"S"}],'
+        '"rules":[%s]}]}' % (pack_id, ",".join(rules))
     ).encode("utf-8")
 
 

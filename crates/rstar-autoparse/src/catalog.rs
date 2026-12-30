@@ -1,8 +1,9 @@
 //! 规则目录（ADR-0082）：规则/包名事实、活跃采集集合、稳定场景与方式。
 //!
-//! 本模块是纯数据、零 IO、零用户文案。`CANONICAL_APPS` 只描述规则支持的应用与包名
-//! 事实；「是否正在采集」由 `ACTIVE_WATCHED_APPS` / `BUILTIN_OCR_PACKAGES` 单独定义，
-//! 不从全表推导。场景名只放 l10n 键（`name_key`），中文/英文文案在 Dart l10n。
+//! 本模块是纯数据、零 IO、零用户文案。`CANONICAL_APPS` 描述官方核心应用的场景与
+//! canonical 包名事实（第三方 App 经 P1 护栏进入 v2 规则包）；「是否正在采集」由
+//! `ACTIVE_WATCHED_APPS` / `BUILTIN_OCR_PACKAGES` 单独定义，不从全表推导。场景名只放
+//! l10n 键（`name_key`），中文/英文文案在 Dart l10n。
 
 /// 规则域方式名（`a11y` / `notice` / `ocr`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

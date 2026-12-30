@@ -1,8 +1,8 @@
 //! 规则包 v2（`schema: 2`、`minEngine: 2`）静态 Schema 常量、类型表示与校验辅助。
 //!
 //! 规范唯一事实源：`docs/rules/v2/rule-pack-v2.md`（冻结）。
-//! 本模块零 IO、零 regex、零浮点；仅承载共享白名单、固定字段顺序表、`ISO_4217_ACTIVE`、
-//! `CANONICAL_APPS` 包名校验、模板文法与变量路径解析等静态基础设施。
+//! 本模块零 IO、零 regex、零浮点；仅承载固定字段顺序表、`ISO_4217_ACTIVE`、`CANONICAL_APPS`
+//! 与 P1 全 App 包名护栏、模板文法与变量路径解析等静态基础设施。
 
 use crate::catalog::{self, RuleMode};
 use crate::rule_common::RuleError;

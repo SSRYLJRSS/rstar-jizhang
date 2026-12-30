@@ -158,6 +158,46 @@ fn v2_unique_package_spec_limit_is_100() {
     assert_eq!(err.field.as_deref(), Some("apps"));
 }
 
+fn mode_prefix_pack_json(pack_id: &str, modes: &[&str]) -> String {
+    let rules: Vec<String> = modes
+        .iter()
+        .enumerate()
+        .map(|(index, mode)| {
+            let emit = if *mode == "ocr" {
+                r#"{"type":"expense","currency":"CNY","timeFallback":"reject","empty":true}"#
+            } else {
+                r#"{"type":"expense","empty":true}"#
+            };
+            format!(
+                r#"{{"id":"rule{index}","mode":"{mode}","scene":"scene0","when":{{}},"steps":[],"emit":{emit}}}"#
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"schema":2,"id":"{pack_id}","name":"P","version":1,"minEngine":2,"apps":[{{"packageNames":["com.example."],"scenes":[{{"id":"scene0","name":"S"}}],"rules":[{}]}}]}}"#,
+        rules.join(",")
+    )
+}
+
+#[test]
+fn v2_mixed_mode_noncanonical_prefix_rejected() {
+    let a11y_only =
+        v1json::parse(&mode_prefix_pack_json("example.a11y.prefix", &["a11y"])).unwrap();
+    assert!(v2compile::compile_v2_pack(&a11y_only).is_ok());
+
+    for second in ["notice", "ocr"] {
+        let mixed =
+            v1json::parse(&mode_prefix_pack_json("example.mixed", &["a11y", second])).unwrap();
+        let err = v2compile::compile_v2_pack(&mixed).unwrap_err();
+        assert_eq!(err.code, "invalid_json", "second={second}");
+        assert_eq!(
+            err.field.as_deref(),
+            Some("apps[0].packageNames"),
+            "second={second}"
+        );
+    }
+}
+
 #[test]
 fn v2_validation_shared_vectors_and_examples() {
     let root = repo_root();

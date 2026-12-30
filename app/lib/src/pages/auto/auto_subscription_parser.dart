@@ -261,13 +261,6 @@ bool _isAsciiAlnum(int c) =>
 /// v2 封套校验：只覆盖顶层固定字段顺序与 apps/scenes/rules 形状/计数，语义静态校验
 /// （原语字段、P1 包名护栏、`sourcePolicy`、`defs` DAG 等）由 Rust `compile_v2_pack` 负责。
 ParsedPack _validateV2Envelope(Map<String, dynamic> root, List<int> bytes) {
-  _checkNoControls(root, '');
-
-  if (!root.containsKey('schema')) _err('invalid_json', 'schema');
-  final schema = root['schema'];
-  if (!strictJsonIsMathInteger(schema)) _err('invalid_json', 'schema');
-  if (schema is! int) _err('invalid_json', 'schema');
-  if (schema != 2) _err('unsupported_schema', 'schema');
   _checkUnknownKeys(root, _v2TopKeys, '');
 
   if (!root.containsKey('id')) _err('invalid_json', 'id');

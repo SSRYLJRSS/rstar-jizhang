@@ -15,9 +15,11 @@ v2 不使用 v1 的顶层 `extract` 对象或规则内 `extract`/`emit` 模板�
   `min_engine_too_new`。
 - 维护已冻结的 v1 规则时，继续按 [rule-pack-v1.md](../../../docs/rules/rule-pack-v1.md) 与该版本的
   样例/教程操作，不把 v1 字节改成 v2。
-- v2 的 `apps[].packageNames` 必须使用规范 §9.1 `CANONICAL_APPS` 中的包名或前缀
-  （例如 `com.tencent.mm`、`com.eg.android.AlipayGphone`、`com.unionpay`）；示例中的 id、文本、商户、
-  金额、订单号一律使用合成数据。
+- v2 的 `apps[].packageNames` 按规范 §9.1 P1 护栏放行全部第三方 App：`a11y` 允许非 canonical 的
+  2+ 段前缀，`notice`/`ocr` 的非 canonical 只允许精确包名；仍禁自家包 `com.cxincx.rstar` 及其祖先/子包、
+  系统 UI/输入法（如 `com.android.` 前缀或含 `systemui`/`inputmethod`）与吞并 canonical 的前缀
+  （如 `com.tencent.`、`com.eg.`）。`com.tencent.mm`、`com.eg.android.AlipayGphone`、`com.unionpay`、
+  `com.android.vending` 等合法；示例中的 id、文本、商户、金额、订单号一律使用合成数据。
 
 ## 2. v2 的最小结构
 

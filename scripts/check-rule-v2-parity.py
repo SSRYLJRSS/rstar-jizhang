@@ -5,7 +5,7 @@ Supports `--validation` (V2-1), `--simulate` (V2-2 I7) and `--all`.
 `--validation` runs `cargo test -p rstar-autoparse --test v2_validation` with
 `RSTAR_V2_PARITY_DUMP`, runs the independent Python validator in
 `skills/rstar-rule-author/scripts/`, and asserts exact parity on
-`(ok, code, field)` across every vector case (including legacy v1 rejections).
+`(ok, code, field)` across every v2 vector case.
 `--simulate` runs `cargo test -p rstar-autoparse v2_simulate_parity` with
 `RSTAR_V2_SIM_PARITY_DUMP` and asserts strict `expect == Rust == Python`
 equality on every simulate vector.

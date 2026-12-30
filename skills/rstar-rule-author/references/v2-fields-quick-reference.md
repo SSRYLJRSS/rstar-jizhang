@@ -15,7 +15,9 @@
 | `emit` | `type → amount → currency → time → timeFallback → merchant → note → accountFrom → accountTo → orderId → categoryHint → pageKind → sourcePolicy → empty → fallbacks` |
 
 - `schema` 必须为 `2`，`minEngine` 必须为 `2`；`mode` ∈ `a11y | notice | ocr`。
-- `apps[].packageNames` 必须是规范 §9.1 `CANONICAL_APPS` 中的精确包名/前缀。
+- `apps[].packageNames` 通过规范 §9.1 P1 护栏：`a11y` 允许非 canonical 的 2+ 段前缀，`notice`/`ocr`
+  的非 canonical 仅允许精确包名；仍禁自家包、系统 UI/输入法前缀与吞并 canonical 的前缀。每包去重后
+  最多 100 个唯一 spec。
 - 顶层 `id` 不可用官方保留 id `rstar.official`（官方包由发布流程生成）。
 
 ## Source 与值的类型

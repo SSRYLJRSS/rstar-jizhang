@@ -1256,7 +1256,7 @@
     {
       "id": "v2-schema-1-with-v2-defs",
       "parser": "v2",
-      "description": "新引擎遇 schema:1 混入 defs 报 unsupported_rule_feature",
+      "description": "schema 优先：schema:1 即使混入 v2 顶层键 defs 也在 schema 报 unsupported_schema",
       "sample": {
         "schema": 1,
         "id": "example.v1.probe",
@@ -1451,7 +1451,7 @@
     {
       "id": "v2-order-schema-before-unknown",
       "parser": "v2",
-      "description": "顶层未知键优先于非法 schema",
+      "description": "schema 优先：顶层未知键不改变非法 schema 的 unsupported_schema@schema 首错",
       "sample": {
         "schema": 3,
         "extra": 1,
@@ -1907,7 +1907,7 @@
     {
       "id": "v2-noncanonical-exact-package-accept",
       "parser": "v2",
-      "description": "packageNames 不在 CANONICAL_APPS 拒",
+      "description": "非 canonical 精确包名（P1 a11y 规则）接受",
       "sample": {
         "schema": 2,
         "id": "example.v2.test",

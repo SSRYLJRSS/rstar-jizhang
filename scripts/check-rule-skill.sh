@@ -86,7 +86,7 @@ FROZEN = {
     "v2/test-vectors/README.md": "9ae0322fcccd3be9c61edb25cb44cd853ca27b97092e55cde0e92661aa35a4b7",
     "v2/test-vectors/schema-cases.skeleton.json": "0ab9871968e4272ab5c68d666971bf6c789f5513460b6e4866a01bd859a92f07",
     "v2/test-vectors/simulate-cases.json": "20449bb962cf7df98dd6a02fa7429a8915b0a293a247bfa7682388df7ba2021a",
-    "v2/test-vectors/validation-cases.json": "926287b80bea4eef7f7ebe5e24a189445f4d2e86efc5f2f11c4b94b242fd5ebe",
+    "v2/test-vectors/validation-cases.json": "51e803e3be486c039f50f6700ab719bd2bbf15ddaf8831732b1f528a45e30fb2",
     "v2/test-vectors/p1-package-spec-cases.json": "9a1d5a8a5ccd6e96ac6fe9d21f765bc046659ba81e0f0ca4a14fe3c094f02302",
 }
 
@@ -973,22 +973,28 @@ SELF_PACKED_V2_OUT=$("${PY_CMD[@]}" "$PACKED_ROOT/scripts/self_test.py" --root "
   || fail "打包后 self_test --v2 失败"
 printf '%s\n' "$SELF_PACKED_V2_OUT"
 SELF_PACKED_V2_OUT="$SELF_PACKED_V2_OUT" SELF_PACKED_OUT="$SELF_PACKED_OUT" "${PY_CMD[@]}" - <<'PY' || fail "v2 self_test 摘要与解包校验不一致"
-import os, sys
+import json, os, sys
 
 v1 = os.environ["SELF_PACKED_OUT"].strip().splitlines()
 v2 = os.environ["SELF_PACKED_V2_OUT"].strip().splitlines()
 if len(v2) != len(v1) + 3 or v2[:len(v1)] != v1:
     print("FAIL: packed self_test --v2 must append exactly 3 v2 summary lines")
     sys.exit(1)
+with open(os.path.join("docs", "rules", "v2", "rule-pack-v2.sha256"), encoding="utf-8") as handle:
+    spec_sha = handle.read().split()[0]
+with open(os.path.join("docs", "rules", "v2", "test-vectors", "validation-cases.json"), encoding="utf-8") as handle:
+    validation_cases = len(json.load(handle)["cases"])
+with open(os.path.join("docs", "rules", "v2", "test-vectors", "simulate-cases.json"), encoding="utf-8") as handle:
+    simulate_cases = len(json.load(handle)["cases"])
 expected_v2_extra = [
-    "rule-pack-v2.md sha256: 53044f32a9068148c474cffe6ec5a1dd1256f8c4a3746a7a61794d711903e87d",
-    "v2-validation: 225 cases",
-    "v2-simulate: 202 cases",
+    "rule-pack-v2.md sha256: " + spec_sha,
+    "v2-validation: %d cases" % validation_cases,
+    "v2-simulate: %d cases" % simulate_cases,
 ]
 if v2[len(v1):] != expected_v2_extra:
     print("FAIL: unexpected v2 self_test summary: " + repr(v2[len(v1):]))
     sys.exit(1)
-print("v2 self_test summary lock: ok (225 validation, 202 simulate)")
+print("v2 self_test summary lock: ok (%d validation, %d simulate)" % (validation_cases, simulate_cases))
 PY
 
 # 7) SkillHub 变体（复用同一打包构建，只改生成副本 frontmatter；同时生成确定性 ZIP）。
