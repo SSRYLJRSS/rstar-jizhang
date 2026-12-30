@@ -121,10 +121,7 @@ void main() {
     await tester.pumpWidget(_app(const SettingsPage(showUnfinished: false)));
     await tester.scrollUntilVisible(find.text('Network controls'), 120);
     expect(find.text('Network controls'), findsOneWidget);
-    expect(
-      find.text('Manage network features, including holiday data'),
-      findsOneWidget,
-    );
+    expect(find.text('Manage network features'), findsOneWidget);
 
     await tester.pumpWidget(
       _app(

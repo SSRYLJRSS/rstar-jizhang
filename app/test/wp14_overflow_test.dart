@@ -1764,24 +1764,14 @@ void main() {
       expect(tester.takeException(), isNull, reason: '英文语言弹层');
       expect(find.text('Chinese (Simplified)'), findsOneWidget);
       expect(find.text('English'), findsOneWidget);
-      expect(find.textContaining('Android 13'), findsOneWidget);
+      expect(find.textContaining('Android 13'), findsNothing);
       await _scrollThrough(tester, reason: '英文语言弹层');
     });
 
     testWidgets('320×640 @2.0x 联网控制页（中英，开/关态）不溢出', (tester) async {
       _set320(tester);
-      Widget pageZh() => _app(
-        NetworkControlPage(
-          readHolidayOnline: (String _) async => '1',
-          writeHolidayOnline: (String _, String _) async {},
-        ),
-      );
-      Widget pageEn() => appEn(
-        NetworkControlPage(
-          readHolidayOnline: (String _) async => '1',
-          writeHolidayOnline: (String _, String _) async {},
-        ),
-      );
+      Widget pageZh() => _app(const NetworkControlPage());
+      Widget pageEn() => appEn(const NetworkControlPage());
 
       await tester.pumpWidget(pageZh());
       await _scrollThrough(tester, reason: '联网控制中文开');

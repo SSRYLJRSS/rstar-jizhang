@@ -294,7 +294,7 @@ void main() {
       expect(find.text('语言'), findsOneWidget);
       expect(find.text('简体中文'), findsOneWidget);
 
-      // 打开语言选择弹层：三个选项 + Android 13 边界说明。
+      // 打开语言选择弹层：三个选项，不再附带系统实现说明。
       await tester.scrollUntilVisible(
         find.byKey(settingsLanguageEntryKey),
         200,
@@ -304,7 +304,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('跟随系统'), findsOneWidget);
       expect(find.text('英文'), findsOneWidget);
-      expect(find.textContaining('Android 13'), findsOneWidget);
+      expect(find.textContaining('Android 13'), findsNothing);
 
       await tester.tap(find.byKey(settingsLanguageOptionKey('en')));
       await _settlePersist(tester);

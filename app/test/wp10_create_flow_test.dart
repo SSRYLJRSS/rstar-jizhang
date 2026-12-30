@@ -9,6 +9,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/currency.dart';
+import 'package:rstar_flutter/src/design/components/app_card.dart';
 import 'package:rstar_flutter/src/design/components/key_pad.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/pages/create/calculator_sheet.dart';
@@ -1099,6 +1100,11 @@ void main() {
   testWidgets('A15 按账本默认账户键、CreateSettingsPage 错误处理与 MembersPage 校验重试', (
     tester,
   ) async {
+    tester.view.physicalSize = const Size(1000, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
     // 1. CreatePage 读取 create_default_account_<bookId>。
     final source = _FakeSource(
       configs: <String, String>{createDefaultAccountKeyForBook(1): '2'},
@@ -1143,7 +1149,36 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('默认账户按当前账本单独保存，切换账本互不影响'), findsOneWidget);
+    expect(find.text('默认账户按当前账本单独保存，切换账本互不影响'), findsNothing);
+
+    final segmented = find.byType(SegmentedButton<int>);
+    expect(segmented, findsOneWidget);
+    expect(
+      find.ancestor(of: segmented, matching: find.byType(AppCard)),
+      findsNothing,
+    );
+
+    final resetCard = find.ancestor(
+      of: find.text('「再记一笔」时清空金额'),
+      matching: find.byType(AppCard),
+    );
+    final categoryCard = find.ancestor(
+      of: find.text('常用分类数量'),
+      matching: find.byType(AppCard),
+    );
+    expect(resetCard, findsOneWidget);
+    expect(categoryCard, findsOneWidget);
+    expect(
+      tester.element(resetCard),
+      same(tester.element(categoryCard)),
+      reason: '清空金额与常用分类数量应共处一张 AppCard',
+    );
+
+    expect(find.text('这些备注会与最近备注一起出现在备注弹层中。'), findsNothing);
+    final remarkField = tester.widget<TextField>(find.byType(TextField));
+    expect(remarkField.decoration?.hintText, '备注（选填）');
+    expect(remarkField.decoration?.labelText, isNull);
+
     await tester.tap(find.text('Suica'));
     await tester.pumpAndSettle();
     expect(find.text('保存默认账户设置失败'), findsOneWidget);

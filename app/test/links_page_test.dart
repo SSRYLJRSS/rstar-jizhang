@@ -4,6 +4,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/design/components/empty_state.dart';
 import 'package:rstar_flutter/src/design/components/picker_sheet.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/l10n.dart';
@@ -87,16 +88,17 @@ Widget _host({
 void main() {
   const s = RstarStringsEn();
 
-  testWidgets('空态展示说明、步骤与去明细列表按钮并可跳转', (tester) async {
+  testWidgets('空态只展示 EmptyState 与去明细列表按钮并可跳转', (tester) async {
     await tester.pumpWidget(_host(loadLinks: () async => <DetailLinkDto>[]));
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('linksEmptyGuide')), findsOneWidget);
-    expect(find.text(s.linksIntro), findsOneWidget);
+    expect(find.byType(EmptyState), findsOneWidget);
     expect(find.text(s.noLinks), findsOneWidget);
-    expect(find.text(s.linksStep1), findsOneWidget);
-    expect(find.text(s.linksStep2), findsOneWidget);
-    expect(find.text(s.linksStep3), findsOneWidget);
+    expect(find.text(s.linksIntro), findsNothing);
+    expect(find.text(s.linksStep1), findsNothing);
+    expect(find.text(s.linksStep2), findsNothing);
+    expect(find.text(s.linksStep3), findsNothing);
     expect(find.byKey(const Key('linksGoDetails')), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('linksGoDetails')));
@@ -142,7 +144,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text(s.linksIntro), findsOneWidget);
+    expect(find.text(s.linksIntro), findsNothing);
+    expect(find.byType(EmptyState), findsNothing);
     await tester.tap(find.text('Trip'));
     await tester.pumpAndSettle();
     final sheetFinder = find.byWidgetPredicate((w) => w is PickerSheet);

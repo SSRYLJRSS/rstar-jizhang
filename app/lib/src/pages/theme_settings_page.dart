@@ -199,7 +199,6 @@ class _ThemeSettingsPageState extends State<ThemeSettingsPage> {
                     icon: Icons.view_list_outlined,
                     iconColor: iconColor,
                     title: s.themeDetailStyle,
-                    subtitle: s.themeDetailStyleHint,
                     value: _detailStyleLabel(s, settings.detailListStyle),
                     valueStyle: valueStyle,
                     onTap: () =>
@@ -430,10 +429,6 @@ class _ThemeSettingsPageState extends State<ThemeSettingsPage> {
           icon: Icons.phone_android_outlined,
           iconColor: iconColor,
           title: s.themeFontSizeFollowSystem,
-          subtitle: isSystem
-              ? s.themeFontSizeFollowSystemHint
-              : s.themeFontSizeFixedHint,
-          subtitleMaxLines: 4,
           trailing: Semantics(
             label: s.themeFontSizeFollowSystem,
             child: Tooltip(

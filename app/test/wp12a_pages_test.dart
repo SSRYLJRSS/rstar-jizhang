@@ -143,7 +143,7 @@ void main() {
     expect(source.contains("' 班'"), isFalse);
   });
 
-  testWidgets('SettingsPage：联网控制入口进入联网控制页，旧节假日开关已迁出', (tester) async {
+  testWidgets('SettingsPage：联网控制入口进入联网控制页，两处均无旧节假日开关', (tester) async {
     _tallView(tester, size: const Size(420, 1400));
     await tester.pumpWidget(_app(const SettingsPage(showUnfinished: false)));
     await tester.pumpAndSettle();
@@ -166,7 +166,7 @@ void main() {
     expect(find.byKey(networkMasterSwitchKey), findsOneWidget);
     expect(
       find.byKey(const ValueKey<String>('holiday-online-switch')),
-      findsOneWidget,
+      findsNothing,
     );
   });
 

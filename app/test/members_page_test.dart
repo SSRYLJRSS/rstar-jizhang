@@ -160,7 +160,7 @@ void main() {
     expect(find.text('成员管理'), findsOneWidget);
     expect(find.text('成员仅用于借贷对方'), findsOneWidget);
     expect(find.text('自己'), findsOneWidget);
-    expect(find.text('默认成员（自己）'), findsOneWidget);
+    expect(find.text('默认成员'), findsOneWidget);
     expect(find.text('家人'), findsOneWidget);
   });
 
@@ -180,7 +180,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(harness.updates, <(int, String, bool)>[(1, '本人', true)]);
-    expect(find.text('默认成员（自己）'), findsOneWidget);
+    expect(find.text('默认成员'), findsOneWidget);
+    expect(find.text('自己'), findsNothing);
   });
 
   testWidgets('新建成员：标题 addMember，无默认勾选框且默认提交 isDefault=false（A15）', (

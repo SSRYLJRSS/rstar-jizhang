@@ -1,6 +1,5 @@
 // WP-14/WP-15 B02：五档字体大小滑块、旧键幂等迁移、不叠加系统缩放与主题设置页交互。
 
-import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/main.dart' show buildScaledAppContent;
@@ -573,7 +572,7 @@ void main() {
       expect(disabled.onChanged, isNull);
       expect(disabled.onChangeEnd, isNull);
       expect(_currentLabel(tester), zh.themeFontSizeFollowSystem);
-      expect(find.text(zh.themeFontSizeFollowSystemHint), findsOneWidget);
+      expect(find.text(zh.themeFontSizeFollowSystemHint), findsNothing);
       expect(find.text(zh.themeFontSizeFixedHint), findsNothing);
 
       // 开启时拖动/点击滑块不应改变设置或写库。
@@ -598,7 +597,11 @@ void main() {
         isNotNull,
       );
       expect(_currentLabel(tester), zh.themeFontSizeLarge);
-      expect(find.text(zh.themeFontSizeFixedHint), findsOneWidget);
+      expect(
+        tester.widget<Slider>(find.byKey(_sliderKey)).onChanged,
+        isNotNull,
+      );
+      expect(find.text(zh.themeFontSizeFixedHint), findsNothing);
       expect(find.text(zh.themeFontSizeFollowSystemHint), findsNothing);
     });
 
@@ -743,33 +746,14 @@ void main() {
           findsWidgets,
         );
         final isSystem = testCase.mode == ThemeController.fontScaleModeSystem;
-        final hint = isSystem
-            ? s.themeFontSizeFollowSystemHint
-            : s.themeFontSizeFixedHint;
-        final otherHint = isSystem
-            ? s.themeFontSizeFixedHint
-            : s.themeFontSizeFollowSystemHint;
-        await tester.scrollUntilVisible(
-          find.text(hint),
-          120,
-          scrollable: find.byType(Scrollable).first,
-        );
-        await tester.pumpAndSettle();
-        expect(find.text(hint), findsOneWidget);
-        expect(find.text(otherHint), findsNothing);
-        final hintParagraph = tester.renderObject<RenderParagraph>(
-          find.text(hint),
-        );
-        expect(
-          hintParagraph.didExceedMaxLines,
-          isFalse,
-          reason: '${testCase.locale}/${testCase.mode}: $hint',
-        );
-        final hintRect = tester.getRect(find.text(hint));
-        expect(hintRect.width, greaterThan(0));
-        expect(hintRect.height, greaterThan(0));
-        expect(hintRect.left, greaterThanOrEqualTo(0));
-        expect(hintRect.right, lessThanOrEqualTo(320));
+        final slider = tester.widget<Slider>(sliderFinder);
+        if (isSystem) {
+          expect(slider.onChanged, isNull);
+        } else {
+          expect(slider.onChanged, isNotNull);
+        }
+        expect(find.text(s.themeFontSizeFollowSystemHint), findsNothing);
+        expect(find.text(s.themeFontSizeFixedHint), findsNothing);
       }
     });
 

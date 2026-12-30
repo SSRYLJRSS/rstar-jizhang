@@ -264,8 +264,6 @@ class AutoBookkeepingView extends StatelessWidget {
         ),
         _sectionHeader(s.autoRecordsTitle, compact: compact),
         _recordsCard(context, s, compact: compact),
-        _sectionHeader(s.autoPrivacyTitle, compact: compact),
-        _privacyCard(context, s),
       ],
     );
   }
@@ -497,7 +495,6 @@ class AutoBookkeepingView extends StatelessWidget {
           GroupedListTile(
             icon: Icons.notifications_outlined,
             title: s.autoNotifyTitle,
-            subtitle: s.autoNotifySubtitle,
             padding: _tilePadding(compact),
             trailing: Switch(
               value: notify,
@@ -711,20 +708,6 @@ class AutoBookkeepingView extends StatelessWidget {
             onTap: busy || !canOpenSaved ? null : onOpenSavedList,
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _privacyCard(BuildContext context, RstarStrings s) {
-    final theme = Theme.of(context);
-    return AppCard(
-      padding: const EdgeInsets.all(Tokens.s16),
-      child: Text(
-        s.autoPrivacyBody,
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
-          height: 1.5,
-        ),
       ),
     );
   }

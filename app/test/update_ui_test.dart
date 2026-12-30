@@ -323,7 +323,7 @@ void main() {
           '(checkpoints at 09:00 and 16:00); a missed check runs the next '
           'time you open the app.',
         ),
-        findsOneWidget,
+        findsNothing,
       );
 
       await tester.tap(find.byType(Switch));
