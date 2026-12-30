@@ -2,7 +2,7 @@
 //!
 //! Replays every frozen case in `tests/fixtures/official-feed-golden-v2.json`
 //! exclusively through the v2 engine + `rules-source/official-v2.json` via
-//! public APIs (`v1rules::compile_pack`, `parse_candidates_with_overrides`,
+//! public APIs (`v2compile::compile_v2_pack`, `parse_candidates_with_overrides`,
 //! `parse_notification_candidates_with_overrides`,
 //! `ocr::parse_ocr_candidates_with_diag`). Never invokes built-in parsers as an
 //! expectation oracle.
@@ -17,7 +17,7 @@ use rstar_autoparse::ocr::{
 };
 use rstar_autoparse::overrides::{AppOverride, Overrides, SceneOverride, VersionGroupOverride};
 use rstar_autoparse::v1json::{parse_raw, JsonValue, MAX_JSON_BYTES};
-use rstar_autoparse::v1rules::{compile_pack, V1RulePack};
+use rstar_autoparse::v2compile::{compile_v2_pack, V2CompiledPack};
 use rstar_autoparse::{
     parse_candidates_with_overrides, parse_notification_candidates_with_overrides, PageInput,
     PageKind, ParseOutcome, RuleCandidates, VersionInfo,
@@ -41,10 +41,11 @@ fn golden_path() -> PathBuf {
         .join("official-feed-golden-v2.json")
 }
 
-fn load_official_v2_pack() -> V1RulePack {
+fn load_official_v2_pack() -> V2CompiledPack {
     let raw = std::fs::read(official_v2_path()).expect("read official-v2.json");
     let json = parse_raw(&raw, MAX_JSON_BYTES).expect("parse official-v2.json");
-    let pack = compile_pack(&json).expect("compile official-v2.json via v1rules::compile_pack");
+    let pack =
+        compile_v2_pack(&json).expect("compile official-v2.json via v2compile::compile_v2_pack");
     assert_eq!(pack.schema, 2, "official-v2.json must compile as schema 2");
     pack
 }
@@ -356,7 +357,7 @@ fn official_feed_golden_v2_matches_all_cases() {
     assert!(rcands.compat_rules.is_none());
     assert_eq!(rcands.subscriptions.len(), 1);
     assert_eq!(rcands.subscriptions[0].id, "rstar.official");
-    assert!(rcands.subscriptions[0].v2.is_some());
+    assert_eq!(rcands.subscriptions[0].schema, 2);
     assert_eq!(ocands.subscriptions.len(), 1);
 
     let raw = std::fs::read(golden_path()).expect("read official-feed-golden-v2.json");

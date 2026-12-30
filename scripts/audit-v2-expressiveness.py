@@ -6,7 +6,7 @@ Compares the frozen `case.expect` baseline with two independent v2 evaluations
 on all 38 synthetic cases in `rules-source/expressiveness-cases-v2.json`:
 
 1. Rust v2 engine (temporary crate under `target/audit-v2-runner` calling public
-   APIs: `v2compile::compile_v2_pack`, `v1rules::compile_pack`,
+   APIs: `v2compile::compile_v2_pack`,
    `parse_candidates_with_overrides`, `parse_notification_candidates_with_overrides`,
    `ocr::parse_ocr_candidates_with_diag`).
 2. Python v2 simulator (`skills/rstar-rule-author/scripts/rule_sim.py:simulate_v2_packs`).
@@ -67,7 +67,6 @@ use rstar_autoparse::ocr::{
 };
 use rstar_autoparse::overrides::Overrides;
 use rstar_autoparse::v1json::{parse_raw, JsonValue, MAX_JSON_BYTES};
-use rstar_autoparse::v1rules::compile_pack;
 use rstar_autoparse::v2compile::compile_v2_pack;
 use rstar_autoparse::{
     parse_candidates_with_overrides, parse_notification_candidates_with_overrides, PageInput,
@@ -238,8 +237,7 @@ fn main() {
 
     let pack_raw = std::fs::read(&pack_path).expect("read official-v2.json");
     let pack_json = parse_raw(&pack_raw, MAX_JSON_BYTES).expect("parse official-v2.json");
-    compile_v2_pack(&pack_json).expect("compile_v2_pack failed");
-    let pack = compile_pack(&pack_json).expect("compile_pack failed");
+    let pack = compile_v2_pack(&pack_json).expect("compile_v2_pack failed");
     let subs = [pack];
     let rcands = RuleCandidates {
         compat_rules: None,

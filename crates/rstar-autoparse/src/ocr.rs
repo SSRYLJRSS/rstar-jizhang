@@ -2,7 +2,7 @@
 //!
 //! 输入为 OCR 行（文本 + 外接框 + 置信度千分位）与页面上下文，输出草稿与规范化币种。
 //! 本模块零依赖、无 IO、无正则、无浮点：ncnn 输出顺序不保证阅读顺序，排序与配对全部
-//! 基于几何；规则由 v1/v2 订阅包提供，本模块只保留共用解析/币种/几何/诊断核。
+//! 基于几何；规则由 v2 订阅包提供，本模块只保留共用解析/币种/几何/诊断核。
 
 use std::fmt;
 
@@ -521,7 +521,7 @@ pub struct OcrParsed {
 /// OCR 候选来源：启用的订阅规则包（ADR-0082 / ADR-0101）。
 pub struct OcrCandidates<'a> {
     /// 启用订阅的已编译规则包。
-    pub subscriptions: &'a [crate::v1rules::V1RulePack],
+    pub subscriptions: &'a [crate::v2compile::V2CompiledPack],
     /// 当前事件包名对应的有效首选 pack id（ADR-0100 覆盖层，仅重排候选顺序）。
     pub preferred_pack_id: Option<&'a str>,
 }
@@ -1839,255 +1839,162 @@ pub(crate) fn eval_ocr_candidates_internal(
         candidates.preferred_pack_id,
         input.package,
     ) {
-        if let Some(v2_pack) = pack.v2.as_deref() {
-            if !crate::v1rules::has_applicable_v2_rule(
-                v2_pack,
-                input.package,
-                crate::catalog::RuleMode::Ocr,
-            ) {
-                continue;
-            }
-            budget.begin_pack();
-            let (v2_out, trace) =
-                crate::v2::eval_ocr_with_trace(v2_pack, input, overrides, &mut budget);
-            match v2_out {
-                crate::v2::V2OcrEvalOutcome::Matched(r) => {
-                    if !overrides.scene_enabled(input.package, r.scene_id.as_str()) {
-                        return (
-                            Err(OcrParseError::SceneDisabled),
-                            V2OcrEventMeta {
-                                outcome: "blocked",
-                                matched_pack_id: Some(v2_pack.id.clone()),
-                                matched_rule_id: Some(r.rule_id),
-                                scene_id: Some(r.scene_id.as_str().to_string()),
-                                blocked: Some(crate::RuleBlock::SceneDisabled),
-                                version_unknown: r.version_unknown,
-                                min_conf_permille: r.min_conf_permille,
-                                low_confidence: r.low_confidence,
-                                ocr_error: Some(OcrParseError::SceneDisabled),
-                                reason_code: Some(crate::v2::ReasonCode::SceneDisabled),
-                                reason_text: None,
-                                budget_exceeded: budget.exceeded_any,
-                            },
-                        );
-                    }
-                    if !overrides.mode_enabled(
-                        input.package,
-                        r.scene_id.as_str(),
-                        crate::catalog::RuleMode::Ocr,
-                    ) {
-                        return (
-                            Err(OcrParseError::ModeDisabled),
-                            V2OcrEventMeta {
-                                outcome: "blocked",
-                                matched_pack_id: Some(v2_pack.id.clone()),
-                                matched_rule_id: Some(r.rule_id),
-                                scene_id: Some(r.scene_id.as_str().to_string()),
-                                blocked: Some(crate::RuleBlock::ModeDisabled),
-                                version_unknown: r.version_unknown,
-                                min_conf_permille: r.min_conf_permille,
-                                low_confidence: r.low_confidence,
-                                ocr_error: Some(OcrParseError::ModeDisabled),
-                                reason_code: Some(crate::v2::ReasonCode::ModeDisabled),
-                                reason_text: None,
-                                budget_exceeded: budget.exceeded_any,
-                            },
-                        );
-                    }
-                    let scene_id = r.scene_id.clone();
-                    let rule_id = r.rule_id.clone();
-                    let min_conf_permille = r.min_conf_permille;
-                    let low_confidence = r.low_confidence;
-                    let version_unknown = r.version_unknown;
-                    let outcome = ParseOutcome {
-                        page: r.page,
-                        draft: r.draft,
-                        account_name: r.account_name,
-                        target_account_name: r.target_account_name,
-                        category_name: r.category_name,
-                        merchant: r.merchant,
-                        scene_id: scene_id.clone(),
-                        order_id: r.order_id,
-                        blocked: None,
-                    };
-                    let parsed = OcrParsed {
-                        outcome,
-                        currency: r.currency.unwrap_or_else(|| "CNY".to_string()),
-                        notes: OcrParseNotes {
-                            version_unknown,
-                            low_confidence,
-                        },
-                        rule_id: None,
-                        min_conf_permille,
-                        scene_id: scene_id.clone(),
-                    };
-                    let diag = OcrEvalDiag {
-                        rule_id: Some(rule_id.clone()),
-                        min_conf_permille,
-                        low_confidence,
-                        budget_exceeded: budget.exceeded_any,
-                        reason: None,
-                    };
+        let v2_pack = pack;
+        if !crate::rule_common::has_applicable_v2_rule(
+            v2_pack,
+            input.package,
+            crate::catalog::RuleMode::Ocr,
+        ) {
+            continue;
+        }
+        budget.begin_pack();
+        let (v2_out, trace) =
+            crate::v2::eval_ocr_with_trace(v2_pack, input, overrides, &mut budget);
+        match v2_out {
+            crate::v2::V2OcrEvalOutcome::Matched(r) => {
+                if !overrides.scene_enabled(input.package, r.scene_id.as_str()) {
                     return (
-                        Ok(OcrParsedWithDiag { parsed, diag }),
+                        Err(OcrParseError::SceneDisabled),
                         V2OcrEventMeta {
-                            outcome: "matched",
+                            outcome: "blocked",
                             matched_pack_id: Some(v2_pack.id.clone()),
-                            matched_rule_id: Some(rule_id),
-                            scene_id: Some(scene_id.as_str().to_string()),
-                            blocked: None,
-                            version_unknown,
-                            min_conf_permille,
-                            low_confidence,
-                            ocr_error: None,
-                            reason_code: None,
+                            matched_rule_id: Some(r.rule_id),
+                            scene_id: Some(r.scene_id.as_str().to_string()),
+                            blocked: Some(crate::RuleBlock::SceneDisabled),
+                            version_unknown: r.version_unknown,
+                            min_conf_permille: r.min_conf_permille,
+                            low_confidence: r.low_confidence,
+                            ocr_error: Some(OcrParseError::SceneDisabled),
+                            reason_code: Some(crate::v2::ReasonCode::SceneDisabled),
                             reason_text: None,
                             budget_exceeded: budget.exceeded_any,
                         },
                     );
                 }
-                crate::v2::V2OcrEvalOutcome::Stop {
-                    ocr_error,
-                    reason_code,
-                    reason_text,
-                    version_unknown,
-                    rule_id,
-                    scene_id,
-                    ..
-                } => {
-                    let final_err = ocr_error.unwrap_or(OcrParseError::NoRule);
+                if !overrides.mode_enabled(
+                    input.package,
+                    r.scene_id.as_str(),
+                    crate::catalog::RuleMode::Ocr,
+                ) {
                     return (
-                        Err(final_err),
+                        Err(OcrParseError::ModeDisabled),
                         V2OcrEventMeta {
-                            outcome: "stopped",
+                            outcome: "blocked",
                             matched_pack_id: Some(v2_pack.id.clone()),
-                            matched_rule_id: Some(rule_id),
-                            scene_id: Some(scene_id.as_str().to_string()),
-                            blocked: None,
-                            version_unknown,
-                            min_conf_permille: 1000,
-                            low_confidence: false,
-                            ocr_error: Some(final_err),
-                            reason_code: Some(reason_code),
-                            reason_text,
+                            matched_rule_id: Some(r.rule_id),
+                            scene_id: Some(r.scene_id.as_str().to_string()),
+                            blocked: Some(crate::RuleBlock::ModeDisabled),
+                            version_unknown: r.version_unknown,
+                            min_conf_permille: r.min_conf_permille,
+                            low_confidence: r.low_confidence,
+                            ocr_error: Some(OcrParseError::ModeDisabled),
+                            reason_code: Some(crate::v2::ReasonCode::ModeDisabled),
+                            reason_text: None,
                             budget_exceeded: budget.exceeded_any,
                         },
                     );
                 }
-                crate::v2::V2OcrEvalOutcome::Continue {
-                    error_slot: pack_slot,
-                    last_reason_code: pack_code,
-                    last_reason_text: pack_text,
-                } => {
-                    if let Some((err, code)) = pack_slot {
-                        crate::v2::record_ocr_error_slot(&mut error_slot, err, code);
-                    }
-                    // 优先级 6（NoRule / 通用失败）严格按求值顺序保留首个（含首条 reason_text）。
-                    if first_generic_code.is_none() && pack_code.is_some() {
-                        first_generic_code = pack_code;
-                        first_generic_text = pack_text;
-                    }
-                    if trace
-                        .diag_events
-                        .iter()
-                        .any(|e| e.budget_scope == Some(crate::v2::BudgetScope::Event))
-                    {
-                        break;
-                    }
+                let scene_id = r.scene_id.clone();
+                let rule_id = r.rule_id.clone();
+                let min_conf_permille = r.min_conf_permille;
+                let low_confidence = r.low_confidence;
+                let version_unknown = r.version_unknown;
+                let outcome = ParseOutcome {
+                    page: r.page,
+                    draft: r.draft,
+                    account_name: r.account_name,
+                    target_account_name: r.target_account_name,
+                    category_name: r.category_name,
+                    merchant: r.merchant,
+                    scene_id: scene_id.clone(),
+                    order_id: r.order_id,
+                    blocked: None,
+                };
+                let parsed = OcrParsed {
+                    outcome,
+                    currency: r.currency.unwrap_or_else(|| "CNY".to_string()),
+                    notes: OcrParseNotes {
+                        version_unknown,
+                        low_confidence,
+                    },
+                    rule_id: None,
+                    min_conf_permille,
+                    scene_id: scene_id.clone(),
+                };
+                let diag = OcrEvalDiag {
+                    rule_id: Some(rule_id.clone()),
+                    min_conf_permille,
+                    low_confidence,
+                    budget_exceeded: budget.exceeded_any,
+                    reason: None,
+                };
+                return (
+                    Ok(OcrParsedWithDiag { parsed, diag }),
+                    V2OcrEventMeta {
+                        outcome: "matched",
+                        matched_pack_id: Some(v2_pack.id.clone()),
+                        matched_rule_id: Some(rule_id),
+                        scene_id: Some(scene_id.as_str().to_string()),
+                        blocked: None,
+                        version_unknown,
+                        min_conf_permille,
+                        low_confidence,
+                        ocr_error: None,
+                        reason_code: None,
+                        reason_text: None,
+                        budget_exceeded: budget.exceeded_any,
+                    },
+                );
+            }
+            crate::v2::V2OcrEvalOutcome::Stop {
+                ocr_error,
+                reason_code,
+                reason_text,
+                version_unknown,
+                rule_id,
+                scene_id,
+                ..
+            } => {
+                let final_err = ocr_error.unwrap_or(OcrParseError::NoRule);
+                return (
+                    Err(final_err),
+                    V2OcrEventMeta {
+                        outcome: "stopped",
+                        matched_pack_id: Some(v2_pack.id.clone()),
+                        matched_rule_id: Some(rule_id),
+                        scene_id: Some(scene_id.as_str().to_string()),
+                        blocked: None,
+                        version_unknown,
+                        min_conf_permille: 1000,
+                        low_confidence: false,
+                        ocr_error: Some(final_err),
+                        reason_code: Some(reason_code),
+                        reason_text,
+                        budget_exceeded: budget.exceeded_any,
+                    },
+                );
+            }
+            crate::v2::V2OcrEvalOutcome::Continue {
+                error_slot: pack_slot,
+                last_reason_code: pack_code,
+                last_reason_text: pack_text,
+            } => {
+                if let Some((err, code)) = pack_slot {
+                    crate::v2::record_ocr_error_slot(&mut error_slot, err, code);
+                }
+                // 优先级 6（NoRule / 通用失败）严格按求值顺序保留首个（含首条 reason_text）。
+                if first_generic_code.is_none() && pack_code.is_some() {
+                    first_generic_code = pack_code;
+                    first_generic_text = pack_text;
+                }
+                if trace
+                    .diag_events
+                    .iter()
+                    .any(|e| e.budget_scope == Some(crate::v2::BudgetScope::Event))
+                {
+                    break;
                 }
             }
-        } else if let Some(result) = crate::v1rules::eval_ocr(pack, input, overrides) {
-            if !overrides.scene_enabled(input.package, result.scene_id.as_str()) {
-                return (
-                    Err(OcrParseError::SceneDisabled),
-                    V2OcrEventMeta {
-                        outcome: "blocked",
-                        matched_pack_id: Some(pack.id.clone()),
-                        matched_rule_id: None,
-                        scene_id: Some(result.scene_id.as_str().to_string()),
-                        blocked: Some(crate::RuleBlock::SceneDisabled),
-                        version_unknown: result.version_unknown,
-                        min_conf_permille: 1000,
-                        low_confidence: false,
-                        ocr_error: Some(OcrParseError::SceneDisabled),
-                        reason_code: Some(crate::v2::ReasonCode::SceneDisabled),
-                        reason_text: None,
-                        budget_exceeded: budget.exceeded_any,
-                    },
-                );
-            }
-            if !overrides.mode_enabled(
-                input.package,
-                result.scene_id.as_str(),
-                crate::catalog::RuleMode::Ocr,
-            ) {
-                return (
-                    Err(OcrParseError::ModeDisabled),
-                    V2OcrEventMeta {
-                        outcome: "blocked",
-                        matched_pack_id: Some(pack.id.clone()),
-                        matched_rule_id: None,
-                        scene_id: Some(result.scene_id.as_str().to_string()),
-                        blocked: Some(crate::RuleBlock::ModeDisabled),
-                        version_unknown: result.version_unknown,
-                        min_conf_permille: 1000,
-                        low_confidence: false,
-                        ocr_error: Some(OcrParseError::ModeDisabled),
-                        reason_code: Some(crate::v2::ReasonCode::ModeDisabled),
-                        reason_text: None,
-                        budget_exceeded: budget.exceeded_any,
-                    },
-                );
-            }
-            let scene_id = result.scene_id.clone();
-            let outcome = ParseOutcome {
-                page: result.page,
-                draft: Some(result.draft),
-                account_name: result.account_name,
-                target_account_name: result.target_account_name,
-                category_name: result.category_name,
-                merchant: result.merchant,
-                scene_id: scene_id.clone(),
-                order_id: result.order_id,
-                blocked: None,
-            };
-            let parsed = OcrParsed {
-                outcome,
-                currency: result.currency.unwrap_or_else(|| "CNY".to_string()),
-                notes: OcrParseNotes {
-                    version_unknown: result.version_unknown,
-                    low_confidence: false,
-                },
-                rule_id: None,
-                min_conf_permille: 1000,
-                scene_id: scene_id.clone(),
-            };
-            return (
-                Ok(OcrParsedWithDiag {
-                    parsed,
-                    diag: OcrEvalDiag {
-                        rule_id: None,
-                        min_conf_permille: 1000,
-                        low_confidence: false,
-                        budget_exceeded: budget.exceeded_any,
-                        reason: None,
-                    },
-                }),
-                V2OcrEventMeta {
-                    outcome: "matched",
-                    matched_pack_id: Some(pack.id.clone()),
-                    matched_rule_id: None,
-                    scene_id: Some(scene_id.as_str().to_string()),
-                    blocked: None,
-                    version_unknown: result.version_unknown,
-                    min_conf_permille: 1000,
-                    low_confidence: false,
-                    ocr_error: None,
-                    reason_code: None,
-                    reason_text: None,
-                    budget_exceeded: budget.exceeded_any,
-                },
-            );
         }
     }
 
@@ -2121,7 +2028,7 @@ pub(crate) fn eval_ocr_candidates_internal(
 
 /// Additive OCR 候选解析入口：供 `auto_jni` 与 V2-4/V2-5 golden 读取动态订阅 `rule_id` 与置信度诊断。
 ///
-/// 接入 v2 候选求值与每事件唯一 `Budget`；v1 订阅仍按既有语义求值。
+/// 接入 v2 候选求值与每事件唯一 `Budget`。
 pub fn parse_ocr_candidates_with_diag(
     input: &OcrInput<'_>,
     candidates: &OcrCandidates<'_>,

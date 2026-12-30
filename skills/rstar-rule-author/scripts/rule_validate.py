@@ -7,6 +7,7 @@ from rule_common import (
     MAX_APPS_PER_PACK,
     MAX_RULES_PER_PACK,
     MAX_STRING_CHARS,
+    MAX_UNIQUE_PKGS_PER_PACK,
     U32_MAX,
     RuleError,
     ascii_trim,
@@ -1101,6 +1102,68 @@ V2_CANONICAL_PKGS = frozenset(
         "com.mybank.android.phone",
     )
 )
+
+
+def is_valid_pkg_spec(spec):
+    """Return whether spec is a syntactically valid exact package or prefix."""
+    if not isinstance(spec, str) or not spec or len(spec) > 128 or not spec.isascii():
+        return False
+    if any(ch not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-" for ch in spec):
+        return False
+    if spec.startswith(".") or ".." in spec:
+        return False
+    if spec.endswith("."):
+        body = spec[:-1]
+        return len(spec) > 1 and not body.endswith(".")
+    return True
+
+
+def package_spec_contains(outer, inner):
+    """Return whether outer exactly equals inner or is a terminating prefix."""
+    return outer == inner or (outer.endswith(".") and inner.startswith(outer))
+
+
+def package_specs_overlap(first, second):
+    """Return whether either package spec covers the other."""
+    return package_spec_contains(first, second) or package_spec_contains(second, first)
+
+
+def is_canonical_pkg_spec(spec):
+    return spec in V2_CANONICAL_PKGS
+
+
+def is_allowed_v2_pkg_spec(spec):
+    """Apply the mode-independent P1 package safety guard."""
+    if not is_valid_pkg_spec(spec) or "." not in spec:
+        return False
+    if spec.endswith("."):
+        body = spec[:-1]
+        if len([part for part in body.split(".") if part]) < 2:
+            return False
+    own_pkg = "com.cxincx.rstar"
+    if package_specs_overlap(spec, own_pkg) or spec.startswith(own_pkg + "."):
+        return False
+    lower = spec.lower()
+    if "systemui" in lower or "inputmethod" in lower:
+        return False
+    if spec.endswith(".") and "com.android.systemui".startswith(spec):
+        return False
+    if (
+        not is_canonical_pkg_spec(spec)
+        and spec.endswith(".")
+        and any(package_spec_contains(spec, canonical) for canonical in V2_CANONICAL_PKGS)
+    ):
+        return False
+    return True
+
+
+def is_allowed_v2_pkg_spec_for_mode(spec, mode):
+    """Apply P1: non-canonical prefixes are limited to a11y."""
+    if not is_allowed_v2_pkg_spec(spec):
+        return False
+    if mode in ("notice", "ocr") and spec.endswith(".") and not is_canonical_pkg_spec(spec):
+        return False
+    return True
 V2_ISO_4217_ACTIVE = frozenset(
     (
         "AED", "AFN", "ALL", "AMD", "ANG", "AOA", "ARS", "AUD", "AWG", "AZN", "BAM", "BBD",
@@ -3382,7 +3445,6 @@ def compile_v2_pack(root):
     """Validate and compile a strict JSON AST under rule-pack-v2 rules."""
     check_no_controls(root, "")
     root_entries = require_object(root, "", "root must be object")
-    check_unknown_keys(root_entries, V2_TOP_KEYS, "")
 
     if "schema" not in root_entries:
         raise RuleError("invalid_json", "schema", "missing schema")
@@ -3391,6 +3453,7 @@ def compile_v2_pack(root):
         raise RuleError("invalid_json", "schema", "schema must be integer")
     if schema_val != 2:
         raise RuleError("unsupported_schema", "schema", "schema must be 2")
+    check_unknown_keys(root_entries, V2_TOP_KEYS, "")
 
     if "id" not in root_entries:
         raise RuleError("invalid_json", "id", "missing id")
@@ -3434,6 +3497,7 @@ def compile_v2_pack(root):
     declared_scenes = set()
     rule_ids = set()
     total_rules = 0
+    unique_packages = set()
     apps_out = []
     for app_index, app_val in enumerate(apps_val):
         if app_index >= MAX_APPS_PER_PACK:
@@ -3452,11 +3516,12 @@ def compile_v2_pack(root):
             spec = jstr(item)
             if spec is None:
                 raise RuleError("invalid_json", pkg_f, "packageNames must be strings")
-            if spec not in V2_CANONICAL_PKGS:
-                raise RuleError("invalid_json", pkg_f, "packageName not in CANONICAL_APPS")
+            if not is_allowed_v2_pkg_spec(spec):
+                raise RuleError("invalid_json", pkg_f, "packageName not allowed")
             if spec in pkg_names:
                 raise RuleError("invalid_json", pkg_f, "duplicate package spec")
             pkg_names.append(spec)
+            unique_packages.add(spec)
         sc_f = base + ".scenes"
         if "scenes" not in entries:
             raise RuleError("invalid_scene", sc_f, "missing scenes")
@@ -3481,6 +3546,7 @@ def compile_v2_pack(root):
         if len(rules_val) == 0:
             raise RuleError("invalid_json", rl_f, "rules must not be empty")
         rules_out = []
+        declared_modes = []
         for ri, rv in enumerate(rules_val):
             total_rules += 1
             rb = "%s[%d]" % (rl_f, ri)
@@ -3498,6 +3564,8 @@ def compile_v2_pack(root):
             rmode = jstr(re.get("mode"))
             if rmode not in ("a11y", "notice", "ocr"):
                 raise RuleError("invalid_json", rb + ".mode", "invalid mode")
+            if rmode not in declared_modes:
+                declared_modes.append(rmode)
             rscene = jstr(re.get("scene"))
             if rscene is None or not valid_scene_id(rscene) or rscene not in app_scene_ids:
                 raise RuleError("invalid_scene", rb + ".scene", "rule.scene invalid or unresolved")
@@ -3520,10 +3588,17 @@ def compile_v2_pack(root):
             if "examples" in re:
                 parse_examples(re["examples"], rb + ".examples")
             rules_out.append({"id": rid, "name": rname, "mode": rmode, "scene": rscene})
+        for spec in pkg_names:
+            for mode in declared_modes:
+                if not is_allowed_v2_pkg_spec_for_mode(spec, mode):
+                    raise RuleError("invalid_json", pkg_f, "packageName not allowed for mode")
         app_name = optional_trimmed(entries, "name", base + ".name", 200)
         apps_out.append(
             {"package_names": pkg_names, "name": app_name, "scenes": scenes_out, "rules": rules_out}
         )
+
+    if len(unique_packages) > MAX_UNIQUE_PKGS_PER_PACK:
+        raise RuleError("invalid_json", "apps", "too many unique package specs")
 
     if "updateUrl" in root_entries:
         check_url_string(root_entries["updateUrl"], "updateUrl")

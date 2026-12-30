@@ -9,7 +9,7 @@ use rstar_core::{BillKind, DraftBill};
 
 use crate::catalog::{RuleMode, SceneId};
 use crate::ocr::{is_iso_currency_code, normalize_order_value};
-use crate::v1rules::sanitize_v1_order_id;
+use crate::rule_common::sanitize_order_id;
 use crate::v2::budget::{Budget, ReasonCode};
 use crate::v2::ir::{
     V2CompiledDefs, V2DirectionTarget, V2EmitSpec, V2EmitTimeFallback, V2Template, V2TemplateRef,
@@ -279,7 +279,7 @@ pub(crate) fn exec_emit(
     )?;
     let order_id = order_raw.and_then(|raw| match emit_ctx.mode {
         RuleMode::Ocr => normalize_order_value(&raw),
-        RuleMode::A11y | RuleMode::Notice => sanitize_v1_order_id(&raw),
+        RuleMode::A11y | RuleMode::Notice => sanitize_order_id(&raw),
     });
     let category_name = render_optional_field(
         spec.category_hint.as_ref(),

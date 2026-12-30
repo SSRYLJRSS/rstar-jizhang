@@ -216,16 +216,6 @@ pub fn app_key_for_pkg(pkg: &str) -> Option<&'static str> {
     })
 }
 
-/// 判断包/前缀 spec `outer` 是否覆盖 `inner`（精确相等，或 `outer` 以 `.` 结尾且 `inner` 命中）。
-pub(crate) fn package_spec_contains(outer: &str, inner: &str) -> bool {
-    outer == inner || (outer.ends_with('.') && inner.starts_with(outer))
-}
-
-/// 判断两个包/前缀 spec 是否存在覆盖或前缀重叠（大小写敏感）。
-pub(crate) fn package_specs_overlap(a: &str, b: &str) -> bool {
-    package_spec_contains(a, b) || package_spec_contains(b, a)
-}
-
 /// 归一单个禁用应用 key 或第三方包/前缀 spec。
 ///
 /// `raw` 须已由入口 `trim()`；失败只返回稳定内部码，由入口映射为 [`StorageError`]。
@@ -241,7 +231,7 @@ pub fn normalize_disabled_app_key(raw: &str) -> Result<String, &'static str> {
     }
     for app in catalog::CANONICAL_APPS {
         for spec in app.packages {
-            if package_spec_contains(spec.pattern(), raw) {
+            if catalog::package_spec_contains(spec.pattern(), raw) {
                 return Ok(app.key.to_string());
             }
         }
@@ -250,7 +240,7 @@ pub fn normalize_disabled_app_key(raw: &str) -> Result<String, &'static str> {
         && catalog::CANONICAL_APPS.iter().any(|app| {
             app.packages
                 .iter()
-                .any(|spec| package_spec_contains(raw, spec.pattern()))
+                .any(|spec| catalog::package_spec_contains(raw, spec.pattern()))
         })
     {
         return Err("canonical_prefix_conflict");
@@ -3708,15 +3698,15 @@ mod tests {
         items.iter().map(|s| s.to_string()).collect()
     }
 
-    fn official_v2_packs() -> &'static [rstar_autoparse::V1RulePack] {
-        static PACKS: std::sync::OnceLock<Vec<rstar_autoparse::V1RulePack>> =
+    fn official_v2_packs() -> &'static [rstar_autoparse::V2CompiledPack] {
+        static PACKS: std::sync::OnceLock<Vec<rstar_autoparse::V2CompiledPack>> =
             std::sync::OnceLock::new();
         PACKS.get_or_init(|| {
             let raw = include_bytes!("../../../rules-source/official-v2.json");
             let text = std::str::from_utf8(raw).expect("official-v2.json utf8");
             let doc = rstar_autoparse::v1json::parse(text).expect("parse official-v2.json");
-            let pack =
-                rstar_autoparse::v1rules::compile_pack(&doc).expect("compile official-v2.json");
+            let pack = rstar_autoparse::v2compile::compile_v2_pack(&doc)
+                .expect("compile official-v2.json");
             assert_eq!(pack.schema, 2, "official-v2.json must compile as schema 2");
             vec![pack]
         })
@@ -4645,13 +4635,34 @@ mod tests {
             normalize_disabled_app_key("com.example.a-b_c"),
             Ok("com.example.a-b_c".to_string())
         );
-        assert!(package_spec_contains("com.example.", "com.example.a"));
-        assert!(package_spec_contains("com.example.a", "com.example.a"));
-        assert!(!package_spec_contains("com.example", "com.example.a"));
-        assert!(!package_spec_contains("com.example.a", "com.example."));
-        assert!(package_specs_overlap("com.example.", "com.example.a"));
-        assert!(package_specs_overlap("com.example.a", "com.example."));
-        assert!(!package_specs_overlap("com.Example.", "com.example.a"));
+        assert!(catalog::package_spec_contains(
+            "com.example.",
+            "com.example.a"
+        ));
+        assert!(catalog::package_spec_contains(
+            "com.example.a",
+            "com.example.a"
+        ));
+        assert!(!catalog::package_spec_contains(
+            "com.example",
+            "com.example.a"
+        ));
+        assert!(!catalog::package_spec_contains(
+            "com.example.a",
+            "com.example."
+        ));
+        assert!(catalog::package_specs_overlap(
+            "com.example.",
+            "com.example.a"
+        ));
+        assert!(catalog::package_specs_overlap(
+            "com.example.a",
+            "com.example."
+        ));
+        assert!(!catalog::package_specs_overlap(
+            "com.Example.",
+            "com.example.a"
+        ));
     }
 
     #[test]

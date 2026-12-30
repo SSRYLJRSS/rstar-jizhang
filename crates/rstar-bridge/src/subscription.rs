@@ -11,8 +11,9 @@ use rstar_autoparse::catalog::{
     self, RuleMode, ACTIVE_WATCHED_APPS, BUILTIN_OCR_PACKAGES, CANONICAL_APPS, SCENES,
 };
 use rstar_autoparse::overrides::Overrides;
+use rstar_autoparse::rule_common::VersionConstraint;
 use rstar_autoparse::v1json::{self, JsonValue};
-use rstar_autoparse::v1rules::{self, V1RulePack, V1VersionConstraint};
+use rstar_autoparse::v2compile::{self, V2CompiledPack};
 use sha2::{Digest, Sha256};
 
 use crate::api::{
@@ -22,8 +23,14 @@ use crate::api::{
 
 /// 单 wrapper 上限（2 MiB）。
 pub const MAX_SUB_BYTES: usize = 2 * 1024 * 1024;
-/// 导入的原始 v1 pack 上限（1 MiB）。
+/// 导入的原始规则包上限（1 MiB）。
 pub const MAX_PACK_BYTES: usize = 1024 * 1024;
+/// 受管无障碍联动集合上限。
+pub const MAX_WATCH_PACKAGES: usize = 512;
+/// 通知监听集合上限。
+pub const MAX_NOTICE_PACKAGES: usize = 512;
+/// OCR 按需采集集合上限。
+pub const MAX_OCR_PACKAGES: usize = 512;
 /// 订阅总数上限（含停用）。
 pub const MAX_SUB_COUNT: usize = 64;
 /// 受管规则总字节上限（override + 全部 wrapper）。
@@ -187,7 +194,7 @@ pub struct SubscriptionWrapper {
     /// 用户改名/导入名。
     pub display_name: Option<String>,
     /// 校验通过的规则包。
-    pub pack: V1RulePack,
+    pub pack: V2CompiledPack,
     /// `pack` 的规范 JSON 文本。
     pub pack_json: String,
     /// `pack` 原文 SHA-256。
@@ -354,13 +361,13 @@ fn parse_opt_string(
     }
 }
 
-fn parse_pack_raw(raw: &[u8]) -> Result<(V1RulePack, String, String), String> {
+fn parse_pack_raw(raw: &[u8]) -> Result<(V2CompiledPack, String, String), String> {
     if raw.len() > MAX_PACK_BYTES {
         return Err("file_too_large".to_string());
     }
     let value = v1json::parse_raw(raw, MAX_PACK_BYTES)
         .map_err(|e| v1json::public_code(e.code).to_string())?;
-    let pack = v1rules::compile_pack(&value).map_err(|e| e.code.to_string())?;
+    let pack = v2compile::compile_v2_pack(&value).map_err(|e| e.code.to_string())?;
     let mut canonical = String::new();
     canonical_json(&value, &mut canonical);
     let pack_sha256 = sha256_hex(canonical.as_bytes());
@@ -478,7 +485,7 @@ pub fn parse_wrapper_bytes(bytes: &[u8]) -> Result<SubscriptionWrapper, String> 
     if pack_json.len() > MAX_PACK_BYTES {
         return Err("file_too_large".to_string());
     }
-    let pack = v1rules::compile_pack(pack_value).map_err(|e| e.code.to_string())?;
+    let pack = v2compile::compile_v2_pack(pack_value).map_err(|e| e.code.to_string())?;
     let computed_sha = sha256_hex(pack_json.as_bytes());
     let expected_sha = value
         .get("packSha256")
@@ -632,13 +639,13 @@ fn save_archive_pack(
     pack_id: &str,
     version: u32,
     pack_json: &str,
-    pack: &V1RulePack,
+    pack: &V2CompiledPack,
     keep_version: Option<u32>,
 ) -> Result<(), String> {
     if pack_id != OFFICIAL_PACK_ID {
         return Err("official_archive_not_allowed".to_string());
     }
-    if pack.schema != 2 || pack.min_engine != 2 || pack.v2.is_none() {
+    if pack.schema != 2 || pack.min_engine != 2 {
         return Err("unsupported_schema".to_string());
     }
     if pack_json.len() > MAX_PACK_BYTES {
@@ -704,7 +711,7 @@ pub fn list_official_subscription_archives(
         let Ok((pack, _pack_json, pack_sha256)) = parse_pack_raw(&bytes) else {
             continue;
         };
-        if pack.schema != 2 || pack.min_engine != 2 || pack.v2.is_none() {
+        if pack.schema != 2 || pack.min_engine != 2 {
             continue;
         }
         if pack.id != pack_id || pack.version != version {
@@ -759,7 +766,7 @@ pub fn restore_official_subscription_archive(
         }
         Err(_) => return Err("archive_corrupt".to_string()),
     };
-    if pack.schema != 2 || pack.min_engine != 2 || pack.v2.is_none() {
+    if pack.schema != 2 || pack.min_engine != 2 {
         return Err("unsupported_schema".to_string());
     }
     if pack.id != pack_id || pack.version != version {
@@ -1328,7 +1335,7 @@ pub fn subscription_dtos(rules_dir: &Path) -> Vec<RuleSubscriptionDto> {
 struct ActivePacksCache {
     dir: PathBuf,
     signature: Vec<(String, Option<SystemTime>, u64)>,
-    packs: Vec<V1RulePack>,
+    packs: Vec<V2CompiledPack>,
 }
 
 static ACTIVE_PACKS: Mutex<Option<ActivePacksCache>> = Mutex::new(None);
@@ -1357,7 +1364,7 @@ fn subs_dir_signature(rules_dir: &Path) -> Vec<(String, Option<SystemTime>, u64)
 }
 
 /// 当前启用的有效订阅（按 importedAtMs/id 排序），带目录指纹缓存。
-pub fn active_packs(rules_dir: &Path) -> Vec<V1RulePack> {
+pub fn active_packs(rules_dir: &Path) -> Vec<V2CompiledPack> {
     let signature = subs_dir_signature(rules_dir);
     if let Ok(guard) = ACTIVE_PACKS.lock() {
         if let Some(cache) = guard.as_ref() {
@@ -1367,7 +1374,7 @@ pub fn active_packs(rules_dir: &Path) -> Vec<V1RulePack> {
         }
     }
     let scan = scan_subscriptions(rules_dir);
-    let packs: Vec<V1RulePack> = scan
+    let packs: Vec<V2CompiledPack> = scan
         .wrappers
         .into_iter()
         .filter(|w| w.enabled)
@@ -1511,7 +1518,7 @@ fn push_unique(target: &mut Vec<String>, value: &str) {
 fn compute_sets(
     wrappers: &[SubscriptionWrapper],
     overrides: &Overrides,
-) -> (Vec<String>, Vec<String>, Vec<String>) {
+) -> (Vec<String>, Vec<String>, Vec<String>, Vec<String>) {
     let mut watch: Vec<String> = catalog::active_watched_packages()
         .into_iter()
         .map(str::to_string)
@@ -1528,6 +1535,9 @@ fn compute_sets(
         for app in &wrapper.pack.apps {
             for rule in &app.rules {
                 for pkg in &app.package_names {
+                    if !rstar_autoparse::v2schema::is_allowed_v2_pkg_spec_for_mode(pkg, rule.mode) {
+                        continue;
+                    }
                     if !overrides.scene_enabled(pkg, &rule.scene) {
                         continue;
                     }
@@ -1543,7 +1553,20 @@ fn compute_sets(
             }
         }
     }
-    (watch, notice, ocr)
+    let mut warnings = Vec::new();
+    if watch.len() > MAX_WATCH_PACKAGES {
+        watch.truncate(MAX_WATCH_PACKAGES);
+        warnings.push("watched_set_limit_exceeded".to_string());
+    }
+    if notice.len() > MAX_NOTICE_PACKAGES {
+        notice.truncate(MAX_NOTICE_PACKAGES);
+        warnings.push("notice_set_limit_exceeded".to_string());
+    }
+    if ocr.len() > MAX_OCR_PACKAGES {
+        ocr.truncate(MAX_OCR_PACKAGES);
+        warnings.push("ocr_set_limit_exceeded".to_string());
+    }
+    (watch, notice, ocr, warnings)
 }
 
 fn snapshot_text(version: u64, watch: &[String], notice: &[String], ocr: &[String]) -> String {
@@ -1580,18 +1603,20 @@ struct RefreshComputed {
     watch: Vec<String>,
     notice: Vec<String>,
     ocr: Vec<String>,
+    set_warnings: Vec<String>,
     overrides_warning: Option<String>,
 }
 
 fn compute_from_disk(rules_dir: &Path) -> RefreshComputed {
     let scan = scan_subscriptions(rules_dir);
     let (overrides, status) = crate::overrides::load_overrides_with_status(rules_dir);
-    let (watch, notice, ocr) = compute_sets(&scan.wrappers, &overrides);
+    let (watch, notice, ocr, set_warnings) = compute_sets(&scan.wrappers, &overrides);
     RefreshComputed {
         scan,
         watch,
         notice,
         ocr,
+        set_warnings,
         overrides_warning: status.warning,
     }
 }
@@ -1630,6 +1655,7 @@ fn refresh_locked_internal(
     }
     let computed = compute_from_disk(rules_dir);
     let mut warnings = computed.scan.warnings.clone();
+    warnings.extend(computed.set_warnings);
     if let Some(w) = computed.overrides_warning.as_ref() {
         warnings.push(w.clone());
     }
@@ -1911,7 +1937,7 @@ struct NormalizedVersionFields {
     exclude_codes: Vec<i64>,
 }
 
-fn normalized_version_fields(version: &V1VersionConstraint) -> NormalizedVersionFields {
+fn normalized_version_fields(version: &VersionConstraint) -> NormalizedVersionFields {
     let mut names_any = version.names_any.clone();
     names_any.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
     let mut codes_any = version.codes_any.clone();
@@ -1925,7 +1951,7 @@ fn normalized_version_fields(version: &V1VersionConstraint) -> NormalizedVersion
     }
 }
 
-fn version_dto_sub(rule_id: &str, mode: RuleMode, version: &V1VersionConstraint) -> RuleVersionDto {
+fn version_dto_sub(rule_id: &str, mode: RuleMode, version: &VersionConstraint) -> RuleVersionDto {
     let kind = version.kind();
     let fields = normalized_version_fields(version);
     let (summary_key, summary_arg) = match kind {
@@ -1949,8 +1975,8 @@ fn version_dto_sub(rule_id: &str, mode: RuleMode, version: &V1VersionConstraint)
     }
 }
 
-fn version_groups_dto(app: &rstar_autoparse::v1rules::V1AppRule) -> Vec<RuleVersionGroupDto> {
-    rstar_autoparse::v1rules::version_groups(app)
+fn version_groups_dto(app: &rstar_autoparse::v2compile::V2CompiledApp) -> Vec<RuleVersionGroupDto> {
+    rstar_autoparse::rule_common::version_groups(&app.rules)
         .into_iter()
         .map(|group| {
             let fields = normalized_version_fields(&group.constraint);
@@ -2198,13 +2224,18 @@ mod tests {
     }
 
     fn sample_pack_json(id: &str, version: u64, pkg: &str, mode: &str, scene: &str) -> String {
+        let source = match mode {
+            "ocr" => "ocr.lines",
+            "notice" => "notice.texts",
+            _ => "a11y.texts",
+        };
         format!(
             r#"{{
-  "schema": 1,
+  "schema": 2,
   "id": "{id}",
   "name": "Sample rules",
   "version": {version},
-  "minEngine": 1,
+  "minEngine": 2,
   "updateUrl": "https://example.com/rules.json",
   "apps": [
     {{
@@ -2219,9 +2250,12 @@ mod tests {
           "name": "Sample rule",
           "mode": "{mode}",
           "scene": "{scene}",
-          "when": {{"all": [{{"text": "PAY_OK"}}]}},
-          "extract": {{"amount": {{"from": "label", "label": "AMOUNT", "type": "decimal"}}}},
-          "emit": {{"type": "expense", "amount": "{{amount}}", "merchant": "Shop", "currency": "CNY"}}
+          "when": {{"all": [{{"source": "{source}", "op": "contains", "text": "PAY_OK"}}]}},
+          "steps": [
+            {{"op": "transform", "as": "amtText", "source": "literal", "value": "9.90", "ops": [{{"op": "trim"}}]}},
+            {{"op": "extract", "as": "amount", "source": "value:amtText", "kind": "decimal", "required": true}}
+          ],
+          "emit": {{"type": "expense", "amount": "{{amount}}", "currency": "CNY"}}
         }}
       ]
     }}
@@ -2529,7 +2563,7 @@ mod tests {
         }
 
         let rules = rstar_autoparse::Ruleset::builtin();
-        let no_subs: &[rstar_autoparse::V1RulePack] = &[];
+        let no_subs: &[rstar_autoparse::V2CompiledPack] = &[];
         let cands = rstar_autoparse::RuleCandidates {
             compat_rules: Some(&rules),
             subscriptions: no_subs,
@@ -2855,9 +2889,9 @@ mod tests {
         let old_version_null = r#"{"schema":1,"id":"legacy.nullver","name":"Legacy","version":1,"minEngine":1,"apps":[{"packageNames":["com.legacy.pay"],"scenes":[{"id":"legacy.pay"}],"rules":[{"id":"legacy.r2","mode":"a11y","scene":"legacy.pay","version":null,"when":{},"emit":{"type":"expense","amount":"0"}}]}]}"#;
         let old_builtin = r#"{"schema":1,"id":"legacy.scene","name":"Legacy","version":1,"minEngine":1,"apps":[{"packageNames":["com.legacy.pay"],"scenes":[{"id":"legacy.pay"}],"rules":[{"id":"legacy.r3","mode":"a11y","scene":"wechat.pay_success","when":{},"emit":{"type":"expense","amount":"0"}}]}]}"#;
         let cases = [
-            ("legacy.removed", old_removed, "unsupported_rule_feature"),
-            ("legacy.nullver", old_version_null, "invalid_json"),
-            ("legacy.scene", old_builtin, "invalid_scene"),
+            ("legacy.removed", old_removed, "unsupported_schema"),
+            ("legacy.nullver", old_version_null, "unsupported_schema"),
+            ("legacy.scene", old_builtin, "unsupported_schema"),
         ];
         let mut originals = Vec::new();
         for (id, pack_json, _) in cases {
@@ -2933,35 +2967,35 @@ mod tests {
         let scan = scan_subscriptions(&dir);
         assert_eq!(scan.wrappers.len(), 2);
         assert_eq!(scan.corrupt.len(), 1);
-        assert_eq!(scan.corrupt[0].error_code, "invalid_scene");
+        assert_eq!(scan.corrupt[0].error_code, "unsupported_schema");
     }
     #[test]
     fn catalog_exposes_version_groups_selected_and_fallback_per_sub_app() {
         reset_watched_state_for_tests();
         let dir = temp_dir("version-groups");
         let raw = r#"{
-  "schema": 1,
+  "schema": 2,
   "id": "multi.pack",
   "name": "Multi version",
   "version": 1,
-  "minEngine": 1,
+  "minEngine": 2,
   "apps": [
     {
       "packageNames": ["com.a.one"],
       "scenes": [{"id": "example.one", "name": "Example"}],
       "rules": [
-        {"id": "r.codes", "mode": "a11y", "scene": "example.one", "version": {"codes": {"min": 100, "max": 200, "any": [150, 100]}}, "when": {"all": [{"text": "PAY_OK"}]}, "emit": {"type": "expense", "amount": "1.00"}},
-        {"id": "r.prefix", "mode": "a11y", "scene": "example.one", "version": {"names": {"prefix": "8.0."}, "codes": {"min": 100}}, "when": {"all": [{"text": "PAY_OK"}]}, "emit": {"type": "expense", "amount": "1.00"}},
-        {"id": "r.names1", "mode": "a11y", "scene": "example.one", "version": {"names": {"any": ["9.0.0", "8.0.50"]}}, "when": {"all": [{"text": "PAY_OK"}]}, "emit": {"type": "expense", "amount": "1.00"}},
-        {"id": "r.names2", "mode": "a11y", "scene": "example.one", "version": {"names": {"any": ["8.0.50", "9.0.0"]}}, "when": {"all": [{"text": "PAY_OK"}]}, "emit": {"type": "expense", "amount": "1.00"}},
-        {"id": "r.none", "mode": "a11y", "scene": "example.one", "when": {"all": [{"text": "PAY_OK"}]}, "emit": {"type": "expense", "amount": "1.00"}}
+        {"id": "r.codes", "mode": "a11y", "scene": "example.one", "version": {"codes": {"min": 100, "max": 200, "any": [150, 100]}}, "when": {"all": [{"source": "a11y.texts", "op": "contains", "text": "PAY_OK"}]}, "steps": [{"op": "transform", "as": "t", "source": "literal", "value": "1.00", "ops": [{"op": "trim"}]}, {"op": "extract", "as": "a", "source": "value:t", "kind": "decimal"}], "emit": {"type": "expense", "amount": "{a}"}},
+        {"id": "r.prefix", "mode": "a11y", "scene": "example.one", "version": {"names": {"prefix": "8.0."}, "codes": {"min": 100}}, "when": {"all": [{"source": "a11y.texts", "op": "contains", "text": "PAY_OK"}]}, "steps": [{"op": "transform", "as": "t", "source": "literal", "value": "1.00", "ops": [{"op": "trim"}]}, {"op": "extract", "as": "a", "source": "value:t", "kind": "decimal"}], "emit": {"type": "expense", "amount": "{a}"}},
+        {"id": "r.names1", "mode": "a11y", "scene": "example.one", "version": {"names": {"any": ["9.0.0", "8.0.50"]}}, "when": {"all": [{"source": "a11y.texts", "op": "contains", "text": "PAY_OK"}]}, "steps": [{"op": "transform", "as": "t", "source": "literal", "value": "1.00", "ops": [{"op": "trim"}]}, {"op": "extract", "as": "a", "source": "value:t", "kind": "decimal"}], "emit": {"type": "expense", "amount": "{a}"}},
+        {"id": "r.names2", "mode": "a11y", "scene": "example.one", "version": {"names": {"any": ["8.0.50", "9.0.0"]}}, "when": {"all": [{"source": "a11y.texts", "op": "contains", "text": "PAY_OK"}]}, "steps": [{"op": "transform", "as": "t", "source": "literal", "value": "1.00", "ops": [{"op": "trim"}]}, {"op": "extract", "as": "a", "source": "value:t", "kind": "decimal"}], "emit": {"type": "expense", "amount": "{a}"}},
+        {"id": "r.none", "mode": "a11y", "scene": "example.one", "when": {"all": [{"source": "a11y.texts", "op": "contains", "text": "PAY_OK"}]}, "steps": [{"op": "transform", "as": "t", "source": "literal", "value": "1.00", "ops": [{"op": "trim"}]}, {"op": "extract", "as": "a", "source": "value:t", "kind": "decimal"}], "emit": {"type": "expense", "amount": "{a}"}}
       ]
     },
     {
       "packageNames": ["com.a.two"],
       "scenes": [{"id": "example.two", "name": "Example"}],
       "rules": [
-        {"id": "r.two", "mode": "a11y", "scene": "example.two", "version": {"names": {"any": ["1.0.0"]}}, "when": {"all": [{"text": "PAY_OK"}]}, "emit": {"type": "expense", "amount": "1.00"}}
+        {"id": "r.two", "mode": "a11y", "scene": "example.two", "version": {"names": {"any": ["1.0.0"]}}, "when": {"all": [{"source": "a11y.texts", "op": "contains", "text": "PAY_OK"}]}, "steps": [{"op": "transform", "as": "t", "source": "literal", "value": "1.00", "ops": [{"op": "trim"}]}, {"op": "extract", "as": "a", "source": "value:t", "kind": "decimal"}], "emit": {"type": "expense", "amount": "{a}"}}
       ]
     }
   ]
@@ -3101,9 +3135,9 @@ mod tests {
     }
     #[test]
     fn version_dto_sub_keeps_all_mixed_fields_and_utf8_sorted_names() {
-        use rstar_autoparse::v1rules::V1VersionConstraint;
+        use rstar_autoparse::rule_common::VersionConstraint;
 
-        let prefix_mixed = V1VersionConstraint {
+        let prefix_mixed = VersionConstraint {
             prefix: Some("8.0.".to_string()),
             names_any: Vec::new(),
             codes_min: Some(100),
@@ -3122,7 +3156,7 @@ mod tests {
         assert_eq!(dto.summary_key, "ruleVersionPrefix");
         assert_eq!(dto.summary_arg.as_deref(), Some("8.0."));
 
-        let names_mixed = V1VersionConstraint {
+        let names_mixed = VersionConstraint {
             prefix: Some("8.0.".to_string()),
             names_any: vec![
                 "😀".to_string(),
@@ -3151,11 +3185,11 @@ mod tests {
         reset_watched_state_for_tests();
         let dir = temp_dir("scene-versions-mixed");
         let raw = r#"{
-  "schema": 1,
+  "schema": 2,
   "id": "mixed.pack",
   "name": "Mixed constraint",
   "version": 1,
-  "minEngine": 1,
+  "minEngine": 2,
   "apps": [
     {
       "packageNames": ["com.mix.one"],
@@ -3170,8 +3204,9 @@ mod tests {
             "codes": {"min": 100, "max": 200, "any": [150, 100]},
             "excludeCodes": [120, 110]
           },
-          "when": {"all": [{"text": "PAY_OK"}]},
-          "emit": {"type": "expense", "amount": "1.00"}
+          "when": {"all": [{"source": "a11y.texts", "op": "contains", "text": "PAY_OK"}]},
+          "steps": [{"op": "transform", "as": "t", "source": "literal", "value": "1.00", "ops": [{"op": "trim"}]}, {"op": "extract", "as": "a", "source": "value:t", "kind": "decimal"}],
+          "emit": {"type": "expense", "amount": "{a}"}
         }
       ]
     }
@@ -3260,12 +3295,8 @@ mod tests {
     }
 
     fn legacy_official_pack_json(version: u64) -> String {
-        sample_pack_json(
-            OFFICIAL_PACK_ID,
-            version,
-            "com.example.pay",
-            "a11y",
-            "example.pay",
+        format!(
+            r#"{{"schema":1,"id":"rstar.official","name":"Legacy","version":{version},"minEngine":1,"apps":[]}}"#
         )
     }
 
@@ -3757,9 +3788,27 @@ mod tests {
         reset_watched_state_for_tests();
         let dir = temp_dir("official-archive-restore-v2");
         let legacy = legacy_official_pack_json(1);
+        assert_eq!(
+            import_pack(
+                &dir,
+                legacy.as_bytes(),
+                "link",
+                Some(OFFICIAL_FEED_URLS[2]),
+                None,
+                Some("Official"),
+                1000,
+                false,
+            )
+            .unwrap_err(),
+            "unsupported_schema"
+        );
+        assert!(!archive_version_path(&dir, OFFICIAL_PACK_ID, 1).exists());
+        assert!(!wrapper_path(&dir, OFFICIAL_PACK_ID).exists());
+
+        let v2 = official_pack_json(2);
         let current = import_pack(
             &dir,
-            legacy.as_bytes(),
+            v2.as_bytes(),
             "link",
             Some(OFFICIAL_FEED_URLS[2]),
             None,
@@ -3768,22 +3817,14 @@ mod tests {
             false,
         )
         .unwrap();
-        assert_eq!(current.pack.schema, 1);
-        assert!(!archive_version_path(&dir, OFFICIAL_PACK_ID, 1).exists());
-        let (legacy_pack, _, _) = parse_pack_raw(legacy.as_bytes()).unwrap();
-        assert_eq!(
-            save_archive_pack(&dir, OFFICIAL_PACK_ID, 1, &legacy, &legacy_pack, None).unwrap_err(),
-            "unsupported_schema"
-        );
-        assert!(!archive_version_path(&dir, OFFICIAL_PACK_ID, 1).exists());
+        assert_eq!(current.pack.schema, 2);
 
-        let v2 = official_pack_json(2);
         let (v2_pack, _, _) = parse_pack_raw(v2.as_bytes()).unwrap();
         save_archive_pack(&dir, OFFICIAL_PACK_ID, 2, &v2, &v2_pack, None).unwrap();
         let restored =
             restore_official_subscription_archive(&dir, OFFICIAL_PACK_ID, 2, 50_000).unwrap();
         assert_eq!(restored.pack.schema, 2);
-        assert_eq!(restored.pack.v2.as_ref().map(|p| p.min_engine), Some(2));
+        assert_eq!(restored.pack.min_engine, 2);
         assert!(!archive_version_path(&dir, OFFICIAL_PACK_ID, 1).exists());
         assert!(archive_versions(&dir, OFFICIAL_PACK_ID)
             .iter()
@@ -3797,16 +3838,17 @@ mod tests {
     #[test]
     fn official_v2_compute_sets_snapshot() {
         let empty = Overrides::empty();
-        let (watch0, notice0, ocr0) = compute_sets(&[], &empty);
+        let (watch0, notice0, ocr0, warnings0) = compute_sets(&[], &empty);
         assert_eq!(watch0.len(), 9);
         assert_eq!(notice0.len(), 8);
         assert_eq!(ocr0.len(), 2);
+        assert!(warnings0.is_empty());
 
         let raw = include_bytes!("../../../rules-source/official-v2.json");
         let (pack, pack_json, pack_sha256) = parse_pack_raw(raw).unwrap();
         assert_eq!(pack.schema, 2);
         assert_eq!(pack.min_engine, 2);
-        assert!(pack.v2.is_some());
+        assert!(!pack.apps.is_empty());
         let wrapper = SubscriptionWrapper {
             storage_version: 1,
             enabled: true,
@@ -3821,10 +3863,11 @@ mod tests {
             pack_json,
             pack_sha256,
         };
-        let (watch, notice, ocr) = compute_sets(&[wrapper], &empty);
+        let (watch, notice, ocr, warnings) = compute_sets(&[wrapper], &empty);
         assert_eq!(watch.len(), 14);
         assert_eq!(notice.len(), 10);
         assert_eq!(ocr, ocr0);
+        assert!(warnings.is_empty());
         let added_watch: Vec<String> = watch
             .iter()
             .filter(|pkg| !watch0.contains(pkg))
@@ -3858,5 +3901,96 @@ mod tests {
         };
         assert_eq!(app_count(&watch0), 5);
         assert_eq!(app_count(&watch), 10);
+    }
+
+    fn wrapper_from_pack_json(pack_json: &str) -> SubscriptionWrapper {
+        let (pack, canonical, pack_sha256) = parse_pack_raw(pack_json.as_bytes()).unwrap();
+        SubscriptionWrapper {
+            storage_version: 1,
+            enabled: true,
+            imported_at_ms: 1,
+            updated_at_ms: 1,
+            source_kind: "file".to_string(),
+            source_url: None,
+            source_file_name: Some("test.json".to_string()),
+            update_base_url: None,
+            display_name: None,
+            pack,
+            pack_json: canonical,
+            pack_sha256,
+        }
+    }
+
+    fn overflow_pack_json(pack_index: usize, mode: &str) -> String {
+        let emit = if mode == "ocr" {
+            r#"{"type":"expense","currency":"CNY","timeFallback":"reject","empty":true}"#
+        } else {
+            r#"{"type":"expense","empty":true}"#
+        };
+        let mut apps = Vec::new();
+        let mut start = 0usize;
+        while start < 100 {
+            let take = (100 - start).min(20);
+            let pkgs: Vec<String> = (0..take)
+                .map(|offset| format!("\"com.example.ovf{}{:03}\"", pack_index, start + offset))
+                .collect();
+            let app_index = apps.len();
+            let scene = format!("scene{app_index}");
+            apps.push(format!(
+                r#"{{"packageNames":[{}],"scenes":[{{"id":"{}","name":"S"}}],"rules":[{{"id":"r{}","mode":"{}","scene":"{}","when":{{}},"steps":[],"emit":{}}}]}}"#,
+                pkgs.join(","),
+                scene,
+                app_index,
+                mode,
+                scene,
+                emit
+            ));
+            start += take;
+        }
+        format!(
+            r#"{{"schema":2,"id":"example.overflow.p{pack_index}","name":"Overflow","version":1,"minEngine":2,"apps":[{}]}}"#,
+            apps.join(",")
+        )
+    }
+
+    #[test]
+    fn compute_sets_truncates_overflow_sets_with_stable_warnings() {
+        let empty = Overrides::empty();
+        for (mode, warning, pick) in [
+            ("a11y", "watched_set_limit_exceeded", 0usize),
+            ("notice", "notice_set_limit_exceeded", 1usize),
+            ("ocr", "ocr_set_limit_exceeded", 2usize),
+        ] {
+            let wrappers: Vec<SubscriptionWrapper> = (0..6)
+                .map(|index| wrapper_from_pack_json(&overflow_pack_json(index, mode)))
+                .collect();
+            let (watch, notice, ocr, warnings) = compute_sets(&wrappers, &empty);
+            let sets = [&watch, &notice, &ocr];
+            assert_eq!(sets[pick].len(), 512, "mode {mode}");
+            assert_eq!(warnings, vec![warning.to_string()], "mode {mode}");
+        }
+    }
+
+    #[test]
+    fn compute_sets_filters_noncanonical_prefix_for_notice_and_ocr_modes() {
+        let empty = Overrides::empty();
+        let raw = sample_pack_json("p1.prefix", 1, "com.example.", "a11y", "p1.prefix");
+        let wrapper = wrapper_from_pack_json(&raw);
+
+        let (watch, notice, ocr, warnings) = compute_sets(std::slice::from_ref(&wrapper), &empty);
+        assert!(watch.contains(&"com.example.".to_string()));
+        assert!(!notice.contains(&"com.example.".to_string()));
+        assert!(!ocr.contains(&"com.example.".to_string()));
+        assert!(warnings.is_empty());
+
+        let mut notice_wrapper = wrapper.clone();
+        notice_wrapper.pack.apps[0].rules[0].mode = RuleMode::Notice;
+        let (_, notice, _, _) = compute_sets(&[notice_wrapper], &empty);
+        assert!(!notice.contains(&"com.example.".to_string()));
+
+        let mut ocr_wrapper = wrapper;
+        ocr_wrapper.pack.apps[0].rules[0].mode = RuleMode::Ocr;
+        let (_, _, ocr, _) = compute_sets(&[ocr_wrapper], &empty);
+        assert!(!ocr.contains(&"com.example.".to_string()));
     }
 }

@@ -159,13 +159,13 @@ Windows 用 `py -3 scripts\...` 与反斜杠路径。`validate_rule_pack.py --sc
 不是运行验收）。`simulate_rule_pack.py` 会按包内 `schema` 自动进入 v2 模拟；fixture 文件中的 `expect`
 由 `self_test.py` 严格比对，CLI 只读取 `fixture` 与 `overrides`。
 
-`self_test.py --root .` 默认同时校验 v1 五条输出与 v2 的规范校验和、228 条 validation、202 条 simulate、
+`self_test.py --root .` 默认同时校验 v1 五条输出与 v2 的规范校验和、225 条 validation、202 条 simulate、
 两个仓内 v2 示例、两个 Skill 内 v2 模板及两个 v2 fixture；为保持旧教程的逐字节输出，默认不加打印 v2
 摘要行。需要查看 v2 摘要时追加 `--v2`，它会额外打印 `rule-pack-v2.md sha256`、`v2-validation`、
 `v2-simulate` 三行；两个 v2 示例、两个 v2 模板与两个 v2 fixture 在默认与 `--v2` 下都会严格校验。
 
 打包后 `self_test.py` 会改读包内 `v2/rule-pack-v2.md`、`v2/examples/`、`v2/test-vectors/` 与包内模板/
-fixture；两种根都按仓库同一份 228/202 向量与冻结规范校验。打包命令：
+fixture；两种根都按仓库同一份 225/202 向量与冻结规范校验。打包命令：
 
 ```sh
 python scripts/package_rule_skill.py --out dist/rstar-rule-author-skill-check.zip

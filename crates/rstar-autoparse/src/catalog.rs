@@ -610,6 +610,16 @@ pub fn is_valid_pkg_spec(spec: &str) -> bool {
     true
 }
 
+/// 判断包/前缀 spec `outer` 是否覆盖 `inner`（精确相等，或 `outer` 以 `.` 结尾且 `inner` 命中）。
+pub fn package_spec_contains(outer: &str, inner: &str) -> bool {
+    outer == inner || (outer.ends_with('.') && inner.starts_with(outer))
+}
+
+/// 判断两个包/前缀 spec 是否存在覆盖或前缀重叠（大小写敏感）。
+pub fn package_specs_overlap(a: &str, b: &str) -> bool {
+    package_spec_contains(a, b) || package_spec_contains(b, a)
+}
+
 /// 可选方式 token 解析（覆盖/订阅共用，规范化小写）。
 pub fn parse_mode_token(value: &str) -> Option<RuleMode> {
     RuleMode::parse_str(value)

@@ -69,25 +69,6 @@
       }
     },
     {
-      "id": "v1-parser-rejects-real-v2-shape",
-      "parser": "v1-legacy",
-      "description": "旧 v1 解析器先做未知键扫描，读含 defs 的真实 v2 包必须报 unsupported_rule_feature（字段 defs）",
-      "sample": {
-        "schema": 2,
-        "id": "example.v2.probe",
-        "name": "probe",
-        "version": 2,
-        "minEngine": 2,
-        "defs": {},
-        "apps": []
-      },
-      "expect": {
-        "ok": false,
-        "code": "unsupported_rule_feature",
-        "field": "defs"
-      }
-    },
-    {
       "id": "v2-third-party-red-packet-policy-reject",
       "parser": "v2",
       "description": "完整 schema:2 第三方包在规则内使用 emit.sourcePolicy = redPacketIn 必须报 invalid_json（字段 apps[0].rules[0].emit.sourcePolicy）",

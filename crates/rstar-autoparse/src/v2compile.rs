@@ -7,8 +7,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::catalog::{self, RuleMode};
+use crate::rule_common::RuleError;
 use crate::v1json::JsonValue;
-use crate::v1rules::V1RuleError;
 use crate::v2::ir::*;
 use crate::v2schema::*;
 use crate::PageKind;
@@ -87,7 +87,7 @@ impl VarFrame {
         then_frame: &VarFrame,
         else_frame: &VarFrame,
         field: &str,
-    ) -> Result<VarFrame, V1RuleError> {
+    ) -> Result<VarFrame, RuleError> {
         let mut out = VarFrame::new();
         for (k, v) in &then_frame.vars {
             match else_frame.vars.get(k) {
@@ -134,12 +134,11 @@ impl VarFrame {
 }
 
 /// 校验并编译严格 JSON AST 为 `V2CompiledPack`。
-pub fn compile_v2_pack(root: &JsonValue) -> Result<V2CompiledPack, V1RuleError> {
+pub fn compile_v2_pack(root: &JsonValue) -> Result<V2CompiledPack, RuleError> {
     check_no_controls(root, "")?;
     let root_entries = require_object(root, "", "root must be object")?;
-    check_unknown_keys(root_entries, V2_TOP_KEYS, "")?;
 
-    // schema
+    // schema 必须先于顶层未知键判定
     let schema_value = root
         .get("schema")
         .ok_or_else(|| err_at("invalid_json", "schema", "missing schema"))?;
@@ -152,6 +151,7 @@ pub fn compile_v2_pack(root: &JsonValue) -> Result<V2CompiledPack, V1RuleError> 
             return Err(err_at("invalid_json", "schema", "schema must be integer"));
         }
     }
+    check_unknown_keys(root_entries, V2_TOP_KEYS, "")?;
 
     // id
     let id_str = root
@@ -230,7 +230,7 @@ pub fn compile_v2_pack(root: &JsonValue) -> Result<V2CompiledPack, V1RuleError> 
     let mut apps = Vec::with_capacity(apps_arr.len());
     let mut total_rules = 0usize;
     for (app_index, app_value) in apps_arr.iter().enumerate() {
-        if app_index >= crate::v1rules::MAX_APPS_PER_PACK {
+        if app_index >= crate::rule_common::MAX_APPS_PER_PACK {
             return Err(err_at(
                 "too_many_rules",
                 format!("apps[{app_index}]"),
@@ -247,6 +247,20 @@ pub fn compile_v2_pack(root: &JsonValue) -> Result<V2CompiledPack, V1RuleError> 
             &mut total_rules,
         )?;
         apps.push(app);
+    }
+
+    let mut unique_packages: BTreeSet<&str> = BTreeSet::new();
+    for app in &apps {
+        for spec in &app.package_names {
+            unique_packages.insert(spec.as_str());
+        }
+    }
+    if unique_packages.len() > MAX_UNIQUE_PKGS_PER_PACK {
+        return Err(err_at(
+            "invalid_json",
+            "apps",
+            "too many unique package specs",
+        ));
     }
 
     // trailing top-level metadata
@@ -279,7 +293,7 @@ pub fn compile_v2_pack(root: &JsonValue) -> Result<V2CompiledPack, V1RuleError> 
 // defs (规范 §3.6, §6.11)
 // ---------------------------------------------------------------------------
 
-fn parse_defs<'a>(value: &'a JsonValue, base: &str) -> Result<DefsEnv<'a>, V1RuleError> {
+fn parse_defs<'a>(value: &'a JsonValue, base: &str) -> Result<DefsEnv<'a>, RuleError> {
     let entries = require_object(value, base, "defs must be object")?;
     check_unknown_keys(entries, V2_DEFS_KEYS, base)?;
 
@@ -384,7 +398,7 @@ fn parse_defs<'a>(value: &'a JsonValue, base: &str) -> Result<DefsEnv<'a>, V1Rul
     Ok(env)
 }
 
-fn parse_table(value: &JsonValue, base: &str, require_contains: bool) -> Result<(), V1RuleError> {
+fn parse_table(value: &JsonValue, base: &str, require_contains: bool) -> Result<(), RuleError> {
     let entries = require_object(value, base, "table must be object")?;
     check_unknown_keys(entries, V2_TABLE_KEYS, base)?;
 
@@ -462,7 +476,7 @@ fn parse_table(value: &JsonValue, base: &str, require_contains: bool) -> Result<
     Ok(())
 }
 
-fn parse_def_value(value: &JsonValue, field: &str) -> Result<DefValueKind, V1RuleError> {
+fn parse_def_value(value: &JsonValue, field: &str) -> Result<DefValueKind, RuleError> {
     if value.as_str().is_some() {
         check_original_string(value, field, 0, 4096)?;
         return Ok(DefValueKind::String);
@@ -506,7 +520,7 @@ fn parse_def_selector_shape(
     value: &JsonValue,
     base: &str,
     defs: &DefsEnv<'_>,
-) -> Result<(), V1RuleError> {
+) -> Result<(), RuleError> {
     let entries = require_object(value, base, "selector def must be object")?;
     check_unknown_keys(entries, V2_SELECTOR_KEYS, base)?;
     if value.get("where").is_none() && value.get("anchor").is_none() {
@@ -671,7 +685,7 @@ fn check_selector_dag(
     visiting: &mut BTreeSet<String>,
     depth: usize,
     field: &str,
-) -> Result<(), V1RuleError> {
+) -> Result<(), RuleError> {
     if depth > MAX_DEFS_DAG_DEPTH {
         return Err(err_at(
             "invalid_json",
@@ -716,7 +730,7 @@ fn parse_app(
     declared_scene_ids: &mut BTreeSet<String>,
     rule_ids: &mut BTreeSet<String>,
     total_rules: &mut usize,
-) -> Result<V2CompiledApp, V1RuleError> {
+) -> Result<V2CompiledApp, RuleError> {
     let base = format!("apps[{app_index}]");
     let entries = require_object(value, &base, "app must be object")?;
     check_unknown_keys(entries, V2_APP_KEYS, &base)?;
@@ -740,11 +754,11 @@ fn parse_app(
         let spec = item
             .as_str()
             .ok_or_else(|| err_at("invalid_json", &pkg_field, "packageNames must be strings"))?;
-        if !is_canonical_pkg_spec(spec) {
+        if !is_allowed_v2_pkg_spec(spec) {
             return Err(err_at(
                 "invalid_json",
                 &pkg_field,
-                "packageName not in CANONICAL_APPS",
+                "packageName not allowed",
             ));
         }
         if package_names.iter().any(|p| p == spec) {
@@ -793,7 +807,7 @@ fn parse_app(
     for (ri, rv) in rules_arr.iter().enumerate() {
         *total_rules += 1;
         let rule_base = format!("{rules_field}[{ri}]");
-        if *total_rules > crate::v1rules::MAX_RULES_PER_PACK {
+        if *total_rules > crate::rule_common::MAX_RULES_PER_PACK {
             return Err(err_at("too_many_rules", &rule_base, "too many rules"));
         }
         let rule = parse_rule(
@@ -806,6 +820,24 @@ fn parse_app(
             rule_ids,
         )?;
         rules.push(rule);
+    }
+
+    let mut declared_modes: Vec<RuleMode> = Vec::new();
+    for rule in &rules {
+        if !declared_modes.contains(&rule.mode) {
+            declared_modes.push(rule.mode);
+        }
+    }
+    for spec in &package_names {
+        for mode in &declared_modes {
+            if !is_allowed_v2_pkg_spec_for_mode(spec, *mode) {
+                return Err(err_at(
+                    "invalid_json",
+                    &pkg_field,
+                    "packageName not allowed for mode",
+                ));
+            }
+        }
     }
 
     let name = optional_trimmed(value.get("name"), &format!("{base}.name"), 200)?;
@@ -829,7 +861,7 @@ fn parse_scene(
     value: &JsonValue,
     base: &str,
     declared_scene_ids: &mut BTreeSet<String>,
-) -> Result<V2CompiledScene, V1RuleError> {
+) -> Result<V2CompiledScene, RuleError> {
     let entries = require_object(value, base, "scene must be object")
         .map_err(|_| err_at("invalid_scene", base, "scene must be object"))?;
     check_unknown_keys(entries, V2_SCENE_KEYS, base)?;
@@ -857,7 +889,7 @@ fn parse_scene(
     })
 }
 
-fn parse_aliases(value: Option<&JsonValue>, field: &str) -> Result<Vec<String>, V1RuleError> {
+fn parse_aliases(value: Option<&JsonValue>, field: &str) -> Result<Vec<String>, RuleError> {
     let Some(value) = value else {
         return Ok(Vec::new());
     };
@@ -901,7 +933,7 @@ fn parse_rule(
     app_scene_ids: &BTreeSet<String>,
     defs: &DefsEnv<'_>,
     rule_ids: &mut BTreeSet<String>,
-) -> Result<V2CompiledRule, V1RuleError> {
+) -> Result<V2CompiledRule, RuleError> {
     let entries = require_object(value, base, "rule must be object")?;
     check_unknown_keys(entries, V2_RULE_KEYS, base)?;
 
@@ -953,7 +985,7 @@ fn parse_rule(
 
     // version (optional, not null, not empty)
     let version = match value.get("version") {
-        None => crate::v1rules::V1VersionConstraint::default(),
+        None => crate::rule_common::VersionConstraint::default(),
         Some(v) => parse_version_constraint(v, &format!("{base}.version"))?,
     };
 
@@ -1008,7 +1040,7 @@ fn parse_rule(
         parse_examples(ex, &format!("{base}.examples"))?;
     }
 
-    let version_group_id = crate::v1rules::version_constraint_id(&version);
+    let version_group_id = crate::rule_common::version_constraint_id(&version);
     let ir_when = lower_when(when_val);
     let ir_steps = match value.get("steps") {
         None => Vec::new(),
@@ -1038,13 +1070,13 @@ fn parse_rule(
 fn parse_version_constraint(
     value: &JsonValue,
     base: &str,
-) -> Result<crate::v1rules::V1VersionConstraint, V1RuleError> {
+) -> Result<crate::rule_common::VersionConstraint, RuleError> {
     let entries = require_object(value, base, "version must be object")?;
     check_unknown_keys(entries, V2_VERSION_KEYS, base)?;
     if entries.is_empty() {
         return Err(err_at("invalid_json", base, "version must not be empty"));
     }
-    let mut out = crate::v1rules::V1VersionConstraint::default();
+    let mut out = crate::rule_common::VersionConstraint::default();
     if let Some(names_val) = value.get("names") {
         let nb = format!("{base}.names");
         let n_entries = require_object(names_val, &nb, "names must be object")?;
@@ -1113,7 +1145,7 @@ fn parse_version_constraint(
     Ok(out)
 }
 
-fn parse_examples(value: &JsonValue, base: &str) -> Result<(), V1RuleError> {
+fn parse_examples(value: &JsonValue, base: &str) -> Result<(), RuleError> {
     let arr = value
         .as_array()
         .ok_or_else(|| err_at("invalid_json", base, "examples must be array"))?;
@@ -1189,7 +1221,7 @@ fn parse_when_root(
     defs: &DefsEnv<'_>,
     frame: &VarFrame,
     stats: &mut RuleStats,
-) -> Result<(), V1RuleError> {
+) -> Result<(), RuleError> {
     let entries = require_object(value, base, "when must be object")?;
     if entries.is_empty() {
         return Ok(());
@@ -1221,7 +1253,7 @@ fn parse_when_root(
     parse_when_v2(value, base, Some(mode), defs, frame, stats, 1, false, false)
 }
 
-fn parse_when_v1(value: &JsonValue, base: &str, stats: &mut RuleStats) -> Result<(), V1RuleError> {
+fn parse_when_v1(value: &JsonValue, base: &str, stats: &mut RuleStats) -> Result<(), RuleError> {
     let entries = require_object(value, base, "when must be object")?;
     check_unknown_keys(entries, V2_WHEN_V1_KEYS, base)?;
     for key in ["activityIds", "excludeActivityIds"] {
@@ -1283,7 +1315,7 @@ fn parse_condition_v1(
     value: &JsonValue,
     base: &str,
     stats: &mut RuleStats,
-) -> Result<(), V1RuleError> {
+) -> Result<(), RuleError> {
     let entries = require_object(value, base, "condition must be object")?;
     for (k, _) in entries {
         if k != "text" && k != "pair" {
@@ -1336,7 +1368,7 @@ fn parse_condition_v1(
     ))
 }
 
-fn count_selector(stats: &mut RuleStats, field: &str) -> Result<(), V1RuleError> {
+fn count_selector(stats: &mut RuleStats, field: &str) -> Result<(), RuleError> {
     stats.selectors += 1;
     if stats.selectors > MAX_SELECTORS_PER_RULE {
         return Err(err_at("invalid_json", field, "selector limit exceeded"));
@@ -1355,7 +1387,7 @@ fn parse_when_v2(
     depth: usize,
     element_only: bool,
     terminal_only: bool,
-) -> Result<(), V1RuleError> {
+) -> Result<(), RuleError> {
     let entries = require_object(value, base, "when must be object")?;
     if entries.is_empty() {
         if element_only {
@@ -1472,7 +1504,7 @@ fn parse_when_atomic(
     stats: &mut RuleStats,
     element_only: bool,
     terminal_only: bool,
-) -> Result<(), V1RuleError> {
+) -> Result<(), RuleError> {
     let entries = require_object(value, base, "condition must be object")?;
 
     // 先按 op 分支确定允许键，否则用原子键全集扫描未知键。
@@ -1775,7 +1807,7 @@ fn parse_when_atomic(
     Ok(())
 }
 
-fn parse_cmp(value: Option<&JsonValue>, field: &str) -> Result<(), V1RuleError> {
+fn parse_cmp(value: Option<&JsonValue>, field: &str) -> Result<(), RuleError> {
     let s = value
         .ok_or_else(|| err_at("invalid_json", field, "missing cmp"))?
         .as_str()
@@ -1805,7 +1837,7 @@ fn parse_var_path_in_frame(
     path_str: &str,
     field: &str,
     frame: &VarFrame,
-) -> Result<V2Type, V1RuleError> {
+) -> Result<V2Type, RuleError> {
     let path = parse_var_path(path_str)
         .ok_or_else(|| err_at("invalid_json", field, "invalid variable path"))?;
     resolve_path_type(&path, &|name| frame.get(name), field)
@@ -1815,7 +1847,7 @@ fn parse_value_source(
     value: &JsonValue,
     field: &str,
     frame: &VarFrame,
-) -> Result<V2Type, V1RuleError> {
+) -> Result<V2Type, RuleError> {
     let s = value
         .as_str()
         .ok_or_else(|| err_at("invalid_json", field, "source must be string"))?;
@@ -1832,7 +1864,7 @@ fn parse_source_type(
     defs: &DefsEnv<'_>,
     frame: &VarFrame,
     allow_literal: bool,
-) -> Result<V2Type, V1RuleError> {
+) -> Result<V2Type, RuleError> {
     let s = value
         .as_str()
         .ok_or_else(|| err_at("invalid_json", field, "source must be string"))?;
@@ -1890,7 +1922,7 @@ fn parse_in_values(
     field: &str,
     mode: Option<RuleMode>,
     defs: &DefsEnv<'_>,
-) -> Result<(), V1RuleError> {
+) -> Result<(), RuleError> {
     if let Some(entries) = value.as_object() {
         check_unknown_keys(entries, V2_IN_VALUES_OBJECT_KEYS, field)?;
         if entries.len() != 1 {
@@ -1949,7 +1981,7 @@ fn parse_string_list_or_ref(
     defs: &DefsEnv<'_>,
     min_len: usize,
     max_len: usize,
-) -> Result<(), V1RuleError> {
+) -> Result<(), RuleError> {
     if let Some(entries) = value.as_object() {
         check_unknown_keys(entries, V2_REF_KEYS_VALUE, field)?;
         let key = entries
@@ -1979,7 +2011,7 @@ fn parse_string_list_or_ref(
     Ok(())
 }
 
-fn parse_index_or_var_syntax(value: &JsonValue, field: &str) -> Result<(), V1RuleError> {
+fn parse_index_or_var_syntax(value: &JsonValue, field: &str) -> Result<(), RuleError> {
     if let Some(n) = value.as_i64() {
         if n < 0 {
             return Err(err_at("invalid_json", field, "index must be non-negative"));
@@ -2000,7 +2032,7 @@ fn parse_index_or_var_syntax(value: &JsonValue, field: &str) -> Result<(), V1Rul
     ))
 }
 
-fn parse_index_or_var(value: &JsonValue, field: &str, frame: &VarFrame) -> Result<(), V1RuleError> {
+fn parse_index_or_var(value: &JsonValue, field: &str, frame: &VarFrame) -> Result<(), RuleError> {
     if let Some(n) = value.as_i64() {
         if n < 0 {
             return Err(err_at("invalid_json", field, "index must be non-negative"));
@@ -2032,7 +2064,7 @@ fn parse_steps(
     stats: &mut RuleStats,
     in_branch: bool,
     branch_depth: usize,
-) -> Result<(), V1RuleError> {
+) -> Result<(), RuleError> {
     let arr = value
         .as_array()
         .ok_or_else(|| err_at("invalid_json", base, "steps must be array"))?;
@@ -2174,7 +2206,7 @@ fn parse_steps(
     Ok(())
 }
 
-fn require_var_name(value: Option<&JsonValue>, field: &str) -> Result<String, V1RuleError> {
+fn require_var_name(value: Option<&JsonValue>, field: &str) -> Result<String, RuleError> {
     let s = value
         .ok_or_else(|| err_at("invalid_json", field, "missing variable name"))?
         .as_str()
@@ -2197,7 +2229,7 @@ fn parse_select_where(
     frame: &VarFrame,
     stats: &mut RuleStats,
     in_def: bool,
-) -> Result<Option<String>, V1RuleError> {
+) -> Result<Option<String>, RuleError> {
     let entries = require_object(value, field, "select.where must be object")?;
     if entries.len() == 1 && entries[0].0 == "def" {
         let key = entries[0]
@@ -2250,7 +2282,7 @@ fn parse_anchor(
     frame: &VarFrame,
     stats: &mut RuleStats,
     in_def: bool,
-) -> Result<bool, V1RuleError> {
+) -> Result<bool, RuleError> {
     let entries = require_object(value, field, "anchor must be object")?;
     if value.get("at").is_some() {
         check_unknown_keys(entries, V2_ANCHOR_INDEX_KEYS, field)?;
@@ -2357,7 +2389,7 @@ fn parse_anchor(
     Ok(false)
 }
 
-fn parse_ocr_ref(value: &JsonValue, field: &str, frame: &VarFrame) -> Result<(), V1RuleError> {
+fn parse_ocr_ref(value: &JsonValue, field: &str, frame: &VarFrame) -> Result<(), RuleError> {
     if let Some(n) = value.as_i64() {
         if n < 0 {
             return Err(err_at("invalid_json", field, "ref must be non-negative"));
@@ -2398,7 +2430,7 @@ fn expand_selector_def_info(
     defs: &DefsEnv<'_>,
     depth: usize,
     field: &str,
-) -> Result<ExpandedSelector, V1RuleError> {
+) -> Result<ExpandedSelector, RuleError> {
     if depth > MAX_DEFS_DAG_DEPTH {
         return Err(err_at("invalid_json", field, "selector def depth exceeded"));
     }
@@ -2461,7 +2493,7 @@ fn parse_step_select(
     defs: &DefsEnv<'_>,
     frame: &mut VarFrame,
     stats: &mut RuleStats,
-) -> Result<(), V1RuleError> {
+) -> Result<(), RuleError> {
     check_unknown_keys(entries, V2_SELECT_STEP_KEYS, base)?;
     count_selector(stats, base)?;
 
@@ -2698,7 +2730,7 @@ fn parse_step_transform(
     mode: RuleMode,
     defs: &DefsEnv<'_>,
     frame: &mut VarFrame,
-) -> Result<(), V1RuleError> {
+) -> Result<(), RuleError> {
     check_unknown_keys(entries, V2_TRANSFORM_STEP_KEYS, base)?;
     let as_name = require_var_name(step.get("as"), &format!("{base}.as"))?;
     let sf = format!("{base}.source");
@@ -3009,7 +3041,7 @@ fn parse_step_extract(
     defs: &DefsEnv<'_>,
     frame: &mut VarFrame,
     stats: &mut RuleStats,
-) -> Result<(), V1RuleError> {
+) -> Result<(), RuleError> {
     check_unknown_keys(entries, V2_EXTRACT_STEP_KEYS, base)?;
     let as_name = require_var_name(step.get("as"), &format!("{base}.as"))?;
     let sf = format!("{base}.source");
@@ -3470,7 +3502,7 @@ fn parse_step_extract(
     Ok(())
 }
 
-fn check_empty_params(params: Option<&JsonValue>, field: &str) -> Result<(), V1RuleError> {
+fn check_empty_params(params: Option<&JsonValue>, field: &str) -> Result<(), RuleError> {
     if let Some(pv) = params {
         let pe = require_object(pv, field, "params must be object")?;
         if !pe.is_empty() {
@@ -3491,7 +3523,7 @@ fn parse_step_map(
     mode: RuleMode,
     defs: &DefsEnv<'_>,
     frame: &mut VarFrame,
-) -> Result<(), V1RuleError> {
+) -> Result<(), RuleError> {
     check_unknown_keys(entries, V2_MAP_STEP_KEYS, base)?;
     let as_name = require_var_name(step.get("as"), &format!("{base}.as"))?;
     let has_table = step.get("table").is_some();
@@ -3645,7 +3677,7 @@ fn parse_step_direction(
     mode: RuleMode,
     defs: &DefsEnv<'_>,
     frame: &mut VarFrame,
-) -> Result<(), V1RuleError> {
+) -> Result<(), RuleError> {
     check_unknown_keys(entries, V2_DIRECTION_STEP_KEYS, base)?;
     let as_name = require_var_name(step.get("as"), &format!("{base}.as"))?;
     let stf = format!("{base}.strategy");
@@ -3665,7 +3697,7 @@ fn parse_step_direction(
         ));
     }
 
-    let forbid_field = |k: &str| -> Result<(), V1RuleError> {
+    let forbid_field = |k: &str| -> Result<(), RuleError> {
         if step.get(k).is_some() {
             return Err(err_at(
                 "invalid_json",
@@ -3857,7 +3889,7 @@ fn parse_step_time(
     mode: RuleMode,
     defs: &DefsEnv<'_>,
     frame: &mut VarFrame,
-) -> Result<(), V1RuleError> {
+) -> Result<(), RuleError> {
     check_unknown_keys(entries, V2_TIME_STEP_KEYS, base)?;
     let as_name = require_var_name(step.get("as"), &format!("{base}.as"))?;
     let sf = format!("{base}.source");
@@ -3960,7 +3992,7 @@ fn parse_step_ocr(
     defs: &DefsEnv<'_>,
     frame: &mut VarFrame,
     stats: &mut RuleStats,
-) -> Result<(), V1RuleError> {
+) -> Result<(), RuleError> {
     check_unknown_keys(entries, V2_OCR_STEP_KEYS, base)?;
     if mode != RuleMode::Ocr {
         return Err(err_at(
@@ -4124,7 +4156,7 @@ fn parse_ocr_pairs(
     pf: &str,
     frame: &VarFrame,
     max_items: Option<usize>,
-) -> Result<(), V1RuleError> {
+) -> Result<(), RuleError> {
     let arr = pv
         .as_array()
         .ok_or_else(|| err_at("invalid_json", pf, "pairs must be array"))?;
@@ -4180,7 +4212,7 @@ fn parse_standalone_context_anchors(
     value: &JsonValue,
     field: &str,
     defs: &DefsEnv<'_>,
-) -> Result<(), V1RuleError> {
+) -> Result<(), RuleError> {
     let arr = if let Some(entries) = value.as_object() {
         check_unknown_keys(entries, V2_REF_KEYS_VALUE, field)?;
         let key = entries
@@ -4237,7 +4269,7 @@ fn parse_step_validate(
     defs: &DefsEnv<'_>,
     frame: &VarFrame,
     stats: &mut RuleStats,
-) -> Result<(), V1RuleError> {
+) -> Result<(), RuleError> {
     check_unknown_keys(entries, V2_VALIDATE_STEP_KEYS, base)?;
     let cf = format!("{base}.checks");
     let checks = step
@@ -4549,7 +4581,7 @@ fn parse_emit(
     defs: &DefsEnv<'_>,
     frame: &VarFrame,
     stats: &RuleStats,
-) -> Result<(), V1RuleError> {
+) -> Result<(), RuleError> {
     let entries = require_object(value, base, "emit must be object")?;
     check_unknown_keys(entries, V2_EMIT_KEYS, base)?;
 
@@ -4825,7 +4857,7 @@ fn parse_emit_template_or_ref(
     field: &str,
     defs: &DefsEnv<'_>,
     frame: &VarFrame,
-) -> Result<(), V1RuleError> {
+) -> Result<(), RuleError> {
     let raw = if let Some(obj) = value.as_object() {
         check_unknown_keys(obj, V2_REF_KEYS_TEMPLATE, field)?;
         let key = obj

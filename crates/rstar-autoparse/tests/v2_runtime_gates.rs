@@ -11,14 +11,14 @@ use rstar_autoparse::ocr::{
 };
 use rstar_autoparse::overrides::{Overrides, SceneOverride};
 use rstar_autoparse::v1json;
-use rstar_autoparse::v1rules::{compile_pack, V1RulePack};
+use rstar_autoparse::v2compile::{compile_v2_pack, V2CompiledPack};
 use rstar_autoparse::{
     parse_candidates_with_overrides, parse_notification_candidates_with_overrides, PageInput,
     PageKind, RuleBlock, RuleCandidates, Ruleset, VersionInfo,
 };
 
-fn pack_from_json(json: &str) -> V1RulePack {
-    compile_pack(&v1json::parse(json).unwrap()).unwrap()
+fn pack_from_json(json: &str) -> V2CompiledPack {
+    compile_v2_pack(&v1json::parse(json).unwrap()).unwrap()
 }
 
 fn page_input<'a>(
@@ -51,8 +51,8 @@ fn mk_line(text: &str, left: i32, top: i32, right: i32, bottom: i32, conf: i32) 
 }
 
 #[test]
-fn unrelated_v2_pack_does_not_block_matching_v1_subscription() {
-    // 仅有 notice 规则的 v2 包面对 a11y 输入不得拦截后续可命中的 v1 订阅。
+fn unrelated_v2_pack_does_not_block_matching_subscription() {
+    // 仅有 notice 规则的 v2 包面对 a11y 输入不得拦截后续可命中的订阅。
     let notice_only_v2 = pack_from_json(
         r#"{
           "schema": 2, "id": "sub.notice.only", "name": "NO", "version": 1, "minEngine": 2,
@@ -83,35 +83,30 @@ fn unrelated_v2_pack_does_not_block_matching_v1_subscription() {
           }]
         }"#,
     );
-    let v1_pack = pack_from_json(
+    let matching_pack = pack_from_json(
         r#"{
-          "schema": 1, "id": "sub.v1.fallback", "name": "V1", "version": 1, "minEngine": 1,
+          "schema": 2, "id": "sub.match.after.unrelated", "name": "Match", "version": 1, "minEngine": 2,
           "apps": [{
             "packageNames": ["com.tencent.mm"],
             "scenes": [{ "id": "wechat.pay_success", "name": "PS" }],
             "rules": [{
-              "id": "r_v1", "mode": "a11y", "scene": "wechat.pay_success",
-              "when": { "all": [{ "text": "收款详情" }] },
-              "extract": { "amount": { "from": "label", "label": "金额", "type": "decimal" } },
-              "emit": { "type": "expense", "amount": "{amount}", "currency": "CNY" }
+              "id": "r_match", "mode": "a11y", "scene": "wechat.pay_success",
+              "when": { "source": "a11y.texts", "op": "contains", "text": "收款详情" },
+              "steps": [{ "op": "extract", "as": "amount", "source": "a11y.texts", "kind": "builtinMoney" }],
+              "emit": { "type": "expense", "amount": "{amount}" }
             }]
           }]
         }"#,
     );
-    let subs = [notice_only_v2, other_pkg_v2, v1_pack];
+    let subs = [notice_only_v2, other_pkg_v2, matching_pack];
     let cands = RuleCandidates {
         compat_rules: None,
         subscriptions: &subs,
         preferred_pack_id: None,
     };
 
-    // 同时包含 收款详情 + 过旧时间 + 已全额退款：无关 v2 pack 不得影响后续 v1 订阅。
-    let texts = vec![
-        "收款详情".to_string(),
-        "支付时间 2026-01-01 00:00:00".to_string(),
-        "已全额退款".to_string(),
-        "金额 25.50".to_string(),
-    ];
+    // 无关 v2 pack 不得影响后续订阅；退款/详情页闸门由独立用例覆盖。
+    let texts = vec!["收款详情".to_string(), "¥25.50".to_string()];
     let out = parse_candidates_with_overrides(
         page_input("com.tencent.mm", "", &texts, 1_767_225_600_000 + 3_600_000),
         &cands,
@@ -344,42 +339,6 @@ fn extra_activities_and_category_overrides_apply_to_v2_a11y_and_notice_only() {
     );
     assert_eq!(out_n_without_compat.draft.unwrap().amount, 3200);
     assert_ne!(out_n_without_compat.category_name.as_deref(), Some("咖啡"));
-
-    // v1 订阅不应用 category_overrides
-    let v1_sub = pack_from_json(
-        r#"{
-          "schema": 1, "id": "sub.v1.nocat", "name": "V1", "version": 1, "minEngine": 1,
-          "apps": [{
-            "packageNames": ["com.eg.android.AlipayGphone"],
-            "scenes": [{ "id": "alipay.pay_success", "name": "PS" }],
-            "rules": [{
-              "id": "r_v1", "mode": "a11y", "scene": "alipay.pay_success",
-              "when": { "all": [{ "text": "付款成功" }] },
-              "extract": { "amount": { "from": "label", "label": "金额", "type": "decimal" } },
-              "emit": { "type": "expense", "amount": "{amount}", "currency": "CNY", "note": "星巴克消费" }
-            }]
-          }]
-        }"#,
-    );
-    let subs_v1 = [v1_sub];
-    let cands_v1 = RuleCandidates {
-        compat_rules: None,
-        subscriptions: &subs_v1,
-        preferred_pack_id: None,
-    };
-    let v1_texts = vec!["付款成功".to_string(), "金额 32.00".to_string()];
-    let out_v1 = parse_candidates_with_overrides(
-        page_input(
-            "com.eg.android.AlipayGphone",
-            "",
-            &v1_texts,
-            1_760_000_000_000,
-        ),
-        &cands_v1,
-        &Overrides::empty(),
-    );
-    assert_eq!(out_v1.draft.unwrap().amount, 3200);
-    assert_ne!(out_v1.category_name.as_deref(), Some("咖啡"));
 }
 
 #[test]

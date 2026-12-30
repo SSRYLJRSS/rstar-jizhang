@@ -718,7 +718,7 @@ pub(crate) fn exec_extract(
             let V2Value::String(s) = input else {
                 return handle_missing(spec);
             };
-            match crate::v1rules::parse_v1_amount(s) {
+            match crate::rule_common::parse_strict_amount(s) {
                 Some(cents) => Ok(ExtractOutput {
                     value: Some(V2Value::AmountCents(cents)),
                     participating_lines: Vec::new(),
@@ -768,7 +768,7 @@ pub(crate) fn exec_extract(
             let V2Value::String(s) = input else {
                 return handle_missing(spec);
             };
-            match crate::v1rules::sanitize_v1_order_id(s) {
+            match crate::rule_common::sanitize_order_id(s) {
                 Some(id) => Ok(ExtractOutput {
                     value: Some(check_str_out(id)?),
                     participating_lines: Vec::new(),

@@ -127,7 +127,7 @@ pub fn parse_rules(text: &str) -> Result<Ruleset, String> {
 pub(crate) mod bridge_wiring {
     use super::Ruleset;
     use rstar_autoparse::ocr::{OcrEvalDiag, OcrParsed};
-    use rstar_autoparse::{RuleCandidates, V1RulePack};
+    use rstar_autoparse::{RuleCandidates, V2CompiledPack};
 
     /// 取规则文件中的支付宝扩展 activity，供 a11y 解析输入直接借用。
     pub(crate) fn extra_ali_activities(rules: &Ruleset) -> &[String] {
@@ -137,7 +137,7 @@ pub(crate) mod bridge_wiring {
     /// 为通知解析提供兼容覆盖层（仅注入 v1/v2 求值，不提供内置规则）。
     pub(crate) fn notice_candidates<'a>(
         rules: &'a Ruleset,
-        subscriptions: &'a [V1RulePack],
+        subscriptions: &'a [V2CompiledPack],
         preferred_pack_id: Option<&'a str>,
     ) -> RuleCandidates<'a> {
         RuleCandidates {
@@ -192,7 +192,7 @@ mod tests {
     use rstar_autoparse::ocr::{parse_ocr_candidates_with_diag, OcrCandidates, OcrInput, OcrLine};
     use rstar_autoparse::overrides::Overrides;
     use rstar_autoparse::v1json;
-    use rstar_autoparse::v1rules::{compile_pack, V1RulePack};
+    use rstar_autoparse::v2compile::{compile_v2_pack, V2CompiledPack};
     use rstar_autoparse::{
         parse_candidates_with_overrides, parse_notification_candidates_with_overrides, PageInput,
         PageKind, RuleCandidates, VersionInfo,
@@ -296,8 +296,8 @@ extra = com.example.PayActivity, com.example.OtherActivity
         );
     }
 
-    fn synthetic_pack(json: &str) -> V1RulePack {
-        compile_pack(&v1json::parse(json).expect("synthetic pack json")).expect("synthetic pack")
+    fn synthetic_pack(json: &str) -> V2CompiledPack {
+        compile_v2_pack(&v1json::parse(json).expect("synthetic pack json")).expect("synthetic pack")
     }
 
     #[test]

@@ -266,11 +266,11 @@ pub(crate) fn set_auto_app_keys_enabled_on<S: AsRef<str>>(
 fn disable_auto_app_key(disabled: &mut Vec<String>, key: &str) {
     if disabled
         .iter()
-        .any(|stored| crate::auto::package_spec_contains(stored, key))
+        .any(|stored| rstar_autoparse::catalog::package_spec_contains(stored, key))
     {
         return;
     }
-    disabled.retain(|stored| !crate::auto::package_spec_contains(key, stored));
+    disabled.retain(|stored| !rstar_autoparse::catalog::package_spec_contains(key, stored));
     disabled.push(key.to_string());
 }
 
@@ -279,15 +279,14 @@ fn enable_auto_app_key(disabled: &mut Vec<String>, key: &str) {
     if let Some(app) = rstar_autoparse::catalog::canonical_app(key) {
         disabled.retain(|stored| {
             stored != key
-                && !app
-                    .packages
-                    .iter()
-                    .any(|spec| crate::auto::package_specs_overlap(stored, spec.pattern()))
+                && !app.packages.iter().any(|spec| {
+                    rstar_autoparse::catalog::package_specs_overlap(stored, spec.pattern())
+                })
         });
         return;
     }
     disabled.retain(|stored| {
-        !(stored.contains('.') && crate::auto::package_specs_overlap(stored, key))
+        !(stored.contains('.') && rstar_autoparse::catalog::package_specs_overlap(stored, key))
     });
 }
 

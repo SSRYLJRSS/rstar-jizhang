@@ -178,13 +178,14 @@ pub(crate) fn en_pay_lines(
     out
 }
 
-fn official_v2_packs() -> &'static [rstar_autoparse::V1RulePack] {
-    static PACKS: OnceLock<Vec<rstar_autoparse::V1RulePack>> = OnceLock::new();
+fn official_v2_packs() -> &'static [rstar_autoparse::V2CompiledPack] {
+    static PACKS: OnceLock<Vec<rstar_autoparse::V2CompiledPack>> = OnceLock::new();
     PACKS.get_or_init(|| {
         let raw = include_bytes!("../../../rules-source/official-v2.json");
         let text = std::str::from_utf8(raw).expect("official-v2.json utf8");
         let doc = rstar_autoparse::v1json::parse(text).expect("parse official-v2.json");
-        let pack = rstar_autoparse::v1rules::compile_pack(&doc).expect("compile official-v2.json");
+        let pack =
+            rstar_autoparse::v2compile::compile_v2_pack(&doc).expect("compile official-v2.json");
         assert_eq!(pack.schema, 2, "official-v2.json must compile as schema 2");
         vec![pack]
     })

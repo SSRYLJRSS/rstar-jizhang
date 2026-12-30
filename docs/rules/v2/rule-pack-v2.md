@@ -10,15 +10,12 @@ rule-pack: v2 frozen (checksum in rule-pack-v2.sha256)
 
 ---
 
-## 1. 与 v1 的关系及适用范围
+## 1. 适用范围
 
-- **v1 冻结不变**：`docs/rules/rule-pack-v1.md` 等 9 个 v1 冻结文件、v1 向量、Skill v1 冻结拷贝、`v1rules.rs` 的 `schema == 1` 分支及既有第三方 v1 规则包语义逐字节保持不变。
-- **schema 分派**：
-  - `schema == 1` → 沿用 v1 规范与求值器。
-  - `schema == 2` → 走本规范。`minEngine` 缺省或 `< 2` → `min_engine_required`；`minEngine > 2` → `min_engine_too_new`；`minEngine == 2` → 编译为 v2。
-  - `schema` 为 `0`/`3` 等其它整数 → `unsupported_schema`。
+- **App 单轨**：App 只编译和运行本规范的 `schema: 2` 规则包；`schema` 缺失或非数学整数 → `invalid_json@schema`，`schema` 为 `1`、`0`、`3` 等其它整数 → `unsupported_schema@schema`。历史 v1 文件只为仓库冻结审计保留，不构成 App 导入兼容承诺（[ADR-0108](../../adr/ADR-0108-rule-pack-v2-single-runtime-and-p1-package-guard.md)）。
+- **版本字段**：`schema == 2` 后，`minEngine` 缺省或 `< 2` → `min_engine_required`；`minEngine > 2` → `min_engine_too_new`；`minEngine == 2` → 编译为 v2。
 - **单轨官方源（r3）**：官方托管规则源只维护 `rules-feed/v2/**`（4 条 v2 URL、Release tag `rules-feed-v2`、`kRulesFeedConsentVersion = 1`、无迁移 API、官方归档仅接受 `schema == 2` 且 `minEngine == 2`），详见 §11。
-- **Dart 边界**：Dart 侧仅做 schema2 最小封套解析（严格 JSON、大小、顶层字段顺序、`id`/`version`/`schema`/`minEngine` 及目录展示所需的 `apps`/`scenes`/`rules` 元数据），不复制完整 v2 静态校验表；语义编译以 Rust `compile_pack` 为权威。导入/更新写盘前必须通过 Rust 校验，拒绝不半存。
+- **Dart 边界**：Dart 侧仅做 schema2 最小封套解析（严格 JSON、大小、顶层字段顺序、`id`/`version`/`schema`/`minEngine` 及目录展示所需的 `apps`/`scenes`/`rules` 元数据），不复制完整 v2 静态校验表；语义编译以 Rust `compile_v2_pack` 为权威。导入/更新写盘前必须通过 Rust 校验，拒绝不半存。
 
 ---
 
@@ -38,8 +35,8 @@ rule-pack: v2 frozen (checksum in rule-pack-v2.sha256)
    - `trimAscii`：`{U+0009, U+000A, U+000B, U+000C, U+000D, U+0020}`（与 v1 一致，不 trim `U+3000`）。
    - `trim`（Unicode 冻结集合）：`U+0009–U+000D`、`U+0020`、`U+0085`、`U+00A0`、`U+1680`、`U+2000–U+200A`、`U+2028`、`U+2029`、`U+202F`、`U+205F`、`U+3000`。
    - 不做 NFC/NFKC；大小写折叠仅限 ASCII（`A–Z` ↔ `a–z`）。
-5. **未知键与首错顺序**：**本规范声明的每一个 JSON 对象**（含全部嵌套对象，见 §3.6）都先按输入文档顺序扫描未知键，首个未列出键 → `unsupported_rule_feature`；再按该对象的固定字段顺序校验必填/类型/长度/枚举并短路返回首个错误；数组按元素顺序短路；最后做跨字段关系（scene 未声明/跨 App → `invalid_scene`；包内重复 rule id → `invalid_json`；App > 50 或总规则 > 200 → `too_many_rules`）。
-   - **顶层 `schema`/`minEngine` 顺序**：顶层仍先未知键扫描，再按 `schema → id → name → version → minEngine → ...` 短路。因此 `schema == 2` 缺省 `minEngine` 或 `< 2` 在 `minEngine` 位置报 `min_engine_required`（前提是其前 `schema`/`id`/`name`/`version` 均合法）。
+5. **未知键与首错顺序**：**顶层先校验 `schema == 2`，再按输入文档顺序扫描顶层未知键**；非法 schema 即使同时含未知键也报 `unsupported_schema@schema`。通过后，按顶层固定字段顺序校验并短路。**全部嵌套对象**（见 §3.6）保持先按输入文档顺序扫描未知键 → `unsupported_rule_feature`，再按固定顺序校验；数组按元素顺序短路；最后做跨字段关系（scene 未声明/跨 App → `invalid_scene`；包内重复 rule id → `invalid_json`；App > 50 或总规则 > 200 → `too_many_rules`）。
+   - **顶层 `minEngine` 顺序**：`schema` 通过后仍按 `id → name → version → minEngine → ...` 短路。因此 `schema == 2` 缺省 `minEngine` 或 `< 2` 在 `minEngine` 位置报 `min_engine_required`（前提是其前 `schema`/`id`/`name`/`version` 均合法）。
 
 ---
 
@@ -73,11 +70,11 @@ rule-pack: v2 frozen (checksum in rule-pack-v2.sha256)
 | `author` | 否 | 字符串，`trimAscii` 后 1..100 标量 | 展示元数据 |
 | `supportUri` | 否 | 字符串 1..2048，原样不 trim，首尾 ASCII 空白拒 | UI 仅允许 `https://` 可点 |
 
-### 3.3 `apps[]` 与 `CANONICAL_APPS` 约束
+### 3.3 `apps[]`、全 App 与 P1 包名护栏
 
 | 字段 | 必填 | 类型/约束 | 说明 |
 |---|---|---|---|
-| `packageNames` | 是 | 数组 1..20 个唯一字符串 | **v2/schema2 静态校验要求每项精确等于 §9.1 `CANONICAL_APPS` 中某包名或前缀 spec**；非法/不在列表 → `invalid_json`。v1 保持既有 `is_valid_pkg_spec` 不收紧 |
+| `packageNames` | 是 | 数组 1..20 个唯一字符串 | 每项须通过 §9.1 P1 护栏并按本 App 声明规则模式检查；非法项或模式不允许 → `invalid_json`。同一 pack 跨 App 去重后的唯一 spec 最多 100 个，超限 → `invalid_json@apps` |
 | `scenes` | 是 | 数组 1..100 个对象 | 同 v1 §3.4；`id` 整包唯一（`[A-Za-z0-9_.:-]{1,128}`）；引用未声明/跨 App → `invalid_scene` |
 | `rules` | 是 | 数组 1..200 个对象，非空 | 总规则数 1..200，第 201 条 → `too_many_rules` |
 | `name` | 否 | 字符串，`trimAscii` 后 1..200 标量 | 展示名 |
@@ -112,7 +109,7 @@ rule-pack: v2 frozen (checksum in rule-pack-v2.sha256)
 | 标量中间值 / 输出值长度 | ≤ 4096 Unicode 标量 | `value_too_long`（不截断） |
 | `validate` 单规则 `checks` | ≤ 32 | `invalid_json` |
 | 载荷输入（引擎既有） | a11y ≤ 1024 节点 / OCR ≤ 256 行 / notice ≤ 128 KiB | 引擎层既有处理，不放大 |
-| `a11y.extraActivities` / `standaloneAmount` 参数上限（ADR-0103） | 动态 `extraActivities` ≤ 256；`excludePairs` ≤ 64；`contextAnchors` ≤ 256（单条 1..=128 标量） | `extraActivities > 256` 仅对引用该 source 的 v2 `a11y` 规则返回 `budget_exceeded`（v1/其它规则不受影响）；其余静态 `invalid_json` |
+| `a11y.extraActivities` / `standaloneAmount` 参数上限（ADR-0103） | 动态 `extraActivities` ≤ 256；`excludePairs` ≤ 64；`contextAnchors` ≤ 256（单条 1..=128 标量） | `extraActivities > 256` 仅对引用该 source 的 v2 `a11y` 规则返回 `budget_exceeded`（其它规则不受影响）；其余静态 `invalid_json` |
 | 运行工作单位预算 | **10,000 / 规则、100,000 / 包 / 事件、500,000 / 每事件所有包** | `budget_exceeded`（fail-closed） |
 
 工作单位计数规则：每次节点/行扫描、表项比较、`transform` 单字符操作、内核段处理计 1 单位；规则超限只拒该规则；包级超限跳过该包余下规则并记一次诊断；全局超限停止余下包求值并记一次诊断。所有算法为线性或 `O(n log n)`（OCR ≤ 256 行），无正则、无回溯、无递归。注：静态只读配置数组上限为 ≤ 2000 项，与运行期动态 `array<T>` 上限 ≤ 256 项并存。
@@ -125,7 +122,7 @@ rule-pack: v2 frozen (checksum in rule-pack-v2.sha256)
 |---|---|---|
 | `defs.tables.<k>` | `match → asciiCaseInsensitive → entries → fallback` | `match`（枚举 `exact\|contains\|prefix\|suffix\|token`）、`entries`（`[[k, v]...]`）必填；`asciiCaseInsensitive` 缺省 `false`；`fallback` 缺省 `"empty"`（枚举 `"keep"\|"empty"` 或字面量字符串，见 §6.5） |
 | `defs.selectors.<k>` | `source → where → anchor → offset → afterIndex → afterIndexMissing → take → occurrence → require → sort → onMissing` | **禁止** `op`/`as`/`matchedIndex`/`required`；至少含 `where` 或 `anchor` 之一 |
-| `when`（v1 兼容根） | `activityIds → excludeActivityIds → all → any → none → pageKind` | 原子 `{ "text": str }` 或 `{ "pair": { "label": str, "value"?: str } }` |
+| `when`（兼容条件根） | `activityIds → excludeActivityIds → all → any → none → pageKind` | 原子 `{ "text": str }` 或 `{ "pair": { "label": str, "value"?: str } }` |
 | `when`（v2 组合根） | `all → any → none → not` | `all`/`any`/`none` 可并存（隐式 AND）；`not` 与 `all`/`any`/`none` 及原子键互斥 |
 | `when`（v2 原子） | 按 `op` 见 §6.1.2 原子键表 | 禁止与 `all`/`any`/`none`/`not` 同对象并存 |
 | `in`/`notIn` `values` 对象（ADR-0103） | `valueRef` / `source`（互斥单键） | 未知键先报 `unsupported_rule_feature`；空对象或双键报 `invalid_json`；`source` 仅限 `"a11y.extraActivities"`（且仅 `mode=="a11y"`） |
@@ -228,13 +225,12 @@ index       = "0" | [1-9] { [0-9] } ;    (* 非负十进制整数，0..255，禁
 ### 5.1 显式三态与候选顺序
 
 ```text
-EvalOutcome = Continue | Matched(V1EvalResult) | Stop(reason)
+EvalOutcome = Continue | Matched(V2EvalResult) | Stop(reason)
 ```
 
-- v1 规则保持 `Option` 适配：`Some(r)` → `Matched(r)`，`None` → `Continue`，无 `Stop`。
 - 候选顺序直接复用 77-B `source_priority::ordered_packs`（首选 pack 提前，其余按 `(importedAtMs, pack.id)` 升序）：
-  - **`a11y` / `notice`**：包内按 App 声明序 → 版本组序（`v1rules::version_groups`，同 v1 §5.3）→ 组内规则声明序 → builtin 兜底。
-  - **`ocr`（专用声明序，ADR-0103 / ADR-0104）**：**不使用通用 `v1rules::version_groups` 预过滤**；按 `ordered_packs` → 按 `app.package_names` 与 `mode == Ocr` 过滤（无适用规则的包直接 `continue`）→ App 声明序 → 规则声明序逐条求值：先求值 `when`/成功锚点与否定词；命中后先执行 §8.2 的前导 OCR 探针，未因探针失败退出时才检查 `rule.version`。`overrides.ignore_version(package)` 为真时跳过版本拒绝且 `version_unknown = false`；缺版本证据时执行并置 `version_unknown = true`；有证据且不匹配时成对记 `(VersionMismatch, no_rule_matched)` 待聚合后 `Continue` → 全部未匹配按聚合优先级输出或交 builtin 兜底（77-C 后为 `NoRule`）。
+  - **`a11y` / `notice`**：包内按 App 声明序 → 版本组序（`rule_common::version_groups`）→ 组内规则声明序。
+  - **`ocr`（专用声明序，ADR-0103 / ADR-0104）**：**不使用通用 `rule_common::version_groups` 预过滤**；按 `ordered_packs` → 按 `app.package_names` 与 `mode == Ocr` 过滤（无适用规则的包直接 `continue`）→ App 声明序 → 规则声明序逐条求值：先求值 `when`/成功锚点与否定词；命中后先执行 §8.2 的前导 OCR 探针，未因探针失败退出时才检查 `rule.version`。`overrides.ignore_version(package)` 为真时跳过版本拒绝且 `version_unknown = false`；缺版本证据时执行并置 `version_unknown = true`；有证据且不匹配时成对记 `(VersionMismatch, no_rule_matched)` 待聚合后 `Continue` → 全部未匹配按聚合优先级输出或返回 `NoRule`。
 - **`Stop` 作用域规则（不预扫描）**：
   1. `validate` 的 `onFail: "stop"` 是 v2 唯一规则级 `Stop` 入口；规则 `when` 为假或未执行到 `stop` 时一律为 `Continue`。
   2. `Stop` **仅终止同一事件中其后的候选**（包含同包后续规则、后续订阅包及 builtin 兜底），不产出草稿，不跨事件泄漏；不做全包预扫描。
@@ -245,7 +241,7 @@ EvalOutcome = Continue | Matched(V1EvalResult) | Stop(reason)
 
 ### 5.2 v2 引擎不可关闭闸门
 
-> 适用性前置条件（ADR-0103 / ADR-0104）：以下 v2 专属闸门仅在候选 pack 通过 `has_applicable_v2_rule(pack, pkg, mode)`（包内存在匹配 `pkg` 的 App 且存在当前 `mode` 规则）时执行；无关 pack 或当前 `mode` 无规则时直接 `continue`，不阻断后续 v1 订阅或 builtin；v1 订阅与 builtin 路径零改动。`a11y` 不执行规则前详情页预拦截；规则内 `validate` 的 `onFail:"stop"` 先于命中发生，命中前触发时仍返回 `stopped_by_rule`。唯一 `a11y` 后置硬闸门在 `Matched` 提交前、`apply_override_block` 之前执行，`detail_stale`（`reasonText: null`）优先于退款强标记 `ignored_page`（`reasonText: "refund_marker"`，区分公共 `is_ignored_page` 的 `reasonText: null`）；闸门命中即短路后续候选（v2 冻结契约例外）。
+> 适用性前置条件（ADR-0103 / ADR-0104）：以下 v2 专属闸门仅在候选 pack 通过 `has_applicable_v2_rule(pack, pkg, mode)`（包内存在匹配 `pkg` 的 App 且存在当前 `mode` 规则）时执行；无关 pack 或当前 `mode` 无规则时直接 `continue`，不阻断后续候选。`a11y` 不执行规则前详情页预拦截；规则内 `validate` 的 `onFail:"stop"` 先于命中发生，命中前触发时仍返回 `stopped_by_rule`。唯一 `a11y` 后置硬闸门在 `Matched` 提交前、`apply_override_block` 之前执行，`detail_stale`（`reasonText: null`）优先于退款强标记 `ignored_page`（`reasonText: "refund_marker"`，区分公共 `is_ignored_page` 的 `reasonText: null`）；闸门命中即短路后续候选（v2 冻结契约例外）。
 
 | 模式 | 不可关闭闸门 | 命中行为 |
 |---|---|---|
@@ -310,13 +306,13 @@ EvalOutcome = Continue | Matched(V1EvalResult) | Stop(reason)
 
 ### 6.1 P1 `when`（条件树）
 
-#### 6.1.1 v1 / v2 判定规则与组合键语义
+#### 6.1.1 兼容条件对象与 v2 条件对象的判定及组合键语义
 
 - **判定规则（消除 `{}` 与 `text` 键歧义）**：
-  - **空对象 `{}`**：在 v1 与 v2 下均合法，恒求值为 **`true`**，不触发混用错误。
-  - 一个非空 `when` 根对象为 **v1 兼容对象**，当且仅当：① 包含 `activityIds`、`excludeActivityIds`、`pageKind` 任一键，或 ② 其 `all`/`any`/`none` 内出现仅含 `"text"` 或仅含 `"pair"` 键的子对象。
+  - **空对象 `{}`**：合法，恒求值为 **`true`**，不触发混用错误。
+  - 一个非空 `when` 根对象为 **兼容条件对象**，当且仅当：① 包含 `activityIds`、`excludeActivityIds`、`pageKind` 任一键，或 ② 其 `all`/`any`/`none` 内出现仅含 `"text"` 或仅含 `"pair"` 键的子对象。
   - 一个非空 `when` 根对象为 **v2 对象**，当且仅当：自身或子对象包含 `source`/`op`/`left`/`right`/`not` 任一键。
-  - 若同一 `when` 根对象**同时**满足 v1 与 v2 条件 → 静态 `invalid_json`（旧 v1 客户端先在未知键扫描报 `unsupported_rule_feature`）。
+  - 若同一 `when` 根对象**同时**满足兼容与 v2 条件 → 静态 `invalid_json`。
 - **组合键共存语义**：在 v2 组合对象中，`all`、`any`、`none` **允许同时出现**，按隐式 **AND** 求值（全部存在键均须为 `true`），校验顺序固定 `all → any → none`；`not` 必须单独成对象（与 `all`/`any`/`none` 及原子键互斥，违者 `invalid_json`）。组合数组不可为空（≤ 32 项，嵌套深度 ≤ 4）。
 
 #### 6.1.2 v2 原子谓词允许键与固定顺序
@@ -410,10 +406,10 @@ EvalOutcome = Continue | Matched(V1EvalResult) | Stop(reason)
 | `kind` | 输入 `source` 类型 | 输出 `as` 类型 | `params` 允许键与固定顺序 |
 |---|---|---|---|
 | `"int"` | `string` | `int` | `min → max → excludeMin → excludeMax`（全可选 `i64`） |
-| `"decimal"` | `string` | `amountCents` | 空或省略（v1 `parse_v1_amount` 口径） |
+| `"decimal"` | `string` | `amountCents` | 空或省略（`rule_common::parse_strict_amount` 口径） |
 | `"digits"` | `string` | `string` | `minLen → maxLen`（可选非负 `i64`） |
 | `"between"` | `string` | `string` | `startsAfter → endsBefore → trim`（`startsAfter`/`endsBefore` 可选 `string`；`trim`: `"ascii"\|"unicode"\|"none"`） |
-| `"orderId"` | `string` | `string` | 空或省略（v1 `sanitize_v1_order_id`） |
+| `"orderId"` | `string` | `string` | 空或省略（`rule_common::sanitize_order_id`） |
 | `"ocrOrderId"` | `string \| array<ocrLine>` | `string` | `labels`（可选 `string[]` 或 `valueRef`；输入为数组时按 `extract_label_candidates` 取候选再调 `ocrOrderId`） |
 | `"ocrContinuation"` | `orderedLines` | `string` | `ref → terminal → maxLines`（`ref`: `int` 索引；`terminal`: Cond；`maxLines`: `1..8` 缺省 `8`；按 §8.3 `extend_continuation` 执行） |
 | `"bareCents"` | `string` | `amountCents` | 空或省略（§7.1） |
@@ -528,7 +524,7 @@ EvalOutcome = Continue | Matched(V1EvalResult) | Stop(reason)
 | `note` | 否 | 模板（`string` 或 `templateRef`） | 缺失/`""` → 试 `fallbacks.note` → `merchant` → `""`（唯一允许最终 `""` 的字段） | `invalid_json` |
 | `accountFrom` | 否 | 模板（`string` 或 `templateRef`） | 缺失/`""` → 试 `fallbacks.accountFrom` → `null` | `invalid_json` |
 | `accountTo` | 否 | 模板（`string` 或 `templateRef`） | 缺失/`""` → 试 `fallbacks.accountTo` → `null`（`transfer` 目标缺失由桥接层按 `SkippedTransfer` 处理） | `invalid_json` |
-| `orderId` | 否 | 模板（`string` 或 `{ "templateRef": "<k>" }`） | 缺失/`""` → 试 `fallbacks.orderId` → 经 `sanitize_v1_order_id`（a11y/notice）或 `ocrOrderId`（OCR）；不合法 → `null`（不再回退） | `invalid_json` |
+| `orderId` | 否 | 模板（`string` 或 `{ "templateRef": "<k>" }`） | 缺失/`""` → 试 `fallbacks.orderId` → 经 `sanitize_order_id`（a11y/notice）或 `ocrOrderId`（OCR）；不合法 → `null`（不再回退） | `invalid_json` |
 | `categoryHint` | 否 | 模板（`string` 或 `{ "templateRef": "<k>" }`） | 缺失/`""` → 试 `fallbacks.categoryHint` → `null` | `invalid_json` |
 | `pageKind` | 否 | 字面量 `"PaySuccess"\|"ReceiveSuccess"\|"TransferSuccess"\|"BillDetail"\|"Unknown"` | 缺省按 `type` 派生：`expense`→`PaySuccess`、`income`→`ReceiveSuccess`、`transfer`→`TransferSuccess` | `invalid_json` |
 | `sourcePolicy` | 否 | 字面量 `"default"\|"redPacketIn"\|"redPacketOut"` | 缺省 `"default"`；精确白名单见下 | `invalid_json`（字段 `emit.sourcePolicy`） |
@@ -626,7 +622,7 @@ EvalOutcome = Continue | Matched(V1EvalResult) | Stop(reason)
 
 ### 7.9 `ocrOrderId(raw: string) -> string | missing`
 
-对应 `ocr.rs::normalize_order_value`：对 `raw` 做 `normalize_fullwidth_ascii`，忽略空白与 `'-'`，其余字符必须全为 ASCII 数字且总长度 `>= 8`；否则返回 `missing`。与 v1 `sanitize_v1_order_id`（`[A-Za-z0-9._:-]{1,128}`）分离。
+对应 `ocr.rs::normalize_order_value`：对 `raw` 做 `normalize_fullwidth_ascii`，忽略空白与 `'-'`，其余字符必须全为 ASCII 数字且总长度 `>= 8`；否则返回 `missing`。与 `rule_common::sanitize_order_id`（`[A-Za-z0-9._:-]{1,128}`）分离。
 
 ### 7.10 `merchantGuess(texts: array<string>, accountName: string|missing) -> string | missing`
 
@@ -811,9 +807,16 @@ EvalOutcome = Continue | Matched(V1EvalResult) | Stop(reason)
 
 ---
 
-## 9. 10 个 canonical App、系统集合与账户归一发生点
+## 9. 全 App P1 护栏、系统集合与账户归一发生点
 
-### 9.1 `CANONICAL_APPS`（`catalog.rs` 权威）
+### 9.1 `CANONICAL_APPS`（`catalog.rs` 权威）与 P1 护栏
+
+`CANONICAL_APPS` 仍是 10 个核心应用的场景/采集事实源，但不再是 `rule-pack-v2` 允许写入的唯一包列表。全部第三方 App 可按以下 P1 规则进入 `packageNames`：
+
+- 通用基础护栏：`catalog::is_valid_pkg_spec(spec)` 通过、含点号；终止点前缀去尾点后至少两段；禁自家 `com.cxincx.rstar` 及祖先/子包；ASCII 小写含 `systemui`/`inputmethod` 或覆盖 `com.android.systemui` 的前缀（如 `com.android.`）拒绝；非 canonical 前缀不得覆盖任一 canonical spec（如 `com.tencent.`、`com.eg.` 拒绝）。`com.android.vending`、`com.android.chrome` 等精确包合法。
+- 按模式护栏：`a11y` 允许通过基础护栏的非 canonical 两段以上前缀；`notice`/`ocr` 对非 canonical App 只允许精确包名。同一 App 只要存在 `notice` 或 `ocr` 规则，非 canonical 前缀即静态拒绝；canonical 前缀不在此限。
+- 静态唯一包上限：同一 pack 跨 App 去重后的 `packageNames` 最多 100 个，第 101 个 → `invalid_json@apps`。
+- 运行期集合上限：`compute_sets` 按当前规则模式再次过滤，`watch`/`notice`/`ocr` 三类集合各最多 512 项；超限截断并向 `WatchedRefresh.warnings` 追加 `watched_set_limit_exceeded` / `notice_set_limit_exceeded` / `ocr_set_limit_exceeded`。系统内置初始集合仍先进入对应集合，再应用硬上限。
 
 | `key` | `packageNames`（精确/前缀 spec） | 内置 `watch` | 内置 `notice` | 内置 `ocr` |
 |---|---|---|---|---|
@@ -839,7 +842,7 @@ EvalOutcome = Continue | Matched(V1EvalResult) | Stop(reason)
 | 微信红包 | `build_red_packet_outcome` 直接输出 `微信零钱`/`微信零钱通` | 规则直接输出长名 |
 | 拼多多 | `parse_pdd` 收尾 `多多钱包余额` → `多多钱包` | 在规则收尾 `map` 内归一 |
 
-- 两项旧 `auto_rules.ini` 覆盖（O6 / ADR-0103）：`extra_ali_activities` 由 bridge 合入 `PageInput`（`a11y.extraActivities`）供 v2 `a11y` 规则读取；`category_overrides` 仅在 v2 `a11y` 与 `notice` 命中且 `draft.is_some()` 后按 `note` 关键词覆盖 `category_name`（优先于规则 `categoryHint`），**v1 订阅与 OCR 不应用**。
+- 两项旧 `auto_rules.ini` 覆盖（O6 / ADR-0103）：`extra_ali_activities` 由 bridge 合入 `PageInput`（`a11y.extraActivities`）供 v2 `a11y` 规则读取；`category_overrides` 仅在 v2 `a11y` 与 `notice` 命中且 `draft.is_some()` 后按 `note` 关键词覆盖 `category_name`（优先于规则 `categoryHint`），**OCR 不应用**。
 
 ---
 
@@ -853,17 +856,18 @@ EvalOutcome = Continue | Matched(V1EvalResult) | Stop(reason)
 |---|---|---|
 | `min_engine_required` | `schema == 2` 且 `minEngine` 缺省或 `< 2` | `minEngine` |
 
-### 10.2 解析器拒码矩阵（不改 v1 首错顺序）
+### 10.2 解析器拒码矩阵（schema 优先）
 
 | 解析器 | 输入 | 首个稳定码 | 字段路径 |
 |---|---|---|---|
-| 旧 Rust v1 / 旧 Dart v1 | 真实 official-v2（含 `defs`/`steps`） | `unsupported_rule_feature` | 首个未知键（如 `defs`） |
-| 旧 Rust v1 / 旧 Dart v1 | 仅含 v1 顶层键的 `schema: 2` 壳 | `unsupported_schema` | `schema` |
-| 新引擎（schema1/2 分派） | `schema: 3` / `schema: 0` | `unsupported_schema` | `schema` |
-| 新引擎 | `schema: 1` 内混入 v2 键 | `unsupported_rule_feature` | 首个未知键 |
-| 新引擎 | `schema: 2` 且 `minEngine` 缺省或 `< 2` | `min_engine_required` | `minEngine` |
-| 新引擎 | `schema: 2` 且 `minEngine > 2` | `min_engine_too_new` | `minEngine` |
-| 新引擎 | 完整 `schema: 2` 非官方包 `emit.sourcePolicy != "default"` | `invalid_json` | `apps[0].rules[0].emit.sourcePolicy` |
+| 当前 App | `schema: 1`（即使同时混入 v2 键或未知键） | `unsupported_schema` | `schema` |
+| 当前 App | `schema: 3` / `schema: 0`（即使同时含未知键） | `unsupported_schema` | `schema` |
+| 当前 App | `schema` 缺失或非数学整数 | `invalid_json` | `schema` |
+| 当前 App | `schema: 2` 顶层含未知键 | `unsupported_rule_feature` | 顶层首个未知键 |
+| 当前 App | `schema: 2` 嵌套对象含未知键 | `unsupported_rule_feature` | 嵌套对象首个未知键 |
+| 当前 App | `schema: 2` 且 `minEngine` 缺省或 `< 2` | `min_engine_required` | `minEngine` |
+| 当前 App | `schema: 2` 且 `minEngine > 2` | `min_engine_too_new` | `minEngine` |
+| 当前 App | 完整 `schema: 2` 非官方包 `emit.sourcePolicy != "default"` | `invalid_json` | `apps[0].rules[0].emit.sourcePolicy` |
 
 ### 10.3 运行期内部原因码（仅诊断/模拟器，不改公共结果码）
 

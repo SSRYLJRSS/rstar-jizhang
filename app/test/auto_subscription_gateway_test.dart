@@ -21,11 +21,11 @@ Map<String, dynamic> _pack({
   String? updateUrl,
   String? checkUpdateUrl,
 }) => <String, dynamic>{
-  'schema': 1,
+  'schema': 2,
   'id': id,
   'name': 'Example rules',
   'version': version,
-  'minEngine': 1,
+  'minEngine': 2,
   'updateUrl': ?updateUrl,
   'checkUpdateUrl': ?checkUpdateUrl,
   'apps': <Map<String, dynamic>>[
@@ -41,10 +41,32 @@ Map<String, dynamic> _pack({
           'scene': 'example.pay',
           'when': <String, dynamic>{
             'all': <Map<String, dynamic>>[
-              <String, dynamic>{'text': '支付成功'},
+              <String, dynamic>{
+                'source': 'a11y.texts',
+                'op': 'contains',
+                'text': '支付成功',
+              },
             ],
           },
-          'emit': <String, dynamic>{'type': 'expense', 'amount': 'amount'},
+          'steps': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'op': 'transform',
+              'as': 'amtText',
+              'source': 'literal',
+              'value': '12.34',
+              'ops': <Map<String, dynamic>>[
+                <String, dynamic>{'op': 'trim'},
+              ],
+            },
+            <String, dynamic>{
+              'op': 'extract',
+              'as': 'amt',
+              'source': 'value:amtText',
+              'kind': 'decimal',
+              'required': true,
+            },
+          ],
+          'emit': <String, dynamic>{'type': 'expense', 'amount': '{amt}'},
         },
       ],
     },

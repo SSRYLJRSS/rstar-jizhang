@@ -17,6 +17,7 @@ MAX_COLLECTION_LEN = 2000
 MAX_NUMBER_TOKEN_BYTES = 64
 MAX_RULES_PER_PACK = 200
 MAX_APPS_PER_PACK = 50
+MAX_UNIQUE_PKGS_PER_PACK = 100
 MAX_STRING_CHARS = 512
 ENGINE_V1 = 1
 
@@ -779,7 +780,7 @@ def parse_unique_trimmed_strings(value, field, min_len, max_len, max_chars):
 # Frozen digests remain available when SkillHub installs omit *.sha256 files.
 BUILTIN_SPEC_SHA256 = {
     "rule-pack-v1.md": "ba60be4f2a1593efda6061573a6d3264d7d04bcd7ae1d938fe3e3d824c44ec1b",
-    "rule-pack-v2.md": "84a2816b5de7d355246d942c9205cc1e692ed6bd44632a1bd2788d6beb6fcd89",
+    "rule-pack-v2.md": "53044f32a9068148c474cffe6ec5a1dd1256f8c4a3746a7a61794d711903e87d",
 }
 
 

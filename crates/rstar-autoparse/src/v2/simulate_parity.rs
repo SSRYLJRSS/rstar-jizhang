@@ -19,7 +19,7 @@ use crate::catalog::RuleMode;
 use crate::ocr::{eval_ocr_candidates_internal, OcrCandidates, OcrInput, OcrLine, OcrParseError};
 use crate::overrides::{AppOverride, Overrides, SceneOverride, VersionGroupOverride};
 use crate::v1json::{self, JsonValue};
-use crate::v1rules::{compile_pack, V1RulePack};
+use crate::v2compile::{compile_v2_pack, V2CompiledPack};
 
 // `i32::MAX / 4`; literal avoids `as` while `From` is not const-stable here.
 const COORD_CLAMP: i64 = 536_870_911;
@@ -29,8 +29,8 @@ use crate::{
     RuleCandidates, Ruleset, VersionInfo,
 };
 
-fn pack_from_json(json: &str) -> V1RulePack {
-    compile_pack(&v1json::parse(json).unwrap()).unwrap()
+fn pack_from_json(json: &str) -> V2CompiledPack {
+    compile_v2_pack(&v1json::parse(json).unwrap()).unwrap()
 }
 
 fn page_input<'a>(package: &'a str, texts: &'a [String], now_ms: i64) -> PageInput<'a> {
@@ -658,7 +658,7 @@ fn v2_simulate_parity_ocr_priority6_first_failure_wins_same_and_cross_pack_b4() 
 
 #[test]
 fn v2_simulate_parity_cross_pack_event_budget_exhausted_skips_rest_b1_b5() {
-    fn build_heavy_pack(id: &str, mode: &str, src: &str) -> V1RulePack {
+    fn build_heavy_pack(id: &str, mode: &str, src: &str) -> V2CompiledPack {
         let mut atoms = Vec::with_capacity(16);
         for _ in 0..15 {
             atoms.push(format!(
@@ -690,7 +690,7 @@ fn v2_simulate_parity_cross_pack_event_budget_exhausted_skips_rest_b1_b5() {
     }
 
     // 1. 直接验证单 Budget：begin_pack 重置 pack_used，event_used 跨包单调累加至 470_400（5 × 94_080），第 6 包触发 Event 耗尽
-    let packs: Vec<V1RulePack> = (0..6)
+    let packs: Vec<V2CompiledPack> = (0..6)
         .map(|i| build_heavy_pack(&format!("sub.heavy.a.{i}"), "a11y", "a11y.texts"))
         .collect();
     let mut a11y_texts: Vec<String> = (0..587).map(|i| format!("噪声{i}")).collect();
@@ -705,13 +705,7 @@ fn v2_simulate_parity_cross_pack_event_budget_exhausted_skips_rest_b1_b5() {
     for (i, p) in packs.iter().take(5).enumerate() {
         b.begin_pack();
         assert_eq!(b.pack_used, 0);
-        let (out, tr) = crate::v2::eval_a11y_with_trace(
-            p.v2.as_deref().unwrap(),
-            &pi,
-            &[],
-            &Overrides::empty(),
-            &mut b,
-        );
+        let (out, tr) = crate::v2::eval_a11y_with_trace(p, &pi, &[], &Overrides::empty(), &mut b);
         assert_eq!(out, crate::v2::EvalOutcome::Continue);
         assert_eq!(b.pack_used, 94_080);
         assert_eq!(b.event_used, (i as u32 + 1) * 94_080);
@@ -723,13 +717,8 @@ fn v2_simulate_parity_cross_pack_event_budget_exhausted_skips_rest_b1_b5() {
     }
     b.begin_pack();
     assert_eq!(b.pack_used, 0);
-    let (_, tr6) = crate::v2::eval_a11y_with_trace(
-        packs[5].v2.as_deref().unwrap(),
-        &pi,
-        &[],
-        &Overrides::empty(),
-        &mut b,
-    );
+    let (_, tr6) =
+        crate::v2::eval_a11y_with_trace(&packs[5], &pi, &[], &Overrides::empty(), &mut b);
     assert!(b.exceeded_any);
     assert!(tr6
         .diag_events
@@ -764,7 +753,7 @@ fn v2_simulate_parity_cross_pack_event_budget_exhausted_skips_rest_b1_b5() {
     assert_eq!(diag_a.reason_code, Some(ReasonCode::BudgetExceeded));
 
     // 3. B1 公共入口验证（notice）：Event 耗尽后跳过余下包，候选入口不产草稿、不回退任何规则来源。
-    let n_packs: Vec<V1RulePack> = (0..6)
+    let n_packs: Vec<V2CompiledPack> = (0..6)
         .map(|i| build_heavy_pack(&format!("sub.heavy.n.{i}"), "notice", "notice.texts"))
         .collect();
     let mut n_texts: Vec<String> = (0..587).map(|i| format!("噪声{i}")).collect();
@@ -1265,13 +1254,17 @@ fn sim_parse_ruleset(value: Option<&JsonValue>) -> SimRuleset {
     out
 }
 
-fn sim_compile_packs(case: &JsonValue, case_id: &str, preferred: Option<&str>) -> Vec<V1RulePack> {
+fn sim_compile_packs(
+    case: &JsonValue,
+    case_id: &str,
+    preferred: Option<&str>,
+) -> Vec<V2CompiledPack> {
     let entries = case
         .get("packs")
         .and_then(JsonValue::as_array)
         .unwrap_or_else(|| panic!("{case_id}: packs must be array"));
-    let mut preferred_entries: Vec<(i64, V1RulePack)> = Vec::new();
-    let mut rest: Vec<(i64, V1RulePack)> = Vec::new();
+    let mut preferred_entries: Vec<(i64, V2CompiledPack)> = Vec::new();
+    let mut rest: Vec<(i64, V2CompiledPack)> = Vec::new();
     for item in entries {
         let imported = item
             .get("importedAtMs")
@@ -1280,7 +1273,7 @@ fn sim_compile_packs(case: &JsonValue, case_id: &str, preferred: Option<&str>) -
         let pack_value = item
             .get("pack")
             .unwrap_or_else(|| panic!("{case_id}: pack missing"));
-        let compiled = compile_pack(pack_value)
+        let compiled = compile_v2_pack(pack_value)
             .unwrap_or_else(|err| panic!("{case_id}: pack compile failed: {err}"));
         let pack_id = compiled.id.clone();
         if preferred == Some(pack_id.as_str()) {

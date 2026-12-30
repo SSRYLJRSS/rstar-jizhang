@@ -11,7 +11,7 @@ use crate::ocr::{
     OcrLine, OcrParseError, OrderedLines, NEGATION_TOKENS,
 };
 use crate::overrides::Overrides;
-use crate::v1rules::V1VersionConstraint;
+use crate::rule_common::VersionConstraint;
 use crate::v2::budget::{Budget, BudgetScope, ReasonCode, MAX_DYNAMIC_LIST};
 use crate::v2::defs::match_tokens;
 use crate::v2::direction::{exec_direction, OcrDirectionCtx};
@@ -122,9 +122,9 @@ fn has_version_evidence(version: &VersionInfo<'_>) -> bool {
         || version.code.is_some_and(|c| c >= 0)
 }
 
-/// v2 版本约束匹配（复用 `V1VersionConstraint::matches_version`，仅用于 OCR 声明序）。
+/// v2 版本约束匹配（复用 `VersionConstraint::matches_version`，仅用于 OCR 声明序）。
 fn check_rule_version(
-    constraint: &V1VersionConstraint,
+    constraint: &VersionConstraint,
     version: &VersionInfo<'_>,
     ignore_version: bool,
 ) -> (bool, bool) {
@@ -137,17 +137,17 @@ fn check_rule_version(
     (constraint.matches_version(version), false)
 }
 
-/// `a11y`/`notice` 版本组（与 `v1rules::V1VersionGroup` 排序及分组语义一致）。
+/// `a11y`/`notice` 版本组（与 `rule_common::VersionGroup` 排序及分组语义一致）。
 struct V2VersionGroup<'a> {
     id: &'a str,
-    constraint: &'a V1VersionConstraint,
+    constraint: &'a VersionConstraint,
     first_index: usize,
     rule_indices: Vec<usize>,
 }
 
 /// `a11y`/`notice` 版本组排序（tier1 names_any → tier2 prefix(标量降序) → tier3 codes/exclude → tier4 none）。
 fn v2_version_groups(app: &V2CompiledApp) -> Vec<V2VersionGroup<'_>> {
-    let tier = |c: &V1VersionConstraint| -> u8 {
+    let tier = |c: &VersionConstraint| -> u8 {
         if !c.names_any.is_empty() {
             1
         } else if c.prefix.is_some() {
@@ -732,7 +732,7 @@ fn eval_v1_cond(
             if !matches!(take, "sameLine" | "nextLine" | "nextText") {
                 return Ok(false);
             }
-            crate::v1rules::label_value(texts, label, take).is_some()
+            crate::rule_common::label_value(texts, label, take).is_some()
         }
     })
 }
@@ -1802,7 +1802,7 @@ fn eval_a11y_or_notice(
             return EvalOutcome::Continue;
         }
 
-        // 无有效手动（无存储或 stale）：自动评估；缺版本证据只匹配 none 组（对齐 v1rules.rs:2255-2292）。
+        // 无有效手动（无存储或 stale）：自动评估；缺版本证据只匹配 none 组。
         let candidate_groups: Vec<&V2VersionGroup<'_>> = groups
             .iter()
             .filter(|g| g.rule_indices.iter().any(|&i| app.rules[i].mode == ev.mode))
@@ -1934,7 +1934,7 @@ pub(crate) fn eval_notification(
     .0
 }
 
-/// 评估 v2 `ocr` 单包（专用声明序：不走通用 `v1rules::version_groups` 预过滤；版本前探针见 ADR-0104）。
+/// 评估 v2 `ocr` 单包（专用声明序：不走通用 `rule_common::version_groups` 预过滤；版本前探针见 ADR-0104）。
 pub(crate) fn eval_ocr_with_trace(
     pack: &V2CompiledPack,
     input: &OcrInput<'_>,

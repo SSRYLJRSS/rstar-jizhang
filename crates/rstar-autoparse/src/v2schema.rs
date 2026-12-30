@@ -4,9 +4,9 @@
 //! 本模块零 IO、零 regex、零浮点；仅承载共享白名单、固定字段顺序表、`ISO_4217_ACTIVE`、
 //! `CANONICAL_APPS` 包名校验、模板文法与变量路径解析等静态基础设施。
 
-use crate::catalog;
+use crate::catalog::{self, RuleMode};
+use crate::rule_common::RuleError;
 use crate::v1json::JsonValue;
-use crate::v1rules::V1RuleError;
 
 /// v2 引擎版本号。
 pub const ENGINE_V2: u32 = 2;
@@ -58,6 +58,8 @@ pub const MAX_TEMPLATE_SCALARS: usize = 512;
 pub const MAX_DEF_VALUE_ARRAY_LEN: usize = 256;
 /// `map.byHour` 最大条数。
 pub const MAX_BY_HOUR_ENTRIES: usize = 24;
+/// `packageNames` 单包去重后最大条数。
+pub const MAX_UNIQUE_PKGS_PER_PACK: usize = 100;
 /// `extract.ocrContinuation.maxLines` 最大行数。
 pub const MAX_CONTINUATION_LINES: i64 = 8;
 
@@ -493,15 +495,11 @@ pub fn err_at(
     code: &'static str,
     field: impl Into<String>,
     detail: impl Into<String>,
-) -> V1RuleError {
-    V1RuleError {
-        code,
-        field: Some(field.into()),
-        detail: detail.into(),
-    }
+) -> RuleError {
+    RuleError::at(code, field, detail)
 }
 
-pub fn check_no_controls(value: &JsonValue, path: &str) -> Result<(), V1RuleError> {
+pub fn check_no_controls(value: &JsonValue, path: &str) -> Result<(), RuleError> {
     match value {
         JsonValue::String(s) => {
             if s.chars().any(is_forbidden_control) {
@@ -540,7 +538,7 @@ pub fn check_unknown_keys(
     entries: &[(String, JsonValue)],
     allowed: &[&str],
     prefix: &str,
-) -> Result<(), V1RuleError> {
+) -> Result<(), RuleError> {
     for (key, _) in entries {
         if !allowed.contains(&key.as_str()) {
             return Err(err_at(
@@ -557,7 +555,7 @@ pub fn require_object<'a>(
     value: &'a JsonValue,
     field: &str,
     detail: &str,
-) -> Result<&'a [(String, JsonValue)], V1RuleError> {
+) -> Result<&'a [(String, JsonValue)], RuleError> {
     value
         .as_object()
         .ok_or_else(|| err_at("invalid_json", field, detail))
@@ -567,7 +565,7 @@ pub fn check_trimmed_string(
     value: &JsonValue,
     field: &str,
     max_chars: usize,
-) -> Result<String, V1RuleError> {
+) -> Result<String, RuleError> {
     let Some(raw) = value.as_str() else {
         return Err(err_at("invalid_json", field, "expected string"));
     };
@@ -594,7 +592,7 @@ pub fn optional_trimmed(
     value: Option<&JsonValue>,
     field: &str,
     max_chars: usize,
-) -> Result<Option<String>, V1RuleError> {
+) -> Result<Option<String>, RuleError> {
     match value {
         None => Ok(None),
         Some(v) => check_trimmed_string(v, field, max_chars).map(Some),
@@ -606,7 +604,7 @@ pub fn check_original_string(
     field: &str,
     min_chars: usize,
     max_chars: usize,
-) -> Result<String, V1RuleError> {
+) -> Result<String, RuleError> {
     let Some(raw) = value.as_str() else {
         return Err(err_at("invalid_json", field, "expected string"));
     };
@@ -624,7 +622,7 @@ pub fn check_original_string(
     Ok(raw.to_string())
 }
 
-pub fn check_url_string(value: &JsonValue, field: &str) -> Result<String, V1RuleError> {
+pub fn check_url_string(value: &JsonValue, field: &str) -> Result<String, RuleError> {
     let Some(raw) = value.as_str() else {
         return Err(err_at("invalid_json", field, "expected string"));
     };
@@ -651,13 +649,13 @@ pub fn check_url_string(value: &JsonValue, field: &str) -> Result<String, V1Rule
     Ok(raw.to_string())
 }
 
-pub fn require_i64(value: &JsonValue, field: &str) -> Result<i64, V1RuleError> {
+pub fn require_i64(value: &JsonValue, field: &str) -> Result<i64, RuleError> {
     value
         .as_i64()
         .ok_or_else(|| err_at("invalid_json", field, "expected integer"))
 }
 
-pub fn require_nonneg_i64(value: &JsonValue, field: &str) -> Result<i64, V1RuleError> {
+pub fn require_nonneg_i64(value: &JsonValue, field: &str) -> Result<i64, RuleError> {
     let n = require_i64(value, field)?;
     if n < 0 {
         return Err(err_at(
@@ -669,7 +667,7 @@ pub fn require_nonneg_i64(value: &JsonValue, field: &str) -> Result<i64, V1RuleE
     Ok(n)
 }
 
-pub fn require_bool(value: &JsonValue, field: &str) -> Result<bool, V1RuleError> {
+pub fn require_bool(value: &JsonValue, field: &str) -> Result<bool, RuleError> {
     value
         .as_bool()
         .ok_or_else(|| err_at("invalid_json", field, "expected boolean"))
@@ -714,11 +712,57 @@ pub fn valid_var_name(s: &str) -> bool {
     valid_ident(s) && !matches!(s, "now" | "true" | "false" | "null")
 }
 
-/// v2 `packageNames` 校验：必须精确等于 `CANONICAL_APPS` 中的某个包名或前缀 spec（规范 §3.3、§9.1）。
+/// 是否为 `CANONICAL_APPS` 中的某个包名或前缀 spec。
 pub fn is_canonical_pkg_spec(spec: &str) -> bool {
     catalog::CANONICAL_APPS
         .iter()
         .any(|app| app.packages.iter().any(|p| p.pattern() == spec))
+}
+
+/// 静态护栏（全模式共用）：合法包名 spec、可判定且不吞并 canonical。
+pub fn is_allowed_v2_pkg_spec(spec: &str) -> bool {
+    if !catalog::is_valid_pkg_spec(spec) || !spec.contains('.') {
+        return false;
+    }
+    if spec.ends_with('.') {
+        let body = spec.strip_suffix('.').unwrap_or(spec);
+        if body.split('.').filter(|part| !part.is_empty()).count() < 2 {
+            return false;
+        }
+    }
+    let own_pkg = "com.cxincx.rstar";
+    if catalog::package_specs_overlap(spec, own_pkg) || spec.starts_with("com.cxincx.rstar.") {
+        return false;
+    }
+    let lower = spec.to_ascii_lowercase();
+    if lower.contains("systemui") || lower.contains("inputmethod") {
+        return false;
+    }
+    if spec.ends_with('.') && "com.android.systemui".starts_with(spec) {
+        return false;
+    }
+    if !is_canonical_pkg_spec(spec)
+        && spec.ends_with('.')
+        && catalog::CANONICAL_APPS.iter().any(|app| {
+            app.packages
+                .iter()
+                .any(|p| catalog::package_spec_contains(spec, p.pattern()))
+        })
+    {
+        return false;
+    }
+    true
+}
+
+/// 静态护栏（按模式）：`notice`/`ocr` 非 canonical 仅允许精确包名；`a11y` 允许 2+ 段前缀。
+pub fn is_allowed_v2_pkg_spec_for_mode(spec: &str, mode: RuleMode) -> bool {
+    if !is_allowed_v2_pkg_spec(spec) {
+        return false;
+    }
+    match mode {
+        RuleMode::A11y => true,
+        RuleMode::Notice | RuleMode::Ocr => !(spec.ends_with('.') && !is_canonical_pkg_spec(spec)),
+    }
 }
 
 /// `ISO_4217_ACTIVE` 校验。
@@ -826,6 +870,50 @@ pub fn parse_var_path(raw: &str) -> Option<VarPath> {
     })
 }
 
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+    use crate::v1json::{self, JsonValue};
+
+    fn bool_field(case: &JsonValue, key: &str) -> bool {
+        case.get(key).and_then(JsonValue::as_bool).unwrap()
+    }
+
+    #[test]
+    fn p1_package_spec_shared_vectors() {
+        let raw = include_str!("../../../docs/rules/v2/test-vectors/p1-package-spec-cases.json");
+        let doc = v1json::parse_raw(raw.as_bytes(), 64 * 1024).unwrap();
+        let cases = doc.get("cases").and_then(JsonValue::as_array).unwrap();
+        assert_eq!(cases.len(), 18);
+        for case in cases {
+            let id = case.get("id").and_then(JsonValue::as_str).unwrap();
+            let spec = case.get("spec").and_then(JsonValue::as_str).unwrap();
+            assert_eq!(
+                is_allowed_v2_pkg_spec(spec),
+                bool_field(case, "base"),
+                "{id}"
+            );
+            assert_eq!(
+                is_allowed_v2_pkg_spec_for_mode(spec, RuleMode::A11y),
+                bool_field(case, "a11y"),
+                "{id}"
+            );
+            assert_eq!(
+                is_allowed_v2_pkg_spec_for_mode(spec, RuleMode::Notice),
+                bool_field(case, "notice"),
+                "{id}"
+            );
+            assert_eq!(
+                is_allowed_v2_pkg_spec_for_mode(spec, RuleMode::Ocr),
+                bool_field(case, "ocr"),
+                "{id}"
+            );
+        }
+    }
+}
+
 /// 模板解析段。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TemplatePlaceholder {
@@ -837,7 +925,7 @@ pub struct TemplatePlaceholder {
 pub fn parse_template(
     raw: &str,
     field: &str,
-) -> Result<(Vec<TemplatePlaceholder>, bool), V1RuleError> {
+) -> Result<(Vec<TemplatePlaceholder>, bool), RuleError> {
     if raw.chars().any(is_forbidden_control) {
         return Err(err_at(
             "invalid_json",
@@ -914,7 +1002,7 @@ pub fn resolve_path_type(
     path: &VarPath,
     lookup: &dyn Fn(&str) -> Option<V2Type>,
     field: &str,
-) -> Result<V2Type, V1RuleError> {
+) -> Result<V2Type, RuleError> {
     let mut ty = if path.root == "now" {
         if !path.segments.is_empty() {
             return Err(err_at(
@@ -972,7 +1060,7 @@ pub fn parse_unique_i64_array(
     min_len: usize,
     max_len: usize,
     non_negative: bool,
-) -> Result<Vec<i64>, V1RuleError> {
+) -> Result<Vec<i64>, RuleError> {
     let Some(arr) = value.as_array() else {
         return Err(err_at("invalid_json", field, "expected array"));
     };
@@ -1001,7 +1089,7 @@ pub fn parse_unique_trimmed_strings(
     min_len: usize,
     max_len: usize,
     max_chars: usize,
-) -> Result<Vec<String>, V1RuleError> {
+) -> Result<Vec<String>, RuleError> {
     let Some(arr) = value.as_array() else {
         return Err(err_at("invalid_json", field, "expected array"));
     };
@@ -1024,7 +1112,7 @@ pub fn check_required_on_missing(
     required: Option<bool>,
     on_missing: Option<&str>,
     field: &str,
-) -> Result<(), V1RuleError> {
+) -> Result<(), RuleError> {
     if required == Some(true) && matches!(on_missing, Some("empty" | "keep")) {
         return Err(err_at(
             "invalid_json",
@@ -1039,7 +1127,7 @@ pub fn check_required_on_missing(
 pub fn parse_on_missing(
     value: Option<&JsonValue>,
     field: &str,
-) -> Result<Option<String>, V1RuleError> {
+) -> Result<Option<String>, RuleError> {
     let Some(v) = value else {
         return Ok(None);
     };
@@ -1053,7 +1141,7 @@ pub fn parse_on_missing(
 }
 
 /// 检查 `trim` 枚举（`ascii|unicode|none`）。
-pub fn parse_trim_mode(value: Option<&JsonValue>, field: &str) -> Result<(), V1RuleError> {
+pub fn parse_trim_mode(value: Option<&JsonValue>, field: &str) -> Result<(), RuleError> {
     let Some(v) = value else {
         return Ok(());
     };

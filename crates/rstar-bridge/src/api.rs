@@ -21689,13 +21689,23 @@ mod tests {
     }
 
     fn m4_pack_json(id: &str, version: u64, pkg: &str, mode: &str) -> String {
+        let source = match mode {
+            "ocr" => "ocr.lines",
+            "notice" => "notice.texts",
+            _ => "a11y.texts",
+        };
+        let extra_emit = if mode == "ocr" {
+            r#", "timeFallback": "reject""#
+        } else {
+            ""
+        };
         format!(
             r#"{{
-  "schema": 1,
+  "schema": 2,
   "id": "{id}",
   "name": "Synthetic rules",
   "version": {version},
-  "minEngine": 1,
+  "minEngine": 2,
   "updateUrl": "https://example.com/rules.json",
   "apps": [
     {{
@@ -21710,9 +21720,12 @@ mod tests {
           "name": "Example rule",
           "mode": "{mode}",
           "scene": "example.pay",
-          "when": {{"all": [{{"text": "PAY_OK"}}]}},
-          "extract": {{"amount": {{"from": "label", "label": "AMOUNT", "type": "decimal"}}}},
-          "emit": {{"type": "expense", "amount": "{{amount}}", "merchant": "Shop", "currency": "CNY"}}
+          "when": {{"all": [{{"source": "{source}", "op": "contains", "text": "PAY_OK"}}]}},
+          "steps": [
+            {{"op": "transform", "as": "amtText", "source": "literal", "value": "9.90", "ops": [{{"op": "trim"}}]}},
+            {{"op": "extract", "as": "amount", "source": "value:amtText", "kind": "decimal", "required": true}}
+          ],
+          "emit": {{"type": "expense", "amount": "{{amount}}", "merchant": "Shop", "currency": "CNY"{extra_emit}}}
         }}
       ]
     }}
@@ -22255,7 +22268,7 @@ version_group = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
         assert_eq!(scan.wrappers[0].pack.id, "restore.valid");
         assert_eq!(scan.corrupt.len(), 1);
         assert_eq!(scan.corrupt[0].file_key, legacy_key);
-        assert_eq!(scan.corrupt[0].error_code, "unsupported_rule_feature");
+        assert_eq!(scan.corrupt[0].error_code, "unsupported_schema");
         let packs = crate::subscription::active_packs(&rules_dir);
         assert_eq!(packs.len(), 1);
         assert_eq!(packs[0].id, "restore.valid");
@@ -22268,7 +22281,7 @@ version_group = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
         assert!(!corrupt_dto.valid);
         assert_eq!(
             corrupt_dto.error_code.as_deref(),
-            Some("unsupported_rule_feature")
+            Some("unsupported_schema")
         );
 
         crate::subscription::delete_subscription_file(&rules_dir, &legacy_key).unwrap();

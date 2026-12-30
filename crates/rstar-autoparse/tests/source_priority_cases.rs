@@ -1,4 +1,4 @@
-//! 覆盖层来源优先测试向量（ADR-0100，不混入冻结 v1 vectors）。
+//! 覆盖层来源优先测试向量（ADR-0100）。
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::PathBuf;
@@ -7,7 +7,7 @@ use rstar_autoparse::ocr::{OcrCandidates, OcrInput, OcrLine};
 use rstar_autoparse::overrides::{Overrides, SceneOverride};
 use rstar_autoparse::source_priority::{is_valid_pkg_key, ordered_packs, preferred_pack_for};
 use rstar_autoparse::v1json::{self, JsonValue};
-use rstar_autoparse::v1rules::{self, V1RulePack};
+use rstar_autoparse::v2compile::{self, V2CompiledPack};
 use rstar_autoparse::{
     parse_candidates_with_overrides, parse_notification_candidates_with_overrides, PageInput,
     RuleBlock, RuleCandidates, RuleMode, VersionInfo,
@@ -33,37 +33,61 @@ fn int_field(value: &JsonValue, key: &str) -> Option<i64> {
     value.get(key).and_then(JsonValue::as_i64)
 }
 
-fn build_pack(case_pack: &JsonValue, mode: &str) -> V1RulePack {
+fn build_pack(case_pack: &JsonValue, mode: &str) -> V2CompiledPack {
     let id = str_field(case_pack, "id");
     let pkg = opt_str(case_pack, "pkg").unwrap_or("com.example.pay");
     let amount = str_field(case_pack, "amount");
     let when_text = str_field(case_pack, "whenText");
     let version_prefix = opt_str(case_pack, "versionPrefix");
+    let source = if mode == "ocr" {
+        "ocr.lines".to_string()
+    } else {
+        format!("{mode}.texts")
+    };
+
     let mut rule = String::new();
     rule.push_str("{\"id\":\"r1\",");
+    rule.push_str(&format!("\"mode\":\"{mode}\",\"scene\":\"example.pay\","));
     rule.push_str(&format!(
-        "\"mode\":\"{mode}\",\"scene\":\"example.pay\",\"when\":{{\"all\":[{{\"text\":\"{}\"}}]}}",
-        when_text
+        "\"when\":{{\"all\":[{{\"source\":\"{source}\",\"op\":\"contains\",\"text\":\"{when_text}\"}}]}},"
     ));
     if let Some(prefix) = version_prefix {
         rule.push_str(&format!(
-            ",\"version\":{{\"names\":{{\"prefix\":\"{prefix}\"}}}}"
+            "\"version\":{{\"names\":{{\"prefix\":\"{prefix}\"}}}},"
         ));
     }
-    if mode == "ocr" {
-        rule.push_str(",\"extract\":{\"amount\":{\"from\":\"label\",\"label\":\"金额\",\"type\":\"decimal\"}}");
-    }
+    rule.push_str("\"steps\":[");
     rule.push_str(&format!(
-        ",\"emit\":{{\"type\":\"expense\",\"amount\":\"{amount}\"}}}}"
+        "{{\"op\":\"transform\",\"as\":\"amtText\",\"source\":\"literal\",\"value\":\"{amount}\",\"ops\":[{{\"op\":\"trim\"}}]}},"
     ));
-    let json = format!(
-        "{{\"schema\":1,\"id\":\"{id}\",\"name\":\"Synthetic {id}\",\"version\":1,\"minEngine\":1,\"apps\":[{{\"packageNames\":[\"{pkg}\"],\"scenes\":[{{\"id\":\"example.pay\",\"name\":\"Pay\"}}],\"rules\":[{rule}]}}]}}"
+    rule.push_str(
+        "{\"op\":\"extract\",\"as\":\"amt\",\"source\":\"value:amtText\",\"kind\":\"decimal\",\"required\":true}",
     );
-    let parsed = v1json::parse_raw(json.as_bytes(), 1024 * 1024).unwrap();
-    v1rules::compile_pack(&parsed).unwrap()
-}
+    if mode == "ocr" {
+        rule.push_str(
+            ",{\"op\":\"time\",\"as\":\"tm\",\"source\":\"now\",\"kind\":\"now\",\"required\":true}",
+        );
+        rule.push_str(
+            "],\"emit\":{\"type\":\"expense\",\"amount\":\"{amt}\",\"currency\":\"CNY\",\"time\":\"{tm.epochMs}\",\"timeFallback\":\"reject\"}}",
+        );
+    } else {
+        rule.push_str("],\"emit\":{\"type\":\"expense\",\"amount\":\"{amt}\"}}");
+    }
 
-fn build_packs(case_value: &JsonValue, mode: &str) -> Vec<V1RulePack> {
+    let mut json = String::new();
+    json.push_str("{\"schema\":2,\"id\":\"");
+    json.push_str(id);
+    json.push_str("\",\"name\":\"Synthetic ");
+    json.push_str(id);
+    json.push_str("\",\"version\":1,\"minEngine\":2,\"apps\":[{\"packageNames\":[\"");
+    json.push_str(pkg);
+    json.push_str("\"],\"scenes\":[{\"id\":\"example.pay\",\"name\":\"Pay\"}],\"rules\":[");
+    json.push_str(&rule);
+    json.push_str("]}]}");
+    let parsed = v1json::parse_raw(json.as_bytes(), 1024 * 1024).unwrap();
+    v2compile::compile_v2_pack(&parsed).unwrap()
+}
+fn build_packs(case_value: &JsonValue, mode: &str) -> Vec<V2CompiledPack> {
     case_value
         .get("packs")
         .and_then(JsonValue::as_array)
@@ -134,7 +158,7 @@ fn source_priority_lookup_and_order_cases() {
         );
     }
     for case in root.get("order").and_then(JsonValue::as_array).unwrap() {
-        let packs: Vec<V1RulePack> = case
+        let packs: Vec<V2CompiledPack> = case
             .get("packs")
             .and_then(JsonValue::as_array)
             .unwrap()
@@ -144,11 +168,15 @@ fn source_priority_lookup_and_order_cases() {
                 let covers = p.get("covers").and_then(JsonValue::as_array).unwrap()[0]
                     .as_str()
                     .unwrap();
-                let json = format!(
-                    "{{\"schema\":1,\"id\":\"{id}\",\"name\":\"Synthetic {id}\",\"version\":1,\"minEngine\":1,\"apps\":[{{\"packageNames\":[\"{covers}\"],\"scenes\":[{{\"id\":\"s1\",\"name\":\"S\"}}],\"rules\":[{{\"id\":\"r1\",\"mode\":\"a11y\",\"scene\":\"s1\",\"when\":{{}},\"emit\":{{\"type\":\"expense\",\"amount\":\"1.00\"}}}}]}}]}}"
-                );
-                let parsed = v1json::parse_raw(json.as_bytes(), 1024 * 1024).unwrap();
-                v1rules::compile_pack(&parsed).unwrap()
+                let mut json = String::new();
+                json.push_str("{\"schema\":2,\"id\":\"");
+                json.push_str(id);
+                json.push_str("\",\"name\":\"Synthetic ");
+                json.push_str(id);
+                json.push_str("\",\"version\":1,\"minEngine\":2,\"apps\":[{\"packageNames\":[\"");
+                json.push_str(covers);
+                json.push_str("\"],\"scenes\":[{\"id\":\"s1\",\"name\":\"S\"}],\"rules\":[{\"id\":\"r1\",\"mode\":\"a11y\",\"scene\":\"s1\",\"when\":{},\"steps\":[{\"op\":\"transform\",\"as\":\"amtText\",\"source\":\"literal\",\"value\":\"1.00\",\"ops\":[{\"op\":\"trim\"}]},{\"op\":\"extract\",\"as\":\"amt\",\"source\":\"value:amtText\",\"kind\":\"decimal\",\"required\":true}],\"emit\":{\"type\":\"expense\",\"amount\":\"{amt}\"}}]}]}");                let parsed = v1json::parse_raw(json.as_bytes(), 1024 * 1024).unwrap();
+                v2compile::compile_v2_pack(&parsed).unwrap()
             })
             .collect();
         let pkg = str_field(case, "pkg");

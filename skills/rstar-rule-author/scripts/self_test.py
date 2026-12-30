@@ -42,7 +42,13 @@ from rule_sim import (  # noqa: E402
     simulate_packs,
     simulate_v2_packs,
 )
-from rule_validate import compile_pack, compile_v2_pack, lint_warnings  # noqa: E402
+from rule_validate import (  # noqa: E402
+    compile_pack,
+    compile_v2_pack,
+    is_allowed_v2_pkg_spec,
+    is_allowed_v2_pkg_spec_for_mode,
+    lint_warnings,
+)
 
 FLOORS = {"validation": 80, "simulate": 40, "override": 15}
 
@@ -1589,13 +1595,7 @@ def run_v2_validation_if_present(root, kind):
         actual_field = None
         try:
             parsed = parse_raw(raw_bytes, MAX_JSON_BYTES)
-            if parser == "v1-legacy":
-                compile_pack(parsed)
-            else:
-                if isinstance(parsed, dict) and ji64(parsed.get("schema")) == 2:
-                    compile_v2_pack(parsed)
-                else:
-                    compile_pack(parsed)
+            compile_v2_pack(parsed)
         except RuleError as exc:
             actual_ok = False
             actual_code = exc.code
@@ -1612,7 +1612,59 @@ def run_v2_validation_if_present(root, kind):
                 fail_and_exit(
                     "v2-validation " + cid + ": field expected=" + str(exp_field) + " actual=" + str(actual_field)
                 )
+    p1_path = os.path.join(v2_dir, "test-vectors", "p1-package-spec-cases.json")
+    if os.path.isfile(p1_path):
+        try:
+            with open(p1_path, "rb") as handle:
+                p1_doc = json.loads(handle.read().decode("utf-8"))
+        except Exception:
+            fail_and_exit("v2-p1-package: vector_unreadable")
+        p1_cases = p1_doc.get("cases")
+        if not isinstance(p1_cases, list) or len(p1_cases) != 18:
+            fail_and_exit("v2-p1-package: case_count")
+        for case in p1_cases:
+            cid = case.get("id")
+            spec = case.get("spec")
+            if is_allowed_v2_pkg_spec(spec) != case.get("base"):
+                fail_and_exit("v2-p1-package " + str(cid) + ": base")
+            for mode in ("a11y", "notice", "ocr"):
+                if is_allowed_v2_pkg_spec_for_mode(spec, mode) != case.get(mode):
+                    fail_and_exit("v2-p1-package " + str(cid) + ": " + mode)
+    limit_raw = _v2_package_limit_raw
+    try:
+        compile_v2_pack(parse_raw(limit_raw(100), MAX_JSON_BYTES))
+    except RuleError:
+        fail_and_exit("v2-package-limit: 100 rejected")
+    try:
+        compile_v2_pack(parse_raw(limit_raw(101), MAX_JSON_BYTES))
+    except RuleError as exc:
+        if exc.code != "invalid_json" or exc.field != "apps":
+            fail_and_exit("v2-package-limit: 101 wrong error")
+    else:
+        fail_and_exit("v2-package-limit: 101 accepted")
     return (v2_digest, len(cases))
+
+
+def _v2_package_limit_raw(count):
+    apps = []
+    index = 0
+    while index < count:
+        take = min(20, count - index)
+        pkgs = ",".join(
+            '"com.example.pkg%03d"' % (index + offset) for offset in range(take)
+        )
+        app_index = len(apps)
+        apps.append(
+            '{"packageNames":[%s],"scenes":[{"id":"scene%d","name":"S%d"}],'
+            '"rules":[{"id":"rule%d","mode":"a11y","scene":"scene%d","when":{},'
+            '"steps":[],"emit":{"type":"expense","empty":true}}]}'
+            % (pkgs, app_index, app_index, app_index, app_index)
+        )
+        index += take
+    return (
+        '{"schema":2,"id":"example.package.limit","name":"P","version":1,'
+        '"minEngine":2,"apps":[%s]}' % ",".join(apps)
+    ).encode("utf-8")
 
 
 def _v2_plain_json(value):

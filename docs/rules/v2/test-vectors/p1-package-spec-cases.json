@@ -1,0 +1,24 @@
+{
+  "vectorSchema": 1,
+  "suite": "p1-package-spec",
+  "cases": [
+    {"id": "exact-third-party", "spec": "com.example.pay", "base": true, "a11y": true, "notice": true, "ocr": true},
+    {"id": "two-label-exact", "spec": "foo.bar", "base": true, "a11y": true, "notice": true, "ocr": true},
+    {"id": "third-party-prefix", "spec": "com.example.", "base": true, "a11y": true, "notice": false, "ocr": false},
+    {"id": "canonical-prefix", "spec": "com.sankuai.", "base": true, "a11y": true, "notice": true, "ocr": true},
+    {"id": "canonical-exact", "spec": "com.tencent.mm", "base": true, "a11y": true, "notice": true, "ocr": true},
+    {"id": "single-label", "spec": "framework", "base": false, "a11y": false, "notice": false, "ocr": false},
+    {"id": "one-label-prefix", "spec": "com.", "base": false, "a11y": false, "notice": false, "ocr": false},
+    {"id": "leading-dot", "spec": ".example.pay", "base": false, "a11y": false, "notice": false, "ocr": false},
+    {"id": "empty-segment", "spec": "com..pay", "base": false, "a11y": false, "notice": false, "ocr": false},
+    {"id": "own-app", "spec": "com.cxincx.rstar", "base": false, "a11y": false, "notice": false, "ocr": false},
+    {"id": "own-app-child", "spec": "com.cxincx.rstar.extra", "base": false, "a11y": false, "notice": false, "ocr": false},
+    {"id": "own-app-ancestor-prefix", "spec": "com.cxincx.", "base": false, "a11y": false, "notice": false, "ocr": false},
+    {"id": "systemui-substring-case-insensitive", "spec": "com.example.SystemUI.tool", "base": false, "a11y": false, "notice": false, "ocr": false},
+    {"id": "inputmethod-substring", "spec": "com.example.inputmethod", "base": false, "a11y": false, "notice": false, "ocr": false},
+    {"id": "android-system-prefix", "spec": "com.android.", "base": false, "a11y": false, "notice": false, "ocr": false},
+    {"id": "android-vending", "spec": "com.android.vending", "base": true, "a11y": true, "notice": true, "ocr": true},
+    {"id": "android-chrome", "spec": "com.android.chrome", "base": true, "a11y": true, "notice": true, "ocr": true},
+    {"id": "canonical-swallowing-prefix", "spec": "com.tencent.", "base": false, "a11y": false, "notice": false, "ocr": false}
+  ]
+}

@@ -13,8 +13,7 @@ use std::path::PathBuf;
 use rstar_autoparse::ocr::{parse_ocr_candidates_with_diag, OcrCandidates, OcrInput, OcrLine};
 use rstar_autoparse::overrides::Overrides;
 use rstar_autoparse::v1json::{parse_raw, JsonValue, MAX_JSON_BYTES};
-use rstar_autoparse::v1rules::{compile_pack, V1RulePack};
-use rstar_autoparse::v2compile::compile_v2_pack;
+use rstar_autoparse::v2compile::{compile_v2_pack, V2CompiledPack};
 use rstar_autoparse::{
     parse_candidates_with_overrides, parse_notification_candidates_with_overrides, PageInput,
     PageKind, RuleCandidates, VersionInfo,
@@ -43,7 +42,7 @@ fn cases_v2_path() -> PathBuf {
         .join("expressiveness-cases-v2.json")
 }
 
-fn load_official_v2_pack() -> (V1RulePack, usize) {
+fn load_official_v2_pack() -> (V2CompiledPack, usize) {
     let raw = std::fs::read(official_v2_path()).expect("read official-v2.json");
     let doc = parse_raw(&raw, MAX_JSON_BYTES).expect("parse official-v2.json");
     let apps = doc
@@ -59,7 +58,7 @@ fn load_official_v2_pack() -> (V1RulePack, usize) {
         })
         .sum();
     compile_v2_pack(&doc).expect("compile official-v2.json v2 AST");
-    let pack = compile_pack(&doc).expect("compile official-v2.json rule pack");
+    let pack = compile_v2_pack(&doc).expect("compile official-v2.json rule pack");
     assert_eq!(pack.schema, 2, "official-v2.json must compile as schema 2");
     (pack, rule_count)
 }
@@ -237,7 +236,7 @@ fn fixture_lines(container: &JsonValue) -> Vec<OcrLine> {
         .unwrap_or_default()
 }
 
-fn run_v2_case(case: &JsonValue, subs: &[V1RulePack], overrides: &Overrides) -> String {
+fn run_v2_case(case: &JsonValue, subs: &[V2CompiledPack], overrides: &Overrides) -> String {
     let input = case.get("input").expect("input missing");
     let mode = input.get("mode").and_then(JsonValue::as_str).unwrap();
     let package = input.get("package").and_then(JsonValue::as_str).unwrap();

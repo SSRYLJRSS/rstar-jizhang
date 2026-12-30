@@ -104,6 +104,7 @@
 | [0105](ADR-0105-skillhub-github-import-text-only-skills.md) | SkillHub GitHub 导入合规：主仓源 `SKILL.source.md`/包与独立仓根 `SKILL.md`、10 个二进制改 base64 文本物化、共享 checker、冻结 `docs/rules/README.md` 一行导航链接与摘要例外、CI base-gate 一次性迁移例外 | 已接受（owner 2026-12-27 事项 78 `e2955` 批准；覆盖 `release.md` §5.11 旧二进制夹具约定及 ADR-0084/0095/0097 的 Skill 结构描述） |
 | [0106](ADR-0106-auto-disabled-apps-universal-switch.md) | 全应用独立自动记账总开关：`auto_disabled_apps` 归一化、集合清理与三通道门禁（10 canonical + 第三方包/前缀、256 上限、ON/OFF 最小覆盖与 canonical 隔离、两个 Bridge API 与 FRB/双 ABI） | 已批准 / 生效（owner 2026-12-27 批准公共边界） |
 | [0107](ADR-0107-unified-ledger-package.md) | 统一账单导入导出包 `ledger-package-v1` 与转换 Skill 2.0.0 契约：单入口按类型分流、6 步校验与固定错误码、`kind="import"` 零 NULL 容错与 `export` 严格隔离、导出阻断、账户同事务与旧 API 保留、四重防改账与同步节奏 | 已批准 / 生效（owner 2026-12-27 批准公共边界与规划 v2 方向，含保留旧图片 API） |
+| [0108](ADR-0108-rule-pack-v2-single-runtime-and-p1-package-guard.md) | App 停止 v1 规则运行时、顶层 `schema` 优先、全 App P1 包名护栏、100/512 上限与历史 v1 资产冻结隔离 | 已接受（owner 2026-12-29 确认规划 v16） |
 
 ## 新增 ADR 的最小格式
 

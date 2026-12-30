@@ -176,7 +176,7 @@ SubscriptionEntry subscriptionEntry({
   meta: meta,
 );
 
-/// 合成 v1 规则包字节。
+/// 合成 v2 规则包字节。
 List<int> syntheticPackBytes({
   String id = 'example.pack',
   String name = 'Example rules',
@@ -187,11 +187,11 @@ List<int> syntheticPackBytes({
   String? supportUri,
 }) => utf8.encode(
   jsonEncode(<String, dynamic>{
-    'schema': 1,
+    'schema': 2,
     'id': id,
     'name': name,
     'version': version,
-    'minEngine': 1,
+    'minEngine': 2,
     'updateUrl': ?updateUrl,
     'checkUpdateUrl': ?checkUpdateUrl,
     'author': ?author,
@@ -209,10 +209,32 @@ List<int> syntheticPackBytes({
             'scene': 'example.pay',
             'when': <String, dynamic>{
               'all': <Map<String, dynamic>>[
-                <String, dynamic>{'text': '支付成功'},
+                <String, dynamic>{
+                  'source': 'a11y.texts',
+                  'op': 'contains',
+                  'text': '支付成功',
+                },
               ],
             },
-            'emit': <String, dynamic>{'type': 'expense', 'amount': 'amount'},
+            'steps': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'op': 'transform',
+                'as': 'amtText',
+                'source': 'literal',
+                'value': '12.34',
+                'ops': <Map<String, dynamic>>[
+                  <String, dynamic>{'op': 'trim'},
+                ],
+              },
+              <String, dynamic>{
+                'op': 'extract',
+                'as': 'amt',
+                'source': 'value:amtText',
+                'kind': 'decimal',
+                'required': true,
+              },
+            ],
+            'emit': <String, dynamic>{'type': 'expense', 'amount': '{amt}'},
           },
         ],
       },

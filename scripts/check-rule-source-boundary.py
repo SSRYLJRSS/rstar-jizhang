@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """V2-7 / ADR-0101 rule-source boundary guard.
 
-Asserts that the deleted built-in rule engine/entry points stay deleted from
-the Rust rule sources, and that the shrunken candidate structs carry no
+Asserts that the deleted built-in and v1 rule engines stay deleted from the
+Rust and Dart rule sources, and that the shrunken candidate structs carry no
 `builtin` field. Standard library only; no repo writes.
 """
 
@@ -18,11 +18,13 @@ SCAN_ROOTS = (
     REPO_ROOT / "crates" / "rstar-autoparse" / "src",
     REPO_ROOT / "crates" / "rstar-bridge" / "src",
 )
+DART_AUTO_ROOT = REPO_ROOT / "app" / "lib" / "src" / "pages" / "auto"
 REMOVED_MODULES = (
     REPO_ROOT / "crates" / "rstar-autoparse" / "src" / "alipay.rs",
     REPO_ROOT / "crates" / "rstar-autoparse" / "src" / "wechat.rs",
     REPO_ROOT / "crates" / "rstar-autoparse" / "src" / "others.rs",
     REPO_ROOT / "crates" / "rstar-autoparse" / "src" / "v1export.rs",
+    REPO_ROOT / "crates" / "rstar-autoparse" / "src" / "v1rules.rs",
 )
 LIB_RS = REPO_ROOT / "crates" / "rstar-autoparse" / "src" / "lib.rs"
 
@@ -50,6 +52,13 @@ FORBIDDEN = (
     (
         "removed crate-level parse entry",
         re.compile(r"rstar_autoparse::(?:parse|parse_notification|parse_ocr)\s*\("),
+    ),
+    (
+        "removed v1 runtime",
+        re.compile(
+            r"\b(?:V1RulePack|compile_pack_v1_legacy|_validateV1|kEngineV1"
+            r"|parseSubscriptionPackV1Legacy)\b|v1rules\.rs"
+        ),
     ),
 )
 LIB_PARSE_DEF = re.compile(
@@ -160,6 +169,7 @@ def collect_default_files() -> list[Path]:
     files: list[Path] = []
     for root in SCAN_ROOTS:
         files.extend(sorted(root.rglob("*.rs")))
+    files.extend(sorted(DART_AUTO_ROOT.rglob("*.dart")))
     return files
 
 

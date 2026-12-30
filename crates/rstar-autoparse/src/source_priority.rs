@@ -1,11 +1,11 @@
-//! 规则来源优先选择（ADR-0100 覆盖层，不改冻结 v1 规范）。
+//! 规则来源优先选择（ADR-0100 覆盖层）。
 //!
 //! 纯函数、零 IO：校验 `pkg_key` / pack id、按运行时包名查找精确或最长 `.` 前缀
 //! 偏好、把首选订阅包移到候选首位，其余保持 `(importedAtMs, pack.id)` 顺序。
 //! 首选包不存在/未启用/不覆盖该包名或未命中时自然回退后续候选；场景/方式禁用
 //! 由求值层阻断，不切换来源。
 
-use crate::v1rules::V1RulePack;
+use crate::v2compile::V2CompiledPack;
 
 /// `pkg_key` 最大长度。
 pub const MAX_PKG_KEY_LEN: usize = 128;
@@ -47,7 +47,7 @@ pub fn package_spec_matches_pkg(spec: &str, pkg: &str) -> bool {
 }
 
 /// 规则包是否声明了覆盖运行时包名的 App 条目。
-pub fn pack_covers_package(pack: &V1RulePack, pkg: &str) -> bool {
+pub fn pack_covers_package(pack: &V2CompiledPack, pkg: &str) -> bool {
     pack.apps.iter().any(|app| {
         app.package_names
             .iter()
@@ -87,11 +87,11 @@ pub fn preferred_pack_id(preferred: &[(String, String)], pkg: &str) -> Option<St
 ///
 /// 首选 pack 必须在 `packs` 中存在且覆盖该运行时包名；否则回退原始自动顺序。
 pub fn ordered_packs<'a>(
-    packs: &'a [V1RulePack],
+    packs: &'a [V2CompiledPack],
     preferred_pack_id: Option<&str>,
     pkg: &str,
-) -> Vec<&'a V1RulePack> {
-    let mut out: Vec<&'a V1RulePack> = Vec::with_capacity(packs.len());
+) -> Vec<&'a V2CompiledPack> {
+    let mut out: Vec<&'a V2CompiledPack> = Vec::with_capacity(packs.len());
     if let Some(id) = preferred_pack_id {
         if let Some(index) = packs
             .iter()

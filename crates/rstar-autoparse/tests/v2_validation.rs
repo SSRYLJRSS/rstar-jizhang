@@ -1,7 +1,7 @@
 //! 规则包 v2（`schema: 2`、`minEngine: 2`）共享静态校验向量测试与 parity 导出。
 //!
 //! 消费 `docs/rules/v2/test-vectors/validation-cases.json`（含正例、全部 11 个稳定错误码、
-//! 首错字段顺序、严格 JSON、上限边界、`defs` DAG/环、`emit.sourcePolicy`、旧 v1 拒码向量等）。
+//! 首错字段顺序、严格 JSON、上限边界、`defs` DAG/环、`emit.sourcePolicy`、P1 包名护栏向量等）。
 //! 若设置 `RSTAR_V2_PARITY_DUMP=<path>`，额外写出每条 case 的 `(id, ok, code, field)` JSON 供
 //! `scripts/check-rule-v2-parity.py --validation` 与 Python 独立校验器逐项比对。
 
@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use rstar_autoparse::v1json::{self, JsonValue};
-use rstar_autoparse::v1rules;
+use rstar_autoparse::v2compile;
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -111,11 +111,8 @@ fn run_case(vec_dir: &Path, case: &JsonValue) -> (bool, Option<String>, Option<S
         Ok(v) => v,
         Err(e) => return (false, Some(v1json::public_code(e.code).to_string()), None),
     };
-    let res = if parser == "v1-legacy" {
-        v1rules::compile_pack_v1_legacy(&parsed)
-    } else {
-        v1rules::compile_pack(&parsed)
-    };
+    let _ = parser;
+    let res = v2compile::compile_v2_pack(&parsed);
     match res {
         Ok(_) => (true, None, None),
         Err(e) => (false, Some(e.code.to_string()), e.field),
@@ -127,6 +124,38 @@ fn opt_json_str(v: &Option<String>) -> String {
         Some(s) => format!("\"{}\"", json_escape(s)),
         None => "null".to_string(),
     }
+}
+
+fn package_limit_pack_json(count: usize) -> String {
+    let mut apps = Vec::new();
+    let mut index = 0usize;
+    while index < count {
+        let take = (count - index).min(20);
+        let pkgs: Vec<String> = (0..take)
+            .map(|offset| format!("\"com.example.pkg{:03}\"", index + offset))
+            .collect();
+        let app_index = apps.len();
+        apps.push(format!(
+            r#"{{"packageNames":[{}],"scenes":[{{"id":"scene{app_index}","name":"S{app_index}"}}],"rules":[{{"id":"rule{app_index}","mode":"a11y","scene":"scene{app_index}","when":{{}},"steps":[],"emit":{{"type":"expense","empty":true}}}}]}}"#,
+            pkgs.join(",")
+        ));
+        index += take;
+    }
+    format!(
+        r#"{{"schema":2,"id":"example.package.limit","name":"P","version":1,"minEngine":2,"apps":[{}]}}"#,
+        apps.join(",")
+    )
+}
+
+#[test]
+fn v2_unique_package_spec_limit_is_100() {
+    let at_limit = v1json::parse(&package_limit_pack_json(100)).unwrap();
+    assert!(v2compile::compile_v2_pack(&at_limit).is_ok());
+
+    let over_limit = v1json::parse(&package_limit_pack_json(101)).unwrap();
+    let err = v2compile::compile_v2_pack(&over_limit).unwrap_err();
+    assert_eq!(err.code, "invalid_json");
+    assert_eq!(err.field.as_deref(), Some("apps"));
 }
 
 #[test]

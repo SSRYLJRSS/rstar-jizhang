@@ -111,4 +111,4 @@
 | `invalid_json` | 类型、固定字段顺序、互斥、未知枚举值或跨字段约束失败 |
 
 静态校验成功不等于运行一定命中；继续用合成 fixture 运行 `simulate_rule_pack.py`，并用
-`self_test.py --root . --v2` 检查规范、228 条校验向量、202 条模拟向量与模板/fixture 自测。
+`self_test.py --root . --v2` 检查规范、225 条校验向量、202 条模拟向量与模板/fixture 自测。

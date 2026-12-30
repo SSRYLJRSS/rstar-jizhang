@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use super::*;
 use crate::overrides::Overrides;
-use crate::v1rules::V1RulePack;
+use crate::v2compile::V2CompiledPack;
 use crate::SceneId;
 use std::sync::OnceLock;
 
@@ -59,14 +59,14 @@ fn input<'a>(package: &'a str, version: &'a str, lines: &'a [OcrLine]) -> OcrInp
 }
 
 /// 随包官方 v2 源是 OCR 回归唯一规则来源（ADR-0101 起不再保留内置规则表）。
-fn official_v2_packs() -> &'static [V1RulePack] {
-    static PACKS: OnceLock<Vec<V1RulePack>> = OnceLock::new();
+fn official_v2_packs() -> &'static [V2CompiledPack] {
+    static PACKS: OnceLock<Vec<V2CompiledPack>> = OnceLock::new();
     PACKS.get_or_init(|| {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../rules-source/official-v2.json");
         let raw = std::fs::read_to_string(&path).expect("read official-v2.json");
         let doc = crate::v1json::parse(&raw).expect("parse official-v2.json");
-        let pack = crate::v1rules::compile_pack(&doc).expect("compile official-v2.json");
+        let pack = crate::v2compile::compile_v2_pack(&doc).expect("compile official-v2.json");
         assert_eq!(pack.schema, 2, "official-v2.json must compile as schema 2");
         vec![pack]
     })
@@ -682,7 +682,7 @@ fn parsed_debug_does_not_leak_ocr_text() {
 
 #[test]
 fn zero_subscription_ocr_gates_keep_frozen_precedence() {
-    let no_subs: &[V1RulePack] = &[];
+    let no_subs: &[V2CompiledPack] = &[];
     let cands = OcrCandidates {
         subscriptions: no_subs,
         preferred_pack_id: None,

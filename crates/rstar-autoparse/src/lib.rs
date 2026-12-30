@@ -11,15 +11,15 @@ mod common;
 mod mapping;
 pub mod ocr;
 pub mod overrides;
+pub mod rule_common;
 pub mod source_priority;
 pub mod v1json;
-pub mod v1rules;
 pub(crate) mod v2;
 pub mod v2compile;
 pub mod v2schema;
 
 pub use catalog::{RuleMode, SceneId};
-pub use v1rules::V1RulePack;
+pub use v2compile::V2CompiledPack;
 
 pub use common::{
     dedup_identity, find_order_id, find_strong_order_id, fingerprint, is_amount_text,
@@ -56,7 +56,7 @@ pub struct VersionInfo<'a> {
     pub code: Option<i64>,
 }
 
-/// v1 运行时 ASCII 空白集合（`{0x09,0x0A,0x0B,0x0C,0x0D,0x20}`，不含 U+3000）。
+/// 运行时 ASCII 空白集合（`{0x09,0x0A,0x0B,0x0C,0x0D,0x20}`，不含 U+3000）。
 pub fn is_ascii_ws_v1(c: char) -> bool {
     matches!(
         c,
@@ -64,7 +64,7 @@ pub fn is_ascii_ws_v1(c: char) -> bool {
     )
 }
 
-/// v1 运行时 ASCII trim（不处理 U+3000 或其它 Unicode 空白）。
+/// 运行时 ASCII trim（不处理 U+3000 或其它 Unicode 空白）。
 pub fn ascii_trim_v1(s: &str) -> &str {
     s.trim_matches(is_ascii_ws_v1)
 }
@@ -177,7 +177,7 @@ pub struct ParseOutcome {
     pub merchant: Option<String>,
     /// 显式稳定场景 id（ADR-0082；`Unknown` 表示无场景/忽略页）。
     pub scene_id: SceneId,
-    /// v1 规则产出的净化后订单号（JNI 优先取此值，None 再走旧 finder）。
+    /// 规则产出的净化后订单号（JNI 优先取此值，None 再走旧 finder）。
     pub order_id: Option<String>,
     /// 用户覆盖阻断原因（阻断时 draft 已清空）。
     pub blocked: Option<RuleBlock>,
@@ -202,7 +202,7 @@ pub struct RuleCandidates<'a> {
     /// 兼容覆盖层（`None` = 无覆盖）。
     pub compat_rules: Option<&'a Ruleset>,
     /// 启用订阅的已编译规则包。
-    pub subscriptions: &'a [V1RulePack],
+    pub subscriptions: &'a [V2CompiledPack],
     /// 当前事件包名对应的有效首选 pack id（ADR-0100 覆盖层，仅重排候选顺序）。
     pub preferred_pack_id: Option<&'a str>,
 }
@@ -374,174 +374,129 @@ pub(crate) fn parse_a11y_candidates_with_diag(
         candidates.preferred_pack_id,
         package,
     ) {
-        if let Some(v2_pack) = pack.v2.as_deref() {
-            if !v1rules::has_applicable_v2_rule(v2_pack, package, RuleMode::A11y) {
-                continue;
+        let v2_pack = pack;
+        if !rule_common::has_applicable_v2_rule(v2_pack, package, RuleMode::A11y) {
+            continue;
+        }
+        budget.begin_pack();
+        let (ev_out, trace) =
+            v2::eval_a11y_with_trace(v2_pack, &input, &extra_activities, overrides, &mut budget);
+        match ev_out {
+            v2::EvalOutcome::Stop(_) => {
+                return (
+                    unknown(),
+                    V2EventDiag {
+                        outcome: "stopped",
+                        matched_pack_id: Some(v2_pack.id.clone()),
+                        matched_rule_id: trace.matched_rule_id,
+                        scene_id: trace.scene_id.map(|s| s.as_str().to_string()),
+                        page: PageKind::Unknown,
+                        blocked: None,
+                        version_unknown: false,
+                        reason_code: Some(v2::ReasonCode::StoppedByRule),
+                        reason_text: trace.last_reason_text,
+                        budget_exceeded: budget.exceeded_any,
+                    },
+                );
             }
-            budget.begin_pack();
-            let (ev_out, trace) = v2::eval_a11y_with_trace(
-                v2_pack,
-                &input,
-                &extra_activities,
-                overrides,
-                &mut budget,
-            );
-            match ev_out {
-                v2::EvalOutcome::Stop(_) => {
-                    return (
-                        unknown(),
-                        V2EventDiag {
-                            outcome: "stopped",
-                            matched_pack_id: Some(v2_pack.id.clone()),
-                            matched_rule_id: trace.matched_rule_id,
-                            scene_id: trace.scene_id.map(|s| s.as_str().to_string()),
-                            page: PageKind::Unknown,
-                            blocked: None,
-                            version_unknown: false,
-                            reason_code: Some(v2::ReasonCode::StoppedByRule),
-                            reason_text: trace.last_reason_text,
-                            budget_exceeded: budget.exceeded_any,
-                        },
-                    );
-                }
-                v2::EvalOutcome::Matched(mut r) => {
-                    // ADR-0104 单一后置硬闸门：提交前先于场景/方式覆盖，清草稿并按包白名单处理 hints。
-                    let keep_account = keeps_account_hint_on_detail_gate(package);
-                    let detail_like = r.page == PageKind::BillDetail
-                        || common::has_contains(input.texts, "收款详情");
-                    let detail_stale = (keep_account && detail_like
-                        || !keep_account && r.page == PageKind::BillDetail)
-                        && is_detail_stale_by_time(input.texts, input.now_ms, input.utc_offset_ms);
-                    let refund_ignored = keep_account
-                        && r.page == PageKind::BillDetail
-                        && common::is_refund_marker(input.texts);
-                    if detail_stale || refund_ignored {
-                        r.draft = None;
-                        r.target_account_name = None;
-                        r.category_name = None;
-                        r.merchant = None;
-                        r.order_id = None;
-                        if !keep_account {
-                            r.account_name = None;
-                        }
-                        let rule_id = r.rule_id.clone();
-                        let scene_id = r.scene_id.as_str().to_string();
-                        let page = r.page;
-                        let version_unknown = r.version_unknown;
-                        let out = v2_eval_result_to_outcome(*r);
-                        return (
-                            out,
-                            V2EventDiag {
-                                outcome: "matched",
-                                matched_pack_id: Some(v2_pack.id.clone()),
-                                matched_rule_id: Some(rule_id),
-                                scene_id: Some(scene_id),
-                                page,
-                                blocked: None,
-                                version_unknown,
-                                reason_code: Some(if detail_stale {
-                                    v2::ReasonCode::DetailStale
-                                } else {
-                                    v2::ReasonCode::IgnoredPage
-                                }),
-                                reason_text: (!detail_stale).then(|| "refund_marker".to_string()),
-                                budget_exceeded: budget.exceeded_any,
-                            },
-                        );
-                    }
-                    if r.draft.is_some() {
-                        v2::apply_category_overrides(&mut r, &cat_overrides);
+            v2::EvalOutcome::Matched(mut r) => {
+                // ADR-0104 单一后置硬闸门：提交前先于场景/方式覆盖，清草稿并按包白名单处理 hints。
+                let keep_account = keeps_account_hint_on_detail_gate(package);
+                let detail_like =
+                    r.page == PageKind::BillDetail || common::has_contains(input.texts, "收款详情");
+                let detail_stale = (keep_account && detail_like
+                    || !keep_account && r.page == PageKind::BillDetail)
+                    && is_detail_stale_by_time(input.texts, input.now_ms, input.utc_offset_ms);
+                let refund_ignored = keep_account
+                    && r.page == PageKind::BillDetail
+                    && common::is_refund_marker(input.texts);
+                if detail_stale || refund_ignored {
+                    r.draft = None;
+                    r.target_account_name = None;
+                    r.category_name = None;
+                    r.merchant = None;
+                    r.order_id = None;
+                    if !keep_account {
+                        r.account_name = None;
                     }
                     let rule_id = r.rule_id.clone();
                     let scene_id = r.scene_id.as_str().to_string();
                     let page = r.page;
                     let version_unknown = r.version_unknown;
-                    let out = apply_override_block(
-                        v2_eval_result_to_outcome(*r),
-                        package,
-                        RuleMode::A11y,
-                        overrides,
-                    );
-                    let (diag_outcome, reason_code) = match out.blocked {
-                        Some(RuleBlock::SceneDisabled) => {
-                            ("blocked", Some(v2::ReasonCode::SceneDisabled))
-                        }
-                        Some(RuleBlock::ModeDisabled) => {
-                            ("blocked", Some(v2::ReasonCode::ModeDisabled))
-                        }
-                        None => ("matched", None),
-                    };
-                    let blocked = out.blocked;
+                    let out = v2_eval_result_to_outcome(*r);
                     return (
                         out,
                         V2EventDiag {
-                            outcome: diag_outcome,
+                            outcome: "matched",
                             matched_pack_id: Some(v2_pack.id.clone()),
                             matched_rule_id: Some(rule_id),
                             scene_id: Some(scene_id),
                             page,
-                            blocked,
+                            blocked: None,
                             version_unknown,
-                            reason_code,
-                            reason_text: None,
+                            reason_code: Some(if detail_stale {
+                                v2::ReasonCode::DetailStale
+                            } else {
+                                v2::ReasonCode::IgnoredPage
+                            }),
+                            reason_text: (!detail_stale).then(|| "refund_marker".to_string()),
                             budget_exceeded: budget.exceeded_any,
                         },
                     );
                 }
-                v2::EvalOutcome::Continue => {
-                    if trace.last_reason_code.is_some() {
-                        last_reason_code = trace.last_reason_code;
-                        last_reason_text = trace.last_reason_text;
+                if r.draft.is_some() {
+                    v2::apply_category_overrides(&mut r, &cat_overrides);
+                }
+                let rule_id = r.rule_id.clone();
+                let scene_id = r.scene_id.as_str().to_string();
+                let page = r.page;
+                let version_unknown = r.version_unknown;
+                let out = apply_override_block(
+                    v2_eval_result_to_outcome(*r),
+                    package,
+                    RuleMode::A11y,
+                    overrides,
+                );
+                let (diag_outcome, reason_code) = match out.blocked {
+                    Some(RuleBlock::SceneDisabled) => {
+                        ("blocked", Some(v2::ReasonCode::SceneDisabled))
                     }
-                    if trace
-                        .diag_events
-                        .iter()
-                        .any(|e| e.budget_scope == Some(v2::BudgetScope::Event))
-                    {
-                        event_budget_exhausted = true;
-                        break;
+                    Some(RuleBlock::ModeDisabled) => {
+                        ("blocked", Some(v2::ReasonCode::ModeDisabled))
                     }
+                    None => ("matched", None),
+                };
+                let blocked = out.blocked;
+                return (
+                    out,
+                    V2EventDiag {
+                        outcome: diag_outcome,
+                        matched_pack_id: Some(v2_pack.id.clone()),
+                        matched_rule_id: Some(rule_id),
+                        scene_id: Some(scene_id),
+                        page,
+                        blocked,
+                        version_unknown,
+                        reason_code,
+                        reason_text: None,
+                        budget_exceeded: budget.exceeded_any,
+                    },
+                );
+            }
+            v2::EvalOutcome::Continue => {
+                if trace.last_reason_code.is_some() {
+                    last_reason_code = trace.last_reason_code;
+                    last_reason_text = trace.last_reason_text;
+                }
+                if trace
+                    .diag_events
+                    .iter()
+                    .any(|e| e.budget_scope == Some(v2::BudgetScope::Event))
+                {
+                    event_budget_exhausted = true;
+                    break;
                 }
             }
-        } else if let Some(result) = v1rules::eval_a11y(pack, &input, overrides) {
-            let outcome = ParseOutcome {
-                page: result.page,
-                draft: Some(result.draft),
-                account_name: result.account_name,
-                target_account_name: result.target_account_name,
-                category_name: result.category_name,
-                merchant: result.merchant,
-                scene_id: result.scene_id,
-                order_id: result.order_id,
-                blocked: None,
-            };
-            let out = apply_override_block(outcome, package, RuleMode::A11y, overrides);
-            let blocked = out.blocked;
-            let page = out.page;
-            let scene_id = out.scene_id.as_str().to_string();
-            return (
-                out,
-                V2EventDiag {
-                    outcome: if blocked.is_some() {
-                        "blocked"
-                    } else {
-                        "matched"
-                    },
-                    matched_pack_id: Some(pack.id.clone()),
-                    matched_rule_id: None,
-                    scene_id: Some(scene_id),
-                    page,
-                    blocked,
-                    version_unknown: result.version_unknown,
-                    reason_code: match blocked {
-                        Some(RuleBlock::SceneDisabled) => Some(v2::ReasonCode::SceneDisabled),
-                        Some(RuleBlock::ModeDisabled) => Some(v2::ReasonCode::ModeDisabled),
-                        None => None,
-                    },
-                    reason_text: None,
-                    budget_exceeded: budget.exceeded_any,
-                },
-            );
         }
     }
 
@@ -634,137 +589,95 @@ pub(crate) fn parse_notification_candidates_with_diag(
         if gate_blocked {
             break;
         }
-        if let Some(v2_pack) = pack.v2.as_deref() {
-            if !v1rules::has_applicable_v2_rule(v2_pack, package, RuleMode::Notice) {
-                continue;
-            }
-            budget.begin_pack();
-            let (ev_out, trace) = v2::eval_notification_with_trace(
-                v2_pack,
-                package,
-                texts,
-                now_ms,
-                hour,
-                0,
-                &version,
-                overrides,
-                &mut budget,
-            );
-            match ev_out {
-                v2::EvalOutcome::Stop(_) => {
-                    return (
-                        unknown(),
-                        V2EventDiag {
-                            outcome: "stopped",
-                            matched_pack_id: Some(v2_pack.id.clone()),
-                            matched_rule_id: trace.matched_rule_id,
-                            scene_id: trace.scene_id.map(|s| s.as_str().to_string()),
-                            page: PageKind::Unknown,
-                            blocked: None,
-                            version_unknown: false,
-                            reason_code: Some(v2::ReasonCode::StoppedByRule),
-                            reason_text: trace.last_reason_text,
-                            budget_exceeded: budget.exceeded_any,
-                        },
-                    );
-                }
-                v2::EvalOutcome::Matched(mut r) => {
-                    // category_overrides 仅在 v2 notice 命中且 draft 非空时应用（不影响 v1 订阅）。
-                    if r.draft.is_some() {
-                        v2::apply_category_overrides(&mut r, &cat_overrides);
-                    }
-                    let rule_id = r.rule_id.clone();
-                    let scene_id = r.scene_id.as_str().to_string();
-                    let page = r.page;
-                    let version_unknown = r.version_unknown;
-                    let out = apply_override_block(
-                        v2_eval_result_to_outcome(*r),
-                        package,
-                        RuleMode::Notice,
-                        overrides,
-                    );
-                    let (diag_outcome, reason_code) = match out.blocked {
-                        Some(RuleBlock::SceneDisabled) => {
-                            ("blocked", Some(v2::ReasonCode::SceneDisabled))
-                        }
-                        Some(RuleBlock::ModeDisabled) => {
-                            ("blocked", Some(v2::ReasonCode::ModeDisabled))
-                        }
-                        None => ("matched", None),
-                    };
-                    let blocked = out.blocked;
-                    return (
-                        out,
-                        V2EventDiag {
-                            outcome: diag_outcome,
-                            matched_pack_id: Some(v2_pack.id.clone()),
-                            matched_rule_id: Some(rule_id),
-                            scene_id: Some(scene_id),
-                            page,
-                            blocked,
-                            version_unknown,
-                            reason_code,
-                            reason_text: None,
-                            budget_exceeded: budget.exceeded_any,
-                        },
-                    );
-                }
-                v2::EvalOutcome::Continue => {
-                    if trace.last_reason_code.is_some() {
-                        last_reason_code = trace.last_reason_code;
-                        last_reason_text = trace.last_reason_text;
-                    }
-                    if trace
-                        .diag_events
-                        .iter()
-                        .any(|e| e.budget_scope == Some(v2::BudgetScope::Event))
-                    {
-                        event_budget_exhausted = true;
-                        break;
-                    }
-                }
-            }
-        } else if let Some(result) =
-            v1rules::eval_notification(pack, package, texts, now_ms, version, overrides)
-        {
-            let outcome = ParseOutcome {
-                page: result.page,
-                draft: Some(result.draft),
-                account_name: result.account_name,
-                target_account_name: result.target_account_name,
-                category_name: result.category_name,
-                merchant: result.merchant,
-                scene_id: result.scene_id,
-                order_id: result.order_id,
-                blocked: None,
-            };
-            let out = apply_override_block(outcome, package, RuleMode::Notice, overrides);
-            let blocked = out.blocked;
-            let page = out.page;
-            let scene_id = out.scene_id.as_str().to_string();
-            return (
-                out,
-                V2EventDiag {
-                    outcome: if blocked.is_some() {
-                        "blocked"
-                    } else {
-                        "matched"
+        let v2_pack = pack;
+        if !rule_common::has_applicable_v2_rule(v2_pack, package, RuleMode::Notice) {
+            continue;
+        }
+        budget.begin_pack();
+        let (ev_out, trace) = v2::eval_notification_with_trace(
+            v2_pack,
+            package,
+            texts,
+            now_ms,
+            hour,
+            0,
+            &version,
+            overrides,
+            &mut budget,
+        );
+        match ev_out {
+            v2::EvalOutcome::Stop(_) => {
+                return (
+                    unknown(),
+                    V2EventDiag {
+                        outcome: "stopped",
+                        matched_pack_id: Some(v2_pack.id.clone()),
+                        matched_rule_id: trace.matched_rule_id,
+                        scene_id: trace.scene_id.map(|s| s.as_str().to_string()),
+                        page: PageKind::Unknown,
+                        blocked: None,
+                        version_unknown: false,
+                        reason_code: Some(v2::ReasonCode::StoppedByRule),
+                        reason_text: trace.last_reason_text,
+                        budget_exceeded: budget.exceeded_any,
                     },
-                    matched_pack_id: Some(pack.id.clone()),
-                    matched_rule_id: None,
-                    scene_id: Some(scene_id),
-                    page,
-                    blocked,
-                    version_unknown: result.version_unknown,
-                    reason_code: match blocked {
-                        Some(RuleBlock::SceneDisabled) => Some(v2::ReasonCode::SceneDisabled),
-                        Some(RuleBlock::ModeDisabled) => Some(v2::ReasonCode::ModeDisabled),
-                        None => None,
+                );
+            }
+            v2::EvalOutcome::Matched(mut r) => {
+                // category_overrides 仅在 v2 notice 命中且 draft 非空时应用。
+                if r.draft.is_some() {
+                    v2::apply_category_overrides(&mut r, &cat_overrides);
+                }
+                let rule_id = r.rule_id.clone();
+                let scene_id = r.scene_id.as_str().to_string();
+                let page = r.page;
+                let version_unknown = r.version_unknown;
+                let out = apply_override_block(
+                    v2_eval_result_to_outcome(*r),
+                    package,
+                    RuleMode::Notice,
+                    overrides,
+                );
+                let (diag_outcome, reason_code) = match out.blocked {
+                    Some(RuleBlock::SceneDisabled) => {
+                        ("blocked", Some(v2::ReasonCode::SceneDisabled))
+                    }
+                    Some(RuleBlock::ModeDisabled) => {
+                        ("blocked", Some(v2::ReasonCode::ModeDisabled))
+                    }
+                    None => ("matched", None),
+                };
+                let blocked = out.blocked;
+                return (
+                    out,
+                    V2EventDiag {
+                        outcome: diag_outcome,
+                        matched_pack_id: Some(v2_pack.id.clone()),
+                        matched_rule_id: Some(rule_id),
+                        scene_id: Some(scene_id),
+                        page,
+                        blocked,
+                        version_unknown,
+                        reason_code,
+                        reason_text: None,
+                        budget_exceeded: budget.exceeded_any,
                     },
-                    reason_text: None,
-                    budget_exceeded: budget.exceeded_any,
-                },
-            );
+                );
+            }
+            v2::EvalOutcome::Continue => {
+                if trace.last_reason_code.is_some() {
+                    last_reason_code = trace.last_reason_code;
+                    last_reason_text = trace.last_reason_text;
+                }
+                if trace
+                    .diag_events
+                    .iter()
+                    .any(|e| e.budget_scope == Some(v2::BudgetScope::Event))
+                {
+                    event_budget_exhausted = true;
+                    break;
+                }
+            }
         }
     }
 
@@ -894,38 +807,29 @@ mod tests {
         items.iter().map(|s| s.to_string()).collect()
     }
 
-    fn sample_subscription_pack(mode: &str, scene: &str) -> V1RulePack {
-        let json = format!(
-            r#"{{
-  "schema": 1,
-  "id": "test.pack",
-  "name": "Test pack",
-  "version": 1,
-  "minEngine": 1,
-  "apps": [
-    {{
-      "packageNames": ["com.example.pay"],
-      "name": "Example",
-      "scenes": [{{"id": "{scene}", "name": "Scene", "nameEn": "Scene", "aliases": []}}],
-      "rules": [
-        {{
-          "id": "test.rule",
-          "name": "Test rule",
-          "mode": "{mode}",
-          "scene": "{scene}",
-          "when": {{"all": [{{"text": "PAY_OK"}}]}},
-          "extract": {{"amount": {{"from": "label", "label": "AMOUNT", "type": "decimal"}}}},
-          "emit": {{"type": "expense", "amount": "{{amount}}", "merchant": "Shop", "currency": "CNY"}}
-        }}
-      ]
-    }}
-  ]
-}}"#
-        );
+    fn sample_subscription_pack(mode: &str, scene: &str) -> V2CompiledPack {
+        let source = format!("{mode}.texts");
+        let mut json = String::new();
+        json.push_str("{\"schema\":2,\"id\":\"test.pack\",\"name\":\"Test pack\",\"version\":1,\"minEngine\":2,\"apps\":[{\"packageNames\":[\"com.example.pay\"],\"name\":\"Example\",\"scenes\":[{\"id\":\"");
+        json.push_str(scene);
+        json.push_str("\",\"name\":\"Scene\",\"nameEn\":\"Scene\",\"aliases\":[]}],\"rules\":[{\"id\":\"test.rule\",\"name\":\"Test rule\",\"mode\":\"");
+        json.push_str(mode);
+        json.push_str("\",\"scene\":\"");
+        json.push_str(scene);
+        json.push_str("\",\"when\":{\"all\":[{\"source\":\"");
+        json.push_str(&source);
+        json.push_str("\",\"op\":\"contains\",\"text\":\"PAY_OK\"}]},\"steps\":[{\"op\":\"extract\",\"as\":\"amount\",\"source\":\"");
+        json.push_str(&source);
+        json.push_str("\",\"kind\":\"");
+        json.push_str(if mode == "notice" {
+            "notificationAmount"
+        } else {
+            "builtinMoney"
+        });
+        json.push_str("\",\"required\":true}],\"emit\":{\"type\":\"expense\",\"amount\":\"{amount}\",\"merchant\":\"Shop\"}}]}]}");
         let value = crate::v1json::parse(&json).expect("json");
-        crate::v1rules::compile_pack(&value).expect("compile")
+        crate::v2compile::compile_v2_pack(&value).expect("compile")
     }
-
     #[test]
     fn candidates_subscription_priority_and_override_blocks() {
         let texts = v(&["PAY_OK", "AMOUNT", "12.34"]);

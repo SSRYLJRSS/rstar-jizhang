@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use crate::catalog::RuleMode;
-use crate::v1rules::V1VersionConstraint;
+use crate::rule_common::VersionConstraint;
 use crate::v2schema::VarPath;
 use crate::PageKind;
 
@@ -67,8 +67,8 @@ pub struct V2CompiledRule {
     /// 场景 id。
     pub scene: String,
     /// 版本约束。
-    pub version: V1VersionConstraint,
-    /// 版本分组 id（与 `v1rules::version_constraint_id` 同源）。
+    pub version: VersionConstraint,
+    /// 版本分组 id（与 `rule_common::version_constraint_id` 同源）。
     pub(crate) version_group_id: String,
     /// 规则根条件。
     pub(crate) when: V2When,

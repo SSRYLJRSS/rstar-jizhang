@@ -34,11 +34,10 @@ sys.path.insert(0, SKILL_SCRIPTS)
 
 from rule_common import MAX_JSON_BYTES, RuleError, ji64, parse_raw  # noqa: E402
 from rule_sim import simulate_v2_packs  # noqa: E402
-from rule_validate import compile_pack, compile_v2_pack  # noqa: E402
+from rule_validate import compile_v2_pack  # noqa: E402
 
 
 def run_python_case(case):
-    parser = case.get("parser", "v2")
     if "rawBase64" in case:
         raw = base64.b64decode(case["rawBase64"].encode("ascii"), validate=True)
     elif "input" in case:
@@ -52,12 +51,7 @@ def run_python_case(case):
 
     try:
         parsed = parse_raw(raw, MAX_JSON_BYTES)
-        if parser == "v1-legacy":
-            compile_pack(parsed)
-        elif isinstance(parsed, dict) and ji64(parsed.get("schema")) == 2:
-            compile_v2_pack(parsed)
-        else:
-            compile_pack(parsed)
+        compile_v2_pack(parsed)
         return {"ok": True, "code": None, "field": None}
     except RuleError as exc:
         return {"ok": False, "code": exc.code, "field": exc.field}

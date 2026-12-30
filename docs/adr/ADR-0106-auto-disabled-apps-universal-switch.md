@@ -1,5 +1,6 @@
 # ADR-0106：全应用独立自动记账总开关——`auto_disabled_apps` 归一化、集合清理与三通道门禁
 
+> 真子集注记（[ADR-0108](ADR-0108-rule-pack-v2-single-runtime-and-p1-package-guard.md)）：v2 规则包的 P1 包名护栏只约束可运行规则中的 `packageNames`，范围窄于本文的用户禁用集合契约；它不改变本文 API、归一化、256 上限或三通道门禁。
 - 状态：已批准 / 生效（owner 2026-12-27 批准公共边界）
 - 日期：2026-12-27（基线 `main` @ `626d36be`）
 - 相关：ADR-0082（规则目录/订阅/动态白名单，§3.1 `set_auto_settings_on`/`set_auto_app_enabled_on`/`AutoConfig::app_disabled` 5 项过滤与禁用约定部分被本 ADR 取代）、ADR-0084（v1 规则包冻结与版本绑定）、ADR-0059（通知监听）、ADR-0065（JNI 自动记账结果码）、ADR-0079（截图 OCR）、ADR-0091（联网总开关）、ADR-0099（版本化规则联网同意）、ADR-0100（规则来源优先覆盖层）、ADR-0101（无内置规则与无规则文案）、ADR-0102（规则包 v2 与一次性种子）、ADR-0037（v5.2 UI 视觉与触达）。
