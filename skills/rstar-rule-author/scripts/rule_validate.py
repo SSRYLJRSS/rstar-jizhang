@@ -867,6 +867,99 @@ def lint_warnings(pack):
     return warnings
 
 
+def _v2_when_has_positive(when):
+    if not isinstance(when, dict) or len(when) == 0:
+        return False
+    activity_ids = when.get("activityIds")
+    if isinstance(activity_ids, list) and len(activity_ids) > 0:
+        return True
+    for key in ("all", "any"):
+        value = when.get(key)
+        if isinstance(value, list) and len(value) > 0:
+            return True
+    for key in V2_WHEN_ATOMIC_KEYS:
+        if key in when:
+            return True
+    return False
+
+
+def lint_v2_warnings(root):
+    """Low-false-positive lint for a validated schema-2 pack document."""
+    warnings = []
+    apps = root.get("apps") if isinstance(root, dict) else None
+    if not isinstance(apps, list):
+        return warnings
+    for app_index, app in enumerate(apps):
+        if not isinstance(app, dict):
+            continue
+        base = "apps[%d]" % app_index
+        if "name" not in app:
+            warnings.append(
+                {
+                    "code": "missing_app_name",
+                    "path": base + ".name",
+                    "detail": "应用缺少展示名称（name），建议填写便于识别的名称",
+                }
+            )
+        rules = app.get("rules")
+        if not isinstance(rules, list):
+            continue
+        groups = {}
+        for rule_index, rule in enumerate(rules):
+            if not isinstance(rule, dict):
+                continue
+            scene = rule.get("scene")
+            mode = rule.get("mode")
+            if not isinstance(scene, str) or not isinstance(mode, str):
+                continue
+            key = (scene, mode)
+            info = groups.get(key)
+            if info is None:
+                info = {"constrained": False, "generic": False, "first": rule_index}
+                groups[key] = info
+            if "version" in rule:
+                info["constrained"] = True
+            else:
+                info["generic"] = True
+        for rule_index, rule in enumerate(rules):
+            if not isinstance(rule, dict):
+                continue
+            rule_base = "%s.rules[%d]" % (base, rule_index)
+            if not _v2_when_has_positive(rule.get("when")):
+                warnings.append(
+                    {
+                        "code": "no_positive_when",
+                        "path": rule_base + ".when",
+                        "detail": "规则缺少正向触发条件，请至少添加一个正向匹配条件",
+                    }
+                )
+            examples = rule.get("examples")
+            if not isinstance(examples, list) or len(examples) == 0:
+                warnings.append(
+                    {
+                        "code": "missing_examples",
+                        "path": rule_base + ".examples",
+                        "detail": "规则缺少示例，建议添加至少一条合成示例",
+                    }
+                )
+            key = (rule.get("scene"), rule.get("mode"))
+            info = groups.get(key)
+            if (
+                info is not None
+                and info["constrained"]
+                and not info["generic"]
+                and info["first"] == rule_index
+            ):
+                warnings.append(
+                    {
+                        "code": "missing_generic_version",
+                        "path": rule_base + ".version",
+                        "detail": "该场景与方式下只有带版本限制的规则，缺少不带 version 的通用兜底规则，应用升级后可能不再命中",
+                    }
+                )
+    return warnings
+
+
 # ---------------------------------------------------------------------------
 # Rule pack v2 independent static validator (docs/rules/v2/rule-pack-v2.md)
 # ---------------------------------------------------------------------------
@@ -3617,3 +3710,313 @@ def compile_v2_pack(root):
         "min_engine": min_engine_i64,
         "apps": apps_out,
     }
+
+
+def collect_v2_errors(root, limit=50):
+    """Collect independent schema-2 static errors in document order.
+
+    The collector mirrors compile_v2_pack's checks where they are independent
+    between fields, apps, scenes and rules. Checks whose inputs depend on an
+    earlier failed section are skipped to avoid cascading false reports.
+    """
+    errors = []
+    seen = set()
+
+    def add(code, field, detail):
+        if len(errors) >= limit:
+            return
+        path_value = field if field not in (None, "") else None
+        key = (code, path_value, detail)
+        if key in seen:
+            return
+        seen.add(key)
+        errors.append({"code": code, "path": path_value, "detail": detail})
+
+    def capture(func):
+        try:
+            return func(), True
+        except RuleError as exc:
+            add(exc.code, exc.field, exc.detail)
+            return None, False
+
+    try:
+        check_no_controls(root, "")
+    except RuleError as exc:
+        add(exc.code, exc.field, exc.detail)
+        return errors
+    if not isinstance(root, dict):
+        add("invalid_json", "", "root must be object")
+        return errors
+
+    if "schema" not in root:
+        add("invalid_json", "schema", "missing schema")
+        return errors
+    schema_val = ji64(root["schema"])
+    if schema_val is None:
+        add("invalid_json", "schema", "schema must be integer")
+        return errors
+    if schema_val != 2:
+        add("unsupported_schema", "schema", "schema must be 2")
+        return errors
+
+    for key in root:
+        if key not in V2_TOP_KEYS:
+            add("unsupported_rule_feature", join_path("", key), "unknown field")
+
+    pack_id = None
+    if "id" not in root:
+        add("invalid_json", "id", "missing id")
+    else:
+        candidate = jstr(root["id"])
+        if candidate is None or not valid_pack_id(candidate):
+            add("invalid_json", "id", "invalid pack id")
+        else:
+            pack_id = candidate
+
+    if "name" not in root:
+        add("invalid_json", "name", "missing name")
+    else:
+        capture(lambda: check_trimmed_string(root["name"], "name", 200))
+
+    if "version" not in root:
+        add("invalid_json", "version", "missing version")
+    else:
+        def check_version():
+            number = require_i64(root["version"], "version")
+            if number < 0 or number > U32_MAX:
+                raise RuleError("invalid_json", "version", "version out of range")
+
+        capture(check_version)
+
+    if "minEngine" not in root:
+        add("min_engine_required", "minEngine", "missing minEngine")
+    else:
+        def check_min_engine():
+            number = require_i64(root["minEngine"], "minEngine")
+            if number < 0:
+                raise RuleError("invalid_json", "minEngine", "minEngine must be non-negative")
+            if number < V2_ENGINE:
+                raise RuleError("min_engine_required", "minEngine", "minEngine must be >= 2")
+            if number > V2_ENGINE:
+                raise RuleError("min_engine_too_new", "minEngine", "minEngine too new")
+
+        capture(check_min_engine)
+
+    defs = {"tables": {}, "values": {}, "value_raw": {}, "selectors": {}, "templates": {}}
+    defs_ok = True
+    if "defs" in root:
+        parsed_defs, defs_ok = capture(lambda: _v2_parse_defs(root["defs"], "defs"))
+        if defs_ok:
+            defs = parsed_defs
+
+    apps_val = None
+    if "apps" not in root:
+        add("invalid_json", "apps", "missing apps")
+    elif not isinstance(root["apps"], list):
+        add("invalid_json", "apps", "apps must be array")
+    elif len(root["apps"]) == 0:
+        add("invalid_json", "apps", "apps empty")
+    else:
+        apps_val = root["apps"]
+
+    declared_scenes = set()
+    rule_ids = set()
+    total_rules = 0
+    unique_packages = set()
+    if apps_val is not None:
+        for app_index, app_val in enumerate(apps_val):
+            base = "apps[%d]" % app_index
+            if app_index >= MAX_APPS_PER_PACK:
+                add("too_many_rules", base, "too many apps")
+                break
+            if not isinstance(app_val, dict):
+                add("invalid_json", base, "app must be object")
+                continue
+            for key in app_val:
+                if key not in APP_KEYS:
+                    add("unsupported_rule_feature", join_path(base, key), "unknown field")
+
+            pkg_f = base + ".packageNames"
+            pkg_names = []
+            if "packageNames" not in app_val:
+                add("invalid_json", pkg_f, "missing packageNames")
+            else:
+                pkgs = app_val["packageNames"]
+                if not isinstance(pkgs, list) or len(pkgs) == 0 or len(pkgs) > 20:
+                    add("invalid_json", pkg_f, "packageNames length out of range")
+                else:
+                    for item in pkgs:
+                        spec = jstr(item)
+                        if spec is None:
+                            add("invalid_json", pkg_f, "packageNames must be strings")
+                            continue
+                        if not is_allowed_v2_pkg_spec(spec):
+                            add("invalid_json", pkg_f, "packageName not allowed")
+                            continue
+                        if spec in pkg_names:
+                            add("invalid_json", pkg_f, "duplicate package spec")
+                            continue
+                        pkg_names.append(spec)
+                        unique_packages.add(spec)
+
+            sc_f = base + ".scenes"
+            app_scene_ids = set()
+            if "scenes" not in app_val:
+                add("invalid_scene", sc_f, "missing scenes")
+            else:
+                scenes_val = app_val["scenes"]
+                if not isinstance(scenes_val, list) or len(scenes_val) == 0 or len(scenes_val) > 100:
+                    add("invalid_scene", sc_f, "scenes length out of range")
+                else:
+                    for si, scene_val in enumerate(scenes_val):
+                        scene_base = "%s[%d]" % (sc_f, si)
+                        scene, scene_ok = capture(
+                            lambda: parse_scene(scene_val, scene_base, list(declared_scenes))
+                        )
+                        if scene_ok:
+                            declared_scenes.add(scene["id"])
+                            app_scene_ids.add(scene["id"])
+
+            rl_f = base + ".rules"
+            rules_val = []
+            if "rules" not in app_val:
+                add("invalid_json", rl_f, "missing rules")
+            else:
+                candidate_rules = app_val["rules"]
+                if not isinstance(candidate_rules, list):
+                    add("invalid_json", rl_f, "rules must be array")
+                elif len(candidate_rules) == 0:
+                    add("invalid_json", rl_f, "rules must not be empty")
+                else:
+                    rules_val = candidate_rules
+
+            declared_modes = []
+            for ri, rule_val in enumerate(rules_val):
+                total_rules += 1
+                rb = "%s[%d]" % (rl_f, ri)
+                if total_rules > MAX_RULES_PER_PACK:
+                    add("too_many_rules", rb, "too many rules")
+                    break
+                if not isinstance(rule_val, dict):
+                    add("invalid_json", rb, "rule must be object")
+                    continue
+                for key in rule_val:
+                    if key not in V2_RULE_KEYS:
+                        add("unsupported_rule_feature", join_path(rb, key), "unknown field")
+
+                rid = jstr(rule_val.get("id"))
+                if rid is None or not valid_rule_id(rid):
+                    add("invalid_json", rb + ".id", "invalid rule id")
+                    rid = None
+                elif rid in rule_ids:
+                    add("invalid_json", rb + ".id", "duplicate rule id")
+                    rid = None
+                else:
+                    rule_ids.add(rid)
+
+                if "name" in rule_val:
+                    capture(lambda: optional_trimmed(rule_val, "name", rb + ".name", 200))
+
+                rmode = jstr(rule_val.get("mode"))
+                if rmode not in ("a11y", "notice", "ocr"):
+                    add("invalid_json", rb + ".mode", "invalid mode")
+                    rmode = None
+                elif rmode not in declared_modes:
+                    declared_modes.append(rmode)
+
+                rscene = jstr(rule_val.get("scene"))
+                scene_ok = (
+                    rscene is not None
+                    and valid_scene_id(rscene)
+                    and rscene in app_scene_ids
+                )
+                if not scene_ok:
+                    add("invalid_scene", rb + ".scene", "rule.scene invalid or unresolved")
+                    rscene = None
+
+                if "version" in rule_val:
+                    capture(lambda: parse_version_constraint(rule_val["version"], rb + ".version"))
+
+                frame = {}
+                stats = _v2_new_stats()
+                deep_ok = (
+                    defs_ok
+                    and pack_id is not None
+                    and rmode is not None
+                    and rid is not None
+                    and rscene is not None
+                )
+                when_ok = False
+                if "when" not in rule_val:
+                    add("invalid_json", rb + ".when", "missing when")
+                elif deep_ok:
+                    try:
+                        _v2_parse_when_root(
+                            rule_val["when"], rb + ".when", defs, frame, stats, mode=rmode
+                        )
+                        when_ok = True
+                    except RuleError as exc:
+                        add(exc.code, exc.field, exc.detail)
+
+                steps_ok = True
+                if "steps" in rule_val:
+                    steps_ok = False
+                    if deep_ok and when_ok:
+                        try:
+                            _v2_parse_steps(
+                                rule_val["steps"],
+                                rb + ".steps",
+                                rmode,
+                                pack_id,
+                                pkg_names,
+                                rscene,
+                                rid,
+                                defs,
+                                frame,
+                                stats,
+                                False,
+                                0,
+                            )
+                            steps_ok = True
+                        except RuleError as exc:
+                            add(exc.code, exc.field, exc.detail)
+
+                if "emit" not in rule_val:
+                    add("invalid_json", rb + ".emit", "missing emit")
+                elif deep_ok and when_ok and steps_ok:
+                    try:
+                        _v2_parse_emit(
+                            rule_val["emit"],
+                            rb + ".emit",
+                            rmode,
+                            pack_id,
+                            pkg_names,
+                            rscene,
+                            rid,
+                            defs,
+                            frame,
+                            stats,
+                        )
+                    except RuleError as exc:
+                        add(exc.code, exc.field, exc.detail)
+
+                if "examples" in rule_val:
+                    capture(lambda: parse_examples(rule_val["examples"], rb + ".examples"))
+
+            for spec in pkg_names:
+                for mode in declared_modes:
+                    if not is_allowed_v2_pkg_spec_for_mode(spec, mode):
+                        add("invalid_json", pkg_f, "packageName not allowed for mode")
+
+            if "name" in app_val:
+                capture(lambda: optional_trimmed(app_val, "name", base + ".name", 200))
+
+    if len(unique_packages) > MAX_UNIQUE_PKGS_PER_PACK:
+        add("invalid_json", "apps", "too many unique package specs")
+
+    for key in ("updateUrl", "checkUpdateUrl", "supportUri"):
+        if key in root:
+            capture(lambda: check_url_string(root[key], key))
+    if "author" in root:
+        capture(lambda: check_trimmed_string(root["author"], "author", 100))
+    return errors

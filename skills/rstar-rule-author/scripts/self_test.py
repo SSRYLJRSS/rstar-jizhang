@@ -22,6 +22,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import collect_evidence  # noqa: E402
 import evidence_lab as lab  # noqa: E402
+import make_fixture  # noqa: E402
+import simulate_rule_pack  # noqa: E402
 import validate_rule_pack  # noqa: E402
 import verify_rule_evidence  # noqa: E402
 from rule_common import (  # noqa: E402
@@ -1963,6 +1965,460 @@ def test_keystore_fixture(root, kind):
     return 1
 
 
+def _tool_v2_pack():
+    return {
+        "schema": 2,
+        "id": "tool.v2.pack",
+        "name": "工具层测试包",
+        "version": 1,
+        "minEngine": 2,
+        "apps": [
+            {
+                "packageNames": ["com.tencent.mm"],
+                "name": "测试应用",
+                "scenes": [{"id": "tool.v2.scene", "name": "测试场景"}],
+                "rules": [
+                    {
+                        "id": "tool.v2.a11y",
+                        "name": "测试规则",
+                        "mode": "a11y",
+                        "scene": "tool.v2.scene",
+                        "when": {
+                            "all": [
+                                {
+                                    "source": "a11y.texts",
+                                    "op": "contains",
+                                    "text": "支付成功",
+                                }
+                            ]
+                        },
+                        "steps": [
+                            {
+                                "op": "extract",
+                                "as": "amount",
+                                "source": "a11y.texts",
+                                "kind": "builtinMoney",
+                                "required": True,
+                            }
+                        ],
+                        "emit": {
+                            "type": "expense",
+                            "amount": "{amount}",
+                            "pageKind": "PaySuccess",
+                            "sourcePolicy": "default",
+                        },
+                        "examples": [
+                            {"name": "合成示例", "texts": ["支付成功", "¥12.34"]}
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+
+
+def _tool_write_json(path, value):
+    data = (
+        json.dumps(value, ensure_ascii=False, indent=2) + "\n"
+    ).encode("utf-8")
+    _write_bytes(path, data)
+
+
+def _tool_has_cjk(text):
+    for ch in text:
+        if 0x4E00 <= ord(ch) <= 0x9FFF:
+            return True
+    return False
+
+
+def assert_tool_layer_self_tests():
+    work = tempfile.mkdtemp(prefix="rstar-tool-layer-")
+    try:
+        good_pack = _tool_v2_pack()
+        good_path = os.path.join(work, "good.pack.json")
+        _tool_write_json(good_path, good_pack)
+
+        code, out, err = _run_cli(validate_rule_pack, [good_path, "--json"])
+        if code != 0 or out != '{"ok":true}\n' or err != "":
+            fail_and_exit("tool-layer: validate default ok output changed")
+        code, out, err = _run_cli(
+            validate_rule_pack, [good_path, "--json", "--lint"]
+        )
+        if code != 0 or out != '{"ok":true,"warnings":[]}\n':
+            fail_and_exit("tool-layer: validate clean lint output changed")
+
+        bad = _tool_v2_pack()
+        bad["apps"][0]["packageNames"] = ["com.cxincx.rstar"]
+        bad_path = os.path.join(work, "bad.pack.json")
+        _tool_write_json(bad_path, bad)
+        expected_single = (
+            '{"ok":false,"errors":[{"code":"invalid_json",'
+            '"path":"apps[0].packageNames","detail":"packageName not allowed"}]}\n'
+        )
+        code, out, err = _run_cli(validate_rule_pack, [bad_path, "--json"])
+        if code != 1 or out != expected_single or err != "":
+            fail_and_exit("tool-layer: validate single error json changed")
+        code, out, err = _run_cli(
+            validate_rule_pack, [bad_path, "--json", "--all-errors"]
+        )
+        if code != 1 or out != expected_single:
+            fail_and_exit("tool-layer: validate all-errors single error differs")
+
+        code, out, err = _run_cli(validate_rule_pack, [bad_path, "--human"])
+        if (
+            code != 1
+            or "校验失败" not in out
+            or "apps[0].packageNames" not in out
+            or "\x1b[" in out
+            or "{" in out
+        ):
+            fail_and_exit("tool-layer: validate human output invalid")
+        code, _out, err = _run_cli(
+            validate_rule_pack, [bad_path, "--human", "--json"]
+        )
+        if code != 2 or "不能同时使用" not in err:
+            fail_and_exit("tool-layer: validate --human/--json exclusion missing")
+        code, _out, err = _run_cli(validate_rule_pack, ["--human"])
+        if code != 2 or "错误" not in err:
+            fail_and_exit("tool-layer: validate human usage error not Chinese")
+        code, out, _err = _run_cli(validate_rule_pack, [good_path, "--human"])
+        if code != 0 or "校验通过" not in out:
+            fail_and_exit("tool-layer: validate human success output invalid")
+
+        multi = _tool_v2_pack()
+        multi["apps"][0]["rules"] = [
+            {
+                "id": "r1",
+                "mode": "a11y",
+                "scene": "tool.v2.scene",
+                "when": {},
+            },
+            {"id": "r2", "mode": "bad", "scene": "nope", "when": {}},
+        ]
+        multi_path = os.path.join(work, "multi.pack.json")
+        _tool_write_json(multi_path, multi)
+        code, out, _err = _run_cli(validate_rule_pack, [multi_path, "--json"])
+        if code != 1:
+            fail_and_exit("tool-layer: multi-error default should fail")
+        first_error = json.loads(out)["errors"][0]
+        code, out, _err = _run_cli(
+            validate_rule_pack, [multi_path, "--json", "--all-errors"]
+        )
+        if code != 1:
+            fail_and_exit("tool-layer: multi-error all-errors should fail")
+        errors = json.loads(out)["errors"]
+        if len(errors) < 3 or errors[0] != first_error:
+            fail_and_exit("tool-layer: all-errors collection mismatch")
+        paths = set(err["path"] for err in errors)
+        if (
+            "apps[0].rules[0].emit" not in paths
+            or "apps[0].rules[1].mode" not in paths
+            or "apps[0].rules[1].scene" not in paths
+        ):
+            fail_and_exit("tool-layer: all-errors missing independent errors")
+
+        many = _tool_v2_pack()
+        many["apps"][0]["rules"] = [
+            {
+                "id": "r%d" % index,
+                "mode": "a11y",
+                "scene": "tool.v2.scene",
+                "when": {},
+            }
+            for index in range(60)
+        ]
+        many_path = os.path.join(work, "many.pack.json")
+        _tool_write_json(many_path, many)
+        code, out, _err = _run_cli(
+            validate_rule_pack, [many_path, "--json", "--all-errors"]
+        )
+        if code != 1 or len(json.loads(out)["errors"]) != 50:
+            fail_and_exit("tool-layer: all-errors 50 cap failed")
+
+        lint_pack = _tool_v2_pack()
+        del lint_pack["apps"][0]["name"]
+        lint_rule = lint_pack["apps"][0]["rules"][0]
+        del lint_rule["examples"]
+        lint_rule["when"] = {}
+        lint_rule["version"] = {"names": {"prefix": "8.0."}}
+        lint_path = os.path.join(work, "lint.pack.json")
+        _tool_write_json(lint_path, lint_pack)
+        code, out, _err = _run_cli(
+            validate_rule_pack, [lint_path, "--json", "--lint"]
+        )
+        if code != 0:
+            fail_and_exit("tool-layer: v2 lint must not change exit code")
+        warnings = json.loads(out)["warnings"]
+        codes = [item["code"] for item in warnings]
+        if sorted(codes) != sorted(
+            [
+                "missing_examples",
+                "no_positive_when",
+                "missing_app_name",
+                "missing_generic_version",
+            ]
+        ):
+            fail_and_exit("tool-layer: v2 lint codes mismatch: %r" % (codes,))
+        expected_lint_paths = {
+            "missing_app_name": "apps[0].name",
+            "no_positive_when": "apps[0].rules[0].when",
+            "missing_examples": "apps[0].rules[0].examples",
+            "missing_generic_version": "apps[0].rules[0].version",
+        }
+        for warning in warnings:
+            if warning["path"] != expected_lint_paths[warning["code"]]:
+                fail_and_exit("tool-layer: v2 lint path mismatch")
+            if not _tool_has_cjk(warning["detail"]):
+                fail_and_exit("tool-layer: v2 lint detail must be Chinese")
+        code, out, _err = _run_cli(
+            validate_rule_pack, [lint_path, "--human", "--lint"]
+        )
+        if (
+            code != 0
+            or "校验通过" not in out
+            or "missing_generic_version" not in out
+        ):
+            fail_and_exit("tool-layer: v2 lint human output invalid")
+
+        fixtures_dir = os.path.join(work, "fixtures")
+        os.makedirs(fixtures_dir)
+        a11y_path = os.path.join(fixtures_dir, "a11y.case.json")
+        notice_path = os.path.join(fixtures_dir, "notice.case.json")
+        ocr_path = os.path.join(fixtures_dir, "ocr.case.json")
+        code, _out, err = _run_cli(
+            make_fixture,
+            [
+                "--mode",
+                "a11y",
+                "--package",
+                "com.tencent.mm",
+                "--out",
+                a11y_path,
+                "--expect",
+                "matched",
+                "--scene",
+                "tool.v2.scene",
+            ],
+        )
+        if code != 0 or err != "" or os.path.getsize(a11y_path) > 256 * 1024:
+            fail_and_exit("tool-layer: make_fixture a11y failed")
+        code, _out, err = _run_cli(
+            make_fixture,
+            [
+                "--mode",
+                "notice",
+                "--package",
+                "com.tencent.mm",
+                "--out",
+                notice_path,
+                "--expect",
+                "no_match",
+                "--scene",
+                "tool.v2.scene",
+            ],
+        )
+        if code != 0 or err != "":
+            fail_and_exit("tool-layer: make_fixture notice failed")
+        code, _out, err = _run_cli(
+            make_fixture,
+            [
+                "--mode",
+                "ocr",
+                "--package",
+                "com.tencent.mm",
+                "--out",
+                ocr_path,
+                "--expect",
+                "no_match",
+                "--scene",
+                "tool.v2.scene",
+            ],
+        )
+        if code != 0 or err != "" or os.path.getsize(ocr_path) > 256 * 1024:
+            fail_and_exit("tool-layer: make_fixture ocr failed")
+        with open(ocr_path, "r", encoding="utf-8") as handle:
+            ocr_case = json.load(handle)
+        ocr_lines = ocr_case["fixture"]["lines"]
+        if ocr_case["synthetic"] is not True or len(ocr_lines) < 2:
+            fail_and_exit("tool-layer: make_fixture ocr shape invalid")
+        previous_top = -1
+        for line in ocr_lines:
+            for key in ("text",):
+                if key not in line:
+                    fail_and_exit("tool-layer: make_fixture ocr line missing text")
+            for key in ("left", "top", "right", "bottom", "confPermille"):
+                if not isinstance(line.get(key), int):
+                    fail_and_exit("tool-layer: make_fixture ocr coordinates missing")
+            if line["top"] <= previous_top or line["bottom"] <= line["top"]:
+                fail_and_exit("tool-layer: make_fixture ocr coordinates invalid")
+            previous_top = line["top"]
+        code, _out, err = _run_cli(
+            make_fixture,
+            [
+                "--mode",
+                "ocr",
+                "--package",
+                "com.tencent.mm",
+                "--out",
+                os.path.join(work, "too-long.case.json"),
+                "--text",
+                "x" * 3000,
+            ],
+        )
+        if code == 0:
+            fail_and_exit("tool-layer: make_fixture must reject oversized text")
+
+        pack_path = os.path.join(work, "pack.json")
+        _tool_write_json(pack_path, _tool_v2_pack())
+        code, out, err = _run_cli(
+            simulate_rule_pack,
+            ["--pack", pack_path, "--fixture", a11y_path, "--json"],
+        )
+        if code != 0 or err != "":
+            fail_and_exit("tool-layer: simulate single fixture failed")
+        result = json.loads(out)
+        result_keys = [
+            "outcome",
+            "matchedPackId",
+            "matchedRuleId",
+            "sceneId",
+            "page",
+            "blocked",
+            "versionUnknown",
+            "draft",
+            "hints",
+            "ocrDiag",
+            "reasonCode",
+            "reasonText",
+            "budgetExceeded",
+        ]
+        if list(result.keys()) != result_keys:
+            fail_and_exit("tool-layer: simulate 13-field output shape changed")
+        if out != json.dumps(result, ensure_ascii=False, separators=(",", ":")) + "\n":
+            fail_and_exit("tool-layer: simulate compact json changed")
+        code, _out, err = _run_cli(
+            simulate_rule_pack,
+            ["--pack", pack_path, "--fixture", a11y_path, "--json", "--check-expect"],
+        )
+        if code != 0 or err != "":
+            fail_and_exit("tool-layer: simulate single check-expect failed")
+
+        mismatch_dir = os.path.join(work, "mismatch")
+        os.makedirs(mismatch_dir)
+        mismatch_path = os.path.join(mismatch_dir, "notice.case.json")
+        with open(notice_path, "r", encoding="utf-8") as handle:
+            notice_case = json.load(handle)
+        notice_case["expect"] = {"outcome": "matched"}
+        _tool_write_json(mismatch_path, notice_case)
+        code, _out, err = _run_cli(
+            simulate_rule_pack,
+            [
+                "--pack",
+                pack_path,
+                "--fixture",
+                mismatch_path,
+                "--json",
+                "--check-expect",
+            ],
+        )
+        if code != 1 or "expect mismatch" not in err:
+            fail_and_exit("tool-layer: simulate single expect mismatch not caught")
+
+        code, out, err = _run_cli(
+            simulate_rule_pack,
+            [
+                "--pack",
+                pack_path,
+                "--batch",
+                fixtures_dir,
+                "--check-expect",
+                "--json",
+            ],
+        )
+        if code != 0 or err != "":
+            fail_and_exit("tool-layer: simulate batch check-expect failed")
+        batch = json.loads(out)
+        if (
+            batch.get("ok") is not True
+            or batch.get("checkedExpect") is not True
+            or batch.get("total") != 3
+            or batch.get("failed") != 0
+            or len(batch.get("cases", [])) != 3
+        ):
+            fail_and_exit("tool-layer: simulate batch json shape invalid")
+        batch_modes = sorted(item["mode"] for item in batch["cases"])
+        if batch_modes != ["a11y", "notice", "ocr"]:
+            fail_and_exit("tool-layer: simulate batch mixed modes failed")
+        for item in batch["cases"]:
+            if item.get("expectOk") is not True or item.get("ok") is not True:
+                fail_and_exit("tool-layer: simulate batch case expectation failed")
+
+        code, out, err = _run_cli(
+            simulate_rule_pack,
+            ["--pack", pack_path, "--batch", fixtures_dir, "--summary"],
+        )
+        if code != 0 or err != "":
+            fail_and_exit("tool-layer: simulate summary failed")
+        for token in (
+            "| 应用 | 方式 | 场景 | 正例 | 反例 | 结果 |",
+            "com.tencent.mm",
+            "a11y",
+            "notice",
+            "ocr",
+            "1/1 通过",
+        ):
+            if token not in out:
+                fail_and_exit("tool-layer: simulate summary missing token")
+
+        code, out, _err = _run_cli(
+            simulate_rule_pack,
+            ["--pack", pack_path, "--batch", mismatch_dir, "--json"],
+        )
+        if code != 0 or json.loads(out)["cases"][0]["expectOk"] is not False:
+            fail_and_exit("tool-layer: batch without check-expect exit semantics")
+        code, out, _err = _run_cli(
+            simulate_rule_pack,
+            [
+                "--pack",
+                pack_path,
+                "--batch",
+                mismatch_dir,
+                "--check-expect",
+                "--json",
+            ],
+        )
+        if code != 1 or json.loads(out)["failed"] != 1:
+            fail_and_exit("tool-layer: batch check-expect mismatch exit failed")
+
+        many_dir = os.path.join(work, "many-cases")
+        os.makedirs(many_dir)
+        tiny = b'{"fixture":{}}'
+        for index in range(501):
+            _write_bytes(
+                os.path.join(many_dir, "c%03d.case.json" % index), tiny
+            )
+        code, _out, err = _run_cli(
+            simulate_rule_pack,
+            ["--pack", pack_path, "--batch", many_dir, "--json"],
+        )
+        if code != 2 or "500" not in err:
+            fail_and_exit("tool-layer: batch case count limit not enforced")
+
+        big_dir = os.path.join(work, "big-case")
+        os.makedirs(big_dir)
+        _write_bytes(
+            os.path.join(big_dir, "big.case.json"), b" " * (2 * 1024 * 1024 + 1)
+        )
+        code, _out, err = _run_cli(
+            simulate_rule_pack,
+            ["--pack", pack_path, "--batch", big_dir, "--json"],
+        )
+        if code != 2 or "size limit" not in err:
+            fail_and_exit("tool-layer: batch single file size limit not enforced")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def main(argv):
     explicit_root = None
     show_v2 = False
@@ -2002,6 +2458,7 @@ def main(argv):
     v2_sim_info = run_v2_simulation_if_present(root, kind)
     run_v2_examples_and_skill_assets(root, kind)
     test_keystore_fixture(root, kind)
+    assert_tool_layer_self_tests()
 
     write_stdout("rule-pack-v1.md sha256: " + digest)
     write_stdout("validation: %d cases" % len(validation_cases))
