@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Validate a Rstar rule pack v1 file (Python 3.8+ standard library only).
+# Validate a Rstar rule pack v2 file (Python 3.8+ standard library only).
 # Exit codes: 0 valid, 1 content invalid, 2 usage/environment error.
 
 import json
@@ -11,17 +11,15 @@ sys.dont_write_bytecode = True
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from rule_common import MAX_JSON_BYTES, RuleError, ji64, parse_error_detail, parse_raw  # noqa: E402
+from rule_common import MAX_JSON_BYTES, RuleError, parse_error_detail, parse_raw  # noqa: E402
 from rule_validate import (  # noqa: E402
     collect_v2_errors,
-    compile_pack,
     compile_v2_pack,
     lint_v2_warnings,
-    lint_warnings,
 )
 
-USAGE = "usage: validate_rule_pack.py <path> [--schema <1|2>] [--json] [--human] [--lint] [--all-errors]"
-HUMAN_USAGE = "用法：validate_rule_pack.py <文件路径> [--schema <1|2>] [--json] [--human] [--lint] [--all-errors]"
+USAGE = "usage: validate_rule_pack.py <path> [--json] [--human] [--lint] [--all-errors]"
+HUMAN_USAGE = "用法：validate_rule_pack.py <文件路径> [--json] [--human] [--lint] [--all-errors]"
 MAX_ALL_ERRORS = 50
 
 HUMAN_CODE_TEXT = {
@@ -51,7 +49,6 @@ HUMAN_DETAIL_EXACT = {
     "unknown field": "包含不支持的字段",
     "missing schema": "缺少 schema",
     "schema must be integer": "schema 必须是整数",
-    "schema must be 1": "schema 必须为 1",
     "schema must be 2": "schema 必须为 2",
     "missing id": "缺少 id",
     "invalid pack id": "规则包 id 不合法",
@@ -132,9 +129,6 @@ HUMAN_USAGE_ERRORS = {
     "missing path": "缺少输入文件路径",
     "too many paths": "只能指定一个输入文件",
     "unknown option": "存在未知选项",
-    "invalid --schema option": "--schema 选项不完整或重复",
-    "duplicate --schema option": "重复指定了 --schema",
-    "--schema must be 1 or 2": "--schema 只能是 1 或 2",
     "--human and --json are mutually exclusive": "--human 与 --json 不能同时使用",
 }
 
@@ -165,7 +159,6 @@ def error_object(code, field, detail):
 def parse_args(argv):
     options = {
         "path": None,
-        "schema": None,
         "json": False,
         "human": False,
         "lint": False,
@@ -185,22 +178,6 @@ def parse_args(argv):
             index += 1
         elif arg == "--all-errors":
             options["all_errors"] = True
-            index += 1
-        elif arg == "--schema":
-            if index + 1 >= len(argv) or options["schema"] is not None:
-                return options, "invalid --schema option"
-            val = argv[index + 1]
-            if val not in ("1", "2"):
-                return options, "--schema must be 1 or 2"
-            options["schema"] = int(val)
-            index += 2
-        elif arg.startswith("--schema="):
-            if options["schema"] is not None:
-                return options, "duplicate --schema option"
-            val = arg[len("--schema=") :]
-            if val not in ("1", "2"):
-                return options, "--schema must be 1 or 2"
-            options["schema"] = int(val)
             index += 1
         elif arg.startswith("-"):
             return options, "unknown option"
@@ -328,7 +305,6 @@ def main(argv):
         return 2
 
     path = options["path"]
-    schema_mode = options["schema"]
     try:
         info = os.stat(path)
     except OSError:
@@ -362,20 +338,10 @@ def main(argv):
         emit_error(exc.code, exc.field, exc.detail, as_json, human)
         return 1
 
-    if schema_mode == 2:
-        is_v2 = True
-    elif schema_mode == 1:
-        is_v2 = False
-    else:
-        is_v2 = isinstance(value, dict) and ji64(value.get("schema")) == 2
-
     try:
-        if is_v2:
-            pack = compile_v2_pack(value)
-        else:
-            pack = compile_pack(value)
+        compile_v2_pack(value)
     except RuleError as exc:
-        if options["all_errors"] and is_v2:
+        if options["all_errors"]:
             errors = collect_v2_errors(value, MAX_ALL_ERRORS)
             compile_err = error_object(exc.code, exc.field, exc.detail)
             if not errors:
@@ -389,10 +355,7 @@ def main(argv):
 
     warnings = None
     if lint:
-        if is_v2:
-            warnings = lint_v2_warnings(value)
-        else:
-            warnings = lint_warnings(pack)
+        warnings = lint_v2_warnings(value)
 
     if human:
         if lint:

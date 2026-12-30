@@ -107,10 +107,10 @@
 | `unsupported_rule_feature` | 对象出现未冻结键（首先按输入文档序扫描） |
 | `min_engine_required` | `schema: 2` 但缺 `minEngine` 或 `< 2` |
 | `min_engine_too_new` | `minEngine > 2` |
-| `unsupported_schema` | `schema` 不是 1 或 2 |
+| `unsupported_schema` | `schema` 不是 2（包括旧版 `schema: 1`） |
 | `invalid_scene` | rule 引用了未声明或跨 App 的 scene |
 | `too_many_rules` | 规则/App 数量超静态上限 |
 | `invalid_json` | 类型、固定字段顺序、互斥、未知枚举值或跨字段约束失败 |
 
-静态校验成功不等于运行一定命中；继续用合成 fixture 运行 `simulate_rule_pack.py`，并用
-`self_test.py --root . --v2` 检查规范、225 条校验向量、202 条模拟向量与模板/fixture 自测。
+静态校验成功不等于运行一定命中；继续用合成 fixture 运行 `simulate_rule_pack.py --batch --summary`。
+维护者可用 `self_test.py --root .` 检查规范、纯 v2 向量与模板/fixture 自测（通过输出 `PASS`）。

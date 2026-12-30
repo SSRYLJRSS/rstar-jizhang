@@ -30,7 +30,7 @@ const String kLedgerConverterSkillGithubUrl =
     'https://github.com/SSRYLJRSS/rstar-ledger-converter';
 
 /// 规则作者 Skill 展示版本；须与 skills/rstar-rule-author/VERSION 保持一致。
-const String kRuleAuthorSkillVersion = '1.1.0';
+const String kRuleAuthorSkillVersion = '2.0.0';
 
 /// 账单转换 Skill 展示版本；须与 skills/rstar-ledger-converter/VERSION 保持一致。
 const String kLedgerConverterSkillVersion = '2.0.0';

@@ -2,13 +2,13 @@
 
 R星记账提供两个可选装的 AI 助手 Skill（技能包）：
 
-- **规则作者 Skill**（`rstar-rule-author`）：让 AI 助手按规则包 v1 规范帮你编写、校验、模拟并发布 R星记账的自动记账规则。
+- **规则作者 Skill**（`rstar-rule-author`）：让 AI 助手按当前冻结的规则包 v2 规范帮你编写、校验、模拟并交付 R星记账的自动记账规则（只支持 schema 2，不区分旧版）。
 - **账单转换 Skill**（`rstar-ledger-converter`）：把第三方账单或旧版 R星导出整理成 R星记账可导入的 18 列 `standard-ledger-v1` CSV/XLSX，并在本机校验；1.1.0 起可制作、导出和校验带图片的账单包（`photo-package-v1`），1.2.0 起支持 29 列 `standard-ledger-v2` 离线校验、无损互转与 `h1:` 导入键生成/校验/重复报告，1.3.0 起图文包脚本同时支持 `photo-package-v1` 与 `photo-package-v2`（按内嵌账本版本识别，v2 仅普通行可挂图），1.4.0 起提供 `rstar-account-init-v1` 账户初始化包模板与离线校验（仅账户清单，不是流水表/第三方账单，不导流水、不写 App 账本、不支持多币种）。
 
 > 隐私底线：只用合成示例试用。不要把真实账单、真实截图、收款码、商户、订单号、账户、个人路径或令牌发给云端 AI 模型。
 > Privacy: try the bundled synthetic examples first; never paste real bills, screenshots, payment QR codes, merchant/order/account details or tokens into a cloud model.
 
-下面 5 步照着做即可。下载的 Skill 压缩包内附同一份快速上手（`QUICKSTART.md`），其中链接已改成包内路径或仓库地址。两个 Skill 的完整从零文字教程（三套 shell 单行命令、精确输出、常见错误恢复，无截图）分别见 [账单转换 onboarding](../../skills/rstar-ledger-converter/references/onboarding.md) / [排障](../../skills/rstar-ledger-converter/references/troubleshooting.md) 与 [规则作者 onboarding](../../skills/rstar-rule-author/references/onboarding.md) / [排障](../../skills/rstar-rule-author/references/troubleshooting.md)。
+下面 5 步照着做即可。下载的 Skill 压缩包内附同一份快速上手（`QUICKSTART.md`），其中链接已改成包内路径或仓库地址。账单转换的完整从零文字教程分别见 [账单转换 onboarding](../../skills/rstar-ledger-converter/references/onboarding.md) / [排障](../../skills/rstar-ledger-converter/references/troubleshooting.md)；规则作者的编写指南与速查见 [规则作者指南](../../skills/rstar-rule-author/references/v2-authoring-guide.md)、[字段速查](../../skills/rstar-rule-author/references/v2-fields-quick-reference.md) 与 [排障](../../skills/rstar-rule-author/references/troubleshooting.md)。
 
 ## 第 1 步：确认你用的是哪类 AI 助手
 
@@ -52,7 +52,7 @@ sha256sum -c SHA256SUMS
 ### 规则作者 Skill
 
 ```text
-请先阅读并使用 R星规则作者 Skill（SKILL.md），只用合成数据和测试设备证据，为我制作一个 App 规则包 v1。先问我 App 包名、场景清单和目标版本，再按规范生成、运行本地校验与模拟，并输出可直接导入的 JSON。不要把任何真实账单、截图、商户或账户信息写入文件或发送给云端。
+请先阅读并使用 R星规则作者 Skill（SKILL.md），只用合成数据为我制作一个 App 的规则包。只问我 App 包名、页面/场景和方式（a11y/notice/ocr）这三件事，不要问我要旧版还是新版；复制最接近的模板写成 work/pack.v2.json，缺样本时用 make_fixture.py 生成最小正反例并标注“待真机验证”，然后运行 validate_rule_pack.py --all-errors --lint --human 和 simulate_rule_pack.py --batch --summary，最后用中文给出文件位置、覆盖表和 App 导入路径。不要把任何真实账单、截图、商户或账户信息写入文件或发送给云端。
 ```
 
 ### 账单转换 Skill
@@ -74,11 +74,11 @@ sha256sum -c SHA256SUMS
 ### 需要准备什么
 
 - **账单转换 Skill**：要转换的源账单文件（CSV / XLSX，或含图的外部 ZIP）、目标账本的严格 JSON 上下文（`rstar-book-context.v1`，格式见包内 `references/book-context-v1.md`，模板 `templates/book-context.v1.json`，可用 `scripts/make_book_context.py` 本地向导生成）。统一包新命令使用 `--context`，旧表格/photo/账户初始化校验命令使用 `--ledger-context`，缺 context 都直接失败。统一新流程先只读运行 `inspect_source.py`，审阅 `ledger-package.mapping.draft.json` 与可选 `ledger-package.accounts.draft.json`，在本地 TTY 运行 `safe_convert.py confirm-package` 输入 `CONFIRM`，再 `build_ledger_package.py`、`validate_ledger_package.py`、`safe_convert.py verify-package`；详见 [统一包规范](../import/ledger-package-v1.md)。旧图文包兼容流程仍需要图片目录和固定 3 列映射模板（`templates/photo-mapping-template.csv`：`数据行号,图片路径,顺序`），详见 [账单转换 Skill 图文包流程](../../skills/rstar-ledger-converter/references/photo-workflow.md)、[photo-package-v1 规范](../import/photo-package-v1.md) 与 [photo-package-v2 规范](../import/photo-package-v2.md)（v2 中 `数据行号` 含退款行占号，仅 `普通` 行可挂图，指向退款行报 `photo_row_not_allowed`）。v2 文件按 [standard-ledger-v2 规范](../import/standard-ledger-v2.md) 校验，`h1:` 导入键由 `scripts/import_key.py` 生成/校验/报告。账户初始化清单使用模板 `templates/rstar-account-init-v1.csv` 与 `scripts/validate_account_init.py`，规范见 [rstar-account-init-v1](../import/rstar-account-init-v1.md)。
-- **规则作者 Skill**：在测试设备上采集的合成证据（包名、页面文本顺序、activity、versionName/versionCode、通知文本或 OCR 行）；不要采集真实账单或截图。
+- **规则作者 Skill**：App 包名、页面/场景和方式；优先用脱敏或合成文本，缺样本时用 `make_fixture.py` 生成最小正反例，不必先采真机证据。
 
 ### 用包内合成示例试用（不用自己的数据）
 
-解压后进入 Skill 目录（例如 `rstar-ledger-converter/` 或 `rstar-rule-author/`）执行；Windows 上把 `python3 scripts/...` 换成 `py -3 scripts\...` 并改用 `\` 路径（三套 shell 完整命令与精确输出见 [账单转换 onboarding](../../skills/rstar-ledger-converter/references/onboarding.md) 与 [规则作者 onboarding](../../skills/rstar-rule-author/references/onboarding.md)）。转换 Skill 解压后首次使用先运行 `python3 scripts/materialize_examples.py --out examples` 物化 9 个合成二进制示例（4 个 XLSX、2 个 ZIP、3 张图片，按内嵌 base64 还原并校验 SHA-256；发布包与独立仓库只含文本）。以下每条命令均为单行，不要复制 POSIX 续行：
+解压后进入 Skill 目录（例如 `rstar-ledger-converter/` 或 `rstar-rule-author/`）执行；Windows 上把 `python3 scripts/...` 换成 `py -3 scripts\...` 并改用 `\` 路径（账单转换完整命令见 [账单转换 onboarding](../../skills/rstar-ledger-converter/references/onboarding.md)；规则作者见 [编写指南](../../skills/rstar-rule-author/references/v2-authoring-guide.md)）。转换 Skill 解压后首次使用先运行 `python3 scripts/materialize_examples.py --out examples` 物化 9 个合成二进制示例（4 个 XLSX、2 个 ZIP、3 张图片，按内嵌 base64 还原并校验 SHA-256；发布包与独立仓库只含文本）。以下每条命令均为单行，不要复制 POSIX 续行：
 
 ```sh
 # 账单转换：解压后首次使用先物化合成二进制示例（幂等，可重复运行；生成物不入库）
@@ -112,11 +112,11 @@ python3 scripts/validate_photo_package.py work/photo-export.zip --ledger-context
 python3 scripts/validate_account_init.py templates/rstar-account-init-v1.csv --ledger-context examples/sample-ledger-context.json --json
 
 # 规则作者：校验自带合成模板（预期退出码 0，精确输出 {"ok":true,"warnings":[]}）
-python3 scripts/validate_rule_pack.py templates/minimal.json --lint
+python3 scripts/validate_rule_pack.py templates/v2-minimal-custom-app.json --lint
 
 # 任一 Skill：跑完整自测（预期退出码 0）
 # 转换 Skill 在解压后的 Skill 根先输出五行规范 SHA（v1 6776d8b6...ef1bc / photo v1 86531657...fa4d7 / photo v2 d79d0164...1387 / v2 1ed8930e...d900 / ledger package b6f826a9...42685），再输出 self_test (packed): PASS (scripts=18, samples=5, vectors=106, security=179, roundtrip_privacy=5, strict_context=12, wizard=4, safe_convert=70, legacy_adapters=79, photo_examples=5, photo_vectors=106, account_vectors=119, ledger_packages=30)；仓库根输出 self_test (repo): PASS (同计数)
-# 规则作者 Skill 退出 0 并输出规范 SHA 与 validation: 130 cases / simulate: 55 cases / override: 21 cases (envelope only) / examples: 2（没有 PASS 行，也没有 {"ok":true}）
+# 规则作者 Skill 退出 0 并输出完全一致的 PASS（纯 v2 校验/模拟向量、示例、模板、合成 fixture 与工具层自测）
 python3 scripts/self_test.py --root .
 ```
 
@@ -276,10 +276,11 @@ python3 scripts/convert_rstar_legacy_xlsx.py verify --source examples/legacy-fix
 
 ## 进一步阅读
 
-- [规则包 v1 冻结规范](../rules/rule-pack-v1.md)
-- [规则作者 Skill 详细教程](../../skills/rstar-rule-author/references/authoring-tutorial.md)
-- [规则作者首次使用文字教程](../../skills/rstar-rule-author/references/onboarding.md)
+- [规则包 v2 冻结规范](../rules/v2/rule-pack-v2.md)
+- [规则作者编写指南](../../skills/rstar-rule-author/references/v2-authoring-guide.md)
+- [规则作者字段速查](../../skills/rstar-rule-author/references/v2-fields-quick-reference.md)
 - [规则作者排障](../../skills/rstar-rule-author/references/troubleshooting.md)
+- [规则作者可选真机只读采样](../../skills/rstar-rule-author/references/device-sampling-optional.md)
 - [标准账单 v1 冻结规范](../import/standard-ledger-v1.md)
 - [标准账单 v2 规范](../import/standard-ledger-v2.md)
 - [统一账单包 ledger-package-v1 规范](../import/ledger-package-v1.md)

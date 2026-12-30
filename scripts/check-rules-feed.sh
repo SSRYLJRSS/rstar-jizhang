@@ -137,7 +137,7 @@ echo "== v2 sha256sum -c official.sha256 / release-assets.sha256"
 (cd "$FEED_V2_DIR" && sha256sum -c release-assets.sha256)
 
 echo "== strict v2 validate"
-V2_VAL_OUT=$("${PY_CMD[@]}" skills/rstar-rule-author/scripts/validate_rule_pack.py --schema 2 "$FEED_V2_DIR/official.json" --json)
+V2_VAL_OUT=$("${PY_CMD[@]}" skills/rstar-rule-author/scripts/validate_rule_pack.py "$FEED_V2_DIR/official.json" --json)
 printf '%s\n' "$V2_VAL_OUT"
 "${PY_CMD[@]}" - "$V2_VAL_OUT" <<'PY'
 import json, sys

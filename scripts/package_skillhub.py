@@ -489,11 +489,11 @@ def render_description(skill_key, manifest):
     if skill_key == "rule-author":
         caps = "；".join(row["capabilities"])
         return (
-            "按冻结的 rule-pack-v1 / v2 规范编写、校验、模拟并本地打包 R星记账规则包（"
+            "按冻结的 rule-pack-v2 规范编写、校验、模拟并本地打包 R星记账规则包（"
             + caps
             + "）。仅使用测试设备与合成数据，不接触真实账单、截图或令牌；"
             "离线 Python 3.8+ 零依赖脚本，不自动安装或调用 adb。"
-            "Use when authoring or updating a rule pack (v1 or v2), checking strict JSON validation errors, "
+            "Use when authoring or updating a rule pack, checking strict JSON validation errors, "
             "simulating a11y/notice/OCR rules with synthetic fixtures, or troubleshooting rule imports and updates."
         )
     raise SkillHubError("unknown skill key: " + str(skill_key))
@@ -777,13 +777,7 @@ def adapt_quickstart(text, skill_key):
         if path.startswith("../rules/"):
             rest = path[len("../rules/") :]
             if is_rule:
-                if rest in ("rule-pack-v1.md", "rule-pack-v1.sha256"):
-                    return "references/" + rest + suffix
                 if rest.startswith("v2/"):
-                    return rest + suffix
-                if rest.startswith("examples/"):
-                    return rest + suffix
-                if rest.startswith("test-vectors/"):
                     return rest + suffix
             return GITHUB_BLOB + "docs/rules/" + rest + suffix
         if path.startswith("../import/"):

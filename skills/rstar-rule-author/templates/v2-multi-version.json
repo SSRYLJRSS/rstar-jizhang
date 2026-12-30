@@ -1,0 +1,200 @@
+{
+  "schema": 2,
+  "id": "template.v2.multi_version",
+  "name": "规则作者多版本模板 v2（合成）",
+  "version": 1,
+  "minEngine": 2,
+  "apps": [
+    {
+      "packageNames": [
+        "com.example.wallet"
+      ],
+      "name": "示例钱包（合成模板）",
+      "scenes": [
+        {
+          "id": "template.v2.wallet.pay_success",
+          "name": "支付成功",
+          "nameEn": "Payment Success"
+        },
+        {
+          "id": "template.v2.wallet.receive_success",
+          "name": "收款到账",
+          "nameEn": "Payment Received"
+        }
+      ],
+      "rules": [
+        {
+          "id": "template.v2.wallet.pay_success.a11y.exact",
+          "name": "支付成功（指定版本，a11y，合成）",
+          "mode": "a11y",
+          "scene": "template.v2.wallet.pay_success",
+          "version": {
+            "names": {
+              "any": [
+                "8.0.50",
+                "8.0.51"
+              ]
+            }
+          },
+          "when": {
+            "all": [
+              {
+                "source": "a11y.texts",
+                "op": "contains",
+                "text": "支付成功"
+              }
+            ]
+          },
+          "steps": [
+            {
+              "op": "extract",
+              "as": "amount",
+              "source": "a11y.texts",
+              "kind": "builtinMoney",
+              "required": true
+            }
+          ],
+          "emit": {
+            "type": "expense",
+            "amount": "{amount}",
+            "pageKind": "PaySuccess",
+            "sourcePolicy": "default"
+          },
+          "examples": [
+            {
+              "name": "合成支付成功示例",
+              "texts": [
+                "支付成功",
+                "¥12.34"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "template.v2.wallet.pay_success.a11y.generic",
+          "name": "支付成功（通用兜底，a11y，合成）",
+          "mode": "a11y",
+          "scene": "template.v2.wallet.pay_success",
+          "when": {
+            "all": [
+              {
+                "source": "a11y.texts",
+                "op": "contains",
+                "text": "支付成功"
+              }
+            ]
+          },
+          "steps": [
+            {
+              "op": "extract",
+              "as": "amount",
+              "source": "a11y.texts",
+              "kind": "builtinMoney",
+              "required": true
+            }
+          ],
+          "emit": {
+            "type": "expense",
+            "amount": "{amount}",
+            "pageKind": "PaySuccess",
+            "sourcePolicy": "default"
+          },
+          "examples": [
+            {
+              "name": "合成支付成功示例",
+              "texts": [
+                "支付成功",
+                "¥12.34"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "template.v2.wallet.receive_success.a11y.prefix",
+          "name": "收款到账（版本前缀，a11y，合成）",
+          "mode": "a11y",
+          "scene": "template.v2.wallet.receive_success",
+          "version": {
+            "names": {
+              "prefix": "8.1."
+            }
+          },
+          "when": {
+            "all": [
+              {
+                "source": "a11y.texts",
+                "op": "contains",
+                "text": "收款到账"
+              }
+            ]
+          },
+          "steps": [
+            {
+              "op": "extract",
+              "as": "amount",
+              "source": "a11y.texts",
+              "kind": "builtinMoney",
+              "required": true
+            }
+          ],
+          "emit": {
+            "type": "income",
+            "amount": "{amount}",
+            "pageKind": "ReceiveSuccess",
+            "sourcePolicy": "default"
+          },
+          "examples": [
+            {
+              "name": "合成收款到账示例",
+              "texts": [
+                "收款到账",
+                "¥12.34"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "template.v2.wallet.receive_success.a11y.generic",
+          "name": "收款到账（通用兜底，a11y，合成）",
+          "mode": "a11y",
+          "scene": "template.v2.wallet.receive_success",
+          "when": {
+            "all": [
+              {
+                "source": "a11y.texts",
+                "op": "contains",
+                "text": "收款到账"
+              }
+            ]
+          },
+          "steps": [
+            {
+              "op": "extract",
+              "as": "amount",
+              "source": "a11y.texts",
+              "kind": "builtinMoney",
+              "required": true
+            }
+          ],
+          "emit": {
+            "type": "income",
+            "amount": "{amount}",
+            "pageKind": "ReceiveSuccess",
+            "sourcePolicy": "default"
+          },
+          "examples": [
+            {
+              "name": "合成收款到账示例",
+              "texts": [
+                "收款到账",
+                "¥12.34"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "author": "Rstar Synthetic Template",
+  "supportUri": "https://example.invalid/support"
+}

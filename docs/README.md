@@ -8,6 +8,7 @@
 | [`maintenance/pitfalls.md`](maintenance/pitfalls.md) | 环境、构建、jniLibs 同步、装机 adb、故障速查 | 构建/装机/排障时 |
 | [`maintenance/release.md`](maintenance/release.md) | 版本双改、构建、验签、上传与回滚 | 发布时 |
 | [`maintenance/release-checklist.md`](maintenance/release-checklist.md) | 真机覆盖安装、授权、自动记账、对账与备份恢复 | 发布前自测 |
+| [`maintenance/rule-skill-dev.md`](maintenance/rule-skill-dev.md) | 规则作者 Skill 的维护者流程：打包、门禁、SkillHub 兼容检查、独立仓库同步与 `scripts/rule_v1_legacy/` 定位 | 维护规则作者 Skill 或改打包/门禁时 |
 | [`maintenance/`](maintenance/) | 构建、发版、踩坑与 allowlist 等维护文档 | 按文件名取用 |
 | [`adr/`](adr/) | 架构决策记录 + 索引 | 想改结构/依赖/schema 时 |
 | [`rules/`](rules/) | 规则包 v1 冻结规范、校验和、合成示例与作者校验/模拟工具入口 | 编写、校验或模拟规则包时 |

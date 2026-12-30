@@ -200,12 +200,12 @@ cp target/x86_64-linux-android/release/librstar_bridge.so \
 - 门禁 `scripts/check-rule-skill.sh`（已接入 `scripts/gate.sh`）自动依次探测可执行的 `python3`、`python`、
   `py -3`（会实际运行并检查版本 ≥3.8），全部不可用则失败；Windows 上若 `python3` 是应用商店别名或不存在，
   直接用 `python` 或 `py -3`。
-- 常用命令（仓库根或解压后的 `rstar-rule-author/` Skill 根执行，Windows 可把 `python3` 换成 `python` / `py -3`）：
+- 常用命令（仓库根执行；解压后的 Skill 根用 `python3 scripts/...`，Windows 可把 `python3` 换成 `python` / `py -3`）：
 
 ```bash
-python3 skills/rstar-rule-author/scripts/validate_rule_pack.py path/to/pack.json --lint
+python3 skills/rstar-rule-author/scripts/validate_rule_pack.py work/pack.v2.json --all-errors --lint --human
 python3 skills/rstar-rule-author/scripts/simulate_rule_pack.py \
-  --pack path/to/pack.json --fixture path/to/case.json --json
+  --pack work/pack.v2.json --batch work/fixtures/ --summary
 python3 skills/rstar-rule-author/scripts/self_test.py --root .
 bash scripts/check-rule-skill.sh
 ```
@@ -215,12 +215,13 @@ bash scripts/check-rule-skill.sh
   owner 明确请求。
 - 根 `.gitattributes` 已固定 `docs/rules/** -text` 与 `skills/** -text`，冻结规范、sha 与 Skill 源在 Windows
   工作树也保持 LF（禁用 autocrlf 行尾转换）。`self_test.py`/打包器/门禁只接受原始字节
-  `sha256(rule-pack-v1.md) == rule-pack-v1.sha256` 记录值，不做 CRLF→LF 规范化；冻结规范与 sha 必须为 LF，
-  工作树被改成 CRLF 时必须失败。可在 `docs/rules/` 运行 `sha256sum -c rule-pack-v1.sha256` 复核。不要为此改
-  规范 md 或校验和。
+  `sha256(rule-pack-v2.md) == rule-pack-v2.sha256` 记录值，不做 CRLF→LF 规范化；冻结规范与 sha 必须为 LF，
+  工作树被改成 CRLF 时必须失败。可在 `docs/rules/v2/` 运行 `sha256sum -c rule-pack-v2.sha256` 复核。不要为此改
+  规范 md 或校验和。维护者流程（打包、门禁、SkillHub 兼容检查、独立仓库同步与 `scripts/rule_v1_legacy/`）见
+  `docs/maintenance/rule-skill-dev.md`。
 - 工具错误（退出码 1/2）只打印稳定错误码、字段路径与简短 detail，不输出绝对路径、输入原文、完整 URL 或
   token；`--json` 为固定键序紧凑输出。测试只用合成数据与测试设备，取证后按
-  `skills/rstar-rule-author/references/evidence-collection.md` 清理 `/sdcard/window.xml` 与本地临时文件。
+  `skills/rstar-rule-author/references/device-sampling-optional.md` 清理 `/sdcard/window.xml` 与本地临时文件。
 
 ## 8. Skill 打包与 SemVer（item 78；SkillHub 变体仅作历史兼容检查）
 
@@ -228,7 +229,7 @@ bash scripts/check-rule-skill.sh
 
 - 版本唯一源：`skills/rstar-rule-author/VERSION` 与 `skills/rstar-ledger-converter/VERSION`（SemVer
   `X.Y.Z`，单行 + LF）。升版本时同步改 `scripts/skill-distribution.json` 的 `version` 与 `file`。
-  现行版本为转换 Skill `2.0.0`、规则作者 `1.1.0`；两者均未发布，不建 tag/Release（item 79-A 时点的
+  现行版本为转换 Skill `2.0.0`、规则作者 `2.0.0`；两者均未发布，不建 tag/Release（item 79-A 时点的
   `1.1.0` / `1.0.0` 为历史时点值）。
 - 变体 frontmatter（沿用 SkillHub 格式：`slug`/`version`/`displayName`/`summary`/`license`/`homepage`/`tags`）只在
   `scripts/package_skillhub.py` 生成的副本里注入；仓库源文件是 `skills/**/SKILL.source.md`，
@@ -265,9 +266,9 @@ bash scripts/check-rule-skill.sh
   `sha256sum` 用 Git Bash 自带命令。转换 Skill 解压后首次按教程使用 `examples/...` 命令前，先执行
   `python3 scripts/materialize_examples.py --out examples` 物化 9 个合成二进制示例（`--out` 是 examples 根，
   同目录文本复制 no-op、只解码并校验 SHA-256、幂等；不同目录会复制文本示例并解码，目标已有不同字节报错）；
-  仓库内运行请指向仓库外或 `target/` 临时目录（生成路径已 `.gitignore`，不得提交生成二进制）。规则作者的
-  合成测试 keystore 以 base64 内嵌在 `build_apk.py`，构建时只解码到临时 stage 并清理，仓库/包内不携带
-  `.keystore` 二进制。冻结文件（`docs/rules/**`、`docs/import/**`、
+  仓库内运行请指向仓库外或 `target/` 临时目录（生成路径已 `.gitignore`，不得提交生成二进制）。规则作者
+  Skill 2.0 只含纯 v2 文档与工具，不携带 Android lab、keystore 或取证脚本；可选真机只读采样见
+  `skills/rstar-rule-author/references/device-sampling-optional.md`。冻结文件（`docs/rules/**`、`docs/import/**`、
   `skills/rstar-ledger-converter/references/standard-ledger-v1.*`）不得改动；门禁固定在 check 脚本里的
   不可变摘要清单先断言基线（`docs/rules/**` 全量 + `standard-ledger-v1.md/.sha256`），再做 `cmp`/全量
   源包字节比较，不能只信同工作树可改的 `.sha256`。链接检查处理内联、尖括号带空格、引用式定义和 URL
@@ -280,14 +281,14 @@ bash scripts/check-rule-skill.sh
   上述 3 个加 `references/rule-pack-v1.sha256`、`v2/rule-pack-v2.sha256`），并注入 `_meta.json`（忽略）。
   仓库与发布包仍保留这些文件；仍生效的技术事实是：脚本内置冻结摘要（转换 Skill `ledger_common.py` 的
   `BUILTIN_SPEC_SHA256`：standard-ledger-v1/v2 与 photo-package-v1/v2；规则作者 `rule_common.py` 的
-  `BUILTIN_SPEC_SHA256`：rule-pack-v1/v2）在 `.sha256` 缺失时继续严格校验规范 md 字节，仍拒绝 CRLF、
+  `BUILTIN_SPEC_SHA256` 仅 `rule-pack-v2.md`）在 `.sha256` 缺失时继续严格校验规范 md 字节，仍拒绝 CRLF、
   损坏 md 与错误摘要；转换 Skill 的 `read_skill_version()` 在 `VERSION` 缺失时读取 `SKILL.md` frontmatter 的
   `version:`（兼容 CRLF/引号），再回退内置版本 `2.0.0`，receipt `tool_version` 返回 `2.0.0` 而非 `0.0.0`。
   仓库根/发布包根仍保持严格校验；`check-import-skill.sh` 与 `check-rule-skill.sh` 会把构建的兼容变体按上述
   缺失清单过滤后重跑 `self_test.py`（并验证损坏 md/错误摘要负例）防回归。`LICENSE` 仍保存在 GitHub 仓库并在
   `SKILL.md` frontmatter 声明 `license: LicenseRef-MITNC-1.0`。当时 SkillHub 页面/CLI 版本默认取上传表单
   `1.0.0`、owner 导入/重传时手动改版本的要求已随停用 SkillHub 作废，不再执行；当前转换 Skill 为 `2.0.0`、
-  规则作者为 `1.1.0`。
+  规则作者为 `2.0.0`。
 
 ## 9. 带图片账单包 photo-package-v1 工具（item 79-A）
 
@@ -407,7 +408,7 @@ bash scripts/check-rule-skill.sh
 - **5,000 / 1 MiB 在导出与导入两侧同限**：`missing_photos+unsupported_photos+invalid_refs` 合计恰好 5,000、`export-manifest.json` 最终严格 JSON ≤1 MiB 才通过；5,001 条或 manifest 超 1 MiB 时 App `photo_export_probe`/导出 worker 与 Skill 导出脚本都必须报 `export_limit_exceeded`、不留下 ZIP/`.part`/临时文件。同一超限 manifest 放进包后，App `inspect_photo_package` 与 Skill 校验器都必须报 `invalid_export_manifest`，不能一边放宽。混合缺图/不可打包的 5,000/5,001 也要测，不能只测单一类别。
 - **损坏位置整句不能在 UI 拼接错**：`photoExportSkipLineText` 对整行损坏用 `位置未知（图片记录损坏）`/`Position unknown (photo record damaged)` 整段替换「第 K 张」，最终中文为「导出的第 N 条流水 · 位置未知（图片记录损坏） · 文件名 · 原因」；测试同时断言不出现「第 位置未知… 张」，正常项仍按 `source_order` 优先、否则 `source_index+1`。主界面不显示原始 `key`/`reason` 码/内部 ID，原因码转成本地化短句。
 - **补图冲突 200/201 不要造假 DTO**：probe 的 `conflict_items` 最多 200 条，主文案 N 取 `conflict_rows` 总数（201 行时是 201/200，不是列表长度）；只有 `conflict_rows > 200` 才显示「仅列前 200 行」，恰好 200 不显示。混合行 `{"s":["有效键","/绝对路径"]}` 会让 `conflict_rows` 与 `invalid_img_rows` 各 +1；`{"s":[]}`、空串、`NULL` 不计数。界面只给 M 总数，不出现异常行号或异常明细；begin 竞争命中冲突用 `photoSupplementConflictFallback`，不伪造 N/M。
-- **发布前检查顺序**：先 `bash scripts/gate.sh`、`bash scripts/check-import-skill.sh`、`bash scripts/check-rule-skill.sh`、`python scripts/package_skillhub.py --check`、`python scripts/sync_skill_repos.py --check` 全绿，再检查 `VERSION`/`skill-distribution.json`（规则 `1.1.0`、转换 `2.0.0`）、两个 GitHub 打包器的两次字节一致性和包内 `self_test.py`。Windows 上 `flutter pub get` 可能按镜像重写 `app/pubspec.lock`，提交前恢复该锁文件；真实账单/截图/导出包禁止进入夹具或发布包。Skill 发布采用 GitHub-only 口径：App 只保留两个独立 GitHub 仓库链接，`package_skillhub.py --check` 仍作为仓库兼容检查；独立仓推送须 owner 授权，不建 tag/Release，也不执行发布动作。
+- **发布前检查顺序**：先 `bash scripts/gate.sh`、`bash scripts/check-import-skill.sh`、`bash scripts/check-rule-skill.sh`、`python scripts/package_skillhub.py --check`、`python scripts/sync_skill_repos.py --check` 全绿，再检查 `VERSION`/`skill-distribution.json`（规则 `2.0.0`、转换 `2.0.0`）、两个 GitHub 打包器的两次字节一致性和包内 `self_test.py`。Windows 上 `flutter pub get` 可能按镜像重写 `app/pubspec.lock`，提交前恢复该锁文件；真实账单/截图/导出包禁止进入夹具或发布包。Skill 发布采用 GitHub-only 口径：App 只保留两个独立 GitHub 仓库链接，`package_skillhub.py --check` 仍作为仓库兼容检查；独立仓推送须 owner 授权，不建 tag/Release，也不执行发布动作。
 
 ## 12. 官方规则源、审计与 77-A 门禁
 

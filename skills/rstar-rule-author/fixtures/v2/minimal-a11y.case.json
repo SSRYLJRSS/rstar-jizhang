@@ -1,6 +1,6 @@
 {
   "id": "v2-minimal-a11y",
-  "template": "v2-minimal.json",
+  "template": "v2-alipay-wechat-minimal.json",
   "fixture": {
     "mode": "a11y",
     "package": "com.eg.android.AlipayGphone",

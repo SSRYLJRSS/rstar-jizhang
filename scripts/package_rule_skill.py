@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # Package the Rstar rule-author skill as a self-contained zip (stdlib only).
-# Copies the frozen v1/v2 spec md/sha bytes verbatim, rewrites only repo doc
+# Copies the frozen v2 spec md/sha bytes verbatim, rewrites only repo doc
 # links in copied markdown, generates references/SOURCES.md and SHA256SUMS,
-# and verifies each frozen spec against its sha256 file before packaging.
+# and verifies the frozen spec against its sha256 file before packaging.
 # The repository source SKILL.source.md is written as the package root SKILL.md.
 
 import hashlib
@@ -26,7 +26,7 @@ if SCRIPT_DIR not in sys.path:
 import package_skillhub  # noqa: E402
 
 sys.path.insert(0, os.path.join(SKILL_SRC, "scripts"))
-from rule_common import verify_spec_sha, verify_spec_sha_named  # noqa: E402
+from rule_common import verify_spec_sha_named  # noqa: E402
 
 TOP_NAME = "rstar-rule-author"
 SEMVER_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
@@ -87,11 +87,7 @@ def rewrite_links(text, package_rel_path):
         if "#" in rest:
             rest, frag = rest.split("#", 1)
             fragment = "#" + frag
-        if rest in ("rule-pack-v1.md", "rule-pack-v1.sha256"):
-            dest = "references/" + rest
-        elif rest.startswith("v2/"):
-            dest = rest
-        elif rest.startswith("examples/") or rest.startswith("test-vectors/"):
+        if rest.startswith("v2/"):
             dest = rest
         else:
             raise PackageError(
@@ -122,8 +118,8 @@ def load_version():
         raise PackageError("VERSION is not valid UTF-8")
     if not text or not SEMVER_RE.match(text):
         raise PackageError("VERSION must be SemVer MAJOR.MINOR.PATCH")
-    if text.split(".")[0] not in ("1", "2"):
-        raise PackageError("VERSION major must be 1 or 2 for the rule-author skill package")
+    if text.split(".")[0] != "2":
+        raise PackageError("VERSION major must be 2 for the rule-author skill package")
     return text, data
 
 
@@ -175,28 +171,7 @@ def build_package(stage_root):
 
     copy_tree_files(os.path.join(SKILL_SRC, "templates"), os.path.join(root, "templates"))
     copy_tree_files(os.path.join(SKILL_SRC, "scripts"), os.path.join(root, "scripts"))
-    legacy_keystore = os.path.join(
-        SKILL_SRC, "fixtures", "android-rstar-skill-lab", "lab-debug.keystore"
-    )
-    if os.path.lexists(legacy_keystore):
-        raise PackageError(
-            "generated keystore binary must not be committed or packaged: "
-            "fixtures/android-rstar-skill-lab/lab-debug.keystore"
-        )
     copy_tree_files(os.path.join(SKILL_SRC, "fixtures"), os.path.join(root, "fixtures"))
-
-    # Frozen spec md and sha file: byte-for-byte copy, no header injection.
-    md_bytes = read_bytes(os.path.join(DOCS_RULES, "rule-pack-v1.md"))
-    sha_bytes = read_bytes(os.path.join(DOCS_RULES, "rule-pack-v1.sha256"))
-    try:
-        sha_text = sha_bytes.decode("utf-8")
-    except UnicodeDecodeError:
-        raise PackageError("rule-pack-v1.sha256 is not valid UTF-8")
-    digest = verify_spec_sha(md_bytes, sha_text)
-    if digest is None:
-        raise PackageError("rule-pack-v1.md SHA-256 does not match rule-pack-v1.sha256")
-    write_bytes(os.path.join(root, "references", "rule-pack-v1.md"), md_bytes)
-    write_bytes(os.path.join(root, "references", "rule-pack-v1.sha256"), sha_bytes)
 
     # Frozen v2 spec and companion tree: byte-for-byte copies, no header.
     v2_md_bytes = read_bytes(os.path.join(DOCS_RULES, "v2", "rule-pack-v2.md"))
@@ -223,23 +198,11 @@ def build_package(stage_root):
         os.path.join(root, "v2", "references"),
     )
 
-    copy_tree_files(os.path.join(DOCS_RULES, "examples"), os.path.join(root, "examples"))
-    copy_tree_files(
-        os.path.join(DOCS_RULES, "test-vectors"), os.path.join(root, "test-vectors")
-    )
-
     sources = []
     sources.append("# 来源与校验和（SOURCES）")
     sources.append("")
     sources.append("本文件由仓库 `scripts/package_rule_skill.py` 生成；不修改任何规范或示例字节。")
     sources.append("")
-    sources.append("- `references/rule-pack-v1.md` ← `docs/rules/rule-pack-v1.md`（逐字节原样复制，无头注）")
-    sources.append(
-        "- `references/rule-pack-v1.sha256` ← `docs/rules/rule-pack-v1.sha256`（逐字节原样复制；"
-        "校验和文件名 `rule-pack-v1.md`，SHA-256 `" + digest + "`）"
-    )
-    sources.append("- `examples/` ← `docs/rules/examples/`（逐字节复制）")
-    sources.append("- `test-vectors/` ← `docs/rules/test-vectors/`（逐字节复制）")
     sources.append("- `v2/rule-pack-v2.md` ← `docs/rules/v2/rule-pack-v2.md`（逐字节原样复制，无头注）")
     sources.append(
         "- `v2/rule-pack-v2.sha256` ← `docs/rules/v2/rule-pack-v2.sha256`（逐字节原样复制；"
@@ -248,10 +211,8 @@ def build_package(stage_root):
     sources.append("- `v2/examples/`、`v2/test-vectors/`、`v2/references/` ← `docs/rules/v2/`（逐字节复制）")
     sources.append("- `scripts/` ← `skills/rstar-rule-author/scripts/`（逐字节复制，唯一实现）")
     sources.append("- `templates/` ← `skills/rstar-rule-author/templates/`（逐字节复制）")
-    sources.append(
-        "- `fixtures/` ← `skills/rstar-rule-author/fixtures/`（逐字节复制；含 android-rstar-skill-lab 合成 App 源码/构建说明/场景清单/canonical 规则）"
-    )
-    sources.append("- `references/` 教程等 ← `skills/rstar-rule-author/references/`（仅改写指向 `docs/rules/` 的链接为包内本地相对路径）")
+    sources.append("- `fixtures/v2/` ← `skills/rstar-rule-author/fixtures/v2/`（逐字节复制）")
+    sources.append("- `references/` 文档 ← `skills/rstar-rule-author/references/`（仅改写指向 `docs/rules/v2/` 的链接为包内本地相对路径）")
     sources.append(
         "- `SKILL.md` ← `skills/rstar-rule-author/` 的仓库源 Skill 说明（打包时改名为包内入口 `SKILL.md`；"
         "仅改写指向 `docs/rules/` 的链接为包内本地相对路径）"
@@ -291,7 +252,7 @@ def build_package(stage_root):
     except package_skillhub.SkillHubError as exc:
         raise PackageError(str(exc))
 
-    return root, digest, len(all_files) + 1
+    return root, v2_digest, len(all_files) + 1
 
 
 def write_zip(root, zip_path):
@@ -358,7 +319,7 @@ def main(argv):
         except OSError:
             sys.stderr.write("error: cannot write output zip\n")
             return 2
-        sys.stdout.write("rule-pack-v1.md sha256: " + digest + "\n")
+        sys.stdout.write("rule-pack-v2.md sha256: " + digest + "\n")
         sys.stdout.write("files: %d\n" % file_count)
         sys.stdout.write("zip sha256: " + zip_digest + "\n")
         if out_arg is None:

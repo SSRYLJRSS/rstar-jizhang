@@ -34,6 +34,15 @@ while IFS= read -r file; do
       *) continue ;;       # 仓库外，视为外部引用，跳过
     esac
     if [ ! -e "$dir/$path" ]; then
+      # docs/rules/** 冻结不可改；Skill 2.0.0 删除包内 v1 文档/模板后，冻结的
+      # docs/rules/README.md 仍保留指向这些旧路径的历史链接，只豁免下列精确组合。
+      case "$file -> $target" in
+        "docs/rules/README.md -> ../../skills/rstar-rule-author/references/authoring-tutorial.md"|\
+        "docs/rules/README.md -> ../../skills/rstar-rule-author/references/evidence-collection.md"|\
+        "docs/rules/README.md -> ../../skills/rstar-rule-author/templates/minimal.json"|\
+        "docs/rules/README.md -> ../../skills/rstar-rule-author/templates/multi-version.json")
+          continue ;;
+      esac
       echo "$file -> $target" >>"$violations"
     fi
   done < <(grep -oP '\]\(\K[^)[:space:]]+' "$file" 2>/dev/null || true)

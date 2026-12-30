@@ -117,51 +117,6 @@ for rel, expected in sorted(FROZEN.items()):
 print("frozen baseline: %d files ok (v1=9, v2=%d)" % (len(FROZEN), len(FROZEN) - 9))
 PY
 
-# 1b) 合成测试 keystore 只以 base64 文本随包；解码字节必须与原文件一致。
-echo "== synthetic keystore text source"
-"${PY_CMD[@]}" - "$SKILL_DIR" <<'PY' || fail "规则作者合成 keystore 文本来源校验失败"
-import hashlib, importlib.util, os, sys
-
-skill_dir = sys.argv[1]
-legacy = os.path.join(
-    skill_dir, "fixtures", "android-rstar-skill-lab", "lab-debug.keystore"
-)
-if os.path.lexists(legacy):
-    print("FAIL: lab-debug.keystore binary must not be present: " + legacy)
-    sys.exit(1)
-script_path = os.path.join(
-    skill_dir, "fixtures", "android-rstar-skill-lab", "build_apk.py"
-)
-if not os.path.isfile(script_path):
-    print("FAIL: build_apk.py missing")
-    sys.exit(1)
-spec = importlib.util.spec_from_file_location("rstar_lab_build_apk_check", script_path)
-if spec is None or spec.loader is None:
-    print("FAIL: cannot load build_apk.py")
-    sys.exit(1)
-module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(module)
-try:
-    data = module.decode_keystore_bytes()
-except module.BuildError as exc:
-    print("FAIL: embedded keystore decode failed: " + str(exc))
-    sys.exit(1)
-expected_sha = "0bbe5127d7c45c0beadcdf3b28fbcdae0d8cd3167e4fb439d3587f7ef258bbf9"
-if len(data) != 2674 or hashlib.sha256(data).hexdigest() != expected_sha:
-    print("FAIL: embedded keystore size/sha256 mismatch")
-    sys.exit(1)
-encoded = module.KEYSTORE_BASE64
-corrupted = ("A" if encoded[0] != "A" else "B") + encoded[1:]
-try:
-    module.decode_keystore_base64(corrupted)
-except module.BuildError:
-    pass
-else:
-    print("FAIL: corrupted keystore base64 was not rejected")
-    sys.exit(1)
-print("synthetic keystore: text-only source, 2674 bytes sha256 ok, corrupted rejected")
-PY
-
 # 2) 静态检查 skills/**/*.md 的相对链接。
 echo "== skill markdown links"
 "${PY_CMD[@]}" - <<'PY' || fail "skills/**/*.md 存在无法解析的相对链接"
@@ -199,65 +154,6 @@ if violations:
         print("  " + item)
     sys.exit(1)
 print("skills markdown links: ok")
-PY
-
-# 2b) 首启/排障文档断言（精确 lint/自测输出、无续行命令、链接与无截图）。
-echo "== onboarding and troubleshooting docs"
-"${PY_CMD[@]}" - <<'PY' || fail "首启/排障文档断言失败"
-import os, sys
-
-sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
-import package_skillhub
-
-skill_md = open("skills/rstar-rule-author/SKILL.source.md", encoding="utf-8").read()
-onboarding = open("skills/rstar-rule-author/references/onboarding.md", encoding="utf-8").read()
-troubleshooting = open("skills/rstar-rule-author/references/troubleshooting.md", encoding="utf-8").read()
-tutorial = open("skills/rstar-rule-author/references/authoring-tutorial.md", encoding="utf-8").read()
-quick = open("docs/skills/quick-start.md", encoding="utf-8").read()
-
-def require(condition, message):
-    if not condition:
-        print("FAIL: " + message)
-        sys.exit(1)
-
-require("## 0. 第一次使用" in skill_md, "SKILL.source.md missing 0. 第一次使用")
-links = package_skillhub.markdown_link_targets(skill_md)
-require("references/onboarding.md" in links, "SKILL.source.md must link references/onboarding.md")
-require("references/troubleshooting.md" in links, "SKILL.source.md must link references/troubleshooting.md")
-require(all("QUICKSTART.md" not in target for target in links), "source SKILL.source.md must not link QUICKSTART.md")
-require("QUICKSTART.md" in onboarding, "onboarding.md must explain packaged QUICKSTART.md")
-for snippet in (
-    "validate_rule_pack.py",
-    "self_test.py --root .",
-    "collect_evidence.py",
-    "verify_rule_evidence.py",
-    "emulator -avd RstarSkillLab",
-    "adb emu kill",
-    "package_rule_skill.py",
-    "work/raw-evidence",
-    '"branches":50',
-    '{"ok":true,"warnings":[]}',
-    "没有 `PASS` 行",
-):
-    require(snippet in onboarding, "onboarding.md missing: " + snippet)
-require("self_test (repo): PASS" not in onboarding, "onboarding.md must not claim nonexistent self_test PASS")
-require("self_test (packed): PASS" not in onboarding, "onboarding.md must not claim nonexistent self_test PASS")
-for snippet in ('{"ok":true,"warnings":[]}', '"branches":50', "没有 `PASS`"):
-    require(snippet in troubleshooting, "troubleshooting.md missing: " + snippet)
-require('{"ok":true,"warnings":[]}' in quick, "quick-start.md missing exact lint output")
-for rel in (
-    "skills/rstar-rule-author/SKILL.source.md",
-    "skills/rstar-rule-author/references/onboarding.md",
-    "skills/rstar-rule-author/references/troubleshooting.md",
-    "skills/rstar-rule-author/references/authoring-tutorial.md",
-    "docs/skills/quick-start.md",
-):
-    text = open(rel, encoding="utf-8").read()
-    require(
-        not any(line.rstrip().endswith("\\") for line in text.splitlines()),
-        rel + " contains POSIX backslash line continuation",
-    )
-print("onboarding and troubleshooting docs: ok")
 PY
 
 # 2) 打包到临时目录（连续两次验证确定性）。
@@ -307,17 +203,17 @@ deep_md = os.path.join(tmp_skill, "references", "sub", "deep", "guide.md")
 os.makedirs(os.path.dirname(deep_md))
 deep_source = (
     "# Deep guide\n\n"
-    "- spec: [rule-pack](../../../../../docs/rules/rule-pack-v1.md#rules)\n"
-    "- sha: [checksum](../../../../../docs/rules/rule-pack-v1.sha256)\n"
-    "- example: [minimal](../../../../../docs/rules/examples/minimal.json)\n"
-    "- vector: [validation](../../../../../docs/rules/test-vectors/validation-cases.json)\n"
+    "- spec: [rule-pack](../../../../../docs/rules/v2/rule-pack-v2.md#rules)\n"
+    "- sha: [checksum](../../../../../docs/rules/v2/rule-pack-v2.sha256)\n"
+    "- example: [minimal](../../../../../docs/rules/v2/examples/minimal.json)\n"
+    "- vector: [validation](../../../../../docs/rules/v2/test-vectors/validation-cases.json)\n"
 )
 deep_expected = (
     "# Deep guide\n\n"
-    "- spec: [rule-pack](../../rule-pack-v1.md#rules)\n"
-    "- sha: [checksum](../../rule-pack-v1.sha256)\n"
-    "- example: [minimal](../../../examples/minimal.json)\n"
-    "- vector: [validation](../../../test-vectors/validation-cases.json)\n"
+    "- spec: [rule-pack](../../../v2/rule-pack-v2.md#rules)\n"
+    "- sha: [checksum](../../../v2/rule-pack-v2.sha256)\n"
+    "- example: [minimal](../../../v2/examples/minimal.json)\n"
+    "- vector: [validation](../../../v2/test-vectors/validation-cases.json)\n"
 )
 with open(deep_md, "w", encoding="utf-8", newline="\n") as handle:
     handle.write(deep_source)
@@ -363,8 +259,8 @@ bad_md = os.path.join(bad_root, "references", "sub", "deep", "guide.md")
 with open(bad_md, "w", encoding="utf-8", newline="\n") as handle:
     handle.write(
         deep_source.replace(
-            "../../../../../docs/rules/rule-pack-v1.md#rules",
-            "rule-pack-v1.md#rules",
+            "../../../../../docs/rules/v2/rule-pack-v2.md#rules",
+            "v2/rule-pack-v2.md#rules",
         )
     )
 try:
@@ -388,7 +284,7 @@ else:
 print("nested markdown: links rewritten by package directory; broken/unsupported rejected")
 
 link_src = os.path.join(tmp_skill, "templates", "link-probe.txt")
-link_target = os.path.join(tmp_skill, "templates", "minimal.json")
+link_target = os.path.join(tmp_skill, "templates", "v2-minimal-custom-app.json")
 have_link = False
 junction_created = False
 try:
@@ -524,21 +420,12 @@ required = [
     "README.md",
     "QUICKSTART.md",
     "SHA256SUMS",
-    "references/rule-pack-v1.md",
-    "references/rule-pack-v1.sha256",
     "references/SOURCES.md",
-    "references/authoring-tutorial.md",
-    "references/evidence-collection.md",
+    "references/device-sampling-optional.md",
     "references/publishing-and-updates.md",
-    "references/onboarding.md",
     "references/troubleshooting.md",
     "references/v2-authoring-guide.md",
     "references/v2-fields-quick-reference.md",
-    "examples/minimal.json",
-    "examples/multi-version.json",
-    "test-vectors/validation-cases.json",
-    "test-vectors/simulate-cases.json",
-    "test-vectors/override-cases.json",
     "v2/rule-pack-v2.md",
     "v2/rule-pack-v2.sha256",
     "v2/examples/minimal.json",
@@ -554,23 +441,13 @@ required = [
     "scripts/rule_common.py",
     "scripts/rule_validate.py",
     "scripts/rule_sim.py",
-    "scripts/collect_evidence.py",
-    "scripts/verify_rule_evidence.py",
-    "scripts/evidence_lab.py",
-    "templates/minimal.json",
-    "templates/multi-version.json",
-    "templates/v2-minimal.json",
-    "templates/v2-full-featured.json",
+    "scripts/make_fixture.py",
+    "templates/v2-alipay-wechat-minimal.json",
+    "templates/v2-minimal-custom-app.json",
+    "templates/v2-multi-version.json",
+    "templates/v2-three-modes.json",
     "fixtures/v2/minimal-a11y.case.json",
     "fixtures/v2/full-standalone-amount.case.json",
-    "fixtures/android-rstar-skill-lab/README.md",
-    "fixtures/android-rstar-skill-lab/scenarios.v1.json",
-    "fixtures/android-rstar-skill-lab/rules/lab-pack.json",
-    "fixtures/android-rstar-skill-lab/build_apk.py",
-    "fixtures/android-rstar-skill-lab/app/src/main/AndroidManifest.xml",
-    "fixtures/android-rstar-skill-lab/app/src/main/java/com/rstar/skillfixture/PaySuccessActivity.java",
-    "fixtures/android-rstar-skill-lab/app/src/main/java/com/rstar/skillfixture/NoticeDemoActivity.java",
-    "fixtures/android-rstar-skill-lab/app/src/main/java/com/rstar/skillfixture/OcrDemoActivity.java",
 ]
 for rel in required:
     if not os.path.isfile(os.path.join(pkg_root, *rel.split("/"))):
@@ -629,11 +506,7 @@ def expected_rewrite_links(text, package_rel_path):
         if "#" in rest:
             rest, frag = rest.split("#", 1)
             fragment = "#" + frag
-        if rest in ("rule-pack-v1.md", "rule-pack-v1.sha256"):
-            dest = "references/" + rest
-        elif rest.startswith("v2/"):
-            dest = rest
-        elif rest.startswith("examples/") or rest.startswith("test-vectors/"):
+        if rest.startswith("v2/"):
             dest = rest
         else:
             raise PackageMismatch("unsupported docs/rules link target in source: " + rest)
@@ -654,13 +527,9 @@ def expected_rule_package_files():
     collect_tree("skills/rstar-rule-author/scripts", "scripts/", expected)
     collect_tree("skills/rstar-rule-author/templates", "templates/", expected)
     collect_tree("skills/rstar-rule-author/fixtures", "fixtures/", expected)
-    collect_tree("docs/rules/examples", "examples/", expected)
-    collect_tree("docs/rules/test-vectors", "test-vectors/", expected)
     collect_tree("docs/rules/v2/examples", "v2/examples/", expected)
     collect_tree("docs/rules/v2/test-vectors", "v2/test-vectors/", expected)
     collect_tree("docs/rules/v2/references", "v2/references/", expected)
-    expected["references/rule-pack-v1.md"] = open("docs/rules/rule-pack-v1.md", "rb").read()
-    expected["references/rule-pack-v1.sha256"] = open("docs/rules/rule-pack-v1.sha256", "rb").read()
     expected["v2/rule-pack-v2.md"] = open("docs/rules/v2/rule-pack-v2.md", "rb").read()
     expected["v2/rule-pack-v2.sha256"] = open("docs/rules/v2/rule-pack-v2.sha256", "rb").read()
     expected["VERSION"] = open("skills/rstar-rule-author/VERSION", "rb").read()
@@ -757,7 +626,7 @@ else:
 os.remove(os.path.join(neg_root, "unexpected-extra.txt"))
 os.remove(os.path.join(neg_root, "unexpected-dir", "extra2.txt"))
 os.rmdir(os.path.join(neg_root, "unexpected-dir"))
-tampered = os.path.join(neg_root, "templates", "minimal.json")
+tampered = os.path.join(neg_root, "templates", "v2-minimal-custom-app.json")
 with open(tampered, "ab") as handle:
     handle.write(b" ")
 try:
@@ -807,17 +676,6 @@ except package_skillhub.SkillHubError as exc:
 sys.path.insert(0, os.path.join(pkg_root, "scripts"))
 from rule_common import verify_spec_sha, verify_spec_sha_named  # noqa: E402
 
-with open(os.path.join(pkg_root, "references", "rule-pack-v1.md"), "rb") as handle:
-    md_bytes = handle.read()
-with open(os.path.join(pkg_root, "references", "rule-pack-v1.sha256"), "rb") as handle:
-    sha_bytes = handle.read()
-if b"\r" in md_bytes or b"\r" in sha_bytes:
-    fail("packaged rule-pack-v1.md/.sha256 must use LF line endings")
-sha_text = sha_bytes.decode("utf-8")
-raw_digest = hashlib.sha256(md_bytes).hexdigest()
-digest = verify_spec_sha(md_bytes, sha_text)
-if digest is None or raw_digest != digest:
-    fail("packaged rule-pack-v1.md SHA-256 mismatch")
 with open(os.path.join(pkg_root, "v2", "rule-pack-v2.md"), "rb") as handle:
     v2_md_bytes = handle.read()
 with open(os.path.join(pkg_root, "v2", "rule-pack-v2.sha256"), "rb") as handle:
@@ -829,8 +687,9 @@ v2_raw_digest = hashlib.sha256(v2_md_bytes).hexdigest()
 v2_digest = verify_spec_sha_named(v2_md_bytes, v2_sha_text, "rule-pack-v2.md")
 if v2_digest is None or v2_raw_digest != v2_digest:
     fail("packaged v2/rule-pack-v2.md SHA-256 mismatch")
+if verify_spec_sha(v2_md_bytes, v2_sha_text) != v2_digest:
+    fail("packaged rule-pack-v2.md reject by verify_spec_sha")
 zip_digest = hashlib.sha256(open(zip_path, "rb").read()).hexdigest()
-print("rule-pack-v1.md sha256: " + digest)
 print("rule-pack-v2.md sha256: " + v2_digest)
 print("zip sha256: " + zip_digest)
 print("zip files: " + str(len(names)))
@@ -839,11 +698,6 @@ PY
 PACKED_ROOT="$UNPACK_DIR/rstar-rule-author"
 
 # 4) Byte-identical spec md and sha file.
-cmp -s "$PACKED_ROOT/references/rule-pack-v1.md" "docs/rules/rule-pack-v1.md" \
-  || fail "包内规范 md 与 docs/rules/rule-pack-v1.md 字节不一致"
-cmp -s "$PACKED_ROOT/references/rule-pack-v1.sha256" "docs/rules/rule-pack-v1.sha256" \
-  || fail "包内 sha 文件与 docs/rules/rule-pack-v1.sha256 字节不一致"
-echo "cmp: references/rule-pack-v1.md and .sha256 byte-identical to repo"
 cmp -s "$PACKED_ROOT/v2/rule-pack-v2.md" "docs/rules/v2/rule-pack-v2.md" \
   || fail "包内 v2 规范 md 与 docs/rules/v2/rule-pack-v2.md 字节不一致"
 cmp -s "$PACKED_ROOT/v2/rule-pack-v2.sha256" "docs/rules/v2/rule-pack-v2.sha256" \
@@ -859,23 +713,23 @@ sys.path.insert(0, os.path.join("skills", "rstar-rule-author", "scripts"))
 from rule_common import verify_spec_sha
 
 crlf_root = sys.argv[1]
-with open(os.path.join("docs", "rules", "rule-pack-v1.md"), "rb") as handle:
+with open(os.path.join("docs", "rules", "v2", "rule-pack-v2.md"), "rb") as handle:
     md = handle.read()
-with open(os.path.join("docs", "rules", "rule-pack-v1.sha256"), "rb") as handle:
+with open(os.path.join("docs", "rules", "v2", "rule-pack-v2.sha256"), "rb") as handle:
     sha_bytes = handle.read()
 if b"\r" in md or b"\r" in sha_bytes:
-    print("FAIL: repository rule-pack-v1.md/.sha256 must use LF")
+    print("FAIL: repository rule-pack-v2.md/.sha256 must use LF")
     sys.exit(1)
 sha = sha_bytes.decode("utf-8")
 crlf = md.replace(b"\n", b"\r\n")
 if verify_spec_sha(crlf, sha) is not None:
     print("FAIL: verify_spec_sha accepted CRLF spec md")
     sys.exit(1)
-refs = os.path.join(crlf_root, "references")
-os.makedirs(refs)
-with open(os.path.join(refs, "rule-pack-v1.md"), "wb") as handle:
+v2_dir = os.path.join(crlf_root, "v2")
+os.makedirs(v2_dir)
+with open(os.path.join(v2_dir, "rule-pack-v2.md"), "wb") as handle:
     handle.write(crlf)
-with open(os.path.join(refs, "rule-pack-v1.sha256"), "wb") as handle:
+with open(os.path.join(v2_dir, "rule-pack-v2.sha256"), "wb") as handle:
     handle.write(sha_bytes)
 PY
 if "${PY_CMD[@]}" "$PACKED_ROOT/scripts/self_test.py" --root "$WORK_DIR/crlf-root" >/dev/null 2>&1; then
@@ -887,16 +741,9 @@ echo "crlf negative: rejected"
 echo "== validate templates"
 for tpl in skills/rstar-rule-author/templates/*.json; do
   [ -f "$tpl" ] || fail "缺少模板 $tpl"
-  case "$(basename "$tpl")" in
-    v2-*)
-      "${PY_CMD[@]}" skills/rstar-rule-author/scripts/validate_rule_pack.py \
-        "$tpl" --schema 2 --json >/dev/null \
-        || fail "v2 模板校验失败：$tpl" ;;
-    *)
-      "${PY_CMD[@]}" skills/rstar-rule-author/scripts/validate_rule_pack.py \
-        "$tpl" --json >/dev/null \
-        || fail "模板校验失败：$tpl" ;;
-  esac
+  "${PY_CMD[@]}" skills/rstar-rule-author/scripts/validate_rule_pack.py \
+    "$tpl" --json >/dev/null \
+    || fail "v2 模板校验失败：$tpl"
 done
 echo "templates: ok"
 
@@ -904,23 +751,16 @@ echo "== validate packed v2 templates and fixtures"
 for tpl in "$PACKED_ROOT"/templates/v2-*.json; do
   [ -f "$tpl" ] || fail "缺少打包后 v2 模板"
   "${PY_CMD[@]}" "$PACKED_ROOT/scripts/validate_rule_pack.py" \
-    "$tpl" --schema 2 --json >/dev/null \
+    "$tpl" --json >/dev/null \
     || fail "打包后 v2 模板校验失败：$tpl"
 done
 "${PY_CMD[@]}" "$PACKED_ROOT/scripts/simulate_rule_pack.py" \
-  --pack "$PACKED_ROOT/templates/v2-full-featured.json" \
+  --pack "$PACKED_ROOT/templates/v2-three-modes.json" \
   --fixture "$PACKED_ROOT/fixtures/v2/full-standalone-amount.case.json" --json >/dev/null \
   || fail "打包后 v2 fixture 模拟失败"
 echo "packed v2 templates and fixture: ok"
 
-echo "== validate canonical lab pack (lint)"
-LAB_LINT=$("${PY_CMD[@]}" skills/rstar-rule-author/scripts/validate_rule_pack.py \
-  skills/rstar-rule-author/fixtures/android-rstar-skill-lab/rules/lab-pack.json --lint) \
-  || fail "canonical lab pack 校验失败"
-[ "$LAB_LINT" = '{"ok":true,"warnings":[]}' ] || fail "canonical lab pack lint 输出不符：$LAB_LINT"
-echo "canonical lab pack lint: ok"
-
-# 6) Self-test: repo root and unpacked package root; lock exact tutorial output lines.
+# 6) Self-test: repo root, unpacked package root and --v2 alias all print PASS.
 echo "== self_test (repo root)"
 SELF_REPO_OUT=$("${PY_CMD[@]}" skills/rstar-rule-author/scripts/self_test.py --root .) \
   || fail "仓库根 self_test 失败"
@@ -930,71 +770,28 @@ echo "== self_test (packed skill root)"
 SELF_PACKED_OUT=$("${PY_CMD[@]}" "$PACKED_ROOT/scripts/self_test.py" --root "$PACKED_ROOT") \
   || fail "打包后 self_test 失败"
 printf '%s\n' "$SELF_PACKED_OUT"
-SELF_REPO_OUT="$SELF_REPO_OUT" SELF_PACKED_OUT="$SELF_PACKED_OUT" "${PY_CMD[@]}" - <<'PY' || fail "教程 self_test 精确输出与脚本不一致"
-import os, sys
 
-repo_out = os.environ["SELF_REPO_OUT"].strip().splitlines()
-packed_out = os.environ["SELF_PACKED_OUT"].strip().splitlines()
-if repo_out != packed_out:
-    print("FAIL: repo and packed self_test output differ")
-    sys.exit(1)
-expected_v1 = [
-    "rule-pack-v1.md sha256: ba60be4f2a1593efda6061573a6d3264d7d04bcd7ae1d938fe3e3d824c44ec1b",
-    "validation: 130 cases",
-    "simulate: 55 cases",
-    "override: 21 cases (envelope only)",
-    "examples: 2",
-]
-if repo_out != expected_v1:
-    print("FAIL: v1 self_test output changed: " + repr(repo_out))
-    sys.exit(1)
-if any("PASS" in line or '{"ok":true}' in line for line in repo_out):
-    print("FAIL: rule-author self_test must not claim PASS or {\"ok\":true}")
-    sys.exit(1)
-onboarding = open("skills/rstar-rule-author/references/onboarding.md", encoding="utf-8").read()
-tutorial = open("skills/rstar-rule-author/references/authoring-tutorial.md", encoding="utf-8").read()
-quick = open("docs/skills/quick-start.md", encoding="utf-8").read()
-for line in repo_out:
-    if line not in onboarding:
-        print("FAIL: onboarding.md missing self_test line: " + line)
-        sys.exit(1)
-    if line not in tutorial:
-        print("FAIL: authoring-tutorial.md missing self_test line: " + line)
-        sys.exit(1)
-for line in repo_out[1:]:
-    if line not in quick:
-        print("FAIL: quick-start.md missing self_test count: " + line)
-        sys.exit(1)
-print("onboarding self_test output lock: ok")
-PY
-
-echo "== self_test v2 summary (packed skill root)"
+echo "== self_test --v2 (packed skill root, no-op alias)"
 SELF_PACKED_V2_OUT=$("${PY_CMD[@]}" "$PACKED_ROOT/scripts/self_test.py" --root "$PACKED_ROOT" --v2) \
   || fail "打包后 self_test --v2 失败"
 printf '%s\n' "$SELF_PACKED_V2_OUT"
-SELF_PACKED_V2_OUT="$SELF_PACKED_V2_OUT" SELF_PACKED_OUT="$SELF_PACKED_OUT" "${PY_CMD[@]}" - <<'PY' || fail "v2 self_test 摘要与解包校验不一致"
-import json, os, sys
 
-v1 = os.environ["SELF_PACKED_OUT"].strip().splitlines()
-v2 = os.environ["SELF_PACKED_V2_OUT"].strip().splitlines()
-if len(v2) != len(v1) + 3 or v2[:len(v1)] != v1:
-    print("FAIL: packed self_test --v2 must append exactly 3 v2 summary lines")
+SELF_REPO_OUT="$SELF_REPO_OUT" SELF_PACKED_OUT="$SELF_PACKED_OUT" SELF_PACKED_V2_OUT="$SELF_PACKED_V2_OUT" "${PY_CMD[@]}" - <<'PY' || fail "self_test 输出或 --v2 别名不符合纯 v2 约定"
+import os, sys
+
+repo_out = os.environ["SELF_REPO_OUT"].strip()
+packed_out = os.environ["SELF_PACKED_OUT"].strip()
+packed_v2_out = os.environ["SELF_PACKED_V2_OUT"].strip()
+if repo_out != "PASS":
+    print("FAIL: repo self_test output must be exactly PASS: " + repr(repo_out))
     sys.exit(1)
-with open(os.path.join("docs", "rules", "v2", "rule-pack-v2.sha256"), encoding="utf-8") as handle:
-    spec_sha = handle.read().split()[0]
-with open(os.path.join("docs", "rules", "v2", "test-vectors", "validation-cases.json"), encoding="utf-8") as handle:
-    validation_cases = len(json.load(handle)["cases"])
-with open(os.path.join("docs", "rules", "v2", "test-vectors", "simulate-cases.json"), encoding="utf-8") as handle:
-    simulate_cases = len(json.load(handle)["cases"])
-expected_v2_extra = [
-    "rule-pack-v2.md sha256: " + spec_sha,
-    "v2-validation: %d cases" % validation_cases,
-    "v2-simulate: %d cases" % simulate_cases,
-]
-if v2[len(v1):] != expected_v2_extra:
-    print("FAIL: unexpected v2 self_test summary: " + repr(v2[len(v1):]))
+if packed_out != "PASS":
+    print("FAIL: packed self_test output must be exactly PASS: " + repr(packed_out))
     sys.exit(1)
-print("v2 self_test summary lock: ok (%d validation, %d simulate)" % (validation_cases, simulate_cases))
+if packed_v2_out != "PASS":
+    print("FAIL: self_test --v2 must be a silent no-op alias printing PASS: " + repr(packed_v2_out))
+    sys.exit(1)
+print("self_test PASS lock: ok")
 PY
 
 # 7) SkillHub 变体（复用同一打包构建，只改生成副本 frontmatter；同时生成确定性 ZIP）。
@@ -1146,57 +943,111 @@ echo "== skillhub filtered install layout (rule-author)"
 FILTERED="$WORK_DIR/skillhub-filtered"
 cp -R "$SKILLHUB_UNPACK/rstar-rule-author" "$FILTERED"
 rm -f "$FILTERED/LICENSE" "$FILTERED/VERSION" "$FILTERED/SHA256SUMS" \
-  "$FILTERED/references/rule-pack-v1.sha256" \
   "$FILTERED/v2/rule-pack-v2.sha256"
 FILTERED_OUT=$("${PY_CMD[@]}" "$FILTERED/scripts/self_test.py" --root "$FILTERED") \
   || fail "SkillHub 过滤后安装布局 self_test 失败"
 printf '%s\n' "$FILTERED_OUT"
-FILTERED_OUT="$FILTERED_OUT" SELF_REPO_OUT="$SELF_REPO_OUT" "${PY_CMD[@]}" - <<'PY' || fail "SkillHub 过滤后 self_test 输出不符"
+FILTERED_OUT="$FILTERED_OUT" "${PY_CMD[@]}" - <<'PY' || fail "SkillHub 过滤后 self_test 输出不符"
 import os, sys
 
-filtered = os.environ["FILTERED_OUT"].strip().splitlines()
-repo = os.environ["SELF_REPO_OUT"].strip().splitlines()
-if filtered != repo:
-    print("FAIL: filtered SkillHub self_test output differs from repo")
+filtered = os.environ["FILTERED_OUT"].strip()
+if filtered != "PASS":
+    print("FAIL: filtered SkillHub self_test output must be PASS: " + repr(filtered))
     sys.exit(1)
-expected = [
-    "rule-pack-v1.md sha256: ba60be4f2a1593efda6061573a6d3264d7d04bcd7ae1d938fe3e3d824c44ec1b",
-    "validation: 130 cases",
-    "simulate: 55 cases",
-    "override: 21 cases (envelope only)",
-    "examples: 2",
-]
-if filtered != expected:
-    print("FAIL: filtered SkillHub self_test output unexpected: " + repr(filtered))
-    sys.exit(1)
-print("skillhub filtered install layout: PASS (v1 130/55/21/2)")
+print("skillhub filtered install layout: PASS")
 PY
-BROKEN_V1="$WORK_DIR/skillhub-filtered-broken-v1"
-cp -R "$FILTERED" "$BROKEN_V1"
-printf 'corrupted\n' >> "$BROKEN_V1/references/rule-pack-v1.md"
-if "${PY_CMD[@]}" "$BROKEN_V1/scripts/self_test.py" --root "$BROKEN_V1" >"$WORK_DIR/filtered-broken-v1.out" 2>&1; then
-  fail "SkillHub 过滤后损坏 v1 md 未被 self_test 拒绝"
-fi
-grep -Fq "spec: sha256_mismatch" "$WORK_DIR/filtered-broken-v1.out" \
-  || fail "SkillHub 过滤后损坏 v1 md 负例原因不符：$(cat "$WORK_DIR/filtered-broken-v1.out")"
 BROKEN_V2="$WORK_DIR/skillhub-filtered-broken-v2"
 cp -R "$FILTERED" "$BROKEN_V2"
 printf 'corrupted\n' >> "$BROKEN_V2/v2/rule-pack-v2.md"
 if "${PY_CMD[@]}" "$BROKEN_V2/scripts/self_test.py" --root "$BROKEN_V2" >"$WORK_DIR/filtered-broken-v2.out" 2>&1; then
   fail "SkillHub 过滤后损坏 v2 md 未被 self_test 拒绝"
 fi
-grep -Fq "v2-spec: sha256_mismatch" "$WORK_DIR/filtered-broken-v2.out" \
+grep -Eq "spec: sha256_mismatch" "$WORK_DIR/filtered-broken-v2.out" \
   || fail "SkillHub 过滤后损坏 v2 md 负例原因不符：$(cat "$WORK_DIR/filtered-broken-v2.out")"
 WRONG_SHA="$WORK_DIR/skillhub-filtered-wrong-sha"
 cp -R "$FILTERED" "$WRONG_SHA"
-printf '0000000000000000000000000000000000000000000000000000000000000000  rule-pack-v1.md\n' \
-  > "$WRONG_SHA/references/rule-pack-v1.sha256"
+printf '0000000000000000000000000000000000000000000000000000000000000000  rule-pack-v2.md\n' \
+  > "$WRONG_SHA/v2/rule-pack-v2.sha256"
 if "${PY_CMD[@]}" "$WRONG_SHA/scripts/self_test.py" --root "$WRONG_SHA" >"$WORK_DIR/filtered-wrong-sha.out" 2>&1; then
   fail "SkillHub 过滤后错误 sha 文件未被 self_test 拒绝"
 fi
 grep -Eq "spec: sha256_mismatch|builtin-spec: sha_file_mismatch" "$WORK_DIR/filtered-wrong-sha.out" \
   || fail "SkillHub 过滤后错误 sha 负例原因不符：$(cat "$WORK_DIR/filtered-wrong-sha.out")"
-echo "skillhub filtered negatives: corrupted v1/v2 md and wrong sha rejected"
+echo "skillhub filtered negatives: corrupted v2 md and wrong sha rejected"
+
+# 7c) 零 v1 残留：包内文件集与工具脚本不得再带旧版规范/模板/取证脚本/分支。
+echo "== zero v1 residue"
+"${PY_CMD[@]}" - "$PACKED_ROOT" <<'PY' || fail "打包 Skill 存在 v1 残留"
+import os, re, sys
+
+pkg_root = sys.argv[1]
+forbidden_paths = (
+    "references/rule-pack-v1.md",
+    "references/rule-pack-v1.sha256",
+    "references/authoring-tutorial.md",
+    "references/evidence-collection.md",
+    "references/onboarding.md",
+    "examples/minimal.json",
+    "examples/multi-version.json",
+    "test-vectors/validation-cases.json",
+    "test-vectors/simulate-cases.json",
+    "test-vectors/override-cases.json",
+    "scripts/collect_evidence.py",
+    "scripts/verify_rule_evidence.py",
+    "scripts/evidence_lab.py",
+    "templates/minimal.json",
+    "templates/multi-version.json",
+    "templates/v2-minimal.json",
+    "templates/v2-full-featured.json",
+)
+for rel in forbidden_paths:
+    if os.path.exists(os.path.join(pkg_root, *rel.split("/"))):
+        print("FAIL: v1 residue file present: " + rel)
+        sys.exit(1)
+for dirpath, _dirnames, filenames in os.walk(pkg_root):
+    for name in filenames:
+        rel = os.path.relpath(os.path.join(dirpath, name), pkg_root).replace(os.sep, "/")
+        if "rule-pack-v1" in rel or "android-rstar-skill-lab" in rel or "evidence_lab" in rel:
+            print("FAIL: v1 residue path: " + rel)
+            sys.exit(1)
+for name in ("validate_rule_pack.py", "simulate_rule_pack.py", "rule_validate.py", "rule_sim.py", "rule_common.py", "self_test.py"):
+    path = os.path.join(pkg_root, "scripts", name)
+    text = open(path, encoding="utf-8").read()
+    for token in ("rule-pack-v1", "compile_pack(", "lint_warnings(", "simulate_packs(", "parse_fixture_value(", "ENGINE_V1"):
+        if token in text:
+            print("FAIL: v1 code residue in scripts/%s: %s" % (name, token))
+            sys.exit(1)
+options_text = open(os.path.join(pkg_root, "scripts", "validate_rule_pack.py"), encoding="utf-8").read()
+if "--schema" in options_text:
+    print("FAIL: validate_rule_pack.py still mentions --schema")
+    sys.exit(1)
+print("zero v1 residue: ok")
+PY
+
+# 7d) SKILL.source.md 行数预算与纯 v2 结构断言。
+echo "== SKILL.source.md budget and pure v2 shape"
+"${PY_CMD[@]}" - <<'PY' || fail "SKILL.source.md 体量或结构不符合纯 v2 要求"
+import os, sys
+
+path = "skills/rstar-rule-author/SKILL.source.md"
+text = open(path, encoding="utf-8").read()
+lines = text.splitlines()
+if len(lines) > 220:
+    print("FAIL: SKILL.source.md exceeds 220 lines: %d" % len(lines))
+    sys.exit(1)
+for token in ("--all-errors", "--lint", "--human", "--batch", "--summary", "make_fixture.py", "validate_rule_pack.py", "simulate_rule_pack.py"):
+    if token not in text:
+        print("FAIL: SKILL.source.md missing required workflow token: " + token)
+        sys.exit(1)
+for token in ("self_test.py", "AVD", "golden"):
+    if token not in text:
+        print("FAIL: SKILL.source.md missing anti-drift brake token: " + token)
+        sys.exit(1)
+if "旧版还是新版" not in text:
+    print("FAIL: SKILL.source.md should tell the flow not to ask v1/v2")
+    sys.exit(1)
+print("SKILL.source.md: %d lines, budget ok" % len(lines))
+PY
 
 # 8) 元数据/能力清单/体量预算与 frontmatter 白名单（含负例）
 "${PY_CMD[@]}" scripts/package_skillhub.py --check >/dev/null \

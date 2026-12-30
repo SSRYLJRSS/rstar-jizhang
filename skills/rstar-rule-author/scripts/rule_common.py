@@ -1,11 +1,10 @@
-# Shared strict-JSON, validation and simulation engine for Rstar rule pack v1.
+# Shared strict-JSON helpers for the Rstar rule pack v2 tools.
 #
 # Pure Python 3.8+ standard library.  No network, no subprocess, no eval/exec,
 # no datetime, no locale, no third-party packages.  The strict JSON parser uses
 # an explicit stack (never recursion) so hostile nesting cannot exhaust the
-# Python stack.  Semantics mirror docs/rules/rule-pack-v1.md and the Rust/Dart
-# implementations; this file is the single implementation shared by the CLI
-# tools and copied verbatim into the packaged skill.
+# Python stack.  Semantics mirror docs/rules/v2/rule-pack-v2.md; this file is
+# shared by the CLI tools and copied verbatim into the packaged skill.
 
 import hashlib
 
@@ -19,7 +18,6 @@ MAX_RULES_PER_PACK = 200
 MAX_APPS_PER_PACK = 50
 MAX_UNIQUE_PKGS_PER_PACK = 100
 MAX_STRING_CHARS = 512
-ENGINE_V1 = 1
 
 I64_MIN = -(1 << 63)
 I64_MAX = (1 << 63) - 1
@@ -779,7 +777,6 @@ def parse_unique_trimmed_strings(value, field, min_len, max_len, max_chars):
 
 # Frozen digests remain available when SkillHub installs omit *.sha256 files.
 BUILTIN_SPEC_SHA256 = {
-    "rule-pack-v1.md": "ba60be4f2a1593efda6061573a6d3264d7d04bcd7ae1d938fe3e3d824c44ec1b",
     "rule-pack-v2.md": "53044f32a9068148c474cffe6ec5a1dd1256f8c4a3746a7a61794d711903e87d",
 }
 
@@ -791,12 +788,12 @@ def builtin_spec_sha_text(filename):
 
 
 def verify_spec_sha(md_bytes, sha_text):
-    """Verify md_bytes against a sha256 file line ("<64hex>  rule-pack-v1.md").
+    """Verify md_bytes against a sha256 file line ("<64hex>  rule-pack-v2.md").
 
     The frozen spec and sha file must remain LF with no line-ending conversion;
     only the raw md_bytes digest is accepted.  Returns the digest or None.
     """
-    return verify_spec_sha_named(md_bytes, sha_text, "rule-pack-v1.md")
+    return verify_spec_sha_named(md_bytes, sha_text, "rule-pack-v2.md")
 
 
 def verify_spec_sha_named(md_bytes, sha_text, expected_name):

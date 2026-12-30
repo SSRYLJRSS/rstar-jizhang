@@ -1,6 +1,6 @@
 {
   "id": "v2-full-standalone-amount",
-  "template": "v2-full-featured.json",
+  "template": "v2-three-modes.json",
   "fixture": {
     "mode": "ocr",
     "package": "com.tencent.mm",

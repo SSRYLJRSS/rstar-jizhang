@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Simulate a Rstar rule pack v1/v2 against fixtures (Python 3.8+ stdlib only).
+# Simulate a Rstar rule pack v2 against fixtures (Python 3.8+ stdlib only).
 # Usage: simulate_rule_pack.py --pack <file> (--fixture <file> | --batch <dir|file>)
 #        [--overrides <file>] [--json] [--check-expect] [--summary]
 # Exit codes: 0 simulated, 1 content invalid or expectation check failed,
@@ -24,13 +24,10 @@ from rule_common import (  # noqa: E402
 )
 from rule_sim import (  # noqa: E402
     empty_overrides,
-    parse_fixture_value,
     parse_overrides_value,
     prepare_v2_packs,
-    simulate_packs,
     simulate_v2_prepared_packs,
 )
-from rule_validate import compile_pack  # noqa: E402
 
 USAGE = (
     "usage: simulate_rule_pack.py --pack <file> "
@@ -176,16 +173,10 @@ def resolve_overrides(case_value, shared_overrides):
     return empty_overrides()
 
 
-def simulate_case(case_value, is_v2, prepared_packs, compiled, shared_overrides):
-    fixture = (
-        case_value["fixture"]
-        if is_v2
-        else parse_fixture_value(case_value["fixture"])
-    )
+def simulate_case(case_value, prepared_packs, shared_overrides):
+    fixture = case_value["fixture"]
     overrides = resolve_overrides(case_value, shared_overrides)
-    if is_v2:
-        return simulate_v2_prepared_packs(prepared_packs, fixture, overrides)
-    return simulate_packs([(0, compiled)], fixture, overrides)
+    return simulate_v2_prepared_packs(prepared_packs, fixture, overrides)
 
 
 def plain_json(value):
@@ -318,10 +309,10 @@ def make_record(rel_name, case_value, result, check_expect, check_summary=False)
     return record
 
 
-def app_display_name(pack_value, is_v2, package):
+def app_display_name(pack_value, package):
     if not package:
         return "（未知应用）"
-    if is_v2 and isinstance(pack_value, dict):
+    if isinstance(pack_value, dict):
         apps = pack_value.get("apps")
         if isinstance(apps, list):
             for app in apps:
@@ -349,7 +340,7 @@ def markdown_cell(text):
     return str(text).replace("|", "\\|").replace("\n", " ").replace("\r", " ")
 
 
-def emit_summary(records, pack_value, is_v2):
+def emit_summary(records, pack_value):
     groups = {}
     order = []
     for record in records:
@@ -397,7 +388,7 @@ def emit_summary(records, pack_value, is_v2):
         lines.append(
             "| %s | %s | %s | %s | %s | %s |"
             % (
-                markdown_cell(app_display_name(pack_value, is_v2, package)),
+                markdown_cell(app_display_name(pack_value, package)),
                 markdown_cell(mode),
                 markdown_cell(scene),
                 pos_text,
@@ -453,20 +444,7 @@ def main(argv):
 
     try:
         pack_value = parse_raw(pack_raw, MAX_JSON_BYTES)
-        schema_value = (
-            pack_value.get("schema") if isinstance(pack_value, dict) else None
-        )
-        is_v2 = ji64(schema_value) == 2 or (
-            isinstance(schema_value, int)
-            and not isinstance(schema_value, bool)
-            and schema_value == 2
-        )
-        if is_v2:
-            prepared_packs = prepare_v2_packs([(0, pack_value)])
-            compiled = None
-        else:
-            prepared_packs = None
-            compiled = compile_pack(pack_value)
+        prepared_packs = prepare_v2_packs([(0, pack_value)])
     except RuleError as exc:
         emit_content_error(exc.code, exc.field, exc.detail, as_json)
         return 1
@@ -489,9 +467,7 @@ def main(argv):
                 raise RuleError("invalid_json", "fixture", "fixture case must be object")
             if "fixture" not in case_value:
                 raise RuleError("invalid_json", "fixture", "missing fixture object")
-            result = simulate_case(
-                case_value, is_v2, prepared_packs, compiled, shared_overrides
-            )
+            result = simulate_case(case_value, prepared_packs, shared_overrides)
         except RuleError as exc:
             emit_content_error(exc.code, exc.field, exc.detail, as_json)
             return 1
@@ -504,7 +480,7 @@ def main(argv):
                 check_expect,
                 check_summary=True,
             )
-            write_stdout(emit_summary([record], pack_value, is_v2))
+            write_stdout(emit_summary([record], pack_value))
             if not record["ok"]:
                 return 1
             return 0
@@ -549,9 +525,7 @@ def main(argv):
             failed += 1
             continue
         try:
-            result = simulate_case(
-                case_value, is_v2, prepared_packs, compiled, shared_overrides
-            )
+            result = simulate_case(case_value, prepared_packs, shared_overrides)
         except RuleError as exc:
             record = {
                 "file": rel_name,
@@ -577,7 +551,7 @@ def main(argv):
         records.append(record)
 
     if summary:
-        write_stdout(emit_summary(records, pack_value, is_v2))
+        write_stdout(emit_summary(records, pack_value))
     else:
         output = {
             "ok": failed == 0,
