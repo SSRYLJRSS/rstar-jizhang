@@ -27,6 +27,7 @@ import 'package:rstar_flutter/src/pages/create_page.dart';
 import 'package:rstar_flutter/src/photo_store.dart';
 import 'package:rstar_flutter/src/record/model/record_models.dart';
 import 'package:rstar_flutter/src/record/widgets/record_media_section.dart';
+import 'package:rstar_flutter/src/record/widgets/record_time_row.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/widgets/date_time_wheel_picker.dart';
 
@@ -734,6 +735,11 @@ Future<void> _setRemark(WidgetTester tester, String text) async {
   await tester.tap(find.text('保存'));
   await tester.pumpAndSettle();
 }
+
+/// 时间行显示值随当前日期在「今天 / 当年 MM-dd / 跨年 yyyy-MM-dd」间切换；
+/// 用共享文案生成断言，避免测试在跨年或恰好当天时过期。
+String _timeRowLabel(int occurredMs) =>
+    recordOccurredLabel(occurredMs, const RstarStringsZh());
 
 void main() {
   testWidgets('四档切换保留金额输入且不清空', (WidgetTester tester) async {
@@ -1713,7 +1719,7 @@ void main() {
     await _pumpPage(tester, source, editId: 5);
 
     expect(find.text('时间'), findsOneWidget);
-    expect(find.text('12-01 周二 12:30'), findsOneWidget);
+    expect(find.text(_timeRowLabel(originalMs)), findsOneWidget);
     expect(find.byType(KeyPad), findsOneWidget);
 
     await _tapVisible(tester, find.text('时间'));
@@ -1755,7 +1761,7 @@ void main() {
       findsNothing,
     );
     expect(find.byType(KeyPad), findsOneWidget);
-    expect(find.text('12-01 周二 12:30'), findsOneWidget);
+    expect(find.text(_timeRowLabel(originalMs)), findsOneWidget);
 
     // 遮罩关闭：不改值，键盘恢复。
     await _tapVisible(tester, find.text('时间'));
@@ -1820,7 +1826,12 @@ void main() {
       findsNothing,
     );
     expect(find.byType(KeyPad), findsOneWidget);
-    expect(find.text('12-01 周二 13:31'), findsOneWidget);
+    expect(
+      find.text(
+        _timeRowLabel(DateTime(2026, 12, 1, 13, 31).millisecondsSinceEpoch),
+      ),
+      findsOneWidget,
+    );
 
     await _tapVisible(tester, find.text('确认'));
     final saved = source.lastSave!.occurredAtMs.toInt();
@@ -2066,7 +2077,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
-    final timeText = find.text('12-01 周二 12:30');
+    final timeText = find.text(
+      _timeRowLabel(DateTime(2026, 12, 1, 12, 30).millisecondsSinceEpoch),
+    );
     expect(timeText, findsOneWidget);
     expect(
       tester.widget<Text>(timeText).overflow,

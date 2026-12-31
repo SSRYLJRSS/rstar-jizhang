@@ -1311,6 +1311,9 @@ void main() {
       300,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('选择账本'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('选择账本'));
     await tester.pumpAndSettle();
     await tester.tap(find.text(book2.name).last);
