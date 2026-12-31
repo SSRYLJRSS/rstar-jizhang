@@ -180,6 +180,62 @@ fn inspect_duplicate_groups_categories_keys_and_descendants() {
 }
 
 #[test]
+fn inspect_used_detail_count_and_sample_children_fields() {
+    let conn = seeded();
+    let book = add_book(&conn, "计数本", false);
+    let g1 = raw_group(&conn, book, 0, "重复组", false);
+    let g2 = raw_group(&conn, book, 0, "重复组", false);
+    let c1 = raw_category(&conn, book, 0, g1, "子一", false);
+    let c2 = raw_category(&conn, book, 0, g1, "子二", false);
+    let _c3 = raw_category(&conn, book, 0, g1, "子三", false);
+    let c4 = raw_category(&conn, book, 0, g1, "子四", false);
+    let c_deleted = raw_category(&conn, book, 0, g1, "已删子", true);
+
+    let dg1 = raw_group(&conn, book, 0, "分类组甲", false);
+    let dg2 = raw_group(&conn, book, 0, "分类组乙", false);
+    let dup1 = raw_category(&conn, book, 0, dg1, "重复类", false);
+    let _dup2 = raw_category(&conn, book, 0, dg2, "重复类", false);
+
+    let add_detail = |category_id: i64, deleted: bool| {
+        DetailRepo::new(&conn)
+            .insert(&Detail {
+                book_id: book,
+                detail_type: 0,
+                time_ms: 1_000,
+                amount_cents: 100,
+                currency_id: 0,
+                currency_rate_x1000: 1000,
+                category_id: Some(category_id),
+                deleted,
+                last_update_ms: 1_000,
+                ..Default::default()
+            })
+            .unwrap();
+    };
+    add_detail(c1, false);
+    add_detail(c1, false);
+    add_detail(c1, true);
+    add_detail(c2, false);
+    add_detail(c4, false);
+    add_detail(c_deleted, false);
+    for _ in 0..5 {
+        add_detail(dup1, false);
+    }
+
+    let report = inspect_categories_on(&conn, book).unwrap();
+    let n_g1 = node_of(&report, CATEGORY_CHECK_NODE_GROUP, g1).unwrap();
+    assert_eq!(n_g1.descendant_live_count, 4);
+    assert_eq!(n_g1.used_detail_count, 4);
+    assert_eq!(n_g1.sample_children, vec!["子一", "子二", "子三"]);
+    let n_g2 = node_of(&report, CATEGORY_CHECK_NODE_GROUP, g2).unwrap();
+    assert_eq!(n_g2.used_detail_count, 0);
+    assert!(n_g2.sample_children.is_empty());
+    let n_dup1 = node_of(&report, CATEGORY_CHECK_NODE_CATEGORY, dup1).unwrap();
+    assert_eq!(n_dup1.used_detail_count, 5);
+    assert!(n_dup1.sample_children.is_empty());
+}
+
+#[test]
 fn inspect_blank_like_only_and_trim_only_rules() {
     let conn = seeded();
     let book = add_book(&conn, "空白本", false);

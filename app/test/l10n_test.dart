@@ -1157,6 +1157,17 @@ void main() {
           s.categoryCheckIssueOrphanDeleted,
       'categoryCheckIssueBookMismatch': (s) => s.categoryCheckIssueBookMismatch,
       'categoryCheckIssueTypeMismatch': (s) => s.categoryCheckIssueTypeMismatch,
+      'categoryCheckStrategyMost': (s) => s.categoryCheckStrategyMost,
+      'categoryCheckStrategyOldest': (s) => s.categoryCheckStrategyOldest,
+      'categoryCheckStrategyNewest': (s) => s.categoryCheckStrategyNewest,
+      'categoryCheckStrategyHint': (s) => s.categoryCheckStrategyHint,
+      'categoryCheckSelectAllPending': (s) => s.categoryCheckSelectAllPending,
+      'categoryCheckSuggestKeep': (s) => s.categoryCheckSuggestKeep,
+      'categoryCheckPendingCleanup': (s) => s.categoryCheckPendingCleanup,
+      'categoryCheckSetKeep': (s) => s.categoryCheckSetKeep,
+      'categoryCheckNoKeepWarning': (s) => s.categoryCheckNoKeepWarning,
+      'categoryCheckCreatedOlder': (s) => s.categoryCheckCreatedOlder,
+      'categoryCheckCreatedNewer': (s) => s.categoryCheckCreatedNewer,
     };
     for (final entry in getters.entries) {
       for (final s in <RstarStrings>[zh, en]) {
@@ -1182,6 +1193,22 @@ void main() {
       expect(s.categoryCheckDupGroupCard('DupA'), contains('DupA'));
       expect(s.categoryCheckDupCategoryCard('DupC'), contains('DupC'));
       expect(s.categoryCheckDupWith(2), contains('2'));
+      expect(s.categoryCheckConfirmRetention(1, 3, 2), contains('1'));
+      expect(s.categoryCheckConfirmRetention(1, 3, 2), contains('3'));
+      expect(s.categoryCheckConfirmRetention(1, 3, 2), contains('2'));
+      expect(s.categoryCheckUsedDetails(7), contains('7'));
+      expect(
+        s.categoryCheckSampleChildren(<String>['A', 'B'], false),
+        contains('A'),
+      );
+      expect(
+        s.categoryCheckSampleChildren(<String>['A', 'B'], false),
+        contains('B'),
+      );
+      expect(
+        s.categoryCheckSampleChildren(<String>['A', 'B'], true),
+        contains('B'),
+      );
     }
     expect(zh.categoryCheckStorageReadonly, '存储账本只读/已删除');
     expect(zh.categoryCheckBookMismatchManual, '跨账本归属异常：需手工/专项迁移修复，不在本卡删除');
@@ -1191,6 +1218,27 @@ void main() {
     );
     expect(zh.categoryCheckClean, '分类状态良好，未发现问题');
     expect(zh.categoryCheckConfirmTitle, '删除所选分类？');
+    expect(zh.categoryCheckParentGroup('GroupA'), '所属大类：GroupA');
+    expect(en.categoryCheckParentGroup('GroupA'), 'Category group: GroupA');
+    expect(zh.categoryCheckSelectAllPending, '全选待删');
+    expect(en.categoryCheckSelectAllPending, 'Select all to delete');
+    expect(zh.categoryCheckSuggestKeep, '建议保留');
+    expect(zh.categoryCheckPendingCleanup, '待清理');
+    expect(zh.categoryCheckSetKeep, '设为保留');
+    expect(zh.categoryCheckNoKeepWarning, '该组无保留项，将全部软删');
+    expect(
+      zh.categoryCheckConfirmRetention(2, 4, 1),
+      '将保留 2 个、软删 4 个重复项（含级联子类 1 个）、历史账单不受影响',
+    );
+    expect(zh.categoryCheckUsedDetails(1), '关联 1 笔账单');
+    expect(
+      zh.categoryCheckSampleChildren(<String>['子一', '子二', '子三'], true),
+      '含：子一、子二、子三 等',
+    );
+    expect(
+      zh.categoryCheckSampleChildren(<String>['子一', '子二'], false),
+      '含：子一、子二',
+    );
     expect(zh.categoryCheckStale, contains('重新检查'));
     expect(en.categoryCheckStale.toLowerCase(), contains('recheck'));
     expect(

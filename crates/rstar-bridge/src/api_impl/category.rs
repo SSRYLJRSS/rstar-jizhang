@@ -489,6 +489,8 @@ pub(crate) fn inspect_categories_on(
                 issues: n.issues,
                 duplicate_group_key: n.duplicate_group_key,
                 descendant_live_count: n.descendant_live_count,
+                used_detail_count: n.used_detail_count,
+                sample_children: n.sample_children,
                 deletable: n.deletable,
             })
             .collect(),

@@ -1,6 +1,7 @@
 // 分类检查结果 Sheet 回归（Item 74）：加载/空/错误重试、类型筛选与计数、
-// 多问题单节点、跨账本不可选、只读 scope、全选当前筛选/清空/切换保留、
-// 确认文案与级联去重、删除成功刷新提示、失败保留选择与只读错误映射、320dp 英文字号放大。
+// 多问题单节点、跨账本不可选、只读 scope、智能保留三策略/设为保留/全选待删/0 保留警告、
+// 关联账单与子类预览展示、懒加载、确认文案与级联去重、删除后关闭才通知父页、
+// 失败保留选择与只读错误映射、320dp 英文字号放大。
 
 import 'dart:async';
 
@@ -23,6 +24,8 @@ CategoryCheckNodeDto _node({
   List<int> issues = const <int>[],
   String? duplicateGroupKey,
   int descendantLiveCount = 0,
+  int usedDetailCount = 0,
+  List<String> sampleChildren = const <String>[],
   bool deletable = true,
   int storedBookId = 1,
   int storedDetailType = 0,
@@ -42,6 +45,8 @@ CategoryCheckNodeDto _node({
     issues: Int64List.fromList(issues),
     duplicateGroupKey: duplicateGroupKey,
     descendantLiveCount: descendantLiveCount,
+    usedDetailCount: usedDetailCount,
+    sampleChildren: sampleChildren,
     deletable: deletable,
   );
 }
@@ -142,7 +147,7 @@ void main() {
     expect(find.text('异常项'), findsOneWidget);
   });
 
-  testWidgets('类型筛选计数、全选当前筛选跳过不可删、清空与切换筛选保留选择', (tester) async {
+  testWidgets('类型筛选计数、全选待删跳过保留项与不可删、清空与切换筛选保留选择', (tester) async {
     const String groupKey = 'group:1:0:G';
     const String catKey = 'cat:1:0:C';
     final report = _report(<CategoryCheckNodeDto>[
@@ -205,15 +210,49 @@ void main() {
     expect(find.text('系统'), findsOneWidget);
     expect(find.text('涉及 5 个节点，共 6 项问题'), findsOneWidget);
     expect(find.textContaining('重复一级组「重复组」'), findsOneWidget);
-    expect(find.text('已选 0 项（按节点去重）'), findsOneWidget);
+    expect(find.text('保留内容最多'), findsOneWidget);
+    // 默认智能保留：组 10（内容多）、分类 101（id 较小）；只有可删的
+    // 非保留项 11 默认勾选，异常项 201 不默认勾选。
+    expect(find.text('已选 1 项（按节点去重）'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('categoryCheck.keepBadge-0-10')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('categoryCheck.pendingBadge-0-11')),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<Checkbox>(
+            find.byKey(const ValueKey<String>('categoryCheck.check-0-10')),
+          )
+          .value,
+      isFalse,
+    );
+    expect(
+      tester
+          .widget<Checkbox>(
+            find.byKey(const ValueKey<String>('categoryCheck.check-0-11')),
+          )
+          .value,
+      isTrue,
+    );
+    expect(
+      tester
+          .widget<Checkbox>(
+            find.byKey(const ValueKey<String>('categoryCheck.check-1-101')),
+          )
+          .value,
+      isFalse,
+    );
     expect(
       tester
           .widget<FilledButton>(
             find.byKey(const ValueKey<String>('categoryCheck.delete')),
           )
           .onPressed,
-      isNull,
-      reason: '已选 0 时删除按钮禁用',
+      isNotNull,
     );
 
     // 切到支出筛选：只看支出节点，汇总按筛选后节点/问题计数。
@@ -224,12 +263,12 @@ void main() {
     expect(find.text('收入异常'), findsNothing);
     expect(find.text('涉及 4 个节点，共 5 项问题'), findsOneWidget);
 
-    // 全选当前筛选：跳过不可删除的 102。
+    // 全选待删：跳过保留项 10/101 与不可删除的 102，只勾非保留可删项 11。
     await tester.tap(
       find.byKey(const ValueKey<String>('categoryCheck.selectAll')),
     );
     await tester.pumpAndSettle();
-    expect(find.text('已选 3 项（按节点去重）'), findsOneWidget);
+    expect(find.text('已选 1 项（按节点去重）'), findsOneWidget);
     expect(
       tester
           .widget<Checkbox>(
@@ -252,7 +291,15 @@ void main() {
             find.byKey(const ValueKey<String>('categoryCheck.check-0-10')),
           )
           .value,
-      isTrue,
+      isFalse,
+    );
+    expect(
+      tester
+          .widget<Checkbox>(
+            find.byKey(const ValueKey<String>('categoryCheck.check-1-101')),
+          )
+          .value,
+      isFalse,
     );
 
     // 切换筛选保留已选，全局计数不丢。
@@ -262,7 +309,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('收入异常'), findsOneWidget);
     expect(find.text('重复组'), findsNothing);
-    expect(find.text('已选 3 项（按节点去重）'), findsOneWidget);
+    expect(find.text('已选 1 项（按节点去重）'), findsOneWidget);
     expect(find.text('涉及 1 个节点，共 1 项问题'), findsOneWidget);
 
     // 收入筛选全选只增加当前筛选下的可删节点。
@@ -270,7 +317,7 @@ void main() {
       find.byKey(const ValueKey<String>('categoryCheck.selectAll')),
     );
     await tester.pumpAndSettle();
-    expect(find.text('已选 4 项（按节点去重）'), findsOneWidget);
+    expect(find.text('已选 2 项（按节点去重）'), findsOneWidget);
 
     // 清空清掉所有筛选下选择。
     await tester.tap(
@@ -360,24 +407,68 @@ void main() {
       _host(CategoryCheckSheet(scopeBookId: 1, load: (_) async => report)),
     );
     await tester.pumpAndSettle();
+    final scrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey<String>('categoryCheck.list')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
 
+    // 聚类卡默认智能保留：401（id 较小）建议保留，402 默认勾选；401/501 不可删。
     expect(find.text('跨账本归属异常：需手工/专项迁移修复，不在本卡删除'), findsOneWidget);
-    expect(find.text('含其它存储账本子分类，不可删除'), findsOneWidget);
-    expect(find.text('连带 1 个二级分类'), findsOneWidget);
     final check401 = tester.widget<Checkbox>(
       find.byKey(const ValueKey<String>('categoryCheck.check-1-401')),
     );
     final check402 = tester.widget<Checkbox>(
       find.byKey(const ValueKey<String>('categoryCheck.check-1-402')),
     );
-    final check501 = tester.widget<Checkbox>(
-      find.byKey(const ValueKey<String>('categoryCheck.check-0-501')),
-    );
     expect(check401.onChanged, isNull);
     expect(check402.onChanged, isNotNull);
-    expect(check501.onChanged, isNull);
+    // 默认智能保留：401（id 较小）为建议保留项，402 默认勾选。
+    expect(find.text('已选 1 项（按节点去重）'), findsOneWidget);
+    expect(check402.value, isTrue);
+    expect(
+      find.byKey(const ValueKey<String>('categoryCheck.keepBadge-1-401')),
+      findsOneWidget,
+    );
 
-    // 点不可勾选行不改变选择。
+    // 懒加载下滚动到异常项卡：组含跨账本子分类不可删并展示原因。
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey<String>('categoryCheck.check-0-501')),
+      100,
+      scrollable: scrollable,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('含其它存储账本子分类，不可删除'), findsOneWidget);
+    expect(find.text('连带 1 个二级分类'), findsOneWidget);
+    expect(
+      tester
+          .widget<Checkbox>(
+            find.byKey(const ValueKey<String>('categoryCheck.check-0-501')),
+          )
+          .onChanged,
+      isNull,
+    );
+
+    // 回到顶部清空后，点不可勾选行不改变选择。
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey<String>('categoryCheck.clearSelection')),
+      -100,
+      scrollable: scrollable,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categoryCheck.clearSelection')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('已选 0 项（按节点去重）'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey<String>('categoryCheck.node-1-401')),
+      100,
+      scrollable: scrollable,
+    );
+    await tester.pumpAndSettle();
     await tester.tap(
       find.byKey(const ValueKey<String>('categoryCheck.node-1-401')),
       warnIfMissed: false,
@@ -385,12 +476,24 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('已选 0 项（按节点去重）'), findsOneWidget);
 
-    // 全选当前筛选跳过书签不匹配/含跨账本子分类的不可删节点。
+    // 全选待删跳过书签不匹配/含跨账本子分类的不可删节点与保留项。
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey<String>('categoryCheck.selectAll')),
+      -100,
+      scrollable: scrollable,
+    );
+    await tester.pumpAndSettle();
     await tester.tap(
       find.byKey(const ValueKey<String>('categoryCheck.selectAll')),
     );
     await tester.pumpAndSettle();
     expect(find.text('已选 1 项（按节点去重）'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey<String>('categoryCheck.check-1-402')),
+      100,
+      scrollable: scrollable,
+    );
+    await tester.pumpAndSettle();
     expect(
       tester
           .widget<Checkbox>(
@@ -617,6 +720,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // 先清掉默认勾选的 802，保留 801/811/812 的级联计数场景。
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categoryCheck.clearSelection')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('已选 0 项（按节点去重）'), findsOneWidget);
+
     await tester.ensureVisible(
       find.byKey(const ValueKey<String>('categoryCheck.check-0-801')),
     );
@@ -659,6 +769,11 @@ void main() {
     expect(bodyText, contains('回收站中组与其子分类需分别恢复'));
     expect(bodyText, contains('孤儿分类恢复后若父组仍已删除或不存在'));
     expect(bodyText, contains('归属异常且存储于其它账本的项不支持在此删除，不参与本批操作'));
+    expect(
+      find.byKey(const ValueKey<String>('categoryCheck.confirmRetention')),
+      findsOneWidget,
+    );
+    expect(bodyText, contains('将保留 1 个、软删 4 个重复项（含级联子类 2 个）、历史账单不受影响'));
 
     await tester.tap(
       find.byKey(const ValueKey<String>('categoryCheck.confirmDelete')),
@@ -673,7 +788,7 @@ void main() {
       811,
       812,
     ]);
-    expect(onDeletedCalls, 1);
+    expect(onDeletedCalls, 0, reason: '删除成功只刷新 Sheet，不立即通知父页');
     expect(loadCalls, 2);
     expect(find.text('已删除 4 个分类，剩余 2 项问题'), findsOneWidget);
     expect(
@@ -685,6 +800,11 @@ void main() {
       findsNothing,
     );
     expect(find.text('已选 0 项（按节点去重）'), findsOneWidget);
+
+    // 关闭 Sheet 时才向父页通知一次。
+    await tester.pumpWidget(_host(const SizedBox()));
+    await tester.pumpAndSettle();
+    expect(onDeletedCalls, 1);
   });
 
   testWidgets('删除失败保留选择与列表，并映射只读/通用错误', (tester) async {
@@ -867,6 +987,7 @@ void main() {
     final groupRow = rowSemantics(0, 1001);
     final groupLabel = groupRow.properties.label ?? '';
     expect(groupLabel, contains('重复组'));
+    expect(groupLabel, contains('建议保留'));
     expect(groupLabel, contains('一级组重名'));
     expect(groupLabel, contains('未选中'));
     expect(groupLabel, isNot(contains('跨账本归属异常')));
@@ -882,10 +1003,12 @@ void main() {
     final selectedRow = rowSemantics(0, 1001);
     expect(selectedRow.properties.checked, isTrue);
     expect(selectedRow.properties.label, contains('已选中'));
+    expect(selectedRow.properties.label, isNot(contains('建议保留')));
 
     final mismatchRow = rowSemantics(1, 1002);
     final mismatchLabel = mismatchRow.properties.label ?? '';
     expect(mismatchLabel, contains('跨本重复类'));
+    expect(mismatchLabel, contains('建议保留'));
     expect(mismatchLabel, contains('分类重名'));
     expect(mismatchLabel, contains('未选中'));
     expect(mismatchLabel, contains('跨账本归属异常：需手工/专项迁移修复，不在本卡删除'));
@@ -894,8 +1017,561 @@ void main() {
     expect(mismatchRow.properties.onTap, isNull);
 
     // 整行只有一个带标签的语义节点（复选框不再拆出无标签焦点）。
-    expect(find.bySemanticsLabel('重复组 连带 2 个二级分类 一级组重名 已选中'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel('重复组 连带 2 个二级分类 关联 0 笔账单 一级组重名 已选中'),
+      findsOneWidget,
+    );
     handle.dispose();
+  });
+
+  testWidgets('智能保留三策略：内容最多（默认）/最早/最新，切换策略重置默认勾选', (tester) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(400, 1600);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const String groupKey = 'group:1:0:G1';
+    const String catKey = 'cat:1:0:C1';
+    const String catKey2 = 'cat:1:0:C2';
+    final report = _report(<CategoryCheckNodeDto>[
+      _node(
+        id: 10,
+        kind: 0,
+        name: '组A',
+        issues: <int>[1],
+        duplicateGroupKey: groupKey,
+        descendantLiveCount: 5,
+        deletable: true,
+      ),
+      _node(
+        id: 20,
+        kind: 0,
+        name: '组A',
+        issues: <int>[1],
+        duplicateGroupKey: groupKey,
+        descendantLiveCount: 1,
+        usedDetailCount: 3,
+        deletable: true,
+      ),
+      _node(
+        id: 30,
+        kind: 0,
+        name: '组A',
+        issues: <int>[1],
+        duplicateGroupKey: groupKey,
+        deletable: true,
+      ),
+      _node(
+        id: 101,
+        name: '类X',
+        parentGroupId: 10,
+        parentGroupName: '组A',
+        issues: <int>[2],
+        duplicateGroupKey: catKey,
+        deletable: true,
+      ),
+      _node(
+        id: 102,
+        name: '类X',
+        parentGroupId: 10,
+        parentGroupName: '组A',
+        issues: <int>[2],
+        duplicateGroupKey: catKey,
+        deletable: true,
+      ),
+      _node(
+        id: 201,
+        name: '类Y',
+        parentGroupId: 10,
+        parentGroupName: '组A',
+        issues: <int>[2],
+        duplicateGroupKey: catKey2,
+        descendantLiveCount: 2,
+        deletable: true,
+      ),
+      _node(
+        id: 202,
+        name: '类Y',
+        parentGroupId: 10,
+        parentGroupName: '组A',
+        issues: <int>[2],
+        duplicateGroupKey: catKey2,
+        descendantLiveCount: 7,
+        deletable: true,
+      ),
+    ]);
+    await tester.pumpWidget(
+      _host(
+        CategoryCheckSheet(scopeBookId: 1, load: (_) async => report),
+        size: const Size(400, 1600),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    bool checked(int kind, int id) =>
+        tester
+            .widget<Checkbox>(
+              find.byKey(ValueKey<String>('categoryCheck.check-$kind-$id')),
+            )
+            .value ??
+        false;
+    bool hasKey(String key) =>
+        find.byKey(ValueKey<String>(key)).evaluate().isNotEmpty;
+
+    // 默认内容最多：20 关联账单最多；101 平手取 id 较小；202 子类更多胜出。
+    expect(find.text('已选 4 项（按节点去重）'), findsOneWidget);
+    expect(hasKey('categoryCheck.keepBadge-0-20'), isTrue);
+    expect(checked(0, 10), isTrue);
+    expect(checked(0, 20), isFalse);
+    expect(checked(0, 30), isTrue);
+    expect(hasKey('categoryCheck.keepBadge-1-101'), isTrue);
+    expect(checked(1, 101), isFalse);
+    expect(checked(1, 102), isTrue);
+    expect(hasKey('categoryCheck.keepBadge-1-202'), isTrue);
+    expect(checked(1, 201), isTrue);
+    expect(checked(1, 202), isFalse);
+    expect(find.text('创建较早'), findsNWidgets(3));
+    expect(find.text('创建较新'), findsNWidgets(3));
+
+    // 手动改动选择后切策略：按新策略重算保留项并重置默认勾选。
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categoryCheck.check-0-10')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('已选 3 项（按节点去重）'), findsOneWidget);
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categoryCheck.strategy-oldest')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<ChoiceChip>(
+            find.byKey(const ValueKey<String>('categoryCheck.strategy-oldest')),
+          )
+          .selected,
+      isTrue,
+    );
+    expect(checked(0, 10), isFalse);
+    expect(checked(0, 20), isTrue);
+    expect(checked(0, 30), isTrue);
+    expect(hasKey('categoryCheck.keepBadge-0-10'), isTrue);
+    expect(hasKey('categoryCheck.keepBadge-0-20'), isFalse);
+    expect(checked(1, 101), isFalse);
+    expect(checked(1, 102), isTrue);
+    expect(checked(1, 201), isFalse);
+    expect(checked(1, 202), isTrue);
+    expect(find.text('已选 4 项（按节点去重）'), findsOneWidget);
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categoryCheck.strategy-newest')),
+    );
+    await tester.pumpAndSettle();
+    expect(checked(0, 30), isFalse);
+    expect(checked(0, 10), isTrue);
+    expect(checked(0, 20), isTrue);
+    expect(checked(1, 102), isFalse);
+    expect(checked(1, 101), isTrue);
+    expect(checked(1, 202), isFalse);
+    expect(checked(1, 201), isTrue);
+    expect(hasKey('categoryCheck.keepBadge-0-30'), isTrue);
+    expect(hasKey('categoryCheck.keepBadge-1-102'), isTrue);
+    expect(hasKey('categoryCheck.keepBadge-1-202'), isTrue);
+    expect(find.text('已选 4 项（按节点去重）'), findsOneWidget);
+  });
+
+  testWidgets('设为保留互换、全选待删跳过保留项与 0 保留警告', (tester) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(400, 1200);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const String groupKey = 'group:1:0:G';
+    final report = _report(<CategoryCheckNodeDto>[
+      _node(
+        id: 10,
+        kind: 0,
+        name: '组',
+        issues: <int>[1],
+        duplicateGroupKey: groupKey,
+        usedDetailCount: 5,
+        deletable: true,
+      ),
+      _node(
+        id: 20,
+        kind: 0,
+        name: '组',
+        issues: <int>[1],
+        duplicateGroupKey: groupKey,
+        deletable: true,
+      ),
+      _node(
+        id: 30,
+        kind: 0,
+        name: '组',
+        issues: <int>[1],
+        duplicateGroupKey: groupKey,
+        deletable: true,
+      ),
+    ]);
+    await tester.pumpWidget(
+      _host(
+        CategoryCheckSheet(scopeBookId: 1, load: (_) async => report),
+        size: const Size(400, 1200),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    bool checked(int id) =>
+        tester
+            .widget<Checkbox>(
+              find.byKey(ValueKey<String>('categoryCheck.check-0-$id')),
+            )
+            .value ??
+        false;
+    expect(checked(10), isFalse);
+    expect(checked(20), isTrue);
+    expect(checked(30), isTrue);
+    expect(
+      find.byKey(const ValueKey<String>('categoryCheck.setKeep-0-10')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('categoryCheck.setKeep-0-20')),
+      findsOneWidget,
+    );
+    expect(find.text('已选 2 项（按节点去重）'), findsOneWidget);
+
+    // 设为保留：20 取消勾选，旧保留 10 可删而加入选择。
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categoryCheck.setKeep-0-20')),
+    );
+    await tester.pumpAndSettle();
+    expect(checked(10), isTrue);
+    expect(checked(20), isFalse);
+    expect(checked(30), isTrue);
+    expect(
+      find.byKey(const ValueKey<String>('categoryCheck.keepBadge-0-20')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('categoryCheck.keepBadge-0-10')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('categoryCheck.pendingBadge-0-10')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(
+        const ValueKey<String>('categoryCheck.noKeepWarning-$groupKey'),
+      ),
+      findsNothing,
+    );
+    expect(find.text('已选 2 项（按节点去重）'), findsOneWidget);
+
+    // 再手动勾选保留项 → 整组全勾，组顶部橙色警告。
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categoryCheck.check-0-20')),
+    );
+    await tester.pumpAndSettle();
+    expect(checked(20), isTrue);
+    expect(
+      find.byKey(
+        const ValueKey<String>('categoryCheck.noKeepWarning-$groupKey'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('该组无保留项，将全部软删'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('categoryCheck.keepBadge-0-20')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('categoryCheck.pendingBadge-0-20')),
+      findsOneWidget,
+    );
+    expect(find.text('已选 3 项（按节点去重）'), findsOneWidget);
+
+    // 对已勾选的保留项点设为保留：恢复保留并取消勾选，警告消失。
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categoryCheck.setKeep-0-20')),
+    );
+    await tester.pumpAndSettle();
+    expect(checked(20), isFalse);
+    expect(
+      find.byKey(
+        const ValueKey<String>('categoryCheck.noKeepWarning-$groupKey'),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('categoryCheck.keepBadge-0-20')),
+      findsOneWidget,
+    );
+    expect(find.text('已选 2 项（按节点去重）'), findsOneWidget);
+
+    // 0 保留时点全选待删：只勾非保留可删项并跳过保留项。
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categoryCheck.check-0-20')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(
+        const ValueKey<String>('categoryCheck.noKeepWarning-$groupKey'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categoryCheck.selectAll')),
+    );
+    await tester.pumpAndSettle();
+    expect(checked(20), isFalse);
+    expect(checked(10), isTrue);
+    expect(checked(30), isTrue);
+    expect(
+      find.byKey(
+        const ValueKey<String>('categoryCheck.noKeepWarning-$groupKey'),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('categoryCheck.keepBadge-0-20')),
+      findsOneWidget,
+    );
+    expect(find.text('已选 2 项（按节点去重）'), findsOneWidget);
+  });
+
+  testWidgets('卡片展示关联账单、子类预览、所属大类与相对创建时间，移除冗余重名芯片', (tester) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(400, 1400);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const String groupKey = 'group:1:0:G1';
+    const String catKey = 'cat:1:0:C1';
+    final report = _report(<CategoryCheckNodeDto>[
+      _node(
+        id: 10,
+        kind: 0,
+        name: '餐饮',
+        issues: <int>[1],
+        duplicateGroupKey: groupKey,
+        usedDetailCount: 7,
+        sampleChildren: <String>['早餐', '午餐', '晚餐'],
+        descendantLiveCount: 5,
+        deletable: true,
+      ),
+      _node(
+        id: 20,
+        kind: 0,
+        name: '餐饮',
+        issues: <int>[1],
+        duplicateGroupKey: groupKey,
+        usedDetailCount: 2,
+        sampleChildren: <String>['早餐', '午餐'],
+        descendantLiveCount: 2,
+        deletable: true,
+      ),
+      _node(
+        id: 101,
+        name: '火锅',
+        parentGroupId: 10,
+        parentGroupName: '餐饮',
+        issues: <int>[2],
+        duplicateGroupKey: catKey,
+        usedDetailCount: 1,
+        deletable: true,
+      ),
+      _node(
+        id: 102,
+        name: '火锅',
+        parentGroupId: 10,
+        parentGroupName: '餐饮',
+        issues: <int>[2],
+        duplicateGroupKey: catKey,
+        deletable: true,
+      ),
+    ]);
+    await tester.pumpWidget(
+      _host(
+        CategoryCheckSheet(scopeBookId: 1, load: (_) async => report),
+        size: const Size(400, 1400),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('关联 7 笔账单'), findsOneWidget);
+    expect(find.text('关联 2 笔账单'), findsOneWidget);
+    expect(find.text('关联 1 笔账单'), findsOneWidget);
+    expect(find.text('关联 0 笔账单'), findsOneWidget);
+    expect(find.text('含：早餐、午餐、晚餐 等'), findsOneWidget);
+    expect(find.text('含：早餐、午餐'), findsOneWidget);
+    expect(find.text('连带 5 个二级分类'), findsOneWidget);
+    expect(find.text('连带 2 个二级分类'), findsOneWidget);
+    expect(find.text('所属大类：餐饮'), findsNWidgets(2));
+    expect(find.text('创建较早'), findsNWidgets(2));
+    expect(find.text('创建较新'), findsNWidgets(2));
+    expect(find.textContaining('与另'), findsNothing);
+    expect(find.text('一级组重名'), findsNothing);
+    expect(find.text('分类重名'), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('categoryCheck.keepBadge-0-10')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('categoryCheck.keepBadge-1-101')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('大列表懒加载：93 个重复节点只构建可视项，滚动后可操作末项', (tester) async {
+    final nodes = <CategoryCheckNodeDto>[
+      for (var cluster = 0; cluster < 31; cluster++)
+        for (var member = 0; member < 3; member++)
+          _node(
+            id: 1000 + cluster * 10 + member,
+            kind: 0,
+            name: '重名$cluster',
+            issues: <int>[1],
+            duplicateGroupKey: 'group:1:0:G$cluster',
+            usedDetailCount: member,
+            deletable: true,
+          ),
+    ];
+    final report = _report(nodes);
+    await tester.pumpWidget(
+      _host(CategoryCheckSheet(scopeBookId: 1, load: (_) async => report)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('全部 93'), findsOneWidget);
+    expect(find.text('涉及 93 个节点，共 93 项问题'), findsOneWidget);
+    expect(find.text('已选 62 项（按节点去重）'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('categoryCheck.node-0-1302')),
+      findsNothing,
+    );
+    expect(find.byType(Checkbox).evaluate().length, lessThan(93));
+    expect(tester.takeException(), isNull);
+
+    // 勾掉首项不触发全量重建/异常。
+    await tester.tap(
+      find.byKey(const ValueKey<String>('categoryCheck.check-0-1000')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('已选 61 项（按节点去重）'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // 滚动到末尾才构建最后一个聚类/节点。
+    final scrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey<String>('categoryCheck.list')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey<String>('categoryCheck.node-0-1302')),
+      600,
+      scrollable: scrollable,
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('categoryCheck.node-0-1302')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('重复一级组「重名30」'), findsOneWidget);
+    expect(find.text('已选 61 项（按节点去重）'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('连续两次删除只刷新 Sheet，关闭时 onDeleted 仅触发一次', (tester) async {
+    final first = _report(<CategoryCheckNodeDto>[
+      _node(
+        id: 10,
+        kind: 0,
+        name: '组一',
+        issues: <int>[1],
+        duplicateGroupKey: 'group:1:0:G1',
+        usedDetailCount: 1,
+        deletable: true,
+      ),
+      _node(
+        id: 11,
+        kind: 0,
+        name: '组一',
+        issues: <int>[1],
+        duplicateGroupKey: 'group:1:0:G1',
+        deletable: true,
+      ),
+    ]);
+    final second = _report(<CategoryCheckNodeDto>[
+      _node(
+        id: 20,
+        kind: 0,
+        name: '组二',
+        issues: <int>[1],
+        duplicateGroupKey: 'group:1:0:G2',
+        usedDetailCount: 1,
+        deletable: true,
+      ),
+      _node(
+        id: 21,
+        kind: 0,
+        name: '组二',
+        issues: <int>[1],
+        duplicateGroupKey: 'group:1:0:G2',
+        deletable: true,
+      ),
+    ]);
+    final third = _report(<CategoryCheckNodeDto>[]);
+    var loadCalls = 0;
+    var cleanupCalls = 0;
+    var onDeletedCalls = 0;
+    await tester.pumpWidget(
+      _host(
+        CategoryCheckSheet(
+          scopeBookId: 1,
+          load: (_) async {
+            loadCalls += 1;
+            return switch (loadCalls) {
+              1 => first,
+              2 => second,
+              _ => third,
+            };
+          },
+          cleanup: (CategoryCleanupRequestDto request) async {
+            cleanupCalls += 1;
+            return _result(
+              groupIds: request.groupIds.map((e) => e.toInt()).toList(),
+            );
+          },
+          onDeleted: () => onDeletedCalls += 1,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(loadCalls, 1);
+    expect(onDeletedCalls, 0);
+
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(
+        find.byKey(const ValueKey<String>('categoryCheck.delete')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey<String>('categoryCheck.confirmDelete')),
+      );
+      await tester.pumpAndSettle();
+      expect(cleanupCalls, i + 1);
+      expect(loadCalls, i + 2);
+      expect(onDeletedCalls, 0, reason: '删除后只刷新 Sheet，通知父页延后到关闭');
+    }
+    expect(find.text('分类状态良好，未发现问题'), findsOneWidget);
+
+    await tester.pumpWidget(_host(const SizedBox()));
+    await tester.pumpAndSettle();
+    expect(onDeletedCalls, 1);
+    await tester.pumpWidget(_host(const SizedBox()));
+    await tester.pumpAndSettle();
+    expect(onDeletedCalls, 1, reason: 'onDeleted 只触发一次');
   });
 
   for (final scenario
@@ -905,7 +1581,7 @@ void main() {
           String title,
           String scope,
           String delete0,
-          String delete3,
+          String delete2,
           String confirmTitle,
         })
       >[
@@ -914,7 +1590,7 @@ void main() {
           title: '检查分类',
           scope: '当前账本 · 全部类型',
           delete0: '删除所选（0）',
-          delete3: '删除所选（3）',
+          delete2: '删除所选（2）',
           confirmTitle: '删除所选分类？',
         ),
         (
@@ -922,7 +1598,7 @@ void main() {
           title: 'Check categories',
           scope: 'Current book · All types',
           delete0: 'Delete selected (0)',
-          delete3: 'Delete selected (3)',
+          delete2: 'Delete selected (2)',
           confirmTitle: 'Delete selected categories?',
         ),
       ]) {
@@ -992,20 +1668,21 @@ void main() {
         final selectAll = find.byKey(
           const ValueKey<String>('categoryCheck.selectAll'),
         );
-        if (selectAll.evaluate().isEmpty) {
-          await tester.drag(
-            find.byKey(const ValueKey<String>('categoryCheck.list')),
-            const Offset(0, -200),
-          );
-          await tester.pumpAndSettle();
-        } else {
-          await tester.ensureVisible(selectAll);
-          await tester.pumpAndSettle();
-        }
+        await tester.scrollUntilVisible(
+          selectAll,
+          150,
+          scrollable: find
+              .descendant(
+                of: find.byKey(const ValueKey<String>('categoryCheck.list')),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        await tester.pumpAndSettle();
         await tester.tap(selectAll);
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        expect(find.text(scenario.delete3), findsOneWidget);
+        expect(find.text(scenario.delete2), findsOneWidget);
 
         await tester.tap(
           find.byKey(const ValueKey<String>('categoryCheck.delete')),

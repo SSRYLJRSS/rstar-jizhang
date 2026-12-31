@@ -9279,8 +9279,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CategoryCheckNodeDto dco_decode_category_check_node_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 15)
-      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
+    if (arr.length != 17)
+      throw Exception('unexpected arr length: expect 17 but see ${arr.length}');
     return CategoryCheckNodeDto(
       nodeKind: dco_decode_i_64(arr[0]),
       id: dco_decode_i_64(arr[1]),
@@ -9296,7 +9296,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       issues: dco_decode_list_prim_i_64_strict(arr[11]),
       duplicateGroupKey: dco_decode_opt_String(arr[12]),
       descendantLiveCount: dco_decode_i_64(arr[13]),
-      deletable: dco_decode_bool(arr[14]),
+      usedDetailCount: dco_decode_i_64(arr[14]),
+      sampleChildren: dco_decode_list_String(arr[15]),
+      deletable: dco_decode_bool(arr[16]),
     );
   }
 
@@ -13157,6 +13159,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_issues = sse_decode_list_prim_i_64_strict(deserializer);
     var var_duplicateGroupKey = sse_decode_opt_String(deserializer);
     var var_descendantLiveCount = sse_decode_i_64(deserializer);
+    var var_usedDetailCount = sse_decode_i_64(deserializer);
+    var var_sampleChildren = sse_decode_list_String(deserializer);
     var var_deletable = sse_decode_bool(deserializer);
     return CategoryCheckNodeDto(
       nodeKind: var_nodeKind,
@@ -13173,6 +13177,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       issues: var_issues,
       duplicateGroupKey: var_duplicateGroupKey,
       descendantLiveCount: var_descendantLiveCount,
+      usedDetailCount: var_usedDetailCount,
+      sampleChildren: var_sampleChildren,
       deletable: var_deletable,
     );
   }
@@ -18030,6 +18036,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_prim_i_64_strict(self.issues, serializer);
     sse_encode_opt_String(self.duplicateGroupKey, serializer);
     sse_encode_i_64(self.descendantLiveCount, serializer);
+    sse_encode_i_64(self.usedDetailCount, serializer);
+    sse_encode_list_String(self.sampleChildren, serializer);
     sse_encode_bool(self.deletable, serializer);
   }
 

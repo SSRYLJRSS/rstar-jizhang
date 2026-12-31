@@ -1351,6 +1351,10 @@ pub struct CategoryCheckNodeDto {
     pub duplicate_group_key: Option<String>,
     /// 一级组：其下 live 二级分类数；二级分类为 0
     pub descendant_live_count: i64,
+    /// 关联未软删明细笔数；一级组为其下 live 二级分类合计，二级分类为自身引用数
+    pub used_detail_count: i64,
+    /// 一级组前 3 个 live 二级分类名称（按 id 升序）；二级分类为空
+    pub sample_children: Vec<String>,
     /// 当前作用域下是否可被批量删除
     pub deletable: bool,
 }

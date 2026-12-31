@@ -126,6 +126,10 @@ pub struct CategoryCheckNode {
     pub duplicate_group_key: Option<String>,
     /// 一级组：其下 live 二级分类数；二级分类为 0
     pub descendant_live_count: i64,
+    /// 关联未软删明细笔数；一级组为其下 live 二级分类合计，二级分类为自身引用数
+    pub used_detail_count: i64,
+    /// 一级组前 3 个 live 二级分类名称（按 id 升序）；二级分类为空
+    pub sample_children: Vec<String>,
     /// 当前作用域下是否可被批量删除
     pub deletable: bool,
 }
@@ -933,9 +937,12 @@ impl<'a> CategoryRepo<'a> {
 
         // 与 inspect_check 共用的唯一问题判定入口：检查后被并发改名/换父组/
         // 软删/跨账本修改的节点，按其当前状态重新判定。
+        // 删除二次校验不依赖明细引用数，避免在写事务内多跑一次分组统计。
+        let no_detail_counts: HashMap<i64, i64> = HashMap::new();
         let report = evaluate_category_check(
             &all_groups,
             &all_live_categories,
+            &no_detail_counts,
             scope_book_id,
             scope_writable,
         )?;
@@ -1077,6 +1084,22 @@ fn load_all_live_categories(conn: &Connection) -> Result<Vec<Category>, StorageE
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
+/// 单条 `GROUP BY category_id` 走 `idx_details_category`，统计未软删明细对每个二级分类的引用数。
+fn load_category_detail_counts(conn: &Connection) -> Result<HashMap<i64, i64>, StorageError> {
+    let mut stmt = conn.prepare(
+        "SELECT category_id, COUNT(*) FROM details
+         WHERE category_id IS NOT NULL AND deleted = 0
+         GROUP BY category_id",
+    )?;
+    let rows = stmt.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?;
+    let mut counts = HashMap::new();
+    for row in rows {
+        let (category_id, count) = row?;
+        counts.insert(category_id, count);
+    }
+    Ok(counts)
+}
+
 fn is_blank_like(name: &str) -> bool {
     name.chars().all(|c| {
         c.is_whitespace() || matches!(c, '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}')
@@ -1142,9 +1165,11 @@ fn inspect_check_inner(
         }
     });
     let all_categories_live = load_all_live_categories(conn)?;
+    let detail_counts = load_category_detail_counts(conn)?;
     evaluate_category_check(
         &all_groups,
         &all_categories_live,
+        &detail_counts,
         scope_book_id,
         scope_writable,
     )
@@ -1155,6 +1180,7 @@ fn inspect_check_inner(
 fn evaluate_category_check(
     all_groups: &[CategoryGroup],
     all_categories_live: &[Category],
+    detail_counts: &HashMap<i64, i64>,
     scope_book_id: i64,
     scope_writable: bool,
 ) -> Result<CategoryCheckReport, StorageError> {
@@ -1231,6 +1257,14 @@ fn evaluate_category_check(
         }
         let children = live_children_by_group.get(&g.id);
         let descendant_live_count = children.map_or(0, |v| v.len() as i64);
+        let used_detail_count = children.map_or(0, |v| {
+            v.iter()
+                .map(|c| detail_counts.get(&c.id).copied().unwrap_or(0))
+                .sum()
+        });
+        let sample_children = children.map_or_else(Vec::new, |v| {
+            v.iter().take(3).map(|c| c.name.clone()).collect()
+        });
         let children_all_same_book = children
             .map(|v| v.iter().all(|c| c.book_id == scope_book_id))
             .unwrap_or(true);
@@ -1260,6 +1294,8 @@ fn evaluate_category_check(
             issues,
             duplicate_group_key,
             descendant_live_count,
+            used_detail_count,
+            sample_children,
             deletable,
         });
     }
@@ -1313,6 +1349,7 @@ fn evaluate_category_check(
             continue;
         }
         let deletable = scope_writable && c.book_id == scope_book_id;
+        let used_detail_count = detail_counts.get(&c.id).copied().unwrap_or(0);
         let duplicate_group_key = if duplicate && !blank_like {
             Some(duplicate_key(
                 "cat",
@@ -1338,6 +1375,8 @@ fn evaluate_category_check(
             issues,
             duplicate_group_key,
             descendant_live_count: 0,
+            used_detail_count,
+            sample_children: Vec::new(),
             deletable,
         });
     }
@@ -2020,6 +2059,109 @@ mod tests {
         assert_eq!(report.scope_book_id, 1);
         assert!(report.scope_writable);
         assert!(report.nodes.is_empty(), "{:?}", report.nodes);
+    }
+
+    #[test]
+    fn inspect_check_used_detail_count_and_sample_children() {
+        let conn = seeded_conn();
+        let repo = CategoryRepo::new(&conn);
+        let g1 = repo
+            .insert_group(&CategoryGroup {
+                book_id: 1,
+                detail_type: 0,
+                name: "重名组".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let g2 = repo
+            .insert_group(&CategoryGroup {
+                book_id: 1,
+                detail_type: 0,
+                name: "重名组".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let add_category = |group_id: i64, name: &str, deleted: bool| {
+            repo.insert_category(&Category {
+                book_id: 1,
+                detail_type: 0,
+                group_id,
+                name: name.into(),
+                deleted,
+                ..Default::default()
+            })
+            .unwrap()
+        };
+        let c1 = add_category(g1, "子一", false);
+        let c2 = add_category(g1, "子二", false);
+        let _c3 = add_category(g1, "子三", false);
+        let c4 = add_category(g1, "子四", false);
+        let c_deleted = add_category(g1, "已删子", true);
+
+        // 跨组重名二级分类：分别验证按分类 id 的明细引用计数。
+        let dg1 = repo
+            .insert_group(&CategoryGroup {
+                book_id: 1,
+                detail_type: 0,
+                name: "分类组甲".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let dg2 = repo
+            .insert_group(&CategoryGroup {
+                book_id: 1,
+                detail_type: 0,
+                name: "分类组乙".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let dup1 = add_category(dg1, "重名类", false);
+        let _dup2 = add_category(dg2, "重名类", false);
+
+        let add_detail = |category_id: i64, deleted: bool| {
+            crate::repo::DetailRepo::new(&conn)
+                .insert(&crate::repo::Detail {
+                    book_id: 1,
+                    detail_type: 0,
+                    time_ms: 1_000,
+                    amount_cents: 100,
+                    currency_id: 0,
+                    currency_rate_x1000: 1000,
+                    category_id: Some(category_id),
+                    deleted,
+                    last_update_ms: 1_000,
+                    ..Default::default()
+                })
+                .unwrap();
+        };
+        add_detail(c1, false);
+        add_detail(c1, false);
+        add_detail(c1, true); // 已软删明细不计入
+        add_detail(c2, false);
+        add_detail(c4, false);
+        add_detail(c_deleted, false); // 非 live 子分类不计入组合计
+        for _ in 0..5 {
+            add_detail(dup1, false);
+        }
+
+        let report = repo.inspect_check(1, true).unwrap();
+        let node = |kind: i64, id: i64| {
+            report
+                .nodes
+                .iter()
+                .find(|n| n.node_kind == kind && n.id == id)
+                .unwrap()
+        };
+        let n_g1 = node(CATEGORY_CHECK_NODE_GROUP, g1);
+        assert_eq!(n_g1.descendant_live_count, 4);
+        assert_eq!(n_g1.used_detail_count, 2 + 1 + 1);
+        assert_eq!(n_g1.sample_children, vec!["子一", "子二", "子三"]);
+        let n_g2 = node(CATEGORY_CHECK_NODE_GROUP, g2);
+        assert_eq!(n_g2.used_detail_count, 0);
+        assert!(n_g2.sample_children.is_empty());
+        let n_dup1 = node(CATEGORY_CHECK_NODE_CATEGORY, dup1);
+        assert_eq!(n_dup1.used_detail_count, 5);
+        assert!(n_dup1.sample_children.is_empty());
     }
 
     #[test]

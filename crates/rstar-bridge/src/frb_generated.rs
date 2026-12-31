@@ -8565,6 +8565,8 @@ impl SseDecode for crate::api::CategoryCheckNodeDto {
         let mut var_issues = <Vec<i64>>::sse_decode(deserializer);
         let mut var_duplicateGroupKey = <Option<String>>::sse_decode(deserializer);
         let mut var_descendantLiveCount = <i64>::sse_decode(deserializer);
+        let mut var_usedDetailCount = <i64>::sse_decode(deserializer);
+        let mut var_sampleChildren = <Vec<String>>::sse_decode(deserializer);
         let mut var_deletable = <bool>::sse_decode(deserializer);
         return crate::api::CategoryCheckNodeDto {
             node_kind: var_nodeKind,
@@ -8581,6 +8583,8 @@ impl SseDecode for crate::api::CategoryCheckNodeDto {
             issues: var_issues,
             duplicate_group_key: var_duplicateGroupKey,
             descendant_live_count: var_descendantLiveCount,
+            used_detail_count: var_usedDetailCount,
+            sample_children: var_sampleChildren,
             deletable: var_deletable,
         };
     }
@@ -13573,6 +13577,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::CategoryCheckNodeDto {
             self.issues.into_into_dart().into_dart(),
             self.duplicate_group_key.into_into_dart().into_dart(),
             self.descendant_live_count.into_into_dart().into_dart(),
+            self.used_detail_count.into_into_dart().into_dart(),
+            self.sample_children.into_into_dart().into_dart(),
             self.deletable.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -17165,6 +17171,8 @@ impl SseEncode for crate::api::CategoryCheckNodeDto {
         <Vec<i64>>::sse_encode(self.issues, serializer);
         <Option<String>>::sse_encode(self.duplicate_group_key, serializer);
         <i64>::sse_encode(self.descendant_live_count, serializer);
+        <i64>::sse_encode(self.used_detail_count, serializer);
+        <Vec<String>>::sse_encode(self.sample_children, serializer);
         <bool>::sse_encode(self.deletable, serializer);
     }
 }

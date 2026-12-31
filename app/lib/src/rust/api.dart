@@ -3590,6 +3590,12 @@ class CategoryCheckNodeDto {
   /// 一级组：其下 live 二级分类数；二级分类为 0
   final PlatformInt64 descendantLiveCount;
 
+  /// 关联未软删明细笔数；一级组为其下 live 二级分类合计，二级分类为自身引用数
+  final PlatformInt64 usedDetailCount;
+
+  /// 一级组前 3 个 live 二级分类名称（按 id 升序）；二级分类为空
+  final List<String> sampleChildren;
+
   /// 当前作用域下是否可被批量删除
   final bool deletable;
 
@@ -3608,6 +3614,8 @@ class CategoryCheckNodeDto {
     required this.issues,
     this.duplicateGroupKey,
     required this.descendantLiveCount,
+    required this.usedDetailCount,
+    required this.sampleChildren,
     required this.deletable,
   });
 
@@ -3627,6 +3635,8 @@ class CategoryCheckNodeDto {
       issues.hashCode ^
       duplicateGroupKey.hashCode ^
       descendantLiveCount.hashCode ^
+      usedDetailCount.hashCode ^
+      sampleChildren.hashCode ^
       deletable.hashCode;
 
   @override
@@ -3648,6 +3658,8 @@ class CategoryCheckNodeDto {
           issues == other.issues &&
           duplicateGroupKey == other.duplicateGroupKey &&
           descendantLiveCount == other.descendantLiveCount &&
+          usedDetailCount == other.usedDetailCount &&
+          sampleChildren == other.sampleChildren &&
           deletable == other.deletable;
 }
 
