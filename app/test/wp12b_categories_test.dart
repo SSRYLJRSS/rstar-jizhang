@@ -221,6 +221,8 @@ void main() {
           issues: Int64List.fromList(<int>[2]),
           duplicateGroupKey: 'cat:1:0:%E9%87%8D%E5%A4%8D',
           descendantLiveCount: 0,
+          usedDetailCount: 0,
+          sampleChildren: const <String>[],
           deletable: true,
         ),
       ],
@@ -280,9 +282,14 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(cleanupCalls, 1);
-    expect(loadCount, 2, reason: 'onDeleted 应触发分类页重载树/样式/选中组');
+    expect(loadCount, 1, reason: '删除成功只刷新 Sheet，不立即让父页与 Sheet 并发重载');
     expect(find.text('已删除 1 个分类，剩余 0 项问题'), findsOneWidget);
     expect(find.text('分类状态良好，未发现问题'), findsOneWidget);
+
+    // 关闭 Sheet 后才触发一次父页重载（树/样式/选中组）。
+    await tester.tap(find.byKey(const ValueKey<String>('categoryCheck.close')));
+    await tester.pumpAndSettle();
+    expect(loadCount, 2, reason: 'onDeleted 应只在 Sheet 关闭时触发一次');
   });
 
   testWidgets('初始加载中点击检查分类不静默：取得账本后打开 Sheet', (tester) async {

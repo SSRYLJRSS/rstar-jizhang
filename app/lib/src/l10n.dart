@@ -1523,6 +1523,48 @@ abstract class RstarStrings {
   /// 问题 7：分类与父组账单类型不一致。
   String get categoryCheckIssueTypeMismatch;
 
+  /// 智能保留策略：保留内容最多（默认）。
+  String get categoryCheckStrategyMost;
+
+  /// 智能保留策略：保留最早。
+  String get categoryCheckStrategyOldest;
+
+  /// 智能保留策略：保留最新。
+  String get categoryCheckStrategyNewest;
+
+  /// 智能保留策略说明。
+  String get categoryCheckStrategyHint;
+
+  /// 全选待删（始终跳过每组建议保留项）。
+  String get categoryCheckSelectAllPending;
+
+  /// 重复项建议保留徽标。
+  String get categoryCheckSuggestKeep;
+
+  /// 重复项待清理徽标。
+  String get categoryCheckPendingCleanup;
+
+  /// 非保留项的轻按钮：设为保留。
+  String get categoryCheckSetKeep;
+
+  /// 某组重复项被全部勾选（0 保留）的警告。
+  String get categoryCheckNoKeepWarning;
+
+  /// 删除确认中的保留/软删/级联汇总。
+  String categoryCheckConfirmRetention(int keep, int deleted, int cascaded);
+
+  /// 节点关联的未软删明细笔数。
+  String categoryCheckUsedDetails(int count);
+
+  /// 一级组前几个子分类名预览。
+  String categoryCheckSampleChildren(List<String> names, bool hasMore);
+
+  /// 重复项相对创建时间标签：较早（id 较小）。
+  String get categoryCheckCreatedOlder;
+
+  /// 重复项相对创建时间标签：较新（id 较大）。
+  String get categoryCheckCreatedNewer;
+
   /// 分类编辑 Sheet 的图标字段标签。
   String get categoryIcon;
 
@@ -7713,7 +7755,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get categoryCheckGroupCrossBook => '含其它存储账本子分类，不可删除';
   @override
-  String categoryCheckParentGroup(String name) => '所属组：$name';
+  String categoryCheckParentGroup(String name) => '所属大类：$name';
   @override
   String get categoryCheckEmptyName => '（空名称）';
   @override
@@ -7738,6 +7780,36 @@ class RstarStringsZh extends RstarStrings {
   String get categoryCheckIssueBookMismatch => '跨账本归属异常';
   @override
   String get categoryCheckIssueTypeMismatch => '类型不一致';
+  @override
+  String get categoryCheckStrategyMost => '保留内容最多';
+  @override
+  String get categoryCheckStrategyOldest => '保留最早';
+  @override
+  String get categoryCheckStrategyNewest => '保留最新';
+  @override
+  String get categoryCheckStrategyHint => '智能保留：每组自动留 1 条，只勾多余项';
+  @override
+  String get categoryCheckSelectAllPending => '全选待删';
+  @override
+  String get categoryCheckSuggestKeep => '建议保留';
+  @override
+  String get categoryCheckPendingCleanup => '待清理';
+  @override
+  String get categoryCheckSetKeep => '设为保留';
+  @override
+  String get categoryCheckNoKeepWarning => '该组无保留项，将全部软删';
+  @override
+  String categoryCheckConfirmRetention(int keep, int deleted, int cascaded) =>
+      '将保留 $keep 个、软删 $deleted 个重复项（含级联子类 $cascaded 个）、历史账单不受影响';
+  @override
+  String categoryCheckUsedDetails(int count) => '关联 $count 笔账单';
+  @override
+  String categoryCheckSampleChildren(List<String> names, bool hasMore) =>
+      '含：${names.join('、')}${hasMore ? ' 等' : ''}';
+  @override
+  String get categoryCheckCreatedOlder => '创建较早';
+  @override
+  String get categoryCheckCreatedNewer => '创建较新';
   @override
   String get categoryIcon => '图标';
   @override
@@ -13438,7 +13510,7 @@ class RstarStringsEn extends RstarStrings {
   String get categoryCheckGroupCrossBook =>
       'Contains subcategories stored in another book; cannot delete';
   @override
-  String categoryCheckParentGroup(String name) => 'Group: $name';
+  String categoryCheckParentGroup(String name) => 'Category group: $name';
   @override
   String get categoryCheckEmptyName => '(blank name)';
   @override
@@ -13464,6 +13536,39 @@ class RstarStringsEn extends RstarStrings {
   String get categoryCheckIssueBookMismatch => 'Cross-book ownership mismatch';
   @override
   String get categoryCheckIssueTypeMismatch => 'Type mismatch';
+  @override
+  String get categoryCheckStrategyMost => 'Keep most content';
+  @override
+  String get categoryCheckStrategyOldest => 'Keep oldest';
+  @override
+  String get categoryCheckStrategyNewest => 'Keep newest';
+  @override
+  String get categoryCheckStrategyHint =>
+      'Smart keep: keep 1 per group and select only extras';
+  @override
+  String get categoryCheckSelectAllPending => 'Select all to delete';
+  @override
+  String get categoryCheckSuggestKeep => 'Suggested keep';
+  @override
+  String get categoryCheckPendingCleanup => 'To clean up';
+  @override
+  String get categoryCheckSetKeep => 'Keep this';
+  @override
+  String get categoryCheckNoKeepWarning =>
+      'No item kept in this group; all will be soft-deleted';
+  @override
+  String categoryCheckConfirmRetention(int keep, int deleted, int cascaded) =>
+      'Keep $keep, soft-delete $deleted duplicate items (including $cascaded cascaded subcategories); existing entries are not affected';
+  @override
+  String categoryCheckUsedDetails(int count) =>
+      count == 1 ? 'Linked to 1 entry' : 'Linked to $count entries';
+  @override
+  String categoryCheckSampleChildren(List<String> names, bool hasMore) =>
+      'Includes: ${names.join(', ')}${hasMore ? ', etc.' : ''}';
+  @override
+  String get categoryCheckCreatedOlder => 'Created earlier';
+  @override
+  String get categoryCheckCreatedNewer => 'Created later';
   @override
   String get categoryIcon => 'Icon';
   @override

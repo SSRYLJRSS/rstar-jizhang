@@ -1,5 +1,6 @@
 // 分类检查结果 Sheet（Item 74）：展示 Rust 统一 resolver 产出的异常节点，
-// 支持按有效类型筛选、全选当前筛选/清空、单选去重、二次确认与批量软删。
+// 支持按有效类型筛选、智能保留（内容最多/最早/最新）与安全全选待删、
+// 去重二次确认与批量软删；结果列表懒加载、聚类与计数缓存只在加载/筛选时重算。
 //
 // 口径全部来自 Rust DTO：节点是否可选只看 `scopeWritable && deletable`；
 // 重复聚类只收 `duplicateGroupKey != null` 的节点；孤儿/空白（key=null）只进异常项。
@@ -39,6 +40,18 @@ const int categoryIssueTypeMismatch = 7;
 const int categoryNodeKindGroup = 0;
 const int categoryNodeKindCategory = 1;
 
+/// 重复项智能保留策略（仅 Sheet 内存态，不持久化）。
+enum CategoryKeepStrategy {
+  /// 默认：关联账单笔数多者优先，其次 live 子分类多者，平手取 id 较小。
+  mostContent,
+
+  /// id 升序（创建较早）。
+  oldest,
+
+  /// id 降序（创建较新）。
+  newest,
+}
+
 /// 分类检查结果 Sheet。
 class CategoryCheckSheet extends StatefulWidget {
   /// 创建检查结果 Sheet。
@@ -75,11 +88,44 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
   String? _notice;
   int? _filterType; // null = 全部类型
   final Set<String> _selected = <String>{};
+  CategoryKeepStrategy _strategy = CategoryKeepStrategy.mostContent;
+  final Map<String, String> _keepByCluster = <String, String>{};
+  List<CategoryCheckNodeDto> _visibleNodes = const <CategoryCheckNodeDto>[];
+  List<({String key, List<CategoryCheckNodeDto> nodes})> _allClusters =
+      const <({String key, List<CategoryCheckNodeDto> nodes})>[];
+  List<({String key, List<CategoryCheckNodeDto> nodes})> _clusters =
+      const <({String key, List<CategoryCheckNodeDto> nodes})>[];
+  List<({int type, List<CategoryCheckNodeDto> nodes})> _exceptions =
+      const <({int type, List<CategoryCheckNodeDto> nodes})>[];
+  Map<int, int> _typeCounts = const <int, int>{};
+  Future<void>? _activeLoad;
+  bool _deletedSinceOpen = false;
+  bool _onDeletedNotified = false;
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    if (_deletedSinceOpen) {
+      final pending = _activeLoad;
+      if (pending == null) {
+        _notifyDeletedOnce();
+      } else {
+        pending.whenComplete(_notifyDeletedOnce);
+      }
+    }
+    super.dispose();
+  }
+
+  /// 删除只在关闭 Sheet 时通知父页一次，避免与 Sheet 自身的刷新并发读写。
+  void _notifyDeletedOnce() {
+    if (_onDeletedNotified) return;
+    _onDeletedNotified = true;
+    widget.onDeleted?.call();
   }
 
   CategoryCheckLoader get _loader =>
@@ -95,7 +141,15 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
       '${node.nodeKind}:${node.id}';
 
   /// 加载/重检报告；[deletedAffected] 非空表示刚完成一次批量删除，成功后显示提示。
-  Future<void> _load({int? deletedAffected}) async {
+  Future<void> _load({int? deletedAffected}) {
+    final Future<void> future = _doLoad(deletedAffected: deletedAffected);
+    _activeLoad = future;
+    return future.whenComplete(() {
+      if (identical(_activeLoad, future)) _activeLoad = null;
+    });
+  }
+
+  Future<void> _doLoad({int? deletedAffected}) async {
     if (_loading &&
         _report == null &&
         _loadError == null &&
@@ -114,24 +168,18 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
       final report = await _loader(widget.scopeBookId);
       if (!mounted) return;
       final s = stringsOf(context);
-      // 重新检查后丢弃已不存在 / 不可删除项的选中态，避免旧选择残留。
-      final selectable = <String>{
-        for (final node in report.nodes)
-          if (report.scopeWritable && node.deletable) _selectionKey(node),
-      };
       final remaining = _issueCount(report.nodes);
       setState(() {
         _report = report;
         _loading = false;
-        _selected.removeWhere((String key) => !selectable.contains(key));
         // 当前筛选在重检后无节点时回到全部，避免停在空筛选。
         final type = _filterType;
         if (type != null &&
             !report.nodes.any((n) => n.effectiveDetailType == type)) {
           _filterType = null;
         }
-        // 只读态不允许任何选择。
-        if (!report.scopeWritable) _selected.clear();
+        _rebuildCaches();
+        _applyKeepDefaults(report);
         _notice = deletedAffected == null
             ? null
             : s.categoryCheckDeleted(deletedAffected, remaining);
@@ -144,6 +192,85 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
         _loadError = userError(e, s, fallback: s.categoryCheckFailed);
       });
     }
+  }
+
+  /// 重建筛选缓存、类型计数与聚类/异常分组；只在加载完成或切换筛选时调用。
+  void _rebuildCaches() {
+    final report = _report;
+    if (report == null) {
+      _visibleNodes = const <CategoryCheckNodeDto>[];
+      _allClusters = const <({String key, List<CategoryCheckNodeDto> nodes})>[];
+      _clusters = const <({String key, List<CategoryCheckNodeDto> nodes})>[];
+      _exceptions = const <({int type, List<CategoryCheckNodeDto> nodes})>[];
+      _typeCounts = const <int, int>{};
+      return;
+    }
+    final counts = <int, int>{};
+    for (final node in report.nodes) {
+      final type = node.effectiveDetailType.toInt();
+      counts[type] = (counts[type] ?? 0) + 1;
+    }
+    _typeCounts = counts;
+    final type = _filterType;
+    final visible = type == null
+        ? report.nodes
+        : <CategoryCheckNodeDto>[
+            for (final node in report.nodes)
+              if (node.effectiveDetailType == type) node,
+          ];
+    _visibleNodes = visible;
+    _allClusters = _groupClusters(report.nodes);
+    _clusters = _groupClusters(visible);
+    _exceptions = _groupExceptions(visible);
+  }
+
+  /// 按当前策略为所有重复聚类重算建议保留项，并重置为默认勾选（只读态不勾选）。
+  void _applyKeepDefaults(CategoryCheckReportDto report) {
+    _keepByCluster.clear();
+    _selected.clear();
+    final clusters = _allClusters;
+    for (final cluster in clusters) {
+      final keep = _pickKeep(cluster.nodes, _strategy);
+      if (keep != null) _keepByCluster[cluster.key] = _selectionKey(keep);
+    }
+    if (!report.scopeWritable) return;
+    for (final cluster in clusters) {
+      final keepKey = _keepByCluster[cluster.key];
+      for (final node in cluster.nodes) {
+        if (!node.deletable) continue;
+        final key = _selectionKey(node);
+        if (key != keepKey) _selected.add(key);
+      }
+    }
+  }
+
+  CategoryCheckNodeDto? _pickKeep(
+    List<CategoryCheckNodeDto> nodes,
+    CategoryKeepStrategy strategy,
+  ) {
+    if (nodes.isEmpty) return null;
+    var best = nodes.first;
+    bool better(CategoryCheckNodeDto candidate, CategoryCheckNodeDto current) {
+      switch (strategy) {
+        case CategoryKeepStrategy.mostContent:
+          final candidateUsed = candidate.usedDetailCount.toInt();
+          final currentUsed = current.usedDetailCount.toInt();
+          if (candidateUsed != currentUsed) return candidateUsed > currentUsed;
+          final candidateDesc = candidate.descendantLiveCount.toInt();
+          final currentDesc = current.descendantLiveCount.toInt();
+          if (candidateDesc != currentDesc) return candidateDesc > currentDesc;
+          return candidate.id.toInt() < current.id.toInt();
+        case CategoryKeepStrategy.oldest:
+          return candidate.id.toInt() < current.id.toInt();
+        case CategoryKeepStrategy.newest:
+          return candidate.id.toInt() > current.id.toInt();
+      }
+    }
+
+    for (final node in nodes.skip(1)) {
+      if (better(node, best)) best = node;
+    }
+    return best;
   }
 
   int _issueCount(List<CategoryCheckNodeDto> nodes) {
@@ -162,18 +289,21 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
     _ => s.typeSystem,
   };
 
-  List<CategoryCheckNodeDto> _filteredNodes(CategoryCheckReportDto report) {
-    final type = _filterType;
-    if (type == null) return report.nodes;
-    return <CategoryCheckNodeDto>[
-      for (final node in report.nodes)
-        if (node.effectiveDetailType == type) node,
-    ];
-  }
-
   void _setFilter(int? type) {
     if (_filterType == type) return;
-    setState(() => _filterType = type);
+    setState(() {
+      _filterType = type;
+      _rebuildCaches();
+    });
+  }
+
+  void _applyStrategy(CategoryKeepStrategy strategy) {
+    final report = _report;
+    if (report == null || _loading || _deleting) return;
+    setState(() {
+      _strategy = strategy;
+      _applyKeepDefaults(report);
+    });
   }
 
   bool _canSelectNode(
@@ -190,14 +320,56 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
     });
   }
 
-  void _selectAllVisible(List<CategoryCheckNodeDto> visible) {
+  /// 设为保留：把该组保留项换到 [node]，原保留项改回勾选（若可删）。
+  void _setKeep(
+    String clusterKey,
+    CategoryCheckNodeDto node,
+    List<CategoryCheckNodeDto> clusterNodes,
+  ) {
+    final report = _report;
+    if (report == null || _loading || _deleting || !report.scopeWritable) {
+      return;
+    }
+    final newKey = _selectionKey(node);
+    final oldKey = _keepByCluster[clusterKey];
+    if (oldKey == newKey && !_selected.contains(newKey)) return;
+    setState(() {
+      _keepByCluster[clusterKey] = newKey;
+      _selected.remove(newKey);
+      if (oldKey != null && oldKey != newKey) {
+        final oldNode = _nodeByKey(clusterNodes, oldKey);
+        if (oldNode != null && oldNode.deletable) _selected.add(oldKey);
+      }
+    });
+  }
+
+  CategoryCheckNodeDto? _nodeByKey(
+    List<CategoryCheckNodeDto> nodes,
+    String key,
+  ) {
+    for (final node in nodes) {
+      if (_selectionKey(node) == key) return node;
+    }
+    return null;
+  }
+
+  /// 全选待删：只勾当前筛选下的可删除项，始终跳过每组建议保留项。
+  void _selectAllVisible() {
     final report = _report;
     if (report == null || _loading || _deleting || !report.scopeWritable) {
       return;
     }
     setState(() {
-      for (final node in visible) {
-        if (node.deletable) _selected.add(_selectionKey(node));
+      for (final node in _visibleNodes) {
+        final key = _selectionKey(node);
+        if (!node.deletable) continue;
+        final clusterKey = node.duplicateGroupKey;
+        final kept = clusterKey != null && _keepByCluster[clusterKey] == key;
+        if (kept) {
+          _selected.remove(key);
+        } else {
+          _selected.add(key);
+        }
       }
     });
   }
@@ -242,6 +414,29 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
     );
   }
 
+  /// 删除确认里的「将保留 X 个」：重复聚类中不会被显式或级联软删的节点数。
+  int _retainedDuplicateCount(CategoryCheckReportDto report) {
+    final selectedGroupIds = <int>{
+      for (final node in report.nodes)
+        if (node.nodeKind == categoryNodeKindGroup &&
+            node.deletable &&
+            _selected.contains(_selectionKey(node)))
+          node.id.toInt(),
+    };
+    var retained = 0;
+    for (final cluster in _allClusters) {
+      for (final node in cluster.nodes) {
+        final key = _selectionKey(node);
+        final deletedDirectly = node.deletable && _selected.contains(key);
+        final cascadeDeleted =
+            node.nodeKind == categoryNodeKindCategory &&
+            selectedGroupIds.contains(node.parentGroupId.toInt());
+        if (!deletedDirectly && !cascadeDeleted) retained += 1;
+      }
+    }
+    return retained;
+  }
+
   Future<void> _confirmDelete() async {
     final report = _report;
     if (report == null ||
@@ -252,6 +447,8 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
     }
     final s = stringsOf(context);
     final counts = _confirmCounts(report);
+    final retained = _retainedDuplicateCount(report);
+    final softDeleted = counts.groups + counts.categories;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (BuildContext dialogContext) {
@@ -259,12 +456,27 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
         return AlertDialog(
           title: Text(s.categoryCheckConfirmTitle),
           content: SingleChildScrollView(
-            child: Text(
-              s.categoryCheckConfirmBody(
-                counts.groups,
-                counts.categories,
-                counts.cascaded,
-              ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  s.categoryCheckConfirmBody(
+                    counts.groups,
+                    counts.categories,
+                    counts.cascaded,
+                  ),
+                ),
+                const SizedBox(height: Tokens.s8),
+                Text(
+                  s.categoryCheckConfirmRetention(
+                    retained,
+                    softDeleted,
+                    counts.cascaded,
+                  ),
+                  key: const ValueKey<String>('categoryCheck.confirmRetention'),
+                ),
+              ],
             ),
           ),
           actions: <Widget>[
@@ -319,7 +531,8 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
         _deleting = false;
         _selected.clear();
       });
-      widget.onDeleted?.call();
+      // 只刷新 Sheet；父页重载延后到 Sheet 关闭时一次性触发。
+      _deletedSinceOpen = true;
       await _load(deletedAffected: affected);
     } catch (e) {
       if (!mounted) return;
@@ -330,7 +543,7 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
     }
   }
 
-  List<({String key, List<CategoryCheckNodeDto> nodes})> _clusters(
+  List<({String key, List<CategoryCheckNodeDto> nodes})> _groupClusters(
     List<CategoryCheckNodeDto> visible,
   ) {
     final order = <String>[];
@@ -351,7 +564,7 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
     ];
   }
 
-  List<({int type, List<CategoryCheckNodeDto> nodes})> _exceptionGroups(
+  List<({int type, List<CategoryCheckNodeDto> nodes})> _groupExceptions(
     List<CategoryCheckNodeDto> visible,
   ) {
     final order = <int>[];
@@ -377,24 +590,16 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
 
   List<String> _issueLabels(
     CategoryCheckNodeDto node,
-    RstarStrings s,
-    int duplicateCount,
-  ) {
+    RstarStrings s, {
+    bool includeDuplicate = true,
+  }) {
     final labels = <String>[];
     for (final raw in node.issues) {
       final issue = raw.toInt();
       if (issue == categoryIssueDupGroup) {
-        labels.add(
-          duplicateCount > 0
-              ? s.categoryCheckDupWith(duplicateCount)
-              : s.categoryCheckIssueDupGroup,
-        );
+        if (includeDuplicate) labels.add(s.categoryCheckIssueDupGroup);
       } else if (issue == categoryIssueDupCategory) {
-        labels.add(
-          duplicateCount > 0
-              ? s.categoryCheckDupWith(duplicateCount)
-              : s.categoryCheckIssueDupCategory,
-        );
+        if (includeDuplicate) labels.add(s.categoryCheckIssueDupCategory);
       } else if (issue == categoryIssueBlankLike) {
         labels.add(s.categoryCheckIssueBlankLike);
       } else if (issue == categoryIssueOrphanMissing) {
@@ -508,8 +713,7 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
     if (report.nodes.isEmpty) {
       return _cleanBody(s);
     }
-    final visible = _filteredNodes(report);
-    return _list(report, visible, s);
+    return _list(s);
   }
 
   Widget _cleanBody(RstarStrings s) {
@@ -626,24 +830,78 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
     CategoryCheckReportDto report,
     int type,
   ) {
-    var count = 0;
-    for (final node in report.nodes) {
-      if (node.effectiveDetailType == type) count += 1;
-    }
+    final count = _typeCounts[type] ?? 0;
     final label = _typeLabel(s, type);
     return count > 0 ? '$label $count' : label;
   }
 
-  Widget _selectControls(
-    RstarStrings s,
-    CategoryCheckReportDto report,
-    List<CategoryCheckNodeDto> visible,
-  ) {
+  Widget _strategyBar(RstarStrings s) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        Tokens.s16,
+        Tokens.s4,
+        Tokens.s16,
+        Tokens.s4,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            s.categoryCheckStrategyHint,
+            style: TextStyle(
+              fontSize: Tokens.fontCaption,
+              color: Tokens.textSecondaryOf(context),
+            ),
+          ),
+          const SizedBox(height: Tokens.s4),
+          Wrap(
+            spacing: Tokens.s4,
+            runSpacing: Tokens.s4,
+            children: <Widget>[
+              _strategyChip(
+                key: 'categoryCheck.strategy-most',
+                label: s.categoryCheckStrategyMost,
+                strategy: CategoryKeepStrategy.mostContent,
+              ),
+              _strategyChip(
+                key: 'categoryCheck.strategy-oldest',
+                label: s.categoryCheckStrategyOldest,
+                strategy: CategoryKeepStrategy.oldest,
+              ),
+              _strategyChip(
+                key: 'categoryCheck.strategy-newest',
+                label: s.categoryCheckStrategyNewest,
+                strategy: CategoryKeepStrategy.newest,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _strategyChip({
+    required String key,
+    required String label,
+    required CategoryKeepStrategy strategy,
+  }) {
+    final enabled = !_loading && !_deleting;
+    return ChoiceChip(
+      key: ValueKey<String>(key),
+      label: Text(label, style: const TextStyle(fontSize: Tokens.fontCaption)),
+      selected: _strategy == strategy,
+      visualDensity: VisualDensity.compact,
+      labelPadding: const EdgeInsets.symmetric(horizontal: Tokens.s4),
+      onSelected: enabled ? (_) => _applyStrategy(strategy) : null,
+    );
+  }
+
+  Widget _selectControls(RstarStrings s, CategoryCheckReportDto report) {
     final canSelectAll =
         !_loading &&
         !_deleting &&
         report.scopeWritable &&
-        visible.any((n) => n.deletable);
+        _visibleNodes.any((n) => n.deletable);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
       child: Wrap(
@@ -652,8 +910,8 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
         children: <Widget>[
           TextButton(
             key: const ValueKey<String>('categoryCheck.selectAll'),
-            onPressed: canSelectAll ? () => _selectAllVisible(visible) : null,
-            child: Text(s.categoryCheckSelectAllFiltered),
+            onPressed: canSelectAll ? _selectAllVisible : null,
+            child: Text(s.categoryCheckSelectAllPending),
           ),
           TextButton(
             key: const ValueKey<String>('categoryCheck.clearSelection'),
@@ -667,11 +925,7 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
     );
   }
 
-  List<Widget> _listHeader(
-    RstarStrings s,
-    CategoryCheckReportDto report,
-    List<CategoryCheckNodeDto> visible,
-  ) {
+  List<Widget> _listHeader(RstarStrings s, CategoryCheckReportDto report) {
     return <Widget>[
       Padding(
         padding: const EdgeInsets.fromLTRB(
@@ -689,6 +943,7 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
         ),
       ),
       _filterRow(s, report),
+      if (_allClusters.isNotEmpty) _strategyBar(s),
       Padding(
         padding: const EdgeInsets.fromLTRB(
           Tokens.s16,
@@ -697,7 +952,10 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
           Tokens.s4,
         ),
         child: Text(
-          s.categoryCheckSummary(visible.length, _issueCount(visible)),
+          s.categoryCheckSummary(
+            _visibleNodes.length,
+            _issueCount(_visibleNodes),
+          ),
           style: TextStyle(
             fontSize: Tokens.fontLabel,
             fontWeight: FontWeight.w600,
@@ -705,19 +963,14 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
           ),
         ),
       ),
-      _selectControls(s, report, visible),
+      _selectControls(s, report),
     ];
   }
 
-  Widget _list(
-    CategoryCheckReportDto report,
-    List<CategoryCheckNodeDto> visible,
-    RstarStrings s,
-  ) {
-    final clusters = _clusters(visible);
-    final exceptions = _exceptionGroups(visible);
-    final header = _listHeader(s, report, visible);
-    if (clusters.isEmpty && exceptions.isEmpty) {
+  Widget _list(RstarStrings s) {
+    final report = _report!;
+    final header = _listHeader(s, report);
+    if (_clusters.isEmpty && _exceptions.isEmpty) {
       return ListView(
         key: const ValueKey<String>('categoryCheck.list'),
         padding: EdgeInsets.zero,
@@ -744,23 +997,30 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
         ],
       );
     }
-    return ListView(
+    final clusterCount = _clusters.length;
+    final exceptionCount = _exceptions.length;
+    return ListView.builder(
       key: const ValueKey<String>('categoryCheck.list'),
       padding: EdgeInsets.zero,
-      children: <Widget>[
-        ...header,
-        for (final cluster in clusters)
-          Padding(
+      itemCount: header.length + clusterCount + exceptionCount + 1,
+      itemBuilder: (BuildContext context, int index) {
+        if (index < header.length) return header[index];
+        var i = index - header.length;
+        if (i < clusterCount) {
+          return Padding(
             padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
-            child: _clusterCard(cluster, s),
-          ),
-        for (final group in exceptions)
-          Padding(
+            child: _clusterCard(_clusters[i], s),
+          );
+        }
+        i -= clusterCount;
+        if (i < exceptionCount) {
+          return Padding(
             padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
-            child: _exceptionCard(group, s),
-          ),
-        const SizedBox(height: Tokens.s16),
-      ],
+            child: _exceptionCard(_exceptions[i], s),
+          );
+        }
+        return const SizedBox(height: Tokens.s16);
+      },
     );
   }
 
@@ -774,6 +1034,9 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
     final title = first.nodeKind == categoryNodeKindGroup
         ? s.categoryCheckDupGroupCard(name)
         : s.categoryCheckDupCategoryCard(name);
+    final allSelected =
+        cluster.nodes.isNotEmpty &&
+        cluster.nodes.every((n) => _selected.contains(_selectionKey(n)));
     return AppCard(
       key: ValueKey<String>('categoryCheck.cluster-${cluster.key}'),
       margin: const EdgeInsets.only(bottom: Tokens.s8),
@@ -802,8 +1065,42 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
               ),
             ),
           ),
+          if (allSelected) _noKeepWarning(cluster.key, s),
           for (final node in cluster.nodes)
-            _nodeRow(node, s, duplicateCount: cluster.nodes.length - 1),
+            _nodeRow(
+              node,
+              s,
+              clusterKey: cluster.key,
+              clusterNodes: cluster.nodes,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _noKeepWarning(String clusterKey, RstarStrings s) {
+    final warn = Tokens.warnOf(context);
+    return Container(
+      key: ValueKey<String>('categoryCheck.noKeepWarning-$clusterKey'),
+      margin: const EdgeInsets.fromLTRB(Tokens.s8, 0, Tokens.s8, Tokens.s4),
+      padding: const EdgeInsets.symmetric(
+        horizontal: Tokens.s8,
+        vertical: Tokens.s4,
+      ),
+      decoration: BoxDecoration(
+        color: warn.withValues(alpha: Tokens.alphaMedium),
+        borderRadius: Tokens.br8,
+      ),
+      child: Row(
+        children: <Widget>[
+          Icon(Icons.warning_amber_rounded, size: Tokens.iconSm, color: warn),
+          const SizedBox(width: Tokens.s4),
+          Expanded(
+            child: Text(
+              s.categoryCheckNoKeepWarning,
+              style: TextStyle(fontSize: Tokens.fontCaption, color: warn),
+            ),
+          ),
         ],
       ),
     );
@@ -841,31 +1138,76 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
               ),
             ),
           ),
-          for (final node in group.nodes) _nodeRow(node, s, duplicateCount: 0),
+          for (final node in group.nodes) _nodeRow(node, s),
         ],
       ),
     );
   }
 
+  String? _ageLabel(
+    CategoryCheckNodeDto node,
+    List<CategoryCheckNodeDto>? clusterNodes,
+    RstarStrings s,
+  ) {
+    if (clusterNodes == null || clusterNodes.length < 2) return null;
+    var minId = clusterNodes.first.id.toInt();
+    var maxId = minId;
+    for (final item in clusterNodes) {
+      final id = item.id.toInt();
+      if (id < minId) minId = id;
+      if (id > maxId) maxId = id;
+    }
+    final id = node.id.toInt();
+    if (id == minId) return s.categoryCheckCreatedOlder;
+    if (id == maxId) return s.categoryCheckCreatedNewer;
+    return null;
+  }
+
   Widget _nodeRow(
     CategoryCheckNodeDto node,
     RstarStrings s, {
-    required int duplicateCount,
+    String? clusterKey,
+    List<CategoryCheckNodeDto>? clusterNodes,
   }) {
     final report = _report;
     final scheme = Theme.of(context).colorScheme;
-    final selected = _selected.contains(_selectionKey(node));
+    final key = _selectionKey(node);
+    final selected = _selected.contains(key);
     final canSelect = report != null && _canSelectNode(node, report);
     final displayName = _hasIssue(node, categoryIssueBlankLike)
         ? s.categoryCheckEmptyName
         : node.name;
-    final labels = _issueLabels(node, s, duplicateCount);
+    final isKeep = clusterKey != null && _keepByCluster[clusterKey] == key;
+    final effectiveKeep = isKeep && !selected;
+    final labels = _issueLabels(node, s);
+    final chipLabels = _issueLabels(
+      node,
+      s,
+      includeDuplicate: clusterKey == null,
+    );
     final hasBookMismatch = _hasIssue(node, categoryIssueBookMismatch);
     final groupCrossBook =
         report != null &&
         report.scopeWritable &&
         node.nodeKind == categoryNodeKindGroup &&
         !node.deletable;
+    final ageLabel = _ageLabel(node, clusterNodes, s);
+    final usedDetails = s.categoryCheckUsedDetails(
+      node.usedDetailCount.toInt(),
+    );
+    final sampleChildrenText = node.sampleChildren.isEmpty
+        ? null
+        : s.categoryCheckSampleChildren(
+            node.sampleChildren,
+            node.descendantLiveCount.toInt() > node.sampleChildren.length,
+          );
+    final canSetKeep =
+        clusterKey != null &&
+        report != null &&
+        report.scopeWritable &&
+        !_loading &&
+        !_deleting &&
+        !effectiveKeep;
     final detailStyle = TextStyle(
       fontSize: Tokens.fontCaption,
       color: Tokens.textSecondaryOf(context),
@@ -879,12 +1221,17 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
         : null;
     final semanticsLabel = <String>[
       displayName,
+      if (effectiveKeep) s.categoryCheckSuggestKeep,
       if (node.nodeKind == categoryNodeKindGroup &&
           node.descendantLiveCount > 0)
         s.categoryCheckGroupCascade(node.descendantLiveCount.toInt()),
+      if (node.nodeKind == categoryNodeKindGroup && sampleChildrenText != null)
+        sampleChildrenText,
       if (node.nodeKind == categoryNodeKindCategory &&
           node.parentGroupName.isNotEmpty)
         s.categoryCheckParentGroup(node.parentGroupName),
+      usedDetails,
+      ?ageLabel,
       ...labels,
       selected ? s.categoryCheckStateSelected : s.categoryCheckStateUnselected,
       ?notDeletableReason,
@@ -924,14 +1271,90 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        Text(
-                          displayName,
-                          style: TextStyle(
-                            fontSize: Tokens.fontLabel,
-                            fontWeight: FontWeight.w600,
-                            color: scheme.onSurface,
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Expanded(
+                              child: Wrap(
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                spacing: Tokens.s4,
+                                runSpacing: Tokens.s4,
+                                children: <Widget>[
+                                  Text(
+                                    displayName,
+                                    style: TextStyle(
+                                      fontSize: Tokens.fontLabel,
+                                      fontWeight: FontWeight.w600,
+                                      color: scheme.onSurface,
+                                    ),
+                                  ),
+                                  if (effectiveKeep)
+                                    _pillBadge(
+                                      key: ValueKey<String>(
+                                        'categoryCheck.keepBadge-${node.nodeKind}-${node.id}',
+                                      ),
+                                      label: s.categoryCheckSuggestKeep,
+                                      foreground: Tokens.incomeOf(context),
+                                    )
+                                  else if (selected)
+                                    _pillBadge(
+                                      key: ValueKey<String>(
+                                        'categoryCheck.pendingBadge-${node.nodeKind}-${node.id}',
+                                      ),
+                                      label: s.categoryCheckPendingCleanup,
+                                      foreground: Tokens.expenseOf(context),
+                                    ),
+                                  if (ageLabel != null)
+                                    _issueChip(
+                                      ageLabel,
+                                      key: ValueKey<String>(
+                                        'categoryCheck.ageBadge-${node.nodeKind}-${node.id}',
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            if (canSetKeep)
+                              TextButton(
+                                key: ValueKey<String>(
+                                  'categoryCheck.setKeep-${node.nodeKind}-${node.id}',
+                                ),
+                                onPressed: () =>
+                                    _setKeep(clusterKey, node, clusterNodes!),
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: Tokens.s8,
+                                    vertical: Tokens.s4,
+                                  ),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                  textStyle: const TextStyle(
+                                    fontSize: Tokens.fontCaption,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                child: Text(s.categoryCheckSetKeep),
+                              ),
+                          ],
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.only(top: Tokens.s4),
+                          child: Text(
+                            usedDetails,
+                            key: ValueKey<String>(
+                              'categoryCheck.usedDetails-${node.nodeKind}-${node.id}',
+                            ),
+                            style: detailStyle,
                           ),
                         ),
+                        if (node.nodeKind == categoryNodeKindGroup &&
+                            sampleChildrenText != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: Tokens.s4),
+                            child: Text(sampleChildrenText, style: detailStyle),
+                          ),
                         if (node.nodeKind == categoryNodeKindGroup &&
                             node.descendantLiveCount > 0)
                           Padding(
@@ -952,14 +1375,15 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
                               style: detailStyle,
                             ),
                           ),
-                        if (labels.isNotEmpty)
+                        if (chipLabels.isNotEmpty)
                           Padding(
                             padding: const EdgeInsets.only(top: Tokens.s4),
                             child: Wrap(
                               spacing: Tokens.s4,
                               runSpacing: Tokens.s4,
                               children: <Widget>[
-                                for (final label in labels) _issueChip(label),
+                                for (final label in chipLabels)
+                                  _issueChip(label),
                               ],
                             ),
                           ),
@@ -994,9 +1418,33 @@ class _CategoryCheckSheetState extends State<CategoryCheckSheet> {
     );
   }
 
-  Widget _issueChip(String label) {
+  Widget _pillBadge({
+    Key? key,
+    required String label,
+    required Color foreground,
+  }) {
+    return Container(
+      key: key,
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: foreground.withValues(alpha: Tokens.alphaMedium),
+        borderRadius: Tokens.br12,
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: Tokens.fontCaption,
+          fontWeight: FontWeight.w600,
+          color: foreground,
+        ),
+      ),
+    );
+  }
+
+  Widget _issueChip(String label, {Key? key}) {
     final scheme = Theme.of(context).colorScheme;
     return Container(
+      key: key,
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHighest,
