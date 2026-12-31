@@ -115,7 +115,7 @@ ZIP 根目录只能有：必填 `manifest.json`；可选 `accounts.csv`；`ledge
 - `contents` 与根成员逐项一致：`accounts_file`/`accounts_format` 成对；`ledger_file`/`ledger_format` 成对，`ledger.xlsx` 只允许 `kind="import"`；有 `photos.csv`（哪怕只有表头）或有任意 `photos/**` 文件时必须声明 `photos_manifest = "photos.csv"`，零图时省略。
 - `stats` 必须含 `account_rows`、`ledger_rows`、`photos_included`、`photo_bytes`，并等于实际解析行数、映射图片数和图片原始字节和。
 - `kind="import"` 可带 `conversion`，且不得带 `export_audit`；`conversion` 六键为 `tool_version`、`source_kind`、`source_file_sha256`（64 位小写 hex）、`missing_fields_declared`（最多 32 个唯一短串）、`inferred_count`、`excluded_rows_count`。`kind="export"` 必须带 `export_audit` 且省略 `conversion`。
-- `kind="import"` 的便利：标准账本非转账行缺大类/缺账户留空后由 App 确认映射（映射到已有项、新建或跳过，含所属 v2 引用组整组跳过）、账户初始化缺类型留空后由 App 补选、仅含 `YYYY-MM-DD` 的有效日期按本地 `00:00:00` 解析并计数告知；缺类型/缺金额/非法日期/转账缺对方账户/v2 组内错误归入可确认跳过行（上限 200 行，v2 引用组须整组闭合）。**提交前不允许任何 NULL 入库**；未决断提交返回 `LEDGER_PKG_ERR:blank_field_unresolved`，结构坏行/引用不闭合仍拒绝。
+- `kind="import"` 的便利：标准账本非转账行缺大类/缺账户留空后由 App 确认映射（映射到已有项、新建或跳过，含所属 v2 引用组整组跳过）、账户初始化缺类型留空后由 App 补选、仅含 `YYYY-MM-DD` 的有效日期按本地 `00:00:00` 解析并计数告知；缺类型/缺金额/非法日期/转账缺对方账户/v2 组内错误归入可确认跳过行（上限 200 行，v2 引用组须整组闭合）。**提交前不允许任何 NULL 入库**；账户缺类型未决断提交返回 `LEDGER_PKG_ERR:account_kind_unresolved`，缺大类/缺账户未决断提交返回 `LEDGER_PKG_ERR:blank_field_unresolved`；结构坏行/引用不闭合仍拒绝。
 
 **图片与安全限额**：
 
