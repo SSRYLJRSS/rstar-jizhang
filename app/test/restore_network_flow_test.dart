@@ -296,7 +296,8 @@ class _FakeSync implements PhotoSyncController {
 }
 
 Future<void> _drive(WidgetTester tester, bool Function() done) async {
-  for (var i = 0; i < 60 && !done(); i++) {
+  // 真实备份/恢复 IO 在全量并发时可能明显变慢；留足墙钟窗口。
+  for (var i = 0; i < 400 && !done(); i++) {
     await tester.pump();
     await tester.runAsync(() async {
       await Future<void>.delayed(const Duration(milliseconds: 10));
@@ -474,9 +475,10 @@ void main() {
     );
     // 第一层是云端下载确认（标题 backupCloudRestore），第二层是 .db 缺图预检
     // 确认（标题 backupRestore）；等第一层关闭且第二层出现后再确认。
+    // 真实下载/预检 IO 在全量并发时可能较慢；留足墙钟窗口。
     for (
       var i = 0;
-      i < 80 &&
+      i < 400 &&
           !(find.byType(AlertDialog).evaluate().isNotEmpty &&
               find.text(zhStrings.backupCloudRestore).evaluate().isEmpty);
       i++
@@ -628,7 +630,12 @@ void main() {
     await pumpBackup(tester);
 
     await startLocalDbRestore(tester);
-    await _drive(tester, () => false);
+    await _drive(
+      tester,
+      () =>
+          api.events.contains('commit:db') &&
+          find.byType(AlertDialog).evaluate().isEmpty,
+    );
 
     expect(NetworkGate.instance.enabled, isFalse);
     expect(api.values[kNetworkEnabledKey], '0');
@@ -646,7 +653,12 @@ void main() {
     await pumpBackup(tester);
 
     await startLocalDbRestore(tester);
-    await _drive(tester, () => false);
+    await _drive(
+      tester,
+      () =>
+          api.events.contains('commit:db') &&
+          find.byType(AlertDialog).evaluate().isEmpty,
+    );
 
     expect(NetworkGate.instance.enabled, isTrue);
     expect(api.values.containsKey(kNetworkEnabledKey), isFalse);
@@ -667,7 +679,12 @@ void main() {
     await pumpBackup(tester);
 
     await startLocalRstarRestore(tester);
-    await _drive(tester, () => false);
+    await _drive(
+      tester,
+      () =>
+          api.events.contains('commit:rstar') &&
+          find.byType(AlertDialog).evaluate().isEmpty,
+    );
 
     expect(NetworkGate.instance.enabled, isFalse);
     expect(api.values[kNetworkEnabledKey], '0');
@@ -689,7 +706,12 @@ void main() {
     await pumpBackup(tester);
 
     await startLocalRstarRestore(tester);
-    await _drive(tester, () => false);
+    await _drive(
+      tester,
+      () =>
+          api.events.contains('commit:rstar') &&
+          find.byType(AlertDialog).evaluate().isEmpty,
+    );
 
     expect(NetworkGate.instance.enabled, isTrue);
     expect(api.values.containsKey(kNetworkEnabledKey), isFalse);
@@ -1009,7 +1031,7 @@ void main() {
         if (key == kNetworkEnabledKey) netValue = value;
       },
     );
-    await pumpCloud(
+    api = await pumpCloud(
       tester,
       onCommit: (_) {
         netValue = '0';
@@ -1020,7 +1042,12 @@ void main() {
     await tester.tap(find.byKey(const Key('photo-restore-db-1')));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, zh.photoRestoreButton));
-    await _drive(tester, () => false);
+    await _drive(
+      tester,
+      () =>
+          api.events.contains('commit:cloud') &&
+          find.byType(AlertDialog).evaluate().isEmpty,
+    );
 
     expect(NetworkGate.instance.state, NetworkGateState.disabled);
     expect(netValue, '0');
@@ -1039,7 +1066,7 @@ void main() {
         if (key == kNetworkEnabledKey) netValue = value;
       },
     );
-    await pumpCloud(
+    api = await pumpCloud(
       tester,
       onCommit: (_) {
         netValue = '';
@@ -1050,7 +1077,12 @@ void main() {
     await tester.tap(find.byKey(const Key('photo-restore-db-1')));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, zh.photoRestoreButton));
-    await _drive(tester, () => false);
+    await _drive(
+      tester,
+      () =>
+          api.events.contains('commit:cloud') &&
+          find.byType(AlertDialog).evaluate().isEmpty,
+    );
 
     expect(NetworkGate.instance.state, NetworkGateState.enabled);
     expect(netValue, isEmpty);

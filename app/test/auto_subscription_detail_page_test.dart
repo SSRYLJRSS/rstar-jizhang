@@ -241,11 +241,18 @@ class _TabHost extends StatelessWidget {
 
 /// 驱动页面内的真实文件 IO（fake async 区不会自动完成）。
 Future<void> _pumpFileIo(WidgetTester tester) async {
-  for (var i = 0; i < 10; i++) {
+  // 全量并发跑时真实文件 IO 可能变慢；留足墙钟窗口避免误判弹层未打开。
+  for (var i = 0; i < 40; i++) {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 50)),
     );
     await tester.pumpAndSettle();
+    if (find
+        .byKey(const ValueKey<String>('auto_sub_file_confirm'))
+        .evaluate()
+        .isNotEmpty) {
+      break;
+    }
   }
 }
 
