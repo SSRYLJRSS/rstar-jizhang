@@ -853,33 +853,41 @@ class BudgetsView extends StatelessWidget {
             markerRatio: progress.todayRatio,
           ),
           const SizedBox(height: Tokens.s8),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Text(
-                  '${s.budgetPeriodLabel} '
-                  '${budgetPeriodText(monthStartMs, monthEndMs)}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: Tokens.fontCaption,
-                    color: scheme.onSurfaceVariant,
+          LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints constraints) {
+              final captionStyle = TextStyle(
+                fontSize: Tokens.fontCaption,
+                color: scheme.onSurfaceVariant,
+              );
+              return Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      '${s.budgetPeriodLabel} '
+                      '${budgetPeriodText(monthStartMs, monthEndMs)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: captionStyle,
+                    ),
                   ),
-                ),
-              ),
-              const SizedBox(width: Tokens.s8),
-              Flexible(
-                child: Text(
-                  s.budgetDaysLeft(progress.daysLeft),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: Tokens.fontCaption,
-                    color: scheme.onSurfaceVariant,
+                  const SizedBox(width: Tokens.s8),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: constraints.maxWidth * 0.55,
+                    ),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: Text(
+                        s.budgetDaysLeft(progress.daysLeft),
+                        maxLines: 1,
+                        style: captionStyle,
+                      ),
+                    ),
                   ),
-                ),
-              ),
-            ],
+                ],
+              );
+            },
           ),
         ],
       ),
@@ -996,69 +1004,76 @@ class BudgetsView extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              CategoryAvatar(
-                icon: Icons.pie_chart_outline,
-                color: scheme.onSurfaceVariant,
-              ),
-              const SizedBox(width: Tokens.s12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleMedium,
+          LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints constraints) {
+              return Row(
+                children: <Widget>[
+                  CategoryAvatar(
+                    icon: Icons.pie_chart_outline,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: Tokens.s12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: Tokens.s4),
+                        Text(
+                          budgetPeriodText(monthStartMs, monthEndMs),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: Tokens.fontCaption,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: Tokens.s4),
-                    Text(
-                      budgetPeriodText(monthStartMs, monthEndMs),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: Tokens.fontCaption,
-                        color: scheme.onSurfaceVariant,
-                      ),
+                  ),
+                  const SizedBox(width: Tokens.s8),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: constraints.maxWidth * 0.45,
                     ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: Tokens.s8),
-              Flexible(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: <Widget>[
-                    Text(
-                      row.overspent ? s.budgetOverspent : s.budgetRemaining,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: Tokens.fontCaption,
-                        color: row.overspent
-                            ? scheme.error
-                            : scheme.onSurfaceVariant,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: <Widget>[
+                        Text(
+                          row.overspent ? s.budgetOverspent : s.budgetRemaining,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: Tokens.fontCaption,
+                            color: row.overspent
+                                ? scheme.error
+                                : scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: Tokens.s4),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerRight,
+                          child: MoneyText(
+                            row.remainingCents,
+                            size: MoneySize.title,
+                            kind: row.overspent
+                                ? MoneyKind.expense
+                                : MoneyKind.neutral,
+                            color: row.overspent ? scheme.error : null,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: Tokens.s4),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerRight,
-                      child: MoneyText(
-                        row.remainingCents,
-                        size: MoneySize.title,
-                        kind: row.overspent
-                            ? MoneyKind.expense
-                            : MoneyKind.neutral,
-                        color: row.overspent ? scheme.error : null,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+                  ),
+                ],
+              );
+            },
           ),
           const SizedBox(height: Tokens.s12),
           BudgetProgressBar(
@@ -1127,38 +1142,48 @@ class BudgetsView extends StatelessWidget {
     return AppCard(
       key: budgetsNoCategoryCardKey,
       onTap: onAddCategory,
-      child: Row(
-        children: <Widget>[
-          Expanded(
-            child: Text(
-              s.budgetNoCategory,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: Tokens.fontBody,
-                color: scheme.onSurfaceVariant,
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          return Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  s.budgetNoCategory,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: Tokens.fontBody,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
               ),
-            ),
-          ),
-          const SizedBox(width: Tokens.s8),
-          Flexible(
-            child: Text(
-              s.budgetAddCategory,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: Tokens.fontLabel,
-                color: scheme.primary,
+              const SizedBox(width: Tokens.s8),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: constraints.maxWidth * 0.55,
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    s.budgetAddCategory,
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: Tokens.fontLabel,
+                      color: scheme.primary,
+                    ),
+                  ),
+                ),
               ),
-            ),
-          ),
-          const SizedBox(width: Tokens.s4),
-          Icon(
-            Icons.chevron_right,
-            size: Tokens.iconSm,
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ],
+              const SizedBox(width: Tokens.s4),
+              Icon(
+                Icons.chevron_right,
+                size: Tokens.iconSm,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -1762,7 +1787,7 @@ class _BudgetFormSheetState extends State<_BudgetFormSheet> {
   int _categoryId = 0;
 
   bool _saving = false;
-  bool _showPad = true;
+  bool _showPad = false;
   String? _error;
 
   bool get _isEdit => widget.edit != null;
@@ -1880,7 +1905,7 @@ class _BudgetFormSheetState extends State<_BudgetFormSheet> {
                   ),
                 ),
                 SectionHeader(s.budgetLimit),
-                // 限额行（点击重新展开键盘，紧凑键盘常驻下方可收起）
+                // 限额行（点击展开紧凑键盘，收起后仍可再次点开）
                 AppCard(
                   padding: EdgeInsets.zero,
                   onTap: () => setState(() => _showPad = true),

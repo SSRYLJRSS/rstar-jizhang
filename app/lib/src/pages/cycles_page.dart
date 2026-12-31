@@ -1273,7 +1273,6 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
   @override
   void initState() {
     super.initState();
-    _keypadOpen = widget.edit == null;
     if (widget.accounts.isNotEmpty) {
       _accountId = widget.accounts.first.id.toInt();
     }
@@ -1380,6 +1379,11 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
       _nameError = null;
     }
     setState(() {});
+  }
+
+  /// 系统输入法获得焦点时收起自绘数字键盘，避免两层键盘叠放。
+  void _collapseKeypad() {
+    if (_keypadOpen) setState(() => _keypadOpen = false);
   }
 
   /// 按当前收支类型拉分类（支出口径 / 收入口径）。
@@ -1625,6 +1629,7 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
                     child: TextField(
                       controller: _name,
                       textInputAction: TextInputAction.done,
+                      onTap: _collapseKeypad,
                       decoration: cardInputDecoration(hint: s.nameHint)
                           .copyWith(errorText: _nameError),
                     ),
@@ -1713,6 +1718,7 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
                       child: TextField(
                         controller: _numText,
                         keyboardType: TextInputType.number,
+                        onTap: _collapseKeypad,
                         decoration: cardInputDecoration(
                           hint: 'N',
                           suffix: s.periodDay,
@@ -1796,6 +1802,7 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
                       child: TextField(
                         controller: _countText,
                         keyboardType: TextInputType.number,
+                        onTap: _collapseKeypad,
                         decoration: cardInputDecoration(
                           hint: '1',
                           suffix: s.cycleExecuteCount,
@@ -1875,6 +1882,7 @@ class _CycleFormSheetState extends State<_CycleFormSheet> {
                     padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
                     child: TextField(
                       controller: _remark,
+                      onTap: _collapseKeypad,
                       decoration: cardInputDecoration(hint: s.remarkHint),
                     ),
                   ),

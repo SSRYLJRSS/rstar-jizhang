@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/calendar.dart';
 import 'package:rstar_flutter/src/design/components/budget_progress.dart';
+import 'package:rstar_flutter/src/design/components/key_pad.dart';
 import 'package:rstar_flutter/src/design/components/money_text.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/design/tokens.dart';
@@ -454,5 +455,143 @@ void main() {
         .toList();
     expect(money, isNotEmpty);
     expect(money.any((m) => m.color == risk), isTrue);
+  });
+
+  testWidgets('预算表单新建/编辑首帧不弹键盘，点限额行展开', (tester) async {
+    tester.view.physicalSize = const Size(393, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    for (final edit in <BudgetRowDto?>[
+      null,
+      _row(id: 5, kind: 1, limit: 100000, spent: 0, name: 'Food'),
+    ]) {
+      await tester.pumpWidget(
+        _host(
+          Builder(
+            builder: (BuildContext context) => TextButton(
+              onPressed: () => showModalBottomSheet<void>(
+                context: context,
+                isScrollControlled: true,
+                builder: (_) => buildBudgetFormSheetForTest(
+                  edit: edit,
+                  monthStartMs: marchStartMs,
+                  monthText: '2026-03',
+                  groups: const <CategoryGroupDto>[],
+                  categories: const <CategoryDto>[],
+                ),
+              ),
+              child: const Text('open-budget-form'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open-budget-form'));
+      await tester.pumpAndSettle();
+      expect(find.byType(KeyPad), findsNothing);
+
+      await tester.tap(find.text('Limit').last);
+      await tester.pumpAndSettle();
+      expect(find.byType(KeyPad), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    }
+  });
+
+  group('预算 · 右侧贴右对齐', () {
+    testWidgets('总预算剩余天数与分类剩余金额均贴右缘', (tester) async {
+      final page = _page(
+        rows: <BudgetRowDto>[
+          _row(id: 1, kind: 0, limit: 100000, spent: 20000),
+          _row(id: 2, kind: 1, limit: 100000, spent: 30000, name: 'Food'),
+        ],
+        monthSpent: 30000,
+      );
+      await _pumpView(
+        tester,
+        page,
+        startMs: marchStartMs,
+        endMs: aprilStartMs,
+        now: DateTime(2026, 3, 10),
+      );
+
+      final heroRect = tester.getRect(find.byKey(budgetsHeroCardKey));
+      final daysLeft = find.textContaining('days left');
+      expect(daysLeft, findsOneWidget);
+      expect(
+        tester.getRect(daysLeft).right,
+        closeTo(heroRect.right - Tokens.s16, 1),
+      );
+
+      final rowFinder = find.byKey(budgetRowKey(2));
+      final rowRect = tester.getRect(rowFinder);
+      final remainingLabel = find.descendant(
+        of: rowFinder,
+        matching: find.text('Remaining'),
+      );
+      expect(remainingLabel, findsOneWidget);
+      expect(
+        tester.getRect(remainingLabel).right,
+        closeTo(rowRect.right - Tokens.s16, 1),
+      );
+      final remainingMoney = find
+          .descendant(of: rowFinder, matching: find.byType(MoneyText))
+          .first;
+      expect(
+        tester.getRect(remainingMoney).right,
+        closeTo(rowRect.right - Tokens.s16, 1),
+      );
+    });
+
+    testWidgets('无分类预算时「去添加」贴右，320dp 2.0x 不溢出', (tester) async {
+      final page = _page(
+        rows: <BudgetRowDto>[_row(id: 1, kind: 0, limit: 100000, spent: 0)],
+        monthSpent: 0,
+      );
+      await _pumpView(
+        tester,
+        page,
+        startMs: marchStartMs,
+        endMs: aprilStartMs,
+        now: DateTime(2026, 3, 10),
+      );
+      final addLabel = find.text('Add category budget');
+      final chevron = find.byIcon(Icons.chevron_right);
+      expect(addLabel, findsOneWidget);
+      expect(chevron, findsOneWidget);
+      expect(
+        tester.getRect(addLabel).right,
+        closeTo(tester.getRect(chevron).left - Tokens.s4, 1),
+      );
+
+      tester.view.physicalSize = const Size(320, 800);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildLightTheme(),
+          locale: const Locale('en'),
+          builder: (BuildContext context, Widget? child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: const TextScaler.linear(2.0)),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: BudgetsView(
+              page: page,
+              monthStartMs: marchStartMs,
+              monthEndMs: aprilStartMs,
+              now: DateTime(2026, 3, 10),
+              onSetBudget: () {},
+              onEditTotal: (_) {},
+              onAddCategory: () {},
+              onOpenRow: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
   });
 }

@@ -12,6 +12,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/components/empty_state.dart';
+import 'package:rstar_flutter/src/design/components/key_pad.dart';
 import 'package:rstar_flutter/src/design/components/pill_tabs.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/format.dart';
@@ -256,6 +257,30 @@ void main() {
         find.widgetWithText(FloatingActionButton, 'New task'),
         findsOneWidget,
       );
+    });
+  });
+
+  group('周期 · 新建表单键盘', () {
+    testWidgets('新建周期首帧不弹数字键盘；点金额展开，点名称收起', (tester) async {
+      await _pumpPage(
+        tester,
+        const CyclesPageDto(
+          rows: <CycleRowDto>[],
+          accounts: <AccountDto>[_cash],
+        ),
+      );
+
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      expect(find.byType(KeyPad), findsNothing);
+
+      await tester.tap(find.text('Amount per period').last);
+      await tester.pumpAndSettle();
+      expect(find.byType(KeyPad), findsOneWidget);
+
+      await tester.tap(find.byType(TextField).first);
+      await tester.pumpAndSettle();
+      expect(find.byType(KeyPad), findsNothing);
     });
   });
 }

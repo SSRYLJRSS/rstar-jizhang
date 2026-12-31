@@ -87,6 +87,7 @@ class CreatePage extends StatefulWidget {
     this.initialKind,
     this.initialPaid,
     this.initialAccountId,
+    this.initialOccurredMs,
     this.categoryCopier,
     this.openCategories,
     this.deleteDetail,
@@ -106,6 +107,9 @@ class CreatePage extends StatefulWidget {
 
   /// 新建时的预选付款账户 id（仅当该账户属于当前账本时生效；编辑态忽略）。
   final int? initialAccountId;
+
+  /// 新建时的初始发生时间（UTC 毫秒，仅新建且 > 0 时生效；null = 当前时间）。
+  final int? initialOccurredMs;
 
   /// 跨账本复制分类（null = 走 bridge；测试注入固定结果）。
   final CategoryCopier? categoryCopier;
@@ -418,7 +422,10 @@ class _CreatePageState extends State<CreatePage> {
     if (initKind != null) _kind = initKind;
     final initPaid = widget.initialPaid;
     if (initPaid != null) _paid = initPaid;
-    _occurredMs = DateTime.now().millisecondsSinceEpoch;
+    final initOccurredMs = widget.initialOccurredMs;
+    _occurredMs = initOccurredMs != null && initOccurredMs > 0
+        ? initOccurredMs
+        : DateTime.now().millisecondsSinceEpoch;
     photoPathRevision.addListener(_onPhotoRevisionChanged);
     _bootstrap();
   }

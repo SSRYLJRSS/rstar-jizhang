@@ -5,6 +5,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import 'design/components/app_card.dart';
+import 'design/components/grouped_list_tile.dart';
 import 'design/tokens.dart';
 import 'l10n.dart';
 
@@ -122,26 +123,16 @@ class SkillLinksCard extends StatelessWidget {
     required String? rawUrl,
   }) {
     final url = skillDownloadUrlOrNull(rawUrl);
-    return Tooltip(
-      message: strings.skillCopySource(source),
-      child: OutlinedButton.icon(
-        key: ValueKey<String>('skill_link_ledgerConverter_$keySuffix'),
-        onPressed: url == null ? null : () => _copy(context, strings, url),
-        icon: const Icon(Icons.copy_outlined, size: Tokens.iconSm),
-        label: Text(source),
-        style: OutlinedButton.styleFrom(
-          minimumSize: const Size(0, Tokens.touchTarget),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          padding: const EdgeInsets.symmetric(horizontal: Tokens.s12),
-        ),
-      ),
+    return _SkillCopyButton(
+      buttonKey: ValueKey<String>('skill_link_ledgerConverter_$keySuffix'),
+      label: strings.skillCopyLink,
+      tooltip: strings.skillCopySource(source),
+      onPressed: url == null ? null : () => _copy(context, strings, url),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
     final strings = stringsOf(context);
     return AppCard(
       key: const ValueKey<String>('skill_links_card'),
@@ -161,105 +152,23 @@ class SkillLinksCard extends StatelessWidget {
               builder: (BuildContext context) {
                 final link = links[i];
                 final githubUrl = skillDownloadUrlOrNull(link.githubUrl);
-                return Padding(
+                final subtitle = githubUrl == null
+                    ? 'v${link.version} · '
+                          '${strings.skillSourcePreparing('GitHub')}'
+                    : 'v${link.version} · GitHub';
+                return GroupedListTile(
                   key: const ValueKey<String>('skill_entry_ledgerConverter'),
-                  padding: const EdgeInsets.all(Tokens.s16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          Icon(
-                            Icons.swap_horiz_outlined,
-                            size: Tokens.iconLg,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                          const SizedBox(width: Tokens.s12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: <Widget>[
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: <Widget>[
-                                    Expanded(
-                                      child: Text(
-                                        strings.skillLedgerConverterTitle,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: theme.textTheme.titleMedium,
-                                      ),
-                                    ),
-                                    const SizedBox(width: Tokens.s8),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: Tokens.s8,
-                                        vertical: 2,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: scheme.surfaceContainerHighest,
-                                        borderRadius: Tokens.br8,
-                                      ),
-                                      child: Text(
-                                        'v${link.version}',
-                                        style: theme.textTheme.labelSmall
-                                            ?.copyWith(
-                                              color: scheme.onSurfaceVariant,
-                                            ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: Tokens.s4),
-                                Text(
-                                  strings.skillLedgerConverterHint,
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: Tokens.s12),
-                      Wrap(
-                        spacing: Tokens.s8,
-                        runSpacing: Tokens.s8,
-                        children: <Widget>[
-                          _sourceButton(
-                            context: context,
-                            strings: strings,
-                            source: 'GitHub',
-                            keySuffix: 'github',
-                            rawUrl: githubUrl,
-                          ),
-                        ],
-                      ),
-                      if (githubUrl == null) ...<Widget>[
-                        const SizedBox(height: Tokens.s8),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Icon(
-                              Icons.schedule_outlined,
-                              size: Tokens.iconSm,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                            const SizedBox(width: Tokens.s4),
-                            Expanded(
-                              child: Text(
-                                strings.skillSourcePreparing('GitHub'),
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ],
+                  icon: Icons.swap_horiz_outlined,
+                  title: strings.skillLedgerConverterTitle,
+                  subtitle: subtitle,
+                  subtitleMaxLines: 1,
+                  trailingMaxWidthFactor: 0.6,
+                  trailing: _sourceButton(
+                    context: context,
+                    strings: strings,
+                    source: 'GitHub',
+                    keySuffix: 'github',
+                    rawUrl: githubUrl,
                   ),
                 );
               },
@@ -322,89 +231,72 @@ class RuleAuthorSkillCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
     final strings = stringsOf(context);
     final link = _link;
     final url = skillDownloadUrlOrNull(link?.githubUrl);
     final version = link?.version;
-    return Padding(
-      padding: const EdgeInsets.all(Tokens.s16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Icon(
-                Icons.rule_outlined,
-                size: Tokens.iconLg,
-                color: scheme.onSurfaceVariant,
-              ),
-              const SizedBox(width: Tokens.s12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Wrap(
-                      spacing: Tokens.s8,
-                      runSpacing: Tokens.s4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: <Widget>[
-                        Text(
-                          strings.autoRuleSkillTitle,
-                          style: theme.textTheme.titleMedium,
-                        ),
-                        if (version != null)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: Tokens.s8,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: scheme.surfaceContainerHighest,
-                              borderRadius: Tokens.br8,
-                            ),
-                            child: Text(
-                              strings.autoRuleSkillVersion(version),
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: Tokens.s4),
-                    Text(
-                      strings.autoRuleSkillDescription,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+    final subtitle = version == null
+        ? (url == null ? strings.skillSourcePreparing('GitHub') : 'GitHub')
+        : (url == null
+              ? 'v$version · ${strings.skillSourcePreparing('GitHub')}'
+              : 'v$version · GitHub');
+    return GroupedListTile(
+      icon: Icons.rule_outlined,
+      title: strings.autoRuleSkillTitle,
+      subtitle: subtitle,
+      subtitleMaxLines: 1,
+      trailingMaxWidthFactor: 0.6,
+      trailing: _SkillCopyButton(
+        buttonKey: const ValueKey<String>('auto_rule_skill_copy'),
+        label: strings.skillCopyLink,
+        tooltip: strings.autoRuleSkillCopyGithub,
+        onPressed: url == null ? null : () => _copy(context, strings, url),
+      ),
+    );
+  }
+}
+
+/// 紧凑胶囊复制按钮：用于单行 Skill 卡右侧，保留 ≥48dp 触控高度。
+class _SkillCopyButton extends StatelessWidget {
+  const _SkillCopyButton({
+    required this.buttonKey,
+    required this.label,
+    required this.tooltip,
+    required this.onPressed,
+  });
+
+  final Key buttonKey;
+  final String label;
+  final String tooltip;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: OutlinedButton(
+        key: buttonKey,
+        onPressed: onPressed,
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(0, Tokens.touchTarget),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          padding: const EdgeInsets.symmetric(horizontal: Tokens.s12),
+          shape: const StadiumBorder(),
+          textStyle: const TextStyle(
+            fontSize: Tokens.fontLabel,
+            fontWeight: FontWeight.w600,
           ),
-          const SizedBox(height: Tokens.s12),
-          OutlinedButton(
-            key: const ValueKey<String>('auto_rule_skill_copy'),
-            onPressed: url == null ? null : () => _copy(context, strings, url),
-            style: OutlinedButton.styleFrom(
-              minimumSize: const Size(0, Tokens.touchTarget),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              padding: const EdgeInsets.symmetric(horizontal: Tokens.s12),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            const Icon(Icons.copy_outlined, size: Tokens.iconSm),
+            const SizedBox(width: Tokens.s4),
+            Flexible(
+              child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                const Icon(Icons.copy_outlined, size: Tokens.iconSm),
-                const SizedBox(width: Tokens.s8),
-                Flexible(child: Text(strings.autoRuleSkillCopyGithub)),
-              ],
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

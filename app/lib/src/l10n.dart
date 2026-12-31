@@ -3080,6 +3080,9 @@ abstract class RstarStrings {
   /// Skill 链接复制失败提示。
   String get skillLinkCopyFailed;
 
+  /// 紧凑 Skill 行的复制按钮。
+  String get skillCopyLink;
+
   /// 自动记账页规则分组下的规则编写 Skill 标题。
   String get autoRuleSkillTitle;
 
@@ -9424,6 +9427,8 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get skillLinkCopyFailed => '复制失败，请重试';
   @override
+  String get skillCopyLink => '复制链接';
+  @override
   String get autoRuleSkillTitle => '自动记账规则 Skill';
   @override
   String get autoRuleSkillDescription => '复制 GitHub 链接发给 AI 助手，就能帮你编写和检查自动记账规则';
@@ -15307,6 +15312,8 @@ class RstarStringsEn extends RstarStrings {
   String get skillLinkCopied => 'Link copied';
   @override
   String get skillLinkCopyFailed => 'Could not copy. Please try again.';
+  @override
+  String get skillCopyLink => 'Copy link';
   @override
   String get autoRuleSkillTitle => 'Auto bookkeeping rule Skill';
   @override

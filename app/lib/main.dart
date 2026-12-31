@@ -67,23 +67,29 @@ import 'src/update/update_flow.dart';
 import 'src/update/update_prompt_host.dart';
 
 /// `/create` 路由解析后的参数（兼容旧 `int` editId 与新 Map 传参）。
-typedef CreateRouteArgs = ({int? editId, int? initialAccountId});
+typedef CreateRouteArgs = ({
+  int? editId,
+  int? initialAccountId,
+  int? initialOccurredMs,
+});
 
 /// 解析 `/create` 路由参数：`int` 视为编辑明细 id；`Map` 读取可选 `editId` 与
-/// `initialAccountId`；其余情况返回两者均为 null。
+/// `initialAccountId`、`initialOccurredMs`；其余情况返回各字段均为 null。
 CreateRouteArgs parseCreateRouteArgs(Object? arguments) {
   if (arguments is int) {
-    return (editId: arguments, initialAccountId: null);
+    return (editId: arguments, initialAccountId: null, initialOccurredMs: null);
   }
   if (arguments is Map) {
     final editId = arguments['editId'];
     final initialAccountId = arguments['initialAccountId'];
+    final initialOccurredMs = arguments['initialOccurredMs'];
     return (
       editId: editId is int ? editId : null,
       initialAccountId: initialAccountId is int ? initialAccountId : null,
+      initialOccurredMs: initialOccurredMs is int ? initialOccurredMs : null,
     );
   }
-  return (editId: null, initialAccountId: null);
+  return (editId: null, initialAccountId: null, initialOccurredMs: null);
 }
 
 Future<void> main() async {
@@ -427,7 +433,7 @@ class _RstarAppState extends State<RstarApp> {
           routes: {
             // '/' = 应用外壳（WP-17 / ADR-0017 D1）：抽屉 + 顶栏 + 三 Tab + FAB
             '/': (ctx) => const UpdatePromptHost(child: AppShell()),
-            // /create：新建/编辑；arguments 可为明细 id(int) 或 Map{editId, initialAccountId}
+            // /create：新建/编辑；arguments 可为明细 id(int) 或 Map{editId, initialAccountId, initialOccurredMs}
             '/create': (ctx) {
               final args = parseCreateRouteArgs(
                 ModalRoute.of(ctx)?.settings.arguments,
@@ -435,6 +441,7 @@ class _RstarAppState extends State<RstarApp> {
               return CreatePage(
                 editId: args.editId,
                 initialAccountId: args.initialAccountId,
+                initialOccurredMs: args.initialOccurredMs,
               );
             },
             '/list': (ctx) => const ListPage(),

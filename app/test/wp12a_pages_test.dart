@@ -421,6 +421,9 @@ void main() {
     // 新建周期表单使用 KeyPadMode.compact 并以内联方式报错（不静默清零）。
     await tester.tap(find.byType(FloatingActionButton));
     await tester.pumpAndSettle();
+    expect(find.byType(KeyPad), findsNothing);
+    await tester.tap(find.text('每期金额').last);
+    await tester.pumpAndSettle();
     final pad = tester.widget<KeyPad>(find.byType(KeyPad));
     expect(pad.mode, KeyPadMode.compact);
 
@@ -884,7 +887,9 @@ void main() {
         )
         .first;
     await tester.enterText(nameField, '跨年任务');
-    // 用紧凑键盘输入金额 5
+    // 点金额行展开紧凑键盘后输入金额 5
+    await tester.tap(find.text('每期金额').last);
+    await tester.pumpAndSettle();
     await tester.tap(
       find.descendant(of: find.byType(KeyPad), matching: find.text('5')),
     );
@@ -969,6 +974,8 @@ void main() {
       matching: find.byType(TextField),
     );
     await tester.enterText(fields.first, '月度任务');
+    await tester.tap(find.text('每期金额').last);
+    await tester.pumpAndSettle();
     await tester.tap(
       find.descendant(of: find.byType(KeyPad), matching: find.text('5')),
     );
@@ -990,6 +997,8 @@ void main() {
       matching: find.byType(TextField),
     );
     await tester.enterText(fields.first, '普通工作日任务');
+    await tester.tap(find.text('每期金额').last);
+    await tester.pumpAndSettle();
     await tester.tap(
       find.descendant(of: find.byType(KeyPad), matching: find.text('5')),
     );
@@ -1252,6 +1261,8 @@ void main() {
       matching: find.byType(TextField),
     );
     await tester.enterText(sheetFields.first, '自定义测试');
+    await tester.tap(find.text('每期金额').last);
+    await tester.pumpAndSettle();
     await tester.tap(
       find.descendant(of: find.byType(KeyPad), matching: find.text('9')),
     );

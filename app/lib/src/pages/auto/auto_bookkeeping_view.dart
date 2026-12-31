@@ -1,7 +1,8 @@
 // 自动记账设置页的纯展示组件。
 //
-// 页面按「自动记账、通知、统计、系统授权、入账设置、规则、记录与草稿、隐私」
-// 分组展示；逐应用开关在规则管理页，草稿与历史记录通过独立入口进入详情页。
+// 页面按「自动入账统计、总开关与通知、系统授权与诊断、记账规则与默认设置、
+// 记录与草稿、Skill 下载」分组展示；逐应用开关在规则管理页，草稿与历史记录
+// 通过独立入口进入详情页。
 //
 // 本文件不读 bridge、不读平台通道；所有数据和回调由页面注入，测试直接合成数据。
 library;
@@ -245,25 +246,23 @@ class AutoBookkeepingView extends StatelessWidget {
           _nonRmbCard(context, s),
           const SizedBox(height: Tokens.s12),
         ],
-        _autoCard(context, s, compact: compact),
-        _sectionHeader(s.autoNotificationSectionTitle, compact: compact),
-        _notificationsCard(context, s, compact: compact),
         _sectionHeader(s.autoStatsTitle, compact: compact),
         _statsCard(context, s),
+        _autoCard(context, s, compact: compact),
+        _notificationsCard(context, s, compact: compact),
         _sectionHeader(s.autoSystemStatusTitle, compact: compact),
         _systemStatusCard(context, s, compact: compact),
-        _sectionHeader(s.autoTargetTitle, compact: compact),
-        _targetsCard(context, s, compact: compact),
         _sectionHeader(s.autoRulesSectionTitle, compact: compact),
         _rulesEntryCard(context, s, compact: compact),
+        _targetsCard(context, s, compact: compact),
+        _sectionHeader(s.autoRecordsTitle, compact: compact),
+        _recordsCard(context, s, compact: compact),
         const SizedBox(height: Tokens.s12),
         const AppCard(
           key: ValueKey<String>('auto_rule_skill_card'),
           padding: EdgeInsets.zero,
           child: RuleAuthorSkillCard(),
         ),
-        _sectionHeader(s.autoRecordsTitle, compact: compact),
-        _recordsCard(context, s, compact: compact),
       ],
     );
   }

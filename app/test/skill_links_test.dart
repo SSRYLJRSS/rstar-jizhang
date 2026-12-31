@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/design/components/grouped_list_tile.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/skill_links.dart';
@@ -104,7 +105,7 @@ void main() {
       );
 
       expect(find.text(strings.skillLedgerConverterTitle), findsOneWidget);
-      expect(find.text('v3.0.0'), findsOneWidget);
+      expect(find.textContaining('v3.0.0'), findsOneWidget);
       expect(
         find.textContaining(strings.skillSourcePreparing('GitHub')),
         findsOneWidget,
@@ -192,7 +193,7 @@ void main() {
       },
     );
 
-    expect(find.text('v3.0.0'), findsOneWidget);
+    expect(find.textContaining('v3.0.0'), findsOneWidget);
     expect(
       find.textContaining(strings.skillSourcePreparing('GitHub')),
       findsNothing,
@@ -335,20 +336,21 @@ void main() {
 
         expect(find.text(strings.autoRuleSkillTitle), findsOneWidget);
         expect(
-          find.text(
-            strings.autoRuleSkillVersion(
-              _readSkillVersion('rstar-rule-author'),
-            ),
-          ),
+          find.text('v${_readSkillVersion('rstar-rule-author')} · GitHub'),
           findsOneWidget,
         );
-        expect(find.text(strings.autoRuleSkillDescription), findsOneWidget);
+        expect(find.text(strings.autoRuleSkillDescription), findsNothing);
         expect(find.textContaining('SkillHub'), findsNothing);
         expect(find.byType(OutlinedButton), findsOneWidget);
         final button = find.byKey(
           const ValueKey<String>('auto_rule_skill_copy'),
         );
         expect(tester.widget<OutlinedButton>(button).onPressed, isNotNull);
+        expect(tester.getSize(button).height, greaterThanOrEqualTo(48));
+        expect(
+          tester.getSize(find.byType(GroupedListTile)).height,
+          lessThanOrEqualTo(80),
+        );
 
         await tester.tap(button);
         await tester.pump();

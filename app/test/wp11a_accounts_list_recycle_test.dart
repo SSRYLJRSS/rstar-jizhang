@@ -268,46 +268,54 @@ void main() {
       expect(find.text('Annual fee'), findsOneWidget);
     });
 
-    test(
-      'parseCreateRouteArgs 兼容 int editId 与 Map{editId, initialAccountId}',
-      () {
-        expect(parseCreateRouteArgs(42), (editId: 42, initialAccountId: null));
-        expect(parseCreateRouteArgs(<String, Object?>{'editId': 9}), (
-          editId: 9,
-          initialAccountId: null,
-        ));
-        expect(parseCreateRouteArgs(<String, Object?>{'initialAccountId': 3}), (
-          editId: null,
-          initialAccountId: 3,
-        ));
-        expect(
-          parseCreateRouteArgs(<String, Object?>{
-            'editId': 9,
-            'initialAccountId': 3,
-          }),
-          (editId: 9, initialAccountId: 3),
-        );
-        expect(parseCreateRouteArgs(null), (
-          editId: null,
-          initialAccountId: null,
-        ));
-        expect(parseCreateRouteArgs('bad'), (
-          editId: null,
-          initialAccountId: null,
-        ));
-        expect(parseCreateRouteArgs(<String, Object?>{}), (
-          editId: null,
-          initialAccountId: null,
-        ));
-        expect(
-          parseCreateRouteArgs(<String, Object?>{
-            'editId': 'x',
-            'initialAccountId': 'y',
-          }),
-          (editId: null, initialAccountId: null),
-        );
-      },
-    );
+    test('parseCreateRouteArgs 兼容 int editId 与 Map{editId, initialAccountId, initialOccurredMs}', () {
+      expect(parseCreateRouteArgs(42), (
+        editId: 42,
+        initialAccountId: null,
+        initialOccurredMs: null,
+      ));
+      expect(parseCreateRouteArgs(<String, Object?>{'editId': 9}), (
+        editId: 9,
+        initialAccountId: null,
+        initialOccurredMs: null,
+      ));
+      expect(parseCreateRouteArgs(<String, Object?>{'initialAccountId': 3}), (
+        editId: null,
+        initialAccountId: 3,
+        initialOccurredMs: null,
+      ));
+      expect(
+        parseCreateRouteArgs(<String, Object?>{
+          'editId': 9,
+          'initialAccountId': 3,
+          'initialOccurredMs': 1700000000000,
+        }),
+        (editId: 9, initialAccountId: 3, initialOccurredMs: 1700000000000),
+      );
+      expect(parseCreateRouteArgs(null), (
+        editId: null,
+        initialAccountId: null,
+        initialOccurredMs: null,
+      ));
+      expect(parseCreateRouteArgs('bad'), (
+        editId: null,
+        initialAccountId: null,
+        initialOccurredMs: null,
+      ));
+      expect(parseCreateRouteArgs(<String, Object?>{}), (
+        editId: null,
+        initialAccountId: null,
+        initialOccurredMs: null,
+      ));
+      expect(
+        parseCreateRouteArgs(<String, Object?>{
+          'editId': 'x',
+          'initialAccountId': 'y',
+          'initialOccurredMs': 'z',
+        }),
+        (editId: null, initialAccountId: null, initialOccurredMs: null),
+      );
+    });
 
     testWidgets('账户菜单「按此账户记一笔」向 /create 传 initialAccountId 并返回刷新', (
       tester,

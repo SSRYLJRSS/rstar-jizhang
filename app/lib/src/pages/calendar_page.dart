@@ -98,7 +98,7 @@ class CalendarPage extends StatefulWidget {
   /// 点击明细进入编辑的回调（null = `pushNamed('/create', arguments: id)`）。
   final Future<bool?> Function(DetailDto detail)? onEditDetail;
 
-  /// 点击补记 FAB 的回调（null = `pushNamed('/create')`）。
+  /// 点击补记 FAB 的回调（null = 带选中日跳 `pushNamed('/create')`）。
   final Future<bool?> Function(DateTime? selectedDay)? onAddEntry;
 
   /// 固定「今天」（仅测试用；null = 设备当前时间）。
@@ -328,12 +328,33 @@ class _CalendarPageState extends State<CalendarPage> {
 
   Future<void> _openAddEntry() async {
     final add = widget.onAddEntry;
+    final selected = _selected;
     final saved = add != null
-        ? await add(_selected)
-        : await Navigator.of(context).pushNamed('/create');
+        ? await add(selected)
+        : await Navigator.of(context).pushNamed(
+            '/create',
+            arguments: <String, Object?>{
+              'initialOccurredMs': _occurredMsForDay(selected ?? _now),
+            },
+          );
     if (saved == true && mounted) {
       await _reload();
     }
+  }
+
+  /// 选中本地日 + 当前时分秒转 UTC 毫秒，供补记入口保留日期。
+  int _occurredMsForDay(DateTime day) {
+    final now = _now;
+    return DateTime(
+      day.year,
+      day.month,
+      day.day,
+      now.hour,
+      now.minute,
+      now.second,
+      now.millisecond,
+      now.microsecond,
+    ).millisecondsSinceEpoch;
   }
 
   @override

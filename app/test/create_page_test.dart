@@ -600,6 +600,7 @@ Future<void> _pumpPage(
   WidgetTester tester,
   _FakeCreateDataSource source, {
   int? editId,
+  int? initialOccurredMs,
   Future<void> Function()? openCategories,
   Size size = const Size(393, 852),
   Locale locale = const Locale('zh'),
@@ -618,6 +619,7 @@ Future<void> _pumpPage(
     _host(
       CreatePage(
         editId: editId,
+        initialOccurredMs: initialOccurredMs,
         dataSource: source,
         openCategories: openCategories,
       ),
@@ -1926,6 +1928,27 @@ void main() {
     expect(dt.year, now.year);
     expect(dt.month, now.month);
     expect(dt.day, now.day);
+  });
+
+  testWidgets('新建态 initialOccurredMs 保留传入本地日并原样保存', (tester) async {
+    final source = _FakeCreateDataSource();
+    final initialMs = DateTime(2026, 3, 3, 10, 30).millisecondsSinceEpoch;
+    await _pumpPage(tester, source, initialOccurredMs: initialMs);
+
+    final valueText = tester
+        .widget<Text>(
+          find.byKey(const ValueKey<String>('create.timeRow.value')),
+        )
+        .data!;
+    expect(valueText, contains('03-03'));
+    expect(valueText, contains('10:30'));
+    await _enterAmount(tester, '12');
+    await _tapVisible(tester, find.text('确认'));
+
+    final saved = source.lastSave;
+    expect(saved, isNotNull);
+    expect(saved!.occurredAtMs.toInt(), initialMs);
+    expect(saved.localDate, '2026-03-03');
   });
 
   testWidgets('编辑态复制在 copy_save_time=1 时逐毫秒保留原时间', (tester) async {

@@ -228,7 +228,9 @@ void main() {
     expect(find.text('返回'), findsOneWidget);
   });
 
-  testWidgets('月度预算表单恢复 KeyPadMode.compact，金额为 0 保存内联报错且保留弹层', (tester) async {
+  testWidgets('月度预算表单默认收起 KeyPad，点限额行展开 compact 键盘且金额为 0 保存内联报错', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(393, 852);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -254,7 +256,10 @@ void main() {
     );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
+    expect(find.byType(KeyPad), findsNothing);
 
+    await tester.tap(find.text('限额').last);
+    await tester.pumpAndSettle();
     final pad = tester.widget<KeyPad>(find.byType(KeyPad));
     expect(pad.mode, KeyPadMode.compact);
 

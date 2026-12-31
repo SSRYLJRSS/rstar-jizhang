@@ -933,7 +933,49 @@ void main() {
     );
   });
 
-  testWidgets('规则分组下方展示规则编写 Skill 卡片，仅复制 GitHub 链接', (tester) async {
+  testWidgets('页面顺序：统计→总开关→通知→系统授权→规则→记账设置→记录与草稿→Skill 置底', (tester) async {
+    _useTallSurface(tester);
+    final gateway = _FakeGateway(_data(enabled: true, accessibility: true));
+    await tester.pumpWidget(
+      _app(
+        gateway,
+        rulesGateway: FakeAutoRulesGateway(
+          catalog: catalogDto(<RuleAppDto>[]),
+          match: const InstalledMatchResult(),
+        ),
+        subscriptionGateway: FakeAutoSubscriptionGateway(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    double top(Finder finder) => tester.getTopLeft(finder).dy;
+    final ordered = <Finder>[
+      find.text('自动入账统计'),
+      find.byKey(AutoBookkeepingView.autoSwitchKey),
+      find.byKey(AutoBookkeepingView.entrySwitchRowKey),
+      find.text('系统授权与诊断'),
+      find.byKey(const ValueKey<String>('auto_rules_entry')),
+      find.byKey(const ValueKey<String>('auto_book_row')),
+      find.text('记录与草稿'),
+      find.byKey(AutoBookkeepingView.draftsEntryKey),
+      find.byKey(const ValueKey<String>('auto_rule_skill_card')),
+    ];
+    for (final finder in ordered) {
+      expect(finder, findsOneWidget);
+    }
+    for (var i = 1; i < ordered.length; i++) {
+      expect(
+        top(ordered[i]),
+        greaterThan(top(ordered[i - 1])),
+        reason: '顺序 ${i - 1}→$i',
+      );
+    }
+    // 通知与默认设置分别并入总开关段/记账规则段，不再单独占分组标题。
+    expect(find.text('通知与快捷入口'), findsNothing);
+    expect(find.text('记账设置'), findsNothing);
+  });
+
+  testWidgets('页面置底展示紧凑单行规则编写 Skill 卡片，仅复制 GitHub 链接', (tester) async {
     _useTallSurface(tester);
     const zh = RstarStringsZh();
     final clipboardCalls = <String>[];
@@ -969,6 +1011,7 @@ void main() {
     final cardFinder = find.byKey(
       const ValueKey<String>('auto_rule_skill_card'),
     );
+    final savedEntry = find.byKey(AutoBookkeepingView.savedEntryKey);
     expect(rulesEntry, findsOneWidget);
     expect(cardFinder, findsOneWidget);
     expect(tester.widget<AppCard>(cardFinder), isA<AppCard>());
@@ -976,8 +1019,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       tester.getTopLeft(cardFinder).dy,
-      greaterThan(tester.getBottomLeft(rulesEntry).dy),
+      greaterThan(tester.getBottomLeft(savedEntry).dy),
     );
+    expect(tester.getSize(cardFinder).height, lessThanOrEqualTo(80));
 
     expect(
       find.descendant(
@@ -990,7 +1034,7 @@ void main() {
       find.descendant(
         of: cardFinder,
         matching: find.text(
-          zh.autoRuleSkillVersion(kRuleAuthorSkillLinks.single.version),
+          'v${kRuleAuthorSkillLinks.single.version} · GitHub',
         ),
       ),
       findsOneWidget,
@@ -1000,7 +1044,7 @@ void main() {
         of: cardFinder,
         matching: find.text(zh.autoRuleSkillDescription),
       ),
-      findsOneWidget,
+      findsNothing,
     );
     expect(find.textContaining('SkillHub'), findsNothing);
     expect(
@@ -1033,6 +1077,8 @@ void main() {
     );
     final copyButton = tester.widget<OutlinedButton>(copyFinder);
     expect(copyButton.onPressed, isNotNull);
+    expect(tester.getSize(copyFinder).height, greaterThanOrEqualTo(48));
+    expect(find.text(zh.skillCopyLink), findsOneWidget);
     await tester.ensureVisible(copyFinder);
     await tester.pumpAndSettle();
     await tester.tap(copyFinder);
@@ -1065,7 +1111,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('320×640 @2.0x 中英文：主页面不溢出且通知栏总开关留在首屏', (tester) async {
+  testWidgets('320×640 @2.0x 中英文：主页面不溢出且自动记账总开关留在首屏', (tester) async {
     for (final (String locale, RstarStrings strings)
         in <(String, RstarStrings)>[
           ('zh', const RstarStringsZh()),
@@ -1087,9 +1133,7 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.text(strings.autoEntryTitle), findsOneWidget);
       expect(
-        tester
-            .getRect(find.byKey(AutoBookkeepingView.entrySwitchRowKey))
-            .bottom,
+        tester.getRect(find.byKey(AutoBookkeepingView.autoSwitchKey)).bottom,
         lessThanOrEqualTo(640),
         reason: locale,
       );

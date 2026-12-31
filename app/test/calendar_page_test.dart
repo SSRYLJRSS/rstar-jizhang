@@ -290,6 +290,56 @@ void main() {
     expect(avatar.icon, Icons.rice_bowl_outlined);
   });
 
+  testWidgets('日历：补记 FAB 将选中本地日传给 /create', (tester) async {
+    tallView(tester);
+    Object? pushedArgs;
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        theme: buildLightTheme(),
+        onGenerateRoute: (RouteSettings settings) {
+          if (settings.name == '/create') {
+            pushedArgs = settings.arguments;
+            return MaterialPageRoute<void>(
+              builder: (_) => const Scaffold(body: Text('create-page')),
+            );
+          }
+          return null;
+        },
+        home: CalendarPage(
+          initialInfo: _info,
+          now: DateTime(2026, 3, 15, 10, 30),
+          loadMonth: ({
+            required int bookId,
+            required int startMs,
+            required int endMs,
+            required int year,
+            required int month,
+            required int utcOffsetMs,
+          }) async => _march(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('3'));
+    await tester.pumpAndSettle();
+    expect(find.text('Coffee'), findsOneWidget);
+
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+    expect(find.text('create-page'), findsOneWidget);
+    expect(pushedArgs, isA<Map>());
+    final ms = (pushedArgs! as Map)['initialOccurredMs'];
+    expect(ms, isA<int>());
+    final local = DateTime.fromMillisecondsSinceEpoch(ms as int);
+    expect(local.year, 2026);
+    expect(local.month, 3);
+    expect(local.day, 3);
+    expect(local.hour, 10);
+    expect(local.minute, 30);
+  });
+
   group('日历 · 金额列固定槽（Item 72B）', () {
     setUpAll(loadCachedRoboto);
 
