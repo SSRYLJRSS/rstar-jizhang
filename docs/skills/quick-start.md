@@ -5,8 +5,8 @@ R星记账提供两个可选装的 AI 助手 Skill（技能包）：
 - **规则作者 Skill**（`rstar-rule-author`）：让 AI 助手按当前冻结的规则包 v2 规范帮你编写、校验、模拟并交付 R星记账的自动记账规则（只支持 schema 2，不区分旧版）。
 - **账单转换 Skill**（`rstar-ledger-converter`）：纯文本格式文档，把第三方账单或旧版 R星导出整理成 R星记账可导入的 18 列 `standard-ledger-v1`、29 列 `standard-ledger-v2` 或 `rstar-ledger-package-v1` 统一 ZIP；由用户本机 Agent 用自身工具只读探查、确认映射、写一次性脚本转换并做结构与金额对账。包内没有脚本、示例、模板或校验器，不联网、不外发真实账单。
 
-> 隐私底线：只用合成示例试用。不要把真实账单、真实截图、收款码、商户、订单号、账户、个人路径或令牌发给云端 AI 模型。
-> Privacy: try synthetic examples first; never paste real bills, screenshots, payment QR codes, merchant/order/account details or tokens into a cloud model.
+> 隐私底线：示例与提交只用合成或脱敏数据；规则作者的真机采集只在本机用 adb 只读进行、不上传。不要把未脱敏的真实账单、真实截图、收款码、商户、订单号、账户、个人路径或令牌发给云端 AI 模型。
+> Privacy: use synthetic or redacted data for examples and commits; rule authors sample their own phone read-only via local adb and never upload. Never paste unredacted real bills, screenshots, payment QR codes, merchant/order/account details or tokens into a cloud model.
 
 下面 5 步照着做即可。下载的 Skill 压缩包内附同一份快速上手（`QUICKSTART.md`），其中链接已改成包内路径或仓库地址。账单转换的格式速查见 [format-spec.md](../../skills/rstar-ledger-converter/references/format-spec.md)；规则作者的编写指南与速查见 [规则作者指南](../../skills/rstar-rule-author/references/v2-authoring-guide.md)、[字段速查](../../skills/rstar-rule-author/references/v2-fields-quick-reference.md) 与 [排障](../../skills/rstar-rule-author/references/troubleshooting.md)。
 
@@ -25,7 +25,7 @@ R星记账提供两个可选装的 AI 助手 Skill（技能包）：
 
 ### A. 能执行本地脚本的 Agent
 
-1. 从 SkillHub 页面（国内入口）或 GitHub Release 页面下载对应 ZIP：
+1. 从 GitHub 仓库 / Release 页面获取对应 ZIP：
    - 规则作者：`rstar-rule-author-skill-<版本>.zip`
    - 账单转换：`rstar-ledger-converter-skill-<版本>.zip`
 2. 解压后得到 `rstar-rule-author/` 或 `rstar-ledger-converter/` 一个目录；两者都有 `SKILL.md`、`QUICKSTART.md`、`README.md`、`LICENSE`、`references/`、`VERSION`、`SHA256SUMS`。账单转换是纯文本文档，不含 `scripts/`；规则作者另含其自身工具与模板。
@@ -52,7 +52,7 @@ sha256sum -c SHA256SUMS
 ### 规则作者 Skill
 
 ```text
-请先阅读并使用 R星规则作者 Skill（SKILL.md），只用合成数据为我制作一个 App 的规则包。只问我 App 包名、页面/场景和方式（a11y/notice/ocr）这三件事，不要问我要旧版还是新版；复制最接近的模板写成 work/pack.v2.json，缺样本时按选定方式用 make_fixture.py 分别生成正例（--expect matched）和反例（--expect no_match）并标注“待真机验证”，然后运行 validate_rule_pack.py --all-errors --lint --human 和 simulate_rule_pack.py --batch --check-expect --summary，最后用中文给出文件位置、覆盖表和 App 导入路径。不要把任何真实账单、截图、商户或账户信息写入文件或发送给云端。
+请先阅读并使用 R星规则作者 Skill（SKILL.md），用我自己的真实手机和真实 App 制作自动记账规则包。先带我连好手机（数据线、开发者选项 → USB 调试、弹窗允许，运行 adb devices 确认 device），再问我想定制哪几个软件（我只说软件名，你负责查包名，不确定就让我打开 App 后只读查前台包名）以及页面场景和方式（a11y/notice/ocr/全要），不要问我要旧版还是新版；然后引导我在手机上打开对应页面，用 adb 只读采集（uiautomator dump/pull、dumpsys notification --noredact、screencap），采完清理并把真实金额/商户/账号/订单号换成占位值写入本地 fixture；从最接近的模板写成 work/pack.v2.json，运行 validate_rule_pack.py --all-errors --lint --human 和 simulate_rule_pack.py --pack work/pack.v2.json --batch work/fixtures/ --check-expect --summary，最后用中文给出规则文件位置、覆盖表，并说明本地文件导入、发文件分享和 HTTPS 直链订阅源分享三种用法。全程本机只读、不收集不上传，规则和示例不含个人隐私。
 ```
 
 ### 账单转换 Skill
@@ -67,18 +67,18 @@ sha256sum -c SHA256SUMS
 
 把上面提示词的第一句改成“你无法运行本地脚本，请只按规范输出文本/JSON，并告诉我应在本地运行哪些校验命令”，并且**只使用合成示例或已脱敏内容**。不得要求云端助手假装已经运行过本地校验或转换。
 
-## 第 4 步：准备文件，先用合成示例试一遍
+## 第 4 步：准备文件，先用自带模板与合成示例试跑
 
 ### 需要准备什么
 
 - **账单转换 Skill**：要转换的本机源文件（CSV/XLSX，或用户描述的外部导出）和用户确认的目标账本信息。不需要也不生成 `rstar-book-context.v1`、映射 JSON 模板或旧图文包；有账户、图片、缺项确认或 v2 高级字段时，按 [format-spec.md](../../skills/rstar-ledger-converter/references/format-spec.md) 选择标准 CSV/XLSX 或 `rstar-ledger-package-v1` ZIP。
-- **规则作者 Skill**：App 包名、页面/场景和方式；优先用脱敏或合成文本，缺样本时用 `make_fixture.py` 分别生成最小正例（`--expect matched`）与反例（`--expect no_match`），不必先采真机证据。
+- **规则作者 Skill**：自己的手机和真实 App；在本机通过 `adb` 只读采集页面/通知/截图（`a11y`/`notice`/`ocr`），采完立即清理原始临时物并脱敏成最小正例/反例 fixture；暂未连机时可用粘贴的脱敏文本或 `make_fixture.py` 生成合成样例并标「待真机验证」。
 
-### 用合成示例试用（不用真实数据）
+### 先用自带模板与合成示例试跑
 
 账单转换 Skill 不含示例、模板、脚本或 `self_test.py`；请按 [format-spec.md](../../skills/rstar-ledger-converter/references/format-spec.md) 的合成样例，在仓库外或 `target/` 临时目录自行准备合成源文件，再让本机 Agent 按四步流程转换和对账。
 
-规则作者 Skill 仍按自身文档和包内工具试用；进入解压后的 `rstar-rule-author/`（Windows 用 `py -3 scripts\...`）执行：
+规则作者 Skill 先按自身文档用自带模板试跑工具；真实 App 的规则按第 3 步提示词在本机只读采集并脱敏后编写。进入解压后的 `rstar-rule-author/`（Windows 用 `py -3 scripts\...`）执行：
 
 ```sh
 # 规则作者：校验自带合成模板（预期退出码 0，精确输出 {"ok":true,"warnings":[]}）
@@ -96,7 +96,7 @@ python3 scripts/self_test.py --root .
 |---|---|
 | 在本机读取你指定的文件，按规范转换、校验、模拟或打包并给出可复现的结果 | 不联网、不自动上传文件、不创建任何账户 |
 | 对缺失或不确定的字段列出待确认项，不替你猜 | 不猜测账户、分类、金额或缺失字段，不替代你确认导入 |
-| 生成规则包 JSON、标准账单 CSV/XLSX 或统一导入 ZIP | 不收集或保存真实账单、截图、商户、订单号、账户、令牌 |
+| 生成规则包 JSON、标准账单 CSV/XLSX 或统一导入 ZIP | 不收集或保存真实账单、截图、商户、订单号、账户、令牌；规则作者的真机采集只在本机只读、不上传，原始临时物用完即删 |
 | 规则作者可用包内 `self_test.py`；账单转换由 Agent 用自身工具校验并按清单对账 | 不修改你的源账单文件，不直接操作 R星记账 App 的账本 |
 
 ## 账单转换 Skill（纯文档）怎么用
@@ -120,12 +120,12 @@ python3 scripts/self_test.py --root .
 | 场景 | 文件在哪 | 会不会出设备 | 建议 |
 |---|---|---|---|
 | 本地 Agent / 账单转换自身工具 | 只在你指定的本机目录 | 账单转换文档不联网；Agent 是否联网取决于其产品 | 处理真实数据首选；确认助手不会把文件内容发给云端 |
-| 规则作者包内脚本 | 只在你指定的本机目录 | 不会；脚本零联网、零第三方依赖 | 使用合成数据或按自身文档做只读真机采样 |
-| 能执行本地脚本的 Agent + 云端模型 | 脚本在本机运行，但对话与附件取决于该助手的产品形态 | 你让它读入对话/附件的内容可能按服务商条款上传 | 用合成数据；真实数据先确认不会上传并取得明确同意 |
+| 规则作者包内脚本 | 只在你指定的本机目录 | 不会；脚本零联网、零第三方依赖，也不调用 adb | 真机采集由用户在本机用 adb 只读执行、脱敏后再写 fixture |
+| 能执行本地脚本的 Agent + 云端模型 | 脚本在本机运行，但对话与附件取决于该助手的产品形态 | 你让它读入对话/附件的内容可能按服务商条款上传 | 用合成数据；真实 App 先在本机只读脱敏，未脱敏账单/截图不要发给云端 |
 | 纯聊天云端助手 | 对话、粘贴的文本、上传的附件都在云端 | 会按服务商条款记录，可能用于改进服务 | 只用合成示例；不要粘贴真实账单、截图、账户、商户或令牌 |
 
 - 文件内容进入模型上下文前，请先看清助手的隐私设置与条款；真实账单必须由数据主人明确同意并优先脱敏。
-- 发布/上传 Skill 包、GitHub Release 或 SkillHub 由仓库 owner 授权后执行；普通使用不需要联网上传任何内容。
+- 发布/上传 Skill 包或 GitHub Release 由仓库 owner 授权后执行；普通使用不需要联网上传任何内容。
 
 ## 进一步阅读
 
@@ -133,7 +133,7 @@ python3 scripts/self_test.py --root .
 - [规则作者编写指南](../../skills/rstar-rule-author/references/v2-authoring-guide.md)
 - [规则作者字段速查](../../skills/rstar-rule-author/references/v2-fields-quick-reference.md)
 - [规则作者排障](../../skills/rstar-rule-author/references/troubleshooting.md)
-- [规则作者可选真机只读采样](../../skills/rstar-rule-author/references/device-sampling-optional.md)
+- [规则作者真机 adb 只读采集速查](../../skills/rstar-rule-author/references/device-sampling-optional.md)
 - [标准账单 v1 冻结规范](../import/standard-ledger-v1.md)
 - [标准账单 v2 规范](../import/standard-ledger-v2.md)
 - [统一账单包 ledger-package-v1 规范](../import/ledger-package-v1.md)

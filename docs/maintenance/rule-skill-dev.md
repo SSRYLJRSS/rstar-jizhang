@@ -1,7 +1,8 @@
 # 规则作者 Skill 维护者手册
 
 本页只给维护 Skill 的人看：打包、门禁、SkillHub 兼容检查、独立 GitHub 仓库同步与
-`scripts/rule_v1_legacy/` 的定位。面向规则作者的四步主流程在
+`scripts/rule_v1_legacy/` 的定位。面向规则作者的六步主流程（导入 Skill → 连机 → 问目标 App →
+问场景与方式 → 真机只读采集 → 写规则、校验、交付与分享）在
 [`skills/rstar-rule-author/SKILL.source.md`](../../skills/rstar-rule-author/SKILL.source.md)，
 不要把维护步骤写回 Skill 正文。版本、发布与回滚口径见 [`release.md`](release.md)，环境、构建与
 装机排障见 [`pitfalls.md`](pitfalls.md)。
@@ -16,6 +17,9 @@
   `template` 字段必须指向现存 v2 模板。
 - `SKILL.source.md` 是仓库源，打包与独立仓库根一律写为 `SKILL.md`；不要把平台 frontmatter 写回源文件。
   正文须 ≤220 行且不得出现 SemVer 字面量（`package_skillhub.py` 硬限 ≤500 行、≤32 KiB、无 SemVer）。
+- 规则作者主流程走用户真实手机与真实 App：本机 `adb` 只读采集（不收集不上传、不改手机或账本），
+  采完清理原始临时物，规则/fixture 脱敏不含个人隐私；`references/device-sampling-optional.md` 保留
+  原文件名，内容是真机 `adb` 只读采集速查。Skill 脚本本身不调用 adb。
 - 快速上手唯一源是 [`docs/skills/quick-start.md`](../skills/quick-start.md)；`package_rule_skill.py` 与
   `package_skillhub.py` 都会把它复制成包内 `QUICKSTART.md` 并改写相对链接。
 

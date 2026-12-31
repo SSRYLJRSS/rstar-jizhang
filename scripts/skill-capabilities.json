@@ -2,9 +2,9 @@
   "schema": 1,
   "skills": {
     "rule-author": {
-      "compatibility": "Python 3.8+ 标准库，零第三方依赖、零联网；可选真机采样由用户在终端只读执行 adb（Skill 脚本不调用）。",
+      "compatibility": "Python 3.8+ 标准库，零第三方依赖；真机采样由用户在本机终端用 adb 只读执行（Skill 脚本不调用 adb），不联网、不上传。",
       "sources": [
-        "用户粘贴的脱敏或合成文本 + 本地合成 fixture（可选测试设备只读采样由用户终端执行；Skill 脚本不调用 adb）"
+        "用户自己手机上的真实 App 页面/通知/截图（本机 adb 只读采集并在本机脱敏）+ 用户粘贴的脱敏文本 + 本地合成 fixture"
       ],
       "capabilities": [
         "规则包 schema 2 严格 JSON 校验、--all-errors 多错收集、--human 中文错误与 --lint 静态提示",
@@ -12,13 +12,15 @@
         "make_fixture.py 生成最小合成样本（a11y/notice/ocr，可用 --expect 指定正例或反例）"
       ],
       "limitations": [
-        "只用测试设备与合成数据，不接触真实账单、截图、令牌或真实订单号",
-        "零依赖、零联网、不自动安装软件或调用 adb",
+        "本机只读、不收集不上传：adb 只读查看用户手机页面/通知/截图，不修改手机或账本，采完即清原始临时物",
+        "规则与示例脱敏、不含个人隐私：真实金额、商户、账号、订单号、时间戳等一律替换成占位值",
+        "脚本零依赖、零联网、不自动安装软件或调用 adb",
         "只接受冻结的 schema 2 字段与内核，不接受旧版规则包；对外发布须仓库 owner 明确请求"
       ],
       "boundaries": {
-        "synthetic_data_only": true,
-        "real_bills_allowed": false,
+        "local_read_only_adb": true,
+        "no_upload_or_collect": true,
+        "rule_pack_no_pii": true,
         "network_access": false,
         "script_spawns_adb": false
       }

@@ -328,8 +328,9 @@ def validate_capabilities(manifest):
     _require_bool_map(
         rule["boundaries"],
         {
-            "synthetic_data_only": True,
-            "real_bills_allowed": False,
+            "local_read_only_adb": True,
+            "no_upload_or_collect": True,
+            "rule_pack_no_pii": True,
             "network_access": False,
             "script_spawns_adb": False,
         },
@@ -386,10 +387,12 @@ def render_description(skill_key, manifest):
         return (
             "按冻结的 rule-pack-v2 规范编写、校验、模拟 R星记账规则包（"
             + caps
-            + "）。仅使用测试设备与合成数据，不接触真实账单、截图或令牌；"
+            + "）。可用本机 adb 只读采集用户手机上真实 App 的 a11y/notice/ocr 页面信息，"
+            "在本机脱敏后写入 fixture；只读、不修改手机或账本、不上传不收集，规则与示例不含个人隐私；"
             "离线 Python 3.8+ 零依赖脚本，不自动安装或调用 adb。"
             "Use when authoring or updating a rule pack, checking strict JSON validation errors, "
-            "simulating a11y/notice/OCR rules with synthetic fixtures, or troubleshooting rule imports and updates."
+            "simulating a11y/notice/OCR rules with fixtures captured read-only via adb or synthetic ones, "
+            "or troubleshooting rule imports and updates."
         )
     raise SkillHubError("unknown skill key: " + str(skill_key))
 
@@ -1529,9 +1532,27 @@ def _self_check_capabilities(manifest):
         ),
     )
     expect_reject(
-        "rule-author real bills allowed",
+        "rule-author adb not local read-only",
         lambda m: m["skills"]["rule-author"]["boundaries"].__setitem__(
-            "real_bills_allowed", True
+            "local_read_only_adb", False
+        ),
+    )
+    expect_reject(
+        "rule-author upload or collect",
+        lambda m: m["skills"]["rule-author"]["boundaries"].__setitem__(
+            "no_upload_or_collect", False
+        ),
+    )
+    expect_reject(
+        "rule-author rule pack pii",
+        lambda m: m["skills"]["rule-author"]["boundaries"].__setitem__(
+            "rule_pack_no_pii", False
+        ),
+    )
+    expect_reject(
+        "rule-author script spawns adb",
+        lambda m: m["skills"]["rule-author"]["boundaries"].__setitem__(
+            "script_spawns_adb", True
         ),
     )
     expect_reject(
@@ -1559,8 +1580,11 @@ def _self_check_capabilities(manifest):
         if token not in desc:
             raise SkillHubError("capability manifest description missing required boundary: " + token)
     rule_desc = render_description("rule-author", manifest)
-    if "adb" not in rule_desc:
-        raise SkillHubError("capability manifest rule-author description missing adb compatibility")
+    for token in ("adb", "本机 adb 只读采集", "不上传", "不含个人隐私"):
+        if token not in rule_desc:
+            raise SkillHubError(
+                "capability manifest rule-author description missing required boundary: " + token
+            )
 
 
 def _self_check_metadata(skill_key, text, manifest, meta, version):

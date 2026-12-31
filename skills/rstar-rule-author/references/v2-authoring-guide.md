@@ -157,4 +157,5 @@ python3 scripts/simulate_rule_pack.py --pack work/pack.v2.json --batch work/fixt
 `--all-errors` 一次列出最多 50 条独立错误。`--schema` 选项已移除，传入会退出 `2`。
 `simulate_rule_pack.py --batch` 输出中文覆盖表，正反例与 `expect` 不一致时退出 `1`。
 
-只在测试设备/合成数据上工作；不把真实账单、截图、商户、订单号或令牌写入规则或示例。
+真机采集由用户在本机用 adb 只读进行（不上传、不收集），采完清理原始临时物；规则与示例脱敏，
+不把真实账单、截图、商户、订单号、账户或令牌写入规则、示例或对话。
