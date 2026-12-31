@@ -1337,10 +1337,14 @@ def _self_check_markdown_links():
         shutil.rmtree(stage, ignore_errors=True)
 
 
-def run_self_test(root):
+def run_self_test(root, doc_only=False):
     script = os.path.join(root, "scripts", "self_test.py")
-    if not os.path.isfile(script):
+    if doc_only:
+        if os.path.exists(script):
+            raise SkillHubError("doc-only skill must not contain scripts/self_test.py")
         return "n/a (doc-only)"
+    if not os.path.isfile(script):
+        raise SkillHubError("packaged skill has no scripts/self_test.py")
     result = subprocess.run(
         [sys.executable, script, "--root", root],
         stdout=subprocess.PIPE,
@@ -1419,7 +1423,10 @@ def build_skillhub(skill_key, out_dir=None, zip_path=None, meta_path=None):
         recompute_sha256sums(root)
         verify_sha256sums(root)
         verify_markdown_links(root)
-        self_test_line = run_self_test(root)
+        doc_only = bool(
+            manifest["skills"][skill_key]["boundaries"].get("document_only", False)
+        )
+        self_test_line = run_self_test(root, doc_only=doc_only)
         compliance = validate_skillhub_tree(
             root, skill_key=skill_key, meta=meta, manifest=manifest, version=version
         )
