@@ -5,6 +5,10 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/design/components/app_card.dart';
+import 'package:rstar_flutter/src/design/components/money_text.dart';
+import 'package:rstar_flutter/src/design/components/trailing_amount_column.dart';
+import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/pages/receivable_page.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
@@ -13,6 +17,9 @@ DetailDto _row({
   required int id,
   required int detailType,
   required int amountCents,
+  String? category,
+  String account = '现金',
+  String remark = '',
 }) => DetailDto(
   bookId: 1,
   budgetExclude: false,
@@ -22,9 +29,9 @@ DetailDto _row({
   timeMs: DateTime(2026, 12, 2, 10, 30).millisecondsSinceEpoch,
   amountCents: amountCents,
   sign: detailType == 1 ? '+' : '-',
-  categoryName: detailType == 1 ? '工资' : '餐饮',
-  accountName: '现金',
-  remark: '',
+  categoryName: category ?? (detailType == 1 ? '工资' : '餐饮'),
+  accountName: account,
+  remark: remark,
   groupId: 0,
   categoryId: 0,
   accountId: 1,
@@ -61,12 +68,18 @@ DetailDto _row({
   counterpartyMemberDeleted: false,
 );
 
-Widget _host(Widget child) => MaterialApp(
+Widget _host(Widget child, {double textScale = 1}) => MaterialApp(
   theme: buildLightTheme(),
   locale: const Locale('zh'),
   supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
   localizationsDelegates: GlobalMaterialLocalizations.delegates,
-  home: child,
+  home: Builder(
+    builder: (BuildContext context) => MediaQuery(
+      data: MediaQuery.of(context)
+          .copyWith(textScaler: TextScaler.linear(textScale)),
+      child: child,
+    ),
+  ),
 );
 
 void main() {
@@ -97,6 +110,17 @@ void main() {
     expect(find.text('应付'), findsOneWidget);
     expect(find.text('300.00'), findsNWidgets(2), reason: '应收合计');
     expect(find.text('工资'), findsNWidgets(2));
+    expect(find.text('批量确认'), findsOneWidget);
+
+    // 待确认合计金额贴右，不飘到中线。
+    final totalCard = tester.getRect(find.byType(AppCard).first);
+    final totalMoney = tester.getRect(
+      find.descendant(
+        of: find.byType(AppCard).first,
+        matching: find.byType(MoneyText),
+      ),
+    );
+    expect(totalMoney.right, closeTo(totalCard.right - Tokens.s16, 0.5));
 
     await tester.tap(find.text('应付'));
     await tester.pumpAndSettle();
@@ -123,11 +147,21 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // 批量确认区默认单行：左全选、右批量确认，不重复写标题。
+    expect(find.text('批量确认'), findsOneWidget);
+    expect(
+      (tester.getCenter(find.text('全选')).dy -
+              tester.getCenter(find.widgetWithText(FilledButton, '批量确认')).dy)
+          .abs(),
+      lessThan(2),
+    );
+
     await tester.longPress(find.text('工资').first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('工资').last);
     await tester.pumpAndSettle();
-    expect(find.text('已选 2 笔'), findsOneWidget);
+    expect(find.text('已选 2/2'), findsOneWidget);
+    expect(find.byIcon(Icons.check_box), findsOneWidget);
 
     await tester.tap(find.widgetWithText(FilledButton, '批量确认'));
     await tester.pumpAndSettle();
@@ -273,4 +307,91 @@ void main() {
     expect(find.text('12-02'), findsOneWidget);
     expect(find.text('12-2'), findsNothing);
   });
+
+  testWidgets('日期头与明细收进同一张卡，日合计与行金额右缘同竖线', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(393, 852));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      _host(
+        ReceivablePage(
+          initialBookId: 1,
+          loader: (bookId, type) async =>
+              type == 1 ? receive : const <DetailDto>[],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 只有待确认合计卡与一张日分组卡；日期头在日卡内而非浮在卡外。
+    final cards = find.byType(AppCard);
+    expect(cards, findsNWidgets(2));
+    final dayCard = cards.last;
+    expect(
+      find.descendant(of: dayCard, matching: find.text('12-02')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: dayCard, matching: find.text('工资')),
+      findsNWidgets(2),
+    );
+
+    // 日合计与两行金额都落在 TrailingAmountColumn 固定槽，右缘对齐。
+    final amounts = find.descendant(
+      of: find.byType(TrailingAmountColumn),
+      matching: find.byType(MoneyText),
+    );
+    expect(amounts, findsNWidgets(3));
+    final firstRight = tester.getRect(amounts.first).right;
+    for (var i = 1; i < 3; i++) {
+      expect(tester.getRect(amounts.at(i)).right, closeTo(firstRight, 0.5));
+    }
+  });
+
+  for (final (double width, double textScale) in <(double, double)>[
+    (320, 1),
+    (390, 1),
+    (320, 2),
+    (390, 2),
+  ]) {
+    testWidgets('${width.toInt()}dp ${textScale}x 字号：应收应付两栏无溢出', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(width, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final rows = <DetailDto>[
+        _row(
+          id: 1,
+          detailType: 1,
+          amountCents: 999999999,
+          category: 'A very long receivable category name',
+          account: 'A very long account name',
+          remark: 'A very long receivable remark for layout coverage',
+        ),
+        _row(
+          id: 2,
+          detailType: 1,
+          amountCents: 12345678,
+          category: 'Another very long category name',
+          account: 'Another very long account name',
+        ),
+      ];
+      await tester.pumpWidget(
+        _host(
+          ReceivablePage(
+            initialBookId: 1,
+            loader: (bookId, type) async => rows,
+          ),
+          textScale: textScale,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('应付'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+  }
 }

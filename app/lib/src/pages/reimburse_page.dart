@@ -16,11 +16,13 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../currency.dart';
 import '../db.dart';
 import '../design/components/app_card.dart';
 import '../design/components/category_avatar.dart';
 import '../design/components/empty_state.dart';
 import '../design/components/money_text.dart';
+import '../design/components/trailing_amount_column.dart';
 import '../design/tokens.dart';
 import '../format.dart';
 import '../l10n.dart';
@@ -499,7 +501,7 @@ class _ReimbursePageState extends State<ReimbursePage>
     return const SizedBox.shrink();
   }
 
-  /// 合计头卡：流程徽标 + 标签 + 可选口径提示 + 金额大字 + 命中数。
+  /// 合计头卡：流程徽标 + 标签 + 合并的副行 + 贴右金额大字。
   Widget _totalCard({
     required Key key,
     required String label,
@@ -509,161 +511,237 @@ class _ReimbursePageState extends State<ReimbursePage>
     required bool done,
   }) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final countText = count > 0
+        ? stringsOf(context).searchResultSummary(count)
+        : null;
+    final subStyle = TextStyle(
+      fontSize: Tokens.fontCaption,
+      color: scheme.onSurfaceVariant,
+    );
     return AppCard(
       key: key,
-      child: Row(
-        children: <Widget>[
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Wrap(
-                  spacing: Tokens.s8,
-                  runSpacing: Tokens.s4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          final maxAmountWidth = constraints.maxWidth * 0.45;
+          return Row(
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    Text(
-                      label,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
+                    Wrap(
+                      spacing: Tokens.s8,
+                      runSpacing: Tokens.s4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: <Widget>[
+                        Text(
+                          label,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        ReimburseStatusBadge(done: done),
+                      ],
                     ),
-                    ReimburseStatusBadge(done: done),
+                    if (countText != null || netHint != null) ...<Widget>[
+                      const SizedBox(height: Tokens.s4),
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: <Widget>[
+                          if (countText != null)
+                            Text(countText, style: subStyle),
+                          if (countText != null && netHint != null)
+                            Text(' · ', style: subStyle),
+                          if (netHint != null) Text(netHint, style: subStyle),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
-                if (netHint != null)
-                  Text(
-                    netHint,
-                    style: TextStyle(
-                      fontSize: Tokens.fontCaption,
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                if (count > 0)
-                  Text(
-                    stringsOf(context).searchResultSummary(count),
-                    style: TextStyle(
-                      fontSize: Tokens.fontLabel,
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(width: Tokens.s8),
-          Flexible(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerRight,
-              child: MoneyText(
-                cents,
-                size: MoneySize.headline,
-                kind: MoneyKind.neutral,
               ),
-            ),
-          ),
-        ],
+              const SizedBox(width: Tokens.s8),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: maxAmountWidth),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: MoneyText(
+                    cents,
+                    size: MoneySize.headline,
+                    kind: MoneyKind.neutral,
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
 
-  /// 单行：分类圆标 + 分类名 + 流程状态 + 时间/账户/备注 + 金额 + 真实动作。
+  /// 单条报销卡：上行分类圆标 + 名称/时间/账户/备注 + 贴右金额；
+  /// 下行发丝线隔开的紧凑底栏，左流程状态徽标、右真实动作胶囊按钮。
   ///
   /// 金额使用中性色（不使用普通支出红）：本页的颜色语义是「流程状态」，
   /// 状态同时有文字徽标（[ReimburseStatusBadge]），不只依赖颜色。
   Widget _row(DetailDto d, RstarStrings s, {required bool doneTab}) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final currency = CurrencyScope.maybeCurrencyOf(context) ?? CurrencyInfo.cny;
     final sub = <String>[
       localMmddHhmm(d.timeMs),
       if (d.accountName.isNotEmpty) d.accountName,
       if (d.remark.isNotEmpty) d.remark,
     ];
-    return AppCard(
-      key: bxRowKey(d.id.toInt()),
-      margin: const EdgeInsets.only(bottom: Tokens.s8),
-      onTap: () => _openDetail(d),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    return AmountColumnLayout(
+      horizontalPadding: Tokens.s16 * 2,
+      leadingFixed: Tokens.avatarMd + Tokens.s12,
+      trailingSlotWidth: 0,
+      amountStrings: <String>[
+        moneyNumberTextOf(d.amountCents, currency: currency),
+      ],
+      currency: currency,
+      amountStyle: amountColumnBodyStyle(context),
+      builder: (BuildContext context, double amountColumnWidth, double _) {
+        return AppCard(
+          key: bxRowKey(d.id.toInt()),
+          margin: const EdgeInsets.only(bottom: Tokens.s8),
+          padding: EdgeInsets.zero,
+          onTap: () => _openDetail(d),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              CategoryAvatar(
-                icon: categoryIconFor(d.categoryName),
-                color: Tokens.categoryColor(d.groupId.toInt()),
-              ),
-              const SizedBox(width: Tokens.s12),
-              Expanded(
-                flex: 3,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: Tokens.s16,
+                  vertical: Tokens.s8,
+                ),
+                child: Row(
                   children: <Widget>[
-                    Text(
-                      d.categoryName.isEmpty ? s.uncategorized : d.categoryName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleMedium,
+                    CategoryAvatar(
+                      icon: categoryIconFor(d.categoryName),
+                      color: Tokens.categoryColor(d.groupId.toInt()),
                     ),
-                    const SizedBox(height: Tokens.s4),
-                    Text(
-                      sub.join(' · '),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: Tokens.fontCaption,
-                        color: scheme.onSurfaceVariant,
+                    const SizedBox(width: Tokens.s12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            d.categoryName.isEmpty
+                                ? s.uncategorized
+                                : d.categoryName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: Tokens.s4),
+                          Text(
+                            sub.join(' · '),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: Tokens.fontCaption,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(height: Tokens.s4),
+                    if (amountColumnWidth > 0) ...<Widget>[
+                      const SizedBox(width: kAmountColumnGap),
+                      TrailingAmountColumn(
+                        width: amountColumnWidth,
+                        child: MoneyText(
+                          d.amountCents,
+                          size: MoneySize.body,
+                          kind: MoneyKind.neutral,
+                          signed: false,
+                          textAlign: TextAlign.right,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              Divider(
+                height: Tokens.dividerThickness,
+                thickness: Tokens.dividerThickness,
+                color: Tokens.hairlineOf(context),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  runSpacing: Tokens.s4,
+                  children: <Widget>[
                     ReimburseStatusBadge(
                       key: bxBadgeKey(d.id.toInt()),
                       done: doneTab,
                     ),
+                    _rowAction(d, s, doneTab: doneTab),
                   ],
-                ),
-              ),
-              const SizedBox(width: Tokens.s8),
-              Flexible(
-                flex: 2,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.topRight,
-                  child: MoneyText(
-                    d.amountCents,
-                    size: MoneySize.body,
-                    kind: MoneyKind.neutral,
-                    signed: false,
-                  ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: Tokens.s8),
-          Align(
+        );
+      },
+    );
+  }
+
+  /// 行底栏真实动作：待报销用主色胶囊，已报销用细描边胶囊 + 撤销图标。
+  Widget _rowAction(DetailDto d, RstarStrings s, {required bool doneTab}) {
+    final scheme = Theme.of(context).colorScheme;
+    final child = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Icon(doneTab ? Icons.undo : Icons.check, size: Tokens.iconSm),
+        const SizedBox(width: Tokens.s4),
+        Flexible(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
             alignment: Alignment.centerRight,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerRight,
-              child: TextButton.icon(
-                style: TextButton.styleFrom(
-                  minimumSize: const Size(0, Tokens.touchTarget),
-                  padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
-                ),
-                onPressed: () => doneTab ? _cancelDone(d) : _markDone(d),
-                icon: Icon(
-                  doneTab ? Icons.undo : Icons.check_circle_outline,
-                  size: Tokens.iconSm,
-                ),
-                label: Text(
-                  doneTab ? s.bxCancel : s.bxMarkDone,
-                  style: const TextStyle(fontSize: Tokens.fontLabel),
-                ),
-              ),
+            child: Text(
+              doneTab ? s.bxCancel : s.bxMarkDone,
+              maxLines: 1,
+              style: const TextStyle(fontSize: Tokens.fontLabel),
             ),
           ),
-        ],
+        ),
+      ],
+    );
+    final padding = const EdgeInsets.symmetric(
+      horizontal: Tokens.s12,
+      vertical: Tokens.s8,
+    );
+    const minSize = Size(0, Tokens.chipHeight + Tokens.s8);
+    if (doneTab) {
+      return OutlinedButton(
+        style: OutlinedButton.styleFrom(
+          shape: const StadiumBorder(),
+          minimumSize: minSize,
+          padding: padding,
+          foregroundColor: scheme.onSurface,
+          side: BorderSide(
+            color: scheme.outlineVariant,
+            width: Tokens.borderWidth,
+          ),
+        ),
+        onPressed: () => _cancelDone(d),
+        child: child,
+      );
+    }
+    return FilledButton.tonal(
+      style: FilledButton.styleFrom(
+        shape: const StadiumBorder(),
+        minimumSize: minSize,
+        padding: padding,
       ),
+      onPressed: () => _markDone(d),
+      child: child,
     );
   }
 }

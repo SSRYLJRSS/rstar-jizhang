@@ -18,6 +18,7 @@ import '../design/components/category_avatar.dart';
 import '../design/components/empty_state.dart';
 import '../design/components/money_text.dart';
 import '../design/components/pill_tabs.dart';
+import '../design/components/trailing_amount_column.dart';
 import '../design/tokens.dart';
 import '../format.dart';
 import '../l10n.dart';
@@ -315,93 +316,42 @@ class _ReceivablePageState extends State<ReceivablePage> {
               ),
               const SizedBox(height: Tokens.s12),
               AppCard(
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Text(
-                        s.prePendingTotal,
-                        style: TextStyle(
-                          fontSize: Tokens.fontLabel,
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                    Flexible(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerRight,
-                        child: MoneyText(
-                          total,
-                          kind: _tab == 0
-                              ? MoneyKind.income
-                              : MoneyKind.expense,
-                          size: MoneySize.title,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: Tokens.s8),
-              if (!_loading && _error == null && _rows.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
-                  child: LayoutBuilder(
-                    builder:
-                        (BuildContext context, BoxConstraints constraints) {
-                          final status = Text(
-                            _selected.isEmpty
-                                ? s.batchConfirm
-                                : s.selectedCount(_selected.length),
+                child: LayoutBuilder(
+                  builder: (BuildContext context, BoxConstraints constraints) {
+                    final maxAmountWidth = constraints.maxWidth * 0.45;
+                    return Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            s.prePendingTotal,
                             style: TextStyle(
                               fontSize: Tokens.fontLabel,
                               color: theme.colorScheme.onSurfaceVariant,
                             ),
-                          );
-                          final selectAll = TextButton(
-                            onPressed: _selectAll,
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(s.selectAll),
+                          ),
+                        ),
+                        const SizedBox(width: Tokens.s8),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(maxWidth: maxAmountWidth),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerRight,
+                            child: MoneyText(
+                              total,
+                              kind: _tab == 0
+                                  ? MoneyKind.income
+                                  : MoneyKind.expense,
+                              size: MoneySize.title,
                             ),
-                          );
-                          final batch = FilledButton.tonal(
-                            onPressed: _selected.isEmpty ? null : _batchConfirm,
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(s.batchConfirm),
-                            ),
-                          );
-                          final stacked =
-                              MediaQuery.textScalerOf(context).scale(10) > 14 ||
-                              constraints.maxWidth < 360;
-                          if (stacked) {
-                            return Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: <Widget>[
-                                status,
-                                const SizedBox(height: Tokens.s4),
-                                Wrap(
-                                  spacing: Tokens.s8,
-                                  runSpacing: Tokens.s4,
-                                  alignment: WrapAlignment.end,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  children: <Widget>[selectAll, batch],
-                                ),
-                              ],
-                            );
-                          }
-                          return Row(
-                            children: <Widget>[
-                              Expanded(child: status),
-                              selectAll,
-                              const SizedBox(width: Tokens.s4),
-                              batch,
-                            ],
-                          );
-                        },
-                  ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
                 ),
+              ),
+              const SizedBox(height: Tokens.s8),
+              if (!_loading && _error == null && _rows.isNotEmpty) _bulkBar(s),
               const SizedBox(height: Tokens.s12),
               if (_loading)
                 const Padding(
@@ -437,6 +387,86 @@ class _ReceivablePageState extends State<ReceivablePage> {
     );
   }
 
+  /// 批量确认操作栏：单行左全选（含已选数）、右批量确认；仅大字号或极窄时折行。
+  Widget _bulkBar(RstarStrings s) {
+    final scheme = Theme.of(context).colorScheme;
+    final allSelected = _selected.length == _rows.length;
+    final selectAll = TextButton.icon(
+      style: TextButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
+        minimumSize: const Size(0, Tokens.touchTarget),
+      ),
+      onPressed: _selectAll,
+      icon: Icon(
+        allSelected ? Icons.check_box : Icons.check_box_outline_blank,
+        size: Tokens.iconMd,
+      ),
+      label: Text(s.selectAll),
+    );
+    final status = _selected.isEmpty
+        ? null
+        : Text(
+            s.selectedCountOf(_selected.length, _rows.length),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: Tokens.fontLabel,
+              color: scheme.onSurfaceVariant,
+            ),
+          );
+    final batch = FilledButton.tonal(
+      style: FilledButton.styleFrom(
+        shape: const StadiumBorder(),
+        padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
+      ),
+      onPressed: _selected.isEmpty ? null : _batchConfirm,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(s.batchConfirm, maxLines: 1),
+      ),
+    );
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final scaler = MediaQuery.textScalerOf(context);
+        final stacked =
+            scaler.scale(Tokens.fontLabel) >= Tokens.fontLabel * 1.5 ||
+            constraints.maxWidth < 260;
+        if (stacked) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Wrap(
+                spacing: Tokens.s8,
+                runSpacing: Tokens.s4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: <Widget>[selectAll, ?status],
+              ),
+              const SizedBox(height: Tokens.s4),
+              Align(alignment: Alignment.centerRight, child: batch),
+            ],
+          );
+        }
+        return Row(
+          children: <Widget>[
+            Expanded(
+              child: Row(
+                children: <Widget>[
+                  selectAll,
+                  if (status != null) ...<Widget>[
+                    const SizedBox(width: Tokens.s4),
+                    Flexible(child: status),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: Tokens.s8),
+            batch,
+          ],
+        );
+      },
+    );
+  }
+
   /// 按本地日分组（输入已按时间倒序）。
   List<(String, List<DetailDto>)> _groupByDay(List<DetailDto> rows) {
     final out = <(String, List<DetailDto>)>[];
@@ -454,139 +484,182 @@ class _ReceivablePageState extends State<ReceivablePage> {
   }
 
   Widget _dayGroup(String day, List<DetailDto> rows, RstarStrings s) {
+    final scheme = Theme.of(context).colorScheme;
+    final currency = CurrencyScope.maybeCurrencyOf(context) ?? CurrencyInfo.cny;
+    final kind = _tab == 0 ? MoneyKind.income : MoneyKind.expense;
     var sum = 0;
     for (final r in rows) {
       sum += r.amountCents;
     }
     return Padding(
       padding: const EdgeInsets.only(bottom: Tokens.s12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: Tokens.s8,
-              vertical: Tokens.s4,
-            ),
-            child: Row(
+      child: AmountColumnLayout(
+        horizontalPadding: Tokens.s16 * 2,
+        leadingFixed: Tokens.avatarMd + Tokens.s12,
+        trailingSlotWidth: Tokens.touchTarget,
+        amountStrings: <String>[
+          moneyNumberTextOf(sum, currency: currency),
+          for (final r in rows)
+            moneyNumberTextOf(r.amountCents, currency: currency, kind: kind),
+        ],
+        currency: currency,
+        amountStyle: amountColumnBodyStyle(context),
+        builder: (BuildContext context, double amountColumnWidth, double _) {
+          return AppCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                Expanded(
-                  child: Text(
-                    day,
-                    style: TextStyle(
-                      fontSize: Tokens.fontLabel,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: Tokens.s16,
+                    vertical: Tokens.s8,
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      Icon(
+                        Icons.calendar_today_outlined,
+                        size: Tokens.iconSm,
+                        color: scheme.primary,
+                      ),
+                      const SizedBox(width: Tokens.s8),
+                      Expanded(
+                        child: Text(
+                          day,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: Tokens.fontLabel,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      if (amountColumnWidth > 0) ...<Widget>[
+                        const SizedBox(width: Tokens.s8),
+                        TrailingAmountColumn(
+                          width: amountColumnWidth,
+                          child: MoneyText(
+                            sum,
+                            kind: MoneyKind.neutral,
+                            size: MoneySize.label,
+                            color: scheme.onSurfaceVariant,
+                            textAlign: TextAlign.right,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(width: Tokens.touchTarget),
+                    ],
                   ),
                 ),
-                Flexible(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerRight,
-                    child: Text(
-                      moneyTextOf(
-                        sum,
-                        currency: CurrencyScope.maybeCurrencyOf(context),
-                      ),
-                      style: TextStyle(
-                        fontSize: Tokens.fontLabel,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
+                Divider(
+                  height: Tokens.dividerThickness,
+                  thickness: Tokens.dividerThickness,
+                  color: Tokens.hairlineOf(context),
                 ),
+                for (var i = 0; i < rows.length; i++) ...<Widget>[
+                  if (i > 0)
+                    Divider(
+                      height: Tokens.dividerThickness,
+                      thickness: Tokens.dividerThickness,
+                      indent: Tokens.s16,
+                      endIndent: Tokens.s16,
+                      color: Tokens.hairlineOf(context),
+                    ),
+                  _row(rows[i], s, amountColumnWidth: amountColumnWidth),
+                ],
               ],
             ),
-          ),
-          for (final row in rows) _row(row, s),
-        ],
+          );
+        },
       ),
     );
   }
 
-  Widget _row(DetailDto row, RstarStrings s) {
+  Widget _row(
+    DetailDto row,
+    RstarStrings s, {
+    required double amountColumnWidth,
+  }) {
     final scheme = Theme.of(context).colorScheme;
     final selected = _selected.contains(row.id.toInt());
-    return Padding(
-      padding: const EdgeInsets.only(bottom: Tokens.s4),
-      child: AppCard(
-        padding: EdgeInsets.zero,
-        child: InkWell(
-          onTap: () => _selected.isEmpty ? _confirm(row) : _toggleSelect(row),
-          onLongPress: () => _toggleSelect(row),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: Tokens.s16,
-              vertical: Tokens.s12,
+    return InkWell(
+      onTap: () => _selected.isEmpty ? _confirm(row) : _toggleSelect(row),
+      onLongPress: () => _toggleSelect(row),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: Tokens.s16,
+          vertical: Tokens.s12,
+        ),
+        child: Row(
+          children: <Widget>[
+            if (selected)
+              Padding(
+                padding: const EdgeInsets.only(right: Tokens.s8),
+                child: Icon(
+                  Icons.check_circle,
+                  color: scheme.primary,
+                  size: Tokens.iconMd,
+                ),
+              ),
+            CategoryAvatar(
+              icon: categoryIconFor(row.categoryName),
+              color: Tokens.categoryColor(
+                row.categoryId != 0 ? row.categoryId : row.groupId,
+              ),
+              size: Tokens.avatarMd,
             ),
-            child: Row(
-              children: <Widget>[
-                if (selected)
-                  Padding(
-                    padding: const EdgeInsets.only(right: Tokens.s8),
-                    child: Icon(
-                      Icons.check_circle,
-                      color: scheme.primary,
-                      size: Tokens.iconMd,
+            const SizedBox(width: Tokens.s12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    row.categoryName.isEmpty
+                        ? s.uncategorized
+                        : row.categoryName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: Tokens.fontBody,
+                      color: scheme.onSurface,
                     ),
                   ),
-                CategoryAvatar(
-                  icon: categoryIconFor(row.categoryName),
-                  color: Tokens.categoryColor(
-                    row.categoryId != 0 ? row.categoryId : row.groupId,
-                  ),
-                  size: Tokens.avatarMd,
-                ),
-                const SizedBox(width: Tokens.s12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        row.categoryName.isEmpty
-                            ? s.uncategorized
-                            : row.categoryName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: Tokens.fontBody,
-                          color: scheme.onSurface,
-                        ),
-                      ),
-                      const SizedBox(height: Tokens.s4),
-                      Text(
-                        '${localHhmm(row.timeMs)} · ${row.accountName}'
-                        '${row.remark.isEmpty ? '' : ' · ${row.remark}'}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: Tokens.fontLabel,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: Tokens.s8),
-                Flexible(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerRight,
-                    child: MoneyText(
-                      row.amountCents,
-                      kind: _tab == 0 ? MoneyKind.income : MoneyKind.expense,
-                      size: MoneySize.body,
+                  const SizedBox(height: Tokens.s4),
+                  Text(
+                    '${localHhmm(row.timeMs)} · ${row.accountName}'
+                    '${row.remark.isEmpty ? '' : ' · ${row.remark}'}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: Tokens.fontLabel,
+                      color: scheme.onSurfaceVariant,
                     ),
                   ),
-                ),
-                IconButton(
-                  tooltip: s.delete,
-                  onPressed: () => _delete(row),
-                  icon: const Icon(Icons.delete_outline),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
+            const SizedBox(width: kAmountColumnGap),
+            if (amountColumnWidth > 0)
+              TrailingAmountColumn(
+                width: amountColumnWidth,
+                child: MoneyText(
+                  row.amountCents,
+                  kind: _tab == 0 ? MoneyKind.income : MoneyKind.expense,
+                  size: MoneySize.body,
+                  textAlign: TextAlign.right,
+                ),
+              ),
+            SizedBox(
+              width: Tokens.touchTarget,
+              height: Tokens.touchTarget,
+              child: IconButton(
+                tooltip: s.delete,
+                padding: EdgeInsets.zero,
+                onPressed: () => _delete(row),
+                icon: const Icon(Icons.delete_outline),
+              ),
+            ),
+          ],
         ),
       ),
     );

@@ -227,6 +227,9 @@ abstract class RstarStrings {
   String get msgPreConfirmFailed; // 确认失败
   String get batchConfirm; // 批量确认
   String selectedCount(int count); // 已选 N 笔
+
+  /// 批量选择进度（已选 selected / total）。
+  String selectedCountOf(int selected, int total);
   String get msgPreBatchConfirmHint; // 批量全额确认提示
   String get drawerSettings; // 设置
   String get sectionData; // 数据（抽屉分组标题）
@@ -6114,6 +6117,8 @@ class RstarStringsZh extends RstarStrings {
   @override
   String selectedCount(int count) => '已选 $count 笔';
   @override
+  String selectedCountOf(int selected, int total) => '已选 $selected/$total';
+  @override
   String get msgPreBatchConfirmHint => '将对选中的待确认账单按全额确认，确定继续吗？';
   @override
   String get drawerSettings => '设置';
@@ -11684,6 +11689,9 @@ class RstarStringsEn extends RstarStrings {
   @override
   String selectedCount(int count) =>
       count == 1 ? '1 selected' : '$count selected';
+  @override
+  String selectedCountOf(int selected, int total) =>
+      '$selected/$total selected';
   @override
   String get msgPreBatchConfirmHint =>
       'Confirm the selected pending entries in full. Continue?';
