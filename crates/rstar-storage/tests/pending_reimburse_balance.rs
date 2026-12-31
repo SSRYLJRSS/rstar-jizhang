@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-use rstar_core::detail_type;
+use rstar_core::{detail_type, source};
 use rstar_storage::repo::account::replay_balances;
 use rstar_storage::repo::{AccountRepo, Detail, DetailRepo};
 use rstar_storage::{open_memory, seed, timeutil};
@@ -71,6 +71,63 @@ fn dirty_income_with_bx_state_is_not_excluded() {
     insert(&conn, detail_type::INCOME, 700, 1);
     let repo = AccountRepo::new(&conn);
     assert_eq!(repo.recalc_balance(1).unwrap(), 1_700, "脏收入不从余额消失");
+    replay_balances(&conn, None).unwrap();
+}
+
+/// 待报销父单带有效退款子单（v1.91 存量/导入的旧组合）时仍按已扣净额：
+/// 1000 - 200 + 50 = 850，与旧口径一致；重放同口径，子单软删后回到挂账不扣。
+#[test]
+fn pending_expense_with_active_refund_child_stays_deducted() {
+    let conn = seeded();
+    set_opening(&conn, 1, 1_000);
+    let pending = insert(&conn, detail_type::EXPENSE, 200, 1);
+    let child = DetailRepo::new(&conn)
+        .insert(&Detail {
+            book_id: seed::DEFAULT_BOOK_ID,
+            detail_type: detail_type::SYSTEM,
+            from_src: source::REFUND,
+            time_ms: timeutil::days_from_civil(2026, 11, 1) * timeutil::DAY_MS + T + 10,
+            amount_cents: 50,
+            account_id: Some(1),
+            refund_parent_id: Some(pending),
+            last_update_ms: 1,
+            ..Default::default()
+        })
+        .unwrap();
+    let repo = AccountRepo::new(&conn);
+    assert_eq!(
+        repo.recalc_balance(1).unwrap(),
+        850,
+        "待报销含有效退款按旧净额"
+    );
+    replay_balances(&conn, None).unwrap();
+
+    // v1.91 存量对账：余额 850 保持且幂等，期初不变。
+    conn.execute("UPDATE accounts SET balance_cents = 850 WHERE id = 1", [])
+        .unwrap();
+    assert_eq!(
+        AccountRepo::reconcile_pending_reimburse_balances(&conn).unwrap(),
+        1
+    );
+    let acc = AccountRepo::new(&conn).get(1).unwrap();
+    assert_eq!(acc.balance_cents, 850);
+    assert_eq!(acc.opening_balance_cents, 1_000);
+    assert_eq!(
+        AccountRepo::reconcile_pending_reimburse_balances(&conn).unwrap(),
+        1
+    );
+    assert_eq!(AccountRepo::new(&conn).get(1).unwrap().balance_cents, 850);
+
+    // 退款子单软删后不再有有效退款：父单回到挂账不扣 1000。
+    conn.execute("UPDATE details SET deleted = 1 WHERE id = ?1", [child])
+        .unwrap();
+    assert_eq!(repo.recalc_balance(1).unwrap(), 1_000);
+    replay_balances(&conn, None).unwrap();
+
+    // 恢复退款子单：回到已扣净额 850。
+    conn.execute("UPDATE details SET deleted = 0 WHERE id = ?1", [child])
+        .unwrap();
+    assert_eq!(repo.recalc_balance(1).unwrap(), 850);
     replay_balances(&conn, None).unwrap();
 }
 

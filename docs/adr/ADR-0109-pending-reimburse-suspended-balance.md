@@ -21,8 +21,17 @@ owner 已拍板 Q2 = 方案 B：**待报销也先不扣余额，确认报销时�
 ### 1. 待报销支出挂账：统一走 `recalc_sql()` 重算，不做增量加减
 
 - `crates/rstar-storage/src/repo/account.rs` 的 `recalc_sql()` 与 `replay_balances()`
-  只排除 `detail_type = 0 AND bx_state = 1` 的待报销支出；已报销（`bx_state = 2`）仍扣减
-  付款账户余额；历史脏收入（`detail_type = 1` 带 `bx_state = 1`）不误排，照常入账。
+  只排除 `detail_type = 0 AND bx_state = 1` 且无有效退款子单的待报销支出；已报销
+  （`bx_state = 2`）仍扣减付款账户余额；历史脏收入（`detail_type = 1` 带 `bx_state = 1`）
+  不误排，照常入账。
+- **带有效退款子单的待报销支出按已扣处理**：仅当待报销行不存在 `deleted = 0`
+  的退款子单（`detail_type = 4 AND from_src = 5 AND 关联本行`）时才挂账不扣。
+  这种组合只会来自 v1.91 存量或历史数据导入（新建/编辑退款、回收站恢复退款子单、
+  置待报销三个入口均互斥拦截），若把父单排除、却保留退款子单独立入账 `+退款额`，
+  余额会凭空多出退款额。按已扣处理后父单与退款子单相加得到旧口径净额
+  （opening 1000、待报销 200 含退款 50 → 850），与 v1.91 余额一致；对账不改写
+  业务字段，同一公式也覆盖导入路径。v12→v13 迁移中途退款行仍用 `cycle_id`
+  关联父单，`recalc_balance` 按 `details` 实际列名选列，迁移期间同样生效。
 - 账户余额 = `opening_balance_cents` + 明细净额；`not_include`/`is_reimburse`/`bx_state=2`
   的既有口径不变。绝不通过改写 `opening_balance_cents` 去迁就缓存余额。
 - 普通统计/报表/预算/信用卡年费继续使用既有 `bx_state = 0` 谓词，不新增口径。
@@ -43,6 +52,9 @@ owner 已拍板 Q2 = 方案 B：**待报销也先不扣余额，确认报销时�
   **同事务**调用 `recalc_accounts_checked` 重算涉及账户（含第二端）。
 - `save_detail_refund_on()`：待报销支出（`bx_state=1`）禁止新建/编辑退款子单；
   与「已退款支出禁止设为待报销」双向互斥，防止父单不扣、退款子单却独立入账 `+amount`。
+- `restore_recycle_detail_in_tx()`：回收站恢复退款子单前检查父单，父单为待报销支出时
+  返回「待报销账单不能退款」，恢复事务整体拒绝（联动差额行不复活）。撤销退款后把
+  父单置待报销、再从回收站恢复旧子单的路径因此被拦截；批量恢复走同一助手同口径。
 - `day_groups_range_on()` 与 `list_recent_on()` 跳过 `detail_type=0 AND bx_state=1`：
   首页/月明细/日历单源过滤，避免空日分组与账户流水/余额错位；确认报销后自动出现。
 - `list_page.dart` / `calendar_page.dart` 消费 `dayGroupsWindow` 自动生效；
@@ -52,7 +64,8 @@ owner 已拍板 Q2 = 方案 B：**待报销也先不扣余额，确认报销时�
 
 - 报销状态变更、软删/恢复、编辑金额/账户仍统一走 `recalc_balance`（同一 SQL 公式），
   失败即整事务回滚。
-- `replay_balances()` 与 `recalc_sql()` 保持硬对账一致：重放同样跳过待报销支出。
+- `replay_balances()` 与 `recalc_sql()` 保持硬对账一致：重放同样跳过无有效退款的
+  待报销支出，带有效退款子单的待报销支出两边都按已扣计入。
 - 日常读写不依赖缓存余额做算术，`balance_cents` 只是 `recalc_sql()` 的缓存列。
 
 ### 4. v1.91 存量数据：幂等对账，不改 schema / 不改期初
@@ -69,6 +82,8 @@ owner 已拍板 Q2 = 方案 B：**待报销也先不扣余额，确认报销时�
 挂接点：`install_open_connection()`（升级首开）与 `backup.rs` 三处恢复重开点
 （`.db` 恢复、`.rstar` 恢复、统一账本包恢复）。v1.91 升级首开/恢复 v1.91 备份后，
 存量待报销即时从余额回弹为「未扣」；确认报销（`1→2`）时正好扣回，不会双扣。
+其中带有效退款子单的存量待报销行按上条规则重算后仍是旧净额 850：首开/恢复保持
+850、期初 1000 不变、二次打开幂等，确认报销（`1→2`）后仍为 850（父单已扣，不双扣）。
 
 **不能**采用 ADR-0061 v9「改 `opening = balance - new_net`」保旧余额：期初 1000、待报销 200
 若把 `opening` 改成 800，次日确认报销会再扣 200 变成 600（同一笔双扣）。

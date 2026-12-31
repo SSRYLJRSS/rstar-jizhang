@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use rstar_core::detail_type;
+use rstar_core::{detail_type, source};
 use rusqlite::Connection;
 
 use crate::repo::{map_no_row, not_found};
@@ -78,10 +78,12 @@ pub struct Account {
 ///   历史行走旧的分类名回退，保证旧库首开余额不突变（I1 回填/预检前）；
 /// - 未结算 pre（`is_pre=1 AND paid=0`）排除；软删排除；
 ///   待报销支出（`detail_type=0 AND bx_state=1`）挂账不扣付款账户余额，
+///   但带有效退款子单的待报销支出（仅可能来自 v1.91 存量或导入）仍按已扣处理，
+///   否则父单不扣而退款子单独立入账 +退款额，余额会凭空多出；
 ///   确认报销或改回普通支出时才按本公式扣减；已报销（`bx_state=2`）仍扣减；
 ///   `not_include`/`is_reimburse` **不影响账户余额**（源 `AccountEntity::f`
 ///   只过滤 isDelete/isPre，S2 例：not_include 后余额仍 8800）。
-fn recalc_sql() -> String {
+fn recalc_sql(refund_parent_col: &str) -> String {
     format!(
         "UPDATE accounts SET balance_cents = accounts.opening_balance_cents + (
             SELECT COALESCE(SUM(CASE d.detail_type
@@ -138,21 +140,48 @@ fn recalc_sql() -> String {
               AND NOT (d.is_pre = 1 AND COALESCE(d.paid, 1) = 0)
               -- 待报销支出挂账：只排支出，历史脏收入（detail_type=1）即使带
               -- bx_state=1 也照常入账，避免余额凭空多出。
-              AND NOT (d.detail_type = 0 AND d.bx_state = 1)
+              -- 有效退款子单存在时（v1.91 存量/导入的旧组合）父单仍按已扣，
+              -- 与退款子单的 +退款额 相加得到旧口径净额，确认报销也不会双扣。
+              AND NOT (d.detail_type = 0 AND d.bx_state = 1
+                       AND NOT EXISTS (
+                           SELECT 1 FROM details r
+                           WHERE r.deleted = 0
+                             AND r.detail_type = 4
+                             AND r.from_src = 5
+                             AND r.{refund_parent_col} = d.id
+                       ))
               AND (d.account_id = accounts.id OR d.target_account_id = accounts.id)
         ) WHERE accounts.id = ?1 RETURNING balance_cents",
         borrow_in = seed::BORROW_IN,
         collect = seed::COLLECT,
         lend_out = seed::LEND_OUT,
         repay = seed::REPAY,
+        refund_parent_col = refund_parent_col,
     )
+}
+
+/// 退款行关联父单的列名：v13 起是 `refund_parent_id`；v11→v12 迁移中途仍是
+/// `cycle_id`（v12→v13 迁移才把 `cycle_id` 搬到 `refund_parent_id`）。
+///
+/// `recalc_balance` 在 v12 迁移末尾也会被调用，直接写死 `refund_parent_id`
+/// 会让迁移报缺列；按 schema 选列保证两个版本口径一致。
+fn refund_parent_column(conn: &Connection) -> Result<&'static str, StorageError> {
+    let mut stmt = conn.prepare("PRAGMA table_info('details')")?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(1))?;
+    for row in rows {
+        if row?.eq_ignore_ascii_case("refund_parent_id") {
+            return Ok("refund_parent_id");
+        }
+    }
+    Ok("cycle_id")
 }
 
 /// 逐账户独立重放余额，并与库内 `balance_cents` 硬对账。
 ///
 /// `book_id` 为 `None` 时检查全库账户（CSV/支付宝导入收尾用），为 `Some` 时只检查
 /// 指定账本（小星导入在单账本事务内用）。重放规则与 [`AccountRepo::recalc_balance`]
-/// 的 SQL 口径一致：直接遍历明细、按 S2 规则累加，任何账户差异即失败。
+/// 的 SQL 口径一致：直接遍历明细、按 S2 规则累加（待报销支出挂账不扣，但带有效
+/// 退款子单的待报销支出仍按已扣），任何账户差异即失败。
 ///
 /// 返回重放过的账户数。导入路径显式放行本函数（ADR-0067）。
 pub fn replay_balances(conn: &Connection, book_id: Option<i64>) -> Result<usize, StorageError> {
@@ -178,11 +207,28 @@ pub fn replay_balances(conn: &Connection, book_id: Option<i64>) -> Result<usize,
         .iter()
         .map(|(id, (opening, _))| (*id, *opening))
         .collect();
+    // 与 recalc_sql() 同口径：带有效退款子单的待报销父单仍按已扣处理。
+    let refund_col = refund_parent_column(conn)?;
+    let mut refund_parents: HashSet<i64> = HashSet::new();
+    {
+        let mut stmt = conn.prepare(&format!(
+            "SELECT DISTINCT r.{refund_col} FROM details r
+             WHERE r.deleted = 0 AND r.detail_type = ?1 AND r.from_src = ?2
+               AND r.{refund_col} IS NOT NULL"
+        ))?;
+        let rows = stmt.query_map(
+            rusqlite::params![detail_type::SYSTEM, source::REFUND],
+            |r| r.get::<_, i64>(0),
+        )?;
+        for row in rows {
+            refund_parents.insert(row?);
+        }
+    }
     {
         let mut stmt = conn.prepare(
             "SELECT d.detail_type, d.amount_cents, d.target_amount_cents,
                     d.account_id, d.target_account_id, d.loan_role,
-                    d.is_pre, d.paid, d.deleted, c.name, d.bx_state
+                    d.is_pre, d.paid, d.deleted, c.name, d.bx_state, d.id
              FROM details d LEFT JOIN categories c ON c.id = d.category_id
              WHERE ?1 IS NULL OR d.book_id = ?1
              ORDER BY d.id",
@@ -203,8 +249,10 @@ pub fn replay_balances(conn: &Connection, book_id: Option<i64>) -> Result<usize,
             let loan_role: Option<String> = row.get(5)?;
             let category_name: Option<String> = row.get(9)?;
             let bx_state: i32 = row.get(10)?;
-            if detail_type == detail_type::EXPENSE && bx_state == 1 {
-                // 与 recalc_sql() 同口径：待报销支出挂账不扣余额。
+            let id: i64 = row.get(11)?;
+            if detail_type == detail_type::EXPENSE && bx_state == 1 && !refund_parents.contains(&id)
+            {
+                // 与 recalc_sql() 同口径：无有效退款的待报销支出挂账不扣余额。
                 continue;
             }
             let leg2 = target_amount.unwrap_or(amount);
@@ -630,11 +678,12 @@ impl<'a> AccountRepo<'a> {
     /// - 余额 = `opening_balance_cents` + 明细净额；
     /// - 只排软删与显式未结算预记（`is_pre=1 AND paid=0`；`paid=NULL` 按已付计入）；
     /// - 待报销支出（`detail_type=0 AND bx_state=1`）挂账不扣余额；已报销
-    ///   （`bx_state=2`）与普通支出一样扣减；
+    ///   （`bx_state=2`）与普通支出一样扣减；带有效退款子单的待报销支出（仅可能
+    ///   来自 v1.91 存量或导入）也按已扣，净额与旧口径一致；
     /// - `not_include`/`is_reimburse` 不影响余额，仍入账；
     /// - 支出 `-`、收入 `+`、系统 `+`、转账双向、借贷按 `loan_role`（缺失时回退分类名）。
     pub fn recalc_balance(&self, account_id: i64) -> Result<i64, StorageError> {
-        let sql = recalc_sql();
+        let sql = recalc_sql(refund_parent_column(self.conn)?);
         let balance: i64 = self
             .conn
             .query_row(&sql, [account_id], |r| r.get(0))
@@ -650,6 +699,8 @@ impl<'a> AccountRepo<'a> {
     ///
     /// v1.91 及更早把待报销支出计入了余额缓存，升级/恢复后首开调用一次即可让
     /// 余额回到「未扣」口径；确认报销时 `set_bx_state_on` 再按 `recalc_sql` 扣回。
+    /// 带有效退款子单的存量待报销支出走同一公式按已扣净额重算，结果与 v1.91
+    /// 旧余额一致且不再增加，确认报销时也不会双扣。
     /// 反复调用与 [`AccountRepo::recalc_balance`] 幂等，结果恒定。
     pub fn reconcile_pending_reimburse_balances(conn: &Connection) -> Result<usize, StorageError> {
         let mut ids: Vec<i64> = Vec::new();

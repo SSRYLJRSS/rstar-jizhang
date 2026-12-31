@@ -343,6 +343,12 @@ pub(crate) fn restore_recycle_detail_in_tx(
                 "退款父单仍在回收站，请先恢复父单".into(),
             ));
         }
+        // 待报销父单挂账不扣余额，恢复旧退款子单会独立 +退款额，父子并存让
+        // 余额凭空多钱；与新建退款/置待报销的互斥守卫同口径（ADR-0109）。
+        // 校验在恢复子单与联动差额行之前，拒绝时不留任何半恢复状态。
+        if parent.detail_type == detail_type::EXPENSE && parent.bx_state == 1 {
+            return Err(StorageError::Invalid("待报销账单不能退款".into()));
+        }
         let mut accounts = vec![
             old.account_id.unwrap_or(0),
             old.target_account_id.unwrap_or(0),

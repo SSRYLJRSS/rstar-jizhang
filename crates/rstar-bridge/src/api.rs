@@ -13722,6 +13722,104 @@ mod tests {
         rstar_storage::repo::account::replay_balances(&conn, None).unwrap();
     }
 
+    /// 回收站恢复退款子单不得绕过「待报销↔退款」互斥：撤销退款后把父单设待报销，
+    /// 再恢复子单（含联动差额）必须被拒，子单保持软删、余额不变（ADR-0109）。
+    #[test]
+    fn refund_child_restore_into_pending_parent_is_rejected() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = dining_pair(&conn);
+        let now = 1_795_860_000_000;
+        let parent = create_expense_on(
+            &conn,
+            DEFAULT_BOOK_ID,
+            1_000,
+            gid,
+            cid,
+            acc,
+            now,
+            String::new(),
+            RMB_ID,
+            "2026-12-15",
+        )
+        .unwrap();
+        let child = save_detail_refund_on(
+            &conn,
+            RefundSaveInput {
+                edit_id: 0,
+                parent_id: parent,
+                account_id: 0,
+                amount_cents: 400,
+                time_ms: now + 10,
+                remark: String::new(),
+                difference_cents: 100,
+                now_ms: now + 10,
+            },
+        )
+        .unwrap();
+        let diff: i64 = conn
+            .query_row(
+                "SELECT id FROM details
+                 WHERE refund_parent_id = ?1 AND from_src = 5 AND detail_type = 0",
+                [parent],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let balance = || AccountRepo::new(&conn).get(acc).unwrap().balance_cents;
+        // 普通支出 1000 已扣 + 退款子单 +400 + 联动差额 -100。
+        assert_eq!(balance(), -700);
+
+        // 撤销退款：子单与联动差额进回收站，父单退款缓存归零、有效退款为空。
+        delete_detail_refund_on(&conn, child).unwrap();
+        assert_eq!(balance(), -1_000);
+        let p = DetailRepo::new(&conn).get(parent).unwrap();
+        assert_eq!(p.refund_amount_cents.unwrap_or(0), 0);
+        assert!(DetailRepo::new(&conn)
+            .list_refunds(parent)
+            .unwrap()
+            .is_empty());
+        assert!(DetailRepo::new(&conn).get(diff).unwrap().deleted);
+
+        // 待报销挂账不扣余额，此时回收站里仍留着旧退款子单。
+        set_bx_state_on(&conn, parent, 1).unwrap();
+        assert_eq!(balance(), 0);
+
+        // 恢复退款子单（联动差额）必须被拒：不能出现父单不扣 + 子单 +400。
+        let err = restore_recycle_on(&conn, RECYCLE_TAB_DETAIL, child).unwrap_err();
+        assert!(err.to_string().contains("待报销账单不能退款"), "{err}");
+        assert!(DetailRepo::new(&conn).get(child).unwrap().deleted);
+        assert!(DetailRepo::new(&conn).get(diff).unwrap().deleted);
+        assert_eq!(DetailRepo::new(&conn).get(parent).unwrap().bx_state, 1);
+        assert!(DetailRepo::new(&conn)
+            .list_refunds(parent)
+            .unwrap()
+            .is_empty());
+        assert_eq!(balance(), 0, "被拒后余额不变");
+
+        // 批量恢复同口径：整体拒绝且子单/差额均未复活。
+        let batch_err = restore_recycle_batch_on(
+            &conn,
+            &BatchRecycleInput {
+                book_id: DEFAULT_BOOK_ID,
+                scope: 0,
+                targets: vec![RecycleTargetRef {
+                    tab: RECYCLE_TAB_DETAIL,
+                    id: child,
+                }],
+                internal_tabs: Vec::new(),
+            },
+        )
+        .unwrap_err();
+        assert!(
+            batch_err.to_string().contains("待报销账单不能退款"),
+            "{batch_err}"
+        );
+        assert!(DetailRepo::new(&conn).get(child).unwrap().deleted);
+        assert!(DetailRepo::new(&conn).get(diff).unwrap().deleted);
+        assert_eq!(balance(), 0);
+        rstar_storage::repo::account::replay_balances(&conn, None).unwrap();
+    }
+
     /// 历史脏收入（detail_type=1, bx_state=1）不因挂账口径从余额消失。
     #[test]
     fn dirty_income_with_bx_state_remains_in_balance() {
@@ -13787,6 +13885,44 @@ mod tests {
         conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
             .unwrap();
         (acc, detail)
+    }
+
+    /// 构造 v1.91 存量库：opening=1000，待报销支出 200 带有效退款子单 +50
+    /// （旧版无互斥守卫），旧口径余额已按净额缓存为 850。
+    fn write_v191_pending_refund_db(path: &std::path::Path) -> (i64, i64, i64) {
+        let conn = rstar_storage::open_new(path).unwrap();
+        seed::seed_default_data(&conn).unwrap();
+        let acc: i64 = conn
+            .query_row(
+                "SELECT id FROM accounts WHERE book_id = 1 ORDER BY id LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        conn.execute(
+            "UPDATE accounts SET opening_balance_cents = 1000, balance_cents = 850 WHERE id = ?1",
+            [acc],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO details(book_id, detail_type, time_ms, amount_cents, account_id,
+                                 bx_state, refund_amount_cents, last_update_ms)
+             VALUES (1, 0, 1000, 200, ?1, 1, 50, 1000)",
+            [acc],
+        )
+        .unwrap();
+        let parent = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO details(book_id, detail_type, from_src, time_ms, amount_cents, account_id,
+                                 refund_parent_id, last_update_ms)
+             VALUES (1, 4, 5, 1100, 50, ?1, ?2, 1100)",
+            rusqlite::params![acc, parent],
+        )
+        .unwrap();
+        let child = conn.last_insert_rowid();
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+        (acc, parent, child)
     }
 
     /// v1.91 升级首开与 .db 备份恢复：存量待报销余额即时回弹、幂等、确认时正好扣回。
@@ -13857,6 +13993,82 @@ mod tests {
             assert_eq!(
                 AccountRepo::new(conn).get(r_acc).unwrap().balance_cents,
                 800
+            );
+            rstar_storage::repo::account::replay_balances(conn, None).unwrap();
+        }
+    }
+
+    /// v1.91 存量「待报销父单 + 有效退款子单」：升级首开/恢复对账后保持旧净额 850
+    /// （opening 1000 − 200 + 50），期初不变、二次打开幂等、确认报销 1→2 不双扣。
+    #[test]
+    fn v191_pending_with_refund_child_keeps_old_net_balance_on_open_and_restore() {
+        let root = unique_temp_dir("pending-reimburse-refund-upgrade");
+        let live_dir = root.join("live");
+        let backup_dir = root.join("backups");
+        std::fs::create_dir_all(&live_dir).unwrap();
+        std::fs::create_dir_all(&backup_dir).unwrap();
+        let _guard = BridgeGlobalsGuard::new(root.clone());
+
+        // 1) v1.91 存量库首开：旧缓存 850 保持，opening 仍 1000。
+        let legacy_path = root.join("legacy-refund.db");
+        let (acc, parent, _child) = write_v191_pending_refund_db(&legacy_path);
+        install_open_connection(
+            legacy_path.clone(),
+            rstar_storage::open(&legacy_path).unwrap(),
+        )
+        .unwrap();
+        {
+            let guard = CONN.lock().unwrap_or_else(|p| p.into_inner());
+            let conn = guard.as_ref().unwrap();
+            let a = AccountRepo::new(conn).get(acc).unwrap();
+            assert_eq!(a.balance_cents, 850, "待报销含有效退款按旧净额 850");
+            assert_eq!(a.opening_balance_cents, 1_000, "期初绝不被改写");
+            rstar_storage::repo::account::replay_balances(conn, None).unwrap();
+        }
+        // 二次打开幂等；确认报销 1→2 后余额仍 850（父单已扣，不双扣）。
+        install_open_connection(
+            legacy_path.clone(),
+            rstar_storage::open(&legacy_path).unwrap(),
+        )
+        .unwrap();
+        {
+            let guard = CONN.lock().unwrap_or_else(|p| p.into_inner());
+            let conn = guard.as_ref().unwrap();
+            assert_eq!(AccountRepo::new(conn).get(acc).unwrap().balance_cents, 850);
+            set_bx_state_on(conn, parent, 2).unwrap();
+            assert_eq!(
+                AccountRepo::new(conn).get(acc).unwrap().balance_cents,
+                850,
+                "1→2 不双扣"
+            );
+            rstar_storage::repo::account::replay_balances(conn, None).unwrap();
+        }
+
+        // 2) .db 备份恢复：旧备份恢复后同样保持 850，opening 不变、1→2 不双扣。
+        let restore_src = root.join("legacy-refund-restore.db");
+        let (r_acc, r_parent, _) = write_v191_pending_refund_db(&restore_src);
+        open_db(live_dir.to_string_lossy().to_string()).unwrap();
+        let candidate = backup_dir.join("legacy-refund.db");
+        std::fs::copy(&restore_src, &candidate).unwrap();
+        restore_backup(
+            vec![backup_dir.to_string_lossy().to_string()],
+            candidate.to_string_lossy().to_string(),
+            1_700_000_000_000,
+            None,
+        )
+        .unwrap();
+        {
+            let guard = CONN.lock().unwrap_or_else(|p| p.into_inner());
+            let conn = guard.as_ref().unwrap();
+            let a = AccountRepo::new(conn).get(r_acc).unwrap();
+            assert_eq!(a.balance_cents, 850, "恢复后仍为旧净额 850");
+            assert_eq!(a.opening_balance_cents, 1_000);
+            rstar_storage::repo::account::replay_balances(conn, None).unwrap();
+            set_bx_state_on(conn, r_parent, 2).unwrap();
+            assert_eq!(
+                AccountRepo::new(conn).get(r_acc).unwrap().balance_cents,
+                850,
+                "1→2 不双扣"
             );
             rstar_storage::repo::account::replay_balances(conn, None).unwrap();
         }
