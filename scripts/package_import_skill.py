@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-# Package the Rstar ledger-converter skill as a self-contained deterministic zip (stdlib only).
-# Copies the frozen/v2 spec md/sha bytes verbatim from docs/import/ (requiring byte-identity
-# with skills/rstar-ledger-converter/references/), copies the non-frozen account-init spec
-# byte-identically, generates references/SOURCES.md and SHA256SUMS, and verifies spec
-# SHA-256 checksums (v1, photo v1, photo v2, v2) before packaging.
-# The repository source SKILL.source.md is written as the package root SKILL.md.
+"""Package the doc-only Rstar ledger-converter skill as a deterministic ZIP."""
 
 import hashlib
 import os
@@ -18,47 +13,24 @@ sys.dont_write_bytecode = True
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(SCRIPT_DIR)
 SKILL_SRC = os.path.join(REPO_ROOT, "skills", "rstar-ledger-converter")
-DOCS_IMPORT = os.path.join(REPO_ROOT, "docs", "import")
+TOP_NAME = "rstar-ledger-converter"
+SEMVER_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 import package_skillhub  # noqa: E402
-
-sys.path.insert(0, os.path.join(SKILL_SRC, "scripts"))
-from ledger_common import (  # noqa: E402
-    LEDGER_PACKAGE_SPEC_FILENAME,
-    LEDGER_PACKAGE_SPEC_SHA_FILENAME,
-    PHOTO_SPEC_FILENAME,
-    PHOTO_SPEC_SHA_FILENAME,
-    PHOTO_SPEC_V2_FILENAME,
-    PHOTO_SPEC_V2_SHA_FILENAME,
-    SPEC_FILENAME,
-    SPEC_SHA_FILENAME,
-    SPEC_V2_FILENAME,
-    SPEC_V2_SHA_FILENAME,
-    verify_photo_spec_sha,
-    verify_photo_v2_spec_sha,
-    verify_ledger_package_spec_sha,
-    verify_spec_sha,
-    verify_v2_spec_sha,
-)
-import materialize_examples  # noqa: E402
-
-TOP_NAME = "rstar-ledger-converter"
-ACCOUNT_INIT_SPEC_FILENAME = "rstar-account-init-v1.md"
-SEMVER_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 
 
 class PackageError(Exception):
     pass
 
 
-def read_bytes(path):
+def read_bytes(path, label):
     try:
         with open(path, "rb") as handle:
             return handle.read()
     except OSError:
-        raise PackageError("required input file is missing or unreadable")
+        raise PackageError(label + " is missing or unreadable")
 
 
 def write_bytes(path, data):
@@ -69,18 +41,8 @@ def write_bytes(path, data):
         handle.write(data)
 
 
-def copy_tree_files(src_dir, dst_dir, transform=None, skip_names=()):
-    return package_skillhub.copy_tree_files(
-        src_dir,
-        dst_dir,
-        transform=transform,
-        skip_names=skip_names,
-        error_cls=PackageError,
-    )
-
-
 def load_version():
-    data = read_bytes(os.path.join(SKILL_SRC, "VERSION"))
+    data = read_bytes(os.path.join(SKILL_SRC, "VERSION"), "VERSION")
     try:
         text = data.decode("utf-8").strip()
     except UnicodeDecodeError:
@@ -96,15 +58,39 @@ def default_out_rel(version=None):
     return os.path.join("dist", TOP_NAME + "-skill-" + version + ".zip")
 
 
+def verify_source_shape():
+    expected = {
+        "VERSION",
+        "SKILL.source.md",
+        "references/format-spec.md",
+    }
+    actual = set()
+    for dirpath, dirnames, filenames in os.walk(SKILL_SRC):
+        dirnames.sort()
+        for filename in sorted(filenames):
+            full = os.path.join(dirpath, filename)
+            actual.add(os.path.relpath(full, SKILL_SRC).replace(os.sep, "/"))
+    if actual != expected:
+        missing = sorted(expected - actual)
+        extra = sorted(actual - expected)
+        raise PackageError(
+            "doc-only skill source must contain exactly three files"
+            + ("; missing=" + ",".join(missing) if missing else "")
+            + ("; extra=" + ",".join(extra) if extra else "")
+        )
+
+
 def build_package(stage_root):
+    verify_source_shape()
     root = os.path.join(stage_root, TOP_NAME)
     os.makedirs(root)
 
     version, version_bytes = load_version()
     write_bytes(os.path.join(root, "VERSION"), version_bytes)
+
     try:
         skill_source = read_bytes(
-            os.path.join(SKILL_SRC, "SKILL.source.md")
+            os.path.join(SKILL_SRC, "SKILL.source.md"), "SKILL.source.md"
         ).decode("utf-8")
     except UnicodeDecodeError:
         raise PackageError("SKILL.source.md is not valid UTF-8")
@@ -113,210 +99,79 @@ def build_package(stage_root):
     )
     write_bytes(os.path.join(root, "SKILL.md"), skill_output.encode("utf-8"))
 
-    write_bytes(os.path.join(root, "LICENSE"), read_bytes(os.path.join(REPO_ROOT, "LICENSE")))
-    quickstart_text = read_bytes(
-        os.path.join(REPO_ROOT, "docs", "skills", "quick-start.md")
-    ).decode("utf-8")
+    write_bytes(
+        os.path.join(root, "LICENSE"),
+        read_bytes(os.path.join(REPO_ROOT, "LICENSE"), "repository LICENSE"),
+    )
+
     try:
+        quickstart_text = read_bytes(
+            os.path.join(REPO_ROOT, "docs", "skills", "quick-start.md"),
+            "docs/skills/quick-start.md",
+        ).decode("utf-8")
         quickstart_text = package_skillhub.adapt_quickstart(
             quickstart_text, "ledger-converter"
         )
-    except package_skillhub.SkillHubError as exc:
+    except (UnicodeDecodeError, package_skillhub.SkillHubError) as exc:
         raise PackageError(str(exc))
-    write_bytes(os.path.join(root, "QUICKSTART.md"), quickstart_text.encode("utf-8"))
+    write_bytes(
+        os.path.join(root, "QUICKSTART.md"), quickstart_text.encode("utf-8")
+    )
+
     readme = (
         "# rstar-ledger-converter\n\n"
         "R星账单转换 Skill（版本 " + version + "）。\n\n"
+        "本包是纯文本格式文档，不含脚本、示例、模板、测试向量或校验器。"
+        "转换时由用户本机的 Agent 使用自身工具完成，原文件只读。\n\n"
+        "- 工作流程：[SKILL.md](SKILL.md)\n"
+        "- 格式规范：[references/format-spec.md](references/format-spec.md)\n"
         "- 快速上手：[QUICKSTART.md](QUICKSTART.md)\n"
-        "- Skill 说明：[SKILL.md](SKILL.md)\n"
-        "- 来源与校验和：[references/SOURCES.md](references/SOURCES.md)\n"
+        "- 来源说明：[references/SOURCES.md](references/SOURCES.md)\n"
         "- 文件校验：[SHA256SUMS](SHA256SUMS)\n\n"
-        "本包脚本只在本地运行、不联网；示例全部为合成数据，不要把真实账单、截图或令牌交给云端模型。\n"
+        "真实账单只在本机处理，不要上传到云端模型、对话、示例或提交。"
     )
     write_bytes(os.path.join(root, "README.md"), readme.encode("utf-8"))
 
-    copy_tree_files(
-        os.path.join(SKILL_SRC, "references"),
-        os.path.join(root, "references"),
-        transform=lambda text, rel: package_skillhub.rewrite_source_skill_links(
-            text, "references/" + rel
-        ),
-    )
-    copy_tree_files(os.path.join(SKILL_SRC, "templates"), os.path.join(root, "templates"))
-    for rel in sorted(materialize_examples.BINARY_EXAMPLES):
-        if os.path.lexists(os.path.join(SKILL_SRC, "examples", *rel.split("/"))):
-            raise PackageError(
-                "generated binary example must not be committed or packaged: examples/"
-                + rel
-                + " (materialize into a temporary directory instead)"
-            )
-    copy_tree_files(os.path.join(SKILL_SRC, "examples"), os.path.join(root, "examples"))
-    copy_tree_files(os.path.join(SKILL_SRC, "test-vectors"), os.path.join(root, "test-vectors"))
-    copy_tree_files(os.path.join(SKILL_SRC, "scripts"), os.path.join(root, "scripts"))
-
-    # Verify frozen spec md & sha in docs/import match references/ byte-for-byte (LF only).
-    md_bytes = read_bytes(os.path.join(DOCS_IMPORT, SPEC_FILENAME))
-    sha_bytes = read_bytes(os.path.join(DOCS_IMPORT, SPEC_SHA_FILENAME))
-    ref_md_bytes = read_bytes(os.path.join(SKILL_SRC, "references", SPEC_FILENAME))
-    ref_sha_bytes = read_bytes(os.path.join(SKILL_SRC, "references", SPEC_SHA_FILENAME))
-    if ref_md_bytes != md_bytes or ref_sha_bytes != sha_bytes:
-        raise PackageError("skills/rstar-ledger-converter/references spec copy differs from docs/import")
     try:
-        sha_text = sha_bytes.decode("utf-8")
+        format_spec = read_bytes(
+            os.path.join(SKILL_SRC, "references", "format-spec.md"),
+            "references/format-spec.md",
+        ).decode("utf-8")
     except UnicodeDecodeError:
-        raise PackageError(SPEC_SHA_FILENAME + " is not valid UTF-8")
-    digest = verify_spec_sha(md_bytes, sha_text)
-    if digest is None:
-        raise PackageError(SPEC_FILENAME + " SHA-256 verification failed (or CRLF detected)")
-
-    write_bytes(os.path.join(root, "references", SPEC_FILENAME), md_bytes)
-    write_bytes(os.path.join(root, "references", SPEC_SHA_FILENAME), sha_bytes)
-
-    photo_md_bytes = read_bytes(os.path.join(DOCS_IMPORT, PHOTO_SPEC_FILENAME))
-    photo_sha_bytes = read_bytes(os.path.join(DOCS_IMPORT, PHOTO_SPEC_SHA_FILENAME))
-    photo_ref_md_bytes = read_bytes(os.path.join(SKILL_SRC, "references", PHOTO_SPEC_FILENAME))
-    photo_ref_sha_bytes = read_bytes(os.path.join(SKILL_SRC, "references", PHOTO_SPEC_SHA_FILENAME))
-    if photo_ref_md_bytes != photo_md_bytes or photo_ref_sha_bytes != photo_sha_bytes:
-        raise PackageError("skills/rstar-ledger-converter/references photo spec copy differs from docs/import")
-    try:
-        photo_sha_text = photo_sha_bytes.decode("utf-8")
-    except UnicodeDecodeError:
-        raise PackageError(PHOTO_SPEC_SHA_FILENAME + " is not valid UTF-8")
-    photo_digest = verify_photo_spec_sha(photo_md_bytes, photo_sha_text)
-    if photo_digest is None:
-        raise PackageError(PHOTO_SPEC_FILENAME + " SHA-256 verification failed (or CRLF detected)")
-
-    write_bytes(os.path.join(root, "references", PHOTO_SPEC_FILENAME), photo_md_bytes)
-    write_bytes(os.path.join(root, "references", PHOTO_SPEC_SHA_FILENAME), photo_sha_bytes)
-
-    photo_v2_md_bytes = read_bytes(os.path.join(DOCS_IMPORT, PHOTO_SPEC_V2_FILENAME))
-    photo_v2_sha_bytes = read_bytes(os.path.join(DOCS_IMPORT, PHOTO_SPEC_V2_SHA_FILENAME))
-    photo_v2_ref_md_bytes = read_bytes(os.path.join(SKILL_SRC, "references", PHOTO_SPEC_V2_FILENAME))
-    photo_v2_ref_sha_bytes = read_bytes(os.path.join(SKILL_SRC, "references", PHOTO_SPEC_V2_SHA_FILENAME))
-    if photo_v2_ref_md_bytes != photo_v2_md_bytes or photo_v2_ref_sha_bytes != photo_v2_sha_bytes:
-        raise PackageError("skills/rstar-ledger-converter/references photo v2 spec copy differs from docs/import")
-    try:
-        photo_v2_sha_text = photo_v2_sha_bytes.decode("utf-8")
-    except UnicodeDecodeError:
-        raise PackageError(PHOTO_SPEC_V2_SHA_FILENAME + " is not valid UTF-8")
-    photo_v2_digest = verify_photo_v2_spec_sha(photo_v2_md_bytes, photo_v2_sha_text)
-    if photo_v2_digest is None:
-        raise PackageError(PHOTO_SPEC_V2_FILENAME + " SHA-256 verification failed (or CRLF detected)")
-
-    write_bytes(os.path.join(root, "references", PHOTO_SPEC_V2_FILENAME), photo_v2_md_bytes)
-    write_bytes(os.path.join(root, "references", PHOTO_SPEC_V2_SHA_FILENAME), photo_v2_sha_bytes)
-
-    v2_md_bytes = read_bytes(os.path.join(DOCS_IMPORT, SPEC_V2_FILENAME))
-    v2_sha_bytes = read_bytes(os.path.join(DOCS_IMPORT, SPEC_V2_SHA_FILENAME))
-    v2_ref_md_bytes = read_bytes(os.path.join(SKILL_SRC, "references", SPEC_V2_FILENAME))
-    v2_ref_sha_bytes = read_bytes(os.path.join(SKILL_SRC, "references", SPEC_V2_SHA_FILENAME))
-    if v2_ref_md_bytes != v2_md_bytes or v2_ref_sha_bytes != v2_sha_bytes:
-        raise PackageError("skills/rstar-ledger-converter/references v2 spec copy differs from docs/import")
-    try:
-        v2_sha_text = v2_sha_bytes.decode("utf-8")
-    except UnicodeDecodeError:
-        raise PackageError(SPEC_V2_SHA_FILENAME + " is not valid UTF-8")
-    v2_digest = verify_v2_spec_sha(v2_md_bytes, v2_sha_text)
-    if v2_digest is None:
-        raise PackageError(SPEC_V2_FILENAME + " SHA-256 verification failed (or CRLF detected)")
-
-    write_bytes(os.path.join(root, "references", SPEC_V2_FILENAME), v2_md_bytes)
-    write_bytes(os.path.join(root, "references", SPEC_V2_SHA_FILENAME), v2_sha_bytes)
-
-    ledger_package_md_bytes = read_bytes(
-        os.path.join(DOCS_IMPORT, LEDGER_PACKAGE_SPEC_FILENAME)
-    )
-    ledger_package_sha_bytes = read_bytes(
-        os.path.join(DOCS_IMPORT, LEDGER_PACKAGE_SPEC_SHA_FILENAME)
-    )
-    ledger_package_ref_md_bytes = read_bytes(
-        os.path.join(SKILL_SRC, "references", LEDGER_PACKAGE_SPEC_FILENAME)
-    )
-    ledger_package_ref_sha_bytes = read_bytes(
-        os.path.join(SKILL_SRC, "references", LEDGER_PACKAGE_SPEC_SHA_FILENAME)
-    )
-    if (
-        ledger_package_ref_md_bytes != ledger_package_md_bytes
-        or ledger_package_ref_sha_bytes != ledger_package_sha_bytes
-    ):
-        raise PackageError(
-            "skills/rstar-ledger-converter/references ledger package spec copy differs from docs/import"
-        )
-    try:
-        ledger_package_sha_text = ledger_package_sha_bytes.decode("utf-8")
-    except UnicodeDecodeError:
-        raise PackageError(LEDGER_PACKAGE_SPEC_SHA_FILENAME + " is not valid UTF-8")
-    ledger_package_digest = verify_ledger_package_spec_sha(
-        ledger_package_md_bytes,
-        ledger_package_sha_text,
-    )
-    if ledger_package_digest is None:
-        raise PackageError(
-            LEDGER_PACKAGE_SPEC_FILENAME + " SHA-256 verification failed (or CRLF detected)"
-        )
-    write_bytes(
-        os.path.join(root, "references", LEDGER_PACKAGE_SPEC_FILENAME),
-        ledger_package_md_bytes,
+        raise PackageError("references/format-spec.md is not valid UTF-8")
+    format_spec = package_skillhub.rewrite_source_skill_links(
+        format_spec, "references/format-spec.md"
     )
     write_bytes(
-        os.path.join(root, "references", LEDGER_PACKAGE_SPEC_SHA_FILENAME),
-        ledger_package_sha_bytes,
+        os.path.join(root, "references", "format-spec.md"),
+        format_spec.encode("utf-8"),
     )
 
-    account_init_doc_bytes = read_bytes(
-        os.path.join(DOCS_IMPORT, ACCOUNT_INIT_SPEC_FILENAME)
+    sources = "\n".join(
+        [
+            "# 来源与许可（SOURCES）",
+            "",
+            "本包由仓库 `scripts/package_import_skill.py` 从以下源文件确定性生成：",
+            "",
+            "- `SKILL.md` ← 主仓 `skills/rstar-ledger-converter/` 的 Skill 正文源文件（按包内路径改写相对链接）",
+            "- `references/format-spec.md` ← `skills/rstar-ledger-converter/references/format-spec.md`",
+            "- `VERSION` ← `skills/rstar-ledger-converter/VERSION`",
+            "- `QUICKSTART.md` ← `docs/skills/quick-start.md`（按包内路径或仓库地址改写相对链接）",
+            "- `LICENSE` ← 仓库根 `LICENSE`（逐字节原样复制，MITNC-1.0）",
+            "- `README.md` ← 打包器生成的纯文档导航",
+            "",
+            "格式语义以仓库冻结规范 `docs/import/standard-ledger-v1.md`、"
+            "`standard-ledger-v2.md`、`ledger-package-v1.md`、"
+            "`rstar-account-init-v1.md` 与 Rust 导入实现为准；本包只携带便于 Agent 阅读的精简说明。",
+            "",
+            "`SHA256SUMS` 覆盖包内除自身外的全部文件（格式 `<sha256>  <path>`）；"
+            "可在包根运行 `sha256sum -c SHA256SUMS` 校验。",
+            "",
+        ]
     )
-    account_init_ref_bytes = read_bytes(
-        os.path.join(SKILL_SRC, "references", ACCOUNT_INIT_SPEC_FILENAME)
-    )
-    if account_init_ref_bytes != account_init_doc_bytes:
-        raise PackageError(
-            "skills/rstar-ledger-converter/references account-init spec copy differs from docs/import"
-        )
-    write_bytes(
-        os.path.join(root, "references", ACCOUNT_INIT_SPEC_FILENAME),
-        account_init_doc_bytes,
-    )
-
-    sources = [
-        "# 来源与校验和（SOURCES）",
-        "",
-        "本文件由仓库 `scripts/package_import_skill.py` 生成；不修改任何规范、示例或向量字节。",
-        "",
-        "- `references/standard-ledger-v1.md` ← `docs/import/standard-ledger-v1.md`（逐字节一致，固定 LF）",
-        "- `references/standard-ledger-v1.sha256` ← `docs/import/standard-ledger-v1.sha256`（SHA-256 `" + digest + "`）",
-        "- `references/photo-package-v1.md` ← `docs/import/photo-package-v1.md`（逐字节一致，固定 LF）",
-        "- `references/photo-package-v1.sha256` ← `docs/import/photo-package-v1.sha256`（SHA-256 `" + photo_digest + "`）",
-        "- `references/photo-package-v2.md` ← `docs/import/photo-package-v2.md`（逐字节一致，固定 LF）",
-        "- `references/photo-package-v2.sha256` ← `docs/import/photo-package-v2.sha256`（SHA-256 `" + photo_v2_digest + "`）",
-        "- `references/standard-ledger-v2.md` ← `docs/import/standard-ledger-v2.md`（逐字节一致，固定 LF）",
-        "- `references/standard-ledger-v2.sha256` ← `docs/import/standard-ledger-v2.sha256`（SHA-256 `" + v2_digest + "`）",
-        "- `references/ledger-package-v1.md` ← `docs/import/ledger-package-v1.md`（逐字节一致，固定 LF）",
-        "- `references/ledger-package-v1.sha256` ← `docs/import/ledger-package-v1.sha256`（SHA-256 `" + ledger_package_digest + "`）",
-        "- `references/rstar-account-init-v1.md` ← `docs/import/rstar-account-init-v1.md`（逐字节一致，非冻结账户初始化包规范）",
-        "- `references/source-mappings.md` ← `skills/rstar-ledger-converter/references/source-mappings.md`",
-        "- `references/photo-workflow.md` ← `skills/rstar-ledger-converter/references/photo-workflow.md`（指向仓库源 Skill 说明的链接改写为包内 `../SKILL.md`）",
-        "- `references/book-context-v1.md` ← `skills/rstar-ledger-converter/references/book-context-v1.md`",
-        "- `references/onboarding.md` ← `skills/rstar-ledger-converter/references/onboarding.md`",
-        "- `references/troubleshooting.md` ← `skills/rstar-ledger-converter/references/troubleshooting.md`",
-        "- `references/beginner-guide.md` ← `skills/rstar-ledger-converter/references/beginner-guide.md`（纯文本小白教程）",
-        "- `references/third-party-headers/` ← `skills/rstar-ledger-converter/references/third-party-headers/`（8 类第三方逐表头说明）",
-        "- `examples/` ← `skills/rstar-ledger-converter/examples/`（100% 合成数据；含 `legacy-fixtures/` 与 `third-party-synthetic/`）",
-        "- `templates/` ← `skills/rstar-ledger-converter/templates/`（100% 合成数据；含 `book-context.v1.json` 与 `rstar-account-init-v1.csv`）",
-        "- `test-vectors/` ← `skills/rstar-ledger-converter/test-vectors/`（100% 合成数据；含 v1/v2、photo、account-init、legacy/mapping/third-party 向量）",
-        "- `scripts/` ← `skills/rstar-ledger-converter/scripts/`（Python 3.8+ 纯标准库，零联网；含 v1/v2 校验、统一账单包制作/校验、safe_convert 新旧命令、账户初始化包校验、h1 导入键助手、固定 legacy 适配器、严格 context 向导与合成二进制示例物化脚本）",
-        "- `SKILL.md` ← `skills/rstar-ledger-converter/` 的仓库源 Skill 说明（打包时改名为包内入口 `SKILL.md`）",
-        "- `VERSION` ← `skills/rstar-ledger-converter/VERSION`",
-        "- `LICENSE` ← 仓库根 `LICENSE`（逐字节原样复制，MITNC-1.0）",
-        "- `QUICKSTART.md` ← `docs/skills/quick-start.md`（仅改写相对链接为包内路径或仓库地址）",
-        "- `README.md`（由打包器生成的包内导航）",
-        "",
-        "`SHA256SUMS` 覆盖包内除自身外的全部文件（格式 `<sha256>  <path>`）；可在包根运行 `sha256sum -c SHA256SUMS` 校验。",
-        "",
-    ]
     write_bytes(
         os.path.join(root, "references", "SOURCES.md"),
-        "\n".join(sources).encode("utf-8"),
+        sources.encode("utf-8"),
     )
 
     all_files = []
@@ -331,15 +186,18 @@ def build_package(stage_root):
     for rel in all_files:
         if rel == "SHA256SUMS":
             continue
-        data = read_bytes(os.path.join(root, *rel.split("/")))
+        data = read_bytes(os.path.join(root, *rel.split("/")), rel)
         sums.append(hashlib.sha256(data).hexdigest() + "  " + rel)
-    write_bytes(os.path.join(root, "SHA256SUMS"), ("\n".join(sums) + "\n").encode("utf-8"))
+    write_bytes(
+        os.path.join(root, "SHA256SUMS"),
+        ("\n".join(sums) + "\n").encode("utf-8"),
+    )
+
     try:
         package_skillhub.validate_skillhub_tree(root, require_frontmatter=False)
     except package_skillhub.SkillHubError as exc:
         raise PackageError(str(exc))
-
-    return root, digest, len(all_files) + 1
+    return root, version, len(all_files) + 1
 
 
 def write_zip(root, zip_path):
@@ -389,7 +247,7 @@ def main(argv):
         return 2
     try:
         try:
-            root, digest, file_count = build_package(stage)
+            root, version, file_count = build_package(stage)
             tmp_zip = os.path.join(stage, "package.zip")
             zip_digest = write_zip(root, tmp_zip)
         except PackageError as exc:
@@ -406,23 +264,11 @@ def main(argv):
         except OSError:
             sys.stderr.write("error: cannot write output zip\n")
             return 2
-        sys.stdout.write("standard-ledger-v1.md sha256: " + digest + "\n")
+        sys.stdout.write("version: " + version + "\n")
         sys.stdout.write("files: %d\n" % file_count)
         sys.stdout.write("zip sha256: " + zip_digest + "\n")
         if out_arg is None:
             sys.stdout.write("wrote: " + default_out.replace(os.sep, "/") + "\n")
-        photo_digest = hashlib.sha256(
-            read_bytes(os.path.join(DOCS_IMPORT, PHOTO_SPEC_FILENAME))
-        ).hexdigest()
-        sys.stdout.write("photo-package-v1.md sha256: " + photo_digest + "\n")
-        photo_v2_digest = hashlib.sha256(
-            read_bytes(os.path.join(DOCS_IMPORT, PHOTO_SPEC_V2_FILENAME))
-        ).hexdigest()
-        sys.stdout.write("photo-package-v2.md sha256: " + photo_v2_digest + "\n")
-        v2_digest = hashlib.sha256(
-            read_bytes(os.path.join(DOCS_IMPORT, SPEC_V2_FILENAME))
-        ).hexdigest()
-        sys.stdout.write("standard-ledger-v2.md sha256: " + v2_digest + "\n")
         return 0
     finally:
         shutil.rmtree(stage, ignore_errors=True)

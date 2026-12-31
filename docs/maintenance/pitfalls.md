@@ -102,9 +102,8 @@ cp target/x86_64-linux-android/release/librstar_bridge.so \
 > 核对双方公开签名/内置测试都在，再按上面 ①②③ 重跑 `flutter_rust_bridge_codegen`
 > 2.13.0、`cargo ndk` 双 ABI 与 `sha256sum` 刷新 lock，最后 `bash scripts/check-native.sh`；
 > 并在生成物里确认双方新符号同时存在（如 `auto_confirm_draft` 的 `occurredAtMs` 与
-> `photo_import_probe`）。`scripts/check-write-gates.py` 与 `scripts/check-photo-package`
-> 已接入 `scripts/gate.sh`，改 storage/bridge 写入口或图文包后直接跑完整
-> `bash scripts/gate.sh`，不要只跑 cargo。
+> `photo_import_probe`）。`scripts/check-write-gates.py` 已接入 `scripts/gate.sh`，
+> 改 storage/bridge 写入口或图文包后直接跑完整 `bash scripts/gate.sh`，不要只跑 cargo。
 
 > **`StorageError` 的 Display 前缀会污染公开错误码（79-B2 经验）**：storage 返回
 > `StorageError::Invalid("PHOTO_PKG_ERR:...")` 时，Display 会变成
@@ -229,7 +228,7 @@ bash scripts/check-rule-skill.sh
 
 - 版本唯一源：`skills/rstar-rule-author/VERSION` 与 `skills/rstar-ledger-converter/VERSION`（SemVer
   `X.Y.Z`，单行 + LF）。升版本时同步改 `scripts/skill-distribution.json` 的 `version` 与 `file`。
-  现行版本为转换 Skill `2.0.0`、规则作者 `2.0.0`；两者均未发布，不建 tag/Release（item 79-A 时点的
+  现行版本为转换 Skill `3.0.0`、规则作者 `2.0.0`；两者均未发布，不建 tag/Release（item 79-A 时点的
   `1.1.0` / `1.0.0` 为历史时点值）。
 - 变体 frontmatter（沿用 SkillHub 格式：`slug`/`version`/`displayName`/`summary`/`license`/`homepage`/`tags`）只在
   `scripts/package_skillhub.py` 生成的副本里注入；仓库源文件是 `skills/**/SKILL.source.md`，
@@ -262,69 +261,40 @@ bash scripts/check-rule-skill.sh
   可用，不依赖 3.12+ 才有的 `os.path.isjunction`），符号链接/junction/其他 reparse point 一律拒绝。
   规则包改写 Markdown 里指向 `docs/rules/` 的链接时，按每个文件在包内的实际目录（如 `references/sub/deep`）
   计算相对路径，深层教程链接不会错层。
-- 解包后验证（在包根执行）：`sha256sum -c SHA256SUMS` 与 `python3 scripts/self_test.py --root .`；Windows 上
-  `sha256sum` 用 Git Bash 自带命令。转换 Skill 解压后首次按教程使用 `examples/...` 命令前，先执行
-  `python3 scripts/materialize_examples.py --out examples` 物化 9 个合成二进制示例（`--out` 是 examples 根，
-  同目录文本复制 no-op、只解码并校验 SHA-256、幂等；不同目录会复制文本示例并解码，目标已有不同字节报错）；
-  仓库内运行请指向仓库外或 `target/` 临时目录（生成路径已 `.gitignore`，不得提交生成二进制）。规则作者
-  Skill 2.0 只含纯 v2 文档与工具，不携带 Android lab、keystore 或取证脚本；可选真机只读采样见
-  `skills/rstar-rule-author/references/device-sampling-optional.md`。冻结文件（`docs/rules/**`、`docs/import/**`、
-  `skills/rstar-ledger-converter/references/standard-ledger-v1.*`）不得改动；门禁固定在 check 脚本里的
-  不可变摘要清单先断言基线（`docs/rules/**` 全量 + `standard-ledger-v1.md/.sha256`），再做 `cmp`/全量
-  源包字节比较，不能只信同工作树可改的 `.sha256`。链接检查处理内联、尖括号带空格、引用式定义和 URL
-  编码路径；包内链接校验会跳过外部 URL 协议（`http`/`https`/`mailto`/`tel`/`data`）与纯锚点，仍拒绝绝对
+- 解包后验证（在包根执行）：`sha256sum -c SHA256SUMS`；规则作者再运行 `python3 scripts/self_test.py --root .`。
+  转换 Skill 是纯文档包，没有 `scripts/`、`examples/`、`templates/`、`test-vectors/` 或 `self_test.py`；其 ZIP
+  只含 `VERSION`、`SKILL.md`、`LICENSE`、`QUICKSTART.md`、`README.md`、`references/format-spec.md`、
+  `references/SOURCES.md` 和 `SHA256SUMS`。不要要求用户物化示例或运行包内转换脚本。规则作者 Skill 2.0
+  只含纯 v2 文档与工具，不携带 Android lab、keystore 或取证脚本；可选真机只读采样见
+  `skills/rstar-rule-author/references/device-sampling-optional.md`。
+- 冻结规范（`docs/rules/**` 与 `docs/import/**`）不得改动；`check-import-skill.sh` 先按固定摘要断言
+  `docs/import/` 的 10 份冻结规范，再检查 `.gitattributes`、转换 Skill 恰好 3 个 source 文件及行数预算、零
+  脚本/二进制、Markdown 链接、两次确定性 ZIP、`SHA256SUMS` 和 `package_skillhub.py --check`。冻结规范不再
+  镜像到转换 Skill；`format-spec.md` 是独立精简说明，不以副本字节相等代替冻结基线校验。链接检查处理
+  内联、尖括号带空格、引用式定义和 URL 编码路径；包内链接校验会跳过外部 URL 协议与纯锚点，仍拒绝绝对
   本地路径、越界路径和缺失文件。
-- **SkillHub 实装过滤与版本兜底（历史记录，owner 2026-12-27 实测；SkillHub 随后已停用）**：owner 当时用
-  `skillhub install` 安装后实测，服务端按扩展名白名单静默跳过无扩展名文件（`LICENSE`、`VERSION`、`SHA256SUMS`）
-  与全部 `.sha256` 文件（转换 Skill 缺 7 个：上述 3 个加 `references/standard-ledger-v1.sha256`、
-  `standard-ledger-v2.sha256`、`photo-package-v1.sha256`、`photo-package-v2.sha256`；规则作者缺 5 个：
-  上述 3 个加 `references/rule-pack-v1.sha256`、`v2/rule-pack-v2.sha256`），并注入 `_meta.json`（忽略）。
-  仓库与发布包仍保留这些文件；仍生效的技术事实是：脚本内置冻结摘要（转换 Skill `ledger_common.py` 的
-  `BUILTIN_SPEC_SHA256`：standard-ledger-v1/v2 与 photo-package-v1/v2；规则作者 `rule_common.py` 的
-  `BUILTIN_SPEC_SHA256` 仅 `rule-pack-v2.md`）在 `.sha256` 缺失时继续严格校验规范 md 字节，仍拒绝 CRLF、
-  损坏 md 与错误摘要；转换 Skill 的 `read_skill_version()` 在 `VERSION` 缺失时读取 `SKILL.md` frontmatter 的
-  `version:`（兼容 CRLF/引号），再回退内置版本 `2.0.0`，receipt `tool_version` 返回 `2.0.0` 而非 `0.0.0`。
-  仓库根/发布包根仍保持严格校验；`check-import-skill.sh` 与 `check-rule-skill.sh` 会把构建的兼容变体按上述
-  缺失清单过滤后重跑 `self_test.py`（并验证损坏 md/错误摘要负例）防回归。`LICENSE` 仍保存在 GitHub 仓库并在
-  `SKILL.md` frontmatter 声明 `license: LicenseRef-MITNC-1.0`。当时 SkillHub 页面/CLI 版本默认取上传表单
-  `1.0.0`、owner 导入/重传时手动改版本的要求已随停用 SkillHub 作废，不再执行；当前转换 Skill 为 `2.0.0`、
-  规则作者为 `2.0.0`。以上清单是 SkillHub 实测时的历史记录；规则作者 Skill 2.0.0 起包内不再保留
-  `rule-pack-v1`、v1 文档/模板或 Android lab，只保留纯 v2（`v2/rule-pack-v2.md`/`.sha256`、5 篇
-  references 与 4 个 v2 模板）。
+- **SkillHub 已停用**：`package_skillhub.py` 仅保留仓库兼容与独立 GitHub 仓库物化用途，不再要求上传、
+  绑定或回链；转换 Skill 的包内自测返回 `n/a (doc-only)`。规则作者仍运行自己的 `self_test.py`，当前版本
+  `2.0.0`；转换 Skill 当前版本 `3.0.0`，两者均未发布，不建 tag/Release。
 
-## 9. 带图片账单包 photo-package-v1 工具（item 79-A）
+## 9. 转换 Skill 的纯文档形态
 
-- 规范唯一源是 `docs/import/photo-package-v1.md`（导入 + 导出同一契约），`photo-package-v1.sha256` 记录原始 LF 字节摘要；`skills/rstar-ledger-converter/references/` 下的两份副本必须逐字节一致。`check-import-skill.sh` 先断言 `standard-ledger-v1` 固定基线，再对两份规范做副本 `cmp`、SHA-256 验证（含 CRLF 负例）与包内复核；`gate.sh` 另有 `check-photo-package` 步骤，在 `target/` 下受控临时目录物化示例后校验示例包，不向 `skills/*/examples` 写入生成物。
-- Skill 内三个工具（Python 3.8+ 标准库、零联网、只读输入、写输出 ZIP）：
-
-  ```sh
-  # 导入制作（3 列映射：数据行号,图片路径,顺序；必填严格 --ledger-context；可选 --strip-metadata）
-  python3 skills/rstar-ledger-converter/scripts/build_photo_package.py \
-    --ledger <标准18列.csv|.xlsx> --mapping <mapping.csv> --photos-dir <dir> \
-    --ledger-context <book-context.v1.json> \
-    --out <photo-package.zip> [--strip-metadata]
-
-  # 导出制作（固定 ledger.csv + photos.csv + photos/r<行>/<序>_<sha>.<ext> + export-manifest.json）
-  python3 skills/rstar-ledger-converter/scripts/export_photo_package.py \
-    --ledger <标准18列.csv|.xlsx> --photos-dir <dir> --mapping <mapping.csv> \
-    --ledger-context <book-context.v1.json> \
-    --out <export-package.zip> [--exported-at-ms <i64>]
-
-  # 统一离线校验（导入包/导出包；必填严格 --ledger-context；成功输出
-  # {"ok":true,"mode":"strict_context","deliverable":true,"errors":[]}，缺 context 退出 2 + context_required）
-  python3 skills/rstar-ledger-converter/scripts/validate_photo_package.py <package.zip> \
-    --ledger-context <book-context.v1.json>
-  ```
-
-- 常见坑：
-  - **0 行不产包**：账单必须有至少 1 条数据行；脚本报「没有可转换的账目」并退出非 0，不留 ZIP/空包。
-  - **单张 >8 MiB 不是整包失败**：导出时跳过并记入 `unsupported_photos`（`photo_too_large`），继续导出其余图片；只有跳过也解决不了的行/图数/字节/ZIP/manifest/5,000 条限额才报 `export_limit_exceeded`。
-  - **manifest 两侧同限**：`missing_photos+unsupported_photos+invalid_refs` 合计 ≤5,000、最终严格 JSON ≤1 MiB；导出超限报 `export_limit_exceeded`，任何导入/校验超限或字段/类型/位置错误一律 `PHOTO_PKG_ERR:invalid_export_manifest`。整行 `img_json` 损坏固定 1 条 `invalid_refs`（`key=""`、两个位置 `null`、`reason="invalid_img_json"`）。
-  - **`photos/` 零图两形态**：零图包 `photos.csv` 仅表头；`photos/` 目录缺省或存在且为空都合法，不得有文件。
-  - **压缩比只查 `photos/**`**：解压 >64 KiB 要求 ≤100:1；合法 `ledger.xlsx` 的 XML 条目压缩比 >100:1 必须通过（自测有夹具）。
-  - **去 EXIF/GPS 只是副本**：`--strip-metadata` 不改原图，移除 JPEG APP1 EXIF/XMP、PNG `eXIf`、WebP EXIF/XMP 后按新字节重算 SHA-256；无法安全解析则拒绝。去元数据不等于画面脱敏。
-  - **示例包可复现（纯文本源）**：`photo-package-sample.zip` 等 9 个二进制示例不提交到仓库，原始字节/摘要内嵌在 `skills/rstar-ledger-converter/scripts/materialize_examples.py`；`self_test.py` 在临时目录物化后逐字节验证示例包可由 `examples/sample-ledger.csv` + `examples/photo-mapping-sample.csv` + `examples/photos-sample/` 确定性重建。改动任一示例输入后要重算并更新内嵌 base64/SHA-256 与测试期望，但不得把生成二进制提交回仓库或打进包。
-  - **不要使用真实截图做测试/示例**；云端 AI 读图需用户明确同意，脚本本身零联网。
+- `skills/rstar-ledger-converter/` 只保留 `VERSION`、`SKILL.source.md`、`references/format-spec.md` 三个文件。不要再新增
+  `scripts/`、`examples/`、`templates/`、`test-vectors/`、二进制或旧参考镜像；转换由用户本机 Agent 使用自身工具写
+  一次性脚本完成。
+- 发布 ZIP 由 `scripts/package_import_skill.py` 从这 3 个源文件加仓库 `LICENSE`、改写后的 `QUICKSTART.md`、
+  生成的 `README.md`/`references/SOURCES.md` 和 `SHA256SUMS` 确定性构建（共 8 个文件）。包内不得出现
+  `SKILL.source.md`、脚本、模板、示例或二进制；转换 Skill 没有 `self_test.py`。
+- 冻结规范仍以 `docs/import/` 为唯一源，`check-import-skill.sh` 先验证 10 份规范的固定 SHA-256，再检查
+  `docs/import/** -text`/`skills/** -text`、源文件精确集合、`SKILL.source.md` ≤140 行且 ≤8 KiB、
+  `format-spec.md` ≤260 行、链接、两次确定性打包、`SHA256SUMS` 和 `package_skillhub.py --check`。
+  `references/format-spec.md` 是独立速查，不复制冻结规范，也不以镜像 `cmp` 代替固定摘要校验。
+- 历史 `photo-package-v1/v2` 只在 App 兼容分支中保留；转换 Skill 不再制作、导出或校验该旧包，也不推广
+  `rstar-book-context.v1`、旧 `rstar-mapping.v1` 或第三方表头适配器。新转换统一输出标准 CSV/XLSX 或
+  `rstar-ledger-package-v1` ZIP，其中 `kind="import"` 只在 App 预检确认后处理缺项，绝不写 NULL。
+- 常见坑：真实账单只在本机处理；金额用整数分或 `Decimal`，不要用浮点；XLSX 日期列必须写文本；统一包根
+  不得有外层目录/额外文件，`manifest.contents` 和 `stats` 必须与实际成员和图片字节一致；v2 退款行与组合组
+  互斥，`h1:`/`h2:` 不得暴露原始订单号或明文业务键。不要用真实截图或账单做示例。
 
 ## 10. 统一记账面板、时间滚轮与草稿改时间（Item 73 / 89）
 
@@ -404,13 +374,13 @@ bash scripts/check-rule-skill.sh
 
 ## 11. 图文包互导、往返与发布前检查（item 79-D）
 
-- **App ↔ Skill 双向互导要分别验校验器**：`crates/rstar-storage/tests/photo_package_interop.rs` 用 App `photo_export_package` 导出后调用 Skill `validate_photo_package.py`，再把 Skill `export_photo_package.py` 生成的合成分发夹具交给 App `inspect_photo_package`/`stage_photo_package`/`apply_staged_photo_package`。只测同一侧会漏掉 `photos.csv` 重编号、可空 `source_order`/`source_index` 或 manifest 字段类型差异。测试会启动本地 Python 时设置 `PYTHONIOENCODING=utf-8` 与 `PYTHONUTF8=1`；Windows 默认代码页会把「没有可转换的账目」等中文错误输出变成乱码，导致文本断言误报。
-- **3 图缺 1 与整行损坏固定向量**：原顺序 1 缺图、2/3 存在时，App 与 Skill 的 `photos.csv` 都必须按实际入包图片重编为 `1,2`，缺图记录保留 `source_order=1`；整行 `img_json` 语法损坏固定 1 条 `invalid_refs`（`source_order=null`、`source_index=null`、`key=""`、`reason="invalid_img_json"`）。第一次导出列出的缺图/超限/损坏引用不会被重新导入到新明细（只挂实际入包的图片），所以再次导出应没有这些原始跳过项且不产生伪图；不要误把「第二次导出跳过为 0」当成丢清单。
-- **两类 ZIP 夹具的生成与校验要分清**：Skill 的合成二进制示例（含 `skills/rstar-ledger-converter/examples/photo-package-export-sample.zip`）不提交、不打包，由 `skills/rstar-ledger-converter/scripts/materialize_examples.py` 的 `BINARY_EXAMPLES` 内嵌 base64 精确还原，并逐文件校验大小与 SHA-256；该 ZIP 必须由示例账单/映射/图片和固定 `--exported-at-ms 1766300000000` 确定性重建，改示例、映射、图片、脚本或 ZIP 写入参数后，重建并同步更新 `materialize_examples.py` 的内嵌 base64/大小/SHA-256 与 `self_test.py` 中受影响的期望（物化后的 `self_test.py` 会校验其可由文本源确定性重建），不要提交生成 ZIP。`crates/rstar-storage/tests/fixtures/photo-package-skill-export-v1.zip` 仍跟踪：由 `self_test.py` 的合成 3 图缺 1 + 整行损坏输入生成，在仓库模式下逐字节比对，并由 `photo_package_interop.rs` 作为 App 互导夹具使用；改生成输入/脚本/写入参数后须重建并提交该 ZIP，不要手改 ZIP 内容、时间戳或权限。`check-import-skill.sh` 的仓库根 `self_test.py` 会检查这份 crates 夹具的一致性，不需要另改门禁脚本。
-- **5,000 / 1 MiB 在导出与导入两侧同限**：`missing_photos+unsupported_photos+invalid_refs` 合计恰好 5,000、`export-manifest.json` 最终严格 JSON ≤1 MiB 才通过；5,001 条或 manifest 超 1 MiB 时 App `photo_export_probe`/导出 worker 与 Skill 导出脚本都必须报 `export_limit_exceeded`、不留下 ZIP/`.part`/临时文件。同一超限 manifest 放进包后，App `inspect_photo_package` 与 Skill 校验器都必须报 `invalid_export_manifest`，不能一边放宽。混合缺图/不可打包的 5,000/5,001 也要测，不能只测单一类别。
+- **App 互导回归只走 Rust**：`crates/rstar-storage/tests/photo_package_interop.rs` 用 App `photo_export_package` 导出、再用 App `inspect_photo_package`/`stage_photo_package`/`apply_staged_photo_package` 导入，并核对 `photos.csv` 重编号、可空 `source_order`/`source_index` 与 manifest 字段类型。Card 1 已移除 Skill Python 子进程耦合；转换 Skill 不再提供 `validate_photo_package.py`、`export_photo_package.py` 或其他旧图文包命令，当前行为由 Rust 测试独立覆盖。
+- **3 图缺 1 与整行损坏固定向量**：原顺序 1 缺图、2/3 存在时，导出 `photos.csv` 按实际入包图片重编为 `1,2`，缺图记录保留 `source_order=1`；整行 `img_json` 语法损坏固定 1 条 `invalid_refs`（`source_order=null`、`source_index=null`、`key=""`、`reason="invalid_img_json"`）。第一次导出列出的缺图/超限/损坏引用不会被重新导入到新明细（只挂实际入包的图片），所以再次导出应没有这些原始跳过项且不产生伪图；不要误把「第二次导出跳过为 0」当成丢清单。
+- **固定 ZIP 夹具不回到 Skill**：`crates/rstar-storage/tests/fixtures/photo-package-skill-export-v1.zip` 仅作为 `photo_package_interop.rs` 的 tracked Rust 互导夹具；它来自合成 3 图缺 1 + 整行损坏输入，测试校验其 manifest、`photos.csv` 重编号、导入与再导出。不要把它复制进转换 Skill、改成旧脚本生成物或手改 ZIP 内容/时间戳/权限；转换 Skill 的 `check-import-skill.sh` 只检查纯文档源和发布 ZIP，不再调用包内自测。
+- **5,000 / 1 MiB 边界由 Rust 覆盖**：`missing_photos+unsupported_photos+invalid_refs` 合计恰好 5,000、`export-manifest.json` 最终严格 JSON ≤1 MiB 才通过；5,001 条或 manifest 超 1 MiB 时 App `photo_export_probe`/导出 worker 报 `export_limit_exceeded`、不留下 ZIP/`.part`/临时文件。同一超限 manifest 放进包后，App `inspect_photo_package` 报 `invalid_export_manifest`；混合缺图/不可打包的 5,000/5,001 也由 Rust 回归覆盖。转换 Skill 不再内置对应的 Python 校验器或脚本。
 - **损坏位置整句不能在 UI 拼接错**：`photoExportSkipLineText` 对整行损坏用 `位置未知（图片记录损坏）`/`Position unknown (photo record damaged)` 整段替换「第 K 张」，最终中文为「导出的第 N 条流水 · 位置未知（图片记录损坏） · 文件名 · 原因」；测试同时断言不出现「第 位置未知… 张」，正常项仍按 `source_order` 优先、否则 `source_index+1`。主界面不显示原始 `key`/`reason` 码/内部 ID，原因码转成本地化短句。
 - **补图冲突 200/201 不要造假 DTO**：probe 的 `conflict_items` 最多 200 条，主文案 N 取 `conflict_rows` 总数（201 行时是 201/200，不是列表长度）；只有 `conflict_rows > 200` 才显示「仅列前 200 行」，恰好 200 不显示。混合行 `{"s":["有效键","/绝对路径"]}` 会让 `conflict_rows` 与 `invalid_img_rows` 各 +1；`{"s":[]}`、空串、`NULL` 不计数。界面只给 M 总数，不出现异常行号或异常明细；begin 竞争命中冲突用 `photoSupplementConflictFallback`，不伪造 N/M。
-- **发布前检查顺序**：先 `bash scripts/gate.sh`、`bash scripts/check-import-skill.sh`、`bash scripts/check-rule-skill.sh`、`python scripts/package_skillhub.py --check`、`python scripts/sync_skill_repos.py --check` 全绿，再检查 `VERSION`/`skill-distribution.json`（规则 `2.0.0`、转换 `2.0.0`）、两个 GitHub 打包器的两次字节一致性和包内 `self_test.py`。Windows 上 `flutter pub get` 可能按镜像重写 `app/pubspec.lock`，提交前恢复该锁文件；真实账单/截图/导出包禁止进入夹具或发布包。Skill 发布采用 GitHub-only 口径：App 只保留两个独立 GitHub 仓库链接，`package_skillhub.py --check` 仍作为仓库兼容检查；独立仓推送须 owner 授权，不建 tag/Release，也不执行发布动作。
+- **发布前检查顺序**：先 `bash scripts/gate.sh`、`bash scripts/check-import-skill.sh`、`bash scripts/check-rule-skill.sh`、`python scripts/package_skillhub.py --check`、`python scripts/sync_skill_repos.py --check` 全绿，再检查 `VERSION`/`skill-distribution.json`（规则 `2.0.0`、转换 `3.0.0`）、两个 GitHub 打包器的两次字节一致性；转换包没有 `self_test.py`，规则作者仍运行包内自测。Windows 上 `flutter pub get` 可能按镜像重写 `app/pubspec.lock`，提交前恢复该锁文件；真实账单/截图/导出包禁止进入夹具或发布包。Skill 发布采用 GitHub-only 口径：App 只保留两个独立 GitHub 仓库链接，`package_skillhub.py --check` 仍作为仓库兼容检查；独立仓推送须 owner 授权，不建 tag/Release，也不执行发布动作。
 
 ## 12. 官方规则源、审计与 77-A 门禁
 

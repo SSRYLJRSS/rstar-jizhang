@@ -100,16 +100,6 @@ SKILL_MD_MAX_LINES = 500
 DESCRIPTION_MAX_CHARS = 1024
 COMPATIBILITY_MAX_CHARS = 500
 SOURCE_FRONTMATTER_KEYS = ("name", "description", "compatibility")
-CANONICAL_THIRD_PARTY_SOURCES = (
-    "微信支付",
-    "支付宝",
-    "美团",
-    "京东",
-    "银行对账单",
-    "钱迹",
-    "鲨鱼记账",
-    "随手记",
-)
 
 SKILLS = {
     "rule-author": {
@@ -348,16 +338,7 @@ def validate_capabilities(manifest):
 
     conv = _require_exact_keys(
         skills["ledger-converter"],
-        (
-            "compatibility",
-            "fixed_adapters",
-            "pending_fixed_adapters",
-            "third_party_sources",
-            "paths",
-            "capabilities",
-            "limitations",
-            "boundaries",
-        ),
+        ("compatibility", "capabilities", "limitations", "boundaries"),
         "capabilities ledger-converter",
     )
     _require_single_line(
@@ -365,87 +346,15 @@ def validate_capabilities(manifest):
     )
     for key in ("capabilities", "limitations"):
         _require_string_list(conv[key], "ledger-converter " + key)
-
-    fixed = conv["fixed_adapters"]
-    if not isinstance(fixed, list) or not fixed:
-        raise SkillHubError("ledger-converter fixed_adapters must be a non-empty list")
-    fixed_ids = []
-    for entry in fixed:
-        _require_exact_keys(entry, ("id", "label"), "ledger-converter fixed adapter")
-        fixed_ids.append(_require_single_line(entry["id"], "fixed adapter id"))
-        _require_single_line(entry["label"], "fixed adapter label")
-    if fixed_ids != ["legacy-rstar-csv", "legacy-rstar-6sheet-xlsx"]:
-        raise SkillHubError(
-            "ledger-converter fixed_adapters must be exactly legacy-rstar-csv and legacy-rstar-6sheet-xlsx"
-        )
-
-    pending = conv["pending_fixed_adapters"]
-    if not isinstance(pending, list):
-        raise SkillHubError("ledger-converter pending_fixed_adapters must be a list")
-    for entry in pending:
-        _require_exact_keys(entry, ("id", "label", "condition"), "pending fixed adapter")
-        _require_single_line(entry["id"], "pending adapter id")
-        _require_single_line(entry["label"], "pending adapter label")
-        _require_single_line(entry["condition"], "pending adapter condition")
-
-    third = _require_string_list(
-        conv["third_party_sources"], "ledger-converter third_party_sources"
-    )
-    if tuple(third) != CANONICAL_THIRD_PARTY_SOURCES:
-        raise SkillHubError(
-            "ledger-converter third_party_sources must be exactly the 8 approved sources in canonical order"
-        )
-
-    paths = conv["paths"]
-    if not isinstance(paths, list) or len(paths) != 2:
-        raise SkillHubError("ledger-converter paths must contain exactly two paths")
-    path_by_id = {}
-    for path in paths:
-        if not isinstance(path, dict) or "id" not in path:
-            raise SkillHubError("ledger-converter path must be an object with id")
-        pid = _require_single_line(path["id"], "path id")
-        if pid in path_by_id:
-            raise SkillHubError("duplicate ledger-converter path: " + pid)
-        path_by_id[pid] = path
-    if set(path_by_id) != {"fixed_adapter", "third_party_mapping"}:
-        raise SkillHubError("ledger-converter paths must be fixed_adapter and third_party_mapping")
-    fixed_path = _require_exact_keys(
-        path_by_id["fixed_adapter"],
-        ("id", "label", "adapters", "requires"),
-        "fixed_adapter path",
-    )
-    _require_single_line(fixed_path["label"], "fixed_adapter label")
-    if fixed_path["adapters"] != fixed_ids:
-        raise SkillHubError("fixed_adapter path adapters must match fixed_adapters")
-    if fixed_path["requires"] != ["adapter_evidence", "synthetic_fixtures"]:
-        raise SkillHubError(
-            "fixed_adapter path requires must be adapter_evidence and synthetic_fixtures"
-        )
-    mapped_path = _require_exact_keys(
-        path_by_id["third_party_mapping"],
-        ("id", "label", "sources", "requires"),
-        "third_party_mapping path",
-    )
-    _require_single_line(mapped_path["label"], "third_party_mapping label")
-    if mapped_path["sources"] != third:
-        raise SkillHubError("third_party_mapping path sources must match third_party_sources")
-    if mapped_path["requires"] != [
-        "header_explanation",
-        "mapping_draft",
-        "user_confirmation",
-        "script_replay",
-    ]:
-        raise SkillHubError(
-            "third_party_mapping path requires header_explanation, mapping_draft, user_confirmation and script_replay"
-        )
     _require_bool_map(
         conv["boundaries"],
         {
             "app_direct_third_party_import": False,
-            "model_writes_final_ledger": False,
+            "document_only": True,
+            "embedded_scripts_allowed": False,
             "guess_ambiguous_values": False,
             "network_access": False,
-            "requires_strict_context": True,
+            "real_bills_local_only": True,
             "synthetic_examples_only": True,
         },
         "ledger-converter boundaries",
@@ -465,26 +374,12 @@ def load_capabilities(path=None):
 def render_description(skill_key, manifest):
     row = validate_capabilities(manifest)["skills"][skill_key]
     if skill_key == "ledger-converter":
-        fixed = "、".join(entry["label"] for entry in row["fixed_adapters"])
-        pending = "".join(
-            entry["label"] + entry["condition"] + "。"
-            for entry in row["pending_fixed_adapters"]
-        )
-        third = "、".join(row["third_party_sources"])
         return (
-            "把第三方账单和旧版 Rstar 导出转换为冻结的 18 列 standard-ledger-v1 CSV/XLSX，"
-            "支持 29 列 standard-ledger-v2 离线校验、无损互转与 h1: 导入键生成，"
-            "并提供 photo-package-v1 与 photo-package-v2 图文包的导入制作、导出制作与离线校验，"
-            "以及 rstar-account-init-v1 账户初始化包模板与离线校验（只处理账户实体，不导流水、不写账本、"
-            "不支持多币种；本地离线、Python 3.8+ 零依赖）。两条路径：固定适配器（有版本与合成夹具）自动转换"
-            + fixed
-            + "；"
-            + pending
-            + third
-            + " 共 "
-            + str(len(row["third_party_sources"]))
-            + " 类第三方来源在 Skill 内提供逐表头说明 + mapping 草案 + 用户确认 + 脚本重放；"
-            "模型只提草案，不确定即问用户，不猜歧义或编造未出现列；App 不做第三方直导。"
+            "把第三方账单或旧版 Rstar 导出整理为 R星可导入的标准账单或统一账单包；"
+            "纯格式文档，说明 18 列 standard-ledger-v1、29 列 standard-ledger-v2、"
+            "rstar-account-init-v1 与 ledger-package-v1，指导用户在本机只读探查、确认列映射、"
+            "用现有工具写一次性脚本转换，并对行数与金额分项对账；不内置脚本，不联网，"
+            "不发送真实账单，不以猜测补齐缺失项。"
         )
     if skill_key == "rule-author":
         caps = "；".join(row["capabilities"])
@@ -502,25 +397,10 @@ def render_description(skill_key, manifest):
 def render_capability_list(skill_key, manifest):
     row = validate_capabilities(manifest)["skills"][skill_key]
     if skill_key == "ledger-converter":
-        fixed = "、".join(entry["label"] for entry in row["fixed_adapters"])
-        pending = "；".join(
-            entry["label"] + entry["condition"]
-            for entry in row["pending_fixed_adapters"]
-        )
-        third = "、".join(row["third_party_sources"])
         caps = "；".join(row["capabilities"])
         limits = "；".join(row["limitations"])
         return "\n".join(
             [
-                "- 固定适配器（有版本与合成夹具）：自动转换"
-                + fixed
-                + ("；" + pending if pending else "")
-                + "。",
-                "- 第三方 "
-                + str(len(row["third_party_sources"]))
-                + " 类（逐表头说明 + mapping 草案 + 用户确认 + 脚本重放；App 不做第三方直导）："
-                + third
-                + "。",
                 "- 能力：" + caps + "。",
                 "- 限制：" + limits + "。",
             ]
@@ -783,8 +663,6 @@ def adapt_quickstart(text, skill_key):
         if path.startswith("../import/"):
             rest = path[len("../import/") :]
             if is_converter:
-                if rest in ("standard-ledger-v1.md", "standard-ledger-v1.sha256"):
-                    return "references/" + rest + suffix
                 if os.path.isfile(os.path.join(converter_refs, rest)):
                     return "references/" + rest + suffix
             return GITHUB_BLOB + "docs/import/" + rest + suffix
@@ -1380,7 +1258,6 @@ def markdown_link_targets(text):
 # repository docs that are not shipped inside the skill package. Their links are
 # still checked at the docs/import source path by check-import-skill.sh.
 VERBATIM_REPO_LINK_DOCS = (
-    "references/rstar-account-init-v1.md",
     "v2/rule-pack-v2.md",
 )
 
@@ -1463,7 +1340,7 @@ def _self_check_markdown_links():
 def run_self_test(root):
     script = os.path.join(root, "scripts", "self_test.py")
     if not os.path.isfile(script):
-        raise SkillHubError("packaged skill has no scripts/self_test.py")
+        return "n/a (doc-only)"
     result = subprocess.run(
         [sys.executable, script, "--root", root],
         stdout=subprocess.PIPE,
@@ -1620,39 +1497,6 @@ def _self_check_capabilities(manifest):
             return
         raise SkillHubError("capability manifest self-test accepted invalid case: " + label)
 
-    for source in CANONICAL_THIRD_PARTY_SOURCES:
-        def drop_source(m, source=source):
-            row = m["skills"]["ledger-converter"]
-            row["third_party_sources"] = [s for s in row["third_party_sources"] if s != source]
-        expect_reject("missing third-party source " + source, drop_source)
-
-    def drop_path(m, pid):
-        row = m["skills"]["ledger-converter"]
-        row["paths"] = [p for p in row["paths"] if p["id"] != pid]
-
-    expect_reject("missing fixed_adapter path", lambda m: drop_path(m, "fixed_adapter"))
-    expect_reject("missing third_party_mapping path", lambda m: drop_path(m, "third_party_mapping"))
-
-    def drop_require(m, req):
-        for path in m["skills"]["ledger-converter"]["paths"]:
-            if path["id"] == "third_party_mapping":
-                path["requires"] = [r for r in path["requires"] if r != req]
-
-    for req in ("header_explanation", "mapping_draft", "user_confirmation", "script_replay"):
-        expect_reject("third_party_mapping missing require " + req, lambda m, req=req: drop_require(m, req))
-
-    def drop_fixed_adapter(m, adapter_id):
-        row = m["skills"]["ledger-converter"]
-        row["fixed_adapters"] = [a for a in row["fixed_adapters"] if a["id"] != adapter_id]
-
-    expect_reject(
-        "missing legacy-rstar-csv fixed adapter",
-        lambda m: drop_fixed_adapter(m, "legacy-rstar-csv"),
-    )
-    expect_reject(
-        "missing legacy-rstar-6sheet-xlsx fixed adapter",
-        lambda m: drop_fixed_adapter(m, "legacy-rstar-6sheet-xlsx"),
-    )
     expect_reject(
         "app direct third-party import",
         lambda m: m["skills"]["ledger-converter"]["boundaries"].__setitem__(
@@ -1660,15 +1504,21 @@ def _self_check_capabilities(manifest):
         ),
     )
     expect_reject(
-        "model writes final ledger",
+        "converter not document-only",
         lambda m: m["skills"]["ledger-converter"]["boundaries"].__setitem__(
-            "model_writes_final_ledger", True
+            "document_only", False
         ),
     )
     expect_reject(
-        "strict context bypass",
+        "embedded scripts allowed",
         lambda m: m["skills"]["ledger-converter"]["boundaries"].__setitem__(
-            "requires_strict_context", False
+            "embedded_scripts_allowed", True
+        ),
+    )
+    expect_reject(
+        "real bills allowed outside local machine",
+        lambda m: m["skills"]["ledger-converter"]["boundaries"].__setitem__(
+            "real_bills_local_only", False
         ),
     )
     expect_reject(
@@ -1690,20 +1540,17 @@ def _self_check_capabilities(manifest):
     expect_reject("unknown manifest key", lambda m: m.__setitem__("extra", 1))
 
     desc = render_description("ledger-converter", manifest)
-    for source in CANONICAL_THIRD_PARTY_SOURCES:
-        if source not in desc:
-            raise SkillHubError("capability manifest description missing third-party source: " + source)
     for token in (
-        "固定适配器",
-        "旧 Rstar CSV",
-        "旧 6 表 XLSX",
-        "mapping 草案",
-        "用户确认",
-        "脚本重放",
-        "App 不做第三方直导",
+        "18 列 standard-ledger-v1",
+        "29 列 standard-ledger-v2",
+        "rstar-account-init-v1",
+        "ledger-package-v1",
+        "不内置脚本",
+        "不联网",
+        "不发送真实账单",
     ):
         if token not in desc:
-            raise SkillHubError("capability manifest description missing required path/limit: " + token)
+            raise SkillHubError("capability manifest description missing required boundary: " + token)
     rule_desc = render_description("rule-author", manifest)
     if "adb" not in rule_desc:
         raise SkillHubError("capability manifest rule-author description missing adb compatibility")
@@ -1818,10 +1665,7 @@ def run_check(meta_path=None):
             row = manifest["skills"][skill_key]
             extra = ""
             if skill_key == "ledger-converter":
-                extra = " fixed_adapters=%d third_party=%d" % (
-                    len(row["fixed_adapters"]),
-                    len(row["third_party_sources"]),
-                )
+                extra = " doc_only=%s" % str(row["boundaries"]["document_only"]).lower()
             lines.append(
                 "%s %s (%s) SKILL.md %d bytes/%d lines%s"
                 % (skill_key, version, meta["file"], size, line_count, extra)
@@ -1833,15 +1677,20 @@ def run_check(meta_path=None):
                 skill_key, out_dir=variant_out, zip_path=variant_zip, meta_path=meta_path
             )
             lines.append(
-                "skillhub %s: %d files, %d bytes, compliance ok, self_test ok"
-                % (skill_key, built["tree_files"], built["tree_bytes"])
+                "skillhub %s: %d files, %d bytes, compliance ok, self_test=%s"
+                % (
+                    skill_key,
+                    built["tree_files"],
+                    built["tree_bytes"],
+                    built["self_test"],
+                )
             )
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
     if not os.path.isfile(LICENSE_SRC):
         raise SkillHubError("LICENSE is missing")
     lines.append("markdown links: inline/angle/reference/percent-encoded ok")
-    lines.append("capability manifest: 8 third-party sources and 2 paths verified")
+    lines.append("capability manifest: rule-author and doc-only converter verified")
     lines.append("skillhub compliance: 42 extensions + keystore, limits and negatives ok")
     return lines
 

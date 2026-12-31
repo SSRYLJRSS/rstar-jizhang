@@ -89,3 +89,9 @@
 1. **自动化门禁**：`bash scripts/gate.sh` 全绿（**不得**使用 `GATE_SKIP_ANDROID=1`），含 `bash scripts/check-docs.sh`、`cargo test --workspace`（`scripts/test-floor.txt` 按实际新测试数抬高 >1126；含 Q3-B 三组隔离断言、2000/2001 账户导出上限、保留旧 API 回归）、`flutter analyze`、`flutter test`（含 `320×640 + 2.0x textScale`/48dp/`Semantics`/零技术码与内部术语/导出阻断零文件/GitHub-only 无 SkillHub/App 常量==`VERSION`/`skill_links_test.dart:32,45,104,132,222`/`import_export_page_test.dart:545`）、`rg "exportPhotosZip|export_photos_zip|_exportPhotos"` 0 命中、`python scripts/check-write-gates.py`、`bash scripts/check-import-skill.sh`（8 份旧冻结 SHA 零变动 + `ledger-package-v1` 校验 + `scripts=18` + `2.0.0` 打包通过）、`python scripts/package_skillhub.py --check`、`python scripts/sync_skill_repos.py --check`、`sha256sum -c scripts/native-artifacts.lock`。
 2. **Skill 兼容、防幻觉与首答运行时冒烟**：旧 `safe_convert.py confirm/verify` 70 项自测全过；新 `confirm-package` 拒绝 `--yes`/非 TTY（退出 `2`）；新旧文件/Schema 互斥回归；5 具名负例（未确认 mapping、差 1 分金额、静默删行、伪造期初/信用额度/分类、篡改成员或回执 SHA）全部被 `build`/`verify-package` 拒绝返回稳定码；真实 harness/人工首次唤醒 Skill（未给路径）实测首条回复完整输出 6 步小白教程并指向 `references/beginner-guide.md`。
 3. **真机 / 模拟器验收**：仅使用合成数据完成 Skill 产出统一包 → 导入（含缺项映射与图片）→ `adb shell sqlite3` 核对账户/明细/批次/`img_json` 零 NULL 与余额对账 → 导出标准账单包 ZIP → 导回空账本业务无损往返 + `v1.91` 旧包/BOM CSV 回归 + 备份页 `.rstar`/云备份冒烟 + **6 张具名截图**（单入口、统一预检、`320×640+2.0x` 窄屏预检、3 导出项、规则 Skill 卡、Skill 首答教程，不入库）；无设备时如实标 `UNVERIFIED`。
+
+> **2026-12-31 修订注记（转换 Skill 3.0.0）**：转换 Skill 改为纯格式文档，仓库源仅保留
+> `VERSION`、`SKILL.source.md`、`references/format-spec.md`；18 个脚本、33 个示例、4 个模板、
+> 10 个测试向量与 27 篇旧参考全部删除，不再内置打包/自测/校验脚本。
+> 标准账单 v1/v2、账户初始化与统一账单包的公共契约、App 行为及冻结的 `docs/import/**`
+> 均不变；转换改由本机 Agent 写一次性脚本并做结构与金额对账，以 App 只读预检为准。

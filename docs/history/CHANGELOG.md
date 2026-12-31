@@ -525,3 +525,10 @@ JPEG 85 白底、不承诺与记账页逐字节一致；崩溃瞬间孤儿按阈
 - 事项 111 统一账单导入导出（Batch 0–5）：账单导入导出改为单一 ZIP 账单包，导出支持 3 项内容；转换 Skill 升至 2.0.0，提供统一包命令行工具与面向新手的教程，并加入四重防改账保护。
 - 验证结果：完整门禁通过，`cargo` 测试 1162 项、Flutter 测试 2032 项全部通过；转换 Skill 自测输出 `ledger_packages=30` / `scripts=18`，`check-import-skill` 通过。
 - 当前状态：以上改动尚未发布，没有创建 tag 或 Release。
+
+## 2026-12-31 转换 Skill 3.0.0 纯文档精简（Card 2，未发布）
+
+- 转换 Skill 改为纯格式文档：仓库源只保留 `VERSION`、`SKILL.source.md` 与 `references/format-spec.md` 三个文件，删除 18 个脚本、33 个示例、4 个模板、10 个测试向量与 27 篇旧参考文档，不再分发 `photo-package-v1/v2`、`rstar-book-context.v1` 与旧 `rstar-mapping.v1` 的说明或工具。
+- 说明覆盖 18 列 `standard-ledger-v1`、29 列 `standard-ledger-v2`、9 列 `rstar-account-init-v1` 与 `rstar-ledger-package-v1` ZIP 的结构、限额、枚举和错误语义；转换改由用户本机 Agent 使用自身工具写一次性脚本，执行只读探查、映射确认、转换和对账，不内置命令、不联网、不外发真实账单。
+- 打包器改为确定性生成 8 文件纯文本 ZIP（`VERSION`、`SKILL.md`、`LICENSE`、`QUICKSTART.md`、`README.md`、`references/format-spec.md`、`references/SOURCES.md`、`SHA256SUMS`），`package_skillhub.py` 对纯文档转换 Skill 返回 `self_test=n/a (doc-only)`，`check-import-skill.sh` 保留冻结规范摘要与包内容校验并瘦身。
+- 同步 App 转换 Skill 版本常量为 `3.0.0`、能力与分发元数据、维护文档与 ADR-0107 修订注记；`docs/import/**`、`docs/rules/**`、`rstar-rule-author` 与 App 业务逻辑不变，契约未改，未创建 tag 或 Release。
