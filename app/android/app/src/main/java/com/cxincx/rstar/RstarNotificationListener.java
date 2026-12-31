@@ -126,6 +126,13 @@ public class RstarNotificationListener extends NotificationListenerService {
 
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
+        if (DevCaptureBridge.isNoticeCaptureActive()) {
+            try {
+                DevCaptureBridge.onNotificationPosted(this, sbn);
+            } catch (Throwable ignored) {
+                // 调试旁路任何异常都不能影响生产通知记账路径。
+            }
+        }
         collect(sbn, false);
     }
 

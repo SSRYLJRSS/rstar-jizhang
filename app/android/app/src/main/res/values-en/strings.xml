@@ -72,4 +72,18 @@
     <string name="panel_error_retry">Retry</string>
     <string name="panel_error_close">Close</string>
     <string name="panel_draft_saved">Draft saved</string>
+
+    <!-- Developer capture channel: floating capsule and loopback endpoint messages -->
+    <string name="dev_capsule_label">Capture</string>
+    <string name="dev_capsule_no_accessibility">Turn on the accessibility service first</string>
+    <string name="dev_capsule_captured">Captured %1$d items</string>
+    <string name="dev_capsule_ocr_ok">OCR %1$d lines</string>
+    <string name="dev_capsule_failed">Capture failed: %1$s</string>
+    <string name="dev_err_no_snapshot">No cached snapshot yet</string>
+    <string name="dev_err_bad_mode">mode must be a11y or ocr</string>
+    <string name="dev_err_not_found">Endpoint not found</string>
+    <string name="dev_err_method_not_allowed">Method not allowed</string>
+    <string name="dev_err_bad_request">Bad request</string>
+    <string name="dev_err_capture_failed">Capture failed; try again</string>
+    <string name="dev_err_timeout">Capture timed out</string>
 </resources>

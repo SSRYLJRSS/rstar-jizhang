@@ -74,4 +74,18 @@
     <string name="panel_error_retry">重试</string>
     <string name="panel_error_close">关闭</string>
     <string name="panel_draft_saved">草稿已保存</string>
+
+    <!-- 开发者采样通道：悬浮胶囊与本地回环接口的错误提示 -->
+    <string name="dev_capsule_label">采样</string>
+    <string name="dev_capsule_no_accessibility">请先开启无障碍服务</string>
+    <string name="dev_capsule_captured">已采 %1$d 条</string>
+    <string name="dev_capsule_ocr_ok">OCR %1$d 行</string>
+    <string name="dev_capsule_failed">采集失败：%1$s</string>
+    <string name="dev_err_no_snapshot">尚无缓存快照</string>
+    <string name="dev_err_bad_mode">mode 仅支持 a11y 或 ocr</string>
+    <string name="dev_err_not_found">未找到该接口</string>
+    <string name="dev_err_method_not_allowed">不支持的请求方法</string>
+    <string name="dev_err_bad_request">请求无效</string>
+    <string name="dev_err_capture_failed">采集失败，请重试</string>
+    <string name="dev_err_timeout">采集超时</string>
 </resources>

@@ -32,7 +32,7 @@ final class AutoEventPipeline {
     private static final long ALI_RETRY_DELAY_MS = 400;
     private static final long ALI_MAX_WAIT_MS = 1800;
     /** 微信红包详情页的采集深度：金额/状态节点在默认深度之外。 */
-    private static final int RP_MAX_DEPTH = 24;
+    static final int RP_MAX_DEPTH = 24;
     private static final Pattern AMOUNT = Pattern.compile("\\d+\\.\\d{2}");
     private static final String[] KEYWORDS = {
         "支付成功", "付款成功", "收款成功", "账单详情", "交易方式",
@@ -69,6 +69,16 @@ final class AutoEventPipeline {
      */
     AutoEventPipeline(android.content.Context context) {
         WatchedPackages.ensureLoaded(context);
+    }
+
+    /** 开发者采样读取线上缓存的前台 Activity；无连接/未命中返回空串。 */
+    static String activityFor(String pkg) {
+        AutoEventPipeline p = sActive;
+        if (p == null || pkg == null || pkg.isEmpty()) {
+            return "";
+        }
+        String activity = p.activityByPkg.get(pkg);
+        return activity == null ? "" : activity;
     }
 
     void start() {
@@ -375,7 +385,7 @@ final class AutoEventPipeline {
     }
 
     /** 微信红包页面：需要更深采集（金额/状态节点在默认深度之外）。 */
-    private static boolean isWechatLuckyMoney(String pkg, String act) {
+    static boolean isWechatLuckyMoney(String pkg, String act) {
         return "com.tencent.mm".equals(pkg)
                 && act != null
                 && act.startsWith("com.tencent.mm.plugin.luckymoney.");
@@ -396,7 +406,7 @@ final class AutoEventPipeline {
      * <p>不能只看“有包名”：WeChat 的 RecyclerView 也是 com.tencent.mm.*。
      * 这里排除框架包与常见 View 后缀；误判最多是少缓存一次，下一页状态变化会补上。
      */
-    private static boolean looksLikeActivity(String cls) {
+    static boolean looksLikeActivity(String cls) {
         if (cls == null || cls.isEmpty() || cls.indexOf('.') <= 0) {
             return false;
         }

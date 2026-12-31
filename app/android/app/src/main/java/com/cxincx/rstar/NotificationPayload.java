@@ -3,6 +3,8 @@ package com.cxincx.rstar;
 import android.app.Notification;
 import android.os.Bundle;
 import android.service.notification.StatusBarNotification;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 
 /**
  * 通知文本抽取与过滤（纯数据，不含服务生命周期）。
@@ -27,6 +29,43 @@ final class NotificationPayload {
     final String title;
     final String body;
     final long postedAt;
+
+    /** 开发者通道的完整通知字段（只在内存里组快照，不落盘）。 */
+    static final class DevNotice {
+        final String pkg;
+        final String key;
+        final long postedAtMs;
+        final String title;
+        final String text;
+        final String bigText;
+        final String subText;
+        final String[] textLines;
+        final String body;
+        final String[] rstarTexts;
+
+        DevNotice(
+                String pkg,
+                String key,
+                long postedAtMs,
+                String title,
+                String text,
+                String bigText,
+                String subText,
+                String[] textLines,
+                String body,
+                String[] rstarTexts) {
+            this.pkg = pkg;
+            this.key = key;
+            this.postedAtMs = postedAtMs;
+            this.title = title;
+            this.text = text;
+            this.bigText = bigText;
+            this.subText = subText;
+            this.textLines = textLines;
+            this.body = body;
+            this.rstarTexts = rstarTexts;
+        }
+    }
 
     private NotificationPayload(
             String pkg, String key, String title, String body, long postedAt) {
@@ -85,6 +124,80 @@ final class NotificationPayload {
             }
             String key = sbn.getKey();
             return new NotificationPayload(pkg, key == null ? "" : key, title, body, post);
+        } catch (RuntimeException e) {
+            // 通知在读取过程中被撤回/节点失效：跳过
+            return null;
+        }
+    }
+
+    /**
+     * 开发者通知旁路：不套白名单与陈年上限，只排除自身/ongoing/group summary，
+     * 并保留 text/bigText/subText/textLines 原始字段与线上同口径的合并正文。
+     */
+    static DevNotice devFrom(StatusBarNotification sbn, String selfPkg) {
+        if (sbn == null) {
+            return null;
+        }
+        try {
+            String pkg = sbn.getPackageName();
+            Notification n = sbn.getNotification();
+            boolean groupSummary =
+                    n != null && (n.flags & Notification.FLAG_GROUP_SUMMARY) != 0;
+            if (!DevNoticeFilter.shouldCapture(selfPkg, pkg, sbn.isOngoing(), groupSummary)) {
+                return null;
+            }
+            Bundle ex = n == null ? null : n.extras;
+            String title = ex == null ? "" : str(ex.getCharSequence(Notification.EXTRA_TITLE));
+            String text = ex == null ? "" : str(ex.getCharSequence(Notification.EXTRA_TEXT));
+            String bigText = ex == null ? "" : str(ex.getCharSequence(Notification.EXTRA_BIG_TEXT));
+            String subText = ex == null ? "" : str(ex.getCharSequence(Notification.EXTRA_SUB_TEXT));
+            ArrayList<String> lines = new ArrayList<>();
+            if (ex != null) {
+                CharSequence[] rawLines =
+                        ex.getCharSequenceArray(Notification.EXTRA_TEXT_LINES);
+                if (rawLines != null) {
+                    for (CharSequence raw : rawLines) {
+                        if (raw == null) {
+                            continue;
+                        }
+                        for (String line : raw.toString().split("\n")) {
+                            String trimmed = line.trim();
+                            if (!trimmed.isEmpty()) {
+                                lines.add(trimmed);
+                            }
+                        }
+                    }
+                }
+            }
+            String body = ex == null ? "" : bodyOf(ex);
+            LinkedHashSet<String> textSet = new LinkedHashSet<>();
+            if (!title.isEmpty()) {
+                textSet.add(title);
+            }
+            if (!body.isEmpty()) {
+                for (String line : body.split("\n")) {
+                    String trimmed = line.trim();
+                    if (!trimmed.isEmpty()) {
+                        textSet.add(trimmed);
+                    }
+                }
+            }
+            long post = sbn.getPostTime();
+            if (post <= 0) {
+                post = System.currentTimeMillis();
+            }
+            String key = sbn.getKey();
+            return new DevNotice(
+                    pkg,
+                    key == null ? "" : key,
+                    post,
+                    title,
+                    text,
+                    bigText,
+                    subText,
+                    lines.toArray(new String[0]),
+                    body,
+                    textSet.toArray(new String[0]));
         } catch (RuntimeException e) {
             // 通知在读取过程中被撤回/节点失效：跳过
             return null;

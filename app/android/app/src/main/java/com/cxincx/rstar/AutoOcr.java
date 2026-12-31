@@ -26,6 +26,7 @@ import com.equationl.ncnnandroidppocr.bean.ModelType;
 import com.equationl.ncnnandroidppocr.bean.OcrResult;
 import com.equationl.ncnnandroidppocr.bean.OcrTextLineResult;
 
+import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -123,6 +124,9 @@ final class AutoOcr {
         if (eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
                 && eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
             return;
+        }
+        if (DevCaptureBridge.isEnabled()) {
+            DevCaptureBridge.noteAccessibilityEvent(pkg, selfPkg, ev);
         }
         FOREGROUND_RESOLVER.recordWindowEvent(
                 pkg,
@@ -237,6 +241,385 @@ final class AutoOcr {
             }
         }
         return 0;
+    }
+
+    static final class DevOcrLine {
+        final String text;
+        final int left;
+        final int top;
+        final int right;
+        final int bottom;
+        final int confPermille;
+
+        DevOcrLine(
+                String text,
+                int left,
+                int top,
+                int right,
+                int bottom,
+                int confPermille) {
+            this.text = text;
+            this.left = left;
+            this.top = top;
+            this.right = right;
+            this.bottom = bottom;
+            this.confPermille = confPermille;
+        }
+    }
+
+    static final class DevOcrResult {
+        final boolean ok;
+        final String error;
+        final String message;
+        final String pkg;
+        final int imageWidth;
+        final int imageHeight;
+        final ArrayList<DevOcrLine> lines;
+        final long captureMs;
+        final long ocrMs;
+        final long capturedAtMs;
+
+        private DevOcrResult(
+                boolean ok,
+                String error,
+                String message,
+                String pkg,
+                int imageWidth,
+                int imageHeight,
+                ArrayList<DevOcrLine> lines,
+                long captureMs,
+                long ocrMs,
+                long capturedAtMs) {
+            this.ok = ok;
+            this.error = error;
+            this.message = message;
+            this.pkg = pkg;
+            this.imageWidth = imageWidth;
+            this.imageHeight = imageHeight;
+            this.lines = lines;
+            this.captureMs = captureMs;
+            this.ocrMs = ocrMs;
+            this.capturedAtMs = capturedAtMs;
+        }
+
+        static DevOcrResult failure(Context app, String error) {
+            return new DevOcrResult(
+                    false,
+                    error,
+                    devErrorMessage(app, error),
+                    "",
+                    0,
+                    0,
+                    new ArrayList<DevOcrLine>(),
+                    0L,
+                    0L,
+                    System.currentTimeMillis());
+        }
+
+        static DevOcrResult success(
+                String pkg,
+                int imageWidth,
+                int imageHeight,
+                ArrayList<DevOcrLine> lines,
+                long captureMs,
+                long ocrMs,
+                long capturedAtMs) {
+            return new DevOcrResult(
+                    true,
+                    null,
+                    "",
+                    pkg == null ? "" : pkg,
+                    imageWidth,
+                    imageHeight,
+                    lines == null ? new ArrayList<DevOcrLine>() : lines,
+                    captureMs,
+                    ocrMs,
+                    capturedAtMs);
+        }
+    }
+
+    static interface DevOcrCallback {
+        void onResult(DevOcrResult result);
+    }
+
+    private static final class DevRequest {
+        final long seq;
+        final Context app;
+        final DevOcrCallback callback;
+        final AtomicBoolean done = new AtomicBoolean(false);
+
+        DevRequest(long seq, Context app, DevOcrCallback callback) {
+            this.seq = seq;
+            this.app = app;
+            this.callback = callback;
+        }
+    }
+
+    /** 本机 OCR 能力预检；返回错误码，可用返回 null。 */
+    static String devOcrUnavailableReason() {
+        if (Build.VERSION.SDK_INT < 31) {
+            return DevOcrErrors.API_BELOW_31;
+        }
+        if (!hasArm64Abi()) {
+            return DevOcrErrors.NO_ARM64;
+        }
+        if (sEngineUnavailable) {
+            return DevOcrErrors.ENGINE_UNAVAILABLE;
+        }
+        return null;
+    }
+
+    /**
+     * 开发者 OCR 旁路：复用生产引擎、单飞锁与 API 31+/arm64 门控，截屏前隐藏胶囊；
+     * 不经过白名单前台确认，也不调用 nativeOnOcr 写库/弹面板。
+     */
+    static void captureForDev(Context ctx, final DevOcrCallback callback) {
+        if (callback == null) {
+            return;
+        }
+        Context rawApp = ctx == null ? null : ctx.getApplicationContext();
+        final Context app = rawApp == null ? ctx : rawApp;
+        if (app == null) {
+            callback.onResult(DevOcrResult.failure(null, DevOcrErrors.SERVICE_DISCONNECTED));
+            return;
+        }
+        if (!BUSY.compareAndSet(false, true)) {
+            callback.onResult(DevOcrResult.failure(app, DevOcrErrors.BUSY));
+            return;
+        }
+        LAST_ATTEMPT_ELAPSED_MS.set(SystemClock.elapsedRealtime());
+        RELEASE_GEN.incrementAndGet();
+        final long seq = REQUEST_SEQ.incrementAndGet();
+        ACTIVE_SEQ.set(seq);
+        final DevRequest req = new DevRequest(seq, app, callback);
+        try {
+            OCR_EXECUTOR.execute(() -> runDevOcrTask(req));
+        } catch (Throwable t) {
+            finishDev(req, DevOcrResult.failure(app, DevOcrErrors.CAPTURE_FAILED));
+        }
+    }
+
+    private static void runDevOcrTask(final DevRequest req) {
+        if (req.done.get() || ACTIVE_SEQ.get() != req.seq) {
+            return;
+        }
+        WatchedPackages.ensureLoaded(req.app);
+        final RstarAccessibilityService svc = RstarAccessibilityService.sInstance;
+        boolean serviceRunning = svc != null && RstarAccessibilityService.isRunning();
+        String pre =
+                DevOcrErrors.precheck(
+                        Build.VERSION.SDK_INT,
+                        hasArm64Abi(),
+                        sEngineUnavailable,
+                        serviceRunning,
+                        isKeyguardLocked(req.app),
+                        false);
+        if (pre != null) {
+            finishDev(req, DevOcrResult.failure(req.app, pre));
+            return;
+        }
+        if (req.done.get() || ACTIVE_SEQ.get() != req.seq || svc == null) {
+            finishDev(req, DevOcrResult.failure(req.app, DevOcrErrors.SERVICE_DISCONNECTED));
+            return;
+        }
+        DevCaptureOverlay.hideForCaptureBlocking();
+        OcrFeedback.clearBlocking();
+        if (req.done.get() || ACTIVE_SEQ.get() != req.seq) {
+            DevCaptureOverlay.restoreAfterCapture();
+            return;
+        }
+        String pkg = "";
+        AccessibilityNodeInfo root = null;
+        try {
+            root = svc.getRootInActiveWindow();
+            if (root != null) {
+                CharSequence name = root.getPackageName();
+                pkg = name == null ? "" : name.toString().trim();
+            }
+        } catch (Throwable ignored) {
+            pkg = "";
+        } finally {
+            if (root != null) {
+                try {
+                    root.recycle();
+                } catch (Throwable ignored) {
+                    // 已回收或平台不提供时忽略。
+                }
+            }
+        }
+        if (pkg.isEmpty()) {
+            pkg = DevCaptureBridge.currentPackage();
+        }
+        final String foregroundPkg = pkg == null ? "" : pkg;
+        final long taskStart = SystemClock.elapsedRealtime();
+        final long capturedAtMs = System.currentTimeMillis();
+        MAIN.postDelayed(
+                () -> {
+                    if (req.done.get()) {
+                        return;
+                    }
+                    if (ACTIVE_SEQ.compareAndSet(req.seq, 0L)) {
+                        BUSY.set(false);
+                    }
+                    finishDev(req, DevOcrResult.failure(req.app, DevOcrErrors.CAPTURE_FAILED));
+                },
+                WATCHDOG_MS);
+        try {
+            ScreenshotApi31.captureDev(req, svc, foregroundPkg, taskStart, capturedAtMs);
+        } catch (Throwable t) {
+            DevCaptureOverlay.restoreAfterCapture();
+            finishDev(req, DevOcrResult.failure(req.app, DevOcrErrors.CAPTURE_FAILED));
+        }
+    }
+
+    private static void runDevOcrOnBitmap(
+            final DevRequest req,
+            final String pkg,
+            final Bitmap bitmap,
+            final long captureMs,
+            final long capturedAtMs) {
+        long ocrStart = SystemClock.elapsedRealtime();
+        try {
+            if (req.done.get() || ACTIVE_SEQ.get() != req.seq) {
+                return;
+            }
+            if (ensureEngine(req.app) < 0L) {
+                finishDev(req, DevOcrResult.failure(req.app, DevOcrErrors.ENGINE_UNAVAILABLE));
+                return;
+            }
+            OcrResult result;
+            try {
+                result = sOcr.detectBitmap(bitmap, DrawModel.None);
+            } catch (Throwable t) {
+                finishDev(req, DevOcrResult.failure(req.app, DevOcrErrors.CAPTURE_FAILED));
+                return;
+            }
+            long ocrMs = SystemClock.elapsedRealtime() - ocrStart;
+            ArrayList<DevOcrLine> lines = new ArrayList<>();
+            if (result != null) {
+                List<OcrTextLineResult> rawLines = result.getTextLines();
+                if (rawLines != null) {
+                    for (OcrTextLineResult line : rawLines) {
+                        if (line == null) {
+                            continue;
+                        }
+                        String text = line.getText();
+                        if (text == null) {
+                            text = "";
+                        }
+                        int left = 0;
+                        int top = 0;
+                        int right = 0;
+                        int bottom = 0;
+                        List<Point> points = line.getPoints();
+                        if (points != null && !points.isEmpty()) {
+                            int minX = Integer.MAX_VALUE;
+                            int minY = Integer.MAX_VALUE;
+                            int maxX = Integer.MIN_VALUE;
+                            int maxY = Integer.MIN_VALUE;
+                            int valid = 0;
+                            for (Point p : points) {
+                                if (p == null) {
+                                    continue;
+                                }
+                                valid++;
+                                if (p.x < minX) {
+                                    minX = p.x;
+                                }
+                                if (p.y < minY) {
+                                    minY = p.y;
+                                }
+                                if (p.x > maxX) {
+                                    maxX = p.x;
+                                }
+                                if (p.y > maxY) {
+                                    maxY = p.y;
+                                }
+                            }
+                            if (valid > 0) {
+                                left = minX;
+                                top = minY;
+                                right = maxX;
+                                bottom = maxY;
+                            }
+                        }
+                        int conf =
+                                Math.max(
+                                        0,
+                                        Math.min(
+                                                1000,
+                                                Math.round(line.getConfidence() * 1000f)));
+                        lines.add(new DevOcrLine(text, left, top, right, bottom, conf));
+                    }
+                }
+            }
+            int imageWidth = bitmap.getWidth();
+            int imageHeight = bitmap.getHeight();
+            finishDev(
+                    req,
+                    DevOcrResult.success(
+                            pkg,
+                            imageWidth,
+                            imageHeight,
+                            lines,
+                            captureMs,
+                            ocrMs,
+                            capturedAtMs));
+        } finally {
+            recycleQuietly(bitmap);
+        }
+    }
+
+    private static void finishDev(DevRequest req, DevOcrResult result) {
+        if (req == null || !req.done.compareAndSet(false, true)) {
+            return;
+        }
+        DevCaptureOverlay.restoreAfterCapture();
+        if (ACTIVE_SEQ.compareAndSet(req.seq, 0L)) {
+            BUSY.set(false);
+        }
+        try {
+            req.callback.onResult(result);
+        } catch (Throwable ignored) {
+            // 调用方异常不得影响 OCR 线程。
+        }
+        scheduleIdleRelease(req.app);
+    }
+
+    private static String devCaptureFailureError(int errorCode) {
+        return DevOcrErrors.captureFailure(
+                errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_SECURE_WINDOW,
+                errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS,
+                errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT);
+    }
+
+    private static String devErrorMessage(Context app, String error) {
+        int resId;
+        if (DevOcrErrors.API_BELOW_31.equals(error)) {
+            resId = R.string.ocr_requires_android12;
+        } else if (DevOcrErrors.NO_ARM64.equals(error)) {
+            resId = R.string.ocr_unsupported_abi;
+        } else if (DevOcrErrors.SECURE_WINDOW.equals(error)) {
+            resId = R.string.ocr_capture_secure;
+        } else if (DevOcrErrors.KEYGUARD_LOCKED.equals(error)) {
+            resId = R.string.ocr_keyguard_locked;
+        } else if (DevOcrErrors.BUSY.equals(error)) {
+            resId = R.string.ocr_busy;
+        } else if (DevOcrErrors.SERVICE_DISCONNECTED.equals(error)) {
+            resId = R.string.ocr_service_disconnected;
+        } else if (DevOcrErrors.ENGINE_UNAVAILABLE.equals(error)) {
+            resId = R.string.ocr_engine_unavailable;
+        } else {
+            resId = R.string.ocr_capture_failed;
+        }
+        if (app == null) {
+            return "";
+        }
+        try {
+            return app.getString(resId);
+        } catch (Throwable t) {
+            return "";
+        }
     }
 
     private static boolean hasArm64Abi() {
@@ -1313,6 +1696,89 @@ final class AutoOcr {
                 finishRequest(seq, app, R.string.ocr_capture_failed,
                         "ocr stage=capture reason=CaptureFailed");
             }
+        }
+
+        static void captureDev(
+                final DevRequest req,
+                final RstarAccessibilityService svc,
+                final String pkg,
+                final long taskStart,
+                final long capturedAtMs) {
+            final AccessibilityService.TakeScreenshotCallback callback =
+                    new AccessibilityService.TakeScreenshotCallback() {
+                        @Override
+                        public void onSuccess(AccessibilityService.ScreenshotResult result) {
+                            HardwareBuffer buffer = null;
+                            Bitmap wrapped = null;
+                            Bitmap software = null;
+                            try {
+                                if (result != null) {
+                                    buffer = result.getHardwareBuffer();
+                                    if (buffer != null) {
+                                        ColorSpace colorSpace = result.getColorSpace();
+                                        wrapped = Bitmap.wrapHardwareBuffer(buffer, colorSpace);
+                                        if (wrapped != null) {
+                                            software = wrapped.copy(
+                                                    Bitmap.Config.ARGB_8888, false);
+                                        }
+                                    }
+                                }
+                            } catch (Throwable t) {
+                                software = null;
+                            } finally {
+                                if (wrapped != null) {
+                                    recycleQuietly(wrapped);
+                                }
+                                if (buffer != null) {
+                                    try {
+                                        buffer.close();
+                                    } catch (Throwable ignored) {
+                                        // HardwareBuffer 已关闭/失效时忽略。
+                                    }
+                                }
+                            }
+                            DevCaptureOverlay.restoreAfterCapture();
+                            final Bitmap ready = software;
+                            if (ready == null) {
+                                finishDev(
+                                        req,
+                                        DevOcrResult.failure(
+                                                req.app, DevOcrErrors.CAPTURE_FAILED));
+                                return;
+                            }
+                            final long captureMs = SystemClock.elapsedRealtime() - taskStart;
+                            if (req.done.get() || ACTIVE_SEQ.get() != req.seq) {
+                                recycleQuietly(ready);
+                                return;
+                            }
+                            try {
+                                OCR_EXECUTOR.execute(
+                                        () ->
+                                                runDevOcrOnBitmap(
+                                                        req,
+                                                        pkg,
+                                                        ready,
+                                                        captureMs,
+                                                        capturedAtMs));
+                            } catch (Throwable t) {
+                                recycleQuietly(ready);
+                                finishDev(
+                                        req,
+                                        DevOcrResult.failure(
+                                                req.app, DevOcrErrors.CAPTURE_FAILED));
+                            }
+                        }
+
+                        @Override
+                        public void onFailure(int errorCode) {
+                            DevCaptureOverlay.restoreAfterCapture();
+                            finishDev(
+                                    req,
+                                    DevOcrResult.failure(
+                                            req.app, devCaptureFailureError(errorCode)));
+                        }
+                    };
+            svc.takeScreenshot(Display.DEFAULT_DISPLAY, CAPTURE_EXECUTOR, callback);
         }
     }
 }

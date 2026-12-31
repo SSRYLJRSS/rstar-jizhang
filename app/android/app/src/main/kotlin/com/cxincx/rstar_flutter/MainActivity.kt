@@ -21,6 +21,7 @@ import android.provider.Settings
 import android.text.TextUtils
 import androidx.core.content.FileProvider
 import com.cxincx.rstar.AppVersion
+import com.cxincx.rstar.DevCaptureBridge
 import com.cxincx.rstar.RstarAccessibilityService
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -508,6 +509,21 @@ class MainActivity : FlutterActivity() {
                         result.success(
                             BackupPasswordStore.clearPassword(applicationContext)
                         )
+                    // DevBridge Card 1：开发者真机采样通道（默认关、不持久化）。
+                    "devCaptureStatus" ->
+                        result.success(DevCaptureBridge.status(applicationContext))
+                    "devCaptureSetEnabled" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        result.success(
+                            DevCaptureBridge.setEnabled(applicationContext, enabled)
+                        )
+                    }
+                    "devCaptureSetNoticeEnabled" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        result.success(
+                            DevCaptureBridge.setNoticeEnabled(applicationContext, enabled)
+                        )
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -911,6 +927,11 @@ class MainActivity : FlutterActivity() {
             }
         }
         dateReceiver = null
+        try {
+            DevCaptureBridge.setEnabled(applicationContext, false)
+        } catch (_: Throwable) {
+            // 进程退出/引擎已分离：忽略清理失败。
+        }
         super.onDestroy()
     }
 
