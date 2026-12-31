@@ -63,6 +63,22 @@ void _tall(WidgetTester tester) {
   addTearDown(tester.view.resetDevicePixelRatio);
 }
 
+/// 驱动真实 dart:io（fake async 区不自动完成）：交替 pump 与 runAsync，
+/// 直到 [ready] 为真或达到上限。
+Future<void> _pumpRealIoUntil(
+  WidgetTester tester,
+  bool Function() ready, {
+  int maxRounds = 40,
+}) async {
+  for (var i = 0; i < maxRounds; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pump();
+    if (ready()) return;
+  }
+}
+
 AutoSubscriptionTab _tab(sched.Harness h, {VoidCallback? onChanged}) =>
     AutoSubscriptionTab(
       gateway: h.gateway,
@@ -1226,14 +1242,14 @@ void main() {
     );
     await tester.pump();
     expect(scheduler.state?.consentDecision, 'withdrawn');
-    for (var i = 0; i < 40; i++) {
+    // 在途检查未完成时先推进真实磁盘落盘：交替 runAsync 与 pump 给文件 IO
+    // 和状态队列微任务推进机会；不要并发 store.load 读同一目标文件，避免
+    // Windows 上读写竞争把保存过程打断。
+    for (var i = 0; i < 60; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
       await tester.pump();
-      final done = await tester.runAsync(() async {
-        final ok = (await store.load()).state.consentDecision == 'withdrawn';
-        if (!ok) await Future<void>.delayed(const Duration(milliseconds: 25));
-        return ok;
-      });
-      if (done == true) break;
     }
     gate.complete(const FetchedBytes(errorCode: 'network_error'));
     await tester.pumpAndSettle();
@@ -1722,12 +1738,10 @@ void main() {
     await tester.tap(find.byKey(const ValueKey<String>('auto_sub_add_file')));
     await tester.pump();
     // 文件读取含真实 dart:io；交替 pump 与 runAsync 推进。
-    for (var i = 0; i < 10; i++) {
-      await tester.pump();
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      });
-    }
+    await _pumpRealIoUntil(
+      tester,
+      () => find.text(zh.autoSubErrorMinEngineRequired).evaluate().isNotEmpty,
+    );
     await tester.pumpAndSettle();
 
     expect(find.text(zh.autoSubErrorMinEngineRequired), findsOneWidget);
@@ -1774,12 +1788,13 @@ void main() {
     await tester.tap(find.byKey(const ValueKey<String>('auto_sub_add_file')));
     await tester.pump();
     // 文件读取含真实 dart:io；交替 pump 与 runAsync 推进。
-    for (var i = 0; i < 10; i++) {
-      await tester.pump();
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      });
-    }
+    await _pumpRealIoUntil(
+      tester,
+      () => find
+          .byKey(const ValueKey<String>('auto_sub_file_confirm'))
+          .evaluate()
+          .isNotEmpty,
+    );
     await tester.pumpAndSettle();
 
     expect(

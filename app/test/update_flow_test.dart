@@ -255,7 +255,10 @@ void main() {
     );
     final transport = _happy();
     final flow = flowFor(transport);
-    await Future<void>.delayed(const Duration(milliseconds: 10));
+    // 全量并发跑时临时目录落盘可能慢于固定 10ms 窗口；轮询等待本地状态读入。
+    for (var i = 0; i < 200 && flow.autoCheck.value; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
     expect(flow.autoCheck.value, isFalse);
     expect(flow.pendingPrompt.value, isNull);
     expect((await store.load()).pendingPromptVersion, '1.2.0');
