@@ -87,7 +87,7 @@ adb forward tcp:18765 tcp:18765
   `?maxNodes=1..800`。
 - **notice**：开启「持续监测通知」并触发目标 App 通知后，执行
   `curl -sS http://127.0.0.1:18765/events -o work/raw/events.json` 取最近事件队列（最多 20 条，含
-  `notification` 与 `rstarTexts`）；`?stream=1` 或 `Accept: application/x-ndjson` 可跟实时流。
+  顶层 `rstarTexts` 与 `notification`）；`?stream=1` 或 `Accept: application/x-ndjson` 可跟实时流。
   `/capture` 只接受 `mode=a11y|ocr`，通知不走 `/capture?mode=notice`。
 - **ocr**：长按悬浮胶囊，或执行
   `curl -sS -X POST "http://127.0.0.1:18765/capture?mode=ocr" -o work/raw/capture-ocr.json`，返回
@@ -100,14 +100,17 @@ adb forward tcp:18765 tcp:18765
 **深度不够时**：先读返回 JSON 的 `meta`。`meta.truncated=true`，或 `reason` 为
 `depth_limit`/`node_limit`/`time_budget`，或找不到预期文字，就提醒 harness 用更高深度重试：先
 `?depth=40`，再 `?depth=64`（节点截断可同时加 `maxNodes=800`）。仍采不全时用人话告诉用户「页面太深
-或节点太多，没采全」，不要假装采到；若 `rstarTruncated=true` 或节点深度超过 `rstarDepthLimit`
-（普通页 12、微信红包页 24），说明该页超出线上读取深度，可改走 notice/ocr 或标注限制。
+或节点太多，没采全」，不要假装采到。`rstarTruncated` 才是线上 `rstarTexts[]` 的截断信号（被 80 条或
+`rstarDepthLimit` 截断；普通页 12、微信红包页 24）；`maxDepthReached` 是完整 `nodes[]` 遍历深度，
+深层空容器也会超过 `rstarDepthLimit`，不能拿它判断线上截断。若 `rstarTruncated=true`，说明该页超出
+线上读取深度，可改走 notice/ocr 或标注限制。
 
 采到的完整 JSON 先原样保存到本机 `work/raw/`（不要上传），再脱敏转换成 Skill 用的 `.case.json`：
 把真实金额、商户、姓名、账号、订单号、通知标题/正文、时间戳等替换成占位值，保留节点/文本顺序与
 OCR 坐标结构；`a11y` 的 `fixture.texts` 取脱敏后的 `rstarTexts`（或按节点顺序），`notice` 取
-`notification.rstarTexts`，`ocr` 取脱敏后的 `lines[]`，`nowMs`/`hour`/`utcOffsetMs` 改成固定合成值，
-并补 `ledgerCurrency: "CNY"`。再用现有 `simulate_rule_pack.py` 跑通正例/反例（见第 6 步）。
+顶层 `rstarTexts`（与 `notification` 同级），`ocr` 取脱敏后的 `lines[]`，
+`nowMs`/`hour`/`utcOffsetMs` 改成固定合成值，并补 `ledgerCurrency: "CNY"`。再用现有
+`simulate_rule_pack.py` 跑通正例/反例（见第 6 步）。
 
 采完立刻清理：关闭「真机采样通道」（或重启 App/断开无障碍）清空内存缓存与队列，
 `adb forward --remove tcp:18765`（用实际端口），删除本地 `work/raw/` 下的原始 JSON、通知文本与

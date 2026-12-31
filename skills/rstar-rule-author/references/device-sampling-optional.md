@@ -124,9 +124,37 @@ curl -sS -X POST "http://127.0.0.1:18765/capture?depth=64&maxNodes=800" -o work/
 curl -sS http://127.0.0.1:18765/events -o work/raw/events.json
 ```
 
-返回 `{ok, schema, count, events:[...]}`，队列最多 20 条，事件含 `mode:"notice"`、
-`notification:{key,postedAtMs,title,text,bigText,subText,textLines,body}`、`rstarTexts:[title,...bodyLines]`
-与 `meta:{watched}`。
+返回 `{ok, schema, count, events:[...]}`，队列最多 20 条。每个事件对象（`events[]` 元素）的字段层级如下，
+其中 `rstarTexts` 与 `notification` 同级、位于事件顶层：
+
+```json
+{
+  "ok": true,
+  "schema": 1,
+  "seq": 1,
+  "mode": "notice",
+  "capturedAtMs": 1767320400000,
+  "package": "com.example.pay",
+  "activity": "",
+  "versionName": "1.0.0",
+  "versionCode": 100,
+  "hour": 12,
+  "utcOffsetMs": 28800000,
+  "rstarTexts": ["支付成功", "¥12.34"],
+  "notification": {
+    "key": "0|com.example.pay|1|null|...",
+    "postedAtMs": 1767320400000,
+    "title": "支付成功",
+    "text": "¥12.34",
+    "bigText": "",
+    "subText": "",
+    "textLines": [],
+    "body": "¥12.34"
+  },
+  "meta": {"watched": false}
+}
+```
+
 需要持续跟新事件时可用 `GET /events?stream=1` 或请求头 `Accept: application/x-ndjson`（NDJSON 流）；
 流上带 `?depth=40` 会在流存活期间把胶囊单击的默认深度临时设为该值，断流或关开关后恢复 `24`。
 
@@ -165,21 +193,26 @@ a11y 返回的 `meta` 字段：
 | `rootKind` | `active_window` / `application_window` / `none` |
 | `depthUsed` | 本次实际请求深度（默认 24，范围 1..64） |
 | `maxDepth` | 通道硬上限 `64` |
-| `maxDepthReached` | 实际遍历到的最大深度 |
-| `rstarDepthLimit` | R星线上深度：普通页 12，微信红包页 24 |
-| `rstarTruncated` | 线上规则文本是否被 12/24 层或 80 条上限截断 |
+| `maxDepthReached` | 完整 `nodes[]` 遍历实际到达的最大深度（不是线上文本截断信号） |
+| `rstarDepthLimit` | 线上 `rstarTexts[]` 采集使用的深度上限：普通页 12，微信红包页 24 |
+| `rstarTruncated` | 线上 `rstarTexts[]` 是否被 80 条上限或 `rstarDepthLimit` 截断（线上截断信号） |
 | `truncated` | 完整节点遍历是否被深度、节点数或时间预算截断 |
 | `nodesTruncated` | 是否达到 `maxNodes` 节点上限 |
 | `reason` | `ok` / `depth_limit` / `node_limit` / `time_budget` / `empty_tree` / `self_or_system_ui` |
 | `watched` | 当前包是否在 R星监听集合中（供规则参考） |
+
+当前 Card 1 JSON 没有 `rstarMaxDepthReached` 字段，不要编造或依赖它。`rstarDepthLimit` 只是线上
+`rstarTexts[]` 采集的深度上限；`maxDepthReached` 属于完整 `nodes[]` 遍历，深层空容器也会让它超过
+`rstarDepthLimit`，因此不能把 `maxDepthReached` 和 `rstarDepthLimit` 直接比较来判断线上截断。
 
 判读顺序：
 
 1. `meta.truncated=true`，或 `reason` 为 `depth_limit`/`node_limit`/`time_budget`，或返回内容里找不到预期
    文字：先用 `?depth=40` 重试，再用 `?depth=64`；若 `reason=node_limit` 同时加 `maxNodes=800`。
 2. 重试后仍采不全，就用大白话告诉用户「页面太深或节点太多，这次没采全」，不要假装已经采到完整内容。
-3. 若 `rstarTruncated=true` 或 `maxDepthReached` 超过 `rstarDepthLimit`，说明页面超出 R星线上读取深度；
-   可改用 `notice`/`ocr` 采集，或在交付时明确标注限制。
+3. 线上 `rstarTexts[]` 的截断只看 `rstarTruncated`（来自 `AccessibilityTexts.collect`，在文本达到 80 条
+   上限或节点到达 `rstarDepthLimit` 仍有子节点时为 true）。若 `rstarTruncated=true`，说明页面超出 R星
+   线上读取深度；可改用 `notice`/`ocr` 采集，或在交付时明确标注限制。
 4. `ok:false` 时先看 `error` 与 `message`，按上表或以下错误处理，不要静默吞掉。
 
 常见 HTTP/通道错误：`bad_mode`（`/capture` 的 mode 只能是 `a11y` 或 `ocr`）、`method_not_allowed`（`/capture`
@@ -194,8 +227,9 @@ a11y 返回的 `meta` 字段：
 2. **按方式映射到 fixture**：
    - `a11y`：`fixture.mode="a11y"`，`fixture.texts` 取脱敏后的 `rstarTexts`（或按 `nodes` 顺序提取的文字），
      `lines` 为空数组；`nodes` 的节点/文本结构用于核对规则顺序。
-   - `notice`：`fixture.mode="notice"`，`fixture.texts` 取脱敏后的 `notification.rstarTexts`（或
-     `[title, ...bodyLines]`），`lines` 为空数组；`activity` 没有时写空字符串。
+   - `notice`：`fixture.mode="notice"`，`fixture.texts` 取事件顶层的 `rstarTexts`（与 `notification`
+     同级，已含标题与正文行；也可从 `notification.title`/`body` 整理后脱敏），`lines` 为空数组；
+     `activity` 没有时写空字符串。
    - `ocr`：`fixture.mode="ocr"`，`fixture.lines` 取脱敏后的 `lines[]`，保留每条
      `left/top/right/bottom/confPermille` 坐标与置信度结构，`texts` 为空数组。
 3. **脱敏与固定时间**：真实金额、商户、姓名、账号、订单号、通知标题/正文、令牌、真实时间戳一律替换为
