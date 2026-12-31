@@ -884,6 +884,8 @@ void main() {
           home: ReimbursePage(
             initialBookId: 1,
             nextState: (_) async => throw StateError('state_err'),
+            openCreate: (BuildContext ctx) =>
+                Navigator.of(ctx).pushNamed<void>('/create'),
             loadPending: (book, limit, offset) async {
               pendingCalls++;
               if (pendingCalls == 1) {

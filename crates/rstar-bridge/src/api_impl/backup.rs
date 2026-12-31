@@ -3,6 +3,7 @@
 use super::core::with_writable_book_resolved_gate;
 use crate::api::*;
 use rstar_storage::open as open_db_file;
+use rstar_storage::repo::AccountRepo;
 use rstar_storage::seed;
 use rstar_storage::timeutil::civil_from_days;
 use rstar_storage::timeutil::DAY_MS;
@@ -383,6 +384,8 @@ pub(crate) fn restore_backup(
     drop(gate);
     with_conn(|conn| {
         seed::ensure_preset_currencies(conn)?;
+        // 恢复旧备份后按现行口径幂等对账存量待报销余额（无待报销零写入）。
+        AccountRepo::reconcile_pending_reimburse_balances(conn)?;
         app_info_of(conn)
     })
 }
@@ -902,6 +905,8 @@ pub(crate) fn commit_rstar_restore(ticket: String, now_ms: i64) -> Result<AppInf
     drop(gate);
     with_conn(|conn| {
         seed::ensure_preset_currencies(conn)?;
+        // 恢复旧备份后按现行口径幂等对账存量待报销余额（无待报销零写入）。
+        AccountRepo::reconcile_pending_reimburse_balances(conn)?;
         app_info_of(conn)
     })
 }
@@ -1658,6 +1663,8 @@ pub(crate) fn commit_ledger_restore(
         )?;
         if let Some(conn) = guard.as_ref() {
             seed::ensure_preset_currencies(conn)?;
+            // 恢复旧备份后按现行口径幂等对账存量待报销余额（无待报销零写入）。
+            AccountRepo::reconcile_pending_reimburse_balances(conn)?;
         }
         outcome
     };

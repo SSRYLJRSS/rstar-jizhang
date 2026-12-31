@@ -966,6 +966,7 @@ class HomePageState extends State<HomePage> {
     if (detail.accountName.isNotEmpty) meta.add(accountText(detail));
     final marks = <String>[
       if (detail.bxState == 1) s.bxPending,
+      if (detail.bxState == 2) s.bxDone,
       if (detail.detailType != 0 && detail.detailType != 1)
         detailTypeName(detail.detailType, s, fromSrc: detail.fromSrc.toInt()),
     ];

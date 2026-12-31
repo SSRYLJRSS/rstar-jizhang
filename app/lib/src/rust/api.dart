@@ -761,8 +761,10 @@ Future<ReimbursePageDto> listWaitReimbursePage({
   offset: offset,
 );
 
-/// 设置报销状态（0无/1待报销/2已报销；只改 `bx_state`，**不改余额**——
-/// 报销只是状态流转，口径同旧 `toggle_bx_state`）。`state` 越界夹到 0..=2。
+/// 设置报销状态（0无/1待报销/2已报销）。`state` 越界夹到 0..=2。
+///
+/// 待报销（1）挂账不扣余额，确认报销（2）或改回普通（0）时扣减；状态更新与
+/// 涉及账户余额重算在同一事务内完成（ADR-0109）。
 Future<void> setBxState({
   required PlatformInt64 id,
   required PlatformInt64 state,

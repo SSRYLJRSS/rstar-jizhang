@@ -6,6 +6,7 @@
 #![allow(clippy::unwrap_used)]
 
 use rstar_core::detail_type;
+use rstar_storage::repo::account::replay_balances;
 use rstar_storage::repo::{AccountRepo, Detail, DetailRepo};
 use rstar_storage::{open_memory, seed, timeutil};
 use rusqlite::Connection;
@@ -240,8 +241,8 @@ fn three_scopes_are_distinct_on_the_contract_example() {
 
     assert_eq!(
         AccountRepo::new(&conn).recalc_balance(1).unwrap(),
-        -2_100,
-        "余额：排软删/pending pre，其余入账"
+        -1_700,
+        "余额：排软删/pending pre/待报销挂账，其余入账"
     );
 
     let details = DetailRepo::new(&conn)
@@ -258,4 +259,27 @@ fn three_scopes_are_distinct_on_the_contract_example() {
         "普通支出：含 reimburse，排 bx/not_include/pre"
     );
     assert_eq!(budget, 1_200, "预算：计 not_include，排 bx/reimburse/pre");
+
+    // 已报销（bx_state=2）仍扣付款账户余额（ADR-0109），但不进普通统计/预算。
+    let mut bx_done = base(detail_type::EXPENSE, 250, 1);
+    bx_done.time_ms = t;
+    bx_done.bx_state = 2;
+    insert(&conn, bx_done);
+    assert_eq!(
+        AccountRepo::new(&conn).recalc_balance(1).unwrap(),
+        -1_950,
+        "已报销支出扣余额"
+    );
+    replay_balances(&conn, None).unwrap();
+    let details = DetailRepo::new(&conn)
+        .list_by_range(
+            seed::DEFAULT_BOOK_ID,
+            timeutil::days_from_civil(2026, 11, 1) * timeutil::DAY_MS,
+            timeutil::days_from_civil(2026, 12, 1) * timeutil::DAY_MS,
+        )
+        .unwrap();
+    let stat_expense_after: i64 = details.iter().map(|d| d.regular_stat_delta().1).sum();
+    let budget_after: i64 = details.iter().map(Detail::budget_spent_delta).sum();
+    assert_eq!(stat_expense_after, 1_500, "已报销仍排普通统计");
+    assert_eq!(budget_after, 1_200, "已报销仍排预算");
 }

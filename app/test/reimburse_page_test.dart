@@ -13,6 +13,9 @@ import 'package:rstar_flutter/src/design/amount_palette.dart';
 import 'package:rstar_flutter/src/design/components/money_text.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/design/tokens.dart';
+import 'package:rstar_flutter/src/design/components/key_pad.dart';
+import 'package:rstar_flutter/src/pages/create/create_data_source.dart';
+import 'package:rstar_flutter/src/pages/create_page.dart';
 import 'package:rstar_flutter/src/pages/reimburse_page.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 
@@ -456,4 +459,242 @@ void main() {
       expect(text.style?.color, expected);
     }
   });
+
+  testWidgets('去记一笔直达待报销入口的 CreatePage（支出档 + initialBxState=1）', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(
+        ReimbursePage(
+          initialBookId: 1,
+          loadPending: (book, limit, offset) async =>
+              _pendingPage(const <DetailDto>[]),
+          loadDone: (book, filter, limit, offset) async =>
+              _donePage(const <DetailDto>[]),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Add an entry'));
+    // 默认 CreatePage 会尝试打开真实库（widget 测试无 bridge 插件），
+    // 只推进路由动画并核对入口参数，不等加载完成。
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    final page = tester.widget<CreatePage>(find.byType(CreatePage));
+    expect(page.initialKind, EntryKind.expense);
+    expect(page.initialBxState, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('待报销入口保存 bxState=1，返回后待报销页签出现新行', (tester) async {
+    final source = _ReimburseCreateSource();
+    var pendingCalls = 0;
+    await tester.pumpWidget(
+      _app(
+        ReimbursePage(
+          initialBookId: 1,
+          openCreate: (BuildContext ctx) => Navigator.of(ctx).push<bool>(
+            MaterialPageRoute<bool>(
+              builder: (_) => CreatePage(
+                initialKind: EntryKind.expense,
+                initialBxState: 1,
+                dataSource: source,
+              ),
+            ),
+          ),
+          loadPending: (book, limit, offset) async {
+            pendingCalls++;
+            final input = source.lastSave;
+            if (input == null) return _pendingPage(const <DetailDto>[]);
+            return _pendingPage(
+              <DetailDto>[
+                _detail(
+                  id: 7,
+                  bxState: input.bxState ?? 0,
+                  amount: input.amountCents,
+                ),
+              ],
+              totalCents: input.amountCents,
+              totalCount: 1,
+            );
+          },
+          loadDone: (book, filter, limit, offset) async =>
+              _donePage(const <DetailDto>[]),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(pendingCalls, 1);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Add an entry'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('create.pendingReimburseBanner')),
+      findsOneWidget,
+    );
+
+    // 输入 12.00 后保存。
+    final pad = find.byType(KeyPad);
+    await tester.tap(find.descendant(of: pad, matching: find.text('1')));
+    await tester.tap(find.descendant(of: pad, matching: find.text('2')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: pad, matching: find.text('Confirm')));
+    await tester.pumpAndSettle();
+
+    expect(source.lastSave, isNotNull);
+    expect(source.lastSave!.bxState, 1, reason: '待报销入口保存必须落 bx_state=1');
+    expect(source.lastSave!.detailType, 0);
+    expect(source.lastSave!.amountCents, 1200);
+
+    await tester.pumpAndSettle();
+    expect(pendingCalls, 2, reason: '返回后刷新待报销列表');
+    expect(find.byKey(bxRowKey(7)), findsOneWidget);
+  });
+}
+
+/// 待报销入口 widget 回归用最小数据源（合成数据，不触碰 bridge）。
+class _ReimburseCreateSource implements CreateDataSource {
+  DetailSaveInput? lastSave;
+  final Map<String, String> configs = <String, String>{};
+
+  static const AppInfo _info = AppInfo(
+    bookId: 1,
+    bookName: 'Book',
+    currencyId: 0,
+    monthStart: 1,
+    displayCurrencyCode: 'CNY',
+    displayCurrencySymbol: '¥',
+    displayCurrencyDecimals: 2,
+    currencyAudit: 0,
+    legacyAuditReadOnly: false,
+    pendingMigration: false,
+  );
+
+  static const List<BookDto> _books = <BookDto>[
+    BookDto(
+      id: 1,
+      name: 'Book',
+      currencyId: 0,
+      currencyCode: 'CNY',
+      monthStart: 1,
+      icon: '',
+      isCurrent: true,
+      displayCurrencyCode: 'CNY',
+      displayCurrencySymbol: '¥',
+      displayCurrencyDecimals: 2,
+      currencyAudit: 0,
+      legacyAuditReadOnly: false,
+    ),
+  ];
+
+  static const List<CategoryGroupTreeDto> _expenseTree = <CategoryGroupTreeDto>[
+    CategoryGroupTreeDto(
+      id: 10,
+      name: 'Food',
+      detailType: 0,
+      categories: <CategoryDto>[
+        CategoryDto(id: 100, groupId: 10, name: 'Lunch'),
+      ],
+    ),
+  ];
+
+  @override
+  Future<AppInfo> openDatabase() async => _info;
+
+  @override
+  Future<AppInfo> switchToBook(int bookId) async => _info;
+
+  @override
+  Future<DetailDto> loadDetail(int id) async =>
+      throw UnimplementedError('new create flow only');
+
+  @override
+  Future<List<BookDto>> loadBooks() async => _books;
+
+  @override
+  Future<List<MemberDto>> loadMembers(int bookId) async => const <MemberDto>[];
+
+  @override
+  Future<List<String>> loadRecentRemarks(int bookId, {int limit = 10}) async =>
+      const <String>[];
+
+  @override
+  Future<List<AccountDto>> loadAccounts(int bookId) async => const <AccountDto>[
+    AccountDto(id: 1, name: 'Cash', kind: 0, balanceCents: 0),
+  ];
+
+  @override
+  Future<List<CategoryGroupDto>> loadGroups(int bookId, int detailType) async =>
+      const <CategoryGroupDto>[
+        CategoryGroupDto(id: 10, name: 'Food', detailType: 0),
+      ];
+
+  @override
+  Future<List<CategoryGroupTreeDto>> loadCategoryTree(
+    int bookId,
+    int storageType,
+  ) async => storageType == 0 ? _expenseTree : const <CategoryGroupTreeDto>[];
+
+  @override
+  Future<List<CategoryDto>> loadCategoriesByGroup(int groupId) async =>
+      const <CategoryDto>[CategoryDto(id: 100, groupId: 10, name: 'Lunch')];
+
+  @override
+  Future<int> insertGroup(int bookId, int detailType, String name) async => 99;
+
+  @override
+  Future<int> insertCategory(int bookId, int groupId, String name) async => 98;
+
+  @override
+  Future<List<CategoryStyleDto>> loadCategoryStyles(int bookId) async =>
+      const <CategoryStyleDto>[];
+
+  @override
+  Future<String> loadConfig(String key) async => configs[key] ?? '';
+
+  @override
+  Future<void> saveConfig(String key, String value) async {
+    configs[key] = value;
+  }
+
+  @override
+  Future<int> saveDetail(DetailSaveInput input) async {
+    lastSave = input;
+    return 7;
+  }
+
+  @override
+  Future<List<TemplateDto>> loadTemplates(int bookId) async =>
+      const <TemplateDto>[];
+
+  @override
+  Future<int> saveTemplate(TemplateSaveInput input) async => 99;
+
+  @override
+  Future<int> saveTemplateFromDetail(int detailId, String name) async => 99;
+
+  @override
+  Future<void> deleteTemplate(int id) async {}
+
+  @override
+  Future<List<RefundDto>> loadDetailRefunds(int parentId) async =>
+      const <RefundDto>[];
+
+  @override
+  Future<int> saveDetailRefund(RefundSaveInput input) async => 99;
+
+  @override
+  Future<void> deleteDetailRefund(int id) async {}
+
+  @override
+  Future<List<DetailDto>> loadComboParts(int detailId) async =>
+      const <DetailDto>[];
+
+  @override
+  Future<List<int>> saveCombo(ComboSaveInput input) async => const <int>[];
+
+  @override
+  Future<void> deleteCombo(int groupId) async {}
 }

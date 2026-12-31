@@ -35,6 +35,7 @@ DetailDto _detail({
   int amountCents = 1234,
   String account = '现金',
   String remark = '',
+  int bxState = 0,
 }) => DetailDto(
   bookId: 1,
   budgetExclude: false,
@@ -57,7 +58,7 @@ DetailDto _detail({
   currencyRateX1000: 1000,
   currencyNote: '',
   fromSrc: 0,
-  bxState: 0,
+  bxState: bxState,
   preferentialCents: 0,
   refundCents: 0,
   feeCents: 0,
@@ -590,6 +591,20 @@ void main() {
           reason: '2.0x 金额槽右缘必须对齐',
         );
       }
+    });
+
+    testWidgets('已报销行展示「已报销」标；待报销由 Rust 过滤不会到达首页', (tester) async {
+      await _pump(
+        tester,
+        () async => _snapshot(
+          days: <DayGroupDto>[
+            _day(28, row: _detail(id: 1, bxState: 2, remark: '已报销打车')),
+          ],
+        ),
+      );
+      expect(find.text('已报销'), findsOneWidget);
+      expect(find.text('待报销'), findsNothing);
+      expect(find.textContaining('已报销打车'), findsOneWidget);
     });
   });
 }

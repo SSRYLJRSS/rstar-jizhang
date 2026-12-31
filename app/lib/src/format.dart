@@ -100,6 +100,9 @@ String userError(Object e, RstarStrings s, {String? fallback}) {
   // 删除守卫的退款拒绝：Rust 侧保留领域诊断，这里映射成具体可操作文案。
   if (raw.contains('退款记录请在退款管理中撤销')) return s.deleteRefundChildBlocked;
   if (raw.contains('这笔支出有退款')) return s.deleteRefundedParentBlocked;
+  // 待报销挂账与退款子单互斥（ADR-0109）：父子并存会让余额凭空多出退款额。
+  if (raw.contains('已有退款的账单不能设为待报销')) return s.bxRefundPendingBlocked;
+  if (raw.contains('待报销账单不能退款')) return s.bxPendingRefundBlocked;
   // 阿里云盘异常按服务端状态码/错误码与本地消息一起收敛：
   // 授权失效 → 重新登录；限流/网络失败 → 网络异常；未知状态留给调用点语境回退。
   if (e is AlipanException) {

@@ -1880,4 +1880,193 @@ void main() {
     expect(source.lastSave!.editId, 0);
     expect(source.lastSave!.bookId, 2);
   });
+
+  testWidgets('ADR-0109 待报销入口：胶囊在金额区下方可见，点按切回非报销并提交 0', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(393, 852));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final pendingSource = _FakeSource();
+    await tester.pumpWidget(
+      _wrapApp(
+        Builder(
+          builder: (BuildContext context) => Scaffold(
+            body: TextButton(
+              onPressed: () => Navigator.of(context).push<Object?>(
+                MaterialPageRoute<Object?>(
+                  builder: (_) => CreatePage(
+                    dataSource: pendingSource,
+                    initialKind: EntryKind.expense,
+                    initialBxState: 1,
+                  ),
+                ),
+              ),
+              child: const Text('go-pending-entry'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('go-pending-entry'));
+    await tester.pumpAndSettle();
+    final banner = find.byKey(
+      const ValueKey<String>('create.pendingReimburseBanner'),
+    );
+    expect(banner, findsOneWidget);
+    expect(find.text('待报销 · 确认报销前不扣余额'), findsOneWidget);
+    expect(find.text('待报销'), findsOneWidget);
+    // 胶囊在金额区下方，不用滚动即可见。
+    expect(tester.getRect(banner).bottom, lessThanOrEqualTo(852));
+
+    await tester.tap(banner);
+    await tester.pumpAndSettle();
+    expect(banner, findsNothing);
+    expect(find.text('非报销'), findsOneWidget);
+    await _enterDigits(tester, '12');
+    await _tapVisible(tester, find.text('确认'));
+    expect(pendingSource.lastSave?.bxState, 0);
+    expect(pendingSource.lastSave?.detailType, 0);
+  });
+
+  testWidgets('ADR-0109 待报销入口保存 bxState=1；再记保持待报销，普通入口归 0', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(393, 852));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    // 待报销入口保存为 bxState=1；「再记一笔」后仍保持待报销态与胶囊。
+    final againSource = _FakeSource();
+    await tester.pumpWidget(
+      _wrapApp(
+        Builder(
+          builder: (BuildContext context) => Scaffold(
+            body: TextButton(
+              onPressed: () => Navigator.of(context).push<Object?>(
+                MaterialPageRoute<Object?>(
+                  builder: (_) => CreatePage(
+                    dataSource: againSource,
+                    initialKind: EntryKind.expense,
+                    initialBxState: 1,
+                  ),
+                ),
+              ),
+              child: const Text('go-pending-again'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('go-pending-again'));
+    await tester.pumpAndSettle();
+    await _enterDigits(tester, '12');
+    await _tapVisible(tester, find.text('再记'));
+    expect(againSource.lastSave?.bxState, 1);
+    expect(
+      find.byKey(const ValueKey<String>('create.pendingReimburseBanner')),
+      findsOneWidget,
+    );
+    expect(find.text('待报销'), findsOneWidget);
+
+    // 等「已保存」Toast 消退后再录第二笔；第二次保存仍是 bxState=1。
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await _enterDigits(tester, '8');
+    await _tapVisible(tester, find.text('确认'));
+    expect(againSource.lastSave?.bxState, 1);
+    expect(againSource.lastSave?.amountCents, 800);
+  });
+
+  testWidgets('ADR-0109 普通入口无待报销胶囊，再记后仍归 0', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(393, 852));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final normalSource = _FakeSource();
+    await tester.pumpWidget(_wrapApp(CreatePage(dataSource: normalSource)));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('create.pendingReimburseBanner')),
+      findsNothing,
+    );
+    await _enterDigits(tester, '5');
+    await _tapVisible(tester, find.text('再记'));
+    // 普通入口不显式写 bx_state（库内默认 0），界面回到非报销。
+    expect(normalSource.lastSave?.bxState, isNull);
+    expect(find.text('非报销'), findsOneWidget);
+  });
+
+  testWidgets('ADR-0109 编辑待报销：未改保留原值，切收入档显式提交 bxState=0 清空', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(393, 852));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    // 1. 编辑待报销支出：胶囊可见，未触碰不改写 bx_state（payload=null 保留原值）。
+    final keepSource = _FakeSource(editDetail: _makeDetail(id: 91, bxState: 1));
+    await tester.pumpWidget(
+      _wrapApp(
+        Builder(
+          key: const ValueKey<String>('edit-pending-keep'),
+          builder: (BuildContext context) => Scaffold(
+            body: TextButton(
+              onPressed: () => Navigator.of(context).push<Object?>(
+                MaterialPageRoute<Object?>(
+                  builder: (_) =>
+                      CreatePage(editId: 91, dataSource: keepSource),
+                ),
+              ),
+              child: const Text('go-edit-keep'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('go-edit-keep'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('create.pendingReimburseBanner')),
+      findsOneWidget,
+    );
+    expect(find.text('待报销'), findsOneWidget);
+    await _tapVisible(tester, find.text('确认'));
+    expect(keepSource.lastSave, isNotNull);
+    expect(
+      keepSource.lastSave!.bxState,
+      isNull,
+      reason: '未触碰不回写，保留库内 bx_state=1',
+    );
+
+    // 2. 编辑待报销支出切到收入档：显式提交 bxState=0，清掉库内旧状态。
+    final clearSource = _FakeSource(
+      editDetail: _makeDetail(id: 92, bxState: 1),
+    );
+    await tester.pumpWidget(
+      _wrapApp(
+        Builder(
+          key: const ValueKey<String>('edit-pending-clear'),
+          builder: (BuildContext context) => Scaffold(
+            body: TextButton(
+              onPressed: () => Navigator.of(context).push<Object?>(
+                MaterialPageRoute<Object?>(
+                  builder: (_) =>
+                      CreatePage(editId: 92, dataSource: clearSource),
+                ),
+              ),
+              child: const Text('go-edit-clear'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('go-edit-clear'));
+    await tester.pumpAndSettle();
+    await _tapVisible(tester, find.text('收入'));
+    expect(
+      find.byKey(const ValueKey<String>('create.pendingReimburseBanner')),
+      findsNothing,
+    );
+    expect(find.text('仅支出支持报销，切换档位已清空报销标记'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    // 收入档金额独立缓冲，重新录入后才能保存。
+    await _enterDigits(tester, '5');
+    await _tapVisible(tester, find.text('确认'));
+    expect(clearSource.lastSave, isNotNull);
+    expect(clearSource.lastSave!.detailType, 1);
+    expect(clearSource.lastSave!.bxState, 0, reason: '编辑态切非支出必须回写 0 清空');
+  });
 }

@@ -54,7 +54,8 @@ R1b 的 9 条反例（内部报告已清理）是本文的证据来源；它们�
 **决策（对齐 04-schema-contract S2 与原版 `AccountEntity::f`/`c3/q.java`）**：
 
 - **余额**：只排软删与未结算 pre（`is_pre=1 AND paid=0`）；`not_include`/`bx`/
-  `is_reimburse` 仍进账户腿（源 `AccountEntity::f` 只过滤 isDelete/isPre）。
+  `is_reimburse` 仍进账户腿（源 `AccountEntity::f` 只过滤 isDelete/isPre）；
+  待报销支出的余额条款经 [ADR-0109](ADR-0109-pending-reimburse-suspended-balance.md) 修订。
   S2：期初 10000、支出 1200 改为 `not_include` → 余额仍 8800。
 - **普通收支统计（日分组/月报/报表）**：排软删、`not_include`、`bx_state != 0`、
   未结算 pre；`is_reimburse` 只影响预算，不影响普通收支；收入/支出按退款净额。
@@ -64,6 +65,12 @@ R1b 的 9 条反例（内部报告已清理）是本文的证据来源；它们�
 > 实施修订（2026-12-02）：本文初稿曾写“余额与普通收支都排 not_include”。S2
 > 契约用例（8800）与原版 `AccountEntity::f` 均表明余额**包含** `not_include`；
 > 只有普通统计排除。以本修订与 S2 为准。
+>
+> 余额条款修订（[ADR-0109](ADR-0109-pending-reimburse-suspended-balance.md)）：
+> 待报销支出（`detail_type=0 AND bx_state=1`）挂账不扣付款账户余额、不进账本流水；
+> 确认报销（`1→2`）或改回普通（`1→0`）时按统一 `recalc_sql` 公式扣减。已报销
+> （`bx_state=2`）仍扣余额且继续不计普通收支/预算。`opening_balance_cents` 基线不改；
+> v1.91 存量经幂等对账回弹未扣口径。`not_include`/`is_reimburse` 仍入账不变。
 
 **未定**：报销单的账户腿与普通收支/报销专表如何分列（S2 要求分别核）；需在 S1/S2 前用合成夹具签字。
 

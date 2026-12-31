@@ -86,6 +86,7 @@ class CreatePage extends StatefulWidget {
     this.dataSource = const BridgeCreateDataSource(),
     this.initialKind,
     this.initialPaid,
+    this.initialBxState,
     this.initialAccountId,
     this.initialOccurredMs,
     this.categoryCopier,
@@ -104,6 +105,9 @@ class CreatePage extends StatefulWidget {
 
   /// 新建时的初始收付状态（false = 待收/待付预记）；null = 已付。
   final bool? initialPaid;
+
+  /// 新建时的初始报销状态（1 = 待报销；仅新建支出档生效；null = 非报销）。
+  final int? initialBxState;
 
   /// 新建时的预选付款账户 id（仅当该账户属于当前账本时生效；编辑态忽略）。
   final int? initialAccountId;
@@ -422,6 +426,11 @@ class _CreatePageState extends State<CreatePage> {
     if (initKind != null) _kind = initKind;
     final initPaid = widget.initialPaid;
     if (initPaid != null) _paid = initPaid;
+    final initBx = widget.initialBxState;
+    if (widget.editId == null && initBx != null && _kind == EntryKind.expense) {
+      _bxState = initBx.clamp(0, 2);
+      _bxTouched = _bxState != 0;
+    }
     final initOccurredMs = widget.initialOccurredMs;
     _occurredMs = initOccurredMs != null && initOccurredMs > 0
         ? initOccurredMs
@@ -863,10 +872,11 @@ class _CreatePageState extends State<CreatePage> {
       if (kind == EntryKind.transfer) {
         _preferentialCents = 0;
       }
-      // 报销收口：从支出切到非支出（收入/转账/借贷）时清空报销状态与修改标记。
+      // 报销收口：从支出切到非支出（收入/转账/借贷）时清空报销状态。
+      // 编辑态须置修改标记，让保存显式回写 0 清掉库内旧值；新建态保持未触碰。
       if (clearingBx) {
         _bxState = 0;
-        _bxTouched = false;
+        _bxTouched = _isEditing;
       }
       // 对方账户只属于转账/借贷档：切到收/支必须清掉，否则会把上一次
       // 选中的转账目标一起提交成第二个付款账户。
@@ -1569,6 +1579,7 @@ class _CreatePageState extends State<CreatePage> {
       if (!mounted) return;
       _savedAny = true;
       if (again && editId == null) {
+        final initBx = widget.initialBxState;
         setState(() {
           if (_resetAmountAfterSave) _amount.clear();
           _remark = '';
@@ -1577,8 +1588,11 @@ class _CreatePageState extends State<CreatePage> {
           _address = '';
           _preferentialCents = 0;
           _feeCents = 0;
-          _bxState = 0;
-          _bxTouched = false;
+          // 待报销入口再记一笔保持待报销；普通入口仍归 0（B08）。
+          _bxState = (_kind == EntryKind.expense && initBx != null)
+              ? initBx.clamp(0, 2)
+              : 0;
+          _bxTouched = _bxState != 0;
           _includeInBudget = true;
           _dueDateMs = null;
           _paid = true;
@@ -1972,6 +1986,8 @@ class _CreatePageState extends State<CreatePage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         _amountBlock(),
+        if (_kind == EntryKind.expense && _bxState == 1)
+          _pendingReimburseBanner(s),
         if (showCategory) ...<Widget>[
           _divider(),
           // 缺分类账本（首装/第二账本/导入无分类）：分类选择器无处可选，
@@ -2103,6 +2119,57 @@ class _CreatePageState extends State<CreatePage> {
   /// 金额区：金额左对齐纯数字（单币种记账无币种选择/单位），支出红 / 收入绿 / 转账借贷主文字色。
   Widget _amountBlock() =>
       RecordAmountBlock(kind: _kind, amount: _amount, error: _amountError);
+
+  /// 待报销挂账提示胶囊：金额区下方直接可见，点按切回非报销
+  /// （`_bxTouched` 置 true，保存时显式回写 0）。
+  Widget _pendingReimburseBanner(RstarStrings s) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Tokens.s16, Tokens.s8, Tokens.s16, 0),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Material(
+          color: scheme.secondaryContainer,
+          borderRadius: Tokens.brFull,
+          child: InkWell(
+            key: const ValueKey<String>('create.pendingReimburseBanner'),
+            borderRadius: Tokens.brFull,
+            onTap: () => setState(() {
+              _bxState = 0;
+              _bxTouched = true;
+            }),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: Tokens.s12,
+                vertical: Tokens.s8,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(
+                    Icons.receipt_long_outlined,
+                    size: Tokens.iconSm,
+                    color: scheme.onSecondaryContainer,
+                  ),
+                  const SizedBox(width: Tokens.s8),
+                  Flexible(
+                    child: Text(
+                      s.createPendingReimburseBanner,
+                      style: TextStyle(
+                        fontSize: Tokens.fontCaption,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.onSecondaryContainer,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   /// A08：跨账本上下文（含复制）提示条，显式标识明细所属账本且不切全局账本。
   Widget _crossBookBanner(RstarStrings s) {

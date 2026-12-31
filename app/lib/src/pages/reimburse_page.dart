@@ -7,7 +7,7 @@
 //   合计由 Rust 对全部命中行求和（不是当前页求和）；
 // - 已报销页签用 `searchDetailsPage`（`bx_state = 2`）分页取数，合计同样取全量；
 // - 行内状态切换：下一状态由 bridge `next_bx_state` 计算，写入走 `set_bx_state`
-//   （只改状态，不动余额）。
+//   （待报销挂账不扣余额，确认报销或取消报销时同事务重算付款账户余额，ADR-0109）。
 //
 // v5.2 呈现口径：流程状态（待报销 / 已报销）用独立文字徽标 + 流程状态色表达，
 // 金额不再沿用普通支出的红色，避免把「支出」误读成「待报销」；
@@ -28,6 +28,8 @@ import '../format.dart';
 import '../l10n.dart';
 import '../rust/api.dart';
 import 'create/category_icon.dart';
+import 'create_page.dart' show CreatePage;
+import '../record/model/record_kind.dart';
 import '../design/components/responsive_body.dart';
 
 /// 单页条数（待报销 / 已报销两个页签共用；滚动到底继续取下一页）。
@@ -84,6 +86,9 @@ typedef ReimburseNextStateFn = Future<int> Function(int currentState);
 /// 报销状态写入（测试可注入；生产走 bridge `setBxState`）。
 typedef ReimburseSetStateFn = Future<void> Function(int id, int state);
 
+/// 打开记一笔页（测试可注入；生产直推 `CreatePage` 待报销入口）。
+typedef ReimburseOpenCreateFn = Future<void> Function(BuildContext context);
+
 /// 报销页。
 class ReimbursePage extends StatefulWidget {
   /// 创建报销页。
@@ -95,6 +100,7 @@ class ReimbursePage extends StatefulWidget {
     this.pageSize = _reimbursePageSize,
     this.nextState,
     this.setStateFn,
+    this.openCreate,
   });
 
   /// 待报销分页取数（null = bridge `listWaitReimbursePage`）。
@@ -114,6 +120,9 @@ class ReimbursePage extends StatefulWidget {
 
   /// 状态写入（null = bridge `setBxState`）。
   final ReimburseSetStateFn? setStateFn;
+
+  /// 打开记一笔页（null = 直推待报销入口的 `CreatePage`）。
+  final ReimburseOpenCreateFn? openCreate;
 
   @override
   State<ReimbursePage> createState() => _ReimbursePageState();
@@ -329,9 +338,21 @@ class _ReimbursePageState extends State<ReimbursePage>
   /// 已报销 → 未标记：状态机 2 → 0（同 `next_bx_state`）。
   Future<void> _cancelDone(DetailDto d) => _advanceState(d);
 
-  /// 空态真实动作：进入记一笔，返回后刷新列表。
+  /// 空态真实动作：进入待报销入口（预置支出档 + 待报销），返回后刷新列表。
   Future<void> _goCreate() async {
-    await Navigator.of(context).pushNamed('/create');
+    final opener = widget.openCreate;
+    if (opener != null) {
+      await opener(context);
+    } else {
+      await Navigator.of(context).push<bool>(
+        MaterialPageRoute<bool>(
+          builder: (_) => const CreatePage(
+            initialKind: EntryKind.expense,
+            initialBxState: 1,
+          ),
+        ),
+      );
+    }
     if (!mounted) return;
     await _reload();
   }
