@@ -387,11 +387,12 @@ def render_description(skill_key, manifest):
         return (
             "按冻结的 rule-pack-v2 规范编写、校验、模拟 R星记账规则包（"
             + caps
-            + "）。可用本机 adb 只读采集用户手机上真实 App 的 a11y/notice/ocr 页面信息，"
-            "在本机脱敏后写入 fixture；只读、不修改手机或账本、不上传不收集，规则与示例不含个人隐私；"
+            + "）。真机采样走 R星 App 开发者通道 + 本机 adb 转发（a11y/notice/ocr，可调 depth），"
+            "完整 JSON 先存本机 work/raw/ 再脱敏成 fixture；只在本机处理、不修改手机或账本、不上传不收集，"
+            "规则与示例不含个人隐私；"
             "离线 Python 3.8+ 零依赖脚本，不自动安装或调用 adb。"
             "Use when authoring or updating a rule pack, checking strict JSON validation errors, "
-            "simulating a11y/notice/OCR rules with fixtures captured read-only via adb or synthetic ones, "
+            "simulating a11y/notice/OCR rules with fixtures captured via the Rstar developer channel or synthetic ones, "
             "or troubleshooting rule imports and updates."
         )
     raise SkillHubError("unknown skill key: " + str(skill_key))
@@ -1580,7 +1581,7 @@ def _self_check_capabilities(manifest):
         if token not in desc:
             raise SkillHubError("capability manifest description missing required boundary: " + token)
     rule_desc = render_description("rule-author", manifest)
-    for token in ("adb", "本机 adb 只读采集", "不上传", "不含个人隐私"):
+    for token in ("adb", "开发者通道", "不上传", "不含个人隐私"):
         if token not in rule_desc:
             raise SkillHubError(
                 "capability manifest rule-author description missing required boundary: " + token

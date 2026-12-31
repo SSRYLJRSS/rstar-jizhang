@@ -98,9 +98,14 @@
 
 ## 真机采样与待真机验证
 
-- 真机采集由用户在本机终端用 `adb` 只读进行（不收集不上传，不修改手机或账本），采完清理原始
-  临时物后，把界面结构脱敏写成最小正例/反例 fixture；命令见
-  [device-sampling-optional.md](device-sampling-optional.md)。
+- 真机采集通过 R星 App 开发者通道 + 本机 adb 转发在本机进行（不收集不上传，不修改手机或账本）；
+  完整 JSON 先存本机 `work/raw/`，脱敏成最小正例/反例 fixture 后清理原始物与通道缓存；通道操作、
+  `meta` 截断重试、OCR 不支持提示与错误码见 [device-sampling-optional.md](device-sampling-optional.md)。
+- 通道开不了或连不上时，先查 R星「设置 → 通用 → 关于上方『开发者选项』」开关、无障碍/通知权限、
+  `adb devices`、`adb forward` 与实际端口；不要把采集退回 adb 截图或界面 dump 模拟。
+- 深度不够时读 `meta.truncated`/`reason`，用 `?depth=40`/`?depth=64` 重试；仍采不全就如实告诉用户
+  「页面太深或节点太多，没采全」。OCR 返回 `api_below_31`/`no_arm64`/`engine_unavailable` 时用人话说明
+  本机不支持，不要绕回 adb 截图。
 - 暂未连机时用 `make_fixture.py` 分别生成最小正例（`--expect matched`）与反例（`--expect no_match`，
   配一段不会命中的 `--text`）；它只是合成推测，交付时对尚未真机确认的内容标「待真机验证」。
 - 规则与示例脱敏、不含个人隐私：不把真实账单、截图、商户、订单号、账户或令牌写入规则、示例或对话。
