@@ -150,7 +150,7 @@ Skill 自带 4 个纯 v2 模板，复制最接近的一个为 `work/pack.v2.json
 
 ```sh
 python3 scripts/validate_rule_pack.py work/pack.v2.json --all-errors --lint --human
-python3 scripts/simulate_rule_pack.py --pack work/pack.v2.json --batch work/fixtures/ --summary
+python3 scripts/simulate_rule_pack.py --pack work/pack.v2.json --batch work/fixtures/ --check-expect --summary
 ```
 
 `validate_rule_pack.py` 通过时退出 `0`；`--human` 输出中文，`--lint` 只给提醒不改变退出码，

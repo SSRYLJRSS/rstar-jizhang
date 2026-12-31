@@ -98,7 +98,7 @@ python3 scripts/make_fixture.py --mode a11y --package com.example.pay --out work
 
 ```sh
 python3 scripts/validate_rule_pack.py work/pack.v2.json --all-errors --lint --human
-python3 scripts/simulate_rule_pack.py --pack work/pack.v2.json --batch work/fixtures/ --summary
+python3 scripts/simulate_rule_pack.py --pack work/pack.v2.json --batch work/fixtures/ --check-expect --summary
 ```
 
 第一条看校验是否通过、有哪些提醒（退出码 `0` 通过，`1` 内容有错，`2` 用法或文件问题）；

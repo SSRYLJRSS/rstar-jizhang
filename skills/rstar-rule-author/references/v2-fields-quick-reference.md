@@ -112,5 +112,5 @@
 | `too_many_rules` | 规则/App 数量超静态上限 |
 | `invalid_json` | 类型、固定字段顺序、互斥、未知枚举值或跨字段约束失败 |
 
-静态校验成功不等于运行一定命中；继续用合成 fixture 运行 `simulate_rule_pack.py --batch --summary`。
+静态校验成功不等于运行一定命中；继续用合成 fixture 运行 `simulate_rule_pack.py --batch --check-expect --summary`。
 维护者可用 `self_test.py --root .` 检查规范、纯 v2 向量与模板/fixture 自测（通过输出 `PASS`）。
