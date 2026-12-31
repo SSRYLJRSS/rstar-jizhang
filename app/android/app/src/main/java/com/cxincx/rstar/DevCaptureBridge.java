@@ -74,16 +74,28 @@ public final class DevCaptureBridge {
 
     private static volatile ServerSocket sServer;
     private static volatile int sPort;
-    private static volatile String sLatestJson;
-    private static volatile int sLatestDepthUsed;
-    private static volatile String sLatestMode = "";
-    private static volatile int sLatestMaxNodes;
+    private static volatile LatestCache sLatest;
     private static volatile Context sApp;
     private static volatile boolean sWatchStarted;
     private static volatile String sLastPkg = "";
     private static volatile String sLastActivity = "";
 
     private DevCaptureBridge() {}
+
+    /** 最新快照的不可变发布单元，避免 JSON 与模式/深度分字段读取时错配。 */
+    private static final class LatestCache {
+        final String json;
+        final String mode;
+        final int depthUsed;
+        final int maxNodes;
+
+        LatestCache(String json, String mode, int depthUsed, int maxNodes) {
+            this.json = json;
+            this.mode = mode == null ? "" : mode;
+            this.depthUsed = depthUsed;
+            this.maxNodes = maxNodes;
+        }
+    }
 
     private static ThreadFactory daemonFactory(final String name) {
         return r -> {
@@ -179,10 +191,7 @@ public final class DevCaptureBridge {
             sLastPkg = "";
             sLastActivity = "";
         }
-        sLatestJson = null;
-        sLatestDepthUsed = 0;
-        sLatestMode = "";
-        sLatestMaxNodes = 0;
+        sLatest = null;
     }
 
     private static void startServerLocked() {
@@ -507,10 +516,7 @@ public final class DevCaptureBridge {
         Map<String, Object> root = buildA11yMap(app, snap, seq);
         String json = DevJson.stringify(root);
         if (updateLatest && SWITCH.isEnabled()) {
-            sLatestJson = json;
-            sLatestDepthUsed = snap.depthUsed;
-            sLatestMode = "a11y";
-            sLatestMaxNodes = snap.maxNodes;
+            sLatest = new LatestCache(json, "a11y", snap.depthUsed, snap.maxNodes);
         }
         if (publish && SWITCH.isEnabled()) {
             publishEvent(json);
@@ -636,14 +642,11 @@ public final class DevCaptureBridge {
         Map<String, Object> meta = new LinkedHashMap<>();
         meta.put("captureMs", result.captureMs);
         meta.put("ocrMs", result.ocrMs);
-        meta.put("watched", WatchedPackages.isWatched(pkg));
+        meta.put("watched", WatchedPackages.isOcrSupported(pkg));
         root.put("meta", meta);
         String json = DevJson.stringify(root);
         if (updateLatest && SWITCH.isEnabled()) {
-            sLatestJson = json;
-            sLatestDepthUsed = 0;
-            sLatestMode = "ocr";
-            sLatestMaxNodes = 0;
+            sLatest = new LatestCache(json, "ocr", 0, 0);
         }
         if (publish && SWITCH.isEnabled()) {
             publishEvent(json);
@@ -935,27 +938,28 @@ public final class DevCaptureBridge {
 
     private static void handleLatest(
             OutputStream out, Context app, Map<String, String> params) throws IOException {
+        LatestCache latest = sLatest;
         String depthRaw = params.get("depth");
         if (depthRaw == null) {
-            String latest = sLatestJson;
             if (latest == null) {
                 sendJson(
                         out,
                         200,
                         errorJson("no_snapshot", msg(app, R.string.dev_err_no_snapshot)));
             } else {
-                sendJson(out, 200, latest);
+                sendJson(out, 200, latest.json);
             }
             return;
         }
         int requested = DevCaptureConfig.parseDepth(depthRaw);
-        String latest = sLatestJson;
-        if (latest != null && "a11y".equals(sLatestMode) && requested <= sLatestDepthUsed) {
-            sendJson(out, 200, latest);
+        if (latest != null && "a11y".equals(latest.mode) && requested <= latest.depthUsed) {
+            sendJson(out, 200, latest.json);
             return;
         }
         final int maxNodes =
-                sLatestMaxNodes > 0 ? sLatestMaxNodes : DevCaptureConfig.DEFAULT_MAX_NODES;
+                latest != null && latest.maxNodes > 0
+                        ? latest.maxNodes
+                        : DevCaptureConfig.DEFAULT_MAX_NODES;
         final Context appRef = app;
         CaptureOutcome outcome =
                 submitCapture(

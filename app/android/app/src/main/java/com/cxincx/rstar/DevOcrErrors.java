@@ -43,6 +43,17 @@ final class DevOcrErrors {
         return ALL.clone();
     }
 
+    /** 抢单飞锁前的硬能力门控：低版本/非 arm64 必须优先于 busy 返回。 */
+    static String preBusyGate(int sdkInt, boolean arm64) {
+        if (sdkInt < 31) {
+            return API_BELOW_31;
+        }
+        if (!arm64) {
+            return NO_ARM64;
+        }
+        return null;
+    }
+
     /**
      * 与生产 OCR 门控同序：先看系统能力，再看引擎/服务/锁屏/单飞锁。
      *
@@ -55,11 +66,9 @@ final class DevOcrErrors {
             boolean serviceRunning,
             boolean keyguardLocked,
             boolean busy) {
-        if (sdkInt < 31) {
-            return API_BELOW_31;
-        }
-        if (!arm64) {
-            return NO_ARM64;
+        String gate = preBusyGate(sdkInt, arm64);
+        if (gate != null) {
+            return gate;
         }
         if (engineUnavailable) {
             return ENGINE_UNAVAILABLE;

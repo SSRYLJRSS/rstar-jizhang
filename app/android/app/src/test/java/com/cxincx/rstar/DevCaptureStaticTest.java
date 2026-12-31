@@ -49,6 +49,11 @@ public final class DevCaptureStaticTest {
         String zh = read(base + "res/values/strings.xml");
         String en = read(base + "res/values-en/strings.xml");
         String config = read(base + "java/com/cxincx/rstar/DevCaptureConfig.java");
+        String dump =
+                read(base + "java/com/cxincx/rstar/DevAccessibilityDump.java");
+        String activity =
+                read(base + "kotlin/com/cxincx/rstar_flutter/MainActivity.kt");
+        String autoOcr = read(base + "java/com/cxincx/rstar/AutoOcr.java");
 
         check(
                 !bridge.contains("SharedPreferences")
@@ -73,6 +78,61 @@ public final class DevCaptureStaticTest {
         check(
                 service.split("\r?\n", -1).length - 1 <= 209,
                 "RstarAccessibilityService.java stays within 209 lines");
+        check(
+                bridge.contains("private static volatile LatestCache sLatest;")
+                        && !bridge.contains("sLatestJson")
+                        && !bridge.contains("sLatestDepthUsed")
+                        && !bridge.contains("sLatestMode")
+                        && !bridge.contains("sLatestMaxNodes"),
+                "latest snapshot is published atomically via one immutable reference");
+        check(
+                bridge.contains(
+                                "meta.put(\"watched\", WatchedPackages.isOcrSupported(pkg))")
+                        && !bridge.contains(
+                                "meta.put(\"watched\", WatchedPackages.isWatched(pkg))"),
+                "OCR snapshot meta.watched uses isOcrSupported");
+        int destroyIdx = activity.indexOf("override fun onDestroy()");
+        check(
+                destroyIdx >= 0
+                        && !activity.substring(destroyIdx)
+                                .contains("DevCaptureBridge.setEnabled"),
+                "onDestroy must not disable dev capture when leaving the app");
+        check(
+                dump.contains("out.pkg = pkg == null ? \"\" : pkg;"),
+                "dump handles null root package without NPE");
+        int stateIdx = dump.indexOf("state = new WalkState(");
+        int nodesIdx = stateIdx >= 0 ? dump.indexOf("out.nodes = state.nodes;", stateIdx) : -1;
+        int walkIdx = stateIdx >= 0 ? dump.indexOf("walk(root, 0, state);", stateIdx) : -1;
+        check(
+                nodesIdx > 0 && walkIdx > nodesIdx,
+                "dump assigns partial node list before walking");
+        check(
+                dump.contains("finishWalk(out, state)"),
+                "dump finalizes meta from partial walk state");
+        int extractIdx = dump.indexOf("private static Node extractNode");
+        int extractEnd = dump.indexOf("private static boolean usableRoot", extractIdx);
+        check(
+                extractIdx >= 0
+                        && extractEnd > extractIdx
+                        && !dump.substring(extractIdx, extractEnd)
+                                .contains("String text = str(node.getText());")
+                        && !dump.substring(extractIdx, extractEnd)
+                                .contains("String contentDescription = str(node.getContentDescription());")
+                        && !dump.substring(extractIdx, extractEnd)
+                                .contains("String className = str(node.getClassName());"),
+                "extractNode guards node getters against RuntimeException");
+        int captureIdx = autoOcr.indexOf("static void captureForDev");
+        int runIdx = captureIdx >= 0 ? autoOcr.indexOf("private static void runDevOcrTask", captureIdx) : -1;
+        if (captureIdx >= 0 && runIdx > captureIdx) {
+            String captureForDev = autoOcr.substring(captureIdx, runIdx);
+            int gateIdx = captureForDev.indexOf("DevOcrErrors.preBusyGate(");
+            int busyIdx = captureForDev.indexOf("BUSY.compareAndSet(false, true)");
+            check(
+                    gateIdx >= 0 && busyIdx > gateIdx,
+                    "API/ABI gate runs before BUSY lock in captureForDev");
+        } else {
+            check(false, "captureForDev section located");
+        }
 
         String[] keys = {
             "dev_capsule_label",

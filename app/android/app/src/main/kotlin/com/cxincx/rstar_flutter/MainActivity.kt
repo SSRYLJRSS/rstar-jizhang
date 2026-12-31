@@ -927,11 +927,6 @@ class MainActivity : FlutterActivity() {
             }
         }
         dateReceiver = null
-        try {
-            DevCaptureBridge.setEnabled(applicationContext, false)
-        } catch (_: Throwable) {
-            // 进程退出/引擎已分离：忽略清理失败。
-        }
         super.onDestroy()
     }
 

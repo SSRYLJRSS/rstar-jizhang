@@ -383,6 +383,11 @@ final class AutoOcr {
             callback.onResult(DevOcrResult.failure(null, DevOcrErrors.SERVICE_DISCONNECTED));
             return;
         }
+        String gate = DevOcrErrors.preBusyGate(Build.VERSION.SDK_INT, hasArm64Abi());
+        if (gate != null) {
+            callback.onResult(DevOcrResult.failure(app, gate));
+            return;
+        }
         if (!BUSY.compareAndSet(false, true)) {
             callback.onResult(DevOcrResult.failure(app, DevOcrErrors.BUSY));
             return;

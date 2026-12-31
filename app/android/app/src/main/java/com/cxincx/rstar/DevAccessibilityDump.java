@@ -123,6 +123,7 @@ final class DevAccessibilityDump {
         long startMs = SystemClock.uptimeMillis();
         AccessibilityNodeInfo root = null;
         String rootKind = ROOT_NONE;
+        WalkState state = null;
         try {
             root = svc.getRootInActiveWindow();
             rootKind = ROOT_ACTIVE_WINDOW;
@@ -137,7 +138,13 @@ final class DevAccessibilityDump {
                 return out;
             }
 
-            out.pkg = str(root.getPackageName());
+            String pkg = null;
+            try {
+                pkg = str(root.getPackageName());
+            } catch (RuntimeException e) {
+                pkg = null;
+            }
+            out.pkg = pkg == null ? "" : pkg;
             String selfPkg = ctx == null ? "" : ctx.getPackageName();
             if (!out.pkg.isEmpty() && (out.pkg.equals(selfPkg) || isSystemUi(out.pkg))) {
                 out.reason = DevDumpPolicy.REASON_SELF_OR_SYSTEM_UI;
@@ -153,28 +160,38 @@ final class DevAccessibilityDump {
                     AccessibilityTexts.collect(root, out.rstarTexts, 0, out.rstarDepthLimit);
             out.watched = WatchedPackages.isWatched(out.pkg);
 
-            WalkState state = new WalkState(startMs, out.depthUsed, out.maxNodes);
-            walk(root, 0, state);
+            state = new WalkState(startMs, out.depthUsed, out.maxNodes);
             out.nodes = state.nodes;
-            out.maxDepthReached = state.maxDepthReached;
-            out.nodesTruncated = state.nodesTruncated;
-            out.truncated =
-                    DevDumpPolicy.isTruncated(
-                            state.timeBudget, state.nodesTruncated, state.depthLimit);
-            out.reason =
-                    DevDumpPolicy.resolve(
-                            false,
-                            false,
-                            state.timeBudget,
-                            state.nodesTruncated,
-                            state.depthLimit);
+            walk(root, 0, state);
+            finishWalk(out, state);
             return out;
         } catch (RuntimeException e) {
-            // 节点/窗口在遍历中被回收：保留已采到的部分，不把整次采样打崩。
+            // 节点/窗口在遍历中被回收：保留已采到的部分，并如实回报 meta，不伪装成功。
+            if (state != null) {
+                finishWalk(out, state);
+            } else {
+                out.reason = DevDumpPolicy.REASON_EMPTY_TREE;
+            }
             return out;
         } finally {
             recycle(root);
         }
+    }
+
+    private static void finishWalk(Snapshot out, WalkState state) {
+        out.nodes = state.nodes;
+        out.maxDepthReached = state.maxDepthReached;
+        out.nodesTruncated = state.nodesTruncated;
+        out.truncated =
+                DevDumpPolicy.isTruncated(
+                        state.timeBudget, state.nodesTruncated, state.depthLimit);
+        out.reason =
+                DevDumpPolicy.resolve(
+                        false,
+                        false,
+                        state.timeBudget,
+                        state.nodesTruncated,
+                        state.depthLimit);
     }
 
     private static boolean walk(AccessibilityNodeInfo node, int depth, WalkState state) {
@@ -232,8 +249,18 @@ final class DevAccessibilityDump {
     }
 
     private static Node extractNode(AccessibilityNodeInfo node, int depth) {
-        String text = str(node.getText());
-        String contentDescription = str(node.getContentDescription());
+        String text = null;
+        try {
+            text = str(node.getText());
+        } catch (RuntimeException e) {
+            text = null;
+        }
+        String contentDescription = null;
+        try {
+            contentDescription = str(node.getContentDescription());
+        } catch (RuntimeException e) {
+            contentDescription = null;
+        }
         String hint = null;
         if (Build.VERSION.SDK_INT >= 26) {
             try {
@@ -251,7 +278,12 @@ final class DevAccessibilityDump {
         if (text == null && contentDescription == null && hint == null && viewId == null) {
             return null;
         }
-        String className = str(node.getClassName());
+        String className = null;
+        try {
+            className = str(node.getClassName());
+        } catch (RuntimeException e) {
+            className = null;
+        }
         int[] bounds = {0, 0, 0, 0};
         try {
             Rect rect = new Rect();

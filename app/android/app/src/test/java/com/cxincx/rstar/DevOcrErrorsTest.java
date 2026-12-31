@@ -92,10 +92,23 @@ public final class DevOcrErrorsTest {
                 "unknown failure maps to capture_failed");
     }
 
+    private static void preBusyGateOrdering() {
+        check(
+                "api_below_31".equals(DevOcrErrors.preBusyGate(30, false)),
+                "pre-busy API gate wins first");
+        check(
+                "no_arm64".equals(DevOcrErrors.preBusyGate(31, false)),
+                "pre-busy ABI gate");
+        check(
+                DevOcrErrors.preBusyGate(31, true) == null,
+                "pre-busy gate passes on supported device");
+    }
+
     public static void main(String[] args) {
         requiredCodesExist();
         precheckOrdering();
         captureFailureMapping();
+        preBusyGateOrdering();
         System.out.println("DevOcrErrorsTest PASS (" + checks + " checks)");
     }
 }
