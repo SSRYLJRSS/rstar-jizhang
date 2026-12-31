@@ -455,6 +455,80 @@ void main() {
     );
   });
 
+  test('开发者采样通道方法透传参数并解析状态，异常回退安全默认', () async {
+    final binaryMessenger = messenger();
+    final calls = <MethodCall>[];
+    var status = <String, Object?>{
+      'enabled': true,
+      'port': 18766,
+      'noticeEnabled': true,
+      'accessibilityRunning': true,
+      'notificationListenerConnected': false,
+      'ocrSupported': false,
+      'ocrUnavailableReason': 'no_arm64',
+    };
+    binaryMessenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+      if (!call.method.startsWith('devCapture')) return null;
+      calls.add(call);
+      return status;
+    });
+    addTearDown(() => binaryMessenger.setMockMethodCallHandler(channel, null));
+
+    final initial = await PlatformChannel.devCaptureStatus();
+    expect(initial.enabled, isTrue);
+    expect(initial.port, 18766);
+    expect(initial.displayPort, 18766);
+    expect(initial.noticeEnabled, isTrue);
+    expect(initial.accessibilityRunning, isTrue);
+    expect(initial.notificationListenerConnected, isFalse);
+    expect(initial.ocrSupported, isFalse);
+    expect(initial.ocrUnavailableReason, 'no_arm64');
+
+    await PlatformChannel.devCaptureSetEnabled(true);
+    await PlatformChannel.devCaptureSetNoticeEnabled(false);
+    expect(calls.map((MethodCall call) => call.method).toList(), <String>[
+      'devCaptureStatus',
+      'devCaptureSetEnabled',
+      'devCaptureSetNoticeEnabled',
+    ]);
+    expect(calls[1].arguments, <String, Object?>{'enabled': true});
+    expect(calls[2].arguments, <String, Object?>{'enabled': false});
+
+    // 未监听（port=0）时展示端口回落到默认 18765。
+    status = <String, Object?>{
+      'enabled': false,
+      'port': 0,
+      'noticeEnabled': false,
+      'accessibilityRunning': false,
+      'notificationListenerConnected': false,
+      'ocrSupported': true,
+      'ocrUnavailableReason': null,
+    };
+    final off = await PlatformChannel.devCaptureStatus();
+    expect(off.enabled, isFalse);
+    expect(off.displayPort, 18765);
+    expect(off.ocrSupported, isTrue);
+    expect(off.ocrUnavailableReason, isNull);
+
+    binaryMessenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+      throw PlatformException(code: 'boom');
+    });
+    final failed = await PlatformChannel.devCaptureStatus();
+    expect(failed.enabled, isFalse);
+    expect(failed.port, 0);
+    expect(failed.displayPort, 18765);
+    expect(failed.noticeEnabled, isFalse);
+    expect(failed.accessibilityRunning, isFalse);
+    expect(failed.notificationListenerConnected, isFalse);
+    expect(failed.ocrSupported, isFalse);
+    expect(failed.ocrUnavailableReason, 'unavailable');
+
+    binaryMessenger.setMockMethodCallHandler(channel, null);
+    final missing = await PlatformChannel.devCaptureSetEnabled(true);
+    expect(missing.enabled, isFalse);
+    expect(missing.ocrSupported, isFalse);
+  });
+
   test('diagErrorSummary 压成单行并截断长数据', () {
     expect(
       diagErrorSummary(

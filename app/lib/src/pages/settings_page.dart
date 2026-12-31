@@ -6,6 +6,7 @@
 // 路由：
 // - 账本管理 → `/books`；主题与显示 → `ThemeSettingsPage`；关于 → `AboutPage`
 //   （版本来自原生 PackageManager，RP-34）；
+// - 开发者选项 → `DeveloperOptionsPage`（常驻「通用 → 关于」上方，默认关闭）；
 // - 成员管理入口保留（成员仅服务借贷对方）；标签与商家已退场（ADR-0081）；
 // - 其余 3 项在 release 隐藏（[kShowUnfinishedEntries]），debug 仍落占位页便于继续开发。
 library;
@@ -26,6 +27,7 @@ import '../theme_controller.dart';
 import '../update/update_checker.dart';
 import '../update/update_flow.dart';
 import 'about_page.dart';
+import 'developer_options_page.dart';
 import 'network_control_page.dart';
 import 'placeholder_page.dart';
 import 'theme_settings_page.dart';
@@ -39,6 +41,11 @@ const Key settingsLanguageEntryKey = ValueKey<String>(
 /// 设置页「联网控制」入口 Key。
 const Key settingsNetworkControlEntryKey = ValueKey<String>(
   'settings-network-control-entry',
+);
+
+/// 设置页「开发者选项」入口 Key。
+const Key settingsDeveloperOptionsEntryKey = ValueKey<String>(
+  'settings-developer-options-entry',
 );
 
 /// 语言选择项 Key（`system` / `zh` / `en`）。
@@ -246,6 +253,18 @@ class _SettingsPageState extends State<SettingsPage> {
                 onTap: () => _openPlaceholder(context, s.settingsMoreTitle),
               ),
             ],
+            _entry(
+              key: settingsDeveloperOptionsEntryKey,
+              icon: Icons.developer_mode_outlined,
+              iconColor: iconColor,
+              title: s.devOptionsTitle,
+              subtitle: s.settingsDeveloperOptionsSubtitle,
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (BuildContext _) => const DeveloperOptionsPage(),
+                ),
+              ),
+            ),
             ListenableBuilder(
               listenable: NetworkGate.instance,
               builder: (BuildContext context, _) =>

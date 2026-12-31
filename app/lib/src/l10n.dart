@@ -1725,6 +1725,31 @@ abstract class RstarStrings {
   String get settingsMoreSubtitle; // 桌面小组件、URL Scheme
   String get settingsAboutTitle; // 关于（卡片 8）
   String get settingsAboutSubtitle; // 应用信息与隐私说明
+  String get settingsDeveloperOptionsSubtitle; // 设置页开发者选项入口副标题
+  String get devOptionsTitle; // 开发者选项页标题
+  String get devCaptureTitle; // 真机采样通道总开关
+  String get devCaptureSubtitleOff; // 真机采样通道关闭说明
+  String get devCaptureSubtitleOn; // 真机采样通道开启说明
+  String get devCaptureNoticeTitle; // 持续监测通知子开关
+  String get devCaptureNoticeSubtitle; // 持续监测通知可用说明
+  String get devCaptureNoticeNeedsMaster; // 总开关关闭时通知子开关的提示
+  String get devCapturePermissionsSection; // 权限状态分组标题
+  String get devCaptureAccessibilityLabel; // 无障碍服务状态行
+  String get devCaptureAccessibilityRunning; // 无障碍服务运行中
+  String get devCaptureAccessibilityOff; // 无障碍服务未开启
+  String get devCaptureNotificationLabel; // 通知使用权状态行
+  String get devCaptureNotificationOn; // 通知使用权已开启
+  String get devCaptureNotificationOff; // 通知使用权未开启
+  String get devCaptureOcrLabel; // 本机 OCR 状态行
+  String get devCaptureOcrAvailable; // 本机 OCR 可用
+  String get devCaptureOcrUnavailable; // 本机 OCR 不可用
+  String get devCaptureGoSettings; // 权限状态行跳转按钮
+  String get devCaptureConnectionSection; // 本机连接分组标题
+  String get devCapturePortLabel; // 当前端口
+  String get devCaptureCopyCommand; // 复制 adb 命令按钮
+  String get devCaptureCopied; // 命令已复制提示
+  String get devCaptureCopyFailed; // 命令复制失败提示
+  String get devCapturePrivacyNote; // 本机连接隐私提醒
   String get aboutVersion; // 版本
   String get aboutVersionName; // 版本名
   String get aboutVersionCode; // 构建号
@@ -8038,6 +8063,56 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get settingsAboutSubtitle => '应用信息与隐私说明';
   @override
+  String get settingsDeveloperOptionsSubtitle => '真机采样与本地调试';
+  @override
+  String get devOptionsTitle => '开发者选项';
+  @override
+  String get devCaptureTitle => '真机采样通道';
+  @override
+  String get devCaptureSubtitleOff => '默认关闭；开启后仅在本机回环监听';
+  @override
+  String get devCaptureSubtitleOn => '已开启；重启应用后自动关闭';
+  @override
+  String get devCaptureNoticeTitle => '持续监测通知';
+  @override
+  String get devCaptureNoticeSubtitle => '把其他应用的新通知记入通道事件';
+  @override
+  String get devCaptureNoticeNeedsMaster => '需先开启真机采样通道';
+  @override
+  String get devCapturePermissionsSection => '权限状态';
+  @override
+  String get devCaptureAccessibilityLabel => '无障碍服务';
+  @override
+  String get devCaptureAccessibilityRunning => '运行中';
+  @override
+  String get devCaptureAccessibilityOff => '未开启';
+  @override
+  String get devCaptureNotificationLabel => '通知使用权';
+  @override
+  String get devCaptureNotificationOn => '已开启';
+  @override
+  String get devCaptureNotificationOff => '未开启';
+  @override
+  String get devCaptureOcrLabel => '本机 OCR';
+  @override
+  String get devCaptureOcrAvailable => '可用';
+  @override
+  String get devCaptureOcrUnavailable => '本机暂不支持 OCR';
+  @override
+  String get devCaptureGoSettings => '去开启';
+  @override
+  String get devCaptureConnectionSection => '本机连接';
+  @override
+  String get devCapturePortLabel => '当前端口';
+  @override
+  String get devCaptureCopyCommand => '复制命令';
+  @override
+  String get devCaptureCopied => '已复制命令';
+  @override
+  String get devCaptureCopyFailed => '复制失败，请长按命令手动复制';
+  @override
+  String get devCapturePrivacyNote => '仅限本机 USB 调试，用完请关闭开关。';
+  @override
   String get aboutVersion => '版本';
   @override
   String get aboutVersionName => '版本名';
@@ -13809,6 +13884,63 @@ class RstarStringsEn extends RstarStrings {
   String get settingsAboutTitle => 'About';
   @override
   String get settingsAboutSubtitle => 'App info and privacy';
+  @override
+  String get settingsDeveloperOptionsSubtitle =>
+      'On-device capture and local debugging';
+  @override
+  String get devOptionsTitle => 'Developer options';
+  @override
+  String get devCaptureTitle => 'Device capture channel';
+  @override
+  String get devCaptureSubtitleOff =>
+      'Off by default. When on, it listens on loopback only.';
+  @override
+  String get devCaptureSubtitleOn =>
+      'On. Turns off automatically when the app restarts.';
+  @override
+  String get devCaptureNoticeTitle => 'Monitor notifications continuously';
+  @override
+  String get devCaptureNoticeSubtitle =>
+      'Captures new notifications from other apps as channel events';
+  @override
+  String get devCaptureNoticeNeedsMaster =>
+      'Turn on Device capture channel first';
+  @override
+  String get devCapturePermissionsSection => 'Permission status';
+  @override
+  String get devCaptureAccessibilityLabel => 'Accessibility service';
+  @override
+  String get devCaptureAccessibilityRunning => 'Running';
+  @override
+  String get devCaptureAccessibilityOff => 'Off';
+  @override
+  String get devCaptureNotificationLabel => 'Notification access';
+  @override
+  String get devCaptureNotificationOn => 'On';
+  @override
+  String get devCaptureNotificationOff => 'Off';
+  @override
+  String get devCaptureOcrLabel => 'On-device OCR';
+  @override
+  String get devCaptureOcrAvailable => 'Available';
+  @override
+  String get devCaptureOcrUnavailable => 'OCR is not available on this device';
+  @override
+  String get devCaptureGoSettings => 'Open settings';
+  @override
+  String get devCaptureConnectionSection => 'Local connection';
+  @override
+  String get devCapturePortLabel => 'Current port';
+  @override
+  String get devCaptureCopyCommand => 'Copy command';
+  @override
+  String get devCaptureCopied => 'Command copied';
+  @override
+  String get devCaptureCopyFailed =>
+      'Copy failed. Press and hold the command to copy it.';
+  @override
+  String get devCapturePrivacyNote =>
+      'For local USB debugging only. Turn the switch off when you are done.';
   @override
   String get aboutVersion => 'Version';
   @override

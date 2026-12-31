@@ -1,4 +1,5 @@
-// 平台通道封装（WP-23a/23b，ADR-0019 D3）：无障碍状态/设置页、浏览器、SAF 选文件/另存为。
+// 平台通道封装（WP-23a/23b，ADR-0019 D3）：无障碍状态/设置页、开发者采样通道、
+// 浏览器、SAF 选文件/另存为。
 //
 // Kotlin 实现在 `app/android/app/src/main/kotlin/.../MainActivity.kt`，
 // channel 名与 [MainActivity] 常量严格一致；失败一律兜底（不向上抛平台异常）。
@@ -517,6 +518,73 @@ class PlatformChannel {
     } on MissingPluginException {
       return false;
     }
+  }
+
+  /// 开发者真机采样通道状态（Card 1 `devCaptureStatus`）。
+  ///
+  /// 平台不可用/异常时返回 [DevCaptureStatus.disabled] 安全默认值，不向上抛异常。
+  static Future<DevCaptureStatus> devCaptureStatus() async {
+    try {
+      final raw = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'devCaptureStatus',
+      );
+      return _parseDevCaptureStatus(raw);
+    } on PlatformException {
+      return const DevCaptureStatus.disabled();
+    } on MissingPluginException {
+      return const DevCaptureStatus.disabled();
+    }
+  }
+
+  /// 启停开发者真机采样通道（开启起回环服务与悬浮胶囊，关闭即停并清空）。
+  ///
+  /// 原生返回最新状态；平台不可用/异常时回退安全默认值，由页面以
+  /// [devCaptureStatus] 的返回为准刷新。
+  static Future<DevCaptureStatus> devCaptureSetEnabled(bool enabled) async {
+    try {
+      final raw = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'devCaptureSetEnabled',
+        <String, Object?>{'enabled': enabled},
+      );
+      return _parseDevCaptureStatus(raw);
+    } on PlatformException {
+      return const DevCaptureStatus.disabled();
+    } on MissingPluginException {
+      return const DevCaptureStatus.disabled();
+    }
+  }
+
+  /// 设置通知旁路子开关；总开关关闭时原生保持关闭。
+  static Future<DevCaptureStatus> devCaptureSetNoticeEnabled(
+    bool enabled,
+  ) async {
+    try {
+      final raw = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'devCaptureSetNoticeEnabled',
+        <String, Object?>{'enabled': enabled},
+      );
+      return _parseDevCaptureStatus(raw);
+    } on PlatformException {
+      return const DevCaptureStatus.disabled();
+    } on MissingPluginException {
+      return const DevCaptureStatus.disabled();
+    }
+  }
+
+  static DevCaptureStatus _parseDevCaptureStatus(Object? raw) {
+    final map = _asMap(raw);
+    if (map == null) return const DevCaptureStatus.disabled();
+    final reason = map['ocrUnavailableReason']?.toString();
+    return DevCaptureStatus(
+      enabled: map['enabled'] == true,
+      port: _asInt(map['port']),
+      noticeEnabled: map['noticeEnabled'] == true,
+      accessibilityRunning: map['accessibilityRunning'] == true,
+      notificationListenerConnected:
+          map['notificationListenerConnected'] == true,
+      ocrSupported: map['ocrSupported'] == true,
+      ocrUnavailableReason: reason == null || reason.isEmpty ? null : reason,
+    );
   }
 
   /// 挂起每日提醒（本地时间 [hour]:[minute]）；成功只代表已交给系统闹钟。
@@ -1283,4 +1351,55 @@ class DiagExportResult {
 
   /// 原生侧没有日志文件（尚未产生诊断行）。
   bool get noLog => errorCode == 'no_log';
+}
+
+/// 开发者真机采样通道的只读状态（Card 1 `DevCaptureBridge.status`）。
+class DevCaptureStatus {
+  /// 创建状态快照。
+  const DevCaptureStatus({
+    required this.enabled,
+    required this.port,
+    required this.noticeEnabled,
+    required this.accessibilityRunning,
+    required this.notificationListenerConnected,
+    required this.ocrSupported,
+    this.ocrUnavailableReason,
+  });
+
+  /// 安全默认：通道关闭、未监听、两项权限未连接、OCR 不可用。
+  const DevCaptureStatus.disabled()
+    : enabled = false,
+      port = 0,
+      noticeEnabled = false,
+      accessibilityRunning = false,
+      notificationListenerConnected = false,
+      ocrSupported = false,
+      ocrUnavailableReason = 'unavailable';
+
+  /// 默认端口（占用时原生顺延；未监听时页面按此默认值提示）。
+  static const int defaultPort = 18765;
+
+  /// 总开关是否开启。
+  final bool enabled;
+
+  /// 当前监听端口；0 表示未监听。
+  final int port;
+
+  /// 持续监测通知子开关是否开启（总开关关闭时恒为 false）。
+  final bool noticeEnabled;
+
+  /// 无障碍服务是否已实际连接。
+  final bool accessibilityRunning;
+
+  /// 通知监听服务是否已实际连接。
+  final bool notificationListenerConnected;
+
+  /// 本机 OCR 是否可用（Android 12+ 且 arm64 且引擎就绪）。
+  final bool ocrSupported;
+
+  /// OCR 不可用原因码（如 `api_below_31` / `no_arm64`）；可用时为 null。
+  final String? ocrUnavailableReason;
+
+  /// 用于展示与命令的端口：未监听时回落到默认端口。
+  int get displayPort => port > 0 ? port : defaultPort;
 }
