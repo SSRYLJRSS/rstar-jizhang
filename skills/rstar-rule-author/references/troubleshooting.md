@@ -93,7 +93,7 @@
 - `--overrides` 文件是 overrides 对象，提供时**整体替代** fixture 里的 `overrides`。
 - 坏 JSON/形状错返回退出码 `1`（`invalid_json`）；路径不存在/目录/无权限、参数缺失/未知参数、fixture 或
   overrides 文件 >2 MiB 返回 `2`。
-- `--batch` 收集目录内 `*.json`（或单个文件），单次最多 500 例、单文件 ≤2 MiB，编译一次 pack 后复用；
+- `--batch` 收集目录内 `*.case.json`（递归子目录、忽略隐藏目录；或单个文件），单次最多 500 例、单文件 ≤2 MiB，编译一次 pack 后复用；
   `--summary` 输出中文覆盖表。
 
 ## 合成样本与待真机验证
