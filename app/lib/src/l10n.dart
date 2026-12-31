@@ -5351,6 +5351,15 @@ abstract class RstarStrings {
   /// 历史收入带报销状态编辑说明。
   String get incomeBxLegacyHint;
 
+  /// 记一笔待报销挂账提示胶囊（新建待报销支出时金额区下方可见，点按切回非报销）。
+  String get createPendingReimburseBanner;
+
+  /// 报销/退款互斥：已有退款的支出不能设为待报销。
+  String get bxRefundPendingBlocked;
+
+  /// 报销/退款互斥：待报销支出不能新增退款。
+  String get bxPendingRefundBlocked;
+
   /// 借贷还款日清除按钮。
   String get loanDueDateClear;
 
@@ -11281,6 +11290,12 @@ class RstarStringsZh extends RstarStrings {
   String get incomeBxHiddenHint => '仅支出支持报销，切换档位已清空报销标记';
   @override
   String get incomeBxLegacyHint => '历史收入包含报销状态，未修改时将保留原值，也可手动清空';
+  @override
+  String get createPendingReimburseBanner => '待报销 · 确认报销前不扣余额';
+  @override
+  String get bxRefundPendingBlocked => '已退款的账单不能设为待报销';
+  @override
+  String get bxPendingRefundBlocked => '待报销账单不能退款';
   @override
   String get loanDueDateClear => '清除还款日';
   @override
@@ -17422,6 +17437,15 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get incomeBxLegacyHint =>
       'This legacy income has a reimbursement flag; leaving it unchanged preserves it, or you can clear it';
+  @override
+  String get createPendingReimburseBanner =>
+      'Pending reimbursement · Balance deducted when confirmed';
+  @override
+  String get bxRefundPendingBlocked =>
+      'Refunded entries cannot be marked as pending reimbursement';
+  @override
+  String get bxPendingRefundBlocked =>
+      'Pending reimbursement entries cannot be refunded';
   @override
   String get loanDueDateClear => 'Clear due date';
   @override

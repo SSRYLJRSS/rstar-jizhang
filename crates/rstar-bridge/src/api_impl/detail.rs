@@ -945,6 +945,11 @@ pub(crate) fn save_detail_refund_on(
     if parent.is_pre {
         return Err(StorageError::Invalid("待结算账单不能退款".into()));
     }
+    // 待报销支出挂账不扣余额；若此时再挂一笔独立入账的退款子单（+amount），
+    // 父子并存会让余额凭空多出退款额，故与 is_pre 对称禁止退款。
+    if parent.detail_type == detail_type::EXPENSE && parent.bx_state == 1 {
+        return Err(StorageError::Invalid("待报销账单不能退款".into()));
+    }
     with_writable_book_on(conn, parent.book_id, |tx| {
         let repo = DetailRepo::new(tx);
         // 超原额校验：其他有效退款 + 本次 ≤ 父单金额。
@@ -1221,6 +1226,11 @@ pub(crate) fn day_groups_range_on(
     for (d, dto) in details.iter().zip(dtos) {
         // 展示策略：隐藏系统明细时整行不出现（不改任何合计；系统行本就不计收支）。
         if hide_system && d.detail_type == detail_type::SYSTEM {
+            continue;
+        }
+        // 待报销支出挂账不进账本流水（由报销管理页承接）：与余额/统计口径一致，
+        // 也避免只含待报销行的日期生成空日分组。确认报销（bx_state=2）后自动出现。
+        if d.detail_type == detail_type::EXPENSE && d.bx_state == 1 {
             continue;
         }
         // 本地日键：(时间 + 时区偏移) 整除一天 = 本地日序号（与 bridge today_window 同法）
@@ -3722,23 +3732,41 @@ pub(crate) fn detail_dtos(
         .collect())
 }
 
-/// 设置报销状态（0无/1待报销/2已报销；只改 `bx_state`，**不改余额**——
-/// 报销只是状态流转，口径同旧 `toggle_bx_state`）。`state` 越界夹到 0..=2。
+/// 设置报销状态（0无/1待报销/2已报销）。`state` 越界夹到 0..=2。
+///
+/// 状态决定付款账户是否扣款：待报销（1）挂账不扣、确认报销（2）或改回普通（0）
+/// 时扣减，因此更新状态后同事务按统一公式重算涉及账户余额（ADR-0109）。
 pub(crate) fn set_bx_state(id: i64, state: i64) -> Result<(), BridgeError> {
     with_conn(|conn| set_bx_state_on(conn, id, state))
 }
 
 /// 连接级 [`set_bx_state`]。
 pub(crate) fn set_bx_state_on(conn: &Connection, id: i64, state: i64) -> Result<(), StorageError> {
-    let mut d = DetailRepo::new(conn).get(id)?;
-    with_writable_book_on(conn, d.book_id, |tx| {
+    let book_id = DetailRepo::new(conn).get(id)?.book_id;
+    with_writable_book_on(conn, book_id, |tx| {
+        let mut d = DetailRepo::new(tx).get(id)?;
+        if d.deleted {
+            return Err(StorageError::Invalid("已删除账单不能修改报销状态".into()));
+        }
         let clamped = state.clamp(0, 2) as i32;
         // 仅支出允许置非 0 报销状态；0 放行以便清空历史收入行的遗留标记。
         if clamped != 0 && d.detail_type != detail_type::EXPENSE {
             return Err(StorageError::Invalid("仅支出账单支持设置报销状态".into()));
         }
+        // 退款子单独立入账（+退款额）而待报销父单不扣款；两者并存余额会凭空多钱，
+        // 故已有退款的支出禁止设为待报销（与退款入口的拦截双向互斥）。
+        if clamped == 1
+            && (d.refund_amount_cents.unwrap_or(0) > 0
+                || !DetailRepo::new(tx).list_refunds(id)?.is_empty())
+        {
+            return Err(StorageError::Invalid("已有退款的账单不能设为待报销".into()));
+        }
         d.bx_state = clamped;
-        DetailRepo::new(tx).update(&d)
+        DetailRepo::new(tx).update(&d)?;
+        recalc_accounts_checked(
+            tx,
+            &[d.account_id.unwrap_or(0), d.target_account_id.unwrap_or(0)],
+        )
     })
 }
 

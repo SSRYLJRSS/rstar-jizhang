@@ -179,7 +179,12 @@ pub(crate) fn list_recent_on(
     let hide_system = hide_system_bills(conn);
     let details: Vec<Detail> = details
         .into_iter()
-        .filter(|d| !(hide_system && d.detail_type == detail_type::SYSTEM))
+        // 待报销支出挂账不进首页流水（与 day_groups_range_on 同一口径），
+        // 确认报销后 bx_state=2 自动出现在账本与首页。
+        .filter(|d| {
+            !(d.detail_type == detail_type::EXPENSE && d.bx_state == 1)
+                && !(hide_system && d.detail_type == detail_type::SYSTEM)
+        })
         .take(HOME_RECENT_MAX)
         .collect();
     detail_dtos(conn, &details)

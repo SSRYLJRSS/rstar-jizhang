@@ -5114,8 +5114,10 @@ pub(crate) fn detail_dtos(
     crate::api_impl::detail::detail_dtos(conn, details)
 }
 
-/// 设置报销状态（0无/1待报销/2已报销；只改 `bx_state`，**不改余额**——
-/// 报销只是状态流转，口径同旧 `toggle_bx_state`）。`state` 越界夹到 0..=2。
+/// 设置报销状态（0无/1待报销/2已报销）。`state` 越界夹到 0..=2。
+///
+/// 待报销（1）挂账不扣余额，确认报销（2）或改回普通（0）时扣减；状态更新与
+/// 涉及账户余额重算在同一事务内完成（ADR-0109）。
 pub fn set_bx_state(id: i64, state: i64) -> Result<(), BridgeError> {
     crate::api_impl::detail::set_bx_state(id, state)
 }
@@ -9912,11 +9914,12 @@ mod tests {
             "2026-12-15",
         )
         .unwrap();
-        // 并集重算：旧账户回 0，新账户 -2000
+        // 并集重算：旧账户回 0；行仍是待报销挂账（bx_state=1），新账户也不扣。
         assert_eq!(AccountRepo::new(&conn).get(acc).unwrap().balance_cents, 0);
         assert_eq!(
             AccountRepo::new(&conn).get(bank).unwrap().balance_cents,
-            -2_000
+            0,
+            "待报销挂账不扣余额"
         );
         // 未在参数面的列保留：from_src/bx_state 原样，not_include 不受编辑影响
         let d = DetailRepo::new(&conn).get(id).unwrap();
@@ -9927,7 +9930,13 @@ mod tests {
         assert_eq!(d.amount_cents, 2_000);
         assert_eq!(d.remark.as_deref(), Some("新备注"));
         assert_eq!(d.currency_id, RMB_ID); // 编辑统一基准币直记
-                                           // 借贷行拒绝编辑（白名单同旧 UI）
+                                           // 确认报销后同一条明细才按新账户金额扣款（证明重算并集一直生效）。
+        set_bx_state_on(&conn, id, 2).unwrap();
+        assert_eq!(
+            AccountRepo::new(&conn).get(bank).unwrap().balance_cents,
+            -2_000
+        );
+        // 借贷行拒绝编辑（白名单同旧 UI）
         let (gin, cin) = borrow_pair(&conn, BORROW_IN);
         let loan = insert_manual_on(
             &conn,
@@ -13109,19 +13118,28 @@ mod tests {
             .unwrap()
             .rows
             .is_empty());
+        assert_eq!(
+            AccountRepo::new(&conn).get(acc).unwrap().balance_cents,
+            -3_500
+        );
+        // 待报销挂账不扣余额（ADR-0109）：标记 1 即撤销该笔扣款。
         set_bx_state_on(&conn, a, 1).unwrap();
+        assert_eq!(
+            AccountRepo::new(&conn).get(acc).unwrap().balance_cents,
+            -2_500
+        );
         set_bx_state_on(&conn, b, 1).unwrap();
+        assert_eq!(AccountRepo::new(&conn).get(acc).unwrap().balance_cents, 0);
         let page = list_wait_reimburse_on(&conn, DEFAULT_BOOK_ID).unwrap();
         assert_eq!(page.rows.len(), 2);
         assert_eq!(page.total_cents, 3_500);
         assert_eq!(page.rows[0].bx_state, 1);
         assert_eq!(page.rows[0].remark, "机票"); // 时间倒序
-                                                 // 改状态不改余额
-        let before = AccountRepo::new(&conn).get(acc).unwrap().balance_cents;
+                                                 // 确认报销（1→2）扣回该笔金额。
         set_bx_state_on(&conn, a, 2).unwrap();
         assert_eq!(
             AccountRepo::new(&conn).get(acc).unwrap().balance_cents,
-            before
+            -1_000
         );
         let page2 = list_wait_reimburse_on(&conn, DEFAULT_BOOK_ID).unwrap();
         assert_eq!(page2.rows.len(), 1);
@@ -13129,8 +13147,17 @@ mod tests {
         // 越界夹到 0..=2
         set_bx_state_on(&conn, a, 9).unwrap();
         assert_eq!(DetailRepo::new(&conn).get(a).unwrap().bx_state, 2);
+        assert_eq!(
+            AccountRepo::new(&conn).get(acc).unwrap().balance_cents,
+            -1_000
+        );
         set_bx_state_on(&conn, a, -3).unwrap();
         assert_eq!(DetailRepo::new(&conn).get(a).unwrap().bx_state, 0);
+        assert_eq!(
+            AccountRepo::new(&conn).get(acc).unwrap().balance_cents,
+            -1_000,
+            "已报销 2→普通 0 余额均为已扣"
+        );
         // 状态机 0→1→2→0，异常值 rem_euclid 防御
         assert_eq!(next_bx_state(0), 1);
         assert_eq!(next_bx_state(1), 2);
@@ -13285,6 +13312,22 @@ mod tests {
         )
         .unwrap();
         set_bx_state_on(&conn, id, 1).unwrap();
+        // 待报销挂账不进首页最近明细，但报销页与搜索仍可读到完整 DTO。
+        let rows = list_recent_on(
+            &conn,
+            DEFAULT_BOOK_ID,
+            billing_month_start_ms(now, 1),
+            next_billing_month_start_ms(now, 1),
+        )
+        .unwrap();
+        assert!(rows.is_empty(), "待报销不露出首页");
+        let page = list_wait_reimburse_on(&conn, DEFAULT_BOOK_ID).unwrap();
+        assert_eq!(page.rows.len(), 1);
+        assert_eq!(page.rows[0].bx_state, 1);
+        assert_eq!(page.rows[0].amount_cents, 7_000);
+        assert!(!page.rows[0].currency_note.is_empty()); // 原币小字已生成
+                                                         // 确认报销（1→2）：进入首页最近明细并带 bx_state=2。
+        set_bx_state_on(&conn, id, 2).unwrap();
         let rows = list_recent_on(
             &conn,
             DEFAULT_BOOK_ID,
@@ -13293,7 +13336,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].bx_state, 1);
+        assert_eq!(rows[0].bx_state, 2);
         assert_eq!(rows[0].amount_cents, 7_000);
         assert!(!rows[0].currency_note.is_empty()); // 原币小字已生成
     }
@@ -13338,12 +13381,485 @@ mod tests {
             next_billing_month_start_ms(now, 1),
         )
         .unwrap();
-        let of = |id: i64| rows.iter().find(|r| r.id == id).unwrap();
-        assert!(of(normal).counts_in_regular_stats);
-        assert!(of(pending_reimburse).include_in_budget);
-        assert!(!of(pending_reimburse).counts_in_regular_stats);
-        assert!(of(pre_pending).include_in_budget);
-        assert!(!of(pre_pending).counts_in_regular_stats);
+        // 首页/月明细只保留可见行：待报销挂账被 Rust 单源过滤。
+        assert!(rows.iter().any(|r| r.id == normal));
+        assert!(rows.iter().any(|r| r.id == pre_pending));
+        assert!(rows.iter().all(|r| r.id != pending_reimburse));
+        let of = |rows: &[DetailDto], id: i64| rows.iter().find(|r| r.id == id).unwrap().clone();
+        let normal_row = of(&rows, normal);
+        let pre_row = of(&rows, pre_pending);
+        assert!(normal_row.counts_in_regular_stats);
+        assert!(pre_row.include_in_budget);
+        assert!(!pre_row.counts_in_regular_stats);
+        // 待报销行在待报销分页可读，参与口径标记不变（不计普通统计/预算）。
+        let wait = list_wait_reimburse_on(&conn, DEFAULT_BOOK_ID).unwrap();
+        let pending_row = of(&wait.rows, pending_reimburse);
+        assert_eq!(pending_row.bx_state, 1);
+        assert!(pending_row.include_in_budget);
+        assert!(!pending_row.counts_in_regular_stats);
+        // 确认报销（1→2）后进入首页/月明细，仍不计普通统计或预算。
+        set_bx_state_on(&conn, pending_reimburse, 2).unwrap();
+        let rows_after = list_recent_on(
+            &conn,
+            DEFAULT_BOOK_ID,
+            billing_month_start_ms(now, 1),
+            next_billing_month_start_ms(now, 1),
+        )
+        .unwrap();
+        let done_row = of(&rows_after, pending_reimburse);
+        assert_eq!(done_row.bx_state, 2);
+        assert!(!done_row.counts_in_regular_stats);
+        assert!(done_row.include_in_budget);
+    }
+
+    /// ADR-0109 全状态流转：余额/普通统计/预算/日分组/首页各自口径不变量。
+    #[test]
+    fn pending_reimburse_state_transitions_keep_balance_stats_and_budget_consistent() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = dining_pair(&conn);
+        let now = 1_795_860_000_000;
+        let new_expense = |amount: i64| {
+            create_expense_on(
+                &conn,
+                DEFAULT_BOOK_ID,
+                amount,
+                gid,
+                cid,
+                acc,
+                now,
+                String::new(),
+                RMB_ID,
+                "2026-12-15",
+            )
+            .unwrap()
+        };
+        let a = new_expense(1_000);
+        let b = new_expense(300);
+        let start = billing_month_start_ms(now, 1);
+        let end = next_billing_month_start_ms(now, 1);
+        let balance = || AccountRepo::new(&conn).get(acc).unwrap().balance_cents;
+        let stat_expense = || {
+            DetailRepo::new(&conn)
+                .month_summary(DEFAULT_BOOK_ID, start, end)
+                .unwrap()
+                .expense_cents
+        };
+        let budget = || -> i64 {
+            DetailRepo::new(&conn)
+                .list_by_range(DEFAULT_BOOK_ID, start, end)
+                .unwrap()
+                .iter()
+                .map(Detail::budget_spent_delta)
+                .sum()
+        };
+        let shown_rows = || -> usize {
+            day_groups_range_on(&conn, DEFAULT_BOOK_ID, start, end, 2026, 12, 0)
+                .unwrap()
+                .days
+                .iter()
+                .map(|g| g.rows.len())
+                .sum()
+        };
+        let replay = || rstar_storage::repo::account::replay_balances(&conn, None).unwrap();
+
+        // 0：普通支出。
+        assert_eq!(
+            (balance(), stat_expense(), budget(), shown_rows()),
+            (-1_300, 1_300, 1_300, 2)
+        );
+        replay();
+
+        // 0→1：撤销扣款、离账本入待报销（搜索/待报销页仍可见）。
+        set_bx_state_on(&conn, a, 1).unwrap();
+        assert_eq!(
+            (balance(), stat_expense(), budget(), shown_rows()),
+            (-300, 300, 300, 1)
+        );
+        assert!(list_recent_on(&conn, DEFAULT_BOOK_ID, start, end)
+            .unwrap()
+            .iter()
+            .all(|r| r.id != a));
+        assert!(list_wait_reimburse_on(&conn, DEFAULT_BOOK_ID)
+            .unwrap()
+            .rows
+            .iter()
+            .any(|r| r.id == a));
+        replay();
+
+        // 1→2：确认报销，扣回并入账本（仍不计普通统计/预算）。
+        set_bx_state_on(&conn, a, 2).unwrap();
+        assert_eq!(
+            (balance(), stat_expense(), budget(), shown_rows()),
+            (-1_300, 300, 300, 2)
+        );
+        assert!(list_recent_on(&conn, DEFAULT_BOOK_ID, start, end)
+            .unwrap()
+            .iter()
+            .any(|r| r.id == a && r.bx_state == 2));
+        assert!(list_wait_reimburse_on(&conn, DEFAULT_BOOK_ID)
+            .unwrap()
+            .rows
+            .iter()
+            .all(|r| r.id != a));
+        replay();
+
+        // 2→0：取消报销，恢复普通支出。
+        set_bx_state_on(&conn, a, 0).unwrap();
+        assert_eq!(
+            (balance(), stat_expense(), budget(), shown_rows()),
+            (-1_300, 1_300, 1_300, 2)
+        );
+        replay();
+
+        // 0→1 → 1→0：待报销改普通。
+        set_bx_state_on(&conn, a, 1).unwrap();
+        assert_eq!(
+            (balance(), stat_expense(), budget(), shown_rows()),
+            (-300, 300, 300, 1)
+        );
+        set_bx_state_on(&conn, a, 0).unwrap();
+        assert_eq!(
+            (balance(), stat_expense(), budget(), shown_rows()),
+            (-1_300, 1_300, 1_300, 2)
+        );
+        replay();
+
+        // 0→2 → 2→1：普通直接标已报销，再退回待报销。
+        set_bx_state_on(&conn, a, 2).unwrap();
+        assert_eq!(
+            (balance(), stat_expense(), budget(), shown_rows()),
+            (-1_300, 300, 300, 2)
+        );
+        set_bx_state_on(&conn, a, 1).unwrap();
+        assert_eq!(
+            (balance(), stat_expense(), budget(), shown_rows()),
+            (-300, 300, 300, 1)
+        );
+        replay();
+
+        // 两笔均待报销：余额回到期初，日历不留空日分组。
+        set_bx_state_on(&conn, b, 1).unwrap();
+        assert_eq!(
+            (balance(), stat_expense(), budget(), shown_rows()),
+            (0, 0, 0, 0)
+        );
+        assert!(list_recent_on(&conn, DEFAULT_BOOK_ID, start, end)
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            list_wait_reimburse_on(&conn, DEFAULT_BOOK_ID)
+                .unwrap()
+                .total_cents,
+            1_300
+        );
+        replay();
+
+        // 2→1 后退回待报销；重新确认 1→2 再扣回。
+        set_bx_state_on(&conn, a, 2).unwrap();
+        assert_eq!(
+            (balance(), stat_expense(), budget(), shown_rows()),
+            (-1_000, 0, 0, 1)
+        );
+        set_bx_state_on(&conn, a, 1).unwrap();
+        assert_eq!(
+            (balance(), stat_expense(), budget(), shown_rows()),
+            (0, 0, 0, 0)
+        );
+        replay();
+    }
+
+    /// 待报销/已报销的软删与恢复余额变化，以及软删行不可改状态。
+    #[test]
+    fn pending_reimburse_soft_delete_restore_and_deleted_guard() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = dining_pair(&conn);
+        let now = 1_795_860_000_000;
+        let new_expense = |amount: i64| {
+            create_expense_on(
+                &conn,
+                DEFAULT_BOOK_ID,
+                amount,
+                gid,
+                cid,
+                acc,
+                now,
+                String::new(),
+                RMB_ID,
+                "2026-12-15",
+            )
+            .unwrap()
+        };
+        let a = new_expense(1_000);
+        let b = new_expense(300);
+        let balance = || AccountRepo::new(&conn).get(acc).unwrap().balance_cents;
+        assert_eq!(balance(), -1_300);
+        set_bx_state_on(&conn, a, 1).unwrap();
+        assert_eq!(balance(), -300);
+
+        // 待报销软删/恢复余额均不扣。
+        soft_delete_details_on(&conn, vec![a]).unwrap();
+        assert_eq!(balance(), -300);
+        assert!(list_wait_reimburse_on(&conn, DEFAULT_BOOK_ID)
+            .unwrap()
+            .rows
+            .iter()
+            .all(|r| r.id != a));
+        let err = set_bx_state_on(&conn, a, 2).unwrap_err();
+        assert!(err.to_string().contains("已删除"));
+        restore_recycle_on(&conn, RECYCLE_TAB_DETAIL, a).unwrap();
+        assert_eq!(DetailRepo::new(&conn).get(a).unwrap().bx_state, 1);
+        assert_eq!(balance(), -300);
+        assert!(list_wait_reimburse_on(&conn, DEFAULT_BOOK_ID)
+            .unwrap()
+            .rows
+            .iter()
+            .any(|r| r.id == a));
+        rstar_storage::repo::account::replay_balances(&conn, None).unwrap();
+
+        // 确认报销后已扣；软删 +amount，恢复 -amount。
+        set_bx_state_on(&conn, a, 2).unwrap();
+        assert_eq!(balance(), -1_300);
+        soft_delete_details_on(&conn, vec![a]).unwrap();
+        assert_eq!(balance(), -300);
+        restore_recycle_on(&conn, RECYCLE_TAB_DETAIL, a).unwrap();
+        assert_eq!(balance(), -1_300);
+        assert_eq!(DetailRepo::new(&conn).get(a).unwrap().bx_state, 2);
+        rstar_storage::repo::account::replay_balances(&conn, None).unwrap();
+        let _ = b;
+    }
+
+    /// 退款与待报销双向互斥；已报销（bx=2）仍允许退款且余额正确。
+    #[test]
+    fn pending_reimburse_and_refund_are_mutually_exclusive() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = dining_pair(&conn);
+        let now = 1_795_860_000_000;
+        let new_expense = |amount: i64| {
+            create_expense_on(
+                &conn,
+                DEFAULT_BOOK_ID,
+                amount,
+                gid,
+                cid,
+                acc,
+                now,
+                String::new(),
+                RMB_ID,
+                "2026-12-15",
+            )
+            .unwrap()
+        };
+        let balance = || AccountRepo::new(&conn).get(acc).unwrap().balance_cents;
+
+        // 已有退款的普通支出禁止设为待报销。
+        let refunded = new_expense(1_000);
+        save_detail_refund_on(
+            &conn,
+            RefundSaveInput {
+                edit_id: 0,
+                parent_id: refunded,
+                account_id: 0,
+                amount_cents: 300,
+                time_ms: now + 10,
+                remark: String::new(),
+                difference_cents: 0,
+                now_ms: now + 10,
+            },
+        )
+        .unwrap();
+        assert_eq!(balance(), -700);
+        let err = set_bx_state_on(&conn, refunded, 1).unwrap_err();
+        assert!(err.to_string().contains("已有退款"), "{err}");
+        assert_eq!(DetailRepo::new(&conn).get(refunded).unwrap().bx_state, 0);
+        assert_eq!(balance(), -700);
+
+        // 待报销支出禁止新增退款。
+        let pending = new_expense(500);
+        set_bx_state_on(&conn, pending, 1).unwrap();
+        assert_eq!(balance(), -700);
+        let err = save_detail_refund_on(
+            &conn,
+            RefundSaveInput {
+                edit_id: 0,
+                parent_id: pending,
+                account_id: 0,
+                amount_cents: 200,
+                time_ms: now + 20,
+                remark: String::new(),
+                difference_cents: 0,
+                now_ms: now + 20,
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("待报销账单不能退款"), "{err}");
+        assert!(DetailRepo::new(&conn)
+            .list_refunds(pending)
+            .unwrap()
+            .is_empty());
+        assert_eq!(balance(), -700);
+
+        // 已报销（bx=2）仍允许退款：父单已扣 500，退款子单入账 +200。
+        set_bx_state_on(&conn, pending, 2).unwrap();
+        assert_eq!(balance(), -1_200);
+        save_detail_refund_on(
+            &conn,
+            RefundSaveInput {
+                edit_id: 0,
+                parent_id: pending,
+                account_id: 0,
+                amount_cents: 200,
+                time_ms: now + 30,
+                remark: String::new(),
+                difference_cents: 0,
+                now_ms: now + 30,
+            },
+        )
+        .unwrap();
+        assert_eq!(balance(), -1_000);
+        rstar_storage::repo::account::replay_balances(&conn, None).unwrap();
+    }
+
+    /// 历史脏收入（detail_type=1, bx_state=1）不因挂账口径从余额消失。
+    #[test]
+    fn dirty_income_with_bx_state_remains_in_balance() {
+        let conn = seeded();
+        let acc = cash_account(&conn);
+        let (gid, cid) = dining_pair(&conn);
+        let now = 1_795_860_000_000;
+        let id = create_expense_on(
+            &conn,
+            DEFAULT_BOOK_ID,
+            1_000,
+            gid,
+            cid,
+            acc,
+            now,
+            String::new(),
+            RMB_ID,
+            "2026-12-15",
+        )
+        .unwrap();
+        // 模拟历史脏数据：收入行带 bx_state=1。
+        conn.execute(
+            "UPDATE details SET detail_type = 1, bx_state = 1, amount_cents = 700 WHERE id = ?1",
+            [id],
+        )
+        .unwrap();
+        assert_eq!(
+            AccountRepo::new(&conn).recalc_balance(acc).unwrap(),
+            700,
+            "脏收入照常入账"
+        );
+        rstar_storage::repo::account::replay_balances(&conn, None).unwrap();
+        // 允许清零历史收入行的遗留标记，余额不变。
+        set_bx_state_on(&conn, id, 0).unwrap();
+        assert_eq!(AccountRepo::new(&conn).recalc_balance(acc).unwrap(), 700);
+        rstar_storage::repo::account::replay_balances(&conn, None).unwrap();
+    }
+
+    /// 构造 v1.91 存量库：opening=1000，旧口径已扣 200 待报销 → balance=800。
+    fn write_v191_pending_db(path: &std::path::Path) -> (i64, i64) {
+        let conn = rstar_storage::open_new(path).unwrap();
+        seed::seed_default_data(&conn).unwrap();
+        let acc: i64 = conn
+            .query_row(
+                "SELECT id FROM accounts WHERE book_id = 1 ORDER BY id LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        conn.execute(
+            "UPDATE accounts SET opening_balance_cents = 1000, balance_cents = 800 WHERE id = ?1",
+            [acc],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO details(book_id, detail_type, time_ms, amount_cents, account_id,
+                                 bx_state, last_update_ms)
+             VALUES (1, 0, 1000, 200, ?1, 1, 1000)",
+            [acc],
+        )
+        .unwrap();
+        let detail = conn.last_insert_rowid();
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+        (acc, detail)
+    }
+
+    /// v1.91 升级首开与 .db 备份恢复：存量待报销余额即时回弹、幂等、确认时正好扣回。
+    #[test]
+    fn v191_pending_reimburse_balance_reconciles_on_open_and_restore() {
+        let root = unique_temp_dir("pending-reimburse-upgrade");
+        let live_dir = root.join("live");
+        let backup_dir = root.join("backups");
+        std::fs::create_dir_all(&live_dir).unwrap();
+        std::fs::create_dir_all(&backup_dir).unwrap();
+        let _guard = BridgeGlobalsGuard::new(root.clone());
+
+        // 1) v1.91 存量库首开：800 → 1000，opening 不变。
+        let legacy_path = root.join("legacy.db");
+        let (acc, detail) = write_v191_pending_db(&legacy_path);
+        install_open_connection(
+            legacy_path.clone(),
+            rstar_storage::open(&legacy_path).unwrap(),
+        )
+        .unwrap();
+        {
+            let guard = CONN.lock().unwrap_or_else(|p| p.into_inner());
+            let conn = guard.as_ref().unwrap();
+            let a = AccountRepo::new(conn).get(acc).unwrap();
+            assert_eq!(a.balance_cents, 1_000, "首开回弹未扣口径");
+            assert_eq!(a.opening_balance_cents, 1_000, "期初绝不被改写");
+            rstar_storage::repo::account::replay_balances(conn, None).unwrap();
+        }
+        // 二次打开幂等；确认报销 1→2 正好扣回 800。
+        install_open_connection(
+            legacy_path.clone(),
+            rstar_storage::open(&legacy_path).unwrap(),
+        )
+        .unwrap();
+        {
+            let guard = CONN.lock().unwrap_or_else(|p| p.into_inner());
+            let conn = guard.as_ref().unwrap();
+            assert_eq!(
+                AccountRepo::new(conn).get(acc).unwrap().balance_cents,
+                1_000
+            );
+            set_bx_state_on(conn, detail, 2).unwrap();
+            assert_eq!(AccountRepo::new(conn).get(acc).unwrap().balance_cents, 800);
+            rstar_storage::repo::account::replay_balances(conn, None).unwrap();
+        }
+
+        // 2) .db 备份恢复：旧口径备份恢复后同样即时对账。
+        let restore_src = root.join("legacy-restore.db");
+        let (r_acc, r_detail) = write_v191_pending_db(&restore_src);
+        open_db(live_dir.to_string_lossy().to_string()).unwrap();
+        let candidate = backup_dir.join("legacy.db");
+        std::fs::copy(&restore_src, &candidate).unwrap();
+        restore_backup(
+            vec![backup_dir.to_string_lossy().to_string()],
+            candidate.to_string_lossy().to_string(),
+            1_700_000_000_000,
+            None,
+        )
+        .unwrap();
+        {
+            let guard = CONN.lock().unwrap_or_else(|p| p.into_inner());
+            let conn = guard.as_ref().unwrap();
+            let a = AccountRepo::new(conn).get(r_acc).unwrap();
+            assert_eq!(a.balance_cents, 1_000, "恢复后回弹未扣口径");
+            assert_eq!(a.opening_balance_cents, 1_000);
+            rstar_storage::repo::account::replay_balances(conn, None).unwrap();
+            set_bx_state_on(conn, r_detail, 2).unwrap();
+            assert_eq!(
+                AccountRepo::new(conn).get(r_acc).unwrap().balance_cents,
+                800
+            );
+            rstar_storage::repo::account::replay_balances(conn, None).unwrap();
+        }
     }
 
     // ---------- WP-22：标签 / 角色 / 商家 / 配置 / 备注历史 / 搜索 ----------
@@ -14916,9 +15432,7 @@ mod tests {
         let end = start + 2 * DAY_MS;
         let day1 = start + 3_600_000;
         let day2 = start + DAY_MS + 3_600_000;
-        let ins = |d: Detail| {
-            DetailRepo::new(&conn).insert(&d).unwrap();
-        };
+        let ins = |d: Detail| -> i64 { DetailRepo::new(&conn).insert(&d).unwrap() };
 
         // 第一天：普通支出 1000（退 300 → 净 700）、不计 500、pending pre 200、
         // bx 400、收入 800（退 100 → 净 700）、转账 999。
@@ -14953,7 +15467,7 @@ mod tests {
             last_update_ms: day1,
             ..Default::default()
         });
-        ins(Detail {
+        let pending_bx = ins(Detail {
             book_id: DEFAULT_BOOK_ID,
             detail_type: detail_type::EXPENSE,
             time_ms: day1,
@@ -15016,9 +15530,16 @@ mod tests {
         assert_eq!(by_day, 900);
         let by_month: i64 = aggregate_expense_by_month(&details, start, 0).iter().sum();
         assert_eq!(by_month, 900);
-        // 所有行仍可见（含 not_include/pre/bx/转账），只是不进普通统计。
+        // 待报销挂账不进账本流水；其余行仍可见（含 not_include/pre/转账），只是不进普通统计。
         let rows: usize = page.days.iter().map(|g| g.rows.len()).sum();
-        assert_eq!(rows, 7);
+        assert_eq!(rows, 6);
+        assert!(
+            page.days
+                .iter()
+                .flat_map(|g| g.rows.iter())
+                .all(|r| r.id != pending_bx),
+            "bx_state=1 行不得出现在日分组"
+        );
 
         let month = month_text_of(start);
         insert_budget_on(&conn, DEFAULT_BOOK_ID, start, 0, 50_000, 0, 0).unwrap();

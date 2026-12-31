@@ -2,7 +2,7 @@
 
 use crate::api::*;
 use rstar_storage::open as open_db_file;
-use rstar_storage::repo::ConfigRepo;
+use rstar_storage::repo::{AccountRepo, ConfigRepo};
 use rstar_storage::seed;
 use rstar_storage::seed::DEFAULT_BOOK_ID;
 use rstar_storage::StorageError;
@@ -572,6 +572,9 @@ pub(crate) fn install_open_connection(
     conn: Connection,
 ) -> Result<AppInfo, BridgeError> {
     seed::ensure_preset_currencies(&conn)?;
+    // v1.91 存量待报销曾被旧口径扣进余额：首开按现行挂账口径幂等对账，
+    // 只重算有待报销支出的账户且不动 opening_balance_cents。
+    AccountRepo::reconcile_pending_reimburse_balances(&conn)?;
     // A15: 幂等迁移旧全局 create_default_account → create_default_account_<book_id>
     if let Err(e) = crate::auto::migrate_default_account_per_book(&conn) {
         log::warn!("A15 default account migration skipped: {e}");

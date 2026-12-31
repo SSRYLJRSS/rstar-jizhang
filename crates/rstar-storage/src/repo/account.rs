@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use rstar_core::detail_type;
 use rusqlite::Connection;
 
 use crate::repo::{map_no_row, not_found};
@@ -76,8 +77,10 @@ pub struct Account {
 /// - 借贷优先按 `loan_role` 定号，不再读分类显示名；`loan_role IS NULL` 的
 ///   历史行走旧的分类名回退，保证旧库首开余额不突变（I1 回填/预检前）；
 /// - 未结算 pre（`is_pre=1 AND paid=0`）排除；软删排除；
-///   `not_include`/`bx`/`is_reimburse` **不影响账户余额**（源
-///   `AccountEntity::f` 只过滤 isDelete/isPre，S2 例：not_include 后余额仍 8800）。
+///   待报销支出（`detail_type=0 AND bx_state=1`）挂账不扣付款账户余额，
+///   确认报销或改回普通支出时才按本公式扣减；已报销（`bx_state=2`）仍扣减；
+///   `not_include`/`is_reimburse` **不影响账户余额**（源 `AccountEntity::f`
+///   只过滤 isDelete/isPre，S2 例：not_include 后余额仍 8800）。
 fn recalc_sql() -> String {
     format!(
         "UPDATE accounts SET balance_cents = accounts.opening_balance_cents + (
@@ -133,6 +136,9 @@ fn recalc_sql() -> String {
             WHERE d.deleted = 0
               AND d.book_id = accounts.book_id
               AND NOT (d.is_pre = 1 AND COALESCE(d.paid, 1) = 0)
+              -- 待报销支出挂账：只排支出，历史脏收入（detail_type=1）即使带
+              -- bx_state=1 也照常入账，避免余额凭空多出。
+              AND NOT (d.detail_type = 0 AND d.bx_state = 1)
               AND (d.account_id = accounts.id OR d.target_account_id = accounts.id)
         ) WHERE accounts.id = ?1 RETURNING balance_cents",
         borrow_in = seed::BORROW_IN,
@@ -176,7 +182,7 @@ pub fn replay_balances(conn: &Connection, book_id: Option<i64>) -> Result<usize,
         let mut stmt = conn.prepare(
             "SELECT d.detail_type, d.amount_cents, d.target_amount_cents,
                     d.account_id, d.target_account_id, d.loan_role,
-                    d.is_pre, d.paid, d.deleted, c.name
+                    d.is_pre, d.paid, d.deleted, c.name, d.bx_state
              FROM details d LEFT JOIN categories c ON c.id = d.category_id
              WHERE ?1 IS NULL OR d.book_id = ?1
              ORDER BY d.id",
@@ -196,6 +202,11 @@ pub fn replay_balances(conn: &Connection, book_id: Option<i64>) -> Result<usize,
             let target: Option<i64> = row.get(4)?;
             let loan_role: Option<String> = row.get(5)?;
             let category_name: Option<String> = row.get(9)?;
+            let bx_state: i32 = row.get(10)?;
+            if detail_type == detail_type::EXPENSE && bx_state == 1 {
+                // 与 recalc_sql() 同口径：待报销支出挂账不扣余额。
+                continue;
+            }
             let leg2 = target_amount.unwrap_or(amount);
             let sign_for = |role: &str, is_target: bool| -> i64 {
                 let s = match role {
@@ -615,10 +626,12 @@ impl<'a> AccountRepo<'a> {
 
     /// 从期初基线 + 当前口径明细净额重算账户余额并写回 `balance_cents`，返回新余额。
     ///
-    /// 规则（ADR-0039 D2/D3 + S2）：
+    /// 规则（ADR-0039 D2/D3 + S2，余额条款经 ADR-0109 修订）：
     /// - 余额 = `opening_balance_cents` + 明细净额；
     /// - 只排软删与显式未结算预记（`is_pre=1 AND paid=0`；`paid=NULL` 按已付计入）；
-    /// - `not_include`/`bx`/`is_reimburse` 不影响余额，仍入账；
+    /// - 待报销支出（`detail_type=0 AND bx_state=1`）挂账不扣余额；已报销
+    ///   （`bx_state=2`）与普通支出一样扣减；
+    /// - `not_include`/`is_reimburse` 不影响余额，仍入账；
     /// - 支出 `-`、收入 `+`、系统 `+`、转账双向、借贷按 `loan_role`（缺失时回退分类名）。
     pub fn recalc_balance(&self, account_id: i64) -> Result<i64, StorageError> {
         let sql = recalc_sql();
@@ -627,6 +640,57 @@ impl<'a> AccountRepo<'a> {
             .query_row(&sql, [account_id], |r| r.get(0))
             .map_err(|e| map_no_row(e, account_id, "accounts"))?;
         Ok(balance)
+    }
+
+    /// 幂等对账：把仍按旧口径「待报销已扣余额」缓存过的账户按现行挂账口径重算。
+    ///
+    /// 只处理当前确有待报销支出（`deleted=0 AND detail_type=0 AND bx_state=1`）的
+    /// 账户（含软删账户），无待报销时零写入；单事务重算 `balance_cents` 且绝不改
+    /// `opening_balance_cents`。返回重算的账户数。
+    ///
+    /// v1.91 及更早把待报销支出计入了余额缓存，升级/恢复后首开调用一次即可让
+    /// 余额回到「未扣」口径；确认报销时 `set_bx_state_on` 再按 `recalc_sql` 扣回。
+    /// 反复调用与 [`AccountRepo::recalc_balance`] 幂等，结果恒定。
+    pub fn reconcile_pending_reimburse_balances(conn: &Connection) -> Result<usize, StorageError> {
+        let mut ids: Vec<i64> = Vec::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT a.id FROM accounts a
+                 WHERE EXISTS (
+                     SELECT 1 FROM details d
+                     WHERE d.deleted = 0
+                       AND d.book_id = a.book_id
+                       AND d.detail_type = 0
+                       AND d.bx_state = 1
+                       AND d.account_id = a.id
+                 )
+                 ORDER BY a.id",
+            )?;
+            let rows = stmt.query_map([], |r| r.get::<_, i64>(0))?;
+            for row in rows {
+                ids.push(row?);
+            }
+        }
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let tx = if conn.is_autocommit() {
+            Some(conn.unchecked_transaction()?)
+        } else {
+            None
+        };
+        let inner: &Connection = match &tx {
+            Some(t) => t,
+            None => conn,
+        };
+        let repo = AccountRepo::new(inner);
+        for &id in &ids {
+            repo.recalc_balance(id)?;
+        }
+        if let Some(t) = tx {
+            t.commit()?;
+        }
+        Ok(ids.len())
     }
 }
 

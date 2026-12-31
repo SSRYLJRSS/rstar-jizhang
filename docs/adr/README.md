@@ -105,6 +105,7 @@
 | [0106](ADR-0106-auto-disabled-apps-universal-switch.md) | 全应用独立自动记账总开关：`auto_disabled_apps` 归一化、集合清理与三通道门禁（10 canonical + 第三方包/前缀、256 上限、ON/OFF 最小覆盖与 canonical 隔离、两个 Bridge API 与 FRB/双 ABI） | 已批准 / 生效（owner 2026-12-27 批准公共边界） |
 | [0107](ADR-0107-unified-ledger-package.md) | 统一账单导入导出包 `ledger-package-v1` 与转换 Skill 2.0.0 契约：单入口按类型分流、6 步校验与固定错误码、`kind="import"` 零 NULL 容错与 `export` 严格隔离、导出阻断、账户同事务与旧 API 保留、四重防改账与同步节奏 | 已批准 / 生效（owner 2026-12-27 批准公共边界与规划 v2 方向，含保留旧图片 API） |
 | [0108](ADR-0108-rule-pack-v2-single-runtime-and-p1-package-guard.md) | App 停止 v1 规则运行时、顶层 `schema` 优先、全 App P1 包名护栏、100/512 上限与历史 v1 资产冻结隔离 | 已接受（owner 2026-12-29 确认规划 v16） |
+| [0109](ADR-0109-pending-reimburse-suspended-balance.md) | 待报销支出彻底挂账（Q2 方案 B）：`detail_type=0 AND bx_state=1` 不扣余额/不进账本，确认报销或改回普通时同事务按 `recalc_sql` 重算；退款与待报销双向互斥；v1.91 存量经幂等 `reconcile_pending_reimburse_balances` 首开/恢复对账（不改期初、不升 schema）；「去记一笔」直达待报销入口（修订 ADR-0039 D3 余额条款） | 已接受（owner 拍板 Q2 方案 B；已实施） |
 
 ## 新增 ADR 的最小格式
 
