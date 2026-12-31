@@ -997,7 +997,7 @@ abstract class RstarStrings {
   String get memberPickerEmpty; // 选择器空态
   String get memberDeletedFallback; // 已删除成员名回退
   String memberDeletedLabel(String name); // 已删除成员展示（参数化）
-  String get defaultMember; // 默认成员（自己）
+  String get defaultMember; // 默认成员
   String get changeAvatar; // 更换头像
   String get removeAvatar; // 移除头像
   String get splitEvenly; // 平均分摊
@@ -6295,7 +6295,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get networkControlTitle => '联网控制';
   @override
-  String get networkControlEntrySubtitle => '统一管理联网功能（含节假日数据联网）';
+  String get networkControlEntrySubtitle => '统一管理联网功能';
   @override
   String get networkMasterTitle => '联网总开关';
   @override
@@ -6310,7 +6310,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get networkFeatureFxSubtitle => '汇率自动更新';
   @override
-  String get networkFeatureHolidaySubtitle => '节假日在线数据（含同意弹窗）';
+  String get networkFeatureHolidaySubtitle => '节假日在线数据';
   @override
   String get networkFeatureUpdateSubtitle => '检查更新与 Release 链接';
   @override
@@ -7105,7 +7105,7 @@ class RstarStringsZh extends RstarStrings {
   }
 
   @override
-  String get defaultMember => '默认成员（自己）';
+  String get defaultMember => '默认成员';
   @override
   String get changeAvatar => '更换头像';
   @override
@@ -11872,8 +11872,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get networkControlTitle => 'Network controls';
   @override
-  String get networkControlEntrySubtitle =>
-      'Manage network features, including holiday data';
+  String get networkControlEntrySubtitle => 'Manage network features';
   @override
   String get networkMasterTitle => 'Network master switch';
   @override
@@ -11891,7 +11890,7 @@ class RstarStringsEn extends RstarStrings {
   String get networkFeatureFxSubtitle => 'Automatic exchange-rate updates';
   @override
   String get networkFeatureHolidaySubtitle =>
-      'Online holiday data (with consent dialog)';
+      'Holiday and adjusted workday data';
   @override
   String get networkFeatureUpdateSubtitle => 'Update checks and release links';
   @override
@@ -12744,7 +12743,7 @@ class RstarStringsEn extends RstarStrings {
   }
 
   @override
-  String get defaultMember => 'Default member (me)';
+  String get defaultMember => 'Default member';
   @override
   String get changeAvatar => 'Change avatar';
   @override

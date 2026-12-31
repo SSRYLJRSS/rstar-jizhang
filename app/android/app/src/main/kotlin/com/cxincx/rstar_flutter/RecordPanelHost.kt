@@ -69,6 +69,7 @@ object RecordPanelHost {
     private const val PAYLOAD_VERSION = 2
     private const val DEBUG_ACTION = "com.cxincx.rstar.RECORD_PANEL_DEBUG"
     private const val ENGINE_START_TIMEOUT_MS = 3_000L
+    private const val HIDDEN_ENGINE_RELEASE_DELAY_MS = 5L * 60L * 1000L
 
     private val main = Handler(Looper.getMainLooper())
     private val ioExecutor = Executors.newSingleThreadExecutor { r ->
@@ -140,6 +141,7 @@ object RecordPanelHost {
     private var shellFrameListener: ViewTreeObserver.OnPreDrawListener? = null
     private var shellFrameFallback: Runnable? = null
     private var imeObserverRunnable: Runnable? = null
+    private var hiddenEngineReleaseRunnable: Runnable? = null
 
     private var systemReceiver: BroadcastReceiver? = null
     private var systemReceiverRegistered = false
@@ -190,16 +192,20 @@ object RecordPanelHost {
                 main.post { onTrimMemory(level) }
                 return
             }
-            if (level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
-                if (state.getPhase() == RecordPanelState.Phase.HIDDEN) {
-                    if (engine != null) {
-                        destroyEngine()
-                        state.resetEngine()
-                    }
-                } else {
-                    forwardMemoryPressure()
+            if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+                appContext?.let { AutoOcr.releaseIfIdle(it, "TrimMemory") }
+            }
+            val hidden = state.getPhase() == RecordPanelState.Phase.HIDDEN
+            val releaseHiddenEngine =
+                level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+                    level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+            if (hidden && releaseHiddenEngine) {
+                cancelHiddenEngineRelease()
+                if (engine != null) {
+                    destroyEngine()
+                    state.resetEngine()
                 }
-            } else if (state.getPhase() != RecordPanelState.Phase.HIDDEN) {
+            } else if (!hidden) {
                 forwardMemoryPressure()
             }
         }
@@ -237,6 +243,7 @@ object RecordPanelHost {
             return
         }
         if (RstarAccessibilityService.sInstance !== service) return
+        cancelHiddenEngineRelease()
         val app = service.applicationContext
         serviceRef = service
         appContext = app
@@ -1321,6 +1328,7 @@ object RecordPanelHost {
     }
 
     private fun destroyEngine() {
+        cancelHiddenEngineRelease()
         val eng = engine
         if (eng == null) {
             detachFlutterViewOnly()
@@ -1365,6 +1373,29 @@ object RecordPanelHost {
         }
         destroyingEngine = false
         lifecycleSuspended = true
+    }
+
+    private fun syncHiddenEngineRelease() {
+        if (state.getPhase() != RecordPanelState.Phase.HIDDEN || engine == null) {
+            cancelHiddenEngineRelease()
+            return
+        }
+        if (hiddenEngineReleaseRunnable != null) return
+        val runnable = Runnable {
+            hiddenEngineReleaseRunnable = null
+            if (state.getPhase() != RecordPanelState.Phase.HIDDEN || engine == null) {
+                return@Runnable
+            }
+            destroyEngine()
+            state.resetEngine()
+        }
+        hiddenEngineReleaseRunnable = runnable
+        main.postDelayed(runnable, HIDDEN_ENGINE_RELEASE_DELAY_MS)
+    }
+
+    private fun cancelHiddenEngineRelease() {
+        hiddenEngineReleaseRunnable?.let { main.removeCallbacks(it) }
+        hiddenEngineReleaseRunnable = null
     }
 
     private fun resumeEngine(force: Boolean = false) {
@@ -2156,6 +2187,7 @@ object RecordPanelHost {
 
     private fun applyEffects(fx: RecordPanelState.Effects, token: String) {
         if (fx.isEmpty()) {
+            syncHiddenEngineRelease()
             applyA11y()
             return
         }
@@ -2222,6 +2254,7 @@ object RecordPanelHost {
             resetHostSessionFields()
         }
         cleanupStaleTimers()
+        syncHiddenEngineRelease()
         applyA11y()
     }
 

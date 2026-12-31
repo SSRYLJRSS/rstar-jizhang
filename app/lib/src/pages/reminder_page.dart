@@ -505,7 +505,6 @@ class _ReminderPageState extends State<ReminderPage>
                           value: _enabled,
                           onChanged: _busy ? null : _toggle,
                           title: Text(s.reminderEnabled),
-                          subtitle: Text(s.dailyReminderSubtitle),
                         ),
                         ListTile(
                           leading: const Icon(Icons.schedule_outlined),
@@ -520,7 +519,6 @@ class _ReminderPageState extends State<ReminderPage>
                               ? null
                               : (v) => _toggleScheduled(kRemindRepayKey, v),
                           title: Text(s.remindRepay),
-                          subtitle: Text(s.reminderRepayTime),
                         ),
                         ListTile(
                           leading: const Icon(Icons.event_repeat_outlined),
@@ -540,7 +538,6 @@ class _ReminderPageState extends State<ReminderPage>
                               ? null
                               : (v) => _toggleScheduled(kRemindExpiryKey, v),
                           title: Text(s.remindExpiry),
-                          subtitle: Text(s.reminderExpiryTime),
                         ),
                         ListTile(
                           leading: const Icon(Icons.credit_card_outlined),

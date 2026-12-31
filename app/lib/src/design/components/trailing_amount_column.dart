@@ -156,6 +156,7 @@ double _measureTextWidth(
     maxLines: 1,
   )..layout();
   final width = painter.width;
+  painter.dispose();
   if (_measureCache.length >= _measureCacheLimit) _measureCache.clear();
   _measureCache[key] = width;
   debugAmountColumnMeasureCount++;

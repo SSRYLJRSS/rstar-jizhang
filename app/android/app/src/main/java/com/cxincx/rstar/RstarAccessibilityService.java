@@ -112,6 +112,7 @@ public class RstarAccessibilityService extends AccessibilityService {
         }
         RecordPanelHost.release(this);
         AutoOcr.clearFeedback();
+        AutoOcr.releaseIfIdle(this, "ServiceDestroy");
         if (mPipeline != null) {
             mPipeline.shutdown();
             mPipeline = null;

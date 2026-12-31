@@ -15,6 +15,8 @@ import 'package:path_provider/path_provider.dart';
 /// 照片根目录名（与 Rust 备份/恢复的 photo_root 一致）。
 const String photoRootName = 'rstar-photos';
 
+final RegExp _photoPathsStartPattern = RegExp(r'"s"\s*:\s*\[');
+
 bool _migratedLegacy = false;
 
 /// 当前代绝对目录与代名；null = 尚未预热或没有可用的 `CURRENT`。
@@ -216,12 +218,16 @@ ui.Rect centerCropRect(int width, int height, double aspect) {
 /// 原图保留（可能被其他账单复用），失败返回 null；返回路径可直接写回
 /// `img_json`，与备份包相对路径口径一致。
 Future<String?> cropStoredPhoto(String relative, double aspect) async {
+  ui.Codec? codec;
+  ui.Picture? picture;
+  ui.Image? image;
+  ui.Image? out;
   try {
     final absolute = await absolutePhotoPath(relative);
     final bytes = await File(absolute).readAsBytes();
-    final codec = await ui.instantiateImageCodec(bytes);
+    codec = await ui.instantiateImageCodec(bytes);
     final frame = await codec.getNextFrame();
-    final image = frame.image;
+    image = frame.image;
     final src = centerCropRect(image.width, image.height, aspect);
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(recorder);
@@ -231,14 +237,10 @@ Future<String?> cropStoredPhoto(String relative, double aspect) async {
       ui.Rect.fromLTWH(0, 0, src.width, src.height),
       ui.Paint()..filterQuality = ui.FilterQuality.high,
     );
-    final out = await recorder.endRecording().toImage(
-      src.width.round(),
-      src.height.round(),
-    );
+    picture = recorder.endRecording();
+    out = await picture.toImage(src.width.round(), src.height.round());
     final data = await out.toByteData(format: ui.ImageByteFormat.png);
-    image.dispose();
     final png = data?.buffer.asUint8List();
-    out.dispose();
     if (png == null) return null;
     var key = relative;
     if (key.startsWith('$photoRootName/')) {
@@ -253,6 +255,11 @@ Future<String?> cropStoredPhoto(String relative, double aspect) async {
     return '$dir/$name';
   } catch (_) {
     return null;
+  } finally {
+    out?.dispose();
+    picture?.dispose();
+    image?.dispose();
+    codec?.dispose();
   }
 }
 
@@ -262,7 +269,7 @@ Future<String?> cropStoredPhoto(String relative, double aspect) async {
 /// 同语义），只反转义 `\"` 与 `\\`，其余反斜杠序列原样保留；跳过空串。
 List<String> parsePhotoPaths(String imgJson) {
   if (imgJson.trim().isEmpty) return <String>[];
-  final start = RegExp(r'"s"\s*:\s*\[').firstMatch(imgJson);
+  final start = _photoPathsStartPattern.firstMatch(imgJson);
   if (start == null) return <String>[];
   final out = <String>[];
   final current = StringBuffer();

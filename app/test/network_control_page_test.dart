@@ -1,12 +1,12 @@
 // 联网控制页回归（#76b / ADR-0091）：
 // - 总开关读写 network_enabled，失败保留原态并提示；
-// - 节假日开关迁入本页，复用同意弹窗与写配置；
-// - 总开关关闭时子开关保留原值只禁用、不写配置、不弹同意、零请求；
-// - 各功能静态说明与真实跳转（关于页不走 /about 命名路由，订阅直达订阅页签）；
+// - 功能行只读展示，不提供跳转或独立开关；旧节假日开关不再渲染；
+// - 总开关关闭时不弹同意、不写节假日配置、零请求；
 // - gate 通知即时刷新 UI，不触发网络动作；入口名称与副标题。
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rstar_flutter/src/design/components/grouped_list_tile.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/holiday_service.dart';
 import 'package:rstar_flutter/src/l10n.dart';
@@ -41,7 +41,6 @@ void main() {
   late int networkWrites;
   late int holidayWrites;
   late bool failNetworkWrite;
-  late bool failHolidayWrite;
 
   setUp(() async {
     config = <String, String>{
@@ -51,7 +50,6 @@ void main() {
     networkWrites = 0;
     holidayWrites = 0;
     failNetworkWrite = false;
-    failHolidayWrite = false;
     NetworkGate.instance.resetForTest();
     NetworkGate.instance.configureForTest(
       readConfig: (String key) async => config[key] ?? '',
@@ -61,7 +59,6 @@ void main() {
           networkWrites++;
         }
         if (key == kHolidayOnlineEnabledKey) {
-          if (failHolidayWrite) throw StateError('write failed');
           holidayWrites++;
         }
         config[key] = value;
@@ -74,19 +71,8 @@ void main() {
     NetworkGate.instance.resetForTest();
   });
 
-  Widget page({Locale locale = const Locale('zh')}) => _app(
-    NetworkControlPage(
-      readHolidayOnline: (String key) async => config[key] ?? '',
-      writeHolidayOnline: (String key, String value) async {
-        if (key == kHolidayOnlineEnabledKey) {
-          if (failHolidayWrite) throw StateError('write failed');
-          holidayWrites++;
-        }
-        config[key] = value;
-      },
-    ),
-    locale: locale,
-  );
+  Widget page({Locale locale = const Locale('zh')}) =>
+      _app(const NetworkControlPage(), locale: locale);
 
   testWidgets('总开关读写 network_enabled；写失败保留原态并提示', (tester) async {
     await tester.pumpWidget(page());
@@ -105,8 +91,6 @@ void main() {
     expect(find.text(_zh.networkMasterSubtitleOff), findsOneWidget);
     expect(find.text(_zh.networkMasterNote), findsOneWidget);
     expect(config[kHolidayOnlineEnabledKey], '0');
-
-    // 关闭总开关不修改节假日子开关配置。
     expect(holidayWrites, 0);
 
     await tester.tap(master);
@@ -128,102 +112,36 @@ void main() {
     expect(find.text(_zh.msgSaveFailed), findsOneWidget);
   });
 
-  testWidgets('节假日子开关复用同意弹窗；取消不写、同意写 1、关闭写 0', (tester) async {
-    await tester.pumpWidget(page());
-    await tester.pumpAndSettle();
-
-    final holiday = find.byKey(networkHolidaySwitchKey);
-    await tester.scrollUntilVisible(holiday, 120);
-    expect(tester.widget<SwitchListTile>(holiday).value, isFalse);
-    expect(find.text(_zh.holidayOnlineOffHint), findsOneWidget);
-
-    // 打开 → 同意框披露 timor.tech；取消不写配置。
-    await tester.tap(holiday);
-    await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsOneWidget);
-    expect(find.textContaining('timor.tech'), findsOneWidget);
-    await tester.tap(find.text(_zh.cancel));
-    await tester.pumpAndSettle();
-    expect(config[kHolidayOnlineEnabledKey], '0');
-    expect(holidayWrites, 0);
-    expect(tester.widget<SwitchListTile>(holiday).value, isFalse);
-
-    // 再次打开 → 同意并开启。
-    await tester.tap(holiday);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(_zh.holidayOnlineConsentAgree));
-    await tester.pumpAndSettle();
-    expect(config[kHolidayOnlineEnabledKey], '1');
-    expect(holidayWrites, 1);
-    expect(tester.widget<SwitchListTile>(holiday).value, isTrue);
-    expect(find.text(_zh.holidayOnlineSubtitle), findsOneWidget);
-
-    // 关闭无需弹窗，直接写 0。
-    await tester.tap(holiday);
-    await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsNothing);
-    expect(config[kHolidayOnlineEnabledKey], '0');
-    expect(holidayWrites, 2);
-    expect(tester.widget<SwitchListTile>(holiday).value, isFalse);
-
-    // 写入失败保持关闭并提示。
-    failHolidayWrite = true;
-    await tester.tap(holiday);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(_zh.holidayOnlineConsentAgree));
-    await tester.pumpAndSettle();
-    expect(config[kHolidayOnlineEnabledKey], '0');
-    expect(holidayWrites, 2);
-    expect(tester.widget<SwitchListTile>(holiday).value, isFalse);
-    expect(find.text(_zh.msgSaveFailed), findsOneWidget);
-  });
-
-  testWidgets('总开关关闭时子开关保留原值只禁用；不弹同意、不写配置；gate 通知即时切换', (tester) async {
-    config[kHolidayOnlineEnabledKey] = '1';
+  testWidgets('总开关关闭时 gate 通知即时刷新；不弹同意、不写节假日配置', (tester) async {
     await tester.pumpWidget(page());
     await tester.pumpAndSettle();
 
     final master = find.byKey(networkMasterSwitchKey);
-    final holiday = find.byKey(networkHolidaySwitchKey);
-    await tester.scrollUntilVisible(holiday, 120);
-    expect(tester.widget<SwitchListTile>(holiday).value, isTrue);
-    expect(tester.widget<SwitchListTile>(holiday).onChanged, isNotNull);
-    expect(find.text(_zh.holidayOnlineSubtitle), findsOneWidget);
+    expect(tester.widget<SwitchListTile>(master).value, isTrue);
 
-    // 外部翻转总开关：已挂载页面即时切换，不自动补跑/写子开关。
+    // 外部翻转总开关：已挂载页面即时切换，不自动补跑/写节假日配置。
     await NetworkGate.instance.setEnabled(false);
     await tester.pumpAndSettle();
     expect(tester.widget<SwitchListTile>(master).value, isFalse);
     expect(find.text(_zh.networkMasterSubtitleOff), findsOneWidget);
     expect(find.text(_zh.networkMasterNote), findsOneWidget);
-    expect(tester.widget<SwitchListTile>(holiday).value, isTrue);
-    expect(tester.widget<SwitchListTile>(holiday).onChanged, isNull);
-    expect(find.text(_zh.holidayNetworkDisabledReason), findsOneWidget);
-    expect(config[kHolidayOnlineEnabledKey], '1');
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(config[kHolidayOnlineEnabledKey], '0');
     expect(holidayWrites, 0);
     expect(networkWrites, 1);
 
-    // 点禁用的子开关：不弹同意、不写配置。
-    await tester.tap(holiday, warnIfMissed: false);
-    await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsNothing);
-    expect(config[kHolidayOnlineEnabledKey], '1');
-    expect(holidayWrites, 0);
-
-    // 重新开启：子开关恢复可用且保留原值；页面只刷 UI，不触发任何网络。
     await NetworkGate.instance.setEnabled(true);
     await tester.pumpAndSettle();
     expect(tester.widget<SwitchListTile>(master).value, isTrue);
-    expect(tester.widget<SwitchListTile>(holiday).value, isTrue);
-    expect(tester.widget<SwitchListTile>(holiday).onChanged, isNotNull);
-    expect(find.text(_zh.holidayOnlineSubtitle), findsOneWidget);
-    expect(config[kHolidayOnlineEnabledKey], '1');
+    expect(find.text(_zh.networkMasterSubtitleOn), findsOneWidget);
+    expect(find.text(_zh.networkMasterNote), findsNothing);
+    expect(config[kHolidayOnlineEnabledKey], '0');
     expect(holidayWrites, 0);
     expect(networkWrites, 2);
   });
 
-  testWidgets('各功能静态状态说明与真实跳转；关于页不走 /about，订阅直达订阅页签', (tester) async {
-    tester.view.physicalSize = const Size(420, 640);
+  testWidgets('5 行功能只读展示：无 chevron/onTap、点击不跳转、无节假日开关', (tester) async {
+    tester.view.physicalSize = const Size(420, 1600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -237,52 +155,38 @@ void main() {
     expect(find.text(_zh.networkFeatureUpdateSubtitle), findsOneWidget);
     expect(find.text(_zh.networkFeatureCloudSubtitle), findsOneWidget);
     expect(find.text(_zh.networkFeatureSubscriptionSubtitle), findsOneWidget);
+    expect(_zh.networkFeatureHolidaySubtitle, '节假日在线数据');
 
-    Future<void> openFeature(String key, void Function() check) async {
+    const featureKeys = <String>[
+      'network-feature-fx',
+      'network-feature-holiday',
+      'network-feature-update',
+      'network-feature-cloud',
+      'network-feature-subscription',
+    ];
+    for (final key in featureKeys) {
       final row = find.byKey(ValueKey<String>(key));
       await tester.scrollUntilVisible(
         row,
         120,
         scrollable: find.byType(Scrollable).first,
       );
-      await tester.tap(row);
+      final tile = tester.widget<GroupedListTile>(row);
+      expect(tile.showChevron, isFalse, reason: key);
+      expect(tile.onTap, isNull, reason: key);
+      await tester.tap(row, warnIfMissed: false);
       await tester.pumpAndSettle();
-      check();
+      expect(find.text('BOOKS_ROUTE_MARKER'), findsNothing, reason: key);
+      expect(find.text('CLOUD_ROUTE_MARKER'), findsNothing, reason: key);
+      expect(find.byType(AboutPage), findsNothing, reason: key);
+      expect(find.byType(AutoRulesPage), findsNothing, reason: key);
+      expect(find.byType(NetworkControlPage), findsOneWidget, reason: key);
     }
 
-    Future<void> goBack() async {
-      // 中文环境下返回按钮 tooltip 不是 'Back'，直接点 BackButton。
-      await tester.tap(find.byType(BackButton));
-      await tester.pumpAndSettle();
-    }
-
-    await openFeature('network-feature-fx', () {
-      expect(find.text('BOOKS_ROUTE_MARKER'), findsOneWidget);
-    });
-    await goBack();
-
-    await openFeature('network-feature-cloud', () {
-      expect(find.text('CLOUD_ROUTE_MARKER'), findsOneWidget);
-    });
-    await goBack();
-
-    await openFeature('network-feature-update', () {
-      expect(find.byType(AboutPage), findsOneWidget);
-    });
-    await goBack();
-
-    await openFeature('network-feature-subscription', () {
-      final rules = tester.widget<AutoRulesPage>(find.byType(AutoRulesPage));
-      expect(rules.initialTab, 1);
-    });
-    await goBack();
-
-    // 节假日功能行滚动定位到本页节假日子开关卡片。
-    await openFeature('network-feature-holiday', () {
-      final holiday = find.byKey(networkHolidaySwitchKey);
-      expect(holiday, findsOneWidget);
-      expect(holiday.hitTestable(), findsOneWidget);
-    });
+    expect(
+      find.byKey(const ValueKey<String>('holiday-online-switch')),
+      findsNothing,
+    );
   });
 
   testWidgets('设置入口固定称「联网控制」并带统一管理副标题', (tester) async {
@@ -302,6 +206,7 @@ void main() {
     );
     expect(find.text(_zh.networkControlTitle), findsOneWidget);
     expect(find.text(_zh.networkControlEntrySubtitle), findsOneWidget);
+    expect(_zh.networkControlEntrySubtitle, '统一管理联网功能');
     expect(find.textContaining('联网权限'), findsNothing);
   });
 }

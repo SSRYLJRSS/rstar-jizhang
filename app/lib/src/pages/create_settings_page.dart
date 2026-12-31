@@ -306,37 +306,18 @@ class _CreateSettingsPageState extends State<CreateSettingsPage> {
                 ),
                 children: <Widget>[
                   SectionHeader(s.defaultKind),
-                  AppCard(
-                    padding: const EdgeInsets.symmetric(vertical: Tokens.s12),
-                    child: SegmentedButton<int>(
-                      showSelectedIcon: false,
-                      segments: <ButtonSegment<int>>[
-                        ButtonSegment<int>(
-                          value: 0,
-                          label: Text(s.kindExpense),
-                        ),
-                        ButtonSegment<int>(value: 1, label: Text(s.kindIncome)),
-                        ButtonSegment<int>(
-                          value: 2,
-                          label: Text(s.kindTransfer),
-                        ),
-                        ButtonSegment<int>(value: 3, label: Text(s.kindLoan)),
-                      ],
-                      selected: <int>{_kind},
-                      onSelectionChanged: (values) => _saveKind(values.first),
-                    ),
+                  SegmentedButton<int>(
+                    showSelectedIcon: false,
+                    segments: <ButtonSegment<int>>[
+                      ButtonSegment<int>(value: 0, label: Text(s.kindExpense)),
+                      ButtonSegment<int>(value: 1, label: Text(s.kindIncome)),
+                      ButtonSegment<int>(value: 2, label: Text(s.kindTransfer)),
+                      ButtonSegment<int>(value: 3, label: Text(s.kindLoan)),
+                    ],
+                    selected: <int>{_kind},
+                    onSelectionChanged: (values) => _saveKind(values.first),
                   ),
                   SectionHeader(s.defaultAccount),
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: Tokens.s8),
-                    child: Text(
-                      s.defaultAccountPerBookHint,
-                      style: TextStyle(
-                        fontSize: Tokens.fontCaption,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
                   AppCard(
                     padding: EdgeInsets.zero,
                     child: RadioGroup<int>(
@@ -368,56 +349,64 @@ class _CreateSettingsPageState extends State<CreateSettingsPage> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: Tokens.s8),
+                  const SizedBox(height: Tokens.s12),
                   AppCard(
                     padding: EdgeInsets.zero,
-                    child: GroupedListTile(
-                      icon: Icons.restart_alt,
-                      title: s.createResetAmount,
-                      trailing: Switch(
-                        value: _resetAmount,
-                        onChanged: _saveReset,
-                      ),
-                      onTap: () => _saveReset(!_resetAmount),
-                    ),
-                  ),
-                  AppCard(
-                    padding: EdgeInsets.zero,
-                    child: GroupedListTile(
-                      icon: Icons.grid_view_outlined,
-                      title: s.commonCategoryCount,
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          IconButton(
-                            tooltip: s.stepDown,
-                            icon: const Icon(Icons.remove_circle_outline),
-                            onPressed: _commonCount > 4
-                                ? () => _saveCommonCount(_commonCount - 1)
-                                : null,
+                    child: Column(
+                      children: <Widget>[
+                        GroupedListTile(
+                          icon: Icons.restart_alt,
+                          title: s.createResetAmount,
+                          trailing: Switch(
+                            value: _resetAmount,
+                            onChanged: _saveReset,
                           ),
-                          ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 96),
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                s.commonCategoryCountValue(_commonCount),
-                                style: TextStyle(
-                                  fontSize: Tokens.fontLabel,
-                                  color: scheme.onSurfaceVariant,
+                          onTap: () => _saveReset(!_resetAmount),
+                        ),
+                        Divider(
+                          height: Tokens.borderWidth,
+                          thickness: Tokens.borderWidth,
+                          indent: Tokens.s16,
+                          endIndent: Tokens.s16,
+                          color: Tokens.hairlineOf(context),
+                        ),
+                        GroupedListTile(
+                          icon: Icons.grid_view_outlined,
+                          title: s.commonCategoryCount,
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              IconButton(
+                                tooltip: s.stepDown,
+                                icon: const Icon(Icons.remove_circle_outline),
+                                onPressed: _commonCount > 4
+                                    ? () => _saveCommonCount(_commonCount - 1)
+                                    : null,
+                              ),
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 96),
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    s.commonCategoryCountValue(_commonCount),
+                                    style: TextStyle(
+                                      fontSize: Tokens.fontLabel,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
                                 ),
                               ),
-                            ),
+                              IconButton(
+                                tooltip: s.stepUp,
+                                icon: const Icon(Icons.add_circle_outline),
+                                onPressed: _commonCount < 12
+                                    ? () => _saveCommonCount(_commonCount + 1)
+                                    : null,
+                              ),
+                            ],
                           ),
-                          IconButton(
-                            tooltip: s.stepUp,
-                            icon: const Icon(Icons.add_circle_outline),
-                            onPressed: _commonCount < 12
-                                ? () => _saveCommonCount(_commonCount + 1)
-                                : null,
-                          ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                   SectionHeader(s.commonRemarks),
@@ -427,21 +416,6 @@ class _CreateSettingsPageState extends State<CreateSettingsPage> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: <Widget>[
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(
-                            Tokens.s16,
-                            Tokens.s12,
-                            Tokens.s16,
-                            Tokens.s4,
-                          ),
-                          child: Text(
-                            s.commonRemarksHint,
-                            style: TextStyle(
-                              fontSize: Tokens.fontCaption,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ),
-                        Padding(
                           padding: const EdgeInsets.all(Tokens.s12),
                           child: Builder(
                             builder: (BuildContext context) {
@@ -450,7 +424,7 @@ class _CreateSettingsPageState extends State<CreateSettingsPage> {
                                 textInputAction: TextInputAction.done,
                                 onSubmitted: (_) => _addRemark(),
                                 decoration: cardInputDecoration(
-                                  label: s.addRemark,
+                                  hint: s.remarkHint,
                                 ).copyWith(isDense: true),
                               );
                               final button = FilledButton(

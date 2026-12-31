@@ -526,7 +526,6 @@ class _RecyclePageState extends State<RecyclePage> {
   @override
   Widget build(BuildContext context) {
     final s = stringsOf(context);
-    final theme = Theme.of(context);
     final d = _data;
     final currentCount = d == null ? 0 : _rowsForTab(d, _tab).length;
     final totalCount = d == null ? 0 : _totalCount(d);
@@ -627,21 +626,6 @@ class _RecyclePageState extends State<RecyclePage> {
                     ),
                     children: <Widget>[
                       _entriesCard(d, s),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(
-                          Tokens.s8,
-                          Tokens.s16,
-                          Tokens.s8,
-                          0,
-                        ),
-                        child: Text(
-                          s.recycleHint,
-                          textAlign: TextAlign.center,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
                       const SizedBox(height: Tokens.s16),
                       PillTabs(
                         items: <String>[

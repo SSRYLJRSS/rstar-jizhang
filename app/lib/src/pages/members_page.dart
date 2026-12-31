@@ -383,11 +383,16 @@ class _MembersPageState extends State<MembersPage> {
     if (member.avatarPath.isEmpty) {
       return tappable(fallback);
     }
+    final decodePx = (40 * MediaQuery.devicePixelRatioOf(context))
+        .round()
+        .clamp(1, 160);
+    ImageProvider avatarImage(String path) =>
+        ResizeImage.resizeIfNeeded(decodePx, decodePx, FileImage(File(path)));
     final cachedPath = photoAbsolutePathSync(member.avatarPath);
     if (cachedPath != null) {
       return tappable(
         CircleAvatar(
-          backgroundImage: FileImage(File(cachedPath)),
+          backgroundImage: avatarImage(cachedPath),
           onBackgroundImageError: (_, _) {},
         ),
       );
@@ -403,7 +408,7 @@ class _MembersPageState extends State<MembersPage> {
           final path = snapshot.data;
           if (path == null) return fallback;
           return CircleAvatar(
-            backgroundImage: FileImage(File(path)),
+            backgroundImage: avatarImage(path),
             onBackgroundImageError: (_, _) {},
           );
         },

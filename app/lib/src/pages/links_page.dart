@@ -220,47 +220,20 @@ class _LinksPageState extends State<LinksPage> {
             : _links == null
             ? const Center(child: CircularProgressIndicator())
             : _links!.isEmpty
-            ? ListView(
+            ? EmptyState(
                 key: const Key('linksEmptyGuide'),
-                padding: const EdgeInsets.fromLTRB(
-                  Tokens.s16,
-                  Tokens.s12,
-                  Tokens.s16,
-                  Tokens.s32,
+                message: s.noLinks,
+                illustration: Icon(
+                  Icons.link,
+                  size: Tokens.iconEmpty,
+                  color: theme.colorScheme.outline,
                 ),
-                children: <Widget>[
-                  _LinksIntroBanner(text: s.linksIntro),
-                  EmptyState(
-                    message: s.noLinks,
-                    illustration: Icon(
-                      Icons.link,
-                      size: Tokens.iconEmpty,
-                      color: theme.colorScheme.outline,
-                    ),
-                  ),
-                  AppCard(
-                    padding: const EdgeInsets.all(Tokens.s16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(s.linksStep1, style: theme.textTheme.bodyMedium),
-                        const SizedBox(height: Tokens.s8),
-                        Text(s.linksStep2, style: theme.textTheme.bodyMedium),
-                        const SizedBox(height: Tokens.s8),
-                        Text(s.linksStep3, style: theme.textTheme.bodyMedium),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: Tokens.s16),
-                  Center(
-                    child: FilledButton.icon(
-                      key: const Key('linksGoDetails'),
-                      onPressed: _goToDetails,
-                      icon: const Icon(Icons.receipt_long_outlined),
-                      label: Text(s.goToDetails),
-                    ),
-                  ),
-                ],
+                action: FilledButton.icon(
+                  key: const Key('linksGoDetails'),
+                  onPressed: _goToDetails,
+                  icon: const Icon(Icons.receipt_long_outlined),
+                  label: Text(s.goToDetails),
+                ),
               )
             : ListView.builder(
                 padding: const EdgeInsets.fromLTRB(
@@ -269,15 +242,9 @@ class _LinksPageState extends State<LinksPage> {
                   Tokens.s16,
                   Tokens.s32 * 2,
                 ),
-                itemCount: _links!.length + 1,
+                itemCount: _links!.length,
                 itemBuilder: (_, index) {
-                  if (index == 0) {
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: Tokens.s12),
-                      child: _LinksIntroBanner(text: s.linksIntro),
-                    );
-                  }
-                  final link = _links![index - 1];
+                  final link = _links![index];
                   return Padding(
                     padding: const EdgeInsets.only(bottom: Tokens.s12),
                     child: AppCard(
@@ -376,35 +343,6 @@ class _LinkNameDialogState extends State<_LinkNameDialog> {
           child: Text(s.save),
         ),
       ],
-    );
-  }
-}
-
-/// 关联页顶部轻量说明条。
-class _LinksIntroBanner extends StatelessWidget {
-  const _LinksIntroBanner({required this.text});
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final color = theme.colorScheme.onSurfaceVariant;
-    return AppCard(
-      padding: const EdgeInsets.all(Tokens.s12),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Icon(Icons.info_outline, size: Tokens.iconMd, color: color),
-          const SizedBox(width: Tokens.s8),
-          Expanded(
-            child: Text(
-              text,
-              style: theme.textTheme.bodySmall?.copyWith(color: color),
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

@@ -212,6 +212,7 @@ class ChartsPageState extends State<ChartsPage> {
   final RequestGeneration _generation = RequestGeneration();
   final ScrollController _scroll = ScrollController();
   final Map<String, ChartDto> _chartCache = <String, ChartDto>{};
+  static const int _chartCacheLimit = 24;
 
   /// 缓存代际：invalidate 后旧的在途请求不得把过期结果写回缓存。
   int _cacheEpoch = 0;
@@ -451,7 +452,12 @@ class ChartsPageState extends State<ChartsPage> {
       endMs: window.endMs,
       utcOffsetMs: _offsetMs,
     );
-    if (epoch == _cacheEpoch) _chartCache[key] = chart;
+    if (epoch == _cacheEpoch) {
+      if (_chartCache.length >= _chartCacheLimit) {
+        _chartCache.remove(_chartCache.keys.first);
+      }
+      _chartCache[key] = chart;
+    }
     return chart;
   }
 

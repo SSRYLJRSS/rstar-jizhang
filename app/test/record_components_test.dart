@@ -287,6 +287,29 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('照片区缩略图按逻辑尺寸与 DPR 限制解码宽度', (tester) async {
+    tester.view.devicePixelRatio = 2;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      _app(
+        Scaffold(
+          body: RecordMediaSection(
+            photos: const <String>['synthetic/photo.jpg'],
+            onDelete: (_) {},
+            syncPathOf: (_) => 'C:/synthetic/photo.jpg',
+            resolvePath: (_) async => 'C:/synthetic/photo.jpg',
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final image = tester.widget<Image>(find.byType(Image));
+    final resized = image.image as ResizeImage;
+    expect(resized.width, (72 * 2).round());
+    expect(resized.height, isNull);
+  });
+
   testWidgets('分类选择器：无 loadTree 时本地插入一级组与二级分类并返回选择', (tester) async {
     final hostKey = GlobalKey<_FocusHostState>();
     final createdGroups = <String>[];

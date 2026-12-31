@@ -20,7 +20,15 @@ import 'record_panel_page.dart';
 /// 次入口运行器（AOT 由 `main.dart` 的 `@pragma('vm:entry-point')` 保留）。
 void runRecordPanelMain() {
   WidgetsFlutterBinding.ensureInitialized();
+  configurePanelImageCache();
   runApp(const RecordPanelApp());
+}
+
+@visibleForTesting
+void configurePanelImageCache() {
+  final cache = PaintingBinding.instance.imageCache;
+  cache.maximumSizeBytes = 8 << 20;
+  cache.maximumSize = 40;
 }
 
 class _PanelRouteObserver extends NavigatorObserver {

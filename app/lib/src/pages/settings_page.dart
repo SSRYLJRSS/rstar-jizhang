@@ -87,21 +87,6 @@ class _SettingsPageState extends State<SettingsPage> {
                 title: s.appLanguageLabel(value),
                 onTap: () => Navigator.of(context).pop(value),
               ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                Tokens.s16,
-                Tokens.s12,
-                Tokens.s16,
-                Tokens.s8,
-              ),
-              child: Text(
-                s.settingsLanguageHint,
-                style: TextStyle(
-                  fontSize: Tokens.fontLabel,
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ),
           ],
         ),
       ),

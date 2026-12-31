@@ -98,6 +98,7 @@ android {
         // 误判支持 v7a 后缺少 libflutter/librstar_bridge 启动即崩。
         // ADR-0079 方案 A：OCR 只保留 arm64 .so，x86_64 OCR 库不进包。
         jniLibs {
+            useLegacyPackaging = true
             excludes += setOf(
                 "lib/armeabi-v7a/**",
                 "lib/x86_64/libppocrv5ncnn.so",

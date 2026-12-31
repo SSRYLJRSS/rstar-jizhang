@@ -2691,6 +2691,41 @@ void main() {
     expect(exportShortCap.exportBegins, isEmpty);
   });
 
+  testWidgets('标准账单包导出在 tempDir 完成后卸载不 setState', (tester) async {
+    final dir = Directory.systemTemp.createTempSync(
+      'rstar-ledger-export-unmount-',
+    );
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final tempDirGate = Completer<String>();
+    var tempDirCalls = 0;
+    final cap = _Capture();
+    final gateway = _gateway(
+      cap,
+      tempDir: () {
+        tempDirCalls++;
+        return tempDirGate.future;
+      },
+      freeBytes: (_) async => 0,
+      probeExport: (exportedAtMs) async =>
+          _exportProbe(exportedAtMs: exportedAtMs),
+    );
+    await _pumpPage(tester, gateway);
+    await tester.tap(find.text(zh.ioTabExport));
+    await tester.pumpAndSettle();
+    await tester.tap(_key('export_ledger_package_entry'));
+    for (var i = 0; i < 5 && tempDirCalls == 0; i++) {
+      await tester.pump();
+    }
+    expect(tempDirCalls, 1);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    tempDirGate.complete(dir.path);
+    await tester.pump();
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('导出保存失败（null/抛异常）显示保存失败，区别于取消保存', (tester) async {
     final behaviors = <Future<bool?> Function()>[
       () async => null,

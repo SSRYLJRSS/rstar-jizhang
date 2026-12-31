@@ -104,6 +104,7 @@ class RecordMediaSection extends StatelessWidget {
           final syncPath = syncPathOf(path);
           if (syncPath != null) {
             return _buildThumb(
+              context: context,
               scheme: Theme.of(context).colorScheme,
               relative: path,
               file: syncPath,
@@ -115,6 +116,7 @@ class RecordMediaSection extends StatelessWidget {
           return FutureBuilder<String>(
             future: resolvePath(path),
             builder: (context, snapshot) => _buildThumb(
+              context: context,
               scheme: Theme.of(context).colorScheme,
               relative: path,
               file: snapshot.data,
@@ -129,6 +131,7 @@ class RecordMediaSection extends StatelessWidget {
   }
 
   Widget _buildThumb({
+    required BuildContext context,
     required ColorScheme scheme,
     required String relative,
     required String? file,
@@ -163,6 +166,10 @@ class RecordMediaSection extends StatelessWidget {
                     width: thumbSize,
                     height: thumbSize,
                     fit: BoxFit.cover,
+                    cacheWidth:
+                        (thumbSize * MediaQuery.devicePixelRatioOf(context))
+                            .round()
+                            .clamp(1, 288),
                     errorBuilder: (_, _, _) => placeholder(),
                   ),
           ),

@@ -137,16 +137,6 @@ class _HomeSettingsPageState extends State<HomeSettingsPage> {
                   Tokens.s32,
                 ),
                 children: <Widget>[
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: Tokens.s8),
-                    child: Text(
-                      s.homeSettingsHint,
-                      style: TextStyle(
-                        fontSize: Tokens.fontLabel,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
                   SectionHeader(s.homeDisplaySection),
                   AppCard(
                     padding: EdgeInsets.zero,

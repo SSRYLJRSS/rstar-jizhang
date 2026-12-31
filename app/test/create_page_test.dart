@@ -24,7 +24,9 @@ import 'package:rstar_flutter/src/design/tokens.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/pages/create/create_data_source.dart';
 import 'package:rstar_flutter/src/pages/create_page.dart';
+import 'package:rstar_flutter/src/photo_store.dart';
 import 'package:rstar_flutter/src/record/model/record_models.dart';
+import 'package:rstar_flutter/src/record/widgets/record_media_section.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/widgets/date_time_wheel_picker.dart';
 
@@ -185,6 +187,8 @@ DetailDto _editDetail({
   int? timeMs,
   String remark = '旧备注',
   String address = '',
+  int photoCount = 0,
+  String imgJson = '',
 }) => DetailDto(
   bookId: 1,
   budgetExclude: false,
@@ -215,11 +219,11 @@ DetailDto _editDetail({
   countsInRegularStats: true,
   paid: true,
   dueDateMs: 0,
-  photoCount: 0,
+  photoCount: photoCount,
   address: address,
   linkId: 0,
   checked: false,
-  imgJson: '',
+  imgJson: imgJson,
 
   comboName: '',
 
@@ -869,6 +873,45 @@ void main() {
     expect(find.byKey(DualPanePicker.groupListKey), findsOneWidget);
     expect(find.byKey(DualPanePicker.itemListKey), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('照片缩略图与预览按边界约束解码宽度', (tester) async {
+    tester.view.devicePixelRatio = 2;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    debugSetPhotoPathCacheForTest('/synthetic/gen-1', generationName: 'gen-1');
+    addTearDown(resetPhotoPathCacheForTest);
+    final source = _FakeCreateDataSource(
+      editDetail: _editDetail(
+        photoCount: 1,
+        imgJson: encodePhotoPaths(const <String>['book_1/photo.jpg']),
+      ),
+    );
+    await _pumpPage(tester, source, editId: 5);
+
+    final thumb = find.descendant(
+      of: find.byType(RecordMediaSection),
+      matching: find.byType(Image),
+    );
+    expect(thumb, findsOneWidget);
+    final thumbImage = tester.widget<Image>(thumb);
+    expect((thumbImage.image as ResizeImage).width, 72 * 2);
+
+    await tester.ensureVisible(thumb);
+    await tester.pumpAndSettle();
+    final photoTap = tester.widget<GestureDetector>(
+      find.ancestor(of: thumb, matching: find.byType(GestureDetector)).first,
+    );
+    photoTap.onTap!();
+    await tester.pumpAndSettle();
+    final preview = find.descendant(
+      of: find.byType(InteractiveViewer),
+      matching: find.byType(Image),
+    );
+    expect(preview, findsOneWidget);
+    final previewImage = tester.widget<Image>(preview);
+    final resized = previewImage.image as ResizeImage;
+    expect(resized.width, 2048);
+    expect(resized.height, isNull);
   });
 
   testWidgets('转账/借贷不显示普通收支常用分类，借贷显示对方与还款日表单行', (WidgetTester tester) async {

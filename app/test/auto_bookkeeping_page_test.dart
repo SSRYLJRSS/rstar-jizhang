@@ -710,6 +710,10 @@ void main() {
     );
     // 自动记账、通知栏总开关、记账后通知、先存草稿。
     expect(find.byType(Switch), findsNWidgets(4));
+    const zh = RstarStringsZh();
+    expect(find.text(zh.autoPrivacyTitle), findsNothing);
+    expect(find.text(zh.autoPrivacyBody), findsNothing);
+    expect(find.text(zh.autoNotifySubtitle), findsNothing);
     expect(
       find.descendant(
         of: find.byKey(AutoBookkeepingView.draftsEntryKey),

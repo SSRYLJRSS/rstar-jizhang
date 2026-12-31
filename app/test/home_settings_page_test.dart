@@ -72,6 +72,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('首页设置'), findsOneWidget);
+    expect(find.text(const RstarStringsZh().homeSettingsHint), findsNothing);
     await tester.tap(find.byType(Switch));
     await tester.pumpAndSettle();
     expect(saved?.showBudget, isFalse);

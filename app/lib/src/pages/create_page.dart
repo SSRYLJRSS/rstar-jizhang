@@ -2743,6 +2743,7 @@ class _CreatePageState extends State<CreatePage> {
                   child: Image.file(
                     File(path),
                     fit: BoxFit.contain,
+                    cacheWidth: 2048,
                     errorBuilder: (_, _, _) => const Padding(
                       padding: EdgeInsets.all(Tokens.s24),
                       child: Icon(

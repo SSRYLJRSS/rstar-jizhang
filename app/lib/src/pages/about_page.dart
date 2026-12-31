@@ -395,14 +395,6 @@ class _AboutPageState extends State<AboutPage> {
                 ),
               ),
             ),
-            const SizedBox(height: Tokens.s8),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: Tokens.s4),
-              child: Text(
-                s.updateAutoCheckBoundary,
-                style: theme.textTheme.bodySmall?.copyWith(color: neutral),
-              ),
-            ),
             const SizedBox(height: Tokens.s24),
             SectionHeader(s.aboutPrivacyTitle),
             const SizedBox(height: Tokens.s8),
