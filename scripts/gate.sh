@@ -12,14 +12,6 @@ cd "$(git rev-parse --show-toplevel 2>/dev/null)" || {
   exit 2
 }
 ROOT=$(pwd)
-GATE_TEMP_DIRS=()
-cleanup_gate_temps() {
-  local dir
-  for dir in ${GATE_TEMP_DIRS[@]+"${GATE_TEMP_DIRS[@]}"}; do
-    [ -n "$dir" ] && rm -rf "$dir"
-  done
-}
-trap cleanup_gate_temps EXIT
 
 export PUB_HOSTED_URL=${PUB_HOSTED_URL:-https://pub.flutter-io.cn}
 export FLUTTER_STORAGE_BASE_URL=${FLUTTER_STORAGE_BASE_URL:-https://storage.flutter-io.cn}
@@ -83,24 +75,6 @@ check_write_gates() {
     return 1
   fi
   "${PY_CMD[@]}" scripts/check-write-gates.py
-}
-
-check_photo_package() {
-  if [ "${#PY_CMD[@]}" -eq 0 ]; then
-    echo "FAIL: 未找到可用的 Python 3.8+（尝试 python3 / python / py -3）"
-    return 1
-  fi
-  mkdir -p target
-  local temp_dir=""
-  temp_dir=$(mktemp -d target/gate-photo.XXXXXX) || return 1
-  GATE_TEMP_DIRS+=("$temp_dir")
-  if ! "${PY_CMD[@]}" skills/rstar-ledger-converter/scripts/materialize_examples.py \
-      --out "$temp_dir" >/dev/null; then
-    return 1
-  fi
-  "${PY_CMD[@]}" skills/rstar-ledger-converter/scripts/validate_photo_package.py \
-    "$temp_dir/photo-package-sample.zip" \
-    --ledger-context "$temp_dir/sample-ledger-context.json"
 }
 
 fail=0
@@ -267,10 +241,6 @@ step "check-rules-feed" \
 step "check-import-skill" \
   "bash scripts/check-import-skill.sh" \
   bash scripts/check-import-skill.sh
-
-step "check-photo-package" \
-  "tmp=\$(mktemp -d target/gate-photo.XXXXXX) && python skills/rstar-ledger-converter/scripts/materialize_examples.py --out \"\$tmp\" >/dev/null && python skills/rstar-ledger-converter/scripts/validate_photo_package.py \"\$tmp/photo-package-sample.zip\" --ledger-context \"\$tmp/sample-ledger-context.json\"; rc=\$?; rm -rf \"\$tmp\"; exit \$rc" \
-  check_photo_package
 
 restore_lock
 

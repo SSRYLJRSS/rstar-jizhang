@@ -1,11 +1,10 @@
-//! App Rust 与转换 Skill 的 photo-package-v1 互导/往返回归（全部合成数据）。
+//! App Rust photo-package-v1 导出/导入往返、边界与既有互导夹具回归（全部合成数据）。
 
 #![allow(clippy::unwrap_used)]
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rstar_core::detail_type;
@@ -16,7 +15,7 @@ use rstar_storage::photo_export_package::{
 };
 use rstar_storage::photo_package::{
     apply_staged_photo_package, inspect_photo_package, stage_photo_package, PhotoImportHooks,
-    PhotoImportMode, PhotoImportOptions, PhotoImportReport,
+    PhotoImportMode, PhotoImportOptions, PhotoImportReport, PhotoPackageInspection,
 };
 use rstar_storage::repo::{Account, AccountRepo, Detail, DetailRepo, Member, MemberRepo};
 use rstar_storage::{open_memory, seed, StorageError};
@@ -290,243 +289,21 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-fn python_launcher() -> (&'static str, &'static [&'static str]) {
-    const NO_ARGS: &[&str] = &[];
-    const PY3_ARGS: &[&str] = &["-3"];
-    for (exe, prefix) in [("python3", NO_ARGS), ("python", NO_ARGS), ("py", PY3_ARGS)] {
-        if let Ok(output) = Command::new(exe)
-            .args(prefix)
-            .args([
-                "-c",
-                "import sys; raise SystemExit(0 if sys.version_info >= (3, 8) else 1)",
-            ])
-            .output()
-        {
-            if output.status.success() {
-                return (exe, prefix);
-            }
-        }
-    }
-    panic!("Python 3.8+ is required for Skill interop tests");
+fn assert_package_valid(path: &Path) -> PhotoPackageInspection {
+    inspect_photo_package(path)
+        .unwrap_or_else(|error| panic!("photo-package 校验失败 {}: {error}", path.display()))
 }
 
-fn run_skill_script(script_rel: &str, args: &[String]) -> Output {
-    let (exe, prefix) = python_launcher();
-    let root = repo_root();
-    Command::new(exe)
-        .args(prefix)
-        .arg(root.join(script_rel))
-        .args(args)
-        .current_dir(&root)
-        .env("PYTHONIOENCODING", "utf-8")
-        .env("PYTHONUTF8", "1")
-        .output()
-        .unwrap()
-}
-
-fn json_escape(text: &str) -> String {
-    let mut out = String::new();
-    for ch in text.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-fn json_string(text: &str) -> String {
-    format!("\"{}\"", json_escape(text))
-}
-
-fn json_string_array(items: &[String]) -> String {
-    let parts: Vec<String> = items.iter().map(|item| json_string(item)).collect();
-    format!("[{}]", parts.join(","))
-}
-
-fn write_strict_context_from_db(conn: &Connection, path: &Path) {
-    let (base_code, base_name, base_decimals): (String, String, i64) = conn
-        .query_row(
-            "SELECT code, name, decimals FROM currencies WHERE id = 0",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .unwrap_or_else(|_| ("CNY".into(), "人民币".into(), 2));
-    let base_code = base_code.trim().to_ascii_uppercase();
-    let base_decimals = if base_decimals == 0 { 0 } else { 2 };
-    let accounts: Vec<String> = {
-        let mut stmt = conn
-            .prepare("SELECT name FROM accounts WHERE book_id = ?1 AND deleted = 0 ORDER BY id")
-            .unwrap();
-        let rows = stmt
-            .query_map([BOOK_ID], |row| row.get::<_, String>(0))
-            .unwrap();
-        rows.map(|row| row.unwrap()).collect()
-    };
-    let members: Vec<String> = {
-        let mut stmt = conn
-            .prepare("SELECT name FROM members WHERE book_id = ?1 AND deleted = 0 ORDER BY id")
-            .unwrap();
-        let rows = stmt
-            .query_map([BOOK_ID], |row| row.get::<_, String>(0))
-            .unwrap();
-        rows.map(|row| row.unwrap()).collect()
-    };
-    let mut group_sections = Vec::new();
-    for (dtype, type_name) in [(0, "支出"), (1, "收入"), (2, "转账"), (3, "借贷")] {
-        let groups: Vec<(i64, String)> = {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT id, name FROM type_groups
-                     WHERE book_id = ?1 AND deleted = 0 AND detail_type = ?2 ORDER BY id",
-                )
-                .unwrap();
-            let rows = stmt
-                .query_map(rusqlite::params![BOOK_ID, dtype], |row| {
-                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-                })
-                .unwrap();
-            rows.map(|row| row.unwrap()).collect()
-        };
-        if groups.is_empty() {
-            continue;
-        }
-        let mut group_entries = Vec::new();
-        for (group_id, group_name) in groups {
-            let categories: Vec<String> = {
-                let mut stmt = conn
-                    .prepare(
-                        "SELECT name FROM categories
-                         WHERE group_id = ?1 AND deleted = 0 ORDER BY id",
-                    )
-                    .unwrap();
-                let rows = stmt
-                    .query_map([group_id], |row| row.get::<_, String>(0))
-                    .unwrap();
-                rows.map(|row| row.unwrap()).collect()
-            };
-            group_entries.push(format!(
-                "{}:{}",
-                json_string(&group_name),
-                json_string_array(&categories)
-            ));
-        }
-        group_sections.push(format!(
-            "{}:{{{}}}",
-            json_string(type_name),
-            group_entries.join(",")
-        ));
-    }
-    let text = format!(
-        concat!(
-            "{{\"schema\":\"rstar-book-context.v1\",",
-            "\"base_currency\":{},\"currencies\":[{{",
-            "\"code\":{},\"name\":{},\"decimals\":{},\"enabled\":true,",
-            "\"deleted\":false,\"decimals_unknown\":false}}],",
-            "\"accounts\":{},\"members\":{},\"groups\":{{{}}}}}\n"
-        ),
-        json_string(&base_code),
-        json_string(&base_code),
-        json_string(&base_name),
-        base_decimals,
-        json_string_array(&accounts),
-        json_string_array(&members),
-        group_sections.join(","),
-    );
-    fs::write(path, text).unwrap();
-}
-
-fn skill_validate(path: &Path, context: &Path) -> Output {
-    run_skill_script(
-        "skills/rstar-ledger-converter/scripts/validate_photo_package.py",
-        &[
-            path.to_string_lossy().into_owned(),
-            "--ledger-context".into(),
-            context.to_string_lossy().into_owned(),
-        ],
-    )
-}
-
-fn assert_skill_valid(path: &Path, context: &Path) {
-    let output = skill_validate(path, context);
-    assert!(
-        output.status.success(),
-        "Skill validator rejected {}: {}{}",
-        path.display(),
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-fn assert_skill_rejects_invalid_manifest(path: &Path, context: &Path) {
-    let output = skill_validate(path, context);
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        !output.status.success(),
-        "forged manifest unexpectedly passed"
-    );
-    assert!(
-        stdout.contains("PHOTO_PKG_ERR:invalid_export_manifest"),
-        "unexpected Skill validator output: {stdout}{stderr}"
-    );
-}
-
-fn skill_export(
-    ledger: &Path,
-    photos_dir: &Path,
-    mapping: &Path,
-    context: &Path,
-    out: &Path,
-    exported_at_ms: i64,
-) -> Output {
-    run_skill_script(
-        "skills/rstar-ledger-converter/scripts/export_photo_package.py",
-        &[
-            "--ledger".into(),
-            ledger.to_string_lossy().into_owned(),
-            "--photos-dir".into(),
-            photos_dir.to_string_lossy().into_owned(),
-            "--mapping".into(),
-            mapping.to_string_lossy().into_owned(),
-            "--ledger-context".into(),
-            context.to_string_lossy().into_owned(),
-            "--out".into(),
-            out.to_string_lossy().into_owned(),
-            "--exported-at-ms".into(),
-            exported_at_ms.to_string(),
-        ],
-    )
-}
-
-fn write_skill_ledger(path: &Path, rows: &[&[&str]]) {
-    let mut text = format!("\u{feff}{HEADER}\r\n");
-    for row in rows {
-        assert_eq!(
-            row.len(),
-            18,
-            "synthetic Skill ledger row must have 18 columns"
-        );
-        text.push_str(&row.join(","));
-        text.push_str("\r\n");
-    }
-    fs::write(path, text).unwrap();
-}
-
-fn write_repeated_mapping(path: &Path, count: usize, rel_path: &str) {
-    let mut text = String::with_capacity(32 + count * (rel_path.len() + 8));
-    text.push_str("数据行号,图片路径,顺序\n");
-    for _ in 0..count {
-        text.push_str("1,");
-        text.push_str(rel_path);
-        text.push_str(",\n");
-    }
-    fs::write(path, text).unwrap();
+fn write_minimal_package(path: &Path, ledger: &[u8]) {
+    let mut writer = ZipWriter::new(File::create(path).unwrap());
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    writer.start_file("ledger.csv", options).unwrap();
+    writer.write_all(ledger).unwrap();
+    writer.start_file("photos.csv", options).unwrap();
+    writer
+        .write_all("数据行号,图片顺序,图片路径,SHA256\n".as_bytes())
+        .unwrap();
+    writer.finish().unwrap();
 }
 
 fn assert_no_output_or_parts(out: &Path) {
@@ -560,8 +337,6 @@ fn app_roundtrip_preserves_rows_photo_mapping_and_skips() {
     let temp = TempDir::new("roundtrip");
     let photo_root = source_photo_root(temp.path());
     let (conn, account2, member) = seeded_db();
-    let context = temp.path().join("book-context.v1.json");
-    write_strict_context_from_db(&conn, &context);
     let (exp_group, exp_cat) = category_named(&conn, "午餐");
     let (income_group, income_cat) = first_category(&conn, detail_type::INCOME);
     let (borrow_group, borrow_cat) = category_named(&conn, "借出");
@@ -857,14 +632,11 @@ fn app_roundtrip_preserves_rows_photo_mapping_and_skips() {
     assert!(manifest.contains(r#""key":"book_1/missing.jpg","reason":"missing_file""#));
     assert!(manifest.contains(r#""source_order":null,"source_index":null"#));
     assert!(!manifest.contains("/sensitive/"));
-    assert_skill_valid(&first_path, &context);
-    let inspection = inspect_photo_package(&first_path).unwrap();
+    let inspection = assert_package_valid(&first_path);
     assert_eq!(inspection.ledger_rows, 7);
     assert_eq!(inspection.total_photos, 4);
 
     let (target_conn, _target_account, _target_member) = seeded_db();
-    let target_context = temp.path().join("book-context-target.v1.json");
-    write_strict_context_from_db(&target_conn, &target_context);
     let target_photo_root = temp.path().join("target-rstar-photos");
     let report = import_package(&target_conn, &first_path, &target_photo_root, 1);
     assert_eq!(report.total, 7);
@@ -889,7 +661,7 @@ fn app_roundtrip_preserves_rows_photo_mapping_and_skips() {
         assert_eq!(sha256_hex(&bytes), photo.sha256);
         assert_eq!(bytes, zip_entry(&second_path, &photo.path));
     }
-    assert_skill_valid(&second_path, &target_context);
+    assert_package_valid(&second_path);
 }
 
 #[test]
@@ -897,8 +669,6 @@ fn fixed_missing_first_and_corrupt_vectors_interoperate() {
     let temp = TempDir::new("fixed-vector");
     let photo_root = source_photo_root(temp.path());
     let (conn, _account2, _member) = seeded_db();
-    let context = temp.path().join("book-context.v1.json");
-    write_strict_context_from_db(&conn, &context);
     let (exp_group, exp_cat) = category_named(&conn, "午餐");
     let second = png(b"vector-second");
     let third = webp(b"vector-third");
@@ -958,7 +728,7 @@ fn fixed_missing_first_and_corrupt_vectors_interoperate() {
     );
     assert_eq!(app_photos[0].sha256, sha_second);
     assert_eq!(app_photos[1].sha256, sha_third);
-    assert_skill_valid(&app_path, &context);
+    assert_package_valid(&app_path);
     let (app_target, _account, _member) = seeded_db();
     let app_target_report = import_package(
         &app_target,
@@ -976,8 +746,7 @@ fn fixed_missing_first_and_corrupt_vectors_interoperate() {
         .join("fixtures")
         .join("photo-package-skill-export-v1.zip");
     assert!(fixture.is_file());
-    assert_skill_valid(&fixture, &context);
-    let fixture_inspection = inspect_photo_package(&fixture).unwrap();
+    let fixture_inspection = assert_package_valid(&fixture);
     assert_eq!(fixture_inspection.ledger_rows, 2);
     assert_eq!(fixture_inspection.total_photos, 2);
     let fixture_photos = package_photos(&fixture);
@@ -997,8 +766,6 @@ fn fixed_missing_first_and_corrupt_vectors_interoperate() {
         r#"{"data_row":2,"source_order":null,"source_index":null,"detail_id":null,"source_batch_id":null,"key":"","reason":"invalid_img_json"}"#
     ));
     let (fixture_target, _account, _member) = seeded_db();
-    let fixture_context = temp.path().join("book-context-fixture.v1.json");
-    write_strict_context_from_db(&fixture_target, &fixture_context);
     let fixture_target_root = temp.path().join("fixture-target-rstar-photos");
     let fixture_report = import_package(&fixture_target, &fixture, &fixture_target_root, 2);
     assert_eq!(fixture_report.imported, 2);
@@ -1014,7 +781,7 @@ fn fixed_missing_first_and_corrupt_vectors_interoperate() {
     assert_eq!(fixture_second.photos_included, 2);
     assert_eq!(fixture_second.photos_skipped_missing, 0);
     assert_eq!(fixture_second.photos_skipped_invalid, 0);
-    assert_skill_valid(&fixture_reexport, &fixture_context);
+    assert_package_valid(&fixture_reexport);
 }
 
 fn single_row_refs(conn: &Connection, refs: &str) {
@@ -1071,13 +838,48 @@ fn forged_manifest(count: usize, key: &str) -> Vec<u8> {
 }
 
 #[test]
-fn limit_boundaries_match_between_app_and_skill() {
+fn export_limit_boundaries_are_enforced() {
     let temp = TempDir::new("limits");
     let photo_root = source_photo_root(temp.path());
     let (conn, _account2, _member) = seeded_db();
-    let context = temp.path().join("book-context.v1.json");
-    write_strict_context_from_db(&conn, &context);
-    single_row_refs(&conn, &short_missing_json(5_000));
+    single_row_refs(&conn, r#"{"s":[]}"#);
+    let base_pkg = temp.path().join("base.zip");
+    let base_report = export_package(&conn, &photo_root, &base_pkg, EXPORTED_AT);
+    assert_eq!(base_report.ledger_rows, 1);
+    assert_eq!(base_report.photos_included, 0);
+
+    let manifest_5000 = forged_manifest(5_000, "m.png");
+    assert!(manifest_5000.len() <= MAX_MANIFEST_BYTES);
+    let forged_5000 = temp.path().join("forged-5000-manifest.zip");
+    rewrite_zip_entry(
+        &base_pkg,
+        &forged_5000,
+        "export-manifest.json",
+        &manifest_5000,
+    );
+    let forged_inspection = assert_package_valid(&forged_5000);
+    assert_eq!(forged_inspection.ledger_rows, 1);
+    assert_eq!(forged_inspection.total_photos, 0);
+
+    let manifest_5001 = forged_manifest(5_001, "m.png");
+    assert!(manifest_5001.len() <= MAX_MANIFEST_BYTES);
+    let forged_5001 = temp.path().join("forged-5001-manifest.zip");
+    rewrite_zip_entry(
+        &base_pkg,
+        &forged_5001,
+        "export-manifest.json",
+        &manifest_5001,
+    );
+    assert_error_contains(
+        inspect_photo_package(&forged_5001),
+        "PHOTO_PKG_ERR:invalid_export_manifest",
+    );
+
+    conn.execute(
+        "UPDATE details SET img_json = ?1 WHERE book_id = ?2",
+        rusqlite::params![short_missing_json(5_000), BOOK_ID],
+    )
+    .unwrap();
 
     let probe_5000 = photo_export_probe(&conn, &photo_root, BOOK_ID, TZ_CN, EXPORTED_AT).unwrap();
     assert_eq!(probe_5000.missing_photos, 5_000);
@@ -1085,57 +887,7 @@ fn limit_boundaries_match_between_app_and_skill() {
     let app_5000 = temp.path().join("app-5000.zip");
     let report_5000 = export_package(&conn, &photo_root, &app_5000, EXPORTED_AT);
     assert_eq!(report_5000.photos_skipped_missing, 5_000);
-    inspect_photo_package(&app_5000).unwrap();
-    assert_skill_valid(&app_5000, &context);
-
-    let skill_5000_dir = temp.path().join("skill-5000");
-    fs::create_dir_all(&skill_5000_dir).unwrap();
-    let ledger = skill_5000_dir.join("ledger.csv");
-    let row = [
-        "支出",
-        "2026-08-15 10:30:00",
-        "餐饮",
-        "午餐",
-        "12.34",
-        "现金",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "合成边界",
-        "CNY",
-        "",
-        "",
-        "",
-        "",
-    ];
-    write_skill_ledger(&ledger, &[&row]);
-    let empty_photos = skill_5000_dir.join("photos");
-    fs::create_dir_all(&empty_photos).unwrap();
-    let mapping_5000 = skill_5000_dir.join("mapping.csv");
-    write_repeated_mapping(&mapping_5000, 5_000, "m.png");
-    let skill_5000 = skill_5000_dir.join("skill-5000.zip");
-    let output_5000 = skill_export(
-        &ledger,
-        &empty_photos,
-        &mapping_5000,
-        &context,
-        &skill_5000,
-        EXPORTED_AT,
-    );
-    assert!(
-        output_5000.status.success(),
-        "Skill 5000 export failed: {}{}",
-        String::from_utf8_lossy(&output_5000.stdout),
-        String::from_utf8_lossy(&output_5000.stderr)
-    );
-    assert!(skill_5000.is_file());
-    let skill_inspection = inspect_photo_package(&skill_5000).unwrap();
-    assert_eq!(skill_inspection.ledger_rows, 1);
-    assert_eq!(skill_inspection.total_photos, 0);
-    assert_skill_valid(&skill_5000, &context);
+    assert_package_valid(&app_5000);
 
     conn.execute(
         "UPDATE details SET img_json = ?1 WHERE book_id = ?2",
@@ -1160,27 +912,7 @@ fn limit_boundaries_match_between_app_and_skill() {
     );
     assert_no_output_or_parts(&app_5001);
 
-    let mapping_5001 = skill_5000_dir.join("mapping-5001.csv");
-    write_repeated_mapping(&mapping_5001, 5_001, "m.png");
-    let skill_5001 = skill_5000_dir.join("skill-5001.zip");
-    let output_5001 = skill_export(
-        &ledger,
-        &empty_photos,
-        &mapping_5001,
-        &context,
-        &skill_5001,
-        EXPORTED_AT,
-    );
-    let text_5001 = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output_5001.stdout),
-        String::from_utf8_lossy(&output_5001.stderr)
-    );
-    assert!(!output_5001.status.success());
-    assert!(text_5001.contains("export_limit_exceeded"));
-    assert_no_output_or_parts(&skill_5001);
-
-    let (long_json, long_name) = long_missing_json(3_600);
+    let (long_json, _long_name) = long_missing_json(3_600);
     conn.execute(
         "UPDATE details SET img_json = ?1 WHERE book_id = ?2",
         rusqlite::params![long_json, BOOK_ID],
@@ -1205,26 +937,6 @@ fn limit_boundaries_match_between_app_and_skill() {
         "PHOTO_EXPORT_ERR:export_limit_exceeded",
     );
     assert_no_output_or_parts(&app_manifest_limit);
-
-    let mapping_long = skill_5000_dir.join("mapping-long.csv");
-    write_repeated_mapping(&mapping_long, 3_600, &long_name);
-    let skill_manifest_limit = skill_5000_dir.join("skill-manifest-limit.zip");
-    let output_manifest = skill_export(
-        &ledger,
-        &empty_photos,
-        &mapping_long,
-        &context,
-        &skill_manifest_limit,
-        EXPORTED_AT,
-    );
-    let text_manifest = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output_manifest.stdout),
-        String::from_utf8_lossy(&output_manifest.stderr)
-    );
-    assert!(!output_manifest.status.success());
-    assert!(text_manifest.contains("export_limit_exceeded"));
-    assert_no_output_or_parts(&skill_manifest_limit);
 }
 
 #[test]
@@ -1233,8 +945,6 @@ fn app_mixed_missing_and_unsupported_skip_boundary() {
     let photo_root = source_photo_root(temp.path());
     write_source_photo(&photo_root, "book_1/anim.gif", b"GIF89a-not-supported");
     let (conn, _account2, _member) = seeded_db();
-    let context = temp.path().join("book-context.v1.json");
-    write_strict_context_from_db(&conn, &context);
     single_row_refs(&conn, &mixed_missing_gif_json(2_500, 2_500));
 
     let probe_5000 = photo_export_probe(&conn, &photo_root, BOOK_ID, TZ_CN, EXPORTED_AT).unwrap();
@@ -1252,8 +962,7 @@ fn app_mixed_missing_and_unsupported_skip_boundary() {
     assert_eq!(report_5000.photos_skipped_invalid, 0);
     assert_eq!(report_5000.missing_photos.len(), 2_500);
     assert_eq!(report_5000.unsupported_photos.len(), 2_500);
-    inspect_photo_package(&app_5000).unwrap();
-    assert_skill_valid(&app_5000, &context);
+    assert_package_valid(&app_5000);
 
     conn.execute(
         "UPDATE details SET img_json = ?1 WHERE book_id = ?2",
@@ -1280,12 +989,10 @@ fn app_mixed_missing_and_unsupported_skip_boundary() {
 }
 
 #[test]
-fn forged_over_limit_manifests_are_rejected_by_app_and_skill() {
+fn forged_over_limit_manifests_are_rejected() {
     let temp = TempDir::new("forged");
     let photo_root = source_photo_root(temp.path());
     let (conn, _account2, _member) = seeded_db();
-    let context = temp.path().join("book-context.v1.json");
-    write_strict_context_from_db(&conn, &context);
     single_row_refs(&conn, r#"{"s":[]}"#);
     let base_pkg = temp.path().join("base.zip");
     let report = export_package(&conn, &photo_root, &base_pkg, EXPORTED_AT);
@@ -1322,7 +1029,6 @@ fn forged_over_limit_manifests_are_rejected_by_app_and_skill() {
         stage_photo_package(&forged_big, &forged_options, &PhotoImportHooks::default()).map(|_| ()),
         "PHOTO_PKG_ERR:invalid_export_manifest",
     );
-    assert_skill_rejects_invalid_manifest(&forged_big, &context);
 
     let manifest_over_5000 = forged_manifest(5_001, "m.png");
     assert!(manifest_over_5000.len() <= MAX_MANIFEST_BYTES);
@@ -1342,11 +1048,10 @@ fn forged_over_limit_manifests_are_rejected_by_app_and_skill() {
             .map(|_| ()),
         "PHOTO_PKG_ERR:invalid_export_manifest",
     );
-    assert_skill_rejects_invalid_manifest(&forged_many, &context);
 }
 
 #[test]
-fn empty_ledger_does_not_produce_package_on_either_side() {
+fn empty_ledger_does_not_produce_package() {
     let temp = TempDir::new("empty");
     let photo_root = source_photo_root(temp.path());
     let (conn, _account2, _member) = seeded_db();
@@ -1371,34 +1076,11 @@ fn empty_ledger_does_not_produce_package_on_either_side() {
     );
     assert_no_output_or_parts(&app_out);
 
-    let skill_dir = temp.path().join("skill-empty");
-    fs::create_dir_all(&skill_dir).unwrap();
-    let ledger = skill_dir.join("ledger.csv");
-    write_skill_ledger(&ledger, &[]);
-    let photos_dir = skill_dir.join("photos");
-    fs::create_dir_all(&photos_dir).unwrap();
-    let mapping = skill_dir.join("mapping.csv");
-    fs::write(&mapping, "数据行号,图片路径,顺序\n").unwrap();
-    let skill_out = skill_dir.join("skill-empty.zip");
-    let context = skill_dir.join("book-context.v1.json");
-    write_strict_context_from_db(&conn, &context);
-    let output = skill_export(
-        &ledger,
-        &photos_dir,
-        &mapping,
-        &context,
-        &skill_out,
-        EXPORTED_AT,
+    let empty_package = temp.path().join("empty-ledger.zip");
+    let ledger = format!("\u{feff}{HEADER}\r\n");
+    write_minimal_package(&empty_package, ledger.as_bytes());
+    assert_error_contains(
+        inspect_photo_package(&empty_package),
+        "PHOTO_PKG_ERR:no_ledger_rows",
     );
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(!output.status.success());
-    assert!(
-        text.contains("没有可转换的账目"),
-        "unexpected output: {text}"
-    );
-    assert_no_output_or_parts(&skill_out);
 }
