@@ -6015,6 +6015,105 @@ abstract class RstarStrings {
   /// 未确认明文风险而拒绝上传时的提示。
   String get cloudPlainUploadAckRequired;
 
+  /// WebDAV 地址非法。
+  String get webdavErrorInvalidEndpoint;
+
+  /// WebDAV 仅支持 HTTPS。
+  String get webdavErrorInsecureEndpoint;
+
+  /// WebDAV 用户名/应用密码无效。
+  String get webdavErrorInvalidCredentials;
+
+  /// WebDAV 登录失败。
+  String get webdavErrorAuthFailed;
+
+  /// WebDAV 拒绝访问。
+  String get webdavErrorForbidden;
+
+  /// WebDAV 文件不存在。
+  String get webdavErrorNotFound;
+
+  /// WebDAV 服务器证书指纹未信任。
+  String get webdavErrorCertUntrusted;
+
+  /// WebDAV 服务器证书指纹已轮换。
+  String get webdavErrorCertRotated;
+
+  /// WebDAV 服务器证书已过期。
+  String get webdavErrorCertExpired;
+
+  /// WebDAV 服务器证书尚未生效。
+  String get webdavErrorCertNotYetValid;
+
+  /// WebDAV 证书指纹格式非法。
+  String get webdavErrorCertInvalid;
+
+  /// WebDAV 跨源重定向被拒绝。
+  String get webdavErrorCrossOriginRedirect;
+
+  /// WebDAV HTTPS→HTTP 降级重定向被拒绝。
+  String get webdavErrorInsecureRedirect;
+
+  /// WebDAV 重定向超过上限。
+  String get webdavErrorTooManyRedirects;
+
+  /// WebDAV 建连超时。
+  String get webdavErrorConnectTimeout;
+
+  /// WebDAV 数据流空闲超时。
+  String get webdavErrorIdleTimeout;
+
+  /// WebDAV 网络异常。
+  String get webdavErrorNetwork;
+
+  /// WebDAV TLS 握手失败。
+  String get webdavErrorTlsFailed;
+
+  /// WebDAV PROPFIND 响应超过 4 MiB。
+  String get webdavErrorPropfindTooLarge;
+
+  /// WebDAV XML 响应无法解析。
+  String get webdavErrorInvalidXml;
+
+  /// WebDAV 目标已存在。
+  String get webdavErrorConflict;
+
+  /// WebDAV 服务器限流/繁忙。
+  String get webdavErrorThrottled;
+
+  /// WebDAV Range 断点无效。
+  String get webdavErrorRange;
+
+  /// WebDAV 写入/下载校验失败。
+  String get webdavErrorVerifyFailed;
+
+  /// WebDAV HTTP 请求失败。
+  String get webdavErrorHttp;
+
+  /// WebDAV 服务器不支持所需操作。
+  String get webdavErrorUnsupported;
+
+  /// WebDAV 凭据槽暂时不可用。
+  String get webdavErrorCredentialUnavailable;
+
+  /// WebDAV 凭据无法读取。
+  String get webdavErrorCredentialInvalid;
+
+  /// WebDAV 凭据/指纹保存失败。
+  String get webdavErrorCredentialSaveFailed;
+
+  /// WebDAV 响应不符合协议。
+  String get webdavErrorProtocol;
+
+  /// 确认更新 WebDAV 自签证书指纹（UI 入口文案）。
+  String get webdavCertificateConfirmUpdate;
+
+  /// WebDAV 预设：坚果云。
+  String get webdavPresetNutstore;
+
+  /// WebDAV 预设：自定义。
+  String get webdavPresetCustom;
+
   /// v5 选域弹窗标题。
   String get rstarSelectDomainsTitle;
 
@@ -11905,6 +12004,73 @@ class RstarStringsZh extends RstarStrings {
       '未设置备份口令：自动上传已跳过，请先设置备份口令或手动确认明文上传';
   @override
   String get cloudPlainUploadAckRequired => '未确认明文上传风险，已取消上传';
+  @override
+  String get webdavErrorInvalidEndpoint => 'WebDAV 地址无效，请填写 HTTPS 地址。';
+  @override
+  String get webdavErrorInsecureEndpoint => 'WebDAV 仅支持 HTTPS，请改用 HTTPS 地址。';
+  @override
+  String get webdavErrorInvalidCredentials => 'WebDAV 用户名或应用密码无效。';
+  @override
+  String get webdavErrorAuthFailed => 'WebDAV 登录失败，请检查用户名与应用密码。';
+  @override
+  String get webdavErrorForbidden => 'WebDAV 服务器拒绝访问该目录。';
+  @override
+  String get webdavErrorNotFound => 'WebDAV 文件不存在或已被删除。';
+  @override
+  String get webdavErrorCertUntrusted => 'WebDAV 服务器证书指纹尚未信任，请确认更新指纹后再连接。';
+  @override
+  String get webdavErrorCertRotated =>
+      'WebDAV 服务器证书已轮换，指纹与已保存的不一致；请确认更新指纹后再连接。';
+  @override
+  String get webdavErrorCertExpired => 'WebDAV 服务器证书已过期，已阻止连接。';
+  @override
+  String get webdavErrorCertNotYetValid => 'WebDAV 服务器证书尚未生效，已阻止连接。';
+  @override
+  String get webdavErrorCertInvalid => 'WebDAV 证书指纹无效，无法建立安全连接。';
+  @override
+  String get webdavErrorCrossOriginRedirect => '已阻止 WebDAV 跨源重定向。';
+  @override
+  String get webdavErrorInsecureRedirect => '已阻止 WebDAV HTTPS 降级到 HTTP 的重定向。';
+  @override
+  String get webdavErrorTooManyRedirects => 'WebDAV 重定向次数过多，已中止。';
+  @override
+  String get webdavErrorConnectTimeout => '连接 WebDAV 服务器超时，请检查网络后重试。';
+  @override
+  String get webdavErrorIdleTimeout => 'WebDAV 传输长时间无数据，已超时中止。';
+  @override
+  String get webdavErrorNetwork => 'WebDAV 网络异常，请检查网络后重试。';
+  @override
+  String get webdavErrorTlsFailed => 'WebDAV 安全连接失败，请检查证书或网络。';
+  @override
+  String get webdavErrorPropfindTooLarge => 'WebDAV 目录列表响应过大，已拒绝。';
+  @override
+  String get webdavErrorInvalidXml => 'WebDAV 服务器返回了无法解析的目录响应。';
+  @override
+  String get webdavErrorConflict => 'WebDAV 目标文件已存在，未覆盖。';
+  @override
+  String get webdavErrorThrottled => 'WebDAV 服务器繁忙，请稍后重试。';
+  @override
+  String get webdavErrorRange => 'WebDAV 断点续传范围无效。';
+  @override
+  String get webdavErrorVerifyFailed => 'WebDAV 写入或下载校验失败。';
+  @override
+  String get webdavErrorHttp => 'WebDAV 请求失败。';
+  @override
+  String get webdavErrorUnsupported => '此 WebDAV 服务器不支持所需操作。';
+  @override
+  String get webdavErrorCredentialUnavailable => 'WebDAV 凭据暂时不可用，请稍后重试。';
+  @override
+  String get webdavErrorCredentialInvalid => 'WebDAV 凭据无法读取，请重新配置。';
+  @override
+  String get webdavErrorCredentialSaveFailed => '保存 WebDAV 凭据或证书指纹失败。';
+  @override
+  String get webdavErrorProtocol => 'WebDAV 响应不符合协议。';
+  @override
+  String get webdavCertificateConfirmUpdate => '确认更新指纹';
+  @override
+  String get webdavPresetNutstore => '坚果云';
+  @override
+  String get webdavPresetCustom => '自定义 WebDAV';
   @override
   String get rstarSelectDomainsTitle => '选择要恢复的内容';
   @override
@@ -18247,6 +18413,100 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get cloudPlainUploadAckRequired =>
       'Plaintext upload risk not acknowledged; upload cancelled';
+  @override
+  String get webdavErrorInvalidEndpoint =>
+      'Invalid WebDAV address. Enter an HTTPS URL.';
+  @override
+  String get webdavErrorInsecureEndpoint =>
+      'WebDAV supports HTTPS only. Use an HTTPS URL.';
+  @override
+  String get webdavErrorInvalidCredentials =>
+      'Invalid WebDAV username or app password.';
+  @override
+  String get webdavErrorAuthFailed =>
+      'WebDAV sign-in failed. Check the username and app password.';
+  @override
+  String get webdavErrorForbidden =>
+      'The WebDAV server denied access to this folder.';
+  @override
+  String get webdavErrorNotFound =>
+      'The WebDAV file is missing or was deleted.';
+  @override
+  String get webdavErrorCertUntrusted =>
+      'The WebDAV server certificate fingerprint is not trusted. Confirm the new fingerprint before connecting.';
+  @override
+  String get webdavErrorCertRotated =>
+      'The WebDAV server certificate has changed and no longer matches the saved fingerprint. Confirm the new fingerprint before connecting.';
+  @override
+  String get webdavErrorCertExpired =>
+      'The WebDAV server certificate has expired; the connection was blocked.';
+  @override
+  String get webdavErrorCertNotYetValid =>
+      'The WebDAV server certificate is not valid yet; the connection was blocked.';
+  @override
+  String get webdavErrorCertInvalid =>
+      'The WebDAV certificate fingerprint is invalid; a secure connection cannot be made.';
+  @override
+  String get webdavErrorCrossOriginRedirect =>
+      'Blocked a cross-origin WebDAV redirect.';
+  @override
+  String get webdavErrorInsecureRedirect =>
+      'Blocked a WebDAV redirect from HTTPS to HTTP.';
+  @override
+  String get webdavErrorTooManyRedirects =>
+      'Too many WebDAV redirects; stopped.';
+  @override
+  String get webdavErrorConnectTimeout =>
+      'Timed out connecting to the WebDAV server. Check your connection and try again.';
+  @override
+  String get webdavErrorIdleTimeout =>
+      'The WebDAV transfer stalled with no data and timed out.';
+  @override
+  String get webdavErrorNetwork =>
+      'WebDAV network error. Check your connection and try again.';
+  @override
+  String get webdavErrorTlsFailed =>
+      'Secure WebDAV connection failed. Check the certificate or network.';
+  @override
+  String get webdavErrorPropfindTooLarge =>
+      'The WebDAV folder listing is too large and was rejected.';
+  @override
+  String get webdavErrorInvalidXml =>
+      'The WebDAV server returned a folder response that could not be parsed.';
+  @override
+  String get webdavErrorConflict =>
+      'The target WebDAV file already exists and was not overwritten.';
+  @override
+  String get webdavErrorThrottled =>
+      'The WebDAV server is busy. Try again later.';
+  @override
+  String get webdavErrorRange => 'The WebDAV resume range is invalid.';
+  @override
+  String get webdavErrorVerifyFailed =>
+      'WebDAV write or download verification failed.';
+  @override
+  String get webdavErrorHttp => 'WebDAV request failed.';
+  @override
+  String get webdavErrorUnsupported =>
+      'This WebDAV server does not support the required operation.';
+  @override
+  String get webdavErrorCredentialUnavailable =>
+      'WebDAV credentials are temporarily unavailable. Try again later.';
+  @override
+  String get webdavErrorCredentialInvalid =>
+      'WebDAV credentials could not be read. Configure them again.';
+  @override
+  String get webdavErrorCredentialSaveFailed =>
+      'Failed to save the WebDAV credentials or fingerprint.';
+  @override
+  String get webdavErrorProtocol =>
+      'The WebDAV response does not match the protocol.';
+  @override
+  String get webdavCertificateConfirmUpdate => 'Confirm fingerprint update';
+  @override
+  String get webdavPresetNutstore => 'Nutstore';
+  @override
+  String get webdavPresetCustom => 'Custom WebDAV';
   @override
   String get rstarSelectDomainsTitle => 'Choose what to restore';
   @override

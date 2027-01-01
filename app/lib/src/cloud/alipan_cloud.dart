@@ -20,7 +20,7 @@ import 'dart:io';
 
 import '../network_gate.dart';
 import 'alipan.dart';
-import 'cloud_restore.dart' show CloudRestoreSource;
+import 'backup_remote_backend.dart';
 import 'photo_sync.dart';
 
 /// 发起云盘适配层网络动作前的守卫；统一转成可读的 [AlipanException]。
@@ -33,7 +33,7 @@ Future<void> _guardCloudNetwork() async {
 }
 
 /// 生产 `PhotoCloud` + `CloudRestoreSource`。
-class AlipanCloud implements PhotoCloud, CloudRestoreSource {
+class AlipanCloud implements BackupRemoteBackend {
   /// 创建。
   ///
   /// [token]/[drive]/[rootFolderId] 只用于测试注入；生产留空，按 configs 解析。
@@ -65,6 +65,89 @@ class AlipanCloud implements PhotoCloud, CloudRestoreSource {
   String? _rootFolderId;
   String? _photosFolderId;
   String? _metaFolderId;
+
+  @override
+  BackupRemoteBackendKind get backendKind => BackupRemoteBackendKind.alipan;
+
+  @override
+  Future<String> ensureV5Folder() async {
+    await _guardCloudNetwork();
+    try {
+      return await AlipanClient.ensureV5Folder(
+        transport: _transport,
+        token: _tokenValue,
+        drive: _driveValue,
+      );
+    } catch (e) {
+      throw _mapError(e, '准备云端 v5 目录失败');
+    }
+  }
+
+  @override
+  Future<CloudFile> uploadV5File({
+    required File file,
+    required String name,
+  }) async {
+    await _guardCloudNetwork();
+    try {
+      final folder = await ensureV5Folder();
+      final uploaded = await AlipanClient.uploadToFolder(
+        folderId: folder,
+        file: file,
+        fileName: name,
+        checkNameMode: 'refuse',
+        transport: _transport,
+        token: _tokenValue,
+        drive: _driveValue,
+      );
+      if (uploaded.name != name) {
+        throw AlipanException('云端返回了非请求文件名：${uploaded.name}');
+      }
+      return CloudFile(
+        fileId: uploaded.fileId,
+        name: uploaded.name,
+        size: uploaded.size,
+        createdAt: uploaded.createdAt,
+      );
+    } catch (e) {
+      if (e is AlipanException && AlipanClient.isNameConflict(e)) {
+        throw CloudNameConflict(name);
+      }
+      throw _mapError(e, '上传备份失败：$name');
+    }
+  }
+
+  @override
+  Future<bool> exists(String relativePath) async =>
+      await stat(relativePath) != null;
+
+  @override
+  Future<BackupRemoteMetadata?> stat(String relativePath) async {
+    final normalized = normalizeBackupRemotePath(relativePath);
+    await _guardCloudNetwork();
+    try {
+      final path = normalized.isEmpty
+          ? '/$kAlipanFolderName'
+          : '/$kAlipanFolderName/$normalized';
+      final got = await AlipanClient.getByPath(
+        path,
+        transport: _transport,
+        token: _tokenValue,
+        drive: _driveValue,
+      );
+      if (got == null) return null;
+      return BackupRemoteMetadata(
+        path: normalized,
+        name: got.name,
+        isDirectory: got.isFolder,
+        size: got.size,
+        createdAt: got.createdAt,
+        reference: got.fileId,
+      );
+    } catch (e) {
+      throw _mapError(e, '读取云端元数据失败');
+    }
+  }
 
   Future<String> _root() async {
     await _guardCloudNetwork();

@@ -5,6 +5,39 @@
 library;
 
 import 'cloud/alipan.dart' show AlipanException, kAlipanKeystoreUnavailable;
+import 'cloud/webdav_credentials.dart'
+    show
+        WebDavException,
+        kWebDavErrAuthFailed,
+        kWebDavErrCertExpired,
+        kWebDavErrCertInvalid,
+        kWebDavErrCertNotYetValid,
+        kWebDavErrCertRotated,
+        kWebDavErrCertUntrusted,
+        kWebDavErrConflict,
+        kWebDavErrConnectTimeout,
+        kWebDavErrCredentialInvalid,
+        kWebDavErrCredentialSaveFailed,
+        kWebDavErrCredentialUnavailable,
+        kWebDavErrCrossOriginRedirect,
+        kWebDavErrForbidden,
+        kWebDavErrHttp,
+        kWebDavErrIdleTimeout,
+        kWebDavErrInsecureEndpoint,
+        kWebDavErrInsecureRedirect,
+        kWebDavErrInvalidCredentials,
+        kWebDavErrInvalidEndpoint,
+        kWebDavErrInvalidXml,
+        kWebDavErrNetwork,
+        kWebDavErrNotFound,
+        kWebDavErrProtocol,
+        kWebDavErrPropfindTooLarge,
+        kWebDavErrRange,
+        kWebDavErrThrottled,
+        kWebDavErrTlsFailed,
+        kWebDavErrTooManyRedirects,
+        kWebDavErrUnsupported,
+        kWebDavErrVerifyFailed;
 import 'l10n.dart';
 import 'network_gate.dart' show NetworkDisabledException;
 import 'platform/storage_space.dart'
@@ -64,6 +97,9 @@ String userError(Object e, RstarStrings s, {String? fallback}) {
     if (code == 'cloud_plain_upload_ack_required') {
       return s.cloudPlainUploadAckRequired;
     }
+  }
+  if (e is WebDavException) {
+    return webdavErrorText(e, s);
   }
   if (e is NetworkDisabledException ||
       _networkDisabledCodePattern.hasMatch(message)) {
@@ -170,6 +206,78 @@ String? rstarV5ErrorCode(Object e) {
     }
   }
   return null;
+}
+
+/// WebDAV 异常 → 双语本地化文案（未识别码回退通用 WebDAV 失败文案）。
+String webdavErrorText(Object e, RstarStrings s) {
+  if (e is! WebDavException) return s.webdavErrorHttp;
+  final code = e.code.trim().toLowerCase();
+  switch (code) {
+    case kWebDavErrInvalidEndpoint:
+      return s.webdavErrorInvalidEndpoint;
+    case kWebDavErrInsecureEndpoint:
+      return s.webdavErrorInsecureEndpoint;
+    case kWebDavErrInvalidCredentials:
+      return s.webdavErrorInvalidCredentials;
+    case kWebDavErrAuthFailed:
+      return s.webdavErrorAuthFailed;
+    case kWebDavErrForbidden:
+      return s.webdavErrorForbidden;
+    case kWebDavErrNotFound:
+      return s.webdavErrorNotFound;
+    case kWebDavErrCertUntrusted:
+      return s.webdavErrorCertUntrusted;
+    case kWebDavErrCertRotated:
+      return s.webdavErrorCertRotated;
+    case kWebDavErrCertExpired:
+      return s.webdavErrorCertExpired;
+    case kWebDavErrCertNotYetValid:
+      return s.webdavErrorCertNotYetValid;
+    case kWebDavErrCertInvalid:
+      return s.webdavErrorCertInvalid;
+    case kWebDavErrCrossOriginRedirect:
+      return s.webdavErrorCrossOriginRedirect;
+    case kWebDavErrInsecureRedirect:
+      return s.webdavErrorInsecureRedirect;
+    case kWebDavErrTooManyRedirects:
+      return s.webdavErrorTooManyRedirects;
+    case kWebDavErrConnectTimeout:
+      return s.webdavErrorConnectTimeout;
+    case kWebDavErrIdleTimeout:
+      return s.webdavErrorIdleTimeout;
+    case kWebDavErrNetwork:
+      return s.webdavErrorNetwork;
+    case kWebDavErrTlsFailed:
+      return s.webdavErrorTlsFailed;
+    case kWebDavErrPropfindTooLarge:
+      return s.webdavErrorPropfindTooLarge;
+    case kWebDavErrInvalidXml:
+      return s.webdavErrorInvalidXml;
+    case kWebDavErrConflict:
+      return s.webdavErrorConflict;
+    case kWebDavErrThrottled:
+      return s.webdavErrorThrottled;
+    case kWebDavErrRange:
+      return s.webdavErrorRange;
+    case kWebDavErrVerifyFailed:
+      return s.webdavErrorVerifyFailed;
+    case kWebDavErrHttp:
+      return s.webdavErrorHttp;
+    case kWebDavErrUnsupported:
+      return s.webdavErrorUnsupported;
+    case kWebDavErrCredentialUnavailable:
+      return s.webdavErrorCredentialUnavailable;
+    case kWebDavErrCredentialInvalid:
+      return s.webdavErrorCredentialInvalid;
+    case kWebDavErrCredentialSaveFailed:
+      return s.webdavErrorCredentialSaveFailed;
+    case kWebDavErrProtocol:
+      return s.webdavErrorProtocol;
+    case 'network_disabled':
+      return s.networkDisabledGeneric;
+    default:
+      return s.webdavErrorHttp;
+  }
 }
 
 bool _hasRstarCodeBoundary(String message, String code) {
