@@ -102,3 +102,5 @@ owner 在 2026-12-12 明确：
 - 真机验证 Keystore 失效路径（换锁屏/恢复出厂/系统升级）与提示。
 - 检查系统自动备份是否带走 `rstar_backup_password` prefs（未逐机型验证）。
 - 确认 `7z`/系统工具能验证自动生成的加密包为 AES-256。
+
+> 修订注记：v5 见 [ADR-0112](ADR-0112-rstar-v5-container-configs-and-selective-restore.md)（无已存口令云上传须一次性明文确认并持久化 `cloud_plain_upload_ack`；口令读取失败直接失败、不降明文；云端新包 `external_sync` 配对见 ADR-0112）。

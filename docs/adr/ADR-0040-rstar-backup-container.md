@@ -85,3 +85,5 @@ photo=<entry>\t<size>\t<sha256>\t<逻辑标识>
 - SQLCipher 整库加密：与 ZIP 容器/照片打包不匹配，且需要另一套密钥管理，否决。
 - 内置固定口令：等于没有用户密钥，且与 I0 的内置秘密红线冲突，否决。
 - 明文 `.rstar` 降级：会让用户在不知情下外发未加密账单，否决。
+
+> 修订注记：v5 见 [ADR-0112](ADR-0112-rstar-v5-container-configs-and-selective-restore.md)（v5 容器的单 ZIP 严格 JSON manifest 与分域布局见 ADR-0112；v1-v4 只读兼容保留；v5 加密仍全 AES-256 或全明文，禁止混合）。

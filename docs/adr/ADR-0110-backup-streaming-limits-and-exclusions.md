@@ -107,3 +107,5 @@
   拒绝配对，本轮头像云端同步延后，否决。
 - 沿用整表删除 `alipan_*`：误伤 `alipan_auto/_keep/_upload_mode` 等偏好且漏掉
   运行态/隐私键，否决。
+
+> 修订注记：v5 见 [ADR-0112](ADR-0112-rstar-v5-container-configs-and-selective-restore.md)（限额/Excluded/流式写包沿用；Excluded 常量迁入 `config_domain` 并新增 `auto_event:`、`cloud_plain_upload_ack`；扫描范围改为 config API 门禁）。

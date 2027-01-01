@@ -77,3 +77,5 @@ ADR-0040 规定 `.rstar` 一律 WinZip AES-256、不生成明文包。用户现�
 - “v1 里加 encryption 键”：旧版严格解析会拒绝，等于破坏兼容，否决。
 - “用内置固定口令自动加密”：等于假加密且违反 ADR-0040，否决。
 - “自动上传加密包并保存口令”：没有可信密钥管理，否决。
+
+> 修订注记：v5 见 [ADR-0112](ADR-0112-rstar-v5-container-configs-and-selective-restore.md)（v5 容器沿用全 AES-256 或全明文且禁止混合；v1-v4 只读兼容保留；v5 容器与选域恢复见 ADR-0112）。

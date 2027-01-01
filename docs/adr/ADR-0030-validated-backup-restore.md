@@ -40,3 +40,5 @@
 - 恢复中途失败时连接仍可用（回滚后重开），可立即重试。
 - 安全副本不进备份列表（既有约定），但始终落盘；排障时可直接打开。
 - 校验 `integrity_check` 会随库增大而变慢；仅在恢复路径执行，列表仍用轻量元信息。
+
+> 修订注记：v5 见 [ADR-0112](ADR-0112-rstar-v5-container-configs-and-selective-restore.md)（v5 容器与选域恢复；v1-v4 只读/恢复兼容保留且默认全选；journal v3 兼容 v2，旧 App 不收敛 v3）。

@@ -109,6 +109,7 @@
 | [0110](ADR-0110-backup-streaming-limits-and-exclusions.md) | `.rstar` 备份流式写包（路径输入/64 KiB 缓冲/`manifest.json` 后置与按名定位）与扩限（20,000 图/20,200 条目/分域上限/压缩比防炸弹）、`configs` 凭据/隐私/运行态排除与恢复保留本机值、本地 `.rstar` 含成员头像而共享 `photos/` v1 不变、同秒文件名 `-N` 不覆盖 | 已批准 / 生效（owner 2027-01-01 拍板备份升级方案，本批实施） |
 | [0111](ADR-0111-floating-panel-layout-and-ime.md) | 悬浮记账面板 3/5 整屏高度滚动布局、系统数字键盘与两按钮收口：整屏 60% 高度钳制与固定头尾滚动骨架、取消自绘键盘改系统数字键盘与固定 2 位小数、全 API `SOFT_INPUT_ADJUST_NOTHING` 单路 IME/insets、自动/快速统一「取消」「保存」两按钮（`saveDraftClose` 仅协议兼容）、5 档极矮降级（取代/修订 ADR-0094 决策 2、6） | 已接受（Accepted，owner 2027-01-01 已确认方向；第 0 批落盘，代码实施按第 1/2a/2b/3 批推进） |
 | [0113](ADR-0113-notification-card-ocr-entry.md) | 常驻通知卡片新增独立「截图识别」按钮（复用磁贴 `AutoOcrTriggerActivity` 链路、与「+」同灰色系 32dp/28dp 可见块、不可用只置灰不绑定点击）、标题前状态圆点、三份卡片布局适配，以及前台服务存活期间约 60 秒同 id `notify` 刷新与平台实测限制（0112 为另一条线预留） | 已批准 / 生效（owner 已批准方案 A demo-02；2027-01-01 实施） |
+| [0112](ADR-0112-rstar-v5-container-configs-and-selective-restore.md) | `.rstar` v5 分域容器、`configs` 三分类与选域恢复：单 ZIP 严格 JSON manifest、全 AES-256/全明文、分域路径与限额；Settings/Ledger/Excluded 唯一状态机、精确 14 个 `ui_report_*`、upsert 恢复；选域恢复与 journal v3 无换库规则日志、`external_sync` 配对共享 `photos/` + v1 manifest、冻结函数/DTO/枚举/错误码与五步交付 | 已接受 / 生效（B2 契约经两轮评审与 r4 双 APPROVE；第 ① 步 ADR 落盘，代码实施按五步交付） |
 
 ## 新增 ADR 的最小格式
 

@@ -682,3 +682,5 @@ pub struct RestoreAttempt {
 - 未实现 v1 特性（如 `names.regex`）会以 `unsupported_rule_feature` 拒绝；订阅视为不可信输入，长度/深度/规则数/数量/总字节上限须严格双校验防压缩炸弹与 DoS。
 - 脱敏 URL 对极短/不规则签名 token 可能残留，日志/错误仍绝不写完整 URL；覆盖 orphan 段长期可能增长但受 256 KiB 上限约束，超限拒绝写入而非静默截断。
 - 待 owner 明确确认本 ADR 公共边界（FRB DTO/签名、JNI 新符号、备份 v3/v4/manifest/journal v2、限额）后才开始 M1 代码；D0 阶段不改代码、生成物、版本、签名或依赖。
+
+> 修订注记：v5 见 [ADR-0112](ADR-0112-rstar-v5-container-configs-and-selective-restore.md)（v5 规则路径/限额沿用，空集/回滚不完整保持；新增清除条件：v5 所选含 rules 的成功提交后校验并原子删除 `.rollback-incomplete`，失败保留标记并阻断/`rescue_blocked`、不置有效/不 reload；rules-only 与 `settings+rules` 使用 journal v3 无换库规则日志（`mode=rules_only`），不是零日志）。

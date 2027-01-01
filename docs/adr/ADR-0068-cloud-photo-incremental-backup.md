@@ -113,3 +113,5 @@
 - **同名 `auto_rename`**：索引与云端名不一致，删除会失准，否决。
 - **新增 SQLite 表存索引**：索引需跨「恢复旧库」存活，放进账本会随恢复回滚，
   且 DBA 事务与同步进度耦合，否决。
+
+> 修订注记：v5 见 [ADR-0112](ADR-0112-rstar-v5-container-configs-and-selective-restore.md)（云端新包 `external_sync` 配对、共享 v1 manifest 不变、`rebase` 固定抑制删除；无已存口令云上传须一次性明文确认，口令读取失败不降明文）。

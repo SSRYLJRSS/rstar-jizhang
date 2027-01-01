@@ -49,3 +49,5 @@
 - 未验证断电/磁盘满/权限失效的真机行为；测试用注入失败模拟。
 - `details.img_json` 与照片逻辑标识的映射尚未实现（无照片展示链），
   因此本卡不宣称“详情可看图”。
+
+> 修订注记：v5 见 [ADR-0112](ADR-0112-rstar-v5-container-configs-and-selective-restore.md)（v5 选域恢复；journal v3 兼容 v2 并新增无换库规则日志模式，旧 App 不收敛 v3；v1-v4 只读/恢复兼容保留；v5 加密仍全 AES-256 或全明文）。
