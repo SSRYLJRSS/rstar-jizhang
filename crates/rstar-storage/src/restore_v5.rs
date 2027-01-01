@@ -58,7 +58,8 @@ pub struct V5RestoreOutcome {
     pub safety_copy: Option<PathBuf>,
     /// 旧照片安全副本（仅选 photos 且有旧代时）
     pub safety_photos: Option<PathBuf>,
-    /// 旧规则安全副本（仅选 rules 时）
+    /// 旧规则安全副本（仅选 rules 且首次提交成功时；rules_done 同票重试或启动前滚收尾
+    /// 返回 None——安全副本已由首次尝试创建，其路径不写入 journal）
     pub rules_safety_copy: Option<PathBuf>,
     /// 是否替换了既有库
     pub replaced: bool,
@@ -125,6 +126,7 @@ enum V5FailPoint {
 #[derive(Clone)]
 struct V5TicketEntry {
     staging: PathBuf,
+    db_dir: Option<PathBuf>,
     manifest: V5Manifest,
     db_digest: String,
     staged_prefs: Option<PathBuf>,
@@ -269,6 +271,12 @@ fn lookup_v5_ticket(ticket: &str) -> Result<V5TicketEntry, StorageError> {
 
 fn expired_error(ticket: &str, entry: &V5TicketEntry, now_ms: i64) -> Option<StorageError> {
     if entry.expires_ms <= now_ms {
+        if unresolved_rules_done_referencing_staging(entry.db_dir.as_deref(), &entry.staging) {
+            return Some(v5_invalid(
+                ERR_ROLLBACK_INCOMPLETE,
+                "存在未收敛的恢复日志，请先启动恢复",
+            ));
+        }
         cleanup_ticket_and_staging(ticket, &entry.staging);
         Some(v5_invalid(
             ERR_RESTORE_TICKET_EXPIRED,
@@ -277,6 +285,71 @@ fn expired_error(ticket: &str, entry: &V5TicketEntry, now_ms: i64) -> Option<Sto
     } else {
         None
     }
+}
+
+fn journal_present_at(db_dir: Option<&Path>) -> bool {
+    let Some(dir) = db_dir else {
+        return false;
+    };
+    match fs::symlink_metadata(dir.join(JOURNAL_FILE)) {
+        Ok(_) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => true,
+    }
+}
+
+fn existing_journal(db_dir: Option<&Path>) -> Option<Result<Journal, String>> {
+    let dir = db_dir?;
+    let path = dir.join(JOURNAL_FILE);
+    match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => Some(Err(format!("读取恢复日志失败: {e}"))),
+        Ok(_) => Some(Journal::read(&path).map_err(|e| e.message)),
+    }
+}
+
+fn rollback_incomplete_pending_journal() -> StorageError {
+    StorageError::Invalid(format!(
+        "{ERR_ROLLBACK_INCOMPLETE}: 存在未收敛的恢复日志，请先启动恢复"
+    ))
+}
+
+fn unresolved_rules_done_referencing_staging(db_dir: Option<&Path>, staging: &Path) -> bool {
+    let Some(dir) = db_dir else {
+        return false;
+    };
+    let path = dir.join(JOURNAL_FILE);
+    match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => true,
+        Ok(_) => match Journal::read(&path) {
+            Err(_) => true,
+            Ok(journal) => {
+                journal.mode == JournalMode::RulesOnly
+                    && journal.rules_only_phase == RulesOnlyPhase::RulesDone
+                    && journal
+                        .staged_prefs
+                        .as_deref()
+                        .is_some_and(|prefs| Path::new(prefs).starts_with(staging))
+            }
+        },
+    }
+}
+
+fn db_dir_from_connection(conn: &Connection) -> Option<PathBuf> {
+    let mut stmt = conn.prepare("PRAGMA database_list").ok()?;
+    let mut rows = stmt.query([]).ok()?;
+    while let Some(row) = rows.next().ok()? {
+        let name: String = row.get(1).ok()?;
+        if name != "main" {
+            continue;
+        }
+        let file: String = row.get(2).ok()?;
+        if !file.is_empty() {
+            return PathBuf::from(file).parent().map(Path::to_path_buf);
+        }
+    }
+    None
 }
 
 // ---------------------------------------------------------------------------
@@ -497,6 +570,7 @@ fn inspect_v5_inner(
         domain_selection_supported: true,
         external_photo_manifest_required: manifest.photos_mode == V5PhotosMode::ExternalSync,
     };
+    let db_dir = target.and_then(db_dir_from_connection);
     let mut map = v5_tickets();
     let m = map.get_or_insert_with(HashMap::new);
     m.retain(|_, v| v.staging.exists());
@@ -504,6 +578,7 @@ fn inspect_v5_inner(
         ticket,
         V5TicketEntry {
             staging: staging.to_path_buf(),
+            db_dir,
             manifest,
             db_digest,
             staged_prefs,
@@ -568,17 +643,23 @@ pub(crate) fn has_v5_ticket(ticket: &str) -> bool {
 
 pub(crate) fn cancel_v5_ticket(ticket: &str) -> Result<(), StorageError> {
     let _guard = lock_restore();
-    let removed = v5_tickets().as_mut().and_then(|m| m.remove(ticket));
-    match removed {
-        Some(entry) => {
-            let _ = fs::remove_dir_all(&entry.staging);
-            Ok(())
-        }
-        None => Err(v5_invalid(
+    let Some(entry) = v5_tickets().as_ref().and_then(|m| m.get(ticket)).cloned() else {
+        return Err(v5_invalid(
             ERR_RESTORE_TICKET_INVALID,
             "恢复票据不存在或已失效",
-        )),
+        ));
+    };
+    if unresolved_rules_done_referencing_staging(entry.db_dir.as_deref(), &entry.staging) {
+        return Err(v5_invalid(
+            ERR_ROLLBACK_INCOMPLETE,
+            "存在未收敛的恢复日志，请先启动恢复",
+        ));
     }
+    if let Some(map) = v5_tickets().as_mut() {
+        map.remove(ticket);
+    }
+    let _ = fs::remove_dir_all(&entry.staging);
+    Ok(())
 }
 
 pub(crate) fn confirm_v5_restore_locked(
@@ -597,6 +678,12 @@ pub(crate) fn confirm_v5_restore_locked(
         &entry.expected_deleted_ids,
     );
     if recomputed_preview != entry.preview_digest {
+        if unresolved_rules_done_referencing_staging(entry.db_dir.as_deref(), &entry.staging) {
+            return Err(v5_invalid(
+                ERR_ROLLBACK_INCOMPLETE,
+                "存在未收敛的恢复日志，请先启动恢复",
+            ));
+        }
         cleanup_ticket_and_staging(ticket, &entry.staging);
         return Err(preview_changed());
     }
@@ -610,6 +697,12 @@ pub(crate) fn confirm_v5_restore_locked(
     }
     let staged_db = entry.staging.join("db.sqlite");
     if !staged_db.is_file() || restore_bundle::file_digest(&staged_db)? != entry.db_digest {
+        if unresolved_rules_done_referencing_staging(entry.db_dir.as_deref(), &entry.staging) {
+            return Err(v5_invalid(
+                ERR_ROLLBACK_INCOMPLETE,
+                "存在未收敛的恢复日志，请先启动恢复",
+            ));
+        }
         cleanup_ticket_and_staging(ticket, &entry.staging);
         return Err(preview_changed());
     }
@@ -824,20 +917,83 @@ fn commit_v5_inner<F>(
 where
     F: Fn(&Path) -> Result<Connection, StorageError>,
 {
-    let entry = match lookup_v5_ticket(ticket) {
+    let mut entry = match lookup_v5_ticket(ticket) {
         Ok(entry) => entry,
         Err(e) => return attempt_err(e, RulesRestoreOutcome::NotApplicable),
     };
+    let db_dir = db_path.parent();
+    if let Some(dir) = db_dir {
+        entry.db_dir = Some(dir.to_path_buf());
+        if let Some(map) = v5_tickets().as_mut() {
+            if let Some(current) = map.get_mut(ticket) {
+                current.db_dir = Some(dir.to_path_buf());
+            }
+        }
+    }
     if let Some(err) = expired_error(ticket, &entry, now_ms) {
-        return attempt_err(err, RulesRestoreOutcome::NotApplicable);
+        let outcome = if err.to_string().contains(ERR_ROLLBACK_INCOMPLETE) {
+            RulesRestoreOutcome::RollbackIncomplete
+        } else {
+            RulesRestoreOutcome::NotApplicable
+        };
+        return attempt_err(err, outcome);
     }
     let selected = match normalize_selection(requested, &entry.manifest) {
         Ok(selected) => selected,
         Err(e) => {
+            if journal_present_at(db_dir) {
+                return attempt_err(
+                    StorageError::Invalid(format!(
+                        "{ERR_ROLLBACK_INCOMPLETE}: 存在未收敛的恢复日志，请先启动恢复"
+                    )),
+                    RulesRestoreOutcome::RollbackIncomplete,
+                );
+            }
             cleanup_ticket_and_staging(ticket, &entry.staging);
             return attempt_err(e, RulesRestoreOutcome::NotApplicable);
         }
     };
+    let has_ledger = selected.contains(&V5Domain::Ledger);
+    let has_settings = selected.contains(&V5Domain::Settings);
+    let has_rules = selected.contains(&V5Domain::Rules);
+    let has_photos = selected.contains(&V5Domain::Photos);
+    let settings_rules_only = has_rules && has_settings && !has_ledger && !has_photos;
+    // 未收敛的恢复日志是全局状态：除同票同选域的 rules_done 前滚续作外，
+    // 任何提交都必须先做启动恢复，不能在既有 journal 上覆盖或清理票据暂存。
+    if let Some(existing) = existing_journal(db_dir) {
+        match existing {
+            Ok(journal) if settings_rules_only && is_resumable_rules_done(&journal, ticket) => {
+                let Some(root) = rules_root else {
+                    return attempt_err(
+                        StorageError::Invalid(format!(
+                            "{ERR_ROLLBACK_INCOMPLETE}: 存在未收敛的恢复日志，恢复规则需要 rules_root"
+                        )),
+                        RulesRestoreOutcome::RollbackIncomplete,
+                    );
+                };
+                return rules_only_commit(
+                    slot, db_path, root, safety_dir, ticket, &entry, None, &selected, now_ms,
+                    crash_at,
+                );
+            }
+            Ok(_) => {
+                return attempt_err(
+                    StorageError::Invalid(format!(
+                        "{ERR_ROLLBACK_INCOMPLETE}: 存在未收敛的恢复日志，请先启动恢复"
+                    )),
+                    RulesRestoreOutcome::RollbackIncomplete,
+                );
+            }
+            Err(message) => {
+                return attempt_err(
+                    StorageError::Invalid(format!(
+                        "{ERR_ROLLBACK_INCOMPLETE}: 存在不可解析的恢复日志: {message}"
+                    )),
+                    RulesRestoreOutcome::RollbackIncomplete,
+                );
+            }
+        }
+    }
     let staged_db = entry.staging.join("db.sqlite");
     if !staged_db.is_file()
         || restore_bundle::file_digest(&staged_db).ok().as_deref() != Some(entry.db_digest.as_str())
@@ -845,21 +1001,11 @@ where
         cleanup_ticket_and_staging(ticket, &entry.staging);
         return attempt_err(preview_changed(), RulesRestoreOutcome::NotApplicable);
     }
-    let has_ledger = selected.contains(&V5Domain::Ledger);
-    let has_settings = selected.contains(&V5Domain::Settings);
-    let has_rules = selected.contains(&V5Domain::Rules);
-    let has_photos = selected.contains(&V5Domain::Photos);
-    let resumable_rules_done =
-        has_rules && load_resumable_rules_done_journal(db_path, ticket).is_some();
     let (current_fp, current_digest) = match current_target_digests(slot.as_ref(), db_path) {
         Ok(value) => value,
         Err(e) => return attempt_err(e, RulesRestoreOutcome::NotApplicable),
     };
-    // rules_done 尚未 committed 时，上次尝试可能已把 settings 写进本机库，
-    // 目标摘要随之变化属于预期内的自写；此时交由 journal 前滚收尾。
-    if current_fp != entry.target_fingerprint
-        || (current_digest != entry.target_digest && !resumable_rules_done)
-    {
+    if current_fp != entry.target_fingerprint || current_digest != entry.target_digest {
         cleanup_ticket_and_staging(ticket, &entry.staging);
         return attempt_err(preview_changed(), RulesRestoreOutcome::NotApplicable);
     }
@@ -883,9 +1029,7 @@ where
                 return attempt_err(e, RulesRestoreOutcome::NotChanged);
             }
         };
-        if entry.target_rules_fingerprint.as_deref() != Some(current.as_str())
-            && !resumable_rules_done
-        {
+        if entry.target_rules_fingerprint.as_deref() != Some(current.as_str()) {
             cleanup_ticket_and_staging(ticket, &entry.staging);
             return attempt_err(
                 rules_err(
@@ -959,6 +1103,24 @@ where
         if let Err(e) = precheck {
             return attempt_err(e, pre_outcome);
         }
+        if has_photos
+            && entry.manifest.photos_mode == V5PhotosMode::Embedded
+            && !missing_keys.is_empty()
+        {
+            // embedded 包的清单必须覆盖账本全部引用键；allow_missing_photos 只用于
+            // 未选 photos 保留 CURRENT 代或 external_sync 挂载，不适用于此完整性拒绝。
+            cleanup_ticket_and_staging(ticket, &entry.staging);
+            return attempt_err(
+                v5_invalid(
+                    "invalid_manifest",
+                    format!(
+                        "embedded 照片清单缺少账本引用的 {} 个键",
+                        missing_keys.len()
+                    ),
+                ),
+                pre_outcome,
+            );
+        }
         if has_photos && entry.manifest.photos_mode == V5PhotosMode::Embedded {
             if let Err(e) = verify_staged_embedded_photos(&entry) {
                 cleanup_ticket_and_staging(ticket, &entry.staging);
@@ -1030,6 +1192,12 @@ fn settings_only_commit(
     prefs: &BTreeMap<String, String>,
     selected: &[V5Domain],
 ) -> V5RestoreAttempt {
+    if journal_present_at(db_path.parent()) {
+        return attempt_err(
+            rollback_incomplete_pending_journal(),
+            RulesRestoreOutcome::RollbackIncomplete,
+        );
+    }
     let apply = match slot {
         Some(conn) => config_domain::apply_settings_upsert(conn, prefs),
         None => {
@@ -1124,7 +1292,7 @@ fn rules_only_commit(
     };
     let journal_path = db_dir.join(JOURNAL_FILE);
     let op_id = short(ticket);
-    if journal_path.is_file() {
+    if journal_present_at(Some(db_dir)) {
         let journal = match Journal::read(&journal_path) {
             Ok(journal) => journal,
             Err(e) => {
@@ -1137,7 +1305,7 @@ fn rules_only_commit(
                 );
             }
         };
-        if is_resumable_rules_done(&journal, ticket) {
+        if is_settings_rules_only(selected) && is_resumable_rules_done(&journal, ticket) {
             return resume_rules_done_settings(
                 slot,
                 db_path,
@@ -1151,9 +1319,7 @@ fn rules_only_commit(
             );
         }
         return attempt_err(
-            StorageError::Invalid(format!(
-                "{ERR_ROLLBACK_INCOMPLETE}: 存在未收敛的恢复日志，请先启动恢复"
-            )),
+            rollback_incomplete_pending_journal(),
             RulesRestoreOutcome::RollbackIncomplete,
         );
     }
@@ -1398,19 +1564,17 @@ fn apply_settings_with_slot(
 }
 
 fn is_resumable_rules_done(journal: &Journal, ticket: &str) -> bool {
-    journal.mode == JournalMode::RulesOnly
+    journal.version == 3
+        && journal.mode == JournalMode::RulesOnly
         && journal.op_id == short(ticket)
         && journal.settings_ticket.as_deref() == Some(ticket)
         && journal.rules_only_phase == RulesOnlyPhase::RulesDone
 }
 
-fn load_resumable_rules_done_journal(db_path: &Path, ticket: &str) -> Option<Journal> {
-    let journal_path = db_path.parent()?.join(JOURNAL_FILE);
-    if !journal_path.is_file() {
-        return None;
-    }
-    let journal = Journal::read(&journal_path).ok()?;
-    is_resumable_rules_done(&journal, ticket).then_some(journal)
+fn is_settings_rules_only(selected: &[V5Domain]) -> bool {
+    selected.len() == 2
+        && selected.contains(&V5Domain::Settings)
+        && selected.contains(&V5Domain::Rules)
 }
 
 fn fail_after_rules_touched(
@@ -1463,6 +1627,12 @@ fn resume_rules_done_settings(
     selected: &[V5Domain],
     now_ms: i64,
 ) -> V5RestoreAttempt {
+    if !is_settings_rules_only(selected) {
+        return attempt_err(
+            rollback_incomplete_pending_journal(),
+            RulesRestoreOutcome::RollbackIncomplete,
+        );
+    }
     let (_, prefs) = match restore_bundle::validate_staged_prefs_file(journal) {
         Ok(value) => value,
         Err(e) => {
@@ -1567,6 +1737,7 @@ fn cleanup_ledger_pre_swap(
     new_gen: Option<&PathBuf>,
     prepared_rules: Option<&RulesPrepared>,
     journal_path: &Path,
+    remove_journal: bool,
 ) {
     if let Some(new_gen) = new_gen {
         let _ = fs::remove_dir_all(new_gen);
@@ -1580,7 +1751,9 @@ fn cleanup_ledger_pre_swap(
     if let Some(copy) = safety_copy {
         let _ = fs::remove_file(copy);
     }
-    let _ = fs::remove_file(journal_path);
+    if remove_journal {
+        let _ = fs::remove_file(journal_path);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1603,6 +1776,12 @@ fn ledger_commit<F>(
 where
     F: Fn(&Path) -> Result<Connection, StorageError>,
 {
+    if journal_present_at(db_path.parent()) {
+        return attempt_err(
+            rollback_incomplete_pending_journal(),
+            RulesRestoreOutcome::RollbackIncomplete,
+        );
+    }
     let has_settings = selected.contains(&V5Domain::Settings);
     let has_rules = selected.contains(&V5Domain::Rules);
     let has_photos = selected.contains(&V5Domain::Photos);
@@ -1804,6 +1983,7 @@ where
                 has_photos.then_some(&new_gen),
                 None,
                 &journal_path,
+                false,
             );
             cleanup_ticket_and_staging(ticket, &entry.staging);
             return attempt_err(
@@ -1828,6 +2008,7 @@ where
                     has_photos.then_some(&new_gen),
                     None,
                     &journal_path,
+                    false,
                 );
                 cleanup_ticket_and_staging(ticket, &entry.staging);
                 return attempt_err(e, pre_outcome);
@@ -1864,6 +2045,7 @@ where
             has_photos.then_some(&new_gen),
             prepared_rules.as_ref(),
             &journal_path,
+            false,
         );
         cleanup_ticket_and_staging(ticket, &entry.staging);
         return attempt_err(e, pre_outcome);
@@ -1883,6 +2065,7 @@ where
                 has_photos.then_some(&new_gen),
                 prepared_rules.as_ref(),
                 &journal_path,
+                true,
             );
             cleanup_ticket_and_staging(ticket, &entry.staging);
             return attempt_err(e, pre_outcome);
@@ -1899,6 +2082,7 @@ where
                 &new_gen_cleanup_path,
                 &journal_path,
                 &entry.staging,
+                true,
             );
             if let Some(prep) = prepared_rules.as_ref() {
                 restore_bundle::cleanup_rules_prepared_dirs(prep);
@@ -1921,6 +2105,7 @@ where
             &new_gen_cleanup_path,
             &journal_path,
             &entry.staging,
+            true,
         );
         if let Some(prep) = prepared_rules.as_ref() {
             restore_bundle::cleanup_rules_prepared_dirs(prep);
@@ -1950,6 +2135,7 @@ where
                 &new_gen_cleanup_path,
                 &journal_path,
                 &entry.staging,
+                true,
             );
             if let Some(prep) = prepared_rules.as_ref() {
                 restore_bundle::cleanup_rules_prepared_dirs(prep);
@@ -4817,10 +5003,11 @@ mod tests {
         assert_eq!(read, swap);
 
         let ro_path = dir.path().join("v3-rules-only.txt");
+        let op2 = "00000000000000a2";
         let ro = Journal::rules_only(
-            "op-2".into(),
+            op2.into(),
             RulesOnlyPhase::Prepared,
-            ".restore-rollback-op-2".into(),
+            format!(".restore-rollback-{op2}"),
             None,
         )
         .unwrap();
@@ -4851,10 +5038,11 @@ mod tests {
 
         let done_sha = "b".repeat(64);
         let done_prefs = PathBuf::from("staging").join("prefs.json");
+        let op3 = "00000000000000a3";
         let done = Journal::rules_only(
-            "op-3".into(),
+            op3.into(),
             RulesOnlyPhase::RulesDone,
-            ".restore-rollback-op-3".into(),
+            format!(".restore-rollback-{op3}"),
             Some(("v5ticket3", &done_prefs, done_sha.as_str())),
         )
         .unwrap();
@@ -4940,6 +5128,24 @@ mod tests {
             "{}",
             ro_bad_sha.message
         );
+        let ro_bad_op = read_text(
+            "ro_bad_op.txt",
+            "rstar-restore-journal\nversion=3\nmode=rules_only\nop_id=../escape\n\
+             phase=prepared\nrules_rollback=.restore-rollback-0000000000000004\n\
+             settings_ticket=\nstaged_prefs=\nstaged_prefs_sha256=\n",
+        );
+        assert!(
+            ro_bad_op.message.contains("op_id 非法"),
+            "{}",
+            ro_bad_op.message
+        );
+        assert!(Journal::rules_only(
+            "../escape".into(),
+            RulesOnlyPhase::Prepared,
+            ".restore-rollback-x".into(),
+            None
+        )
+        .is_err());
         let dup = read_text("dup.txt", &format!("{v2_text}op_id=op2\n"));
         assert!(dup.message.contains("键重复"), "{}", dup.message);
         let v3_unknown = read_text(
@@ -6947,6 +7153,827 @@ mod tests {
         assert!(!staging.exists());
         assert!(lookup_v5_ticket(&preview.ticket).is_err());
         no_restore_leftovers(&fx.db, &fx.rules);
+    }
+
+    #[test]
+    fn embedded_selected_photos_missing_manifest_key_rejected_even_when_missing_allowed() {
+        let dir = TempDir::new("embedded_missing_ref");
+        let source = dir.path().join("source.db");
+        make_source_db(&source, 13);
+        let (raw_pkg, _) = write_pkg(
+            dir.path(),
+            &source,
+            "raw",
+            None,
+            V5PhotosMode::Embedded,
+            true,
+        );
+        let pkg = dir.path().join("missing-ref.rstar");
+        plain_embedded_package_missing_photo(&raw_pkg, &pkg, "book_2/c.webp");
+        let db = dir.path().join("ledger.db");
+        make_target_db(&db, 9);
+        let photos = dir.path().join("photos");
+        write_gen(&photos, "gen-old", &EMBEDDED_KEYS);
+        let rules = dir.path().join("rules");
+        write_live_rules(&rules, OLD_OVERRIDE, &old_sub_name(), OLD_SUB);
+        let safety = dir.path().join("safety");
+        let stage = dir.path().join("stage");
+        let mut slot = Some(reopen(&db).unwrap());
+        let db_before = restore_bundle::file_digest(&db).unwrap();
+        let preview =
+            restore_bundle::inspect_bundle(&pkg, None, &stage, slot.as_ref(), Some(&rules), NOW)
+                .unwrap();
+        assert_eq!(preview.photo_count, 5);
+        let staging = ticket_staging(&preview.ticket);
+        assert!(staging.is_dir());
+        let attempt = commit_selected(
+            &mut slot,
+            &db,
+            &photos,
+            Some(&rules),
+            &safety,
+            &preview.ticket,
+            NOW,
+            &[V5Domain::Ledger, V5Domain::Photos],
+            true,
+            None,
+        );
+        assert_eq!(attempt.rules_outcome, RulesRestoreOutcome::NotApplicable);
+        let err = attempt_err_code(attempt, "invalid_manifest");
+        assert!(err.contains("缺少账本引用"), "{err}");
+        assert!(!staging.exists(), "终态完整性拒绝应清票+暂存");
+        assert!(lookup_v5_ticket(&preview.ticket).is_err());
+        assert_eq!(restore_bundle::file_digest(&db).unwrap(), db_before);
+        assert_eq!(current_gen(&photos), "gen-old");
+        assert_eq!(live_rules(&rules), old_rules_map());
+        assert!(photo_sync::read_db_epoch(&db).unwrap().is_none());
+        no_restore_leftovers(&db, &rules);
+    }
+
+    #[test]
+    fn rules_done_unclosed_journal_blocks_changed_selection_and_converges() {
+        let changed_selections: [&[V5Domain]; 5] = [
+            &[V5Domain::Settings],
+            &[V5Domain::Rules],
+            &[V5Domain::Ledger],
+            &[V5Domain::Ledger, V5Domain::Rules],
+            &[V5Domain::Ledger, V5Domain::Settings, V5Domain::Rules],
+        ];
+        for crash in [
+            V5FailPoint::AfterRulesDone,
+            V5FailPoint::AfterSettingsApplied,
+        ] {
+            let mut fx = RestoreFixture::new(&format!("b1_changed_{crash:?}"), false);
+            let preview = fx.preview();
+            let staging = ticket_staging(&preview.ticket);
+            let prefs_path = staging.join("prefs.json");
+            let attempt = commit_selected_crash(
+                &mut fx.slot,
+                &fx.db,
+                &fx.photos,
+                Some(&fx.rules),
+                &fx.safety,
+                &preview.ticket,
+                NOW,
+                &[V5Domain::Settings, V5Domain::Rules],
+                Some(crash),
+            );
+            assert!(attempt.result.is_err());
+            assert_eq!(
+                attempt.rules_outcome,
+                RulesRestoreOutcome::RollbackIncomplete
+            );
+            let journal_path = journal_file(&fx.db);
+            let mut journal_before = fs::read_to_string(&journal_path).unwrap();
+            journal_before = journal_before.replace("\r\n", "\n");
+            assert!(journal_before.contains("phase=rules_done\n"));
+            assert!(prefs_path.is_file());
+            assert!(lookup_v5_ticket(&preview.ticket).is_ok());
+            let mut rollback_before = rollback_dirs(&fx.rules);
+            rollback_before.sort();
+            let mut new_before = new_dirs(&fx.rules);
+            new_before.sort();
+            assert_eq!(rollback_before.len(), 1);
+            assert_eq!(new_before.len(), 1);
+            let db_before = restore_bundle::file_digest(&fx.db).unwrap();
+            let ledger_rollback = fx
+                .db
+                .parent()
+                .unwrap()
+                .join(format!(".ledger.db.rollback-{}", short(&preview.ticket)));
+            let assert_settings_unchanged = |db: &Path| {
+                if crash == V5FailPoint::AfterRulesDone {
+                    assert_configs(db, &local_settings_state());
+                } else {
+                    assert_configs(db, &package_settings_state());
+                }
+            };
+            assert_settings_unchanged(&fx.db);
+            for selection in changed_selections {
+                let attempt = commit_selected(
+                    &mut fx.slot,
+                    &fx.db,
+                    &fx.photos,
+                    Some(&fx.rules),
+                    &fx.safety,
+                    &preview.ticket,
+                    LATER,
+                    selection,
+                    true,
+                    None,
+                );
+                let outcome_tag = attempt.rules_outcome;
+                let err = attempt_err_code(attempt, ERR_ROLLBACK_INCOMPLETE);
+                assert!(err.contains("存在未收敛的恢复日志"), "{selection:?}: {err}");
+                assert_eq!(outcome_tag, RulesRestoreOutcome::RollbackIncomplete);
+                assert!(lookup_v5_ticket(&preview.ticket).is_ok());
+                assert!(staging.exists());
+                assert!(prefs_path.is_file());
+                assert_eq!(
+                    fs::read_to_string(&journal_path)
+                        .unwrap()
+                        .replace("\r\n", "\n"),
+                    journal_before
+                );
+                let mut rb_now = rollback_dirs(&fx.rules);
+                rb_now.sort();
+                assert_eq!(rb_now, rollback_before);
+                let mut new_now = new_dirs(&fx.rules);
+                new_now.sort();
+                assert_eq!(new_now, new_before);
+                assert!(!ledger_rollback.exists());
+                assert!(!restore_bundle::rollback_incomplete_marker_present(
+                    &fx.rules
+                ));
+                assert_eq!(restore_bundle::file_digest(&fx.db).unwrap(), db_before);
+                assert_settings_unchanged(&fx.db);
+                assert_configs(&fx.db, &[("current_book_id", "9")]);
+                assert_eq!(live_rules(&fx.rules), pkg_rules_map());
+                assert_eq!(current_gen(&fx.photos), "gen-old");
+                assert!(photo_sync::read_db_epoch(&fx.db).unwrap().is_none());
+            }
+            let retry = commit_selected(
+                &mut fx.slot,
+                &fx.db,
+                &fx.photos,
+                Some(&fx.rules),
+                &fx.safety,
+                &preview.ticket,
+                LATER,
+                &[V5Domain::Settings, V5Domain::Rules],
+                false,
+                None,
+            );
+            assert_eq!(retry.rules_outcome, RulesRestoreOutcome::Committed);
+            let outcome = retry.result.unwrap();
+            assert!(outcome.settings_restored);
+            assert!(outcome.rules_restored);
+            assert!(outcome.rules_safety_copy.is_none());
+            assert_configs(&fx.db, &package_settings_state());
+            assert_configs(&fx.db, &[("current_book_id", "9")]);
+            assert_eq!(live_rules(&fx.rules), pkg_rules_map());
+            assert!(!journal_path.exists());
+            assert!(!staging.exists());
+            assert!(lookup_v5_ticket(&preview.ticket).is_err());
+            no_restore_leftovers(&fx.db, &fx.rules);
+        }
+
+        // 改选被拒后直接启动恢复也能收敛。
+        let mut fx = RestoreFixture::new("b1_changed_then_recover", false);
+        let preview = fx.preview();
+        let staging = ticket_staging(&preview.ticket);
+        let attempt = commit_selected_crash(
+            &mut fx.slot,
+            &fx.db,
+            &fx.photos,
+            Some(&fx.rules),
+            &fx.safety,
+            &preview.ticket,
+            NOW,
+            &[V5Domain::Settings, V5Domain::Rules],
+            Some(V5FailPoint::AfterRulesDone),
+        );
+        assert!(attempt.result.is_err());
+        let blocked = commit_selected(
+            &mut fx.slot,
+            &fx.db,
+            &fx.photos,
+            Some(&fx.rules),
+            &fx.safety,
+            &preview.ticket,
+            LATER,
+            &[V5Domain::Settings],
+            false,
+            None,
+        );
+        attempt_err_code(blocked, ERR_ROLLBACK_INCOMPLETE);
+        fx.slot = None;
+        let rec = restore_bundle::recover_pending_restore_status(
+            &fx.db,
+            &fx.photos,
+            Some(&fx.rules),
+            reopen,
+        )
+        .unwrap();
+        assert!(rec.recovered);
+        assert_eq!(rec.rules_outcome, RulesRestoreOutcome::Committed);
+        assert!(!rec.rescue_blocked);
+        assert_configs(&fx.db, &package_settings_state());
+        assert_eq!(live_rules(&fx.rules), pkg_rules_map());
+        no_restore_leftovers(&fx.db, &fx.rules);
+        assert!(staging.exists());
+        restore_bundle::cancel_restore(&preview.ticket).unwrap();
+    }
+
+    #[test]
+    fn rules_done_unclosed_journal_blocks_other_tickets_and_new_commits() {
+        let mut fx = RestoreFixture::new("b1_other_ticket", false);
+        let preview = fx.preview();
+        let old_staging = ticket_staging(&preview.ticket);
+        let old_prefs = old_staging.join("prefs.json");
+        let attempt = commit_selected_crash(
+            &mut fx.slot,
+            &fx.db,
+            &fx.photos,
+            Some(&fx.rules),
+            &fx.safety,
+            &preview.ticket,
+            NOW,
+            &[V5Domain::Settings, V5Domain::Rules],
+            Some(V5FailPoint::AfterRulesDone),
+        );
+        assert!(attempt.result.is_err());
+        let journal_path = journal_file(&fx.db);
+        let journal_before = fs::read_to_string(&journal_path)
+            .unwrap()
+            .replace("\r\n", "\n");
+        let mut rollback_before = rollback_dirs(&fx.rules);
+        rollback_before.sort();
+        let mut new_before = new_dirs(&fx.rules);
+        new_before.sort();
+        let db_before = restore_bundle::file_digest(&fx.db).unwrap();
+
+        let new_stage = fx.stage.join("second");
+        let new_preview = restore_bundle::inspect_bundle(
+            &fx.pkg,
+            Some(PW),
+            &new_stage,
+            fx.slot.as_ref(),
+            Some(&fx.rules),
+            NOW + 1,
+        )
+        .unwrap();
+        let new_ticket = new_preview.ticket;
+        let new_staging = ticket_staging(&new_ticket);
+        assert_ne!(new_ticket, preview.ticket);
+        let selections: [&[V5Domain]; 3] = [
+            &[V5Domain::Settings],
+            &[V5Domain::Ledger],
+            &[V5Domain::Ledger, V5Domain::Settings, V5Domain::Rules],
+        ];
+        for selection in selections {
+            let attempt = commit_selected(
+                &mut fx.slot,
+                &fx.db,
+                &fx.photos,
+                Some(&fx.rules),
+                &fx.safety,
+                &new_ticket,
+                LATER,
+                selection,
+                false,
+                None,
+            );
+            let err = attempt_err_code(attempt, ERR_ROLLBACK_INCOMPLETE);
+            assert!(err.contains("存在未收敛的恢复日志"), "{selection:?}: {err}");
+            assert!(lookup_v5_ticket(&new_ticket).is_ok());
+            assert!(new_staging.exists());
+            assert!(lookup_v5_ticket(&preview.ticket).is_ok());
+            assert!(old_staging.exists());
+            assert!(old_prefs.is_file());
+            assert_eq!(
+                fs::read_to_string(&journal_path)
+                    .unwrap()
+                    .replace("\r\n", "\n"),
+                journal_before
+            );
+            let mut rb_now = rollback_dirs(&fx.rules);
+            rb_now.sort();
+            assert_eq!(rb_now, rollback_before);
+            let mut new_now = new_dirs(&fx.rules);
+            new_now.sort();
+            assert_eq!(new_now, new_before);
+            assert_eq!(restore_bundle::file_digest(&fx.db).unwrap(), db_before);
+            assert_configs(&fx.db, &local_settings_state());
+            assert_eq!(live_rules(&fx.rules), pkg_rules_map());
+        }
+        restore_bundle::cancel_restore(&new_ticket).unwrap();
+        assert!(!new_staging.exists());
+        assert!(old_staging.exists());
+        assert!(old_prefs.is_file());
+        assert_eq!(
+            fs::read_to_string(&journal_path)
+                .unwrap()
+                .replace("\r\n", "\n"),
+            journal_before
+        );
+        let retry = commit_selected(
+            &mut fx.slot,
+            &fx.db,
+            &fx.photos,
+            Some(&fx.rules),
+            &fx.safety,
+            &preview.ticket,
+            LATER,
+            &[V5Domain::Settings, V5Domain::Rules],
+            false,
+            None,
+        );
+        assert_eq!(retry.rules_outcome, RulesRestoreOutcome::Committed);
+        retry.result.unwrap();
+        assert_configs(&fx.db, &package_settings_state());
+        assert!(!journal_path.exists());
+        assert!(!old_staging.exists());
+        no_restore_leftovers(&fx.db, &fx.rules);
+    }
+
+    #[test]
+    fn rules_done_unclosed_journal_blocks_cancel_and_expiry_preserving_prefs() {
+        let mut fx = RestoreFixture::new("b1_cancel_expire", false);
+        let preview = fx.preview();
+        let staging = ticket_staging(&preview.ticket);
+        let prefs_path = staging.join("prefs.json");
+        let attempt = commit_selected_crash(
+            &mut fx.slot,
+            &fx.db,
+            &fx.photos,
+            Some(&fx.rules),
+            &fx.safety,
+            &preview.ticket,
+            NOW,
+            &[V5Domain::Settings, V5Domain::Rules],
+            Some(V5FailPoint::AfterRulesDone),
+        );
+        assert!(attempt.result.is_err());
+        let journal_path = journal_file(&fx.db);
+        let journal_before = fs::read_to_string(&journal_path)
+            .unwrap()
+            .replace("\r\n", "\n");
+        let db_before = restore_bundle::file_digest(&fx.db).unwrap();
+        let err = restore_bundle::cancel_restore(&preview.ticket)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(ERR_ROLLBACK_INCOMPLETE), "{err}");
+        assert!(lookup_v5_ticket(&preview.ticket).is_ok());
+        assert!(staging.exists());
+        assert!(prefs_path.is_file());
+        assert_eq!(
+            fs::read_to_string(&journal_path)
+                .unwrap()
+                .replace("\r\n", "\n"),
+            journal_before
+        );
+        assert_eq!(restore_bundle::file_digest(&fx.db).unwrap(), db_before);
+
+        let expired = commit_selected(
+            &mut fx.slot,
+            &fx.db,
+            &fx.photos,
+            Some(&fx.rules),
+            &fx.safety,
+            &preview.ticket,
+            EXPIRED,
+            &[V5Domain::Settings, V5Domain::Rules],
+            false,
+            None,
+        );
+        let outcome_tag = expired.rules_outcome;
+        let err = attempt_err_code(expired, ERR_ROLLBACK_INCOMPLETE);
+        assert!(!err.contains(ERR_RESTORE_TICKET_EXPIRED), "{err}");
+        assert_eq!(outcome_tag, RulesRestoreOutcome::RollbackIncomplete);
+        assert!(lookup_v5_ticket(&preview.ticket).is_ok());
+        assert!(staging.exists());
+        assert!(prefs_path.is_file());
+        assert_eq!(
+            fs::read_to_string(&journal_path)
+                .unwrap()
+                .replace("\r\n", "\n"),
+            journal_before
+        );
+
+        fx.slot = None;
+        let rec = restore_bundle::recover_pending_restore_status(
+            &fx.db,
+            &fx.photos,
+            Some(&fx.rules),
+            reopen,
+        )
+        .unwrap();
+        assert!(rec.recovered);
+        assert_eq!(rec.rules_outcome, RulesRestoreOutcome::Committed);
+        assert!(!rec.rescue_blocked);
+        assert_configs(&fx.db, &package_settings_state());
+        assert_eq!(live_rules(&fx.rules), pkg_rules_map());
+        no_restore_leftovers(&fx.db, &fx.rules);
+        assert!(!prefs_path.exists());
+        assert!(staging.exists());
+        restore_bundle::cancel_restore(&preview.ticket).unwrap();
+        assert!(!staging.exists());
+    }
+
+    #[test]
+    fn corrupt_or_unreadable_journal_blocks_commit_preserving_ticket_and_staging() {
+        let mut fx = RestoreFixture::new("b1_corrupt_journal", false);
+        let preview = fx.preview();
+        let staging = ticket_staging(&preview.ticket);
+        let prefs_path = staging.join("prefs.json");
+        let journal_path = journal_file(&fx.db);
+        fs::write(&journal_path, "not-a-valid-restore-journal\n").unwrap();
+        let db_before = restore_bundle::file_digest(&fx.db).unwrap();
+        let selections: [&[V5Domain]; 5] = [
+            &[V5Domain::Settings],
+            &[V5Domain::Rules],
+            &[V5Domain::Ledger],
+            &[V5Domain::Settings, V5Domain::Rules],
+            &[V5Domain::Photos],
+        ];
+        for selection in selections {
+            let attempt = commit_selected(
+                &mut fx.slot,
+                &fx.db,
+                &fx.photos,
+                Some(&fx.rules),
+                &fx.safety,
+                &preview.ticket,
+                NOW,
+                selection,
+                false,
+                None,
+            );
+            let outcome_tag = attempt.rules_outcome;
+            let err = attempt_err_code(attempt, ERR_ROLLBACK_INCOMPLETE);
+            assert!(
+                err.contains("存在未收敛的恢复日志") || err.contains("存在不可解析的恢复日志"),
+                "{selection:?}: {err}"
+            );
+            assert_eq!(outcome_tag, RulesRestoreOutcome::RollbackIncomplete);
+            assert!(lookup_v5_ticket(&preview.ticket).is_ok());
+            assert!(staging.exists());
+            assert!(prefs_path.is_file());
+            assert!(journal_path.is_file());
+            assert_eq!(restore_bundle::file_digest(&fx.db).unwrap(), db_before);
+            assert_configs(&fx.db, &local_settings_state());
+            assert_eq!(live_rules(&fx.rules), old_rules_map());
+        }
+
+        // journal 路径被目录占位（读取失败）同样阻断，且不清理占位与票据暂存。
+        fs::remove_file(&journal_path).unwrap();
+        fs::create_dir(&journal_path).unwrap();
+        let attempt = commit_selected(
+            &mut fx.slot,
+            &fx.db,
+            &fx.photos,
+            Some(&fx.rules),
+            &fx.safety,
+            &preview.ticket,
+            NOW,
+            &[V5Domain::Settings, V5Domain::Rules],
+            false,
+            None,
+        );
+        let outcome_tag = attempt.rules_outcome;
+        let err = attempt_err_code(attempt, ERR_ROLLBACK_INCOMPLETE);
+        assert!(err.contains("存在不可解析的恢复日志"), "{err}");
+        assert_eq!(outcome_tag, RulesRestoreOutcome::RollbackIncomplete);
+        assert!(lookup_v5_ticket(&preview.ticket).is_ok());
+        assert!(staging.exists());
+        assert!(prefs_path.is_file());
+        assert!(journal_path.is_dir());
+        assert_eq!(restore_bundle::file_digest(&fx.db).unwrap(), db_before);
+        assert_configs(&fx.db, &local_settings_state());
+        assert_eq!(live_rules(&fx.rules), old_rules_map());
+
+        fs::remove_dir(&journal_path).unwrap();
+        restore_bundle::cancel_restore(&preview.ticket).unwrap();
+        assert!(!staging.exists());
+    }
+
+    #[test]
+    fn prepare_rules_error_preserves_preexisting_staging_dirs() {
+        let mut fx = RestoreFixture::new("b1_prepare_existing", false);
+        let preview = fx.preview();
+        let staging = ticket_staging(&preview.ticket);
+        let op = short(&preview.ticket);
+        let preexisting =
+            fx.rules
+                .join(format!("{}{}", restore_bundle::RESTORE_ROLLBACK_PREFIX, op));
+        fs::create_dir_all(&preexisting).unwrap();
+        fs::write(preexisting.join("sentinel"), b"keep").unwrap();
+        let db_before = restore_bundle::file_digest(&fx.db).unwrap();
+        let attempt = commit_selected(
+            &mut fx.slot,
+            &fx.db,
+            &fx.photos,
+            Some(&fx.rules),
+            &fx.safety,
+            &preview.ticket,
+            NOW,
+            &[V5Domain::Rules],
+            false,
+            None,
+        );
+        assert!(attempt.result.is_err());
+        assert!(new_dirs(&fx.rules).is_empty(), "本次新建目录应清理");
+        assert_eq!(fs::read(preexisting.join("sentinel")).unwrap(), b"keep");
+        assert_eq!(live_rules(&fx.rules), old_rules_map());
+        assert_eq!(restore_bundle::file_digest(&fx.db).unwrap(), db_before);
+        assert!(!journal_file(&fx.db).exists());
+        assert!(!staging.exists());
+        assert!(lookup_v5_ticket(&preview.ticket).is_err());
+    }
+
+    #[test]
+    fn ledger_swap_v3_committed_with_photos_recovery_cleans_old_gen_and_rollback() {
+        let mut fx = RestoreFixture::new("ledger_v3_committed_photos", true);
+        let preview = fx.preview();
+        let staging = ticket_staging(&preview.ticket);
+        let attempt = commit_selected_crash(
+            &mut fx.slot,
+            &fx.db,
+            &fx.photos,
+            Some(&fx.rules),
+            &fx.safety,
+            &preview.ticket,
+            NOW,
+            &[V5Domain::Ledger, V5Domain::Rules, V5Domain::Photos],
+            Some(V5FailPoint::AfterCommittedJournal),
+        );
+        assert!(attempt
+            .result
+            .unwrap_err()
+            .to_string()
+            .contains("TEST_CRASH_AFTER_COMMITTED"));
+        assert_eq!(attempt.rules_outcome, RulesRestoreOutcome::Committed);
+        let op = short(&preview.ticket);
+        let new_gen = format!("gen-{NOW}-{op}");
+        let rollback_path = fx
+            .db
+            .parent()
+            .unwrap()
+            .join(format!(".ledger.db.rollback-{op}"));
+        let journal_path = journal_file(&fx.db);
+        assert_eq!(current_gen(&fx.photos), new_gen);
+        assert!(fx.photos.join("gen-old").is_dir());
+        assert!(rollback_path.is_file());
+        assert_new_db(&fx.db);
+        assert_eq!(live_rules(&fx.rules), pkg_rules_map());
+        assert!(restore_bundle::rollback_incomplete_marker_present(
+            &fx.rules
+        ));
+        assert!(fs::read_to_string(&journal_path)
+            .unwrap()
+            .contains("phase=committed\n"));
+        assert_eq!(rollback_dirs(&fx.rules).len(), 1);
+        assert_eq!(new_dirs(&fx.rules).len(), 1);
+        let new_photos = fx.photos.join(&new_gen).join("photos");
+        for key in EMBEDDED_KEYS {
+            let rel = backup_package::safe_photo_key(key).unwrap();
+            assert_eq!(fs::read(new_photos.join(rel)).unwrap(), photo_bytes(key));
+        }
+        fx.slot = None;
+        let rec = restore_bundle::recover_pending_restore_status(
+            &fx.db,
+            &fx.photos,
+            Some(&fx.rules),
+            reopen,
+        )
+        .unwrap();
+        assert!(rec.recovered);
+        assert_eq!(rec.rules_outcome, RulesRestoreOutcome::Committed);
+        assert!(!rec.rescue_blocked);
+        assert_new_db(&fx.db);
+        assert_eq!(current_gen(&fx.photos), new_gen);
+        assert!(!fx.photos.join("gen-old").exists(), "旧照片代应清理");
+        assert!(fx.photos.join(&new_gen).is_dir());
+        assert!(!rollback_path.exists(), "旧库回滚文件应清理");
+        assert!(!journal_path.exists());
+        assert!(!restore_bundle::rollback_incomplete_marker_present(
+            &fx.rules
+        ));
+        assert_eq!(live_rules(&fx.rules), pkg_rules_map());
+        no_restore_leftovers(&fx.db, &fx.rules);
+        assert!(photo_sync::read_db_epoch(&fx.db).unwrap().is_some());
+        assert!(staging.exists());
+        restore_bundle::cancel_restore(&preview.ticket).unwrap();
+    }
+
+    #[test]
+    fn settings_rules_first_settings_tx_failure_blocks_then_same_ticket_retry_converges() {
+        let mut fx = RestoreFixture::new("sr_first_tx_fail", false);
+        let preview = fx.preview();
+        let staging = ticket_staging(&preview.ticket);
+        let prefs_path = staging.join("prefs.json");
+        let journal_path = journal_file(&fx.db);
+        fx.slot
+            .as_ref()
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER v5_abort_settings BEFORE UPDATE ON configs
+                 WHEN NEW.key = 'theme_mode'
+                 BEGIN SELECT RAISE(ABORT, 'injected_tx_failure'); END;",
+            )
+            .unwrap();
+        let attempt = commit_selected(
+            &mut fx.slot,
+            &fx.db,
+            &fx.photos,
+            Some(&fx.rules),
+            &fx.safety,
+            &preview.ticket,
+            NOW,
+            &[V5Domain::Settings, V5Domain::Rules],
+            false,
+            None,
+        );
+        let outcome_tag = attempt.rules_outcome;
+        let err = attempt.result.unwrap_err().to_string();
+        assert!(err.contains(ERR_ROLLBACK_INCOMPLETE), "{err}");
+        assert!(err.contains("injected_tx_failure"), "{err}");
+        assert_eq!(outcome_tag, RulesRestoreOutcome::RollbackIncomplete);
+        assert_eq!(live_rules(&fx.rules), pkg_rules_map());
+        assert_configs(&fx.db, &local_settings_state());
+        assert_configs(&fx.db, &[("current_book_id", "9")]);
+        assert!(restore_bundle::rollback_incomplete_marker_present(
+            &fx.rules
+        ));
+        assert!(fs::read_to_string(&journal_path)
+            .unwrap()
+            .contains("phase=rules_done\n"));
+        assert!(staging.exists());
+        assert!(prefs_path.is_file());
+        assert!(lookup_v5_ticket(&preview.ticket).is_ok());
+        assert_eq!(rollback_dirs(&fx.rules).len(), 1);
+        assert_eq!(new_dirs(&fx.rules).len(), 1);
+
+        let retry_fail = commit_selected(
+            &mut fx.slot,
+            &fx.db,
+            &fx.photos,
+            Some(&fx.rules),
+            &fx.safety,
+            &preview.ticket,
+            LATER,
+            &[V5Domain::Settings, V5Domain::Rules],
+            false,
+            None,
+        );
+        let outcome_tag = retry_fail.rules_outcome;
+        let err = retry_fail.result.unwrap_err().to_string();
+        assert!(err.contains(ERR_ROLLBACK_INCOMPLETE), "{err}");
+        assert!(err.contains("injected_tx_failure"), "{err}");
+        assert_eq!(outcome_tag, RulesRestoreOutcome::RollbackIncomplete);
+        assert!(restore_bundle::rollback_incomplete_marker_present(
+            &fx.rules
+        ));
+        assert!(fs::read_to_string(&journal_path)
+            .unwrap()
+            .contains("phase=rules_done\n"));
+        assert!(staging.exists());
+        assert!(prefs_path.is_file());
+        assert!(lookup_v5_ticket(&preview.ticket).is_ok());
+        assert_configs(&fx.db, &local_settings_state());
+        assert_eq!(live_rules(&fx.rules), pkg_rules_map());
+        assert_eq!(rollback_dirs(&fx.rules).len(), 1);
+        assert_eq!(new_dirs(&fx.rules).len(), 1);
+
+        fx.slot
+            .as_ref()
+            .unwrap()
+            .execute_batch("DROP TRIGGER v5_abort_settings;")
+            .unwrap();
+        let retry = commit_selected(
+            &mut fx.slot,
+            &fx.db,
+            &fx.photos,
+            Some(&fx.rules),
+            &fx.safety,
+            &preview.ticket,
+            LATER,
+            &[V5Domain::Settings, V5Domain::Rules],
+            false,
+            None,
+        );
+        assert_eq!(retry.rules_outcome, RulesRestoreOutcome::Committed);
+        let outcome = retry.result.unwrap();
+        assert!(outcome.settings_restored);
+        assert!(outcome.rules_restored);
+        assert!(outcome.rules_safety_copy.is_none());
+        assert_configs(&fx.db, &package_settings_state());
+        assert_configs(&fx.db, &[("current_book_id", "9")]);
+        assert_eq!(live_rules(&fx.rules), pkg_rules_map());
+        assert!(!journal_path.exists());
+        assert!(!staging.exists());
+        assert!(lookup_v5_ticket(&preview.ticket).is_err());
+        no_restore_leftovers(&fx.db, &fx.rules);
+    }
+
+    #[test]
+    fn settings_only_without_target_db_keeps_ticket_and_does_not_cleanup() {
+        let dir = TempDir::new("settings_no_target");
+        let source = dir.path().join("source.db");
+        make_source_db(&source, 13);
+        let (pkg, _) = write_pkg(
+            dir.path(),
+            &source,
+            "pkg",
+            Some(PW),
+            V5PhotosMode::Embedded,
+            true,
+        );
+        let db = dir.path().join("ledger.db");
+        let photos = dir.path().join("photos");
+        let rules = dir.path().join("rules");
+        fs::create_dir_all(&rules).unwrap();
+        let safety = dir.path().join("safety");
+        let stage = dir.path().join("stage");
+        let mut slot: Option<Connection> = None;
+        let preview = restore_bundle::inspect_bundle(
+            &pkg,
+            Some(PW),
+            &stage,
+            slot.as_ref(),
+            Some(&rules),
+            NOW,
+        )
+        .unwrap();
+        let staging = ticket_staging(&preview.ticket);
+        let attempt = commit_selected(
+            &mut slot,
+            &db,
+            &photos,
+            Some(&rules),
+            &safety,
+            &preview.ticket,
+            NOW,
+            &[V5Domain::Settings],
+            false,
+            None,
+        );
+        let outcome_tag = attempt.rules_outcome;
+        let err = attempt.result.unwrap_err().to_string();
+        assert!(err.contains("settings_restore_no_target"), "{err}");
+        assert_eq!(outcome_tag, RulesRestoreOutcome::NotApplicable);
+        assert!(lookup_v5_ticket(&preview.ticket).is_ok());
+        assert!(staging.exists());
+        assert!(staging.join("prefs.json").is_file());
+        assert!(!db.exists());
+        assert!(!journal_file(&db).exists());
+    }
+
+    fn plain_embedded_package_missing_photo(src: &Path, dest: &Path, dropped_key: &str) {
+        use std::io::{BufReader, BufWriter, Read as _, Write as _};
+        use zip::write::SimpleFileOptions;
+        use zip::{CompressionMethod, ZipArchive, ZipWriter};
+        let mut archive = ZipArchive::new(BufReader::new(File::open(src).unwrap())).unwrap();
+        let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+        for i in 0..archive.len() {
+            let name = archive.name_for_index(i).unwrap().to_string();
+            let mut entry = archive.by_index(i).unwrap();
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes).unwrap();
+            entries.push((name, bytes));
+        }
+        let manifest_idx = entries
+            .iter()
+            .position(|(name, _)| name == backup_v5::V5_MANIFEST_ENTRY)
+            .unwrap();
+        let manifest_text = String::from_utf8(entries.remove(manifest_idx).1).unwrap();
+        let mut manifest = backup_v5::parse_v5_manifest(&manifest_text).unwrap();
+        let dropped = manifest
+            .photos
+            .iter()
+            .position(|photo| photo.key == dropped_key)
+            .unwrap();
+        assert_eq!(
+            dropped,
+            manifest.photos.len() - 1,
+            "测试夹具按末尾键移除以保持编号连续"
+        );
+        let removed_entry = manifest.photos.remove(dropped).path;
+        manifest.photo_key_set_sha256 =
+            backup_v5::photo_key_set_sha256(manifest.photos.iter().map(|p| p.key.as_str()));
+        entries.retain(|(name, _)| name != &removed_entry);
+        entries.push((
+            backup_v5::V5_MANIFEST_ENTRY.to_string(),
+            backup_v5::manifest_to_text(&manifest).into_bytes(),
+        ));
+        let mut writer = ZipWriter::new(BufWriter::new(File::create(dest).unwrap()));
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        for (name, bytes) in &entries {
+            writer.start_file(name.as_str(), opts).unwrap();
+            writer.write_all(bytes).unwrap();
+        }
+        writer.finish().unwrap();
     }
 
     #[test]

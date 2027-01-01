@@ -1213,7 +1213,7 @@ where
 
     // 迁移/确认/安全副本/候选校验均通过后、实际换库前写同步 epoch。
     if let Err(e) = crate::photo_sync::bump_db_epoch(db_path, entry.epoch_reason, now_ms) {
-        cleanup_prepared(photo_root, &new_gen, &journal_path, &entry.staging);
+        cleanup_prepared(photo_root, &new_gen, &journal_path, &entry.staging, true);
         if let Some(p) = prepared_rules.as_ref() {
             cleanup_rules_prepared_dirs(p);
         }
@@ -1227,7 +1227,7 @@ where
     let had_old_db = db_path.exists();
     if had_old_db {
         if let Err(e) = fs::rename(db_path, &rollback) {
-            cleanup_prepared(photo_root, &new_gen, &journal_path, &entry.staging);
+            cleanup_prepared(photo_root, &new_gen, &journal_path, &entry.staging, true);
             if let Some(p) = prepared_rules.as_ref() {
                 cleanup_rules_prepared_dirs(p);
             }
@@ -1242,7 +1242,7 @@ where
         if had_old_db {
             let _ = fs::rename(&rollback, db_path);
         }
-        cleanup_prepared(photo_root, &new_gen, &journal_path, &entry.staging);
+        cleanup_prepared(photo_root, &new_gen, &journal_path, &entry.staging, true);
         if let Some(p) = prepared_rules.as_ref() {
             cleanup_rules_prepared_dirs(p);
         }
@@ -1264,7 +1264,7 @@ where
                 if had_old_db {
                     let _ = fs::rename(&rollback, db_path);
                 }
-                cleanup_prepared(photo_root, &new_gen, &journal_path, &entry.staging);
+                cleanup_prepared(photo_root, &new_gen, &journal_path, &entry.staging, true);
                 if let Some(p) = prepared_rules.as_ref() {
                     cleanup_rules_prepared_dirs(p);
                 }
@@ -1281,7 +1281,7 @@ where
             if had_old_db {
                 let _ = fs::rename(&rollback, db_path);
             }
-            cleanup_prepared(photo_root, &new_gen, &journal_path, &entry.staging);
+            cleanup_prepared(photo_root, &new_gen, &journal_path, &entry.staging, true);
             if let Some(p) = prepared_rules.as_ref() {
                 cleanup_rules_prepared_dirs(p);
             }
@@ -2073,6 +2073,16 @@ fn validate_restore_rollback_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
+/// rules_only 日志 op_id 限定为字母数字与 `-`/`_`（覆盖 `short(ticket)`
+/// 的 `v5`+hex 形态），从字符集上排除路径分隔符与 `.`，供恢复清理前二次校验。
+fn valid_restore_op_id(op_id: &str) -> bool {
+    !op_id.is_empty()
+        && op_id.len() <= 16
+        && op_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
 fn delete_managed_live(rules_root: &Path) -> Result<(), StorageError> {
     let override_path = rules_root.join("auto_overrides.ini");
     match fs::symlink_metadata(&override_path) {
@@ -2319,9 +2329,13 @@ pub(crate) fn prepare_rules_restore(
     let new_dir = rules_root.join(format!("{RESTORE_NEW_PREFIX}{op_id}"));
     let rollback_name = format!("{RESTORE_ROLLBACK_PREFIX}{op_id}");
     let rollback_dir = rules_root.join(&rollback_name);
+    let mut created_new_dir = false;
+    let mut created_rollback_dir = false;
     let setup = (|| -> Result<RulesPrepared, StorageError> {
         fs::create_dir(&new_dir)?;
+        created_new_dir = true;
         fs::create_dir(&rollback_dir)?;
+        created_rollback_dir = true;
         let old_override = match classify_regular_file(
             &rules_root.join("auto_overrides.ini"),
             backup_package::MAX_RULE_OVERRIDE_BYTES,
@@ -2507,8 +2521,12 @@ pub(crate) fn prepare_rules_restore(
     match setup {
         Ok(p) => Ok(p),
         Err(e) => {
-            let _ = cleanup_dir_if_real(&new_dir);
-            let _ = cleanup_dir_if_real(&rollback_dir);
+            if created_new_dir {
+                let _ = cleanup_dir_if_real(&new_dir);
+            }
+            if created_rollback_dir {
+                let _ = cleanup_dir_if_real(&rollback_dir);
+            }
             Err(e)
         }
     }
@@ -3077,11 +3095,26 @@ where
 }
 
 fn cleanup_rules_journal_dirs(root: &Path, journal: &Journal) {
-    let _ = cleanup_dir_if_real(&root.join(format!("{RESTORE_NEW_PREFIX}{}", journal.op_id)));
+    if valid_restore_op_id(&journal.op_id) {
+        let _ = cleanup_dir_if_real(&root.join(format!("{RESTORE_NEW_PREFIX}{}", journal.op_id)));
+    }
     if let Some(rb) = journal.rules_rollback.as_deref() {
         if validate_restore_rollback_name(rb) {
             let _ = cleanup_dir_if_real(&root.join(rb));
         }
+    }
+}
+
+fn remove_rules_journal_checked(journal_path: &Path) -> Result<(), StorageError> {
+    match fs::remove_file(journal_path) {
+        Ok(()) => {
+            sync_parent(journal_path);
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(StorageError::Invalid(format!(
+            "rollback_incomplete: 删除恢复日志失败，保留现场待恢复: {e}"
+        ))),
     }
 }
 
@@ -3196,8 +3229,8 @@ fn recover_rules_only_journal(
                     rescue_blocked: true,
                 });
             }
+            remove_rules_journal_checked(journal_path)?;
             cleanup_rules_journal_dirs(root, journal);
-            let _ = fs::remove_file(journal_path);
             Ok(RecoveryOutcome {
                 recovered: true,
                 rules_outcome: RulesRestoreOutcome::NotChanged,
@@ -3217,8 +3250,9 @@ fn recover_rules_only_journal(
             match restore_rules_from_rollback(root, &rollback_name, &journal.op_id, clock_ms()) {
                 Err(e) => Err(block_rules_incomplete(root, &journal.op_id, e.to_string())),
                 Ok(()) => {
+                    // 先删日志再删回滚目录：删除失败时保留回滚副本，下次启动仍可重试回滚。
+                    remove_rules_journal_checked(journal_path)?;
                     cleanup_rules_journal_dirs(root, journal);
-                    let _ = fs::remove_file(journal_path);
                     Ok(RecoveryOutcome {
                         recovered: true,
                         rules_outcome: RulesRestoreOutcome::RolledBack,
@@ -3255,8 +3289,8 @@ fn recover_rules_only_journal(
                 ));
             }
             verify_live_and_clear_marker(root, &journal.op_id)?;
+            remove_rules_journal_checked(journal_path)?;
             cleanup_rules_journal_dirs(root, &committed);
-            let _ = fs::remove_file(journal_path);
             remove_staged_prefs_best_effort(&committed);
             Ok(RecoveryOutcome {
                 recovered: true,
@@ -3266,8 +3300,8 @@ fn recover_rules_only_journal(
         }
         RulesOnlyPhase::Committed => {
             verify_live_and_clear_marker(root, &journal.op_id)?;
+            remove_rules_journal_checked(journal_path)?;
             cleanup_rules_journal_dirs(root, journal);
-            let _ = fs::remove_file(journal_path);
             remove_staged_prefs_best_effort(journal);
             Ok(RecoveryOutcome {
                 recovered: true,
@@ -3476,6 +3510,11 @@ impl Journal {
         rules_rollback: String,
         settings: Option<(&str, &Path, &str)>,
     ) -> Result<Self, StorageError> {
+        if !valid_restore_op_id(&op_id) || !validate_restore_rollback_name(&rules_rollback) {
+            return Err(StorageError::Invalid(
+                "rules_only 恢复日志 op_id/rules_rollback 非法".into(),
+            ));
+        }
         let (settings_ticket, staged_prefs, staged_prefs_sha256) = match settings {
             Some((ticket, path, sha)) => {
                 let path_text = path
@@ -3864,10 +3903,17 @@ fn parse_rules_only_journal(
         }
         RulesOnlyPhase::Committed => {}
     }
+    let op_id = get("op_id");
+    if !valid_restore_op_id(op_id) {
+        return Err(JournalReadError::new(
+            "rules_only 恢复日志 op_id 非法",
+            Some(true),
+        ));
+    }
     Ok(Journal {
         version: 3,
         mode: JournalMode::RulesOnly,
-        op_id: get("op_id").to_string(),
+        op_id: op_id.to_string(),
         phase: Phase::Prepared,
         rollback: String::new(),
         new_gen: None,
@@ -4149,12 +4195,20 @@ pub(crate) fn copy_dir(src: &Path, dst: &Path) -> Result<(), StorageError> {
     Ok(())
 }
 
-pub(crate) fn cleanup_prepared(photo_root: &Path, new_gen: &Path, journal: &Path, staging: &Path) {
+pub(crate) fn cleanup_prepared(
+    photo_root: &Path,
+    new_gen: &Path,
+    journal: &Path,
+    staging: &Path,
+    remove_journal: bool,
+) {
     // 防御：只删除 photo_root 直接子目录。
     if new_gen.parent() == Some(photo_root) {
         let _ = fs::remove_dir_all(new_gen);
     }
-    let _ = fs::remove_file(journal);
+    if remove_journal {
+        let _ = fs::remove_file(journal);
+    }
     let _ = fs::remove_dir_all(staging);
 }
 
@@ -5990,6 +6044,44 @@ mod tests {
         }
     }
 
+    #[test]
+    fn rules_journal_unlink_failure_is_surfaced_and_cleanup_validates_op_id() {
+        let dir = TempDir::new("journal_unlink");
+        let journal_path = dir.path().join(JOURNAL_FILE);
+        fs::create_dir(&journal_path).unwrap();
+        let err = remove_rules_journal_checked(&journal_path)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("rollback_incomplete"), "{err}");
+        assert!(journal_path.is_dir());
+
+        let root = dir.path().join("rules");
+        fs::create_dir_all(&root).unwrap();
+        let outside = dir.path().join(".restore-new-escape");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("keep"), b"keep").unwrap();
+        let bad = Journal {
+            version: 3,
+            mode: JournalMode::RulesOnly,
+            op_id: "../escape".into(),
+            phase: Phase::Prepared,
+            rollback: String::new(),
+            new_gen: None,
+            old_gen: None,
+            safety: None,
+            rules_swap: true,
+            rules_phase: RulesPhase::None,
+            rules_rollback: Some(".restore-rollback-../../escape".into()),
+            rules_only_phase: RulesOnlyPhase::Prepared,
+            settings_ticket: None,
+            staged_prefs: None,
+            staged_prefs_sha256: None,
+        };
+        cleanup_rules_journal_dirs(&root, &bad);
+        assert!(outside.join("keep").is_file());
+        assert!(root.is_dir());
+    }
+
     fn j_to_text(path: &Path, j: &Journal) -> String {
         j.write(path).unwrap();
         fs::read_to_string(path).unwrap()
@@ -6163,22 +6255,25 @@ mod tests {
         let root = dir.path().join("rules");
         make_rules(&root, Some(b"new-live"), &[(&sub_name('a'), b"new-sub")]);
         new_watched_snapshot(&root, "snap");
-        fs::create_dir_all(root.join(".restore-rollback-opc")).unwrap();
-        fs::write(root.join(".restore-rollback-opc/meta.json"), b"{}").unwrap();
-        fs::create_dir_all(root.join(".restore-new-opc")).unwrap();
+        let op = "0123456789abcdef";
+        let rollback_dir = format!(".restore-rollback-{op}");
+        let new_dir = format!(".restore-new-{op}");
+        fs::create_dir_all(root.join(&rollback_dir)).unwrap();
+        fs::write(root.join(&rollback_dir).join("meta.json"), b"{}").unwrap();
+        fs::create_dir_all(root.join(&new_dir)).unwrap();
         fs::write(root.join(".restore-new-abc"), b"illegal").unwrap();
         let j = Journal {
             version: 3,
             mode: JournalMode::Swap,
-            op_id: "opc".into(),
+            op_id: op.into(),
             phase: Phase::Committed,
-            rollback: ".ledger.db.rollback-opc".into(),
+            rollback: format!(".ledger.db.rollback-{op}"),
             new_gen: None,
             old_gen: None,
             safety: None,
             rules_swap: true,
             rules_phase: RulesPhase::Committed,
-            rules_rollback: Some(".restore-rollback-opc".into()),
+            rules_rollback: Some(rollback_dir.clone()),
             rules_only_phase: RulesOnlyPhase::Prepared,
             settings_ticket: None,
             staged_prefs: None,
@@ -6191,8 +6286,8 @@ mod tests {
         assert_eq!(rec.rules_outcome, RulesRestoreOutcome::Committed);
         assert!(!rec.rescue_blocked);
         assert!(!dir.path().join(JOURNAL_FILE).exists());
-        assert!(!root.join(".restore-rollback-opc").exists());
-        assert!(!root.join(".restore-new-opc").exists());
+        assert!(!root.join(&rollback_dir).exists());
+        assert!(!root.join(&new_dir).exists());
         assert!(
             root.join(".restore-new-abc").exists(),
             "孤立非法项保留到孤儿清理"
