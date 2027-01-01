@@ -339,19 +339,36 @@ bash scripts/check-rule-skill.sh
   事务内按原规则解析，显式点选/新建才回传正数；分类改名/删除/重名竞态由宿主与
   Rust 侧解析兜底。Dart 不查库、不算账、不写照片；面板内时间直接复用上述 Navigator
   route，不建第二个 FlutterView。
-- **IME / insets / 剪贴板（SPIKE-1 结论）**：API ≥ 30 窗口用
-  `SOFT_INPUT_ADJUST_NOTHING`，IME 只走 FlutterView metrics 单路，宿主不得在
-  `FlutterView` 上再挂 insets listener（API 30+ `TextInputPlugin` 自装
-  `ImeSyncDeferringInsetsCallback`）。API < 30 用 `SOFT_INPUT_ADJUST_RESIZE`，宿主读
-  root 的 `getWindowVisibleDisplayFrame`（根底减 `vframe.bottom`）经
-  `insets{sessionId, imeBottomPx}` 单路下发，Dart 取
-  `max(viewInsets, hostInset/dpr)` 抬升，避免双扣。overlay 获焦时补发
+- **IME / insets / 剪贴板（SPIKE-1 结论 + ADR-0111）**：宿主全 API 窗口用
+  `SOFT_INPUT_ADJUST_NOTHING`（含 API < 30，对齐 ADR-0094 决策 1）；API ≥ 30 走
+  FlutterView metrics 单路，宿主不得在 `FlutterView` 上再挂 insets listener
+  （API 30+ `TextInputPlugin` 自装 `ImeSyncDeferringInsetsCallback`）；API < 30 窗口
+  不缩小，宿主继续经 `computeImeBottomPx`（root `getWindowVisibleDisplayFrame`，根底减
+  `vframe.bottom`）下发 `insets{sessionId, imeBottomPx}` 单路；Dart 取
+  `max(viewInsets, hostInset/dpr)` 抬升，全 API 避免双扣。overlay 获焦时补发
   `lifecycleChannel.appIsResumed()/aWindowIsFocused()` 并
   `restoreSurfaceProducers()`，否则 Dart 帧不刷新；BACK 第一次收 IME、第二次交给
   面板/路由。无 `PlatformPlugin` 时注册最小 `flutter/platform` 剪贴板通道
   （`Clipboard.setData/getData/hasStrings/clear`，`ClipboardManager`，仅面板会话
   作用域），否则复制/粘贴挂起且选择工具栏无 Paste。API 24–27/29/35+、真机、分屏与
   非轮询 vframe 通知由 Item 89-7 按验收矩阵补证据，未验证前不得写成已通过。
+- **面板布局、系统数字键盘与两按钮（ADR-0111）**：面板高度
+  `panelH = min(clamp(fullDisplayH * 0.60, 460, 560), cap)`；`fullDisplayH` 由宿主在
+  `open`/`appearanceChanged` 下发只读 `displayHeightDp`（API ≥ 30
+  `currentWindowMetrics`、API < 30 `Display.getRealMetrics` 整屏高，不随 IME 变化；
+  Dart 测试回落 `MediaQuery.sizeOf(context).height`），
+  `cap = max(0, constraints.maxHeight - kRecordPanelTopGap=24dp)`，宽屏限宽 `480dp`
+  居中。取消自绘数字键盘与计算器入口，金额复用 `RecordAmountBlock` 内联 `TextField`
+  调系统数字键盘（打开不聚焦不弹 IME，金额/备注均为 `TextField`，固定 2 位小数，
+  不改 Rust/payload/JNI/FRB）；金额唯一数据源仍是 `RecordPanelController._amountInput`
+  的 `i64` 分，输入中不回写 `TextEditingController.text`。自动/快速底栏统一两按钮
+  「取消」「保存」：自动「取消」=`discardAndClose`（删草稿）、快速「取消」=`dismiss`；
+  `✕`/遮罩/BACK=`dismiss`（保留原自动草稿）；`saveDraftClose` 仅保留协议 v1 兼容，
+  面板 UI 不暴露入口。极矮/横屏/IME 按 5 档降级（`footerH≈60dp`）：`full` →
+  `compact`（`cap≥footerH+96dp`）→ `imeMinimal`（`footerH+48dp≤cap<footerH+96dp`，
+  隐藏头尾仅 48dp 聚焦输入条+极简内容）→ `imeInputOnly`（`32dp≤cap<footerH+48dp`，
+  仅聚焦输入条贴键盘上沿）→ `cap<32dp` 停止抬升留原位被遮挡，靠 IME action/BACK
+  收键盘后恢复。
 - **照片 detour、无障碍与诊断**：相册/相机走透明 `PanelPhotoActivity` detour，离开
   overlay 时按停/恢复引擎并回挂 root，失败走错误壳与超时恢复；`PanelPhotoStore`
   负责会话 staging 与过期清理。无障碍以 Flutter 语义树为准：根 route
@@ -368,7 +385,7 @@ bash scripts/check-rule-skill.sh
   打开时的分钟整点；面板已有草稿 `time_ms > 0` 保留原毫秒（含秒/毫秒），`<=0` 回退
   `panelOpenMs`，快速面板初值同 `panelOpenMs`。滚轮确认的新值按
   `DateTime(y,m,d,h,min)` 写分钟整点，**会清零原秒/毫秒（已接受的分钟精度后果）**；
-  未打开/未修改/取消/遮罩/返回/普通存草稿保留原毫秒。Rust/JNI 契约只校验 `ms > 0`，
+  未打开/未修改/取消/遮罩/返回/兼容 `saveDraftClose` 保留原毫秒。Rust/JNI 契约只校验 `ms > 0`，
   不能把 `% 60000 == 0` 当拒绝条件（否则保留历史原毫秒会失败）；bridge 层
   `occurredAtMs <= 0` 映射 `None`（草稿保留或回退 `now_ms`），快速 JNI `<=0` 返回
   PARAM。保存与汇率 `localDate` 用同一时区快照。
