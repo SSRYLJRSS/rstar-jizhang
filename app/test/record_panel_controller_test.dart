@@ -452,4 +452,168 @@ void main() {
     expect(c.photos.map((p) => p.photoId), <int>[201]);
     c.dispose();
   });
+
+  test('金额文本 API：initialAmountText、粘贴/尾点/零/空/非法/超长/溢出与显示规范化', () async {
+    final gateway = FakeRecordPanelGateway();
+    expect(
+      _controller(
+        gateway,
+        payload: panelPayload(amountCents: 3600),
+      ).initialAmountText,
+      '36.00',
+    );
+    expect(
+      _controller(
+        gateway,
+        payload: panelPayload(amountCents: 5),
+      ).initialAmountText,
+      '0.05',
+    );
+    expect(_controller(gateway).initialAmountText, '');
+
+    final c = _controller(gateway);
+    c.setAmountText('36');
+    expect(c.amountInvalid, isFalse);
+    expect(c.amountInput.cents, 3600);
+    expect(c.amountInput.display, '36.00');
+    c.setAmountText('12.');
+    expect(c.amountInput.cents, 1200);
+    expect(c.formatAmountForDisplay('12.'), '12.00');
+    c.setAmountText('¥1,234.56');
+    expect(c.amountInput.cents, 123456);
+    c.setAmountText(' ￥ 1,234.5 ');
+    expect(c.amountInput.cents, 123450);
+    expect(c.formatAmountForDisplay(' ￥ 1,234.5 '), '1234.50');
+    c.setAmountText('9999999999.99');
+    expect(c.amountInvalid, isFalse);
+    expect(c.amountInput.cents, 999999999999);
+    c.setAmountText('0');
+    expect(c.amountInvalid, isFalse);
+    expect(c.amountInput.cents, 0);
+    c.setAmountText('');
+    expect(c.amountInvalid, isFalse);
+    expect(c.amountInput.cents, 0);
+
+    for (final raw in <String>[
+      '-5',
+      '12.345',
+      '12345678901',
+      '99999999999.99',
+      '99999999999999999999.99',
+      'abc',
+      '1 2',
+    ]) {
+      c.setAmountText(raw);
+      expect(c.amountInvalid, isTrue, reason: raw);
+      expect(c.amountInput.cents, 0, reason: raw);
+      expect(c.formatAmountForDisplay(raw), raw, reason: raw);
+    }
+    expect(c.formatAmountForDisplay('36'), '36.00');
+    expect(c.formatAmountForDisplay('0.5'), '0.50');
+    expect(c.formatAmountForDisplay(''), '');
+    expect(c.formatAmountForDisplay('   '), '');
+
+    // 非法/空金额：submitSave 被拦且显示错误。
+    final blocked = _controller(gateway);
+    blocked.setAmountText('12.345');
+    await blocked.submitSave();
+    expect(gateway.commandsOfType('save'), isEmpty);
+    expect(blocked.amountErrorText(_zh), _zh.msgEnterAmount);
+    blocked.setAmountText('');
+    await blocked.submitSave();
+    expect(gateway.commandsOfType('save'), isEmpty);
+    expect(blocked.amountErrorText(_zh), _zh.msgEnterAmount);
+    blocked.setAmountText('0');
+    await blocked.submitSave();
+    expect(gateway.commandsOfType('save'), isEmpty);
+    // 重新输入合法金额清除非法并保存实际分值。
+    blocked.setAmountText('¥36');
+    expect(blocked.amountInvalid, isFalse);
+    expect(blocked.amountErrorText(_zh), isNull);
+    await blocked.submitSave();
+    final save = gateway.lastCommandOfType('save')!;
+    expect(save.body['amountCents'], 3600);
+    blocked.handleCommandResult(
+      requestId: save.requestId,
+      type: RecordPanelCommandType.save,
+      code: 0,
+    );
+    expect(blocked.amountInvalid, isFalse);
+    expect(blocked.amountErrorText(_zh), isNull);
+    blocked.dispose();
+    c.dispose();
+  });
+
+  test('金额文本 API：setAmountFromCents/clear/复位规则/锁定与旧键盘兼容', () async {
+    final gateway = FakeRecordPanelGateway();
+    final c = _controller(gateway);
+    c.setAmountFromCents(3600);
+    expect(c.amountInvalid, isFalse);
+    expect(c.amountInput.cents, 3600);
+    expect(c.amountInput.display, '36.00');
+    c.setAmountFromCents(999999999999);
+    expect(c.amountInvalid, isFalse);
+    expect(c.amountInput.cents, 999999999999);
+    expect(c.amountInput.display, '9999999999.99');
+    c.setAmountFromCents(0);
+    expect(c.amountInvalid, isFalse);
+    expect(c.amountInput.isEmpty, isTrue);
+    for (final bad in <int>[-1, 1000000000000, 9223372036854775807]) {
+      c.setAmountFromCents(bad);
+      expect(c.amountInvalid, isTrue, reason: '$bad');
+      expect(c.amountInput.cents, 0);
+      expect(c.amountErrorText(_zh), isNull);
+    }
+    c.clearAmount();
+    expect(c.amountInvalid, isFalse);
+    expect(c.amountInput.isEmpty, isTrue);
+
+    // 切换类型复位非法与错误。
+    c.setAmountText('-1');
+    await c.submitSave();
+    expect(c.amountErrorText(_zh), _zh.msgEnterAmount);
+    c.selectKind(EntryKind.income);
+    expect(c.amountInvalid, isFalse);
+    expect(c.amountErrorText(_zh), isNull);
+
+    // prefillAmount 复位非法。
+    c.setAmountText('abc');
+    expect(c.amountInvalid, isTrue);
+    c.prefillAmount(500);
+    expect(c.amountInvalid, isFalse);
+    expect(c.amountInput.cents, 500);
+
+    // 取消关闭复位非法与错误。
+    c.setAmountText('abc');
+    await c.submitSave();
+    expect(c.amountErrorText(_zh), _zh.msgEnterAmount);
+    await c.requestDismiss();
+    expect(c.amountInvalid, isFalse);
+    expect(c.amountErrorText(_zh), isNull);
+    c.dispose();
+
+    // 旧键盘 API 仍可用且清除非法标记。
+    final keyboard = _controller(gateway);
+    keyboard.setAmountText('-9');
+    expect(keyboard.amountInvalid, isTrue);
+    expect(keyboard.pushDigit(5), isTrue);
+    expect(keyboard.amountInvalid, isFalse);
+    expect(keyboard.amountInput.cents, 500);
+    expect(keyboard.pushDot(), isTrue);
+    expect(keyboard.pushBackspace(), isTrue);
+    keyboard.dispose();
+
+    // 锁定期间新 API 全部忽略。
+    final locked = _controller(
+      gateway,
+      payload: panelPayload(amountCents: 1200),
+    );
+    await locked.submitSave();
+    expect(locked.locked, isTrue);
+    locked.setAmountText('99');
+    locked.setAmountFromCents(9900);
+    locked.clearAmount();
+    expect(locked.amountInput.cents, 1200);
+    locked.dispose();
+  });
 }

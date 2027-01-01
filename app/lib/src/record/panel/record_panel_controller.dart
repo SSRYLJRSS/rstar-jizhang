@@ -60,6 +60,10 @@ class _PendingCreate {
   final Completer<int> completer;
 }
 
+/// 面板固定 2 位小数、整数部分最多 10 位对应的最大分值。
+const int _maxPanelAmountCents = 999999999999;
+final RegExp _amountCurrencySymbols = RegExp(r'[¥￥$€£₩₹]');
+
 /// 面板表单与命令状态。
 class RecordPanelController extends ChangeNotifier {
   /// 创建控制器；`payload` 为该会话不可变初始数据。
@@ -118,6 +122,7 @@ class RecordPanelController extends ChangeNotifier {
   RecordCategory? _selectedCategory;
   bool _categoryExplicit = false;
   bool _amountError = false;
+  bool _amountInvalid = false;
   RecordPanelAccountError? _accountError;
   RecordPanelNotice? _notice;
   bool _saving = false;
@@ -176,6 +181,14 @@ class RecordPanelController extends ChangeNotifier {
 
   /// 金额输入状态（i64 分）。
   AmountInput get amountInput => _amountInput;
+
+  /// 初始金额预填文本（固定两位小数；无初始金额为空串）。
+  String get initialAmountText => payload.initialAmountCents > 0
+      ? formatCents(payload.initialAmountCents, decimals: 2)
+      : '';
+
+  /// 当前文本金额是否非法（负数/格式/超长/溢出）。
+  bool get amountInvalid => _amountInvalid;
 
   /// 当前备注。
   String get remark => _remark;
@@ -274,6 +287,7 @@ class RecordPanelController extends ChangeNotifier {
     if (locked) return false;
     final changed = _amountInput.pushDigit(digit);
     if (!changed) return false;
+    _amountInvalid = false;
     _amountError = false;
     _clearNotice();
     _notify();
@@ -285,6 +299,7 @@ class RecordPanelController extends ChangeNotifier {
     if (locked) return false;
     final changed = _amountInput.pushDot();
     if (!changed) return false;
+    _amountInvalid = false;
     _amountError = false;
     _clearNotice();
     _notify();
@@ -296,6 +311,7 @@ class RecordPanelController extends ChangeNotifier {
     if (locked) return false;
     final changed = _amountInput.pushBackspace();
     if (!changed) return false;
+    _amountInvalid = false;
     _amountError = false;
     _clearNotice();
     _notify();
@@ -306,6 +322,103 @@ class RecordPanelController extends ChangeNotifier {
   void prefillAmount(int cents) {
     if (locked || cents <= 0) return;
     prefillCents(_amountInput, cents);
+    _amountInvalid = false;
+    _amountError = false;
+    _clearNotice();
+    _notify();
+  }
+
+  String _cleanAmountText(String raw) => raw
+      .trim()
+      .replaceAll(',', '')
+      .replaceAll(_amountCurrencySymbols, '')
+      .trim();
+
+  bool _amountIntegerTooLong(String cleaned) {
+    final dot = cleaned.indexOf('.');
+    var intPart = dot < 0 ? cleaned : cleaned.substring(0, dot);
+    if (intPart.isEmpty) return false;
+    var start = 0;
+    while (start < intPart.length - 1 && intPart.codeUnitAt(start) == 0x30) {
+      start += 1;
+    }
+    intPart = intPart.substring(start);
+    return intPart.length > 10;
+  }
+
+  void _loadAmountCents(int cents) {
+    _amountInput.clear();
+    final text = formatCents(cents, decimals: 2);
+    for (final code in text.codeUnits) {
+      if (code == 0x2E) {
+        _amountInput.pushDot();
+      } else if (code >= 0x30 && code <= 0x39) {
+        _amountInput.pushDigit(code - 0x30);
+      }
+    }
+  }
+
+  /// 文本金额输入（不读写页面 TextEditingController.text）。
+  ///
+  /// 解析前只在副本去首尾空格、币符与千分位逗号；空串清空金额并交提交校验，
+  /// 非法/负号/超 10 位整数/超 2 位小数/溢出置非法并清空金额。
+  void setAmountText(String raw) {
+    if (locked) return;
+    final cleaned = _cleanAmountText(raw);
+    _amountError = false;
+    _clearNotice();
+    if (cleaned.isEmpty) {
+      _amountInput.clear();
+      _amountInvalid = false;
+      _notify();
+      return;
+    }
+    final cents = _amountIntegerTooLong(cleaned)
+        ? null
+        : tryParseAmountText(cleaned, decimals: 2);
+    if (cents == null) {
+      _amountInput.clear();
+      _amountInvalid = true;
+    } else {
+      _loadAmountCents(cents);
+      _amountInvalid = false;
+    }
+    _notify();
+  }
+
+  /// 失焦/提交时的规范化显示串：空串保持空、非法保留原文、有效固定两位小数。
+  String formatAmountForDisplay(String raw) {
+    final cleaned = _cleanAmountText(raw);
+    if (cleaned.isEmpty) return '';
+    if (_amountIntegerTooLong(cleaned)) return raw;
+    final cents = tryParseAmountText(cleaned, decimals: 2);
+    if (cents == null) return raw;
+    return formatCents(cents, decimals: 2);
+  }
+
+  /// 按分回填金额；负数或超过 10 位整数上限置非法并清空。
+  void setAmountFromCents(int cents) {
+    if (locked) return;
+    _amountError = false;
+    _clearNotice();
+    if (cents < 0 || cents > _maxPanelAmountCents) {
+      _amountInput.clear();
+      _amountInvalid = true;
+    } else if (cents == 0) {
+      _amountInput.clear();
+      _amountInvalid = false;
+    } else {
+      _loadAmountCents(cents);
+      _amountInvalid = false;
+    }
+    _notify();
+  }
+
+  /// 清空金额及非法/错误状态。
+  void clearAmount() {
+    if (locked) return;
+    _amountInput.clear();
+    _amountInvalid = false;
     _amountError = false;
     _clearNotice();
     _notify();
@@ -321,6 +434,8 @@ class RecordPanelController extends ChangeNotifier {
     _selectedCategory = null;
     _categoryExplicit = false;
     _accountError = null;
+    _amountInvalid = false;
+    _amountError = false;
     _clearNotice();
     _notify();
   }
@@ -409,7 +524,7 @@ class RecordPanelController extends ChangeNotifier {
 
   bool _validate() {
     final cents = _amountInput.cents;
-    _amountError = cents <= 0;
+    _amountError = _amountInvalid || cents <= 0;
     _accountError = null;
     if (_kind == EntryKind.transfer) {
       if (_accountId <= 0) {
@@ -552,6 +667,8 @@ class RecordPanelController extends ChangeNotifier {
   }) async {
     final requestId = _allocRequestId();
     _closingRequested = true;
+    _amountInvalid = false;
+    _amountError = false;
     _notice = null;
     if (pendingResult) _pendingDraftRequestId = requestId;
     _notify();
@@ -780,6 +897,8 @@ class RecordPanelController extends ChangeNotifier {
       _pendingSaveRequestId = null;
       if (code == 0) {
         _saving = true;
+        _amountInvalid = false;
+        _amountError = false;
         _saveErrorCode = null;
         _saveRejected = false;
         _notify();

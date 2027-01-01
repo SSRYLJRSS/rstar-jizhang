@@ -39,7 +39,7 @@ ADR-0094 将悬浮记账面板迁为 Flutter 后，面板默认采用 `kRecordPa
    - `saveDraftClose` 命令在 `RecordPanelGateway`、`RecordPanelController`、`RecordPanelState` 及 l10n 键 `recordPanelSaveDraftConfirm` 保留作协议 v1 兼容（面板 UI 不暴露入口，明示为兼容死路径），避免无必要破坏既有协议与 Java 状态机测试。
 
 5. **共享组件隔离与既有配色复用**：
-   - 全部新增样式走共享组件可选参数，默认值 100% 保持现行外观（不改动 `CreatePage`、`auto_bookkeeping_page` 与 `key_pad.dart`）；面板主色与选中柔底直接读 `Theme.of(context).colorScheme.primary` 与 `primary.withValues(alpha: Tokens.alphaMedium)`（默认种子 `Tokens.seed = 0xFF2C7AD9` 经 `ColorScheme.fromSeed` 生成浅色主色 `#3D5F8F`），不改 App 主题定义。
+   - 全部新增样式走共享组件可选参数，默认值 100% 保持现行外观（不改动 `CreatePage`、`auto_bookkeeping_page` 与 `key_pad.dart`）；面板主色与选中柔底直接读 `Theme.of(context).colorScheme.primary` 与 `primary.withValues(alpha: Tokens.alphaMedium)`（默认种子 `Tokens.seed = 0xFF2C7AD9` 经 `ColorScheme.fromSeed` 生成浅色主色 `#3F5F90`，实际值以 `theme_contrast_test` 锁定值为准），不改 App 主题定义。
 
 ## 影响
 

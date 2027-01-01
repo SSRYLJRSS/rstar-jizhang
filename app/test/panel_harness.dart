@@ -284,6 +284,7 @@ Future<void> pumpPanelApp(
   int engineEpoch = 77,
   Future<void> Function()? waitForFirstRaster,
   Duration closeAnimationDuration = const Duration(milliseconds: 160),
+  Duration entranceAnimationDuration = Duration.zero,
   double textScale = 1.0,
 }) async {
   tester.view.physicalSize = size * devicePixelRatio;
@@ -303,6 +304,7 @@ Future<void> pumpPanelApp(
       engineEpoch: engineEpoch,
       waitForFirstRaster: waitForFirstRaster ?? () async {},
       closeAnimationDuration: closeAnimationDuration,
+      entranceAnimationDuration: entranceAnimationDuration,
     ),
   );
   await tester.pump();
@@ -317,6 +319,7 @@ Future<void> emitOpen(
   String? payloadJson,
   Object? protocol = kRecordPanelProtocolVersion,
   Object? payloadVersion = kRecordPanelPayloadVersion,
+  double? displayHeightDp,
   bool pump = true,
 }) async {
   final json = payloadJson ?? jsonEncode(payload ?? panelPayload());
@@ -325,6 +328,7 @@ Future<void> emitOpen(
     'sessionId': sessionId,
     'payloadVersion': payloadVersion,
     'payloadJson': json,
+    'displayHeightDp': ?displayHeightDp,
   });
   if (pump) await tester.pump();
 }
@@ -339,6 +343,8 @@ Future<FakeRecordPanelGateway> openDefaultPanel(
   int engineEpoch = 77,
   Future<void> Function()? waitForFirstRaster,
   Duration closeAnimationDuration = const Duration(milliseconds: 160),
+  Duration entranceAnimationDuration = Duration.zero,
+  double? displayHeightDp,
   double textScale = 1.0,
   FakeRecordPanelGateway? gateway,
 }) async {
@@ -351,9 +357,16 @@ Future<FakeRecordPanelGateway> openDefaultPanel(
     engineEpoch: engineEpoch,
     waitForFirstRaster: waitForFirstRaster,
     closeAnimationDuration: closeAnimationDuration,
+    entranceAnimationDuration: entranceAnimationDuration,
     textScale: textScale,
   );
-  await emitOpen(tester, fake, sessionId: sessionId, payload: payload);
+  await emitOpen(
+    tester,
+    fake,
+    sessionId: sessionId,
+    payload: payload,
+    displayHeightDp: displayHeightDp,
+  );
   return fake;
 }
 
@@ -443,5 +456,26 @@ Future<void> tapKeypadBackspace(
       matching: find.bySemanticsLabel(strings.keypadBackspace),
     ),
   );
+  await tester.pump();
+}
+
+/// 向面板内联金额 TextField 填字（触发 onChanged）并提交/失焦。
+Future<void> enterPanelAmount(WidgetTester tester, String text) async {
+  Finder field = find.byKey(const ValueKey<String>('record.panel.amountInput'));
+  if (field.evaluate().isEmpty) {
+    field = find.descendant(
+      of: find.byKey(const ValueKey<String>('record.panel.amount')),
+      matching: find.byType(TextField),
+    );
+  }
+  if (field.evaluate().isEmpty) {
+    field = find.byType(TextField);
+  }
+  expect(field, findsOneWidget);
+  await tester.enterText(field, text);
+  await tester.pump();
+  await tester.testTextInput.receiveAction(TextInputAction.done);
+  await tester.pump();
+  FocusManager.instance.primaryFocus?.unfocus();
   await tester.pump();
 }

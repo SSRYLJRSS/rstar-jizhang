@@ -73,10 +73,17 @@ bool resolveRecordPanelFullLayout({
 /// 自动/快速统一记账面板。
 class RecordPanelPage extends StatefulWidget {
   /// 创建面板页面。
-  const RecordPanelPage({super.key, required this.controller});
+  const RecordPanelPage({
+    super.key,
+    required this.controller,
+    this.displayHeightDp,
+  });
 
   /// 表单/命令状态控制器（由 app 持有并释放）。
   final RecordPanelController controller;
+
+  /// 宿主下发的整屏逻辑高（dp）；null 时页面回落 `MediaQuery.sizeOf(context).height`。
+  final double? displayHeightDp;
 
   @override
   State<RecordPanelPage> createState() => _RecordPanelPageState();

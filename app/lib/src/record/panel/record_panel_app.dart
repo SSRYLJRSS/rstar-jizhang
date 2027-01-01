@@ -68,6 +68,7 @@ class RecordPanelApp extends StatefulWidget {
     this.engineEpoch,
     this.waitForFirstRaster,
     this.closeAnimationDuration = const Duration(milliseconds: 160),
+    this.entranceAnimationDuration = const Duration(milliseconds: 300),
   });
 
   /// 宿主通道（测试可注入 fake）；缺省走 `MethodChannel('rstar/record_panel')`。
@@ -81,6 +82,9 @@ class RecordPanelApp extends StatefulWidget {
 
   /// 退场动画时长；到点后发唯一一次 closeAck。
   final Duration closeAnimationDuration;
+
+  /// 面板上滑入场动画时长；[Duration.zero] 或系统关闭动画时直接落位。
+  final Duration entranceAnimationDuration;
 
   @override
   State<RecordPanelApp> createState() => _RecordPanelAppState();
@@ -100,6 +104,7 @@ class _RecordPanelAppState extends State<RecordPanelApp>
   _PanelRouteObserver _routeObserver = _PanelRouteObserver();
   ThemeAppearance _appearance = const ThemeAppearance();
   int? _systemAccent;
+  double? _displayHeightDp;
   double _hostImeBottomPx = 0;
   RecordPanelPayloadError? _failureKind;
   bool _closing = false;
@@ -205,6 +210,13 @@ class _RecordPanelAppState extends State<RecordPanelApp>
 
   int _asInt(Object? value) => value is num ? value.toInt() : 0;
 
+  double? _asPositiveDouble(Object? value) {
+    if (value is! num) return null;
+    final parsed = value.toDouble();
+    if (!parsed.isFinite || parsed <= 0) return null;
+    return parsed;
+  }
+
   void _handleOpen(Map<Object?, Object?> args) {
     final sessionId = _asInt(args['sessionId']);
     if (sessionId <= 0) return;
@@ -247,6 +259,7 @@ class _RecordPanelAppState extends State<RecordPanelApp>
     _closeAckSent = false;
     _interactiveSent = false;
     _hostImeBottomPx = 0;
+    _displayHeightDp = _asPositiveDouble(args['displayHeightDp']);
     _failureKind = failure;
     _failureDismissInFlight = false;
     if (payload != null) {
@@ -284,6 +297,7 @@ class _RecordPanelAppState extends State<RecordPanelApp>
     _appearance = const ThemeAppearance();
     _systemAccent = null;
     _hostImeBottomPx = 0;
+    _displayHeightDp = null;
     _failureKind = null;
     _closing = false;
     _closeAckSent = false;
@@ -488,10 +502,12 @@ class _RecordPanelAppState extends State<RecordPanelApp>
     if (accentRaw is num && accentRaw.toInt() > 0) {
       accent = accentRaw.toInt();
     }
+    final nextHeight = _asPositiveDouble(args['displayHeightDp']);
     if (!mounted) return;
     setState(() {
       _appearance = next;
       _systemAccent = accent;
+      if (nextHeight != null) _displayHeightDp = nextHeight;
     });
   }
 
@@ -596,20 +612,74 @@ class _RecordPanelAppState extends State<RecordPanelApp>
           ),
         );
       },
-      home: failureKind != null
-          ? RecordPanelFailurePage(
-              title: strings.recordPanelOpenFailedTitle,
-              message: failureKind == RecordPanelPayloadError.versionMismatch
-                  ? strings.recordPanelVersionMismatch
-                  : strings.recordPanelInvalidPayload,
-              onDismiss: _handleFailureDismiss,
-            )
-          : controller != null
-          ? RecordPanelPage(
-              key: const ValueKey<String>('recordPanel.page'),
-              controller: controller,
-            )
-          : const SizedBox.shrink(),
+      home: _PanelEntrance(
+        duration: widget.entranceAnimationDuration,
+        child: failureKind != null
+            ? RecordPanelFailurePage(
+                title: strings.recordPanelOpenFailedTitle,
+                message: failureKind == RecordPanelPayloadError.versionMismatch
+                    ? strings.recordPanelVersionMismatch
+                    : strings.recordPanelInvalidPayload,
+                onDismiss: _handleFailureDismiss,
+              )
+            : controller != null
+            ? RecordPanelPage(
+                key: const ValueKey<String>('recordPanel.page'),
+                controller: controller,
+                displayHeightDp: _displayHeightDp,
+              )
+            : const SizedBox.shrink(),
+      ),
     );
+  }
+}
+
+class _PanelEntrance extends StatefulWidget {
+  const _PanelEntrance({required this.duration, required this.child});
+
+  final Duration duration;
+  final Widget child;
+
+  @override
+  State<_PanelEntrance> createState() => _PanelEntranceState();
+}
+
+class _PanelEntranceState extends State<_PanelEntrance>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<Offset> _offset;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(vsync: this, duration: widget.duration);
+    _offset = Tween<Offset>(
+      begin: const Offset(0, 0.12),
+      end: Offset.zero,
+    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final disabled =
+        MediaQuery.of(context).disableAnimations ||
+        !TickerMode.valuesOf(context).enabled;
+    if (widget.duration <= Duration.zero || disabled) {
+      if (_controller.value != 1) _controller.value = 1;
+    } else if (_controller.isDismissed && !_controller.isAnimating) {
+      _controller.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SlideTransition(position: _offset, child: widget.child);
   }
 }

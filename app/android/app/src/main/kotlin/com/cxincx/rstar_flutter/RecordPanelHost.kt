@@ -19,6 +19,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.DisplayMetrics
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -521,11 +522,9 @@ object RecordPanelHost {
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.BOTTOM
-            softInputMode = if (Build.VERSION.SDK_INT >= 30) {
-                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
-            } else {
-                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-            }
+            // 全 API 统一不缩放窗口：API < 30 仍由宿主 computeImeBottomPx 单路下发 IME 高度，
+            // 避免窗口缩小导致 Dart 侧 MediaQuery 高度失真与 insets 双扣（ADR-0111）。
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
         }
         windowParams = params
         if (dbg("window_fail")) return false
@@ -2337,6 +2336,64 @@ object RecordPanelHost {
         }
     }
 
+    /**
+     * 整屏逻辑高（dp），不随 IME/状态栏/导航栏变化。
+     *
+     * API >= 30 取 currentWindowMetrics.bounds（失败回退 maximumWindowMetrics）；
+     * API < 30 取 Display.getRealMetrics。AccessibilityService 上下文若无法取得
+     * WindowManager，则回退 resources.displayMetrics 兜底，任何异常都不崩溃并返回 0。
+     */
+    private fun displayHeightDp(): Double {
+        val ctx = serviceRef ?: appContext ?: return 0.0
+        val density = try {
+            ctx.resources.displayMetrics.density
+        } catch (_: Throwable) {
+            0f
+        }
+        var modernPx = 0
+        var legacyPx = 0
+        try {
+            val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+            if (Build.VERSION.SDK_INT >= 30) {
+                modernPx = try {
+                    wm?.currentWindowMetrics?.bounds?.height() ?: 0
+                } catch (_: Throwable) {
+                    0
+                }
+                if (modernPx <= 0) {
+                    modernPx = try {
+                        wm?.maximumWindowMetrics?.bounds?.height() ?: 0
+                    } catch (_: Throwable) {
+                        0
+                    }
+                }
+            }
+            legacyPx = legacyDisplayHeightPx(wm)
+            if (legacyPx <= 0) {
+                legacyPx = try {
+                    ctx.resources.displayMetrics.heightPixels
+                } catch (_: Throwable) {
+                    0
+                }
+            }
+        } catch (_: Throwable) {
+            // 兜底路径：保持 0，由 Dart 回落 MediaQuery。
+        }
+        return RecordPanelDisplayHeight.dp(Build.VERSION.SDK_INT, modernPx, legacyPx, density)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun legacyDisplayHeightPx(wm: WindowManager?): Int {
+        return try {
+            val manager = wm ?: return 0
+            val metrics = DisplayMetrics()
+            manager.defaultDisplay.getRealMetrics(metrics)
+            metrics.heightPixels
+        } catch (_: Throwable) {
+            0
+        }
+    }
+
     private fun sendOpen(sessionId: Long) {
         val ch = channel ?: return
         val json = payloadJson
@@ -2347,6 +2404,7 @@ object RecordPanelHost {
             "sessionId" to sessionId,
             "payloadVersion" to payloadVersion,
             "payloadJson" to json,
+            "displayHeightDp" to displayHeightDp(),
         )
         try {
             ch.invokeMethod("open", args)
@@ -2449,7 +2507,11 @@ object RecordPanelHost {
         try {
             ch.invokeMethod(
                 "appearanceChanged",
-                mapOf("sessionId" to sid, "appearance" to appearance),
+                mapOf(
+                    "sessionId" to sid,
+                    "appearance" to appearance,
+                    "displayHeightDp" to displayHeightDp(),
+                ),
             )
         } catch (t: Throwable) {
             DiagLog.line(appContext, "panel appearance send failed kind=${t.javaClass.simpleName}")
