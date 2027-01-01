@@ -31,10 +31,10 @@ const String kLedgerConverterSkillGithubUrl =
     'https://github.com/SSRYLJRSS/rstar-ledger-converter';
 
 /// 规则作者 Skill 展示版本；须与 skills/rstar-rule-author/VERSION 保持一致。
-const String kRuleAuthorSkillVersion = '2.0.0';
+const String kRuleAuthorSkillVersion = '2.1.0';
 
 /// 账单转换 Skill 展示版本；须与 skills/rstar-ledger-converter/VERSION 保持一致。
-const String kLedgerConverterSkillVersion = '3.0.0';
+const String kLedgerConverterSkillVersion = '3.0.1';
 
 /// 自动记账规则 Skill 的单一 GitHub 仓库入口。
 const List<SkillDownloadLink> kRuleAuthorSkillLinks = <SkillDownloadLink>[

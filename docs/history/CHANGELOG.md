@@ -532,3 +532,10 @@ JPEG 85 白底、不承诺与记账页逐字节一致；崩溃瞬间孤儿按阈
 - 说明覆盖 18 列 `standard-ledger-v1`、29 列 `standard-ledger-v2`、9 列 `rstar-account-init-v1` 与 `rstar-ledger-package-v1` ZIP 的结构、限额、枚举和错误语义；转换改由用户本机 Agent 使用自身工具写一次性脚本，执行只读探查、映射确认、转换和对账，不内置命令、不联网、不外发真实账单。
 - 打包器改为确定性生成 8 文件纯文本 ZIP（`VERSION`、`SKILL.md`、`LICENSE`、`QUICKSTART.md`、`README.md`、`references/format-spec.md`、`references/SOURCES.md`、`SHA256SUMS`），`package_skillhub.py` 对纯文档转换 Skill 返回 `self_test=n/a (doc-only)`，`check-import-skill.sh` 保留冻结规范摘要与包内容校验并瘦身。
 - 同步 App 转换 Skill 版本常量为 `3.0.0`、能力与分发元数据、维护文档与 ADR-0107 修订注记；`docs/import/**`、`docs/rules/**`、`rstar-rule-author` 与 App 业务逻辑不变，契约未改，未创建 tag 或 Release。
+
+## 2027-01-01 规则作者 Skill 2.1.0 / 转换 Skill 3.0.1（版本号与发布准备）
+
+- 规则作者 Skill 升至 `2.1.0`（向后兼容 minor）：真机采集改为 R星 App 开发者通道 + 本机 `adb` 转发（在 App 开发者选项开启真机采样通道，经 `adb forward` 访问本机回环接口），`references/device-sampling-optional.md` 同步为开发者通道采集流程；修正 notice 文案与截断字段文档，并同步共享 quick-start。`SKILL.source.md` 与 `references/**` 正文未在本轮再次改动。
+- 转换 Skill 升至 `3.0.1`（patch）：仅同步共享 quick-start 文案；仍为纯文档 8 文件包，格式规范与包结构不变。
+- 同步两个 `VERSION`、`scripts/skill-distribution.json` 的 `version`/`file` 与 `app/lib/src/skill_links.dart` 的展示版本常量及其测试；维护文档的现行版本/发布口径改为 2.1.0 / 3.0.1，并说明两个独立仓库的 GitHub Release：历史 `v2.0.0`（规则作者）/`v3.0.0`（转换）与本轮 `v2.1.0` / `v3.0.1`（独立仓库推送与 Release 由协调者执行；本提交不创建 tag/Release）。
+- 验证：`check-rule-skill.sh`、`check-import-skill.sh`、`package_skillhub.py --check`、`sync_skill_repos.py --check`、`check-docs.sh` 与完整 `gate.sh` 通过；定向 Flutter 测试通过；两个 Skill 的两次打包 SHA-256 一致，规则作者包内 `self_test.py --root .` 输出 PASS，转换包为 8 个文本文件且 `VERSION` 为 `3.0.1`。

@@ -4,26 +4,26 @@
     "rule-author": {
       "slug": "rstar-rule-author",
       "displayName": "R星规则作者",
-      "version": "2.0.0",
+      "version": "2.1.0",
       "license": "LicenseRef-MITNC-1.0",
       "homepage": "https://github.com/SSRYLJRSS/rstar-jizhang",
       "tags": ["rstar", "rule-pack", "agent-skill", "automation"],
       "summary": "按冻结的 rule-pack-v2 规范编写、校验、模拟 R星记账规则包；支持通过 R星 App 开发者通道 + 本机 adb 转发在本机采集用户手机上的真实 App 页面/通知/OCR 并脱敏，不上传、不收集，规则文件不含个人隐私。",
       "skillDir": "skills/rstar-rule-author",
       "entry": "SKILL.md",
-      "file": "rstar-rule-author-skill-2.0.0.zip"
+      "file": "rstar-rule-author-skill-2.1.0.zip"
     },
     "ledger-converter": {
       "slug": "rstar-ledger-converter",
       "displayName": "R星账单转换",
-      "version": "3.0.0",
+      "version": "3.0.1",
       "license": "LicenseRef-MITNC-1.0",
       "homepage": "https://github.com/SSRYLJRSS/rstar-jizhang",
       "tags": ["rstar", "ledger", "csv", "xlsx", "agent-skill"],
       "summary": "纯文本格式文档：说明 18 列 standard-ledger-v1、29 列 standard-ledger-v2、账户初始化与统一 ledger-package-v1，指导本机 Agent 用自身工具探查、确认映射、转换并对账；不含脚本，不联网，App 只读预检后确认导入。",
       "skillDir": "skills/rstar-ledger-converter",
       "entry": "SKILL.md",
-      "file": "rstar-ledger-converter-skill-3.0.0.zip"
+      "file": "rstar-ledger-converter-skill-3.0.1.zip"
     }
   }
 }
