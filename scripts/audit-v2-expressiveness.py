@@ -3,7 +3,8 @@
 
 Standard library only (reuses `skills/rstar-rule-author/scripts` modules).
 Compares the frozen `case.expect` baseline with two independent v2 evaluations
-on all 38 synthetic cases in `rules-source/expressiveness-cases-v2.json`:
+on all 64 synthetic cases in `rules-source/expressiveness-cases-v2.json`
+(19 retained v1 baseline cases + 45 migrated v3 fixtures covering all 41 rules):
 
 1. Rust v2 engine (temporary crate under `target/audit-v2-runner` calling public
    APIs: `v2compile::compile_v2_pack`,
@@ -43,21 +44,28 @@ OFFICIAL_V2_PATH = os.path.join(ROOT, "rules-source", "official-v2.json")
 RESULT_V2_PATH = os.path.join(ROOT, "rules-source", "expressiveness-v2-result.json")
 REPORT_V2_PATH = os.path.join(ROOT, "docs", "reports", "v2-expressiveness-audit.md")
 
-EXPECTED_APPS = 10
-EXPECTED_SCENES = 29
-EXPECTED_CASES = 38
-EXPECTED_SCENE_MODES = 37
+EXPECTED_APPS = 4
+EXPECTED_SCENES = 15
+EXPECTED_CASES = 64
+EXPECTED_SCENE_MODES = 27
+EXPECTED_RULES = 41
+EXPECTED_VERSION = 5
+EXPECTED_PACK_BYTES = 186202
+EXPECTED_V1_MIRRORED = 19
 MAX_RULES = 200
 TARGET_PACK_BYTES = 300 * 1024
 
-AUDIT_COMPLETED_AT = "2026-12-26"
+AUDIT_COMPLETED_AT = "2027-01-01"
 CONFIRMED_BY = (
-    "owner Q77-2=A (2026-12-21); V2-5 golden / V2-6 URL switch / V2-6S seed or transition / "
-    "V2-7 built-in removal pending"
+    "owner Q77-2=A (2026-12-21); owner ADR-0112 approval (2027-01-01, item 144)"
 )
 CONFIRMED_AT = "2026-12-21"
 
-SYNTHETIC_ORDER_ALLOWLIST = {"4200001234567890"}
+SYNTHETIC_ORDER_ALLOWLIST = {
+    "4200001234567890",
+    "0000000000000000",
+    "20260101000000001",
+}
 
 RUST_MAIN_RS = r"""
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::print_stdout)]
@@ -481,21 +489,41 @@ def load_official_v2():
         raise SystemExit("official-v2.json invalid: %s (%s)" % (exc.code, exc.field))
     if obj.get("schema") != 2 or obj.get("minEngine") != 2:
         raise SystemExit("official-v2.json schema/minEngine must be 2")
+    if obj.get("version") != EXPECTED_VERSION:
+        raise SystemExit(
+            "official-v2.json expected version %d, got %r"
+            % (EXPECTED_VERSION, obj.get("version"))
+        )
     if obj.get("id") != "rstar.official":
         raise SystemExit("official-v2.json id must be rstar.official")
     if obj.get("checkUpdateUrl") != "official.check.json":
         raise SystemExit("official-v2.json checkUpdateUrl must be official.check.json")
+    if len(raw) != EXPECTED_PACK_BYTES:
+        raise SystemExit(
+            "official-v2.json expected %d bytes, got %d"
+            % (EXPECTED_PACK_BYTES, len(raw))
+        )
     apps = obj.get("apps") or []
     if len(apps) != EXPECTED_APPS:
         raise SystemExit("official-v2.json expected %d apps, got %d" % (EXPECTED_APPS, len(apps)))
     if apps[0].get("packageNames") != ["com.eg.android.AlipayGphone"]:
         raise SystemExit("official-v2.json apps[0] must be alipay")
-    if apps[1].get("packageNames") != ["com.mybank.android.phone"]:
-        raise SystemExit("official-v2.json apps[1] must be mybank")
+    if apps[1].get("packageNames") != ["com.tencent.mm"]:
+        raise SystemExit("official-v2.json apps[1] must be wechat")
+    if apps[2].get("packageNames") != [
+        "com.jingdong.app.mall",
+        "com.jd.jrapp",
+        "com.jd.waimai",
+    ]:
+        raise SystemExit("official-v2.json apps[2] must be jd")
+    if apps[3].get("packageNames") != ["com.sankuai.", "com.dianping.v1"]:
+        raise SystemExit("official-v2.json apps[3] must be meituan")
     scenes = sum(len(app.get("scenes") or []) for app in apps)
     rules = sum(len(app.get("rules") or []) for app in apps)
     if scenes != EXPECTED_SCENES:
         raise SystemExit("official-v2.json expected %d scenes, got %d" % (EXPECTED_SCENES, scenes))
+    if rules != EXPECTED_RULES:
+        raise SystemExit("official-v2.json expected %d rules, got %d" % (EXPECTED_RULES, rules))
     if rules > MAX_RULES:
         raise SystemExit("official-v2.json rule count %d exceeds %d" % (rules, MAX_RULES))
     sha256 = hashlib.sha256(raw).hexdigest()
@@ -525,8 +553,13 @@ def load_cases_v2(pack_obj):
         raise SystemExit("expressiveness-cases-v2.json schemaVersion/spec mismatch")
     v1_cases = v1_doc.get("cases") or []
     cases = v2_doc.get("cases") or []
-    if len(cases) != EXPECTED_CASES or len(v1_cases) != EXPECTED_CASES:
-        raise SystemExit("expected %d cases (v1=%d, v2=%d)" % (EXPECTED_CASES, len(v1_cases), len(cases)))
+    if len(cases) != EXPECTED_CASES:
+        raise SystemExit("expected %d v2 cases, got %d" % (EXPECTED_CASES, len(cases)))
+    v1_by_id = {}
+    for case in v1_cases:
+        cid = case.get("caseId")
+        if isinstance(cid, str):
+            v1_by_id[cid] = case
 
     pack_rules = {}
     for app in pack_obj["apps"]:
@@ -535,29 +568,34 @@ def load_cases_v2(pack_obj):
 
     seen_ids = set()
     seen_rules = set()
-    for idx, (c1, c2) in enumerate(zip(v1_cases, cases)):
+    mirrored = 0
+    for idx, c2 in enumerate(cases):
         cid = c2.get("caseId")
         if not isinstance(cid, str) or not cid or cid in seen_ids:
             raise SystemExit("case[%d] invalid/duplicate caseId" % idx)
-        if cid != c1.get("caseId"):
-            raise SystemExit("case[%d] order mismatch vs v1: %s != %s" % (idx, cid, c1.get("caseId")))
         seen_ids.add(cid)
-        if c2.get("expect") != c1.get("expect"):
-            raise SystemExit("%s expect differs from v1 expressiveness-cases.json" % cid)
+        c1 = v1_by_id.get(cid)
+        if c1 is not None:
+            if c2.get("expect") != c1.get("expect"):
+                raise SystemExit("%s expect differs from v1 expressiveness-cases.json" % cid)
+            mirrored += 1
         if c2.get("v2Class") != "v2Covered":
             raise SystemExit("%s v2Class must be v2Covered, got %r" % (cid, c2.get("v2Class")))
         rid = c2.get("ruleId")
         if rid not in pack_rules:
             raise SystemExit("%s ruleId %s not found in official-v2.json" % (cid, rid))
         pkgs, scene, mode = pack_rules[rid]
-        # v1 expressiveness-cases.json lists douyin without the trailing prefix dot
-        # ("com.ss.android.ugc"), while official-v2.json uses CANONICAL_APPS ("com.ss.android.ugc.").
         norm_pack_pkgs = [p.rstrip(".") for p in pkgs]
         norm_case_pkgs = [p.rstrip(".") for p in (c2.get("packageNames") or [])]
         if norm_pack_pkgs != norm_case_pkgs or scene != c2.get("sceneId") or mode != c2.get("mode"):
             raise SystemExit("%s ruleId %s metadata mismatch" % (cid, rid))
         seen_rules.add(rid)
 
+    if mirrored != EXPECTED_V1_MIRRORED:
+        raise SystemExit(
+            "expected %d retained baseline cases mirroring v1, got %d"
+            % (EXPECTED_V1_MIRRORED, mirrored)
+        )
     missing_rules = set(pack_rules.keys()) - seen_rules
     if missing_rules:
         raise SystemExit("official-v2.json rules not covered by cases-v2: %s" % sorted(missing_rules))
@@ -828,7 +866,7 @@ def evaluate_all():
             "selected": "A",
             "recordedAt": "2026-12-21",
             "meaning": "按审计结果删内置；不在发布版保留整版内置兜底；出现无法表达时停下交 owner 确认 A1/A2/A3，不自动降级为保留整版内置。",
-            "v2AuditStatus": "38/38_three_way_equal_pending_v2_5_golden_and_release_gates",
+            "v2AuditStatus": "64/64_three_way_equal_official_v5_4apps_41rules",
             "pendingBefore77C": [
                 "V2-5: official-feed-golden-v2.json（含正向 OCR 与全分支负例）及 gate.sh 接入",
                 "V2-6: 活跃官方源切 v2、白名单扩 8 条、consent v2 重弹与迁移/归档验证",
@@ -855,16 +893,22 @@ def evaluate_all():
                 "douyin.receive -> douyin.notice.receive",
             ],
             "caseIdVsRuleIdNote": (
-                "5 条 caseId 与 ruleId 不同：alipay.receive/jd.receive/meituan.receive/douyin.receive（见上）"
-                "以及 pdd.bill_detail -> pdd.a11y.bill_detail；其余 33 条同名。"
+                "v5 保留的 19 条旧规则基准用例中 2 条 caseId 与 ruleId 不同："
+                "jd.receive -> jd.notice.receive、meituan.receive -> meituan.notice.receive；"
+                "45 条 v3 迁移用例以合成 fixture id 为 caseId，ruleId 为 v5 规范 id。"
             ),
             "sampleDeviations": [
-                "wechat.a11y.bill_detail：合成 fixture 含「已退款」，命中退款否定闸门；三端均为 Unknown/draft=null/reason=null（Python outcome=no_match/no_rule_matched）。V2-4B 已将 cases-v2 的 expectedOutcome 从 emptyDraft 修正为 noMatch，expect 保持与 expressiveness_oracle 一致。",
-                "6 条 OCR 合成 fixture 在真实内置 oracle 中均返回错误码（wechat.ocr.pay_detail→NoAmount、alipay.ocr.bill_detail→NoTime、其余 4 条→NoRule）；三端错误码一致，正向 OCR 抽取覆盖留待 V2-5 golden。",
-                "jd.a11y.bill_detail 与 pdd.bill_detail 规则命中并 emit.empty=true，三端均为 BillDetail/draft=null（outcome=emptyDraft）。",
-                "unionpay.a11y.bill_detail 分支完整性、wechat 账户多轮扫描顺序、通知多关键词商户优先级、dcep/unionpay 分支顺序等长尾分支待 V2-5 全分支 golden 进一步验证。",
+                "19 条保留的旧规则基准用例（支付宝 3 a11y、微信 6 a11y + 2 英文 OCR、京东 4、美团 3，另含 1 条支付宝 OCR 错误路径）expect 与 v1 冻结 expect 逐字段一致；微信旧 a11y 输入显式 versionCode=3239 命中 codes.max 旧版组。",
+                "45 条 v3 迁移用例覆盖全部 23 条 v3 规则：alipay_notice_receive_gate_blocked 由旧引擎 notification_gate 改为新闸门正例；wechat transfer_detail→wechat.transfer、pay_notice→wechat.pay_success/wechat.receive 按 v5 规范 sceneId 重映射。",
+                "旧 v4 的 6 个非核心 App（网商银行/淘宝/拼多多/数字人民币/云闪付/抖音）用例随官方源 v5 收敛移除；其期望保留在归档的旧 v4 产物与 v1 冻结产物中，只作历史证据。",
+                "2 条保留的 OCR 错误路径用例（wechat.ocr.receive_detail_en→NoRule、alipay.ocr.bill_detail→NoTime）与 v3 fixture 一致；正向 OCR 抽取及全分支回归由 v5 golden（official-feed-golden-v5.json）承接。",
             ],
         },
+        "v5Pending": [
+            "真机实测：支付宝「已转入余额」收款、余额宝转入拦截、微信 8.0.81 版本路由与 OCR 坐标（ADR-0112 后续）",
+            "rules-feed-v2 首次 GitHub Release 与 check-rules-feed.sh --remote（owner 授权后）",
+            "下一次签名 Release APK 经 verify_release_apk.sh 验签、装机与库内对账",
+        ],
         "privacyScan": {
             "scannedFiles": [
                 "rules-source/official-v2.json",
@@ -872,7 +916,7 @@ def evaluate_all():
             ],
             "counts": privacy_counts,
             "syntheticOrderIdAllowlistMatches": synthetic_orders,
-            "note": "合成订单号 4200001234567890 来自 v1 既有合成 fixture；无真实账单、截图、邮箱、手机号、令牌或本机绝对路径。",
+            "note": "合成订单号 4200001234567890、0000000000000000、20260101000000001 分别来自 v1 与 v3 合成 fixture 的占位订单号；无真实账单、截图、邮箱、手机号、令牌或本机绝对路径。",
         },
         "cases": records,
     }
@@ -887,7 +931,7 @@ def build_report(result):
     ps = result["privacyScan"]
 
     lines = [
-        "# v2 规则包表达能力审计（V2-4B，三方逐字段一致）",
+        "# v2 规则包表达能力审计（官方 v5，三方逐字段一致）",
         "",
         "- 审计日期：%s" % result["auditCompletedAt"],
         "- 官方源：`%s`（`id: %s`，schema %d / version %d / minEngine %d）"
@@ -895,7 +939,8 @@ def build_report(result):
         "- 官方源体量：`%d` bytes（`%.1f KiB`，目标 `< 300 KiB`，硬上限 `1 MiB`），`%d` App / `%d` 场景 / `%d` 规则（上限 `200`）"
         % (pack["packBytes"], pack["packBytes"] / 1024.0, pack["appCount"], pack["sceneCount"], pack["ruleCount"]),
         "- 官方源 SHA-256：`%s`" % pack["packSha256"],
-        "- 输入：`rules-source/expressiveness-cases-v2.json`（38 条合成用例，与 `expressiveness-cases.json` 的 `caseId`/`expect` 一一对应）",
+        "- 输入：`rules-source/expressiveness-cases-v2.json`（%d 条合成用例：%d 条保留的 v1 基准用例与 `expressiveness-cases.json` 的 `caseId`/`expect` 一一对应，%d 条 v3 迁移用例覆盖全部 23 条 v3 规则）"
+        % (summary["caseCount"], EXPECTED_V1_MIRRORED, EXPECTED_CASES - EXPECTED_V1_MIRRORED),
         "- 机器可读结果：`rules-source/expressiveness-v2-result.json`",
         "- 审计脚本：`scripts/audit-v2-expressiveness.py`（`--write` 确定性生成，`--check` 逐字节校验）",
         "",
@@ -907,17 +952,18 @@ def build_report(result):
         % (summary["caseCount"], summary["appCount"], summary["sceneCount"], summary["sceneModeCount"]),
         "| `v2Covered` / `partial` / `excluded` | **%d / %d / %d** |"
         % (summary["v2CoveredCount"], summary["partialCoverageCount"], summary["excludedCount"]),
-        "| 三方逐字段一致（Built-in oracle == Rust v2 == Python v2） | **%s（0 差异）** |"
+        "| 三方逐字段一致（Rust v2 == Python v2 == case.expect） | **%s（0 差异）** |"
         % ("YES" if summary["allThreeWayEqual"] else "NO"),
         "| 结果分布 | `draft=%d`、`emptyDraft=%d`、`noMatch=%d` |"
         % (oc["draft"], oc["emptyDraft"], oc["noMatch"]),
         "| `official-v2.json` 规则数 / 大小 | %d / %d bytes（%s） |"
         % (pack["ruleCount"], pack["packBytes"], "达标 <300 KiB" if pack["withinTargetBytes"] else "超出目标"),
-        "| 77-C 状态 | 未执行（仍待 V2-5 golden、V2-6 切换、O3/V2-6S、发布与 `--remote` 等门禁） |",
+        "| 发布状态 | 未发布（v5 规则源待随下次签名 Release APK 生效；本审计不宣称发布完成） |",
         "",
-        "> 诚实口径说明：本表 38/38 一致证明官方 v2 包与 Rust v2 / Python v2 模拟器在 77-A 同源 38 个基准合成输入上与真实内置 oracle 逐字段零差异；其中 6 条 OCR 用例与 `wechat.a11y.bill_detail` 为非草稿/错误码路径，正向 OCR 抽取及长尾分支覆盖由 **V2-5（`official-feed-golden-v2.json`）** 承接。",
+        "> 诚实口径说明：本表 %d/%d 一致证明官方 v5 包与 Rust v2 / Python v2 模拟器在 64 条合成输入上逐字段零差异；其中 19 条保留旧规则基准用例仍与 v1 冻结 expect 逐字段一致，45 条 v3 迁移用例的 expect 与 v3 合成 fixture 关键字段一致并由 Rust/Python 双端复核；其中 2 条 OCR 用例为非草稿错误路径，正向 OCR 抽取及全分支覆盖由 **v5 golden（`official-feed-golden-v5.json`）** 承接。"
+        % (summary["caseCount"], summary["caseCount"]),
         "",
-        "## 2. 相对 77-A v1 审计的订正与口径说明",
+        "## 2. 相对 77-A v1 审计的订正（历史）与 v5 口径说明",
         "",
         "- **v1Covered 仅子集说明**：%s" % corr["v1CoveredNote"],
         "- **27→28 场景计数订正**：%s" % corr["sceneCountCorrection"],
@@ -931,7 +977,7 @@ def build_report(result):
     lines.extend(
         [
             "",
-            "## 3. 38 行三方 diff 表（Built-in == Rust v2 == Python v2）",
+            "## 3. %d 行三方 diff 表（Rust v2 == Python v2 == case.expect）" % summary["caseCount"],
             "",
             "| # | caseId | ruleId | mode | app | scene | v2Class | 结果 | 规则命中 | 金额(分) | source / ocrError | 三方一致 | diff |",
             "|---:|---|---|---|---|---|---|---|---|---:|---|---|---|",
@@ -984,7 +1030,7 @@ def build_report(result):
             "",
         ]
     )
-    for item in result["ownerDecision"]["pendingBefore77C"]:
+    for item in result["v5Pending"]:
         lines.append("- %s" % item)
     lines.append("")
     return ("\n".join(lines)).encode("utf-8")
@@ -1008,10 +1054,12 @@ def main(argv):
         with open(REPORT_V2_PATH, "wb") as handle:
             handle.write(generated_report)
         sys.stdout.write(
-            "wrote %s and %s (38/38 v2Covered, 0 diffs)\n"
+            "wrote %s and %s (%d/%d v2Covered, 0 diffs)\n"
             % (
                 os.path.relpath(RESULT_V2_PATH, ROOT).replace("\\", "/"),
                 os.path.relpath(REPORT_V2_PATH, ROOT).replace("\\", "/"),
+                result["summary"]["v2CoveredCount"],
+                result["summary"]["caseCount"],
             )
         )
         return 0

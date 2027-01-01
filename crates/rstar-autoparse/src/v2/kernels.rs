@@ -58,7 +58,9 @@ pub(crate) const NOTIF_EXPENSE: &[&str] = &[
     "支出",
 ];
 /// §7.15 通知闸门冻结词表：收入方向。
-pub(crate) const NOTIF_INCOME: &[&str] = &["收款到账", "收款成功", "入账", "的收入"];
+pub(crate) const NOTIF_INCOME: &[&str] = &["收款到账", "收款成功", "已成功收款", "入账", "的收入"];
+/// §7.15 通知闸门冻结词表：强收款词（只定向豁免「转入」与营销词，不含宽泛的「入账」「的收入」）。
+pub(crate) const NOTIF_RECEIVE_STRONG: &[&str] = &["已成功收款", "收款成功", "收款到账"];
 /// §7.15 通知闸门冻结词表：状态类否定。
 pub(crate) const NOTIF_DENY_STATUS: &[&str] = &[
     "退款",

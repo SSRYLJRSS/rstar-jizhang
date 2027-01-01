@@ -1,8 +1,10 @@
-# 微信红包收入（领取后详情页；金额是独立小数节点，不是 ¥ 前缀文本）
+# 微信红包收入（领取后详情页；金额是独立小数节点，不是 ¥ 前缀文本；旧 a11y 版本组显式 versionCode <= 3239）
 name: wechat_lucky_money_income
 channel: page
 package: com.tencent.mm
 activity: com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyNewDetailUI
+versionName: 8.0.80
+versionCode: 3239
 expect: income
 amount: 888
 account: 微信零钱

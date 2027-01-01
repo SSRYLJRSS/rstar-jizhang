@@ -1568,7 +1568,7 @@ fn v2_simulate_parity_vectors() {
         .get("cases")
         .and_then(JsonValue::as_array)
         .expect("cases array");
-    assert_eq!(cases.len(), 202, "simulate cases must be 202");
+    assert_eq!(cases.len(), 210, "simulate cases must be 210");
     let mut seen = BTreeSet::new();
     let mut failures = Vec::new();
     let mut rows = Vec::with_capacity(cases.len());

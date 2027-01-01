@@ -3719,6 +3719,24 @@ mod tests {
         now_ms: i64,
         hour: u32,
     ) -> rstar_autoparse::ParseOutcome {
+        parse_a11y_with_official_v2_versioned(
+            package,
+            activity,
+            texts,
+            now_ms,
+            hour,
+            rstar_autoparse::VersionInfo::default(),
+        )
+    }
+
+    fn parse_a11y_with_official_v2_versioned(
+        package: &str,
+        activity: &str,
+        texts: &[String],
+        now_ms: i64,
+        hour: u32,
+        version: rstar_autoparse::VersionInfo<'_>,
+    ) -> rstar_autoparse::ParseOutcome {
         let candidates = rstar_autoparse::RuleCandidates {
             compat_rules: None,
             subscriptions: official_v2_packs(),
@@ -3726,7 +3744,7 @@ mod tests {
         };
         rstar_autoparse::parse_candidates_with_overrides(
             rstar_autoparse::PageInput {
-                version: rstar_autoparse::VersionInfo::default(),
+                version,
                 package,
                 activity,
                 texts,
@@ -3738,6 +3756,11 @@ mod tests {
             &candidates,
             &rstar_autoparse::overrides::Overrides::empty(),
         )
+    }
+
+    /// 官方 v5 微信旧版 a11y 组以 `codes.max: 3239` 约束，用例显式给出旧版版本证据。
+    fn wechat_legacy_version() -> rstar_autoparse::VersionInfo<'static> {
+        rstar_autoparse::VersionInfo::normalized(Some("8.0.80"), Some(3239))
     }
 
     /// 内存库 + 建账种子（默认账本/现金账户/168 分类）。
@@ -6705,12 +6728,13 @@ mod tests {
         let now = 1_760_000_000_000;
         for (i, (raw, kind, category, _account)) in cases.iter().enumerate() {
             let texts: Vec<String> = raw.iter().map(|s| s.to_string()).collect();
-            let out = parse_a11y_with_official_v2(
+            let out = parse_a11y_with_official_v2_versioned(
                 "com.tencent.mm",
                 RP_DETAIL,
                 &texts,
                 now + i as i64 * 1_000,
                 18,
+                wechat_legacy_version(),
             );
             assert_eq!(
                 out.category_name.as_deref(),
@@ -6802,7 +6826,14 @@ mod tests {
             "回复表情到聊天",
         ];
         let texts: Vec<String> = raw.iter().map(|s| s.to_string()).collect();
-        let out = parse_a11y_with_official_v2("com.tencent.mm", RP_DETAIL, &texts, now, 18);
+        let out = parse_a11y_with_official_v2_versioned(
+            "com.tencent.mm",
+            RP_DETAIL,
+            &texts,
+            now,
+            18,
+            wechat_legacy_version(),
+        );
         let draft = out.draft.expect("红包页应产草稿");
         let r = store_draft_with_order(
             &db,
@@ -6907,12 +6938,13 @@ mod tests {
         ];
         let texts: Vec<String> = raw.iter().map(|s| s.to_string()).collect();
         for (i, activity) in [DETAIL, STALE].iter().enumerate() {
-            let out = parse_a11y_with_official_v2(
+            let out = parse_a11y_with_official_v2_versioned(
                 "com.tencent.mm",
                 activity,
                 &texts,
                 now + i as i64 * 1_000,
                 18,
+                wechat_legacy_version(),
             );
             let draft = out.draft.expect("红包页应产草稿");
             assert_eq!(

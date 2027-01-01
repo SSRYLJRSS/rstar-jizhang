@@ -5,6 +5,8 @@
 > 不把合成数据结果当作设备实测。种子版本为 `v3`（`schema 2` / `minEngine 2` / 10 App / 29 场景 /
 > 38 规则 / 304,862 B）。
 
+> **归档说明（ADR-0112，2027-01-01）**：表 A/B 与 V2-6S/V2-7 各节是 v3/v4 时点（10 App / 29 场景 / 38 规则 / 304,862 B、191 例 golden、38/38 审计、202 simulate）的历史证据，原表保留不改；当前 v5（version 5 / 4 App / 15 场景 / 41 规则 / 186,202 B、86 例 golden、64/64 审计、225 validation + 210 simulate）实测见文末「V5 / ADR-0112」节。
+
 ## 表 A：升级前已有状态
 
 不存在组合标 `N/A`：新装与 v1.91 都没有 `rules_update_state.json`，所以初始 `consentDecision`
@@ -144,3 +146,36 @@
 - 详情可达性（D 修复后）：官方规则订阅“支付宝（5 个场景）”详情逐个关闭 5 个场景（含最后一场景“账单详情 / 支付成功（截图）”）过程中详情页不落空态；返回列表该行显示“暂无可用规则”后再次点入仍可打开详情并重新开启场景（实测 1/5、5/5 可恢复）。
 - SQLite 对账（无规则空态格）：`am force-stop` 后 `run-as` 同一快照 `tar` 取 `ledger.db`/`-wal`/`-shm`（三件套均存在，tar 含主库），解包打开：`PRAGMA integrity_check = ok`，`details = 0`、`accounts = 1`；未产生自动记账草稿。
 - 仍未跑/延后：离线/在线 × 同意/拒绝/撤回完整组合、坏 SHA 种子、合法 v2 低/同/高/停用/损坏、官方 id 冲突、删除后冷启不复活、v2 归档恢复/last-good/坏候选回滚、v1 归档拒绝、77-A 旧 marker、`.rstar` 导出、正式签名 release 与同签覆盖升级/回滚、真机；`rules-feed-v2` Release/`--remote` 按 owner 指示暂缓，不执行 `--remote`。
+
+## V5 / ADR-0112 实测（2027-01-01，事项 144；`SSRYLJRSS/rules-v3-plan`）
+
+> 以下只记本树实测的本地证据；`PASS` 均来自实际运行输出（日志在 `target/v3-work/logs/`，不提交）。设备/正式发布仍为 UNVERIFIED。上文 V2-6S/V2-7 各表与 api34 实测保留为历史（v3/v4 时点）。
+
+### 本树实测（提交树，不跳步骤）
+
+| 项 | 结果 | 说明 |
+|---|---|---|
+| `build-rules-feed.py --feed v2` | PASS | `official.json` **186,202 B**（SHA-256 `58801a10820d3066d0709bca0b542855d073245829066fead81738457d5da412`）、`official.sha256` 80 B、`official.check.json` 36 B（`{"id":"rstar.official","version":5}`）、`CHANGELOG.md` 4,481 B、`README.md` 2,501 B、`release-assets.sha256` 403 B；`rules-feed/v2/**` 与 `app/assets/official-v2/**` 逐字节一致（`cmp` OK） |
+| 官方规则源 v5 | PASS | `version: 5` / `schema: 2` / `minEngine: 2`；**4 App / 15 场景 / 41 规则**（支付宝 7、微信 27、京东 4、美团 3）；微信旧版组 `codes.max: 3239`（6 条旧 a11y）+ 无约束组（17 v3 OCR + 2 旧英文 OCR + 2 v3 通知）；`ocr.lines` 带 `sort:"ocrRows"` **65** 处 |
+| `validate_rule_pack.py --all-errors --lint --json` | PASS | 输出 `{"ok":true,"warnings":[]}`（0 错 0 告警） |
+| `simulate_rule_pack.py --batch <v5-fixtures> --check-expect --summary` | PASS | 45 例（v3 45 条迁移；`alipay_notice_receive_gate_blocked` 改成正例 `alipay.notice.receive_success` / 1234 分收入），`共 45 例，失败 0 组。` |
+| `self_test.py --root .` | PASS | 输出 `PASS`（含 `codes.max` 退役组零告警检查） |
+| `check-rule-v2-parity.py --all` | PASS | `--validation: PASS (225 cases, Rust == Python == expect)`；`--simulate: PASS (210 simulate cases, Rust == Python == expect)` |
+| 官方表达力审计 `audit-v2-expressiveness.py --check` | PASS | 64 cases（4 apps / 15 scenes / 27 scene+mode）、64 `v2Covered`、0 partial、0 excluded、3-way diffs=0；pack=41 rules / 186,202 B / SHA-256 `58801a10…`；`--write` 重生成 `rules-source/expressiveness-v2-result.json` 与 `docs/reports/v2-expressiveness-audit.md` |
+| 官方 v2 golden（v5 回归集） | PASS | `official_feed_golden` 2 tests：v5 golden **86/86** 全字段匹配（京东 11 + 美团 9 + `v3.*` 45 + `baseline38.wechat.a11y.*` 6 + `v5_routing.*` 7 + `v5_overrides.*` 8）；`ocrRows` 静态断言 65 处（下限 65） |
+| v1 审计与冻结边界 | PASS | `audit-v1 --check` 38 cases 保持；`docs/rules/` 9 个 v1 冻结文件、`rules-feed/v1/**`、`scripts/rule_v1_legacy/` 零改动（`check-rule-skill.sh` 9 项 v1 摘要未变） |
+| `check-rule-skill.sh`（先 `git add -A`） | PASS | 冻结基线 20 文件（v1=9、v2=11）一致；规则作者 2.2.1 包 35 文件；`self_test PASS`；SkillHub 合规与过滤布局回归通过；`zero v1 residue`；`check-rule-skill: PASS` |
+| `package_skillhub.py --check` / `sync_skill_repos.py --check` | PASS | rule-author 2.2.1（35 files，3,330,738 bytes，`content_sha256 6ab73e9829d854ecdb2810cd9a7a6a1f1737299bb84e632ecf8221c6ad4f5edc`，SHA256SUMS 34 项）；ledger-converter 3.0.1（8 files，`content_sha256 6c3a09d9…`）；两者均 `check: ok` |
+| `check-rules-feed.sh` | PASS | v1/v2 本地重建与摘要；v2 断言 `4 apps, 15 scenes, 41 rules, version 5, 186202 bytes (181.8 KiB)`；seed 白名单一致；v2 审计 64/64；rule-source boundary 104 files 0 matches；golden 2 passed；`RULES-FEED CHECK PASS` |
+| 双 ABI 重编与 `check-native.sh` | PASS | `cargo ndk -t arm64-v8a -t x86_64 build -p rstar-bridge --release`；arm64-v8a `librstar_bridge.so` **5,115,648 B** SHA-256 `c7739cef5a14f068e132558f46fee35811eb3634bbce65f48cf00ba2162d46dc`；x86_64 **6,316,424 B** SHA-256 `f11fee87f159e2c5b9d5342e17695e08f8c2420a0248a064d5371e67bbb5ced3`；`scripts/native-artifacts.lock` 由 `sha256sum` 刷新并 `-c` 通过；`check-native`：4 LOAD 段 Align `0x4000`、15 JNI 名称与声明摘要 `ef127e0deff976ab71e36036601d981c08a1761262410aa2ce6bb211cf7747c1` 未变，通过 |
+| `cargo test` 定向回归 | PASS | `rstar-autoparse --lib notification_gate`（2 passed）、`--lib ocr::tests`（29 passed）、`--test official_feed_golden`（2 passed）、`--test expressiveness_oracle`（1 passed）、`--test fixtures`（1 passed）、`rstar-bridge --lib auto::ocr_tests`（42 passed）、`auto::ocr_rb2_tests`（22 passed）、`auto::tests::red_packet*`（8 passed）、`official_v2_compute_sets_snapshot`（1 passed） |
+| 完整 `bash scripts/gate.sh`（不跳 native） | **GATE PASS** | 21 步全 PASS（墙钟 1420s：19:51:56→20:15:36；各步用时之和 1419s）：`cargo fmt --check` 8s、`cargo clippy -D warnings` 60s、`cargo test --workspace` 869s（`cargo 用例数 1196（floor 1160）`）、`check-source` 9s + selftest 81s、`check-write-gates` 1s、`flutter pub get` 9s、`dart format` 9s、`flutter analyze` 23s、`flutter test` 217s（**2135 passed**）、`check-native` 1s（未跳过）、`check-docs` 53s、`check-skill-metadata` 6s、`check-rule-skill` 34s、v1 审计 1s、v2 parity 2s（225 + 210）、v2 audit 7s（64/64）、official v2 golden 0s（2 passed：v5 86 例全匹配 + `ocrRows` 静态断言）、`check-rules-feed` 14s（v1/v2 重建 cmp、86 例重放）、`check-import-skill` 9s；结束时自动恢复被镜像改写的 `app/pubspec.lock`；日志 `target/v3-work/logs/gate-final.log`（不提交）。文档定稿后同一提交树复跑仍 **GATE PASS**（`gate-final3.log`：`cargo test --workspace` 713s / 用例 1196、`flutter test` 635s / 2135 passed、其余各步 PASS，墙钟 1741s）；中间一次复跑（`gate-final2.log`）仅 `cloud_page_rstar_restore_test.dart` 两例既有云恢复用例在负载下时序抖动（该文件本轮未改动，单跑 2 passed），不涉本卡改动 |
+
+### V5 尚未实测（UNVERIFIED / 未跑）
+
+| 项 | 状态 | 说明 |
+|---|---|---|
+| 真机实测：支付宝「已转入余额」收款、余额宝转入拦截、微信 8.0.81（`versionCode 3240`）路由与 OCR 坐标、微信旧版 a11y | **UNVERIFIED** | 本轮未连真机；旧版 a11y 仅有合成回归（`versionCode <= 3239`） |
+| `rules-feed-v2` GitHub Release 首次创建与 `check-rules-feed.sh --remote` | **未执行/待 owner 授权** | 本轮不建 tag/Release、不 push、不执行 `--remote` |
+| 正式签名 Release APK 与同签覆盖升级（含新 `.so` 的闸门生效） | **UNVERIFIED/延后** | 需随下一次签名 Release 发版；旧端拉 v5 规则无法解除旧引擎「转入」拦截 |
+| 独立 Skill 仓推送（`sync_skill_repos.py --push SSRYLJRSS`） | **未执行/待 owner 授权** | 本轮只做 `--check`；事项 145（2.2.0，已合入 `0cbd9708`）与本卡（2.2.1）合并后由协调者统一推送一次 |

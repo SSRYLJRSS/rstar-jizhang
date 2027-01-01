@@ -1,11 +1,15 @@
-//! Full-branch equivalence golden test (V2-5 / 77-C0).
+//! Official v5 regression golden test (ADR-0112).
 //!
-//! Replays every frozen case in `tests/fixtures/official-feed-golden-v2.json`
+//! Replays every frozen case in `tests/fixtures/official-feed-golden-v5.json`
 //! exclusively through the v2 engine + `rules-source/official-v2.json` via
 //! public APIs (`v2compile::compile_v2_pack`, `parse_candidates_with_overrides`,
 //! `parse_notification_candidates_with_overrides`,
 //! `ocr::parse_ocr_candidates_with_diag`). Never invokes built-in parsers as an
 //! expectation oracle.
+//!
+//! The pre-v5 191-case golden is archived at
+//! `tests/fixtures/archive/official-feed-golden-v2.json` and is not replayed
+//! against v5 (it contains removed apps and deprecated scene/rule ids).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -38,15 +42,23 @@ fn golden_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("fixtures")
-        .join("official-feed-golden-v2.json")
+        .join("official-feed-golden-v5.json")
 }
 
 fn load_official_v2_pack() -> V2CompiledPack {
     let raw = std::fs::read(official_v2_path()).expect("read official-v2.json");
+    assert_eq!(raw.len(), 186_202, "official-v2.json v5 byte size");
     let json = parse_raw(&raw, MAX_JSON_BYTES).expect("parse official-v2.json");
     let pack =
         compile_v2_pack(&json).expect("compile official-v2.json via v2compile::compile_v2_pack");
     assert_eq!(pack.schema, 2, "official-v2.json must compile as schema 2");
+    assert_eq!(pack.version, 5, "official-v2.json must be version 5");
+    assert_eq!(pack.min_engine, 2, "official-v2.json minEngine");
+    assert_eq!(pack.apps.len(), 4, "official-v2.json app count");
+    let scene_count: usize = pack.apps.iter().map(|app| app.scenes.len()).sum();
+    let rule_count: usize = pack.apps.iter().map(|app| app.rules.len()).sum();
+    assert_eq!(scene_count, 15, "official-v2.json scene count");
+    assert_eq!(rule_count, 41, "official-v2.json rule count");
     pack
 }
 
@@ -341,7 +353,7 @@ fn compare_ocr_ok(diffs: &mut Vec<String>, res: &OcrParsedWithDiag, expect: &Jso
 }
 
 #[test]
-fn official_feed_golden_v2_matches_all_cases() {
+fn official_feed_golden_v5_matches_all_cases() {
     let pack = load_official_v2_pack();
     let subs = [pack];
     let rcands = RuleCandidates {
@@ -360,16 +372,24 @@ fn official_feed_golden_v2_matches_all_cases() {
     assert_eq!(rcands.subscriptions[0].schema, 2);
     assert_eq!(ocands.subscriptions.len(), 1);
 
-    let raw = std::fs::read(golden_path()).expect("read official-feed-golden-v2.json");
-    let doc = parse_raw(&raw, 4 * 1024 * 1024).expect("parse official-feed-golden-v2.json");
+    let raw = std::fs::read(golden_path()).expect("read official-feed-golden-v5.json");
+    let doc = parse_raw(&raw, 4 * 1024 * 1024).expect("parse official-feed-golden-v5.json");
     assert_eq!(
         doc.get("schemaVersion").and_then(JsonValue::as_i64),
         Some(2)
     );
     assert_eq!(
-        doc.get("baselineCommit").and_then(JsonValue::as_str),
-        Some("b2586fc979f2064d8a98f64e4406276d53d9bc6a")
+        doc.get("officialVersion").and_then(JsonValue::as_i64),
+        Some(5)
     );
+    assert_eq!(
+        doc.get("packBytes").and_then(JsonValue::as_i64),
+        Some(186_202)
+    );
+    assert_eq!(doc.get("apps").and_then(JsonValue::as_i64), Some(4));
+    assert_eq!(doc.get("scenes").and_then(JsonValue::as_i64), Some(15));
+    assert_eq!(doc.get("rules").and_then(JsonValue::as_i64), Some(41));
+    assert_eq!(doc.get("caseCount").and_then(JsonValue::as_i64), Some(86));
     let cases = doc
         .get("cases")
         .and_then(JsonValue::as_array)
@@ -378,6 +398,32 @@ fn official_feed_golden_v2_matches_all_cases() {
         doc.get("caseCount").and_then(JsonValue::as_i64),
         Some(cases.len() as i64)
     );
+    let count_prefix = |prefix: &str| {
+        cases
+            .iter()
+            .filter(|c| {
+                c.get("id")
+                    .and_then(JsonValue::as_str)
+                    .is_some_and(|id| id.starts_with(prefix))
+            })
+            .count()
+    };
+    let count_app = |app: &str| {
+        cases
+            .iter()
+            .filter(|c| c.get("app").and_then(JsonValue::as_str) == Some(app))
+            .count()
+    };
+    assert_eq!(count_app("jd"), 11, "jd golden cases");
+    assert_eq!(count_app("meituan"), 9, "meituan golden cases");
+    assert_eq!(count_prefix("v3."), 45, "v3 fixture golden cases");
+    assert_eq!(
+        count_prefix("baseline38.wechat.a11y."),
+        6,
+        "old WeChat a11y baseline cases"
+    );
+    assert_eq!(count_prefix("v5_routing."), 7, "WeChat routing cases");
+    assert_eq!(count_prefix("v5_overrides."), 8, "override cases");
 
     let mut failures = Vec::new();
     for case in cases {
@@ -532,7 +578,7 @@ fn official_feed_golden_v2_matches_all_cases() {
 
     assert!(
         failures.is_empty(),
-        "official-feed-golden-v2 mismatches ({}/{} cases):\n{}",
+        "official-feed-golden-v5 mismatches ({}/{} cases):\n{}",
         failures.len(),
         cases.len(),
         failures.join("\n")
@@ -614,8 +660,8 @@ fn official_v2_ocr_lines_selects_use_ocr_rows_sort() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert!(
-        hits >= 64,
-        "expected at least 64 ocr.lines selects with sort=\"ocrRows\", found {hits}"
+        hits >= 65,
+        "expected at least 65 ocr.lines selects with sort=\"ocrRows\", found {hits}"
     );
     println!("ocr.lines selects with sort=\"ocrRows\": {hits}");
 }

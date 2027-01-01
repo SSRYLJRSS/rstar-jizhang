@@ -249,7 +249,7 @@ EvalOutcome = Continue | Matched(V2EvalResult) | Stop(reason)
 | `a11y` | `common::is_own_ui(texts)` 或 `common::is_ignored_page(package, activity, texts)` | `unknown()`（`own_ui` / `ignored_page`） |
 | `a11y` | 单一后置详情页硬闸门（仅对 `Matched` 提交前执行，优先于 `apply_override_block`）。白名单包 `com.eg.android.AlipayGphone` / `com.mybank.android.phone` / `com.tencent.mm`：`detail_like = r.page == BillDetail || texts 含 "收款详情"`，先判 `detail_like` 且过旧（`common::page_time_ms` 且 `nowMs - t > 1_800_000`，无时间/未来时间不过旧），再判 `r.page == BillDetail` 且退款强标记（`common::is_refund_marker`，不收裸 `"退款"`）。非白名单包仅当 `r.page == BillDetail` 且过旧时触发，不对非 `BillDetail` 页或因退款触发 | `draft: null`、`blocked: null`、`target_account_name: null`、`category_name: null`、`merchant: null`、`order_id: null`；白名单包保留 `account_name`，非白名单包同时将 `account_name` 置 `null`（5 个 hints 键全为 `null`）；**保留 `r.page`、`scene_id` 与命中规则信息**，短路后续候选；诊断 `detail_stale`（`reasonText: null`）优先于 `ignored_page`（`reasonText: "refund_marker"`） |
 | `notice` | 文本为空或全部 `trimAscii` 后为空（允许空标题 + 非空正文） | `unknown()`（`no_text`） |
-| `notice` | `subscription_notification_content_allowed(&joined)`（拒绝 §7.15 `NOTIF_DENY_STATUS`；无 `NOTIF_EXPENSE` 词时拒绝 `NOTIF_DENY_MARKETING`） | `unknown()`（`notification_gate`） |
+| `notice` | `subscription_notification_content_allowed(&joined)`（拒绝 §7.15 `NOTIF_DENY_STATUS` 全部 28 词，只有「转入」在命中 `NOTIF_RECEIVE_STRONG` 时定向豁免；无 `NOTIF_EXPENSE` 词且未命中 `NOTIF_RECEIVE_STRONG` 时拒绝 `NOTIF_DENY_MARKETING`） | `unknown()`（`notification_gate`） |
 | `ocr` | 所有行 `text.trim().is_empty()` | `Err(OcrParseError::NoText)` |
 | `ocr` | 包不在内置 OCR 与已启用订阅声明内 | `Err(OcrParseError::UnsupportedPackage)` |
 | `ocr` | `is_list_page(lines)` | `Err(OcrParseError::ListPage)` |
@@ -681,9 +681,15 @@ EvalOutcome = Continue | Matched(V2EvalResult) | Stop(reason)
 ### 7.15 通知闸门冻结词表（`lib.rs`）
 
 - `NOTIF_EXPENSE` = `["支付成功", "付款成功", "成功付款", "已成功付款", "扣款成功", "交易成功", "已支付", "购买成功", "支出"]`
-- `NOTIF_INCOME` = `["收款到账", "收款成功", "入账", "的收入"]`
+- `NOTIF_INCOME` = `["收款到账", "收款成功", "已成功收款", "入账", "的收入"]`
+- `NOTIF_RECEIVE_STRONG` = `["已成功收款", "收款成功", "收款到账"]`（只用于定向豁免「转入」与营销词；刻意不含宽泛的「入账」「的收入」，避免理财/基金自动转入被误记收入）
 - `NOTIF_DENY_STATUS` = `["退款", "退回", "待支付", "待付款", "未支付", "支付失败", "付款失败", "交易失败", "交易关闭", "订单已关闭", "已取消", "验证码", "物流", "派送", "签收", "发货", "账单提醒", "还款", "提现", "转出", "取出", "充值", "转入", "提额", "额度", "报告", "收益", "先用后付"]`
 - `NOTIF_DENY_MARKETING` = `["优惠券", "消费券", "红包", "立减", "满减", "抽奖", "积分"]`
+- `subscription_notification_content_allowed(joined: string) -> bool`（Rust 与 Python 逐字等价）：
+  1. `received_strong = NOTIF_RECEIVE_STRONG` 任一词包含于 `joined`。
+  2. 遍历 `NOTIF_DENY_STATUS`：命中 `k` 时仅当 `k == "转入" && received_strong` 豁免，其余 27 词在任何情况下绝不豁免，直接返回 `false`。
+  3. `txn = NOTIF_EXPENSE` 任一词命中 `joined` 或 `received_strong`。
+  4. 若 `!txn` 且 `NOTIF_DENY_MARKETING` 任一词命中 `joined` 返回 `false`；否则返回 `true`。
 
 ---
 
@@ -691,7 +697,7 @@ EvalOutcome = Continue | Matched(V2EvalResult) | Stop(reason)
 
 ### 8.1 保守币种分类与冻结 `ISO_4217_ACTIVE`
 
-- **无全局默认 CNY**：每条 OCR 规则必须显式声明 `template`（合法 `ISO_4217_ACTIVE` 3 位大写代码或显式 `null`）。官方 v2 配置：4 条中文规则 `"CNY"`；2 条英文规则（`wechat.ocr.pay_detail_en`、`wechat.ocr.receive_detail_en`）`null`。
+- **无全局默认 CNY**：每条 OCR 规则必须显式声明 `template`（合法 `ISO_4217_ACTIVE` 3 位大写代码或显式 `null`）。官方 v2 配置：19 条中文规则 `"CNY"`；2 条英文规则（`wechat.ocr.pay_detail_en`、`wechat.ocr.receive_detail_en`）`null`。
 - **冻结 `ISO_4217_ACTIVE`（163 项，与 `ocr.rs` 逐字一致，去旧 `HRK`，`PKR` 唯一）**：
   ```text
   AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BOV
@@ -811,7 +817,7 @@ EvalOutcome = Continue | Matched(V2EvalResult) | Stop(reason)
 
 ### 9.1 `CANONICAL_APPS`（`catalog.rs` 权威）与 P1 护栏
 
-`CANONICAL_APPS` 仍是 10 个核心应用的场景/采集事实源，但不再是 `rule-pack-v2` 允许写入的唯一包列表。全部第三方 App 可按以下 P1 规则进入 `packageNames`：
+`CANONICAL_APPS` 保留 10 个应用的 canonical 场景/包名事实源供社区与第三方规则包复用，但它不再是 `rule-pack-v2` 允许写入的唯一包列表；官方 v2 规则包自 v5 起只维护支付宝、微信、京东、美团与大众点评 4 个核心 App。全部第三方 App 可按以下 P1 规则进入 `packageNames`：
 
 - 通用基础护栏：`catalog::is_valid_pkg_spec(spec)` 通过、含点号；终止点前缀去尾点后至少两段；禁自家 `com.cxincx.rstar` 及祖先/子包；ASCII 小写含 `systemui`/`inputmethod` 或覆盖 `com.android.systemui` 的前缀（如 `com.android.`）拒绝；非 canonical 前缀不得覆盖任一 canonical spec（如 `com.tencent.`、`com.eg.` 拒绝）。`com.android.vending`、`com.android.chrome` 等精确包合法。
 - 按模式护栏：`a11y` 允许通过基础护栏的非 canonical 两段以上前缀；`notice`/`ocr` 对非 canonical App 只允许精确包名。同一 App 只要存在 `notice` 或 `ocr` 规则，非 canonical 前缀即静态拒绝；canonical 前缀不在此限。
@@ -825,13 +831,13 @@ EvalOutcome = Continue | Matched(V2EvalResult) | Stop(reason)
 | `jd` | `com.jingdong.app.mall`, `com.jd.jrapp`, `com.jd.waimai` | 是 | 是 | 否 |
 | `taobao` | `com.taobao.taobao`, `com.tmall.wireless` | 是 | 否 | 否 |
 | `meituan` | `com.sankuai.`, `com.dianping.v1` | 是 | 是（`meituan`/`takeoutnew`/`dianping.v1`） | 否 |
-| `pdd` | `com.xunmeng.pinduoduo` | 官方 v2 增补 | 否 | 否 |
-| `dcep` | `cn.gov.pbc.dcep` | 官方 v2 增补 | 否 | 否 |
-| `unionpay` | `com.unionpay` | 官方 v2 增补 | 否 | 否 |
-| `douyin` | `com.ss.android.ugc.` | 官方 v2 增补 | 官方 v2 增补 | 否 |
-| `mybank` | `com.mybank.android.phone` | 官方 v2 增补 | 否 | 否 |
+| `pdd` | `com.xunmeng.pinduoduo` | 否 | 否 | 否 |
+| `dcep` | `cn.gov.pbc.dcep` | 否 | 否 | 否 |
+| `unionpay` | `com.unionpay` | 否 | 否 | 否 |
+| `douyin` | `com.ss.android.ugc.` | 否 | 否 | 否 |
+| `mybank` | `com.mybank.android.phone` | 否 | 否 | 否 |
 
-- `compute_sets` 动态增补机制不变：安装官方 v2 后，`watch` 覆盖 10 App（增 5）、`notice` 增抖音（`com.ss.android.ugc.`）、`ocr` 不变（仍仅微信/支付宝）。UI、同意说明与发布说明如实写 10 App（O5），并由门禁做安装前后快照断言。
+- `compute_sets` 动态增补机制不变，但官方 v2（v5 起）只覆盖 4 个核心 App：安装官方 v2 后 `watch`（9 包/5 App）、`notice`（8 包）与 `ocr`（2 包）集合均与内置初始集合一致，不再增补拼多多/数字人民币/云闪付/抖音/网商银行；这些 App 由社区/第三方 v2 规则包经 P1 护栏适配。UI、同意说明与发布说明如实写 4 App，并由门禁做安装前后快照断言。
 
 ### 9.2 账户归一发生点（golden 对齐 `ParseOutcome`）
 

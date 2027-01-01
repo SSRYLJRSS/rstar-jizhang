@@ -103,6 +103,15 @@ RELEASE_NOTES_V2 = {
             "边界不变：schema 2 / minEngine 2 与 v1 冻结文件不动；四镜像链顺序固定（jsDelivr → jsdmirror → GitHub raw（canonical）→ gh-proxy），应用仅发 GET 并固定 User-Agent 与 Accept；未创建 GitHub Release。",
         ],
     },
+    5: {
+        "date": "2027-01-01",
+        "lines": [
+            "官方规则源收敛版（schema 2，minEngine 2，version 5，ADR-0112）：4 个应用 / 15 个场景 / 41 条规则，仅保留支付宝（7）、微信（27）、京东（4）、美团与大众点评（3）；合并 v3 微信/支付宝 OCR 与通知规则并复用 catalog 规范 sceneId，微信旧版 6 条 a11y 以 codes.max 3239 限定 <8.0.81、无约束组承载 17 条 v3 OCR + 2 条旧英文 OCR（去 8.0. 版本锁）+ 2 条 v3 通知，修复京东/美团 4 条通知合成示例，删除 6 个应用及 14 张未引用 defs 表 + 2 项未引用 defs 值。",
+            "配套引擎通知闸门（ADR-0112）：保留 NOTIF_DENY_STATUS 全部 28 词，仅对新增 NOTIF_RECEIVE_STRONG（已成功收款/收款成功/收款到账）定向豁免「转入」与营销词；共享模拟向量 202 → 210 条（新增 3 放行 + 5 拦截），Rust 与 Python 逐字等价。",
+            "体积与形状：规则包 186,202 bytes（< 300 KiB），`official.check.json` 仅含 `{id, version: 5}`；`ocr.lines` 带 `sort:\"ocrRows\"` 共 65 处。",
+            "边界不变：schema 2 / minEngine 2 与 v1 冻结文件不动；四镜像链顺序固定（jsDelivr → jsdmirror → GitHub raw（canonical）→ gh-proxy），应用仅发 GET 并固定 User-Agent 与 Accept；未创建 GitHub Release。",
+        ],
+    },
 }
 
 README_TEMPLATE = """# Rstar 官方规则 Feed v1

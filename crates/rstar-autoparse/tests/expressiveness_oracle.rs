@@ -1,9 +1,11 @@
 //! Expressiveness audit oracle (Item 77-A B1/B2).
 //!
-//! Replays the frozen synthetic cases through the official v2 rule pack using
-//! public AST/runtime APIs. It compares the historical expectations stored in
-//! `rules-source/expressiveness-cases.json` and emits the same 38
-//! `ORACLE_JSON:` records consumed by the frozen v1 audit script.
+//! Replays the frozen 38 synthetic v1 cases through the archived v4 official
+//! pack snapshot using public AST/runtime APIs, keeping the frozen v1 audit's
+//! oracle contract intact after the live source moved to v5. It compares the
+//! historical expectations stored in `rules-source/expressiveness-cases.json`
+//! and emits the same 38 `ORACLE_JSON:` records consumed by the frozen v1
+//! audit script.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::print_stdout)]
 
@@ -27,7 +29,13 @@ fn repo_root() -> PathBuf {
 }
 
 fn official_v2_path() -> PathBuf {
-    repo_root().join("rules-source").join("official-v2.json")
+    repo_root()
+        .join("crates")
+        .join("rstar-autoparse")
+        .join("tests")
+        .join("fixtures")
+        .join("archive")
+        .join("official-v2-v4-oracle.json")
 }
 
 fn cases_v1_path() -> PathBuf {
@@ -38,8 +46,12 @@ fn cases_v1_path() -> PathBuf {
 
 fn cases_v2_path() -> PathBuf {
     repo_root()
-        .join("rules-source")
-        .join("expressiveness-cases-v2.json")
+        .join("crates")
+        .join("rstar-autoparse")
+        .join("tests")
+        .join("fixtures")
+        .join("archive")
+        .join("expressiveness-cases-v2-v4.json")
 }
 
 fn load_official_v2_pack() -> (V2CompiledPack, usize) {

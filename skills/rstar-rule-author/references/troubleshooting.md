@@ -72,7 +72,7 @@
 - `missing_app_name`：`apps[]` 缺少 `name`。
 - `no_positive_when`：规则的 `when` 缺少正向条件（`activityIds`/`all`/`any` 或任何 v2 原子条件）。
 - `missing_examples`：规则缺 `examples` 或 `examples` 为空数组。
-- `missing_generic_version`：同一 `(scene, mode)` 组里只有带 `version` 的规则，缺少不带 `version` 的通用兜底。
+- `missing_generic_version`：同一 `(scene, mode)` 组里只有带 `version` 的规则，缺少不带 `version` 的通用兜底；仅以 `codes.max` 声明旧版退役上界的组除外。
 
 警告不改变退出码，也不影响运行时；按提示补齐即可。
 

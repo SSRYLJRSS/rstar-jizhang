@@ -1022,6 +1022,16 @@ def assert_tool_layer_self_tests():
         ):
             fail_and_exit("tool-layer: v2 lint human output invalid")
 
+        retired_pack = _tool_v2_pack()
+        retired_pack["apps"][0]["rules"][0]["version"] = {"codes": {"max": 3239}}
+        retired_path = os.path.join(work, "retired.pack.json")
+        _tool_write_json(retired_path, retired_pack)
+        code, out, _err = _run_cli(
+            validate_rule_pack, [retired_path, "--json", "--lint"]
+        )
+        if code != 0 or json.loads(out)["warnings"] != []:
+            fail_and_exit("tool-layer: codes.max-only retirement group must not warn")
+
         fixtures_dir = os.path.join(work, "fixtures")
         os.makedirs(fixtures_dir)
         a11y_path = os.path.join(fixtures_dir, "a11y.case.json")

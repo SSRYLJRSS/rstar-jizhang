@@ -1049,8 +1049,10 @@ fn low_confidence_success_returns_drafted_code_not_zero() {
     assert_eq!(list_drafts(&conn).unwrap().len(), 1);
 }
 
+/// 官方 v5 微信 OCR 全部位于无约束组：版本名缺失时通用账单样式仍命中，
+/// `version_unknown` 仅在声明了版本约束却缺证据时置位，这里应为 false。
 #[test]
-fn version_unknown_success_returns_store_code() {
+fn version_missing_v5_generic_ocr_still_returns_store_code() {
     let _guard = ocr_test_lock();
     let db = temp_db("version_unknown");
     {
@@ -1065,7 +1067,7 @@ fn version_unknown_success_returns_store_code() {
         None,
     );
     let parsed = parse_page(WECHAT, "", &lines).unwrap();
-    assert!(parsed.notes.version_unknown);
+    assert!(!parsed.notes.version_unknown);
     let mut diag = Vec::new();
     let result = store_parsed(
         &db,
@@ -1858,7 +1860,7 @@ fn ocr_redacted_diag_excludes_sensitive_tokens() {
     assert!(joined.contains("auto_ocr book="));
     assert!(joined.contains("cat_match="));
     assert!(joined.contains("amatch="));
-    assert!(joined.contains("src=auto:wechat:ocr_pay_detail"));
+    assert!(joined.contains("src=auto:wechat:ocr_bill_detail_generic"));
 }
 
 #[test]

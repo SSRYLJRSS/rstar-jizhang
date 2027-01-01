@@ -1,5 +1,7 @@
 # v2 全分支等价黄金覆盖与差异报告（V2-5 / 77-C0）
 
+> **归档说明（ADR-0112，2027-01-01）**：本文是 V2-5 时点（官方包 v4、191 例、304,862 B、10 App / 29 场景 / 38 规则）的历史证据，文中 191/191、304,862 B、38 规则、202 向量等数字均不再代表当前状态。原 `crates/rstar-autoparse/tests/fixtures/official-feed-golden-v2.json` 已归档到 `crates/rstar-autoparse/tests/fixtures/archive/official-feed-golden-v2.json`（300,142 B、SHA-256 `13da1ad8…`），当前回归集为 v5 的 `crates/rstar-autoparse/tests/fixtures/official-feed-golden-v5.json`（86 例：京东 11 + 美团 9 + v3 45 + 微信版本路由 7 + stale/禁用 8；官方包 v5 / 4 App / 15 场景 / 41 规则 / 186,202 B）；当前表达力审计 64/64 `v2Covered`、parity 225 validation + 210 simulate（见 `docs/reports/v2-expressiveness-audit.md`）。下文命令与哈希按历史归档理解，`official_feed_golden` 现在只重放 v5 回归集。
+
 > **V2-5F2 更新（修复后）**：37 项差异已修复并落地到规则包 v3；黄金回放 191/191 PASS，已接入 `scripts/gate.sh` 与 `scripts/check-rules-feed.sh`，最终哈希、独立复跑与边界见 §7。以下 §1–§6 保留修复前基线记录，不代表当前状态。
 >
 > **历史基线状态（修复前；当前状态以顶部 V2-5F2 更新与 §7 为准）**：37 项差异已在 V2-5F1/F2 修复并落地到规则包 v3；黄金回放 191/191 PASS，已接入 `scripts/gate.sh` 与 `scripts/check-rules-feed.sh`。

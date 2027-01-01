@@ -3849,6 +3849,7 @@ mod tests {
         assert_eq!(pack.schema, 2);
         assert_eq!(pack.min_engine, 2);
         assert!(!pack.apps.is_empty());
+        assert_eq!(pack.apps.len(), 4);
         let wrapper = SubscriptionWrapper {
             storage_version: 1,
             enabled: true,
@@ -3864,8 +3865,8 @@ mod tests {
             pack_sha256,
         };
         let (watch, notice, ocr, warnings) = compute_sets(&[wrapper], &empty);
-        assert_eq!(watch.len(), 14);
-        assert_eq!(notice.len(), 10);
+        assert_eq!(watch.len(), 9);
+        assert_eq!(notice.len(), 9);
         assert_eq!(ocr, ocr0);
         assert!(warnings.is_empty());
         let added_watch: Vec<String> = watch
@@ -3873,22 +3874,13 @@ mod tests {
             .filter(|pkg| !watch0.contains(pkg))
             .cloned()
             .collect();
-        assert_eq!(
-            added_watch,
-            vec![
-                "com.mybank.android.phone",
-                "com.xunmeng.pinduoduo",
-                "cn.gov.pbc.dcep",
-                "com.unionpay",
-                "com.ss.android.ugc."
-            ]
-        );
+        assert!(added_watch.is_empty());
         let added_notice: Vec<String> = notice
             .iter()
             .filter(|pkg| !notice0.contains(pkg))
             .cloned()
             .collect();
-        assert_eq!(added_notice, vec!["com.sankuai.", "com.ss.android.ugc."]);
+        assert_eq!(added_notice, vec!["com.sankuai."]);
 
         let app_count = |packages: &[String]| {
             let mut apps: Vec<&str> = packages
@@ -3900,7 +3892,7 @@ mod tests {
             apps.len()
         };
         assert_eq!(app_count(&watch0), 5);
-        assert_eq!(app_count(&watch), 10);
+        assert_eq!(app_count(&watch), 5);
     }
 
     fn wrapper_from_pack_json(pack_json: &str) -> SubscriptionWrapper {

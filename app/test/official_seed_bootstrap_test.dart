@@ -27,7 +27,7 @@ String _sha256Hex(List<int> bytes) =>
 List<int> _shaFileFor(List<int> jsonBytes) =>
     utf8.encode('${_sha256Hex(jsonBytes)}  official.json\n');
 
-/// 合成官方种子：默认满足交付常量 10 App / 29 场景 / 38 规则（非真实业务数据）。
+/// 合成官方种子：默认满足交付常量 4 App / 15 场景 / 41 规则（非真实业务数据）。
 List<int> syntheticSeedPackBytes({
   int version = kOfficialSeedVersion,
   String id = kOfficialPackId,
@@ -185,12 +185,12 @@ void main() {
   setUp(useNetworkGateForTest);
 
   group('种子资产与校验', () {
-    test('真实资产：304862 B / sha 80 B，封套与交付常量通过', () async {
+    test('真实资产：186202 B / sha 80 B，封套与交付常量通过', () async {
       final result = await OfficialSeedBootstrap().loadAndValidate();
       expect(result.ok, isTrue, reason: result.errorCode);
       final pack = result.pack!;
-      expect(pack.bytes.length, 304862);
-      expect(kOfficialSeedJsonByteLength, 304862);
+      expect(pack.bytes.length, 186202);
+      expect(kOfficialSeedJsonByteLength, 186202);
       expect(pack.parsed.id, kOfficialPackId);
       expect(pack.parsed.version, kOfficialSeedVersion);
       expect(pack.parsed.appCount, kOfficialSeedApps);

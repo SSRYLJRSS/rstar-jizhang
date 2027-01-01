@@ -9,7 +9,7 @@
 
 ## 1. 版本与目录
 
-- `skills/rstar-rule-author/VERSION` 是版本唯一源（当前 `2.2.0`，单行 + LF，SemVer
+- `skills/rstar-rule-author/VERSION` 是版本唯一源（当前 `2.2.1`，单行 + LF，SemVer
   `MAJOR.MINOR.PATCH`）。升版本时同步 `scripts/skill-distribution.json` 的 `version`/`file`、
   `scripts/skill-capabilities.json` 与 `app/lib/src/skill_links.dart` 的展示版本（测试校验两者一致）。
 - Skill 2.0 只支持规则包 schema 2（`rule-pack-v2`）：包内不携带 v1 规范、模板、向量或取证脚本。
@@ -29,7 +29,7 @@
 ## 2. 打包
 
 ```sh
-python scripts/package_rule_skill.py                # dist/rstar-rule-author-skill-2.2.0.zip
+python scripts/package_rule_skill.py                # dist/rstar-rule-author-skill-2.2.1.zip
 python scripts/package_rule_skill.py --out <zip>    # 指定产物位置
 ```
 

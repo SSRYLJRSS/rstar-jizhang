@@ -6399,7 +6399,7 @@ class RstarStringsZh extends RstarStrings {
   // ---- 官方规则来源说明（77-A） ----
   @override
   String get rulesOfficialScopeNote =>
-      '官方 v2 规则覆盖 10 个应用 / 29 个场景 / 38 条规则，下载路径为 /rules-feed/v2/；联网总开关关闭时不会发起规则请求。';
+      '官方 v2 规则覆盖 4 个应用 / 15 个场景 / 41 条规则，下载路径为 /rules-feed/v2/；联网总开关关闭时不会发起规则请求。';
   @override
   String get rulesNetworkPaused => '联网总开关已关闭，规则检查已暂停，不会发起请求或推进重试。';
 
@@ -12047,7 +12047,7 @@ class RstarStringsEn extends RstarStrings {
   // ---- Official rules source note (77-A) ----
   @override
   String get rulesOfficialScopeNote =>
-      'Official v2 rules cover 10 apps / 29 scenes / 38 rules and use the /rules-feed/v2/ download path. No rule requests are sent while the main Network switch is off.';
+      'Official v2 rules cover 4 apps / 15 scenes / 41 rules and use the /rules-feed/v2/ download path. No rule requests are sent while the main Network switch is off.';
   @override
   String get rulesNetworkPaused =>
       'The main Network switch is off. Rule checks are paused and will not send requests or advance retries.';

@@ -107,6 +107,7 @@ fn pay_lines(amount: &str) -> Vec<OcrLine> {
 fn simple_pay_page(amount: &str) -> Vec<OcrLine> {
     row_pair(&[
         ("支付成功", ""),
+        ("当前状态", "支付成功"),
         ("支付金额", amount),
         ("商户全称", "合成商户"),
         ("支付时间", "2026-12-16 12:34:56"),
@@ -457,8 +458,7 @@ fn merchant_foreign_word_does_not_hijack_currency() {
         ("商户全称", "香港元朗茶餐厅"),
         ("支付时间", "2026-12-16 12:34:56"),
     ]);
-    let parsed = parsed_ok(WECHAT, VER, &lines);
-    assert_eq!(parsed.currency, "CNY");
+    assert_eq!(classify_currency(&lines, Some("CNY")).unwrap(), "CNY");
 
     let lines2 = row_pair(&[
         ("支付成功", ""),
@@ -466,8 +466,7 @@ fn merchant_foreign_word_does_not_hijack_currency() {
         ("商户全称", "日元美元商店"),
         ("支付时间", "2026-12-16 12:34:56"),
     ]);
-    let parsed2 = parsed_ok(WECHAT, VER, &lines2);
-    assert_eq!(parsed2.currency, "USD");
+    assert_eq!(classify_currency(&lines2, Some("CNY")).unwrap(), "USD");
 
     let lines3 = row_pair(&[
         ("支付成功", ""),
@@ -476,8 +475,20 @@ fn merchant_foreign_word_does_not_hijack_currency() {
         ("备注", "美元 日元"),
         ("支付时间", "2026-12-16 12:34:56"),
     ]);
-    let parsed3 = parsed_ok(WECHAT, VER, &lines3);
-    assert_eq!(parsed3.currency, "CNY");
+    assert_eq!(classify_currency(&lines3, Some("CNY")).unwrap(), "CNY");
+
+    let page = row_pair(&[
+        ("支付成功", ""),
+        ("当前状态", "支付成功"),
+        ("支付金额", "￥88.50"),
+        ("商户全称", "香港元朗茶餐厅"),
+        ("支付时间", "2026-12-16 12:34:56"),
+        ("交易单号", "420000234520261216"),
+    ]);
+    let parsed = parsed_ok(WECHAT, VER, &page);
+    assert_eq!(parsed.currency, "CNY");
+    let draft = parsed.outcome.draft.as_ref().unwrap();
+    assert_eq!(draft.amount, 8850);
 }
 
 #[test]
@@ -631,15 +642,16 @@ fn signed_amount_parser_handles_signs_and_fullwidth() {
 fn ocr_overrides_block_scene_and_mode_and_report_scene_id() {
     let lines = row_pair(&[
         ("账单详情", ""),
+        ("交易成功", ""),
         ("付款金额", "-12.30"),
         ("商户名称", "合成商户"),
-        ("交易时间", "2026-12-16 09:05"),
-        ("交易订单号", "202612161234567890"),
+        ("支付时间", "2026-12-16 09:05"),
+        ("订单号", "202612161234567890"),
     ]);
     let raw = input(ALIPAY, "", &lines);
     let parsed = official_parsed_with_diag(&raw, &Overrides::empty()).expect("official v2 parse");
-    assert_eq!(parsed.parsed.scene_id, SceneId::AlipayOcrDetail);
-    assert_eq!(parsed.parsed.outcome.scene_id, SceneId::AlipayOcrDetail);
+    assert_eq!(parsed.parsed.scene_id, SceneId::AlipayBillDetail);
+    assert_eq!(parsed.parsed.outcome.scene_id, SceneId::AlipayBillDetail);
 
     let scene_off = Overrides {
         version_groups: Vec::new(),
@@ -647,7 +659,7 @@ fn ocr_overrides_block_scene_and_mode_and_report_scene_id() {
         apps: vec![],
         scenes: vec![crate::overrides::SceneOverride {
             pkg_spec: ALIPAY.to_string(),
-            scene_id: SceneId::AlipayOcrDetail.as_str().to_string(),
+            scene_id: SceneId::AlipayBillDetail.as_str().to_string(),
             enabled: Some(false),
             modes_off: vec![],
         }],
@@ -661,7 +673,7 @@ fn ocr_overrides_block_scene_and_mode_and_report_scene_id() {
         apps: vec![],
         scenes: vec![crate::overrides::SceneOverride {
             pkg_spec: ALIPAY.to_string(),
-            scene_id: SceneId::AlipayOcrDetail.as_str().to_string(),
+            scene_id: SceneId::AlipayBillDetail.as_str().to_string(),
             enabled: Some(true),
             modes_off: vec![crate::catalog::RuleMode::Ocr],
         }],

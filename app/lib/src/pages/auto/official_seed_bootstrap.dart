@@ -28,16 +28,16 @@ const int kOfficialSeedSchema = 2;
 const int kOfficialSeedMinEngine = 2;
 
 /// 种子包期望版本（升级 feed 时同步门禁与测试常量）。
-const int kOfficialSeedVersion = 4;
+const int kOfficialSeedVersion = 5;
 
 /// 种子包期望 App 数。
-const int kOfficialSeedApps = 10;
+const int kOfficialSeedApps = 4;
 
 /// 种子包期望场景数。
-const int kOfficialSeedScenes = 29;
+const int kOfficialSeedScenes = 15;
 
 /// 种子包期望规则数。
-const int kOfficialSeedRules = 38;
+const int kOfficialSeedRules = 41;
 
 /// 种子包期望 checkUpdateUrl。
 const String kOfficialSeedCheckUpdateUrl = 'official.check.json';
@@ -46,7 +46,7 @@ const String kOfficialSeedCheckUpdateUrl = 'official.check.json';
 const int kOfficialSeedMaxBytes = 1024 * 1024;
 
 /// 种子 JSON 资产期望字节数（与 `rules-feed/v2/official.json` 对齐）。
-const int kOfficialSeedJsonByteLength = 304862;
+const int kOfficialSeedJsonByteLength = 186202;
 
 /// 种子 `.sha256` 资产期望字节数（LF 文件：64 hex + 两空格 + 文件名 + 换行）。
 const int kOfficialSeedSha256ByteLength = 80;

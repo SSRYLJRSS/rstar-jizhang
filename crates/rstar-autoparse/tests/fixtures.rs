@@ -11,6 +11,8 @@
 //! amount: 2345                      # 分；expect=none 时可省略
 //! account: 支付宝                    # 可选：期望的账户名（归一后）
 //! note: 肯德基                        # 可选：备注包含该子串
+//! versionName: 8.0.80               # 可选：版本证据；缺省为未知
+//! versionCode: 3239                 # 可选：版本证据（整数）；旧版微信 a11y 样例显式 <= 3239
 //! text: 支付成功                     # 可重复；notification 通道第一行是标题
 //! ```
 //!
@@ -54,6 +56,8 @@ struct Fixture {
     amount: Option<i64>,
     account: Option<String>,
     note: Option<String>,
+    version_name: Option<String>,
+    version_code: Option<i64>,
     texts: Vec<String>,
 }
 
@@ -68,6 +72,8 @@ fn parse_fixture(path: &PathBuf) -> Fixture {
         amount: None,
         account: None,
         note: None,
+        version_name: None,
+        version_code: None,
         texts: Vec::new(),
     };
     let mut expect_set = false;
@@ -109,6 +115,12 @@ fn parse_fixture(path: &PathBuf) -> Fixture {
             }
             "account" => fx.account = Some(value.to_string()),
             "note" => fx.note = Some(value.to_string()),
+            "versionName" => fx.version_name = Some(value.to_string()),
+            "versionCode" => {
+                fx.version_code = Some(value.parse().unwrap_or_else(|_| {
+                    panic!("{path:?}:{} versionCode 不是整数: {value}", lineno + 1)
+                }))
+            }
             "text" => fx.texts.push(value.to_string()),
             other => panic!("{path:?}:{} 未知键: {other}", lineno + 1),
         }
@@ -168,10 +180,11 @@ fn fixtures_match_expectations() {
     let mut failures = Vec::new();
     for path in fixture_paths() {
         let fx = parse_fixture(&path);
+        let version = VersionInfo::normalized(fx.version_name.as_deref(), fx.version_code);
         let out = match fx.channel {
             Channel::Page => parse_candidates_with_overrides(
                 PageInput {
-                    version: VersionInfo::default(),
+                    version,
                     package: &fx.package,
                     activity: &fx.activity,
                     texts: &fx.texts,
@@ -188,7 +201,7 @@ fn fixtures_match_expectations() {
                 &fx.texts,
                 1_760_000_000_000,
                 12,
-                VersionInfo::default(),
+                version,
                 &candidates,
                 &overrides,
             ),

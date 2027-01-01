@@ -741,11 +741,14 @@ pub fn parse_notification_candidates_with_overrides(
 }
 
 pub(crate) fn subscription_notification_content_allowed(joined: &str) -> bool {
-    if NOTIF_DENY_STATUS.iter().any(|k| joined.contains(k)) {
-        return false;
+    let received_strong = NOTIF_RECEIVE_STRONG.iter().any(|k| joined.contains(k));
+    for k in NOTIF_DENY_STATUS {
+        if joined.contains(k) && !(*k == "转入" && received_strong) {
+            return false;
+        }
     }
-    let paid = NOTIF_EXPENSE.iter().any(|k| joined.contains(k));
-    if !paid && NOTIF_DENY_MARKETING.iter().any(|k| joined.contains(k)) {
+    let txn = NOTIF_EXPENSE.iter().any(|k| joined.contains(k)) || received_strong;
+    if !txn && NOTIF_DENY_MARKETING.iter().any(|k| joined.contains(k)) {
         return false;
     }
     true
@@ -797,6 +800,8 @@ const NOTIF_DENY_STATUS: &[&str] = &[
     "先用后付",
 ];
 const NOTIF_DENY_MARKETING: &[&str] = &["优惠券", "消费券", "红包", "立减", "满减", "抽奖", "积分"];
+/// 通知强收款词：只用于把「转入」与营销词从非交易类拦截中定向放行；刻意不含宽泛的「入账」「的收入」，避免理财/基金自动转入被误记收入。
+const NOTIF_RECEIVE_STRONG: &[&str] = &["已成功收款", "收款成功", "收款到账"];
 
 #[cfg(test)]
 mod tests {
@@ -989,6 +994,11 @@ mod v2_kernel_parity_tests {
         assert_eq!(kernels::NOTIF_EXPENSE, NOTIF_EXPENSE);
         assert_eq!(kernels::NOTIF_DENY_STATUS, NOTIF_DENY_STATUS);
         assert_eq!(kernels::NOTIF_DENY_MARKETING, NOTIF_DENY_MARKETING);
+        assert_eq!(kernels::NOTIF_RECEIVE_STRONG, NOTIF_RECEIVE_STRONG);
+        assert_eq!(
+            kernels::NOTIF_INCOME,
+            &["收款到账", "收款成功", "已成功收款", "入账", "的收入"][..]
+        );
         for joined in [
             "微信支付 支付成功 ¥12.00 领取积分",
             "微信支付 退款成功 ¥12.00",
@@ -996,18 +1006,29 @@ mod v2_kernel_parity_tests {
             "支付宝 你有一笔 2.00 元的支出，点击领取 4 个积分",
             "收款到账 ¥50.00",
             "红包到账",
+            "你已成功收款12.34元（老顾客消费）",
+            "已转入余额 会员海报免费领>>",
+            "你已成功收款12.34元（老顾客消费） 已转入余额 会员海报免费领>>",
+            "你已成功收款5.00元 已转入余额 点击领消费券",
+            "微信支付 收款到账¥6.78，已转入零钱",
+            "余额宝 转入成功 ¥100.00",
+            "基金自动转入 已入账 ¥50.00",
+            "微信零钱通 转入 ¥10.00",
+            "微信零钱 提现 ¥100.00 已到账",
+            "退款成功 已成功收款 ¥5.00 已转入余额",
         ] {
-            let v2_allowed = if kernels::NOTIF_DENY_STATUS
+            let received_strong = kernels::NOTIF_RECEIVE_STRONG
                 .iter()
-                .any(|k| joined.contains(k))
-            {
-                false
-            } else {
-                let paid = kernels::NOTIF_EXPENSE.iter().any(|k| joined.contains(k));
-                paid || !kernels::NOTIF_DENY_MARKETING
-                    .iter()
-                    .any(|k| joined.contains(k))
-            };
+                .any(|k| joined.contains(k));
+            let denied = kernels::NOTIF_DENY_STATUS
+                .iter()
+                .any(|k| joined.contains(k) && !(*k == "转入" && received_strong));
+            let txn = kernels::NOTIF_EXPENSE.iter().any(|k| joined.contains(k)) || received_strong;
+            let v2_allowed = !denied
+                && (txn
+                    || !kernels::NOTIF_DENY_MARKETING
+                        .iter()
+                        .any(|k| joined.contains(k)));
             assert_eq!(
                 v2_allowed,
                 subscription_notification_content_allowed(joined),

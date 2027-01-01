@@ -143,15 +143,25 @@ pub(crate) fn cn_pay_lines(
     time: &str,
     order: Option<&str>,
 ) -> Vec<OcrLine> {
-    let mut pairs = vec![
-        ("支付成功", ""),
-        ("支付金额", amount),
-        ("商户全称", merchant),
-        ("支付时间", time),
-    ];
-    if let Some(order) = order {
-        pairs.push(("交易单号", order));
+    // 官方 v5 微信 OCR 为无约束组：账单详情通用样式要求「当前状态」与单号标签，
+    // 方向由金额符号决定；`US$` 金额改写成带负号的纯数字并在邻行标注币种。
+    let mut pairs = vec![("支付成功", "")];
+    pairs.push(("当前状态", "支付成功"));
+    let cleaned;
+    let (amount_text, explicit_usd) = match amount.strip_prefix("US$") {
+        Some(rest) => {
+            cleaned = format!("-{rest}");
+            (cleaned.as_str(), true)
+        }
+        None => (amount, false),
+    };
+    pairs.push(("支付金额", amount_text));
+    if explicit_usd {
+        pairs.push(("币种", "USD"));
     }
+    pairs.push(("商户全称", merchant));
+    pairs.push(("支付时间", time));
+    pairs.push(("交易单号", order.unwrap_or("")));
     row_pair(&pairs)
 }
 

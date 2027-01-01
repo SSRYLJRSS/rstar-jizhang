@@ -228,7 +228,7 @@ bash scripts/check-rule-skill.sh
 
 - 版本唯一源：`skills/rstar-rule-author/VERSION` 与 `skills/rstar-ledger-converter/VERSION`（SemVer
   `X.Y.Z`，单行 + LF）。升版本时同步改 `scripts/skill-distribution.json` 的 `version` 与 `file`。
-  现行版本为转换 Skill `3.0.1`、规则作者 `2.2.0`；两个独立仓库已有 GitHub Release（历史 `v3.0.0` / `v2.0.0`
+  现行版本为转换 Skill `3.0.1`、规则作者 `2.2.1`；两个独立仓库已有 GitHub Release（历史 `v3.0.0` / `v2.0.0`
   与本轮 `v3.0.1` / `v2.1.0`；item 79-A 时点的 `1.1.0` / `1.0.0` 为历史时点值）。
 - 变体 frontmatter（沿用 SkillHub 格式：`slug`/`version`/`displayName`/`summary`/`license`/`homepage`/`tags`）只在
   `scripts/package_skillhub.py` 生成的副本里注入；仓库源文件是 `skills/**/SKILL.source.md`，
@@ -275,7 +275,7 @@ bash scripts/check-rule-skill.sh
   本地路径、越界路径和缺失文件。
 - **SkillHub 已停用**：`package_skillhub.py` 仅保留仓库兼容与独立 GitHub 仓库物化用途，不再要求上传、
   绑定或回链；转换 Skill 的包内自测返回 `n/a (doc-only)`。规则作者仍运行自己的 `self_test.py`，当前版本
-  `2.2.0`；转换 Skill 当前版本 `3.0.1`；两个独立仓库已有 GitHub Release（历史 `v2.0.0` / `v3.0.0` 与本轮
+  `2.2.1`；转换 Skill 当前版本 `3.0.1`；两个独立仓库已有 GitHub Release（历史 `v2.0.0` / `v3.0.0` 与本轮
   `v2.1.0` / `v3.0.1`）。
 
 ## 9. 转换 Skill 的纯文档形态
@@ -398,7 +398,7 @@ bash scripts/check-rule-skill.sh
 - **5,000 / 1 MiB 边界由 Rust 覆盖**：`missing_photos+unsupported_photos+invalid_refs` 合计恰好 5,000、`export-manifest.json` 最终严格 JSON ≤1 MiB 才通过；5,001 条或 manifest 超 1 MiB 时 App `photo_export_probe`/导出 worker 报 `export_limit_exceeded`、不留下 ZIP/`.part`/临时文件。同一超限 manifest 放进包后，App `inspect_photo_package` 报 `invalid_export_manifest`；混合缺图/不可打包的 5,000/5,001 也由 Rust 回归覆盖。转换 Skill 不再内置对应的 Python 校验器或脚本。
 - **损坏位置整句不能在 UI 拼接错**：`photoExportSkipLineText` 对整行损坏用 `位置未知（图片记录损坏）`/`Position unknown (photo record damaged)` 整段替换「第 K 张」，最终中文为「导出的第 N 条流水 · 位置未知（图片记录损坏） · 文件名 · 原因」；测试同时断言不出现「第 位置未知… 张」，正常项仍按 `source_order` 优先、否则 `source_index+1`。主界面不显示原始 `key`/`reason` 码/内部 ID，原因码转成本地化短句。
 - **补图冲突 200/201 不要造假 DTO**：probe 的 `conflict_items` 最多 200 条，主文案 N 取 `conflict_rows` 总数（201 行时是 201/200，不是列表长度）；只有 `conflict_rows > 200` 才显示「仅列前 200 行」，恰好 200 不显示。混合行 `{"s":["有效键","/绝对路径"]}` 会让 `conflict_rows` 与 `invalid_img_rows` 各 +1；`{"s":[]}`、空串、`NULL` 不计数。界面只给 M 总数，不出现异常行号或异常明细；begin 竞争命中冲突用 `photoSupplementConflictFallback`，不伪造 N/M。
-- **发布前检查顺序**：先 `bash scripts/gate.sh`、`bash scripts/check-import-skill.sh`、`bash scripts/check-rule-skill.sh`、`python scripts/package_skillhub.py --check`、`python scripts/sync_skill_repos.py --check` 全绿，再检查 `VERSION`/`skill-distribution.json`（规则 `2.2.0`、转换 `3.0.1`）、两个 GitHub 打包器的两次字节一致性；转换包没有 `self_test.py`，规则作者仍运行包内自测。Windows 上 `flutter pub get` 可能按镜像重写 `app/pubspec.lock`，提交前恢复该锁文件；真实账单/截图/导出包禁止进入夹具或发布包。Skill 发布采用 GitHub-only 口径：App 只保留两个独立 GitHub 仓库链接，`package_skillhub.py --check` 仍作为仓库兼容检查；独立仓推送与 GitHub Release 须 owner 授权（由协调者执行），worker 不建 tag/Release，也不执行发布动作。
+- **发布前检查顺序**：先 `bash scripts/gate.sh`、`bash scripts/check-import-skill.sh`、`bash scripts/check-rule-skill.sh`、`python scripts/package_skillhub.py --check`、`python scripts/sync_skill_repos.py --check` 全绿，再检查 `VERSION`/`skill-distribution.json`（规则 `2.2.1`、转换 `3.0.1`）、两个 GitHub 打包器的两次字节一致性；转换包没有 `self_test.py`，规则作者仍运行包内自测。Windows 上 `flutter pub get` 可能按镜像重写 `app/pubspec.lock`，提交前恢复该锁文件；真实账单/截图/导出包禁止进入夹具或发布包。Skill 发布采用 GitHub-only 口径：App 只保留两个独立 GitHub 仓库链接，`package_skillhub.py --check` 仍作为仓库兼容检查；独立仓推送与 GitHub Release 须 owner 授权（由协调者执行），worker 不建 tag/Release，也不执行发布动作。
 
 ## 12. 官方规则源、审计与 77-A 门禁
 

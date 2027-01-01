@@ -247,7 +247,9 @@ NOTIF_EXPENSE = (
     "购买成功",
     "支出",
 )
-NOTIF_INCOME = ("收款到账", "收款成功", "入账", "的收入")
+NOTIF_INCOME = ("收款到账", "收款成功", "已成功收款", "入账", "的收入")
+# 强收款词：只定向豁免「转入」与营销词；不含宽泛的「入账」「的收入」，避免理财/基金转入被误记收入。
+NOTIF_RECEIVE_STRONG = ("已成功收款", "收款成功", "收款到账")
 NOTIF_DENY_STATUS = (
     "退款",
     "退回",
@@ -282,11 +284,12 @@ NOTIF_DENY_MARKETING = ("优惠券", "消费券", "红包", "立减", "满减", 
 
 
 def subscription_notification_content_allowed(joined):
+    received_strong = any(keyword in joined for keyword in NOTIF_RECEIVE_STRONG)
     for keyword in NOTIF_DENY_STATUS:
-        if keyword in joined:
+        if keyword in joined and not (keyword == "转入" and received_strong):
             return False
-    paid = any(keyword in joined for keyword in NOTIF_EXPENSE)
-    if not paid and any(keyword in joined for keyword in NOTIF_DENY_MARKETING):
+    txn = received_strong or any(keyword in joined for keyword in NOTIF_EXPENSE)
+    if not txn and any(keyword in joined for keyword in NOTIF_DENY_MARKETING):
         return False
     return True
 

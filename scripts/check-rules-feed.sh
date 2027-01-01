@@ -268,18 +268,16 @@ if official.get("checkUpdateUrl") != "official.check.json":
     raise SystemExit("v2 official.json checkUpdateUrl mismatch")
 
 apps = official.get("apps") or []
-if len(apps) != 10:
-    raise SystemExit("v2 official.json expected 10 apps, got %d" % len(apps))
+if len(apps) != 4:
+    raise SystemExit("v2 official.json expected 4 apps, got %d" % len(apps))
 if apps[0].get("packageNames") != ["com.eg.android.AlipayGphone"]:
     raise SystemExit("v2 official.json apps[0] must be alipay")
-if apps[1].get("packageNames") != ["com.mybank.android.phone"]:
-    raise SystemExit("v2 official.json apps[1] must be mybank")
 scenes = sum(len(app.get("scenes") or []) for app in apps)
 rules = sum(len(app.get("rules") or []) for app in apps)
-if scenes != 29:
-    raise SystemExit("v2 official.json expected 29 scenes, got %d" % scenes)
-if rules > 200 or rules != 38:
-    raise SystemExit("v2 official.json expected 38 rules (<=200), got %d" % rules)
+if scenes != 15:
+    raise SystemExit("v2 official.json expected 15 scenes, got %d" % scenes)
+if rules > 200 or rules != 41:
+    raise SystemExit("v2 official.json expected 41 rules (<=200), got %d" % rules)
 
 check = json.loads((feed / "official.check.json").read_text(encoding="utf-8"))
 if set(check.keys()) != {"id", "version"} or check["id"] != official["id"] or check["version"] != official["version"]:
@@ -375,26 +373,26 @@ if len(seed_sha) != 80:
 expected_line = "%s  official.json\n" % hashlib.sha256(seed_json).hexdigest()
 if seed_sha.decode("ascii") != expected_line:
     raise SystemExit("seed official.sha256 content does not match official.json raw bytes")
-if len(seed_json) != 304862:
-    raise SystemExit("seed official.json must be 304862 bytes, got %d" % len(seed_json))
+if len(seed_json) != 186202:
+    raise SystemExit("seed official.json must be 186202 bytes, got %d" % len(seed_json))
 seed = json.loads(seed_json.decode("utf-8"))
 if seed.get("schema") != 2 or seed.get("minEngine") != 2:
     raise SystemExit("seed official.json schema/minEngine must be 2")
 if seed.get("id") != "rstar.official":
     raise SystemExit("seed official.json id must be rstar.official")
-if seed.get("version") != 4:
-    raise SystemExit("seed official.json version must be 4, got %r" % seed.get("version"))
+if seed.get("version") != 5:
+    raise SystemExit("seed official.json version must be 5, got %r" % seed.get("version"))
 if seed.get("checkUpdateUrl") != "official.check.json":
     raise SystemExit("seed official.json checkUpdateUrl mismatch")
 seed_apps = seed.get("apps") or []
-if len(seed_apps) != 10:
-    raise SystemExit("seed official.json expected 10 apps, got %d" % len(seed_apps))
+if len(seed_apps) != 4:
+    raise SystemExit("seed official.json expected 4 apps, got %d" % len(seed_apps))
 seed_scenes = sum(len(app.get("scenes") or []) for app in seed_apps)
 seed_rules = sum(len(app.get("rules") or []) for app in seed_apps)
-if seed_scenes != 29:
-    raise SystemExit("seed official.json expected 29 scenes, got %d" % seed_scenes)
-if seed_rules != 38:
-    raise SystemExit("seed official.json expected 38 rules, got %d" % seed_rules)
+if seed_scenes != 15:
+    raise SystemExit("seed official.json expected 15 scenes, got %d" % seed_scenes)
+if seed_rules != 41:
+    raise SystemExit("seed official.json expected 41 rules, got %d" % seed_rules)
 
 # ④ 拒绝其它规则内嵌：app/（排除 build/.dart_tool）不得有 rules-feed* 命名或其它 official*.json/*.sha256。
 app_root = root / "app"
@@ -432,7 +430,7 @@ for base in [app_root / "android" / "app" / "src" / "main"]:
                     continue
                 if "rules-feed" in text:
                     raise SystemExit("Android app source must not bundle rules-feed/**: %s" % path)
-print("seed asset whitelist ok: 10 apps, 29 scenes, 38 rules, version 4, %d bytes" % len(seed_json))
+print("seed asset whitelist ok: 4 apps, 15 scenes, 41 rules, version 5, %d bytes" % len(seed_json))
 PY
 
 echo "== v2 expressiveness audit --check"
@@ -441,7 +439,7 @@ echo "== v2 expressiveness audit --check"
 echo "== rule-source boundary (ADR-0101)"
 "${PY_CMD[@]}" scripts/check-rule-source-boundary.py
 
-echo "== official v2 golden replay (191 cases + ocrRows static assertion)"
+echo "== official v2 golden replay (86 cases + ocrRows static assertion)"
 cargo test -p rstar-autoparse --test official_feed_golden --quiet
 
 if [ "$MODE" = "remote" ]; then

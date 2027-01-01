@@ -299,6 +299,22 @@ def _v2_when_has_positive(when):
     return False
 
 
+def _v2_version_is_retired_max(version):
+    """Upper-bound-only codes group: old-version rules retired at a versionCode."""
+    if not isinstance(version, dict) or set(version.keys()) != {"codes"}:
+        return False
+    codes = version.get("codes")
+    if not isinstance(codes, dict) or set(codes.keys()) != {"max"}:
+        return False
+    max_code = codes.get("max")
+    if isinstance(max_code, bool):
+        return False
+    if isinstance(max_code, int):
+        return max_code >= 0
+    value = ji64(max_code)
+    return value is not None and value >= 0
+
+
 def lint_v2_warnings(root):
     """Low-false-positive lint for a validated schema-2 pack document."""
     warnings = []
@@ -331,10 +347,17 @@ def lint_v2_warnings(root):
             key = (scene, mode)
             info = groups.get(key)
             if info is None:
-                info = {"constrained": False, "generic": False, "first": rule_index}
+                info = {
+                    "constrained": False,
+                    "generic": False,
+                    "retired_max": True,
+                    "first": rule_index,
+                }
                 groups[key] = info
             if "version" in rule:
                 info["constrained"] = True
+                if not _v2_version_is_retired_max(rule.get("version")):
+                    info["retired_max"] = False
             else:
                 info["generic"] = True
         for rule_index, rule in enumerate(rules):
@@ -364,6 +387,7 @@ def lint_v2_warnings(root):
                 info is not None
                 and info["constrained"]
                 and not info["generic"]
+                and not info["retired_max"]
                 and info["first"] == rule_index
             ):
                 warnings.append(

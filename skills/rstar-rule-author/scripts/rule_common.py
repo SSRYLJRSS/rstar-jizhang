@@ -777,7 +777,7 @@ def parse_unique_trimmed_strings(value, field, min_len, max_len, max_chars):
 
 # Frozen digests remain available when SkillHub installs omit *.sha256 files.
 BUILTIN_SPEC_SHA256 = {
-    "rule-pack-v2.md": "53044f32a9068148c474cffe6ec5a1dd1256f8c4a3746a7a61794d711903e87d",
+    "rule-pack-v2.md": "90ca863a8fde25bdb1dca47e59acf700d7a7ba73470ecb186430bd5036a59dee",
 }
 
 

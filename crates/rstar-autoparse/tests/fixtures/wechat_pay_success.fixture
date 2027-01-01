@@ -1,8 +1,10 @@
-# 微信支付成功页（非聊天 activity）
+# 微信支付成功页（非聊天 activity；旧 a11y 版本组显式 versionCode <= 3239）
 name: wechat_pay_success
 channel: page
 package: com.tencent.mm
 activity: com.other.X
+versionName: 8.0.80
+versionCode: 3239
 expect: expense
 amount: 2345
 account: 零钱
