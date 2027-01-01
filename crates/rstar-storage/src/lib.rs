@@ -38,6 +38,8 @@ pub mod photo_sync;
 pub mod repo;
 /// B2：`.rstar` 整组恢复（库 + 照片代 + 启动收敛）。
 pub mod restore_bundle;
+/// B2：`.rstar` v5 选域恢复、journal v3 与外部照片挂载（ADR-0112 §3）。
+pub mod restore_v5;
 pub mod schema;
 pub mod seed;
 /// 标准 18 列 CSV/XLSX 统一导入引擎（ADR-0088）。

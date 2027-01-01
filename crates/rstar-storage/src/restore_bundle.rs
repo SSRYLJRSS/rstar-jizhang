@@ -9,7 +9,7 @@
 //! `CURRENT` 指向的代对读取者可见，避免库/图混代。安全副本包含旧库与旧代
 //! 照片（复制到安全目录），失败清理不删除。
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -21,18 +21,19 @@ use sha2::{Digest, Sha256};
 
 use crate::backup;
 use crate::backup_package;
+use crate::backup_v5::{self, V5Domain, V5PhotoScope, V5PhotosMode};
 use crate::StorageError;
 
 /// 预览票据有效期（30 分钟）。
 pub const TICKET_TTL_MS: i64 = 30 * 60 * 1000;
-const CURRENT_FILE: &str = "CURRENT";
-const JOURNAL_FILE: &str = ".rstar-restore-journal.txt";
-const JOURNAL_VERSION: u32 = 2;
-const RULES_SNAPSHOT_FILE: &str = "watched_snapshot.txt";
-const ROLLBACK_INCOMPLETE_MARKER: &str = ".rollback-incomplete";
-const RESTORE_NEW_PREFIX: &str = ".restore-new-";
-const RESTORE_ROLLBACK_PREFIX: &str = ".restore-rollback-";
-const ROLLBACK_META_FILE: &str = "meta.json";
+pub(crate) const CURRENT_FILE: &str = "CURRENT";
+pub(crate) const JOURNAL_FILE: &str = ".rstar-restore-journal.txt";
+const JOURNAL_VERSION: u32 = 3;
+pub(crate) const RULES_SNAPSHOT_FILE: &str = "watched_snapshot.txt";
+pub(crate) const ROLLBACK_INCOMPLETE_MARKER: &str = ".rollback-incomplete";
+pub(crate) const RESTORE_NEW_PREFIX: &str = ".restore-new-";
+pub(crate) const RESTORE_ROLLBACK_PREFIX: &str = ".restore-rollback-";
+pub(crate) const ROLLBACK_META_FILE: &str = "meta.json";
 
 /// 恢复后的规则处理模式（ADR-0082）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,7 +131,7 @@ pub struct RestorePreview {
     pub confirm_token: Option<String>,
     /// 目标当前摘要（用于 token 绑定）
     pub target_digest: Option<String>,
-    /// 包格式版本（1/2/3/4）。
+    /// 包格式版本（旧包 1-4；v5 由 [`crate::restore_v5`] 填充 5）。
     pub format_version: u32,
     /// 包内是否携带规则段（v3/v4）。
     pub rules_in_backup: bool,
@@ -140,6 +141,26 @@ pub struct RestorePreview {
     pub rule_subscription_count: usize,
     /// 规则恢复模式。
     pub rules_restore_mode: RuleRestoreMode,
+    /// 包内可选域（旧包仅默认全选语义 `[Ledger]`；v5 取 manifest.domains）。
+    pub domains: Vec<V5Domain>,
+    /// 照片模式（旧包默认 Embedded）。
+    pub photos_mode: V5PhotosMode,
+    /// 照片范围（旧包默认 DetailsAndAvatars）。
+    pub photo_scope: V5PhotoScope,
+    /// 照片清单版本（旧包 0）。
+    pub photo_manifest_version: i64,
+    /// 包内照片键集摘要（旧包空串）。
+    pub photo_key_set_sha256: String,
+    /// v5 manifest 可空设备名。
+    pub device_name: Option<String>,
+    /// v5 manifest 可空安装标识。
+    pub install_id: Option<String>,
+    /// external_sync 票据私有暂存根目录（旧包/embedded 为 None）。
+    pub external_staging_dir: Option<String>,
+    /// 是否支持按域选择恢复（v5 true，旧包 false）。
+    pub domain_selection_supported: bool,
+    /// 是否需要外部共享照片 manifest 挂载（仅 v5 external_sync）。
+    pub external_photo_manifest_required: bool,
 }
 
 /// 恢复结果。
@@ -192,6 +213,13 @@ static TICKETS: Mutex<Option<HashMap<String, TicketEntry>>> = Mutex::new(None);
 /// 同一进程一次只允许一个恢复提交（库/图/日志是单实例资源）。
 static RESTORE_LOCK: Mutex<()> = Mutex::new(());
 
+/// 恢复提交/确认/挂载共用互斥锁（旧包票据与 v5 票据串行）。
+pub(crate) fn lock_restore() -> std::sync::MutexGuard<'static, ()> {
+    RESTORE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn tickets() -> std::sync::MutexGuard<'static, Option<HashMap<String, TicketEntry>>> {
     TICKETS
         .lock()
@@ -201,7 +229,8 @@ fn tickets() -> std::sync::MutexGuard<'static, Option<HashMap<String, TicketEntr
 /// 预检 `.rstar`：完整验证包，解出 DB/照片/规则到 `staging_root` 下的私有目录，
 /// 只读校验并签发票据。失败删除暂存，不触碰活库。
 ///
-/// `rules_root=None` 仅允许旧 v1/v2 包；v3/v4 必须显式提供规则根。
+/// `rules_root=None` 仅允许旧 v1/v2 包与 v5 预览；旧 v3/v4 必须显式提供规则根，
+/// v5 提交选中 rules 时也必须提供。
 pub fn inspect_bundle(
     bundle: &Path,
     password: Option<&str>,
@@ -212,6 +241,16 @@ pub fn inspect_bundle(
 ) -> Result<RestorePreview, StorageError> {
     if !bundle.is_file() {
         return Err(StorageError::Invalid("备份文件不存在".into()));
+    }
+    if backup_v5::package_is_v5(bundle, password)? {
+        return crate::restore_v5::inspect_v5_bundle(
+            bundle,
+            password,
+            staging_root,
+            target,
+            rules_root,
+            now_ms,
+        );
     }
     let source_digest = file_digest(bundle)?;
     let staging = unique_dir(staging_root, "rstar-inspect")?;
@@ -411,6 +450,16 @@ fn inspect_inner(
         } else {
             RuleRestoreMode::KeepLocalLegacy
         },
+        domains: vec![V5Domain::Ledger],
+        photos_mode: V5PhotosMode::Embedded,
+        photo_scope: V5PhotoScope::DetailsAndAvatars,
+        photo_manifest_version: 0,
+        photo_key_set_sha256: String::new(),
+        device_name: None,
+        install_id: None,
+        external_staging_dir: None,
+        domain_selection_supported: false,
+        external_photo_manifest_required: false,
     };
     let mut map = tickets();
     let m = map.get_or_insert_with(HashMap::new);
@@ -446,19 +495,21 @@ fn inspect_inner(
 
 /// 取消预检：删除暂存；票据立即失效。
 pub fn cancel_restore(ticket: &str) -> Result<(), StorageError> {
-    let entry = tickets()
-        .as_mut()
-        .and_then(|m| m.remove(ticket))
-        .ok_or_else(|| confirmation_required("恢复票据不存在或已失效"))?;
-    let _ = fs::remove_dir_all(entry.staging);
-    Ok(())
+    let removed = tickets().as_mut().and_then(|m| m.remove(ticket));
+    if let Some(entry) = removed {
+        let _ = fs::remove_dir_all(entry.staging);
+        return Ok(());
+    }
+    crate::restore_v5::cancel_v5_ticket(ticket)
 }
 
 /// 确认 `.rstar` 恢复中的 v12 迁移预览：校验票据/token/暂存库摘要后放行提交。
 pub fn confirm_restore(ticket: &str, confirm_token: &str) -> Result<(), StorageError> {
-    let _guard = RESTORE_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = lock_restore();
+    let old_present = tickets().as_ref().is_some_and(|m| m.contains_key(ticket));
+    if !old_present {
+        return crate::restore_v5::confirm_v5_restore_locked(ticket, confirm_token);
+    }
     let mut map = tickets();
     let Some(entry) = map.as_mut().and_then(|m| m.get_mut(ticket)) else {
         return Err(confirmation_required("恢复票据不存在或已失效"));
@@ -506,6 +557,11 @@ pub fn confirm_restore(ticket: &str, confirm_token: &str) -> Result<(), StorageE
 ///
 /// 无效/过期票据返回 storage 错误，不修改票据/暂存状态。
 pub fn ticket_rules_swap(ticket: &str, now_ms: i64) -> Result<bool, StorageError> {
+    let _guard = lock_restore();
+    let old_present = tickets().as_ref().is_some_and(|m| m.contains_key(ticket));
+    if !old_present {
+        return crate::restore_v5::ticket_rules_swap_v5_locked(ticket, now_ms);
+    }
     let map = tickets();
     let Some(entry) = map.as_ref().and_then(|m| m.get(ticket)) else {
         return Err(confirmation_required("恢复票据不存在或已失效"));
@@ -533,9 +589,12 @@ pub fn commit_restore<F>(
 where
     F: Fn(&Path) -> Result<Connection, StorageError>,
 {
-    let _guard = RESTORE_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = lock_restore();
+    if crate::restore_v5::has_v5_ticket(ticket) {
+        return crate::restore_v5::commit_restore_default_locked(
+            slot, db_path, photo_root, rules_root, safety_dir, ticket, now_ms, &reopen,
+        );
+    }
     commit_restore_inner(
         slot, db_path, photo_root, rules_root, safety_dir, ticket, now_ms, &reopen, None,
     )
@@ -789,13 +848,13 @@ enum FailPoint {
     RulesSwap,
 }
 
-struct RulesPrepared {
-    new_dir: PathBuf,
-    rollback_dir: PathBuf,
-    rollback_name: String,
-    safety_copy: PathBuf,
-    op_id: String,
-    rules_root: PathBuf,
+pub(crate) struct RulesPrepared {
+    pub(crate) new_dir: PathBuf,
+    pub(crate) rollback_dir: PathBuf,
+    pub(crate) rollback_name: String,
+    pub(crate) safety_copy: PathBuf,
+    pub(crate) op_id: String,
+    pub(crate) rules_root: PathBuf,
 }
 
 fn attempt_err(err: StorageError, rules_outcome: RulesRestoreOutcome) -> RestoreAttempt {
@@ -812,7 +871,7 @@ fn attempt_ok(outcome: RestoreOutcome, rules_outcome: RulesRestoreOutcome) -> Re
     }
 }
 
-fn current_target_digests(
+pub(crate) fn current_target_digests(
     slot: Option<&Connection>,
     db_path: &Path,
 ) -> Result<(Option<String>, Option<String>), StorageError> {
@@ -1122,27 +1181,21 @@ where
     };
 
     let journal_path = db_dir.join(JOURNAL_FILE);
-    let mut journal = Journal {
-        op_id: op_id.clone(),
-        phase: Phase::Prepared,
-        rollback: rollback
+    let mut journal = Journal::swap(
+        op_id.clone(),
+        rollback
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default(),
-        new_gen: Some(new_gen_name.clone()),
-        old_gen: old_gen.clone(),
-        safety: safety_copy
+        Some(new_gen_name.clone()),
+        old_gen.clone(),
+        safety_copy
             .as_ref()
             .and_then(|p| p.file_name())
             .map(|n| n.to_string_lossy().to_string()),
         rules_swap,
-        rules_phase: if rules_swap {
-            RulesPhase::OldSnapshotReady
-        } else {
-            RulesPhase::None
-        },
-        rules_rollback: prepared_rules.as_ref().map(|p| p.rollback_name.clone()),
-    };
+        prepared_rules.as_ref().map(|p| p.rollback_name.clone()),
+    );
     if let Err(e) = journal.write(&journal_path) {
         let _ = fs::remove_dir_all(&new_gen);
         let _ = fs::remove_dir_all(&entry.staging);
@@ -1474,7 +1527,7 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
-fn rollback_swapped<F>(
+pub(crate) fn rollback_swapped<F>(
     slot: &mut Option<Connection>,
     db_path: &Path,
     photo_root: &Path,
@@ -1500,7 +1553,7 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
-fn rollback_after_rules_touched<F>(
+pub(crate) fn rollback_after_rules_touched<F>(
     slot: &mut Option<Connection>,
     db_path: &Path,
     photo_root: &Path,
@@ -1561,7 +1614,7 @@ where
 
 // ---------- 规则恢复辅助 ----------
 
-fn rules_err(code: &str, msg: impl AsRef<str>) -> StorageError {
+pub(crate) fn rules_err(code: &str, msg: impl AsRef<str>) -> StorageError {
     StorageError::Invalid(format!("{code}: {}", msg.as_ref()))
 }
 
@@ -1629,7 +1682,7 @@ fn encode_slot(h: &mut Sha256, slot: &FileSlot) {
     }
 }
 
-fn rules_target_fingerprint(rules_root: &Path) -> Result<String, StorageError> {
+pub(crate) fn rules_target_fingerprint(rules_root: &Path) -> Result<String, StorageError> {
     let mut h = Sha256::new();
     h.update(b"rstar-rules-target-fingerprint-v1");
     match fs::symlink_metadata(rules_root) {
@@ -1755,7 +1808,7 @@ fn write_file_atomic(dir: &Path, file_name: &str, bytes: &[u8]) -> Result<(), St
     Ok(())
 }
 
-fn sync_dir(path: &Path) {
+pub(crate) fn sync_dir(path: &Path) {
     if let Ok(f) = File::open(path) {
         let _ = f.sync_all();
     }
@@ -1768,7 +1821,7 @@ fn cleanup_dir_if_real(path: &Path) -> bool {
     }
 }
 
-fn cleanup_rules_prepared_dirs(prep: &RulesPrepared) {
+pub(crate) fn cleanup_rules_prepared_dirs(prep: &RulesPrepared) {
     let _ = cleanup_dir_if_real(&prep.new_dir);
     let _ = cleanup_dir_if_real(&prep.rollback_dir);
 }
@@ -2077,7 +2130,10 @@ fn ensure_real_dir_or_create(path: &Path) -> Result<(), StorageError> {
     }
 }
 
-fn remove_or_stale_watched_snapshot(rules_root: &Path, opid: &str) -> Result<(), StorageError> {
+pub(crate) fn remove_or_stale_watched_snapshot(
+    rules_root: &Path,
+    opid: &str,
+) -> Result<(), StorageError> {
     let path = rules_root.join(RULES_SNAPSHOT_FILE);
     if fs::symlink_metadata(&path).is_err() {
         return Ok(());
@@ -2167,12 +2223,18 @@ pub fn rollback_incomplete_marker_present(rules_root: &Path) -> bool {
     fs::symlink_metadata(rules_root.join(ROLLBACK_INCOMPLETE_MARKER)).is_ok()
 }
 
-fn clear_rollback_incomplete_marker(rules_root: &Path) -> Result<(), StorageError> {
+pub(crate) fn clear_rollback_incomplete_marker(rules_root: &Path) -> Result<(), StorageError> {
     let marker = rules_root.join(ROLLBACK_INCOMPLETE_MARKER);
     match fs::symlink_metadata(&marker) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e.into()),
-        Ok(_) => {}
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                return Err(StorageError::Invalid(
+                    "rollback_incomplete: 待救援标记不是普通文件，无法原子删除".into(),
+                ));
+            }
+        }
     }
     fs::remove_file(&marker)?;
     sync_dir(rules_root);
@@ -2236,7 +2298,7 @@ pub fn cleanup_orphan_restore_dirs(rules_root: &Path) {
     }
 }
 
-fn cleanup_rules_staged(rules_root: &Path, op_id: &str) {
+pub(crate) fn cleanup_rules_staged(rules_root: &Path, op_id: &str) {
     let new_dir = rules_root.join(format!("{RESTORE_NEW_PREFIX}{op_id}"));
     let rollback_dir = rules_root.join(format!("{RESTORE_ROLLBACK_PREFIX}{op_id}"));
     let _ = cleanup_dir_if_real(&new_dir);
@@ -2244,7 +2306,7 @@ fn cleanup_rules_staged(rules_root: &Path, op_id: &str) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn prepare_rules_restore(
+pub(crate) fn prepare_rules_restore(
     rules_root: &Path,
     staging_rules: &Path,
     rule_override: Option<&backup_package::RuleFileEntry>,
@@ -2452,7 +2514,7 @@ fn prepare_rules_restore(
     }
 }
 
-fn validate_live_managed_regular(rules_root: &Path) -> Result<(), StorageError> {
+pub(crate) fn validate_live_managed_regular(rules_root: &Path) -> Result<(), StorageError> {
     match classify_regular_file(
         &rules_root.join("auto_overrides.ini"),
         backup_package::MAX_RULE_OVERRIDE_BYTES,
@@ -2505,7 +2567,7 @@ fn validate_live_managed_regular(rules_root: &Path) -> Result<(), StorageError> 
     Ok(())
 }
 
-fn install_new_rules(
+pub(crate) fn install_new_rules(
     rules_root: &Path,
     new_dir: &Path,
     rule_override: Option<&backup_package::RuleFileEntry>,
@@ -2616,7 +2678,7 @@ fn install_new_rules(
     Ok(())
 }
 
-fn restore_rules_from_rollback(
+pub(crate) fn restore_rules_from_rollback(
     rules_root: &Path,
     rollback_name: &str,
     expected_opid: &str,
@@ -2736,7 +2798,7 @@ fn restore_rules_from_rollback(
     Ok(())
 }
 
-fn clock_ms() -> i64 {
+pub(crate) fn clock_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
@@ -2832,7 +2894,7 @@ where
     Ok(true)
 }
 
-/// 启动收敛：把库与照片代收敛到整组 A 或 B，并按 journal v2 处理规则组。
+/// 启动收敛：把库与照片代收敛到整组 A 或 B，并按 journal v1-v3 处理规则组。
 pub fn recover_pending_restore_status<F>(
     db_path: &Path,
     photo_root: &Path,
@@ -2867,6 +2929,9 @@ where
     let journal = match Journal::read(&journal_path) {
         Ok(j) => j,
         Err(je) => {
+            if je.unsupported {
+                return Err(StorageError::Invalid(je.message));
+            }
             if let Some(root) = rules_root {
                 if je.rules_swap.unwrap_or(true) {
                     let _ = write_rollback_incomplete_marker(root, "corrupt", clock_ms());
@@ -2880,6 +2945,14 @@ where
             return Err(StorageError::Invalid(je.message));
         }
     };
+    if journal.mode == JournalMode::RulesOnly {
+        let Some(root) = rules_root else {
+            return Err(StorageError::Invalid(
+                "rules_root_required: journal mode=rules_only 需要 rules_root".into(),
+            ));
+        };
+        return recover_rules_only_journal(db_path, root, &journal_path, &journal);
+    }
     if journal.rules_swap && rules_root.is_none() {
         return Err(StorageError::Invalid(
             "rules_root_required: journal rules_swap=1 需要 rules_root".into(),
@@ -2892,6 +2965,9 @@ where
                 "rules_root_required: 待救援标记需要 rules_root".into(),
             ));
         };
+        if journal.version >= 3 && journal.phase == Phase::Committed && journal.rules_swap {
+            return recover_swap_v3_committed(db_path, photo_root, root, &journal, &reopen);
+        }
         // 待救援优先：不扫描残 live、不清除标记、不重建；确保旧快照移出。
         let _ = remove_or_stale_watched_snapshot(root, &journal.op_id);
         if journal.phase == Phase::Committed {
@@ -2911,6 +2987,14 @@ where
         });
     }
     if journal.phase == Phase::Committed {
+        if journal.version >= 3 && journal.rules_swap {
+            let Some(root) = rules_root else {
+                return Err(StorageError::Invalid(
+                    "rules_root_required: journal rules_swap=1 需要 rules_root".into(),
+                ));
+            };
+            return recover_swap_v3_committed(db_path, photo_root, root, &journal, &reopen);
+        }
         let recovered = recover_db_photo_committed(db_path, photo_root, &journal, &reopen, true)?;
         if journal.rules_swap {
             let Some(root) = rules_root else {
@@ -2992,6 +3076,231 @@ where
     }
 }
 
+fn cleanup_rules_journal_dirs(root: &Path, journal: &Journal) {
+    let _ = cleanup_dir_if_real(&root.join(format!("{RESTORE_NEW_PREFIX}{}", journal.op_id)));
+    if let Some(rb) = journal.rules_rollback.as_deref() {
+        if validate_restore_rollback_name(rb) {
+            let _ = cleanup_dir_if_real(&root.join(rb));
+        }
+    }
+}
+
+fn finish_committed_rules(root: &Path, op_id: &str) -> Result<(), StorageError> {
+    validate_live_managed_regular(root)?;
+    remove_or_stale_watched_snapshot(root, op_id)?;
+    clear_rollback_incomplete_marker(root)
+}
+
+fn block_rules_incomplete(root: &Path, op_id: &str, cause: impl AsRef<str>) -> StorageError {
+    let _ = write_rollback_incomplete_marker(root, op_id, clock_ms());
+    let _ = remove_or_stale_watched_snapshot(root, op_id);
+    StorageError::Invalid(format!(
+        "rollback_incomplete: 规则提交/清除待救援标记未完成，保持阻断，请使用安全副本救援并停止写入: {}",
+        cause.as_ref()
+    ))
+}
+
+/// 提交/恢复进入 committed 后：校验 live 受管规则为普通文件、移出旧快照、原子删
+/// `.rollback-incomplete`。失败写回标记并返回含 `rollback_incomplete` 的严重错误。
+pub(crate) fn verify_live_and_clear_marker(root: &Path, op_id: &str) -> Result<(), StorageError> {
+    match finish_committed_rules(root, op_id) {
+        Ok(()) => Ok(()),
+        Err(e) => Err(block_rules_incomplete(root, op_id, e.to_string())),
+    }
+}
+
+/// 读取并校验 journal 记录的 staged prefs 路径/摘要（严格 prefs 解析）。
+pub(crate) fn validate_staged_prefs_file(
+    journal: &Journal,
+) -> Result<(PathBuf, BTreeMap<String, String>), StorageError> {
+    let path_text = journal
+        .staged_prefs
+        .as_deref()
+        .ok_or_else(|| StorageError::Invalid("staged_prefs 未记录".into()))?;
+    let expected_sha = journal
+        .staged_prefs_sha256
+        .as_deref()
+        .ok_or_else(|| StorageError::Invalid("staged_prefs_sha256 未记录".into()))?;
+    let path = PathBuf::from(path_text);
+    let meta = fs::symlink_metadata(&path)
+        .map_err(|e| StorageError::Invalid(format!("staged prefs 不可读: {e}")))?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(StorageError::Invalid("staged prefs 不是普通文件".into()));
+    }
+    if meta.len() > crate::config_domain::MAX_PREFS_BYTES {
+        return Err(StorageError::Invalid(
+            "backup_settings_too_large: staged prefs 超过 1 MiB".into(),
+        ));
+    }
+    let bytes = fs::read(&path)?;
+    let sha = format!("{:x}", Sha256::digest(&bytes));
+    if sha != expected_sha {
+        return Err(StorageError::Invalid("staged prefs 摘要不符".into()));
+    }
+    let prefs = crate::config_domain::parse_settings_prefs_bytes(&bytes)?;
+    Ok((path, prefs))
+}
+
+/// 前滚设置：直接在目标库上执行单 SQLite 事务 upsert（重复执行幂等）。
+pub(crate) fn apply_forward_settings(
+    db_path: &Path,
+    prefs: &BTreeMap<String, String>,
+) -> Result<(), StorageError> {
+    match fs::symlink_metadata(db_path) {
+        Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => {}
+        Ok(_) => {
+            return Err(StorageError::Invalid(
+                "live DB 不是普通文件，拒绝前滚设置".into(),
+            ))
+        }
+        Err(e) => {
+            return Err(StorageError::Invalid(format!(
+                "live DB 不可读，拒绝前滚设置: {e}"
+            )))
+        }
+    }
+    let conn = Connection::open(db_path)?;
+    crate::apply_pragmas(&conn, false)?;
+    let result = crate::config_domain::apply_settings_upsert(&conn, prefs);
+    drop(conn);
+    result
+}
+
+fn remove_staged_prefs_best_effort(journal: &Journal) {
+    let Some(path_text) = journal.staged_prefs.as_deref() else {
+        return;
+    };
+    let path = Path::new(path_text);
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if !meta.file_type().is_symlink() && meta.is_file() {
+            let _ = fs::remove_file(path);
+            sync_parent(path);
+        }
+    }
+}
+
+fn recover_rules_only_journal(
+    db_path: &Path,
+    root: &Path,
+    journal_path: &Path,
+    journal: &Journal,
+) -> Result<RecoveryOutcome, StorageError> {
+    let marker = rollback_incomplete_marker_present(root);
+    match journal.rules_only_phase {
+        RulesOnlyPhase::Prepared => {
+            if marker {
+                let _ = remove_or_stale_watched_snapshot(root, &journal.op_id);
+                return Ok(RecoveryOutcome {
+                    recovered: false,
+                    rules_outcome: RulesRestoreOutcome::RollbackIncomplete,
+                    rescue_blocked: true,
+                });
+            }
+            cleanup_rules_journal_dirs(root, journal);
+            let _ = fs::remove_file(journal_path);
+            Ok(RecoveryOutcome {
+                recovered: true,
+                rules_outcome: RulesRestoreOutcome::NotChanged,
+                rescue_blocked: false,
+            })
+        }
+        RulesOnlyPhase::Installing => {
+            if marker {
+                let _ = remove_or_stale_watched_snapshot(root, &journal.op_id);
+                return Ok(RecoveryOutcome {
+                    recovered: false,
+                    rules_outcome: RulesRestoreOutcome::RollbackIncomplete,
+                    rescue_blocked: true,
+                });
+            }
+            let rollback_name = journal.rules_rollback.clone().unwrap_or_default();
+            match restore_rules_from_rollback(root, &rollback_name, &journal.op_id, clock_ms()) {
+                Err(e) => Err(block_rules_incomplete(root, &journal.op_id, e.to_string())),
+                Ok(()) => {
+                    cleanup_rules_journal_dirs(root, journal);
+                    let _ = fs::remove_file(journal_path);
+                    Ok(RecoveryOutcome {
+                        recovered: true,
+                        rules_outcome: RulesRestoreOutcome::RolledBack,
+                        rescue_blocked: false,
+                    })
+                }
+            }
+        }
+        RulesOnlyPhase::RulesDone => {
+            let (_, prefs) = match validate_staged_prefs_file(journal) {
+                Ok(value) => value,
+                Err(e) => {
+                    return Err(block_rules_incomplete(
+                        root,
+                        &journal.op_id,
+                        format!("staged prefs 不可用: {e}"),
+                    ));
+                }
+            };
+            if let Err(e) = apply_forward_settings(db_path, &prefs) {
+                return Err(block_rules_incomplete(
+                    root,
+                    &journal.op_id,
+                    format!("settings 前滚失败: {e}"),
+                ));
+            }
+            let mut committed = journal.clone();
+            committed.rules_only_phase = RulesOnlyPhase::Committed;
+            if let Err(e) = committed.write(journal_path) {
+                return Err(block_rules_incomplete(
+                    root,
+                    &journal.op_id,
+                    format!("写 committed 日志失败: {e}"),
+                ));
+            }
+            verify_live_and_clear_marker(root, &journal.op_id)?;
+            cleanup_rules_journal_dirs(root, &committed);
+            let _ = fs::remove_file(journal_path);
+            remove_staged_prefs_best_effort(&committed);
+            Ok(RecoveryOutcome {
+                recovered: true,
+                rules_outcome: RulesRestoreOutcome::Committed,
+                rescue_blocked: false,
+            })
+        }
+        RulesOnlyPhase::Committed => {
+            verify_live_and_clear_marker(root, &journal.op_id)?;
+            cleanup_rules_journal_dirs(root, journal);
+            let _ = fs::remove_file(journal_path);
+            remove_staged_prefs_best_effort(journal);
+            Ok(RecoveryOutcome {
+                recovered: true,
+                rules_outcome: RulesRestoreOutcome::Committed,
+                rescue_blocked: false,
+            })
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn recover_swap_v3_committed<F>(
+    db_path: &Path,
+    photo_root: &Path,
+    root: &Path,
+    journal: &Journal,
+    reopen: &F,
+) -> Result<RecoveryOutcome, StorageError>
+where
+    F: Fn(&Path) -> Result<Connection, StorageError>,
+{
+    let _ = recover_db_photo_committed(db_path, photo_root, journal, reopen, false)?;
+    verify_live_and_clear_marker(root, &journal.op_id)?;
+    let recovered = recover_db_photo_committed(db_path, photo_root, journal, reopen, true)?;
+    cleanup_rules_journal_dirs(root, journal);
+    let _ = remove_or_stale_watched_snapshot(root, &journal.op_id);
+    Ok(RecoveryOutcome {
+        recovered,
+        rules_outcome: RulesRestoreOutcome::Committed,
+        rescue_blocked: false,
+    })
+}
+
 /// 旧签名兼容包装：返回是否执行了恢复动作。
 pub fn recover_pending_restore<F>(
     db_path: &Path,
@@ -3006,7 +3315,7 @@ where
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Phase {
+pub(crate) enum Phase {
     Prepared,
     DbSwapped,
     Committed,
@@ -3031,7 +3340,7 @@ impl Phase {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RulesPhase {
+pub(crate) enum RulesPhase {
     None,
     OldSnapshotReady,
     InstallingNew,
@@ -3058,23 +3367,64 @@ impl RulesPhase {
     }
 }
 
-#[derive(Debug)]
-struct Journal {
-    op_id: String,
-    phase: Phase,
-    rollback: String,
-    new_gen: Option<String>,
-    old_gen: Option<String>,
-    safety: Option<String>,
-    rules_swap: bool,
-    rules_phase: RulesPhase,
-    rules_rollback: Option<String>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum JournalMode {
+    Swap,
+    RulesOnly,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RulesOnlyPhase {
+    Prepared,
+    Installing,
+    RulesDone,
+    Committed,
+}
+
+impl RulesOnlyPhase {
+    fn as_str(self) -> &'static str {
+        match self {
+            RulesOnlyPhase::Prepared => "prepared",
+            RulesOnlyPhase::Installing => "installing",
+            RulesOnlyPhase::RulesDone => "rules_done",
+            RulesOnlyPhase::Committed => "committed",
+        }
+    }
+    fn parse(s: &str) -> Option<Self> {
+        match s {
+            "prepared" => Some(RulesOnlyPhase::Prepared),
+            "installing" => Some(RulesOnlyPhase::Installing),
+            "rules_done" => Some(RulesOnlyPhase::RulesDone),
+            "committed" => Some(RulesOnlyPhase::Committed),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Journal {
+    pub(crate) version: u32,
+    pub(crate) mode: JournalMode,
+    pub(crate) op_id: String,
+    pub(crate) phase: Phase,
+    pub(crate) rollback: String,
+    pub(crate) new_gen: Option<String>,
+    pub(crate) old_gen: Option<String>,
+    pub(crate) safety: Option<String>,
+    pub(crate) rules_swap: bool,
+    pub(crate) rules_phase: RulesPhase,
+    pub(crate) rules_rollback: Option<String>,
+    pub(crate) rules_only_phase: RulesOnlyPhase,
+    pub(crate) settings_ticket: Option<String>,
+    pub(crate) staged_prefs: Option<String>,
+    pub(crate) staged_prefs_sha256: Option<String>,
 }
 
 #[derive(Debug)]
-struct JournalReadError {
-    message: String,
-    rules_swap: Option<bool>,
+pub(crate) struct JournalReadError {
+    pub(crate) message: String,
+    pub(crate) rules_swap: Option<bool>,
+    pub(crate) unsupported: bool,
 }
 
 impl JournalReadError {
@@ -3082,26 +3432,116 @@ impl JournalReadError {
         JournalReadError {
             message: message.into(),
             rules_swap,
+            unsupported: false,
         }
     }
 }
 
 impl Journal {
-    fn write(&self, path: &Path) -> Result<(), StorageError> {
-        let text = format!(
-            "rstar-restore-journal\nversion={JOURNAL_VERSION}\nop_id={}\nphase={}\n\
-             rollback={}\nnew_gen={}\nold_gen={}\nsafety={}\n\
-             rules_swap={}\nrules_phase={}\nrules_rollback={}\n",
-            self.op_id,
-            self.phase.as_str(),
-            self.rollback,
-            self.new_gen.as_deref().unwrap_or(""),
-            self.old_gen.as_deref().unwrap_or(""),
-            self.safety.as_deref().unwrap_or(""),
-            if self.rules_swap { "1" } else { "0" },
-            self.rules_phase.as_str(),
-            self.rules_rollback.as_deref().unwrap_or(""),
-        );
+    pub(crate) fn swap(
+        op_id: String,
+        rollback: String,
+        new_gen: Option<String>,
+        old_gen: Option<String>,
+        safety: Option<String>,
+        rules_swap: bool,
+        rules_rollback: Option<String>,
+    ) -> Self {
+        Journal {
+            version: JOURNAL_VERSION,
+            mode: JournalMode::Swap,
+            op_id,
+            phase: Phase::Prepared,
+            rollback,
+            new_gen,
+            old_gen,
+            safety,
+            rules_swap,
+            rules_phase: if rules_swap {
+                RulesPhase::OldSnapshotReady
+            } else {
+                RulesPhase::None
+            },
+            rules_rollback,
+            rules_only_phase: RulesOnlyPhase::Prepared,
+            settings_ticket: None,
+            staged_prefs: None,
+            staged_prefs_sha256: None,
+        }
+    }
+
+    pub(crate) fn rules_only(
+        op_id: String,
+        phase: RulesOnlyPhase,
+        rules_rollback: String,
+        settings: Option<(&str, &Path, &str)>,
+    ) -> Result<Self, StorageError> {
+        let (settings_ticket, staged_prefs, staged_prefs_sha256) = match settings {
+            Some((ticket, path, sha)) => {
+                let path_text = path
+                    .to_str()
+                    .ok_or_else(|| StorageError::Invalid("staged prefs 路径不是 UTF-8".into()))?;
+                if path_text
+                    .chars()
+                    .any(|c| c == '\n' || c == '\r' || c.is_control())
+                {
+                    return Err(StorageError::Invalid("staged prefs 路径含控制字符".into()));
+                }
+                (
+                    Some(ticket.to_string()),
+                    Some(path_text.to_string()),
+                    Some(sha.to_string()),
+                )
+            }
+            None => (None, None, None),
+        };
+        Ok(Journal {
+            version: JOURNAL_VERSION,
+            mode: JournalMode::RulesOnly,
+            op_id,
+            phase: Phase::Prepared,
+            rollback: String::new(),
+            new_gen: None,
+            old_gen: None,
+            safety: None,
+            rules_swap: true,
+            rules_phase: RulesPhase::None,
+            rules_rollback: Some(rules_rollback),
+            rules_only_phase: phase,
+            settings_ticket,
+            staged_prefs,
+            staged_prefs_sha256,
+        })
+    }
+
+    pub(crate) fn write(&self, path: &Path) -> Result<(), StorageError> {
+        let text = match self.mode {
+            JournalMode::Swap => format!(
+                "rstar-restore-journal\nversion={JOURNAL_VERSION}\nmode=swap\nop_id={}\nphase={}\n\
+                 rollback={}\nnew_gen={}\nold_gen={}\nsafety={}\n\
+                 rules_swap={}\nrules_phase={}\nrules_rollback={}\n",
+                self.op_id,
+                self.phase.as_str(),
+                self.rollback,
+                self.new_gen.as_deref().unwrap_or(""),
+                self.old_gen.as_deref().unwrap_or(""),
+                self.safety.as_deref().unwrap_or(""),
+                if self.rules_swap { "1" } else { "0" },
+                self.rules_phase.as_str(),
+                self.rules_rollback.as_deref().unwrap_or(""),
+            ),
+            JournalMode::RulesOnly => format!(
+                "rstar-restore-journal\nversion={JOURNAL_VERSION}\nmode=rules_only\nop_id={}\n\
+                 phase={}\nrules_rollback={}\nsettings_ticket={}\nstaged_prefs={}\n\
+                 staged_prefs_sha256={}\n",
+                self.op_id,
+                self.rules_only_phase.as_str(),
+                self.rules_rollback.as_deref().unwrap_or(""),
+                self.settings_ticket.as_deref().unwrap_or(""),
+                self.staged_prefs.as_deref().unwrap_or(""),
+                self.staged_prefs_sha256.as_deref().unwrap_or(""),
+            ),
+        };
         let tmp = path.with_extension("txt.tmp");
         {
             let mut f = File::create(&tmp)?;
@@ -3114,7 +3554,7 @@ impl Journal {
         Ok(())
     }
 
-    fn read(path: &Path) -> Result<Self, JournalReadError> {
+    pub(crate) fn read(path: &Path) -> Result<Self, JournalReadError> {
         let text = fs::read_to_string(path)
             .map_err(|e| JournalReadError::new(format!("读取恢复日志失败: {e}"), None))?;
         let mut lines = text.lines();
@@ -3148,8 +3588,21 @@ impl Journal {
         let Some(version) = kv.get("version").and_then(|v| v.parse::<u32>().ok()) else {
             return Err(JournalReadError::new("恢复日志版本不支持", hint));
         };
-        if version != 1 && version != 2 {
-            return Err(JournalReadError::new("恢复日志版本不支持", hint));
+        if version != 1 && version != 2 && version != 3 {
+            return Err(JournalReadError {
+                message: "restore_journal_unsupported: 恢复日志版本不支持".into(),
+                rules_swap: hint,
+                unsupported: true,
+            });
+        }
+        if version == 3 {
+            match kv.get("mode").copied() {
+                Some("swap") => {
+                    kv.remove("mode");
+                }
+                Some("rules_only") => return parse_rules_only_journal(&kv, hint),
+                _ => return Err(JournalReadError::new("恢复日志 mode 非法", Some(true))),
+            }
         }
         let get = |k: &str| kv.get(k).copied();
         let strict_hint = match get("rules_swap") {
@@ -3190,6 +3643,8 @@ impl Journal {
                 }
             }
             return Ok(Self {
+                version: 1,
+                mode: JournalMode::Swap,
                 op_id: get("op_id").unwrap_or_default().to_string(),
                 phase,
                 rollback,
@@ -3199,6 +3654,10 @@ impl Journal {
                 rules_swap: false,
                 rules_phase: RulesPhase::None,
                 rules_rollback: None,
+                rules_only_phase: RulesOnlyPhase::Prepared,
+                settings_ticket: None,
+                staged_prefs: None,
+                staged_prefs_sha256: None,
             });
         }
         // v2：严格字段集合（缺一不可）。
@@ -3272,6 +3731,8 @@ impl Journal {
                 return Err(JournalReadError::new("恢复日志阶段组合非法", phase_hint));
             }
             Ok(Self {
+                version,
+                mode: JournalMode::Swap,
                 op_id: get("op_id").unwrap_or_default().to_string(),
                 phase,
                 rollback,
@@ -3281,6 +3742,10 @@ impl Journal {
                 rules_swap,
                 rules_phase,
                 rules_rollback: Some(rules_rollback_field.to_string()),
+                rules_only_phase: RulesOnlyPhase::Prepared,
+                settings_ticket: None,
+                staged_prefs: None,
+                staged_prefs_sha256: None,
             })
         } else {
             if rules_phase != RulesPhase::None || !rules_rollback_field.is_empty() {
@@ -3290,6 +3755,8 @@ impl Journal {
                 ));
             }
             Ok(Self {
+                version,
+                mode: JournalMode::Swap,
                 op_id: get("op_id").unwrap_or_default().to_string(),
                 phase,
                 rollback,
@@ -3299,14 +3766,126 @@ impl Journal {
                 rules_swap,
                 rules_phase: RulesPhase::None,
                 rules_rollback: None,
+                rules_only_phase: RulesOnlyPhase::Prepared,
+                settings_ticket: None,
+                staged_prefs: None,
+                staged_prefs_sha256: None,
             })
         }
     }
 }
 
+fn parse_rules_only_journal(
+    kv: &HashMap<&str, &str>,
+    _hint: Option<bool>,
+) -> Result<Journal, JournalReadError> {
+    const KEYS: [&str; 8] = [
+        "version",
+        "mode",
+        "op_id",
+        "phase",
+        "rules_rollback",
+        "settings_ticket",
+        "staged_prefs",
+        "staged_prefs_sha256",
+    ];
+    for k in kv.keys() {
+        if !KEYS.contains(k) {
+            return Err(JournalReadError::new(
+                "rules_only 恢复日志含换库/未知键",
+                Some(true),
+            ));
+        }
+    }
+    for required in KEYS {
+        if !kv.contains_key(required) {
+            return Err(JournalReadError::new(
+                format!("恢复日志缺 {required}"),
+                Some(true),
+            ));
+        }
+    }
+    let get = |k: &str| kv.get(k).copied().unwrap_or("");
+    let phase = RulesOnlyPhase::parse(get("phase"))
+        .ok_or_else(|| JournalReadError::new("rules_only 恢复日志阶段非法", Some(true)))?;
+    let rollback = get("rules_rollback");
+    if !validate_restore_rollback_name(rollback) {
+        return Err(JournalReadError::new(
+            "恢复日志 rules_rollback 非法",
+            Some(true),
+        ));
+    }
+    let settings_ticket = get("settings_ticket");
+    let staged_prefs = get("staged_prefs");
+    let staged_sha = get("staged_prefs_sha256");
+    let all_empty = settings_ticket.is_empty() && staged_prefs.is_empty() && staged_sha.is_empty();
+    let all_present =
+        !settings_ticket.is_empty() && !staged_prefs.is_empty() && !staged_sha.is_empty();
+    if !all_empty && !all_present {
+        return Err(JournalReadError::new(
+            "rules_only settings 字段不完整",
+            Some(true),
+        ));
+    }
+    if all_present {
+        if staged_sha.len() != 64
+            || !staged_sha
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err(JournalReadError::new(
+                "staged_prefs_sha256 非法",
+                Some(true),
+            ));
+        }
+        if staged_prefs
+            .chars()
+            .any(|c| c == '\n' || c == '\r' || c.is_control())
+        {
+            return Err(JournalReadError::new("staged_prefs 路径非法", Some(true)));
+        }
+    }
+    match phase {
+        RulesOnlyPhase::Prepared | RulesOnlyPhase::Installing => {
+            if !all_empty {
+                return Err(JournalReadError::new(
+                    "prepared/installing 阶段不应带 settings 字段",
+                    Some(true),
+                ));
+            }
+        }
+        RulesOnlyPhase::RulesDone => {
+            if !all_present {
+                return Err(JournalReadError::new(
+                    "rules_done 阶段缺 settings 票据/摘要",
+                    Some(true),
+                ));
+            }
+        }
+        RulesOnlyPhase::Committed => {}
+    }
+    Ok(Journal {
+        version: 3,
+        mode: JournalMode::RulesOnly,
+        op_id: get("op_id").to_string(),
+        phase: Phase::Prepared,
+        rollback: String::new(),
+        new_gen: None,
+        old_gen: None,
+        safety: None,
+        rules_swap: true,
+        rules_phase: RulesPhase::None,
+        rules_rollback: Some(rollback.to_string()),
+        rules_only_phase: phase,
+        settings_ticket: all_present.then(|| settings_ticket.to_string()),
+        staged_prefs: all_present.then(|| staged_prefs.to_string()),
+        staged_prefs_sha256: all_present.then(|| staged_sha.to_string()),
+    })
+}
+
 // ---------- 辅助 ----------
 
-fn new_ticket_id(source_digest: &str, db_digest: &str, now_ms: i64) -> String {
+pub(crate) fn new_ticket_id(source_digest: &str, db_digest: &str, now_ms: i64) -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -3322,11 +3901,11 @@ fn new_ticket_id(source_digest: &str, db_digest: &str, now_ms: i64) -> String {
     hex.chars().take(32).collect()
 }
 
-fn short(digest: &str) -> String {
+pub(crate) fn short(digest: &str) -> String {
     digest.chars().take(16).collect()
 }
 
-fn unique_dir(root: &Path, tag: &str) -> Result<PathBuf, StorageError> {
+pub(crate) fn unique_dir(root: &Path, tag: &str) -> Result<PathBuf, StorageError> {
     fs::create_dir_all(root)?;
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -3343,11 +3922,11 @@ fn unique_dir(root: &Path, tag: &str) -> Result<PathBuf, StorageError> {
     Err(StorageError::Invalid("无法创建暂存目录".into()))
 }
 
-fn confirmation_required(msg: &str) -> StorageError {
+pub(crate) fn confirmation_required(msg: &str) -> StorageError {
     StorageError::Invalid(format!("MIGRATION_ERR:confirmation_required: {msg}"))
 }
 
-fn preview_changed() -> StorageError {
+pub(crate) fn preview_changed() -> StorageError {
     StorageError::PreviewChanged
 }
 
@@ -3494,7 +4073,7 @@ fn target_digest(conn: &Connection) -> Result<String, StorageError> {
     Ok(format!("{:x}", h.finalize()))
 }
 
-fn file_digest(path: &Path) -> Result<String, StorageError> {
+pub(crate) fn file_digest(path: &Path) -> Result<String, StorageError> {
     let mut f = File::open(path)?;
     let mut h = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
@@ -3508,7 +4087,7 @@ fn file_digest(path: &Path) -> Result<String, StorageError> {
     Ok(format!("{:x}", h.finalize()))
 }
 
-fn read_current(photo_root: &Path) -> Result<Option<String>, StorageError> {
+pub(crate) fn read_current(photo_root: &Path) -> Result<Option<String>, StorageError> {
     let path = photo_root.join(CURRENT_FILE);
     match fs::symlink_metadata(&path) {
         Ok(m) if m.file_type().is_symlink() || !m.is_file() => {
@@ -3524,7 +4103,7 @@ fn read_current(photo_root: &Path) -> Result<Option<String>, StorageError> {
     Ok(Some(name))
 }
 
-fn write_current(photo_root: &Path, gen: &str) -> Result<(), StorageError> {
+pub(crate) fn write_current(photo_root: &Path, gen: &str) -> Result<(), StorageError> {
     validate_gen_name(gen)?;
     fs::create_dir_all(photo_root)?;
     let path = photo_root.join(CURRENT_FILE);
@@ -3540,7 +4119,7 @@ fn write_current(photo_root: &Path, gen: &str) -> Result<(), StorageError> {
     Ok(())
 }
 
-fn validate_gen_name(name: &str) -> Result<(), StorageError> {
+pub(crate) fn validate_gen_name(name: &str) -> Result<(), StorageError> {
     if !name.starts_with("gen-")
         || name.len() > 96
         || !name
@@ -3552,7 +4131,7 @@ fn validate_gen_name(name: &str) -> Result<(), StorageError> {
     Ok(())
 }
 
-fn copy_dir(src: &Path, dst: &Path) -> Result<(), StorageError> {
+pub(crate) fn copy_dir(src: &Path, dst: &Path) -> Result<(), StorageError> {
     fs::create_dir_all(dst)?;
     for entry in fs::read_dir(src)? {
         let entry = entry?;
@@ -3570,7 +4149,7 @@ fn copy_dir(src: &Path, dst: &Path) -> Result<(), StorageError> {
     Ok(())
 }
 
-fn cleanup_prepared(photo_root: &Path, new_gen: &Path, journal: &Path, staging: &Path) {
+pub(crate) fn cleanup_prepared(photo_root: &Path, new_gen: &Path, journal: &Path, staging: &Path) {
     // 防御：只删除 photo_root 直接子目录。
     if new_gen.parent() == Some(photo_root) {
         let _ = fs::remove_dir_all(new_gen);
@@ -3579,7 +4158,7 @@ fn cleanup_prepared(photo_root: &Path, new_gen: &Path, journal: &Path, staging: 
     let _ = fs::remove_dir_all(staging);
 }
 
-fn restore_connection<F>(slot: &mut Option<Connection>, db_path: &Path, reopen: &F)
+pub(crate) fn restore_connection<F>(slot: &mut Option<Connection>, db_path: &Path, reopen: &F)
 where
     F: Fn(&Path) -> Result<Connection, StorageError>,
 {
@@ -3588,7 +4167,7 @@ where
     }
 }
 
-fn remove_sidecars(db_path: &Path) {
+pub(crate) fn remove_sidecars(db_path: &Path) {
     for suffix in ["-wal", "-shm", "-journal"] {
         let mut p = db_path.to_path_buf().into_os_string();
         p.push(suffix);
@@ -4221,6 +4800,8 @@ mod tests {
         // 手工重建“已提交但未清理”的日志状态：rollback/旧代已删，日志残留。
         let op = "committed-test";
         let journal = Journal {
+            version: 3,
+            mode: JournalMode::Swap,
             op_id: op.into(),
             phase: Phase::Committed,
             rollback: format!(".ledger.db.rollback-{op}"),
@@ -4230,6 +4811,10 @@ mod tests {
             rules_swap: false,
             rules_phase: RulesPhase::None,
             rules_rollback: None,
+            rules_only_phase: RulesOnlyPhase::Prepared,
+            settings_ticket: None,
+            staged_prefs: None,
+            staged_prefs_sha256: None,
         };
         journal
             .write(&db.parent().unwrap().join(JOURNAL_FILE))
@@ -5300,6 +5885,8 @@ mod tests {
         let path = dir.path().join("j.txt");
         // v2 合法（两条路径）
         let j = Journal {
+            version: 3,
+            mode: JournalMode::Swap,
             op_id: "op1".into(),
             phase: Phase::Prepared,
             rollback: ".ledger.db.rollback-op1".into(),
@@ -5309,6 +5896,10 @@ mod tests {
             rules_swap: true,
             rules_phase: RulesPhase::OldSnapshotReady,
             rules_rollback: Some(".restore-rollback-op1".into()),
+            rules_only_phase: RulesOnlyPhase::Prepared,
+            settings_ticket: None,
+            staged_prefs: None,
+            staged_prefs_sha256: None,
         };
         j.write(&path).unwrap();
         let r = Journal::read(&path).unwrap();
@@ -5543,18 +6134,14 @@ mod tests {
         let root2 = dir2.path().join("rules");
         make_rules(&root2, Some(b"live"), &[]);
         new_watched_snapshot(&root2, "snap");
-        let j = Journal {
-            op_id: "opc".into(),
-            phase: Phase::Committed,
-            rollback: ".ledger.db.rollback-opc".into(),
-            new_gen: None,
-            old_gen: None,
-            safety: None,
-            rules_swap: true,
-            rules_phase: RulesPhase::Committed,
-            rules_rollback: Some(".restore-rollback-opc".into()),
-        };
-        j.write(&dir2.path().join(JOURNAL_FILE)).unwrap();
+        let v2_committed = journal_text(
+            2,
+            Some("1"),
+            Some("committed"),
+            Some(".restore-rollback-opc"),
+            "committed",
+        );
+        fs::write(dir2.path().join(JOURNAL_FILE), v2_committed).unwrap();
         fs::create_dir_all(root2.join(".restore-rollback-opc")).unwrap();
         fs::write(root2.join(".restore-rollback-opc/meta.json"), b"{}").unwrap();
         write_rollback_incomplete_marker(&root2, "manual2", 43).unwrap();
@@ -5581,6 +6168,8 @@ mod tests {
         fs::create_dir_all(root.join(".restore-new-opc")).unwrap();
         fs::write(root.join(".restore-new-abc"), b"illegal").unwrap();
         let j = Journal {
+            version: 3,
+            mode: JournalMode::Swap,
             op_id: "opc".into(),
             phase: Phase::Committed,
             rollback: ".ledger.db.rollback-opc".into(),
@@ -5590,6 +6179,10 @@ mod tests {
             rules_swap: true,
             rules_phase: RulesPhase::Committed,
             rules_rollback: Some(".restore-rollback-opc".into()),
+            rules_only_phase: RulesOnlyPhase::Prepared,
+            settings_ticket: None,
+            staged_prefs: None,
+            staged_prefs_sha256: None,
         };
         j.write(&dir.path().join(JOURNAL_FILE)).unwrap();
         drop(slot);

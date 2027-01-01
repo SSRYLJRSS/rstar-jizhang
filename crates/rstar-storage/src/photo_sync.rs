@@ -327,6 +327,46 @@ pub fn current_photos_dir(photo_root: &Path) -> Option<PathBuf> {
     current_generation(photo_root).map(|generation| photo_root.join(generation).join("photos"))
 }
 
+/// 候选库引用键在当前照片代里的缺失清单（按字典序）。
+///
+/// `details_only=true` 只看明细 `img_json`（`external_sync` 口径）；否则明细 +
+/// 成员头像（`embedded` 口径）。缺失包括没有 `CURRENT`、文件不存在、不是普通
+/// 文件或为符号链接；供 ledger 未选 photos 时零副作用拒绝/显式确认提示，不生成
+/// 删除墓碑。
+pub fn missing_current_generation_photo_keys(
+    conn: &Connection,
+    photo_root: &Path,
+    details_only: bool,
+) -> Result<Vec<String>, StorageError> {
+    let keys: BTreeSet<String> = if details_only {
+        referenced_keys(conn)?.into_keys().collect()
+    } else {
+        backup_photo_keys(conn)?
+    };
+    let Some(dir) = current_photos_dir(photo_root) else {
+        return Ok(keys.into_iter().collect());
+    };
+    let mut missing = Vec::new();
+    for key in keys {
+        let rel = match crate::backup_package::safe_photo_key(&key) {
+            Ok(rel) => rel,
+            Err(_) => {
+                missing.push(key);
+                continue;
+            }
+        };
+        let path = dir.join(&rel);
+        let present = match std::fs::symlink_metadata(&path) {
+            Ok(meta) => !meta.file_type().is_symlink() && meta.is_file(),
+            Err(_) => false,
+        };
+        if !present {
+            missing.push(key);
+        }
+    }
+    Ok(missing)
+}
+
 /// 跨账本照片迁移的错误（bridge 按其变体映射为稳定 `TRANSFER_ERR:photo_*` 码）。
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PhotoCopyError {

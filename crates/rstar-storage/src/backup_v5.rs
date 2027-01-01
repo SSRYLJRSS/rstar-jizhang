@@ -1806,6 +1806,64 @@ pub fn package_is_encrypted_v5(path: &Path) -> Result<bool, StorageError> {
     Ok(v5_entry_mode(&mut zip, idx)? == EntryMode::Aes256)
 }
 
+/// 只读探测 `.rstar` 是否为 v5 包（区分旧 v1-v4）：
+///
+/// 先看是否带 v5 独有的 `ledger/db.sqlite`/`settings/prefs.json` 条目（条目名不加密），
+/// 否则读取 `manifest.json` 前缀判断首字符是否为 JSON `{`（旧包首行是 `rstar-backup`）。
+/// 打不开 ZIP 或加密 manifest 且无可用口令时返回 `false`，交给旧路径给出对应错误。
+pub fn package_is_v5(path: &Path, password: Option<&str>) -> Result<bool, StorageError> {
+    let file = File::open(path)?;
+    let mut zip = match ZipArchive::new(BufReader::new(file)) {
+        Ok(zip) => zip,
+        Err(_) => return Ok(false),
+    };
+    let mut manifest_idx = None;
+    for i in 0..zip.len() {
+        let Some(name) = zip.name_for_index(i) else {
+            continue;
+        };
+        if name == V5_LEDGER_ENTRY || name == V5_SETTINGS_ENTRY {
+            return Ok(true);
+        }
+        if name == V5_MANIFEST_ENTRY {
+            manifest_idx = Some(i);
+        }
+    }
+    let Some(idx) = manifest_idx else {
+        return Ok(false);
+    };
+    let mode = match v5_entry_mode(&mut zip, idx) {
+        Ok(mode) => mode,
+        Err(_) => return Ok(false),
+    };
+    let pw: &[u8] = if mode == EntryMode::Aes256 {
+        match password {
+            Some(password) if !password.trim().is_empty() => password.as_bytes(),
+            _ => return Ok(false),
+        }
+    } else {
+        b""
+    };
+    let mut reader = match zip.by_index_decrypt(idx, pw) {
+        Ok(reader) => reader,
+        Err(_) => return Ok(false),
+    };
+    let mut buf = [0u8; 32];
+    let mut filled = 0usize;
+    while filled < buf.len() {
+        match reader.read(&mut buf[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(_) => return Ok(false),
+        }
+    }
+    let start = buf[..filled]
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .unwrap_or(filled);
+    Ok(buf.get(start) == Some(&b'{'))
+}
+
 /// 校验解出的账本快照与 manifest 一致（迁移前）：
 /// `PRAGMA integrity_check`、`ledger_summary` 三计数与 `schema_version` 对齐，
 /// 且快照内不含 Settings/Excluded 残留配置。
@@ -1882,7 +1940,13 @@ pub fn extract_v5_database_verified(
     fs::create_dir_all(parent)?;
     let tmp = temp_extract_path(parent, "db");
     let result = (|| -> Result<(), StorageError> {
-        let mut out = BufWriter::new(File::create(&tmp)?);
+        let mut out = BufWriter::new(
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp)
+                .map_err(|_| v5_err("unsafe_path", "账本暂存目标已存在或不可创建"))?,
+        );
         let mut hasher = Sha256::new();
         let mut written = 0u64;
         {
@@ -1984,7 +2048,21 @@ pub fn extract_v5_photos_verified(
     out_dir: &Path,
     manifest: &V5Manifest,
 ) -> Result<Vec<V5PhotoEntry>, StorageError> {
-    ensure_safe_dir(out_dir)?;
+    match fs::symlink_metadata(out_dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return Err(v5_err("unsafe_path", "照片暂存目录不是真实目录"));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(out_dir)?;
+            match fs::symlink_metadata(out_dir) {
+                Ok(meta) if !meta.file_type().is_symlink() && meta.is_dir() => {}
+                _ => return Err(v5_err("unsafe_path", "照片暂存目录不是真实目录")),
+            }
+        }
+        Err(e) => return Err(e.into()),
+    }
     if manifest.photos_mode == V5PhotosMode::ExternalSync || manifest.photos.is_empty() {
         return Ok(Vec::new());
     }
@@ -1996,12 +2074,26 @@ pub fn extract_v5_photos_verified(
         let rel = safe_photo_key(&photo.key).map_err(|_| invalid_manifest("照片键非法"))?;
         let idx = find_entry(&zip, &photo.path)
             .map_err(|_| v5_err("invalid_package_layout", "缺少照片条目"))?;
+        ensure_real_photo_parents(out_dir, &rel)?;
         let dest = out_dir.join(rel);
-        if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent)?;
+        match fs::symlink_metadata(&dest) {
+            Ok(_) => {
+                return Err(v5_err(
+                    "unsafe_path",
+                    format!("照片暂存目标已存在或不是普通文件：{}", photo.path),
+                ))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
         }
         let result = (|| -> Result<(), StorageError> {
-            let mut out = BufWriter::new(File::create(&dest)?);
+            let mut out = BufWriter::new(
+                fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&dest)
+                    .map_err(|_| v5_err("unsafe_path", "照片暂存目标不可创建"))?,
+            );
             let mut hasher = Sha256::new();
             let mut written = 0u64;
             {
@@ -2041,6 +2133,38 @@ pub fn extract_v5_photos_verified(
         }
     }
     Ok(manifest.photos.clone())
+}
+
+/// 逐段确保照片键的父目录都在 `root` 内且为真实目录（拒绝符号链接/junction/文件占位）。
+fn ensure_real_photo_parents(root: &Path, rel: &Path) -> Result<(), StorageError> {
+    let Some(parent) = rel.parent() else {
+        return Ok(());
+    };
+    if parent.as_os_str().is_empty() {
+        return Ok(());
+    }
+    let mut cur = root.to_path_buf();
+    for component in parent.components() {
+        let std::path::Component::Normal(part) = component else {
+            return Err(v5_err("unsafe_path", "照片键路径非法"));
+        };
+        cur.push(part);
+        match fs::symlink_metadata(&cur) {
+            Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
+                return Err(v5_err("unsafe_path", "照片暂存父路径不是真实目录"));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                fs::create_dir(&cur).map_err(|_| v5_err("unsafe_path", "无法创建照片暂存目录"))?;
+                match fs::symlink_metadata(&cur) {
+                    Ok(meta) if !meta.file_type().is_symlink() && meta.is_dir() => {}
+                    _ => return Err(v5_err("unsafe_path", "照片暂存目录类型非法")),
+                }
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
 }
 
 /// 验证 v5 包并提取内嵌照片。
@@ -3495,5 +3619,72 @@ mod tests {
         extract_v5_rules(&out, None, &rules_dir).unwrap();
         assert_eq!(fs::read_dir(&rules_dir).unwrap().count(), 0);
         assert_eq!(manifest_to_text(&parse_v5_manifest(&text).unwrap()), text);
+    }
+
+    #[cfg(windows)]
+    fn try_symlink_dir_b5(target: &Path, link: &Path) -> bool {
+        std::os::windows::fs::symlink_dir(target, link).is_ok()
+    }
+
+    #[cfg(not(windows))]
+    fn try_symlink_dir_b5(target: &Path, link: &Path) -> bool {
+        std::os::unix::fs::symlink(target, link).is_ok()
+    }
+
+    #[test]
+    fn extract_v5_photos_rejects_preplaced_target_nonreal_parent_and_symlink() {
+        let fx = build_fixture("extract-hardening");
+        let (pkg, manifest) = write_plain_embedded(&fx, "plain-extract.rstar");
+
+        // out_dir 本身不是真实目录
+        let root = fx.dir.join("extract-out-file");
+        fs::write(&root, b"not-dir").unwrap();
+        assert_code(
+            extract_v5_photos_verified(&pkg, None, &root, &manifest),
+            "unsafe_path",
+        );
+        assert_eq!(fs::read(&root).unwrap(), b"not-dir");
+        fs::remove_file(&root).unwrap();
+
+        // 父目录被普通文件占位
+        let root = fx.dir.join("extract-out-parent");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("book_1"), b"file-blocker").unwrap();
+        assert_code(
+            extract_v5_photos_verified(&pkg, None, &root, &manifest),
+            "unsafe_path",
+        );
+        assert_eq!(fs::read(root.join("book_1")).unwrap(), b"file-blocker");
+        assert!(!root.join("book_1/a.jpg").exists());
+
+        // 目标已存在：拒绝且不覆盖既有字节
+        let root = fx.dir.join("extract-out-existing");
+        fs::create_dir_all(root.join("book_1")).unwrap();
+        fs::write(root.join("book_1/a.jpg"), b"pre-existing").unwrap();
+        assert_code(
+            extract_v5_photos_verified(&pkg, None, &root, &manifest),
+            "unsafe_path",
+        );
+        assert_eq!(
+            fs::read(root.join("book_1/a.jpg")).unwrap(),
+            b"pre-existing"
+        );
+
+        // 父目录为符号链接（OS 允许时）：拒绝且不写出目录外
+        let root = fx.dir.join("extract-out-symlink");
+        fs::create_dir(&root).unwrap();
+        let outside = fx.dir.join("extract-outside");
+        fs::create_dir(&outside).unwrap();
+        let link = root.join("book_1");
+        if try_symlink_dir_b5(&outside, &link) {
+            assert_code(
+                extract_v5_photos_verified(&pkg, None, &root, &manifest),
+                "unsafe_path",
+            );
+            assert!(!outside.join("a.jpg").exists());
+            let _ = fs::remove_dir(&link);
+            let _ = fs::remove_file(&link);
+        }
+        let _ = fs::remove_dir_all(&fx.dir);
     }
 }

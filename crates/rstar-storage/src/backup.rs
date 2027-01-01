@@ -7,6 +7,7 @@
 //! - 任一失败自动回滚到恢复前主库并重开连接（RP-12，ADR-0030）；
 //! - 路径只允许落在显式允许的目录集合内（规范化后 `starts_with` 校验，防目录穿越）。
 
+use std::collections::{BTreeMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -176,6 +177,95 @@ pub(crate) fn restore_excluded_configs(
     }
     tx.commit()?;
     Ok(())
+}
+
+/// v5 候选库配置写回（ADR-0112 §2/§3）：
+///
+/// - Excluded 只写本机现值（不采纳候选/旧包里的同名键）；
+/// - Settings 以本机为底，若本次选了 settings 域则用包内键覆盖（upsert 语义，
+///   只覆盖包内存在的键，本机其余键保留）；
+/// - Ledger/未知键原样留库，不触实体表。
+///
+/// 单事务完成后复核候选库里不残留任何外来 Settings/Excluded 键。
+pub(crate) fn apply_local_v5_configs(
+    conn: &Connection,
+    local_excluded: &[(String, String)],
+    local_settings: &BTreeMap<String, String>,
+    package_settings: Option<&BTreeMap<String, String>>,
+) -> Result<BTreeMap<String, String>, StorageError> {
+    use crate::config_domain::{lookup_config_domain, ConfigDomain};
+    let mut merged = local_settings.clone();
+    if let Some(pkg) = package_settings {
+        for (key, value) in pkg {
+            match lookup_config_domain(key) {
+                Some(ConfigDomain::Settings) => {
+                    merged.insert(key.clone(), value.clone());
+                }
+                Some(ConfigDomain::Ledger) | Some(ConfigDomain::Excluded) => {
+                    return Err(StorageError::Invalid(format!(
+                        "settings_invalid_category: 设置偏好含非 Settings 键 {key}"
+                    )));
+                }
+                None => {}
+            }
+        }
+    }
+    let tx = conn.unchecked_transaction()?;
+    let existing_keys: Vec<String> = {
+        let mut stmt = conn.prepare("SELECT key FROM configs ORDER BY key")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    for key in &existing_keys {
+        if matches!(
+            lookup_config_domain(key),
+            Some(ConfigDomain::Settings) | Some(ConfigDomain::Excluded)
+        ) {
+            conn.execute("DELETE FROM configs WHERE key = ?1", [key])?;
+        }
+    }
+    for (key, value) in local_excluded {
+        if !is_excluded_config_key(key) {
+            continue;
+        }
+        conn.execute(
+            "INSERT INTO configs(key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            rusqlite::params![key, value],
+        )?;
+    }
+    for (key, value) in &merged {
+        if lookup_config_domain(key) != Some(ConfigDomain::Settings) {
+            continue;
+        }
+        conn.execute(
+            "INSERT INTO configs(key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            rusqlite::params![key, value],
+        )?;
+    }
+    tx.commit()?;
+    let local_excluded_keys: HashSet<&str> =
+        local_excluded.iter().map(|(key, _)| key.as_str()).collect();
+    let mut stmt = conn.prepare("SELECT key FROM configs ORDER BY key")?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+    for row in rows {
+        let key = row?;
+        match lookup_config_domain(&key) {
+            Some(ConfigDomain::Excluded) if !local_excluded_keys.contains(key.as_str()) => {
+                return Err(StorageError::Invalid(format!(
+                    "settings_invalid_category: 候选库残留外来 Excluded 键 {key}"
+                )));
+            }
+            Some(ConfigDomain::Settings) if !merged.contains_key(&key) => {
+                return Err(StorageError::Invalid(format!(
+                    "settings_invalid_category: 候选库残留外来 Settings 键 {key}"
+                )));
+            }
+            _ => {}
+        }
+    }
+    Ok(merged)
 }
 
 /// 把本机排除键写进候选副本（换库前调用，消除「已换库但未写回」崩溃窗口）。
