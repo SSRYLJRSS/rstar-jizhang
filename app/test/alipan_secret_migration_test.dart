@@ -4,6 +4,7 @@
 // 断开只清 alipan_token 槽。全部用内存配置 + 脚本化槽位存储，不联网。
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -38,6 +39,7 @@ class _ScriptedSecretStore implements SecureSecretStore {
   final Map<String, String> values;
   String? Function(String slot, String? current)? getHook;
   bool setResult = true;
+  bool skipWriteOnSet = false;
   bool clearResult = true;
   bool throwOnStatus = false;
   bool throwOnGet = false;
@@ -75,7 +77,7 @@ class _ScriptedSecretStore implements SecureSecretStore {
     await _before('set', slot, value);
     if (throwOnSet) throw StateError('set failed');
     if (!setResult) return false;
-    values[slot] = value;
+    if (!skipWriteOnSet) values[slot] = value;
     return true;
   }
 
@@ -88,6 +90,26 @@ class _ScriptedSecretStore implements SecureSecretStore {
     values.remove(slot);
     return true;
   }
+}
+
+class _FakeTransport implements AlipanTransport {
+  _FakeTransport(this.onPost);
+
+  final Future<Map<String, dynamic>> Function(
+    String path,
+    Map<String, dynamic> body,
+  )
+  onPost;
+
+  @override
+  Future<Map<String, dynamic>> postJson(
+    String path,
+    Map<String, dynamic> body, {
+    String? token,
+  }) => onPost(path, body);
+
+  @override
+  Future<void> putBytes(String url, File file, int start, int length) async {}
 }
 
 void main() {
@@ -135,6 +157,7 @@ void main() {
       kAlipanRefreshToken,
       kAlipanExpiresMs,
       kAlipanNeedsReauth,
+      kAlipanLastTokenLegacyMarkerKey,
     ]) {
       configs[key] = '';
     }
@@ -146,6 +169,7 @@ void main() {
     configs[kAlipanRefreshToken] = 'legacy-r';
     configs[kAlipanExpiresMs] = '9000000000000';
     configs[kAlipanNeedsReauth] = '0';
+    configs[kAlipanLastTokenLegacyMarkerKey] = '';
   }
 
   test('健康空槽 + 旧 SQLite 键：一次性两阶段迁移到槽并清旧键', () async {
@@ -196,17 +220,28 @@ void main() {
     expect(configs[kAlipanClientId], 'cid');
   });
 
-  test('槽位有效但包损坏：按空 token，不回退旧键', () async {
+  test('槽位有效但包损坏：存在待迁移旧键时回退读取并修复槽', () async {
     final store = _ScriptedSecretStore(
       statusValue: const SecureSecretStatus(has: true),
       values: <String, String>{_slot: 'not-json'},
     );
     useStore(store);
 
-    expect(await AlipanClient.connected(), isFalse);
-    expect(configs[kAlipanTokenBundle], jsonEncode(legacyBundle));
-    expect(configs[kAlipanAccessToken], 'legacy-a');
-    expect(store.ops, <String>['status:$_slot', 'get:$_slot']);
+    expect(await AlipanClient.connected(), isTrue);
+    expect(await AlipanClient.accessTokenForTest(), 'legacy-a');
+    final healed = jsonDecode(store.values[_slot]!) as Map<String, dynamic>;
+    expect(healed['access'], 'legacy-a');
+    expect(healed['refresh'], 'legacy-r');
+    for (final key in <String>[
+      kAlipanTokenBundle,
+      kAlipanAccessToken,
+      kAlipanRefreshToken,
+      kAlipanExpiresMs,
+      kAlipanNeedsReauth,
+      kAlipanLastTokenLegacyMarkerKey,
+    ]) {
+      expect(configs[key], isEmpty, reason: key);
+    }
   });
 
   test('迁移读回不一致：清掉新槽、保留旧键、本次仍可读取旧登录态', () async {
@@ -372,6 +407,7 @@ void main() {
       kAlipanRefreshToken,
       kAlipanExpiresMs,
       kAlipanNeedsReauth,
+      kAlipanLastTokenLegacyMarkerKey,
       kAlipanDriveId,
       kAlipanFolderId,
       kAlipanAuthState,
@@ -479,16 +515,19 @@ void main() {
     }
   });
 
-  test('槽有值且读取包损坏：按空 token，不回退/清理旧键', () async {
+  test('槽有值且读取包损坏：回退旧键读取并修复槽', () async {
     final store = _ScriptedSecretStore(
       statusValue: const SecureSecretStatus(has: true),
       values: <String, String>{_slot: 'not-json'},
     );
     useStore(store);
-    expect(await AlipanClient.connected(), isFalse);
-    expect(store.ops, <String>['status:$_slot', 'get:$_slot']);
-    expect(configs[kAlipanTokenBundle], jsonEncode(legacyBundle));
-    expect(configs[kAlipanAccessToken], 'legacy-a');
+    expect(await AlipanClient.connected(), isTrue);
+    expect(await AlipanClient.accessTokenForTest(), 'legacy-a');
+    final healed = jsonDecode(store.values[_slot]!) as Map<String, dynamic>;
+    expect(healed['access'], 'legacy-a');
+    expect(healed['refresh'], 'legacy-r');
+    expect(configs[kAlipanTokenBundle], isEmpty);
+    expect(configs[kAlipanLastTokenLegacyMarkerKey], isEmpty);
   });
 
   test('迁移后旧键为空 + 写槽读回不一致：新 token 先回退旧键包不丢唯一副本', () async {
@@ -611,6 +650,102 @@ void main() {
     expect(store.ops, isNot(contains('clear:$_slot')));
     final bundle = jsonDecode(configs[kAlipanTokenBundle]!) as Map;
     expect(bundle['access'], 'new-a');
+    expect(bundle['refresh'], 'new-r');
+    expect(bundle['legacy_generation'], isNotEmpty);
+    expect(
+      configs[kAlipanLastTokenLegacyMarkerKey],
+      bundle['legacy_generation'],
+    );
+
+    // 槽恢复后必须优先读标记为较新的旧包 T_new（含 refresh），不能返回旧槽 T_old。
+    store.beforeOp = null;
+    store.setResult = true;
+    store.statusValue = const SecureSecretStatus(has: true);
+    expect(await AlipanClient.connected(), isTrue);
+    expect(await AlipanClient.accessTokenForTest(), 'new-a');
+    final healed = jsonDecode(store.values[_slot]!) as Map;
+    expect(healed['access'], 'new-a');
+    expect(healed['refresh'], 'new-r');
+    for (final key in <String>[
+      kAlipanTokenBundle,
+      kAlipanAccessToken,
+      kAlipanRefreshToken,
+      kAlipanExpiresMs,
+      kAlipanNeedsReauth,
+      kAlipanLastTokenLegacyMarkerKey,
+    ]) {
+      expect(configs[key], isEmpty, reason: key);
+    }
+
+    // 过期刷新也应使用恢复出的 T_new refresh_token，而不是旧槽的 old-r。
+    String? sentRefresh;
+    AlipanClient.debugTransport = _FakeTransport((path, body) async {
+      sentRefresh = body['refresh_token'] as String?;
+      return <String, dynamic>{
+        'access_token': 'renewed-a',
+        'refresh_token': 'renewed-r',
+        'expires_in': 7200,
+      };
+    });
+    AlipanClient.debugNowMs = () => now + 16 * 3600 * 1000;
+    expect(await AlipanClient.accessTokenForTest(), 'renewed-a');
+    expect(sentRefresh, 'new-r');
+  });
+
+  test('读回不一致且清槽失败：保留标记与旧键，恢复后重读并回写 T_new', () async {
+    clearLegacyConfigs();
+    final oldSlot = _encoded(access: 'old-a', refresh: 'old-r');
+    final store =
+        _ScriptedSecretStore(
+            statusValue: const SecureSecretStatus(has: true),
+            values: <String, String>{_slot: oldSlot},
+          )
+          ..skipWriteOnSet = true
+          ..clearResult = false;
+    useStore(store);
+
+    await expectLater(
+      AlipanClient.storeTokenForTest(<String, dynamic>{
+        'access_token': 'new-a',
+        'refresh_token': 'new-r',
+        'expires_in': 7200,
+      }),
+      throwsA(
+        isA<AlipanException>().having(
+          (e) => e.message,
+          'message',
+          '登录凭据写入校验失败，请重试',
+        ),
+      ),
+    );
+    expect(store.values[_slot], oldSlot);
+    expect(store.ops, contains('clear:$_slot'));
+    final bundle = jsonDecode(configs[kAlipanTokenBundle]!) as Map;
+    expect(bundle['access'], 'new-a');
+    expect(bundle['refresh'], 'new-r');
+    expect(bundle['legacy_generation'], isNotEmpty);
+    expect(
+      configs[kAlipanLastTokenLegacyMarkerKey],
+      bundle['legacy_generation'],
+    );
+
+    // 清槽返回 false 后旧槽仍是 T_old；恢复可写时优先旧包 T_new 并覆写槽位。
+    store.skipWriteOnSet = false;
+    expect(await AlipanClient.connected(), isTrue);
+    expect(await AlipanClient.accessTokenForTest(), 'new-a');
+    final healed = jsonDecode(store.values[_slot]!) as Map;
+    expect(healed['access'], 'new-a');
+    expect(healed['refresh'], 'new-r');
+    for (final key in <String>[
+      kAlipanTokenBundle,
+      kAlipanAccessToken,
+      kAlipanRefreshToken,
+      kAlipanExpiresMs,
+      kAlipanNeedsReauth,
+      kAlipanLastTokenLegacyMarkerKey,
+    ]) {
+      expect(configs[key], isEmpty, reason: key);
+    }
   });
 
   test('迁移与写入串行：迁移在途时新 token 写入不会被旧 token 覆盖', () async {
@@ -733,9 +868,63 @@ void main() {
       expect(store.ops, <String>['clear:$_slot']);
       expect(configs[kAlipanTokenBundle], jsonEncode(legacyBundle));
       expect(configs[kAlipanAccessToken], 'legacy-a');
+      expect(configs[kAlipanLastTokenLegacyMarkerKey], isEmpty);
       // 下一次操作仍正常（串行尾链不被前一次异常打断）。
       store.statusValue = const SecureSecretStatus(has: true);
       expect(await AlipanClient.connected(), isTrue);
     }
+  });
+
+  test('退出清旧 token 键中途失败：墓碑阻止迁移，再次读取为未连接', () async {
+    final slotToken = _encoded(access: 'slot-a', refresh: 'slot-r');
+    final store = _ScriptedSecretStore(
+      statusValue: const SecureSecretStatus(has: true),
+      values: <String, String>{_slot: slotToken},
+    );
+    useStore(store);
+    AlipanClient.debugWriteOverride = (key, value) async {
+      if (key == kAlipanRefreshToken) throw StateError('write failed');
+      configs[key] = value;
+    };
+
+    await expectLater(AlipanClient.disconnect(), throwsA(isA<StateError>()));
+    expect(configs[kAlipanLastTokenLegacyMarkerKey], isNotEmpty);
+
+    AlipanClient.debugWriteOverride = null;
+    expect(await AlipanClient.connected(), isFalse);
+    expect(await AlipanClient.needsReauth(), isFalse);
+    expect(store.values[_slot], slotToken);
+  });
+
+  test('退出清云状态中途失败：槽已空且墓碑阻止旧键回迁，再次读取为未连接', () async {
+    final slotToken = _encoded(access: 'slot-a', refresh: 'slot-r');
+    final store = _ScriptedSecretStore(
+      statusValue: const SecureSecretStatus(has: true),
+      values: <String, String>{_slot: slotToken},
+    );
+    useStore(store);
+    AlipanClient.debugWriteOverride = (key, value) async {
+      if (key == kAlipanDriveId) throw StateError('write failed');
+      configs[key] = value;
+    };
+
+    await expectLater(AlipanClient.disconnect(), throwsA(isA<StateError>()));
+    expect(store.values[_slot], isNull);
+    expect(configs[kAlipanLastTokenLegacyMarkerKey], isNotEmpty);
+
+    AlipanClient.debugWriteOverride = null;
+    store.statusValue = const SecureSecretStatus(has: false);
+    expect(await AlipanClient.connected(), isFalse);
+    expect(await AlipanClient.needsReauth(), isFalse);
+    for (final key in <String>[
+      kAlipanTokenBundle,
+      kAlipanAccessToken,
+      kAlipanRefreshToken,
+      kAlipanExpiresMs,
+      kAlipanNeedsReauth,
+    ]) {
+      expect(configs[key], isEmpty, reason: key);
+    }
+    expect(store.values[_slot], isNull);
   });
 }

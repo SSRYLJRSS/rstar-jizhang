@@ -11,7 +11,9 @@
   容器格式与 Rust 公共边界不变。
 - 修订注记（2027-01-01，B1b2 复核修复）：旧 token 键清理仍通过 `setConfig`
   写空串并读回校验（仓库无删除 API），SQLite 空闲页/WAL 可能暂留历史明文，
-  由本 ADR `configs` 排除键保证不进入备份包；不新增物理删除接口。
+  由本 ADR `configs` 排除键保证不进入备份包；不新增物理删除接口。新增
+  `alipan_last_token_legacy_marker` 标记键沿用 `alipan_last_*` 前缀排除，
+  不新增 Rust 排除清单项、不进入备份包。
 
 ## 背景
 

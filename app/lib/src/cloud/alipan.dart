@@ -37,6 +37,14 @@ const String kAlipanTokenBundle = 'alipan_token_bundle';
 /// 刷新被拒后标记：暂停自动同步，等待用户重新登录。
 const String kAlipanNeedsReauth = 'alipan_needs_reauth';
 
+/// 旧单键包代次/退出中墓碑标记键：值非空时表示旧包较新（代次）或正在退出。
+/// 以 `alipan_last_` 为前缀，随备份排除清单自动剔除，不进入备份包。
+const String kAlipanLastTokenLegacyMarkerKey =
+    'alipan_last_token_legacy_marker';
+
+/// 退出中墓碑值：读取遇到它一律按未连接，不迁移旧 token 回槽。
+const String _kAlipanLoggingOutMarker = 'logging_out';
+
 /// 凭据槽瞬态不可用/读取失败的可重试错误码（不得据此标记重新登录）。
 const String kAlipanKeystoreUnavailable = 'keystore_unavailable';
 const String kAlipanDriveId = 'alipan_drive_id';
@@ -238,12 +246,16 @@ class _AlipanTokens {
     this.refresh = '',
     this.expiresMs = 0,
     this.needsReauth = false,
+    this.legacyGeneration = '',
   });
 
   final String access;
   final String refresh;
   final int expiresMs;
   final bool needsReauth;
+
+  /// 旧单键包内的代次（仅用于判定旧包是否为较新副本，不写入槽位包）。
+  final String legacyGeneration;
 }
 
 /// 阿里云盘客户端（静态方法，token 在 configs 里）。
@@ -416,25 +428,49 @@ class AlipanClient {
   /// 不是登录信息，重新登录后继续生效。只清 `alipan_token` 槽，不碰备份密码与
   /// WebDAV 槽位。
   static Future<void> disconnect() => _serializeTokenOp(() async {
+    final store = _secretStore();
+    final markerBefore = await _get(kAlipanLastTokenLegacyMarkerKey);
+    final previous = <String, String>{};
+    for (final key in _legacyTokenKeys) {
+      previous[key] = await _get(key);
+    }
+    // 先写退出中墓碑：旧键清理中途失败/中断后，下次读取按未连接处理且不迁移旧键。
+    await _set(kAlipanLastTokenLegacyMarkerKey, _kAlipanLoggingOutMarker);
+    for (final key in _legacyTokenKeys) {
+      await _set(key, '');
+      if ((await _get(key)).isNotEmpty) {
+        throw AlipanException(
+          '退出登录失败：凭据清除失败，请重试',
+          code: kAlipanKeystoreUnavailable,
+        );
+      }
+    }
+    // 先清旧 token 键并读回为空，再清槽；槽清除失败回滚旧键与标记，保留登录态供重试。
     var cleared = false;
     try {
-      cleared = await _secretStore().clear(SecureSecretSlots.alipanToken);
+      cleared = await store.clear(SecureSecretSlots.alipanToken);
     } catch (_) {
       cleared = false;
     }
     if (!cleared) {
-      // 槽位清除失败时不能声称已退出：保留旧键与槽位，让 UI 提示并允许重试。
+      for (final entry in previous.entries) {
+        try {
+          await _set(entry.key, entry.value);
+        } catch (_) {
+          // 回滚尽力而为；正常回滚后保留原有登录态供重试。
+        }
+      }
+      try {
+        await _set(kAlipanLastTokenLegacyMarkerKey, markerBefore);
+      } catch (_) {
+        // 标记回滚失败不掩盖退出失败本身。
+      }
       throw AlipanException(
         '退出登录失败：凭据清除失败，请重试',
         code: kAlipanKeystoreUnavailable,
       );
     }
     for (final k in <String>[
-      kAlipanTokenBundle,
-      kAlipanAccessToken,
-      kAlipanRefreshToken,
-      kAlipanExpiresMs,
-      kAlipanNeedsReauth,
       kAlipanDriveId,
       kAlipanFolderId,
       kAlipanCodeVerifier,
@@ -446,6 +482,8 @@ class AlipanClient {
     ]) {
       await _set(k, '');
     }
+    // 全部清理成功后才清退出中墓碑。
+    await _set(kAlipanLastTokenLegacyMarkerKey, '');
   });
 
   // ---- OAuth（oob + PKCE） ----
@@ -625,24 +663,27 @@ class AlipanClient {
   static bool _hasMeaningfulLegacyTokens(_AlipanTokens t) =>
       t.access.isNotEmpty || t.refresh.isNotEmpty || t.needsReauth;
 
-  /// 仅在槽子系统正常时清槽；瞬时 unavailable 不碰保留密文。
-  static Future<void> _clearSlotIfUsable(SecureSecretStore store) async {
+  /// 仅在槽子系统正常且 `clear` 返回 true 时才视为已清；失败/不可用保留旧包与标记。
+  static Future<bool> _clearSlotIfUsable(SecureSecretStore store) async {
     try {
       final status = await store.status(SecureSecretSlots.alipanToken);
-      if (!status.usable) return;
-      await store.clear(SecureSecretSlots.alipanToken);
+      if (!status.usable) return false;
+      return await store.clear(SecureSecretSlots.alipanToken);
     } catch (_) {
-      // 清槽失败不丢失已写入旧键包的新 token。
+      return false;
     }
   }
 
-  static String _encodeTokens(_AlipanTokens tokens) =>
-      jsonEncode(<String, dynamic>{
-        'access': tokens.access,
-        'refresh': tokens.refresh,
-        'expires_ms': tokens.expiresMs,
-        'needs_reauth': tokens.needsReauth,
-      });
+  static String _encodeTokens(
+    _AlipanTokens tokens, {
+    String legacyGeneration = '',
+  }) => jsonEncode(<String, dynamic>{
+    'access': tokens.access,
+    'refresh': tokens.refresh,
+    'expires_ms': tokens.expiresMs,
+    'needs_reauth': tokens.needsReauth,
+    if (legacyGeneration.isNotEmpty) 'legacy_generation': legacyGeneration,
+  });
 
   static _AlipanTokens? _parseTokens(String raw) {
     try {
@@ -654,6 +695,7 @@ class AlipanClient {
           refresh: (map['refresh'] ?? '').toString(),
           expiresMs: int.tryParse('${map['expires_ms'] ?? 0}') ?? 0,
           needsReauth: map['needs_reauth'] == true,
+          legacyGeneration: (map['legacy_generation'] ?? '').toString(),
         );
       }
     } catch (_) {
@@ -690,18 +732,54 @@ class AlipanClient {
     return false;
   }
 
-  /// 两阶段迁移（调用方持有 token 串行锁）：set 前复查槽 → 写 Keystore →
-  /// 读回比对 → 才删旧 SQLite 键；任一步失败保留旧键。
+  /// 旧单键包是否带与持久标记一致的代次且确有可用 token。
+  static Future<bool> _isLegacyNewer(_AlipanTokens legacy) async {
+    if (!_hasMeaningfulLegacyTokens(legacy) ||
+        legacy.legacyGeneration.isEmpty) {
+      return false;
+    }
+    return await _get(kAlipanLastTokenLegacyMarkerKey) ==
+        legacy.legacyGeneration;
+  }
+
+  /// 槽写失败/读回不一致时先持久化代次标记再写旧单键包。
   ///
-  /// 复查发现槽已被其它路径写入时返回槽内 token，绝不用旧数据覆盖新 token。
+  /// 标记与旧包内代次不匹配（如写包失败/中断）时读路径不会把旧包当作较新副本，
+  /// 因此不会抢占仍有效的旧槽；标记存在时旧包在新槽恢复后仍会被优先读取。
+  static Future<void> _persistLegacyFallbackLocked(_AlipanTokens tokens) async {
+    final markerBefore = await _get(kAlipanLastTokenLegacyMarkerKey);
+    final generation = _randomHex(8);
+    await _set(kAlipanLastTokenLegacyMarkerKey, generation);
+    try {
+      await _set(
+        kAlipanTokenBundle,
+        _encodeTokens(tokens, legacyGeneration: generation),
+      );
+    } catch (_) {
+      try {
+        await _set(kAlipanLastTokenLegacyMarkerKey, markerBefore);
+      } catch (_) {
+        // 标记清理失败也因代次不匹配而不会让旧包抢占槽位。
+      }
+      rethrow;
+    }
+  }
+
+  /// 两阶段迁移（调用方持有 token 串行锁）：set 前复查槽 → 写 Keystore →
+  /// 读回比对 → 才删旧 SQLite 键与标记；任一步失败保留旧键。
+  ///
+  /// 复查发现槽已被其它路径写入时返回槽内 token，绝不用旧数据覆盖新 token；
+  /// 旧包带较新代次标记或槽包损坏时才允许覆写槽位，且只在读回一致后清旧键。
   static Future<_AlipanTokens?> _migrateLegacyTokensLocked(
     _AlipanTokens legacy,
-    SecureSecretStore store,
-  ) async {
+    SecureSecretStore store, {
+    bool overwriteExisting = false,
+  }) async {
     final payload = _encodeTokens(legacy);
     try {
       final recheck = await store.status(SecureSecretSlots.alipanToken);
       if (!recheck.usable) return null;
+      final canOverwrite = overwriteExisting || await _isLegacyNewer(legacy);
       if (recheck.has) {
         String? existingRaw;
         try {
@@ -711,17 +789,26 @@ class AlipanClient {
         }
         if (existingRaw == null) _throwKeystoreUnavailable();
         final existing = _parseTokens(existingRaw);
-        return existing ?? const _AlipanTokens();
+        if (!canOverwrite) {
+          // 并发路径已写入槽位：保留该槽值，不用旧键覆盖；槽包损坏时交由上层回退旧键。
+          return existing;
+        }
+        if (existing != null && _sameTokens(existing, legacy)) {
+          await _clearLegacyTokenKeysLocked();
+          return null;
+        }
+        // 标记表明 legacy 是较新副本（或槽包损坏）：继续覆写槽位并读回校验。
       }
       final written = await store.set(SecureSecretSlots.alipanToken, payload);
       if (!written) return null;
       final readback = await store.get(SecureSecretSlots.alipanToken);
       final parsed = readback == null ? null : _parseTokens(readback);
       if (parsed == null || !_sameTokens(parsed, legacy)) {
-        // 读回不一致：只清可用的新槽，旧键保持不动以便回退读取。
+        // 读回不一致：只清可用的新槽；旧键与标记保留到下次回试迁移。
         await _clearSlotIfUsable(store);
         return null;
       }
+      // 只有槽读回与 legacy 完全一致后才清旧键与标记。
       await _clearLegacyTokenKeysLocked();
       return null;
     } on AlipanException {
@@ -732,15 +819,16 @@ class AlipanClient {
     }
   }
 
-  /// 清除旧 SQLite token 键（调用方持有 token 串行锁）：逐键读回验证为空；
-  /// 任一步失败恢复原值。
+  /// 清除旧 SQLite token 键与代次/墓碑标记（调用方持有 token 串行锁）：
+  /// 逐键读回验证为空；任一步失败恢复原值。
   static Future<void> _clearLegacyTokenKeysLocked() async {
+    final keys = <String>[..._legacyTokenKeys, kAlipanLastTokenLegacyMarkerKey];
     final previous = <String, String>{};
     try {
-      for (final key in _legacyTokenKeys) {
+      for (final key in keys) {
         previous[key] = await _get(key);
       }
-      for (final key in _legacyTokenKeys) {
+      for (final key in keys) {
         await _set(key, '');
         if ((await _get(key)).isNotEmpty) {
           throw StateError('legacy token key not cleared: $key');
@@ -757,14 +845,20 @@ class AlipanClient {
     }
   }
 
-  /// 读取 token 包（串行）：Keystore 槽优先 → 槽健康且为空时回退旧键并按需迁移。
+  /// 读取 token 包（串行）：退出中墓碑 → Keystore 槽优先 → 槽空回退旧键并按需迁移。
   ///
+  /// 旧包带较新代次标记时优先旧包并回试写回槽；槽包损坏且有旧键时回退旧键并修复槽。
   /// 瞬时 unavailable/状态读取异常不当作空 token：旧键有可用 token 时只读回退
   /// （不迁移），否则抛可重试错误；槽内有值但 get 瞬时失败同样上抛重试。
   static Future<_AlipanTokens> _readTokens() =>
       _serializeTokenOp(_readTokensLocked);
 
   static Future<_AlipanTokens> _readTokensLocked() async {
+    // 退出中墓碑优先于槽位与旧键：阻止已退出账号的残留旧键被迁移回槽。
+    if (await _get(kAlipanLastTokenLegacyMarkerKey) ==
+        _kAlipanLoggingOutMarker) {
+      return const _AlipanTokens();
+    }
     final store = _secretStore();
     SecureSecretStatus status;
     try {
@@ -800,11 +894,36 @@ class AlipanClient {
       }
       final parsed = _parseTokens(raw);
       if (parsed == null) {
-        // 槽内包损坏：按空 token 处理，不回退/不覆写旧键。
-        return const _AlipanTokens();
+        // 槽包损坏：存在待迁移旧键时回退读取并用其修复槽，不能直接判未登录。
+        final legacy = await _readLegacyTokens();
+        if (!await _hasLegacyTokenData() ||
+            !_hasMeaningfulLegacyTokens(legacy)) {
+          return const _AlipanTokens();
+        }
+        await _migrateLegacyTokensLocked(
+          legacy,
+          store,
+          overwriteExisting: true,
+        );
+        return legacy;
       }
-      // 槽命中：残留旧键做幂等清理；槽内容始终优先。
       if (await _hasLegacyTokenData()) {
+        final legacy = await _readLegacyTokens();
+        if (await _isLegacyNewer(legacy)) {
+          if (_sameTokens(parsed, legacy)) {
+            await _clearLegacyTokenKeysLocked();
+            return parsed;
+          }
+          // 旧包标记为较新副本：槽值不一致时优先返回旧包并回试迁移；
+          // 槽读回与旧包一致前不清旧键与标记（由迁移路径保证）。
+          await _migrateLegacyTokensLocked(
+            legacy,
+            store,
+            overwriteExisting: true,
+          );
+          return legacy;
+        }
+        // 槽命中：残留旧键幂等清理；无较新标记时槽内容优先。
         await _clearLegacyTokenKeysLocked();
       }
       return parsed;
@@ -816,8 +935,8 @@ class AlipanClient {
   }
 
   /// 两阶段写入（调用方持有 token 串行锁）：槽写成功并读回一致后才清旧 SQLite
-  /// 键；写槽失败先落旧单键包，成功后才清旧槽；读回不一致先回退旧键包保护
-  /// 唯一新副本。
+  /// 键与标记；写槽失败先写较新标记与旧单键包，再清可用旧槽；读回不一致先回退
+  /// 标记+旧键包保护唯一新副本。
   static Future<void> _writeTokensLocked(_AlipanTokens tokens) async {
     final store = _secretStore();
     final payload = _encodeTokens(tokens);
@@ -829,8 +948,8 @@ class AlipanClient {
     }
     if (!written) {
       // 回退写也失败时原样抛出，且不碰旧槽密文（可能是唯一有效副本）。
-      await _set(kAlipanTokenBundle, payload);
-      // 仅在槽子系统正常时清旧槽，避免瞬时 unavailable 误清保留密文。
+      await _persistLegacyFallbackLocked(tokens);
+      // 仅清可用的槽；清失败/不可用时标记与旧包保留，下次读取优先旧包并回试迁移。
       await _clearSlotIfUsable(store);
       return;
     }
@@ -844,13 +963,13 @@ class AlipanClient {
     if (parsed == null || !_sameTokens(parsed, tokens)) {
       var legacySaved = false;
       try {
-        await _set(kAlipanTokenBundle, payload);
+        await _persistLegacyFallbackLocked(tokens);
         legacySaved = true;
       } catch (_) {
         legacySaved = false;
       }
       if (legacySaved) {
-        // 新 token 已有持久副本后，清掉不可信/不一致的槽位；下次读取会迁移回来。
+        // 新 token 已有持久副本与较新标记；清槽失败也由标记保护，下次读取回试迁移。
         await _clearSlotIfUsable(store);
       }
       // 回退写也失败时保留槽位原密文（可能是 set 成功但读回瞬态失败的唯一副本）。
