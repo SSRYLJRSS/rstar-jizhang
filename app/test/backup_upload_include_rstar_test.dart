@@ -195,7 +195,7 @@ class _FakeConfigApi implements RustLibApi {
               createdMs: 0,
               photoCount: 0,
               encrypted: password != null,
-              formatVersion: password != null ? 3 : 4,
+              formatVersion: 5,
               ruleOverrideIncluded: true,
               ruleSubscriptionCount: 0,
             ),

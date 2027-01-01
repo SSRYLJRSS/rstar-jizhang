@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `account_row_of`, `aggregate_expense_by_day`, `aggregate_expense_by_group`, `aggregate_expense_by_month`, `aggregate_summary`, `app_info_of_book`, `app_info_of`, `apply_counterparty_on`, `apply_detail_options_on`, `apply_extra_amounts_on`, `auto_apps_on`, `auto_settings_on`, `auto_settings_window_on`, `backup_dto`, `budget_bindings`, `budget_row_of`, `budget_spent_cents`, `bump_db_epoch_before_restore`, `chart_summary_on`, `check_detail_split_merge_restore_guard`, `close_global_conn_for_rescue`, `collect_photo_files`, `collect_photo_removal_ops`, `collect_rules_for_backup`, `confirm_pre_detail_inner`, `confirm_pre_detail_on`, `confirm_pre_details_on`, `copy_details_on`, `copy_templates_to_book_on`, `create_expense_on`, `create_income_on`, `create_loan_on`, `create_transfer_on`, `credit_fee_progress_on`, `currency_codes`, `currency_dto_of`, `current_book_id`, `current_photos`, `current_rules_dir`, `cycle_fields_checked`, `cycle_row_of`, `day_groups_on`, `day_groups_range_on`, `delete_currency_on`, `delete_cycle_v2_on`, `delete_detail_refund_on`, `detail_dto_of`, `detail_dtos`, `detail_link_book_id`, `ensure_account`, `ensure_category_group`, `ensure_category`, `ensure_deletable_details`, `ensure_detail_refs_in_book_keeping`, `ensure_detail_refs_in_book`, `ensure_link`, `ensure_no_target_for_single_leg`, `ensure_recycle_row_deleted`, `ensure_recycle_target_writable`, `ensure_transfer_error_prefix`, `execute_cycle_early_on`, `expand_batch_recycle_targets`, `expand_transfer_rows`, `expense_trend_windows_on`, `format_cents_for_decimals`, `format_cents`, `get_auto_disabled_apps_on`, `get_config_on`, `get_detail_on`, `hide_system_bills`, `home_summary_on`, `home_summary_window_on`, `import_report_dto`, `insert_account_on`, `insert_book_on`, `insert_budget_in_month_on`, `insert_budget_on`, `insert_category_on`, `insert_cycle_on`, `insert_group_on`, `insert_manual_on`, `insert_member_on`, `insert_template_from_detail_on`, `inspect_categories_on`, `inspect_db_candidate`, `inspect_ledger_internal`, `install_open_connection`, `install_rescued_connection`, `limit_for_kind`, `list_accounts_full_on`, `list_accounts_on`, `list_auto_details_on`, `list_books_on`, `list_budgets_on`, `list_budgets_range_on`, `list_categories_by_group_on`, `list_category_styles_on`, `list_category_tree_on`, `list_combo_parts_on`, `list_currencies_on`, `list_cycles_on`, `list_deleted_ids_for_tab`, `list_detail_links_on`, `list_detail_refunds_on`, `list_groups_on`, `list_import_batches_on`, `list_members_on`, `list_pre_details_on`, `list_recent_on`, `list_recycle_on`, `list_shared_limits_on`, `list_templates_on`, `list_wait_reimburse_on`, `list_wait_reimburse_page_on`, `live_migration_preview`, `map_photo_copy_error`, `map_rstar_bridge_error`, `map_rstar_error`, `member_err`, `merge_details_on`, `migrate_live_db`, `migration_err`, `month_text_of`, `move_category_on`, `move_cycle_on`, `move_group_on`, `move_plan`, `new`, `next_window_start`, `normalize_address`, `normalize_photos_json`, `normalize_rescue_storage_error`, `normalize_rule_error_message`, `now_filename`, `pending_app_info`, `photo_count_of`, `photo_sync_db_path`, `preview_dto_from`, `purge_recycle_batch_on`, `purge_recycle_detail_in_tx`, `purge_recycle_on`, `read_managed_file_for_backup`, `read_sidecar`, `rebuild_snapshot_after_recovery`, `recalc_accounts_checked`, `recent_remarks_on`, `recheck_schema_v13_guards`, `reconcile_account_on`, `reconcile_account_v2_on`, `record_explicit_photo_removals`, `recover_restore_on_open`, `recycle_target_book_id`, `refund_difference_of`, `rename_category_on`, `rename_group_on`, `reorder_accounts_on`, `reorder_categories_on`, `reorder_groups_on`, `require_rules_dir`, `rescue_err`, `resolve_category_name`, `restore_recycle_batch_on`, `restore_recycle_detail_in_tx`, `restore_recycle_on`, `retry_cycle_on`, `row_sign`, `rstar_paths`, `rule_err`, `rule_slot_error`, `run_due_cycles_on`, `run_family_cycle_on`, `run_v12_to_v13_upgrade_body`, `save_account_full_on`, `save_currency_on`, `save_cycle_v2_on`, `save_detail_combo_on`, `save_detail_full_on`, `save_detail_refund_on`, `save_family_cycle_on`, `save_installment_plan_on`, `save_template_on`, `search_details_page_on`, `search_filter_of`, `seed_if_empty`, `set_auto_app_enabled_on`, `set_auto_app_keys_enabled_on`, `set_auto_settings_on`, `set_bx_state_on`, `set_category_style_on`, `set_config_on`, `set_currency_rate_on`, `set_cycle_enabled_on`, `set_detail_photos_on`, `set_details_checked_on`, `set_details_remark_batch_on`, `set_member_avatar_on`, `sidecar_from_json`, `sidecar_path`, `sidecar_to_json`, `silent_upgrade_v12_to_v13_holding_guard`, `silent_upgrade_zero_change_holding_guard`, `soft_delete_account_on`, `soft_delete_book_on`, `soft_delete_budget_on`, `soft_delete_category_items_on`, `soft_delete_category_on`, `soft_delete_combo_on`, `soft_delete_cycle_on`, `soft_delete_detail_on`, `soft_delete_details_on`, `soft_delete_group_on`, `soft_delete_member_on`, `split_detail_on`, `switch_book_on`, `template_dto_of`, `today_window`, `transfer_budget_on`, `transfer_details_to_book_on`, `transfer_err`, `undo_reconcile_on`, `unique_target_name_map`, `update_account_on`, `update_book_icon_on`, `update_book_on`, `update_budget_on`, `update_cycle_on`, `update_detail_on_impl`, `update_detail_on`, `update_details_batch_on`, `update_member_on`, `validate_ledger_staging`, `validate_scope1_internal_tabs`, `wall_clock_ms`, `weekday_index_from_days`, `with_conn_locked`, `with_conn`, `write_detail_snapshot`, `write_sidecar`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BackupRules`, `DbRestoreInspect`, `ExpandedTransferGroup`, `ExpandedTransferRow`, `ExpandedTransfer`, `LedgerInspectInternal`, `LiveMigrationPreview`, `PendingSidecar`, `TransferTargetMaps`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 /// 扫描数据库救援候选（A17 / ADR-0087；响应脱敏不含绝对路径）。
 Future<DbRescueInfoDto> inspectDbRescue({required String dir}) =>
@@ -1013,9 +1013,10 @@ Future<AppInfo> restoreBackup({
   confirmToken: confirmToken,
 );
 
-/// 创建 `.rstar` 备份；`password=None` 生成 v4 明文包，`Some` 生成 v3 AES-256。
+/// 创建 `.rstar` v5 备份；`password=None` 生成明文包，`Some` 生成 AES-256。
 ///
-/// 从读库/照片/受管规则到 `write_package` 成功或失败返回全程持恢复门读锁。
+/// 旧签名薄包装：固定 `photos_mode=Embedded`、`app_version="unknown"`，返回
+/// `format_version=5`；从读库/照片/受管规则到写包成功或失败全程持恢复门读锁。
 Future<RstarBackupDto> createRstarBackup({
   required String dir,
   String? password,
@@ -1026,6 +1027,23 @@ Future<RstarBackupDto> createRstarBackup({
   nowMs: nowMs,
 );
 
+/// 创建 `.rstar` v5 备份（指定真实 `app_version` 与照片模式）。
+///
+/// 从读库/照片/受管规则到写包成功或失败返回全程持恢复门读锁。
+Future<RstarBackupV5Dto> createRstarBackupV5({
+  required String dir,
+  String? password,
+  required PlatformInt64 nowMs,
+  required String appVersion,
+  required RstarBackupPhotosMode photosMode,
+}) => RustLib.instance.api.crateApiCreateRstarBackupV5(
+  dir: dir,
+  password: password,
+  nowMs: nowMs,
+  appVersion: appVersion,
+  photosMode: photosMode,
+);
+
 /// 估算下一次 `.rstar` 备份的磁盘空间需求（字节）；不读照片内容、不写盘。
 ///
 /// Dart 侧用 `storageFreeBytes` 与 `required_free_bytes` 比较后再开始写包；
@@ -1033,8 +1051,18 @@ Future<RstarBackupDto> createRstarBackup({
 Future<RstarBackupEstimateDto> estimateRstarBackup() =>
     RustLib.instance.api.crateApiEstimateRstarBackup();
 
+/// 按照片模式估算下一次 `.rstar` v5 备份的磁盘空间需求；旧入口等价 `Embedded`。
+///
+/// `external_sync` 的 `photo_bytes`/`photo_count` 恒为 0，仅估算包内账本/设置/
+/// 规则与 ZIP 开销。只读元数据，不生成临时文件。
+Future<RstarBackupEstimateDto> estimateRstarBackupV5({
+  required RstarBackupPhotosMode photosMode,
+}) =>
+    RustLib.instance.api.crateApiEstimateRstarBackupV5(photosMode: photosMode);
+
 /// 预检 `.rstar`：验证/解密到私有暂存并返回摘要；不写活库。
-/// `password=None` 只适用于 v2/v4 明文包；加密包缺口令会报错。
+/// `password=None` 只适用于明文包；加密包缺口令会报错。`.rstar` 自动分派
+/// v5 与旧 v1-v4；旧 `.db` 走独立恢复路径。
 Future<RstarRestorePreviewDto> inspectRstarBackup({
   required String path,
   String? password,
@@ -1049,7 +1077,7 @@ Future<RstarRestorePreviewDto> inspectRstarBackup({
 Future<bool> rstarPackageEncrypted({required String path}) =>
     RustLib.instance.api.crateApiRstarPackageEncrypted(path: path);
 
-/// 确认 `.rstar` 恢复中的 v12 迁移预览（校验 token/暂存摘要）。
+/// 确认 `.rstar` 恢复中的 v12 迁移预览（校验 token/暂存摘要；含 v5 票据）。
 Future<void> confirmRstarRestore({
   required String ticket,
   required String confirmToken,
@@ -1060,8 +1088,10 @@ Future<void> confirmRstarRestore({
 
 /// 提交 `.rstar` 恢复（安全副本 + 整组交换 + 重开复验）；返回恢复后的账本。
 ///
-/// 写门内先查票据 `rules_swap`：v3/v4 提交前清缓存、失效 `WatchedState`、删除/改名
-/// 旧快照；按 storage `rules_outcome` 仅在完整旧/新组时内部无门重载并强制升版写快照。
+/// 按票据版本分派：旧 v1-v4 走整包内核；v5 走 selected 默认全选（allow_missing=false，
+/// 使用票据已确认状态）。写门内先查票据 `rules_swap`：提交前清缓存、失效
+/// `WatchedState`、删除/改名旧快照；按 storage `rules_outcome` 仅在完整旧/新组时
+/// 内部无门重载并强制升版写快照。
 Future<AppInfo> commitRstarRestore({
   required String ticket,
   required PlatformInt64 nowMs,
@@ -1070,9 +1100,45 @@ Future<AppInfo> commitRstarRestore({
   nowMs: nowMs,
 );
 
+/// 提交 `.rstar` v5 选域恢复（设置/规则/账本/照片任意合法子集）。
+///
+/// `allow_missing_photos` 仅用于未选 photos 保留当前代缺图确认与 external_sync
+/// 挂载/提交缺图确认；含 ledger 且需要迁移时需 `confirm_token` 或已确认票据。
+Future<RstarV5RestoreCommitDto> commitRstarRestoreSelected({
+  required String ticket,
+  required PlatformInt64 nowMs,
+  required List<RstarBackupDomain> domains,
+  required bool allowMissingPhotos,
+  String? confirmToken,
+}) => RustLib.instance.api.crateApiCommitRstarRestoreSelected(
+  ticket: ticket,
+  nowMs: nowMs,
+  domains: domains,
+  allowMissingPhotos: allowMissingPhotos,
+  confirmToken: confirmToken,
+);
+
 /// 取消 `.rstar` 恢复预检（删除暂存与票据）。
 Future<void> cancelRstarRestore({required String ticket}) =>
     RustLib.instance.api.crateApiCancelRstarRestore(ticket: ticket);
+
+/// 查询 external_sync 票据的明细照片引用键（排序；不含成员头像）。
+Future<List<String>> rstarExternalPhotoKeys({required String ticket}) =>
+    RustLib.instance.api.crateApiRstarExternalPhotoKeys(ticket: ticket);
+
+/// 挂载 external_sync 共享照片：以票据私有 staging 为根校验
+/// `<staging>/manifest.json` + `<staging>/photos/<key>`。
+Future<RstarExternalAttachDto> attachRstarExternalPhotos({
+  required String ticket,
+  required String photosDir,
+  required String manifestPath,
+  required bool allowMissingPhotos,
+}) => RustLib.instance.api.crateApiAttachRstarExternalPhotos(
+  ticket: ticket,
+  photosDir: photosDir,
+  manifestPath: manifestPath,
+  allowMissingPhotos: allowMissingPhotos,
+);
 
 /// 删除备份（`.db` + 同名 `.json`；只允许备份目录内）。
 Future<void> deleteBackup({required String dir, required String path}) =>
@@ -9941,6 +10007,21 @@ class RescueVerifyDto {
           sha256Prefix == other.sha256Prefix;
 }
 
+/// `.rstar` v5 恢复域（变体顺序固定：Ledger=0，Settings=1，Rules=2，Photos=3）。
+enum RstarBackupDomain {
+  /// 账本域。
+  ledger,
+
+  /// 设置域。
+  settings,
+
+  /// 规则域。
+  rules,
+
+  /// 照片域。
+  photos,
+}
+
 /// `.rstar` 加密备份文件（创建结果）。
 class RstarBackupDto {
   /// 包路径
@@ -9958,10 +10039,10 @@ class RstarBackupDto {
   /// 包内照片数
   final PlatformInt64 photoCount;
 
-  /// 是否 WinZip AES-256 加密（v1/v3 加密包 true，v2/v4 明文包 false）
+  /// 是否 WinZip AES-256 加密（加密包 true，明文包 false）
   final bool encrypted;
 
-  /// 包格式版本（1/2/3/4）
+  /// 包格式版本（1..=5；旧入口写 v5 返回 5）
   final int formatVersion;
 
   /// 是否包含规则覆盖文件
@@ -10067,6 +10148,150 @@ class RstarBackupEstimateDto {
           requiredFreeBytes == other.requiredFreeBytes;
 }
 
+/// `.rstar` v5 照片模式（变体顺序固定：Embedded=0，ExternalSync=1）。
+enum RstarBackupPhotosMode {
+  /// 本地整包：内嵌全部引用照片。
+  embedded,
+
+  /// 云端配对：照片在共享目录，包内照片数组为空。
+  externalSync,
+}
+
+/// `.rstar` v5 创建结果。
+class RstarBackupV5Dto {
+  /// 包路径
+  final String path;
+
+  /// 文件名
+  final String name;
+
+  /// 字节数
+  final PlatformInt64 sizeBytes;
+
+  /// 创建时间（调用方传入的 `now_ms`）
+  final PlatformInt64 createdMs;
+
+  /// 包内照片数
+  final PlatformInt64 photoCount;
+
+  /// 是否 WinZip AES-256 加密
+  final bool encrypted;
+
+  /// 包格式版本（固定 5）
+  final int formatVersion;
+
+  /// 是否包含规则覆盖文件
+  final bool ruleOverrideIncluded;
+
+  /// 包内受管订阅数
+  final PlatformInt64 ruleSubscriptionCount;
+
+  /// 照片模式
+  final RstarBackupPhotosMode photosMode;
+
+  /// 照片范围
+  final RstarPhotoScope photoScope;
+
+  /// 包内域（规范序）
+  final List<RstarBackupDomain> domains;
+
+  /// 是否包含设置段
+  final bool settingsIncluded;
+
+  const RstarBackupV5Dto({
+    required this.path,
+    required this.name,
+    required this.sizeBytes,
+    required this.createdMs,
+    required this.photoCount,
+    required this.encrypted,
+    required this.formatVersion,
+    required this.ruleOverrideIncluded,
+    required this.ruleSubscriptionCount,
+    required this.photosMode,
+    required this.photoScope,
+    required this.domains,
+    required this.settingsIncluded,
+  });
+
+  @override
+  int get hashCode =>
+      path.hashCode ^
+      name.hashCode ^
+      sizeBytes.hashCode ^
+      createdMs.hashCode ^
+      photoCount.hashCode ^
+      encrypted.hashCode ^
+      formatVersion.hashCode ^
+      ruleOverrideIncluded.hashCode ^
+      ruleSubscriptionCount.hashCode ^
+      photosMode.hashCode ^
+      photoScope.hashCode ^
+      domains.hashCode ^
+      settingsIncluded.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RstarBackupV5Dto &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          name == other.name &&
+          sizeBytes == other.sizeBytes &&
+          createdMs == other.createdMs &&
+          photoCount == other.photoCount &&
+          encrypted == other.encrypted &&
+          formatVersion == other.formatVersion &&
+          ruleOverrideIncluded == other.ruleOverrideIncluded &&
+          ruleSubscriptionCount == other.ruleSubscriptionCount &&
+          photosMode == other.photosMode &&
+          photoScope == other.photoScope &&
+          domains == other.domains &&
+          settingsIncluded == other.settingsIncluded;
+}
+
+/// external_sync 共享照片挂载结果。
+class RstarExternalAttachDto {
+  /// 已匹配并校验通过的照片数
+  final PlatformInt64 matchedCount;
+
+  /// 缺失键（排序）
+  final List<String> missingPhotoKeys;
+
+  /// 账本明细引用键集合的 SHA-256
+  final String photoKeySetSha256;
+
+  const RstarExternalAttachDto({
+    required this.matchedCount,
+    required this.missingPhotoKeys,
+    required this.photoKeySetSha256,
+  });
+
+  @override
+  int get hashCode =>
+      matchedCount.hashCode ^
+      missingPhotoKeys.hashCode ^
+      photoKeySetSha256.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RstarExternalAttachDto &&
+          runtimeType == other.runtimeType &&
+          matchedCount == other.matchedCount &&
+          missingPhotoKeys == other.missingPhotoKeys &&
+          photoKeySetSha256 == other.photoKeySetSha256;
+}
+
+/// `.rstar` v5 照片范围（变体顺序固定：DetailsAndAvatars=0，DetailsOnly=1）。
+enum RstarPhotoScope {
+  /// 明细图片与成员头像。
+  detailsAndAvatars,
+
+  /// 仅明细图片。
+  detailsOnly,
+}
+
 /// `.rstar` 恢复预检结果（不含口令/照片内容）。
 class RstarRestorePreviewDto {
   /// 一次性票据
@@ -10123,7 +10348,7 @@ class RstarRestorePreviewDto {
   /// 目标当前摘要
   final String targetDigest;
 
-  /// 包格式版本（1/2/3/4）
+  /// 包格式版本（1..=5）
   final int formatVersion;
 
   /// 包内是否携带规则段
@@ -10137,6 +10362,36 @@ class RstarRestorePreviewDto {
 
   /// 规则恢复模式
   final RstarRulesRestoreMode rulesRestoreMode;
+
+  /// 包内可选域；旧包为默认全选语义 `[Ledger]`
+  final List<RstarBackupDomain> domains;
+
+  /// 照片模式；旧包默认 Embedded
+  final RstarBackupPhotosMode photosMode;
+
+  /// 照片范围；旧包默认 DetailsAndAvatars
+  final RstarPhotoScope photoScope;
+
+  /// 照片清单版本；旧包为 0
+  final PlatformInt64 photoManifestVersion;
+
+  /// 包内照片键集摘要；旧包为空串
+  final String photoKeySetSha256;
+
+  /// v5 可空设备名
+  final String? deviceName;
+
+  /// v5 可空安装标识
+  final String? installId;
+
+  /// external_sync 票据私有暂存目录
+  final String? externalStagingDir;
+
+  /// 是否支持按域选择恢复
+  final bool domainSelectionSupported;
+
+  /// 是否需要 external_sync 照片挂载
+  final bool externalPhotoManifestRequired;
 
   const RstarRestorePreviewDto({
     required this.ticket,
@@ -10162,6 +10417,16 @@ class RstarRestorePreviewDto {
     required this.ruleOverridePresent,
     required this.ruleSubscriptionCount,
     required this.rulesRestoreMode,
+    required this.domains,
+    required this.photosMode,
+    required this.photoScope,
+    required this.photoManifestVersion,
+    required this.photoKeySetSha256,
+    this.deviceName,
+    this.installId,
+    this.externalStagingDir,
+    required this.domainSelectionSupported,
+    required this.externalPhotoManifestRequired,
   });
 
   @override
@@ -10188,7 +10453,17 @@ class RstarRestorePreviewDto {
       rulesInBackup.hashCode ^
       ruleOverridePresent.hashCode ^
       ruleSubscriptionCount.hashCode ^
-      rulesRestoreMode.hashCode;
+      rulesRestoreMode.hashCode ^
+      domains.hashCode ^
+      photosMode.hashCode ^
+      photoScope.hashCode ^
+      photoManifestVersion.hashCode ^
+      photoKeySetSha256.hashCode ^
+      deviceName.hashCode ^
+      installId.hashCode ^
+      externalStagingDir.hashCode ^
+      domainSelectionSupported.hashCode ^
+      externalPhotoManifestRequired.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -10217,7 +10492,17 @@ class RstarRestorePreviewDto {
           rulesInBackup == other.rulesInBackup &&
           ruleOverridePresent == other.ruleOverridePresent &&
           ruleSubscriptionCount == other.ruleSubscriptionCount &&
-          rulesRestoreMode == other.rulesRestoreMode;
+          rulesRestoreMode == other.rulesRestoreMode &&
+          domains == other.domains &&
+          photosMode == other.photosMode &&
+          photoScope == other.photoScope &&
+          photoManifestVersion == other.photoManifestVersion &&
+          photoKeySetSha256 == other.photoKeySetSha256 &&
+          deviceName == other.deviceName &&
+          installId == other.installId &&
+          externalStagingDir == other.externalStagingDir &&
+          domainSelectionSupported == other.domainSelectionSupported &&
+          externalPhotoManifestRequired == other.externalPhotoManifestRequired;
 }
 
 /// `.rstar` 规则恢复模式（v3/v4 整组替换；旧 v1/v2 保留本机）。
@@ -10227,6 +10512,57 @@ enum RstarRulesRestoreMode {
 
   /// v1/v2：保留本机规则设置。
   keepLocalLegacy,
+}
+
+/// `.rstar` v5 选域提交结果。
+class RstarV5RestoreCommitDto {
+  /// 提交后当前账本信息
+  final AppInfo appInfo;
+
+  /// 含 ledger 写入后的 db-epoch；否则 0
+  final PlatformInt64 epoch;
+
+  /// epoch 写入时间（UTC ms）；否则 0
+  final PlatformInt64 atMs;
+
+  /// 含 ledger 提交后的照片代名；settings/rules-only 为空串
+  final String photosGeneration;
+
+  /// 未选 photos 或缺图确认时返回的缺失键
+  final List<String> missingPhotoKeys;
+
+  /// 规范序选中的域
+  final List<RstarBackupDomain> selectedDomains;
+
+  const RstarV5RestoreCommitDto({
+    required this.appInfo,
+    required this.epoch,
+    required this.atMs,
+    required this.photosGeneration,
+    required this.missingPhotoKeys,
+    required this.selectedDomains,
+  });
+
+  @override
+  int get hashCode =>
+      appInfo.hashCode ^
+      epoch.hashCode ^
+      atMs.hashCode ^
+      photosGeneration.hashCode ^
+      missingPhotoKeys.hashCode ^
+      selectedDomains.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RstarV5RestoreCommitDto &&
+          runtimeType == other.runtimeType &&
+          appInfo == other.appInfo &&
+          epoch == other.epoch &&
+          atMs == other.atMs &&
+          photosGeneration == other.photosGeneration &&
+          missingPhotoKeys == other.missingPhotoKeys &&
+          selectedDomains == other.selectedDomains;
 }
 
 /// 应用生效视图。

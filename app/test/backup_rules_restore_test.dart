@@ -65,6 +65,16 @@ RstarRestorePreviewDto _preview({
   ruleOverridePresent: overridePresent,
   ruleSubscriptionCount: subscriptionCount,
   rulesRestoreMode: mode,
+  domains: const <RstarBackupDomain>[RstarBackupDomain.ledger],
+  photosMode: RstarBackupPhotosMode.embedded,
+  photoScope: RstarPhotoScope.detailsAndAvatars,
+  photoManifestVersion: 0,
+  photoKeySetSha256: '',
+  deviceName: null,
+  installId: null,
+  externalStagingDir: null,
+  domainSelectionSupported: false,
+  externalPhotoManifestRequired: false,
 );
 
 class _FakeRestoreApi implements RustLibApi {

@@ -123,7 +123,7 @@ class _FakeCloudApi implements RustLibApi {
           createdMs: 0,
           photoCount: 0,
           encrypted: false,
-          formatVersion: 4,
+          formatVersion: 5,
           ruleOverrideIncluded: true,
           ruleSubscriptionCount: 0,
         );

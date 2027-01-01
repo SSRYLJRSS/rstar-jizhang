@@ -6714,6 +6714,37 @@ pub enum RstarRulesRestoreMode {
     KeepLocalLegacy,
 }
 
+/// `.rstar` v5 照片模式（变体顺序固定：Embedded=0，ExternalSync=1）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RstarBackupPhotosMode {
+    /// 本地整包：内嵌全部引用照片。
+    Embedded,
+    /// 云端配对：照片在共享目录，包内照片数组为空。
+    ExternalSync,
+}
+
+/// `.rstar` v5 照片范围（变体顺序固定：DetailsAndAvatars=0，DetailsOnly=1）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RstarPhotoScope {
+    /// 明细图片与成员头像。
+    DetailsAndAvatars,
+    /// 仅明细图片。
+    DetailsOnly,
+}
+
+/// `.rstar` v5 恢复域（变体顺序固定：Ledger=0，Settings=1，Rules=2，Photos=3）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RstarBackupDomain {
+    /// 账本域。
+    Ledger,
+    /// 设置域。
+    Settings,
+    /// 规则域。
+    Rules,
+    /// 照片域。
+    Photos,
+}
+
 /// `.rstar` 加密备份文件（创建结果）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RstarBackupDto {
@@ -6727,9 +6758,9 @@ pub struct RstarBackupDto {
     pub created_ms: i64,
     /// 包内照片数
     pub photo_count: i64,
-    /// 是否 WinZip AES-256 加密（v1/v3 加密包 true，v2/v4 明文包 false）
+    /// 是否 WinZip AES-256 加密（加密包 true，明文包 false）
     pub encrypted: bool,
-    /// 包格式版本（1/2/3/4）
+    /// 包格式版本（1..=5；旧入口写 v5 返回 5）
     pub format_version: u32,
     /// 是否包含规则覆盖文件
     pub rule_override_included: bool,
@@ -6754,6 +6785,37 @@ pub struct RstarBackupEstimateDto {
     pub scratch_bytes: i64,
     /// 建议可用空间下限（包估算 + 临时副本 + 64 MiB 余量）
     pub required_free_bytes: i64,
+}
+
+/// `.rstar` v5 创建结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RstarBackupV5Dto {
+    /// 包路径
+    pub path: String,
+    /// 文件名
+    pub name: String,
+    /// 字节数
+    pub size_bytes: i64,
+    /// 创建时间（调用方传入的 `now_ms`）
+    pub created_ms: i64,
+    /// 包内照片数
+    pub photo_count: i64,
+    /// 是否 WinZip AES-256 加密
+    pub encrypted: bool,
+    /// 包格式版本（固定 5）
+    pub format_version: u32,
+    /// 是否包含规则覆盖文件
+    pub rule_override_included: bool,
+    /// 包内受管订阅数
+    pub rule_subscription_count: i64,
+    /// 照片模式
+    pub photos_mode: RstarBackupPhotosMode,
+    /// 照片范围
+    pub photo_scope: RstarPhotoScope,
+    /// 包内域（规范序）
+    pub domains: Vec<RstarBackupDomain>,
+    /// 是否包含设置段
+    pub settings_included: bool,
 }
 
 /// `.rstar` 恢复预检结果（不含口令/照片内容）。
@@ -6795,7 +6857,7 @@ pub struct RstarRestorePreviewDto {
     pub confirm_token: Option<String>,
     /// 目标当前摘要
     pub target_digest: String,
-    /// 包格式版本（1/2/3/4）
+    /// 包格式版本（1..=5）
     pub format_version: u32,
     /// 包内是否携带规则段
     pub rules_in_backup: bool,
@@ -6805,6 +6867,54 @@ pub struct RstarRestorePreviewDto {
     pub rule_subscription_count: i64,
     /// 规则恢复模式
     pub rules_restore_mode: RstarRulesRestoreMode,
+    /// 包内可选域；旧包为默认全选语义 `[Ledger]`
+    pub domains: Vec<RstarBackupDomain>,
+    /// 照片模式；旧包默认 Embedded
+    pub photos_mode: RstarBackupPhotosMode,
+    /// 照片范围；旧包默认 DetailsAndAvatars
+    pub photo_scope: RstarPhotoScope,
+    /// 照片清单版本；旧包为 0
+    pub photo_manifest_version: i64,
+    /// 包内照片键集摘要；旧包为空串
+    pub photo_key_set_sha256: String,
+    /// v5 可空设备名
+    pub device_name: Option<String>,
+    /// v5 可空安装标识
+    pub install_id: Option<String>,
+    /// external_sync 票据私有暂存目录
+    pub external_staging_dir: Option<String>,
+    /// 是否支持按域选择恢复
+    pub domain_selection_supported: bool,
+    /// 是否需要 external_sync 照片挂载
+    pub external_photo_manifest_required: bool,
+}
+
+/// `.rstar` v5 选域提交结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RstarV5RestoreCommitDto {
+    /// 提交后当前账本信息
+    pub app_info: AppInfo,
+    /// 含 ledger 写入后的 db-epoch；否则 0
+    pub epoch: i64,
+    /// epoch 写入时间（UTC ms）；否则 0
+    pub at_ms: i64,
+    /// 含 ledger 提交后的照片代名；settings/rules-only 为空串
+    pub photos_generation: String,
+    /// 未选 photos 或缺图确认时返回的缺失键
+    pub missing_photo_keys: Vec<String>,
+    /// 规范序选中的域
+    pub selected_domains: Vec<RstarBackupDomain>,
+}
+
+/// external_sync 共享照片挂载结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RstarExternalAttachDto {
+    /// 已匹配并校验通过的照片数
+    pub matched_count: i64,
+    /// 缺失键（排序）
+    pub missing_photo_keys: Vec<String>,
+    /// 账本明细引用键集合的 SHA-256
+    pub photo_key_set_sha256: String,
 }
 #[allow(dead_code)]
 pub(crate) fn rstar_paths(
@@ -6869,15 +6979,29 @@ pub(crate) fn collect_rules_for_backup(
     crate::api_impl::backup::collect_rules_for_backup(rules_dir)
 }
 
-/// 创建 `.rstar` 备份；`password=None` 生成 v4 明文包，`Some` 生成 v3 AES-256。
+/// 创建 `.rstar` v5 备份；`password=None` 生成明文包，`Some` 生成 AES-256。
 ///
-/// 从读库/照片/受管规则到 `write_package` 成功或失败返回全程持恢复门读锁。
+/// 旧签名薄包装：固定 `photos_mode=Embedded`、`app_version="unknown"`，返回
+/// `format_version=5`；从读库/照片/受管规则到写包成功或失败全程持恢复门读锁。
 pub fn create_rstar_backup(
     dir: String,
     password: Option<String>,
     now_ms: i64,
 ) -> Result<RstarBackupDto, BridgeError> {
     crate::api_impl::backup::create_rstar_backup(dir, password, now_ms)
+}
+
+/// 创建 `.rstar` v5 备份（指定真实 `app_version` 与照片模式）。
+///
+/// 从读库/照片/受管规则到写包成功或失败返回全程持恢复门读锁。
+pub fn create_rstar_backup_v5(
+    dir: String,
+    password: Option<String>,
+    now_ms: i64,
+    app_version: String,
+    photos_mode: RstarBackupPhotosMode,
+) -> Result<RstarBackupV5Dto, BridgeError> {
+    crate::api_impl::backup::create_rstar_backup_v5(dir, password, now_ms, app_version, photos_mode)
 }
 
 /// 估算下一次 `.rstar` 备份的磁盘空间需求（字节）；不读照片内容、不写盘。
@@ -6888,8 +7012,19 @@ pub fn estimate_rstar_backup() -> Result<RstarBackupEstimateDto, BridgeError> {
     crate::api_impl::backup::estimate_rstar_backup()
 }
 
+/// 按照片模式估算下一次 `.rstar` v5 备份的磁盘空间需求；旧入口等价 `Embedded`。
+///
+/// `external_sync` 的 `photo_bytes`/`photo_count` 恒为 0，仅估算包内账本/设置/
+/// 规则与 ZIP 开销。只读元数据，不生成临时文件。
+pub fn estimate_rstar_backup_v5(
+    photos_mode: RstarBackupPhotosMode,
+) -> Result<RstarBackupEstimateDto, BridgeError> {
+    crate::api_impl::backup::estimate_rstar_backup_v5(photos_mode)
+}
+
 /// 预检 `.rstar`：验证/解密到私有暂存并返回摘要；不写活库。
-/// `password=None` 只适用于 v2/v4 明文包；加密包缺口令会报错。
+/// `password=None` 只适用于明文包；加密包缺口令会报错。`.rstar` 自动分派
+/// v5 与旧 v1-v4；旧 `.db` 走独立恢复路径。
 pub fn inspect_rstar_backup(
     path: String,
     password: Option<String>,
@@ -6903,22 +7038,65 @@ pub fn rstar_package_encrypted(path: String) -> Result<bool, BridgeError> {
     crate::api_impl::backup::rstar_package_encrypted(path)
 }
 
-/// 确认 `.rstar` 恢复中的 v12 迁移预览（校验 token/暂存摘要）。
+/// 确认 `.rstar` 恢复中的 v12 迁移预览（校验 token/暂存摘要；含 v5 票据）。
 pub fn confirm_rstar_restore(ticket: String, confirm_token: String) -> Result<(), BridgeError> {
     crate::api_impl::backup::confirm_rstar_restore(ticket, confirm_token)
 }
 
 /// 提交 `.rstar` 恢复（安全副本 + 整组交换 + 重开复验）；返回恢复后的账本。
 ///
-/// 写门内先查票据 `rules_swap`：v3/v4 提交前清缓存、失效 `WatchedState`、删除/改名
-/// 旧快照；按 storage `rules_outcome` 仅在完整旧/新组时内部无门重载并强制升版写快照。
+/// 按票据版本分派：旧 v1-v4 走整包内核；v5 走 selected 默认全选（allow_missing=false，
+/// 使用票据已确认状态）。写门内先查票据 `rules_swap`：提交前清缓存、失效
+/// `WatchedState`、删除/改名旧快照；按 storage `rules_outcome` 仅在完整旧/新组时
+/// 内部无门重载并强制升版写快照。
 pub fn commit_rstar_restore(ticket: String, now_ms: i64) -> Result<AppInfo, BridgeError> {
     crate::api_impl::backup::commit_rstar_restore(ticket, now_ms)
+}
+
+/// 提交 `.rstar` v5 选域恢复（设置/规则/账本/照片任意合法子集）。
+///
+/// `allow_missing_photos` 仅用于未选 photos 保留当前代缺图确认与 external_sync
+/// 挂载/提交缺图确认；含 ledger 且需要迁移时需 `confirm_token` 或已确认票据。
+pub fn commit_rstar_restore_selected(
+    ticket: String,
+    now_ms: i64,
+    domains: Vec<RstarBackupDomain>,
+    allow_missing_photos: bool,
+    confirm_token: Option<String>,
+) -> Result<RstarV5RestoreCommitDto, BridgeError> {
+    crate::api_impl::backup::commit_rstar_restore_selected(
+        ticket,
+        now_ms,
+        domains,
+        allow_missing_photos,
+        confirm_token,
+    )
 }
 
 /// 取消 `.rstar` 恢复预检（删除暂存与票据）。
 pub fn cancel_rstar_restore(ticket: String) -> Result<(), BridgeError> {
     crate::api_impl::backup::cancel_rstar_restore(ticket)
+}
+
+/// 查询 external_sync 票据的明细照片引用键（排序；不含成员头像）。
+pub fn rstar_external_photo_keys(ticket: String) -> Result<Vec<String>, BridgeError> {
+    crate::api_impl::backup::rstar_external_photo_keys(ticket)
+}
+
+/// 挂载 external_sync 共享照片：以票据私有 staging 为根校验
+/// `<staging>/manifest.json` + `<staging>/photos/<key>`。
+pub fn attach_rstar_external_photos(
+    ticket: String,
+    photos_dir: String,
+    manifest_path: String,
+    allow_missing_photos: bool,
+) -> Result<RstarExternalAttachDto, BridgeError> {
+    crate::api_impl::backup::attach_rstar_external_photos(
+        ticket,
+        photos_dir,
+        manifest_path,
+        allow_missing_photos,
+    )
 }
 
 /// 删除备份（`.db` + 同名 `.json`；只允许备份目录内）。
@@ -22627,19 +22805,24 @@ version_group = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
             1_700_000_100_000,
         )
         .unwrap();
-        assert_eq!(dto.format_version, 3);
+        assert_eq!(dto.format_version, 5);
         assert!(dto.encrypted);
         assert!(dto.rule_override_included);
         assert_eq!(dto.rule_subscription_count, 1);
         let pkg_path = std::path::PathBuf::from(&dto.path);
         let manifest =
-            rstar_storage::backup_package::verify_package(&pkg_path, Some("pass1234")).unwrap();
-        assert_eq!(manifest.version, 3);
-        assert!(manifest.rule_override_present());
-        assert_eq!(manifest.rule_subscription_count(), 1);
-        assert!(manifest.rule_subscriptions[0].entry.ends_with(&sub_name));
+            rstar_storage::backup_v5::verify_v5_package(&pkg_path, Some("pass1234")).unwrap();
+        assert!(manifest.encrypted);
+        assert_eq!(
+            manifest.domains,
+            rstar_storage::backup_v5::V5Domain::ALL.to_vec()
+        );
+        let rules = manifest.rules.as_ref().unwrap();
+        assert!(rules.override_file.is_some());
+        assert_eq!(rules.subscriptions.len(), 1);
+        assert!(rules.subscriptions[0].path.ends_with(&sub_name));
         let extracted = root.join("extracted");
-        rstar_storage::backup_package::extract_rules(&pkg_path, Some("pass1234"), &extracted)
+        rstar_storage::backup_v5::extract_v5_rules(&pkg_path, Some("pass1234"), &extracted)
             .unwrap();
         assert_eq!(
             std::fs::read(extracted.join("auto_overrides.ini")).unwrap(),
@@ -22657,15 +22840,18 @@ version_group = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
             1_700_000_100_001,
         )
         .unwrap();
-        assert_eq!(plain.format_version, 4);
+        assert_eq!(plain.format_version, 5);
         assert!(!plain.encrypted);
         assert!(plain.rule_override_included);
         assert_eq!(plain.rule_subscription_count, 1);
         let plain_manifest =
-            rstar_storage::backup_package::verify_package(std::path::Path::new(&plain.path), None)
+            rstar_storage::backup_v5::verify_v5_package(std::path::Path::new(&plain.path), None)
                 .unwrap();
-        assert_eq!(plain_manifest.version, 4);
-        assert_eq!(plain_manifest.rule_subscription_count(), 1);
+        assert!(!plain_manifest.encrypted);
+        assert_eq!(
+            plain_manifest.rules.as_ref().unwrap().subscriptions.len(),
+            1
+        );
         drop(_guard);
     }
 
@@ -22715,7 +22901,7 @@ version_group = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
         .unwrap();
         assert_eq!(dto.photo_count, 2);
         let pkg = std::path::PathBuf::from(&dto.path);
-        let manifest = rstar_storage::backup_package::verify_package(&pkg, None).unwrap();
+        let manifest = rstar_storage::backup_v5::verify_v5_package(&pkg, None).unwrap();
         let keys: Vec<&str> = manifest.photos.iter().map(|p| p.key.as_str()).collect();
         assert_eq!(
             keys,
@@ -22723,7 +22909,7 @@ version_group = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
             "本地 .rstar 只收被引用的明细图与成员头像"
         );
         let extracted = root.join("extracted-photos");
-        rstar_storage::backup_package::extract_photos(&pkg, None, &extracted).unwrap();
+        rstar_storage::backup_v5::extract_v5_photos(&pkg, None, &extracted).unwrap();
         assert_eq!(
             std::fs::read(extracted.join("book_1/avatar.png")).unwrap(),
             b"avatar-bytes"
@@ -25767,5 +25953,1067 @@ version_group = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
             Ok(())
         })
         .unwrap();
+    }
+
+    fn v5_staging_entry_count(dir: &std::path::Path) -> usize {
+        std::fs::read_dir(dir).map(|it| it.count()).unwrap_or(0)
+    }
+
+    fn v5_test_sha256(bytes: &[u8]) -> String {
+        use sha2::Digest as _;
+        format!("{:x}", sha2::Sha256::digest(bytes))
+    }
+
+    fn v5_test_manifest_item(key: &str, bytes: &[u8]) -> String {
+        format!(
+            "{{\"key\":\"{key}\",\"sha256\":\"{}\",\"size\":{}}}",
+            v5_test_sha256(bytes),
+            bytes.len()
+        )
+    }
+
+    fn v5_test_shared_manifest(items: &[String]) -> String {
+        format!(
+            "{{\"format\":\"rstar-photo-manifest/v1\",\"manifest_version\":1,\
+             \"created_ms\":1700000000000,\"device_id\":\"synthetic\",\"photos\":[{}]}}",
+            items.join(",")
+        )
+    }
+
+    fn v5_test_write_photo(staging: &std::path::Path, key: &str, bytes: &[u8]) {
+        let path = staging.join("photos").join(key);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn rstar_bridge_v5_enum_discriminants_and_error_prefixes() {
+        assert_eq!(RstarBackupPhotosMode::Embedded as i64, 0);
+        assert_eq!(RstarBackupPhotosMode::ExternalSync as i64, 1);
+        assert_eq!(RstarPhotoScope::DetailsAndAvatars as i64, 0);
+        assert_eq!(RstarPhotoScope::DetailsOnly as i64, 1);
+        assert_eq!(RstarBackupDomain::Ledger as i64, 0);
+        assert_eq!(RstarBackupDomain::Settings as i64, 1);
+        assert_eq!(RstarBackupDomain::Rules as i64, 2);
+        assert_eq!(RstarBackupDomain::Photos as i64, 3);
+
+        let codes = [
+            "backup_too_many_photos",
+            "backup_package_too_many_entries",
+            "backup_photo_too_large",
+            "backup_db_too_large",
+            "backup_manifest_too_large",
+            "backup_compression_ratio",
+            "backup_package_overflow",
+            "rules_backup_too_large",
+            "rules_backup_too_many",
+            "rules_backup_entry_invalid",
+            "rules_backup_corrupt",
+            "invalid_zip",
+            "unsupported_encryption",
+            "wrong_password",
+            "invalid_package_layout",
+            "duplicate_entry",
+            "unsafe_path",
+            "package_version_unsupported",
+            "invalid_manifest",
+            "checksum_mismatch",
+            "encryption_mode_mismatch",
+            "backup_settings_too_large",
+            "backup_photo_missing",
+            "ledger_summary_overflow",
+            "invalid_settings",
+            "settings_invalid_category",
+            "invalid_domain_selection",
+            "invalid_photos_mode",
+            "invalid_photo_manifest",
+            "photo_missing",
+            "restore_ticket_invalid",
+            "restore_ticket_expired",
+            "restore_journal_unsupported",
+            "rollback_incomplete",
+            "rules_reload_failed",
+            "settings_restore_no_target",
+        ];
+        for code in codes {
+            let mapped = map_rstar_error(StorageError::Invalid(format!("{code}: detail")));
+            assert!(
+                mapped.message.starts_with(code),
+                "code {code} must be prefix, got {}",
+                mapped.message
+            );
+        }
+        let migration = map_rstar_error(StorageError::Invalid(
+            "MIGRATION_ERR:confirmation_required: synthetic".into(),
+        ));
+        assert!(migration
+            .message
+            .starts_with("MIGRATION_ERR:confirmation_required"));
+
+        let raw = BridgeError::from(StorageError::Invalid(
+            "photo_missing: missing_photo_keys=book_1%2Ca.jpg%3Bb; 缺少 1 张".into(),
+        ));
+        assert!(!raw.message.starts_with("photo_missing"));
+        let mapped = map_rstar_error(StorageError::Invalid(
+            "photo_missing: missing_photo_keys=book_1%2Ca.jpg%3Bb; 缺少 1 张".into(),
+        ));
+        assert!(mapped.message.starts_with("photo_missing"));
+        assert_eq!(
+            rstar_storage::restore_v5::missing_photo_keys_from_message(&mapped.message),
+            vec!["book_1,a.jpg;b".to_string()]
+        );
+        let err = confirm_rstar_restore("missing-ticket".into(), "pw".into()).unwrap_err();
+        assert!(
+            err.message.starts_with("restore_ticket_invalid"),
+            "{}",
+            err.message
+        );
+    }
+
+    #[test]
+    fn rstar_bridge_v5_inspect_modes_and_legacy_preview_defaults() {
+        let root = unique_temp_dir("b5-inspect");
+        let live = root.join("live");
+        std::fs::create_dir_all(&live).unwrap();
+        let _guard = BridgeGlobalsGuard::new(root.clone());
+        crate::subscription::reset_watched_state_for_tests();
+        open_db(live.to_string_lossy().to_string()).unwrap();
+        std::fs::create_dir_all(live.join("rules")).unwrap();
+        let photo_root = live.join("rstar-photos");
+        let book_dir = photo_root.join("gen-1/photos/book_1");
+        std::fs::create_dir_all(&book_dir).unwrap();
+        std::fs::write(photo_root.join("CURRENT"), "gen-1").unwrap();
+        std::fs::write(book_dir.join("pic.jpg"), b"pic-bytes").unwrap();
+        with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO details(book_id, detail_type, time_ms, amount_cents, img_json)
+                 VALUES (1, 0, 1000, 100, '{\"s\":[\"book_1/pic.jpg\"]}')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        let backups = root.join("backups");
+        std::fs::create_dir_all(&backups).unwrap();
+        let backups_s = backups.to_string_lossy().to_string();
+        let emb = create_rstar_backup_v5(
+            backups_s.clone(),
+            None,
+            1_700_000_100_000,
+            "1.2.3".into(),
+            RstarBackupPhotosMode::Embedded,
+        )
+        .unwrap();
+        assert_eq!(emb.format_version, 5);
+        assert!(!emb.encrypted);
+        assert_eq!(emb.photo_count, 1);
+        let est_old = estimate_rstar_backup().unwrap();
+        let est_emb = estimate_rstar_backup_v5(RstarBackupPhotosMode::Embedded).unwrap();
+        assert_eq!(est_old, est_emb);
+        assert_eq!(est_emb.photo_count, 1);
+        assert!(est_emb.photo_bytes > 0);
+        let est_ext = estimate_rstar_backup_v5(RstarBackupPhotosMode::ExternalSync).unwrap();
+        assert_eq!(est_ext.photo_count, 0);
+        assert_eq!(est_ext.photo_bytes, 0);
+        assert_eq!(est_ext.db_bytes, est_emb.db_bytes);
+        assert_eq!(est_ext.rules_bytes, est_emb.rules_bytes);
+        assert!(est_ext.estimated_package_bytes > 0);
+        assert_eq!(
+            est_ext.required_free_bytes,
+            est_ext.estimated_package_bytes
+                + est_ext.scratch_bytes
+                + i64::try_from(rstar_storage::backup_package::FREE_SPACE_MARGIN_BYTES).unwrap()
+        );
+        assert_eq!(emb.photos_mode, RstarBackupPhotosMode::Embedded);
+        assert_eq!(emb.photo_scope, RstarPhotoScope::DetailsAndAvatars);
+        assert_eq!(
+            emb.domains,
+            vec![
+                RstarBackupDomain::Ledger,
+                RstarBackupDomain::Settings,
+                RstarBackupDomain::Rules,
+                RstarBackupDomain::Photos,
+            ]
+        );
+        assert!(emb.settings_included);
+        assert!(!rstar_package_encrypted(emb.path.clone()).unwrap());
+
+        let inspect_now = wall_clock_ms();
+        let emb_preview = inspect_rstar_backup(emb.path.clone(), None, inspect_now).unwrap();
+        assert_eq!(emb_preview.format_version, 5);
+        assert_eq!(
+            emb_preview.domains,
+            vec![
+                RstarBackupDomain::Ledger,
+                RstarBackupDomain::Settings,
+                RstarBackupDomain::Rules,
+                RstarBackupDomain::Photos,
+            ]
+        );
+        assert_eq!(emb_preview.photos_mode, RstarBackupPhotosMode::Embedded);
+        assert_eq!(emb_preview.photo_scope, RstarPhotoScope::DetailsAndAvatars);
+        assert_eq!(emb_preview.photo_manifest_version, 1);
+        assert_eq!(emb_preview.photo_key_set_sha256.len(), 64);
+        assert!(emb_preview.device_name.is_none());
+        assert!(emb_preview.install_id.is_none());
+        assert!(emb_preview.external_staging_dir.is_none());
+        assert!(emb_preview.domain_selection_supported);
+        assert!(!emb_preview.external_photo_manifest_required);
+        let keys_err = rstar_external_photo_keys(emb_preview.ticket.clone()).unwrap_err();
+        assert!(
+            keys_err.message.starts_with("invalid_photos_mode"),
+            "{}",
+            keys_err.message
+        );
+        cancel_rstar_restore(emb_preview.ticket.clone()).unwrap();
+        assert!(rstar_storage::restore_v5::external_attach_state(&emb_preview.ticket).is_err());
+        assert_eq!(
+            v5_staging_entry_count(&live.join("rstar-restore-staging")),
+            0
+        );
+
+        let bad_app = create_rstar_backup_v5(
+            backups_s.clone(),
+            None,
+            1_700_000_100_001,
+            String::new(),
+            RstarBackupPhotosMode::Embedded,
+        )
+        .unwrap_err();
+        assert!(
+            bad_app.message.starts_with("invalid_manifest"),
+            "{}",
+            bad_app.message
+        );
+
+        let ext = create_rstar_backup_v5(
+            backups_s,
+            Some("pass1234".into()),
+            1_700_000_100_002,
+            "1.2.3".into(),
+            RstarBackupPhotosMode::ExternalSync,
+        )
+        .unwrap();
+        assert_eq!(ext.format_version, 5);
+        assert!(ext.encrypted);
+        assert_eq!(ext.photo_count, 0);
+        assert_eq!(ext.photos_mode, RstarBackupPhotosMode::ExternalSync);
+        assert_eq!(ext.photo_scope, RstarPhotoScope::DetailsOnly);
+        assert!(ext.settings_included);
+        assert!(rstar_package_encrypted(ext.path.clone()).unwrap());
+        let ext_preview =
+            inspect_rstar_backup(ext.path.clone(), Some("pass1234".into()), wall_clock_ms())
+                .unwrap();
+        assert_eq!(ext_preview.format_version, 5);
+        assert!(ext_preview.encrypted);
+        assert_eq!(ext_preview.photo_count, 0);
+        assert_eq!(ext_preview.photos_mode, RstarBackupPhotosMode::ExternalSync);
+        assert_eq!(ext_preview.photo_scope, RstarPhotoScope::DetailsOnly);
+        assert_eq!(ext_preview.photo_manifest_version, 1);
+        assert_eq!(ext_preview.photo_key_set_sha256.len(), 64);
+        assert!(ext_preview.external_staging_dir.is_some());
+        assert!(ext_preview.domain_selection_supported);
+        assert!(ext_preview.external_photo_manifest_required);
+        assert_eq!(
+            rstar_external_photo_keys(ext_preview.ticket.clone()).unwrap(),
+            vec!["book_1/pic.jpg".to_string()]
+        );
+        let ext_staging =
+            std::path::PathBuf::from(ext_preview.external_staging_dir.clone().unwrap());
+        cancel_rstar_restore(ext_preview.ticket.clone()).unwrap();
+        assert!(!ext_staging.exists());
+
+        let src_db = root.join("legacy-src.db");
+        m4_source_db(&src_db, "legacy");
+        let old_pkg = root.join("legacy-v3.rstar");
+        m4_write_pkg(&src_db, &old_pkg, None, None, Some("pass1234"));
+        assert!(rstar_package_encrypted(old_pkg.to_string_lossy().to_string()).unwrap());
+        let old_preview = inspect_rstar_backup(
+            old_pkg.to_string_lossy().to_string(),
+            Some("pass1234".into()),
+            1_700_000_000_100,
+        )
+        .unwrap();
+        assert_eq!(old_preview.format_version, 3);
+        assert_eq!(old_preview.domains, vec![RstarBackupDomain::Ledger]);
+        assert_eq!(old_preview.photos_mode, RstarBackupPhotosMode::Embedded);
+        assert_eq!(old_preview.photo_scope, RstarPhotoScope::DetailsAndAvatars);
+        assert_eq!(old_preview.photo_manifest_version, 0);
+        assert_eq!(old_preview.photo_key_set_sha256, "");
+        assert!(old_preview.device_name.is_none());
+        assert!(old_preview.install_id.is_none());
+        assert!(old_preview.external_staging_dir.is_none());
+        assert!(!old_preview.domain_selection_supported);
+        assert!(!old_preview.external_photo_manifest_required);
+        cancel_rstar_restore(old_preview.ticket).unwrap();
+    }
+
+    #[test]
+    fn rstar_bridge_v5_settings_rules_selection_and_invalid_domains() {
+        let root = unique_temp_dir("b5-select-sr");
+        let live = root.join("live");
+        std::fs::create_dir_all(&live).unwrap();
+        let _guard = BridgeGlobalsGuard::new(root.clone());
+        crate::subscription::reset_watched_state_for_tests();
+        open_db(live.to_string_lossy().to_string()).unwrap();
+        let rules_dir = live.join("rules");
+        let sub_dir = rules_dir.join("subscriptions");
+        std::fs::create_dir_all(&sub_dir).unwrap();
+        let ov = b"[meta]\nschema = 1\n";
+        let (sub_name, sub_bytes) = m4_wrapper("bridge-v5.pack", "com.example.v5");
+        std::fs::write(rules_dir.join("auto_overrides.ini"), ov).unwrap();
+        std::fs::write(sub_dir.join(&sub_name), &sub_bytes).unwrap();
+        with_conn(|conn| {
+            conn.execute(
+                "INSERT OR REPLACE INTO configs(key, value) VALUES ('theme_mode', 'dark')",
+                [],
+            )?;
+            conn.execute(
+                "INSERT OR REPLACE INTO configs(key, value) VALUES ('app_language', 'zh')",
+                [],
+            )?;
+            conn.execute(
+                "INSERT OR REPLACE INTO configs(key, value) VALUES ('saved_filters_probe', '1')",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO details(id, book_id, detail_type, time_ms, amount_cents, remark)
+                 VALUES (900, 1, 0, 1000, 123, 'keep-for-sr')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        let backups = root.join("backups");
+        std::fs::create_dir_all(&backups).unwrap();
+        let pkg = create_rstar_backup_v5(
+            backups.to_string_lossy().to_string(),
+            None,
+            1_700_000_100_000,
+            "1.2.3".into(),
+            RstarBackupPhotosMode::Embedded,
+        )
+        .unwrap();
+        assert!(pkg.rule_override_included);
+        assert_eq!(pkg.rule_subscription_count, 1);
+
+        with_conn(|conn| {
+            conn.execute(
+                "UPDATE configs SET value = 'light' WHERE key = 'theme_mode'",
+                [],
+            )?;
+            conn.execute(
+                "INSERT OR REPLACE INTO configs(key, value) VALUES ('hide_amount', '1')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        std::fs::write(rules_dir.join("auto_overrides.ini"), b"old-override").unwrap();
+        std::fs::remove_file(sub_dir.join(&sub_name)).unwrap();
+        let snapshot_path = rules_dir.join(crate::subscription::SNAPSHOT_FILE);
+        std::fs::write(&snapshot_path, "schema=1\nversion=1\nwatch=old\n").unwrap();
+
+        for domains in [
+            Vec::<RstarBackupDomain>::new(),
+            vec![RstarBackupDomain::Photos],
+            vec![RstarBackupDomain::Settings, RstarBackupDomain::Photos],
+            vec![RstarBackupDomain::Rules, RstarBackupDomain::Photos],
+        ] {
+            let preview = inspect_rstar_backup(pkg.path.clone(), None, wall_clock_ms()).unwrap();
+            let err = commit_rstar_restore_selected(
+                preview.ticket.clone(),
+                wall_clock_ms(),
+                domains.clone(),
+                false,
+                None,
+            )
+            .unwrap_err();
+            assert!(
+                err.message.starts_with("invalid_domain_selection"),
+                "domains={domains:?} got {}",
+                err.message
+            );
+            assert!(
+                rstar_storage::restore_v5::external_attach_state(&preview.ticket).is_err(),
+                "非法选域应清理票据"
+            );
+            assert_eq!(m4_config("theme_mode").as_deref(), Some("light"));
+            assert_eq!(m4_config("hide_amount").as_deref(), Some("1"));
+            assert_eq!(
+                std::fs::read(rules_dir.join("auto_overrides.ini")).unwrap(),
+                b"old-override"
+            );
+            assert_eq!(
+                std::fs::read_to_string(&snapshot_path).unwrap(),
+                "schema=1\nversion=1\nwatch=old\n",
+                "非法选域不得移动旧 watched 快照"
+            );
+        }
+        assert_eq!(
+            with_conn(|conn| {
+                Ok(conn.query_row(
+                    "SELECT COUNT(*) FROM details WHERE id = 900 AND deleted = 0",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )?)
+            })
+            .unwrap(),
+            1
+        );
+
+        let preview = inspect_rstar_backup(pkg.path.clone(), None, wall_clock_ms()).unwrap();
+        let settings_dto = commit_rstar_restore_selected(
+            preview.ticket.clone(),
+            wall_clock_ms(),
+            vec![RstarBackupDomain::Settings],
+            false,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            settings_dto.selected_domains,
+            vec![RstarBackupDomain::Settings]
+        );
+        assert_eq!(settings_dto.epoch, 0);
+        assert_eq!(settings_dto.at_ms, 0);
+        assert_eq!(settings_dto.photos_generation, "");
+        assert!(settings_dto.missing_photo_keys.is_empty());
+        assert_eq!(settings_dto.app_info.book_id, DEFAULT_BOOK_ID);
+        assert_eq!(m4_config("theme_mode").as_deref(), Some("dark"));
+        assert_eq!(m4_config("app_language").as_deref(), Some("zh"));
+        assert_eq!(m4_config("hide_amount").as_deref(), Some("1"));
+        assert_eq!(m4_config("saved_filters_probe").as_deref(), Some("1"));
+        assert!(rstar_storage::restore_v5::external_attach_state(&preview.ticket).is_err());
+        assert_eq!(
+            std::fs::read(rules_dir.join("auto_overrides.ini")).unwrap(),
+            b"old-override"
+        );
+
+        let preview = inspect_rstar_backup(pkg.path.clone(), None, wall_clock_ms()).unwrap();
+        let rules_dto = commit_rstar_restore_selected(
+            preview.ticket.clone(),
+            wall_clock_ms(),
+            vec![RstarBackupDomain::Rules],
+            false,
+            None,
+        )
+        .unwrap();
+        assert_eq!(rules_dto.selected_domains, vec![RstarBackupDomain::Rules]);
+        assert_eq!(rules_dto.epoch, 0);
+        assert_eq!(rules_dto.photos_generation, "");
+        assert_eq!(
+            std::fs::read(rules_dir.join("auto_overrides.ini")).unwrap(),
+            ov
+        );
+        assert_eq!(std::fs::read(sub_dir.join(&sub_name)).unwrap(), sub_bytes);
+        assert_eq!(m4_config("theme_mode").as_deref(), Some("dark"));
+        assert_eq!(rules_dto.app_info.book_id, DEFAULT_BOOK_ID);
+        assert!(rules_dir.join("watched_snapshot.txt").is_file());
+        assert!(!crate::subscription::rescue_blocked());
+
+        with_conn(|conn| {
+            conn.execute(
+                "UPDATE configs SET value = 'light' WHERE key = 'theme_mode'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        std::fs::write(rules_dir.join("auto_overrides.ini"), b"second-old").unwrap();
+        std::fs::remove_file(sub_dir.join(&sub_name)).unwrap();
+        let preview = inspect_rstar_backup(pkg.path.clone(), None, wall_clock_ms()).unwrap();
+        let both_dto = commit_rstar_restore_selected(
+            preview.ticket.clone(),
+            wall_clock_ms(),
+            vec![RstarBackupDomain::Rules, RstarBackupDomain::Settings],
+            false,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            both_dto.selected_domains,
+            vec![RstarBackupDomain::Settings, RstarBackupDomain::Rules]
+        );
+        assert_eq!(both_dto.epoch, 0);
+        assert_eq!(both_dto.photos_generation, "");
+        assert_eq!(m4_config("theme_mode").as_deref(), Some("dark"));
+        assert_eq!(m4_config("hide_amount").as_deref(), Some("1"));
+        assert_eq!(
+            std::fs::read(rules_dir.join("auto_overrides.ini")).unwrap(),
+            ov
+        );
+        assert_eq!(std::fs::read(sub_dir.join(&sub_name)).unwrap(), sub_bytes);
+        assert_eq!(
+            with_conn(|conn| {
+                Ok(conn.query_row(
+                    "SELECT COUNT(*) FROM details WHERE id = 900 AND deleted = 0",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )?)
+            })
+            .unwrap(),
+            1
+        );
+        assert!(rstar_storage::restore_v5::external_attach_state(&preview.ticket).is_err());
+    }
+
+    #[test]
+    fn rstar_bridge_v5_ledger_photo_missing_retry_and_merge() {
+        let root = unique_temp_dir("b5-ledger-photo");
+        let live = root.join("live");
+        std::fs::create_dir_all(&live).unwrap();
+        let _guard = BridgeGlobalsGuard::new(root.clone());
+        crate::subscription::reset_watched_state_for_tests();
+        open_db(live.to_string_lossy().to_string()).unwrap();
+        std::fs::create_dir_all(live.join("rules")).unwrap();
+        let photo_root = live.join("rstar-photos");
+        let book_dir = photo_root.join("gen-1/photos/book_1");
+        std::fs::create_dir_all(&book_dir).unwrap();
+        std::fs::write(photo_root.join("CURRENT"), "gen-1").unwrap();
+        std::fs::write(book_dir.join("backup.jpg"), b"backup-photo").unwrap();
+        std::fs::write(book_dir.join("avatar.png"), b"avatar-photo").unwrap();
+        with_conn(|conn| {
+            conn.execute(
+                "INSERT OR REPLACE INTO configs(key, value) VALUES ('theme_mode', 'dark')",
+                [],
+            )?;
+            conn.execute(
+                "INSERT OR REPLACE INTO configs(key, value) VALUES ('alipan_token_bundle', 'secret-local')",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO members(book_id, name, avatar_path)
+                 VALUES (1, '备份成员', 'book_1/avatar.png')",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO details(id, book_id, detail_type, time_ms, amount_cents, remark, img_json)
+                 VALUES (900, 1, 0, 1000, 123, 'from-backup', '{\"s\":[\"book_1/backup.jpg\"]}')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let backups = root.join("backups");
+        std::fs::create_dir_all(&backups).unwrap();
+        let pkg = create_rstar_backup_v5(
+            backups.to_string_lossy().to_string(),
+            None,
+            1_700_000_100_000,
+            "1.2.3".into(),
+            RstarBackupPhotosMode::Embedded,
+        )
+        .unwrap();
+        assert_eq!(pkg.photo_count, 2);
+
+        with_conn(|conn| {
+            conn.execute("DELETE FROM details WHERE id = 900", [])?;
+            conn.execute(
+                "INSERT INTO details(id, book_id, detail_type, time_ms, amount_cents, remark)
+                 VALUES (901, 1, 0, 1000, 7, 'live-only')",
+                [],
+            )?;
+            conn.execute(
+                "UPDATE configs SET value = 'light' WHERE key = 'theme_mode'",
+                [],
+            )?;
+            conn.execute(
+                "INSERT OR REPLACE INTO configs(key, value) VALUES ('hide_amount', '1')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        std::fs::write(photo_root.join("CURRENT"), "gen-2").unwrap();
+        std::fs::create_dir_all(photo_root.join("gen-2/photos")).unwrap();
+        let expected_missing = vec![
+            "book_1/avatar.png".to_string(),
+            "book_1/backup.jpg".to_string(),
+        ];
+
+        let preview = inspect_rstar_backup(pkg.path.clone(), None, wall_clock_ms()).unwrap();
+        let err = commit_rstar_restore_selected(
+            preview.ticket.clone(),
+            wall_clock_ms(),
+            vec![RstarBackupDomain::Ledger],
+            false,
+            None,
+        )
+        .unwrap_err();
+        assert!(err.message.starts_with("photo_missing"), "{}", err.message);
+        assert_eq!(
+            rstar_storage::restore_v5::missing_photo_keys_from_message(&err.message),
+            expected_missing
+        );
+        assert!(
+            rstar_storage::restore_v5::external_attach_state(&preview.ticket).is_ok(),
+            "photo_missing 可重试，不得删票"
+        );
+        assert!(!live.join(".rstar-restore-journal.txt").exists());
+        assert_eq!(m4_config("theme_mode").as_deref(), Some("light"));
+        assert_eq!(m4_config("hide_amount").as_deref(), Some("1"));
+        assert_eq!(
+            m4_config("alipan_token_bundle").as_deref(),
+            Some("secret-local")
+        );
+        assert!(
+            rstar_storage::photo_sync::read_db_epoch(&live.join("ledger.db"))
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            with_conn(|conn| {
+                let backup_detail: i64 =
+                    conn.query_row("SELECT COUNT(*) FROM details WHERE id = 900", [], |row| {
+                        row.get(0)
+                    })?;
+                let live_detail: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM details WHERE id = 901 AND deleted = 0",
+                    [],
+                    |row| row.get(0),
+                )?;
+                Ok((backup_detail, live_detail))
+            })
+            .unwrap(),
+            (0, 1)
+        );
+
+        let retry_now = wall_clock_ms() + 10;
+        let ledger_dto = commit_rstar_restore_selected(
+            preview.ticket.clone(),
+            retry_now,
+            vec![RstarBackupDomain::Ledger],
+            true,
+            None,
+        )
+        .unwrap();
+        assert_eq!(ledger_dto.selected_domains, vec![RstarBackupDomain::Ledger]);
+        assert_eq!(ledger_dto.missing_photo_keys, expected_missing);
+        assert_eq!(ledger_dto.photos_generation, "gen-2");
+        assert!(ledger_dto.epoch > 0);
+        assert_eq!(ledger_dto.at_ms, retry_now);
+        let epoch = rstar_storage::photo_sync::read_db_epoch(&live.join("ledger.db"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(epoch.epoch, ledger_dto.epoch);
+        assert_eq!(epoch.at_ms, ledger_dto.at_ms);
+        assert!(!live.join("rstar-photo-sync/delete-ops.jsonl").exists());
+        assert_eq!(m4_config("theme_mode").as_deref(), Some("light"));
+        assert_eq!(m4_config("hide_amount").as_deref(), Some("1"));
+        assert_eq!(
+            m4_config("alipan_token_bundle").as_deref(),
+            Some("secret-local")
+        );
+        assert_eq!(
+            with_conn(|conn| {
+                let backup_detail: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM details WHERE id = 900 AND remark = 'from-backup'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                let live_detail: i64 =
+                    conn.query_row("SELECT COUNT(*) FROM details WHERE id = 901", [], |row| {
+                        row.get(0)
+                    })?;
+                Ok((backup_detail, live_detail))
+            })
+            .unwrap(),
+            (1, 0)
+        );
+        assert!(rstar_storage::restore_v5::external_attach_state(&preview.ticket).is_err());
+        assert_eq!(
+            v5_staging_entry_count(&live.join("rstar-restore-staging")),
+            0
+        );
+
+        let preview = inspect_rstar_backup(pkg.path.clone(), None, wall_clock_ms()).unwrap();
+        let merge_dto = commit_rstar_restore_selected(
+            preview.ticket.clone(),
+            wall_clock_ms(),
+            vec![RstarBackupDomain::Ledger, RstarBackupDomain::Settings],
+            true,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            merge_dto.selected_domains,
+            vec![RstarBackupDomain::Ledger, RstarBackupDomain::Settings]
+        );
+        assert_eq!(merge_dto.missing_photo_keys, expected_missing);
+        assert!(merge_dto.epoch >= ledger_dto.epoch);
+        assert_eq!(m4_config("theme_mode").as_deref(), Some("dark"));
+        assert_eq!(m4_config("hide_amount").as_deref(), Some("1"));
+        assert_eq!(
+            m4_config("alipan_token_bundle").as_deref(),
+            Some("secret-local")
+        );
+
+        let preview = inspect_rstar_backup(pkg.path.clone(), None, wall_clock_ms()).unwrap();
+        let photos_dto = commit_rstar_restore_selected(
+            preview.ticket.clone(),
+            wall_clock_ms(),
+            vec![RstarBackupDomain::Ledger, RstarBackupDomain::Photos],
+            false,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            photos_dto.selected_domains,
+            vec![RstarBackupDomain::Ledger, RstarBackupDomain::Photos]
+        );
+        assert!(photos_dto.missing_photo_keys.is_empty());
+        assert_ne!(photos_dto.photos_generation, "gen-2");
+        assert!(!photos_dto.photos_generation.is_empty());
+        let restored_photos = photo_root
+            .join(&photos_dto.photos_generation)
+            .join("photos/book_1");
+        assert_eq!(
+            std::fs::read(restored_photos.join("backup.jpg")).unwrap(),
+            b"backup-photo"
+        );
+        assert_eq!(
+            std::fs::read(restored_photos.join("avatar.png")).unwrap(),
+            b"avatar-photo"
+        );
+        assert!(rstar_storage::restore_v5::external_attach_state(&preview.ticket).is_err());
+    }
+
+    #[test]
+    fn rstar_bridge_v5_migration_confirm_by_selection_and_token() {
+        let root = unique_temp_dir("b5-migration");
+        let live = root.join("live");
+        std::fs::create_dir_all(&live).unwrap();
+        let _guard = BridgeGlobalsGuard::new(root.clone());
+        crate::subscription::reset_watched_state_for_tests();
+        open_db(live.to_string_lossy().to_string()).unwrap();
+        std::fs::create_dir_all(live.join("rules")).unwrap();
+        let src_db = root.join("v11-src.db");
+        write_v11_gate_file(&src_db, true);
+        {
+            let conn = Connection::open(&src_db).unwrap();
+            conn.execute(
+                "INSERT OR REPLACE INTO configs(key, value) VALUES ('theme_mode', 'dark')",
+                [],
+            )
+            .unwrap();
+            conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+                .unwrap();
+        }
+        let pkg = root.join("v11-v5.rstar");
+        rstar_storage::backup_v5::write_v5_package(
+            &src_db,
+            &[],
+            &rstar_storage::backup_package::RuleInput::empty(),
+            &pkg,
+            None,
+            1_700_000_000_000,
+            "1.2.3",
+            rstar_storage::backup_v5::V5PhotosMode::Embedded,
+        )
+        .unwrap();
+
+        let preview =
+            inspect_rstar_backup(pkg.to_string_lossy().to_string(), None, wall_clock_ms()).unwrap();
+        assert!(preview.migration_required);
+        assert!(preview.confirm_token.is_some());
+        assert_eq!(preview.schema_version, 11);
+        let settings_dto = commit_rstar_restore_selected(
+            preview.ticket.clone(),
+            wall_clock_ms(),
+            vec![RstarBackupDomain::Settings],
+            false,
+            None,
+        )
+        .unwrap();
+        assert_eq!(settings_dto.epoch, 0);
+        assert_eq!(settings_dto.photos_generation, "");
+        assert_eq!(m4_config("theme_mode").as_deref(), Some("dark"));
+        assert_eq!(
+            with_conn(|conn| {
+                Ok((
+                    rstar_storage::migrate::current_version(conn)?,
+                    conn.query_row("SELECT COUNT(*) FROM details WHERE id = 50", [], |row| {
+                        row.get::<_, i64>(0)
+                    })?,
+                ))
+            })
+            .unwrap(),
+            (13, 0)
+        );
+        assert!(rstar_storage::restore_v5::external_attach_state(&preview.ticket).is_err());
+
+        let preview =
+            inspect_rstar_backup(pkg.to_string_lossy().to_string(), None, wall_clock_ms()).unwrap();
+        assert!(preview.migration_required);
+        let token = preview.confirm_token.clone().unwrap();
+        let err = commit_rstar_restore_selected(
+            preview.ticket.clone(),
+            wall_clock_ms(),
+            vec![RstarBackupDomain::Ledger],
+            false,
+            None,
+        )
+        .unwrap_err();
+        assert!(
+            err.message
+                .starts_with("MIGRATION_ERR:confirmation_required"),
+            "{}",
+            err.message
+        );
+        assert!(
+            rstar_storage::restore_v5::external_attach_state(&preview.ticket).is_ok(),
+            "确认失败必须保留票据"
+        );
+        let ledger_dto = commit_rstar_restore_selected(
+            preview.ticket.clone(),
+            wall_clock_ms(),
+            vec![RstarBackupDomain::Ledger, RstarBackupDomain::Settings],
+            false,
+            Some(token.clone()),
+        )
+        .unwrap();
+        assert!(ledger_dto.epoch > 0);
+        assert_eq!(
+            ledger_dto.selected_domains,
+            vec![RstarBackupDomain::Ledger, RstarBackupDomain::Settings]
+        );
+        assert_eq!(
+            with_conn(|conn| {
+                Ok((
+                    rstar_storage::migrate::current_version(conn)?,
+                    conn.query_row("SELECT COUNT(*) FROM details WHERE id = 50", [], |row| {
+                        row.get::<_, i64>(0)
+                    })?,
+                ))
+            })
+            .unwrap(),
+            (13, 1)
+        );
+        assert_eq!(m4_config("theme_mode").as_deref(), Some("dark"));
+        let preview =
+            inspect_rstar_backup(pkg.to_string_lossy().to_string(), None, wall_clock_ms()).unwrap();
+        let token2 = preview.confirm_token.clone().unwrap();
+        confirm_rstar_restore(preview.ticket.clone(), token2).unwrap();
+        let confirmed_dto = commit_rstar_restore_selected(
+            preview.ticket.clone(),
+            wall_clock_ms(),
+            vec![RstarBackupDomain::Ledger],
+            false,
+            None,
+        )
+        .unwrap();
+        assert!(confirmed_dto.epoch > 0);
+        assert_eq!(
+            confirmed_dto.selected_domains,
+            vec![RstarBackupDomain::Ledger]
+        );
+    }
+
+    #[test]
+    fn rstar_bridge_v5_external_attach_missing_retry_and_cleanup() {
+        let root = unique_temp_dir("b5-external");
+        let live = root.join("live");
+        std::fs::create_dir_all(&live).unwrap();
+        let _guard = BridgeGlobalsGuard::new(root.clone());
+        crate::subscription::reset_watched_state_for_tests();
+        open_db(live.to_string_lossy().to_string()).unwrap();
+        std::fs::create_dir_all(live.join("rules")).unwrap();
+        let kept = b"kept-photo";
+        let purged = b"purged-photo";
+        with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO details(id, book_id, detail_type, time_ms, amount_cents, img_json, deleted)
+                 VALUES (910, 1, 0, 1000, 10, '{\"s\":[\"book_1/kept.jpg\"]}', 0)",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO details(id, book_id, detail_type, time_ms, amount_cents, img_json, deleted)
+                 VALUES (911, 1, 0, 2000, 20, '{\"s\":[\"book_1/purged.jpg\"]}', 1)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let backups = root.join("backups");
+        std::fs::create_dir_all(&backups).unwrap();
+        let pkg = create_rstar_backup_v5(
+            backups.to_string_lossy().to_string(),
+            None,
+            1_700_000_100_000,
+            "1.2.3".into(),
+            RstarBackupPhotosMode::ExternalSync,
+        )
+        .unwrap();
+        assert_eq!(pkg.photo_count, 0);
+        assert_eq!(pkg.photos_mode, RstarBackupPhotosMode::ExternalSync);
+
+        let now = wall_clock_ms();
+        let preview = inspect_rstar_backup(pkg.path.clone(), None, now).unwrap();
+        assert_eq!(
+            rstar_external_photo_keys(preview.ticket.clone()).unwrap(),
+            vec![
+                "book_1/kept.jpg".to_string(),
+                "book_1/purged.jpg".to_string()
+            ]
+        );
+        let staging = std::path::PathBuf::from(preview.external_staging_dir.clone().unwrap());
+        let photos_dir = staging.join("photos");
+        let manifest_path = staging.join("manifest.json");
+        v5_test_write_photo(&staging, "book_1/kept.jpg", kept);
+        v5_test_write_photo(&staging, "book_1/purged.jpg", purged);
+        let items = vec![
+            v5_test_manifest_item("book_1/kept.jpg", kept),
+            v5_test_manifest_item("book_1/purged.jpg", purged),
+        ];
+        std::fs::write(&manifest_path, "{not-json").unwrap();
+        let err = attach_rstar_external_photos(
+            preview.ticket.clone(),
+            photos_dir.to_string_lossy().to_string(),
+            manifest_path.to_string_lossy().to_string(),
+            false,
+        )
+        .unwrap_err();
+        assert!(
+            err.message.starts_with("invalid_photo_manifest"),
+            "{}",
+            err.message
+        );
+        assert!(
+            rstar_storage::restore_v5::external_attach_state(&preview.ticket)
+                .unwrap()
+                .is_none()
+        );
+        assert!(staging.exists());
+
+        std::fs::write(&manifest_path, v5_test_shared_manifest(&items)).unwrap();
+        let attach = attach_rstar_external_photos(
+            preview.ticket.clone(),
+            photos_dir.to_string_lossy().to_string(),
+            manifest_path.to_string_lossy().to_string(),
+            false,
+        )
+        .unwrap();
+        assert_eq!(attach.matched_count, 2);
+        assert!(attach.missing_photo_keys.is_empty());
+        assert_eq!(attach.photo_key_set_sha256, preview.photo_key_set_sha256);
+        let last_ok = rstar_storage::restore_v5::external_attach_state(&preview.ticket)
+            .unwrap()
+            .unwrap();
+
+        std::fs::remove_file(photos_dir.join("book_1/purged.jpg")).unwrap();
+        let err = attach_rstar_external_photos(
+            preview.ticket.clone(),
+            photos_dir.to_string_lossy().to_string(),
+            manifest_path.to_string_lossy().to_string(),
+            false,
+        )
+        .unwrap_err();
+        assert!(err.message.starts_with("photo_missing"), "{}", err.message);
+        assert_eq!(
+            rstar_storage::restore_v5::missing_photo_keys_from_message(&err.message),
+            vec!["book_1/purged.jpg".to_string()]
+        );
+        assert_eq!(
+            rstar_storage::restore_v5::external_attach_state(&preview.ticket)
+                .unwrap()
+                .unwrap(),
+            last_ok,
+            "失败挂载保留既有成功状态"
+        );
+        assert!(staging.exists());
+        v5_test_write_photo(&staging, "book_1/purged.jpg", purged);
+        let attach = attach_rstar_external_photos(
+            preview.ticket.clone(),
+            photos_dir.to_string_lossy().to_string(),
+            manifest_path.to_string_lossy().to_string(),
+            false,
+        )
+        .unwrap();
+        assert_eq!(attach.matched_count, 2);
+        let photos_dto = commit_rstar_restore_selected(
+            preview.ticket.clone(),
+            wall_clock_ms(),
+            vec![RstarBackupDomain::Ledger, RstarBackupDomain::Photos],
+            false,
+            None,
+        )
+        .unwrap();
+        assert!(photos_dto.missing_photo_keys.is_empty());
+        assert!(photos_dto.epoch > 0);
+        assert!(!photos_dto.photos_generation.is_empty());
+        let restored_dir = live
+            .join("rstar-photos")
+            .join(&photos_dto.photos_generation)
+            .join("photos/book_1");
+        assert_eq!(std::fs::read(restored_dir.join("kept.jpg")).unwrap(), kept);
+        assert_eq!(
+            std::fs::read(restored_dir.join("purged.jpg")).unwrap(),
+            purged
+        );
+        assert!(!staging.exists(), "成功提交清理 external staging");
+        assert!(rstar_storage::restore_v5::external_attach_state(&preview.ticket).is_err());
+
+        let preview = inspect_rstar_backup(pkg.path.clone(), None, wall_clock_ms()).unwrap();
+        let staging = std::path::PathBuf::from(preview.external_staging_dir.clone().unwrap());
+        let photos_dir = staging.join("photos");
+        let manifest_path = staging.join("manifest.json");
+        v5_test_write_photo(&staging, "book_1/kept.jpg", kept);
+        std::fs::write(
+            &manifest_path,
+            v5_test_shared_manifest(&[
+                v5_test_manifest_item("book_1/kept.jpg", kept),
+                v5_test_manifest_item("book_1/purged.jpg", purged),
+            ]),
+        )
+        .unwrap();
+        let err = attach_rstar_external_photos(
+            preview.ticket.clone(),
+            photos_dir.to_string_lossy().to_string(),
+            manifest_path.to_string_lossy().to_string(),
+            false,
+        )
+        .unwrap_err();
+        assert!(err.message.starts_with("photo_missing"), "{}", err.message);
+        assert_eq!(
+            rstar_storage::restore_v5::missing_photo_keys_from_message(&err.message),
+            vec!["book_1/purged.jpg".to_string()]
+        );
+        assert!(staging.exists());
+        let partial = attach_rstar_external_photos(
+            preview.ticket.clone(),
+            photos_dir.to_string_lossy().to_string(),
+            manifest_path.to_string_lossy().to_string(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(partial.matched_count, 1);
+        assert_eq!(
+            partial.missing_photo_keys,
+            vec!["book_1/purged.jpg".to_string()]
+        );
+        let partial_dto = commit_rstar_restore_selected(
+            preview.ticket.clone(),
+            wall_clock_ms(),
+            vec![RstarBackupDomain::Ledger, RstarBackupDomain::Photos],
+            true,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            partial_dto.missing_photo_keys,
+            vec!["book_1/purged.jpg".to_string()]
+        );
+        assert!(!staging.exists());
+
+        let preview = inspect_rstar_backup(pkg.path.clone(), None, wall_clock_ms()).unwrap();
+        let staging = std::path::PathBuf::from(preview.external_staging_dir.clone().unwrap());
+        cancel_rstar_restore(preview.ticket.clone()).unwrap();
+        assert!(!staging.exists(), "取消清理 external staging");
+        assert!(rstar_storage::restore_v5::external_attach_state(&preview.ticket).is_err());
     }
 }

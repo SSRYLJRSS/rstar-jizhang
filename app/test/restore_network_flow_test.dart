@@ -75,6 +75,16 @@ RstarRestorePreviewDto _rstarPreview() => RstarRestorePreviewDto(
   ruleOverridePresent: true,
   ruleSubscriptionCount: 0,
   rulesRestoreMode: RstarRulesRestoreMode.replace,
+  domains: const <RstarBackupDomain>[RstarBackupDomain.ledger],
+  photosMode: RstarBackupPhotosMode.embedded,
+  photoScope: RstarPhotoScope.detailsAndAvatars,
+  photoManifestVersion: 0,
+  photoKeySetSha256: '',
+  deviceName: null,
+  installId: null,
+  externalStagingDir: null,
+  domainSelectionSupported: false,
+  externalPhotoManifestRequired: false,
 );
 
 BackupRestorePreviewDto _dbPreview() => const BackupRestorePreviewDto(

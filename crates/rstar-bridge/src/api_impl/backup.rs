@@ -488,7 +488,8 @@ pub(crate) fn collect_photo_files(
 }
 
 pub(crate) fn normalize_rule_error_message(message: String) -> BridgeError {
-    const CODES: [&str; 12] = [
+    // 旧路径历史断言把这些码视为完整错误串；保留原样只返回码本身。
+    const COLLAPSE_CODES: [&str; 12] = [
         "rules_backup_too_large",
         "rules_backup_too_many",
         "rules_backup_entry_invalid",
@@ -502,14 +503,109 @@ pub(crate) fn normalize_rule_error_message(message: String) -> BridgeError {
         "backup_compression_ratio",
         "backup_package_overflow",
     ];
-    for code in CODES {
-        if message.contains(code) {
-            return BridgeError {
-                message: code.to_string(),
-            };
+    // v5 新稳定码保留首个码之后的细节（如 photo_missing 的缺失键清单、
+    // rollback_incomplete 的原因），但必须剥掉 StorageError 的「非法数据: 」前缀。
+    const PRESERVE_CODES: [&str; 25] = [
+        "invalid_zip",
+        "unsupported_encryption",
+        "wrong_password",
+        "invalid_package_layout",
+        "duplicate_entry",
+        "unsafe_path",
+        "package_version_unsupported",
+        "invalid_manifest",
+        "checksum_mismatch",
+        "encryption_mode_mismatch",
+        "backup_settings_too_large",
+        "backup_photo_missing",
+        "ledger_summary_overflow",
+        "invalid_settings",
+        "settings_invalid_category",
+        "invalid_domain_selection",
+        "invalid_photos_mode",
+        "invalid_photo_manifest",
+        "photo_missing",
+        "restore_ticket_invalid",
+        "restore_ticket_expired",
+        "restore_journal_unsupported",
+        "rollback_incomplete",
+        "rules_reload_failed",
+        "settings_restore_no_target",
+    ];
+    let stripped = message
+        .strip_prefix("非法数据: ")
+        .unwrap_or(message.as_str());
+    let mut best: Option<(usize, &str, bool)> = None;
+    for code in COLLAPSE_CODES {
+        if let Some(pos) = stripped.find(code) {
+            if best.is_none_or(|(at, _, _)| pos < at) {
+                best = Some((pos, code, true));
+            }
         }
     }
+    for code in PRESERVE_CODES {
+        if let Some(pos) = stripped.find(code) {
+            if best.is_none_or(|(at, _, _)| pos < at) {
+                best = Some((pos, code, false));
+            }
+        }
+    }
+    if let Some(pos) = stripped.find("MIGRATION_ERR:confirmation_required") {
+        if best.is_none_or(|(at, _, _)| pos < at) {
+            best = Some((pos, "MIGRATION_ERR:confirmation_required", false));
+        }
+    }
+    if let Some((pos, code, collapse)) = best {
+        return BridgeError {
+            message: if collapse {
+                code.to_string()
+            } else {
+                stripped[pos..].to_string()
+            },
+        };
+    }
     BridgeError { message }
+}
+
+fn photos_mode_to_bridge(mode: rstar_storage::backup_v5::V5PhotosMode) -> RstarBackupPhotosMode {
+    match mode {
+        rstar_storage::backup_v5::V5PhotosMode::Embedded => RstarBackupPhotosMode::Embedded,
+        rstar_storage::backup_v5::V5PhotosMode::ExternalSync => RstarBackupPhotosMode::ExternalSync,
+    }
+}
+
+fn photos_mode_to_storage(mode: RstarBackupPhotosMode) -> rstar_storage::backup_v5::V5PhotosMode {
+    match mode {
+        RstarBackupPhotosMode::Embedded => rstar_storage::backup_v5::V5PhotosMode::Embedded,
+        RstarBackupPhotosMode::ExternalSync => rstar_storage::backup_v5::V5PhotosMode::ExternalSync,
+    }
+}
+
+fn photo_scope_to_bridge(scope: rstar_storage::backup_v5::V5PhotoScope) -> RstarPhotoScope {
+    match scope {
+        rstar_storage::backup_v5::V5PhotoScope::DetailsAndAvatars => {
+            RstarPhotoScope::DetailsAndAvatars
+        }
+        rstar_storage::backup_v5::V5PhotoScope::DetailsOnly => RstarPhotoScope::DetailsOnly,
+    }
+}
+
+fn domain_to_bridge(domain: rstar_storage::backup_v5::V5Domain) -> RstarBackupDomain {
+    match domain {
+        rstar_storage::backup_v5::V5Domain::Ledger => RstarBackupDomain::Ledger,
+        rstar_storage::backup_v5::V5Domain::Settings => RstarBackupDomain::Settings,
+        rstar_storage::backup_v5::V5Domain::Rules => RstarBackupDomain::Rules,
+        rstar_storage::backup_v5::V5Domain::Photos => RstarBackupDomain::Photos,
+    }
+}
+
+fn domain_to_storage(domain: RstarBackupDomain) -> rstar_storage::backup_v5::V5Domain {
+    match domain {
+        RstarBackupDomain::Ledger => rstar_storage::backup_v5::V5Domain::Ledger,
+        RstarBackupDomain::Settings => rstar_storage::backup_v5::V5Domain::Settings,
+        RstarBackupDomain::Rules => rstar_storage::backup_v5::V5Domain::Rules,
+        RstarBackupDomain::Photos => rstar_storage::backup_v5::V5Domain::Photos,
+    }
 }
 
 pub(crate) fn map_rstar_error(e: rstar_storage::StorageError) -> BridgeError {
@@ -631,16 +727,43 @@ pub(crate) fn collect_rules_for_backup(
     })
 }
 
-/// 创建 `.rstar` 备份；`password=None` 生成 v4 明文包，`Some` 生成 v3 AES-256。
-///
-/// 从读库/照片/受管规则到 `write_package` 成功或失败返回全程持恢复门读锁。
-pub(crate) fn create_rstar_backup(
+fn backup_rule_input(rules: BackupRules) -> rstar_storage::backup_package::RuleInput {
+    let subscriptions = rules
+        .subscriptions
+        .into_iter()
+        .map(
+            |(file_name, path)| rstar_storage::backup_package::RuleSubscriptionInput {
+                file_name,
+                path,
+            },
+        )
+        .collect();
+    rstar_storage::backup_package::RuleInput {
+        override_path: rules.override_path,
+        subscriptions,
+    }
+}
+
+fn embedded_photo_inputs(
+    photo_root: &std::path::Path,
+    referenced_photos: &std::collections::BTreeSet<String>,
+) -> Result<Vec<rstar_storage::backup_package::PhotoInput>, BridgeError> {
+    current_photos(photo_root).map(|photos| {
+        photos
+            .into_iter()
+            .filter(|(key, _)| referenced_photos.contains(key))
+            .map(|(key, path)| rstar_storage::backup_package::PhotoInput { key, path })
+            .collect()
+    })
+}
+
+fn create_rstar_backup_v5_inner(
     dir: String,
     password: Option<String>,
     now_ms: i64,
-) -> Result<RstarBackupDto, BridgeError> {
-    // 整段持读门：恢复写门期间被拒，备份持门期间恢复 enter 失败。
-    let _recovery = crate::recovery_gate::try_read()?;
+    app_version: String,
+    photos_mode: RstarBackupPhotosMode,
+) -> Result<RstarBackupV5Dto, BridgeError> {
     let (db_path, _staging, photo_root) = rstar_paths()?;
     let referenced_photos = with_conn_locked(|conn| {
         conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
@@ -649,7 +772,13 @@ pub(crate) fn create_rstar_backup(
         }
         rstar_storage::photo_sync::backup_photo_keys(conn)
     })?;
-    let photos = current_photos(&photo_root)?;
+    let storage_mode = photos_mode_to_storage(photos_mode);
+    let photo_inputs = match storage_mode {
+        rstar_storage::backup_v5::V5PhotosMode::Embedded => {
+            embedded_photo_inputs(&photo_root, &referenced_photos)?
+        }
+        rstar_storage::backup_v5::V5PhotosMode::ExternalSync => Vec::new(),
+    };
     let files_dir = db_path.parent().ok_or_else(|| BridgeError {
         message: "主库路径缺少父目录".into(),
     })?;
@@ -665,107 +794,190 @@ pub(crate) fn create_rstar_backup(
         "rstar",
     );
     let dest = dest_dir.join(&name);
-    let inputs: Vec<rstar_storage::backup_package::PhotoInput> = photos
-        .into_iter()
-        .filter(|(key, _)| referenced_photos.contains(key))
-        .map(|(key, path)| rstar_storage::backup_package::PhotoInput { key, path })
-        .collect();
-    let sub_inputs: Vec<rstar_storage::backup_package::RuleSubscriptionInput> = rules
-        .subscriptions
-        .into_iter()
-        .map(
-            |(file_name, path)| rstar_storage::backup_package::RuleSubscriptionInput {
-                file_name,
-                path,
-            },
-        )
-        .collect();
-    let rule_input = rstar_storage::backup_package::RuleInput {
-        override_path: rules.override_path,
-        subscriptions: sub_inputs,
-    };
-    let written = rstar_storage::backup_package::write_package(
+    let rule_input = backup_rule_input(rules);
+    let written = rstar_storage::backup_v5::write_v5_package(
         &db_path,
-        &inputs,
+        &photo_inputs,
         &rule_input,
         &dest,
         password.as_deref(),
         now_ms,
+        &app_version,
+        storage_mode,
     )
     .map_err(map_rstar_error)?;
     let size = std::fs::metadata(&written.path)
         .map(|m| i64::try_from(m.len()).unwrap_or(0))
         .unwrap_or(0);
-    Ok(RstarBackupDto {
+    let manifest = &written.manifest;
+    Ok(RstarBackupV5Dto {
         path: written.path.to_string_lossy().to_string(),
         name,
         size_bytes: size,
         created_ms: now_ms,
-        photo_count: i64::try_from(written.manifest.photos.len()).unwrap_or(0),
-        encrypted: written.manifest.encrypted,
-        format_version: written.manifest.version,
-        rule_override_included: written.manifest.rule_override.is_some(),
-        rule_subscription_count: i64::try_from(written.manifest.rule_subscription_count())
+        photo_count: i64::try_from(manifest.photos.len()).unwrap_or(i64::MAX),
+        encrypted: manifest.encrypted,
+        format_version: 5,
+        rule_override_included: manifest
+            .rules
+            .as_ref()
+            .and_then(|rules| rules.override_file.as_ref())
+            .is_some(),
+        rule_subscription_count: manifest
+            .rules
+            .as_ref()
+            .map(|rules| rules.subscriptions.len())
+            .unwrap_or(0)
+            .try_into()
             .unwrap_or(i64::MAX),
+        photos_mode: photos_mode_to_bridge(manifest.photos_mode),
+        photo_scope: photo_scope_to_bridge(manifest.photo_scope),
+        domains: manifest
+            .domains
+            .iter()
+            .copied()
+            .map(domain_to_bridge)
+            .collect(),
+        settings_included: manifest.settings.is_some(),
     })
 }
 
-/// 估算下一次 `.rstar` 备份的磁盘空间需求；只读元数据，不生成临时文件。
-pub(crate) fn estimate_rstar_backup() -> Result<RstarBackupEstimateDto, BridgeError> {
+/// 创建 `.rstar` v5 备份；固定使用调用方给出的 app_version 与照片模式。
+///
+/// 从读库/照片/受管规则到写包成功或失败返回全程持恢复门读锁。
+pub(crate) fn create_rstar_backup_v5(
+    dir: String,
+    password: Option<String>,
+    now_ms: i64,
+    app_version: String,
+    photos_mode: RstarBackupPhotosMode,
+) -> Result<RstarBackupV5Dto, BridgeError> {
     let _recovery = crate::recovery_gate::try_read()?;
+    create_rstar_backup_v5_inner(dir, password, now_ms, app_version, photos_mode)
+}
+
+/// 创建 `.rstar` 备份；旧签名薄包装 v5（Embedded + app_version="unknown"）。
+///
+/// 从读库/照片/受管规则到写包成功或失败返回全程持恢复门读锁。
+pub(crate) fn create_rstar_backup(
+    dir: String,
+    password: Option<String>,
+    now_ms: i64,
+) -> Result<RstarBackupDto, BridgeError> {
+    let _recovery = crate::recovery_gate::try_read()?;
+    let v5 = create_rstar_backup_v5_inner(
+        dir,
+        password,
+        now_ms,
+        "unknown".to_string(),
+        RstarBackupPhotosMode::Embedded,
+    )?;
+    Ok(RstarBackupDto {
+        path: v5.path,
+        name: v5.name,
+        size_bytes: v5.size_bytes,
+        created_ms: v5.created_ms,
+        photo_count: v5.photo_count,
+        encrypted: v5.encrypted,
+        format_version: v5.format_version,
+        rule_override_included: v5.rule_override_included,
+        rule_subscription_count: v5.rule_subscription_count,
+    })
+}
+
+fn estimate_rstar_backup_v5_inner(
+    photos_mode: RstarBackupPhotosMode,
+) -> Result<RstarBackupEstimateDto, BridgeError> {
     let (db_path, _staging, photo_root) = rstar_paths()?;
-    let referenced_photos = with_conn_locked(rstar_storage::photo_sync::backup_photo_keys)?;
-    let photos = current_photos(&photo_root)?;
     let files_dir = db_path.parent().ok_or_else(|| BridgeError {
         message: "主库路径缺少父目录".into(),
     })?;
     let rules = collect_rules_for_backup(&files_dir.join("rules"))?;
+    let rule_input = backup_rule_input(rules);
+    let storage_mode = photos_mode_to_storage(photos_mode);
+    let photo_inputs = match storage_mode {
+        rstar_storage::backup_v5::V5PhotosMode::Embedded => {
+            let referenced_photos = with_conn_locked(rstar_storage::photo_sync::backup_photo_keys)?;
+            embedded_photo_inputs(&photo_root, &referenced_photos)?
+        }
+        rstar_storage::backup_v5::V5PhotosMode::ExternalSync => Vec::new(),
+    };
     let mut db_bytes = std::fs::metadata(&db_path).map_err(StorageError::Io)?.len();
     let mut wal_path = db_path.as_os_str().to_os_string();
     wal_path.push("-wal");
     if let Ok(meta) = std::fs::metadata(std::path::PathBuf::from(wal_path)) {
         db_bytes = db_bytes
             .checked_add(meta.len())
-            .ok_or_else(|| BridgeError {
-                message: "backup_package_overflow: 源库大小为负或溢出".into(),
-            })?;
+            .ok_or_else(|| rule_slot_error(rstar_storage::backup_package::ERR_PACKAGE_OVERFLOW))?;
     }
-    let photo_inputs: Vec<rstar_storage::backup_package::PhotoInput> = photos
-        .into_iter()
-        .filter(|(key, _)| referenced_photos.contains(key))
-        .map(|(key, path)| rstar_storage::backup_package::PhotoInput { key, path })
-        .collect();
-    let sub_inputs: Vec<rstar_storage::backup_package::RuleSubscriptionInput> = rules
-        .subscriptions
-        .into_iter()
-        .map(
-            |(file_name, path)| rstar_storage::backup_package::RuleSubscriptionInput {
-                file_name,
-                path,
-            },
-        )
-        .collect();
-    let rule_input = rstar_storage::backup_package::RuleInput {
-        override_path: rules.override_path,
-        subscriptions: sub_inputs,
-    };
-    let estimate =
+    // 复用旧内核做 DB/照片/规则限额与溢出校验；v5 额外固定带 settings 条目，
+    // manifest 也略大，因此按 v5 条目集合重算保守包体积。
+    let validated =
         rstar_storage::backup_package::estimate_package_size(db_bytes, &photo_inputs, &rule_input)
             .map_err(map_rstar_error)?;
+    let overflow = || rule_slot_error(rstar_storage::backup_package::ERR_PACKAGE_OVERFLOW);
+    let rule_entries =
+        usize::from(rule_input.override_path.is_some()) + rule_input.subscriptions.len();
+    let entry_count = 3usize
+        .checked_add(photo_inputs.len())
+        .and_then(|value| value.checked_add(rule_entries))
+        .ok_or_else(overflow)?;
+    if entry_count > rstar_storage::backup_package::MAX_PACKAGE_ENTRIES {
+        return Err(rule_slot_error(
+            rstar_storage::backup_package::ERR_TOO_MANY_ENTRIES,
+        ));
+    }
+    let photo_count = u64::try_from(photo_inputs.len()).map_err(|_| overflow())?;
+    let rule_entries_u64 = u64::try_from(rule_entries).map_err(|_| overflow())?;
+    let entry_count_u64 = u64::try_from(entry_count).map_err(|_| overflow())?;
+    let raw_bytes = validated
+        .db_bytes
+        .checked_add(validated.photo_bytes)
+        .and_then(|value| value.checked_add(validated.rules_bytes))
+        .ok_or_else(overflow)?;
+    let photo_manifest_estimate = photo_count.checked_mul(400).ok_or_else(overflow)?;
+    let rule_manifest_estimate = rule_entries_u64.checked_mul(256).ok_or_else(overflow)?;
+    let manifest_estimate = 2048u64
+        .checked_add(photo_manifest_estimate)
+        .and_then(|value| value.checked_add(rule_manifest_estimate))
+        .ok_or_else(overflow)?;
+    let zip_overhead = entry_count_u64.checked_mul(512).ok_or_else(overflow)?;
+    let estimated_package_bytes = raw_bytes
+        .checked_add(zip_overhead)
+        .and_then(|value| value.checked_add(manifest_estimate))
+        .ok_or_else(overflow)?;
+    let scratch_bytes = validated.db_bytes.checked_mul(2).ok_or_else(overflow)?;
+    let required_free_bytes = estimated_package_bytes
+        .checked_add(scratch_bytes)
+        .and_then(|value| value.checked_add(rstar_storage::backup_package::FREE_SPACE_MARGIN_BYTES))
+        .ok_or_else(overflow)?;
     let to_i64 = |value: u64| i64::try_from(value).unwrap_or(i64::MAX);
     Ok(RstarBackupEstimateDto {
-        db_bytes: to_i64(estimate.db_bytes),
-        photo_bytes: to_i64(estimate.photo_bytes),
-        rules_bytes: to_i64(estimate.rules_bytes),
-        photo_count: i64::try_from(estimate.photo_count).unwrap_or(i64::MAX),
-        estimated_package_bytes: to_i64(estimate.estimated_package_bytes),
-        scratch_bytes: to_i64(estimate.scratch_bytes),
-        required_free_bytes: to_i64(estimate.required_free_bytes),
+        db_bytes: to_i64(validated.db_bytes),
+        photo_bytes: to_i64(validated.photo_bytes),
+        rules_bytes: to_i64(validated.rules_bytes),
+        photo_count: i64::try_from(photo_inputs.len()).unwrap_or(i64::MAX),
+        estimated_package_bytes: to_i64(estimated_package_bytes),
+        scratch_bytes: to_i64(scratch_bytes),
+        required_free_bytes: to_i64(required_free_bytes),
     })
 }
 
+/// 估算下一次 `.rstar` 备份的磁盘空间需求；旧入口等价 `estimate_rstar_backup_v5(Embedded)`。
+pub(crate) fn estimate_rstar_backup() -> Result<RstarBackupEstimateDto, BridgeError> {
+    estimate_rstar_backup_v5(RstarBackupPhotosMode::Embedded)
+}
+
+/// 按照片模式估算下一次 `.rstar` v5 备份的磁盘空间需求。
+pub(crate) fn estimate_rstar_backup_v5(
+    photos_mode: RstarBackupPhotosMode,
+) -> Result<RstarBackupEstimateDto, BridgeError> {
+    let _recovery = crate::recovery_gate::try_read()?;
+    estimate_rstar_backup_v5_inner(photos_mode)
+}
+
 /// 预检 `.rstar`：验证/解密到私有暂存并返回摘要；不写活库。
-/// `password=None` 只适用于 v2/v4 明文包；加密包缺口令会报错。
+/// `password=None` 只适用于明文包；加密包缺口令会报错。
 pub(crate) fn inspect_rstar_backup(
     path: String,
     password: Option<String>,
@@ -822,13 +1034,31 @@ pub(crate) fn inspect_rstar_backup(
                 RstarRulesRestoreMode::KeepLocalLegacy
             }
         },
+        domains: preview
+            .domains
+            .iter()
+            .copied()
+            .map(domain_to_bridge)
+            .collect(),
+        photos_mode: photos_mode_to_bridge(preview.photos_mode),
+        photo_scope: photo_scope_to_bridge(preview.photo_scope),
+        photo_manifest_version: preview.photo_manifest_version,
+        photo_key_set_sha256: preview.photo_key_set_sha256,
+        device_name: preview.device_name,
+        install_id: preview.install_id,
+        external_staging_dir: preview.external_staging_dir,
+        domain_selection_supported: preview.domain_selection_supported,
+        external_photo_manifest_required: preview.external_photo_manifest_required,
     })
 }
 
 /// 判断 `.rstar` 包是否加密（只读中央目录/条目头，不解密）。
 pub(crate) fn rstar_package_encrypted(path: String) -> Result<bool, BridgeError> {
-    rstar_storage::backup_package::package_is_encrypted(std::path::Path::new(&path))
-        .map_err(BridgeError::from)
+    let path = std::path::Path::new(&path);
+    if rstar_storage::backup_v5::package_is_v5(path, None).map_err(map_rstar_error)? {
+        return rstar_storage::backup_v5::package_is_encrypted_v5(path).map_err(map_rstar_error);
+    }
+    rstar_storage::backup_package::package_is_encrypted(path).map_err(BridgeError::from)
 }
 
 /// 确认 `.rstar` 恢复中的 v12 迁移预览（校验 token/暂存摘要）。
@@ -836,16 +1066,92 @@ pub(crate) fn confirm_rstar_restore(
     ticket: String,
     confirm_token: String,
 ) -> Result<(), BridgeError> {
-    rstar_storage::restore_bundle::confirm_restore(&ticket, &confirm_token)
-        .map_err(BridgeError::from)
+    rstar_storage::restore_bundle::confirm_restore(&ticket, &confirm_token).map_err(map_rstar_error)
+}
+
+fn finish_rules_restore_outcome(
+    rules_outcome: rstar_storage::restore_bundle::RulesRestoreOutcome,
+    original: Option<BridgeError>,
+    ticket: &str,
+    now_ms: i64,
+    marker_before: bool,
+    rules_dir: &std::path::Path,
+) -> Result<(), BridgeError> {
+    use rstar_storage::restore_bundle::RulesRestoreOutcome;
+    let reload_failed = |error: String| BridgeError {
+        message: format!("rules_reload_failed: 规则重建失败: {error}"),
+    };
+    match rules_outcome {
+        RulesRestoreOutcome::NotApplicable => match original {
+            Some(error) => Err(error),
+            None => Ok(()),
+        },
+        RulesRestoreOutcome::Committed => {
+            if let Some(error) = original {
+                return Err(error);
+            }
+            if rstar_storage::restore_bundle::rollback_incomplete_marker_present(rules_dir) {
+                crate::subscription::mark_rescue_blocked(rules_dir);
+                return Err(BridgeError {
+                    message: "rollback_incomplete: 待救援标记仍存在，规则未置有效".into(),
+                });
+            }
+            crate::subscription::clear_rescue_blocked();
+            if let Err(error) = crate::subscription::reload_subscriptions_locked(rules_dir) {
+                crate::subscription::invalidate_for_recovery(rules_dir, ticket);
+                return Err(reload_failed(error));
+            }
+            Ok(())
+        }
+        RulesRestoreOutcome::NotChanged | RulesRestoreOutcome::RolledBack => {
+            if marker_before {
+                crate::subscription::mark_rescue_blocked(rules_dir);
+            }
+            if !marker_before {
+                if let Err(error) = crate::subscription::reload_subscriptions_locked(rules_dir) {
+                    crate::subscription::invalidate_for_recovery(rules_dir, ticket);
+                    if let Some(orig) = original {
+                        return Err(orig);
+                    }
+                    return Err(reload_failed(error));
+                }
+            }
+            if let Some(orig) = original {
+                return Err(orig);
+            }
+            Err(BridgeError {
+                message: "restore_failed".into(),
+            })
+        }
+        RulesRestoreOutcome::RollbackIncomplete => {
+            // 绝不重载/写快照/置有效；保证失效、旧快照移出、标记与进程内 rescue_blocked。
+            crate::subscription::invalidate_for_recovery(rules_dir, ticket);
+            let marker_result = rstar_storage::restore_bundle::write_rollback_incomplete_marker(
+                rules_dir, ticket, now_ms,
+            );
+            crate::subscription::mark_rescue_blocked(rules_dir);
+            let mut base = original.unwrap_or_else(|| BridgeError {
+                message: "rollback_incomplete: 规则回滚不完整，请使用安全副本救援并停止写入".into(),
+            });
+            if !base.message.starts_with("rollback_incomplete") {
+                base.message = format!("rollback_incomplete: {}", base.message);
+            }
+            if let Err(marker_err) = marker_result {
+                if base.message == "rollback_incomplete" {
+                    base.message = format!("rollback_incomplete: 待救援标记写入失败: {marker_err}");
+                }
+            }
+            Err(base)
+        }
+    }
 }
 
 /// 提交 `.rstar` 恢复（安全副本 + 整组交换 + 重开复验）；返回恢复后的账本。
 ///
-/// 写门内先查票据 `rules_swap`：v3/v4 提交前清缓存、失效 `WatchedState`、删除/改名
-/// 旧快照；按 storage `rules_outcome` 仅在完整旧/新组时内部无门重载并强制升版写快照。
+/// 按票据版本由 storage 分派：旧 v1-v4 走整包内核；v5 默认全选（allow_missing=false，
+/// 使用票据已确认状态）。写门内先查票据 `rules_swap`：提交前清缓存、失效
+/// `WatchedState`、删除/改名旧快照；按 `rules_outcome` 仅在完整旧/新组时内部无门重载。
 pub(crate) fn commit_rstar_restore(ticket: String, now_ms: i64) -> Result<AppInfo, BridgeError> {
-    use rstar_storage::restore_bundle::RulesRestoreOutcome;
     let (db_path, _staging, photo_root) = rstar_paths()?;
     let files_dir = db_path.parent().ok_or_else(|| BridgeError {
         message: "主库路径缺少父目录".into(),
@@ -880,82 +1186,16 @@ pub(crate) fn commit_rstar_restore(ticket: String, now_ms: i64) -> Result<AppInf
             open_db_file,
         )
     };
-    // guard 在块结束释放；后续内部无门重载不取恢复门。
-    match attempt.rules_outcome {
-        RulesRestoreOutcome::NotApplicable => {
-            attempt.result.map_err(map_rstar_error)?;
-        }
-        RulesRestoreOutcome::Committed => {
-            attempt.result.map_err(map_rstar_error)?;
-            if rstar_storage::restore_bundle::rollback_incomplete_marker_present(&rules_dir) {
-                crate::subscription::mark_rescue_blocked(&rules_dir);
-                return Err(BridgeError {
-                    message: "rollback_incomplete: 待救援标记仍存在，规则未置有效".into(),
-                });
-            }
-            crate::subscription::clear_rescue_blocked();
-            if let Err(e) = crate::subscription::reload_subscriptions_locked(&rules_dir) {
-                crate::subscription::invalidate_for_recovery(&rules_dir, &ticket);
-                return Err(BridgeError {
-                    message: format!("规则重建失败: {e}"),
-                });
-            }
-        }
-        RulesRestoreOutcome::NotChanged | RulesRestoreOutcome::RolledBack => {
-            let original = match attempt.result {
-                Ok(_) => None,
-                Err(e) => Some(map_rstar_error(e)),
-            };
-            if marker_before {
-                crate::subscription::mark_rescue_blocked(&rules_dir);
-            }
-            if !marker_before {
-                if let Err(e) = crate::subscription::reload_subscriptions_locked(&rules_dir) {
-                    crate::subscription::invalidate_for_recovery(&rules_dir, &ticket);
-                    if let Some(orig) = original {
-                        return Err(orig);
-                    }
-                    return Err(BridgeError {
-                        message: format!("规则重建失败: {e}"),
-                    });
-                }
-            }
-            if let Some(orig) = original {
-                return Err(orig);
-            }
-            return Err(BridgeError {
-                message: "restore_failed".into(),
-            });
-        }
-        RulesRestoreOutcome::RollbackIncomplete => {
-            // 绝不重载/写快照/置有效；保证失效、旧快照移出、标记与进程内 rescue_blocked。
-            crate::subscription::invalidate_for_recovery(&rules_dir, &ticket);
-            let marker_result = rstar_storage::restore_bundle::write_rollback_incomplete_marker(
-                &rules_dir, &ticket, now_ms,
-            );
-            crate::subscription::mark_rescue_blocked(&rules_dir);
-            let base = match attempt.result {
-                Err(e) => BridgeError {
-                    message: e.to_string(),
-                },
-                Ok(_) => BridgeError {
-                    message: "rollback_incomplete: 规则回滚不完整，请使用安全副本救援并停止写入"
-                        .into(),
-                },
-            };
-            if let Err(marker_err) = marker_result {
-                let _ = marker_err;
-                return Err(BridgeError {
-                    message: if base.message.contains("rollback_incomplete") {
-                        base.message
-                    } else {
-                        format!("rollback_incomplete: 待救援标记写入失败: {}", base.message)
-                    },
-                });
-            }
-            return Err(base);
-        }
-    }
+    let mapped = attempt.result.map_err(map_rstar_error);
+    let original = mapped.as_ref().err().cloned();
+    finish_rules_restore_outcome(
+        attempt.rules_outcome,
+        original,
+        &ticket,
+        now_ms,
+        marker_before,
+        &rules_dir,
+    )?;
     drop(gate);
     with_conn(|conn| {
         seed::ensure_preset_currencies(conn)?;
@@ -965,10 +1205,125 @@ pub(crate) fn commit_rstar_restore(ticket: String, now_ms: i64) -> Result<AppInf
     })
 }
 
-/// 取消 `.rstar` 恢复预检（删除暂存与票据）。
+/// 提交 `.rstar` v5 选域恢复；返回含 epoch/代名/缺失键的提交结果。
+pub(crate) fn commit_rstar_restore_selected(
+    ticket: String,
+    now_ms: i64,
+    domains: Vec<RstarBackupDomain>,
+    allow_missing_photos: bool,
+    confirm_token: Option<String>,
+) -> Result<RstarV5RestoreCommitDto, BridgeError> {
+    let (db_path, _staging, photo_root) = rstar_paths()?;
+    let files_dir = db_path.parent().ok_or_else(|| BridgeError {
+        message: "主库路径缺少父目录".into(),
+    })?;
+    let safety = files_dir.join("rstar-restore-safety");
+    let rules_dir = files_dir.join("rules");
+    let selected: Vec<rstar_storage::backup_v5::V5Domain> =
+        domains.iter().copied().map(domain_to_storage).collect();
+    let gate = crate::recovery_gate::enter("rstar_restore")?;
+    let marker_before =
+        rstar_storage::restore_bundle::rollback_incomplete_marker_present(&rules_dir);
+    let attempt = {
+        let mut guard = CONN.lock().unwrap_or_else(|poisoned| {
+            eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
+            poisoned.into_inner()
+        });
+        rstar_storage::restore_v5::commit_restore_selected(
+            &mut guard,
+            &db_path,
+            &photo_root,
+            Some(&rules_dir),
+            &safety,
+            &ticket,
+            now_ms,
+            &selected,
+            allow_missing_photos,
+            confirm_token.as_deref(),
+            open_db_file,
+        )
+    };
+    // 选域校验失败/票据无效等 NotApplicable 路径不得触碰规则缓存或旧快照；
+    // 只有规则参与本次提交（或遇到未收敛 journal）时才失效并移出旧快照。
+    if attempt.rules_outcome != rstar_storage::restore_bundle::RulesRestoreOutcome::NotApplicable {
+        crate::rules::clear_rules_cache();
+        crate::overrides::clear_overrides_cache();
+        crate::subscription::clear_subscription_caches();
+        crate::subscription::invalidate_for_recovery(&rules_dir, &ticket);
+    }
+    let mapped = attempt.result.map_err(map_rstar_error);
+    let original = mapped.as_ref().err().cloned();
+    finish_rules_restore_outcome(
+        attempt.rules_outcome,
+        original,
+        &ticket,
+        now_ms,
+        marker_before,
+        &rules_dir,
+    )?;
+    let outcome = mapped?;
+    let app_info = {
+        let guard = CONN.lock().unwrap_or_else(|poisoned| {
+            eprintln!("[rstar] CONN mutex poisoned，恢复连接（上一个持有者 panic）");
+            poisoned.into_inner()
+        });
+        let conn = guard.as_ref().ok_or_else(|| BridgeError {
+            message: "数据库未打开：请先调用 open_db".into(),
+        })?;
+        if outcome.ledger_restored {
+            seed::ensure_preset_currencies(conn).map_err(BridgeError::from)?;
+            AccountRepo::reconcile_pending_reimburse_balances(conn).map_err(BridgeError::from)?;
+        }
+        app_info_of(conn).map_err(BridgeError::from)?
+    };
+    let dto = RstarV5RestoreCommitDto {
+        app_info,
+        epoch: outcome.epoch,
+        at_ms: outcome.at_ms,
+        photos_generation: outcome.photos_generation,
+        missing_photo_keys: outcome.missing_photo_keys,
+        selected_domains: outcome
+            .selected_domains
+            .iter()
+            .copied()
+            .map(domain_to_bridge)
+            .collect(),
+    };
+    drop(gate);
+    Ok(dto)
+}
+
+/// 取消 `.rstar` 恢复预检（删除暂存与票据；未收敛 rules_done 时保留待恢复）。
 pub(crate) fn cancel_rstar_restore(ticket: String) -> Result<(), BridgeError> {
-    rstar_storage::restore_bundle::cancel_restore(&ticket)?;
+    rstar_storage::restore_bundle::cancel_restore(&ticket).map_err(map_rstar_error)?;
     Ok(())
+}
+
+/// 查询 external_sync 票据的明细照片引用键（排序；含软删行，不含成员头像）。
+pub(crate) fn rstar_external_photo_keys(ticket: String) -> Result<Vec<String>, BridgeError> {
+    rstar_storage::restore_v5::external_photo_keys(&ticket, wall_clock_ms())
+        .map_err(map_rstar_error)
+}
+
+/// 挂载 external_sync 共享照片到票据私有 staging 并校验。
+pub(crate) fn attach_rstar_external_photos(
+    ticket: String,
+    photos_dir: String,
+    manifest_path: String,
+    allow_missing_photos: bool,
+) -> Result<RstarExternalAttachDto, BridgeError> {
+    let attach = rstar_storage::restore_v5::attach_rstar_external_photos(
+        &ticket,
+        std::path::Path::new(&photos_dir),
+        std::path::Path::new(&manifest_path),
+        allow_missing_photos,
+    )
+    .map_err(map_rstar_error)?;
+    Ok(RstarExternalAttachDto {
+        matched_count: attach.matched_count,
+        missing_photo_keys: attach.missing_photo_keys,
+        photo_key_set_sha256: attach.photo_key_set_sha256,
+    })
 }
 
 /// 删除备份（`.db` + 同名 `.json`；只允许备份目录内）。

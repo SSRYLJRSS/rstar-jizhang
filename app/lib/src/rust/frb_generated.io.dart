@@ -668,6 +668,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RefundDto> dco_decode_list_refund_dto(dynamic raw);
 
   @protected
+  List<RstarBackupDomain> dco_decode_list_rstar_backup_domain(dynamic raw);
+
+  @protected
   List<RuleAppDto> dco_decode_list_rule_app_dto(dynamic raw);
 
   @protected
@@ -859,16 +862,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RescueVerifyDto dco_decode_rescue_verify_dto(dynamic raw);
 
   @protected
+  RstarBackupDomain dco_decode_rstar_backup_domain(dynamic raw);
+
+  @protected
   RstarBackupDto dco_decode_rstar_backup_dto(dynamic raw);
 
   @protected
   RstarBackupEstimateDto dco_decode_rstar_backup_estimate_dto(dynamic raw);
 
   @protected
+  RstarBackupPhotosMode dco_decode_rstar_backup_photos_mode(dynamic raw);
+
+  @protected
+  RstarBackupV5Dto dco_decode_rstar_backup_v_5_dto(dynamic raw);
+
+  @protected
+  RstarExternalAttachDto dco_decode_rstar_external_attach_dto(dynamic raw);
+
+  @protected
+  RstarPhotoScope dco_decode_rstar_photo_scope(dynamic raw);
+
+  @protected
   RstarRestorePreviewDto dco_decode_rstar_restore_preview_dto(dynamic raw);
 
   @protected
   RstarRulesRestoreMode dco_decode_rstar_rules_restore_mode(dynamic raw);
+
+  @protected
+  RstarV5RestoreCommitDto dco_decode_rstar_v_5_restore_commit_dto(dynamic raw);
 
   @protected
   RuleAppDto dco_decode_rule_app_dto(dynamic raw);
@@ -1776,6 +1797,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RefundDto> sse_decode_list_refund_dto(SseDeserializer deserializer);
 
   @protected
+  List<RstarBackupDomain> sse_decode_list_rstar_backup_domain(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<RuleAppDto> sse_decode_list_rule_app_dto(SseDeserializer deserializer);
 
   @protected
@@ -2027,6 +2053,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RescueVerifyDto sse_decode_rescue_verify_dto(SseDeserializer deserializer);
 
   @protected
+  RstarBackupDomain sse_decode_rstar_backup_domain(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RstarBackupDto sse_decode_rstar_backup_dto(SseDeserializer deserializer);
 
   @protected
@@ -2035,12 +2066,35 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RstarBackupPhotosMode sse_decode_rstar_backup_photos_mode(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RstarBackupV5Dto sse_decode_rstar_backup_v_5_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RstarExternalAttachDto sse_decode_rstar_external_attach_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RstarPhotoScope sse_decode_rstar_photo_scope(SseDeserializer deserializer);
+
+  @protected
   RstarRestorePreviewDto sse_decode_rstar_restore_preview_dto(
     SseDeserializer deserializer,
   );
 
   @protected
   RstarRulesRestoreMode sse_decode_rstar_rules_restore_mode(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RstarV5RestoreCommitDto sse_decode_rstar_v_5_restore_commit_dto(
     SseDeserializer deserializer,
   );
 
@@ -3185,6 +3239,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_rstar_backup_domain(
+    List<RstarBackupDomain> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_rule_app_dto(
     List<RuleAppDto> self,
     SseSerializer serializer,
@@ -3503,6 +3563,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_rstar_backup_domain(
+    RstarBackupDomain self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_rstar_backup_dto(
     RstarBackupDto self,
     SseSerializer serializer,
@@ -3515,6 +3581,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_rstar_backup_photos_mode(
+    RstarBackupPhotosMode self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_rstar_backup_v_5_dto(
+    RstarBackupV5Dto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_rstar_external_attach_dto(
+    RstarExternalAttachDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_rstar_photo_scope(
+    RstarPhotoScope self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_rstar_restore_preview_dto(
     RstarRestorePreviewDto self,
     SseSerializer serializer,
@@ -3523,6 +3613,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_rstar_rules_restore_mode(
     RstarRulesRestoreMode self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_rstar_v_5_restore_commit_dto(
+    RstarV5RestoreCommitDto self,
     SseSerializer serializer,
   );
 
