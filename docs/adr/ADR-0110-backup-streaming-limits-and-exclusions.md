@@ -3,6 +3,12 @@
 - 状态：已批准 / 生效（owner 2027-01-01 拍板备份升级方案，本批实施）
 - 相关：[ADR-0040](ADR-0040-rstar-backup-container.md)、[ADR-0050](ADR-0050-rstar-optional-encryption.md)、[ADR-0082](ADR-0082-auto-rule-catalog-and-overrides.md)、[ADR-0091](ADR-0091-network-gate-network-control.md)
 - 实施：`crates/rstar-storage/src/{backup_package,backup,photo_sync,restore_bundle}.rs`、`crates/rstar-bridge/src/api_impl/backup.rs`
+- 修订注记（2027-01-01，B1b2）：Dart 侧落地写盘前 `storageFreeBytes` 预检
+  （备份/上传按 `estimate_rstar_backup().required_free_bytes`；云 `.db` 恢复按
+  ledger 加照片估算，查询失败按不足处理）；恢复/导出/另存共享临时文件清理与
+  `saved/cancelled/failed` 三态结果；旧 `.db` 缺 meta 一次性回填上传；
+  `cloud_include_bundle` 键保留兼容但不再有 UI 入口、不参与上传。排除清单、
+  容器格式与 Rust 公共边界不变。
 
 ## 背景
 

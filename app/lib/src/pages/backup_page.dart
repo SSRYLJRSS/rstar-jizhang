@@ -9,13 +9,7 @@ library;
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/services.dart'
-    show
-        Clipboard,
-        ClipboardData,
-        MethodChannel,
-        MissingPluginException,
-        PlatformException;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -200,30 +194,16 @@ enum BackupSaveResult {
 
 /// 删除备份/恢复过程中产生的临时副本（取消、失败、完成后均调用）。
 @visibleForTesting
-Future<void> cleanupTempBackupFile(String? path) async {
-  if (path == null || path.isEmpty) return;
-  try {
-    final file = File(path);
-    if (await file.exists()) await file.delete();
-  } catch (_) {
-    // 清理失败不影响主流程。
-  }
-}
+Future<void> cleanupTempBackupFile(String? path) => cleanupTempFile(path);
 
 /// 区分取消/失败/成功调用 SAF `saveFileAs`。
 Future<BackupSaveResult> saveBackupFileAs(String srcPath, String name) async {
-  const channel = MethodChannel('com.cxincx.rstar_flutter/platform');
-  try {
-    final ok = await channel.invokeMethod<bool>('saveFileAs', <String, Object?>{
-      'srcPath': srcPath,
-      'name': name,
-    });
-    return ok == true ? BackupSaveResult.saved : BackupSaveResult.cancelled;
-  } on PlatformException {
-    return BackupSaveResult.failed;
-  } on MissingPluginException {
-    return BackupSaveResult.failed;
-  }
+  final result = await PlatformChannel.saveFileAsResult(srcPath, name);
+  return switch (result) {
+    SaveFileAsResult.saved => BackupSaveResult.saved,
+    SaveFileAsResult.cancelled => BackupSaveResult.cancelled,
+    SaveFileAsResult.failed => BackupSaveResult.failed,
+  };
 }
 
 /// 数据备份与恢复页。
@@ -763,6 +743,13 @@ class _BackupPageState extends State<BackupPage> {
   }) async {
     final s = stringsOf(context);
     try {
+      final package = File(path);
+      if (package.existsSync()) {
+        await ensureStorageSpace(
+          path: path,
+          requiredBytes: package.lengthSync(),
+        );
+      }
       final support = await getApplicationSupportDirectory();
       String? confirmToken;
       try {
@@ -980,6 +967,7 @@ class _BackupPageState extends State<BackupPage> {
     final dest = await CloudRestoreTemp.allocate(
       record.isRstar ? 'rstar' : 'db',
     );
+    await ensureStorageSpace(path: temp.path, requiredBytes: record.sizeBytes);
     final download =
         widget.downloadCloud ??
         (String fileId, String destPath, {int? expectedSize}) =>
@@ -1011,12 +999,7 @@ class _BackupPageState extends State<BackupPage> {
       }
       return _restoreNotCommitted;
     } finally {
-      try {
-        final file = File(dest);
-        if (await file.exists()) await file.delete();
-      } on FileSystemException catch (e) {
-        debugPrint('[backup] cleanup failed: $e');
-      }
+      await cleanupTempFile(dest);
     }
   }
 

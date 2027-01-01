@@ -7,6 +7,8 @@ library;
 import 'cloud/alipan.dart' show AlipanException;
 import 'l10n.dart';
 import 'network_gate.dart' show NetworkDisabledException;
+import 'platform/storage_space.dart'
+    show InsufficientStorageException, kStorageSpaceErrorMarker;
 import 'rust/api.dart' show BridgeError, DetailDto;
 
 // 分 → 元文案随本文件一并导出（页面只需 import format.dart）
@@ -39,6 +41,11 @@ String diagErrorSummary(Object e, {int maxChars = 500}) {
 /// [fallback] 用于调用点已有更具体语境（如「保存失败」「加载失败」）时替代通用文案。
 String userError(Object e, RstarStrings s, {String? fallback}) {
   final message = e is BridgeError ? e.message : '$e';
+  // 备份/恢复写盘前的空间预检失败：稳定标记优先于关键词兜底。
+  if (e is InsufficientStorageException ||
+      message.contains(kStorageSpaceErrorMarker)) {
+    return s.storageSpaceInsufficient;
+  }
   // 联网总开关关闭的文案优先级（ADR-0091）：
   // 1) 阿里云盘异常且 code=network_disabled → 阿里云盘专用键；
   // 2) 其余 network_disabled（NetworkDisabledException / AutoSubException /

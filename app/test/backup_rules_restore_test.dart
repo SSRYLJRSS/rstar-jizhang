@@ -5,6 +5,9 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'support/storage_space_test_support.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/backup_service.dart';
 import 'package:rstar_flutter/src/db.dart';
@@ -209,6 +212,7 @@ void main() {
   late Future<String> Function() previousDirProvider;
 
   setUpAll(() async {
+    installGenerousStorageFreeBytes();
     root = await Directory.systemTemp.createTemp('rstar-rules-restore-');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_pathProviderChannel, (call) async {
@@ -223,6 +227,7 @@ void main() {
   });
 
   tearDownAll(() async {
+    removeStorageFreeBytesMock();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_pathProviderChannel, null);
     if (await root.exists()) await root.delete(recursive: true);

@@ -24,9 +24,14 @@ import '../rust/api.dart'
         inspectLedgerRestore,
         photoSnapshotScan;
 import '../network_gate.dart' show NetworkDisabledException;
+import '../platform/channel.dart' show PlatformChannel;
+import '../platform/storage_space.dart';
 import 'alipan.dart' show AlipanClient, AlipanException;
 import 'photo_sync.dart';
 import 'photo_sync_index.dart';
+
+export '../platform/storage_space.dart'
+    show InsufficientStorageException, ensureStorageSpace;
 
 /// 配对恢复的可读错误（消息直接面向用户/日志）。
 class LedgerRestoreException implements Exception {
@@ -249,6 +254,12 @@ abstract class CloudRestoreSource {
 
   /// 读取文本文件内容；不存在返回 null。
   Future<String?> readCloudText(CloudFile file);
+
+  /// 旧 `.db` 一次性 meta 回填上传：上传 `<base>.meta.json`，成功返回云端文件。
+  ///
+  /// 默认返回 null（不执行上传）；测试 fake 不实现时保持缺 meta 的旧路径。
+  Future<CloudFile?> uploadMeta(String ledgerBaseName, String content) async =>
+      null;
 }
 
 /// Rust 对暂存库重算的账本哈希与键集哈希。
@@ -280,6 +291,17 @@ abstract class LedgerRestoreBridge {
     required String photoRoot,
     required int manifestVersion,
   });
+
+  /// 为目标 `.db` 快照生成 `rstar-ledger-meta/v1` JSON（旧 `.db` meta 回填用）。
+  ///
+  /// 默认未实现：旧 fake 不提供时回填按失败处理并回退缺 meta 警告路径。
+  Future<String> buildMetaJson({
+    required String dbPath,
+    required String photoRoot,
+    required int manifestVersion,
+  }) async {
+    throw UnimplementedError('buildMetaJson');
+  }
 
   /// 预检暂存库（沙箱，不原地迁移）并返回迁移预览/令牌。
   Future<LedgerRestoreInspectDto> inspectStaged({
@@ -358,6 +380,40 @@ class RustLedgerRestoreBridge implements LedgerRestoreBridge {
       ledgerSha256: dto.ledgerSha256,
       keySetSha256: dto.photoKeySetSha256,
     );
+  }
+
+  @override
+  Future<String> buildMetaJson({
+    required String dbPath,
+    required String photoRoot,
+    required int manifestVersion,
+  }) async {
+    final dto = await createLedgerMeta(
+      dbPath: dbPath,
+      photoRoot: photoRoot,
+      manifestVersion: manifestVersion,
+    );
+    try {
+      final file = File(dto.path);
+      if (dto.path.isNotEmpty && await file.exists()) {
+        return await file.readAsString();
+      }
+    } catch (_) {
+      // 读取落盘 JSON 失败时按 DTO 字段序列化同一 v1 格式。
+    }
+    return jsonEncode(<String, dynamic>{
+      'format': 'rstar-ledger-meta/v1',
+      'ledger_name': dto.ledgerName,
+      'ledger_sha256': dto.ledgerSha256,
+      'created_ms': dto.createdMs.toInt(),
+      'schema_version': dto.schemaVersion.toInt(),
+      'detail_count': dto.detailCount.toInt(),
+      'amount_sum_cents': dto.amountSumCents.toInt(),
+      'photo_manifest_version': dto.photoManifestVersion.toInt(),
+      'photo_key_set_sha256': dto.photoKeySetSha256,
+      'photo_count': dto.photoCount.toInt(),
+      'missing_photo_keys': dto.missingPhotoKeys,
+    });
   }
 
   @override
@@ -567,8 +623,10 @@ class LedgerRestoreService {
     this.retryBase = const Duration(milliseconds: 500),
     Future<void> Function(Duration)? wait,
     int Function()? now,
+    Future<int?> Function(String path)? freeBytes,
   }) : _wait = wait ?? ((duration) => Future<void>.delayed(duration)),
-       _now = now ?? (() => DateTime.now().millisecondsSinceEpoch);
+       _now = now ?? (() => DateTime.now().millisecondsSinceEpoch),
+       _freeBytes = freeBytes ?? PlatformChannel.storageFreeBytes;
 
   /// 云端数据源。
   final CloudRestoreSource source;
@@ -591,6 +649,7 @@ class LedgerRestoreService {
 
   final Future<void> Function(Duration) _wait;
   final int Function() _now;
+  final Future<int?> Function(String path) _freeBytes;
 
   /// 下载账本 + meta，扫描暂存库，下载并校验照片，返回预览。
   Future<LedgerRestorePreview> prepare(
@@ -618,25 +677,52 @@ class LedgerRestoreService {
       );
     }
 
+    const missingMetaWarning = '缺少 meta：照片状态未知，恢复后首轮只上传、不删除';
     final base = ledgerFile.name.substring(0, ledgerFile.name.length - 3);
     final staging = Directory(
       '${stagingRoot.path}/pair-${_now()}-${_randomHex(4)}',
     );
     await staging.create(recursive: true);
     try {
-      final stagedDb = File('${staging.path}/db.sqlite');
-      emit('ledger', 0, 1, 0, ledgerFile.size);
-      await _downloadResumable(ledgerFile, stagedDb.path);
-      emit('ledger', 1, 1, ledgerFile.size, ledgerFile.size);
+      final warnings = <String>[];
 
-      final metaFile = await source.findMeta(base);
+      // meta 先读：写盘前空间预检需要它锁定 manifest 版本，也避免下载后才知
+      // 道 meta 损坏。
+      CloudFile? metaFile = await source.findMeta(base);
       LedgerMeta? meta;
       if (metaFile != null) {
         emit('meta', 0, 1, 0, metaFile.size);
         final text = await source.readCloudText(metaFile);
-        if (text != null) meta = LedgerMeta.parse(text);
+        if (text != null) {
+          try {
+            meta = LedgerMeta.parse(text);
+          } catch (_) {
+            // 已有 meta 损坏时按无 meta 处理，但不回填覆盖它。
+            warnings.add('meta 无法解析：仅按无 meta 处理');
+          }
+        }
         emit('meta', 1, 1, metaFile.size, metaFile.size);
       }
+
+      final manifestFiles = await source.listManifestFiles();
+      final remotePhotos = <String, CloudFile>{
+        for (final file in await source.listPhotoFiles()) file.name: file,
+      };
+      final photoBytesEstimate = await _estimatePhotoBytes(
+        meta: meta,
+        manifestFiles: manifestFiles,
+        remotePhotos: remotePhotos,
+      );
+      await ensureStorageSpace(
+        path: staging.path,
+        requiredBytes: ledgerFile.size + photoBytesEstimate,
+        freeBytes: _freeBytes,
+      );
+
+      final stagedDb = File('${staging.path}/db.sqlite');
+      emit('ledger', 0, 1, 0, ledgerFile.size);
+      await _downloadResumable(ledgerFile, stagedDb.path);
+      emit('ledger', 1, 1, ledgerFile.size, ledgerFile.size);
 
       final scanRoot = Directory('${staging.path}/scan');
       final generation = 'gen-pair';
@@ -673,20 +759,13 @@ class LedgerRestoreService {
         keySetSha = rustMeta.keySetSha256;
       }
 
-      final manifestFiles = await source.listManifestFiles();
       final lookup = _ManifestLookup(
         source: source,
         files: manifestFiles,
         preferredVersion: meta?.photoManifestVersion ?? 0,
       );
-      final remotePhotos = <String, CloudFile>{
-        for (final file in await source.listPhotoFiles()) file.name: file,
-      };
       final missing = <String>[];
-      final warnings = <String>[];
-      if (meta == null) {
-        warnings.add('缺少 meta：照片状态未知，恢复后首轮只上传、不删除');
-      }
+      if (meta == null) warnings.add(missingMetaWarning);
       var totalPhotos = 0;
       var photoBytesTotal = 0;
       for (final photo in scan.photos) {
@@ -751,6 +830,42 @@ class LedgerRestoreService {
         }
       }
 
+      // 旧 `.db` 没有 meta 时一次性回填；已有 meta（即使损坏）绝不覆盖。
+      if (metaFile == null && meta == null) {
+        final backfillRoot = Directory('${staging.path}/backfill');
+        try {
+          await backfillRoot.create(recursive: true);
+          final original = File('${backfillRoot.path}/${ledgerFile.name}');
+          await stagedDb.copy(original.path);
+          final maxManifestVersion = manifestFiles
+              .map((file) => _manifestVersion(file.name))
+              .whereType<int>()
+              .fold<int>(0, (a, b) => a > b ? a : b);
+          final content = await bridge.buildMetaJson(
+            dbPath: original.path,
+            photoRoot: scanRoot.path,
+            manifestVersion: maxManifestVersion,
+          );
+          final uploaded = await source.uploadMeta(base, content);
+          if (uploaded != null) {
+            final parsed = LedgerMeta.parse(content);
+            meta = parsed;
+            metaFile = uploaded;
+            warnings.remove(missingMetaWarning);
+          }
+        } catch (_) {
+          // 回填任何一步失败都保持缺 meta 的旧路径（仍允许恢复，首轮只上传）。
+        } finally {
+          try {
+            if (await backfillRoot.exists()) {
+              await backfillRoot.delete(recursive: true);
+            }
+          } catch (_) {
+            // 临时副本清理失败不阻断恢复。
+          }
+        }
+      }
+
       final stagedPhotos = Directory('${staging.path}/photos');
       await photosDir.rename(stagedPhotos.path);
       try {
@@ -798,6 +913,43 @@ class LedgerRestoreService {
       }
       rethrow;
     }
+  }
+
+  /// 写盘前估算照片占用：有 meta 且锁定 manifest 可解析时按 manifest 大小，
+  /// 否则按远端全部照片文件求和（保守，避免漏算待下载照片）。
+  Future<int> _estimatePhotoBytes({
+    required LedgerMeta? meta,
+    required List<CloudFile> manifestFiles,
+    required Map<String, CloudFile> remotePhotos,
+  }) async {
+    final preferred = meta?.photoManifestVersion ?? 0;
+    if (preferred > 0) {
+      CloudFile? preferredFile;
+      for (final file in manifestFiles) {
+        if (_manifestVersion(file.name) == preferred) {
+          preferredFile = file;
+          break;
+        }
+      }
+      if (preferredFile != null) {
+        try {
+          final text = await source.readCloudText(preferredFile);
+          if (text != null) {
+            final manifest = PhotoManifest.parse(text, version: preferred);
+            return manifest.photos.values.fold<int>(
+              0,
+              (sum, photo) => sum + (photo.size > 0 ? photo.size : 0),
+            );
+          }
+        } catch (_) {
+          // manifest 缺失/损坏时退回保守求和。
+        }
+      }
+    }
+    return remotePhotos.values.fold<int>(
+      0,
+      (sum, file) => sum + (file.size > 0 ? file.size : 0),
+    );
   }
 
   /// 提交恢复；有缺图时必须显式 `allowMissing=true`。

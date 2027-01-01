@@ -19,6 +19,7 @@ import 'package:rstar_flutter/src/pages/cloud_page.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 
 import 'support/network_gate_test_support.dart';
+import 'support/storage_space_test_support.dart';
 
 Widget _app(Widget home, {Locale locale = const Locale('zh')}) => MaterialApp(
   locale: locale,
@@ -219,6 +220,7 @@ CloudRestoreCandidate _candidate() => const CloudRestoreCandidate(
 
 void main() {
   setUp(() {
+    installGenerousStorageFreeBytes();
     useNetworkGateForTest();
     // 恢复流程 Q1-C 会经 gate 的 config reader 读 network_enabled：给合成开值。
     NetworkGate.instance.configureForTest(
@@ -235,7 +237,10 @@ void main() {
     };
   });
 
-  tearDown(() => AlipanClient.resetAuthDebugForTest());
+  tearDown(() {
+    removeStorageFreeBytesMock();
+    AlipanClient.resetAuthDebugForTest();
+  });
 
   testWidgets('首次开启照片同步：说明只弹一次', (tester) async {
     final sync = _FakeSync(

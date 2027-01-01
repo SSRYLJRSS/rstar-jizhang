@@ -12,11 +12,16 @@
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/backup_service.dart';
 import 'package:rstar_flutter/src/cloud/alipan.dart';
 import 'package:rstar_flutter/src/cloud/backup_password_store.dart';
+import 'package:rstar_flutter/src/cloud/cloud_restore.dart';
+import 'package:rstar_flutter/src/cloud/photo_restore_service.dart';
+import 'package:rstar_flutter/src/cloud/photo_sync.dart';
+import 'package:rstar_flutter/src/cloud/photo_sync_service.dart';
 import 'package:rstar_flutter/src/cloud/recovery_coordinator.dart';
 import 'package:rstar_flutter/src/design/components/empty_state.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
@@ -134,6 +139,59 @@ class _FakePasswordStore implements BackupPasswordStore {
     clears++;
     return true;
   }
+}
+
+class _FakeSync implements PhotoSyncController {
+  final ValueNotifier<PhotoSyncStatus> _status = ValueNotifier<PhotoSyncStatus>(
+    const PhotoSyncStatus(),
+  );
+
+  @override
+  ValueListenable<PhotoSyncStatus> get status => _status;
+
+  @override
+  Future<PhotoSyncStatus> refresh() async => _status.value;
+
+  @override
+  Future<void> setEnabled(bool enabled) async {}
+
+  @override
+  Future<void> markExplained() async {}
+
+  @override
+  Future<PhotoSyncResult?> syncNow({
+    PhotoDeleteConfirm? confirmDeletes,
+  }) async => PhotoSyncResult();
+
+  @override
+  void onBookkeepingSaved() {}
+
+  @override
+  Future<void> onStartup() async {}
+
+  @override
+  Future<void> onAppResume() async {}
+}
+
+class _EmptyRestore implements PhotoRestoreController {
+  @override
+  Future<List<CloudRestoreCandidate>> listCandidates() async =>
+      const <CloudRestoreCandidate>[];
+
+  @override
+  Future<LedgerRestorePreview> prepare(
+    CloudFile ledger, {
+    PhotoRestoreProgressCallback? onProgress,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<LedgerRestoreResult> commit(
+    LedgerRestorePreview preview, {
+    required bool allowMissing,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<void> cancel(LedgerRestorePreview preview) async {}
 }
 
 void main() {
@@ -578,6 +636,8 @@ void main() {
       await tester.pumpWidget(
         _app(
           CloudPage(
+            photoSync: _FakeSync(),
+            photoRestore: _EmptyRestore(),
             loadSnapshot: () async => CloudSnapshot(
               connected: true,
               files: <AlipanFile>[
@@ -612,6 +672,8 @@ void main() {
       await tester.pumpWidget(
         _app(
           CloudPage(
+            photoSync: _FakeSync(),
+            photoRestore: _EmptyRestore(),
             loadSnapshot: () async => const CloudSnapshot(
               connected: false,
               files: <AlipanFile>[],
@@ -631,11 +693,13 @@ void main() {
       expect(find.text('Latest cloud backup'), findsNothing);
     });
 
-    testWidgets('未设置密码时包含加密包显示跳过说明', (tester) async {
+    testWidgets('未设置密码时不再展示已下线的包含加密包跳过说明', (tester) async {
       _tallSurface(tester);
       await tester.pumpWidget(
         _app(
           CloudPage(
+            photoSync: _FakeSync(),
+            photoRestore: _EmptyRestore(),
             loadSnapshot: () async => const CloudSnapshot(
               connected: true,
               files: <AlipanFile>[],
@@ -648,12 +712,14 @@ void main() {
           ),
         ),
       );
+      await tester.pump();
       await tester.pumpAndSettle();
 
       expect(
         find.textContaining('no encrypted package to upload'),
-        findsOneWidget,
+        findsNothing,
       );
+      expect(find.byKey(const Key('cloud-include-bundle')), findsNothing);
     });
   });
 
@@ -724,6 +790,8 @@ void main() {
       await tester.pumpWidget(
         _app(
           CloudPage(
+            photoSync: _FakeSync(),
+            photoRestore: _EmptyRestore(),
             loadSnapshot: () async => CloudSnapshot(
               connected: true,
               files: <AlipanFile>[

@@ -8,13 +8,7 @@ import 'dart:io';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show Int64List;
-import 'package:flutter/services.dart'
-    show
-        Clipboard,
-        ClipboardData,
-        MethodChannel,
-        PlatformException,
-        MissingPluginException;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -60,21 +54,12 @@ Future<bool?> runExportWithTempCleanup({
     tmpPath = await exportTempFile();
     return await saveFile(tmpPath);
   } finally {
-    final tmp = tmpPath;
-    if (tmp != null && tmp.isNotEmpty) {
-      try {
-        final f = File(tmp);
-        if (f.existsSync()) f.deleteSync();
-      } catch (_) {}
-    }
+    await cleanupTempFile(tmpPath);
   }
 }
 
 const int _photoMiB = 1024 * 1024;
 const int _photoImportReserveBytes = 8 * _photoMiB + 32 * _photoMiB;
-const MethodChannel _photoPlatformChannel = MethodChannel(
-  'com.cxincx.rstar_flutter/platform',
-);
 
 /// 导入前所需空间（仅 `photos/**` 解压字节 + 8 MiB 峰值 + 32 MiB 余量）。
 @visibleForTesting
@@ -277,17 +262,12 @@ bool _isPhotoErrorCode(Object error, String code) =>
     errorText(error).contains('PHOTO_EXPORT_ERR:$code');
 
 Future<bool?> _saveFileAsTriState(String srcPath, String name) async {
-  try {
-    return await _photoPlatformChannel.invokeMethod<bool>(
-          'saveFileAs',
-          <String, Object?>{'srcPath': srcPath, 'name': name},
-        ) ??
-        false;
-  } on PlatformException {
-    return null;
-  } on MissingPluginException {
-    return null;
-  }
+  final result = await PlatformChannel.saveFileAsResult(srcPath, name);
+  return switch (result) {
+    SaveFileAsResult.saved => true,
+    SaveFileAsResult.cancelled => false,
+    SaveFileAsResult.failed => null,
+  };
 }
 
 /// 导入导出页依赖；生产默认走真实 bridge/平台通道，测试可替换单点回调。

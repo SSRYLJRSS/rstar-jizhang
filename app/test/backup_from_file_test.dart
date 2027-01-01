@@ -12,6 +12,8 @@ import 'package:rstar_flutter/src/pages/backup_page.dart';
 import 'package:rstar_flutter/src/platform/channel.dart';
 import 'package:rstar_flutter/src/rust/api.dart';
 
+import 'support/storage_space_test_support.dart';
+
 const String _invalidText = 'The selected file is not a recognized backup';
 
 Widget _app(Widget home) => MaterialApp(
@@ -62,6 +64,9 @@ Future<void> _tapRestoreFromFile(WidgetTester tester) async {
 }
 
 void main() {
+  setUp(installGenerousStorageFreeBytes);
+  tearDown(removeStorageFreeBytesMock);
+
   test('扩展名分流：.rstar / .db 大小写不敏感，其余不可识别', () {
     expect(pickedBackupKind('/tmp/picked-1-0.rstar'), PickedBackupKind.rstar);
     expect(pickedBackupKind('/tmp/picked-1-0.RSTAR'), PickedBackupKind.rstar);

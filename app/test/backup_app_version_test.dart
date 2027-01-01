@@ -39,6 +39,19 @@ class _FakeVersionApi implements RustLibApi {
             ),
           );
     }
+    if (invocation.memberName == #crateApiEstimateRstarBackup) {
+      return Future<RstarBackupEstimateDto>.value(
+        const RstarBackupEstimateDto(
+          dbBytes: 1,
+          photoBytes: 0,
+          rulesBytes: 0,
+          photoCount: 0,
+          estimatedPackageBytes: 1,
+          scratchBytes: 0,
+          requiredFreeBytes: 1,
+        ),
+      );
+    }
     if (invocation.memberName == #crateApiGetConfig) {
       return Future<String>.value('');
     }
@@ -60,10 +73,12 @@ void main() {
     api = _FakeVersionApi();
     RustLib.initMock(api: api);
     BackupService.debugAppVersion = null;
+    BackupService.debugStorageFreeBytes = (_) async => 1 << 40;
   });
 
   tearDown(() async {
     BackupService.debugAppVersion = null;
+    BackupService.debugStorageFreeBytes = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_platformChannel, null);
     RustLib.dispose();

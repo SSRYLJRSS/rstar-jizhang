@@ -1,7 +1,8 @@
-// 冻结区块：上传设置（自动上传 / 节奏 / 云端保留 / 包含加密包）。
+// 冻结区块：上传设置（自动上传 / 节奏 / 云端保留）。
 //
-// 写入键：`alipan_auto` / `alipan_upload_mode` / `alipan_keep` /
-// `cloud_include_bundle`；布局重排时只换外层，行为不变。
+// 写入键：`alipan_auto` / `alipan_upload_mode` / `alipan_keep`；布局重排时
+// 只换外层，行为不变。`cloud_include_bundle` 与旧分池提示不再有 UI 入口，
+// 但构造参数/配置键保留兼容旧调用方。
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -9,7 +10,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../design/components/app_card.dart';
 import '../../design/components/grouped_list_tile.dart';
 import '../../design/tokens.dart';
-import '../../format.dart';
 import '../../l10n.dart';
 
 /// 上传设置卡。
@@ -68,11 +68,6 @@ class UploadSettingsCard extends StatelessWidget {
     final s = stringsOf(context);
     final theme = Theme.of(context);
     final neutral = theme.colorScheme.onSurfaceVariant;
-    final bundleHint = !hasPassword
-        ? s.cloudIncludeBundleSkip
-        : latestBundleMs > 0
-        ? s.cloudLatestBundleAt(localMmddHhmm(latestBundleMs))
-        : s.cloudIncludeBundleHint;
     return AppCard(
       padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
       child: Column(
@@ -104,7 +99,6 @@ class UploadSettingsCard extends StatelessWidget {
             icon: Icons.inventory_2_outlined,
             iconColor: neutral,
             title: s.backupCloudKeep,
-            subtitle: s.cloudKeepSplitHint,
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
@@ -116,18 +110,6 @@ class UploadSettingsCard extends StatelessWidget {
               ],
             ),
             onTap: enabled ? onPickKeep : null,
-          ),
-          _divider(context),
-          GroupedListTile(
-            icon: Icons.lock_outline,
-            iconColor: neutral,
-            title: s.cloudIncludeBundle,
-            subtitle: bundleHint,
-            trailing: Switch(
-              key: const Key('cloud-include-bundle'),
-              value: includeBundle,
-              onChanged: enabled ? onIncludeBundleChanged : null,
-            ),
           ),
         ],
       ),

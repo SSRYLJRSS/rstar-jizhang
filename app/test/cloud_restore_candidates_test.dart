@@ -67,6 +67,10 @@ class _FakeCandidateSource implements CloudRestoreSource {
     String destPath, {
     int startAt = 0,
   }) async {}
+
+  @override
+  Future<CloudFile?> uploadMeta(String ledgerBaseName, String content) async =>
+      null;
 }
 
 String _metaJson(String ledgerName, {int details = 3, int photos = 2}) =>

@@ -14,6 +14,7 @@ import 'package:rstar_flutter/src/rust/api.dart';
 import 'package:rstar_flutter/src/rust/frb_generated.dart';
 
 import 'support/network_gate_test_support.dart';
+import 'support/storage_space_test_support.dart';
 
 const MethodChannel _pathProviderChannel = MethodChannel(
   'plugins.flutter.io/path_provider',
@@ -142,6 +143,7 @@ void main() {
   late Future<String> Function() previousDirProvider;
 
   setUpAll(() async {
+    installGenerousStorageFreeBytes();
     root = await Directory.systemTemp.createTemp('rstar-cloud-confirm-');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_pathProviderChannel, (call) async {
@@ -156,6 +158,7 @@ void main() {
   });
 
   tearDownAll(() async {
+    removeStorageFreeBytesMock();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_pathProviderChannel, null);
     if (await root.exists()) await root.delete(recursive: true);

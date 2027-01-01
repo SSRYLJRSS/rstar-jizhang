@@ -5,6 +5,10 @@
   ADR-0042（整组恢复日志）、ADR-0027（显式时间区间）
 - 方案：`plan-alipan-photo-v3-2026-12-11.md`（批次 1 只做本地索引、显式删除日志、
   epoch 与 Rust 窄接口；不上传、不改 Flutter UI）
+- 修订注记（2027-01-01，B1b2）：旧 `.db` 云恢复准备阶段若缺 meta，一次性调用
+  `create_ledger_meta` 生成并上传 `R星记账备份/meta/<base>.meta.json`；已有 meta
+  （含损坏）绝不覆盖，生成/上传失败回退缺 meta 警告路径；写盘前按 meta 锁定
+  manifest 或保守按远端照片总量做空间预检。meta 仍不进备份列表与 prune 计数。
 
 ## 背景
 

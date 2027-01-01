@@ -64,6 +64,7 @@ class AlipanCloud implements PhotoCloud, CloudRestoreSource {
   final _ThrottledTransport _transport;
   String? _rootFolderId;
   String? _photosFolderId;
+  String? _metaFolderId;
 
   Future<String> _root() async {
     await _guardCloudNetwork();
@@ -224,6 +225,44 @@ class AlipanCloud implements PhotoCloud, CloudRestoreSource {
         // 临时文件清理失败不影响结果。
       }
     }
+  }
+
+  @override
+  Future<CloudFile?> uploadMeta(String ledgerBaseName, String content) async {
+    try {
+      final folder = await _ensureMetaFolder();
+      return await writeText(
+        folderId: folder,
+        name: '$ledgerBaseName.meta.json',
+        content: content,
+      );
+    } catch (e) {
+      throw _mapError(e, '上传 meta 失败：$ledgerBaseName');
+    }
+  }
+
+  Future<String> _ensureMetaFolder() async {
+    final cached = _metaFolderId;
+    if (cached != null) return cached;
+    await _guardCloudNetwork();
+    final root = await _root();
+    const folderName = 'meta';
+    final path = '/$kAlipanFolderName/$folderName';
+    final got = await AlipanClient.getByPath(
+      path,
+      transport: _transport,
+      token: _tokenValue,
+      drive: _driveValue,
+    );
+    if (got != null && got.isFolder) return _metaFolderId = got.fileId;
+    final id = await AlipanClient.ensureSubfolder(
+      parentId: root,
+      name: folderName,
+      transport: _transport,
+      token: _tokenValue,
+      drive: _driveValue,
+    );
+    return _metaFolderId = id;
   }
 
   @override

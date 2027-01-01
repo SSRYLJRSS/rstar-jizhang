@@ -509,6 +509,32 @@ class MainActivity : FlutterActivity() {
                         result.success(
                             BackupPasswordStore.clearPassword(applicationContext)
                         )
+                    // 多槽位凭据：备份密码/阿里云盘 token/WebDAV，未知槽返回错误不崩溃。
+                    "secretStatus" -> {
+                        val slot = call.argument<String>("slot") ?: ""
+                        result.success(
+                            SecureSecretStore.status(applicationContext, slot)
+                        )
+                    }
+                    "secretGet" -> {
+                        val slot = call.argument<String>("slot") ?: ""
+                        result.success(
+                            SecureSecretStore.get(applicationContext, slot)
+                        )
+                    }
+                    "secretSet" -> {
+                        val slot = call.argument<String>("slot") ?: ""
+                        val value = call.argument<String>("value") ?: ""
+                        result.success(
+                            SecureSecretStore.set(applicationContext, slot, value)
+                        )
+                    }
+                    "secretClear" -> {
+                        val slot = call.argument<String>("slot") ?: ""
+                        result.success(
+                            SecureSecretStore.clear(applicationContext, slot)
+                        )
+                    }
                     // DevBridge Card 1：开发者真机采样通道（默认关、不持久化）。
                     "devCaptureStatus" ->
                         result.success(DevCaptureBridge.status(applicationContext))

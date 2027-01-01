@@ -23,6 +23,8 @@ class _FakeRestoreSource implements CloudRestoreSource {
   final Map<String, _FakeFile> byName = <String, _FakeFile>{};
   final List<(String, int)> downloadStarts = <(String, int)>[];
   final Map<String, int> failOnceAfterBytes = <String, int>{};
+  final List<(String, String)> uploadedMetas = <(String, String)>[];
+  Future<CloudFile?> Function(String base, String content)? uploadMetaHandler;
   int _seq = 0;
 
   CloudFile add(String name, List<int> bytes) {
@@ -93,6 +95,13 @@ class _FakeRestoreSource implements CloudRestoreSource {
     final stored = byName[file.name];
     return stored == null ? null : utf8.decode(stored.bytes);
   }
+
+  @override
+  Future<CloudFile?> uploadMeta(String ledgerBaseName, String content) async {
+    uploadedMetas.add((ledgerBaseName, content));
+    final handler = uploadMetaHandler;
+    return handler == null ? null : handler(ledgerBaseName, content);
+  }
 }
 
 class _FakeBridge implements LedgerRestoreBridge {
@@ -105,6 +114,14 @@ class _FakeBridge implements LedgerRestoreBridge {
   int scanCalls = 0;
   int metaCalls = 0;
   int commitCalls = 0;
+  final List<({String dbPath, String photoRoot, int manifestVersion})>
+  buildMetaCalls = <({String dbPath, String photoRoot, int manifestVersion})>[];
+  Future<String> Function({
+    required String dbPath,
+    required String photoRoot,
+    required int manifestVersion,
+  })?
+  buildMetaJsonHandler;
   String? lastDbPath;
   String? lastPhotosDir;
   bool? lastAllowMissing;
@@ -129,6 +146,26 @@ class _FakeBridge implements LedgerRestoreBridge {
     return LedgerMetaScan(
       ledgerSha256: ledgerSha256,
       keySetSha256: keySetSha256Override ?? snapshot.keySetSha256,
+    );
+  }
+
+  @override
+  Future<String> buildMetaJson({
+    required String dbPath,
+    required String photoRoot,
+    required int manifestVersion,
+  }) async {
+    buildMetaCalls.add((
+      dbPath: dbPath,
+      photoRoot: photoRoot,
+      manifestVersion: manifestVersion,
+    ));
+    final handler = buildMetaJsonHandler;
+    if (handler == null) throw UnimplementedError('fake buildMetaJson');
+    return handler(
+      dbPath: dbPath,
+      photoRoot: photoRoot,
+      manifestVersion: manifestVersion,
     );
   }
 
@@ -204,6 +241,10 @@ class _NetworkDisabledSource implements CloudRestoreSource {
 
   @override
   Future<String?> readCloudText(CloudFile file) => inner.readCloudText(file);
+
+  @override
+  Future<CloudFile?> uploadMeta(String ledgerBaseName, String content) =>
+      inner.uploadMeta(ledgerBaseName, content);
 }
 
 void main() {
@@ -300,6 +341,7 @@ void main() {
       store: store,
       stagingRoot: Directory('${temp.path}/staging'),
       wait: (_) async {},
+      freeBytes: (_) async => 1 << 40,
     );
     // 默认成功场景的数据；单个用例可覆盖。
     source.add(
@@ -544,6 +586,7 @@ void main() {
       store: store,
       stagingRoot: Directory('${temp.path}/staging-nd'),
       wait: (_) async {},
+      freeBytes: (_) async => 1 << 40,
     );
 
     await expectLater(
@@ -558,5 +601,192 @@ void main() {
     );
     expect(failing.downloadCalls, 1, reason: '总开关关闭不是瞬时故障，不重试');
     expect(bridge.commitCalls, 0);
+  });
+
+  String validMetaContent({int manifestVersion = 1}) => metaJson(
+    ledgerName: 'rstar-2026.db',
+    ledgerSha: sha256Hex(utf8.encode('ledger-bytes')),
+    keySet: photoKeySetSha256(<String>[key]),
+    manifestVersion: manifestVersion,
+  );
+
+  test('旧 .db 缺 meta：一次性回填上传并清理暂存副本，候选列表不变', () async {
+    source.byName.remove('rstar-2026.meta.json');
+    final content = validMetaContent();
+    source.uploadMetaHandler = (base, text) async {
+      expect(base, 'rstar-2026');
+      expect(text, content);
+      return source.add('$base.meta.json', utf8.encode(text));
+    };
+    bridge.buildMetaJsonHandler =
+        ({
+          required dbPath,
+          required photoRoot,
+          required manifestVersion,
+        }) async {
+          expect(
+            dbPath.replaceAll('\\', '/'),
+            endsWith('/backfill/rstar-2026.db'),
+          );
+          expect(photoRoot.replaceAll('\\', '/'), endsWith('/scan'));
+          expect(manifestVersion, 1);
+          return content;
+        };
+
+    final preview = await service.prepare(source.get('rstar-2026.db')!);
+
+    expect(preview.metaMissing, isFalse);
+    expect(preview.meta, isNotNull);
+    expect(preview.metaFile?.name, 'rstar-2026.meta.json');
+    expect(preview.warnings, isEmpty);
+    expect(preview.detailCount, 3);
+    expect(preview.amountSumCents, 12345);
+    expect(source.uploadedMetas, hasLength(1));
+    expect(bridge.buildMetaCalls, hasLength(1));
+    expect(await Directory('${preview.stagingDir}/backfill').exists(), isFalse);
+    expect(File('${preview.stagingDir}/db.sqlite').existsSync(), isTrue);
+    expect(
+      (await source.listBackupFiles()).map((f) => f.name).toList(),
+      <String>['rstar-2026.db'],
+    );
+  });
+
+  test('已有 meta（正常或损坏）绝不回填覆盖', () async {
+    source.uploadMetaHandler = (_, _) async => throw StateError('不应上传');
+    bridge.buildMetaJsonHandler = ({
+      required dbPath,
+      required photoRoot,
+      required manifestVersion,
+    }) async => throw StateError('不应生成');
+    final ok = await service.prepare(source.get('rstar-2026.db')!);
+    expect(ok.metaMissing, isFalse);
+    expect(source.uploadedMetas, isEmpty);
+    expect(bridge.buildMetaCalls, isEmpty);
+
+    source.byName['rstar-2026.meta.json'] = _FakeFile(
+      source.get('rstar-2026.meta.json')!,
+      utf8.encode('not-a-valid-meta'),
+    );
+    final bad = await service.prepare(source.get('rstar-2026.db')!);
+    expect(bad.metaMissing, isTrue);
+    expect(bad.meta, isNull);
+    expect(bad.warnings, contains('meta 无法解析：仅按无 meta 处理'));
+    expect(bad.warnings.any((w) => w.contains('缺少 meta')), isTrue);
+    expect(source.uploadedMetas, isEmpty);
+    expect(bridge.buildMetaCalls, isEmpty);
+  });
+
+  test('回填生成/上传失败回退缺 meta 警告路径，并清理临时目录', () async {
+    source.byName.remove('rstar-2026.meta.json');
+    bridge.buildMetaJsonHandler = ({
+      required dbPath,
+      required photoRoot,
+      required manifestVersion,
+    }) async => throw StateError('rust failed');
+
+    final buildFailed = await service.prepare(source.get('rstar-2026.db')!);
+    expect(buildFailed.metaMissing, isTrue);
+    expect(buildFailed.warnings.any((w) => w.contains('缺少 meta')), isTrue);
+    expect(source.uploadedMetas, isEmpty);
+    expect(
+      await Directory('${buildFailed.stagingDir}/backfill').exists(),
+      isFalse,
+    );
+
+    bridge.buildMetaJsonHandler = ({
+      required dbPath,
+      required photoRoot,
+      required manifestVersion,
+    }) async => validMetaContent();
+    source.uploadMetaHandler = (_, _) async =>
+        throw StateError('upload failed');
+    final uploadFailed = await service.prepare(source.get('rstar-2026.db')!);
+    expect(uploadFailed.metaMissing, isTrue);
+    expect(uploadFailed.meta, isNull);
+    expect(uploadFailed.warnings.any((w) => w.contains('缺少 meta')), isTrue);
+    expect(source.uploadedMetas, hasLength(1));
+    expect(
+      await Directory('${uploadFailed.stagingDir}/backfill').exists(),
+      isFalse,
+    );
+    expect(File('${uploadFailed.stagingDir}/db.sqlite').existsSync(), isTrue);
+  });
+
+  test('空间预检在下载前：不足/查询失败拒绝，恰好足够通过', () async {
+    final ledger = source.get('rstar-2026.db')!;
+    final required = ledger.size + photoBytes.length;
+    Future<LedgerRestorePreview> prepareWithFree(int? free) {
+      final svc = LedgerRestoreService(
+        source: source,
+        bridge: bridge,
+        store: store,
+        stagingRoot: Directory('${temp.path}/staging-preflight'),
+        wait: (_) async {},
+        freeBytes: (_) async => free,
+      );
+      return svc.prepare(ledger);
+    }
+
+    await expectLater(
+      prepareWithFree(required - 1),
+      throwsA(
+        isA<InsufficientStorageException>()
+            .having((e) => e.requiredBytes, 'required', required)
+            .having((e) => e.availableBytes, 'available', required - 1),
+      ),
+    );
+    expect(source.downloadStarts, isEmpty);
+    await expectLater(
+      prepareWithFree(null),
+      throwsA(
+        isA<InsufficientStorageException>().having(
+          (e) => e.availableBytes,
+          'available',
+          isNull,
+        ),
+      ),
+    );
+    expect(source.downloadStarts, isEmpty);
+
+    final ok = await prepareWithFree(required);
+    expect(ok.metaMissing, isFalse);
+    expect(source.downloadStarts.map((e) => e.$1).toList(), <String>[
+      'rstar-2026.db',
+      remoteName,
+    ]);
+  });
+
+  test('无 meta 预检保守按远端照片求和，不因 manifest 漏算', () async {
+    final ledger = source.get('rstar-2026.db')!;
+    source.byName.remove('rstar-2026.meta.json');
+    final extra = source.add(
+      photoRemoteNameForKey('book_1/extra.jpg'),
+      List<int>.filled(100, 1),
+    );
+    final remoteBytes = (await source.listPhotoFiles()).fold<int>(
+      0,
+      (sum, file) => sum + file.size,
+    );
+    expect(remoteBytes, greaterThan(photoBytes.length + extra.size - 1));
+    final required = ledger.size + remoteBytes;
+    Future<LedgerRestorePreview> prepareWithFree(int? free) {
+      final svc = LedgerRestoreService(
+        source: source,
+        bridge: bridge,
+        store: store,
+        stagingRoot: Directory('${temp.path}/staging-preflight-nometa'),
+        wait: (_) async {},
+        freeBytes: (_) async => free,
+      );
+      return svc.prepare(ledger);
+    }
+
+    await expectLater(
+      prepareWithFree(ledger.size + photoBytes.length),
+      throwsA(isA<InsufficientStorageException>()),
+    );
+    expect(source.downloadStarts, isEmpty);
+    final ok = await prepareWithFree(required);
+    expect(ok.metaMissing, isTrue);
   });
 }

@@ -5,6 +5,7 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -18,6 +19,7 @@ import 'format.dart';
 import 'l10n.dart';
 import 'migration_preview_dialog.dart';
 import 'photo_store.dart';
+import 'platform/storage_space.dart';
 import 'rust/api.dart';
 
 /// 拼接 v3/v4 规则预检摘要行：l10n 静态标签 + 参数，不在文案值里放占位符。
@@ -75,8 +77,21 @@ Future<RstarRestoreOutcome> commitRstarRestoreFromPath({
   bool? encryptedHint,
   bool cloudPasswordHint = false,
   Future<void> Function()? afterCommit,
+  StorageFreeBytesFn? freeBytes,
 }) async {
   final s = stringsOf(context);
+  try {
+    final file = File(path);
+    if (file.existsSync()) {
+      await ensureStorageSpace(
+        path: path,
+        requiredBytes: file.lengthSync(),
+        freeBytes: freeBytes,
+      );
+    }
+  } catch (e) {
+    return RstarRestoreOutcome(committed: false, error: userError(e, s));
+  }
   bool encrypted;
   try {
     encrypted = encryptedHint ?? await rstarPackageEncrypted(path: path);

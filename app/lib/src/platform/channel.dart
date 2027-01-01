@@ -6,6 +6,7 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, kIsWeb, visibleForTesting;
@@ -23,6 +24,32 @@ enum PlatformActionResult {
 
   /// 联网总开关关闭或未就绪，未调用原生。
   networkDisabled,
+}
+
+/// SAF 另存三态结果：成功 / 用户取消 / 平台失败。
+enum SaveFileAsResult {
+  /// 已写入用户所选位置。
+  saved,
+
+  /// 用户取消选择。
+  cancelled,
+
+  /// 平台异常或通道不可用。
+  failed,
+}
+
+/// 删除备份/恢复/导出过程中产生的临时文件（取消、失败、完成后均调用）。
+///
+/// 共享实现：路径为空或文件不存在直接忽略；清理失败不抛出。
+Future<void> cleanupTempFile(String? path) async {
+  if (path == null || path.isEmpty) return;
+  try {
+    final file = File(path);
+    // 同步删：界面收尾后调用方常立即检查临时文件是否已清掉。
+    if (file.existsSync()) file.deleteSync();
+  } catch (_) {
+    // 清理失败不影响主流程。
+  }
 }
 
 /// SAF 选文件结果：`path != null` 成功；`cancelled` 用户取消；否则带错误码。
@@ -886,6 +913,67 @@ class PlatformChannel {
     }
   }
 
+  /// 查询多槽位凭据存储状态：`has` = 可解密；`error` 非空 = 该槽不可用。
+  static Future<({bool has, String error})> secretStatus(String slot) async {
+    if (!_nativeAvailable) return (has: false, error: 'unavailable');
+    try {
+      final raw = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'secretStatus',
+        <String, Object?>{'slot': slot},
+      );
+      return (has: raw?['has'] == true, error: raw?['error']?.toString() ?? '');
+    } on PlatformException catch (e) {
+      return (has: false, error: e.code.isEmpty ? 'unavailable' : e.code);
+    } on MissingPluginException {
+      return (has: false, error: 'unavailable');
+    }
+  }
+
+  /// 读取指定槽位明文；不存在/失败返回 null。
+  static Future<String?> secretGet(String slot) async {
+    if (!_nativeAvailable) return null;
+    try {
+      return await _channel.invokeMethod<String>('secretGet', <String, Object?>{
+        'slot': slot,
+      });
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// 保存/覆盖指定槽位的值（原生 Keystore 加密后存独立 SharedPreferences）。
+  static Future<bool> secretSet(String slot, String value) async {
+    if (!_nativeAvailable) return false;
+    try {
+      return await _channel.invokeMethod<bool>('secretSet', <String, Object?>{
+            'slot': slot,
+            'value': value,
+          }) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// 只清除指定槽位（未知槽位原生返回 false）。
+  static Future<bool> secretClear(String slot) async {
+    if (!_nativeAvailable) return false;
+    try {
+      return await _channel.invokeMethod<bool>('secretClear', <String, Object?>{
+            'slot': slot,
+          }) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   /// 同步多条本地提醒（先撤销旧列表，再按新列表挂起）。
   static Future<bool> syncReminders(List<ScheduledReminder> items) async {
     try {
@@ -942,19 +1030,33 @@ class PlatformChannel {
     }
   }
 
-  /// 让用户选另存为位置并写入 [srcPath] 的内容；成功返回 true。
-  static Future<bool> saveFileAs(String srcPath, String name) async {
+  /// 让用户选另存为位置并写入 [srcPath] 的内容；三态区分成功/取消/失败。
+  ///
+  /// 原生旧协议返回 bool：`true` = saved，`false`/null = cancelled；
+  /// `PlatformException`/`MissingPluginException` = failed。
+  static Future<SaveFileAsResult> saveFileAsResult(
+    String srcPath,
+    String name,
+  ) async {
     try {
-      return await _channel.invokeMethod<bool>('saveFileAs', <String, Object?>{
-            'srcPath': srcPath,
-            'name': name,
-          }) ??
-          false;
+      final ok = await _channel.invokeMethod<bool>(
+        'saveFileAs',
+        <String, Object?>{'srcPath': srcPath, 'name': name},
+      );
+      return ok == true ? SaveFileAsResult.saved : SaveFileAsResult.cancelled;
     } on PlatformException {
-      return false;
+      return SaveFileAsResult.failed;
     } on MissingPluginException {
-      return false;
+      return SaveFileAsResult.failed;
     }
+  }
+
+  /// 让用户选另存为位置并写入 [srcPath] 的内容；成功返回 true。
+  ///
+  /// 保留旧 bool 签名兼容既有调用方；内部委托 [saveFileAsResult]。
+  static Future<bool> saveFileAs(String srcPath, String name) async {
+    final result = await saveFileAsResult(srcPath, name);
+    return result == SaveFileAsResult.saved;
   }
 
   /// 让无障碍服务弹出自动记账确认面板（服务未启用时静默）。

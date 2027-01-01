@@ -5736,6 +5736,9 @@ abstract class RstarStrings {
   /// SAF 另存备份失败提示。
   String get backupSaveFailed;
 
+  /// 备份/恢复写盘前存储空间不足提示。
+  String get storageSpaceInsufficient;
+
   /// 自动记账目标账本已软删横幅（A07）。
   String get autoTargetBookDeletedBanner;
 
@@ -8533,7 +8536,7 @@ class RstarStringsZh extends RstarStrings {
   String get backupCloudUploadDaily => '每日一次';
   @override
   String get backupCloudAutoHint =>
-      '按下面的节奏自动上传备份包（.rstar）到云端 v5/；已设置备份密码时自动加密，未设置密码时跳过自动上传。';
+      '按下面的节奏自动上传备份包（.rstar）到云端 v5/；已设置备份密码时自动加密，未设置密码时以明文上传。';
   @override
   String get exportCsvTitle => '导出 CSV';
   @override
@@ -11591,6 +11594,8 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get backupSaveFailed => '另存备份失败，请重试';
   @override
+  String get storageSpaceInsufficient => '存储空间不足，无法完成备份或恢复，请清理后重试';
+  @override
   String get autoTargetBookDeletedBanner => '当前默认入账账本已被删除，请在重新选择前暂停自动记账入库';
   @override
   String get autoTargetBookReselect => '重新选择账本';
@@ -14378,7 +14383,8 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get backupCloudAutoHint =>
       'Uploads backup packages (.rstar) to v5/ in the cloud on the cadence '
-      'below; encrypted when a backup password is set, skipped otherwise.';
+      'below; encrypted when a backup password is set, uploaded in plaintext '
+      'otherwise.';
   @override
   String get exportCsvTitle => 'Export CSV';
   @override
@@ -17792,6 +17798,9 @@ class RstarStringsEn extends RstarStrings {
   String get backupRestoreCancelled => 'Restore cancelled';
   @override
   String get backupSaveFailed => 'Failed to save backup; please retry';
+  @override
+  String get storageSpaceInsufficient =>
+      'Not enough storage space to finish the backup or restore. Free up space and try again.';
   @override
   String get autoTargetBookDeletedBanner =>
       'The default target book has been deleted; select a new book to resume auto bookkeeping writes';

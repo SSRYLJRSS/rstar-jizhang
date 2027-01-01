@@ -22,6 +22,7 @@ import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import '../network_gate.dart';
 import '../platform/channel.dart';
 import '../rust/api.dart';
+import 'secure_secret_store.dart';
 
 /// 配置键。
 const String kAlipanClientId = 'alipan_client_id';
@@ -271,6 +272,10 @@ class AlipanClient {
   @visibleForTesting
   static Future<void> Function(String key, String value)? debugWriteOverride;
 
+  /// 测试注入的内存槽位表（替代 Keystore；null = 用生产 `SecureSecrets`）。
+  @visibleForTesting
+  static Map<String, String>? debugSecrets;
+
   /// 并发刷新单飞 Future（同一时刻只允许一次 refresh_token 交换）。
   static Future<String>? _refreshInFlight;
 
@@ -301,6 +306,7 @@ class AlipanClient {
     debugTransport = null;
     debugNowMs = null;
     debugWriteOverride = null;
+    debugSecrets = null;
     _refreshInFlight = null;
   }
 
@@ -371,8 +377,14 @@ class AlipanClient {
   /// 退出账号（保留偏好与 client_id，清登录信息与云状态键）。
   ///
   /// 偏好（`alipan_auto` / `alipan_keep` / `alipan_upload_mode` / 加密包开关）
-  /// 不是登录信息，重新登录后继续生效。
+  /// 不是登录信息，重新登录后继续生效。只清 `alipan_token` 槽，不碰备份密码与
+  /// WebDAV 槽位。
   static Future<void> disconnect() async {
+    try {
+      await _secretStore().clear(SecureSecretSlots.alipanToken);
+    } catch (_) {
+      // 槽位清除失败仍继续清 SQLite 旧键；读取优先看槽，残留密文会在下次登录覆盖。
+    }
     for (final k in <String>[
       kAlipanTokenBundle,
       kAlipanAccessToken,
@@ -539,24 +551,59 @@ class AlipanClient {
     return t;
   }
 
-  /// 读取 token 包；新单键优先，旧分键只读回退（兼容升级前的登录态）。
-  static Future<_AlipanTokens> _readTokens() async {
+  /// 旧 SQLite token 键（迁移与写入校验完成后才清）。
+  static const List<String> _legacyTokenKeys = <String>[
+    kAlipanTokenBundle,
+    kAlipanAccessToken,
+    kAlipanRefreshToken,
+    kAlipanExpiresMs,
+    kAlipanNeedsReauth,
+  ];
+
+  static SecureSecretStore _secretStore() {
+    final debug = debugSecrets;
+    if (debug != null) return _DebugSecretStore(debug);
+    return SecureSecrets.store;
+  }
+
+  static String _encodeTokens(_AlipanTokens tokens) =>
+      jsonEncode(<String, dynamic>{
+        'access': tokens.access,
+        'refresh': tokens.refresh,
+        'expires_ms': tokens.expiresMs,
+        'needs_reauth': tokens.needsReauth,
+      });
+
+  static _AlipanTokens? _parseTokens(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        final map = Map<String, dynamic>.from(decoded);
+        return _AlipanTokens(
+          access: (map['access'] ?? '').toString(),
+          refresh: (map['refresh'] ?? '').toString(),
+          expiresMs: int.tryParse('${map['expires_ms'] ?? 0}') ?? 0,
+          needsReauth: map['needs_reauth'] == true,
+        );
+      }
+    } catch (_) {
+      // 损坏的包按缺失处理；旧键回退路径仍可用。
+    }
+    return null;
+  }
+
+  static bool _sameTokens(_AlipanTokens a, _AlipanTokens b) =>
+      a.access == b.access &&
+      a.refresh == b.refresh &&
+      a.expiresMs == b.expiresMs &&
+      a.needsReauth == b.needsReauth;
+
+  /// 读取旧版 SQLite token（单键优先，旧分键只读回退）。
+  static Future<_AlipanTokens> _readLegacyTokens() async {
     final raw = await _get(kAlipanTokenBundle);
     if (raw.isNotEmpty) {
-      try {
-        final decoded = jsonDecode(raw);
-        if (decoded is Map) {
-          final map = Map<String, dynamic>.from(decoded);
-          return _AlipanTokens(
-            access: (map['access'] ?? '').toString(),
-            refresh: (map['refresh'] ?? '').toString(),
-            expiresMs: int.tryParse('${map['expires_ms'] ?? 0}') ?? 0,
-            needsReauth: map['needs_reauth'] == true,
-          );
-        }
-      } catch (_) {
-        // 损坏的包按旧分键回退；下一次成功刷新会覆盖。
-      }
+      final parsed = _parseTokens(raw);
+      if (parsed != null) return parsed;
     }
     return _AlipanTokens(
       access: await _get(kAlipanAccessToken),
@@ -566,17 +613,122 @@ class AlipanClient {
     );
   }
 
-  /// 单键原子写入：access、refresh、过期时间、needs_reauth 同生共死。
+  static Future<bool> _hasLegacyTokenData() async {
+    for (final key in _legacyTokenKeys) {
+      if ((await _get(key)).isNotEmpty) return true;
+    }
+    return false;
+  }
+
+  /// 两阶段迁移：写 Keystore → 读回比对 → 才删旧 SQLite 键；任一步失败保留旧键。
+  static Future<void> _migrateLegacyTokens(_AlipanTokens legacy) async {
+    final store = _secretStore();
+    final payload = _encodeTokens(legacy);
+    try {
+      final written = await store.set(SecureSecretSlots.alipanToken, payload);
+      if (!written) return;
+      final readback = await store.get(SecureSecretSlots.alipanToken);
+      final parsed = readback == null ? null : _parseTokens(readback);
+      if (parsed == null || !_sameTokens(parsed, legacy)) {
+        // 读回不一致：清掉可能被损坏的新槽，旧键保持不动以便回退读取。
+        try {
+          await store.clear(SecureSecretSlots.alipanToken);
+        } catch (_) {}
+        return;
+      }
+      await _clearLegacyTokenKeys();
+    } catch (_) {
+      // 迁移失败不阻断登录态读取，下一次读仍会重试迁移。
+    }
+  }
+
+  /// 清除旧 SQLite token 键：逐键读回验证为空；任一步失败恢复原值。
+  static Future<void> _clearLegacyTokenKeys() async {
+    final previous = <String, String>{};
+    try {
+      for (final key in _legacyTokenKeys) {
+        previous[key] = await _get(key);
+      }
+      for (final key in _legacyTokenKeys) {
+        await _set(key, '');
+        if ((await _get(key)).isNotEmpty) {
+          throw StateError('legacy token key not cleared: $key');
+        }
+      }
+    } catch (_) {
+      for (final entry in previous.entries) {
+        try {
+          await _set(entry.key, entry.value);
+        } catch (_) {
+          // 恢复旧值尽力而为；旧键即使残留也不影响槽位优先读取。
+        }
+      }
+    }
+  }
+
+  /// 读取 token 包：Keystore 槽优先 → 槽健康且为空时回退旧键并按需迁移。
+  static Future<_AlipanTokens> _readTokens() async {
+    final store = _secretStore();
+    SecureSecretStatus status;
+    try {
+      status = await store.status(SecureSecretSlots.alipanToken);
+    } catch (_) {
+      status = const SecureSecretStatus(
+        has: false,
+        error: kSecureSecretUnavailable,
+      );
+    }
+    if (status.has) {
+      String? raw;
+      try {
+        raw = await store.get(SecureSecretSlots.alipanToken);
+      } catch (_) {
+        raw = null;
+      }
+      final parsed = raw == null ? null : _parseTokens(raw);
+      // 槽位有效时绝不回退覆盖旧数据：解析失败按空 token 处理。
+      return parsed ?? const _AlipanTokens();
+    }
+    final legacy = await _readLegacyTokens();
+    if (status.usable && await _hasLegacyTokenData()) {
+      await _migrateLegacyTokens(legacy);
+    }
+    return legacy;
+  }
+
+  /// 两阶段写入：槽写成功并读回一致后才清旧 SQLite 键；写槽失败回退旧单键包。
   static Future<void> _writeTokens(_AlipanTokens tokens) async {
-    await _set(
-      kAlipanTokenBundle,
-      jsonEncode(<String, dynamic>{
-        'access': tokens.access,
-        'refresh': tokens.refresh,
-        'expires_ms': tokens.expiresMs,
-        'needs_reauth': tokens.needsReauth,
-      }),
-    );
+    final store = _secretStore();
+    final payload = _encodeTokens(tokens);
+    var written = false;
+    try {
+      written = await store.set(SecureSecretSlots.alipanToken, payload);
+    } catch (_) {
+      written = false;
+    }
+    if (!written) {
+      // 清掉可能残留的旧槽值，避免槽优先读把刚写的新 token 盖回旧 token。
+      try {
+        await store.clear(SecureSecretSlots.alipanToken);
+      } catch (_) {}
+      // B1 迁移阶段回退：旧单键包仍可被旧路径与旧版 App 读取，token 不丢。
+      await _set(kAlipanTokenBundle, payload);
+      return;
+    }
+    String? readback;
+    try {
+      readback = await store.get(SecureSecretSlots.alipanToken);
+    } catch (_) {
+      readback = null;
+    }
+    final parsed = readback == null ? null : _parseTokens(readback);
+    if (parsed == null || !_sameTokens(parsed, tokens)) {
+      try {
+        await store.clear(SecureSecretSlots.alipanToken);
+      } catch (_) {}
+      throw AlipanException('登录凭据写入校验失败，请重试');
+    }
+    await _clearLegacyTokenKeys();
   }
 
   static Future<void> _storeToken(Map<String, dynamic> json) async {
@@ -1753,6 +1905,45 @@ class AlipanClient {
 }
 
 /// 生产传输层：复用 `AlipanClient` 的 dart:io 实现。
+/// 测试内存槽位存储：模拟原生多槽隔离（未知槽拒绝、空值不落槽）。
+class _DebugSecretStore implements SecureSecretStore {
+  _DebugSecretStore(this.values);
+
+  final Map<String, String> values;
+
+  @override
+  Future<SecureSecretStatus> status(String slot) async {
+    if (!SecureSecretSlots.all.contains(slot)) {
+      return const SecureSecretStatus(
+        has: false,
+        error: kSecureSecretUnknownSlot,
+      );
+    }
+    final value = values[slot] ?? '';
+    return SecureSecretStatus(has: value.isNotEmpty);
+  }
+
+  @override
+  Future<String?> get(String slot) async {
+    final value = values[slot];
+    return value == null || value.isEmpty ? null : value;
+  }
+
+  @override
+  Future<bool> set(String slot, String value) async {
+    if (!SecureSecretSlots.all.contains(slot) || value.isEmpty) return false;
+    values[slot] = value;
+    return true;
+  }
+
+  @override
+  Future<bool> clear(String slot) async {
+    if (!SecureSecretSlots.all.contains(slot)) return false;
+    values.remove(slot);
+    return true;
+  }
+}
+
 class _HttpAlipanTransport implements AlipanTransport {
   const _HttpAlipanTransport();
 

@@ -70,6 +70,19 @@ class _FakeAutoApi implements RustLibApi {
   @override
   dynamic noSuchMethod(Invocation invocation) {
     final name = invocation.memberName;
+    if (name == #crateApiEstimateRstarBackup) {
+      return Future<RstarBackupEstimateDto>.value(
+        const RstarBackupEstimateDto(
+          dbBytes: 1,
+          photoBytes: 0,
+          rulesBytes: 0,
+          photoCount: 0,
+          estimatedPackageBytes: 1,
+          scratchBytes: 0,
+          requiredFreeBytes: 1,
+        ),
+      );
+    }
     if (name == #crateApiGetConfig) {
       final key = invocation.namedArguments[#key] as String;
       return Future<String>.value(configs[key] ?? '');
@@ -159,9 +172,11 @@ void main() {
     previousStore = BackupPasswords.replaceForTest(
       _FakePasswordStore(statusValue: const BackupPasswordStatus(has: false)),
     );
+    BackupService.debugStorageFreeBytes = (_) async => 1 << 40;
   });
 
   tearDown(() {
+    BackupService.debugStorageFreeBytes = null;
     BackupPasswords.replaceForTest(previousStore);
     replaceOpenerForTest(previousOpener);
     replaceDirectoryProviderForTest(previousDirProvider);

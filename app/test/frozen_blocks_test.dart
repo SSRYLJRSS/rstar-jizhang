@@ -93,7 +93,7 @@ void main() {
     expect(restored?.ledger.fileId, 'db-1');
   });
 
-  testWidgets('上传设置保留自动上传/节奏/保留/包含加密包', (tester) async {
+  testWidgets('上传设置保留自动上传/节奏/保留，隐藏已下线的包含加密包与旧分池提示', (tester) async {
     var auto = false;
     var include = false;
     var modePicked = false;
@@ -117,17 +117,15 @@ void main() {
     );
 
     expect(find.byKey(const Key('cloud-auto-upload')), findsOneWidget);
-    expect(find.byKey(const Key('cloud-include-bundle')), findsOneWidget);
+    expect(find.byKey(const Key('cloud-include-bundle')), findsNothing);
     expect(find.text('每日一次'), findsOneWidget);
-    expect(find.text('数据库快照与加密备份包分别保留'), findsOneWidget);
-    expect(find.textContaining('最新加密包'), findsOneWidget);
+    expect(find.text('数据库快照与加密备份包分别保留'), findsNothing);
+    expect(find.textContaining('最新加密包'), findsNothing);
 
     await tester.tap(find.byKey(const Key('cloud-auto-upload')));
     await tester.pump();
     expect(auto, isFalse);
-    await tester.tap(find.byKey(const Key('cloud-include-bundle')));
-    await tester.pump();
-    expect(include, isTrue);
+    expect(include, isFalse);
     await tester.tap(find.text('每日一次'));
     await tester.pump();
     expect(modePicked, isTrue);

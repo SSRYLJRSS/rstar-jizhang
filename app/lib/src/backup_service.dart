@@ -28,6 +28,7 @@ import 'format.dart';
 import 'l10n.dart';
 import 'network_gate.dart';
 import 'platform/channel.dart';
+import 'platform/storage_space.dart';
 import 'rust/api.dart';
 
 /// 自动备份配置键。
@@ -103,6 +104,19 @@ class BackupService {
 
   static String? _cachedDir;
 
+  /// 测试用：覆盖真实磁盘剩余空间查询（默认走 `PlatformChannel.storageFreeBytes`）。
+  @visibleForTesting
+  static StorageFreeBytesFn? debugStorageFreeBytes;
+
+  static Future<void> _ensureBackupSpace(String path) async {
+    final estimate = await estimateRstarBackup();
+    await ensureStorageSpace(
+      path: path,
+      requiredBytes: estimate.requiredFreeBytes.toInt(),
+      freeBytes: debugStorageFreeBytes ?? PlatformChannel.storageFreeBytes,
+    );
+  }
+
   /// 备份目录（不存在则创建）。
   static Future<String> backupDir() async {
     final cached = _cachedDir;
@@ -155,6 +169,7 @@ class BackupService {
   /// `password == null` 生成 v4 明文包；`password != null` 生成 v3 AES-256 包。
   static Future<RstarBackupDto> createRstarNow({String? password}) async {
     final dir = await backupDir();
+    await _ensureBackupSpace(dir);
     final dto = await createRstarBackup(
       dir: dir,
       password: password,
@@ -191,6 +206,7 @@ class BackupService {
     String? dir,
   }) async {
     final target = dir ?? await backupDir();
+    await _ensureBackupSpace(target);
     final version = appVersion ?? await _resolveAppVersion();
     return createBackup(
       dir: target,
@@ -311,6 +327,12 @@ class BackupService {
     var networkDisabled = false;
     try {
       final temp = await getTemporaryDirectory();
+      final estimate = await estimateRstarBackup();
+      await ensureStorageSpace(
+        path: temp.path,
+        requiredBytes: estimate.requiredFreeBytes.toInt(),
+        freeBytes: debugStorageFreeBytes ?? PlatformChannel.storageFreeBytes,
+      );
       final createdWork = Directory('${temp.path}/rstar-upload-$now');
       work = createdWork;
       await createdWork.create(recursive: true);
@@ -417,7 +439,7 @@ class BackupService {
   /// 按保留份数删除最旧的 `.rstar`；**不删加密包**（owner：手工加密包不被自动清理）。
   ///
   /// 旧 `.db` 不动。加密包因此可能多于 keep；清理只作用于未加密包。
-  /// TODO(backup-revamp B3b): 旧文件没有 auto/manual 标记，贸然清理加密包会误删
+  /// TODO(backup-revamp B3b, plan §5 存量保护/保留清理): 旧文件没有 auto/manual 标记，贸然清理加密包会误删
   /// 用户旧加密备份；留待 B3b 按备份线改造的命名与存量保护规则统一重构。
   static Future<void> _pruneRstar(int keep) async {
     try {

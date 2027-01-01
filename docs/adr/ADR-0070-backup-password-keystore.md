@@ -6,6 +6,15 @@
 - 实施：`app/android/app/src/main/kotlin/com/cxincx/rstar_flutter/BackupPasswordStore.kt`、
   `app/lib/src/platform/channel.dart`、`app/lib/src/cloud/backup_password_store.dart`、
   `app/lib/src/backup_service.dart`、备份/云盘页面；不改 bridge/FRB/DTO
+- 修订注记（2027-01-01，B1b2）：`SecureSecretStore` 扩展为多槽
+  （`backup_password` / `alipan_token` / `webdav_cred`），各槽独立 prefs 与
+  Keystore alias；仅密钥缺失/AEAD 校验失败/永久失效清该槽并返回
+  `keystore_invalid`，瞬时异常保留密文返回 `unavailable`，未知槽返回
+  `unknown_slot`；旧 `BackupPasswordStore` 委托 `backup_password` 槽兼容旧通道。
+  阿里云盘 token 两阶段迁移与写槽失败回退旧键、断开仅清 `alipan_token` 槽；
+  无密码时统一上传管线按明文 `.rstar` 上传而非跳过，旧「包含加密备份包」开关与
+  旧分池提示不再有 UI 入口但保留配置键与参数兼容；备份/上传/写盘前增加空间预检。
+  真机 Keystore 各槽隔离与失效路径仍待授权验收。
 
 ## 背景
 

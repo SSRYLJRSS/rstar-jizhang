@@ -154,6 +154,19 @@ class _FakeConfigApi implements RustLibApi {
   @override
   dynamic noSuchMethod(Invocation invocation) {
     final name = invocation.memberName;
+    if (name == #crateApiEstimateRstarBackup) {
+      return Future<RstarBackupEstimateDto>.value(
+        const RstarBackupEstimateDto(
+          dbBytes: 1,
+          photoBytes: 0,
+          rulesBytes: 0,
+          photoCount: 0,
+          estimatedPackageBytes: 1,
+          scratchBytes: 0,
+          requiredFreeBytes: 1,
+        ),
+      );
+    }
     if (name == #crateApiGetConfig) {
       final key = invocation.namedArguments[#key] as String;
       return Future<String>.value(values[key] ?? '');
@@ -317,9 +330,11 @@ void main() {
     transport = _FakeTransport();
     AlipanClient.debugTransport = transport;
     previousStore = BackupPasswords.replaceForTest(_FakePasswordStore());
+    BackupService.debugStorageFreeBytes = (_) async => 1 << 40;
   });
 
   tearDown(() {
+    BackupService.debugStorageFreeBytes = null;
     BackupPasswords.replaceForTest(previousStore);
     AlipanClient.resetAuthDebugForTest();
     RustLib.dispose();
@@ -424,7 +439,7 @@ void main() {
     expect(leftoverUploadDirs(), isEmpty);
   });
 
-  testWidgets('云盘页切换开关：写入配置 1，再切回 0', (tester) async {
+  testWidgets('云盘页不再渲染已下线的包含加密包开关与旧提示', (tester) async {
     // 卡片在列表下段，默认视口未构建；放大视口让整页布局出来。
     tester.view.physicalSize = const Size(1200, 4000);
     tester.view.devicePixelRatio = 1.0;
@@ -444,19 +459,14 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final toggle = find.byKey(const Key('cloud-include-bundle'));
-    expect(toggle, findsOneWidget);
-
-    await tester.tap(toggle);
-    await tester.pumpAndSettle();
-    expect(configs[kCloudIncludeBundleKey], '1');
-
-    await tester.tap(toggle);
-    await tester.pumpAndSettle();
-    expect(configs[kCloudIncludeBundleKey], '0');
+    expect(find.byKey(const Key('cloud-include-bundle')), findsNothing);
+    expect(configs.containsKey(kCloudIncludeBundleKey), isFalse);
+    final s = RstarStrings.fromTag('zh');
+    expect(find.text(s.cloudIncludeBundleSkip), findsNothing);
+    expect(find.text(s.cloudKeepSplitHint), findsNothing);
   });
 
-  group('上传设置卡「包含加密备份包」', () {
+  group('上传设置卡隐藏已下线的包含加密包/旧分池提示', () {
     UploadSettingsCard card({
       required bool hasPassword,
       required bool includeBundle,
@@ -480,24 +490,16 @@ void main() {
     Widget host(UploadSettingsCard card) =>
         _app(Scaffold(body: SingleChildScrollView(child: card)));
 
-    testWidgets('无密码：明示没有加密包可上传，开关为关', (tester) async {
-      // ADR-0070 要求无密码时「跳过并在 UI 明示」；可操作性由 enabled 决定
-      // （见下一条），与是否有密码无直接关联。
+    testWidgets('无密码/有密码都不再展示开关、旧分池提示与最新加密包时间', (tester) async {
       final s = RstarStrings.fromTag('zh');
       await tester.pumpWidget(
         host(card(hasPassword: false, includeBundle: false, enabled: true)),
       );
+      expect(find.byKey(const Key('cloud-include-bundle')), findsNothing);
+      expect(find.text(s.cloudIncludeBundleSkip), findsNothing);
+      expect(find.text(s.cloudKeepSplitHint), findsNothing);
+      expect(find.text(s.backupCloudAutoHint), findsOneWidget);
 
-      expect(find.text(s.cloudIncludeBundleSkip), findsOneWidget);
-      final sw = tester.widget<Switch>(
-        find.byKey(const Key('cloud-include-bundle')),
-      );
-      expect(sw.value, isFalse);
-    });
-
-    testWidgets('有密码：开关可操作，展示最新加密包时间', (tester) async {
-      final s = RstarStrings.fromTag('zh');
-      var toggled = true;
       await tester.pumpWidget(
         host(
           card(
@@ -505,33 +507,39 @@ void main() {
             includeBundle: true,
             enabled: true,
             latestBundleMs: 1764000000000,
-            onInclude: (value) => toggled = value,
           ),
         ),
       );
-
-      expect(find.text(s.cloudIncludeBundleSkip), findsNothing);
-      expect(find.textContaining(s.cloudLatestBundleAt('')), findsOneWidget);
-      final sw = tester.widget<Switch>(
-        find.byKey(const Key('cloud-include-bundle')),
-      );
-      expect(sw.value, isTrue);
-      expect(sw.onChanged, isNotNull);
-
-      await tester.tap(find.byKey(const Key('cloud-include-bundle')));
-      await tester.pump();
-      expect(toggled, isFalse);
+      expect(find.byKey(const Key('cloud-include-bundle')), findsNothing);
+      expect(find.textContaining(s.cloudLatestBundleAt('')), findsNothing);
+      expect(find.text(s.cloudKeepSplitHint), findsNothing);
     });
 
-    testWidgets('enabled=false：开关不可操作', (tester) async {
+    testWidgets('保留自动上传/节奏/保留操作', (tester) async {
+      var auto = false;
+      var toggled = false;
       await tester.pumpWidget(
-        host(card(hasPassword: true, includeBundle: false, enabled: false)),
+        host(
+          UploadSettingsCard(
+            auto: true,
+            uploadMode: 'daily',
+            keep: 5,
+            includeBundle: false,
+            hasPassword: true,
+            latestBundleMs: 0,
+            enabled: true,
+            onAutoChanged: (value) => auto = value,
+            onPickUploadMode: () {},
+            onPickKeep: () {},
+            onIncludeBundleChanged: (value) => toggled = value,
+          ),
+        ),
       );
-
-      final sw = tester.widget<Switch>(
-        find.byKey(const Key('cloud-include-bundle')),
-      );
-      expect(sw.onChanged, isNull);
+      await tester.tap(find.byKey(const Key('cloud-auto-upload')));
+      await tester.pump();
+      expect(auto, isFalse);
+      expect(toggled, isFalse);
+      expect(find.byKey(const Key('cloud-include-bundle')), findsNothing);
     });
   });
 }

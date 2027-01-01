@@ -4,6 +4,13 @@
 - 背景：需要设备端「数据备份与恢复」「账单导入导出」「阿里云盘备份」。
   约束：AGENTS.md『架构边界』禁止引入任何 Rust 网络框架，也禁止新增 pub 依赖（fl_chart 为唯一例外）；
   `target/` 与交叉编译必须保持稳定。
+- 修订注记（2027-01-01，B1b2）：D3 的 SAF 另存在 Dart 侧区分 `saved/cancelled/failed`
+  三态并共享临时文件清理；D4/D5 的阿里云盘 token 优先存 Keystore `alipan_token` 槽，
+  旧 SQLite 键按两阶段（写槽→读回一致→清旧键）迁移，写槽失败回退旧单键包、
+  槽失效/不可用不迁移；旧 `.db` 缺 meta 时在恢复准备阶段一次性回填写入
+  `R星记账备份/meta/<base>.meta.json`（已有 meta 不覆盖，失败回退缺 meta 警告）；
+  备份/上传/写盘前按 `storageFreeBytes` 预检。原 D5 明文凭据由 [ADR-0070](ADR-0070-backup-password-keystore.md)
+  多槽 Keystore 与上述回退兼容取代；不改包名、JNI 与 Rust 公共边界。
 
 ## 决策
 

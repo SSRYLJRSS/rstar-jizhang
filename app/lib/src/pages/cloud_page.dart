@@ -11,7 +11,6 @@
 library;
 
 import 'dart:async';
-import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -274,7 +273,6 @@ class _CloudPageState extends State<CloudPage> {
         await getConfig(key: kAlipanUploadModeKey) == kAlipanUploadDaily
         ? kAlipanUploadDaily
         : kAlipanUploadInstant;
-    final includeBundle = await getConfig(key: kCloudIncludeBundleKey) == '1';
     final lastError = await getConfig(key: kAlipanLastErrorKey);
     final lastUploadMs =
         int.tryParse(await getConfig(key: kAlipanLastUploadMsKey)) ?? 0;
@@ -296,16 +294,6 @@ class _CloudPageState extends State<CloudPage> {
         cloudListError = userError(e, s, fallback: s.backupCloudFailed);
       }
     }
-    var bundles = <RstarFileInfo>[];
-    try {
-      bundles = await BackupService.listRstarFiles(
-        await BackupService.backupDir(),
-      );
-    } catch (_) {}
-    final latestBundleMs = bundles
-        .where((bundle) => bundle.encrypted == true)
-        .map((bundle) => parseBackupNameMs(bundle.name) ?? bundle.createdMs)
-        .fold<int>(0, (a, b) => b > a ? b : a);
     return CloudSnapshot(
       connected: connected,
       configured: await AlipanClient.configured(),
@@ -315,15 +303,12 @@ class _CloudPageState extends State<CloudPage> {
       uploadMode: uploadMode,
       localFiles: const <BackupFileDto>[],
       localLastMs: 0,
-      bundles: bundles,
       cloudListError: cloudListError,
       needsReauth: needsReauth,
-      includeBundle: includeBundle,
       lastError: lastError,
       lastUploadMs: lastUploadMs,
       lastUploadName: lastUploadName,
       hasPassword: hasPassword,
-      latestBundleMs: latestBundleMs,
     );
   }
 
@@ -476,20 +461,6 @@ class _CloudPageState extends State<CloudPage> {
     setState(() => _snap = snap.copyWith(auto: value));
     try {
       await setConfig(key: kAlipanAuto, value: value ? '1' : '0');
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _snap = snap);
-      _toast(userError(e, s, fallback: s.settingsSaveFailed));
-    }
-  }
-
-  Future<void> _setIncludeBundle(bool value) async {
-    final snap = _snap;
-    if (snap == null) return;
-    final s = stringsOf(context);
-    setState(() => _snap = snap.copyWith(includeBundle: value));
-    try {
-      await setConfig(key: kCloudIncludeBundleKey, value: value ? '1' : '0');
     } catch (e) {
       if (!mounted) return;
       setState(() => _snap = snap);
@@ -894,6 +865,11 @@ class _CloudPageState extends State<CloudPage> {
     final wasCloudConnected = await _cloudConnectedBeforeRestore();
     String? dest;
     try {
+      final temp = await CloudRestoreTemp.directory();
+      await ensureStorageSpace(
+        path: temp.path,
+        requiredBytes: candidate.ledger.size,
+      );
       dest = await CloudRestoreTemp.allocate('rstar');
       final download =
           widget.downloadCloud ??
@@ -937,15 +913,7 @@ class _CloudPageState extends State<CloudPage> {
         _toast('${s.rstarRestoreFailed}：${userError(e, s)}');
       }
     } finally {
-      final tempPath = dest;
-      if (tempPath != null) {
-        try {
-          final file = File(tempPath);
-          if (await file.exists()) await file.delete();
-        } on FileSystemException catch (e) {
-          debugPrint('[cloud] cleanup failed: $e');
-        }
-      }
+      await cleanupTempFile(dest);
       if (mounted) {
         setState(() {
           _busy = false;
@@ -1099,7 +1067,7 @@ class _CloudPageState extends State<CloudPage> {
                 onAutoChanged: _setAuto,
                 onPickUploadMode: _pickUploadMode,
                 onPickKeep: _pickKeep,
-                onIncludeBundleChanged: _setIncludeBundle,
+                onIncludeBundleChanged: (_) {},
               ),
               SectionHeader(s.photoSyncTitle),
               PhotoSyncCard(
