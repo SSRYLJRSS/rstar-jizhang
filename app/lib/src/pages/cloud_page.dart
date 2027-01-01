@@ -11,6 +11,7 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -19,6 +20,7 @@ import '../cloud/alipan.dart';
 import '../cloud/backup_password_store.dart';
 import '../cloud/backup_records.dart';
 import '../cloud/cloud_restore.dart';
+import '../cloud/cloud_restore_temp.dart';
 import '../cloud/photo_restore_service.dart';
 import '../cloud/photo_sync.dart';
 import '../cloud/photo_sync_service.dart';
@@ -36,6 +38,7 @@ import '../migration_preview_dialog.dart';
 import '../network_gate.dart';
 import '../photo_store.dart';
 import '../platform/channel.dart';
+import '../rstar_restore_flow.dart';
 import 'network_control_page.dart';
 import 'widgets/cloud_account_section.dart';
 import 'widgets/paired_restore_section.dart';
@@ -162,6 +165,7 @@ class CloudPage extends StatefulWidget {
     this.photoSync,
     this.photoRestore,
     this.afterRestore,
+    this.downloadCloud,
   });
 
   /// 快照读取（null = 生产实现）。
@@ -175,6 +179,14 @@ class CloudPage extends StatefulWidget {
 
   /// 恢复提交后的刷新钩子（null = 打开库 + 刷新照片代缓存 + 重载页面）。
   final Future<void> Function()? afterRestore;
+
+  /// 云端文件下载（null = `AlipanClient.download`；测试注入）。
+  final Future<void> Function(
+    String fileId,
+    String destPath, {
+    int? expectedSize,
+  })?
+  downloadCloud;
 
   @override
   State<CloudPage> createState() => _CloudPageState();
@@ -279,7 +291,7 @@ class _CloudPageState extends State<CloudPage> {
     if (connected && NetworkGate.instance.enabled) {
       // 已连接但列表失败：保留连接状态，只把云端区域标为失败。
       try {
-        files = await AlipanClient.listFiles();
+        files = await AlipanClient.listAllBackupFiles();
       } catch (e) {
         cloudListError = userError(e, s, fallback: s.backupCloudFailed);
       }
@@ -435,7 +447,7 @@ class _CloudPageState extends State<CloudPage> {
     }
   }
 
-  /// 「立即上传」与自动上传共用同一管线：临时快照 + 可选加密包 + 分池清理。
+  /// 「立即上传」与自动上传共用同一管线：临时 `.rstar` 上传到 `v5/` + 旧根目录清理。
   Future<void> _uploadLatest() async {
     final s = stringsOf(context);
     if (_busy) return;
@@ -718,6 +730,10 @@ class _CloudPageState extends State<CloudPage> {
       _toast(s.alipanErrorNetworkDisabled);
       return;
     }
+    if (candidate.isRstar) {
+      await _restoreRstar(candidate);
+      return;
+    }
     final warning = candidate.metaMissing
         ? '\n\n${s.photoRestoreMissingMetaWarning}'
         : '';
@@ -849,6 +865,87 @@ class _CloudPageState extends State<CloudPage> {
       }
       _toast('${s.photoRestoreFailed}：${userError(e, s)}');
     } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _restoring = false;
+          _restoringName = '';
+          _restoreProgress = null;
+        });
+      }
+    }
+  }
+
+  /// 云端 `.rstar` 候选：下载到恢复临时根 → 共享 `.rstar` 恢复管线；副本 `finally` 删除。
+  ///
+  /// 绝不交给 `.db` 配对恢复解析；失败/取消清理临时副本。
+  Future<void> _restoreRstar(CloudRestoreCandidate candidate) async {
+    final s = stringsOf(context);
+    if (!NetworkGate.instance.enabled) {
+      _toast(s.alipanErrorNetworkDisabled);
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _restoring = true;
+      _restoringName = candidate.ledger.name;
+      _restoreProgress = null;
+    });
+    final wasCloudConnected = await _cloudConnectedBeforeRestore();
+    String? dest;
+    try {
+      dest = await CloudRestoreTemp.allocate('rstar');
+      final download =
+          widget.downloadCloud ??
+          (String fileId, String destPath, {int? expectedSize}) =>
+              AlipanClient.download(
+                fileId,
+                destPath,
+                expectedSize: expectedSize,
+              );
+      await download(
+        candidate.ledger.fileId,
+        dest,
+        expectedSize: candidate.ledger.size > 0 ? candidate.ledger.size : null,
+      );
+      if (!mounted) return;
+      final outcome = await commitRstarRestoreFromPath(
+        context: context,
+        path: dest,
+        name: candidate.ledger.name,
+        cloudPasswordHint: true,
+        afterCommit: () async {
+          final custom = widget.afterRestore;
+          if (custom != null) await custom();
+          if (mounted) await _reload();
+        },
+      );
+      if (!mounted) return;
+      if (outcome.committed) {
+        final noticeText = restoreNetworkNoticeText(s, outcome.noticeKey);
+        _toast(
+          noticeText ??
+              (wasCloudConnected
+                  ? s.backupRestoreCloudKept
+                  : s.backupRestoreCloudRelogin),
+        );
+      } else if (outcome.error.isNotEmpty) {
+        _toast('${s.rstarRestoreFailed}：${outcome.error}');
+      }
+    } catch (e) {
+      if (mounted) {
+        _toast('${s.rstarRestoreFailed}：${userError(e, s)}');
+      }
+    } finally {
+      final tempPath = dest;
+      if (tempPath != null) {
+        try {
+          final file = File(tempPath);
+          if (await file.exists()) await file.delete();
+        } on FileSystemException catch (e) {
+          debugPrint('[cloud] cleanup failed: $e');
+        }
+      }
       if (mounted) {
         setState(() {
           _busy = false;

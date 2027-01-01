@@ -3926,6 +3926,12 @@ abstract class RstarStrings {
   /// 配对恢复说明。
   String get photoRestoreHint;
 
+  /// v5 目录 `.rstar` 候选分类。
+  String get cloudRestoreKindV5Rstar;
+
+  /// 旧根目录 `.rstar` 候选分类。
+  String get cloudRestoreKindLegacyRstar;
+
   /// 没有可配对恢复的账本。
   String get photoRestoreEmpty;
 
@@ -8429,7 +8435,7 @@ class RstarStringsZh extends RstarStrings {
   String get cloudUploadLatest => '立即上传最新备份';
   @override
   String get cloudUploadLatestHint =>
-      '会生成一份最新数据库快照并上传；开启「包含加密备份包」时一并上传最新的加密备份包。';
+      '会在临时目录现打一份最新备份包（.rstar）并上传到云端 v5/；已设置备份密码时自动加密，未设置密码时按明文上传。';
   @override
   String get cloudIncludeBundle => '包含加密备份包';
   @override
@@ -8526,7 +8532,8 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get backupCloudUploadDaily => '每日一次';
   @override
-  String get backupCloudAutoHint => '按下面的节奏自动上传数据库快照；开启「包含加密备份包」时一并上传最新的加密包。';
+  String get backupCloudAutoHint =>
+      '按下面的节奏自动上传备份包（.rstar）到云端 v5/；已设置备份密码时自动加密，未设置密码时跳过自动上传。';
   @override
   String get exportCsvTitle => '导出 CSV';
   @override
@@ -10247,6 +10254,10 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get photoRestoreHint =>
       '从云端取回整本账本（含全部明细）和照片；会整体替换本机账本与照片，恢复前校验哈希与引用集合。';
+  @override
+  String get cloudRestoreKindV5Rstar => 'v5 备份包';
+  @override
+  String get cloudRestoreKindLegacyRstar => '旧版备份包';
   @override
   String get photoRestoreEmpty => '云端没有可恢复的账本';
   @override
@@ -14255,8 +14266,9 @@ class RstarStringsEn extends RstarStrings {
   String get cloudUploadLatest => 'Upload latest backup now';
   @override
   String get cloudUploadLatestHint =>
-      'Creates and uploads a fresh database snapshot; when "Include encrypted '
-      'backup package" is on, the latest encrypted package is uploaded too.';
+      'Creates a fresh backup package (.rstar) in a temporary directory and '
+      'uploads it to v5/ in the cloud; encrypted when a backup password is '
+      'set, plaintext otherwise.';
   @override
   String get cloudIncludeBundle => 'Include encrypted backup package';
   @override
@@ -14365,7 +14377,8 @@ class RstarStringsEn extends RstarStrings {
   String get backupCloudUploadDaily => 'Once a day';
   @override
   String get backupCloudAutoHint =>
-      'Uploads database snapshots on the cadence below; when "Include encrypted backup package" is on, the latest encrypted package goes too.';
+      'Uploads backup packages (.rstar) to v5/ in the cloud on the cadence '
+      'below; encrypted when a backup password is set, skipped otherwise.';
   @override
   String get exportCsvTitle => 'Export CSV';
   @override
@@ -16293,6 +16306,10 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get photoRestoreHint =>
       'Restore the whole book (all entries) and its photos from the cloud; this replaces this device\'s book and photos, and hashes and references are verified first.';
+  @override
+  String get cloudRestoreKindV5Rstar => 'v5 backup package';
+  @override
+  String get cloudRestoreKindLegacyRstar => 'Legacy backup package';
   @override
   String get photoRestoreEmpty => 'No restorable book in the cloud';
   @override

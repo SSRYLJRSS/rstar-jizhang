@@ -1,5 +1,6 @@
-// 「包含加密备份包」开关对统一上传管线的作用：'1' 带最新加密 `.rstar`，
-// '0' 只传 `.db` 快照。
+// 云上传统一管线（B1b1）：临时目录现打 `.rstar` 上传到云端 `v5/`，
+// 已存口令加密 / 无口令或读取失败按明文；不生成 `.db`、不依赖本地备份目录与
+// `cloud_include_bundle` 开关；临时目录始终清理。
 //
 // 网络层用 fake transport、configs/备份生成用 RustLib mock、目录用
 // path_provider 方法通道指向临时根：不联网、不碰生产默认路径。
@@ -11,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/backup_service.dart';
 import 'package:rstar_flutter/src/cloud/alipan.dart';
+import 'package:rstar_flutter/src/cloud/backup_password_store.dart';
 import 'package:rstar_flutter/src/cloud/cloud_restore.dart';
 import 'package:rstar_flutter/src/cloud/photo_restore_service.dart';
 import 'package:rstar_flutter/src/cloud/photo_sync.dart';
@@ -27,8 +29,7 @@ const MethodChannel _pathProviderChannel = MethodChannel(
   'plugins.flutter.io/path_provider',
 );
 
-const String _snapshotName = 'rstar-20260101-000000.db';
-const String _bundleName = 'rstar-20260101-000000.rstar';
+const String _tempRstarName = 'rstar-20260101-000000.rstar';
 
 Widget _app(Widget home) => MaterialApp(
   locale: const Locale('zh'),
@@ -107,11 +108,48 @@ class _FakeRestore implements PhotoRestoreController {
   Future<void> cancel(LedgerRestorePreview preview) async {}
 }
 
+class _FakePasswordStore implements BackupPasswordStore {
+  _FakePasswordStore({
+    this.statusValue = const BackupPasswordStatus(has: true),
+    this.password = 'password123',
+    this.throwOnStatus = false,
+  });
+
+  BackupPasswordStatus statusValue;
+  String? password;
+  bool throwOnStatus;
+
+  @override
+  Future<BackupPasswordStatus> status() async {
+    if (throwOnStatus) throw StateError('keystore unavailable');
+    return statusValue;
+  }
+
+  @override
+  Future<String?> getPassword() async => password;
+
+  @override
+  Future<bool> setPassword(String value) async {
+    password = value;
+    statusValue = const BackupPasswordStatus(has: true);
+    return true;
+  }
+
+  @override
+  Future<bool> clearPassword() async {
+    password = null;
+    statusValue = const BackupPasswordStatus(has: false);
+    return true;
+  }
+}
+
 class _FakeConfigApi implements RustLibApi {
   _FakeConfigApi(this.values);
 
   final Map<String, String> values;
-  bool Function(String path)? encryptedFor;
+  final List<({String dir, String? password})> rstarCalls =
+      <({String dir, String? password})>[];
+  int createBackupCalls = 0;
 
   @override
   dynamic noSuchMethod(Invocation invocation) {
@@ -126,34 +164,53 @@ class _FakeConfigApi implements RustLibApi {
       return Future<void>.value();
     }
     if (name == #crateApiCreateBackup) {
+      createBackupCalls++;
+      throw StateError('云上传不应生成 .db 快照');
+    }
+    if (name == #crateApiCreateRstarBackup) {
       final dir = invocation.namedArguments[#dir] as String;
-      final path = '$dir/$_snapshotName';
+      final password = invocation.namedArguments[#password] as String?;
+      rstarCalls.add((dir: dir, password: password));
+      final path = '$dir/$_tempRstarName';
       return File(path)
           .writeAsBytes(<int>[1, 2, 3, 4], flush: true)
           .then(
-            (_) => BackupFileDto(
+            (_) => RstarBackupDto(
               path: path,
-              name: _snapshotName,
+              name: _tempRstarName,
               sizeBytes: 4,
               createdMs: 0,
-              detailCount: 0,
-              amountSumCents: 0,
-              schemaVersion: 1,
-              valid: true,
-              legacy: false,
+              photoCount: 0,
+              encrypted: password != null,
+              formatVersion: password != null ? 3 : 4,
+              ruleOverrideIncluded: true,
+              ruleSubscriptionCount: 0,
             ),
           );
     }
     if (name == #crateApiRstarPackageEncrypted) {
-      final path = invocation.namedArguments[#path] as String;
-      return Future<bool>.value(encryptedFor?.call(path) ?? true);
+      return Future<bool>.value(false);
     }
     return super.noSuchMethod(invocation);
   }
 }
 
 class _FakeTransport implements AlipanTransport {
+  bool v5Exists = true;
+  bool failCreate = false;
   final List<String> created = <String>[];
+  final List<({String name, String parent})> fileCreates =
+      <({String name, String parent})>[];
+  final List<({String name, String parent})> folderCreates =
+      <({String name, String parent})>[];
+
+  Map<String, dynamic> _folder(String id, String name) => <String, dynamic>{
+    'file_id': id,
+    'name': name,
+    'type': 'folder',
+    'size': 0,
+    'created_at': '',
+  };
 
   @override
   Future<Map<String, dynamic>> postJson(
@@ -164,13 +221,13 @@ class _FakeTransport implements AlipanTransport {
     if (path.endsWith('/openFile/get_by_path')) {
       final filePath = '${body['file_path']}';
       if (filePath == '/$kAlipanFolderName') {
-        return <String, dynamic>{
-          'file_id': 'folder',
-          'name': kAlipanFolderName,
-          'type': 'folder',
-          'size': 0,
-          'created_at': '',
-        };
+        return _folder('folder', kAlipanFolderName);
+      }
+      if (filePath == kAlipanV5FolderPath) {
+        if (!v5Exists) {
+          throw AlipanException('不存在', statusCode: 404, code: 'NotFound');
+        }
+        return _folder('v5-folder', kAlipanV5FolderName);
       }
       throw AlipanException('不存在', statusCode: 404, code: 'NotFound');
     }
@@ -182,7 +239,16 @@ class _FakeTransport implements AlipanTransport {
     }
     if (path.endsWith('/openFile/create')) {
       final name = '${body['name']}';
+      final parent = '${body['parent_file_id']}';
+      if ('${body['type']}' == 'folder') {
+        folderCreates.add((name: name, parent: parent));
+        return _folder('id-$name', name);
+      }
+      if (failCreate) {
+        throw AlipanException('上传失败', statusCode: 500);
+      }
       created.add(name);
+      fileCreates.add((name: name, parent: parent));
       return <String, dynamic>{
         'file_id': 'id-$name',
         'name': name,
@@ -205,9 +271,10 @@ void main() {
   late Map<String, String> configs;
   late _FakeConfigApi api;
   late _FakeTransport transport;
+  late BackupPasswordStore previousStore;
 
   setUpAll(() async {
-    root = await Directory.systemTemp.createTemp('rstar-include-bundle-');
+    root = await Directory.systemTemp.createTemp('rstar-upload-v5-');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_pathProviderChannel, (call) async {
           switch (call.method) {
@@ -229,8 +296,12 @@ void main() {
   setUp(() async {
     useNetworkGateForTest();
     // `BackupService` 缓存备份目录，所以根不变、只清空其内容。
+    for (final entry in root.listSync()) {
+      try {
+        entry.deleteSync(recursive: true);
+      } catch (_) {}
+    }
     backupDir = Directory('${root.path}/$kBackupDirName');
-    if (await backupDir.exists()) await backupDir.delete(recursive: true);
     await backupDir.create(recursive: true);
     configs = <String, String>{
       kAlipanDriveId: 'drive',
@@ -245,77 +316,112 @@ void main() {
     };
     transport = _FakeTransport();
     AlipanClient.debugTransport = transport;
+    previousStore = BackupPasswords.replaceForTest(_FakePasswordStore());
   });
 
   tearDown(() {
+    BackupPasswords.replaceForTest(previousStore);
     AlipanClient.resetAuthDebugForTest();
     RustLib.dispose();
   });
 
-  test('开关为 1：带上最新加密 .rstar', () async {
-    await File('${backupDir.path}/$_bundleName').writeAsBytes(<int>[9]);
+  List<String> leftoverUploadDirs() => root
+      .listSync()
+      .whereType<Directory>()
+      .map((d) => d.path)
+      .where(
+        (p) => p.split(Platform.pathSeparator).last.startsWith('rstar-upload-'),
+      )
+      .toList();
+
+  test('已存口令：临时 .rstar 加密生成并只上传到 v5，无 .db、临时目录已清理', () async {
+    final outcome = await BackupService.uploadLatest();
+
+    expect(outcome.rstarName, _tempRstarName);
+    expect(api.createBackupCalls, 0);
+    expect(api.rstarCalls, hasLength(1));
+    expect(api.rstarCalls.single.password, 'password123');
+    expect(api.rstarCalls.single.dir, isNot(startsWith(backupDir.path)));
+    expect(transport.created, <String>[_tempRstarName]);
+    expect(transport.fileCreates.single.parent, 'v5-folder');
+    expect(transport.created.where((n) => n.endsWith('.db')), isEmpty);
+    expect(leftoverUploadDirs(), isEmpty);
+    expect(configs[kAlipanLastUploadNameKey], _tempRstarName);
+    expect(configs[kAlipanLastUploadMsKey], isNotEmpty);
+  });
+
+  test('无已存口令：按 B1 过渡上传明文 .rstar（password=null）', () async {
+    BackupPasswords.replaceForTest(
+      _FakePasswordStore(statusValue: const BackupPasswordStatus(has: false)),
+    );
+
+    final outcome = await BackupService.uploadLatest();
+
+    expect(outcome.rstarName, _tempRstarName);
+    expect(api.rstarCalls.single.password, isNull);
+    expect(transport.created, <String>[_tempRstarName]);
+    expect(transport.fileCreates.single.parent, 'v5-folder');
+    expect(leftoverUploadDirs(), isEmpty);
+  });
+
+  test('口令子系统异常：不阻断上传，降级明文 .rstar', () async {
+    BackupPasswords.replaceForTest(_FakePasswordStore(throwOnStatus: true));
+
+    final outcome = await BackupService.uploadLatest();
+
+    expect(outcome.rstarName, _tempRstarName);
+    expect(api.rstarCalls.single.password, isNull);
+    expect(transport.created, <String>[_tempRstarName]);
+  });
+
+  test('口令读取返回空：按无口令明文上传', () async {
+    BackupPasswords.replaceForTest(_FakePasswordStore(password: ''));
+
+    final outcome = await BackupService.uploadLatest();
+
+    expect(outcome.rstarName, _tempRstarName);
+    expect(api.rstarCalls.single.password, isNull);
+  });
+
+  test('忽略 include_bundle 开关与本地备份目录：只上传临时 .rstar', () async {
+    final localName = 'rstar-20250101-000000.rstar';
+    await File('${backupDir.path}/$localName').writeAsBytes(<int>[9]);
     configs[kCloudIncludeBundleKey] = '1';
 
     final outcome = await BackupService.uploadLatest();
 
-    expect(outcome.snapshotName, _snapshotName);
-    expect(outcome.bundleName, _bundleName);
-    expect(transport.created, <String>[_snapshotName, _bundleName]);
+    expect(outcome.rstarName, _tempRstarName);
+    expect(api.rstarCalls, hasLength(1));
+    expect(api.rstarCalls.single.dir, isNot(startsWith(backupDir.path)));
+    expect(transport.created, <String>[_tempRstarName]);
+    expect(transport.created, isNot(contains(localName)));
+    expect(File('${backupDir.path}/$localName').existsSync(), isTrue);
   });
 
-  test('开关为 0：只传 .db 快照，不碰加密包', () async {
-    await File('${backupDir.path}/$_bundleName').writeAsBytes(<int>[9]);
-    configs[kCloudIncludeBundleKey] = '0';
+  test('v5 目录不存在：上传前自动创建 v5 目录再上传', () async {
+    transport.v5Exists = false;
 
     final outcome = await BackupService.uploadLatest();
 
-    expect(outcome.snapshotName, _snapshotName);
-    expect(outcome.bundleName, isNull);
-    expect(transport.created, <String>[_snapshotName]);
-    expect(transport.created.where((name) => name.endsWith('.rstar')), isEmpty);
+    expect(outcome.rstarName, _tempRstarName);
+    expect(transport.folderCreates, hasLength(1));
+    expect(transport.folderCreates.single.name, kAlipanV5FolderName);
+    expect(transport.folderCreates.single.parent, 'folder');
+    expect(transport.fileCreates.single.parent, 'id-$kAlipanV5FolderName');
   });
 
-  test('键未写入：默认关闭，只传 .db 快照，不出现 .rstar', () async {
-    await File('${backupDir.path}/$_bundleName').writeAsBytes(<int>[9]);
-    // 不写 kCloudIncludeBundleKey：未写入必须按「关」处理。
-    expect(configs.containsKey(kCloudIncludeBundleKey), isFalse);
+  test('上传失败：不写成功时间/文件名，临时目录仍清理', () async {
+    transport.failCreate = true;
 
-    final outcome = await BackupService.uploadLatest();
+    await expectLater(
+      BackupService.uploadLatest(),
+      throwsA(isA<AlipanException>()),
+    );
 
-    expect(outcome.snapshotName, _snapshotName);
-    expect(outcome.bundleName, isNull);
-    expect(transport.created, <String>[_snapshotName]);
-    expect(transport.created.where((name) => name.endsWith('.rstar')), isEmpty);
-  });
-
-  test('开关为 1：只自动上传加密 v3，不上传明文 v4', () async {
-    final encName = 'rstar-enc-20260101-000000.rstar';
-    final plainName = 'rstar-plain-20260102-000000.rstar';
-    await File('${backupDir.path}/$encName').writeAsBytes(<int>[9]);
-    await File('${backupDir.path}/$plainName').writeAsBytes(<int>[8]);
-    configs[kCloudIncludeBundleKey] = '1';
-    // 用路径区分加密态：plain 文件模拟 v4 明文。
-    api.encryptedFor = (path) => !path.contains('plain');
-
-    final outcome = await BackupService.uploadLatest();
-
-    expect(outcome.snapshotName, _snapshotName);
-    expect(outcome.bundleName, encName);
-    expect(transport.created, <String>[_snapshotName, encName]);
-    expect(transport.created, isNot(contains(plainName)));
-  });
-
-  test('开关为 1 但只有明文 v4：不上传任何 .rstar', () async {
-    final plainName = 'rstar-plain-20260102-000000.rstar';
-    await File('${backupDir.path}/$plainName').writeAsBytes(<int>[8]);
-    configs[kCloudIncludeBundleKey] = '1';
-    api.encryptedFor = (_) => false;
-
-    final outcome = await BackupService.uploadLatest();
-
-    expect(outcome.snapshotName, _snapshotName);
-    expect(outcome.bundleName, isNull);
-    expect(transport.created, <String>[_snapshotName]);
+    expect(configs.containsKey(kAlipanLastUploadMsKey), isFalse);
+    expect(configs.containsKey(kAlipanLastUploadNameKey), isFalse);
+    expect(configs.containsKey(kAlipanLastErrorKey), isFalse);
+    expect(leftoverUploadDirs(), isEmpty);
   });
 
   testWidgets('云盘页切换开关：写入配置 1，再切回 0', (tester) async {

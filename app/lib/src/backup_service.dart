@@ -3,10 +3,11 @@
 // 目录 = 应用外置私有目录（Android 10+ 免权限，可用文件管理器/数据线取走）；
 // 备份/恢复本体在 Rust（`create_backup` / `restore_backup`），本文件只做编排。
 //
-// 云上传只走一条统一管线：临时 `.db` 快照 +（可选）最新加密 `.rstar`，
-// 产物写在缓存目录、`finally` 删除，不落备份记录。
+// 云上传只走一条统一管线：在临时目录现打一份独立 `.rstar` 上传到云端 `v5/`
+// （已存口令 = v3 AES-256；读取失败/无口令按 B1 过渡先传明文 v4），
+// 临时目录在 `finally` 删除，不落备份记录、不碰本地自动备份目录。
 //
-// `.rstar` v3（有口令，含规则/订阅加密）与 v4（无口令手动确认，明文含规则/订阅）；
+// `.rstar` v3（有口令，含规则/订阅加密）与 v4（无口令，明文含规则/订阅）；
 // 自动备份无已存口令时不生成明文 v4，只跳过并写提示。
 library;
 
@@ -26,6 +27,7 @@ import 'db.dart';
 import 'format.dart';
 import 'l10n.dart';
 import 'network_gate.dart';
+import 'platform/channel.dart';
 import 'rust/api.dart';
 
 /// 自动备份配置键。
@@ -86,16 +88,13 @@ class RstarFileInfo {
   final bool? encrypted;
 }
 
-/// 一次统一上传的结果（快照名 + 是否带上加密包）。
+/// 一次云上传的结果：上传到 `v5/` 的 `.rstar` 包名。
 class CloudUploadOutcome {
   /// 创建。
-  const CloudUploadOutcome({required this.snapshotName, this.bundleName});
+  const CloudUploadOutcome({required this.rstarName});
 
-  /// 最终上传的 `.db` 快照名。
-  final String snapshotName;
-
-  /// 一并上传的加密包名（未开启/无加密包 = null）。
-  final String? bundleName;
+  /// 最终上传的 `.rstar` 包名（同名冲突追加 `-N` 后的名字）。
+  final String rstarName;
 }
 
 /// 备份编排服务。
@@ -171,16 +170,32 @@ class BackupService {
     return dto;
   }
 
-  /// 轻量 `.db` 快照；`dir` 为空时写备份目录（自动云上传统一写临时目录）。
+  /// 测试用：覆盖真实版本读取（默认走 `PlatformChannel.appVersion`）。
+  @visibleForTesting
+  static Future<AppVersion?> Function()? debugAppVersion;
+
+  /// 真实应用版本名；原生不可用时返回 `unknown`（不再硬编码 `1.0.0`）。
+  static Future<String> _resolveAppVersion() async {
+    try {
+      final version = await (debugAppVersion ?? PlatformChannel.appVersion)();
+      final name = version?.versionName.trim() ?? '';
+      return name.isEmpty ? 'unknown' : name;
+    } catch (_) {
+      return 'unknown';
+    }
+  }
+
+  /// 轻量 `.db` 快照（旧版兼容路径；云上传只传 `.rstar`）。
   static Future<BackupFileDto> createNow({
-    String appVersion = '1.0.0',
+    String? appVersion,
     String? dir,
   }) async {
     final target = dir ?? await backupDir();
+    final version = appVersion ?? await _resolveAppVersion();
     return createBackup(
       dir: target,
       nowMs: DateTime.now().millisecondsSinceEpoch,
-      appVersion: appVersion,
+      appVersion: version,
     );
   }
 
@@ -222,7 +237,7 @@ class BackupService {
   /// - `instant`：每笔账后调用，成功 5 秒 / 失败 30 秒短退避；
   /// - `daily`：App 启动/回前台调用，距上次**成功** ≥ 24h 才传，
   ///   失败后按 `alipan_last_attempt_ms` 做 15 分钟退避；
-  /// - 两种模式共用同一上传管线（`.db` 快照 + 可选加密包）。
+  /// - 两种模式共用同一上传管线（临时 `.rstar` 上传到 `v5/`）。
   static Future<void> maybeCloudUpload({required bool instant}) async {
     if (_uploading) return;
     // 恢复期间不生成快照/不写云端。
@@ -282,12 +297,12 @@ class BackupService {
     }
   }
 
-  /// 统一上传管线：临时 `.db` 快照 +（可选）最新加密 `.rstar` → 分池清理。
+  /// 统一上传管线：临时目录现打 `.rstar` → 上传到云端 `v5/` → 旧根目录分池清理。
   ///
   /// 「立即上传」与自动上传共用本方法；失败时抛出，由调用方决定 toast。
-  static Future<CloudUploadOutcome> uploadLatest({
-    String appVersion = '1.0.0',
-  }) async {
+  /// 只传 `.rstar`，绝不生成或上传 `.db` 快照，也不依赖本地备份目录与
+  /// `cloud_include_bundle` 开关。
+  static Future<CloudUploadOutcome> uploadLatest() async {
     // 前置门控必须在写 `alipan_last_attempt_ms` 之前，关闭态零副作用。
     await _guardCloud();
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -296,41 +311,29 @@ class BackupService {
     var networkDisabled = false;
     try {
       final temp = await getTemporaryDirectory();
-      final createdWork = Directory('${temp.path}/rstar-snap-$now');
+      final createdWork = Directory('${temp.path}/rstar-upload-$now');
       work = createdWork;
       await createdWork.create(recursive: true);
-      final snapshot = await createNow(
-        appVersion: appVersion,
+      String? password;
+      try {
+        final status = await BackupPasswords.store.status();
+        if (status.has) {
+          final saved = await BackupPasswords.store.getPassword();
+          if (saved != null && saved.isNotEmpty) password = saved;
+        }
+      } catch (_) {
+        // B1 过渡：口令子系统不可用/读取失败时先传明文 `.rstar`，
+        // 不写任何降级状态；无密码风险提示确认弹窗在后续 UI 批次补齐。
+        password = null;
+      }
+      final pkg = await createRstarBackup(
         dir: createdWork.path,
-      );
-      final uploaded = await uploadRefuse(
-        File(snapshot.path),
-        snapshot.name,
-        '.db',
+        password: password,
+        nowMs: now,
       );
       await _guardCloud();
-      String? bundleName;
-      // 「包含加密备份包」只传加密包（新版即 v3）；不自动上传明文 v4。
-      if (await getConfig(key: kCloudIncludeBundleKey) == '1') {
-        final latest = (await listRstarFiles(await backupDir()))
-            .where((f) => f.encrypted == true)
-            .firstOrNull;
-        if (latest != null) {
-          final previous = await getConfig(key: kCloudLastBundleNameKey);
-          if (previous != latest.name) {
-            final bundle = await uploadRefuse(
-              File(latest.path),
-              latest.name,
-              '.rstar',
-            );
-            await _guardCloud();
-            bundleName = bundle.name;
-            await setConfig(key: kCloudLastBundleNameKey, value: bundle.name);
-          } else {
-            bundleName = latest.name;
-          }
-        }
-      }
+      final uploaded = await uploadRefuse(File(pkg.path), pkg.name, '.rstar');
+      await _guardCloud();
       final keep = int.tryParse(await getConfig(key: kAlipanKeep)) ?? 5;
       await _guardCloud();
       await AlipanClient.prune(keep);
@@ -344,10 +347,7 @@ class BackupService {
         // 上传已成功；尝试时间落盘失败不得覆盖成功结果。
       }
       attemptRecorded = true;
-      return CloudUploadOutcome(
-        snapshotName: uploaded.name,
-        bundleName: bundleName,
-      );
+      return CloudUploadOutcome(rstarName: uploaded.name);
     } on NetworkDisabledException {
       networkDisabled = true;
       rethrow;
@@ -373,9 +373,9 @@ class BackupService {
     }
   }
 
-  /// 以 `refuse` 上传；同名同大小视为已上传，同名不同大小用 `-N` 重试。
+  /// 以 `refuse` 上传到 `v5/`；同名同大小视为已上传，同名不同大小用 `-N` 重试。
   ///
-  /// 绝不 `auto_rename`：云端名必须等于本地最终名，prune/记录才可复算。
+  /// 绝不 `auto_rename`：云端名必须等于本地最终名，记录才可复算。
   @visibleForTesting
   static Future<AlipanFile> uploadRefuse(
     File file,
@@ -387,13 +387,10 @@ class BackupService {
     var sequence = 0;
     for (var attempt = 0; attempt < 6; attempt++) {
       try {
-        return await AlipanClient.uploadToBackupFolder(
-          file: file,
-          name: candidate,
-        );
+        return await AlipanClient.uploadToV5Folder(file: file, name: candidate);
       } on AlipanException catch (e) {
         if (!AlipanClient.isNameConflict(e)) rethrow;
-        final existing = await _findInBackupFolder(candidate);
+        final existing = await _findInV5Folder(candidate);
         // 同名且同大小：同一文件已上传（跨设备/重试），跳过重传。
         if (existing != null && existing.size == size) return existing;
         sequence++;
@@ -403,9 +400,8 @@ class BackupService {
     throw AlipanException('同名备份冲突重试次数超限：$name');
   }
 
-  static Future<AlipanFile?> _findInBackupFolder(String name) async {
-    final folder = await AlipanClient.ensureFolder();
-    final items = await AlipanClient.listFolderById(folder);
+  static Future<AlipanFile?> _findInV5Folder(String name) async {
+    final items = await AlipanClient.listV5Files();
     for (final item in items) {
       if (item.name == name) return item;
     }
@@ -421,6 +417,8 @@ class BackupService {
   /// 按保留份数删除最旧的 `.rstar`；**不删加密包**（owner：手工加密包不被自动清理）。
   ///
   /// 旧 `.db` 不动。加密包因此可能多于 keep；清理只作用于未加密包。
+  /// TODO(backup-revamp B3b): 旧文件没有 auto/manual 标记，贸然清理加密包会误删
+  /// 用户旧加密备份；留待 B3b 按备份线改造的命名与存量保护规则统一重构。
   static Future<void> _pruneRstar(int keep) async {
     try {
       final list = await listRstarFiles(await backupDir());
@@ -482,8 +480,6 @@ class BackupService {
     try {
       final interval =
           int.tryParse(await getConfig(key: kAutoBackupIntervalKey)) ?? 24;
-      final keepRaw = int.tryParse(await getConfig(key: kAutoBackupKeepKey));
-      final keep = (keepRaw == null || keepRaw <= 0) ? 5 : keepRaw;
       final last = int.tryParse(await getConfig(key: kBackupLastMsKey)) ?? 0;
       final now = DateTime.now().millisecondsSinceEpoch;
       if (last > 0 && now - last < interval * 3600 * 1000) {
@@ -518,7 +514,6 @@ class BackupService {
         return false;
       }
       final dto = await createRstarNow(password: password);
-      await _pruneRstar(keep);
       return dto.sizeBytes > 0;
     } catch (e) {
       try {

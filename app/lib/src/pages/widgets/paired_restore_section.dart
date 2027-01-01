@@ -176,7 +176,9 @@ class PairedRestoreSection extends StatelessWidget {
             children: <Widget>[
               for (var i = 0; i < candidates.length; i++) ...<Widget>[
                 GroupedListTile(
-                  icon: Icons.photo_library_outlined,
+                  icon: candidates[i].isRstar
+                      ? Icons.inventory_2_outlined
+                      : Icons.photo_library_outlined,
                   iconColor: neutral,
                   title: candidates[i].ledger.name,
                   subtitle: _subtitle(s, candidates[i]),
@@ -215,13 +217,21 @@ class PairedRestoreSection extends StatelessWidget {
   }
 
   String _subtitle(RstarStrings s, CloudRestoreCandidate candidate) {
-    final parts = <String>[
-      s.photoRestoreDetails(candidate.detailCount),
-      s.photoRestorePhotos(candidate.photoCount),
-      s.photoRestoreSize(_sizeText(candidate.totalBytes)),
-    ];
-    if (candidate.metaMissing) parts.add(s.photoRestoreMetaMissing);
-    final base = parts.join(' · ');
+    final String base;
+    if (candidate.isRstar) {
+      final kind = candidate.kind == CloudRestoreKind.v5Rstar
+          ? s.cloudRestoreKindV5Rstar
+          : s.cloudRestoreKindLegacyRstar;
+      base = '$kind · ${s.photoRestoreSize(_sizeText(candidate.totalBytes))}';
+    } else {
+      final parts = <String>[
+        s.photoRestoreDetails(candidate.detailCount),
+        s.photoRestorePhotos(candidate.photoCount),
+        s.photoRestoreSize(_sizeText(candidate.totalBytes)),
+      ];
+      if (candidate.metaMissing) parts.add(s.photoRestoreMetaMissing);
+      base = parts.join(' · ');
+    }
     return candidate.warning.isEmpty ? base : '$base\n${candidate.warning}';
   }
 

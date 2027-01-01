@@ -4,7 +4,8 @@
 // `AlipanClient`：只做协议映射、节流/退避与错误分类，不复制网络实现。
 //
 // 目录布局（owner 指定的扁平形式）：
-//   R星记账备份/                根目录（`AlipanClient.ensureFolder`）
+//   R星记账备份/                旧根目录（只读兼容；`AlipanClient.ensureFolder`）
+//   R星记账备份/v5/             新版 `.rstar` 上传目录（与旧版 App 隔离）
 //   R星记账备份/photos/         照片与 manifest
 //   R星记账备份/meta/           `<base>.meta.json`（不进备份列表）
 //
@@ -270,6 +271,30 @@ class AlipanCloud implements PhotoCloud, CloudRestoreSource {
       ];
     } catch (e) {
       throw _mapError(e, '列出云端备份失败');
+    }
+  }
+
+  @override
+  Future<List<CloudFile>> listV5BackupFiles() async {
+    await _guardCloudNetwork();
+    try {
+      final files = await AlipanClient.listV5Files(
+        transport: _transport,
+        token: _tokenValue,
+        drive: _driveValue,
+      );
+      return <CloudFile>[
+        for (final file in files)
+          if (file.name.toLowerCase().endsWith('.rstar'))
+            CloudFile(
+              fileId: file.fileId,
+              name: file.name,
+              size: file.size,
+              createdAt: file.createdAt,
+            ),
+      ];
+    } catch (e) {
+      throw _mapError(e, '列出云端 v5 备份失败');
     }
   }
 

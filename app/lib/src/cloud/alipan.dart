@@ -60,8 +60,14 @@ const String kAlipanLastErrorKey = 'alipan_last_error';
 /// 上次尝试上传时间（毫秒，成功/失败都写）：失败短退避用。
 const String kAlipanLastAttemptMsKey = 'alipan_last_attempt_ms';
 
-/// 云端备份目录名（阿里云盘根目录下；新上传只写这里）。
+/// 云端备份目录名（阿里云盘根目录下；旧版 App 只扫根目录，保持只读兼容）。
 const String kAlipanFolderName = 'R星记账备份';
+
+/// 新云端目录名：新版 `.rstar` 上传只写 `R星记账备份/v5/`，与旧版 App 隔离。
+const String kAlipanV5FolderName = 'v5';
+
+/// `v5/` 目录的云端绝对路径。
+const String kAlipanV5FolderPath = '/$kAlipanFolderName/$kAlipanV5FolderName';
 
 /// 内置应用凭据（开放平台应用，构建时注入）。
 ///
@@ -973,7 +979,7 @@ class AlipanClient {
     );
   }
 
-  /// 上传到备份根目录（统一上传管线）；同名策略默认 `refuse`，绝不自动改名。
+  /// 上传到备份根目录（旧版兼容路径）；同名策略默认 `refuse`，绝不自动改名。
   static Future<AlipanFile> uploadToBackupFolder({
     required File file,
     required String name,
@@ -983,6 +989,67 @@ class AlipanClient {
     final drive = await driveId();
     // 目录缓存按路径复核：旧手机带来的 folder_id 不会把上传引到错误目录。
     final folder = await ensureFolder(verifyCached: true);
+    return uploadToFolder(
+      folderId: folder,
+      file: file,
+      fileName: name,
+      checkNameMode: checkNameMode,
+      token: token,
+      drive: drive,
+    );
+  }
+
+  /// 只读解析 `v5/` 目录 id；目录不存在返回 null（不会创建目录）。
+  static Future<String?> findV5Folder({
+    AlipanTransport? transport,
+    String? token,
+    String? drive,
+  }) async {
+    final t = token ?? await _token();
+    final d = drive ?? await driveId(transport: transport);
+    final got = await getByPath(
+      kAlipanV5FolderPath,
+      transport: transport,
+      token: t,
+      drive: d,
+    );
+    if (got == null || !got.isFolder) return null;
+    return got.fileId;
+  }
+
+  /// 确保 `v5/` 目录存在并返回目录 id（仅上传路径调用）。
+  static Future<String> ensureV5Folder({
+    AlipanTransport? transport,
+    String? token,
+    String? drive,
+  }) async {
+    final t = token ?? await _token();
+    final d = drive ?? await driveId(transport: transport);
+    final existing = await findV5Folder(
+      transport: transport,
+      token: t,
+      drive: d,
+    );
+    if (existing != null) return existing;
+    final root = await ensureFolder(transport: transport, verifyCached: true);
+    return ensureSubfolder(
+      parentId: root,
+      name: kAlipanV5FolderName,
+      transport: transport,
+      token: t,
+      drive: d,
+    );
+  }
+
+  /// 上传到 `v5/` 目录（新 `.rstar` 云上传统一入口）；同名策略默认 `refuse`。
+  static Future<AlipanFile> uploadToV5Folder({
+    required File file,
+    required String name,
+    String checkNameMode = 'refuse',
+  }) async {
+    final token = await _token();
+    final drive = await driveId();
+    final folder = await ensureV5Folder(token: token, drive: drive);
     return uploadToFolder(
       folderId: folder,
       file: file,
@@ -1110,7 +1177,9 @@ class AlipanClient {
     return result();
   }
 
-  /// 列出备份目录内的文件（新→旧），按 file_id 去重后按创建时间倒序。
+  /// 列出旧备份根目录内的文件（新→旧），按 file_id 去重后按创建时间倒序。
+  ///
+  /// 保持旧根目录语义（`prune` 与旧版 App 共用）；`v5/` 用 [listV5Files]。
   static Future<List<AlipanFile>> listFiles({
     AlipanTransport? transport,
   }) async {
@@ -1127,6 +1196,44 @@ class AlipanClient {
       ),
     ];
     return mergeFiles(all);
+  }
+
+  /// 列出 `v5/` 目录内的文件（新→旧）；目录不存在返回空列表（只读，不创建）。
+  static Future<List<AlipanFile>> listV5Files({
+    AlipanTransport? transport,
+    String? token,
+    String? drive,
+  }) async {
+    final t = token ?? await _token();
+    final d = drive ?? await driveId(transport: transport);
+    final folder = await findV5Folder(transport: transport, token: t, drive: d);
+    if (folder == null) return const <AlipanFile>[];
+    final all = await listFolderWith(
+      transport ?? debugTransport ?? defaultTransport,
+      token: t,
+      drive: d,
+      folder: folder,
+    );
+    return mergeFiles(all);
+  }
+
+  /// 旧根目录 + `v5/` 合并备份列表（只读展示/恢复候选用，不参与 `prune`）。
+  ///
+  /// 只保留 `.db` / `.rstar`，避免无关文件被页面当成最新备份。
+  static Future<List<AlipanFile>> listAllBackupFiles({
+    AlipanTransport? transport,
+  }) async {
+    final root = await listFiles(transport: transport);
+    final v5 = await listV5Files(transport: transport);
+    bool isBackup(AlipanFile f) {
+      final lower = f.name.toLowerCase();
+      return lower.endsWith('.db') || lower.endsWith('.rstar');
+    }
+
+    return mergeFiles(<AlipanFile>[
+      ...root.where(isBackup),
+      ...v5.where(isBackup),
+    ]);
   }
 
   static Future<void> download(

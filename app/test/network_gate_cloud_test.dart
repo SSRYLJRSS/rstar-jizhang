@@ -528,10 +528,9 @@ void main() {
 
     final outcome = await BackupService.uploadLatest();
 
-    expect(outcome.snapshotName, isNotEmpty);
-    expect(outcome.bundleName, isNull);
+    expect(outcome.rstarName, isNotEmpty);
     expect(api.values[kAlipanLastUploadMsKey], isNotEmpty);
-    expect(api.values[kAlipanLastUploadNameKey], outcome.snapshotName);
+    expect(api.values[kAlipanLastUploadNameKey], outcome.rstarName);
     expect(api.values[kAlipanLastErrorKey], isEmpty);
     expect(api.values.containsKey(kAlipanLastAttemptMsKey), isFalse);
   });

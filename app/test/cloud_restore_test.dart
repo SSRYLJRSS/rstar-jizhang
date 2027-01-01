@@ -46,6 +46,9 @@ class _FakeRestoreSource implements CloudRestoreSource {
   ];
 
   @override
+  Future<List<CloudFile>> listV5BackupFiles() async => const <CloudFile>[];
+
+  @override
   Future<CloudFile?> findMeta(String ledgerBaseName) async =>
       get('$ledgerBaseName.meta.json');
 
@@ -189,6 +192,9 @@ class _NetworkDisabledSource implements CloudRestoreSource {
 
   @override
   Future<List<CloudFile>> listBackupFiles() => inner.listBackupFiles();
+
+  @override
+  Future<List<CloudFile>> listV5BackupFiles() => inner.listV5BackupFiles();
 
   @override
   Future<List<CloudFile>> listManifestFiles() => inner.listManifestFiles();

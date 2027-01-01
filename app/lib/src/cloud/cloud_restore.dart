@@ -229,8 +229,11 @@ class PhotoManifest {
 
 /// 云端配对恢复的数据源（生产实现见 `alipan_cloud.dart`）。
 abstract class CloudRestoreSource {
-  /// 根目录下的 `.db` / `.rstar`（不含 meta）。
+  /// 旧根目录下的 `.db` / `.rstar`（不含 meta；只读兼容）。
   Future<List<CloudFile>> listBackupFiles();
+
+  /// `v5/` 目录下的 `.rstar` 新包（目录不存在返回空列表）。
+  Future<List<CloudFile>> listV5BackupFiles();
 
   /// `meta/<base>.meta.json`；不存在返回 null。
   Future<CloudFile?> findMeta(String ledgerBaseName);

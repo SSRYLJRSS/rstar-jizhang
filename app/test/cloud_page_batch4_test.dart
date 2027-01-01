@@ -265,7 +265,7 @@ void main() {
     await tester.tap(find.byKey(const Key('photo-sync-switch')));
     await tester.pumpAndSettle();
     expect(find.text('开启照片同步'), findsOneWidget);
-    expect(find.textContaining('明文'), findsOneWidget);
+    expect(find.textContaining('照片会以明文上传'), findsOneWidget);
     expect(find.textContaining('无法撤回'), findsOneWidget);
 
     await tester.tap(find.text('同意并开启'));
