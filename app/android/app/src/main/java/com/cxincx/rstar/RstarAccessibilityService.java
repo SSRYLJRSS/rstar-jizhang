@@ -105,11 +105,7 @@ public class RstarAccessibilityService extends AccessibilityService {
         DiagLog.line(this, "service destroy");
         sInstance = null;
         mMain.removeCallbacksAndMessages(null);
-        try {
-            stopForeground(true);
-        } catch (RuntimeException e) {
-            // 未成功 startForeground 时忽略
-        }
+        ServiceKeepAlive.stop(this);
         RecordPanelHost.release(this);
         AutoOcr.clearFeedback();
         AutoOcr.releaseIfIdle(this, "ServiceDestroy");

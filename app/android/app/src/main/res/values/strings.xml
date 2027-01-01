@@ -28,6 +28,8 @@
 
     <!-- ADR-0079：截图 OCR 磁贴、结果码 Toast、前置错误与草稿确认失败文案 -->
     <string name="ocr_tile_label">截图识别</string>
+    <!-- ADR-0113：通知卡片 OCR 按钮不可用时的无障碍描述，原因复用磁贴状态文案。 -->
+    <string name="ocr_tile_unavailable_cd">截图识别不可用：%1$s</string>
     <string name="ocr_tile_ready">点按识别当前支付页</string>
     <string name="ocr_tile_state_service_off">请先开启无障碍服务</string>
     <string name="ocr_tile_state_paused">自动记账已暂停</string>

@@ -26,6 +26,8 @@
 
     <!-- ADR-0079: screenshot OCR tile, result-code toasts, prechecks and draft-confirm failures -->
     <string name="ocr_tile_label">Screenshot OCR</string>
+    <!-- ADR-0113: accessibility description for the unavailable notification-card OCR button. -->
+    <string name="ocr_tile_unavailable_cd">Screenshot OCR unavailable: %1$s</string>
     <string name="ocr_tile_ready">Tap to scan payment page</string>
     <string name="ocr_tile_state_service_off">Turn on accessibility service first</string>
     <string name="ocr_tile_state_paused">Auto bookkeeping paused</string>

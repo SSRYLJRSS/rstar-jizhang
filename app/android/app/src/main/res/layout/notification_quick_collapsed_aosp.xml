@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- ADR-0069：AOSP 折叠态专用。与 notification_quick_collapsed.xml 只差末尾
-     内边距：AOSP 在折叠行右侧叠系统展开箭头，会盖住第三列「+」；把 paddingEnd
-     从 22dp 加到 70dp（多让 48dp），加号即可见且可点。标题因此变窄，暂停时由
-     ServiceKeepAlive 改用短文案「已暂停」/「Paused」。MIUI/HyperOS 不使用本文件，
-     仍用 notification_quick_collapsed.xml，加号贴右不变。其余尺寸、点击分区、
-     颜色与 RTL 处理同 MIUI 版；RemoteViews 的固定宽度仍由 ServiceKeepAlive
-     按非 MIUI 的 48dp 内容列扣除。 -->
+<!-- ADR-0069 / ADR-0113：AOSP 折叠态专用。AOSP 在折叠行右侧叠系统展开箭头，
+     会盖住最右侧的「+」；本布局把 paddingEnd 设为 56dp、图标 marginEnd 收到
+     14dp，为两个按钮和系统箭头共同留出空间（与 MIUI 版相同的双按钮尺寸/间距，
+     但末端让位和图标间距不同）。标题因此变窄，暂停时由 ServiceKeepAlive 改用短
+     文案「已暂停」/「Paused」。MIUI/HyperOS 不使用本文件，仍用
+     notification_quick_collapsed.xml。其余点击分区、颜色与 RTL 处理同 MIUI 版；
+     RemoteViews 的固定宽度仍由 ServiceKeepAlive 按非 MIUI 的 48dp 内容列扣除。 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/quick_notify_root"
     android:layout_width="match_parent"
@@ -13,7 +13,7 @@
     android:orientation="horizontal"
     android:gravity="center_vertical"
     android:paddingStart="2dp"
-    android:paddingEnd="70dp"
+    android:paddingEnd="56dp"
     android:paddingTop="2dp"
     android:paddingBottom="2dp">
 
@@ -21,10 +21,19 @@
         android:id="@+id/quick_notify_icon"
         android:layout_width="28dp"
         android:layout_height="28dp"
-        android:layout_marginEnd="22dp"
+        android:layout_marginEnd="14dp"
         android:scaleType="centerInside"
         android:clickable="true"
         android:focusable="true" />
+
+    <ImageView
+        android:id="@+id/quick_notify_dot"
+        android:layout_width="6dp"
+        android:layout_height="6dp"
+        android:layout_marginEnd="6dp"
+        android:background="@drawable/bg_notification_quick_dot_run"
+        android:contentDescription="@null"
+        android:importantForAccessibility="no" />
 
     <TextView
         android:id="@+id/quick_notify_title"
@@ -40,10 +49,23 @@
         android:focusable="true" />
 
     <ImageView
+        android:id="@+id/quick_notify_ocr"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:layout_marginStart="6dp"
+        android:src="@drawable/ic_notification_ocr"
+        android:scaleType="center"
+        android:tint="@color/quick_add_plus"
+        android:background="@drawable/bg_notification_quick_add"
+        android:contentDescription="@string/ocr_tile_label"
+        android:clickable="true"
+        android:focusable="true" />
+
+    <ImageView
         android:id="@+id/quick_notify_add"
         android:layout_width="32dp"
         android:layout_height="32dp"
-        android:layout_marginStart="8dp"
+        android:layout_marginStart="4dp"
         android:src="@drawable/ic_notification_quick_add"
         android:scaleType="center"
         android:tint="@color/quick_add_plus"

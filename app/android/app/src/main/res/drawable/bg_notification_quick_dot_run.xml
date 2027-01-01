@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ADR-0113：标题前状态圆点（运行中）。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="@color/quick_notify_dot_run" />
+    <size android:width="6dp" android:height="6dp" />
+</shape>
