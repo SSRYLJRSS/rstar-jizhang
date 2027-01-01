@@ -77,7 +77,7 @@ FROZEN = {
     "test-vectors/simulate-cases.json": "879aa8d06833a5e0f37f6a5bf1998e3cad7d71e72ebdda39d77182eb94a875c3",
     "test-vectors/validation-cases.json": "53b015dc8679258ccc65cd39f5c92996b8fad7e0786dcbac4ebe742c2838850f",
     # V2-0/V2-1/V2-2 I0 rule-pack-v2 frozen baseline (9 v1 entries above unchanged)
-    "v2/README.md": "f508b90cc29d35239f72114d17d87e436433f988ed834dc362f3cc36abc66606",
+    "v2/README.md": "4bee312ccefe77b7c3ae603145426d05d7983925d2f7e687b5593fb80da46b32",
     "v2/rule-pack-v2.md": "90ca863a8fde25bdb1dca47e59acf700d7a7ba73470ecb186430bd5036a59dee",
     "v2/rule-pack-v2.sha256": "6f7817d8a2ddd18d7e7a5d69378c0c61e3247af3c1cd0f273ab5be5312c6b196",
     "v2/examples/full-features.json": "1c594f11333659f4680353d351e3539eb989827ea835ef016670030c06c70858",

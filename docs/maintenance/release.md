@@ -360,10 +360,10 @@ v12 起是不可逆的清理式迁移，旧版 App 完全不能打开 v12 库或
 
 - **种子资产**：`app/assets/official-v2/official.json` 与 `official.sha256` 是
   `rules-feed/v2/` 对应文件的逐字节副本（`official.json` 186,202 B、`official.sha256`
-  80 B；ADR-0112 起为 v5 实测值），由 `app/pubspec.yaml` 逐条声明并受 `.gitattributes`
+  80 B；ADR-0114 起为 v5 实测值），由 `app/pubspec.yaml` 逐条声明并受 `.gitattributes`
   `app/assets/official-v2/** -text` 逐字节保护；APK 内路径为
   `assets/flutter_assets/assets/official-v2/official.{json,sha256}`。
-- **当前种子版本（ADR-0112，2027-01-01）**：随包官方种子为 `rstar.official` v5（`version=5` / `schema=2` / `minEngine=2` / 4 App（支付宝、微信、京东、美团与大众点评）/ 15 场景 / 41 规则 / `official.json` 186,202 B），`official.sha256` 80 B，两份资产共 186,282 B；由 `python scripts/build-rules-feed.py --feed v2` 实测生成并与 `rules-feed/v2/` 逐字节一致，以下 V2-6S 流程描述保留，规模与版本号以本条为准。
+- **当前种子版本（ADR-0114，2027-01-01）**：随包官方种子为 `rstar.official` v5（`version=5` / `schema=2` / `minEngine=2` / 4 App（支付宝、微信、京东、美团与大众点评）/ 15 场景 / 41 规则 / `official.json` 186,202 B），`official.sha256` 80 B，两份资产共 186,282 B；由 `python scripts/build-rules-feed.py --feed v2` 实测生成并与 `rules-feed/v2/` 逐字节一致，以下 V2-6S 流程描述保留，规模与版本号以本条为准。
 - **首次启动/升级**：启动提示后先尝试本地安装种子（不检查 `NetworkGate`、不要求同意），
   再按原顺序进入 gate/consent/到期检查。无有效官方订阅且种子合法时安装 v5
   （`sourceKind=link`、`sourceUrl` 为 v2 canonical），并同步
@@ -441,7 +441,7 @@ git tag -d v1.1.0
 - App 按 jsDelivr → `cdn.jsdmirror.com` → GitHub raw canonical `officialUrl` → `gh-proxy` 顺序只发 GET（显式请求头仅固定 `User-Agent: Rstar-Android (SSRYLJRSS/rstar-jizhang)` 与 `Accept: application/json`）；镜像为第三方传输、可能缓存最长约 12h、非签名；不隐藏镜像，不改写/降级/分叉覆盖（详见 ADR-0099）。
 - 发布前 Owner 决定（2026-12-27）：全权授权测试完成后合并 `main`，但测试合并后**不发布 Release**；`rules-feed-v2` 五资产 Release 上传、`check-rules-feed.sh --remote`、正式签名 release 与完整设备升级/回滚矩阵均延后。当前 `rules-feed/v2/**` 已随 `main` 公开（jsDelivr/GitHub raw 可读取），但 `rules-feed-v2` GitHub Release 不存在，`--remote` 未执行；`rules-feed/v2/README.md:27` 的“默认源尚未切到 v2”是冻结发布资产中的历史文案残留，按 ADR-0101 保留不改，现行口径以本手册与 ADR-0101 为准（v1/v2 都不再清理或重建 README）。`scripts/gen-official-feed-golden.sh` 固定 `git archive b2586fc9` 并在临时目录离线编译历史源码，当前树仍可执行；默认输出会覆盖冻结 golden，发布流程禁止重生成，演练只能用 `--out <工作树外临时文件>` 并核对零 diff。`scripts/audit-v1-expressiveness.py` 禁止 `--write`，`--check` 仍随 `bash scripts/gate.sh` 执行；v1 校验/模拟实现固定在 repo-only `scripts/rule_v1_legacy/`（`scripts/validate_rule_pack_v1.py` 承接 v1 feed 校验），冻结产物零 diff。国内可达性证据只代表测试环境，不承诺全国运营商长期可用。
 - 回滚：规则源内容出错时发布更高 `version` 修复并双通道重发布；已安装端保留 last-good，不静默降级远程版本，也可恢复到仅接受 `schema == 2` / `minEngine == 2` 的 v2 历史归档。V2-6 只切换客户端默认源；V2-7 已删除内置规则实现并保留 v1/v2 引擎与兼容层，经复核修复后由 Owner 2026-12-27 授权合并 `main`（见 ADR-0101）。`rules-feed-v2` Release 五资产与 `--remote`、正式签名 release 升级/回滚和完整设备矩阵尚未执行（owner 指示暂不发布 Release）；后续发布前必须先完成这些门，不把合并当作已发布。
-- v5 发布口径（ADR-0112，2027-01-01）：`rules-source/official-v2.json` 为 `version: 5`（4 App / 15 场景 / 41 规则 / 186,202 B，`ocr.lines` 带 `sort:"ocrRows"` 65 处），`rules-feed/v2/` 由 `--feed v2` 重生成并含 `CHANGELOG.md` 的 v5 条目（`official.check.json` 为 `{id:"rstar.official",version:5}`）；`rules-feed/v2/**` 与 `app/assets/official-v2/**` 已随本卡更新，双通道发布（含首次创建 `rules-feed-v2` Release 与 `--remote`）仍待 owner 授权执行。
+- v5 发布口径（ADR-0114，2027-01-01）：`rules-source/official-v2.json` 为 `version: 5`（4 App / 15 场景 / 41 规则 / 186,202 B，`ocr.lines` 带 `sort:"ocrRows"` 65 处），`rules-feed/v2/` 由 `--feed v2` 重生成并含 `CHANGELOG.md` 的 v5 条目（`official.check.json` 为 `{id:"rstar.official",version:5}`）；`rules-feed/v2/**` 与 `app/assets/official-v2/**` 已随本卡更新，双通道发布（含首次创建 `rules-feed-v2` Release 与 `--remote`）仍待 owner 授权执行。
 - 体积与校验：种子两份资产解压共 186,202 + 80 = 186,282 B；APK 内压缩/解压字节与实测差值随本次 debug APK 实测记录在 `docs/reports/upgrade-path-matrix.md`。正式 release APK 的资产段与签名/版本段当前标 **UNVERIFIED**（未正式构建/签名）；`--remote` 与正式发布仍待 owner。
 
 ## 9. 相关

@@ -1,4 +1,4 @@
-//! Official v5 regression golden test (ADR-0112).
+//! Official v5 regression golden test (ADR-0114).
 //!
 //! Replays every frozen case in `tests/fixtures/official-feed-golden-v5.json`
 //! exclusively through the v2 engine + `rules-source/official-v2.json` via

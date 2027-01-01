@@ -23,5 +23,5 @@
 - 单轨运行时与 P1 护栏：[ADR-0108](../../adr/ADR-0108-rule-pack-v2-single-runtime-and-p1-package-guard.md)
 - 运行期契约修订：[ADR-0104](../../adr/ADR-0104-rule-pack-v2-golden-alignment.md)（单一 `a11y` 后置硬闸门、OCR 版本前探针、变量 `anchor.at`、`intCmp` 同型与 OCR 几何统一）
 - 最难题分支验证：V2-S 结论已并入 [ADR-0102](../../adr/ADR-0102-rule-pack-v2.md) 与规范正文
-- 实施顺序（串行）：V2-0（本目录定稿）→ V2-1（Rust/Python 校验器与 `validation-cases.json`）→ V2-1D（Dart 最小封套）→ V2-2（求值器/内核/闸门与 `simulate-cases.json`）→ V2-3（Skill 1.1.0）→ V2-4（单轨官方 v2 源与 38/38 真实内置 oracle 审计；历史结果，v5 起官方源收敛 4 App，见 ADR-0112）→ V2-5（golden/分支矩阵/`gate.sh` 接入）→ V2-6（4 条 v2 URL/consent 1/删迁移 API/FRB 与 `.so`）→ V2-6S（随包官方 v2 种子）→ V2-7（77-C 删内置）。
+- 实施顺序（串行）：V2-0（本目录定稿）→ V2-1（Rust/Python 校验器与 `validation-cases.json`）→ V2-1D（Dart 最小封套）→ V2-2（求值器/内核/闸门与 `simulate-cases.json`）→ V2-3（Skill 1.1.0）→ V2-4（单轨官方 v2 源与 38/38 真实内置 oracle 审计；历史结果，v5 起官方源收敛 4 App，见 ADR-0114）→ V2-5（golden/分支矩阵/`gate.sh` 接入）→ V2-6（4 条 v2 URL/consent 1/删迁移 API/FRB 与 `.so`）→ V2-6S（随包官方 v2 种子）→ V2-7（77-C 删内置）。
 - 门禁接入：`scripts/check-rule-skill.sh` 已把本目录全部文件纳入 `FROZEN` 固定摘要清单；9 个 v1 冻结文件摘要保持不变。

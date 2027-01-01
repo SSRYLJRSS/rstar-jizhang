@@ -7,7 +7,7 @@
   "apps": 4,
   "scenes": 15,
   "rules": 41,
-  "description": "v5 regression golden (ADR-0112): JD 11 + Meituan 9 + 6 WeChat old-a11y baseline cases pinned to versionCode=3239 + 45 migrated v3 fixtures + WeChat version/no-version routing and stale/active overrides cases. Expectations are frozen regression values verified by official_feed_golden.rs through the v2 engine and official-v2.json v5.",
+  "description": "v5 regression golden (ADR-0114): JD 11 + Meituan 9 + 6 WeChat old-a11y baseline cases pinned to versionCode=3239 + 45 migrated v3 fixtures + WeChat version/no-version routing and stale/active overrides cases. Expectations are frozen regression values verified by official_feed_golden.rs through the v2 engine and official-v2.json v5.",
   "caseCount": 86,
   "cases": [
     {
@@ -9686,7 +9686,7 @@
     {
       "id": "v5_routing.wechat_a11y_vc3239_matches",
       "category": "v5_routing",
-      "origin": "ADR-0112",
+      "origin": "ADR-0114",
       "mode": "a11y",
       "app": "wechat",
       "scene": "wechat.pay_success",
@@ -9730,7 +9730,7 @@
     {
       "id": "v5_routing.wechat_a11y_vc3240_no_match",
       "category": "v5_routing",
-      "origin": "ADR-0112",
+      "origin": "ADR-0114",
       "mode": "a11y",
       "app": "wechat",
       "scene": "",
@@ -9768,7 +9768,7 @@
     {
       "id": "v5_routing.wechat_a11y_no_version_no_match",
       "category": "v5_routing",
-      "origin": "ADR-0112",
+      "origin": "ADR-0114",
       "mode": "a11y",
       "app": "wechat",
       "scene": "",
@@ -9805,7 +9805,7 @@
     {
       "id": "v5_routing.wechat_ocr_vc3240_matches",
       "category": "v5_routing",
-      "origin": "ADR-0112",
+      "origin": "ADR-0114",
       "mode": "ocr",
       "app": "wechat",
       "scene": "wechat.bill_detail",
@@ -10084,7 +10084,7 @@
     {
       "id": "v5_routing.wechat_ocr_no_version_matches",
       "category": "v5_routing",
-      "origin": "ADR-0112",
+      "origin": "ADR-0114",
       "mode": "ocr",
       "app": "wechat",
       "scene": "wechat.bill_detail",
@@ -10362,7 +10362,7 @@
     {
       "id": "v5_routing.wechat_notice_vc3240_matches",
       "category": "v5_routing",
-      "origin": "ADR-0112",
+      "origin": "ADR-0114",
       "mode": "notice",
       "app": "wechat",
       "scene": "wechat.pay_success",
@@ -10403,7 +10403,7 @@
     {
       "id": "v5_routing.wechat_notice_no_version_matches",
       "category": "v5_routing",
-      "origin": "ADR-0112",
+      "origin": "ADR-0114",
       "mode": "notice",
       "app": "wechat",
       "scene": "wechat.pay_success",
@@ -10443,7 +10443,7 @@
     {
       "id": "v5_overrides.stale_alipay_ocr_detail_ignored",
       "category": "v5_overrides",
-      "origin": "ADR-0112",
+      "origin": "ADR-0114",
       "mode": "ocr",
       "app": "alipay",
       "scene": "alipay.bill_detail",
@@ -10804,7 +10804,7 @@
     {
       "id": "v5_overrides.stale_wechat_merchant_transfer_ignored",
       "category": "v5_overrides",
-      "origin": "ADR-0112",
+      "origin": "ADR-0114",
       "mode": "ocr",
       "app": "wechat",
       "scene": "wechat.bill_detail",
@@ -11005,7 +11005,7 @@
     {
       "id": "v5_overrides.stale_wechat_pay_notice_ignored",
       "category": "v5_overrides",
-      "origin": "ADR-0112",
+      "origin": "ADR-0114",
       "mode": "notice",
       "app": "wechat",
       "scene": "wechat.pay_success",
@@ -11056,7 +11056,7 @@
     {
       "id": "v5_overrides.stale_wechat_transfer_detail_ignored",
       "category": "v5_overrides",
-      "origin": "ADR-0112",
+      "origin": "ADR-0114",
       "mode": "ocr",
       "app": "wechat",
       "scene": "wechat.transfer",
@@ -11225,7 +11225,7 @@
     {
       "id": "v5_overrides.ignore_version_wechat_a11y_matches",
       "category": "v5_overrides",
-      "origin": "ADR-0112",
+      "origin": "ADR-0114",
       "mode": "a11y",
       "app": "wechat",
       "scene": "wechat.pay_success",
@@ -11277,7 +11277,7 @@
     {
       "id": "v5_overrides.scene_disabled_new_wechat_pay",
       "category": "v5_overrides",
-      "origin": "ADR-0112",
+      "origin": "ADR-0114",
       "mode": "a11y",
       "app": "wechat",
       "scene": "wechat.pay_success",
@@ -11325,7 +11325,7 @@
     {
       "id": "v5_overrides.mode_disabled_notice_alipay_pay",
       "category": "v5_overrides",
-      "origin": "ADR-0112",
+      "origin": "ADR-0114",
       "mode": "notice",
       "app": "alipay",
       "scene": "alipay.pay_success",
@@ -11372,7 +11372,7 @@
     {
       "id": "v5_overrides.mode_disabled_ocr_wechat_pay",
       "category": "v5_overrides",
-      "origin": "ADR-0112",
+      "origin": "ADR-0114",
       "mode": "ocr",
       "app": "wechat",
       "scene": "wechat.pay_success",

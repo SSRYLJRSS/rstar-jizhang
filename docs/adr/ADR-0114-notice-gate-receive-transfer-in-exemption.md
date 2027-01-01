@@ -1,8 +1,8 @@
-# ADR-0112：通知闸门强收款定向豁免与官方规则 v5（4 App）收敛
+# ADR-0114：通知闸门强收款定向豁免与官方规则 v5（4 App）收敛
 
 - 状态：已批准（2027-01-01 owner 批准）
 - 日期：2027-01-01
-- 编号依据：核对 `docs/adr/README.md`，登记前最新已分配编号为 `ADR-0111`（`ADR-0111-floating-panel-layout-and-ime.md`），故顺延编号为 **ADR-0112**。
+- 编号依据：本卡原按登记时 `docs/adr/README.md` 最新编号 `ADR-0111`（`ADR-0111-floating-panel-layout-and-ime.md`）顺延取号 `ADR-0112`；合入前复核发现上游 `origin/main` 已分配 `ADR-0112`（`ADR-0112-rstar-v5-container-configs-and-selective-restore.md`）与 `ADR-0113`（`ADR-0113-notification-card-ocr-entry.md`），保留上游两份 ADR 及其索引行不动，本决策按 `docs/adr/ADR-01*` 最大编号顺延为 **ADR-0114**（`ADR-0114-notice-gate-receive-transfer-in-exemption.md`）。
 - 关联：[ADR-0082](ADR-0082-auto-rule-catalog-and-overrides.md)、[ADR-0084](ADR-0084-rule-pack-v1-freeze-version-binding-and-format-errors.md)、[ADR-0099](ADR-0099-official-rule-mirror-fallback.md)、[ADR-0101](ADR-0101-remove-builtin-rules.md)、[ADR-0102](ADR-0102-rule-pack-v2.md)、[ADR-0103](ADR-0103-rule-pack-v2-runtime-clarifications.md)、[ADR-0104](ADR-0104-rule-pack-v2-golden-alignment.md)、[ADR-0106](ADR-0106-auto-disabled-apps-universal-switch.md)、[ADR-0108](ADR-0108-rule-pack-v2-single-runtime-and-p1-package-guard.md)
 
 ## 取代/修订与沿用

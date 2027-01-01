@@ -119,6 +119,6 @@ bash scripts/check-rules-feed.sh
 
 ## 6. 未确认 / 后续门禁（不宣称已完成）
 
-- 真机实测：支付宝「已转入余额」收款、余额宝转入拦截、微信 8.0.81 版本路由与 OCR 坐标（ADR-0112 后续）
+- 真机实测：支付宝「已转入余额」收款、余额宝转入拦截、微信 8.0.81 版本路由与 OCR 坐标（ADR-0114 后续）
 - rules-feed-v2 首次 GitHub Release 与 check-rules-feed.sh --remote（owner 授权后）
 - 下一次签名 Release APK 经 verify_release_apk.sh 验签、装机与库内对账

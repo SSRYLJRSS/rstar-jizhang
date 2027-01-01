@@ -57,7 +57,7 @@ TARGET_PACK_BYTES = 300 * 1024
 
 AUDIT_COMPLETED_AT = "2027-01-01"
 CONFIRMED_BY = (
-    "owner Q77-2=A (2026-12-21); owner ADR-0112 approval (2027-01-01, item 144)"
+    "owner Q77-2=A (2026-12-21); owner ADR-0114 approval (2027-01-01, item 144)"
 )
 CONFIRMED_AT = "2026-12-21"
 
@@ -905,7 +905,7 @@ def evaluate_all():
             ],
         },
         "v5Pending": [
-            "真机实测：支付宝「已转入余额」收款、余额宝转入拦截、微信 8.0.81 版本路由与 OCR 坐标（ADR-0112 后续）",
+            "真机实测：支付宝「已转入余额」收款、余额宝转入拦截、微信 8.0.81 版本路由与 OCR 坐标（ADR-0114 后续）",
             "rules-feed-v2 首次 GitHub Release 与 check-rules-feed.sh --remote（owner 授权后）",
             "下一次签名 Release APK 经 verify_release_apk.sh 验签、装机与库内对账",
         ],
