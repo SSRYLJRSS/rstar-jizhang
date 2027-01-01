@@ -37,8 +37,9 @@ const String kAlipanTokenBundle = 'alipan_token_bundle';
 /// 刷新被拒后标记：暂停自动同步，等待用户重新登录。
 const String kAlipanNeedsReauth = 'alipan_needs_reauth';
 
-/// 旧单键包代次/退出中墓碑标记键：值非空时表示旧包较新（代次）或正在退出。
-/// 以 `alipan_last_` 为前缀，随备份排除清单自动剔除，不进入备份包。
+/// 旧单键包代次/退出中墓碑标记键：写回退旧包前记录本次随机代次（仅供无纪元
+/// 旧数据兼容判断），或值 `logging_out` 表示正在退出。以 `alipan_last_` 为前缀，
+/// 随备份排除清单自动剔除，不进入备份包。
 const String kAlipanLastTokenLegacyMarkerKey =
     'alipan_last_token_legacy_marker';
 
@@ -246,6 +247,7 @@ class _AlipanTokens {
     this.refresh = '',
     this.expiresMs = 0,
     this.needsReauth = false,
+    this.epochMs = 0,
     this.legacyGeneration = '',
   });
 
@@ -254,7 +256,11 @@ class _AlipanTokens {
   final int expiresMs;
   final bool needsReauth;
 
-  /// 旧单键包内的代次（仅用于判定旧包是否为较新副本，不写入槽位包）。
+  /// 槽与旧包共用的单调纪元（毫秒时间戳，写入时保证严格递增）。
+  /// 旧数据缺省按 0 走无纪元兼容路径。
+  final int epochMs;
+
+  /// 旧单键包内的随机代次（仅用于无纪元旧数据的 marker 兼容判断）。
   final String legacyGeneration;
 }
 
@@ -342,6 +348,12 @@ class AlipanClient {
 
   static int _nowMs() =>
       debugNowMs?.call() ?? DateTime.now().millisecondsSinceEpoch;
+
+  /// 生成严格大于上一纪元的单调毫秒纪元（同毫秒写入递增 1）。
+  static int _nextEpochMs(int previous) {
+    final now = _nowMs();
+    return previous >= now ? previous + 1 : now;
+  }
 
   /// 测试用：清空注入与单飞状态（不改配置内容）。
   @visibleForTesting
@@ -682,6 +694,7 @@ class AlipanClient {
     'refresh': tokens.refresh,
     'expires_ms': tokens.expiresMs,
     'needs_reauth': tokens.needsReauth,
+    'epoch_ms': tokens.epochMs,
     if (legacyGeneration.isNotEmpty) 'legacy_generation': legacyGeneration,
   });
 
@@ -690,11 +703,13 @@ class AlipanClient {
       final decoded = jsonDecode(raw);
       if (decoded is Map) {
         final map = Map<String, dynamic>.from(decoded);
+        final epoch = int.tryParse('${map['epoch_ms'] ?? 0}') ?? 0;
         return _AlipanTokens(
           access: (map['access'] ?? '').toString(),
           refresh: (map['refresh'] ?? '').toString(),
           expiresMs: int.tryParse('${map['expires_ms'] ?? 0}') ?? 0,
           needsReauth: map['needs_reauth'] == true,
+          epochMs: epoch > 0 ? epoch : 0,
           legacyGeneration: (map['legacy_generation'] ?? '').toString(),
         );
       }
@@ -708,7 +723,8 @@ class AlipanClient {
       a.access == b.access &&
       a.refresh == b.refresh &&
       a.expiresMs == b.expiresMs &&
-      a.needsReauth == b.needsReauth;
+      a.needsReauth == b.needsReauth &&
+      a.epochMs == b.epochMs;
 
   /// 读取旧版 SQLite token（单键优先，旧分键只读回退）。
   static Future<_AlipanTokens> _readLegacyTokens() async {
@@ -732,37 +748,33 @@ class AlipanClient {
     return false;
   }
 
-  /// 旧单键包是否带与持久标记一致的代次且确有可用 token。
-  static Future<bool> _isLegacyNewer(_AlipanTokens legacy) async {
-    if (!_hasMeaningfulLegacyTokens(legacy) ||
-        legacy.legacyGeneration.isEmpty) {
-      return false;
+  /// 旧单键包是否严格新于槽内副本：优先比较共享单调纪元；旧数据无纪元
+  /// （均为 0）保留 marker==legacy_generation 兼容判据。槽损坏/为空由调用方处理。
+  static Future<bool> _isLegacyNewerThan(
+    _AlipanTokens legacy,
+    _AlipanTokens slot,
+  ) async {
+    if (!_hasMeaningfulLegacyTokens(legacy)) return false;
+    if (legacy.epochMs != slot.epochMs) {
+      return legacy.epochMs > slot.epochMs;
     }
+    if (legacy.epochMs > 0) return false;
+    if (legacy.legacyGeneration.isEmpty) return false;
     return await _get(kAlipanLastTokenLegacyMarkerKey) ==
         legacy.legacyGeneration;
   }
 
   /// 槽写失败/读回不一致时先持久化代次标记再写旧单键包。
   ///
-  /// 标记与旧包内代次不匹配（如写包失败/中断）时读路径不会把旧包当作较新副本，
-  /// 因此不会抢占仍有效的旧槽；标记存在时旧包在新槽恢复后仍会被优先读取。
+  /// 新包内含可比较 epoch_ms，写包失败即使 marker 停留新代次也不会让旧包
+  /// 覆盖纪元更高的槽，因此失败分支不再恢复 markerBefore。
   static Future<void> _persistLegacyFallbackLocked(_AlipanTokens tokens) async {
-    final markerBefore = await _get(kAlipanLastTokenLegacyMarkerKey);
     final generation = _randomHex(8);
     await _set(kAlipanLastTokenLegacyMarkerKey, generation);
-    try {
-      await _set(
-        kAlipanTokenBundle,
-        _encodeTokens(tokens, legacyGeneration: generation),
-      );
-    } catch (_) {
-      try {
-        await _set(kAlipanLastTokenLegacyMarkerKey, markerBefore);
-      } catch (_) {
-        // 标记清理失败也因代次不匹配而不会让旧包抢占槽位。
-      }
-      rethrow;
-    }
+    await _set(
+      kAlipanTokenBundle,
+      _encodeTokens(tokens, legacyGeneration: generation),
+    );
   }
 
   /// 两阶段迁移（调用方持有 token 串行锁）：set 前复查槽 → 写 Keystore →
@@ -779,7 +791,6 @@ class AlipanClient {
     try {
       final recheck = await store.status(SecureSecretSlots.alipanToken);
       if (!recheck.usable) return null;
-      final canOverwrite = overwriteExisting || await _isLegacyNewer(legacy);
       if (recheck.has) {
         String? existingRaw;
         try {
@@ -789,15 +800,19 @@ class AlipanClient {
         }
         if (existingRaw == null) _throwKeystoreUnavailable();
         final existing = _parseTokens(existingRaw);
+        final canOverwrite =
+            overwriteExisting ||
+            existing == null ||
+            await _isLegacyNewerThan(legacy, existing);
         if (!canOverwrite) {
-          // 并发路径已写入槽位：保留该槽值，不用旧键覆盖；槽包损坏时交由上层回退旧键。
+          // 并发路径已写入不旧于旧包的槽位：保留该槽值，不用旧键覆盖。
           return existing;
         }
         if (existing != null && _sameTokens(existing, legacy)) {
           await _clearLegacyTokenKeysLocked();
           return null;
         }
-        // 标记表明 legacy 是较新副本（或槽包损坏）：继续覆写槽位并读回校验。
+        // legacy 纪元严格更新（或槽包损坏）：继续覆写槽位并读回校验。
       }
       final written = await store.set(SecureSecretSlots.alipanToken, payload);
       if (!written) return null;
@@ -819,28 +834,22 @@ class AlipanClient {
     }
   }
 
-  /// 清除旧 SQLite token 键与代次/墓碑标记（调用方持有 token 串行锁）：
-  /// 逐键读回验证为空；任一步失败恢复原值。
+  /// 尽力清理旧 SQLite token 键与代次/墓碑标记（调用方持有 token 串行锁）。
+  ///
+  /// 槽位此时已持有权威副本（读回一致或纪元不旧于旧包），逐键清空并读回验证；
+  /// 单键失败不恢复旧 marker/bundle，残留项由后续读按纪元比较后再次清理。
   static Future<void> _clearLegacyTokenKeysLocked() async {
-    final keys = <String>[..._legacyTokenKeys, kAlipanLastTokenLegacyMarkerKey];
-    final previous = <String, String>{};
-    try {
-      for (final key in keys) {
-        previous[key] = await _get(key);
-      }
-      for (final key in keys) {
+    for (final key in <String>[
+      kAlipanLastTokenLegacyMarkerKey,
+      ..._legacyTokenKeys,
+    ]) {
+      try {
         await _set(key, '');
         if ((await _get(key)).isNotEmpty) {
           throw StateError('legacy token key not cleared: $key');
         }
-      }
-    } catch (_) {
-      for (final entry in previous.entries) {
-        try {
-          await _set(entry.key, entry.value);
-        } catch (_) {
-          // 恢复旧值尽力而为；旧键即使残留也不影响槽位优先读取。
-        }
+      } catch (_) {
+        // 清不掉不影响槽位读取，留待下次读再清。
       }
     }
   }
@@ -909,12 +918,12 @@ class AlipanClient {
       }
       if (await _hasLegacyTokenData()) {
         final legacy = await _readLegacyTokens();
-        if (await _isLegacyNewer(legacy)) {
+        if (await _isLegacyNewerThan(legacy, parsed)) {
           if (_sameTokens(parsed, legacy)) {
             await _clearLegacyTokenKeysLocked();
             return parsed;
           }
-          // 旧包标记为较新副本：槽值不一致时优先返回旧包并回试迁移；
+          // 旧包纪元严格大于槽：优先返回旧包并回试覆写槽；
           // 槽读回与旧包一致前不清旧键与标记（由迁移路径保证）。
           await _migrateLegacyTokensLocked(
             legacy,
@@ -923,7 +932,7 @@ class AlipanClient {
           );
           return legacy;
         }
-        // 槽命中：残留旧键幂等清理；无较新标记时槽内容优先。
+        // 槽纪元 >= 旧包：槽内容优先，残留旧键/标记仅 best-effort 清理。
         await _clearLegacyTokenKeysLocked();
       }
       return parsed;
@@ -994,6 +1003,7 @@ class AlipanClient {
         refresh: nextRefresh,
         expiresMs: _nowMs() + (expiresIn - 120) * 1000,
         needsReauth: false,
+        epochMs: _nextEpochMs(old.epochMs),
       ),
     );
   }
@@ -1066,6 +1076,7 @@ class AlipanClient {
           refresh: old.refresh,
           expiresMs: 0,
           needsReauth: true,
+          epochMs: _nextEpochMs(old.epochMs),
         ),
       );
     } catch (_) {
@@ -1083,6 +1094,7 @@ class AlipanClient {
           refresh: old.refresh,
           expiresMs: 0,
           needsReauth: old.needsReauth,
+          epochMs: _nextEpochMs(old.epochMs),
         ),
       );
     } catch (_) {

@@ -20,11 +20,13 @@ String _encoded({
   required String refresh,
   int expiresMs = 9000000000000,
   bool needsReauth = false,
+  int epochMs = 0,
 }) => jsonEncode(<String, dynamic>{
   'access': access,
   'refresh': refresh,
   'expires_ms': expiresMs,
   'needs_reauth': needsReauth,
+  if (epochMs > 0) 'epoch_ms': epochMs,
 });
 
 class _ScriptedSecretStore implements SecureSecretStore {
@@ -746,6 +748,143 @@ void main() {
     ]) {
       expect(configs[key], isEmpty, reason: key);
     }
+  });
+
+  test('槽写 T2 成功后清旧键失败：旧标记不回滚，恢复后读取 T2 不回退 T1', () async {
+    clearLegacyConfigs();
+    const epoch1 = now - 1000;
+    const generation1 = 'gen-t1';
+    final t1Bundle = jsonEncode(<String, dynamic>{
+      'access': 'old-a',
+      'refresh': 'old-r',
+      'expires_ms': 9000000000000,
+      'needs_reauth': false,
+      'legacy_generation': generation1,
+      'epoch_ms': epoch1,
+    });
+    final t1Slot = _encoded(access: 'old-a', refresh: 'old-r', epochMs: epoch1);
+    configs[kAlipanTokenBundle] = t1Bundle;
+    configs[kAlipanLastTokenLegacyMarkerKey] = generation1;
+    final store = _ScriptedSecretStore(
+      statusValue: const SecureSecretStatus(has: true),
+      values: <String, String>{_slot: t1Slot},
+    );
+    useStore(store);
+
+    // T2 写入槽前保留既有 marker+bundle；槽写 T2 后标记可清、bundle 写失败。
+    var phase = 0;
+    store.beforeOp = (op, slot, value) async {
+      if (op == 'set' && value != null && value.contains('"new-a"')) {
+        phase = 1;
+      }
+    };
+    AlipanClient.debugWriteOverride = (key, value) async {
+      if (key == kAlipanTokenBundle) throw StateError('disk full');
+      if (phase == 0 &&
+          key == kAlipanLastTokenLegacyMarkerKey &&
+          value.isEmpty) {
+        throw StateError('disk full');
+      }
+      configs[key] = value;
+    };
+
+    await AlipanClient.storeTokenForTest(<String, dynamic>{
+      'access_token': 'new-a',
+      'refresh_token': 'new-r',
+      'expires_in': 7200,
+    });
+
+    final stored = jsonDecode(store.values[_slot]!) as Map<String, dynamic>;
+    expect(stored['access'], 'new-a');
+    expect(stored['refresh'], 'new-r');
+    expect(stored['epoch_ms'], greaterThan(epoch1));
+    // 标记已清而 bundle 清理失败时不得恢复旧代次 marker。
+    expect(configs[kAlipanLastTokenLegacyMarkerKey], isEmpty);
+    expect(configs[kAlipanTokenBundle], t1Bundle);
+
+    AlipanClient.debugWriteOverride = null;
+    store.beforeOp = null;
+    expect(await AlipanClient.connected(), isTrue);
+    expect(await AlipanClient.accessTokenForTest(), 'new-a');
+    final after = jsonDecode(store.values[_slot]!) as Map<String, dynamic>;
+    expect(after['access'], 'new-a');
+    expect(after['refresh'], 'new-r');
+    expect(configs[kAlipanTokenBundle], isEmpty);
+    expect(configs[kAlipanLastTokenLegacyMarkerKey], isEmpty);
+  });
+
+  test('槽 set 已写 T2 但读回抛错且 bundle 写失败：再读保留 T2', () async {
+    clearLegacyConfigs();
+    const epoch1 = now - 1000;
+    const generation1 = 'gen-t1';
+    final t1Bundle = jsonEncode(<String, dynamic>{
+      'access': 'old-a',
+      'refresh': 'old-r',
+      'expires_ms': 9000000000000,
+      'needs_reauth': false,
+      'legacy_generation': generation1,
+      'epoch_ms': epoch1,
+    });
+    final t1Slot = _encoded(access: 'old-a', refresh: 'old-r', epochMs: epoch1);
+    configs[kAlipanTokenBundle] = t1Bundle;
+    configs[kAlipanLastTokenLegacyMarkerKey] = generation1;
+    final store = _ScriptedSecretStore(
+      statusValue: const SecureSecretStatus(has: true),
+      values: <String, String>{_slot: t1Slot},
+    );
+    useStore(store);
+
+    var failReadback = false;
+    store.beforeOp = (op, slot, value) async {
+      if (op == 'set' && value != null && value.contains('"new-a"')) {
+        failReadback = true;
+        store.getHook = (slot, current) {
+          if (failReadback) throw StateError('readback failed');
+          return current;
+        };
+      }
+    };
+    AlipanClient.debugWriteOverride = (key, value) async {
+      if (key == kAlipanTokenBundle) throw StateError('disk full');
+      if (key == kAlipanLastTokenLegacyMarkerKey && value.isEmpty) {
+        throw StateError('disk full');
+      }
+      configs[key] = value;
+    };
+
+    await expectLater(
+      AlipanClient.storeTokenForTest(<String, dynamic>{
+        'access_token': 'new-a',
+        'refresh_token': 'new-r',
+        'expires_in': 7200,
+      }),
+      throwsA(
+        isA<AlipanException>().having(
+          (e) => e.message,
+          'message',
+          '登录凭据写入校验失败，请重试',
+        ),
+      ),
+    );
+
+    final stored = jsonDecode(store.values[_slot]!) as Map<String, dynamic>;
+    expect(stored['access'], 'new-a');
+    expect(stored['refresh'], 'new-r');
+    expect(stored['epoch_ms'], greaterThan(epoch1));
+    // 新代次 marker 写成功而 bundle 写失败：不得恢复旧代次 marker。
+    expect(configs[kAlipanLastTokenLegacyMarkerKey], isNot(generation1));
+    expect(configs[kAlipanTokenBundle], t1Bundle);
+
+    AlipanClient.debugWriteOverride = null;
+    store.beforeOp = null;
+    store.getHook = null;
+    expect(await AlipanClient.connected(), isTrue);
+    expect(await AlipanClient.accessTokenForTest(), 'new-a');
+    final after = jsonDecode(store.values[_slot]!) as Map<String, dynamic>;
+    expect(after['access'], 'new-a');
+    expect(after['refresh'], 'new-r');
+    expect(configs[kAlipanTokenBundle], isEmpty);
+    expect(configs[kAlipanLastTokenLegacyMarkerKey], isEmpty);
   });
 
   test('迁移与写入串行：迁移在途时新 token 写入不会被旧 token 覆盖', () async {
