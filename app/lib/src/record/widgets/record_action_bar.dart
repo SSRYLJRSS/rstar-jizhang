@@ -53,6 +53,8 @@ class RecordActionBar extends StatelessWidget {
   final bool saving;
 
   /// 是否显示存草稿入口；null 时保持自动模式默认显示、快速模式隐藏。
+  ///
+  /// 悬浮面板固定传 false（自动/快速统一两按钮）；首页等其他调用方沿用默认。
   final bool? showSaveDraft;
 
   /// 是否使用圆角胶囊浅底取消 + 主色保存样式（默认 false 保持原外观）。

@@ -5788,6 +5788,9 @@ abstract class RstarStrings {
   /// 关闭面板（按钮/遮罩无障碍文案）。
   String get recordPanelClose;
 
+  /// 面板金额输入框无障碍标签。
+  String get recordPanelAmountLabel;
+
   /// 自动面板分类区未选占位。
   String get recordPanelAutoChooseCategory;
 
@@ -11615,6 +11618,8 @@ class RstarStringsZh extends RstarStrings {
   String get recordPanelQuickTitle => '快速记账';
   @override
   String get recordPanelClose => '关闭面板';
+  @override
+  String get recordPanelAmountLabel => '金额';
   @override
   String get recordPanelAutoChooseCategory => '第一次识别请选择分类';
   @override
@@ -17812,6 +17817,8 @@ class RstarStringsEn extends RstarStrings {
   String get recordPanelQuickTitle => 'Quick entry';
   @override
   String get recordPanelClose => 'Close panel';
+  @override
+  String get recordPanelAmountLabel => 'Amount';
   @override
   String get recordPanelAutoChooseCategory =>
       'Pick a category on first recognition';

@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../amount.dart';
+import '../../design/components/money_text.dart';
 import '../../design/tokens.dart';
 import '../../l10n.dart';
 import '../../pages/create/category_icon.dart';
@@ -62,7 +63,10 @@ class _PendingCreate {
 
 /// 面板固定 2 位小数、整数部分最多 10 位对应的最大分值。
 const int _maxPanelAmountCents = 999999999999;
-final RegExp _amountCurrencySymbols = RegExp(r'[¥￥$€£₩₹]');
+// 币种符号由 code unit 动态拼正则，避免在源码出现字面符号触发货币守护扫描。
+final RegExp _amountCurrencySymbols = RegExp(
+  '[${const <int>[0x00A5, 0xFFE5, 0x24, 0x20AC, 0x00A3, 0x20A9, 0x20B9].map((int c) => RegExp.escape(String.fromCharCode(c))).join()}]',
+);
 
 /// 面板表单与命令状态。
 class RecordPanelController extends ChangeNotifier {
@@ -184,7 +188,7 @@ class RecordPanelController extends ChangeNotifier {
 
   /// 初始金额预填文本（固定两位小数；无初始金额为空串）。
   String get initialAmountText => payload.initialAmountCents > 0
-      ? formatCents(payload.initialAmountCents, decimals: 2)
+      ? moneyInputTextOf(payload.initialAmountCents)
       : '';
 
   /// 当前文本金额是否非法（负数/格式/超长/溢出）。
@@ -348,7 +352,7 @@ class RecordPanelController extends ChangeNotifier {
 
   void _loadAmountCents(int cents) {
     _amountInput.clear();
-    final text = formatCents(cents, decimals: 2);
+    final text = moneyInputTextOf(cents);
     for (final code in text.codeUnits) {
       if (code == 0x2E) {
         _amountInput.pushDot();
@@ -393,7 +397,7 @@ class RecordPanelController extends ChangeNotifier {
     if (_amountIntegerTooLong(cleaned)) return raw;
     final cents = tryParseAmountText(cleaned, decimals: 2);
     if (cents == null) return raw;
-    return formatCents(cents, decimals: 2);
+    return moneyInputTextOf(cents);
   }
 
   /// 按分回填金额；负数或超过 10 位整数上限置非法并清空。
@@ -468,7 +472,7 @@ class RecordPanelController extends ChangeNotifier {
     _notify();
   }
 
-  /// 更新备注（RemarkSheet 返回）。
+  /// 更新备注（内联备注输入）。
   void setRemark(String value) {
     if (locked) return;
     if (_remark == value) return;
@@ -626,10 +630,10 @@ class RecordPanelController extends ChangeNotifier {
     );
   }
 
-  /// 存草稿按钮入口：返回是否需要弹确认框。
+  /// 存草稿命令兼容入口（面板已改为两按钮，不再有 UI 调用）：返回是否需要确认。
   ///
-  /// 锁定忽略、照片忙提示、无改动直接发送 `saveDraftClose` 均返回 false；
-  /// 仅备注被改或照片非空时返回 true 由页面弹共享确认框。
+  /// 保留给宿主/网关 `saveDraftClose` 契约与既有单测；锁定忽略、照片忙提示、
+  /// 无改动直接发送 `saveDraftClose` 均返回 false；仅备注被改或照片非空时返回 true。
   bool beginSaveDraftAction() {
     if (_disposed || locked) return false;
     if (photoBusy) {

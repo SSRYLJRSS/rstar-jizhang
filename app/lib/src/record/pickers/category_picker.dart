@@ -55,11 +55,15 @@ abstract final class CategoryPickerSheet {
     Future<int> Function(String name)? onCreateGroup,
     Future<int> Function(int groupId, String name)? onCreateCategory,
     FocusNode? returnFocus,
+    double? minHeightRatio,
+    double? maxHeightRatio,
   }) {
     final future = PickerSheet.show<CategoryChoice>(
       context: context,
       title: title,
       scrollable: false,
+      minHeightRatio: minHeightRatio ?? Tokens.sheetMinHeightRatio,
+      maxHeightRatio: maxHeightRatio ?? Tokens.sheetMaxHeightRatio,
       actions: <Widget>[
         if (manageLabel != null && onManage != null)
           Builder(

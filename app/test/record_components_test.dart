@@ -135,9 +135,10 @@ class _PanelLikeBody extends StatelessWidget {
               ),
             ),
           ),
-          RecordKeypad(onDigit: (_) {}, onBackspace: () {}, onCollapse: () {}),
           RecordActionBar(
             mode: RecordActionBarMode.quick,
+            showSaveDraft: false,
+            pillStyle: true,
             onCancel: () {},
             onSave: () {},
           ),
@@ -699,96 +700,74 @@ void main() {
     handle.dispose();
   });
 
-  testWidgets('RecordActionBar 自动/快速模式每个动作恰好一个入口', (tester) async {
+  testWidgets('RecordActionBar 面板两按钮：自动/快速均只有取消与保存入口', (tester) async {
     var cancels = 0;
     var drafts = 0;
     var saves = 0;
-    await tester.pumpWidget(
-      _app(
-        Scaffold(
-          body: Align(
-            alignment: Alignment.bottomCenter,
-            child: SizedBox(
-              width: 393,
-              child: RecordActionBar(
-                mode: RecordActionBarMode.auto,
-                onCancel: () => cancels++,
-                onSaveDraft: () => drafts++,
-                onSave: () => saves++,
-              ),
+    Widget bar(RecordActionBarMode mode) => _app(
+      Scaffold(
+        body: Align(
+          alignment: Alignment.bottomCenter,
+          child: SizedBox(
+            width: 393,
+            child: RecordActionBar(
+              mode: mode,
+              showSaveDraft: false,
+              pillStyle: true,
+              onCancel: () => cancels++,
+              onSaveDraft: () => drafts++,
+              onSave: () => saves++,
             ),
           ),
         ),
       ),
     );
-    expect(find.text(_zh.cancel), findsOneWidget);
-    expect(find.text(_zh.saveDraft), findsOneWidget);
-    expect(find.text(_zh.save), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey<String>('record.action.cancel')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey<String>('record.action.saveDraft')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey<String>('record.action.save')),
-      findsOneWidget,
-    );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('record.action.cancel')),
-    );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('record.action.saveDraft')),
-    );
-    await tester.tap(find.byKey(const ValueKey<String>('record.action.save')));
-    await tester.pump();
-    expect(cancels, 1);
-    expect(drafts, 1);
-    expect(saves, 1);
 
-    await tester.pumpWidget(
-      _app(
-        Scaffold(
-          body: Align(
-            alignment: Alignment.bottomCenter,
-            child: SizedBox(
-              width: 393,
-              child: RecordActionBar(
-                mode: RecordActionBarMode.quick,
-                onCancel: () => cancels++,
-                onSaveDraft: () => drafts++,
-                onSave: () => saves++,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.pump();
-    expect(find.text(_zh.saveDraft), findsNothing);
-    expect(
-      find.byKey(const ValueKey<String>('record.action.saveDraft')),
-      findsNothing,
-    );
-    expect(find.text(_zh.cancel), findsOneWidget);
-    expect(find.text(_zh.save), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey<String>('record.action.save')));
-    await tester.pump();
-    expect(drafts, 1);
+    for (final mode in <RecordActionBarMode>[
+      RecordActionBarMode.auto,
+      RecordActionBarMode.quick,
+    ]) {
+      await tester.pumpWidget(bar(mode));
+      await tester.pump();
+      expect(find.text(_zh.cancel), findsOneWidget);
+      expect(find.text(_zh.save), findsOneWidget);
+      expect(find.text(_zh.saveDraft), findsNothing);
+      expect(
+        find.byKey(const ValueKey<String>('record.action.cancel')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('record.action.saveDraft')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('record.action.save')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey<String>('record.action.cancel')),
+      );
+      await tester.tap(
+        find.byKey(const ValueKey<String>('record.action.save')),
+      );
+      await tester.pump();
+    }
+    expect(cancels, 2);
+    expect(drafts, 0);
     expect(saves, 2);
   });
 
-  testWidgets('面板形态共享组件不渲染首页专有字段，键盘不含保存/再记', (tester) async {
+  testWidgets('面板形态共享组件不渲染首页专有字段，不挂载自绘键盘', (tester) async {
     await tester.binding.setSurfaceSize(const Size(393, 852));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(_app(_PanelLikeBody()));
     await tester.pumpAndSettle();
 
-    expect(find.byType(AmountKeyPad), findsOneWidget);
+    expect(find.byType(RecordKeypad), findsNothing);
+    expect(find.byType(AmountKeyPad), findsNothing);
     expect(find.byType(KeyPad), findsNothing);
     expect(find.text(_zh.save), findsOneWidget);
+    expect(find.text(_zh.saveDraft), findsNothing);
     expect(find.text(_zh.keyAgain), findsNothing);
     for (final label in <String>[
       _zh.paid,
@@ -1462,9 +1441,19 @@ void main() {
       ),
     );
 
+    // 新参数默认保持：auto 且未传 showSaveDraft 时仍显示存草稿（既有调用方兼容）。
+    await tester.pumpWidget(bar(mode: RecordActionBarMode.auto));
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey<String>('record.action.saveDraft')),
+      findsOneWidget,
+    );
+    expect(find.text(_zh.saveDraft), findsOneWidget);
+
     await tester.pumpWidget(
       bar(mode: RecordActionBarMode.auto, showSaveDraft: false),
     );
+    await tester.pump();
     expect(
       find.byKey(const ValueKey<String>('record.action.saveDraft')),
       findsNothing,

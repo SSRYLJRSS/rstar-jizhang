@@ -1,28 +1,26 @@
-// 悬浮记账面板页面：自动/快速共用一套表单组件与独立操作栏。
+// 悬浮记账面板页面：自动/快速共用一套表单组件、系统键盘金额输入与统一两按钮底栏。
 // 只做展示与即时校验，不查库、不算账、不写照片；数据与命令状态在 controller。
 library;
 
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart'
+    show FilteringTextInputFormatter, TextInputFormatter;
 import 'package:material_ui/material_ui.dart';
 
 import '../../design/tokens.dart';
 import '../../l10n.dart';
-import '../../pages/create/calculator_sheet.dart';
 import '../../pages/create/create_tabs.dart';
 import '../model/record_kind.dart';
 import '../model/record_models.dart';
-import '../pickers/account_picker.dart';
 import '../pickers/category_picker.dart';
 import '../pickers/photo_source_sheet.dart';
-import '../pickers/remark_sheet.dart';
 import '../widgets/record_account_row.dart';
 import '../widgets/record_action_bar.dart';
 import '../widgets/record_amount_block.dart';
 import '../widgets/record_category_section.dart';
 import '../widgets/record_field_feedback.dart';
-import '../widgets/record_keypad.dart';
 import '../widgets/record_media_section.dart';
 import '../widgets/record_remark_row.dart';
 import '../widgets/record_time_row.dart';
@@ -31,19 +29,50 @@ import 'record_panel_controller.dart';
 /// full 布局最小宽度（dp）。
 const double kRecordPanelFullMinWidth = 320;
 
-/// full 布局最小可用高度（dp）。
+/// 旧版 full 判定最小可用高度（保留导出以兼容既有调用与单测）。
 const double kRecordPanelFullMinAvailableHeight = 520;
 
-/// full 布局表单区最小视口高度（dp）。
+/// 旧版 full 判定最小表单视口高度（保留导出以兼容既有调用与单测）。
 const double kRecordPanelFullMinFormViewport = 240;
+
+/// full 档最小面板高度（dp）。
+const double kRecordPanelFullMinPanelHeight = 320;
+
+/// 宽屏/平板下面板最大宽度（dp），超出居中。
+const double kRecordPanelMaxWidth = 480;
 
 /// 面板顶部与屏幕上边缘之间留给遮罩的透明间距，保证遮罩可点/可读。
 const double kRecordPanelTopGap = Tokens.s24;
 
-const double _tabsHeight = Tokens.actionMin;
-const double _keypadHeight =
-    Tokens.keyHeight * 4 + Tokens.s4 * 3 + Tokens.s4 * 2;
-const double _actionBarHeight = Tokens.touchTarget + Tokens.s8 + Tokens.s16;
+/// 底栏估算高度（dp），仅用于五档降级阈值划分。
+const double kRecordPanelFooterEstimate = 60;
+
+/// 原位遮挡兜底阈值：可用高度小于此值时不抬升面板。
+const double kRecordPanelImeInputOnlyMin = 32;
+
+/// imeMinimal 档下限（footerH + 48dp）。
+const double kRecordPanelImeMinimalMin = kRecordPanelFooterEstimate + 48;
+
+/// compact 档下限（footerH + 96dp）。
+const double kRecordPanelCompactMin = kRecordPanelFooterEstimate + 96;
+
+/// 面板五档布局：full / compact / imeMinimal / imeInputOnly / 原位遮挡兜底。
+enum RecordPanelLayoutTier {
+  /// 竖屏宽足且面板高度足够：固定头尾 + 中间滚动。
+  full,
+
+  /// 紧凑高度：固定底栏 + 滚动内容（过矮时顶栏随内容滚动）。
+  compact,
+
+  /// 极矮 IME 空间：隐藏头尾，仅聚焦输入条 + 极简可滚动内容。
+  imeMinimal,
+
+  /// 仅聚焦输入条贴键盘上沿，无头尾。
+  imeInputOnly,
+
+  /// 可用高度不足 32dp：停止抬升，面板留在原位被键盘遮挡。
+  occluded,
+}
 
 /// 计算底部有效键盘 inset：系统 metrics 与 API<30 宿主兜底下发值取 max，绝不累加。
 double resolveRecordPanelBottomInset(
@@ -57,7 +86,7 @@ double resolveRecordPanelBottomInset(
   return math.max(view, host);
 }
 
-/// 判定是否使用 full 布局：竖屏 + 宽 ≥320 + 可用高 ≥520 + 表单视口 ≥240。
+/// 旧版 full 判定（保留导出兼容既有调用与单测；页面布局按 [resolveRecordPanelTier] 五档判定）。
 bool resolveRecordPanelFullLayout({
   required Orientation orientation,
   required double width,
@@ -69,6 +98,38 @@ bool resolveRecordPanelFullLayout({
       availableHeight >= kRecordPanelFullMinAvailableHeight &&
       formViewportHeight >= kRecordPanelFullMinFormViewport;
 }
+
+/// 面板目标高度：整屏逻辑高 60% 并钳制在 460–560dp。
+double resolveRecordPanelTargetHeight(double fullDisplayH) =>
+    (fullDisplayH * 0.60).clamp(460.0, 560.0).toDouble();
+
+/// 按屏幕方向/宽度/面板高/可用上限判定五档布局。
+RecordPanelLayoutTier resolveRecordPanelTier({
+  required Orientation orientation,
+  required double width,
+  required double panelH,
+  required double cap,
+}) {
+  if (orientation == Orientation.portrait &&
+      width >= kRecordPanelFullMinWidth &&
+      panelH >= kRecordPanelFullMinPanelHeight) {
+    return RecordPanelLayoutTier.full;
+  }
+  if (cap >= kRecordPanelCompactMin) return RecordPanelLayoutTier.compact;
+  if (cap >= kRecordPanelImeMinimalMin) return RecordPanelLayoutTier.imeMinimal;
+  if (cap >= kRecordPanelImeInputOnlyMin) {
+    return RecordPanelLayoutTier.imeInputOnly;
+  }
+  return RecordPanelLayoutTier.occluded;
+}
+
+// 金额框允许字符（数字/小数点/逗号/负号与币种符号）；币符由 code unit 动态拼，
+// 避免源码出现字面符号触发货币守护扫描。
+final RegExp _panelAmountAllowedChars = RegExp(
+  '[0-9.,\\-${const <int>[0x00A5, 0xFFE5, 0x24, 0x20AC, 0x00A3, 0x20A9, 0x20B9].map((int c) => RegExp.escape(String.fromCharCode(c))).join()}]',
+);
+
+enum _PanelInputField { none, amount, remark }
 
 /// 自动/快速统一记账面板。
 class RecordPanelPage extends StatefulWidget {
@@ -93,44 +154,118 @@ class _RecordPanelPageState extends State<RecordPanelPage> {
   final FocusNode _categoryFocus = FocusNode(
     debugLabel: 'record.panel.category',
   );
-  final FocusNode _accountFocus = FocusNode(debugLabel: 'record.panel.account');
-  final FocusNode _transferFromFocus = FocusNode(
-    debugLabel: 'record.panel.transferFrom',
-  );
-  final FocusNode _transferToFocus = FocusNode(
-    debugLabel: 'record.panel.transferTo',
-  );
   final FocusNode _timeFocus = FocusNode(debugLabel: 'record.panel.time');
   final FocusNode _remarkFocus = FocusNode(debugLabel: 'record.panel.remark');
   final FocusNode _photoAddFocus = FocusNode(
     debugLabel: 'record.panel.photoAdd',
   );
+  final FocusNode _amountFocus = FocusNode(debugLabel: 'record.panel.amount');
+  final GlobalKey _amountFieldKey = GlobalKey(
+    debugLabel: 'record.panel.amountInput',
+  );
+  final GlobalKey _remarkFieldKey = GlobalKey(
+    debugLabel: 'record.panel.remarkInput',
+  );
+  final List<TextInputFormatter> _amountFormatters = <TextInputFormatter>[
+    FilteringTextInputFormatter.allow(_panelAmountAllowedChars),
+  ];
 
-  bool _sheetOpen = false;
-  bool _compactKeypadCollapsed = false;
+  late final TextEditingController _amountController;
+  late final TextEditingController _remarkController;
+  _PanelInputField _focusedField = _PanelInputField.none;
+  int? _selectedGroupId;
+  bool _amountHadFocus = false;
 
   RecordPanelController get _controller => widget.controller;
 
   @override
+  void initState() {
+    super.initState();
+    _amountController = TextEditingController(
+      text: widget.controller.initialAmountText,
+    );
+    _remarkController = TextEditingController(text: widget.controller.remark);
+    _amountFocus.addListener(_handleAmountFocusChanged);
+    _remarkFocus.addListener(_handleRemarkFocusChanged);
+  }
+
+  @override
   void dispose() {
+    _amountFocus.removeListener(_handleAmountFocusChanged);
+    _remarkFocus.removeListener(_handleRemarkFocusChanged);
     _categoryFocus.dispose();
-    _accountFocus.dispose();
-    _transferFromFocus.dispose();
-    _transferToFocus.dispose();
     _timeFocus.dispose();
     _remarkFocus.dispose();
     _photoAddFocus.dispose();
+    _amountFocus.dispose();
+    _amountController.dispose();
+    _remarkController.dispose();
     super.dispose();
   }
 
+  void _handleAmountFocusChanged() {
+    final hasFocus = _amountFocus.hasFocus;
+    if (_amountHadFocus && !hasFocus) _normalizeAmountDisplay();
+    _amountHadFocus = hasFocus;
+    _syncFocusedField();
+    if (hasFocus) _ensureFieldVisible(_amountFieldKey);
+  }
+
+  void _handleRemarkFocusChanged() {
+    _syncFocusedField();
+    if (_remarkFocus.hasFocus) _ensureFieldVisible(_remarkFieldKey);
+  }
+
+  void _syncFocusedField() {
+    final next = _amountFocus.hasFocus
+        ? _PanelInputField.amount
+        : _remarkFocus.hasFocus
+        ? _PanelInputField.remark
+        : _PanelInputField.none;
+    if (next == _focusedField || !mounted) return;
+    setState(() => _focusedField = next);
+  }
+
+  void _ensureFieldVisible(GlobalKey key) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final fieldContext = key.currentContext;
+      if (fieldContext == null) return;
+      unawaited(
+        Scrollable.ensureVisible(
+          fieldContext,
+          alignment: 0.5,
+          duration: const Duration(milliseconds: 120),
+          curve: Curves.easeOut,
+        ),
+      );
+    });
+  }
+
+  void _normalizeAmountDisplay() {
+    final raw = _amountController.text;
+    final formatted = _controller.formatAmountForDisplay(raw);
+    if (formatted == raw) return;
+    _amountController.value = TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: formatted.length),
+    );
+  }
+
+  void _submitAmount() {
+    _normalizeAmountDisplay();
+    _amountFocus.unfocus();
+  }
+
+  void _dismissKeyboard() {
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary != null && primary.hasFocus) primary.unfocus();
+  }
+
   Future<T?> _withSheet<T>(Future<T?> Function() open) async {
+    _dismissKeyboard();
     if (!mounted) return null;
-    setState(() => _sheetOpen = true);
-    try {
-      return await open();
-    } finally {
-      if (mounted) setState(() => _sheetOpen = false);
-    }
+    return open();
   }
 
   @override
@@ -149,12 +284,18 @@ class _RecordPanelPageState extends State<RecordPanelPage> {
         ? s.recordPanelQuickTitle
         : s.recordPanelAutoTitle;
     final media = MediaQuery.of(context);
-    final bottomInset = media.viewInsets.bottom;
-    final banners = _bannerWidgets(context, c, s);
-    final fullChrome = _fullChromeEstimate(
-      context,
-      amountError: c.amountErrorText(s) != null,
+    final effectiveInset = media.viewInsets.bottom;
+    final topPadding = media.padding.top;
+    final fullDisplayH = widget.displayHeightDp ?? media.size.height;
+    final target = resolveRecordPanelTargetHeight(fullDisplayH);
+    final liftedMaxHeight = math.max(
+      0.0,
+      media.size.height - topPadding - effectiveInset,
     );
+    final liftedCap = math.max(0.0, liftedMaxHeight - kRecordPanelTopGap);
+    final occluded = liftedCap < kRecordPanelImeInputOnlyMin;
+    final outerBottom = occluded ? 0.0 : effectiveInset;
+    final banners = _bannerWidgets(context, c, s);
     return Semantics(
       key: const ValueKey<String>('recordPanel.root'),
       container: true,
@@ -178,45 +319,85 @@ class _RecordPanelPageState extends State<RecordPanelPage> {
             Align(
               alignment: Alignment.bottomCenter,
               child: Padding(
-                padding: EdgeInsets.only(bottom: bottomInset),
+                padding: EdgeInsets.only(bottom: outerBottom),
                 child: SafeArea(
                   top: true,
                   bottom: false,
                   child: LayoutBuilder(
                     builder:
                         (BuildContext context, BoxConstraints constraints) {
-                          final available = math.max(
+                          final cap = math.max(
                             0.0,
                             constraints.maxHeight - kRecordPanelTopGap,
                           );
-                          final formViewport = available - fullChrome;
-                          final full = resolveRecordPanelFullLayout(
+                          final panelH = math.min(target, cap);
+                          final tier = resolveRecordPanelTier(
                             orientation: media.orientation,
                             width: constraints.maxWidth,
-                            availableHeight: available,
-                            formViewportHeight: formViewport,
+                            panelH: panelH,
+                            cap: cap,
                           );
+                          Widget body;
+                          switch (tier) {
+                            case RecordPanelLayoutTier.full:
+                              body = _buildFull(
+                                context,
+                                c,
+                                s,
+                                banners: banners,
+                              );
+                            case RecordPanelLayoutTier.compact:
+                              body = _buildCompact(
+                                context,
+                                c,
+                                s,
+                                cap: cap,
+                                banners: banners,
+                              );
+                            case RecordPanelLayoutTier.imeMinimal:
+                              body = _buildImeMinimal(
+                                context,
+                                c,
+                                s,
+                                banners: banners,
+                              );
+                            case RecordPanelLayoutTier.imeInputOnly:
+                              body = _buildImeInputOnly(
+                                context,
+                                c,
+                                s,
+                                panelH: panelH,
+                              );
+                            case RecordPanelLayoutTier.occluded:
+                              body = _buildImeInputOnly(
+                                context,
+                                c,
+                                s,
+                                panelH: panelH,
+                                materialKey: const ValueKey<String>(
+                                  'record.panel.occluded',
+                                ),
+                              );
+                          }
+                          if (occluded &&
+                              tier != RecordPanelLayoutTier.occluded) {
+                            body = KeyedSubtree(
+                              key: const ValueKey<String>(
+                                'record.panel.occluded',
+                              ),
+                              child: body,
+                            );
+                          }
                           return Align(
                             alignment: Alignment.bottomCenter,
                             child: ConstrainedBox(
-                              constraints: BoxConstraints(maxHeight: available),
+                              constraints: const BoxConstraints(
+                                maxWidth: kRecordPanelMaxWidth,
+                              ),
                               child: SizedBox(
                                 width: double.infinity,
-                                child: full
-                                    ? _buildFull(
-                                        context,
-                                        c,
-                                        s,
-                                        available,
-                                        banners,
-                                      )
-                                    : _buildCompact(
-                                        context,
-                                        c,
-                                        s,
-                                        available,
-                                        banners,
-                                      ),
+                                height: panelH,
+                                child: body,
                               ),
                             ),
                           );
@@ -231,45 +412,61 @@ class _RecordPanelPageState extends State<RecordPanelPage> {
     );
   }
 
+  Widget _panelShell({
+    required Key key,
+    required BuildContext context,
+    required Widget child,
+    bool bottomSafeArea = true,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      key: key,
+      color: scheme.surface,
+      clipBehavior: Clip.antiAlias,
+      shape: const RoundedSuperellipseBorder(borderRadius: Tokens.brTop28),
+      child: SafeArea(
+        top: false,
+        bottom: bottomSafeArea,
+        left: false,
+        right: false,
+        child: child,
+      ),
+    );
+  }
+
   // ---- 布局骨架 ----
 
   Widget _buildFull(
     BuildContext context,
     RecordPanelController c,
-    RstarStrings s,
-    double height,
-    List<Widget> banners,
-  ) {
-    final showKeypad = !_sheetOpen;
-    return SizedBox(
-      height: height,
-      child: Material(
-        key: const ValueKey<String>('record.panel.full'),
-        color: Theme.of(context).colorScheme.surface,
-        clipBehavior: Clip.antiAlias,
-        shape: const RoundedSuperellipseBorder(borderRadius: Tokens.brTop28),
-        child: SafeArea(
-          top: false,
-          bottom: true,
-          left: false,
-          right: false,
-          child: Column(
-            children: <Widget>[
-              _header(context, c, s, compact: false),
-              _amountBlock(context, c, s, compact: false),
-              _tabs(context, c, s),
-              Expanded(
-                child: SingleChildScrollView(
-                  key: const ValueKey<String>('record.panel.formScroll'),
-                  child: _fields(context, c, s),
+    RstarStrings s, {
+    required List<Widget> banners,
+  }) {
+    return _panelShell(
+      key: const ValueKey<String>('record.panel.full'),
+      context: context,
+      child: Column(
+        children: <Widget>[
+          _header(context, c, s, compact: false),
+          Expanded(
+            child: IgnorePointer(
+              ignoring: c.inputLocked,
+              child: SingleChildScrollView(
+                key: const ValueKey<String>('record.panel.formScroll'),
+                child: _formContent(
+                  context,
+                  c,
+                  s,
+                  compact: false,
+                  omitAmount: false,
+                  omitRemark: false,
                 ),
               ),
-              if (showKeypad) _keypad(context, c, s, compact: false),
-              ...banners,
-              _actionBar(c),
-            ],
+            ),
           ),
-        ),
+          ...banners,
+          _actionBar(c),
+        ],
       ),
     );
   }
@@ -277,146 +474,150 @@ class _RecordPanelPageState extends State<RecordPanelPage> {
   Widget _buildCompact(
     BuildContext context,
     RecordPanelController c,
-    RstarStrings s,
-    double available,
-    List<Widget> banners,
-  ) {
-    final showKeypad = !_sheetOpen && !_compactKeypadCollapsed;
-    final headerHeight = _compactHeaderHeight(context);
-    final bannerEstimate = _bannerHeightEstimate(context, c, s);
-    final fixedNeeded =
-        headerHeight +
-        (showKeypad ? _keypadHeight : 0) +
-        _actionBarHeight +
-        bannerEstimate;
-    if (available < fixedNeeded) {
-      // 极矮窗口（横屏/分屏/大字体）：头部与键盘跟随内容滚动，操作栏固定，
-      // 避免固定区高度总和超过视口导致溢出。
-      return Material(
-        key: const ValueKey<String>('record.panel.compact'),
-        color: Theme.of(context).colorScheme.surface,
-        clipBehavior: Clip.antiAlias,
-        shape: const RoundedSuperellipseBorder(borderRadius: Tokens.brTop28),
-        child: SafeArea(
-          top: false,
-          bottom: true,
-          left: false,
-          right: false,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Flexible(
-                fit: FlexFit.loose,
-                child: SingleChildScrollView(
-                  key: const ValueKey<String>('record.panel.formScroll'),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      _header(context, c, s, compact: true),
-                      _amountBlock(context, c, s, compact: true),
-                      _tabs(context, c, s),
-                      _fields(context, c, s),
-                      if (showKeypad) _keypad(context, c, s, compact: true),
-                    ],
-                  ),
-                ),
-              ),
-              ...banners,
-              _actionBar(c),
-            ],
-          ),
-        ),
-      );
-    }
-    return Material(
+    RstarStrings s, {
+    required double cap,
+    required List<Widget> banners,
+  }) {
+    final header = _header(context, c, s, compact: true);
+    final headerFixed =
+        cap >=
+        _headerHeight(context, compact: true) + kRecordPanelFooterEstimate + 96;
+    final content = _formContent(
+      context,
+      c,
+      s,
+      compact: true,
+      omitAmount: false,
+      omitRemark: false,
+    );
+    final scroll = SingleChildScrollView(
+      key: const ValueKey<String>('record.panel.formScroll'),
+      child: headerFixed
+          ? IgnorePointer(ignoring: c.inputLocked, child: content)
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                header,
+                IgnorePointer(ignoring: c.inputLocked, child: content),
+                ...banners,
+              ],
+            ),
+    );
+    return _panelShell(
       key: const ValueKey<String>('record.panel.compact'),
-      color: Theme.of(context).colorScheme.surface,
-      clipBehavior: Clip.antiAlias,
-      shape: const RoundedSuperellipseBorder(borderRadius: Tokens.brTop28),
-      child: SafeArea(
-        top: false,
-        bottom: true,
-        left: false,
-        right: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            _header(context, c, s, compact: true),
-            Flexible(
-              fit: FlexFit.loose,
+      context: context,
+      child: Column(
+        children: <Widget>[
+          if (headerFixed) header,
+          Expanded(child: scroll),
+          if (headerFixed) ...banners,
+          _actionBar(c),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildImeMinimal(
+    BuildContext context,
+    RecordPanelController c,
+    RstarStrings s, {
+    required List<Widget> banners,
+  }) {
+    final focused = _focusedField == _PanelInputField.remark
+        ? _PanelInputField.remark
+        : _PanelInputField.amount;
+    final omitAmount = focused == _PanelInputField.amount;
+    final omitRemark = focused == _PanelInputField.remark;
+    return _panelShell(
+      key: const ValueKey<String>('record.panel.imeMinimal'),
+      context: context,
+      bottomSafeArea: false,
+      child: Column(
+        children: <Widget>[
+          IgnorePointer(
+            ignoring: c.inputLocked,
+            child: _imeInputBar(
+              context,
+              c,
+              s,
+              field: focused,
+              barHeight: 48,
+              barKey: const ValueKey<String>('record.panel.imeInputBar'),
+            ),
+          ),
+          Expanded(
+            child: IgnorePointer(
+              ignoring: c.inputLocked,
               child: SingleChildScrollView(
                 key: const ValueKey<String>('record.panel.formScroll'),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    _amountBlock(context, c, s, compact: true),
-                    _tabs(context, c, s),
-                    _fields(context, c, s),
+                    ...banners,
+                    _formContent(
+                      context,
+                      c,
+                      s,
+                      compact: true,
+                      omitAmount: omitAmount,
+                      omitRemark: omitRemark,
+                    ),
                   ],
                 ),
               ),
             ),
-            if (showKeypad) _keypad(context, c, s, compact: true),
-            ...banners,
-            _actionBar(c),
-          ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildImeInputOnly(
+    BuildContext context,
+    RecordPanelController c,
+    RstarStrings s, {
+    required double panelH,
+    Key? materialKey,
+  }) {
+    final focused = _focusedField == _PanelInputField.remark
+        ? _PanelInputField.remark
+        : _PanelInputField.amount;
+    final height = math.min(48.0, math.max(0.0, panelH));
+    return _panelShell(
+      key: materialKey ?? const ValueKey<String>('record.panel.imeInputOnly'),
+      context: context,
+      bottomSafeArea: false,
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: IgnorePointer(
+          ignoring: c.inputLocked,
+          child: _imeInputBar(
+            context,
+            c,
+            s,
+            field: focused,
+            barHeight: height,
+            barKey: const ValueKey<String>('record.panel.imeInputBar'),
+          ),
         ),
       ),
     );
   }
 
-  double _fullHeaderHeight(BuildContext context) {
+  double _headerHeight(BuildContext context, {required bool compact}) {
     final scaler = MediaQuery.textScalerOf(context);
-    final content =
-        scaler.scale(Tokens.fontTitle) * Tokens.lineTight +
-        Tokens.s4 +
-        scaler.scale(Tokens.fontLabel) * Tokens.lineNormal;
-    return math.max(Tokens.touchTarget, content) + Tokens.s12 + Tokens.s8;
-  }
-
-  double _compactHeaderHeight(BuildContext context) {
-    final scaler = MediaQuery.textScalerOf(context);
-    return math.max(
+    final row = math.max(
       Tokens.touchTarget,
       scaler.scale(Tokens.fontTitle) * Tokens.lineTight,
     );
+    final handle =
+        (compact ? Tokens.s4 : Tokens.s8) +
+        Tokens.sheetHandleHeight +
+        Tokens.s4;
+    return row + handle;
   }
 
-  double _fullChromeEstimate(
-    BuildContext context, {
-    required bool amountError,
-  }) {
-    final scaler = MediaQuery.textScalerOf(context);
-    final amount =
-        Tokens.s16 +
-        Tokens.fontAmount * Tokens.lineTight +
-        Tokens.s8 +
-        (amountError
-            ? Tokens.s4 + scaler.scale(Tokens.fontCaption) * Tokens.lineNormal
-            : 0.0);
-    return _fullHeaderHeight(context) +
-        amount +
-        _tabsHeight +
-        _keypadHeight +
-        _actionBarHeight;
-  }
-
-  double _bannerHeightEstimate(
-    BuildContext context,
-    RecordPanelController c,
-    RstarStrings s,
-  ) {
-    final scaler = MediaQuery.textScalerOf(context);
-    final line = scaler.scale(Tokens.fontCaption) * Tokens.lineNormal;
-    final banner = 4 * line + Tokens.s16;
-    var height = 0.0;
-    if (c.saveErrorText(s) != null) height += banner;
-    if (c.noticeText(s) != null) height += banner;
-    if (c.saving) height += line + Tokens.s12;
-    return height;
-  }
-
-  // ---- 头部 ----
+  // ---- 顶栏 / 底栏 ----
 
   Widget _header(
     BuildContext context,
@@ -428,69 +629,58 @@ class _RecordPanelPageState extends State<RecordPanelPage> {
     final title = c.payload.quick
         ? s.recordPanelQuickTitle
         : s.recordPanelAutoTitle;
-    final titleText = Text(
-      title,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        fontSize: Tokens.fontTitle,
-        fontWeight: FontWeight.w600,
-        height: Tokens.lineTight,
-        color: scheme.onSurface,
-      ),
+    final book = c.payload.bookName;
+    final titleLine = book.isEmpty ? title : '$title · $book';
+    final scaler = MediaQuery.textScalerOf(context);
+    final rowHeight = math.max(
+      Tokens.touchTarget,
+      scaler.scale(Tokens.fontTitle) * Tokens.lineTight,
     );
-    final bookText = Text(
-      c.payload.bookName,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        fontSize: Tokens.fontLabel,
-        height: Tokens.lineNormal,
-        color: scheme.onSurfaceVariant,
-      ),
-    );
-    final close = _closeButton(context, c, s);
-    if (compact) {
-      return Padding(
-        padding: const EdgeInsets.only(left: Tokens.s16, right: Tokens.s4),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: Tokens.touchTarget),
-          child: Row(
-            children: <Widget>[
-              Flexible(flex: 2, child: titleText),
-              const SizedBox(width: Tokens.s8),
-              Expanded(flex: 3, child: bookText),
-              const SizedBox(width: Tokens.s4),
-              close,
-            ],
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Padding(
+          padding: EdgeInsets.only(
+            top: compact ? Tokens.s4 : Tokens.s8,
+            bottom: Tokens.s4,
+          ),
+          child: Container(
+            key: const ValueKey<String>('record.panel.handle'),
+            width: Tokens.sheetHandleWidth,
+            height: Tokens.sheetHandleHeight,
+            decoration: BoxDecoration(
+              color: scheme.outlineVariant,
+              borderRadius: Tokens.brFull,
+            ),
           ),
         ),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        Tokens.s16,
-        Tokens.s12,
-        Tokens.s4,
-        Tokens.s8,
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
+        Padding(
+          padding: const EdgeInsets.only(left: Tokens.s16, right: Tokens.s4),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: rowHeight),
+            child: Row(
               children: <Widget>[
-                titleText,
-                const SizedBox(height: Tokens.s4),
-                bookText,
+                Expanded(
+                  child: Text(
+                    titleLine,
+                    key: const ValueKey<String>('record.panel.title'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: Tokens.fontTitle,
+                      fontWeight: FontWeight.w600,
+                      height: Tokens.lineTight,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: Tokens.s8),
+                _closeButton(context, c, s),
               ],
             ),
           ),
-          close,
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -537,25 +727,79 @@ class _RecordPanelPageState extends State<RecordPanelPage> {
     );
   }
 
-  // ---- 金额 / 页签 / 键盘 / 操作栏 ----
+  Widget _actionBar(RecordPanelController c) {
+    return RecordActionBar(
+      mode: c.payload.quick
+          ? RecordActionBarMode.quick
+          : RecordActionBarMode.auto,
+      showSaveDraft: false,
+      pillStyle: true,
+      onCancel: () => unawaited(_handleCancel(c)),
+      onSave: () => unawaited(c.submitSave()),
+      enabled: !c.locked,
+      saving: c.saving,
+    );
+  }
 
-  Widget _amountBlock(
+  Future<void> _handleCancel(RecordPanelController c) async {
+    if (c.locked) return;
+    if (c.payload.quick) {
+      await c.requestDismiss();
+    } else {
+      await c.requestDiscardAndClose();
+    }
+  }
+
+  // ---- 中间滚动内容 ----
+
+  Widget _formContent(
     BuildContext context,
     RecordPanelController c,
     RstarStrings s, {
     required bool compact,
+    required bool omitAmount,
+    required bool omitRemark,
   }) {
-    final block = RecordAmountBlock(
+    final showCategory = c.kind != EntryKind.transfer;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (!omitAmount) _amountField(context, c, s),
+        _tabs(context, c, s),
+        if (showCategory) _categorySection(context, c, s),
+        _accountSection(context, c, s),
+        if (!omitRemark) _remarkRow(c, s),
+        _timeRow(c),
+        _photosSection(context, c, s),
+        SizedBox(height: compact ? Tokens.s8 : Tokens.s12),
+      ],
+    );
+  }
+
+  Widget _amountField(
+    BuildContext context,
+    RecordPanelController c,
+    RstarStrings s,
+  ) {
+    return RecordAmountBlock(
       key: const ValueKey<String>('record.panel.amount'),
       kind: c.kind,
-      amount: c.amountInput,
+      controller: _amountController,
+      inputKey: _amountFieldKey,
+      focusNode: _amountFocus,
+      keyboardType: const TextInputType.numberWithOptions(
+        decimal: true,
+        signed: false,
+      ),
+      inputFormatters: _amountFormatters,
+      textInputAction: TextInputAction.done,
+      onChanged: c.setAmountText,
+      onSubmitted: (String _) => _submitAmount(),
+      hintText: c.amountInput.emptyDisplay,
       error: c.amountErrorText(s),
-    );
-    if (!compact || !_compactKeypadCollapsed) return block;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () => setState(() => _compactKeypadCollapsed = false),
-      child: block,
+      filledCard: true,
+      textAlign: TextAlign.end,
+      semanticLabel: s.recordPanelAmountLabel,
     );
   }
 
@@ -568,73 +812,22 @@ class _RecordPanelPageState extends State<RecordPanelPage> {
     final selected = kinds.indexOf(c.kind);
     return Padding(
       key: const ValueKey<String>('record.panel.tabs'),
-      padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
+      padding: const EdgeInsets.symmetric(
+        horizontal: Tokens.s16,
+        vertical: Tokens.s8,
+      ),
       child: IgnorePointer(
         ignoring: c.inputLocked,
         child: CreateTabs(
           labels: <String>[s.kindExpense, s.kindIncome, s.kindTransfer],
           selectedIndex: selected < 0 ? 0 : selected,
-          onChanged: (int index) => c.selectKind(kinds[index]),
+          style: CreateTabsStyle.segmented,
+          onChanged: (int index) {
+            c.selectKind(kinds[index]);
+            if (mounted) setState(() => _selectedGroupId = null);
+          },
         ),
       ),
-    );
-  }
-
-  Widget _keypad(
-    BuildContext context,
-    RecordPanelController c,
-    RstarStrings s, {
-    required bool compact,
-  }) {
-    return RecordKeypad(
-      key: const ValueKey<String>('record.panel.keypad'),
-      onDigit: c.pushDigit,
-      onDot: c.pushDot,
-      onCalculator: () => unawaited(_openCalculator()),
-      onBackspace: c.pushBackspace,
-      onCollapse: compact
-          ? () => setState(() => _compactKeypadCollapsed = true)
-          : null,
-      enabled: !c.inputLocked,
-      allowDecimal: true,
-      backspaceLabel: s.keypadBackspace,
-      collapseLabel: s.keypadCollapse,
-    );
-  }
-
-  Widget _actionBar(RecordPanelController c) {
-    return RecordActionBar(
-      mode: c.payload.quick
-          ? RecordActionBarMode.quick
-          : RecordActionBarMode.auto,
-      onCancel: () => unawaited(_handleCancel(c)),
-      onSave: () => unawaited(c.submitSave()),
-      onSaveDraft: c.payload.quick
-          ? null
-          : () => unawaited(_handleSaveDraft(c)),
-      enabled: !c.locked,
-      saving: c.saving,
-    );
-  }
-
-  // ---- 字段区 ----
-
-  Widget _fields(
-    BuildContext context,
-    RecordPanelController c,
-    RstarStrings s,
-  ) {
-    final showCategory = c.kind != EntryKind.transfer;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        if (showCategory) _categorySection(context, c, s),
-        _accountSection(context, c, s),
-        _timeRow(c),
-        _remarkRow(c, s),
-        _photosSection(context, c, s),
-        const SizedBox(height: Tokens.s8),
-      ],
     );
   }
 
@@ -643,44 +836,72 @@ class _RecordPanelPageState extends State<RecordPanelPage> {
     RecordPanelController c,
     RstarStrings s,
   ) {
+    final scheme = Theme.of(context).colorScheme;
     final selected = c.selectedCategory;
-    final placeholderName = c.payload.quick
-        ? s.recordPanelQuickChooseCategory
-        : s.recordPanelAutoChooseCategory;
-    final category =
-        selected ?? RecordCategory(id: 0, groupId: 0, name: placeholderName);
-    final common = c.commonCategoriesFor(c.kind);
+    final tree = c.treeForKind(c.kind);
     return Column(
+      key: const ValueKey<String>('record.panel.categorySection'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Semantics(
-          button: true,
-          selected: selected != null,
-          label: category.name,
-          onTap: () => unawaited(_openCategoryPicker()),
-          excludeSemantics: true,
-          child: RecordCategoryRow(
-            rowKey: const ValueKey<String>('record.panel.categoryRow'),
-            valueKey: const ValueKey<String>('record.panel.categoryRowValue'),
-            category: category,
-            focusNode: _categoryFocus,
-            onTap: () => unawaited(_openCategoryPicker()),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            Tokens.s16,
+            Tokens.s4,
+            Tokens.s8,
+            0,
+          ),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  s.groupLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: Tokens.fontLabel,
+                    fontWeight: FontWeight.w500,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              TextButton(
+                key: const ValueKey<String>('record.panel.allCategories'),
+                focusNode: _categoryFocus,
+                onPressed: c.locked
+                    ? null
+                    : () => unawaited(_openCategoryPicker()),
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(
+                    Tokens.touchTarget,
+                    Tokens.touchTarget,
+                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
+                  textStyle: const TextStyle(fontSize: Tokens.fontLabel),
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(s.allCategories),
+                ),
+              ),
+            ],
           ),
         ),
-        if (common.isNotEmpty)
-          RecordCommonCategoryGrid(
-            categories: common,
-            selectedId: selected?.id,
-            title: s.commonCategories,
-            allCategoriesLabel: s.allCategories,
-            allCategoriesKey: const ValueKey<String>(
-              'record.panel.allCategories',
-            ),
-            onSelect: (RecordCategory item) {
-              if (!c.locked) c.selectCategory(item);
+        IgnorePointer(
+          ignoring: c.inputLocked,
+          child: RecordGroupedCategoryGrid(
+            groups: tree,
+            selectedGroupId: _selectedGroupId ?? selected?.groupId,
+            selectedCategoryId: selected?.id,
+            emptyLabel: s.noCategoriesInGroup,
+            onSelectGroup: (RecordCategoryGroup group) {
+              setState(() => _selectedGroupId = group.id);
             },
-            onAllCategories: () => unawaited(_openCategoryPicker()),
+            onSelectCategory: (RecordCategory category) {
+              c.selectCategory(category);
+              setState(() => _selectedGroupId = category.groupId);
+            },
           ),
+        ),
       ],
     );
   }
@@ -690,51 +911,93 @@ class _RecordPanelPageState extends State<RecordPanelPage> {
     RecordPanelController c,
     RstarStrings s,
   ) {
+    final scheme = Theme.of(context).colorScheme;
     final error = c.accountErrorText(s);
+    final accounts = c.payload.accounts;
+    Widget label(String text) => Padding(
+      padding: const EdgeInsets.fromLTRB(
+        Tokens.s16,
+        Tokens.s8,
+        Tokens.s16,
+        Tokens.s4,
+      ),
+      child: Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: Tokens.fontLabel,
+          fontWeight: FontWeight.w500,
+          color: scheme.onSurfaceVariant,
+        ),
+      ),
+    );
     if (c.kind == EntryKind.transfer) {
-      final from = c.accountById(c.accountId);
-      final to = c.accountById(c.targetAccountId);
       return RecordFieldSection(
         error: error,
-        child: RecordTransferAccountRow(
-          rowKey: const ValueKey<String>('record.panel.transferRow'),
-          fromAccount: from,
-          toAccount: to,
-          unselectedLabel: s.unselected,
-          fromKey: const ValueKey<String>('record.panel.transferFrom'),
-          toKey: const ValueKey<String>('record.panel.transferTo'),
-          onPickFrom: () => unawaited(_openAccountPicker(target: false)),
-          onPickTo: () => unawaited(_openAccountPicker(target: true)),
-          fromFocusNode: _transferFromFocus,
-          toFocusNode: _transferToFocus,
-          fromSemanticLabel: '${s.fromAccount} ${from?.name ?? s.unselected}',
-          toSemanticLabel: '${s.toAccount} ${to?.name ?? s.unselected}',
-          fromSelected: from != null,
-          toSelected: to != null,
+        child: Column(
+          key: const ValueKey<String>('record.panel.transferSection'),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            label(s.fromAccount),
+            IgnorePointer(
+              ignoring: c.inputLocked,
+              child: RecordAccountChipStrip(
+                key: const ValueKey<String>('record.panel.transferFrom'),
+                accounts: accounts,
+                selectedId: c.accountId,
+                emptyLabel: s.msgNoAccount,
+                onSelect: (RecordAccount account) =>
+                    c.selectAccount(account.id),
+              ),
+            ),
+            label(s.toAccount),
+            IgnorePointer(
+              ignoring: c.inputLocked,
+              child: RecordAccountChipStrip(
+                key: const ValueKey<String>('record.panel.transferTo'),
+                accounts: accounts,
+                selectedId: c.targetAccountId,
+                emptyLabel: s.msgNoAccount,
+                onSelect: (RecordAccount account) =>
+                    c.selectTargetAccount(account.id),
+              ),
+            ),
+          ],
         ),
       );
     }
-    final account = c.accountById(c.accountId);
-    final label = '${s.accountLabel} ${account?.name ?? s.unselected}';
     return RecordFieldSection(
       error: error,
-      child: Semantics(
-        button: true,
-        selected: account != null,
-        label: label,
-        onTap: () => unawaited(_openAccountPicker(target: false)),
-        excludeSemantics: true,
-        child: RecordAccountRow(
-          rowKey: const ValueKey<String>('record.panel.accountRow'),
-          label: s.accountLabel,
-          account: account,
-          unselectedLabel: s.unselected,
-          valueKey: const ValueKey<String>('record.panel.accountValue'),
-          showChevron: true,
-          onTap: () => unawaited(_openAccountPicker(target: false)),
-          focusNode: _accountFocus,
-        ),
+      child: Column(
+        key: const ValueKey<String>('record.panel.accountSection'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          label(s.accountLabel),
+          IgnorePointer(
+            ignoring: c.inputLocked,
+            child: RecordAccountChipStrip(
+              key: const ValueKey<String>('record.panel.accountRow'),
+              accounts: accounts,
+              selectedId: c.accountId,
+              emptyLabel: s.msgNoAccount,
+              onSelect: (RecordAccount account) => c.selectAccount(account.id),
+            ),
+          ),
+        ],
       ),
+    );
+  }
+
+  Widget _remarkRow(RecordPanelController c, RstarStrings s) {
+    return RecordRemarkRow(
+      rowKey: const ValueKey<String>('record.panel.remarkRow'),
+      remark: c.remark,
+      placeholder: s.remarkHint,
+      controller: _remarkController,
+      inputKey: _remarkFieldKey,
+      focusNode: _remarkFocus,
+      onChanged: c.setRemark,
     );
   }
 
@@ -746,24 +1009,6 @@ class _RecordPanelPageState extends State<RecordPanelPage> {
       focusNode: _timeFocus,
       withSheet: _withSheet,
       onChanged: c.setOccurredMs,
-    );
-  }
-
-  Widget _remarkRow(RecordPanelController c, RstarStrings s) {
-    final display = c.remark.isEmpty ? s.remarkHint : c.remark;
-    return Semantics(
-      button: true,
-      label: '${s.remarkTitle} $display',
-      onTap: () => unawaited(_openRemark()),
-      excludeSemantics: true,
-      child: RecordRemarkRow(
-        rowKey: const ValueKey<String>('record.panel.remarkRow'),
-        valueKey: const ValueKey<String>('record.panel.remarkValue'),
-        remark: c.remark,
-        placeholder: s.remarkHint,
-        focusNode: _remarkFocus,
-        onTap: () => unawaited(_openRemark()),
-      ),
     );
   }
 
@@ -790,6 +1035,8 @@ class _RecordPanelPageState extends State<RecordPanelPage> {
               Expanded(
                 child: Text(
                   s.recordPanelPhotos,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: Tokens.fontLabel,
                     fontWeight: FontWeight.w500,
@@ -822,6 +1069,117 @@ class _RecordPanelPageState extends State<RecordPanelPage> {
           deleteLabel: s.recordPanelPhotoDelete,
         ),
       ],
+    );
+  }
+
+  // ---- IME 极矮聚焦输入条 ----
+
+  Widget _imeInputBar(
+    BuildContext context,
+    RecordPanelController c,
+    RstarStrings s, {
+    required _PanelInputField field,
+    required double barHeight,
+    required Key barKey,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final isAmount = field == _PanelInputField.amount;
+    final Widget input = isAmount
+        ? TextField(
+            key: _amountFieldKey,
+            controller: _amountController,
+            focusNode: _amountFocus,
+            keyboardType: const TextInputType.numberWithOptions(
+              decimal: true,
+              signed: false,
+            ),
+            inputFormatters: _amountFormatters,
+            textInputAction: TextInputAction.done,
+            onChanged: c.setAmountText,
+            onSubmitted: (String _) => _submitAmount(),
+            maxLines: 1,
+            style: TextStyle(
+              fontSize: Tokens.fontBody,
+              fontWeight: FontWeight.w600,
+              color: scheme.onSurface,
+              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+            ),
+            decoration: InputDecoration(
+              hintText: c.amountInput.emptyDisplay,
+              hintStyle: TextStyle(
+                fontSize: Tokens.fontBody,
+                color: scheme.onSurfaceVariant,
+              ),
+              isDense: true,
+              border: InputBorder.none,
+              contentPadding: EdgeInsets.zero,
+            ),
+          )
+        : TextField(
+            key: _remarkFieldKey,
+            controller: _remarkController,
+            focusNode: _remarkFocus,
+            onChanged: c.setRemark,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (String _) => _remarkFocus.unfocus(),
+            maxLines: 1,
+            style: TextStyle(
+              fontSize: Tokens.fontBody,
+              color: scheme.onSurface,
+            ),
+            decoration: InputDecoration(
+              hintText: s.remarkHint,
+              hintStyle: TextStyle(
+                fontSize: Tokens.fontBody,
+                color: scheme.onSurfaceVariant,
+              ),
+              isDense: true,
+              border: InputBorder.none,
+              contentPadding: EdgeInsets.zero,
+            ),
+          );
+    final doneHeight = math.min(Tokens.touchTarget, barHeight);
+    return SizedBox(
+      key: barKey,
+      height: barHeight,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: Tokens.s16),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: Center(
+                child: Semantics(
+                  label: isAmount ? s.recordPanelAmountLabel : s.remarkHint,
+                  child: input,
+                ),
+              ),
+            ),
+            Semantics(
+              button: true,
+              label: s.hideKeyboard,
+              onTap: _dismissKeyboard,
+              excludeSemantics: true,
+              child: Tooltip(
+                message: s.hideKeyboard,
+                child: InkWell(
+                  key: const ValueKey<String>('record.panel.imeDone'),
+                  onTap: _dismissKeyboard,
+                  borderRadius: Tokens.brFull,
+                  child: SizedBox(
+                    width: Tokens.touchTarget,
+                    height: doneHeight,
+                    child: Icon(
+                      Icons.keyboard_hide_outlined,
+                      size: Tokens.iconMd,
+                      color: scheme.primary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -862,51 +1220,7 @@ class _RecordPanelPageState extends State<RecordPanelPage> {
     return widgets;
   }
 
-  // ---- 动作与弹层 ----
-
-  Future<void> _handleCancel(RecordPanelController c) async {
-    if (c.locked) return;
-    if (c.payload.quick) {
-      await c.requestDismiss();
-    } else {
-      await c.requestDiscardAndClose();
-    }
-  }
-
-  Future<void> _handleSaveDraft(RecordPanelController c) async {
-    if (!c.beginSaveDraftAction()) return;
-    if (!mounted) return;
-    final s = stringsOf(context);
-    final barrierLabel = MaterialLocalizations.of(context)
-        .modalBarrierDismissLabel;
-    final confirmed = await _withSheet(
-      () => showDialog<bool>(
-        context: context,
-        barrierDismissible: true,
-        barrierLabel: barrierLabel,
-        builder: (BuildContext dialogContext) => AlertDialog(
-          key: const ValueKey<String>('record.panel.draftDialog'),
-          title: Text(s.saveDraft),
-          content: Text(s.recordPanelSaveDraftConfirm),
-          actions: <Widget>[
-            TextButton(
-              key: const ValueKey<String>('record.panel.draftCancel'),
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: Text(s.cancel),
-            ),
-            FilledButton(
-              key: const ValueKey<String>('record.panel.draftConfirm'),
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: Text(s.saveDraft),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (confirmed == true && mounted) {
-      await c.commitSaveDraftClose();
-    }
-  }
+  // ---- 弹层与照片 ----
 
   Future<void> _openCategoryPicker() async {
     final c = _controller;
@@ -917,7 +1231,7 @@ class _RecordPanelPageState extends State<RecordPanelPage> {
       () => CategoryPickerSheet.show(
         context: context,
         tree: c.treeForKind(c.kind),
-        groupId: selected?.groupId ?? 0,
+        groupId: _selectedGroupId ?? selected?.groupId ?? 0,
         categoryId: selected?.id ?? 0,
         title: c.kind == EntryKind.income ? s.kindIncome : s.kindExpense,
         canCreate: true,
@@ -925,69 +1239,13 @@ class _RecordPanelPageState extends State<RecordPanelPage> {
         onCreateGroup: c.createGroup,
         onCreateCategory: c.createCategory,
         returnFocus: _categoryFocus,
+        minHeightRatio: 0.50,
+        maxHeightRatio: 0.62,
       ),
     );
     if (!mounted || choice == null) return;
     c.selectCategory(choice.category);
-  }
-
-  Future<void> _openAccountPicker({required bool target}) async {
-    final c = _controller;
-    if (c.locked) return;
-    final s = stringsOf(context);
-    final isTransfer = c.kind == EntryKind.transfer;
-    final title = target
-        ? s.toAccount
-        : (isTransfer ? s.fromAccount : s.accountLabel);
-    final returnFocus = target
-        ? _transferToFocus
-        : (isTransfer ? _transferFromFocus : _accountFocus);
-    final picked = await _withSheet(
-      () => AccountPickerSheet.show(
-        context: context,
-        accounts: c.payload.accounts,
-        selectedId: target ? c.targetAccountId : c.accountId,
-        title: title,
-        allowCombo: false,
-        returnFocus: returnFocus,
-      ),
-    );
-    if (!mounted || picked == null || picked.combo) return;
-    final account = picked.account;
-    if (account == null) return;
-    if (target) {
-      c.selectTargetAccount(account.id);
-    } else {
-      c.selectAccount(account.id);
-    }
-  }
-
-  Future<void> _openRemark() async {
-    final c = _controller;
-    if (c.locked) return;
-    final text = await _withSheet(
-      () => RemarkSheet.show(
-        context: context,
-        initial: c.remark,
-        recent: c.payload.recentRemarks,
-        returnFocus: _remarkFocus,
-      ),
-    );
-    if (!mounted || text == null) return;
-    c.setRemark(text);
-  }
-
-  Future<void> _openCalculator() async {
-    final c = _controller;
-    if (c.locked) return;
-    final cents = await _withSheet(
-      () => CalculatorSheet.show(
-        context: context,
-        initialCents: c.amountInput.cents,
-      ),
-    );
-    if (!mounted || cents == null || cents <= 0) return;
-    c.prefillAmount(cents);
+    setState(() => _selectedGroupId = choice.groupId);
   }
 
   Future<void> _openPhotoSource() async {

@@ -5,10 +5,8 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/record/panel/record_panel_app.dart';
 import 'package:rstar_flutter/src/record/panel/record_panel_gateway.dart';
-import 'package:rstar_flutter/src/record/widgets/record_keypad.dart';
 
 /// 记录到 fake gateway 的一条 command。
 class PanelCommand {
@@ -286,11 +284,15 @@ Future<void> pumpPanelApp(
   Duration closeAnimationDuration = const Duration(milliseconds: 160),
   Duration entranceAnimationDuration = Duration.zero,
   double textScale = 1.0,
+  double topPadding = 0.0,
 }) async {
   tester.view.physicalSize = size * devicePixelRatio;
   tester.view.devicePixelRatio = devicePixelRatio;
-  tester.view.padding = FakeViewPadding.zero;
-  tester.view.viewPadding = FakeViewPadding.zero;
+  final padding = topPadding > 0
+      ? FakeViewPadding(top: topPadding * devicePixelRatio)
+      : FakeViewPadding.zero;
+  tester.view.padding = padding;
+  tester.view.viewPadding = padding;
   tester.view.viewInsets = FakeViewPadding.zero;
   tester.platformDispatcher.textScaleFactorTestValue = textScale;
   addTearDown(() {
@@ -346,6 +348,7 @@ Future<FakeRecordPanelGateway> openDefaultPanel(
   Duration entranceAnimationDuration = Duration.zero,
   double? displayHeightDp,
   double textScale = 1.0,
+  double topPadding = 0.0,
   FakeRecordPanelGateway? gateway,
 }) async {
   final fake = gateway ?? FakeRecordPanelGateway();
@@ -359,6 +362,7 @@ Future<FakeRecordPanelGateway> openDefaultPanel(
     closeAnimationDuration: closeAnimationDuration,
     entranceAnimationDuration: entranceAnimationDuration,
     textScale: textScale,
+    topPadding: topPadding,
   );
   await emitOpen(
     tester,
@@ -437,44 +441,68 @@ Future<void> tapVisible(WidgetTester tester, Finder finder) async {
   await tester.pump();
 }
 
-/// 在 RecordKeypad 内点一个数字键。
-Future<void> tapKeypadDigit(WidgetTester tester, int digit) async {
-  final keypad = find.byType(RecordKeypad);
-  expect(keypad, findsOneWidget);
-  await tester.tap(find.descendant(of: keypad, matching: find.text('$digit')));
-  await tester.pump();
-}
-
-/// 在 RecordKeypad 内点退格键。
-Future<void> tapKeypadBackspace(
+/// 设置逻辑 IME 底部高度（dp）；内部按当前 dpr 换算成物理像素。
+Future<void> setPanelIme(
   WidgetTester tester,
-  RstarStrings strings,
-) async {
-  await tester.tap(
-    find.descendant(
-      of: find.byType(RecordKeypad),
-      matching: find.bySemanticsLabel(strings.keypadBackspace),
-    ),
-  );
-  await tester.pump();
+  double imeBottomDp, {
+  bool settle = true,
+}) async {
+  final dpr = tester.view.devicePixelRatio;
+  tester.view.viewInsets = imeBottomDp <= 0
+      ? FakeViewPadding.zero
+      : FakeViewPadding(bottom: imeBottomDp * dpr);
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    await tester.pump();
+  }
 }
 
-/// 向面板内联金额 TextField 填字（触发 onChanged）并提交/失焦。
+Finder _key(String key) => find.byKey(ValueKey<String>(key));
+
+/// 当前面板内金额输入框（普通表单金额卡或 IME 极矮聚焦条内）。
+Finder panelAmountField() {
+  final amountBlock = _key('record.panel.amount');
+  if (amountBlock.evaluate().isNotEmpty) {
+    return find.descendant(of: amountBlock, matching: find.byType(TextField));
+  }
+  final bar = _key('record.panel.imeInputBar');
+  if (bar.evaluate().isNotEmpty) {
+    return find.descendant(of: bar, matching: find.byType(TextField));
+  }
+  return find.byType(TextField);
+}
+
+/// 当前面板内备注输入框（普通表单备注行或 IME 极矮聚焦条内）。
+Finder panelRemarkField() {
+  final remarkRow = _key('record.panel.remarkRow');
+  if (remarkRow.evaluate().isNotEmpty) {
+    return find.descendant(of: remarkRow, matching: find.byType(TextField));
+  }
+  final bar = _key('record.panel.imeInputBar');
+  if (bar.evaluate().isNotEmpty) {
+    return find.descendant(of: bar, matching: find.byType(TextField));
+  }
+  return find.byType(TextField);
+}
+
+/// 向面板内联金额 TextField 填字（触发 onChanged）并提交/失焦规范化。
 Future<void> enterPanelAmount(WidgetTester tester, String text) async {
-  Finder field = find.byKey(const ValueKey<String>('record.panel.amountInput'));
-  if (field.evaluate().isEmpty) {
-    field = find.descendant(
-      of: find.byKey(const ValueKey<String>('record.panel.amount')),
-      matching: find.byType(TextField),
-    );
-  }
-  if (field.evaluate().isEmpty) {
-    field = find.byType(TextField);
-  }
+  final field = panelAmountField();
   expect(field, findsOneWidget);
   await tester.enterText(field, text);
   await tester.pump();
   await tester.testTextInput.receiveAction(TextInputAction.done);
+  await tester.pump();
+  FocusManager.instance.primaryFocus?.unfocus();
+  await tester.pump();
+}
+
+/// 向面板内联备注 TextField 填字并失焦。
+Future<void> enterPanelRemark(WidgetTester tester, String text) async {
+  final field = panelRemarkField();
+  expect(field, findsOneWidget);
+  await tester.enterText(field, text);
   await tester.pump();
   FocusManager.instance.primaryFocus?.unfocus();
   await tester.pump();

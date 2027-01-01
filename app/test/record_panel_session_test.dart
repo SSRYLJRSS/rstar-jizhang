@@ -19,6 +19,19 @@ const RstarStringsEn _en = RstarStringsEn();
 
 Finder _key(String key) => find.byKey(ValueKey<String>(key));
 
+String _titleText(WidgetTester tester) =>
+    tester.widget<Text>(_key('record.panel.title')).data!;
+
+String _amountText(WidgetTester tester) => tester
+    .widget<EditableText>(
+      find.descendant(
+        of: panelAmountField(),
+        matching: find.byType(EditableText),
+      ),
+    )
+    .controller
+    .text;
+
 void main() {
   testWidgets('失败态：无效 payload 只读可关；dismiss 命令 requestId 递增且带 sessionId', (
     tester,
@@ -182,7 +195,7 @@ void main() {
     tester,
   ) async {
     final gateway = await openDefaultPanel(tester, size: const Size(360, 800));
-    await tapKeypadDigit(tester, 5);
+    await enterPanelAmount(tester, '5');
     final before = gateway.commandsOfType('save').length;
     expect(before, 0);
 
@@ -199,7 +212,7 @@ void main() {
       },
     });
     await tester.pumpAndSettle();
-    expect(find.text(_en.recordPanelAutoTitle), findsOneWidget);
+    expect(_titleText(tester), '${_en.recordPanelAutoTitle} · 日常账本');
     expect(find.text(_zh.recordPanelAutoTitle), findsNothing);
     expect(
       Theme.of(tester.element(_key('recordPanel.root'))).brightness,
@@ -211,19 +224,10 @@ void main() {
       closeTo(11.0, 0.01),
     );
     // 表单输入与分类/账户状态保留。
-    expect(
-      find.descendant(
-        of: _key('record.panel.amount'),
-        matching: find.text('5'),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      tester.widget<Text>(_key('record.panel.categoryRowValue')).data,
-      '早餐',
-    );
+    expect(_amountText(tester), '5.00');
+    expect(_key('record.groupedCategoryChip.11'), findsOneWidget);
     expect(find.text('现金'), findsOneWidget);
-    expect(find.byType(RecordKeypad), findsOneWidget);
+    expect(find.byType(RecordKeypad), findsNothing);
 
     // 旧 session 的 appearanceChanged 丢弃。
     await gateway.emit('appearanceChanged', <Object?, Object?>{
@@ -231,7 +235,7 @@ void main() {
       'appearance': panelAppearance(lang: 'zh', themeMode: 'light'),
     });
     await tester.pump();
-    expect(find.text(_en.recordPanelAutoTitle), findsOneWidget);
+    expect(_titleText(tester), '${_en.recordPanelAutoTitle} · 日常账本');
     expect(
       Theme.of(tester.element(_key('recordPanel.root'))).brightness,
       Brightness.dark,
@@ -243,7 +247,7 @@ void main() {
       'appearance': 'bad',
     });
     await tester.pump();
-    expect(find.text(_en.recordPanelAutoTitle), findsOneWidget);
+    expect(_titleText(tester), '${_en.recordPanelAutoTitle} · 日常账本');
 
     // 保存仍走同一表单状态（金额 500 分、分类未显式 0）。
     await tester.tap(_key('record.action.save'));
@@ -290,7 +294,7 @@ void main() {
         ),
       });
       await tester.pumpAndSettle();
-      expect(find.text(_en.recordPanelAutoTitle), findsOneWidget);
+      expect(_titleText(tester), '${_en.recordPanelAutoTitle} · 日常账本');
       expect(
         Theme.of(tester.element(_key('recordPanel.root'))).brightness,
         Brightness.dark,
@@ -312,7 +316,7 @@ void main() {
         ),
       });
       await tester.pumpAndSettle();
-      expect(find.text(_zh.recordPanelAutoTitle), findsOneWidget);
+      expect(_titleText(tester), '${_zh.recordPanelAutoTitle} · 日常账本');
       expect(
         Theme.of(tester.element(_key('recordPanel.root'))).brightness,
         Brightness.light,
@@ -327,7 +331,7 @@ void main() {
 
   testWidgets('消息校验：旧 session/非法 requestId/type/code 与图片码丢弃', (tester) async {
     final gateway = await openDefaultPanel(tester);
-    await tapKeypadDigit(tester, 5);
+    await enterPanelAmount(tester, '5');
     await tester.tap(_key('record.action.save'));
     await tester.pump();
     final save = gateway.lastCommandOfType('save')!;
@@ -405,12 +409,12 @@ void main() {
       'code': 'bogus',
     });
     await tester.pump();
-    // 仍在途：存草稿只提示 photoBusy，不发命令。
-    final draftsBefore = gateway.commandsOfType('saveDraftClose').length;
-    await tester.tap(_key('record.action.saveDraft'));
+    // 仍在途：保存只提示 photoBusy，不发命令。
+    final savesBefore = gateway.commandsOfType('save').length;
+    await tester.tap(_key('record.action.save'));
     await tester.pump();
     expect(find.text(_zh.recordPanelPhotoBusy), findsOneWidget);
-    expect(gateway.commandsOfType('saveDraftClose').length, draftsBefore);
+    expect(gateway.commandsOfType('save').length, savesBefore);
     // 正确取消结果清除在途，提示消失。
     await emitPhotoResult(tester, gateway, requestId: pick.requestId, code: 1);
     await tester.pumpAndSettle();
