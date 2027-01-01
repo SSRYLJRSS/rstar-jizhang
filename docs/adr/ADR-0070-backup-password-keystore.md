@@ -32,7 +32,8 @@
   `epoch_ms`（毫秒时间戳，同毫秒递增），写槽也携带；读路径只在旧包纪元严格
   大于槽纪元或槽损坏/为空时覆盖槽，槽纪元 >= 旧包时槽优先、旧键与标记仅
   best-effort 清理且不回滚旧 marker；无纪元旧数据按 0 兼容旧 marker 判据；
-  清槽辅助仍检查 `clear` bool，回退包写入失败不再恢复 `markerBefore`。
+  清槽辅助仍检查 `clear` bool；清旧键失败不恢复旧 marker，回退包 bundle 写
+  失败则 best-effort 恢复 `markerBefore` 保住墓碑与无纪元兼容。
 
 ## 背景
 

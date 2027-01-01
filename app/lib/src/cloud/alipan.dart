@@ -766,22 +766,34 @@ class AlipanClient {
 
   /// 槽写失败/读回不一致时先持久化代次标记再写旧单键包。
   ///
-  /// 新包内含可比较 epoch_ms，写包失败即使 marker 停留新代次也不会让旧包
-  /// 覆盖纪元更高的槽，因此失败分支不再恢复 markerBefore。
+  /// 新包内含可比较 epoch_ms，读路径纪元比较优先于 marker；bundle 写失败仍
+  /// best-effort 恢复 markerBefore，以保住 `logging_out` 墓碑与无纪元旧数据的
+  /// marker 兼容判据。
   static Future<void> _persistLegacyFallbackLocked(_AlipanTokens tokens) async {
+    final markerBefore = await _get(kAlipanLastTokenLegacyMarkerKey);
     final generation = _randomHex(8);
     await _set(kAlipanLastTokenLegacyMarkerKey, generation);
-    await _set(
-      kAlipanTokenBundle,
-      _encodeTokens(tokens, legacyGeneration: generation),
-    );
+    try {
+      await _set(
+        kAlipanTokenBundle,
+        _encodeTokens(tokens, legacyGeneration: generation),
+      );
+    } catch (_) {
+      try {
+        await _set(kAlipanLastTokenLegacyMarkerKey, markerBefore);
+      } catch (_) {
+        // 恢复失败不掩盖原写入错误；纪元比较仍保护更高纪元槽位。
+      }
+      rethrow;
+    }
   }
 
   /// 两阶段迁移（调用方持有 token 串行锁）：set 前复查槽 → 写 Keystore →
   /// 读回比对 → 才删旧 SQLite 键与标记；任一步失败保留旧键。
   ///
   /// 复查发现槽已被其它路径写入时返回槽内 token，绝不用旧数据覆盖新 token；
-  /// 旧包带较新代次标记或槽包损坏时才允许覆写槽位，且只在读回一致后清旧键。
+  /// 仅旧包纪元严格更新（无纪元旧数据按 marker 兼容判据）或槽包损坏时才允许
+  /// 覆写槽位，且只在读回一致后清旧键。
   static Future<_AlipanTokens?> _migrateLegacyTokensLocked(
     _AlipanTokens legacy,
     SecureSecretStore store, {
@@ -856,7 +868,8 @@ class AlipanClient {
 
   /// 读取 token 包（串行）：退出中墓碑 → Keystore 槽优先 → 槽空回退旧键并按需迁移。
   ///
-  /// 旧包带较新代次标记时优先旧包并回试写回槽；槽包损坏且有旧键时回退旧键并修复槽。
+  /// 旧包纪元严格大于槽（无纪元旧数据按 marker 兼容判据）时优先旧包并回试写回槽；
+  /// 槽包损坏且有旧键时回退旧键并修复槽。
   /// 瞬时 unavailable/状态读取异常不当作空 token：旧键有可用 token 时只读回退
   /// （不迁移），否则抛可重试错误；槽内有值但 get 瞬时失败同样上抛重试。
   static Future<_AlipanTokens> _readTokens() =>
