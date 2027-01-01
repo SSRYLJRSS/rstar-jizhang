@@ -11,7 +11,8 @@ import android.widget.Toast;
 import com.cxincx.rstar_flutter.R;
 
 /**
- * 快捷设置磁贴入口（ADR-0079，P3 唯一 OCR 触发入口）。
+ * 快捷设置磁贴入口（ADR-0079；与通知卡片 OCR 按钮共用透明触发页和同一 AutoOcr 流程，
+ * 入口关系见 ADR-0113）。
  *
  * <p>系统按需绑定本服务，本类只更新磁贴状态；点击通过系统
  * {@code startActivityAndCollapse} 拉起透明 {@link AutoOcrTriggerActivity}，

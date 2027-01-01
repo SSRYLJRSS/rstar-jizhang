@@ -154,7 +154,7 @@ final class AutoOcr {
     }
 
     /**
-     * 磁贴/入口触发：所有前置检查通过后异步执行截屏 → OCR → JNI。
+     * 磁贴/通知卡片入口触发：所有前置检查通过后异步执行截屏 → OCR → JNI。
      * 所有路径（成功、前置失败、忙、异常）都会给用户可见反馈。
      */
     static void request(Context ctx) {
@@ -1151,6 +1151,17 @@ final class AutoOcr {
         }
     }
 
+    /** 引擎首次初始化失败后不可恢复地置为不可用，同时刷新通知卡片的 OCR 按钮状态。 */
+    private static void markEngineUnavailable(Context app) {
+        sEngineUnavailable = true;
+        sEngineReady = false;
+        if (app == null) {
+            return;
+        }
+        final Context refreshCtx = app.getApplicationContext() == null ? app : app.getApplicationContext();
+        MAIN.post(() -> AutoStateBridge.refreshCard(refreshCtx));
+    }
+
     private static long ensureEngine(Context app) {
         if (sOcr != null) {
             sLastInitMs = 0L;
@@ -1169,8 +1180,7 @@ final class AutoOcr {
             sLastInitMs = SystemClock.elapsedRealtime() - start;
             if (!ok) {
                 releaseQuietly(ocr);
-                sEngineUnavailable = true;
-                sEngineReady = false;
+                markEngineUnavailable(app);
                 diag(app, "ocr stage=init reason=InitFailed init_ms=" + sLastInitMs + " result=9");
                 return -1L;
             }
@@ -1181,8 +1191,7 @@ final class AutoOcr {
         } catch (Throwable t) {
             sLastInitMs = SystemClock.elapsedRealtime() - start;
             releaseQuietly(ocr);
-            sEngineUnavailable = true;
-            sEngineReady = false;
+            markEngineUnavailable(app);
             diag(app, "ocr stage=init reason=InitException init_ms=" + sLastInitMs + " result=9");
             return -1L;
         }

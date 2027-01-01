@@ -1,19 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- ADR-0066 / ADR-0069：保活通知折叠态。比例参照同类记账应用的常驻卡片：卡片更矮、
-     图标更小，右侧只留一个加号。远程视图不用 DecoratedCustomViewStyle——MIUI 的
-     装饰模板会在自定义内容外再加一段图标行，卡片比相邻系统通知高出一截；因此图标、
-     标题、加号都画在同一个 36dp 单行里。左右内边距与图标尺寸按参考图换算：图标
-     28dp、marginEnd 22dp（固定占位 2+28+22+8+32+22=114dp，标题起点与「+」位置
-     不变）；文字色用显式颜色资源，避免 RemoteViews 解析主题属性时取到发灰的禁用色；
-     sp 随系统字体缩放，start/end 与水平 LinearLayout 自动处理 RTL。MIUI 以 AT_MOST
-     测量自定义 RemoteViews，match_parent 会退化成 wrap 并被居中；宽度由
-     ServiceKeepAlive 对根布局强制设定（API 31+）。点击分区：左图标打开 App，中间
-     标题暂停/恢复（仅运行/暂停态），加号视图与热区 32×32dp 快速记账；加号底色经
-     bg_notification_quick_add 的 2dp inset 收成 28dp 可见块，与左侧 28dp 图标等宽，
-     布局占位（上式 114dp）与标题起点不变；说明行与空白不点击。
-     ADR-0069：本文件用于 MIUI/HyperOS，加号贴右不变；AOSP 折叠行右侧被系统
-     展开箭头占住，非 MIUI 改用 notification_quick_collapsed_aosp.xml（末端
-     多 48dp 让位），两套折叠布局由 ServiceKeepAlive 按 isMiui() 选择。 -->
+<!-- ADR-0066 / ADR-0069 / ADR-0113：保活通知折叠态（MIUI/HyperOS 路径）。不用
+     DecoratedCustomViewStyle，避免 MIUI 装饰模板额外加一段图标行把卡片撑高；图标、
+     状态点、标题、截图识别与加号都画在同一个 36dp 单行里。图标 28dp、marginEnd
+     22dp；标题前状态点 6dp 加 6dp 间隔；右侧两个独立按钮同尺寸同圆角：视图与热区
+     32×32dp，底色经 2dp inset 收成 28×28dp 可见块、圆角 8dp，截图识别在前、加号在
+     后（间隔 6dp/4dp），末端 14dp。文字与按钮色用显式颜色资源，避免 RemoteViews
+     解析主题属性时取到发灰的禁用色；sp 随系统字体缩放，start/end 与水平 LinearLayout
+     自动处理 RTL。MIUI 以 AT_MOST 测量自定义 RemoteViews，match_parent 会退化成
+     wrap 并被居中；宽度由 ServiceKeepAlive 对根布局强制设定（API 31+）。
+     点击分区：左图标打开 App，中间标题暂停/恢复（仅运行/暂停态），截图识别与加号
+     各自响应（截图识别不可用时由 ServiceKeepAlive 不绑定点击并置灰），说明行与空白
+     不点击。AOSP 折叠行右侧被系统展开箭头占住，非 MIUI 改用
+     notification_quick_collapsed_aosp.xml（末端让位与图标间距不同），两套折叠布局由
+     ServiceKeepAlive 按 isMiui() 选择。 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/quick_notify_root"
     android:layout_width="match_parent"
@@ -21,7 +20,7 @@
     android:orientation="horizontal"
     android:gravity="center_vertical"
     android:paddingStart="2dp"
-    android:paddingEnd="22dp"
+    android:paddingEnd="14dp"
     android:paddingTop="2dp"
     android:paddingBottom="2dp">
 
@@ -33,6 +32,15 @@
         android:scaleType="centerInside"
         android:clickable="true"
         android:focusable="true" />
+
+    <ImageView
+        android:id="@+id/quick_notify_dot"
+        android:layout_width="6dp"
+        android:layout_height="6dp"
+        android:layout_marginEnd="6dp"
+        android:background="@drawable/bg_notification_quick_dot_run"
+        android:contentDescription="@null"
+        android:importantForAccessibility="no" />
 
     <TextView
         android:id="@+id/quick_notify_title"
@@ -48,10 +56,23 @@
         android:focusable="true" />
 
     <ImageView
+        android:id="@+id/quick_notify_ocr"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:layout_marginStart="6dp"
+        android:src="@drawable/ic_notification_ocr"
+        android:scaleType="center"
+        android:tint="@color/quick_add_plus"
+        android:background="@drawable/bg_notification_quick_add"
+        android:contentDescription="@string/ocr_tile_label"
+        android:clickable="true"
+        android:focusable="true" />
+
+    <ImageView
         android:id="@+id/quick_notify_add"
         android:layout_width="32dp"
         android:layout_height="32dp"
-        android:layout_marginStart="8dp"
+        android:layout_marginStart="4dp"
         android:src="@drawable/ic_notification_quick_add"
         android:scaleType="center"
         android:tint="@color/quick_add_plus"

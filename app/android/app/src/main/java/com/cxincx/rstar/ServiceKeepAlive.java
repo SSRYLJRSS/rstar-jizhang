@@ -7,9 +7,12 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.content.pm.ServiceInfo;
 import android.graphics.drawable.Icon;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.widget.RemoteViews;
 
 import androidx.core.app.NotificationCompat;
@@ -18,7 +21,8 @@ import androidx.core.content.ContextCompat;
 import com.cxincx.rstar_flutter.R;
 
 /**
- * 无障碍服务保活前台通知（ADR-0057；ADR-0069 增加入口/暂停状态）。
+ * 无障碍服务保活前台通知（ADR-0057；ADR-0069 增加入口/暂停状态；ADR-0113 增加
+ * 截图识别入口与周期刷新）。
  *
  * <p>对自身调用 {@code startForeground}（不是 {@code startForegroundService}）：
  * 服务已被系统 bind，不需要再“启动”，可规避 Android 12+ 后台启动前台服务的限制。
@@ -32,12 +36,34 @@ final class ServiceKeepAlive {
 
     static final String CHANNEL_ID = "auto_keepalive";
     private static final int NOTIFY_ID = 2;
+    private static final long REFRESH_INTERVAL_MS = 60_000L;
 
     // 诊断页只读：最近一次 startForeground 是否成功，以及服务被系统重新连接了几次。
     // 进程内状态即可，失败细节仍只进 DiagLog。
     private static volatile boolean sForegroundAttempted;
     private static volatile boolean sForegroundStarted;
     private static volatile int sStartCalls;
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static Service sRefreshService;
+    private static boolean sRefreshScheduled;
+    private static final Runnable REFRESH_TICK =
+            new Runnable() {
+                @Override
+                public void run() {
+                    Service svc = sRefreshService;
+                    if (svc == null || !sForegroundStarted) {
+                        sRefreshScheduled = false;
+                        sRefreshService = null;
+                        return;
+                    }
+                    refreshForeground(svc);
+                    if (sForegroundStarted && sRefreshService == svc) {
+                        MAIN.postDelayed(this, REFRESH_INTERVAL_MS);
+                    } else {
+                        sRefreshScheduled = false;
+                    }
+                }
+            };
 
     private ServiceKeepAlive() {}
 
@@ -101,36 +127,7 @@ final class ServiceKeepAlive {
                 ch.setShowBadge(false);
                 nm.createNotificationChannel(ch);
             }
-            // ADR-0066：自定义布局在通知右侧放「+」，点它打开快速记账面板。
-            // 渠道/通知 id/常驻语义都不变；小图标用品牌批次统一的 ic_stat_rstar。
-            // 不用 DecoratedCustomViewStyle：MIUI 的装饰模板会在自定义内容外再叠一段
-            // 图标行，卡片明显高于相邻系统通知；图标改由自定义布局自己绘制。
-            String title = svc.getString(titleRes(state));
-            String desc = svc.getString(descRes(state));
-            // AOSP 折叠行右侧叠系统展开箭头，会盖住第三列「+」；非 MIUI 用末端
-            // 多 48dp 的独立布局让位。MIUI 仍用原布局，加号贴右不变（ADR-0069）。
-            int collapsedLayout =
-                    isMiui()
-                            ? R.layout.notification_quick_collapsed
-                            : R.layout.notification_quick_collapsed_aosp;
-            NotificationCompat.Builder b = new NotificationCompat.Builder(svc, CHANNEL_ID);
-            b.setContentTitle(title)
-                    .setContentText(desc)
-                    .setSmallIcon(R.drawable.ic_stat_rstar)
-                    .setOngoing(true)
-                    .setShowWhen(false)
-                    .setPriority(NotificationCompat.PRIORITY_MIN)
-                    .setCustomContentView(
-                            quickViews(svc, collapsedLayout, true, state))
-                    .setCustomBigContentView(
-                            quickViews(
-                                    svc, R.layout.notification_quick_expanded, false, state));
-            if (Build.VERSION.SDK_INT >= 31) {
-                // 只缩短服务连上后卡片的出现延迟；不改变通知排序（ADR-0069）。
-                b.setForegroundServiceBehavior(
-                        NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE);
-            }
-            Notification notification = b.build();
+            Notification notification = buildNotification(svc, state);
             if (Build.VERSION.SDK_INT >= 34) {
                 svc.startForeground(
                         NOTIFY_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
@@ -138,15 +135,94 @@ final class ServiceKeepAlive {
                 svc.startForeground(NOTIFY_ID, notification);
             }
             sForegroundStarted = true;
+            scheduleRefresh(svc);
             DiagLog.line(svc, "foreground started state=" + state);
         } catch (RuntimeException e) {
             DiagLog.line(svc, "foreground failed: " + e);
         }
     }
 
+    private static Notification buildNotification(Service svc, CardState state) {
+        String title = svc.getString(titleRes(state));
+        String desc = svc.getString(descRes(state));
+        // AOSP 折叠行右侧叠系统展开箭头，会盖住最右侧的「+」；非 MIUI 用末端
+        // 多 48dp 的独立布局让位。MIUI 仍用原布局，加号贴右不变（ADR-0069）。
+        int collapsedLayout =
+                isMiui()
+                        ? R.layout.notification_quick_collapsed
+                        : R.layout.notification_quick_collapsed_aosp;
+        NotificationCompat.Builder b = new NotificationCompat.Builder(svc, CHANNEL_ID);
+        b.setContentTitle(title)
+                .setContentText(desc)
+                .setSmallIcon(R.drawable.ic_stat_rstar)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setShowWhen(false)
+                .setPriority(NotificationCompat.PRIORITY_MIN)
+                .setCustomContentView(quickViews(svc, collapsedLayout, true, state))
+                .setCustomBigContentView(
+                        quickViews(svc, R.layout.notification_quick_expanded, false, state));
+        if (Build.VERSION.SDK_INT >= 31) {
+            // 只缩短服务连上后卡片的出现延迟；不改变通知排序（ADR-0069）。
+            b.setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE);
+        }
+        return b.build();
+    }
+
+    /** 约 60s 的同一 id 复查：重建当前状态卡片，置灰/可用状态也随之同步。 */
+    private static void refreshForeground(Service svc) {
+        try {
+            CardState state = resolveState(svc);
+            if (state == CardState.HIDDEN) {
+                stop(svc);
+                return;
+            }
+            NotificationManager nm =
+                    (NotificationManager) svc.getSystemService(Service.NOTIFICATION_SERVICE);
+            if (nm == null) {
+                return;
+            }
+            nm.notify(NOTIFY_ID, buildNotification(svc, state));
+        } catch (RuntimeException e) {
+            DiagLog.line(svc, "foreground refresh failed: " + e);
+        }
+    }
+
+    private static void scheduleRefresh(Service svc) {
+        runOnMain(
+                () -> {
+                    sRefreshService = svc;
+                    if (sRefreshScheduled) {
+                        return;
+                    }
+                    sRefreshScheduled = true;
+                    MAIN.removeCallbacks(REFRESH_TICK);
+                    MAIN.postDelayed(REFRESH_TICK, REFRESH_INTERVAL_MS);
+                });
+    }
+
+    private static void cancelRefresh() {
+        runOnMain(
+                () -> {
+                    sRefreshScheduled = false;
+                    sRefreshService = null;
+                    MAIN.removeCallbacks(REFRESH_TICK);
+                });
+    }
+
+    private static void runOnMain(Runnable action) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            action.run();
+        } else {
+            MAIN.post(action);
+        }
+    }
+
     /** 入口关闭：移除前台通知，但不 stopSelf；无障碍仍需被系统绑定。 */
     @SuppressWarnings("deprecation")
     static void stop(Service svc) {
+        sForegroundStarted = false;
+        cancelRefresh();
         try {
             if (Build.VERSION.SDK_INT >= 24) {
                 svc.stopForeground(Service.STOP_FOREGROUND_REMOVE);
@@ -156,7 +232,6 @@ final class ServiceKeepAlive {
         } catch (RuntimeException e) {
             DiagLog.line(svc, "stopForeground failed: " + e);
         }
-        sForegroundStarted = false;
     }
 
     /** 是否尝试过前台保活（服务从未连接时为 false）。 */
@@ -210,8 +285,8 @@ final class ServiceKeepAlive {
      * 构建折叠/展开自定义布局的 RemoteViews。
      *
      * <p>文字色用显式颜色资源（主题属性在 RemoteViews 里会解析成禁用灰），尺寸用
-     * sp/dp，字体缩放与 RTL 交给系统；加号与暂停提示的 contentDescription 写在
-     * RemoteViews 上，TalkBack 不会读到旧语义。
+     * sp/dp，字体缩放与 RTL 交给系统；加号、截图识别与暂停提示的 contentDescription
+     * 写在 RemoteViews 上，TalkBack 不会读到旧语义。
      */
     private static RemoteViews quickViews(
             Service svc, int layout, boolean collapsed, CardState state) {
@@ -255,6 +330,15 @@ final class ServiceKeepAlive {
                         state == CardState.PAUSED
                                 ? R.color.quick_notify_title_paused
                                 : R.color.quick_notify_title));
+        int dotBg;
+        if (state == CardState.RUNNING) {
+            dotBg = R.drawable.bg_notification_quick_dot_run;
+        } else if (state == CardState.PAUSED) {
+            dotBg = R.drawable.bg_notification_quick_dot_paused;
+        } else {
+            dotBg = R.drawable.bg_notification_quick_dot_off;
+        }
+        views.setInt(R.id.quick_notify_dot, "setBackgroundResource", dotBg);
         if (!collapsed) {
             // 折叠布局只保留单行标题，没有说明文字视图。
             views.setTextViewText(R.id.quick_notify_desc, desc);
@@ -275,8 +359,46 @@ final class ServiceKeepAlive {
         } else {
             views.setContentDescription(R.id.quick_notify_title, title);
         }
+        int ocrReason = AutoOcr.unavailableReasonRes(svc);
+        if (ocrReason == 0) {
+            views.setOnClickPendingIntent(R.id.quick_notify_ocr, ocrTrigger(svc));
+            views.setContentDescription(
+                    R.id.quick_notify_ocr, svc.getString(R.string.ocr_tile_label));
+        } else {
+            // 不可用只置灰、不绑定点击：RemoteViews 没有 PendingIntent 时点按无动作，
+            // 也不会弹提示（owner 定案）。
+            views.setInt(
+                    R.id.quick_notify_ocr,
+                    "setBackgroundResource",
+                    R.drawable.bg_notification_quick_add_disabled);
+            views.setColorStateList(
+                    R.id.quick_notify_ocr,
+                    "setImageTintList",
+                    ColorStateList.valueOf(
+                            ContextCompat.getColor(svc, R.color.quick_add_plus_disabled)));
+            views.setFloat(R.id.quick_notify_ocr, "setAlpha", 0.45f);
+            views.setContentDescription(
+                    R.id.quick_notify_ocr,
+                    svc.getString(
+                            R.string.ocr_tile_unavailable_cd, svc.getString(ocrReason)));
+        }
         views.setOnClickPendingIntent(R.id.quick_notify_add, quickAdd(svc));
         return views;
+    }
+
+    /** 截图识别：与快捷设置磁贴共用透明触发页，收起面板和 OCR 流程由既有 AutoOcr 处理。 */
+    private static PendingIntent ocrTrigger(Service svc) {
+        Intent intent = new Intent(svc, AutoOcrTriggerActivity.class);
+        intent.addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_NO_HISTORY
+                        | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                        | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+        return PendingIntent.getActivity(
+                svc,
+                6,
+                intent,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
     /** 「+」：显式广播到本应用 receiver（exported=false，不启动 Activity）。 */

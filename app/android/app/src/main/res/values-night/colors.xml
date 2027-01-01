@@ -1,9 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- ADR-0066：深色模式下通知加号按钮的底色与图标色，保持与系统通知表面协调。 -->
+<!-- ADR-0066 / ADR-0113：深色模式下通知按钮底色/图标色、禁用态和状态点色，保持与系统通知表面协调。 -->
 <resources>
     <color name="quick_add_bg">#FF3C4043</color>
     <color name="quick_add_plus">#FFE8EAED</color>
+    <color name="quick_add_bg_disabled">#FF2B2E31</color>
+    <color name="quick_add_plus_disabled">#FF6B7077</color>
     <color name="quick_notify_title">#FFE8EAED</color>
     <color name="quick_notify_title_paused">#FFFFB74D</color>
     <color name="quick_notify_desc">#FF9AA0A6</color>
+    <color name="quick_notify_dot_run">#FF81C995</color>
+    <color name="quick_notify_dot_paused">#FFFFB74D</color>
+    <color name="quick_notify_dot_off">#FF9AA0A6</color>
 </resources>
