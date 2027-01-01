@@ -16026,7 +16026,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get homeAllDetails => 'All entries';
   @override
-  String get homeSetBudget => 'Set monthly budget';
+  String get homeSetBudget => 'Set budget';
   @override
   String get manageBooks => 'Manage books';
   @override

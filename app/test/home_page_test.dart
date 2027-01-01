@@ -11,6 +11,7 @@
 
 import 'dart:async';
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/components/day_group_card.dart';
@@ -141,11 +142,22 @@ HomeSnapshot _snapshot({
   budgets: _budgets(hasTotal: hasTotal, total: total, spent: spent),
 );
 
-Widget _host(Widget child) => MaterialApp(
-  locale: const Locale('zh'),
+Widget _host(
+  Widget child, {
+  Locale locale = const Locale('zh'),
+  double textScale = 1.0,
+}) => MaterialApp(
+  locale: locale,
   localizationsDelegates: GlobalMaterialLocalizations.delegates,
   supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
   theme: buildLightTheme(),
+  builder: textScale == 1.0
+      ? null
+      : (BuildContext context, Widget? child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
+        ),
   home: Scaffold(body: child),
 );
 
@@ -153,8 +165,11 @@ Future<void> _pump(
   WidgetTester tester,
   Future<HomeSnapshot> Function() loader, {
   HomeDetailDelete? deleteDetail,
+  Locale locale = const Locale('zh'),
+  Size size = const Size(393, 900),
+  double textScale = 1.0,
 }) async {
-  tester.view.physicalSize = const Size(393, 900);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -166,9 +181,34 @@ Future<void> _pump(
         loadSnapshot: loader,
         deleteDetail: deleteDetail,
       ),
+      locale: locale,
+      textScale: textScale,
     ),
   );
   await tester.pumpAndSettle();
+}
+
+/// 预算入口标题必须完整显示：不限制行数、不省略、渲染未截断。
+void _expectBudgetTitleFull(WidgetTester tester, String title) {
+  final finder = find.text(title);
+  expect(finder, findsOneWidget);
+  final text = tester.widget<Text>(finder);
+  expect(text.maxLines, isNull);
+  expect(text.overflow, isNot(TextOverflow.ellipsis));
+  final paragraph = tester.renderObject<RenderParagraph>(finder);
+  expect(paragraph.didExceedMaxLines, isFalse);
+  expect(paragraph.size.width, greaterThan(0));
+  expect(paragraph.size.height, greaterThan(0));
+}
+
+void _expectBudgetActionRightAligned(WidgetTester tester, String action) {
+  final link = find.text(action);
+  expect(link, findsOneWidget);
+  final row = find.ancestor(of: link, matching: find.byType(Row)).last;
+  expect(
+    tester.getRect(link).right,
+    closeTo(tester.getRect(row).right - Tokens.s4 - Tokens.iconSm, 0.5),
+  );
 }
 
 List<({double width, Rect rect})> _amountSlots(
@@ -299,6 +339,59 @@ void main() {
         tester.getRect(link).right,
         closeTo(tester.getRect(row).right - Tokens.s4 - Tokens.iconSm, 0.5),
       );
+    });
+
+    testWidgets('英文：预算入口标题完整显示且入口贴右', (tester) async {
+      await _pump(tester, () async => _snapshot(), locale: const Locale('en'));
+      expect(tester.takeException(), isNull);
+      _expectBudgetTitleFull(tester, 'Budget this month');
+      _expectBudgetActionRightAligned(tester, 'Set budget');
+      expect(
+        tester
+            .getRect(find.text('Budget this month'))
+            .overlaps(tester.getRect(find.text('Set budget'))),
+        isFalse,
+      );
+    });
+
+    testWidgets('320dp 英文窄屏：标题完整显示、入口贴右且不溢出', (tester) async {
+      await _pump(
+        tester,
+        () async => _snapshot(),
+        locale: const Locale('en'),
+        size: const Size(320, 2000),
+      );
+      expect(tester.takeException(), isNull);
+      _expectBudgetTitleFull(tester, 'Budget this month');
+      _expectBudgetActionRightAligned(tester, 'Set budget');
+      expect(
+        tester
+            .getRect(find.text('Budget this month'))
+            .overlaps(tester.getRect(find.text('Set budget'))),
+        isFalse,
+      );
+    });
+
+    testWidgets('2.0x 英文（393dp / 320dp）：标题完整显示、入口贴右且不溢出', (tester) async {
+      for (final size in <Size>[const Size(393, 3000), const Size(320, 3000)]) {
+        await _pump(
+          tester,
+          () async => _snapshot(),
+          locale: const Locale('en'),
+          size: size,
+          textScale: 2.0,
+        );
+        expect(tester.takeException(), isNull, reason: '$size');
+        _expectBudgetTitleFull(tester, 'Budget this month');
+        _expectBudgetActionRightAligned(tester, 'Set budget');
+        expect(
+          tester
+              .getRect(find.text('Budget this month'))
+              .overlaps(tester.getRect(find.text('Set budget'))),
+          isFalse,
+          reason: '$size',
+        );
+      }
     });
 
     testWidgets('Hero 结余为收入减支出（负数用支出色与负号）', (tester) async {

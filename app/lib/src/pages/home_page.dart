@@ -1087,43 +1087,7 @@ class HomePageState extends State<HomePage> {
       return <Widget>[
         AppCard(
           onTap: () => _open('/budgets'),
-          child: Row(
-            children: <Widget>[
-              CategoryAvatar(
-                icon: Icons.savings_outlined,
-                color: neutral,
-                size: Tokens.avatarMd,
-              ),
-              const SizedBox(width: Tokens.s12),
-              Expanded(
-                child: Text(
-                  s.monthBudget,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleMedium,
-                ),
-              ),
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: kTrailingAmountMaxWidth(context),
-                ),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerRight,
-                  child: Text(
-                    s.homeSetBudget,
-                    textAlign: TextAlign.end,
-                    style: TextStyle(
-                      fontSize: Tokens.fontLabel,
-                      color: scheme.primary,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: Tokens.s4),
-              Icon(Icons.chevron_right, size: Tokens.iconSm, color: neutral),
-            ],
-          ),
+          child: _BudgetEntryRow(title: s.monthBudget, action: s.homeSetBudget),
         ),
         const SizedBox(height: Tokens.s12),
       ];
@@ -1480,4 +1444,169 @@ class _TodayTotal extends StatelessWidget {
       ],
     );
   }
+}
+
+/// 无总预算入口行：标题不省略，行尾入口贴右。
+///
+/// 标题允许换行，但拉丁词不能从中间断开；只有当最长不可断片段在同行剩余宽度里
+/// 放不下时（窄屏 + 大字号），才把入口折到下一行并继续右对齐，避免标题被裁切。
+class _BudgetEntryRow extends StatelessWidget {
+  const _BudgetEntryRow({required this.title, required this.action});
+
+  final String title;
+  final String action;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final scaler = MediaQuery.textScalerOf(context);
+    final defaultStyle = DefaultTextStyle.of(context).style;
+    final titleStyle = defaultStyle.merge(theme.textTheme.titleMedium);
+    final actionStyle = defaultStyle.merge(
+      TextStyle(fontSize: Tokens.fontLabel, color: scheme.primary),
+    );
+    final leading = CategoryAvatar(
+      icon: Icons.savings_outlined,
+      color: scheme.onSurfaceVariant,
+      size: Tokens.avatarMd,
+    );
+    final trailingIcon = Icon(
+      Icons.chevron_right,
+      size: Tokens.iconSm,
+      color: scheme.onSurfaceVariant,
+    );
+    final titleText = Text(title, style: theme.textTheme.titleMedium);
+    final actionText = Text(
+      action,
+      textAlign: TextAlign.end,
+      style: TextStyle(fontSize: Tokens.fontLabel, color: scheme.primary),
+    );
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final maxTrailing = kTrailingAmountMaxWidth(context);
+        final actionNatural = _measureText(
+          context,
+          action,
+          actionStyle,
+          scaler,
+        );
+        final actionWidth = actionNatural < maxTrailing
+            ? actionNatural
+            : maxTrailing;
+        final titleAvailable =
+            constraints.maxWidth -
+            Tokens.avatarMd -
+            Tokens.s12 -
+            Tokens.s4 -
+            Tokens.iconSm -
+            actionWidth;
+        final longest = _longestUnbreakableWidth(
+          context,
+          title,
+          titleStyle,
+          scaler,
+        );
+        if (titleAvailable > 0 && longest <= titleAvailable) {
+          return Row(
+            children: <Widget>[
+              leading,
+              const SizedBox(width: Tokens.s12),
+              Expanded(child: titleText),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: maxTrailing),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: actionText,
+                ),
+              ),
+              const SizedBox(width: Tokens.s4),
+              trailingIcon,
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                leading,
+                const SizedBox(width: Tokens.s12),
+                Expanded(child: titleText),
+              ],
+            ),
+            const SizedBox(height: Tokens.s4),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: actionText,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: Tokens.s4),
+                trailingIcon,
+              ],
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+double _measureText(
+  BuildContext context,
+  String text,
+  TextStyle style,
+  TextScaler scaler,
+) {
+  final painter = TextPainter(
+    text: TextSpan(text: text, style: style),
+    textDirection: Directionality.of(context),
+    textScaler: scaler,
+    maxLines: 1,
+  )..layout();
+  final width = painter.width;
+  painter.dispose();
+  return width;
+}
+
+/// 最长不可断片段宽度：拉丁词只在空白处可断，CJK 可在字间断行。
+double _longestUnbreakableWidth(
+  BuildContext context,
+  String text,
+  TextStyle style,
+  TextScaler scaler,
+) {
+  final buffer = StringBuffer();
+  var longest = 0.0;
+
+  void flush() {
+    if (buffer.isEmpty) return;
+    final width = _measureText(context, buffer.toString(), style, scaler);
+    if (width > longest) longest = width;
+    buffer.clear();
+  }
+
+  for (final rune in text.runes) {
+    final ch = String.fromCharCode(rune);
+    final isCjk = rune >= 0x4E00 && rune <= 0x9FFF;
+    if (ch.trim().isEmpty) {
+      flush();
+    } else if (isCjk) {
+      flush();
+      final width = _measureText(context, ch, style, scaler);
+      if (width > longest) longest = width;
+    } else {
+      buffer.write(ch);
+    }
+  }
+  flush();
+  return longest;
 }
