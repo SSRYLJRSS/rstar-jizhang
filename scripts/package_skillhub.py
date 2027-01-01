@@ -387,7 +387,7 @@ def render_description(skill_key, manifest):
         return (
             "按冻结的 rule-pack-v2 规范编写、校验、模拟 R星记账规则包（"
             + caps
-            + "）。真机采样走 R星 App 开发者通道 + 本机 adb 转发（a11y/notice/ocr，可调 depth），"
+            + "）.真机采样走 R星 App 开发者通道（仅在用户明确同意后执行一次本机只读 adb 端口转发；a11y/notice/ocr，可调 depth）；"
             "完整 JSON 先存本机 work/raw/ 再脱敏成 fixture；只在本机处理、不修改手机或账本、不上传不收集，"
             "规则与示例不含个人隐私；"
             "离线 Python 3.8+ 零依赖脚本，不自动安装或调用 adb。"

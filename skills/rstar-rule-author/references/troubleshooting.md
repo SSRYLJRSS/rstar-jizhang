@@ -85,6 +85,17 @@
 - `ignoreVersionPackages` 开启后按 App 声明顺序尝试当前模式规则，忽略版本条件与分组。
 - `overrides.scenes` 的 `{enabled:false}` → `scene_disabled`；`modesOff` 含当前模式 → `mode_disabled`。
 
+## 模拟输出字段与排障命令（`reasonCode` / `expectPath` / `expect.draft.occurredAtMs`）
+
+- **`simulate_rule_pack.py` 的 `--json` 与 `--summary` 互斥**（同时传会退出 `2`）；`--fixture` 与 `--batch`
+  也互斥。批量排障用 `--batch <dir> --check-expect --json`，读 `cases[].result.reasonCode`
+  （simulate 输出**无顶层 `reason` 字段**，也没有 `result.reason`；`reason` 仅在 validate 的 step 里有），
+  以及 `cases[].expectPath`（期望不符时的首个失配路径，如 `$.draft.occurredAtMs`）；单件排障用
+  `--fixture <f> --check-expect --json`。需要中文覆盖表时改传 `--summary`（不要与 `--json` 同传）。
+- 期望时间写 **`expect.draft.occurredAtMs`**（不是顶层 `timeMs`，也不是 `expect.timeMs`）：由
+  `compare_case_expect` 按子集语义对照模拟结果的 `result.draft.occurredAtMs`。期望不符时 `expectPath`
+  会指向具体子路径，按它回查规则的时间步骤或 fixture 的 `nowMs`/`utcOffsetMs`。
+
 ## fixture / overrides CLI 排障
 
 - `--fixture` 文件是 simulate case 对象（至少包含 `fixture` 对象；`expect` 与 `packs` 被忽略）；
@@ -96,16 +107,34 @@
 - `--batch` 收集目录内 `*.case.json`（递归子目录、忽略隐藏目录；或单个文件），单次最多 500 例、单文件 ≤2 MiB，编译一次 pack 后复用；
   `--summary` 输出中文覆盖表。
 
+## `notification_gate` 拒绝词排障
+
+- `notification_gate` 是引擎硬闸门：通知文本命中 `NOTIF_DENY_STATUS` 拒绝词或营销词就直接前置判
+  `notification_gate`（`draft:null`），**不能靠 `when` 绕过**。核心拒绝词含「退款 / 退回 / 待支付 /
+  待付款 / 未支付 / 支付失败 / 付款失败 / 交易失败 / 交易关闭 / 订单已关闭 / 已取消 / 验证码 / 物流 /
+  派送 / 签收 / 发货 / 账单提醒 / 还款 / 提现 / 转出 / 取出 / 充值 / 转入 / 提额 / 额度 / 报告 / 收益 /
+  先用后付」；营销词含「优惠券 / 消费券 / 红包 / 立减 / 满减 / 抽奖 / 积分」（未命中正向支出词时按营销
+  词拒绝）。
+- 支付宝收款通知正文若含「已转入余额」会被拒绝词「转入」误杀，这是引擎与冻结规范的口径问题，**本 Skill
+  不能改规则绕过**：如实告诉用户这条通知会被闸门拦下，改走 `a11y` / `ocr` 方式或等引擎侧另立事项修正。
+- 排障时先用 `--batch <dir> --check-expect --json` 看 `cases[].result.reasonCode` 是否落在
+  `notification_gate`（`draft:null`），再对照 `when`/正文是否含上述拒绝词或营销词；给规则加 `when`
+  收窄状态词不能解除闸门，只能确认被拒的原因。
+
 ## 真机采样与待真机验证
 
-- 真机采集通过 R星 App 开发者通道 + 本机 adb 转发在本机进行（不收集不上传，不修改手机或账本）；
+- 真机采集通过 R星 App 开发者通道本机进行（不收集不上传，不修改手机或账本）。**仅当用户把 R星「开发者选项」
+  页显示的连接命令原样贴给 Agent、或明确同意后**，才执行一次按页面实际端口的只读 `adb forward`（默认
+  `18765`，占用时顺延），同会话只读采集不再重复问；用户未明确同意前不提、不用任何 adb 命令，改用粘贴
+  脱敏文本或 `make_fixture.py` 合成样本。
   完整 JSON 先存本机 `work/raw/`，脱敏成最小正例/反例 fixture 后清理原始物与通道缓存；通道操作、
   `meta` 截断重试、OCR 不支持提示与错误码见 [device-sampling-optional.md](device-sampling-optional.md)。
 - 通道开不了或连不上时，先查 R星「设置 → 通用 → 关于上方『开发者选项』」开关、无障碍/通知权限、
-  `adb devices`、`adb forward` 与实际端口；不要把采集退回 adb 截图或界面 dump 模拟。
-- 深度不够时读 `meta.truncated`/`reason`，用 `?depth=40`/`?depth=64` 重试；仍采不全就如实告诉用户
+  用户是否允许了 USB 调试、转发端口是否指向实际端口；不要把采集退回 adb 截图或界面 dump 模拟
+  （`adb shell input`/`uiautomator`/`screencap`/`push` 一律禁止）。
+- 深度不够时读 `meta.truncated`/`reason`，用 `?depth=40`/`?depth=64` 重试（a11y 失败须逐页试探）；仍采不全就如实告诉用户
   「页面太深或节点太多，没采全」。OCR 返回 `api_below_31`/`no_arm64`/`engine_unavailable` 时用人话说明
-  本机不支持，不要绕回 adb 截图。
+  本机不支持，不要绕回 adb 截图。OCR 返回的 `activity` 可能滞后，不要用于 OCR 规则判断。
 - 暂未连机时用 `make_fixture.py` 分别生成最小正例（`--expect matched`）与反例（`--expect no_match`，
   配一段不会命中的 `--text`）；它只是合成推测，交付时对尚未真机确认的内容标「待真机验证」。
 - 规则与示例脱敏、不含个人隐私：不把真实账单、截图、商户、订单号、账户或令牌写入规则、示例或对话。

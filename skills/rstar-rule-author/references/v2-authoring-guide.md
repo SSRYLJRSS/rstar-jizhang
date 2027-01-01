@@ -143,7 +143,44 @@ Skill 自带 4 个纯 v2 模板，复制最接近的一个为 `work/pack.v2.json
 
 如果现有冻结原语无法表达需求，不要自行添加字段或脚本；记录缺口并向用户确认。
 
-## 6. 校验与模拟
+## 6. 高频 OCR 与通知实战配方
+
+写规则前先查本节与 [v2-fields-quick-reference.md](v2-fields-quick-reference.md)，**不要翻 `rule_sim.py`
+等引擎源码**找语义；配方都落在冻结键内，超出这些原语就停下向用户确认。
+
+**先对照页面结构选锚点**（字段快照与冻结公式见 [v2-fields-quick-reference.md](v2-fields-quick-reference.md)）：
+
+1. **`select.anchor.label` 只做行首前缀匹配**：OCR 源按 `find_label_occurrence` 对 `text.trim()` 做前缀
+   匹配（标签全 ASCII 时不区分大小写），a11y/notice 源要求整行等于标签或首次出现子串。顶栏噪声前缀
+   （如 `く账单详情`）会让 `label` 锚不到，改用 `where: {op: "contains", text: "账单详情"}` 或反向锚点。
+2. **`ocr.rows` 先聚行再行内按 `left` 左到右**：几何行由坐标聚出（同行判定看垂直重叠/中心差），同行多
+   文字块排序后取用。标题在金额上方时用 `select.anchor.label` 的 `dir: "prev"`（基准位置 `p - 1`，
+   不含标签自身）可取到上一行的标题；同行右侧小字（如右侧换算金额、右侧状态）要取左侧商户时，用
+   `ocr: sameRowRight` 锚点（返回同一几何行中 `left >= label.right - lh` 的文字）配合 `￥` 前缀的
+   `dir: "prev"` 取左侧商户；「支付成功」页的大金额离成功文案可能隔着广告券/提示行，用
+   `ocr: nextLineBelow` 取标签正下方一行，避开同行/上方噪声。
+3. **`standaloneAmount` + `direction: ocr`**：OCR 独立金额行用 `extract.kind: "standaloneAmount"`
+   （仅 `mode: "ocr"`，`onMultiple` 只能省略或 `"reject"`），方向用 `direction.strategy: "ocr"`；
+   需要从文字里截取片段时用 `extract.kind: "between"`（`params` 的 `startsAfter` / `endsBefore` 可选，
+   `trim` 用 `"ascii"|"unicode"|"none"`），再交给 `extract.kind: "toCents"` 转分。金额比较用
+   `amountCents` 整数，不要写浮点或 `¥` 拼接。
+4. **`time.kind: "builtinPage"` 支持吞空格日期**：`YYYY-MM-DD`、`YYYY/MM/DD`、`YYYY年M月D日` 后面可以
+   紧跟时分秒，`YYYY-MM-DDHH:MM:SS` 这种 OCR 合并行也能解析（`labels` 缺省取 `支付时间/交易时间/...`）。
+   时间仍由 `utcOffsetMs` 按本机时区算出，`emit.timeFallback` 在 OCR 规则里必须是 `"reject"`。
+5. **无版本差异不加 `version`**：除非页面确实因版本不同而结构变化，否则不给规则加 `version` 限制，避免
+   未知版本落到 `version_not_matched`；需要时再按 [v2-multi-version 模板](../templates/v2-multi-version.json)
+   配通用兜底。**OCR 手动触发不与自动通知重复**：同一笔若已有 `notice` 规则命中，就不要再叠一条 `ocr`
+   规则；OCR 返回的 `activity` 可能滞后，不要用它写 OCR 的 `when`。默认账户留空交 App 处理，不猜账户名。
+
+**通知（notice）配方**：`notice.texts` 是通知标题+正文拼接，`notice.title` / `notice.body` 分别取标题与
+正文；金额用 `extract.kind: "notificationAmount"`（已覆盖 `¥`/`元`/千分位等常见形态），状态词先在 `when`
+里用 `contains` 收紧（如「支付成功」「已支付」「扣款成功」），再到 `emit.pageKind` 指定 `PaySuccess` 等。
+`notification_gate` 是引擎硬闸门：命中「退款 / 待支付 / 失败 / 提现 / 转出 / 充值 / 转入 / 额度 / 先用后付」
+等拒绝词或营销词（优惠券/红包/立减/满减/抽奖/积分…）会直接判 `notification_gate`，**不能靠 `when` 绕过**；
+支付宝收款通知正文若含「已转入余额」会被「转入」误杀，需如实告知用户或改走 a11y/ocr，详见
+[troubleshooting.md](troubleshooting.md)。
+
+## 7. 校验与模拟
 
 以下命令在**解压后的 Skill 根**执行（仓库根运行时把脚本路径换成 `skills/rstar-rule-author/scripts/...`，
 命令参数不变）：
@@ -155,7 +192,10 @@ python3 scripts/simulate_rule_pack.py --pack work/pack.v2.json --batch work/fixt
 
 `validate_rule_pack.py` 通过时退出 `0`；`--human` 输出中文，`--lint` 只给提醒不改变退出码，
 `--all-errors` 一次列出最多 50 条独立错误。`--schema` 选项已移除，传入会退出 `2`。
-`simulate_rule_pack.py --batch` 输出中文覆盖表，正反例与 `expect` 不一致时退出 `1`。
+`simulate_rule_pack.py --batch` 输出中文覆盖表，正反例与 `expect` 不一致时退出 `1`；`--json` 与
+`--summary` 互斥。排障时读 `cases[].result.reasonCode` 与 `cases[].expectPath`（见
+[troubleshooting.md](troubleshooting.md)）。
 
-真机采集走 R星 App 开发者通道 + 本机 adb 转发（本机处理、不上传、不收集），采完清理 `work/raw/`
-原始临时物与通道缓存；规则与示例脱敏，不把真实账单、截图、商户、订单号、账户或令牌写入规则、示例或对话。
+真机采集通过 R星 App 开发者通道本机进行，**仅在用户明确同意后**执行一次本机只读 adb 端口转发（本机处理、
+不上传、不收集），采完清理 `work/raw/` 原始临时物与通道缓存；规则与示例脱敏，不把真实账单、截图、商户、
+订单号、账户或令牌写入规则、示例或对话。

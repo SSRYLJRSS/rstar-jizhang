@@ -283,7 +283,7 @@ void main() {
     expect(kRuleAuthorSkillLinks, hasLength(1));
     final rule = kRuleAuthorSkillLinks.single;
     expect(rule.version, _readSkillVersion('rstar-rule-author'));
-    expect(rule.version, '2.1.0');
+    expect(rule.version, '2.2.0');
     expect(rule.githubUrl, kRuleAuthorSkillGithubUrl);
 
     expect(kLedgerConverterSkillLinks, hasLength(1));

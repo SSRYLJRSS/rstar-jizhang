@@ -100,6 +100,26 @@
 - `fallbacks` 只允许 `merchant → note → accountFrom → accountTo → orderId → categoryHint`，每项是
   变量路径字符串数组。
 
+## 高频 OCR 与通知实战配方（速查）
+
+配方全部落在冻结键内；写规则前先查这里与 [v2-authoring-guide.md](v2-authoring-guide.md) §6，**不要翻
+`rule_sim.py` 等引擎源码**找语义。
+
+| 场景 | 冻结键/原语 | 要点 |
+|---|---|---|
+| 顶栏噪声前缀（`く账单详情`） | `select.where: {op: "contains", text: "..."}` | `select.anchor.label` 只对 `text.trim()` 做**行首前缀匹配**（OCR 源 `find_label_occurrence`，ASCII 标签不区分大小写；a11y/notice 源整行等于标签或首次出现子串），锚不到时改 `contains` 或反向锚点 |
+| 标题在金额上方 | `select.anchor.label.dir: "nextNonEmpty"` / `"prev"` | `dir` 枚举 `next` / `prev` / `nextNonEmpty`；`prev` 基准位置 `p - 1`（不含标签自身），`nextNonEmpty` 取标签后首个非空行；`offset` 可微调 |
+| 同行右侧小字 / 取左侧商户 | `ocr` 步 `action: "sameRowRight"` / `select.anchor.ocr: "sameRowRight"` | 同一几何行中 `left >= label.right - lh` 的文字；可由 `￥` 前缀锚点再 `dir: "prev"` 取左侧商户 |
+| 「支付成功」大金额避广告券 | `select.anchor.ocr: "nextLineBelow"` / `ocr` 步 `action: "nextLineBelow"` | 从标签下一几何行找 `top >= label.top + lh/2` 的行，按重叠/中心差打分；比同行右侧更稳，避开同行噪声 |
+| 行序 | `ocr.rows`（`array<array<int>>`）/ `ocr` 步 `action: "orderLines"` | `ocr.rows` 由坐标先聚几何行、行内按 `(left, top, index)` 左到右排序；`ocr.lines` 保持原下标 |
+| OCR 独立金额行 | `extract.kind: "standaloneAmount"` + `direction.strategy: "ocr"` | 仅 `mode: "ocr"`，`params` 只允许 `excludePairs`/`contextAnchors`，`onMultiple` 省略或 `"reject"`；`>1` 命中报 `MultipleAmounts/extract_ambiguous`，`0` 命中报 `NoAmount/amount_invalid`（不写 OCR 槽位为 `extract_missing`）；`direction.strategy` 枚举含 `ocr` |
+| 截片段再转分 | `extract.kind: "between"` → `"toCents"` | `between` 参数 `startsAfter`/`endsBefore` 可选 `string`，`trim` 为 `"ascii"|"unicode"|"none"`；金额比较用 `amountCents`，不写浮点 |
+| 吞空格日期 | `time.kind: "builtinPage"` | 支持 `YYYY-MM-DD`/`YYYY/MM/DD`/`YYYY年M月D日` + 可选秒；`YYYY-MM-DDHH:MM:SS` 合并行也能解析，按 `utcOffsetMs` 算本地时间；OCR 规则 `emit.timeFallback` 必须 `reject` |
+| 版本差异 | 规则 `version` 可省 | 无版本差异不加 `version`，避免未知版本 `version_not_matched`；需要时配通用兜底（见 [v2-multi-version 模板](../templates/v2-multi-version.json)） |
+| 手动 OCR 与自动通知 | 不重复建规则 | 同一笔已有 `notice` 规则命中就不再叠 `ocr` 规则；OCR 返回的 `activity` 可能滞后，不要写进 OCR `when` |
+| 通知金额 / 状态 | `extract.kind: "notificationAmount"`；`when` 用 `contains` 收紧 | 状态词（支付成功/已支付/扣款成功）先收紧；`notification_gate` 拒绝词（退款/待支付/失败/提现/转出/充值/转入/额度/先用后付等）属硬闸门，**不能靠 `when` 绕过**（详见 [troubleshooting.md](troubleshooting.md)） |
+| 默认账户 | `emit.accountFrom`/`accountTo` 留空 | 不猜账户名，交 App 处理 |
+
 ## 常见错误码速查
 
 | 错误码 | 常见原因 |

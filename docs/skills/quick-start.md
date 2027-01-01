@@ -5,8 +5,8 @@ R星记账提供两个可选装的 AI 助手 Skill（技能包）：
 - **规则作者 Skill**（`rstar-rule-author`）：让 AI 助手按当前冻结的规则包 v2 规范帮你编写、校验、模拟并交付 R星记账的自动记账规则（只支持 schema 2，不区分旧版）。
 - **账单转换 Skill**（`rstar-ledger-converter`）：纯文本格式文档，把第三方账单或旧版 R星导出整理成 R星记账可导入的 18 列 `standard-ledger-v1`、29 列 `standard-ledger-v2` 或 `rstar-ledger-package-v1` 统一 ZIP；由用户本机 Agent 用自身工具只读探查、确认映射、写一次性脚本转换并做结构与金额对账。包内没有脚本、示例、模板或校验器，不联网、不外发真实账单。
 
-> 隐私底线：示例与提交只用合成或脱敏数据；规则作者的真机采集走 R星 App 开发者通道 + 本机 adb 转发、只在本机处理、不上传。不要把未脱敏的真实账单、真实截图、收款码、商户、订单号、账户、个人路径或令牌发给云端 AI 模型。
-> Privacy: use synthetic or redacted data for examples and commits; rule authors sample their own phone through the Rstar developer channel + local adb forwarding, only on-device and never upload. Never paste unredacted real bills, screenshots, payment QR codes, merchant/order/account details or tokens into a cloud model.
+> 隐私底线：示例与提交只用合成或脱敏数据；规则作者的真机采集走 R星 App 开发者通道本机进行（只有你自己明确同意，或把 App「开发者选项」页显示的连接命令贴给 Agent 后，才执行那一次按页面显示端口的一次性本机只读端口转发）、只在本机处理、不上传。不要把未脱敏的真实账单、真实截图、收款码、商户、订单号、账户、个人路径或令牌发给云端 AI 模型。
+> Privacy: use synthetic or redacted data for examples and commits; rule authors sample their own phone through the Rstar developer channel, only on-device and never upload; a single local read-only adb port forward is run only after you explicitly agree. Never paste unredacted real bills, screenshots, payment QR codes, merchant/order/account details or tokens into a cloud model.
 
 下面 5 步照着做即可。下载的 Skill 压缩包内附同一份快速上手（`QUICKSTART.md`），其中链接已改成包内路径或仓库地址。账单转换的格式速查见 [format-spec.md](../../skills/rstar-ledger-converter/references/format-spec.md)；规则作者的编写指南与速查见 [规则作者指南](../../skills/rstar-rule-author/references/v2-authoring-guide.md)、[字段速查](../../skills/rstar-rule-author/references/v2-fields-quick-reference.md) 与 [排障](../../skills/rstar-rule-author/references/troubleshooting.md)。
 
@@ -52,7 +52,7 @@ sha256sum -c SHA256SUMS
 ### 规则作者 Skill
 
 ```text
-请先阅读并使用 R星规则作者 Skill（SKILL.md），用我自己的真实手机和真实 App 制作自动记账规则包。先带我连好手机（数据线、开发者选项 → USB 调试、弹窗允许，运行 adb devices 确认 device），再问我想定制哪几个软件（我只说软件名，你负责查包名，不确定就让我打开 App 后只读查前台包名）以及页面场景和方式（a11y/notice/ocr/全要），不要问我要旧版还是新版；然后引导我在 R星记账「设置 → 通用 → 关于上方 → 开发者选项」开启「真机采样通道」，用 adb forward 连本机回环端口，按 a11y/notice/ocr 采集（深度不够用 ?depth= 重试；OCR 不支持就用人话说明本机不支持，不要退回 adb 截图），把完整 JSON 先原样存到本机 work/raw/ 再脱敏成最小正例/反例 fixture，采完清理原始临时物和通道缓存；从最接近的模板写成 work/pack.v2.json，运行 validate_rule_pack.py --all-errors --lint --human 和 simulate_rule_pack.py --pack work/pack.v2.json --batch work/fixtures/ --check-expect --summary，最后用中文给出规则文件位置、覆盖表，并说明本地文件导入、发文件分享和 HTTPS 直链订阅源分享三种用法。全程只在本机处理、不收集不上传，规则和示例不含个人隐私。
+请先阅读并使用 R星规则作者 Skill（SKILL.md），用我自己的真实手机和真实 App 制作自动记账规则包。先立刻告诉我 Skill 已加载成功，再引导我自己在手机上打开开发者选项 → USB 调试、开启 R星无障碍与「真机采样通道」，需要时开启「持续监测通知」「本机 OCR」；我未明确同意前不要替我碰手机或执行任何手机命令，我把「开发者选项」页显示的连接命令贴给你或明确同意后，只按页面实际端口执行那一次本机只读端口转发。然后问我想定制哪几个软件（我只说软件名，你负责查包名）以及页面场景和方式（a11y/notice/ocr/全要），不要问我要旧版还是新版；开着通道常驻采集（不用每次手点胶囊），深度不够用 ?depth= 逐页重试（OCR 不支持就用人话说明本机不支持），完整 JSON 先原样存到本机 work/raw/ 再脱敏成最小正例/反例 fixture；每采完一类页面先问我是否收集完整，确认后再写该页规则，全部采完前不要打包也不要交测试包；写规则前先查 references/ 配方，不要翻引擎源码或自造长文档，从最接近的模板写成 work/pack.v2.json，用一条组合命令运行 validate_rule_pack.py --all-errors --lint --human 和 simulate_rule_pack.py --pack work/pack.v2.json --batch work/fixtures/ --check-expect --summary；长任务每 6–8 次工具调用或阶段切换就播报进度；全部采完后在本机生成临时测试包给我自己导入实测，测完我删测试规则和账单、关通道；最后问我选多 App 合并、订阅链接还是按 App 分包交付，用中文给出规则文件位置、覆盖表与用法，全程只在本机处理、不收集不上传，规则和示例不含个人隐私。
 ```
 
 ### 账单转换 Skill
@@ -72,7 +72,7 @@ sha256sum -c SHA256SUMS
 ### 需要准备什么
 
 - **账单转换 Skill**：要转换的本机源文件（CSV/XLSX，或用户描述的外部导出）和用户确认的目标账本信息。不需要也不生成 `rstar-book-context.v1`、映射 JSON 模板或旧图文包；有账户、图片、缺项确认或 v2 高级字段时，按 [format-spec.md](../../skills/rstar-ledger-converter/references/format-spec.md) 选择标准 CSV/XLSX 或 `rstar-ledger-package-v1` ZIP。
-- **规则作者 Skill**：自己的手机和真实 App；在本机通过 R星 App 开发者通道 + `adb` 转发采集页面/通知/OCR（`a11y`/`notice`/`ocr`），完整 JSON 先存 `work/raw/`，采完立即清理原始临时物和通道缓存并脱敏成最小正例/反例 fixture；暂未连机时可用粘贴的脱敏文本或 `make_fixture.py` 生成合成样例并标「待真机验证」。
+- **规则作者 Skill**：自己的手机和真实 App；在本机通过 R星 App 开发者通道常驻采集页面/通知/OCR（`a11y`/`notice`/`ocr`；只有你把「开发者选项」页显示的连接命令贴给 Agent 或明确同意后，Agent 才执行那一次按页面实际端口的一次性本机只读 `adb` 端口转发，其余手机命令一律不做）；`a11y` 深度不够逐页用 `?depth=` 重试，`OCR` 本机不支持就如实说明、不换别的办法硬采；完整 JSON 先存 `work/raw/`，采完立即清理原始临时物和通道缓存并脱敏成最小正例/反例 fixture；每采完一类页面先问你是否收集完整再写该页规则，全部采完前不打包不交测试包；暂未连机时可用粘贴的脱敏文本或 `make_fixture.py` 生成合成样例并标「待真机验证」。
 
 ### 先用自带模板与合成示例试跑
 
@@ -120,7 +120,7 @@ python3 scripts/self_test.py --root .
 | 场景 | 文件在哪 | 会不会出设备 | 建议 |
 |---|---|---|---|
 | 本地 Agent / 账单转换自身工具 | 只在你指定的本机目录 | 账单转换文档不联网；Agent 是否联网取决于其产品 | 处理真实数据首选；确认助手不会把文件内容发给云端 |
-| 规则作者包内脚本 | 只在你指定的本机目录 | 不会；脚本零联网、零第三方依赖，也不调用 adb | 真机采集由用户在本机用 R星 App 开发者通道 + adb 转发执行、脱敏后再写 fixture |
+| 规则作者包内脚本 | 只在你指定的本机目录 | 不会；脚本零联网、零第三方依赖，也不调用 adb | 真机采集由用户在本机用 R星 App 开发者通道执行（仅在用户明确同意后执行一次本机只读 adb 端口转发）、脱敏后再写 fixture |
 | 能执行本地脚本的 Agent + 云端模型 | 脚本在本机运行，但对话与附件取决于该助手的产品形态 | 你让它读入对话/附件的内容可能按服务商条款上传 | 用合成数据；真实 App 先在本机只读脱敏，未脱敏账单/截图不要发给云端 |
 | 纯聊天云端助手 | 对话、粘贴的文本、上传的附件都在云端 | 会按服务商条款记录，可能用于改进服务 | 只用合成示例；不要粘贴真实账单、截图、账户、商户或令牌 |
 

@@ -1,14 +1,22 @@
 # R星开发者通道真机采集速查
 
-主流程第 5 步用本页：让用户在自己的手机上打开 R星记账，进入「设置 → 通用 → 关于上方『开发者选项』」
-开启「真机采样通道」，再由电脑通过本机 `adb forward` 访问 R星回环采集端口。**本机处理、不收集不上传**：
-不修改手机上的 App、账本或系统设置，不安装软件、不创建模拟器或测试 App；采完立即清理原始临时物和
-通道缓存，并在写入规则/fixture 前完成脱敏。Skill 自带脚本不调用 adb。文件名保留历史叫法，内容为
-R星 App 开发者通道 + 本机 adb 转发速查。
+主流程第 3 步用本页：让用户在自己的手机上打开 R星记账，进入「设置 → 通用 → 关于上方『开发者选项』」
+开启「真机采样通道」（默认关；开总开关即常驻回环服务，不需要每次手点悬浮胶囊），再由电脑通过本机
+`adb forward` 访问 R星回环采集端口。**本机处理、不收集不上传**：不修改手机上的 App、账本或系统设置，
+不安装软件、不创建模拟器或测试 App；采完立即清理原始临时物和通道缓存，并在写入规则/fixture 前完成脱敏。
+Skill 自带脚本不调用 adb，文件名保留历史叫法。主流程正文不含 adb 字样，本页的命令只在用户明确同意后使用。
+
+> **同意前置（全页适用）**：**用户未明确同意前，本页的 adb 命令一句都不提、一条都不用。**触发条件只有两个：
+> 用户把 R星「开发者选项」页显示的连接命令（以页面实际端口为准，默认 `18765`，被占用时顺延到
+> `18766..18796`）原样复制贴给 Agent，或用户明确回复同意。满足后**仅执行一次按页面实际端口的只读
+> `adb forward tcp:<端口> tcp:<端口>`**，同会话后续只读采集（`curl` 本机回环）不再重复问；**严禁**
+> `adb shell input`、`uiautomator`、`screencap`、`push`、`pm`、`dumpsys` 等任何其它手机操作或推送命令。
+> 用户未同意时改用粘贴脱敏文本或 `make_fixture.py` 合成样本，并如实告知需要用户自己开权限。
 
 ## 1. 连机与包名识别（只读）
 
-用三句话带用户准备好手机：数据线连电脑、手机打开「开发者选项 → USB 调试」、弹窗点「允许」。然后：
+先请用户**自己**准备好手机：数据线连电脑、手机打开「开发者选项 → USB 调试」、弹窗点「允许」。这一步只做
+人话引导，Agent 不代开、不点屏。到「同意前置」满足（用户贴出连接命令或明确同意）后再执行：
 
 ```sh
 adb devices
@@ -17,23 +25,18 @@ adb devices
 看到 `<序列号> device` 即可。`unauthorized` 让用户重新确认手机上的授权弹窗；列表为空就检查数据线、
 USB 模式与驱动。无需 Root、无需模拟器。
 
-用户只说软件名时，先按常见包名查，或列出已安装包匹配：
+用户只说软件名时，先按常见包名查；同意后才可用以下命令列出或查询包名（均只读）：
 
 ```sh
 adb shell pm list packages
-```
-
-仍不确定时，让用户打开该 App，只读查当前前台包名，再记录版本：
-
-```sh
 adb shell dumpsys activity activities | grep mResumedActivity
 adb shell dumpsys window | grep mCurrentFocus
 adb shell dumpsys package <包名>
 ```
 
-- 取 `mResumedActivity` / `mCurrentFocus` 对应组件名里 `/` 前的包名，任一行有效即可
+- 让用户打开该 App，取 `mResumedActivity` / `mCurrentFocus` 对应组件名里 `/` 前的包名，任一行有效即可
   （Windows PowerShell 把 `grep` 换成 `Select-String`，或直接看输出全文）。
-- `dumpsys package` 用于确认 `versionName` / `versionCode`，供规则的版本条件参考。
+- `dumpsys package` 用于确认 `versionName` / `versionCode`，供规则的版本条件参考；无版本差异时不加 `version`。
 
 ## 2. 打开 R星开发者通道
 
@@ -44,11 +47,13 @@ adb shell dumpsys package <包名>
 5. 需要采 OCR 时，确认「本机 OCR」显示可用；仅 Android 12+ 且 arm64 设备可用。
 
 通道开启且无障碍服务运行时，手机侧会出现悬浮胶囊。通道只监听 `127.0.0.1`，无 Token、不联网、不落盘，
-事件只保留最近 20 条内存队列；关闭开关、重启 App 或无障碍断开会清空缓存与队列。
+事件只保留最近 20 条内存队列；关闭开关、重启 App 或无障碍断开会清空缓存与队列。**不持久化**：开关关掉、
+重启 App 或无障碍断开都会自动清空且不会自动重连，下次要重新开开关；电脑侧常驻拉取若开了后台循环轮询，
+采完务必关开关，避免后台轮询耗电。
 
 ## 3. 端口转发与连通性
 
-默认端口 `18765`。电脑端执行：
+仅在「同意前置」满足后执行**一次**，端口按「开发者选项」页显示的「当前端口」：
 
 ```sh
 adb forward tcp:18765 tcp:18765
@@ -63,18 +68,32 @@ adb forward tcp:18766 tcp:18766
 ```
 
 若电脑本机端口被占用，可把本机端口换成别的值，转发到设备实际端口，例如
-`adb forward tcp:18766 tcp:18765`，再请求 `http://127.0.0.1:18766/`。可用 `adb forward --list` 查看现有转发。
+`adb forward tcp:18766 tcp:18765`，再请求 `http://127.0.0.1:18766/`。`adb forward --list` 查看现有转发，
+`adb forward --remove tcp:<端口>` 移除。**同会话只问一次、只转发一次**，之后只读采集直接请求回环即可。
 
-通道开不了或连不上时，按顺序检查：开发者选项总开关是否开启、无障碍/通知权限是否开启、`adb devices`
-是否显示 `device`、`adb forward` 是否指向实际端口、请求的端口是否与开发者选项一致。**不要把采集流程
-退回 adb 截图或系统界面 dump 模拟。**
+通道开不了或连不上时，按顺序检查：开发者选项总开关是否开启、无障碍/通知权限是否开启、用户是否允许了
+USB 调试、转发端口是否指向实际端口、请求的端口是否与开发者选项一致。**不要把采集流程退回 adb 截图或
+系统界面 dump 模拟**（`screencap`/`uiautomator` 一律禁止）。
 
 ## 4. 胶囊操作与三种采集方式
 
-悬浮胶囊：**单击**采 a11y，**长按**采 OCR，**拖动**后贴边。也可以由电脑直接请求回环端点。采集到的完整
-JSON 先原样保存到本机 `work/raw/`，不要上传或写入规则。
+### 常驻采样通道 vs 手点胶囊
 
-macOS / Linux：
+| 场景 | 是否常驻 | 对缓存与事件队列的影响 | 说明 |
+|---|---|---|---|
+| 开总开关 + 电脑 `POST /capture` | 是（回环服务常驻） | 只刷新 `sLatest` 快照，`publish=false` **不推入 `/events`** | 不用手点胶囊，电脑可随时拉 a11y/ocr |
+| 手点悬浮胶囊（单击 a11y / 长按 OCR） | 是 | 同时写 `sLatest` 并 `publishEvent` 推入 `/events` | 用户手点只是另一种触发方式；通知自动入队 |
+| 开「持续监测通知」 | 是 | 目标 App 的新通知自动推入 `/events` | 队列仅 20 条，满了顶掉旧事件，要及时拉 |
+
+- 用户总以为「必须手点胶囊才会发数据」：说明开开关后电脑就能主动拉取，手点只是用户侧的一种触发方式。
+- `GET /latest?depth=N`：当请求深度大于缓存 `depthUsed`（或缓存不是 a11y）时会**触发一次 a11y 重采**并
+  更新缓存，**不是纯读**；需要旧快照原样时不要带更大的 `depth`。
+- 通知队列有界：`/events` 事件队列只保留最近 20 条，NDJSON 流队列 64 条，满后静默丢最旧的；高频通知
+  会冲掉支付通知，采通知后要尽快拉取。
+- OCR 返回的 `activity` 可能滞后：它读的是上次窗口切换事件的缓存，WebView/小程序切页可能仍是旧值，**不要**
+  用 OCR 返回的 `activity` 写 OCR 规则条件（OCR 规则本就不读 activity）。
+
+采集到的完整 JSON 先原样保存到本机 `work/raw/`，不要上传或写入规则。macOS / Linux：
 
 ```sh
 mkdir -p work/raw
@@ -88,7 +107,7 @@ New-Item -ItemType Directory -Force work/raw | Out-Null
 
 ### a11y（默认方式，全量可读 JSON）
 
-用户把目标 App 切到前台，单击悬浮胶囊，或由电脑触发：
+用户把目标 App 切到前台，单击悬浮胶囊，或由电脑触发（常驻通道，无需手点）：
 
 ```sh
 curl -sS -X POST http://127.0.0.1:18765/capture -o work/raw/capture-a11y.json
@@ -107,7 +126,9 @@ curl.exe -sS -X POST http://127.0.0.1:18765/capture -o work/raw/capture-a11y.jso
   `rstarTexts[]`（按 R星线上规则得到的扁平文本），以及顶层
   `package/activity/versionName/versionCode/capturedAtMs/hour/utcOffsetMs` 和 `meta`。
 - `GET /latest` 返回最近一次缓存快照；`GET /latest?depth=40` 在缓存不是 a11y 或请求深度大于缓存
-  `depthUsed` 时，按新深度重新采一次并更新缓存。
+  `depthUsed` 时，按新深度重新采一次并更新缓存（见上「重采」说明）。
+- a11y 失败或采不到预期文字时**逐页试探**：每个页面单独从 `?depth=40` 试到 `?depth=64`，不要用一页的深度
+  推断所有页面。
 
 深度重试示例：
 
@@ -118,7 +139,8 @@ curl -sS -X POST "http://127.0.0.1:18765/capture?depth=64&maxNodes=800" -o work/
 
 ### notice（通知旁路）
 
-先开启「持续监测通知」并确认通知使用权；让目标 App 触发一条新通知，再取事件队列：
+先开启「持续监测通知」并确认通知使用权；让目标 App 触发一条新通知，**尽快**取事件队列（20 条满了会顶掉
+旧事件）：
 
 ```sh
 curl -sS http://127.0.0.1:18765/events -o work/raw/events.json
@@ -156,14 +178,16 @@ curl -sS http://127.0.0.1:18765/events -o work/raw/events.json
 ```
 
 需要持续跟新事件时可用 `GET /events?stream=1` 或请求头 `Accept: application/x-ndjson`（NDJSON 流）；
-流上带 `?depth=40` 会在流存活期间把胶囊单击的默认深度临时设为该值，断流或关开关后恢复 `24`。
+流上带 `?depth=40` 会在流存活期间把胶囊单击的默认深度临时设为该值，断流或关开关后恢复 `24`。通知规则
+配方与 `notification_gate` 拒绝词见 [v2-authoring-guide.md](v2-authoring-guide.md) 与
+[troubleshooting.md](troubleshooting.md)。
 
 **注意：`/capture` 只接受 `mode=a11y|ocr`；通知不走 `/capture?mode=notice`，传该值会返回
 `bad_mode`。**
 
 ### ocr（本机截图识别）
 
-长按悬浮胶囊，或由电脑触发：
+长按悬浮胶囊，或由电脑触发（常驻通道）：
 
 ```sh
 curl -sS -X POST "http://127.0.0.1:18765/capture?mode=ocr" -o work/raw/capture-ocr.json
@@ -171,7 +195,8 @@ curl -sS -X POST "http://127.0.0.1:18765/capture?mode=ocr" -o work/raw/capture-o
 
 成功返回 `lines:[{text,left,top,right,bottom,confPermille}]`、`imageWidth/imageHeight` 与
 `meta:{captureMs,ocrMs,watched}`。仅 Android 12+ 且 arm64 可用；胶囊会在截屏前隐藏，识别完成后恢复。
-不可用时返回 `{ok:false,schema:1,error,message}`，按错误码处理：
+OCR 手动触发**不与自动通知重复**：同一笔若通知规则已覆盖，不要再叠一条 OCR 规则。返回的 `activity`
+可能滞后，不要据此写 OCR 规则条件。不可用时返回 `{ok:false,schema:1,error,message}`，按错误码处理：
 
 | 错误码 | 含义与对人话术 |
 |---|---|
@@ -268,17 +293,20 @@ python3 scripts/simulate_rule_pack.py --pack work/pack.v2.json --batch work/fixt
 ```
 
 先确认正例命中、反例不命中，再把实际期望写进 `expect` 后用 `--check-expect` 回归；命令与退出码说明见
-Skill 主流程第 6 步与 [troubleshooting.md](troubleshooting.md)。
+Skill 主流程第 4 步与 [troubleshooting.md](troubleshooting.md)。
 
 暂未连机时，可让用户粘贴脱敏文本或用 `make_fixture.py` 生成合成样例，交付时标「待真机验证」。
 
 ## 7. 清理清单
 
-采完立即执行并告知用户已清理：
+采完与真机测试结束后立即执行并告知用户已清理：
 
-1. 关闭 R星「开发者选项 → 真机采样通道」（或重启 App / 断开无障碍），清空内存缓存与事件队列，移除胶囊。
-2. 移除端口转发：`adb forward --remove tcp:18765`（若使用顺延端口，换成实际端口）。
-3. 删除本地 `work/raw/` 下的原始 JSON、通知文本与任何临时截图。
-4. 只保留脱敏后的最小 `.case.json` fixture；不要把任何真实页面文本、截图、商户、订单号、账户或令牌写入
+1. 关闭 R星「开发者选项 → 真机采样通道」（或重启 App / 断开无障碍），清空内存缓存与事件队列，移除胶囊；
+   常驻通道关开关后不再跑后台轮询。
+2. 移除端口转发（仅当先前按同意前置建立过转发）：`adb forward --remove tcp:18765`（若使用顺延端口，换成实际端口）。
+3. 删除电脑侧临时测试包与本地 `work/raw/` 下的原始 JSON、通知文本与任何临时截图。
+4. 引导用户**在 App 内先删临时测试规则、再删测试账单**（顺序反了会留下无规则可删的测试账目）；Agent
+   不远程删规则或账单。
+5. 只保留脱敏后的最小 `.case.json` fixture；不要把任何真实页面文本、截图、商户、订单号、账户或令牌写入
    规则、示例、对话、报告或提交。
-5. 若 Agent 接入云端模型，提醒用户不要把未脱敏的真实账单或截图直接发给云端。
+6. 若 Agent 接入云端模型，提醒用户不要把未脱敏的真实账单或截图直接发给云端。

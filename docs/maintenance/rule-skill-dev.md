@@ -1,15 +1,15 @@
 # 规则作者 Skill 维护者手册
 
 本页只给维护 Skill 的人看：打包、门禁、SkillHub 兼容检查、独立 GitHub 仓库同步与
-`scripts/rule_v1_legacy/` 的定位。面向规则作者的六步主流程（导入 Skill → 连机 → 问目标 App →
-问场景与方式 → 真机只读采集 → 写规则、校验、交付与分享）在
+`scripts/rule_v1_legacy/` 的定位。面向规则作者的六步主流程（加载回报与用户自准备 → 问目标 App、场景与
+方式 → 常驻采集与样本确认 → 编写与批量校验 → 用户自测与清理 → 询问交付形式）在
 [`skills/rstar-rule-author/SKILL.source.md`](../../skills/rstar-rule-author/SKILL.source.md)，
 不要把维护步骤写回 Skill 正文。版本、发布与回滚口径见 [`release.md`](release.md)，环境、构建与
 装机排障见 [`pitfalls.md`](pitfalls.md)。
 
 ## 1. 版本与目录
 
-- `skills/rstar-rule-author/VERSION` 是版本唯一源（当前 `2.1.0`，单行 + LF，SemVer
+- `skills/rstar-rule-author/VERSION` 是版本唯一源（当前 `2.2.0`，单行 + LF，SemVer
   `MAJOR.MINOR.PATCH`）。升版本时同步 `scripts/skill-distribution.json` 的 `version`/`file`、
   `scripts/skill-capabilities.json` 与 `app/lib/src/skill_links.dart` 的展示版本（测试校验两者一致）。
 - Skill 2.0 只支持规则包 schema 2（`rule-pack-v2`）：包内不携带 v1 规范、模板、向量或取证脚本。
@@ -17,17 +17,19 @@
   `template` 字段必须指向现存 v2 模板。
 - `SKILL.source.md` 是仓库源，打包与独立仓库根一律写为 `SKILL.md`；不要把平台 frontmatter 写回源文件。
   正文须 ≤220 行且不得出现 SemVer 字面量（`package_skillhub.py` 硬限 ≤500 行、≤32 KiB、无 SemVer）。
-- 规则作者主流程走用户真实手机与真实 App：通过 R星 App 开发者通道 + 本机 `adb` 转发只读采集（通道只监听
-  本机回环、不联网、不落盘，不收集不上传、不改手机或账本），采完清理原始临时物与通道缓存并移除 `adb forward`，
-  规则/fixture 脱敏不含个人隐私；`references/device-sampling-optional.md` 保留原文件名，内容是 R星开发者通道
-  + 本机 `adb` 转发采集速查。Skill 脚本本身不调用 adb。
+- 规则作者主流程走用户真实手机与真实 App：通过 R星 App 开发者通道的常驻回环服务本机只读采集（通道只监听
+  本机回环、不联网、不落盘，不收集不上传、不改手机或账本）。正文与引导句不含任何 adb 字样；只有用户把
+  R星「开发者选项」页显示的连接命令贴给 Agent 或明确同意后，才按页面实际端口（默认 `18765`，占用时顺延
+  `18766..18796`）执行那一次本机只读 `adb forward`，同会话不重复问，其余 adb 命令一律禁止。采完清理原始
+  临时物与通道缓存并移除 `adb forward`，规则/fixture 脱敏不含个人隐私；`references/device-sampling-optional.md`
+  保留原文件名，内容是 R星开发者通道 + 同意后一次性只读转发的采集速查。Skill 脚本本身不调用 adb。
 - 快速上手唯一源是 [`docs/skills/quick-start.md`](../skills/quick-start.md)；`package_rule_skill.py` 与
   `package_skillhub.py` 都会把它复制成包内 `QUICKSTART.md` 并改写相对链接。
 
 ## 2. 打包
 
 ```sh
-python scripts/package_rule_skill.py                # dist/rstar-rule-author-skill-2.1.0.zip
+python scripts/package_rule_skill.py                # dist/rstar-rule-author-skill-2.2.0.zip
 python scripts/package_rule_skill.py --out <zip>    # 指定产物位置
 ```
 
