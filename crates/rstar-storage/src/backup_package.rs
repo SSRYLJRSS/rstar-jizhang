@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OpenFlags};
@@ -331,12 +331,47 @@ fn scratch_dir(near: &Path) -> Result<Scratch, StorageError> {
     Ok(Scratch(dir))
 }
 
+/// 以「独占占位 + 同目录 rename」发布新文件，不依赖硬链接。
+///
+/// Android 外部存储（FUSE 模拟存储）通常不支持 `link(2)`，硬链接发布会 EPERM。
+/// 这里先用 `create_new` 在目标路径独占创建空占位：目标已存在或并发同名备份
+/// 只有一方能拿到占位，另一方立即得到「目标备份文件已存在」且不改动既有文件；
+/// 随后同目录 rename 原子替换自己刚创建的占位。rename 失败时删除占位，不留空
+/// 文件，临时目录由 [`Scratch`] 统一清理。进程若恰在占位后、rename 前被杀，
+/// 最坏留下一个 0 字节同名文件，后续备份按撞名规则改用 `-1` 后缀而不会覆盖。
+fn publish_new_file(tmp: &Path, out: &Path) -> Result<(), StorageError> {
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(out)
+    {
+        Ok(file) => drop(file),
+        Err(e) => {
+            return Err(
+                if e.kind() == std::io::ErrorKind::AlreadyExists
+                    || fs::symlink_metadata(out).is_ok()
+                {
+                    StorageError::Invalid("目标备份文件已存在".into())
+                } else {
+                    StorageError::Io(e)
+                },
+            );
+        }
+    }
+    if let Err(e) = fs::rename(tmp, out) {
+        let _ = fs::remove_file(out);
+        return Err(StorageError::Io(e));
+    }
+    Ok(())
+}
+
 /// 生成便携包。`source_db` 只读打开，所有清洗都在临时副本上完成。
 ///
 /// 按 `password` 选择版本：`Some` → v3（AES-256），`None` → v4（明文）；
 /// 不再生成 v1/v2。DB、照片与规则均从磁盘路径以 64 KiB 缓冲流式写入，
 /// 边写边算大小与 SHA-256；`manifest.json` 最后写入。
-/// `out` 必须位于可写目录；写入先落同目录临时文件，sync 后以不覆盖方式落盘。
+/// `out` 必须位于可写目录；写入先落同目录临时文件，sync 后以「create_new 占位 +
+/// 同目录 rename」不覆盖落盘（不依赖硬链接），发布后对父目录做 best-effort fsync。
 pub fn write_package(
     source_db: &Path,
     photos: &[PhotoInput],
@@ -494,14 +529,14 @@ pub fn write_package(
             check_compression_ratio(declared, compressed, &name)?;
         }
     }
-    // 硬链接以 create-new 语义原子落盘：目标已存在则失败，不覆盖已有备份。
-    fs::hard_link(&tmp_out, out).map_err(|e| {
-        if out.exists() {
-            StorageError::Invalid("目标备份文件已存在".into())
-        } else {
-            StorageError::Io(e)
-        }
-    })?;
+    publish_new_file(&tmp_out, out)?;
+    // rename 已让新文件原子可见且数据此前已 sync_all；父目录 fsync 只影响断电后
+    // 目录项持久性，部分文件系统（如 Android FUSE）不支持，失败按 best-effort 忽略。
+    let parent = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    sync_dir(parent);
     Ok(WrittenPackage {
         path: out.to_path_buf(),
         manifest,
@@ -753,6 +788,17 @@ pub fn extract_photos(
     out_dir: &Path,
 ) -> Result<Vec<PhotoEntry>, StorageError> {
     let manifest = verify_package(path, password)?;
+    extract_photos_verified(path, password, out_dir, &manifest)
+}
+
+/// 同 [`extract_photos`]，但复用调用方刚由 [`verify_package`] 得到的清单，
+/// 不再重复整包校验；仅限同进程预检在包未变更的同一路径上使用。
+pub(crate) fn extract_photos_verified(
+    path: &Path,
+    password: Option<&str>,
+    out_dir: &Path,
+    manifest: &PackageManifest,
+) -> Result<Vec<PhotoEntry>, StorageError> {
     let pw = password.unwrap_or_default().as_bytes();
     let file = File::open(path)?;
     let mut zip = ZipArchive::new(BufReader::new(file))
@@ -804,16 +850,27 @@ pub fn extract_photos(
 
 /// manifest 逻辑照片键 → 受控相对路径（`book_1/x.jpg`）。
 ///
-/// 只允许 `/` 分隔的非空普通段；拒绝绝对路径、`..`、反斜杠与控制字符，
-/// 保证解包不会逃出照片代目录（ADR-0050 D3）。
+/// 只允许 `/` 分隔的非空普通段；拒绝绝对路径、`..`、反斜杠、冒号与控制字符，
+/// 且每段必须是单一 `Component::Normal`，防止 Windows 上 `C:evil.txt` 之类的
+/// 盘符前缀在 `PathBuf::push` 时替换掉前面的目录（ADR-0050 D3）。
 fn safe_photo_key(key: &str) -> Result<PathBuf, StorageError> {
-    if key.is_empty() || key.len() > 256 || key.contains('\\') || key.starts_with('/') {
+    if key.is_empty()
+        || key.len() > 256
+        || key.contains('\\')
+        || key.contains(':')
+        || key.starts_with('/')
+    {
         return Err(StorageError::Invalid("照片键非法".into()));
     }
     let mut out = PathBuf::new();
     for part in key.split('/') {
         if part.is_empty() || part == "." || part == ".." || part.chars().any(|c| c.is_control()) {
             return Err(StorageError::Invalid("照片键非法".into()));
+        }
+        let mut components = Path::new(part).components();
+        match (components.next(), components.next()) {
+            (Some(Component::Normal(_)), None) => {}
+            _ => return Err(StorageError::Invalid("照片键非法".into())),
         }
         out.push(part);
     }
@@ -827,6 +884,18 @@ pub fn extract_database(
     out_db: &Path,
 ) -> Result<PackageManifest, StorageError> {
     let manifest = verify_package(path, password)?;
+    extract_database_verified(path, password, out_db, &manifest)?;
+    Ok(manifest)
+}
+
+/// 同 [`extract_database`]，但复用调用方刚由 [`verify_package`] 得到的清单，
+/// 不再重复整包校验；仅限同进程预检在包未变更的同一路径上使用。
+pub(crate) fn extract_database_verified(
+    path: &Path,
+    password: Option<&str>,
+    out_db: &Path,
+    manifest: &PackageManifest,
+) -> Result<(), StorageError> {
     let pw = password.unwrap_or_default().as_bytes();
     let file = File::open(path)?;
     let mut zip = ZipArchive::new(BufReader::new(file))
@@ -873,7 +942,7 @@ pub fn extract_database(
         fs::remove_file(out_db)?;
     }
     fs::rename(&tmp, out_db)?;
-    Ok(manifest)
+    Ok(())
 }
 
 /// 提取受管规则条目到 `out_dir`（固定相对布局：`auto_overrides.ini` 与
@@ -887,9 +956,21 @@ pub fn extract_rules(
     out_dir: &Path,
 ) -> Result<PackageManifest, StorageError> {
     let manifest = verify_package(path, password)?;
+    extract_rules_verified(path, password, out_dir, &manifest)?;
+    Ok(manifest)
+}
+
+/// 同 [`extract_rules`]，但复用调用方刚由 [`verify_package`] 得到的清单，
+/// 不再重复整包校验；仅限同进程预检在包未变更的同一路径上使用。
+pub(crate) fn extract_rules_verified(
+    path: &Path,
+    password: Option<&str>,
+    out_dir: &Path,
+    manifest: &PackageManifest,
+) -> Result<(), StorageError> {
     ensure_safe_dir(out_dir)?;
     if !is_rules_version(manifest.version) {
-        return Ok(manifest);
+        return Ok(());
     }
     let pw = password.unwrap_or_default().as_bytes();
     let file = File::open(path)?;
@@ -917,7 +998,7 @@ pub fn extract_rules(
         sync_dir(&subs_dir);
     }
     sync_dir(out_dir);
-    Ok(manifest)
+    Ok(())
 }
 
 // ---------- 内部辅助 ----------
@@ -1778,6 +1859,15 @@ mod tests {
         ));
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    fn hidden_work_leftovers(dir: &Path) -> Vec<String> {
+        fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.starts_with(".rstar-"))
+            .collect()
     }
 
     fn synthetic_db(path: &Path) {
@@ -3064,11 +3154,21 @@ version=4
         let out = dir.join("existing.rstar");
         write_package(&db, &[], &RuleInput::empty(), &out, None, 1).unwrap();
         let before = fs::read(&out).unwrap();
+        assert!(!before.is_empty(), "发布成功应得到非空包");
+        verify_package(&out, None).unwrap();
+        assert!(
+            hidden_work_leftovers(&dir).is_empty(),
+            "发布成功后 Scratch 应清理干净"
+        );
         let e = write_package(&db, &[], &RuleInput::empty(), &out, None, 2)
             .unwrap_err()
             .to_string();
         assert!(e.contains("目标备份文件已存在"), "{e}");
         assert_eq!(fs::read(&out).unwrap(), before);
+        assert!(
+            hidden_work_leftovers(&dir).is_empty(),
+            "拒绝覆盖不得留下占位或临时文件"
+        );
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -3089,6 +3189,269 @@ version=4
             .to_string();
         assert!(e.contains(ERR_COMPRESSION_RATIO), "{e}");
         assert!(!out.exists());
+        assert!(
+            hidden_work_leftovers(&dir).is_empty(),
+            "失败路径不得留下占位或临时目录"
+        );
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn publish_new_file_uses_exclusive_placeholder_and_cleans_up_on_failure() {
+        let dir = temp_dir("publish");
+        let tmp = dir.join("source.tmp");
+        fs::write(&tmp, b"package-bytes").unwrap();
+        let out = dir.join("ok.rstar");
+        publish_new_file(&tmp, &out).unwrap();
+        assert_eq!(fs::read(&out).unwrap(), b"package-bytes");
+        assert!(!tmp.exists(), "发布后临时文件已移走");
+        assert!(hidden_work_leftovers(&dir).is_empty());
+
+        // 目标已存在：create_new 占位失败，不覆盖既有内容。
+        let existing = dir.join("existing.rstar");
+        fs::write(&existing, b"original").unwrap();
+        let tmp2 = dir.join("source2.tmp");
+        fs::write(&tmp2, b"new").unwrap();
+        let e = publish_new_file(&tmp2, &existing).unwrap_err().to_string();
+        assert!(e.contains("目标备份文件已存在"), "{e}");
+        assert_eq!(fs::read(&existing).unwrap(), b"original");
+        assert!(tmp2.exists(), "临时文件由 Scratch 管理，不在发布助手内删除");
+
+        // 占位已创建但 rename 失败：必须撤掉占位，不留空文件。
+        let missing_tmp = dir.join("missing.tmp");
+        let out2 = dir.join("failed.rstar");
+        assert!(publish_new_file(&missing_tmp, &out2).is_err());
+        assert!(!out2.exists(), "rename 失败必须清理占位");
+        assert!(hidden_work_leftovers(&dir).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn safe_photo_key_rejects_prefix_colon_and_non_normal_segments() {
+        for bad in [
+            "",
+            "book_1/C:evil.txt",
+            "C:evil.txt",
+            "C:/evil.txt",
+            "book_1/..",
+            "book_1/../x",
+            "/abs/a.jpg",
+            "book_1\\a.jpg",
+            "book_1/",
+            "book_1//a.jpg",
+            "book_1/.",
+            "book_1/a\nb.jpg",
+            "book_1/a:b.jpg",
+        ] {
+            assert!(safe_photo_key(bad).is_err(), "照片键应被拒绝：{bad:?}");
+        }
+        assert_eq!(
+            safe_photo_key("book_1/a.jpg").unwrap(),
+            PathBuf::from("book_1").join("a.jpg")
+        );
+        assert_eq!(
+            safe_photo_key("book_1/头像 1.png").unwrap(),
+            PathBuf::from("book_1").join("头像 1.png")
+        );
+        assert_eq!(safe_photo_key("a.jpg").unwrap(), PathBuf::from("a.jpg"));
+    }
+
+    #[test]
+    fn limits_accept_exact_boundaries_and_reject_over_limit() {
+        let dir = temp_dir("boundaries");
+        let small = dir.join("small.bin");
+        fs::write(&small, b"x").unwrap();
+        let at_max_photos: Vec<PhotoInput> = (0..MAX_PHOTOS)
+            .map(|i| PhotoInput {
+                key: format!("p-{i}"),
+                path: small.clone(),
+            })
+            .collect();
+        let sizes = validate_photos(&at_max_photos).unwrap();
+        assert_eq!(sizes.len(), MAX_PHOTOS);
+        let mut over_photos = at_max_photos.clone();
+        over_photos.push(PhotoInput {
+            key: "p-over".to_string(),
+            path: small.clone(),
+        });
+        let e = validate_photos(&over_photos).unwrap_err().to_string();
+        assert!(e.contains(ERR_TOO_MANY_PHOTOS), "{e}");
+
+        let at_max_photo = dir.join("at-max.bin");
+        {
+            let f = File::create(&at_max_photo).unwrap();
+            f.set_len(MAX_PHOTO_BYTES).unwrap();
+        }
+        let at_max = [PhotoInput {
+            key: "max".to_string(),
+            path: at_max_photo,
+        }];
+        assert_eq!(validate_photos(&at_max).unwrap(), vec![MAX_PHOTO_BYTES]);
+        let over_max = dir.join("over-max.bin");
+        {
+            let f = File::create(&over_max).unwrap();
+            f.set_len(MAX_PHOTO_BYTES + 1).unwrap();
+        }
+        let over = [PhotoInput {
+            key: "over".to_string(),
+            path: over_max,
+        }];
+        let e = validate_photos(&over).unwrap_err().to_string();
+        assert!(e.contains(ERR_PHOTO_TOO_LARGE), "{e}");
+
+        validate_db_size(MAX_DB_BYTES).unwrap();
+        let e = validate_db_size(MAX_DB_BYTES + 1).unwrap_err().to_string();
+        assert!(e.contains(ERR_DB_TOO_LARGE), "{e}");
+
+        let sha = "a".repeat(64);
+        let at_db_photo_max = format!(
+            "rstar-backup\nversion=4\nencryption=none\ncreated_ms=1\ndb_entry=db.sqlite\n\
+             db_size={MAX_DB_BYTES}\ndb_sha256={sha}\nphoto_count=1\n\
+             photo=photos/00000000.bin\t{MAX_PHOTO_BYTES}\t{sha}\tk\n\
+             rule_override_present=0\nrule_subscription_count=0\n"
+        );
+        let parsed = parse_manifest(&at_db_photo_max).unwrap();
+        assert_eq!(parsed.db_size, MAX_DB_BYTES);
+        assert_eq!(parsed.photos[0].size, MAX_PHOTO_BYTES);
+
+        let override_max = format!(
+            "rstar-backup\nversion=4\nencryption=none\ncreated_ms=1\ndb_entry=db.sqlite\n\
+             db_size=1\ndb_sha256={sha}\nphoto_count=0\nrule_override_present=1\n\
+             rule_override_size={MAX_RULE_OVERRIDE_BYTES}\nrule_override_sha256={sha}\n\
+             rule_subscription_count=0\n"
+        );
+        assert_eq!(
+            parse_manifest(&override_max)
+                .unwrap()
+                .rule_override
+                .unwrap()
+                .size,
+            MAX_RULE_OVERRIDE_BYTES
+        );
+
+        let mut eight_subs = format!(
+            "rstar-backup\nversion=4\nencryption=none\ncreated_ms=1\ndb_entry=db.sqlite\n\
+             db_size=1\ndb_sha256={sha}\nphoto_count=0\nrule_override_present=0\n\
+             rule_subscription_count=8\n"
+        );
+        for i in 0..8u128 {
+            eight_subs.push_str(&format!(
+                "rule_subscription=rules/subscriptions/{i:064x}.json\t{MAX_RULE_SUB_BYTES}\t{sha}\n"
+            ));
+        }
+        let parsed = parse_manifest(&eight_subs).unwrap();
+        assert_eq!(parsed.rule_subscriptions.len(), 8);
+        assert_eq!(
+            parsed
+                .rule_subscriptions
+                .iter()
+                .map(|s| s.size)
+                .sum::<u64>(),
+            MAX_RULES_TOTAL_BYTES
+        );
+
+        let mut sixty_four = format!(
+            "rstar-backup\nversion=4\nencryption=none\ncreated_ms=1\ndb_entry=db.sqlite\n\
+             db_size=1\ndb_sha256={sha}\nphoto_count=0\nrule_override_present=0\n\
+             rule_subscription_count={MAX_RULE_SUBSCRIPTIONS}\n"
+        );
+        for i in 0..MAX_RULE_SUBSCRIPTIONS {
+            sixty_four.push_str(&format!(
+                "rule_subscription=rules/subscriptions/{i:064x}.json\t1\t{sha}\n"
+            ));
+        }
+        assert_eq!(
+            parse_manifest(&sixty_four)
+                .unwrap()
+                .rule_subscriptions
+                .len(),
+            MAX_RULE_SUBSCRIPTIONS
+        );
+
+        // 照片数恰为 20,000 的 manifest 可接受（20,002 条目未超 20,200）。
+        let mut at_max_photos_manifest = format!(
+            "rstar-backup\nversion=4\nencryption=none\ncreated_ms=1\ndb_entry=db.sqlite\n\
+             db_size=1\ndb_sha256={sha}\nphoto_count={MAX_PHOTOS}\n"
+        );
+        for i in 0..MAX_PHOTOS {
+            at_max_photos_manifest.push_str(&format!("photo=photos/{i:08}.bin\t1\t{sha}\tp-{i}\n"));
+        }
+        at_max_photos_manifest.push_str("rule_override_present=0\nrule_subscription_count=0\n");
+        let parsed = parse_manifest(&at_max_photos_manifest).unwrap();
+        assert_eq!(parsed.photos.len(), MAX_PHOTOS);
+        let over_photos_manifest = at_max_photos_manifest
+            .replace(
+                &format!("photo_count={MAX_PHOTOS}"),
+                &format!("photo_count={}", MAX_PHOTOS + 1),
+            )
+            .replace(
+                "rule_override_present=0",
+                &format!(
+                    "photo=photos/{MAX_PHOTOS:08}.bin\t1\t{sha}\tp-over\nrule_override_present=0"
+                ),
+            );
+        let e = parse_manifest(&over_photos_manifest)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains(ERR_TOO_MANY_PHOTOS), "{e}");
+
+        // manifest 恰为 8 MiB 可接受（v2 宽松重复标量键填充），多一行即拒绝。
+        let v2_header = format!(
+            "rstar-backup\nversion=2\nencryption=none\ncreated_ms=1\ndb_entry=db.sqlite\n\
+             db_size=1\ndb_sha256={sha}\nphoto_count=0\n"
+        );
+        let target = MAX_MANIFEST_BYTES as usize;
+        let pad = target - v2_header.len();
+        let line = "created_ms=1\n";
+        let repeats = (pad - 13) / line.len();
+        let tail_len = pad - repeats * line.len();
+        assert!((13..=25).contains(&tail_len));
+        let digits = tail_len - "created_ms=".len() - 1;
+        let mut at_manifest_max = String::with_capacity(target);
+        at_manifest_max.push_str(&v2_header);
+        for _ in 0..repeats {
+            at_manifest_max.push_str(line);
+        }
+        at_manifest_max.push_str("created_ms=");
+        at_manifest_max.push_str(&"1".repeat(digits));
+        at_manifest_max.push('\n');
+        assert_eq!(at_manifest_max.len() as u64, MAX_MANIFEST_BYTES);
+        let parsed = parse_manifest(&at_manifest_max).unwrap();
+        assert_eq!(
+            parsed.created_ms,
+            "1".repeat(digits).parse::<i64>().unwrap()
+        );
+        let mut over_manifest = at_manifest_max.clone();
+        over_manifest.push_str(line);
+        let e = parse_manifest(&over_manifest).unwrap_err().to_string();
+        assert!(e.contains(ERR_MANIFEST_TOO_LARGE), "{e}");
+
+        // ZIP 条目数恰为 20,200 时入口放行（只因缺 manifest 失败）；20,201 报条目超限。
+        let at_entries = dir.join("at-max-entries.rstar");
+        {
+            let f = File::create(&at_entries).unwrap();
+            let mut w = ZipWriter::new(BufWriter::new(f));
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            for i in 0..MAX_PACKAGE_ENTRIES {
+                w.start_file(format!("x/{i}"), opts).unwrap();
+            }
+            w.finish().unwrap();
+        }
+        let e = verify_package(&at_entries, None).unwrap_err().to_string();
+        assert!(e.contains("缺少 manifest 条目"), "{e}");
+        assert!(!e.contains(ERR_TOO_MANY_ENTRIES), "{e}");
+        let over_entries = dir.join("over-max-entries.rstar");
+        {
+            let f = File::create(&over_entries).unwrap();
+            let mut w = ZipWriter::new(BufWriter::new(f));
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            for i in 0..=MAX_PACKAGE_ENTRIES {
+                w.start_file(format!("x/{i}"), opts).unwrap();
+            }
+            w.finish().unwrap();
+        }
+        let e = verify_package(&over_entries, None).unwrap_err().to_string();
+        assert!(e.contains(ERR_TOO_MANY_ENTRIES), "{e}");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

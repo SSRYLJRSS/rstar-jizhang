@@ -239,6 +239,15 @@ pub(crate) fn restore_excluded_configs(
     Ok(())
 }
 
+/// 把本机排除键写进候选副本（换库前调用，消除「已换库但未写回」崩溃窗口）。
+fn apply_local_excluded_configs(
+    candidate: &Path,
+    local: &[(String, String)],
+) -> Result<(), StorageError> {
+    let conn = Connection::open(candidate)?;
+    restore_excluded_configs(&conn, local)
+}
+
 /// 备份文件名时间戳片段（`YYYYMMDD-HHmmss`，UTC）；调用方传入 `now_ms`。
 pub fn filename_stamp(now_ms: i64) -> String {
     stamp(now_ms)
@@ -1030,6 +1039,12 @@ where
         remove_with_sidecars(&work);
         return Err(e);
     }
+    // 本机排除键在换库前写入候选副本：rename 后无论在哪一步崩溃，
+    // 落盘的新库都不会残留包内凭据/隐私开关或丢失本机现值。
+    if let Err(e) = apply_local_excluded_configs(&work, &local_credentials) {
+        remove_with_sidecars(&work);
+        return Err(e);
+    }
 
     // 3) 关闭当前连接（WAL/SHM 一并清理）后原子替换。
     //    两次 rename 之间主库会短暂缺席；先写阶段日志，启动时据此收敛。
@@ -1091,7 +1106,7 @@ where
                     "恢复后校验失败，已回滚: {e}"
                 )));
             }
-            // 恢复后只认本机授权：候选里的外来云凭据一律清掉。
+            // 换库前已把本机排除键写进候选；重开后幂等复核，失败回滚。
             if let Err(e) = restore_excluded_configs(&conn, &local_credentials) {
                 drop(conn);
                 rollback_restore(slot, db_path, &rollback, &safety, &reopen)?;
@@ -1148,8 +1163,15 @@ where
     verify_candidate_copy(work)?;
     let local_credentials = match slot.as_ref() {
         Some(conn) => capture_excluded_configs(conn)?,
-        None => Vec::new(),
+        None => {
+            return Err(StorageError::Invalid(
+                "数据库未打开，无法保留本机排除配置".into(),
+            ))
+        }
     };
+    // 本机排除键在换库前写入候选副本：rename 后无论在哪一步崩溃，
+    // 落盘的新库都不会残留包内凭据/隐私开关或丢失本机现值。
+    apply_local_excluded_configs(work, &local_credentials)?;
     let safety = safety.to_path_buf();
     let work = work.to_path_buf();
     // 3) 关闭当前连接（WAL/SHM 一并清理）后原子替换。
@@ -1212,7 +1234,7 @@ where
                     "恢复后校验失败，已回滚: {e}"
                 )));
             }
-            // 恢复后只认本机授权：候选里的外来云凭据一律清掉。
+            // 换库前已把本机排除键写进候选；重开后幂等复核，失败回滚。
             if let Err(e) = restore_excluded_configs(&conn, &local_credentials) {
                 drop(conn);
                 rollback_restore(slot, db_path, &rollback, &safety, &reopen)?;
@@ -1513,6 +1535,95 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().contains("rollback-"))
             .collect();
         assert!(leftovers.is_empty(), "回滚文件应被清理");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restore_prepared_rejects_missing_slot_instead_of_clearing_excluded_configs() {
+        let (dir, db) = file_db("prepared_no_slot", "main");
+        let work = dir.join("candidate-work.db");
+        marker_db(&work, "candidate");
+        let safety = dir.join("safety.db");
+        marker_db(&safety, "safety");
+        let mut slot: Option<Connection> = None;
+        let err = restore_prepared_with_safety(&mut slot, &db, &work, &safety, crate::open)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("数据库未打开"), "{err}");
+        assert_eq!(
+            probe_of(&db),
+            "main",
+            "slot 缺失必须报错，不得换库或清空本机排除键"
+        );
+        assert!(slot.is_none());
+        assert!(!db_swap_journal_path(&db).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restore_prepared_writes_local_excluded_configs_before_swap_becomes_visible() {
+        let (dir, db) = file_db("prepared_local_first", "main");
+        {
+            let conn = Connection::open(&db).unwrap();
+            conn.execute_batch(
+                "INSERT OR REPLACE INTO configs(key, value) VALUES ('network_enabled', '0');
+                 INSERT OR REPLACE INTO configs(key, value) VALUES ('alipan_token_bundle', 'LOCAL_BUNDLE');
+                 INSERT OR REPLACE INTO configs(key, value) VALUES ('alipan_auto', 'local-auto');",
+            )
+            .unwrap();
+        }
+        let work = dir.join("candidate-work.db");
+        marker_db(&work, "candidate");
+        {
+            let conn = Connection::open(&work).unwrap();
+            conn.execute_batch(
+                "INSERT OR REPLACE INTO configs(key, value) VALUES ('network_enabled', '1');
+                 INSERT OR REPLACE INTO configs(key, value) VALUES ('alipan_token_bundle', 'FOREIGN_BUNDLE');
+                 INSERT OR REPLACE INTO configs(key, value) VALUES ('alipan_auto', 'candidate-auto');",
+            )
+            .unwrap();
+        }
+        let safety = dir.join("safety.db");
+        marker_db(&safety, "safety");
+        let mut slot = Some(crate::open(&db).unwrap());
+        // 首次 reopen 发生在换库 rename 之后、函数尾部复核写回之前；
+        // 此时已能看到本机排除值，证明候选在不可逆换库前就写入了本机值。
+        let reopen = |path: &Path| -> Result<Connection, StorageError> {
+            {
+                let probe = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+                let read = |key: &str| -> String {
+                    probe
+                        .query_row("SELECT value FROM configs WHERE key = ?1", [key], |r| {
+                            r.get(0)
+                        })
+                        .unwrap()
+                };
+                assert_eq!(read("network_enabled"), "0");
+                assert_eq!(read("alipan_token_bundle"), "LOCAL_BUNDLE");
+                assert_eq!(read("alipan_auto"), "candidate-auto");
+            }
+            crate::open(path)
+        };
+        restore_prepared_with_safety(&mut slot, &db, &work, &safety, reopen).unwrap();
+        let conn = slot.as_ref().unwrap();
+        assert_eq!(
+            ConfigRepo::new(conn)
+                .get("network_enabled")
+                .unwrap()
+                .as_deref(),
+            Some("0")
+        );
+        assert_eq!(
+            ConfigRepo::new(conn)
+                .get("alipan_token_bundle")
+                .unwrap()
+                .as_deref(),
+            Some("LOCAL_BUNDLE")
+        );
+        assert_eq!(
+            ConfigRepo::new(conn).get("alipan_auto").unwrap().as_deref(),
+            Some("candidate-auto")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

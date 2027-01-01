@@ -26,8 +26,10 @@
   `rstar-backup` 文本 manifest 内容，版本与字段不变）；读包按 ZIP 中央目录/条目名
   定位 `manifest.json`，同时接受旧包的 `manifest.txt`，不依赖条目序号，兼容旧包
   manifest 在前。重复或同时出现两个 manifest 名一律拒绝。
-- 写包先落同目录临时文件，flush/sync 后仅在目标不存在时 rename；目标已存在明确
-  报错，绝不覆盖已有备份。
+- 写包先落同目录临时文件，flush/sync 后以 `create_new` 独占占位再同目录 `rename`
+  发布（不依赖硬链接；Android FUSE 外部存储通常不支持 `link(2)`）；目标已存在
+  （含并发同名备份）时占位创建失败并明确报错，绝不覆盖已有备份；发布后对父目录
+  做 best-effort fsync。
 
 ### 2. 写读两侧统一容量上限与防炸弹
 

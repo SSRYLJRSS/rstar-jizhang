@@ -240,9 +240,12 @@ fn inspect_inner(
     now_ms: i64,
 ) -> Result<RestorePreview, StorageError> {
     let staged_db = staging.join("db.sqlite");
-    let manifest = backup_package::extract_database(bundle, password, &staged_db)?;
+    // 同一包只在此处完整校验一次；后续解 DB/照片/规则复用已验证清单并逐条目
+    // 校验大小与 SHA-256，避免预检对同一包重复验三遍。
+    let manifest = backup_package::verify_package(bundle, password)?;
+    backup_package::extract_database_verified(bundle, password, &staged_db, &manifest)?;
     let photos_dir = staging.join("photos");
-    let photos = backup_package::extract_photos(bundle, password, &photos_dir)?;
+    let photos = backup_package::extract_photos_verified(bundle, password, &photos_dir, &manifest)?;
     if photos != manifest.photos {
         return Err(StorageError::Invalid("照片清单不一致".into()));
     }
@@ -254,15 +257,7 @@ fn inspect_inner(
     }
     if rules_swap {
         let staged_rules = staging.join("rules");
-        let rule_manifest = backup_package::extract_rules(bundle, password, &staged_rules)?;
-        if rule_manifest.version != manifest.version
-            || rule_manifest.rule_override != manifest.rule_override
-            || rule_manifest.rule_subscriptions != manifest.rule_subscriptions
-        {
-            return Err(StorageError::Invalid(
-                "rules_backup_corrupt: 规则清单不一致".into(),
-            ));
-        }
+        backup_package::extract_rules_verified(bundle, password, &staged_rules, &manifest)?;
     }
     let target_rules_fingerprint = match (rules_swap, rules_root) {
         (true, Some(root)) => Some(rules_target_fingerprint(root)?),
@@ -952,9 +947,21 @@ where
 
     let staged_db = entry.staging.join("db.sqlite");
     try_pre!(backup::validate_snapshot(&staged_db));
-    // 本机会话快照：恢复只认本机授权，旧包/外来包里的云凭据不生效。
+    // 本机排除键快照：恢复只认本机值，旧包/外来包里的凭据与隐私开关不生效。
+    // slot 缺失但主库文件仍在（重新打开前的恢复）时只读打开主库捕获，避免清空。
     let local_credentials = match slot.as_ref() {
         Some(conn) => try_pre!(backup::capture_excluded_configs(conn)),
+        None if db_path.is_file() => {
+            let conn = match Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            {
+                Ok(c) => c,
+                Err(e) => return attempt_err(e.into(), pre_outcome),
+            };
+            match backup::capture_excluded_configs(&conn) {
+                Ok(v) => v,
+                Err(e) => return attempt_err(e, pre_outcome),
+            }
+        }
         None => Vec::new(),
     };
 
@@ -1038,6 +1045,19 @@ where
             let _ = fs::remove_dir_all(&entry.staging);
             return attempt_err(e, pre_outcome);
         }
+    }
+    // 本机排除键在不可逆换库前写入候选库：此后任意崩溃点，落盘的库都已是本机值，
+    // 不会残留包内凭据/隐私开关或因尚未写回而丢失本机现值。
+    let local_applied = (|| -> Result<(), StorageError> {
+        let conn = Connection::open(&staged_db)?;
+        backup::restore_excluded_configs(&conn, &local_credentials)
+    })();
+    if let Err(e) = local_applied {
+        if let Some(p) = safety_copy.as_ref() {
+            let _ = fs::remove_file(p);
+        }
+        let _ = fs::remove_dir_all(&entry.staging);
+        return attempt_err(e, pre_outcome);
     }
     let mut safety_photos = None;
     if let Some(old) = old_gen.as_deref() {
@@ -1185,7 +1205,7 @@ where
         Ok(conn)
     }) {
         Ok(conn) => {
-            // 恢复后清掉包内可能夹带的外来授权，再写回本机会话。
+            // 换库前已把本机排除键写进候选库；重开后幂等复核，失败回滚。
             if let Err(e) = backup::restore_excluded_configs(&conn, &local_credentials) {
                 let _ = fs::remove_file(db_path);
                 if had_old_db {
@@ -4375,6 +4395,26 @@ mod tests {
             40,
         )
         .unwrap();
+        // 首次 reopen 发生在换库 rename 后、函数尾部幂等复核前：此时候选库必须
+        // 已带本机排除值，崩溃窗口内落盘的也不会是包内凭据/隐私开关。
+        let probe_reopen = |path: &Path| -> Result<Connection, StorageError> {
+            {
+                let probe = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+                let read = |key: &str| -> Option<String> {
+                    probe
+                        .query_row("SELECT value FROM configs WHERE key = ?1", [key], |r| {
+                            r.get(0)
+                        })
+                        .ok()
+                };
+                assert_eq!(read("network_enabled").as_deref(), Some("0"));
+                assert_eq!(
+                    read("alipan_token_bundle").as_deref(),
+                    Some("{\"refresh\":\"LOCAL_BUNDLE\"}")
+                );
+            }
+            reopen(path)
+        };
         commit_restore(
             &mut slot,
             &db,
@@ -4383,7 +4423,7 @@ mod tests {
             &safety,
             &preview.ticket,
             41,
-            reopen,
+            probe_reopen,
         )
         .result
         .unwrap();
