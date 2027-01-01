@@ -723,17 +723,26 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    String timeOf(String fileKey) => tester
+    String dateOf(String fileKey) => tester
         .widget<Text>(find.byKey(ValueKey<String>('auto_sub_time_$fileKey')))
         .data!;
-    expect(timeOf('off'), formatSubscriptionTimestamp(officialMs));
-    expect(timeOf('third-state'), formatSubscriptionTimestamp(thirdStateMs));
-    expect(timeOf('third-fallback'), formatSubscriptionTimestamp(fallbackMs));
-    expect(timeOf('third-never'), zh.autoSubNeverUpdated);
+    String clockOf(String fileKey) => tester
+        .widget<Text>(
+          find.byKey(ValueKey<String>('auto_sub_time_clock_$fileKey')),
+        )
+        .data!;
+    expect(dateOf('off'), formatSubscriptionDate(officialMs));
+    expect(clockOf('off'), formatSubscriptionTime(officialMs));
+    expect(dateOf('third-state'), formatSubscriptionDate(thirdStateMs));
+    expect(clockOf('third-state'), formatSubscriptionTime(thirdStateMs));
+    expect(dateOf('third-fallback'), formatSubscriptionDate(fallbackMs));
+    expect(clockOf('third-fallback'), formatSubscriptionTime(fallbackMs));
+    expect(dateOf('third-never'), zh.autoSubNeverUpdated);
     expect(
-      find.text(formatSubscriptionTimestamp(wrongOfficialSubMs)),
+      find.byKey(const ValueKey<String>('auto_sub_time_clock_third-never')),
       findsNothing,
     );
+    expect(find.text(formatSubscriptionDate(wrongOfficialSubMs)), findsNothing);
     for (final key in <String>[
       'off',
       'third-state',
@@ -802,7 +811,17 @@ void main() {
             find.byKey(const ValueKey<String>('auto_sub_time_third-fail')),
           )
           .data,
-      formatSubscriptionTimestamp(prevSuccessMs),
+      formatSubscriptionDate(prevSuccessMs),
+    );
+    expect(
+      tester
+          .widget<Text>(
+            find.byKey(
+              const ValueKey<String>('auto_sub_time_clock_third-fail'),
+            ),
+          )
+          .data,
+      formatSubscriptionTime(prevSuccessMs),
     );
     expect(
       tester

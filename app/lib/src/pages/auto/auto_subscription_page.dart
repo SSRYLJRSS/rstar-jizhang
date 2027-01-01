@@ -1,7 +1,7 @@
 // 规则管理页「订阅」页签（ADR-0082 §2.5/§5）。
 //
 // 列表一条订阅一张独立卡：合法官方置顶、其余有效按导入序、损坏项最后；
-// 左列放名称/标签/摘要/来源，右槽固定放紧凑检查按钮与上次成功时间，
+// 左列放名称/标签/摘要/来源，右槽放紧凑检查按钮与上次成功时间（日期/时间两行右对齐，按内容取宽不截断），
 // 复杂配置下沉到订阅二级页。导入成功后留在订阅页并由父页标脏应用页签。
 library;
 
@@ -557,7 +557,7 @@ class AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     return code.isEmpty ? null : code;
   }
 
-  String _timeShortText(SubscriptionEntry entry, RstarStrings s) {
+  int _lastSuccessMs(SubscriptionEntry entry) {
     final legalOfficial = _isLegalOfficial(entry);
     var ms = 0;
     final scheduler = _scheduler;
@@ -570,6 +570,11 @@ class AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
       }
     }
     if (ms <= 0) ms = entry.updatedAtMs;
+    return ms;
+  }
+
+  String _timeShortText(SubscriptionEntry entry, RstarStrings s) {
+    final ms = _lastSuccessMs(entry);
     return ms <= 0 ? s.autoSubNeverUpdated : formatSubscriptionTimestamp(ms);
   }
 
@@ -618,6 +623,7 @@ class AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     final failed =
         _lastErrors.containsKey(entry.fileKey) ||
         _stateLastError(entry) != null;
+    final timeMs = canCheck ? _lastSuccessMs(entry) : 0;
     final timeText = canCheck ? _timeShortText(entry, s) : '';
     final neutralContainer = scheme.surfaceContainerHighest;
     final neutralForeground = scheme.onSurfaceVariant;
@@ -711,8 +717,7 @@ class AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
             Text(
               timeText,
               key: ValueKey<String>('auto_sub_time_${entry.fileKey}'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+              maxLines: 2,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: failed ? scheme.error : scheme.onSurfaceVariant,
               ),
@@ -740,7 +745,7 @@ class AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
             gateOn: gateOn,
             compact: compact,
             failed: failed,
-            timeText: timeText,
+            timeMs: timeMs,
           )
         : null;
 
@@ -775,7 +780,7 @@ class AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     required bool gateOn,
     required bool compact,
     required bool failed,
-    required String timeText,
+    required int timeMs,
   }) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
@@ -821,8 +826,12 @@ class AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
         ),
       );
     }
-    return SizedBox(
-      width: 84,
+    final timeStyle = theme.textTheme.bodySmall?.copyWith(
+      color: failed ? scheme.error : scheme.onSurfaceVariant,
+    );
+    return ConstrainedBox(
+      key: ValueKey<String>('auto_sub_slot_${entry.fileKey}'),
+      constraints: const BoxConstraints(minWidth: 84),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.end,
         mainAxisSize: MainAxisSize.min,
@@ -876,16 +885,27 @@ class AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
             ),
           ),
           const SizedBox(height: Tokens.s4),
-          Text(
-            timeText,
-            key: ValueKey<String>('auto_sub_time_${entry.fileKey}'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.end,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: failed ? scheme.error : scheme.onSurfaceVariant,
+          if (timeMs <= 0)
+            Text(
+              s.autoSubNeverUpdated,
+              key: ValueKey<String>('auto_sub_time_${entry.fileKey}'),
+              textAlign: TextAlign.end,
+              style: timeStyle,
+            )
+          else ...<Widget>[
+            Text(
+              formatSubscriptionDate(timeMs),
+              key: ValueKey<String>('auto_sub_time_${entry.fileKey}'),
+              textAlign: TextAlign.end,
+              style: timeStyle,
             ),
-          ),
+            Text(
+              formatSubscriptionTime(timeMs),
+              key: ValueKey<String>('auto_sub_time_clock_${entry.fileKey}'),
+              textAlign: TextAlign.end,
+              style: timeStyle,
+            ),
+          ],
           if (failed)
             Text(
               s.autoSubCheckFailedShort,

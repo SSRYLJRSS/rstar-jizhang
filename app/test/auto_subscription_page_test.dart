@@ -3,9 +3,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
+import 'package:rstar_flutter/src/format.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/network_gate.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_app_aggregator.dart';
@@ -28,6 +30,7 @@ import 'official_seed_bootstrap_test.dart' as seedtest;
 import 'support/network_gate_test_support.dart';
 
 const zh = RstarStringsZh();
+const en = RstarStringsEn();
 
 class _MemoryStore extends RulesUpdateStateStore {
   _MemoryStore({RulesUpdateState? initial, this.corrupt = false})
@@ -49,8 +52,12 @@ class _MemoryStore extends RulesUpdateStateStore {
   }
 }
 
-Widget _app(Widget body, {double textScale = 1.0}) => MaterialApp(
-  locale: const Locale('zh'),
+Widget _app(
+  Widget body, {
+  double textScale = 1.0,
+  Locale locale = const Locale('zh'),
+}) => MaterialApp(
+  locale: locale,
   localizationsDelegates: GlobalMaterialLocalizations.delegates,
   supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
   theme: buildLightTheme(),
@@ -2103,6 +2110,22 @@ void main() {
     );
     expect(thirdBtn, findsOneWidget);
     expect(tester.widget<IconButton>(thirdBtn), isNotNull);
+    // 时间在左列换行完整显示，不省略。
+    final compactTimeFinder = find.byKey(
+      const ValueKey<String>('auto_sub_time_third-key'),
+    );
+    expect(
+      tester.widget<Text>(compactTimeFinder).data,
+      formatSubscriptionTimestamp(1),
+    );
+    final compactTimePara = tester.renderObject<RenderParagraph>(
+      compactTimeFinder,
+    );
+    expect(compactTimePara.didExceedMaxLines, isFalse);
+    expect(
+      tester.widget<Text>(compactTimeFinder).overflow,
+      isNot(TextOverflow.ellipsis),
+    );
 
     // 滚到底部确认所有卡片可见且不溢出。
     await tester.drag(find.byType(ListView), const Offset(0, -1200));
@@ -2114,7 +2137,7 @@ void main() {
     );
   });
 
-  testWidgets('多订阅宽屏：右槽固定宽与左列顶部齐平，时间右对齐', (tester) async {
+  testWidgets('多订阅宽屏：右槽与左列顶部齐平，时间右对齐', (tester) async {
     _tall(tester);
     final store = _MemoryStore(initial: _agreedInstalled(version: 3));
     final h = sched.Harness(storeOverride: store);
@@ -2156,6 +2179,176 @@ void main() {
     expect(rowRect.right - btnRect.right, closeTo(16, 0.5));
     // 检查按钮位于卡片上半部（与左列顶部齐平）。
     expect(btnRect.top - rowRect.top, lessThan(30));
+  });
+
+  testWidgets('360dp 右槽日期时间两行完整显示不省略，右缘与检查按钮对齐且不挤压左列', (tester) async {
+    tester.view.physicalSize = const Size(360, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final crossYear = DateTime(DateTime.now().year - 1, 12, 31, 20, 37);
+    final ms = crossYear.millisecondsSinceEpoch;
+    final initial = _agreedInstalled(version: 3);
+    initial.official.lastSuccessMs = ms;
+    initial.subscriptions[kOfficialPackId] = initial
+        .subscriptions[kOfficialPackId]!
+        .copyWith(lastSuccessMs: ms);
+    final store = _MemoryStore(initial: initial);
+    final h = sched.Harness(storeOverride: store);
+    addTearDown(h.dispose);
+    await sched.seedOfficial(h, version: 3);
+    await tester.pumpWidget(_app(_tab(h)));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    final expectedDate = '${crossYear.year}-12-31';
+    final dateFinder = find.byKey(
+      ValueKey<String>('auto_sub_time_$officialFileKey'),
+    );
+    final clockFinder = find.byKey(
+      ValueKey<String>('auto_sub_time_clock_$officialFileKey'),
+    );
+    expect(find.text(expectedDate), findsOneWidget);
+    expect(find.text('20:37'), findsOneWidget);
+    expect(dateFinder, findsOneWidget);
+    expect(clockFinder, findsOneWidget);
+
+    for (final finder in <Finder>[dateFinder, clockFinder]) {
+      final paragraph = tester.renderObject<RenderParagraph>(finder);
+      expect(paragraph.didExceedMaxLines, isFalse);
+      expect(
+        paragraph.size.width,
+        greaterThanOrEqualTo(
+          paragraph.getMaxIntrinsicWidth(double.infinity) - 0.5,
+        ),
+      );
+      expect(
+        tester.widget<Text>(finder).overflow,
+        isNot(TextOverflow.ellipsis),
+      );
+    }
+
+    final checkBtn = find.byKey(
+      ValueKey<String>('auto_sub_check_btn_$officialFileKey'),
+    );
+    expect(tester.widget<OutlinedButton>(checkBtn), isNotNull);
+    final btnRect = tester.getRect(checkBtn);
+    expect(btnRect.height, inInclusiveRange(30, 32));
+    expect(tester.getRect(dateFinder).right, closeTo(btnRect.right, 0.5));
+    expect(tester.getRect(clockFinder).right, closeTo(btnRect.right, 0.5));
+
+    final row = find.byKey(ValueKey<String>('auto_sub_row_$officialFileKey'));
+    final rowRect = tester.getRect(row);
+    expect(rowRect.right - btnRect.right, closeTo(16, 0.5));
+    final slotRect = tester.getRect(
+      find.byKey(ValueKey<String>('auto_sub_slot_$officialFileKey')),
+    );
+    expect(slotRect.width, greaterThanOrEqualTo(84));
+    expect(slotRect.right, closeTo(rowRect.right - 16, 0.5));
+    // 测试字体比设备字体宽，右槽按内容取宽后左列仍保有可用宽度；
+    // 左列、间距与右槽之和等于卡片内容宽。
+    final leftWidth = slotRect.left - 8 - (rowRect.left + 16);
+    expect(leftWidth, greaterThanOrEqualTo(160));
+    expect(leftWidth + 8 + slotRect.width, closeTo(rowRect.width - 32, 0.5));
+    expect(find.text(zh.autoSubRowSummary(3, 1, 1)), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('英文 locale 360dp 未更新与日期时间均不截断', (tester) async {
+    tester.view.physicalSize = const Size(360, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final store = _MemoryStore(initial: _agreedInstalled(version: 3));
+    final h = sched.Harness(storeOverride: store);
+    addTearDown(h.dispose);
+    await sched.seedOfficial(h, version: 3);
+    h.gateway.entries.add(
+      const SubscriptionEntry(
+        fileKey: 'never-key',
+        id: 'never.pack',
+        displayName: 'Never',
+        packName: 'Never',
+        version: 1,
+        enabled: true,
+        valid: true,
+        errorCode: null,
+        sourceKind: 'link',
+        sourceUrl: 'https://e.co/rules.json',
+        sourceFileName: null,
+        updateBaseUrl: null,
+        importedAtMs: 0,
+        updatedAtMs: 0,
+        appCount: 1,
+        ruleCount: 1,
+      ),
+    );
+    await tester.pumpWidget(_app(_tab(h), locale: const Locale('en')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    final neverFinder = find.byKey(
+      const ValueKey<String>('auto_sub_time_never-key'),
+    );
+    expect(find.text(en.autoSubNeverUpdated), findsOneWidget);
+    final neverPara = tester.renderObject<RenderParagraph>(neverFinder);
+    expect(neverPara.didExceedMaxLines, isFalse);
+    expect(
+      neverPara.size.width,
+      greaterThanOrEqualTo(
+        neverPara.getMaxIntrinsicWidth(double.infinity) - 0.5,
+      ),
+    );
+    expect(
+      tester.widget<Text>(neverFinder).overflow,
+      isNot(TextOverflow.ellipsis),
+    );
+
+    final dateFinder = find.byKey(
+      ValueKey<String>('auto_sub_time_$officialFileKey'),
+    );
+    expect(find.text(formatSubscriptionDate(1)), findsOneWidget);
+    expect(find.text(formatSubscriptionTime(1)), findsOneWidget);
+    final datePara = tester.renderObject<RenderParagraph>(dateFinder);
+    expect(datePara.didExceedMaxLines, isFalse);
+    expect(
+      datePara.size.width,
+      greaterThanOrEqualTo(
+        datePara.getMaxIntrinsicWidth(double.infinity) - 0.5,
+      ),
+    );
+    final checkBtn = find.byKey(
+      ValueKey<String>('auto_sub_check_btn_$officialFileKey'),
+    );
+    final btnRect = tester.getRect(checkBtn);
+    expect(tester.getRect(dateFinder).right, closeTo(btnRect.right, 0.5));
+    expect(tester.takeException(), isNull);
+
+    // 同一窄屏切到 2.0x 大字号：改用纯图标按钮，左列时间换行完整显示。
+    await tester.pumpWidget(
+      _app(_tab(h), locale: const Locale('en'), textScale: 2.0),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final compactNeverFinder = find.byKey(
+      const ValueKey<String>('auto_sub_time_never-key'),
+    );
+    expect(find.text(en.autoSubNeverUpdated), findsOneWidget);
+    final compactNeverPara = tester.renderObject<RenderParagraph>(
+      compactNeverFinder,
+    );
+    expect(compactNeverPara.didExceedMaxLines, isFalse);
+    expect(
+      tester.widget<Text>(compactNeverFinder).overflow,
+      isNot(TextOverflow.ellipsis),
+    );
+    expect(
+      tester.widget<IconButton>(
+        find.byKey(ValueKey<String>('auto_sub_check_btn_$officialFileKey')),
+      ),
+      isNotNull,
+    );
+    expect(tester.takeException(), isNull);
   });
 }
 

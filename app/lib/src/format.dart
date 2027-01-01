@@ -603,16 +603,25 @@ String localMmddHhmm(int ms) {
   return '${two(t.month)}-${two(t.day)} ${two(t.hour)}:${two(t.minute)}';
 }
 
-/// UTC 毫秒 → 本地订阅更新时间：当年 `MM-DD HH:mm`，跨年 `YYYY-MM-DD HH:mm`。
-String formatSubscriptionTimestamp(int ms, {DateTime? now}) {
+/// UTC 毫秒 → 本地订阅更新日期：当年 `MM-DD`，跨年 `YYYY-MM-DD`。
+String formatSubscriptionDate(int ms, {DateTime? now}) {
   final t = DateTime.fromMillisecondsSinceEpoch(ms);
   final reference = now ?? DateTime.now();
   if (t.year == reference.year) {
-    return '${two(t.month)}-${two(t.day)} ${two(t.hour)}:${two(t.minute)}';
+    return '${two(t.month)}-${two(t.day)}';
   }
-  return '${t.year}-${two(t.month)}-${two(t.day)} '
-      '${two(t.hour)}:${two(t.minute)}';
+  return '${t.year}-${two(t.month)}-${two(t.day)}';
 }
+
+/// UTC 毫秒 → 本地订阅更新时间 `HH:mm`。
+String formatSubscriptionTime(int ms) {
+  final t = DateTime.fromMillisecondsSinceEpoch(ms);
+  return '${two(t.hour)}:${two(t.minute)}';
+}
+
+/// UTC 毫秒 → 本地订阅更新时间：当年 `MM-DD HH:mm`，跨年 `YYYY-MM-DD HH:mm`。
+String formatSubscriptionTimestamp(int ms, {DateTime? now}) =>
+    '${formatSubscriptionDate(ms, now: now)} ${formatSubscriptionTime(ms)}';
 
 /// 月标题 `YYYY-MM`（明细页月导航；year/month 由 bridge 按窗口起点给出）。
 String monthTitle(int year, int month) => '$year-${two(month)}';
