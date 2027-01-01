@@ -13,4 +13,18 @@ final class ServiceKeepAliveCompat {
     static boolean supportsRemoteViewsColorStateList(int sdkInt) {
         return sdkInt >= 31;
     }
+
+    /**
+     * {@code RemoteViews.setFloat(id, "setAlpha", float)} 依赖 {@code View.setAlpha(float)}
+     * 的 {@code @RemotableViewMethod} 注解，该注解自 Android 12（API 31）起才有；低版本
+     * SystemUI 反射会抛 {@code RemoteViews$ActionException}。
+     */
+    static boolean supportsRemoteViewsSetAlpha(int sdkInt) {
+        return sdkInt >= 31;
+    }
+
+    /** API<31 用 {@code ImageView.setImageAlpha(int)} 近似 0.45 透明度（0.45 × 255 ≈ 115）。 */
+    static int legacyDisabledImageAlpha() {
+        return 115;
+    }
 }

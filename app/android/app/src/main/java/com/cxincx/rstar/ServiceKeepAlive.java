@@ -367,20 +367,34 @@ final class ServiceKeepAlive {
         } else {
             // 不可用只置灰、不绑定点击：RemoteViews 没有 PendingIntent 时点按无动作，
             // 也不会弹提示（owner 定案）。
-            views.setInt(
-                    R.id.quick_notify_ocr,
-                    "setBackgroundResource",
-                    R.drawable.bg_notification_quick_add_disabled);
-            if (ServiceKeepAliveCompat.supportsRemoteViewsColorStateList(
+            if (ServiceKeepAliveCompat.supportsRemoteViewsSetAlpha(
                     Build.VERSION.SDK_INT)) {
-                // API<31 的 RemoteViews 没有 setColorStateList；跳过着色，仅保留禁用底色与透明度。
-                views.setColorStateList(
+                views.setInt(
                         R.id.quick_notify_ocr,
-                        "setImageTintList",
-                        ColorStateList.valueOf(
-                                ContextCompat.getColor(svc, R.color.quick_add_plus_disabled)));
+                        "setBackgroundResource",
+                        R.drawable.bg_notification_quick_add_disabled);
+                if (ServiceKeepAliveCompat.supportsRemoteViewsColorStateList(
+                        Build.VERSION.SDK_INT)) {
+                    views.setColorStateList(
+                            R.id.quick_notify_ocr,
+                            "setImageTintList",
+                            ColorStateList.valueOf(
+                                    ContextCompat.getColor(
+                                            svc, R.color.quick_add_plus_disabled)));
+                }
+                views.setFloat(R.id.quick_notify_ocr, "setAlpha", 0.45f);
+            } else {
+                // API<31 的 View.setAlpha(float) 不是可反射的 RemoteViews 方法，且没有
+                // setColorStateList；改用预混 0.45 透明度的底色与 setImageAlpha 安全降级。
+                views.setInt(
+                        R.id.quick_notify_ocr,
+                        "setBackgroundResource",
+                        R.drawable.bg_notification_quick_add_disabled_legacy);
+                views.setInt(
+                        R.id.quick_notify_ocr,
+                        "setImageAlpha",
+                        ServiceKeepAliveCompat.legacyDisabledImageAlpha());
             }
-            views.setFloat(R.id.quick_notify_ocr, "setAlpha", 0.45f);
             views.setContentDescription(
                     R.id.quick_notify_ocr,
                     svc.getString(

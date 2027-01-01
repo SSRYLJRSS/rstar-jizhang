@@ -4,6 +4,8 @@
     <color name="quick_add_bg">#FF3C4043</color>
     <color name="quick_add_plus">#FFE8EAED</color>
     <color name="quick_add_bg_disabled">#FF2B2E31</color>
+    <!-- API<31 的通知禁用底色：预混 0.45 透明度（0x73≈0.45），避免依赖 setAlpha(float)。 -->
+    <color name="quick_add_bg_disabled_legacy">#732B2E31</color>
     <color name="quick_add_plus_disabled">#FF6B7077</color>
     <color name="quick_notify_title">#FFE8EAED</color>
     <color name="quick_notify_title_paused">#FFFFB74D</color>
