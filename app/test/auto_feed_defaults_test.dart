@@ -156,63 +156,19 @@ void main() {
     const zh = RstarStringsZh();
     const en = RstarStringsEn();
 
-    test('rulesConsentSummary：四服务/24h/IP/时间/固定标识/不读取不上传/离线/停止', () {
-      final z = zh.rulesConsentSummary;
-      for (final token in <String>[
-        '4 个下载服务',
-        '24 小时',
-        'IP 地址',
-        '请求时间',
-        '固定 App 标识',
-        '不会读取账单、账户或截图',
-        '不会把这些内容发送给上述服务',
-        '离线使用',
-        '关闭自动更新',
-        '暂停联网',
-        '撤回同意',
-      ]) {
-        expect(z, contains(token), reason: token);
-      }
-      final e = en.rulesConsentSummary;
-      for (final token in <String>[
-        'four services',
-        '24 hours',
-        'IP address',
-        'request time',
-        'fixed app identifier',
-        'do not read your ledgers, accounts or screenshots',
-        'send them to those services',
-        'offline',
-        'turn off auto-update',
-        'pause networking',
-        'withdraw consent',
-      ]) {
-        expect(e, contains(token), reason: token);
-      }
-    });
-
-    test('三态区分、撤回在途与重新同意旁注', () {
-      expect(zh.rulesStopSemantics, contains('关闭自动更新只停止定时检查'));
-      expect(zh.rulesStopSemantics, contains('不算撤回同意'));
-      expect(zh.rulesStopSemantics, contains('停止一切规则联网'));
-      expect(zh.rulesStopSemantics, contains('离线使用'));
-      expect(en.rulesStopSemantics, contains('without withdrawing consent'));
-      expect(en.rulesStopSemantics, contains('stops all rule networking'));
-
-      expect(zh.rulesWithdrawInFlight, '撤回后不再发起新请求；已发出的响应不会被采用。');
-      expect(
-        en.rulesWithdrawInFlight,
-        'After withdrawal, no new requests are sent. Responses already in flight will not be used.',
-      );
-
-      expect(zh.rulesReagreeKeepSwitches, contains('不会自动打开联网总开关'));
-      expect(zh.rulesReagreeKeepSwitches, contains('自动更新开关'));
-      expect(
-        en.rulesReagreeKeepSwitches,
-        contains(
-          'does not turn on the main Network switch or any auto-update switch',
-        ),
-      );
+    test('订阅控制文案：联网总开关暂停说明与 24 小时自动更新副标题', () {
+      expect(zh.autoSubThirdPartyTag, '第三方');
+      expect(en.autoSubThirdPartyTag, 'Third-party');
+      expect(zh.autoSubDisabledTag, '已停用');
+      expect(en.autoSubDisabledTag, 'Disabled');
+      expect(zh.autoSubDetailAutoUpdateSubtitle, contains('每 24 小时'));
+      expect(zh.autoSubDetailAutoUpdateSubtitle, contains('允许联网'));
+      expect(en.autoSubDetailAutoUpdateSubtitle, contains('24 hours'));
+      expect(en.autoSubDetailAutoUpdateSubtitle, contains('network'));
+      expect(zh.autoSubDetailEnableSubtitle, contains('关闭后'));
+      expect(en.autoSubDetailEnableSubtitle, isNotEmpty);
+      expect(zh.autoSubDetailSceneCount(5), '5 个场景');
+      expect(en.autoSubDetailSceneCount(5), '5 scenes');
 
       expect(zh.rulesNetworkPaused, contains('联网总开关已关闭'));
       expect(zh.rulesNetworkPaused, contains('不会发起请求或推进重试'));
@@ -223,10 +179,7 @@ void main() {
       );
     });
 
-    test('官方卡/同意主文案与诊断分层键均为本地化日常语言', () {
-      expect(zh.rulesOfficialNotInstalled, contains('未安装官方规则'));
-      expect(zh.rulesOfficialWithdrawnStatus, contains('已撤回同意'));
-      expect(zh.rulesOfficialReagree, contains('重新同意'));
+    test('来源与隐私折叠项键均为本地化日常语言', () {
       expect(zh.rulesOfficialMirrorListTitle, contains('4 个下载服务'));
       expect(zh.rulesOfficialCacheNote, contains('12 小时'));
       expect(zh.rulesOfficialRequestNoIds, contains('IP 地址'));

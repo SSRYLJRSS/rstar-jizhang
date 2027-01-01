@@ -1,4 +1,4 @@
-// 规则联网同意与自动更新设备本机状态测试（77-A）。
+// 规则订阅自动更新设备本机状态测试（77-A）。
 import 'dart:convert';
 import 'dart:io';
 
@@ -24,15 +24,14 @@ void main() {
   RulesUpdateStateStore store() =>
       RulesUpdateStateStore(filePathProvider: () async => statePath);
 
-  group('状态模型与同意转换', () {
-    test('默认安全状态：未同意、代次 0、自动更新默认开、每订阅默认开', () {
+  group('状态模型与兼容字段', () {
+    test('默认状态：自动更新默认开、每订阅默认开、官方未安装', () {
       final s = RulesUpdateState.defaults();
       expect(s.schemaVersion, kRulesUpdateStateSchemaVersion);
       expect(s.consentVersion, 0);
       expect(s.consentDecision, 'none');
       expect(s.consentGeneration, 0);
       expect(s.autoUpdate, isTrue);
-      expect(s.hasCurrentConsent, isFalse);
       expect(s.official.installed, isFalse);
       expect(s.official.firstImportPending, isFalse);
       expect(s.official.seedBootstrapDone, isFalse);
@@ -61,57 +60,41 @@ void main() {
       expect(fresh.toJson()['seedBootstrapDone'], isTrue);
     });
 
-    test('同意/拒绝/撤回/重新同意的代次、版本与状态', () {
-      var s = RulesUpdateState.defaults();
-      s = s.withConsentAgreed(100, kRulesFeedConsentVersion);
-      expect(s.consentDecision, 'agreed');
-      expect(s.hasCurrentConsent, isTrue);
-      expect(s.consentGeneration, 1);
-      expect(s.consentVersion, kRulesFeedConsentVersion);
-      expect(s.consentDecidedAtMs, 100);
-      expect(s.official.firstImportPending, isTrue);
-      expect(s.official.installed, isFalse);
-
-      final declined = RulesUpdateState.defaults().withConsentDeclined(
-        200,
-        kRulesFeedConsentVersion,
-      );
-      expect(declined.consentDecision, 'declined');
-      expect(declined.consentGeneration, 0);
-      expect(declined.hasCurrentConsent, isFalse);
-      expect(declined.consentVersion, kRulesFeedConsentVersion);
-
-      var installed = s.copy();
-      installed.official.installed = true;
-      installed.official.importedVersion = 3;
-      installed.official.firstImportPending = false;
-      installed.official.appendHistory(
-        const OfficialUpdateHistoryEntry(
-          atMs: 110,
-          result: 'imported',
-          version: 3,
-          sourceHost: 'cdn.jsdelivr.net',
+    test('旧同意字段仅兼容保留：copy/JSON 往返不丢，不再提供同意转换', () {
+      final legacy = RulesUpdateState(
+        consentVersion: kRulesFeedConsentVersion,
+        consentDecision: 'withdrawn',
+        consentDecidedAtMs: 300,
+        consentWithdrawnAtMs: 300,
+        consentGeneration: 2,
+        autoUpdate: false,
+        official: OfficialPackState(
+          installed: true,
+          importedVersion: 3,
+          lastSuccessMs: 300,
         ),
       );
-      final withdrawn = installed.withConsentWithdrawn(300);
-      expect(withdrawn.consentDecision, 'withdrawn');
-      expect(withdrawn.consentGeneration, 2);
-      expect(withdrawn.consentWithdrawnAtMs, 300);
-      expect(withdrawn.official.installed, isTrue);
-      expect(withdrawn.official.importedVersion, 3);
-      expect(withdrawn.official.updateHistory, hasLength(1));
-      expect(withdrawn.autoUpdate, isTrue);
+      final copied = legacy.copy();
+      expect(copied.consentDecision, 'withdrawn');
+      expect(copied.consentVersion, kRulesFeedConsentVersion);
+      expect(copied.consentDecidedAtMs, 300);
+      expect(copied.consentWithdrawnAtMs, 300);
+      expect(copied.consentGeneration, 2);
+      expect(copied.autoUpdate, isFalse);
+      expect(copied.official.installed, isTrue);
+      expect(copied.official.importedVersion, 3);
+      expect(copied.subscriptionFor('rstar.official').autoUpdate, isTrue);
 
-      final reagreed = withdrawn.withConsentAgreed(
-        400,
-        kRulesFeedConsentVersion,
+      final decoded = RulesUpdateState.fromJson(
+        (jsonDecode(jsonEncode(legacy.toJson())) as Map<dynamic, dynamic>).map(
+          (dynamic k, dynamic v) => MapEntry('$k', v),
+        ),
       );
-      expect(reagreed.consentDecision, 'agreed');
-      expect(reagreed.consentGeneration, 3);
-      expect(reagreed.consentWithdrawnAtMs, 0);
-      expect(reagreed.official.installed, isTrue);
-      expect(reagreed.official.firstImportPending, isFalse);
-      expect(reagreed.official.updateHistory, hasLength(1));
+      expect(decoded.consentDecision, 'withdrawn');
+      expect(decoded.consentGeneration, 2);
+      expect(decoded.autoUpdate, isFalse);
+      expect(decoded.official.installed, isTrue);
+      expect(decoded.subscriptionFor('rstar.official').autoUpdate, isTrue);
     });
 
     test('历史最多保留 20 条（追加与反序列化均裁剪最旧）', () {
@@ -226,10 +209,13 @@ void main() {
       expect(missing.corrupt, isFalse);
       expect(missing.state.consentDecision, 'none');
 
-      final state = RulesUpdateState.defaults().withConsentAgreed(
-        123,
-        kRulesFeedConsentVersion,
-      )..autoUpdate = false;
+      final state = RulesUpdateState(
+        consentVersion: kRulesFeedConsentVersion,
+        consentDecision: 'agreed',
+        consentDecidedAtMs: 123,
+        consentGeneration: 1,
+        autoUpdate: false,
+      );
       await s.save(state);
       expect(File(statePath).existsSync(), isTrue);
       expect(File('$statePath.tmp').existsSync(), isFalse);

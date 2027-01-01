@@ -1469,9 +1469,9 @@ void main() {
   });
 
   test(
-    'B7: 真实 AutoSubscriptionUpdater 在途撤回时零写入/不 replacePack/不 reload',
+    'B7: 真实 AutoSubscriptionUpdater 在途联网总开关关闭时零写入/不 replacePack/不 reload',
     () async {
-      var consentBlock = null as String?;
+      var networkBlock = null as String?;
       var replaceCalls = 0;
       var reloadCalls = 0;
       final wroteWrappers = <List<int>>[];
@@ -1484,7 +1484,7 @@ void main() {
       );
       final fetcher = _DelayedConsentFetcher(
         bytes: _packBytes(_pack(version: 2)),
-        onFetch: () => consentBlock = 'withdrawn',
+        onFetch: () => networkBlock = 'network_disabled',
       );
       final updater = AutoSubscriptionUpdater(
         readWrapperBytes: (String _) async => List<int>.of(initialWrapper),
@@ -1502,17 +1502,17 @@ void main() {
           );
         },
         fetcher: fetcher,
-        consentGuard: () async => consentBlock,
+        networkGuard: () async => networkBlock,
       );
       final result = await updater.update(
         entry,
         confirmAnchor: (UpdateAnchorPrompt _) async => true,
       );
       expect(result.outcome, UpdateOutcome.failed);
-      expect(result.errorCode, 'withdrawn');
+      expect(result.errorCode, 'network_disabled');
       expect(replaceCalls, 0);
       expect(reloadCalls, 0);
-      // 锚点写入后若在途撤回，必须回滚到初始 wrapper 字节。
+      // 锚点写入后若在途关闭联网总开关，必须回滚到初始 wrapper 字节。
       expect(wroteWrappers.last, initialWrapper);
     },
   );

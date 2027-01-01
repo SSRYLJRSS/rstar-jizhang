@@ -1,11 +1,9 @@
 // 规则管理页「订阅」页签（ADR-0082 §2.5/§5）。
 //
-// 列表一行一订阅：合法官方置顶、其余有效按导入序、损坏项最后；右侧显式放
-// 检查更新与上次成功时间，复杂配置下沉到订阅二级页。导入成功后留在订阅页并
-// 由父页标脏应用页签；同意/拒绝/撤回按状态矩阵分流。
+// 列表一条订阅一张独立卡：合法官方置顶、其余有效按导入序、损坏项最后；
+// 左列放名称/标签/摘要/来源，右槽固定放紧凑检查按钮与上次成功时间，
+// 复杂配置下沉到订阅二级页。导入成功后留在订阅页并由父页标脏应用页签。
 library;
-
-export 'auto_subscription_sheets.dart' show showRulesConsentDialog;
 
 import 'dart:async';
 import 'dart:io';
@@ -435,22 +433,13 @@ class AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
               const SizedBox(height: Tokens.s12),
             ],
             SectionHeader(s.autoSubSectionImported),
-            AppCard(
-              padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
-              child: Column(
-                children: <Widget>[
-                  for (var i = 0; i < ordered.length; i++) ...<Widget>[
-                    if (i > 0)
-                      Divider(
-                        height: Tokens.borderWidth,
-                        thickness: Tokens.borderWidth,
-                        color: Tokens.hairlineOf(context),
-                      ),
-                    _entryRow(context, s, ordered[i]),
-                  ],
-                ],
+            for (var i = 0; i < ordered.length; i++)
+              _entryCard(
+                context,
+                s,
+                ordered[i],
+                isLast: i == ordered.length - 1,
               ),
-            ),
           ],
         ],
       ),
@@ -519,23 +508,6 @@ class AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
             ),
           ],
         ),
-        const SizedBox(height: Tokens.s24),
-        Center(
-          child: TextButton(
-            key: const ValueKey<String>('auto_sub_empty_settings_link'),
-            onPressed: () => unawaited(
-              showRuleNetworkSettingsSheet(
-                context,
-                scheduler: _scheduler,
-                onChanged: () {
-                  if (mounted) setState(() {});
-                  widget.onChanged();
-                },
-              ),
-            ),
-            child: Text(s.autoSubEmptySettingsLink),
-          ),
-        ),
       ],
     );
   }
@@ -585,7 +557,7 @@ class AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     return code.isEmpty ? null : code;
   }
 
-  String _timeText(SubscriptionEntry entry, RstarStrings s) {
+  String _timeShortText(SubscriptionEntry entry, RstarStrings s) {
     final legalOfficial = _isLegalOfficial(entry);
     var ms = 0;
     final scheduler = _scheduler;
@@ -598,20 +570,34 @@ class AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
       }
     }
     if (ms <= 0) ms = entry.updatedAtMs;
-    final base = ms <= 0
-        ? s.autoSubNeverUpdated
-        : s.autoSubLastUpdate(formatSubscriptionTimestamp(ms));
-    final failed =
-        _lastErrors.containsKey(entry.fileKey) ||
-        _stateLastError(entry) != null;
-    return failed ? '$base · ${s.autoSubCheckFailedShort}' : base;
+    return ms <= 0 ? s.autoSubNeverUpdated : formatSubscriptionTimestamp(ms);
   }
 
-  Widget _entryRow(
+  Widget _tagChip(
+    BuildContext context,
+    String text, {
+    required Color background,
+    required Color foreground,
+    Key? key,
+  }) {
+    final theme = Theme.of(context);
+    return Container(
+      key: key,
+      padding: const EdgeInsets.symmetric(horizontal: Tokens.s8, vertical: 2),
+      decoration: BoxDecoration(color: background, borderRadius: Tokens.br8),
+      child: Text(
+        text,
+        style: theme.textTheme.labelSmall?.copyWith(color: foreground),
+      ),
+    );
+  }
+
+  Widget _entryCard(
     BuildContext context,
     RstarStrings s,
-    SubscriptionEntry entry,
-  ) {
+    SubscriptionEntry entry, {
+    required bool isLast,
+  }) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final corrupt = !entry.valid;
@@ -629,7 +615,12 @@ class AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     final title = corrupt ? s.autoSubCorrupt : entry.displayName;
     final sourceLabel = subscriptionSourceLabel(entry, s);
     final errorCode = _lastErrors[entry.fileKey] ?? _stateLastError(entry);
-    final timeText = canCheck ? _timeText(entry, s) : '';
+    final failed =
+        _lastErrors.containsKey(entry.fileKey) ||
+        _stateLastError(entry) != null;
+    final timeText = canCheck ? _timeShortText(entry, s) : '';
+    final neutralContainer = scheme.surfaceContainerHighest;
+    final neutralForeground = scheme.onSurfaceVariant;
 
     final body = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -647,22 +638,30 @@ class AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
               ),
             ),
             if (legalOfficial)
-              Container(
+              _tagChip(
+                context,
+                s.autoSubOfficialTag,
+                background: scheme.primaryContainer,
+                foreground: scheme.onPrimaryContainer,
                 key: ValueKey<String>('auto_sub_official_tag_${entry.fileKey}'),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: Tokens.s8,
-                  vertical: 2,
+              ),
+            if (entry.valid && !legalOfficial)
+              _tagChip(
+                context,
+                s.autoSubThirdPartyTag,
+                background: neutralContainer,
+                foreground: neutralForeground,
+                key: ValueKey<String>(
+                  'auto_sub_third_party_tag_${entry.fileKey}',
                 ),
-                decoration: BoxDecoration(
-                  color: scheme.primaryContainer,
-                  borderRadius: Tokens.br8,
-                ),
-                child: Text(
-                  s.autoSubOfficialTag,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: scheme.onPrimaryContainer,
-                  ),
-                ),
+              ),
+            if (entry.valid && !entry.enabled)
+              _tagChip(
+                context,
+                s.autoSubDisabledTag,
+                background: neutralContainer,
+                foreground: neutralForeground,
+                key: ValueKey<String>('auto_sub_disabled_tag_${entry.fileKey}'),
               ),
           ],
         ),
@@ -712,14 +711,21 @@ class AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
             Text(
               timeText,
               key: ValueKey<String>('auto_sub_time_${entry.fileKey}'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodySmall?.copyWith(
-                color:
-                    (_lastErrors.containsKey(entry.fileKey) ||
-                        _stateLastError(entry) != null)
-                    ? scheme.error
-                    : scheme.onSurfaceVariant,
+                color: failed ? scheme.error : scheme.onSurfaceVariant,
               ),
             ),
+            if (failed)
+              Text(
+                s.autoSubCheckFailedShort,
+                key: ValueKey<String>('auto_sub_time_failed_${entry.fileKey}'),
+                maxLines: 1,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: scheme.error,
+                ),
+              ),
           ],
         ],
       ],
@@ -733,43 +739,28 @@ class AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
             checking: checking,
             gateOn: gateOn,
             compact: compact,
+            failed: failed,
             timeText: timeText,
           )
         : null;
 
-    return Material(
-      type: MaterialType.transparency,
-      child: InkWell(
+    return Padding(
+      padding: EdgeInsets.only(bottom: isLast ? 0 : Tokens.s12),
+      child: AppCard(
         key: ValueKey<String>('auto_sub_row_${entry.fileKey}'),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         onTap: () => unawaited(_openDetail(entry)),
-        borderRadius: Tokens.br8,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: Tokens.touchTarget),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: Tokens.s8,
-              vertical: Tokens.s12,
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                const SizedBox(width: Tokens.s4),
-                Expanded(child: body),
-                if (trailing != null) ...<Widget>[
-                  const SizedBox(width: Tokens.s8),
-                  trailing,
-                ],
-                const SizedBox(width: Tokens.s4),
-                Padding(
-                  padding: const EdgeInsets.only(top: Tokens.s4),
-                  child: Icon(
-                    Icons.chevron_right,
-                    size: Tokens.iconMd,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Expanded(child: body),
+              if (trailing != null) ...<Widget>[
+                const SizedBox(width: Tokens.s8),
+                trailing,
               ],
-            ),
+            ],
           ),
         ),
       ),
@@ -783,6 +774,7 @@ class AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     required bool checking,
     required bool gateOn,
     required bool compact,
+    required bool failed,
     required String timeText,
   }) {
     final theme = Theme.of(context);
@@ -829,46 +821,81 @@ class AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
         ),
       );
     }
-    final failed =
-        _lastErrors.containsKey(entry.fileKey) ||
-        _stateLastError(entry) != null;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        Semantics(
-          button: true,
-          label: semanticLabel,
-          child: SizedBox(
-            height: Tokens.touchTarget,
-            child: OutlinedButton(
-              key: ValueKey<String>('auto_sub_check_btn_${entry.fileKey}'),
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size(0, Tokens.touchTarget),
-                padding: const EdgeInsets.symmetric(horizontal: Tokens.s8),
-                foregroundColor: gateOn ? null : disabledColor,
-                side: gateOn ? null : BorderSide(color: disabledColor),
+    return SizedBox(
+      width: 84,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          MergeSemantics(
+            child: Semantics(
+              button: true,
+              label: semanticLabel,
+              child: SizedBox(
+                height: Tokens.touchTarget,
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: OutlinedButton(
+                    key: ValueKey<String>(
+                      'auto_sub_check_btn_${entry.fileKey}',
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 32),
+                      maximumSize: const Size(84, 32),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: Tokens.s8,
+                      ),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      foregroundColor: gateOn ? null : disabledColor,
+                      side: gateOn ? null : BorderSide(color: disabledColor),
+                    ),
+                    onPressed: onPressed,
+                    child: checking
+                        ? const SizedBox(
+                            width: Tokens.iconSm,
+                            height: Tokens.iconSm,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              const Icon(Icons.refresh, size: Tokens.iconSm),
+                              const SizedBox(width: Tokens.s4),
+                              Flexible(
+                                child: Text(
+                                  s.autoSubCheckShort,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
+                  ),
+                ),
               ),
-              onPressed: onPressed,
-              child: checking
-                  ? const SizedBox(
-                      width: Tokens.iconMd,
-                      height: Tokens.iconMd,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : Text(s.rulesOfficialCheckUpdate),
             ),
           ),
-        ),
-        const SizedBox(height: Tokens.s4),
-        Text(
-          timeText,
-          key: ValueKey<String>('auto_sub_time_${entry.fileKey}'),
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: failed ? scheme.error : scheme.onSurfaceVariant,
+          const SizedBox(height: Tokens.s4),
+          Text(
+            timeText,
+            key: ValueKey<String>('auto_sub_time_${entry.fileKey}'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.end,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: failed ? scheme.error : scheme.onSurfaceVariant,
+            ),
           ),
-        ),
-      ],
+          if (failed)
+            Text(
+              s.autoSubCheckFailedShort,
+              key: ValueKey<String>('auto_sub_time_failed_${entry.fileKey}'),
+              maxLines: 1,
+              textAlign: TextAlign.end,
+              style: theme.textTheme.labelSmall?.copyWith(color: scheme.error),
+            ),
+        ],
+      ),
     );
   }
 
@@ -911,44 +938,6 @@ class AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     await _load(silent: true);
   }
 
-  ConsentGuard? _manualConsentGuard() {
-    final scheduler = _scheduler;
-    if (scheduler == null) return null;
-    return scheduler.createConsentGuard();
-  }
-
-  Future<bool> _ensureConsentForCheckOrLink() async {
-    final scheduler = _scheduler;
-    if (scheduler == null) return true;
-    final state = await scheduler.ensureLoaded();
-    if (!mounted) return false;
-    if (state.hasCurrentConsent) return true;
-    if (!NetworkGate.instance.enabled) {
-      _promptNetworkOff();
-      return false;
-    }
-    final agree = await showRulesConsentDialog(context);
-    if (!mounted) return false;
-    if (!NetworkGate.instance.enabled) {
-      _promptNetworkOff();
-      return false;
-    }
-    if (agree) {
-      await scheduler.acceptConsent(triggerImport: false);
-      if (!mounted) return false;
-      final current = scheduler.state;
-      return NetworkGate.instance.enabled &&
-          current != null &&
-          current.hasCurrentConsent;
-    }
-    final decision = scheduler.state?.consentDecision ?? state.consentDecision;
-    if (decision != 'withdrawn') {
-      await scheduler.declineConsent();
-    }
-    if (mounted) setState(() {});
-    return false;
-  }
-
   Future<void> _runUpdate(SubscriptionEntry entry) async {
     if (_checkingKeys.contains(entry.fileKey)) return;
     final s = stringsOf(context);
@@ -957,14 +946,6 @@ class AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
       return;
     }
     final scheduler = _scheduler;
-    if (scheduler != null) {
-      final ok = await _ensureConsentForCheckOrLink();
-      if (!ok || !mounted) return;
-      if (!NetworkGate.instance.enabled) {
-        _promptNetworkOff();
-        return;
-      }
-    }
     setState(() {
       _checkingKeys.add(entry.fileKey);
       _lastErrors.remove(entry.fileKey);
@@ -990,8 +971,6 @@ class AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
               setState(() => _lastErrors[entry.fileKey] = code);
               _toast(s.autoSubUpdateFailed);
             case 'network_disabled':
-            case 'withdrawn':
-            case 'not_agreed':
               _toast(subscriptionErrorText(result.outcome, s));
             case 'busy':
               break;
@@ -1020,9 +999,7 @@ class AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
             case UpdateOutcome.failed:
               final code = result.errorCode ?? 'storage_error';
               if (code == 'busy') break;
-              if (code == 'network_disabled' ||
-                  code == 'withdrawn' ||
-                  code == 'not_agreed') {
+              if (code == 'network_disabled') {
                 _toast(subscriptionErrorText(code, s));
                 break;
               }
@@ -1054,9 +1031,7 @@ class AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
           await _load(silent: true);
         case UpdateOutcome.failed:
           final code = result.errorCode ?? 'storage_error';
-          if (code == 'network_disabled' ||
-              code == 'withdrawn' ||
-              code == 'not_agreed') {
+          if (code == 'network_disabled') {
             _toast(subscriptionErrorText(code, s));
             break;
           }
@@ -1066,9 +1041,7 @@ class AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     } catch (e) {
       if (!mounted) return;
       final code = errorCodeOf(e);
-      if (code == 'network_disabled' ||
-          code == 'withdrawn' ||
-          code == 'not_agreed') {
+      if (code == 'network_disabled') {
         _toast(subscriptionErrorText(code, s));
       } else {
         setState(() => _lastErrors[entry.fileKey] = code);
@@ -1233,15 +1206,6 @@ class AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
       _promptNetworkOff();
       return;
     }
-    final scheduler = _scheduler;
-    if (scheduler != null) {
-      final ok = await _ensureConsentForCheckOrLink();
-      if (!ok || !mounted) return;
-    }
-    if (!NetworkGate.instance.enabled) {
-      _promptNetworkOff();
-      return;
-    }
     final imported = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -1261,14 +1225,6 @@ class AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     if (!NetworkGate.instance.enabled) {
       return ImportSubmit.error(s.autoSubErrorNetworkDisabled);
     }
-    final guard = _manualConsentGuard();
-    if (guard != null) {
-      final block = await guard();
-      if (!mounted) return const ImportSubmit.stay();
-      if (block != null) {
-        return ImportSubmit.error(subscriptionErrorText(block, s));
-      }
-    }
     final url = rawUrl.trim();
     if (!isValidHttpsUrl(url)) {
       return ImportSubmit.error(s.autoSubInvalidUrl);
@@ -1279,30 +1235,13 @@ class AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     }
     ParsedPack parsed;
     try {
-      final raw = widget.gateway;
-      if (guard != null && raw is ConsentAwareUpdateGateway) {
-        final ConsentAwareUpdateGateway consentGateway =
-            raw as ConsentAwareUpdateGateway;
-        parsed = await consentGateway.fetchLinkPackWithConsent(
-          url,
-          consentGuard: guard,
-        );
-      } else {
-        parsed = await widget.gateway.fetchLinkPack(url);
-      }
+      parsed = await widget.gateway.fetchLinkPack(url);
     } catch (e) {
       return ImportSubmit.error(subscriptionErrorText(errorCodeOf(e), s));
     }
     if (!mounted) return const ImportSubmit.stay();
     if (!NetworkGate.instance.enabled) {
       return ImportSubmit.error(s.autoSubErrorNetworkDisabled);
-    }
-    if (guard != null) {
-      final block = await guard();
-      if (!mounted) return const ImportSubmit.stay();
-      if (block != null) {
-        return ImportSubmit.error(subscriptionErrorText(block, s));
-      }
     }
     if (parsed.id == kOfficialPackId && !isKnownOfficialSourceUrl(url)) {
       return ImportSubmit.error(s.autoSubOfficialConflict);
@@ -1334,13 +1273,6 @@ class AutoSubscriptionTabState extends State<AutoSubscriptionTab> {
     if (!mounted) return const ImportSubmit.stay();
     if (!NetworkGate.instance.enabled) {
       return ImportSubmit.error(s.autoSubErrorNetworkDisabled);
-    }
-    if (guard != null) {
-      final block = await guard();
-      if (!mounted) return const ImportSubmit.stay();
-      if (block != null) {
-        return ImportSubmit.error(subscriptionErrorText(block, s));
-      }
     }
     try {
       final result = await widget.gateway.importPack(

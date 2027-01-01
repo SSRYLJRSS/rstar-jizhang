@@ -1,8 +1,9 @@
-// 规则联网同意与自动更新设备本机状态（ADR-0099 / Item 77-A）。
+// 规则订阅自动更新设备本机状态（ADR-0099 / Item 77-A）。
 //
 // 路径 `<application support dir>/rules_update_state.json`，不进 SQLite/configs、
 // 不进 .rstar 备份、不上传云；原子写（临时文件+rename）。读取失败/JSON 损坏/
-// 未知 schemaVersion 时尽力改名 `.corrupt` 并回落安全默认（consentDecision=none）。
+// 未知 schemaVersion 时尽力改名 `.corrupt` 并回落默认；旧同意/全局开关字段
+// 仍读回并原样回写，但不再参与联网门禁。
 library;
 
 import 'dart:convert';
@@ -10,7 +11,6 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
-import 'auto_feed_defaults.dart';
 import 'auto_subscription_models.dart' show subscriptionErrorText;
 import '../../l10n.dart';
 
@@ -23,7 +23,7 @@ const int kRulesUpdateStateSchemaVersion = 1;
 /// 官方更新历史最多保留条数。
 const int kMaxOfficialUpdateHistory = 20;
 
-/// 合法同意决定值。
+/// 旧版本同意决定字段的合法值（仅兼容读取旧状态文件）。
 const Set<String> kConsentDecisions = <String>{
   'none',
   'agreed',
@@ -273,28 +273,28 @@ class RulesUpdateState {
   }) : official = official ?? OfficialPackState(),
        subscriptions = subscriptions ?? <String, SubscriptionUpdateState>{};
 
-  /// 默认状态（安全：未同意 -> 零网络）。
+  /// 默认状态（联网只由 NetworkGate 与每订阅自动更新开关决定）。
   factory RulesUpdateState.defaults() => RulesUpdateState();
 
   /// schema 版本。
   int schemaVersion;
 
-  /// 已决定的同意说明版本（0 = 未决定）。
+  /// 旧版同意说明版本（兼容字段，不参与联网门禁）。
   int consentVersion;
 
-  /// `none|agreed|declined|withdrawn`。
+  /// 旧版同意决定 `none|agreed|declined|withdrawn`（兼容字段，不参与联网门禁）。
   String consentDecision;
 
-  /// 决定时间。
+  /// 旧版决定时间（兼容字段）。
   int consentDecidedAtMs;
 
-  /// 撤回时间。
+  /// 旧版撤回时间（兼容字段）。
   int consentWithdrawnAtMs;
 
-  /// 同意代次（每次 agreed/withdrawn 递增；declined 不变）。
+  /// 旧版同意代次（兼容字段，不参与联网门禁）。
   int consentGeneration;
 
-  /// 全局规则订阅自动更新开关（默认 true）。
+  /// 旧版全局自动更新开关（兼容字段，不参与调度）。
   bool autoUpdate;
 
   /// 全局最近尝试时间。
@@ -317,10 +317,6 @@ class RulesUpdateState {
 
   /// 每订阅状态（pack id -> state）。
   Map<String, SubscriptionUpdateState> subscriptions;
-
-  /// 是否已同意当前版本说明。
-  bool get hasCurrentConsent =>
-      consentDecision == 'agreed' && consentVersion >= kRulesFeedConsentVersion;
 
   /// 取订阅状态；缺省默认 autoUpdate=true。
   SubscriptionUpdateState subscriptionFor(String packId) =>
@@ -346,38 +342,6 @@ class RulesUpdateState {
           MapEntry<String, SubscriptionUpdateState>(k, v),
     ),
   );
-
-  /// 写入同意：代次递增，记录版本/时间，清撤回时间；未安装则进入首次待导入。
-  RulesUpdateState withConsentAgreed(int nowMs, int consentVersionNow) {
-    final next = copy();
-    next.consentDecision = 'agreed';
-    next.consentVersion = consentVersionNow;
-    next.consentDecidedAtMs = nowMs;
-    next.consentWithdrawnAtMs = 0;
-    next.consentGeneration = consentGeneration + 1;
-    next.official.firstImportPending = !next.official.installed;
-    return next;
-  }
-
-  /// 写入拒绝：记录当前版本与时间，代次不变（本版本不再自动弹窗）。
-  RulesUpdateState withConsentDeclined(int nowMs, int consentVersionNow) {
-    final next = copy();
-    next.consentDecision = 'declined';
-    next.consentVersion = consentVersionNow;
-    next.consentDecidedAtMs = nowMs;
-    next.consentGeneration = consentGeneration;
-    return next;
-  }
-
-  /// 撤回同意：代次递增，记录撤回时间；保留 last-good/历史/覆盖。
-  RulesUpdateState withConsentWithdrawn(int nowMs) {
-    final next = copy();
-    next.consentDecision = 'withdrawn';
-    next.consentDecidedAtMs = nowMs;
-    next.consentWithdrawnAtMs = nowMs;
-    next.consentGeneration = consentGeneration + 1;
-    return next;
-  }
 
   /// 序列化。
   Map<String, dynamic> toJson() => <String, dynamic>{

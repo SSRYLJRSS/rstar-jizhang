@@ -83,3 +83,10 @@ Rust 内置规则分散在 `rstar-autoparse`，App 没有托管官方规则源�
 - **把 host/缓存等技术参数塞进主文案或隐藏镜像**：与 owner 的透明披露与日常语言分层要求冲突；采用摘要 + 可展开细节。
 - **把撤回同意等同于关闭自动更新/总开关，或删除已下载规则**：会混淆用户意图或破坏离线 last-good；明确三种停止语义并保留 last-good。
 - **审计出现无法表达就自动保留整版内置**：owner 已拍板 Q77-2 A 并禁止自动降级；必须停下交 owner 对 A1/A2/A3 确认。
+
+## 修订注记（事项 140 · owner 选 A）
+
+- 取消独立的「规则联网同意」首次弹窗及 `acceptConsent`/`declineConsent`/`withdrawConsent` 门禁逻辑（含 `app_shell.dart` 的弹窗分支、订阅详情页的共享联网设置区与订阅空态设置链、`rules_feed_scheduler.dart` 的全局自动更新开关写入口）；界面不再提供同意/拒绝/撤回入口。
+- 联网只由联网总开关（`NetworkGate`）与每个订阅的「自动更新这个订阅」开关控制：`runDue` 的自动更新条件收口为 `NetworkGate.enabled && sub.autoUpdate`（不再检查全局 `initial.autoUpdate` 与 `consentDecision`）。每订阅 `autoUpdate` 默认 `true`，表示允许联网且每 24 小时自动检查一次；关闭联网总开关时仍零请求、零状态写入，在途请求按既有守卫回滚。
+- `rules_update_state.json` 中旧字段 `consentVersion`、`consentDecision`、`consentDecidedAtMs`、`consentWithdrawnAtMs`、`consentGeneration` 与全局 `autoUpdate` 保留读取/回写以兼容旧文件，但不再参与任何联网门禁或调度判断；旧状态 `autoUpdate:false` 或 `consentDecision:"withdrawn"` 不再卡死自动更新。每订阅状态缺失时仍默认 `autoUpdate=true`。
+- 原「规则联网与全局更新」相关的同意/撤回/全局开关文案 key 同步退场；来源范围、镜像链、请求头、缓存与诊断信息收进订阅详情「来源与记录」的可展开折叠项，只读展示。

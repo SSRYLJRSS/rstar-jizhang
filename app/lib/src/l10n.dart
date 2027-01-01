@@ -347,21 +347,9 @@ abstract class RstarStrings {
   String get networkDisabledGo; // 去联网控制
   String get holidayNetworkDisabledReason; // 总开关关时暂不能开启节假日联网
 
-  // ---- 规则联网同意与停止语义（77-A；§0.1 冻结，77 合入须保持同文） ----
-  /// 规则联网同意摘要（四服务/24h/不读取账单/离线/停止方式）。
-  String get rulesConsentSummary;
-
+  // ---- 官方规则来源说明（77-A） ----
   /// 官方 v2 规则覆盖范围与下载路径。
   String get rulesOfficialScopeNote;
-
-  /// 自动更新/联网总开关/撤回同意的三态停止语义。
-  String get rulesStopSemantics;
-
-  /// 撤回后不发起新请求且不采用在途响应。
-  String get rulesWithdrawInFlight;
-
-  /// 重新同意只恢复规则联网同意，不改总开关/自动更新。
-  String get rulesReagreeKeepSwitches;
 
   /// 联网总开关关闭时的规则检查暂停提示。
   String get rulesNetworkPaused;
@@ -374,16 +362,7 @@ abstract class RstarStrings {
   String rulesOfficialInstalledVersion(String version);
   String get rulesOfficialCheckUpdate;
   String get rulesOfficialRetry;
-  String get rulesOfficialConsentOpen;
-  String get rulesOfficialWithdraw;
-  String get rulesOfficialWithdrawnStatus;
-  String get rulesOfficialReagree;
-  String get rulesOfficialGlobalAutoUpdate;
-  String get rulesOfficialGlobalAutoUpdateSubtitle;
   String get rulesOfficialSubAutoUpdate;
-  String get rulesOfficialManualDisabledOffline;
-  String get rulesOfficialManualDisabledWithdrawn;
-  String get rulesConsentRequiredForNetwork;
   String get rulesOfficialUpdating;
   String rulesOfficialUpdatedTo(String version);
   String rulesOfficialImportedVersion(String version);
@@ -421,10 +400,6 @@ abstract class RstarStrings {
   String get rulesHistoryRestoredNoVersion;
   String rulesHistoryFailed(String reason);
   String get rulesStateCorruptNotice;
-  String get rulesConsentTitle;
-  String get rulesConsentAgree;
-  String get rulesConsentDecline;
-  String get rulesConsentThirdPartyNotice;
   String get rulesErrorMirrorInconsistent;
   String get rulesErrorNetwork;
   String get rulesErrorIdSourceConflict;
@@ -5078,11 +5053,17 @@ abstract class RstarStrings {
   /// 官方订阅标签。
   String get autoSubOfficialTag;
 
+  /// 第三方订阅标签。
+  String get autoSubThirdPartyTag;
+
+  /// 停用订阅标签。
+  String get autoSubDisabledTag;
+
+  /// 列表紧凑检查按钮短文案。
+  String get autoSubCheckShort;
+
   /// 官方 rstar.official 被其他来源占用的冲突提示。
   String get autoSubConflictDeleteHint;
-
-  /// 空态底部联网设置链接。
-  String get autoSubEmptySettingsLink;
 
   /// 导入方式选择表标题。
   String get autoSubImportSheetTitle;
@@ -5096,26 +5077,20 @@ abstract class RstarStrings {
   /// 订阅二级页启用开关。
   String get autoSubDetailEnable;
 
+  /// 订阅二级页启用开关副标题。
+  String get autoSubDetailEnableSubtitle;
+
+  /// 订阅二级页自动更新开关副标题。
+  String get autoSubDetailAutoUpdateSubtitle;
+
+  /// 订阅二级页适用应用场景数。
+  String autoSubDetailSceneCount(int count);
+
   /// 订阅二级页适用应用分区。
   String get autoSubDetailAppsSection;
 
   /// 订阅二级页来源与记录分区。
   String get autoSubDetailSourceSection;
-
-  /// 订阅二级页共享联网设置分区。
-  String get autoSubDetailNetworkSection;
-
-  /// 共享联网设置：开启规则联网。
-  String get autoSubDetailConsentOpen;
-
-  /// 共享联网设置：已撤回状态说明。
-  String get autoSubDetailConsentWithdrawn;
-
-  /// 共享联网设置：重新开启规则联网。
-  String get autoSubDetailConsentReagree;
-
-  /// 共享联网设置：撤回同意按钮。
-  String get autoSubDetailWithdraw;
 
   /// 损坏订阅只显示原因提示。
   String get autoSubDetailCorruptOnly;
@@ -5129,23 +5104,8 @@ abstract class RstarStrings {
   /// 官方历史版本归档折叠入口。
   String get autoSubDetailArchivesToggle;
 
-  /// 共享联网设置：未开启状态。
-  String get autoSubDetailConsentStatusOff;
-
-  /// 共享联网设置：已同意状态。
-  String get autoSubDetailConsentStatusOn;
-
   /// 订阅二级页立即检查更新按钮。
   String get autoSubDetailCheckNow;
-
-  /// 撤回同意二次确认标题。
-  String get autoSubDetailWithdrawConfirmTitle;
-
-  /// 撤回同意二次确认正文。
-  String get autoSubDetailWithdrawConfirmBody;
-
-  /// 撤回同意二次确认按钮。
-  String get autoSubDetailWithdrawConfirmAction;
 
   /// 联网关闭时不能检查更新说明。
   String get autoSubDetailCheckOffline;
@@ -6427,21 +6387,10 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get holidayNetworkDisabledReason => '联网总开关已关闭，暂不能开启节假日联网。';
 
-  // ---- 规则联网同意与停止语义（77-A；§0.1 冻结） ----
-  @override
-  String get rulesConsentSummary =>
-      '从 4 个下载服务获取官方记账规则；约每 24 小时检查一次；第三方服务能看到你的 IP 地址、请求时间与固定 App 标识；规则检查不会读取账单、账户或截图，也不会把这些内容发送给上述服务；已下载规则可离线使用；可关闭自动更新、暂停联网或撤回同意。';
+  // ---- 官方规则来源说明（77-A） ----
   @override
   String get rulesOfficialScopeNote =>
-      '官方 v2 规则覆盖 10 个应用 / 29 个场景 / 38 条规则，下载路径为 /rules-feed/v2/；同意前不会发起规则请求。';
-  @override
-  String get rulesStopSemantics =>
-      '关闭自动更新只停止定时检查；关闭「联网控制」会暂停全部联网，但不算撤回同意，可再打开；撤回规则联网同意后停止一切规则联网，已下载规则仍可离线使用。';
-  @override
-  String get rulesWithdrawInFlight => '撤回后不再发起新请求；已发出的响应不会被采用。';
-  @override
-  String get rulesReagreeKeepSwitches =>
-      '重新同意只恢复规则联网同意；不会自动打开联网总开关，也不会自动打开自动更新开关。';
+      '官方 v2 规则覆盖 10 个应用 / 29 个场景 / 38 条规则，下载路径为 /rules-feed/v2/；联网总开关关闭时不会发起规则请求。';
   @override
   String get rulesNetworkPaused => '联网总开关已关闭，规则检查已暂停，不会发起请求或推进重试。';
 
@@ -6461,25 +6410,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get rulesOfficialRetry => '重试';
   @override
-  String get rulesOfficialConsentOpen => '查看说明并同意';
-  @override
-  String get rulesOfficialWithdraw => '撤回规则联网同意';
-  @override
-  String get rulesOfficialWithdrawnStatus => '已撤回同意，规则不联网更新';
-  @override
-  String get rulesOfficialReagree => '重新同意并开启';
-  @override
-  String get rulesOfficialGlobalAutoUpdate => '自动更新规则订阅';
-  @override
-  String get rulesOfficialGlobalAutoUpdateSubtitle => '关闭后只停止定时检查；手动检查仍可联网。';
-  @override
   String get rulesOfficialSubAutoUpdate => '自动更新这个订阅';
-  @override
-  String get rulesOfficialManualDisabledOffline => '联网总开关已关闭，暂不能检查更新。';
-  @override
-  String get rulesOfficialManualDisabledWithdrawn => '已撤回规则联网同意，不再发起规则请求。';
-  @override
-  String get rulesConsentRequiredForNetwork => '请先在官方规则卡片查看说明并同意，再进行联网检查或链接导入。';
   @override
   String get rulesOfficialUpdating => '正在检查更新…';
   @override
@@ -6561,15 +6492,6 @@ class RstarStringsZh extends RstarStrings {
   String rulesHistoryFailed(String reason) => '未更新：$reason';
   @override
   String get rulesStateCorruptNotice => '规则更新状态文件已损坏，已回落默认设置。';
-  @override
-  String get rulesConsentTitle => '官方规则联网说明';
-  @override
-  String get rulesConsentAgree => '同意并继续';
-  @override
-  String get rulesConsentDecline => '暂不同意';
-  @override
-  String get rulesConsentThirdPartyNotice =>
-      '同意后同时覆盖已添加的第三方 HTTPS 规则订阅自动更新；可在订阅列表中逐个关闭。';
   @override
   String get rulesErrorMirrorInconsistent => '官方规则来源不一致，已保留当前规则，可稍后重试';
   @override
@@ -11180,9 +11102,13 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoSubOfficialTag => '官方';
   @override
-  String get autoSubConflictDeleteHint => '来源异常，请查看详情删除';
+  String get autoSubThirdPartyTag => '第三方';
   @override
-  String get autoSubEmptySettingsLink => '规则联网与自动更新设置';
+  String get autoSubDisabledTag => '已停用';
+  @override
+  String get autoSubCheckShort => '检查';
+  @override
+  String get autoSubConflictDeleteHint => '来源异常，请查看详情删除';
   @override
   String get autoSubImportSheetTitle => '导入订阅';
   @override
@@ -11192,19 +11118,15 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoSubDetailEnable => '启用这个订阅';
   @override
+  String get autoSubDetailEnableSubtitle => '关闭后该订阅规则暂不生效';
+  @override
+  String get autoSubDetailAutoUpdateSubtitle => '允许联网，每 24 小时自动检查更新';
+  @override
+  String autoSubDetailSceneCount(int count) => '$count 个场景';
+  @override
   String get autoSubDetailAppsSection => '适用应用';
   @override
   String get autoSubDetailSourceSection => '来源与记录';
-  @override
-  String get autoSubDetailNetworkSection => '规则联网与全局更新';
-  @override
-  String get autoSubDetailConsentOpen => '开启规则联网';
-  @override
-  String get autoSubDetailConsentWithdrawn => '已撤回，已下载规则可离线使用';
-  @override
-  String get autoSubDetailConsentReagree => '重新开启';
-  @override
-  String get autoSubDetailWithdraw => '撤回同意';
   @override
   String get autoSubDetailCorruptOnly => '损坏订阅仅显示原因，请删除后重新导入';
   @override
@@ -11214,17 +11136,7 @@ class RstarStringsZh extends RstarStrings {
   @override
   String get autoSubDetailArchivesToggle => '历史版本';
   @override
-  String get autoSubDetailConsentStatusOff => '未开启';
-  @override
-  String get autoSubDetailConsentStatusOn => '已同意规则联网';
-  @override
   String get autoSubDetailCheckNow => '立即检查更新';
-  @override
-  String get autoSubDetailWithdrawConfirmTitle => '撤回规则联网同意？';
-  @override
-  String get autoSubDetailWithdrawConfirmBody => '撤回后不再发起规则请求；已下载规则仍可离线使用。';
-  @override
-  String get autoSubDetailWithdrawConfirmAction => '确认撤回';
   @override
   String get autoSubDetailCheckOffline => '已关闭联网，无法检查更新';
 
@@ -12116,22 +12028,10 @@ class RstarStringsEn extends RstarStrings {
   String get holidayNetworkDisabledReason =>
       "Network master switch is off, so online holiday data can't be enabled.";
 
-  // ---- Rule-network consent and stop semantics (77-A; §0.1 frozen) ----
-  @override
-  String get rulesConsentSummary =>
-      'Official bookkeeping rules are downloaded from four services, about once every 24 hours. Those services can see your IP address, request time and a fixed app identifier. Rule checks do not read your ledgers, accounts or screenshots or send them to those services. Downloaded rules work offline. You can turn off auto-update, pause networking, or withdraw consent.';
+  // ---- Official rules source note (77-A) ----
   @override
   String get rulesOfficialScopeNote =>
-      'Official v2 rules cover 10 apps / 29 scenes / 38 rules and use the /rules-feed/v2/ download path. No rule requests are sent before consent.';
-  @override
-  String get rulesStopSemantics =>
-      'Turning off auto-update only stops scheduled checks. Turning off Network control pauses all networking without withdrawing consent, and can be turned back on. Withdrawing rule-network consent stops all rule networking; downloaded rules still work offline.';
-  @override
-  String get rulesWithdrawInFlight =>
-      'After withdrawal, no new requests are sent. Responses already in flight will not be used.';
-  @override
-  String get rulesReagreeKeepSwitches =>
-      'Giving consent again only restores rule-network consent. It does not turn on the main Network switch or any auto-update switch.';
+      'Official v2 rules cover 10 apps / 29 scenes / 38 rules and use the /rules-feed/v2/ download path. No rule requests are sent while the main Network switch is off.';
   @override
   String get rulesNetworkPaused =>
       'The main Network switch is off. Rule checks are paused and will not send requests or advance retries.';
@@ -12155,30 +12055,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get rulesOfficialRetry => 'Retry';
   @override
-  String get rulesOfficialConsentOpen => 'Review and agree';
-  @override
-  String get rulesOfficialWithdraw => 'Withdraw rule-network consent';
-  @override
-  String get rulesOfficialWithdrawnStatus =>
-      'Consent withdrawn. Rules will not update online';
-  @override
-  String get rulesOfficialReagree => 'Agree again and enable';
-  @override
-  String get rulesOfficialGlobalAutoUpdate => 'Auto-update rule subscriptions';
-  @override
-  String get rulesOfficialGlobalAutoUpdateSubtitle =>
-      'Turning this off only stops scheduled checks; manual checks can still use the network.';
-  @override
   String get rulesOfficialSubAutoUpdate => 'Auto-update this subscription';
-  @override
-  String get rulesOfficialManualDisabledOffline =>
-      'The main Network switch is off, so updates cannot be checked now.';
-  @override
-  String get rulesOfficialManualDisabledWithdrawn =>
-      'Rule-network consent is withdrawn; no new rule requests will be sent.';
-  @override
-  String get rulesConsentRequiredForNetwork =>
-      'Review and agree in the official rules card before checking updates or importing links.';
   @override
   String get rulesOfficialUpdating => 'Checking for updates…';
   @override
@@ -12269,15 +12146,6 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get rulesStateCorruptNotice =>
       'The rule update state file was damaged and has fallen back to defaults.';
-  @override
-  String get rulesConsentTitle => 'Official rules network notice';
-  @override
-  String get rulesConsentAgree => 'Agree and continue';
-  @override
-  String get rulesConsentDecline => 'Not now';
-  @override
-  String get rulesConsentThirdPartyNotice =>
-      'Agreeing also covers auto-updates for any third-party HTTPS rule subscriptions you added; you can turn each one off in the subscription list.';
   @override
   String get rulesErrorMirrorInconsistent =>
       'Official rule mirrors disagree. The current rules were kept; try again later';
@@ -17357,11 +17225,14 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoSubOfficialTag => 'Official';
   @override
+  String get autoSubThirdPartyTag => 'Third-party';
+  @override
+  String get autoSubDisabledTag => 'Disabled';
+  @override
+  String get autoSubCheckShort => 'Check';
+  @override
   String get autoSubConflictDeleteHint =>
       'Source conflict; open details to delete';
-  @override
-  String get autoSubEmptySettingsLink =>
-      'Rules network and auto-update settings';
   @override
   String get autoSubImportSheetTitle => 'Import subscription';
   @override
@@ -17371,20 +17242,17 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoSubDetailEnable => 'Enable this subscription';
   @override
+  String get autoSubDetailEnableSubtitle =>
+      'When off, the rules from this subscription are temporarily inactive';
+  @override
+  String get autoSubDetailAutoUpdateSubtitle =>
+      'Allows network access; checks for updates every 24 hours';
+  @override
+  String autoSubDetailSceneCount(int count) => '$count scenes';
+  @override
   String get autoSubDetailAppsSection => 'Applicable apps';
   @override
   String get autoSubDetailSourceSection => 'Source and history';
-  @override
-  String get autoSubDetailNetworkSection => 'Rules network and global updates';
-  @override
-  String get autoSubDetailConsentOpen => 'Turn on rules network access';
-  @override
-  String get autoSubDetailConsentWithdrawn =>
-      'Withdrawn; downloaded rules still work offline';
-  @override
-  String get autoSubDetailConsentReagree => 'Turn back on';
-  @override
-  String get autoSubDetailWithdraw => 'Withdraw consent';
   @override
   String get autoSubDetailCorruptOnly =>
       'Damaged subscriptions show only the error; delete and import again';
@@ -17395,19 +17263,7 @@ class RstarStringsEn extends RstarStrings {
   @override
   String get autoSubDetailArchivesToggle => 'Previous versions';
   @override
-  String get autoSubDetailConsentStatusOff => 'Not on';
-  @override
-  String get autoSubDetailConsentStatusOn => 'Rules network consent is on';
-  @override
   String get autoSubDetailCheckNow => 'Check now';
-  @override
-  String get autoSubDetailWithdrawConfirmTitle =>
-      'Withdraw rules network consent?';
-  @override
-  String get autoSubDetailWithdrawConfirmBody =>
-      'After withdrawing, no new rule requests are sent; downloaded rules still work offline.';
-  @override
-  String get autoSubDetailWithdrawConfirmAction => 'Withdraw';
   @override
   String get autoSubDetailCheckOffline =>
       'Network is off; cannot check for updates';

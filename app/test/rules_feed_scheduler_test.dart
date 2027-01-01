@@ -377,10 +377,11 @@ class Harness {
     int lastAttemptMs = 0,
     int lastSuccessMs = 0,
   }) async {
-    final s = RulesUpdateState.defaults().withConsentAgreed(
-      1000,
-      kRulesFeedConsentVersion,
-    );
+    final s = RulesUpdateState.defaults()
+      ..consentVersion = kRulesFeedConsentVersion
+      ..consentDecision = 'agreed'
+      ..consentDecidedAtMs = 1000
+      ..consentGeneration = 1;
     s.autoUpdate = autoUpdate;
     s.official.installed = officialInstalled;
     s.official.importedVersion = officialVersion;
@@ -910,120 +911,73 @@ void main() {
     });
   });
 
-  group('同意、拒绝、撤回与联网总开关', () {
-    test('同意前零网络：检查返回 not_agreed，拒绝记录版本且不发起请求', () async {
+  group('联网总开关、每订阅自动更新与旧状态兼容', () {
+    test('无需同意字段：首次待导入在线时按默认每订阅 autoUpdate 自动拉取导入', () async {
       final h = Harness();
       addTearDown(h.dispose);
-      final before = await h.scheduler.checkOfficial();
-      expect(before.outcome, 'not_agreed');
-      expect(h.fetcher.urls, isEmpty);
-      // 种子引导先做本地 list（不联网、不改状态），再进入同意 preflight。
-      expect(h.gateway.listCalls, 1);
+      await h.seedAgreed();
+      h.allMirrors(officialPackBytes(2));
+      expect(await h.scheduler.runDue(), 1);
+      expect(h.fetcher.urls, kOfficialFeedUrls);
+      expect(h.gateway.importBytes, hasLength(1));
+      final state = await h.loadState();
+      expect(state.official.installed, isTrue);
+      expect(state.official.importedVersion, 2);
+      expect(state.official.firstImportPending, isFalse);
+    });
+
+    test(
+      '旧状态 autoUpdate:false 与 consentDecision:withdrawn 不阻塞 24h 自动更新',
+      () async {
+        final h = Harness();
+        addTearDown(h.dispose);
+        final legacy = await h.seedAgreed(
+          officialInstalled: true,
+          officialVersion: 1,
+          autoUpdate: false,
+          officialAutoUpdate: true,
+          lastSuccessMs: h.now - kRulesFeedPeriodMs - 2 * 60 * 60 * 1000,
+        );
+        legacy.consentDecision = 'withdrawn';
+        legacy.consentVersion = kRulesFeedConsentVersion;
+        legacy.consentGeneration = 3;
+        legacy.consentWithdrawnAtMs = 1000;
+        await h.saveState(legacy);
+        await seedOfficial(h, version: 1);
+        h.allMirrors(officialPackBytes(2));
+        expect(await h.scheduler.runDue(), 1);
+        final state = await h.loadState();
+        expect(state.official.importedVersion, 2);
+        expect(state.official.updateHistory.last.result, 'updated');
+        expect(state.lastSuccessMs, h.now);
+      },
+    );
+
+    test('每订阅 autoUpdate 关闭或未到期：runDue 不触发；全局 autoUpdate 不参与', () async {
+      final h = Harness();
+      addTearDown(h.dispose);
+      await h.seedAgreed(
+        officialInstalled: true,
+        officialVersion: 1,
+        autoUpdate: false,
+        officialAutoUpdate: false,
+        lastSuccessMs: h.now - kRulesFeedPeriodMs - 60 * 1000,
+      );
+      await seedOfficial(h, version: 1);
+      h.allMirrors(officialPackBytes(2));
       expect(await h.scheduler.runDue(), 0);
       expect(h.fetcher.urls, isEmpty);
 
-      await h.scheduler.ensureLoaded();
-      final declined = await h.scheduler.declineConsent();
-      expect(declined.consentDecision, 'declined');
-      expect(declined.consentVersion, kRulesFeedConsentVersion);
-      expect(declined.consentGeneration, 0);
-      final after = await h.scheduler.checkOfficial();
-      expect(after.outcome, 'not_agreed');
+      await h.scheduler.setSubscriptionAutoUpdate(kOfficialPackId, true);
+      final recent = await h.loadState();
+      recent.lastSuccessMs = h.now;
+      await h.saveState(recent);
+      expect(await h.scheduler.runDue(), 0);
       expect(h.fetcher.urls, isEmpty);
-      final state = await h.loadState();
-      expect(state.lastErrorCode, '');
-      expect(state.lastAttemptMs, 0);
-      expect(state.failureCount, 0);
-    });
 
-    test('acceptConsent 先落盘同意再拉取导入；首次离线失败后按退避自动重试且不重复写同意', () async {
-      final h = Harness();
-      addTearDown(h.dispose);
-      h.now = 1700000000000;
-      for (final url in kOfficialFeedUrls) {
-        h.fetcher.responses[url] = const FetchedBytes(errorCode: 'timeout');
-      }
-      await h.scheduler.ensureLoaded();
-      final agreed = await h.scheduler.acceptConsent(triggerImport: true);
-      expect(agreed.consentDecision, 'agreed');
-      expect(agreed.consentGeneration, 1);
-      expect(agreed.official.firstImportPending, isTrue);
-      expect(agreed.official.installed, isFalse);
-      final afterFail = await h.loadState();
-      expect(afterFail.official.firstImportPending, isTrue);
-      expect(afterFail.failureCount, 1);
-      expect(afterFail.nextRetryMs, h.now + rulesFeedBackoffMs(1));
-      expect(afterFail.lastErrorCode, 'official_mirrors_unreachable');
-      expect(afterFail.official.updateHistory.last.result, 'failed');
-      expect(h.gateway.importBytes, isEmpty);
+      h.now += kRulesFeedPeriodMs + 2 * 60 * 1000;
+      expect(await h.scheduler.runDue(), 1);
       expect(h.fetcher.urls, hasLength(4));
-
-      // 未到期启动不请求、不写状态。
-      h.now += 30 * 60 * 1000;
-      expect(await h.scheduler.onLaunch(), 0);
-      expect(h.fetcher.urls, hasLength(4));
-      final unchanged = await h.loadState();
-      expect(unchanged.lastAttemptMs, afterFail.lastAttemptMs);
-      expect(unchanged.failureCount, 1);
-
-      // 到期后启动自动导入成功，不重复写同意（代次不变）。
-      h.now += 60 * 60 * 1000;
-      h.allMirrors(officialPackBytes(2));
-      expect(await h.scheduler.onLaunch(), 1);
-      final healed = await h.loadState();
-      expect(healed.consentGeneration, 1);
-      expect(healed.consentDecision, 'agreed');
-      expect(healed.official.installed, isTrue);
-      expect(healed.official.firstImportPending, isFalse);
-      expect(healed.official.importedVersion, 2);
-      expect(healed.failureCount, 0);
-      expect(healed.lastErrorCode, '');
-      expect(
-        healed.official.updateHistory.map((e) => e.result).toList(),
-        <String>['failed', 'imported'],
-      );
-    });
-
-    test('撤回同意：descending 代次递增、零请求、保留 last-good；重新同意后才联网', () async {
-      final h = Harness();
-      addTearDown(h.dispose);
-      await h.seedAgreed(officialInstalled: true, officialVersion: 3);
-      await seedOfficial(h, version: 3, enabled: false);
-      final originalWrapper = List<int>.of(
-        h.gateway.wrappers[officialFileKey]!,
-      );
-      await h.scheduler.ensureLoaded();
-      final withdrawn = await h.scheduler.withdrawConsent();
-      expect(withdrawn.consentDecision, 'withdrawn');
-      expect(withdrawn.consentGeneration, 2);
-      expect(withdrawn.consentWithdrawnAtMs, h.now);
-      expect(withdrawn.official.installed, isTrue);
-      expect(withdrawn.official.importedVersion, 3);
-      expect(withdrawn.subscriptions.containsKey(kOfficialPackId), isTrue);
-
-      final before = h.fetcher.urls.length;
-      expect(
-        (await h.scheduler.checkOfficial(manual: true)).outcome,
-        'withdrawn',
-      );
-      expect(await h.scheduler.runDue(isResume: true), 0);
-      expect(h.fetcher.urls.length, before);
-      expect(h.gateway.entries.single.version, 3);
-      expect(h.gateway.entries.single.enabled, isFalse);
-      expect(h.gateway.wrappers[officialFileKey], originalWrapper);
-      final still = await h.loadState();
-      expect(still.official.installed, isTrue);
-      expect(still.lastAttemptMs, 0);
-
-      // 重新同意（同版本）恢复资格并按当前候选走检查。
-      h.allMirrors(officialPackBytes(3));
-      final reagreed = await h.scheduler.acceptConsent(triggerImport: true);
-      expect(reagreed.consentDecision, 'agreed');
-      expect(reagreed.consentGeneration, 3);
-      expect(reagreed.consentWithdrawnAtMs, 0);
-      expect(h.fetcher.urls.length, before + 4);
-      expect(h.gateway.entries.single.enabled, isFalse);
-      expect(h.gateway.replaceBytes, isEmpty);
     });
 
     test('联网总开关关闭：零请求/零失败推进/不写状态；手动检查返回 network_disabled', () async {
@@ -1053,7 +1007,7 @@ void main() {
       );
     });
 
-    test('执行中撤回：首次导入丢弃响应并回滚，零状态/历史/退避写入', () async {
+    test('执行中关闭联网总开关：首次导入丢弃响应并回滚，零状态/历史/退避写入', () async {
       final h = Harness();
       addTearDown(h.dispose);
       await h.seedAgreed();
@@ -1065,23 +1019,21 @@ void main() {
       };
       final future = h.scheduler.checkOfficial(manual: true);
       await entered.future;
-      await h.scheduler.withdrawConsent();
+      NetworkGate.instance.overrideForTest(enabled: false);
       release.complete(FetchedBytes(status: 200, bytes: officialPackBytes(3)));
       final result = await future;
-      expect(result.outcome, 'withdrawn');
+      expect(result.outcome, 'network_disabled');
       expect(h.gateway.importBytes, isEmpty);
       expect(h.gateway.listCalls, 0);
       final state = await h.loadState();
-      expect(state.consentDecision, 'withdrawn');
-      expect(state.consentGeneration, 2);
       expect(state.official.installed, isFalse);
       expect(state.official.updateHistory, isEmpty);
       expect(state.lastAttemptMs, 0);
       expect(state.failureCount, 0);
     });
 
-    test('执行中撤回/总开关翻转：import 在途回滚删除；replace 在途恢复 wrapper', () async {
-      // import 在途撤回
+    test('执行中总开关翻转：import 在途回滚删除；replace 在途恢复 wrapper', () async {
+      // import 在途关闭总开关
       final h1 = Harness();
       addTearDown(h1.dispose);
       await h1.seedAgreed();
@@ -1094,10 +1046,10 @@ void main() {
       h1.allMirrors(officialPackBytes(3));
       final importFuture = h1.scheduler.checkOfficial(manual: true);
       await importEntered.future;
-      await h1.scheduler.withdrawConsent();
+      NetworkGate.instance.overrideForTest(enabled: false);
       importRelease.complete();
       final importResult = await importFuture;
-      expect(importResult.outcome, 'withdrawn');
+      expect(importResult.outcome, 'network_disabled');
       expect(h1.gateway.deletedIds, <String>[kOfficialPackId]);
       expect(h1.gateway.entries, isEmpty);
       expect(h1.gateway.wrappers, isEmpty);
@@ -1107,7 +1059,8 @@ void main() {
       expect(st1.lastAttemptMs, 0);
       expect(st1.official.firstImportPending, isTrue);
 
-      // replace 在途撤回（总开关翻转同样走回滚）
+      // replace 在途关闭总开关
+      NetworkGate.instance.overrideForTest(enabled: true);
       final h2 = Harness();
       addTearDown(h2.dispose);
       await h2.seedAgreed(officialInstalled: true, officialVersion: 5);
@@ -1137,7 +1090,7 @@ void main() {
       expect(st2.failureCount, 0);
     });
 
-    test('第三方自动更新在途撤回：恢复请求前 wrapper 且不写订阅状态/历史', () async {
+    test('第三方自动更新在途关闭总开关：恢复请求前 wrapper 且不写订阅状态/历史', () async {
       final h = Harness();
       addTearDown(h.dispose);
       await h.seedAgreed(officialAutoUpdate: false);
@@ -1162,7 +1115,7 @@ void main() {
           };
       final dueFuture = h.scheduler.runDue();
       await entered.future;
-      await h.scheduler.withdrawConsent();
+      NetworkGate.instance.overrideForTest(enabled: false);
       release.complete(
         const SubscriptionUpdateResult.updated(
           SubscriptionMutationResult(snapshotVersion: 1),
@@ -1292,17 +1245,21 @@ void main() {
       expect(second, 1);
       expect(h.gateway.updatedEntries, hasLength(4));
 
-      // 新一轮：关闭全局自动更新后到期的项不跑，手动官方检查仍可联网。
+      // 新一轮：逐项关闭自动更新后到期的项不跑，手动官方检查仍可联网。
       h.now += 48 * 60 * 60 * 1000;
-      await h.scheduler.setAutoUpdate(false);
+      for (var i = 0; i < 4; i++) {
+        await h.scheduler.setSubscriptionAutoUpdate('example.pack$i', false);
+      }
       expect(await h.scheduler.onResume(), 0);
       h.allMirrors(officialPackBytes(2));
       final manual = await h.scheduler.checkOfficial(manual: true);
       expect(manual.outcome, 'imported');
-      await h.scheduler.setAutoUpdate(true);
 
-      // 单项关闭：该订阅不被自动更新。
+      // 单项关闭：该订阅不被自动更新，其余三项恢复开启。
       await h.scheduler.setSubscriptionAutoUpdate('example.pack0', false);
+      for (var i = 1; i < 4; i++) {
+        await h.scheduler.setSubscriptionAutoUpdate('example.pack$i', true);
+      }
       h.gateway.updatedEntries.clear();
       // 其余三项到期（官方 firstImportPending false，installed true，但 lastSuccess 是刚刚手动检查）；
       // 推进时间让其余三项到期，再跑。
@@ -1349,18 +1306,20 @@ void main() {
       expect(sub.nextRetryMs, rulesFeedNormalNextMs(h.now, 'example.pack'));
     });
 
-    test('B5: 总开关关闭时 acceptConsent/declineConsent 零写入零请求', () async {
+    test('B5: 总开关关闭时手动检查/runDue 零写入零请求', () async {
       final h = Harness();
       addTearDown(h.dispose);
+      await h.seedAgreed();
+      final before = await h.loadState();
       NetworkGate.instance.overrideForTest(enabled: false);
-      final beforeAgreed = await h.scheduler.acceptConsent(triggerImport: true);
-      expect(beforeAgreed.consentDecision, 'none');
-      expect(beforeAgreed.consentGeneration, 0);
+      final result = await h.scheduler.checkOfficial(manual: true);
+      expect(result.outcome, 'network_disabled');
+      expect(await h.scheduler.runDue(), 0);
       expect(h.fetcher.urls, isEmpty);
-      final afterDecline = await h.scheduler.declineConsent();
-      expect(afterDecline.consentDecision, 'none');
-      expect(afterDecline.consentGeneration, 0);
-      expect(await File(h.path).exists(), isFalse);
+      final after = await h.loadState();
+      expect(after.lastAttemptMs, before.lastAttemptMs);
+      expect(after.failureCount, before.failureCount);
+      expect(after.official.updateHistory, isEmpty);
     });
 
     test('B6: 并发 store.save 串行无临时文件残留', () async {
@@ -1535,63 +1494,48 @@ void main() {
       expect(sub.nextRetryMs, h.now + rulesFeedBackoffMs(1));
     });
 
-    test('未同意/已拒绝/已撤回/离线预检：零请求零状态写入', () async {
-      Future<void> expectBlocked(
-        RulesUpdateState initial, {
-        required String outcome,
-        bool online = true,
-      }) async {
-        final h = Harness();
-        addTearDown(h.dispose);
-        await h.saveState(initial);
-        final third = entryOf(
-          fileKey: 'third-key',
-          id: 'example.pack',
-          sourceUrl: 'https://example.com/rules.json',
-          version: 1,
-        );
-        h.gateway.entries.add(third);
-        if (!online) NetworkGate.instance.overrideForTest(enabled: false);
-        final result = await h.scheduler.checkThirdParty(
-          third,
-          confirmAnchor: (_) async => true,
-        );
-        expect(result.outcome, UpdateOutcome.failed);
-        expect(result.errorCode, outcome);
-        expect(h.gateway.updatedEntries, isEmpty);
-        expect(h.fetcher.urls, isEmpty);
-        final state = await h.loadState();
-        expect(state.subscriptionFor('example.pack').lastAttemptMs, 0);
-        expect(state.subscriptionFor('example.pack').lastSuccessMs, 0);
-        expect(state.official.updateHistory, isEmpty);
-      }
+    test('预检仅受联网总开关约束：离线返回 network_disabled，旧同意状态不阻塞', () async {
+      final h = Harness();
+      addTearDown(h.dispose);
+      await h.saveState(
+        RulesUpdateState.defaults()
+          ..official.seedBootstrapDone = true
+          ..consentDecision = 'withdrawn'
+          ..consentVersion = kRulesFeedConsentVersion
+          ..consentGeneration = 3
+          ..consentWithdrawnAtMs = 1000,
+      );
+      final third = entryOf(
+        fileKey: 'third-key',
+        id: 'example.pack',
+        sourceUrl: 'https://example.com/rules.json',
+        version: 1,
+      );
+      h.gateway.entries.add(third);
+      NetworkGate.instance.overrideForTest(enabled: false);
+      final blocked = await h.scheduler.checkThirdParty(
+        third,
+        confirmAnchor: (_) async => true,
+      );
+      expect(blocked.outcome, UpdateOutcome.failed);
+      expect(blocked.errorCode, 'network_disabled');
+      expect(h.gateway.updatedEntries, isEmpty);
+      expect(h.fetcher.urls, isEmpty);
+      final state = await h.loadState();
+      expect(state.subscriptionFor('example.pack').lastAttemptMs, 0);
+      expect(state.subscriptionFor('example.pack').lastSuccessMs, 0);
+      expect(state.official.updateHistory, isEmpty);
 
-      await expectBlocked(
-        RulesUpdateState.defaults()..official.seedBootstrapDone = true,
-        outcome: 'not_agreed',
+      NetworkGate.instance.overrideForTest(enabled: true);
+      final ok = await h.scheduler.checkThirdParty(
+        third,
+        confirmAnchor: (_) async => true,
       );
-      final declined = RulesUpdateState.defaults()
-        ..official.seedBootstrapDone = true
-        ..consentVersion = kRulesFeedConsentVersion
-        ..consentDecision = 'declined'
-        ..consentDecidedAtMs = 1000;
-      await expectBlocked(declined, outcome: 'not_agreed');
-      final withdrawn = RulesUpdateState.defaults()
-        ..official.seedBootstrapDone = true;
-      await expectBlocked(
-        withdrawn.withConsentWithdrawn(1000),
-        outcome: 'withdrawn',
-      );
-      final agreed = RulesUpdateState.defaults()
-        ..official.seedBootstrapDone = true;
-      await expectBlocked(
-        agreed.withConsentAgreed(1000, kRulesFeedConsentVersion),
-        outcome: 'network_disabled',
-        online: false,
-      );
+      expect(ok.outcome, UpdateOutcome.upToDate);
+      expect(h.gateway.updatedEntries, hasLength(1));
     });
 
-    test('在途撤回恢复 wrapper 且不写订阅状态/历史', () async {
+    test('在途关闭总开关恢复 wrapper 且不写订阅状态/历史', () async {
       final h = Harness();
       addTearDown(h.dispose);
       await h.seedAgreed(officialAutoUpdate: false);
@@ -1619,7 +1563,7 @@ void main() {
         confirmAnchor: (_) async => true,
       );
       await entered.future;
-      await h.scheduler.withdrawConsent();
+      NetworkGate.instance.overrideForTest(enabled: false);
       release.complete(
         const SubscriptionUpdateResult.updated(
           SubscriptionMutationResult(snapshotVersion: 1),
@@ -1627,7 +1571,7 @@ void main() {
       );
       final result = await future;
       expect(result.outcome, UpdateOutcome.failed);
-      expect(result.errorCode, 'withdrawn');
+      expect(result.errorCode, 'network_disabled');
       expect(h.gateway.wrappers['third-key'], originalWrapper);
       final state = await h.loadState();
       final sub = state.subscriptionFor('example.pack');
@@ -1642,10 +1586,11 @@ void main() {
   group('ensureLoaded 单飞', () {
     test('并发 ensureLoaded 共享一次 store.load，结果一致且之后走缓存', () async {
       final store = _GatedLoadStore(
-        RulesUpdateState.defaults().withConsentAgreed(
-          1000,
-          kRulesFeedConsentVersion,
-        ),
+        RulesUpdateState.defaults()
+          ..consentVersion = kRulesFeedConsentVersion
+          ..consentDecision = 'agreed'
+          ..consentDecidedAtMs = 1000
+          ..consentGeneration = 1,
       );
       final h = Harness(storeOverride: store);
       addTearDown(h.dispose);

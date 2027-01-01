@@ -1,4 +1,4 @@
-// 订阅二级页：启用/更新、适用应用预览、来源与记录、共享联网设置与删除。
+// 订阅二级页：头部概览、订阅控制、适用应用、来源与记录与删除。
 library;
 
 import 'dart:async';
@@ -7,6 +7,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import '../../design/components/app_card.dart';
+import '../../design/components/grouped_list_tile.dart';
 import '../../design/tokens.dart';
 import '../../format.dart';
 import '../../l10n.dart';
@@ -67,6 +68,7 @@ class _AutoSubscriptionDetailPageState
   bool _checking = false;
   bool _historyExpanded = false;
   bool _archivesExpanded = false;
+  bool _privacyExpanded = false;
   String? _actionError;
   String? _warningsText;
   List<RuleSubscriptionArchiveDto> _archives =
@@ -293,41 +295,12 @@ class _AutoSubscriptionDetailPageState
     return confirmAnchorPromptDialog(context, prompt);
   }
 
-  /// 同意矩阵：未同意/已撤回先弹同意框；拒绝遵循撤回态不写 declineConsent。
-  Future<bool> _ensureConsentForAction(RulesFeedScheduler scheduler) async {
-    final state = await scheduler.ensureLoaded();
-    if (!mounted) return false;
-    if (state.hasCurrentConsent) return true;
-    if (!NetworkGate.instance.enabled) return false;
-    final agree = await showRulesConsentDialog(context);
-    if (!mounted) return false;
-    if (!NetworkGate.instance.enabled) return false;
-    if (agree) {
-      await scheduler.acceptConsent(triggerImport: false);
-      if (!mounted) return false;
-      setState(() {});
-      return NetworkGate.instance.enabled && scheduler.state!.hasCurrentConsent;
-    }
-    final decision = scheduler.state?.consentDecision ?? state.consentDecision;
-    if (decision != 'withdrawn') {
-      await scheduler.declineConsent();
-    }
-    if (mounted) setState(() {});
-    return false;
-  }
-
   Future<void> _manualCheck() async {
     final scheduler = _scheduler;
     if (scheduler == null || _checking || _busy) return;
     if (!NetworkGate.instance.enabled) return;
     if (!_entry.valid) return;
     final s = stringsOf(context);
-    final hadConsent = (await scheduler.ensureLoaded()).hasCurrentConsent;
-    if (!mounted) return;
-    if (!hadConsent) {
-      final ok = await _ensureConsentForAction(scheduler);
-      if (!ok || !mounted) return;
-    }
     setState(() {
       _checking = true;
       _actionError = null;
@@ -351,6 +324,13 @@ class _AutoSubscriptionDetailPageState
               stringsOf(context),
             ),
           );
+        } else if (result.outcome == 'network_disabled') {
+          setState(
+            () => _actionError = subscriptionErrorText(
+              result.outcome,
+              stringsOf(context),
+            ),
+          );
         }
       } else if (_entry.id != null) {
         final result = await scheduler.checkThirdParty(
@@ -370,10 +350,7 @@ class _AutoSubscriptionDetailPageState
           case UpdateOutcome.failed:
             final code = result.errorCode ?? 'storage_error';
             setState(
-              () => _actionError =
-                  code == 'network_disabled' ||
-                      code == 'withdrawn' ||
-                      code == 'not_agreed'
+              () => _actionError = code == 'network_disabled'
                   ? subscriptionErrorText(code, stringsOf(context))
                   : s.autoSubUpdateFailed,
             );
@@ -383,10 +360,7 @@ class _AutoSubscriptionDetailPageState
       if (mounted) {
         final code = errorCodeOf(e);
         setState(
-          () => _actionError =
-              code == 'network_disabled' ||
-                  code == 'withdrawn' ||
-                  code == 'not_agreed'
+          () => _actionError = code == 'network_disabled'
               ? subscriptionErrorText(code, stringsOf(context))
               : _officialErrorText(code, stringsOf(context)),
         );
@@ -597,20 +571,13 @@ class _AutoSubscriptionDetailPageState
             ],
             _headerCard(context, s),
             const SizedBox(height: Tokens.s12),
-            _enableUpdateCard(context, s),
+            _controlCard(context, s),
             const SizedBox(height: Tokens.s12),
             _appsCard(context, s),
             const SizedBox(height: Tokens.s12),
             _sourceCard(context, s),
-            const SizedBox(height: Tokens.s12),
-            RuleNetworkSettingsSection(
-              key: const ValueKey<String>('auto_sub_detail_network_section'),
-              scheduler: _scheduler,
-              onChanged: () {
-                if (mounted) setState(() {});
-              },
-            ),
             if (_actionError != null) ...<Widget>[
+              const SizedBox(height: Tokens.s12),
               AppCard(
                 padding: const EdgeInsets.all(Tokens.s12),
                 child: Text(
@@ -621,9 +588,9 @@ class _AutoSubscriptionDetailPageState
                   ),
                 ),
               ),
-              const SizedBox(height: Tokens.s12),
             ],
             if (_canDelete) ...<Widget>[
+              const SizedBox(height: Tokens.s12),
               OutlinedButton.icon(
                 key: const ValueKey<String>('auto_sub_detail_delete_btn'),
                 onPressed: _busy ? null : () => unawaited(_delete()),
@@ -710,10 +677,39 @@ class _AutoSubscriptionDetailPageState
     );
   }
 
+  Widget _tagChip(
+    BuildContext context,
+    String text, {
+    required Color background,
+    required Color foreground,
+    Key? key,
+  }) {
+    final theme = Theme.of(context);
+    return Container(
+      key: key,
+      padding: const EdgeInsets.symmetric(horizontal: Tokens.s8, vertical: 2),
+      decoration: BoxDecoration(color: background, borderRadius: Tokens.br8),
+      child: Text(
+        text,
+        style: theme.textTheme.labelSmall?.copyWith(color: foreground),
+      ),
+    );
+  }
+
   Widget _headerCard(BuildContext context, RstarStrings s) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final author = (_entry.meta.author ?? '').trim();
+    final scheduler = _scheduler;
+    final gateOn = NetworkGate.instance.enabled;
+    final canCheck = scheduler != null && gateOn && !_checking && !_busy;
+    final checkLabel = _checking
+        ? s.rulesOfficialUpdating
+        : (entryUpdateAddressInvalid(_entry)
+              ? s.autoSubUpdateInvalidUrl
+              : s.autoSubDetailCheckNow);
+    final neutralContainer = scheme.surfaceContainerHighest;
+    final neutralForeground = scheme.onSurfaceVariant;
     return AppCard(
       key: const ValueKey<String>('auto_sub_detail_header'),
       padding: const EdgeInsets.all(Tokens.s16),
@@ -737,6 +733,7 @@ class _AutoSubscriptionDetailPageState
                   children: <Widget>[
                     Wrap(
                       spacing: Tokens.s8,
+                      runSpacing: Tokens.s4,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: <Widget>[
                         Text(
@@ -744,23 +741,23 @@ class _AutoSubscriptionDetailPageState
                           style: theme.textTheme.titleMedium,
                         ),
                         if (_isValidOfficial)
-                          Container(
+                          _tagChip(
+                            context,
+                            s.autoSubOfficialTag,
+                            background: scheme.primaryContainer,
+                            foreground: scheme.onPrimaryContainer,
                             key: const ValueKey<String>(
                               'auto_sub_detail_official_tag',
                             ),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: Tokens.s8,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: scheme.primaryContainer,
-                              borderRadius: Tokens.br8,
-                            ),
-                            child: Text(
-                              s.autoSubOfficialTag,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: scheme.onPrimaryContainer,
-                              ),
+                          )
+                        else
+                          _tagChip(
+                            context,
+                            s.autoSubThirdPartyTag,
+                            background: neutralContainer,
+                            foreground: neutralForeground,
+                            key: const ValueKey<String>(
+                              'auto_sub_detail_third_party_tag',
                             ),
                           ),
                       ],
@@ -783,16 +780,6 @@ class _AutoSubscriptionDetailPageState
                           color: scheme.onSurfaceVariant,
                         ),
                       ),
-                    const SizedBox(height: Tokens.s4),
-                    Text(
-                      _lastSuccessText(s),
-                      key: const ValueKey<String>(
-                        'auto_sub_detail_last_update',
-                      ),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
                   ],
                 ),
               ),
@@ -812,12 +799,110 @@ class _AutoSubscriptionDetailPageState
               style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
             ),
           ],
+          if (gateOn && entryUpdateAddressInvalid(_entry)) ...<Widget>[
+            const SizedBox(height: Tokens.s8),
+            Text(
+              s.autoSubUpdateInvalidUrl,
+              style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+            ),
+          ],
+          const SizedBox(height: Tokens.s12),
+          Divider(
+            height: Tokens.borderWidth,
+            thickness: Tokens.borderWidth,
+            color: Tokens.hairlineOf(context),
+          ),
+          const SizedBox(height: Tokens.s8),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  _lastSuccessText(s),
+                  key: const ValueKey<String>('auto_sub_detail_last_update'),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              const SizedBox(width: Tokens.s8),
+              SizedBox(
+                height: Tokens.touchTarget,
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: OutlinedButton(
+                    key: const ValueKey<String>('auto_sub_detail_check_btn'),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 36),
+                      maximumSize: const Size(double.infinity, 36),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: Tokens.s12,
+                      ),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: canCheck
+                        ? () => unawaited(_manualCheck())
+                        : null,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        if (_checking) ...<Widget>[
+                          const SizedBox(
+                            width: Tokens.iconSm,
+                            height: Tokens.iconSm,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                          const SizedBox(width: Tokens.s8),
+                        ],
+                        Flexible(child: Text(checkLabel)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );
   }
 
-  Widget _enableUpdateCard(BuildContext context, RstarStrings s) {
+  Widget _switchRow(
+    BuildContext context, {
+    required String title,
+    required String subtitle,
+    required Key switchKey,
+    required bool value,
+    required ValueChanged<bool>? onChanged,
+  }) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: Tokens.s8),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(title, style: theme.textTheme.bodyMedium),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: Tokens.s8),
+          Switch(key: switchKey, value: value, onChanged: onChanged),
+        ],
+      ),
+    );
+  }
+
+  Widget _controlCard(BuildContext context, RstarStrings s) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final scheduler = _scheduler;
@@ -826,117 +911,86 @@ class _AutoSubscriptionDetailPageState
     final subAutoUpdate = id == null
         ? true
         : (scheduler?.state?.subscriptionFor(id).autoUpdate ?? true);
-    final canCheck = scheduler != null && gateOn && !_checking && !_busy;
-    final checkLabel = _checking
-        ? s.rulesOfficialUpdating
-        : (entryUpdateAddressInvalid(_entry)
-              ? s.autoSubUpdateInvalidUrl
-              : s.autoSubDetailCheckNow);
+    final hairline = Divider(
+      height: Tokens.borderWidth,
+      thickness: Tokens.borderWidth,
+      color: Tokens.hairlineOf(context),
+    );
     return AppCard(
       key: const ValueKey<String>('auto_sub_detail_update_card'),
-      padding: const EdgeInsets.all(Tokens.s16),
+      padding: const EdgeInsets.symmetric(
+        horizontal: Tokens.s16,
+        vertical: Tokens.s4,
+      ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Text(
-                  s.autoSubDetailEnable,
-                  style: theme.textTheme.bodyMedium,
-                ),
-              ),
-              Switch(
-                key: const ValueKey<String>('auto_sub_detail_enable_switch'),
-                value: _entry.enabled,
-                onChanged: _busy
-                    ? null
-                    : (bool v) => unawaited(_toggleEnabled(v)),
-              ),
-            ],
+          _switchRow(
+            context,
+            title: s.autoSubDetailEnable,
+            subtitle: s.autoSubDetailEnableSubtitle,
+            switchKey: const ValueKey<String>('auto_sub_detail_enable_switch'),
+            value: _entry.enabled,
+            onChanged: _busy ? null : (bool v) => unawaited(_toggleEnabled(v)),
           ),
-          const SizedBox(height: Tokens.s8),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: FilledButton(
-                  key: const ValueKey<String>('auto_sub_detail_check_btn'),
-                  onPressed: canCheck ? () => unawaited(_manualCheck()) : null,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      if (_checking) ...<Widget>[
-                        const SizedBox(
-                          width: Tokens.iconSm,
-                          height: Tokens.iconSm,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                        const SizedBox(width: Tokens.s8),
-                      ],
-                      Flexible(child: Text(checkLabel)),
-                    ],
-                  ),
-                ),
+          hairline,
+          if (scheduler != null && id != null) ...<Widget>[
+            _switchRow(
+              context,
+              title: s.rulesOfficialSubAutoUpdate,
+              subtitle: s.autoSubDetailAutoUpdateSubtitle,
+              switchKey: const ValueKey<String>(
+                'auto_sub_detail_auto_update_switch',
               ),
-            ],
-          ),
-          if (!gateOn) ...<Widget>[
-            const SizedBox(height: Tokens.s8),
-            Row(
-              children: <Widget>[
-                Icon(
-                  Icons.wifi_off_outlined,
-                  size: Tokens.iconMd,
-                  color: scheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: Tokens.s8),
-                Expanded(
-                  child: Text(
-                    s.autoSubDetailCheckOffline,
-                    key: const ValueKey<String>('auto_sub_detail_offline_hint'),
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-                TextButton(
-                  key: const ValueKey<String>('auto_sub_detail_go_network_btn'),
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (BuildContext _) => const NetworkControlPage(),
-                    ),
-                  ),
-                  child: Text(s.autoSubGoNetworkControl),
-                ),
-              ],
-            ),
-          ] else if (entryUpdateAddressInvalid(_entry)) ...<Widget>[
-            const SizedBox(height: Tokens.s4),
-            Text(
-              s.autoSubUpdateInvalidUrl,
-              style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+              value: subAutoUpdate,
+              onChanged: scheduler.isBusy
+                  ? null
+                  : (bool v) => unawaited(_setAutoUpdate(v)),
             ),
           ],
-          if (scheduler != null && id != null) ...<Widget>[
-            const SizedBox(height: Tokens.s8),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: Text(
-                    s.rulesOfficialSubAutoUpdate,
-                    style: theme.textTheme.bodyMedium,
+          if (!gateOn) ...<Widget>[
+            hairline,
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: Tokens.s4),
+              child: Row(
+                children: <Widget>[
+                  Icon(
+                    Icons.wifi_off_outlined,
+                    size: Tokens.iconMd,
+                    color: scheme.onSurfaceVariant,
                   ),
-                ),
-                Switch(
-                  key: const ValueKey<String>(
-                    'auto_sub_detail_auto_update_switch',
+                  const SizedBox(width: Tokens.s8),
+                  Expanded(
+                    child: Text(
+                      s.autoSubDetailCheckOffline,
+                      key: const ValueKey<String>(
+                        'auto_sub_detail_offline_hint',
+                      ),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
                   ),
-                  value: subAutoUpdate,
-                  onChanged: scheduler.isBusy
-                      ? null
-                      : (bool v) => unawaited(_setAutoUpdate(v)),
-                ),
-              ],
+                  TextButton(
+                    key: const ValueKey<String>(
+                      'auto_sub_detail_go_network_btn',
+                    ),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: Tokens.s8,
+                      ),
+                      minimumSize: const Size(0, Tokens.touchMin),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (BuildContext _) => const NetworkControlPage(),
+                      ),
+                    ),
+                    child: Text(s.autoSubGoNetworkControl),
+                  ),
+                ],
+              ),
             ),
           ],
         ],
@@ -944,70 +998,107 @@ class _AutoSubscriptionDetailPageState
     );
   }
 
+  int _sceneCountFor(AggregatedRuleApp group) {
+    final id = _entry.id;
+    if (id == null) return 0;
+    var count = 0;
+    for (final source in group.allSources) {
+      if (source.packId == id) count += source.ruleApp.scenes.length;
+    }
+    return count;
+  }
+
   Widget _appsCard(BuildContext context, RstarStrings s) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final apps = widget.applicableApps;
+    final canOpen = !widget.fromAppDetail && widget.onOpenAppDetail != null;
     return AppCard(
       key: const ValueKey<String>('auto_sub_detail_apps_card'),
-      padding: const EdgeInsets.all(Tokens.s16),
+      padding: const EdgeInsets.symmetric(
+        horizontal: Tokens.s16,
+        vertical: Tokens.s12,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Text(s.autoSubDetailAppsSection, style: theme.textTheme.titleMedium),
-          const SizedBox(height: Tokens.s8),
+          const SizedBox(height: Tokens.s4),
           if (apps.isEmpty)
-            Text(
-              s.autoSubDetailNoApps,
-              key: const ValueKey<String>('auto_sub_detail_no_apps'),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: Tokens.s8),
+              child: Text(
+                s.autoSubDetailNoApps,
+                key: const ValueKey<String>('auto_sub_detail_no_apps'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
               ),
             )
           else
-            for (final group in apps)
+            for (var i = 0; i < apps.length; i++) ...<Widget>[
+              if (i > 0)
+                Divider(
+                  height: Tokens.borderWidth,
+                  thickness: Tokens.borderWidth,
+                  color: Tokens.hairlineOf(context),
+                ),
               Material(
                 type: MaterialType.transparency,
                 child: InkWell(
-                  key: ValueKey<String>('auto_sub_detail_app_${group.appKey}'),
-                  onTap: widget.fromAppDetail || widget.onOpenAppDetail == null
-                      ? null
-                      : () => unawaited(_openAppDetail(group)),
-                  borderRadius: Tokens.br8,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      minHeight: Tokens.touchTarget,
+                  key: ValueKey<String>(
+                    'auto_sub_detail_app_${apps[i].appKey}',
+                  ),
+                  onTap: canOpen
+                      ? () => unawaited(_openAppDetail(apps[i]))
+                      : null,
+                  borderRadius: Tokens.br12,
+                  child: GroupedListTile(
+                    icon: apps[i].builtinApp
+                        ? autoAppIcon(apps[i].appKey)
+                        : Icons.extension_outlined,
+                    title: _appName(apps[i], s),
+                    iconColor: scheme.primary,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 0,
+                      vertical: Tokens.s12,
                     ),
-                    child: Row(
-                      children: <Widget>[
-                        Icon(
-                          group.builtinApp
-                              ? autoAppIcon(group.appKey)
-                              : Icons.extension_outlined,
-                          size: Tokens.iconMd,
-                          color: scheme.primary,
-                        ),
-                        const SizedBox(width: Tokens.s8),
-                        Expanded(
-                          child: Text(
-                            _appName(group, s),
-                            style: theme.textTheme.bodyMedium,
-                          ),
-                        ),
-                        if (!widget.fromAppDetail &&
-                            widget.onOpenAppDetail != null)
-                          Icon(
-                            Icons.chevron_right,
-                            size: Tokens.iconMd,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                      ],
+                    trailing: Text(
+                      s.autoSubDetailSceneCount(_sceneCountFor(apps[i])),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
                     ),
+                    showChevron: canOpen,
                   ),
                 ),
               ),
+            ],
         ],
       ),
+    );
+  }
+
+  Widget _expandableRow(
+    BuildContext context, {
+    required IconData icon,
+    required String title,
+    required bool expanded,
+    required VoidCallback onTap,
+    Key? key,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    return GroupedListTile(
+      key: key,
+      icon: icon,
+      title: title,
+      padding: const EdgeInsets.symmetric(horizontal: 0, vertical: Tokens.s12),
+      trailing: Icon(
+        expanded ? Icons.expand_less : Icons.expand_more,
+        size: Tokens.iconMd,
+        color: scheme.onSurfaceVariant,
+      ),
+      onTap: onTap,
     );
   }
 
@@ -1030,10 +1121,22 @@ class _AutoSubscriptionDetailPageState
         _isValidOfficial &&
         widget.gateway is OfficialArchiveGateway &&
         _archives.isNotEmpty;
+    final lastError = state?.lastErrorCode.trim() ?? '';
+    final latestSourceHost = latest?.sourceHost ?? '';
+    final latestVisited = latest?.visitedHosts ?? const <String>[];
+    final corruptState = scheduler?.loadResult?.corrupt == true;
     final ok = DateTime.now();
+    final hairline = Divider(
+      height: Tokens.borderWidth,
+      thickness: Tokens.borderWidth,
+      color: Tokens.hairlineOf(context),
+    );
     return AppCard(
       key: const ValueKey<String>('auto_sub_detail_source_card'),
-      padding: const EdgeInsets.all(Tokens.s16),
+      padding: const EdgeInsets.symmetric(
+        horizontal: Tokens.s16,
+        vertical: Tokens.s12,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -1042,32 +1145,49 @@ class _AutoSubscriptionDetailPageState
             style: theme.textTheme.titleMedium,
           ),
           const SizedBox(height: Tokens.s8),
-          if (sourceLabel.isNotEmpty)
-            Text(
-              sourceLabel,
-              key: const ValueKey<String>('auto_sub_detail_source_summary'),
-              style: theme.textTheme.bodyMedium,
+          if (sourceLabel.isNotEmpty || redacted.isNotEmpty)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: <Widget>[
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      if (sourceLabel.isNotEmpty)
+                        Text(
+                          sourceLabel,
+                          key: const ValueKey<String>(
+                            'auto_sub_detail_source_summary',
+                          ),
+                          style: theme.textTheme.bodyMedium,
+                        ),
+                      if (redacted.isNotEmpty) ...<Widget>[
+                        if (sourceLabel.isNotEmpty)
+                          const SizedBox(height: Tokens.s4),
+                        Text(
+                          redacted,
+                          key: const ValueKey<String>(
+                            'auto_sub_detail_redacted_url',
+                          ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                if (redacted.isNotEmpty)
+                  IconButton(
+                    key: const ValueKey<String>('auto_sub_detail_copy_btn'),
+                    tooltip: s.autoSubCopyRedacted,
+                    onPressed: _copyRedacted,
+                    icon: const Icon(Icons.copy_outlined),
+                  ),
+              ],
             ),
-          if (redacted.isNotEmpty) ...<Widget>[
-            const SizedBox(height: Tokens.s4),
-            Text(
-              redacted,
-              key: const ValueKey<String>('auto_sub_detail_redacted_url'),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton(
-                key: const ValueKey<String>('auto_sub_detail_copy_btn'),
-                onPressed: _copyRedacted,
-                child: Text(s.autoSubCopyRedacted),
-              ),
-            ),
-          ],
           if (_entry.sourceKind == 'file' &&
               _entry.sourceFileName != null &&
               _entry.sourceFileName!.trim().isNotEmpty) ...<Widget>[
@@ -1085,10 +1205,9 @@ class _AutoSubscriptionDetailPageState
               InkWell(
                 key: const ValueKey<String>('auto_sub_detail_support_link'),
                 onTap: () => unawaited(_openSupportLink(supportUri)),
+                borderRadius: Tokens.br8,
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    minHeight: Tokens.touchTarget,
-                  ),
+                  constraints: const BoxConstraints(minHeight: Tokens.touchMin),
                   child: Align(
                     alignment: Alignment.centerLeft,
                     child: Text(
@@ -1110,12 +1229,21 @@ class _AutoSubscriptionDetailPageState
                 ),
               ),
           ],
-          if (_isValidOfficial) ...<Widget>[
+          if (_isConflictOfficial) ...<Widget>[
             const SizedBox(height: Tokens.s8),
+            Text(
+              s.autoSubConflictDeleteHint,
+              style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+            ),
+          ],
+          const SizedBox(height: Tokens.s8),
+          hairline,
+          if (_isValidOfficial) ...<Widget>[
             if (latest != null &&
                 latest.result == 'up_to_date' &&
                 latest.version != null &&
-                latest.version! < importedVersion)
+                latest.version! < importedVersion) ...<Widget>[
+              const SizedBox(height: Tokens.s8),
               Text(
                 s.rulesOfficialMirrorStaleNotice,
                 key: const ValueKey<String>('rules_official_stale_notice'),
@@ -1123,42 +1251,39 @@ class _AutoSubscriptionDetailPageState
                   color: scheme.onSurfaceVariant,
                 ),
               ),
+            ],
             if (latest != null &&
                 latest.result == 'restored' &&
                 (state?.subscriptionFor(kOfficialPackId).autoUpdate ?? true) ==
-                    false)
-              Padding(
-                padding: const EdgeInsets.only(top: Tokens.s4),
-                child: Text(
-                  s.rulesOfficialRestoredSuspendNote,
-                  key: const ValueKey<String>(
-                    'rules_official_restored_suspend_note',
-                  ),
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
+                    false) ...<Widget>[
+              const SizedBox(height: Tokens.s8),
+              Text(
+                s.rulesOfficialRestoredSuspendNote,
+                key: const ValueKey<String>(
+                  'rules_official_restored_suspend_note',
+                ),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
                 ),
               ),
-            Row(
-              children: <Widget>[
-                TextButton(
-                  key: const ValueKey<String>('auto_sub_detail_history_toggle'),
-                  onPressed: () =>
-                      setState(() => _historyExpanded = !_historyExpanded),
-                  child: Text(s.autoSubDetailHistoryToggle),
-                ),
-                Icon(
-                  _historyExpanded ? Icons.expand_less : Icons.expand_more,
-                  size: Tokens.iconSm,
-                ),
-              ],
+            ],
+            _expandableRow(
+              context,
+              icon: Icons.history,
+              title: s.autoSubDetailHistoryToggle,
+              expanded: _historyExpanded,
+              onTap: () => setState(() => _historyExpanded = !_historyExpanded),
+              key: const ValueKey<String>('auto_sub_detail_history_toggle'),
             ),
             if (_historyExpanded) ...<Widget>[
               if (history.isEmpty)
-                Text(
-                  s.rulesOfficialHistoryEmpty,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
+                Padding(
+                  padding: const EdgeInsets.only(bottom: Tokens.s8),
+                  child: Text(
+                    s.rulesOfficialHistoryEmpty,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
                 )
               else
@@ -1176,21 +1301,15 @@ class _AutoSubscriptionDetailPageState
                   ),
             ],
             if (canArchives) ...<Widget>[
-              Row(
-                children: <Widget>[
-                  TextButton(
-                    key: const ValueKey<String>(
-                      'auto_sub_detail_archives_toggle',
-                    ),
-                    onPressed: () =>
-                        setState(() => _archivesExpanded = !_archivesExpanded),
-                    child: Text(s.autoSubDetailArchivesToggle),
-                  ),
-                  Icon(
-                    _archivesExpanded ? Icons.expand_less : Icons.expand_more,
-                    size: Tokens.iconSm,
-                  ),
-                ],
+              hairline,
+              _expandableRow(
+                context,
+                icon: Icons.inventory_2_outlined,
+                title: s.autoSubDetailArchivesToggle,
+                expanded: _archivesExpanded,
+                onTap: () =>
+                    setState(() => _archivesExpanded = !_archivesExpanded),
+                key: const ValueKey<String>('auto_sub_detail_archives_toggle'),
               ),
               if (_archivesExpanded)
                 for (final archive in _archives)
@@ -1254,13 +1373,78 @@ class _AutoSubscriptionDetailPageState
                     ),
                   ),
             ],
-          ],
-          if (_isConflictOfficial) ...<Widget>[
-            const SizedBox(height: Tokens.s8),
-            Text(
-              s.autoSubConflictDeleteHint,
-              style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+            hairline,
+            _expandableRow(
+              context,
+              icon: Icons.privacy_tip_outlined,
+              title: _privacyExpanded
+                  ? s.rulesOfficialDetailsHide
+                  : s.rulesOfficialDetailsToggle,
+              expanded: _privacyExpanded,
+              onTap: () => setState(() => _privacyExpanded = !_privacyExpanded),
+              key: const ValueKey<String>('rules_official_details_toggle'),
             ),
+            if (_privacyExpanded) ...<Widget>[
+              const SizedBox(height: Tokens.s4),
+              ...rulesPrivacyDetailsChildren(s),
+              const SizedBox(height: Tokens.s8),
+              Text(
+                s.rulesOfficialDiagnosticsTitle,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              if (lastError.isNotEmpty)
+                Text(
+                  s.rulesOfficialDiagnosticsErrorCode(lastError),
+                  key: const ValueKey<String>('rules_official_diag_error_code'),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              if (latest != null &&
+                  latest.errorCode.isNotEmpty &&
+                  latest.errorCode != lastError)
+                Text(
+                  s.rulesOfficialDiagnosticsErrorCode(latest.errorCode),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              if (latestSourceHost.isNotEmpty)
+                Text(
+                  s.rulesOfficialDiagnosticsSourceHost(latestSourceHost),
+                  key: const ValueKey<String>(
+                    'rules_official_diag_source_host',
+                  ),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              if (latestVisited.isNotEmpty)
+                Text(
+                  s.rulesOfficialDiagnosticsVisitedHosts(
+                    latestVisited.join(', '),
+                  ),
+                  key: const ValueKey<String>(
+                    'rules_official_diag_visited_hosts',
+                  ),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              const SizedBox(height: Tokens.s8),
+            ],
+            if (corruptState) ...<Widget>[
+              const SizedBox(height: Tokens.s4),
+              Text(
+                s.rulesStateCorruptNotice,
+                key: const ValueKey<String>('rules_official_corrupt_notice'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
           ],
         ],
       ),

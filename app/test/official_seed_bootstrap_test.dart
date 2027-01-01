@@ -540,19 +540,20 @@ void main() {
       expect(h2.gateway.entries.single.enabled, isFalse);
       expect(h2.gateway.importBytes, hasLength(1));
 
-      // 撤回同意
+      // 旧 withdrawn 状态不影响种子安装与幂等。
       final h3 = _seedHarness();
       addTearDown(h3.dispose);
-      final agreed = RulesUpdateState.defaults().withConsentAgreed(
-        1000,
-        kRulesFeedConsentVersion,
-      );
-      await h3.saveState(agreed);
+      final legacy = RulesUpdateState.defaults()
+        ..consentVersion = kRulesFeedConsentVersion
+        ..consentDecision = 'withdrawn'
+        ..consentDecidedAtMs = 1000
+        ..consentGeneration = 2
+        ..consentWithdrawnAtMs = 1000;
+      await h3.saveState(legacy);
       expect(
         (await h3.scheduler.ensureOfficialSeedInstalled()).outcome,
         OfficialSeedBootstrapOutcome.installed,
       );
-      await h3.scheduler.withdrawConsent();
       expect(
         (await h3.scheduler.ensureOfficialSeedInstalled()).outcome,
         OfficialSeedBootstrapOutcome.alreadyDone,
@@ -733,42 +734,11 @@ void main() {
       expect(h.gateway.deletedIds, <String>[kOfficialPackId]);
     });
 
-    test(
-      '导入中 withdraw/setAutoUpdate/setSubscriptionAutoUpdate 保留最新状态',
-      () async {
-        final h = _seedHarness();
-        addTearDown(h.dispose);
-        final initial = RulesUpdateState.defaults();
-        await h.saveState(initial);
-        final entered = Completer<void>();
-        final release = Completer<void>();
-        h.gateway.onImport = (List<int> _) async {
-          entered.complete();
-          await release.future;
-        };
-        final future = h.scheduler.ensureOfficialSeedInstalled();
-        await entered.future;
-        await h.scheduler.withdrawConsent();
-        await h.scheduler.setAutoUpdate(false);
-        await h.scheduler.setSubscriptionAutoUpdate(kOfficialPackId, false);
-        release.complete();
-        final result = await future;
-        expect(result.outcome, OfficialSeedBootstrapOutcome.installed);
-        final state = await h.loadState();
-        expect(state.consentDecision, 'withdrawn');
-        expect(state.consentGeneration, 1);
-        expect(state.autoUpdate, isFalse);
-        expect(state.subscriptionFor(kOfficialPackId).autoUpdate, isFalse);
-        expect(state.official.seedBootstrapDone, isTrue);
-        expect(state.official.installed, isTrue);
-        expect(state.official.importedVersion, kOfficialSeedVersion);
-      },
-    );
-
-    test('导入中 acceptConsent 保留同意不丢', () async {
+    test('导入中 setSubscriptionAutoUpdate 保留最新状态', () async {
       final h = _seedHarness();
       addTearDown(h.dispose);
-      await h.saveState(RulesUpdateState.defaults());
+      final initial = RulesUpdateState.defaults();
+      await h.saveState(initial);
       final entered = Completer<void>();
       final release = Completer<void>();
       h.gateway.onImport = (List<int> _) async {
@@ -777,15 +747,15 @@ void main() {
       };
       final future = h.scheduler.ensureOfficialSeedInstalled();
       await entered.future;
-      await h.scheduler.acceptConsent(triggerImport: false);
+      await h.scheduler.setSubscriptionAutoUpdate(kOfficialPackId, false);
       release.complete();
-      await future;
+      final result = await future;
+      expect(result.outcome, OfficialSeedBootstrapOutcome.installed);
       final state = await h.loadState();
-      expect(state.consentDecision, 'agreed');
-      expect(state.consentGeneration, 1);
+      expect(state.subscriptionFor(kOfficialPackId).autoUpdate, isFalse);
       expect(state.official.seedBootstrapDone, isTrue);
       expect(state.official.installed, isTrue);
-      expect(state.official.firstImportPending, isFalse);
+      expect(state.official.importedVersion, kOfficialSeedVersion);
     });
   });
 
@@ -793,10 +763,12 @@ void main() {
     test('其它操作占用时：种子返回 busy、runDue 0、checkOfficial busy，不写状态', () async {
       final gateway = GatedArchiveGateway();
       final store = _MemStore(
-        RulesUpdateState.defaults().withConsentAgreed(
-          1000,
-          kRulesFeedConsentVersion,
-        ),
+        RulesUpdateState.defaults()
+          ..consentVersion = kRulesFeedConsentVersion
+          ..consentDecision = 'agreed'
+          ..consentDecidedAtMs = 1000
+          ..consentGeneration = 1
+          ..official.firstImportPending = true,
       );
       final fetcher = sched.FakeFetcher();
       final scheduler = RulesFeedScheduler(
@@ -841,23 +813,20 @@ void main() {
       expect(state.official.importedVersion, 4);
     });
 
-    test('种子 storageError 不误报 busy：checkOfficial 继续既有 preflight', () async {
+    test('种子 storageError 不误报 busy：checkOfficial 继续既有网络检查路径', () async {
       final h = _seedHarness();
       addTearDown(h.dispose);
-      await h.saveState(
-        RulesUpdateState.defaults().withConsentDeclined(
-          1000,
-          kRulesFeedConsentVersion,
-        ),
-      );
+      await h.saveState(RulesUpdateState.defaults());
       h.gateway.listError = const AutoSubException('storage_error');
       final result = await h.scheduler.checkOfficial();
-      expect(result.outcome, 'not_agreed');
       expect(result.outcome, isNot('busy'));
-      expect(h.fetcher.urls, isEmpty);
+      expect(result.outcome, 'failed');
+      expect(result.errorCode, 'official_mirrors_unreachable');
+      expect(h.fetcher.urls, kOfficialFeedUrls);
       expect((await h.loadState()).official.seedBootstrapDone, isFalse);
+      final before = h.fetcher.urls.length;
       expect(await h.scheduler.runDue(), 0);
-      expect(h.fetcher.urls, isEmpty);
+      expect(h.fetcher.urls.length, before);
     });
 
     test('种子成功后 checkOfficial 同次流程：远端更高版本更新、归档由既有 replace 负责', () async {
@@ -900,37 +869,51 @@ void main() {
       expect(h.fetcher.urls.length, before);
     });
 
-    test('runDue：离线/未同意、拒绝、撤回、总开关关、autoUpdate 关、退避/近期成功 → 0 请求', () async {
-      // 未同意 + 离线
+    test('runDue：旧拒绝/撤回不阻塞；总开关关、每订阅 autoUpdate 关、退避/近期成功 → 0 请求', () async {
+      // 总开关关闭
       final h1 = _seedHarness();
       addTearDown(h1.dispose);
       await h1.saveState(RulesUpdateState.defaults());
+      NetworkGate.instance.overrideForTest(enabled: false);
       expect(await h1.scheduler.runDue(), 0);
       expect(h1.fetcher.urls, isEmpty);
       expect((await h1.loadState()).official.installed, isTrue); // 种子仍安装
+      NetworkGate.instance.overrideForTest(enabled: true);
 
-      // 拒绝
+      // 旧 declined 状态不阻塞：种子刚装后按每订阅 autoUpdate 立即检查官方。
       final h2 = _seedHarness();
       addTearDown(h2.dispose);
       await h2.saveState(
-        RulesUpdateState.defaults().withConsentDeclined(
-          1000,
-          kRulesFeedConsentVersion,
-        ),
+        RulesUpdateState.defaults()
+          ..consentVersion = kRulesFeedConsentVersion
+          ..consentDecision = 'declined'
+          ..consentDecidedAtMs = 1000,
       );
-      expect(await h2.scheduler.runDue(), 0);
-      expect(h2.fetcher.urls, isEmpty);
+      expect(await h2.scheduler.runDue(), 1);
+      expect(h2.fetcher.urls, kOfficialFeedUrls);
+      final declinedAfter = await h2.loadState();
+      expect(declinedAfter.consentDecision, 'declined');
+      expect(declinedAfter.consentDecidedAtMs, 1000);
+      expect(declinedAfter.official.importedVersion, kOfficialSeedVersion);
+      expect(declinedAfter.failureCount, 1);
 
-      // 撤回
+      // 旧 withdrawn 状态不阻塞：同样触发官方检查且不改写旧记录。
       final h3 = _seedHarness();
       addTearDown(h3.dispose);
       await h3.saveState(
         RulesUpdateState.defaults()
-            .withConsentAgreed(1000, kRulesFeedConsentVersion)
-            .withConsentWithdrawn(2000),
+          ..consentVersion = kRulesFeedConsentVersion
+          ..consentDecision = 'withdrawn'
+          ..consentDecidedAtMs = 2000
+          ..consentWithdrawnAtMs = 2000
+          ..consentGeneration = 2,
       );
-      expect(await h3.scheduler.runDue(), 0);
-      expect(h3.fetcher.urls, isEmpty);
+      expect(await h3.scheduler.runDue(), 1);
+      expect(h3.fetcher.urls, kOfficialFeedUrls);
+      final withdrawnAfter = await h3.loadState();
+      expect(withdrawnAfter.consentDecision, 'withdrawn');
+      expect(withdrawnAfter.consentGeneration, 2);
+      expect(withdrawnAfter.official.importedVersion, kOfficialSeedVersion);
 
       // 总开关关闭
       final h4 = _seedHarness();
@@ -941,7 +924,7 @@ void main() {
       expect(await h4.scheduler.runDue(), 0);
       expect(h4.fetcher.urls, isEmpty);
 
-      // autoUpdate 关
+      // 每订阅 autoUpdate 关
       NetworkGate.instance.overrideForTest(enabled: true);
       final h5 = _seedHarness();
       addTearDown(h5.dispose);
@@ -950,6 +933,7 @@ void main() {
         officialInstalled: true,
         officialVersion: 3,
         autoUpdate: false,
+        officialAutoUpdate: false,
       );
       await sched.seedOfficial(h5, version: 3);
       expect(await h5.scheduler.runDue(), 0);
@@ -1012,12 +996,11 @@ void main() {
       expect(st2.official.updateHistory.last.result, 'up_to_date');
     });
 
-    test('acceptConsent(triggerImport:true)：离线尝试 4 镜像失败但本地种子已装', () async {
+    test('runDue 在线：默认状态无需同意字段，装种子并按到期检查 4 镜像', () async {
       final h = _seedHarness();
       addTearDown(h.dispose);
       await h.saveState(RulesUpdateState.defaults());
-      final state = await h.scheduler.acceptConsent(triggerImport: true);
-      expect(state.consentDecision, 'agreed');
+      expect(await h.scheduler.runDue(), 1);
       expect(h.fetcher.urls, kOfficialFeedUrls);
       expect(h.gateway.importBytes, hasLength(1)); // 种子
       final after = await h.loadState();
@@ -1028,7 +1011,7 @@ void main() {
       expect(after.official.updateHistory.last.result, 'failed');
     });
 
-    test('acceptConsent 忽略 autoUpdate/退避：在线立即拉取并前进', () async {
+    test('手动检查忽略旧全局 autoUpdate/退避：在线立即拉取并前进', () async {
       final h = _seedHarness();
       addTearDown(h.dispose);
       final initial = RulesUpdateState.defaults();
@@ -1041,8 +1024,8 @@ void main() {
       await h.saveState(initial);
       await sched.seedOfficial(h, version: 3);
       h.allMirrors(sched.officialPackBytes(4));
-      final result = await h.scheduler.acceptConsent(triggerImport: true);
-      expect(result.consentDecision, 'agreed');
+      final result = await h.scheduler.checkOfficial(manual: true);
+      expect(result.outcome, 'updated');
       expect(h.fetcher.urls, kOfficialFeedUrls);
       expect(h.gateway.replaceBytes, hasLength(1));
       final state = await h.loadState();

@@ -16,6 +16,7 @@ import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/fx/fx_service.dart';
 import 'package:rstar_flutter/src/network_gate.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_feed_defaults.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_rules_fetch.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_subscription_gateway.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_subscription_models.dart';
 import 'package:rstar_flutter/src/pages/auto/official_seed_bootstrap.dart';
@@ -419,13 +420,14 @@ void main() {
   });
 
   group('规则联网启动/恢复生命周期', () {
-    testWidgets('启动同意后自动拉取导入官方订阅；只问一次', (tester) async {
+    testWidgets('总开关开：启动自动装种子并拉取官方订阅，无需同意；再次启动不重复', (tester) async {
       NetworkGate.instance.overrideForTest(enabled: true);
-      final store = _MemoryRulesStore();
+      final store = _MemoryRulesStore(
+        RulesUpdateState.defaults()..official.firstImportPending = true,
+      );
       final h = sched.Harness(storeOverride: store);
       addTearDown(h.dispose);
       h.allMirrors(sched.officialPackBytes(2));
-      var consentCalls = 0;
       late BuildContext ctx;
       await tester.pumpWidget(
         _host(
@@ -437,324 +439,23 @@ void main() {
           ),
         ),
       );
-      await runRulesFeedLifecycleFlow(
-        context: ctx,
-        scheduler: h.scheduler,
-        showConsent: (BuildContext _) async {
-          consentCalls++;
-          return true;
-        },
-      );
-      expect(consentCalls, 1);
+      await runRulesFeedLifecycleFlow(context: ctx, scheduler: h.scheduler);
       expect(h.fetcher.urls, kOfficialFeedUrls);
       expect(h.gateway.importBytes, hasLength(1));
       expect(h.gateway.importSourceUrls.single, officialUrl);
-      expect(store.state.consentDecision, 'agreed');
-      expect(store.state.consentGeneration, 1);
+      expect(store.state.consentDecision, 'none');
       expect(store.state.official.installed, isTrue);
       expect(store.state.official.importedVersion, 2);
+      expect(store.state.subscriptionFor(kOfficialPackId).autoUpdate, isTrue);
 
-      // 再次启动不重复弹窗、不重复导入（官方已完成且未到期）。
+      // 再次启动不重复导入（官方已完成且未到期）。
       final urlsBefore = h.fetcher.urls.length;
-      await runRulesFeedLifecycleFlow(
-        context: ctx,
-        scheduler: h.scheduler,
-        showConsent: (BuildContext _) async {
-          consentCalls++;
-          return false;
-        },
-      );
-      expect(consentCalls, 1);
+      await runRulesFeedLifecycleFlow(context: ctx, scheduler: h.scheduler);
       expect(h.fetcher.urls.length, urlsBefore);
       expect(h.gateway.importBytes, hasLength(1));
     });
 
-    testWidgets('拒绝记录当前版本；重启不重复弹窗且零网络', (tester) async {
-      NetworkGate.instance.overrideForTest(enabled: true);
-      final store = _MemoryRulesStore();
-      final h = sched.Harness(storeOverride: store);
-      addTearDown(h.dispose);
-      var consentCalls = 0;
-      late BuildContext ctx;
-      await tester.pumpWidget(
-        _host(
-          Builder(
-            builder: (BuildContext context) {
-              ctx = context;
-              return const SizedBox.shrink();
-            },
-          ),
-        ),
-      );
-      await runRulesFeedLifecycleFlow(
-        context: ctx,
-        scheduler: h.scheduler,
-        showConsent: (BuildContext _) async {
-          consentCalls++;
-          return false;
-        },
-      );
-      expect(consentCalls, 1);
-      expect(h.fetcher.urls, isEmpty);
-      expect(store.state.consentDecision, 'declined');
-      expect(store.state.consentVersion, kRulesFeedConsentVersion);
-      expect(store.state.consentGeneration, 0);
-
-      await runRulesFeedLifecycleFlow(
-        context: ctx,
-        scheduler: h.scheduler,
-        showConsent: (BuildContext _) async {
-          consentCalls++;
-          return true;
-        },
-      );
-      expect(consentCalls, 1);
-      expect(h.fetcher.urls, isEmpty);
-      expect(h.gateway.importBytes, isEmpty);
-    });
-
-    testWidgets('总开关关闭：不弹窗、不请求、不写状态/不推进退避', (tester) async {
-      final store = _MemoryRulesStore();
-      final h = sched.Harness(storeOverride: store);
-      addTearDown(h.dispose);
-      late BuildContext ctx;
-      await tester.pumpWidget(
-        _host(
-          Builder(
-            builder: (BuildContext context) {
-              ctx = context;
-              return const SizedBox.shrink();
-            },
-          ),
-        ),
-      );
-      await runRulesFeedLifecycleFlow(
-        context: ctx,
-        scheduler: h.scheduler,
-        isNetworkEnabled: () => false,
-        showConsent: (BuildContext _) async => throw StateError('总开关关闭不应弹同意'),
-      );
-      expect(h.fetcher.urls, isEmpty);
-      expect(store.state.consentDecision, 'none');
-      expect(store.state.consentVersion, 0);
-      expect(store.state.lastAttemptMs, 0);
-
-      // 已同意且到期但总开关关闭：不跑调度、不写失败/重试。
-      final agreed = RulesUpdateState.defaults().withConsentAgreed(
-        1000,
-        kRulesFeedConsentVersion,
-      );
-      agreed.official.installed = true;
-      agreed.official.importedVersion = 1;
-      agreed.official.firstImportPending = false;
-      await store.save(agreed);
-      h.gateway.entries.add(
-        sched.entryOf(
-          fileKey: 'third-key',
-          id: 'example.pack',
-          sourceUrl: 'https://example.com/rules.json',
-          version: 1,
-        ),
-      );
-      await runRulesFeedLifecycleFlow(
-        context: ctx,
-        scheduler: h.scheduler,
-        isResume: true,
-        isNetworkEnabled: () => false,
-        showConsent: (BuildContext _) async => throw StateError('总开关关闭不应弹同意'),
-      );
-      expect(h.gateway.updatedEntries, isEmpty);
-      expect(store.state.subscriptionFor('example.pack').lastAttemptMs, 0);
-      expect(store.state.subscriptionFor('example.pack').failureCount, 0);
-    });
-
-    testWidgets('已撤回不自动弹窗/不联网；版本升级已同意旧版需重新确认', (tester) async {
-      NetworkGate.instance.overrideForTest(enabled: true);
-      final agreed = RulesUpdateState.defaults().withConsentAgreed(
-        1000,
-        kRulesFeedConsentVersion,
-      );
-      agreed.official.installed = true;
-      agreed.official.importedVersion = 3;
-      agreed.official.firstImportPending = false;
-      final withdrawn = agreed.withConsentWithdrawn(2000);
-      final store = _MemoryRulesStore(withdrawn);
-      final h = sched.Harness(storeOverride: store);
-      addTearDown(h.dispose);
-      late BuildContext ctx;
-      await tester.pumpWidget(
-        _host(
-          Builder(
-            builder: (BuildContext context) {
-              ctx = context;
-              return const SizedBox.shrink();
-            },
-          ),
-        ),
-      );
-      await runRulesFeedLifecycleFlow(
-        context: ctx,
-        scheduler: h.scheduler,
-        showConsent: (BuildContext _) async => throw StateError('已撤回不应自动弹窗'),
-      );
-      expect(h.fetcher.urls, isEmpty);
-      expect(store.state.consentDecision, 'withdrawn');
-      expect(store.state.consentGeneration, 2);
-
-      // 旧版本同意（consentVersion=0 < 当前 1）需重新确认一次。
-      final old = RulesUpdateState.defaults().withConsentAgreed(500, 0);
-      old.official.installed = true;
-      old.official.importedVersion = 3;
-      final store2 = _MemoryRulesStore(old);
-      final h2 = sched.Harness(storeOverride: store2);
-      addTearDown(h2.dispose);
-      var calls = 0;
-      await runRulesFeedLifecycleFlow(
-        context: ctx,
-        scheduler: h2.scheduler,
-        showConsent: (BuildContext _) async {
-          calls++;
-          return false;
-        },
-      );
-      expect(calls, 1);
-      expect(h2.fetcher.urls, isEmpty);
-      expect(store2.state.consentDecision, 'declined');
-      expect(store2.state.consentVersion, kRulesFeedConsentVersion);
-    });
-
-    testWidgets('恢复时 runDue 处理到期第三方自动更新；不弹同意', (tester) async {
-      NetworkGate.instance.overrideForTest(enabled: true);
-      final store = _MemoryRulesStore();
-      final h = sched.Harness(storeOverride: store);
-      addTearDown(h.dispose);
-      final state = RulesUpdateState.defaults().withConsentAgreed(
-        h.now,
-        kRulesFeedConsentVersion,
-      );
-      state.official.installed = true;
-      state.official.importedVersion = 3;
-      state.official.firstImportPending = false;
-      state.official.lastSuccessMs = h.now;
-      state.lastAttemptMs = h.now;
-      state.lastSuccessMs = h.now;
-      state.subscriptions[kOfficialPackId] = const SubscriptionUpdateState(
-        autoUpdate: false,
-      );
-      await h.saveState(state);
-      h.gateway.entries.add(
-        sched.entryOf(
-          fileKey: 'third-key',
-          id: 'example.pack',
-          sourceUrl: 'https://example.com/rules.json',
-          version: 1,
-        ),
-      );
-      late BuildContext ctx;
-      await tester.pumpWidget(
-        _host(
-          Builder(
-            builder: (BuildContext context) {
-              ctx = context;
-              return const SizedBox.shrink();
-            },
-          ),
-        ),
-      );
-      await runRulesFeedLifecycleFlow(
-        context: ctx,
-        scheduler: h.scheduler,
-        isResume: true,
-        showConsent: (BuildContext _) async => throw StateError('已同意不应自动弹窗'),
-      );
-      expect(h.gateway.updatedEntries, hasLength(1));
-      expect(h.fetcher.urls, isEmpty);
-      final after = await h.loadState();
-      expect(after.subscriptionFor('example.pack').lastSuccessMs, h.now);
-    });
-
-    testWidgets('P1-1: resumed 并发调用单飞防重，不会叠弹同意框', (tester) async {
-      NetworkGate.instance.overrideForTest(enabled: true);
-      final store = _MemoryRulesStore();
-      final h = sched.Harness(storeOverride: store);
-      addTearDown(h.dispose);
-      h.allMirrors(sched.officialPackBytes(2));
-      late BuildContext ctx;
-      await tester.pumpWidget(
-        _host(
-          Builder(
-            builder: (BuildContext context) {
-              ctx = context;
-              return const SizedBox.shrink();
-            },
-          ),
-        ),
-      );
-      final dialogGate = Completer<bool>();
-      var consentCalls = 0;
-      final first = runRulesFeedLifecycleFlow(
-        context: ctx,
-        scheduler: h.scheduler,
-        isResume: false,
-        showConsent: (BuildContext _) {
-          consentCalls++;
-          return dialogGate.future;
-        },
-      );
-      await tester.pump();
-      // 弹窗等待期间回前台触发 resumed：必须复用在途流，不再弹第二个框。
-      final second = runRulesFeedLifecycleFlow(
-        context: ctx,
-        scheduler: h.scheduler,
-        isResume: true,
-        showConsent: (BuildContext _) async {
-          consentCalls++;
-          return false;
-        },
-      );
-      await tester.pump();
-      expect(consentCalls, 1);
-      dialogGate.complete(true);
-      await Future.wait(<Future<void>>[first, second]);
-      expect(consentCalls, 1);
-      expect(store.state.consentDecision, 'agreed');
-      expect(store.state.consentVersion, kRulesFeedConsentVersion);
-    });
-
-    testWidgets('P1-1: 弹窗等待期间已同意，返回 false 不得覆写为 declined', (tester) async {
-      NetworkGate.instance.overrideForTest(enabled: true);
-      final store = _MemoryRulesStore();
-      final h = sched.Harness(storeOverride: store);
-      addTearDown(h.dispose);
-      late BuildContext ctx;
-      await tester.pumpWidget(
-        _host(
-          Builder(
-            builder: (BuildContext context) {
-              ctx = context;
-              return const SizedBox.shrink();
-            },
-          ),
-        ),
-      );
-      final dialogGate = Completer<bool>();
-      final flow = runRulesFeedLifecycleFlow(
-        context: ctx,
-        scheduler: h.scheduler,
-        showConsent: (BuildContext _) => dialogGate.future,
-      );
-      await tester.pump();
-      // 模拟用户已从其他入口同意。
-      await h.scheduler.acceptConsent(triggerImport: false);
-      expect(store.state.consentDecision, 'agreed');
-      // 旧弹窗返回「暂不同意」，不得覆写已同意状态。
-      dialogGate.complete(false);
-      await flow;
-      expect(store.state.consentDecision, 'agreed');
-      expect(store.state.consentVersion, kRulesFeedConsentVersion);
-    });
-
-    testWidgets('总开关关闭仍先安装本地种子（零网络/不写 consent）', (tester) async {
+    testWidgets('总开关关闭：仍先装本地种子，零请求且不写状态/不推进退避', (tester) async {
       final store = _MemoryRulesStore();
       final h = sched.Harness(
         storeOverride: store,
@@ -776,24 +477,72 @@ void main() {
         context: ctx,
         scheduler: h.scheduler,
         isNetworkEnabled: () => false,
-        showConsent: (BuildContext _) async => throw StateError('总开关关闭不应弹同意'),
       );
       expect(store.state.official.seedBootstrapDone, isTrue);
       expect(store.state.official.installed, isTrue);
       expect(store.state.official.importedVersion, kOfficialSeedVersion);
       expect(store.state.consentDecision, 'none');
-      expect(store.state.consentVersion, 0);
+      expect(store.state.lastAttemptMs, 0);
       expect(h.fetcher.urls, isEmpty);
+
+      // 已有到期订阅但总开关关闭：不跑调度、不写失败/重试。
+      final state = RulesUpdateState.defaults();
+      state.official.installed = true;
+      state.official.importedVersion = 1;
+      state.official.firstImportPending = false;
+      state.official.seedBootstrapDone = true;
+      await store.save(state);
+      h.gateway.entries.add(
+        sched.entryOf(
+          fileKey: 'third-key',
+          id: 'example.pack',
+          sourceUrl: 'https://example.com/rules.json',
+          version: 1,
+        ),
+      );
+      await runRulesFeedLifecycleFlow(
+        context: ctx,
+        scheduler: h.scheduler,
+        isResume: true,
+        isNetworkEnabled: () => false,
+      );
+      expect(h.gateway.updatedEntries, isEmpty);
+      expect(h.fetcher.urls, isEmpty);
+      expect(store.state.subscriptionFor('example.pack').lastAttemptMs, 0);
+      expect(store.state.subscriptionFor('example.pack').failureCount, 0);
     });
 
-    testWidgets('启动提示之后才弹 consent：本地种子已先装好', (tester) async {
+    testWidgets('旧 withdrawn/全局 autoUpdate:false 不阻塞：恢复时仍按每订阅自动更新拉取', (
+      tester,
+    ) async {
       NetworkGate.instance.overrideForTest(enabled: true);
       final store = _MemoryRulesStore();
-      final h = sched.Harness(
-        storeOverride: store,
-        seedBootstrap: seedtest.syntheticSeedBootstrap(),
-      );
+      final h = sched.Harness(storeOverride: store);
       addTearDown(h.dispose);
+      final old = RulesUpdateState.defaults()
+        ..consentDecision = 'withdrawn'
+        ..consentGeneration = 2
+        ..autoUpdate = false;
+      old.official.installed = true;
+      old.official.importedVersion = 3;
+      old.official.firstImportPending = false;
+      old.official.seedBootstrapDone = true;
+      old.lastAttemptMs = h.now - 2 * kRulesFeedPeriodMs;
+      old.lastSuccessMs = h.now - 2 * kRulesFeedPeriodMs;
+      old.subscriptions[kOfficialPackId] = const SubscriptionUpdateState(
+        autoUpdate: true,
+      );
+      await h.saveState(old);
+      h.allMirrors(sched.officialPackBytes(4));
+      h.gateway.entries.add(sched.entryOf(version: 3));
+      h.gateway.entries.add(
+        sched.entryOf(
+          fileKey: 'third-key',
+          id: 'example.pack',
+          sourceUrl: 'https://example.com/rules.json',
+          version: 1,
+        ),
+      );
       late BuildContext ctx;
       await tester.pumpWidget(
         _host(
@@ -805,28 +554,66 @@ void main() {
           ),
         ),
       );
-      var consentCalls = 0;
-      var seedReadyAtConsent = false;
       await runRulesFeedLifecycleFlow(
         context: ctx,
         scheduler: h.scheduler,
-        showConsent: (BuildContext _) async {
-          consentCalls++;
-          seedReadyAtConsent =
-              store.state.official.seedBootstrapDone &&
-              store.state.official.installed;
-          return false;
-        },
+        isResume: true,
       );
-      expect(consentCalls, 1);
-      expect(seedReadyAtConsent, isTrue);
-      expect(store.state.consentDecision, 'declined');
-      expect(store.state.official.seedBootstrapDone, isTrue);
-      expect(store.state.official.importedVersion, kOfficialSeedVersion);
-      expect(h.fetcher.urls, isEmpty);
+      expect(h.gateway.replaceBytes, hasLength(1));
+      expect(h.gateway.updatedEntries, hasLength(1));
+      final after = await h.loadState();
+      expect(after.official.importedVersion, 4);
+      expect(after.subscriptionFor('example.pack').lastSuccessMs, h.now);
+      expect(after.consentDecision, 'withdrawn');
     });
 
-    testWidgets('种子异常不中断同意流程；标记保持 false', (tester) async {
+    testWidgets('P1-1: resumed 并发调用单飞防重，不叠发官方请求', (tester) async {
+      NetworkGate.instance.overrideForTest(enabled: true);
+      final store = _MemoryRulesStore(
+        RulesUpdateState.defaults()..official.firstImportPending = true,
+      );
+      final h = sched.Harness(storeOverride: store);
+      addTearDown(h.dispose);
+      final fetchGate = Completer<FetchedBytes>();
+      var fetchCalls = 0;
+      h.fetcher.onFetch = (String url) {
+        fetchCalls++;
+        return fetchGate.future;
+      };
+      late BuildContext ctx;
+      await tester.pumpWidget(
+        _host(
+          Builder(
+            builder: (BuildContext context) {
+              ctx = context;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      final first = runRulesFeedLifecycleFlow(
+        context: ctx,
+        scheduler: h.scheduler,
+      );
+      await tester.pump();
+      // 官方拉取等待期间回前台触发 resumed：必须复用在途流，不再叠发请求。
+      final second = runRulesFeedLifecycleFlow(
+        context: ctx,
+        scheduler: h.scheduler,
+        isResume: true,
+      );
+      await tester.pump();
+      expect(fetchCalls, 1);
+      fetchGate.complete(
+        FetchedBytes(status: 200, bytes: sched.officialPackBytes(2)),
+      );
+      await Future.wait(<Future<void>>[first, second]);
+      expect(h.fetcher.urls, kOfficialFeedUrls);
+      expect(h.gateway.importBytes, hasLength(1));
+      expect(store.state.official.installed, isTrue);
+    });
+
+    testWidgets('种子异常不阻塞启动流程；标记保持 false', (tester) async {
       NetworkGate.instance.overrideForTest(enabled: true);
       final store = _MemoryRulesStore();
       final h = sched.Harness(
@@ -845,13 +632,7 @@ void main() {
           ),
         ),
       );
-      await runRulesFeedLifecycleFlow(
-        context: ctx,
-        scheduler: h.scheduler,
-        showConsent: (BuildContext _) async => true,
-      );
-      expect(store.state.consentDecision, 'agreed');
-      expect(store.state.consentGeneration, 1);
+      await runRulesFeedLifecycleFlow(context: ctx, scheduler: h.scheduler);
       expect(store.state.official.seedBootstrapDone, isFalse);
       expect(store.state.official.installed, isFalse);
       expect(h.fetcher.urls, isEmpty);
@@ -860,12 +641,7 @@ void main() {
     testWidgets('种子 busy 不中断启动流程：runDue 0 请求且不写状态', (tester) async {
       NetworkGate.instance.overrideForTest(enabled: true);
       final gateway = _GatedArchiveGateway();
-      final store = _MemoryRulesStore(
-        RulesUpdateState.defaults().withConsentDeclined(
-          1000,
-          kRulesFeedConsentVersion,
-        ),
-      );
+      final store = _MemoryRulesStore();
       final fetcher = sched.FakeFetcher();
       final scheduler = RulesFeedScheduler(
         gateway: gateway,
@@ -890,55 +666,14 @@ void main() {
         version: 2,
       );
       await gateway.entered.future;
-      await runRulesFeedLifecycleFlow(
-        context: ctx,
-        scheduler: scheduler,
-        showConsent: (BuildContext _) async => throw StateError('已拒绝不应自动弹窗'),
-      );
-      expect(store.state.consentDecision, 'declined');
-      expect(store.state.consentGeneration, 0);
+      await runRulesFeedLifecycleFlow(context: ctx, scheduler: scheduler);
       expect(store.state.official.seedBootstrapDone, isFalse);
+      expect(store.state.official.installed, isFalse);
+      expect(store.state.lastAttemptMs, 0);
       expect(gateway.importBytes, isEmpty);
       expect(fetcher.urls, isEmpty);
       gateway.release.complete();
       await restore;
-    });
-
-    testWidgets('撤回后仍本地装种子且不联网/不重新同意', (tester) async {
-      final agreed = RulesUpdateState.defaults().withConsentAgreed(
-        1000,
-        kRulesFeedConsentVersion,
-      );
-      final withdrawn = agreed.withConsentWithdrawn(2000);
-      final store = _MemoryRulesStore(withdrawn);
-      final h = sched.Harness(
-        storeOverride: store,
-        seedBootstrap: seedtest.syntheticSeedBootstrap(),
-      );
-      addTearDown(h.dispose);
-      NetworkGate.instance.overrideForTest(enabled: true);
-      late BuildContext ctx;
-      await tester.pumpWidget(
-        _host(
-          Builder(
-            builder: (BuildContext context) {
-              ctx = context;
-              return const SizedBox.shrink();
-            },
-          ),
-        ),
-      );
-      await runRulesFeedLifecycleFlow(
-        context: ctx,
-        scheduler: h.scheduler,
-        showConsent: (BuildContext _) async => throw StateError('已撤回不应自动弹窗'),
-      );
-      expect(store.state.official.seedBootstrapDone, isTrue);
-      expect(store.state.official.installed, isTrue);
-      expect(store.state.official.importedVersion, kOfficialSeedVersion);
-      expect(store.state.consentDecision, 'withdrawn');
-      expect(store.state.consentGeneration, 2);
-      expect(h.fetcher.urls, isEmpty);
     });
   });
 }

@@ -95,25 +95,24 @@ abstract class OfficialRulesGateway implements AutoSubscriptionGateway {
   Future<void> writeSubscriptionWrapperBytes(String fileKey, List<int> bytes);
 }
 
-/// 规则联网同意/代次守卫：返回 null 表示允许继续，否则返回稳定阻断码
-/// （`network_disabled` / `withdrawn` / `not_agreed`）。
-typedef ConsentGuard = Future<String?> Function();
+/// 规则联网守卫：返回 null 表示允许继续，否则返回稳定阻断码 `network_disabled`。
+typedef NetworkGuard = Future<String?> Function();
 
-/// 支持同意代次复检的订阅联网网关（77-A B7）。
+/// 支持联网总开关在途复检的订阅联网网关（77-A B7）。
 ///
 /// 与 [AutoSubscriptionGateway] 分离，避免破坏既有测试替身；真实网关同时实现。
-abstract class ConsentAwareUpdateGateway {
-  /// 带同意/代次守卫的链接拉取（请求前与返回后复检）。
-  Future<ParsedPack> fetchLinkPackWithConsent(
+abstract class NetworkGuardedUpdateGateway {
+  /// 带联网守卫的链接拉取（请求前与返回后复检）。
+  Future<ParsedPack> fetchLinkPackGuarded(
     String url, {
-    required ConsentGuard consentGuard,
+    required NetworkGuard networkGuard,
   });
 
-  /// 带同意/代次守卫的订阅检查/更新（每个 await、写锚点、replacePack、reload 前复检）。
-  Future<SubscriptionUpdateResult> updateSubscriptionWithConsent(
+  /// 带联网守卫的订阅检查/更新（每个 await、写锚点、replacePack、reload 前复检）。
+  Future<SubscriptionUpdateResult> updateSubscriptionGuarded(
     SubscriptionEntry entry, {
     required AnchorConfirm confirmAnchor,
-    required ConsentGuard consentGuard,
+    required NetworkGuard networkGuard,
   });
 }
 
@@ -257,7 +256,7 @@ class AutoSubscriptionUpdater {
     required this.replacePack,
     required this.reload,
     required this.fetcher,
-    this.consentGuard,
+    this.networkGuard,
   });
 
   /// 读取 wrapper 原始字节。
@@ -276,13 +275,13 @@ class AutoSubscriptionUpdater {
   /// 订阅抓取器。
   final SubscriptionFetcher fetcher;
 
-  /// 可选的同意状态与代次复检守卫；生效时每个 await/写入/reload 前复检。
-  final ConsentGuard? consentGuard;
+  /// 可选的联网总开关复检守卫；生效时每个 await/写入/reload 前复检。
+  final NetworkGuard? networkGuard;
 
   /// 执行检查/全量更新；replacePack 之前失败保留旧包与旧锚点。
   ///
-  /// 仅当未注入 [consentGuard] 且 replacePack 已成功后，本地 reload 不再因
-  /// 总开关翻转回滚；注入 [consentGuard] 时在 reload 前仍复检同意与代次。
+  /// 仅当未注入 [networkGuard] 且 replacePack 已成功后，本地 reload 不再因
+  /// 总开关翻转回滚；注入 [networkGuard] 时在 reload 前仍复检总开关。
   Future<SubscriptionUpdateResult> update(
     SubscriptionEntry entry, {
     required AnchorConfirm confirmAnchor,
@@ -292,8 +291,8 @@ class AutoSubscriptionUpdater {
     } on NetworkDisabledException {
       return const SubscriptionUpdateResult.failed('network_disabled');
     }
-    if (consentGuard != null) {
-      final initialBlock = await consentGuard!();
+    if (networkGuard != null) {
+      final initialBlock = await networkGuard!();
       if (initialBlock != null) {
         return SubscriptionUpdateResult.failed(initialBlock);
       }
@@ -335,8 +334,8 @@ class AutoSubscriptionUpdater {
         await restorePreRequest(includeInitial: includeInitial);
         return const SubscriptionUpdateResult.failed('network_disabled');
       }
-      if (consentGuard != null) {
-        final block = await consentGuard!();
+      if (networkGuard != null) {
+        final block = await networkGuard!();
         if (block != null) {
           await restorePreRequest(includeInitial: includeInitial);
           return SubscriptionUpdateResult.failed(block);
@@ -547,7 +546,7 @@ class AutoSubscriptionUpdater {
       }
       return SubscriptionUpdateResult.failed(errorCodeOf(e));
     }
-    if (consentGuard != null) {
+    if (networkGuard != null) {
       final blockedBeforeReload = await requireNetwork(includeInitial: true);
       if (blockedBeforeReload != null) return blockedBeforeReload;
     }
@@ -568,7 +567,7 @@ class BridgeAutoSubscriptionGateway
     implements
         OfficialRulesGateway,
         OfficialArchiveGateway,
-        ConsentAwareUpdateGateway {
+        NetworkGuardedUpdateGateway {
   /// 创建网关；依赖可注入（测试用临时目录与假 bridge/抓取器）。
   BridgeAutoSubscriptionGateway({
     Future<String> Function()? rulesDirProvider,
@@ -706,21 +705,21 @@ class BridgeAutoSubscriptionGateway
 
   @override
   Future<ParsedPack> fetchLinkPack(String url) =>
-      _fetchLinkPackInternal(url, consentGuard: null);
+      _fetchLinkPackInternal(url, networkGuard: null);
 
   @override
-  Future<ParsedPack> fetchLinkPackWithConsent(
+  Future<ParsedPack> fetchLinkPackGuarded(
     String url, {
-    required ConsentGuard consentGuard,
-  }) => _fetchLinkPackInternal(url, consentGuard: consentGuard);
+    required NetworkGuard networkGuard,
+  }) => _fetchLinkPackInternal(url, networkGuard: networkGuard);
 
   Future<ParsedPack> _fetchLinkPackInternal(
     String url, {
-    required ConsentGuard? consentGuard,
+    required NetworkGuard? networkGuard,
   }) async {
     await _guardSubscriptionNetwork();
-    if (consentGuard != null) {
-      final block = await consentGuard();
+    if (networkGuard != null) {
+      final block = await networkGuard();
       if (block != null) throw AutoSubException(block);
     }
     final trimmed = url.trim();
@@ -729,8 +728,8 @@ class BridgeAutoSubscriptionGateway
     }
     final fetched = await _fetcher.fetch(trimmed);
     await _guardSubscriptionNetwork();
-    if (consentGuard != null) {
-      final block = await consentGuard();
+    if (networkGuard != null) {
+      final block = await networkGuard();
       if (block != null) throw AutoSubException(block);
     }
     final error = fetchErrorCode(fetched);
@@ -978,24 +977,24 @@ class BridgeAutoSubscriptionGateway
   }) => _updateSubscriptionInternal(
     entry,
     confirmAnchor: confirmAnchor,
-    consentGuard: null,
+    networkGuard: null,
   );
 
   @override
-  Future<SubscriptionUpdateResult> updateSubscriptionWithConsent(
+  Future<SubscriptionUpdateResult> updateSubscriptionGuarded(
     SubscriptionEntry entry, {
     required AnchorConfirm confirmAnchor,
-    required ConsentGuard consentGuard,
+    required NetworkGuard networkGuard,
   }) => _updateSubscriptionInternal(
     entry,
     confirmAnchor: confirmAnchor,
-    consentGuard: consentGuard,
+    networkGuard: networkGuard,
   );
 
   Future<SubscriptionUpdateResult> _updateSubscriptionInternal(
     SubscriptionEntry entry, {
     required AnchorConfirm confirmAnchor,
-    required ConsentGuard? consentGuard,
+    required NetworkGuard? networkGuard,
   }) async {
     String rulesDir;
     try {
@@ -1018,7 +1017,7 @@ class BridgeAutoSubscriptionGateway
       },
       reload: _reload,
       fetcher: _fetcher,
-      consentGuard: consentGuard,
+      networkGuard: networkGuard,
     );
     return updater.update(entry, confirmAnchor: confirmAnchor);
   }

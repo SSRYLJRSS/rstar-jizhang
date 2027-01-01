@@ -17,7 +17,6 @@ import 'package:rstar_flutter/src/pages/auto/auto_subscription_gateway.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_subscription_models.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_subscription_page.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_subscription_parser.dart';
-import 'package:rstar_flutter/src/pages/auto/auto_subscription_sheets.dart';
 import 'package:rstar_flutter/src/pages/auto/official_seed_bootstrap.dart';
 import 'package:rstar_flutter/src/pages/auto/rules_feed_scheduler.dart';
 import 'package:rstar_flutter/src/pages/auto/rules_update_state.dart';
@@ -161,10 +160,11 @@ RulesUpdateState _agreedState({
   bool officialInstalled = true,
   int officialVersion = 3,
 }) {
-  final s = RulesUpdateState.defaults().withConsentAgreed(
-    1000,
-    kRulesFeedConsentVersion,
-  );
+  final s = RulesUpdateState.defaults()
+    ..consentVersion = kRulesFeedConsentVersion
+    ..consentDecision = 'agreed'
+    ..consentDecidedAtMs = 1000
+    ..consentGeneration = 1;
   s.official.installed = officialInstalled;
   s.official.importedVersion = officialVersion;
   s.official.firstImportPending = false;
@@ -726,23 +726,12 @@ void main() {
     String timeOf(String fileKey) => tester
         .widget<Text>(find.byKey(ValueKey<String>('auto_sub_time_$fileKey')))
         .data!;
-    expect(
-      timeOf('off'),
-      zh.autoSubLastUpdate(formatSubscriptionTimestamp(officialMs)),
-    );
-    expect(
-      timeOf('third-state'),
-      zh.autoSubLastUpdate(formatSubscriptionTimestamp(thirdStateMs)),
-    );
-    expect(
-      timeOf('third-fallback'),
-      zh.autoSubLastUpdate(formatSubscriptionTimestamp(fallbackMs)),
-    );
+    expect(timeOf('off'), formatSubscriptionTimestamp(officialMs));
+    expect(timeOf('third-state'), formatSubscriptionTimestamp(thirdStateMs));
+    expect(timeOf('third-fallback'), formatSubscriptionTimestamp(fallbackMs));
     expect(timeOf('third-never'), zh.autoSubNeverUpdated);
     expect(
-      find.text(
-        zh.autoSubLastUpdate(formatSubscriptionTimestamp(wrongOfficialSubMs)),
-      ),
+      find.text(formatSubscriptionTimestamp(wrongOfficialSubMs)),
       findsNothing,
     );
     for (final key in <String>[
@@ -754,7 +743,7 @@ void main() {
       final finder = find.byKey(ValueKey<String>('auto_sub_check_btn_$key'));
       expect(finder, findsOneWidget);
       final size = tester.getSize(finder);
-      expect(size.height, greaterThanOrEqualTo(48));
+      expect(size.height, inInclusiveRange(30, 32));
     }
     final semantics = tester.getSemantics(
       find.byKey(const ValueKey<String>('auto_sub_check_btn_off')),
@@ -813,7 +802,17 @@ void main() {
             find.byKey(const ValueKey<String>('auto_sub_time_third-fail')),
           )
           .data,
-      '${zh.autoSubLastUpdate(formatSubscriptionTimestamp(prevSuccessMs))} · ${zh.autoSubCheckFailedShort}',
+      formatSubscriptionTimestamp(prevSuccessMs),
+    );
+    expect(
+      tester
+          .widget<Text>(
+            find.byKey(
+              const ValueKey<String>('auto_sub_time_failed_third-fail'),
+            ),
+          )
+          .data,
+      zh.autoSubCheckFailedShort,
     );
     expect(
       find.text(
@@ -823,7 +822,7 @@ void main() {
     );
   });
 
-  testWidgets('offline_unconsented_withdrawn_state_matrix', (tester) async {
+  testWidgets('offline_and_legacy_consent_state_matrix', (tester) async {
     _tall(tester);
     final entry = subscriptionEntry(
       fileKey: 'third',
@@ -892,7 +891,7 @@ void main() {
       findsNothing,
     );
     expect(offCtx.gateway.imports, isEmpty);
-    expect(await offCtx.scheduler.onLaunch(), 0);
+    expect(await offCtx.scheduler.runDue(), 0);
     expect(offCtx.gateway.updatedEntries, isEmpty);
     expect(offCtx.fetcher.urls, isEmpty);
     await tester.tap(find.byKey(const ValueKey<String>('auto_sub_row_third')));
@@ -900,7 +899,7 @@ void main() {
     final offDetailCheck = find.byKey(
       const ValueKey<String>('auto_sub_detail_check_btn'),
     );
-    expect(tester.widget<FilledButton>(offDetailCheck).onPressed, isNull);
+    expect(tester.widget<OutlinedButton>(offDetailCheck).onPressed, isNull);
     expect(
       find.byKey(const ValueKey<String>('auto_sub_detail_offline_hint')),
       findsOneWidget,
@@ -910,8 +909,8 @@ void main() {
       findsOneWidget,
     );
 
-    // 未同意（none）：链接导入与列表/详情检查先弹同意框；拒绝落 declined，
-    // 同意只执行当前动作且不触发官方检查。
+    // 旧「未同意（none）」状态：链接导入与列表/详情检查直接执行，不弹同意框，
+    // 不改写 consent 字段，也不触发官方检查。
     final noneCtx = await pumpMatrix(
       initial: _baseState(),
       entries: <SubscriptionEntry>[entry],
@@ -922,31 +921,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.byKey(const ValueKey<String>('rules_consent_dialog')),
-      findsOneWidget,
-    );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('rules_consent_decline')),
-    );
-    await tester.pumpAndSettle();
-    expect((await noneCtx.state()).consentDecision, 'declined');
-    expect(noneCtx.gateway.fetchCalls, 0);
-    expect(
-      find.byKey(const ValueKey<String>('auto_sub_link_url_field')),
       findsNothing,
     );
-    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_add_button')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_add_link')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey<String>('rules_consent_agree')));
-    await tester.pumpAndSettle();
-    expect((await noneCtx.state()).consentDecision, 'agreed');
     expect(
       find.byKey(const ValueKey<String>('auto_sub_link_url_field')),
       findsOneWidget,
     );
+    expect((await noneCtx.state()).consentDecision, 'none');
     expect(noneCtx.gateway.fetchCalls, 0);
-    expect(noneCtx.fetcher.urls, isEmpty);
     Navigator.of(
       tester.element(
         find.byKey(const ValueKey<String>('auto_sub_link_url_field')),
@@ -954,39 +936,25 @@ void main() {
     ).pop();
     await tester.pumpAndSettle();
 
-    final noneCheckCtx = await pumpMatrix(
-      initial: _baseState(),
-      entries: <SubscriptionEntry>[entry],
-    );
     await tester.tap(
       find.byKey(const ValueKey<String>('auto_sub_check_btn_third')),
     );
     await tester.pumpAndSettle();
     expect(
       find.byKey(const ValueKey<String>('rules_consent_dialog')),
-      findsOneWidget,
+      findsNothing,
     );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('rules_consent_decline')),
-    );
-    await tester.pumpAndSettle();
-    final noneDeclined = await noneCheckCtx.state();
-    expect(noneDeclined.consentDecision, 'declined');
-    expect(noneDeclined.consentDecidedAtMs, noneCheckCtx.now);
-    expect(noneCheckCtx.gateway.updatedEntries, isEmpty);
-    expect(noneCheckCtx.fetcher.urls, isEmpty);
+    var noneState = await noneCtx.state();
+    expect(noneState.consentDecision, 'none');
+    expect(noneState.consentVersion, 0);
+    expect(noneCtx.gateway.updatedEntries, hasLength(1));
+    expect(noneState.subscriptionFor('third.pack').lastSuccessMs, noneCtx.now);
+    expect(noneCtx.fetcher.urls, isEmpty);
     await tester.tap(find.byKey(const ValueKey<String>('auto_sub_row_third')));
     await tester.pumpAndSettle();
-    expect(find.text(zh.autoSubDetailConsentStatusOff), findsOneWidget);
     expect(
-      tester
-          .widget<FilledButton>(
-            find.byKey(
-              const ValueKey<String>('auto_sub_detail_consent_action'),
-            ),
-          )
-          .onPressed,
-      isNotNull,
+      find.byKey(const ValueKey<String>('auto_sub_detail_consent_action')),
+      findsNothing,
     );
     await tester.tap(
       find.byKey(const ValueKey<String>('auto_sub_detail_check_btn')),
@@ -994,14 +962,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.byKey(const ValueKey<String>('rules_consent_dialog')),
-      findsOneWidget,
+      findsNothing,
     );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('rules_consent_decline')),
-    );
-    await tester.pumpAndSettle();
-    expect(noneCheckCtx.gateway.updatedEntries, isEmpty);
+    noneState = await noneCtx.state();
+    expect(noneState.consentDecision, 'none');
+    expect(noneCtx.gateway.updatedEntries, hasLength(2));
+    expect(noneCtx.fetcher.urls, isEmpty);
 
+    // 旧「已拒绝（declined）」状态：检查直接执行，保留 declined 记录。
     final declinedState = _baseState()
       ..consentDecision = 'declined'
       ..consentVersion = kRulesFeedConsentVersion
@@ -1010,76 +978,80 @@ void main() {
       initial: declinedState,
       entries: <SubscriptionEntry>[entry],
     );
-    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_add_button')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_add_link')));
-    await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey<String>('rules_consent_dialog')),
-      findsOneWidget,
-    );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('rules_consent_decline')),
-    );
-    await tester.pumpAndSettle();
-    final declinedAfter = await declinedCtx.state();
-    expect(declinedAfter.consentDecision, 'declined');
-    expect(declinedAfter.consentDecidedAtMs, declinedCtx.now);
-    expect(declinedCtx.gateway.fetchCalls, 0);
-
-    // 已撤回（withdrawn）：拒绝保持 withdrawn 且不调用 declineConsent；同意
-    // acceptConsent(triggerImport:false) 代次+1 且只查当前行；自动更新全停。
-    final withdrawnState = _baseState()
-      ..consentDecision = 'withdrawn'
-      ..consentVersion = kRulesFeedConsentVersion
-      ..consentGeneration = 3
-      ..consentDecidedAtMs = 111
-      ..consentWithdrawnAtMs = 111;
-    final withdrawnCtx = await pumpMatrix(
-      initial: withdrawnState,
-      entries: <SubscriptionEntry>[entry],
-    );
-    expect(await withdrawnCtx.scheduler.runDue(), 0);
-    expect(withdrawnCtx.gateway.updatedEntries, isEmpty);
-    expect(withdrawnCtx.fetcher.urls, isEmpty);
     await tester.tap(
       find.byKey(const ValueKey<String>('auto_sub_check_btn_third')),
     );
     await tester.pumpAndSettle();
     expect(
       find.byKey(const ValueKey<String>('rules_consent_dialog')),
-      findsOneWidget,
+      findsNothing,
     );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('rules_consent_decline')),
+    final declinedAfter = await declinedCtx.state();
+    expect(declinedAfter.consentDecision, 'declined');
+    expect(declinedAfter.consentDecidedAtMs, 500);
+    expect(declinedCtx.gateway.updatedEntries, hasLength(1));
+    expect(declinedCtx.fetcher.urls, isEmpty);
+
+    // 旧「已撤回（withdrawn）」+ 全局 autoUpdate:false：runDue 仍按每订阅
+    // 自动更新（默认开）拉取；检查/链接导入/文件导入/详情检查均直接执行，
+    // 不弹同意框且不改写 withdrawn 代次。
+    final withdrawnState = _agreedState()
+      ..consentDecision = 'withdrawn'
+      ..consentVersion = kRulesFeedConsentVersion
+      ..consentGeneration = 3
+      ..consentDecidedAtMs = 111
+      ..consentWithdrawnAtMs = 111
+      ..autoUpdate = false;
+    withdrawnState.subscriptions[kOfficialPackId] =
+        const SubscriptionUpdateState(autoUpdate: false);
+    final withdrawnCtx = await pumpMatrix(
+      initial: withdrawnState,
+      entries: <SubscriptionEntry>[entry],
     );
-    await tester.pumpAndSettle();
+    expect(await withdrawnCtx.scheduler.runDue(), 1);
+    expect(withdrawnCtx.gateway.updatedEntries, hasLength(1));
+    expect(withdrawnCtx.fetcher.urls, isEmpty);
     var wState = await withdrawnCtx.state();
     expect(wState.consentDecision, 'withdrawn');
     expect(wState.consentGeneration, 3);
-    expect(wState.consentDecidedAtMs, 111);
-    expect(wState.consentWithdrawnAtMs, 111);
-    expect(withdrawnCtx.gateway.updatedEntries, isEmpty);
-    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_add_button')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_add_link')));
+    expect(
+      wState.subscriptionFor('third.pack').lastSuccessMs,
+      withdrawnCtx.now,
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_check_btn_third')),
+    );
     await tester.pumpAndSettle();
     expect(
       find.byKey(const ValueKey<String>('rules_consent_dialog')),
-      findsOneWidget,
-    );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('rules_consent_decline')),
-    );
-    await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey<String>('auto_sub_link_url_field')),
       findsNothing,
     );
     wState = await withdrawnCtx.state();
     expect(wState.consentDecision, 'withdrawn');
     expect(wState.consentGeneration, 3);
     expect(wState.consentDecidedAtMs, 111);
+    expect(wState.consentWithdrawnAtMs, 111);
+    expect(withdrawnCtx.gateway.updatedEntries, hasLength(2));
+
+    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_add_button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey<String>('auto_sub_add_link')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('rules_consent_dialog')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_link_url_field')),
+      findsOneWidget,
+    );
+    Navigator.of(
+      tester.element(
+        find.byKey(const ValueKey<String>('auto_sub_link_url_field')),
+      ),
+    ).pop();
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey<String>('auto_sub_add_button')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey<String>('auto_sub_add_file')));
@@ -1088,40 +1060,46 @@ void main() {
       find.byKey(const ValueKey<String>('rules_consent_dialog')),
       findsNothing,
     );
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_file_name_field')),
+      findsNothing,
+    );
+
     await tester.tap(find.byKey(const ValueKey<String>('auto_sub_row_third')));
     await tester.pumpAndSettle();
-    expect(find.text(zh.autoSubDetailConsentWithdrawn), findsOneWidget);
-    expect(find.text(zh.autoSubDetailConsentReagree), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_detail_consent_action')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_detail_consent_status')),
+      findsNothing,
+    );
+    expect(find.text(zh.autoSubDetailAutoUpdateSubtitle), findsOneWidget);
+    expect(zh.autoSubDetailAutoUpdateSubtitle, contains('每 24 小时'));
+    expect(
+      tester
+          .widget<Switch>(
+            find.byKey(
+              const ValueKey<String>('auto_sub_detail_auto_update_switch'),
+            ),
+          )
+          .value,
+      isTrue,
+    );
     await tester.tap(
       find.byKey(const ValueKey<String>('auto_sub_detail_check_btn')),
     );
     await tester.pumpAndSettle();
     expect(
       find.byKey(const ValueKey<String>('rules_consent_dialog')),
-      findsOneWidget,
+      findsNothing,
     );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('rules_consent_decline')),
-    );
-    await tester.pumpAndSettle();
     wState = await withdrawnCtx.state();
     expect(wState.consentDecision, 'withdrawn');
     expect(wState.consentGeneration, 3);
-    expect(withdrawnCtx.gateway.updatedEntries, isEmpty);
-    await tester.tap(
-      find.byKey(const ValueKey<String>('auto_sub_detail_check_btn')),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey<String>('rules_consent_agree')));
-    await tester.pumpAndSettle();
-    final wAgreed = await withdrawnCtx.state();
-    expect(wAgreed.consentDecision, 'agreed');
-    expect(wAgreed.consentGeneration, 4);
-    expect(withdrawnCtx.gateway.updatedEntries, hasLength(1));
-    expect(withdrawnCtx.gateway.updatedEntries.single.id, 'third.pack');
+    expect(withdrawnCtx.gateway.updatedEntries, hasLength(3));
     expect(withdrawnCtx.fetcher.urls, isEmpty);
-    expect(withdrawnCtx.gateway.importBytes, isEmpty);
-    expect(find.text(zh.autoSubDetailConsentStatusOn), findsOneWidget);
 
     // 已同意且在线：立即检查/直接开链接导入 Sheet，无同意弹窗。
     final agreedCtx = await pumpMatrix(
@@ -1157,7 +1135,7 @@ void main() {
   });
 
   testWidgets(
-    'third_party_consent_does_not_trigger_official_check_and_decline_persists',
+    'third_party_manual_check_updates_only_current_row_without_official_fetch',
     (tester) async {
       _tall(tester);
       final ctx = _Ctx(_baseState());
@@ -1184,33 +1162,14 @@ void main() {
         find.byKey(const ValueKey<String>('auto_sub_check_btn_third')),
       );
       await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(const ValueKey<String>('rules_consent_decline')),
+      expect(
+        find.byKey(const ValueKey<String>('rules_consent_dialog')),
+        findsNothing,
       );
-      await tester.pumpAndSettle();
-      var state = await ctx.state();
-      expect(state.consentDecision, 'declined');
-      expect(state.consentVersion, kRulesFeedConsentVersion);
-      expect(state.consentDecidedAtMs, ctx.now);
-      expect(state.consentGeneration, 0);
-      expect(ctx.gateway.updatedEntries, isEmpty);
+      final state = await ctx.state();
+      expect(state.consentDecision, 'none');
       expect(ctx.fetcher.urls, isEmpty);
       expect(ctx.gateway.fetchCalls, 0);
-      expect(state.official.updateHistory, isEmpty);
-
-      await tester.tap(
-        find.byKey(const ValueKey<String>('auto_sub_check_btn_third')),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(const ValueKey<String>('rules_consent_agree')),
-      );
-      await tester.pumpAndSettle();
-      state = await ctx.state();
-      expect(state.consentDecision, 'agreed');
-      expect(state.consentGeneration, 1);
-      expect(ctx.fetcher.urls, isEmpty);
-      expect(ctx.gateway.importBytes, isEmpty);
       expect(state.official.updateHistory, isEmpty);
       expect(ctx.gateway.updatedEntries, hasLength(1));
       expect(ctx.gateway.updatedEntries.single.id, 'third.pack');
@@ -1279,11 +1238,11 @@ void main() {
     );
     expect(
       find.byKey(const ValueKey<String>('auto_sub_empty_settings_link')),
-      findsOneWidget,
+      findsNothing,
     );
   });
 
-  testWidgets('empty_state_only_link_file_and_settings_link', (tester) async {
+  testWidgets('empty_state_only_link_and_file_import', (tester) async {
     _tall(tester);
     final ctx = _Ctx(_baseState());
     final tabKey = GlobalKey<AutoSubscriptionTabState>();
@@ -1307,21 +1266,24 @@ void main() {
     );
     expect(
       find.byKey(const ValueKey<String>('auto_sub_empty_settings_link')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey<String>('auto_sub_empty_settings_link')),
-      findsOneWidget,
+      findsNothing,
     );
     expect(find.textContaining(zh.autoSubImportFileLocal), findsOneWidget);
     expect(find.textContaining(zh.autoSubImportLink), findsOneWidget);
-    expect(find.textContaining(zh.autoSubEmptySettingsLink), findsOneWidget);
     expect(
       find.byKey(const ValueKey<String>('auto_sub_check_btn_')),
       findsNothing,
     );
     expect(find.textContaining('重新安装'), findsNothing);
     expect(find.textContaining(zh.rulesOfficialCardTitle), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('rules_global_auto_update')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_detail_network_section')),
+      findsNothing,
+    );
   });
 
   testWidgets(
@@ -1382,72 +1344,77 @@ void main() {
     },
   );
 
-  testWidgets('subscription_detail_shared_network_section_single_entry', (
-    tester,
-  ) async {
-    _tall(tester);
-    final ctx = _Ctx(_baseState());
-    final entry = subscriptionEntry(
-      fileKey: 'third',
-      id: 'third.pack',
-      displayName: '第三方',
-      sourceUrl: 'https://example.com/rules.json',
-    );
-    await tester.pumpWidget(
-      _app(
-        AutoSubscriptionDetailPage(
-          gateway: ctx.gateway,
-          scheduler: ctx.scheduler,
-          entry: entry,
-          applicableApps: const <AggregatedRuleApp>[],
+  testWidgets(
+    'subscription_detail_control_card_and_no_legacy_network_section',
+    (tester) async {
+      _tall(tester);
+      final ctx = _Ctx(_baseState());
+      final entry = subscriptionEntry(
+        fileKey: 'third',
+        id: 'third.pack',
+        displayName: '第三方',
+        sourceUrl: 'https://example.com/rules.json',
+      );
+      await tester.pumpWidget(
+        _app(
+          AutoSubscriptionDetailPage(
+            gateway: ctx.gateway,
+            scheduler: ctx.scheduler,
+            entry: entry,
+            applicableApps: const <AggregatedRuleApp>[],
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey<String>('auto_sub_detail_network_section')),
-      findsOneWidget,
-    );
-    expect(find.byType(RuleNetworkSettingsSection), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey<String>('rules_global_auto_update')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey<String>('auto_sub_detail_consent_status')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey<String>('auto_sub_detail_consent_action')),
-      findsOneWidget,
-    );
-    expect(find.text(zh.autoSubDetailNetworkSection), findsOneWidget);
-
-    final emptyCtx = _Ctx(_baseState());
-    final tabKey = GlobalKey<AutoSubscriptionTabState>();
-    await tester.pumpWidget(
-      _app(
-        _TabHost(
-          tabKey: tabKey,
-          child: _tab(emptyCtx, key: tabKey),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.byKey(const ValueKey<String>('auto_sub_empty_settings_link')),
-    );
-    await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey<String>('auto_sub_detail_network_section')),
-      findsOneWidget,
-    );
-    expect(find.byType(RuleNetworkSettingsSection), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey<String>('rules_global_auto_update')),
-      findsOneWidget,
-    );
-  });
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey<String>('auto_sub_detail_update_card')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('auto_sub_detail_enable_switch')),
+        findsOneWidget,
+      );
+      expect(find.text(zh.autoSubDetailEnable), findsOneWidget);
+      expect(find.text(zh.autoSubDetailEnableSubtitle), findsOneWidget);
+      expect(find.text(zh.rulesOfficialSubAutoUpdate), findsOneWidget);
+      expect(find.text(zh.autoSubDetailAutoUpdateSubtitle), findsOneWidget);
+      expect(zh.autoSubDetailAutoUpdateSubtitle, contains('每 24 小时'));
+      expect(
+        tester
+            .widget<Switch>(
+              find.byKey(
+                const ValueKey<String>('auto_sub_detail_auto_update_switch'),
+              ),
+            )
+            .value,
+        isTrue,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('auto_sub_detail_network_section')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('rules_global_auto_update')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('auto_sub_detail_consent_action')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('auto_sub_detail_consent_status')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('auto_sub_detail_source_card')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('auto_sub_detail_copy_btn')),
+        findsOneWidget,
+      );
+    },
+  );
 
   testWidgets('subscription_detail_applicable_apps_filters_by_entry_id', (
     tester,
@@ -1477,6 +1444,9 @@ void main() {
             overrideKeys: <String>['com.example.${entry.id}'],
             builtin: false,
             subscriptionId: entry.id!,
+            scenes: <RuleSceneDto>[
+              sceneDto(id: '${entry.id}.s$index', name: '场景'),
+            ],
           ),
           packages: <String>['com.example.${entry.id}'],
           enabled: true,
@@ -1546,6 +1516,7 @@ void main() {
       find.byKey(const ValueKey<String>('auto_sub_detail_app_app-b')),
       findsNothing,
     );
+    expect(find.text(zh.autoSubDetailSceneCount(1)), findsNWidgets(2));
     Navigator.of(tester.element(find.byType(AutoSubscriptionDetailPage))).pop();
     await tester.pumpAndSettle();
 
@@ -1563,6 +1534,7 @@ void main() {
       find.byKey(const ValueKey<String>('auto_sub_detail_app_app-a')),
       findsNothing,
     );
+    expect(find.text(zh.autoSubDetailSceneCount(1)), findsNWidgets(2));
   });
 
   testWidgets('app_sub_detail_no_loop_and_return_sync', (tester) async {
@@ -1675,6 +1647,61 @@ void main() {
     await tester.tap(readonlyAppRow);
     await tester.pumpAndSettle();
     expect(find.byType(AutoRuleDetailPage), findsNothing);
+  });
+
+  testWidgets('detail_360dp_text_scale_2_no_overflow', (tester) async {
+    tester.view.physicalSize = const Size(360, 3200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final ctx = _Ctx(_agreedState());
+    ctx.gateway.entries.add(sched.entryOf(version: 3));
+    final entry = ctx.gateway.entries.single;
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('zh'),
+        supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        theme: buildLightTheme(),
+        builder: (BuildContext context, Widget? child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: const TextScaler.linear(2.0)),
+          child: child!,
+        ),
+        home: AutoSubscriptionDetailPage(
+          gateway: ctx.gateway,
+          scheduler: ctx.scheduler,
+          entry: entry,
+          applicableApps: const <AggregatedRuleApp>[],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_detail_header')),
+      findsOneWidget,
+    );
+
+    final historyToggle = find.byKey(
+      const ValueKey<String>('auto_sub_detail_history_toggle'),
+    );
+    await tester.ensureVisible(historyToggle);
+    await tester.tap(historyToggle);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    final detailsToggle = find.byKey(
+      const ValueKey<String>('rules_official_details_toggle'),
+    );
+    await tester.ensureVisible(detailsToggle);
+    await tester.tap(detailsToggle);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(
+      find.byKey(const ValueKey<String>('rules_official_scope_note')),
+      findsOneWidget,
+    );
   });
 }
 

@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:rstar_flutter/src/design/theme.dart';
 import 'package:rstar_flutter/src/l10n.dart';
 import 'package:rstar_flutter/src/network_gate.dart';
+import 'package:rstar_flutter/src/pages/auto/auto_app_aggregator.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_feed_defaults.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_rules_fetch.dart';
 import 'package:rstar_flutter/src/pages/auto/auto_subscription_detail_page.dart';
@@ -48,12 +49,17 @@ class _MemoryStore extends RulesUpdateStateStore {
   }
 }
 
-Widget _app(Widget child) => MaterialApp(
+Widget _app(Widget body, {double textScale = 1.0}) => MaterialApp(
   locale: const Locale('zh'),
   localizationsDelegates: GlobalMaterialLocalizations.delegates,
   supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
   theme: buildLightTheme(),
-  home: Scaffold(body: child),
+  builder: (BuildContext context, Widget? child) => MediaQuery(
+    data: MediaQuery.of(context)
+        .copyWith(textScaler: TextScaler.linear(textScale)),
+    child: child!,
+  ),
+  home: Scaffold(body: body),
 );
 
 void _tall(WidgetTester tester) {
@@ -282,10 +288,11 @@ RulesUpdateState _agreedInstalled({
   bool autoUpdate = true,
   bool officialAutoUpdate = true,
 }) {
-  final s = RulesUpdateState.defaults().withConsentAgreed(
-    1000,
-    kRulesFeedConsentVersion,
-  );
+  final s = RulesUpdateState.defaults()
+    ..consentVersion = kRulesFeedConsentVersion
+    ..consentDecision = 'agreed'
+    ..consentDecidedAtMs = 1000
+    ..consentGeneration = 1;
   s.autoUpdate = autoUpdate;
   s.official.installed = true;
   s.official.importedVersion = version;
@@ -300,7 +307,7 @@ RulesUpdateState _agreedInstalled({
 void main() {
   setUp(useNetworkGateForTest);
 
-  testWidgets('空态共享联网设置弹窗分层说明；拒绝记录版本且零网络请求', (tester) async {
+  testWidgets('空态仅本地文件与链接导入，无联网设置链与同意弹窗', (tester) async {
     _tall(tester);
     final store = _MemoryStore();
     final h = sched.Harness(storeOverride: store);
@@ -315,104 +322,44 @@ void main() {
     expect(find.text(zh.autoSubEmpty), findsOneWidget);
     expect(
       find.byKey(const ValueKey<String>('auto_sub_empty_settings_link')),
-      findsOneWidget,
+      findsNothing,
     );
-    expect(find.textContaining(zh.rulesOfficialCardTitle), findsNothing);
     expect(
       find.byKey(const ValueKey<String>('rules_consent_open')),
       findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_import_file')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_import_link')),
+      findsOneWidget,
     );
     // 主界面不直接展示 host/UA/缓存等技术细节。
     expect(find.textContaining('cdn.jsdelivr.net'), findsNothing);
     expect(find.textContaining(kRulesFeedUserAgent), findsNothing);
 
     await tester.tap(
-      find.byKey(const ValueKey<String>('auto_sub_empty_settings_link')),
-    );
-    await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey<String>('auto_sub_detail_network_section')),
-      findsOneWidget,
-    );
-    expect(find.text(zh.autoSubDetailConsentStatusOff), findsOneWidget);
-    final consentAction = find.byKey(
-      const ValueKey<String>('auto_sub_detail_consent_action'),
-    );
-    expect(tester.widget<FilledButton>(consentAction).onPressed, isNotNull);
-    await tester.tap(consentAction);
-    await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey<String>('rules_consent_dialog')),
-      findsOneWidget,
-    );
-    expect(find.text(zh.rulesConsentSummary), findsOneWidget);
-    expect(find.text(zh.rulesOfficialScopeNote), findsOneWidget);
-    expect(find.text(zh.rulesStopSemantics), findsOneWidget);
-    expect(find.text(zh.rulesConsentThirdPartyNotice), findsOneWidget);
-    expect(find.textContaining('cdn.jsdelivr.net'), findsNothing);
-    expect(find.textContaining(kRulesFeedUserAgent), findsNothing);
-
-    await tester.tap(
-      find.byKey(const ValueKey<String>('rules_consent_details_toggle')),
-    );
-    await tester.pumpAndSettle();
-    for (var i = 0; i < 4; i++) {
-      expect(
-        find.byKey(ValueKey<String>('rules_official_mirror_$i')),
-        findsOneWidget,
-      );
-    }
-    expect(
-      tester
-          .widget<Text>(
-            find.byKey(const ValueKey<String>('rules_official_mirror_0')),
-          )
-          .data,
-      contains(kOfficialFeedUrls[0]),
-    );
-    expect(
-      tester
-          .widget<Text>(
-            find.byKey(const ValueKey<String>('rules_official_mirror_2')),
-          )
-          .data,
-      contains(kOfficialFeedUrls[2]),
-    );
-    expect(find.text(zh.rulesOfficialCacheNote), findsOneWidget);
-    expect(find.text(zh.rulesOfficialRequestNote), findsOneWidget);
-    expect(find.text(zh.rulesOfficialRequestNoIds), findsOneWidget);
-    expect(find.text(zh.rulesOfficialStorageNote), findsOneWidget);
-    expect(find.text(zh.rulesOfficialScopeNote), findsOneWidget);
-    expect(find.textContaining(kRulesFeedUserAgent), findsOneWidget);
-
-    await tester.tap(
-      find.byKey(const ValueKey<String>('rules_consent_decline')),
+      find.byKey(const ValueKey<String>('auto_sub_import_link')),
     );
     await tester.pumpAndSettle();
     expect(
       find.byKey(const ValueKey<String>('rules_consent_dialog')),
       findsNothing,
     );
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_link_url_field')),
+      findsOneWidget,
+    );
     expect(h.fetcher.urls, isEmpty);
     expect(h.gateway.importBytes, isEmpty);
     final state = await h.loadState();
-    expect(state.consentDecision, 'declined');
-    expect(state.consentVersion, kRulesFeedConsentVersion);
-    expect(state.consentGeneration, 0);
-    expect(
-      find.byKey(const ValueKey<String>('auto_sub_detail_consent_action')),
-      findsOneWidget,
-    );
-    final detailsToggle = find.byKey(
-      const ValueKey<String>('rules_official_details_toggle'),
-    );
-    await tester.ensureVisible(detailsToggle);
-    await tester.tap(detailsToggle);
-    await tester.pumpAndSettle();
-    expect(find.text(zh.rulesOfficialScopeNote), findsOneWidget);
+    expect(state.consentDecision, 'none');
+    expect(state.consentVersion, 0);
   });
 
-  testWidgets('行内同意后拉取官方镜像并更新订阅；列表显示版本摘要且不泄露内部 id', (tester) async {
+  testWidgets('列表检查按钮直接拉取官方镜像并更新订阅；无同意弹窗且不泄露内部 id', (tester) async {
     _tall(tester);
     final store = _MemoryStore();
     final h = sched.Harness(storeOverride: store);
@@ -432,16 +379,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.byKey(const ValueKey<String>('rules_consent_dialog')),
-      findsOneWidget,
+      findsNothing,
     );
-    await tester.tap(find.byKey(const ValueKey<String>('rules_consent_agree')));
-    await tester.pumpAndSettle();
 
     expect(h.fetcher.urls, kOfficialFeedUrls);
     expect(h.gateway.replaceBytes, hasLength(1));
     final state = await h.loadState();
-    expect(state.consentDecision, 'agreed');
-    expect(state.consentGeneration, 1);
+    expect(state.consentDecision, 'none');
     expect(state.official.installed, isTrue);
     expect(state.official.importedVersion, 3);
     expect(find.text(zh.autoSubRowSummary(3, 1, 1)), findsOneWidget);
@@ -482,7 +426,7 @@ void main() {
     expect(find.byType(SnackBar), findsNothing);
     expect(find.textContaining('official_mirrors_unreachable'), findsNothing);
     expect(
-      tester.widget<FilledButton>(checkBtn).onPressed,
+      tester.widget<OutlinedButton>(checkBtn).onPressed,
       isNotNull,
       reason: '失败后仍可即时重试',
     );
@@ -527,14 +471,16 @@ void main() {
     );
   });
 
-  testWidgets('已撤回：详情共享区显示撤回文案/重新同意旁注；重新同意不打开总开关或自动更新开关', (tester) async {
+  testWidgets('详情 4 卡重排：头部/订阅控制/适用应用/来源与记录；旧 withdrawn 不阻塞', (tester) async {
     _tall(tester);
     final agreed = _agreedInstalled(
       version: 3,
       autoUpdate: false,
-      officialAutoUpdate: false,
+      officialAutoUpdate: true,
     );
-    final withdrawn = agreed.withConsentWithdrawn(2000);
+    final withdrawn = agreed
+      ..consentDecision = 'withdrawn'
+      ..consentGeneration = 2;
     final store = _MemoryStore(initial: withdrawn);
     final h = sched.Harness(storeOverride: store);
     addTearDown(h.dispose);
@@ -547,69 +493,101 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // 4 卡顺序：头部概览 → 订阅控制 → 适用应用 → 来源与记录。
+    final header = find.byKey(const ValueKey<String>('auto_sub_detail_header'));
+    final controls = find.byKey(
+      const ValueKey<String>('auto_sub_detail_update_card'),
+    );
+    final apps = find.byKey(
+      const ValueKey<String>('auto_sub_detail_apps_card'),
+    );
+    final source = find.byKey(
+      const ValueKey<String>('auto_sub_detail_source_card'),
+    );
+    expect(header, findsOneWidget);
+    expect(controls, findsOneWidget);
+    expect(apps, findsOneWidget);
+    expect(source, findsOneWidget);
     expect(
-      find.byKey(const ValueKey<String>('rules_official_withdrawn_status')),
+      tester.getTopLeft(header).dy,
+      lessThan(tester.getTopLeft(controls).dy),
+    );
+    expect(
+      tester.getTopLeft(controls).dy,
+      lessThan(tester.getTopLeft(apps).dy),
+    );
+    expect(tester.getTopLeft(apps).dy, lessThan(tester.getTopLeft(source).dy));
+
+    // 头部：官方胶囊 + 重命名 + 次级「立即检查更新」按钮 + 上次时间。
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_detail_official_tag')),
       findsOneWidget,
     );
-    expect(find.text(zh.rulesWithdrawInFlight), findsOneWidget);
-    expect(find.text(zh.autoSubDetailConsentWithdrawn), findsOneWidget);
-    final reagree = find.byKey(
-      const ValueKey<String>('auto_sub_detail_consent_action'),
-    );
-    expect(tester.widget<FilledButton>(reagree), isNotNull);
-    expect(find.text(zh.rulesReagreeKeepSwitches), findsOneWidget);
     expect(
-      tester
-          .widget<Switch>(
-            find.byKey(const ValueKey<String>('rules_global_auto_update')),
-          )
-          .value,
-      isFalse,
-    );
-    expect(
-      tester
-          .widget<Switch>(
-            find.byKey(
-              const ValueKey<String>('auto_sub_detail_auto_update_switch'),
-            ),
-          )
-          .value,
-      isFalse,
+      find.byKey(const ValueKey<String>('auto_sub_detail_rename_btn')),
+      findsOneWidget,
     );
     expect(find.text(zh.autoSubDetailCheckNow), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_detail_last_update')),
+      findsOneWidget,
+    );
+    final detailCheck = find.byKey(
+      const ValueKey<String>('auto_sub_detail_check_btn'),
+    );
+    expect(tester.widget<OutlinedButton>(detailCheck).onPressed, isNotNull);
 
-    await tester.ensureVisible(reagree);
-    await tester.tap(reagree);
+    // 订阅控制合卡两行：启用 + 自动更新（默认开，副标题含每 24 小时）。
+    expect(find.text(zh.autoSubDetailEnable), findsOneWidget);
+    expect(find.text(zh.autoSubDetailEnableSubtitle), findsOneWidget);
+    expect(
+      tester
+          .widget<Switch>(
+            find.byKey(const ValueKey<String>('auto_sub_detail_enable_switch')),
+          )
+          .value,
+      isTrue,
+    );
+    expect(find.text(zh.rulesOfficialSubAutoUpdate), findsOneWidget);
+    expect(find.text(zh.autoSubDetailAutoUpdateSubtitle), findsOneWidget);
+    expect(zh.autoSubDetailAutoUpdateSubtitle, contains('每 24 小时'));
+    final autoSwitch = find.byKey(
+      const ValueKey<String>('auto_sub_detail_auto_update_switch'),
+    );
+    expect(tester.widget<Switch>(autoSwitch).value, isTrue);
+
+    // 旧的全局/同意设置块彻底消失。
+    expect(
+      find.byKey(const ValueKey<String>('rules_global_auto_update')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_detail_network_section')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_detail_consent_action')),
+      findsNothing,
+    );
+
+    // 旧 withdrawn 不阻塞手动检查：直接执行并刷新成功状态。
+    await tester.tap(detailCheck);
     await tester.pumpAndSettle();
     expect(
       find.byKey(const ValueKey<String>('rules_consent_dialog')),
-      findsOneWidget,
+      findsNothing,
     );
-    await tester.tap(find.byKey(const ValueKey<String>('rules_consent_agree')));
-    await tester.pumpAndSettle();
-
-    final after = await h.loadState();
-    expect(after.consentDecision, 'agreed');
-    expect(after.consentGeneration, 3);
-    expect(after.autoUpdate, isFalse);
-    expect(after.subscriptionFor(kOfficialPackId).autoUpdate, isFalse);
-    expect(h.fetcher.urls, isEmpty);
     expect(h.gateway.replaceBytes, isEmpty);
-    expect(
-      tester
-          .widget<Switch>(
-            find.byKey(const ValueKey<String>('rules_global_auto_update')),
-          )
-          .value,
-      isFalse,
-    );
+    expect(find.text(zh.autoSubCheckUpdateUpToDate), findsOneWidget);
+    final after = await h.loadState();
+    expect(after.consentDecision, 'withdrawn');
+    expect(after.subscriptionFor(kOfficialPackId).autoUpdate, isTrue);
   });
 
-  testWidgets('总开关关闭优先显示暂停横幅 + 真实联网控制导航，撤回说明不覆盖主文案', (tester) async {
+  testWidgets('总开关关闭：列表暂停横幅与联网控制导航；详情离线提示；重开恢复', (tester) async {
     _tall(tester);
     NetworkGate.instance.overrideForTest(enabled: false);
-    final withdrawn = _agreedInstalled(version: 3).withConsentWithdrawn(2000);
-    final store = _MemoryStore(initial: withdrawn);
+    final store = _MemoryStore(initial: _agreedInstalled(version: 3));
     final h = sched.Harness(storeOverride: store);
     addTearDown(h.dispose);
     await sched.seedOfficial(h, version: 3);
@@ -635,41 +613,32 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(
-      find.byKey(const ValueKey<String>('rules_official_withdrawn_status')),
-      findsOneWidget,
-    );
-    expect(find.text(zh.autoSubDetailConsentWithdrawn), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey<String>('rules_reagree_disabled_offline')),
-      findsOneWidget,
-    );
-    final reagree = find.byKey(
-      const ValueKey<String>('auto_sub_detail_consent_action'),
-    );
-    expect(tester.widget<FilledButton>(reagree).onPressed, isNull);
-    expect(
       find.byKey(const ValueKey<String>('auto_sub_detail_offline_hint')),
       findsOneWidget,
     );
+    expect(find.text(zh.autoSubDetailCheckOffline), findsOneWidget);
     expect(
-      find.byKey(const ValueKey<String>('auto_sub_detail_network_off')),
+      find.byKey(const ValueKey<String>('auto_sub_detail_go_network_btn')),
       findsOneWidget,
     );
+    final checkBtn = find.byKey(
+      const ValueKey<String>('auto_sub_detail_check_btn'),
+    );
+    expect(tester.widget<OutlinedButton>(checkBtn).onPressed, isNull);
 
     NetworkGate.instance.overrideForTest(enabled: true);
     await tester.pumpAndSettle();
     expect(
-      find.byKey(const ValueKey<String>('auto_sub_detail_network_off')),
+      find.byKey(const ValueKey<String>('auto_sub_detail_offline_hint')),
       findsNothing,
     );
-    expect(tester.widget<FilledButton>(reagree).onPressed, isNotNull);
-    expect(find.text(zh.autoSubDetailConsentWithdrawn), findsOneWidget);
+    expect(tester.widget<OutlinedButton>(checkBtn).onPressed, isNotNull);
     Navigator.of(tester.element(find.byType(AutoSubscriptionDetailPage))).pop();
     await tester.pumpAndSettle();
     expect(find.text(zh.rulesNetworkPaused), findsNothing);
   });
 
-  testWidgets('已同意但总开关关闭：二级页检查更新按钮禁用并就地说明原因；重开恢复', (tester) async {
+  testWidgets('列表检查按钮离线保留可点并提示联网控制，零请求零写入', (tester) async {
     _tall(tester);
     NetworkGate.instance.overrideForTest(enabled: false);
     final store = _MemoryStore(initial: _agreedInstalled(version: 3));
@@ -679,40 +648,19 @@ void main() {
     await tester.pumpWidget(_app(_tab(h)));
     await tester.pumpAndSettle();
 
-    expect(find.text(zh.rulesNetworkPaused), findsOneWidget);
-    await tester.tap(
-      find.byKey(ValueKey<String>('auto_sub_row_$officialFileKey')),
-    );
-    await tester.pumpAndSettle();
     final checkBtn = find.byKey(
-      const ValueKey<String>('auto_sub_detail_check_btn'),
+      ValueKey<String>('auto_sub_check_btn_$officialFileKey'),
     );
-    expect(tester.widget<FilledButton>(checkBtn).onPressed, isNull);
-    expect(
-      find.byKey(const ValueKey<String>('auto_sub_detail_offline_hint')),
-      findsOneWidget,
-    );
-    expect(find.text(zh.autoSubDetailCheckOffline), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey<String>('auto_sub_detail_go_network_btn')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey<String>('rules_official_manual_disabled')),
-      findsOneWidget,
-    );
-
-    NetworkGate.instance.overrideForTest(enabled: true);
+    expect(tester.widget<OutlinedButton>(checkBtn).onPressed, isNotNull);
+    await tester.tap(checkBtn);
     await tester.pumpAndSettle();
-    expect(tester.widget<FilledButton>(checkBtn).onPressed, isNotNull);
-    expect(
-      find.byKey(const ValueKey<String>('auto_sub_detail_offline_hint')),
-      findsNothing,
-    );
-    expect(
-      find.byKey(const ValueKey<String>('rules_official_manual_disabled')),
-      findsNothing,
-    );
+    expect(find.text(zh.autoSubErrorNetworkDisabled), findsOneWidget);
+    expect(find.byType(SnackBarAction), findsOneWidget);
+    expect(h.fetcher.urls, isEmpty);
+    expect(h.gateway.replaceBytes, isEmpty);
+    final after = await h.loadState();
+    expect(after.lastAttemptMs, 0);
+    expect(after.failureCount, 0);
   });
 
   testWidgets('二级页更新记录与详情展示日常语言/镜像细节/sourceHost/visitedHosts；旧版提示非错误', (
@@ -843,10 +791,16 @@ void main() {
     );
     final h = sched.Harness(storeOverride: store);
     addTearDown(h.dispose);
-    await tester.pumpWidget(_app(_tab(h)));
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.byKey(const ValueKey<String>('auto_sub_empty_settings_link')),
+    await sched.seedOfficial(h, version: 3);
+    await tester.pumpWidget(
+      _app(
+        AutoSubscriptionDetailPage(
+          gateway: h.gateway,
+          scheduler: h.scheduler,
+          entry: h.gateway.entries.single,
+          applicableApps: const <AggregatedRuleApp>[],
+        ),
+      ),
     );
     await tester.pumpAndSettle();
 
@@ -855,18 +809,21 @@ void main() {
       findsOneWidget,
     );
     expect(find.text(zh.rulesStateCorruptNotice), findsOneWidget);
-    expect(find.text(zh.autoSubDetailConsentStatusOff), findsOneWidget);
     expect(
       find.byKey(const ValueKey<String>('rules_official_check_update')),
       findsNothing,
     );
     expect(
       find.byKey(const ValueKey<String>('auto_sub_detail_consent_action')),
-      findsOneWidget,
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('rules_global_auto_update')),
+      findsNothing,
     );
   });
 
-  testWidgets('二级页全局与每订阅自动更新开关写状态；官方与第三方条目均保留', (tester) async {
+  testWidgets('二级页每订阅自动更新与启用开关写状态；官方与第三方条目均保留', (tester) async {
     _tall(tester);
     final store = _MemoryStore(initial: _agreedInstalled(version: 3));
     final h = sched.Harness(storeOverride: store);
@@ -891,6 +848,10 @@ void main() {
       findsOneWidget,
     );
     expect(
+      find.byKey(const ValueKey<String>('auto_sub_third_party_tag_third-key')),
+      findsOneWidget,
+    );
+    expect(
       find.byKey(const ValueKey<String>('auto_sub_auto_update_third-key')),
       findsNothing,
     );
@@ -909,15 +870,18 @@ void main() {
       (await h.loadState()).subscriptionFor(kOfficialPackId).autoUpdate,
       isFalse,
     );
-
-    final globalAuto = find.byKey(
-      const ValueKey<String>('rules_global_auto_update'),
+    expect(
+      find.byKey(const ValueKey<String>('rules_global_auto_update')),
+      findsNothing,
     );
-    await tester.ensureVisible(globalAuto);
-    await tester.tap(globalAuto);
-    await tester.pumpAndSettle();
-    expect((await h.loadState()).autoUpdate, isFalse);
-    expect(tester.widget<Switch>(globalAuto).value, isFalse);
+    expect(
+      tester
+          .widget<Switch>(
+            find.byKey(const ValueKey<String>('auto_sub_detail_enable_switch')),
+          )
+          .value,
+      isTrue,
+    );
 
     Navigator.of(tester.element(find.byType(AutoSubscriptionDetailPage))).pop();
     await tester.pumpAndSettle();
@@ -1121,58 +1085,61 @@ void main() {
     );
   });
 
-  testWidgets('B5: 总开关关闭时同意/重新同意按钮禁用且不弹同意框', (WidgetTester tester) async {
+  testWidgets('B5: 总开关关闭时详情离线提示、手动检查禁用、runDue 零请求零写入', (
+    WidgetTester tester,
+  ) async {
     NetworkGate.instance.overrideForTest(enabled: false);
-    final h1 = _ArchiveHarness(initial: RulesUpdateState.defaults());
-    await tester.pumpWidget(_app(_archiveTab(h1)));
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.byKey(const ValueKey<String>('auto_sub_empty_settings_link')),
-    );
-    await tester.pumpAndSettle();
-    final consentBtn = tester.widget<FilledButton>(
-      find.byKey(const ValueKey<String>('auto_sub_detail_consent_action')),
-    );
-    expect(consentBtn.onPressed, isNull);
-    expect(
-      find.byKey(const ValueKey<String>('auto_sub_detail_consent_offline')),
-      findsOneWidget,
-    );
-    Navigator.of(
-      tester.element(
-        find.byKey(const ValueKey<String>('auto_sub_detail_network_section')),
+    final h = _ArchiveHarness(initial: _agreedInstalled(version: 3));
+    h.gateway.entries.add(sched.entryOf(version: 3));
+    h.gateway.entries.add(
+      sched.entryOf(
+        fileKey: 'third-key',
+        id: 'example.pack',
+        sourceUrl: 'https://example.com/rules.json',
+        version: 1,
       ),
-    ).pop();
+    );
+    await tester.pumpWidget(_app(_archiveTab(h)));
     await tester.pumpAndSettle();
 
-    final withdrawn = RulesUpdateState.defaults()
-      ..consentDecision = 'withdrawn'
-      ..consentVersion = kRulesFeedConsentVersion
-      ..consentGeneration = 2;
-    final h2 = _ArchiveHarness(initial: withdrawn);
-    await tester.pumpWidget(
-      _app(_archiveTab(h2, key: const ValueKey<String>('withdrawn-gate-off'))),
-    );
-    await tester.pumpAndSettle();
     await tester.tap(
-      find.byKey(const ValueKey<String>('auto_sub_empty_settings_link')),
+      find.byKey(const ValueKey<String>('auto_sub_row_third-key')),
     );
     await tester.pumpAndSettle();
-    final reagreeBtn = tester.widget<FilledButton>(
-      find.byKey(const ValueKey<String>('auto_sub_detail_consent_action')),
+    final checkBtn = find.byKey(
+      const ValueKey<String>('auto_sub_detail_check_btn'),
     );
-    expect(reagreeBtn.onPressed, isNull);
+    expect(tester.widget<OutlinedButton>(checkBtn).onPressed, isNull);
     expect(
-      find.byKey(const ValueKey<String>('rules_reagree_disabled_offline')),
+      find.byKey(const ValueKey<String>('auto_sub_detail_offline_hint')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_detail_go_network_btn')),
       findsOneWidget,
     );
     expect(
       find.byKey(const ValueKey<String>('rules_consent_dialog')),
       findsNothing,
     );
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_detail_consent_action')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('rules_global_auto_update')),
+      findsNothing,
+    );
+    expect(await h.scheduler.runDue(), 0);
+    expect(h.gateway.updatedEntries, isEmpty);
+    expect(h.fetcher.urls, isEmpty);
+    final after = await h.loadState();
+    expect(after.lastAttemptMs, 0);
+    expect(after.subscriptionFor('example.pack').lastAttemptMs, 0);
+    expect(after.subscriptionFor('example.pack').failureCount, 0);
   });
 
-  testWidgets('B6: 在途检查时撤回按钮仍可点击并落盘真实 store', (WidgetTester tester) async {
+  testWidgets('B6: 在途手动检查显示加载态，完成后刷新并落盘真实 store', (WidgetTester tester) async {
     _tall(tester);
     late Directory dir;
     late RulesUpdateStateStore store;
@@ -1216,33 +1183,18 @@ void main() {
       find.byKey(ValueKey<String>('auto_sub_row_$officialFileKey')),
     );
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.byKey(const ValueKey<String>('auto_sub_detail_check_btn')),
+    final checkBtn = find.byKey(
+      const ValueKey<String>('auto_sub_detail_check_btn'),
     );
+    await tester.tap(checkBtn);
     await tester.pump();
     expect(scheduler.isBusy, isTrue);
-    final withdrawBtn = tester.widget<OutlinedButton>(
-      find.byKey(const ValueKey<String>('auto_sub_detail_consent_action')),
-    );
-    expect(withdrawBtn.onPressed, isNotNull);
-    await tester.ensureVisible(
-      find.byKey(const ValueKey<String>('auto_sub_detail_consent_action')),
-    );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('auto_sub_detail_consent_action')),
-    );
+    expect(tester.widget<OutlinedButton>(checkBtn).onPressed, isNull);
+    expect(find.text(zh.rulesOfficialUpdating), findsOneWidget);
+
+    gate.complete(FetchedBytes(status: 200, bytes: sched.officialPackBytes(2)));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(
-      find.byKey(const ValueKey<String>('auto_sub_detail_withdraw_dialog')),
-      findsOneWidget,
-    );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('auto_sub_detail_withdraw_confirm')),
-    );
-    await tester.pump();
-    expect(scheduler.state?.consentDecision, 'withdrawn');
-    // 在途检查未完成时先推进真实磁盘落盘：交替 runAsync 与 pump 给文件 IO
+    // 在途检查完成时先推进真实磁盘落盘：交替 runAsync 与 pump 给文件 IO
     // 和状态队列微任务推进机会；不要并发 store.load 读同一目标文件，避免
     // Windows 上读写竞争把保存过程打断。
     for (var i = 0; i < 60; i++) {
@@ -1251,17 +1203,20 @@ void main() {
       );
       await tester.pump();
     }
-    gate.complete(const FetchedBytes(errorCode: 'network_error'));
-    await tester.pumpAndSettle();
     final persisted = await tester.runAsync(
       () async => (await store.load()).state,
     );
-    expect(persisted!.consentDecision, 'withdrawn');
-    expect(persisted.consentGeneration, initial.consentGeneration + 1);
-    expect(persisted.official.updateHistory, isEmpty);
+    expect(persisted!.official.importedVersion, 2);
+    expect(persisted.lastSuccessMs, 1760000000000);
+    expect(persisted.consentDecision, 'agreed');
+    expect(persisted.consentGeneration, initial.consentGeneration);
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_detail_check_btn')),
+      findsOneWidget,
+    );
   });
 
-  testWidgets('B7: 未同意/已撤回时第三方检查与链接导入先弹同意框，拒绝保持状态且零请求', (
+  testWidgets('B7: 旧未同意/已撤回状态不阻塞：第三方检查与链接导入直接执行，无同意弹窗', (
     WidgetTester tester,
   ) async {
     _tall(tester);
@@ -1282,15 +1237,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.byKey(const ValueKey<String>('rules_consent_dialog')),
-      findsOneWidget,
+      findsNothing,
     );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('rules_consent_decline')),
-    );
-    await tester.pumpAndSettle();
-    expect(h.gateway.updatedEntries, isEmpty);
-    expect(h.fetcher.urls, isEmpty);
-    expect((await h.loadState()).consentDecision, 'declined');
+    expect(h.gateway.updatedEntries, hasLength(1));
+    expect((await h.loadState()).consentDecision, 'none');
 
     final withdrawn = RulesUpdateState.defaults()
       ..consentDecision = 'withdrawn'
@@ -1316,19 +1266,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.byKey(const ValueKey<String>('rules_consent_dialog')),
-      findsOneWidget,
+      findsNothing,
     );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('rules_consent_decline')),
-    );
-    await tester.pumpAndSettle();
     final after = await h2.loadState();
     expect(after.consentDecision, 'withdrawn');
     expect(after.consentGeneration, before.consentGeneration);
-    expect(h2.gateway.updatedEntries, isEmpty);
+    expect(h2.gateway.updatedEntries, hasLength(1));
     expect(h2.fetcher.urls, isEmpty);
 
-    // 空态链接导入：未同意也先弹同意框，拒绝不打开导入 Sheet 且零抓取。
+    // 空态链接导入：直接打开导入 Sheet，不弹同意框且零抓取。
     final h3 = _ArchiveHarness(initial: RulesUpdateState.defaults());
     await tester.pumpWidget(
       _app(_archiveTab(h3, key: const ValueKey<String>('empty-b7'))),
@@ -1340,17 +1286,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.byKey(const ValueKey<String>('rules_consent_dialog')),
-      findsOneWidget,
-    );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('rules_consent_decline')),
-    );
-    await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey<String>('auto_sub_link_url_field')),
       findsNothing,
     );
-    expect((await h3.loadState()).consentDecision, 'declined');
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_link_url_field')),
+      findsOneWidget,
+    );
+    expect((await h3.loadState()).consentDecision, 'none');
     expect(h3.gateway.importBytes, isEmpty);
   });
 
@@ -2041,6 +1983,179 @@ void main() {
       find.text(zh.autoSubRowSummary(kOfficialSeedVersion, 1, 1)),
       findsOneWidget,
     );
+  });
+
+  testWidgets('订阅卡无 chevron_right；整卡进入详情，右槽检查不穿透', (tester) async {
+    _tall(tester);
+    final store = _MemoryStore(initial: _agreedInstalled(version: 3));
+    final h = sched.Harness(storeOverride: store);
+    addTearDown(h.dispose);
+    await sched.seedOfficial(h, version: 3);
+    h.gateway.entries.add(
+      sched.entryOf(
+        fileKey: 'third-key',
+        id: 'example.pack',
+        sourceUrl: 'https://example.com/rules.json',
+        version: 1,
+      ),
+    );
+    await tester.pumpWidget(_app(_tab(h)));
+    await tester.pumpAndSettle();
+
+    expect(find.byIcon(Icons.chevron_right), findsNothing);
+    expect(find.byIcon(Icons.arrow_forward_ios), findsNothing);
+
+    // 点右槽检查按钮：执行更新，不进入详情。
+    await tester.tap(
+      find.byKey(const ValueKey<String>('auto_sub_check_btn_third-key')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(AutoSubscriptionDetailPage), findsNothing);
+    expect(h.gateway.updatedEntries, hasLength(1));
+
+    // 点左列名称：整卡进入详情。
+    await tester.tap(find.text('第三方规则'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AutoSubscriptionDetailPage), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_detail_header')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('多订阅（官方+第三方+停用+损坏+离线）列表对齐且窄屏大字号不溢出', (tester) async {
+    tester.view.physicalSize = const Size(360, 2600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    NetworkGate.instance.overrideForTest(enabled: false);
+    final store = _MemoryStore(initial: _agreedInstalled(version: 3));
+    final h = sched.Harness(storeOverride: store);
+    addTearDown(h.dispose);
+    await sched.seedOfficial(h, version: 3);
+    h.gateway.entries.addAll(<SubscriptionEntry>[
+      sched.entryOf(
+        fileKey: 'third-key',
+        id: 'example.pack',
+        sourceUrl: 'https://example.com/rules.json',
+        version: 2,
+      ),
+      sched.entryOf(
+        fileKey: 'disabled-key',
+        id: 'disabled.pack',
+        sourceUrl: 'https://example.com/disabled.json',
+        version: 1,
+        enabled: false,
+      ),
+      const SubscriptionEntry(
+        fileKey: 'corrupt-key',
+        id: null,
+        displayName: '',
+        packName: '',
+        version: 0,
+        enabled: false,
+        valid: false,
+        errorCode: 'invalid_json',
+        sourceKind: '',
+        sourceUrl: null,
+        sourceFileName: null,
+        updateBaseUrl: null,
+        importedAtMs: 0,
+        updatedAtMs: 0,
+        appCount: 0,
+        ruleCount: 0,
+      ),
+    ]);
+    await tester.pumpWidget(_app(_tab(h), textScale: 2.0));
+    await tester.pumpAndSettle();
+
+    // 无布局溢出异常。
+    expect(tester.takeException(), isNull);
+
+    // 各状态胶囊与损坏原因。
+    expect(
+      find.byKey(ValueKey<String>('auto_sub_official_tag_$officialFileKey')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_third_party_tag_third-key')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_disabled_tag_disabled-key')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_corrupt_reason_corrupt-key')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_check_btn_corrupt-key')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_network_banner')),
+      findsOneWidget,
+    );
+    // 窄屏大字号使用纯图标检查按钮（仍保留 key，不溢出）。
+    final thirdBtn = find.byKey(
+      const ValueKey<String>('auto_sub_check_btn_third-key'),
+    );
+    expect(thirdBtn, findsOneWidget);
+    expect(tester.widget<IconButton>(thirdBtn), isNotNull);
+
+    // 滚到底部确认所有卡片可见且不溢出。
+    await tester.drag(find.byType(ListView), const Offset(0, -1200));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(
+      find.byKey(const ValueKey<String>('auto_sub_row_corrupt-key')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('多订阅宽屏：右槽固定宽与左列顶部齐平，时间右对齐', (tester) async {
+    _tall(tester);
+    final store = _MemoryStore(initial: _agreedInstalled(version: 3));
+    final h = sched.Harness(storeOverride: store);
+    addTearDown(h.dispose);
+    await sched.seedOfficial(h, version: 3);
+    h.gateway.entries.addAll(<SubscriptionEntry>[
+      sched.entryOf(
+        fileKey: 'third-key',
+        id: 'example.pack',
+        sourceUrl: 'https://example.com/rules.json',
+        version: 2,
+      ),
+      sched.entryOf(
+        fileKey: 'disabled-key',
+        id: 'disabled.pack',
+        sourceUrl: 'https://example.com/disabled.json',
+        version: 1,
+        enabled: false,
+      ),
+    ]);
+    await tester.pumpWidget(_app(_tab(h)));
+    await tester.pumpAndSettle();
+
+    final checkBtn = find.byKey(
+      const ValueKey<String>('auto_sub_check_btn_third-key'),
+    );
+    expect(tester.widget<OutlinedButton>(checkBtn), isNotNull);
+    final btnRect = tester.getRect(checkBtn);
+    expect(btnRect.height, inInclusiveRange(30, 32));
+    final timeFinder = find.byKey(
+      const ValueKey<String>('auto_sub_time_third-key'),
+    );
+    final timeRect = tester.getRect(timeFinder);
+    expect(timeRect.right, closeTo(btnRect.right, 0.5));
+
+    final row = find.byKey(const ValueKey<String>('auto_sub_row_third-key'));
+    final rowRect = tester.getRect(row);
+    // 右槽与卡片右内边距对齐（16）。
+    expect(rowRect.right - btnRect.right, closeTo(16, 0.5));
+    // 检查按钮位于卡片上半部（与左列顶部齐平）。
+    expect(btnRect.top - rowRect.top, lessThan(30));
   });
 }
 

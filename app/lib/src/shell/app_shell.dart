@@ -38,8 +38,6 @@ import '../pages/books/book_form_sheet.dart';
 import '../photo_store.dart';
 import '../platform/channel.dart';
 import '../pages/charts_page.dart';
-import '../pages/auto/auto_feed_defaults.dart';
-import '../pages/auto/auto_subscription_page.dart' show showRulesConsentDialog;
 import '../pages/auto/rules_feed_scheduler.dart';
 import '../pages/home_page.dart';
 import '../rust/api.dart';
@@ -115,29 +113,23 @@ final Expando<Future<void>> _rulesFeedFlowByScheduler = Expando<Future<void>>(
   'rulesFeedFlow',
 );
 
-/// 规则联网生命周期流：启动/回前台时检查版本化同意，再触发到期调度。
+/// 规则联网生命周期流：启动/回前台时安装本地种子，再触发到期调度。
 ///
-/// 按调度器单飞防重（回前台 `resumed` 不会叠弹同意框），并在弹窗返回后复检
-/// 同意版本与决定状态，避免后返回的弹窗覆写已写入的同意/拒绝/撤回。
-/// 总开关关闭时仅跳过网络请求与 consent 写入；本地种子仍可先安装。同意只
-/// 恢复规则联网同意，不会打开联网总开关或自动更新开关。失败静默，不阻塞
-/// 其余启动步骤。
+/// 按调度器单飞防重；联网只由联网总开关与每订阅自动更新开关控制。总开关
+/// 关闭时仅跳过网络请求，本地种子仍可先安装。失败静默，不阻塞其余启动步骤。
 @visibleForTesting
 Future<void> runRulesFeedLifecycleFlow({
   required BuildContext context,
   required RulesFeedScheduler scheduler,
   bool isResume = false,
   bool Function()? isNetworkEnabled,
-  Future<bool> Function(BuildContext context)? showConsent,
 }) {
   final existing = _rulesFeedFlowByScheduler[scheduler];
   if (existing != null) return existing;
   final flow = _runRulesFeedLifecycleFlowInner(
-    context: context,
     scheduler: scheduler,
     isResume: isResume,
     isNetworkEnabled: isNetworkEnabled,
-    showConsent: showConsent,
   );
   _rulesFeedFlowByScheduler[scheduler] = flow;
   return flow.whenComplete(() {
@@ -148,11 +140,9 @@ Future<void> runRulesFeedLifecycleFlow({
 }
 
 Future<void> _runRulesFeedLifecycleFlowInner({
-  required BuildContext context,
   required RulesFeedScheduler scheduler,
   required bool isResume,
   bool Function()? isNetworkEnabled,
-  Future<bool> Function(BuildContext context)? showConsent,
 }) async {
   try {
     bool gateOn() => isNetworkEnabled?.call() ?? NetworkGate.instance.enabled;
@@ -162,31 +152,7 @@ Future<void> _runRulesFeedLifecycleFlowInner({
       // 本地种子失败/占用不阻塞启动；后续仍按 gate 决定是否走联网路径。
     }
     if (!gateOn()) return;
-    final state = await scheduler.ensureLoaded();
-    if (!gateOn()) return;
-    final needsConsent =
-        state.consentVersion < kRulesFeedConsentVersion &&
-        state.consentDecision != 'withdrawn';
-    if (needsConsent) {
-      if (!context.mounted) return;
-      final agree =
-          await (showConsent?.call(context) ?? showRulesConsentDialog(context));
-      if (!gateOn()) return;
-      // 弹窗等待期间可能已由其他入口写入同意/拒绝/撤回，不得再用旧弹窗结果覆写。
-      final latest = await scheduler.ensureLoaded();
-      final stillNeedsConsent =
-          latest.consentVersion < kRulesFeedConsentVersion &&
-          latest.consentDecision != 'withdrawn';
-      if (!stillNeedsConsent) return;
-      if (agree) {
-        await scheduler.acceptConsent(triggerImport: true);
-        await (isResume ? scheduler.onResume() : scheduler.onLaunch());
-      } else {
-        await scheduler.declineConsent();
-      }
-    } else {
-      await (isResume ? scheduler.onResume() : scheduler.onLaunch());
-    }
+    await (isResume ? scheduler.onResume() : scheduler.onLaunch());
   } catch (_) {
     // 规则联网调度失败不阻塞启动/恢复其余步骤。
   }
@@ -392,7 +358,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     // 原生面板保存照片时由 Rust 创建/切换照片代；启动后刷新缓存，首页/明细才能立即解析新代。
     await refreshPhotoPathCacheFromPlatform();
     // 一次性升级提示不阻塞周期补跑/自动备份；两者串行展示，避免弹窗叠加。
-    // 规则联网同意在启动提示之后检查，不阻塞其余启动步骤。
+    // 规则联网调度在启动提示之后执行，不阻塞其余启动步骤。
     unawaited(
       _showStartupNotices().then((_) => _runRulesFeedFlow(isResume: false)),
     );
